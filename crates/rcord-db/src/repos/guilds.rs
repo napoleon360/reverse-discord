@@ -27,10 +27,12 @@ pub async fn add_member(pool: &SqlitePool, guild_id: GuildId, user_id: UserId) -
 }
 
 pub async fn get(pool: &SqlitePool, id: GuildId) -> sqlx::Result<Option<Guild>> {
-    let row = sqlx::query_as::<_, (i64, String, i64)>("SELECT id, name, owner_id FROM guilds WHERE id = ?")
-        .bind(id.as_u64() as i64)
-        .fetch_optional(pool)
-        .await?;
+    let row = sqlx::query_as::<_, (i64, String, i64)>(
+        "SELECT id, name, owner_id FROM guilds WHERE id = ?",
+    )
+    .bind(id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
     Ok(row.map(|(id, name, owner_id)| Guild {
         id: GuildId::from_u64(id as u64),
         name,

@@ -1,5 +1,5 @@
-use crate::auth::{generate_token, session_expiry, AuthUser};
 use crate::auth::password::{hash_password, verify_password};
+use crate::auth::{generate_token, session_expiry, AuthUser};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use axum::extract::State;

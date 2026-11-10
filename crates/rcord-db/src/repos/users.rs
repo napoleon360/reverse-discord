@@ -17,7 +17,10 @@ pub async fn insert(
     Ok(())
 }
 
-pub async fn find_by_username(pool: &SqlitePool, username: &str) -> sqlx::Result<Option<(User, String)>> {
+pub async fn find_by_username(
+    pool: &SqlitePool,
+    username: &str,
+) -> sqlx::Result<Option<(User, String)>> {
     let row = sqlx::query_as::<_, (i64, String, String, Option<String>, Option<String>)>(
         "SELECT id, username, password_hash, display_name, avatar_path FROM users WHERE username = ? COLLATE NOCASE",
     )

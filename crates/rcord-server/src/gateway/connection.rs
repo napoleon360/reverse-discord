@@ -9,7 +9,9 @@ pub async fn handle(socket: WebSocket, state: AppState) {
     let (mut sink, mut stream) = socket.split();
     let hello = GatewayFrame::hello(45_000);
     if sink
-        .send(Message::Text(serde_json::to_string(&hello).unwrap_or_default().into()))
+        .send(Message::Text(
+            serde_json::to_string(&hello).unwrap_or_default().into(),
+        ))
         .await
         .is_err()
     {

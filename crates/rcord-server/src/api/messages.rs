@@ -73,7 +73,12 @@ pub async fn edit(
     Path((_channel_id, message_id)): Path<(u64, u64)>,
     Json(body): Json<CreateMessageRequest>,
 ) -> AppResult<&'static str> {
-    messages::edit(&state.db.pool, MessageId::from_u64(message_id), &body.content).await?;
+    messages::edit(
+        &state.db.pool,
+        MessageId::from_u64(message_id),
+        &body.content,
+    )
+    .await?;
     Ok("ok")
 }
 

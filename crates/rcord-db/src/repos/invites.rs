@@ -18,10 +18,11 @@ pub async fn insert(
 }
 
 pub async fn get(pool: &SqlitePool, code: &str) -> sqlx::Result<Option<Invite>> {
-    let row = sqlx::query_as::<_, (String, i64)>("SELECT code, guild_id FROM invites WHERE code = ?")
-        .bind(code)
-        .fetch_optional(pool)
-        .await?;
+    let row =
+        sqlx::query_as::<_, (String, i64)>("SELECT code, guild_id FROM invites WHERE code = ?")
+            .bind(code)
+            .fetch_optional(pool)
+            .await?;
     Ok(row.map(|(code, guild_id)| Invite {
         code,
         guild_id: GuildId::from_u64(guild_id as u64),

@@ -33,7 +33,9 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
         .layer(TraceLayer::new_for_http())
         .layer(CorsLayer::permissive())
-        .layer(axum::middleware::from_fn(middleware::request_log::log_requests))
+        .layer(axum::middleware::from_fn(
+            middleware::request_log::log_requests,
+        ))
 }
 
 async fn health() -> &'static str {
