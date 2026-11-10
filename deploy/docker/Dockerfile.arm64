@@ -1,0 +1,12 @@
+FROM rust:1-bookworm AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release -p rcord-server -p rcord-voice
+
+FROM debian:bookworm-slim
+RUN useradd --system --home /opt/rcord rcord && mkdir -p /opt/rcord/data
+COPY --from=build /src/target/release/rcord-server /src/target/release/rcord-voice /opt/rcord/
+USER rcord
+WORKDIR /opt/rcord
+EXPOSE 8080/tcp 50000/udp
+CMD ["/opt/rcord/rcord-server"]

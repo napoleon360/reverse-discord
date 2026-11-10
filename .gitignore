@@ -1,0 +1,17 @@
+/target
+**/*.rs.bk
+.env
+data/
+*.db
+*.db-wal
+*.db-shm
+node_modules/
+dist/
+apps/desktop/src-tauri/target/
+apps/desktop/ui/dist/
+.DS_Store
+Thumbs.db
+*.pem
+*.key
+.idea/
+.vscode/

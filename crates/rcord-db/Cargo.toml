@@ -1,0 +1,16 @@
+[package]
+name = "rcord-db"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SQLite persistence (WAL) and repositories."
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+rcord-proto.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+libsqlite3-sys = { version = "0.30", features = ["bundled"] }

@@ -1,0 +1,12 @@
+[package]
+name = "rcord-proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared protocol types for rcord (server + client). No dependency on other workspace crates."
+
+[dependencies]
+bitflags.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

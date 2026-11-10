@@ -1,0 +1,67 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rcord-proto",
+    "crates/rcord-common",
+    "crates/rcord-db",
+    "crates/rcord-server",
+    "crates/rcord-voice",
+    "crates/rcord-client-core",
+    "crates/rcord-cli",
+    "tools/loadtest",
+    "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["rcord"]
+repository = "https://github.com/SushAos/reverse-discord"
+rust-version = "1.84"
+
+[workspace.dependencies]
+rcord-proto = { path = "crates/rcord-proto" }
+rcord-common = { path = "crates/rcord-common" }
+rcord-db = { path = "crates/rcord-db" }
+rcord-client-core = { path = "crates/rcord-client-core" }
+
+anyhow = "1"
+argon2 = "0.5"
+axum = { version = "0.8", features = ["ws", "multipart", "macros"] }
+bitflags = { version = "2", features = ["serde"] }
+bytes = "1"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+futures-util = "0.3"
+hex = "0.4"
+metrics = "0.24"
+metrics-exporter-prometheus = "0.16"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = [
+    "runtime-tokio",
+    "sqlite",
+    "macros",
+    "migrate",
+    "chrono",
+] }
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
+tower = { version = "0.5", features = ["limit", "util"] }
+tower-http = { version = "0.6", features = ["cors", "trace", "limit", "fs"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.release-pi]
+inherits = "release"
+opt-level = 3
+lto = true

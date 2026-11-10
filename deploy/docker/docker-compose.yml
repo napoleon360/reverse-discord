@@ -1,0 +1,19 @@
+services:
+  server:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.arm64
+    env_file: ../../.env
+    ports:
+      - "8080:8080"
+    volumes:
+      - rcord-data:/opt/rcord/data
+  voice:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.arm64
+    command: ["/opt/rcord/rcord-voice"]
+    env_file: ../../.env
+    network_mode: host
+volumes:
+  rcord-data:
