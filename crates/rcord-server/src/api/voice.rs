@@ -17,7 +17,10 @@ pub async fn join(
     Ok(Json(VoiceServerUpdate {
         guild_id: body.guild_id,
         channel_id: body.channel_id,
-        endpoint: format!("{}:{}", state.config.public_host, state.config.voice_public_port),
+        endpoint: format!(
+            "{}:{}",
+            state.config.public_host, state.config.voice_public_port
+        ),
         token,
     }))
 }

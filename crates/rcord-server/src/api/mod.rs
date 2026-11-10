@@ -31,10 +31,7 @@ pub fn router() -> Router<AppState> {
             "/channels/{channel_id}/messages/{message_id}",
             axum::routing::patch(messages::edit).delete(messages::delete),
         )
-        .route(
-            "/guilds/{guild_id}/invites",
-            post(invites::create),
-        )
+        .route("/guilds/{guild_id}/invites", post(invites::create))
         .route("/invites/{code}", post(invites::join))
         .route("/uploads", post(uploads::placeholder))
         .route("/voice/join", post(voice::join))

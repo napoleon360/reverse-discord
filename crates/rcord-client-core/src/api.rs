@@ -1,8 +1,8 @@
 use anyhow::Context;
 use rcord_proto::ids::{ChannelId, GuildId};
 use rcord_proto::rest::{
-    Channel, CreateGuildRequest, CreateMessageRequest, Guild, LoginRequest, Message, RegisterRequest,
-    SessionResponse, User,
+    Channel, CreateGuildRequest, CreateMessageRequest, Guild, LoginRequest, Message,
+    RegisterRequest, SessionResponse, User,
 };
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
 use reqwest::Client;
@@ -37,7 +37,11 @@ impl RestClient {
         headers
     }
 
-    pub async fn register(&mut self, username: &str, password: &str) -> anyhow::Result<SessionResponse> {
+    pub async fn register(
+        &mut self,
+        username: &str,
+        password: &str,
+    ) -> anyhow::Result<SessionResponse> {
         let resp: SessionResponse = self
             .http
             .post(format!("{}/api/v1/auth/register", self.base))
@@ -54,7 +58,11 @@ impl RestClient {
         Ok(resp)
     }
 
-    pub async fn login(&mut self, username: &str, password: &str) -> anyhow::Result<SessionResponse> {
+    pub async fn login(
+        &mut self,
+        username: &str,
+        password: &str,
+    ) -> anyhow::Result<SessionResponse> {
         let resp: SessionResponse = self
             .http
             .post(format!("{}/api/v1/auth/login", self.base))
@@ -108,9 +116,16 @@ impl RestClient {
             .context("list_channels")
     }
 
-    pub async fn send_message(&self, channel_id: ChannelId, content: &str) -> anyhow::Result<Message> {
+    pub async fn send_message(
+        &self,
+        channel_id: ChannelId,
+        content: &str,
+    ) -> anyhow::Result<Message> {
         self.http
-            .post(format!("{}/api/v1/channels/{channel_id}/messages", self.base))
+            .post(format!(
+                "{}/api/v1/channels/{channel_id}/messages",
+                self.base
+            ))
             .headers(self.headers())
             .json(&CreateMessageRequest {
                 content: content.into(),

@@ -19,7 +19,11 @@ impl RtpRouter {
     }
 
     /// Returns payload slice + destinations. No allocation of the packet body.
-    pub fn route<'a>(&self, packet: &'a [u8], _from: SocketAddr) -> Option<(&'a [u8], &[SocketAddr])> {
+    pub fn route<'a>(
+        &self,
+        packet: &'a [u8],
+        _from: SocketAddr,
+    ) -> Option<(&'a [u8], &[SocketAddr])> {
         if packet.len() < 12 {
             return None;
         }
