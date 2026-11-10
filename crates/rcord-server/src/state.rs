@@ -25,6 +25,6 @@ impl AppState {
     }
 
     pub async fn next_id(&self) -> rcord_proto::ids::Snowflake {
-        self.ids.lock().await.next()
+        self.ids.lock().await.generate()
     }
 }

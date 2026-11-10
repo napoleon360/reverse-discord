@@ -67,7 +67,7 @@ impl SnowflakeGenerator {
         }
     }
 
-    pub fn next(&mut self) -> Snowflake {
+    pub fn generate(&mut self) -> Snowflake {
         let mut now = now_ms();
         if now == self.last_ms {
             self.sequence = (self.sequence + 1) & 0xFFF;
@@ -99,8 +99,8 @@ mod tests {
     #[test]
     fn generates_monotonic_ids() {
         let mut gen = SnowflakeGenerator::new(1);
-        let a = gen.next();
-        let b = gen.next();
+        let a = gen.generate();
+        let b = gen.generate();
         assert!(b.as_u64() >= a.as_u64());
     }
 }
