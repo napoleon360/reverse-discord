@@ -12,8 +12,8 @@ use tower_http::trace::TraceLayer;
 use tracing::info;
 
 pub async fn serve(config: Config) -> anyhow::Result<()> {
-    std::fs::create_dir_all(&config.data_dir)?;
-    std::fs::create_dir_all(&config.attachment_dir)?;
+    crate::storage::local_fs::ensure(&config.data_dir).await?;
+    crate::storage::local_fs::ensure(&config.attachment_dir).await?;
 
     let db = Db::connect(&config.database_url).await?;
     let state = AppState::new(db, config.clone());
