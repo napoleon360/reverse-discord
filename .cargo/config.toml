@@ -1,0 +1,9 @@
+# Applied only when compiling for the Raspberry Pi.
+[target.aarch64-unknown-linux-gnu]
+linker = "aarch64-linux-gnu-gcc"
+
+[build]
+# rustflags = ["-C", "target-cpu=cortex-a72"]
+
+[env]
+SQLX_OFFLINE = { value = "true", force = false }

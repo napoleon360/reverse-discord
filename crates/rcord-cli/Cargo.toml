@@ -1,0 +1,15 @@
+[package]
+name = "rcord-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI client for integration tests and manual API checks."
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+rcord-client-core.workspace = true
+rcord-common.workspace = true
+rcord-proto.workspace = true
+tokio.workspace = true
+tracing.workspace = true

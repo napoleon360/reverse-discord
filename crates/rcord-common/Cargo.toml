@@ -1,0 +1,12 @@
+[package]
+name = "rcord-common"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared config, logging and time helpers for rcord-server and rcord-voice."
+
+[dependencies]
+anyhow.workspace = true
+rcord-proto.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
