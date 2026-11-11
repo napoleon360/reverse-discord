@@ -1,17 +1,523 @@
-# Cahier des charges
+# Cahier des charges — rcord
 
-Source : *Plateforme de discussion en Rust (type Discord) sur Raspberry Pi 4* (10 nov. 2026).
+Plateforme de discussion auto-hébergée en Rust (texte, voix, partage d’écran) pour Raspberry Pi 4.
 
-Projet d’école : serveur auto-hébergé (texte, vocal, plus tard partage d’écran) sur Pi 4, protocole **propre** documenté dans `docs/protocol/`. Discord est une référence fonctionnelle, jamais un serveur cible.
+| | |
+| --- | --- |
+| Version | 2.0 — 11 novembre 2026 |
+| Remplace | Version 1.0 du 10 novembre 2026 (PDF à la racine du dépôt, résumé jusqu’ici dans ce fichier) |
+| Auteur | Lucas |
+| Statut | Référence du projet, validée intégralement par l’auteur le 11 novembre 2026 avec les décisions D1 à D7 (section 8). L’avancement réel se lit dans `ETAT_PROJET.md`. |
 
-## MVP
+La version 1.0 décrivait une application de démonstration : comptes, texte, voix, puis partage d’écran. Une bonne partie est faite, et plusieurs fonctions prévues en V2 ou V3 existent déjà (rôles, permissions par salon, pièces jointes, recherche, réactions, amis, messages privés). La version 2.0 vise une application **complète et exploitable** par un vrai groupe : modération, administration, notifications, sécurité de production, voix et stream par un relais média, déploiement documenté. Elle garde les cibles mesurables, les contraintes du Pi et le cadre légal de la 1.0, et reprend le planning à partir de l’existant.
 
-Comptes (Argon2id, sessions), serveurs + invitations, salons texte/voix, messages temps réel, vocal Opus, client bureau, TLS / DTLS-SRTP.
+## Sommaire
 
-## Hors périmètre (MVP)
+1. Contexte et objectifs
+2. Périmètre, hypothèses et cadre légal
+3. Utilisateurs et rôles
+4. Exigences fonctionnelles
+5. Exigences non fonctionnelles
+6. Architecture et choix techniques
+7. Contraintes du Raspberry Pi 4
+8. Décisions structurantes
+9. Risques
+10. Tests et critères d’acceptation
+11. Planning par jalons
+12. Livrables
+13. Hors périmètre
+14. Glossaire
 
-Mobile, fédération, bots, E2E (option V3), rôles fins (V2), pièces jointes (V2), recherche FTS5 (V3).
+## 1. Contexte et objectifs
 
-## Phases
+**Contexte.** Projet d’école. Discord sert de référence fonctionnelle : on comprend et on recrée ses mécanismes (API REST, gateway temps réel, voix et vidéo) avec un serveur léger, sans infrastructure cloud. Discord n’est jamais un serveur cible.
 
-0 Cadrage → 1 Socle API → 2 Gateway + client texte → 3 Voix → 4 Stream → 5 Durcissement → 6 Rapport.
+**Objectif général.** Livrer une plateforme qu’un groupe de quelques dizaines de personnes (classe, association, groupe d’amis) peut utiliser au quotidien à la place d’un service hébergé : fiable, sécurisée, administrable, avec une voix et un stream au moins aussi réactifs que Discord dans ce cadre restreint.
+
+Objectifs détaillés :
+
+1. Un serveur Rust qui tient sur un Raspberry Pi 4 de 4 Go et se déploie en moins d’une heure en suivant la documentation.
+2. Une messagerie complète : serveurs, salons, rôles, messages riches, fichiers, réactions, recherche, messages privés, notifications.
+3. Une voix et un partage d’écran passant par un relais média (SFU) sur le Pi, chiffrés de bout en bout du transport (DTLS-SRTP).
+4. Des outils de modération et d’administration suffisants pour ouvrir l’instance à des personnes extérieures au projet.
+5. Des mesures publiées : latence vocale, qualité du stream, tenue en charge, comparées à Discord selon un protocole identique.
+
+**Cibles mesurables.** Ce sont des objectifs à valider par mesure, pas des promesses ; le rapport final donne la valeur obtenue pour chacun.
+
+| Indicateur | Cible | Conditions |
+| --- | --- | --- |
+| Latence vocale bouche-à-oreille, réseau local | ≤ 80 ms | Ethernet, 2 clients, Opus 20 ms |
+| Latence vocale via Internet | ≤ 120 ms | RTT client–serveur ≤ 40 ms |
+| Livraison d’un message | ≤ 50 ms au 95e centile | Réseau local, 100 clients connectés |
+| Connexions gateway simultanées | 200 | CPU du Pi < 50 % |
+| Salon vocal | 10 participants par le SFU | CPU du Pi < 40 % |
+| Salons vocaux simultanés | 3 salons de 5 participants | CPU du Pi < 50 % |
+| Partage d’écran | 720p30 puis 1080p30 à 6 Mbit/s, 5 spectateurs | CPU du Pi < 60 %, aucune perte visible |
+| Mémoire du serveur | < 300 Mo pour l’ensemble des deux binaires | Charge des lignes ci-dessus |
+| Redémarrage | Service rétabli en < 30 s après une coupure de courant | systemd, SSD USB |
+| Reprise après coupure réseau | Aucun message perdu ni dupliqué si la coupure dure < 2 min | Reprise de session du gateway |
+
+## 2. Périmètre, hypothèses et cadre légal
+
+**Périmètre.** Le Raspberry Pi 4 héberge tout : API, gateway, relais média, base de données, fichiers. Les utilisateurs se connectent depuis un navigateur ou depuis l’application de bureau, sous Windows, Linux ou macOS. La plateforme a son propre protocole et n’est pas compatible avec Discord.
+
+**Hypothèses.**
+
+- Une instance correspond à un Pi ; pas de répartition sur plusieurs machines.
+- Quelques dizaines d’utilisateurs actifs, 200 connexions au plus.
+- Pi relié en Ethernet, exposé par une redirection de port TCP 443 et d’un port UDP pour le média, ou par un tunnel.
+- Pas de serveur de courrier : aucune fonction indispensable ne dépend d’un envoi d’e-mail.
+- Le client web est le client de référence ; l’application de bureau l’embarque.
+
+**Cadre légal.**
+
+1. Les conditions d’utilisation de Discord interdisent en principe l’ingénierie inverse de ses services et l’usage de clients non officiels. Le projet s’appuie uniquement sur la documentation publique pour développeurs et sur l’observation du produit comme référence fonctionnelle.
+2. Le protocole est propre au projet et documenté dans `docs/protocol/`.
+3. Aucun client ni serveur du dépôt ne se connecte aux services de Discord.
+4. Aucune marque, aucun logo, aucune ressource graphique ni aucun son de Discord n’est repris : l’interface a sa propre identité visuelle.
+5. Dès que des personnes extérieures au projet s’inscrivent, le RGPD s’applique et l’administrateur de l’instance est responsable du traitement. La plateforme lui fournit l’export et la suppression des données d’un compte, et des durées de conservation réglables (exigences F-SEC et N-CONF).
+
+## 3. Utilisateurs et rôles
+
+| Rôle | Qui | Ce qu’il fait |
+| --- | --- | --- |
+| Administrateur d’instance | La personne qui installe le Pi | Installe, met à jour, sauvegarde ; choisit le mode d’inscription ; suspend un compte ; consulte les signalements et les métriques. |
+| Propriétaire de serveur | Le créateur d’un serveur | Tous les droits sur son serveur, y compris le supprimer ou le transmettre. |
+| Modérateur | Membre doté de rôles de modération | Supprime des messages, expulse, bannit, rend muet, consulte le journal d’audit, dans la limite de sa position dans la hiérarchie des rôles. |
+| Membre | Utilisateur inscrit sur un serveur | Lit, écrit, parle, partage son écran selon ses permissions. |
+| Utilisateur | Compte de l’instance | Gère son profil, ses amis, ses messages privés, ses sessions et ses notifications. |
+
+Dans l’interface, un « serveur » est un espace communautaire ; dans le code et le protocole, il s’appelle `guild`.
+
+## 4. Exigences fonctionnelles
+
+Chaque exigence a un identifiant stable, une priorité et un état de départ.
+
+- **Priorité.** P1 : indispensable à la version 1.0. P2 : attendue en 1.0, peut glisser en 1.1 si le temps manque. P3 : souhaitable, réalisée seulement si les P1 et P2 sont terminées.
+- **État au 11 novembre 2026.** Fait : code présent et exécuté. Écrit : code présent, tests écrits mais pas encore exécutés. Partiel : une partie seulement existe. À faire : rien n’existe. Le détail vit dans `ETAT_PROJET.md` ; cette colonne n’est pas tenue à jour au fil de l’eau.
+- **Relevé du 11 novembre 2026.** `cargo test --workspace` a été exécuté par l’auteur sur le commit `fb242d9`, sous Windows : 174 tests passés, 0 échec. Les exigences de la passe « fonctionnalités sociales », notées « Écrit » jusque-là, passent donc à « Fait » ; une parenthèse garde ce qui reste à couvrir.
+
+### 4.1 Comptes, sessions, sécurité du compte (F-AUTH)
+
+| Id | Exigence | Prio | État |
+| --- | --- | --- | --- |
+| F-AUTH-01 | Inscription par nom d’utilisateur unique (2 à 32 caractères) et mot de passe (8 à 128), haché en Argon2id. | P1 | Fait |
+| F-AUTH-02 | Connexion, déconnexion, sessions opaques révocables, durée configurable. | P1 | Fait |
+| F-AUTH-03 | Limitation des tentatives de connexion par compte et par adresse, sans permettre de bloquer durablement le titulaire légitime. | P1 | Partiel |
+| F-AUTH-04 | Mode d’inscription choisi par l’administrateur : ouverte, sur invitation, fermée. | P1 | À faire |
+| F-AUTH-05 | Changement de mot de passe, qui révoque les autres sessions. | P1 | À faire |
+| F-AUTH-06 | Liste des sessions actives (appareil, date, adresse approximative) et révocation individuelle. | P2 | À faire |
+| F-AUTH-07 | Double authentification TOTP, avec codes de secours. | P2 | À faire |
+| F-AUTH-08 | Récupération de compte sans e-mail : codes de secours, ou réinitialisation par l’administrateur. | P2 | À faire |
+| F-AUTH-09 | Suppression de son compte : messages anonymisés, données personnelles effacées. | P1 | À faire |
+| F-AUTH-10 | Export de ses données (profil, messages, fichiers envoyés) en archive JSON. | P2 | À faire |
+
+### 4.2 Profils et présence (F-PROF)
+
+| Id | Exigence | Prio | État |
+| --- | --- | --- | --- |
+| F-PROF-01 | Nom affiché, avatar, bannière, biographie, statut personnalisé. | P1 | Fait |
+| F-PROF-02 | Envoi d’un avatar et d’une bannière comme fichiers, redimensionnés côté serveur. Aujourd’hui ce sont des URL saisies. | P2 | À faire |
+| F-PROF-03 | Présence : en ligne, absent, ne pas déranger, invisible, hors ligne ; visible des membres des serveurs communs et des amis. | P1 | Partiel (pas d’invisible) |
+| F-PROF-04 | Carte de profil : rôles sur le serveur courant, serveurs et amis en commun. | P2 | Partiel |
+| F-PROF-05 | Note privée sur un autre utilisateur. | P3 | À faire |
+
+### 4.3 Serveurs et invitations (F-SRV)
+
+| Id | Exigence | Prio | État |
+| --- | --- | --- | --- |
+| F-SRV-01 | Créer un serveur, qui reçoit un salon texte et un salon vocal par défaut. | P1 | Fait |
+| F-SRV-02 | Modifier le nom et l’icône ; supprimer le serveur ; transférer la propriété. | P1 | À faire |
+| F-SRV-03 | Invitations à durée et nombre d’usages limités ; liste et révocation des invitations. | P1 | Partiel (pas de liste ni de révocation) |
+| F-SRV-04 | Quitter un serveur. | P1 | À faire |
+| F-SRV-05 | Liste des membres avec rôles et présence, regroupés par rôle affiché séparément. | P1 | Fait |
+| F-SRV-06 | Surnom propre au serveur. | P2 | À faire |
+| F-SRV-07 | Écran d’accueil d’un nouveau membre : règles à accepter, salon d’arrivée. | P3 | À faire |
+
+### 4.4 Salons (F-CHAN)
+
+| Id | Exigence | Prio | État |
+| --- | --- | --- | --- |
+| F-CHAN-01 | Salons texte, vocaux et catégories. | P1 | Fait |
+| F-CHAN-02 | Modifier, supprimer, réordonner un salon ; le déplacer dans une catégorie. | P1 | À faire |
+| F-CHAN-03 | Sujet du salon et mode lent (délai minimal entre deux messages d’un membre). | P2 | À faire |
+| F-CHAN-04 | Permissions propres au salon ou à la catégorie, par rôle ou par membre, héritées par les salons d’une catégorie. | P1 | Fait (sans héritage de catégorie) |
+| F-CHAN-05 | Écran de réglage des permissions d’un salon. | P1 | À faire |
+| F-CHAN-06 | Limite de participants d’un salon vocal. | P2 | À faire |
+| F-CHAN-07 | Fils de discussion rattachés à un message. | P3 | À faire |
+
+### 4.5 Rôles et permissions (F-ROLE)
+
+| Id | Exigence | Prio | État |
+| --- | --- | --- | --- |
+| F-ROLE-01 | Rôles avec nom, couleur, position, affichage séparé et champ de bits de permissions. | P1 | Fait |
+| F-ROLE-02 | Rôle « tout le monde » réel en base, modifiable, au lieu de la convention actuelle (identifiant de la guilde). | P1 | À faire |
+| F-ROLE-03 | Hiérarchie stricte : on ne gère que les rôles et les membres placés sous son rôle le plus haut ; le propriétaire y échappe. | P1 | Fait |
+| F-ROLE-04 | Permissions vérifiées côté serveur pour chaque action et chaque salon ; l’interface n’affiche que ce qui est permis. | P1 | Fait |
+| F-ROLE-05 | Permissions couvertes : voir, écrire, gérer les messages, joindre des fichiers, réagir, mentionner tout le monde, se connecter, parler, partager son écran, rendre muet, déplacer, expulser, bannir, gérer les salons, les rôles, le serveur, les invitations, voir le journal d’audit, administrateur. | P1 | Partiel |
+| F-ROLE-06 | Rôles mentionnables. | P2 | À faire |
+
+### 4.6 Messages (F-MSG)
+
+| Id | Exigence | Prio | État |
+| --- | --- | --- | --- |
+| F-MSG-01 | Envoi et réception en temps réel, historique paginé, édition par l’auteur, suppression par l’auteur ou un modérateur. | P1 | Fait |
+| F-MSG-02 | Réponse à un message, avec aperçu du message cité. | P1 | Fait |
+| F-MSG-03 | Mise en forme Markdown (gras, italique, code, blocs de code, citations, spoilers), sans HTML injecté. | P1 | Fait (interface vérifiée sous Node et dans Chrome contre un faux serveur) |
+| F-MSG-04 | Mentions d’utilisateur, de rôle, de tout le monde et de salon, résolues côté serveur. | P1 | Partiel (affichage seulement) |
+| F-MSG-05 | Indicateur « en train d’écrire ». | P1 | À faire |
+| F-MSG-06 | Pièces jointes dans l’interface : envoi par glisser-déposer ou collage, barre de progression, aperçu d’image avec miniature générée par le serveur, lecture audio et vidéo. | P1 | Partiel (côté serveur seulement) |
+| F-MSG-07 | Réactions emoji, avec liste des personnes ayant réagi. | P1 | Fait (sans la liste) |
+| F-MSG-08 | Messages épinglés. | P1 | Fait |
+| F-MSG-09 | État de lecture par salon : non lus, compteur de mentions, séparateur « nouveaux messages », marquer comme lu. | P1 | À faire |
+| F-MSG-10 | Aperçus de liens générés par le serveur (titre, description, image) avec protections contre les requêtes vers le réseau interne. | P2 | Partiel (aperçu local sans requête) |
+| F-MSG-11 | Emojis personnalisés par serveur. | P3 | À faire |
+| F-MSG-12 | Webhooks entrants : publier dans un salon depuis un script par une URL secrète. | P3 | À faire |
+
+### 4.7 Recherche (F-SRCH)
+
+| Id | Exigence | Prio | État |
+| --- | --- | --- | --- |
+| F-SRCH-01 | Recherche plein texte (FTS5) limitée aux salons visibles, triée par pertinence ou par date, paginée. | P1 | Fait |
+| F-SRCH-02 | Filtres : auteur, salon, avant ou après une date, contient un fichier, un lien, une mention. | P2 | Partiel (salon seulement) |
+| F-SRCH-03 | Recherche dans les messages privés. | P2 | À faire |
+| F-SRCH-04 | Saut au message trouvé dans son contexte. | P1 | À faire |
+
+### 4.8 Amis et messages privés (F-SOC)
+
+| Id | Exigence | Prio | État |
+| --- | --- | --- | --- |
+| F-SOC-01 | Demandes d’ami, acceptation, refus, retrait, blocage. Un blocage masque les messages et empêche tout contact. | P1 | Fait |
+| F-SOC-02 | Messages privés à deux et en groupe (10 personnes au plus). | P1 | Fait |
+| F-SOC-03 | Mêmes fonctions qu’un salon dans les messages privés : édition, suppression, réponses, réactions, pièces jointes, état de lecture. | P1 | À faire |
+| F-SOC-04 | Gestion d’un groupe : nom, ajout et retrait de membres, départ. | P2 | À faire |
+| F-SOC-05 | Réglage de confidentialité : qui peut m’envoyer une demande d’ami ou un message privé. | P2 | À faire |
+| F-SOC-06 | Appel vocal en message privé. | P3 | À faire |
+
+### 4.9 Notifications (F-NOTIF)
+
+| Id | Exigence | Prio | État |
+| --- | --- | --- | --- |
+| F-NOTIF-01 | Badges de non-lus et de mentions sur les salons, les serveurs et les messages privés. | P1 | À faire |
+| F-NOTIF-02 | Notifications du système (navigateur ou bureau) pour les mentions et les messages privés, avec son. | P1 | À faire |
+| F-NOTIF-03 | Réglage par serveur et par salon : tout, mentions seulement, rien ; mise en sourdine temporaire. | P2 | À faire |
+| F-NOTIF-04 | Mode « ne pas déranger » qui coupe les notifications. | P2 | À faire |
+
+### 4.10 Voix (F-VOICE)
+
+| Id | Exigence | Prio | État |
+| --- | --- | --- | --- |
+| F-VOICE-01 | Rejoindre et quitter un salon vocal ; liste des participants visible de tout le serveur. | P1 | Fait |
+| F-VOICE-02 | Audio Opus par le relais média (SFU) du Pi, avec ICE-lite et DTLS-SRTP sur un port UDP unique. Le pair-à-pair actuel reste une solution de repli pour deux ou trois personnes. | P1 | Partiel (pair-à-pair seulement ; SFU sans ICE ni DTLS) |
+| F-VOICE-03 | Micro coupé, sourdine, indicateur de parole. | P1 | Fait |
+| F-VOICE-04 | Suppression de bruit, annulation d’écho, gain automatique (fournis par la pile WebRTC du client). | P1 | Fait (réglages du navigateur) |
+| F-VOICE-05 | Volume par participant de 0 à 200 %. | P1 | Fait (au-delà de 100 %, jamais essayé à l’oreille) |
+| F-VOICE-06 | Appuyer pour parler dans l’application ; raccourci global dans l’application de bureau. | P2 | À faire |
+| F-VOICE-07 | Choix des périphériques d’entrée et de sortie, test du micro. | P1 | À faire |
+| F-VOICE-08 | Indicateur de qualité réseau : ping, perte, gigue. | P2 | À faire |
+| F-VOICE-09 | Modération vocale : rendre muet, mettre en sourdine, déplacer, déconnecter un participant. | P2 | À faire |
+| F-VOICE-10 | Relais TURN optionnel pour les réseaux qui bloquent l’UDP. | P2 | À faire |
+| F-VOICE-11 | Reconnexion automatique après une coupure réseau, sans action de l’utilisateur. | P1 | Fait |
+
+### 4.11 Partage d’écran et vidéo (F-STREAM)
+
+| Id | Exigence | Prio | État |
+| --- | --- | --- | --- |
+| F-STREAM-01 | Partage d’un écran ou d’une fenêtre en 720p30 vers un salon vocal, par le SFU. | P1 | Partiel (aperçu local et badge `LIVE`) |
+| F-STREAM-02 | Spectateurs : choisir quel partage regarder, plein écran, plusieurs partages simultanés dans un salon. | P1 | À faire |
+| F-STREAM-03 | 1080p30 à 6 Mbit/s avec simulcast (2 ou 3 couches) et contrôle de congestion (TWCC, NACK, PLI). | P2 | À faire |
+| F-STREAM-04 | Caméra. | P2 | À faire |
+| F-STREAM-05 | Partage de l’audio du système. | P3 | À faire |
+| F-STREAM-06 | 1080p60. | P3 | À faire |
+
+### 4.12 Modération (F-MOD)
+
+| Id | Exigence | Prio | État |
+| --- | --- | --- | --- |
+| F-MOD-01 | Expulser un membre. | P1 | À faire |
+| F-MOD-02 | Bannir un membre, avec motif et suppression optionnelle de ses messages récents ; liste et levée des bannissements. | P1 | À faire |
+| F-MOD-03 | Exclusion temporaire : le membre ne peut plus écrire ni parler pendant une durée choisie. | P2 | À faire |
+| F-MOD-04 | Journal d’audit par serveur : qui a fait quoi, quand, sur qui, avec quel motif. | P1 | À faire |
+| F-MOD-05 | Suppression en masse de messages. | P2 | À faire |
+| F-MOD-06 | Signalement d’un message ou d’un utilisateur aux modérateurs du serveur ou à l’administrateur. | P2 | À faire |
+| F-MOD-07 | Filtre automatique : mots interdits, limite de mentions par message. | P3 | À faire |
+
+### 4.13 Administration de l’instance (F-ADM)
+
+| Id | Exigence | Prio | État |
+| --- | --- | --- | --- |
+| F-ADM-01 | Compte administrateur créé à l’installation par une commande du serveur. | P1 | À faire |
+| F-ADM-02 | Page d’administration : réglages de l’instance, liste des comptes, suspension, réinitialisation d’un mot de passe. | P1 | À faire |
+| F-ADM-03 | Quotas : taille maximale d’un fichier, espace total par utilisateur, nombre de serveurs créés par utilisateur. | P2 | Partiel (taille par fichier fixe à 10 Mio) |
+| F-ADM-04 | Sauvegarde et restauration de la base et des fichiers par une commande, planifiable. | P1 | À faire |
+| F-ADM-05 | Mise à jour sans perte : migrations appliquées au démarrage, sauvegarde automatique juste avant. | P1 | Partiel (migrations seulement) |
+| F-ADM-06 | Purge des sessions expirées et des fichiers orphelins ; durées de conservation réglables. | P1 | À faire |
+| F-ADM-07 | Santé et métriques : `/health`, `/metrics` Prometheus réservé à l’administrateur ou au réseau local, tableau de bord Grafana fourni en exemple. | P2 | Partiel (métriques publiques, pas de tableau de bord) |
+
+### 4.14 Clients (F-CLI)
+
+| Id | Exigence | Prio | État |
+| --- | --- | --- | --- |
+| F-CLI-01 | Client web servi par le Pi, utilisable dans Chrome, Edge et Firefox récents. | P1 | Fait |
+| F-CLI-02 | Application de bureau Windows : le client web dans Tauri 2, avec notifications natives, démarrage avec le système et raccourci global d’appui pour parler. | P2 | À faire (Tauri désactivé) |
+| F-CLI-03 | Application de bureau Linux et macOS. | P3 | À faire |
+| F-CLI-04 | Interface adaptée aux petits écrans (navigateur mobile), sans application mobile. | P2 | À faire |
+| F-CLI-05 | Paramètres utilisateur : thème clair ou sombre, taille du texte, langue, raccourcis clavier. | P2 | À faire |
+| F-CLI-06 | Client en ligne de commande pour les tests, couvrant toutes les routes. | P2 | Partiel (routes du MVP seulement) |
+| F-CLI-07 | Mode hors ligne dégradé : bannière de reconnexion, messages en attente renvoyés à la reconnexion. | P2 | Partiel (reconnexion automatique et état affiché dans les paramètres) |
+
+## 5. Exigences non fonctionnelles
+
+### 5.1 Performance et capacité (N-PERF)
+
+Les cibles de la section 1 s’appliquent. S’y ajoutent :
+
+- N-PERF-01 : première page du client web affichée en moins de 2 s sur le réseau local ; paquet JavaScript compressé de moins de 500 Kio.
+- N-PERF-02 : ouverture d’un salon de 10 000 messages en moins de 300 ms (pagination de 50 messages).
+- N-PERF-03 : recherche sur 100 000 messages en moins de 200 ms au 95e centile.
+- N-PERF-04 : le chemin média n’alloue pas de mémoire à chaque paquet.
+
+### 5.2 Fiabilité (N-FIAB)
+
+- N-FIAB-01 : reprise de session du gateway avec rejeu des événements manqués ; repli sur un rechargement complet de l’état si la reprise est refusée.
+- N-FIAB-02 : une connexion gateway sans battement de cœur est fermée après deux intervalles.
+- N-FIAB-03 : un client trop lent pour le flux d’événements est déconnecté proprement et invité à reprendre, sans perte silencieuse.
+- N-FIAB-04 : chaque écriture sur plusieurs tables se fait dans une seule transaction.
+- N-FIAB-05 : redémarrage automatique par systemd ; le relais média redémarre seul sans couper le texte.
+- N-FIAB-06 : aucune perte de données après une coupure de courant (SQLite en mode WAL, synchronisation `NORMAL` au minimum).
+
+### 5.3 Sécurité (N-SEC)
+
+Un serveur exposé sur Internet depuis un réseau domestique est durci dès la version 1.0.
+
+| Id | Exigence | État |
+| --- | --- | --- |
+| N-SEC-01 | TLS 1.3 sur l’API et le gateway (Caddy et Let’s Encrypt) ; DTLS-SRTP sur tout le média, y compris par le SFU. | Partiel |
+| N-SEC-02 | Jetons de session stockés hachés en base ; sessions expirées purgées. | À faire |
+| N-SEC-03 | Permissions vérifiées côté serveur pour chaque action ; une ressource inaccessible répond 404, une action interdite 403. | Fait |
+| N-SEC-04 | Validation de chaque champ ; taille maximale des messages et des trames ; noms de fichiers générés par le serveur. | Fait |
+| N-SEC-05 | Fichiers : type vérifié sur le contenu, images ré-encodées sans métadonnées, envoi en flux sans tout charger en mémoire, servis avec `Content-Disposition` et `X-Content-Type-Options: nosniff`. | À faire |
+| N-SEC-06 | Accès aux fichiers par URL signée à durée limitée, pour que les balises `<img>` fonctionnent sans exposer le jeton de session. | À faire |
+| N-SEC-07 | Politique CORS limitée à l’origine de l’instance ; en-têtes de sécurité (CSP stricte, HSTS, `frame-ancestors`). | À faire |
+| N-SEC-08 | Limitation de débit par compte et par adresse réelle du client derrière le proxy ; plafond de connexions gateway. | Partiel |
+| N-SEC-09 | Journaux sans données personnelles ni secrets : codes d’invitation, termes de recherche et jetons masqués. | À faire |
+| N-SEC-10 | `cargo audit` et `cargo deny` bloquants en CI ; mises à jour de dépendances au moins mensuelles. | Partiel (non bloquants) |
+| N-SEC-11 | Pi : pare-feu limité aux ports 443 et au port UDP média, SSH par clé uniquement, fail2ban. | À faire (documenté, jamais appliqué) |
+| N-SEC-12 | Secrets par variables d’environnement ou fichier hors dépôt, droits de fichier restreints. | Partiel (`.env` hors dépôt, droits non fixés) |
+
+### 5.4 Confidentialité (N-CONF)
+
+- N-CONF-01 : export et suppression des données d’un compte (F-AUTH-09, F-AUTH-10).
+- N-CONF-02 : durées de conservation réglables pour les messages, les fichiers et les journaux.
+- N-CONF-03 : page « confidentialité » de l’instance, modifiable par l’administrateur.
+- N-CONF-04 : aucune donnée envoyée à un service tiers par défaut ; un serveur STUN ou TURN externe n’est utilisé que s’il est configuré.
+
+### 5.5 Ergonomie et accessibilité (N-UX)
+
+- N-UX-01 : tout se fait au clavier ; ordre de tabulation logique ; raccourcis documentés.
+- N-UX-02 : contrastes conformes à WCAG 2.1 niveau AA, dans les deux thèmes.
+- N-UX-03 : éléments interactifs étiquetés pour les lecteurs d’écran ; annonces des nouveaux messages dans une région `aria-live`.
+- N-UX-04 : interface en français, textes regroupés pour permettre l’anglais en P2.
+- N-UX-05 : chaque erreur du serveur est montrée en clair, sans perte de la saisie en cours.
+
+### 5.6 Compatibilité (N-COMP)
+
+- Serveur : Raspberry Pi OS Lite 64 bits (Debian 12 ou plus), `aarch64-unknown-linux-gnu` ; aussi Linux x86_64 pour le développement.
+- Client web : deux dernières versions de Chrome, Edge et Firefox ; Safari en P3.
+- Bureau : Windows 10 et 11 ; Linux et macOS en P3.
+
+### 5.7 Maintenabilité et qualité (N-QUAL)
+
+- N-QUAL-01 : workspace Cargo organisé selon les règles de `docs/architecture.md` ; `rcord-proto` ne dépend d’aucune autre crate du workspace.
+- N-QUAL-02 : `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `tsc --noEmit` et `vite build` passent en CI à chaque commit sur `main`.
+- N-QUAL-03 : conventions de code du projet : aucun commentaire dans le code, aucun stub (`todo!`, `unimplemented!`, fonction factice), code complet.
+- N-QUAL-04 : protocole versionné (`/api/v1`, version du gateway) et documenté dans `docs/protocol/` ; une rupture de compatibilité change de version.
+- N-QUAL-05 : migrations SQL numérotées, jamais modifiées après publication.
+- N-QUAL-06 : chaque route a au moins un test d’intégration, chaque règle de permission un test unitaire.
+
+## 6. Architecture et choix techniques
+
+**Vue d’ensemble.** Monolithe modulaire sans service externe, deux binaires Rust sur le Pi :
+
+| Composant | Rôle | Protocole | Technologie |
+| --- | --- | --- | --- |
+| `rcord-server` | API REST, gateway temps réel, fichiers, client web | HTTPS + JSON, WebSocket sur TLS | axum, tokio, tower |
+| `rcord-voice` | Relais média (SFU) : transmet les paquets RTP sans les décoder | UDP, ICE-lite, DTLS-SRTP | str0m, routage RTP maison |
+| Base de données | Comptes, serveurs, messages, index de recherche | Fichier local | SQLite en mode WAL, sqlx, FTS5 |
+| Stockage | Pièces jointes, avatars, miniatures | Système de fichiers | tokio::fs, SSD USB |
+| Proxy | TLS, certificats, compression | HTTPS | Caddy |
+| Client | Interface, capture audio et écran | HTTPS, WSS, WebRTC | Svelte 5, TypeScript, Vite ; Tauri 2 pour le bureau |
+
+Séparer la voix permet de lui donner une priorité temps réel et de la redémarrer seule. `rcord-server` et `rcord-voice` ne partagent que `rcord-proto` et `rcord-common` ; ils communiquent par un jeton vocal signé (HMAC-SHA256).
+
+**Parcours d’un appel vocal.**
+
+1. Le client demande à rejoindre le salon (`POST /api/v1/voice/join` ou gateway).
+2. Le serveur vérifie les permissions et répond avec l’adresse du SFU et un jeton à usage unique.
+3. Le client négocie WebRTC (SDP, ICE, DTLS) avec le SFU par le gateway.
+4. L’audio Opus part en trames de 10 à 20 ms ; le SFU le redistribue aux autres participants par SSRC.
+
+**Choix techniques.**
+
+| Besoin | Choix | Raison |
+| --- | --- | --- |
+| Exécution et HTTP | tokio, axum, tower | Écosystème tower pour les limites de débit et les journaux |
+| Base de données | SQLite (WAL, FTS5) par sqlx | Aucun service lourd sur le Pi ; migration vers PostgreSQL possible |
+| Sérialisation | JSON | Lisible pour le débogage ; un format binaire n’est étudié que si une mesure le justifie |
+| Authentification | Argon2id, sessions opaques en base | Révocation immédiate, contrairement aux JWT |
+| TLS | Caddy en proxy, rustls côté Rust | Certificats Let’s Encrypt automatiques |
+| Relais média | str0m (Rust pur), avec un backend cryptographique Rust pur ou compatible MSVC | ICE, DTLS, SRTP, RTCP sans dépendance native ni installation système (ni OpenSSL, ni NASM, ni CMake), pour que la compilation locale sous Windows ne casse jamais ; routage RTP gardé maison |
+| Audio et vidéo côté client | Pile WebRTC du navigateur ou de la webview | Opus, annulation d’écho, suppression de bruit, encodeurs matériels H.264 ou VP8 fournis sans code natif |
+| Client | Svelte 5, TypeScript ; Tauri 2 pour le bureau | Interface rapide à produire, même code pour le web et le bureau |
+| Observabilité | tracing, métriques Prometheus | Mesurer latence et CPU sur le Pi |
+| Compilation | cross ou cargo-zigbuild vers `aarch64-unknown-linux-gnu` | Compiler sur le Pi prend plusieurs fois plus de temps |
+| Tests | cargo test, criterion, Playwright ou Puppeteer, tc netem | Unitaires, intégration, bout en bout, réseau dégradé |
+
+L’arborescence réelle du dépôt est décrite dans `ETAT_PROJET.md` (section 4) et `docs/architecture.md`.
+
+**Conception de la voix pour la faible latence.** Le SFU ne décode ni ne transcode jamais.
+
+| Étape | Ordre de grandeur | Levier |
+| --- | --- | --- |
+| Capture audio | 5 à 20 ms | Tampons courts de la pile WebRTC |
+| Encodage Opus | 10 à 20 ms | Trames de 10 à 20 ms, FEC et DTX |
+| Réseau | RTT du trajet | Serveur proche, UDP, marquage DSCP EF |
+| Relais | < 1 ms | Transmission par SSRC, tampons préalloués, `recvmmsg` et `sendmmsg` |
+| Tampon de gigue | 20 à 60 ms | Taille adaptative |
+| Décodage et lecture | 10 à 20 ms | Correction de perte (PLC) |
+
+Vidéo : encodage matériel chez l’émetteur, simulcast en 2 ou 3 couches, choix de la couche par spectateur selon l’estimation TWCC, retransmission NACK et demande d’image clé PLI.
+
+## 7. Contraintes du Raspberry Pi 4
+
+| Contrainte | Impact | Parade |
+| --- | --- | --- |
+| Cortex-A72, 4 cœurs à 1,5 GHz, sans extensions cryptographiques ARMv8 | SRTP et TLS en logiciel, plus coûteux que sur un PC | Mesurer le débit de chiffrement dès le jalon voix |
+| 2, 4 ou 8 Go de mémoire | Pas de place pour des services lourds | Empreinte < 300 Mo ; ni Redis, ni JVM, ni Node côté serveur |
+| microSD lente et sujette à l’usure | Écritures lentes, risque de panne | SSD USB 3 obligatoire ; écritures groupées |
+| Wi-Fi | Gigue | Ethernet Gigabit obligatoire |
+| Température | Bridage vers 80 °C, latence irrégulière | Dissipateur et ventilateur ; surveiller `vcgencmd get_throttled` |
+| Alimentation | Coupures en cas de sous-tension | Alimentation officielle 5 V 3 A |
+| Tampons réseau du noyau | Pertes UDP sous charge | Augmenter `net.core.rmem_max` et `wmem_max` ; gouverneur `performance` |
+| Bande montante de la box | 5 spectateurs à 6 Mbit/s demandent 30 Mbit/s montants | Simulcast ; limiter le nombre de spectateurs selon la bande mesurée |
+
+Système conseillé : Raspberry Pi OS Lite 64 bits, services lancés par systemd, sans interface graphique.
+
+## 8. Décisions structurantes
+
+Ces décisions découlent de ce que l’existant a appris. L’auteur les a toutes validées le 11 novembre 2026 ; elles font foi. Celles qui demandent du code (D1, D4, D5) s’appliquent au jalon indiqué ; d’ici là le code existant décrit le comportement réel.
+
+| N° | Décision | Statut | Conséquence |
+| --- | --- | --- | --- |
+| D1 | La voix des clients web passe par le SFU ; le pair-à-pair n’est gardé qu’en repli pour deux ou trois personnes. | Validée (jalon J3) | `rcord-voice` adopte str0m (ICE-lite, DTLS-SRTP). Remplace la décision du 11 novembre qui réservait le SFU aux clients natifs. Contrainte posée à la validation : str0m s’utilise avec un backend cryptographique Rust pur ou compatible MSVC, sans aucune installation système externe (ni OpenSSL, ni NASM, ni CMake), pour ne jamais casser la compilation locale sous Windows. Le backend est choisi au début de J3 et retenu seulement si `cargo check --workspace` passe du premier coup sur le poste Windows. |
+| D2 | Abandon du pipeline audio natif (`cpal`, Opus en Rust) au profit de la pile WebRTC du client. | Validée | Les briques audio de `rcord-client-core` (gigue, VAD, AGC) restent dans le dépôt sans être branchées. Le risque « latence audio côté client » baisse. |
+| D3 | L’application de bureau est le client web dans Tauri 2, activée seulement quand sa compilation est fiable sur la machine de développement. | Validée (jalon J7) | Le client web est livré en premier ; le bureau passe en P2. |
+| D4 | Les identifiants passent en chaînes JSON dans la version 1.0 du protocole. | Validée (jalon J1) | Supprime la conversion dans `api.ts` ; rupture de compatibilité à faire avant toute ouverture de l’instance. |
+| D5 | Un rôle « tout le monde » réel en base remplace la convention « identifiant de la guilde ». | Validée (jalon J1) | Nouvelle migration, adaptation de `roles.rs` et des réglages de salon. |
+| D6 | JSON seul ; MessagePack abandonné sauf mesure contraire. | Validée | Simplifie le protocole et le débogage. |
+| D7 | Les huit choix pris pendant la passe « fonctionnalités sociales » (section 8 de `ETAT_PROJET.md`). | Validée | Ce sont des règles du protocole. Le troisième choix (réglage de salon visant l’identifiant de la guilde, sans rôle « tout le monde » en base) est remplacé par D5 dès J1. |
+
+## 9. Risques
+
+| Risque | Pourquoi | Parade | Niveau |
+| --- | --- | --- | --- |
+| Périmètre trop large | Discord représente des années de travail d’équipes entières | Priorités P1, P2, P3 et ligne de coupe du planning (section 11) | Élevé |
+| SFU WebRTC | ICE, DTLS, SRTP, RTCP et TWCC sont complexes | str0m au lieu de tout réécrire ; essai d’abord avec un seul salon et l’audio | Élevé |
+| Backend cryptographique de str0m | Un backend qui exige OpenSSL, NASM ou CMake casserait la compilation sous Windows | Backend Rust pur ou compatible MSVC uniquement (D1) ; `cargo check` sur le poste Windows avant d’adopter la dépendance | Moyen |
+| Congestion et simulcast | Adapter le débit sans coupure ni image figée | TWCC et simulcast ; tests avec tc netem | Élevé |
+| Binaires de test bloqués par intermittence sur le poste Windows | La stratégie de contrôle d’application a déjà bloqué des binaires fraîchement compilés (erreur 4551) | `cargo test --workspace` passe sous Windows depuis le 11 novembre (174 tests) et se lance à la fin de chaque passe ; en cas de blocage, relancer, puis s’appuyer sur la CI Linux ; aucune fonction marquée finie sans test exécuté | Faible |
+| Travail non vérifié qui s’accumule | Une partie de l’interface n’a été essayée que contre un faux serveur | Premier jalon consacré à la consolidation ; essai de l’interface contre le vrai serveur | Moyen |
+| WebRTC dans la webview Linux | Prise en charge partielle par WebKitGTK | Bureau Windows d’abord ; navigateur sous Linux | Moyen |
+| NAT et UDP bloqué | Beaucoup de box bloquent l’UDP entrant | Port UDP unique, ICE-lite, TURN optionnel, IPv6 | Moyen |
+| Performances du Pi | Chiffrement logiciel, limites thermiques | Mesures dès le jalon voix ; refroidissement actif | Moyen |
+| Ordre et reprise des événements | Les reconnexions peuvent perdre ou dupliquer | Numéro de séquence, tampon de rejeu, identifiants snowflake | Moyen |
+| Comparaison honnête avec Discord | Réseau, matériel et réglages faussent la mesure | Protocole de `docs/benchmarks.md` | Moyen |
+| Sécurité d’une instance ouverte | Comptes et fichiers d’inconnus | Jalon sécurité avant toute ouverture ; inscription sur invitation par défaut | Moyen |
+| Cadre légal | Les conditions de Discord limitent l’ingénierie inverse | Protocole propre, aucune connexion à Discord, aucune ressource reprise | Faible |
+
+## 10. Tests et critères d’acceptation
+
+**Stratégie de test.**
+
+| Type | Outil | Ce qu’on vérifie |
+| --- | --- | --- |
+| Unitaires | cargo test | Permissions, identifiants, Markdown, routage RTP, règles de validation |
+| Intégration | `crates/rcord-server/tests/`, SQLite en mémoire | Chaque route, chaque événement gateway, chaque refus de permission |
+| Bout en bout | Navigateur sans interface contre le vrai serveur | Parcours complets : inscription, serveur, messages, voix, partage d’écran |
+| Charge | `tools/loadtest` | Connexions et messages par seconde sur le Pi |
+| Performance | criterion | Coût par paquet du relais, chiffrement SRTP |
+| Réseau dégradé | tc netem | 30 ms de délai, 1 à 5 % de perte, gigue |
+| Latence vocale | Enregistrement simultané du micro et de la sortie | Latence bouche-à-oreille réelle |
+| Stream | `getStats` WebRTC | Débit, images par seconde, pertes, résolution |
+| Sécurité | cargo audit, cargo deny, revue des points N-SEC | Vulnérabilités connues, licences, durcissement |
+
+Protocole de comparaison avec Discord : mêmes deux PC, même réseau, même casque, même micro, 20 mesures par configuration, médiane et écart publiés.
+
+**Définition de « terminé » pour une exigence.** Le code est sur `main` ; les tests correspondants ont été **exécutés** et passent en CI ; la documentation du protocole est à jour ; l’interface expose la fonction si elle concerne l’utilisateur ; `ETAT_PROJET.md` est mis à jour.
+
+**Critères d’acceptation de la version 1.0.**
+
+1. Toutes les exigences P1 sont terminées au sens ci-dessus.
+2. Trois personnes utilisent l’instance pendant une semaine sans perte de données ni intervention sur le Pi.
+3. Deux utilisateurs échangent des messages en temps réel, avec reprise après coupure réseau et sans perte ni doublon.
+4. Un salon vocal de 6 personnes passant par le SFU tient 30 minutes sans coupure ; la latence en réseau local est mesurée et publiée.
+5. Un partage d’écran 720p30 est regardé par 3 spectateurs pendant 15 minutes.
+6. Le serveur tient 200 connexions gateway avec un CPU du Pi sous 50 %.
+7. Le serveur redémarre seul après une coupure de courant ; une restauration depuis une sauvegarde est réussie.
+8. La revue de sécurité ne laisse aucun point N-SEC P1 ouvert.
+9. Une personne extérieure au projet déploie l’instance sur un Pi en suivant la documentation.
+
+## 11. Planning par jalons
+
+Les phases 0 à 2 de la version 1.0 sont faites ; les phases 3 (voix) et 5 (durcissement) sont partielles. Le planning reprend à partir de là. Les durées sont des estimations pour une personne, à ajuster à la date de rendu.
+
+| Jalon | Contenu | Livrable | Durée |
+| --- | --- | --- | --- |
+| J1 Consolidation | Exécuter tous les tests et corriger (fait le 11 novembre : 174 passés sur `fb242d9`) ; trancher D1 à D7 (fait le 11 novembre) ; appliquer D4 et D5 ; F-SRV-02 à 04, F-CHAN-02, F-ROLE-02 ; événements gateway manquants (arrivée d’un membre, rôles, profils, réglages de salon) ; N-FIAB-01 à 03. | CI verte avec tests exécutés ; API serveurs et salons complète | 1,5 semaine |
+| J2 Messagerie complète | F-MSG-04 à 06 et 09, F-SOC-03, F-NOTIF-01 et 02, F-CHAN-05, F-SRCH-04, N-SEC-05 et 06. | Messagerie utilisable au quotidien | 2,5 semaines |
+| J3 Voix par le SFU | str0m dans `rcord-voice` avec un backend cryptographique Rust pur ou compatible MSVC (ni OpenSSL, ni NASM, ni CMake), ICE-lite et DTLS-SRTP sur un port UDP, bascule du client web, F-VOICE-07 à 09, mesures de chiffrement sur le Pi, premier relevé de latence. | Salon vocal de 6 personnes par le SFU | 4 semaines |
+| J4 Partage d’écran | F-STREAM-01 et 02 en 720p30, puis F-STREAM-03 si le temps le permet. | Stream 720p30, puis 1080p30 | 2,5 semaines |
+| J5 Modération et administration | F-MOD-01 à 04, F-ADM-01 à 06, F-AUTH-04, 05 et 09. | Instance qu’on peut ouvrir à des inconnus | 2 semaines |
+| J6 Sécurité et déploiement | Points N-SEC restants, F-AUTH-06 à 08, déploiement réel sur le Pi (systemd, Caddy, pare-feu), test de charge, sauvegarde et restauration. | Serveur stable, déployé et documenté | 2 semaines |
+| J7 Bureau et finition | F-CLI-02, F-VOICE-06, F-NOTIF-03 et 04, N-UX-01 à 03, F-CLI-04. | Application de bureau Windows | 1,5 semaine |
+| J8 Mesures et rapport | Benchmarks de `docs/benchmarks.md` sur le Pi, comparaison avec Discord, essai d’une semaine, démonstration. | Rapport final et démonstration | 1 semaine |
+
+Total estimé : environ 17 semaines.
+
+**Ligne de coupe.** Si le temps manque, l’ordre de renoncement est : P3, puis J7, puis F-STREAM-03 et suivants, puis les P2 de J5 et J6. J1, J3, la partie P1 de J5, J6 et J8 ne sont jamais coupés : sans eux, l’application n’est ni utilisable par un groupe réel ni évaluable.
+
+## 12. Livrables
+
+1. Dépôt Git avec le code, la CI verte et l’historique des jalons.
+2. Binaires `aarch64` de `rcord-server` et `rcord-voice`, et le client web compilé.
+3. Installateur Windows de l’application de bureau (si J7 est réalisé).
+4. Documentation : ce cahier des charges, `docs/architecture.md`, `docs/protocol/`, guide de déploiement sur le Pi, guide d’administration, guide de l’utilisateur.
+5. Rapport de mesures avec la comparaison à Discord.
+6. Démonstration sur un Raspberry Pi 4.
+
+## 13. Hors périmètre
+
+- Application mobile native ; seul le navigateur mobile est visé (F-CLI-04).
+- Fédération entre instances, découverte de serveurs publics.
+- Plateforme de bots et boutique d’extensions ; seuls les webhooks entrants sont envisagés (F-MSG-12).
+- Monétisation, abonnements, comptes payants.
+- Répartition sur plusieurs machines, haute disponibilité.
+- Chiffrement de bout en bout des messages ; celui de la voix (insertable streams) peut être étudié après la version 1.0.
+- Envoi d’e-mails ; une passerelle SMTP optionnelle pourra être ajoutée plus tard.
+
+## 14. Glossaire
+
+| Terme | Sens |
+| --- | --- |
+| Serveur, guilde | Espace communautaire regroupant des salons et des membres ; `guild` dans le code |
+| Salon | Canal texte, vocal, ou catégorie qui en regroupe d’autres |
+| Gateway | Connexion WebSocket qui pousse les événements temps réel au client |
+| Opcode | Type d’une trame du gateway |
+| Snowflake | Identifiant de 64 bits qui encode la date de création |
+| Rôle | Ensemble de permissions attribué à des membres, ordonné par position |
+| Réglage de salon | Permissions ajoutées ou retirées à un rôle ou un membre dans un salon (`overwrite`) |
+| SFU | Relais média qui reçoit les flux de chaque participant et les redistribue sans les décoder |
+| ICE-lite, DTLS-SRTP | Établissement de la connexion WebRTC et chiffrement du média |
+| TWCC, NACK, PLI | Retours RTCP pour estimer la bande, demander une retransmission, demander une image clé |
+| Simulcast | Envoi d’une même vidéo en plusieurs qualités pour que le relais choisisse par spectateur |
+| FTS5 | Moteur de recherche plein texte de SQLite |
