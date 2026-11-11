@@ -1,16 +1,28 @@
+use super::users::web_url;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::{presence, voice_state};
 use crate::state::AppState;
+use crate::storage::local_fs;
 use axum::extract::{Path, State};
 use axum::Json;
-use rcord_db::repos::{channels, guilds};
-use rcord_proto::gateway::GuildCreateEvent;
+use rcord_db::repos::{guilds, users};
+use rcord_proto::gateway::{
+    GuildCreateEvent, GuildDeleteEvent, GuildMemberAddEvent, GuildMemberRemoveEvent, GUILD_DELETE,
+    GUILD_MEMBER_ADD, GUILD_MEMBER_REMOVE, GUILD_UPDATE,
+};
 use rcord_proto::ids::{GuildId, UserId};
-use rcord_proto::rest::{Channel, ChannelType, CreateGuildRequest, Guild, User};
+use rcord_proto::rest::{
+    Channel, ChannelType, CreateGuildRequest, Guild, TransferOwnershipRequest, UpdateGuildRequest,
+    User,
+};
 use rcord_proto::Permissions;
+use std::time::Duration;
 
 const NAME_MAX_CHARS: usize = 64;
+const CHANGE_LIMIT: u32 = 30;
+const CHANGE_WINDOW: Duration = Duration::from_secs(60);
 
 pub(super) fn validated_name(raw: &str) -> AppResult<String> {
     let name = raw.trim();
@@ -50,6 +62,48 @@ pub(super) async fn require_permission(
     }
 }
 
+async fn owned_guild(state: &AppState, guild_id: GuildId, user_id: UserId) -> AppResult<Guild> {
+    require_member(state, guild_id, user_id).await?;
+    let guild = guilds::get(&state.db.pool, guild_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if guild.owner_id == user_id {
+        Ok(guild)
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+fn throttle_changes(state: &AppState, user_id: UserId) -> AppResult<()> {
+    state.throttle(
+        &format!("guild-change:{user_id}"),
+        CHANGE_LIMIT,
+        CHANGE_WINDOW,
+    )
+}
+
+fn validated_update(body: UpdateGuildRequest) -> AppResult<UpdateGuildRequest> {
+    if body.is_empty() {
+        return Err(AppError::BadRequest("name or icon_url is required".into()));
+    }
+    let name = match body.name {
+        Some(name) => Some(validated_name(&name)?),
+        None => None,
+    };
+    Ok(UpdateGuildRequest {
+        name,
+        icon_url: web_url("icon_url", body.icon_url)?,
+    })
+}
+
+fn announce_update(state: &AppState, guild: &Guild) {
+    let _ = state.events.send(GatewayEvent::guild(
+        guild.id,
+        GUILD_UPDATE,
+        GatewayEvent::payload(guild),
+    ));
+}
+
 pub async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Guild>>> {
     Ok(Json(guilds::list_for_user(&state.db.pool, user.id).await?))
 }
@@ -64,8 +118,8 @@ pub async fn create(
         id: state.next_id().await,
         name,
         owner_id: user.id,
+        icon_url: None,
     };
-    guilds::insert(&state.db.pool, &guild).await?;
     let general = Channel {
         id: state.next_id().await,
         guild_id: guild.id,
@@ -74,7 +128,6 @@ pub async fn create(
         parent_id: None,
         position: 0,
     };
-    channels::insert(&state.db.pool, &general).await?;
     let voice = Channel {
         id: state.next_id().await,
         guild_id: guild.id,
@@ -83,8 +136,9 @@ pub async fn create(
         parent_id: None,
         position: 1,
     };
-    channels::insert(&state.db.pool, &voice).await?;
-    announce_membership(&state, user.id, &guild, vec![general, voice]);
+    let defaults = vec![general, voice];
+    guilds::create(&state.db.pool, &guild, &defaults).await?;
+    announce_membership(&state, user.id, &guild, defaults);
     Ok(Json(guild))
 }
 
@@ -102,7 +156,20 @@ pub(super) fn announce_membership(
         user_id,
         guild.id,
         "GUILD_CREATE",
-        serde_json::to_value(&payload).unwrap_or_default(),
+        GatewayEvent::payload(&payload),
+    ));
+}
+
+pub(super) fn announce_arrival(state: &AppState, guild_id: GuildId, user: User) {
+    let payload = GuildMemberAddEvent {
+        guild_id,
+        status: presence::visible(user.id),
+        user,
+    };
+    let _ = state.events.send(GatewayEvent::guild(
+        guild_id,
+        GUILD_MEMBER_ADD,
+        GatewayEvent::payload(&payload),
     ));
 }
 
@@ -119,6 +186,101 @@ pub async fn get(
     Ok(Json(guild))
 }
 
+pub async fn update(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+    Json(body): Json<UpdateGuildRequest>,
+) -> AppResult<Json<Guild>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
+    let update = validated_update(body)?;
+    throttle_changes(&state, user.id)?;
+    let icon_url = update.icon_url.as_ref().map(|icon| icon.as_deref());
+    let guild = guilds::update(&state.db.pool, guild_id, update.name.as_deref(), icon_url)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    announce_update(&state, &guild);
+    Ok(Json(guild))
+}
+
+pub async fn remove(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+) -> AppResult<&'static str> {
+    let guild = owned_guild(&state, GuildId::from_u64(guild_id), user.id).await?;
+    throttle_changes(&state, user.id)?;
+    let stored = guilds::delete(&state.db.pool, guild.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    state.voice.leave_guild(guild.id);
+    let _ = state.events.send(GatewayEvent::closed(
+        guild.id,
+        GUILD_DELETE,
+        GatewayEvent::payload(&GuildDeleteEvent { id: guild.id }),
+    ));
+    local_fs::remove_all(&state.config.attachment_dir, &stored).await;
+    Ok("ok")
+}
+
+pub async fn transfer(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+    Json(body): Json<TransferOwnershipRequest>,
+) -> AppResult<Json<Guild>> {
+    let guild = owned_guild(&state, GuildId::from_u64(guild_id), user.id).await?;
+    if body.user_id == user.id {
+        return Err(AppError::BadRequest(
+            "user_id must name another member of the guild".into(),
+        ));
+    }
+    throttle_changes(&state, user.id)?;
+    let transferred = guilds::transfer_ownership(&state.db.pool, guild.id, user.id, body.user_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    announce_update(&state, &transferred);
+    Ok(Json(transferred))
+}
+
+pub async fn leave(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+) -> AppResult<&'static str> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_member(&state, guild_id, user.id).await?;
+    let guild = guilds::get(&state.db.pool, guild_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if guild.owner_id == user.id {
+        return Err(AppError::BadRequest(
+            "the owner must transfer ownership or delete the guild before leaving".into(),
+        ));
+    }
+    throttle_changes(&state, user.id)?;
+    if !guilds::remove_member(&state.db.pool, guild_id, user.id).await? {
+        return Err(AppError::NotFound);
+    }
+    let _ = state.events.send(GatewayEvent::left(
+        user.id,
+        guild_id,
+        GUILD_DELETE,
+        GatewayEvent::payload(&GuildDeleteEvent { id: guild_id }),
+    ));
+    voice_state::leave_guild_member(&state, guild_id, user.id);
+    let _ = state.events.send(GatewayEvent::guild(
+        guild_id,
+        GUILD_MEMBER_REMOVE,
+        GatewayEvent::payload(&GuildMemberRemoveEvent {
+            guild_id,
+            user_id: user.id,
+        }),
+    ));
+    Ok("ok")
+}
+
 pub async fn members(
     State(state): State<AppState>,
     user: AuthUser,
@@ -127,6 +289,12 @@ pub async fn members(
     let guild_id = GuildId::from_u64(guild_id);
     require_member(&state, guild_id, user.id).await?;
     Ok(Json(guilds::list_members(&state.db.pool, guild_id).await?))
+}
+
+pub(super) async fn known_user(state: &AppState, user_id: UserId) -> AppResult<User> {
+    users::find_by_id(&state.db.pool, user_id)
+        .await?
+        .ok_or(AppError::NotFound)
 }
 
 #[cfg(test)]
@@ -144,5 +312,49 @@ mod tests {
         assert!(is_rejected(""));
         assert!(is_rejected(" \t "));
         assert!(is_rejected(&"é".repeat(65)));
+    }
+
+    #[test]
+    fn guild_updates_need_a_field_and_validate_each_one() {
+        let renamed = validated_update(UpdateGuildRequest {
+            name: Some("  Annexe ".into()),
+            icon_url: None,
+        })
+        .expect("rename");
+        assert_eq!(renamed.name.as_deref(), Some("Annexe"));
+        assert_eq!(renamed.icon_url, None);
+
+        let iconed = validated_update(UpdateGuildRequest {
+            name: None,
+            icon_url: Some(Some(" https://cdn.example.org/icon.png ".into())),
+        })
+        .expect("icon");
+        assert_eq!(
+            iconed.icon_url,
+            Some(Some("https://cdn.example.org/icon.png".into()))
+        );
+        let cleared = validated_update(UpdateGuildRequest {
+            name: None,
+            icon_url: Some(None),
+        })
+        .expect("icon removal");
+        assert_eq!(cleared.icon_url, Some(None));
+
+        for invalid in [
+            UpdateGuildRequest::default(),
+            UpdateGuildRequest {
+                name: Some("   ".into()),
+                icon_url: None,
+            },
+            UpdateGuildRequest {
+                name: None,
+                icon_url: Some(Some("javascript:alert(1)".into())),
+            },
+        ] {
+            assert!(matches!(
+                validated_update(invalid),
+                Err(AppError::BadRequest(_))
+            ));
+        }
     }
 }

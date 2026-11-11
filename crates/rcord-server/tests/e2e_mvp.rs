@@ -1,7 +1,7 @@
 use futures_util::{SinkExt, StreamExt};
 use rcord_common::time::unix_now_secs;
 use rcord_db::Db;
-use rcord_proto::ids::SnowflakeGenerator;
+use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
 use rcord_proto::voice::VoiceTokenClaims;
 use rcord_server::config::Config;
 use rcord_server::state::AppState;
@@ -27,6 +27,16 @@ const OP_VOICE_SIGNAL: u64 = 12;
 const VOICE_SECRET: &str = "e2e-voice-secret-0123456789abcdef";
 const STUN_SERVER: &str = "stun:stun.e2e.test:3478";
 
+trait JsonId {
+    fn snowflake(&self) -> Option<Snowflake>;
+}
+
+impl JsonId for Value {
+    fn snowflake(&self) -> Option<Snowflake> {
+        self.as_str().and_then(Snowflake::parse_decimal)
+    }
+}
+
 static NEXT_WORKER: AtomicU8 = AtomicU8::new(2);
 
 struct TestServer {
@@ -49,6 +59,8 @@ fn test_config(max_ws_connections: usize) -> Config {
         voice_token_secret: String::new(),
         voice_token_ttl_secs: 120,
         stun_servers: vec![STUN_SERVER.into()],
+        gateway_heartbeat_ms: rcord_server::config::DEFAULT_GATEWAY_HEARTBEAT_MS,
+        gateway_event_buffer: rcord_server::config::DEFAULT_GATEWAY_EVENT_BUFFER,
     }
 }
 
@@ -84,7 +96,7 @@ impl TestServer {
         format!("{}/api/v1{path}", self.http)
     }
 
-    async fn register(&self, username: &str) -> (String, u64) {
+    async fn register(&self, username: &str) -> (String, Snowflake) {
         let response = self
             .client
             .post(self.url("/auth/register"))
@@ -95,7 +107,7 @@ impl TestServer {
         assert_eq!(response.status(), StatusCode::OK, "register {username}");
         let body: Value = response.json().await.expect("register body");
         let token = body["token"].as_str().expect("token").to_string();
-        let user_id = body["user"]["id"].as_u64().expect("user id");
+        let user_id = body["user"]["id"].snowflake().expect("user id");
         assert_eq!(body["user"]["username"], username);
         (token, user_id)
     }
@@ -192,30 +204,30 @@ async fn next_voice(socket: &mut Socket) -> Value {
     }
 }
 
-async fn next_presence(socket: &mut Socket, user_id: u64) -> Value {
+async fn next_presence(socket: &mut Socket, user_id: Snowflake) -> Value {
     loop {
         let frame = next_dispatch(socket, "PRESENCE_UPDATE").await;
-        if frame["d"]["user_id"].as_u64() == Some(user_id) {
+        if frame["d"]["user_id"].snowflake() == Some(user_id) {
             return frame;
         }
     }
 }
 
-fn assert_voice_state(frame: &Value, user_id: u64, channel_id: Option<u64>) {
+fn assert_voice_state(frame: &Value, user_id: Snowflake, channel_id: Option<Snowflake>) {
     assert_eq!(frame["t"], "VOICE_STATE_UPDATE", "{frame}");
-    assert_eq!(frame["d"]["user_id"].as_u64(), Some(user_id), "{frame}");
-    assert_eq!(frame["d"]["channel_id"].as_u64(), channel_id, "{frame}");
+    assert_eq!(frame["d"]["user_id"].snowflake(), Some(user_id), "{frame}");
+    assert_eq!(frame["d"]["channel_id"].snowflake(), channel_id, "{frame}");
 }
 
-fn presence_of(ready: &Value, user_id: u64) -> Option<&str> {
+fn presence_of(ready: &Value, user_id: Snowflake) -> Option<&str> {
     ready["d"]["presences"]
         .as_array()?
         .iter()
-        .find(|entry| entry["user_id"].as_u64() == Some(user_id))?["status"]
+        .find(|entry| entry["user_id"].snowflake() == Some(user_id))?["status"]
         .as_str()
 }
 
-async fn invite_into(server: &TestServer, owner: &str, guild_id: u64, guests: &[&str]) {
+async fn invite_into(server: &TestServer, owner: &str, guild_id: Snowflake, guests: &[&str]) {
     let (status, invite) = server
         .post(&format!("/guilds/{guild_id}/invites"), owner, json!({}))
         .await;
@@ -229,7 +241,12 @@ async fn invite_into(server: &TestServer, owner: &str, guild_id: u64, guests: &[
     }
 }
 
-async fn channel_of_kind(server: &TestServer, token: &str, guild_id: u64, kind: &str) -> u64 {
+async fn channel_of_kind(
+    server: &TestServer,
+    token: &str,
+    guild_id: Snowflake,
+    kind: &str,
+) -> Snowflake {
     let (status, channels) = server
         .get(&format!("/guilds/{guild_id}/channels"), token)
         .await;
@@ -239,7 +256,7 @@ async fn channel_of_kind(server: &TestServer, token: &str, guild_id: u64, kind: 
         .expect("channel list")
         .iter()
         .find(|channel| channel["kind"] == kind)
-        .and_then(|channel| channel["id"].as_u64())
+        .and_then(|channel| channel["id"].snowflake())
         .expect("channel of the requested kind")
 }
 
@@ -260,8 +277,8 @@ async fn mvp_flow_from_registration_to_realtime_delivery() {
         .post("/guilds", &alice, json!({ "name": "Alice HQ" }))
         .await;
     assert_eq!(status, StatusCode::OK);
-    let guild_id = guild["id"].as_u64().expect("guild id");
-    assert_eq!(guild["owner_id"].as_u64(), Some(alice_id));
+    let guild_id = guild["id"].snowflake().expect("guild id");
+    assert_eq!(guild["owner_id"].snowflake(), Some(alice_id));
 
     let (status, channels) = server
         .get(&format!("/guilds/{guild_id}/channels"), &alice)
@@ -272,7 +289,7 @@ async fn mvp_flow_from_registration_to_realtime_delivery() {
         .expect("channel list")
         .iter()
         .find(|channel| channel["kind"] == "text")
-        .and_then(|channel| channel["id"].as_u64())
+        .and_then(|channel| channel["id"].snowflake())
         .expect("default text channel");
     let messages_path = format!("/channels/{channel_id}/messages");
 
@@ -301,10 +318,10 @@ async fn mvp_flow_from_registration_to_realtime_delivery() {
         .post(&format!("/invites/{code}"), &bob, json!({}))
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(joined["guild_id"].as_u64(), Some(guild_id));
+    assert_eq!(joined["guild_id"].snowflake(), Some(guild_id));
     let (status, guilds) = server.get("/guilds", &bob).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(guilds[0]["id"].as_u64(), Some(guild_id));
+    assert_eq!(guilds[0]["id"].snowflake(), Some(guild_id));
 
     let mut rejected = open_gateway(&server.gateway).await;
     identify(&mut rejected, "not-a-token").await;
@@ -315,20 +332,20 @@ async fn mvp_flow_from_registration_to_realtime_delivery() {
     let ready = next_dispatch(&mut socket, "READY").await;
     assert_eq!(ready["s"], 1);
     assert_eq!(ready["d"]["user"]["username"], "bob");
-    assert_eq!(ready["d"]["user"]["id"].as_u64(), Some(bob_id));
+    assert_eq!(ready["d"]["user"]["id"].snowflake(), Some(bob_id));
     assert!(ready["d"]["session_id"]
         .as_str()
         .is_some_and(|id| !id.is_empty()));
     assert_eq!(ready["d"]["guilds"].as_array().map(Vec::len), Some(1));
-    assert_eq!(ready["d"]["guilds"][0]["id"].as_u64(), Some(guild_id));
+    assert_eq!(ready["d"]["guilds"][0]["id"].snowflake(), Some(guild_id));
     let ready_channels = ready["d"]["channels"].as_array().expect("ready channels");
     assert_eq!(ready_channels.len(), 2);
     assert!(ready_channels
         .iter()
-        .any(|channel| channel["id"].as_u64() == Some(channel_id)));
+        .any(|channel| channel["id"].snowflake() == Some(channel_id)));
     assert!(ready_channels
         .iter()
-        .all(|channel| channel["guild_id"].as_u64() == Some(guild_id)));
+        .all(|channel| channel["guild_id"].snowflake() == Some(guild_id)));
     assert_eq!(
         ready["d"]["presences"],
         json!([{ "user_id": bob_id, "guild_id": guild_id, "status": "online" }])
@@ -339,12 +356,12 @@ async fn mvp_flow_from_registration_to_realtime_delivery() {
         .post(&messages_path, &alice, json!({ "content": "hello bob" }))
         .await;
     assert_eq!(status, StatusCode::OK);
-    let message_id = message["id"].as_u64().expect("message id");
+    let message_id = message["id"].snowflake().expect("message id");
     let created = next_dispatch(&mut socket, "MESSAGE_CREATE").await;
-    assert_eq!(created["d"]["id"].as_u64(), Some(message_id));
+    assert_eq!(created["d"]["id"].snowflake(), Some(message_id));
     assert_eq!(created["d"]["content"], "hello bob");
-    assert_eq!(created["d"]["author_id"].as_u64(), Some(alice_id));
-    assert_eq!(created["d"]["guild_id"].as_u64(), Some(guild_id));
+    assert_eq!(created["d"]["author_id"].snowflake(), Some(alice_id));
+    assert_eq!(created["d"]["guild_id"].snowflake(), Some(guild_id));
     let created_seq = created["s"].as_u64().expect("sequence");
     assert!(created_seq > 1);
 
@@ -368,7 +385,7 @@ async fn mvp_flow_from_registration_to_realtime_delivery() {
         .await;
     assert_eq!(status, StatusCode::OK);
     let updated = next_dispatch(&mut socket, "MESSAGE_UPDATE").await;
-    assert_eq!(updated["d"]["id"].as_u64(), Some(message_id));
+    assert_eq!(updated["d"]["id"].snowflake(), Some(message_id));
     assert_eq!(updated["d"]["content"], "hello bob, edited");
     assert!(updated["s"].as_u64().is_some_and(|seq| seq > created_seq));
 
@@ -387,7 +404,7 @@ async fn mvp_flow_from_registration_to_realtime_delivery() {
         .await;
     assert_eq!(status, StatusCode::OK);
     let deleted = next_dispatch(&mut socket, "MESSAGE_DELETE").await;
-    assert_eq!(deleted["d"]["id"].as_u64(), Some(message_id));
+    assert_eq!(deleted["d"]["id"].snowflake(), Some(message_id));
     let (status, history) = server.get(&messages_path, &alice).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(history, json!([]));
@@ -403,7 +420,7 @@ async fn mvp_flow_from_registration_to_realtime_delivery() {
     let channel_created = next_dispatch(&mut socket, "CHANNEL_CREATE").await;
     assert_eq!(channel_created["d"]["id"], announcements["id"]);
     assert_eq!(channel_created["d"]["name"], "annonces");
-    assert_eq!(channel_created["d"]["guild_id"].as_u64(), Some(guild_id));
+    assert_eq!(channel_created["d"]["guild_id"].snowflake(), Some(guild_id));
 
     let (mut alice_socket, alice_ready) = connect_as(&server, &alice).await;
     assert_eq!(presence_of(&alice_ready, bob_id), Some("online"));
@@ -498,7 +515,7 @@ async fn voice_signalling_is_relayed_between_channel_participants() {
         .post("/guilds", &alice, json!({ "name": "Voice HQ" }))
         .await;
     assert_eq!(status, StatusCode::OK);
-    let guild_id = guild["id"].as_u64().expect("guild id");
+    let guild_id = guild["id"].snowflake().expect("guild id");
     invite_into(&server, &alice, guild_id, &[&bob, &dave]).await;
     let voice_id = channel_of_kind(&server, &alice, guild_id, "voice").await;
     let text_id = channel_of_kind(&server, &alice, guild_id, "text").await;
@@ -526,9 +543,9 @@ async fn voice_signalling_is_relayed_between_channel_participants() {
     let token = joined["token"].as_str().expect("signed voice token");
     let claims = VoiceTokenClaims::decode_verified(token, VOICE_SECRET, unix_now_secs())
         .expect("token verifies with the shared secret");
-    assert_eq!(claims.user_id.as_u64(), alice_id);
-    assert_eq!(claims.guild_id.as_u64(), guild_id);
-    assert_eq!(claims.channel_id.as_u64(), voice_id);
+    assert_eq!(claims.user_id, alice_id);
+    assert_eq!(claims.guild_id, guild_id);
+    assert_eq!(claims.channel_id, voice_id);
     assert_eq!(u64::from(claims.ssrc), joined["ssrc"].as_u64().unwrap_or(0));
     assert_voice_state(&next_voice(&mut bob_ws).await, alice_id, Some(voice_id));
     assert_voice_state(&next_voice(&mut alice_ws).await, alice_id, Some(voice_id));
@@ -566,9 +583,9 @@ async fn voice_signalling_is_relayed_between_channel_participants() {
     .await;
     let offer = next_voice(&mut alice_ws).await;
     assert_eq!(offer["t"], "VOICE_SIGNAL");
-    assert_eq!(offer["d"]["user_id"].as_u64(), Some(bob_id));
-    assert_eq!(offer["d"]["channel_id"].as_u64(), Some(voice_id));
-    assert_eq!(offer["d"]["guild_id"].as_u64(), Some(guild_id));
+    assert_eq!(offer["d"]["user_id"].snowflake(), Some(bob_id));
+    assert_eq!(offer["d"]["channel_id"].snowflake(), Some(voice_id));
+    assert_eq!(offer["d"]["guild_id"].snowflake(), Some(guild_id));
     assert_eq!(offer["d"]["kind"], "offer");
     assert_eq!(offer["d"]["sdp"], "v=0 offer");
 
@@ -580,7 +597,7 @@ async fn voice_signalling_is_relayed_between_channel_participants() {
     .await;
     let answer = next_voice(&mut bob_ws).await;
     assert_eq!(answer["t"], "VOICE_SIGNAL");
-    assert_eq!(answer["d"]["user_id"].as_u64(), Some(alice_id));
+    assert_eq!(answer["d"]["user_id"].snowflake(), Some(alice_id));
     assert_eq!(answer["d"]["kind"], "answer");
     assert_eq!(answer["d"]["sdp"], "v=0 answer");
 

@@ -11,9 +11,21 @@ use tokio_tungstenite::tungstenite::Message;
 const DEFAULT_HEARTBEAT_MS: u64 = 45_000;
 const MIN_HEARTBEAT_MS: u64 = 1_000;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum GatewayError {
+    #[error("gateway rejected the session token")]
+    Unauthorized,
+    #[error("gateway heartbeat timed out")]
+    HeartbeatTimeout,
+}
+
 pub struct GatewayClient {
     url: String,
     token: String,
+}
+
+fn decode(text: &str) -> Option<GatewayFrame> {
+    serde_json::from_str(text).ok()
 }
 
 fn control(op: Opcode, data: serde_json::Value) -> GatewayFrame {
@@ -129,7 +141,10 @@ impl GatewayClient {
                         Message::Close(_) => break,
                         _ => continue,
                     };
-                    let frame: GatewayFrame = serde_json::from_str(&text)?;
+                    let Some(frame) = decode(&text) else {
+                        tracing::warn!("unreadable gateway frame skipped");
+                        continue;
+                    };
                     match frame.op {
                         Opcode::HELLO => {
                             let period = heartbeat_period(&frame);
@@ -151,7 +166,9 @@ impl GatewayClient {
                             on_event(&frame);
                         }
                         Opcode::INVALID_SESSION => {
-                            anyhow::ensure!(resuming, "gateway rejected the session token");
+                            if !resuming {
+                                return Err(GatewayError::Unauthorized.into());
+                            }
                             state.lock().await.reset_session();
                             let (handshake, resume) = self.handshake(&state).await?;
                             resuming = resume;
@@ -162,7 +179,9 @@ impl GatewayClient {
                     }
                 }
                 _ = next_beat(&mut heartbeat) => {
-                    anyhow::ensure!(acked, "gateway heartbeat timed out");
+                    if !acked {
+                        return Err(GatewayError::HeartbeatTimeout.into());
+                    }
                     acked = false;
                     let last_seq = state.lock().await.last_seq;
                     send(&mut sink, &heartbeat_frame(last_seq)).await?;
@@ -197,6 +216,33 @@ mod tests {
     fn heartbeat_carries_the_last_sequence() {
         assert!(heartbeat_frame(0).d.is_none());
         assert_eq!(heartbeat_frame(42).d, Some(serde_json::json!(42)));
+    }
+
+    #[test]
+    fn unreadable_frames_are_skipped_and_reconnect_is_understood() {
+        assert!(decode("not json").is_none());
+        assert!(decode(r#"{"d":{}}"#).is_none());
+        let reconnect = decode(r#"{"op":7}"#).expect("reconnect frame");
+        assert_eq!(reconnect.op, Opcode::RECONNECT);
+        let dispatch =
+            decode(r#"{"op":0,"s":3,"t":"GUILD_DELETE","d":{"id":"9"}}"#).expect("dispatch frame");
+        assert_eq!(dispatch.t.as_deref(), Some("GUILD_DELETE"));
+        assert_eq!(dispatch.s, Some(3));
+    }
+
+    #[test]
+    fn fatal_and_transient_failures_are_distinguishable() {
+        let rejected = anyhow::Error::from(GatewayError::Unauthorized);
+        assert_eq!(
+            rejected.downcast_ref::<GatewayError>(),
+            Some(&GatewayError::Unauthorized)
+        );
+        assert_eq!(
+            GatewayError::HeartbeatTimeout.to_string(),
+            "gateway heartbeat timed out"
+        );
+        let transport = anyhow::anyhow!("connection reset");
+        assert!(transport.downcast_ref::<GatewayError>().is_none());
     }
 
     #[tokio::test]

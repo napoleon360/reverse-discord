@@ -1,17 +1,42 @@
-use rcord_db::repos::guilds;
-use rcord_proto::gateway::GatewayFrame;
-use rcord_proto::ids::{GuildId, UserId};
+use rcord_db::repos::{guilds, roles};
+use rcord_proto::gateway::{
+    GatewayFrame, CHANNEL_DELETE, CHANNEL_OVERWRITE_DELETE, CHANNEL_OVERWRITE_UPDATE,
+    GUILD_MEMBER_UPDATE, GUILD_ROLE_DELETE, GUILD_ROLE_UPDATE, GUILD_UPDATE,
+};
+use rcord_proto::ids::{ChannelId, GuildId, UserId};
+use rcord_proto::Permissions;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 const MEMBERSHIP_CACHE_TTL: Duration = Duration::from_secs(30);
+const PERMISSION_EVENTS: [&str; 7] = [
+    GUILD_UPDATE,
+    GUILD_MEMBER_UPDATE,
+    GUILD_ROLE_UPDATE,
+    GUILD_ROLE_DELETE,
+    CHANNEL_DELETE,
+    CHANNEL_OVERWRITE_UPDATE,
+    CHANNEL_OVERWRITE_DELETE,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
     Guild(GuildId),
+    Channel {
+        guild_id: GuildId,
+        channel_id: ChannelId,
+    },
     User(UserId),
-    Joined { user_id: UserId, guild_id: GuildId },
+    Joined {
+        user_id: UserId,
+        guild_id: GuildId,
+    },
+    Left {
+        user_id: UserId,
+        guild_id: GuildId,
+    },
+    Closed(GuildId),
 }
 
 #[derive(Clone, Debug)]
@@ -24,6 +49,21 @@ impl GatewayEvent {
     pub fn guild(guild_id: GuildId, event: &str, data: serde_json::Value) -> Self {
         Self {
             scope: Scope::Guild(guild_id),
+            frame: GatewayFrame::dispatch(0, event, data),
+        }
+    }
+
+    pub fn channel(
+        guild_id: GuildId,
+        channel_id: ChannelId,
+        event: &str,
+        data: serde_json::Value,
+    ) -> Self {
+        Self {
+            scope: Scope::Channel {
+                guild_id,
+                channel_id,
+            },
             frame: GatewayFrame::dispatch(0, event, data),
         }
     }
@@ -53,6 +93,24 @@ impl GatewayEvent {
             frame: GatewayFrame::dispatch(0, event, data),
         }
     }
+
+    pub fn left(user_id: UserId, guild_id: GuildId, event: &str, data: serde_json::Value) -> Self {
+        Self {
+            scope: Scope::Left { user_id, guild_id },
+            frame: GatewayFrame::dispatch(0, event, data),
+        }
+    }
+
+    pub fn closed(guild_id: GuildId, event: &str, data: serde_json::Value) -> Self {
+        Self {
+            scope: Scope::Closed(guild_id),
+            frame: GatewayFrame::dispatch(0, event, data),
+        }
+    }
+
+    pub fn payload<T: serde::Serialize>(data: &T) -> serde_json::Value {
+        serde_json::to_value(data).unwrap_or_default()
+    }
 }
 
 fn payload_guild_id(frame: &GatewayFrame) -> Option<GuildId> {
@@ -70,10 +128,18 @@ pub fn should_deliver(frame: &GatewayFrame, user_guilds: &[GuildId]) -> bool {
     }
 }
 
+pub fn changes_permissions(frame: &GatewayFrame) -> bool {
+    frame
+        .t
+        .as_deref()
+        .is_some_and(|event| PERMISSION_EVENTS.contains(&event))
+}
+
 pub struct Audience {
     user_id: UserId,
     guilds: Vec<GuildId>,
     denied: HashMap<GuildId, Instant>,
+    visible: HashMap<ChannelId, bool>,
     refreshed: Instant,
 }
 
@@ -83,6 +149,7 @@ impl Audience {
             user_id,
             guilds,
             denied: HashMap::new(),
+            visible: HashMap::new(),
             refreshed: Instant::now(),
         }
     }
@@ -92,6 +159,7 @@ impl Audience {
             self.guilds = list.into_iter().map(|guild| guild.id).collect();
         }
         self.denied.clear();
+        self.visible.clear();
         self.refreshed = now;
     }
 
@@ -117,16 +185,45 @@ impl Audience {
         member
     }
 
+    async fn can_view(
+        &mut self,
+        pool: &SqlitePool,
+        guild_id: GuildId,
+        channel_id: ChannelId,
+    ) -> bool {
+        if let Some(known) = self.visible.get(&channel_id) {
+            return *known;
+        }
+        let granted = roles::channel_permissions(pool, guild_id, channel_id, self.user_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|permissions| permissions.contains(Permissions::VIEW_CHANNEL));
+        self.visible.insert(channel_id, granted);
+        granted
+    }
+
     fn admit(&mut self, guild_id: GuildId) {
+        self.visible.clear();
         self.denied.remove(&guild_id);
         if !self.guilds.contains(&guild_id) {
             self.guilds.push(guild_id);
         }
     }
 
+    fn evict(&mut self, guild_id: GuildId) -> bool {
+        let known = self.guilds.contains(&guild_id);
+        self.visible.clear();
+        if known {
+            self.guilds.retain(|candidate| *candidate != guild_id);
+            self.denied.insert(guild_id, Instant::now());
+        }
+        known
+    }
+
     fn targeted(&mut self, scope: Scope) -> Option<bool> {
         match scope {
-            Scope::Guild(_) => None,
+            Scope::Guild(_) | Scope::Channel { .. } => None,
             Scope::User(user_id) => Some(user_id == self.user_id),
             Scope::Joined { user_id, guild_id } => {
                 let recipient = user_id == self.user_id;
@@ -135,6 +232,14 @@ impl Audience {
                 }
                 Some(recipient)
             }
+            Scope::Left { user_id, guild_id } => {
+                let recipient = user_id == self.user_id;
+                if recipient {
+                    self.evict(guild_id);
+                }
+                Some(recipient)
+            }
+            Scope::Closed(guild_id) => Some(self.evict(guild_id)),
         }
     }
 
@@ -142,14 +247,29 @@ impl Audience {
         if let Some(recipient) = self.targeted(event.scope) {
             return recipient;
         }
-        let Scope::Guild(guild_id) = event.scope else {
-            return false;
+        let (guild_id, channel_id) = match event.scope {
+            Scope::Guild(guild_id) => (guild_id, None),
+            Scope::Channel {
+                guild_id,
+                channel_id,
+            } => (guild_id, Some(channel_id)),
+            _ => return false,
         };
+        if changes_permissions(&event.frame) {
+            self.visible.clear();
+        }
         let now = Instant::now();
         if now.duration_since(self.refreshed) >= MEMBERSHIP_CACHE_TTL {
             self.refresh(pool, now).await;
         }
-        self.is_member(pool, guild_id, now).await && should_deliver(&event.frame, &self.guilds)
+        if !self.is_member(pool, guild_id, now).await || !should_deliver(&event.frame, &self.guilds)
+        {
+            return false;
+        }
+        match channel_id {
+            Some(channel_id) => self.can_view(pool, guild_id, channel_id).await,
+            None => true,
+        }
     }
 }
 
@@ -204,9 +324,61 @@ mod tests {
         assert_eq!(audience.targeted(Scope::User(me)), Some(true));
         assert_eq!(audience.targeted(Scope::User(other)), Some(false));
         assert_eq!(audience.targeted(Scope::Guild(GuildId::from_u64(9))), None);
+        assert_eq!(
+            audience.targeted(Scope::Channel {
+                guild_id: GuildId::from_u64(9),
+                channel_id: ChannelId::from_u64(10),
+            }),
+            None
+        );
         let event = GatewayEvent::user(me, "VOICE_SIGNAL", serde_json::json!({}));
         assert_eq!(event.scope, Scope::User(me));
         assert_eq!(event.frame.t.as_deref(), Some("VOICE_SIGNAL"));
+    }
+
+    #[test]
+    fn channel_events_carry_their_channel_and_permission_changes_reset_visibility() {
+        let event = GatewayEvent::channel(
+            GuildId::from_u64(1),
+            ChannelId::from_u64(2),
+            "MESSAGE_CREATE",
+            serde_json::json!({ "guild_id": "1", "channel_id": "2" }),
+        );
+        assert_eq!(
+            event.scope,
+            Scope::Channel {
+                guild_id: GuildId::from_u64(1),
+                channel_id: ChannelId::from_u64(2),
+            }
+        );
+        for name in PERMISSION_EVENTS {
+            assert!(changes_permissions(&GatewayFrame::dispatch(
+                1,
+                name,
+                serde_json::json!({})
+            )));
+        }
+        for name in [
+            "MESSAGE_CREATE",
+            "REACTION_ADD",
+            "CHANNEL_CREATE",
+            "USER_UPDATE",
+        ] {
+            assert!(!changes_permissions(&GatewayFrame::dispatch(
+                1,
+                name,
+                serde_json::json!({})
+            )));
+        }
+        assert!(!changes_permissions(&GatewayFrame::heartbeat_ack()));
+
+        let mut audience = Audience::new(UserId::from_u64(1), vec![GuildId::from_u64(1)]);
+        audience.visible.insert(ChannelId::from_u64(2), false);
+        audience.admit(GuildId::from_u64(3));
+        assert!(audience.visible.is_empty());
+        audience.visible.insert(ChannelId::from_u64(2), true);
+        audience.evict(GuildId::from_u64(1));
+        assert!(audience.visible.is_empty());
     }
 
     #[test]
@@ -248,5 +420,70 @@ mod tests {
         assert_eq!(audience.targeted(mine), Some(true));
         assert_eq!(audience.guilds, [guild_id]);
         assert!(audience.denied.is_empty());
+    }
+
+    #[test]
+    fn leaving_a_guild_stops_its_events_for_the_departed_member_at_once() {
+        let me = UserId::from_u64(1);
+        let kept = GuildId::from_u64(8);
+        let left = GuildId::from_u64(9);
+        let mut audience = Audience::new(me, vec![kept, left]);
+        let foreign = Scope::Left {
+            user_id: UserId::from_u64(2),
+            guild_id: left,
+        };
+        assert_eq!(audience.targeted(foreign), Some(false));
+        assert_eq!(audience.guilds, [kept, left]);
+
+        let mine = Scope::Left {
+            user_id: me,
+            guild_id: left,
+        };
+        assert_eq!(audience.targeted(mine), Some(true));
+        assert_eq!(audience.guilds, [kept]);
+        assert!(audience.denied.contains_key(&left));
+        assert!(!should_deliver(
+            &frame(serde_json::json!({ "guild_id": "9" })),
+            &audience.guilds
+        ));
+
+        let rejoined = Scope::Joined {
+            user_id: me,
+            guild_id: left,
+        };
+        assert_eq!(audience.targeted(rejoined), Some(true));
+        assert_eq!(audience.guilds, [kept, left]);
+        assert!(!audience.denied.contains_key(&left));
+    }
+
+    #[test]
+    fn a_closed_guild_reaches_its_cached_members_once_and_no_one_else() {
+        let guild_id = GuildId::from_u64(9);
+        let mut member = Audience::new(UserId::from_u64(1), vec![guild_id]);
+        let mut stranger = Audience::new(UserId::from_u64(2), vec![GuildId::from_u64(3)]);
+        assert_eq!(member.targeted(Scope::Closed(guild_id)), Some(true));
+        assert!(member.guilds.is_empty());
+        assert_eq!(member.targeted(Scope::Closed(guild_id)), Some(false));
+        assert_eq!(stranger.targeted(Scope::Closed(guild_id)), Some(false));
+        assert_eq!(stranger.guilds, [GuildId::from_u64(3)]);
+
+        let event =
+            GatewayEvent::closed(guild_id, "GUILD_DELETE", serde_json::json!({ "id": "9" }));
+        assert_eq!(event.scope, Scope::Closed(guild_id));
+        assert_eq!(event.frame.t.as_deref(), Some("GUILD_DELETE"));
+        let departure = GatewayEvent::left(
+            UserId::from_u64(1),
+            guild_id,
+            "GUILD_DELETE",
+            serde_json::json!({ "id": "9" }),
+        );
+        assert_eq!(
+            departure.scope,
+            Scope::Left {
+                user_id: UserId::from_u64(1),
+                guild_id
+            }
+        );
+        assert_eq!(GatewayEvent::payload(&guild_id), serde_json::json!("9"));
     }
 }

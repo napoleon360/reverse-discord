@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use rcord_client_core::api::RestClient;
-use rcord_client_core::gateway::GatewayClient;
+use rcord_client_core::gateway::{GatewayClient, GatewayError};
 use rcord_client_core::state::ClientState;
 use rcord_proto::ids::{ChannelId, GuildId, MessageId};
 use rcord_proto::rest::ChannelType;
@@ -113,11 +113,15 @@ fn kind_label(kind: ChannelType) -> &'static str {
     }
 }
 
+fn is_fatal(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<GatewayError>() == Some(&GatewayError::Unauthorized)
+}
+
 async fn listen(url: &str, token: String) -> anyhow::Result<()> {
     let client = GatewayClient::new(gateway_url(url), token);
     let state = Arc::new(Mutex::new(ClientState::default()));
     loop {
-        client
+        let outcome = client
             .run_with_handler(state.clone(), |frame| {
                 let event = frame.t.as_deref().unwrap_or("UNKNOWN");
                 let seq = frame.s.unwrap_or_default();
@@ -126,8 +130,12 @@ async fn listen(url: &str, token: String) -> anyhow::Result<()> {
                     None => println!("[{seq}] {event}"),
                 }
             })
-            .await?;
-        eprintln!("gateway closed, reconnecting");
+            .await;
+        match outcome {
+            Ok(()) => eprintln!("gateway closed, reconnecting"),
+            Err(error) if is_fatal(&error) => return Err(error),
+            Err(error) => eprintln!("gateway error ({error:#}), reconnecting"),
+        }
         tokio::time::sleep(RECONNECT_DELAY).await;
     }
 }
@@ -307,6 +315,31 @@ mod tests {
             gateway_url("https://chat.example.org/"),
             "wss://chat.example.org/gateway"
         );
+    }
+
+    #[test]
+    fn only_a_rejected_token_stops_the_listener() {
+        assert!(is_fatal(&anyhow::Error::from(GatewayError::Unauthorized)));
+        assert!(!is_fatal(&anyhow::Error::from(
+            GatewayError::HeartbeatTimeout
+        )));
+        assert!(!is_fatal(&anyhow::anyhow!("connection reset by peer")));
+    }
+
+    #[test]
+    fn identifiers_are_read_as_decimal_arguments_and_printed_as_decimal_text() {
+        let args = ["rcord", "send", "tok", "9007199254740993", "salut"];
+        let parsed = Cli::try_parse_from(args).map(|cli| cli.command);
+        let Ok(Commands::Send { channel_id, .. }) = parsed else {
+            panic!("send command expected");
+        };
+        let channel_id = ChannelId::from_u64(channel_id);
+        assert_eq!(channel_id.to_string(), "9007199254740993");
+        assert_eq!(
+            ChannelId::parse_decimal("9007199254740993"),
+            Some(channel_id)
+        );
+        assert!(Cli::try_parse_from(["rcord", "send", "tok", "abc", "salut"]).is_err());
     }
 
     #[test]

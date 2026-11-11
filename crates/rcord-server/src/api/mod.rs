@@ -14,7 +14,7 @@ pub mod voice;
 
 use crate::state::AppState;
 use axum::extract::DefaultBodyLimit;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, patch, post, put};
 use axum::Router;
 
 pub fn router() -> Router<AppState> {
@@ -25,11 +25,24 @@ pub fn router() -> Router<AppState> {
         .route("/users/me", get(users::me).patch(users::update_me))
         .route("/users/{user_id}", get(users::get))
         .route("/guilds", get(guilds::list).post(guilds::create))
-        .route("/guilds/{guild_id}", get(guilds::get))
+        .route(
+            "/guilds/{guild_id}",
+            get(guilds::get)
+                .patch(guilds::update)
+                .delete(guilds::remove),
+        )
+        .route("/guilds/{guild_id}/owner", put(guilds::transfer))
         .route("/guilds/{guild_id}/members", get(guilds::members))
+        .route("/guilds/{guild_id}/members/me", delete(guilds::leave))
         .route(
             "/guilds/{guild_id}/channels",
-            get(channels::list).post(channels::create),
+            get(channels::list)
+                .post(channels::create)
+                .patch(channels::reorder),
+        )
+        .route(
+            "/channels/{channel_id}",
+            patch(channels::update).delete(channels::remove),
         )
         .route(
             "/channels/{channel_id}/messages",
@@ -37,13 +50,17 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/channels/{channel_id}/messages/{message_id}",
-            axum::routing::patch(messages::edit).delete(messages::delete),
+            patch(messages::edit).delete(messages::delete),
         )
         .route(
             "/channels/{channel_id}/messages/{message_id}/attachments",
             get(uploads::list),
         )
-        .route("/guilds/{guild_id}/invites", post(invites::create))
+        .route(
+            "/guilds/{guild_id}/invites",
+            get(invites::list).post(invites::create),
+        )
+        .route("/guilds/{guild_id}/invites/{code}", delete(invites::revoke))
         .route("/invites/{code}", post(invites::join))
         .route(
             "/uploads",

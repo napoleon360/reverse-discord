@@ -21,9 +21,6 @@ export const ATTACH_FILES = 1 << 12;
 export const ADD_REACTIONS = 1 << 13;
 export const STREAM = 1 << 14;
 
-export const EVERYONE_DEFAULT =
-  VIEW_CHANNEL | SEND_MESSAGES | CONNECT | SPEAK | ATTACH_FILES | ADD_REACTIONS;
-
 export const ALL_PERMISSIONS = (1 << 15) - 1;
 
 export const PERMISSION_FLAGS: readonly PermissionFlag[] = [
@@ -37,13 +34,13 @@ export const PERMISSION_FLAGS: readonly PermissionFlag[] = [
     bit: MANAGE_GUILD,
     key: "MANAGE_GUILD",
     label: "Gérer le serveur",
-    hint: "Créer, modifier et attribuer les rôles situés sous le sien.",
+    hint: "Renommer le serveur, changer son icône, révoquer les invitations, gérer les rôles situés sous le sien.",
   },
   {
     bit: MANAGE_CHANNELS,
     key: "MANAGE_CHANNELS",
     label: "Gérer les salons",
-    hint: "Créer des salons et régler leurs permissions.",
+    hint: "Créer, renommer, déplacer et supprimer les salons, régler leurs permissions.",
   },
   {
     bit: MANAGE_MESSAGES,

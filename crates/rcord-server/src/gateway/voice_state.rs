@@ -85,6 +85,28 @@ impl VoiceRegistry {
         self.table().remove(&user_id)
     }
 
+    fn evict(&self, matches: impl Fn(&VoiceState) -> bool) -> Vec<UserId> {
+        let mut table = self.table();
+        let mut evicted: Vec<UserId> = table
+            .iter()
+            .filter(|(_, state)| matches(state))
+            .map(|(user_id, _)| *user_id)
+            .collect();
+        evicted.sort_unstable();
+        for user_id in &evicted {
+            table.remove(user_id);
+        }
+        evicted
+    }
+
+    pub fn leave_channel(&self, channel_id: ChannelId) -> Vec<UserId> {
+        self.evict(|state| state.channel_id == channel_id)
+    }
+
+    pub fn leave_guild(&self, guild_id: GuildId) -> Vec<UserId> {
+        self.evict(|state| state.guild_id == guild_id)
+    }
+
     pub fn update(
         &self,
         user_id: UserId,
@@ -168,6 +190,22 @@ pub fn leave(state: &AppState, user_id: UserId) -> bool {
         }
         None => false,
     }
+}
+
+pub fn leave_guild_member(state: &AppState, guild_id: GuildId, user_id: UserId) -> bool {
+    let inside = state
+        .voice
+        .get(user_id)
+        .is_some_and(|current| current.guild_id == guild_id);
+    inside && leave(state, user_id)
+}
+
+pub fn close_channel(state: &AppState, guild_id: GuildId, channel_id: ChannelId) -> usize {
+    let evicted = state.voice.leave_channel(channel_id);
+    for user_id in &evicted {
+        let _ = state.events.send(left_event(*user_id, guild_id));
+    }
+    evicted.len()
 }
 
 pub async fn sweep_orphans(state: AppState) {
@@ -271,6 +309,32 @@ mod tests {
     }
 
     #[test]
+    fn deleted_channels_and_guilds_evict_their_participants() {
+        let registry = VoiceRegistry::default();
+        let other_guild = GuildId::from_u64(2);
+        registry.join(user(3), GUILD, LOBBY);
+        registry.join(user(1), GUILD, LOBBY);
+        registry.join(user(2), GUILD, STAGE);
+        registry.join(user(4), other_guild, ChannelId::from_u64(20));
+
+        assert_eq!(registry.leave_channel(LOBBY), [user(1), user(3)]);
+        assert!(registry.leave_channel(LOBBY).is_empty());
+        assert!(registry.get(user(1)).is_none());
+        assert_eq!(
+            registry.get(user(2)).map(|state| state.channel_id),
+            Some(STAGE)
+        );
+
+        assert_eq!(registry.leave_guild(GUILD), [user(2)]);
+        assert!(registry.leave_guild(GUILD).is_empty());
+        assert_eq!(
+            registry.get(user(4)).map(|state| state.guild_id),
+            Some(other_guild)
+        );
+        assert_eq!(registry.leave_guild(other_guild), [user(4)]);
+    }
+
+    #[test]
     fn orphans_are_gatewayless_states_older_than_the_grace_period() {
         let registry = VoiceRegistry::default();
         registry.join(user(1), GUILD, LOBBY);
@@ -300,14 +364,14 @@ mod tests {
         assert_eq!(joined.scope, Scope::Guild(GUILD));
         assert_eq!(joined.frame.t.as_deref(), Some("VOICE_STATE_UPDATE"));
         let data = joined.frame.d.unwrap_or_default();
-        assert_eq!(data["channel_id"], 10);
-        assert_eq!(data["user_id"], 7);
+        assert_eq!(data["channel_id"], "10");
+        assert_eq!(data["user_id"], "7");
         assert_eq!(data["self_mute"], true);
         assert_eq!(data["self_stream"], true);
 
         let left = left_event(user(7), GUILD);
         let data = left.frame.d.unwrap_or_default();
         assert!(data["channel_id"].is_null());
-        assert_eq!(data["guild_id"], 1);
+        assert_eq!(data["guild_id"], "1");
     }
 }

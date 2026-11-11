@@ -1,4 +1,3 @@
-import { encodeBody, parseJson } from "./api";
 import type { Id } from "./api";
 import type { VoiceSignal } from "./webrtc";
 
@@ -7,6 +6,7 @@ export type GatewayStatus = "offline" | "connecting" | "online";
 export type GatewayHandlers = {
   onStatus: (status: GatewayStatus) => void;
   onDispatch: (event: string, data: unknown, seq: number) => void;
+  onSessionReplaced: () => void;
   onFatal: (reason: string) => void;
 };
 
@@ -53,6 +53,7 @@ export class GatewayConnection {
   private lastSeq = 0;
   private ready = false;
   private resuming = false;
+  private identified = false;
   private attempts = 0;
   private stopped = false;
 
@@ -144,7 +145,7 @@ export class GatewayConnection {
 
   private send(frame: Frame): boolean {
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-      this.socket.send(encodeBody(frame));
+      this.socket.send(JSON.stringify(frame));
       return true;
     }
     return false;
@@ -198,7 +199,11 @@ export class GatewayConnection {
   private receive(text: string): void {
     let frame: Frame;
     try {
-      frame = parseJson<Frame>(text);
+      const parsed: unknown = JSON.parse(text);
+      if (typeof parsed !== "object" || parsed === null || typeof field(parsed, "op") !== "number") {
+        return;
+      }
+      frame = parsed as Frame;
     } catch {
       return;
     }
@@ -232,9 +237,12 @@ export class GatewayConnection {
       this.lastSeq = frame.s;
     }
     const event = frame.t ?? "";
+    let replaced = false;
     if (event === "READY") {
       const sessionId = field(frame.d, "session_id");
       this.sessionId = typeof sessionId === "string" ? sessionId : null;
+      replaced = this.identified;
+      this.identified = true;
     }
     if (event === "READY" || event === "RESUMED") {
       this.resuming = false;
@@ -243,6 +251,9 @@ export class GatewayConnection {
       this.handlers.onStatus("online");
     }
     this.handlers.onDispatch(event, frame.d, this.lastSeq);
+    if (replaced) {
+      this.handlers.onSessionReplaced();
+    }
   }
 
   private handleInvalidSession(): void {

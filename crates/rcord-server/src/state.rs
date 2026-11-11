@@ -22,7 +22,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(db: Db, config: Config) -> Self {
-        let (events, _) = broadcast::channel(1024);
+        let (events, _) = broadcast::channel(config.gateway_event_buffer.max(1));
         let ws_connections = Arc::new(Semaphore::new(config.max_ws_connections));
         Self {
             db,

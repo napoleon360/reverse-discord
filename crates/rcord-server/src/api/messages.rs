@@ -7,7 +7,7 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use rcord_db::repos::{messages, reactions};
 use rcord_proto::gateway::{GatewayFrame, MessageCreate, MessageDelete, MessageUpdate};
-use rcord_proto::ids::{GuildId, MessageId};
+use rcord_proto::ids::MessageId;
 use rcord_proto::rest::{Channel, CreateMessageRequest, Message};
 use rcord_proto::Permissions;
 use serde::{Deserialize, Serialize};
@@ -50,14 +50,17 @@ pub(super) async fn channel_message(
         .ok_or(AppError::NotFound)
 }
 
-fn dispatch<T: Serialize>(state: &AppState, guild_id: GuildId, seq: u64, event: &str, payload: T) {
+fn dispatch<T: Serialize>(state: &AppState, channel: &Channel, seq: u64, event: &str, payload: T) {
     let frame = GatewayFrame::dispatch(
         seq,
         event,
         serde_json::to_value(payload).unwrap_or_default(),
     );
     let _ = state.events.send(GatewayEvent {
-        scope: Scope::Guild(guild_id),
+        scope: Scope::Channel {
+            guild_id: channel.guild_id,
+            channel_id: channel.id,
+        },
         frame,
     });
 }
@@ -109,7 +112,7 @@ pub async fn create(
     messages::insert(&state.db.pool, &msg).await?;
     dispatch(
         &state,
-        channel.guild_id,
+        &channel,
         msg.id.as_u64(),
         "MESSAGE_CREATE",
         MessageCreate {
@@ -140,7 +143,7 @@ pub async fn edit(
     let seq = state.next_id().await.as_u64();
     dispatch(
         &state,
-        channel.guild_id,
+        &channel,
         seq,
         "MESSAGE_UPDATE",
         MessageUpdate {
@@ -168,7 +171,7 @@ pub async fn delete(
     let seq = state.next_id().await.as_u64();
     dispatch(
         &state,
-        channel.guild_id,
+        &channel,
         seq,
         "MESSAGE_DELETE",
         MessageDelete {

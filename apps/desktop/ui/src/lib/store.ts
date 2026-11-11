@@ -3,10 +3,13 @@ import * as api from "./api";
 import type {
   Channel,
   ChannelKind,
+  ChannelPatch,
   DmChannel,
   DmMessage,
   Guild,
+  GuildPatch,
   Id,
+  InviteInfo,
   Message,
   ProfilePatch,
   ReactionSummary,
@@ -18,9 +21,10 @@ import type {
   SearchSort,
   User,
 } from "./api";
+import { compareIds } from "./format";
 import { GatewayConnection } from "./gateway";
 import type { GatewayStatus } from "./gateway";
-import { ALL_PERMISSIONS, EVERYONE_DEFAULT, roleColor } from "./permissions";
+import { ALL_PERMISSIONS, roleColor } from "./permissions";
 import {
   handleVoiceSignal,
   hasMicrophone,
@@ -70,7 +74,38 @@ export type SearchState = {
 
 export type ProfileCard = { userId: Id; x: number; y: number };
 
+export type InviteOptions = { maxUses?: number; ttlSecs?: number };
+
 type VoiceFlags = { muted: boolean; deafened: boolean };
+
+type GuildView = Pick<
+  AppState,
+  | "channels"
+  | "members"
+  | "roles"
+  | "memberRoles"
+  | "activeChannelId"
+  | "voiceChannelId"
+  | "messages"
+  | "historyComplete"
+  | "highlightedMessageId"
+  | "channelPermissions"
+  | "replyTo"
+  | "pinsOpen"
+  | "pins"
+  | "search"
+>;
+
+type ChannelView = Pick<
+  AppState,
+  | "activeChannelId"
+  | "messages"
+  | "historyComplete"
+  | "highlightedMessageId"
+  | "channelPermissions"
+  | "replyTo"
+  | "pins"
+>;
 
 export type AppState = {
   baseUrl: string;
@@ -136,6 +171,56 @@ function idleVoice(): VoiceState {
 
 function closedSearch(): SearchState {
   return { open: false, query: "", sort: "relevance", loading: false, total: 0, hits: [] };
+}
+
+function emptyChannelView(channelId: Id | null): ChannelView {
+  return {
+    activeChannelId: channelId,
+    messages: [],
+    historyComplete: false,
+    highlightedMessageId: null,
+    channelPermissions: 0,
+    replyTo: null,
+    pins: [],
+  };
+}
+
+function emptyGuildView(): GuildView {
+  return {
+    ...emptyChannelView(null),
+    channels: [],
+    members: [],
+    roles: [],
+    memberRoles: {},
+    voiceChannelId: null,
+    pinsOpen: false,
+    search: closedSearch(),
+  };
+}
+
+export function isEveryoneRole(role: Role): boolean {
+  return role.id === role.guild_id;
+}
+
+export function sortChannels(list: Channel[]): Channel[] {
+  return [...list].sort(
+    (left, right) => left.position - right.position || compareIds(left.id, right.id),
+  );
+}
+
+function sortRoles(list: Role[]): Role[] {
+  return [...list].sort(
+    (left, right) =>
+      Number(isEveryoneRole(left)) - Number(isEveryoneRole(right)) ||
+      right.position - left.position ||
+      compareIds(left.id, right.id),
+  );
+}
+
+function sortMembers(list: User[]): User[] {
+  return [...list].sort((left, right) =>
+    left.username.localeCompare(right.username, undefined, { sensitivity: "base" }),
+  );
 }
 
 function recall(key: string): string | null {
@@ -281,8 +366,13 @@ export function guildPermissions(state: AppState): number {
   }
   const held = state.memberRoles[userId] ?? [];
   return state.roles
-    .filter((role) => held.includes(role.id))
-    .reduce((mask, role) => mask | role.permissions, EVERYONE_DEFAULT);
+    .filter((role) => isEveryoneRole(role) || held.includes(role.id))
+    .reduce((mask, role) => mask | role.permissions, 0);
+}
+
+export function isGuildOwner(state: AppState): boolean {
+  const guild = state.guilds.find((entry) => entry.id === state.activeGuildId);
+  return guild !== undefined && state.user !== null && guild.owner_id === state.user.id;
 }
 
 export function rolesOf(state: AppState, userId: Id): Role[] {
@@ -400,6 +490,36 @@ function readChannel(payload: Record<string, unknown>): Channel | null {
   }
   const position = typeof payload.position === "number" ? payload.position : 0;
   return { id, guild_id: guildId, name, kind, parent_id: text(payload.parent_id), position };
+}
+
+function readGuild(entry: unknown): Guild | null {
+  const payload = record(entry);
+  const id = text(payload?.id);
+  const name = text(payload?.name);
+  const ownerId = text(payload?.owner_id);
+  if (payload === null || id === null || name === null || ownerId === null) {
+    return null;
+  }
+  return { id, name, owner_id: ownerId, icon_url: text(payload.icon_url) };
+}
+
+function readRole(payload: Record<string, unknown>): Role | null {
+  const id = text(payload.id);
+  const guildId = text(payload.guild_id);
+  const name = text(payload.name);
+  if (id === null || guildId === null || name === null) {
+    return null;
+  }
+  const count = (value: unknown): number => (typeof value === "number" ? value : 0);
+  return {
+    id,
+    guild_id: guildId,
+    name,
+    permissions: count(payload.permissions),
+    position: count(payload.position),
+    color: count(payload.color),
+    hoist: payload.hoist === true,
+  };
 }
 
 function readUser(entry: unknown): User | null {
@@ -751,6 +871,14 @@ function dropMessage(state: AppState, messageId: Id): AppState {
   };
 }
 
+function forgetRole(state: AppState, roleId: Id): AppState {
+  const memberRoles: Record<Id, Id[]> = {};
+  for (const [userId, held] of Object.entries(state.memberRoles)) {
+    memberRoles[userId] = held.filter((id) => id !== roleId);
+  }
+  return { ...state, roles: state.roles.filter((role) => role.id !== roleId), memberRoles };
+}
+
 function findMessage(state: AppState, messageId: Id): Message | null {
   return (
     state.messages.find((message) => message.id === messageId) ??
@@ -882,6 +1010,189 @@ function applyDmMessage(payload: Record<string, unknown>): void {
   });
 }
 
+function refreshChannelPermissions(): void {
+  const channelId = get(app).activeChannelId;
+  if (channelId !== null) {
+    void run(() => loadChannelPermissions(channelId));
+  }
+}
+
+function upsertChannel(channel: Channel): void {
+  app.update((state) => {
+    if (state.activeGuildId !== channel.guild_id) {
+      return state;
+    }
+    const others = state.channels.filter((existing) => existing.id !== channel.id);
+    return { ...state, channels: sortChannels([...others, channel]) };
+  });
+}
+
+function dropChannel(guildId: Id, channelId: Id): void {
+  const wasActive = get(app).activeChannelId === channelId;
+  app.update((state) => {
+    if (state.activeGuildId !== guildId) {
+      return state;
+    }
+    const channels = state.channels
+      .filter((existing) => existing.id !== channelId)
+      .map((existing) =>
+        existing.parent_id === channelId ? { ...existing, parent_id: null } : existing,
+      );
+    const voiceChannelId = state.voiceChannelId === channelId ? null : state.voiceChannelId;
+    if (state.activeChannelId !== channelId) {
+      return { ...state, channels, voiceChannelId };
+    }
+    return { ...state, ...emptyChannelView(null), channels, voiceChannelId, pinsOpen: false };
+  });
+  const { activeGuildId, activeChannelId, channels } = get(app);
+  const fallback = channels.find((channel) => channel.kind === "text");
+  if (wasActive && activeGuildId === guildId && activeChannelId === null && fallback) {
+    void run(() => openChannel(fallback.id));
+  }
+}
+
+function replaceGuild(guild: Guild): void {
+  app.update((state) => ({
+    ...state,
+    guilds: state.guilds.map((existing) => (existing.id === guild.id ? guild : existing)),
+  }));
+}
+
+function forgetGuild(guildId: Id): void {
+  const before = get(app);
+  const known = before.guilds.some((guild) => guild.id === guildId);
+  if (!known && before.activeGuildId !== guildId) {
+    return;
+  }
+  if (voiceTarget?.guildId === guildId || before.voice.guildId === guildId) {
+    resetVoice();
+  }
+  app.update((state) => {
+    const voiceStates: Record<Id, VoicePresence> = {};
+    for (const [userId, presence] of Object.entries(state.voiceStates)) {
+      if (presence.guildId !== guildId) {
+        voiceStates[userId] = presence;
+      }
+    }
+    const next = {
+      ...state,
+      guilds: state.guilds.filter((guild) => guild.id !== guildId),
+      voiceStates,
+      voice: state.voice.guildId === guildId ? idleVoice() : state.voice,
+    };
+    return state.activeGuildId === guildId
+      ? { ...next, ...emptyGuildView(), activeGuildId: null }
+      : next;
+  });
+  const after = get(app);
+  if (after.activeGuildId !== null || before.activeGuildId !== guildId) {
+    return;
+  }
+  const fallback = after.guilds[0];
+  if (fallback === undefined) {
+    app.update((state) => ({ ...state, mode: "home" }));
+  } else if (after.mode === "guild") {
+    void run(() => openGuild(fallback.id));
+  }
+}
+
+function applyMemberAdd(payload: Record<string, unknown>): void {
+  const guildId = text(payload.guild_id);
+  const user = readUser(payload.user);
+  const status = text(payload.status);
+  if (guildId === null || user === null) {
+    return;
+  }
+  app.update((state) => {
+    const presences =
+      status !== null && PRESENCE_VALUES.includes(status)
+        ? { ...state.presences, [user.id]: status as PresenceStatus }
+        : state.presences;
+    if (state.activeGuildId !== guildId) {
+      return { ...state, presences };
+    }
+    const others = state.members.filter((member) => member.id !== user.id);
+    return { ...state, presences, members: sortMembers([...others, user]) };
+  });
+}
+
+function applyMemberRemove(payload: Record<string, unknown>): void {
+  const guildId = text(payload.guild_id);
+  const userId = text(payload.user_id);
+  if (guildId === null || userId === null) {
+    return;
+  }
+  app.update((state) => {
+    if (state.activeGuildId !== guildId) {
+      return state;
+    }
+    const memberRoles = { ...state.memberRoles };
+    delete memberRoles[userId];
+    return {
+      ...state,
+      members: state.members.filter((member) => member.id !== userId),
+      memberRoles,
+    };
+  });
+}
+
+function applyMemberUpdate(payload: Record<string, unknown>): void {
+  const guildId = text(payload.guild_id);
+  const userId = text(payload.user_id);
+  if (guildId === null || userId === null) {
+    return;
+  }
+  const roleIds = entries(payload.role_ids).filter(api.isId);
+  const { activeGuildId, user } = get(app);
+  if (activeGuildId !== guildId) {
+    return;
+  }
+  app.update((state) => ({
+    ...state,
+    memberRoles: { ...state.memberRoles, [userId]: roleIds },
+  }));
+  if (userId === user?.id) {
+    refreshChannelPermissions();
+  }
+}
+
+function applyRoleUpsert(payload: Record<string, unknown>): void {
+  const role = readRole(payload);
+  const { activeGuildId, user, memberRoles } = get(app);
+  if (role === null || activeGuildId !== role.guild_id) {
+    return;
+  }
+  app.update((state) => ({
+    ...state,
+    roles: sortRoles([...state.roles.filter((existing) => existing.id !== role.id), role]),
+  }));
+  const held = user === null ? [] : (memberRoles[user.id] ?? []);
+  if (isEveryoneRole(role) || held.includes(role.id)) {
+    refreshChannelPermissions();
+  }
+}
+
+function applyRoleDelete(payload: Record<string, unknown>): void {
+  const guildId = text(payload.guild_id);
+  const roleId = text(payload.role_id);
+  const { activeGuildId, user, memberRoles } = get(app);
+  if (guildId === null || roleId === null || activeGuildId !== guildId) {
+    return;
+  }
+  const held = user !== null && (memberRoles[user.id] ?? []).includes(roleId);
+  app.update((state) => forgetRole(state, roleId));
+  if (held) {
+    refreshChannelPermissions();
+  }
+}
+
+function applyOverwriteChange(payload: Record<string, unknown>): void {
+  const channelId = text(payload.channel_id);
+  if (channelId !== null && channelId === get(app).activeChannelId) {
+    refreshChannelPermissions();
+  }
+}
+
 function applyDispatch(event: string, data: unknown): void {
   if (typeof data !== "object" || data === null) {
     return;
@@ -893,6 +1204,42 @@ function applyDispatch(event: string, data: unknown): void {
     applyReady(payload);
     restoreVoice();
     void run(loadSocial);
+  } else if (event === "GUILD_UPDATE") {
+    const guild = readGuild(payload);
+    if (guild !== null) {
+      replaceGuild(guild);
+    }
+  } else if (event === "GUILD_DELETE") {
+    if (id !== null) {
+      forgetGuild(id);
+    }
+  } else if (event === "GUILD_MEMBER_ADD") {
+    applyMemberAdd(payload);
+  } else if (event === "GUILD_MEMBER_REMOVE") {
+    applyMemberRemove(payload);
+  } else if (event === "GUILD_MEMBER_UPDATE") {
+    applyMemberUpdate(payload);
+  } else if (event === "GUILD_ROLE_CREATE" || event === "GUILD_ROLE_UPDATE") {
+    applyRoleUpsert(payload);
+  } else if (event === "GUILD_ROLE_DELETE") {
+    applyRoleDelete(payload);
+  } else if (event === "CHANNEL_UPDATE") {
+    const channel = readChannel(payload);
+    if (channel !== null) {
+      upsertChannel(channel);
+    }
+  } else if (event === "CHANNEL_DELETE") {
+    const guildId = text(payload.guild_id);
+    if (id !== null && guildId !== null) {
+      dropChannel(guildId, id);
+    }
+  } else if (event === "CHANNEL_OVERWRITE_UPDATE" || event === "CHANNEL_OVERWRITE_DELETE") {
+    applyOverwriteChange(payload);
+  } else if (event === "USER_UPDATE") {
+    const user = readUser(payload);
+    if (user !== null) {
+      app.update((state) => replaceUser(state, user));
+    }
   } else if (event === "RESUMED") {
     restoreVoice();
   } else if (event === "VOICE_STATE_UPDATE") {
@@ -913,29 +1260,19 @@ function applyDispatch(event: string, data: unknown): void {
     applyDmMessage(payload);
   } else if (event === "CHANNEL_CREATE") {
     const channel = readChannel(payload);
-    if (channel === null) {
-      return;
+    if (channel !== null) {
+      upsertChannel(channel);
     }
-    app.update((state) => {
-      const known = state.channels.some((existing) => existing.id === channel.id);
-      if (state.activeGuildId !== channel.guild_id || known) {
-        return state;
-      }
-      return { ...state, channels: [...state.channels, channel] };
-    });
   } else if (event === "GUILD_CREATE") {
-    const guild = record(payload.guild);
-    const guildId = text(guild?.id);
-    const name = text(guild?.name);
-    const ownerId = text(guild?.owner_id);
-    if (guildId === null || name === null || ownerId === null) {
+    const guild = readGuild(payload.guild);
+    if (guild === null) {
       return;
     }
     app.update((state) => {
-      if (state.guilds.some((existing) => existing.id === guildId)) {
+      if (state.guilds.some((existing) => existing.id === guild.id)) {
         return state;
       }
-      return { ...state, guilds: [...state.guilds, { id: guildId, name, owner_id: ownerId }] };
+      return { ...state, guilds: [...state.guilds, guild] };
     });
   } else if (event === "MESSAGE_CREATE") {
     const authorId = text(payload.author_id);
@@ -997,9 +1334,29 @@ function openGateway(token: string): void {
   gateway = new GatewayConnection(api.gatewayUrl(), token, {
     onStatus: trackGateway,
     onDispatch: applyDispatch,
+    onSessionReplaced: () => void run(reloadState),
     onFatal: (reason) => dropSession(reason),
   });
   gateway.connect();
+}
+
+async function reloadState(): Promise<void> {
+  const guilds = await api.listGuilds();
+  app.update((state) => ({ ...state, guilds }));
+  const { activeGuildId, activeChannelId, activeDmId, mode } = get(app);
+  if (activeGuildId !== null && guilds.some((guild) => guild.id === activeGuildId)) {
+    await syncGuild(activeGuildId, activeChannelId);
+  } else if (activeGuildId !== null) {
+    forgetGuild(activeGuildId);
+  } else if (mode === "guild" && guilds[0] !== undefined) {
+    await openGuild(guilds[0].id);
+  }
+  if (activeDmId !== null) {
+    const messages = await api.listDmMessages(activeDmId, null, HISTORY_PAGE);
+    app.update((state) =>
+      state.activeDmId === activeDmId ? { ...state, dmMessages: messages } : state,
+    );
+  }
 }
 
 async function loadSocial(): Promise<void> {
@@ -1036,27 +1393,7 @@ function indexMemberRoles(listed: api.MemberRoles[]): Record<Id, Id[]> {
   return indexed;
 }
 
-async function openGuild(guildId: Id): Promise<void> {
-  searchEpoch += 1;
-  app.update((state) => ({
-    ...state,
-    mode: "guild",
-    activeGuildId: guildId,
-    channels: [],
-    members: [],
-    roles: [],
-    memberRoles: {},
-    activeChannelId: null,
-    voiceChannelId: null,
-    messages: [],
-    historyComplete: false,
-    highlightedMessageId: null,
-    channelPermissions: 0,
-    replyTo: null,
-    pinsOpen: false,
-    pins: [],
-    search: closedSearch(),
-  }));
+async function syncGuild(guildId: Id, preferredChannelId: Id | null): Promise<void> {
   const [channels, members, roles, memberRoles] = await Promise.all([
     api.listChannels(guildId),
     api.listMembers(guildId),
@@ -1066,17 +1403,35 @@ async function openGuild(guildId: Id): Promise<void> {
   if (get(app).activeGuildId !== guildId) {
     return;
   }
+  const ordered = sortChannels(channels);
   app.update((state) => ({
     ...state,
-    channels,
-    members,
-    roles,
+    channels: ordered,
+    members: sortMembers(members),
+    roles: sortRoles(roles),
     memberRoles: indexMemberRoles(memberRoles),
+    voiceChannelId: ordered.some((channel) => channel.id === state.voiceChannelId)
+      ? state.voiceChannelId
+      : null,
   }));
-  const firstText = channels.find((channel) => channel.kind === "text");
-  if (firstText) {
-    await openChannel(firstText.id);
+  const texts = ordered.filter((channel) => channel.kind === "text");
+  const target = texts.find((channel) => channel.id === preferredChannelId) ?? texts[0];
+  if (target !== undefined) {
+    await openChannel(target.id);
+  } else {
+    app.update((state) => ({ ...state, ...emptyChannelView(null), pinsOpen: false }));
   }
+}
+
+async function openGuild(guildId: Id): Promise<void> {
+  searchEpoch += 1;
+  app.update((state) => ({
+    ...state,
+    ...emptyGuildView(),
+    mode: "guild",
+    activeGuildId: guildId,
+  }));
+  await syncGuild(guildId, null);
 }
 
 async function loadPins(channelId: Id): Promise<void> {
@@ -1086,17 +1441,17 @@ async function loadPins(channelId: Id): Promise<void> {
   );
 }
 
+async function loadChannelPermissions(channelId: Id): Promise<void> {
+  const access = await api.channelPermissions(channelId);
+  app.update((state) =>
+    state.activeChannelId === channelId
+      ? { ...state, channelPermissions: access.permissions }
+      : state,
+  );
+}
+
 async function openChannel(channelId: Id): Promise<void> {
-  app.update((state) => ({
-    ...state,
-    activeChannelId: channelId,
-    messages: [],
-    historyComplete: false,
-    highlightedMessageId: null,
-    channelPermissions: 0,
-    replyTo: null,
-    pins: [],
-  }));
+  app.update((state) => ({ ...state, ...emptyChannelView(channelId) }));
   const [messages, access] = await Promise.all([
     api.listMessages(channelId, null, HISTORY_PAGE),
     api.channelPermissions(channelId),
@@ -1253,20 +1608,18 @@ export function showHome(): void {
   void run(loadSocial);
 }
 
-export async function addChannel(name: string, kind: ChannelKind): Promise<boolean> {
+export async function addChannel(
+  name: string,
+  kind: ChannelKind,
+  parentId: Id | null = null,
+): Promise<boolean> {
   const guildId = get(app).activeGuildId;
   if (guildId === null) {
     return false;
   }
   const outcome = await run(async () => {
-    const channel = await api.createChannel(guildId, name, kind);
-    app.update((state) => {
-      const known = state.channels.some((existing) => existing.id === channel.id);
-      if (state.activeGuildId !== guildId || known) {
-        return state;
-      }
-      return { ...state, channels: [...state.channels, channel] };
-    });
+    const channel = await api.createChannel(guildId, name, kind, parentId);
+    upsertChannel(channel);
     if (channel.kind === "text") {
       await openChannel(channel.id);
     }
@@ -1275,13 +1628,147 @@ export async function addChannel(name: string, kind: ChannelKind): Promise<boole
   return outcome === true;
 }
 
-export async function makeInvite(): Promise<string | null> {
+export async function editChannel(channelId: Id, patch: ChannelPatch): Promise<boolean> {
+  const outcome = await run(async () => {
+    upsertChannel(await api.updateChannel(channelId, patch));
+    return true;
+  });
+  return outcome === true;
+}
+
+export async function removeChannel(channelId: Id): Promise<boolean> {
+  const guildId = get(app).activeGuildId;
+  if (guildId === null) {
+    return false;
+  }
+  const outcome = await run(async () => {
+    await api.deleteChannel(channelId);
+    dropChannel(guildId, channelId);
+    return true;
+  });
+  return outcome === true;
+}
+
+export function channelSiblings(channels: Channel[], channel: Channel): Channel[] {
+  const grouped =
+    channel.kind === "category"
+      ? channels.filter((entry) => entry.kind === "category")
+      : channels.filter(
+          (entry) => entry.kind !== "category" && entry.parent_id === channel.parent_id,
+        );
+  return sortChannels(grouped);
+}
+
+export async function moveChannel(channelId: Id, direction: -1 | 1): Promise<boolean> {
+  const { activeGuildId: guildId, channels } = get(app);
+  const channel = channels.find((entry) => entry.id === channelId);
+  if (guildId === null || channel === undefined) {
+    return false;
+  }
+  const siblings = channelSiblings(channels, channel);
+  const from = siblings.findIndex((entry) => entry.id === channelId);
+  const to = from + direction;
+  if (from < 0 || to < 0 || to >= siblings.length) {
+    return false;
+  }
+  const reordered = [...siblings];
+  reordered[from] = siblings[to];
+  reordered[to] = siblings[from];
+  const placements = reordered
+    .map((entry, position) => ({ id: entry.id, position, previous: entry.position }))
+    .filter((entry) => entry.position !== entry.previous)
+    .map(({ id, position }) => ({ id, position }));
+  if (placements.length === 0) {
+    return false;
+  }
+  const outcome = await run(async () => {
+    const listed = await api.reorderChannels(guildId, placements);
+    app.update((state) =>
+      state.activeGuildId === guildId ? { ...state, channels: sortChannels(listed) } : state,
+    );
+    return true;
+  });
+  return outcome === true;
+}
+
+export async function makeInvite(options: InviteOptions = {}): Promise<string | null> {
   const guildId = get(app).activeGuildId;
   if (guildId === null) {
     return null;
   }
-  const invite = await run(() => api.createInvite(guildId));
+  const invite = await run(() => api.createInvite(guildId, options));
   return invite?.code ?? null;
+}
+
+export async function fetchInvites(): Promise<InviteInfo[] | null> {
+  const guildId = get(app).activeGuildId;
+  if (guildId === null) {
+    return null;
+  }
+  const listed = await run(() => api.listInvites(guildId));
+  return listed ?? null;
+}
+
+export async function revokeGuildInvite(code: string): Promise<boolean> {
+  const guildId = get(app).activeGuildId;
+  if (guildId === null) {
+    return false;
+  }
+  const outcome = await run(async () => {
+    await api.revokeInvite(guildId, code);
+    return true;
+  });
+  return outcome === true;
+}
+
+export async function saveGuild(patch: GuildPatch): Promise<boolean> {
+  const guildId = get(app).activeGuildId;
+  if (guildId === null) {
+    return false;
+  }
+  const outcome = await run(async () => {
+    replaceGuild(await api.updateGuild(guildId, patch));
+    return true;
+  });
+  return outcome === true;
+}
+
+export async function transferOwnership(userId: Id): Promise<boolean> {
+  const guildId = get(app).activeGuildId;
+  if (guildId === null) {
+    return false;
+  }
+  const outcome = await run(async () => {
+    replaceGuild(await api.transferGuild(guildId, userId));
+    return true;
+  });
+  return outcome === true;
+}
+
+export async function removeGuild(): Promise<boolean> {
+  const guildId = get(app).activeGuildId;
+  if (guildId === null) {
+    return false;
+  }
+  const outcome = await run(async () => {
+    await api.deleteGuild(guildId);
+    forgetGuild(guildId);
+    return true;
+  });
+  return outcome === true;
+}
+
+export async function leaveGuild(): Promise<boolean> {
+  const guildId = get(app).activeGuildId;
+  if (guildId === null) {
+    return false;
+  }
+  const outcome = await run(async () => {
+    await api.leaveGuild(guildId);
+    forgetGuild(guildId);
+    return true;
+  });
+  return outcome === true;
 }
 
 export async function selectChannel(channelId: Id): Promise<void> {
@@ -1653,10 +2140,12 @@ export async function saveRole(roleId: Id | null, spec: RoleSpec): Promise<Role 
     if (state.activeGuildId !== guildId) {
       return state;
     }
-    const roles = [...state.roles.filter((role) => role.id !== saved.id), saved];
-    roles.sort((left, right) => right.position - left.position || left.id.localeCompare(right.id));
-    return { ...state, roles };
+    const others = state.roles.filter((role) => role.id !== saved.id);
+    return { ...state, roles: sortRoles([...others, saved]) };
   });
+  if (isEveryoneRole(saved)) {
+    refreshChannelPermissions();
+  }
   return saved;
 }
 
@@ -1667,13 +2156,7 @@ export async function removeRole(roleId: Id): Promise<boolean> {
   }
   const outcome = await run(async () => {
     await api.deleteRole(guildId, roleId);
-    app.update((state) => {
-      const memberRoles: Record<Id, Id[]> = {};
-      for (const [userId, held] of Object.entries(state.memberRoles)) {
-        memberRoles[userId] = held.filter((id) => id !== roleId);
-      }
-      return { ...state, roles: state.roles.filter((role) => role.id !== roleId), memberRoles };
-    });
+    app.update((state) => forgetRole(state, roleId));
     return true;
   });
   return outcome === true;

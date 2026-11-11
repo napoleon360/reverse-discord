@@ -1,9 +1,11 @@
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
+use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::Json;
-use rcord_db::repos::users;
+use rcord_db::repos::{friends, guilds, users};
+use rcord_proto::gateway::USER_UPDATE;
 use rcord_proto::ids::UserId;
 use rcord_proto::rest::User;
 use rcord_proto::social::{
@@ -15,7 +17,7 @@ use std::time::Duration;
 const UPDATE_LIMIT: u32 = 10;
 const UPDATE_WINDOW: Duration = Duration::from_secs(60);
 
-type Patch = Option<Option<String>>;
+pub(super) type Patch = Option<Option<String>>;
 
 fn bounded_text(field: &str, raw: Patch, max_chars: usize, multiline: bool) -> AppResult<Patch> {
     let Some(value) = raw else {
@@ -36,7 +38,7 @@ fn bounded_text(field: &str, raw: Patch, max_chars: usize, multiline: bool) -> A
     Ok(Some(Some(trimmed.to_string())))
 }
 
-fn web_url(field: &str, raw: Patch) -> AppResult<Patch> {
+pub(super) fn web_url(field: &str, raw: Patch) -> AppResult<Patch> {
     let Some(value) = raw else {
         return Ok(None);
     };
@@ -99,7 +101,27 @@ pub async fn update_me(
     let updated = users::update_profile(&state.db.pool, user.id, &update)
         .await?
         .ok_or(AppError::NotFound)?;
+    if !update.is_empty() {
+        announce_profile(&state, &updated).await?;
+    }
     Ok(Json(updated))
+}
+
+async fn announce_profile(state: &AppState, user: &User) -> AppResult<()> {
+    let payload = GatewayEvent::payload(user);
+    let _ = state
+        .events
+        .send(GatewayEvent::user(user.id, USER_UPDATE, payload.clone()));
+    for guild in guilds::list_for_user(&state.db.pool, user.id).await? {
+        let _ = state
+            .events
+            .send(GatewayEvent::guild(guild.id, USER_UPDATE, payload.clone()));
+    }
+    let friend_ids = friends::friend_ids(&state.db.pool, user.id).await?;
+    for event in GatewayEvent::users(&friend_ids, USER_UPDATE, &payload) {
+        let _ = state.events.send(event);
+    }
+    Ok(())
 }
 
 pub async fn get(

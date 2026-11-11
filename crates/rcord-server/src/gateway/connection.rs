@@ -1,13 +1,14 @@
 use crate::gateway::dispatcher::{Audience, GatewayEvent, Scope};
 use crate::gateway::{presence, resume, voice_state};
 use crate::state::AppState;
-use axum::extract::ws::{Message, WebSocket};
+use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use rcord_db::repos::{channels, friends, guilds, sessions, users};
 use rcord_proto::gateway::{
     GatewayFrame, Identify, Opcode, PresenceStatus, ReadyEvent, ReadyUser, Resume, VoiceSignal,
-    VoiceSignalEvent, VoiceSignalRequest, VoiceStateUpdate,
+    VoiceSignalEvent, VoiceSignalRequest, VoiceStateUpdate, CLOSE_HEARTBEAT_TIMEOUT,
+    CLOSE_SESSION_LAGGED, HEARTBEAT_TOLERANCE,
 };
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::rest::{Channel, Guild};
@@ -19,10 +20,12 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::time::Instant;
 use tracing::{debug, warn};
 
-const HEARTBEAT_INTERVAL_MS: u64 = 45_000;
 const IDENTIFY_TIMEOUT: Duration = Duration::from_secs(10);
 const SESSION_RECHECK: Duration = Duration::from_secs(60);
 const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+const HEARTBEAT_TIMEOUT_REASON: &str = "heartbeat timeout";
+const STREAM_INTERRUPTED_REASON: &str = "event stream interrupted, resume or identify again";
 const PRESENCE_LIMIT: u32 = 5;
 const PRESENCE_WINDOW: Duration = Duration::from_secs(10);
 const VOICE_STATE_LIMIT: u32 = 30;
@@ -68,8 +71,49 @@ enum Flow {
     Disconnect,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Closing {
+    Peer,
+    Rejected,
+    HeartbeatTimeout,
+    StreamInterrupted,
+}
+
 fn text(frame: &GatewayFrame) -> Message {
     Message::Text(serde_json::to_string(frame).unwrap_or_default().into())
+}
+
+fn close_message(code: u16, reason: &'static str) -> Message {
+    Message::Close(Some(CloseFrame {
+        code,
+        reason: reason.into(),
+    }))
+}
+
+fn heartbeat_window(interval_ms: u64) -> Duration {
+    Duration::from_millis(interval_ms.saturating_mul(u64::from(HEARTBEAT_TOLERANCE)))
+}
+
+fn farewell(closing: Closing) -> Vec<Message> {
+    match closing {
+        Closing::Peer => Vec::new(),
+        Closing::Rejected => vec![text(&GatewayFrame::invalid_session(false))],
+        Closing::HeartbeatTimeout => vec![close_message(
+            CLOSE_HEARTBEAT_TIMEOUT,
+            HEARTBEAT_TIMEOUT_REASON,
+        )],
+        Closing::StreamInterrupted => vec![
+            text(&GatewayFrame::reconnect()),
+            close_message(CLOSE_SESSION_LAGGED, STREAM_INTERRUPTED_REASON),
+        ],
+    }
+}
+
+async fn deliver(sink: &mut Sink, message: Message) -> bool {
+    matches!(
+        tokio::time::timeout(SEND_TIMEOUT, sink.send(message)).await,
+        Ok(Ok(()))
+    )
 }
 
 async fn authenticate(state: &AppState, token: &str) -> Option<UserId> {
@@ -120,7 +164,11 @@ async fn pump(
             event = events.recv() => {
                 let event = match event {
                     Ok(event) => event,
-                    Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Lagged(skipped)) => {
+                        warn!(skipped, "gateway session fell behind the event stream, closing it");
+                        crate::metrics::gateway_session_lagged();
+                        break;
+                    }
                     Err(RecvError::Closed) => break,
                 };
                 if !audience.accepts(&state.db.pool, &event).await {
@@ -362,8 +410,11 @@ async fn on_frame(
     let authenticated = session.as_ref().map(|active| active.user_id);
     match (frame.op, authenticated) {
         (Opcode::HEARTBEAT, _) => {
-            let _ = sink.send(text(&GatewayFrame::heartbeat_ack())).await;
-            Flow::Continue
+            if deliver(sink, text(&GatewayFrame::heartbeat_ack())).await {
+                Flow::Continue
+            } else {
+                Flow::Disconnect
+            }
         }
         (Opcode::IDENTIFY, None) => match identify(state, frame.d).await {
             Some((identified, announced)) => {
@@ -381,7 +432,7 @@ async fn on_frame(
                 announce(state, resumed.user_id).await;
                 *session = Some(resumed);
                 for replayed in &missed {
-                    if sink.send(text(replayed)).await.is_err() {
+                    if !deliver(sink, text(replayed)).await {
                         return Flow::Disconnect;
                     }
                     crate::metrics::message_dispatched();
@@ -393,8 +444,11 @@ async fn on_frame(
                 Flow::Authenticated
             }
             Err(ResumeError::Expired) => {
-                let _ = sink.send(text(&GatewayFrame::invalid_session(false))).await;
-                Flow::Continue
+                if deliver(sink, text(&GatewayFrame::invalid_session(false))).await {
+                    Flow::Continue
+                } else {
+                    Flow::Disconnect
+                }
             }
             Err(ResumeError::Unauthorized) => Flow::Reject,
         },
@@ -427,16 +481,19 @@ async fn next_outbound(session: &mut Option<Session>) -> Option<GatewayFrame> {
 
 pub async fn handle(socket: WebSocket, state: AppState) {
     let (mut sink, mut stream) = socket.split();
-    let hello = GatewayFrame::hello(HEARTBEAT_INTERVAL_MS);
-    if sink.send(text(&hello)).await.is_err() {
+    let hello = GatewayFrame::hello(state.config.gateway_heartbeat_ms);
+    if !deliver(&mut sink, text(&hello)).await {
         return;
     }
 
     let mut session: Option<Session> = None;
     let deadline = tokio::time::sleep(IDENTIFY_TIMEOUT);
     tokio::pin!(deadline);
+    let silence = heartbeat_window(state.config.gateway_heartbeat_ms);
+    let pulse = tokio::time::sleep(silence);
+    tokio::pin!(pulse);
 
-    loop {
+    let closing = loop {
         tokio::select! {
             _ = &mut deadline => {
                 let valid = match &session {
@@ -449,37 +506,46 @@ pub async fn handle(socket: WebSocket, state: AppState) {
                     if let Some(active) = &session {
                         resume::close(&active.id);
                     }
-                    let _ = sink.send(text(&GatewayFrame::invalid_session(false))).await;
-                    break;
+                    break Closing::Rejected;
                 }
                 deadline.as_mut().reset(Instant::now() + SESSION_RECHECK);
             }
+            _ = &mut pulse => break Closing::HeartbeatTimeout,
             incoming = stream.next() => {
-                let Some(Ok(msg)) = incoming else { break };
+                let Some(Ok(msg)) = incoming else { break Closing::Peer };
                 let Message::Text(payload) = msg else { continue };
                 let Ok(frame) = serde_json::from_str::<GatewayFrame>(&payload) else {
                     warn!("invalid gateway frame");
                     continue;
                 };
+                if frame.op == Opcode::HEARTBEAT {
+                    pulse.as_mut().reset(Instant::now() + silence);
+                }
                 match on_frame(&state, &mut sink, &mut session, frame).await {
                     Flow::Continue => {}
                     Flow::Authenticated => {
                         deadline.as_mut().reset(Instant::now() + SESSION_RECHECK);
                     }
-                    Flow::Reject => {
-                        let _ = sink.send(text(&GatewayFrame::invalid_session(false))).await;
-                        break;
-                    }
-                    Flow::Disconnect => break,
+                    Flow::Reject => break Closing::Rejected,
+                    Flow::Disconnect => break Closing::Peer,
                 }
             }
             outbound = next_outbound(&mut session) => {
-                let Some(frame) = outbound else { break };
-                if sink.send(text(&frame)).await.is_err() {
-                    break;
+                let Some(frame) = outbound else { break Closing::StreamInterrupted };
+                if !deliver(&mut sink, text(&frame)).await {
+                    break Closing::Peer;
                 }
                 crate::metrics::message_dispatched();
             }
+        }
+    };
+
+    if closing == Closing::HeartbeatTimeout {
+        crate::metrics::gateway_heartbeat_timeout();
+    }
+    for message in farewell(closing) {
+        if !deliver(&mut sink, message).await {
+            break;
         }
     }
 
@@ -498,6 +564,53 @@ pub async fn handle(socket: WebSocket, state: AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn close_code(message: &Message) -> Option<u16> {
+        match message {
+            Message::Close(Some(frame)) => Some(frame.code),
+            _ => None,
+        }
+    }
+
+    fn opcode(message: &Message) -> Option<u64> {
+        match message {
+            Message::Text(payload) => serde_json::from_str::<serde_json::Value>(payload.as_str())
+                .ok()
+                .and_then(|frame| frame["op"].as_u64()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn connections_are_closed_after_two_silent_heartbeat_intervals() {
+        assert_eq!(heartbeat_window(45_000), Duration::from_secs(90));
+        assert_eq!(heartbeat_window(150), Duration::from_millis(300));
+        assert_eq!(heartbeat_window(u64::MAX), Duration::from_millis(u64::MAX));
+    }
+
+    #[test]
+    fn each_closing_reason_has_its_own_farewell() {
+        assert!(farewell(Closing::Peer).is_empty());
+
+        let rejected = farewell(Closing::Rejected);
+        assert_eq!(rejected.len(), 1);
+        assert_eq!(opcode(&rejected[0]), Some(9));
+
+        let silent = farewell(Closing::HeartbeatTimeout);
+        assert_eq!(silent.len(), 1);
+        assert_eq!(close_code(&silent[0]), Some(CLOSE_HEARTBEAT_TIMEOUT));
+
+        let lagged = farewell(Closing::StreamInterrupted);
+        assert_eq!(lagged.len(), 2);
+        assert_eq!(opcode(&lagged[0]), Some(7));
+        assert_eq!(close_code(&lagged[1]), Some(CLOSE_SESSION_LAGGED));
+        match &lagged[1] {
+            Message::Close(Some(frame)) => {
+                assert_eq!(frame.reason.as_str(), STREAM_INTERRUPTED_REASON);
+            }
+            other => panic!("expected a close frame, got {other:?}"),
+        }
+    }
 
     #[test]
     fn oversized_or_empty_signals_are_refused() {

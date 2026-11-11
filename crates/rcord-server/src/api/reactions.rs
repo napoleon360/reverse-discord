@@ -83,8 +83,9 @@ pub async fn add(
                 user_id: user.id,
                 emoji,
             };
-            let _ = state.events.send(GatewayEvent::guild(
+            let _ = state.events.send(GatewayEvent::channel(
                 access.channel.guild_id,
+                access.channel.id,
                 REACTION_ADD,
                 serde_json::to_value(&payload).unwrap_or_default(),
             ));
@@ -121,8 +122,9 @@ pub async fn remove(
         user_id: user.id,
         emoji,
     };
-    let _ = state.events.send(GatewayEvent::guild(
+    let _ = state.events.send(GatewayEvent::channel(
         access.channel.guild_id,
+        access.channel.id,
         REACTION_REMOVE,
         serde_json::to_value(&payload).unwrap_or_default(),
     ));
@@ -148,8 +150,9 @@ async fn set_pinned(
                 message_id,
                 pinned,
             };
-            let _ = state.events.send(GatewayEvent::guild(
+            let _ = state.events.send(GatewayEvent::channel(
                 access.channel.guild_id,
+                access.channel.id,
                 CHANNEL_PINS_UPDATE,
                 serde_json::to_value(&payload).unwrap_or_default(),
             ));

@@ -80,9 +80,25 @@ export type SearchResults = {
 
 export type Session = { token: string; user: User };
 
-export type Guild = { id: Id; name: string; owner_id: Id };
+export type Guild = { id: Id; name: string; owner_id: Id; icon_url?: string | null };
+
+export type GuildPatch = { name?: string; icon_url?: string | null };
 
 export type ChannelKind = "text" | "voice" | "category";
+
+export type ChannelPatch = { name?: string; position?: number; parent_id?: Id | null };
+
+export type ChannelPlacement = { id: Id; position: number; parent_id?: Id | null };
+
+export type InviteInfo = {
+  code: string;
+  guild_id: Id;
+  inviter_id: Id;
+  max_uses: number | null;
+  uses: number;
+  expires_at: number | null;
+  created_at: number;
+};
 
 export type Channel = {
   id: Id;
@@ -130,11 +146,7 @@ export class ApiError extends Error {
 
 export const DEFAULT_BASE_URL = "http://127.0.0.1:8080";
 
-const ID_KEY = /^(id|\w+_id|reply_to)$/;
-const ID_FIELD = /"(guild_id|channel_id|parent_id|reply_to|message_id|user_id)":"(\d+)"/g;
-const ID_LIST_FIELD = /"(recipient_ids)":\[((?:"\d+",?)*)\]/g;
-const LARGE_INTEGER = /^\d{16,}$/;
-const NUMBER_CHARACTER = /[0-9.eE+-]/;
+const DECIMAL_ID = /^\d{1,20}$/;
 
 let baseUrl = DEFAULT_BASE_URL;
 let token: string | null = null;
@@ -168,55 +180,12 @@ export function gatewayUrl(): string {
   return `${baseUrl.replace(/^http/, "ws")}/gateway`;
 }
 
-function quoteLargeIntegers(text: string): string {
-  const parts: string[] = [];
-  const length = text.length;
-  let start = 0;
-  let index = 0;
-  while (index < length) {
-    const character = text[index];
-    if (character === '"') {
-      index += 1;
-      while (index < length && text[index] !== '"') {
-        index += text[index] === "\\" ? 2 : 1;
-      }
-      index += 1;
-    } else if (character === "-" || (character >= "0" && character <= "9")) {
-      let end = index + 1;
-      while (end < length && NUMBER_CHARACTER.test(text[end])) {
-        end += 1;
-      }
-      const literal = text.slice(index, end);
-      if (LARGE_INTEGER.test(literal)) {
-        parts.push(text.slice(start, index), `"${literal}"`);
-        start = end;
-      }
-      index = end;
-    } else {
-      index += 1;
-    }
-  }
-  parts.push(text.slice(start));
-  return parts.join("");
-}
-
-export function parseJson<T>(text: string): T {
-  return JSON.parse(quoteLargeIntegers(text), (key: string, value: unknown) =>
-    typeof value === "number" && ID_KEY.test(key) ? String(value) : value,
-  ) as T;
-}
-
-export function encodeBody(body: unknown): string {
-  return JSON.stringify(body)
-    .replace(ID_FIELD, '"$1":$2')
-    .replace(
-      ID_LIST_FIELD,
-      (_match: string, key: string, list: string) => `"${key}":[${list.replaceAll('"', "")}]`,
-    );
+export function isId(value: unknown): value is Id {
+  return typeof value === "string" && DECIMAL_ID.test(value);
 }
 
 function idSegment(id: Id): string {
-  if (!/^\d+$/.test(id)) {
+  if (!isId(id)) {
     throw new Error("Identifiant invalide");
   }
   return id;
@@ -251,7 +220,7 @@ async function request<T>(
   const response = await fetch(`${baseUrl}/api/v1${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : encodeBody(body),
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
   if (!response.ok) {
@@ -261,7 +230,7 @@ async function request<T>(
   if (!contentType.includes("application/json")) {
     return undefined as unknown as T;
   }
-  return parseJson<T>(text);
+  return JSON.parse(text) as T;
 }
 
 export async function register(username: string, password: string): Promise<Session> {
@@ -296,6 +265,33 @@ export function createGuild(name: string): Promise<Guild> {
   return request<Guild>("POST", "/guilds", { name });
 }
 
+export function updateGuild(guildId: Id, patch: GuildPatch): Promise<Guild> {
+  return request<Guild>("PATCH", `/guilds/${idSegment(guildId)}`, patch);
+}
+
+export function deleteGuild(guildId: Id): Promise<void> {
+  return request<void>("DELETE", `/guilds/${idSegment(guildId)}`);
+}
+
+export function transferGuild(guildId: Id, userId: Id): Promise<Guild> {
+  return request<Guild>("PUT", `/guilds/${idSegment(guildId)}/owner`, {
+    user_id: idSegment(userId),
+  });
+}
+
+export function leaveGuild(guildId: Id): Promise<void> {
+  return request<void>("DELETE", `/guilds/${idSegment(guildId)}/members/me`);
+}
+
+export function listInvites(guildId: Id): Promise<InviteInfo[]> {
+  return request<InviteInfo[]>("GET", `/guilds/${idSegment(guildId)}/invites`);
+}
+
+export function revokeInvite(guildId: Id, code: string): Promise<void> {
+  const path = `/guilds/${idSegment(guildId)}/invites/${encodeURIComponent(code)}`;
+  return request<void>("DELETE", path);
+}
+
 export function listMembers(guildId: Id): Promise<User[]> {
   return request<User[]>("GET", `/guilds/${idSegment(guildId)}/members`);
 }
@@ -315,6 +311,18 @@ export function createChannel(
     kind,
     parent_id: parentId,
   });
+}
+
+export function updateChannel(channelId: Id, patch: ChannelPatch): Promise<Channel> {
+  return request<Channel>("PATCH", `/channels/${idSegment(channelId)}`, patch);
+}
+
+export function deleteChannel(channelId: Id): Promise<void> {
+  return request<void>("DELETE", `/channels/${idSegment(channelId)}`);
+}
+
+export function reorderChannels(guildId: Id, placements: ChannelPlacement[]): Promise<Channel[]> {
+  return request<Channel[]>("PATCH", `/guilds/${idSegment(guildId)}/channels`, placements);
 }
 
 export function createInvite(
@@ -371,7 +379,7 @@ export async function joinVoice(guildId: Id, channelId: Id): Promise<VoiceServer
     ...server,
     endpoint: server.endpoint ?? null,
     token: server.token ?? null,
-    participants: participants.map(String).filter((id) => /^\d+$/.test(id)),
+    participants: participants.filter(isId),
     ice_servers: iceServers.filter((url): url is string => typeof url === "string"),
   };
 }

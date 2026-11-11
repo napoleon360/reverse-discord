@@ -70,7 +70,7 @@ Un objet JSON par datagramme, avec un champ `op`. La réponse part vers l’adre
 
 | Requête | Champs | Réponse |
 | --- | --- | --- |
-| `JOIN` | `token` | `{"op":"JOINED","channel_id":…,"ssrc":…,"peers":…,"session":"…"}` |
+| `JOIN` | `token` | `{"op":"JOINED","channel_id":"…","ssrc":…,"peers":…,"session":"…"}` |
 | `LEAVE` | `session` | `{"op":"LEFT"}` |
 | `MUTE` | `session`, `mute` et `deaf` facultatifs | `{"op":"MUTED","mute":…,"deaf":…}` |
 | `PING` | `session` | `{"op":"PONG","now_ms":…,"estimate_kbps":…,"layer":"…"}` |
@@ -91,7 +91,7 @@ Un refus prend la forme `{"op":"ERROR","reason":"…"}`. Un JSON illisible ou un
 
 En cas de succès, le jeton est consommé, la session que le même utilisateur aurait déjà ouverte depuis cette adresse ou dans ce salon est fermée, puis le SFU répond `JOINED` :
 
-- `channel_id`, `ssrc` : valeurs du jeton ;
+- `channel_id`, `ssrc` : valeurs du jeton ; `channel_id` est une chaîne décimale, comme tous les identifiants du protocole ;
 - `peers` : nombre de pairs du salon, nouveau venu compris ;
 - `session` : clé de session, 32 caractères hexadécimaux minuscules (128 bits).
 

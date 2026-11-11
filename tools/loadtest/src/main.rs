@@ -400,6 +400,15 @@ mod tests {
         let chat = serde_json::json!({ "content": "hi" });
         let chat = GatewayFrame::dispatch(4, "MESSAGE_CREATE", chat);
         assert_eq!(probe_sent_at(&chat), None);
+        let delivered: GatewayFrame = serde_json::from_str(
+            r#"{"op":0,"s":5,"t":"MESSAGE_CREATE","d":{"id":"9007199254740993","channel_id":"9007199254740994","guild_id":"9007199254740995","author_id":"9007199254740996","content":"loadtest-probe:1700000000456","reply_to":null}}"#,
+        )
+        .expect("dispatch with string identifiers");
+        assert_eq!(probe_sent_at(&delivered), Some(1_700_000_000_456));
+        let event: rcord_proto::gateway::MessageCreate =
+            serde_json::from_value(delivered.d.unwrap_or_default()).expect("typed payload");
+        assert_eq!(event.id.as_u64(), 9_007_199_254_740_993);
+        assert_eq!(event.channel_id.as_u64(), 9_007_199_254_740_994);
         assert_eq!(probe_sent_at(&GatewayFrame::heartbeat_ack()), None);
 
         assert_eq!(

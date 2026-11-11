@@ -10,7 +10,7 @@ URL : `GET /gateway` (WSS derrière Caddy).
 | 3 | Presence Update | C → S (`status`) |
 | 4 | Voice State Update | C → S (`guild_id`, `channel_id`, `self_mute`, `self_deaf`, `self_stream`) |
 | 6 | Resume | C → S (`token`, `session_id`, `seq`) |
-| 7 | Reconnect | S → C |
+| 7 | Reconnect | S → C, sans charge utile : le serveur va fermer la connexion, le client doit en rouvrir une |
 | 9 | Invalid Session | S → C (`d` = reprise possible, toujours `false` pour l’instant) |
 | 10 | Hello | S → C (`heartbeat_interval`) |
 | 11 | Heartbeat ACK | S → C |
@@ -19,15 +19,32 @@ URL : `GET /gateway` (WSS derrière Caddy).
 
 Trame JSON : `{ "op", "d", "s", "t" }`. `s` est le numéro de séquence de la session : chaque `Dispatch` envoyé au client porte le suivant, à partir de 1 pour `READY`.
 
+## Identifiants
+
+Tous les identifiants (`id`, `guild_id`, `channel_id`, `user_id`, `message_id`, `role_id`, `target_id`, listes `role_ids`…) sont des snowflakes de 64 bits écrits en **chaînes décimales**, par exemple `"114677123456789012"`. Ils dépassent 2^53 et ne tiennent donc pas dans un `Number` JavaScript. Le serveur émet toujours des chaînes ; en entrée il accepte une chaîne décimale ou un entier JSON non signé. Les masques de permissions (`permissions`, `allow`, `deny`), les positions et les numéros de séquence restent des nombres.
+
 ## Cycle de session
 
-1. Le serveur envoie `Hello` dès l’ouverture.
+1. Le serveur envoie `Hello` dès l’ouverture, avec `heartbeat_interval` en millisecondes (`RCORD_GATEWAY_HEARTBEAT_MS`, 45 000 par défaut).
 2. Le client doit envoyer `Identify` (ou `Resume`) avec un jeton de session valide dans les 10 secondes. Sans cela, ou avec un jeton inconnu, révoqué ou expiré, le serveur envoie `Invalid Session` (`d: false`) puis ferme la connexion. Un `Heartbeat` ne prolonge pas ce délai.
 3. Après `READY`, le serveur revérifie le jeton toutes les 60 secondes : une déconnexion (`POST /auth/logout`) ou une expiration ferme le socket avec `Invalid Session`.
-4. `Heartbeat` reçoit toujours `Heartbeat ACK`. Le serveur ne coupe pas encore une connexion qui n’en envoie pas.
+4. `Heartbeat` reçoit toujours `Heartbeat ACK`. Une connexion qui passe deux intervalles sans envoyer de `Heartbeat` est fermée avec le code de fermeture WebSocket `4009`. Seul `Heartbeat` compte : les autres trames ne prolongent pas le délai. La session reste reprenable.
 5. `Resume` rejoue dans l’ordre les `Dispatch` de séquence supérieure à `seq`, puis envoie `RESUMED`. La session reste reprenable 120 secondes après la coupure et garde les 256 derniers événements ; au-delà, ou pour une session inconnue, le serveur répond `Invalid Session` sans fermer et le client doit refaire `Identify`. Huit sessions au plus par utilisateur.
+6. Après un `Identify` qui suit une reprise refusée, le nouveau `READY` ne rejoue rien : le client doit recharger par l’API REST ce qu’il affiche (guildes, salons, membres, rôles, messages du salon ouvert, messages privés). L’interface web le fait d’elle-même.
 
-Limites : une trame ou un message de plus de 64 Kio ferme la connexion ; `RCORD_MAX_WS_CONNECTIONS` connexions simultanées au plus (HTTP 503 au-delà).
+Limites : une trame ou un message de plus de 64 Kio ferme la connexion ; `RCORD_MAX_WS_CONNECTIONS` connexions simultanées au plus (HTTP 503 au-delà) ; un envoi vers le client qui n’aboutit pas en 10 secondes ferme la connexion.
+
+## Fermetures décidées par le serveur
+
+| Cause | Ce que le client reçoit | Ce qu’il doit faire |
+| --- | --- | --- |
+| Deux intervalles sans `Heartbeat` | fermeture WebSocket, code `4009` | rouvrir une connexion et envoyer `Resume` |
+| File d’envoi de la connexion pleine (256 trames en attente) | les trames déjà en file, puis `Reconnect` (opcode 7), puis fermeture avec le code `4010` | rouvrir une connexion et envoyer `Resume` ; les événements des 256 dernières séquences sont rejoués |
+| Session en retard sur le flux d’événements du serveur | `Reconnect` (opcode 7), puis fermeture avec le code `4010` | rouvrir une connexion et envoyer `Resume` ; il est refusé par `Invalid Session`, le client refait `Identify` et recharge son état |
+| Session reprise par une autre connexion | `Reconnect`, puis fermeture avec le code `4010` | rien de plus : l’autre connexion a pris le relais |
+| Jeton refusé | `Invalid Session` (`d: false`), puis fermeture | se reconnecter par `POST /auth/login` |
+
+Le flux d’événements du serveur est un tampon partagé de `RCORD_GATEWAY_EVENT_BUFFER` événements (1024 par défaut). Une session qui prend plus de retard que cela a perdu des événements : le serveur la détruit au lieu de continuer avec un trou, ce qui force le rechargement complet décrit plus haut. Aucun événement n’est donc perdu en silence. `GET /metrics` compte ces cas dans `gateway_sessions_lagged_total`, et les fermetures pour silence dans `gateway_heartbeat_timeouts_total`.
 
 ## Présence
 
@@ -42,21 +59,32 @@ Les clients web échangent l’audio directement entre eux (WebRTC, une connexio
 3. Le serveur ne relaie un signal que si l’émetteur et le destinataire sont inscrits dans le même salon vocal ; il arrive au destinataire seul, en `VOICE_SIGNAL`, avec l’identifiant de l’émetteur dans `user_id`. Sont ignorés sans réponse : un signal vers soi-même, un `sdp` vide ou de plus de 32 Kio, un candidat de plus de 2 Kio, et tout signal au-delà de 600 par 10 secondes.
 4. `Voice State Update` avec le `channel_id` du salon courant publie `self_mute`, `self_deaf` et `self_stream` (partage d’écran en cours) ; avec `channel_id: null` il quitte le salon, comme `POST /api/v1/voice/leave`. 30 mises à jour au plus par 10 secondes.
 5. L’état vocal est retiré quand la dernière connexion gateway de l’utilisateur se ferme ; un client qui se reconnecte doit refaire `POST /voice/join`. Un état créé sans aucune connexion gateway est retiré au bout de 60 à 90 secondes.
-
 6. `Voice Speaking` `{ "speaking": true | false }` signale que l’utilisateur parle ou se tait ; le serveur le rediffuse à la guilde en `VOICE_SPEAKING`. Il est ignoré hors d’un salon vocal, pour `speaking: true` quand `self_mute` est actif, et au-delà de 60 par 10 secondes. `self_stream` n’indique que l’état du partage : le flux vidéo n’est pas transporté.
+7. L’état vocal est aussi retiré quand le salon vocal est supprimé, quand le membre quitte la guilde ou quand la guilde est supprimée. Dans les deux premiers cas la guilde reçoit `VOICE_STATE_UPDATE` avec `channel_id: null` ; dans le dernier, `GUILD_DELETE` suffit.
 
 Ce maillage convient aux petits salons : chaque participant ouvre une connexion vers chacun des autres.
 
 ## Événements dispatch
 
-Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l’utilisateur est membre de cette guilde (appartenance mise en cache 30 secondes par connexion). `GUILD_CREATE`, `VOICE_SIGNAL`, `FRIEND_UPDATE` et `DM_MESSAGE_CREATE` ne sont envoyés qu’aux connexions de leurs destinataires.
+Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l’utilisateur est membre de cette guilde (appartenance mise en cache 30 secondes par connexion). Un événement de salon — `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE`, `REACTION_ADD`, `REACTION_REMOVE`, `CHANNEL_PINS_UPDATE` — n’est en plus envoyé qu’aux membres qui ont `VIEW_CHANNEL` dans ce salon, calculé comme pour l’API REST. Le résultat est gardé par connexion et oublié à chaque `GUILD_UPDATE`, `GUILD_MEMBER_UPDATE`, `GUILD_ROLE_UPDATE`, `GUILD_ROLE_DELETE`, `CHANNEL_DELETE`, `CHANNEL_OVERWRITE_UPDATE` ou `CHANNEL_OVERWRITE_DELETE`, et au plus tard après 30 secondes : un changement de permission vaut pour les événements qui le suivent. `GUILD_CREATE`, `VOICE_SIGNAL`, `FRIEND_UPDATE` et `DM_MESSAGE_CREATE` ne sont envoyés qu’aux connexions de leurs destinataires. Un membre qui quitte une guilde cesse d’en recevoir les événements dès son `GUILD_DELETE`, sans attendre l’expiration du cache.
 
 | Événement | Destinataires | Charge utile |
 | --- | --- | --- |
 | `READY` | la connexion | `session_id`, `resume_gateway_url`, `user` (`id`, `username`), `guilds`, `channels` (tous les salons de ces guildes), `presences` (membres visibles et connectés, par guilde), `voice_states` |
 | `RESUMED` | la connexion | objet vide |
-| `GUILD_CREATE` | l’utilisateur qui crée ou rejoint la guilde | `guild` (`id`, `name`, `owner_id`), `channels` |
-| `CHANNEL_CREATE` | guilde | `id`, `guild_id`, `name`, `kind`, `parent_id`, `position` |
+| `GUILD_CREATE` | l’utilisateur qui crée ou rejoint la guilde | `guild` (`id`, `name`, `owner_id`, `icon_url`), `channels` |
+| `GUILD_UPDATE` | guilde | `id`, `name`, `owner_id`, `icon_url` : nom ou icône modifiés, propriété transférée |
+| `GUILD_DELETE` | tous les membres quand la guilde est supprimée ; le seul membre concerné quand il la quitte | `id` |
+| `GUILD_MEMBER_ADD` | guilde | `guild_id`, `user` (profil complet), `status` (présence visible du nouveau membre) |
+| `GUILD_MEMBER_REMOVE` | guilde, sans le membre parti | `guild_id`, `user_id` |
+| `GUILD_MEMBER_UPDATE` | guilde | `guild_id`, `user_id`, `role_ids` : liste complète des rôles du membre après une attribution ou un retrait |
+| `GUILD_ROLE_CREATE`, `GUILD_ROLE_UPDATE` | guilde | `id`, `guild_id`, `name`, `permissions`, `position`, `color`, `hoist` |
+| `GUILD_ROLE_DELETE` | guilde | `guild_id`, `role_id` |
+| `CHANNEL_CREATE`, `CHANNEL_UPDATE` | guilde | `id`, `guild_id`, `name`, `kind`, `parent_id`, `position` |
+| `CHANNEL_DELETE` | guilde | `id`, `guild_id` |
+| `CHANNEL_OVERWRITE_UPDATE` | guilde | `guild_id`, `channel_id`, `target_id`, `target_kind`, `allow`, `deny` |
+| `CHANNEL_OVERWRITE_DELETE` | guilde | `guild_id`, `channel_id`, `target_id` |
+| `USER_UPDATE` | l’utilisateur, les membres de ses guildes, ses amis | profil complet : `id`, `username`, `display_name`, `avatar_url`, `banner_url`, `bio`, `custom_status` |
 | `MESSAGE_CREATE` | guilde | `id`, `channel_id`, `guild_id`, `author_id`, `content`, `reply_to` |
 | `MESSAGE_UPDATE` | guilde | `id`, `channel_id`, `guild_id`, `content` |
 | `MESSAGE_DELETE` | guilde | `id`, `channel_id`, `guild_id` |
@@ -68,3 +96,12 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `FRIEND_UPDATE` | chaque utilisateur concerné | `user` (l’autre utilisateur), `kind` (`null` = relation supprimée), `status` pour un ami |
 | `DM_MESSAGE_CREATE` | chaque destinataire du salon privé | `channel` (`id`, `is_group`, `name`, `recipients`), `message` (`id`, `dm_id`, `author_id`, `content`, `edited`) |
 | `VOICE_SIGNAL` | le pair visé | `guild_id`, `channel_id`, `user_id` (émetteur), `kind`, puis `sdp` ou `candidate`, `sdp_mid`, `sdp_mline_index` |
+
+Précisions :
+
+- Un réordonnancement (`PATCH /guilds/{id}/channels`) émet un `CHANNEL_UPDATE` par salon réellement déplacé, dans l’ordre de la requête.
+- La suppression d’une catégorie n’émet que son `CHANNEL_DELETE` : ses salons repassent à `parent_id: null` et le client doit l’appliquer lui-même.
+- Le rôle « tout le monde » est un rôle comme les autres dans ces événements ; son `id` est égal à son `guild_id`. Un changement de ses permissions arrive en `GUILD_ROLE_UPDATE`.
+- Un événement peut arriver en double à un même client (`USER_UPDATE` part vers chaque guilde commune et vers les amis ; l’auteur d’un changement reçoit aussi la réponse REST). Chaque charge utile décrit un état complet : l’appliquer deux fois est sans effet.
+
+Ce que les clients du dépôt appliquent : l’interface web (`store.ts`) traite tous les événements ci-dessus. `rcord-client-core` ne tient que les guildes, les salons, les messages et le profil de l’utilisateur connecté : il applique `READY`, `GUILD_CREATE`, `GUILD_UPDATE`, `GUILD_DELETE`, `CHANNEL_CREATE`, `CHANNEL_UPDATE`, `CHANNEL_DELETE`, `MESSAGE_*` et `USER_UPDATE` (pour soi), et ignore les événements de membres, de rôles et de réglages de salon faute de liste correspondante.

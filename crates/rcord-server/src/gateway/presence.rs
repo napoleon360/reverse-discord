@@ -197,8 +197,8 @@ mod tests {
         );
         assert_eq!(frame.t.as_deref(), Some("PRESENCE_UPDATE"));
         let data = frame.d.unwrap_or_default();
-        assert_eq!(data["user_id"], 7);
-        assert_eq!(data["guild_id"], 3);
+        assert_eq!(data["user_id"], "7");
+        assert_eq!(data["guild_id"], "3");
         assert_eq!(data["status"], "idle");
     }
 }

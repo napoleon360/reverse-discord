@@ -10,6 +10,8 @@ static HTTP_REQUESTS_TOTAL: AtomicU64 = AtomicU64::new(0);
 static WS_CONNECTIONS_ACTIVE: AtomicU64 = AtomicU64::new(0);
 static MESSAGES_DISPATCHED_TOTAL: AtomicU64 = AtomicU64::new(0);
 static VOICE_JOIN_TOTAL: AtomicU64 = AtomicU64::new(0);
+static GATEWAY_SESSIONS_LAGGED_TOTAL: AtomicU64 = AtomicU64::new(0);
+static GATEWAY_HEARTBEAT_TIMEOUTS_TOTAL: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Snapshot {
@@ -17,6 +19,8 @@ pub struct Snapshot {
     pub ws_connections_active: u64,
     pub messages_dispatched_total: u64,
     pub voice_join_total: u64,
+    pub gateway_sessions_lagged_total: u64,
+    pub gateway_heartbeat_timeouts_total: u64,
 }
 
 pub struct WsConnectionGuard(());
@@ -46,12 +50,22 @@ pub fn voice_join_total() {
     VOICE_JOIN_TOTAL.fetch_add(1, Ordering::Relaxed);
 }
 
+pub fn gateway_session_lagged() {
+    GATEWAY_SESSIONS_LAGGED_TOTAL.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn gateway_heartbeat_timeout() {
+    GATEWAY_HEARTBEAT_TIMEOUTS_TOTAL.fetch_add(1, Ordering::Relaxed);
+}
+
 pub fn snapshot() -> Snapshot {
     Snapshot {
         http_requests_total: HTTP_REQUESTS_TOTAL.load(Ordering::Relaxed),
         ws_connections_active: WS_CONNECTIONS_ACTIVE.load(Ordering::Relaxed),
         messages_dispatched_total: MESSAGES_DISPATCHED_TOTAL.load(Ordering::Relaxed),
         voice_join_total: VOICE_JOIN_TOTAL.load(Ordering::Relaxed),
+        gateway_sessions_lagged_total: GATEWAY_SESSIONS_LAGGED_TOTAL.load(Ordering::Relaxed),
+        gateway_heartbeat_timeouts_total: GATEWAY_HEARTBEAT_TIMEOUTS_TOTAL.load(Ordering::Relaxed),
     }
 }
 
@@ -92,6 +106,20 @@ pub fn render() -> String {
         "Total number of voice tokens issued.",
         current.voice_join_total,
     );
+    write_metric(
+        &mut out,
+        "gateway_sessions_lagged_total",
+        "counter",
+        "Total number of gateway sessions closed because they fell behind the event stream.",
+        current.gateway_sessions_lagged_total,
+    );
+    write_metric(
+        &mut out,
+        "gateway_heartbeat_timeouts_total",
+        "counter",
+        "Total number of gateway connections closed for missing heartbeats.",
+        current.gateway_heartbeat_timeouts_total,
+    );
     out
 }
 
@@ -115,10 +143,14 @@ mod tests {
         message_dispatched();
         message_dispatched();
         voice_join_total();
+        gateway_session_lagged();
+        gateway_heartbeat_timeout();
         let after = snapshot();
         assert!(after.http_requests_total > before.http_requests_total);
         assert!(after.messages_dispatched_total >= before.messages_dispatched_total + 2);
         assert!(after.voice_join_total > before.voice_join_total);
+        assert!(after.gateway_sessions_lagged_total > before.gateway_sessions_lagged_total);
+        assert!(after.gateway_heartbeat_timeouts_total > before.gateway_heartbeat_timeouts_total);
     }
 
     #[test]
@@ -141,6 +173,8 @@ mod tests {
             ("ws_connections_active", "gauge"),
             ("messages_dispatched_total", "counter"),
             ("voice_join_total", "counter"),
+            ("gateway_sessions_lagged_total", "counter"),
+            ("gateway_heartbeat_timeouts_total", "counter"),
         ] {
             assert!(text.contains(&format!("# TYPE {name} {kind}\n")), "{name}");
             assert!(text.contains(&format!("# HELP {name} ")), "{name}");

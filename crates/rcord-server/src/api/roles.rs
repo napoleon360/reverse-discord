@@ -1,11 +1,17 @@
 use super::guilds::{require_member, require_permission, validated_name};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
+use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::routing::{get, patch, put};
 use axum::{Json, Router};
 use rcord_db::repos::{channels, guilds, roles};
+use rcord_proto::gateway::{
+    ChannelOverwriteDeleteEvent, ChannelOverwriteUpdateEvent, GuildMemberUpdateEvent,
+    GuildRoleDeleteEvent, CHANNEL_OVERWRITE_DELETE, CHANNEL_OVERWRITE_UPDATE, GUILD_MEMBER_UPDATE,
+    GUILD_ROLE_CREATE, GUILD_ROLE_DELETE, GUILD_ROLE_UPDATE,
+};
 use rcord_proto::ids::{ChannelId, GuildId, RoleId, Snowflake, UserId};
 use rcord_proto::rest::{Channel, Role};
 use rcord_proto::social::{
@@ -156,12 +162,61 @@ fn merged_role(
     })
 }
 
-fn throttle_changes(state: &AppState, user_id: UserId) -> AppResult<()> {
+pub(super) fn throttle_changes(state: &AppState, user_id: UserId) -> AppResult<()> {
     state.throttle(
         &format!("role-change:{user_id}"),
         CHANGE_LIMIT,
         CHANGE_WINDOW,
     )
+}
+
+fn everyone_spec_allowed(current: &Role, spec: &RoleSpec) -> bool {
+    let same_name = spec
+        .name
+        .as_deref()
+        .is_none_or(|name| name.trim() == current.name);
+    same_name
+        && spec.color.is_none_or(|color| color == current.color)
+        && spec.hoist.is_none_or(|hoist| hoist == current.hoist)
+        && spec
+            .position
+            .is_none_or(|position| position == current.position)
+}
+
+fn refuse_everyone(role: &Role, action: &str) -> AppResult<()> {
+    if role.is_everyone() {
+        Err(AppError::BadRequest(format!(
+            "the everyone role cannot be {action}"
+        )))
+    } else {
+        Ok(())
+    }
+}
+
+fn announce_role(state: &AppState, event: &str, role: &Role) {
+    let _ = state.events.send(GatewayEvent::guild(
+        role.guild_id,
+        event,
+        GatewayEvent::payload(role),
+    ));
+}
+
+async fn announce_member_roles(
+    state: &AppState,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> AppResult<()> {
+    let role_ids = roles::member_role_ids(&state.db.pool, guild_id, user_id).await?;
+    let _ = state.events.send(GatewayEvent::guild(
+        guild_id,
+        GUILD_MEMBER_UPDATE,
+        GatewayEvent::payload(&GuildMemberUpdateEvent {
+            guild_id,
+            user_id,
+            role_ids,
+        }),
+    ));
+    Ok(())
 }
 
 async fn managed_role(
@@ -232,6 +287,7 @@ pub async fn create(
         ..draft
     };
     roles::insert(&state.db.pool, &role).await?;
+    announce_role(&state, GUILD_ROLE_CREATE, &role);
     Ok(Json(role))
 }
 
@@ -245,11 +301,20 @@ pub async fn update(
     let authority = authority(&state, guild_id, user.id).await?;
     throttle_changes(&state, user.id)?;
     let current = managed_role(&state, &authority, guild_id, role_id).await?;
+    if current.is_everyone() && !everyone_spec_allowed(&current, &spec) {
+        return Err(AppError::BadRequest(
+            "only the permissions of the everyone role can be changed".into(),
+        ));
+    }
     let next = merged_role(current.id, guild_id, Some(&current), spec)?;
     authority.authorize(Some(&current), &next)?;
+    if next == current {
+        return Ok(Json(current));
+    }
     if !roles::update(&state.db.pool, &next).await? {
         return Err(AppError::NotFound);
     }
+    announce_role(&state, GUILD_ROLE_UPDATE, &next);
     Ok(Json(next))
 }
 
@@ -262,9 +327,18 @@ pub async fn delete(
     let authority = authority(&state, guild_id, user.id).await?;
     throttle_changes(&state, user.id)?;
     let role = managed_role(&state, &authority, guild_id, role_id).await?;
+    refuse_everyone(&role, "deleted")?;
     if !roles::delete(&state.db.pool, guild_id, role.id).await? {
         return Err(AppError::NotFound);
     }
+    let _ = state.events.send(GatewayEvent::guild(
+        guild_id,
+        GUILD_ROLE_DELETE,
+        GatewayEvent::payload(&GuildRoleDeleteEvent {
+            guild_id,
+            role_id: role.id,
+        }),
+    ));
     Ok("ok")
 }
 
@@ -292,6 +366,7 @@ async fn assignable(
         return Err(AppError::NotFound);
     }
     let role = managed_role(state, &authority, guild_id, role_id).await?;
+    refuse_everyone(&role, "assigned or withdrawn, every member holds it")?;
     Ok((member_id, role))
 }
 
@@ -302,7 +377,9 @@ pub async fn assign(
 ) -> AppResult<&'static str> {
     let guild_id = GuildId::from_u64(guild_id);
     let (member_id, role) = assignable(&state, user.id, guild_id, member_id, role_id).await?;
-    roles::assign(&state.db.pool, guild_id, member_id, role.id).await?;
+    if roles::assign(&state.db.pool, guild_id, member_id, role.id).await? {
+        announce_member_roles(&state, guild_id, member_id).await?;
+    }
     Ok("ok")
 }
 
@@ -313,7 +390,9 @@ pub async fn unassign(
 ) -> AppResult<&'static str> {
     let guild_id = GuildId::from_u64(guild_id);
     let (member_id, role) = assignable(&state, user.id, guild_id, member_id, role_id).await?;
-    roles::unassign(&state.db.pool, guild_id, member_id, role.id).await?;
+    if roles::unassign(&state.db.pool, guild_id, member_id, role.id).await? {
+        announce_member_roles(&state, guild_id, member_id).await?;
+    }
     Ok("ok")
 }
 
@@ -360,7 +439,11 @@ fn validated_overwrite(spec: &OverwriteSpec, granted: Permissions) -> AppResult<
     }
 }
 
-async fn managed_channel(state: &AppState, channel_id: u64, user_id: UserId) -> AppResult<Channel> {
+pub(super) async fn managed_channel(
+    state: &AppState,
+    channel_id: u64,
+    user_id: UserId,
+) -> AppResult<Channel> {
     let channel = channels::get(&state.db.pool, ChannelId::from_u64(channel_id))
         .await?
         .ok_or(AppError::NotFound)?;
@@ -386,12 +469,9 @@ pub async fn put_overwrite(
     validated_overwrite(&spec, granted)?;
     let target_id = Snowflake::from_u64(target_id);
     let known = match spec.target_kind {
-        OverwriteTarget::Role => {
-            target_id == channel.guild_id
-                || roles::get(&state.db.pool, channel.guild_id, target_id)
-                    .await?
-                    .is_some()
-        }
+        OverwriteTarget::Role => roles::get(&state.db.pool, channel.guild_id, target_id)
+            .await?
+            .is_some(),
         OverwriteTarget::Member => {
             guilds::is_member(&state.db.pool, channel.guild_id, target_id).await?
         }
@@ -407,11 +487,33 @@ pub async fn put_overwrite(
         deny: spec.deny,
     };
     if spec.allow.is_empty() && spec.deny.is_empty() {
-        roles::delete_overwrite(&state.db.pool, channel.id, target_id).await?;
+        if roles::delete_overwrite(&state.db.pool, channel.id, target_id).await? {
+            announce_overwrite_removal(&state, &channel, target_id);
+        }
     } else {
         roles::upsert_overwrite(&state.db.pool, &overwrite).await?;
+        let _ = state.events.send(GatewayEvent::guild(
+            channel.guild_id,
+            CHANNEL_OVERWRITE_UPDATE,
+            GatewayEvent::payload(&ChannelOverwriteUpdateEvent::new(
+                channel.guild_id,
+                &overwrite,
+            )),
+        ));
     }
     Ok(Json(overwrite))
+}
+
+fn announce_overwrite_removal(state: &AppState, channel: &Channel, target_id: Snowflake) {
+    let _ = state.events.send(GatewayEvent::guild(
+        channel.guild_id,
+        CHANNEL_OVERWRITE_DELETE,
+        GatewayEvent::payload(&ChannelOverwriteDeleteEvent {
+            guild_id: channel.guild_id,
+            channel_id: channel.id,
+            target_id,
+        }),
+    ));
 }
 
 pub async fn delete_overwrite(
@@ -424,6 +526,7 @@ pub async fn delete_overwrite(
     if !roles::delete_overwrite(&state.db.pool, channel.id, target_id).await? {
         return Err(AppError::NotFound);
     }
+    announce_overwrite_removal(&state, &channel, target_id);
     Ok("ok")
 }
 
@@ -570,6 +673,76 @@ mod tests {
         assert!(forbidden(
             roleless.authorize(None, &role(0, Permissions::empty()))
         ));
+    }
+
+    #[test]
+    fn the_everyone_role_only_accepts_permission_changes() {
+        let everyone = Role::everyone(GUILD);
+        assert!(everyone_spec_allowed(
+            &everyone,
+            &RoleSpec {
+                permissions: Some(Permissions::VIEW_CHANNEL),
+                ..RoleSpec::default()
+            }
+        ));
+        assert!(everyone_spec_allowed(
+            &everyone,
+            &RoleSpec {
+                name: Some(format!(" {} ", everyone.name)),
+                color: Some(0),
+                hoist: Some(false),
+                position: Some(0),
+                permissions: Some(Permissions::empty()),
+            }
+        ));
+        for refused in [
+            RoleSpec {
+                name: Some("Tous".into()),
+                ..RoleSpec::default()
+            },
+            RoleSpec {
+                color: Some(1),
+                ..RoleSpec::default()
+            },
+            RoleSpec {
+                hoist: Some(true),
+                ..RoleSpec::default()
+            },
+            RoleSpec {
+                position: Some(1),
+                ..RoleSpec::default()
+            },
+        ] {
+            assert!(!everyone_spec_allowed(&everyone, &refused));
+        }
+
+        assert!(matches!(
+            refuse_everyone(&everyone, "deleted"),
+            Err(AppError::BadRequest(_))
+        ));
+        assert!(refuse_everyone(&role(3, Permissions::empty()), "deleted").is_ok());
+
+        let restricted = merged_role(
+            everyone.id,
+            GUILD,
+            Some(&everyone),
+            RoleSpec {
+                permissions: Some(Permissions::VIEW_CHANNEL),
+                ..RoleSpec::default()
+            },
+        )
+        .expect("everyone permissions");
+        assert!(restricted.is_everyone());
+        assert_eq!(restricted.permissions, Permissions::VIEW_CHANNEL);
+        assert!(manager(1).authorize(Some(&everyone), &restricted).is_ok());
+        assert!(forbidden(
+            manager(0).authorize(Some(&everyone), &restricted)
+        ));
+        let widened = Role {
+            permissions: everyone.permissions | Permissions::BAN_MEMBERS,
+            ..everyone.clone()
+        };
+        assert!(forbidden(manager(5).authorize(Some(&everyone), &widened)));
     }
 
     #[test]

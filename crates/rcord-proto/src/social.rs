@@ -1,8 +1,9 @@
 use crate::gateway::PresenceStatus;
 use crate::ids::{ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
+use crate::patch::nullable;
 use crate::permissions::Permissions;
 use crate::rest::{Message, User};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 pub const REACTION_ADD: &str = "REACTION_ADD";
 pub const REACTION_REMOVE: &str = "REACTION_REMOVE";
@@ -141,14 +142,6 @@ pub struct ChannelPinsUpdateEvent {
     pub channel_id: ChannelId,
     pub message_id: MessageId,
     pub pinned: bool,
-}
-
-fn nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -402,10 +395,13 @@ mod tests {
         assert_eq!(query.offset, 0);
         assert_eq!(query.channel_id, None);
         let dated: SearchQuery =
-            serde_json::from_value(json!({ "q": "rust", "sort": "date", "channel_id": 7 }))
+            serde_json::from_value(json!({ "q": "rust", "sort": "date", "channel_id": "7" }))
                 .expect("dated query");
         assert_eq!(dated.sort, SearchSort::Date);
         assert_eq!(dated.channel_id, Some(ChannelId::from_u64(7)));
+        let numeric: SearchQuery =
+            serde_json::from_value(json!({ "q": "rust", "channel_id": 7 })).expect("numeric id");
+        assert_eq!(numeric.channel_id, Some(ChannelId::from_u64(7)));
     }
 
     #[test]
@@ -419,7 +415,13 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&reaction).expect("reaction json"),
-            json!({ "guild_id": 1, "channel_id": 2, "message_id": 3, "user_id": 4, "emoji": "👍" })
+            json!({
+                "guild_id": "1",
+                "channel_id": "2",
+                "message_id": "3",
+                "user_id": "4",
+                "emoji": "👍"
+            })
         );
         let speaking = VoiceSpeakingEvent {
             guild_id: GuildId::from_u64(1),
@@ -429,10 +431,10 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(speaking).expect("speaking json"),
-            json!({ "guild_id": 1, "channel_id": 2, "user_id": 4, "speaking": true })
+            json!({ "guild_id": "1", "channel_id": "2", "user_id": "4", "speaking": true })
         );
         let removed: FriendUpdateEvent = serde_json::from_value(json!({
-            "user": { "id": 9, "username": "bob", "display_name": null, "avatar_url": null },
+            "user": { "id": "9", "username": "bob", "display_name": null, "avatar_url": null },
             "kind": null
         }))
         .expect("friend update");
