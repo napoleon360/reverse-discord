@@ -1,0 +1,2 @@
+ALTER TABLE guild_members ADD COLUMN server_mute INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE guild_members ADD COLUMN server_deaf INTEGER NOT NULL DEFAULT 0;

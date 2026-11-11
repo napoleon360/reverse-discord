@@ -157,6 +157,7 @@ pub(super) async fn announce_membership(
         guild: guild.clone(),
         channels,
         presences: presence::snapshot(&members),
+        voice_states: state.voice.snapshot(&[guild.id]),
     };
     let _ = state.events.send(GatewayEvent::joined(
         user_id,
@@ -221,7 +222,7 @@ pub async fn remove(
     let stored = guilds::delete(&state.db.pool, guild.id)
         .await?
         .ok_or(AppError::NotFound)?;
-    state.voice.leave_guild(guild.id);
+    voice_state::close_guild(&state, guild.id);
     let _ = state.events.send(GatewayEvent::closed(
         guild.id,
         GUILD_DELETE,
@@ -248,6 +249,7 @@ pub async fn transfer(
         .await?
         .ok_or(AppError::NotFound)?;
     announce_update(&state, &transferred);
+    voice_state::reconcile(&state, guild.id).await;
     Ok(Json(transferred))
 }
 

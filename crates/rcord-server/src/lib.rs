@@ -6,5 +6,6 @@ pub mod error;
 pub mod gateway;
 pub mod metrics;
 pub mod middleware;
+pub mod sfu_link;
 pub mod state;
 pub mod storage;

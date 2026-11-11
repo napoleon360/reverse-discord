@@ -22,6 +22,8 @@ pub const CHANNEL_DELETE: &str = "CHANNEL_DELETE";
 pub const CHANNEL_OVERWRITE_UPDATE: &str = "CHANNEL_OVERWRITE_UPDATE";
 pub const CHANNEL_OVERWRITE_DELETE: &str = "CHANNEL_OVERWRITE_DELETE";
 pub const USER_UPDATE: &str = "USER_UPDATE";
+pub const VOICE_STATE_UPDATE: &str = "VOICE_STATE_UPDATE";
+pub const VOICE_MODE_UPDATE: &str = "VOICE_MODE_UPDATE";
 
 pub const CLOSE_HEARTBEAT_TIMEOUT: u16 = 4009;
 pub const CLOSE_SESSION_LAGGED: u16 = 4010;
@@ -171,6 +173,8 @@ pub struct GuildCreateEvent {
     pub channels: Vec<Channel>,
     #[serde(default)]
     pub presences: Vec<PresenceUpdateEvent>,
+    #[serde(default)]
+    pub voice_states: Vec<VoiceStateEvent>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,6 +188,17 @@ pub struct VoiceStateEvent {
     pub self_deaf: bool,
     #[serde(default)]
     pub self_stream: bool,
+    #[serde(default)]
+    pub server_mute: bool,
+    #[serde(default)]
+    pub server_deaf: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceModeEvent {
+    pub guild_id: GuildId,
+    pub channel_id: ChannelId,
+    pub mode: crate::voice::VoiceMode,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -569,6 +584,35 @@ mod tests {
         }))
         .expect("guild create without presences");
         assert!(created.presences.is_empty());
+        assert!(created.voice_states.is_empty());
+
+        let legacy_voice: VoiceStateEvent = serde_json::from_value(json!({
+            "guild_id": "1",
+            "channel_id": "3",
+            "user_id": "7",
+            "self_mute": true
+        }))
+        .expect("voice state without moderation flags");
+        assert!(legacy_voice.self_mute && !legacy_voice.server_mute && !legacy_voice.server_deaf);
+        let moderated = VoiceStateEvent {
+            server_mute: true,
+            server_deaf: true,
+            ..legacy_voice
+        };
+        let wire = serde_json::to_value(&moderated).expect("voice state json");
+        assert_eq!(wire["server_mute"], true);
+        assert_eq!(wire["server_deaf"], true);
+        assert_eq!(wire["channel_id"], "3");
+
+        let mode = VoiceModeEvent {
+            guild_id: GuildId::from_u64(1),
+            channel_id: ChannelId::from_u64(3),
+            mode: crate::voice::VoiceMode::P2p,
+        };
+        assert_eq!(
+            serde_json::to_value(mode).expect("mode json"),
+            json!({ "guild_id": "1", "channel_id": "3", "mode": "p2p" })
+        );
     }
 
     #[test]

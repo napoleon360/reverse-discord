@@ -3,22 +3,26 @@ name = "rcord-voice"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Media SFU: forwards RTP (Opus / H.264) without transcoding."
+description = "Media SFU: WebRTC (ICE-lite, DTLS-SRTP) audio relay on a single UDP port, built on str0m."
 
 [dependencies]
 anyhow.workspace = true
-bytes.workspace = true
 rcord-common.workspace = true
 rcord-proto.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+str0m.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-# Phase 3: str0m = "0.6"
 
 [[bench]]
 name = "rtp_router"
 path = "../../benches/rtp_router.rs"
+harness = false
+
+[[bench]]
+name = "srtp_pipeline"
+path = "benches/srtp_pipeline.rs"
 harness = false
 
 [dev-dependencies]

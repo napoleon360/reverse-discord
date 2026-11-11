@@ -12,6 +12,7 @@ pub mod roles;
 pub mod search;
 pub mod sessions;
 pub mod users;
+pub mod voice;
 
 #[cfg(test)]
 mod database_tests;

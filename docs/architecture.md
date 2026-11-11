@@ -5,7 +5,7 @@ Monolithe modulaire, aucun Redis ni file externe. Deux binaires Rust sur le Rasp
 | Binaire | Rôle |
 | --- | --- |
 | `rcord-server` | API REST (HTTPS/JSON) + gateway WebSocket |
-| `rcord-voice` | SFU UDP : relais RTP sans décodage |
+| `rcord-voice` | SFU WebRTC (`str0m`, ICE-lite, DTLS-SRTP) sur un port UDP : relais Opus sans décodage, piloté par `rcord-server` sur un canal TCP signé |
 
 Le client de bureau (Tauri 2 + Svelte) et `rcord-cli` parlent le même protocole (`rcord-proto`).
 
@@ -13,15 +13,16 @@ Le client de bureau (Tauri 2 + Svelte) et `rcord-cli` parlent le même protocole
 
 - `rcord-proto` ne dépend d’aucune autre crate du workspace.
 - `rcord-server` et `rcord-voice` ne partagent que `rcord-proto` et `rcord-common`.
-- Le chemin média (`rtp_router.rs`) n’alloue pas le corps des paquets.
+- Le routage média (`rtp_router.rs` et les tampons du moteur `engine.rs`) n’alloue pas à chaque paquet ; le déchiffrement et le rechiffrement SRTP de `str0m`, si.
 - Les migrations SQL sont numérotées et immuables après publication.
 
 ## Appel vocal
 
-1. Le client envoie « rejoindre le salon » à la gateway / `POST /api/v1/voice/join`.
-2. Le serveur répond avec l’adresse UDP du SFU et un jeton à usage unique.
-3. Le client négocie WebRTC (SDP, ICE-lite, DTLS) avec `rcord-voice`.
-4. L’audio Opus part en trames de 10–20 ms ; le relais les redistribue par SSRC.
+1. Le client appelle `POST /api/v1/voice/join` ; le serveur répond le mode du salon (`sfu` ou `p2p`) et un jeton vocal à usage unique.
+2. En mode `sfu`, le client envoie son offre SDP à `POST /api/v1/voice/sfu` ; `rcord-server` la relaie à `rcord-voice` par le canal de contrôle et rend la réponse (ICE-lite, un candidat hôte, empreinte DTLS).
+3. Le navigateur établit ICE puis DTLS-SRTP avec `rcord-voice` sur son port UDP unique.
+4. L’audio Opus part en trames de 20 ms ; le SFU déchiffre chaque trame, la relaie vers les autres participants non sourds si l’émetteur n’est pas muet, et la rechiffre pour chacun.
+5. Sans SFU joignable, le salon passe en pair-à-pair entre navigateurs, signalé par la gateway. Détails : `docs/protocol/voice.md`.
 
 ## Pièces jointes
 

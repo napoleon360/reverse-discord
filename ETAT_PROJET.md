@@ -1,6 +1,6 @@
 # État du projet — point de sauvegarde
 
-Dernière mise à jour : 11 novembre 2026, après le jalon J2 (messagerie complète).
+Dernière mise à jour : 12 novembre 2026, au commit du jalon J3 (voix par le SFU).
 
 Cette fiche remplace une relecture du dépôt. Pour reprendre : lire les sections 1 et 2, lancer `git status`, puis n’ouvrir que les fichiers que la section 4 désigne pour la tâche. Elle décrit le code réellement présent et les contrôles réellement exécutés ; un module qui compile n’est pas une fonctionnalité terminée. La section 14 dit quoi mettre à jour après chaque passe.
 
@@ -10,12 +10,12 @@ Cette fiche remplace une relecture du dépôt. Pour reprendre : lire les section
 | --- | --- |
 | Projet | `rcord`, plateforme de discussion auto-hébergée en Rust pour Raspberry Pi 4. Discord n’est qu’une référence fonctionnelle : le protocole est propre au projet. |
 | Branche | `main`, identique à `origin/main` |
-| Dernier commit | `feat(j2): complete messaging with attachments, signed URLs, read states, mentions, DM parity and channel permissions UI`, posé sur `6874f16` (dossier `cahier des charges/` ajouté par l’utilisateur) et `fcffbb0` (J1) ; poussé sur `origin/main` |
+| Dernier commit | `feat(j3): integrate str0m WebRTC SFU (ICE-lite, DTLS-SRTP), audio devices, network stats and voice moderation`, posé sur `2d0dbdf` (J2) ; poussé sur `origin/main`. Il contient tout le jalon J3 : SFU WebRTC `str0m` dans `rcord-voice` (`engine.rs`, `client.rs`, `sfu.rs`, banc `benches/srtp_pipeline.rs`, suppression de `peer.rs` et `room.rs`), types partagés, migration `0010_voice_moderation`, serveur (`sfu_link.rs`, `api/voice.rs`, `gateway/voice_state.rs`, réconciliation des permissions), test `tests/e2e_voice_sfu.rs`, interface (`webrtc.ts`, `store.ts`, `api.ts`, `permissions.ts`, `VoicePanel.svelte`, `App.svelte`), documentation et cette fiche |
 | Travail non committé | Aucun. |
-| Compilation | Sur l’arbre de travail : format vérifié par `rustfmt --check` sur chaque cible (voir section 10, `cargo fmt` ne peut plus se lancer sur ce poste) ; `cargo clippy --workspace --all-targets -- -D warnings` passe ; côté interface, `tsc --noEmit`, `svelte-check` et `vite build` passent. |
-| Tests Rust | **284 passés, 0 échec**, `cargo test --workspace` exécuté sur la machine Windows le 11 novembre sur le contenu du commit de J2 (sortie 0). Voir la section 10. |
-| Interface | 65 contrôles passés dans Chrome sans interface **contre le vrai serveur**, en trois scénarios (41, 16 et 8), voir la section 10. |
-| En attente de l’utilisateur | Rien de bloquant. Le résultat de GitHub Actions sur les commits de J1 et de J2 n’a pas encore été relevé. |
+| Compilation | Sur le contenu du commit de J3 : `rustfmt --edition 2021 --check` sur les 18 cibles (sortie 0, `cargo fmt` ne se lance plus sur ce poste) ; `cargo clippy --workspace --all-targets -- -D warnings` passe sans avertissement ; côté interface, `tsc --noEmit`, `svelte-check` (0 erreur, 0 avertissement) et `vite build` passent. |
+| Tests Rust | **291 passés, 0 échec**, `cargo test --workspace --no-fail-fast` exécuté sur la machine Windows dans la nuit du 11 au 12 novembre sur l’arbre de travail final de J3 (aucun blocage 4551 à ce dernier passage ; une réédition de liens au passage précédent). Les deux bancs Criterion passent aussi en mode test. Voir la section 10. |
+| Interface | **46 contrôles sur 46** dans Chrome sans interface **contre les vrais `rcord-server.exe` et `rcord-voice.exe`** : voix par le SFU entre trois navigateurs, reprise après coupure du gateway, qualité réseau, périphériques, test du micro, modération, repli pair-à-pair après l’arrêt du SFU. Voir la section 10. |
+| En attente de l’utilisateur | Rien de bloquant : les seize choix de J3 sont validés (12 novembre). Le résultat de GitHub Actions sur J1, J2 et J3 n’a pas encore été relevé. Les mesures de J3 sur le Pi (chiffrement, latence) attendent la carte. |
 
 Prochaine action utile : la première ligne de la section 11.
 
@@ -27,20 +27,20 @@ Le cahier des charges version 2.0 (`docs/cahier-des-charges.md`) découpe le tra
 | --- | --- | --- | --- |
 | J1 Consolidation | Fait | Tests exécutés ; événements de salon filtrés par `VIEW_CHANNEL` ; D1 à D7 validées ; D4 (identifiants en chaînes) et D5 (rôle « tout le monde » réel) appliquées ; F-SRV-02 à 04, F-CHAN-02, F-ROLE-02 ; événements gateway de membres, serveurs, salons, rôles, profils et réglages de salon ; N-FIAB-01 à 03 ; interface essayée contre le vrai serveur. | Relever GitHub Actions. Essai réel de la voix entre deux pairs et du volume au-delà de 100 % sur l’état actuel. |
 | J2 Messagerie complète | Fait | F-MSG-04 à 07 et 09, F-SOC-03, F-NOTIF-01 et 02, F-CHAN-05, F-SRCH-04, N-SEC-05 et 06 : mentions résolues par le serveur, indicateur d’écriture, pièces jointes de bout en bout (envoi en flux, type vérifié, images ré-encodées, miniatures, URL signées), états de lecture et badges, notifications du navigateur avec son, messages privés au niveau des salons, écran de permissions de salon, saut au message trouvé ; présence des membres transmise à l’arrivée dans un serveur. 284 tests ; 65 contrôles de l’interface contre le vrai serveur ; choix validés par l’utilisateur. | Relever GitHub Actions. Les limites listées en section 9. |
-| J3 Voix par le SFU | Non commencé | SFU UDP isolé, voix web en pair-à-pair. | str0m (backend cryptographique Rust pur ou compatible MSVC), ICE-lite, DTLS-SRTP, bascule du client web. |
+| J3 Voix par le SFU | Fait | F-VOICE-02, 07, 08 et 09 ; DTLS-SRTP sur tout le média (N-SEC-01 pour sa part média) ; `str0m` 0.25 en ICE-lite et DTLS-SRTP sur un port UDP, une instance par participant, routage par `RtpRouter` selon mute et sourdine ; signalisation SDP par `POST /voice/sfu` et canal de contrôle TCP signé ; repli pair-à-pair automatique, décidé par salon ; `voice_states` dans `GUILD_CREATE` ; modération vocale et éviction sur perte de `VIEW_CHANNEL` ou `CONNECT` ; choix des périphériques, test du micro, qualité réseau dans l’interface. 291 tests, 46 contrôles dans Chrome contre les deux vrais exécutables, banc Criterion. | Mesures de chiffrement et relevé de latence sur le Pi ; essai d’un salon de 6 personnes réelles (fait à 3 navigateurs sur une machine) ; TURN (F-VOICE-10). |
 | J4 Partage d’écran | Non commencé | Aperçu local et badge `LIVE`. | Transport du flux. |
 | J5 Modération et administration | Non commencé | — | Expulsion, bannissement, journal d’audit, administration de l’instance. |
 | J6 Sécurité et déploiement | Partiel | Limites de débit, validation des entrées, métriques ; N-SEC-05 et 06 faites en J2. | Points de la section 9, déploiement sur le Pi, test de charge. |
 | J7 Bureau et finition | Non commencé | Pont en ligne de commande `rcord-desktop`. | Tauri, accessibilité, petits écrans, F-NOTIF-03 et 04. |
 | J8 Mesures et rapport | Non commencé | `docs/benchmarks.md` décrit le protocole de mesure. | Aucune mesure, aucun rapport. |
 
-Fonctions du MVP de la version 1.0 du cahier des charges, toutes faites : comptes et sessions, serveurs et invitations, salons texte et voix, messages temps réel, vocal Opus entre navigateurs. Restent partiels : le client de bureau (l’interface web fonctionne dans un navigateur, Tauri est désactivé) et le chiffrement du transport (DTLS-SRTP fourni par WebRTC entre navigateurs ; TLS prévu par Caddy, jamais déployé ; le SFU n’a ni l’un ni l’autre).
+Fonctions du MVP de la version 1.0 du cahier des charges, toutes faites : comptes et sessions, serveurs et invitations, salons texte et voix, messages temps réel, vocal Opus entre navigateurs. Restent partiels : le client de bureau (l’interface web fonctionne dans un navigateur, Tauri est désactivé) et le chiffrement du transport (DTLS-SRTP sur tout le média depuis J3, par le SFU comme en pair-à-pair ; TLS prévu par Caddy, jamais déployé).
 
 ## 3. Ce qui existe, par domaine
 
 Niveau de vérification :
 
-- **A** — exécuté sur le vrai code : tests lancés ou essai réel. Les 284 tests de `cargo test --workspace` ont passé sur le contenu du commit de J2 le 11 novembre.
+- **A** — exécuté sur le vrai code : tests lancés ou essai réel. Les 291 tests de `cargo test --workspace` ont passé sur l’arbre de travail final de J3 dans la nuit du 11 au 12 novembre.
 - **B** — vérifié indirectement seulement.
 - **C** — compilé ou relu seulement.
 
@@ -57,16 +57,18 @@ Niveau de vérification :
 | Pièces jointes | Envoi `multipart` lu en flux jusqu’à 10 Mio, rattaché ensuite à un message par `attachment_ids` ; type déduit des premiers octets ; PNG, JPEG, WebP et GIF ré-encodés sans métadonnées, orientation EXIF appliquée ; miniature de 400 pixels au plus ; URL signées HMAC-SHA256 à durée limitée, utilisables sans en-tête par `<img>`, `<audio>` et `<video>`, avec `Range` ; en-têtes `nosniff`, CSP et `Content-Disposition` (`inline` pour les seuls médias vérifiés) ; envois jamais rattachés purgés au bout de 24 heures. | A |
 | États de lecture | Par salon textuel et par message privé : dernier message lu, dernier message, compteur de mentions ou de non-lus ; fournis dans `READY` et par `GET /read-states` ; acquittement total ou jusqu’à un message, diffusé aux autres sessions (`MESSAGE_ACK`) ; la migration marque l’existant comme lu. | A |
 | Indicateur d’écriture | `POST …/typing` dans un salon ou un message privé, diffusé en `TYPING_START` à ceux qui voient la conversation, limité à 10 par 10 secondes. | A |
-| Rôles et permissions | Rôle « tout le monde » réel et modifiable, rôles avec couleur, affichage séparé, position et masque ; attribution ; réglages par salon ; permissions effectives appliquées aux messages, réactions, épingles, envois de fichiers, mentions générales et à la voix. | A |
+| Rôles et permissions | Rôle « tout le monde » réel et modifiable, rôles avec couleur, affichage séparé, position et masque ; attribution ; réglages par salon ; permissions effectives appliquées aux messages, réactions, épingles, envois de fichiers, mentions générales et à la voix. `DEAFEN_MEMBERS` (bit 16) ajoutée en J3 à côté de `MUTE_MEMBERS` et `MOVE_MEMBERS`. | A |
 | Réactions et épingles | Ajout, retrait, compteurs par emoji, liste des personnes ayant réagi, épinglage soumis à `MANAGE_MESSAGES` ; les mêmes dans les messages privés (tout destinataire peut épingler). | A |
 | Recherche | FTS5 sur les messages, limitée aux salons visibles, tri BM25 ou date, pagination ; chaque résultat est un message complet, ouvrable dans son contexte par `around`. | A |
 | Amis | Demande par nom ou identifiant, acceptation, refus, retrait, blocage, liste avec présence. | A |
 | Messages privés | Salons 1 à 1 et groupes ; historique dans les deux sens, envoi, édition et suppression par l’auteur, réponses, réactions, épingles, pièces jointes, mentions des destinataires, indicateur d’écriture, compteur de non-lus. | A |
 | Gateway | Identification, reprise avec rejeu, présence persistante (transmise aussi dans `GUILD_CREATE` à qui rejoint un serveur), filtrage par guilde, par utilisateur et, pour les événements de salon, par `VIEW_CHANNEL` ; fermeture après deux intervalles sans heartbeat (code 4009) ; session en retard fermée avec `Reconnect` et le code 4010 ; envois bornés à 10 secondes. | A |
 | Gateway, événements | Messages (complets, avec pièces jointes et mentions), écriture, acquittement de lecture, réactions, épingles, amis, messages privés (création, modification, suppression, réactions, épingles), voix ; arrivée, départ et rôles d’un membre ; modification et suppression de serveur, de salon et de rôle ; profils ; réglages de salon. | A |
-| Voix web | Pair-à-pair entre navigateurs, mute, sourdine, re-jonction après coupure, volume par utilisateur, détection de parole, badge `LIVE`. | A pour le serveur ; l’essai réel entre deux Chrome date de `a274303`, et le volume au-delà de 100 % n’a jamais été essayé |
-| SFU `rcord-voice` | Contrôle JSON authentifié, relais RTP par SSRC sans allocation, TWCC. Ni ICE ni DTLS-SRTP. | A, isolément |
-| Interface web | Connexion, serveurs avec icône, salons rangés par catégorie et gérables, écran « Serveur », messages riches, membres, rôles, accueil amis et messages privés, voix. Depuis J2 : composeur avec fichiers (bouton, glisser-déposer, collage, progression, aperçu, retrait), autocomplétion des mentions, pastilles de mention au nom et à la couleur du rôle, images en miniature cliquable, lecteurs audio et vidéo, carte de téléchargement, indicateur d’écriture, points de non-lus et compteurs de mentions sur salons, serveurs et messages privés, séparateur « Nouveaux messages », « Marquer comme lu », acquittement automatique en bas de page, notifications du navigateur et son, écran de permissions de salon, saut au message trouvé avec surbrillance, messages privés au niveau des salons. | A pour les parcours de la section 10 (65 contrôles contre le vrai serveur) ; B pour ce qu’ils ne touchent pas : amis, voix, transfert de propriété, groupes privés, invite réelle de permission de notification |
+| Voix web | Mode `sfu` par défaut : une `RTCPeerConnection` vers `rcord-voice`, lot de transceivers `recvonly` réaffectés sans renégociation, Opus seul, négociation sérialisée, reprise par `/voice/join` après un échec (trois fois au plus). Repli `p2p` décidé par le serveur pour tout le salon ; en pair-à-pair, seul le membre d’identifiant le plus petit appelle, avec rappel après 6 s. Mute, sourdine, re-jonction après coupure, volume par utilisateur de 0 à 200 % dans les deux modes, détection de parole, badge `LIVE`. | A : 46 contrôles dans Chrome contre les deux vrais exécutables (SFU, reprise après coupure du gateway, repli pair-à-pair après arrêt du SFU) ; le volume au-delà de 100 % n’a jamais été vérifié à l’oreille ni par une mesure |
+| SFU `rcord-voice` | WebRTC par `str0m` 0.25 (`rust-crypto`) : ICE-lite, DTLS 1.2, SRTP (`SRTP_AEAD_AES_256_GCM` avec Chrome) sur un port UDP ; une instance `Rtc` par participant, démultiplexée par `ufrag` puis par adresse validée ; routage par `RtpRouter` selon mute et sourdine ; horodatage recalé quand un `mid` change de participant ; sessions fermées après 30 s sans DTLS ou 10 s d’ICE coupé ; canal de contrôle TCP signé HMAC (`OFFER`, `SUBSCRIBE`, `STATE`, `DISCONNECT`, `STATUS`). | A : 36 tests unitaires (clients `str0m` en mémoire), 7 tests de bout en bout par UDP réel, essai Chrome, banc Criterion |
+| Modération vocale | `PATCH /guilds/{id}/voice-states/{user_id}` : muet et sourdine serveur enregistrés sur le membre (migration `0010`), déplacement, déconnexion ; permissions évaluées dans le salon de la cible, hiérarchie stricte ; SFU prévenu aussitôt. Éviction automatique d’un membre qui perd `VIEW_CHANNEL` ou `CONNECT`. Actions et badges dans le panneau vocal. | A |
+| Réglages audio | Liste des entrées et sorties (`enumerateDevices`), changement à chaud (`replaceTrack`, `setSinkId` sur les éléments audio et l’`AudioContext`), choix gardé dans `localStorage`, test du micro avec jauge (`AnalyserNode`) et retour local facultatif ; indicateur de qualité (ping, perte, gigue par `getStats()` toutes les 2 s). | A dans Chrome avec périphériques factices |
+| Interface web | Connexion, serveurs avec icône, salons rangés par catégorie et gérables, écran « Serveur », messages riches, membres, rôles, accueil amis et messages privés, voix. Depuis J2 : composeur avec fichiers (bouton, glisser-déposer, collage, progression, aperçu, retrait), autocomplétion des mentions, pastilles de mention au nom et à la couleur du rôle, images en miniature cliquable, lecteurs audio et vidéo, carte de téléchargement, indicateur d’écriture, points de non-lus et compteurs de mentions sur salons, serveurs et messages privés, séparateur « Nouveaux messages », « Marquer comme lu », acquittement automatique en bas de page, notifications du navigateur et son, écran de permissions de salon, saut au message trouvé avec surbrillance, messages privés au niveau des salons. | A pour les parcours de la section 10 (65 contrôles de J2, 46 de J3, contre les vrais exécutables) ; B pour ce qu’ils ne touchent pas : amis, transfert de propriété, groupes privés, invite réelle de permission de notification |
 | Client Rust et CLI | REST et gateway de la phase MVP ; le cache suit les guildes, les salons, les messages et le profil de l’utilisateur, y compris après modification ou suppression ; `listen` survit aux coupures et ne s’arrête que sur un jeton refusé. Aucune des routes sociales, de J1 ni de J2. | A |
 | Audio natif | Tampon de gigue, RTP Opus, VAD, AGC : testés, appelés par rien ; abandonnés par D2. | A pour les tests seuls |
 | Bureau | `rcord-desktop` est un pont en ligne de commande vers `RestClient` (15 commandes), identifiants acceptés en chaînes. | A |
@@ -74,7 +76,7 @@ Niveau de vérification :
 
 ## 4. Carte du code
 
-Workspace Rust 2021, MSRV déclaré 1.84, neuf packages :
+Workspace Rust 2021, MSRV déclaré 1.89 depuis J3 (exigé par `str0m`), neuf packages :
 
 | Package | Emplacement | Rôle |
 | --- | --- | --- |
@@ -82,13 +84,15 @@ Workspace Rust 2021, MSRV déclaré 1.84, neuf packages :
 | `rcord-common` | `crates/rcord-common` | Configuration d’environnement, journaux, temps. |
 | `rcord-db` | `crates/rcord-db` | SQLite par sqlx, migrations, un fichier de requêtes par domaine dans `src/repos/`. |
 | `rcord-server` | `crates/rcord-server` | API REST Axum 0.8, gateway WebSocket, limites de débit, métriques, stockage local, traitement des images. |
-| `rcord-voice` | `crates/rcord-voice` | SFU UDP. |
+| `rcord-voice` | `crates/rcord-voice` | SFU WebRTC (`str0m`) sur un port UDP, canal de contrôle TCP. Dev-dépendance de `rcord-server` pour son test de bout en bout. |
 | `rcord-client-core` | `crates/rcord-client-core` | Client REST et gateway Rust, briques audio et vidéo. |
 | `rcord-cli` | `crates/rcord-cli` | CLI de test. |
 | `rcord-desktop` | `apps/desktop/src-tauri` | Pont en ligne de commande ; Tauri commenté dans le manifest. |
 | `rcord-loadtest` | `tools/loadtest` | Client de charge WebSocket. |
 
 Dépendances ajoutées en J2, toutes en Rust pur : `image` 0.25 (fonctions `png`, `jpeg`, `gif`, `webp` seulement) et `gif` 0.14 dans `rcord-server`, `serde_json` dans `rcord-db`.
+
+Dépendance ajoutée en J3 : `str0m` 0.25 (dépendance de workspace, `default-features = false`, fonction `rust-crypto`) dans `rcord-voice`. DTLS (`dimpl`), SRTP et les primitives (`aes-gcm`, `p256`, `sha2`…) sont en Rust pur ; `rcgen`, qui génère le certificat DTLS, active `aws-lc-rs` et donc `aws-lc-sys`, compilé par le seul MSVC (ni CMake, ni NASM, ni Clang sur le poste, et le premier `cargo check` a passé). `bytes` n’est plus utilisé par `rcord-voice` et en a été retiré.
 
 Fichiers à ouvrir selon la tâche :
 
@@ -110,12 +114,14 @@ Fichiers à ouvrir selon la tâche :
 | Amis, messages privés | `api/friends.rs`, `api/dms.rs` (`recipient_channel`, `hydrate`, toutes les routes `/dms/...`), `repos/friends.rs`, `repos/dms.rs` (`NewDmMessage`, `create_message`, `history`, `edit_message`, `soft_delete_message`, `list_pinned`) |
 | Profils | `api/users.rs` (`web_url`, `announce_profile`), `repos/users.rs` (`update_profile`) |
 | Gateway | `gateway/connection.rs` (opcodes, `Closing`, `farewell`, `deliver`, `heartbeat_window`, `READY` avec `read_states`), `dispatcher.rs` (`GatewayEvent`, `Scope`, `Audience`, `can_view`, `changes_permissions`), `presence.rs`, `resume.rs`, `voice_state.rs` |
-| Voix | `api/voice.rs`, `gateway/voice_state.rs` (`leave_guild_member`, `close_channel`), `rcord-proto/src/voice.rs` (aussi `hmac_sha256`, réutilisé pour les URL signées), `crates/rcord-voice/src/` |
+| Voix, serveur | `api/voice.rs` (`join`, `sfu_offer`, `moderate`, `validated_offer`, `required_for`), `gateway/voice_state.rs` (`VoiceRegistry` : `join`, `mode_of`, `set_mode`, `moderate`, `move_to`, `in_guild` ; `leave`, `close_channel`, `close_guild`, `drop_sfu_session`, `sync_sfu`, `fall_back_to_peers`, `reconcile`), `sfu_link.rs` (`SfuLink` : `request`, `notify`, `reachable`), `repos/voice.rs` (`moderation`, `set_moderation`) |
+| Voix, SFU | `crates/rcord-voice/src/engine.rs` (`Engine` : `execute`, `offer`, `resubscribe`, `set_state`, `disconnect`, `receive`, `tick`, `prune`, `next_deadline` ; `Outbound::rebase`), `sfu.rs` (`SfuConfig::from_env`, `candidate_address`, `serve`, canal de contrôle, `request`), `client.rs` (`SfuClient` en `str0m`, `Harness` réseau en mémoire, `voice_token`), `rtp_router.rs` (table générique), `signaling.rs` (`TokenValidator`, `SessionKey`), `twcc.rs` (`Downlink::on_receiver_report`) |
+| Voix, protocole | `rcord-proto/src/voice.rs` (`VoiceMode`, `SfuOfferRequest`, `SfuCommand`, `SfuReply`, `SfuEnvelope`, `VoiceModeration`, jeton, `hmac_sha256`), `gateway.rs` (`VoiceStateEvent`, `VoiceModeEvent`) |
 | Types partagés | `rcord-proto/src/rest.rs` (`Message`, `Attachment`, `AroundMessagesQuery`, `HistoryWindow`), `social.rs` (`DmMessage`, `ReadState`, `AckRequest`, `ReactionUsers`, événements `DM_*`), `gateway.rs` (noms et charges des événements, codes de fermeture), `patch.rs` (`nullable`), `lib.rs` (réexports) |
 | Erreurs, état, limites | `error.rs` (`AppError`), `state.rs` (`AppState`, `throttle`, `next_id`, `image_jobs`, `now_secs`), `middleware/rate_limit.rs`, `config.rs`, `metrics.rs` |
 | Interface, données | `apps/desktop/ui/src/lib/api.ts`, `store.ts`, `gateway.ts`, `webrtc.ts`, `markdown.ts`, `permissions.ts`, `format.ts`, `notify.ts` |
 | Interface, écrans | `App.svelte`, `components/` : `ServerList`, `ChannelList`, `ChannelPermissions`, `GuildSettings`, `MessageList`, `GuildMessage`, `RichMessage`, `MessageInput`, `Composer`, `TypingBar`, `MemberList`, `DmView`, `DmConversation`, `UserPopover`, `RoleManager`, `VoicePanel`, `ScreenShare`, `Settings` |
-| Tests | `crates/*/src` (unitaires), `crates/rcord-db/src/repos/database_tests.rs` (requêtes sur une vraie base en mémoire, migrations `0008` et `0009` rejouées sur une base ancienne), `crates/rcord-server/tests/e2e_mvp.rs`, `e2e_social.rs`, `e2e_consolidation.rs`, `e2e_messaging.rs` (intégration), `benches/rtp_router.rs` |
+| Tests | `crates/*/src` (unitaires), `crates/rcord-db/src/repos/database_tests.rs` (requêtes sur une vraie base en mémoire, migrations `0008` et `0009` rejouées sur une base ancienne), `crates/rcord-server/tests/e2e_mvp.rs`, `e2e_social.rs`, `e2e_consolidation.rs`, `e2e_messaging.rs`, `e2e_voice_sfu.rs` (intégration ; le dernier lance le vrai SFU sur des sockets réelles), `benches/rtp_router.rs`, `crates/rcord-voice/benches/srtp_pipeline.rs` |
 | Déploiement | `deploy/`, `tools/scripts/`, `docs/deploy-raspberry-pi.md`, `.env.example` |
 | Documentation | `docs/cahier-des-charges.md`, `docs/architecture.md`, `docs/protocol/{rest-api,gateway,voice}.md` |
 
@@ -142,7 +148,7 @@ Routes sous `/api/v1`, authentifiées par `Authorization: Bearer <jeton>` sauf l
 | Pièces jointes | `POST /uploads` (champ `channel_id` ou `dm_id`, puis `file`), `DELETE /uploads/{id}`, `GET /channels/{id}/messages/{id}/attachments`, `GET /dms/{id}/messages/{id}/attachments`, `GET /attachments/{id}/download?exp=&sig=[&thumb=1]` (sans en-tête), `GET /attachments/{id}` (avec en-tête) |
 | Amis | `GET` et `POST /friends`, `PUT` et `DELETE /friends/{user_id}`, `PUT /friends/{user_id}/block` |
 | Messages privés | `GET` et `POST /dms`, `GET /dms/{id}`, `GET` et `POST /dms/{id}/messages`, `PATCH` et `DELETE /dms/{id}/messages/{id}`, `PUT`, `DELETE` et `GET /dms/{id}/messages/{id}/reactions/{emoji}`, `GET /dms/{id}/pins`, `PUT` et `DELETE /dms/{id}/pins/{message_id}`, `POST /dms/{id}/typing` |
-| Voix | `POST /voice/join`, `POST /voice/leave` |
+| Voix | `POST /voice/join` (renvoie `mode`), `POST /voice/leave`, `POST /voice/sfu` (offre SDP ou abonnements), `PATCH /guilds/{id}/voice-states/{user_id}` (modération) |
 | Hors préfixe | `GET /health`, `GET /metrics`, `GET /gateway` (WebSocket) |
 
 Règle des codes d’erreur : non-membre ou ressource inconnue → 404 ; membre sans la permission → 403 ; entrée invalide → 400 ; corps JSON illisible pour la route (champ manquant, identifiant mal écrit) → 422 ; fichier trop gros → 413 ; URL de fichier mal signée ou expirée → 403 ; limite de débit → 429.
@@ -158,11 +164,13 @@ Formes à connaître :
 
 Gateway — opcodes : 0 Dispatch, 1 Heartbeat, 2 Identify, 3 Presence Update, 4 Voice State Update, 6 Resume, 7 Reconnect, 9 Invalid Session, 10 Hello, 11 Heartbeat ACK, 12 Voice Signal, 13 Voice Speaking. Codes de fermeture : 4009 (deux intervalles sans heartbeat, reprise possible), 4010 (flux de la session interrompu, précédé de `Reconnect`).
 
-Gateway — événements : `READY` (avec `read_states`), `RESUMED`, `GUILD_CREATE` (avec `presences`), `GUILD_UPDATE`, `GUILD_DELETE`, `GUILD_MEMBER_ADD`, `GUILD_MEMBER_REMOVE`, `GUILD_MEMBER_UPDATE`, `GUILD_ROLE_CREATE`, `GUILD_ROLE_UPDATE`, `GUILD_ROLE_DELETE`, `CHANNEL_CREATE`, `CHANNEL_UPDATE`, `CHANNEL_DELETE`, `CHANNEL_OVERWRITE_UPDATE`, `CHANNEL_OVERWRITE_DELETE`, `USER_UPDATE`, `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE`, `TYPING_START`, `MESSAGE_ACK`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`, `VOICE_SIGNAL`, `VOICE_SPEAKING`, `REACTION_ADD`, `REACTION_REMOVE`, `CHANNEL_PINS_UPDATE`, `FRIEND_UPDATE`, `DM_MESSAGE_CREATE`, `DM_MESSAGE_UPDATE`, `DM_MESSAGE_DELETE`, `DM_REACTION_ADD`, `DM_REACTION_REMOVE`, `DM_PINS_UPDATE`.
+Gateway — événements : `READY` (avec `read_states`), `RESUMED`, `GUILD_CREATE` (avec `presences` et `voice_states`), `GUILD_UPDATE`, `GUILD_DELETE`, `GUILD_MEMBER_ADD`, `GUILD_MEMBER_REMOVE`, `GUILD_MEMBER_UPDATE`, `GUILD_ROLE_CREATE`, `GUILD_ROLE_UPDATE`, `GUILD_ROLE_DELETE`, `CHANNEL_CREATE`, `CHANNEL_UPDATE`, `CHANNEL_DELETE`, `CHANNEL_OVERWRITE_UPDATE`, `CHANNEL_OVERWRITE_DELETE`, `USER_UPDATE`, `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE`, `TYPING_START`, `MESSAGE_ACK`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE` (avec `server_mute` et `server_deaf`), `VOICE_MODE_UPDATE`, `VOICE_SIGNAL`, `VOICE_SPEAKING`, `REACTION_ADD`, `REACTION_REMOVE`, `CHANNEL_PINS_UPDATE`, `FRIEND_UPDATE`, `DM_MESSAGE_CREATE`, `DM_MESSAGE_UPDATE`, `DM_MESSAGE_DELETE`, `DM_REACTION_ADD`, `DM_REACTION_REMOVE`, `DM_PINS_UPDATE`.
 
 `GET /metrics` expose `http_requests_total`, `ws_connections_active`, `messages_dispatched_total`, `voice_join_total`, `gateway_sessions_lagged_total` et `gateway_heartbeat_timeouts_total` au format Prometheus.
 
-Configuration par variables d’environnement, listées dans `.env.example` : `RCORD_HTTP_BIND`, `RCORD_VOICE_BIND`, `RCORD_PUBLIC_HOST`, `RCORD_VOICE_PUBLIC_PORT`, `DATABASE_URL`, `RCORD_DATA_DIR`, `RCORD_ATTACHMENT_DIR`, `RCORD_SESSION_TTL_SECS`, `RCORD_MAX_WS_CONNECTIONS`, `RCORD_GATEWAY_HEARTBEAT_MS` (1000 à 600 000, 45 000 par défaut), `RCORD_GATEWAY_EVENT_BUFFER` (16 à 65 536, 1024 par défaut), `RCORD_ATTACHMENT_URL_SECRET` (vide ou 32 octets au moins ; vide, un secret aléatoire est tiré à chaque démarrage), `RCORD_ATTACHMENT_URL_TTL_SECS` (60 à 604 800, 3600 par défaut), `RCORD_VOICE_TOKEN_SECRET`, `RCORD_VOICE_TOKEN_TTL_SECS`, `RCORD_STUN_SERVERS`, `RUST_LOG`.
+Configuration par variables d’environnement, listées dans `.env.example` : `RCORD_HTTP_BIND`, `RCORD_VOICE_BIND`, `RCORD_PUBLIC_HOST`, `RCORD_VOICE_PUBLIC_PORT`, `DATABASE_URL`, `RCORD_DATA_DIR`, `RCORD_ATTACHMENT_DIR`, `RCORD_SESSION_TTL_SECS`, `RCORD_MAX_WS_CONNECTIONS`, `RCORD_GATEWAY_HEARTBEAT_MS` (1000 à 600 000, 45 000 par défaut), `RCORD_GATEWAY_EVENT_BUFFER` (16 à 65 536, 1024 par défaut), `RCORD_ATTACHMENT_URL_SECRET` (vide ou 32 octets au moins ; vide, un secret aléatoire est tiré à chaque démarrage), `RCORD_ATTACHMENT_URL_TTL_SECS` (60 à 604 800, 3600 par défaut), `RCORD_VOICE_TOKEN_SECRET`, `RCORD_VOICE_TOKEN_TTL_SECS`, `RCORD_STUN_SERVERS`, `RUST_LOG`. Depuis J3 : `RCORD_VOICE_CONTROL_ADDR` (serveur, adresse du canal de contrôle du SFU, `127.0.0.1:50001` par défaut, vide pour désactiver le SFU), `RCORD_VOICE_CONTROL_BIND` (SFU, même défaut) et `RCORD_VOICE_PUBLIC_ADDR` (SFU, `ip:port` annoncé dans la réponse SDP ; sans lui, `RCORD_PUBLIC_HOST` s’il s’agit d’une IP non locale, puis l’adresse de `RCORD_VOICE_BIND`, puis l’IP de l’interface par défaut).
+
+Voix, en bref : `POST /voice/join` → `mode` `sfu` ou `p2p`, fixé pour le salon tant qu’il est occupé. En `sfu`, le client envoie son offre à `POST /voice/sfu` avec le jeton et la liste `subscriptions` (`mid` → `user_id`), reçoit `{ session, sdp }`, puis met à jour ses abonnements sans SDP ou renégocie avec `session`. 503 sur `/voice/sfu` : le SFU est injoignable et le salon bascule en `p2p` (`VOICE_MODE_UPDATE`). Détails : `docs/protocol/voice.md`.
 
 ## 6. Base de données
 
@@ -179,6 +187,7 @@ SQLite en mode WAL, clés étrangères actives, migrations appliquées au démar
 | `0007_discord_features` | colonnes `users.bio`, `custom_status`, `banner_path`, `guilds.icon_path`, `roles.color`, `hoist`, `messages.pinned` ; tables `relationships`, `dm_channels`, `dm_recipients`, `dm_messages`, `message_reactions`, `channel_overwrites` ; table virtuelle FTS5 `messages_fts` et ses trois déclencheurs sur `messages` |
 | `0008_everyone_role` | une ligne `roles` par guilde existante pour le rôle « tout le monde » (identifiant de la guilde, nom `@everyone`, permissions 12315, position 0) ; index `idx_invites_guild` |
 | `0009_j2_messaging` | tables `channel_read_states` (`user_id`, `channel_id`, `last_read_message_id`, `mention_count`) et `dm_read_states` (`user_id`, `dm_id`, `last_read_message_id`, `unread_count`), remplies de façon que tout l’existant soit lu ; colonnes `messages.mention_everyone`, `dm_messages.reply_to_id`, `pinned`, `mention_everyone` ; tables `dm_message_reactions`, `message_mentions`, `message_role_mentions`, `dm_message_mentions` ; table `attachments` reconstruite : `message_id` devient facultatif, ajout de `dm_message_id`, `uploader_id`, `width`, `height`, `thumb_path`, `created_at` |
+| `0010_voice_moderation` | colonnes `guild_members.server_mute` et `server_deaf` (entiers, 0 par défaut) : muet et sourdine imposés par un modérateur, repris à chaque arrivée dans un salon vocal, perdus si le membre quitte la guilde |
 
 `users.avatar_path`, `users.banner_path` et `guilds.icon_path` contiennent des URL et sont exposées sous les noms `avatar_url`, `banner_url` et `icon_url`. Le rôle « tout le monde » est la ligne de `roles` où `id = guild_id` ; il n’a aucune ligne dans `member_roles`.
 
@@ -219,6 +228,16 @@ Modifier l’interface :
 - Les états de lecture vivent dans `readStates` (par salon et par message privé) ; en cas de doute l’interface relit `GET /read-states` plutôt que de deviner. Elle acquitte toujours jusqu’à un message précis.
 - `apps/desktop/ui/node_modules` est ignoré par Git et ne contient pas `svelte-check` : pour vérifier, copier `src` et les fichiers de configuration ailleurs, `npm install`, `npm install --no-save svelte-check puppeteer-core` (les deux ensemble), puis `npx tsc --noEmit`, `npx svelte-check --tsconfig ./tsconfig.json` et `npx vite build`.
 
+Toucher à la voix :
+
+- Toute sortie d’un salon vocal passe par `voice_state::leave`, `close_channel` ou `close_guild`, qui ferment aussi la session SFU (`drop_sfu_session`). Ne jamais retirer un état de `state.voice` directement.
+- Tout changement d’état vocal d’un membre connecté (mute, sourdine, modération) se termine par `voice_state::sync_sfu`, qui ne fait rien en mode `p2p`.
+- Une route qui change des permissions appelle `voice_state::reconcile(&state, guild_id).await` après avoir diffusé son événement : c’est elle qui retire du salon vocal un membre qui a perdu `VIEW_CHANNEL` ou `CONNECT`.
+- Une commande nouvelle du SFU : variante de `SfuCommand` et `SfuReply` dans `rcord-proto/src/voice.rs`, traitement dans `Engine::execute`, test dans `engine.rs` avec le `Harness` de `client.rs`, documentation dans `voice.md` (section « Canal de contrôle »).
+- Dans le moteur, chaque mutation d’un `Rtc` est suivie de `settle` (vidage complet de `poll_output`, puis des échéances déjà dues) ; les trames reçues sont mises en file (`pending`) puis relayées par `flush`, jamais pendant le vidage de leur propre émetteur.
+- Côté interface, `webrtc.ts` ne fait qu’une négociation SFU à la fois (`scheduleSync`) ; un participant qui arrive prend un transceiver libre avant qu’on en ajoute un.
+- L’essai Chrome du SFU exige un candidat joignable par Chrome : `RCORD_VOICE_PUBLIC_ADDR` sur l’IP du réseau local, jamais `127.0.0.1`.
+
 ## 8. Décisions
 
 Validées par l’utilisateur :
@@ -226,7 +245,7 @@ Validées par l’utilisateur :
 1. `POST /voice/join` répond 200 sans secret vocal, avec `endpoint` et `token` nuls.
 2. Le protocole UDP du SFU exige la clé `session` reçue dans `JOINED` pour `LEAVE`, `MUTE` et `PING`.
 3. Tauri reste désactivé ; ne pas activer de dépendance native lourde si la compilation locale risque de casser.
-4. D1 — la voix des clients web passera par le SFU avec str0m au jalon J3 ; le pair-à-pair, comportement actuel, restera en repli pour deux ou trois personnes. Contrainte posée à la validation : backend cryptographique Rust pur ou compatible MSVC, sans aucune installation système externe (ni OpenSSL, ni NASM, ni CMake), retenu seulement si `cargo check --workspace` passe du premier coup sur le poste Windows.
+4. D1 — la voix des clients web passe par le SFU avec str0m depuis J3 ; le pair-à-pair reste en repli pour deux ou trois personnes. Contrainte posée à la validation : backend cryptographique Rust pur ou compatible MSVC, sans aucune installation système externe (ni OpenSSL, ni NASM, ni CMake), retenu seulement si `cargo check --workspace` passe du premier coup sur le poste Windows. **Appliquée en J3** avec `rust-crypto` (voir le premier choix de J3 ci-dessous).
 5. D2 — abandon du pipeline audio natif ; les briques audio de `rcord-client-core` restent dans le dépôt sans être branchées.
 6. D3 — le bureau est le client web dans Tauri 2, activé seulement quand sa compilation est fiable (jalon J7).
 7. D4 — identifiants en chaînes JSON. **Appliquée en J1.**
@@ -265,14 +284,32 @@ Prises pendant J2, validées intégralement par l’utilisateur le 11 novembre :
 12. Limites de débit nouvelles : 10 indicateurs d’écriture par 10 secondes, 60 acquittements par 10 secondes ; la modification d’un message partage le compteur des envois.
 13. Ajouts au-delà de la demande : `DELETE /uploads/{id}` (retrait d’un fichier avant l’envoi), `GET /attachments/{id}` conservé avec en-tête et contrôle d’accès, routes `…/attachments` pour renouveler des liens, `after` en plus de `around` et `before`, épingles et indicateur d’écriture dans les messages privés, ouverture d’un lien expiré par un lien neuf au clic, `docs/architecture.md` complété.
 
+Prises pendant J3, validées intégralement par l’utilisateur le 12 novembre :
+
+1. Backend cryptographique : `str0m` 0.25 avec la fonction `rust-crypto`. DTLS, SRTP et leurs primitives sont en Rust pur, mais `rcgen`, qui génère le certificat DTLS, tire `aws-lc-sys` (C). Il est compilé par MSVC seul : le poste n’a ni CMake, ni NASM, ni Clang, et le premier `cargo check -p rcord-voice` a passé. C’est le cas « aws-lc-rs sans NASM » admis par la consigne ; `wincrypto` n’a pas été retenu parce qu’il ne tournerait pas sur le Pi.
+2. MSRV du workspace porté de 1.84 à 1.89, minimum exigé par `str0m`. La CI utilise la toolchain stable et n’est pas touchée.
+3. Le protocole UDP en clair du SFU (paquets JSON `JOIN`, `LEAVE`, `MUTE`, `PING`, RTP non chiffré, feedback TWCC lu par le SFU) est **supprimé**, comme `peer.rs` et `room.rs` : un chemin média en clair contredisait N-SEC-01 et aucun client ne le parlait. Les tests de `sfu.rs`, `peer.rs`, `room.rs` et du protocole UDP ont été remplacés par des tests du nouveau moteur avec de vrais clients `str0m` : `rcord-voice` passe de 45 à 36 tests unitaires, mais la couverture est désormais de bout en bout (DTLS-SRTP compris).
+4. `twcc.rs` et `bandwidth.rs` restent : l’estimateur de débit descendant de chaque participant est nourri par les rapports de réception que `str0m` remonte (pertes, temps aller-retour) et publié par `STATUS`. Le TWCC lui-même est géré par `str0m`. `Downlink::stamp`, `Downlink::on_feedback`, `TransportFeedback::parse`, `is_rtcp_feedback`, `transport_sequence_offset` et `simulcast::select_layer` n’ont donc plus d’appelant en production : gardés et testés pour la vidéo de J4. Sont aussi publiques sans appelant hors tests et banc : `rcord_voice::sfu::request` (client du canal de contrôle, le serveur ayant le sien dans `sfu_link.rs`), `Engine::routes`, `Engine::room_stats`, `Engine::participant_count`, `RtpRouter::len`, `is_empty` et `source_of`. Validé : ces fonctions sont gardées, la partie TWCC et `select_layer` étant destinées au simulcast vidéo de J4.
+5. N-PERF-04 est validé tel quel : il n’est tenu que par la couche de routage (table `RtpRouter` et tampons réutilisés du moteur, test d’allocations à zéro) : `str0m` alloue pour déchiffrer et rechiffrer chaque paquet. Le coût mesuré est dans la section 10.
+6. Signalisation : le client envoie son offre à `rcord-server` (`POST /voice/sfu`), qui la relaie au SFU par un canal TCP local signé HMAC-SHA256 avec le secret vocal, une ligne JSON par requête et par réponse, la réponse étant liée à sa requête. Pas d’échange de candidats au fil de l’eau, pas de canal de données, pas de route HTTP exposée par le SFU. Toutes les requêtes du serveur vers le SFU, réponses attendues comprises, passent par une seule file ordonnée : un `DISCONNECT` mis en file avant un `OFFER` (quitter puis rejoindre aussitôt) ne peut plus fermer la session que l’`OFFER` vient d’ouvrir.
+7. Le client émet toujours l’offre. Il garde un lot de transceivers `recvonly`, en réaffecte un libre à chaque arrivée (`POST /voice/sfu` sans `sdp`, commande `SUBSCRIBE`) et n’en ajoute (offre complète) que s’il n’en a plus ; il n’en retire jamais. Les m-lines sont limitées à Opus par `setCodecPreferences`. Offres mesurées dans Chrome : 7 441 octets à 10 participants, 46 269 à 64 ; plafond porté à 98 304 octets pour le SDP et 262 144 pour une ligne de contrôle.
+8. Le mode `sfu` ou `p2p` appartient au salon : fixé à la première arrivée selon que le SFU répond (santé mise en cache 5 s), gardé tant que le salon est occupé. Un SFU injoignable pendant une négociation fait répondre 503 et bascule le salon en `p2p` (`VOICE_MODE_UPDATE`) ; il ne revient en `sfu` qu’une fois vidé.
+9. `endpoint` et `token` restent renvoyés dès que le secret est posé, même en mode `p2p` (compatibilité avec la décision 1 et le test `e2e_mvp`) ; c’est `mode` qui décide du chemin.
+10. `server_mute` et `server_deaf` sont enregistrés sur le membre (migration `0010`), même absent d’un salon vocal, et perdus s’il quitte la guilde. La sourdine serveur ne coupe pas le micro : le membre peut encore parler, comme le SFU l’applique.
+11. Modération : permissions évaluées dans le salon où se trouve la cible (au niveau de la guilde si elle n’est dans aucun) ; hiérarchie stricte par rôle le plus haut, le propriétaire n’étant visé par personne ; on peut se viser soi-même ; un déplacement exige `MOVE_MEMBERS` dans le salon actuel, `VIEW_CHANNEL` et `MOVE_MEMBERS` dans la destination, et que la cible puisse y voir et s’y connecter (403 sinon) ; déplacer ou déconnecter un membre absent répond 400 ; `disconnect: false` seul ne fait rien et répond 200.
+12. Éviction sur perte de `VIEW_CHANNEL` ou `CONNECT` : une fonction `reconcile` par guilde, appelée explicitement par les routes qui changent des permissions (rôle modifié, supprimé, attribué, retiré ; réglage de salon posé ou retiré ; transfert de propriété), plutôt qu’une tâche de fond abonnée aux événements.
+13. Pair-à-pair : seul le membre d’identifiant le plus petit appelle, à son arrivée et à chaque arrivée d’un membre d’identifiant plus grand, avec rappel après 6 s sans connexion (cinq fois au plus). Avant J3, seul l’arrivant appelait ; le changement corrige la collision d’offres constatée dans Chrome quand tout un salon passe en même temps de `sfu` à `p2p`. Les offres reçues pendant une entrée dans le salon sont mises en file au lieu d’être perdues.
+14. Le SFU ne retient aucun paquet pour le réordonnancement (`set_reordering_size_audio(0)`) : le navigateur a son propre tampon de gigue.
+15. Interface : les actions de modération s’affichent d’après les permissions de guilde et la hiérarchie, et seulement pour des participants de la guilde affichée ; un droit accordé seulement par un réglage de salon n’affiche pas les boutons, même si le serveur l’accepterait. Réglages audio dans le panneau vocal (pas dans `Settings.svelte`). Reprise automatique après un échec du lien SFU : trois fois au plus, puis message d’erreur.
+16. Ajouts au-delà de la demande : commande et route d’abonnements sans SDP, `VOICE_MODE_UPDATE`, commande `STATUS`, module `rcord_voice::client` (client `str0m` et réseau en mémoire, utilisés par les tests et le banc), recalage de l’horodatage quand un `mid` change de participant, `AbortOnDrop` qui ferme le canal de contrôle quand la boucle du SFU s’arrête.
+
 ## 9. Défauts et limites connus
 
 Gateway :
 
 - Une requête qui envoie un événement de salon entre l’écriture d’un changement de permission et la diffusion de l’événement de ce changement est jugée avec l’ancienne permission ; l’écart dure le temps d’une requête.
-- `VOICE_STATE_UPDATE` et `VOICE_SPEAKING` restent diffusés à toute la guilde, salon vocal visible ou non.
-- Un changement de réglage de salon ne retire pas d’un salon vocal un membre qui y est déjà.
-- Un membre qui rejoint une guilde après son `READY` ne connaît pas les états vocaux de cette guilde : il ne voit qui est dans un salon vocal qu’au prochain `VOICE_STATE_UPDATE` ou à sa reconnexion. (Le défaut équivalent sur la présence, relevé pendant J2, est corrigé : `GUILD_CREATE` porte désormais `presences`.)
+- `VOICE_STATE_UPDATE`, `VOICE_MODE_UPDATE` et `VOICE_SPEAKING` restent diffusés à toute la guilde, salon vocal visible ou non.
+- (Corrigés en J3 : un membre privé de `VIEW_CHANNEL` ou `CONNECT` est retiré du salon vocal ; `GUILD_CREATE` porte `voice_states`.)
 - Un événement rejoué par `Resume` peut porter une URL signée périmée ; l’interface la renouvelle.
 
 API et persistance :
@@ -300,10 +337,20 @@ Sécurité, laissée en l’état :
 
 Voix :
 
-- Maillage pair-à-pair, donc petits salons ; pas de TURN ; hors réseau local il faut `RCORD_STUN_SERVERS`.
+- Le chiffrement du média est de saut en saut : le SFU déchiffre et rechiffre chaque trame et pourrait l’écouter.
+- Le canal de contrôle serveur ↔ SFU est authentifié mais pas chiffré ; il porte les SDP (identifiants ICE, empreintes DTLS). Il doit rester sur la boucle locale ou un réseau privé.
+- Un seul candidat annoncé par le SFU (IPv4 ou IPv6, jamais les deux) ; IPv6 jamais essayé ; pas de TURN (F-VOICE-10), donc rien ne passe si l’UDP est bloqué.
+- Les sessions du SFU vivent en mémoire : un redémarrage de `rcord-voice` coupe les appels ; les navigateurs s’en aperçoivent quand l’ICE échoue, puis refont `/voice/join` (trois reprises au plus).
+- Un salon basculé en `p2p` y reste jusqu’à ce qu’il soit vide, même si le SFU revient.
+- En pair-à-pair, `server_mute` et `server_deaf` ne sont appliqués que par les clients.
+- Les notifications `STATE` et `DISCONNECT` vers un SFU injoignable sont perdues (journalisées).
+- Le volume au-delà de 100 % (passage par un `GainNode`) n’a été vérifié ni à l’oreille ni par une mesure dans Chrome, dans aucun des deux modes.
+- Le choix de la sortie dépend de `setSinkId` (éléments audio et `AudioContext`) : sans lui, la liste est désactivée. Le retour local du test du micro peut produire de l’écho sans casque.
 - Le partage d’écran est un aperçu local.
-- SFU : ni ICE ni DTLS-SRTP, RTP en clair autorisé par adresse source et SSRC ; aucun client ne le parle ; l’estimation TWCC ne sert qu’à la réponse `PONG`.
 - Un `POST /voice/join` sans connexion gateway est retiré au bout de 60 à 90 secondes.
+- Mesures du jalon J3 sur le Pi (coût du chiffrement, latence de bout en bout) jamais faites : le banc n’a tourné que sur le PC de développement.
+- La compilation de `aws-lc-sys` pour le Pi (`aarch64-unknown-linux-gnu` par `cross`) n’a jamais été tentée : le choix de `rust-crypto` plutôt que `wincrypto` repose sur ce point non prouvé.
+- `deploy/docker/docker-compose.yml` place serveur et SFU dans deux conteneurs : avec `RCORD_VOICE_CONTROL_ADDR` et `RCORD_VOICE_CONTROL_BIND` par défaut (`127.0.0.1:50001`), le serveur ne joint pas le SFU et tous les salons restent en pair-à-pair sans erreur visible. Ni les unités systemd, ni Docker, ni `docs/deploy-raspberry-pi.md` ne mentionnent encore `RCORD_VOICE_CONTROL_*` et `RCORD_VOICE_PUBLIC_ADDR` (jalon J6).
 
 Interface, bureau, exploitation :
 
@@ -320,24 +367,43 @@ Interface, bureau, exploitation :
 
 ## 10. Vérifications
 
-Tous les contrôles de ce tableau ont tourné le 11 novembre 2026 sur le contenu du commit de J2, après la dernière modification du code (correction de la présence dans `GUILD_CREATE` comprise).
+Les contrôles de ce tableau ont tourné dans la nuit du 11 au 12 novembre 2026 sur l’arbre de travail final de J3, après la dernière modification du code (file ordonnée vers le SFU et droits de modération par guilde compris), sauf mention contraire.
 
 | Contrôle | Dernier résultat | Remarque |
 | --- | --- | --- |
-| `cargo fmt --all` | **ne se lance plus** : `cargo-fmt.exe` est bloqué par la stratégie de contrôle d’application (erreur 4551) | remplacé par `rustfmt --edition 2021 --check` sur le fichier racine de chacune des 16 cibles listées par `cargo metadata`, ce que fait `cargo fmt --all` : sortie 0 |
-| `cargo clippy --workspace --all-targets -- -D warnings` | passe, aucun avertissement | compile aussi les tests |
-| `cargo test --workspace --no-fail-fast` | **284 passés, 0 échec**, sortie 0 | voir le blocage 4551 ci-dessous |
+| `cargo fmt --all` | **ne se lance plus** : `cargo-fmt.exe` est bloqué par la stratégie de contrôle d’application (erreur 4551) | remplacé par `rustfmt --edition 2021 --check` sur le fichier racine de chacune des 18 cibles listées par `cargo metadata` (16 avant J3, plus le banc `srtp_pipeline` et le test `e2e_voice_sfu`), ce que fait `cargo fmt --all` : sortie 0 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | passe, aucun avertissement | compile aussi les tests et les bancs |
+| `cargo test --workspace --no-fail-fast` | **291 passés, 0 échec**, sortie 0 | aucun blocage 4551 à ce dernier passage ; au passage précédent (290 tests), l’exécutable de test de `rcord-client-core` avait été bloqué puis relié en changeant la date de `src/lib.rs` |
+| `cargo test -p rcord-voice --benches` | les deux bancs passent en mode test (`rtp_router` : 2, `srtp_pipeline` : 4) | c’est ce que lance `cargo test --all-targets` dans la CI |
+| `cargo bench -p rcord-voice --bench srtp_pipeline` | par trame Opus de 20 ms (120 octets) : **6 participants** 14,2 µs côté SFU (un déchiffrement, cinq chiffrements, routage), 30,7 µs de bout en bout ; **10 participants** 28,5 µs côté SFU, 59,1 µs de bout en bout | profil `release`, PC de développement x86-64 sous Windows, réseau en mémoire, `--warm-up-time 1 --measurement-time 4` ; **pas une mesure sur le Pi** |
 | `tsc --noEmit` | 0 erreur | copie hors dépôt de `apps/desktop/ui` |
 | `svelte-check` | 0 erreur, 0 avertissement sur 108 fichiers | même copie |
-| `vite build` | passe ; JavaScript 253,80 ko (81,18 ko compressé), CSS 49,13 ko (7,81 ko compressé) | même copie |
-| Interface dans Chrome sans interface, **contre le vrai `rcord-server.exe`** | 41 contrôles sur 41, 16 sur 16 et 8 sur 8 | deux comptes, base SQLite sur disque, `vite preview` ; aucune exception JavaScript ; le troisième scénario tourne avec `RCORD_ATTACHMENT_URL_TTL_SECS=60` |
-| Vrai `rcord-server.exe` sur une base disque neuve | migrations 1 à 9 appliquées, `/health` et `/read-states` répondent | — |
-| Voix web réelle | 17 contrôles passés entre deux Chrome | `a274303`, une seule machine ; pas refait depuis |
-| SFU par UDP direct, bench Criterion | faits une fois | `a274303` |
+| `vite build` | passe ; JavaScript 273,73 ko (87,19 ko compressé), CSS 50,72 ko (8,08 ko compressé) | même copie |
+| Essai préalable `str0m` ↔ Chrome | ICE-lite connecté, DTLS 1.2, `SRTP_AEAD_AES_256_GCM`, 150 paquets reçus en 3 s sur un m-line `recvonly`, énergie audio non nulle, ré-offre acceptée | exemple jetable `probe`, supprimé ensuite ; c’est lui qui a montré que Chrome ne joint pas un candidat `127.0.0.1` |
+| Voix dans Chrome sans interface, **contre les vrais `rcord-server.exe` et `rcord-voice.exe`** | **46 contrôles sur 46** | trois navigateurs isolés (micro factice), base SQLite sur disque, `vite preview`, candidat SFU sur l’IP du réseau local ; détail ci-dessous ; aucune exception JavaScript |
+| Interface dans Chrome contre le vrai serveur, parcours de J2 | 41, 16 et 8 contrôles | sur le commit de J2, pas refaits en J3 |
+| Vrai `rcord-server.exe` sur une base disque neuve | migrations 1 à 10 appliquées | par le scénario Chrome de J3 |
 | GitHub Actions | résultat jamais relevé | — |
-| `cargo deny`, test de charge, déploiement Pi, voix entre deux réseaux | jamais exécutés | — |
+| `cargo deny`, test de charge, déploiement Pi, voix entre deux réseaux, mesures sur le Pi | jamais exécutés | — |
 
-Répartition des 284 tests : `rcord-cli` 4, `rcord-client-core` 41, `rcord-db` 37 (dont 13 sur une vraie base en mémoire), `rcord-desktop` 4, `rcord-loadtest` 4, `rcord-proto` 31, `rcord-server` 90 unitaires, 10 dans `e2e_consolidation.rs`, 7 dans `e2e_messaging.rs`, 4 dans `e2e_mvp.rs` et 7 dans `e2e_social.rs`, `rcord-voice` 45. Sur le commit de J1 ils étaient 228.
+Répartition des 291 tests : `rcord-cli` 4, `rcord-client-core` 41, `rcord-db` 38 (dont 14 sur une vraie base en mémoire), `rcord-desktop` 4, `rcord-loadtest` 4, `rcord-proto` 32, `rcord-server` 97 unitaires, 10 dans `e2e_consolidation.rs`, 7 dans `e2e_messaging.rs`, 4 dans `e2e_mvp.rs`, 7 dans `e2e_social.rs` et 7 dans `e2e_voice_sfu.rs`, `rcord-voice` 36. Sur le commit de J2 ils étaient 284.
+
+Ce que couvrent les tests ajoutés ou réécrits en J3 :
+
+| Sujet | Tests |
+| --- | --- |
+| Moteur SFU (`engine.rs`, clients `str0m` en mémoire, DTLS-SRTP réel) | relais vers les autres participants avec charge utile identique ; mute et sourdine retirés des routes ; déconnexion ; jeton faux, d’un autre utilisateur ou salon, rejoué, conflit de SSRC, clé de session fausse, SDP illisible ; renégociation vers un arrivant ; `mid` réaffecté avec ligne de temps continue (+960) ; nouvelle session qui remplace l’ancienne ; purge des sessions jamais connectées ; recalage de l’horodatage |
+| Boucle et canal de contrôle (`sfu.rs`) | négociation par TCP signé puis DTLS-SRTP par UDP réel, `STATUS`, `DISCONNECT`, secret faux refusé ; choix du candidat annoncé |
+| Table de routage | routage par SSRC avec source épinglée ; 1 000 recherches sans aucune allocation |
+| Enveloppe de contrôle (`rcord-proto`) | signature, falsification, décalage d’horloge, réponse liée à sa requête ; formes JSON des commandes ; `VoiceStateEvent` avec ou sans drapeaux serveur ; `VOICE_MODE_UPDATE` |
+| Lien serveur → SFU (`sfu_link.rs`) | réponses authentifiées, réponse signée par un autre secret ignorée, refus remonté, SFU absent ou non configuré |
+| Registre vocal | mode figé tant que le salon est occupé ; drapeaux serveur gardés ; déplacement qui hérite du mode ; évictions |
+| Migration `0010` | `server_mute_and_deafen_flags_persist_per_member` |
+| De bout en bout (`e2e_voice_sfu.rs`, vrai SFU par UDP et TCP) | `sfu_sessions_relay_srtp_audio_between_participants` (trois clients, jetons d’autrui et faux refusés, jeton rejoué, mute et sourdine volontaires, départ, récepteur réaffecté par `POST /voice/sfu` sans SDP) ; `losing_the_sfu_mid_call_switches_the_room_to_peer_to_peer` (503, `VOICE_MODE_UPDATE`, arrivées suivantes en `p2p`) ; `an_unreachable_sfu_leaves_voice_in_peer_to_peer_mode` ; `guild_create_carries_the_voice_states_of_the_guild` ; `voice_moderation_mutes_deafens_moves_and_disconnects_within_the_hierarchy` (403 sans permission, sur le propriétaire, sur un rôle plus haut, vers un salon interdit ; 404 ; 400 ; effet réel sur le média ; persistance) ; `members_losing_view_or_connect_are_evicted_from_voice` (réglage de salon, puis permissions du rôle « tout le monde ») ; `leaving_and_rejoining_at_once_keeps_the_new_sfu_session` (quitter puis rejoindre aussitôt le même salon) |
+
+Scénario Chrome de J3 (`puppeteer-core`, non conservé dans le dépôt), 46 contrôles : Alice et Bob rejoignent en mode SFU (une seule `RTCPeerConnection`, DTLS connecté, `SRTP_AEAD_AES_256_GCM`, offre avec jeton acceptée), l’audio circule dans les deux sens avec de l’énergie ; qualité réseau affichée (ping, perte, gigue) ; micro coupé par Bob puis réactivé : le flux s’arrête puis revient chez Alice ; le WebSocket du gateway de Bob est fermé de force : il rouvre seul une session SFU avec un jeton neuf et l’audio reprend dans les deux sens ; Carol arrive (deux récepteurs chez chacun), part et revient : Alice réaffecte le récepteur libéré par une mise à jour sans SDP, sans nouveau transceiver, et l’entend de nouveau ; actions de modération visibles pour la propriétaire et non pour Bob ; muet serveur (badges, bouton désactivé, flux coupé par le SFU, puis rendu), sourdine serveur (Bob n’entend plus mais parle encore), déconnexion forcée, déplacement vers « Scène » où Bob se reconnecte de lui-même ; réglages audio : jauge du test du micro, listes d’entrées et de sorties, sortie modifiable, choix gardés dans `localStorage`, micro remplacé en plein appel sans interrompre l’envoi, micro choisi entendu dans « Scène » ; taille des offres de Chrome mesurée ; enfin `rcord-voice` est arrêté en plein appel : le salon bascule en pair-à-pair chez tous, et l’audio circule entre Alice et Carol.
+
+Non vérifié en J3 : volume au-delà de 100 % ; vraie carte son et vrai changement de sortie audible ; deux machines ou deux réseaux ; Firefox et Safari ; six personnes réelles ; le Pi, y compris la compilation croisée de `aws-lc-sys` ; la reprise du client après un échec ICE (`connectionState` à `failed`, par exemple SFU redémarré) : dans le scénario, le repli est venu du 503 et de `VOICE_MODE_UPDATE` ; la fermeture côté SFU d’une session dont l’ICE reste coupé 10 secondes (seule la purge des sessions jamais connectées est testée).
 
 Ce que couvrent les tests ajoutés en J2 :
 
@@ -365,7 +431,8 @@ Non vérifié : l’invite de permission réelle du navigateur pour les notifica
 Contraintes de la machine Windows :
 
 - `cargo test --workspace` se lance directement sur cette machine à la fin de chaque passe (autorisé par l’utilisateur le 11 novembre).
-- **Blocage 4551.** La stratégie de contrôle d’application bloque au hasard des binaires fraîchement liés (« Une stratégie de contrôle d’application a bloqué ce fichier »). Un binaire qui a passé une fois continue de passer ; un binaire bloqué le reste tant qu’il n’est pas relié. Ce qui marche, sans toucher à aucun réglage de sécurité : changer la date de modification du fichier source de la cible bloquée (aucun changement de contenu, `git status` reste propre) pour forcer une nouvelle édition de liens, puis relancer la suite complète avec `--no-fail-fast`. Pendant J2 ce sont les exécutables de test de `crates/rcord-server/src/main.rs` et `crates/rcord-voice/src/main.rs` (aucun test dedans) qui ont été bloqués ; un seul essai a suffi. Un blocage n’est jamais un échec de test, et ne se rapporte pas comme tel.
+- **Blocage 4551.** La stratégie de contrôle d’application bloque au hasard des binaires fraîchement liés (« Une stratégie de contrôle d’application a bloqué ce fichier »). Un binaire qui a passé une fois continue de passer ; un binaire bloqué le reste tant qu’il n’est pas relié. Ce qui marche, sans toucher à aucun réglage de sécurité : changer la date de modification du fichier source de la cible bloquée (aucun changement de contenu, `git status` reste propre) pour forcer une nouvelle édition de liens, puis relancer la suite complète avec `--no-fail-fast`. Pendant J2 ce sont les exécutables de test de `crates/rcord-server/src/main.rs` et `crates/rcord-voice/src/main.rs` (aucun test dedans) qui ont été bloqués ; un seul essai a suffi. Pendant J3 : les exécutables de test de `rcord-proto`, `rcord-server`, `e2e_voice_sfu`, `rcord-client-core` et du banc `srtp_pipeline`, chaque fois relié du premier coup. Un blocage n’est jamais un échec de test, et ne se rapporte pas comme tel.
+- **Macro procédurale bloquée.** En J3, la DLL fraîchement liée de `serde_derive` (crate du registre, sans source à toucher) a été refusée ; le symptôme était trompeur : « can't find crate for `serde` » avant d’afficher l’erreur 4551. Remède sans toucher à la sécurité : `cargo clean -p serde_derive` puis recompiler, ce qui relie la DLL (un essai a suffi).
 - **`cargo-fmt.exe` bloqué.** Depuis le soir du 11 novembre, l’exécutable `cargo-fmt.exe` de la toolchain est lui-même refusé, et il ne peut pas être relié. `rustfmt.exe` passe : formater et vérifier en lançant `rustfmt --edition 2021 [--check]` sur le `src_path` de chaque cible de `cargo metadata --no-deps --format-version 1`.
 - Chrome est installé dans `C:\Program Files\Google\Chrome\Application\chrome.exe`. Une image déjà affichée n’est pas redemandée au serveur quand on lui réaffecte la même URL : pour éprouver un lien expiré, il faut une URL différente.
 - Python 3.13 est disponible avec `sqlite3` et FTS5.
@@ -376,10 +443,9 @@ Workflow `.github/workflows/ci.yml` : `cargo fmt --check`, `cargo clippy`, `carg
 
 L’ordre suit les jalons du cahier des charges 2.0 (section 11) ; le contenu exact de chaque jalon y est listé par identifiant d’exigence.
 
-1. Relever le résultat de GitHub Actions sur les commits de J1 et de J2.
-2. Refaire l’essai réel de la voix entre deux Chrome sur l’état actuel, volume au-delà de 100 % compris.
-3. J3 : SFU avec str0m (ICE-lite, DTLS-SRTP) et un backend cryptographique Rust pur ou compatible MSVC, sans OpenSSL, NASM ni CMake ; bascule du client web, choix des périphériques, mesures de chiffrement sur le Pi.
-4. J4 à J8 : partage d’écran, modération et administration, sécurité et déploiement sur le Pi, bureau Tauri, mesures et rapport.
+1. Relever le résultat de GitHub Actions sur les commits de J1, J2 et J3 (le MSRV est passé à 1.89 ; la CI utilise la toolchain stable).
+2. Fin de J3 sur le Pi : `cargo bench -p rcord-voice --bench srtp_pipeline` et premier relevé de latence de bout en bout, salon de 6 personnes réelles par le SFU, essai entre deux machines ; volume au-delà de 100 % à l’oreille.
+3. J4 à J8 : partage d’écran (le SFU sait déjà router par participant ; il faudra la vidéo et l’estimation de débit montante), modération et administration, sécurité et déploiement sur le Pi (Caddy, pare-feu UDP, `RCORD_VOICE_PUBLIC_ADDR`), bureau Tauri, mesures et rapport. TURN (F-VOICE-10) reste à placer.
 
 ## 12. Consignes de travail
 
@@ -387,7 +453,7 @@ L’ordre suit les jalons du cahier des charges 2.0 (section 11) ; le contenu ex
 2. Aucun commentaire dans le code écrit ou modifié (`//`, `/* */`, commentaires de documentation, `--` en SQL, `<!-- -->` en Svelte). Un fichier touché perd ses commentaires ; ceux des fichiers non touchés restent en place.
 3. Aucun stub : pas de `todo!`, `unimplemented!` ni fonction factice.
 4. Les fonctions préparées pour une phase future sont volontaires : ne pas les supprimer parce qu’elles sont inutilisées, et préférer une exemption Clippy ciblée à un `allow` global.
-5. Ne pas activer de dépendance native lourde (Tauri, WebView2, WiX, pile WebRTC native) si la compilation locale risque de casser. N’ajouter que des dépendances en Rust pur. Pour str0m (D1, jalon J3) : backend cryptographique Rust pur ou compatible MSVC uniquement, sans installation système externe (ni OpenSSL, ni NASM, ni CMake).
+5. Ne pas activer de dépendance native lourde (Tauri, WebView2, WiX, pile WebRTC native) si la compilation locale risque de casser. N’ajouter que des dépendances en Rust pur. Pour str0m (D1, appliquée en J3) : backend cryptographique Rust pur ou compatible MSVC uniquement, sans installation système externe (ni OpenSSL, ni NASM, ni CMake) ; c’est `rust-crypto`, dont seul `rcgen` tire du C (`aws-lc-sys`, compilé par MSVC).
 6. Terminer une tâche par le formatage, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, puis `tsc --noEmit`, `svelte-check` et `vite build` sur une copie hors dépôt, et un essai de l’interface dans Chrome contre le vrai serveur. Noter en section 10 le résultat exact de chaque contrôle. Face à un blocage 4551, suivre la procédure de la section 10 (y compris pour le formatage) et ne jamais toucher aux réglages de sécurité.
 7. Écrire le code dans les fichiers, sans le recopier dans la conversation. Ne committer que sur demande, avec le message fourni.
 8. Tenir à jour `docs/protocol/` avec le code, et cette fiche selon la section 14.
@@ -397,6 +463,8 @@ L’ordre suit les jalons du cahier des charges 2.0 (section 11) ; le contenu ex
 ## 13. Journal des passes
 
 Le texte détaillé des passes antérieures à la passe sociale reste lisible avec `git show a274303:ETAT_PROJET.md`.
+
+**11 et 12 novembre 2026 — jalon J3, voix par le SFU (`feat(j3): …`, poussé).** Essai préalable bloquant, fait avant tout le reste : `str0m` 0.25 avec `rust-crypto` compile sous Windows du premier coup, et un vrai Chrome établit ICE-lite et DTLS-SRTP avec lui, reçoit de l’audio décodé sur un m-line `recvonly` et accepte une ré-offre ; c’est là qu’est apparu qu’un candidat `127.0.0.1` est injoignable pour Chrome. `rcord-voice` réécrit autour d’un moteur sans E/S (`engine.rs`), d’une boucle à un port UDP et d’un canal de contrôle TCP signé (`sfu.rs`) ; protocole UDP en clair, `peer.rs` et `room.rs` supprimés ; `RtpRouter` rendu générique ; client `str0m` et réseau en mémoire pour les tests et le banc (`client.rs`). Serveur : `POST /voice/sfu`, mode par salon avec repli pair-à-pair, `voice_states` dans `GUILD_CREATE`, `DEAFEN_MEMBERS`, route de modération, migration `0010`, éviction sur perte de permission, lien vers le SFU. Interface : SFU avec lot de transceivers réaffectés, réglages audio, test du micro, qualité réseau, modération et badges. Après revue de l’advisor : réaffectation d’un `mid` sans renégociation (`SUBSCRIBE`), plafonds de SDP mesurés sur Chrome, test du repli en cours d’appel. Deux défauts trouvés par l’essai Chrome puis corrigés : collision d’offres en pair-à-pair quand tout un salon change de mode (règle de l’appelant d’identifiant le plus petit, rappel à 6 s, file des offres reçues pendant l’entrée) et un contrôle du scénario qui lisait la liste des périphériques trop tôt. Après la relecture finale de l’advisor : file unique et ordonnée pour toutes les requêtes vers le SFU (un `DISCONNECT` en retard ne ferme plus la session d’un `OFFER` suivant), droits de modération affichés seulement pour la guilde affichée, contrôle de la reprise après coupure du gateway. 291 tests passés (284 en J2) ; 46 contrôles sur 46 dans Chrome contre les deux vrais exécutables ; banc Criterion. Les mesures sur le Pi restent à faire. L’utilisateur a validé les seize choix de la section 8 le 12 novembre, puis demandé le commit et la poussée sur `origin/main`.
 
 **11 novembre 2026 — jalon J2, messagerie complète (`feat(j2): …`, poussé).** Migration `0009` (états de lecture, parité des messages privés, mentions, table des pièces jointes reconstruite). Protocole : messages complets, pièces jointes, états de lecture ; sept événements gateway nouveaux, `READY`, `MESSAGE_CREATE` et `MESSAGE_UPDATE` enrichis. Serveur : envoi de fichiers en flux, type déduit des octets, images ré-encodées avec `image` et `gif` (Rust pur), miniatures, URL signées HMAC-SHA256 servies avec `Range`, mentions résolues et contenu canonique, permission `MENTION_EVERYONE`, indicateur d’écriture, états de lecture et acquittements, liste des personnes ayant réagi, historique `around` et `after`, messages privés au niveau des salons. Interface, écrite par un agent parallèle contre un contrat écrit puis vérifiée ici : composeur à fichiers et autocomplétion, médias, badges, séparateur, notifications et son, écran de permissions de salon, saut depuis la recherche, messages privés riches. 56 tests ajoutés, 284 passés ; 65 contrôles de l’interface contre le vrai serveur. Corrections en cours de route : un acquittement parti en retard effaçait une mention plus récente (le serveur recompte désormais les mentions restantes) ; un lien signé expiré s’ouvrait sur une erreur au clic (l’interface en redemande un) ; `cargo-fmt.exe` bloqué par la stratégie 4551, contourné par `rustfmt` direct. L’utilisateur a validé les treize choix de la section 8 et demandé, avant le commit, la correction du défaut de présence relevé pendant l’essai (un membre arrivé après sa connexion voyait hors ligne ceux qui étaient déjà là) : `GUILD_CREATE` porte maintenant `presences`, lu par l’interface ; vérifié par un test d’intégration et un contrôle Chrome de plus.
 

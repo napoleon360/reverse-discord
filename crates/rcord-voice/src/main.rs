@@ -1,9 +1,15 @@
+use rcord_voice::sfu::{self, SfuConfig};
 use tracing::info;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     rcord_common::logging::init();
-    let bind = rcord_common::config::env_or("RCORD_VOICE_BIND", "0.0.0.0:50000");
-    info!(%bind, "starting rcord-voice (plain RTP relay, single UDP port)");
-    rcord_voice::sfu::run(&bind).await
+    let config = SfuConfig::from_env()?;
+    info!(
+        media = %config.bind,
+        control = %config.control_bind,
+        candidate = %config.candidate,
+        "starting rcord-voice (WebRTC SFU: ICE-lite, DTLS-SRTP, single UDP port)"
+    );
+    sfu::run(config).await
 }

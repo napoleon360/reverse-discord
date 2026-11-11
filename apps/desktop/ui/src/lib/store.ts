@@ -48,20 +48,46 @@ import {
   windowIsActive,
 } from "./notify";
 import type { NotificationPermissionState } from "./notify";
-import { ALL_PERMISSIONS, MENTION_EVERYONE, grants, roleColor } from "./permissions";
 import {
+  ALL_PERMISSIONS,
+  DEAFEN_MEMBERS,
+  MENTION_EVERYONE,
+  MOVE_MEMBERS,
+  MUTE_MEMBERS,
+  grants,
+  roleColor,
+} from "./permissions";
+import {
+  addVoiceParticipant,
+  canChooseOutput,
   handleVoiceSignal,
   hasMicrophone,
   joinVoice,
   leaveVoice,
+  listAudioDevices,
+  readQuality,
   removeVoicePeer,
+  replaceMicrophone,
   setMicrophoneEnabled,
+  setOutputDevice,
+  setPeerSilenced,
   setPeerVolume,
   setPlaybackEnabled,
+  startMicrophoneTest,
   voicePeerIds,
+  watchDevices,
   watchSpeaking,
 } from "./webrtc";
-import type { PeerStatus, SpeakingMonitor, VoiceConnection, VoiceSignal } from "./webrtc";
+import type {
+  AudioDevices,
+  MicrophoneTest,
+  NetworkQuality,
+  PeerStatus,
+  SpeakingMonitor,
+  VoiceConnection,
+  VoiceMode,
+  VoiceSignal,
+} from "./webrtc";
 
 export type PresenceStatus = "online" | "idle" | "dnd" | "offline";
 
@@ -71,6 +97,11 @@ export type VoiceState = {
   connected: boolean;
   muted: boolean;
   deafened: boolean;
+  serverMuted: boolean;
+  serverDeafened: boolean;
+  mode: VoiceMode | null;
+  link: PeerStatus | null;
+  quality: NetworkQuality | null;
   endpoint: string | null;
   guildId: Id | null;
   channelId: Id | null;
@@ -84,8 +115,12 @@ export type VoicePresence = {
   channelId: Id;
   muted: boolean;
   deafened: boolean;
+  serverMuted: boolean;
+  serverDeafened: boolean;
   streaming: boolean;
 };
+
+export type VoiceModerationRights = { mute: boolean; deafen: boolean; move: boolean };
 
 export type SearchState = {
   open: boolean;
@@ -223,6 +258,9 @@ export type AppState = {
   voiceStates: Record<Id, VoicePresence>;
   speaking: Record<Id, boolean>;
   userVolumes: Record<Id, number>;
+  audioDevices: AudioDevices;
+  audioInputId: string | null;
+  audioOutputId: string | null;
   screenSharing: boolean;
   profileCard: ProfileCard | null;
   voice: VoiceState;
@@ -233,6 +271,10 @@ export type AppState = {
 const BASE_URL_KEY = "rcord.baseUrl";
 const TOKEN_KEY = "rcord.token";
 const VOLUMES_KEY = "rcord.userVolumes";
+const AUDIO_INPUT_KEY = "rcord.audioInput";
+const AUDIO_OUTPUT_KEY = "rcord.audioOutput";
+const QUALITY_POLL_MS = 2_000;
+const VOICE_RECOVERY_LIMIT = 3;
 const PRESENCE_VALUES: readonly string[] = ["online", "idle", "dnd", "offline"];
 const RELATIONSHIP_KINDS: readonly string[] = ["pending_out", "pending_in", "friend", "blocked"];
 const HISTORY_PAGE = 50;
@@ -250,6 +292,11 @@ function idleVoice(): VoiceState {
     connected: false,
     muted: false,
     deafened: false,
+    serverMuted: false,
+    serverDeafened: false,
+    mode: null,
+    link: null,
+    quality: null,
     endpoint: null,
     guildId: null,
     channelId: null,
@@ -415,6 +462,9 @@ function initialState(): AppState {
     voiceStates: {},
     speaking: {},
     userVolumes: recallVolumes(),
+    audioDevices: { inputs: [], outputs: [] },
+    audioInputId: recall(AUDIO_INPUT_KEY),
+    audioOutputId: recall(AUDIO_OUTPUT_KEY),
     screenSharing: false,
     profileCard: null,
     voice: idleVoice(),
@@ -432,6 +482,9 @@ let voiceEpoch = 0;
 let voiceStale = false;
 let pendingSignals: Array<[Id, VoiceSignal]> | null = null;
 let speakingMonitor: SpeakingMonitor | null = null;
+let qualityTimer: ReturnType<typeof setInterval> | null = null;
+let voiceRecoveries = 0;
+let deviceWatch: (() => void) | null = null;
 let searchEpoch = 0;
 let attention: Attention | null = null;
 let typingTimer: ReturnType<typeof setInterval> | null = null;
@@ -783,8 +836,16 @@ function stopSpeakingMonitor(): void {
   }
 }
 
+function stopQualityPolling(): void {
+  if (qualityTimer !== null) {
+    clearInterval(qualityTimer);
+    qualityTimer = null;
+  }
+}
+
 function closeVoice(): void {
   stopSpeakingMonitor();
+  stopQualityPolling();
   if (voiceConnection) {
     leaveVoice(voiceConnection);
     voiceConnection = null;
@@ -833,9 +894,22 @@ function readVoiceState(entry: unknown): { userId: Id; presence: VoicePresence |
     channelId,
     muted: payload.self_mute === true,
     deafened: payload.self_deaf === true,
+    serverMuted: payload.server_mute === true,
+    serverDeafened: payload.server_deaf === true,
     streaming: payload.self_stream === true,
   };
   return { userId, presence };
+}
+
+function readVoiceStates(value: unknown): Record<Id, VoicePresence> {
+  const voiceStates: Record<Id, VoicePresence> = {};
+  for (const entry of entries(value)) {
+    const parsed = readVoiceState(entry);
+    if (parsed !== null && parsed.presence !== null) {
+      voiceStates[parsed.userId] = parsed.presence;
+    }
+  }
+  return voiceStates;
 }
 
 function readSignal(payload: Record<string, unknown>): VoiceSignal | null {
@@ -1351,6 +1425,21 @@ function sendSignal(userId: Id, signal: VoiceSignal): void {
   gateway?.sendVoiceSignal(userId, signal);
 }
 
+function applyLocalAudio(): void {
+  const { voice, voiceStates } = get(app);
+  if (voiceConnection === null) {
+    return;
+  }
+  setMicrophoneEnabled(voiceConnection, !voice.muted && !voice.deafened && !voice.serverMuted);
+  setPlaybackEnabled(voiceConnection, !voice.deafened && !voice.serverDeafened);
+  if (voiceConnection.mode !== "p2p") {
+    return;
+  }
+  for (const userId of voicePeerIds(voiceConnection)) {
+    setPeerSilenced(voiceConnection, userId, voiceStates[userId]?.serverMuted === true);
+  }
+}
+
 function syncVoiceFlags(): void {
   const { voice, screenSharing } = get(app);
   if (voice.connected && voice.guildId !== null && voice.channelId !== null) {
@@ -1382,7 +1471,8 @@ function reportOwnSpeech(speaking: boolean): void {
   if (user === null) {
     return;
   }
-  const audible = speaking && voice.connected && !voice.muted && !voice.deafened;
+  const audible =
+    speaking && voice.connected && !voice.muted && !voice.deafened && !voice.serverMuted;
   setSpeaking(user.id, audible);
   gateway?.sendSpeaking(audible);
 }
@@ -1395,13 +1485,7 @@ function applyReady(payload: Record<string, unknown>): void {
       presences[parsed[0]] = parsed[1];
     }
   }
-  const voiceStates: Record<Id, VoicePresence> = {};
-  for (const entry of entries(payload.voice_states)) {
-    const parsed = readVoiceState(entry);
-    if (parsed !== null && parsed.presence !== null) {
-      voiceStates[parsed.userId] = parsed.presence;
-    }
-  }
+  const voiceStates = readVoiceStates(payload.voice_states);
   app.update((state) => {
     const merged = { ...presences };
     for (const relation of state.relationships) {
@@ -1433,6 +1517,7 @@ function applyVoiceState(payload: Record<string, unknown>): void {
     return;
   }
   const { userId, presence } = parsed;
+  const previous = get(app).voiceStates[userId];
   app.update((state) => {
     const voiceStates = { ...state.voiceStates };
     const speaking = { ...state.speaking };
@@ -1441,23 +1526,116 @@ function applyVoiceState(payload: Record<string, unknown>): void {
       delete speaking[userId];
     } else {
       voiceStates[userId] = presence;
-      if (presence.muted) {
+      if (presence.muted || presence.serverMuted) {
         delete speaking[userId];
       }
     }
     return { ...state, voiceStates, speaking };
   });
   const { user } = get(app);
-  const elsewhere = presence === null || presence.channelId !== voiceTarget?.channelId;
-  if (voiceConnection === null || !elsewhere) {
+  if (voiceConnection === null || voiceTarget === null) {
     return;
   }
+  const here = presence !== null && presence.channelId === voiceTarget.channelId;
+  const arrived = here && previous?.channelId !== voiceTarget.channelId;
   if (userId !== user?.id) {
-    removeVoicePeer(voiceConnection, userId);
-  } else if (!voiceStale) {
+    if (here) {
+      if (arrived || voiceConnection.mode === "sfu") {
+        addVoiceParticipant(voiceConnection, userId);
+      }
+      applyLocalAudio();
+    } else {
+      removeVoicePeer(voiceConnection, userId);
+    }
+    return;
+  }
+  if (voiceStale) {
+    return;
+  }
+  if (presence === null) {
     resetVoice();
     app.update((state) => ({ ...state, voice: idleVoice() }));
+    return;
   }
+  if (!here) {
+    const { muted, deafened } = get(app).voice;
+    void run(() => enterVoice(presence.guildId, presence.channelId, { muted, deafened }));
+    return;
+  }
+  app.update((state) => ({
+    ...state,
+    voice: {
+      ...state.voice,
+      serverMuted: presence.serverMuted,
+      serverDeafened: presence.serverDeafened,
+    },
+  }));
+  applyLocalAudio();
+  if (presence.serverMuted) {
+    reportOwnSpeech(false);
+  }
+}
+
+function applyVoiceMode(payload: Record<string, unknown>): void {
+  const channelId = text(payload.channel_id);
+  const mode = payload.mode === "sfu" || payload.mode === "p2p" ? payload.mode : null;
+  const target = voiceTarget;
+  if (mode === null || target === null || channelId !== target.channelId) {
+    return;
+  }
+  if (voiceConnection === null || voiceConnection.mode === mode) {
+    return;
+  }
+  const { muted, deafened } = get(app).voice;
+  void run(() => enterVoice(target.guildId, target.channelId, { muted, deafened }));
+}
+
+function setLinkStatus(epoch: number, status: PeerStatus): void {
+  if (epoch !== voiceEpoch) {
+    return;
+  }
+  if (status === "connected") {
+    voiceRecoveries = 0;
+  }
+  app.update((state) => ({ ...state, voice: { ...state.voice, link: status } }));
+}
+
+function recoverVoice(epoch: number, failure: unknown): void {
+  const target = voiceTarget;
+  if (epoch !== voiceEpoch || target === null) {
+    return;
+  }
+  const { muted, deafened } = get(app).voice;
+  voiceRecoveries += 1;
+  if (voiceRecoveries > VOICE_RECOVERY_LIMIT) {
+    voiceRecoveries = 0;
+    resetVoice();
+    app.update((state) => ({
+      ...state,
+      voice: idleVoice(),
+      error: `Relais vocal indisponible : ${describe(failure)}`,
+    }));
+    void api.leaveVoice().catch(() => undefined);
+    return;
+  }
+  void run(() => enterVoice(target.guildId, target.channelId, { muted, deafened }));
+}
+
+function startQualityPolling(epoch: number): void {
+  stopQualityPolling();
+  qualityTimer = setInterval(() => {
+    const connection = voiceConnection;
+    if (connection === null || epoch !== voiceEpoch) {
+      return;
+    }
+    void readQuality(connection)
+      .then((quality) => {
+        if (epoch === voiceEpoch) {
+          app.update((state) => ({ ...state, voice: { ...state.voice, quality } }));
+        }
+      })
+      .catch(() => undefined);
+  }, QUALITY_POLL_MS);
 }
 
 function applyVoiceSignal(payload: Record<string, unknown>): void {
@@ -1467,10 +1645,10 @@ function applyVoiceSignal(payload: Record<string, unknown>): void {
   if (userId === null || signal === null || channelId !== voiceTarget?.channelId) {
     return;
   }
-  if (voiceConnection !== null) {
-    void handleVoiceSignal(voiceConnection, userId, signal);
-  } else if (pendingSignals !== null) {
+  if (pendingSignals !== null) {
     pendingSignals.push([userId, signal]);
+  } else if (voiceConnection !== null) {
+    void handleVoiceSignal(voiceConnection, userId, signal);
   }
 }
 
@@ -1503,13 +1681,16 @@ async function enterVoice(guildId: Id, channelId: Id, flags: VoiceFlags): Promis
   voiceEpoch += 1;
   const epoch = voiceEpoch;
   const previousTarget = voiceTarget;
+  const previousSignals = pendingSignals;
   voiceTarget = { guildId, channelId };
+  pendingSignals = previousTarget?.channelId === channelId ? (previousSignals ?? []) : [];
   let server: api.VoiceServer;
   try {
     server = await api.joinVoice(guildId, channelId);
   } catch (failure) {
     if (epoch === voiceEpoch) {
       voiceTarget = previousTarget;
+      pendingSignals = previousSignals;
     }
     throw failure;
   }
@@ -1517,7 +1698,6 @@ async function enterVoice(guildId: Id, channelId: Id, flags: VoiceFlags): Promis
     return;
   }
   closeVoice();
-  pendingSignals = [];
   app.update((state) => {
     const voiceStates = { ...state.voiceStates };
     for (const userId of server.participants) {
@@ -1526,28 +1706,46 @@ async function enterVoice(guildId: Id, channelId: Id, flags: VoiceFlags): Promis
         channelId: server.channel_id,
         muted: false,
         deafened: false,
+        serverMuted: false,
+        serverDeafened: false,
         streaming: false,
       };
     }
-    return { ...state, voiceStates, voice: { ...idleVoice(), ...flags } };
+    return {
+      ...state,
+      voiceStates,
+      voice: { ...idleVoice(), ...flags, mode: server.mode },
+    };
   });
+  const { userVolumes, audioInputId, audioOutputId, user } = get(app);
   let connection: VoiceConnection;
   try {
     connection = await joinVoice({
-      endpoint: server.endpoint,
+      mode: server.mode,
+      selfId: user?.id ?? "0",
       token: server.token,
       iceServers: server.ice_servers,
       participants: server.participants,
-      volumes: volumeGains(get(app).userVolumes),
+      volumes: volumeGains(userVolumes),
+      inputDeviceId: audioInputId,
+      outputDeviceId: audioOutputId,
       sendSignal,
       onPeerStatus: setPeerStatus,
+      onLinkStatus: (status) => setLinkStatus(epoch, status),
+      negotiate: (request) => api.negotiateSfu(request),
+      onSfuFailure: (failure) => recoverVoice(epoch, failure),
     });
   } catch (failure) {
-    if (epoch === voiceEpoch) {
-      resetVoice();
-      app.update((state) => ({ ...state, voice: idleVoice() }));
-      void api.leaveVoice().catch(() => undefined);
+    if (epoch !== voiceEpoch) {
+      throw failure;
     }
+    if (server.mode === "sfu") {
+      recoverVoice(epoch, failure);
+      return;
+    }
+    resetVoice();
+    app.update((state) => ({ ...state, voice: idleVoice() }));
+    void api.leaveVoice().catch(() => undefined);
     throw failure;
   }
   if (epoch !== voiceEpoch) {
@@ -1555,16 +1753,24 @@ async function enterVoice(guildId: Id, channelId: Id, flags: VoiceFlags): Promis
     return;
   }
   voiceConnection = connection;
+  if (server.mode === "p2p") {
+    voiceRecoveries = 0;
+  }
   const microphone = hasMicrophone(connection);
   const muted = flags.muted || !microphone;
-  setMicrophoneEnabled(connection, !muted && !flags.deafened);
-  setPlaybackEnabled(connection, !flags.deafened);
+  const ownId = get(app).user?.id;
+  const own = ownId === undefined ? undefined : get(app).voiceStates[ownId];
   app.update((state) => ({
     ...state,
     voice: {
       connected: true,
       muted,
       deafened: flags.deafened,
+      serverMuted: own?.serverMuted === true,
+      serverDeafened: own?.serverDeafened === true,
+      mode: server.mode,
+      link: server.mode === "sfu" ? (state.voice.link ?? "connecting") : null,
+      quality: null,
       endpoint: server.endpoint,
       guildId: server.guild_id,
       channelId: server.channel_id,
@@ -1585,6 +1791,15 @@ async function enterVoice(guildId: Id, channelId: Id, flags: VoiceFlags): Promis
       removeVoicePeer(connection, userId);
     }
   }
+  if (connection.mode === "sfu") {
+    for (const [userId, presence] of Object.entries(voiceStates)) {
+      if (presence.channelId === server.channel_id && userId !== ownId) {
+        addVoiceParticipant(connection, userId);
+      }
+    }
+  }
+  applyLocalAudio();
+  startQualityPolling(epoch);
   if (muted || flags.deafened || screenSharing) {
     syncVoiceFlags();
   }
@@ -2345,6 +2560,8 @@ function applyDispatch(event: string, data: unknown): void {
     restoreVoice();
   } else if (event === "VOICE_STATE_UPDATE") {
     applyVoiceState(payload);
+  } else if (event === "VOICE_MODE_UPDATE") {
+    applyVoiceMode(payload);
   } else if (event === "VOICE_SIGNAL") {
     applyVoiceSignal(payload);
   } else if (event === "VOICE_SPEAKING") {
@@ -2393,12 +2610,20 @@ function applyDispatch(event: string, data: unknown): void {
         joined[parsed[0]] = parsed[1];
       }
     }
+    const speakers = readVoiceStates(payload.voice_states);
     app.update((state) => {
       const presences = { ...state.presences, ...joined };
-      if (state.guilds.some((existing) => existing.id === guild.id)) {
-        return { ...state, presences };
+      const voiceStates: Record<Id, VoicePresence> = {};
+      for (const [userId, presence] of Object.entries(state.voiceStates)) {
+        if (presence.guildId !== guild.id) {
+          voiceStates[userId] = presence;
+        }
       }
-      return { ...state, presences, guilds: [...state.guilds, guild] };
+      Object.assign(voiceStates, speakers);
+      if (state.guilds.some((existing) => existing.id === guild.id)) {
+        return { ...state, presences, voiceStates };
+      }
+      return { ...state, presences, voiceStates, guilds: [...state.guilds, guild] };
     });
     scheduleReadStateRefresh();
   } else if (event === "MESSAGE_CREATE") {
@@ -4036,8 +4261,8 @@ export function toggleMute(): void {
     return;
   }
   const muted = !voice.muted;
-  setMicrophoneEnabled(voiceConnection, !muted && !voice.deafened);
   app.update((state) => ({ ...state, voice: { ...state.voice, muted } }));
+  applyLocalAudio();
   syncVoiceFlags();
   if (muted) {
     reportOwnSpeech(false);
@@ -4050,11 +4275,117 @@ export function toggleDeafen(): void {
     return;
   }
   const deafened = !voice.deafened;
-  setPlaybackEnabled(voiceConnection, !deafened);
-  setMicrophoneEnabled(voiceConnection, !deafened && !voice.muted);
   app.update((state) => ({ ...state, voice: { ...state.voice, deafened } }));
+  applyLocalAudio();
   syncVoiceFlags();
   if (deafened) {
     reportOwnSpeech(false);
   }
+}
+
+function topRolePosition(state: AppState, userId: Id): number {
+  const guild = state.guilds.find((entry) => entry.id === state.activeGuildId);
+  if (guild?.owner_id === userId) {
+    return Number.POSITIVE_INFINITY;
+  }
+  const positions = rolesOf(state, userId)
+    .filter((role) => !isEveryoneRole(role))
+    .map((role) => role.position);
+  return positions.length === 0 ? Number.NEGATIVE_INFINITY : Math.max(...positions);
+}
+
+export function voiceModerationRights(state: AppState, userId: Id): VoiceModerationRights {
+  const none = { mute: false, deafen: false, move: false };
+  const self = state.user?.id;
+  const guild = state.guilds.find((entry) => entry.id === state.activeGuildId);
+  if (self === undefined || guild === undefined) {
+    return none;
+  }
+  if (state.voiceStates[userId]?.guildId !== guild.id) {
+    return none;
+  }
+  if (userId !== self) {
+    if (guild.owner_id === userId) {
+      return none;
+    }
+    if (guild.owner_id !== self && topRolePosition(state, self) <= topRolePosition(state, userId)) {
+      return none;
+    }
+  }
+  const granted = guildPermissions(state);
+  return {
+    mute: grants(granted, MUTE_MEMBERS),
+    deafen: grants(granted, DEAFEN_MEMBERS),
+    move: grants(granted, MOVE_MEMBERS),
+  };
+}
+
+export async function moderateVoice(userId: Id, patch: api.VoiceModeration): Promise<boolean> {
+  const { voiceStates, activeGuildId } = get(app);
+  const guildId = voiceStates[userId]?.guildId ?? activeGuildId;
+  if (guildId === null) {
+    return false;
+  }
+  const outcome = await run(async () => {
+    await api.moderateVoice(guildId, userId, patch);
+    return true;
+  });
+  return outcome === true;
+}
+
+export async function refreshAudioDevices(): Promise<AudioDevices> {
+  if (deviceWatch === null) {
+    deviceWatch = watchDevices(() => void refreshAudioDevices());
+  }
+  const devices = await listAudioDevices();
+  app.update((state) => ({ ...state, audioDevices: devices }));
+  return devices;
+}
+
+export function outputSelectable(): boolean {
+  return canChooseOutput();
+}
+
+export async function chooseAudioInput(deviceId: string | null): Promise<void> {
+  remember(AUDIO_INPUT_KEY, deviceId);
+  app.update((state) => ({ ...state, audioInputId: deviceId }));
+  const connection = voiceConnection;
+  if (connection === null) {
+    return;
+  }
+  const stream = await replaceMicrophone(connection, deviceId);
+  if (stream === null || connection !== voiceConnection) {
+    return;
+  }
+  stopSpeakingMonitor();
+  speakingMonitor = watchSpeaking(stream, reportOwnSpeech);
+  app.update((state) => ({ ...state, voice: { ...state.voice, microphone: true } }));
+  applyLocalAudio();
+}
+
+export async function chooseAudioOutput(deviceId: string | null): Promise<void> {
+  remember(AUDIO_OUTPUT_KEY, deviceId);
+  app.update((state) => ({ ...state, audioOutputId: deviceId }));
+  if (voiceConnection !== null) {
+    await setOutputDevice(voiceConnection, deviceId);
+  }
+}
+
+export async function testMicrophone(
+  onLevel: (level: number) => void,
+  loopback: boolean,
+): Promise<MicrophoneTest | null> {
+  const { audioInputId, audioOutputId } = get(app);
+  const test = await startMicrophoneTest({
+    deviceId: audioInputId,
+    outputDeviceId: audioOutputId,
+    loopback,
+    onLevel,
+  });
+  if (test === null) {
+    app.update((state) => ({ ...state, error: "Impossible d'ouvrir le microphone" }));
+    return null;
+  }
+  void refreshAudioDevices();
+  return test;
 }

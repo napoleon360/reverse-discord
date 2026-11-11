@@ -215,7 +215,7 @@ pub async fn remove(
     let stored = channels::delete(&state.db.pool, channel.id)
         .await?
         .ok_or(AppError::NotFound)?;
-    voice_state::close_channel(&state, channel.guild_id, channel.id);
+    voice_state::close_channel(&state, channel.id);
     let _ = state.events.send(GatewayEvent::guild(
         channel.guild_id,
         CHANNEL_DELETE,

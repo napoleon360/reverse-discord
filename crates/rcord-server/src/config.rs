@@ -19,6 +19,7 @@ const URL_TTL_MAX_SECS: u64 = 604_800;
 pub const DEFAULT_GATEWAY_HEARTBEAT_MS: u64 = 45_000;
 pub const DEFAULT_GATEWAY_EVENT_BUFFER: usize = 1_024;
 pub const DEFAULT_ATTACHMENT_URL_TTL_SECS: u64 = 3_600;
+pub const DEFAULT_VOICE_CONTROL_ADDR: &str = "127.0.0.1:50001";
 
 #[derive(Clone)]
 pub struct Config {
@@ -32,6 +33,7 @@ pub struct Config {
     pub max_ws_connections: usize,
     pub voice_token_secret: String,
     pub voice_token_ttl_secs: u64,
+    pub voice_control_addr: Option<SocketAddr>,
     pub stun_servers: Vec<String>,
     pub gateway_heartbeat_ms: u64,
     pub gateway_event_buffer: usize,
@@ -82,6 +84,16 @@ pub fn parse_gateway_event_buffer(raw: &str) -> anyhow::Result<usize> {
         "RCORD_GATEWAY_EVENT_BUFFER must be between {EVENT_BUFFER_MIN} and {EVENT_BUFFER_MAX}"
     );
     Ok(capacity)
+}
+
+pub fn parse_voice_control_addr(raw: &str) -> anyhow::Result<Option<SocketAddr>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(trimmed.parse().map_err(|_| {
+        anyhow::anyhow!("RCORD_VOICE_CONTROL_ADDR must be empty or host:port, got {trimmed:?}")
+    })?))
 }
 
 pub fn parse_stun_servers(raw: &str) -> anyhow::Result<Vec<String>> {
@@ -137,6 +149,10 @@ impl Config {
             max_ws_connections: env_or("RCORD_MAX_WS_CONNECTIONS", "200").parse()?,
             voice_token_secret,
             voice_token_ttl_secs,
+            voice_control_addr: parse_voice_control_addr(&env_or(
+                "RCORD_VOICE_CONTROL_ADDR",
+                DEFAULT_VOICE_CONTROL_ADDR,
+            ))?,
             stun_servers: parse_stun_servers(&env_or("RCORD_STUN_SERVERS", ""))?,
             gateway_heartbeat_ms: parse_gateway_heartbeat(&env_or(
                 "RCORD_GATEWAY_HEARTBEAT_MS",
@@ -174,6 +190,17 @@ mod tests {
         assert!(parse_stun_servers("stun:").is_err());
         assert!(parse_stun_servers("stun:bad host").is_err());
         assert!(parse_stun_servers("stun:a,stun:b,stun:c,stun:d,stun:e").is_err());
+    }
+
+    #[test]
+    fn the_sfu_control_address_is_optional() {
+        assert_eq!(parse_voice_control_addr("").expect("empty"), None);
+        assert_eq!(parse_voice_control_addr("  ").expect("blank"), None);
+        assert_eq!(
+            parse_voice_control_addr(DEFAULT_VOICE_CONTROL_ADDR).expect("default"),
+            Some(SocketAddr::from(([127, 0, 0, 1], 50_001)))
+        );
+        assert!(parse_voice_control_addr("sfu.local").is_err());
     }
 
     #[test]

@@ -155,7 +155,7 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | F-ROLE-02 | Rôle « tout le monde » réel en base, modifiable, au lieu de la convention actuelle (identifiant de la guilde). | P1 | Fait (le rôle porte l’identifiant de sa guilde ; seules ses permissions se modifient) |
 | F-ROLE-03 | Hiérarchie stricte : on ne gère que les rôles et les membres placés sous son rôle le plus haut ; le propriétaire y échappe. | P1 | Fait |
 | F-ROLE-04 | Permissions vérifiées côté serveur pour chaque action et chaque salon ; l’interface n’affiche que ce qui est permis. | P1 | Fait |
-| F-ROLE-05 | Permissions couvertes : voir, écrire, gérer les messages, joindre des fichiers, réagir, mentionner tout le monde, se connecter, parler, partager son écran, rendre muet, déplacer, expulser, bannir, gérer les salons, les rôles, le serveur, les invitations, voir le journal d’audit, administrateur. | P1 | Partiel (« mentionner tout le monde » ajoutée en J2 ; restent les invitations et le journal d’audit) |
+| F-ROLE-05 | Permissions couvertes : voir, écrire, gérer les messages, joindre des fichiers, réagir, mentionner tout le monde, se connecter, parler, partager son écran, rendre muet, déplacer, expulser, bannir, gérer les salons, les rôles, le serveur, les invitations, voir le journal d’audit, administrateur. | P1 | Partiel (« mentionner tout le monde » ajoutée en J2, « mettre en sourdine » en J3 ; restent les invitations et le journal d’audit) |
 | F-ROLE-06 | Rôles mentionnables. | P2 | À faire |
 
 ### 4.6 Messages (F-MSG)
@@ -209,14 +209,14 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | Id | Exigence | Prio | État |
 | --- | --- | --- | --- |
 | F-VOICE-01 | Rejoindre et quitter un salon vocal ; liste des participants visible de tout le serveur. | P1 | Fait |
-| F-VOICE-02 | Audio Opus par le relais média (SFU) du Pi, avec ICE-lite et DTLS-SRTP sur un port UDP unique. Le pair-à-pair actuel reste une solution de repli pour deux ou trois personnes. | P1 | Partiel (pair-à-pair seulement ; SFU sans ICE ni DTLS) |
+| F-VOICE-02 | Audio Opus par le relais média (SFU) du Pi, avec ICE-lite et DTLS-SRTP sur un port UDP unique. Le pair-à-pair actuel reste une solution de repli pour deux ou trois personnes. | P1 | Fait en J3 (str0m 0.25, ICE-lite et DTLS-SRTP sur un port UDP ; repli pair-à-pair automatique quand le SFU manque ; essayé dans Chrome contre les vrais exécutables) |
 | F-VOICE-03 | Micro coupé, sourdine, indicateur de parole. | P1 | Fait |
 | F-VOICE-04 | Suppression de bruit, annulation d’écho, gain automatique (fournis par la pile WebRTC du client). | P1 | Fait (réglages du navigateur) |
 | F-VOICE-05 | Volume par participant de 0 à 200 %. | P1 | Fait (au-delà de 100 %, jamais essayé à l’oreille) |
 | F-VOICE-06 | Appuyer pour parler dans l’application ; raccourci global dans l’application de bureau. | P2 | À faire |
-| F-VOICE-07 | Choix des périphériques d’entrée et de sortie, test du micro. | P1 | À faire |
-| F-VOICE-08 | Indicateur de qualité réseau : ping, perte, gigue. | P2 | À faire |
-| F-VOICE-09 | Modération vocale : rendre muet, mettre en sourdine, déplacer, déconnecter un participant. | P2 | À faire |
+| F-VOICE-07 | Choix des périphériques d’entrée et de sortie, test du micro. | P1 | Fait en J3 (changement à chaud, choix gardé dans le navigateur, jauge de niveau et retour local) |
+| F-VOICE-08 | Indicateur de qualité réseau : ping, perte, gigue. | P2 | Fait en J3 (lu par `getStats()` toutes les 2 secondes) |
+| F-VOICE-09 | Modération vocale : rendre muet, mettre en sourdine, déplacer, déconnecter un participant. | P2 | Fait en J3 (imposée par le SFU ; en pair-à-pair, par les clients seulement) |
 | F-VOICE-10 | Relais TURN optionnel pour les réseaux qui bloquent l’UDP. | P2 | À faire |
 | F-VOICE-11 | Reconnexion automatique après une coupure réseau, sans action de l’utilisateur. | P1 | Fait |
 
@@ -276,7 +276,7 @@ Les cibles de la section 1 s’appliquent. S’y ajoutent :
 - N-PERF-01 : première page du client web affichée en moins de 2 s sur le réseau local ; paquet JavaScript compressé de moins de 500 Kio.
 - N-PERF-02 : ouverture d’un salon de 10 000 messages en moins de 300 ms (pagination de 50 messages).
 - N-PERF-03 : recherche sur 100 000 messages en moins de 200 ms au 95e centile.
-- N-PERF-04 : le chemin média n’alloue pas de mémoire à chaque paquet.
+- N-PERF-04 : le chemin média n’alloue pas de mémoire à chaque paquet. Depuis J3, tenu par la table de routage du SFU seule : str0m alloue pour déchiffrer et rechiffrer chaque paquet.
 
 ### 5.2 Fiabilité (N-FIAB)
 
@@ -293,7 +293,7 @@ Un serveur exposé sur Internet depuis un réseau domestique est durci dès la v
 
 | Id | Exigence | État |
 | --- | --- | --- |
-| N-SEC-01 | TLS 1.3 sur l’API et le gateway (Caddy et Let’s Encrypt) ; DTLS-SRTP sur tout le média, y compris par le SFU. | Partiel |
+| N-SEC-01 | TLS 1.3 sur l’API et le gateway (Caddy et Let’s Encrypt) ; DTLS-SRTP sur tout le média, y compris par le SFU. | Partiel (DTLS-SRTP sur tout le média depuis J3 ; TLS par Caddy jamais déployé) |
 | N-SEC-02 | Jetons de session stockés hachés en base ; sessions expirées purgées. | À faire |
 | N-SEC-03 | Permissions vérifiées côté serveur pour chaque action ; une ressource inaccessible répond 404, une action interdite 403. | Fait |
 | N-SEC-04 | Validation de chaque champ ; taille maximale des messages et des trames ; noms de fichiers générés par le serveur. | Fait |
@@ -410,7 +410,7 @@ Ces décisions découlent de ce que l’existant a appris. L’auteur les a tout
 
 | N° | Décision | Statut | Conséquence |
 | --- | --- | --- | --- |
-| D1 | La voix des clients web passe par le SFU ; le pair-à-pair n’est gardé qu’en repli pour deux ou trois personnes. | Validée (jalon J3) | `rcord-voice` adopte str0m (ICE-lite, DTLS-SRTP). Remplace la décision du 11 novembre qui réservait le SFU aux clients natifs. Contrainte posée à la validation : str0m s’utilise avec un backend cryptographique Rust pur ou compatible MSVC, sans aucune installation système externe (ni OpenSSL, ni NASM, ni CMake), pour ne jamais casser la compilation locale sous Windows. Le backend est choisi au début de J3 et retenu seulement si `cargo check --workspace` passe du premier coup sur le poste Windows. |
+| D1 | La voix des clients web passe par le SFU ; le pair-à-pair n’est gardé qu’en repli pour deux ou trois personnes. | Validée, appliquée en J3 (str0m 0.25, fonction `rust-crypto` : DTLS et SRTP en Rust pur, `aws-lc-sys` compilé par MSVC seul pour générer le certificat ; `cargo check` passé du premier coup) | `rcord-voice` adopte str0m (ICE-lite, DTLS-SRTP). Remplace la décision du 11 novembre qui réservait le SFU aux clients natifs. Contrainte posée à la validation : str0m s’utilise avec un backend cryptographique Rust pur ou compatible MSVC, sans aucune installation système externe (ni OpenSSL, ni NASM, ni CMake), pour ne jamais casser la compilation locale sous Windows. Le backend est choisi au début de J3 et retenu seulement si `cargo check --workspace` passe du premier coup sur le poste Windows. |
 | D2 | Abandon du pipeline audio natif (`cpal`, Opus en Rust) au profit de la pile WebRTC du client. | Validée | Les briques audio de `rcord-client-core` (gigue, VAD, AGC) restent dans le dépôt sans être branchées. Le risque « latence audio côté client » baisse. |
 | D3 | L’application de bureau est le client web dans Tauri 2, activée seulement quand sa compilation est fiable sur la machine de développement. | Validée (jalon J7) | Le client web est livré en premier ; le bureau passe en P2. |
 | D4 | Les identifiants passent en chaînes JSON dans la version 1.0 du protocole. | Validée, appliquée en J1 | La conversion a disparu de `api.ts`. Le serveur émet des chaînes et accepte en entrée une chaîne ou un entier. |
@@ -476,7 +476,7 @@ Les phases 0 à 2 de la version 1.0 sont faites ; les phases 3 (voix) et 5 (durc
 | --- | --- | --- | --- |
 | J1 Consolidation (réalisé le 11 novembre, 228 tests passés ; reste à relever la CI) | Exécuter tous les tests et corriger ; trancher D1 à D7 ; appliquer D4 et D5 ; F-SRV-02 à 04, F-CHAN-02, F-ROLE-02 ; événements gateway manquants (arrivée d’un membre, rôles, profils, réglages de salon) ; N-FIAB-01 à 03. | CI verte avec tests exécutés ; API serveurs et salons complète | 1,5 semaine |
 | J2 Messagerie complète (réalisé le 11 novembre, 284 tests passés, 65 contrôles de l’interface contre le vrai serveur ; F-MSG-07 complétée au passage) | F-MSG-04 à 06 et 09, F-SOC-03, F-NOTIF-01 et 02, F-CHAN-05, F-SRCH-04, N-SEC-05 et 06. | Messagerie utilisable au quotidien | 2,5 semaines |
-| J3 Voix par le SFU | str0m dans `rcord-voice` avec un backend cryptographique Rust pur ou compatible MSVC (ni OpenSSL, ni NASM, ni CMake), ICE-lite et DTLS-SRTP sur un port UDP, bascule du client web, F-VOICE-07 à 09, mesures de chiffrement sur le Pi, premier relevé de latence. | Salon vocal de 6 personnes par le SFU | 4 semaines |
+| J3 Voix par le SFU (réalisé les 11 et 12 novembre, 291 tests passés, 46 contrôles dans Chrome contre les vrais `rcord-server` et `rcord-voice` ; restent les mesures sur le Pi et le relevé de latence) | str0m dans `rcord-voice` avec un backend cryptographique Rust pur ou compatible MSVC (ni OpenSSL, ni NASM, ni CMake), ICE-lite et DTLS-SRTP sur un port UDP, bascule du client web, F-VOICE-07 à 09, mesures de chiffrement sur le Pi, premier relevé de latence. | Salon vocal de 6 personnes par le SFU | 4 semaines |
 | J4 Partage d’écran | F-STREAM-01 et 02 en 720p30, puis F-STREAM-03 si le temps le permet. | Stream 720p30, puis 1080p30 | 2,5 semaines |
 | J5 Modération et administration | F-MOD-01 à 04, F-ADM-01 à 06, F-AUTH-04, 05 et 09. | Instance qu’on peut ouvrir à des inconnus | 2 semaines |
 | J6 Sécurité et déploiement | Points N-SEC restants, F-AUTH-06 à 08, déploiement réel sur le Pi (systemd, Caddy, pare-feu), test de charge, sauvegarde et restauration. | Serveur stable, déployé et documenté | 2 semaines |

@@ -29,5 +29,6 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rcord-voice = { path = "../rcord-voice" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio-tungstenite.workspace = true

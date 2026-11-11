@@ -4,7 +4,7 @@ use super::messages::NewMessage;
 use super::reactions::{AddOutcome, Board, PinOutcome};
 use super::{
     attachments, channels, dms, guilds, invites, mentions, messages, reactions, read_states, roles,
-    users,
+    users, voice,
 };
 use crate::Db;
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
@@ -1601,5 +1601,68 @@ async fn pending_uploads_are_counted_cancelled_and_swept() {
             guild_id: GUILD,
             channel_id: GENERAL,
         })
+    );
+}
+
+#[tokio::test]
+async fn server_mute_and_deafen_flags_persist_per_member() {
+    let pool = seeded().await;
+    assert_eq!(
+        voice::moderation(&pool, GUILD, MEMBER)
+            .await
+            .expect("moderation"),
+        Some(voice::Moderation::default())
+    );
+    assert_eq!(
+        voice::moderation(&pool, GUILD, STRANGER)
+            .await
+            .expect("moderation"),
+        None
+    );
+    let muted = voice::set_moderation(&pool, GUILD, MEMBER, Some(true), None)
+        .await
+        .expect("mute");
+    assert_eq!(
+        muted,
+        Some(voice::Moderation {
+            server_mute: true,
+            server_deaf: false,
+        })
+    );
+    let deafened = voice::set_moderation(&pool, GUILD, MEMBER, None, Some(true))
+        .await
+        .expect("deafen");
+    assert_eq!(
+        deafened,
+        Some(voice::Moderation {
+            server_mute: true,
+            server_deaf: true,
+        })
+    );
+    let unchanged = voice::set_moderation(&pool, GUILD, MEMBER, None, None)
+        .await
+        .expect("no change");
+    assert_eq!(unchanged, deafened);
+    assert_eq!(
+        voice::set_moderation(&pool, GUILD, STRANGER, Some(true), Some(true))
+            .await
+            .expect("stranger"),
+        None
+    );
+    assert_eq!(
+        voice::moderation(&pool, GUILD, OWNER).await.expect("owner"),
+        Some(voice::Moderation::default())
+    );
+    guilds::remove_member(&pool, GUILD, MEMBER)
+        .await
+        .expect("leave");
+    guilds::add_member(&pool, GUILD, MEMBER)
+        .await
+        .expect("rejoin");
+    assert_eq!(
+        voice::moderation(&pool, GUILD, MEMBER)
+            .await
+            .expect("moderation after rejoining"),
+        Some(voice::Moderation::default())
     );
 }
