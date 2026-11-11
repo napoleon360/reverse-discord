@@ -4,13 +4,14 @@ use crate::state::AppState;
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
-use rcord_db::repos::{channels, guilds, sessions, users};
+use rcord_db::repos::{channels, friends, guilds, sessions, users};
 use rcord_proto::gateway::{
     GatewayFrame, Identify, Opcode, PresenceStatus, ReadyEvent, ReadyUser, Resume, VoiceSignal,
     VoiceSignalEvent, VoiceSignalRequest, VoiceStateUpdate,
 };
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::rest::{Channel, Guild};
+use rcord_proto::social::{VoiceSpeakingEvent, VoiceSpeakingRequest, VOICE_SPEAKING};
 use serde::Deserialize;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
@@ -28,6 +29,8 @@ const VOICE_STATE_LIMIT: u32 = 30;
 const VOICE_STATE_WINDOW: Duration = Duration::from_secs(10);
 const SIGNAL_LIMIT: u32 = 600;
 const SIGNAL_WINDOW: Duration = Duration::from_secs(10);
+const SPEAKING_LIMIT: u32 = 60;
+const SPEAKING_WINDOW: Duration = Duration::from_secs(10);
 const MAX_SDP_BYTES: usize = 32 * 1024;
 const MAX_CANDIDATE_BYTES: usize = 2 * 1024;
 const MAX_MID_BYTES: usize = 64;
@@ -76,14 +79,21 @@ async fn authenticate(state: &AppState, token: &str) -> Option<UserId> {
 }
 
 async fn broadcast_presence(state: &AppState, user_id: UserId, status: PresenceStatus) {
-    let Ok(list) = guilds::list_for_user(&state.db.pool, user_id).await else {
-        return;
-    };
-    for guild in list {
-        let _ = state.events.send(GatewayEvent {
-            scope: Scope::Guild(guild.id),
-            frame: presence::update_frame(user_id, Some(guild.id), status),
-        });
+    if let Ok(list) = guilds::list_for_user(&state.db.pool, user_id).await {
+        for guild in list {
+            let _ = state.events.send(GatewayEvent {
+                scope: Scope::Guild(guild.id),
+                frame: presence::update_frame(user_id, Some(guild.id), status),
+            });
+        }
+    }
+    if let Ok(friend_ids) = friends::friend_ids(&state.db.pool, user_id).await {
+        for friend_id in friend_ids {
+            let _ = state.events.send(GatewayEvent {
+                scope: Scope::User(friend_id),
+                frame: presence::update_frame(user_id, None, status),
+            });
+        }
     }
 }
 
@@ -247,9 +257,12 @@ fn update_voice_state(state: &AppState, user_id: UserId, data: Option<serde_json
         voice_state::leave(state, user_id);
         return;
     };
-    let updated = state
-        .voice
-        .update(user_id, channel_id, request.self_mute, request.self_deaf);
+    let flags = voice_state::VoiceFlags {
+        self_mute: request.self_mute,
+        self_deaf: request.self_deaf,
+        self_stream: request.self_stream,
+    };
+    let updated = state.voice.update(user_id, channel_id, flags);
     if let Some(updated) = updated {
         let _ = state
             .events
@@ -304,6 +317,39 @@ fn relay_voice_signal(state: &AppState, user_id: UserId, data: Option<serde_json
         request.user_id,
         "VOICE_SIGNAL",
         serde_json::to_value(&event).unwrap_or_default(),
+    ));
+}
+
+fn relay_voice_speaking(state: &AppState, user_id: UserId, data: Option<serde_json::Value>) {
+    let Some(request) =
+        data.and_then(|value| serde_json::from_value::<VoiceSpeakingRequest>(value).ok())
+    else {
+        warn!("invalid voice speaking update");
+        return;
+    };
+    let Some(own) = state.voice.get(user_id) else {
+        return;
+    };
+    if request.speaking && own.self_mute {
+        return;
+    }
+    let key = format!("speaking:{user_id}");
+    if state
+        .throttle(&key, SPEAKING_LIMIT, SPEAKING_WINDOW)
+        .is_err()
+    {
+        return;
+    }
+    let event = VoiceSpeakingEvent {
+        guild_id: own.guild_id,
+        channel_id: own.channel_id,
+        user_id,
+        speaking: request.speaking,
+    };
+    let _ = state.events.send(GatewayEvent::guild(
+        own.guild_id,
+        VOICE_SPEAKING,
+        serde_json::to_value(event).unwrap_or_default(),
     ));
 }
 
@@ -362,6 +408,10 @@ async fn on_frame(
         }
         (Opcode::VOICE_SIGNAL, Some(user_id)) => {
             relay_voice_signal(state, user_id, frame.d);
+            Flow::Continue
+        }
+        (Opcode::VOICE_SPEAKING, Some(user_id)) => {
+            relay_voice_speaking(state, user_id, frame.d);
             Flow::Continue
         }
         _ => Flow::Continue,

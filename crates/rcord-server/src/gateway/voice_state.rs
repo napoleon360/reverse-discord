@@ -16,7 +16,15 @@ pub struct VoiceState {
     pub channel_id: ChannelId,
     pub self_mute: bool,
     pub self_deaf: bool,
+    pub self_stream: bool,
     pub joined_at: Instant,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VoiceFlags {
+    pub self_mute: bool,
+    pub self_deaf: bool,
+    pub self_stream: bool,
 }
 
 pub struct Joined {
@@ -49,6 +57,7 @@ impl VoiceRegistry {
                 channel_id,
                 self_mute: false,
                 self_deaf: false,
+                self_stream: false,
                 joined_at: Instant::now(),
             },
         );
@@ -80,17 +89,21 @@ impl VoiceRegistry {
         &self,
         user_id: UserId,
         channel_id: ChannelId,
-        self_mute: bool,
-        self_deaf: bool,
+        flags: VoiceFlags,
     ) -> Option<VoiceState> {
         let mut table = self.table();
         let state = table.get_mut(&user_id)?;
-        let unchanged = state.self_mute == self_mute && state.self_deaf == self_deaf;
-        if state.channel_id != channel_id || unchanged {
+        let current = VoiceFlags {
+            self_mute: state.self_mute,
+            self_deaf: state.self_deaf,
+            self_stream: state.self_stream,
+        };
+        if state.channel_id != channel_id || current == flags {
             return None;
         }
-        state.self_mute = self_mute;
-        state.self_deaf = self_deaf;
+        state.self_mute = flags.self_mute;
+        state.self_deaf = flags.self_deaf;
+        state.self_stream = flags.self_stream;
         Some(*state)
     }
 
@@ -109,6 +122,7 @@ impl VoiceRegistry {
                 user_id: *user_id,
                 self_mute: state.self_mute,
                 self_deaf: state.self_deaf,
+                self_stream: state.self_stream,
             })
             .collect();
         listed.sort_unstable_by_key(|entry| entry.user_id);
@@ -123,6 +137,7 @@ pub fn joined_event(user_id: UserId, state: VoiceState) -> GatewayEvent {
         user_id,
         self_mute: state.self_mute,
         self_deaf: state.self_deaf,
+        self_stream: state.self_stream,
     })
 }
 
@@ -133,6 +148,7 @@ pub fn left_event(user_id: UserId, guild_id: GuildId) -> GatewayEvent {
         user_id,
         self_mute: false,
         self_deaf: false,
+        self_stream: false,
     })
 }
 
@@ -180,6 +196,14 @@ mod tests {
         UserId::from_u64(id)
     }
 
+    fn flags(self_mute: bool, self_deaf: bool, self_stream: bool) -> VoiceFlags {
+        VoiceFlags {
+            self_mute,
+            self_deaf,
+            self_stream,
+        }
+    }
+
     #[test]
     fn join_lists_the_peers_already_in_the_channel() {
         let registry = VoiceRegistry::default();
@@ -203,14 +227,26 @@ mod tests {
     #[test]
     fn update_only_applies_to_the_joined_channel_and_real_changes() {
         let registry = VoiceRegistry::default();
-        assert!(registry.update(user(1), LOBBY, true, false).is_none());
+        let mute = flags(true, false, false);
+        assert!(registry.update(user(1), LOBBY, mute).is_none());
         registry.join(user(1), GUILD, LOBBY);
-        assert!(registry.update(user(1), STAGE, true, false).is_none());
-        assert!(registry.update(user(1), LOBBY, false, false).is_none());
+        assert!(registry.update(user(1), STAGE, mute).is_none());
+        assert!(registry
+            .update(user(1), LOBBY, VoiceFlags::default())
+            .is_none());
+        let muted = registry.update(user(1), LOBBY, mute).expect("mute applies");
+        assert!(muted.self_mute && !muted.self_deaf && !muted.self_stream);
+        let live = registry
+            .update(user(1), LOBBY, flags(true, false, true))
+            .expect("stream flag applies");
+        assert!(live.self_stream);
+        assert!(registry
+            .update(user(1), LOBBY, flags(true, false, true))
+            .is_none());
         let muted = registry
-            .update(user(1), LOBBY, true, false)
-            .expect("mute applies");
-        assert!(muted.self_mute && !muted.self_deaf);
+            .update(user(1), LOBBY, mute)
+            .expect("stream flag clears");
+        assert!(!muted.self_stream);
         assert_eq!(registry.get(user(1)), Some(muted));
         assert_eq!(
             registry.leave(user(1)).map(|state| state.self_mute),
@@ -257,6 +293,7 @@ mod tests {
             channel_id: LOBBY,
             self_mute: true,
             self_deaf: false,
+            self_stream: true,
             joined_at: Instant::now(),
         };
         let joined = joined_event(user(7), state);
@@ -266,6 +303,7 @@ mod tests {
         assert_eq!(data["channel_id"], 10);
         assert_eq!(data["user_id"], 7);
         assert_eq!(data["self_mute"], true);
+        assert_eq!(data["self_stream"], true);
 
         let left = left_event(user(7), GUILD);
         let data = left.frame.d.unwrap_or_default();

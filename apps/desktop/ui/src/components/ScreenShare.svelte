@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
+  import { setScreenSharing } from "../lib/store";
   import { startScreenShare, stopStream } from "../lib/webrtc";
 
   let stream = $state<MediaStream | null>(null);
@@ -10,6 +11,7 @@
   function stop(): void {
     stopStream(stream);
     stream = null;
+    setScreenSharing(false);
   }
 
   async function start(): Promise<void> {
@@ -24,6 +26,7 @@
         track.addEventListener("ended", stop, { once: true });
       }
       stream = captured;
+      setScreenSharing(true);
     } catch (error) {
       failure = error instanceof Error ? error.message : "Partage d'écran refusé";
     } finally {
@@ -43,6 +46,7 @@
 <section class="share">
   <h3>Partage d'écran</h3>
   {#if stream}
+    <p class="live"><span class="badge">LIVE</span> Partage en cours</p>
     <video bind:this={video} autoplay muted playsinline></video>
     <button type="button" class="stop" onclick={stop}>Arrêter le partage</button>
   {:else}
@@ -93,5 +97,20 @@
     margin: 8px 0 0;
     color: #f23f43;
     font-size: 12px;
+  }
+  .live {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 8px;
+    font-size: 12px;
+  }
+  .badge {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: #f23f43;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
   }
 </style>

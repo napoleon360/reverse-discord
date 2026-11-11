@@ -1,326 +1,339 @@
-# État du projet — point de reprise IA
+# État du projet — point de sauvegarde
 
-Dernière vérification : 11 novembre 2026. Lire cette fiche avant de reprendre le travail. Elle décrit le code réellement présent et les contrôles effectivement exécutés ; un module compilable n’est pas nécessairement une fonctionnalité terminée.
+Dernière mise à jour : 11 novembre 2026, après la passe « fonctionnalités sociales ».
 
-## État immédiat
+Cette fiche remplace une relecture du dépôt. Pour reprendre : lire les sections 1 et 2, lancer `git status`, puis n’ouvrir que les fichiers que la section 4 désigne pour la tâche. Elle décrit le code réellement présent et les contrôles réellement exécutés ; un module qui compile n’est pas une fonctionnalité terminée. La section 14 dit quoi mettre à jour après chaque passe.
 
-- Projet `rcord`, plateforme de discussion auto-hébergée, principalement Rust, ciblant notamment Raspberry Pi 4. Discord est une référence fonctionnelle uniquement : le protocole est propre au projet.
-- Le cahier des charges définit les phases 0 à 6. Le parcours MVP texte (inscription, guilde, invitation, messages, temps réel) et la signalisation vocale sont couverts par des tests d’intégration exécutés ; la voix entre deux navigateurs a été vérifiée de bout en bout, sur une seule machine. Le reste (voix native, vidéo, application de bureau, déploiement sur cible) n’est pas fait : voir « Défauts et limites ». Les fonctions préparées pour ces phases sont volontaires ; ne pas les supprimer simplement parce qu’elles sont inutilisées.
-- Tout ce que décrit cette fiche est committé le 11 novembre sur la branche locale `feat/realtime-voice`, créée depuis `main` à `eb71223` (`fix: command and test`). Rien n’est poussé : `main` et `origin/main` restent à `eb71223` tant que la branche n’est pas fusionnée.
-- GitHub Actions n’a pas tourné sur ce commit ; les contrôles listés dans cette fiche sont locaux (Windows).
-- Les correctifs CI décrits en fin de fiche sont déjà dans `eb71223` : ne pas les refaire sans nouvelle erreur ou changement de besoin.
+## 1. Point de sauvegarde
 
-## Passe du 11 novembre 2026 — temps réel, client, SFU, audio, interface, exploitation
+| | |
+| --- | --- |
+| Projet | `rcord`, plateforme de discussion auto-hébergée en Rust pour Raspberry Pi 4. Discord n’est qu’une référence fonctionnelle : le protocole est propre au projet. |
+| Branche | `main`, identique à `origin/main` |
+| Dernier commit | `a274303` — `feat: real-time gateway, voice signalling, SFU hardening and functional UI` |
+| Travail non committé | Toute la passe « fonctionnalités sociales » : 33 fichiers modifiés et 22 nouveaux dans l’arbre de travail. Rien n’est indexé ni poussé. |
+| Compilation | `cargo fmt` et `cargo clippy --workspace --all-targets -- -D warnings` passent sur l’arbre de travail ; côté interface, `tsc --noEmit`, `svelte-check` et `vite build` passent. |
+| Tests Rust | **Aucun test n’a tourné sur l’arbre de travail.** 136 tests passaient sur `a274303` ; depuis, 38 tests ont été ajoutés et plusieurs chemins déjà testés ont changé. Voir la section 10. |
+| En attente de l’utilisateur | Confirmer les huit choix de la section 8 ; exécuter `cargo test --workspace` là où les binaires de test se lancent ; décider du commit. |
 
-Six missions ont été réalisées dans la journée, puis auditées ; les écarts relevés et plusieurs défauts trouvés en route ont été corrigés dans la même passe. Cette section fait foi quand elle contredit une section « Historique » plus bas.
+Prochaine action utile : la première ligne de la section 11.
 
-### Ce que le code fait maintenant
+## 2. Avancement global
 
-Gateway (`crates/rcord-server/src/gateway/`) :
+Le cahier des charges (`docs/cahier-des-charges.md`) fixe sept phases.
 
-- `resume.rs` : sessions en mémoire, séquence `s` propre à chaque session à partir de 1, 256 derniers événements rejouables, reprise possible 120 secondes après la coupure, huit sessions au plus par utilisateur.
-- `presence.rs` : table globale des statuts. Le statut choisi (`idle`, `dnd`, `offline`) survit à une reconnexion, et `READY` porte un instantané des membres connectés.
-- `dispatcher.rs` : `GatewayEvent { scope, frame }` avec `Scope::Guild`, `Scope::User` et `Scope::Joined`. Un événement adressé à un utilisateur ne passe pas par le filtre de guilde ; `Scope::Joined` admet aussitôt la nouvelle guilde dans le cache d’appartenance de la connexion.
-- `voice_state.rs` (nouveau) : registre des états vocaux, porté par `AppState.voice`. Un état est retiré à la fermeture de la dernière connexion gateway de l’utilisateur, et au bout de 60 à 90 secondes s’il a été créé sans aucune connexion gateway (`sweep_orphans`, lancé par `app::serve`).
-- `connection.rs` : `READY` contient `guilds`, `channels`, `presences` et `voice_states`. Opcodes traités : `Heartbeat`, `Identify`, `Presence Update`, `Voice State Update` (4), `Resume` et `Voice Signal` (12, relais d’offre, de réponse et de candidats ICE entre deux membres du même salon vocal).
-- Événements émis : `READY`, `RESUMED`, `GUILD_CREATE`, `CHANNEL_CREATE`, `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`, `VOICE_SIGNAL`.
+| Phase | État | Ce qui est acquis | Ce qui manque |
+| --- | --- | --- | --- |
+| 0 Cadrage | Fait | Workspace de neuf packages, documentation d’architecture et de protocole, CI GitHub Actions. | Le PDF source n’a jamais été comparé à la documentation Markdown. |
+| 1 Socle API | Fait | Comptes Argon2id, sessions opaques, guildes, salons, invitations, messages, pièces jointes. | Modifier ou supprimer un salon, quitter une guilde, expulser un membre. |
+| 2 Gateway et client texte | Fait | Gateway WebSocket avec reprise de session et présence ; interface web, client Rust et CLI. | Fermeture des connexions sans heartbeat, annonce d’arrivée d’un membre. |
+| 3 Voix | Partiel | Voix entre navigateurs en pair-à-pair, signalisation relayée par le gateway ; SFU UDP qui fonctionne isolément. | Aucun client ne parle au SFU ; pas de relais TURN ; audio natif non branché ; essai sur une seule machine. |
+| 4 Stream | Non fait | Aperçu local du partage d’écran et drapeau `LIVE` diffusé aux autres. | Le flux vidéo n’est pas transmis ; modules vidéo squelettiques. |
+| 5 Durcissement | Partiel | Limites de débit, validation des entrées, bornes Argon2, revérification des sessions, métriques Prometheus. | Points de sécurité laissés en l’état (section 9), `cargo deny`, test de charge, déploiement sur la cible. |
+| 6 Rapport | Non commencé | `docs/benchmarks.md` décrit le protocole de mesure. | Aucune mesure, aucun rapport. |
 
-REST et exploitation (`crates/rcord-server/src/`) :
+Fonctions du MVP :
 
-- `api/voice.rs` : `POST /voice/join` inscrit l’utilisateur dans le salon et renvoie `participants` et `ice_servers` ; `endpoint` et `token` valent `null` quand `RCORD_VOICE_TOKEN_SECRET` est vide. `POST /voice/leave` le retire.
-- `api/channels.rs`, `api/guilds.rs`, `api/invites.rs` : émission de `CHANNEL_CREATE` vers la guilde et de `GUILD_CREATE` vers l’utilisateur qui crée ou rejoint une guilde.
-- `metrics.rs` : `GET /metrics` au format texte Prometheus (`http_requests_total`, `ws_connections_active`, `messages_dispatched_total`, `voice_join_total`), public.
-- `middleware/rate_limit.rs` : seau à jetons par adresse IP sur toutes les routes sauf `/health` (rafale de 120, recharge de 20 par seconde, 429 avec `Retry-After`), en plus des compteurs par fenêtre fixe par action. Les deux tables sont bornées à 10 000 clés ; pleines, elles évincent les entrées les moins sollicitées au lieu de refuser toute nouvelle clé (fenêtres) ou de ne plus limiter (seaux).
-- `api/auth.rs` : `POST /auth/login` répond 401 d’emblée pour un nom hors format, sans créer de compteur.
-- `config.rs` : `RCORD_STUN_SERVERS`, au plus quatre URL `stun:` ou `stuns:`.
-- `lib.rs` (nouveau) expose les modules du serveur aux tests d’intégration.
+| Fonction | État |
+| --- | --- |
+| Comptes et sessions | Fait |
+| Serveurs et invitations | Fait |
+| Salons texte et voix | Fait |
+| Messages temps réel | Fait |
+| Vocal Opus | Fait entre navigateurs (Opus de WebRTC) ; pas de client natif |
+| Client bureau | L’interface web fonctionne dans un navigateur ; Tauri est désactivé |
+| TLS et DTLS-SRTP | DTLS-SRTP fourni par WebRTC entre navigateurs ; TLS prévu par Caddy, jamais déployé ; le SFU n’a ni l’un ni l’autre |
 
-Client Rust (`crates/rcord-client-core/`, `crates/rcord-cli/`) :
+Fonctions faites en avance sur le cahier des charges : rôles fins et permissions par salon (prévus en V2), pièces jointes côté serveur (V2), recherche FTS5 (V3). Hors cahier des charges : amis, messages privés, réactions, épingles, profils.
 
-- `api.rs` : `RestClient` couvre `register`, `login`, `logout`, `me`, `list_guilds`, `create_guild`, `get_guild`, `list_channels`, `create_channel`, `create_invite`, `join_invite`, `list_messages`, `send_message`, `edit_message`, `delete_message` et `join_voice`. Son `Debug` masque le jeton. Pas de méthode pour les membres, les pièces jointes ni `POST /voice/leave`.
-- `gateway.rs` : heartbeat périodique calé sur `HELLO`, `Resume` quand une session existe, `run_with_state`.
-- `state.rs` : `ClientState::apply_dispatch` tient à jour `user`, `guilds`, `channels` et `messages` à partir de `READY`, `GUILD_CREATE`, `CHANNEL_CREATE` et des trois événements de message.
-- CLI : `guilds`, `channels`, `create-channel`, `invite`, `join`, `history`, `edit`, `delete`, `voice-join` et `listen` s’ajoutent à `register`, `login`, `guild` et `send`.
+## 3. Ce qui existe, par domaine
 
-SFU (`crates/rcord-voice/`) :
+Niveau de vérification :
 
-- Un seul port UDP, lu par `sfu::serve` ; `Sfu::handle` démultiplexe contrôle JSON, feedback RTCP et RTP. Un datagramme de plus de 2048 octets est ignoré ; avant ce correctif, un seul suffisait à arrêter le SFU sous Windows (erreur 10040).
-- Contrôle : `JOIN` validé par le jeton signé à usage unique, puis `LEAVE`, `MUTE` et `PING` authentifiés par une clé de session de 128 bits remise dans `JOINED`. Un `JOIN` ne peut pas reprendre l’adresse d’un autre utilisateur (`address_in_use`) ni le SSRC d’un pair, même muet (`ssrc_conflict`).
-- RTP : `Sfu::on_rtp` passe par `RtpRouter::route()` ; un test compte zéro allocation sur 800 datagrammes relayés.
-- TWCC (`twcc.rs`, nouveau) : réécriture du numéro de séquence de transport par destinataire, lecture du feedback RTCP transport-cc, un estimateur (`bandwidth.rs`) par pair, renvoyé dans `PONG`. `stats.rs` calcule pertes et gigue RFC 3550.
-- Ni ICE ni DTLS-SRTP : le RTP circule en clair et n’est autorisé que par le couple adresse source + SSRC.
+- **A** — exécuté sur le vrai code : tests lancés ou essai réel, sur `a274303`.
+- **B** — écrit pendant la passe sociale : compilé, tests Rust écrits mais jamais lancés, vérifié indirectement (SQL rejoué sous Python, interface contre un faux serveur).
+- **C** — compilé ou relu seulement.
 
-Audio client (`crates/rcord-client-core/src/audio/`) : tampon de gigue, en-têtes RTP pour Opus, repli µ-law, masquage de perte, détection d’activité vocale, filtre passe-haut et AGC, anneaux sans verrou. Ces modules sont testés mais aucun autre code ne les appelle, et ni `cpal` ni Opus ne sont dans les dépendances.
-
-Interface (`apps/desktop/ui/`) : Svelte 5, fonctionnelle. Connexion et inscription, guildes, invitations, salons, messages (envoi, édition, suppression, temps réel), membres avec présence, voix entre navigateurs (une `RTCPeerConnection` par participant, re-jonction automatique après une coupure du gateway). Le partage d’écran est un aperçu local, non transmis.
-
-Bureau (`apps/desktop/src-tauri/`) : `rcord-desktop` est un pont en ligne de commande vers `RestClient` (15 commandes). Tauri reste désactivé.
-
-Charge (`tools/loadtest/`) : inscrit un utilisateur, ouvre les connexions, s’identifie, maintient les heartbeats, mesure les latences p50 et p95 et réessaie une connexion refusée par 429.
-
-### Décisions validées par l’utilisateur le 11 novembre
-
-1. **La voix des clients web est en pair-à-pair**, signalisation relayée par le gateway. Le SFU ne parle ni ICE ni DTLS-SRTP, qu’un navigateur exige ; les lui ajouter demandait une dépendance native lourde. Le SFU reste le chemin prévu pour les clients natifs.
-2. **`POST /voice/join` ne répond plus 503 sans secret vocal** : `endpoint` et `token` valent `null` et la voix web fonctionne quand même.
-3. **Le protocole UDP du SFU a changé** : `LEAVE`, `MUTE` et `PING` doivent porter la clé `session` reçue dans `JOINED`.
-4. **Tauri reste désactivé.** Il n’y a ni icônes ni `build.rs`, et la consigne est de ne pas activer de dépendance native lourde si la compilation locale risque de casser.
-
-Le détail des protocoles est dans `docs/protocol/{gateway,rest-api,voice}.md`, à jour.
-
-### Fonctions retirées pendant cette passe
-
-- `RtpRouter::set_destinations` et `signaling::decode_join`, remplacées par `set_route` / `register_room_peers` et par `decode_control` suivi de `TokenValidator::admit`. Une route sans adresse source épinglée n’existe plus.
-- `shareScreenOn` dans `apps/desktop/ui/src/lib/webrtc.ts` : elle ajoutait la vidéo à l’unique connexion d’alors, et il y a maintenant une connexion par participant. La transmettre demanderait une renégociation qui n’est pas écrite.
-
-Ces retraits tiennent à un changement de conception, pas à la seule inutilité de ces fonctions. `RtpRouter::source_of`, qui n’est plus appelée que par des tests, a été conservée.
-
-### Contrôles réellement exécutés
-
-Sur Windows 11, `rustc` 1.99.1, `clippy` 0.1.99, Node 24.12, le 11 novembre, sur l’arbre committé :
-
-- `cargo fmt --all -- --check` : passe.
-- `cargo clippy --workspace --all-targets -- -D warnings` : passe, aucun avertissement.
-- `cargo test --workspace --all-targets` : 136 tests passés, 0 échec. Par package : `rcord-cli` 2, `rcord-client-core` 37, `rcord-db` 3, `rcord-desktop` 3, `rcord-loadtest` 4, `rcord-proto` 8, `rcord-server` 30 plus 4 tests d’intégration (`tests/e2e_mvp.rs`), `rcord-voice` 45. Le bench `rtp_router` s’exécute en mode test (deux « Success »).
-- Politique de contrôle d’application de Windows (erreur 4551) : elle a bloqué par moments un binaire de test fraîchement compilé pendant la journée (`e2e_mvp`, `rcord_server`, `rcord_desktop`, `rcord_voice`), le même binaire passant à la relance. Les deux derniers passages complets n’ont eu aucun blocage. En cas de blocage, relancer avec `--no-fail-fast` ; ne pas toucher aux réglages de sécurité.
-- Interface : `apps/desktop/ui` n’a pas de `node_modules` dans le dépôt. Sur une copie hors dépôt, après `npm install` : `tsc --noEmit`, `vite build` et `svelte-check` (94 fichiers) sans erreur ni avertissement. `svelte-check` n’est pas une dépendance du projet.
-- Voix web, essai réel : script hors dépôt (`puppeteer-core`, deux Chrome sans interface, microphone simulé) contre `rcord-server` en debug et `vite preview`. 17 contrôles passés : connexion des deux pairs, paquets RTP audio émis et reçus des deux côtés, énergie audio non nulle, mute et sourdine publiés, départ, re-jonction, fermeture forcée du WebSocket gateway suivie d’une re-jonction automatique, fermeture d’onglet. Une seule machine, donc ni NAT ni STUN.
-- SFU : un essai UDP direct contre `rcord-voice.exe` (réécriture du numéro de séquence, refus d’une clé de session fausse, feedback faisant bouger l’estimation) et un passage du bench Criterion (environ 5,5 ns pour un SSRC inconnu, 10,9 ns vers dix pairs) ont été faits une fois, sans répétition.
-- Le test `the_live_loop_survives_an_oversized_datagram` échoue avec l’ancien tampon de réception de 2048 octets et passe avec le correctif.
-- Non exécuté : GitHub Actions sur ce commit ; `cargo deny` ; voix entre deux réseaux ; un client natif contre le SFU (il n’en existe pas dans le dépôt) ; `rcord-loadtest` contre un serveur ; tout déploiement sur Raspberry Pi.
-
-## Historique — correctifs transverses et durcissement (11 novembre 2026, avant la passe ci-dessus)
-
-Les quatre sections « Historique » décrivent des passes antérieures, telles qu’elles ont été rédigées : leurs mentions « sans commit », « arbre de travail » ou « non exécuté » valent pour leur date, et tout leur contenu est dans le même commit que la passe ci-dessus. Affirmations remplacées depuis :
-
-- `/voice/join` « répond 503 » sans secret : il répond 200 avec `endpoint` et `token` nuls.
-- `RCORD_VOICE_TOKEN_TTL_SECS` vaut 120 par défaut, pas 60.
-- `GatewayEvent { guild_id, frame }` et « un événement sans `guild_id` n’est envoyé à personne » : voir `Scope` plus haut.
-- Le limiteur n’est plus seulement un compteur par fenêtre fixe, et il existe une limite par adresse IP.
-- `listen_control` n’existe plus : le SFU traite `JOIN`, `LEAVE`, `MUTE` et `PING`.
-- `tools/loadtest` envoie `IDENTIFY`.
-
-Cette passe corrigeait les défauts signalés dans les trois sections suivantes et durcissait le serveur. Vingt-cinq fichiers sont modifiés dans l’arbre de travail, sans commit ni push. **Aucune erreur de compilation connue ne subsiste, mais rien n’a encore été compilé contre les vraies dépendances** : lancer `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` et `cargo test --workspace --all-targets --no-run` avant de committer.
-
-Compilation et défauts corrigés :
-
-- `crates/rcord-server/src/api/voice.rs` : le littéral `VoiceServerUpdate` est complet (`ssrc`). `join` exige un salon vocal de la guilde indiquée, l’appartenance et `CONNECT`, tire un `ssrc` aléatoire non nul et renvoie un jeton signé par `VoiceTokenClaims::encode_signed`. Sans secret configuré il répond 503.
-- `crates/rcord-server/src/config.rs` : `RCORD_VOICE_TOKEN_SECRET` (vide, ou au moins 32 octets, sinon le démarrage échoue) et `RCORD_VOICE_TOKEN_TTL_SECS` (10 à 3600, 60 par défaut). `Config` ne dérive plus `Debug`, pour ne pas imprimer le secret. `app.rs` journalise un avertissement quand le secret est vide.
-- `crates/rcord-server/src/error.rs` : variantes `PayloadTooLarge` (413) et `Unavailable` (503) ; les deux `#[allow(dead_code)]` ont disparu, toutes les variantes sont construites.
-- `crates/rcord-server/src/api/invites.rs` et `crates/rcord-db/src/repos/invites.rs` : `POST /guilds/{id}/invites` accepte un corps facultatif `CreateInviteRequest` (`max_uses` 1 à 10000, `ttl_secs` 1 à 2592000) écrit par `insert_with_limits` ; le code passe de 8 à 16 caractères hexadécimaux. `insert` reste dans le dépôt mais le serveur ne l’appelle plus.
-- `crates/rcord-server/src/api/guilds.rs` : route `GET /guilds/{id}/members` (membres uniquement). `repos/guilds.rs::insert` écrit la guilde et l’appartenance du propriétaire dans une seule transaction.
-- `crates/rcord-proto/src/gateway.rs` : `MessageCreate.reply_to` (`#[serde(default)]`), renseigné par `api/messages.rs`.
-- `crates/rcord-server/src/api/uploads.rs` : dépassement de taille → 413 ; route `GET /channels/{id}/messages/{id}/attachments` (`repos/attachments.rs::list_for_message`) ; 10 pièces jointes au plus par message.
-- `crates/rcord-server/src/gateway/` : `state.events` transporte des `GatewayEvent { guild_id, frame }` et chaque connexion ne reçoit que les événements des guildes dont son utilisateur est membre (`dispatcher::Audience`, cache de 30 secondes par connexion ; un événement sans `guild_id` n’est envoyé à personne). `READY.user.username` est le vrai nom. `IDENTIFY` invalide → `INVALID_SESSION` puis fermeture.
-
-Durcissement :
-
-- Gateway : `IDENTIFY` obligatoire dans les 10 secondes, sinon `INVALID_SESSION` et fermeture — un socket anonyme ne peut plus occuper indéfiniment une des `RCORD_MAX_WS_CONNECTIONS` places. Le jeton est revérifié toutes les 60 secondes : `POST /auth/logout` ou l’expiration ferme le socket. Trames et messages limités à 64 Kio.
-- `crates/rcord-server/src/middleware/rate_limit.rs` : `RateLimiter`, compteur en mémoire par fenêtre fixe, borné à 10 000 clés actives ; `AppState::throttle` renvoie `AppError::TooManyRequests`. Limites : connexion 10 par 5 minutes et par nom d’utilisateur, messages 20 par 10 secondes, envois de fichiers 30 par 10 minutes, création d’invitations 20 par 10 minutes, essais de code d’invitation 20 par minute (les quatre dernières par utilisateur).
-- `crates/rcord-server/src/api/auth.rs` : nom d’utilisateur de 2 à 32 caractères (alphanumériques Unicode, `_`, `-`, `.`), mot de passe de 8 à 128 caractères ; un nom déjà pris répond 400 au lieu de 500. Argon2 s’exécute dans `spawn_blocking`, deux hachages à la fois au plus, 503 après 10 secondes d’attente : sans cette borne, des requêtes simultanées pouvaient réserver chacune la mémoire d’un hachage sur un Raspberry Pi. Un nom inconnu déclenche quand même la vérification d’un hachage factice, pour que le temps de réponse ne révèle pas l’existence d’un compte.
-- `crates/rcord-voice/src/signaling.rs` : `TokenValidator::admit` vérifie signature et expiration et refuse un jeton déjà présenté. `listen_control` reste un stub et ne l’appelle pas.
-- `.env.example` et `docs/protocol/{rest-api,gateway,voice}.md` sont à jour.
-
-Effets de bord à connaître :
-
-- `tools/loadtest` n’envoie jamais `IDENTIFY` : ses connexions sont maintenant fermées au bout de 10 secondes. `rcord-client-core::GatewayClient` s’identifie et n’est pas concerné.
-- Dix tentatives de connexion en 5 minutes, réussies ou non, bloquent ce nom d’utilisateur jusqu’à la fin de la fenêtre, y compris pour son titulaire. Il n’y a pas de limite par adresse IP : le serveur ne connaît pas l’adresse réelle derrière Caddy.
-- L’inscription n’a pas de limite de débit propre ; seule la borne de deux hachages simultanés la protège.
-- Les comptes créés avant cette passe avec un nom hors du nouveau format peuvent toujours se connecter.
-
-Points de sécurité examinés et laissés en l’état : CORS permissif (l’authentification passe par un en-tête, pas par un cookie) ; jetons de session stockés en clair dans SQLite ; sessions expirées jamais purgées ; pièces jointes lues en entier en mémoire, sans quota par utilisateur ni filtrage de type ; `request_log` et `TraceLayer` journalisent les URL, donc les codes d’invitation ; `POST /channels/{id}/messages` ne vérifie pas `SEND_MESSAGES` ; `guilds::create` insère les deux salons par défaut hors de la transaction de la guilde.
-
-Contrôles réellement exécutés (bac à sable Linux, toolchain stable 1.97, sans accès à crates.io) :
-
-- `rustfmt --check --edition 2021` : passe sur les vingt fichiers Rust modifiés.
-- Les fichiers réels suivants ont été compilés ensemble contre des substituts de sqlx, axum (dont `ws` et `Multipart`), tokio (`select!`, `time`, `sync`, `task`), futures-util, serde, serde_json, rand, uuid, anyhow et thiserror écrits pour l’occasion : tout `api/`, `gateway/`, `state.rs`, `config.rs`, `error.rs`, `middleware/rate_limit.rs`, `storage/local_fs.rs`, tous les dépôts SQL, `rcord-proto` et `rcord-voice/src/signaling.rs`. `cargo clippy --all-targets -- -D warnings` passe sur ce montage. `app.rs`, `main.rs` et `auth/` n’en font pas partie.
-- Scénario bout en bout sur ce montage (SQLite 3.45.1 du système, six migrations du dépôt), 39 étapes passées à chacune de sept exécutions : les 15 étapes de la section « messages et pièces jointes », puis inscription, connexion, limites de débit, borne des hachages, `voice::join` et vérification du jeton émis, options d’invitation, liste des membres, annulation de la transaction de création de guilde, liste et plafond des pièces jointes, 413, et la boucle gateway (`HELLO`, `READY`, filtrage par guilde, délai d’identification, session révoquée, saturation des connexions).
-- Les requêtes de `insert_with_limits`, `list_for_message` et `guilds::insert`, extraites telles quelles des fichiers Rust, passent aussi sur SQLite 3.53.1 via Python. Les onze tests unitaires déjà présents dans les fichiers compilés par ce montage passent.
-- `TokenValidator` : première présentation acceptée ; rejeu, mauvais secret, expiration et jeton altéré refusés.
-- Exécuté ensuite par l’utilisateur sur Windows (clippy 1.99), le 11 novembre : `cargo fmt --all -- --check` passe ; `cargo test --workspace --all-targets --no-run` compile les neuf packages contre les vraies dépendances ; `cargo clippy --workspace --all-targets -- -D warnings` échouait sur trois `chunks_exact` de `crates/rcord-proto/src/voice.rs` (lint `chunks_exact_to_as_chunks`), réécrits depuis en boucles indexées ; relancé après cette correction, clippy passe sur les neuf packages. `cargo fmt` et `cargo test --no-run` n’ont pas été relancés après la modification de `voice.rs`, et aucun test n’a été exécuté sur Windows (politique 4551). Les lignes « non exécuté » ci-dessous datent d’avant ce passage.
-- Non exécuté : compilation et tests contre les vrais axum 0.8.9, tokio, sqlx 0.8.6, serde et argon2 — en particulier `tokio::select!`, `Semaphore::const_new`, `WebSocketUpgrade::max_message_size` et la sérialisation JSON réelle, que les substituts ne font qu’imiter ; `cargo fmt`, `cargo clippy`, `cargo test` du workspace ; GitHub Actions ; `git status`. Le scénario de 16 étapes de la section « guildes, salons, invitations » (dont les adhésions simultanées) n’a pas été rejoué : `redeem` n’a pas changé. Aucun test unitaire n’a été ajouté.
-
-## Historique — contrat protocole (10 novembre 2026)
-
-Quatre fichiers ont été modifiés dans l’arbre de travail, sans commit ni push. Ce sont des types et des fonctions pures ; les sections suivantes et celle du 11 novembre les branchent en partie.
-
-- `crates/rcord-proto/src/gateway.rs` : structures `MessageUpdate`, `MessageDelete`, `PresenceUpdateEvent`, `TypingStartEvent` ; constructeurs `GatewayFrame::invalid_session(resumable)` (`d` = booléen) et `GatewayFrame::heartbeat(seq)` (`d` = dernière séquence reçue, champ omis si `None`).
-- `crates/rcord-proto/src/rest.rs` : `Message.reply_to` (`#[serde(default)]`), `CreateInviteRequest`, `Attachment`, `GuildMember`.
-- `crates/rcord-proto/src/voice.rs` : champ `ssrc` sur `VoiceServerUpdate` et `VoiceTokenClaims` ; `VoiceTokenClaims::encode_signed(secret)` et `decode_verified(token, secret, now_secs)`, avec SHA-256 et HMAC-SHA256 écrits dans ce fichier (bibliothèque standard uniquement). Le jeton fait 138 caractères hexadécimaux minuscules : octet de version `01`, puis `user_id`, `guild_id`, `channel_id`, `exp` (u64 big-endian) et `ssrc` (u32 big-endian), puis les 32 octets du HMAC calculé sur `rcord.voice.token.v1` suivi de ces 37 octets. `decode_verified` renvoie `None` si le secret est vide, si l’encodage n’est pas exactement celui-ci, si le HMAC diffère ou si `now_secs >= exp`. Le jeton seul ne garantit pas l’usage unique : le SFU devra mémoriser les jetons déjà présentés.
-- `crates/rcord-server/src/error.rs` : `AppError::Forbidden` (HTTP 403, `ProtoError::forbidden()`) et `AppError::TooManyRequests` (HTTP 429, `ProtoError::rate_limited()`). Les exemptions `#[allow(dead_code)]` posées à l’origine ont été retirées le 11 novembre.
-- Les commentaires de documentation de `gateway.rs` et `voice.rs` ont été supprimés, à la demande de la mission (aucun commentaire dans ces fichiers).
-
-Ces ajouts cassaient trois littéraux de struct hors du périmètre de cette mission (erreur E0063) ; les trois sont corrigés :
-
-- `crates/rcord-db/src/repos/messages.rs`, `map_message` : corrigé par la section « messages et pièces jointes » (`reply_to` est maintenant écrit et relu).
-- `crates/rcord-server/src/api/messages.rs`, `create` : corrigé par la même section.
-- `crates/rcord-server/src/api/voice.rs`, `join` : corrigé le 11 novembre (jeton signé, `RCORD_VOICE_TOKEN_SECRET`).
-
-Contrôles réellement exécutés pour ces changements, dans un bac à sable Linux (toolchain stable 1.97) sans accès à crates.io, donc sans serde, axum, sqlx ni thiserror :
-
-- `rustfmt --check --edition 2021` : passe sur les quatre fichiers.
-- Compilation des quatre fichiers contre des crates de substitution minimales écrites pour l’occasion, pas contre les vraies dépendances : `cargo clippy --all-targets -- -D warnings` passe. Sans les deux `#[allow(dead_code)]`, il échoue sur « variants `Forbidden` and `TooManyRequests` are never constructed ».
-- Les quatre tests unitaires ajoutés dans `voice.rs` passent (vecteurs FIPS 180 et RFC 4231, jeton de référence, rejets). SHA-256, HMAC-SHA256 et 600 jetons ont aussi été comparés à `hashlib` et `hmac` de Python, sans écart.
-- Non exécuté : `cargo fmt`, `cargo clippy` et `cargo test` sur le vrai workspace, la sérialisation serde réelle des nouveaux types, GitHub Actions. `git status` n’a pas pu être lancé non plus (pas de shell sur la machine Windows pendant cette session). `docs/protocol/` n’a pas été mis à jour.
-
-## Historique — guildes, salons, invitations (10 novembre 2026)
-
-Cinq fichiers ont été modifiés dans l’arbre de travail, sans commit ni push ; `crates/rcord-db/src/repos/channels.rs` a été relu et laissé tel quel.
-
-- `crates/rcord-db/src/repos/guilds.rs` : `is_member`, `member_permissions`, `list_members`. `member_permissions` renvoie `Permissions::ADMINISTRATOR` pour le propriétaire, `everyone_default()` plus les bits des rôles de la même guilde pour un membre, et un ensemble vide pour un non-membre ou une guilde inconnue. `list_members` sert la route `GET /guilds/{id}/members` depuis le 11 novembre.
-- `crates/rcord-db/src/repos/invites.rs` : `redeem`, une transaction qui commence par un `UPDATE … RETURNING` (existence, `expires_at`, `max_uses`, incrément de `uses`), insère le membre puis valide. Si l’utilisateur est déjà membre, la transaction est annulée et l’invitation est renvoyée sans consommer d’utilisation. `get`, `increment_uses` et `guilds::add_member` existent toujours mais le serveur ne les appelle plus.
-- `crates/rcord-server/src/api/guilds.rs` : gardes `require_member` et `require_permission` et validation `validated_name`, utilisées aussi par `api/channels.rs` et `api/invites.rs`. Règle appliquée : non-membre ou guilde inconnue → `AppError::NotFound` (404) ; membre sans la permission → `AppError::Forbidden` (403).
-- Routes désormais contrôlées : `GET /guilds/{id}`, `GET /guilds/{id}/channels` et `POST /guilds/{id}/invites` exigent l’appartenance ; `POST /guilds/{id}/channels` exige `MANAGE_CHANNELS`, un nom de 1 à 64 caractères après `trim` et, si `parent_id` est fourni, une catégorie de la même guilde ; `POST /guilds` valide le nom de la même façon ; `POST /invites/{code}` passe par `redeem` et répond 404 pour une invitation inconnue, expirée ou épuisée. Les noms sont enregistrés après `trim`.
-
-La limite relevée à l’origine (création d’invitation sans `max_uses` ni `expires_at`) est levée par la section du 11 novembre.
-
-Contrôles réellement exécutés (bac à sable Linux, toolchain stable 1.97, toujours sans accès à crates.io) :
-
-- `rustfmt --check --edition 2021` : passe sur les six fichiers.
-- Les fichiers réels ont été compilés contre des substituts de sqlx et d’axum écrits pour l’occasion, pas contre les vraies bibliothèques. Le substitut de sqlx exécute le SQL sur la bibliothèque SQLite du système (3.45.1) après application des six migrations du dépôt. `cargo clippy --all-targets` ne signale rien dans ces fichiers.
-- Scénario bout en bout sur ce montage, 16 étapes passées : réponses 404, 403 et 400 de chaque handler, permissions par rôles (rôle d’une autre guilde ignoré), `list_members`, `max_uses`, `expires_at`, ré-adhésion sans consommation, annulation quand l’insertion du membre échoue, et 50 séries de 32 adhésions simultanées sans dépassement de `max_uses` ni erreur.
-- Les requêtes SQL, extraites telles quelles des fichiers Rust, passent aussi sur SQLite 3.53.1 via Python.
-- Les quatre tests unitaires ajoutés (trois dans `repos/guilds.rs`, un dans `api/guilds.rs`) passent dans ce montage.
-- Non exécuté : compilation et tests contre les vrais sqlx 0.8.6 et axum 0.8.9, `cargo fmt`, `cargo clippy` et `cargo test` du workspace, GitHub Actions, `git status`. `docs/protocol/rest-api.md` n’a pas été mis à jour.
-
-## Historique — messages et pièces jointes (10 novembre 2026)
-
-Six fichiers ont été modifiés dans l’arbre de travail, sans commit ni push.
-
-- `crates/rcord-db/src/repos/messages.rs` : `get` (ignore `deleted = 1`) ; `insert`, `get` et `list_before` écrivent et relisent `reply_to`.
-- `crates/rcord-db/src/repos/attachments.rs` : `get`, qui renvoie un `StoredAttachment` (dont `stored_name` et le `guild_id` du salon) et ignore les pièces jointes d’un message supprimé.
-- `crates/rcord-server/src/api/messages.rs` : `list` et `create` résolvent le salon puis exigent l’appartenance à sa guilde ; le contenu est enregistré après `trim` et doit faire 1 à 4000 caractères ; `reply_to` doit désigner un message non supprimé du même salon (400 sinon) ; `MESSAGE_CREATE` porte `guild_id`. `edit` est réservé à l’auteur, `delete` à l’auteur ou à un membre ayant `MANAGE_MESSAGES` ; les deux exigent aussi l’appartenance et un message du salon de l’URL, puis émettent `MESSAGE_UPDATE` et `MESSAGE_DELETE`. La séquence de ces deux événements est un snowflake neuf, comme `MESSAGE_CREATE` utilise l’identifiant du message.
-- `crates/rcord-server/src/storage/local_fs.rs` : `write_bytes` est utilisée (exemption `dead_code` retirée), `read_bytes` et `remove` ajoutées.
-- `crates/rcord-server/src/api/uploads.rs` : `upload` remplace `placeholder`. Formulaire `multipart/form-data` avec un champ texte `message_id` et un champ `file` unique ; seul l’auteur du message, encore membre et disposant de `ATTACH_FILES`, peut joindre un fichier. Fichier de 1 octet à 10 Mio, écrit dans `attachment_dir` sous l’identifiant de la pièce jointe, puis ligne insérée par `attachments::insert` ; si l’insertion échoue le fichier est supprimé. La réponse est un `Attachment` dont `url` vaut `/api/v1/attachments/{id}`. `download` sert le fichier aux membres de la guilde, avec `Content-Disposition: attachment` et `X-Content-Type-Options: nosniff`.
-- `crates/rcord-server/src/api/mod.rs` : `POST /uploads` pointe sur `upload` avec une limite de corps de 10 Mio + 64 Kio ; nouvelle route `GET /attachments/{attachment_id}`.
-
-Limites à connaître (le 413, la liste des pièces jointes et `MessageCreate.reply_to` ont été traités le 11 novembre) :
-
-- `GET /attachments/{attachment_id}` exige l’en-tête `Authorization` : une balise `<img src>` ne peut pas l’appeler directement, le client doit télécharger le fichier lui-même.
-- `Message` n’expose pas ses pièces jointes et aucun événement gateway ne les annonce : le client doit appeler `GET /channels/{id}/messages/{id}/attachments`.
-- Aucun type de fichier n’est refusé. Le fichier est lu en entier en mémoire à l’envoi comme au téléchargement.
-
-Contrôles réellement exécutés (même bac à sable Linux, toolchain stable 1.97, sans accès à crates.io) :
-
-- `rustfmt --check --edition 2021` : passe sur les six fichiers.
-- Les fichiers réels du serveur (`api/mod.rs` et tous les handlers, `error.rs`, `storage/local_fs.rs`) et tous les dépôts SQL ont été compilés contre des substituts de sqlx, axum, tokio et serde écrits pour l’occasion ; seule une copie de `api/voice.rs` a reçu `ssrc: 0` pour ce montage. Le substitut d’axum reproduit les contraintes d’ordre des extracteurs et de `Send` des handlers ; `cargo clippy --all-targets` ne signale rien dans les fichiers du projet.
-- Scénario bout en bout sur ce montage (SQLite 3.45.1 du système, six migrations du dépôt, vrai répertoire temporaire), 15 étapes passées : réponses 404, 403 et 400 de chaque handler de messages, `reply_to`, pagination, contenu des trois événements, envoi et relecture d’un fichier, limite de 10 Mio, nettoyage du fichier quand l’insertion échoue, téléchargement et en-têtes, pièce jointe d’un message supprimé.
-- Les requêtes SQL, extraites telles quelles de `messages.rs` et `attachments.rs`, passent aussi sur SQLite 3.53.1 via Python.
-- Non exécuté : compilation et tests contre les vrais sqlx 0.8.6, axum 0.8.9 et tokio, en particulier l’extracteur `Multipart` réel et `DefaultBodyLimit` ; `cargo fmt`, `cargo clippy` et `cargo test` du workspace ; GitHub Actions ; `git status`. Aucun test n’a été ajouté dans ces six fichiers. `docs/protocol/` n’a pas été mis à jour.
-
-## Architecture réelle
-
-Workspace Rust 2021, version `0.1.0`, MSRV déclaré `1.84`, neuf packages. Dans le tableau, « package » est le champ `name` des manifests Cargo, pas nécessairement le nom d’un dossier :
-
-| Package Cargo (`name`) | Manifest / emplacement | Rôle et état |
+| Domaine | Ce qui est fait | Niveau |
 | --- | --- | --- |
-| `rcord-proto` | `crates/rcord-proto/Cargo.toml` | Types partagés REST, gateway, voix, permissions et identifiants Snowflake. |
-| `rcord-common` | `crates/rcord-common/Cargo.toml` | Configuration d’environnement, logs et utilitaires communs. |
-| `rcord-db` | `crates/rcord-db/Cargo.toml` | SQLite/SQLx, pool, migrations et repositories. |
-| `rcord-server` | `crates/rcord-server/Cargo.toml` | Serveur Axum : API REST, auth/session, gateway WebSocket (reprise, présence, signalisation vocale), limite de débit, métriques, stockage local. |
-| `rcord-voice` | `crates/rcord-voice/Cargo.toml` | SFU UDP : contrôle JSON authentifié, relais RTP par SSRC, estimation TWCC. Ni ICE ni DTLS-SRTP ; aucun client du dépôt ne le parle encore. |
-| `rcord-client-core` | `crates/rcord-client-core/Cargo.toml` | Client REST et gateway Rust (heartbeat, reprise, état local). Briques audio testées mais non branchées ; vidéo squelettique. |
-| `rcord-cli` | `crates/rcord-cli/Cargo.toml` | CLI de test utilisant `rcord-client-core`, dont `listen` pour suivre le gateway. |
-| `rcord-desktop` | `apps/desktop/src-tauri/Cargo.toml` | Pont en ligne de commande vers `RestClient` ; Tauri est désactivé (ligne commentée). Ce package n’est pas un dossier racine `rcord-desktop`. |
-| `rcord-loadtest` | `tools/loadtest/Cargo.toml` | Client de charge WebSocket qui s’identifie et mesure des latences, pas une validation de capacité. Ce package n’est pas un dossier racine `rcord-loadtest`. |
+| Comptes | Inscription, connexion, déconnexion ; nom de 2 à 32 caractères, mot de passe de 8 à 128 ; Argon2id dans `spawn_blocking`, deux hachages simultanés au plus ; hachage factice pour un nom inconnu. | A |
+| Profils | `bio`, `custom_status`, `display_name`, `avatar_url`, `banner_url` ; `PATCH /users/me`, `GET /users/{id}` ; `POST /auth/login` renvoie le profil complet. | B |
+| Guildes, salons, invitations | Création, liste, membres, invitations à usages et durée limités, salons texte, voix et catégorie. | A |
+| Messages | Historique paginé, envoi, édition par l’auteur, suppression logique, réponse à un message. | A, puis modifié en B |
+| Pièces jointes | Envoi `multipart` jusqu’à 10 Mio, liste, téléchargement. L’interface ne les utilise pas. | A |
+| Rôles et permissions | Rôles avec couleur, affichage séparé, position et masque ; attribution ; réglages par salon ; permissions effectives appliquées aux messages, réactions, épingles, envois de fichiers et à la voix. | B |
+| Réactions et épingles | Ajout, retrait, compteurs par emoji, épinglage soumis à `MANAGE_MESSAGES`. | B |
+| Recherche | FTS5 sur les messages, limitée aux salons visibles, tri BM25 ou date, pagination. | B |
+| Amis | Demande par nom ou identifiant, acceptation, refus, retrait, blocage, liste avec présence. | B |
+| Messages privés | Salons 1 à 1 et groupes, historique paginé, envoi. | B |
+| Gateway | Identification, reprise avec rejeu, présence persistante, filtrage par guilde ou par utilisateur. | A |
+| Gateway, ajouts sociaux | Opcode 13, `self_stream`, événements de réaction, d’épingle, d’ami et de message privé, présence envoyée aux amis. | B |
+| Voix web | Pair-à-pair entre navigateurs, mute, sourdine, re-jonction après coupure. | A |
+| Voix web, ajouts | Volume par utilisateur de 0 à 200 %, détection de parole, badge `LIVE`. | B ; le volume au-delà de 100 % n’a pas été essayé |
+| SFU `rcord-voice` | Contrôle JSON authentifié, relais RTP par SSRC sans allocation, TWCC. Ni ICE ni DTLS-SRTP. | A, isolément |
+| Interface web | Connexion, guildes, salons, messages, membres, voix. | A pour la session, les salons et la voix ; C pour le reste |
+| Interface web, ajouts | Messages riches, accueil amis et messages privés, carte de profil, éditeur de rôles, tiroir des épinglés, recherche. | B, 56 contrôles dans Chrome contre un faux serveur |
+| Client Rust et CLI | REST et gateway de la phase MVP. Aucune des routes sociales. | A |
+| Audio natif | Tampon de gigue, RTP Opus, VAD, AGC : testés, appelés par rien ; ni `cpal` ni Opus en dépendance. | A pour les tests seuls |
+| Bureau | `rcord-desktop` est un pont en ligne de commande vers `RestClient` (15 commandes). | A |
+| Exploitation | `/health`, `/metrics`, limites de débit, exemples systemd, Docker, Caddy. | A pour le serveur ; déploiement jamais essayé |
 
-L’interface Svelte/Vite se trouve sous `apps/desktop/ui`. Le dépôt contient également six migrations SQL, des tests unitaires dans chaque crate, les tests d’intégration `crates/rcord-server/tests/e2e_mvp.rs`, deux fichiers E2E à la racine qui ne font partie d’aucun package, un benchmark RTP, des scripts et des exemples de déploiement. Scripts et exemples de déploiement n’ont pas été validés sur cible.
+## 4. Carte du code
 
-## Fonctionnalités présentes — sans présumer de leur complétude
+Workspace Rust 2021, MSRV déclaré 1.84, neuf packages :
 
-- **API/DB** : comptes avec hash Argon2id, sessions opaques stockées en SQLite, création/liste de guildes, création de salons, historique/création/édition/suppression logique de messages, invitations, pièces jointes et endpoint de profil. Le serveur monte `/health`, `/metrics`, `/gateway` et `/api/v1`.
-- **Auth** : le serveur vérifie les sessions non révoquées et non expirées. Format des identifiants et limites de débit : voir la passe du 11 novembre et `docs/protocol/rest-api.md`.
-- **Snowflakes** : générateur process-local, worker `1` au serveur, séquence 12 bits. Sa méthode s’appelle désormais `generate()`.
-- **Gateway** : identification, reprise de session avec rejeu, présence, événements de guilde, de salon et de message filtrés par guilde, états vocaux et relais de signalisation WebRTC. Détail dans `docs/protocol/gateway.md`.
-- **Limite WebSocket** : `RCORD_MAX_WS_CONNECTIONS` est réellement appliquée par sémaphore ; une connexion excédentaire reçoit HTTP 503.
-- **Stockage** : le serveur crée les répertoires data et pièces jointes au démarrage ; `local_fs` écrit, relit et supprime les pièces jointes.
-- **Interface web** : elle couvre comptes, guildes, invitations, salons, messages et présence. Seuls la restauration de session, le chargement des salons et la voix ont été exercés dans un navigateur ; le reste a été relu et compile, et les routes qu’il appelle sont testées côté serveur.
-- **Voix** : entre navigateurs, en pair-à-pair, vérifiée sur une machine. Le SFU UDP fonctionne isolément (tests, essai UDP direct) mais aucun client ne s’y connecte.
+| Package | Emplacement | Rôle |
+| --- | --- | --- |
+| `rcord-proto` | `crates/rcord-proto` | Types partagés REST, gateway, voix, social, permissions, snowflakes. Ne dépend d’aucune autre crate du workspace. |
+| `rcord-common` | `crates/rcord-common` | Configuration d’environnement, journaux, temps. |
+| `rcord-db` | `crates/rcord-db` | SQLite par sqlx, migrations, un fichier de requêtes par domaine dans `src/repos/`. |
+| `rcord-server` | `crates/rcord-server` | API REST Axum 0.8, gateway WebSocket, limites de débit, métriques, stockage local. |
+| `rcord-voice` | `crates/rcord-voice` | SFU UDP. |
+| `rcord-client-core` | `crates/rcord-client-core` | Client REST et gateway Rust, briques audio et vidéo. |
+| `rcord-cli` | `crates/rcord-cli` | CLI de test. |
+| `rcord-desktop` | `apps/desktop/src-tauri` | Pont en ligne de commande ; Tauri commenté dans le manifest. |
+| `rcord-loadtest` | `tools/loadtest` | Client de charge WebSocket. |
 
-## Défauts et limites à connaître avant toute modification
+Fichiers à ouvrir selon la tâche :
 
-### Client Rust REST — défaut signalé puis non retrouvé
+| Sujet | Fichiers |
+| --- | --- |
+| Montage des routes | `crates/rcord-server/src/app.rs` (`api_routes`, `router`), `api/mod.rs` (`router` : routes d’origine) |
+| Comptes, sessions | `api/auth.rs`, `auth/mod.rs` (`AuthUser`), `repos/users.rs`, `repos/sessions.rs` |
+| Guildes, salons, invitations | `api/guilds.rs` (`require_member`, `require_permission`, `validated_name`), `api/channels.rs`, `api/invites.rs`, `repos/guilds.rs`, `repos/channels.rs`, `repos/invites.rs` |
+| Messages, pièces jointes | `api/messages.rs` (`validated_content`, `channel_message`), `api/uploads.rs`, `repos/messages.rs`, `repos/attachments.rs`, `storage/local_fs.rs` |
+| Rôles, permissions de salon | `api/roles.rs` (`channel_access`, `require_channel_permission`, `Authority`), `repos/roles.rs` (`effective_permissions`), `rcord-proto/src/permissions.rs` |
+| Réactions, épingles | `api/reactions.rs`, `repos/reactions.rs` |
+| Recherche | `api/search.rs`, `repos/search.rs` (`match_expression`) |
+| Amis, messages privés | `api/friends.rs`, `api/dms.rs`, `repos/friends.rs`, `repos/dms.rs` |
+| Profils | `api/users.rs`, `repos/users.rs` (`update_profile`) |
+| Gateway | `gateway/connection.rs` (opcodes), `dispatcher.rs` (`GatewayEvent`, `Scope`, `Audience`), `presence.rs`, `resume.rs`, `voice_state.rs` |
+| Voix | `api/voice.rs`, `gateway/voice_state.rs`, `rcord-proto/src/voice.rs`, `crates/rcord-voice/src/` (`sfu.rs`, `signaling.rs`, `rtp_router.rs`, `twcc.rs`, `bandwidth.rs`) |
+| Types partagés | `rcord-proto/src/rest.rs`, `social.rs`, `gateway.rs`, `lib.rs` (réexports) |
+| Erreurs, état, limites | `error.rs` (`AppError`), `state.rs` (`AppState`, `throttle`, `next_id`), `middleware/rate_limit.rs`, `config.rs` |
+| Interface, données | `apps/desktop/ui/src/lib/api.ts`, `store.ts`, `gateway.ts`, `webrtc.ts`, `markdown.ts`, `permissions.ts`, `format.ts` |
+| Interface, écrans | `App.svelte`, `components/` : `ServerList`, `ChannelList`, `MessageList`, `GuildMessage`, `RichMessage`, `MessageInput`, `Composer`, `MemberList`, `DmView`, `UserPopover`, `RoleManager`, `VoicePanel`, `ScreenShare`, `Settings` |
+| Tests | `crates/*/src` (unitaires), `crates/rcord-server/tests/e2e_mvp.rs` et `e2e_social.rs` (intégration), `benches/rtp_router.rs` |
+| Déploiement | `deploy/`, `tools/scripts/`, `docs/deploy-raspberry-pi.md`, `.env.example` |
+| Documentation | `docs/cahier-des-charges.md`, `docs/architecture.md`, `docs/protocol/{rest-api,gateway,voice}.md` |
 
-Une version antérieure de cette fiche décrivait `RestClient::headers()` (`crates/rcord-client-core/src/api.rs`) comme plaçant la chaîne littérale `"******"` dans l’en-tête `Authorization`. Le fichier de l’arbre de travail, relu les 10 et 11 novembre, construit `format!("Bearer {token}")` à la ligne 33 : le défaut n’y est pas, et la chaîne `******` venait vraisemblablement d’un masquage de secret à l’affichage. Rien n’a été modifié dans ce fichier à l’époque. Depuis la passe du 11 novembre, `api.rs` a trois tests (en-tête `Authorization`, `Debug` sans jeton, URL de base) et couvre guildes, salons, invitations, messages et voix ; il lui manque les membres, les pièces jointes et `POST /voice/leave`.
+`tests/e2e/text.rs` et `tests/e2e/voice.rs`, à la racine, ne font partie d’aucun package et ne contiennent que des `unimplemented!` ignorés : ils ne valident rien.
 
-### API et persistance
+## 5. Protocole en bref
 
-Les défauts de contrôle d’accès relevés à l’origine (appartenance, permissions, auteur, invitations, événements, envoi de fichiers) sont corrigés et couverts par `tests/e2e_mvp.rs` pour le parcours principal. Restent, laissés en l’état :
+La référence est `docs/protocol/` ; ce résumé évite de l’ouvrir pour une question simple.
 
-- `POST /channels/{id}/messages` ne vérifie pas `SEND_MESSAGES`. Les permissions s’appliquent par guilde : il n’existe pas de permissions par salon.
-- `guilds::create` insère les deux salons par défaut hors de la transaction de la guilde.
+Routes sous `/api/v1`, authentifiées par `Authorization: Bearer <jeton>` sauf l’inscription et la connexion :
+
+| Domaine | Routes |
+| --- | --- |
+| Comptes | `POST /auth/register`, `/auth/login`, `/auth/logout` |
+| Profils | `GET` et `PATCH /users/me`, `GET /users/{id}` |
+| Guildes | `GET` et `POST /guilds`, `GET /guilds/{id}`, `/guilds/{id}/members`, `GET` et `POST /guilds/{id}/channels`, `POST /guilds/{id}/invites`, `POST /invites/{code}` |
+| Rôles | `GET` et `POST /guilds/{id}/roles`, `PATCH` et `DELETE /guilds/{id}/roles/{role_id}`, `GET /guilds/{id}/member-roles`, `PUT` et `DELETE /guilds/{id}/members/{user_id}/roles/{role_id}` |
+| Salons | `GET /channels/{id}/permissions`, `GET /channels/{id}/overwrites`, `PUT` et `DELETE /channels/{id}/overwrites/{target_id}` |
+| Messages | `GET` et `POST /channels/{id}/messages`, `PATCH` et `DELETE /channels/{id}/messages/{id}` |
+| Réactions, épingles | `PUT` et `DELETE /channels/{id}/messages/{id}/reactions/{emoji}`, `GET /channels/{id}/pins`, `PUT` et `DELETE /channels/{id}/pins/{message_id}` |
+| Recherche | `GET /guilds/{id}/search?q=&channel_id=&sort=&limit=&offset=` |
+| Pièces jointes | `POST /uploads`, `GET /channels/{id}/messages/{id}/attachments`, `GET /attachments/{id}` |
+| Amis | `GET` et `POST /friends`, `PUT` et `DELETE /friends/{user_id}`, `PUT /friends/{user_id}/block` |
+| Messages privés | `GET` et `POST /dms`, `GET /dms/{id}`, `GET` et `POST /dms/{id}/messages` |
+| Voix | `POST /voice/join`, `POST /voice/leave` |
+| Hors préfixe | `GET /health`, `GET /metrics`, `GET /gateway` (WebSocket) |
+
+Règle des codes d’erreur : non-membre ou ressource inconnue → 404 ; membre sans la permission → 403 ; entrée invalide → 400 ; limite de débit → 429.
+
+Gateway — opcodes : 0 Dispatch, 1 Heartbeat, 2 Identify, 3 Presence Update, 4 Voice State Update, 6 Resume, 7 Reconnect, 9 Invalid Session, 10 Hello, 11 Heartbeat ACK, 12 Voice Signal, 13 Voice Speaking.
+
+Gateway — événements : `READY`, `RESUMED`, `GUILD_CREATE`, `CHANNEL_CREATE`, `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`, `VOICE_SIGNAL`, `VOICE_SPEAKING`, `REACTION_ADD`, `REACTION_REMOVE`, `CHANNEL_PINS_UPDATE`, `FRIEND_UPDATE`, `DM_MESSAGE_CREATE`.
+
+Les identifiants sont des snowflakes sérialisés en nombres JSON, trop grands pour un `Number` JavaScript. Un client JavaScript doit les lire comme des chaînes : `api.ts` s’en charge (`parseJson`, `encodeBody`).
+
+`GET /metrics` expose `http_requests_total`, `ws_connections_active`, `messages_dispatched_total` et `voice_join_total` au format Prometheus.
+
+Configuration par variables d’environnement, listées dans `.env.example` : `RCORD_HTTP_BIND`, `RCORD_VOICE_BIND`, `RCORD_PUBLIC_HOST`, `RCORD_VOICE_PUBLIC_PORT`, `DATABASE_URL`, `RCORD_DATA_DIR`, `RCORD_ATTACHMENT_DIR`, `RCORD_SESSION_TTL_SECS`, `RCORD_MAX_WS_CONNECTIONS`, `RCORD_VOICE_TOKEN_SECRET`, `RCORD_VOICE_TOKEN_TTL_SECS`, `RCORD_STUN_SERVERS`, `RUST_LOG`.
+
+## 6. Base de données
+
+SQLite en mode WAL, clés étrangères actives, migrations appliquées au démarrage par `Db::connect`. Les migrations publiées ne se modifient pas : on en ajoute une.
+
+| Migration | Contenu |
+| --- | --- |
+| `0001_users` | `users` |
+| `0002_sessions` | `sessions` |
+| `0003_guilds_members_roles` | `guilds`, `guild_members`, `roles`, `member_roles` |
+| `0004_channels` | `channels` |
+| `0005_messages` | `messages` |
+| `0006_attachments_invites` | `attachments`, `invites` |
+| `0007_discord_features` | colonnes `users.bio`, `custom_status`, `banner_path`, `guilds.icon_path`, `roles.color`, `hoist`, `messages.pinned` ; tables `relationships`, `dm_channels`, `dm_recipients`, `dm_messages`, `message_reactions`, `channel_overwrites` ; table virtuelle FTS5 `messages_fts` et ses trois déclencheurs sur `messages` |
+
+`users.avatar_path` et `users.banner_path` contiennent des URL et sont exposées sous les noms `avatar_url` et `banner_url`.
+
+## 7. Recettes pour modifier le code
+
+Ajouter une route :
+
+1. Types de requête et de réponse dans `rcord-proto/src/rest.rs` ou `social.rs`, réexportés dans `lib.rs` au besoin.
+2. Requêtes SQL dans un fichier de `crates/rcord-db/src/repos/`, déclaré dans `repos/mod.rs`. Une écriture sur plusieurs lignes ouvre sa transaction avec `begin_immediate(pool)` ; une liste d’identifiants se passe avec `id_list` et `json_each`. Réutiliser `users::map_user` et `messages::map_message`.
+3. Handler dans `crates/rcord-server/src/api/`, déclaré dans `api/mod.rs`, avec une fonction `routes()` montée dans `app::api_routes`.
+4. Contrôle d’accès : `require_member` (404), `require_permission` pour un droit de guilde (403), `channel_access(state, channel_id, user_id)` puis `access.require(permission)` pour un droit de salon.
+5. Limite de débit : `state.throttle(&clé, limite, fenêtre)?`. Identifiant neuf : `state.next_id().await`.
+6. Erreurs : `AppError::{BadRequest, Unauthorized, Forbidden, NotFound, PayloadTooLarge, TooManyRequests, Unavailable}`.
+7. Test d’intégration dans `crates/rcord-server/tests/`, sur le modèle de `e2e_social.rs` : SQLite en mémoire, serveur sur un port éphémère.
+8. Mettre à jour `docs/protocol/rest-api.md`.
+
+Ajouter un événement gateway : charge utile et nom dans `rcord-proto`, puis `state.events.send(...)` avec `GatewayEvent::guild` (membres d’une guilde), `GatewayEvent::user` (un utilisateur), `GatewayEvent::users` (plusieurs) ou `GatewayEvent::joined` (admet aussitôt la guilde pour l’utilisateur). Un nouvel opcode se traite dans `gateway/connection.rs::on_frame`. Côté interface, l’événement se lit dans `store.ts::applyDispatch`. Mettre à jour `docs/protocol/gateway.md`.
+
+Modifier l’interface :
+
+- Tout l’état vit dans le store `app` de `lib/store.ts` ; les composants lisent `$app` et appellent les fonctions exportées, qui passent par `run()` pour afficher les erreurs et gérer une session expirée.
+- Un nouveau champ d’identifiant envoyé dans un corps de requête doit être ajouté à `ID_FIELD` ou `ID_LIST_FIELD` dans `api.ts`, sinon il part en chaîne et le serveur le refuse.
+- Le contenu des messages passe par `markdown.ts` puis `RichMessage.svelte`, sans `{@html}`.
+- `apps/desktop/ui` n’a pas de `node_modules` dans le dépôt : pour vérifier, copier le dossier ailleurs, `npm install`, puis `npx tsc --noEmit` et `npx vite build`.
+
+## 8. Décisions
+
+Validées par l’utilisateur le 11 novembre :
+
+1. La voix des clients web est en pair-à-pair, signalisation relayée par le gateway. Le SFU reste le chemin prévu pour les clients natifs.
+2. `POST /voice/join` répond 200 sans secret vocal, avec `endpoint` et `token` nuls.
+3. Le protocole UDP du SFU exige la clé `session` reçue dans `JOINED` pour `LEAVE`, `MUTE` et `PING`.
+4. Tauri reste désactivé ; ne pas activer de dépendance native lourde si la compilation locale risque de casser.
+
+Prises pendant la passe sociale, à confirmer :
+
+1. `Permissions::everyone_default()` contient `ADD_REACTIONS` ; sans cela, seul le propriétaire pouvait réagir.
+2. Les permissions de salon s’appliquent aux routes existantes : lecture et envoi de messages, suppression par un modérateur, envoi de fichiers, `POST /voice/join`. Un membre privé de `VIEW_CHANNEL` reçoit 403.
+3. Un réglage de salon de type `role` dont la cible est l’identifiant de la guilde vaut pour tous les membres ; il n’existe pas de rôle « everyone » en base.
+4. Les rôles se gèrent avec `MANAGE_GUILD` et une hiérarchie stricte par `position` ; le propriétaire y échappe.
+5. Un message privé 1 à 1 s’ouvre entre amis ou membres d’une même guilde ; un groupe ne réunit que des amis du créateur, dix personnes au plus.
+6. La recherche traite chaque mot comme un préfixe et exige tous les mots.
+7. `self_stream` et le badge `LIVE` signalent le partage d’écran sans le transporter.
+8. Ajouts au-delà de la demande : événement `CHANNEL_PINS_UPDATE`, champ `banner_url`, routes de réglages de salon, `GET /channels/{id}/permissions`, saisie multiligne, édition de son profil dans la carte.
+
+## 9. Défauts et limites connus
+
+API et persistance :
+
 - Pas de route pour modifier ou supprimer un salon, quitter une guilde ou en retirer un membre.
-- Jetons de session stockés en clair dans SQLite ; sessions expirées jamais purgées ; CORS permissif (l’authentification passe par un en-tête, pas par un cookie).
-- Pièces jointes lues en entier en mémoire, sans quota par utilisateur ni filtrage de type ; `request_log` et `TraceLayer` journalisent les URL, donc les codes d’invitation.
-- `GET /metrics` est public et passe par la limite de débit comme les autres routes.
-- Limite de débit par adresse IP : derrière un proxy qui n’est pas sur la même machine, tous les clients partagent le seau du proxy. L’inscription n’a pas de limite propre en dehors de ce seau et de la borne de deux hachages simultanés.
+- `guilds::create` insère les deux salons par défaut hors de la transaction de la guilde.
+- `guilds.icon_path` existe en base mais aucune route ne s’en sert.
+- Les messages privés ne peuvent être ni modifiés ni supprimés, et n’ont ni réactions ni épingles.
+- `GET /channels/{id}/messages/{id}/attachments` et `GET /attachments/{id}` vérifient l’appartenance à la guilde, pas `VIEW_CHANNEL`. Le téléchargement exige l’en-tête `Authorization` : une balise `<img>` ne peut pas l’appeler.
+- `Message` n’expose pas ses pièces jointes et aucun événement ne les annonce.
+- Dix tentatives de connexion en cinq minutes bloquent ce nom d’utilisateur, titulaire compris. L’inscription n’a pas de limite propre.
 
-### Gateway et session
+Sécurité, laissée en l’état :
 
-- Le serveur ne ferme pas une connexion identifiée qui n’envoie jamais de heartbeat.
-- Si le canal de diffusion (1024 événements) déborde pour une connexion lente, les événements perdus ne laissent aucune trace : la séquence `s` est attribuée après le filtrage et le client ne voit pas de trou.
-- Aucun événement n’annonce l’arrivée d’un membre dans une guilde : la liste des membres de l’interface ne se met à jour qu’à l’ouverture de la guilde.
-- Après une reprise refusée, l’interface refait `Identify` mais ne recharge pas l’historique : les messages envoyés pendant la coupure n’apparaissent qu’à la réouverture du salon.
-- Relevé à la lecture, non vérifié par un test : la commande `listen` du CLI s’arrête sur une erreur de transport au lieu de se reconnecter, et une trame texte illisible interrompt `GatewayClient`.
+- Jetons de session stockés en clair dans SQLite ; sessions expirées jamais purgées.
+- CORS permissif ; l’authentification passe par un en-tête, pas par un cookie.
+- Pièces jointes lues en entier en mémoire, sans quota ni filtrage de type.
+- `request_log` et `TraceLayer` journalisent les URL, donc les codes d’invitation et les termes de recherche.
+- `GET /metrics` est public.
+- Derrière un proxy distant, tous les clients partagent le seau de limite de débit du proxy.
 
-### Voix
+Gateway :
 
-- Voix web : maillage pair-à-pair, donc petits salons ; pas de relais TURN ; vérifiée sur une seule machine. Hors réseau local il faut renseigner `RCORD_STUN_SERVERS`.
-- Le partage d’écran de l’interface est un aperçu local, il n’est pas transmis.
-- SFU : ni ICE ni DTLS-SRTP, RTP et feedback RTCP en clair, autorisés par adresse source + SSRC seulement. Aucun client du dépôt ne parle son protocole.
-- L’estimation TWCC n’est consommée que par la réponse `PONG` ; le SFU ne filtre aucune couche. `BandwidthEstimator::observe_delay` et les accesseurs `usage`, `received_kbps` et `queue_delay_ms` ne sont appelés que par des tests.
-- `rcord-client-core` : les modules audio ne sont reliés ni à une carte son ni au réseau ; `cpal` et Opus ne sont pas dans les dépendances. Modules vidéo squelettiques.
-- Un client qui appelle `POST /voice/join` sans connexion gateway voit son état vocal retiré au bout de 60 à 90 secondes.
+- Une connexion identifiée qui n’envoie jamais de heartbeat n’est pas fermée.
+- Si le canal de diffusion de 1024 événements déborde pour une connexion lente, la perte ne laisse aucune trace.
+- Aucun événement n’annonce l’arrivée d’un membre, un changement de rôle, d’attribution, de profil ou de réglage de salon : les autres clients les voient à la prochaine ouverture de la guilde.
+- Après une reprise refusée, l’interface refait `Identify` sans recharger l’historique.
+- Relevé à la lecture, non vérifié : la commande `listen` du CLI s’arrête sur une erreur de transport, et une trame illisible interrompt `GatewayClient`.
 
-### Bureau, interface et exploitation
+Voix :
 
-- `rcord-desktop` n’est pas une application Tauri : la dépendance est commentée, il n’y a ni icônes ni `build.rs`, et l’interface web n’appelle pas ses commandes.
-- Interface : les champs de nom acceptent 100 caractères alors que le serveur en accepte 64, et le formulaire de création de salon est affiché à tous alors que le serveur exige `MANAGE_CHANNELS` ; dans les deux cas l’erreur du serveur s’affiche.
-- Scripts de déploiement, Docker et benchmarks n’ont pas été validés sur cible. `rcord-loadtest` n’a pas été lancé contre un serveur.
+- Maillage pair-à-pair, donc petits salons ; pas de TURN ; hors réseau local il faut `RCORD_STUN_SERVERS`.
+- Le partage d’écran est un aperçu local.
+- Un changement de réglage de salon ne retire pas d’un salon vocal un membre qui y est déjà.
+- SFU : ni ICE ni DTLS-SRTP, RTP en clair autorisé par adresse source et SSRC ; aucun client ne le parle ; l’estimation TWCC ne sert qu’à la réponse `PONG`.
+- Un `POST /voice/join` sans connexion gateway est retiré au bout de 60 à 90 secondes.
 
-## Tests et CI — résultats vérifiés
+Interface, bureau, exploitation :
 
-Workflow `.github/workflows/ci.yml` : `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --all-targets`, action cargo-deny et audit RustSec. cargo-deny et audit sont `continue-on-error: true`. `Post run Swatinem/rust-cache@v2` est une étape de finalisation du cache GitHub Actions, pas une commande du projet. Ce workflow n’a pas encore tourné sur le commit du 11 novembre.
+- Pas d’écran pour les réglages de salon ni pour les pièces jointes.
+- Les aperçus de liens n’interrogent pas le site : carte avec l’hôte et le chemin, ou l’image elle-même quand l’URL finit par une extension d’image.
+- `rcord-desktop` n’est pas une application Tauri.
+- `rcord-client-core` et le CLI ne couvrent ni les membres, ni les pièces jointes, ni `POST /voice/leave`, ni aucune route sociale.
+- Scripts de déploiement, Docker et protocole de mesure jamais essayés sur la cible ; `rcord-loadtest` jamais lancé contre un serveur.
 
-Sur Windows, le 11 novembre, sur l’arbre committé (détail dans « Contrôles réellement exécutés » plus haut) :
+## 10. Vérifications
 
-- `cargo fmt --all -- --check` : passe.
-- `cargo clippy --workspace --all-targets -- -D warnings` : passe.
-- `cargo test --workspace --all-targets` : 136 tests passés, 0 échec, bench `rtp_router` compris en mode test. La politique de contrôle d’application de Windows (OS error 4551) bloque encore par moments un binaire fraîchement compilé ; une relance suffit en général.
-- `cargo deny check` : cargo-deny absent. Une installation tentée auparavant avait été bloquée par la même politique Windows. À vérifier sur GitHub Actions/Linux.
-- `tests/e2e/text.rs` et `tests/e2e/voice.rs`, à la racine, ne font partie d’aucun package (le workspace racine est virtuel) et restent `#[ignore]` et `unimplemented!` : ils ne valident rien. Les tests d’intégration réellement exécutés sont dans `crates/rcord-server/tests/e2e_mvp.rs`.
+| Contrôle | Dernier résultat | État du code concerné |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | passe | arbre de travail, 11 novembre |
+| `cargo clippy --workspace --all-targets -- -D warnings` | passe, aucun avertissement ; compile aussi les tests | arbre de travail, 11 novembre |
+| `cargo test --workspace --all-targets` | 136 passés, 0 échec | `a274303` seulement |
+| `cargo test` sur l’arbre de travail | **jamais exécuté** | 174 tests attendus : les 136 précédents, 31 unitaires et 7 d’intégration nouveaux |
+| SQL des requêtes | 86 requêtes préparées, scénario FTS5, rôles, amis, messages privés | script Python hors dépôt, SQLite 3.49 ; ni sqlx ni le SQLite embarqué |
+| `tsc --noEmit`, `svelte-check`, `vite build` | 0 erreur, 0 avertissement (104 fichiers) | copie hors dépôt de l’arbre de travail |
+| Interface sous Node | 50 vérifications passées : analyse Markdown, entrées hostiles, rendu de `RichMessage` | scripts hors dépôt |
+| Interface dans Chrome sans interface | 56 vérifications passées, aucune erreur console | contre un faux serveur Node qui imite l’API |
+| Voix web réelle | 17 contrôles passés entre deux Chrome | `a274303`, une seule machine |
+| SFU par UDP direct, bench Criterion | faits une fois | `a274303` |
+| GitHub Actions | résultat jamais relevé | — |
+| `cargo deny`, test de charge, déploiement Pi, voix entre deux réseaux | jamais exécutés | — |
 
-Ce que couvrent les tests d’intégration (SQLite en mémoire, serveur réel sur un port éphémère, quatre tests) : inscription, création de guilde, refus avant invitation, invitation, envoi, édition et suppression de message avec réception sur le gateway, contenu de `READY`, `CHANNEL_CREATE`, `GUILD_CREATE`, présence et statut restauré après reconnexion, `/voice/join` avec et sans secret, relais et refus des signaux vocaux, mute, départ par le gateway, par REST et par déconnexion, HTTP 503 au-delà de `max_ws_connections`, HTTP 429 et exemption de `/health`. Ne sont pas couverts par un test du dépôt : `Resume` de bout en bout, l’interface web, le SFU face à un vrai client.
+Répartition des 136 tests de `a274303` : `rcord-cli` 2, `rcord-client-core` 37, `rcord-db` 3, `rcord-desktop` 3, `rcord-loadtest` 4, `rcord-proto` 8, `rcord-server` 30 et 4 d’intégration, `rcord-voice` 45. Tests ajoutés depuis : `rcord-proto` 7, `rcord-db` 11, `rcord-server` 13 et 7 d’intégration (`e2e_social.rs` : profils, amis, messages privés, réactions et épingles, rôles et réglages de salon, recherche, activité vocale).
 
-Pour les erreurs GitHub déjà rapportées, Clippy avait d’abord signalé `SnowflakeGenerator::next()` (`should_implement_trait`), puis `max_ws_connections` et les helpers de stockage inutilisés. Ils ont été corrigés sans supprimer le helper futur `write_bytes`. Le code correspondant est sur `origin/main` au commit noté plus haut ; vérifier le statut Actions du commit avant de refaire ces corrections.
+Les scripts de vérification hors dépôt (SQL sous Python, contrôles Node, scénario Chrome et faux serveur) vivaient dans un dossier temporaire de session et ne sont pas conservés ; ils sont à réécrire si on veut rejouer ces contrôles.
 
-## Carte des fichiers pour reprise ciblée
+Contraintes de la machine Windows :
 
-- Workspace/config/CI : `Cargo.toml`, `Cargo.lock`, `.env.example`, `deny.toml`, `.github/workflows/ci.yml`.
-- Contrat projet/protocoles : `docs/cahier-des-charges.md`, `docs/architecture.md`, `docs/protocol/{rest-api,gateway,voice}.md`.
-- API et auth : `crates/rcord-server/src/api/`, `auth/`, `middleware/`, `error.rs`, `config.rs`.
-- DB : `crates/rcord-db/migrations/`, `crates/rcord-db/src/repos/`.
-- Gateway : `crates/rcord-server/src/gateway/` (`connection.rs`, `dispatcher.rs`, `presence.rs`, `resume.rs`, `voice_state.rs`), `crates/rcord-proto/src/gateway.rs`.
-- Client : `crates/rcord-client-core/src/api.rs`, `gateway.rs`, `state.rs`, `audio/`; CLI dans `crates/rcord-cli/src/main.rs`.
-- Voix : `crates/rcord-voice/src/` (`sfu.rs`, `signaling.rs`, `rtp_router.rs`, `twcc.rs`, `bandwidth.rs`), `crates/rcord-proto/src/voice.rs`, `crates/rcord-server/src/api/voice.rs` ; côté web `apps/desktop/ui/src/lib/webrtc.ts`, `store.ts` et `gateway.ts`.
-- Desktop : `apps/desktop/ui/src/`, `apps/desktop/src-tauri/`.
-- Tests/charge : `crates/*/src` pour les tests unitaires, `crates/rcord-server/tests/e2e_mvp.rs` pour les tests d’intégration, `tests/e2e/` (hors workspace, sans effet), `benches/rtp_router.rs`, `tools/loadtest/`.
-- Déploiement : `deploy/`, `tools/scripts/`, `docs/deploy-raspberry-pi.md`.
+- La stratégie de contrôle d’application bloque par intermittence les binaires fraîchement compilés (erreur 4551). L’utilisateur a demandé le 11 novembre de ne plus y lancer les binaires de test. Ne pas toucher aux réglages de sécurité.
+- Chrome est installé dans `C:\Program Files\Google\Chrome\Application\chrome.exe`.
+- Python 3.13 est disponible avec `sqlite3` et FTS5.
 
-## Ordre de travail recommandé
+Workflow `.github/workflows/ci.yml` : `cargo fmt --check`, `cargo clippy`, `cargo test --workspace --all-targets`, puis cargo-deny et l’audit RustSec, ces deux derniers en `continue-on-error`.
 
-1. Fusionner `feat/realtime-voice` dans `main`, pousser, puis lire le résultat de GitHub Actions : ce sera le premier passage de la CI, de cargo-deny et de l’audit RustSec sur ce code.
-2. Essayer la voix web entre deux réseaux avec `RCORD_STUN_SERVERS`, et décider d’un relais TURN si des clients derrière des NAT stricts doivent se joindre.
-3. Décider du chemin de la voix native : brancher capture, encodage Opus et lecture de `rcord-client-core` sur le SFU, ou y renoncer au profit du pair-à-pair. Tant que ce n’est pas tranché, le SFU et les modules audio restent sans utilisateur.
-4. Gateway : fermer les connexions sans heartbeat, annoncer l’arrivée d’un membre, signaler au client un débordement du canal de diffusion.
-5. Application de bureau : n’activer Tauri qu’avec icônes et `build.rs` en place, et seulement si `cargo check` passe du premier coup.
+## 11. Prochaines étapes
 
-## Consignes de reprise
+1. Exécuter `cargo test --workspace` en CI ou sous Linux, corriger ce qui échoue, puis committer la passe sociale et relever le résultat de GitHub Actions.
+2. Faire confirmer les huit choix de la section 8.
+3. Essayer l’interface contre le vrai serveur : parcours social complet, volume au-delà de 100 %, voix entre deux pairs.
+4. Gateway : fermer les connexions sans heartbeat, annoncer l’arrivée d’un membre et les changements de rôle, signaler un débordement du canal de diffusion.
+5. Voix : essai entre deux réseaux avec `RCORD_STUN_SERVERS`, décision sur un relais TURN, puis décision sur la voix native (brancher l’audio de `rcord-client-core` sur le SFU, ou y renoncer).
+6. Phase 4 : transmettre le partage d’écran, ce qui demande une renégociation WebRTC par pair.
+7. Phase 5 : traiter les points de sécurité de la section 9, lancer `cargo deny` et le test de charge, déployer sur le Raspberry Pi.
+8. Phase 6 : mesures de `docs/benchmarks.md` et rapport.
 
-1. Commencer par cette fiche et `git status`; ne pas écraser les changements locaux.
-2. Pour une tâche ciblée, lire seulement les sources indiquées dans la carte et leurs dépendances nécessaires ; les résumés ci-dessus remplacent une relecture générale initiale, pas l’inspection des fichiers qu’on modifie.
-3. Respecter l’étape prototype : garder les fonctions prévues lorsqu’elles sont délibérées et utiliser au besoin une exemption Clippy ciblée, jamais un `allow` global pour faire taire les diagnostics.
-4. Après le changement, exécuter le contrôle le plus pertinent, noter les résultats exacts et les limites de l’environnement dans cette fiche.
-5. Le PDF source n’a pas été extrait ni comparé à la documentation Markdown ; rouvrir le document fourni ou demander son extraction uniquement si une tâche dépend de son contenu.
-6. Règles posées par l’utilisateur le 11 novembre pour tout code écrit ou modifié : aucun commentaire dans le code (`//`, `/* */`, commentaires de documentation, `<!-- -->`) et aucun stub (`todo!`, `unimplemented!`, fonction factice). Les commentaires déjà présents dans des fichiers non touchés (par exemple `crates/rcord-proto/src/ids.rs`) n’ont pas été retirés.
-7. Terminer une tâche par `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, puis `tsc --noEmit` et `vite build` de `apps/desktop/ui` sur une copie hors dépôt, et rapporter les résultats tels quels.
-8. Ne pas activer de dépendance native lourde (Tauri, WebView2, WiX, pile WebRTC native) si la compilation locale risque de casser.
+## 12. Consignes de travail
+
+1. Commencer par cette fiche et `git status` ; ne pas écraser les changements locaux.
+2. Aucun commentaire dans le code écrit ou modifié (`//`, `/* */`, commentaires de documentation, `--` en SQL, `<!-- -->` en Svelte). Les commentaires de fichiers non touchés, par exemple `crates/rcord-proto/src/ids.rs`, restent en place.
+3. Aucun stub : pas de `todo!`, `unimplemented!` ni fonction factice.
+4. Les fonctions préparées pour une phase future sont volontaires : ne pas les supprimer parce qu’elles sont inutilisées, et préférer une exemption Clippy ciblée à un `allow` global.
+5. Ne pas activer de dépendance native lourde (Tauri, WebView2, WiX, pile WebRTC native) si la compilation locale risque de casser.
+6. Terminer une tâche par `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, puis `tsc --noEmit` et `vite build` sur une copie hors dépôt. Sur la machine Windows, ne pas lancer les binaires de test tant que l’utilisateur ne le redemande pas : écrire les tests, les faire compiler par Clippy, et noter ici qu’ils n’ont pas tourné.
+7. Tenir à jour `docs/protocol/` avec le code, et cette fiche selon la section 14.
+8. Répondre en français.
+9. Le PDF du cahier des charges n’a pas été extrait ; ne le rouvrir que si une tâche dépend de son contenu.
+
+## 13. Journal des passes
+
+Le texte détaillé des passes antérieures à la passe sociale reste lisible avec `git show a274303:ETAT_PROJET.md`.
+
+**11 novembre 2026 — fonctionnalités sociales (non committé).** Migration 0007, `social.rs`, amis, messages privés, profils, réactions, épingles, rôles, permissions par salon, recherche FTS5, refonte de l’interface (messages riches, accueil, carte de profil, éditeur de rôles). Tests écrits et compilés, jamais exécutés.
+
+**11 novembre 2026 — temps réel, client, SFU, audio, interface, exploitation (`a274303`).** Reprise de session et présence du gateway, états vocaux, signalisation WebRTC, voix web en pair-à-pair, durcissement du SFU (clé de session, TWCC, datagrammes trop gros), briques audio du client, interface Svelte fonctionnelle, métriques, limite de débit par adresse IP, CLI étendu. 136 tests passés sous Windows. Retirés pour changement de conception : `RtpRouter::set_destinations`, `signaling::decode_join`, `shareScreenOn`.
+
+**11 novembre 2026 — correctifs transverses et durcissement (dans `a274303`).** Jeton vocal signé et secret configurable (`RCORD_VOICE_TOKEN_SECRET` vide ou d’au moins 32 octets, durée de 10 à 3600 secondes, 120 par défaut), options d’invitation, liste des membres, `Identify` obligatoire en 10 secondes, revérification du jeton toutes les 60 secondes, trames limitées à 64 Kio, compteurs de débit par action, règles de nom et de mot de passe, Argon2 borné.
+
+**10 novembre 2026 — contrat de protocole, guildes et invitations, messages et pièces jointes (dans `a274303`).** Types du gateway et de la voix, jeton vocal de 138 caractères hexadécimaux signé par HMAC-SHA256 écrit avec la seule bibliothèque standard, gardes d’appartenance et de permission, transaction d’utilisation d’une invitation, règles des messages, envoi et téléchargement de fichiers. Ces passes ont été écrites dans un bac à sable sans accès à crates.io et validées plus tard sous Windows.
+
+**Avant — correctifs CI (`eb71223`).** `SnowflakeGenerator::next` renommée `generate`, `max_ws_connections` réellement appliquée, helpers de stockage utilisés. Ne pas les refaire sans nouvelle erreur.
+
+Un défaut signalé puis non retrouvé : une ancienne version de cette fiche disait que `RestClient::headers()` plaçait `******` dans l’en-tête `Authorization`. Le fichier construit bien `Bearer {token}` ; la chaîne venait d’un masquage à l’affichage.
+
+## 14. Tenir cette fiche à jour
+
+Après chaque passe, dans cet ordre :
+
+1. Section 1 : commit, travail non committé, état de la compilation et des tests, ce qui attend l’utilisateur.
+2. Section 2 : état de chaque phase si quelque chose a bougé.
+3. Section 3 : nouvelles lignes ou niveau de vérification changé. Ne passer une ligne en A que si le code a réellement été exécuté.
+4. Section 4 et section 5 : nouveaux fichiers, routes, opcodes, événements.
+5. Section 6 : nouvelle migration.
+6. Sections 8 et 9 : décisions prises ou confirmées, limites ajoutées ou levées.
+7. Section 10 : chaque contrôle lancé, avec son résultat exact et l’état du code sur lequel il a tourné ; écrire « jamais exécuté » quand c’est le cas.
+8. Section 11 : retirer ce qui est fait, réordonner.
+9. Section 13 : une entrée de quelques lignes pour la passe.

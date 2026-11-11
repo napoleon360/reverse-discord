@@ -1,0 +1,142 @@
+export type PermissionFlag = {
+  bit: number;
+  key: string;
+  label: string;
+  hint: string;
+};
+
+export const VIEW_CHANNEL = 1 << 0;
+export const SEND_MESSAGES = 1 << 1;
+export const MANAGE_MESSAGES = 1 << 2;
+export const CONNECT = 1 << 3;
+export const SPEAK = 1 << 4;
+export const MUTE_MEMBERS = 1 << 5;
+export const MOVE_MEMBERS = 1 << 6;
+export const MANAGE_CHANNELS = 1 << 7;
+export const MANAGE_GUILD = 1 << 8;
+export const KICK_MEMBERS = 1 << 9;
+export const BAN_MEMBERS = 1 << 10;
+export const ADMINISTRATOR = 1 << 11;
+export const ATTACH_FILES = 1 << 12;
+export const ADD_REACTIONS = 1 << 13;
+export const STREAM = 1 << 14;
+
+export const EVERYONE_DEFAULT =
+  VIEW_CHANNEL | SEND_MESSAGES | CONNECT | SPEAK | ATTACH_FILES | ADD_REACTIONS;
+
+export const ALL_PERMISSIONS = (1 << 15) - 1;
+
+export const PERMISSION_FLAGS: readonly PermissionFlag[] = [
+  {
+    bit: ADMINISTRATOR,
+    key: "ADMINISTRATOR",
+    label: "Administrateur",
+    hint: "Accorde toutes les permissions et ignore les réglages par salon.",
+  },
+  {
+    bit: MANAGE_GUILD,
+    key: "MANAGE_GUILD",
+    label: "Gérer le serveur",
+    hint: "Créer, modifier et attribuer les rôles situés sous le sien.",
+  },
+  {
+    bit: MANAGE_CHANNELS,
+    key: "MANAGE_CHANNELS",
+    label: "Gérer les salons",
+    hint: "Créer des salons et régler leurs permissions.",
+  },
+  {
+    bit: MANAGE_MESSAGES,
+    key: "MANAGE_MESSAGES",
+    label: "Gérer les messages",
+    hint: "Épingler et supprimer les messages des autres membres.",
+  },
+  {
+    bit: KICK_MEMBERS,
+    key: "KICK_MEMBERS",
+    label: "Expulser des membres",
+    hint: "Retirer un membre du serveur.",
+  },
+  {
+    bit: BAN_MEMBERS,
+    key: "BAN_MEMBERS",
+    label: "Bannir des membres",
+    hint: "Interdire définitivement l'accès au serveur.",
+  },
+  {
+    bit: VIEW_CHANNEL,
+    key: "VIEW_CHANNEL",
+    label: "Voir les salons",
+    hint: "Lire les salons textuels et voir les salons vocaux.",
+  },
+  {
+    bit: SEND_MESSAGES,
+    key: "SEND_MESSAGES",
+    label: "Envoyer des messages",
+    hint: "Écrire dans les salons textuels.",
+  },
+  {
+    bit: ATTACH_FILES,
+    key: "ATTACH_FILES",
+    label: "Joindre des fichiers",
+    hint: "Envoyer des pièces jointes.",
+  },
+  {
+    bit: ADD_REACTIONS,
+    key: "ADD_REACTIONS",
+    label: "Ajouter des réactions",
+    hint: "Réagir aux messages avec un emoji.",
+  },
+  {
+    bit: CONNECT,
+    key: "CONNECT",
+    label: "Se connecter en vocal",
+    hint: "Rejoindre les salons vocaux.",
+  },
+  {
+    bit: SPEAK,
+    key: "SPEAK",
+    label: "Parler",
+    hint: "Prendre la parole dans les salons vocaux.",
+  },
+  {
+    bit: STREAM,
+    key: "STREAM",
+    label: "Partager son écran",
+    hint: "Diffuser son écran dans un salon vocal.",
+  },
+  {
+    bit: MUTE_MEMBERS,
+    key: "MUTE_MEMBERS",
+    label: "Rendre muet",
+    hint: "Couper le micro d'autres membres.",
+  },
+  {
+    bit: MOVE_MEMBERS,
+    key: "MOVE_MEMBERS",
+    label: "Déplacer des membres",
+    hint: "Changer un membre de salon vocal.",
+  },
+];
+
+export function grants(mask: number, required: number): boolean {
+  return (mask & ADMINISTRATOR) !== 0 || (mask & required) === required;
+}
+
+export function withFlag(mask: number, bit: number, enabled: boolean): number {
+  return enabled ? mask | bit : mask & ~bit;
+}
+
+export function colorToHex(color: number): string {
+  const bounded = Math.min(Math.max(Math.trunc(color), 0), 0xffffff);
+  return `#${bounded.toString(16).padStart(6, "0")}`;
+}
+
+export function hexToColor(hex: string): number {
+  const parsed = Number.parseInt(hex.replace(/^#/, ""), 16);
+  return Number.isFinite(parsed) ? Math.min(Math.max(parsed, 0), 0xffffff) : 0;
+}
+
+export function roleColor(color: number): string | null {
+  return color > 0 ? colorToHex(color) : null;
+}

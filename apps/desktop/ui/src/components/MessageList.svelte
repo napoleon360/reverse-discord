@@ -1,40 +1,48 @@
 <script lang="ts">
-  import type { Message } from "../lib/api";
-  import { app, removeMessage, reviseMessage } from "../lib/store";
+  import { app, loadOlderMessages } from "../lib/store";
+  import GuildMessage from "./GuildMessage.svelte";
 
-  let editingId = $state<string | null>(null);
-  let draft = $state("");
   let viewport = $state<HTMLDivElement | undefined>(undefined);
+  let loadingOlder = $state(false);
+  let lastMessageId: string | null = null;
+  let lastHighlight: string | null = null;
 
   const channel = $derived(
     $app.channels.find((entry) => entry.id === $app.activeChannelId) ?? null,
   );
 
-  function authorName(authorId: string): string {
-    const member = $app.members.find((entry) => entry.id === authorId);
-    return member?.display_name ?? member?.username ?? `Utilisateur ${authorId}`;
-  }
-
-  function startEdit(message: Message): void {
-    editingId = message.id;
-    draft = message.content;
-  }
-
-  function cancelEdit(): void {
-    editingId = null;
-    draft = "";
-  }
-
-  async function saveEdit(event: SubmitEvent, messageId: string): Promise<void> {
-    event.preventDefault();
-    if (await reviseMessage(messageId, draft)) {
-      cancelEdit();
+  async function loadOlder(): Promise<void> {
+    if (loadingOlder || viewport === undefined) {
+      return;
     }
+    loadingOlder = true;
+    const previousHeight = viewport.scrollHeight;
+    await loadOlderMessages();
+    loadingOlder = false;
+    requestAnimationFrame(() => {
+      if (viewport) {
+        viewport.scrollTop += viewport.scrollHeight - previousHeight;
+      }
+    });
   }
 
   $effect(() => {
-    const count = $app.messages.length;
-    if (viewport && count > 0) {
+    const newest = $app.messages[$app.messages.length - 1]?.id ?? null;
+    const highlight = $app.highlightedMessageId;
+    if (viewport === undefined) {
+      return;
+    }
+    if (highlight !== null && highlight !== lastHighlight) {
+      lastHighlight = highlight;
+      lastMessageId = newest;
+      document.getElementById(`message-${highlight}`)?.scrollIntoView({ block: "center" });
+      return;
+    }
+    if (highlight === null) {
+      lastHighlight = null;
+    }
+    if (newest !== lastMessageId) {
+      lastMessageId = newest;
       viewport.scrollTop = viewport.scrollHeight;
     }
   });
@@ -42,33 +50,15 @@
 
 <div class="messages" bind:this={viewport}>
   {#if channel}
-    <h2># {channel.name}</h2>
+    {#if $app.messages.length > 0 && !$app.historyComplete}
+      <button type="button" class="older" disabled={loadingOlder} onclick={() => void loadOlder()}>
+        {loadingOlder ? "Chargement…" : "Charger les messages précédents"}
+      </button>
+    {:else if $app.messages.length > 0}
+      <p class="start">Début du salon #{channel.name}</p>
+    {/if}
     {#each $app.messages as message (message.id)}
-      <article class="message">
-        <header>
-          <strong>{authorName(message.author_id)}</strong>
-          {#if message.edited}
-            <span class="edited">(modifié)</span>
-          {/if}
-        </header>
-        {#if editingId === message.id}
-          <form onsubmit={(event) => void saveEdit(event, message.id)}>
-            <input type="text" bind:value={draft} maxlength="4000" aria-label="Modifier le message" />
-            <button type="submit" disabled={draft.trim() === ""}>Enregistrer</button>
-            <button type="button" class="secondary" onclick={cancelEdit}>Annuler</button>
-          </form>
-        {:else}
-          <p>{message.content}</p>
-          {#if $app.user && message.author_id === $app.user.id}
-            <div class="actions">
-              <button type="button" class="link" onclick={() => startEdit(message)}>Modifier</button>
-              <button type="button" class="link" onclick={() => void removeMessage(message.id)}>
-                Supprimer
-              </button>
-            </div>
-          {/if}
-        {/if}
-      </article>
+      <GuildMessage {message} highlighted={message.id === $app.highlightedMessageId} />
     {:else}
       <p class="empty">Aucun message pour l'instant.</p>
     {/each}
@@ -80,73 +70,32 @@
 <style>
   .messages {
     flex: 1;
-    padding: 16px;
+    min-height: 0;
+    padding: 16px 0;
     overflow-y: auto;
   }
-  h2 {
-    margin: 0 0 12px;
-    font-size: 16px;
-  }
-  .message {
-    padding: 6px 0;
-  }
-  header {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-  }
-  .edited {
-    color: #949ba4;
-    font-size: 11px;
-  }
-  p {
-    margin: 2px 0;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-  .empty {
+  .empty,
+  .start {
+    margin: 0;
+    padding: 8px 16px;
     color: #949ba4;
   }
-  .actions {
-    display: flex;
-    gap: 12px;
+  .start {
+    font-size: 12px;
+    text-align: center;
   }
-  form {
-    display: flex;
-    gap: 6px;
-    margin-top: 4px;
-  }
-  input {
-    flex: 1;
-    padding: 8px;
+  .older {
+    display: block;
+    margin: 0 auto 8px;
+    padding: 6px 12px;
     border: 0;
     border-radius: 6px;
-    background: #383a40;
-    color: inherit;
-  }
-  button {
-    padding: 6px 10px;
-    border: 0;
-    border-radius: 6px;
-    background: #5865f2;
+    background: #4e5058;
     color: #fff;
     cursor: pointer;
   }
-  button:disabled {
+  .older:disabled {
     opacity: 0.5;
     cursor: default;
-  }
-  button.secondary {
-    background: #4e5058;
-  }
-  button.link {
-    padding: 0;
-    background: transparent;
-    color: #949ba4;
-    font-size: 12px;
-  }
-  button.link:hover {
-    color: #fff;
-    text-decoration: underline;
   }
 </style>

@@ -36,12 +36,21 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn api_routes() -> Router<AppState> {
+    api::router()
+        .merge(api::friends::routes())
+        .merge(api::dms::routes())
+        .merge(api::reactions::routes())
+        .merge(api::roles::routes())
+        .merge(api::search::routes())
+}
+
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/metrics", get(metrics::handler))
         .route("/gateway", get(gateway::ws_handler))
-        .nest("/api/v1", api::router())
+        .nest("/api/v1", api_routes())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             middleware::rate_limit::limit_requests,

@@ -1,6 +1,22 @@
 <script lang="ts">
-  import type { ChannelKind } from "../lib/api";
-  import { addChannel, app, makeInvite, selectChannel, selectVoiceChannel } from "../lib/store";
+  import type { Snippet } from "svelte";
+  import type { ChannelKind, Id } from "../lib/api";
+  import { MANAGE_CHANNELS, grants } from "../lib/permissions";
+  import {
+    addChannel,
+    app,
+    guildPermissions,
+    makeInvite,
+    selectChannel,
+    selectVoiceChannel,
+  } from "../lib/store";
+
+  type Props = {
+    participants?: Snippet<[Id]>;
+    onroles?: () => void;
+  };
+
+  let { participants, onroles }: Props = $props();
 
   let name = $state("");
   let kind = $state<ChannelKind>("text");
@@ -13,6 +29,7 @@
   const inviteCode = $derived(
     invite !== null && invite.guildId === $app.activeGuildId ? invite.code : null,
   );
+  const canCreate = $derived(grants(guildPermissions($app), MANAGE_CHANNELS));
 
   async function create(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -44,9 +61,12 @@
   {#if guild}
     <header>
       <h2>{guild.name}</h2>
-      <button type="button" class="small" disabled={busy} onclick={() => void createInvite()}>
-        Inviter
-      </button>
+      <span class="header-actions">
+        <button type="button" class="small secondary" onclick={() => onroles?.()}>Rôles</button>
+        <button type="button" class="small" disabled={busy} onclick={() => void createInvite()}>
+          Inviter
+        </button>
+      </span>
     </header>
     {#if inviteCode}
       <p class="invite">Code : <code>{inviteCode}</code></p>
@@ -84,26 +104,29 @@
           >
             🔊 {channel.name}
           </button>
+          {@render participants?.(channel.id)}
         </li>
       {:else}
         <li class="empty">Aucun salon vocal</li>
       {/each}
     </ul>
 
-    <form onsubmit={create}>
-      <label>
-        Nouveau salon
-        <input type="text" bind:value={name} placeholder="nom-du-salon" maxlength="100" />
-      </label>
-      <label>
-        Type
-        <select bind:value={kind}>
-          <option value="text">Textuel</option>
-          <option value="voice">Vocal</option>
-        </select>
-      </label>
-      <button type="submit" disabled={busy || name.trim() === ""}>Créer le salon</button>
-    </form>
+    {#if canCreate}
+      <form onsubmit={create}>
+        <label>
+          Nouveau salon
+          <input type="text" bind:value={name} placeholder="nom-du-salon" maxlength="64" />
+        </label>
+        <label>
+          Type
+          <select bind:value={kind}>
+            <option value="text">Textuel</option>
+            <option value="voice">Vocal</option>
+          </select>
+        </label>
+        <button type="submit" disabled={busy || name.trim() === ""}>Créer le salon</button>
+      </form>
+    {/if}
   {:else if $app.user}
     <p class="empty">Créez ou rejoignez un serveur pour commencer.</p>
   {:else}
@@ -116,9 +139,18 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+    min-height: 0;
     padding: 12px;
     background: #2b2d31;
     overflow-y: auto;
+  }
+  .header-actions {
+    display: flex;
+    flex: none;
+    gap: 4px;
+  }
+  .small.secondary {
+    background: #4e5058;
   }
   header {
     display: flex;

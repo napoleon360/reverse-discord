@@ -35,6 +35,13 @@ impl GatewayEvent {
         }
     }
 
+    pub fn users(user_ids: &[UserId], event: &str, data: &serde_json::Value) -> Vec<Self> {
+        user_ids
+            .iter()
+            .map(|user_id| Self::user(*user_id, event, data.clone()))
+            .collect()
+    }
+
     pub fn joined(
         user_id: UserId,
         guild_id: GuildId,
@@ -200,6 +207,23 @@ mod tests {
         let event = GatewayEvent::user(me, "VOICE_SIGNAL", serde_json::json!({}));
         assert_eq!(event.scope, Scope::User(me));
         assert_eq!(event.frame.t.as_deref(), Some("VOICE_SIGNAL"));
+    }
+
+    #[test]
+    fn fan_out_builds_one_user_scoped_event_per_recipient() {
+        let recipients = [UserId::from_u64(1), UserId::from_u64(2)];
+        let data = serde_json::json!({ "message": { "content": "salut" } });
+        let events = GatewayEvent::users(&recipients, "DM_MESSAGE_CREATE", &data);
+        let scopes: Vec<Scope> = events.iter().map(|event| event.scope).collect();
+        assert_eq!(
+            scopes,
+            [Scope::User(recipients[0]), Scope::User(recipients[1])]
+        );
+        for event in &events {
+            assert_eq!(event.frame.t.as_deref(), Some("DM_MESSAGE_CREATE"));
+            assert_eq!(event.frame.d.as_ref(), Some(&data));
+        }
+        assert!(GatewayEvent::users(&[], "FRIEND_UPDATE", &data).is_empty());
     }
 
     #[test]

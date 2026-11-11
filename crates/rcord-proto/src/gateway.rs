@@ -18,6 +18,7 @@ impl Opcode {
     pub const HELLO: Self = Self(10);
     pub const HEARTBEAT_ACK: Self = Self(11);
     pub const VOICE_SIGNAL: Self = Self(12);
+    pub const VOICE_SPEAKING: Self = Self(13);
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -100,6 +101,8 @@ pub struct VoiceStateUpdate {
     pub self_mute: bool,
     #[serde(default)]
     pub self_deaf: bool,
+    #[serde(default)]
+    pub self_stream: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -141,6 +144,8 @@ pub struct VoiceStateEvent {
     pub self_mute: bool,
     #[serde(default)]
     pub self_deaf: bool,
+    #[serde(default)]
+    pub self_stream: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

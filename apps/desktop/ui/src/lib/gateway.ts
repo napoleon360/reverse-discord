@@ -27,6 +27,7 @@ const OP_INVALID_SESSION = 9;
 const OP_HELLO = 10;
 const OP_HEARTBEAT_ACK = 11;
 const OP_VOICE_SIGNAL = 12;
+const OP_VOICE_SPEAKING = 13;
 
 const DEFAULT_HEARTBEAT_MS = 45_000;
 const MIN_HEARTBEAT_MS = 1_000;
@@ -92,11 +93,25 @@ export class GatewayConnection {
     };
   }
 
-  sendVoiceState(guildId: Id, channelId: Id | null, muted: boolean, deafened: boolean): boolean {
+  sendVoiceState(
+    guildId: Id,
+    channelId: Id | null,
+    flags: { muted: boolean; deafened: boolean; streaming: boolean },
+  ): boolean {
     return this.sendWhenReady({
       op: OP_VOICE_STATE_UPDATE,
-      d: { guild_id: guildId, channel_id: channelId, self_mute: muted, self_deaf: deafened },
+      d: {
+        guild_id: guildId,
+        channel_id: channelId,
+        self_mute: flags.muted,
+        self_deaf: flags.deafened,
+        self_stream: flags.streaming,
+      },
     });
+  }
+
+  sendSpeaking(speaking: boolean): boolean {
+    return this.sendWhenReady({ op: OP_VOICE_SPEAKING, d: { speaking } });
   }
 
   sendVoiceSignal(userId: Id, signal: VoiceSignal): boolean {
