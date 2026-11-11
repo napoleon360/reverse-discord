@@ -56,3 +56,31 @@ export function compareIds(left: Id, right: Id): number {
   }
   return left < right ? -1 : left > right ? 1 : 0;
 }
+
+export function latestId(left: Id | null, right: Id | null): Id | null {
+  if (left === null) {
+    return right;
+  }
+  if (right === null) {
+    return left;
+  }
+  return compareIds(left, right) >= 0 ? left : right;
+}
+
+export function formatBytes(size: number): string {
+  if (!Number.isFinite(size) || size < 0) {
+    return "";
+  }
+  if (size < 1024) {
+    return `${Math.round(size)} o`;
+  }
+  const units = ["Kio", "Mio", "Gio"];
+  let value = size / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const digits = value >= 100 ? 0 : 1;
+  return `${value.toLocaleString("fr-FR", { maximumFractionDigits: digits })} ${units[unit]}`;
+}

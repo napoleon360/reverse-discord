@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::time::Duration;
 use tokio::fs;
 
 pub async fn ensure(dir: &Path) -> std::io::Result<()> {
@@ -39,9 +40,64 @@ pub async fn remove_all(dir: &Path, names: &[String]) -> usize {
     removed
 }
 
+pub async fn purge_suffixed(dir: &Path, suffix: &str, older_than: Duration) -> usize {
+    let Ok(mut entries) = fs::read_dir(dir).await else {
+        return 0;
+    };
+    let mut removed = 0;
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.ends_with(suffix) || !is_plain_name(name) {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .await
+            .ok()
+            .and_then(|metadata| metadata.modified().ok())
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age >= older_than);
+        if stale && remove(&entry.path()).await.is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn interrupted_uploads_are_purged_once_they_are_old_enough() {
+        let dir = std::env::temp_dir().join(format!("rcord-local-purge-{}", std::process::id()));
+        ensure(&dir).await.expect("temporary directory");
+        write_bytes(&dir.join("101_upload"), b"partial")
+            .await
+            .expect("interrupted upload");
+        write_bytes(&dir.join("102"), b"stored")
+            .await
+            .expect("stored file");
+        assert_eq!(
+            purge_suffixed(&dir, "_upload", Duration::from_secs(3_600)).await,
+            0
+        );
+        assert_eq!(purge_suffixed(&dir, "_upload", Duration::ZERO).await, 1);
+        assert!(read_bytes(&dir.join("101_upload")).await.is_err());
+        assert_eq!(
+            read_bytes(&dir.join("102")).await.expect("stored"),
+            b"stored"
+        );
+        assert_eq!(
+            purge_suffixed(&dir.join("missing"), "_upload", Duration::ZERO).await,
+            0
+        );
+        remove(&dir.join("102")).await.expect("cleanup file");
+        fs::remove_dir(&dir).await.expect("cleanup directory");
+    }
 
     #[test]
     fn only_generated_names_are_eligible_for_removal() {

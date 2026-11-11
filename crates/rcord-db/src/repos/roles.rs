@@ -1,4 +1,4 @@
-use super::{begin_immediate, guilds};
+use super::{begin_immediate, guilds, id_list};
 use rcord_proto::ids::{ChannelId, GuildId, RoleId, Snowflake, UserId};
 use rcord_proto::rest::Role;
 use rcord_proto::social::{ChannelOverwrite, MemberRoles, OverwriteTarget};
@@ -375,6 +375,81 @@ pub async fn channel_permissions(
     };
     let listed = overwrites(pool, channel_id).await?;
     Ok(Some(effective_permissions(&access, &listed)))
+}
+
+pub async fn channel_viewers(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    channel_id: ChannelId,
+    candidates: &[UserId],
+) -> sqlx::Result<Vec<UserId>> {
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let listed = id_list(candidates);
+    let guild = sqlx::query_as::<_, (i64, Option<i64>)>(
+        "SELECT g.owner_id, e.permissions
+         FROM guilds g
+         LEFT JOIN roles e ON e.id = g.id AND e.guild_id = g.id
+         WHERE g.id = ?",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    let Some((owner_id, everyone_bits)) = guild else {
+        return Ok(Vec::new());
+    };
+    let members = sqlx::query_as::<_, (i64,)>(
+        "SELECT user_id FROM guild_members
+         WHERE guild_id = ? AND user_id IN (SELECT value FROM json_each(?))
+         ORDER BY user_id",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .bind(&listed)
+    .fetch_all(pool)
+    .await?;
+    let held = sqlx::query_as::<_, (i64, i64, i64)>(
+        "SELECT mr.user_id, mr.role_id, r.permissions
+         FROM member_roles mr
+         JOIN roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
+         WHERE mr.guild_id = ? AND mr.user_id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .bind(&listed)
+    .fetch_all(pool)
+    .await?;
+    let scoped = overwrites(pool, channel_id).await?;
+    let everyone = Permissions::from_bits_truncate(everyone_bits.unwrap_or_default() as u64);
+    let viewers = members
+        .into_iter()
+        .map(|(id,)| UserId::from_u64(id as u64))
+        .filter(|user_id| {
+            let own: Vec<(RoleId, Permissions)> = held
+                .iter()
+                .filter(|(holder, _, _)| *holder as u64 == user_id.as_u64())
+                .map(|(_, role_id, bits)| {
+                    (
+                        RoleId::from_u64(*role_id as u64),
+                        Permissions::from_bits_truncate(*bits as u64),
+                    )
+                })
+                .collect();
+            let base = if owner_id as u64 == user_id.as_u64() {
+                Permissions::ADMINISTRATOR
+            } else {
+                own.iter()
+                    .fold(everyone, |granted, (_, permissions)| granted | *permissions)
+            };
+            let access = MemberAccess {
+                guild_id,
+                user_id: *user_id,
+                base,
+                role_ids: own.into_iter().map(|(role_id, _)| role_id).collect(),
+            };
+            effective_permissions(&access, &scoped).contains(Permissions::VIEW_CHANNEL)
+        })
+        .collect();
+    Ok(viewers)
 }
 
 pub async fn visible_channel_ids(

@@ -66,13 +66,13 @@ Ce maillage convient aux petits salons : chaque participant ouvre une connexion 
 
 ## Événements dispatch
 
-Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l’utilisateur est membre de cette guilde (appartenance mise en cache 30 secondes par connexion). Un événement de salon — `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE`, `REACTION_ADD`, `REACTION_REMOVE`, `CHANNEL_PINS_UPDATE` — n’est en plus envoyé qu’aux membres qui ont `VIEW_CHANNEL` dans ce salon, calculé comme pour l’API REST. Le résultat est gardé par connexion et oublié à chaque `GUILD_UPDATE`, `GUILD_MEMBER_UPDATE`, `GUILD_ROLE_UPDATE`, `GUILD_ROLE_DELETE`, `CHANNEL_DELETE`, `CHANNEL_OVERWRITE_UPDATE` ou `CHANNEL_OVERWRITE_DELETE`, et au plus tard après 30 secondes : un changement de permission vaut pour les événements qui le suivent. `GUILD_CREATE`, `VOICE_SIGNAL`, `FRIEND_UPDATE` et `DM_MESSAGE_CREATE` ne sont envoyés qu’aux connexions de leurs destinataires. Un membre qui quitte une guilde cesse d’en recevoir les événements dès son `GUILD_DELETE`, sans attendre l’expiration du cache.
+Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l’utilisateur est membre de cette guilde (appartenance mise en cache 30 secondes par connexion). Un événement de salon — `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE`, `TYPING_START` (dans un salon), `REACTION_ADD`, `REACTION_REMOVE`, `CHANNEL_PINS_UPDATE` — n’est en plus envoyé qu’aux membres qui ont `VIEW_CHANNEL` dans ce salon, calculé comme pour l’API REST. Le résultat est gardé par connexion et oublié à chaque `GUILD_UPDATE`, `GUILD_MEMBER_UPDATE`, `GUILD_ROLE_UPDATE`, `GUILD_ROLE_DELETE`, `CHANNEL_DELETE`, `CHANNEL_OVERWRITE_UPDATE` ou `CHANNEL_OVERWRITE_DELETE`, et au plus tard après 30 secondes : un changement de permission vaut pour les événements qui le suivent. `GUILD_CREATE`, `VOICE_SIGNAL`, `FRIEND_UPDATE`, `MESSAGE_ACK` et tous les événements `DM_*` ne sont envoyés qu’aux connexions de leurs destinataires. Un membre qui quitte une guilde cesse d’en recevoir les événements dès son `GUILD_DELETE`, sans attendre l’expiration du cache.
 
 | Événement | Destinataires | Charge utile |
 | --- | --- | --- |
-| `READY` | la connexion | `session_id`, `resume_gateway_url`, `user` (`id`, `username`), `guilds`, `channels` (tous les salons de ces guildes), `presences` (membres visibles et connectés, par guilde), `voice_states` |
+| `READY` | la connexion | `session_id`, `resume_gateway_url`, `user` (`id`, `username`), `guilds`, `channels` (tous les salons de ces guildes), `presences` (membres visibles et connectés, par guilde), `voice_states`, `read_states` (un état de lecture par salon textuel visible et par message privé, voir `rest-api.md`) |
 | `RESUMED` | la connexion | objet vide |
-| `GUILD_CREATE` | l’utilisateur qui crée ou rejoint la guilde | `guild` (`id`, `name`, `owner_id`, `icon_url`), `channels` |
+| `GUILD_CREATE` | l’utilisateur qui crée ou rejoint la guilde | `guild` (`id`, `name`, `owner_id`, `icon_url`), `channels`, `presences` (membres déjà présents, visibles et connectés, même forme que dans `READY`) |
 | `GUILD_UPDATE` | guilde | `id`, `name`, `owner_id`, `icon_url` : nom ou icône modifiés, propriété transférée |
 | `GUILD_DELETE` | tous les membres quand la guilde est supprimée ; le seul membre concerné quand il la quitte | `id` |
 | `GUILD_MEMBER_ADD` | guilde | `guild_id`, `user` (profil complet), `status` (présence visible du nouveau membre) |
@@ -85,16 +85,22 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `CHANNEL_OVERWRITE_UPDATE` | guilde | `guild_id`, `channel_id`, `target_id`, `target_kind`, `allow`, `deny` |
 | `CHANNEL_OVERWRITE_DELETE` | guilde | `guild_id`, `channel_id`, `target_id` |
 | `USER_UPDATE` | l’utilisateur, les membres de ses guildes, ses amis | profil complet : `id`, `username`, `display_name`, `avatar_url`, `banner_url`, `bio`, `custom_status` |
-| `MESSAGE_CREATE` | guilde | `id`, `channel_id`, `guild_id`, `author_id`, `content`, `reply_to` |
-| `MESSAGE_UPDATE` | guilde | `id`, `channel_id`, `guild_id`, `content` |
-| `MESSAGE_DELETE` | guilde | `id`, `channel_id`, `guild_id` |
+| `MESSAGE_CREATE` | membres qui voient le salon | le message complet : `id`, `channel_id`, `guild_id`, `author_id`, `content` (forme canonique), `reply_to`, `attachments` (avec leurs URL signées), `mentions` (utilisateurs), `mention_roles`, `mention_everyone` |
+| `MESSAGE_UPDATE` | membres qui voient le salon | `id`, `channel_id`, `guild_id`, `content`, `mentions`, `mention_roles`, `mention_everyone` |
+| `MESSAGE_DELETE` | membres qui voient le salon | `id`, `channel_id`, `guild_id` |
+| `TYPING_START` | membres qui voient le salon ; dans un message privé, les autres destinataires | `channel_id`, `guild_id` (`null` pour un message privé), `user_id` |
+| `MESSAGE_ACK` | toutes les connexions de l’utilisateur qui vient de marquer un salon ou un message privé comme lu | un état de lecture : `channel_id`, `guild_id`, `last_read_message_id`, `last_message_id`, `mention_count`, `unread_count` |
 | `PRESENCE_UPDATE` | guilde, amis | `user_id`, `guild_id` (`null` pour un ami), `status` |
 | `VOICE_STATE_UPDATE` | guilde | `guild_id`, `channel_id` (`null` = a quitté), `user_id`, `self_mute`, `self_deaf`, `self_stream` |
 | `VOICE_SPEAKING` | guilde | `guild_id`, `channel_id`, `user_id`, `speaking` |
-| `REACTION_ADD`, `REACTION_REMOVE` | guilde | `guild_id`, `channel_id`, `message_id`, `user_id`, `emoji` |
-| `CHANNEL_PINS_UPDATE` | guilde | `guild_id`, `channel_id`, `message_id`, `pinned` |
+| `REACTION_ADD`, `REACTION_REMOVE` | membres qui voient le salon | `guild_id`, `channel_id`, `message_id`, `user_id`, `emoji` |
+| `CHANNEL_PINS_UPDATE` | membres qui voient le salon | `guild_id`, `channel_id`, `message_id`, `pinned` |
 | `FRIEND_UPDATE` | chaque utilisateur concerné | `user` (l’autre utilisateur), `kind` (`null` = relation supprimée), `status` pour un ami |
-| `DM_MESSAGE_CREATE` | chaque destinataire du salon privé | `channel` (`id`, `is_group`, `name`, `recipients`), `message` (`id`, `dm_id`, `author_id`, `content`, `edited`) |
+| `DM_MESSAGE_CREATE` | chaque destinataire du salon privé | `channel` (`id`, `is_group`, `name`, `recipients`), `message` (le message privé complet : `id`, `dm_id`, `author_id`, `content`, `edited`, `reply_to`, `pinned`, `reactions`, `attachments`, `mentions`, `mention_roles`, `mention_everyone`) |
+| `DM_MESSAGE_UPDATE` | chaque destinataire | `id`, `dm_id`, `content`, `mentions`, `mention_everyone` |
+| `DM_MESSAGE_DELETE` | chaque destinataire | `id`, `dm_id` |
+| `DM_REACTION_ADD`, `DM_REACTION_REMOVE` | chaque destinataire | `dm_id`, `message_id`, `user_id`, `emoji` |
+| `DM_PINS_UPDATE` | chaque destinataire | `dm_id`, `message_id`, `pinned` |
 | `VOICE_SIGNAL` | le pair visé | `guild_id`, `channel_id`, `user_id` (émetteur), `kind`, puis `sdp` ou `candidate`, `sdp_mid`, `sdp_mline_index` |
 
 Précisions :
@@ -102,6 +108,9 @@ Précisions :
 - Un réordonnancement (`PATCH /guilds/{id}/channels`) émet un `CHANNEL_UPDATE` par salon réellement déplacé, dans l’ordre de la requête.
 - La suppression d’une catégorie n’émet que son `CHANNEL_DELETE` : ses salons repassent à `parent_id: null` et le client doit l’appliquer lui-même.
 - Le rôle « tout le monde » est un rôle comme les autres dans ces événements ; son `id` est égal à son `guild_id`. Un changement de ses permissions arrive en `GUILD_ROLE_UPDATE`.
+- Les URL signées contenues dans `MESSAGE_CREATE` et `DM_MESSAGE_CREATE` sont celles que renverrait l’API REST au même instant : elles expirent de la même façon, et un événement rejoué par `Resume` peut donc porter un lien périmé, à rafraîchir par la route `…/attachments` du message.
+- `MESSAGE_CREATE` ne dit pas à chaque destinataire s’il est personnellement mentionné : le client le déduit de `mentions`, de `mention_roles` croisé avec ses rôles, et de `mention_everyone`. Les compteurs exacts sont ceux de `GET /read-states`.
+- L’auteur d’un message ne reçoit pas de `MESSAGE_ACK` pour l’avancée de son propre état de lecture : le client l’applique de lui-même sur le `MESSAGE_CREATE` ou le `DM_MESSAGE_CREATE` dont il est l’auteur.
 - Un événement peut arriver en double à un même client (`USER_UPDATE` part vers chaque guilde commune et vers les amis ; l’auteur d’un changement reçoit aussi la réponse REST). Chaque charge utile décrit un état complet : l’appliquer deux fois est sans effet.
 
-Ce que les clients du dépôt appliquent : l’interface web (`store.ts`) traite tous les événements ci-dessus. `rcord-client-core` ne tient que les guildes, les salons, les messages et le profil de l’utilisateur connecté : il applique `READY`, `GUILD_CREATE`, `GUILD_UPDATE`, `GUILD_DELETE`, `CHANNEL_CREATE`, `CHANNEL_UPDATE`, `CHANNEL_DELETE`, `MESSAGE_*` et `USER_UPDATE` (pour soi), et ignore les événements de membres, de rôles et de réglages de salon faute de liste correspondante.
+Ce que les clients du dépôt appliquent : l’interface web (`store.ts`) traite tous les événements ci-dessus. `rcord-client-core` ne tient que les guildes, les salons, les messages et le profil de l’utilisateur connecté : il applique `READY`, `GUILD_CREATE`, `GUILD_UPDATE`, `GUILD_DELETE`, `CHANNEL_CREATE`, `CHANNEL_UPDATE`, `CHANNEL_DELETE`, `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE` et `USER_UPDATE` (pour soi), et ignore les événements de membres, de rôles, de réglages de salon, d’écriture, de lecture et de messages privés faute de liste correspondante.

@@ -65,6 +65,8 @@ fn test_config() -> Config {
         stun_servers: Vec::new(),
         gateway_heartbeat_ms: rcord_server::config::DEFAULT_GATEWAY_HEARTBEAT_MS,
         gateway_event_buffer: rcord_server::config::DEFAULT_GATEWAY_EVENT_BUFFER,
+        attachment_url_secret: rcord_server::config::random_secret(),
+        attachment_url_ttl_secs: rcord_server::config::DEFAULT_ATTACHMENT_URL_TTL_SECS,
     }
 }
 

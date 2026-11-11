@@ -133,7 +133,7 @@ pub async fn join(
     let invite = redeemed.invite;
     if let Some(guild) = guilds::get(&state.db.pool, invite.guild_id).await? {
         let listed = channels::list_guild(&state.db.pool, guild.id).await?;
-        announce_membership(&state, user.id, &guild, listed);
+        announce_membership(&state, user.id, &guild, listed).await?;
         if redeemed.joined {
             let member = known_user(&state, user.id).await?;
             announce_arrival(&state, guild.id, member);

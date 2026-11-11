@@ -1,0 +1,83 @@
+<script lang="ts">
+  import type { Id } from "../lib/api";
+  import { displayName } from "../lib/format";
+  import { app, findUser, typingUsers } from "../lib/store";
+
+  type Props = { conversationId: Id | null };
+
+  let { conversationId }: Props = $props();
+
+  const names = $derived(
+    typingUsers($app, conversationId).map((userId) =>
+      displayName(findUser($app, userId), userId),
+    ),
+  );
+  const label = $derived.by((): string => {
+    if (names.length === 0) {
+      return "";
+    }
+    if (names.length === 1) {
+      return `${names[0]} est en train d'écrire…`;
+    }
+    if (names.length === 2) {
+      return `${names[0]} et ${names[1]} sont en train d'écrire…`;
+    }
+    return "Plusieurs personnes sont en train d'écrire…";
+  });
+</script>
+
+<p class="typing" aria-live="polite">
+  {#if label !== ""}
+    <span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>
+    <span class="label">{label}</span>
+  {/if}
+</p>
+
+<style>
+  .typing {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    height: 20px;
+    margin: 0;
+    padding: 0 16px;
+    overflow: hidden;
+    color: #b5bac1;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dots {
+    display: inline-flex;
+    gap: 3px;
+  }
+  .dots span {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #b5bac1;
+    animation: pulse 1.2s infinite ease-in-out;
+  }
+  .dots span:nth-child(2) {
+    animation-delay: 0.2s;
+  }
+  .dots span:nth-child(3) {
+    animation-delay: 0.4s;
+  }
+  @keyframes pulse {
+    0%,
+    80%,
+    100% {
+      opacity: 0.3;
+      transform: scale(0.8);
+    }
+    40% {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+</style>

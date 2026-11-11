@@ -171,19 +171,7 @@ impl ClientState {
         };
         let cached = self.messages.entry(event.channel_id.as_u64()).or_default();
         if let Err(position) = cached.binary_search_by_key(&event.id, |message| message.id) {
-            cached.insert(
-                position,
-                Message {
-                    id: event.id,
-                    channel_id: event.channel_id,
-                    author_id: event.author_id,
-                    content: event.content,
-                    edited: false,
-                    reply_to: event.reply_to,
-                    pinned: false,
-                    reactions: Vec::new(),
-                },
-            );
+            cached.insert(position, event.into_message());
         }
         if cached.len() > MAX_CACHED_MESSAGES {
             let excess = cached.len() - MAX_CACHED_MESSAGES;

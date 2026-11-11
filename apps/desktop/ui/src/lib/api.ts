@@ -35,15 +35,61 @@ export type DmChannel = {
   recipients: User[];
 };
 
+export type Attachment = {
+  id: Id;
+  message_id: Id | null;
+  filename: string;
+  content_type: string | null;
+  size_bytes: number;
+  width: number | null;
+  height: number | null;
+  url: string;
+  thumb_url: string | null;
+};
+
 export type DmMessage = {
   id: Id;
   dm_id: Id;
   author_id: Id;
   content: string;
   edited: boolean;
+  reply_to?: Id | null;
+  pinned?: boolean;
+  reactions?: ReactionSummary[];
+  attachments?: Attachment[];
+  mentions?: User[];
+  mention_roles?: Id[];
+  mention_everyone?: boolean;
 };
 
 export type ReactionSummary = { emoji: string; count: number; me: boolean };
+
+export type ReactionUsers = { emoji: string; count: number; users: User[] };
+
+export type ReadState = {
+  channel_id: Id;
+  guild_id: Id | null;
+  last_read_message_id: Id | null;
+  last_message_id: Id | null;
+  mention_count: number;
+  unread_count: number;
+};
+
+export type OverwriteTarget = "role" | "member";
+
+export type ChannelOverwrite = {
+  channel_id: Id;
+  target_id: Id;
+  target_kind: OverwriteTarget;
+  allow: number;
+  deny: number;
+};
+
+export type HistoryCursor = { before?: Id; after?: Id; around?: Id };
+
+export type UploadTarget = { channelId: Id } | { dmId: Id };
+
+export type UploadHandle = { done: Promise<Attachment>; abort: () => void };
 
 export type Role = {
   id: Id;
@@ -118,6 +164,10 @@ export type Message = {
   reply_to: Id | null;
   pinned?: boolean;
   reactions?: ReactionSummary[];
+  attachments?: Attachment[];
+  mentions?: User[];
+  mention_roles?: Id[];
+  mention_everyone?: boolean;
 };
 
 export type Invite = { code: string; guild_id: Id };
@@ -145,6 +195,9 @@ export class ApiError extends Error {
 }
 
 export const DEFAULT_BASE_URL = "http://127.0.0.1:8080";
+export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+export const ATTACHMENTS_PER_MESSAGE = 10;
+export const UPLOAD_ABORTED = 499;
 
 const DECIMAL_ID = /^\d{1,20}$/;
 
@@ -189,6 +242,28 @@ function idSegment(id: Id): string {
     throw new Error("Identifiant invalide");
   }
   return id;
+}
+
+export function absoluteUrl(path: string | null | undefined): string | null {
+  if (typeof path !== "string" || path === "") {
+    return null;
+  }
+  if (/^https?:\/\/[^\s/]+/i.test(path)) {
+    return path;
+  }
+  return path.startsWith("/") && !path.startsWith("//") ? `${baseUrl}${path}` : null;
+}
+
+function historyQuery(cursor: HistoryCursor, limit: number): URLSearchParams {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (cursor.around !== undefined) {
+    query.set("around", idSegment(cursor.around));
+  } else if (cursor.before !== undefined) {
+    query.set("before", idSegment(cursor.before));
+  } else if (cursor.after !== undefined) {
+    query.set("after", idSegment(cursor.after));
+  }
+  return query;
 }
 
 function toApiError(status: number, text: string): ApiError {
@@ -339,11 +414,12 @@ export function joinInvite(code: string): Promise<Invite> {
   return request<Invite>("POST", `/invites/${encodeURIComponent(code.trim())}`);
 }
 
-export function listMessages(channelId: Id, before: Id | null = null, limit = 50): Promise<Message[]> {
-  const query = new URLSearchParams({ limit: String(limit) });
-  if (before !== null) {
-    query.set("before", idSegment(before));
-  }
+export function listMessages(
+  channelId: Id,
+  cursor: HistoryCursor = {},
+  limit = 50,
+): Promise<Message[]> {
+  const query = historyQuery(cursor, limit);
   return request<Message[]>("GET", `/channels/${idSegment(channelId)}/messages?${query}`);
 }
 
@@ -351,20 +427,129 @@ export function sendMessage(
   channelId: Id,
   content: string,
   replyTo: Id | null = null,
+  attachmentIds: Id[] = [],
 ): Promise<Message> {
   return request<Message>("POST", `/channels/${idSegment(channelId)}/messages`, {
     content,
     reply_to: replyTo,
+    attachment_ids: attachmentIds.map(idSegment),
   });
 }
 
-export function editMessage(channelId: Id, messageId: Id, content: string): Promise<void> {
+export function editMessage(
+  channelId: Id,
+  messageId: Id,
+  content: string,
+): Promise<Message | undefined> {
   const path = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}`;
-  return request<void>("PATCH", path, { content, reply_to: null });
+  return request<Message | undefined>("PATCH", path, { content });
 }
 
 export function deleteMessage(channelId: Id, messageId: Id): Promise<void> {
   const path = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}`;
+  return request<void>("DELETE", path);
+}
+
+export function listAttachments(channelId: Id, messageId: Id): Promise<Attachment[]> {
+  const path = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}/attachments`;
+  return request<Attachment[]>("GET", path);
+}
+
+export function listDmAttachments(dmId: Id, messageId: Id): Promise<Attachment[]> {
+  const path = `/dms/${idSegment(dmId)}/messages/${idSegment(messageId)}/attachments`;
+  return request<Attachment[]>("GET", path);
+}
+
+export function uploadFile(
+  target: UploadTarget,
+  file: File,
+  onProgress: (fraction: number) => void,
+): UploadHandle {
+  const form = new FormData();
+  if ("channelId" in target) {
+    form.append("channel_id", idSegment(target.channelId));
+  } else {
+    form.append("dm_id", idSegment(target.dmId));
+  }
+  form.append("file", file, file.name);
+  const transfer = new XMLHttpRequest();
+  const done = new Promise<Attachment>((resolve, reject) => {
+    transfer.open("POST", `${baseUrl}/api/v1/uploads`);
+    if (token) {
+      transfer.setRequestHeader("authorization", `Bearer ${token}`);
+    }
+    transfer.upload.onprogress = (event: ProgressEvent) => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress(Math.min(event.loaded / event.total, 1));
+      }
+    };
+    transfer.onload = () => {
+      if (transfer.status < 200 || transfer.status >= 300) {
+        reject(toApiError(transfer.status, transfer.responseText));
+        return;
+      }
+      try {
+        resolve(JSON.parse(transfer.responseText) as Attachment);
+      } catch {
+        reject(new ApiError(transfer.status, null, "Réponse illisible du serveur"));
+      }
+    };
+    transfer.onerror = () => {
+      reject(new ApiError(0, null, "Envoi interrompu : serveur injoignable"));
+    };
+    transfer.onabort = () => {
+      reject(new ApiError(UPLOAD_ABORTED, null, "Envoi annulé"));
+    };
+    transfer.send(form);
+  });
+  return { done, abort: () => transfer.abort() };
+}
+
+export function deleteUpload(attachmentId: Id): Promise<void> {
+  return request<void>("DELETE", `/uploads/${idSegment(attachmentId)}`);
+}
+
+export function listReadStates(): Promise<ReadState[]> {
+  return request<ReadState[]>("GET", "/read-states");
+}
+
+export function ackChannel(channelId: Id, messageId: Id | null = null): Promise<ReadState> {
+  return request<ReadState>("POST", `/channels/${idSegment(channelId)}/ack`, {
+    message_id: messageId === null ? null : idSegment(messageId),
+  });
+}
+
+export function ackDm(dmId: Id, messageId: Id | null = null): Promise<ReadState> {
+  return request<ReadState>("POST", `/dms/${idSegment(dmId)}/ack`, {
+    message_id: messageId === null ? null : idSegment(messageId),
+  });
+}
+
+export function sendTyping(channelId: Id): Promise<void> {
+  return request<void>("POST", `/channels/${idSegment(channelId)}/typing`);
+}
+
+export function sendDmTyping(dmId: Id): Promise<void> {
+  return request<void>("POST", `/dms/${idSegment(dmId)}/typing`);
+}
+
+export function listOverwrites(channelId: Id): Promise<ChannelOverwrite[]> {
+  return request<ChannelOverwrite[]>("GET", `/channels/${idSegment(channelId)}/overwrites`);
+}
+
+export function putOverwrite(
+  channelId: Id,
+  targetId: Id,
+  targetKind: OverwriteTarget,
+  allow: number,
+  deny: number,
+): Promise<ChannelOverwrite> {
+  const path = `/channels/${idSegment(channelId)}/overwrites/${idSegment(targetId)}`;
+  return request<ChannelOverwrite>("PUT", path, { target_kind: targetKind, allow, deny });
+}
+
+export function deleteOverwrite(channelId: Id, targetId: Id): Promise<void> {
+  const path = `/channels/${idSegment(channelId)}/overwrites/${idSegment(targetId)}`;
   return request<void>("DELETE", path);
 }
 
@@ -433,23 +618,84 @@ export function openDm(recipientIds: Id[], name: string | null = null): Promise<
 
 export function listDmMessages(
   dmId: Id,
-  before: Id | null = null,
+  cursor: HistoryCursor = {},
   limit = 50,
 ): Promise<DmMessage[]> {
-  const query = new URLSearchParams({ limit: String(limit) });
-  if (before !== null) {
-    query.set("before", idSegment(before));
-  }
+  const query = historyQuery(cursor, limit);
   return request<DmMessage[]>("GET", `/dms/${idSegment(dmId)}/messages?${query}`);
 }
 
-export function sendDmMessage(dmId: Id, content: string): Promise<DmMessage> {
-  return request<DmMessage>("POST", `/dms/${idSegment(dmId)}/messages`, { content });
+export function sendDmMessage(
+  dmId: Id,
+  content: string,
+  replyTo: Id | null = null,
+  attachmentIds: Id[] = [],
+): Promise<DmMessage> {
+  return request<DmMessage>("POST", `/dms/${idSegment(dmId)}/messages`, {
+    content,
+    reply_to: replyTo,
+    attachment_ids: attachmentIds.map(idSegment),
+  });
+}
+
+export function editDmMessage(
+  dmId: Id,
+  messageId: Id,
+  content: string,
+): Promise<DmMessage | undefined> {
+  const path = `/dms/${idSegment(dmId)}/messages/${idSegment(messageId)}`;
+  return request<DmMessage | undefined>("PATCH", path, { content });
+}
+
+export function deleteDmMessage(dmId: Id, messageId: Id): Promise<void> {
+  return request<void>("DELETE", `/dms/${idSegment(dmId)}/messages/${idSegment(messageId)}`);
+}
+
+function dmReactionPath(dmId: Id, messageId: Id, emoji: string): string {
+  const message = `/dms/${idSegment(dmId)}/messages/${idSegment(messageId)}`;
+  return `${message}/reactions/${encodeURIComponent(emoji)}`;
+}
+
+export function addDmReaction(dmId: Id, messageId: Id, emoji: string): Promise<ReactionSummary[]> {
+  return request<ReactionSummary[]>("PUT", dmReactionPath(dmId, messageId, emoji));
+}
+
+export function removeDmReaction(
+  dmId: Id,
+  messageId: Id,
+  emoji: string,
+): Promise<ReactionSummary[]> {
+  return request<ReactionSummary[]>("DELETE", dmReactionPath(dmId, messageId, emoji));
+}
+
+export function listDmReactionUsers(
+  dmId: Id,
+  messageId: Id,
+  emoji: string,
+): Promise<ReactionUsers> {
+  return request<ReactionUsers>("GET", dmReactionPath(dmId, messageId, emoji));
+}
+
+export function listDmPins(dmId: Id): Promise<DmMessage[]> {
+  return request<DmMessage[]>("GET", `/dms/${idSegment(dmId)}/pins`);
+}
+
+export function setDmPinned(dmId: Id, messageId: Id, pinned: boolean): Promise<void> {
+  const path = `/dms/${idSegment(dmId)}/pins/${idSegment(messageId)}`;
+  return request<void>(pinned ? "PUT" : "DELETE", path);
 }
 
 function reactionPath(channelId: Id, messageId: Id, emoji: string): string {
   const message = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}`;
   return `${message}/reactions/${encodeURIComponent(emoji)}`;
+}
+
+export function listReactionUsers(
+  channelId: Id,
+  messageId: Id,
+  emoji: string,
+): Promise<ReactionUsers> {
+  return request<ReactionUsers>("GET", reactionPath(channelId, messageId, emoji));
 }
 
 export function addReaction(channelId: Id, messageId: Id, emoji: string): Promise<ReactionSummary[]> {

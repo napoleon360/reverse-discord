@@ -4,11 +4,16 @@
   import { ADD_REACTIONS, MANAGE_MESSAGES, SEND_MESSAGES, grants } from "../lib/permissions";
   import {
     app,
+    editableContent,
+    fetchReactors,
     findUser,
     jumpToMessage,
     memberColor,
-    mentionableNames,
+    mentionContext,
+    messageExcerpt,
+    openChannelLink,
     openProfile,
+    refreshAttachments,
     removeMessage,
     reviseMessage,
     setReplyTarget,
@@ -41,7 +46,7 @@
       ? null
       : {
           author: displayName(findUser($app, replyTarget.author_id), replyTarget.author_id),
-          content: replyTarget.content,
+          content: messageExcerpt($app, replyTarget),
         },
   );
 
@@ -58,12 +63,12 @@
   edited={message.edited}
   pinned={message.pinned === true}
   reactions={message.reactions ?? []}
+  attachments={message.attachments ?? []}
   authorName={displayName(author, message.author_id)}
   authorColor={memberColor($app, message.author_id)}
   avatarUrl={author?.avatar_url ?? null}
   accent={accentColor(message.author_id)}
-  mentionable={mentionableNames($app)}
-  selfName={$app.user?.username ?? null}
+  context={mentionContext($app, message)}
   {reply}
   replyMissing={message.reply_to !== null && replyTarget === null}
   {highlighted}
@@ -76,7 +81,12 @@
   onreply={() => setReplyTarget(message)}
   onpin={() => void togglePin(message.id)}
   onedit={(content) => reviseMessage(message.id, content)}
+  ondraft={() => editableContent($app, message)}
   ondelete={() => void removeMessage(message.id)}
   onauthor={(event) => openProfile(message.author_id, event.clientX, event.clientY)}
   onjumpreply={jumpToReply}
+  onreactors={(emoji) => fetchReactors(message.id, emoji)}
+  onrefresh={() => refreshAttachments(message.id)}
+  onchannel={(channelId) => void openChannelLink(channelId)}
+  onmention={(userId, event) => openProfile(userId, event.clientX, event.clientY)}
 />

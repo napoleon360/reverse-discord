@@ -19,6 +19,7 @@ bitflags! {
         const ATTACH_FILES      = 1 << 12;
         const ADD_REACTIONS     = 1 << 13;
         const STREAM            = 1 << 14;
+        const MENTION_EVERYONE  = 1 << 15;
     }
 }
 
@@ -43,6 +44,7 @@ impl Permissions {
             | Self::ATTACH_FILES
             | Self::ADD_REACTIONS
             | Self::STREAM
+            | Self::MENTION_EVERYONE
     }
 
     pub fn with_overwrite(self, allow: Self, deny: Self) -> Self {
@@ -93,6 +95,9 @@ mod tests {
     fn guild_wide_rights_are_not_channel_scoped() {
         let scoped = Permissions::channel_scoped();
         assert!(scoped.contains(Permissions::everyone_default()));
+        assert!(scoped.contains(Permissions::MENTION_EVERYONE));
+        assert!(!Permissions::everyone_default().contains(Permissions::MENTION_EVERYONE));
+        assert_eq!(Permissions::MENTION_EVERYONE.bits(), 32_768);
         for guild_wide in [
             Permissions::ADMINISTRATOR,
             Permissions::MANAGE_GUILD,

@@ -4,8 +4,10 @@ pub mod dms;
 pub mod friends;
 pub mod guilds;
 pub mod invites;
+mod mentions;
 pub mod messages;
 pub mod reactions;
+pub mod read_states;
 pub mod roles;
 pub mod search;
 pub mod uploads;
@@ -56,6 +58,7 @@ pub fn router() -> Router<AppState> {
             "/channels/{channel_id}/messages/{message_id}/attachments",
             get(uploads::list),
         )
+        .route("/channels/{channel_id}/typing", post(messages::typing))
         .route(
             "/guilds/{guild_id}/invites",
             get(invites::list).post(invites::create),
@@ -66,7 +69,15 @@ pub fn router() -> Router<AppState> {
             "/uploads",
             post(uploads::upload).layer(DefaultBodyLimit::max(uploads::MAX_REQUEST_BYTES)),
         )
-        .route("/attachments/{attachment_id}", get(uploads::download))
+        .route("/uploads/{attachment_id}", delete(uploads::cancel))
+        .route(
+            "/attachments/{attachment_id}",
+            get(uploads::download_authenticated),
+        )
+        .route(
+            "/attachments/{attachment_id}/download",
+            get(uploads::download),
+        )
         .route("/voice/join", post(voice::join))
         .route("/voice/leave", post(voice::leave))
 }

@@ -1,6 +1,14 @@
 <script lang="ts">
   import { safeHttpUrl } from "../lib/markdown";
-  import { acceptInvite, addGuild, app, selectGuild, showHome } from "../lib/store";
+  import {
+    acceptInvite,
+    addGuild,
+    app,
+    guildBadge,
+    selectGuild,
+    showHome,
+    totalDmUnread,
+  } from "../lib/store";
 
   let panelOpen = $state(false);
   let guildName = $state("");
@@ -9,8 +17,7 @@
 
   const homeActive = $derived($app.mode === "home");
   const notifications = $derived(
-    Object.values($app.dmUnread).reduce((total, count) => total + count, 0) +
-      $app.relationships.filter((entry) => entry.kind === "pending_in").length,
+    totalDmUnread($app) + $app.relationships.filter((entry) => entry.kind === "pending_in").length,
   );
 
   function initials(name: string): string {
@@ -77,22 +84,32 @@
 
   {#each $app.guilds as guild (guild.id)}
     {@const icon = safeHttpUrl(guild.icon_url)}
-    <button
-      type="button"
-      class="guild"
-      class:active={!homeActive && guild.id === $app.activeGuildId}
-      class:pictured={icon !== null}
-      title={guild.name}
-      aria-label={guild.name}
-      aria-pressed={!homeActive && guild.id === $app.activeGuildId}
-      onclick={() => void selectGuild(guild.id)}
-    >
-      {#if icon}
-        <img src={icon} alt="" loading="lazy" referrerpolicy="no-referrer" />
-      {:else}
-        {initials(guild.name)}
+    {@const badge = guildBadge($app, guild.id)}
+    <span class="guild-slot">
+      {#if badge.unread}
+        <span class="unread-pill" aria-hidden="true"></span>
       {/if}
-    </button>
+      <button
+        type="button"
+        class="guild"
+        class:active={!homeActive && guild.id === $app.activeGuildId}
+        class:pictured={icon !== null}
+        class:unread={badge.unread}
+        title={guild.name}
+        aria-label={`${guild.name}${badge.unread ? ", messages non lus" : ""}${badge.mentions > 0 ? `, ${badge.mentions} mention${badge.mentions > 1 ? "s" : ""}` : ""}`}
+        aria-pressed={!homeActive && guild.id === $app.activeGuildId}
+        onclick={() => void selectGuild(guild.id)}
+      >
+        {#if icon}
+          <img src={icon} alt="" loading="lazy" referrerpolicy="no-referrer" />
+        {:else}
+          {initials(guild.name)}
+        {/if}
+      </button>
+      {#if badge.mentions > 0}
+        <span class="count" aria-hidden="true">{badge.mentions > 99 ? "99+" : badge.mentions}</span>
+      {/if}
+    </span>
   {/each}
 
   {#if $app.user}
@@ -185,6 +202,23 @@
     color: #fff;
     font-size: 11px;
     font-weight: 700;
+    text-align: center;
+    pointer-events: none;
+  }
+  .guild-slot {
+    position: relative;
+    display: flex;
+    flex: none;
+  }
+  .unread-pill {
+    position: absolute;
+    top: 50%;
+    left: -10px;
+    width: 6px;
+    height: 10px;
+    border-radius: 0 4px 4px 0;
+    background: #f2f3f5;
+    transform: translateY(-50%);
   }
   .separator {
     width: 32px;

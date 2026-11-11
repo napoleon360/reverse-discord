@@ -1,13 +1,43 @@
-use super::messages::{map_message, MessageRow};
+use super::messages::{map_message, MessageRow, MESSAGE_COLUMNS};
+use super::users::{map_user, UserRow};
 use super::{begin_immediate, id_list};
 use rcord_proto::ids::{ChannelId, MessageId, UserId};
-use rcord_proto::rest::Message;
-use rcord_proto::social::ReactionSummary;
+use rcord_proto::rest::{Message, User};
+use rcord_proto::social::{DmMessage, ReactionSummary};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 
 pub const MAX_DISTINCT_EMOJIS: i64 = 20;
 pub const MAX_PINS: i64 = 50;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Board {
+    Channel,
+    Dm,
+}
+
+impl Board {
+    const fn reactions(self) -> &'static str {
+        match self {
+            Self::Channel => "message_reactions",
+            Self::Dm => "dm_message_reactions",
+        }
+    }
+
+    pub(crate) const fn messages(self) -> &'static str {
+        match self {
+            Self::Channel => "messages",
+            Self::Dm => "dm_messages",
+        }
+    }
+
+    pub(crate) const fn parent(self) -> &'static str {
+        match self {
+            Self::Channel => "channel_id",
+            Self::Dm => "dm_id",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddOutcome {
@@ -26,23 +56,25 @@ pub enum PinOutcome {
 
 pub async fn add(
     pool: &SqlitePool,
+    board: Board,
     message_id: MessageId,
     user_id: UserId,
     emoji: &str,
 ) -> sqlx::Result<AddOutcome> {
+    let table = board.reactions();
     let mut tx = begin_immediate(pool).await?;
-    let known = sqlx::query_as::<_, (i64,)>(
-        "SELECT user_id FROM message_reactions WHERE message_id = ? AND emoji = ? LIMIT 1",
-    )
+    let known = sqlx::query_as::<_, (i64,)>(&format!(
+        "SELECT user_id FROM {table} WHERE message_id = ? AND emoji = ? LIMIT 1"
+    ))
     .bind(message_id.as_u64() as i64)
     .bind(emoji)
     .fetch_optional(&mut *tx)
     .await?
     .is_some();
     if !known {
-        let (distinct,) = sqlx::query_as::<_, (i64,)>(
-            "SELECT COUNT(DISTINCT emoji) FROM message_reactions WHERE message_id = ?",
-        )
+        let (distinct,) = sqlx::query_as::<_, (i64,)>(&format!(
+            "SELECT COUNT(DISTINCT emoji) FROM {table} WHERE message_id = ?"
+        ))
         .bind(message_id.as_u64() as i64)
         .fetch_one(&mut *tx)
         .await?;
@@ -51,9 +83,9 @@ pub async fn add(
             return Ok(AddOutcome::TooManyEmojis);
         }
     }
-    let inserted = sqlx::query(
-        "INSERT OR IGNORE INTO message_reactions (message_id, user_id, emoji) VALUES (?, ?, ?)",
-    )
+    let inserted = sqlx::query(&format!(
+        "INSERT OR IGNORE INTO {table} (message_id, user_id, emoji) VALUES (?, ?, ?)"
+    ))
     .bind(message_id.as_u64() as i64)
     .bind(user_id.as_u64() as i64)
     .bind(emoji)
@@ -70,13 +102,15 @@ pub async fn add(
 
 pub async fn remove(
     pool: &SqlitePool,
+    board: Board,
     message_id: MessageId,
     user_id: UserId,
     emoji: &str,
 ) -> sqlx::Result<bool> {
-    let deleted = sqlx::query(
-        "DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?",
-    )
+    let table = board.reactions();
+    let deleted = sqlx::query(&format!(
+        "DELETE FROM {table} WHERE message_id = ? AND user_id = ? AND emoji = ?"
+    ))
     .bind(message_id.as_u64() as i64)
     .bind(user_id.as_u64() as i64)
     .bind(emoji)
@@ -87,6 +121,7 @@ pub async fn remove(
 
 pub async fn summaries(
     pool: &SqlitePool,
+    board: Board,
     message_ids: &[MessageId],
     viewer: UserId,
 ) -> sqlx::Result<HashMap<MessageId, Vec<ReactionSummary>>> {
@@ -94,13 +129,14 @@ pub async fn summaries(
     if message_ids.is_empty() {
         return Ok(grouped);
     }
-    let rows = sqlx::query_as::<_, (i64, String, i64, i64)>(
+    let table = board.reactions();
+    let rows = sqlx::query_as::<_, (i64, String, i64, i64)>(&format!(
         "SELECT r.message_id, r.emoji, COUNT(*), MAX(r.user_id = ?)
-         FROM message_reactions r
+         FROM {table} r
          WHERE r.message_id IN (SELECT value FROM json_each(?))
          GROUP BY r.message_id, r.emoji
-         ORDER BY r.message_id, MIN(r.rowid)",
-    )
+         ORDER BY r.message_id, MIN(r.rowid)"
+    ))
     .bind(viewer.as_u64() as i64)
     .bind(id_list(message_ids))
     .fetch_all(pool)
@@ -124,25 +160,75 @@ pub async fn attach(
     viewer: UserId,
 ) -> sqlx::Result<()> {
     let ids: Vec<MessageId> = messages.iter().map(|message| message.id).collect();
-    let mut grouped = summaries(pool, &ids, viewer).await?;
+    let mut grouped = summaries(pool, Board::Channel, &ids, viewer).await?;
     for message in messages {
         message.reactions = grouped.remove(&message.id).unwrap_or_default();
     }
     Ok(())
 }
 
+pub async fn attach_dm(
+    pool: &SqlitePool,
+    messages: &mut [DmMessage],
+    viewer: UserId,
+) -> sqlx::Result<()> {
+    let ids: Vec<MessageId> = messages.iter().map(|message| message.id).collect();
+    let mut grouped = summaries(pool, Board::Dm, &ids, viewer).await?;
+    for message in messages {
+        message.reactions = grouped.remove(&message.id).unwrap_or_default();
+    }
+    Ok(())
+}
+
+pub async fn users(
+    pool: &SqlitePool,
+    board: Board,
+    message_id: MessageId,
+    emoji: &str,
+    limit: i64,
+) -> sqlx::Result<(u32, Vec<User>)> {
+    let table = board.reactions();
+    let (count,) = sqlx::query_as::<_, (i64,)>(&format!(
+        "SELECT COUNT(*) FROM {table} WHERE message_id = ? AND emoji = ?"
+    ))
+    .bind(message_id.as_u64() as i64)
+    .bind(emoji)
+    .fetch_one(pool)
+    .await?;
+    let rows = sqlx::query_as::<_, UserRow>(&format!(
+        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status
+         FROM {table} r
+         JOIN users u ON u.id = r.user_id
+         WHERE r.message_id = ? AND r.emoji = ?
+         ORDER BY r.rowid
+         LIMIT ?"
+    ))
+    .bind(message_id.as_u64() as i64)
+    .bind(emoji)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    Ok((
+        u32::try_from(count).unwrap_or(u32::MAX),
+        rows.into_iter().map(map_user).collect(),
+    ))
+}
+
 pub async fn set_pinned(
     pool: &SqlitePool,
-    channel_id: ChannelId,
+    board: Board,
+    parent_id: ChannelId,
     message_id: MessageId,
     pinned: bool,
 ) -> sqlx::Result<PinOutcome> {
+    let table = board.messages();
+    let parent = board.parent();
     let mut tx = begin_immediate(pool).await?;
-    let current = sqlx::query_as::<_, (i32,)>(
-        "SELECT pinned FROM messages WHERE id = ? AND channel_id = ? AND deleted = 0",
-    )
+    let current = sqlx::query_as::<_, (i32,)>(&format!(
+        "SELECT pinned FROM {table} WHERE id = ? AND {parent} = ? AND deleted = 0"
+    ))
     .bind(message_id.as_u64() as i64)
-    .bind(channel_id.as_u64() as i64)
+    .bind(parent_id.as_u64() as i64)
     .fetch_optional(&mut *tx)
     .await?;
     let Some((current,)) = current else {
@@ -154,10 +240,10 @@ pub async fn set_pinned(
         return Ok(PinOutcome::Unchanged);
     }
     if pinned {
-        let (count,) = sqlx::query_as::<_, (i64,)>(
-            "SELECT COUNT(*) FROM messages WHERE channel_id = ? AND pinned = 1 AND deleted = 0",
-        )
-        .bind(channel_id.as_u64() as i64)
+        let (count,) = sqlx::query_as::<_, (i64,)>(&format!(
+            "SELECT COUNT(*) FROM {table} WHERE {parent} = ? AND pinned = 1 AND deleted = 0"
+        ))
+        .bind(parent_id.as_u64() as i64)
         .fetch_one(&mut *tx)
         .await?;
         if count >= MAX_PINS {
@@ -165,7 +251,7 @@ pub async fn set_pinned(
             return Ok(PinOutcome::LimitReached);
         }
     }
-    sqlx::query("UPDATE messages SET pinned = ? WHERE id = ?")
+    sqlx::query(&format!("UPDATE {table} SET pinned = ? WHERE id = ?"))
         .bind(pinned)
         .bind(message_id.as_u64() as i64)
         .execute(&mut *tx)
@@ -175,14 +261,29 @@ pub async fn set_pinned(
 }
 
 pub async fn list_pinned(pool: &SqlitePool, channel_id: ChannelId) -> sqlx::Result<Vec<Message>> {
-    let rows = sqlx::query_as::<_, MessageRow>(
-        "SELECT id, channel_id, author_id, content, edited, reply_to, pinned FROM messages
+    let rows = sqlx::query_as::<_, MessageRow>(&format!(
+        "SELECT {MESSAGE_COLUMNS} FROM messages
          WHERE channel_id = ? AND pinned = 1 AND deleted = 0
-         ORDER BY id DESC LIMIT ?",
-    )
+         ORDER BY id DESC LIMIT ?"
+    ))
     .bind(channel_id.as_u64() as i64)
     .bind(MAX_PINS)
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(map_message).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_board_names_its_own_tables() {
+        assert_eq!(Board::Channel.reactions(), "message_reactions");
+        assert_eq!(Board::Channel.messages(), "messages");
+        assert_eq!(Board::Channel.parent(), "channel_id");
+        assert_eq!(Board::Dm.reactions(), "dm_message_reactions");
+        assert_eq!(Board::Dm.messages(), "dm_messages");
+        assert_eq!(Board::Dm.parent(), "dm_id");
+    }
 }

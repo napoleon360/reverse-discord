@@ -9,6 +9,7 @@ description = "SQLite persistence (WAL) and repositories."
 anyhow.workspace = true
 chrono.workspace = true
 rcord-proto.workspace = true
+serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

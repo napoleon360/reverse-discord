@@ -1,10 +1,22 @@
+import type { Id } from "./api";
+
+export type MentionTarget = "user" | "role" | "everyone";
+
 export type InlineNode =
   | { kind: "text"; text: string }
   | { kind: "bold" | "italic" | "underline" | "strike"; children: InlineNode[] }
   | { kind: "spoiler"; id: number; children: InlineNode[] }
   | { kind: "code"; text: string }
   | { kind: "link"; url: string; text: string }
-  | { kind: "mention"; name: string; self: boolean };
+  | {
+      kind: "mention";
+      target: MentionTarget;
+      id: Id | null;
+      label: string;
+      color: string | null;
+      self: boolean;
+    }
+  | { kind: "channel"; id: Id; name: string };
 
 export type BlockNode =
   | { kind: "paragraph"; children: InlineNode[] }
@@ -25,10 +37,37 @@ export type ParsedMessage = {
   spoilers: number;
 };
 
+export type MentionLabel = { label: string; color: string | null };
+
 export type MarkdownContext = {
-  mentionable: ReadonlySet<string>;
-  self: string | null;
+  users: ReadonlyMap<Id, MentionLabel>;
+  roles: ReadonlyMap<Id, MentionLabel>;
+  channels: ReadonlyMap<Id, string>;
+  everyone: boolean;
+  selfId: Id | null;
+  selfRoleIds: ReadonlySet<Id>;
 };
+
+export type TokenLabels = {
+  user: (id: Id) => string | null;
+  role: (id: Id) => string | null;
+  channel: (id: Id) => string | null;
+};
+
+export type DirectoryUser = { id: Id; username: string; label: string };
+
+export type DirectoryRole = { id: Id; name: string; color: string | null };
+
+export type DirectoryChannel = { id: Id; name: string };
+
+export type MentionDirectory = {
+  users: DirectoryUser[];
+  roles: DirectoryRole[];
+  channels: DirectoryChannel[];
+  everyone: boolean;
+};
+
+export type MentionQuery = { trigger: "@" | "#"; start: number; query: string };
 
 type ParseState = {
   context: MarkdownContext;
@@ -43,6 +82,8 @@ type Delimiter = { mark: string; kind: WrapKind };
 
 type Match = { node: InlineNode; end: number };
 
+type Replacement = { token: string; end: number };
+
 const DELIMITERS: readonly Delimiter[] = [
   { mark: "**", kind: "bold" },
   { mark: "__", kind: "underline" },
@@ -52,15 +93,46 @@ const DELIMITERS: readonly Delimiter[] = [
   { mark: "_", kind: "italic" },
 ];
 
-const ESCAPABLE = "\\*_~|`>@";
+const ESCAPABLE = "\\*_~|`>@<#";
 const FENCE = /```(?:([A-Za-z0-9_+#.-]{1,24})\n)?([\s\S]*?)```/g;
+const CODE_SPAN = /```[\s\S]*?```|`[^`\n]+`/g;
 const URL_PATTERN = /https?:\/\/[^\s<>"'`|]+/y;
-const MENTION_PATTERN = /@([\p{L}\p{N}_.-]{2,32})/uy;
+const USER_TOKEN = /<@(\d{1,20})>/y;
+const ROLE_TOKEN = /<@&(\d{1,20})>/y;
+const CHANNEL_TOKEN = /<#(\d{1,20})>/y;
+const ANY_TOKEN = /<(@&|@|#)(\d{1,20})>/g;
+const BROADCAST = /@(everyone|here)(?![\p{L}\p{N}_])/uy;
+const USERNAME_RUN = /[\p{L}\p{N}_.-]{2,32}/uy;
+const QUERY_PATTERN = /^[\p{L}\p{N}_.-]{0,32}$/u;
 const WORD_CHARACTER = /[\p{L}\p{N}_]/u;
 const IMAGE_EXTENSION = /\.(png|jpe?g|gif|webp|avif)$/i;
 const TRAILING_PUNCTUATION = /[.,;:!?'")\]]+$/;
+const BROADCAST_NAMES: readonly string[] = ["everyone", "here"];
 const MAX_DEPTH = 6;
 const MAX_PREVIEWS = 4;
+const QUERY_LOOKBEHIND = 33;
+
+export const PLAIN_CONTEXT: MarkdownContext = {
+  users: new Map(),
+  roles: new Map(),
+  channels: new Map(),
+  everyone: false,
+  selfId: null,
+  selfRoleIds: new Set(),
+};
+
+export const NO_LABELS: TokenLabels = {
+  user: () => null,
+  role: () => null,
+  channel: () => null,
+};
+
+export const EMPTY_DIRECTORY: MentionDirectory = {
+  users: [],
+  roles: [],
+  channels: [],
+  everyone: false,
+};
 
 export function safeHttpUrl(raw: string | null | undefined): string | null {
   if (typeof raw !== "string" || raw.trim() === "") {
@@ -127,30 +199,83 @@ function matchLink(source: string, index: number, state: ParseState): Match | nu
   return { node: { kind: "link", url: href, text }, end: index + text.length };
 }
 
-function matchMention(source: string, index: number, state: ParseState): Match | null {
-  if (isWordCharacter(source[index - 1])) {
+function matchToken(source: string, index: number, state: ParseState): Match | null {
+  const { context } = state;
+  USER_TOKEN.lastIndex = index;
+  const user = USER_TOKEN.exec(source);
+  if (user !== null) {
+    const known = context.users.get(user[1]);
+    if (known === undefined) {
+      return null;
+    }
+    const self = context.selfId !== null && user[1] === context.selfId;
+    state.mentionsSelf = state.mentionsSelf || self;
+    return {
+      node: {
+        kind: "mention",
+        target: "user",
+        id: user[1],
+        label: known.label,
+        color: known.color,
+        self,
+      },
+      end: index + user[0].length,
+    };
+  }
+  ROLE_TOKEN.lastIndex = index;
+  const role = ROLE_TOKEN.exec(source);
+  if (role !== null) {
+    const known = context.roles.get(role[1]);
+    if (known === undefined) {
+      return null;
+    }
+    const self = context.selfRoleIds.has(role[1]);
+    state.mentionsSelf = state.mentionsSelf || self;
+    return {
+      node: {
+        kind: "mention",
+        target: "role",
+        id: role[1],
+        label: known.label,
+        color: known.color,
+        self,
+      },
+      end: index + role[0].length,
+    };
+  }
+  CHANNEL_TOKEN.lastIndex = index;
+  const channel = CHANNEL_TOKEN.exec(source);
+  if (channel === null) {
     return null;
   }
-  MENTION_PATTERN.lastIndex = index;
-  const found = MENTION_PATTERN.exec(source);
+  const name = context.channels.get(channel[1]);
+  if (name === undefined) {
+    return null;
+  }
+  return { node: { kind: "channel", id: channel[1], name }, end: index + channel[0].length };
+}
+
+function matchBroadcast(source: string, index: number, state: ParseState): Match | null {
+  if (!state.context.everyone || isWordCharacter(source[index - 1])) {
+    return null;
+  }
+  BROADCAST.lastIndex = index;
+  const found = BROADCAST.exec(source);
   if (found === null) {
     return null;
   }
-  let name = found[1];
-  while (name.length >= 2 && !state.context.mentionable.has(name.toLowerCase())) {
-    const last = name[name.length - 1];
-    if (last !== "." && last !== "-") {
-      return null;
-    }
-    name = name.slice(0, -1);
-  }
-  const key = name.toLowerCase();
-  if (!state.context.mentionable.has(key)) {
-    return null;
-  }
-  const self = state.context.self !== null && key === state.context.self;
-  state.mentionsSelf = state.mentionsSelf || self;
-  return { node: { kind: "mention", name, self }, end: index + 1 + name.length };
+  state.mentionsSelf = true;
+  return {
+    node: {
+      kind: "mention",
+      target: "everyone",
+      id: null,
+      label: found[1],
+      color: null,
+      self: true,
+    },
+    end: index + found[0].length,
+  };
 }
 
 function validSpan(source: string, start: number, close: number, delimiter: Delimiter): boolean {
@@ -214,8 +339,11 @@ function matchAt(source: string, index: number, state: ParseState, depth: number
   if (character === "h") {
     return matchLink(source, index, state);
   }
+  if (character === "<") {
+    return matchToken(source, index, state);
+  }
   if (character === "@") {
-    return matchMention(source, index, state);
+    return matchBroadcast(source, index, state);
   }
   if (depth < MAX_DEPTH && "*_~|".includes(character)) {
     return matchDelimiter(source, index, state, depth);
@@ -311,12 +439,150 @@ export function parseMessage(content: string, context: MarkdownContext): ParsedM
   };
 }
 
-export function plainExcerpt(content: string, limit = 120): string {
-  const flattened = content
-    .replace(/```[\s\S]*?```/g, " [code] ")
-    .replace(/\|\|[\s\S]*?\|\|/g, " [spoiler] ")
+function mapOutsideCode(content: string, transform: (segment: string) => string): string {
+  let result = "";
+  let cursor = 0;
+  for (const span of content.matchAll(CODE_SPAN)) {
+    const start = span.index ?? 0;
+    result += transform(content.slice(cursor, start)) + span[0];
+    cursor = start + span[0].length;
+  }
+  return result + transform(content.slice(cursor));
+}
+
+function readableSegment(segment: string, labels: TokenLabels): string {
+  return segment.replace(ANY_TOKEN, (token: string, sigil: string, id: string) => {
+    if (sigil === "#") {
+      const channel = labels.channel(id);
+      return channel === null ? token : `#${channel}`;
+    }
+    const name = sigil === "@" ? labels.user(id) : labels.role(id);
+    return name === null ? token : `@${name}`;
+  });
+}
+
+export function readableText(content: string, labels: TokenLabels): string {
+  return mapOutsideCode(content, (segment) => readableSegment(segment, labels));
+}
+
+export function plainExcerpt(content: string, limit = 120, labels: TokenLabels = NO_LABELS): string {
+  const flattened = readableSegment(
+    content.replace(/```[\s\S]*?```/g, " [code] ").replace(/\|\|[\s\S]*?\|\|/g, " [spoiler] "),
+    labels,
+  )
     .replace(/\s+/g, " ")
     .trim();
   const characters = Array.from(flattened);
   return characters.length > limit ? `${characters.slice(0, limit).join("")}…` : flattened;
+}
+
+function startsWithName(rest: string, name: string): boolean {
+  if (name === "" || rest.length < name.length) {
+    return false;
+  }
+  const head = rest.slice(0, name.length);
+  return head.toLowerCase() === name.toLowerCase() && !isWordCharacter(rest[name.length]);
+}
+
+function byLongestName<T extends { name: string }>(entries: T[]): T[] {
+  return [...entries].sort((left, right) => right.name.length - left.name.length);
+}
+
+function namedMention(
+  segment: string,
+  index: number,
+  roles: DirectoryRole[],
+  users: ReadonlyMap<string, Id>,
+): Replacement | null {
+  const rest = segment.slice(index + 1);
+  if (BROADCAST_NAMES.some((name) => startsWithName(rest, name))) {
+    return null;
+  }
+  for (const role of roles) {
+    if (startsWithName(rest, role.name)) {
+      return { token: `<@&${role.id}>`, end: index + 1 + role.name.length };
+    }
+  }
+  USERNAME_RUN.lastIndex = index + 1;
+  const found = USERNAME_RUN.exec(segment);
+  if (found === null) {
+    return null;
+  }
+  let name = found[0];
+  while (name.length >= 2) {
+    const id = users.get(name.toLowerCase());
+    if (id !== undefined) {
+      return { token: `<@${id}>`, end: index + 1 + name.length };
+    }
+    const last = name[name.length - 1];
+    if (last !== "." && last !== "-" && last !== "_") {
+      return null;
+    }
+    name = name.slice(0, -1);
+  }
+  return null;
+}
+
+function namedChannel(
+  segment: string,
+  index: number,
+  channels: DirectoryChannel[],
+): Replacement | null {
+  const rest = segment.slice(index + 1);
+  for (const channel of channels) {
+    if (startsWithName(rest, channel.name)) {
+      return { token: `<#${channel.id}>`, end: index + 1 + channel.name.length };
+    }
+  }
+  return null;
+}
+
+export function tokenizeMentions(text: string, directory: MentionDirectory): string {
+  const roles = byLongestName(directory.roles);
+  const channels = byLongestName(directory.channels);
+  const users = new Map(directory.users.map((user) => [user.username.toLowerCase(), user.id]));
+  if (roles.length === 0 && channels.length === 0 && users.size === 0) {
+    return text;
+  }
+  return mapOutsideCode(text, (segment) => {
+    let output = "";
+    let index = 0;
+    while (index < segment.length) {
+      const character = segment[index];
+      const previous = segment[index - 1];
+      const free = previous !== "\\" && !isWordCharacter(previous);
+      const replaced =
+        free && character === "@"
+          ? namedMention(segment, index, roles, users)
+          : free && character === "#"
+            ? namedChannel(segment, index, channels)
+            : null;
+      if (replaced === null) {
+        output += character;
+        index += 1;
+      } else {
+        output += replaced.token;
+        index = replaced.end;
+      }
+    }
+    return output;
+  });
+}
+
+export function mentionQuery(text: string, caret: number): MentionQuery | null {
+  const floor = Math.max(caret - QUERY_LOOKBEHIND, 0);
+  for (let index = caret - 1; index >= floor; index -= 1) {
+    const character = text[index];
+    if (character === "@" || character === "#") {
+      const query = text.slice(index + 1, caret);
+      if (isWordCharacter(text[index - 1]) || !QUERY_PATTERN.test(query)) {
+        return null;
+      }
+      return { trigger: character, start: index, query };
+    }
+    if (/\s/.test(character)) {
+      return null;
+    }
+  }
+  return null;
 }

@@ -1,16 +1,22 @@
 use crate::gateway::PresenceStatus;
-use crate::ids::{ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
+use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
 use crate::patch::nullable;
 use crate::permissions::Permissions;
-use crate::rest::{Message, User};
+use crate::rest::{Attachment, Message, User};
 use serde::{Deserialize, Serialize};
 
 pub const REACTION_ADD: &str = "REACTION_ADD";
 pub const REACTION_REMOVE: &str = "REACTION_REMOVE";
 pub const DM_MESSAGE_CREATE: &str = "DM_MESSAGE_CREATE";
+pub const DM_MESSAGE_UPDATE: &str = "DM_MESSAGE_UPDATE";
+pub const DM_MESSAGE_DELETE: &str = "DM_MESSAGE_DELETE";
+pub const DM_REACTION_ADD: &str = "DM_REACTION_ADD";
+pub const DM_REACTION_REMOVE: &str = "DM_REACTION_REMOVE";
+pub const DM_PINS_UPDATE: &str = "DM_PINS_UPDATE";
 pub const FRIEND_UPDATE: &str = "FRIEND_UPDATE";
 pub const VOICE_SPEAKING: &str = "VOICE_SPEAKING";
 pub const CHANNEL_PINS_UPDATE: &str = "CHANNEL_PINS_UPDATE";
+pub const REACTION_USERS_MAX: usize = 100;
 
 pub const BIO_MAX_CHARS: usize = 190;
 pub const CUSTOM_STATUS_MAX_CHARS: usize = 128;
@@ -106,11 +112,54 @@ pub struct DmMessage {
     pub content: String,
     #[serde(default)]
     pub edited: bool,
+    #[serde(default)]
+    pub reply_to: Option<MessageId>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub reactions: Vec<ReactionSummary>,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub mentions: Vec<User>,
+    #[serde(default)]
+    pub mention_roles: Vec<RoleId>,
+    #[serde(default)]
+    pub mention_everyone: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+impl DmMessage {
+    pub fn plain(
+        id: MessageId,
+        dm_id: ChannelId,
+        author_id: UserId,
+        content: impl Into<String>,
+    ) -> Self {
+        Self {
+            id,
+            dm_id,
+            author_id,
+            content: content.into(),
+            edited: false,
+            reply_to: None,
+            pinned: false,
+            reactions: Vec::new(),
+            attachments: Vec::new(),
+            mentions: Vec::new(),
+            mention_roles: Vec::new(),
+            mention_everyone: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateDmMessageRequest {
+    #[serde(default)]
     pub content: String,
+    #[serde(default, alias = "reply_to_id")]
+    pub reply_to: Option<MessageId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachment_ids: Vec<AttachmentId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -120,11 +169,81 @@ pub struct DmMessageCreateEvent {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DmMessageUpdateEvent {
+    pub id: MessageId,
+    pub dm_id: ChannelId,
+    pub content: String,
+    #[serde(default)]
+    pub mentions: Vec<User>,
+    #[serde(default)]
+    pub mention_everyone: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DmMessageDeleteEvent {
+    pub id: MessageId,
+    pub dm_id: ChannelId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DmReactionEvent {
+    pub dm_id: ChannelId,
+    pub message_id: MessageId,
+    pub user_id: UserId,
+    pub emoji: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DmPinsUpdateEvent {
+    pub dm_id: ChannelId,
+    pub message_id: MessageId,
+    pub pinned: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadState {
+    pub channel_id: ChannelId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+    #[serde(default)]
+    pub last_read_message_id: Option<MessageId>,
+    #[serde(default)]
+    pub last_message_id: Option<MessageId>,
+    #[serde(default)]
+    pub mention_count: u32,
+    #[serde(default)]
+    pub unread_count: u32,
+}
+
+impl ReadState {
+    pub fn is_unread(&self) -> bool {
+        match (self.last_message_id, self.last_read_message_id) {
+            (Some(last), Some(read)) => last > read,
+            (Some(_), None) => true,
+            (None, _) => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AckRequest {
+    #[serde(default)]
+    pub message_id: Option<MessageId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReactionSummary {
     pub emoji: String,
     pub count: u32,
     #[serde(default)]
     pub me: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactionUsers {
+    pub emoji: String,
+    pub count: u32,
+    pub users: Vec<User>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -402,6 +521,152 @@ mod tests {
         let numeric: SearchQuery =
             serde_json::from_value(json!({ "q": "rust", "channel_id": 7 })).expect("numeric id");
         assert_eq!(numeric.channel_id, Some(ChannelId::from_u64(7)));
+    }
+
+    #[test]
+    fn direct_messages_carry_the_same_rich_fields_as_channel_messages() {
+        let legacy: DmMessage = serde_json::from_value(json!({
+            "id": "5",
+            "dm_id": "2",
+            "author_id": "7",
+            "content": "salut"
+        }))
+        .expect("message without the enriched fields");
+        assert_eq!(
+            legacy,
+            DmMessage::plain(
+                MessageId::from_u64(5),
+                ChannelId::from_u64(2),
+                UserId::from_u64(7),
+                "salut"
+            )
+        );
+        let wire = serde_json::to_value(&legacy).expect("message json");
+        for field in ["reactions", "attachments", "mentions", "mention_roles"] {
+            assert_eq!(wire[field], json!([]), "{field}");
+        }
+        assert_eq!(wire["reply_to"], json!(null));
+        assert_eq!(wire["pinned"], false);
+        assert_eq!(wire["mention_everyone"], false);
+
+        let reply: CreateDmMessageRequest =
+            serde_json::from_value(json!({ "content": "oui", "reply_to_id": "5" }))
+                .expect("reply with the long field name");
+        assert_eq!(reply.reply_to, Some(MessageId::from_u64(5)));
+        let files: CreateDmMessageRequest =
+            serde_json::from_value(json!({ "reply_to": 5, "attachment_ids": ["9"] }))
+                .expect("attachment only request");
+        assert_eq!(files.content, "");
+        assert_eq!(files.reply_to, Some(MessageId::from_u64(5)));
+        assert_eq!(files.attachment_ids, [AttachmentId::from_u64(9)]);
+    }
+
+    #[test]
+    fn read_states_tell_unread_channels_apart() {
+        let state = |last: Option<u64>, read: Option<u64>| ReadState {
+            channel_id: ChannelId::from_u64(2),
+            guild_id: Some(GuildId::from_u64(1)),
+            last_read_message_id: read.map(MessageId::from_u64),
+            last_message_id: last.map(MessageId::from_u64),
+            mention_count: 0,
+            unread_count: 0,
+        };
+        assert!(!state(None, None).is_unread());
+        assert!(!state(None, Some(4)).is_unread());
+        assert!(state(Some(5), None).is_unread());
+        assert!(state(Some(5), Some(4)).is_unread());
+        assert!(!state(Some(5), Some(5)).is_unread());
+        assert!(!state(Some(5), Some(6)).is_unread());
+
+        assert_eq!(
+            serde_json::to_value(state(Some(5), None)).expect("read state json"),
+            json!({
+                "channel_id": "2",
+                "guild_id": "1",
+                "last_read_message_id": null,
+                "last_message_id": "5",
+                "mention_count": 0,
+                "unread_count": 0
+            })
+        );
+        let direct: ReadState =
+            serde_json::from_value(json!({ "channel_id": "9", "unread_count": 3 }))
+                .expect("direct read state");
+        assert_eq!(direct.guild_id, None);
+        assert_eq!(direct.unread_count, 3);
+        assert_eq!(
+            serde_json::from_value::<AckRequest>(json!({})).expect("empty ack"),
+            AckRequest::default()
+        );
+        assert_eq!(
+            serde_json::from_value::<AckRequest>(json!({ "message_id": "7" }))
+                .expect("targeted ack")
+                .message_id,
+            Some(MessageId::from_u64(7))
+        );
+    }
+
+    #[test]
+    fn direct_message_events_keep_their_wire_shape() {
+        assert_eq!(
+            serde_json::to_value(DmMessageDeleteEvent {
+                id: MessageId::from_u64(5),
+                dm_id: ChannelId::from_u64(2),
+            })
+            .expect("delete json"),
+            json!({ "id": "5", "dm_id": "2" })
+        );
+        assert_eq!(
+            serde_json::to_value(DmReactionEvent {
+                dm_id: ChannelId::from_u64(2),
+                message_id: MessageId::from_u64(5),
+                user_id: UserId::from_u64(7),
+                emoji: "👍".into(),
+            })
+            .expect("reaction json"),
+            json!({ "dm_id": "2", "message_id": "5", "user_id": "7", "emoji": "👍" })
+        );
+        assert_eq!(
+            serde_json::to_value(DmPinsUpdateEvent {
+                dm_id: ChannelId::from_u64(2),
+                message_id: MessageId::from_u64(5),
+                pinned: true,
+            })
+            .expect("pins json"),
+            json!({ "dm_id": "2", "message_id": "5", "pinned": true })
+        );
+        let update = DmMessageUpdateEvent {
+            id: MessageId::from_u64(5),
+            dm_id: ChannelId::from_u64(2),
+            content: "corrigé <@8>".into(),
+            mentions: vec![User::named(UserId::from_u64(8), "bob")],
+            mention_everyone: false,
+        };
+        let wire = serde_json::to_value(&update).expect("update json");
+        assert_eq!(wire["mentions"][0]["username"], "bob");
+        assert_eq!(
+            serde_json::from_value::<DmMessageUpdateEvent>(wire).expect("round trip"),
+            update
+        );
+        let users = ReactionUsers {
+            emoji: "🎉".into(),
+            count: 1,
+            users: vec![User::named(UserId::from_u64(8), "bob")],
+        };
+        assert_eq!(
+            serde_json::to_value(&users).expect("reaction users json")["users"][0]["id"],
+            "8"
+        );
+        for event in [
+            DM_MESSAGE_CREATE,
+            DM_MESSAGE_UPDATE,
+            DM_MESSAGE_DELETE,
+            DM_REACTION_ADD,
+            DM_REACTION_REMOVE,
+            DM_PINS_UPDATE,
+        ] {
+            assert!(event.starts_with("DM_"));
+        }
     }
 
     #[test]

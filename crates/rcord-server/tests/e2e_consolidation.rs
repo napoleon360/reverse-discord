@@ -70,6 +70,8 @@ fn test_config() -> Config {
         stun_servers: Vec::new(),
         gateway_heartbeat_ms: DEFAULT_GATEWAY_HEARTBEAT_MS,
         gateway_event_buffer: DEFAULT_GATEWAY_EVENT_BUFFER,
+        attachment_url_secret: rcord_server::config::random_secret(),
+        attachment_url_ttl_secs: rcord_server::config::DEFAULT_ATTACHMENT_URL_TTL_SECS,
     }
 }
 
@@ -721,6 +723,18 @@ async fn members_leave_and_arrivals_and_departures_are_announced() {
     let created = next_dispatch(&mut bob_ws, "GUILD_CREATE").await;
     assert_eq!(created["d"]["guild"]["id"].snowflake(), Some(guild_id));
     assert_eq!(created["d"]["channels"].as_array().map(Vec::len), Some(2));
+    let present = created["d"]["presences"]
+        .as_array()
+        .expect("presences of the members already there");
+    let alice_presence = present
+        .iter()
+        .find(|entry| entry["user_id"].snowflake() == Some(alice.id))
+        .expect("connected owner listed");
+    assert_eq!(alice_presence["status"], "online");
+    assert_eq!(alice_presence["guild_id"].snowflake(), Some(guild_id));
+    assert!(present
+        .iter()
+        .all(|entry| entry["user_id"].snowflake() != Some(dave.id)));
 
     let (status, role) = server
         .post(

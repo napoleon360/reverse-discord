@@ -12,9 +12,13 @@ const HEARTBEAT_MIN_MS: u64 = 1_000;
 const HEARTBEAT_MAX_MS: u64 = 600_000;
 const EVENT_BUFFER_MIN: usize = 16;
 const EVENT_BUFFER_MAX: usize = 65_536;
+const URL_SECRET_MIN_BYTES: usize = 32;
+const URL_TTL_MIN_SECS: u64 = 60;
+const URL_TTL_MAX_SECS: u64 = 604_800;
 
 pub const DEFAULT_GATEWAY_HEARTBEAT_MS: u64 = 45_000;
 pub const DEFAULT_GATEWAY_EVENT_BUFFER: usize = 1_024;
+pub const DEFAULT_ATTACHMENT_URL_TTL_SECS: u64 = 3_600;
 
 #[derive(Clone)]
 pub struct Config {
@@ -31,6 +35,35 @@ pub struct Config {
     pub stun_servers: Vec<String>,
     pub gateway_heartbeat_ms: u64,
     pub gateway_event_buffer: usize,
+    pub attachment_url_secret: String,
+    pub attachment_url_ttl_secs: u64,
+}
+
+pub fn random_secret() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+
+pub fn resolve_attachment_url_secret(raw: &str) -> anyhow::Result<String> {
+    if raw.is_empty() {
+        return Ok(random_secret());
+    }
+    anyhow::ensure!(
+        raw.len() >= URL_SECRET_MIN_BYTES,
+        "RCORD_ATTACHMENT_URL_SECRET must be empty or at least {URL_SECRET_MIN_BYTES} bytes long"
+    );
+    Ok(raw.to_string())
+}
+
+pub fn parse_attachment_url_ttl(raw: &str) -> anyhow::Result<u64> {
+    let seconds: u64 = raw.trim().parse()?;
+    anyhow::ensure!(
+        (URL_TTL_MIN_SECS..=URL_TTL_MAX_SECS).contains(&seconds),
+        "RCORD_ATTACHMENT_URL_TTL_SECS must be between {URL_TTL_MIN_SECS} and {URL_TTL_MAX_SECS}"
+    );
+    Ok(seconds)
 }
 
 pub fn parse_gateway_heartbeat(raw: &str) -> anyhow::Result<u64> {
@@ -113,6 +146,14 @@ impl Config {
                 "RCORD_GATEWAY_EVENT_BUFFER",
                 &DEFAULT_GATEWAY_EVENT_BUFFER.to_string(),
             ))?,
+            attachment_url_secret: resolve_attachment_url_secret(&env_or(
+                "RCORD_ATTACHMENT_URL_SECRET",
+                "",
+            ))?,
+            attachment_url_ttl_secs: parse_attachment_url_ttl(&env_or(
+                "RCORD_ATTACHMENT_URL_TTL_SECS",
+                &DEFAULT_ATTACHMENT_URL_TTL_SECS.to_string(),
+            ))?,
         })
     }
 }
@@ -152,5 +193,29 @@ mod tests {
         assert!(parse_gateway_event_buffer("15").is_err());
         assert!(parse_gateway_event_buffer("65537").is_err());
         assert!(parse_gateway_event_buffer("-1").is_err());
+    }
+
+    #[test]
+    fn attachment_links_need_a_long_secret_and_a_bounded_lifetime() {
+        let generated = resolve_attachment_url_secret("").expect("generated secret");
+        assert_eq!(generated.len(), 64);
+        assert_ne!(
+            generated,
+            resolve_attachment_url_secret("").expect("another generated secret")
+        );
+        let chosen = "0123456789abcdef0123456789abcdef";
+        assert_eq!(
+            resolve_attachment_url_secret(chosen).expect("chosen secret"),
+            chosen
+        );
+        assert!(resolve_attachment_url_secret("too short").is_err());
+        assert_eq!(
+            parse_attachment_url_ttl(&DEFAULT_ATTACHMENT_URL_TTL_SECS.to_string()).ok(),
+            Some(3_600)
+        );
+        assert_eq!(parse_attachment_url_ttl(" 60 ").ok(), Some(60));
+        assert!(parse_attachment_url_ttl("59").is_err());
+        assert!(parse_attachment_url_ttl("604801").is_err());
+        assert!(parse_attachment_url_ttl("bientôt").is_err());
     }
 }
