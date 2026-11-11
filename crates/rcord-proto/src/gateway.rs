@@ -1,6 +1,26 @@
-use crate::ids::{ChannelId, GuildId, MessageId, UserId};
-use crate::rest::{Channel, Guild};
+use crate::ids::{ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
+use crate::permissions::Permissions;
+use crate::rest::{Channel, Guild, User};
+use crate::social::{ChannelOverwrite, OverwriteTarget};
 use serde::{Deserialize, Serialize};
+
+pub const GUILD_UPDATE: &str = "GUILD_UPDATE";
+pub const GUILD_DELETE: &str = "GUILD_DELETE";
+pub const GUILD_MEMBER_ADD: &str = "GUILD_MEMBER_ADD";
+pub const GUILD_MEMBER_REMOVE: &str = "GUILD_MEMBER_REMOVE";
+pub const GUILD_MEMBER_UPDATE: &str = "GUILD_MEMBER_UPDATE";
+pub const GUILD_ROLE_CREATE: &str = "GUILD_ROLE_CREATE";
+pub const GUILD_ROLE_UPDATE: &str = "GUILD_ROLE_UPDATE";
+pub const GUILD_ROLE_DELETE: &str = "GUILD_ROLE_DELETE";
+pub const CHANNEL_UPDATE: &str = "CHANNEL_UPDATE";
+pub const CHANNEL_DELETE: &str = "CHANNEL_DELETE";
+pub const CHANNEL_OVERWRITE_UPDATE: &str = "CHANNEL_OVERWRITE_UPDATE";
+pub const CHANNEL_OVERWRITE_DELETE: &str = "CHANNEL_OVERWRITE_DELETE";
+pub const USER_UPDATE: &str = "USER_UPDATE";
+
+pub const CLOSE_HEARTBEAT_TIMEOUT: u16 = 4009;
+pub const CLOSE_SESSION_LAGGED: u16 = 4010;
+pub const HEARTBEAT_TOLERANCE: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -73,6 +93,15 @@ impl GatewayFrame {
         Self {
             op: Opcode::HEARTBEAT,
             d: seq.map(serde_json::Value::from),
+            s: None,
+            t: None,
+        }
+    }
+
+    pub fn reconnect() -> Self {
+        Self {
+            op: Opcode::RECONNECT,
+            d: None,
             s: None,
             t: None,
         }
@@ -228,6 +257,73 @@ pub struct TypingStartEvent {
     pub user_id: UserId,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildDeleteEvent {
+    pub id: GuildId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildMemberAddEvent {
+    pub guild_id: GuildId,
+    pub user: User,
+    pub status: PresenceStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildMemberRemoveEvent {
+    pub guild_id: GuildId,
+    pub user_id: UserId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildMemberUpdateEvent {
+    pub guild_id: GuildId,
+    pub user_id: UserId,
+    pub role_ids: Vec<RoleId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildRoleDeleteEvent {
+    pub guild_id: GuildId,
+    pub role_id: RoleId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelDeleteEvent {
+    pub id: ChannelId,
+    pub guild_id: GuildId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelOverwriteUpdateEvent {
+    pub guild_id: GuildId,
+    pub channel_id: ChannelId,
+    pub target_id: Snowflake,
+    pub target_kind: OverwriteTarget,
+    pub allow: Permissions,
+    pub deny: Permissions,
+}
+
+impl ChannelOverwriteUpdateEvent {
+    pub fn new(guild_id: GuildId, overwrite: &ChannelOverwrite) -> Self {
+        Self {
+            guild_id,
+            channel_id: overwrite.channel_id,
+            target_id: overwrite.target_id,
+            target_kind: overwrite.target_kind,
+            allow: overwrite.allow,
+            deny: overwrite.deny,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelOverwriteDeleteEvent {
+    pub guild_id: GuildId,
+    pub channel_id: ChannelId,
+    pub target_id: Snowflake,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,7 +332,7 @@ mod tests {
     #[test]
     fn voice_signals_are_flattened_next_to_the_peer_id() {
         let request: VoiceSignalRequest =
-            serde_json::from_value(json!({ "user_id": 5, "kind": "offer", "sdp": "v=0" }))
+            serde_json::from_value(json!({ "user_id": "5", "kind": "offer", "sdp": "v=0" }))
                 .expect("offer request");
         assert_eq!(request.user_id, UserId::from_u64(5));
         assert_eq!(request.signal, VoiceSignal::Offer { sdp: "v=0".into() });
@@ -265,12 +361,121 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&event).expect("answer event"),
-            json!({ "guild_id": 1, "channel_id": 2, "user_id": 3, "kind": "answer", "sdp": "v=0" })
+            json!({
+                "guild_id": "1",
+                "channel_id": "2",
+                "user_id": "3",
+                "kind": "answer",
+                "sdp": "v=0"
+            })
         );
         assert!(serde_json::from_value::<VoiceSignalRequest>(
             json!({ "user_id": 5, "kind": "restart", "sdp": "v=0" })
         )
         .is_err());
+        assert!(serde_json::from_value::<VoiceSignalRequest>(
+            json!({ "user_id": "five", "kind": "offer", "sdp": "v=0" })
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn consolidation_events_keep_their_wire_shape() {
+        let joined = GuildMemberAddEvent {
+            guild_id: GuildId::from_u64(1),
+            user: User::named(UserId::from_u64(9), "bob"),
+            status: PresenceStatus::Online,
+        };
+        let wire = serde_json::to_value(&joined).expect("member add json");
+        assert_eq!(wire["guild_id"], "1");
+        assert_eq!(wire["user"]["id"], "9");
+        assert_eq!(wire["status"], "online");
+        assert_eq!(
+            serde_json::to_value(GuildMemberRemoveEvent {
+                guild_id: GuildId::from_u64(1),
+                user_id: UserId::from_u64(9),
+            })
+            .expect("member remove json"),
+            json!({ "guild_id": "1", "user_id": "9" })
+        );
+        assert_eq!(
+            serde_json::to_value(GuildMemberUpdateEvent {
+                guild_id: GuildId::from_u64(1),
+                user_id: UserId::from_u64(9),
+                role_ids: vec![RoleId::from_u64(4), RoleId::from_u64(5)],
+            })
+            .expect("member update json"),
+            json!({ "guild_id": "1", "user_id": "9", "role_ids": ["4", "5"] })
+        );
+        assert_eq!(
+            serde_json::to_value(GuildDeleteEvent {
+                id: GuildId::from_u64(1)
+            })
+            .expect("guild delete json"),
+            json!({ "id": "1" })
+        );
+        assert_eq!(
+            serde_json::to_value(ChannelDeleteEvent {
+                id: ChannelId::from_u64(2),
+                guild_id: GuildId::from_u64(1),
+            })
+            .expect("channel delete json"),
+            json!({ "id": "2", "guild_id": "1" })
+        );
+        assert_eq!(
+            serde_json::to_value(GuildRoleDeleteEvent {
+                guild_id: GuildId::from_u64(1),
+                role_id: RoleId::from_u64(4),
+            })
+            .expect("role delete json"),
+            json!({ "guild_id": "1", "role_id": "4" })
+        );
+        let overwrite = ChannelOverwrite {
+            channel_id: ChannelId::from_u64(2),
+            target_id: Snowflake::from_u64(1),
+            target_kind: OverwriteTarget::Role,
+            allow: Permissions::empty(),
+            deny: Permissions::SEND_MESSAGES,
+        };
+        assert_eq!(
+            serde_json::to_value(ChannelOverwriteUpdateEvent::new(
+                GuildId::from_u64(1),
+                &overwrite
+            ))
+            .expect("overwrite update json"),
+            json!({
+                "guild_id": "1",
+                "channel_id": "2",
+                "target_id": "1",
+                "target_kind": "role",
+                "allow": 0,
+                "deny": 2
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(ChannelOverwriteDeleteEvent {
+                guild_id: GuildId::from_u64(1),
+                channel_id: ChannelId::from_u64(2),
+                target_id: Snowflake::from_u64(9),
+            })
+            .expect("overwrite delete json"),
+            json!({ "guild_id": "1", "channel_id": "2", "target_id": "9" })
+        );
+    }
+
+    #[test]
+    fn reconnect_frames_carry_no_payload_and_close_codes_are_private_use() {
+        let frame = GatewayFrame::reconnect();
+        assert_eq!(frame.op, Opcode::RECONNECT);
+        assert_eq!(
+            serde_json::to_value(&frame).expect("reconnect json"),
+            json!({ "op": 7 })
+        );
+        for code in [CLOSE_HEARTBEAT_TIMEOUT, CLOSE_SESSION_LAGGED] {
+            assert!((4000..5000).contains(&code));
+        }
+        assert_ne!(CLOSE_HEARTBEAT_TIMEOUT, CLOSE_SESSION_LAGGED);
+        assert_eq!(HEARTBEAT_TOLERANCE, 2);
     }
 
     #[test]

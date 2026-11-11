@@ -1,6 +1,7 @@
 pub mod error;
 pub mod gateway;
 pub mod ids;
+mod patch;
 pub mod permissions;
 pub mod rest;
 pub mod social;

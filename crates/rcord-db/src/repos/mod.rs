@@ -11,6 +11,9 @@ pub mod search;
 pub mod sessions;
 pub mod users;
 
+#[cfg(test)]
+mod database_tests;
+
 use rcord_proto::ids::Snowflake;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { safeHttpUrl } from "../lib/markdown";
   import { acceptInvite, addGuild, app, selectGuild, showHome } from "../lib/store";
 
   let panelOpen = $state(false);
@@ -75,16 +76,22 @@
   {/if}
 
   {#each $app.guilds as guild (guild.id)}
+    {@const icon = safeHttpUrl(guild.icon_url)}
     <button
       type="button"
       class="guild"
       class:active={!homeActive && guild.id === $app.activeGuildId}
+      class:pictured={icon !== null}
       title={guild.name}
       aria-label={guild.name}
       aria-pressed={!homeActive && guild.id === $app.activeGuildId}
       onclick={() => void selectGuild(guild.id)}
     >
-      {initials(guild.name)}
+      {#if icon}
+        <img src={icon} alt="" loading="lazy" referrerpolicy="no-referrer" />
+      {:else}
+        {initials(guild.name)}
+      {/if}
     </button>
   {/each}
 
@@ -155,6 +162,16 @@
   }
   .guild.home {
     font-size: 20px;
+  }
+  .guild.pictured {
+    padding: 0;
+    overflow: hidden;
+  }
+  .guild img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
   }
   .count {
     position: absolute;

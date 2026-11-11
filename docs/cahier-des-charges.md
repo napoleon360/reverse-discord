@@ -96,6 +96,7 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 - **Priorité.** P1 : indispensable à la version 1.0. P2 : attendue en 1.0, peut glisser en 1.1 si le temps manque. P3 : souhaitable, réalisée seulement si les P1 et P2 sont terminées.
 - **État au 11 novembre 2026.** Fait : code présent et exécuté. Écrit : code présent, tests écrits mais pas encore exécutés. Partiel : une partie seulement existe. À faire : rien n’existe. Le détail vit dans `ETAT_PROJET.md` ; cette colonne n’est pas tenue à jour au fil de l’eau.
 - **Relevé du 11 novembre 2026.** `cargo test --workspace` a été exécuté par l’auteur sur le commit `fb242d9`, sous Windows : 174 tests passés, 0 échec. Les exigences de la passe « fonctionnalités sociales », notées « Écrit » jusque-là, passent donc à « Fait » ; une parenthèse garde ce qui reste à couvrir.
+- **Relevé de fin de jalon J1, 11 novembre 2026.** Les exigences de J1 (F-SRV-02 à 04, F-CHAN-02, F-ROLE-02, N-FIAB-01 à 03) et les décisions D4 et D5 sont réalisées : 228 tests passés, interface essayée dans Chrome contre le vrai serveur (51 contrôles). Le défaut de permission relevé pendant le jalon sur le gateway (événements de salon non filtrés par `VIEW_CHANNEL`) a été corrigé et testé avant le commit de J1.
 
 ### 4.1 Comptes, sessions, sécurité du compte (F-AUTH)
 
@@ -127,9 +128,9 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | Id | Exigence | Prio | État |
 | --- | --- | --- | --- |
 | F-SRV-01 | Créer un serveur, qui reçoit un salon texte et un salon vocal par défaut. | P1 | Fait |
-| F-SRV-02 | Modifier le nom et l’icône ; supprimer le serveur ; transférer la propriété. | P1 | À faire |
-| F-SRV-03 | Invitations à durée et nombre d’usages limités ; liste et révocation des invitations. | P1 | Partiel (pas de liste ni de révocation) |
-| F-SRV-04 | Quitter un serveur. | P1 | À faire |
+| F-SRV-02 | Modifier le nom et l’icône ; supprimer le serveur ; transférer la propriété. | P1 | Fait (l’icône est une URL saisie) |
+| F-SRV-03 | Invitations à durée et nombre d’usages limités ; liste et révocation des invitations. | P1 | Fait |
+| F-SRV-04 | Quitter un serveur. | P1 | Fait |
 | F-SRV-05 | Liste des membres avec rôles et présence, regroupés par rôle affiché séparément. | P1 | Fait |
 | F-SRV-06 | Surnom propre au serveur. | P2 | À faire |
 | F-SRV-07 | Écran d’accueil d’un nouveau membre : règles à accepter, salon d’arrivée. | P3 | À faire |
@@ -139,7 +140,7 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | Id | Exigence | Prio | État |
 | --- | --- | --- | --- |
 | F-CHAN-01 | Salons texte, vocaux et catégories. | P1 | Fait |
-| F-CHAN-02 | Modifier, supprimer, réordonner un salon ; le déplacer dans une catégorie. | P1 | À faire |
+| F-CHAN-02 | Modifier, supprimer, réordonner un salon ; le déplacer dans une catégorie. | P1 | Fait (réordonnancement par boutons, sans glisser-déposer) |
 | F-CHAN-03 | Sujet du salon et mode lent (délai minimal entre deux messages d’un membre). | P2 | À faire |
 | F-CHAN-04 | Permissions propres au salon ou à la catégorie, par rôle ou par membre, héritées par les salons d’une catégorie. | P1 | Fait (sans héritage de catégorie) |
 | F-CHAN-05 | Écran de réglage des permissions d’un salon. | P1 | À faire |
@@ -151,7 +152,7 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | Id | Exigence | Prio | État |
 | --- | --- | --- | --- |
 | F-ROLE-01 | Rôles avec nom, couleur, position, affichage séparé et champ de bits de permissions. | P1 | Fait |
-| F-ROLE-02 | Rôle « tout le monde » réel en base, modifiable, au lieu de la convention actuelle (identifiant de la guilde). | P1 | À faire |
+| F-ROLE-02 | Rôle « tout le monde » réel en base, modifiable, au lieu de la convention actuelle (identifiant de la guilde). | P1 | Fait (le rôle porte l’identifiant de sa guilde ; seules ses permissions se modifient) |
 | F-ROLE-03 | Hiérarchie stricte : on ne gère que les rôles et les membres placés sous son rôle le plus haut ; le propriétaire y échappe. | P1 | Fait |
 | F-ROLE-04 | Permissions vérifiées côté serveur pour chaque action et chaque salon ; l’interface n’affiche que ce qui est permis. | P1 | Fait |
 | F-ROLE-05 | Permissions couvertes : voir, écrire, gérer les messages, joindre des fichiers, réagir, mentionner tout le monde, se connecter, parler, partager son écran, rendre muet, déplacer, expulser, bannir, gérer les salons, les rôles, le serveur, les invitations, voir le journal d’audit, administrateur. | P1 | Partiel |
@@ -279,9 +280,9 @@ Les cibles de la section 1 s’appliquent. S’y ajoutent :
 
 ### 5.2 Fiabilité (N-FIAB)
 
-- N-FIAB-01 : reprise de session du gateway avec rejeu des événements manqués ; repli sur un rechargement complet de l’état si la reprise est refusée.
-- N-FIAB-02 : une connexion gateway sans battement de cœur est fermée après deux intervalles.
-- N-FIAB-03 : un client trop lent pour le flux d’événements est déconnecté proprement et invité à reprendre, sans perte silencieuse.
+- N-FIAB-01 : reprise de session du gateway avec rejeu des événements manqués ; repli sur un rechargement complet de l’état si la reprise est refusée. Fait en J1.
+- N-FIAB-02 : une connexion gateway sans battement de cœur est fermée après deux intervalles. Fait en J1 (code de fermeture 4009).
+- N-FIAB-03 : un client trop lent pour le flux d’événements est déconnecté proprement et invité à reprendre, sans perte silencieuse. Fait en J1 (`Reconnect` puis code de fermeture 4010).
 - N-FIAB-04 : chaque écriture sur plusieurs tables se fait dans une seule transaction.
 - N-FIAB-05 : redémarrage automatique par systemd ; le relais média redémarre seul sans couper le texte.
 - N-FIAB-06 : aucune perte de données après une coupure de courant (SQLite en mode WAL, synchronisation `NORMAL` au minimum).
@@ -412,8 +413,8 @@ Ces décisions découlent de ce que l’existant a appris. L’auteur les a tout
 | D1 | La voix des clients web passe par le SFU ; le pair-à-pair n’est gardé qu’en repli pour deux ou trois personnes. | Validée (jalon J3) | `rcord-voice` adopte str0m (ICE-lite, DTLS-SRTP). Remplace la décision du 11 novembre qui réservait le SFU aux clients natifs. Contrainte posée à la validation : str0m s’utilise avec un backend cryptographique Rust pur ou compatible MSVC, sans aucune installation système externe (ni OpenSSL, ni NASM, ni CMake), pour ne jamais casser la compilation locale sous Windows. Le backend est choisi au début de J3 et retenu seulement si `cargo check --workspace` passe du premier coup sur le poste Windows. |
 | D2 | Abandon du pipeline audio natif (`cpal`, Opus en Rust) au profit de la pile WebRTC du client. | Validée | Les briques audio de `rcord-client-core` (gigue, VAD, AGC) restent dans le dépôt sans être branchées. Le risque « latence audio côté client » baisse. |
 | D3 | L’application de bureau est le client web dans Tauri 2, activée seulement quand sa compilation est fiable sur la machine de développement. | Validée (jalon J7) | Le client web est livré en premier ; le bureau passe en P2. |
-| D4 | Les identifiants passent en chaînes JSON dans la version 1.0 du protocole. | Validée (jalon J1) | Supprime la conversion dans `api.ts` ; rupture de compatibilité à faire avant toute ouverture de l’instance. |
-| D5 | Un rôle « tout le monde » réel en base remplace la convention « identifiant de la guilde ». | Validée (jalon J1) | Nouvelle migration, adaptation de `roles.rs` et des réglages de salon. |
+| D4 | Les identifiants passent en chaînes JSON dans la version 1.0 du protocole. | Validée, appliquée en J1 | La conversion a disparu de `api.ts`. Le serveur émet des chaînes et accepte en entrée une chaîne ou un entier. |
+| D5 | Un rôle « tout le monde » réel en base remplace la convention « identifiant de la guilde ». | Validée, appliquée en J1 | Migration `0008` : une ligne `roles` par guilde, dont l’identifiant est celui de la guilde ; les permissions de départ d’un membre se lisent dans ce rôle et se modifient. |
 | D6 | JSON seul ; MessagePack abandonné sauf mesure contraire. | Validée | Simplifie le protocole et le débogage. |
 | D7 | Les huit choix pris pendant la passe « fonctionnalités sociales » (section 8 de `ETAT_PROJET.md`). | Validée | Ce sont des règles du protocole. Le troisième choix (réglage de salon visant l’identifiant de la guilde, sans rôle « tout le monde » en base) est remplacé par D5 dès J1. |
 
@@ -425,7 +426,7 @@ Ces décisions découlent de ce que l’existant a appris. L’auteur les a tout
 | SFU WebRTC | ICE, DTLS, SRTP, RTCP et TWCC sont complexes | str0m au lieu de tout réécrire ; essai d’abord avec un seul salon et l’audio | Élevé |
 | Backend cryptographique de str0m | Un backend qui exige OpenSSL, NASM ou CMake casserait la compilation sous Windows | Backend Rust pur ou compatible MSVC uniquement (D1) ; `cargo check` sur le poste Windows avant d’adopter la dépendance | Moyen |
 | Congestion et simulcast | Adapter le débit sans coupure ni image figée | TWCC et simulcast ; tests avec tc netem | Élevé |
-| Binaires de test bloqués par intermittence sur le poste Windows | La stratégie de contrôle d’application a déjà bloqué des binaires fraîchement compilés (erreur 4551) | `cargo test --workspace` passe sous Windows depuis le 11 novembre (174 tests) et se lance à la fin de chaque passe ; en cas de blocage, relancer, puis s’appuyer sur la CI Linux ; aucune fonction marquée finie sans test exécuté | Faible |
+| Binaires bloqués par intermittence sur le poste Windows | La stratégie de contrôle d’application bloque au hasard des binaires fraîchement liés (erreur 4551) : binaires de test, `rcord-server.exe`, script de compilation | `cargo test --workspace` se lance à la fin de chaque passe (228 tests passés le 11 novembre) ; un binaire bloqué est relié puis relancé, sans toucher aux réglages de sécurité (procédure dans `ETAT_PROJET.md`, section 10) ; la CI Linux reste le recours ; aucune fonction marquée finie sans test exécuté | Moyen |
 | Travail non vérifié qui s’accumule | Une partie de l’interface n’a été essayée que contre un faux serveur | Premier jalon consacré à la consolidation ; essai de l’interface contre le vrai serveur | Moyen |
 | WebRTC dans la webview Linux | Prise en charge partielle par WebKitGTK | Bureau Windows d’abord ; navigateur sous Linux | Moyen |
 | NAT et UDP bloqué | Beaucoup de box bloquent l’UDP entrant | Port UDP unique, ICE-lite, TURN optionnel, IPv6 | Moyen |
@@ -473,7 +474,7 @@ Les phases 0 à 2 de la version 1.0 sont faites ; les phases 3 (voix) et 5 (durc
 
 | Jalon | Contenu | Livrable | Durée |
 | --- | --- | --- | --- |
-| J1 Consolidation | Exécuter tous les tests et corriger (fait le 11 novembre : 174 passés sur `fb242d9`) ; trancher D1 à D7 (fait le 11 novembre) ; appliquer D4 et D5 ; F-SRV-02 à 04, F-CHAN-02, F-ROLE-02 ; événements gateway manquants (arrivée d’un membre, rôles, profils, réglages de salon) ; N-FIAB-01 à 03. | CI verte avec tests exécutés ; API serveurs et salons complète | 1,5 semaine |
+| J1 Consolidation (réalisé le 11 novembre, 228 tests passés ; reste à relever la CI) | Exécuter tous les tests et corriger ; trancher D1 à D7 ; appliquer D4 et D5 ; F-SRV-02 à 04, F-CHAN-02, F-ROLE-02 ; événements gateway manquants (arrivée d’un membre, rôles, profils, réglages de salon) ; N-FIAB-01 à 03. | CI verte avec tests exécutés ; API serveurs et salons complète | 1,5 semaine |
 | J2 Messagerie complète | F-MSG-04 à 06 et 09, F-SOC-03, F-NOTIF-01 et 02, F-CHAN-05, F-SRCH-04, N-SEC-05 et 06. | Messagerie utilisable au quotidien | 2,5 semaines |
 | J3 Voix par le SFU | str0m dans `rcord-voice` avec un backend cryptographique Rust pur ou compatible MSVC (ni OpenSSL, ni NASM, ni CMake), ICE-lite et DTLS-SRTP sur un port UDP, bascule du client web, F-VOICE-07 à 09, mesures de chiffrement sur le Pi, premier relevé de latence. | Salon vocal de 6 personnes par le SFU | 4 semaines |
 | J4 Partage d’écran | F-STREAM-01 et 02 en 720p30, puis F-STREAM-03 si le temps le permet. | Stream 720p30, puis 1080p30 | 2,5 semaines |

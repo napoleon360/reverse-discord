@@ -296,7 +296,7 @@ mod tests {
         });
         assert_eq!(
             String::from_utf8(joined).unwrap_or_default(),
-            r#"{"op":"JOINED","channel_id":3,"ssrc":77,"peers":2,"session":"00112233445566778899aabbccddeeff"}"#
+            r#"{"op":"JOINED","channel_id":"3","ssrc":77,"peers":2,"session":"00112233445566778899aabbccddeeff"}"#
         );
         let pong = encode_reply(&ControlReply::Pong {
             now_ms: 1_234,

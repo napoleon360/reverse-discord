@@ -1,5 +1,7 @@
 use rcord_proto::gateway::{
-    GatewayFrame, GuildCreateEvent, MessageCreate, MessageDelete, MessageUpdate, Opcode, ReadyEvent,
+    ChannelDeleteEvent, GatewayFrame, GuildCreateEvent, GuildDeleteEvent, MessageCreate,
+    MessageDelete, MessageUpdate, Opcode, ReadyEvent, CHANNEL_DELETE, CHANNEL_UPDATE, GUILD_DELETE,
+    GUILD_UPDATE, USER_UPDATE,
 };
 use rcord_proto::ids::GuildId;
 use rcord_proto::rest::{Channel, Guild, Message, User};
@@ -38,7 +40,11 @@ impl ClientState {
         match frame.t.as_deref() {
             Some("READY") => self.on_ready(frame),
             Some("GUILD_CREATE") => self.on_guild_create(frame),
-            Some("CHANNEL_CREATE") => self.on_channel_create(frame),
+            Some(GUILD_UPDATE) => self.on_guild_update(frame),
+            Some(GUILD_DELETE) => self.on_guild_delete(frame),
+            Some("CHANNEL_CREATE") | Some(CHANNEL_UPDATE) => self.on_channel_upsert(frame),
+            Some(CHANNEL_DELETE) => self.on_channel_delete(frame),
+            Some(USER_UPDATE) => self.on_user_update(frame),
             Some("MESSAGE_CREATE") => self.on_message_create(frame),
             Some("MESSAGE_UPDATE") => self.on_message_update(frame),
             Some("MESSAGE_DELETE") => self.on_message_delete(frame),
@@ -105,12 +111,57 @@ impl ClientState {
         }
     }
 
-    fn on_channel_create(&mut self, frame: &GatewayFrame) {
+    fn on_guild_update(&mut self, frame: &GatewayFrame) {
+        let Some(guild) = payload::<Guild>(frame) else {
+            return;
+        };
+        if let Some(known) = self.guilds.iter_mut().find(|known| known.id == guild.id) {
+            *known = guild;
+        }
+    }
+
+    fn on_guild_delete(&mut self, frame: &GatewayFrame) {
+        let Some(event) = payload::<GuildDeleteEvent>(frame) else {
+            return;
+        };
+        self.guilds.retain(|guild| guild.id != event.id);
+        if let Some(removed) = self.channels.remove(&event.id.as_u64()) {
+            for channel in removed {
+                self.messages.remove(&channel.id.as_u64());
+            }
+        }
+    }
+
+    fn on_channel_upsert(&mut self, frame: &GatewayFrame) {
         let Some(channel) = payload::<Channel>(frame) else {
             return;
         };
         if self.guilds.iter().any(|guild| guild.id == channel.guild_id) {
             self.store_channel(channel);
+        }
+    }
+
+    fn on_channel_delete(&mut self, frame: &GatewayFrame) {
+        let Some(event) = payload::<ChannelDeleteEvent>(frame) else {
+            return;
+        };
+        if let Some(listed) = self.channels.get_mut(&event.guild_id.as_u64()) {
+            listed.retain(|channel| channel.id != event.id);
+            for channel in listed.iter_mut() {
+                if channel.parent_id == Some(event.id) {
+                    channel.parent_id = None;
+                }
+            }
+        }
+        self.messages.remove(&event.id.as_u64());
+    }
+
+    fn on_user_update(&mut self, frame: &GatewayFrame) {
+        let Some(updated) = payload::<User>(frame) else {
+            return;
+        };
+        if self.user.as_ref().is_some_and(|user| user.id == updated.id) {
+            self.user = Some(updated);
         }
     }
 
@@ -212,12 +263,23 @@ mod tests {
 
     fn channel(id: u64, guild_id: u64, name: &str, kind: &str, position: i32) -> serde_json::Value {
         json!({
-            "id": id,
-            "guild_id": guild_id,
+            "id": id.to_string(),
+            "guild_id": guild_id.to_string(),
             "name": name,
             "kind": kind,
             "parent_id": null,
             "position": position
+        })
+    }
+
+    fn child(id: u64, guild_id: u64, parent_id: u64, name: &str) -> serde_json::Value {
+        json!({
+            "id": id.to_string(),
+            "guild_id": guild_id.to_string(),
+            "name": name,
+            "kind": "text",
+            "parent_id": parent_id.to_string(),
+            "position": 0
         })
     }
 
@@ -299,6 +361,159 @@ mod tests {
         assert_eq!(state.guilds.len(), 1);
         assert!(names(&state, 3).is_empty());
         assert_eq!(names(&state, 5), ["lobby"]);
+    }
+
+    #[test]
+    fn guild_and_channel_changes_keep_the_cache_current() {
+        let mut state = ClientState::default();
+        state.apply_dispatch(&dispatch(
+            1,
+            "READY",
+            json!({
+                "session_id": "s1",
+                "resume_gateway_url": "/gateway",
+                "user": { "id": "7", "username": "alice" },
+                "guilds": [
+                    { "id": "3", "name": "HQ", "owner_id": "7", "icon_url": null },
+                    { "id": "4", "name": "Annexe", "owner_id": "9", "icon_url": null }
+                ],
+                "channels": [
+                    channel(30, 3, "Projets", "category", 0),
+                    child(31, 3, 30, "general"),
+                    channel(40, 4, "lobby", "text", 0)
+                ]
+            }),
+        ));
+        state.apply_dispatch(&created(2, 20, "hello"));
+        state.apply_dispatch(&dispatch(
+            3,
+            "MESSAGE_CREATE",
+            json!({
+                "id": "21",
+                "channel_id": "31",
+                "guild_id": "3",
+                "author_id": "7",
+                "content": "dans la catégorie"
+            }),
+        ));
+        assert_eq!(state.messages[&31].len(), 1);
+
+        state.apply_dispatch(&dispatch(
+            4,
+            "GUILD_UPDATE",
+            json!({
+                "id": "3",
+                "name": "Quartier général",
+                "owner_id": "9",
+                "icon_url": "https://cdn.example.org/hq.png"
+            }),
+        ));
+        let renamed = &state.guilds[0];
+        assert_eq!(renamed.name, "Quartier général");
+        assert_eq!(renamed.owner_id.as_u64(), 9);
+        assert_eq!(
+            renamed.icon_url.as_deref(),
+            Some("https://cdn.example.org/hq.png")
+        );
+        state.apply_dispatch(&dispatch(
+            5,
+            "GUILD_UPDATE",
+            json!({ "id": "99", "name": "Inconnue", "owner_id": "9" }),
+        ));
+        assert_eq!(state.guilds.len(), 2);
+
+        let mut moved = child(31, 3, 30, "annonces");
+        moved["parent_id"] = serde_json::Value::Null;
+        moved["position"] = json!(5);
+        state.apply_dispatch(&dispatch(6, "CHANNEL_UPDATE", moved));
+        assert_eq!(names(&state, 3), ["Projets", "annonces"]);
+        let updated = &state.channels_of(GuildId::from_u64(3))[1];
+        assert_eq!(updated.parent_id, None);
+        assert_eq!(updated.position, 5);
+
+        state.apply_dispatch(&dispatch(7, "CHANNEL_UPDATE", child(31, 3, 30, "annonces")));
+        state.apply_dispatch(&dispatch(
+            8,
+            "CHANNEL_DELETE",
+            json!({ "id": "30", "guild_id": "3" }),
+        ));
+        assert_eq!(names(&state, 3), ["annonces"]);
+        assert_eq!(state.channels_of(GuildId::from_u64(3))[0].parent_id, None);
+        assert_eq!(state.messages[&31].len(), 1);
+
+        state.apply_dispatch(&dispatch(
+            9,
+            "CHANNEL_DELETE",
+            json!({ "id": "31", "guild_id": "3" }),
+        ));
+        assert!(names(&state, 3).is_empty());
+        assert!(!state.messages.contains_key(&31));
+        assert_eq!(state.messages[&5].len(), 1);
+
+        state.apply_dispatch(&dispatch(
+            10,
+            "MESSAGE_CREATE",
+            json!({
+                "id": "22",
+                "channel_id": "40",
+                "guild_id": "4",
+                "author_id": "9",
+                "content": "bientôt supprimé"
+            }),
+        ));
+        state.apply_dispatch(&dispatch(11, "GUILD_DELETE", json!({ "id": "4" })));
+        assert_eq!(state.guilds.len(), 1);
+        assert!(!state.channels.contains_key(&4));
+        assert!(!state.messages.contains_key(&40));
+        assert_eq!(state.last_seq, 11);
+    }
+
+    #[test]
+    fn profile_updates_only_replace_the_connected_user() {
+        let mut state = ClientState::default();
+        state.apply_dispatch(&ready("s1"));
+        state.apply_dispatch(&dispatch(
+            2,
+            "USER_UPDATE",
+            json!({
+                "id": "8",
+                "username": "bob",
+                "display_name": "Bob",
+                "avatar_url": null
+            }),
+        ));
+        assert_eq!(
+            state.user.as_ref().map(|user| user.username.as_str()),
+            Some("alice")
+        );
+        state.apply_dispatch(&dispatch(
+            3,
+            "USER_UPDATE",
+            json!({
+                "id": "7",
+                "username": "alice",
+                "display_name": "Alice L.",
+                "avatar_url": null,
+                "bio": "Bonjour"
+            }),
+        ));
+        let user = state.user.as_ref().expect("user");
+        assert_eq!(user.display_name.as_deref(), Some("Alice L."));
+        assert_eq!(user.bio.as_deref(), Some("Bonjour"));
+        for ignored in [
+            "GUILD_MEMBER_ADD",
+            "GUILD_MEMBER_REMOVE",
+            "GUILD_MEMBER_UPDATE",
+            "GUILD_ROLE_CREATE",
+            "GUILD_ROLE_UPDATE",
+            "GUILD_ROLE_DELETE",
+            "CHANNEL_OVERWRITE_UPDATE",
+            "CHANNEL_OVERWRITE_DELETE",
+        ] {
+            state.apply_dispatch(&dispatch(4, ignored, json!({ "guild_id": "3" })));
+        }
+        assert_eq!(state.last_seq, 4);
+        assert!(state.guilds.is_empty());
     }
 
     #[test]

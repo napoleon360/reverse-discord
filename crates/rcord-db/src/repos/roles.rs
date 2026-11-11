@@ -3,7 +3,7 @@ use rcord_proto::ids::{ChannelId, GuildId, RoleId, Snowflake, UserId};
 use rcord_proto::rest::Role;
 use rcord_proto::social::{ChannelOverwrite, MemberRoles, OverwriteTarget};
 use rcord_proto::Permissions;
-use sqlx::SqlitePool;
+use sqlx::{Executor, Sqlite, SqlitePool};
 
 pub const MAX_ROLES_PER_GUILD: i64 = 250;
 
@@ -54,8 +54,9 @@ pub fn effective_permissions(
     }
     let scoped = Permissions::channel_scoped();
     let mut granted = access.base;
+    let everyone_id = Role::everyone_id(access.guild_id);
     let everyone = overwrites.iter().find(|overwrite| {
-        overwrite.target_kind == OverwriteTarget::Role && overwrite.target_id == access.guild_id
+        overwrite.target_kind == OverwriteTarget::Role && overwrite.target_id == everyone_id
     });
     if let Some(everyone) = everyone {
         granted = granted.with_overwrite(everyone.allow & scoped, everyone.deny & scoped);
@@ -88,7 +89,7 @@ pub async fn list(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Vec<Role
     let rows = sqlx::query_as::<_, RoleRow>(
         "SELECT id, guild_id, name, permissions, position, color, hoist FROM roles
          WHERE guild_id = ?
-         ORDER BY position DESC, id",
+         ORDER BY (id = guild_id), position DESC, id",
     )
     .bind(guild_id.as_u64() as i64)
     .fetch_all(pool)
@@ -120,7 +121,10 @@ pub async fn count(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<i64> {
     Ok(count)
 }
 
-pub async fn insert(pool: &SqlitePool, role: &Role) -> sqlx::Result<()> {
+pub(crate) async fn insert_with<'e, E>(executor: E, role: &Role) -> sqlx::Result<()>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
     sqlx::query(
         "INSERT INTO roles (id, guild_id, name, permissions, position, color, hoist)
          VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -132,9 +136,13 @@ pub async fn insert(pool: &SqlitePool, role: &Role) -> sqlx::Result<()> {
     .bind(role.position)
     .bind(i64::from(role.color))
     .bind(role.hoist)
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(())
+}
+
+pub async fn insert(pool: &SqlitePool, role: &Role) -> sqlx::Result<()> {
+    insert_with(pool, role).await
 }
 
 pub async fn update(pool: &SqlitePool, role: &Role) -> sqlx::Result<bool> {
@@ -156,7 +164,7 @@ pub async fn update(pool: &SqlitePool, role: &Role) -> sqlx::Result<bool> {
 
 pub async fn delete(pool: &SqlitePool, guild_id: GuildId, role_id: RoleId) -> sqlx::Result<bool> {
     let mut tx = begin_immediate(pool).await?;
-    let deleted = sqlx::query("DELETE FROM roles WHERE id = ? AND guild_id = ?")
+    let deleted = sqlx::query("DELETE FROM roles WHERE id = ? AND guild_id = ? AND id <> guild_id")
         .bind(role_id.as_u64() as i64)
         .bind(guild_id.as_u64() as i64)
         .execute(&mut *tx)
@@ -191,7 +199,7 @@ pub async fn assign(
          SELECT r.guild_id, m.user_id, r.id
          FROM roles r
          JOIN guild_members m ON m.guild_id = r.guild_id
-         WHERE r.id = ? AND r.guild_id = ? AND m.user_id = ?",
+         WHERE r.id = ? AND r.guild_id = ? AND r.id <> r.guild_id AND m.user_id = ?",
     )
     .bind(role_id.as_u64() as i64)
     .bind(guild_id.as_u64() as i64)

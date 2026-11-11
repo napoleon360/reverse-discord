@@ -201,6 +201,53 @@ mod tests {
     }
 
     #[test]
+    fn a_full_outbound_queue_detaches_the_link_without_losing_recorded_events() {
+        let user = UserId::from_u64(41_004);
+        let mut link = open("resume-test-overflow", user);
+        for _ in 0..OUTBOUND_CAPACITY {
+            assert!(record("resume-test-overflow", event("E")).is_some());
+        }
+        assert_eq!(
+            record("resume-test-overflow", event("OVERFLOW")),
+            Some(OUTBOUND_CAPACITY as u64 + 1)
+        );
+        let mut delivered = 0;
+        while let Ok(frame) = link.inbox.try_recv() {
+            delivered += 1;
+            assert_eq!(frame.s, Some(delivered));
+        }
+        assert_eq!(delivered, OUTBOUND_CAPACITY as u64);
+        assert!(matches!(
+            link.inbox.try_recv(),
+            Err(mpsc::error::TryRecvError::Disconnected)
+        ));
+
+        let resumed = attach("resume-test-overflow", user, delivered).expect("still resumable");
+        assert_eq!(resumed.missed.len(), 1);
+        assert_eq!(resumed.missed[0].t.as_deref(), Some("OVERFLOW"));
+        assert_eq!(resumed.missed[0].s, Some(delivered + 1));
+        close("resume-test-overflow");
+    }
+
+    #[test]
+    fn a_closed_session_ends_its_link_and_refuses_any_resume() {
+        let user = UserId::from_u64(41_005);
+        let mut link = open("resume-test-closed", user);
+        assert_eq!(record("resume-test-closed", event("A")), Some(1));
+        close("resume-test-closed");
+        assert_eq!(
+            link.inbox.try_recv().ok().and_then(|frame| frame.s),
+            Some(1)
+        );
+        assert!(matches!(
+            link.inbox.try_recv(),
+            Err(mpsc::error::TryRecvError::Disconnected)
+        ));
+        assert!(record("resume-test-closed", event("B")).is_none());
+        assert!(attach("resume-test-closed", user, 1).is_none());
+    }
+
+    #[test]
     fn stale_detach_does_not_drop_a_resumed_link() {
         let user = UserId::from_u64(41_003);
         let first = open("resume-test-epoch", user);

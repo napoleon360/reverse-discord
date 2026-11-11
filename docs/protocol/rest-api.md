@@ -17,9 +17,15 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | GET/POST | `/dms/{id}/messages` | oui | destinataire |
 | GET/POST | `/guilds` | oui | |
 | GET | `/guilds/{id}` | oui | membre |
+| PATCH | `/guilds/{id}` | oui | `MANAGE_GUILD` |
+| DELETE | `/guilds/{id}` | oui | propriétaire |
+| PUT | `/guilds/{id}/owner` | oui | propriétaire |
 | GET | `/guilds/{id}/members` | oui | membre |
+| DELETE | `/guilds/{id}/members/me` | oui | membre, sauf le propriétaire |
 | GET | `/guilds/{id}/channels` | oui | membre |
 | POST | `/guilds/{id}/channels` | oui | `MANAGE_CHANNELS` |
+| PATCH | `/guilds/{id}/channels` | oui | `MANAGE_CHANNELS` |
+| PATCH/DELETE | `/channels/{id}` | oui | `MANAGE_CHANNELS` |
 | GET | `/guilds/{id}/roles` | oui | membre |
 | POST | `/guilds/{id}/roles` | oui | `MANAGE_GUILD`, hiérarchie |
 | PATCH/DELETE | `/guilds/{id}/roles/{role_id}` | oui | `MANAGE_GUILD`, hiérarchie |
@@ -38,7 +44,9 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | GET | `/channels/{id}/overwrites` | oui | membre |
 | PUT/DELETE | `/channels/{id}/overwrites/{target_id}` | oui | `MANAGE_CHANNELS` |
 | GET | `/channels/{id}/messages/{id}/attachments` | oui | membre |
+| GET | `/guilds/{id}/invites` | oui | membre : ses invitations ; `MANAGE_GUILD` : toutes |
 | POST | `/guilds/{id}/invites` | oui | membre |
+| DELETE | `/guilds/{id}/invites/{code}` | oui | auteur de l’invitation ou `MANAGE_GUILD` |
 | POST | `/invites/{code}` | oui | |
 | POST | `/uploads` | oui | auteur du message, `ATTACH_FILES` dans le salon |
 | GET | `/attachments/{id}` | oui | membre |
@@ -47,13 +55,23 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | GET | `/metrics` | non | |
 | GET | `/health` | non | |
 
-Mots de passe : Argon2id. Identifiants : snowflakes (`rcord-proto::ids`).
+Mots de passe : Argon2id.
+
+## Identifiants
+
+Les identifiants sont des snowflakes de 64 bits (`rcord-proto::ids`). Dans tout le JSON du protocole, REST comme gateway, ils sont écrits en **chaînes décimales** : `"id": "114677123456789012"`. Ils dépassent 2^53 et ne tiennent donc pas dans un `Number` JavaScript ; un client les garde tels quels, en chaînes.
+
+- Le serveur émet toujours des chaînes : champs `id`, `guild_id`, `channel_id`, `user_id`, `owner_id`, `author_id`, `message_id`, `role_id`, `parent_id`, `reply_to`, `inviter_id`, `target_id`, `dm_id`, et listes `role_ids`, `recipient_ids`, `participants`.
+- En entrée, un identifiant est accepté en chaîne décimale (1 à 20 chiffres, sans signe ni espace) ou en entier JSON non signé. Toute autre valeur rend le corps illisible pour la route : 422.
+- Dans une URL ou un paramètre de requête (`before`, `channel_id`), l’identifiant s’écrit en chiffres.
+- Restent des nombres : les masques de permissions (`permissions`, `allow`, `deny`), `position`, `color`, les compteurs, `ssrc`, et les dates des invitations (secondes Unix).
 
 ## Codes de réponse
 
 | Code HTTP | Cas |
 | --- | --- |
 | 400 | entrée invalide |
+| 422 | corps JSON bien formé mais illisible pour la route : champ obligatoire absent, type inattendu, identifiant mal écrit |
 | 401 | session absente, révoquée ou expirée ; identifiants de connexion incorrects |
 | 403 | membre de la guilde sans la permission requise ; relation bloquée ; message privé vers un inconnu |
 | 404 | ressource inconnue, ou guilde dont l’appelant n’est pas membre |
@@ -71,13 +89,40 @@ Mots de passe : Argon2id. Identifiants : snowflakes (`rcord-proto::ids`).
 - `GET /attachments/{id}` renvoie le fichier avec `Content-Disposition: attachment` ; l’en-tête `Authorization` reste obligatoire.
 - `POST /voice/join` : `{ "guild_id", "channel_id" }`, salon vocal de la guilde. La réponse contient `guild_id`, `channel_id`, `ssrc`, `participants` (membres déjà dans le salon et joignables par le gateway, à qui envoyer une offre WebRTC, voir `gateway.md`) et `ice_servers` (`RCORD_STUN_SERVERS`). `endpoint` et `token` désignent le SFU UDP et valent `null` quand `RCORD_VOICE_TOKEN_SECRET` est vide. L’appel inscrit l’utilisateur dans le salon et diffuse `VOICE_STATE_UPDATE`.
 - `POST /voice/leave` retire l’utilisateur de son salon vocal ; sans effet s’il n’y est pas.
-- `POST /guilds`, `POST /invites/{code}` et `POST /guilds/{id}/channels` émettent aussi `GUILD_CREATE` (pour l’appelant) ou `CHANNEL_CREATE` (pour la guilde) sur le gateway.
+- `POST /guilds`, `POST /invites/{code}` et `POST /guilds/{id}/channels` émettent aussi `GUILD_CREATE` (pour l’appelant) ou `CHANNEL_CREATE` (pour la guilde) sur le gateway. `POST /invites/{code}` émet en plus `GUILD_MEMBER_ADD` vers la guilde quand l’appelant n’en était pas déjà membre.
+
+## Serveurs
+
+Une guilde est `{ id, name, owner_id, icon_url }`. `icon_url` vaut `null` tant qu’aucune icône n’est définie.
+
+- `POST /guilds` avec `{ "name" }` crée dans une seule transaction la guilde, l’appartenance de son propriétaire, son rôle « tout le monde » et deux salons : `general` (texte, position 0) et `General` (vocal, position 1).
+- `PATCH /guilds/{id}` avec `{ "name", "icon_url" }` : seuls les champs présents changent, au moins un est requis. `icon_url` est une URL `http` ou `https` de 512 caractères au plus ; `null` ou une chaîne vide retire l’icône. Renvoie la guilde et émet `GUILD_UPDATE`.
+- `PUT /guilds/{id}/owner` avec `{ "user_id" }` transmet la propriété à un autre membre : 400 pour soi-même, 404 si la cible n’est pas membre, 403 si l’appelant n’est pas le propriétaire. L’ancien propriétaire redevient un membre ordinaire. Renvoie la guilde et émet `GUILD_UPDATE`.
+- `DELETE /guilds/{id}` supprime la guilde avec ses salons, messages, pièces jointes, rôles, réglages de salon et invitations ; l’index de recherche est nettoyé et les fichiers joints sont retirés du disque. Les états vocaux de la guilde sont retirés. Émet `GUILD_DELETE` vers tous les membres.
+- `DELETE /guilds/{id}/members/me` fait quitter la guilde à l’appelant : ses rôles et ses réglages de salon personnels sont supprimés, son état vocal dans la guilde aussi ; ses messages restent. Le propriétaire reçoit 400 : il doit d’abord transmettre la propriété ou supprimer la guilde. Émet `GUILD_DELETE` vers l’appelant et `GUILD_MEMBER_REMOVE` vers la guilde.
+
+## Salons
+
+Un salon est `{ id, guild_id, name, kind, parent_id, position }`, `kind` valant `text`, `voice` ou `category`. `GET /guilds/{id}/channels` les renvoie triés par `position` puis par `id`.
+
+- `POST /guilds/{id}/channels` avec `{ "name", "kind", "parent_id" }` place le salon après tous les autres (`position` = plus grande position de la guilde + 1). `parent_id`, facultatif, désigne une catégorie de la même guilde ; une catégorie n’a jamais de parent (400).
+- `PATCH /channels/{id}` avec `{ "name", "position", "parent_id" }` : seuls les champs présents changent, au moins un est requis. `position` va de 0 à 10 000. `parent_id: null` sort le salon de sa catégorie. Renvoie le salon et émet `CHANNEL_UPDATE` s’il a changé.
+- `PATCH /guilds/{id}/channels` avec `[{ "id", "position", "parent_id" }]` réordonne de 1 à 200 salons en une transaction ; `parent_id` est facultatif (absent : inchangé, `null` : hors catégorie). Un salon cité deux fois ou une position hors bornes répond 400, un salon inconnu de la guilde 404, et rien n’est alors appliqué. Renvoie la liste complète des salons et émet `CHANNEL_UPDATE` pour chaque salon réellement déplacé.
+- `DELETE /channels/{id}` supprime le salon avec ses messages, ses pièces jointes et ses réglages ; l’index de recherche est nettoyé. Supprimer une catégorie conserve ses salons, qui repassent à `parent_id: null`. Les membres présents dans un salon vocal supprimé en sont retirés (`VOICE_STATE_UPDATE`). Émet `CHANNEL_DELETE`.
+
+Deux salons peuvent porter la même `position` : l’ordre se départage alors par `id`. L’interface réécrit des positions consécutives pour le groupe qu’elle réordonne (salons d’une même catégorie, salons hors catégorie, ou catégories entre elles).
+
+## Invitations
+
+- `POST /guilds/{id}/invites` : voir « Entrées ». Renvoie `{ code, guild_id }`.
+- `GET /guilds/{id}/invites` renvoie les invitations encore utilisables (ni expirées, ni épuisées), de la plus récente à la plus ancienne : `{ code, guild_id, inviter_id, max_uses, uses, expires_at, created_at }`, les deux dates en secondes Unix, `max_uses` et `expires_at` à `null` quand il n’y a pas de limite. Un membre sans `MANAGE_GUILD` ne voit que les siennes.
+- `DELETE /guilds/{id}/invites/{code}` révoque une invitation de la guilde, utilisable ou non : 404 pour un code inconnu, 403 pour l’invitation d’un autre sans `MANAGE_GUILD`. Le code cesse aussitôt de fonctionner.
 
 ## Profils
 
 Un utilisateur est `{ id, username, display_name, avatar_url, banner_url, bio, custom_status }`. `POST /auth/login`, `GET /users/me`, `GET /users/{id}`, `GET /guilds/{id}/members` et les listes d’amis ou de destinataires renvoient cette forme.
 
-`PATCH /users/me` ne modifie que les champs présents dans le corps ; `null` ou une chaîne vide efface le champ. `display_name` : 32 caractères au plus. `bio` : 190 caractères au plus, retours à la ligne admis. `custom_status` : 128 caractères au plus, sur une ligne. `avatar_url` et `banner_url` : URL `http` ou `https` de 512 caractères au plus. Une valeur hors limites répond 400.
+`PATCH /users/me` ne modifie que les champs présents dans le corps ; `null` ou une chaîne vide efface le champ. `display_name` : 32 caractères au plus. `bio` : 190 caractères au plus, retours à la ligne admis. `custom_status` : 128 caractères au plus, sur une ligne. `avatar_url` et `banner_url` : URL `http` ou `https` de 512 caractères au plus. Une valeur hors limites répond 400. Chaque modification émet `USER_UPDATE` vers l’utilisateur, les membres de ses guildes et ses amis.
 
 ## Amis
 
@@ -112,13 +157,18 @@ Un message porte `pinned` et `reactions`, liste de `{ emoji, count, me }` dans l
 
 ## Rôles et permissions de salon
 
-Un rôle est `{ id, guild_id, name, permissions, position, color, hoist }` : `color` est un entier RGB (0 à 16777215), `hoist` demande l’affichage séparé des membres, `position` va de 0 à 1000 et `permissions` est le masque de `rcord-proto::Permissions`. Les membres ont par défaut `VIEW_CHANNEL`, `SEND_MESSAGES`, `CONNECT`, `SPEAK`, `ATTACH_FILES` et `ADD_REACTIONS`.
+Un rôle est `{ id, guild_id, name, permissions, position, color, hoist }` : `color` est un entier RGB (0 à 16777215), `hoist` demande l’affichage séparé des membres, `position` va de 0 à 1000 et `permissions` est le masque de `rcord-proto::Permissions`.
 
-- `POST /guilds/{id}/roles` et `PATCH …/roles/{role_id}` prennent `{ name, color, hoist, position, permissions }` ; à la modification, les champs absents sont conservés. 250 rôles au plus par guilde.
-- Hiérarchie : en dehors du propriétaire, on ne crée, modifie, supprime ou attribue que des rôles de position strictement inférieure à celle de son rôle le plus haut, et on n’accorde que des permissions que l’on détient (403 sinon).
-- `GET /guilds/{id}/member-roles` renvoie `[{ user_id, role_ids }]` ; `PUT` et `DELETE …/members/{user_id}/roles/{role_id}` attribuent ou retirent un rôle.
-- `PUT /channels/{id}/overwrites/{target_id}` avec `{ "target_kind": "role" | "member", "allow", "deny" }`. `target_id` est un rôle de la guilde, l’identifiant de la guilde (tous les membres) ou un membre. `allow` et `deny` sont disjoints et limités aux permissions de salon (`ADMINISTRATOR`, `MANAGE_GUILD`, `MANAGE_CHANNELS`, `KICK_MEMBERS` et `BAN_MEMBERS` sont refusées) ; deux masques vides suppriment le réglage.
-- Permissions effectives dans un salon : celles de la guilde (propriétaire et `ADMINISTRATOR` : toutes, sans réglage possible), puis le réglage « tous les membres », puis l’union des réglages des rôles du membre, puis son réglage personnel ; à chaque étape `deny` est retiré avant d’ajouter `allow`. Sans `VIEW_CHANNEL`, aucune permission n’est accordée. `GET /channels/{id}/permissions` renvoie `{ channel_id, permissions }` pour l’appelant.
+Le rôle « tout le monde » : chaque guilde possède un rôle de base, ligne réelle de la table `roles`, créé avec la guilde (et par la migration `0008` pour les guildes plus anciennes). Son identifiant est celui de la guilde, son nom `@everyone`, sa position 0. Tous les membres le détiennent sans qu’il leur soit attribué : il n’apparaît pas dans `member-roles`. Ses permissions sont le point de départ de chaque membre ; à la création elles valent `VIEW_CHANNEL`, `SEND_MESSAGES`, `CONNECT`, `SPEAK`, `ATTACH_FILES` et `ADD_REACTIONS`, et elles se modifient comme celles d’un autre rôle.
+
+- `GET /guilds/{id}/roles` renvoie les rôles par position décroissante, le rôle « tout le monde » en dernier.
+- `POST /guilds/{id}/roles` et `PATCH …/roles/{role_id}` prennent `{ name, color, hoist, position, permissions }` ; à la modification, les champs absents sont conservés. 250 rôles au plus par guilde, rôle « tout le monde » compris. Émettent `GUILD_ROLE_CREATE` et `GUILD_ROLE_UPDATE`.
+- Rôle « tout le monde » : seul `permissions` se modifie (un autre champ changé répond 400) ; il ne peut être ni supprimé, ni attribué, ni retiré (400).
+- `DELETE …/roles/{role_id}` supprime le rôle, ses attributions et ses réglages de salon, et émet `GUILD_ROLE_DELETE`.
+- Hiérarchie : en dehors du propriétaire, on ne crée, modifie, supprime ou attribue que des rôles de position strictement inférieure à celle de son rôle le plus haut, et on n’accorde que des permissions que l’on détient (403 sinon). Le rôle « tout le monde » est en position 0 : il faut un rôle de position 1 ou plus pour en changer les permissions.
+- `GET /guilds/{id}/member-roles` renvoie `[{ user_id, role_ids }]` ; `PUT` et `DELETE …/members/{user_id}/roles/{role_id}` attribuent ou retirent un rôle et émettent `GUILD_MEMBER_UPDATE` quand la liste change.
+- `PUT /channels/{id}/overwrites/{target_id}` avec `{ "target_kind": "role" | "member", "allow", "deny" }`. `target_id` est un rôle de la guilde — le rôle « tout le monde » compris, donc l’identifiant de la guilde pour viser tous les membres — ou un membre ; une cible inconnue répond 404. `allow` et `deny` sont disjoints et limités aux permissions de salon (`ADMINISTRATOR`, `MANAGE_GUILD`, `MANAGE_CHANNELS`, `KICK_MEMBERS` et `BAN_MEMBERS` sont refusées) ; deux masques vides suppriment le réglage. Émet `CHANNEL_OVERWRITE_UPDATE`, ou `CHANNEL_OVERWRITE_DELETE` quand le réglage disparaît ; `DELETE` émet `CHANNEL_OVERWRITE_DELETE`.
+- Permissions effectives dans un salon : celles de la guilde, c’est-à-dire les permissions du rôle « tout le monde » réunies à celles des rôles du membre (propriétaire et `ADMINISTRATOR` : toutes, sans réglage possible), puis le réglage de salon du rôle « tout le monde », puis l’union des réglages des autres rôles du membre, puis son réglage personnel ; à chaque étape `deny` est retiré avant d’ajouter `allow`. Sans `VIEW_CHANNEL`, aucune permission n’est accordée. `GET /channels/{id}/permissions` renvoie `{ channel_id, permissions }` pour l’appelant.
 
 ## Recherche
 
@@ -137,7 +187,9 @@ Les actions ci-dessous ont en plus un compteur par fenêtre fixe. Les deux table
 | `POST /channels/{id}/messages` | 20 par 10 secondes | utilisateur |
 | `POST /uploads` | 30 par 10 minutes | utilisateur |
 | `POST /guilds/{id}/invites` | 20 par 10 minutes | utilisateur |
+| `DELETE /guilds/{id}/invites/{code}` | 60 par minute | utilisateur |
 | `POST /invites/{code}` | 20 par minute | utilisateur |
+| modifier, transférer, supprimer, quitter une guilde | 30 par minute | utilisateur |
 | `POST /dms/{id}/messages` | compteur partagé avec les messages de salon | utilisateur |
 | `POST /dms` | 30 par 10 minutes | utilisateur |
 | `POST /friends` | 20 par 10 minutes | utilisateur |
@@ -145,5 +197,5 @@ Les actions ci-dessous ont en plus un compteur par fenêtre fixe. Les deux table
 | `PATCH /users/me` | 10 par minute | utilisateur |
 | réactions | 40 par 10 secondes | utilisateur |
 | épingles | 30 par minute | utilisateur |
-| rôles et réglages de salon | 60 par minute | utilisateur |
+| rôles, réglages de salon, création, modification, réordonnancement et suppression de salons | 60 par minute, compteur commun | utilisateur |
 | `GET /guilds/{id}/search` | 30 par 10 secondes | utilisateur |

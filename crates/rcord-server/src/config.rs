@@ -8,6 +8,13 @@ const VOICE_TTL_MAX_SECS: u64 = 3600;
 const STUN_SCHEMES: [&str; 2] = ["stun:", "stuns:"];
 const STUN_SERVERS_MAX: usize = 4;
 const STUN_URL_MAX_CHARS: usize = 255;
+const HEARTBEAT_MIN_MS: u64 = 1_000;
+const HEARTBEAT_MAX_MS: u64 = 600_000;
+const EVENT_BUFFER_MIN: usize = 16;
+const EVENT_BUFFER_MAX: usize = 65_536;
+
+pub const DEFAULT_GATEWAY_HEARTBEAT_MS: u64 = 45_000;
+pub const DEFAULT_GATEWAY_EVENT_BUFFER: usize = 1_024;
 
 #[derive(Clone)]
 pub struct Config {
@@ -22,6 +29,26 @@ pub struct Config {
     pub voice_token_secret: String,
     pub voice_token_ttl_secs: u64,
     pub stun_servers: Vec<String>,
+    pub gateway_heartbeat_ms: u64,
+    pub gateway_event_buffer: usize,
+}
+
+pub fn parse_gateway_heartbeat(raw: &str) -> anyhow::Result<u64> {
+    let millis: u64 = raw.trim().parse()?;
+    anyhow::ensure!(
+        (HEARTBEAT_MIN_MS..=HEARTBEAT_MAX_MS).contains(&millis),
+        "RCORD_GATEWAY_HEARTBEAT_MS must be between {HEARTBEAT_MIN_MS} and {HEARTBEAT_MAX_MS}"
+    );
+    Ok(millis)
+}
+
+pub fn parse_gateway_event_buffer(raw: &str) -> anyhow::Result<usize> {
+    let capacity: usize = raw.trim().parse()?;
+    anyhow::ensure!(
+        (EVENT_BUFFER_MIN..=EVENT_BUFFER_MAX).contains(&capacity),
+        "RCORD_GATEWAY_EVENT_BUFFER must be between {EVENT_BUFFER_MIN} and {EVENT_BUFFER_MAX}"
+    );
+    Ok(capacity)
 }
 
 pub fn parse_stun_servers(raw: &str) -> anyhow::Result<Vec<String>> {
@@ -78,6 +105,14 @@ impl Config {
             voice_token_secret,
             voice_token_ttl_secs,
             stun_servers: parse_stun_servers(&env_or("RCORD_STUN_SERVERS", ""))?,
+            gateway_heartbeat_ms: parse_gateway_heartbeat(&env_or(
+                "RCORD_GATEWAY_HEARTBEAT_MS",
+                &DEFAULT_GATEWAY_HEARTBEAT_MS.to_string(),
+            ))?,
+            gateway_event_buffer: parse_gateway_event_buffer(&env_or(
+                "RCORD_GATEWAY_EVENT_BUFFER",
+                &DEFAULT_GATEWAY_EVENT_BUFFER.to_string(),
+            ))?,
         })
     }
 }
@@ -98,5 +133,24 @@ mod tests {
         assert!(parse_stun_servers("stun:").is_err());
         assert!(parse_stun_servers("stun:bad host").is_err());
         assert!(parse_stun_servers("stun:a,stun:b,stun:c,stun:d,stun:e").is_err());
+    }
+
+    #[test]
+    fn gateway_settings_are_bounded() {
+        assert_eq!(
+            parse_gateway_heartbeat(&DEFAULT_GATEWAY_HEARTBEAT_MS.to_string()).ok(),
+            Some(45_000)
+        );
+        assert_eq!(parse_gateway_heartbeat(" 1000 ").ok(), Some(1_000));
+        assert!(parse_gateway_heartbeat("999").is_err());
+        assert!(parse_gateway_heartbeat("600001").is_err());
+        assert!(parse_gateway_heartbeat("soon").is_err());
+        assert_eq!(
+            parse_gateway_event_buffer(&DEFAULT_GATEWAY_EVENT_BUFFER.to_string()).ok(),
+            Some(1_024)
+        );
+        assert!(parse_gateway_event_buffer("15").is_err());
+        assert!(parse_gateway_event_buffer("65537").is_err());
+        assert!(parse_gateway_event_buffer("-1").is_err());
     }
 }

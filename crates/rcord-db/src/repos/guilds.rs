@@ -1,15 +1,30 @@
 use super::users::{map_user, UserRow};
+use super::{begin_immediate, channels, roles};
 use rcord_proto::ids::{GuildId, UserId};
-use rcord_proto::rest::{Guild, User};
+use rcord_proto::rest::{Channel, Guild, Role, User};
 use rcord_proto::Permissions;
 use sqlx::SqlitePool;
 
-pub async fn insert(pool: &SqlitePool, guild: &Guild) -> sqlx::Result<()> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("INSERT INTO guilds (id, name, owner_id) VALUES (?, ?, ?)")
+type GuildRow = (i64, String, i64, Option<String>);
+type PermissionRow = (i64, Option<i64>, Option<i64>, Option<i64>);
+
+fn map_guild(row: GuildRow) -> Guild {
+    let (id, name, owner_id, icon_url) = row;
+    Guild {
+        id: GuildId::from_u64(id as u64),
+        name,
+        owner_id: UserId::from_u64(owner_id as u64),
+        icon_url,
+    }
+}
+
+pub async fn create(pool: &SqlitePool, guild: &Guild, defaults: &[Channel]) -> sqlx::Result<()> {
+    let mut tx = begin_immediate(pool).await?;
+    sqlx::query("INSERT INTO guilds (id, name, owner_id, icon_path) VALUES (?, ?, ?, ?)")
         .bind(guild.id.as_u64() as i64)
         .bind(&guild.name)
         .bind(guild.owner_id.as_u64() as i64)
+        .bind(&guild.icon_url)
         .execute(&mut *tx)
         .await?;
     sqlx::query("INSERT INTO guild_members (guild_id, user_id) VALUES (?, ?)")
@@ -17,6 +32,10 @@ pub async fn insert(pool: &SqlitePool, guild: &Guild) -> sqlx::Result<()> {
         .bind(guild.owner_id.as_u64() as i64)
         .execute(&mut *tx)
         .await?;
+    roles::insert_with(&mut *tx, &Role::everyone(guild.id)).await?;
+    for channel in defaults {
+        channels::insert_with(&mut *tx, channel).await?;
+    }
     tx.commit().await
 }
 
@@ -30,37 +49,140 @@ pub async fn add_member(pool: &SqlitePool, guild_id: GuildId, user_id: UserId) -
 }
 
 pub async fn get(pool: &SqlitePool, id: GuildId) -> sqlx::Result<Option<Guild>> {
-    let row = sqlx::query_as::<_, (i64, String, i64)>(
-        "SELECT id, name, owner_id FROM guilds WHERE id = ?",
+    let row = sqlx::query_as::<_, GuildRow>(
+        "SELECT id, name, owner_id, icon_path FROM guilds WHERE id = ?",
     )
     .bind(id.as_u64() as i64)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(|(id, name, owner_id)| Guild {
-        id: GuildId::from_u64(id as u64),
-        name,
-        owner_id: UserId::from_u64(owner_id as u64),
-    }))
+    Ok(row.map(map_guild))
 }
 
 pub async fn list_for_user(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<Guild>> {
-    let rows = sqlx::query_as::<_, (i64, String, i64)>(
-        "SELECT g.id, g.name, g.owner_id
+    let rows = sqlx::query_as::<_, GuildRow>(
+        "SELECT g.id, g.name, g.owner_id, g.icon_path
          FROM guilds g
          JOIN guild_members m ON m.guild_id = g.id
-         WHERE m.user_id = ?",
+         WHERE m.user_id = ?
+         ORDER BY g.id",
     )
     .bind(user_id.as_u64() as i64)
     .fetch_all(pool)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(id, name, owner_id)| Guild {
-            id: GuildId::from_u64(id as u64),
-            name,
-            owner_id: UserId::from_u64(owner_id as u64),
-        })
-        .collect())
+    Ok(rows.into_iter().map(map_guild).collect())
+}
+
+pub async fn update(
+    pool: &SqlitePool,
+    id: GuildId,
+    name: Option<&str>,
+    icon_url: Option<Option<&str>>,
+) -> sqlx::Result<Option<Guild>> {
+    let row = sqlx::query_as::<_, GuildRow>(
+        "UPDATE guilds SET
+             name = COALESCE(?, name),
+             icon_path = CASE WHEN ? THEN ? ELSE icon_path END
+         WHERE id = ?
+         RETURNING id, name, owner_id, icon_path",
+    )
+    .bind(name)
+    .bind(icon_url.is_some())
+    .bind(icon_url.flatten())
+    .bind(id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(map_guild))
+}
+
+pub async fn transfer_ownership(
+    pool: &SqlitePool,
+    id: GuildId,
+    owner_id: UserId,
+    successor_id: UserId,
+) -> sqlx::Result<Option<Guild>> {
+    let row = sqlx::query_as::<_, GuildRow>(
+        "UPDATE guilds SET owner_id = ?
+         WHERE id = ? AND owner_id = ?
+           AND EXISTS (
+               SELECT 1 FROM guild_members m WHERE m.guild_id = guilds.id AND m.user_id = ?
+           )
+         RETURNING id, name, owner_id, icon_path",
+    )
+    .bind(successor_id.as_u64() as i64)
+    .bind(id.as_u64() as i64)
+    .bind(owner_id.as_u64() as i64)
+    .bind(successor_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(map_guild))
+}
+
+pub async fn delete(pool: &SqlitePool, id: GuildId) -> sqlx::Result<Option<Vec<String>>> {
+    let mut tx = begin_immediate(pool).await?;
+    let stored = sqlx::query_as::<_, (String,)>(
+        "SELECT a.stored_name
+         FROM attachments a
+         JOIN messages m ON m.id = a.message_id
+         JOIN channels c ON c.id = m.channel_id
+         WHERE c.guild_id = ?",
+    )
+    .bind(id.as_u64() as i64)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM messages WHERE channel_id IN (SELECT id FROM channels WHERE guild_id = ?)",
+    )
+    .bind(id.as_u64() as i64)
+    .execute(&mut *tx)
+    .await?;
+    let deleted = sqlx::query("DELETE FROM guilds WHERE id = ?")
+        .bind(id.as_u64() as i64)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+        == 1;
+    if deleted {
+        tx.commit().await?;
+        Ok(Some(stored.into_iter().map(|(name,)| name).collect()))
+    } else {
+        tx.rollback().await?;
+        Ok(None)
+    }
+}
+
+pub async fn remove_member(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> sqlx::Result<bool> {
+    let mut tx = begin_immediate(pool).await?;
+    let removed = sqlx::query(
+        "DELETE FROM guild_members
+         WHERE guild_id = ? AND user_id = ?
+           AND user_id <> (SELECT owner_id FROM guilds WHERE id = ?)",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .bind(user_id.as_u64() as i64)
+    .bind(guild_id.as_u64() as i64)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        == 1;
+    if removed {
+        sqlx::query(
+            "DELETE FROM channel_overwrites
+             WHERE target_kind = 'member' AND target_id = ?
+               AND channel_id IN (SELECT id FROM channels WHERE guild_id = ?)",
+        )
+        .bind(user_id.as_u64() as i64)
+        .bind(guild_id.as_u64() as i64)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+    } else {
+        tx.rollback().await?;
+    }
+    Ok(removed)
 }
 
 pub async fn is_member(
@@ -83,9 +205,10 @@ pub async fn member_permissions(
     guild_id: GuildId,
     user_id: UserId,
 ) -> sqlx::Result<Permissions> {
-    let rows = sqlx::query_as::<_, (i64, Option<i64>, Option<i64>)>(
-        "SELECT g.owner_id, m.user_id, r.permissions
+    let rows = sqlx::query_as::<_, PermissionRow>(
+        "SELECT g.owner_id, m.user_id, e.permissions, r.permissions
          FROM guilds g
+         LEFT JOIN roles e ON e.id = g.id AND e.guild_id = g.id
          LEFT JOIN guild_members m ON m.guild_id = g.id AND m.user_id = ?
          LEFT JOIN member_roles mr ON mr.guild_id = m.guild_id AND mr.user_id = m.user_id
          LEFT JOIN roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
@@ -127,8 +250,8 @@ pub async fn share_guild(pool: &SqlitePool, left: UserId, right: UserId) -> sqlx
     Ok(row.is_some())
 }
 
-fn resolve_permissions(user_id: UserId, rows: &[(i64, Option<i64>, Option<i64>)]) -> Permissions {
-    let Some(&(owner_id, membership, _)) = rows.first() else {
+fn resolve_permissions(user_id: UserId, rows: &[PermissionRow]) -> Permissions {
+    let Some(&(owner_id, membership, everyone_bits, _)) = rows.first() else {
         return Permissions::empty();
     };
     if owner_id as u64 == user_id.as_u64() {
@@ -137,12 +260,11 @@ fn resolve_permissions(user_id: UserId, rows: &[(i64, Option<i64>, Option<i64>)]
     if membership.is_none() {
         return Permissions::empty();
     }
+    let base = everyone_bits.unwrap_or_default() as u64;
     let bits = rows
         .iter()
-        .filter_map(|&(_, _, role_bits)| role_bits)
-        .fold(Permissions::everyone_default().bits(), |bits, role_bits| {
-            bits | role_bits as u64
-        });
+        .filter_map(|&(_, _, _, role_bits)| role_bits)
+        .fold(base, |bits, role_bits| bits | role_bits as u64);
     Permissions::from_bits_truncate(bits)
 }
 
@@ -157,27 +279,31 @@ mod tests {
         UserId::from_u64(MEMBER as u64)
     }
 
-    fn role_row(bits: u64) -> (i64, Option<i64>, Option<i64>) {
-        (OWNER, Some(MEMBER), Some(bits as i64))
+    fn everyone_bits() -> Option<i64> {
+        Some(Permissions::everyone_default().bits() as i64)
+    }
+
+    fn role_row(bits: u64) -> PermissionRow {
+        (OWNER, Some(MEMBER), everyone_bits(), Some(bits as i64))
     }
 
     #[test]
     fn unknown_guild_and_non_member_have_no_permissions() {
         assert!(resolve_permissions(member(), &[]).is_empty());
-        assert!(resolve_permissions(member(), &[(OWNER, None, None)]).is_empty());
+        assert!(resolve_permissions(member(), &[(OWNER, None, everyone_bits(), None)]).is_empty());
     }
 
     #[test]
     fn owner_is_administrator() {
         let owner = UserId::from_u64(OWNER as u64);
-        let permissions = resolve_permissions(owner, &[(OWNER, Some(OWNER), None)]);
+        let permissions = resolve_permissions(owner, &[(OWNER, Some(OWNER), Some(0), None)]);
         assert_eq!(permissions, Permissions::ADMINISTRATOR);
         assert!(permissions.grants(Permissions::MANAGE_CHANNELS));
     }
 
     #[test]
-    fn member_gets_defaults_plus_role_bits() {
-        let plain = resolve_permissions(member(), &[(OWNER, Some(MEMBER), None)]);
+    fn member_gets_the_everyone_role_plus_role_bits() {
+        let plain = resolve_permissions(member(), &[(OWNER, Some(MEMBER), everyone_bits(), None)]);
         assert_eq!(plain, Permissions::everyone_default());
         assert!(!plain.grants(Permissions::MANAGE_CHANNELS));
 
@@ -190,5 +316,31 @@ mod tests {
             | Permissions::MANAGE_CHANNELS
             | Permissions::KICK_MEMBERS;
         assert_eq!(resolve_permissions(member(), &rows), expected);
+    }
+
+    #[test]
+    fn the_everyone_role_is_the_only_source_of_default_permissions() {
+        let restricted = Permissions::VIEW_CHANNEL.bits() as i64;
+        let read_only =
+            resolve_permissions(member(), &[(OWNER, Some(MEMBER), Some(restricted), None)]);
+        assert_eq!(read_only, Permissions::VIEW_CHANNEL);
+        assert!(!read_only.grants(Permissions::SEND_MESSAGES));
+
+        let widened = (Permissions::everyone_default() | Permissions::MANAGE_GUILD).bits() as i64;
+        let managers = resolve_permissions(member(), &[(OWNER, Some(MEMBER), Some(widened), None)]);
+        assert!(managers.grants(Permissions::MANAGE_GUILD));
+
+        let missing = resolve_permissions(member(), &[(OWNER, Some(MEMBER), None, None)]);
+        assert!(missing.is_empty());
+        let with_role = resolve_permissions(
+            member(),
+            &[(
+                OWNER,
+                Some(MEMBER),
+                Some(0),
+                Some(Permissions::SPEAK.bits() as i64),
+            )],
+        );
+        assert_eq!(with_role, Permissions::SPEAK);
     }
 }

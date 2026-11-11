@@ -10,7 +10,14 @@
     roleColor,
     withFlag,
   } from "../lib/permissions";
-  import { app, guildPermissions, removeRole, saveRole, setMemberRole } from "../lib/store";
+  import {
+    app,
+    guildPermissions,
+    isEveryoneRole,
+    removeRole,
+    saveRole,
+    setMemberRole,
+  } from "../lib/store";
 
   type Props = { onclose: () => void };
 
@@ -25,6 +32,7 @@
   const NEW_ROLE = "new";
   const DEFAULT_COLOR = "#99aab5";
   const POSITION_MAX = 1000;
+  const EVERYONE_LABEL = "Tout le monde";
 
   let { onclose }: Props = $props();
 
@@ -48,9 +56,14 @@
           ($app.memberRoles[member.id] ?? []).includes(selectedRole.id),
         ).length,
   );
+  const everyoneSelected = $derived(selectedRole !== null && isEveryoneRole(selectedRole));
 
   function emptyDraft(): Draft {
     return { name: "", colorHex: DEFAULT_COLOR, hoist: false, position: 0, permissions: 0 };
+  }
+
+  function roleLabel(role: Role): string {
+    return isEveryoneRole(role) ? EVERYONE_LABEL : role.name;
   }
 
   function select(role: Role): void {
@@ -86,16 +99,18 @@
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     const name = draft.name.trim();
-    if (busy || selectedId === null || name === "") {
+    if (busy || selectedId === null || (name === "" && !everyoneSelected)) {
       return;
     }
-    const spec: RoleSpec = {
-      name,
-      color: hexToColor(draft.colorHex),
-      hoist: draft.hoist,
-      position: boundedPosition(),
-      permissions: draft.permissions,
-    };
+    const spec: RoleSpec = everyoneSelected
+      ? { permissions: draft.permissions }
+      : {
+          name,
+          color: hexToColor(draft.colorHex),
+          hoist: draft.hoist,
+          position: boundedPosition(),
+          permissions: draft.permissions,
+        };
     busy = true;
     const saved = await saveRole(selectedId === NEW_ROLE ? null : selectedId, spec);
     busy = false;
@@ -106,7 +121,7 @@
   }
 
   async function remove(): Promise<void> {
-    if (busy || selectedRole === null) {
+    if (busy || selectedRole === null || everyoneSelected) {
       return;
     }
     if (!confirmingDelete) {
@@ -176,8 +191,10 @@
             onclick={() => select(role)}
           >
             <span class="swatch" style:background={roleColor(role.color) ?? "#949ba4"}></span>
-            <span class="role-name">{role.name}</span>
-            {#if role.hoist}
+            <span class="role-name">{roleLabel(role)}</span>
+            {#if isEveryoneRole(role)}
+              <span class="badge" title="Rôle de base de tous les membres">base</span>
+            {:else if role.hoist}
               <span class="badge" title="Affiché séparément">séparé</span>
             {/if}
           </button>
@@ -190,7 +207,14 @@
         <p class="placeholder">Sélectionnez un rôle ou créez-en un nouveau.</p>
       {:else}
         <form class="editor" onsubmit={save}>
-          <fieldset disabled={!canManage || busy}>
+          {#if everyoneSelected}
+            <p class="everyone">
+              <strong>{EVERYONE_LABEL}</strong> est le rôle de base du serveur : chaque membre le
+              détient. Seules ses permissions se règlent ; il ne peut être ni renommé, ni déplacé,
+              ni supprimé.
+            </p>
+          {/if}
+          <fieldset disabled={!canManage || busy || everyoneSelected}>
             <legend>{selectedId === NEW_ROLE ? "Nouveau rôle" : "Modifier le rôle"}</legend>
             <label>
               Nom
@@ -240,10 +264,13 @@
           </fieldset>
 
           <div class="actions">
-            <button type="submit" disabled={!canManage || busy || draft.name.trim() === ""}>
+            <button
+              type="submit"
+              disabled={!canManage || busy || (draft.name.trim() === "" && !everyoneSelected)}
+            >
               Enregistrer
             </button>
-            {#if selectedRole !== null}
+            {#if selectedRole !== null && !everyoneSelected}
               <button
                 type="button"
                 class="danger"
@@ -258,7 +285,7 @@
             {/if}
           </div>
 
-          {#if selectedRole !== null}
+          {#if selectedRole !== null && !everyoneSelected}
             <fieldset class="members" disabled={!canManage}>
               <legend>Membres ayant ce rôle — {holders}</legend>
               {#each $app.members as member (member.id)}
@@ -385,6 +412,14 @@
     padding: 24px;
     color: #949ba4;
     font-size: 14px;
+  }
+  .everyone {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #2b2d31;
+    color: #dbdee1;
+    font-size: 13px;
   }
   .editor {
     display: flex;

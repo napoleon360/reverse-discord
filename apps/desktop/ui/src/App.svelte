@@ -18,6 +18,7 @@
   import ChannelList from "./components/ChannelList.svelte";
   import DmView from "./components/DmView.svelte";
   import GuildMessage from "./components/GuildMessage.svelte";
+  import GuildSettings from "./components/GuildSettings.svelte";
   import MemberList from "./components/MemberList.svelte";
   import MessageInput from "./components/MessageInput.svelte";
   import MessageList from "./components/MessageList.svelte";
@@ -39,6 +40,7 @@
   };
 
   let rolesOpen = $state(false);
+  let settingsOpen = $state(false);
   let query = $state("");
   let sort = $state<SearchSort>("relevance");
 
@@ -150,7 +152,11 @@
     </div>
   {:else}
     <div class="stage guild" in:fade={{ duration: 160 }}>
-      <ChannelList participants={voiceParticipants} onroles={() => (rolesOpen = true)} />
+      <ChannelList
+        participants={voiceParticipants}
+        onroles={() => (rolesOpen = true)}
+        onsettings={() => (settingsOpen = true)}
+      />
       <section class="chat">
         <header class="chat-header">
           <h2>{channel ? `# ${channel.name}` : "Aucun salon"}</h2>
@@ -302,6 +308,10 @@
 
 {#if rolesOpen && !homeMode && $app.activeGuildId !== null}
   <RoleManager onclose={() => (rolesOpen = false)} />
+{/if}
+
+{#if settingsOpen && !homeMode && $app.activeGuildId !== null}
+  <GuildSettings onclose={() => (settingsOpen = false)} />
 {/if}
 
 <style>

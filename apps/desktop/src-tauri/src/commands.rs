@@ -60,16 +60,16 @@ pub enum Command {
         name: String,
     },
     ListChannels {
-        guild_id: u64,
+        guild_id: GuildId,
     },
     CreateChannel {
-        guild_id: u64,
+        guild_id: GuildId,
         name: String,
         #[serde(default)]
         voice: bool,
     },
     CreateInvite {
-        guild_id: u64,
+        guild_id: GuildId,
         #[serde(default)]
         max_uses: Option<i64>,
         #[serde(default)]
@@ -79,28 +79,28 @@ pub enum Command {
         code: String,
     },
     ListMessages {
-        channel_id: u64,
+        channel_id: ChannelId,
         #[serde(default)]
-        before: Option<u64>,
+        before: Option<MessageId>,
         #[serde(default = "default_limit")]
         limit: u32,
     },
     SendMessage {
-        channel_id: u64,
+        channel_id: ChannelId,
         content: String,
     },
     EditMessage {
-        channel_id: u64,
-        message_id: u64,
+        channel_id: ChannelId,
+        message_id: MessageId,
         content: String,
     },
     DeleteMessage {
-        channel_id: u64,
-        message_id: u64,
+        channel_id: ChannelId,
+        message_id: MessageId,
     },
     JoinVoice {
-        guild_id: u64,
-        channel_id: u64,
+        guild_id: GuildId,
+        channel_id: ChannelId,
     },
 }
 
@@ -144,14 +144,13 @@ pub async fn create_guild(state: &DesktopState, name: String) -> CommandResult {
     reply(state.api.lock().await.create_guild(&name).await)
 }
 
-pub async fn list_channels(state: &DesktopState, guild_id: u64) -> CommandResult {
-    let guild_id = GuildId::from_u64(guild_id);
+pub async fn list_channels(state: &DesktopState, guild_id: GuildId) -> CommandResult {
     reply(state.api.lock().await.list_channels(guild_id).await)
 }
 
 pub async fn create_channel(
     state: &DesktopState,
-    guild_id: u64,
+    guild_id: GuildId,
     name: String,
     voice: bool,
 ) -> CommandResult {
@@ -161,23 +160,17 @@ pub async fn create_channel(
         ChannelType::Text
     };
     let api = state.api.lock().await;
-    reply(
-        api.create_channel(GuildId::from_u64(guild_id), &name, kind, None)
-            .await,
-    )
+    reply(api.create_channel(guild_id, &name, kind, None).await)
 }
 
 pub async fn create_invite(
     state: &DesktopState,
-    guild_id: u64,
+    guild_id: GuildId,
     max_uses: Option<i64>,
     ttl_secs: Option<i64>,
 ) -> CommandResult {
     let api = state.api.lock().await;
-    reply(
-        api.create_invite(GuildId::from_u64(guild_id), max_uses, ttl_secs)
-            .await,
-    )
+    reply(api.create_invite(guild_id, max_uses, ttl_secs).await)
 }
 
 pub async fn join_invite(state: &DesktopState, code: String) -> CommandResult {
@@ -186,67 +179,49 @@ pub async fn join_invite(state: &DesktopState, code: String) -> CommandResult {
 
 pub async fn list_messages(
     state: &DesktopState,
-    channel_id: u64,
-    before: Option<u64>,
+    channel_id: ChannelId,
+    before: Option<MessageId>,
     limit: u32,
 ) -> CommandResult {
     let api = state.api.lock().await;
-    reply(
-        api.list_messages(
-            ChannelId::from_u64(channel_id),
-            before.map(MessageId::from_u64),
-            limit,
-        )
-        .await,
-    )
+    reply(api.list_messages(channel_id, before, limit).await)
 }
 
-pub async fn send_message(state: &DesktopState, channel_id: u64, content: String) -> CommandResult {
+pub async fn send_message(
+    state: &DesktopState,
+    channel_id: ChannelId,
+    content: String,
+) -> CommandResult {
     let api = state.api.lock().await;
-    reply(
-        api.send_message(ChannelId::from_u64(channel_id), &content)
-            .await,
-    )
+    reply(api.send_message(channel_id, &content).await)
 }
 
 pub async fn edit_message(
     state: &DesktopState,
-    channel_id: u64,
-    message_id: u64,
+    channel_id: ChannelId,
+    message_id: MessageId,
     content: String,
 ) -> CommandResult {
     let api = state.api.lock().await;
-    reply(
-        api.edit_message(
-            ChannelId::from_u64(channel_id),
-            MessageId::from_u64(message_id),
-            &content,
-        )
-        .await,
-    )
+    reply(api.edit_message(channel_id, message_id, &content).await)
 }
 
 pub async fn delete_message(
     state: &DesktopState,
-    channel_id: u64,
-    message_id: u64,
+    channel_id: ChannelId,
+    message_id: MessageId,
 ) -> CommandResult {
     let api = state.api.lock().await;
-    reply(
-        api.delete_message(
-            ChannelId::from_u64(channel_id),
-            MessageId::from_u64(message_id),
-        )
-        .await,
-    )
+    reply(api.delete_message(channel_id, message_id).await)
 }
 
-pub async fn join_voice(state: &DesktopState, guild_id: u64, channel_id: u64) -> CommandResult {
+pub async fn join_voice(
+    state: &DesktopState,
+    guild_id: GuildId,
+    channel_id: ChannelId,
+) -> CommandResult {
     let api = state.api.lock().await;
-    reply(
-        api.join_voice(GuildId::from_u64(guild_id), ChannelId::from_u64(channel_id))
-            .await,
-    )
+    reply(api.join_voice(guild_id, channel_id).await)
 }
 
 pub async fn invoke(state: &DesktopState, command: Command) -> CommandResult {
@@ -328,10 +303,10 @@ mod tests {
         assert!(matches!(
             parsed,
             Ok(Command::ListMessages {
-                channel_id: 2,
+                channel_id,
                 before: None,
                 limit: 50
-            })
+            }) if channel_id == ChannelId::from_u64(2)
         ));
         let parsed = parse(
             "create_channel",
@@ -344,6 +319,34 @@ mod tests {
         assert!(parse("unknown", "{}").is_err());
         assert!(parse("login", "{}").is_err());
         assert!(parse("me", "not json").is_err());
+    }
+
+    #[test]
+    fn identifiers_are_accepted_as_strings_and_returned_as_strings() {
+        let parsed = parse(
+            "list_messages",
+            r#"{"channel_id":"9007199254740993","before":"9007199254740994","limit":10}"#,
+        );
+        assert!(matches!(
+            parsed,
+            Ok(Command::ListMessages {
+                channel_id,
+                before: Some(before),
+                limit: 10
+            }) if channel_id == ChannelId::from_u64(9_007_199_254_740_993)
+                && before == MessageId::from_u64(9_007_199_254_740_994)
+        ));
+        let parsed = parse("join_voice", r#"{"guild_id":"12","channel_id":"34"}"#);
+        assert!(matches!(
+            parsed,
+            Ok(Command::JoinVoice { guild_id, channel_id })
+                if guild_id == GuildId::from_u64(12) && channel_id == ChannelId::from_u64(34)
+        ));
+        assert!(parse("list_channels", r#"{"guild_id":"douze"}"#).is_err());
+        assert!(parse("list_channels", r#"{"guild_id":-1}"#).is_err());
+
+        let listed = reply::<_, String>(Ok(vec![GuildId::from_u64(9_007_199_254_740_993)]));
+        assert_eq!(listed, Ok(serde_json::json!(["9007199254740993"])));
     }
 
     #[test]
