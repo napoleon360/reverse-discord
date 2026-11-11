@@ -17,14 +17,22 @@ export type VoiceOptions = {
   token: string | null;
   iceServers: string[];
   participants: Id[];
+  volumes: Record<Id, number>;
   sendSignal: (userId: Id, signal: VoiceSignal) => void;
   onPeerStatus: (userId: Id, status: PeerStatus | null) => void;
+};
+
+type VolumeBoost = {
+  source: MediaStreamAudioSourceNode;
+  gain: GainNode;
 };
 
 type VoicePeer = {
   connection: RTCPeerConnection;
   audio: HTMLAudioElement;
   pendingCandidates: RTCIceCandidateInit[];
+  stream: MediaStream | null;
+  boost: VolumeBoost | null;
 };
 
 export type VoiceConnection = {
@@ -32,6 +40,8 @@ export type VoiceConnection = {
   token: string | null;
   microphone: MediaStream | null;
   peers: Map<Id, VoicePeer>;
+  volumes: Map<Id, number>;
+  context: AudioContext | null;
   configuration: RTCConfiguration;
   playback: boolean;
   closed: boolean;
@@ -39,6 +49,14 @@ export type VoiceConnection = {
   sendSignal: (userId: Id, signal: VoiceSignal) => void;
   onPeerStatus: (userId: Id, status: PeerStatus | null) => void;
 };
+
+export type SpeakingMonitor = { stop: () => void };
+
+export const VOLUME_MAX = 2;
+const SPEAKING_THRESHOLD = 0.02;
+const SPEAKING_HANGOVER_MS = 350;
+const SPEAKING_POLL_MS = 80;
+const ANALYSER_SIZE = 512;
 
 const MICROPHONE_CONSTRAINTS: MediaStreamConstraints = {
   audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -62,7 +80,58 @@ async function openMicrophone(): Promise<MediaStream | null> {
   }
 }
 
+function releaseBoost(peer: VoicePeer): void {
+  if (peer.boost !== null) {
+    peer.boost.source.disconnect();
+    peer.boost.gain.disconnect();
+    peer.boost = null;
+  }
+}
+
+function boostContext(voice: VoiceConnection): AudioContext | null {
+  if (voice.context !== null) {
+    return voice.context;
+  }
+  if (typeof AudioContext !== "function") {
+    return null;
+  }
+  try {
+    voice.context = new AudioContext();
+  } catch {
+    voice.context = null;
+  }
+  return voice.context;
+}
+
+function clampVolume(volume: number): number {
+  return Number.isFinite(volume) ? Math.min(Math.max(volume, 0), VOLUME_MAX) : 1;
+}
+
+function applyVolume(voice: VoiceConnection, userId: Id, peer: VoicePeer): void {
+  const volume = clampVolume(voice.volumes.get(userId) ?? 1);
+  const context = volume > 1 && peer.stream !== null ? boostContext(voice) : null;
+  if (context === null || peer.stream === null) {
+    releaseBoost(peer);
+    peer.audio.volume = Math.min(volume, 1);
+    peer.audio.muted = !voice.playback;
+    return;
+  }
+  if (peer.boost === null) {
+    const source = context.createMediaStreamSource(peer.stream);
+    const gain = context.createGain();
+    source.connect(gain);
+    gain.connect(context.destination);
+    peer.boost = { source, gain };
+  }
+  peer.boost.gain.gain.value = volume;
+  peer.audio.volume = 1;
+  peer.audio.muted = true;
+  void context.resume().catch(() => undefined);
+}
+
 function releasePeer(peer: VoicePeer): void {
+  releaseBoost(peer);
+  peer.stream = null;
   peer.connection.ontrack = null;
   peer.connection.onicecandidate = null;
   peer.connection.onconnectionstatechange = null;
@@ -87,12 +156,18 @@ function createPeer(voice: VoiceConnection, userId: Id, initiator: boolean): Voi
   const audio = new Audio();
   audio.autoplay = true;
   audio.muted = !voice.playback;
-  const peer: VoicePeer = { connection, audio, pendingCandidates: [] };
+  const peer: VoicePeer = { connection, audio, pendingCandidates: [], stream: null, boost: null };
   const current = (): boolean => !voice.closed && voice.peers.get(userId) === peer;
 
   connection.ontrack = (event: RTCTrackEvent) => {
     event.track.enabled = voice.playback;
-    audio.srcObject = event.streams[0] ?? new MediaStream([event.track]);
+    const stream = event.streams[0] ?? new MediaStream([event.track]);
+    if (peer.stream !== stream) {
+      releaseBoost(peer);
+      peer.stream = stream;
+    }
+    audio.srcObject = stream;
+    applyVolume(voice, userId, peer);
     void audio.play().catch(() => undefined);
   };
   connection.onicecandidate = (event: RTCPeerConnectionIceEvent) => {
@@ -214,6 +289,8 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
     token: options.token,
     microphone,
     peers: new Map(),
+    volumes: new Map(Object.entries(options.volumes)),
+    context: null,
     configuration: {
       iceServers: options.iceServers.map((urls) => ({ urls })),
       bundlePolicy: "max-bundle",
@@ -257,11 +334,87 @@ export function setMicrophoneEnabled(connection: VoiceConnection, enabled: boole
 export function setPlaybackEnabled(connection: VoiceConnection, enabled: boolean): void {
   connection.playback = enabled;
   for (const peer of connection.peers.values()) {
-    peer.audio.muted = !enabled;
+    peer.audio.muted = !enabled || peer.boost !== null;
     for (const receiver of peer.connection.getReceivers()) {
       receiver.track.enabled = enabled;
     }
   }
+}
+
+export function setPeerVolume(connection: VoiceConnection, userId: Id, volume: number): void {
+  connection.volumes.set(userId, clampVolume(volume));
+  const peer = connection.peers.get(userId);
+  if (peer) {
+    applyVolume(connection, userId, peer);
+  }
+}
+
+export function watchSpeaking(
+  stream: MediaStream | null,
+  onChange: (speaking: boolean) => void,
+): SpeakingMonitor | null {
+  if (stream === null || typeof AudioContext !== "function") {
+    return null;
+  }
+  if (stream.getAudioTracks().length === 0) {
+    return null;
+  }
+  let context: AudioContext;
+  try {
+    context = new AudioContext();
+  } catch {
+    return null;
+  }
+  const source = context.createMediaStreamSource(stream);
+  const analyser = context.createAnalyser();
+  analyser.fftSize = ANALYSER_SIZE;
+  source.connect(analyser);
+  const samples = new Float32Array(ANALYSER_SIZE);
+  const signalLevel = (): number => {
+    analyser.getFloatTimeDomainData(samples);
+    let energy = 0;
+    for (const sample of samples) {
+      energy += sample * sample;
+    }
+    return Math.sqrt(energy / samples.length);
+  };
+  let speaking = false;
+  let quietSince = 0;
+  const timer = setInterval(() => {
+    const live = stream.getAudioTracks().some((track) => track.enabled);
+    const level = live ? signalLevel() : 0;
+    const now = Date.now();
+    if (level >= SPEAKING_THRESHOLD) {
+      quietSince = 0;
+      if (!speaking) {
+        speaking = true;
+        onChange(true);
+      }
+      return;
+    }
+    if (!speaking) {
+      return;
+    }
+    if (quietSince === 0) {
+      quietSince = now;
+    } else if (now - quietSince >= SPEAKING_HANGOVER_MS) {
+      speaking = false;
+      quietSince = 0;
+      onChange(false);
+    }
+  }, SPEAKING_POLL_MS);
+  void context.resume().catch(() => undefined);
+  return {
+    stop: () => {
+      clearInterval(timer);
+      source.disconnect();
+      void context.close().catch(() => undefined);
+      if (speaking) {
+        speaking = false;
+        onChange(false);
+      }
+    },
+  };
 }
 
 export function stopStream(stream: MediaStream | null): void {
@@ -277,6 +430,11 @@ export function leaveVoice(connection: VoiceConnection): void {
     releasePeer(peer);
   }
   connection.peers.clear();
+  const context = connection.context;
+  connection.context = null;
+  if (context !== null) {
+    void context.close().catch(() => undefined);
+  }
 }
 
 export async function startScreenShare(): Promise<MediaStream> {

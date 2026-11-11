@@ -1,0 +1,632 @@
+use super::guilds::{require_member, require_permission, validated_name};
+use crate::auth::AuthUser;
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+use axum::extract::{Path, State};
+use axum::routing::{get, patch, put};
+use axum::{Json, Router};
+use rcord_db::repos::{channels, guilds, roles};
+use rcord_proto::ids::{ChannelId, GuildId, RoleId, Snowflake, UserId};
+use rcord_proto::rest::{Channel, Role};
+use rcord_proto::social::{
+    ChannelOverwrite, ChannelPermissions, MemberRoles, OverwriteSpec, OverwriteTarget, RoleSpec,
+    ROLE_COLOR_MAX,
+};
+use rcord_proto::Permissions;
+use std::time::Duration;
+
+const ROLE_POSITION_MAX: i32 = 1000;
+const CHANGE_LIMIT: u32 = 60;
+const CHANGE_WINDOW: Duration = Duration::from_secs(60);
+
+pub(super) struct ChannelAccess {
+    pub channel: Channel,
+    pub granted: Permissions,
+}
+
+impl ChannelAccess {
+    pub fn require(&self, required: Permissions) -> AppResult<()> {
+        if self.granted.contains(required) {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden)
+        }
+    }
+}
+
+struct Authority {
+    permissions: Permissions,
+    top_position: i32,
+    owner: bool,
+}
+
+impl Authority {
+    fn outranks(&self, position: i32) -> bool {
+        self.owner || position < self.top_position
+    }
+
+    fn can_grant(&self, permissions: Permissions) -> bool {
+        self.permissions.contains(Permissions::ADMINISTRATOR)
+            || self.permissions.contains(permissions)
+    }
+
+    fn authorize(&self, current: Option<&Role>, next: &Role) -> AppResult<()> {
+        let added = match current {
+            Some(current) => next.permissions - current.permissions,
+            None => next.permissions,
+        };
+        let manageable = current.is_none_or(|current| self.outranks(current.position))
+            && self.outranks(next.position);
+        if manageable && self.can_grant(added) {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden)
+        }
+    }
+}
+
+pub(super) async fn require_channel_permission(
+    state: &AppState,
+    channel: &Channel,
+    user_id: UserId,
+    required: Permissions,
+) -> AppResult<Permissions> {
+    let granted = roles::channel_permissions(&state.db.pool, channel.guild_id, channel.id, user_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if granted.contains(Permissions::VIEW_CHANNEL | required) {
+        Ok(granted)
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+pub(super) async fn channel_access(
+    state: &AppState,
+    channel_id: u64,
+    user_id: UserId,
+) -> AppResult<ChannelAccess> {
+    let channel = channels::get(&state.db.pool, ChannelId::from_u64(channel_id))
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let granted =
+        require_channel_permission(state, &channel, user_id, Permissions::VIEW_CHANNEL).await?;
+    Ok(ChannelAccess { channel, granted })
+}
+
+async fn authority(state: &AppState, guild_id: GuildId, user_id: UserId) -> AppResult<Authority> {
+    require_permission(state, guild_id, user_id, Permissions::MANAGE_GUILD).await?;
+    let guild = guilds::get(&state.db.pool, guild_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let owner = guild.owner_id == user_id;
+    let permissions = guilds::member_permissions(&state.db.pool, guild_id, user_id).await?;
+    let top_position = if owner {
+        i32::MAX
+    } else {
+        roles::top_position(&state.db.pool, guild_id, user_id)
+            .await?
+            .unwrap_or(i32::MIN)
+    };
+    Ok(Authority {
+        permissions,
+        top_position,
+        owner,
+    })
+}
+
+fn merged_role(
+    id: RoleId,
+    guild_id: GuildId,
+    current: Option<&Role>,
+    spec: RoleSpec,
+) -> AppResult<Role> {
+    let name = match (spec.name, current) {
+        (Some(name), _) => validated_name(&name)?,
+        (None, Some(current)) => current.name.clone(),
+        (None, None) => return Err(AppError::BadRequest("name is required".into())),
+    };
+    let color = spec
+        .color
+        .or(current.map(|role| role.color))
+        .unwrap_or_default();
+    let position = spec
+        .position
+        .or(current.map(|role| role.position))
+        .unwrap_or_default();
+    if color > ROLE_COLOR_MAX || !(0..=ROLE_POSITION_MAX).contains(&position) {
+        return Err(AppError::BadRequest(format!(
+            "color must be an RGB value up to {ROLE_COLOR_MAX} and position between 0 and {ROLE_POSITION_MAX}"
+        )));
+    }
+    Ok(Role {
+        id,
+        guild_id,
+        name,
+        permissions: spec
+            .permissions
+            .or(current.map(|role| role.permissions))
+            .unwrap_or(Permissions::empty()),
+        position,
+        color,
+        hoist: spec
+            .hoist
+            .or(current.map(|role| role.hoist))
+            .unwrap_or_default(),
+    })
+}
+
+fn throttle_changes(state: &AppState, user_id: UserId) -> AppResult<()> {
+    state.throttle(
+        &format!("role-change:{user_id}"),
+        CHANGE_LIMIT,
+        CHANGE_WINDOW,
+    )
+}
+
+async fn managed_role(
+    state: &AppState,
+    authority: &Authority,
+    guild_id: GuildId,
+    role_id: u64,
+) -> AppResult<Role> {
+    let role = roles::get(&state.db.pool, guild_id, RoleId::from_u64(role_id))
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if authority.outranks(role.position) {
+        Ok(role)
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/guilds/{guild_id}/roles", get(list).post(create))
+        .route(
+            "/guilds/{guild_id}/roles/{role_id}",
+            patch(update).delete(delete),
+        )
+        .route("/guilds/{guild_id}/member-roles", get(member_roles))
+        .route(
+            "/guilds/{guild_id}/members/{user_id}/roles/{role_id}",
+            put(assign).delete(unassign),
+        )
+        .route("/channels/{channel_id}/permissions", get(permissions))
+        .route("/channels/{channel_id}/overwrites", get(overwrites))
+        .route(
+            "/channels/{channel_id}/overwrites/{target_id}",
+            put(put_overwrite).delete(delete_overwrite),
+        )
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+) -> AppResult<Json<Vec<Role>>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_member(&state, guild_id, user.id).await?;
+    Ok(Json(roles::list(&state.db.pool, guild_id).await?))
+}
+
+pub async fn create(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+    Json(spec): Json<RoleSpec>,
+) -> AppResult<Json<Role>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    let authority = authority(&state, guild_id, user.id).await?;
+    throttle_changes(&state, user.id)?;
+    let draft = merged_role(RoleId::default(), guild_id, None, spec)?;
+    authority.authorize(None, &draft)?;
+    if roles::count(&state.db.pool, guild_id).await? >= roles::MAX_ROLES_PER_GUILD {
+        return Err(AppError::BadRequest(format!(
+            "a guild cannot have more than {} roles",
+            roles::MAX_ROLES_PER_GUILD
+        )));
+    }
+    let role = Role {
+        id: state.next_id().await,
+        ..draft
+    };
+    roles::insert(&state.db.pool, &role).await?;
+    Ok(Json(role))
+}
+
+pub async fn update(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((guild_id, role_id)): Path<(u64, u64)>,
+    Json(spec): Json<RoleSpec>,
+) -> AppResult<Json<Role>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    let authority = authority(&state, guild_id, user.id).await?;
+    throttle_changes(&state, user.id)?;
+    let current = managed_role(&state, &authority, guild_id, role_id).await?;
+    let next = merged_role(current.id, guild_id, Some(&current), spec)?;
+    authority.authorize(Some(&current), &next)?;
+    if !roles::update(&state.db.pool, &next).await? {
+        return Err(AppError::NotFound);
+    }
+    Ok(Json(next))
+}
+
+pub async fn delete(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((guild_id, role_id)): Path<(u64, u64)>,
+) -> AppResult<&'static str> {
+    let guild_id = GuildId::from_u64(guild_id);
+    let authority = authority(&state, guild_id, user.id).await?;
+    throttle_changes(&state, user.id)?;
+    let role = managed_role(&state, &authority, guild_id, role_id).await?;
+    if !roles::delete(&state.db.pool, guild_id, role.id).await? {
+        return Err(AppError::NotFound);
+    }
+    Ok("ok")
+}
+
+pub async fn member_roles(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+) -> AppResult<Json<Vec<MemberRoles>>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_member(&state, guild_id, user.id).await?;
+    Ok(Json(roles::member_roles(&state.db.pool, guild_id).await?))
+}
+
+async fn assignable(
+    state: &AppState,
+    actor: UserId,
+    guild_id: GuildId,
+    member_id: u64,
+    role_id: u64,
+) -> AppResult<(UserId, Role)> {
+    let authority = authority(state, guild_id, actor).await?;
+    throttle_changes(state, actor)?;
+    let member_id = UserId::from_u64(member_id);
+    if !guilds::is_member(&state.db.pool, guild_id, member_id).await? {
+        return Err(AppError::NotFound);
+    }
+    let role = managed_role(state, &authority, guild_id, role_id).await?;
+    Ok((member_id, role))
+}
+
+pub async fn assign(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((guild_id, member_id, role_id)): Path<(u64, u64, u64)>,
+) -> AppResult<&'static str> {
+    let guild_id = GuildId::from_u64(guild_id);
+    let (member_id, role) = assignable(&state, user.id, guild_id, member_id, role_id).await?;
+    roles::assign(&state.db.pool, guild_id, member_id, role.id).await?;
+    Ok("ok")
+}
+
+pub async fn unassign(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((guild_id, member_id, role_id)): Path<(u64, u64, u64)>,
+) -> AppResult<&'static str> {
+    let guild_id = GuildId::from_u64(guild_id);
+    let (member_id, role) = assignable(&state, user.id, guild_id, member_id, role_id).await?;
+    roles::unassign(&state.db.pool, guild_id, member_id, role.id).await?;
+    Ok("ok")
+}
+
+pub async fn permissions(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(channel_id): Path<u64>,
+) -> AppResult<Json<ChannelPermissions>> {
+    let channel = channels::get(&state.db.pool, ChannelId::from_u64(channel_id))
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let granted = roles::channel_permissions(&state.db.pool, channel.guild_id, channel.id, user.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(Json(ChannelPermissions {
+        channel_id: channel.id,
+        permissions: granted,
+    }))
+}
+
+pub async fn overwrites(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(channel_id): Path<u64>,
+) -> AppResult<Json<Vec<ChannelOverwrite>>> {
+    let channel = channels::get(&state.db.pool, ChannelId::from_u64(channel_id))
+        .await?
+        .ok_or(AppError::NotFound)?;
+    require_member(&state, channel.guild_id, user.id).await?;
+    Ok(Json(roles::overwrites(&state.db.pool, channel.id).await?))
+}
+
+fn validated_overwrite(spec: &OverwriteSpec, granted: Permissions) -> AppResult<()> {
+    let scoped = Permissions::channel_scoped();
+    if !scoped.contains(spec.allow | spec.deny) || spec.allow.intersects(spec.deny) {
+        return Err(AppError::BadRequest(
+            "allow and deny must be disjoint sets of channel permissions".into(),
+        ));
+    }
+    if granted.contains(Permissions::ADMINISTRATOR) || granted.contains(spec.allow) {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+async fn managed_channel(state: &AppState, channel_id: u64, user_id: UserId) -> AppResult<Channel> {
+    let channel = channels::get(&state.db.pool, ChannelId::from_u64(channel_id))
+        .await?
+        .ok_or(AppError::NotFound)?;
+    require_permission(
+        state,
+        channel.guild_id,
+        user_id,
+        Permissions::MANAGE_CHANNELS,
+    )
+    .await?;
+    throttle_changes(state, user_id)?;
+    Ok(channel)
+}
+
+pub async fn put_overwrite(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((channel_id, target_id)): Path<(u64, u64)>,
+    Json(spec): Json<OverwriteSpec>,
+) -> AppResult<Json<ChannelOverwrite>> {
+    let channel = managed_channel(&state, channel_id, user.id).await?;
+    let granted = guilds::member_permissions(&state.db.pool, channel.guild_id, user.id).await?;
+    validated_overwrite(&spec, granted)?;
+    let target_id = Snowflake::from_u64(target_id);
+    let known = match spec.target_kind {
+        OverwriteTarget::Role => {
+            target_id == channel.guild_id
+                || roles::get(&state.db.pool, channel.guild_id, target_id)
+                    .await?
+                    .is_some()
+        }
+        OverwriteTarget::Member => {
+            guilds::is_member(&state.db.pool, channel.guild_id, target_id).await?
+        }
+    };
+    if !known {
+        return Err(AppError::NotFound);
+    }
+    let overwrite = ChannelOverwrite {
+        channel_id: channel.id,
+        target_id,
+        target_kind: spec.target_kind,
+        allow: spec.allow,
+        deny: spec.deny,
+    };
+    if spec.allow.is_empty() && spec.deny.is_empty() {
+        roles::delete_overwrite(&state.db.pool, channel.id, target_id).await?;
+    } else {
+        roles::upsert_overwrite(&state.db.pool, &overwrite).await?;
+    }
+    Ok(Json(overwrite))
+}
+
+pub async fn delete_overwrite(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((channel_id, target_id)): Path<(u64, u64)>,
+) -> AppResult<&'static str> {
+    let channel = managed_channel(&state, channel_id, user.id).await?;
+    let target_id = Snowflake::from_u64(target_id);
+    if !roles::delete_overwrite(&state.db.pool, channel.id, target_id).await? {
+        return Err(AppError::NotFound);
+    }
+    Ok("ok")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GUILD: GuildId = GuildId::from_u64(1);
+
+    fn role(position: i32, permissions: Permissions) -> Role {
+        Role {
+            id: RoleId::from_u64(5),
+            guild_id: GUILD,
+            name: "Modération".into(),
+            permissions,
+            position,
+            color: 0,
+            hoist: false,
+        }
+    }
+
+    fn manager(top_position: i32) -> Authority {
+        Authority {
+            permissions: Permissions::everyone_default()
+                | Permissions::MANAGE_GUILD
+                | Permissions::MANAGE_MESSAGES,
+            top_position,
+            owner: false,
+        }
+    }
+
+    fn forbidden(result: AppResult<()>) -> bool {
+        matches!(result, Err(AppError::Forbidden))
+    }
+
+    #[test]
+    fn specs_are_merged_over_the_current_role_and_validated() {
+        let created = merged_role(
+            RoleId::from_u64(9),
+            GUILD,
+            None,
+            RoleSpec {
+                name: Some("  Admins ".into()),
+                color: Some(0x00FF_0000),
+                hoist: Some(true),
+                position: Some(3),
+                permissions: Some(Permissions::MANAGE_GUILD),
+            },
+        )
+        .expect("valid role");
+        assert_eq!(created.name, "Admins");
+        assert_eq!(created.color, 0x00FF_0000);
+        assert!(created.hoist);
+        assert_eq!(created.position, 3);
+
+        let renamed = merged_role(
+            created.id,
+            GUILD,
+            Some(&created),
+            RoleSpec {
+                name: Some("Staff".into()),
+                ..RoleSpec::default()
+            },
+        )
+        .expect("partial update");
+        assert_eq!(renamed.name, "Staff");
+        assert_eq!(renamed.color, created.color);
+        assert_eq!(renamed.permissions, created.permissions);
+        assert!(renamed.hoist);
+
+        let invalid = |spec: RoleSpec| {
+            matches!(
+                merged_role(created.id, GUILD, Some(&created), spec),
+                Err(AppError::BadRequest(_))
+            )
+        };
+        assert!(invalid(RoleSpec {
+            color: Some(ROLE_COLOR_MAX + 1),
+            ..RoleSpec::default()
+        }));
+        assert!(invalid(RoleSpec {
+            position: Some(-1),
+            ..RoleSpec::default()
+        }));
+        assert!(invalid(RoleSpec {
+            position: Some(ROLE_POSITION_MAX + 1),
+            ..RoleSpec::default()
+        }));
+        assert!(invalid(RoleSpec {
+            name: Some("   ".into()),
+            ..RoleSpec::default()
+        }));
+        assert!(matches!(
+            merged_role(created.id, GUILD, None, RoleSpec::default()),
+            Err(AppError::BadRequest(_))
+        ));
+    }
+
+    #[test]
+    fn managers_only_touch_roles_below_their_own_and_grant_what_they_hold() {
+        let authority = manager(5);
+        assert!(authority
+            .authorize(None, &role(4, Permissions::MANAGE_MESSAGES))
+            .is_ok());
+        assert!(forbidden(
+            authority.authorize(None, &role(5, Permissions::empty()))
+        ));
+        assert!(forbidden(
+            authority.authorize(None, &role(2, Permissions::BAN_MEMBERS))
+        ));
+        let above = role(7, Permissions::empty());
+        assert!(forbidden(
+            authority.authorize(Some(&above), &role(1, Permissions::empty()))
+        ));
+
+        let inherited = role(2, Permissions::BAN_MEMBERS);
+        let recolored = Role {
+            color: 0x0000_FF00,
+            ..inherited.clone()
+        };
+        assert!(authority.authorize(Some(&inherited), &recolored).is_ok());
+        let escalated = Role {
+            permissions: Permissions::BAN_MEMBERS | Permissions::KICK_MEMBERS,
+            ..inherited.clone()
+        };
+        assert!(forbidden(authority.authorize(Some(&inherited), &escalated)));
+    }
+
+    #[test]
+    fn owners_and_administrators_are_not_limited_by_their_own_permissions() {
+        let owner = Authority {
+            permissions: Permissions::ADMINISTRATOR,
+            top_position: i32::MAX,
+            owner: true,
+        };
+        assert!(owner
+            .authorize(None, &role(ROLE_POSITION_MAX, Permissions::ADMINISTRATOR))
+            .is_ok());
+        let roleless = Authority {
+            permissions: Permissions::everyone_default() | Permissions::MANAGE_GUILD,
+            top_position: i32::MIN,
+            owner: false,
+        };
+        assert!(forbidden(
+            roleless.authorize(None, &role(0, Permissions::empty()))
+        ));
+    }
+
+    #[test]
+    fn overwrites_must_be_disjoint_channel_permissions_the_actor_holds() {
+        let granted = Permissions::everyone_default() | Permissions::MANAGE_CHANNELS;
+        let spec = |allow: Permissions, deny: Permissions| OverwriteSpec {
+            target_kind: OverwriteTarget::Role,
+            allow,
+            deny,
+        };
+        assert!(validated_overwrite(
+            &spec(Permissions::SEND_MESSAGES, Permissions::ADD_REACTIONS),
+            granted
+        )
+        .is_ok());
+        assert!(matches!(
+            validated_overwrite(
+                &spec(Permissions::SEND_MESSAGES, Permissions::SEND_MESSAGES),
+                granted
+            ),
+            Err(AppError::BadRequest(_))
+        ));
+        assert!(matches!(
+            validated_overwrite(
+                &spec(Permissions::ADMINISTRATOR, Permissions::empty()),
+                granted
+            ),
+            Err(AppError::BadRequest(_))
+        ));
+        assert!(forbidden(validated_overwrite(
+            &spec(Permissions::MANAGE_MESSAGES, Permissions::empty()),
+            granted
+        )));
+        assert!(validated_overwrite(
+            &spec(Permissions::MANAGE_MESSAGES, Permissions::empty()),
+            Permissions::ADMINISTRATOR
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn channel_access_requires_every_requested_permission() {
+        let access = ChannelAccess {
+            channel: Channel {
+                id: ChannelId::from_u64(2),
+                guild_id: GUILD,
+                name: "general".into(),
+                kind: rcord_proto::rest::ChannelType::Text,
+                parent_id: None,
+                position: 0,
+            },
+            granted: Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
+        };
+        assert!(access.require(Permissions::SEND_MESSAGES).is_ok());
+        assert!(forbidden(access.require(Permissions::MANAGE_MESSAGES)));
+        assert!(forbidden(access.require(
+            Permissions::SEND_MESSAGES | Permissions::ADD_REACTIONS
+        )));
+    }
+}

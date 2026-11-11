@@ -1,10 +1,16 @@
 <script lang="ts">
-  import { acceptInvite, addGuild, app, selectGuild } from "../lib/store";
+  import { acceptInvite, addGuild, app, selectGuild, showHome } from "../lib/store";
 
   let panelOpen = $state(false);
   let guildName = $state("");
   let inviteCode = $state("");
   let busy = $state(false);
+
+  const homeActive = $derived($app.mode === "home");
+  const notifications = $derived(
+    Object.values($app.dmUnread).reduce((total, count) => total + count, 0) +
+      $app.relationships.filter((entry) => entry.kind === "pending_in").length,
+  );
 
   function initials(name: string): string {
     const letters = name
@@ -48,14 +54,34 @@
 </script>
 
 <aside class="servers">
+  {#if $app.user}
+    <button
+      type="button"
+      class="guild home"
+      class:active={homeActive}
+      title="Accueil : amis et messages privés"
+      aria-label={notifications > 0
+        ? `Accueil, ${notifications} notifications`
+        : "Accueil : amis et messages privés"}
+      aria-pressed={homeActive}
+      onclick={showHome}
+    >
+      💬
+      {#if notifications > 0}
+        <span class="count" aria-hidden="true">{notifications > 99 ? "99+" : notifications}</span>
+      {/if}
+    </button>
+    <span class="separator" aria-hidden="true"></span>
+  {/if}
+
   {#each $app.guilds as guild (guild.id)}
     <button
       type="button"
       class="guild"
-      class:active={guild.id === $app.activeGuildId}
+      class:active={!homeActive && guild.id === $app.activeGuildId}
       title={guild.name}
       aria-label={guild.name}
-      aria-pressed={guild.id === $app.activeGuildId}
+      aria-pressed={!homeActive && guild.id === $app.activeGuildId}
       onclick={() => void selectGuild(guild.id)}
     >
       {initials(guild.name)}
@@ -80,7 +106,7 @@
       <form onsubmit={create}>
         <label>
           Nouveau serveur
-          <input type="text" bind:value={guildName} placeholder="Nom du serveur" maxlength="100" />
+          <input type="text" bind:value={guildName} placeholder="Nom du serveur" maxlength="64" />
         </label>
         <button type="submit" disabled={busy || guildName.trim() === ""}>Créer</button>
       </form>
@@ -98,14 +124,18 @@
 <style>
   .servers {
     position: relative;
+    z-index: 5;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 8px;
+    min-height: 0;
     padding: 8px;
     background: #111214;
   }
   .guild {
+    position: relative;
+    flex: none;
     width: 48px;
     height: 48px;
     border: 0;
@@ -114,10 +144,36 @@
     color: inherit;
     font-weight: 600;
     cursor: pointer;
+    transition:
+      border-radius 0.15s ease,
+      background-color 0.15s ease;
   }
+  .guild:hover,
   .guild.active {
     border-radius: 16px;
     background: #5865f2;
+  }
+  .guild.home {
+    font-size: 20px;
+  }
+  .count {
+    position: absolute;
+    right: -4px;
+    bottom: -4px;
+    min-width: 18px;
+    padding: 1px 4px;
+    border: 3px solid #111214;
+    border-radius: 10px;
+    background: #f23f43;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .separator {
+    width: 32px;
+    height: 2px;
+    border-radius: 1px;
+    background: #35373c;
   }
   .guild.add {
     color: #23a559;

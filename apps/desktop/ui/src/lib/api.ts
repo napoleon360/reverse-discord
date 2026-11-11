@@ -5,6 +5,77 @@ export type User = {
   username: string;
   display_name: string | null;
   avatar_url: string | null;
+  banner_url?: string | null;
+  bio?: string | null;
+  custom_status?: string | null;
+};
+
+export type ProfilePatch = {
+  display_name?: string | null;
+  avatar_url?: string | null;
+  banner_url?: string | null;
+  bio?: string | null;
+  custom_status?: string | null;
+};
+
+export type PresenceValue = "online" | "idle" | "dnd" | "offline";
+
+export type RelationshipKind = "pending_out" | "pending_in" | "friend" | "blocked";
+
+export type Relationship = {
+  user: User;
+  kind: RelationshipKind;
+  status?: PresenceValue | null;
+};
+
+export type DmChannel = {
+  id: Id;
+  is_group: boolean;
+  name: string | null;
+  recipients: User[];
+};
+
+export type DmMessage = {
+  id: Id;
+  dm_id: Id;
+  author_id: Id;
+  content: string;
+  edited: boolean;
+};
+
+export type ReactionSummary = { emoji: string; count: number; me: boolean };
+
+export type Role = {
+  id: Id;
+  guild_id: Id;
+  name: string;
+  permissions: number;
+  position: number;
+  color: number;
+  hoist: boolean;
+};
+
+export type RoleSpec = {
+  name?: string;
+  color?: number;
+  hoist?: boolean;
+  position?: number;
+  permissions?: number;
+};
+
+export type MemberRoles = { user_id: Id; role_ids: Id[] };
+
+export type ChannelPermissions = { channel_id: Id; permissions: number };
+
+export type SearchSort = "relevance" | "date";
+
+export type SearchHit = { message: Message; score: number };
+
+export type SearchResults = {
+  total: number;
+  offset: number;
+  limit: number;
+  hits: SearchHit[];
 };
 
 export type Session = { token: string; user: User };
@@ -29,6 +100,8 @@ export type Message = {
   content: string;
   edited: boolean;
   reply_to: Id | null;
+  pinned?: boolean;
+  reactions?: ReactionSummary[];
 };
 
 export type Invite = { code: string; guild_id: Id };
@@ -59,6 +132,7 @@ export const DEFAULT_BASE_URL = "http://127.0.0.1:8080";
 
 const ID_KEY = /^(id|\w+_id|reply_to)$/;
 const ID_FIELD = /"(guild_id|channel_id|parent_id|reply_to|message_id|user_id)":"(\d+)"/g;
+const ID_LIST_FIELD = /"(recipient_ids)":\[((?:"\d+",?)*)\]/g;
 const LARGE_INTEGER = /^\d{16,}$/;
 const NUMBER_CHARACTER = /[0-9.eE+-]/;
 
@@ -133,7 +207,12 @@ export function parseJson<T>(text: string): T {
 }
 
 export function encodeBody(body: unknown): string {
-  return JSON.stringify(body).replace(ID_FIELD, '"$1":$2');
+  return JSON.stringify(body)
+    .replace(ID_FIELD, '"$1":$2')
+    .replace(
+      ID_LIST_FIELD,
+      (_match: string, key: string, list: string) => `"${key}":[${list.replaceAll('"', "")}]`,
+    );
 }
 
 function idSegment(id: Id): string {
@@ -299,4 +378,146 @@ export async function joinVoice(guildId: Id, channelId: Id): Promise<VoiceServer
 
 export function leaveVoice(): Promise<void> {
   return request<void>("POST", "/voice/leave");
+}
+
+export function updateProfile(patch: ProfilePatch): Promise<User> {
+  return request<User>("PATCH", "/users/me", patch);
+}
+
+export function getUser(userId: Id): Promise<User> {
+  return request<User>("GET", `/users/${idSegment(userId)}`);
+}
+
+export function listRelationships(): Promise<Relationship[]> {
+  return request<Relationship[]>("GET", "/friends");
+}
+
+export function requestFriendByName(username: string): Promise<Relationship> {
+  return request<Relationship>("POST", "/friends", { username: username.trim() });
+}
+
+export function requestFriendById(userId: Id): Promise<Relationship> {
+  return request<Relationship>("POST", "/friends", { user_id: idSegment(userId) });
+}
+
+export function acceptFriend(userId: Id): Promise<Relationship> {
+  return request<Relationship>("PUT", `/friends/${idSegment(userId)}`);
+}
+
+export function removeRelationship(userId: Id): Promise<void> {
+  return request<void>("DELETE", `/friends/${idSegment(userId)}`);
+}
+
+export function blockUser(userId: Id): Promise<Relationship> {
+  return request<Relationship>("PUT", `/friends/${idSegment(userId)}/block`);
+}
+
+export function listDms(): Promise<DmChannel[]> {
+  return request<DmChannel[]>("GET", "/dms");
+}
+
+export function openDm(recipientIds: Id[], name: string | null = null): Promise<DmChannel> {
+  return request<DmChannel>("POST", "/dms", {
+    recipient_ids: recipientIds.map(idSegment),
+    name,
+  });
+}
+
+export function listDmMessages(
+  dmId: Id,
+  before: Id | null = null,
+  limit = 50,
+): Promise<DmMessage[]> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (before !== null) {
+    query.set("before", idSegment(before));
+  }
+  return request<DmMessage[]>("GET", `/dms/${idSegment(dmId)}/messages?${query}`);
+}
+
+export function sendDmMessage(dmId: Id, content: string): Promise<DmMessage> {
+  return request<DmMessage>("POST", `/dms/${idSegment(dmId)}/messages`, { content });
+}
+
+function reactionPath(channelId: Id, messageId: Id, emoji: string): string {
+  const message = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}`;
+  return `${message}/reactions/${encodeURIComponent(emoji)}`;
+}
+
+export function addReaction(channelId: Id, messageId: Id, emoji: string): Promise<ReactionSummary[]> {
+  return request<ReactionSummary[]>("PUT", reactionPath(channelId, messageId, emoji));
+}
+
+export function removeReaction(
+  channelId: Id,
+  messageId: Id,
+  emoji: string,
+): Promise<ReactionSummary[]> {
+  return request<ReactionSummary[]>("DELETE", reactionPath(channelId, messageId, emoji));
+}
+
+export function listPins(channelId: Id): Promise<Message[]> {
+  return request<Message[]>("GET", `/channels/${idSegment(channelId)}/pins`);
+}
+
+export function setPinned(channelId: Id, messageId: Id, pinned: boolean): Promise<void> {
+  const path = `/channels/${idSegment(channelId)}/pins/${idSegment(messageId)}`;
+  return request<void>(pinned ? "PUT" : "DELETE", path);
+}
+
+export function listRoles(guildId: Id): Promise<Role[]> {
+  return request<Role[]>("GET", `/guilds/${idSegment(guildId)}/roles`);
+}
+
+export function createRole(guildId: Id, spec: RoleSpec): Promise<Role> {
+  return request<Role>("POST", `/guilds/${idSegment(guildId)}/roles`, spec);
+}
+
+export function updateRole(guildId: Id, roleId: Id, spec: RoleSpec): Promise<Role> {
+  const path = `/guilds/${idSegment(guildId)}/roles/${idSegment(roleId)}`;
+  return request<Role>("PATCH", path, spec);
+}
+
+export function deleteRole(guildId: Id, roleId: Id): Promise<void> {
+  return request<void>("DELETE", `/guilds/${idSegment(guildId)}/roles/${idSegment(roleId)}`);
+}
+
+export function listMemberRoles(guildId: Id): Promise<MemberRoles[]> {
+  return request<MemberRoles[]>("GET", `/guilds/${idSegment(guildId)}/member-roles`);
+}
+
+export function setMemberRole(
+  guildId: Id,
+  userId: Id,
+  roleId: Id,
+  assigned: boolean,
+): Promise<void> {
+  const member = `/guilds/${idSegment(guildId)}/members/${idSegment(userId)}`;
+  return request<void>(assigned ? "PUT" : "DELETE", `${member}/roles/${idSegment(roleId)}`);
+}
+
+export function channelPermissions(channelId: Id): Promise<ChannelPermissions> {
+  return request<ChannelPermissions>("GET", `/channels/${idSegment(channelId)}/permissions`);
+}
+
+export function searchMessages(
+  guildId: Id,
+  options: {
+    query: string;
+    channelId?: Id | null;
+    sort?: SearchSort;
+    limit?: number;
+    offset?: number;
+  },
+): Promise<SearchResults> {
+  const query = new URLSearchParams({
+    q: options.query,
+    sort: options.sort ?? "relevance",
+    limit: String(options.limit ?? 25),
+    offset: String(options.offset ?? 0),
+  });
+  if (options.channelId) {
+    query.set("channel_id", idSegment(options.channelId));
+  }
+  return request<SearchResults>("GET", `/guilds/${idSegment(guildId)}/search?${query}`);
 }

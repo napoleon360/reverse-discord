@@ -1,3 +1,4 @@
+use super::users::{map_user, UserRow};
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::rest::{Guild, User};
 use rcord_proto::Permissions;
@@ -98,8 +99,8 @@ pub async fn member_permissions(
 }
 
 pub async fn list_members(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Vec<User>> {
-    let rows = sqlx::query_as::<_, (i64, String, Option<String>, Option<String>)>(
-        "SELECT u.id, u.username, u.display_name, u.avatar_path
+    let rows = sqlx::query_as::<_, UserRow>(
+        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status
          FROM guild_members m
          JOIN users u ON u.id = m.user_id
          WHERE m.guild_id = ?
@@ -108,15 +109,22 @@ pub async fn list_members(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<
     .bind(guild_id.as_u64() as i64)
     .fetch_all(pool)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(id, username, display_name, avatar)| User {
-            id: UserId::from_u64(id as u64),
-            username,
-            display_name,
-            avatar_url: avatar,
-        })
-        .collect())
+    Ok(rows.into_iter().map(map_user).collect())
+}
+
+pub async fn share_guild(pool: &SqlitePool, left: UserId, right: UserId) -> sqlx::Result<bool> {
+    let row = sqlx::query_as::<_, (i64,)>(
+        "SELECT a.guild_id
+         FROM guild_members a
+         JOIN guild_members b ON b.guild_id = a.guild_id
+         WHERE a.user_id = ? AND b.user_id = ?
+         LIMIT 1",
+    )
+    .bind(left.as_u64() as i64)
+    .bind(right.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.is_some())
 }
 
 fn resolve_permissions(user_id: UserId, rows: &[(i64, Option<i64>, Option<i64>)]) -> Permissions {

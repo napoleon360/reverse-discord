@@ -24,7 +24,29 @@ bitflags! {
 
 impl Permissions {
     pub fn everyone_default() -> Self {
-        Self::VIEW_CHANNEL | Self::SEND_MESSAGES | Self::CONNECT | Self::SPEAK | Self::ATTACH_FILES
+        Self::VIEW_CHANNEL
+            | Self::SEND_MESSAGES
+            | Self::CONNECT
+            | Self::SPEAK
+            | Self::ATTACH_FILES
+            | Self::ADD_REACTIONS
+    }
+
+    pub fn channel_scoped() -> Self {
+        Self::VIEW_CHANNEL
+            | Self::SEND_MESSAGES
+            | Self::MANAGE_MESSAGES
+            | Self::CONNECT
+            | Self::SPEAK
+            | Self::MUTE_MEMBERS
+            | Self::MOVE_MEMBERS
+            | Self::ATTACH_FILES
+            | Self::ADD_REACTIONS
+            | Self::STREAM
+    }
+
+    pub fn with_overwrite(self, allow: Self, deny: Self) -> Self {
+        (self - deny) | allow
     }
 
     pub fn grants(self, required: Self) -> bool {
@@ -52,5 +74,33 @@ mod tests {
     #[test]
     fn admin_grants_all() {
         assert!(Permissions::ADMINISTRATOR.grants(Permissions::BAN_MEMBERS));
+    }
+
+    #[test]
+    fn overwrites_deny_first_then_allow() {
+        let base = Permissions::everyone_default();
+        let muted = base.with_overwrite(Permissions::empty(), Permissions::SEND_MESSAGES);
+        assert!(!muted.grants(Permissions::SEND_MESSAGES));
+        assert!(muted.grants(Permissions::VIEW_CHANNEL));
+        let both = base.with_overwrite(Permissions::SEND_MESSAGES, Permissions::SEND_MESSAGES);
+        assert!(both.grants(Permissions::SEND_MESSAGES));
+        let promoted = base.with_overwrite(Permissions::MANAGE_MESSAGES, Permissions::empty());
+        assert!(promoted.grants(Permissions::MANAGE_MESSAGES));
+        assert!(base.grants(Permissions::ADD_REACTIONS));
+    }
+
+    #[test]
+    fn guild_wide_rights_are_not_channel_scoped() {
+        let scoped = Permissions::channel_scoped();
+        assert!(scoped.contains(Permissions::everyone_default()));
+        for guild_wide in [
+            Permissions::ADMINISTRATOR,
+            Permissions::MANAGE_GUILD,
+            Permissions::MANAGE_CHANNELS,
+            Permissions::KICK_MEMBERS,
+            Permissions::BAN_MEMBERS,
+        ] {
+            assert!(!scoped.intersects(guild_wide));
+        }
     }
 }

@@ -1,5 +1,6 @@
 use crate::ids::{ChannelId, GuildId, MessageId, UserId};
 use crate::permissions::Permissions;
+use crate::social::ReactionSummary;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -26,6 +27,26 @@ pub struct User {
     pub username: String,
     pub display_name: Option<String>,
     pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub banner_url: Option<String>,
+    #[serde(default)]
+    pub bio: Option<String>,
+    #[serde(default)]
+    pub custom_status: Option<String>,
+}
+
+impl User {
+    pub fn named(id: UserId, username: impl Into<String>) -> Self {
+        Self {
+            id,
+            username: username.into(),
+            display_name: None,
+            avatar_url: None,
+            banner_url: None,
+            bio: None,
+            custom_status: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -88,6 +109,10 @@ pub struct Message {
     pub edited: bool,
     #[serde(default)]
     pub reply_to: Option<MessageId>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub reactions: Vec<ReactionSummary>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -119,4 +144,8 @@ pub struct Role {
     pub name: String,
     pub permissions: Permissions,
     pub position: i32,
+    #[serde(default)]
+    pub color: u32,
+    #[serde(default)]
+    pub hoist: bool,
 }

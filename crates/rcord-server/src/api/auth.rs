@@ -7,7 +7,7 @@ use axum::http::header::AUTHORIZATION;
 use axum::http::HeaderMap;
 use axum::Json;
 use rcord_db::repos::{sessions, users};
-use rcord_proto::rest::{LoginRequest, RegisterRequest, SessionResponse};
+use rcord_proto::rest::{LoginRequest, RegisterRequest, SessionResponse, User};
 use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -89,7 +89,7 @@ pub async fn register(
     let id = state.next_id().await;
     let hash = hash_blocking(body.password).await?;
     users::insert(&state.db.pool, id, &body.username, &hash).await?;
-    issue_session(&state, id, &body.username).await
+    issue_session(&state, User::named(id, body.username)).await
 }
 
 pub async fn login(
@@ -108,7 +108,7 @@ pub async fn login(
     };
     let valid = verify_blocking(body.password, hash).await?;
     match user {
-        Some(user) if valid => issue_session(&state, user.id, &user.username).await,
+        Some(user) if valid => issue_session(&state, user).await,
         _ => Err(AppError::Unauthorized),
     }
 }
@@ -124,23 +124,11 @@ pub async fn logout(
     Ok("ok")
 }
 
-async fn issue_session(
-    state: &AppState,
-    user_id: rcord_proto::ids::UserId,
-    username: &str,
-) -> AppResult<Json<SessionResponse>> {
+async fn issue_session(state: &AppState, user: User) -> AppResult<Json<SessionResponse>> {
     let token = generate_token();
     let expires = session_expiry(state.config.session_ttl_secs);
-    sessions::insert(&state.db.pool, &token, user_id, &expires).await?;
-    Ok(Json(SessionResponse {
-        token,
-        user: rcord_proto::rest::User {
-            id: user_id,
-            username: username.to_string(),
-            display_name: None,
-            avatar_url: None,
-        },
-    }))
+    sessions::insert(&state.db.pool, &token, user.id, &expires).await?;
+    Ok(Json(SessionResponse { token, user }))
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {

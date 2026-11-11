@@ -1,4 +1,5 @@
-use super::guilds::{require_member, require_permission};
+use super::guilds::require_member;
+use super::roles::require_channel_permission;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -83,7 +84,7 @@ pub async fn upload(
     let channel = channels::get(&state.db.pool, message.channel_id)
         .await?
         .ok_or(AppError::NotFound)?;
-    require_permission(&state, channel.guild_id, user.id, Permissions::ATTACH_FILES).await?;
+    require_channel_permission(&state, &channel, user.id, Permissions::ATTACH_FILES).await?;
     if message.author_id != user.id {
         return Err(AppError::Forbidden);
     }

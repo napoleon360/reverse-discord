@@ -1,4 +1,4 @@
-use super::guilds::require_permission;
+use super::roles::require_channel_permission;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::{presence, voice_state};
@@ -22,11 +22,11 @@ pub async fn join(
     user: AuthUser,
     Json(body): Json<VoiceJoinRequest>,
 ) -> AppResult<Json<VoiceServerUpdate>> {
-    require_permission(&state, body.guild_id, user.id, Permissions::CONNECT).await?;
     let channel = channels::get(&state.db.pool, body.channel_id)
         .await?
         .filter(|channel| channel.guild_id == body.guild_id)
         .ok_or(AppError::NotFound)?;
+    require_channel_permission(&state, &channel, user.id, Permissions::CONNECT).await?;
     if channel.kind != ChannelType::Voice {
         return Err(AppError::BadRequest(
             "channel_id must reference a voice channel".into(),

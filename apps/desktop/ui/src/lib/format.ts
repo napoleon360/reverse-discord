@@ -1,0 +1,58 @@
+import type { Id, User } from "./api";
+
+const RCORD_EPOCH_MS = 1_767_225_600_000n;
+const AVATAR_HUES = [210, 265, 330, 15, 45, 150, 185, 290];
+
+export function snowflakeDate(id: Id): Date | null {
+  if (!/^\d+$/.test(id)) {
+    return null;
+  }
+  const milliseconds = (BigInt(id) >> 22n) + RCORD_EPOCH_MS;
+  return new Date(Number(milliseconds));
+}
+
+export function formatTime(id: Id): string {
+  const date = snowflakeDate(id);
+  if (date === null) {
+    return "";
+  }
+  const today = new Date();
+  const sameDay =
+    date.getFullYear() === today.getFullYear() &&
+    date.getMonth() === today.getMonth() &&
+    date.getDate() === today.getDate();
+  const time = date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  return sameDay ? time : `${date.toLocaleDateString("fr-FR")} ${time}`;
+}
+
+export function displayName(user: User | null | undefined, fallbackId: Id | null = null): string {
+  if (user) {
+    return user.display_name ?? user.username;
+  }
+  return fallbackId === null ? "Utilisateur inconnu" : `Utilisateur ${fallbackId}`;
+}
+
+export function initials(name: string): string {
+  const letters = name
+    .split(/\s+/)
+    .filter((word) => word !== "")
+    .slice(0, 2)
+    .map((word) => Array.from(word)[0]?.toUpperCase() ?? "")
+    .join("");
+  return letters === "" ? "?" : letters;
+}
+
+export function accentColor(id: Id): string {
+  let hash = 0;
+  for (const character of id) {
+    hash = (hash * 31 + character.charCodeAt(0)) % 9973;
+  }
+  return `hsl(${AVATAR_HUES[hash % AVATAR_HUES.length]} 55% 45%)`;
+}
+
+export function compareIds(left: Id, right: Id): number {
+  if (left.length !== right.length) {
+    return left.length - right.length;
+  }
+  return left < right ? -1 : left > right ? 1 : 0;
+}

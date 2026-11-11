@@ -79,12 +79,9 @@ impl ClientState {
         self.guilds = ready.guilds;
         self.session_id = Some(ready.session_id);
         let known = self.user.take().filter(|user| user.id == ready.user.id);
-        self.user = Some(User {
-            id: ready.user.id,
-            username: ready.user.username,
-            display_name: known.as_ref().and_then(|user| user.display_name.clone()),
-            avatar_url: known.and_then(|user| user.avatar_url),
-        });
+        let mut user = known.unwrap_or_else(|| User::named(ready.user.id, ""));
+        user.username = ready.user.username;
+        self.user = Some(user);
     }
 
     fn on_guild_create(&mut self, frame: &GatewayFrame) {
@@ -132,6 +129,8 @@ impl ClientState {
                     content: event.content,
                     edited: false,
                     reply_to: event.reply_to,
+                    pinned: false,
+                    reactions: Vec::new(),
                 },
             );
         }

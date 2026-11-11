@@ -1,0 +1,544 @@
+use super::{begin_immediate, guilds};
+use rcord_proto::ids::{ChannelId, GuildId, RoleId, Snowflake, UserId};
+use rcord_proto::rest::Role;
+use rcord_proto::social::{ChannelOverwrite, MemberRoles, OverwriteTarget};
+use rcord_proto::Permissions;
+use sqlx::SqlitePool;
+
+pub const MAX_ROLES_PER_GUILD: i64 = 250;
+
+type RoleRow = (i64, i64, String, i64, i32, i64, i32);
+type OverwriteRow = (i64, i64, String, i64, i64);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberAccess {
+    pub guild_id: GuildId,
+    pub user_id: UserId,
+    pub base: Permissions,
+    pub role_ids: Vec<RoleId>,
+}
+
+fn map_role(row: RoleRow) -> Role {
+    let (id, guild_id, name, permissions, position, color, hoist) = row;
+    Role {
+        id: RoleId::from_u64(id as u64),
+        guild_id: GuildId::from_u64(guild_id as u64),
+        name,
+        permissions: Permissions::from_bits_truncate(permissions as u64),
+        position,
+        color: u32::try_from(color).unwrap_or(0),
+        hoist: hoist != 0,
+    }
+}
+
+fn map_overwrite(row: OverwriteRow) -> Option<ChannelOverwrite> {
+    let (channel_id, target_id, target_kind, allow_bits, deny_bits) = row;
+    Some(ChannelOverwrite {
+        channel_id: ChannelId::from_u64(channel_id as u64),
+        target_id: Snowflake::from_u64(target_id as u64),
+        target_kind: OverwriteTarget::parse(&target_kind)?,
+        allow: Permissions::from_bits_truncate(allow_bits as u64),
+        deny: Permissions::from_bits_truncate(deny_bits as u64),
+    })
+}
+
+pub fn effective_permissions(
+    access: &MemberAccess,
+    overwrites: &[ChannelOverwrite],
+) -> Permissions {
+    if access.base.is_empty() {
+        return Permissions::empty();
+    }
+    if access.base.contains(Permissions::ADMINISTRATOR) {
+        return Permissions::all();
+    }
+    let scoped = Permissions::channel_scoped();
+    let mut granted = access.base;
+    let everyone = overwrites.iter().find(|overwrite| {
+        overwrite.target_kind == OverwriteTarget::Role && overwrite.target_id == access.guild_id
+    });
+    if let Some(everyone) = everyone {
+        granted = granted.with_overwrite(everyone.allow & scoped, everyone.deny & scoped);
+    }
+    let (allow, deny) = overwrites
+        .iter()
+        .filter(|overwrite| {
+            overwrite.target_kind == OverwriteTarget::Role
+                && access.role_ids.contains(&overwrite.target_id)
+        })
+        .fold(
+            (Permissions::empty(), Permissions::empty()),
+            |(allow, deny), overwrite| (allow | overwrite.allow, deny | overwrite.deny),
+        );
+    granted = granted.with_overwrite(allow & scoped, deny & scoped);
+    let member = overwrites.iter().find(|overwrite| {
+        overwrite.target_kind == OverwriteTarget::Member && overwrite.target_id == access.user_id
+    });
+    if let Some(member) = member {
+        granted = granted.with_overwrite(member.allow & scoped, member.deny & scoped);
+    }
+    if granted.contains(Permissions::VIEW_CHANNEL) {
+        granted
+    } else {
+        Permissions::empty()
+    }
+}
+
+pub async fn list(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Vec<Role>> {
+    let rows = sqlx::query_as::<_, RoleRow>(
+        "SELECT id, guild_id, name, permissions, position, color, hoist FROM roles
+         WHERE guild_id = ?
+         ORDER BY position DESC, id",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(map_role).collect())
+}
+
+pub async fn get(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    role_id: RoleId,
+) -> sqlx::Result<Option<Role>> {
+    let row = sqlx::query_as::<_, RoleRow>(
+        "SELECT id, guild_id, name, permissions, position, color, hoist FROM roles
+         WHERE id = ? AND guild_id = ?",
+    )
+    .bind(role_id.as_u64() as i64)
+    .bind(guild_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(map_role))
+}
+
+pub async fn count(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<i64> {
+    let (count,) = sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM roles WHERE guild_id = ?")
+        .bind(guild_id.as_u64() as i64)
+        .fetch_one(pool)
+        .await?;
+    Ok(count)
+}
+
+pub async fn insert(pool: &SqlitePool, role: &Role) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO roles (id, guild_id, name, permissions, position, color, hoist)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(role.id.as_u64() as i64)
+    .bind(role.guild_id.as_u64() as i64)
+    .bind(&role.name)
+    .bind(role.permissions.bits() as i64)
+    .bind(role.position)
+    .bind(i64::from(role.color))
+    .bind(role.hoist)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn update(pool: &SqlitePool, role: &Role) -> sqlx::Result<bool> {
+    let updated = sqlx::query(
+        "UPDATE roles SET name = ?, permissions = ?, position = ?, color = ?, hoist = ?
+         WHERE id = ? AND guild_id = ?",
+    )
+    .bind(&role.name)
+    .bind(role.permissions.bits() as i64)
+    .bind(role.position)
+    .bind(i64::from(role.color))
+    .bind(role.hoist)
+    .bind(role.id.as_u64() as i64)
+    .bind(role.guild_id.as_u64() as i64)
+    .execute(pool)
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+pub async fn delete(pool: &SqlitePool, guild_id: GuildId, role_id: RoleId) -> sqlx::Result<bool> {
+    let mut tx = begin_immediate(pool).await?;
+    let deleted = sqlx::query("DELETE FROM roles WHERE id = ? AND guild_id = ?")
+        .bind(role_id.as_u64() as i64)
+        .bind(guild_id.as_u64() as i64)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+        == 1;
+    if deleted {
+        sqlx::query(
+            "DELETE FROM channel_overwrites
+             WHERE target_kind = 'role' AND target_id = ?
+               AND channel_id IN (SELECT id FROM channels WHERE guild_id = ?)",
+        )
+        .bind(role_id.as_u64() as i64)
+        .bind(guild_id.as_u64() as i64)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+    } else {
+        tx.rollback().await?;
+    }
+    Ok(deleted)
+}
+
+pub async fn assign(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+    role_id: RoleId,
+) -> sqlx::Result<bool> {
+    let inserted = sqlx::query(
+        "INSERT OR IGNORE INTO member_roles (guild_id, user_id, role_id)
+         SELECT r.guild_id, m.user_id, r.id
+         FROM roles r
+         JOIN guild_members m ON m.guild_id = r.guild_id
+         WHERE r.id = ? AND r.guild_id = ? AND m.user_id = ?",
+    )
+    .bind(role_id.as_u64() as i64)
+    .bind(guild_id.as_u64() as i64)
+    .bind(user_id.as_u64() as i64)
+    .execute(pool)
+    .await?;
+    Ok(inserted.rows_affected() == 1)
+}
+
+pub async fn unassign(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+    role_id: RoleId,
+) -> sqlx::Result<bool> {
+    let deleted =
+        sqlx::query("DELETE FROM member_roles WHERE guild_id = ? AND user_id = ? AND role_id = ?")
+            .bind(guild_id.as_u64() as i64)
+            .bind(user_id.as_u64() as i64)
+            .bind(role_id.as_u64() as i64)
+            .execute(pool)
+            .await?;
+    Ok(deleted.rows_affected() == 1)
+}
+
+pub async fn member_role_ids(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> sqlx::Result<Vec<RoleId>> {
+    let rows = sqlx::query_as::<_, (i64,)>(
+        "SELECT role_id FROM member_roles WHERE guild_id = ? AND user_id = ? ORDER BY role_id",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .bind(user_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id,)| RoleId::from_u64(id as u64))
+        .collect())
+}
+
+pub async fn member_roles(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Vec<MemberRoles>> {
+    let rows = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT user_id, role_id FROM member_roles WHERE guild_id = ? ORDER BY user_id, role_id",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    let mut listed: Vec<MemberRoles> = Vec::new();
+    for (user_id, role_id) in rows {
+        let user_id = UserId::from_u64(user_id as u64);
+        let role_id = RoleId::from_u64(role_id as u64);
+        match listed.last_mut() {
+            Some(entry) if entry.user_id == user_id => entry.role_ids.push(role_id),
+            _ => listed.push(MemberRoles {
+                user_id,
+                role_ids: vec![role_id],
+            }),
+        }
+    }
+    Ok(listed)
+}
+
+pub async fn top_position(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> sqlx::Result<Option<i32>> {
+    let (top,) = sqlx::query_as::<_, (Option<i32>,)>(
+        "SELECT MAX(r.position)
+         FROM member_roles mr
+         JOIN roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
+         WHERE mr.guild_id = ? AND mr.user_id = ?",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .bind(user_id.as_u64() as i64)
+    .fetch_one(pool)
+    .await?;
+    Ok(top)
+}
+
+pub async fn overwrites(
+    pool: &SqlitePool,
+    channel_id: ChannelId,
+) -> sqlx::Result<Vec<ChannelOverwrite>> {
+    let rows = sqlx::query_as::<_, OverwriteRow>(
+        "SELECT channel_id, target_id, target_kind, allow_bits, deny_bits
+         FROM channel_overwrites WHERE channel_id = ? ORDER BY target_kind DESC, target_id",
+    )
+    .bind(channel_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().filter_map(map_overwrite).collect())
+}
+
+pub async fn guild_overwrites(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+) -> sqlx::Result<Vec<ChannelOverwrite>> {
+    let rows = sqlx::query_as::<_, OverwriteRow>(
+        "SELECT o.channel_id, o.target_id, o.target_kind, o.allow_bits, o.deny_bits
+         FROM channel_overwrites o
+         JOIN channels c ON c.id = o.channel_id
+         WHERE c.guild_id = ?",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().filter_map(map_overwrite).collect())
+}
+
+pub async fn upsert_overwrite(pool: &SqlitePool, overwrite: &ChannelOverwrite) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO channel_overwrites (channel_id, target_id, target_kind, allow_bits, deny_bits)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (channel_id, target_id) DO UPDATE SET
+             target_kind = excluded.target_kind,
+             allow_bits = excluded.allow_bits,
+             deny_bits = excluded.deny_bits",
+    )
+    .bind(overwrite.channel_id.as_u64() as i64)
+    .bind(overwrite.target_id.as_u64() as i64)
+    .bind(overwrite.target_kind.as_str())
+    .bind(overwrite.allow.bits() as i64)
+    .bind(overwrite.deny.bits() as i64)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_overwrite(
+    pool: &SqlitePool,
+    channel_id: ChannelId,
+    target_id: Snowflake,
+) -> sqlx::Result<bool> {
+    let deleted =
+        sqlx::query("DELETE FROM channel_overwrites WHERE channel_id = ? AND target_id = ?")
+            .bind(channel_id.as_u64() as i64)
+            .bind(target_id.as_u64() as i64)
+            .execute(pool)
+            .await?;
+    Ok(deleted.rows_affected() == 1)
+}
+
+pub async fn member_access(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> sqlx::Result<Option<MemberAccess>> {
+    if !guilds::is_member(pool, guild_id, user_id).await? {
+        return Ok(None);
+    }
+    let base = guilds::member_permissions(pool, guild_id, user_id).await?;
+    let role_ids = member_role_ids(pool, guild_id, user_id).await?;
+    Ok(Some(MemberAccess {
+        guild_id,
+        user_id,
+        base,
+        role_ids,
+    }))
+}
+
+pub async fn channel_permissions(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    channel_id: ChannelId,
+    user_id: UserId,
+) -> sqlx::Result<Option<Permissions>> {
+    let Some(access) = member_access(pool, guild_id, user_id).await? else {
+        return Ok(None);
+    };
+    let listed = overwrites(pool, channel_id).await?;
+    Ok(Some(effective_permissions(&access, &listed)))
+}
+
+pub async fn visible_channel_ids(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> sqlx::Result<Option<Vec<ChannelId>>> {
+    let Some(access) = member_access(pool, guild_id, user_id).await? else {
+        return Ok(None);
+    };
+    let channel_ids = sqlx::query_as::<_, (i64,)>("SELECT id FROM channels WHERE guild_id = ?")
+        .bind(guild_id.as_u64() as i64)
+        .fetch_all(pool)
+        .await?;
+    let listed = guild_overwrites(pool, guild_id).await?;
+    let visible = channel_ids
+        .into_iter()
+        .map(|(id,)| ChannelId::from_u64(id as u64))
+        .filter(|channel_id| {
+            let scoped: Vec<ChannelOverwrite> = listed
+                .iter()
+                .filter(|overwrite| overwrite.channel_id == *channel_id)
+                .copied()
+                .collect();
+            effective_permissions(&access, &scoped).contains(Permissions::VIEW_CHANNEL)
+        })
+        .collect();
+    Ok(Some(visible))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GUILD: GuildId = GuildId::from_u64(1);
+    const CHANNEL: ChannelId = ChannelId::from_u64(10);
+    const MEMBER: UserId = UserId::from_u64(20);
+    const MODERATORS: RoleId = RoleId::from_u64(30);
+    const MUTED: RoleId = RoleId::from_u64(31);
+
+    fn access(base: Permissions, role_ids: &[RoleId]) -> MemberAccess {
+        MemberAccess {
+            guild_id: GUILD,
+            user_id: MEMBER,
+            base,
+            role_ids: role_ids.to_vec(),
+        }
+    }
+
+    fn overwrite(
+        target_id: Snowflake,
+        target_kind: OverwriteTarget,
+        allow: Permissions,
+        deny: Permissions,
+    ) -> ChannelOverwrite {
+        ChannelOverwrite {
+            channel_id: CHANNEL,
+            target_id,
+            target_kind,
+            allow,
+            deny,
+        }
+    }
+
+    #[test]
+    fn without_overwrites_the_guild_permissions_apply() {
+        let base = Permissions::everyone_default();
+        assert_eq!(effective_permissions(&access(base, &[]), &[]), base);
+        assert!(effective_permissions(&access(Permissions::empty(), &[]), &[]).is_empty());
+    }
+
+    #[test]
+    fn administrators_ignore_every_overwrite() {
+        let denied = [overwrite(
+            MEMBER,
+            OverwriteTarget::Member,
+            Permissions::empty(),
+            Permissions::all(),
+        )];
+        let granted = effective_permissions(&access(Permissions::ADMINISTRATOR, &[]), &denied);
+        assert_eq!(granted, Permissions::all());
+    }
+
+    #[test]
+    fn everyone_then_roles_then_member_overwrites_are_layered() {
+        let base = Permissions::everyone_default();
+        let listed = [
+            overwrite(
+                GUILD,
+                OverwriteTarget::Role,
+                Permissions::empty(),
+                Permissions::SEND_MESSAGES | Permissions::ADD_REACTIONS,
+            ),
+            overwrite(
+                MODERATORS,
+                OverwriteTarget::Role,
+                Permissions::SEND_MESSAGES | Permissions::MANAGE_MESSAGES,
+                Permissions::empty(),
+            ),
+            overwrite(
+                MUTED,
+                OverwriteTarget::Role,
+                Permissions::empty(),
+                Permissions::SPEAK,
+            ),
+            overwrite(
+                MEMBER,
+                OverwriteTarget::Member,
+                Permissions::ADD_REACTIONS,
+                Permissions::MANAGE_MESSAGES,
+            ),
+        ];
+        let plain = effective_permissions(&access(base, &[]), &listed[..3]);
+        assert!(!plain.contains(Permissions::SEND_MESSAGES));
+        assert!(!plain.contains(Permissions::ADD_REACTIONS));
+        assert!(plain.contains(Permissions::SPEAK));
+
+        let moderator = effective_permissions(&access(base, &[MODERATORS]), &listed[..3]);
+        assert!(moderator.contains(Permissions::SEND_MESSAGES));
+        assert!(moderator.contains(Permissions::MANAGE_MESSAGES));
+        assert!(!moderator.contains(Permissions::ADD_REACTIONS));
+
+        let both = effective_permissions(&access(base, &[MODERATORS, MUTED]), &listed);
+        assert!(both.contains(Permissions::SEND_MESSAGES));
+        assert!(!both.contains(Permissions::SPEAK));
+        assert!(both.contains(Permissions::ADD_REACTIONS));
+        assert!(!both.contains(Permissions::MANAGE_MESSAGES));
+    }
+
+    #[test]
+    fn role_overwrites_of_other_roles_and_members_are_ignored() {
+        let base = Permissions::everyone_default();
+        let listed = [
+            overwrite(
+                MODERATORS,
+                OverwriteTarget::Role,
+                Permissions::MANAGE_MESSAGES,
+                Permissions::empty(),
+            ),
+            overwrite(
+                UserId::from_u64(99),
+                OverwriteTarget::Member,
+                Permissions::empty(),
+                Permissions::SEND_MESSAGES,
+            ),
+            overwrite(
+                MEMBER,
+                OverwriteTarget::Role,
+                Permissions::MANAGE_MESSAGES,
+                Permissions::empty(),
+            ),
+        ];
+        assert_eq!(effective_permissions(&access(base, &[]), &listed), base);
+    }
+
+    #[test]
+    fn hidden_channels_grant_nothing_and_overwrites_never_escalate_guild_rights() {
+        let base = Permissions::everyone_default();
+        let hidden = [overwrite(
+            GUILD,
+            OverwriteTarget::Role,
+            Permissions::empty(),
+            Permissions::VIEW_CHANNEL,
+        )];
+        assert!(effective_permissions(&access(base, &[]), &hidden).is_empty());
+
+        let escalation = [overwrite(
+            MEMBER,
+            OverwriteTarget::Member,
+            Permissions::ADMINISTRATOR | Permissions::MANAGE_GUILD | Permissions::BAN_MEMBERS,
+            Permissions::empty(),
+        )];
+        assert_eq!(effective_permissions(&access(base, &[]), &escalation), base);
+    }
+}

@@ -1,7 +1,44 @@
 pub mod attachments;
 pub mod channels;
+pub mod dms;
+pub mod friends;
 pub mod guilds;
 pub mod invites;
 pub mod messages;
+pub mod reactions;
+pub mod roles;
+pub mod search;
 pub mod sessions;
 pub mod users;
+
+use rcord_proto::ids::Snowflake;
+use sqlx::{Sqlite, SqlitePool, Transaction};
+
+pub(crate) async fn begin_immediate(
+    pool: &SqlitePool,
+) -> sqlx::Result<Transaction<'static, Sqlite>> {
+    pool.begin_with("BEGIN IMMEDIATE").await
+}
+
+pub(crate) fn id_list(ids: &[Snowflake]) -> String {
+    let joined = ids
+        .iter()
+        .map(|id| id.as_u64().to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("[{joined}]")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn id_lists_are_json_arrays_of_integers() {
+        assert_eq!(id_list(&[]), "[]");
+        assert_eq!(
+            id_list(&[Snowflake::from_u64(7), Snowflake::from_u64(u64::MAX >> 1)]),
+            "[7,9223372036854775807]"
+        );
+    }
+}

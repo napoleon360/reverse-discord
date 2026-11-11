@@ -1,7 +1,12 @@
 <script lang="ts">
   import type { User } from "../lib/api";
-  import { app } from "../lib/store";
+  import { accentColor, displayName, initials } from "../lib/format";
+  import { safeHttpUrl } from "../lib/markdown";
+  import { roleColor } from "../lib/permissions";
+  import { app, memberColor, openProfile, rolesOf } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
+
+  type Group = { key: string; title: string; color: string | null; members: User[] };
 
   const labels: Record<PresenceStatus, string> = {
     online: "en ligne",
@@ -10,6 +15,31 @@
     offline: "hors ligne",
   };
 
+  const groups = $derived.by((): Group[] => {
+    const hoisted = $app.roles.filter((role) => role.hoist);
+    const byRole = new Map<string, User[]>(hoisted.map((role) => [role.id, []]));
+    const online: User[] = [];
+    const offline: User[] = [];
+    for (const member of $app.members) {
+      if (presence(member) === "offline") {
+        offline.push(member);
+        continue;
+      }
+      const separated = rolesOf($app, member.id).find((role) => role.hoist);
+      const bucket = separated === undefined ? undefined : byRole.get(separated.id);
+      (bucket ?? online).push(member);
+    }
+    const listed: Group[] = hoisted.map((role) => ({
+      key: role.id,
+      title: role.name,
+      color: roleColor(role.color),
+      members: byRole.get(role.id) ?? [],
+    }));
+    listed.push({ key: "online", title: "En ligne", color: null, members: online });
+    listed.push({ key: "offline", title: "Hors ligne", color: null, members: offline });
+    return listed.filter((group) => group.members.length > 0);
+  });
+
   function presence(member: User): PresenceStatus {
     return $app.presences[member.id] ?? "offline";
   }
@@ -17,17 +47,46 @@
 
 <section class="members">
   <h3>Membres — {$app.members.length}</h3>
-  <ul>
-    {#each $app.members as member (member.id)}
-      <li>
-        <span class="dot {presence(member)}" title={labels[presence(member)]}></span>
-        <span class="name">{member.display_name ?? member.username}</span>
-        <span class="visually-hidden">({labels[presence(member)]})</span>
-      </li>
-    {:else}
-      <li class="empty">Aucun membre à afficher</li>
-    {/each}
-  </ul>
+  {#each groups as group (group.key)}
+    <h4 style:color={group.color ?? undefined}>{group.title} — {group.members.length}</h4>
+    <ul>
+      {#each group.members as member (member.id)}
+        {@const status = presence(member)}
+        {@const picture = safeHttpUrl(member.avatar_url)}
+        <li>
+          <button
+            type="button"
+            class="member"
+            class:offline={status === "offline"}
+            onclick={(event) => openProfile(member.id, event.clientX, event.clientY)}
+          >
+            <span
+              class="avatar"
+              style:background={picture === null ? accentColor(member.id) : undefined}
+            >
+              {#if picture}
+                <img src={picture} alt="" loading="lazy" referrerpolicy="no-referrer" />
+              {:else}
+                {initials(displayName(member))}
+              {/if}
+              <span class="dot {status}" title={labels[status]}></span>
+            </span>
+            <span class="text">
+              <span class="name" style:color={memberColor($app, member.id) ?? undefined}>
+                {displayName(member)}
+              </span>
+              {#if member.custom_status}
+                <span class="status">{member.custom_status}</span>
+              {/if}
+            </span>
+            <span class="visually-hidden">({labels[status]})</span>
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <p class="empty">Aucun membre à afficher</p>
+  {/each}
 </section>
 
 <style>
@@ -40,21 +99,64 @@
     font-size: 11px;
     text-transform: uppercase;
   }
+  h4 {
+    margin: 10px 0 4px;
+    color: #949ba4;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
   ul {
     margin: 0;
     padding: 0;
     list-style: none;
   }
-  li {
+  .member {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 4px 0;
+    width: 100%;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
     font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .member:hover {
+    background: #35373c;
+  }
+  .member.offline {
+    opacity: 0.5;
+  }
+  .avatar {
+    position: relative;
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .avatar img {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    object-fit: cover;
   }
   .dot {
-    width: 10px;
-    height: 10px;
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    width: 9px;
+    height: 9px;
+    border: 2px solid #2b2d31;
     border-radius: 50%;
     background: #80848e;
   }
@@ -67,10 +169,20 @@
   .dot.dnd {
     background: #f23f43;
   }
-  .name {
+  .text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .name,
+  .status {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .status {
+    color: #949ba4;
+    font-size: 11px;
   }
   .empty {
     color: #949ba4;

@@ -2,7 +2,7 @@ use rcord_proto::ids::{ChannelId, MessageId, UserId};
 use rcord_proto::rest::Message;
 use sqlx::SqlitePool;
 
-type MessageRow = (i64, i64, i64, String, i32, Option<i64>);
+pub(crate) type MessageRow = (i64, i64, i64, String, i32, Option<i64>, i32);
 
 pub async fn insert(pool: &SqlitePool, msg: &Message) -> sqlx::Result<()> {
     sqlx::query(
@@ -21,7 +21,7 @@ pub async fn insert(pool: &SqlitePool, msg: &Message) -> sqlx::Result<()> {
 
 pub async fn get(pool: &SqlitePool, id: MessageId) -> sqlx::Result<Option<Message>> {
     let row = sqlx::query_as::<_, MessageRow>(
-        "SELECT id, channel_id, author_id, content, edited, reply_to FROM messages
+        "SELECT id, channel_id, author_id, content, edited, reply_to, pinned FROM messages
          WHERE id = ? AND deleted = 0",
     )
     .bind(id.as_u64() as i64)
@@ -38,7 +38,7 @@ pub async fn list_before(
 ) -> sqlx::Result<Vec<Message>> {
     let rows = if let Some(before) = before {
         sqlx::query_as::<_, MessageRow>(
-            "SELECT id, channel_id, author_id, content, edited, reply_to FROM messages
+            "SELECT id, channel_id, author_id, content, edited, reply_to, pinned FROM messages
              WHERE channel_id = ? AND deleted = 0 AND id < ?
              ORDER BY id DESC LIMIT ?",
         )
@@ -49,7 +49,7 @@ pub async fn list_before(
         .await?
     } else {
         sqlx::query_as::<_, MessageRow>(
-            "SELECT id, channel_id, author_id, content, edited, reply_to FROM messages
+            "SELECT id, channel_id, author_id, content, edited, reply_to, pinned FROM messages
              WHERE channel_id = ? AND deleted = 0
              ORDER BY id DESC LIMIT ?",
         )
@@ -71,15 +71,15 @@ pub async fn edit(pool: &SqlitePool, id: MessageId, content: &str) -> sqlx::Resu
 }
 
 pub async fn soft_delete(pool: &SqlitePool, id: MessageId) -> sqlx::Result<()> {
-    sqlx::query("UPDATE messages SET deleted = 1 WHERE id = ?")
+    sqlx::query("UPDATE messages SET deleted = 1, pinned = 0 WHERE id = ?")
         .bind(id.as_u64() as i64)
         .execute(pool)
         .await?;
     Ok(())
 }
 
-fn map_message(row: MessageRow) -> Message {
-    let (id, channel_id, author_id, content, edited, reply_to) = row;
+pub(crate) fn map_message(row: MessageRow) -> Message {
+    let (id, channel_id, author_id, content, edited, reply_to, pinned) = row;
     Message {
         id: MessageId::from_u64(id as u64),
         channel_id: ChannelId::from_u64(channel_id as u64),
@@ -87,5 +87,7 @@ fn map_message(row: MessageRow) -> Message {
         content,
         edited: edited != 0,
         reply_to: reply_to.map(|id| MessageId::from_u64(id as u64)),
+        pinned: pinned != 0,
+        reactions: Vec::new(),
     }
 }
