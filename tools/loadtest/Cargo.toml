@@ -9,6 +9,7 @@ description = "Simulate many WebSocket clients against a Pi deployment."
 anyhow.workspace = true
 clap.workspace = true
 futures-util.workspace = true
+rcord-client-core.workspace = true
 rcord-proto.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

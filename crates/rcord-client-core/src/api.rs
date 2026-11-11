@@ -1,17 +1,55 @@
 use anyhow::Context;
-use rcord_proto::ids::{ChannelId, GuildId};
+use rcord_proto::ids::{ChannelId, GuildId, MessageId};
 use rcord_proto::rest::{
-    Channel, CreateGuildRequest, CreateMessageRequest, Guild, LoginRequest, Message,
-    RegisterRequest, SessionResponse, User,
+    Channel, ChannelType, CreateChannelRequest, CreateGuildRequest, CreateInviteRequest,
+    CreateMessageRequest, Guild, Invite, LoginRequest, Message, RegisterRequest, SessionResponse,
+    User,
 };
+use rcord_proto::voice::{VoiceJoinRequest, VoiceServerUpdate};
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
-use reqwest::Client;
+use reqwest::{Client, Method, RequestBuilder};
+use serde::de::DeserializeOwned;
+use std::fmt;
 
 #[derive(Clone)]
 pub struct RestClient {
     http: Client,
     base: String,
     token: Option<String>,
+}
+
+impl fmt::Debug for RestClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RestClient")
+            .field("base", &self.base)
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .finish_non_exhaustive()
+    }
+}
+
+async fn fetch<T: DeserializeOwned>(
+    request: RequestBuilder,
+    action: &'static str,
+) -> anyhow::Result<T> {
+    request
+        .send()
+        .await
+        .context(action)?
+        .error_for_status()
+        .context(action)?
+        .json()
+        .await
+        .context(action)
+}
+
+async fn execute(request: RequestBuilder, action: &'static str) -> anyhow::Result<()> {
+    request
+        .send()
+        .await
+        .context(action)?
+        .error_for_status()
+        .context(action)?;
+    Ok(())
 }
 
 impl RestClient {
@@ -27,14 +65,29 @@ impl RestClient {
         self.token = Some(token);
     }
 
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
+    }
+
     fn headers(&self) -> HeaderMap {
         let mut headers = HeaderMap::new();
         if let Some(token) = &self.token {
-            if let Ok(v) = HeaderValue::from_str(&format!("Bearer {token}")) {
-                headers.insert(AUTHORIZATION, v);
+            if let Ok(mut value) = HeaderValue::from_str(&format!("Bearer {token}")) {
+                value.set_sensitive(true);
+                headers.insert(AUTHORIZATION, value);
             }
         }
         headers
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}/api/v1{path}", self.base)
+    }
+
+    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        self.http
+            .request(method, self.url(path))
+            .headers(self.headers())
     }
 
     pub async fn register(
@@ -42,20 +95,16 @@ impl RestClient {
         username: &str,
         password: &str,
     ) -> anyhow::Result<SessionResponse> {
-        let resp: SessionResponse = self
+        let request = self
             .http
-            .post(format!("{}/api/v1/auth/register", self.base))
+            .post(self.url("/auth/register"))
             .json(&RegisterRequest {
                 username: username.into(),
                 password: password.into(),
-            })
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        self.token = Some(resp.token.clone());
-        Ok(resp)
+            });
+        let session: SessionResponse = fetch(request, "register").await?;
+        self.token = Some(session.token.clone());
+        Ok(session)
     }
 
     pub async fn login(
@@ -63,57 +112,100 @@ impl RestClient {
         username: &str,
         password: &str,
     ) -> anyhow::Result<SessionResponse> {
-        let resp: SessionResponse = self
-            .http
-            .post(format!("{}/api/v1/auth/login", self.base))
-            .json(&LoginRequest {
-                username: username.into(),
-                password: password.into(),
-            })
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        self.token = Some(resp.token.clone());
-        Ok(resp)
+        let request = self.http.post(self.url("/auth/login")).json(&LoginRequest {
+            username: username.into(),
+            password: password.into(),
+        });
+        let session: SessionResponse = fetch(request, "login").await?;
+        self.token = Some(session.token.clone());
+        Ok(session)
+    }
+
+    pub async fn logout(&mut self) -> anyhow::Result<()> {
+        execute(self.request(Method::POST, "/auth/logout"), "logout").await?;
+        self.token = None;
+        Ok(())
     }
 
     pub async fn me(&self) -> anyhow::Result<User> {
-        self.http
-            .get(format!("{}/api/v1/users/me", self.base))
-            .headers(self.headers())
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await
-            .context("me")
+        fetch(self.request(Method::GET, "/users/me"), "me").await
+    }
+
+    pub async fn list_guilds(&self) -> anyhow::Result<Vec<Guild>> {
+        fetch(self.request(Method::GET, "/guilds"), "list_guilds").await
     }
 
     pub async fn create_guild(&self, name: &str) -> anyhow::Result<Guild> {
-        self.http
-            .post(format!("{}/api/v1/guilds", self.base))
-            .headers(self.headers())
-            .json(&CreateGuildRequest { name: name.into() })
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await
-            .context("create_guild")
+        let request = self
+            .request(Method::POST, "/guilds")
+            .json(&CreateGuildRequest { name: name.into() });
+        fetch(request, "create_guild").await
+    }
+
+    pub async fn get_guild(&self, guild_id: GuildId) -> anyhow::Result<Guild> {
+        let path = format!("/guilds/{guild_id}");
+        fetch(self.request(Method::GET, &path), "get_guild").await
     }
 
     pub async fn list_channels(&self, guild_id: GuildId) -> anyhow::Result<Vec<Channel>> {
-        self.http
-            .get(format!("{}/api/v1/guilds/{guild_id}/channels", self.base))
-            .headers(self.headers())
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await
-            .context("list_channels")
+        let path = format!("/guilds/{guild_id}/channels");
+        fetch(self.request(Method::GET, &path), "list_channels").await
+    }
+
+    pub async fn create_channel(
+        &self,
+        guild_id: GuildId,
+        name: &str,
+        kind: ChannelType,
+        parent_id: Option<ChannelId>,
+    ) -> anyhow::Result<Channel> {
+        let path = format!("/guilds/{guild_id}/channels");
+        let request = self
+            .request(Method::POST, &path)
+            .json(&CreateChannelRequest {
+                name: name.into(),
+                kind,
+                parent_id,
+            });
+        fetch(request, "create_channel").await
+    }
+
+    pub async fn create_invite(
+        &self,
+        guild_id: GuildId,
+        max_uses: Option<i64>,
+        ttl_secs: Option<i64>,
+    ) -> anyhow::Result<Invite> {
+        let path = format!("/guilds/{guild_id}/invites");
+        let request = self
+            .request(Method::POST, &path)
+            .json(&CreateInviteRequest { max_uses, ttl_secs });
+        fetch(request, "create_invite").await
+    }
+
+    pub async fn join_invite(&self, code: &str) -> anyhow::Result<Invite> {
+        let well_formed = !code.is_empty()
+            && code
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        anyhow::ensure!(well_formed, "invalid invite code");
+        let path = format!("/invites/{code}");
+        fetch(self.request(Method::POST, &path), "join_invite").await
+    }
+
+    pub async fn list_messages(
+        &self,
+        channel_id: ChannelId,
+        before: Option<MessageId>,
+        limit: u32,
+    ) -> anyhow::Result<Vec<Message>> {
+        let path = format!("/channels/{channel_id}/messages");
+        let mut query = vec![("limit", limit.to_string())];
+        if let Some(before) = before {
+            query.push(("before", before.to_string()));
+        }
+        let request = self.request(Method::GET, &path).query(&query);
+        fetch(request, "list_messages").await
     }
 
     pub async fn send_message(
@@ -121,21 +213,85 @@ impl RestClient {
         channel_id: ChannelId,
         content: &str,
     ) -> anyhow::Result<Message> {
-        self.http
-            .post(format!(
-                "{}/api/v1/channels/{channel_id}/messages",
-                self.base
-            ))
-            .headers(self.headers())
+        let path = format!("/channels/{channel_id}/messages");
+        let request = self
+            .request(Method::POST, &path)
             .json(&CreateMessageRequest {
                 content: content.into(),
                 reply_to: None,
-            })
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await
-            .context("send_message")
+            });
+        fetch(request, "send_message").await
+    }
+
+    pub async fn edit_message(
+        &self,
+        channel_id: ChannelId,
+        message_id: MessageId,
+        content: &str,
+    ) -> anyhow::Result<()> {
+        let path = format!("/channels/{channel_id}/messages/{message_id}");
+        let request = self
+            .request(Method::PATCH, &path)
+            .json(&CreateMessageRequest {
+                content: content.into(),
+                reply_to: None,
+            });
+        execute(request, "edit_message").await
+    }
+
+    pub async fn delete_message(
+        &self,
+        channel_id: ChannelId,
+        message_id: MessageId,
+    ) -> anyhow::Result<()> {
+        let path = format!("/channels/{channel_id}/messages/{message_id}");
+        execute(self.request(Method::DELETE, &path), "delete_message").await
+    }
+
+    pub async fn join_voice(
+        &self,
+        guild_id: GuildId,
+        channel_id: ChannelId,
+    ) -> anyhow::Result<VoiceServerUpdate> {
+        let request = self
+            .request(Method::POST, "/voice/join")
+            .json(&VoiceJoinRequest {
+                guild_id,
+                channel_id,
+            });
+        fetch(request, "join_voice").await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn headers_inject_bearer_token() {
+        let mut client = RestClient::new("http://localhost:8080/");
+        assert!(client.headers().get(AUTHORIZATION).is_none());
+        client.set_token("secret-token".into());
+        let headers = client.headers();
+        let value = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+        assert_eq!(value, Some("Bearer secret-token"));
+        assert_eq!(client.token(), Some("secret-token"));
+    }
+
+    #[test]
+    fn debug_hides_the_token() {
+        let mut client = RestClient::new("http://localhost:8080");
+        client.set_token("secret-token".into());
+        let printed = format!("{client:?}");
+        assert!(!printed.contains("secret-token"));
+        assert!(printed.contains("redacted"));
+        assert!(printed.contains("http://localhost:8080"));
+        assert!(!format!("{:?}", client.headers()).contains("secret-token"));
+    }
+
+    #[test]
+    fn base_url_is_normalized() {
+        let client = RestClient::new("http://localhost:8080///");
+        assert_eq!(client.url("/guilds"), "http://localhost:8080/api/v1/guilds");
     }
 }

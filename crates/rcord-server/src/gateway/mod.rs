@@ -2,6 +2,7 @@ pub mod connection;
 pub mod dispatcher;
 pub mod presence;
 pub mod resume;
+pub mod voice_state;
 
 use crate::state::AppState;
 use axum::extract::ws::WebSocketUpgrade;
@@ -9,12 +10,18 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
+const MAX_FRAME_BYTES: usize = 64 * 1024;
+
 pub async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
     match state.ws_connections.clone().try_acquire_owned() {
-        Ok(permit) => ws.on_upgrade(move |socket| async move {
-            let _permit = permit;
-            connection::handle(socket, state).await;
-        }),
+        Ok(permit) => ws
+            .max_message_size(MAX_FRAME_BYTES)
+            .max_frame_size(MAX_FRAME_BYTES)
+            .on_upgrade(move |socket| async move {
+                let _permit = permit;
+                let _active = crate::metrics::ws_connection_opened();
+                connection::handle(socket, state).await;
+            }),
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
