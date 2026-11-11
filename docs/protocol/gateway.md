@@ -52,17 +52,19 @@ Le flux d’événements du serveur est un tampon partagé de `RCORD_GATEWAY_EVE
 
 ## Voix
 
-Les clients web échangent l’audio directement entre eux (WebRTC, une connexion par paire de participants) ; le gateway ne transporte que la signalisation.
+Le gateway porte l’état vocal de chaque membre et, en mode pair-à-pair seulement, la signalisation WebRTC entre navigateurs. En mode `sfu` (cas général quand `rcord-voice` est configuré), l’offre et la réponse SDP passent par `POST /api/v1/voice/sfu` et le média par le SFU : voir `voice.md`.
 
-1. `POST /api/v1/voice/join` inscrit l’utilisateur dans le salon et renvoie `participants`, les membres déjà présents qui ont une connexion gateway ouverte.
-2. Le nouvel arrivant envoie à chacun un `Voice Signal` `{ "user_id": <destinataire>, "kind": "offer", "sdp": … }`. Le destinataire répond par `kind: "answer"`, et les deux côtés s’échangent leurs candidats ICE avec `kind: "candidate"` (`candidate`, `sdp_mid`, `sdp_mline_index`). Une nouvelle offre du même pair remplace la connexion précédente.
+1. `POST /api/v1/voice/join` inscrit l’utilisateur dans le salon et renvoie `mode` et `participants`, les membres déjà présents qui ont une connexion gateway ouverte.
+2. En mode `p2p`, dans chaque paire de participants, seul celui dont l’identifiant est le plus petit appelle l’autre : à son arrivée pour les membres déjà présents d’identifiant plus grand, puis à chaque arrivée d’un membre d’identifiant plus grand (son `VOICE_STATE_UPDATE` d’entrée dans le salon). Il envoie un `Voice Signal` `{ "user_id": <destinataire>, "kind": "offer", "sdp": … }` ; le destinataire répond par `kind: "answer"`, et les deux côtés s’échangent leurs candidats ICE avec `kind: "candidate"` (`candidate`, `sdp_mid`, `sdp_mline_index`). Une nouvelle offre du même pair remplace la connexion précédente. Sans connexion établie au bout de 6 secondes, l’appelant rappelle, cinq fois au plus. Cette règle évite que deux membres entrés en même temps (par exemple au passage d’un salon de `sfu` à `p2p`) ne remplacent chacun la connexion de l’autre.
 3. Le serveur ne relaie un signal que si l’émetteur et le destinataire sont inscrits dans le même salon vocal ; il arrive au destinataire seul, en `VOICE_SIGNAL`, avec l’identifiant de l’émetteur dans `user_id`. Sont ignorés sans réponse : un signal vers soi-même, un `sdp` vide ou de plus de 32 Kio, un candidat de plus de 2 Kio, et tout signal au-delà de 600 par 10 secondes.
-4. `Voice State Update` avec le `channel_id` du salon courant publie `self_mute`, `self_deaf` et `self_stream` (partage d’écran en cours) ; avec `channel_id: null` il quitte le salon, comme `POST /api/v1/voice/leave`. 30 mises à jour au plus par 10 secondes.
+4. `Voice State Update` avec le `channel_id` du salon courant publie `self_mute`, `self_deaf` et `self_stream` (partage d’écran en cours) ; avec `channel_id: null` il quitte le salon, comme `POST /api/v1/voice/leave`. 30 mises à jour au plus par 10 secondes. En mode `sfu`, le serveur transmet aussitôt l’état combiné (`self_*` ou `server_*`) au SFU.
 5. L’état vocal est retiré quand la dernière connexion gateway de l’utilisateur se ferme ; un client qui se reconnecte doit refaire `POST /voice/join`. Un état créé sans aucune connexion gateway est retiré au bout de 60 à 90 secondes.
-6. `Voice Speaking` `{ "speaking": true | false }` signale que l’utilisateur parle ou se tait ; le serveur le rediffuse à la guilde en `VOICE_SPEAKING`. Il est ignoré hors d’un salon vocal, pour `speaking: true` quand `self_mute` est actif, et au-delà de 60 par 10 secondes. `self_stream` n’indique que l’état du partage : le flux vidéo n’est pas transporté.
-7. L’état vocal est aussi retiré quand le salon vocal est supprimé, quand le membre quitte la guilde ou quand la guilde est supprimée. Dans les deux premiers cas la guilde reçoit `VOICE_STATE_UPDATE` avec `channel_id: null` ; dans le dernier, `GUILD_DELETE` suffit.
+6. `Voice Speaking` `{ "speaking": true | false }` signale que l’utilisateur parle ou se tait ; le serveur le rediffuse à la guilde en `VOICE_SPEAKING`. Il est ignoré hors d’un salon vocal, pour `speaking: true` quand `self_mute` ou `server_mute` est actif, et au-delà de 60 par 10 secondes. `self_stream` n’indique que l’état du partage : le flux vidéo n’est pas transporté.
+7. L’état vocal est aussi retiré quand le salon vocal est supprimé, quand le membre quitte la guilde, quand la guilde est supprimée, quand un modérateur le déconnecte, et quand il perd `VIEW_CHANNEL` ou `CONNECT` dans le salon. La guilde reçoit alors `VOICE_STATE_UPDATE` avec `channel_id: null`, sauf à la suppression de la guilde où `GUILD_DELETE` suffit. Dans tous les cas la session SFU est fermée.
+8. Un modérateur qui déplace un membre provoque un `VOICE_STATE_UPDATE` portant le nouveau `channel_id` ; le client visé doit alors rejoindre ce salon (`POST /voice/join` puis une offre au SFU).
+9. `VOICE_MODE_UPDATE` annonce qu’un salon change de mode, aujourd’hui seulement de `sfu` vers `p2p` quand le SFU devient injoignable. Les membres du salon refont `POST /voice/join`.
 
-Ce maillage convient aux petits salons : chaque participant ouvre une connexion vers chacun des autres.
+Le maillage pair-à-pair convient aux petits salons : chaque participant ouvre une connexion vers chacun des autres.
 
 ## Événements dispatch
 
@@ -72,7 +74,7 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | --- | --- | --- |
 | `READY` | la connexion | `session_id`, `resume_gateway_url`, `user` (`id`, `username`), `guilds`, `channels` (tous les salons de ces guildes), `presences` (membres visibles et connectés, par guilde), `voice_states`, `read_states` (un état de lecture par salon textuel visible et par message privé, voir `rest-api.md`) |
 | `RESUMED` | la connexion | objet vide |
-| `GUILD_CREATE` | l’utilisateur qui crée ou rejoint la guilde | `guild` (`id`, `name`, `owner_id`, `icon_url`), `channels`, `presences` (membres déjà présents, visibles et connectés, même forme que dans `READY`) |
+| `GUILD_CREATE` | l’utilisateur qui crée ou rejoint la guilde | `guild` (`id`, `name`, `owner_id`, `icon_url`), `channels`, `presences` (membres déjà présents, visibles et connectés, même forme que dans `READY`), `voice_states` (membres déjà dans un salon vocal de la guilde, même forme que `VOICE_STATE_UPDATE`) |
 | `GUILD_UPDATE` | guilde | `id`, `name`, `owner_id`, `icon_url` : nom ou icône modifiés, propriété transférée |
 | `GUILD_DELETE` | tous les membres quand la guilde est supprimée ; le seul membre concerné quand il la quitte | `id` |
 | `GUILD_MEMBER_ADD` | guilde | `guild_id`, `user` (profil complet), `status` (présence visible du nouveau membre) |
@@ -91,7 +93,8 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `TYPING_START` | membres qui voient le salon ; dans un message privé, les autres destinataires | `channel_id`, `guild_id` (`null` pour un message privé), `user_id` |
 | `MESSAGE_ACK` | toutes les connexions de l’utilisateur qui vient de marquer un salon ou un message privé comme lu | un état de lecture : `channel_id`, `guild_id`, `last_read_message_id`, `last_message_id`, `mention_count`, `unread_count` |
 | `PRESENCE_UPDATE` | guilde, amis | `user_id`, `guild_id` (`null` pour un ami), `status` |
-| `VOICE_STATE_UPDATE` | guilde | `guild_id`, `channel_id` (`null` = a quitté), `user_id`, `self_mute`, `self_deaf`, `self_stream` |
+| `VOICE_STATE_UPDATE` | guilde | `guild_id`, `channel_id` (`null` = a quitté), `user_id`, `self_mute`, `self_deaf`, `self_stream`, `server_mute`, `server_deaf` |
+| `VOICE_MODE_UPDATE` | guilde | `guild_id`, `channel_id`, `mode` (`sfu` ou `p2p`) |
 | `VOICE_SPEAKING` | guilde | `guild_id`, `channel_id`, `user_id`, `speaking` |
 | `REACTION_ADD`, `REACTION_REMOVE` | membres qui voient le salon | `guild_id`, `channel_id`, `message_id`, `user_id`, `emoji` |
 | `CHANNEL_PINS_UPDATE` | membres qui voient le salon | `guild_id`, `channel_id`, `message_id`, `pinned` |

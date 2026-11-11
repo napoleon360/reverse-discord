@@ -175,11 +175,30 @@ export type Invite = { code: string; guild_id: Id };
 export type VoiceServer = {
   guild_id: Id;
   channel_id: Id;
+  mode: "sfu" | "p2p";
   endpoint: string | null;
   token: string | null;
   ssrc: number;
   participants: Id[];
   ice_servers: string[];
+};
+
+export type SfuSubscription = { mid: string; user_id: Id };
+
+export type SfuAnswer = { session: string; sdp: string | null };
+
+export type SfuNegotiation = {
+  token?: string | null;
+  session?: string | null;
+  sdp?: string | null;
+  subscriptions: SfuSubscription[];
+};
+
+export type VoiceModeration = {
+  server_mute?: boolean;
+  server_deaf?: boolean;
+  channel_id?: Id;
+  disconnect?: boolean;
 };
 
 export class ApiError extends Error {
@@ -562,6 +581,7 @@ export async function joinVoice(guildId: Id, channelId: Id): Promise<VoiceServer
   const iceServers: unknown[] = Array.isArray(server.ice_servers) ? server.ice_servers : [];
   return {
     ...server,
+    mode: server.mode === "sfu" ? "sfu" : "p2p",
     endpoint: server.endpoint ?? null,
     token: server.token ?? null,
     participants: participants.filter(isId),
@@ -571,6 +591,35 @@ export async function joinVoice(guildId: Id, channelId: Id): Promise<VoiceServer
 
 export function leaveVoice(): Promise<void> {
   return request<void>("POST", "/voice/leave");
+}
+
+export async function negotiateSfu(body: SfuNegotiation): Promise<SfuAnswer> {
+  const subscriptions = body.subscriptions.map((subscription) => ({
+    mid: subscription.mid,
+    user_id: idSegment(subscription.user_id),
+  }));
+  const answer = await request<SfuAnswer>("POST", "/voice/sfu", {
+    token: body.token ?? null,
+    session: body.session ?? null,
+    sdp: body.sdp ?? null,
+    subscriptions,
+  });
+  if (typeof answer.session !== "string") {
+    throw new Error("Réponse du relais vocal illisible");
+  }
+  return { session: answer.session, sdp: typeof answer.sdp === "string" ? answer.sdp : null };
+}
+
+export function moderateVoice(guildId: Id, userId: Id, patch: VoiceModeration): Promise<unknown> {
+  const body: Record<string, unknown> = { ...patch };
+  if (patch.channel_id !== undefined) {
+    body.channel_id = idSegment(patch.channel_id);
+  }
+  return request<unknown>(
+    "PATCH",
+    `/guilds/${idSegment(guildId)}/voice-states/${idSegment(userId)}`,
+    body,
+  );
 }
 
 export function updateProfile(patch: ProfilePatch): Promise<User> {

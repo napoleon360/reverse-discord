@@ -61,10 +61,10 @@
         id: userId,
         name: displayName(user, userId),
         picture: safeHttpUrl(user?.avatar_url),
-        muted: presence.muted,
-        deafened: presence.deafened,
+        muted: presence.muted || presence.serverMuted,
+        deafened: presence.deafened || presence.serverDeafened,
         streaming: presence.streaming,
-        speaking: $app.speaking[userId] === true && !presence.muted,
+        speaking: $app.speaking[userId] === true && !presence.muted && !presence.serverMuted,
       });
       grouped.set(presence.channelId, listed);
     }

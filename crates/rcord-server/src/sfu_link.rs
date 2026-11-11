@@ -1,0 +1,251 @@
+use rcord_common::time::unix_now_secs;
+use rcord_proto::voice::{SfuCommand, SfuEnvelope, SfuReply, SFU_CONTROL_MAX_BYTES};
+use std::net::SocketAddr;
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
+use tokio::sync::{mpsc, oneshot};
+use tracing::{debug, warn};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(800);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const HEALTH_TTL: Duration = Duration::from_secs(5);
+const UNAVAILABLE: &str = "unavailable";
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum SfuError {
+    #[error("the SFU is not configured")]
+    Disabled,
+    #[error("the SFU is unreachable")]
+    Unreachable,
+    #[error("the SFU refused the request: {0}")]
+    Refused(String),
+}
+
+type Delivery = (SfuCommand, Option<oneshot::Sender<Option<SfuReply>>>);
+
+pub struct SfuLink {
+    addr: Option<SocketAddr>,
+    secret: String,
+    health: Mutex<Option<(Instant, bool)>>,
+    queue: OnceLock<mpsc::UnboundedSender<Delivery>>,
+}
+
+impl SfuLink {
+    pub fn new(addr: Option<SocketAddr>, secret: &str) -> Self {
+        Self {
+            addr: addr.filter(|_| !secret.is_empty()),
+            secret: secret.to_owned(),
+            health: Mutex::new(None),
+            queue: OnceLock::new(),
+        }
+    }
+
+    pub fn configured(&self) -> bool {
+        self.addr.is_some()
+    }
+
+    fn remember(&self, reachable: bool) {
+        *self.health.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((Instant::now(), reachable));
+    }
+
+    fn cached(&self) -> Option<bool> {
+        self.health
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .filter(|(checked, _)| checked.elapsed() < HEALTH_TTL)
+            .map(|(_, reachable)| reachable)
+    }
+
+    pub async fn reachable(&self) -> bool {
+        if !self.configured() {
+            return false;
+        }
+        if let Some(known) = self.cached() {
+            return known;
+        }
+        matches!(
+            self.request(&SfuCommand::Status).await,
+            Ok(SfuReply::Status { .. })
+        )
+    }
+
+    fn sender(&self, addr: SocketAddr) -> &mpsc::UnboundedSender<Delivery> {
+        self.queue.get_or_init(|| {
+            let (sender, receiver) = mpsc::unbounded_channel();
+            tokio::spawn(deliver(addr, self.secret.clone(), receiver));
+            sender
+        })
+    }
+
+    pub async fn request(&self, command: &SfuCommand) -> Result<SfuReply, SfuError> {
+        let addr = self.addr.ok_or(SfuError::Disabled)?;
+        let (reply, answer) = oneshot::channel();
+        let queued = self
+            .sender(addr)
+            .send((command.clone(), Some(reply)))
+            .is_ok();
+        let outcome = if queued {
+            answer.await.ok().flatten()
+        } else {
+            None
+        };
+        match outcome {
+            Some(SfuReply::Error { reason }) if reason == UNAVAILABLE => {
+                self.remember(false);
+                Err(SfuError::Unreachable)
+            }
+            Some(SfuReply::Error { reason }) => {
+                self.remember(true);
+                Err(SfuError::Refused(reason))
+            }
+            Some(reply) => {
+                self.remember(true);
+                Ok(reply)
+            }
+            None => {
+                self.remember(false);
+                Err(SfuError::Unreachable)
+            }
+        }
+    }
+
+    pub fn notify(&self, command: SfuCommand) {
+        if let Some(addr) = self.addr {
+            let _ = self.sender(addr).send((command, None));
+        }
+    }
+}
+
+async fn deliver(addr: SocketAddr, secret: String, mut queue: mpsc::UnboundedReceiver<Delivery>) {
+    while let Some((command, reply)) = queue.recv().await {
+        let outcome = exchange(addr, &secret, &command).await;
+        match (reply, outcome) {
+            (Some(reply), outcome) => {
+                let _ = reply.send(outcome);
+            }
+            (None, Some(SfuReply::Error { reason })) => {
+                warn!(%reason, "SFU refused a notification")
+            }
+            (None, Some(_)) => debug!("SFU notified"),
+            (None, None) => warn!(%addr, "SFU unreachable, notification dropped"),
+        }
+    }
+}
+
+async fn exchange(addr: SocketAddr, secret: &str, command: &SfuCommand) -> Option<SfuReply> {
+    let mut stream = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(addr))
+        .await
+        .ok()?
+        .ok()?;
+    let envelope = SfuEnvelope::seal_request(secret, unix_now_secs(), command);
+    let mut encoded = serde_json::to_vec(&envelope).ok()?;
+    encoded.push(b'\n');
+    let conversation = async {
+        stream.write_all(&encoded).await.ok()?;
+        let mut reader = BufReader::new((&mut stream).take(SFU_CONTROL_MAX_BYTES as u64));
+        let mut line = String::new();
+        reader.read_line(&mut line).await.ok()?;
+        let sealed: SfuEnvelope = serde_json::from_str(line.trim_end()).ok()?;
+        sealed.open_reply::<SfuReply>(secret, &envelope, unix_now_secs())
+    };
+    tokio::time::timeout(REQUEST_TIMEOUT, conversation)
+        .await
+        .ok()
+        .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    const SECRET: &str = "0123456789abcdef0123456789abcdef";
+
+    async fn answering(reply: SfuReply, secret: &'static str) -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+        let addr = listener.local_addr().expect("address");
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let (read, mut write) = stream.split();
+                let mut reader = BufReader::new(read);
+                let mut line = String::new();
+                if reader.read_line(&mut line).await.is_err() {
+                    continue;
+                }
+                let Ok(request) = serde_json::from_str::<SfuEnvelope>(line.trim_end()) else {
+                    continue;
+                };
+                let sealed = SfuEnvelope::seal_reply(secret, &request, unix_now_secs(), &reply);
+                let mut encoded = serde_json::to_vec(&sealed).unwrap_or_default();
+                encoded.push(b'\n');
+                let _ = write.write_all(&encoded).await;
+            }
+        });
+        addr
+    }
+
+    #[tokio::test]
+    async fn requests_are_signed_and_replies_authenticated() {
+        let addr = answering(SfuReply::Done { applied: true }, SECRET).await;
+        let link = SfuLink::new(Some(addr), SECRET);
+        assert!(link.configured());
+        assert_eq!(
+            link.request(&SfuCommand::Status).await,
+            Ok(SfuReply::Done { applied: true })
+        );
+        assert_eq!(link.cached(), Some(true));
+        assert!(link.reachable().await);
+
+        let forger = answering(
+            SfuReply::Done { applied: true },
+            "ffffffffffffffffffffffffffffffff",
+        )
+        .await;
+        let fooled = SfuLink::new(Some(forger), SECRET);
+        assert_eq!(
+            fooled.request(&SfuCommand::Status).await,
+            Err(SfuError::Unreachable)
+        );
+        assert!(!fooled.reachable().await);
+
+        let refusing = answering(
+            SfuReply::Error {
+                reason: "invalid_token".into(),
+            },
+            SECRET,
+        )
+        .await;
+        assert_eq!(
+            SfuLink::new(Some(refusing), SECRET)
+                .request(&SfuCommand::Status)
+                .await,
+            Err(SfuError::Refused("invalid_token".into()))
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unconfigured_or_absent_sfu_is_reported_as_such() {
+        let disabled = SfuLink::new(Some("127.0.0.1:9".parse().expect("addr")), "");
+        assert!(!disabled.configured());
+        assert_eq!(
+            disabled.request(&SfuCommand::Status).await,
+            Err(SfuError::Disabled)
+        );
+        assert!(!disabled.reachable().await);
+        disabled.notify(SfuCommand::Status);
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+        let addr = listener.local_addr().expect("address");
+        drop(listener);
+        let absent = SfuLink::new(Some(addr), SECRET);
+        assert_eq!(
+            absent.request(&SfuCommand::Status).await,
+            Err(SfuError::Unreachable)
+        );
+        assert_eq!(absent.cached(), Some(false));
+        assert!(!absent.reachable().await);
+    }
+}

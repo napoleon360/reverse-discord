@@ -62,6 +62,7 @@ fn test_config() -> Config {
         max_ws_connections: 16,
         voice_token_secret: String::new(),
         voice_token_ttl_secs: 120,
+        voice_control_addr: None,
         stun_servers: Vec::new(),
         gateway_heartbeat_ms: rcord_server::config::DEFAULT_GATEWAY_HEARTBEAT_MS,
         gateway_event_buffer: rcord_server::config::DEFAULT_GATEWAY_EVENT_BUFFER,

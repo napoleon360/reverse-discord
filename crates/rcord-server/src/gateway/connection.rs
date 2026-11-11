@@ -319,6 +319,7 @@ fn update_voice_state(state: &AppState, user_id: UserId, data: Option<serde_json
         let _ = state
             .events
             .send(voice_state::joined_event(user_id, updated));
+        voice_state::sync_sfu(state, user_id, &updated);
     }
 }
 
@@ -382,7 +383,7 @@ fn relay_voice_speaking(state: &AppState, user_id: UserId, data: Option<serde_js
     let Some(own) = state.voice.get(user_id) else {
         return;
     };
-    if request.speaking && own.self_mute {
+    if request.speaking && own.muted() {
         return;
     }
     let key = format!("speaking:{user_id}");

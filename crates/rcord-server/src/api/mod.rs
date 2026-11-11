@@ -80,4 +80,9 @@ pub fn router() -> Router<AppState> {
         )
         .route("/voice/join", post(voice::join))
         .route("/voice/leave", post(voice::leave))
+        .route("/voice/sfu", post(voice::sfu_offer))
+        .route(
+            "/guilds/{guild_id}/voice-states/{user_id}",
+            patch(voice::moderate),
+        )
 }

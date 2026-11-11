@@ -2,6 +2,7 @@ use super::guilds::{require_member, require_permission, validated_name};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::voice_state;
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::routing::{get, patch, put};
@@ -315,6 +316,7 @@ pub async fn update(
         return Err(AppError::NotFound);
     }
     announce_role(&state, GUILD_ROLE_UPDATE, &next);
+    voice_state::reconcile(&state, guild_id).await;
     Ok(Json(next))
 }
 
@@ -339,6 +341,7 @@ pub async fn delete(
             role_id: role.id,
         }),
     ));
+    voice_state::reconcile(&state, guild_id).await;
     Ok("ok")
 }
 
@@ -379,6 +382,7 @@ pub async fn assign(
     let (member_id, role) = assignable(&state, user.id, guild_id, member_id, role_id).await?;
     if roles::assign(&state.db.pool, guild_id, member_id, role.id).await? {
         announce_member_roles(&state, guild_id, member_id).await?;
+        voice_state::reconcile(&state, guild_id).await;
     }
     Ok("ok")
 }
@@ -392,6 +396,7 @@ pub async fn unassign(
     let (member_id, role) = assignable(&state, user.id, guild_id, member_id, role_id).await?;
     if roles::unassign(&state.db.pool, guild_id, member_id, role.id).await? {
         announce_member_roles(&state, guild_id, member_id).await?;
+        voice_state::reconcile(&state, guild_id).await;
     }
     Ok("ok")
 }
@@ -501,6 +506,7 @@ pub async fn put_overwrite(
             )),
         ));
     }
+    voice_state::reconcile(&state, channel.guild_id).await;
     Ok(Json(overwrite))
 }
 
@@ -527,6 +533,7 @@ pub async fn delete_overwrite(
         return Err(AppError::NotFound);
     }
     announce_overwrite_removal(&state, &channel, target_id);
+    voice_state::reconcile(&state, channel.guild_id).await;
     Ok("ok")
 }
 

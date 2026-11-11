@@ -1,6 +1,15 @@
 use crate::ids::{ChannelId, GuildId, UserId};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
+
+pub const SFU_CONTROL_MAX_BYTES: usize = 256 * 1024;
+pub const SFU_CONTROL_SKEW_SECS: u64 = 30;
+pub const SFU_SDP_MAX_BYTES: usize = 96 * 1024;
+pub const SFU_SUBSCRIPTIONS_MAX: usize = 64;
+pub const SFU_MID_MAX_BYTES: usize = 32;
+const SFU_REQUEST_CONTEXT: &[u8] = b"rcord.voice.control.request.v1";
+const SFU_REPLY_CONTEXT: &[u8] = b"rcord.voice.control.reply.v1";
 
 const TOKEN_VERSION: u8 = 1;
 const TOKEN_CONTEXT: &[u8] = b"rcord.voice.token.v1";
@@ -32,10 +41,20 @@ const SHA256_ROUND_CONSTANTS: [u32; 64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceMode {
+    Sfu,
+    #[default]
+    P2p,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VoiceServerUpdate {
     pub guild_id: GuildId,
     pub channel_id: ChannelId,
+    #[serde(default)]
+    pub mode: VoiceMode,
     #[serde(default)]
     pub endpoint: Option<String>,
     #[serde(default)]
@@ -123,6 +142,201 @@ pub struct IceCandidate {
     pub candidate: String,
     pub sdp_mid: Option<String>,
     pub sdp_mline_index: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SfuSubscription {
+    pub mid: String,
+    pub user_id: UserId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SfuOfferRequest {
+    #[serde(default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub session: Option<String>,
+    #[serde(default)]
+    pub sdp: Option<String>,
+    #[serde(default)]
+    pub subscriptions: Vec<SfuSubscription>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SfuOfferResponse {
+    pub session: String,
+    #[serde(default)]
+    pub sdp: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceModeration {
+    #[serde(default)]
+    pub server_mute: Option<bool>,
+    #[serde(default)]
+    pub server_deaf: Option<bool>,
+    #[serde(default)]
+    pub channel_id: Option<ChannelId>,
+    #[serde(default)]
+    pub disconnect: Option<bool>,
+}
+
+impl VoiceModeration {
+    pub fn is_empty(&self) -> bool {
+        self.server_mute.is_none()
+            && self.server_deaf.is_none()
+            && self.channel_id.is_none()
+            && self.disconnect.is_none()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum SfuCommand {
+    Offer {
+        user_id: UserId,
+        channel_id: ChannelId,
+        #[serde(default)]
+        token: Option<String>,
+        #[serde(default)]
+        session: Option<String>,
+        sdp: String,
+        #[serde(default)]
+        subscriptions: Vec<SfuSubscription>,
+        mute: bool,
+        deaf: bool,
+    },
+    Subscribe {
+        user_id: UserId,
+        channel_id: ChannelId,
+        session: String,
+        subscriptions: Vec<SfuSubscription>,
+    },
+    State {
+        user_id: UserId,
+        channel_id: ChannelId,
+        mute: bool,
+        deaf: bool,
+    },
+    Disconnect {
+        user_id: UserId,
+        #[serde(default)]
+        channel_id: Option<ChannelId>,
+    },
+    Status,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SfuParticipantStatus {
+    pub user_id: UserId,
+    pub channel_id: ChannelId,
+    pub connected: bool,
+    pub mute: bool,
+    pub deaf: bool,
+    pub frames_in: u64,
+    pub frames_out: u64,
+    pub frames_dropped: u64,
+    pub downlink_kbps: u32,
+    #[serde(default)]
+    pub rtt_ms: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum SfuReply {
+    Answer {
+        session: String,
+        sdp: String,
+    },
+    Done {
+        applied: bool,
+    },
+    Status {
+        participants: Vec<SfuParticipantStatus>,
+    },
+    Error {
+        reason: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SfuEnvelope {
+    pub at: u64,
+    pub body: String,
+    pub mac: String,
+}
+
+impl SfuEnvelope {
+    pub fn seal_request<T: Serialize>(secret: &str, at: u64, message: &T) -> Self {
+        Self::seal(secret, SFU_REQUEST_CONTEXT, "", at, message)
+    }
+
+    pub fn open_request<T: DeserializeOwned>(&self, secret: &str, now_secs: u64) -> Option<T> {
+        self.open(secret, SFU_REQUEST_CONTEXT, "", now_secs)
+    }
+
+    pub fn seal_reply<T: Serialize>(
+        secret: &str,
+        request: &SfuEnvelope,
+        at: u64,
+        message: &T,
+    ) -> Self {
+        Self::seal(secret, SFU_REPLY_CONTEXT, &request.mac, at, message)
+    }
+
+    pub fn open_reply<T: DeserializeOwned>(
+        &self,
+        secret: &str,
+        request: &SfuEnvelope,
+        now_secs: u64,
+    ) -> Option<T> {
+        self.open(secret, SFU_REPLY_CONTEXT, &request.mac, now_secs)
+    }
+
+    fn seal<T: Serialize>(
+        secret: &str,
+        context: &[u8],
+        binding: &str,
+        at: u64,
+        message: &T,
+    ) -> Self {
+        let body = serde_json::to_string(message).unwrap_or_default();
+        let mac = control_mac(secret, context, binding, at, &body);
+        Self { at, body, mac }
+    }
+
+    fn open<T: DeserializeOwned>(
+        &self,
+        secret: &str,
+        context: &[u8],
+        binding: &str,
+        now_secs: u64,
+    ) -> Option<T> {
+        if secret.is_empty() || self.at.abs_diff(now_secs) > SFU_CONTROL_SKEW_SECS {
+            return None;
+        }
+        let expected = control_mac(secret, context, binding, self.at, &self.body);
+        if !constant_time_eq(expected.as_bytes(), self.mac.as_bytes()) {
+            return None;
+        }
+        serde_json::from_str(&self.body).ok()
+    }
+}
+
+fn control_mac(secret: &str, context: &[u8], binding: &str, at: u64, body: &str) -> String {
+    let mac = hmac_sha256(
+        secret.as_bytes(),
+        &[
+            context,
+            &(binding.len() as u64).to_be_bytes(),
+            binding.as_bytes(),
+            &at.to_be_bytes(),
+            body.as_bytes(),
+        ],
+    );
+    let mut hex = String::with_capacity(SHA256_DIGEST_LEN * 2);
+    push_hex(&mut hex, &mac);
+    hex
 }
 
 fn token_mac(secret: &str, body: &[u8]) -> [u8; SHA256_DIGEST_LEN] {
@@ -366,6 +580,93 @@ mod tests {
         assert_eq!(decoded.channel_id, claims.channel_id);
         assert_eq!(decoded.exp, claims.exp);
         assert_eq!(decoded.ssrc, claims.ssrc);
+    }
+
+    #[test]
+    fn control_envelopes_are_signed_bound_and_time_limited() {
+        let secret = "0123456789abcdef0123456789abcdef";
+        let command = SfuCommand::State {
+            user_id: UserId::from_u64(7),
+            channel_id: ChannelId::from_u64(9),
+            mute: true,
+            deaf: false,
+        };
+        let request = SfuEnvelope::seal_request(secret, 1_000, &command);
+        assert_eq!(request.mac.len(), SHA256_DIGEST_LEN * 2);
+        assert_eq!(
+            request.open_request::<SfuCommand>(secret, 1_000),
+            Some(command.clone())
+        );
+        assert_eq!(
+            request.open_request::<SfuCommand>(secret, 1_000 + SFU_CONTROL_SKEW_SECS),
+            Some(command.clone())
+        );
+        assert!(request
+            .open_request::<SfuCommand>(secret, 1_001 + SFU_CONTROL_SKEW_SECS)
+            .is_none());
+        assert!(request
+            .open_request::<SfuCommand>("another secret of thirty-two bytes", 1_000)
+            .is_none());
+        assert!(request.open_request::<SfuCommand>("", 1_000).is_none());
+        let mut forged = request.clone();
+        forged.body = forged.body.replace("true", "false");
+        assert!(forged.open_request::<SfuCommand>(secret, 1_000).is_none());
+        let mut shifted = request.clone();
+        shifted.at += 1;
+        assert!(shifted.open_request::<SfuCommand>(secret, 1_000).is_none());
+
+        let reply = SfuReply::Done { applied: true };
+        let sealed = SfuEnvelope::seal_reply(secret, &request, 1_002, &reply);
+        assert_eq!(
+            sealed.open_reply::<SfuReply>(secret, &request, 1_002),
+            Some(reply.clone())
+        );
+        assert!(sealed.open_request::<SfuReply>(secret, 1_002).is_none());
+        let other = SfuEnvelope::seal_request(secret, 1_000, &SfuCommand::Status);
+        assert!(sealed
+            .open_reply::<SfuReply>(secret, &other, 1_002)
+            .is_none());
+        assert!(request
+            .open_reply::<SfuCommand>(secret, &request, 1_000)
+            .is_none());
+
+        let wire = serde_json::to_value(&command).expect("command json");
+        assert_eq!(wire["op"], "STATE");
+        assert_eq!(wire["user_id"], "7");
+        let offer: SfuCommand = serde_json::from_value(serde_json::json!({
+            "op": "OFFER",
+            "user_id": "7",
+            "channel_id": "9",
+            "sdp": "v=0",
+            "mute": false,
+            "deaf": false
+        }))
+        .expect("offer without token or session");
+        assert!(matches!(
+            offer,
+            SfuCommand::Offer {
+                token: None,
+                session: None,
+                ..
+            }
+        ));
+        assert_eq!(
+            serde_json::to_value(SfuReply::Error {
+                reason: "invalid_token".into()
+            })
+            .expect("reply json"),
+            serde_json::json!({ "op": "ERROR", "reason": "invalid_token" })
+        );
+        assert_eq!(
+            serde_json::to_value(VoiceMode::Sfu).expect("mode json"),
+            serde_json::json!("sfu")
+        );
+        assert!(VoiceModeration::default().is_empty());
+        let moderation: VoiceModeration =
+            serde_json::from_value(serde_json::json!({ "channel_id": "4" }))
+                .expect("moderation json");
+        assert_eq!(moderation.channel_id, Some(ChannelId::from_u64(4)));
+        assert!(!moderation.is_empty());
     }
 
     #[test]

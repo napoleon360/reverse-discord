@@ -21,8 +21,9 @@ export const ATTACH_FILES = 1 << 12;
 export const ADD_REACTIONS = 1 << 13;
 export const STREAM = 1 << 14;
 export const MENTION_EVERYONE = 1 << 15;
+export const DEAFEN_MEMBERS = 1 << 16;
 
-export const ALL_PERMISSIONS = (1 << 16) - 1;
+export const ALL_PERMISSIONS = (1 << 17) - 1;
 
 export const CHANNEL_PERMISSIONS =
   VIEW_CHANNEL |
@@ -31,6 +32,7 @@ export const CHANNEL_PERMISSIONS =
   CONNECT |
   SPEAK |
   MUTE_MEMBERS |
+  DEAFEN_MEMBERS |
   MOVE_MEMBERS |
   ATTACH_FILES |
   ADD_REACTIONS |
@@ -131,10 +133,16 @@ export const PERMISSION_FLAGS: readonly PermissionFlag[] = [
     hint: "Couper le micro d'autres membres.",
   },
   {
+    bit: DEAFEN_MEMBERS,
+    key: "DEAFEN_MEMBERS",
+    label: "Mettre en sourdine",
+    hint: "Couper le son que reçoivent d'autres membres dans un salon vocal.",
+  },
+  {
     bit: MOVE_MEMBERS,
     key: "MOVE_MEMBERS",
     label: "Déplacer des membres",
-    hint: "Changer un membre de salon vocal.",
+    hint: "Changer un membre de salon vocal ou le déconnecter.",
   },
 ];
 

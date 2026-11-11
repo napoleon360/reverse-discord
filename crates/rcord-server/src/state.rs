@@ -3,6 +3,7 @@ use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::voice_state::VoiceRegistry;
 use crate::middleware::rate_limit::RateLimiter;
+use crate::sfu_link::SfuLink;
 use rcord_db::Db;
 use rcord_proto::ids::SnowflakeGenerator;
 use std::sync::Arc;
@@ -20,6 +21,7 @@ pub struct AppState {
     pub ws_connections: Arc<Semaphore>,
     pub rate_limiter: Arc<RateLimiter>,
     pub voice: Arc<VoiceRegistry>,
+    pub sfu: Arc<SfuLink>,
     pub image_jobs: Arc<Semaphore>,
 }
 
@@ -27,6 +29,10 @@ impl AppState {
     pub fn new(db: Db, config: Config) -> Self {
         let (events, _) = broadcast::channel(config.gateway_event_buffer.max(1));
         let ws_connections = Arc::new(Semaphore::new(config.max_ws_connections));
+        let sfu = Arc::new(SfuLink::new(
+            config.voice_control_addr,
+            &config.voice_token_secret,
+        ));
         Self {
             db,
             config,
@@ -35,6 +41,7 @@ impl AppState {
             ws_connections,
             rate_limiter: Arc::new(RateLimiter::default()),
             voice: Arc::new(VoiceRegistry::default()),
+            sfu,
             image_jobs: Arc::new(Semaphore::new(IMAGE_JOB_SLOTS)),
         }
     }

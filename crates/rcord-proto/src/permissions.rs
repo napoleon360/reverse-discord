@@ -20,6 +20,7 @@ bitflags! {
         const ADD_REACTIONS     = 1 << 13;
         const STREAM            = 1 << 14;
         const MENTION_EVERYONE  = 1 << 15;
+        const DEAFEN_MEMBERS    = 1 << 16;
     }
 }
 
@@ -40,6 +41,7 @@ impl Permissions {
             | Self::CONNECT
             | Self::SPEAK
             | Self::MUTE_MEMBERS
+            | Self::DEAFEN_MEMBERS
             | Self::MOVE_MEMBERS
             | Self::ATTACH_FILES
             | Self::ADD_REACTIONS

@@ -1,5 +1,6 @@
 use crate::bandwidth::{BandwidthEstimator, PacketFeedback};
-use crate::rtp_router::{RTP_HEADER_LEN, RTP_VERSION};
+pub const RTP_HEADER_LEN: usize = 12;
+pub const RTP_VERSION: u8 = 2;
 use rcord_proto::voice::TRANSPORT_CC_EXTENSION_ID;
 
 pub const RTCP_FEEDBACK_PACKET_TYPE: u8 = 205;
@@ -421,6 +422,13 @@ impl Downlink {
         local_ms
     }
 
+    pub fn on_receiver_report(&mut self, lost: u32, total: u32, rtt_ms: Option<u32>, now_ms: u64) {
+        self.estimator.report_loss(lost, total, now_ms);
+        if let Some(rtt_ms) = rtt_ms {
+            self.estimator.observe_delay(rtt_ms / 2);
+        }
+    }
+
     pub fn on_feedback(&mut self, feedback: &TransportFeedback<'_>, now_ms: u64) {
         let reference_ms = self.reference_ms(feedback.reference_time, now_ms);
         let mut lost = 0u32;
@@ -768,6 +776,24 @@ mod tests {
         let feedback = TransportFeedback::parse(&unknown).expect("feedback");
         downlink.on_feedback(&feedback, 12_500);
         assert_eq!(downlink.estimate_kbps(), grown);
+    }
+
+    #[test]
+    fn receiver_reports_feed_the_downlink_estimate() {
+        let mut healthy = Downlink::default();
+        healthy.on_receiver_report(0, 50, Some(20), 1_000);
+        assert!(healthy.estimate_kbps() > START_KBPS);
+
+        let mut lossy = Downlink::default();
+        lossy.on_receiver_report(10, 50, None, 1_000);
+        let lowered = lossy.estimate_kbps();
+        assert!(lowered < START_KBPS, "{lowered}");
+        lossy.on_receiver_report(0, 10, None, 1_100);
+        assert_eq!(lossy.estimate_kbps(), lowered);
+
+        let mut delayed = Downlink::default();
+        delayed.on_receiver_report(0, 5, Some(400), 1_000);
+        assert!(delayed.estimate_kbps() < START_KBPS);
     }
 
     #[test]

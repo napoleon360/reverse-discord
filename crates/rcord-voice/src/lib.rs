@@ -1,6 +1,6 @@
 pub mod bandwidth;
-pub mod peer;
-pub mod room;
+pub mod client;
+pub mod engine;
 pub mod rtp_router;
 pub mod sfu;
 pub mod signaling;

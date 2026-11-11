@@ -1,21 +1,35 @@
+use super::guilds::require_member;
 use super::roles::require_channel_permission;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
-use crate::gateway::{presence, voice_state};
+use crate::gateway::presence;
+use crate::gateway::voice_state::{self, VoiceState};
 use crate::metrics;
+use crate::sfu_link::SfuError;
 use crate::state::AppState;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::Json;
 use rand::RngCore;
 use rcord_common::time::unix_now_secs;
-use rcord_db::repos::channels;
+use rcord_db::repos::voice::Moderation;
+use rcord_db::repos::{channels, guilds, roles, voice};
+use rcord_proto::gateway::VoiceStateEvent;
+use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::rest::ChannelType;
-use rcord_proto::voice::{VoiceJoinRequest, VoiceServerUpdate, VoiceTokenClaims};
+use rcord_proto::voice::{
+    SfuCommand, SfuOfferRequest, SfuOfferResponse, SfuReply, VoiceJoinRequest, VoiceMode,
+    VoiceModeration, VoiceServerUpdate, VoiceTokenClaims, SFU_MID_MAX_BYTES, SFU_SDP_MAX_BYTES,
+    SFU_SUBSCRIPTIONS_MAX,
+};
 use rcord_proto::Permissions;
 use std::time::Duration;
 
 const JOIN_LIMIT: u32 = 20;
 const JOIN_WINDOW: Duration = Duration::from_secs(60);
+const OFFER_LIMIT: u32 = 60;
+const OFFER_WINDOW: Duration = Duration::from_secs(60);
+const MODERATION_LIMIT: u32 = 30;
+const MODERATION_WINDOW: Duration = Duration::from_secs(60);
 
 pub async fn join(
     State(state): State<AppState>,
@@ -52,14 +66,26 @@ pub async fn join(
         );
         (Some(endpoint), Some(claims.encode_signed(secret)))
     };
-    let joined = state.voice.join(user.id, channel.guild_id, channel.id);
-    if let Some(previous) = joined
-        .previous
-        .filter(|previous| previous.guild_id != channel.guild_id)
-    {
-        let _ = state
-            .events
-            .send(voice_state::left_event(user.id, previous.guild_id));
+    let preferred = if state.sfu.reachable().await {
+        VoiceMode::Sfu
+    } else {
+        VoiceMode::P2p
+    };
+    let moderation = voice::moderation(&state.db.pool, channel.guild_id, user.id)
+        .await?
+        .unwrap_or_default();
+    let joined = state
+        .voice
+        .join(user.id, channel.guild_id, channel.id, moderation, preferred);
+    if let Some(previous) = joined.previous {
+        if previous.guild_id != channel.guild_id {
+            let _ = state
+                .events
+                .send(voice_state::left_event(user.id, previous.guild_id));
+        }
+        if previous.channel_id != channel.id {
+            voice_state::drop_sfu_session(&state, user.id, previous.channel_id);
+        }
     }
     if let Some(current) = state.voice.get(user.id) {
         let _ = state
@@ -74,6 +100,7 @@ pub async fn join(
     Ok(Json(VoiceServerUpdate {
         guild_id: channel.guild_id,
         channel_id: channel.id,
+        mode: joined.mode,
         endpoint,
         token,
         ssrc,
@@ -85,4 +112,415 @@ pub async fn join(
 pub async fn leave(State(state): State<AppState>, user: AuthUser) -> AppResult<&'static str> {
     voice_state::leave(&state, user.id);
     Ok("ok")
+}
+
+fn validated_offer(body: &SfuOfferRequest) -> AppResult<()> {
+    match body.sdp.as_deref() {
+        Some(sdp) if sdp.is_empty() || sdp.len() > SFU_SDP_MAX_BYTES => {
+            return Err(AppError::BadRequest(format!(
+                "sdp must contain between 1 and {SFU_SDP_MAX_BYTES} bytes"
+            )));
+        }
+        None if body.session.is_none() => {
+            return Err(AppError::BadRequest(
+                "a subscription update without sdp needs the session".into(),
+            ));
+        }
+        _ => {}
+    }
+    if body.subscriptions.len() > SFU_SUBSCRIPTIONS_MAX {
+        return Err(AppError::BadRequest(format!(
+            "at most {SFU_SUBSCRIPTIONS_MAX} subscriptions are accepted"
+        )));
+    }
+    let malformed = body.subscriptions.iter().any(|subscription| {
+        subscription.mid.is_empty()
+            || subscription.mid.len() > SFU_MID_MAX_BYTES
+            || !subscription.mid.chars().all(|c| c.is_ascii_graphic())
+    });
+    if malformed {
+        return Err(AppError::BadRequest(format!(
+            "every subscription needs a printable mid of at most {SFU_MID_MAX_BYTES} bytes"
+        )));
+    }
+    if body.token.is_none() && body.session.is_none() {
+        return Err(AppError::BadRequest("token or session is required".into()));
+    }
+    Ok(())
+}
+
+pub async fn sfu_offer(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<SfuOfferRequest>,
+) -> AppResult<Json<SfuOfferResponse>> {
+    validated_offer(&body)?;
+    let current = state.voice.get(user.id).ok_or_else(|| {
+        AppError::BadRequest("join a voice channel before negotiating with the SFU".into())
+    })?;
+    if state.voice.mode_of(current.channel_id) != Some(VoiceMode::Sfu) {
+        return Err(AppError::BadRequest(
+            "this voice channel uses peer-to-peer mode".into(),
+        ));
+    }
+    if let Some(token) = body.token.as_deref() {
+        let claims = VoiceTokenClaims::decode_verified(
+            token,
+            &state.config.voice_token_secret,
+            unix_now_secs(),
+        )
+        .ok_or(AppError::Forbidden)?;
+        if claims.user_id != user.id || claims.channel_id != current.channel_id {
+            return Err(AppError::Forbidden);
+        }
+    }
+    state.throttle(&format!("voice-sfu:{}", user.id), OFFER_LIMIT, OFFER_WINDOW)?;
+    let subscriptions: Vec<_> = body
+        .subscriptions
+        .into_iter()
+        .filter(|subscription| subscription.user_id != user.id)
+        .collect();
+    let command = match (body.sdp, body.session) {
+        (Some(sdp), session) => SfuCommand::Offer {
+            user_id: user.id,
+            channel_id: current.channel_id,
+            token: body.token,
+            session,
+            sdp,
+            subscriptions,
+            mute: current.muted(),
+            deaf: current.deafened(),
+        },
+        (None, Some(session)) => SfuCommand::Subscribe {
+            user_id: user.id,
+            channel_id: current.channel_id,
+            session,
+            subscriptions,
+        },
+        (None, None) => {
+            return Err(AppError::BadRequest(
+                "a subscription update without sdp needs the session".into(),
+            ))
+        }
+    };
+    let session = match &command {
+        SfuCommand::Subscribe { session, .. } => session.clone(),
+        _ => String::new(),
+    };
+    match state.sfu.request(&command).await {
+        Ok(SfuReply::Answer { session, sdp }) => {
+            if let Some(latest) = state.voice.get(user.id) {
+                voice_state::sync_sfu(&state, user.id, &latest);
+            }
+            Ok(Json(SfuOfferResponse {
+                session,
+                sdp: Some(sdp),
+            }))
+        }
+        Ok(SfuReply::Done { applied: true }) => Ok(Json(SfuOfferResponse { session, sdp: None })),
+        Ok(SfuReply::Done { applied: false }) => Err(AppError::BadRequest(
+            "the SFU refused the subscriptions: invalid_session".into(),
+        )),
+        Ok(_) => Err(AppError::Unavailable),
+        Err(SfuError::Refused(reason)) => Err(AppError::BadRequest(format!(
+            "the SFU refused the offer: {reason}"
+        ))),
+        Err(SfuError::Disabled | SfuError::Unreachable) => {
+            voice_state::fall_back_to_peers(&state, &current);
+            Err(AppError::Unavailable)
+        }
+    }
+}
+
+struct Standing {
+    owner: bool,
+    top_position: i32,
+}
+
+async fn standing(
+    state: &AppState,
+    guild_owner: UserId,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> AppResult<Standing> {
+    let owner = guild_owner == user_id;
+    let top_position = if owner {
+        i32::MAX
+    } else {
+        roles::top_position(&state.db.pool, guild_id, user_id)
+            .await?
+            .unwrap_or(i32::MIN)
+    };
+    Ok(Standing {
+        owner,
+        top_position,
+    })
+}
+
+async fn granted_in(
+    state: &AppState,
+    guild_id: GuildId,
+    channel_id: Option<ChannelId>,
+    user_id: UserId,
+) -> AppResult<Permissions> {
+    match channel_id {
+        Some(channel_id) => {
+            Ok(
+                roles::channel_permissions(&state.db.pool, guild_id, channel_id, user_id)
+                    .await?
+                    .unwrap_or_else(Permissions::empty),
+            )
+        }
+        None => Ok(guilds::member_permissions(&state.db.pool, guild_id, user_id).await?),
+    }
+}
+
+fn required_for(body: &VoiceModeration) -> Permissions {
+    let mut required = Permissions::empty();
+    if body.server_mute.is_some() {
+        required |= Permissions::MUTE_MEMBERS;
+    }
+    if body.server_deaf.is_some() {
+        required |= Permissions::DEAFEN_MEMBERS;
+    }
+    if body.channel_id.is_some() || body.disconnect == Some(true) {
+        required |= Permissions::MOVE_MEMBERS;
+    }
+    required
+}
+
+fn described(
+    user_id: UserId,
+    guild_id: GuildId,
+    current: Option<VoiceState>,
+    moderation: Moderation,
+) -> VoiceStateEvent {
+    match current {
+        Some(current) => current.event(user_id),
+        None => VoiceStateEvent {
+            guild_id,
+            channel_id: None,
+            user_id,
+            self_mute: false,
+            self_deaf: false,
+            self_stream: false,
+            server_mute: moderation.server_mute,
+            server_deaf: moderation.server_deaf,
+        },
+    }
+}
+
+pub async fn moderate(
+    State(state): State<AppState>,
+    actor: AuthUser,
+    Path((guild_id, user_id)): Path<(u64, u64)>,
+    Json(body): Json<VoiceModeration>,
+) -> AppResult<Json<VoiceStateEvent>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    let target = UserId::from_u64(user_id);
+    require_member(&state, guild_id, actor.id).await?;
+    let guild = guilds::get(&state.db.pool, guild_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let persisted = voice::moderation(&state.db.pool, guild_id, target)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if body.is_empty() {
+        return Err(AppError::BadRequest(
+            "server_mute, server_deaf, channel_id or disconnect is required".into(),
+        ));
+    }
+    let disconnect = body.disconnect == Some(true);
+    if disconnect && body.channel_id.is_some() {
+        return Err(AppError::BadRequest(
+            "channel_id and disconnect cannot be combined".into(),
+        ));
+    }
+    let current = state
+        .voice
+        .get(target)
+        .filter(|current| current.guild_id == guild_id);
+    if (disconnect || body.channel_id.is_some()) && current.is_none() {
+        return Err(AppError::BadRequest(
+            "the member is not connected to a voice channel of this guild".into(),
+        ));
+    }
+    let required = required_for(&body);
+    let granted = granted_in(
+        &state,
+        guild_id,
+        current.map(|state| state.channel_id),
+        actor.id,
+    )
+    .await?;
+    if !granted.grants(required) {
+        return Err(AppError::Forbidden);
+    }
+    if actor.id != target {
+        let mover = standing(&state, guild.owner_id, guild_id, actor.id).await?;
+        let moved = standing(&state, guild.owner_id, guild_id, target).await?;
+        if moved.owner || (!mover.owner && mover.top_position <= moved.top_position) {
+            return Err(AppError::Forbidden);
+        }
+    }
+    let destination = match body.channel_id {
+        Some(channel_id) => {
+            let channel = channels::get(&state.db.pool, channel_id)
+                .await?
+                .filter(|channel| channel.guild_id == guild_id)
+                .ok_or(AppError::NotFound)?;
+            if channel.kind != ChannelType::Voice {
+                return Err(AppError::BadRequest(
+                    "channel_id must reference a voice channel".into(),
+                ));
+            }
+            let mover = granted_in(&state, guild_id, Some(channel.id), actor.id).await?;
+            let member = granted_in(&state, guild_id, Some(channel.id), target).await?;
+            if !mover.grants(Permissions::VIEW_CHANNEL | Permissions::MOVE_MEMBERS)
+                || !member.contains(Permissions::VIEW_CHANNEL | Permissions::CONNECT)
+            {
+                return Err(AppError::Forbidden);
+            }
+            Some(channel.id)
+        }
+        None => None,
+    };
+    state.throttle(
+        &format!("voice-moderation:{}", actor.id),
+        MODERATION_LIMIT,
+        MODERATION_WINDOW,
+    )?;
+    let moderation = if body.server_mute.is_some() || body.server_deaf.is_some() {
+        voice::set_moderation(
+            &state.db.pool,
+            guild_id,
+            target,
+            body.server_mute,
+            body.server_deaf,
+        )
+        .await?
+        .ok_or(AppError::NotFound)?
+    } else {
+        persisted
+    };
+    let mut announced = false;
+    if let Some((updated, changed)) = state.voice.moderate(target, guild_id, moderation) {
+        if changed && !disconnect && destination.is_none() {
+            let _ = state
+                .events
+                .send(voice_state::joined_event(target, updated));
+            voice_state::sync_sfu(&state, target, &updated);
+            announced = true;
+        }
+    }
+    if disconnect {
+        voice_state::leave(&state, target);
+    } else if let Some(destination) = destination {
+        if let Some((before, after)) = state.voice.move_to(target, destination) {
+            if before.channel_id != after.channel_id {
+                voice_state::drop_sfu_session(&state, target, before.channel_id);
+                let _ = state.events.send(voice_state::joined_event(target, after));
+            } else if !announced {
+                let _ = state.events.send(voice_state::joined_event(target, after));
+                voice_state::sync_sfu(&state, target, &after);
+            }
+        }
+    }
+    let latest = state
+        .voice
+        .get(target)
+        .filter(|latest| latest.guild_id == guild_id);
+    Ok(Json(described(target, guild_id, latest, moderation)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rcord_proto::voice::SfuSubscription;
+
+    fn offer(sdp: &str, subscriptions: Vec<SfuSubscription>) -> SfuOfferRequest {
+        SfuOfferRequest {
+            token: Some("t".into()),
+            session: None,
+            sdp: Some(sdp.into()),
+            subscriptions,
+        }
+    }
+
+    fn subscription(mid: &str) -> SfuSubscription {
+        SfuSubscription {
+            mid: mid.into(),
+            user_id: UserId::from_u64(2),
+        }
+    }
+
+    #[test]
+    fn offers_are_bounded_before_reaching_the_sfu() {
+        assert!(validated_offer(&offer("v=0", vec![subscription("1")])).is_ok());
+        assert!(validated_offer(&offer("", Vec::new())).is_err());
+        assert!(validated_offer(&offer(&"v".repeat(SFU_SDP_MAX_BYTES + 1), Vec::new())).is_err());
+        assert!(validated_offer(&offer("v=0", vec![subscription("")])).is_err());
+        assert!(validated_offer(&offer("v=0", vec![subscription("a b")])).is_err());
+        assert!(validated_offer(&offer(
+            "v=0",
+            vec![subscription(&"m".repeat(SFU_MID_MAX_BYTES + 1))]
+        ))
+        .is_err());
+        let crowded = (0..=SFU_SUBSCRIPTIONS_MAX)
+            .map(|_| subscription("1"))
+            .collect();
+        assert!(validated_offer(&offer("v=0", crowded)).is_err());
+        let anonymous = SfuOfferRequest {
+            token: None,
+            session: None,
+            sdp: Some("v=0".into()),
+            subscriptions: Vec::new(),
+        };
+        assert!(validated_offer(&anonymous).is_err());
+        let resubscribe = SfuOfferRequest {
+            token: None,
+            session: Some("k".into()),
+            sdp: None,
+            subscriptions: vec![subscription("3")],
+        };
+        assert!(validated_offer(&resubscribe).is_ok());
+        let sessionless = SfuOfferRequest {
+            session: None,
+            ..resubscribe
+        };
+        assert!(validated_offer(&sessionless).is_err());
+    }
+
+    #[test]
+    fn each_moderation_action_needs_its_own_permission() {
+        let mute = VoiceModeration {
+            server_mute: Some(true),
+            ..VoiceModeration::default()
+        };
+        assert_eq!(required_for(&mute), Permissions::MUTE_MEMBERS);
+        let deafen = VoiceModeration {
+            server_deaf: Some(false),
+            ..VoiceModeration::default()
+        };
+        assert_eq!(required_for(&deafen), Permissions::DEAFEN_MEMBERS);
+        let moving = VoiceModeration {
+            channel_id: Some(ChannelId::from_u64(4)),
+            ..VoiceModeration::default()
+        };
+        assert_eq!(required_for(&moving), Permissions::MOVE_MEMBERS);
+        let kick = VoiceModeration {
+            disconnect: Some(true),
+            server_mute: Some(true),
+            ..VoiceModeration::default()
+        };
+        assert_eq!(
+            required_for(&kick),
+            Permissions::MOVE_MEMBERS | Permissions::MUTE_MEMBERS
+        );
+        let noop = VoiceModeration {
+            disconnect: Some(false),
+            ..VoiceModeration::default()
+        };
+        assert_eq!(required_for(&noop), Permissions::empty());
+    }
 }

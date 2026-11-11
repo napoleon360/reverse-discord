@@ -65,6 +65,8 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | GET | `/attachments/{id}` | oui | `VIEW_CHANNEL` dans le salon du message, destinataire du message privé, ou auteur d’un envoi en attente |
 | POST | `/voice/join` | oui | `CONNECT` dans le salon |
 | POST | `/voice/leave` | oui | |
+| POST | `/voice/sfu` | oui | être dans un salon vocal en mode `sfu` |
+| PATCH | `/guilds/{id}/voice-states/{user_id}` | oui | `MUTE_MEMBERS`, `DEAFEN_MEMBERS` ou `MOVE_MEMBERS` selon l’action, et un rôle plus haut que la cible |
 | GET | `/metrics` | non | |
 | GET | `/health` | non | |
 
@@ -90,7 +92,7 @@ Les identifiants sont des snowflakes de 64 bits (`rcord-proto::ids`). Dans tout 
 | 404 | ressource inconnue, ou guilde dont l’appelant n’est pas membre |
 | 413 | fichier ou corps de requête trop volumineux |
 | 429 | limite de débit atteinte |
-| 503 | service momentanément indisponible (hachage saturé) |
+| 503 | service momentanément indisponible (hachage saturé, SFU injoignable) |
 
 ## Entrées
 
@@ -99,7 +101,9 @@ Les identifiants sont des snowflakes de 64 bits (`rcord-proto::ids`). Dans tout 
 - Messages : `content` de 1 à 4000 caractères après la même suppression, ou vide s’il y a au moins une pièce jointe ; `reply_to` facultatif, message non supprimé du même salon ; `attachment_ids` facultatif, 10 au plus. Voir « Messages ».
 - `POST /guilds/{id}/invites` : corps facultatif `{ "max_uses": 1..10000, "ttl_secs": 1..2592000 }`. Le code renvoyé fait 16 caractères hexadécimaux. `POST /invites/{code}` répond 404 pour un code inconnu, expiré ou épuisé.
 - `POST /uploads` : voir « Pièces jointes ».
-- `POST /voice/join` : `{ "guild_id", "channel_id" }`, salon vocal de la guilde. La réponse contient `guild_id`, `channel_id`, `ssrc`, `participants` (membres déjà dans le salon et joignables par le gateway, à qui envoyer une offre WebRTC, voir `gateway.md`) et `ice_servers` (`RCORD_STUN_SERVERS`). `endpoint` et `token` désignent le SFU UDP et valent `null` quand `RCORD_VOICE_TOKEN_SECRET` est vide. L’appel inscrit l’utilisateur dans le salon et diffuse `VOICE_STATE_UPDATE`.
+- `POST /voice/join` : `{ "guild_id", "channel_id" }`, salon vocal de la guilde. La réponse contient `guild_id`, `channel_id`, `mode` (`sfu` ou `p2p`, fixé pour tout le salon), `ssrc`, `participants` (membres déjà dans le salon et joignables par le gateway), `ice_servers` (`RCORD_STUN_SERVERS`), `endpoint` et `token` (jeton vocal à présenter au SFU ; tous deux `null` quand `RCORD_VOICE_TOKEN_SECRET` est vide). L’appel inscrit l’utilisateur dans le salon avec les drapeaux `server_mute` et `server_deaf` enregistrés sur le membre et diffuse `VOICE_STATE_UPDATE`. Parcours complet : `voice.md`.
+- `POST /voice/sfu` : `{ "token" | "session", "sdp", "subscriptions": [{ "mid", "user_id" }] }`. Avec `sdp`, offre WebRTC transmise au SFU ; réponse `{ session, sdp }`. Sans `sdp` (`session` obligatoire), simple mise à jour des abonnements ; réponse `{ session, sdp: null }`. 400 si l’appelant n’est dans aucun salon vocal, si le salon est en mode `p2p` ou si le SFU refuse (motif dans le message) ; 403 pour un jeton faux, expiré ou émis pour un autre utilisateur ou un autre salon ; 503 quand le SFU est injoignable, le salon basculant alors en `p2p` (`VOICE_MODE_UPDATE`). Détails et limites : `voice.md`.
+- `PATCH /guilds/{id}/voice-states/{user_id}` : `{ "server_mute"?, "server_deaf"?, "channel_id"?, "disconnect"? }`, au moins un champ (400 sinon). Voir « Modération vocale ».
 - `POST /voice/leave` retire l’utilisateur de son salon vocal ; sans effet s’il n’y est pas.
 - `POST /guilds`, `POST /invites/{code}` et `POST /guilds/{id}/channels` émettent aussi `GUILD_CREATE` (pour l’appelant) ou `CHANNEL_CREATE` (pour la guilde) sur le gateway. `POST /invites/{code}` émet en plus `GUILD_MEMBER_ADD` vers la guilde quand l’appelant n’en était pas déjà membre.
 
@@ -229,7 +233,7 @@ Un message porte `pinned` et `reactions`, liste de `{ emoji, count, me }` dans l
 
 ## Rôles et permissions de salon
 
-Un rôle est `{ id, guild_id, name, permissions, position, color, hoist }` : `color` est un entier RGB (0 à 16777215), `hoist` demande l’affichage séparé des membres, `position` va de 0 à 1000 et `permissions` est le masque de `rcord-proto::Permissions`. `MENTION_EVERYONE` (bit 15, valeur 32768) autorise `@everyone` et `@here` ; il ne fait pas partie des permissions de départ.
+Un rôle est `{ id, guild_id, name, permissions, position, color, hoist }` : `color` est un entier RGB (0 à 16777215), `hoist` demande l’affichage séparé des membres, `position` va de 0 à 1000 et `permissions` est le masque de `rcord-proto::Permissions`. `MENTION_EVERYONE` (bit 15, valeur 32768) autorise `@everyone` et `@here` ; il ne fait pas partie des permissions de départ. `MUTE_MEMBERS` (bit 5, 32), `MOVE_MEMBERS` (bit 6, 64) et `DEAFEN_MEMBERS` (bit 16, 65536) règlent la modération vocale ; aucun n’est dans les permissions de départ.
 
 Le rôle « tout le monde » : chaque guilde possède un rôle de base, ligne réelle de la table `roles`, créé avec la guilde (et par la migration `0008` pour les guildes plus anciennes). Son identifiant est celui de la guilde, son nom `@everyone`, sa position 0. Tous les membres le détiennent sans qu’il leur soit attribué : il n’apparaît pas dans `member-roles`. Ses permissions sont le point de départ de chaque membre ; à la création elles valent `VIEW_CHANNEL`, `SEND_MESSAGES`, `CONNECT`, `SPEAK`, `ATTACH_FILES` et `ADD_REACTIONS`, et elles se modifient comme celles d’un autre rôle.
 
@@ -239,8 +243,27 @@ Le rôle « tout le monde » : chaque guilde possède un rôle de base, ligne r�
 - `DELETE …/roles/{role_id}` supprime le rôle, ses attributions et ses réglages de salon, et émet `GUILD_ROLE_DELETE`.
 - Hiérarchie : en dehors du propriétaire, on ne crée, modifie, supprime ou attribue que des rôles de position strictement inférieure à celle de son rôle le plus haut, et on n’accorde que des permissions que l’on détient (403 sinon). Le rôle « tout le monde » est en position 0 : il faut un rôle de position 1 ou plus pour en changer les permissions.
 - `GET /guilds/{id}/member-roles` renvoie `[{ user_id, role_ids }]` ; `PUT` et `DELETE …/members/{user_id}/roles/{role_id}` attribuent ou retirent un rôle et émettent `GUILD_MEMBER_UPDATE` quand la liste change.
-- `PUT /channels/{id}/overwrites/{target_id}` avec `{ "target_kind": "role" | "member", "allow", "deny" }`. `target_id` est un rôle de la guilde — le rôle « tout le monde » compris, donc l’identifiant de la guilde pour viser tous les membres — ou un membre ; une cible inconnue répond 404. `allow` et `deny` sont disjoints et limités aux permissions de salon — `VIEW_CHANNEL`, `SEND_MESSAGES`, `MANAGE_MESSAGES`, `CONNECT`, `SPEAK`, `MUTE_MEMBERS`, `MOVE_MEMBERS`, `ATTACH_FILES`, `ADD_REACTIONS`, `STREAM` et `MENTION_EVERYONE` (`ADMINISTRATOR`, `MANAGE_GUILD`, `MANAGE_CHANNELS`, `KICK_MEMBERS` et `BAN_MEMBERS` sont refusées) ; deux masques vides suppriment le réglage. Émet `CHANNEL_OVERWRITE_UPDATE`, ou `CHANNEL_OVERWRITE_DELETE` quand le réglage disparaît ; `DELETE` émet `CHANNEL_OVERWRITE_DELETE`.
+- `PUT /channels/{id}/overwrites/{target_id}` avec `{ "target_kind": "role" | "member", "allow", "deny" }`. `target_id` est un rôle de la guilde — le rôle « tout le monde » compris, donc l’identifiant de la guilde pour viser tous les membres — ou un membre ; une cible inconnue répond 404. `allow` et `deny` sont disjoints et limités aux permissions de salon — `VIEW_CHANNEL`, `SEND_MESSAGES`, `MANAGE_MESSAGES`, `CONNECT`, `SPEAK`, `MUTE_MEMBERS`, `DEAFEN_MEMBERS`, `MOVE_MEMBERS`, `ATTACH_FILES`, `ADD_REACTIONS`, `STREAM` et `MENTION_EVERYONE` (`ADMINISTRATOR`, `MANAGE_GUILD`, `MANAGE_CHANNELS`, `KICK_MEMBERS` et `BAN_MEMBERS` sont refusées) ; deux masques vides suppriment le réglage. Émet `CHANNEL_OVERWRITE_UPDATE`, ou `CHANNEL_OVERWRITE_DELETE` quand le réglage disparaît ; `DELETE` émet `CHANNEL_OVERWRITE_DELETE`.
 - Permissions effectives dans un salon : celles de la guilde, c’est-à-dire les permissions du rôle « tout le monde » réunies à celles des rôles du membre (propriétaire et `ADMINISTRATOR` : toutes, sans réglage possible), puis le réglage de salon du rôle « tout le monde », puis l’union des réglages des autres rôles du membre, puis son réglage personnel ; à chaque étape `deny` est retiré avant d’ajouter `allow`. Sans `VIEW_CHANNEL`, aucune permission n’est accordée. `GET /channels/{id}/permissions` renvoie `{ channel_id, permissions }` pour l’appelant.
+
+## Modération vocale
+
+`PATCH /guilds/{id}/voice-states/{user_id}` agit sur un membre de la guilde (404 pour un appelant ou une cible qui n’en est pas membre) :
+
+| Champ | Effet | Permission |
+| --- | --- | --- |
+| `server_mute` | rend muet côté serveur, ou lève la mesure | `MUTE_MEMBERS` |
+| `server_deaf` | met en sourdine côté serveur, ou lève la mesure | `DEAFEN_MEMBERS` |
+| `channel_id` | déplace vers un autre salon vocal de la guilde | `MOVE_MEMBERS` dans le salon actuel, `VIEW_CHANNEL` et `MOVE_MEMBERS` dans la destination |
+| `disconnect: true` | retire du salon vocal | `MOVE_MEMBERS` |
+
+- Les permissions sont évaluées dans le salon vocal où se trouve la cible (réglages de salon compris), ou au niveau de la guilde si elle n’est dans aucun salon. `ADMINISTRATOR` et le propriétaire les ont toutes.
+- Hiérarchie : sauf pour soi-même, le propriétaire ne peut être visé par personne, et un autre membre ne vise qu’un membre dont le rôle le plus haut est strictement plus bas que le sien (403 sinon).
+- `server_mute` et `server_deaf` sont enregistrés sur le membre, même absent d’un salon vocal, et valent pour ses prochaines arrivées. `channel_id` et `disconnect` exigent que la cible soit connectée à un salon vocal de la guilde (400 sinon) et ne se combinent pas (400). La destination doit être un salon vocal de la guilde (404, 400) que la cible peut voir et rejoindre (403).
+- La réponse est l’état vocal résultant, de la forme de `VOICE_STATE_UPDATE` (`channel_id: null` si la cible n’est dans aucun salon). Le serveur diffuse `VOICE_STATE_UPDATE` à la guilde et prévient aussitôt le SFU, qui cesse de relayer le son d’un membre muet et de transmettre celui des autres à un membre en sourdine ; un déplacement ou une déconnexion ferme sa session SFU. Le client déplacé rejoint de lui-même le salon de destination.
+- 30 actions par minute et par modérateur.
+
+Éviction automatique : quand un réglage de salon, une modification, suppression, attribution ou retrait de rôle, ou un transfert de propriété retire `VIEW_CHANNEL` ou `CONNECT` à un membre dans le salon vocal où il se trouve, il en est retiré (`VOICE_STATE_UPDATE` avec `channel_id: null`, session SFU fermée).
 
 ## Recherche
 
@@ -256,6 +279,8 @@ Les actions ci-dessous ont en plus un compteur par fenêtre fixe. Les deux table
 | --- | --- | --- |
 | `POST /auth/login` | 10 par 5 minutes | nom d’utilisateur |
 | `POST /voice/join` | 20 par minute | utilisateur |
+| `POST /voice/sfu` | 60 par minute | utilisateur |
+| `PATCH /guilds/{id}/voice-states/{user_id}` | 30 par minute | modérateur |
 | `POST /channels/{id}/messages`, modification d’un message | 20 par 10 secondes | utilisateur |
 | `POST /channels/{id}/typing`, `POST /dms/{id}/typing` | 10 par 10 secondes, compteur commun | utilisateur |
 | `POST /channels/{id}/ack`, `POST /dms/{id}/ack` | 60 par 10 secondes, compteur commun | utilisateur |
