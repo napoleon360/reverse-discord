@@ -6,8 +6,10 @@ use crate::middleware::rate_limit::RateLimiter;
 use rcord_db::Db;
 use rcord_proto::ids::SnowflakeGenerator;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{broadcast, Mutex, Semaphore};
+
+const IMAGE_JOB_SLOTS: usize = 2;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -18,6 +20,7 @@ pub struct AppState {
     pub ws_connections: Arc<Semaphore>,
     pub rate_limiter: Arc<RateLimiter>,
     pub voice: Arc<VoiceRegistry>,
+    pub image_jobs: Arc<Semaphore>,
 }
 
 impl AppState {
@@ -32,7 +35,15 @@ impl AppState {
             ws_connections,
             rate_limiter: Arc::new(RateLimiter::default()),
             voice: Arc::new(VoiceRegistry::default()),
+            image_jobs: Arc::new(Semaphore::new(IMAGE_JOB_SLOTS)),
         }
+    }
+
+    pub fn now_secs() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs())
+            .unwrap_or_default()
     }
 
     pub async fn next_id(&self) -> rcord_proto::ids::Snowflake {

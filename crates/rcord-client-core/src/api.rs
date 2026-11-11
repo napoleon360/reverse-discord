@@ -218,7 +218,7 @@ impl RestClient {
             .request(Method::POST, &path)
             .json(&CreateMessageRequest {
                 content: content.into(),
-                reply_to: None,
+                ..CreateMessageRequest::default()
             });
         fetch(request, "send_message").await
     }
@@ -234,7 +234,7 @@ impl RestClient {
             .request(Method::PATCH, &path)
             .json(&CreateMessageRequest {
                 content: content.into(),
-                reply_to: None,
+                ..CreateMessageRequest::default()
             });
         execute(request, "edit_message").await
     }

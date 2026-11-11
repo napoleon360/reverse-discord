@@ -1,0 +1,98 @@
+use super::dms::recipient_channel;
+use super::roles::channel_access;
+use crate::auth::AuthUser;
+use crate::error::{AppError, AppResult};
+use crate::gateway::dispatcher::GatewayEvent;
+use crate::state::AppState;
+use axum::extract::{Path, State};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use rcord_db::repos::{guilds, read_states, roles};
+use rcord_proto::gateway::MESSAGE_ACK;
+use rcord_proto::ids::{ChannelId, UserId};
+use rcord_proto::rest::ChannelType;
+use rcord_proto::social::{AckRequest, ReadState};
+use std::time::Duration;
+
+const ACK_LIMIT: u32 = 60;
+const ACK_WINDOW: Duration = Duration::from_secs(10);
+
+pub(crate) async fn snapshot(state: &AppState, user_id: UserId) -> sqlx::Result<Vec<ReadState>> {
+    let pool = &state.db.pool;
+    let mut visible: Vec<ChannelId> = Vec::new();
+    for guild in guilds::list_for_user(pool, user_id).await? {
+        if let Some(channel_ids) = roles::visible_channel_ids(pool, guild.id, user_id).await? {
+            visible.extend(channel_ids);
+        }
+    }
+    let mut states = read_states::channels(pool, user_id, &visible).await?;
+    states.extend(read_states::dms(pool, user_id).await?);
+    Ok(states)
+}
+
+fn throttle(state: &AppState, user_id: UserId) -> AppResult<()> {
+    state.throttle(&format!("ack:{user_id}"), ACK_LIMIT, ACK_WINDOW)
+}
+
+fn announce(state: &AppState, user_id: UserId, acknowledged: &ReadState) {
+    let _ = state.events.send(GatewayEvent::user(
+        user_id,
+        MESSAGE_ACK,
+        GatewayEvent::payload(acknowledged),
+    ));
+}
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/read-states", get(list))
+        .route("/channels/{channel_id}/ack", post(ack_channel))
+        .route("/dms/{dm_id}/ack", post(ack_dm))
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<Vec<ReadState>>> {
+    Ok(Json(snapshot(&state, user.id).await?))
+}
+
+pub async fn ack_channel(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(channel_id): Path<u64>,
+    body: Option<Json<AckRequest>>,
+) -> AppResult<Json<ReadState>> {
+    let access = channel_access(&state, channel_id, user.id).await?;
+    if access.channel.kind != ChannelType::Text {
+        return Err(AppError::BadRequest(
+            "only text channels keep a read state".into(),
+        ));
+    }
+    throttle(&state, user.id)?;
+    let requested = body.and_then(|Json(request)| request.message_id);
+    let pool = &state.db.pool;
+    read_states::ack_channel(pool, user.id, access.channel.id, requested).await?;
+    let acknowledged = read_states::channel(pool, user.id, access.channel.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    announce(&state, user.id, &acknowledged);
+    Ok(Json(acknowledged))
+}
+
+pub async fn ack_dm(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(dm_id): Path<u64>,
+    body: Option<Json<AckRequest>>,
+) -> AppResult<Json<ReadState>> {
+    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    throttle(&state, user.id)?;
+    let requested = body.and_then(|Json(request)| request.message_id);
+    let pool = &state.db.pool;
+    read_states::ack_dm(pool, user.id, channel.id, requested).await?;
+    let acknowledged = read_states::dm(pool, user.id, channel.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    announce(&state, user.id, &acknowledged);
+    Ok(Json(acknowledged))
+}

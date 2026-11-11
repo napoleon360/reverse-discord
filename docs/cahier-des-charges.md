@@ -143,7 +143,7 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | F-CHAN-02 | Modifier, supprimer, réordonner un salon ; le déplacer dans une catégorie. | P1 | Fait (réordonnancement par boutons, sans glisser-déposer) |
 | F-CHAN-03 | Sujet du salon et mode lent (délai minimal entre deux messages d’un membre). | P2 | À faire |
 | F-CHAN-04 | Permissions propres au salon ou à la catégorie, par rôle ou par membre, héritées par les salons d’une catégorie. | P1 | Fait (sans héritage de catégorie) |
-| F-CHAN-05 | Écran de réglage des permissions d’un salon. | P1 | À faire |
+| F-CHAN-05 | Écran de réglage des permissions d’un salon. | P1 | Fait (par rôle et par membre : hériter, autoriser ou refuser chaque permission de salon) |
 | F-CHAN-06 | Limite de participants d’un salon vocal. | P2 | À faire |
 | F-CHAN-07 | Fils de discussion rattachés à un message. | P3 | À faire |
 
@@ -155,7 +155,7 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | F-ROLE-02 | Rôle « tout le monde » réel en base, modifiable, au lieu de la convention actuelle (identifiant de la guilde). | P1 | Fait (le rôle porte l’identifiant de sa guilde ; seules ses permissions se modifient) |
 | F-ROLE-03 | Hiérarchie stricte : on ne gère que les rôles et les membres placés sous son rôle le plus haut ; le propriétaire y échappe. | P1 | Fait |
 | F-ROLE-04 | Permissions vérifiées côté serveur pour chaque action et chaque salon ; l’interface n’affiche que ce qui est permis. | P1 | Fait |
-| F-ROLE-05 | Permissions couvertes : voir, écrire, gérer les messages, joindre des fichiers, réagir, mentionner tout le monde, se connecter, parler, partager son écran, rendre muet, déplacer, expulser, bannir, gérer les salons, les rôles, le serveur, les invitations, voir le journal d’audit, administrateur. | P1 | Partiel |
+| F-ROLE-05 | Permissions couvertes : voir, écrire, gérer les messages, joindre des fichiers, réagir, mentionner tout le monde, se connecter, parler, partager son écran, rendre muet, déplacer, expulser, bannir, gérer les salons, les rôles, le serveur, les invitations, voir le journal d’audit, administrateur. | P1 | Partiel (« mentionner tout le monde » ajoutée en J2 ; restent les invitations et le journal d’audit) |
 | F-ROLE-06 | Rôles mentionnables. | P2 | À faire |
 
 ### 4.6 Messages (F-MSG)
@@ -165,12 +165,12 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | F-MSG-01 | Envoi et réception en temps réel, historique paginé, édition par l’auteur, suppression par l’auteur ou un modérateur. | P1 | Fait |
 | F-MSG-02 | Réponse à un message, avec aperçu du message cité. | P1 | Fait |
 | F-MSG-03 | Mise en forme Markdown (gras, italique, code, blocs de code, citations, spoilers), sans HTML injecté. | P1 | Fait (interface vérifiée sous Node et dans Chrome contre un faux serveur) |
-| F-MSG-04 | Mentions d’utilisateur, de rôle, de tout le monde et de salon, résolues côté serveur. | P1 | Partiel (affichage seulement) |
-| F-MSG-05 | Indicateur « en train d’écrire ». | P1 | À faire |
-| F-MSG-06 | Pièces jointes dans l’interface : envoi par glisser-déposer ou collage, barre de progression, aperçu d’image avec miniature générée par le serveur, lecture audio et vidéo. | P1 | Partiel (côté serveur seulement) |
-| F-MSG-07 | Réactions emoji, avec liste des personnes ayant réagi. | P1 | Fait (sans la liste) |
+| F-MSG-04 | Mentions d’utilisateur, de rôle, de tout le monde et de salon, résolues côté serveur. | P1 | Fait (contenu enregistré sous forme canonique `<@id>` et `<@&id>` ; `@everyone` et `@here` soumis à une permission ; la mention de salon `<#id>` est rendue par le client) |
+| F-MSG-05 | Indicateur « en train d’écrire ». | P1 | Fait (salons et messages privés) |
+| F-MSG-06 | Pièces jointes dans l’interface : envoi par glisser-déposer ou collage, barre de progression, aperçu d’image avec miniature générée par le serveur, lecture audio et vidéo. | P1 | Fait |
+| F-MSG-07 | Réactions emoji, avec liste des personnes ayant réagi. | P1 | Fait |
 | F-MSG-08 | Messages épinglés. | P1 | Fait |
-| F-MSG-09 | État de lecture par salon : non lus, compteur de mentions, séparateur « nouveaux messages », marquer comme lu. | P1 | À faire |
+| F-MSG-09 | État de lecture par salon : non lus, compteur de mentions, séparateur « nouveaux messages », marquer comme lu. | P1 | Fait |
 | F-MSG-10 | Aperçus de liens générés par le serveur (titre, description, image) avec protections contre les requêtes vers le réseau interne. | P2 | Partiel (aperçu local sans requête) |
 | F-MSG-11 | Emojis personnalisés par serveur. | P3 | À faire |
 | F-MSG-12 | Webhooks entrants : publier dans un salon depuis un script par une URL secrète. | P3 | À faire |
@@ -182,7 +182,7 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | F-SRCH-01 | Recherche plein texte (FTS5) limitée aux salons visibles, triée par pertinence ou par date, paginée. | P1 | Fait |
 | F-SRCH-02 | Filtres : auteur, salon, avant ou après une date, contient un fichier, un lien, une mention. | P2 | Partiel (salon seulement) |
 | F-SRCH-03 | Recherche dans les messages privés. | P2 | À faire |
-| F-SRCH-04 | Saut au message trouvé dans son contexte. | P1 | À faire |
+| F-SRCH-04 | Saut au message trouvé dans son contexte. | P1 | Fait (fenêtre `around`, chargement vers le haut et vers le bas, surbrillance) |
 
 ### 4.8 Amis et messages privés (F-SOC)
 
@@ -190,7 +190,7 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | --- | --- | --- | --- |
 | F-SOC-01 | Demandes d’ami, acceptation, refus, retrait, blocage. Un blocage masque les messages et empêche tout contact. | P1 | Fait |
 | F-SOC-02 | Messages privés à deux et en groupe (10 personnes au plus). | P1 | Fait |
-| F-SOC-03 | Mêmes fonctions qu’un salon dans les messages privés : édition, suppression, réponses, réactions, pièces jointes, état de lecture. | P1 | À faire |
+| F-SOC-03 | Mêmes fonctions qu’un salon dans les messages privés : édition, suppression, réponses, réactions, pièces jointes, état de lecture. | P1 | Fait (avec les épingles et l’indicateur d’écriture) |
 | F-SOC-04 | Gestion d’un groupe : nom, ajout et retrait de membres, départ. | P2 | À faire |
 | F-SOC-05 | Réglage de confidentialité : qui peut m’envoyer une demande d’ami ou un message privé. | P2 | À faire |
 | F-SOC-06 | Appel vocal en message privé. | P3 | À faire |
@@ -199,8 +199,8 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 
 | Id | Exigence | Prio | État |
 | --- | --- | --- | --- |
-| F-NOTIF-01 | Badges de non-lus et de mentions sur les salons, les serveurs et les messages privés. | P1 | À faire |
-| F-NOTIF-02 | Notifications du système (navigateur ou bureau) pour les mentions et les messages privés, avec son. | P1 | À faire |
+| F-NOTIF-01 | Badges de non-lus et de mentions sur les salons, les serveurs et les messages privés. | P1 | Fait |
+| F-NOTIF-02 | Notifications du système (navigateur ou bureau) pour les mentions et les messages privés, avec son. | P1 | Fait (notifications du navigateur et son synthétisé ; celles du bureau viendront avec Tauri en J7) |
 | F-NOTIF-03 | Réglage par serveur et par salon : tout, mentions seulement, rien ; mise en sourdine temporaire. | P2 | À faire |
 | F-NOTIF-04 | Mode « ne pas déranger » qui coupe les notifications. | P2 | À faire |
 
@@ -297,8 +297,8 @@ Un serveur exposé sur Internet depuis un réseau domestique est durci dès la v
 | N-SEC-02 | Jetons de session stockés hachés en base ; sessions expirées purgées. | À faire |
 | N-SEC-03 | Permissions vérifiées côté serveur pour chaque action ; une ressource inaccessible répond 404, une action interdite 403. | Fait |
 | N-SEC-04 | Validation de chaque champ ; taille maximale des messages et des trames ; noms de fichiers générés par le serveur. | Fait |
-| N-SEC-05 | Fichiers : type vérifié sur le contenu, images ré-encodées sans métadonnées, envoi en flux sans tout charger en mémoire, servis avec `Content-Disposition` et `X-Content-Type-Options: nosniff`. | À faire |
-| N-SEC-06 | Accès aux fichiers par URL signée à durée limitée, pour que les balises `<img>` fonctionnent sans exposer le jeton de session. | À faire |
+| N-SEC-05 | Fichiers : type vérifié sur le contenu, images ré-encodées sans métadonnées, envoi en flux sans tout charger en mémoire, servis avec `Content-Disposition` et `X-Content-Type-Options: nosniff`. | Fait (PNG, JPEG, WebP et GIF ré-encodés ; tout autre fichier servi en téléchargement) |
+| N-SEC-06 | Accès aux fichiers par URL signée à durée limitée, pour que les balises `<img>` fonctionnent sans exposer le jeton de session. | Fait (HMAC-SHA256, valable une à deux heures par défaut) |
 | N-SEC-07 | Politique CORS limitée à l’origine de l’instance ; en-têtes de sécurité (CSP stricte, HSTS, `frame-ancestors`). | À faire |
 | N-SEC-08 | Limitation de débit par compte et par adresse réelle du client derrière le proxy ; plafond de connexions gateway. | Partiel |
 | N-SEC-09 | Journaux sans données personnelles ni secrets : codes d’invitation, termes de recherche et jetons masqués. | À faire |
@@ -475,7 +475,7 @@ Les phases 0 à 2 de la version 1.0 sont faites ; les phases 3 (voix) et 5 (durc
 | Jalon | Contenu | Livrable | Durée |
 | --- | --- | --- | --- |
 | J1 Consolidation (réalisé le 11 novembre, 228 tests passés ; reste à relever la CI) | Exécuter tous les tests et corriger ; trancher D1 à D7 ; appliquer D4 et D5 ; F-SRV-02 à 04, F-CHAN-02, F-ROLE-02 ; événements gateway manquants (arrivée d’un membre, rôles, profils, réglages de salon) ; N-FIAB-01 à 03. | CI verte avec tests exécutés ; API serveurs et salons complète | 1,5 semaine |
-| J2 Messagerie complète | F-MSG-04 à 06 et 09, F-SOC-03, F-NOTIF-01 et 02, F-CHAN-05, F-SRCH-04, N-SEC-05 et 06. | Messagerie utilisable au quotidien | 2,5 semaines |
+| J2 Messagerie complète (réalisé le 11 novembre, 284 tests passés, 65 contrôles de l’interface contre le vrai serveur ; F-MSG-07 complétée au passage) | F-MSG-04 à 06 et 09, F-SOC-03, F-NOTIF-01 et 02, F-CHAN-05, F-SRCH-04, N-SEC-05 et 06. | Messagerie utilisable au quotidien | 2,5 semaines |
 | J3 Voix par le SFU | str0m dans `rcord-voice` avec un backend cryptographique Rust pur ou compatible MSVC (ni OpenSSL, ni NASM, ni CMake), ICE-lite et DTLS-SRTP sur un port UDP, bascule du client web, F-VOICE-07 à 09, mesures de chiffrement sur le Pi, premier relevé de latence. | Salon vocal de 6 personnes par le SFU | 4 semaines |
 | J4 Partage d’écran | F-STREAM-01 et 02 en 720p30, puis F-STREAM-03 si le temps le permet. | Stream 720p30, puis 1080p30 | 2,5 semaines |
 | J5 Modération et administration | F-MOD-01 à 04, F-ADM-01 à 06, F-AUTH-04, 05 et 09. | Instance qu’on peut ouvrir à des inconnus | 2 semaines |

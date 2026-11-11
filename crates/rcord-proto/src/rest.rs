@@ -1,4 +1,4 @@
-use crate::ids::{ChannelId, GuildId, MessageId, RoleId, UserId};
+use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, UserId};
 use crate::patch::nullable;
 use crate::permissions::Permissions;
 use crate::social::ReactionSummary;
@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 pub const EVERYONE_ROLE_NAME: &str = "@everyone";
 pub const CHANNEL_POSITION_MAX: i32 = 10_000;
 pub const CHANNEL_REORDER_MAX: usize = 200;
+pub const HISTORY_DEFAULT_LIMIT: u32 = 50;
+pub const HISTORY_MAX_LIMIT: u32 = 100;
+pub const MAX_ATTACHMENTS_PER_MESSAGE: usize = 10;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RegisterRequest {
@@ -176,14 +179,17 @@ pub struct ChannelPlacement {
     pub parent_id: Option<Option<ChannelId>>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateMessageRequest {
+    #[serde(default)]
     pub content: String,
     #[serde(default)]
     pub reply_to: Option<MessageId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachment_ids: Vec<AttachmentId>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     pub id: MessageId,
     pub channel_id: ChannelId,
@@ -196,16 +202,95 @@ pub struct Message {
     pub pinned: bool,
     #[serde(default)]
     pub reactions: Vec<ReactionSummary>,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub mentions: Vec<User>,
+    #[serde(default)]
+    pub mention_roles: Vec<RoleId>,
+    #[serde(default)]
+    pub mention_everyone: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+impl Message {
+    pub fn plain(
+        id: MessageId,
+        channel_id: ChannelId,
+        author_id: UserId,
+        content: impl Into<String>,
+    ) -> Self {
+        Self {
+            id,
+            channel_id,
+            author_id,
+            content: content.into(),
+            edited: false,
+            reply_to: None,
+            pinned: false,
+            reactions: Vec::new(),
+            attachments: Vec::new(),
+            mentions: Vec::new(),
+            mention_roles: Vec::new(),
+            mention_everyone: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attachment {
-    pub id: crate::ids::AttachmentId,
-    pub message_id: MessageId,
+    pub id: AttachmentId,
+    #[serde(default)]
+    pub message_id: Option<MessageId>,
     pub filename: String,
     pub content_type: Option<String>,
     pub size_bytes: i64,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
     pub url: String,
+    #[serde(default)]
+    pub thumb_url: Option<String>,
+}
+
+fn default_history_limit() -> u32 {
+    HISTORY_DEFAULT_LIMIT
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AroundMessagesQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub around: Option<MessageId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<MessageId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<MessageId>,
+    #[serde(default = "default_history_limit")]
+    pub limit: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryWindow {
+    Latest,
+    Before(MessageId),
+    After(MessageId),
+    Around(MessageId),
+}
+
+impl AroundMessagesQuery {
+    pub fn window(&self) -> Option<HistoryWindow> {
+        match (self.around, self.before, self.after) {
+            (None, None, None) => Some(HistoryWindow::Latest),
+            (Some(id), None, None) => Some(HistoryWindow::Around(id)),
+            (None, Some(id), None) => Some(HistoryWindow::Before(id)),
+            (None, None, Some(id)) => Some(HistoryWindow::After(id)),
+            _ => None,
+        }
+    }
+
+    pub fn bounded_limit(&self) -> i64 {
+        i64::from(self.limit.clamp(1, HISTORY_MAX_LIMIT))
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -353,6 +438,121 @@ mod tests {
         assert_eq!(placements[0].parent_id, None);
         assert_eq!(placements[1].parent_id, Some(None));
         assert_eq!(placements[2].parent_id, Some(Some(ChannelId::from_u64(5))));
+    }
+
+    #[test]
+    fn messages_expose_attachments_and_resolved_mentions() {
+        let legacy: Message = serde_json::from_value(json!({
+            "id": "5",
+            "channel_id": "2",
+            "author_id": "7",
+            "content": "salut",
+            "edited": false
+        }))
+        .expect("message without the enriched fields");
+        assert_eq!(
+            legacy,
+            Message::plain(
+                MessageId::from_u64(5),
+                ChannelId::from_u64(2),
+                UserId::from_u64(7),
+                "salut"
+            )
+        );
+
+        let attachment = Attachment {
+            id: AttachmentId::from_u64(9),
+            message_id: Some(MessageId::from_u64(5)),
+            filename: "photo.png".into(),
+            content_type: Some("image/png".into()),
+            size_bytes: 1_024,
+            width: Some(640),
+            height: Some(480),
+            url: "/api/v1/attachments/9/download?exp=10&sig=ab".into(),
+            thumb_url: Some("/api/v1/attachments/9/download?thumb=1&exp=10&sig=cd".into()),
+        };
+        let rich = Message {
+            attachments: vec![attachment],
+            mentions: vec![User::named(UserId::from_u64(8), "bob")],
+            mention_roles: vec![RoleId::from_u64(30)],
+            mention_everyone: true,
+            ..legacy
+        };
+        let wire = serde_json::to_value(&rich).expect("message json");
+        assert_eq!(wire["attachments"][0]["id"], "9");
+        assert_eq!(wire["attachments"][0]["message_id"], "5");
+        assert_eq!(wire["attachments"][0]["width"], 640);
+        assert_eq!(wire["mentions"][0]["id"], "8");
+        assert_eq!(wire["mention_roles"], json!(["30"]));
+        assert_eq!(wire["mention_everyone"], true);
+        assert_eq!(
+            serde_json::from_value::<Message>(wire).expect("round trip"),
+            rich
+        );
+
+        let pending: Attachment = serde_json::from_value(json!({
+            "id": "9",
+            "filename": "notes.txt",
+            "content_type": null,
+            "size_bytes": 3,
+            "url": "/api/v1/attachments/9/download?exp=10&sig=ab"
+        }))
+        .expect("pending attachment");
+        assert_eq!(pending.message_id, None);
+        assert_eq!(pending.thumb_url, None);
+        assert_eq!(pending.width, None);
+    }
+
+    #[test]
+    fn message_requests_accept_attachments_without_content() {
+        let bare: CreateMessageRequest =
+            serde_json::from_value(json!({ "content": "bonjour" })).expect("plain request");
+        assert_eq!(bare.reply_to, None);
+        assert!(bare.attachment_ids.is_empty());
+        assert_eq!(
+            serde_json::to_value(&bare).expect("request json"),
+            json!({ "content": "bonjour", "reply_to": null })
+        );
+        let files: CreateMessageRequest =
+            serde_json::from_value(json!({ "attachment_ids": ["4", 5], "reply_to": "3" }))
+                .expect("attachment request");
+        assert_eq!(files.content, "");
+        assert_eq!(files.reply_to, Some(MessageId::from_u64(3)));
+        assert_eq!(
+            files.attachment_ids,
+            [AttachmentId::from_u64(4), AttachmentId::from_u64(5)]
+        );
+    }
+
+    #[test]
+    fn history_queries_name_at_most_one_anchor() {
+        let latest: AroundMessagesQuery = serde_json::from_value(json!({})).expect("empty query");
+        assert_eq!(latest.limit, HISTORY_DEFAULT_LIMIT);
+        assert_eq!(latest.window(), Some(HistoryWindow::Latest));
+        let around: AroundMessagesQuery =
+            serde_json::from_value(json!({ "around": "12", "limit": 500 })).expect("around query");
+        assert_eq!(
+            around.window(),
+            Some(HistoryWindow::Around(MessageId::from_u64(12)))
+        );
+        assert_eq!(around.bounded_limit(), i64::from(HISTORY_MAX_LIMIT));
+        let before: AroundMessagesQuery =
+            serde_json::from_value(json!({ "before": 12, "limit": 0 })).expect("before query");
+        assert_eq!(
+            before.window(),
+            Some(HistoryWindow::Before(MessageId::from_u64(12)))
+        );
+        assert_eq!(before.bounded_limit(), 1);
+        let after: AroundMessagesQuery =
+            serde_json::from_value(json!({ "after": "12" })).expect("after query");
+        assert_eq!(
+            after.window(),
+            Some(HistoryWindow::After(MessageId::from_u64(12)))
+        );
+        let ambiguous: AroundMessagesQuery =
+            serde_json::from_value(json!({ "around": "12", "before": "13" }))
+                .expect("ambiguous query");
+        assert_eq!(ambiguous.window(), None);
     }
 
     #[test]

@@ -11,10 +11,13 @@ pub use error::ProtoError;
 pub use ids::Snowflake;
 pub use permissions::Permissions;
 pub use social::{
-    ChannelOverwrite, ChannelPermissions, ChannelPinsUpdateEvent, CreateDmMessageRequest,
-    DmChannel, DmMessage, DmMessageCreateEvent, FriendRequest, FriendUpdateEvent, MemberRoles,
-    OpenDmRequest, OverwriteSpec, OverwriteTarget, ReactionEvent, ReactionSummary, Relationship,
-    RelationshipKind, RoleSpec, SearchHit, SearchQuery, SearchResults, SearchSort,
-    UpdateProfileRequest, VoiceSpeakingEvent, VoiceSpeakingRequest, CHANNEL_PINS_UPDATE,
-    DM_MESSAGE_CREATE, FRIEND_UPDATE, REACTION_ADD, REACTION_REMOVE, VOICE_SPEAKING,
+    AckRequest, ChannelOverwrite, ChannelPermissions, ChannelPinsUpdateEvent,
+    CreateDmMessageRequest, DmChannel, DmMessage, DmMessageCreateEvent, DmMessageDeleteEvent,
+    DmMessageUpdateEvent, DmPinsUpdateEvent, DmReactionEvent, FriendRequest, FriendUpdateEvent,
+    MemberRoles, OpenDmRequest, OverwriteSpec, OverwriteTarget, ReactionEvent, ReactionSummary,
+    ReactionUsers, ReadState, Relationship, RelationshipKind, RoleSpec, SearchHit, SearchQuery,
+    SearchResults, SearchSort, UpdateProfileRequest, VoiceSpeakingEvent, VoiceSpeakingRequest,
+    CHANNEL_PINS_UPDATE, DM_MESSAGE_CREATE, DM_MESSAGE_DELETE, DM_MESSAGE_UPDATE, DM_PINS_UPDATE,
+    DM_REACTION_ADD, DM_REACTION_REMOVE, FRIEND_UPDATE, REACTION_ADD, REACTION_REMOVE,
+    VOICE_SPEAKING,
 };

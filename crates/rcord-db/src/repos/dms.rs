@@ -1,15 +1,23 @@
-use super::begin_immediate;
+use super::reactions::MAX_PINS;
 use super::users::map_user;
-use rcord_proto::ids::{ChannelId, MessageId, UserId};
-use rcord_proto::rest::User;
+use super::{attachments, begin_immediate, id_list, read_states};
+use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, UserId};
+use rcord_proto::rest::{HistoryWindow, User};
 use rcord_proto::social::{DmChannel, DmMessage};
-use sqlx::SqlitePool;
+use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::HashMap;
 
 const LIST_LIMIT: i64 = 200;
+const MESSAGE_COLUMNS: &str =
+    "id, dm_id, author_id, content, edited, reply_to_id, pinned, mention_everyone";
 
 type DmRow = (i64, i32, Option<String>);
-type DmMessageRow = (i64, i64, i64, String, i32);
+type DmMessageRow = (i64, i64, i64, String, i32, Option<i64>, i32, i32);
+
+pub struct NewDmMessage<'a> {
+    pub message: &'a DmMessage,
+    pub attachment_ids: &'a [AttachmentId],
+}
 type RecipientRow = (
     i64,
     i64,
@@ -36,14 +44,42 @@ fn map_recipient(row: RecipientRow) -> (i64, User) {
 }
 
 fn map_message(row: DmMessageRow) -> DmMessage {
-    let (id, dm_id, author_id, content, edited) = row;
+    let (id, dm_id, author_id, content, edited, reply_to, pinned, mention_everyone) = row;
     DmMessage {
-        id: MessageId::from_u64(id as u64),
-        dm_id: ChannelId::from_u64(dm_id as u64),
-        author_id: UserId::from_u64(author_id as u64),
-        content,
         edited: edited != 0,
+        reply_to: reply_to.map(|id| MessageId::from_u64(id as u64)),
+        pinned: pinned != 0,
+        mention_everyone: mention_everyone != 0,
+        ..DmMessage::plain(
+            MessageId::from_u64(id as u64),
+            ChannelId::from_u64(dm_id as u64),
+            UserId::from_u64(author_id as u64),
+            content,
+        )
     }
+}
+
+async fn replace_mentions(
+    tx: &mut Transaction<'static, Sqlite>,
+    message: &DmMessage,
+) -> sqlx::Result<()> {
+    let id = message.id.as_u64() as i64;
+    sqlx::query("DELETE FROM dm_message_mentions WHERE message_id = ?")
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
+    let user_ids: Vec<UserId> = message.mentions.iter().map(|user| user.id).collect();
+    if !user_ids.is_empty() {
+        sqlx::query(
+            "INSERT OR IGNORE INTO dm_message_mentions (message_id, user_id)
+             SELECT ?, value FROM json_each(?)",
+        )
+        .bind(id)
+        .bind(id_list(&user_ids))
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
 }
 
 pub async fn open_direct(
@@ -190,33 +226,163 @@ pub async fn list_for_user(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<V
         .collect())
 }
 
-pub async fn insert_message(pool: &SqlitePool, message: &DmMessage) -> sqlx::Result<()> {
-    sqlx::query("INSERT INTO dm_messages (id, dm_id, author_id, content) VALUES (?, ?, ?, ?)")
-        .bind(message.id.as_u64() as i64)
-        .bind(message.dm_id.as_u64() as i64)
-        .bind(message.author_id.as_u64() as i64)
-        .bind(&message.content)
-        .execute(pool)
-        .await?;
-    Ok(())
+pub async fn create_message(pool: &SqlitePool, draft: &NewDmMessage<'_>) -> sqlx::Result<bool> {
+    let message = draft.message;
+    let mut tx = begin_immediate(pool).await?;
+    sqlx::query(
+        "INSERT INTO dm_messages (id, dm_id, author_id, content, reply_to_id, mention_everyone)
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(message.id.as_u64() as i64)
+    .bind(message.dm_id.as_u64() as i64)
+    .bind(message.author_id.as_u64() as i64)
+    .bind(&message.content)
+    .bind(message.reply_to.map(|id| id.as_u64() as i64))
+    .bind(message.mention_everyone as i32)
+    .execute(&mut *tx)
+    .await?;
+    replace_mentions(&mut tx, message).await?;
+    let linked = attachments::link_to_dm_message(
+        &mut tx,
+        draft.attachment_ids,
+        message.author_id,
+        message.id,
+    )
+    .await?;
+    if !linked {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    read_states::advance_dm_author(&mut tx, message.dm_id, message.author_id, message.id).await?;
+    read_states::bump_dm_unread(&mut tx, message.dm_id, message.author_id).await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
-pub async fn list_before(
+pub async fn get_message(pool: &SqlitePool, id: MessageId) -> sqlx::Result<Option<DmMessage>> {
+    let row = sqlx::query_as::<_, DmMessageRow>(&format!(
+        "SELECT {MESSAGE_COLUMNS} FROM dm_messages WHERE id = ? AND deleted = 0"
+    ))
+    .bind(id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(map_message))
+}
+
+async fn older(
     pool: &SqlitePool,
     dm_id: ChannelId,
-    before: Option<MessageId>,
+    before: i64,
     limit: i64,
 ) -> sqlx::Result<Vec<DmMessage>> {
-    let upper = before.map_or(i64::MAX, |id| id.as_u64() as i64);
-    let rows = sqlx::query_as::<_, DmMessageRow>(
-        "SELECT id, dm_id, author_id, content, edited FROM dm_messages
+    let rows = sqlx::query_as::<_, DmMessageRow>(&format!(
+        "SELECT {MESSAGE_COLUMNS} FROM dm_messages
          WHERE dm_id = ? AND deleted = 0 AND id < ?
-         ORDER BY id DESC LIMIT ?",
-    )
+         ORDER BY id DESC LIMIT ?"
+    ))
     .bind(dm_id.as_u64() as i64)
-    .bind(upper)
+    .bind(before)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    let mut listed: Vec<DmMessage> = rows.into_iter().map(map_message).collect();
+    listed.reverse();
+    Ok(listed)
+}
+
+async fn newer(
+    pool: &SqlitePool,
+    dm_id: ChannelId,
+    from: i64,
+    inclusive: bool,
+    limit: i64,
+) -> sqlx::Result<Vec<DmMessage>> {
+    let rows = sqlx::query_as::<_, DmMessageRow>(&format!(
+        "SELECT {MESSAGE_COLUMNS} FROM dm_messages
+         WHERE dm_id = ? AND deleted = 0 AND (id > ? OR (? AND id = ?))
+         ORDER BY id ASC LIMIT ?"
+    ))
+    .bind(dm_id.as_u64() as i64)
+    .bind(from)
+    .bind(inclusive)
+    .bind(from)
     .bind(limit)
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(map_message).collect())
+}
+
+pub async fn history(
+    pool: &SqlitePool,
+    dm_id: ChannelId,
+    window: HistoryWindow,
+    limit: i64,
+) -> sqlx::Result<Vec<DmMessage>> {
+    match window {
+        HistoryWindow::Latest => older(pool, dm_id, i64::MAX, limit).await,
+        HistoryWindow::Before(id) => older(pool, dm_id, id.as_u64() as i64, limit).await,
+        HistoryWindow::After(id) => newer(pool, dm_id, id.as_u64() as i64, false, limit).await,
+        HistoryWindow::Around(id) => {
+            let (before, from_target) = super::messages::around_split(limit);
+            let anchor = id.as_u64() as i64;
+            let mut listed = older(pool, dm_id, anchor, before).await?;
+            listed.extend(newer(pool, dm_id, anchor, true, from_target).await?);
+            Ok(listed)
+        }
+    }
+}
+
+pub async fn edit_message(pool: &SqlitePool, message: &DmMessage) -> sqlx::Result<()> {
+    let mut tx = begin_immediate(pool).await?;
+    sqlx::query(
+        "UPDATE dm_messages SET content = ?, edited = 1, mention_everyone = ? WHERE id = ?",
+    )
+    .bind(&message.content)
+    .bind(message.mention_everyone as i32)
+    .bind(message.id.as_u64() as i64)
+    .execute(&mut *tx)
+    .await?;
+    replace_mentions(&mut tx, message).await?;
+    tx.commit().await
+}
+
+pub async fn soft_delete_message(
+    pool: &SqlitePool,
+    message: &DmMessage,
+) -> sqlx::Result<Vec<String>> {
+    let mut tx = begin_immediate(pool).await?;
+    sqlx::query("UPDATE dm_messages SET deleted = 1, pinned = 0 WHERE id = ?")
+        .bind(message.id.as_u64() as i64)
+        .execute(&mut *tx)
+        .await?;
+    let stored = attachments::detach_from_message(&mut tx, "dm_message_id", message.id).await?;
+    read_states::recount_dm(&mut tx, message.dm_id).await?;
+    tx.commit().await?;
+    Ok(stored)
+}
+
+pub async fn list_pinned(pool: &SqlitePool, dm_id: ChannelId) -> sqlx::Result<Vec<DmMessage>> {
+    let rows = sqlx::query_as::<_, DmMessageRow>(&format!(
+        "SELECT {MESSAGE_COLUMNS} FROM dm_messages
+         WHERE dm_id = ? AND pinned = 1 AND deleted = 0
+         ORDER BY id DESC LIMIT ?"
+    ))
+    .bind(dm_id.as_u64() as i64)
+    .bind(MAX_PINS)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(map_message).collect())
+}
+
+pub async fn recipient_ids(pool: &SqlitePool, dm_id: ChannelId) -> sqlx::Result<Vec<UserId>> {
+    let rows = sqlx::query_as::<_, (i64,)>(
+        "SELECT user_id FROM dm_recipients WHERE dm_id = ? ORDER BY user_id",
+    )
+    .bind(dm_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id,)| UserId::from_u64(id as u64))
+        .collect())
 }

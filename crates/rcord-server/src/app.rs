@@ -24,6 +24,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     let db = Db::connect(&config.database_url).await?;
     let state = AppState::new(db, config.clone());
     tokio::spawn(gateway::voice_state::sweep_orphans(state.clone()));
+    tokio::spawn(api::uploads::sweep_orphans(state.clone()));
     let app = router(state);
 
     let listener = TcpListener::bind(config.http_bind).await?;
@@ -41,6 +42,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::friends::routes())
         .merge(api::dms::routes())
         .merge(api::reactions::routes())
+        .merge(api::read_states::routes())
         .merge(api::roles::routes())
         .merge(api::search::routes())
 }

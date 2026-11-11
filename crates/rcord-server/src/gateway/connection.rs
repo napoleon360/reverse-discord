@@ -214,6 +214,9 @@ async fn identify(
     let events = state.events.subscribe();
     let link = resume::open(&session_id, user_id);
     let announced = presence::connect(user_id);
+    let read_states = crate::api::read_states::snapshot(state, user_id)
+        .await
+        .unwrap_or_default();
     let ready = ReadyEvent {
         session_id: session_id.clone(),
         resume_gateway_url: "/gateway".into(),
@@ -225,6 +228,7 @@ async fn identify(
         voice_states: state.voice.snapshot(&guild_ids),
         guilds: snapshot.guilds,
         channels: snapshot.channels,
+        read_states,
     };
     resume::record(
         &session_id,

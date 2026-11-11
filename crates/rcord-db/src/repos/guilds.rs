@@ -1,5 +1,5 @@
 use super::users::{map_user, UserRow};
-use super::{begin_immediate, channels, roles};
+use super::{attachments, begin_immediate, channels, roles};
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::rest::{Channel, Guild, Role, User};
 use rcord_proto::Permissions;
@@ -119,12 +119,13 @@ pub async fn transfer_ownership(
 
 pub async fn delete(pool: &SqlitePool, id: GuildId) -> sqlx::Result<Option<Vec<String>>> {
     let mut tx = begin_immediate(pool).await?;
-    let stored = sqlx::query_as::<_, (String,)>(
-        "SELECT a.stored_name
+    let stored = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT a.stored_name, a.thumb_path
          FROM attachments a
          JOIN messages m ON m.id = a.message_id
          JOIN channels c ON c.id = m.channel_id
-         WHERE c.guild_id = ?",
+         WHERE c.guild_id = ?
+         ORDER BY a.id",
     )
     .bind(id.as_u64() as i64)
     .fetch_all(&mut *tx)
@@ -143,7 +144,7 @@ pub async fn delete(pool: &SqlitePool, id: GuildId) -> sqlx::Result<Option<Vec<S
         == 1;
     if deleted {
         tx.commit().await?;
-        Ok(Some(stored.into_iter().map(|(name,)| name).collect()))
+        Ok(Some(attachments::flatten_names(stored)))
     } else {
         tx.rollback().await?;
         Ok(None)
@@ -172,6 +173,15 @@ pub async fn remove_member(
         sqlx::query(
             "DELETE FROM channel_overwrites
              WHERE target_kind = 'member' AND target_id = ?
+               AND channel_id IN (SELECT id FROM channels WHERE guild_id = ?)",
+        )
+        .bind(user_id.as_u64() as i64)
+        .bind(guild_id.as_u64() as i64)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "DELETE FROM channel_read_states
+             WHERE user_id = ?
                AND channel_id IN (SELECT id FROM channels WHERE guild_id = ?)",
         )
         .bind(user_id.as_u64() as i64)

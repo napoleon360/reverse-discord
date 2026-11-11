@@ -1,9 +1,14 @@
 use crate::ids::{ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
 use crate::permissions::Permissions;
-use crate::rest::{Channel, Guild, User};
-use crate::social::{ChannelOverwrite, OverwriteTarget};
+use crate::rest::{Attachment, Channel, Guild, Message, User};
+use crate::social::{ChannelOverwrite, OverwriteTarget, ReadState};
 use serde::{Deserialize, Serialize};
 
+pub const MESSAGE_CREATE: &str = "MESSAGE_CREATE";
+pub const MESSAGE_UPDATE: &str = "MESSAGE_UPDATE";
+pub const MESSAGE_DELETE: &str = "MESSAGE_DELETE";
+pub const MESSAGE_ACK: &str = "MESSAGE_ACK";
+pub const TYPING_START: &str = "TYPING_START";
 pub const GUILD_UPDATE: &str = "GUILD_UPDATE";
 pub const GUILD_DELETE: &str = "GUILD_DELETE";
 pub const GUILD_MEMBER_ADD: &str = "GUILD_MEMBER_ADD";
@@ -156,12 +161,16 @@ pub struct ReadyEvent {
     pub presences: Vec<PresenceUpdateEvent>,
     #[serde(default)]
     pub voice_states: Vec<VoiceStateEvent>,
+    #[serde(default)]
+    pub read_states: Vec<ReadState>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GuildCreateEvent {
     pub guild: Guild,
     pub channels: Vec<Channel>,
+    #[serde(default)]
+    pub presences: Vec<PresenceUpdateEvent>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,7 +226,7 @@ pub struct ReadyUser {
     pub username: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageCreate {
     pub id: MessageId,
     pub channel_id: ChannelId,
@@ -226,14 +235,76 @@ pub struct MessageCreate {
     pub content: String,
     #[serde(default)]
     pub reply_to: Option<MessageId>,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub mentions: Vec<User>,
+    #[serde(default)]
+    pub mention_roles: Vec<RoleId>,
+    #[serde(default)]
+    pub mention_everyone: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+impl MessageCreate {
+    pub fn new(guild_id: GuildId, message: &Message) -> Self {
+        Self {
+            id: message.id,
+            channel_id: message.channel_id,
+            guild_id: Some(guild_id),
+            author_id: message.author_id,
+            content: message.content.clone(),
+            reply_to: message.reply_to,
+            attachments: message.attachments.clone(),
+            mentions: message.mentions.clone(),
+            mention_roles: message.mention_roles.clone(),
+            mention_everyone: message.mention_everyone,
+        }
+    }
+
+    pub fn into_message(self) -> Message {
+        Message {
+            id: self.id,
+            channel_id: self.channel_id,
+            author_id: self.author_id,
+            content: self.content,
+            edited: false,
+            reply_to: self.reply_to,
+            pinned: false,
+            reactions: Vec::new(),
+            attachments: self.attachments,
+            mentions: self.mentions,
+            mention_roles: self.mention_roles,
+            mention_everyone: self.mention_everyone,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageUpdate {
     pub id: MessageId,
     pub channel_id: ChannelId,
     pub guild_id: Option<GuildId>,
     pub content: String,
+    #[serde(default)]
+    pub mentions: Vec<User>,
+    #[serde(default)]
+    pub mention_roles: Vec<RoleId>,
+    #[serde(default)]
+    pub mention_everyone: bool,
+}
+
+impl MessageUpdate {
+    pub fn new(guild_id: GuildId, message: &Message) -> Self {
+        Self {
+            id: message.id,
+            channel_id: message.channel_id,
+            guild_id: Some(guild_id),
+            content: message.content.clone(),
+            mentions: message.mentions.clone(),
+            mention_roles: message.mention_roles.clone(),
+            mention_everyone: message.mention_everyone,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -250,7 +321,7 @@ pub struct PresenceUpdateEvent {
     pub status: PresenceStatus,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TypingStartEvent {
     pub channel_id: ChannelId,
     pub guild_id: Option<GuildId>,
@@ -490,5 +561,71 @@ mod tests {
         assert!(ready.channels.is_empty());
         assert!(ready.presences.is_empty());
         assert!(ready.voice_states.is_empty());
+        assert!(ready.read_states.is_empty());
+
+        let created: GuildCreateEvent = serde_json::from_value(json!({
+            "guild": { "id": "1", "name": "HQ", "owner_id": "7" },
+            "channels": []
+        }))
+        .expect("guild create without presences");
+        assert!(created.presences.is_empty());
+    }
+
+    #[test]
+    fn message_events_carry_the_whole_message() {
+        let message = Message {
+            reply_to: Some(MessageId::from_u64(4)),
+            mentions: vec![User::named(UserId::from_u64(8), "bob")],
+            mention_roles: vec![RoleId::from_u64(30)],
+            mention_everyone: true,
+            ..Message::plain(
+                MessageId::from_u64(5),
+                ChannelId::from_u64(2),
+                UserId::from_u64(7),
+                "salut <@8>",
+            )
+        };
+        let created = MessageCreate::new(GuildId::from_u64(1), &message);
+        let wire = serde_json::to_value(&created).expect("message create json");
+        assert_eq!(wire["guild_id"], "1");
+        assert_eq!(wire["reply_to"], "4");
+        assert_eq!(wire["mentions"][0]["id"], "8");
+        assert_eq!(wire["mention_roles"], json!(["30"]));
+        assert_eq!(wire["mention_everyone"], true);
+        assert_eq!(wire["attachments"], json!([]));
+        assert_eq!(created.into_message(), message);
+
+        let legacy: MessageCreate = serde_json::from_value(json!({
+            "id": "5",
+            "channel_id": "2",
+            "guild_id": "1",
+            "author_id": "7",
+            "content": "salut"
+        }))
+        .expect("message create without the enriched fields");
+        assert!(legacy.mentions.is_empty());
+        assert!(!legacy.mention_everyone);
+
+        let updated = MessageUpdate::new(GuildId::from_u64(1), &message);
+        assert_eq!(updated.content, "salut <@8>");
+        assert_eq!(updated.mentions, message.mentions);
+        assert_eq!(
+            serde_json::to_value(TypingStartEvent {
+                channel_id: ChannelId::from_u64(2),
+                guild_id: None,
+                user_id: UserId::from_u64(7),
+            })
+            .expect("typing json"),
+            json!({ "channel_id": "2", "guild_id": null, "user_id": "7" })
+        );
+        for event in [
+            MESSAGE_CREATE,
+            MESSAGE_UPDATE,
+            MESSAGE_DELETE,
+            MESSAGE_ACK,
+            TYPING_START,
+        ] {
+            assert!(event.chars().all(|c| c.is_ascii_uppercase() || c == '_'));
+        }
     }
 }

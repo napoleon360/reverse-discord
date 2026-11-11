@@ -1,11 +1,12 @@
 use super::guilds::require_member;
+use super::messages::hydrate;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use rcord_db::repos::{reactions, roles, search};
+use rcord_db::repos::{roles, search};
 use rcord_proto::ids::GuildId;
 use rcord_proto::rest::Message;
 use rcord_proto::social::{SearchHit, SearchQuery, SearchResults, SEARCH_MAX_LIMIT};
@@ -75,7 +76,7 @@ pub async fn guild_messages(
     )
     .await?;
     let (mut messages, scores): (Vec<Message>, Vec<f64>) = page.hits.into_iter().unzip();
-    reactions::attach(&state.db.pool, &mut messages, user.id).await?;
+    hydrate(&state, &mut messages, user.id).await?;
     let hits = messages
         .into_iter()
         .zip(scores)

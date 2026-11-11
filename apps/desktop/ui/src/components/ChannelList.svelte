@@ -5,7 +5,9 @@
   import {
     addChannel,
     app,
+    channelMentions,
     channelSiblings,
+    channelUnread,
     editChannel,
     guildPermissions,
     makeInvite,
@@ -20,13 +22,14 @@
     participants?: Snippet<[Id]>;
     onroles?: () => void;
     onsettings?: () => void;
+    onpermissions?: (channelId: Id) => void;
   };
 
   type Section = { category: Channel | null; channels: Channel[] };
 
   const NO_CATEGORY = "";
 
-  let { participants, onroles, onsettings }: Props = $props();
+  let { participants, onroles, onsettings, onpermissions }: Props = $props();
 
   let name = $state("");
   let kind = $state<ChannelKind>("text");
@@ -215,6 +218,16 @@
         ↓
       </button>
       <button type="submit" disabled={busy || draft.name.trim() === ""}>Enregistrer</button>
+      {#if channel.kind !== "category"}
+        <button
+          type="button"
+          class="secondary"
+          aria-label={`Permissions de ${channel.name}`}
+          onclick={() => onpermissions?.(channel.id)}
+        >
+          Permissions
+        </button>
+      {/if}
       <button type="button" class="danger" disabled={busy} onclick={() => void remove(channel)}>
         {confirmingDelete ? "Confirmer" : "Supprimer"}
       </button>
@@ -274,18 +287,34 @@
       {/if}
       <ul class:nested={section.category !== null}>
         {#each section.channels as channel (channel.id)}
+          {@const unread = channel.kind === "text" && channelUnread($app, channel.id)}
+          {@const mentions = channel.kind === "text" ? channelMentions($app, channel.id) : 0}
           <li>
             <div class="row">
               <button
                 type="button"
                 class="channel"
                 class:active={isActive(channel)}
+                class:unread
                 aria-current={channel.kind === "text" && isActive(channel) ? "page" : undefined}
                 aria-pressed={channel.kind === "voice" ? isActive(channel) : undefined}
+                aria-label={channel.kind === "voice"
+                  ? `Salon vocal ${channel.name}`
+                  : `Salon ${channel.name}${unread ? ", messages non lus" : ""}${mentions > 0 ? `, ${mentions} mention${mentions > 1 ? "s" : ""}` : ""}`}
                 onclick={() => open(channel)}
               >
-                {channel.kind === "voice" ? "🔊" : "#"}
-                {channel.name}
+                {#if unread}
+                  <span class="unread-dot" aria-hidden="true"></span>
+                {/if}
+                <span class="channel-name">
+                  {channel.kind === "voice" ? "🔊" : "#"}
+                  {channel.name}
+                </span>
+                {#if mentions > 0}
+                  <span class="mention-badge" aria-hidden="true">
+                    {mentions > 99 ? "99+" : mentions}
+                  </span>
+                {/if}
               </button>
               {@render gear(channel)}
             </div>
@@ -403,22 +432,58 @@
     margin-top: 8px;
   }
   .channel {
+    position: relative;
+    display: flex;
     flex: 1;
+    align-items: center;
+    gap: 6px;
     min-width: 0;
     padding: 6px 8px;
-    overflow: hidden;
     border: 0;
     border-radius: 4px;
     background: transparent;
     color: #b5bac1;
     text-align: left;
+    cursor: pointer;
+  }
+  .channel-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    cursor: pointer;
   }
   .channel.active {
     background: #404249;
     color: #fff;
+  }
+  .channel.unread {
+    color: #f2f3f5;
+    font-weight: 600;
+  }
+  .unread-dot {
+    position: absolute;
+    top: 50%;
+    left: -4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #f2f3f5;
+    transform: translateY(-50%);
+  }
+  .mention-badge {
+    flex: none;
+    min-width: 18px;
+    padding: 1px 5px;
+    border-radius: 9px;
+    background: #f23f43;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    text-align: center;
+  }
+  form button.secondary {
+    background: #4e5058;
   }
   .gear {
     flex: none;

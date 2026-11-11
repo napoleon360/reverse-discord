@@ -1,10 +1,18 @@
 <script lang="ts">
-  import type { ReactionSummary } from "../lib/api";
-  import { formatTime, initials } from "../lib/format";
-  import { parseMessage, plainExcerpt, safeHttpUrl } from "../lib/markdown";
-  import type { InlineNode } from "../lib/markdown";
+  import { untrack } from "svelte";
+  import { absoluteUrl } from "../lib/api";
+  import type { Attachment, Id, ReactionSummary } from "../lib/api";
+  import { formatBytes, formatTime, initials } from "../lib/format";
+  import { PLAIN_CONTEXT, parseMessage, plainExcerpt, safeHttpUrl } from "../lib/markdown";
+  import type { InlineNode, MarkdownContext } from "../lib/markdown";
 
   type ReplyPreview = { author: string; content: string };
+
+  type ReactorList = { count: number; names: string[] };
+
+  type KnownReactors = { stamp: string; count: number; names: string[] | null };
+
+  type MediaKind = "image" | "audio" | "video" | "file";
 
   type Props = {
     id: string;
@@ -12,12 +20,12 @@
     edited?: boolean;
     pinned?: boolean;
     reactions?: ReactionSummary[];
+    attachments?: Attachment[];
     authorName: string;
     authorColor?: string | null;
     avatarUrl?: string | null;
     accent?: string;
-    mentionable?: ReadonlySet<string>;
-    selfName?: string | null;
+    context?: MarkdownContext;
     reply?: ReplyPreview | null;
     replyMissing?: boolean;
     highlighted?: boolean;
@@ -30,9 +38,14 @@
     onreply?: () => void;
     onpin?: () => void;
     onedit?: (content: string) => Promise<boolean>;
+    ondraft?: () => string;
     ondelete?: () => void;
     onauthor?: (event: MouseEvent) => void;
     onjumpreply?: () => void;
+    onreactors?: (emoji: string) => Promise<ReactorList | null>;
+    onrefresh?: () => Promise<boolean>;
+    onchannel?: (channelId: Id) => void;
+    onmention?: (userId: Id, event: MouseEvent) => void;
   };
 
   const QUICK_EMOJIS: readonly string[] = [
@@ -61,7 +74,23 @@
     "⭐",
     "☕",
   ];
-  const NO_MENTIONS: ReadonlySet<string> = new Set();
+  const IMAGE_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+  const AUDIO_TYPES: readonly string[] = [
+    "audio/mpeg",
+    "audio/ogg",
+    "audio/wav",
+    "audio/flac",
+    "audio/mp4",
+    "audio/aac",
+    "audio/webm",
+  ];
+  const VIDEO_TYPES: readonly string[] = ["video/mp4", "video/webm", "video/ogg"];
+  const NO_ATTACHMENTS: Attachment[] = [];
+  const THUMB_MAX_WIDTH = 400;
+  const THUMB_MAX_HEIGHT = 300;
+  const REFRESH_GAP_MS = 30_000;
+  const EXPIRY_MARGIN_MS = 5_000;
+  const HOVER_DELAY_MS = 300;
 
   let {
     id,
@@ -69,12 +98,12 @@
     edited = false,
     pinned = false,
     reactions = [],
+    attachments = NO_ATTACHMENTS,
     authorName,
     authorColor = null,
     avatarUrl = null,
     accent = "#5865f2",
-    mentionable = NO_MENTIONS,
-    selfName = null,
+    context = PLAIN_CONTEXT,
     reply = null,
     replyMissing = false,
     highlighted = false,
@@ -87,25 +116,189 @@
     onreply,
     onpin,
     onedit,
+    ondraft,
     ondelete,
     onauthor,
     onjumpreply,
+    onreactors,
+    onrefresh,
+    onchannel,
+    onmention,
   }: Props = $props();
 
   let pickerOpen = $state(false);
   let editing = $state(false);
   let saving = $state(false);
   let draft = $state("");
+  let original = "";
   let confirmingDelete = $state(false);
   let reveal = $state<{ source: string; ids: Record<number, boolean> }>({ source: "", ids: {} });
   let brokenImages = $state<Record<string, boolean>>({});
+  let failedMedia = $state<Record<string, string>>({});
+  let reactors = $state<Record<string, KnownReactors>>({});
+  let hovered = $state<string | null>(null);
+  let detailsOpen = $state(false);
+  let hoverTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastRefresh = 0;
 
-  const parsed = $derived(
-    parseMessage(content, { mentionable, self: selfName === null ? null : selfName.toLowerCase() }),
-  );
+  const parsed = $derived(parseMessage(content, context));
   const avatar = $derived(safeHttpUrl(avatarUrl));
   const hasToolbar = $derived(canReact || canReply || canPin || canEdit || canDelete);
   const showPreviews = $derived(parsed.links.length > 0 && parsed.spoilers === 0);
+
+  function mediaKind(attachment: Attachment): MediaKind {
+    const type = attachment.content_type ?? "";
+    if (failedMedia[attachment.id] === attachment.url) {
+      return "file";
+    }
+    if (IMAGE_TYPES.includes(type)) {
+      return "image";
+    }
+    if (AUDIO_TYPES.includes(type)) {
+      return "audio";
+    }
+    return VIDEO_TYPES.includes(type) ? "video" : "file";
+  }
+
+  function thumbSize(attachment: Attachment): { width: number; height: number } | null {
+    const { width, height } = attachment;
+    if (width === null || height === null || width <= 0 || height <= 0) {
+      return null;
+    }
+    const scale = Math.min(THUMB_MAX_WIDTH / width, THUMB_MAX_HEIGHT / height, 1);
+    return {
+      width: Math.max(Math.round(width * scale), 1),
+      height: Math.max(Math.round(height * scale), 1),
+    };
+  }
+
+  async function mediaFailed(attachment: Attachment): Promise<void> {
+    const failedUrl = attachment.url;
+    if (failedMedia[attachment.id] === failedUrl) {
+      return;
+    }
+    const now = Date.now();
+    if (onrefresh !== undefined && now - lastRefresh > REFRESH_GAP_MS) {
+      lastRefresh = now;
+      const refreshed = await onrefresh();
+      const current = attachments.find((entry) => entry.id === attachment.id);
+      if (refreshed && current !== undefined && current.url !== failedUrl) {
+        return;
+      }
+    }
+    failedMedia = { ...failedMedia, [attachment.id]: failedUrl };
+  }
+
+  function linkExpired(url: string): boolean {
+    try {
+      const expiry = Number(new URL(url).searchParams.get("exp"));
+      return (
+        Number.isFinite(expiry) && expiry > 0 && expiry * 1000 <= Date.now() + EXPIRY_MARGIN_MS
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  async function openAttachment(event: MouseEvent, attachment: Attachment): Promise<void> {
+    const url = absoluteUrl(attachment.url);
+    if (url === null || onrefresh === undefined || !linkExpired(url)) {
+      return;
+    }
+    event.preventDefault();
+    const tab = window.open("about:blank", "_blank");
+    lastRefresh = Date.now();
+    const refreshed = await onrefresh();
+    const current = attachments.find((entry) => entry.id === attachment.id);
+    const next = refreshed && current !== undefined ? absoluteUrl(current.url) : null;
+    if (tab === null) {
+      return;
+    }
+    if (next === null) {
+      tab.close();
+      return;
+    }
+    tab.opener = null;
+    tab.location.replace(next);
+  }
+
+  function reactionStamp(reaction: ReactionSummary): string {
+    return `${reaction.count}:${reaction.me}`;
+  }
+
+  async function loadReactors(reaction: ReactionSummary): Promise<void> {
+    if (onreactors === undefined) {
+      return;
+    }
+    const stamp = reactionStamp(reaction);
+    if (reactors[reaction.emoji]?.stamp === stamp) {
+      return;
+    }
+    reactors = { ...reactors, [reaction.emoji]: { stamp, count: reaction.count, names: null } };
+    const listed = await onreactors(reaction.emoji);
+    reactors = {
+      ...reactors,
+      [reaction.emoji]: {
+        stamp,
+        count: listed?.count ?? reaction.count,
+        names: listed?.names ?? [],
+      },
+    };
+  }
+
+  function reactorsLabel(reaction: ReactionSummary): string {
+    const known = reactors[reaction.emoji];
+    if (known === undefined || known.names === null) {
+      return "Chargement…";
+    }
+    if (known.names.length === 0) {
+      return `${reaction.count} réaction${reaction.count > 1 ? "s" : ""}`;
+    }
+    const hidden = Math.max(known.count - known.names.length, 0);
+    const listed = known.names.join(", ");
+    return hidden === 0 ? listed : `${listed} et ${hidden} autre${hidden > 1 ? "s" : ""}`;
+  }
+
+  function clearHover(): void {
+    if (hoverTimer !== null) {
+      clearTimeout(hoverTimer);
+      hoverTimer = null;
+    }
+  }
+
+  function hoverReaction(reaction: ReactionSummary): void {
+    if (onreactors === undefined) {
+      return;
+    }
+    clearHover();
+    hovered = reaction.emoji;
+    hoverTimer = setTimeout(() => {
+      hoverTimer = null;
+      void loadReactors(reaction);
+    }, HOVER_DELAY_MS);
+  }
+
+  function leaveReaction(): void {
+    clearHover();
+    hovered = null;
+  }
+
+  function mentionClicked(userId: Id | null, event: MouseEvent): void {
+    if (userId !== null) {
+      onmention?.(userId, event);
+    }
+  }
+
+  $effect(() => {
+    const listed = reactions;
+    if (detailsOpen) {
+      untrack(() => {
+        for (const reaction of listed) {
+          void loadReactors(reaction);
+        }
+      });
+    }
+  });
 
   function isRevealed(spoilerId: number): boolean {
     return reveal.source === content && reveal.ids[spoilerId] === true;
@@ -129,7 +322,8 @@
   }
 
   function startEdit(): void {
-    draft = content;
+    original = ondraft?.() ?? content;
+    draft = original;
     editing = true;
     pickerOpen = false;
   }
@@ -141,10 +335,10 @@
 
   async function submitEdit(): Promise<void> {
     const next = draft.trim();
-    if (saving || next === "" || onedit === undefined) {
+    if (saving || (next === "" && attachments.length === 0) || onedit === undefined) {
       return;
     }
-    if (next === content) {
+    if (next === original.trim()) {
       cancelEdit();
       return;
     }
@@ -183,6 +377,7 @@
   function leave(): void {
     confirmingDelete = false;
     pickerOpen = false;
+    leaveReaction();
   }
 
   function markBroken(url: string): void {
@@ -202,8 +397,18 @@
         href={node.url}
         target="_blank"
         rel="noopener noreferrer nofollow">{node.text}</a
-      >{:else if node.kind === "mention"}<span class="mention" class:self={node.self}
-        >@{node.name}</span
+      >{:else if node.kind === "mention"}{#if node.target === "user"}<button
+          type="button"
+          class="mention"
+          class:self={node.self}
+          style:color={node.color ?? undefined}
+          onclick={(event) => mentionClicked(node.id, event)}>@{node.label}</button
+        >{:else}<span class="mention" class:self={node.self} style:color={node.color ?? undefined}
+          >@{node.label}</span
+        >{/if}{:else if node.kind === "channel"}<button
+        type="button"
+        class="mention channel"
+        onclick={() => onchannel?.(node.id)}>#{node.name}</button
       >{:else if node.kind === "spoiler"}{#if isRevealed(node.id)}<span class="spoiler revealed"
           >{@render inline(node.children)}</span
         >{:else}<span
@@ -338,23 +543,140 @@
           </div>
         {/if}
 
+        {#if attachments.length > 0}
+          <div class="attachments">
+            {#each attachments as attachment (attachment.id)}
+              {@const url = absoluteUrl(attachment.url)}
+              {@const kind = mediaKind(attachment)}
+              {@const size = thumbSize(attachment)}
+              {#if url === null}
+                <span class="file-card">
+                  <span class="file-icon" aria-hidden="true">📄</span>
+                  <span class="file-text">
+                    <span class="file-name">{attachment.filename}</span>
+                    <span class="file-meta">Fichier indisponible</span>
+                  </span>
+                </span>
+              {:else if kind === "image"}
+                <a
+                  class="image-attachment"
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={attachment.filename}
+                  aria-label={`Ouvrir l'image ${attachment.filename}`}
+                  onclick={(event) => void openAttachment(event, attachment)}
+                >
+                  <img
+                    src={absoluteUrl(attachment.thumb_url) ?? url}
+                    alt={attachment.filename}
+                    width={size?.width}
+                    height={size?.height}
+                    loading="lazy"
+                    onerror={() => void mediaFailed(attachment)}
+                  />
+                </a>
+              {:else if kind === "audio"}
+                <figure class="media">
+                  <figcaption>
+                    <span class="file-name">{attachment.filename}</span>
+                    <span class="file-meta">{formatBytes(attachment.size_bytes)}</span>
+                  </figcaption>
+                  <audio
+                    controls
+                    preload="none"
+                    src={url}
+                    aria-label={`Lecture audio de ${attachment.filename}`}
+                    onerror={() => void mediaFailed(attachment)}
+                  ></audio>
+                </figure>
+              {:else if kind === "video"}
+                <figure class="media">
+                  <video
+                    controls
+                    preload="metadata"
+                    src={url}
+                    aria-label={`Lecture vidéo de ${attachment.filename}`}
+                    onerror={() => void mediaFailed(attachment)}
+                  >
+                    <track kind="captions" />
+                  </video>
+                  <figcaption>
+                    <span class="file-name">{attachment.filename}</span>
+                    <span class="file-meta">{formatBytes(attachment.size_bytes)}</span>
+                  </figcaption>
+                </figure>
+              {:else}
+                <a
+                  class="file-card"
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  download={attachment.filename}
+                  aria-label={`Télécharger ${attachment.filename}`}
+                  onclick={(event) => void openAttachment(event, attachment)}
+                >
+                  <span class="file-icon" aria-hidden="true">📄</span>
+                  <span class="file-text">
+                    <span class="file-name">{attachment.filename}</span>
+                    <span class="file-meta">
+                      {formatBytes(attachment.size_bytes)} · Télécharger
+                    </span>
+                  </span>
+                </a>
+              {/if}
+            {/each}
+          </div>
+        {/if}
+
         {#if reactions.length > 0}
           <div class="reactions">
             {#each reactions as reaction (reaction.emoji)}
+              <span class="reaction-wrap">
+                <button
+                  type="button"
+                  class="reaction"
+                  class:mine={reaction.me}
+                  aria-pressed={reaction.me}
+                  aria-label={`${reaction.emoji} ${reaction.count} réaction${reaction.count > 1 ? "s" : ""}`}
+                  disabled={!canReact && !reaction.me}
+                  onclick={() => react(reaction.emoji)}
+                  onmouseenter={() => hoverReaction(reaction)}
+                  onmouseleave={leaveReaction}
+                  onfocus={() => hoverReaction(reaction)}
+                  onblur={leaveReaction}
+                >
+                  <span aria-hidden="true">{reaction.emoji}</span>
+                  <span class="count">{reaction.count}</span>
+                </button>
+                {#if hovered === reaction.emoji}
+                  <span class="reactors-tip" role="tooltip">{reactorsLabel(reaction)}</span>
+                {/if}
+              </span>
+            {/each}
+            {#if onreactors}
               <button
                 type="button"
-                class="reaction"
-                class:mine={reaction.me}
-                aria-pressed={reaction.me}
-                aria-label={`${reaction.emoji} ${reaction.count} réaction${reaction.count > 1 ? "s" : ""}`}
-                disabled={!canReact && !reaction.me}
-                onclick={() => react(reaction.emoji)}
+                class="reaction details"
+                title="Voir qui a réagi"
+                aria-label="Voir qui a réagi"
+                aria-expanded={detailsOpen}
+                onclick={() => (detailsOpen = !detailsOpen)}
               >
-                <span aria-hidden="true">{reaction.emoji}</span>
-                <span class="count">{reaction.count}</span>
+                ⋯
               </button>
-            {/each}
+            {/if}
           </div>
+          {#if detailsOpen && onreactors}
+            <ul class="reactors" aria-label="Personnes ayant réagi">
+              {#each reactions as reaction (reaction.emoji)}
+                <li>
+                  <span class="reactor-emoji" aria-hidden="true">{reaction.emoji}</span>
+                  <span class="reactor-names">{reactorsLabel(reaction)}</span>
+                </li>
+              {/each}
+            </ul>
+          {/if}
         {/if}
       {/if}
     </div>
@@ -565,14 +887,99 @@
   }
   .mention {
     padding: 0 3px;
+    border: 0;
     border-radius: 4px;
     background: rgba(88, 101, 242, 0.3);
     color: #c9cdfb;
+    font: inherit;
     font-weight: 500;
+  }
+  button.mention {
+    cursor: pointer;
+  }
+  button.mention:hover {
+    background: rgba(88, 101, 242, 0.55);
   }
   .mention.self {
     background: rgba(240, 178, 50, 0.3);
     color: #fbe2a4;
+  }
+  .attachments {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .image-attachment img {
+    display: block;
+    max-width: min(400px, 100%);
+    max-height: 300px;
+    height: auto;
+    border-radius: 8px;
+    background: #2b2d31;
+  }
+  .media {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-width: min(420px, 100%);
+    margin: 0;
+    padding: 8px;
+    border-radius: 8px;
+    background: #2b2d31;
+  }
+  .media figcaption {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+  }
+  .media audio {
+    width: min(380px, 100%);
+  }
+  .media video {
+    display: block;
+    max-width: 100%;
+    max-height: 320px;
+    border-radius: 6px;
+    background: #000;
+  }
+  .file-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: min(420px, 100%);
+    padding: 8px 12px;
+    border: 1px solid #1e1f22;
+    border-radius: 8px;
+    background: #2b2d31;
+    color: inherit;
+    text-decoration: none;
+  }
+  a.file-card:hover {
+    border-color: #5865f2;
+  }
+  .file-icon {
+    flex: none;
+    font-size: 22px;
+  }
+  .file-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .file-name {
+    overflow: hidden;
+    color: #00a8fc;
+    font-size: 14px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .file-meta {
+    flex: none;
+    color: #949ba4;
+    font-size: 11px;
   }
   .spoiler {
     border-radius: 4px;
@@ -652,6 +1059,55 @@
   .reaction .count {
     font-size: 12px;
     font-weight: 600;
+  }
+  .reaction.details {
+    color: #949ba4;
+  }
+  .reaction.details[aria-expanded="true"] {
+    border-color: #5865f2;
+    color: #fff;
+  }
+  .reaction-wrap {
+    position: relative;
+    display: inline-flex;
+  }
+  .reactors-tip {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 0;
+    z-index: 3;
+    width: max-content;
+    max-width: 260px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: #111214;
+    color: #dbdee1;
+    font-size: 12px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+    pointer-events: none;
+  }
+  .reactors {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-width: min(420px, 100%);
+    margin: 6px 0 0;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: #2b2d31;
+    font-size: 13px;
+    list-style: none;
+  }
+  .reactors li {
+    display: flex;
+    gap: 8px;
+  }
+  .reactor-emoji {
+    flex: none;
+  }
+  .reactor-names {
+    color: #dbdee1;
+    overflow-wrap: anywhere;
   }
   .toolbar {
     position: absolute;

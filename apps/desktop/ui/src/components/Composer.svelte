@@ -1,28 +1,292 @@
 <script lang="ts">
+  import { onDestroy, tick } from "svelte";
+  import { ATTACHMENTS_PER_MESSAGE } from "../lib/api";
+  import type { Id, UploadTarget } from "../lib/api";
+  import { formatBytes } from "../lib/format";
+  import { EMPTY_DIRECTORY, mentionQuery } from "../lib/markdown";
+  import type { MentionDirectory, MentionQuery } from "../lib/markdown";
+  import { discardUpload, startUpload } from "../lib/store";
+
   type Props = {
     placeholder: string;
     disabled?: boolean;
     label?: string;
-    onsend: (content: string) => Promise<boolean>;
+    directory?: MentionDirectory;
+    uploadTarget?: UploadTarget | null;
+    canAttach?: boolean;
+    onsend: (content: string, attachmentIds: Id[]) => Promise<boolean>;
+    ontyping?: () => void;
   };
 
-  let { placeholder, disabled = false, label = "Message", onsend }: Props = $props();
+  type PendingUpload = {
+    key: number;
+    name: string;
+    size: number;
+    preview: string | null;
+    progress: number;
+    status: "uploading" | "done" | "error";
+    error: string | null;
+    attachmentId: Id | null;
+  };
+
+  type Suggestion = {
+    key: string;
+    kind: "user" | "role" | "everyone" | "channel";
+    label: string;
+    detail: string | null;
+    color: string | null;
+    insert: string;
+  };
+
+  const TYPING_INTERVAL_MS = 8000;
+  const SUGGESTION_LIMIT = 8;
+  const BROADCASTS: ReadonlyArray<{ name: string; detail: string }> = [
+    { name: "everyone", detail: "Notifier tous les membres du salon" },
+    { name: "here", detail: "Notifier les membres connectés" },
+  ];
+
+  let {
+    placeholder,
+    disabled = false,
+    label = "Message",
+    directory = EMPTY_DIRECTORY,
+    uploadTarget = null,
+    canAttach = false,
+    onsend,
+    ontyping,
+  }: Props = $props();
 
   let content = $state("");
   let sending = $state(false);
+  let dragging = $state(false);
+  let notice = $state<string | null>(null);
+  let uploads = $state<PendingUpload[]>([]);
+  let query = $state<MentionQuery | null>(null);
+  let selected = $state(0);
   let field = $state<HTMLTextAreaElement | undefined>(undefined);
+  let picker = $state<HTMLInputElement | undefined>(undefined);
+  let nextKey = 1;
+  let lastTyping = 0;
+  const aborts = new Map<number, () => void>();
 
   const rows = $derived(Math.min(Math.max(content.split("\n").length, 1), 8));
+  const targetKey = $derived(
+    uploadTarget === null
+      ? ""
+      : "channelId" in uploadTarget
+        ? `channel:${uploadTarget.channelId}`
+        : `dm:${uploadTarget.dmId}`,
+  );
+  const attachable = $derived(canAttach && !disabled && uploadTarget !== null);
+  const uploading = $derived(uploads.some((upload) => upload.status === "uploading"));
+  const ready = $derived(uploads.filter((upload) => upload.status === "done"));
+  const sendable = $derived(
+    !disabled && !sending && !uploading && (content.trim() !== "" || ready.length > 0),
+  );
+  const suggestions = $derived.by((): Suggestion[] => {
+    if (query === null) {
+      return [];
+    }
+    const needle = query.query.toLowerCase();
+    const ranked: Array<{ rank: number; suggestion: Suggestion }> = [];
+    const rank = (name: string): number => (name.toLowerCase().startsWith(needle) ? 0 : 1);
+    if (query.trigger === "#") {
+      for (const channel of directory.channels) {
+        if (channel.name.toLowerCase().includes(needle)) {
+          ranked.push({
+            rank: rank(channel.name),
+            suggestion: {
+              key: `channel:${channel.id}`,
+              kind: "channel",
+              label: `#${channel.name}`,
+              detail: null,
+              color: null,
+              insert: `#${channel.name} `,
+            },
+          });
+        }
+      }
+    } else {
+      if (directory.everyone) {
+        for (const broadcast of BROADCASTS) {
+          if (broadcast.name.startsWith(needle)) {
+            ranked.push({
+              rank: 0,
+              suggestion: {
+                key: `everyone:${broadcast.name}`,
+                kind: "everyone",
+                label: `@${broadcast.name}`,
+                detail: broadcast.detail,
+                color: null,
+                insert: `@${broadcast.name} `,
+              },
+            });
+          }
+        }
+      }
+      for (const role of directory.roles) {
+        if (role.name.toLowerCase().includes(needle)) {
+          ranked.push({
+            rank: rank(role.name),
+            suggestion: {
+              key: `role:${role.id}`,
+              kind: "role",
+              label: `@${role.name}`,
+              detail: "Rôle",
+              color: role.color,
+              insert: `@${role.name} `,
+            },
+          });
+        }
+      }
+      for (const user of directory.users) {
+        const named = user.username.toLowerCase().includes(needle);
+        if (named || user.label.toLowerCase().includes(needle)) {
+          ranked.push({
+            rank: Math.min(rank(user.username), rank(user.label)),
+            suggestion: {
+              key: `user:${user.id}`,
+              kind: "user",
+              label: user.label,
+              detail: `@${user.username}`,
+              color: null,
+              insert: `@${user.username} `,
+            },
+          });
+        }
+      }
+    }
+    return ranked
+      .sort((left, right) => left.rank - right.rank)
+      .slice(0, SUGGESTION_LIMIT)
+      .map((entry) => entry.suggestion);
+  });
+  const activeIndex = $derived(Math.min(selected, Math.max(suggestions.length - 1, 0)));
+
+  function releasePreview(upload: PendingUpload): void {
+    if (upload.preview !== null) {
+      URL.revokeObjectURL(upload.preview);
+    }
+  }
+
+  function clearUploads(discard: boolean): void {
+    for (const upload of uploads) {
+      aborts.get(upload.key)?.();
+      if (discard && upload.attachmentId !== null) {
+        discardUpload(upload.attachmentId);
+      }
+      releasePreview(upload);
+    }
+    aborts.clear();
+    uploads = [];
+  }
+
+  function removeUpload(key: number): void {
+    const upload = uploads.find((entry) => entry.key === key);
+    if (upload === undefined) {
+      return;
+    }
+    aborts.get(key)?.();
+    aborts.delete(key);
+    if (upload.attachmentId !== null) {
+      discardUpload(upload.attachmentId);
+    }
+    releasePreview(upload);
+    uploads = uploads.filter((entry) => entry.key !== key);
+    notice = null;
+  }
+
+  function addFiles(files: File[]): void {
+    if (!attachable || uploadTarget === null || files.length === 0) {
+      return;
+    }
+    notice = null;
+    for (const file of files) {
+      if (uploads.length >= ATTACHMENTS_PER_MESSAGE) {
+        notice = `Un message ne peut pas porter plus de ${ATTACHMENTS_PER_MESSAGE} fichiers.`;
+        break;
+      }
+      const key = nextKey;
+      nextKey += 1;
+      uploads.push({
+        key,
+        name: file.name === "" ? "fichier" : file.name,
+        size: file.size,
+        preview: file.type.startsWith("image/") ? URL.createObjectURL(file) : null,
+        progress: 0,
+        status: "uploading",
+        error: null,
+        attachmentId: null,
+      });
+      const task = startUpload(uploadTarget, file, (fraction) => {
+        const pending = uploads.find((entry) => entry.key === key);
+        if (pending !== undefined) {
+          pending.progress = fraction;
+        }
+      });
+      aborts.set(key, task.abort);
+      void task.done.then((outcome) => {
+        aborts.delete(key);
+        const pending = uploads.find((entry) => entry.key === key);
+        if (pending === undefined) {
+          if (outcome.attachment !== null) {
+            discardUpload(outcome.attachment.id);
+          }
+          return;
+        }
+        if (outcome.attachment !== null) {
+          pending.status = "done";
+          pending.progress = 1;
+          pending.attachmentId = outcome.attachment.id;
+        } else {
+          pending.status = "error";
+          pending.error = outcome.error ?? "Envoi impossible";
+        }
+      });
+    }
+  }
+
+  function refreshQuery(): void {
+    if (field === undefined) {
+      query = null;
+      return;
+    }
+    const next = mentionQuery(content, field.selectionStart ?? content.length);
+    if (next?.start !== query?.start || next?.query !== query?.query) {
+      selected = 0;
+    }
+    query = next;
+  }
+
+  async function choose(suggestion: Suggestion): Promise<void> {
+    if (query === null || field === undefined) {
+      return;
+    }
+    const caret = field.selectionStart ?? content.length;
+    const position = query.start + suggestion.insert.length;
+    content = `${content.slice(0, query.start)}${suggestion.insert}${content.slice(caret)}`;
+    query = null;
+    await tick();
+    field.focus();
+    field.setSelectionRange(position, position);
+  }
 
   async function send(): Promise<void> {
-    if (sending || disabled || content.trim() === "") {
+    if (!sendable) {
       return;
     }
     sending = true;
-    const sent = await onsend(content);
+    const attachmentIds = ready.flatMap((upload) =>
+      upload.attachmentId === null ? [] : [upload.attachmentId],
+    );
+    const sent = await onsend(content, attachmentIds);
     sending = false;
     if (sent) {
       content = "";
+      query = null;
+      notice = null;
+      lastTyping = 0;
+      clearUploads(false);
     }
     field?.focus();
   }
@@ -32,37 +296,245 @@
     void send();
   }
 
+  function onInput(): void {
+    refreshQuery();
+    const now = Date.now();
+    if (content.trim() !== "" && now - lastTyping >= TYPING_INTERVAL_MS) {
+      lastTyping = now;
+      ontyping?.();
+    }
+  }
+
   function onKey(event: KeyboardEvent): void {
+    if (suggestions.length > 0) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        selected = (activeIndex + step + suggestions.length) % suggestions.length;
+        return;
+      }
+      if ((event.key === "Enter" || event.key === "Tab") && !event.isComposing) {
+        event.preventDefault();
+        void choose(suggestions[activeIndex]);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        query = null;
+        return;
+      }
+    }
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       void send();
     }
   }
+
+  function onPaste(event: ClipboardEvent): void {
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (files.length > 0 && attachable) {
+      event.preventDefault();
+      addFiles(files);
+    }
+  }
+
+  function carriesFiles(event: DragEvent): boolean {
+    return Array.from(event.dataTransfer?.types ?? []).includes("Files");
+  }
+
+  function onDragOver(event: DragEvent): void {
+    if (attachable && carriesFiles(event)) {
+      event.preventDefault();
+      dragging = true;
+    }
+  }
+
+  function onDragLeave(event: DragEvent): void {
+    const form = event.currentTarget as HTMLElement;
+    if (!(event.relatedTarget instanceof Node) || !form.contains(event.relatedTarget)) {
+      dragging = false;
+    }
+  }
+
+  function onDrop(event: DragEvent): void {
+    if (!carriesFiles(event)) {
+      return;
+    }
+    event.preventDefault();
+    dragging = false;
+    addFiles(Array.from(event.dataTransfer?.files ?? []));
+  }
+
+  function onPick(event: Event): void {
+    const input = event.currentTarget as HTMLInputElement;
+    addFiles(Array.from(input.files ?? []));
+    input.value = "";
+  }
+
+  $effect(() => {
+    const key = targetKey;
+    return () => {
+      if (key !== "") {
+        clearUploads(true);
+      }
+    };
+  });
+
+  onDestroy(() => clearUploads(true));
 </script>
 
-<form class="composer" onsubmit={onSubmit}>
-  <textarea
-    bind:this={field}
-    bind:value={content}
-    {rows}
-    maxlength="4000"
-    {disabled}
-    aria-label={label}
-    {placeholder}
-    onkeydown={onKey}
-  ></textarea>
-  <button type="submit" disabled={disabled || sending || content.trim() === ""}>Envoyer</button>
+<form
+  class="composer"
+  class:dragging
+  onsubmit={onSubmit}
+  ondragenter={onDragOver}
+  ondragover={onDragOver}
+  ondragleave={onDragLeave}
+  ondrop={onDrop}
+>
+  {#if dragging}
+    <p class="drop-hint" aria-hidden="true">Déposez les fichiers pour les joindre au message</p>
+  {/if}
+
+  {#if uploads.length > 0}
+    <ul class="uploads" aria-label="Pièces jointes à envoyer">
+      {#each uploads as upload (upload.key)}
+        <li class="upload" class:failed={upload.status === "error"}>
+          {#if upload.preview}
+            <img src={upload.preview} alt={`Aperçu de ${upload.name}`} />
+          {:else}
+            <span class="file-icon" aria-hidden="true">📄</span>
+          {/if}
+          <span class="upload-text">
+            <span class="upload-name">{upload.name}</span>
+            <span class="upload-meta">
+              {#if upload.status === "error"}
+                {upload.error}
+              {:else if upload.status === "uploading"}
+                Envoi… {Math.round(upload.progress * 100)} %
+              {:else}
+                {formatBytes(upload.size)} · prêt
+              {/if}
+            </span>
+            {#if upload.status === "uploading"}
+              <progress
+                max="1"
+                value={upload.progress}
+                aria-label={`Progression de l'envoi de ${upload.name}`}
+              ></progress>
+            {/if}
+          </span>
+          <button
+            type="button"
+            class="remove"
+            aria-label={`Retirer ${upload.name}`}
+            onclick={() => removeUpload(upload.key)}
+          >
+            ✕
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
+  {#if notice}
+    <p class="notice" role="alert">{notice}</p>
+  {/if}
+
+  <div class="row">
+    {#if suggestions.length > 0}
+      <ul class="suggestions" role="listbox" aria-label="Suggestions de mention">
+        {#each suggestions as suggestion, index (suggestion.key)}
+          <li role="presentation">
+            <button
+              type="button"
+              role="option"
+              class="suggestion"
+              class:active={index === activeIndex}
+              aria-selected={index === activeIndex}
+              onmousedown={(event) => event.preventDefault()}
+              onclick={() => void choose(suggestion)}
+            >
+              <span class="suggestion-label" style:color={suggestion.color ?? undefined}>
+                {suggestion.label}
+              </span>
+              {#if suggestion.detail}
+                <span class="suggestion-detail">{suggestion.detail}</span>
+              {/if}
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+
+    <input
+      bind:this={picker}
+      type="file"
+      class="picker"
+      multiple
+      tabindex="-1"
+      aria-hidden="true"
+      onchange={onPick}
+    />
+    <button
+      type="button"
+      class="attach"
+      title="Joindre un fichier"
+      aria-label="Joindre un fichier"
+      disabled={!attachable || uploads.length >= ATTACHMENTS_PER_MESSAGE}
+      onclick={() => picker?.click()}
+    >
+      📎
+    </button>
+    <textarea
+      bind:this={field}
+      bind:value={content}
+      {rows}
+      maxlength="4000"
+      {disabled}
+      aria-label={label}
+      {placeholder}
+      oninput={onInput}
+      onkeydown={onKey}
+      onkeyup={refreshQuery}
+      onclick={refreshQuery}
+      onblur={() => (query = null)}
+      onpaste={onPaste}
+    ></textarea>
+    <button type="submit" class="send" disabled={!sendable}>Envoyer</button>
+  </div>
 </form>
 
 <style>
   .composer {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 0 16px 16px;
+  }
+  .composer.dragging .row textarea {
+    outline: 2px dashed #5865f2;
+  }
+  .drop-hint {
+    margin: 0;
+    padding: 8px;
+    border: 1px dashed #5865f2;
+    border-radius: 8px;
+    background: rgba(88, 101, 242, 0.12);
+    color: #c9cdfb;
+    font-size: 13px;
+    text-align: center;
+  }
+  .row {
+    position: relative;
     display: flex;
     align-items: flex-end;
     gap: 8px;
-    padding: 0 16px 16px;
   }
   textarea {
     flex: 1;
+    min-width: 0;
     padding: 10px 12px;
     border: 0;
     border-radius: 8px;
@@ -72,7 +544,8 @@
     line-height: 1.35;
     resize: none;
   }
-  button {
+  .send,
+  .attach {
     padding: 10px 16px;
     border: 0;
     border-radius: 8px;
@@ -80,9 +553,146 @@
     color: #fff;
     cursor: pointer;
   }
+  .attach {
+    padding: 10px 12px;
+    background: #4e5058;
+  }
   button:disabled,
   textarea:disabled {
     opacity: 0.5;
     cursor: default;
+  }
+  .picker {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .uploads {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    padding: 8px;
+    border-radius: 8px;
+    background: #2b2d31;
+    list-style: none;
+  }
+  .upload {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: min(260px, 100%);
+    padding: 6px;
+    border: 1px solid #1e1f22;
+    border-radius: 8px;
+    background: #313338;
+  }
+  .upload.failed {
+    border-color: #da373c;
+  }
+  .upload img,
+  .file-icon {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    border-radius: 6px;
+  }
+  .upload img {
+    object-fit: cover;
+  }
+  .file-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #1e1f22;
+    font-size: 20px;
+  }
+  .upload-text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .upload-name {
+    overflow: hidden;
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .upload-meta {
+    color: #949ba4;
+    font-size: 11px;
+  }
+  .upload.failed .upload-meta {
+    color: #f38688;
+  }
+  progress {
+    width: 100%;
+    height: 6px;
+    accent-color: #5865f2;
+  }
+  .remove {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: #4e5058;
+    color: #fff;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .notice {
+    margin: 0;
+    color: #fbe2a4;
+    font-size: 12px;
+  }
+  .suggestions {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 6px);
+    left: 0;
+    z-index: 4;
+    max-height: 260px;
+    margin: 0;
+    padding: 6px;
+    overflow-y: auto;
+    border: 1px solid #1e1f22;
+    border-radius: 8px;
+    background: #2b2d31;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    list-style: none;
+  }
+  .suggestion {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: #dbdee1;
+    text-align: left;
+    cursor: pointer;
+  }
+  .suggestion.active,
+  .suggestion:hover {
+    background: #404249;
+    color: #fff;
+  }
+  .suggestion-label {
+    font-weight: 600;
+  }
+  .suggestion-detail {
+    overflow: hidden;
+    color: #949ba4;
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

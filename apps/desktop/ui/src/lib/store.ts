@@ -1,8 +1,10 @@
 import { get, writable } from "svelte/store";
 import * as api from "./api";
 import type {
+  Attachment,
   Channel,
   ChannelKind,
+  ChannelOverwrite,
   ChannelPatch,
   DmChannel,
   DmMessage,
@@ -11,20 +13,42 @@ import type {
   Id,
   InviteInfo,
   Message,
+  OverwriteTarget,
   ProfilePatch,
   ReactionSummary,
+  ReadState,
   Relationship,
   RelationshipKind,
   Role,
   RoleSpec,
   SearchHit,
   SearchSort,
+  UploadTarget,
   User,
 } from "./api";
-import { compareIds } from "./format";
+import { compareIds, displayName, latestId } from "./format";
 import { GatewayConnection } from "./gateway";
 import type { GatewayStatus } from "./gateway";
-import { ALL_PERMISSIONS, roleColor } from "./permissions";
+import { plainExcerpt, readableText, tokenizeMentions } from "./markdown";
+import type {
+  MarkdownContext,
+  MentionDirectory,
+  MentionLabel,
+  TokenLabels,
+} from "./markdown";
+import {
+  installAudioUnlock,
+  loadPreferences,
+  notificationPermission,
+  playChime,
+  previewChime,
+  requestNotificationPermission,
+  savePreferences,
+  showSystemNotification,
+  windowIsActive,
+} from "./notify";
+import type { NotificationPermissionState } from "./notify";
+import { ALL_PERMISSIONS, MENTION_EVERYONE, grants, roleColor } from "./permissions";
 import {
   handleVoiceSignal,
   hasMicrophone,
@@ -76,7 +100,39 @@ export type ProfileCard = { userId: Id; x: number; y: number };
 
 export type InviteOptions = { maxUses?: number; ttlSecs?: number };
 
+export type ReadMark = {
+  guildId: Id | null;
+  lastReadId: Id | null;
+  lastMessageId: Id | null;
+  mentionCount: number;
+  unreadCount: number;
+};
+
+export type GuildBadge = { unread: boolean; mentions: number };
+
+export type NotificationSettings = {
+  permission: NotificationPermissionState;
+  desktop: boolean;
+  sound: boolean;
+};
+
+export type OverwriteEditor = {
+  channelId: Id;
+  loading: boolean;
+  overwrites: ChannelOverwrite[];
+};
+
+export type UploadOutcome = { attachment: Attachment | null; error: string | null };
+
+export type UploadTask = { done: Promise<UploadOutcome>; abort: () => void };
+
+export type Reactors = { count: number; names: string[] };
+
+export type ConversationKind = "channel" | "dm";
+
 type VoiceFlags = { muted: boolean; deafened: boolean };
+
+type Attention = { kind: ConversationKind; id: Id };
 
 type GuildView = Pick<
   AppState,
@@ -88,12 +144,15 @@ type GuildView = Pick<
   | "voiceChannelId"
   | "messages"
   | "historyComplete"
+  | "newerAvailable"
   | "highlightedMessageId"
+  | "unreadMarkerId"
   | "channelPermissions"
   | "replyTo"
   | "pinsOpen"
   | "pins"
   | "search"
+  | "overwriteEditor"
 >;
 
 type ChannelView = Pick<
@@ -101,10 +160,25 @@ type ChannelView = Pick<
   | "activeChannelId"
   | "messages"
   | "historyComplete"
+  | "newerAvailable"
   | "highlightedMessageId"
+  | "unreadMarkerId"
   | "channelPermissions"
   | "replyTo"
   | "pins"
+>;
+
+type DmConversation = Pick<
+  AppState,
+  | "activeDmId"
+  | "dmMessages"
+  | "dmHistoryComplete"
+  | "dmNewerAvailable"
+  | "dmHighlightedMessageId"
+  | "dmUnreadMarkerId"
+  | "dmReplyTo"
+  | "dmPinsOpen"
+  | "dmPins"
 >;
 
 export type AppState = {
@@ -119,7 +193,9 @@ export type AppState = {
   voiceChannelId: Id | null;
   messages: Message[];
   historyComplete: boolean;
+  newerAvailable: boolean;
   highlightedMessageId: Id | null;
+  unreadMarkerId: Id | null;
   members: User[];
   roles: Role[];
   memberRoles: Record<Id, Id[]>;
@@ -128,11 +204,21 @@ export type AppState = {
   pinsOpen: boolean;
   pins: Message[];
   search: SearchState;
+  overwriteEditor: OverwriteEditor | null;
   relationships: Relationship[];
   dms: DmChannel[];
   activeDmId: Id | null;
   dmMessages: DmMessage[];
-  dmUnread: Record<Id, number>;
+  dmHistoryComplete: boolean;
+  dmNewerAvailable: boolean;
+  dmHighlightedMessageId: Id | null;
+  dmUnreadMarkerId: Id | null;
+  dmReplyTo: DmMessage | null;
+  dmPinsOpen: boolean;
+  dmPins: DmMessage[];
+  readStates: Record<Id, ReadMark>;
+  typing: Record<Id, Record<Id, number>>;
+  notifications: NotificationSettings;
   presences: Record<Id, PresenceStatus>;
   voiceStates: Record<Id, VoicePresence>;
   speaking: Record<Id, boolean>;
@@ -151,8 +237,12 @@ const PRESENCE_VALUES: readonly string[] = ["online", "idle", "dnd", "offline"];
 const RELATIONSHIP_KINDS: readonly string[] = ["pending_out", "pending_in", "friend", "blocked"];
 const HISTORY_PAGE = 50;
 const SEARCH_PAGE = 25;
-const JUMP_MAX_PAGES = 6;
 const HIGHLIGHT_MS = 4000;
+const TYPING_TTL_MS = 10_000;
+const TYPING_SWEEP_MS = 1_000;
+const READ_STATE_REFRESH_MS = 500;
+const NOTIFICATION_EXCERPT = 140;
+const NO_ROLE_IDS: ReadonlySet<Id> = new Set();
 export const VOLUME_PERCENT_MAX = 200;
 
 function idleVoice(): VoiceState {
@@ -178,7 +268,9 @@ function emptyChannelView(channelId: Id | null): ChannelView {
     activeChannelId: channelId,
     messages: [],
     historyComplete: false,
+    newerAvailable: false,
     highlightedMessageId: null,
+    unreadMarkerId: null,
     channelPermissions: 0,
     replyTo: null,
     pins: [],
@@ -195,7 +287,26 @@ function emptyGuildView(): GuildView {
     voiceChannelId: null,
     pinsOpen: false,
     search: closedSearch(),
+    overwriteEditor: null,
   };
+}
+
+function emptyDmConversation(dmId: Id | null): DmConversation {
+  return {
+    activeDmId: dmId,
+    dmMessages: [],
+    dmHistoryComplete: false,
+    dmNewerAvailable: false,
+    dmHighlightedMessageId: null,
+    dmUnreadMarkerId: null,
+    dmReplyTo: null,
+    dmPinsOpen: false,
+    dmPins: [],
+  };
+}
+
+function initialNotifications(): NotificationSettings {
+  return { permission: notificationPermission(), ...loadPreferences() };
 }
 
 export function isEveryoneRole(role: Role): boolean {
@@ -282,7 +393,9 @@ function initialState(): AppState {
     voiceChannelId: null,
     messages: [],
     historyComplete: false,
+    newerAvailable: false,
     highlightedMessageId: null,
+    unreadMarkerId: null,
     members: [],
     roles: [],
     memberRoles: {},
@@ -291,11 +404,13 @@ function initialState(): AppState {
     pinsOpen: false,
     pins: [],
     search: closedSearch(),
+    overwriteEditor: null,
     relationships: [],
     dms: [],
-    activeDmId: null,
-    dmMessages: [],
-    dmUnread: {},
+    ...emptyDmConversation(null),
+    readStates: {},
+    typing: {},
+    notifications: initialNotifications(),
     presences: {},
     voiceStates: {},
     speaking: {},
@@ -318,6 +433,12 @@ let voiceStale = false;
 let pendingSignals: Array<[Id, VoiceSignal]> | null = null;
 let speakingMonitor: SpeakingMonitor | null = null;
 let searchEpoch = 0;
+let attention: Attention | null = null;
+let typingTimer: ReturnType<typeof setInterval> | null = null;
+let readStateTimer: ReturnType<typeof setTimeout> | null = null;
+let highlightTimer: ReturnType<typeof setTimeout> | null = null;
+const ackFlights = new Map<string, { again: boolean }>();
+const ackTargets = new Map<string, Id>();
 
 function describe(failure: unknown): string {
   if (failure instanceof Error && failure.message) {
@@ -385,14 +506,273 @@ export function memberColor(state: AppState, userId: Id): string | null {
   return colored === undefined ? null : roleColor(colored.color);
 }
 
-let mentionCache: { members: User[]; names: ReadonlySet<string> } | null = null;
+type ContextSources = Pick<
+  AppState,
+  "user" | "members" | "roles" | "memberRoles" | "channels" | "relationships" | "dms"
+>;
 
-export function mentionableNames(state: AppState): ReadonlySet<string> {
-  if (mentionCache === null || mentionCache.members !== state.members) {
-    const names = new Set(state.members.map((member) => member.username.toLowerCase()));
-    mentionCache = { members: state.members, names };
+let channelNameCache: { channels: Channel[]; names: ReadonlyMap<Id, string> } | null = null;
+let selfRoleCache: {
+  user: User | null;
+  memberRoles: Record<Id, Id[]>;
+  ids: ReadonlySet<Id>;
+} | null = null;
+let directoryCache: {
+  members: User[];
+  roles: Role[];
+  channels: Channel[];
+  everyone: boolean;
+  directory: MentionDirectory;
+} | null = null;
+let dmDirectoryCache: { channel: DmChannel; directory: MentionDirectory } | null = null;
+let badgeCache: {
+  readStates: Record<Id, ReadMark>;
+  badges: Map<Id, GuildBadge>;
+} | null = null;
+const contextCache = new WeakMap<object, { sources: ContextSources; context: MarkdownContext }>();
+
+function channelNames(state: AppState): ReadonlyMap<Id, string> {
+  if (channelNameCache === null || channelNameCache.channels !== state.channels) {
+    const named = state.channels.filter((channel) => channel.kind !== "category");
+    channelNameCache = {
+      channels: state.channels,
+      names: new Map(named.map((channel) => [channel.id, channel.name])),
+    };
   }
-  return mentionCache.names;
+  return channelNameCache.names;
+}
+
+function selfRoleIds(state: AppState): ReadonlySet<Id> {
+  if (
+    selfRoleCache === null ||
+    selfRoleCache.user !== state.user ||
+    selfRoleCache.memberRoles !== state.memberRoles
+  ) {
+    const held = state.user === null ? [] : (state.memberRoles[state.user.id] ?? []);
+    selfRoleCache = { user: state.user, memberRoles: state.memberRoles, ids: new Set(held) };
+  }
+  return selfRoleCache.ids;
+}
+
+function sameSources(left: ContextSources, right: AppState): boolean {
+  return (
+    left.user === right.user &&
+    left.members === right.members &&
+    left.roles === right.roles &&
+    left.memberRoles === right.memberRoles &&
+    left.channels === right.channels &&
+    left.relationships === right.relationships &&
+    left.dms === right.dms
+  );
+}
+
+export function mentionContext(state: AppState, message: Message | DmMessage): MarkdownContext {
+  const cached = contextCache.get(message);
+  if (cached !== undefined && sameSources(cached.sources, state)) {
+    return cached.context;
+  }
+  const direct = "dm_id" in message;
+  const users = new Map<Id, MentionLabel>();
+  for (const user of message.mentions ?? []) {
+    users.set(user.id, {
+      label: displayName(findUser(state, user.id) ?? user),
+      color: direct ? null : memberColor(state, user.id),
+    });
+  }
+  const roles = new Map<Id, MentionLabel>();
+  for (const roleId of direct ? [] : (message.mention_roles ?? [])) {
+    const role = state.roles.find((entry) => entry.id === roleId);
+    if (role !== undefined) {
+      roles.set(roleId, {
+        label: isEveryoneRole(role) ? "everyone" : role.name,
+        color: roleColor(role.color),
+      });
+    }
+  }
+  const context: MarkdownContext = {
+    users,
+    roles,
+    channels: channelNames(state),
+    everyone: message.mention_everyone === true,
+    selfId: state.user?.id ?? null,
+    selfRoleIds: direct ? NO_ROLE_IDS : selfRoleIds(state),
+  };
+  const sources: ContextSources = {
+    user: state.user,
+    members: state.members,
+    roles: state.roles,
+    memberRoles: state.memberRoles,
+    channels: state.channels,
+    relationships: state.relationships,
+    dms: state.dms,
+  };
+  contextCache.set(message, { sources, context });
+  return context;
+}
+
+export function tokenLabels(
+  state: AppState,
+  message: Message | DmMessage,
+  naming: "display" | "username" = "display",
+): TokenLabels {
+  const mentioned = message.mentions ?? [];
+  return {
+    user: (id) => {
+      const user = mentioned.find((entry) => entry.id === id);
+      if (user === undefined) {
+        return null;
+      }
+      return naming === "username" ? user.username : displayName(findUser(state, id) ?? user);
+    },
+    role: (id) => {
+      const role = state.roles.find((entry) => entry.id === id);
+      return role === undefined || isEveryoneRole(role) ? null : role.name;
+    },
+    channel: (id) => channelNames(state).get(id) ?? null,
+  };
+}
+
+export function messageExcerpt(
+  state: AppState,
+  message: Message | DmMessage,
+  limit = 120,
+): string {
+  const excerpt = plainExcerpt(message.content, limit, tokenLabels(state, message));
+  const files = message.attachments ?? [];
+  if (excerpt !== "" || files.length === 0) {
+    return excerpt;
+  }
+  return files.length === 1 ? `📎 ${files[0].filename}` : `📎 ${files.length} fichiers`;
+}
+
+export function editableContent(state: AppState, message: Message | DmMessage): string {
+  return readableText(message.content, tokenLabels(state, message, "username"));
+}
+
+export function mentionDirectory(state: AppState): MentionDirectory {
+  const everyone = grants(state.channelPermissions, MENTION_EVERYONE);
+  if (
+    directoryCache === null ||
+    directoryCache.members !== state.members ||
+    directoryCache.roles !== state.roles ||
+    directoryCache.channels !== state.channels ||
+    directoryCache.everyone !== everyone
+  ) {
+    const directory: MentionDirectory = {
+      users: state.members.map((member) => ({
+        id: member.id,
+        username: member.username,
+        label: displayName(member),
+      })),
+      roles: state.roles
+        .filter((role) => !isEveryoneRole(role))
+        .map((role) => ({ id: role.id, name: role.name, color: roleColor(role.color) })),
+      channels: state.channels
+        .filter((channel) => channel.kind === "text")
+        .map((channel) => ({ id: channel.id, name: channel.name })),
+      everyone,
+    };
+    directoryCache = {
+      members: state.members,
+      roles: state.roles,
+      channels: state.channels,
+      everyone,
+      directory,
+    };
+  }
+  return directoryCache.directory;
+}
+
+export function dmMentionDirectory(state: AppState): MentionDirectory {
+  const channel = state.dms.find((entry) => entry.id === state.activeDmId);
+  if (channel === undefined) {
+    return { users: [], roles: [], channels: [], everyone: false };
+  }
+  if (dmDirectoryCache === null || dmDirectoryCache.channel !== channel) {
+    const directory: MentionDirectory = {
+      users: channel.recipients.map((user) => ({
+        id: user.id,
+        username: user.username,
+        label: displayName(user),
+      })),
+      roles: [],
+      channels: [],
+      everyone: channel.is_group,
+    };
+    dmDirectoryCache = { channel, directory };
+  }
+  return dmDirectoryCache.directory;
+}
+
+function emptyMark(guildId: Id | null): ReadMark {
+  return { guildId, lastReadId: null, lastMessageId: null, mentionCount: 0, unreadCount: 0 };
+}
+
+export function isUnread(mark: ReadMark | undefined): boolean {
+  if (mark === undefined || mark.lastMessageId === null) {
+    return false;
+  }
+  return mark.lastReadId === null || compareIds(mark.lastMessageId, mark.lastReadId) > 0;
+}
+
+export function channelUnread(state: AppState, channelId: Id): boolean {
+  return isUnread(state.readStates[channelId]);
+}
+
+export function channelMentions(state: AppState, channelId: Id): number {
+  const mark = state.readStates[channelId];
+  return isUnread(mark) ? (mark?.mentionCount ?? 0) : 0;
+}
+
+export function dmUnreadCount(state: AppState, dmId: Id): number {
+  return state.readStates[dmId]?.unreadCount ?? 0;
+}
+
+export function totalDmUnread(state: AppState): number {
+  let total = 0;
+  for (const mark of Object.values(state.readStates)) {
+    if (mark.guildId === null) {
+      total += mark.unreadCount;
+    }
+  }
+  return total;
+}
+
+export function guildBadge(state: AppState, guildId: Id): GuildBadge {
+  if (badgeCache === null || badgeCache.readStates !== state.readStates) {
+    const badges = new Map<Id, GuildBadge>();
+    for (const mark of Object.values(state.readStates)) {
+      if (mark.guildId === null || !isUnread(mark)) {
+        continue;
+      }
+      const known = badges.get(mark.guildId) ?? { unread: false, mentions: 0 };
+      badges.set(mark.guildId, { unread: true, mentions: known.mentions + mark.mentionCount });
+    }
+    badgeCache = { readStates: state.readStates, badges };
+  }
+  return badgeCache.badges.get(guildId) ?? { unread: false, mentions: 0 };
+}
+
+export function typingUsers(state: AppState, conversationId: Id | null): Id[] {
+  if (conversationId === null) {
+    return [];
+  }
+  const selfId = state.user?.id;
+  return Object.keys(state.typing[conversationId] ?? {}).filter((userId) => userId !== selfId);
+}
+
+export function setAttention(kind: ConversationKind, id: Id | null, attentive: boolean): void {
+  if (id !== null && attentive) {
+    attention = { kind, id };
+  } else if (attention !== null && attention.kind === kind) {
+    attention = null;
+  }
+}
+
+function isAttentive(kind: ConversationKind, id: Id): boolean {
+  return (
+    attention !== null && attention.kind === kind && attention.id === id && windowIsActive()
+  );
 }
 
 function stopSpeakingMonitor(): void {
@@ -556,6 +936,91 @@ function readDmChannel(entry: unknown): DmChannel | null {
   return { id, is_group: payload.is_group === true, name: text(payload.name), recipients };
 }
 
+function count(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
+}
+
+function dimension(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function readAttachment(entry: unknown): Attachment | null {
+  const payload = record(entry);
+  const id = text(payload?.id);
+  const url = text(payload?.url);
+  if (payload === null || id === null || url === null) {
+    return null;
+  }
+  return {
+    id,
+    message_id: text(payload.message_id),
+    filename: text(payload.filename) ?? "fichier",
+    content_type: text(payload.content_type),
+    size_bytes: count(payload.size_bytes),
+    width: dimension(payload.width),
+    height: dimension(payload.height),
+    url,
+    thumb_url: text(payload.thumb_url),
+  };
+}
+
+function readAttachments(value: unknown): Attachment[] {
+  const listed: Attachment[] = [];
+  for (const entry of entries(value)) {
+    const attachment = readAttachment(entry);
+    if (attachment !== null) {
+      listed.push(attachment);
+    }
+  }
+  return listed;
+}
+
+function readUsers(value: unknown): User[] {
+  const listed: User[] = [];
+  for (const entry of entries(value)) {
+    const user = readUser(entry);
+    if (user !== null) {
+      listed.push(user);
+    }
+  }
+  return listed;
+}
+
+function readReactions(value: unknown): ReactionSummary[] {
+  const listed: ReactionSummary[] = [];
+  for (const entry of entries(value)) {
+    const payload = record(entry);
+    const emoji = text(payload?.emoji);
+    if (payload !== null && emoji !== null && count(payload.count) > 0) {
+      listed.push({ emoji, count: count(payload.count), me: payload.me === true });
+    }
+  }
+  return listed;
+}
+
+function readMessage(payload: Record<string, unknown>): Message | null {
+  const id = text(payload.id);
+  const channelId = text(payload.channel_id);
+  const authorId = text(payload.author_id);
+  if (id === null || channelId === null || authorId === null) {
+    return null;
+  }
+  return {
+    id,
+    channel_id: channelId,
+    author_id: authorId,
+    content: text(payload.content) ?? "",
+    edited: payload.edited === true,
+    reply_to: text(payload.reply_to),
+    pinned: payload.pinned === true,
+    reactions: readReactions(payload.reactions),
+    attachments: readAttachments(payload.attachments),
+    mentions: readUsers(payload.mentions),
+    mention_roles: entries(payload.mention_roles).filter(api.isId),
+    mention_everyone: payload.mention_everyone === true,
+  };
+}
+
 function readDmMessage(entry: unknown): DmMessage | null {
   const payload = record(entry);
   const id = text(payload?.id);
@@ -570,7 +1035,304 @@ function readDmMessage(entry: unknown): DmMessage | null {
     author_id: authorId,
     content: text(payload.content) ?? "",
     edited: payload.edited === true,
+    reply_to: text(payload.reply_to),
+    pinned: payload.pinned === true,
+    reactions: readReactions(payload.reactions),
+    attachments: readAttachments(payload.attachments),
+    mentions: readUsers(payload.mentions),
+    mention_roles: [],
+    mention_everyone: payload.mention_everyone === true,
   };
+}
+
+function readReadState(entry: unknown): ReadState | null {
+  const payload = record(entry);
+  const channelId = text(payload?.channel_id);
+  if (payload === null || channelId === null) {
+    return null;
+  }
+  return {
+    channel_id: channelId,
+    guild_id: text(payload.guild_id),
+    last_read_message_id: text(payload.last_read_message_id),
+    last_message_id: text(payload.last_message_id),
+    mention_count: count(payload.mention_count),
+    unread_count: count(payload.unread_count),
+  };
+}
+
+function readOverwrite(payload: Record<string, unknown>): ChannelOverwrite | null {
+  const channelId = text(payload.channel_id);
+  const targetId = text(payload.target_id);
+  const kind = payload.target_kind;
+  if (channelId === null || targetId === null || (kind !== "role" && kind !== "member")) {
+    return null;
+  }
+  return {
+    channel_id: channelId,
+    target_id: targetId,
+    target_kind: kind,
+    allow: count(payload.allow),
+    deny: count(payload.deny),
+  };
+}
+
+function toMark(state: ReadState): ReadMark {
+  const lastReadId = state.last_read_message_id;
+  return {
+    guildId: state.guild_id,
+    lastReadId: lastReadId === null || lastReadId === "0" ? null : lastReadId,
+    lastMessageId: state.last_message_id,
+    mentionCount: state.mention_count,
+    unreadCount: state.unread_count,
+  };
+}
+
+function indexReadStates(listed: ReadState[]): Record<Id, ReadMark> {
+  const indexed: Record<Id, ReadMark> = {};
+  for (const state of listed) {
+    indexed[state.channel_id] = toMark(state);
+  }
+  return indexed;
+}
+
+async function loadReadStates(): Promise<void> {
+  const listed = await api.listReadStates();
+  const parsed: ReadState[] = [];
+  for (const entry of entries(listed)) {
+    const state = readReadState(entry);
+    if (state !== null) {
+      parsed.push(state);
+    }
+  }
+  app.update((current) => ({ ...current, readStates: indexReadStates(parsed) }));
+}
+
+function scheduleReadStateRefresh(): void {
+  if (readStateTimer !== null || get(app).token === null) {
+    return;
+  }
+  readStateTimer = setTimeout(() => {
+    readStateTimer = null;
+    if (get(app).token !== null) {
+      void loadReadStates().catch(() => undefined);
+    }
+  }, READ_STATE_REFRESH_MS);
+}
+
+function withoutTyping(
+  typing: Record<Id, Record<Id, number>>,
+  conversationId: Id,
+  userId: Id,
+): Record<Id, Record<Id, number>> {
+  const current = typing[conversationId];
+  if (current === undefined || current[userId] === undefined) {
+    return typing;
+  }
+  const next = { ...typing };
+  const remaining = { ...current };
+  delete remaining[userId];
+  if (Object.keys(remaining).length === 0) {
+    delete next[conversationId];
+  } else {
+    next[conversationId] = remaining;
+  }
+  return next;
+}
+
+function sweepTyping(): void {
+  const now = Date.now();
+  app.update((state) => {
+    let changed = false;
+    const typing: Record<Id, Record<Id, number>> = {};
+    for (const [conversationId, writers] of Object.entries(state.typing)) {
+      const alive: Record<Id, number> = {};
+      for (const [userId, expiry] of Object.entries(writers)) {
+        if (expiry > now) {
+          alive[userId] = expiry;
+        } else {
+          changed = true;
+        }
+      }
+      if (Object.keys(alive).length > 0) {
+        typing[conversationId] = alive;
+      }
+    }
+    return changed ? { ...state, typing } : state;
+  });
+  if (typingTimer !== null && Object.keys(get(app).typing).length === 0) {
+    clearInterval(typingTimer);
+    typingTimer = null;
+  }
+}
+
+function applyTyping(payload: Record<string, unknown>): void {
+  const conversationId = text(payload.channel_id);
+  const userId = text(payload.user_id);
+  if (conversationId === null || userId === null || userId === get(app).user?.id) {
+    return;
+  }
+  app.update((state) => ({
+    ...state,
+    typing: {
+      ...state.typing,
+      [conversationId]: {
+        ...(state.typing[conversationId] ?? {}),
+        [userId]: Date.now() + TYPING_TTL_MS,
+      },
+    },
+  }));
+  if (typingTimer === null) {
+    typingTimer = setInterval(sweepTyping, TYPING_SWEEP_MS);
+  }
+}
+
+function stopTimers(): void {
+  attention = null;
+  if (typingTimer !== null) {
+    clearInterval(typingTimer);
+    typingTimer = null;
+  }
+  if (readStateTimer !== null) {
+    clearTimeout(readStateTimer);
+    readStateTimer = null;
+  }
+  if (highlightTimer !== null) {
+    clearTimeout(highlightTimer);
+    highlightTimer = null;
+  }
+  ackFlights.clear();
+  ackTargets.clear();
+}
+
+function announce(
+  attentive: boolean,
+  notification: { title: string; body: string; tag: string; onActivate: () => void },
+): void {
+  if (attentive) {
+    return;
+  }
+  const { notifications } = get(app);
+  if (notifications.sound) {
+    playChime();
+  }
+  if (notifications.desktop && !windowIsActive()) {
+    showSystemNotification(notification);
+  }
+}
+
+function markRead(state: AppState, conversationId: Id): AppState {
+  const mark = state.readStates[conversationId];
+  if (mark === undefined || (!isUnread(mark) && mark.mentionCount === 0 && mark.unreadCount === 0)) {
+    return state;
+  }
+  return {
+    ...state,
+    readStates: {
+      ...state.readStates,
+      [conversationId]: {
+        ...mark,
+        lastReadId: latestId(mark.lastReadId, mark.lastMessageId),
+        mentionCount: 0,
+        unreadCount: 0,
+      },
+    },
+  };
+}
+
+function readOrder(left: Id | null, right: Id | null): number {
+  if (left === null || right === null) {
+    return Number(left !== null) - Number(right !== null);
+  }
+  return compareIds(left, right);
+}
+
+function mergeReadState(acked: ReadState): void {
+  app.update((current) => {
+    const local = current.readStates[acked.channel_id];
+    let next = toMark(acked);
+    if (local !== undefined) {
+      const lastMessageId = latestId(next.lastMessageId, local.lastMessageId);
+      const order = readOrder(next.lastReadId, local.lastReadId);
+      if (order < 0) {
+        next = { ...local, lastMessageId };
+      } else {
+        next.lastMessageId = lastMessageId;
+        if (order === 0 && isUnread(next)) {
+          next.mentionCount = Math.max(next.mentionCount, local.mentionCount);
+          next.unreadCount = Math.max(next.unreadCount, local.unreadCount);
+        }
+      }
+    }
+    return { ...current, readStates: { ...current.readStates, [acked.channel_id]: next } };
+  });
+}
+
+async function sendAck(kind: ConversationKind, conversationId: Id): Promise<boolean> {
+  const target = get(app).readStates[conversationId]?.lastReadId ?? null;
+  const post = (messageId: Id | null): Promise<ReadState> =>
+    kind === "channel"
+      ? api.ackChannel(conversationId, messageId)
+      : api.ackDm(conversationId, messageId);
+  try {
+    let acked: ReadState;
+    try {
+      acked = await post(target);
+    } catch (failure) {
+      const stale =
+        target !== null &&
+        failure instanceof api.ApiError &&
+        (failure.status === 400 || failure.status === 404);
+      if (!stale) {
+        throw failure;
+      }
+      acked = await post(null);
+    }
+    const state = readReadState(acked);
+    if (state !== null) {
+      mergeReadState(state);
+    }
+    return true;
+  } catch (failure) {
+    if (failure instanceof api.ApiError && failure.status === 401 && get(app).token !== null) {
+      dropSession("Session expirée, reconnectez-vous");
+    }
+    return false;
+  }
+}
+
+function requestAck(kind: ConversationKind, conversationId: Id): void {
+  const key = `${kind}:${conversationId}`;
+  const flying = ackFlights.get(key);
+  if (flying !== undefined) {
+    flying.again = true;
+    return;
+  }
+  const flight = { again: false };
+  ackFlights.set(key, flight);
+  void sendAck(kind, conversationId).then((delivered) => {
+    if (ackFlights.get(key) === flight) {
+      ackFlights.delete(key);
+    }
+    if (!delivered) {
+      ackTargets.delete(key);
+    }
+    if (flight.again && get(app).token !== null) {
+      requestAck(kind, conversationId);
+    }
+  });
+}
+
+function claimAck(kind: ConversationKind, conversationId: Id, mark: ReadMark): boolean {
+  const key = `${kind}:${conversationId}`;
+  if (mark.lastMessageId === null) {
+    return true;
+  }
+  if (ackTargets.get(key) === mark.lastMessageId) {
+    return false;
+  }
+  ackTargets.set(key, mark.lastMessageId);
+  return true;
 }
 
 function setPeerStatus(userId: Id, status: PeerStatus | null): void {
@@ -648,8 +1410,21 @@ function applyReady(payload: Record<string, unknown>): void {
         merged[relation.user.id] = known;
       }
     }
-    return { ...state, presences: merged, voiceStates, speaking: {} };
+    return { ...state, presences: merged, voiceStates, speaking: {}, typing: {} };
   });
+  if (!Array.isArray(payload.read_states)) {
+    scheduleReadStateRefresh();
+    return;
+  }
+  const listed: ReadState[] = [];
+  for (const entry of payload.read_states) {
+    const parsed = readReadState(entry);
+    if (parsed !== null) {
+      listed.push(parsed);
+    }
+  }
+  ackTargets.clear();
+  app.update((state) => ({ ...state, readStates: indexReadStates(listed) }));
 }
 
 function applyVoiceState(payload: Record<string, unknown>): void {
@@ -818,6 +1593,7 @@ async function enterVoice(guildId: Id, channelId: Id, flags: VoiceFlags): Promis
 function dropSession(error: string | null): void {
   gateway?.close();
   gateway = null;
+  stopTimers();
   resetVoice();
   api.configure({ token: null });
   remember(TOKEN_KEY, null);
@@ -985,29 +1761,327 @@ function applyFriendUpdate(payload: Record<string, unknown>): void {
   });
 }
 
+function patchDmMessage(
+  state: AppState,
+  messageId: Id,
+  transform: (message: DmMessage) => DmMessage,
+): AppState {
+  const apply = (message: DmMessage): DmMessage =>
+    message.id === messageId ? transform(message) : message;
+  return {
+    ...state,
+    dmMessages: state.dmMessages.map(apply),
+    dmPins: state.dmPins.map(apply),
+    dmReplyTo: state.dmReplyTo === null ? null : apply(state.dmReplyTo),
+  };
+}
+
+function dropDmMessage(state: AppState, messageId: Id): AppState {
+  return {
+    ...state,
+    dmMessages: state.dmMessages.filter((message) => message.id !== messageId),
+    dmPins: state.dmPins.filter((message) => message.id !== messageId),
+    dmReplyTo: state.dmReplyTo?.id === messageId ? null : state.dmReplyTo,
+  };
+}
+
+function findDmMessage(state: AppState, messageId: Id): DmMessage | null {
+  return (
+    state.dmMessages.find((message) => message.id === messageId) ??
+    state.dmPins.find((message) => message.id === messageId) ??
+    null
+  );
+}
+
+export function dmTitle(state: AppState, channel: DmChannel): string {
+  if (channel.is_group && channel.name) {
+    return channel.name;
+  }
+  const others = channel.recipients.filter((user) => user.id !== state.user?.id);
+  const listed = others.length > 0 ? others : channel.recipients;
+  return listed.map((user) => displayName(user)).join(", ");
+}
+
 function applyDmMessage(payload: Record<string, unknown>): void {
   const channel = readDmChannel(payload.channel);
   const message = readDmMessage(payload.message);
   if (channel === null || message === null) {
     return;
   }
+  const before = get(app);
+  const mine = message.author_id === before.user?.id;
+  const active = before.activeDmId === channel.id;
+  const attentive =
+    active && before.mode === "home" && !before.dmNewerAvailable && isAttentive("dm", channel.id);
+  const previous = before.readStates[channel.id] ?? emptyMark(null);
+  const fresh =
+    previous.lastMessageId === null || compareIds(message.id, previous.lastMessageId) > 0;
   app.update((state) => {
-    const viewing = state.mode === "home" && state.activeDmId === channel.id;
-    const known = state.dmMessages.some((existing) => existing.id === message.id);
-    const dmUnread = { ...state.dmUnread };
-    if (!viewing && message.author_id !== state.user?.id) {
-      dmUnread[channel.id] = (dmUnread[channel.id] ?? 0) + 1;
+    const mark: ReadMark = {
+      ...previous,
+      guildId: null,
+      lastMessageId: latestId(previous.lastMessageId, message.id),
+    };
+    if (mine || attentive) {
+      mark.lastReadId = latestId(mark.lastReadId, message.id);
+      mark.unreadCount = 0;
+    } else if (fresh) {
+      mark.unreadCount += 1;
     }
+    const startsUnread =
+      active &&
+      !mine &&
+      !attentive &&
+      fresh &&
+      state.dmUnreadMarkerId === null &&
+      previous.unreadCount === 0;
+    const known = state.dmMessages.some((existing) => existing.id === message.id);
+    const append = active && !known && !state.dmNewerAvailable;
     return {
       ...state,
       dms: [channel, ...state.dms.filter((existing) => existing.id !== channel.id)],
-      dmMessages:
-        state.activeDmId === channel.id && !known
-          ? [...state.dmMessages, message]
-          : state.dmMessages,
-      dmUnread,
+      dmMessages: append ? [...state.dmMessages, message] : state.dmMessages,
+      dmUnreadMarkerId: startsUnread
+        ? (previous.lastMessageId ?? "0")
+        : state.dmUnreadMarkerId,
+      readStates: { ...state.readStates, [channel.id]: mark },
+      typing: withoutTyping(state.typing, channel.id, message.author_id),
     };
   });
+  if (mine || !fresh) {
+    return;
+  }
+  if (attentive) {
+    requestAck("dm", channel.id);
+    return;
+  }
+  const state = get(app);
+  const author = displayName(findUser(state, message.author_id), message.author_id);
+  announce(false, {
+    title: channel.is_group ? `${author} — ${dmTitle(state, channel)}` : author,
+    body: messageExcerpt(state, message, NOTIFICATION_EXCERPT),
+    tag: `rcord-dm-${channel.id}`,
+    onActivate: () => void selectDm(channel.id),
+  });
+}
+
+function applyDmUpdate(payload: Record<string, unknown>): void {
+  const messageId = text(payload.id);
+  const content = text(payload.content);
+  if (messageId === null || content === null) {
+    return;
+  }
+  const mentions = Array.isArray(payload.mentions) ? readUsers(payload.mentions) : null;
+  app.update((state) =>
+    patchDmMessage(state, messageId, (message) => ({
+      ...message,
+      content,
+      edited: true,
+      mentions: mentions ?? message.mentions,
+      mention_everyone:
+        typeof payload.mention_everyone === "boolean"
+          ? payload.mention_everyone
+          : message.mention_everyone,
+    })),
+  );
+}
+
+function applyDmDelete(payload: Record<string, unknown>): void {
+  const messageId = text(payload.id);
+  const dmId = text(payload.dm_id);
+  if (messageId === null) {
+    return;
+  }
+  app.update((state) => dropDmMessage(state, messageId));
+  if (dmId !== null && isUnread(get(app).readStates[dmId])) {
+    scheduleReadStateRefresh();
+  }
+}
+
+function applyDmReaction(payload: Record<string, unknown>, added: boolean): void {
+  const messageId = text(payload.message_id);
+  const userId = text(payload.user_id);
+  const emoji = text(payload.emoji);
+  if (messageId === null || userId === null || emoji === null) {
+    return;
+  }
+  app.update((state) =>
+    patchDmMessage(state, messageId, (message) => ({
+      ...message,
+      reactions: withReaction(message.reactions, emoji, added, userId === state.user?.id),
+    })),
+  );
+}
+
+function applyDmPinsUpdate(payload: Record<string, unknown>): void {
+  const messageId = text(payload.message_id);
+  const dmId = text(payload.dm_id);
+  if (messageId === null || dmId === null) {
+    return;
+  }
+  const pinned = payload.pinned === true;
+  app.update((state) => patchDmMessage(state, messageId, (message) => ({ ...message, pinned })));
+  const { dmPinsOpen, activeDmId } = get(app);
+  if (dmPinsOpen && activeDmId === dmId) {
+    void run(() => loadDmPins(dmId));
+  }
+}
+
+function mentionsViewer(state: AppState, message: Message, guildId: Id | null): boolean | null {
+  const userId = state.user?.id;
+  if (userId === undefined) {
+    return false;
+  }
+  if (
+    message.mention_everyone === true ||
+    (message.mentions ?? []).some((user) => user.id === userId)
+  ) {
+    return true;
+  }
+  const roles = message.mention_roles ?? [];
+  if (roles.length === 0) {
+    return false;
+  }
+  if (guildId === null || guildId !== state.activeGuildId) {
+    return null;
+  }
+  const held = state.memberRoles[userId] ?? [];
+  return roles.some((roleId) => held.includes(roleId));
+}
+
+function applyMessageCreate(payload: Record<string, unknown>): void {
+  const message = readMessage(payload);
+  if (message === null) {
+    return;
+  }
+  const guildId = text(payload.guild_id);
+  const channelId = message.channel_id;
+  const before = get(app);
+  const mine = message.author_id === before.user?.id;
+  const active = before.activeChannelId === channelId;
+  const attentive =
+    active &&
+    before.mode === "guild" &&
+    !before.newerAvailable &&
+    isAttentive("channel", channelId);
+  const previous = before.readStates[channelId] ?? emptyMark(guildId);
+  const fresh =
+    previous.lastMessageId === null || compareIds(message.id, previous.lastMessageId) > 0;
+  const mentioned = mine ? false : mentionsViewer(before, message, guildId);
+  app.update((state) => {
+    const mark: ReadMark = {
+      ...previous,
+      guildId: previous.guildId ?? guildId,
+      lastMessageId: latestId(previous.lastMessageId, message.id),
+    };
+    if (mine || attentive) {
+      mark.lastReadId = latestId(mark.lastReadId, message.id);
+      mark.mentionCount = attentive ? 0 : mark.mentionCount;
+    } else if (fresh && mentioned === true) {
+      mark.mentionCount += 1;
+    }
+    const startsUnread =
+      active &&
+      !mine &&
+      !attentive &&
+      fresh &&
+      state.unreadMarkerId === null &&
+      !isUnread(previous);
+    const known = state.messages.some((existing) => existing.id === message.id);
+    const append = active && !known && !state.newerAvailable;
+    return {
+      ...state,
+      messages: append ? [...state.messages, message] : state.messages,
+      unreadMarkerId: startsUnread ? (previous.lastMessageId ?? "0") : state.unreadMarkerId,
+      readStates: { ...state.readStates, [channelId]: mark },
+      typing: withoutTyping(state.typing, channelId, message.author_id),
+    };
+  });
+  if (mine || !fresh) {
+    return;
+  }
+  if (attentive) {
+    requestAck("channel", channelId);
+    return;
+  }
+  if (mentioned === null) {
+    scheduleReadStateRefresh();
+    return;
+  }
+  if (!mentioned) {
+    return;
+  }
+  const state = get(app);
+  const author = displayName(findUser(state, message.author_id), message.author_id);
+  const channel = state.channels.find((entry) => entry.id === channelId);
+  announce(false, {
+    title: channel === undefined ? `${author} vous a mentionné` : `${author} dans #${channel.name}`,
+    body: messageExcerpt(state, message, NOTIFICATION_EXCERPT),
+    tag: `rcord-mention-${channelId}`,
+    onActivate: () => void revealMessage(guildId, channelId, message.id),
+  });
+}
+
+function applyMessageUpdate(payload: Record<string, unknown>): void {
+  const messageId = text(payload.id);
+  const content = text(payload.content);
+  if (messageId === null || content === null) {
+    return;
+  }
+  const mentions = Array.isArray(payload.mentions) ? readUsers(payload.mentions) : null;
+  const roles = Array.isArray(payload.mention_roles)
+    ? payload.mention_roles.filter(api.isId)
+    : null;
+  app.update((state) =>
+    patchMessage(state, messageId, (message) => ({
+      ...message,
+      content,
+      edited: true,
+      mentions: mentions ?? message.mentions,
+      mention_roles: roles ?? message.mention_roles,
+      mention_everyone:
+        typeof payload.mention_everyone === "boolean"
+          ? payload.mention_everyone
+          : message.mention_everyone,
+    })),
+  );
+}
+
+function applyMessageDelete(payload: Record<string, unknown>): void {
+  const messageId = text(payload.id);
+  const channelId = text(payload.channel_id);
+  if (messageId === null) {
+    return;
+  }
+  app.update((state) => dropMessage(state, messageId));
+  if (channelId !== null && isUnread(get(app).readStates[channelId])) {
+    scheduleReadStateRefresh();
+  }
+}
+
+function upsertOverwrite(state: AppState, overwrite: ChannelOverwrite): AppState {
+  const editor = state.overwriteEditor;
+  if (editor === null || editor.channelId !== overwrite.channel_id) {
+    return state;
+  }
+  const others = editor.overwrites.filter((entry) => entry.target_id !== overwrite.target_id);
+  const overwrites =
+    overwrite.allow === 0 && overwrite.deny === 0 ? others : [...others, overwrite];
+  return { ...state, overwriteEditor: { ...editor, overwrites } };
+}
+
+function dropOverwrite(state: AppState, channelId: Id, targetId: Id): AppState {
+  const editor = state.overwriteEditor;
+  if (editor === null || editor.channelId !== channelId) {
+    return state;
+  }
+  return {
+    ...state,
+    overwriteEditor: {
+      ...editor,
+      overwrites: editor.overwrites.filter((entry) => entry.target_id !== targetId),
+    },
+  };
 }
 
 function refreshChannelPermissions(): void {
@@ -1039,10 +2113,17 @@ function dropChannel(guildId: Id, channelId: Id): void {
         existing.parent_id === channelId ? { ...existing, parent_id: null } : existing,
       );
     const voiceChannelId = state.voiceChannelId === channelId ? null : state.voiceChannelId;
+    const readStates = { ...state.readStates };
+    delete readStates[channelId];
+    const typing = { ...state.typing };
+    delete typing[channelId];
+    const overwriteEditor =
+      state.overwriteEditor?.channelId === channelId ? null : state.overwriteEditor;
+    const next = { ...state, channels, voiceChannelId, readStates, typing, overwriteEditor };
     if (state.activeChannelId !== channelId) {
-      return { ...state, channels, voiceChannelId };
+      return next;
     }
-    return { ...state, ...emptyChannelView(null), channels, voiceChannelId, pinsOpen: false };
+    return { ...next, ...emptyChannelView(null), pinsOpen: false };
   });
   const { activeGuildId, activeChannelId, channels } = get(app);
   const fallback = channels.find((channel) => channel.kind === "text");
@@ -1074,10 +2155,17 @@ function forgetGuild(guildId: Id): void {
         voiceStates[userId] = presence;
       }
     }
+    const readStates: Record<Id, ReadMark> = {};
+    for (const [conversationId, mark] of Object.entries(state.readStates)) {
+      if (mark.guildId !== guildId) {
+        readStates[conversationId] = mark;
+      }
+    }
     const next = {
       ...state,
       guilds: state.guilds.filter((guild) => guild.id !== guildId),
       voiceStates,
+      readStates,
       voice: state.voice.guildId === guildId ? idleVoice() : state.voice,
     };
     return state.activeGuildId === guildId
@@ -1159,6 +2247,9 @@ function applyMemberUpdate(payload: Record<string, unknown>): void {
 function applyRoleUpsert(payload: Record<string, unknown>): void {
   const role = readRole(payload);
   const { activeGuildId, user, memberRoles } = get(app);
+  if (role !== null) {
+    scheduleReadStateRefresh();
+  }
   if (role === null || activeGuildId !== role.guild_id) {
     return;
   }
@@ -1186,9 +2277,20 @@ function applyRoleDelete(payload: Record<string, unknown>): void {
   }
 }
 
-function applyOverwriteChange(payload: Record<string, unknown>): void {
+function applyOverwriteChange(payload: Record<string, unknown>, removed: boolean): void {
   const channelId = text(payload.channel_id);
-  if (channelId !== null && channelId === get(app).activeChannelId) {
+  const targetId = text(payload.target_id);
+  if (channelId === null) {
+    return;
+  }
+  const overwrite = removed ? null : readOverwrite(payload);
+  if (overwrite !== null) {
+    app.update((state) => upsertOverwrite(state, overwrite));
+  } else if (removed && targetId !== null) {
+    app.update((state) => dropOverwrite(state, channelId, targetId));
+  }
+  scheduleReadStateRefresh();
+  if (channelId === get(app).activeChannelId) {
     refreshChannelPermissions();
   }
 }
@@ -1199,7 +2301,6 @@ function applyDispatch(event: string, data: unknown): void {
   }
   const payload = data as Record<string, unknown>;
   const id = text(payload.id);
-  const channelId = text(payload.channel_id);
   if (event === "READY") {
     applyReady(payload);
     restoreVoice();
@@ -1234,7 +2335,7 @@ function applyDispatch(event: string, data: unknown): void {
       dropChannel(guildId, id);
     }
   } else if (event === "CHANNEL_OVERWRITE_UPDATE" || event === "CHANNEL_OVERWRITE_DELETE") {
-    applyOverwriteChange(payload);
+    applyOverwriteChange(payload, event === "CHANNEL_OVERWRITE_DELETE");
   } else if (event === "USER_UPDATE") {
     const user = readUser(payload);
     if (user !== null) {
@@ -1258,6 +2359,23 @@ function applyDispatch(event: string, data: unknown): void {
     applyFriendUpdate(payload);
   } else if (event === "DM_MESSAGE_CREATE") {
     applyDmMessage(payload);
+  } else if (event === "DM_MESSAGE_UPDATE") {
+    applyDmUpdate(payload);
+  } else if (event === "DM_MESSAGE_DELETE") {
+    applyDmDelete(payload);
+  } else if (event === "DM_REACTION_ADD") {
+    applyDmReaction(payload, true);
+  } else if (event === "DM_REACTION_REMOVE") {
+    applyDmReaction(payload, false);
+  } else if (event === "DM_PINS_UPDATE") {
+    applyDmPinsUpdate(payload);
+  } else if (event === "TYPING_START") {
+    applyTyping(payload);
+  } else if (event === "MESSAGE_ACK") {
+    const acked = readReadState(payload);
+    if (acked !== null) {
+      mergeReadState(acked);
+    }
   } else if (event === "CHANNEL_CREATE") {
     const channel = readChannel(payload);
     if (channel !== null) {
@@ -1268,47 +2386,27 @@ function applyDispatch(event: string, data: unknown): void {
     if (guild === null) {
       return;
     }
+    const joined: Record<Id, PresenceStatus> = {};
+    for (const entry of entries(payload.presences)) {
+      const parsed = readPresence(entry);
+      if (parsed !== null) {
+        joined[parsed[0]] = parsed[1];
+      }
+    }
     app.update((state) => {
+      const presences = { ...state.presences, ...joined };
       if (state.guilds.some((existing) => existing.id === guild.id)) {
-        return state;
+        return { ...state, presences };
       }
-      return { ...state, guilds: [...state.guilds, guild] };
+      return { ...state, presences, guilds: [...state.guilds, guild] };
     });
+    scheduleReadStateRefresh();
   } else if (event === "MESSAGE_CREATE") {
-    const authorId = text(payload.author_id);
-    if (id === null || channelId === null || authorId === null) {
-      return;
-    }
-    const message: Message = {
-      id,
-      channel_id: channelId,
-      author_id: authorId,
-      content: text(payload.content) ?? "",
-      edited: false,
-      reply_to: text(payload.reply_to),
-      pinned: false,
-      reactions: [],
-    };
-    app.update((state) => {
-      const known = state.messages.some((existing) => existing.id === id);
-      if (state.activeChannelId !== channelId || known) {
-        return state;
-      }
-      return { ...state, messages: [...state.messages, message] };
-    });
+    applyMessageCreate(payload);
   } else if (event === "MESSAGE_UPDATE") {
-    const content = text(payload.content);
-    if (id === null || content === null) {
-      return;
-    }
-    app.update((state) =>
-      patchMessage(state, id, (message) => ({ ...message, content, edited: true })),
-    );
+    applyMessageUpdate(payload);
   } else if (event === "MESSAGE_DELETE") {
-    if (id === null) {
-      return;
-    }
-    app.update((state) => dropMessage(state, id));
+    applyMessageDelete(payload);
   } else if (event === "PRESENCE_UPDATE") {
     const parsed = readPresence(payload);
     if (parsed === null) {
@@ -1352,9 +2450,16 @@ async function reloadState(): Promise<void> {
     await openGuild(guilds[0].id);
   }
   if (activeDmId !== null) {
-    const messages = await api.listDmMessages(activeDmId, null, HISTORY_PAGE);
+    const messages = await api.listDmMessages(activeDmId, {}, HISTORY_PAGE);
     app.update((state) =>
-      state.activeDmId === activeDmId ? { ...state, dmMessages: messages } : state,
+      state.activeDmId === activeDmId
+        ? {
+            ...state,
+            dmMessages: messages,
+            dmHistoryComplete: messages.length < HISTORY_PAGE,
+            dmNewerAvailable: false,
+          }
+        : state,
     );
   }
 }
@@ -1423,7 +2528,7 @@ async function syncGuild(guildId: Id, preferredChannelId: Id | null): Promise<vo
   }
 }
 
-async function openGuild(guildId: Id): Promise<void> {
+async function openGuild(guildId: Id, preferredChannelId: Id | null = null): Promise<void> {
   searchEpoch += 1;
   app.update((state) => ({
     ...state,
@@ -1431,7 +2536,7 @@ async function openGuild(guildId: Id): Promise<void> {
     mode: "guild",
     activeGuildId: guildId,
   }));
-  await syncGuild(guildId, null);
+  await syncGuild(guildId, preferredChannelId);
 }
 
 async function loadPins(channelId: Id): Promise<void> {
@@ -1450,10 +2555,43 @@ async function loadChannelPermissions(channelId: Id): Promise<void> {
   );
 }
 
+function unreadMarker(mark: ReadMark | undefined, unread: boolean): Id | null {
+  return mark !== undefined && unread ? (mark.lastReadId ?? "0") : null;
+}
+
+function withLatest(
+  state: AppState,
+  conversationId: Id,
+  guildId: Id | null,
+  newestId: Id | undefined,
+): Record<Id, ReadMark> {
+  const mark = state.readStates[conversationId];
+  if (newestId === undefined) {
+    return state.readStates;
+  }
+  if (mark !== undefined && latestId(mark.lastMessageId, newestId) === mark.lastMessageId) {
+    return state.readStates;
+  }
+  const base = mark ?? emptyMark(guildId);
+  return { ...state.readStates, [conversationId]: { ...base, lastMessageId: newestId } };
+}
+
+function behindPresent(state: AppState, conversationId: Id, newestId: Id | undefined): boolean {
+  const latest = state.readStates[conversationId]?.lastMessageId ?? null;
+  return latest !== null && newestId !== undefined && compareIds(latest, newestId) > 0;
+}
+
 async function openChannel(channelId: Id): Promise<void> {
-  app.update((state) => ({ ...state, ...emptyChannelView(channelId) }));
+  app.update((state) => {
+    const mark = state.readStates[channelId];
+    return {
+      ...state,
+      ...emptyChannelView(channelId),
+      unreadMarkerId: unreadMarker(mark, isUnread(mark)),
+    };
+  });
   const [messages, access] = await Promise.all([
-    api.listMessages(channelId, null, HISTORY_PAGE),
+    api.listMessages(channelId, {}, HISTORY_PAGE),
     api.channelPermissions(channelId),
   ]);
   app.update((state) =>
@@ -1462,7 +2600,14 @@ async function openChannel(channelId: Id): Promise<void> {
           ...state,
           messages,
           historyComplete: messages.length < HISTORY_PAGE,
+          newerAvailable: false,
           channelPermissions: access.permissions,
+          readStates: withLatest(
+            state,
+            channelId,
+            state.activeGuildId,
+            messages[messages.length - 1]?.id,
+          ),
         }
       : state,
   );
@@ -1471,13 +2616,37 @@ async function openChannel(channelId: Id): Promise<void> {
   }
 }
 
+async function loadNewer(channelId: Id): Promise<void> {
+  const { messages, newerAvailable, activeChannelId } = get(app);
+  const newest = messages[messages.length - 1];
+  if (!newerAvailable || activeChannelId !== channelId || newest === undefined) {
+    return;
+  }
+  const newer = await api.listMessages(channelId, { after: newest.id }, HISTORY_PAGE);
+  app.update((state) => {
+    if (state.activeChannelId !== channelId) {
+      return state;
+    }
+    const known = new Set(state.messages.map((message) => message.id));
+    const merged = [...state.messages, ...newer.filter((message) => !known.has(message.id))];
+    const last = merged[merged.length - 1]?.id;
+    return {
+      ...state,
+      messages: merged,
+      newerAvailable:
+        newer.length >= HISTORY_PAGE ||
+        (newer.length > 0 && behindPresent(state, channelId, last)),
+    };
+  });
+}
+
 async function loadOlder(channelId: Id): Promise<boolean> {
   const { messages, historyComplete, activeChannelId } = get(app);
   const oldest = messages[0];
   if (historyComplete || activeChannelId !== channelId || oldest === undefined) {
     return false;
   }
-  const older = await api.listMessages(channelId, oldest.id, HISTORY_PAGE);
+  const older = await api.listMessages(channelId, { before: oldest.id }, HISTORY_PAGE);
   app.update((state) => {
     if (state.activeChannelId !== channelId) {
       return state;
@@ -1495,6 +2664,7 @@ async function loadOlder(channelId: Id): Promise<boolean> {
 
 async function startSession(token: string, user: User): Promise<void> {
   remember(TOKEN_KEY, token);
+  installAudioUnlock();
   app.update((state) => ({
     ...state,
     token,
@@ -1598,13 +2768,7 @@ export async function selectGuild(guildId: Id): Promise<void> {
 }
 
 export function showHome(): void {
-  app.update((state) => {
-    const dmUnread = { ...state.dmUnread };
-    if (state.activeDmId !== null) {
-      delete dmUnread[state.activeDmId];
-    }
-    return { ...state, mode: "home", profileCard: null, dmUnread };
-  });
+  app.update((state) => ({ ...state, mode: "home", profileCard: null }));
   void run(loadSocial);
 }
 
@@ -1789,59 +2953,307 @@ export async function loadOlderMessages(): Promise<void> {
   }
 }
 
+export async function loadNewerMessages(): Promise<void> {
+  const channelId = get(app).activeChannelId;
+  if (channelId !== null) {
+    await run(() => loadNewer(channelId));
+  }
+}
+
+export async function showLatestMessages(): Promise<void> {
+  const channelId = get(app).activeChannelId;
+  if (channelId !== null) {
+    await run(() => openChannel(channelId));
+  }
+}
+
+function highlight(kind: ConversationKind, messageId: Id | null): void {
+  app.update((state) =>
+    kind === "channel"
+      ? { ...state, highlightedMessageId: messageId }
+      : { ...state, dmHighlightedMessageId: messageId },
+  );
+  if (highlightTimer !== null) {
+    clearTimeout(highlightTimer);
+    highlightTimer = null;
+  }
+  if (messageId === null) {
+    return;
+  }
+  highlightTimer = setTimeout(() => {
+    highlightTimer = null;
+    app.update((state) => ({
+      ...state,
+      highlightedMessageId:
+        state.highlightedMessageId === messageId ? null : state.highlightedMessageId,
+      dmHighlightedMessageId:
+        state.dmHighlightedMessageId === messageId ? null : state.dmHighlightedMessageId,
+    }));
+  }, HIGHLIGHT_MS);
+}
+
+function detachedWindow(
+  state: AppState,
+  conversationId: Id,
+  listed: Array<{ id: Id }>,
+  messageId: Id,
+): { historyComplete: boolean; newerAvailable: boolean } {
+  const index = listed.findIndex((message) => message.id === messageId);
+  const last = listed[listed.length - 1]?.id;
+  const mark = state.readStates[conversationId];
+  const following = index < 0 ? 0 : listed.length - 1 - index;
+  const newerAvailable =
+    mark === undefined || mark.lastMessageId === null
+      ? following > 0
+      : behindPresent(state, conversationId, last);
+  return { historyComplete: index === 0, newerAvailable };
+}
+
 export async function jumpToMessage(channelId: Id, messageId: Id): Promise<void> {
   await run(async () => {
-    if (get(app).activeChannelId !== channelId) {
-      await openChannel(channelId);
-    }
-    let pages = 0;
-    while (
-      pages < JUMP_MAX_PAGES &&
-      get(app).activeChannelId === channelId &&
-      !get(app).messages.some((message) => message.id === messageId)
-    ) {
-      pages += 1;
-      if (!(await loadOlder(channelId))) {
-        break;
+    const current = get(app);
+    const loaded =
+      current.activeChannelId === channelId &&
+      current.messages.some((message) => message.id === messageId);
+    if (!loaded) {
+      const switching = current.activeChannelId !== channelId;
+      if (switching) {
+        app.update((state) => {
+          const mark = state.readStates[channelId];
+          return {
+            ...state,
+            ...emptyChannelView(channelId),
+            unreadMarkerId: unreadMarker(mark, isUnread(mark)),
+          };
+        });
+      }
+      const [around, access] = await Promise.all([
+        api.listMessages(channelId, { around: messageId }, HISTORY_PAGE),
+        switching ? api.channelPermissions(channelId) : Promise.resolve(null),
+      ]);
+      app.update((state) => {
+        if (state.activeChannelId !== channelId) {
+          return state;
+        }
+        return {
+          ...state,
+          ...detachedWindow(state, channelId, around, messageId),
+          messages: around,
+          channelPermissions: access === null ? state.channelPermissions : access.permissions,
+        };
+      });
+      if (switching && get(app).pinsOpen && get(app).activeChannelId === channelId) {
+        await loadPins(channelId);
       }
     }
-    app.update((state) => {
-      const found =
-        state.activeChannelId === channelId &&
-        state.messages.some((message) => message.id === messageId);
-      return { ...state, highlightedMessageId: found ? messageId : null };
-    });
-    setTimeout(() => {
-      app.update((state) =>
-        state.highlightedMessageId === messageId
-          ? { ...state, highlightedMessageId: null }
-          : state,
-      );
-    }, HIGHLIGHT_MS);
+    const after = get(app);
+    const found =
+      after.activeChannelId === channelId &&
+      after.messages.some((message) => message.id === messageId);
+    highlight("channel", found ? messageId : null);
   });
+}
+
+async function revealMessage(guildId: Id | null, channelId: Id, messageId: Id): Promise<void> {
+  await run(async () => {
+    const state = get(app);
+    if (guildId !== null && state.activeGuildId !== guildId) {
+      if (!state.guilds.some((guild) => guild.id === guildId)) {
+        return;
+      }
+      await openGuild(guildId, channelId);
+    } else if (state.mode !== "guild") {
+      app.update((current) => ({ ...current, mode: "guild" }));
+    }
+  });
+  if (get(app).mode === "guild") {
+    await jumpToMessage(channelId, messageId);
+  }
+}
+
+export async function openChannelLink(channelId: Id): Promise<void> {
+  const state = get(app);
+  const channel = state.channels.find((entry) => entry.id === channelId);
+  if (channel === undefined || channel.kind !== "text") {
+    return;
+  }
+  if (state.mode !== "guild") {
+    app.update((current) => ({ ...current, mode: "guild" }));
+  }
+  await selectChannel(channelId);
+}
+
+export function acknowledgeChannel(): void {
+  const { activeChannelId: channelId, readStates, newerAvailable, mode } = get(app);
+  if (channelId === null || mode !== "guild" || newerAvailable) {
+    return;
+  }
+  const mark = readStates[channelId];
+  if (mark === undefined || !isUnread(mark) || !claimAck("channel", channelId, mark)) {
+    return;
+  }
+  app.update((state) => markRead(state, channelId));
+  requestAck("channel", channelId);
+}
+
+export async function markChannelRead(): Promise<void> {
+  const channelId = get(app).activeChannelId;
+  if (channelId === null) {
+    return;
+  }
+  app.update((state) => ({ ...markRead(state, channelId), unreadMarkerId: null }));
+  await sendAck("channel", channelId);
+}
+
+export function notifyTyping(): void {
+  const channelId = get(app).activeChannelId;
+  if (channelId !== null) {
+    void api.sendTyping(channelId).catch(() => undefined);
+  }
+}
+
+function uploadFailure(failure: unknown): string {
+  if (failure instanceof api.ApiError) {
+    if (failure.status === 413) {
+      return "Fichier trop volumineux (10 Mio au maximum)";
+    }
+    if (failure.status === 403) {
+      return "Vous n'avez pas la permission de joindre des fichiers ici";
+    }
+    if (failure.status === 429) {
+      return "Trop d'envois, réessayez dans un instant";
+    }
+    if (failure.status === api.UPLOAD_ABORTED) {
+      return "Envoi annulé";
+    }
+  }
+  return describe(failure);
+}
+
+export function startUpload(
+  target: UploadTarget,
+  file: File,
+  onProgress: (fraction: number) => void,
+): UploadTask {
+  const refused = (error: string): UploadTask => ({
+    done: Promise.resolve({ attachment: null, error }),
+    abort: () => undefined,
+  });
+  if (file.size === 0) {
+    return refused("Fichier vide");
+  }
+  if (file.size > api.UPLOAD_MAX_BYTES) {
+    return refused("Fichier trop volumineux (10 Mio au maximum)");
+  }
+  let handle: api.UploadHandle;
+  try {
+    handle = api.uploadFile(target, file, onProgress);
+  } catch (failure) {
+    return refused(describe(failure));
+  }
+  const done = handle.done.then(
+    (uploaded): UploadOutcome => {
+      const attachment = readAttachment(uploaded);
+      return attachment === null
+        ? { attachment: null, error: "Réponse illisible du serveur" }
+        : { attachment, error: null };
+    },
+    (failure: unknown): UploadOutcome => {
+      if (failure instanceof api.ApiError && failure.status === 401 && get(app).token !== null) {
+        dropSession("Session expirée, reconnectez-vous");
+      }
+      return { attachment: null, error: uploadFailure(failure) };
+    },
+  );
+  return { done, abort: handle.abort };
+}
+
+export function discardUpload(attachmentId: Id): void {
+  void api.deleteUpload(attachmentId).catch(() => undefined);
+}
+
+export async function refreshAttachments(messageId: Id): Promise<boolean> {
+  const target = findMessage(get(app), messageId);
+  if (target === null) {
+    return false;
+  }
+  try {
+    const listed = readAttachments(await api.listAttachments(target.channel_id, messageId));
+    app.update((state) =>
+      patchMessage(state, messageId, (message) => ({ ...message, attachments: listed })),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchReactors(messageId: Id, emoji: string): Promise<Reactors | null> {
+  const target = findMessage(get(app), messageId);
+  if (target === null) {
+    return null;
+  }
+  try {
+    const listed = await api.listReactionUsers(target.channel_id, messageId, emoji);
+    return describeReactors(listed);
+  } catch {
+    return null;
+  }
+}
+
+function describeReactors(listed: api.ReactionUsers): Reactors {
+  const state = get(app);
+  const users = readUsers(listed.users);
+  return {
+    count: Math.max(count(listed.count), users.length),
+    names: users.map((user) => displayName(findUser(state, user.id) ?? user)),
+  };
 }
 
 export function setReplyTarget(message: Message | null): void {
   app.update((state) => ({ ...state, replyTo: message }));
 }
 
-export async function postMessage(content: string): Promise<boolean> {
+function withOwnMessage(
+  state: AppState,
+  conversationId: Id,
+  guildId: Id | null,
+  messageId: Id,
+): Record<Id, ReadMark> {
+  const mark = state.readStates[conversationId] ?? emptyMark(guildId);
+  return {
+    ...state.readStates,
+    [conversationId]: {
+      ...mark,
+      lastMessageId: latestId(mark.lastMessageId, messageId),
+      lastReadId: latestId(mark.lastReadId, messageId),
+      unreadCount: mark.guildId === null && guildId === null ? 0 : mark.unreadCount,
+    },
+  };
+}
+
+export async function postMessage(content: string, attachmentIds: Id[] = []): Promise<boolean> {
   const { activeChannelId: channelId, replyTo } = get(app);
-  const body = content.trim();
-  if (channelId === null || body === "") {
+  const body = tokenizeMentions(content.trim(), mentionDirectory(get(app)));
+  if (channelId === null || (body === "" && attachmentIds.length === 0)) {
     return false;
   }
   const replyId = replyTo !== null && replyTo.channel_id === channelId ? replyTo.id : null;
   const outcome = await run(async () => {
-    const message = await api.sendMessage(channelId, body, replyId);
+    const message = await api.sendMessage(channelId, body, replyId, attachmentIds);
     app.update((state) => {
       const known = state.messages.some((existing) => existing.id === message.id);
       const replyTo = state.replyTo?.id === replyId ? null : state.replyTo;
-      if (state.activeChannelId !== channelId || known) {
-        return { ...state, replyTo };
+      const readStates = withOwnMessage(state, channelId, state.activeGuildId, message.id);
+      if (state.activeChannelId !== channelId || known || state.newerAvailable) {
+        return { ...state, replyTo, readStates };
       }
-      return { ...state, replyTo, messages: [...state.messages, message] };
+      return { ...state, replyTo, readStates, messages: [...state.messages, message] };
     });
+    const { newerAvailable, activeChannelId } = get(app);
+    if (newerAvailable && activeChannelId === channelId) {
+      await openChannel(channelId);
+    }
     return true;
   });
   return outcome === true;
@@ -1849,14 +3261,21 @@ export async function postMessage(content: string): Promise<boolean> {
 
 export async function reviseMessage(messageId: Id, content: string): Promise<boolean> {
   const target = findMessage(get(app), messageId);
-  const body = content.trim();
-  if (target === null || body === "") {
+  const body = tokenizeMentions(content.trim(), mentionDirectory(get(app)));
+  if (target === null || (body === "" && (target.attachments ?? []).length === 0)) {
     return false;
   }
   const outcome = await run(async () => {
-    await api.editMessage(target.channel_id, messageId, body);
+    const updated = await api.editMessage(target.channel_id, messageId, body);
     app.update((state) =>
-      patchMessage(state, messageId, (message) => ({ ...message, content: body, edited: true })),
+      patchMessage(state, messageId, (message) => ({
+        ...message,
+        content: updated?.content ?? body,
+        edited: true,
+        mentions: updated?.mentions ?? message.mentions,
+        mention_roles: updated?.mention_roles ?? message.mention_roles,
+        mention_everyone: updated?.mention_everyone ?? message.mention_everyone,
+      })),
     );
     return true;
   });
@@ -2053,22 +3472,28 @@ export async function blockFriend(userId: Id): Promise<void> {
 
 async function openDm(channel: DmChannel): Promise<void> {
   app.update((state) => {
-    const dmUnread = { ...state.dmUnread };
-    delete dmUnread[channel.id];
     const known = state.dms.some((existing) => existing.id === channel.id);
+    const mark = state.readStates[channel.id];
     return {
       ...state,
       mode: "home",
       profileCard: null,
       dms: known ? state.dms : [channel, ...state.dms],
-      activeDmId: channel.id,
-      dmMessages: [],
-      dmUnread,
+      ...emptyDmConversation(channel.id),
+      dmUnreadMarkerId: unreadMarker(mark, (mark?.unreadCount ?? 0) > 0),
     };
   });
-  const messages = await api.listDmMessages(channel.id, null, HISTORY_PAGE);
+  const messages = await api.listDmMessages(channel.id, {}, HISTORY_PAGE);
   app.update((state) =>
-    state.activeDmId === channel.id ? { ...state, dmMessages: messages } : state,
+    state.activeDmId === channel.id
+      ? {
+          ...state,
+          dmMessages: messages,
+          dmHistoryComplete: messages.length < HISTORY_PAGE,
+          dmNewerAvailable: false,
+          readStates: withLatest(state, channel.id, null, messages[messages.length - 1]?.id),
+        }
+      : state,
   );
 }
 
@@ -2102,27 +3527,366 @@ export async function selectDm(dmId: Id): Promise<void> {
 }
 
 export function showFriends(): void {
-  app.update((state) => ({ ...state, mode: "home", activeDmId: null, dmMessages: [] }));
+  app.update((state) => ({ ...state, mode: "home", ...emptyDmConversation(null) }));
 }
 
-export async function postDirectMessage(content: string): Promise<boolean> {
-  const dmId = get(app).activeDmId;
-  const body = content.trim();
-  if (dmId === null || body === "") {
+export function setDmReplyTarget(message: DmMessage | null): void {
+  app.update((state) => ({ ...state, dmReplyTo: message }));
+}
+
+export async function postDirectMessage(
+  content: string,
+  attachmentIds: Id[] = [],
+): Promise<boolean> {
+  const { activeDmId: dmId, dmReplyTo } = get(app);
+  const body = tokenizeMentions(content.trim(), dmMentionDirectory(get(app)));
+  if (dmId === null || (body === "" && attachmentIds.length === 0)) {
     return false;
   }
+  const replyId = dmReplyTo !== null && dmReplyTo.dm_id === dmId ? dmReplyTo.id : null;
   const outcome = await run(async () => {
-    const message = await api.sendDmMessage(dmId, body);
+    const message = await api.sendDmMessage(dmId, body, replyId, attachmentIds);
     app.update((state) => {
       const known = state.dmMessages.some((existing) => existing.id === message.id);
-      if (state.activeDmId !== dmId || known) {
-        return state;
+      const dmReplyTo = state.dmReplyTo?.id === replyId ? null : state.dmReplyTo;
+      const readStates = withOwnMessage(state, dmId, null, message.id);
+      if (state.activeDmId !== dmId || known || state.dmNewerAvailable) {
+        return { ...state, dmReplyTo, readStates };
       }
-      return { ...state, dmMessages: [...state.dmMessages, message] };
+      return { ...state, dmReplyTo, readStates, dmMessages: [...state.dmMessages, message] };
     });
+    const { dmNewerAvailable, dms } = get(app);
+    const channel = dms.find((entry) => entry.id === dmId);
+    if (dmNewerAvailable && channel !== undefined && get(app).activeDmId === dmId) {
+      await openDm(channel);
+    }
     return true;
   });
   return outcome === true;
+}
+
+export async function reviseDirectMessage(messageId: Id, content: string): Promise<boolean> {
+  const target = findDmMessage(get(app), messageId);
+  const body = tokenizeMentions(content.trim(), dmMentionDirectory(get(app)));
+  if (target === null || (body === "" && (target.attachments ?? []).length === 0)) {
+    return false;
+  }
+  const outcome = await run(async () => {
+    const updated = await api.editDmMessage(target.dm_id, messageId, body);
+    app.update((state) =>
+      patchDmMessage(state, messageId, (message) => ({
+        ...message,
+        content: updated?.content ?? body,
+        edited: true,
+        mentions: updated?.mentions ?? message.mentions,
+        mention_everyone: updated?.mention_everyone ?? message.mention_everyone,
+      })),
+    );
+    return true;
+  });
+  return outcome === true;
+}
+
+export async function removeDirectMessage(messageId: Id): Promise<boolean> {
+  const target = findDmMessage(get(app), messageId);
+  if (target === null) {
+    return false;
+  }
+  const outcome = await run(async () => {
+    await api.deleteDmMessage(target.dm_id, messageId);
+    app.update((state) => dropDmMessage(state, messageId));
+    return true;
+  });
+  return outcome === true;
+}
+
+export async function toggleDmReaction(messageId: Id, emoji: string): Promise<void> {
+  const target = findDmMessage(get(app), messageId);
+  if (target === null) {
+    return;
+  }
+  const active = (target.reactions ?? []).some((entry) => entry.emoji === emoji && entry.me);
+  await run(async () => {
+    const listed = active
+      ? await api.removeDmReaction(target.dm_id, messageId, emoji)
+      : await api.addDmReaction(target.dm_id, messageId, emoji);
+    const reactions = readReactions(listed);
+    app.update((state) =>
+      patchDmMessage(state, messageId, (message) => ({ ...message, reactions })),
+    );
+  });
+}
+
+async function loadDmPins(dmId: Id): Promise<void> {
+  const dmPins = await api.listDmPins(dmId);
+  app.update((state) =>
+    state.activeDmId === dmId && state.dmPinsOpen ? { ...state, dmPins } : state,
+  );
+}
+
+export async function toggleDmPin(messageId: Id): Promise<void> {
+  const target = findDmMessage(get(app), messageId);
+  if (target === null) {
+    return;
+  }
+  const pinned = target.pinned !== true;
+  await run(async () => {
+    await api.setDmPinned(target.dm_id, messageId, pinned);
+    app.update((state) => patchDmMessage(state, messageId, (message) => ({ ...message, pinned })));
+    const { dmPinsOpen, activeDmId } = get(app);
+    if (dmPinsOpen && activeDmId === target.dm_id) {
+      await loadDmPins(target.dm_id);
+    }
+  });
+}
+
+export async function openDmPins(): Promise<void> {
+  const dmId = get(app).activeDmId;
+  if (dmId === null) {
+    return;
+  }
+  app.update((state) => ({ ...state, dmPinsOpen: true, dmPins: [] }));
+  await run(() => loadDmPins(dmId));
+}
+
+export function closeDmPins(): void {
+  app.update((state) => ({ ...state, dmPinsOpen: false, dmPins: [] }));
+}
+
+export async function loadOlderDmMessages(): Promise<void> {
+  const { activeDmId: dmId, dmMessages, dmHistoryComplete } = get(app);
+  const oldest = dmMessages[0];
+  if (dmId === null || dmHistoryComplete || oldest === undefined) {
+    return;
+  }
+  await run(async () => {
+    const older = await api.listDmMessages(dmId, { before: oldest.id }, HISTORY_PAGE);
+    app.update((state) => {
+      if (state.activeDmId !== dmId) {
+        return state;
+      }
+      const known = new Set(state.dmMessages.map((message) => message.id));
+      const fresh = older.filter((message) => !known.has(message.id));
+      return {
+        ...state,
+        dmMessages: [...fresh, ...state.dmMessages],
+        dmHistoryComplete: older.length < HISTORY_PAGE,
+      };
+    });
+  });
+}
+
+export async function loadNewerDmMessages(): Promise<void> {
+  const { activeDmId: dmId, dmMessages, dmNewerAvailable } = get(app);
+  const newest = dmMessages[dmMessages.length - 1];
+  if (dmId === null || !dmNewerAvailable || newest === undefined) {
+    return;
+  }
+  await run(async () => {
+    const newer = await api.listDmMessages(dmId, { after: newest.id }, HISTORY_PAGE);
+    app.update((state) => {
+      if (state.activeDmId !== dmId) {
+        return state;
+      }
+      const known = new Set(state.dmMessages.map((message) => message.id));
+      const merged = [...state.dmMessages, ...newer.filter((message) => !known.has(message.id))];
+      const last = merged[merged.length - 1]?.id;
+      return {
+        ...state,
+        dmMessages: merged,
+        dmNewerAvailable:
+          newer.length >= HISTORY_PAGE || (newer.length > 0 && behindPresent(state, dmId, last)),
+      };
+    });
+  });
+}
+
+export async function showLatestDmMessages(): Promise<void> {
+  const { activeDmId, dms } = get(app);
+  const channel = dms.find((entry) => entry.id === activeDmId);
+  if (channel !== undefined) {
+    await run(() => openDm(channel));
+  }
+}
+
+export async function jumpToDmMessage(messageId: Id): Promise<void> {
+  await run(async () => {
+    const { activeDmId: dmId, dmMessages } = get(app);
+    if (dmId === null) {
+      return;
+    }
+    if (!dmMessages.some((message) => message.id === messageId)) {
+      const around = await api.listDmMessages(dmId, { around: messageId }, HISTORY_PAGE);
+      app.update((state) => {
+        if (state.activeDmId !== dmId) {
+          return state;
+        }
+        const span = detachedWindow(state, dmId, around, messageId);
+        return {
+          ...state,
+          dmMessages: around,
+          dmHistoryComplete: span.historyComplete,
+          dmNewerAvailable: span.newerAvailable,
+        };
+      });
+    }
+    const after = get(app);
+    const found =
+      after.activeDmId === dmId && after.dmMessages.some((message) => message.id === messageId);
+    highlight("dm", found ? messageId : null);
+  });
+}
+
+export function acknowledgeDm(): void {
+  const { activeDmId: dmId, readStates, dmNewerAvailable, mode } = get(app);
+  if (dmId === null || mode !== "home" || dmNewerAvailable) {
+    return;
+  }
+  const mark = readStates[dmId];
+  if (mark === undefined || (mark.unreadCount === 0 && !isUnread(mark))) {
+    return;
+  }
+  if (!claimAck("dm", dmId, mark)) {
+    return;
+  }
+  app.update((state) => markRead(state, dmId));
+  requestAck("dm", dmId);
+}
+
+export async function markDmRead(): Promise<void> {
+  const dmId = get(app).activeDmId;
+  if (dmId === null) {
+    return;
+  }
+  app.update((state) => ({ ...markRead(state, dmId), dmUnreadMarkerId: null }));
+  await sendAck("dm", dmId);
+}
+
+export function notifyDmTyping(): void {
+  const dmId = get(app).activeDmId;
+  if (dmId !== null) {
+    void api.sendDmTyping(dmId).catch(() => undefined);
+  }
+}
+
+export async function refreshDmAttachments(messageId: Id): Promise<boolean> {
+  const target = findDmMessage(get(app), messageId);
+  if (target === null) {
+    return false;
+  }
+  try {
+    const listed = readAttachments(await api.listDmAttachments(target.dm_id, messageId));
+    app.update((state) =>
+      patchDmMessage(state, messageId, (message) => ({ ...message, attachments: listed })),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchDmReactors(messageId: Id, emoji: string): Promise<Reactors | null> {
+  const target = findDmMessage(get(app), messageId);
+  if (target === null) {
+    return null;
+  }
+  try {
+    return describeReactors(await api.listDmReactionUsers(target.dm_id, messageId, emoji));
+  } catch {
+    return null;
+  }
+}
+
+export async function openOverwriteEditor(channelId: Id): Promise<void> {
+  app.update((state) => ({
+    ...state,
+    overwriteEditor: { channelId, loading: true, overwrites: [] },
+  }));
+  const listed = await run(() => api.listOverwrites(channelId));
+  app.update((state) => {
+    if (state.overwriteEditor?.channelId !== channelId) {
+      return state;
+    }
+    const overwrites: ChannelOverwrite[] = [];
+    for (const entry of entries(listed)) {
+      const payload = record(entry);
+      const overwrite = payload === null ? null : readOverwrite(payload);
+      if (overwrite !== null) {
+        overwrites.push(overwrite);
+      }
+    }
+    return { ...state, overwriteEditor: { channelId, loading: false, overwrites } };
+  });
+}
+
+export function closeOverwriteEditor(): void {
+  app.update((state) => ({ ...state, overwriteEditor: null }));
+}
+
+export async function saveOverwrite(
+  channelId: Id,
+  targetId: Id,
+  targetKind: OverwriteTarget,
+  allow: number,
+  deny: number,
+): Promise<boolean> {
+  const outcome = await run(async () => {
+    const saved = await api.putOverwrite(channelId, targetId, targetKind, allow, deny);
+    const overwrite: ChannelOverwrite = {
+      channel_id: channelId,
+      target_id: targetId,
+      target_kind: targetKind,
+      allow: count(saved?.allow ?? allow),
+      deny: count(saved?.deny ?? deny),
+    };
+    app.update((state) => upsertOverwrite(state, overwrite));
+    return true;
+  });
+  if (outcome === true && get(app).activeChannelId === channelId) {
+    refreshChannelPermissions();
+  }
+  return outcome === true;
+}
+
+export async function resetOverwrite(channelId: Id, targetId: Id): Promise<boolean> {
+  const outcome = await run(async () => {
+    await api.deleteOverwrite(channelId, targetId);
+    app.update((state) => dropOverwrite(state, channelId, targetId));
+    return true;
+  });
+  if (outcome === true && get(app).activeChannelId === channelId) {
+    refreshChannelPermissions();
+  }
+  return outcome === true;
+}
+
+export async function enableNotifications(): Promise<void> {
+  const permission = await requestNotificationPermission();
+  app.update((state) => {
+    const notifications: NotificationSettings = {
+      permission,
+      desktop: true,
+      sound: state.notifications.sound,
+    };
+    savePreferences({ desktop: notifications.desktop, sound: notifications.sound });
+    return { ...state, notifications };
+  });
+}
+
+export function setNotificationPreference(key: "desktop" | "sound", enabled: boolean): void {
+  app.update((state) => {
+    const notifications: NotificationSettings = {
+      permission: notificationPermission(),
+      desktop: key === "desktop" ? enabled : state.notifications.desktop,
+      sound: key === "sound" ? enabled : state.notifications.sound,
+    };
+    savePreferences({ desktop: notifications.desktop, sound: notifications.sound });
+    return { ...state, notifications };
+  });
+}
+
+export function testNotificationSound(): Promise<boolean> {
+  return previewChime();
 }
 
 export async function saveRole(roleId: Id | null, spec: RoleSpec): Promise<Role | null> {

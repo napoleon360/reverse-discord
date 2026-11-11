@@ -1,42 +1,66 @@
+use super::mentions;
 use super::roles::{channel_access, ChannelAccess};
+use super::uploads::present_grouped;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
-use crate::gateway::dispatcher::{GatewayEvent, Scope};
+use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
+use crate::storage::local_fs;
 use axum::extract::{Path, Query, State};
 use axum::Json;
-use rcord_db::repos::{messages, reactions};
-use rcord_proto::gateway::{GatewayFrame, MessageCreate, MessageDelete, MessageUpdate};
-use rcord_proto::ids::MessageId;
-use rcord_proto::rest::{Channel, CreateMessageRequest, Message};
+use rcord_db::repos::messages::NewMessage;
+use rcord_db::repos::{attachments, mentions as mention_rows, messages, reactions};
+use rcord_proto::gateway::{
+    MessageCreate, MessageDelete, MessageUpdate, TypingStartEvent, MESSAGE_CREATE, MESSAGE_DELETE,
+    MESSAGE_UPDATE, TYPING_START,
+};
+use rcord_proto::ids::{AttachmentId, MessageId, UserId};
+use rcord_proto::rest::{
+    AroundMessagesQuery, Channel, CreateMessageRequest, HistoryWindow, Message,
+    MAX_ATTACHMENTS_PER_MESSAGE,
+};
 use rcord_proto::Permissions;
-use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 const CONTENT_MAX_CHARS: usize = 4000;
 pub(super) const SEND_LIMIT: u32 = 20;
 pub(super) const SEND_WINDOW: Duration = Duration::from_secs(10);
+pub(super) const TYPING_LIMIT: u32 = 10;
+pub(super) const TYPING_WINDOW: Duration = Duration::from_secs(10);
+pub(super) const FOREIGN_ATTACHMENT: &str =
+    "attachment_ids must name uploads of yours that are not attached to a message yet";
 
-#[derive(Deserialize)]
-pub struct HistoryQuery {
-    pub before: Option<u64>,
-    #[serde(default = "default_limit")]
-    pub limit: i64,
-}
-
-fn default_limit() -> i64 {
-    50
-}
-
-pub(super) fn validated_content(raw: &str) -> AppResult<String> {
+pub(super) fn validated_content(raw: &str, attachments: usize) -> AppResult<String> {
     let content = raw.trim();
-    if (1..=CONTENT_MAX_CHARS).contains(&content.chars().count()) {
+    let minimum = usize::from(attachments == 0);
+    if (minimum..=CONTENT_MAX_CHARS).contains(&content.chars().count()) {
         Ok(content.to_string())
     } else {
         Err(AppError::BadRequest(format!(
-            "content must contain between 1 and {CONTENT_MAX_CHARS} characters"
+            "content must contain between 1 and {CONTENT_MAX_CHARS} characters, or come with an attachment"
         )))
     }
+}
+
+pub(super) fn validated_attachments(requested: &[AttachmentId]) -> AppResult<Vec<AttachmentId>> {
+    let mut distinct: Vec<AttachmentId> = Vec::with_capacity(requested.len());
+    for id in requested {
+        if !distinct.contains(id) {
+            distinct.push(*id);
+        }
+    }
+    if distinct.len() > MAX_ATTACHMENTS_PER_MESSAGE {
+        return Err(AppError::BadRequest(format!(
+            "a message cannot hold more than {MAX_ATTACHMENTS_PER_MESSAGE} attachments"
+        )));
+    }
+    Ok(distinct)
+}
+
+pub(super) fn history_window(query: &AroundMessagesQuery) -> AppResult<HistoryWindow> {
+    query.window().ok_or_else(|| {
+        AppError::BadRequest("only one of around, before and after can be given".into())
+    })
 }
 
 pub(super) async fn channel_message(
@@ -50,34 +74,46 @@ pub(super) async fn channel_message(
         .ok_or(AppError::NotFound)
 }
 
-fn dispatch<T: Serialize>(state: &AppState, channel: &Channel, seq: u64, event: &str, payload: T) {
-    let frame = GatewayFrame::dispatch(
-        seq,
+pub(super) async fn hydrate(
+    state: &AppState,
+    listed: &mut [Message],
+    viewer: UserId,
+) -> AppResult<()> {
+    let pool = &state.db.pool;
+    reactions::attach(pool, listed, viewer).await?;
+    mention_rows::attach(pool, listed).await?;
+    let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
+    let mut files = present_grouped(state, attachments::for_messages(pool, &ids).await?);
+    for message in listed {
+        message.attachments = files.remove(&message.id).unwrap_or_default();
+    }
+    Ok(())
+}
+
+fn announce<T: serde::Serialize>(state: &AppState, channel: &Channel, event: &str, payload: &T) {
+    let _ = state.events.send(GatewayEvent::channel(
+        channel.guild_id,
+        channel.id,
         event,
-        serde_json::to_value(payload).unwrap_or_default(),
-    );
-    let _ = state.events.send(GatewayEvent {
-        scope: Scope::Channel {
-            guild_id: channel.guild_id,
-            channel_id: channel.id,
-        },
-        frame,
-    });
+        GatewayEvent::payload(payload),
+    ));
 }
 
 pub async fn list(
     State(state): State<AppState>,
     user: AuthUser,
     Path(channel_id): Path<u64>,
-    Query(q): Query<HistoryQuery>,
+    Query(query): Query<AroundMessagesQuery>,
 ) -> AppResult<Json<Vec<Message>>> {
     let ChannelAccess { channel, .. } = channel_access(&state, channel_id, user.id).await?;
-    let before = q.before.map(MessageId::from_u64);
-    let mut list =
-        messages::list_before(&state.db.pool, channel.id, before, q.limit.clamp(1, 100)).await?;
-    list.reverse();
-    reactions::attach(&state.db.pool, &mut list, user.id).await?;
-    Ok(Json(list))
+    let window = history_window(&query)?;
+    if let HistoryWindow::Around(anchor) = window {
+        channel_message(&state, &channel, anchor.as_u64()).await?;
+    }
+    let mut listed =
+        messages::history(&state.db.pool, channel.id, window, query.bounded_limit()).await?;
+    hydrate(&state, &mut listed, user.id).await?;
+    Ok(Json(listed))
 }
 
 pub async fn create(
@@ -89,8 +125,12 @@ pub async fn create(
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
     let access = channel_access(&state, channel_id, user.id).await?;
     access.require(Permissions::SEND_MESSAGES)?;
-    let channel = access.channel;
-    let content = validated_content(&body.content)?;
+    let attachment_ids = validated_attachments(&body.attachment_ids)?;
+    if !attachment_ids.is_empty() {
+        access.require(Permissions::ATTACH_FILES)?;
+    }
+    let content = validated_content(&body.content, attachment_ids.len())?;
+    let ChannelAccess { channel, granted } = access;
     if let Some(reply_to) = body.reply_to {
         let target = messages::get(&state.db.pool, reply_to).await?;
         if !target.is_some_and(|target| target.channel_id == channel.id) {
@@ -99,30 +139,32 @@ pub async fn create(
             ));
         }
     }
-    let msg = Message {
-        id: state.next_id().await,
-        channel_id: channel.id,
-        author_id: user.id,
-        content,
-        edited: false,
+    let found = mentions::in_channel(&state, &channel, granted, &content).await?;
+    let notified = mentions::notified(&state, &channel, user.id, &found).await?;
+    let mut msg = Message {
         reply_to: body.reply_to,
-        pinned: false,
-        reactions: Vec::new(),
+        mention_everyone: found.mention_everyone(),
+        mentions: found.users,
+        mention_roles: found.role_ids,
+        ..Message::plain(state.next_id().await, channel.id, user.id, found.content)
     };
-    messages::insert(&state.db.pool, &msg).await?;
-    dispatch(
+    let draft = NewMessage {
+        message: &msg,
+        attachment_ids: &attachment_ids,
+        notified: &notified,
+    };
+    if !messages::create(&state.db.pool, &draft).await? {
+        return Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into()));
+    }
+    let stored = attachments::for_messages(&state.db.pool, &[msg.id]).await?;
+    msg.attachments = present_grouped(&state, stored)
+        .remove(&msg.id)
+        .unwrap_or_default();
+    announce(
         &state,
         &channel,
-        msg.id.as_u64(),
-        "MESSAGE_CREATE",
-        MessageCreate {
-            id: msg.id,
-            channel_id: msg.channel_id,
-            guild_id: Some(channel.guild_id),
-            author_id: msg.author_id,
-            content: msg.content.clone(),
-            reply_to: msg.reply_to,
-        },
+        MESSAGE_CREATE,
+        &MessageCreate::new(channel.guild_id, &msg),
     );
     Ok(Json(msg))
 }
@@ -132,28 +174,35 @@ pub async fn edit(
     user: AuthUser,
     Path((channel_id, message_id)): Path<(u64, u64)>,
     Json(body): Json<CreateMessageRequest>,
-) -> AppResult<&'static str> {
-    let ChannelAccess { channel, .. } = channel_access(&state, channel_id, user.id).await?;
+) -> AppResult<Json<Message>> {
+    let ChannelAccess { channel, granted } = channel_access(&state, channel_id, user.id).await?;
     let msg = channel_message(&state, &channel, message_id).await?;
     if msg.author_id != user.id {
         return Err(AppError::Forbidden);
     }
-    let content = validated_content(&body.content)?;
-    messages::edit(&state.db.pool, msg.id, &content).await?;
-    let seq = state.next_id().await.as_u64();
-    dispatch(
+    let files = attachments::for_messages(&state.db.pool, &[msg.id]).await?;
+    let attached = files.get(&msg.id).map_or(0, Vec::len);
+    let content = validated_content(&body.content, attached)?;
+    state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
+    let found = mentions::in_channel(&state, &channel, granted, &content).await?;
+    let mut edited = vec![Message {
+        edited: true,
+        mention_everyone: found.mention_everyone(),
+        mentions: found.users,
+        mention_roles: found.role_ids,
+        content: found.content,
+        ..msg
+    }];
+    messages::edit(&state.db.pool, &edited[0]).await?;
+    hydrate(&state, &mut edited, user.id).await?;
+    let updated = edited.remove(0);
+    announce(
         &state,
         &channel,
-        seq,
-        "MESSAGE_UPDATE",
-        MessageUpdate {
-            id: msg.id,
-            channel_id: channel.id,
-            guild_id: Some(channel.guild_id),
-            content,
-        },
+        MESSAGE_UPDATE,
+        &MessageUpdate::new(channel.guild_id, &updated),
     );
-    Ok("ok")
+    Ok(Json(updated))
 }
 
 pub async fn delete(
@@ -167,18 +216,96 @@ pub async fn delete(
         access.require(Permissions::MANAGE_MESSAGES)?;
     }
     let channel = access.channel;
-    messages::soft_delete(&state.db.pool, msg.id).await?;
-    let seq = state.next_id().await.as_u64();
-    dispatch(
+    let stored = messages::soft_delete(&state.db.pool, &msg).await?;
+    announce(
         &state,
         &channel,
-        seq,
-        "MESSAGE_DELETE",
-        MessageDelete {
+        MESSAGE_DELETE,
+        &MessageDelete {
             id: msg.id,
             channel_id: channel.id,
             guild_id: Some(channel.guild_id),
         },
     );
+    local_fs::remove_all(&state.config.attachment_dir, &stored).await;
     Ok("ok")
+}
+
+pub async fn typing(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(channel_id): Path<u64>,
+) -> AppResult<&'static str> {
+    let access = channel_access(&state, channel_id, user.id).await?;
+    access.require(Permissions::SEND_MESSAGES)?;
+    state.throttle(&format!("typing:{}", user.id), TYPING_LIMIT, TYPING_WINDOW)?;
+    announce(
+        &state,
+        &access.channel,
+        TYPING_START,
+        &TypingStartEvent {
+            channel_id: access.channel.id,
+            guild_id: Some(access.channel.guild_id),
+            user_id: user.id,
+        },
+    );
+    Ok("ok")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rejected<T>(result: AppResult<T>) -> bool {
+        matches!(result, Err(AppError::BadRequest(_)))
+    }
+
+    #[test]
+    fn content_is_trimmed_and_may_only_be_empty_next_to_an_attachment() {
+        assert_eq!(validated_content("  salut \n", 0).unwrap(), "salut");
+        assert_eq!(validated_content("   ", 1).unwrap(), "");
+        assert_eq!(validated_content("", 3).unwrap(), "");
+        assert!(rejected(validated_content("   ", 0)));
+        assert!(rejected(validated_content("", 0)));
+        let longest = "é".repeat(CONTENT_MAX_CHARS);
+        assert_eq!(validated_content(&longest, 0).unwrap(), longest);
+        assert!(rejected(validated_content(
+            &"é".repeat(CONTENT_MAX_CHARS + 1),
+            2
+        )));
+    }
+
+    #[test]
+    fn attachment_lists_are_deduplicated_and_bounded() {
+        let id = AttachmentId::from_u64;
+        assert!(validated_attachments(&[]).unwrap().is_empty());
+        assert_eq!(
+            validated_attachments(&[id(3), id(1), id(3), id(2), id(1)]).unwrap(),
+            [id(3), id(1), id(2)]
+        );
+        let full: Vec<AttachmentId> = (1..=MAX_ATTACHMENTS_PER_MESSAGE as u64).map(id).collect();
+        assert_eq!(validated_attachments(&full).unwrap().len(), full.len());
+        let overflow: Vec<AttachmentId> =
+            (0..=MAX_ATTACHMENTS_PER_MESSAGE as u64).map(id).collect();
+        assert!(rejected(validated_attachments(&overflow)));
+    }
+
+    #[test]
+    fn history_queries_with_two_anchors_are_refused() {
+        let query = |around: Option<u64>, before: Option<u64>| AroundMessagesQuery {
+            around: around.map(MessageId::from_u64),
+            before: before.map(MessageId::from_u64),
+            after: None,
+            limit: 50,
+        };
+        assert_eq!(
+            history_window(&query(None, None)).unwrap(),
+            HistoryWindow::Latest
+        );
+        assert_eq!(
+            history_window(&query(Some(7), None)).unwrap(),
+            HistoryWindow::Around(MessageId::from_u64(7))
+        );
+        assert!(rejected(history_window(&query(Some(7), Some(9)))));
+    }
 }

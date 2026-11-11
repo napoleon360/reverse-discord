@@ -5,17 +5,20 @@
   import { safeHttpUrl } from "./lib/markdown";
   import {
     app,
+    closeOverwriteEditor,
     closePins,
     closeProfile,
     closeSearch,
     findUser,
     jumpToMessage,
+    openOverwriteEditor,
     openPins,
     openProfile,
     runSearch,
     searchMore,
   } from "./lib/store";
   import ChannelList from "./components/ChannelList.svelte";
+  import ChannelPermissions from "./components/ChannelPermissions.svelte";
   import DmView from "./components/DmView.svelte";
   import GuildMessage from "./components/GuildMessage.svelte";
   import GuildSettings from "./components/GuildSettings.svelte";
@@ -26,6 +29,7 @@
   import ScreenShare from "./components/ScreenShare.svelte";
   import ServerList from "./components/ServerList.svelte";
   import Settings from "./components/Settings.svelte";
+  import TypingBar from "./components/TypingBar.svelte";
   import UserPopover from "./components/UserPopover.svelte";
   import VoicePanel from "./components/VoicePanel.svelte";
 
@@ -156,6 +160,7 @@
         participants={voiceParticipants}
         onroles={() => (rolesOpen = true)}
         onsettings={() => (settingsOpen = true)}
+        onpermissions={(channelId) => void openOverwriteEditor(channelId)}
       />
       <section class="chat">
         <header class="chat-header">
@@ -187,6 +192,7 @@
         <div class="chat-body">
           <div class="conversation">
             <MessageList />
+            <TypingBar conversationId={$app.activeChannelId} />
             <MessageInput />
           </div>
 
@@ -312,6 +318,12 @@
 
 {#if settingsOpen && !homeMode && $app.activeGuildId !== null}
   <GuildSettings onclose={() => (settingsOpen = false)} />
+{/if}
+
+{#if $app.overwriteEditor !== null && !homeMode && $app.activeGuildId !== null}
+  {#key $app.overwriteEditor.channelId}
+    <ChannelPermissions onclose={closeOverwriteEditor} />
+  {/key}
 {/if}
 
 <style>

@@ -7,18 +7,16 @@
     app,
     blockFriend,
     createGroupDm,
-    findUser,
+    dmUnreadCount,
     openDirectMessage,
     openProfile,
-    postDirectMessage,
     removeFriend,
     selectDm,
     sendFriendRequest,
     showFriends,
   } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
-  import Composer from "./Composer.svelte";
-  import RichMessage from "./RichMessage.svelte";
+  import DmConversation from "./DmConversation.svelte";
 
   type Tab = "online" | "all" | "pending" | "add";
 
@@ -43,7 +41,6 @@
   let groupOpen = $state(false);
   let groupName = $state("");
   let groupMembers = $state<Id[]>([]);
-  let viewport = $state<HTMLDivElement | undefined>(undefined);
 
   const selfId = $derived($app.user?.id ?? null);
   const friends = $derived($app.relationships.filter((entry) => entry.kind === "friend"));
@@ -52,9 +49,6 @@
   const outgoing = $derived($app.relationships.filter((entry) => entry.kind === "pending_out"));
   const blocked = $derived($app.relationships.filter((entry) => entry.kind === "blocked"));
   const activeDm = $derived($app.dms.find((entry) => entry.id === $app.activeDmId) ?? null);
-  const mentionable = $derived(
-    new Set((activeDm?.recipients ?? []).map((user) => user.username.toLowerCase())),
-  );
 
   function presenceOf(userId: Id): PresenceStatus {
     return $app.presences[userId] ?? "offline";
@@ -139,13 +133,6 @@
       }
     });
   }
-
-  $effect(() => {
-    const count = $app.dmMessages.length;
-    if (viewport && count > 0) {
-      viewport.scrollTop = viewport.scrollHeight;
-    }
-  });
 </script>
 
 {#snippet avatar(user: User, withPresence: boolean)}
@@ -277,13 +264,14 @@
 
     <ul class="conversations">
       {#each $app.dms as channel (channel.id)}
-        {@const unread = $app.dmUnread[channel.id] ?? 0}
+        {@const unread = dmUnreadCount($app, channel.id)}
         {@const first = others(channel)[0]}
         <li>
           <button
             type="button"
             class="entry"
             class:active={channel.id === $app.activeDmId}
+            class:unread={unread > 0}
             aria-current={channel.id === $app.activeDmId ? "page" : undefined}
             onclick={() => void selectDm(channel.id)}
           >
@@ -309,34 +297,10 @@
 
   <section class="main">
     {#if activeDm}
-      <header class="conversation-header">
-        <h2>{activeDm.is_group ? "👪" : "@"} {title(activeDm)}</h2>
-        <span class="muted">{subtitle(activeDm)}</span>
-      </header>
-      <div class="messages" bind:this={viewport}>
-        {#each $app.dmMessages as message (message.id)}
-          {@const author = findUser($app, message.author_id)}
-          <RichMessage
-            id={message.id}
-            content={message.content}
-            edited={message.edited}
-            authorName={displayName(author, message.author_id)}
-            avatarUrl={author?.avatar_url ?? null}
-            accent={accentColor(message.author_id)}
-            {mentionable}
-            selfName={$app.user?.username ?? null}
-            onauthor={(event) => showProfile(event, message.author_id)}
-          />
-        {:else}
-          <p class="muted empty">
-            C'est le début de votre conversation avec {title(activeDm)}.
-          </p>
-        {/each}
-      </div>
-      <Composer
-        placeholder={`Envoyer un message à ${title(activeDm)}`}
-        label="Message privé"
-        onsend={postDirectMessage}
+      <DmConversation
+        channel={activeDm}
+        title={title(activeDm)}
+        subtitle={subtitle(activeDm)}
       />
     {:else}
       <header class="tabs">
@@ -509,6 +473,9 @@
     background: #404249;
     color: #fff;
   }
+  .entry.unread {
+    color: #f2f3f5;
+  }
   .entry-text,
   .person-text {
     display: flex;
@@ -676,8 +643,7 @@
     border-left: 1px solid #1e1f22;
     background: #313338;
   }
-  .tabs,
-  .conversation-header {
+  .tabs {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -798,11 +764,5 @@
   }
   .feedback.ok {
     color: #2dc770;
-  }
-  .messages {
-    flex: 1;
-    min-height: 0;
-    padding: 16px 0;
-    overflow-y: auto;
   }
 </style>

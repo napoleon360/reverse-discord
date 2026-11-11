@@ -1,17 +1,33 @@
 use super::guilds::validated_name;
-use super::messages::{validated_content, HistoryQuery, SEND_LIMIT, SEND_WINDOW};
+use super::mentions;
+use super::messages::{
+    history_window, validated_attachments, validated_content, FOREIGN_ATTACHMENT, SEND_LIMIT,
+    SEND_WINDOW, TYPING_LIMIT, TYPING_WINDOW,
+};
+use super::reactions::{
+    reactors, require_emoji, summary, throttle_pins, throttle_reactions, too_many_emojis,
+    too_many_pins, valid_emoji,
+};
+use super::uploads::{present, present_grouped};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
+use crate::storage::local_fs;
 use axum::extract::{Path, Query, State};
-use axum::routing::get;
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
-use rcord_db::repos::{dms, friends, guilds, users};
+use rcord_db::repos::dms::NewDmMessage;
+use rcord_db::repos::reactions::{self, AddOutcome, Board, PinOutcome};
+use rcord_db::repos::{attachments, dms, friends, guilds, mentions as mention_rows, users};
+use rcord_proto::gateway::{TypingStartEvent, TYPING_START};
 use rcord_proto::ids::{ChannelId, MessageId, UserId};
+use rcord_proto::rest::{AroundMessagesQuery, Attachment, HistoryWindow};
 use rcord_proto::social::{
-    CreateDmMessageRequest, DmChannel, DmMessage, DmMessageCreateEvent, OpenDmRequest,
-    RelationshipKind, DM_MESSAGE_CREATE,
+    CreateDmMessageRequest, DmChannel, DmMessage, DmMessageCreateEvent, DmMessageDeleteEvent,
+    DmMessageUpdateEvent, DmPinsUpdateEvent, DmReactionEvent, OpenDmRequest, ReactionSummary,
+    ReactionUsers, RelationshipKind, DM_MESSAGE_CREATE, DM_MESSAGE_DELETE, DM_MESSAGE_UPDATE,
+    DM_PINS_UPDATE, DM_REACTION_ADD, DM_REACTION_REMOVE,
 };
 use std::time::Duration;
 
@@ -29,7 +45,31 @@ fn distinct_recipients(requested: &[UserId], owner: UserId) -> Vec<UserId> {
     recipients
 }
 
-async fn recipient_channel(state: &AppState, dm_id: u64, user_id: UserId) -> AppResult<DmChannel> {
+fn recipient_ids(channel: &DmChannel) -> Vec<UserId> {
+    channel.recipients.iter().map(|member| member.id).collect()
+}
+
+fn other_recipients(channel: &DmChannel, user_id: UserId) -> Vec<UserId> {
+    channel
+        .recipients
+        .iter()
+        .map(|member| member.id)
+        .filter(|member| *member != user_id)
+        .collect()
+}
+
+fn announce<T: serde::Serialize>(state: &AppState, recipients: &[UserId], event: &str, data: &T) {
+    let payload = GatewayEvent::payload(data);
+    for outbound in GatewayEvent::users(recipients, event, &payload) {
+        let _ = state.events.send(outbound);
+    }
+}
+
+pub(super) async fn recipient_channel(
+    state: &AppState,
+    dm_id: u64,
+    user_id: UserId,
+) -> AppResult<DmChannel> {
     let dm_id = ChannelId::from_u64(dm_id);
     if !dms::is_recipient(&state.db.pool, dm_id, user_id).await? {
         return Err(AppError::NotFound);
@@ -37,6 +77,55 @@ async fn recipient_channel(state: &AppState, dm_id: u64, user_id: UserId) -> App
     dms::get(&state.db.pool, dm_id)
         .await?
         .ok_or(AppError::NotFound)
+}
+
+async fn dm_message(
+    state: &AppState,
+    channel: &DmChannel,
+    message_id: u64,
+) -> AppResult<DmMessage> {
+    dms::get_message(&state.db.pool, MessageId::from_u64(message_id))
+        .await?
+        .filter(|message| message.dm_id == channel.id)
+        .ok_or(AppError::NotFound)
+}
+
+async fn own_message(
+    state: &AppState,
+    channel: &DmChannel,
+    message_id: u64,
+    user_id: UserId,
+) -> AppResult<DmMessage> {
+    let message = dm_message(state, channel, message_id).await?;
+    if message.author_id == user_id {
+        Ok(message)
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+async fn hydrate(state: &AppState, listed: &mut [DmMessage], viewer: UserId) -> AppResult<()> {
+    let pool = &state.db.pool;
+    reactions::attach_dm(pool, listed, viewer).await?;
+    mention_rows::attach_dm(pool, listed).await?;
+    let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
+    let mut files = present_grouped(state, attachments::for_dm_messages(pool, &ids).await?);
+    for message in listed {
+        message.attachments = files.remove(&message.id).unwrap_or_default();
+    }
+    Ok(())
+}
+
+async fn refuse_blocked(state: &AppState, channel: &DmChannel, user_id: UserId) -> AppResult<()> {
+    if channel.is_group {
+        return Ok(());
+    }
+    for other in other_recipients(channel, user_id) {
+        if friends::blocked_between(&state.db.pool, user_id, other).await? {
+            return Err(AppError::Forbidden);
+        }
+    }
+    Ok(())
 }
 
 async fn open_direct(state: &AppState, user_id: UserId, target_id: UserId) -> AppResult<ChannelId> {
@@ -82,6 +171,18 @@ pub fn routes() -> Router<AppState> {
         .route("/dms", get(list).post(open))
         .route("/dms/{dm_id}", get(show))
         .route("/dms/{dm_id}/messages", get(history).post(send))
+        .route(
+            "/dms/{dm_id}/messages/{message_id}",
+            patch(edit).delete(remove),
+        )
+        .route("/dms/{dm_id}/messages/{message_id}/attachments", get(files))
+        .route(
+            "/dms/{dm_id}/messages/{message_id}/reactions/{emoji}",
+            put(react).delete(unreact).get(reaction_users),
+        )
+        .route("/dms/{dm_id}/pins", get(pins))
+        .route("/dms/{dm_id}/pins/{message_id}", put(pin).delete(unpin))
+        .route("/dms/{dm_id}/typing", post(typing))
 }
 
 pub async fn list(
@@ -125,18 +226,16 @@ pub async fn history(
     State(state): State<AppState>,
     user: AuthUser,
     Path(dm_id): Path<u64>,
-    Query(query): Query<HistoryQuery>,
+    Query(query): Query<AroundMessagesQuery>,
 ) -> AppResult<Json<Vec<DmMessage>>> {
     let channel = recipient_channel(&state, dm_id, user.id).await?;
-    let before = query.before.map(MessageId::from_u64);
-    let mut listed = dms::list_before(
-        &state.db.pool,
-        channel.id,
-        before,
-        query.limit.clamp(1, 100),
-    )
-    .await?;
-    listed.reverse();
+    let window = history_window(&query)?;
+    if let HistoryWindow::Around(anchor) = window {
+        dm_message(&state, &channel, anchor.as_u64()).await?;
+    }
+    let mut listed =
+        dms::history(&state.db.pool, channel.id, window, query.bounded_limit()).await?;
+    hydrate(&state, &mut listed, user.id).await?;
     Ok(Json(listed))
 }
 
@@ -148,41 +247,274 @@ pub async fn send(
 ) -> AppResult<Json<DmMessage>> {
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
     let channel = recipient_channel(&state, dm_id, user.id).await?;
-    let content = validated_content(&body.content)?;
-    if !channel.is_group {
-        for other in channel
-            .recipients
-            .iter()
-            .filter(|other| other.id != user.id)
-        {
-            if friends::blocked_between(&state.db.pool, user.id, other.id).await? {
-                return Err(AppError::Forbidden);
-            }
+    let attachment_ids = validated_attachments(&body.attachment_ids)?;
+    let content = validated_content(&body.content, attachment_ids.len())?;
+    refuse_blocked(&state, &channel, user.id).await?;
+    if let Some(reply_to) = body.reply_to {
+        let target = dms::get_message(&state.db.pool, reply_to).await?;
+        if !target.is_some_and(|target| target.dm_id == channel.id) {
+            return Err(AppError::BadRequest(
+                "reply_to must reference a message of the same conversation".into(),
+            ));
         }
     }
-    let message = DmMessage {
-        id: state.next_id().await,
-        dm_id: channel.id,
-        author_id: user.id,
-        content,
-        edited: false,
+    let found = mentions::in_dm(&channel, &content);
+    let mut message = DmMessage {
+        reply_to: body.reply_to,
+        mention_everyone: found.mention_everyone(),
+        mentions: found.users,
+        ..DmMessage::plain(state.next_id().await, channel.id, user.id, found.content)
     };
-    dms::insert_message(&state.db.pool, &message).await?;
-    let recipients: Vec<UserId> = channel.recipients.iter().map(|member| member.id).collect();
-    let payload = serde_json::to_value(DmMessageCreateEvent {
-        channel,
-        message: message.clone(),
-    })
-    .unwrap_or_default();
-    for event in GatewayEvent::users(&recipients, DM_MESSAGE_CREATE, &payload) {
-        let _ = state.events.send(event);
+    let draft = NewDmMessage {
+        message: &message,
+        attachment_ids: &attachment_ids,
+    };
+    if !dms::create_message(&state.db.pool, &draft).await? {
+        return Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into()));
     }
+    let stored = attachments::for_dm_messages(&state.db.pool, &[message.id]).await?;
+    message.attachments = present_grouped(&state, stored)
+        .remove(&message.id)
+        .unwrap_or_default();
+    let recipients = recipient_ids(&channel);
+    announce(
+        &state,
+        &recipients,
+        DM_MESSAGE_CREATE,
+        &DmMessageCreateEvent {
+            channel,
+            message: message.clone(),
+        },
+    );
     Ok(Json(message))
+}
+
+pub async fn edit(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((dm_id, message_id)): Path<(u64, u64)>,
+    Json(body): Json<CreateDmMessageRequest>,
+) -> AppResult<Json<DmMessage>> {
+    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    let message = own_message(&state, &channel, message_id, user.id).await?;
+    let stored = attachments::for_dm_messages(&state.db.pool, &[message.id]).await?;
+    let attached = stored.get(&message.id).map_or(0, Vec::len);
+    let content = validated_content(&body.content, attached)?;
+    state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
+    let found = mentions::in_dm(&channel, &content);
+    let mut edited = vec![DmMessage {
+        edited: true,
+        mention_everyone: found.mention_everyone(),
+        mentions: found.users,
+        content: found.content,
+        ..message
+    }];
+    dms::edit_message(&state.db.pool, &edited[0]).await?;
+    hydrate(&state, &mut edited, user.id).await?;
+    let updated = edited.remove(0);
+    announce(
+        &state,
+        &recipient_ids(&channel),
+        DM_MESSAGE_UPDATE,
+        &DmMessageUpdateEvent {
+            id: updated.id,
+            dm_id: channel.id,
+            content: updated.content.clone(),
+            mentions: updated.mentions.clone(),
+            mention_everyone: updated.mention_everyone,
+        },
+    );
+    Ok(Json(updated))
+}
+
+pub async fn remove(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((dm_id, message_id)): Path<(u64, u64)>,
+) -> AppResult<&'static str> {
+    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    let message = own_message(&state, &channel, message_id, user.id).await?;
+    let stored = dms::soft_delete_message(&state.db.pool, &message).await?;
+    announce(
+        &state,
+        &recipient_ids(&channel),
+        DM_MESSAGE_DELETE,
+        &DmMessageDeleteEvent {
+            id: message.id,
+            dm_id: channel.id,
+        },
+    );
+    local_fs::remove_all(&state.config.attachment_dir, &stored).await;
+    Ok("ok")
+}
+
+pub async fn files(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((dm_id, message_id)): Path<(u64, u64)>,
+) -> AppResult<Json<Vec<Attachment>>> {
+    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    let message = dm_message(&state, &channel, message_id).await?;
+    let mut grouped = attachments::for_dm_messages(&state.db.pool, &[message.id]).await?;
+    let stored = grouped.remove(&message.id).unwrap_or_default();
+    Ok(Json(
+        stored.iter().map(|entry| present(&state, entry)).collect(),
+    ))
+}
+
+pub async fn react(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((dm_id, message_id, emoji)): Path<(u64, u64, String)>,
+) -> AppResult<Json<Vec<ReactionSummary>>> {
+    require_emoji(&emoji)?;
+    throttle_reactions(&state, user.id)?;
+    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    let message = dm_message(&state, &channel, message_id).await?;
+    match reactions::add(&state.db.pool, Board::Dm, message.id, user.id, &emoji).await? {
+        AddOutcome::Added => announce(
+            &state,
+            &recipient_ids(&channel),
+            DM_REACTION_ADD,
+            &DmReactionEvent {
+                dm_id: channel.id,
+                message_id: message.id,
+                user_id: user.id,
+                emoji,
+            },
+        ),
+        AddOutcome::AlreadyPresent => {}
+        AddOutcome::TooManyEmojis => return Err(too_many_emojis()),
+    }
+    summary(&state, Board::Dm, message.id, user.id).await
+}
+
+pub async fn unreact(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((dm_id, message_id, emoji)): Path<(u64, u64, String)>,
+) -> AppResult<Json<Vec<ReactionSummary>>> {
+    if !valid_emoji(&emoji) {
+        return Err(AppError::NotFound);
+    }
+    throttle_reactions(&state, user.id)?;
+    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    let message = dm_message(&state, &channel, message_id).await?;
+    if !reactions::remove(&state.db.pool, Board::Dm, message.id, user.id, &emoji).await? {
+        return Err(AppError::NotFound);
+    }
+    announce(
+        &state,
+        &recipient_ids(&channel),
+        DM_REACTION_REMOVE,
+        &DmReactionEvent {
+            dm_id: channel.id,
+            message_id: message.id,
+            user_id: user.id,
+            emoji,
+        },
+    );
+    summary(&state, Board::Dm, message.id, user.id).await
+}
+
+pub async fn reaction_users(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((dm_id, message_id, emoji)): Path<(u64, u64, String)>,
+) -> AppResult<Json<ReactionUsers>> {
+    if !valid_emoji(&emoji) {
+        return Err(AppError::NotFound);
+    }
+    throttle_reactions(&state, user.id)?;
+    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    let message = dm_message(&state, &channel, message_id).await?;
+    reactors(&state, Board::Dm, message.id, emoji).await
+}
+
+async fn set_pinned(
+    state: &AppState,
+    user_id: UserId,
+    dm_id: u64,
+    message_id: u64,
+    pinned: bool,
+) -> AppResult<&'static str> {
+    let channel = recipient_channel(state, dm_id, user_id).await?;
+    throttle_pins(state, user_id)?;
+    let message_id = MessageId::from_u64(message_id);
+    let outcome =
+        reactions::set_pinned(&state.db.pool, Board::Dm, channel.id, message_id, pinned).await?;
+    match outcome {
+        PinOutcome::Changed => {
+            announce(
+                state,
+                &recipient_ids(&channel),
+                DM_PINS_UPDATE,
+                &DmPinsUpdateEvent {
+                    dm_id: channel.id,
+                    message_id,
+                    pinned,
+                },
+            );
+            Ok("ok")
+        }
+        PinOutcome::Unchanged => Ok("ok"),
+        PinOutcome::LimitReached => Err(too_many_pins()),
+        PinOutcome::Missing => Err(AppError::NotFound),
+    }
+}
+
+pub async fn pin(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((dm_id, message_id)): Path<(u64, u64)>,
+) -> AppResult<&'static str> {
+    set_pinned(&state, user.id, dm_id, message_id, true).await
+}
+
+pub async fn unpin(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((dm_id, message_id)): Path<(u64, u64)>,
+) -> AppResult<&'static str> {
+    set_pinned(&state, user.id, dm_id, message_id, false).await
+}
+
+pub async fn pins(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(dm_id): Path<u64>,
+) -> AppResult<Json<Vec<DmMessage>>> {
+    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    let mut pinned = dms::list_pinned(&state.db.pool, channel.id).await?;
+    hydrate(&state, &mut pinned, user.id).await?;
+    Ok(Json(pinned))
+}
+
+pub async fn typing(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(dm_id): Path<u64>,
+) -> AppResult<&'static str> {
+    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    refuse_blocked(&state, &channel, user.id).await?;
+    state.throttle(&format!("typing:{}", user.id), TYPING_LIMIT, TYPING_WINDOW)?;
+    announce(
+        &state,
+        &other_recipients(&channel, user.id),
+        TYPING_START,
+        &TypingStartEvent {
+            channel_id: channel.id,
+            guild_id: None,
+            user_id: user.id,
+        },
+    );
+    Ok("ok")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rcord_proto::rest::User;
 
     #[test]
     fn recipients_are_deduplicated_and_never_include_the_owner() {
@@ -199,5 +531,31 @@ mod tests {
         );
         assert!(distinct_recipients(&[owner, owner], owner).is_empty());
         assert!(distinct_recipients(&[], owner).is_empty());
+    }
+
+    #[test]
+    fn events_about_a_conversation_reach_every_recipient_but_typing_skips_its_author() {
+        let channel = DmChannel {
+            id: ChannelId::from_u64(9),
+            is_group: true,
+            name: None,
+            recipients: vec![
+                User::named(UserId::from_u64(1), "alice"),
+                User::named(UserId::from_u64(2), "bob"),
+                User::named(UserId::from_u64(3), "carol"),
+            ],
+        };
+        assert_eq!(
+            recipient_ids(&channel),
+            [
+                UserId::from_u64(1),
+                UserId::from_u64(2),
+                UserId::from_u64(3)
+            ]
+        );
+        assert_eq!(
+            other_recipients(&channel, UserId::from_u64(2)),
+            [UserId::from_u64(1), UserId::from_u64(3)]
+        );
     }
 }

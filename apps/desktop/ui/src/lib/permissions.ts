@@ -20,8 +20,24 @@ export const ADMINISTRATOR = 1 << 11;
 export const ATTACH_FILES = 1 << 12;
 export const ADD_REACTIONS = 1 << 13;
 export const STREAM = 1 << 14;
+export const MENTION_EVERYONE = 1 << 15;
 
-export const ALL_PERMISSIONS = (1 << 15) - 1;
+export const ALL_PERMISSIONS = (1 << 16) - 1;
+
+export const CHANNEL_PERMISSIONS =
+  VIEW_CHANNEL |
+  SEND_MESSAGES |
+  MANAGE_MESSAGES |
+  CONNECT |
+  SPEAK |
+  MUTE_MEMBERS |
+  MOVE_MEMBERS |
+  ATTACH_FILES |
+  ADD_REACTIONS |
+  STREAM |
+  MENTION_EVERYONE;
+
+export type OverwriteChoice = "inherit" | "allow" | "deny";
 
 export const PERMISSION_FLAGS: readonly PermissionFlag[] = [
   {
@@ -85,6 +101,12 @@ export const PERMISSION_FLAGS: readonly PermissionFlag[] = [
     hint: "Réagir aux messages avec un emoji.",
   },
   {
+    bit: MENTION_EVERYONE,
+    key: "MENTION_EVERYONE",
+    label: "Mentionner @everyone et @here",
+    hint: "Notifier tous les membres d'un salon, ou ceux qui sont connectés.",
+  },
+  {
     bit: CONNECT,
     key: "CONNECT",
     label: "Se connecter en vocal",
@@ -115,6 +137,28 @@ export const PERMISSION_FLAGS: readonly PermissionFlag[] = [
     hint: "Changer un membre de salon vocal.",
   },
 ];
+
+export const CHANNEL_PERMISSION_FLAGS: readonly PermissionFlag[] = PERMISSION_FLAGS.filter(
+  (flag) => (CHANNEL_PERMISSIONS & flag.bit) !== 0,
+);
+
+export function overwriteChoice(allow: number, deny: number, bit: number): OverwriteChoice {
+  if ((allow & bit) !== 0) {
+    return "allow";
+  }
+  return (deny & bit) !== 0 ? "deny" : "inherit";
+}
+
+export function withChoice(
+  masks: { allow: number; deny: number },
+  bit: number,
+  choice: OverwriteChoice,
+): { allow: number; deny: number } {
+  return {
+    allow: withFlag(masks.allow, bit, choice === "allow"),
+    deny: withFlag(masks.deny, bit, choice === "deny"),
+  };
+}
 
 export function grants(mask: number, required: number): boolean {
   return (mask & ADMINISTRATOR) !== 0 || (mask & required) === required;

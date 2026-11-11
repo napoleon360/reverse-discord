@@ -1,8 +1,16 @@
 <script lang="ts">
+  import type { UploadTarget } from "../lib/api";
   import { displayName } from "../lib/format";
-  import { plainExcerpt } from "../lib/markdown";
-  import { SEND_MESSAGES, grants } from "../lib/permissions";
-  import { app, findUser, postMessage, setReplyTarget } from "../lib/store";
+  import { ATTACH_FILES, SEND_MESSAGES, grants } from "../lib/permissions";
+  import {
+    app,
+    findUser,
+    mentionDirectory,
+    messageExcerpt,
+    notifyTyping,
+    postMessage,
+    setReplyTarget,
+  } from "../lib/store";
   import Composer from "./Composer.svelte";
 
   const channel = $derived(
@@ -10,6 +18,9 @@
   );
   const allowed = $derived(grants($app.channelPermissions, SEND_MESSAGES));
   const replyTo = $derived($app.replyTo);
+  const uploadTarget = $derived<UploadTarget | null>(
+    channel === null ? null : { channelId: channel.id },
+  );
   const placeholder = $derived(
     channel === null
       ? "Sélectionnez un salon"
@@ -24,14 +35,22 @@
     <div class="replying" role="status">
       <span class="reply-text">
         Réponse à <strong>{displayName(findUser($app, replyTo.author_id), replyTo.author_id)}</strong>
-        <span class="excerpt">{plainExcerpt(replyTo.content, 90)}</span>
+        <span class="excerpt">{messageExcerpt($app, replyTo, 90)}</span>
       </span>
       <button type="button" aria-label="Annuler la réponse" onclick={() => setReplyTarget(null)}>
         ✕
       </button>
     </div>
   {/if}
-  <Composer {placeholder} disabled={channel === null || !allowed} onsend={postMessage} />
+  <Composer
+    {placeholder}
+    disabled={channel === null || !allowed}
+    directory={mentionDirectory($app)}
+    {uploadTarget}
+    canAttach={grants($app.channelPermissions, ATTACH_FILES)}
+    onsend={postMessage}
+    ontyping={notifyTyping}
+  />
 </div>
 
 <style>

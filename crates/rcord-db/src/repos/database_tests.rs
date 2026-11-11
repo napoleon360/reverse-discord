@@ -1,8 +1,17 @@
-use super::{attachments, channels, guilds, invites, messages, roles, users};
+use super::attachments::{AttachmentScope, StoredAttachment};
+use super::dms::NewDmMessage;
+use super::messages::NewMessage;
+use super::reactions::{AddOutcome, Board, PinOutcome};
+use super::{
+    attachments, channels, dms, guilds, invites, mentions, messages, reactions, read_states, roles,
+    users,
+};
 use crate::Db;
-use rcord_proto::ids::{ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
-use rcord_proto::rest::{Channel, ChannelType, Guild, Message, Role, EVERYONE_ROLE_NAME};
-use rcord_proto::social::{ChannelOverwrite, OverwriteTarget};
+use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
+use rcord_proto::rest::{
+    Channel, ChannelType, Guild, HistoryWindow, Message, Role, User, EVERYONE_ROLE_NAME,
+};
+use rcord_proto::social::{ChannelOverwrite, DmMessage, OverwriteTarget};
 use rcord_proto::Permissions;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
@@ -27,6 +36,9 @@ const LEGACY_MIGRATIONS: [&str; 7] = [
     include_str!("../../migrations/0007_discord_features.sql"),
 ];
 const EVERYONE_MIGRATION: &str = include_str!("../../migrations/0008_everyone_role.sql");
+const MESSAGING_MIGRATION: &str = include_str!("../../migrations/0009_j2_messaging.sql");
+const DIRECT: ChannelId = ChannelId::from_u64(300);
+const THUMBS_UP: &str = "👍";
 
 async fn migrated() -> SqlitePool {
     Db::connect("sqlite::memory:")
@@ -62,16 +74,63 @@ fn channel(id: ChannelId, kind: ChannelType, position: i32) -> Channel {
 }
 
 fn message(id: u64, channel_id: ChannelId, content: &str) -> Message {
-    Message {
-        id: MessageId::from_u64(id),
-        channel_id,
-        author_id: OWNER,
-        content: content.to_string(),
-        edited: false,
-        reply_to: None,
-        pinned: false,
-        reactions: Vec::new(),
+    Message::plain(MessageId::from_u64(id), channel_id, OWNER, content)
+}
+
+fn upload(id: u64, uploader: UserId, thumb: Option<&str>) -> StoredAttachment {
+    StoredAttachment {
+        id: AttachmentId::from_u64(id),
+        message_id: None,
+        dm_message_id: None,
+        uploader_id: Some(uploader),
+        filename: format!("fichier-{id}.png"),
+        stored_name: id.to_string(),
+        content_type: Some("image/png".into()),
+        size_bytes: 42,
+        width: Some(640),
+        height: Some(480),
+        thumb_path: thumb.map(str::to_string),
     }
+}
+
+async fn send(pool: &SqlitePool, draft: &Message, files: &[u64], notified: &[UserId]) -> bool {
+    let attachment_ids: Vec<AttachmentId> =
+        files.iter().copied().map(AttachmentId::from_u64).collect();
+    messages::create(
+        pool,
+        &NewMessage {
+            message: draft,
+            attachment_ids: &attachment_ids,
+            notified,
+        },
+    )
+    .await
+    .expect("message creation")
+}
+
+async fn send_direct(pool: &SqlitePool, draft: &DmMessage, files: &[u64]) -> bool {
+    let attachment_ids: Vec<AttachmentId> =
+        files.iter().copied().map(AttachmentId::from_u64).collect();
+    dms::create_message(
+        pool,
+        &NewDmMessage {
+            message: draft,
+            attachment_ids: &attachment_ids,
+        },
+    )
+    .await
+    .expect("direct message creation")
+}
+
+fn direct(id: u64, author: UserId, content: &str) -> DmMessage {
+    DmMessage::plain(MessageId::from_u64(id), DIRECT, author, content)
+}
+
+async fn user(pool: &SqlitePool, id: UserId) -> User {
+    users::find_by_id(pool, id)
+        .await
+        .expect("user lookup")
+        .expect("known user")
 }
 
 async fn count(pool: &SqlitePool, table: &str) -> i64 {
@@ -460,18 +519,21 @@ async fn channels_are_repositioned_and_deleted_with_their_messages_and_index() {
             .await
             .expect("message");
     }
-    attachments::insert(
-        &pool,
-        Snowflake::from_u64(600),
-        MessageId::from_u64(500),
-        "plan.pdf",
-        "600",
-        Some("application/pdf"),
-        42,
-    )
-    .await
-    .expect("attachment");
-    assert_eq!(count(&pool, "messages_fts").await, 2);
+    for (id, thumb) in [(600, Some("600_tj")), (601, None)] {
+        attachments::insert_pending(&pool, &upload(id, OWNER, thumb))
+            .await
+            .expect("attachment");
+    }
+    assert!(
+        send(
+            &pool,
+            &message(502, GENERAL, "avec fichiers"),
+            &[600, 601],
+            &[]
+        )
+        .await
+    );
+    assert_eq!(count(&pool, "messages_fts").await, 3);
 
     assert!(channels::delete(&pool, category.id)
         .await
@@ -486,10 +548,11 @@ async fn channels_are_repositioned_and_deleted_with_their_messages_and_index() {
         .await
         .expect("channel deletion")
         .expect("known channel");
-    assert_eq!(stored, ["600"]);
+    assert_eq!(stored, ["600", "600_tj", "601"]);
     assert_eq!(count(&pool, "messages").await, 0);
     assert_eq!(count(&pool, "messages_fts").await, 0);
     assert_eq!(count(&pool, "attachments").await, 0);
+    assert_eq!(count(&pool, "channel_read_states").await, 0);
     assert!(channels::delete(&pool, GENERAL)
         .await
         .expect("repeated deletion")
@@ -502,20 +565,18 @@ async fn deleting_a_guild_removes_everything_it_owns() {
     guilds::create(&pool, &guild(OTHER_GUILD, MEMBER), &[])
         .await
         .expect("second guild");
-    messages::insert(&pool, &message(500, GENERAL, "à supprimer"))
+    attachments::insert_pending(&pool, &upload(600, OWNER, None))
         .await
-        .expect("message");
-    attachments::insert(
-        &pool,
-        Snowflake::from_u64(600),
-        MessageId::from_u64(500),
-        "a.txt",
-        "600",
-        None,
-        1,
-    )
-    .await
-    .expect("attachment");
+        .expect("attachment");
+    assert!(
+        send(
+            &pool,
+            &message(500, GENERAL, "à supprimer"),
+            &[600],
+            &[MEMBER]
+        )
+        .await
+    );
     invites::insert_with_limits(&pool, "code-ouvert", GUILD, OWNER, None, None)
         .await
         .expect("invite");
@@ -549,6 +610,8 @@ async fn deleting_a_guild_removes_everything_it_owns() {
         "channel_overwrites",
         "invites",
         "member_roles",
+        "channel_read_states",
+        "message_mentions",
     ] {
         assert_eq!(count(&pool, table).await, 0, "{table}");
     }
@@ -666,4 +729,877 @@ async fn invites_are_listed_while_usable_and_can_be_revoked() {
         .await
         .expect("revoked invite")
         .is_none());
+}
+
+fn ids_of(listed: &[Message]) -> Vec<u64> {
+    listed.iter().map(|message| message.id.as_u64()).collect()
+}
+
+async fn channel_state(pool: &SqlitePool, user_id: UserId) -> rcord_proto::social::ReadState {
+    read_states::channel(pool, user_id, GENERAL)
+        .await
+        .expect("read state lookup")
+        .expect("text channel state")
+}
+
+async fn direct_state(pool: &SqlitePool, user_id: UserId) -> rcord_proto::social::ReadState {
+    read_states::dm(pool, user_id, DIRECT)
+        .await
+        .expect("read state lookup")
+        .expect("recipient state")
+}
+
+#[tokio::test]
+async fn migration_0009_keeps_attachments_and_marks_existing_history_as_read() {
+    let options = SqliteConnectOptions::from_str("sqlite::memory:")
+        .expect("connection options")
+        .foreign_keys(true);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .expect("in-memory database");
+    for script in LEGACY_MIGRATIONS {
+        sqlx::raw_sql(script)
+            .execute(&pool)
+            .await
+            .expect("legacy migration");
+    }
+    sqlx::raw_sql(EVERYONE_MIGRATION)
+        .execute(&pool)
+        .await
+        .expect("everyone migration");
+    register(&pool, OWNER, "alice").await;
+    register(&pool, MEMBER, "bob").await;
+    let defaults = [
+        channel(GENERAL, ChannelType::Text, 0),
+        channel(LOBBY, ChannelType::Voice, 1),
+    ];
+    guilds::create(&pool, &guild(GUILD, OWNER), &defaults)
+        .await
+        .expect("legacy guild");
+    guilds::add_member(&pool, GUILD, MEMBER)
+        .await
+        .expect("legacy member");
+    sqlx::raw_sql(
+        "INSERT INTO messages (id, channel_id, author_id, content) VALUES (500, 110, 1, 'ancien message');
+         INSERT INTO messages (id, channel_id, author_id, content) VALUES (501, 110, 2, 'ancienne réponse');
+         INSERT INTO attachments (id, message_id, filename, stored_name, content_type, size_bytes)
+         VALUES (600, 500, 'plan.html', '600', 'text/html', 42);
+         INSERT INTO dm_channels (id, is_group) VALUES (300, 0);
+         INSERT INTO dm_recipients (dm_id, user_id) VALUES (300, 1);
+         INSERT INTO dm_recipients (dm_id, user_id) VALUES (300, 2);
+         INSERT INTO dm_messages (id, dm_id, author_id, content) VALUES (700, 300, 1, 'coucou');",
+    )
+    .execute(&pool)
+    .await
+    .expect("legacy rows");
+
+    sqlx::raw_sql(MESSAGING_MIGRATION)
+        .execute(&pool)
+        .await
+        .expect("messaging migration");
+
+    let kept = attachments::get(&pool, AttachmentId::from_u64(600))
+        .await
+        .expect("attachment lookup")
+        .expect("migrated attachment");
+    assert_eq!(kept.message_id, Some(MessageId::from_u64(500)));
+    assert_eq!(kept.dm_message_id, None);
+    assert_eq!(kept.uploader_id, Some(OWNER));
+    assert_eq!(kept.filename, "plan.html");
+    assert_eq!(kept.stored_name, "600");
+    assert_eq!(kept.content_type, None);
+    assert_eq!(kept.size_bytes, 42);
+    assert_eq!(kept.thumb_path, None);
+    assert_eq!(
+        attachments::scope(&pool, kept.id).await.expect("scope"),
+        Some(AttachmentScope::Channel {
+            guild_id: GUILD,
+            channel_id: GENERAL,
+        })
+    );
+    assert_eq!(count(&pool, "messages_fts").await, 2);
+
+    let old = messages::get(&pool, MessageId::from_u64(500))
+        .await
+        .expect("message lookup")
+        .expect("migrated message");
+    assert!(!old.mention_everyone);
+    for user_id in [OWNER, MEMBER] {
+        let states = read_states::channels(&pool, user_id, &[GENERAL, LOBBY])
+            .await
+            .expect("channel states");
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].channel_id, GENERAL);
+        assert_eq!(states[0].guild_id, Some(GUILD));
+        assert_eq!(states[0].last_message_id, Some(MessageId::from_u64(501)));
+        assert_eq!(
+            states[0].last_read_message_id,
+            Some(MessageId::from_u64(501))
+        );
+        assert_eq!(states[0].mention_count, 0);
+        assert!(!states[0].is_unread());
+
+        let direct = read_states::dms(&pool, user_id).await.expect("dm states");
+        assert_eq!(direct.len(), 1);
+        assert_eq!(direct[0].channel_id, DIRECT);
+        assert_eq!(direct[0].guild_id, None);
+        assert_eq!(direct[0].last_message_id, Some(MessageId::from_u64(700)));
+        assert_eq!(direct[0].unread_count, 0);
+        assert!(!direct[0].is_unread());
+    }
+    let legacy_dm = dms::get_message(&pool, MessageId::from_u64(700))
+        .await
+        .expect("dm lookup")
+        .expect("migrated dm message");
+    assert_eq!(legacy_dm.reply_to, None);
+    assert!(!legacy_dm.pinned);
+    assert!(!legacy_dm.mention_everyone);
+
+    attachments::insert_pending(&pool, &upload(601, MEMBER, Some("601_tj")))
+        .await
+        .expect("pending upload after the migration");
+    assert_eq!(
+        attachments::scope(&pool, AttachmentId::from_u64(601))
+            .await
+            .expect("scope"),
+        Some(AttachmentScope::Pending(Some(MEMBER)))
+    );
+}
+
+#[tokio::test]
+async fn messages_carry_mentions_attachments_and_read_states() {
+    let pool = seeded().await;
+    let moderators = Role {
+        id: MODERATORS,
+        guild_id: GUILD,
+        name: "Modération".into(),
+        permissions: Permissions::MANAGE_MESSAGES,
+        position: 3,
+        color: 0,
+        hoist: false,
+    };
+    roles::insert(&pool, &moderators).await.expect("role");
+    attachments::insert_pending(&pool, &upload(600, OWNER, Some("600_tj")))
+        .await
+        .expect("own upload");
+    attachments::insert_pending(&pool, &upload(601, MEMBER, None))
+        .await
+        .expect("foreign upload");
+    let bob = user(&pool, MEMBER).await;
+    let first = Message {
+        mentions: vec![bob.clone()],
+        mention_roles: vec![MODERATORS],
+        ..message(500, GENERAL, "salut <@2> <@&120>")
+    };
+
+    assert!(!send(&pool, &first, &[601], &[MEMBER]).await);
+    assert!(messages::get(&pool, first.id)
+        .await
+        .expect("lookup")
+        .is_none());
+    assert_eq!(count(&pool, "channel_read_states").await, 0);
+    assert_eq!(count(&pool, "message_mentions").await, 0);
+
+    assert!(send(&pool, &first, &[600], &[MEMBER]).await);
+    assert!(!send(&pool, &message(501, GENERAL, "encore"), &[600], &[]).await);
+
+    let mut listed = messages::history(&pool, GENERAL, HistoryWindow::Latest, 50)
+        .await
+        .expect("history");
+    assert_eq!(ids_of(&listed), [500]);
+    mentions::attach(&pool, &mut listed)
+        .await
+        .expect("mentions");
+    assert_eq!(listed[0].mentions, std::slice::from_ref(&bob));
+    assert_eq!(listed[0].mention_roles, [MODERATORS]);
+    let files = attachments::for_messages(&pool, &[first.id])
+        .await
+        .expect("attachments");
+    let linked = &files[&first.id];
+    assert_eq!(linked.len(), 1);
+    assert_eq!(linked[0].id, AttachmentId::from_u64(600));
+    assert_eq!(linked[0].message_id, Some(first.id));
+    assert_eq!(linked[0].thumb_path.as_deref(), Some("600_tj"));
+    assert_eq!(
+        attachments::scope(&pool, AttachmentId::from_u64(600))
+            .await
+            .expect("scope"),
+        Some(AttachmentScope::Channel {
+            guild_id: GUILD,
+            channel_id: GENERAL,
+        })
+    );
+    assert_eq!(
+        attachments::scope(&pool, AttachmentId::from_u64(601))
+            .await
+            .expect("scope"),
+        Some(AttachmentScope::Pending(Some(MEMBER)))
+    );
+
+    let states = read_states::channels(&pool, MEMBER, &[GENERAL, LOBBY])
+        .await
+        .expect("states");
+    assert_eq!(states.len(), 1);
+    assert_eq!(states[0].last_message_id, Some(first.id));
+    assert_eq!(states[0].last_read_message_id, None);
+    assert_eq!(states[0].mention_count, 1);
+    assert!(states[0].is_unread());
+    let author = channel_state(&pool, OWNER).await;
+    assert_eq!(author.last_read_message_id, Some(first.id));
+    assert_eq!(author.mention_count, 0);
+    assert!(!author.is_unread());
+
+    let second = Message {
+        mentions: vec![bob.clone()],
+        ..message(502, GENERAL, "re <@2>")
+    };
+    assert!(send(&pool, &second, &[], &[MEMBER]).await);
+    assert_eq!(channel_state(&pool, MEMBER).await.mention_count, 2);
+
+    read_states::ack_channel(&pool, MEMBER, GENERAL, Some(first.id))
+        .await
+        .expect("partial ack");
+    let partial = channel_state(&pool, MEMBER).await;
+    assert_eq!(partial.last_read_message_id, Some(first.id));
+    assert_eq!(partial.mention_count, 1);
+    assert!(partial.is_unread());
+    read_states::ack_channel(&pool, MEMBER, GENERAL, None)
+        .await
+        .expect("full ack");
+    assert!(!channel_state(&pool, MEMBER).await.is_unread());
+    read_states::ack_channel(&pool, MEMBER, GENERAL, Some(MessageId::from_u64(9_999)))
+        .await
+        .expect("ack beyond the newest message");
+    assert_eq!(
+        channel_state(&pool, MEMBER).await.last_read_message_id,
+        Some(second.id)
+    );
+
+    let edited = Message {
+        content: "plus personne".into(),
+        mentions: Vec::new(),
+        mention_roles: Vec::new(),
+        mention_everyone: true,
+        ..first.clone()
+    };
+    messages::edit(&pool, &edited).await.expect("edit");
+    let mut reloaded = vec![messages::get(&pool, first.id)
+        .await
+        .expect("lookup")
+        .expect("edited message")];
+    mentions::attach(&pool, &mut reloaded)
+        .await
+        .expect("mentions");
+    assert!(reloaded[0].edited);
+    assert!(reloaded[0].mention_everyone);
+    assert_eq!(reloaded[0].content, "plus personne");
+    assert!(reloaded[0].mentions.is_empty());
+    assert!(reloaded[0].mention_roles.is_empty());
+
+    let third = Message {
+        mentions: vec![bob],
+        ..message(503, GENERAL, "dernier <@2>")
+    };
+    assert!(send(&pool, &third, &[], &[MEMBER]).await);
+    assert_eq!(channel_state(&pool, MEMBER).await.mention_count, 1);
+    assert!(messages::soft_delete(&pool, &third)
+        .await
+        .expect("deletion")
+        .is_empty());
+    let cleared = channel_state(&pool, MEMBER).await;
+    assert_eq!(cleared.mention_count, 0);
+    assert_eq!(cleared.last_message_id, Some(second.id));
+    assert!(!cleared.is_unread());
+
+    assert_eq!(
+        messages::soft_delete(&pool, &first)
+            .await
+            .expect("deletion"),
+        ["600", "600_tj"]
+    );
+    assert_eq!(
+        attachments::scope(&pool, AttachmentId::from_u64(600))
+            .await
+            .expect("scope"),
+        None
+    );
+    let remaining = messages::history(&pool, GENERAL, HistoryWindow::Latest, 50)
+        .await
+        .expect("history");
+    assert_eq!(ids_of(&remaining), [502]);
+}
+
+#[tokio::test]
+async fn partial_acknowledgements_recount_the_mentions_that_remain() {
+    let pool = seeded().await;
+    let moderators = Role {
+        id: MODERATORS,
+        guild_id: GUILD,
+        name: "Modération".into(),
+        permissions: Permissions::empty(),
+        position: 1,
+        color: 0,
+        hoist: false,
+    };
+    roles::insert(&pool, &moderators).await.expect("role");
+    assert!(roles::assign(&pool, GUILD, MEMBER, MODERATORS)
+        .await
+        .expect("assignment"));
+    let bob = user(&pool, MEMBER).await;
+    let plain = message(500, GENERAL, "bonjour");
+    let by_role = Message {
+        mention_roles: vec![MODERATORS],
+        ..message(501, GENERAL, "<@&120>")
+    };
+    let by_everyone = Message {
+        mention_everyone: true,
+        ..message(502, GENERAL, "@everyone")
+    };
+    let by_name = Message {
+        mentions: vec![bob.clone()],
+        ..message(503, GENERAL, "<@2>")
+    };
+    let removed = Message {
+        mentions: vec![bob],
+        ..message(504, GENERAL, "<@2> oups")
+    };
+    assert!(send(&pool, &plain, &[], &[]).await);
+    for mentioning in [&by_role, &by_everyone, &by_name, &removed] {
+        assert!(send(&pool, mentioning, &[], &[MEMBER]).await);
+    }
+    assert_eq!(channel_state(&pool, MEMBER).await.mention_count, 4);
+    messages::soft_delete(&pool, &removed)
+        .await
+        .expect("deletion");
+    assert_eq!(channel_state(&pool, MEMBER).await.mention_count, 3);
+
+    for (read_up_to, remaining) in [(500, 3), (501, 2), (502, 1), (503, 0), (500, 3)] {
+        read_states::ack_channel(
+            &pool,
+            MEMBER,
+            GENERAL,
+            Some(MessageId::from_u64(read_up_to)),
+        )
+        .await
+        .expect("partial ack");
+        let state = channel_state(&pool, MEMBER).await;
+        assert_eq!(state.mention_count, remaining, "{read_up_to}");
+        assert_eq!(
+            state.last_read_message_id,
+            Some(MessageId::from_u64(read_up_to))
+        );
+    }
+    read_states::ack_channel(&pool, MEMBER, GENERAL, None)
+        .await
+        .expect("full ack");
+    let read = channel_state(&pool, MEMBER).await;
+    assert_eq!(read.mention_count, 0);
+    assert!(!read.is_unread());
+    read_states::ack_channel(&pool, OWNER, GENERAL, Some(plain.id))
+        .await
+        .expect("author ack");
+    assert_eq!(channel_state(&pool, OWNER).await.mention_count, 0);
+    read_states::ack_channel(&pool, STRANGER, GENERAL, Some(plain.id))
+        .await
+        .expect("ack without any role");
+    assert_eq!(channel_state(&pool, STRANGER).await.mention_count, 1);
+}
+
+#[tokio::test]
+async fn history_windows_page_before_after_and_around_a_message() {
+    let pool = seeded().await;
+    for id in 501..=510 {
+        messages::insert(&pool, &message(id, GENERAL, &format!("message {id}")))
+            .await
+            .expect("message");
+    }
+    messages::soft_delete(&pool, &message(505, GENERAL, "message 505"))
+        .await
+        .expect("deletion");
+    let page = |window: HistoryWindow, limit: i64| {
+        let pool = pool.clone();
+        async move {
+            let listed = messages::history(&pool, GENERAL, window, limit)
+                .await
+                .expect("history");
+            ids_of(&listed)
+        }
+    };
+    let at = MessageId::from_u64;
+
+    assert_eq!(page(HistoryWindow::Latest, 3).await, [508, 509, 510]);
+    assert_eq!(
+        page(HistoryWindow::Before(at(508)), 3).await,
+        [504, 506, 507]
+    );
+    assert_eq!(page(HistoryWindow::After(at(507)), 2).await, [508, 509]);
+    assert!(page(HistoryWindow::After(at(510)), 5).await.is_empty());
+    assert_eq!(
+        page(HistoryWindow::Around(at(506)), 5).await,
+        [503, 504, 506, 507, 508]
+    );
+    assert_eq!(
+        page(HistoryWindow::Around(at(501)), 4).await,
+        [501, 502, 503]
+    );
+    assert_eq!(
+        page(HistoryWindow::Around(at(510)), 5).await,
+        [508, 509, 510]
+    );
+    assert_eq!(
+        page(HistoryWindow::Around(at(505)), 3).await,
+        [504, 506, 507]
+    );
+    assert!(messages::history(&pool, LOBBY, HistoryWindow::Latest, 50)
+        .await
+        .expect("history")
+        .is_empty());
+}
+
+#[tokio::test]
+async fn direct_messages_have_replies_reactions_pins_files_and_unread_counts() {
+    let pool = seeded().await;
+    assert_eq!(
+        dms::open_direct(&pool, DIRECT, OWNER, MEMBER)
+            .await
+            .expect("dm"),
+        DIRECT
+    );
+    assert_eq!(
+        dms::recipient_ids(&pool, DIRECT).await.expect("recipients"),
+        [OWNER, MEMBER]
+    );
+    let fresh = direct_state(&pool, MEMBER).await;
+    assert_eq!(fresh.last_message_id, None);
+    assert_eq!(fresh.unread_count, 0);
+    assert!(read_states::dm(&pool, STRANGER, DIRECT)
+        .await
+        .expect("stranger state")
+        .is_none());
+
+    attachments::insert_pending(&pool, &upload(600, OWNER, None))
+        .await
+        .expect("upload");
+    let alice = user(&pool, OWNER).await;
+    let bob = user(&pool, MEMBER).await;
+    let first = direct(700, OWNER, "bonjour");
+    assert!(send_direct(&pool, &first, &[600]).await);
+    assert_eq!(direct_state(&pool, MEMBER).await.unread_count, 1);
+    let reply = DmMessage {
+        reply_to: Some(first.id),
+        mentions: vec![alice.clone()],
+        ..direct(701, MEMBER, "salut <@1>")
+    };
+    assert!(send_direct(&pool, &reply, &[]).await);
+    assert!(!send_direct(&pool, &direct(702, MEMBER, "vol"), &[600]).await);
+
+    let mut listed = dms::history(&pool, DIRECT, HistoryWindow::Latest, 50)
+        .await
+        .expect("history");
+    mentions::attach_dm(&pool, &mut listed)
+        .await
+        .expect("mentions");
+    assert_eq!(
+        listed
+            .iter()
+            .map(|message| message.id.as_u64())
+            .collect::<Vec<_>>(),
+        [700, 701]
+    );
+    assert_eq!(listed[1].reply_to, Some(first.id));
+    assert_eq!(listed[1].mentions, std::slice::from_ref(&alice));
+    assert!(listed[0].mentions.is_empty());
+    let around = dms::history(&pool, DIRECT, HistoryWindow::Around(reply.id), 3)
+        .await
+        .expect("around");
+    assert_eq!(around.len(), 2);
+    let after = dms::history(&pool, DIRECT, HistoryWindow::After(first.id), 3)
+        .await
+        .expect("after");
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].id, reply.id);
+    let files = attachments::for_dm_messages(&pool, &[first.id, reply.id])
+        .await
+        .expect("attachments");
+    assert_eq!(files[&first.id].len(), 1);
+    assert_eq!(files[&first.id][0].dm_message_id, Some(first.id));
+    assert!(!files.contains_key(&reply.id));
+    assert_eq!(
+        attachments::scope(&pool, AttachmentId::from_u64(600))
+            .await
+            .expect("scope"),
+        Some(AttachmentScope::Dm(DIRECT))
+    );
+
+    let sender = direct_state(&pool, MEMBER).await;
+    assert_eq!(sender.unread_count, 0);
+    assert_eq!(sender.last_read_message_id, Some(reply.id));
+    assert!(!sender.is_unread());
+    let receiver = direct_state(&pool, OWNER).await;
+    assert_eq!(receiver.unread_count, 1);
+    assert_eq!(receiver.last_read_message_id, Some(first.id));
+    assert!(receiver.is_unread());
+
+    let third = direct(703, MEMBER, "tu es là ?");
+    assert!(send_direct(&pool, &third, &[]).await);
+    assert_eq!(direct_state(&pool, OWNER).await.unread_count, 2);
+    read_states::ack_dm(&pool, OWNER, DIRECT, Some(reply.id))
+        .await
+        .expect("partial ack");
+    let partial = direct_state(&pool, OWNER).await;
+    assert_eq!(partial.unread_count, 1);
+    assert_eq!(partial.last_read_message_id, Some(reply.id));
+    assert!(dms::soft_delete_message(&pool, &third)
+        .await
+        .expect("deletion")
+        .is_empty());
+    assert_eq!(direct_state(&pool, OWNER).await.unread_count, 0);
+    read_states::ack_dm(&pool, OWNER, DIRECT, None)
+        .await
+        .expect("full ack");
+    let read = direct_state(&pool, OWNER).await;
+    assert_eq!(read.last_message_id, Some(reply.id));
+    assert_eq!(read.unread_count, 0);
+    assert!(!read.is_unread());
+
+    assert_eq!(
+        reactions::add(&pool, Board::Dm, first.id, MEMBER, THUMBS_UP)
+            .await
+            .expect("reaction"),
+        AddOutcome::Added
+    );
+    assert_eq!(
+        reactions::add(&pool, Board::Dm, first.id, MEMBER, THUMBS_UP)
+            .await
+            .expect("repeated reaction"),
+        AddOutcome::AlreadyPresent
+    );
+    assert_eq!(
+        reactions::add(&pool, Board::Dm, first.id, OWNER, THUMBS_UP)
+            .await
+            .expect("second reaction"),
+        AddOutcome::Added
+    );
+    let summary = reactions::summaries(&pool, Board::Dm, &[first.id], MEMBER)
+        .await
+        .expect("summaries");
+    assert_eq!(summary[&first.id].len(), 1);
+    assert_eq!(summary[&first.id][0].count, 2);
+    assert!(summary[&first.id][0].me);
+    assert!(
+        reactions::summaries(&pool, Board::Channel, &[first.id], MEMBER)
+            .await
+            .expect("channel summaries")
+            .is_empty()
+    );
+    let (total, reactors) = reactions::users(&pool, Board::Dm, first.id, THUMBS_UP, 10)
+        .await
+        .expect("reactors");
+    assert_eq!(total, 2);
+    assert_eq!(reactors, [bob.clone(), alice.clone()]);
+    let (total, limited) = reactions::users(&pool, Board::Dm, first.id, THUMBS_UP, 1)
+        .await
+        .expect("limited reactors");
+    assert_eq!(total, 2);
+    assert_eq!(limited, [bob]);
+    assert!(
+        reactions::remove(&pool, Board::Dm, first.id, MEMBER, THUMBS_UP)
+            .await
+            .expect("removal")
+    );
+    assert!(
+        !reactions::remove(&pool, Board::Dm, first.id, MEMBER, THUMBS_UP)
+            .await
+            .expect("repeated removal")
+    );
+    let mut viewed = vec![first.clone()];
+    reactions::attach_dm(&pool, &mut viewed, MEMBER)
+        .await
+        .expect("attach");
+    assert_eq!(viewed[0].reactions.len(), 1);
+    assert_eq!(viewed[0].reactions[0].count, 1);
+    assert!(!viewed[0].reactions[0].me);
+
+    assert_eq!(
+        reactions::set_pinned(&pool, Board::Dm, DIRECT, first.id, true)
+            .await
+            .expect("pin"),
+        PinOutcome::Changed
+    );
+    assert_eq!(
+        reactions::set_pinned(&pool, Board::Dm, DIRECT, first.id, true)
+            .await
+            .expect("repeated pin"),
+        PinOutcome::Unchanged
+    );
+    assert_eq!(
+        reactions::set_pinned(&pool, Board::Dm, GENERAL, first.id, true)
+            .await
+            .expect("pin through another parent"),
+        PinOutcome::Missing
+    );
+    assert_eq!(
+        reactions::set_pinned(&pool, Board::Channel, GENERAL, first.id, true)
+            .await
+            .expect("pin on the wrong board"),
+        PinOutcome::Missing
+    );
+    let pinned = dms::list_pinned(&pool, DIRECT).await.expect("pins");
+    assert_eq!(pinned.len(), 1);
+    assert!(pinned[0].pinned);
+
+    let edited = DmMessage {
+        content: "bonjour à tous".into(),
+        mention_everyone: true,
+        ..first.clone()
+    };
+    dms::edit_message(&pool, &edited).await.expect("edit");
+    let reloaded = dms::get_message(&pool, first.id)
+        .await
+        .expect("lookup")
+        .expect("edited message");
+    assert!(reloaded.edited);
+    assert!(reloaded.pinned);
+    assert!(reloaded.mention_everyone);
+    assert_eq!(reloaded.content, "bonjour à tous");
+
+    assert_eq!(
+        dms::soft_delete_message(&pool, &first)
+            .await
+            .expect("deletion"),
+        ["600"]
+    );
+    assert!(dms::list_pinned(&pool, DIRECT)
+        .await
+        .expect("pins")
+        .is_empty());
+    assert!(dms::get_message(&pool, first.id)
+        .await
+        .expect("lookup")
+        .is_none());
+    assert_eq!(
+        attachments::scope(&pool, AttachmentId::from_u64(600))
+            .await
+            .expect("scope"),
+        None
+    );
+}
+
+#[tokio::test]
+async fn mention_targets_are_limited_to_members_who_can_view_the_channel() {
+    let pool = seeded().await;
+    let dave = UserId::from_u64(4);
+    register(&pool, dave, "dave").await;
+    guilds::add_member(&pool, GUILD, dave)
+        .await
+        .expect("member");
+    let moderators = Role {
+        id: MODERATORS,
+        guild_id: GUILD,
+        name: "Modération".into(),
+        permissions: Permissions::MANAGE_MESSAGES,
+        position: 3,
+        color: 0,
+        hoist: false,
+    };
+    roles::insert(&pool, &moderators).await.expect("role");
+    assert!(roles::assign(&pool, GUILD, dave, MODERATORS)
+        .await
+        .expect("assignment"));
+
+    let names: Vec<String> = ["BOB", "carol", "dave", "personne"]
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
+    let named: Vec<String> = mentions::members_named(&pool, GUILD, &names)
+        .await
+        .expect("named members")
+        .into_iter()
+        .map(|member| member.username)
+        .collect();
+    assert_eq!(named, ["bob", "dave"]);
+    assert!(mentions::members_named(&pool, GUILD, &[])
+        .await
+        .expect("no names")
+        .is_empty());
+    let among: Vec<UserId> = mentions::members_among(&pool, GUILD, &[OWNER, STRANGER, dave])
+        .await
+        .expect("members among")
+        .into_iter()
+        .map(|member| member.id)
+        .collect();
+    assert_eq!(among, [OWNER, dave]);
+    assert_eq!(
+        mentions::role_holders(&pool, GUILD, &[MODERATORS])
+            .await
+            .expect("holders"),
+        [dave]
+    );
+    assert!(mentions::role_holders(&pool, GUILD, &[])
+        .await
+        .expect("no roles")
+        .is_empty());
+    assert_eq!(
+        mentions::member_ids(&pool, GUILD).await.expect("members"),
+        [OWNER, MEMBER, dave]
+    );
+
+    let everybody = [OWNER, MEMBER, STRANGER, dave];
+    let viewers = |channel_id: ChannelId| {
+        let pool = pool.clone();
+        async move {
+            roles::channel_viewers(&pool, GUILD, channel_id, &everybody)
+                .await
+                .expect("viewers")
+        }
+    };
+    assert_eq!(viewers(GENERAL).await, [OWNER, MEMBER, dave]);
+    let overwrite = |target_id: Snowflake, target_kind, allow, deny| ChannelOverwrite {
+        channel_id: GENERAL,
+        target_id,
+        target_kind,
+        allow,
+        deny,
+    };
+    roles::upsert_overwrite(
+        &pool,
+        &overwrite(
+            Role::everyone_id(GUILD),
+            OverwriteTarget::Role,
+            Permissions::empty(),
+            Permissions::VIEW_CHANNEL,
+        ),
+    )
+    .await
+    .expect("hide the channel");
+    assert_eq!(viewers(GENERAL).await, [OWNER]);
+    assert_eq!(viewers(LOBBY).await, [OWNER, MEMBER, dave]);
+    roles::upsert_overwrite(
+        &pool,
+        &overwrite(
+            MODERATORS,
+            OverwriteTarget::Role,
+            Permissions::VIEW_CHANNEL,
+            Permissions::empty(),
+        ),
+    )
+    .await
+    .expect("open to moderators");
+    assert_eq!(viewers(GENERAL).await, [OWNER, dave]);
+    roles::upsert_overwrite(
+        &pool,
+        &overwrite(
+            MEMBER,
+            OverwriteTarget::Member,
+            Permissions::VIEW_CHANNEL,
+            Permissions::empty(),
+        ),
+    )
+    .await
+    .expect("open to one member");
+    assert_eq!(viewers(GENERAL).await, [OWNER, MEMBER, dave]);
+    assert!(
+        roles::channel_viewers(&pool, OTHER_GUILD, GENERAL, &everybody)
+            .await
+            .expect("unknown guild")
+            .is_empty()
+    );
+    assert!(roles::channel_viewers(&pool, GUILD, GENERAL, &[])
+        .await
+        .expect("no candidates")
+        .is_empty());
+}
+
+#[tokio::test]
+async fn pending_uploads_are_counted_cancelled_and_swept() {
+    let pool = seeded().await;
+    attachments::insert_pending(&pool, &upload(600, OWNER, Some("600_tp")))
+        .await
+        .expect("first upload");
+    attachments::insert_pending(&pool, &upload(601, OWNER, None))
+        .await
+        .expect("second upload");
+    attachments::insert_pending(&pool, &upload(602, MEMBER, None))
+        .await
+        .expect("third upload");
+    assert_eq!(
+        attachments::count_pending(&pool, OWNER)
+            .await
+            .expect("count"),
+        2
+    );
+    assert_eq!(
+        attachments::count_pending(&pool, MEMBER)
+            .await
+            .expect("count"),
+        1
+    );
+    assert_eq!(
+        attachments::count_pending(&pool, STRANGER)
+            .await
+            .expect("count"),
+        0
+    );
+    assert_eq!(
+        attachments::get(&pool, AttachmentId::from_u64(600))
+            .await
+            .expect("lookup"),
+        Some(upload(600, OWNER, Some("600_tp")))
+    );
+
+    assert!(
+        attachments::delete_pending(&pool, AttachmentId::from_u64(602), OWNER)
+            .await
+            .expect("foreign cancellation")
+            .is_none()
+    );
+    assert_eq!(
+        attachments::delete_pending(&pool, AttachmentId::from_u64(602), MEMBER)
+            .await
+            .expect("cancellation"),
+        Some(vec!["602".to_string()])
+    );
+    assert!(
+        attachments::delete_pending(&pool, AttachmentId::from_u64(602), MEMBER)
+            .await
+            .expect("repeated cancellation")
+            .is_none()
+    );
+
+    assert!(send(&pool, &message(500, GENERAL, "avec fichier"), &[601], &[]).await);
+    assert_eq!(
+        attachments::count_pending(&pool, OWNER)
+            .await
+            .expect("count"),
+        1
+    );
+    assert!(
+        attachments::delete_pending(&pool, AttachmentId::from_u64(601), OWNER)
+            .await
+            .expect("cancellation of a linked upload")
+            .is_none()
+    );
+
+    assert!(attachments::take_orphans(&pool, 3_600)
+        .await
+        .expect("recent uploads")
+        .is_empty());
+    assert_eq!(
+        attachments::take_orphans(&pool, 0)
+            .await
+            .expect("stale uploads"),
+        ["600", "600_tp"]
+    );
+    assert_eq!(count(&pool, "attachments").await, 1);
+    assert_eq!(
+        attachments::scope(&pool, AttachmentId::from_u64(601))
+            .await
+            .expect("scope"),
+        Some(AttachmentScope::Channel {
+            guild_id: GUILD,
+            channel_id: GENERAL,
+        })
+    );
 }

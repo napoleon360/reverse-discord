@@ -138,19 +138,25 @@ pub async fn create(
     };
     let defaults = vec![general, voice];
     guilds::create(&state.db.pool, &guild, &defaults).await?;
-    announce_membership(&state, user.id, &guild, defaults);
+    announce_membership(&state, user.id, &guild, defaults).await?;
     Ok(Json(guild))
 }
 
-pub(super) fn announce_membership(
+pub(super) async fn announce_membership(
     state: &AppState,
     user_id: UserId,
     guild: &Guild,
     channels: Vec<Channel>,
-) {
+) -> AppResult<()> {
+    let members: Vec<(GuildId, UserId)> = guilds::list_members(&state.db.pool, guild.id)
+        .await?
+        .into_iter()
+        .map(|member| (guild.id, member.id))
+        .collect();
     let payload = GuildCreateEvent {
         guild: guild.clone(),
         channels,
+        presences: presence::snapshot(&members),
     };
     let _ = state.events.send(GatewayEvent::joined(
         user_id,
@@ -158,6 +164,7 @@ pub(super) fn announce_membership(
         "GUILD_CREATE",
         GatewayEvent::payload(&payload),
     ));
+    Ok(())
 }
 
 pub(super) fn announce_arrival(state: &AppState, guild_id: GuildId, user: User) {

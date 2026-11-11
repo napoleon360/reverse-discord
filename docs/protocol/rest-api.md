@@ -15,6 +15,14 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | GET/POST | `/dms` | oui | ami ou guilde commune (1 à 1), amis (groupe) |
 | GET | `/dms/{id}` | oui | destinataire |
 | GET/POST | `/dms/{id}/messages` | oui | destinataire |
+| PATCH/DELETE | `/dms/{id}/messages/{id}` | oui | destinataire, auteur du message |
+| GET | `/dms/{id}/messages/{id}/attachments` | oui | destinataire |
+| PUT/DELETE/GET | `/dms/{id}/messages/{id}/reactions/{emoji}` | oui | destinataire |
+| GET | `/dms/{id}/pins` | oui | destinataire |
+| PUT/DELETE | `/dms/{id}/pins/{message_id}` | oui | destinataire |
+| POST | `/dms/{id}/typing` | oui | destinataire |
+| POST | `/dms/{id}/ack` | oui | destinataire |
+| GET | `/read-states` | oui | |
 | GET/POST | `/guilds` | oui | |
 | GET | `/guilds/{id}` | oui | membre |
 | PATCH | `/guilds/{id}` | oui | `MANAGE_GUILD` |
@@ -38,18 +46,23 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | DELETE | `/channels/{id}/messages/{id}` | oui | auteur ou `MANAGE_MESSAGES` dans le salon |
 | PUT | `/channels/{id}/messages/{id}/reactions/{emoji}` | oui | `ADD_REACTIONS` dans le salon |
 | DELETE | `/channels/{id}/messages/{id}/reactions/{emoji}` | oui | `VIEW_CHANNEL` dans le salon |
+| GET | `/channels/{id}/messages/{id}/reactions/{emoji}` | oui | `VIEW_CHANNEL` dans le salon |
+| POST | `/channels/{id}/typing` | oui | `SEND_MESSAGES` dans le salon |
+| POST | `/channels/{id}/ack` | oui | `VIEW_CHANNEL` dans le salon |
 | GET | `/channels/{id}/pins` | oui | `VIEW_CHANNEL` dans le salon |
 | PUT/DELETE | `/channels/{id}/pins/{message_id}` | oui | `MANAGE_MESSAGES` dans le salon |
 | GET | `/channels/{id}/permissions` | oui | membre |
 | GET | `/channels/{id}/overwrites` | oui | membre |
 | PUT/DELETE | `/channels/{id}/overwrites/{target_id}` | oui | `MANAGE_CHANNELS` |
-| GET | `/channels/{id}/messages/{id}/attachments` | oui | membre |
+| GET | `/channels/{id}/messages/{id}/attachments` | oui | `VIEW_CHANNEL` dans le salon |
 | GET | `/guilds/{id}/invites` | oui | membre : ses invitations ; `MANAGE_GUILD` : toutes |
 | POST | `/guilds/{id}/invites` | oui | membre |
 | DELETE | `/guilds/{id}/invites/{code}` | oui | auteur de l’invitation ou `MANAGE_GUILD` |
 | POST | `/invites/{code}` | oui | |
-| POST | `/uploads` | oui | auteur du message, `ATTACH_FILES` dans le salon |
-| GET | `/attachments/{id}` | oui | membre |
+| POST | `/uploads` | oui | `ATTACH_FILES` dans le salon visé, ou destinataire du message privé visé |
+| DELETE | `/uploads/{attachment_id}` | oui | auteur de l’envoi, tant qu’il n’est rattaché à aucun message |
+| GET | `/attachments/{id}/download` | non, URL signée | signature `exp` + `sig` délivrée par le serveur |
+| GET | `/attachments/{id}` | oui | `VIEW_CHANNEL` dans le salon du message, destinataire du message privé, ou auteur d’un envoi en attente |
 | POST | `/voice/join` | oui | `CONNECT` dans le salon |
 | POST | `/voice/leave` | oui | |
 | GET | `/metrics` | non | |
@@ -61,9 +74,9 @@ Mots de passe : Argon2id.
 
 Les identifiants sont des snowflakes de 64 bits (`rcord-proto::ids`). Dans tout le JSON du protocole, REST comme gateway, ils sont écrits en **chaînes décimales** : `"id": "114677123456789012"`. Ils dépassent 2^53 et ne tiennent donc pas dans un `Number` JavaScript ; un client les garde tels quels, en chaînes.
 
-- Le serveur émet toujours des chaînes : champs `id`, `guild_id`, `channel_id`, `user_id`, `owner_id`, `author_id`, `message_id`, `role_id`, `parent_id`, `reply_to`, `inviter_id`, `target_id`, `dm_id`, et listes `role_ids`, `recipient_ids`, `participants`.
+- Le serveur émet toujours des chaînes : champs `id`, `guild_id`, `channel_id`, `user_id`, `owner_id`, `author_id`, `message_id`, `role_id`, `parent_id`, `reply_to`, `inviter_id`, `target_id`, `dm_id`, `last_read_message_id`, `last_message_id`, et listes `role_ids`, `recipient_ids`, `participants`, `mention_roles`, `attachment_ids`.
 - En entrée, un identifiant est accepté en chaîne décimale (1 à 20 chiffres, sans signe ni espace) ou en entier JSON non signé. Toute autre valeur rend le corps illisible pour la route : 422.
-- Dans une URL ou un paramètre de requête (`before`, `channel_id`), l’identifiant s’écrit en chiffres.
+- Dans une URL ou un paramètre de requête (`before`, `after`, `around`, `channel_id`), l’identifiant s’écrit en chiffres.
 - Restent des nombres : les masques de permissions (`permissions`, `allow`, `deny`), `position`, `color`, les compteurs, `ssrc`, et les dates des invitations (secondes Unix).
 
 ## Codes de réponse
@@ -73,7 +86,7 @@ Les identifiants sont des snowflakes de 64 bits (`rcord-proto::ids`). Dans tout 
 | 400 | entrée invalide |
 | 422 | corps JSON bien formé mais illisible pour la route : champ obligatoire absent, type inattendu, identifiant mal écrit |
 | 401 | session absente, révoquée ou expirée ; identifiants de connexion incorrects |
-| 403 | membre de la guilde sans la permission requise ; relation bloquée ; message privé vers un inconnu |
+| 403 | membre de la guilde sans la permission requise ; relation bloquée ; message privé vers un inconnu ; URL de fichier mal signée ou expirée |
 | 404 | ressource inconnue, ou guilde dont l’appelant n’est pas membre |
 | 413 | fichier ou corps de requête trop volumineux |
 | 429 | limite de débit atteinte |
@@ -83,10 +96,9 @@ Les identifiants sont des snowflakes de 64 bits (`rcord-proto::ids`). Dans tout 
 
 - `POST /auth/register` : `username` de 2 à 32 caractères (lettres, chiffres, `_`, `-`, `.`), `password` de 8 à 128 caractères. Un nom déjà pris répond 400.
 - Noms de guilde et de salon : 1 à 64 caractères après suppression des espaces de début et de fin.
-- Messages : `content` de 1 à 4000 caractères après la même suppression ; `reply_to` facultatif, message non supprimé du même salon.
+- Messages : `content` de 1 à 4000 caractères après la même suppression, ou vide s’il y a au moins une pièce jointe ; `reply_to` facultatif, message non supprimé du même salon ; `attachment_ids` facultatif, 10 au plus. Voir « Messages ».
 - `POST /guilds/{id}/invites` : corps facultatif `{ "max_uses": 1..10000, "ttl_secs": 1..2592000 }`. Le code renvoyé fait 16 caractères hexadécimaux. `POST /invites/{code}` répond 404 pour un code inconnu, expiré ou épuisé.
-- `POST /uploads` : `multipart/form-data` avec un champ texte `message_id` et un champ `file` unique de 1 octet à 10 Mio ; 10 pièces jointes au plus par message. La réponse et `GET …/attachments` renvoient `{ id, message_id, filename, content_type, size_bytes, url }`.
-- `GET /attachments/{id}` renvoie le fichier avec `Content-Disposition: attachment` ; l’en-tête `Authorization` reste obligatoire.
+- `POST /uploads` : voir « Pièces jointes ».
 - `POST /voice/join` : `{ "guild_id", "channel_id" }`, salon vocal de la guilde. La réponse contient `guild_id`, `channel_id`, `ssrc`, `participants` (membres déjà dans le salon et joignables par le gateway, à qui envoyer une offre WebRTC, voir `gateway.md`) et `ice_servers` (`RCORD_STUN_SERVERS`). `endpoint` et `token` désignent le SFU UDP et valent `null` quand `RCORD_VOICE_TOKEN_SECRET` est vide. L’appel inscrit l’utilisateur dans le salon et diffuse `VOICE_STATE_UPDATE`.
 - `POST /voice/leave` retire l’utilisateur de son salon vocal ; sans effet s’il n’y est pas.
 - `POST /guilds`, `POST /invites/{code}` et `POST /guilds/{id}/channels` émettent aussi `GUILD_CREATE` (pour l’appelant) ou `CHANNEL_CREATE` (pour la guilde) sur le gateway. `POST /invites/{code}` émet en plus `GUILD_MEMBER_ADD` vers la guilde quand l’appelant n’en était pas déjà membre.
@@ -111,6 +123,60 @@ Un salon est `{ id, guild_id, name, kind, parent_id, position }`, `kind` valant 
 - `DELETE /channels/{id}` supprime le salon avec ses messages, ses pièces jointes et ses réglages ; l’index de recherche est nettoyé. Supprimer une catégorie conserve ses salons, qui repassent à `parent_id: null`. Les membres présents dans un salon vocal supprimé en sont retirés (`VOICE_STATE_UPDATE`). Émet `CHANNEL_DELETE`.
 
 Deux salons peuvent porter la même `position` : l’ordre se départage alors par `id`. L’interface réécrit des positions consécutives pour le groupe qu’elle réordonne (salons d’une même catégorie, salons hors catégorie, ou catégories entre elles).
+
+## Messages
+
+Un message est `{ id, channel_id, author_id, content, edited, reply_to, pinned, reactions, attachments, mentions, mention_roles, mention_everyone }`. `attachments` est une liste de pièces jointes (voir plus bas), `mentions` une liste d’utilisateurs, `mention_roles` une liste d’identifiants de rôles.
+
+- `GET /channels/{id}/messages?limit=&before=&after=&around=` renvoie de 1 à 100 messages (50 par défaut), toujours du plus ancien au plus récent. Sans ancre : les plus récents. `before` : ceux qui précèdent ce message. `after` : ceux qui le suivent. `around` : une fenêtre centrée sur ce message — `(limit - 1) / 2` messages plus anciens, le message, puis les suivants — et 404 si le message n’existe pas dans ce salon ou a été supprimé. Deux ancres à la fois répondent 400.
+- `POST /channels/{id}/messages` avec `{ "content", "reply_to", "attachment_ids" }` renvoie le message complet et émet `MESSAGE_CREATE` avec ce même message. Une pièce jointe exige `ATTACH_FILES` ; chaque identifiant doit désigner un envoi de l’auteur encore en attente (400 sinon, et rien n’est créé).
+- `PATCH /channels/{id}/messages/{id}` avec `{ "content" }` renvoie le message modifié (contenu canonique, mentions à jour) et émet `MESSAGE_UPDATE`. Le contenu peut devenir vide si le message garde une pièce jointe.
+- `DELETE /channels/{id}/messages/{id}` répond `ok`, émet `MESSAGE_DELETE` et retire du disque les pièces jointes du message.
+
+### Mentions
+
+Le serveur résout les mentions à l’envoi et à la modification, puis enregistre le contenu sous forme canonique :
+
+| Saisie | Forme enregistrée | Résultat |
+| --- | --- | --- |
+| `@nom_utilisateur` ou `<@id>` | `<@id>` | `mentions` contient l’utilisateur s’il est membre de la guilde (destinataire, dans un message privé) |
+| `@nom du rôle` ou `<@&id>` | `<@&id>` | `mention_roles` contient le rôle s’il appartient à la guilde |
+| `@everyone`, `@here`, `<@&id_de_la_guilde>` | inchangée | `mention_everyone` vaut `true` si l’auteur a `MENTION_EVERYONE` dans le salon ; toujours accepté en message privé |
+| `<#id>` | inchangée | salon cité, affiché par le client |
+
+- Les noms sont comparés sans tenir compte de la casse. Un nom de rôle peut contenir des espaces : le rôle au nom le plus long l’emporte, et un rôle l’emporte sur un utilisateur de même nom. Une ponctuation finale (`.` ou `-`) qui n’appartient pas au nom reste hors de la mention.
+- Rien n’est résolu dans du code (entre accents graves ou dans un bloc), après `\@`, ni quand `@` suit une lettre, un chiffre ou `_` (adresse électronique).
+- Un jeton `<@id>` ou `<@&id>` qui ne désigne personne reste dans le contenu sans figurer dans les listes : un client ne l’affiche comme mention que s’il est dans `mentions` ou `mention_roles`.
+- 100 utilisateurs et 100 rôles distincts au plus sont résolus par message.
+- À l’envoi, `mention_count` augmente de 1 dans l’état de lecture de chaque membre visé qui a `VIEW_CHANNEL` dans le salon : utilisateurs mentionnés, détenteurs des rôles mentionnés, tous les membres pour `@everyone`, les membres connectés au gateway pour `@here`. L’auteur n’est jamais compté. Une modification met à jour les listes sans toucher aux compteurs ; supprimer un message retire 1 aux utilisateurs qu’il mentionnait nommément et qui ne l’avaient pas lu.
+
+## Pièces jointes
+
+Une pièce jointe est `{ id, message_id, filename, content_type, size_bytes, width, height, url, thumb_url }`. `message_id` vaut `null` tant que l’envoi n’est rattaché à aucun message ; `width`, `height` et `thumb_url` ne sont renseignés que pour une image.
+
+- `POST /uploads` : `multipart/form-data` avec un champ texte `channel_id` **ou** `dm_id` (le salon ou le message privé auquel le fichier est destiné, à placer avant le fichier), puis un champ `file` unique de 1 octet à 10 Mio (413 au-delà). Le fichier est lu en flux et écrit sur disque par morceaux, sans jamais être chargé en entier en mémoire. Renvoie la pièce jointe en attente. 20 envois en attente au plus par utilisateur (400) ; un envoi jamais rattaché est supprimé au bout de 24 heures.
+- Le type est déterminé par le serveur d’après les premiers octets du fichier ; le type annoncé par le client n’est jamais repris tel quel (il ne sert qu’à départager audio et vidéo dans un même conteneur). Un contenu qui n’est reconnu comme rien d’autre est `text/plain; charset=utf-8` s’il est du texte UTF-8, `application/octet-stream` sinon.
+- Les images PNG, JPEG, WebP et GIF sont décodées puis ré-encodées par le serveur : métadonnées EXIF, commentaires et données ajoutées en fin de fichier disparaissent ; l’orientation EXIF est appliquée aux pixels avant d’être retirée. JPEG : qualité 90. WebP : ré-encodé sans perte (une animation WebP est réduite à sa première image). GIF : images et palettes recopiées sans perte, animation conservée. Une miniature de 400 pixels au plus sur le grand côté est produite (JPEG, ou PNG si l’image a de la transparence). Une image illisible, de plus de 40 millions de pixels ou de plus de 16 384 pixels de côté est refusée (400).
+- `DELETE /uploads/{attachment_id}` annule un envoi en attente de l’appelant (404 sinon).
+- `url` et `thumb_url` sont des chemins relatifs signés : `/api/v1/attachments/{id}/download?exp=<secondes Unix>&sig=<HMAC-SHA256 hexadécimal>` et la même forme avec `thumb=1`. Ils se chargent **sans en-tête `Authorization`**, donc depuis une balise `<img>`, `<audio>` ou `<video>`. La signature couvre l’identifiant, la variante et l’expiration ; le serveur ne délivre ces liens qu’à un appelant dont il vient de vérifier l’accès (`VIEW_CHANNEL` dans le salon, ou destinataire du message privé), dans les messages renvoyés, dans les événements gateway filtrés de la même façon, et par les routes ci-dessous. Un lien reste valable entre une et deux fois `RCORD_ATTACHMENT_URL_TTL_SECS` (3600 par défaut) et reste identique pendant une période, ce qui permet au navigateur de le garder en cache. Signature invalide ou lien expiré : 403 ; message supprimé ou envoi annulé : 404.
+- `GET /channels/{id}/messages/{id}/attachments` et `GET /dms/{id}/messages/{id}/attachments` renvoient les pièces jointes d’un message avec des liens neufs : c’est ainsi qu’un client remplace un lien expiré.
+- `GET /attachments/{id}` sert le fichier original avec l’en-tête `Authorization`, après vérification de l’accès.
+- Les deux routes de téléchargement gèrent `Range` (lecture et déplacement dans un média) et répondent avec `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox` et `Content-Disposition`. Ce dernier vaut `inline` seulement pour les images ré-encodées (`image/png`, `image/jpeg`, `image/gif`, `image/webp`), leurs miniatures, et les médias reconnus (`audio/mpeg`, `audio/ogg`, `audio/wav`, `audio/flac`, `audio/mp4`, `audio/aac`, `audio/webm`, `video/mp4`, `video/webm`, `video/ogg`) ; tout le reste, HTML et SVG compris, est servi en `attachment`.
+- La signature utilise `RCORD_ATTACHMENT_URL_SECRET` (32 octets au moins). Vide, un secret aléatoire est tiré au démarrage : les liens déjà délivrés cessent alors de fonctionner à chaque redémarrage et les clients en redemandent.
+
+## États de lecture
+
+Un état de lecture est `{ channel_id, guild_id, last_read_message_id, last_message_id, mention_count, unread_count }`. `guild_id` vaut `null` pour un message privé. Un salon est non lu quand `last_message_id` existe et dépasse `last_read_message_id` (ou que ce dernier vaut `null`). `mention_count` compte les mentions non lues d’un salon ; `unread_count` compte les messages non lus d’un message privé.
+
+- `GET /read-states` renvoie un état par salon textuel où l’appelant a `VIEW_CHANNEL` et un par message privé. Le même tableau est fourni dans `READY`.
+- `POST /channels/{id}/ack` avec `{ "message_id" }` (corps facultatif) marque le salon comme lu jusqu’à ce message, ou jusqu’au dernier message sans `message_id` ; un identifiant au-delà du dernier message est ramené à celui-ci. `mention_count` est recompté sur les messages qui restent après ce point (mention nominative, rôle détenu, `@everyone` ou `@here`) : il vaut donc 0 quand tout est lu, et un acquittement parti en retard n’efface pas une mention arrivée entre-temps. Renvoie l’état et émet `MESSAGE_ACK` vers toutes les sessions de l’appelant. 400 pour un salon qui n’est pas textuel.
+- `POST /dms/{id}/ack` fait de même pour un message privé et recalcule `unread_count`.
+- Envoyer un message avance l’état de lecture de son auteur jusqu’à ce message. Dans un message privé, chaque autre destinataire voit `unread_count` augmenter de 1.
+- La migration `0009` marque comme lus tous les salons et messages privés existants. Quitter une guilde supprime les états de lecture de ses salons.
+
+## Indicateur d’écriture
+
+`POST /channels/{id}/typing` et `POST /dms/{id}/typing` (sans corps) émettent `TYPING_START` : vers les membres qui ont `VIEW_CHANNEL` dans le salon, ou vers les autres destinataires du message privé. Un client le renvoie au plus toutes les 8 secondes pendant la frappe et affiche l’indicateur une dizaine de secondes.
 
 ## Invitations
 
@@ -138,12 +204,17 @@ Chaque changement émet `FRIEND_UPDATE` vers les utilisateurs concernés.
 
 ## Messages privés
 
-Un salon privé est `{ id, is_group, name, recipients }`, `recipients` comprenant l’appelant. Un message privé est `{ id, dm_id, author_id, content, edited }`.
+Un salon privé est `{ id, is_group, name, recipients }`, `recipients` comprenant l’appelant. Un message privé est `{ id, dm_id, author_id, content, edited, reply_to, pinned, reactions, attachments, mentions, mention_roles, mention_everyone }` : les mêmes champs qu’un message de salon, `mention_roles` restant vide.
 
 - `POST /dms` avec `{ "recipient_ids": [...], "name" }`. Un seul destinataire : renvoie le salon 1 à 1 existant ou le crée ; il faut être ami avec lui ou partager une guilde, et qu’aucun des deux n’ait bloqué l’autre (403 sinon). De deux à neuf destinataires : crée un groupe, dont tous les destinataires doivent être des amis de l’appelant ; `name` est facultatif (64 caractères au plus).
 - `GET /dms` : salons de l’appelant, du plus récemment actif au plus ancien.
-- `GET /dms/{id}/messages?before=&limit=` : historique par pages de 1 à 100 messages (50 par défaut), du plus ancien au plus récent ; `before` remonte dans le temps.
-- `POST /dms/{id}/messages` avec `{ "content" }` (1 à 4000 caractères) : émet `DM_MESSAGE_CREATE` vers chaque destinataire. Répond 403 dans un salon 1 à 1 dont l’un des deux membres a bloqué l’autre.
+- `GET /dms/{id}/messages?limit=&before=&after=&around=` : mêmes fenêtres que pour un salon.
+- `POST /dms/{id}/messages` avec `{ "content", "reply_to", "attachment_ids" }` (`reply_to_id` est accepté à la place de `reply_to`) : émet `DM_MESSAGE_CREATE` vers chaque destinataire. Répond 403 dans un salon 1 à 1 dont l’un des deux membres a bloqué l’autre, 400 si `reply_to` ne désigne pas un message de la conversation.
+- `PATCH /dms/{id}/messages/{id}` avec `{ "content" }` : réservé à l’auteur (403 sinon) ; renvoie le message et émet `DM_MESSAGE_UPDATE`.
+- `DELETE /dms/{id}/messages/{id}` : réservé à l’auteur ; émet `DM_MESSAGE_DELETE`, retire les pièces jointes du disque et recalcule les compteurs de non-lus.
+- `PUT`, `DELETE` et `GET /dms/{id}/messages/{id}/reactions/{emoji}` : mêmes règles et mêmes réponses que pour un salon ; émettent `DM_REACTION_ADD` et `DM_REACTION_REMOVE`.
+- `GET /dms/{id}/pins`, `PUT` et `DELETE /dms/{id}/pins/{message_id}` : tout destinataire peut épingler, 50 messages au plus ; émettent `DM_PINS_UPDATE`.
+- Seuls les destinataires sont mentionnables ; `@everyone` et `@here` y sont toujours acceptés.
 
 Un utilisateur qui n’est pas destinataire reçoit 404.
 
@@ -154,10 +225,11 @@ Un message porte `pinned` et `reactions`, liste de `{ emoji, count, me }` dans l
 - `PUT` et `DELETE /channels/{id}/messages/{id}/reactions/{emoji}` : `emoji` encodé dans l’URL, 32 octets au plus, sans espace ni caractère ASCII seul. 20 emojis différents au plus par message. Les deux appels renvoient les compteurs à jour et émettent `REACTION_ADD` ou `REACTION_REMOVE` ; ajouter deux fois la même réaction est sans effet, retirer une réaction absente répond 404.
 - `PUT` et `DELETE /channels/{id}/pins/{message_id}` : 50 messages épinglés au plus par salon ; émettent `CHANNEL_PINS_UPDATE` quand l’état change. Supprimer un message le désépingle.
 - `GET /channels/{id}/pins` : messages épinglés, du plus récent au plus ancien.
+- `GET /channels/{id}/messages/{id}/reactions/{emoji}` renvoie `{ emoji, count, users }` : `count` est le nombre total de réactions, `users` les 100 premiers utilisateurs à avoir réagi, dans l’ordre.
 
 ## Rôles et permissions de salon
 
-Un rôle est `{ id, guild_id, name, permissions, position, color, hoist }` : `color` est un entier RGB (0 à 16777215), `hoist` demande l’affichage séparé des membres, `position` va de 0 à 1000 et `permissions` est le masque de `rcord-proto::Permissions`.
+Un rôle est `{ id, guild_id, name, permissions, position, color, hoist }` : `color` est un entier RGB (0 à 16777215), `hoist` demande l’affichage séparé des membres, `position` va de 0 à 1000 et `permissions` est le masque de `rcord-proto::Permissions`. `MENTION_EVERYONE` (bit 15, valeur 32768) autorise `@everyone` et `@here` ; il ne fait pas partie des permissions de départ.
 
 Le rôle « tout le monde » : chaque guilde possède un rôle de base, ligne réelle de la table `roles`, créé avec la guilde (et par la migration `0008` pour les guildes plus anciennes). Son identifiant est celui de la guilde, son nom `@everyone`, sa position 0. Tous les membres le détiennent sans qu’il leur soit attribué : il n’apparaît pas dans `member-roles`. Ses permissions sont le point de départ de chaque membre ; à la création elles valent `VIEW_CHANNEL`, `SEND_MESSAGES`, `CONNECT`, `SPEAK`, `ATTACH_FILES` et `ADD_REACTIONS`, et elles se modifient comme celles d’un autre rôle.
 
@@ -167,12 +239,12 @@ Le rôle « tout le monde » : chaque guilde possède un rôle de base, ligne r�
 - `DELETE …/roles/{role_id}` supprime le rôle, ses attributions et ses réglages de salon, et émet `GUILD_ROLE_DELETE`.
 - Hiérarchie : en dehors du propriétaire, on ne crée, modifie, supprime ou attribue que des rôles de position strictement inférieure à celle de son rôle le plus haut, et on n’accorde que des permissions que l’on détient (403 sinon). Le rôle « tout le monde » est en position 0 : il faut un rôle de position 1 ou plus pour en changer les permissions.
 - `GET /guilds/{id}/member-roles` renvoie `[{ user_id, role_ids }]` ; `PUT` et `DELETE …/members/{user_id}/roles/{role_id}` attribuent ou retirent un rôle et émettent `GUILD_MEMBER_UPDATE` quand la liste change.
-- `PUT /channels/{id}/overwrites/{target_id}` avec `{ "target_kind": "role" | "member", "allow", "deny" }`. `target_id` est un rôle de la guilde — le rôle « tout le monde » compris, donc l’identifiant de la guilde pour viser tous les membres — ou un membre ; une cible inconnue répond 404. `allow` et `deny` sont disjoints et limités aux permissions de salon (`ADMINISTRATOR`, `MANAGE_GUILD`, `MANAGE_CHANNELS`, `KICK_MEMBERS` et `BAN_MEMBERS` sont refusées) ; deux masques vides suppriment le réglage. Émet `CHANNEL_OVERWRITE_UPDATE`, ou `CHANNEL_OVERWRITE_DELETE` quand le réglage disparaît ; `DELETE` émet `CHANNEL_OVERWRITE_DELETE`.
+- `PUT /channels/{id}/overwrites/{target_id}` avec `{ "target_kind": "role" | "member", "allow", "deny" }`. `target_id` est un rôle de la guilde — le rôle « tout le monde » compris, donc l’identifiant de la guilde pour viser tous les membres — ou un membre ; une cible inconnue répond 404. `allow` et `deny` sont disjoints et limités aux permissions de salon — `VIEW_CHANNEL`, `SEND_MESSAGES`, `MANAGE_MESSAGES`, `CONNECT`, `SPEAK`, `MUTE_MEMBERS`, `MOVE_MEMBERS`, `ATTACH_FILES`, `ADD_REACTIONS`, `STREAM` et `MENTION_EVERYONE` (`ADMINISTRATOR`, `MANAGE_GUILD`, `MANAGE_CHANNELS`, `KICK_MEMBERS` et `BAN_MEMBERS` sont refusées) ; deux masques vides suppriment le réglage. Émet `CHANNEL_OVERWRITE_UPDATE`, ou `CHANNEL_OVERWRITE_DELETE` quand le réglage disparaît ; `DELETE` émet `CHANNEL_OVERWRITE_DELETE`.
 - Permissions effectives dans un salon : celles de la guilde, c’est-à-dire les permissions du rôle « tout le monde » réunies à celles des rôles du membre (propriétaire et `ADMINISTRATOR` : toutes, sans réglage possible), puis le réglage de salon du rôle « tout le monde », puis l’union des réglages des autres rôles du membre, puis son réglage personnel ; à chaque étape `deny` est retiré avant d’ajouter `allow`. Sans `VIEW_CHANNEL`, aucune permission n’est accordée. `GET /channels/{id}/permissions` renvoie `{ channel_id, permissions }` pour l’appelant.
 
 ## Recherche
 
-`GET /guilds/{id}/search?q=&channel_id=&sort=&limit=&offset=` interroge l’index FTS5 `messages_fts`, tenu à jour par des déclencheurs SQL. `q` fait 1 à 256 caractères ; chaque mot est recherché comme préfixe, sans tenir compte de la casse ni des accents, et tous les mots doivent être présents. Les opérateurs de FTS5 saisis par l’utilisateur sont neutralisés. `sort` vaut `relevance` (BM25, par défaut) ou `date` ; `limit` va de 1 à 50 (25 par défaut), `offset` jusqu’à 5000. Seuls les salons où l’appelant a `VIEW_CHANNEL` sont parcourus ; `channel_id` restreint à un salon (404 s’il n’est pas visible). Réponse : `{ total, offset, limit, hits: [{ message, score }] }`.
+`GET /guilds/{id}/search?q=&channel_id=&sort=&limit=&offset=` interroge l’index FTS5 `messages_fts`, tenu à jour par des déclencheurs SQL. `q` fait 1 à 256 caractères ; chaque mot est recherché comme préfixe, sans tenir compte de la casse ni des accents, et tous les mots doivent être présents. Les opérateurs de FTS5 saisis par l’utilisateur sont neutralisés. `sort` vaut `relevance` (BM25, par défaut) ou `date` ; `limit` va de 1 à 50 (25 par défaut), `offset` jusqu’à 5000. Seuls les salons où l’appelant a `VIEW_CHANNEL` sont parcourus ; `channel_id` restreint à un salon (404 s’il n’est pas visible). Réponse : `{ total, offset, limit, hits: [{ message, score }] }`, chaque `message` étant complet (pièces jointes, mentions, réactions). Pour ouvrir un résultat dans son contexte : `GET /channels/{channel_id}/messages?around={id}`.
 
 ## Limites de débit
 
@@ -184,18 +256,20 @@ Les actions ci-dessous ont en plus un compteur par fenêtre fixe. Les deux table
 | --- | --- | --- |
 | `POST /auth/login` | 10 par 5 minutes | nom d’utilisateur |
 | `POST /voice/join` | 20 par minute | utilisateur |
-| `POST /channels/{id}/messages` | 20 par 10 secondes | utilisateur |
+| `POST /channels/{id}/messages`, modification d’un message | 20 par 10 secondes | utilisateur |
+| `POST /channels/{id}/typing`, `POST /dms/{id}/typing` | 10 par 10 secondes, compteur commun | utilisateur |
+| `POST /channels/{id}/ack`, `POST /dms/{id}/ack` | 60 par 10 secondes, compteur commun | utilisateur |
 | `POST /uploads` | 30 par 10 minutes | utilisateur |
 | `POST /guilds/{id}/invites` | 20 par 10 minutes | utilisateur |
 | `DELETE /guilds/{id}/invites/{code}` | 60 par minute | utilisateur |
 | `POST /invites/{code}` | 20 par minute | utilisateur |
 | modifier, transférer, supprimer, quitter une guilde | 30 par minute | utilisateur |
-| `POST /dms/{id}/messages` | compteur partagé avec les messages de salon | utilisateur |
+| `POST /dms/{id}/messages`, modification d’un message privé | compteur partagé avec les messages de salon | utilisateur |
 | `POST /dms` | 30 par 10 minutes | utilisateur |
 | `POST /friends` | 20 par 10 minutes | utilisateur |
 | autres changements de relation | 60 par minute | utilisateur |
 | `PATCH /users/me` | 10 par minute | utilisateur |
-| réactions | 40 par 10 secondes | utilisateur |
-| épingles | 30 par minute | utilisateur |
+| réactions (ajout, retrait, liste), salons et messages privés | 40 par 10 secondes | utilisateur |
+| épingles, salons et messages privés | 30 par minute | utilisateur |
 | rôles, réglages de salon, création, modification, réordonnancement et suppression de salons | 60 par minute, compteur commun | utilisateur |
 | `GET /guilds/{id}/search` | 30 par 10 secondes | utilisateur |

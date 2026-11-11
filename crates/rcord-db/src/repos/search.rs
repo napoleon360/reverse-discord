@@ -8,7 +8,7 @@ use sqlx::SqlitePool;
 const MAX_TERMS: usize = 16;
 const MAX_TERM_CHARS: usize = 64;
 
-type HitRow = (i64, i64, i64, String, i32, Option<i64>, i32, f64);
+type HitRow = (i64, i64, i64, String, i32, Option<i64>, i32, i32, f64);
 
 #[derive(Clone, Debug)]
 pub struct SearchPage {
@@ -63,7 +63,7 @@ pub async fn messages(
     let statement = match sort {
         SearchSort::Relevance => {
             "SELECT m.id, m.channel_id, m.author_id, m.content, m.edited, m.reply_to, m.pinned,
-                    bm25(messages_fts) AS relevance
+                    m.mention_everyone, bm25(messages_fts) AS relevance
              FROM messages_fts
              JOIN messages m ON m.id = messages_fts.rowid
              WHERE messages_fts MATCH ?
@@ -74,7 +74,7 @@ pub async fn messages(
         }
         SearchSort::Date => {
             "SELECT m.id, m.channel_id, m.author_id, m.content, m.edited, m.reply_to, m.pinned,
-                    bm25(messages_fts) AS relevance
+                    m.mention_everyone, bm25(messages_fts) AS relevance
              FROM messages_fts
              JOIN messages m ON m.id = messages_fts.rowid
              WHERE messages_fts MATCH ?
@@ -94,9 +94,20 @@ pub async fn messages(
     let hits = rows
         .into_iter()
         .map(
-            |(id, channel_id, author_id, content, edited, reply_to, pinned, relevance)| {
-                let message =
-                    map_message((id, channel_id, author_id, content, edited, reply_to, pinned));
+            |(
+                id,
+                channel_id,
+                author_id,
+                content,
+                edited,
+                reply_to,
+                pinned,
+                everyone,
+                relevance,
+            )| {
+                let message = map_message((
+                    id, channel_id, author_id, content, edited, reply_to, pinned, everyone,
+                ));
                 (message, -relevance)
             },
         )

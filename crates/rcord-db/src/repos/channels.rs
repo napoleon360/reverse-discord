@@ -1,4 +1,4 @@
-use super::begin_immediate;
+use super::{attachments, begin_immediate};
 use rcord_proto::ids::{ChannelId, GuildId};
 use rcord_proto::rest::{Channel, ChannelType};
 use sqlx::{Executor, Sqlite, SqlitePool};
@@ -90,11 +90,12 @@ pub async fn apply_layout(pool: &SqlitePool, placed: &[Channel]) -> sqlx::Result
 
 pub async fn delete(pool: &SqlitePool, id: ChannelId) -> sqlx::Result<Option<Vec<String>>> {
     let mut tx = begin_immediate(pool).await?;
-    let stored = sqlx::query_as::<_, (String,)>(
-        "SELECT a.stored_name
+    let stored = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT a.stored_name, a.thumb_path
          FROM attachments a
          JOIN messages m ON m.id = a.message_id
-         WHERE m.channel_id = ?",
+         WHERE m.channel_id = ?
+         ORDER BY a.id",
     )
     .bind(id.as_u64() as i64)
     .fetch_all(&mut *tx)
@@ -111,7 +112,7 @@ pub async fn delete(pool: &SqlitePool, id: ChannelId) -> sqlx::Result<Option<Vec
         == 1;
     if deleted {
         tx.commit().await?;
-        Ok(Some(stored.into_iter().map(|(name,)| name).collect()))
+        Ok(Some(attachments::flatten_names(stored)))
     } else {
         tx.rollback().await?;
         Ok(None)
