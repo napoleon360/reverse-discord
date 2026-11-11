@@ -3,10 +3,11 @@ name = "rcord-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Tauri 2 desktop shell. Enable the tauri dependency when the UI is wired."
+description = "Desktop command bridge over rcord-client-core; the Tauri 2 shell stays opt-in (see the tauri line below)."
 
 [dependencies]
 rcord-client-core.workspace = true
+rcord-proto.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

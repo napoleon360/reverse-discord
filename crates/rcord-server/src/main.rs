@@ -1,14 +1,4 @@
-mod api;
-mod app;
-mod auth;
-mod config;
-mod error;
-mod gateway;
-mod metrics;
-mod middleware;
-mod state;
-mod storage;
-
+use rcord_server::{app, config};
 use tracing::info;
 
 #[tokio::main]

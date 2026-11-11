@@ -1,82 +1,482 @@
+use crate::gateway::dispatcher::{Audience, GatewayEvent, Scope};
+use crate::gateway::{presence, resume, voice_state};
 use crate::state::AppState;
 use axum::extract::ws::{Message, WebSocket};
+use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
-use rcord_db::repos::sessions;
-use rcord_proto::gateway::{GatewayFrame, Identify, Opcode, ReadyEvent, ReadyUser};
+use rcord_db::repos::{channels, guilds, sessions, users};
+use rcord_proto::gateway::{
+    GatewayFrame, Identify, Opcode, PresenceStatus, ReadyEvent, ReadyUser, Resume, VoiceSignal,
+    VoiceSignalEvent, VoiceSignalRequest, VoiceStateUpdate,
+};
+use rcord_proto::ids::{GuildId, UserId};
+use rcord_proto::rest::{Channel, Guild};
+use serde::Deserialize;
+use std::time::Duration;
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{broadcast, mpsc};
+use tokio::time::Instant;
 use tracing::{debug, warn};
 
-pub async fn handle(socket: WebSocket, state: AppState) {
-    let (mut sink, mut stream) = socket.split();
-    let hello = GatewayFrame::hello(45_000);
-    if sink
-        .send(Message::Text(
-            serde_json::to_string(&hello).unwrap_or_default().into(),
-        ))
+const HEARTBEAT_INTERVAL_MS: u64 = 45_000;
+const IDENTIFY_TIMEOUT: Duration = Duration::from_secs(10);
+const SESSION_RECHECK: Duration = Duration::from_secs(60);
+const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
+const PRESENCE_LIMIT: u32 = 5;
+const PRESENCE_WINDOW: Duration = Duration::from_secs(10);
+const VOICE_STATE_LIMIT: u32 = 30;
+const VOICE_STATE_WINDOW: Duration = Duration::from_secs(10);
+const SIGNAL_LIMIT: u32 = 600;
+const SIGNAL_WINDOW: Duration = Duration::from_secs(10);
+const MAX_SDP_BYTES: usize = 32 * 1024;
+const MAX_CANDIDATE_BYTES: usize = 2 * 1024;
+const MAX_MID_BYTES: usize = 64;
+
+type Sink = SplitSink<WebSocket, Message>;
+
+struct Session {
+    id: String,
+    token: String,
+    user_id: UserId,
+    epoch: u64,
+    inbox: mpsc::Receiver<GatewayFrame>,
+}
+
+struct Snapshot {
+    guilds: Vec<Guild>,
+    channels: Vec<Channel>,
+    members: Vec<(GuildId, UserId)>,
+}
+
+#[derive(Deserialize)]
+struct PresenceRequest {
+    status: PresenceStatus,
+}
+
+enum ResumeError {
+    Unauthorized,
+    Expired,
+}
+
+enum Flow {
+    Continue,
+    Authenticated,
+    Reject,
+    Disconnect,
+}
+
+fn text(frame: &GatewayFrame) -> Message {
+    Message::Text(serde_json::to_string(frame).unwrap_or_default().into())
+}
+
+async fn authenticate(state: &AppState, token: &str) -> Option<UserId> {
+    sessions::user_id_for_token(&state.db.pool, token)
         .await
-        .is_err()
-    {
+        .ok()?
+}
+
+async fn broadcast_presence(state: &AppState, user_id: UserId, status: PresenceStatus) {
+    let Ok(list) = guilds::list_for_user(&state.db.pool, user_id).await else {
         return;
+    };
+    for guild in list {
+        let _ = state.events.send(GatewayEvent {
+            scope: Scope::Guild(guild.id),
+            frame: presence::update_frame(user_id, Some(guild.id), status),
+        });
     }
+}
 
-    let mut identified = false;
-    let mut events = state.events.subscribe();
+async fn announce(state: &AppState, user_id: UserId) {
+    if let Some(status) = presence::connect(user_id) {
+        broadcast_presence(state, user_id, status).await;
+    }
+}
 
+async fn pump(
+    state: AppState,
+    session_id: String,
+    mut audience: Audience,
+    mut events: broadcast::Receiver<GatewayEvent>,
+) {
+    let mut sweep = tokio::time::interval(SWEEP_INTERVAL);
     loop {
         tokio::select! {
-            incoming = stream.next() => {
-                let Some(Ok(msg)) = incoming else { break };
-                let Message::Text(text) = msg else { continue };
-                let Ok(frame) = serde_json::from_str::<GatewayFrame>(&text) else {
-                    warn!("invalid gateway frame");
-                    continue;
-                };
-                if frame.op == Opcode::HEARTBEAT {
-                    let ack = GatewayFrame::heartbeat_ack();
-                    let _ = sink
-                        .send(Message::Text(serde_json::to_string(&ack).unwrap_or_default().into()))
-                        .await;
-                    continue;
-                }
-                if frame.op == Opcode::IDENTIFY {
-                    let Some(data) = frame.d else { continue };
-                    let Ok(identify) = serde_json::from_value::<Identify>(data) else { continue };
-                    let Ok(Some(user_id)) = sessions::user_id_for_token(&state.db.pool, &identify.token).await else {
-                        continue;
-                    };
-                    identified = true;
-                    let ready = ReadyEvent {
-                        session_id: uuid::Uuid::new_v4().to_string(),
-                        resume_gateway_url: "/gateway".into(),
-                        user: ReadyUser {
-                            id: user_id,
-                            username: String::new(),
-                        },
-                    };
-                    let dispatch = GatewayFrame::dispatch(
-                        1,
-                        "READY",
-                        serde_json::to_value(ready).unwrap_or_default(),
-                    );
-                    let _ = sink
-                        .send(Message::Text(serde_json::to_string(&dispatch).unwrap_or_default().into()))
-                        .await;
+            _ = sweep.tick() => {
+                if !resume::sweep(&session_id) {
+                    break;
                 }
             }
             event = events.recv() => {
-                if !identified {
+                let event = match event {
+                    Ok(event) => event,
+                    Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Closed) => break,
+                };
+                if !audience.accepts(&state.db.pool, &event).await {
                     continue;
                 }
-                if let Ok(frame) = event {
-                    if sink
-                        .send(Message::Text(serde_json::to_string(&frame).unwrap_or_default().into()))
-                        .await
-                        .is_err()
-                    {
-                        break;
-                    }
+                if resume::record(&session_id, event.frame).is_none() {
+                    break;
                 }
             }
         }
     }
+    resume::close(&session_id);
+    debug!("gateway session released");
+}
+
+async fn load_snapshot(state: &AppState, user_id: UserId) -> Option<Snapshot> {
+    let guild_list = guilds::list_for_user(&state.db.pool, user_id).await.ok()?;
+    let mut channel_list = Vec::new();
+    let mut members = Vec::new();
+    for guild in &guild_list {
+        let listed = channels::list_guild(&state.db.pool, guild.id).await.ok()?;
+        channel_list.extend(listed);
+        let joined = guilds::list_members(&state.db.pool, guild.id).await.ok()?;
+        members.extend(joined.into_iter().map(|member| (guild.id, member.id)));
+    }
+    Some(Snapshot {
+        guilds: guild_list,
+        channels: channel_list,
+        members,
+    })
+}
+
+async fn identify(
+    state: &AppState,
+    data: Option<serde_json::Value>,
+) -> Option<(Session, Option<PresenceStatus>)> {
+    let identify = serde_json::from_value::<Identify>(data?).ok()?;
+    let user_id = authenticate(state, &identify.token).await?;
+    let user = users::find_by_id(&state.db.pool, user_id).await.ok()??;
+    let snapshot = load_snapshot(state, user_id).await?;
+    let guild_ids: Vec<GuildId> = snapshot.guilds.iter().map(|guild| guild.id).collect();
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let events = state.events.subscribe();
+    let link = resume::open(&session_id, user_id);
+    let announced = presence::connect(user_id);
+    let ready = ReadyEvent {
+        session_id: session_id.clone(),
+        resume_gateway_url: "/gateway".into(),
+        user: ReadyUser {
+            id: user.id,
+            username: user.username,
+        },
+        presences: presence::snapshot(&snapshot.members),
+        voice_states: state.voice.snapshot(&guild_ids),
+        guilds: snapshot.guilds,
+        channels: snapshot.channels,
+    };
+    resume::record(
+        &session_id,
+        GatewayFrame::dispatch(0, "READY", serde_json::to_value(ready).unwrap_or_default()),
+    );
+    tokio::spawn(pump(
+        state.clone(),
+        session_id.clone(),
+        Audience::new(user_id, guild_ids),
+        events,
+    ));
+    let session = Session {
+        id: session_id,
+        token: identify.token,
+        user_id,
+        epoch: link.epoch,
+        inbox: link.inbox,
+    };
+    Some((session, announced))
+}
+
+async fn resume_session(
+    state: &AppState,
+    data: Option<serde_json::Value>,
+) -> Result<(Session, Vec<GatewayFrame>), ResumeError> {
+    let request = data
+        .and_then(|value| serde_json::from_value::<Resume>(value).ok())
+        .ok_or(ResumeError::Unauthorized)?;
+    let user_id = authenticate(state, &request.token)
+        .await
+        .ok_or(ResumeError::Unauthorized)?;
+    let link =
+        resume::attach(&request.session_id, user_id, request.seq).ok_or(ResumeError::Expired)?;
+    let session = Session {
+        id: request.session_id,
+        token: request.token,
+        user_id,
+        epoch: link.epoch,
+        inbox: link.inbox,
+    };
+    Ok((session, link.missed))
+}
+
+async fn update_presence(state: &AppState, user_id: UserId, data: Option<serde_json::Value>) {
+    let Some(request) =
+        data.and_then(|value| serde_json::from_value::<PresenceRequest>(value).ok())
+    else {
+        warn!("invalid presence update");
+        return;
+    };
+    let key = format!("presence:{user_id}");
+    if state
+        .throttle(&key, PRESENCE_LIMIT, PRESENCE_WINDOW)
+        .is_err()
+    {
+        return;
+    }
+    if presence::set_status(user_id, request.status) {
+        broadcast_presence(state, user_id, request.status).await;
+    }
+}
+
+fn update_voice_state(state: &AppState, user_id: UserId, data: Option<serde_json::Value>) {
+    let Some(request) =
+        data.and_then(|value| serde_json::from_value::<VoiceStateUpdate>(value).ok())
+    else {
+        warn!("invalid voice state update");
+        return;
+    };
+    let key = format!("voice-state:{user_id}");
+    if state
+        .throttle(&key, VOICE_STATE_LIMIT, VOICE_STATE_WINDOW)
+        .is_err()
+    {
+        return;
+    }
+    let Some(channel_id) = request.channel_id else {
+        voice_state::leave(state, user_id);
+        return;
+    };
+    let updated = state
+        .voice
+        .update(user_id, channel_id, request.self_mute, request.self_deaf);
+    if let Some(updated) = updated {
+        let _ = state
+            .events
+            .send(voice_state::joined_event(user_id, updated));
+    }
+}
+
+fn signal_within_limits(signal: &VoiceSignal) -> bool {
+    match signal {
+        VoiceSignal::Offer { sdp } | VoiceSignal::Answer { sdp } => {
+            !sdp.is_empty() && sdp.len() <= MAX_SDP_BYTES
+        }
+        VoiceSignal::Candidate {
+            candidate, sdp_mid, ..
+        } => {
+            candidate.len() <= MAX_CANDIDATE_BYTES
+                && sdp_mid
+                    .as_ref()
+                    .is_none_or(|mid| mid.len() <= MAX_MID_BYTES)
+        }
+    }
+}
+
+fn relay_voice_signal(state: &AppState, user_id: UserId, data: Option<serde_json::Value>) {
+    let Some(request) =
+        data.and_then(|value| serde_json::from_value::<VoiceSignalRequest>(value).ok())
+    else {
+        warn!("invalid voice signal");
+        return;
+    };
+    if request.user_id == user_id || !signal_within_limits(&request.signal) {
+        return;
+    }
+    let (Some(own), Some(peer)) = (state.voice.get(user_id), state.voice.get(request.user_id))
+    else {
+        return;
+    };
+    if own.channel_id != peer.channel_id {
+        return;
+    }
+    let key = format!("signal:{user_id}");
+    if state.throttle(&key, SIGNAL_LIMIT, SIGNAL_WINDOW).is_err() {
+        return;
+    }
+    let event = VoiceSignalEvent {
+        guild_id: own.guild_id,
+        channel_id: own.channel_id,
+        user_id,
+        signal: request.signal,
+    };
+    let _ = state.events.send(GatewayEvent::user(
+        request.user_id,
+        "VOICE_SIGNAL",
+        serde_json::to_value(&event).unwrap_or_default(),
+    ));
+}
+
+async fn on_frame(
+    state: &AppState,
+    sink: &mut Sink,
+    session: &mut Option<Session>,
+    frame: GatewayFrame,
+) -> Flow {
+    let authenticated = session.as_ref().map(|active| active.user_id);
+    match (frame.op, authenticated) {
+        (Opcode::HEARTBEAT, _) => {
+            let _ = sink.send(text(&GatewayFrame::heartbeat_ack())).await;
+            Flow::Continue
+        }
+        (Opcode::IDENTIFY, None) => match identify(state, frame.d).await {
+            Some((identified, announced)) => {
+                if let Some(status) = announced {
+                    broadcast_presence(state, identified.user_id, status).await;
+                }
+                *session = Some(identified);
+                Flow::Authenticated
+            }
+            None => Flow::Reject,
+        },
+        (Opcode::RESUME, None) => match resume_session(state, frame.d).await {
+            Ok((resumed, missed)) => {
+                let session_id = resumed.id.clone();
+                announce(state, resumed.user_id).await;
+                *session = Some(resumed);
+                for replayed in &missed {
+                    if sink.send(text(replayed)).await.is_err() {
+                        return Flow::Disconnect;
+                    }
+                    crate::metrics::message_dispatched();
+                }
+                resume::record(
+                    &session_id,
+                    GatewayFrame::dispatch(0, "RESUMED", serde_json::json!({})),
+                );
+                Flow::Authenticated
+            }
+            Err(ResumeError::Expired) => {
+                let _ = sink.send(text(&GatewayFrame::invalid_session(false))).await;
+                Flow::Continue
+            }
+            Err(ResumeError::Unauthorized) => Flow::Reject,
+        },
+        (Opcode::PRESENCE_UPDATE, Some(user_id)) => {
+            update_presence(state, user_id, frame.d).await;
+            Flow::Continue
+        }
+        (Opcode::VOICE_STATE_UPDATE, Some(user_id)) => {
+            update_voice_state(state, user_id, frame.d);
+            Flow::Continue
+        }
+        (Opcode::VOICE_SIGNAL, Some(user_id)) => {
+            relay_voice_signal(state, user_id, frame.d);
+            Flow::Continue
+        }
+        _ => Flow::Continue,
+    }
+}
+
+async fn next_outbound(session: &mut Option<Session>) -> Option<GatewayFrame> {
+    match session {
+        Some(active) => active.inbox.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+pub async fn handle(socket: WebSocket, state: AppState) {
+    let (mut sink, mut stream) = socket.split();
+    let hello = GatewayFrame::hello(HEARTBEAT_INTERVAL_MS);
+    if sink.send(text(&hello)).await.is_err() {
+        return;
+    }
+
+    let mut session: Option<Session> = None;
+    let deadline = tokio::time::sleep(IDENTIFY_TIMEOUT);
+    tokio::pin!(deadline);
+
+    loop {
+        tokio::select! {
+            _ = &mut deadline => {
+                let valid = match &session {
+                    Some(active) => {
+                        authenticate(&state, &active.token).await == Some(active.user_id)
+                    }
+                    None => false,
+                };
+                if !valid {
+                    if let Some(active) = &session {
+                        resume::close(&active.id);
+                    }
+                    let _ = sink.send(text(&GatewayFrame::invalid_session(false))).await;
+                    break;
+                }
+                deadline.as_mut().reset(Instant::now() + SESSION_RECHECK);
+            }
+            incoming = stream.next() => {
+                let Some(Ok(msg)) = incoming else { break };
+                let Message::Text(payload) = msg else { continue };
+                let Ok(frame) = serde_json::from_str::<GatewayFrame>(&payload) else {
+                    warn!("invalid gateway frame");
+                    continue;
+                };
+                match on_frame(&state, &mut sink, &mut session, frame).await {
+                    Flow::Continue => {}
+                    Flow::Authenticated => {
+                        deadline.as_mut().reset(Instant::now() + SESSION_RECHECK);
+                    }
+                    Flow::Reject => {
+                        let _ = sink.send(text(&GatewayFrame::invalid_session(false))).await;
+                        break;
+                    }
+                    Flow::Disconnect => break,
+                }
+            }
+            outbound = next_outbound(&mut session) => {
+                let Some(frame) = outbound else { break };
+                if sink.send(text(&frame)).await.is_err() {
+                    break;
+                }
+                crate::metrics::message_dispatched();
+            }
+        }
+    }
+
+    if let Some(active) = session {
+        resume::detach(&active.id, active.epoch);
+        if let Some(status) = presence::disconnect(active.user_id) {
+            broadcast_presence(&state, active.user_id, status).await;
+        }
+        if !presence::is_connected(active.user_id) {
+            voice_state::leave(&state, active.user_id);
+        }
+    }
     debug!("gateway connection closed");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_or_empty_signals_are_refused() {
+        let offer = |sdp: String| VoiceSignal::Offer { sdp };
+        assert!(signal_within_limits(&offer("v=0".into())));
+        assert!(!signal_within_limits(&offer(String::new())));
+        assert!(signal_within_limits(&offer("a".repeat(MAX_SDP_BYTES))));
+        assert!(!signal_within_limits(&offer("a".repeat(MAX_SDP_BYTES + 1))));
+        assert!(!signal_within_limits(&VoiceSignal::Answer {
+            sdp: String::new()
+        }));
+
+        let candidate = |candidate: String, sdp_mid: Option<String>| VoiceSignal::Candidate {
+            candidate,
+            sdp_mid,
+            sdp_mline_index: Some(0),
+        };
+        assert!(signal_within_limits(&candidate(String::new(), None)));
+        assert!(signal_within_limits(&candidate(
+            "candidate:1 1 udp 1 192.0.2.1 9 typ host".into(),
+            Some("0".into())
+        )));
+        assert!(!signal_within_limits(&candidate(
+            "c".repeat(MAX_CANDIDATE_BYTES + 1),
+            None
+        )));
+        assert!(!signal_within_limits(&candidate(
+            String::new(),
+            Some("m".repeat(MAX_MID_BYTES + 1))
+        )));
+    }
 }

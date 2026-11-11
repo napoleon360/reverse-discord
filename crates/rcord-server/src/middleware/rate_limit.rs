@@ -1,1 +1,347 @@
-//! Per-IP / per-account rate limiting with tower (V2).
+use crate::error::AppError;
+use crate::state::AppState;
+use axum::extract::{ConnectInfo, Request, State};
+use axum::http::header::RETRY_AFTER;
+use axum::http::HeaderValue;
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+const MAX_TRACKED_KEYS: usize = 10_000;
+const EVICTION_DIVISOR: usize = 16;
+const MAX_KEY_CHARS: usize = 96;
+const REQUEST_BURST: f64 = 120.0;
+const REQUEST_REFILL_PER_SEC: f64 = 20.0;
+const EXEMPT_PATHS: [&str; 1] = ["/health"];
+const FORWARDED_FOR: &str = "x-forwarded-for";
+
+struct Window {
+    started: Instant,
+    period: Duration,
+    hits: u32,
+}
+
+struct Bucket {
+    tokens: f64,
+    updated: Instant,
+}
+
+pub struct RateLimiter {
+    capacity: usize,
+    windows: Mutex<HashMap<String, Window>>,
+    buckets: Mutex<HashMap<String, Bucket>>,
+}
+
+impl Default for RateLimiter {
+    fn default() -> Self {
+        Self::with_capacity(MAX_TRACKED_KEYS)
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn bounded_key(key: &str) -> String {
+    key.chars().take(MAX_KEY_CHARS).collect()
+}
+
+fn evict_lowest<V>(table: &mut HashMap<String, V>, rank: impl Fn(&V) -> u64) {
+    if table.is_empty() {
+        return;
+    }
+    let batch = (table.len() / EVICTION_DIVISOR).max(1);
+    let mut ranks: Vec<u64> = table.values().map(&rank).collect();
+    let (_, threshold, _) = ranks.select_nth_unstable(batch - 1);
+    let threshold = *threshold;
+    let mut remaining = batch;
+    table.retain(|_, value| {
+        let evicted = remaining > 0 && rank(value) <= threshold;
+        if evicted {
+            remaining -= 1;
+        }
+        !evicted
+    });
+}
+
+fn window_rank(window: &Window, now: Instant) -> u64 {
+    let elapsed = now.saturating_duration_since(window.started);
+    let remaining_ms = window.period.saturating_sub(elapsed).as_millis();
+    let remaining_ms = u64::try_from(remaining_ms)
+        .unwrap_or(u64::MAX)
+        .min(u64::from(u32::MAX));
+    (u64::from(window.hits) << 32) | remaining_ms
+}
+
+fn bucket_rank(bucket: &Bucket, capacity: f64, refill_per_sec: f64, now: Instant) -> u64 {
+    let idle = now.saturating_duration_since(bucket.updated).as_secs_f64();
+    let projected = (bucket.tokens + idle * refill_per_sec).min(capacity);
+    ((capacity - projected).max(0.0) * 1000.0) as u64
+}
+
+impl RateLimiter {
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            windows: Mutex::new(HashMap::new()),
+            buckets: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn allow(&self, key: &str, limit: u32, period: Duration) -> bool {
+        self.allow_at(key, limit, period, Instant::now())
+    }
+
+    fn allow_at(&self, key: &str, limit: u32, period: Duration, now: Instant) -> bool {
+        let key = bounded_key(key);
+        let mut windows = lock(&self.windows);
+        if windows.len() >= self.capacity && !windows.contains_key(&key) {
+            windows.retain(|_, window| now.duration_since(window.started) < window.period);
+            if windows.len() >= self.capacity {
+                evict_lowest(&mut windows, |window| window_rank(window, now));
+            }
+        }
+        let window = windows.entry(key).or_insert(Window {
+            started: now,
+            period,
+            hits: 0,
+        });
+        if now.duration_since(window.started) >= window.period {
+            window.started = now;
+            window.period = period;
+            window.hits = 0;
+        }
+        if window.hits >= limit {
+            return false;
+        }
+        window.hits += 1;
+        true
+    }
+
+    pub fn take(&self, key: &str, capacity: f64, refill_per_sec: f64) -> Result<(), Duration> {
+        self.take_at(key, capacity, refill_per_sec, Instant::now())
+    }
+
+    fn take_at(
+        &self,
+        key: &str,
+        capacity: f64,
+        refill_per_sec: f64,
+        now: Instant,
+    ) -> Result<(), Duration> {
+        let key = bounded_key(key);
+        let mut buckets = lock(&self.buckets);
+        if buckets.len() >= self.capacity && !buckets.contains_key(&key) {
+            buckets.retain(|_, bucket| bucket_rank(bucket, capacity, refill_per_sec, now) > 0);
+            if buckets.len() >= self.capacity {
+                evict_lowest(&mut buckets, |bucket| {
+                    bucket_rank(bucket, capacity, refill_per_sec, now)
+                });
+            }
+        }
+        let bucket = buckets.entry(key).or_insert(Bucket {
+            tokens: capacity,
+            updated: now,
+        });
+        let elapsed = now.saturating_duration_since(bucket.updated).as_secs_f64();
+        bucket.tokens = (bucket.tokens + elapsed * refill_per_sec).min(capacity);
+        bucket.updated = now;
+        if bucket.tokens >= 1.0 {
+            bucket.tokens -= 1.0;
+            return Ok(());
+        }
+        let wait = (1.0 - bucket.tokens) / refill_per_sec;
+        Err(Duration::try_from_secs_f64(wait).unwrap_or(Duration::MAX))
+    }
+}
+
+fn forwarded_ip(req: &Request) -> Option<IpAddr> {
+    req.headers()
+        .get(FORWARDED_FOR)?
+        .to_str()
+        .ok()?
+        .rsplit(',')
+        .next()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+fn client_key(req: &Request) -> String {
+    let peer = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(addr)| addr.ip());
+    let client = match peer {
+        Some(ip) if ip.is_loopback() => forwarded_ip(req).or(Some(ip)),
+        other => other,
+    };
+    match client {
+        Some(ip) => format!("ip:{ip}"),
+        None => "ip:unknown".to_string(),
+    }
+}
+
+pub async fn limit_requests(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    if EXEMPT_PATHS.contains(&req.uri().path()) {
+        return next.run(req).await;
+    }
+    let key = client_key(&req);
+    match state
+        .rate_limiter
+        .take(&key, REQUEST_BURST, REQUEST_REFILL_PER_SEC)
+    {
+        Ok(()) => next.run(req).await,
+        Err(retry_after) => {
+            let mut response = AppError::TooManyRequests.into_response();
+            let seconds = retry_after.as_secs().saturating_add(1);
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from(seconds));
+            response
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+
+    fn request(peer: Option<&str>, forwarded: Option<&str>) -> Request {
+        let mut builder = axum::http::Request::builder().uri("/api/v1/guilds");
+        if let Some(forwarded) = forwarded {
+            builder = builder.header(FORWARDED_FOR, forwarded);
+        }
+        let mut req = builder.body(Body::empty()).expect("request");
+        if let Some(peer) = peer {
+            let addr: SocketAddr = peer.parse().expect("socket address");
+            req.extensions_mut().insert(ConnectInfo(addr));
+        }
+        req
+    }
+
+    #[test]
+    fn fixed_window_blocks_until_the_period_ends() {
+        let limiter = RateLimiter::default();
+        let start = Instant::now();
+        let period = Duration::from_secs(10);
+        assert!(limiter.allow_at("k", 2, period, start));
+        assert!(limiter.allow_at("k", 2, period, start));
+        assert!(!limiter.allow_at("k", 2, period, start + Duration::from_secs(9)));
+        assert!(limiter.allow_at("other", 2, period, start));
+        assert!(limiter.allow_at("k", 2, period, start + Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn token_bucket_allows_a_burst_then_refills() {
+        let limiter = RateLimiter::default();
+        let start = Instant::now();
+        for _ in 0..5 {
+            assert!(limiter.take_at("client", 5.0, 2.0, start).is_ok());
+        }
+        let wait = limiter
+            .take_at("client", 5.0, 2.0, start)
+            .expect_err("bucket is empty");
+        assert_eq!(wait, Duration::from_millis(500));
+        assert!(limiter.take_at("other", 5.0, 2.0, start).is_ok());
+
+        let later = start + Duration::from_secs(1);
+        assert!(limiter.take_at("client", 5.0, 2.0, later).is_ok());
+        assert!(limiter.take_at("client", 5.0, 2.0, later).is_ok());
+        assert!(limiter.take_at("client", 5.0, 2.0, later).is_err());
+
+        let rested = later + Duration::from_secs(60);
+        for _ in 0..5 {
+            assert!(limiter.take_at("client", 5.0, 2.0, rested).is_ok());
+        }
+        assert!(limiter.take_at("client", 5.0, 2.0, rested).is_err());
+    }
+
+    #[test]
+    fn a_full_window_table_admits_new_keys_and_keeps_the_blocked_ones() {
+        let limiter = RateLimiter::with_capacity(32);
+        let start = Instant::now();
+        let period = Duration::from_secs(300);
+        for _ in 0..3 {
+            assert!(limiter.allow_at("login:victim", 3, period, start));
+        }
+        assert!(!limiter.allow_at("login:victim", 3, period, start));
+        for index in 0..500 {
+            let key = format!("login:flood{index}");
+            assert!(limiter.allow_at(&key, 3, period, start), "{key}");
+        }
+        assert!(lock(&limiter.windows).len() <= 32);
+        assert!(!limiter.allow_at("login:victim", 3, period, start));
+        assert!(limiter.allow_at("message:newcomer", 3, period, start));
+        assert!(limiter.allow_at("login:victim", 3, period, start + period));
+    }
+
+    #[test]
+    fn a_full_bucket_table_still_limits_new_and_exhausted_clients() {
+        let limiter = RateLimiter::with_capacity(16);
+        let start = Instant::now();
+        for _ in 0..4 {
+            assert!(limiter.take_at("ip:abuser", 4.0, 0.001, start).is_ok());
+        }
+        assert!(limiter.take_at("ip:abuser", 4.0, 0.001, start).is_err());
+        for index in 0..200 {
+            let key = format!("ip:visitor{index}");
+            assert!(limiter.take_at(&key, 4.0, 0.001, start).is_ok(), "{key}");
+        }
+        assert!(lock(&limiter.buckets).len() <= 16);
+        assert!(limiter.take_at("ip:abuser", 4.0, 0.001, start).is_err());
+        for _ in 0..4 {
+            assert!(limiter.take_at("ip:latecomer", 4.0, 0.001, start).is_ok());
+        }
+        assert!(limiter.take_at("ip:latecomer", 4.0, 0.001, start).is_err());
+    }
+
+    #[test]
+    fn eviction_removes_exactly_one_batch_of_the_lowest_ranks() {
+        let mut table: HashMap<String, u64> = (0..64u64)
+            .map(|value| (format!("key{value}"), value % 2))
+            .collect();
+        evict_lowest(&mut table, |value| *value);
+        assert_eq!(table.len(), 60);
+        assert_eq!(table.values().filter(|value| **value == 1).count(), 32);
+        let mut empty: HashMap<String, u64> = HashMap::new();
+        evict_lowest(&mut empty, |value| *value);
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn zero_refill_never_panics() {
+        let limiter = RateLimiter::default();
+        let now = Instant::now();
+        assert!(limiter.take_at("k", 1.0, 0.0, now).is_ok());
+        assert_eq!(limiter.take_at("k", 1.0, 0.0, now), Err(Duration::MAX));
+    }
+
+    #[test]
+    fn client_key_uses_the_peer_and_trusts_forwarding_only_from_loopback() {
+        assert_eq!(client_key(&request(None, None)), "ip:unknown");
+        assert_eq!(
+            client_key(&request(Some("203.0.113.7:4000"), None)),
+            "ip:203.0.113.7"
+        );
+        assert_eq!(
+            client_key(&request(Some("203.0.113.7:4000"), Some("10.0.0.1"))),
+            "ip:203.0.113.7"
+        );
+        assert_eq!(
+            client_key(&request(
+                Some("127.0.0.1:4000"),
+                Some("198.51.100.1, 192.0.2.44")
+            )),
+            "ip:192.0.2.44"
+        );
+        assert_eq!(
+            client_key(&request(Some("127.0.0.1:4000"), Some("not-an-ip"))),
+            "ip:127.0.0.1"
+        );
+    }
+}

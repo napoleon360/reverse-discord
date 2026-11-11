@@ -1,1 +1,216 @@
-//! Session resume: sequence numbers + replay buffer (phase 2).
+use rcord_proto::gateway::GatewayFrame;
+use rcord_proto::ids::UserId;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+
+const REPLAY_CAPACITY: usize = 256;
+const OUTBOUND_CAPACITY: usize = 256;
+const RESUME_WINDOW: Duration = Duration::from_secs(120);
+const MAX_SESSIONS_PER_USER: usize = 8;
+
+pub struct SessionReplay {
+    pub user_id: UserId,
+    pub seq: u64,
+    pub events: VecDeque<(u64, GatewayFrame)>,
+    epoch: u64,
+    outbound: Option<mpsc::Sender<GatewayFrame>>,
+    detached_at: Option<Instant>,
+}
+
+pub struct SessionLink {
+    pub epoch: u64,
+    pub inbox: mpsc::Receiver<GatewayFrame>,
+    pub missed: Vec<GatewayFrame>,
+}
+
+static SESSIONS: OnceLock<Mutex<HashMap<String, SessionReplay>>> = OnceLock::new();
+
+fn sessions() -> MutexGuard<'static, HashMap<String, SessionReplay>> {
+    SESSIONS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+fn evict_stale(table: &mut HashMap<String, SessionReplay>, user_id: UserId) {
+    let owned = table
+        .values()
+        .filter(|session| session.user_id == user_id)
+        .count();
+    if owned < MAX_SESSIONS_PER_USER {
+        return;
+    }
+    let mut detached: Vec<(Instant, String)> = table
+        .iter()
+        .filter(|(_, session)| session.user_id == user_id)
+        .filter_map(|(id, session)| session.detached_at.map(|at| (at, id.clone())))
+        .collect();
+    detached.sort();
+    for (_, id) in detached.into_iter().take(owned + 1 - MAX_SESSIONS_PER_USER) {
+        table.remove(&id);
+    }
+}
+
+pub fn open(session_id: &str, user_id: UserId) -> SessionLink {
+    let (outbound, inbox) = mpsc::channel(OUTBOUND_CAPACITY);
+    let mut table = sessions();
+    evict_stale(&mut table, user_id);
+    table.insert(
+        session_id.to_string(),
+        SessionReplay {
+            user_id,
+            seq: 0,
+            events: VecDeque::with_capacity(REPLAY_CAPACITY),
+            epoch: 1,
+            outbound: Some(outbound),
+            detached_at: None,
+        },
+    );
+    SessionLink {
+        epoch: 1,
+        inbox,
+        missed: Vec::new(),
+    }
+}
+
+pub fn record(session_id: &str, mut frame: GatewayFrame) -> Option<u64> {
+    let mut table = sessions();
+    let session = table.get_mut(session_id)?;
+    session.seq += 1;
+    let seq = session.seq;
+    frame.s = Some(seq);
+    if session.events.len() == REPLAY_CAPACITY {
+        session.events.pop_front();
+    }
+    session.events.push_back((seq, frame.clone()));
+    let delivered = match &session.outbound {
+        Some(outbound) => outbound.try_send(frame).is_ok(),
+        None => true,
+    };
+    if !delivered {
+        session.outbound = None;
+        session.detached_at = Some(Instant::now());
+    }
+    Some(seq)
+}
+
+pub fn attach(session_id: &str, user_id: UserId, after_seq: u64) -> Option<SessionLink> {
+    let mut table = sessions();
+    let session = table.get_mut(session_id)?;
+    if session.user_id != user_id || after_seq > session.seq {
+        return None;
+    }
+    let expired = session
+        .detached_at
+        .is_some_and(|at| at.elapsed() >= RESUME_WINDOW);
+    let behind = session.seq - after_seq;
+    let buffered = session.events.len() as u64;
+    if expired || behind > buffered {
+        table.remove(session_id);
+        return None;
+    }
+    let missed = session
+        .events
+        .iter()
+        .filter(|(seq, _)| *seq > after_seq)
+        .map(|(_, frame)| frame.clone())
+        .collect();
+    let (outbound, inbox) = mpsc::channel(OUTBOUND_CAPACITY);
+    session.epoch += 1;
+    session.outbound = Some(outbound);
+    session.detached_at = None;
+    Some(SessionLink {
+        epoch: session.epoch,
+        inbox,
+        missed,
+    })
+}
+
+pub fn detach(session_id: &str, epoch: u64) {
+    let mut table = sessions();
+    if let Some(session) = table.get_mut(session_id) {
+        if session.epoch == epoch && session.detached_at.is_none() {
+            session.outbound = None;
+            session.detached_at = Some(Instant::now());
+        }
+    }
+}
+
+pub fn sweep(session_id: &str) -> bool {
+    let mut table = sessions();
+    let expired = match table.get(session_id) {
+        Some(session) => session
+            .detached_at
+            .is_some_and(|at| at.elapsed() >= RESUME_WINDOW),
+        None => return false,
+    };
+    if expired {
+        table.remove(session_id);
+    }
+    !expired
+}
+
+pub fn close(session_id: &str) {
+    sessions().remove(session_id);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(name: &str) -> GatewayFrame {
+        GatewayFrame::dispatch(0, name, serde_json::json!({}))
+    }
+
+    #[test]
+    fn numbers_frames_and_replays_missed_ones() {
+        let user = UserId::from_u64(41_001);
+        let mut link = open("resume-test-replay", user);
+        assert_eq!(record("resume-test-replay", event("A")), Some(1));
+        assert_eq!(record("resume-test-replay", event("B")), Some(2));
+        assert_eq!(record("resume-test-replay", event("C")), Some(3));
+        assert_eq!(
+            link.inbox.try_recv().ok().and_then(|frame| frame.s),
+            Some(1)
+        );
+        detach("resume-test-replay", link.epoch);
+
+        let resumed = attach("resume-test-replay", user, 1).expect("resumable");
+        let replayed: Vec<Option<u64>> = resumed.missed.iter().map(|frame| frame.s).collect();
+        assert_eq!(replayed, [Some(2), Some(3)]);
+        assert_eq!(resumed.epoch, link.epoch + 1);
+        close("resume-test-replay");
+        assert!(!sweep("resume-test-replay"));
+    }
+
+    #[test]
+    fn rejects_foreign_user_future_seq_and_gaps() {
+        let user = UserId::from_u64(41_002);
+        let link = open("resume-test-reject", user);
+        for _ in 0..(REPLAY_CAPACITY + 10) {
+            record("resume-test-reject", event("E"));
+        }
+        detach("resume-test-reject", link.epoch);
+        assert!(attach("resume-test-reject", UserId::from_u64(1), 260).is_none());
+        assert!(attach("resume-test-reject", user, 10_000).is_none());
+        assert!(sweep("resume-test-reject"));
+        assert!(attach("resume-test-reject", user, 2).is_none());
+        assert!(!sweep("resume-test-reject"));
+    }
+
+    #[test]
+    fn stale_detach_does_not_drop_a_resumed_link() {
+        let user = UserId::from_u64(41_003);
+        let first = open("resume-test-epoch", user);
+        let mut second = attach("resume-test-epoch", user, 0).expect("resumable");
+        detach("resume-test-epoch", first.epoch);
+        assert_eq!(record("resume-test-epoch", event("A")), Some(1));
+        assert_eq!(
+            second.inbox.try_recv().ok().and_then(|frame| frame.s),
+            Some(1)
+        );
+        close("resume-test-epoch");
+    }
+}

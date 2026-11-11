@@ -40,6 +40,14 @@ pub struct Guild {
     pub owner_id: UserId,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GuildMember {
+    pub guild_id: GuildId,
+    pub user_id: UserId,
+    pub username: String,
+    pub nick: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelType {
@@ -78,6 +86,24 @@ pub struct Message {
     pub author_id: UserId,
     pub content: String,
     pub edited: bool,
+    #[serde(default)]
+    pub reply_to: Option<MessageId>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Attachment {
+    pub id: crate::ids::AttachmentId,
+    pub message_id: MessageId,
+    pub filename: String,
+    pub content_type: Option<String>,
+    pub size_bytes: i64,
+    pub url: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CreateInviteRequest {
+    pub max_uses: Option<i64>,
+    pub ttl_secs: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

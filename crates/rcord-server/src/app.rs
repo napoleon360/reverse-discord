@@ -1,36 +1,53 @@
 use crate::api;
 use crate::config::Config;
 use crate::gateway;
+use crate::metrics;
 use crate::middleware;
 use crate::state::AppState;
 use axum::routing::get;
 use axum::Router;
 use rcord_db::Db;
+use std::net::SocketAddr;
 use tokio::net::TcpListener;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
-use tracing::info;
+use tracing::{info, warn};
 
 pub async fn serve(config: Config) -> anyhow::Result<()> {
     crate::storage::local_fs::ensure(&config.data_dir).await?;
     crate::storage::local_fs::ensure(&config.attachment_dir).await?;
 
+    if config.voice_token_secret.is_empty() {
+        warn!("RCORD_VOICE_TOKEN_SECRET is not set: POST /voice/join returns no SFU credentials");
+    }
+
     let db = Db::connect(&config.database_url).await?;
     let state = AppState::new(db, config.clone());
+    tokio::spawn(gateway::voice_state::sweep_orphans(state.clone()));
     let app = router(state);
 
     let listener = TcpListener::bind(config.http_bind).await?;
     info!(addr = %config.http_bind, "listening");
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/metrics", get(metrics::handler))
         .route("/gateway", get(gateway::ws_handler))
         .nest("/api/v1", api::router())
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            middleware::rate_limit::limit_requests,
+        ))
         .with_state(state)
+        .layer(axum::middleware::from_fn(metrics::track_requests))
         .layer(TraceLayer::new_for_http())
         .layer(CorsLayer::permissive())
         .layer(axum::middleware::from_fn(

@@ -1,5 +1,156 @@
-//! Placeholder for Prometheus metrics (V2).
+use axum::extract::Request;
+use axum::http::header::CONTENT_TYPE;
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const PROMETHEUS_TEXT: &str = "text/plain; version=0.0.4; charset=utf-8";
+
+static HTTP_REQUESTS_TOTAL: AtomicU64 = AtomicU64::new(0);
+static WS_CONNECTIONS_ACTIVE: AtomicU64 = AtomicU64::new(0);
+static MESSAGES_DISPATCHED_TOTAL: AtomicU64 = AtomicU64::new(0);
+static VOICE_JOIN_TOTAL: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub http_requests_total: u64,
+    pub ws_connections_active: u64,
+    pub messages_dispatched_total: u64,
+    pub voice_join_total: u64,
+}
+
+pub struct WsConnectionGuard(());
+
+impl Drop for WsConnectionGuard {
+    fn drop(&mut self) {
+        let _ = WS_CONNECTIONS_ACTIVE.try_update(Ordering::Relaxed, Ordering::Relaxed, |active| {
+            Some(active.saturating_sub(1))
+        });
+    }
+}
+
+pub fn ws_connection_opened() -> WsConnectionGuard {
+    WS_CONNECTIONS_ACTIVE.fetch_add(1, Ordering::Relaxed);
+    WsConnectionGuard(())
+}
+
+pub fn http_request() {
+    HTTP_REQUESTS_TOTAL.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn message_dispatched() {
+    MESSAGES_DISPATCHED_TOTAL.fetch_add(1, Ordering::Relaxed);
+}
 
 pub fn voice_join_total() {
-    tracing::trace!("metric voice_join");
+    VOICE_JOIN_TOTAL.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn snapshot() -> Snapshot {
+    Snapshot {
+        http_requests_total: HTTP_REQUESTS_TOTAL.load(Ordering::Relaxed),
+        ws_connections_active: WS_CONNECTIONS_ACTIVE.load(Ordering::Relaxed),
+        messages_dispatched_total: MESSAGES_DISPATCHED_TOTAL.load(Ordering::Relaxed),
+        voice_join_total: VOICE_JOIN_TOTAL.load(Ordering::Relaxed),
+    }
+}
+
+fn write_metric(out: &mut String, name: &str, kind: &str, help: &str, value: u64) {
+    out.push_str(&format!(
+        "# HELP {name} {help}\n# TYPE {name} {kind}\n{name} {value}\n"
+    ));
+}
+
+pub fn render() -> String {
+    let current = snapshot();
+    let mut out = String::with_capacity(512);
+    write_metric(
+        &mut out,
+        "http_requests_total",
+        "counter",
+        "Total number of HTTP requests received.",
+        current.http_requests_total,
+    );
+    write_metric(
+        &mut out,
+        "ws_connections_active",
+        "gauge",
+        "Number of open gateway WebSocket connections.",
+        current.ws_connections_active,
+    );
+    write_metric(
+        &mut out,
+        "messages_dispatched_total",
+        "counter",
+        "Total number of gateway dispatch frames sent to clients.",
+        current.messages_dispatched_total,
+    );
+    write_metric(
+        &mut out,
+        "voice_join_total",
+        "counter",
+        "Total number of voice tokens issued.",
+        current.voice_join_total,
+    );
+    out
+}
+
+pub async fn handler() -> impl IntoResponse {
+    ([(CONTENT_TYPE, PROMETHEUS_TEXT)], render())
+}
+
+pub async fn track_requests(req: Request, next: Next) -> Response {
+    http_request();
+    next.run(req).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counters_only_grow() {
+        let before = snapshot();
+        http_request();
+        message_dispatched();
+        message_dispatched();
+        voice_join_total();
+        let after = snapshot();
+        assert!(after.http_requests_total > before.http_requests_total);
+        assert!(after.messages_dispatched_total >= before.messages_dispatched_total + 2);
+        assert!(after.voice_join_total > before.voice_join_total);
+    }
+
+    #[test]
+    fn connection_guard_tracks_open_sockets() {
+        let before = snapshot().ws_connections_active;
+        let first = ws_connection_opened();
+        let second = ws_connection_opened();
+        assert_eq!(snapshot().ws_connections_active, before + 2);
+        drop(first);
+        assert_eq!(snapshot().ws_connections_active, before + 1);
+        drop(second);
+        assert_eq!(snapshot().ws_connections_active, before);
+    }
+
+    #[test]
+    fn renders_prometheus_text_format() {
+        let text = render();
+        for (name, kind) in [
+            ("http_requests_total", "counter"),
+            ("ws_connections_active", "gauge"),
+            ("messages_dispatched_total", "counter"),
+            ("voice_join_total", "counter"),
+        ] {
+            assert!(text.contains(&format!("# TYPE {name} {kind}\n")), "{name}");
+            assert!(text.contains(&format!("# HELP {name} ")), "{name}");
+            let sample = text
+                .lines()
+                .find(|line| line.starts_with(&format!("{name} ")))
+                .and_then(|line| line.rsplit(' ').next())
+                .and_then(|value| value.parse::<u64>().ok());
+            assert!(sample.is_some(), "{name}");
+        }
+        assert!(text.ends_with('\n'));
+    }
 }
