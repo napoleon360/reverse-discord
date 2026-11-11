@@ -459,6 +459,10 @@ L’ordre suit les jalons du cahier des charges 2.0 (section 11) ; le contenu ex
 8. Tenir à jour `docs/protocol/` avec le code, et cette fiche selon la section 14.
 9. Répondre en français.
 10. Le PDF de la version 1.0 n’est plus à rouvrir : `docs/cahier-des-charges.md` (version 2.0) fait foi.
+11. Si `CODE_GRAPH.md` existe à la racine, le lire juste après cette fiche, avant d’explorer le code.
+12. Interroger le graphe (`graphify query`, `graphify path`, `graphify explain`) plutôt que de parcourir les fichiers ; ne lire un fichier source que pour le modifier. Sur ce poste, `graphify.exe` est bloqué (4551) : lancer `C:/Users/SushAos/AppData/Roaming/uv/tools/graphifyy/Scripts/python.exe -m graphify …`.
+13. Après un `git pull` ou un gros changement de structure (nouvelle crate, nouveau module, routes ajoutées), lancer `graphify update .` puis régénérer `CODE_GRAPH.md`.
+14. Graphify (`graphify-out/`, `.claude/skills/graphify/`, `.graphifyignore`, hooks) et `CODE_GRAPH.md` sont locaux et non versionnés (exclus par `.git/info/exclude`) ; s’ils sont absents, travailler comme avant.
 
 ## 13. Journal des passes
 
