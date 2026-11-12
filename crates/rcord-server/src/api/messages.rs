@@ -1,4 +1,6 @@
+use super::audit::Audit;
 use super::mentions;
+use super::moderation::require_not_timed_out;
 use super::roles::{channel_access, ChannelAccess};
 use super::uploads::present_grouped;
 use crate::auth::AuthUser;
@@ -15,6 +17,7 @@ use rcord_proto::gateway::{
     MESSAGE_UPDATE, TYPING_START,
 };
 use rcord_proto::ids::{AttachmentId, MessageId, UserId};
+use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{
     AroundMessagesQuery, Channel, CreateMessageRequest, HistoryWindow, Message,
     MAX_ATTACHMENTS_PER_MESSAGE,
@@ -125,6 +128,7 @@ pub async fn create(
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
     let access = channel_access(&state, channel_id, user.id).await?;
     access.require(Permissions::SEND_MESSAGES)?;
+    require_not_timed_out(&state, access.channel.guild_id, user.id).await?;
     let attachment_ids = validated_attachments(&body.attachment_ids)?;
     if !attachment_ids.is_empty() {
         access.require(Permissions::ATTACH_FILES)?;
@@ -180,6 +184,7 @@ pub async fn edit(
     if msg.author_id != user.id {
         return Err(AppError::Forbidden);
     }
+    require_not_timed_out(&state, channel.guild_id, user.id).await?;
     let files = attachments::for_messages(&state.db.pool, &[msg.id]).await?;
     let attached = files.get(&msg.id).map_or(0, Vec::len);
     let content = validated_content(&body.content, attached)?;
@@ -212,7 +217,8 @@ pub async fn delete(
 ) -> AppResult<&'static str> {
     let access = channel_access(&state, channel_id, user.id).await?;
     let msg = channel_message(&state, &access.channel, message_id).await?;
-    if msg.author_id != user.id {
+    let moderated = msg.author_id != user.id;
+    if moderated {
         access.require(Permissions::MANAGE_MESSAGES)?;
     }
     let channel = access.channel;
@@ -228,6 +234,16 @@ pub async fn delete(
         },
     );
     local_fs::remove_all(&state.config.attachment_dir, &stored).await;
+    if moderated {
+        Audit::new(channel.guild_id, user.id, AuditActionType::MessageDelete)
+            .target(msg.author_id)
+            .changes(serde_json::json!({
+                "channel_id": channel.id,
+                "message_id": msg.id,
+            }))
+            .record(&state)
+            .await;
+    }
     Ok("ok")
 }
 
@@ -238,6 +254,7 @@ pub async fn typing(
 ) -> AppResult<&'static str> {
     let access = channel_access(&state, channel_id, user.id).await?;
     access.require(Permissions::SEND_MESSAGES)?;
+    require_not_timed_out(&state, access.channel.guild_id, user.id).await?;
     state.throttle(&format!("typing:{}", user.id), TYPING_LIMIT, TYPING_WINDOW)?;
     announce(
         &state,

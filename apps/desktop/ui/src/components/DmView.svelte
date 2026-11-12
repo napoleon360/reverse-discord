@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { DmChannel, Id, Relationship, User } from "../lib/api";
-  import { accentColor, displayName, initials } from "../lib/format";
-  import { safeHttpUrl } from "../lib/markdown";
+  import { accentColor, avatarSource, displayName, initials } from "../lib/format";
   import {
     acceptFriendRequest,
     app,
@@ -136,7 +135,7 @@
 </script>
 
 {#snippet avatar(user: User, withPresence: boolean)}
-  {@const picture = safeHttpUrl(user.avatar_url)}
+  {@const picture = avatarSource(user.avatar_url)}
   <span class="avatar" style:background={picture === null ? accentColor(user.id) : undefined}>
     {#if picture}
       <img src={picture} alt="" loading="lazy" referrerpolicy="no-referrer" />

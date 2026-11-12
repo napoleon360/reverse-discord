@@ -1,0 +1,502 @@
+use crate::config::Config;
+use crate::state::AppState;
+use crate::storage::local_fs;
+use anyhow::Context;
+use rcord_db::repos::{attachments, instance, sessions};
+use rcord_db::Db;
+use rcord_proto::admin::{BackupReport, PurgeReport};
+use rcord_proto::ids::UserId;
+use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tracing::{info, warn};
+
+pub const BACKUP_DIR: &str = "backups";
+pub const AVATAR_DIR: &str = "avatars";
+pub const AVATAR_ROUTE: &str = "/api/v1/avatars/";
+pub const INITIAL_ADMIN_VAR: &str = "RCORD_INITIAL_ADMIN";
+pub const DATABASE_FILE: &str = "rcord.db";
+pub const ARCHIVE_FILE: &str = "files.tar";
+pub const MANIFEST_FILE: &str = "manifest.json";
+pub const UPLOAD_SUFFIX: &str = "_upload";
+pub const STRAY_MIN_AGE: Duration = Duration::from_secs(3_600);
+const PURGE_INTERVAL: Duration = Duration::from_secs(1_800);
+const BLOCK: usize = 512;
+const ATTACHMENT_PREFIX: &str = "attachments/";
+const AVATAR_PREFIX: &str = "avatars/";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Manifest {
+    pub created_at: i64,
+    pub schema_version: i64,
+    pub files: u64,
+    pub database_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestoreReport {
+    pub database: PathBuf,
+    pub files: u64,
+    pub schema_version: i64,
+}
+
+pub fn avatar_dir(config: &Config) -> PathBuf {
+    config.data_dir.join(AVATAR_DIR)
+}
+
+pub fn backup_root(config: &Config) -> PathBuf {
+    config.data_dir.join(BACKUP_DIR)
+}
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or_default()
+}
+
+fn octal(field: &mut [u8], value: u64) {
+    let digits = field.len() - 1;
+    let text = format!("{value:0digits$o}");
+    let bytes = text.as_bytes();
+    let start = bytes.len().saturating_sub(digits);
+    field[..digits].copy_from_slice(&bytes[start..]);
+    field[digits] = 0;
+}
+
+fn header(name: &str, size: u64, mtime: u64) -> anyhow::Result<[u8; BLOCK]> {
+    anyhow::ensure!(name.len() < 100, "archive entry name too long: {name}");
+    let mut block = [0u8; BLOCK];
+    block[..name.len()].copy_from_slice(name.as_bytes());
+    octal(&mut block[100..108], 0o644);
+    octal(&mut block[108..116], 0);
+    octal(&mut block[116..124], 0);
+    octal(&mut block[124..136], size);
+    octal(&mut block[136..148], mtime);
+    block[148..156].fill(b' ');
+    block[156] = b'0';
+    block[257..263].copy_from_slice(b"ustar\0");
+    block[263..265].copy_from_slice(b"00");
+    let checksum: u64 = block.iter().map(|byte| u64::from(*byte)).sum();
+    let text = format!("{checksum:06o}");
+    block[148..154].copy_from_slice(text.as_bytes());
+    block[154] = 0;
+    block[155] = b' ';
+    Ok(block)
+}
+
+fn parse_octal(field: &[u8]) -> anyhow::Result<u64> {
+    let text: String = field
+        .iter()
+        .take_while(|byte| **byte != 0)
+        .map(|byte| char::from(*byte))
+        .collect();
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(0);
+    }
+    u64::from_str_radix(trimmed, 8).context("invalid octal field in archive")
+}
+
+fn listed_files(directory: &Path) -> Vec<(String, PathBuf, u64, u64)> {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut listed: Vec<(String, PathBuf, u64, u64)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().to_str()?.to_string();
+            let metadata = entry.metadata().ok()?;
+            let plain = local_fs::is_plain_name(&name) && !name.ends_with(UPLOAD_SUFFIX);
+            let mtime = metadata
+                .modified()
+                .ok()
+                .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+                .map(|elapsed| elapsed.as_secs())
+                .unwrap_or_default();
+            (metadata.is_file() && plain).then(|| (name, entry.path(), metadata.len(), mtime))
+        })
+        .collect();
+    listed.sort_by(|left, right| left.0.cmp(&right.0));
+    listed
+}
+
+pub fn write_archive(
+    target: &Path,
+    attachment_dir: &Path,
+    avatar_dir: &Path,
+) -> anyhow::Result<u64> {
+    let mut out = BufWriter::new(
+        File::create(target).with_context(|| format!("cannot create {}", target.display()))?,
+    );
+    let mut files = 0u64;
+    for (prefix, directory) in [
+        (ATTACHMENT_PREFIX, attachment_dir),
+        (AVATAR_PREFIX, avatar_dir),
+    ] {
+        for (name, path, size, mtime) in listed_files(directory) {
+            let mut source = match File::open(&path) {
+                Ok(source) => source,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
+            out.write_all(&header(&format!("{prefix}{name}"), size, mtime)?)?;
+            let copied = std::io::copy(&mut (&mut source).take(size), &mut out)?;
+            anyhow::ensure!(
+                copied == size,
+                "{} changed while being archived",
+                path.display()
+            );
+            let padding = (BLOCK - (size as usize % BLOCK)) % BLOCK;
+            out.write_all(&vec![0u8; padding])?;
+            files += 1;
+        }
+    }
+    out.write_all(&[0u8; BLOCK * 2])?;
+    out.flush()?;
+    Ok(files)
+}
+
+pub fn extract_archive(
+    source: &Path,
+    attachment_dir: &Path,
+    avatar_dir: &Path,
+) -> anyhow::Result<u64> {
+    let mut input = BufReader::new(
+        File::open(source).with_context(|| format!("cannot open {}", source.display()))?,
+    );
+    std::fs::create_dir_all(attachment_dir)?;
+    std::fs::create_dir_all(avatar_dir)?;
+    let mut files = 0u64;
+    let mut block = [0u8; BLOCK];
+    loop {
+        input
+            .read_exact(&mut block)
+            .context("truncated archive header")?;
+        if block.iter().all(|byte| *byte == 0) {
+            break;
+        }
+        let name: String = block[..100]
+            .iter()
+            .take_while(|byte| **byte != 0)
+            .map(|byte| char::from(*byte))
+            .collect();
+        let size = parse_octal(&block[124..136])?;
+        anyhow::ensure!(
+            matches!(block[156], b'0' | 0),
+            "unsupported archive entry {name}"
+        );
+        let (directory, file) = if let Some(file) = name.strip_prefix(ATTACHMENT_PREFIX) {
+            (attachment_dir, file)
+        } else if let Some(file) = name.strip_prefix(AVATAR_PREFIX) {
+            (avatar_dir, file)
+        } else {
+            anyhow::bail!("unexpected archive entry {name}");
+        };
+        anyhow::ensure!(local_fs::is_plain_name(file), "unsafe archive entry {name}");
+        let mut out = BufWriter::new(File::create(directory.join(file))?);
+        let copied = std::io::copy(&mut (&mut input).take(size), &mut out)?;
+        anyhow::ensure!(copied == size, "truncated archive entry {name}");
+        out.flush()?;
+        let padding = (BLOCK - (size as usize % BLOCK)) % BLOCK;
+        let mut skipped = vec![0u8; padding];
+        input.read_exact(&mut skipped)?;
+        files += 1;
+    }
+    Ok(files)
+}
+
+pub async fn backup(pool: &SqlitePool, config: &Config) -> anyhow::Result<BackupReport> {
+    Db::database_path(&config.database_url)?
+        .context("backups need a DATABASE_URL that points to a file")?;
+    let created_at = now_secs();
+    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S%3f");
+    let directory = backup_root(config).join(format!("rcord-{stamp}"));
+    tokio::fs::create_dir_all(&directory)
+        .await
+        .with_context(|| format!("cannot create {}", directory.display()))?;
+    let database = directory.join(DATABASE_FILE);
+    instance::snapshot_into(pool, &database)
+        .await
+        .context("database snapshot")?;
+    let database_bytes = tokio::fs::metadata(&database).await?.len();
+    let archive = directory.join(ARCHIVE_FILE);
+    let attachment_dir = config.attachment_dir.clone();
+    let avatars = avatar_dir(config);
+    let target = archive.clone();
+    let files =
+        tokio::task::spawn_blocking(move || write_archive(&target, &attachment_dir, &avatars))
+            .await??;
+    let archive_bytes = tokio::fs::metadata(&archive).await?.len();
+    let manifest = Manifest {
+        created_at,
+        schema_version: rcord_db::pool::latest_migration(),
+        files,
+        database_bytes,
+    };
+    tokio::fs::write(
+        directory.join(MANIFEST_FILE),
+        serde_json::to_vec_pretty(&manifest)?,
+    )
+    .await?;
+    info!(directory = %directory.display(), files, "backup written");
+    Ok(BackupReport {
+        directory: directory.to_string_lossy().into_owned(),
+        database_bytes,
+        files,
+        archive_bytes,
+        created_at,
+    })
+}
+
+pub async fn restore(config: &Config, source: &Path) -> anyhow::Result<RestoreReport> {
+    let manifest: Manifest = serde_json::from_slice(
+        &tokio::fs::read(source.join(MANIFEST_FILE))
+            .await
+            .with_context(|| format!("{} is not an rcord backup", source.display()))?,
+    )
+    .context("unreadable backup manifest")?;
+    let latest = rcord_db::pool::latest_migration();
+    anyhow::ensure!(
+        manifest.schema_version <= latest,
+        "the backup uses schema {} but this build only knows {latest}",
+        manifest.schema_version
+    );
+    let database = Db::database_path(&config.database_url)?
+        .context("restoring needs a DATABASE_URL that points to a file")?;
+    if let Some(parent) = database.parent().filter(|p| !p.as_os_str().is_empty()) {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    for suffix in ["-wal", "-shm"] {
+        let mut companion = database.as_os_str().to_owned();
+        companion.push(suffix);
+        match tokio::fs::remove_file(PathBuf::from(companion)).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    tokio::fs::copy(source.join(DATABASE_FILE), &database)
+        .await
+        .with_context(|| format!("cannot write {}", database.display()))?;
+    let archive = source.join(ARCHIVE_FILE);
+    let attachment_dir = config.attachment_dir.clone();
+    let avatars = avatar_dir(config);
+    let files =
+        tokio::task::spawn_blocking(move || extract_archive(&archive, &attachment_dir, &avatars))
+            .await??;
+    info!(database = %database.display(), files, "backup restored");
+    Ok(RestoreReport {
+        database,
+        files,
+        schema_version: manifest.schema_version,
+    })
+}
+
+fn is_older_than(modified: u64, age: Duration) -> bool {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or_default();
+    now.saturating_sub(modified) >= age.as_secs()
+}
+
+async fn remove_strays(
+    directory: &Path,
+    kept: &std::collections::HashSet<String>,
+    age: Duration,
+) -> u64 {
+    let directory = directory.to_path_buf();
+    let listed = tokio::task::spawn_blocking(move || listed_files(&directory))
+        .await
+        .unwrap_or_default();
+    let mut removed = 0u64;
+    for (name, path, _, mtime) in listed {
+        if kept.contains(&name) || !is_older_than(mtime, age) {
+            continue;
+        }
+        match tokio::fs::remove_file(&path).await {
+            Ok(()) => removed += 1,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => warn!(%error, file = %path.display(), "stray file could not be removed"),
+        }
+    }
+    removed
+}
+
+pub async fn purge(pool: &SqlitePool, config: &Config) -> anyhow::Result<PurgeReport> {
+    let expired_sessions = sessions::purge_expired(pool).await?;
+    let settings = instance::settings(pool).await?;
+    let retention = settings.pending_upload_retention_hours.max(1) * 3_600;
+    let orphans = attachments::take_orphans(pool, retention).await?;
+    let orphan_uploads = local_fs::remove_all(&config.attachment_dir, &orphans).await as u64;
+    let stale =
+        local_fs::purge_suffixed(&config.attachment_dir, UPLOAD_SUFFIX, STRAY_MIN_AGE).await as u64;
+    let referenced = instance::referenced_files(pool).await?;
+    let mut stray_files =
+        stale + remove_strays(&config.attachment_dir, &referenced, STRAY_MIN_AGE).await;
+    let avatars: std::collections::HashSet<String> = instance::avatar_paths(pool)
+        .await?
+        .into_iter()
+        .filter_map(|path| path.strip_prefix(AVATAR_ROUTE).map(str::to_string))
+        .collect();
+    let avatar_directory = avatar_dir(config);
+    stray_files +=
+        local_fs::purge_suffixed(&avatar_directory, UPLOAD_SUFFIX, STRAY_MIN_AGE).await as u64;
+    stray_files += remove_strays(&avatar_directory, &avatars, STRAY_MIN_AGE).await;
+    Ok(PurgeReport {
+        expired_sessions,
+        orphan_uploads,
+        stray_files,
+    })
+}
+
+pub async fn run_periodic(state: AppState) {
+    let mut ticker = tokio::time::interval(PURGE_INTERVAL);
+    loop {
+        ticker.tick().await;
+        match purge(&state.db.pool, &state.config).await {
+            Ok(report) if report == PurgeReport::default() => {}
+            Ok(report) => info!(
+                expired_sessions = report.expired_sessions,
+                orphan_uploads = report.orphan_uploads,
+                stray_files = report.stray_files,
+                "maintenance purge"
+            ),
+            Err(error) => warn!(%error, "maintenance purge failed"),
+        }
+    }
+}
+
+pub async fn promote_initial_admin(
+    pool: &SqlitePool,
+    username: Option<&str>,
+) -> anyhow::Result<Option<UserId>> {
+    let Some(username) = username.map(str::trim).filter(|name| !name.is_empty()) else {
+        return Ok(None);
+    };
+    let promoted = instance::set_admin_by_username(pool, username, true).await?;
+    match promoted {
+        Some(user_id) => info!(%user_id, username, "instance administrator granted"),
+        None => warn!(
+            username,
+            "{INITIAL_ADMIN_VAR} names no existing account; register it, then restart or run rcord-cli admin promote"
+        ),
+    }
+    Ok(promoted)
+}
+
+pub fn process_memory() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|line| line.starts_with("VmRSS:"))?;
+    let kib: u64 = line
+        .trim_start_matches("VmRSS:")
+        .trim()
+        .trim_end_matches("kB")
+        .trim()
+        .parse()
+        .ok()?;
+    Some(kib * 1024)
+}
+
+pub async fn files_on_disk(config: &Config) -> u64 {
+    let directories = [config.attachment_dir.clone(), avatar_dir(config)];
+    tokio::task::spawn_blocking(move || {
+        directories
+            .iter()
+            .flat_map(|directory| listed_files(directory))
+            .map(|(_, _, size, _)| size)
+            .sum()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn workspace(name: &str) -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or_default();
+        let dir = std::env::temp_dir().join(format!(
+            "rcord-maintenance-{name}-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("workspace");
+        dir
+    }
+
+    #[test]
+    fn archives_round_trip_attachments_and_avatars() {
+        let root = workspace("archive");
+        let (files, avatars) = (root.join("files"), root.join("avatars"));
+        std::fs::create_dir_all(&files).expect("files");
+        std::fs::create_dir_all(&avatars).expect("avatars");
+        std::fs::write(files.join("101"), b"bonjour").expect("first");
+        std::fs::write(files.join("101_tj"), vec![7u8; 1_500]).expect("thumbnail");
+        std::fs::write(files.join("102_upload"), b"partial").expect("partial");
+        std::fs::write(files.join("note.txt"), b"skipped").expect("unsafe");
+        std::fs::write(avatars.join("9_abcdef"), b"png").expect("avatar");
+        let archive = root.join("files.tar");
+        assert_eq!(
+            write_archive(&archive, &files, &avatars).expect("archive"),
+            3
+        );
+        let bytes = std::fs::read(&archive).expect("archive bytes");
+        assert_eq!(bytes.len() % BLOCK, 0);
+        assert_eq!(&bytes[257..263], b"ustar\0");
+        let restored = root.join("restored");
+        let (out_files, out_avatars) = (restored.join("files"), restored.join("avatars"));
+        assert_eq!(
+            extract_archive(&archive, &out_files, &out_avatars).expect("extract"),
+            3
+        );
+        assert_eq!(
+            std::fs::read(out_files.join("101")).expect("101"),
+            b"bonjour"
+        );
+        assert_eq!(
+            std::fs::read(out_files.join("101_tj")).expect("thumb"),
+            vec![7u8; 1_500]
+        );
+        assert_eq!(
+            std::fs::read(out_avatars.join("9_abcdef")).expect("avatar"),
+            b"png"
+        );
+        assert!(!out_files.join("102_upload").exists());
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[test]
+    fn archives_refuse_entries_outside_the_known_directories() {
+        let root = workspace("hostile");
+        let archive = root.join("evil.tar");
+        let mut bytes = header("../escape", 3, 0).expect("header").to_vec();
+        bytes.extend_from_slice(b"bad");
+        bytes.extend(std::iter::repeat_n(0u8, BLOCK - 3 + BLOCK * 2));
+        std::fs::write(&archive, &bytes).expect("archive");
+        assert!(extract_archive(&archive, &root.join("a"), &root.join("b")).is_err());
+        let mut bytes = header("attachments/../x", 1, 0).expect("header").to_vec();
+        bytes.extend(std::iter::repeat_n(0u8, BLOCK * 3));
+        std::fs::write(&archive, &bytes).expect("archive");
+        assert!(extract_archive(&archive, &root.join("a"), &root.join("b")).is_err());
+        assert!(header(&"a".repeat(100), 0, 0).is_err());
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[test]
+    fn resident_memory_is_read_from_proc_when_it_exists() {
+        let reading = process_memory();
+        if Path::new("/proc/self/status").exists() {
+            assert!(reading.is_some_and(|bytes| bytes > 0));
+        } else {
+            assert_eq!(reading, None);
+        }
+    }
+}

@@ -1,3 +1,6 @@
+pub mod account;
+pub mod admin;
+pub mod audit;
 pub mod auth;
 pub mod channels;
 pub mod dms;
@@ -6,6 +9,7 @@ pub mod guilds;
 pub mod invites;
 mod mentions;
 pub mod messages;
+pub mod moderation;
 pub mod reactions;
 pub mod read_states;
 pub mod roles;
@@ -65,6 +69,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/guilds/{guild_id}/invites/{code}", delete(invites::revoke))
         .route("/invites/{code}", post(invites::join))
+        .route("/invites/{code}/accept", post(invites::join))
         .route(
             "/uploads",
             post(uploads::upload).layer(DefaultBodyLimit::max(uploads::MAX_REQUEST_BYTES)),

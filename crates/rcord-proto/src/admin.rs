@@ -1,0 +1,305 @@
+use crate::ids::UserId;
+use crate::patch::nullable;
+use crate::rest::{Guild, User};
+use serde::{Deserialize, Serialize};
+
+pub const DEFAULT_MAX_FILE_BYTES: i64 = 10 * 1024 * 1024;
+pub const MAX_FILE_BYTES_FLOOR: i64 = 1024;
+pub const MAX_FILE_BYTES_CEILING: i64 = 100 * 1024 * 1024;
+pub const DEFAULT_PENDING_UPLOAD_RETENTION_HOURS: i64 = 24;
+pub const PENDING_UPLOAD_RETENTION_MAX_HOURS: i64 = 720;
+pub const GUILDS_PER_USER_CEILING: i64 = 10_000;
+pub const ADMIN_USER_LIST_DEFAULT: u32 = 50;
+pub const ADMIN_USER_LIST_MAX: u32 = 200;
+pub const AVATAR_MAX_BYTES: usize = 8 * 1024 * 1024;
+pub const AVATAR_MAX_EDGE: u32 = 256;
+pub const DELETED_USER_NAME: &str = "Utilisateur supprimé";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegistrationMode {
+    #[default]
+    Open,
+    InviteOnly,
+    Closed,
+}
+
+impl RegistrationMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::InviteOnly => "invite_only",
+            Self::Closed => "closed",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "open" => Some(Self::Open),
+            "invite_only" => Some(Self::InviteOnly),
+            "closed" => Some(Self::Closed),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceSettings {
+    pub registration_mode: RegistrationMode,
+    pub default_storage_quota_bytes: Option<i64>,
+    pub max_file_bytes: i64,
+    pub max_guilds_per_user: Option<i64>,
+    pub pending_upload_retention_hours: i64,
+}
+
+impl Default for InstanceSettings {
+    fn default() -> Self {
+        Self {
+            registration_mode: RegistrationMode::Open,
+            default_storage_quota_bytes: None,
+            max_file_bytes: DEFAULT_MAX_FILE_BYTES,
+            max_guilds_per_user: None,
+            pending_upload_retention_hours: DEFAULT_PENDING_UPLOAD_RETENTION_HOURS,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceSettingsPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registration_mode: Option<RegistrationMode>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub default_storage_quota_bytes: Option<Option<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_file_bytes: Option<i64>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub max_guilds_per_user: Option<Option<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_upload_retention_hours: Option<i64>,
+}
+
+impl InstanceSettingsPatch {
+    pub fn is_empty(&self) -> bool {
+        self.registration_mode.is_none()
+            && self.default_storage_quota_bytes.is_none()
+            && self.max_file_bytes.is_none()
+            && self.max_guilds_per_user.is_none()
+            && self.pending_upload_retention_hours.is_none()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceInfo {
+    pub registration_mode: RegistrationMode,
+    pub max_file_bytes: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceInvite {
+    pub code: String,
+    pub created_by: Option<UserId>,
+    pub max_uses: Option<i64>,
+    pub uses: i64,
+    pub expires_at: Option<i64>,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateInstanceInviteRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_uses: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_secs: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminOverview {
+    pub users: i64,
+    pub disabled_users: i64,
+    pub deleted_users: i64,
+    pub admins: i64,
+    pub guilds: i64,
+    pub channels: i64,
+    pub messages: i64,
+    pub attachments: i64,
+    pub attachment_bytes: i64,
+    pub database_bytes: i64,
+    pub files_on_disk_bytes: u64,
+    pub memory_rss_bytes: Option<u64>,
+    pub uptime_secs: u64,
+    pub online_users: usize,
+    pub voice_sessions: usize,
+    pub open_reports: i64,
+    pub registration_mode: RegistrationMode,
+    pub version: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminUser {
+    pub user: User,
+    pub is_instance_admin: bool,
+    pub is_disabled: bool,
+    pub deleted: bool,
+    pub storage_used_bytes: i64,
+    pub storage_quota_bytes: Option<i64>,
+    pub guilds_owned: i64,
+    pub active_sessions: i64,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminUserQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<u32>,
+}
+
+impl AdminUserQuery {
+    pub fn bounded_limit(&self) -> i64 {
+        i64::from(
+            self.limit
+                .unwrap_or(ADMIN_USER_LIST_DEFAULT)
+                .clamp(1, ADMIN_USER_LIST_MAX),
+        )
+    }
+
+    pub fn bounded_offset(&self) -> i64 {
+        i64::from(self.offset.unwrap_or_default())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminUserPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_disabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_instance_admin: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub storage_quota_bytes: Option<Option<i64>>,
+}
+
+impl AdminUserPatch {
+    pub fn is_empty(&self) -> bool {
+        self.is_disabled.is_none()
+            && self.is_instance_admin.is_none()
+            && self.storage_quota_bytes.is_none()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminPasswordReset {
+    pub new_password: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevokedSessions {
+    pub revoked_sessions: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminGuild {
+    pub guild: Guild,
+    pub owner: Option<User>,
+    pub members: i64,
+    pub channels: i64,
+    pub messages: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupReport {
+    pub directory: String,
+    pub database_bytes: u64,
+    pub files: u64,
+    pub archive_bytes: u64,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PurgeReport {
+    pub expired_sessions: u64,
+    pub orphan_uploads: u64,
+    pub stray_files: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    pub user: User,
+    pub is_instance_admin: bool,
+    pub storage_used_bytes: i64,
+    pub storage_quota_bytes: Option<i64>,
+    pub max_file_bytes: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteAccountRequest {
+    pub password: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn registration_modes_use_snake_case_names() {
+        for mode in [
+            RegistrationMode::Open,
+            RegistrationMode::InviteOnly,
+            RegistrationMode::Closed,
+        ] {
+            assert_eq!(RegistrationMode::parse(mode.as_str()), Some(mode));
+            assert_eq!(
+                serde_json::to_value(mode).expect("mode json"),
+                json!(mode.as_str())
+            );
+        }
+        assert_eq!(RegistrationMode::parse("public"), None);
+        assert_eq!(InstanceSettings::default().max_file_bytes, 10_485_760);
+    }
+
+    #[test]
+    fn settings_patches_tell_unchanged_from_cleared() {
+        let patch: InstanceSettingsPatch = serde_json::from_value(json!({
+            "registration_mode": "invite_only",
+            "default_storage_quota_bytes": null,
+            "max_guilds_per_user": 3
+        }))
+        .expect("settings patch");
+        assert_eq!(patch.registration_mode, Some(RegistrationMode::InviteOnly));
+        assert_eq!(patch.default_storage_quota_bytes, Some(None));
+        assert_eq!(patch.max_guilds_per_user, Some(Some(3)));
+        assert_eq!(patch.max_file_bytes, None);
+        assert!(!patch.is_empty());
+        assert!(InstanceSettingsPatch::default().is_empty());
+        let user_patch: AdminUserPatch =
+            serde_json::from_value(json!({ "storage_quota_bytes": 1024 })).expect("user patch");
+        assert_eq!(user_patch.storage_quota_bytes, Some(Some(1024)));
+        assert!(!user_patch.is_empty());
+        let query = AdminUserQuery {
+            limit: Some(0),
+            ..AdminUserQuery::default()
+        };
+        assert_eq!(query.bounded_limit(), 1);
+    }
+}

@@ -1,3 +1,4 @@
+use super::audit::Audit;
 use super::users::web_url;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
@@ -7,12 +8,13 @@ use crate::state::AppState;
 use crate::storage::local_fs;
 use axum::extract::{Path, State};
 use axum::Json;
-use rcord_db::repos::{guilds, users};
+use rcord_db::repos::{guilds, instance, users};
 use rcord_proto::gateway::{
     GuildCreateEvent, GuildDeleteEvent, GuildMemberAddEvent, GuildMemberRemoveEvent, GUILD_DELETE,
     GUILD_MEMBER_ADD, GUILD_MEMBER_REMOVE, GUILD_UPDATE,
 };
 use rcord_proto::ids::{GuildId, UserId};
+use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{
     Channel, ChannelType, CreateGuildRequest, Guild, TransferOwnershipRequest, UpdateGuildRequest,
     User,
@@ -114,6 +116,14 @@ pub async fn create(
     Json(body): Json<CreateGuildRequest>,
 ) -> AppResult<Json<Guild>> {
     let name = validated_name(&body.name)?;
+    let settings = instance::settings(&state.db.pool).await?;
+    if let Some(limit) = settings.max_guilds_per_user {
+        if instance::owned_guild_count(&state.db.pool, user.id).await? >= limit {
+            return Err(AppError::BadRequest(format!(
+                "this instance allows at most {limit} servers per user"
+            )));
+        }
+    }
     let guild = Guild {
         id: state.next_id().await,
         name,
@@ -205,11 +215,36 @@ pub async fn update(
     let update = validated_update(body)?;
     throttle_changes(&state, user.id)?;
     let icon_url = update.icon_url.as_ref().map(|icon| icon.as_deref());
+    let previous = guilds::get(&state.db.pool, guild_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
     let guild = guilds::update(&state.db.pool, guild_id, update.name.as_deref(), icon_url)
         .await?
         .ok_or(AppError::NotFound)?;
     announce_update(&state, &guild);
+    Audit::new(guild_id, user.id, AuditActionType::GuildUpdate)
+        .target(guild_id)
+        .changes(serde_json::json!({
+            "name": { "old": previous.name, "new": guild.name },
+            "icon_url": { "old": previous.icon_url, "new": guild.icon_url },
+        }))
+        .record(&state)
+        .await;
     Ok(Json(guild))
+}
+
+pub(super) async fn dissolve(state: &AppState, guild_id: GuildId) -> AppResult<()> {
+    let stored = guilds::delete(&state.db.pool, guild_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    voice_state::close_guild(state, guild_id);
+    let _ = state.events.send(GatewayEvent::closed(
+        guild_id,
+        GUILD_DELETE,
+        GatewayEvent::payload(&GuildDeleteEvent { id: guild_id }),
+    ));
+    local_fs::remove_all(&state.config.attachment_dir, &stored).await;
+    Ok(())
 }
 
 pub async fn remove(
@@ -219,17 +254,23 @@ pub async fn remove(
 ) -> AppResult<&'static str> {
     let guild = owned_guild(&state, GuildId::from_u64(guild_id), user.id).await?;
     throttle_changes(&state, user.id)?;
-    let stored = guilds::delete(&state.db.pool, guild.id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    voice_state::close_guild(&state, guild.id);
-    let _ = state.events.send(GatewayEvent::closed(
-        guild.id,
-        GUILD_DELETE,
-        GatewayEvent::payload(&GuildDeleteEvent { id: guild.id }),
-    ));
-    local_fs::remove_all(&state.config.attachment_dir, &stored).await;
+    dissolve(&state, guild.id).await?;
     Ok("ok")
+}
+
+pub(super) fn announce_departure(state: &AppState, guild_id: GuildId, user_id: UserId) {
+    let _ = state.events.send(GatewayEvent::left(
+        user_id,
+        guild_id,
+        GUILD_DELETE,
+        GatewayEvent::payload(&GuildDeleteEvent { id: guild_id }),
+    ));
+    voice_state::leave_guild_member(state, guild_id, user_id);
+    let _ = state.events.send(GatewayEvent::guild(
+        guild_id,
+        GUILD_MEMBER_REMOVE,
+        GatewayEvent::payload(&GuildMemberRemoveEvent { guild_id, user_id }),
+    ));
 }
 
 pub async fn transfer(
@@ -272,21 +313,7 @@ pub async fn leave(
     if !guilds::remove_member(&state.db.pool, guild_id, user.id).await? {
         return Err(AppError::NotFound);
     }
-    let _ = state.events.send(GatewayEvent::left(
-        user.id,
-        guild_id,
-        GUILD_DELETE,
-        GatewayEvent::payload(&GuildDeleteEvent { id: guild_id }),
-    ));
-    voice_state::leave_guild_member(&state, guild_id, user.id);
-    let _ = state.events.send(GatewayEvent::guild(
-        guild_id,
-        GUILD_MEMBER_REMOVE,
-        GatewayEvent::payload(&GuildMemberRemoveEvent {
-            guild_id,
-            user_id: user.id,
-        }),
-    ));
+    announce_departure(&state, guild_id, user.id);
     Ok("ok")
 }
 

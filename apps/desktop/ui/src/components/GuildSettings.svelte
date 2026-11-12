@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import type { GuildPatch, Id, InviteInfo } from "../lib/api";
   import { displayName } from "../lib/format";
-  import { MANAGE_GUILD, grants } from "../lib/permissions";
+  import { BAN_MEMBERS, MANAGE_GUILD, VIEW_AUDIT_LOG, grants } from "../lib/permissions";
   import {
     app,
+    canModerateGuild,
+    closeGuildModeration,
     fetchInvites,
     findUser,
     guildPermissions,
@@ -16,8 +18,13 @@
     saveGuild,
     transferOwnership,
   } from "../lib/store";
+  import AuditLog from "./AuditLog.svelte";
+  import GuildBans from "./GuildBans.svelte";
+  import GuildReports from "./GuildReports.svelte";
 
   type Props = { onclose: () => void };
+
+  type Tab = "general" | "bans" | "audit" | "reports";
 
   type Lifetime = { label: string; seconds: number };
 
@@ -48,9 +55,25 @@
   let confirmingTransfer = $state(false);
   let confirmingLeave = $state(false);
   let deletionName = $state("");
+  let tab = $state<Tab>("general");
 
   const guild = $derived($app.guilds.find((entry) => entry.id === openedFor) ?? null);
   const canManage = $derived(grants(guildPermissions($app), MANAGE_GUILD));
+  const tabs = $derived.by((): Array<{ id: Tab; label: string }> => {
+    const granted = guildPermissions($app);
+    const listed: Array<{ id: Tab; label: string }> = [{ id: "general", label: "Général" }];
+    if (grants(granted, BAN_MEMBERS)) {
+      listed.push({ id: "bans", label: "Bannissements" });
+    }
+    if (grants(granted, VIEW_AUDIT_LOG)) {
+      listed.push({ id: "audit", label: "Journal d'audit" });
+    }
+    if (canModerateGuild($app)) {
+      listed.push({ id: "reports", label: "Signalements" });
+    }
+    return listed;
+  });
+  const shownTab = $derived(tabs.some((entry) => entry.id === tab) ? tab : "general");
   const owner = $derived(isGuildOwner($app));
   const candidates = $derived($app.members.filter((member) => member.id !== $app.user?.id));
   const dirty = $derived(
@@ -68,6 +91,8 @@
       onclose();
     }
   });
+
+  onDestroy(closeGuildModeration);
 
   function inviterName(userId: Id): string {
     return displayName(findUser($app, userId), userId);
@@ -220,7 +245,31 @@
       <button type="button" class="ghost" onclick={onclose}>Fermer</button>
     </header>
 
+    {#if tabs.length > 1}
+      <div class="tabs" role="tablist" aria-label="Sections des paramètres du serveur">
+        {#each tabs as entry (entry.id)}
+          <button
+            type="button"
+            role="tab"
+            class:active={shownTab === entry.id}
+            aria-selected={shownTab === entry.id}
+            data-testid={`guild-tab-${entry.id}`}
+            onclick={() => (tab = entry.id)}
+          >
+            {entry.label}
+          </button>
+        {/each}
+      </div>
+    {/if}
+
     <div class="body">
+      {#if shownTab === "bans"}
+        <GuildBans />
+      {:else if shownTab === "audit"}
+        <AuditLog />
+      {:else if shownTab === "reports"}
+        <GuildReports />
+      {:else}
       {#if notice}
         <p class="saved" role="status">{notice}</p>
       {/if}
@@ -375,6 +424,7 @@
           </div>
         </fieldset>
       {/if}
+      {/if}
     </div>
   </div>
 </div>
@@ -426,6 +476,26 @@
     gap: 12px;
     padding: 16px;
     overflow-y: auto;
+  }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 8px 16px 0;
+    border-bottom: 1px solid #1e1f22;
+  }
+  .tabs button {
+    padding: 8px 12px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: #b5bac1;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .tabs button.active {
+    border-bottom-color: #5865f2;
+    color: #f2f3f5;
   }
   fieldset {
     display: flex;

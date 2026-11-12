@@ -15,6 +15,8 @@ pub const MAX_ATTACHMENTS_PER_MESSAGE: usize = 10;
 pub struct RegisterRequest {
     pub username: String,
     pub password: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite_code: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

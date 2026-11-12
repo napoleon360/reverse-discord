@@ -2,8 +2,8 @@
   import { untrack } from "svelte";
   import { absoluteUrl } from "../lib/api";
   import type { Attachment, Id, ReactionSummary } from "../lib/api";
-  import { formatBytes, formatTime, initials } from "../lib/format";
-  import { PLAIN_CONTEXT, parseMessage, plainExcerpt, safeHttpUrl } from "../lib/markdown";
+  import { avatarSource, formatBytes, formatTime, initials } from "../lib/format";
+  import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../lib/markdown";
   import type { InlineNode, MarkdownContext } from "../lib/markdown";
 
   type ReplyPreview = { author: string; content: string };
@@ -34,6 +34,8 @@
     canPin?: boolean;
     canEdit?: boolean;
     canDelete?: boolean;
+    canReport?: boolean;
+    onreport?: () => void;
     onreact?: (emoji: string) => void;
     onreply?: () => void;
     onpin?: () => void;
@@ -112,6 +114,8 @@
     canPin = false,
     canEdit = false,
     canDelete = false,
+    canReport = false,
+    onreport,
     onreact,
     onreply,
     onpin,
@@ -142,8 +146,10 @@
   let lastRefresh = 0;
 
   const parsed = $derived(parseMessage(content, context));
-  const avatar = $derived(safeHttpUrl(avatarUrl));
-  const hasToolbar = $derived(canReact || canReply || canPin || canEdit || canDelete);
+  const avatar = $derived(avatarSource(avatarUrl));
+  const hasToolbar = $derived(
+    canReact || canReply || canPin || canEdit || canDelete || (canReport && onreport !== undefined),
+  );
   const showPreviews = $derived(parsed.links.length > 0 && parsed.spoilers === 0);
 
   function mediaKind(attachment: Attachment): MediaKind {
@@ -725,6 +731,17 @@
           onclick={requestDelete}
         >
           {confirmingDelete ? "Confirmer ?" : "🗑️"}
+        </button>
+      {/if}
+      {#if canReport && onreport}
+        <button
+          type="button"
+          title="Signaler"
+          aria-label="Signaler le message"
+          data-testid="report-message"
+          onclick={() => onreport?.()}
+        >
+          ⚑
         </button>
       {/if}
       {#if pickerOpen}

@@ -1,6 +1,7 @@
 use crate::api;
 use crate::config::Config;
 use crate::gateway;
+use crate::maintenance;
 use crate::metrics;
 use crate::middleware;
 use crate::state::AppState;
@@ -22,9 +23,11 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     }
 
     let db = Db::connect(&config.database_url).await?;
+    let initial_admin = std::env::var(maintenance::INITIAL_ADMIN_VAR).ok();
+    maintenance::promote_initial_admin(&db.pool, initial_admin.as_deref()).await?;
     let state = AppState::new(db, config.clone());
     tokio::spawn(gateway::voice_state::sweep_orphans(state.clone()));
-    tokio::spawn(api::uploads::sweep_orphans(state.clone()));
+    tokio::spawn(maintenance::run_periodic(state.clone()));
     let app = router(state);
 
     let listener = TcpListener::bind(config.http_bind).await?;
@@ -39,6 +42,9 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
 
 fn api_routes() -> Router<AppState> {
     api::router()
+        .merge(api::account::routes())
+        .merge(api::admin::routes())
+        .merge(api::moderation::routes())
         .merge(api::friends::routes())
         .merge(api::dms::routes())
         .merge(api::reactions::routes())

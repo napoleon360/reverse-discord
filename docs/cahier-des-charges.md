@@ -96,6 +96,7 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 - **Priorité.** P1 : indispensable à la version 1.0. P2 : attendue en 1.0, peut glisser en 1.1 si le temps manque. P3 : souhaitable, réalisée seulement si les P1 et P2 sont terminées.
 - **État au 11 novembre 2026.** Fait : code présent et exécuté. Écrit : code présent, tests écrits mais pas encore exécutés. Partiel : une partie seulement existe. À faire : rien n’existe. Le détail vit dans `ETAT_PROJET.md` ; cette colonne n’est pas tenue à jour au fil de l’eau.
 - **Relevé du 11 novembre 2026.** `cargo test --workspace` a été exécuté par l’auteur sur le commit `fb242d9`, sous Windows : 174 tests passés, 0 échec. Les exigences de la passe « fonctionnalités sociales », notées « Écrit » jusque-là, passent donc à « Fait » ; une parenthèse garde ce qui reste à couvrir.
+- **Relevé de fin de jalon J5, 12 novembre 2026.** Les exigences de J5 (F-MOD-01 à 06, F-ADM-01 à 06, F-AUTH-04, 05 et 09) sont faites, sauf F-MOD-05, partielle (pas de sélection multiple dans l’interface) : 346 tests passés, dont `e2e_moderation_admin` (8 tests) ; interface essayée dans Chrome contre le vrai serveur et le vrai CLI (66 contrôles). Les numéros de `.queue/J5.md` diffèrent de ceux de ce cahier pour F-MOD-04 et F-MOD-05 : les états ci-dessous suivent le texte du cahier. Rien n’a été essayé sur le Pi ni entre deux machines.
 - **Relevé de fin de jalon J1, 11 novembre 2026.** Les exigences de J1 (F-SRV-02 à 04, F-CHAN-02, F-ROLE-02, N-FIAB-01 à 03) et les décisions D4 et D5 sont réalisées : 228 tests passés, interface essayée dans Chrome contre le vrai serveur (51 contrôles). Le défaut de permission relevé pendant le jalon sur le gateway (événements de salon non filtrés par `VIEW_CHANNEL`) a été corrigé et testé avant le commit de J1.
 
 ### 4.1 Comptes, sessions, sécurité du compte (F-AUTH)
@@ -105,12 +106,12 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | F-AUTH-01 | Inscription par nom d’utilisateur unique (2 à 32 caractères) et mot de passe (8 à 128), haché en Argon2id. | P1 | Fait |
 | F-AUTH-02 | Connexion, déconnexion, sessions opaques révocables, durée configurable. | P1 | Fait |
 | F-AUTH-03 | Limitation des tentatives de connexion par compte et par adresse, sans permettre de bloquer durablement le titulaire légitime. | P1 | Partiel |
-| F-AUTH-04 | Mode d’inscription choisi par l’administrateur : ouverte, sur invitation, fermée. | P1 | À faire |
-| F-AUTH-05 | Changement de mot de passe, qui révoque les autres sessions. | P1 | À faire |
+| F-AUTH-04 | Mode d’inscription choisi par l’administrateur : ouverte, sur invitation, fermée. | P1 | Fait (J5 : `open`, `invite_only` avec codes d’instance consommés dans la transaction d’inscription, `closed` ; écran d’inscription selon `GET /instance` ; vérifié par `e2e_moderation_admin` et dans Chrome) |
+| F-AUTH-05 | Changement de mot de passe, qui révoque les autres sessions. | P1 | Fait (J5 : ancien mot de passe vérifié, toutes les autres sessions révoquées et leurs connexions gateway fermées aussitôt ; vérifié par `e2e_moderation_admin` et dans Chrome) |
 | F-AUTH-06 | Liste des sessions actives (appareil, date, adresse approximative) et révocation individuelle. | P2 | À faire |
 | F-AUTH-07 | Double authentification TOTP, avec codes de secours. | P2 | À faire |
 | F-AUTH-08 | Récupération de compte sans e-mail : codes de secours, ou réinitialisation par l’administrateur. | P2 | À faire |
-| F-AUTH-09 | Suppression de son compte : messages anonymisés, données personnelles effacées. | P1 | À faire |
+| F-AUTH-09 | Suppression de son compte : messages anonymisés, données personnelles effacées. | P1 | Fait (J5 : messages conservés sous « Utilisateur supprimé », profil, sessions, relations, appartenances, groupes privés, envois en attente et avatar effacés, nom libéré ; refusée tant que l’utilisateur possède un serveur ; vérifié par `e2e_moderation_admin` et dans Chrome) |
 | F-AUTH-10 | Export de ses données (profil, messages, fichiers envoyés) en archive JSON. | P2 | À faire |
 
 ### 4.2 Profils et présence (F-PROF)
@@ -235,24 +236,24 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 
 | Id | Exigence | Prio | État |
 | --- | --- | --- | --- |
-| F-MOD-01 | Expulser un membre. | P1 | À faire |
-| F-MOD-02 | Bannir un membre, avec motif et suppression optionnelle de ses messages récents ; liste et levée des bannissements. | P1 | À faire |
-| F-MOD-03 | Exclusion temporaire : le membre ne peut plus écrire ni parler pendant une durée choisie. | P2 | À faire |
-| F-MOD-04 | Journal d’audit par serveur : qui a fait quoi, quand, sur qui, avec quel motif. | P1 | À faire |
-| F-MOD-05 | Suppression en masse de messages. | P2 | À faire |
-| F-MOD-06 | Signalement d’un message ou d’un utilisateur aux modérateurs du serveur ou à l’administrateur. | P2 | À faire |
+| F-MOD-01 | Expulser un membre. | P1 | Fait (J5 : `KICK_MEMBERS` et hiérarchie, retrait de la voix, motif au journal ; vérifié par `e2e_moderation_admin` et dans Chrome) |
+| F-MOD-02 | Bannir un membre, avec motif et suppression optionnelle de ses messages récents ; liste et levée des bannissements. | P1 | Fait (J5 : `BAN_MEMBERS` et hiérarchie, purge de 0 à 7 jours de messages, invitations refusées au banni (403), liste et levée, onglet « Bannissements » ; vérifié par `e2e_moderation_admin` et dans Chrome) |
+| F-MOD-03 | Exclusion temporaire : le membre ne peut plus écrire ni parler pendant une durée choisie. | P2 | Fait (J5 : 28 jours au plus, `MODERATE_MEMBERS` ; envoi et modification de messages, indicateur d’écriture, réactions, fichiers et voix refusés, retrait du salon vocal ; durées de 60 s à 1 semaine dans l’interface ; vérifié par `e2e_moderation_admin` (voix comprise) et dans Chrome (sans la voix)) |
+| F-MOD-04 | Journal d’audit par serveur : qui a fait quoi, quand, sur qui, avec quel motif. | P1 | Fait (J5 : 17 types d’action, filtres par action et par auteur, pagination, entrées en direct pour les détenteurs de `VIEW_AUDIT_LOG` ; vérifié par `e2e_moderation_admin` et dans Chrome) |
+| F-MOD-05 | Suppression en masse de messages. | P2 | Partiel (J5 : `POST /channels/{id}/messages/bulk-delete` (2 à 100 messages) et purge au bannissement, événement `MESSAGE_DELETE_BULK` appliqué par l’interface, vérifiés par `e2e_moderation_admin` et dans Chrome ; pas de sélection multiple de messages dans l’interface) |
+| F-MOD-06 | Signalement d’un message ou d’un utilisateur aux modérateurs du serveur ou à l’administrateur. | P2 | Fait (J5 : bouton « Signaler » sur les messages et les membres, onglet « Signalements » des modérateurs, signalements de toutes les guildes pour l’administrateur ; vérifié par `e2e_moderation_admin` et dans Chrome ; aucun avertissement en direct) |
 | F-MOD-07 | Filtre automatique : mots interdits, limite de mentions par message. | P3 | À faire |
 
 ### 4.13 Administration de l’instance (F-ADM)
 
 | Id | Exigence | Prio | État |
 | --- | --- | --- | --- |
-| F-ADM-01 | Compte administrateur créé à l’installation par une commande du serveur. | P1 | À faire |
-| F-ADM-02 | Page d’administration : réglages de l’instance, liste des comptes, suspension, réinitialisation d’un mot de passe. | P1 | À faire |
-| F-ADM-03 | Quotas : taille maximale d’un fichier, espace total par utilisateur, nombre de serveurs créés par utilisateur. | P2 | Partiel (taille par fichier fixe à 10 Mio) |
-| F-ADM-04 | Sauvegarde et restauration de la base et des fichiers par une commande, planifiable. | P1 | À faire |
-| F-ADM-05 | Mise à jour sans perte : migrations appliquées au démarrage, sauvegarde automatique juste avant. | P1 | Partiel (migrations seulement) |
-| F-ADM-06 | Purge des sessions expirées et des fichiers orphelins ; durées de conservation réglables. | P1 | À faire |
+| F-ADM-01 | Compte administrateur créé à l’installation par une commande du serveur. | P1 | Fait (J5 : `rcord-cli admin promote <nom>` sur la base du serveur, ou `RCORD_INITIAL_ADMIN` au démarrage pour un compte existant ; vérifié par `e2e_moderation_admin` et, pour la commande, dans le scénario Chrome) |
+| F-ADM-02 | Page d’administration : réglages de l’instance, liste des comptes, suspension, réinitialisation d’un mot de passe. | P1 | Fait (J5 : vue d’ensemble, réglages, codes d’inscription, comptes (recherche, désactivation et réactivation, quota, révocation des sessions, réinitialisation du mot de passe), serveurs, signalements, purge et sauvegarde ; vérifié par `e2e_moderation_admin` et dans Chrome) |
+| F-ADM-03 | Quotas : taille maximale d’un fichier, espace total par utilisateur, nombre de serveurs créés par utilisateur. | P2 | Fait (J5 : taille par fichier réglable de 1 Kio à 100 Mio, quota par utilisateur et quota par défaut, nombre de serveurs possédés par utilisateur ; vérifié par `e2e_moderation_admin`, quota personnel aussi dans Chrome) |
+| F-ADM-04 | Sauvegarde et restauration de la base et des fichiers par une commande, planifiable. | P1 | Fait (J5 : `rcord-cli admin backup` et `POST /admin/backup` (`VACUUM INTO` et archive des fichiers), `rcord-cli admin restore <dossier> --yes`, serveur arrêté ; commandes non interactives, à planifier par cron ou un minuteur systemd, aucun minuteur fourni ; vérifié par `e2e_moderation_admin` et dans le scénario Chrome, instance restaurée redémarrée ; jamais exécuté sur le Pi) |
+| F-ADM-05 | Mise à jour sans perte : migrations appliquées au démarrage, sauvegarde automatique juste avant. | P1 | Fait (J5 : copie `VACUUM INTO` avant toute migration en attente sur une base sur fichier ; vérifié en rejouant `0011` sur une base `0010` peuplée) |
+| F-ADM-06 | Purge des sessions expirées et des fichiers orphelins ; durées de conservation réglables. | P1 | Fait (J5 : tâche toutes les 30 minutes, route et commande ; sessions expirées ou révoquées, envois jamais rattachés après une durée réglable (24 h par défaut, effet du réglage vérifié par le test), fichiers non référencés de plus d’une heure ; la durée de conservation des sessions n’est pas réglable : elles sont purgées dès leur expiration ; vérifié par `e2e_moderation_admin` et dans Chrome) |
 | F-ADM-07 | Santé et métriques : `/health`, `/metrics` Prometheus réservé à l’administrateur ou au réseau local, tableau de bord Grafana fourni en exemple. | P2 | Partiel (métriques publiques, pas de tableau de bord) |
 
 ### 4.14 Clients (F-CLI)

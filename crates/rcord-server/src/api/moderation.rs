@@ -1,0 +1,626 @@
+use super::audit::{validated_reason, Audit};
+use super::guilds::{announce_departure, known_user, require_member, require_permission};
+use super::messages::channel_message;
+use super::roles::{announce_member_state, channel_access};
+use super::voice::standing;
+use crate::auth::AuthUser;
+use crate::error::{AppError, AppResult};
+use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::voice_state;
+use crate::state::AppState;
+use crate::storage::local_fs;
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::routing::{delete, get, patch, post, put};
+use axum::{Json, Router};
+use rcord_db::repos::messages::Purged;
+use rcord_db::repos::moderation::NewReport;
+use rcord_db::repos::{channels, guilds, messages, moderation};
+use rcord_proto::gateway::GuildMemberUpdateEvent;
+use rcord_proto::ids::{ChannelId, GuildId, MessageId, Snowflake, UserId};
+use rcord_proto::moderation::{
+    AuditActionType, BanRequest, BulkDeleteRequest, CreateReportRequest, GuildBan, GuildBanEvent,
+    MemberTimeout, MessageDeleteBulkEvent, ModerationReason, Report, ReportQuery,
+    UpdateMemberRequest, UpdateReportRequest, BAN_DELETE_SECONDS_MAX, BULK_DELETE_MAX,
+    BULK_DELETE_MIN, GUILD_BAN_ADD, GUILD_BAN_REMOVE, MESSAGE_DELETE_BULK, REASON_MAX_CHARS,
+    TIMEOUT_MAX_SECS,
+};
+use rcord_proto::rest::Guild;
+use rcord_proto::Permissions;
+use serde::de::DeserializeOwned;
+use std::time::Duration;
+
+const MODERATION_LIMIT: u32 = 30;
+const MODERATION_WINDOW: Duration = Duration::from_secs(60);
+const REPORT_LIMIT: u32 = 10;
+const REPORT_WINDOW: Duration = Duration::from_secs(600);
+const TIMEOUT_SLACK_SECS: i64 = 60;
+const EXCERPT_MAX_CHARS: usize = 2_000;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/guilds/{guild_id}/members/{user_id}",
+            delete(kick).patch(update_member),
+        )
+        .route("/guilds/{guild_id}/bans", get(bans))
+        .route("/guilds/{guild_id}/bans/{user_id}", put(ban).delete(unban))
+        .route("/guilds/{guild_id}/timeouts", get(timeouts))
+        .route("/guilds/{guild_id}/audit-logs", get(super::audit::list))
+        .route("/guilds/{guild_id}/reports", get(reports).post(report))
+        .route(
+            "/guilds/{guild_id}/reports/{report_id}",
+            patch(update_report),
+        )
+        .route(
+            "/channels/{channel_id}/messages/bulk-delete",
+            post(bulk_delete),
+        )
+}
+
+fn optional_body<T: DeserializeOwned + Default>(body: &[u8]) -> AppResult<T> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(T::default());
+    }
+    serde_json::from_slice(body).map_err(|_| AppError::BadRequest("invalid request body".into()))
+}
+
+fn now() -> i64 {
+    AppState::now_secs() as i64
+}
+
+pub(super) async fn require_not_timed_out(
+    state: &AppState,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> AppResult<()> {
+    let until = moderation::timeout_of(&state.db.pool, guild_id, user_id)
+        .await?
+        .flatten();
+    if until.is_some_and(|until| until > now()) {
+        Err(AppError::Forbidden)
+    } else {
+        Ok(())
+    }
+}
+
+async fn moderated_guild(
+    state: &AppState,
+    guild_id: GuildId,
+    actor: UserId,
+    required: Permissions,
+) -> AppResult<Guild> {
+    require_permission(state, guild_id, actor, required).await?;
+    guilds::get(&state.db.pool, guild_id)
+        .await?
+        .ok_or(AppError::NotFound)
+}
+
+async fn require_outranking(
+    state: &AppState,
+    guild: &Guild,
+    actor: UserId,
+    target: UserId,
+) -> AppResult<()> {
+    let actor = standing(state, guild.owner_id, guild.id, actor).await?;
+    let target = standing(state, guild.owner_id, guild.id, target).await?;
+    if actor.outranks(&target) {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+fn refuse_self(actor: UserId, target: UserId, action: &str) -> AppResult<()> {
+    if actor == target {
+        Err(AppError::BadRequest(format!(
+            "you cannot {action} yourself"
+        )))
+    } else {
+        Ok(())
+    }
+}
+
+fn throttle(state: &AppState, actor: UserId) -> AppResult<()> {
+    state.throttle(
+        &format!("moderation:{actor}"),
+        MODERATION_LIMIT,
+        MODERATION_WINDOW,
+    )
+}
+
+async fn announce_to_holders(
+    state: &AppState,
+    guild_id: GuildId,
+    required: Permissions,
+    event: &str,
+    payload: &serde_json::Value,
+) {
+    match guilds::members_with(&state.db.pool, guild_id, required).await {
+        Ok(holders) => {
+            for event in GatewayEvent::users(&holders, event, payload) {
+                let _ = state.events.send(event);
+            }
+        }
+        Err(error) => tracing::warn!(%error, "moderators could not be listed"),
+    }
+}
+
+pub(super) async fn announce_purge(state: &AppState, guild_id: GuildId, purged: Purged) {
+    for (channel_id, ids) in purged.channels {
+        let _ = state.events.send(GatewayEvent::channel(
+            guild_id,
+            channel_id,
+            MESSAGE_DELETE_BULK,
+            GatewayEvent::payload(&MessageDeleteBulkEvent {
+                ids,
+                channel_id,
+                guild_id,
+            }),
+        ));
+    }
+    local_fs::remove_all(&state.config.attachment_dir, &purged.stored).await;
+}
+
+pub async fn kick(
+    State(state): State<AppState>,
+    actor: AuthUser,
+    Path((guild_id, user_id)): Path<(u64, u64)>,
+    body: Bytes,
+) -> AppResult<&'static str> {
+    let guild_id = GuildId::from_u64(guild_id);
+    let target = UserId::from_u64(user_id);
+    let request: ModerationReason = optional_body(&body)?;
+    let reason = validated_reason(request.reason)?;
+    let guild = moderated_guild(&state, guild_id, actor.id, Permissions::KICK_MEMBERS).await?;
+    refuse_self(actor.id, target, "kick")?;
+    if !guilds::is_member(&state.db.pool, guild_id, target).await? {
+        return Err(AppError::NotFound);
+    }
+    require_outranking(&state, &guild, actor.id, target).await?;
+    throttle(&state, actor.id)?;
+    if !guilds::remove_member(&state.db.pool, guild_id, target).await? {
+        return Err(AppError::NotFound);
+    }
+    announce_departure(&state, guild_id, target);
+    Audit::new(guild_id, actor.id, AuditActionType::MemberKick)
+        .target(target)
+        .reason(reason)
+        .record(&state)
+        .await;
+    Ok("ok")
+}
+
+pub async fn ban(
+    State(state): State<AppState>,
+    actor: AuthUser,
+    Path((guild_id, user_id)): Path<(u64, u64)>,
+    body: Bytes,
+) -> AppResult<Json<GuildBan>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    let target = UserId::from_u64(user_id);
+    let request: BanRequest = optional_body(&body)?;
+    if request.delete_message_seconds > BAN_DELETE_SECONDS_MAX {
+        return Err(AppError::BadRequest(format!(
+            "delete_message_seconds must be between 0 and {BAN_DELETE_SECONDS_MAX}"
+        )));
+    }
+    let reason = validated_reason(request.reason)?;
+    let guild = moderated_guild(&state, guild_id, actor.id, Permissions::BAN_MEMBERS).await?;
+    refuse_self(actor.id, target, "ban")?;
+    if guild.owner_id == target {
+        return Err(AppError::Forbidden);
+    }
+    let user = known_user(&state, target).await?;
+    let member = guilds::is_member(&state.db.pool, guild_id, target).await?;
+    if member {
+        require_outranking(&state, &guild, actor.id, target).await?;
+    }
+    throttle(&state, actor.id)?;
+    let banned = moderation::ban(
+        &state.db.pool,
+        guild_id,
+        target,
+        actor.id,
+        reason.as_deref(),
+    )
+    .await?
+    .ok_or(AppError::NotFound)?;
+    if member && guilds::remove_member(&state.db.pool, guild_id, target).await? {
+        announce_departure(&state, guild_id, target);
+    }
+    let purged = messages::purge_author(
+        &state.db.pool,
+        guild_id,
+        target,
+        request.delete_message_seconds,
+    )
+    .await?;
+    let deleted_messages = purged.count();
+    announce_purge(&state, guild_id, purged).await;
+    announce_to_holders(
+        &state,
+        guild_id,
+        Permissions::BAN_MEMBERS,
+        GUILD_BAN_ADD,
+        &GatewayEvent::payload(&GuildBanEvent { guild_id, user }),
+    )
+    .await;
+    Audit::new(guild_id, actor.id, AuditActionType::MemberBanAdd)
+        .target(target)
+        .changes(serde_json::json!({
+            "delete_message_seconds": request.delete_message_seconds,
+            "deleted_messages": deleted_messages,
+        }))
+        .reason(reason)
+        .record(&state)
+        .await;
+    Ok(Json(banned))
+}
+
+pub async fn unban(
+    State(state): State<AppState>,
+    actor: AuthUser,
+    Path((guild_id, user_id)): Path<(u64, u64)>,
+    body: Bytes,
+) -> AppResult<&'static str> {
+    let guild_id = GuildId::from_u64(guild_id);
+    let target = UserId::from_u64(user_id);
+    let request: ModerationReason = optional_body(&body)?;
+    let reason = validated_reason(request.reason)?;
+    moderated_guild(&state, guild_id, actor.id, Permissions::BAN_MEMBERS).await?;
+    throttle(&state, actor.id)?;
+    if !moderation::unban(&state.db.pool, guild_id, target).await? {
+        return Err(AppError::NotFound);
+    }
+    let user = known_user(&state, target).await?;
+    announce_to_holders(
+        &state,
+        guild_id,
+        Permissions::BAN_MEMBERS,
+        GUILD_BAN_REMOVE,
+        &GatewayEvent::payload(&GuildBanEvent { guild_id, user }),
+    )
+    .await;
+    Audit::new(guild_id, actor.id, AuditActionType::MemberBanRemove)
+        .target(target)
+        .reason(reason)
+        .record(&state)
+        .await;
+    Ok("ok")
+}
+
+pub async fn bans(
+    State(state): State<AppState>,
+    actor: AuthUser,
+    Path(guild_id): Path<u64>,
+) -> AppResult<Json<Vec<GuildBan>>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_permission(&state, guild_id, actor.id, Permissions::BAN_MEMBERS).await?;
+    Ok(Json(moderation::bans(&state.db.pool, guild_id).await?))
+}
+
+fn validated_until(raw: Option<i64>, now: i64) -> AppResult<Option<i64>> {
+    match raw {
+        None => Ok(None),
+        Some(until) if until > now && until <= now + TIMEOUT_MAX_SECS + TIMEOUT_SLACK_SECS => {
+            Ok(Some(until))
+        }
+        Some(_) => Err(AppError::BadRequest(format!(
+            "communication_disabled_until must be a future unix time at most {TIMEOUT_MAX_SECS} seconds away, or null"
+        ))),
+    }
+}
+
+pub async fn update_member(
+    State(state): State<AppState>,
+    actor: AuthUser,
+    Path((guild_id, user_id)): Path<(u64, u64)>,
+    Json(body): Json<UpdateMemberRequest>,
+) -> AppResult<Json<GuildMemberUpdateEvent>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    let target = UserId::from_u64(user_id);
+    let requested = body
+        .communication_disabled_until
+        .ok_or_else(|| AppError::BadRequest("communication_disabled_until is required".into()))?;
+    let now = now();
+    let until = validated_until(requested, now)?;
+    let reason = validated_reason(body.reason)?;
+    let guild = moderated_guild(&state, guild_id, actor.id, Permissions::MODERATE_MEMBERS).await?;
+    refuse_self(actor.id, target, "time out")?;
+    let previous = moderation::timeout_of(&state.db.pool, guild_id, target)
+        .await?
+        .ok_or(AppError::NotFound)?
+        .filter(|previous| *previous > now);
+    require_outranking(&state, &guild, actor.id, target).await?;
+    if until.is_some()
+        && guilds::member_permissions(&state.db.pool, guild_id, target)
+            .await?
+            .contains(Permissions::ADMINISTRATOR)
+    {
+        return Err(AppError::Forbidden);
+    }
+    throttle(&state, actor.id)?;
+    if !moderation::set_timeout(&state.db.pool, guild_id, target, until).await? {
+        return Err(AppError::NotFound);
+    }
+    if until.is_some() {
+        voice_state::leave_guild_member(&state, guild_id, target);
+    }
+    let current = announce_member_state(&state, guild_id, target).await?;
+    Audit::new(guild_id, actor.id, AuditActionType::MemberTimeout)
+        .target(target)
+        .changes(serde_json::json!({
+            "communication_disabled_until": { "old": previous, "new": until },
+        }))
+        .reason(reason)
+        .record(&state)
+        .await;
+    Ok(Json(current))
+}
+
+pub async fn timeouts(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+) -> AppResult<Json<Vec<MemberTimeout>>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_member(&state, guild_id, user.id).await?;
+    Ok(Json(
+        moderation::active_timeouts(&state.db.pool, guild_id, now()).await?,
+    ))
+}
+
+fn validated_report_reason(raw: &str) -> AppResult<String> {
+    let trimmed = raw.trim();
+    let printable = trimmed.chars().all(|c| !c.is_control() || c == '\n');
+    if trimmed.is_empty() || trimmed.chars().count() > REASON_MAX_CHARS || !printable {
+        return Err(AppError::BadRequest(format!(
+            "reason must contain between 1 and {REASON_MAX_CHARS} printable characters"
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+struct ReportedMessage {
+    channel_id: ChannelId,
+    message_id: MessageId,
+    author_id: UserId,
+    excerpt: String,
+}
+
+async fn reported_message(
+    state: &AppState,
+    guild_id: GuildId,
+    reporter: UserId,
+    message_id: MessageId,
+    channel_id: Option<ChannelId>,
+) -> AppResult<ReportedMessage> {
+    let message = messages::get(&state.db.pool, message_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if channel_id.is_some_and(|channel_id| channel_id != message.channel_id) {
+        return Err(AppError::NotFound);
+    }
+    let channel = channels::get(&state.db.pool, message.channel_id)
+        .await?
+        .filter(|channel| channel.guild_id == guild_id)
+        .ok_or(AppError::NotFound)?;
+    let access = channel_access(state, channel.id.as_u64(), reporter)
+        .await
+        .map_err(|error| match error {
+            AppError::Forbidden => AppError::NotFound,
+            other => other,
+        })?;
+    let found = channel_message(state, &access.channel, message.id.as_u64()).await?;
+    Ok(ReportedMessage {
+        channel_id: channel.id,
+        message_id: found.id,
+        author_id: found.author_id,
+        excerpt: found.content.chars().take(EXCERPT_MAX_CHARS).collect(),
+    })
+}
+
+pub async fn report(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+    Json(body): Json<CreateReportRequest>,
+) -> AppResult<Json<Report>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_member(&state, guild_id, user.id).await?;
+    let reason = validated_report_reason(&body.reason)?;
+    if body.target_user_id.is_none() && body.target_message_id.is_none() {
+        return Err(AppError::BadRequest(
+            "target_user_id or target_message_id is required".into(),
+        ));
+    }
+    let message = match body.target_message_id {
+        Some(message_id) => {
+            Some(reported_message(&state, guild_id, user.id, message_id, body.channel_id).await?)
+        }
+        None => None,
+    };
+    let target_user_id = match (body.target_user_id, &message) {
+        (Some(target), Some(message)) if target != message.author_id => {
+            return Err(AppError::BadRequest(
+                "target_user_id must be the author of the reported message".into(),
+            ))
+        }
+        (Some(target), _) => Some(known_user(&state, target).await?.id),
+        (None, Some(message)) => Some(message.author_id),
+        (None, None) => None,
+    };
+    if target_user_id == Some(user.id) {
+        return Err(AppError::BadRequest("you cannot report yourself".into()));
+    }
+    state.throttle(&format!("report:{}", user.id), REPORT_LIMIT, REPORT_WINDOW)?;
+    let filed = moderation::file_report(
+        &state.db.pool,
+        &NewReport {
+            id: state.next_id().await,
+            guild_id,
+            reporter_id: user.id,
+            target_user_id,
+            target_message_id: message.as_ref().map(|found| found.message_id),
+            channel_id: message.as_ref().map(|found| found.channel_id),
+            message_content: message.as_ref().map(|found| found.excerpt.as_str()),
+            reason: &reason,
+        },
+    )
+    .await?;
+    Ok(Json(filed))
+}
+
+async fn require_moderator(state: &AppState, guild_id: GuildId, user_id: UserId) -> AppResult<()> {
+    require_member(state, guild_id, user_id).await?;
+    if guilds::member_permissions(&state.db.pool, guild_id, user_id)
+        .await?
+        .moderates()
+    {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+pub async fn reports(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+    Query(query): Query<ReportQuery>,
+) -> AppResult<Json<Vec<Report>>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_moderator(&state, guild_id, user.id).await?;
+    Ok(Json(
+        moderation::reports(&state.db.pool, Some(guild_id), query.status).await?,
+    ))
+}
+
+pub async fn update_report(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((guild_id, report_id)): Path<(u64, u64)>,
+    Json(body): Json<UpdateReportRequest>,
+) -> AppResult<Json<Report>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_moderator(&state, guild_id, user.id).await?;
+    throttle(&state, user.id)?;
+    let updated = moderation::set_report_status(
+        &state.db.pool,
+        guild_id,
+        Snowflake::from_u64(report_id),
+        body.status,
+        user.id,
+    )
+    .await?
+    .ok_or(AppError::NotFound)?;
+    Ok(Json(updated))
+}
+
+fn validated_bulk(requested: &[MessageId]) -> AppResult<Vec<MessageId>> {
+    let mut distinct: Vec<MessageId> = Vec::with_capacity(requested.len());
+    for id in requested {
+        if !distinct.contains(id) {
+            distinct.push(*id);
+        }
+    }
+    if (BULK_DELETE_MIN..=BULK_DELETE_MAX).contains(&distinct.len()) {
+        Ok(distinct)
+    } else {
+        Err(AppError::BadRequest(format!(
+            "messages must list between {BULK_DELETE_MIN} and {BULK_DELETE_MAX} distinct identifiers"
+        )))
+    }
+}
+
+pub async fn bulk_delete(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(channel_id): Path<u64>,
+    Json(body): Json<BulkDeleteRequest>,
+) -> AppResult<Json<MessageDeleteBulkEvent>> {
+    let ids = validated_bulk(&body.messages)?;
+    let access = channel_access(&state, channel_id, user.id).await?;
+    access.require(Permissions::MANAGE_MESSAGES)?;
+    throttle(&state, user.id)?;
+    let channel = access.channel;
+    let purged = messages::soft_delete_many(&state.db.pool, channel.id, &ids).await?;
+    let deleted: Vec<MessageId> = purged
+        .channels
+        .iter()
+        .flat_map(|(_, ids)| ids.iter().copied())
+        .collect();
+    announce_purge(&state, channel.guild_id, purged).await;
+    if !deleted.is_empty() {
+        Audit::new(
+            channel.guild_id,
+            user.id,
+            AuditActionType::MessageBulkDelete,
+        )
+        .target(channel.id)
+        .changes(serde_json::json!({ "channel_id": channel.id, "count": deleted.len() }))
+        .record(&state)
+        .await;
+    }
+    Ok(Json(MessageDeleteBulkEvent {
+        ids: deleted,
+        channel_id: channel.id,
+        guild_id: channel.guild_id,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optional_bodies_default_when_empty() {
+        let empty: BanRequest = optional_body(b"").expect("empty");
+        assert_eq!(empty, BanRequest::default());
+        let blank: ModerationReason = optional_body(b" \n").expect("blank");
+        assert_eq!(blank.reason, None);
+        let given: BanRequest =
+            optional_body(br#"{"reason":"spam","delete_message_seconds":3600}"#).expect("ban");
+        assert_eq!(given.delete_message_seconds, 3_600);
+        assert!(matches!(
+            optional_body::<BanRequest>(b"{oops"),
+            Err(AppError::BadRequest(_))
+        ));
+    }
+
+    #[test]
+    fn timeouts_must_end_in_the_future_within_28_days() {
+        let now = 1_000_000;
+        assert_eq!(validated_until(None, now).unwrap(), None);
+        assert_eq!(
+            validated_until(Some(now + 60), now).unwrap(),
+            Some(now + 60)
+        );
+        assert!(validated_until(Some(now + TIMEOUT_MAX_SECS), now).is_ok());
+        assert!(validated_until(Some(now), now).is_err());
+        assert!(validated_until(Some(now - 5), now).is_err());
+        assert!(
+            validated_until(Some(now + TIMEOUT_MAX_SECS + TIMEOUT_SLACK_SECS + 1), now).is_err()
+        );
+    }
+
+    #[test]
+    fn bulk_deletions_are_deduplicated_and_bounded() {
+        let id = MessageId::from_u64;
+        assert_eq!(
+            validated_bulk(&[id(1), id(2), id(1)]).unwrap(),
+            [id(1), id(2)]
+        );
+        assert!(validated_bulk(&[id(1), id(1)]).is_err());
+        let too_many: Vec<MessageId> = (0..=BULK_DELETE_MAX as u64).map(id).collect();
+        assert!(validated_bulk(&too_many).is_err());
+    }
+
+    #[test]
+    fn report_reasons_are_required_and_bounded() {
+        assert_eq!(validated_report_reason("  spam ").unwrap(), "spam");
+        assert!(validated_report_reason("   ").is_err());
+        assert!(validated_report_reason(&"x".repeat(REASON_MAX_CHARS + 1)).is_err());
+    }
+}

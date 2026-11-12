@@ -18,8 +18,10 @@ pub async fn insert(
 
 pub async fn user_id_for_token(pool: &SqlitePool, token: &str) -> sqlx::Result<Option<UserId>> {
     let row = sqlx::query_as::<_, (i64,)>(
-        "SELECT user_id FROM sessions
-         WHERE token = ? AND revoked = 0 AND expires_at > datetime('now')",
+        "SELECT s.user_id FROM sessions s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.token = ? AND s.revoked = 0 AND s.expires_at > datetime('now')
+           AND u.is_disabled = 0 AND u.deleted_at IS NULL",
     )
     .bind(token)
     .fetch_optional(pool)
@@ -33,4 +35,35 @@ pub async fn revoke(pool: &SqlitePool, token: &str) -> sqlx::Result<()> {
         .execute(pool)
         .await?;
     Ok(())
+}
+
+pub async fn revoke_others(pool: &SqlitePool, user_id: UserId, kept: &str) -> sqlx::Result<u64> {
+    let revoked = sqlx::query(
+        "UPDATE sessions SET revoked = 1
+         WHERE user_id = ? AND token <> ? AND revoked = 0 AND expires_at > datetime('now')",
+    )
+    .bind(user_id.as_u64() as i64)
+    .bind(kept)
+    .execute(pool)
+    .await?;
+    Ok(revoked.rows_affected())
+}
+
+pub async fn revoke_all(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<u64> {
+    let revoked = sqlx::query(
+        "UPDATE sessions SET revoked = 1
+         WHERE user_id = ? AND revoked = 0 AND expires_at > datetime('now')",
+    )
+    .bind(user_id.as_u64() as i64)
+    .execute(pool)
+    .await?;
+    Ok(revoked.rows_affected())
+}
+
+pub async fn purge_expired(pool: &SqlitePool) -> sqlx::Result<u64> {
+    let purged =
+        sqlx::query("DELETE FROM sessions WHERE revoked = 1 OR expires_at <= datetime('now')")
+            .execute(pool)
+            .await?;
+    Ok(purged.rows_affected())
 }

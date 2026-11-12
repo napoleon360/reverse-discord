@@ -1,8 +1,7 @@
 <script lang="ts">
   import { fade, fly } from "svelte/transition";
   import type { Id, SearchSort } from "./lib/api";
-  import { accentColor, displayName, initials } from "./lib/format";
-  import { safeHttpUrl } from "./lib/markdown";
+  import { accentColor, avatarSource, displayName, initials } from "./lib/format";
   import {
     app,
     closeOverwriteEditor,
@@ -17,6 +16,8 @@
     runSearch,
     searchMore,
   } from "./lib/store";
+  import AccountSettings from "./components/AccountSettings.svelte";
+  import AdminPanel from "./components/AdminPanel.svelte";
   import ChannelList from "./components/ChannelList.svelte";
   import ChannelPermissions from "./components/ChannelPermissions.svelte";
   import DmView from "./components/DmView.svelte";
@@ -25,6 +26,7 @@
   import MemberList from "./components/MemberList.svelte";
   import MessageInput from "./components/MessageInput.svelte";
   import MessageList from "./components/MessageList.svelte";
+  import ReportDialog from "./components/ReportDialog.svelte";
   import RoleManager from "./components/RoleManager.svelte";
   import ScreenShare from "./components/ScreenShare.svelte";
   import StreamViewer from "./components/StreamViewer.svelte";
@@ -47,10 +49,20 @@
 
   let rolesOpen = $state(false);
   let settingsOpen = $state(false);
+  let accountOpen = $state(false);
+  let adminOpen = $state(false);
   let query = $state("");
   let sort = $state<SearchSort>("relevance");
 
   const homeMode = $derived($app.mode === "home");
+  const signedOut = $derived($app.user === null);
+
+  $effect(() => {
+    if (signedOut) {
+      accountOpen = false;
+      adminOpen = false;
+    }
+  });
   const channel = $derived(
     $app.channels.find((entry) => entry.id === $app.activeChannelId) ?? null,
   );
@@ -62,7 +74,7 @@
       listed.push({
         id: userId,
         name: displayName(user, userId),
-        picture: safeHttpUrl(user?.avatar_url),
+        picture: avatarSource(user?.avatar_url),
         muted: presence.muted || presence.serverMuted,
         deafened: presence.deafened || presence.serverDeafened,
         streaming: presence.streaming,
@@ -305,7 +317,7 @@
     {/if}
     <VoicePanel />
     <ScreenShare />
-    <Settings />
+    <Settings onaccount={() => (accountOpen = true)} onadmin={() => (adminOpen = true)} />
   </aside>
 </main>
 
@@ -332,6 +344,18 @@
   {#key $app.overwriteEditor.channelId}
     <ChannelPermissions onclose={closeOverwriteEditor} />
   {/key}
+{/if}
+
+{#if accountOpen && $app.user !== null}
+  <AccountSettings onclose={() => (accountOpen = false)} />
+{/if}
+
+{#if adminOpen && $app.user !== null && $app.isInstanceAdmin}
+  <AdminPanel onclose={() => (adminOpen = false)} />
+{/if}
+
+{#if $app.reportTarget !== null && !homeMode}
+  <ReportDialog />
 {/if}
 
 <style>

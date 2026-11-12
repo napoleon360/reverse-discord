@@ -101,6 +101,7 @@ impl RestClient {
             .json(&RegisterRequest {
                 username: username.into(),
                 password: password.into(),
+                invite_code: None,
             });
         let session: SessionResponse = fetch(request, "register").await?;
         self.token = Some(session.token.clone());

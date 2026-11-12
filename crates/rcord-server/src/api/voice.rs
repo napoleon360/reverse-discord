@@ -1,4 +1,6 @@
+use super::audit::Audit;
 use super::guilds::require_member;
+use super::moderation::require_not_timed_out;
 use super::roles::require_channel_permission;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
@@ -15,6 +17,7 @@ use rcord_db::repos::voice::Moderation;
 use rcord_db::repos::{channels, guilds, roles, voice};
 use rcord_proto::gateway::VoiceStateEvent;
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
+use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::ChannelType;
 use rcord_proto::voice::{
     SfuCommand, SfuOfferRequest, SfuOfferResponse, SfuReply, VoiceJoinRequest, VoiceMode,
@@ -48,6 +51,7 @@ pub async fn join(
             "channel_id must reference a voice channel".into(),
         ));
     }
+    require_not_timed_out(&state, channel.guild_id, user.id).await?;
     state.throttle(&format!("voice:{}", user.id), JOIN_LIMIT, JOIN_WINDOW)?;
     metrics::voice_join_total();
     let ssrc = rand::thread_rng().next_u32().max(1);
@@ -309,12 +313,18 @@ pub async fn sfu_offer(
     }
 }
 
-struct Standing {
-    owner: bool,
-    top_position: i32,
+pub(super) struct Standing {
+    pub owner: bool,
+    pub top_position: i32,
 }
 
-async fn standing(
+impl Standing {
+    pub fn outranks(&self, other: &Standing) -> bool {
+        !other.owner && (self.owner || self.top_position > other.top_position)
+    }
+}
+
+pub(super) async fn standing(
     state: &AppState,
     guild_owner: UserId,
     guild_id: GuildId,
@@ -508,6 +518,16 @@ pub async fn moderate(
         .voice
         .get(target)
         .filter(|latest| latest.guild_id == guild_id);
+    Audit::new(guild_id, actor.id, AuditActionType::MemberVoiceModerate)
+        .target(target)
+        .changes(serde_json::json!({
+            "server_mute": body.server_mute,
+            "server_deaf": body.server_deaf,
+            "channel_id": destination,
+            "disconnect": disconnect,
+        }))
+        .record(&state)
+        .await;
     Ok(Json(described(target, guild_id, latest, moderation)))
 }
 

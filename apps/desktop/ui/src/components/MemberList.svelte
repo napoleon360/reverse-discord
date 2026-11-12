@@ -1,9 +1,8 @@
 <script lang="ts">
   import type { User } from "../lib/api";
-  import { accentColor, displayName, initials } from "../lib/format";
-  import { safeHttpUrl } from "../lib/markdown";
+  import { accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { roleColor } from "../lib/permissions";
-  import { app, memberColor, openProfile, rolesOf } from "../lib/store";
+  import { app, memberColor, openProfile, rolesOf, timeoutEnd } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
 
   type Group = { key: string; title: string; color: string | null; members: User[] };
@@ -52,12 +51,14 @@
     <ul>
       {#each group.members as member (member.id)}
         {@const status = presence(member)}
-        {@const picture = safeHttpUrl(member.avatar_url)}
+        {@const picture = avatarSource(member.avatar_url)}
+        {@const silencedUntil = timeoutEnd($app, member.id)}
         <li>
           <button
             type="button"
             class="member"
             class:offline={status === "offline"}
+            data-testid={`member-${member.id}`}
             onclick={(event) => openProfile(member.id, event.clientX, event.clientY)}
           >
             <span
@@ -79,6 +80,15 @@
                 <span class="status">{member.custom_status}</span>
               {/if}
             </span>
+            {#if silencedUntil !== null}
+              <span
+                class="timeout"
+                data-testid={`timeout-badge-${member.id}`}
+                title={`Exclu temporairement jusqu'au ${formatDate(silencedUntil)}`}
+              >
+                exclu
+              </span>
+            {/if}
             <span class="visually-hidden">({labels[status]})</span>
           </button>
         </li>
@@ -171,8 +181,18 @@
   }
   .text {
     display: flex;
+    flex: 1;
     flex-direction: column;
     min-width: 0;
+  }
+  .timeout {
+    flex: none;
+    padding: 1px 6px;
+    border-radius: 8px;
+    background: #da373c;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 600;
   }
   .name,
   .status {

@@ -202,6 +202,89 @@ pub async fn soft_delete(pool: &SqlitePool, msg: &Message) -> sqlx::Result<Vec<S
     Ok(stored)
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Purged {
+    pub channels: Vec<(ChannelId, Vec<MessageId>)>,
+    pub stored: Vec<String>,
+}
+
+impl Purged {
+    pub fn count(&self) -> usize {
+        self.channels.iter().map(|(_, ids)| ids.len()).sum()
+    }
+}
+
+async fn erase(
+    tx: &mut Transaction<'static, Sqlite>,
+    rows: Vec<(i64, i64)>,
+) -> sqlx::Result<Purged> {
+    let mut purged = Purged::default();
+    for (id, channel_id) in rows {
+        let message_id = MessageId::from_u64(id as u64);
+        let channel_id = ChannelId::from_u64(channel_id as u64);
+        sqlx::query("UPDATE messages SET deleted = 1, pinned = 0 WHERE id = ?")
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
+        read_states::forget_mentions(tx, channel_id, message_id).await?;
+        purged
+            .stored
+            .extend(attachments::detach_from_message(tx, "message_id", message_id).await?);
+        match purged.channels.last_mut() {
+            Some((channel, ids)) if *channel == channel_id => ids.push(message_id),
+            _ => purged.channels.push((channel_id, vec![message_id])),
+        }
+    }
+    Ok(purged)
+}
+
+pub async fn soft_delete_many(
+    pool: &SqlitePool,
+    channel_id: ChannelId,
+    ids: &[MessageId],
+) -> sqlx::Result<Purged> {
+    let mut tx = begin_immediate(pool).await?;
+    let rows = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT id, channel_id FROM messages
+         WHERE channel_id = ? AND deleted = 0 AND id IN (SELECT value FROM json_each(?))
+         ORDER BY id",
+    )
+    .bind(channel_id.as_u64() as i64)
+    .bind(id_list(ids))
+    .fetch_all(&mut *tx)
+    .await?;
+    let purged = erase(&mut tx, rows).await?;
+    tx.commit().await?;
+    Ok(purged)
+}
+
+pub async fn purge_author(
+    pool: &SqlitePool,
+    guild_id: rcord_proto::ids::GuildId,
+    author_id: UserId,
+    window_secs: u32,
+) -> sqlx::Result<Purged> {
+    if window_secs == 0 {
+        return Ok(Purged::default());
+    }
+    let mut tx = begin_immediate(pool).await?;
+    let rows = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT m.id, m.channel_id FROM messages m
+         JOIN channels c ON c.id = m.channel_id
+         WHERE c.guild_id = ? AND m.author_id = ? AND m.deleted = 0
+           AND m.created_at >= datetime('now', ?)
+         ORDER BY m.channel_id, m.id",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .bind(author_id.as_u64() as i64)
+    .bind(format!("-{window_secs} seconds"))
+    .fetch_all(&mut *tx)
+    .await?;
+    let purged = erase(&mut tx, rows).await?;
+    tx.commit().await?;
+    Ok(purged)
+}
+
 pub(crate) fn map_message(row: MessageRow) -> Message {
     let (id, channel_id, author_id, content, edited, reply_to, pinned, mention_everyone) = row;
     Message {

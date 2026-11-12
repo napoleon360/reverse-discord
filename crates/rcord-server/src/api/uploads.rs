@@ -1,7 +1,9 @@
 use super::messages::channel_message;
+use super::moderation::require_not_timed_out;
 use super::roles::channel_access;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
+use crate::maintenance::UPLOAD_SUFFIX;
 use crate::state::AppState;
 use crate::storage::local_fs;
 use crate::storage::media::{self, Detected, ImageKind, MediaError, Processed};
@@ -16,7 +18,8 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::Json;
 use rcord_db::repos::attachments::{self, AttachmentScope, StoredAttachment};
-use rcord_db::repos::dms;
+use rcord_db::repos::{dms, instance};
+use rcord_proto::admin::MAX_FILE_BYTES_CEILING;
 use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, UserId};
 use rcord_proto::rest::Attachment;
 use rcord_proto::{Permissions, Snowflake};
@@ -27,19 +30,14 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
-use tracing::{info, warn};
 
-pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
+pub const MAX_FILE_BYTES: usize = MAX_FILE_BYTES_CEILING as usize;
 pub const MAX_REQUEST_BYTES: usize = MAX_FILE_BYTES + 64 * 1024;
 const MAX_PENDING_UPLOADS: i64 = 20;
 const UPLOAD_LIMIT: u32 = 30;
 const UPLOAD_WINDOW: Duration = Duration::from_secs(600);
 const FILENAME_MAX_CHARS: usize = 255;
-const UPLOAD_SUFFIX: &str = "_upload";
-const ORPHAN_AGE_SECS: i64 = 86_400;
-const STALE_UPLOAD_AGE: Duration = Duration::from_secs(3_600);
-const SWEEP_INTERVAL: Duration = Duration::from_secs(1_800);
-const IMAGE_QUEUE_TIMEOUT: Duration = Duration::from_secs(20);
+pub(super) const IMAGE_QUEUE_TIMEOUT: Duration = Duration::from_secs(20);
 const CACHE_MAX_AGE_SECS: u64 = 86_400;
 const FILE_POLICY: &str =
     "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox";
@@ -74,11 +72,11 @@ impl SignedQuery {
     }
 }
 
-fn io_failure(error: std::io::Error) -> AppError {
+pub(super) fn io_failure(error: std::io::Error) -> AppError {
     AppError::Anyhow(error.into())
 }
 
-fn invalid_multipart(err: MultipartError) -> AppError {
+pub(super) fn invalid_multipart(err: MultipartError) -> AppError {
     if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
         AppError::PayloadTooLarge
     } else {
@@ -195,9 +193,11 @@ pub(super) fn present_grouped(
 
 async fn authorize(state: &AppState, user_id: UserId, target: Target) -> AppResult<()> {
     match target {
-        Target::Channel(channel_id) => channel_access(state, channel_id.as_u64(), user_id)
-            .await?
-            .require(Permissions::ATTACH_FILES),
+        Target::Channel(channel_id) => {
+            let access = channel_access(state, channel_id.as_u64(), user_id).await?;
+            access.require(Permissions::ATTACH_FILES)?;
+            require_not_timed_out(state, access.channel.guild_id, user_id).await
+        }
         Target::Dm(dm_id) => {
             if dms::is_recipient(&state.db.pool, dm_id, user_id).await? {
                 Ok(())
@@ -208,7 +208,26 @@ async fn authorize(state: &AppState, user_id: UserId, target: Target) -> AppResu
     }
 }
 
-async fn stage(mut field: Field<'_>, temp_path: &FilePath) -> AppResult<Staged> {
+pub(super) async fn upload_allowance(state: &AppState, user_id: UserId) -> AppResult<u64> {
+    let settings = instance::settings(&state.db.pool).await?;
+    let account = instance::account(&state.db.pool, user_id)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+    let per_file = settings.max_file_bytes.clamp(1, MAX_FILE_BYTES_CEILING);
+    let allowance = match account
+        .storage_quota_bytes
+        .or(settings.default_storage_quota_bytes)
+    {
+        Some(quota) => per_file.min(quota.saturating_sub(account.storage_used_bytes)),
+        None => per_file,
+    };
+    if allowance <= 0 {
+        return Err(AppError::PayloadTooLarge);
+    }
+    Ok(allowance as u64)
+}
+
+async fn stage(mut field: Field<'_>, temp_path: &FilePath, limit: u64) -> AppResult<Staged> {
     let filename = sanitized_filename(field.file_name());
     let declared = field.content_type().and_then(normalized_content_type);
     let mut out = tokio::fs::File::create(temp_path)
@@ -218,7 +237,7 @@ async fn stage(mut field: Field<'_>, temp_path: &FilePath) -> AppResult<Staged> 
     let mut size = 0u64;
     while let Some(chunk) = field.chunk().await.map_err(invalid_multipart)? {
         size += chunk.len() as u64;
-        if size > MAX_FILE_BYTES as u64 {
+        if size > limit {
             return Err(AppError::PayloadTooLarge);
         }
         let wanted = media::SNIFF_BYTES
@@ -242,6 +261,7 @@ async fn receive(
     multipart: &mut Multipart,
     temp_path: &FilePath,
 ) -> AppResult<Staged> {
+    let limit = upload_allowance(state, user_id).await?;
     let mut target: Option<Target> = None;
     let mut staged: Option<Staged> = None;
     while let Some(field) = multipart.next_field().await.map_err(invalid_multipart)? {
@@ -271,7 +291,7 @@ async fn receive(
                         "only one file field is allowed".into(),
                     ));
                 }
-                staged = Some(stage(field, temp_path).await?);
+                staged = Some(stage(field, temp_path, limit).await?);
             }
             _ => {}
         }
@@ -535,27 +555,6 @@ pub async fn download_authenticated(
     let id = AttachmentId::from_u64(attachment_id);
     readable(&state, id, user.id).await?;
     serve(&state, id, Variant::Original, None, request).await
-}
-
-pub async fn sweep_orphans(state: AppState) {
-    let mut ticker = tokio::time::interval(SWEEP_INTERVAL);
-    loop {
-        ticker.tick().await;
-        let directory = &state.config.attachment_dir;
-        let stale = local_fs::purge_suffixed(directory, UPLOAD_SUFFIX, STALE_UPLOAD_AGE).await;
-        match attachments::take_orphans(&state.db.pool, ORPHAN_AGE_SECS).await {
-            Ok(names) => {
-                let removed = local_fs::remove_all(directory, &names).await;
-                if removed + stale > 0 {
-                    info!(
-                        removed,
-                        stale, "uploads that never joined a message were removed"
-                    );
-                }
-            }
-            Err(error) => warn!(%error, "stale uploads could not be listed"),
-        }
-    }
 }
 
 #[cfg(test)]

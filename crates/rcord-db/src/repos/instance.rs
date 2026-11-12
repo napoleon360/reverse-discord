@@ -1,0 +1,641 @@
+use super::attachments::flatten_names;
+use super::begin_immediate;
+use super::users::map_user;
+use rcord_proto::admin::{
+    AdminGuild, AdminUser, AdminUserPatch, InstanceInvite, InstanceSettings, RegistrationMode,
+};
+use rcord_proto::ids::{GuildId, Snowflake, UserId};
+use rcord_proto::rest::Guild;
+use sqlx::SqlitePool;
+use std::collections::HashSet;
+use std::path::Path;
+
+const REGISTRATION_MODE: &str = "registration_mode";
+const DEFAULT_STORAGE_QUOTA: &str = "default_storage_quota_bytes";
+const MAX_FILE_BYTES: &str = "max_file_bytes";
+const MAX_GUILDS_PER_USER: &str = "max_guilds_per_user";
+const PENDING_UPLOAD_RETENTION: &str = "pending_upload_retention_hours";
+const INVITE_LIST_LIMIT: i64 = 500;
+const GUILD_LIST_LIMIT: i64 = 1_000;
+
+type AdminUserRow = (
+    i64,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+    i64,
+    Option<i64>,
+    i64,
+    Option<i64>,
+    i64,
+    i64,
+    i64,
+);
+
+type InviteRow = (String, Option<i64>, Option<i64>, i64, Option<i64>, i64);
+
+type AdminGuildRow = (
+    i64,
+    String,
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+    i64,
+    i64,
+);
+
+const ADMIN_USER_COLUMNS: &str = "u.id, u.username, u.display_name, u.avatar_path, u.banner_path,
+     u.bio, u.custom_status, u.is_instance_admin, u.is_disabled, u.deleted_at,
+     u.storage_used_bytes, u.storage_quota_bytes,
+     (SELECT COUNT(*) FROM guilds g WHERE g.owner_id = u.id),
+     (SELECT COUNT(*) FROM sessions s
+      WHERE s.user_id = u.id AND s.revoked = 0 AND s.expires_at > datetime('now')),
+     COALESCE(CAST(strftime('%s', u.created_at) AS INTEGER), 0)";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AccountFlags {
+    pub is_instance_admin: bool,
+    pub is_disabled: bool,
+    pub deleted: bool,
+    pub storage_used_bytes: i64,
+    pub storage_quota_bytes: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InstanceCounts {
+    pub users: i64,
+    pub disabled_users: i64,
+    pub deleted_users: i64,
+    pub admins: i64,
+    pub guilds: i64,
+    pub channels: i64,
+    pub messages: i64,
+    pub attachments: i64,
+    pub attachment_bytes: i64,
+    pub database_bytes: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeletedAccount {
+    pub guild_ids: Vec<GuildId>,
+    pub contacts: Vec<UserId>,
+    pub stored: Vec<String>,
+    pub avatar_path: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AccountDeletion {
+    Deleted(DeletedAccount),
+    OwnsGuilds,
+    Unknown,
+}
+
+fn map_admin_user(row: AdminUserRow) -> AdminUser {
+    let (
+        id,
+        username,
+        display_name,
+        avatar,
+        banner,
+        bio,
+        status,
+        is_admin,
+        is_disabled,
+        deleted_at,
+        used,
+        quota,
+        guilds_owned,
+        active_sessions,
+        created_at,
+    ) = row;
+    AdminUser {
+        user: map_user((id, username, display_name, avatar, banner, bio, status)),
+        is_instance_admin: is_admin != 0,
+        is_disabled: is_disabled != 0,
+        deleted: deleted_at.is_some(),
+        storage_used_bytes: used,
+        storage_quota_bytes: quota,
+        guilds_owned,
+        active_sessions,
+        created_at,
+    }
+}
+
+fn map_invite(row: InviteRow) -> InstanceInvite {
+    let (code, created_by, max_uses, uses, expires_at, created_at) = row;
+    InstanceInvite {
+        code,
+        created_by: created_by.map(|id| Snowflake::from_u64(id as u64)),
+        max_uses,
+        uses,
+        expires_at,
+        created_at,
+    }
+}
+
+fn parsed<T: std::str::FromStr>(raw: Option<&String>) -> Option<T> {
+    raw.and_then(|value| value.trim().parse().ok())
+}
+
+pub async fn settings(pool: &SqlitePool) -> sqlx::Result<InstanceSettings> {
+    let rows = sqlx::query_as::<_, (String, String)>("SELECT key, value FROM instance_settings")
+        .fetch_all(pool)
+        .await?;
+    let lookup = |key: &str| rows.iter().find(|(name, _)| name == key).map(|(_, v)| v);
+    let defaults = InstanceSettings::default();
+    Ok(InstanceSettings {
+        registration_mode: lookup(REGISTRATION_MODE)
+            .and_then(|raw| RegistrationMode::parse(raw))
+            .unwrap_or(defaults.registration_mode),
+        default_storage_quota_bytes: parsed(lookup(DEFAULT_STORAGE_QUOTA)),
+        max_file_bytes: parsed(lookup(MAX_FILE_BYTES)).unwrap_or(defaults.max_file_bytes),
+        max_guilds_per_user: parsed(lookup(MAX_GUILDS_PER_USER)),
+        pending_upload_retention_hours: parsed(lookup(PENDING_UPLOAD_RETENTION))
+            .unwrap_or(defaults.pending_upload_retention_hours),
+    })
+}
+
+pub async fn save_settings(pool: &SqlitePool, settings: &InstanceSettings) -> sqlx::Result<()> {
+    let entries: [(&str, Option<String>); 5] = [
+        (
+            REGISTRATION_MODE,
+            Some(settings.registration_mode.as_str().to_string()),
+        ),
+        (
+            DEFAULT_STORAGE_QUOTA,
+            settings.default_storage_quota_bytes.map(|v| v.to_string()),
+        ),
+        (MAX_FILE_BYTES, Some(settings.max_file_bytes.to_string())),
+        (
+            MAX_GUILDS_PER_USER,
+            settings.max_guilds_per_user.map(|v| v.to_string()),
+        ),
+        (
+            PENDING_UPLOAD_RETENTION,
+            Some(settings.pending_upload_retention_hours.to_string()),
+        ),
+    ];
+    let mut tx = begin_immediate(pool).await?;
+    for (key, value) in entries {
+        match value {
+            Some(value) => {
+                sqlx::query(
+                    "INSERT INTO instance_settings (key, value) VALUES (?, ?)
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                )
+                .bind(key)
+                .bind(value)
+                .execute(&mut *tx)
+                .await?;
+            }
+            None => {
+                sqlx::query("DELETE FROM instance_settings WHERE key = ?")
+                    .bind(key)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+    }
+    tx.commit().await
+}
+
+pub async fn create_invite(
+    pool: &SqlitePool,
+    code: &str,
+    created_by: UserId,
+    max_uses: Option<i64>,
+    expires_at: Option<i64>,
+) -> sqlx::Result<InstanceInvite> {
+    let row = sqlx::query_as::<_, InviteRow>(
+        "INSERT INTO instance_invites (code, created_by, max_uses, expires_at)
+         VALUES (?, ?, ?, ?)
+         RETURNING code, created_by, max_uses, uses, expires_at, created_at",
+    )
+    .bind(code)
+    .bind(created_by.as_u64() as i64)
+    .bind(max_uses)
+    .bind(expires_at)
+    .fetch_one(pool)
+    .await?;
+    Ok(map_invite(row))
+}
+
+pub async fn invites(pool: &SqlitePool) -> sqlx::Result<Vec<InstanceInvite>> {
+    let rows = sqlx::query_as::<_, InviteRow>(
+        "SELECT code, created_by, max_uses, uses, expires_at, created_at
+         FROM instance_invites
+         ORDER BY created_at DESC, code
+         LIMIT ?",
+    )
+    .bind(INVITE_LIST_LIMIT)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(map_invite).collect())
+}
+
+pub async fn revoke_invite(pool: &SqlitePool, code: &str) -> sqlx::Result<bool> {
+    let removed = sqlx::query("DELETE FROM instance_invites WHERE code = ?")
+        .bind(code)
+        .execute(pool)
+        .await?;
+    Ok(removed.rows_affected() == 1)
+}
+
+pub async fn register_with_invite(
+    pool: &SqlitePool,
+    code: &str,
+    id: UserId,
+    username: &str,
+    password_hash: &str,
+    now: i64,
+) -> sqlx::Result<bool> {
+    let mut tx = begin_immediate(pool).await?;
+    let redeemed = sqlx::query_as::<_, (String,)>(
+        "UPDATE instance_invites SET uses = uses + 1
+         WHERE code = ?
+           AND (expires_at IS NULL OR expires_at > ?)
+           AND (max_uses IS NULL OR uses < max_uses)
+         RETURNING code",
+    )
+    .bind(code)
+    .bind(now)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if redeemed.is_none() {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    sqlx::query("INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)")
+        .bind(id.as_u64() as i64)
+        .bind(username)
+        .bind(password_hash)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+pub async fn account(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Option<AccountFlags>> {
+    let row = sqlx::query_as::<_, (i64, i64, Option<i64>, i64, Option<i64>)>(
+        "SELECT is_instance_admin, is_disabled, deleted_at, storage_used_bytes, storage_quota_bytes
+         FROM users WHERE id = ?",
+    )
+    .bind(user_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(
+        row.map(|(admin, disabled, deleted_at, used, quota)| AccountFlags {
+            is_instance_admin: admin != 0,
+            is_disabled: disabled != 0,
+            deleted: deleted_at.is_some(),
+            storage_used_bytes: used,
+            storage_quota_bytes: quota,
+        }),
+    )
+}
+
+pub async fn set_admin_by_username(
+    pool: &SqlitePool,
+    username: &str,
+    admin: bool,
+) -> sqlx::Result<Option<UserId>> {
+    let row = sqlx::query_as::<_, (i64,)>(
+        "UPDATE users SET is_instance_admin = ?
+         WHERE username = ? COLLATE NOCASE AND deleted_at IS NULL
+         RETURNING id",
+    )
+    .bind(admin)
+    .bind(username)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(id,)| UserId::from_u64(id as u64)))
+}
+
+pub async fn counts(pool: &SqlitePool) -> sqlx::Result<InstanceCounts> {
+    let (users, disabled_users, deleted_users, admins) = sqlx::query_as::<_, (i64, i64, i64, i64)>(
+        "SELECT
+                 COUNT(*) FILTER (WHERE deleted_at IS NULL),
+                 COUNT(*) FILTER (WHERE deleted_at IS NULL AND is_disabled = 1),
+                 COUNT(*) FILTER (WHERE deleted_at IS NOT NULL),
+                 COUNT(*) FILTER (WHERE deleted_at IS NULL AND is_instance_admin = 1)
+             FROM users",
+    )
+    .fetch_one(pool)
+    .await?;
+    let (guilds,) = sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM guilds")
+        .fetch_one(pool)
+        .await?;
+    let (channels,) = sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM channels")
+        .fetch_one(pool)
+        .await?;
+    let (messages,) =
+        sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM messages WHERE deleted = 0")
+            .fetch_one(pool)
+            .await?;
+    let (attachments, attachment_bytes) = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM attachments",
+    )
+    .fetch_one(pool)
+    .await?;
+    let (page_count,) = sqlx::query_as::<_, (i64,)>("PRAGMA page_count")
+        .fetch_one(pool)
+        .await?;
+    let (page_size,) = sqlx::query_as::<_, (i64,)>("PRAGMA page_size")
+        .fetch_one(pool)
+        .await?;
+    Ok(InstanceCounts {
+        users,
+        disabled_users,
+        deleted_users,
+        admins,
+        guilds,
+        channels,
+        messages,
+        attachments,
+        attachment_bytes,
+        database_bytes: page_count.saturating_mul(page_size),
+    })
+}
+
+fn like_pattern(raw: &str) -> String {
+    let escaped: String = raw
+        .chars()
+        .flat_map(|c| match c {
+            '%' | '_' | '\\' => vec!['\\', c],
+            other => vec![other],
+        })
+        .collect();
+    format!("%{escaped}%")
+}
+
+pub async fn admin_users(
+    pool: &SqlitePool,
+    query: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> sqlx::Result<Vec<AdminUser>> {
+    let pattern = query
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(like_pattern);
+    let rows = sqlx::query_as::<_, AdminUserRow>(&format!(
+        "SELECT {ADMIN_USER_COLUMNS} FROM users u
+         WHERE (? IS NULL OR u.username LIKE ? ESCAPE '\\' OR u.display_name LIKE ? ESCAPE '\\')
+         ORDER BY u.deleted_at IS NOT NULL, u.username COLLATE NOCASE
+         LIMIT ? OFFSET ?"
+    ))
+    .bind(pattern.as_deref())
+    .bind(pattern.as_deref())
+    .bind(pattern.as_deref())
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(map_admin_user).collect())
+}
+
+pub async fn admin_user(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Option<AdminUser>> {
+    let row = sqlx::query_as::<_, AdminUserRow>(&format!(
+        "SELECT {ADMIN_USER_COLUMNS} FROM users u WHERE u.id = ?"
+    ))
+    .bind(user_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(map_admin_user))
+}
+
+pub async fn update_admin_user(
+    pool: &SqlitePool,
+    user_id: UserId,
+    patch: &AdminUserPatch,
+) -> sqlx::Result<Option<AdminUser>> {
+    let updated = sqlx::query(
+        "UPDATE users SET
+             is_disabled = COALESCE(?, is_disabled),
+             is_instance_admin = COALESCE(?, is_instance_admin),
+             storage_quota_bytes = CASE WHEN ? THEN ? ELSE storage_quota_bytes END
+         WHERE id = ? AND deleted_at IS NULL",
+    )
+    .bind(patch.is_disabled)
+    .bind(patch.is_instance_admin)
+    .bind(patch.storage_quota_bytes.is_some())
+    .bind(patch.storage_quota_bytes.flatten())
+    .bind(user_id.as_u64() as i64)
+    .execute(pool)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Ok(None);
+    }
+    admin_user(pool, user_id).await
+}
+
+pub async fn admin_guilds(pool: &SqlitePool) -> sqlx::Result<Vec<AdminGuild>> {
+    let rows = sqlx::query_as::<_, AdminGuildRow>(
+        "SELECT g.id, g.name, g.owner_id, g.icon_path,
+                u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status,
+                (SELECT COUNT(*) FROM guild_members m WHERE m.guild_id = g.id),
+                (SELECT COUNT(*) FROM channels c WHERE c.guild_id = g.id),
+                (SELECT COUNT(*) FROM messages msg JOIN channels c ON c.id = msg.channel_id
+                 WHERE c.guild_id = g.id AND msg.deleted = 0)
+         FROM guilds g
+         LEFT JOIN users u ON u.id = g.owner_id
+         ORDER BY g.id
+         LIMIT ?",
+    )
+    .bind(GUILD_LIST_LIMIT)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(
+                id,
+                name,
+                owner_id,
+                icon,
+                username,
+                display_name,
+                avatar,
+                banner,
+                bio,
+                status,
+                members,
+                channels,
+                messages,
+            )| {
+                let owner = username.map(|username| {
+                    map_user((
+                        owner_id,
+                        username,
+                        display_name,
+                        avatar,
+                        banner,
+                        bio,
+                        status,
+                    ))
+                });
+                AdminGuild {
+                    guild: Guild {
+                        id: GuildId::from_u64(id as u64),
+                        name,
+                        owner_id: UserId::from_u64(owner_id as u64),
+                        icon_url: icon,
+                    },
+                    owner,
+                    members,
+                    channels,
+                    messages,
+                }
+            },
+        )
+        .collect())
+}
+
+pub async fn owned_guild_count(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<i64> {
+    let (count,) = sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM guilds WHERE owner_id = ?")
+        .bind(user_id.as_u64() as i64)
+        .fetch_one(pool)
+        .await?;
+    Ok(count)
+}
+
+pub async fn delete_account(
+    pool: &SqlitePool,
+    user_id: UserId,
+    tombstone: &str,
+    display_name: &str,
+    now: i64,
+) -> sqlx::Result<AccountDeletion> {
+    let id = user_id.as_u64() as i64;
+    let mut tx = begin_immediate(pool).await?;
+    let current = sqlx::query_as::<_, (Option<String>,)>(
+        "SELECT avatar_path FROM users WHERE id = ? AND deleted_at IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((avatar_path,)) = current else {
+        tx.rollback().await?;
+        return Ok(AccountDeletion::Unknown);
+    };
+    let (owned,) = sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM guilds WHERE owner_id = ?")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if owned > 0 {
+        tx.rollback().await?;
+        return Ok(AccountDeletion::OwnsGuilds);
+    }
+    let guild_ids: Vec<GuildId> = sqlx::query_as::<_, (i64,)>(
+        "SELECT guild_id FROM guild_members WHERE user_id = ? ORDER BY guild_id",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .map(|(guild_id,)| GuildId::from_u64(guild_id as u64))
+    .collect();
+    let mut contacts: Vec<UserId> = sqlx::query_as::<_, (i64,)>(
+        "SELECT target_id FROM relationships WHERE user_id = ?
+         UNION
+         SELECT user_id FROM relationships WHERE target_id = ?
+         UNION
+         SELECT r.user_id FROM dm_recipients r
+         WHERE r.user_id <> ? AND r.dm_id IN (SELECT dm_id FROM dm_recipients WHERE user_id = ?)",
+    )
+    .bind(id)
+    .bind(id)
+    .bind(id)
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .map(|(other,)| UserId::from_u64(other as u64))
+    .collect();
+    contacts.sort();
+    contacts.dedup();
+    for statement in [
+        "DELETE FROM sessions WHERE user_id = ?1",
+        "DELETE FROM relationships WHERE user_id = ?1 OR target_id = ?1",
+        "DELETE FROM channel_overwrites WHERE target_kind = 'member' AND target_id = ?1",
+        "DELETE FROM guild_members WHERE user_id = ?1",
+        "DELETE FROM channel_read_states WHERE user_id = ?1",
+        "DELETE FROM dm_read_states WHERE user_id = ?1",
+        "DELETE FROM dm_recipients
+         WHERE user_id = ?1 AND dm_id IN (SELECT id FROM dm_channels WHERE is_group = 1)",
+    ] {
+        sqlx::query(statement).bind(id).execute(&mut *tx).await?;
+    }
+    let pending = sqlx::query_as::<_, (String, Option<String>)>(
+        "DELETE FROM attachments
+         WHERE uploader_id = ? AND message_id IS NULL AND dm_message_id IS NULL
+         RETURNING stored_name, thumb_path",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE users SET
+             username = ?,
+             password_hash = '!',
+             display_name = ?,
+             avatar_path = NULL,
+             banner_path = NULL,
+             bio = NULL,
+             custom_status = NULL,
+             is_instance_admin = 0,
+             is_disabled = 1,
+             storage_quota_bytes = NULL,
+             deleted_at = ?
+         WHERE id = ?",
+    )
+    .bind(tombstone)
+    .bind(display_name)
+    .bind(now)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(AccountDeletion::Deleted(DeletedAccount {
+        guild_ids,
+        contacts,
+        stored: flatten_names(pending),
+        avatar_path,
+    }))
+}
+
+pub async fn referenced_files(pool: &SqlitePool) -> sqlx::Result<HashSet<String>> {
+    let rows = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT stored_name, thumb_path FROM attachments",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(flatten_names(rows).into_iter().collect())
+}
+
+pub async fn avatar_paths(pool: &SqlitePool) -> sqlx::Result<HashSet<String>> {
+    let rows = sqlx::query_as::<_, (String,)>(
+        "SELECT avatar_path FROM users WHERE avatar_path IS NOT NULL",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(path,)| path).collect())
+}
+
+pub async fn snapshot_into(pool: &SqlitePool, target: &Path) -> sqlx::Result<()> {
+    sqlx::query("VACUUM INTO ?")
+        .bind(target.to_string_lossy().into_owned())
+        .execute(pool)
+        .await?;
+    Ok(())
+}

@@ -4,6 +4,7 @@ pub mod auth;
 pub mod config;
 pub mod error;
 pub mod gateway;
+pub mod maintenance;
 pub mod metrics;
 pub mod middleware;
 pub mod sfu_link;

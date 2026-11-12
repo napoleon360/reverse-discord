@@ -21,10 +21,20 @@ bitflags! {
         const STREAM            = 1 << 14;
         const MENTION_EVERYONE  = 1 << 15;
         const DEAFEN_MEMBERS    = 1 << 16;
+        const MODERATE_MEMBERS  = 1 << 17;
+        const VIEW_AUDIT_LOG    = 1 << 18;
     }
 }
 
 impl Permissions {
+    pub fn moderation() -> Self {
+        Self::MANAGE_MESSAGES | Self::KICK_MEMBERS | Self::BAN_MEMBERS | Self::MODERATE_MEMBERS
+    }
+
+    pub fn moderates(self) -> bool {
+        self.contains(Self::ADMINISTRATOR) || self.intersects(Self::moderation())
+    }
+
     pub fn everyone_default() -> Self {
         Self::VIEW_CHANNEL
             | Self::SEND_MESSAGES
@@ -106,8 +116,27 @@ mod tests {
             Permissions::MANAGE_CHANNELS,
             Permissions::KICK_MEMBERS,
             Permissions::BAN_MEMBERS,
+            Permissions::MODERATE_MEMBERS,
+            Permissions::VIEW_AUDIT_LOG,
         ] {
             assert!(!scoped.intersects(guild_wide));
         }
+    }
+
+    #[test]
+    fn moderation_rights_have_stable_bits_and_stay_out_of_the_defaults() {
+        assert_eq!(Permissions::MODERATE_MEMBERS.bits(), 131_072);
+        assert_eq!(Permissions::VIEW_AUDIT_LOG.bits(), 262_144);
+        assert!(!Permissions::everyone_default().moderates());
+        assert!(Permissions::ADMINISTRATOR.moderates());
+        assert!(Permissions::MANAGE_MESSAGES.moderates());
+        assert!(Permissions::MODERATE_MEMBERS.moderates());
+        assert!(!Permissions::VIEW_AUDIT_LOG.moderates());
+        assert!(!Permissions::everyone_default().intersects(
+            Permissions::KICK_MEMBERS
+                | Permissions::BAN_MEMBERS
+                | Permissions::MODERATE_MEMBERS
+                | Permissions::VIEW_AUDIT_LOG
+        ));
     }
 }

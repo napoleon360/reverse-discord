@@ -294,6 +294,10 @@ impl VoiceRegistry {
         self.table().states.get(&user_id).copied()
     }
 
+    pub fn session_count(&self) -> usize {
+        self.table().states.len()
+    }
+
     pub fn in_guild(&self, guild_id: GuildId) -> Vec<(UserId, VoiceState)> {
         let mut listed: Vec<(UserId, VoiceState)> = self
             .table()

@@ -2577,7 +2577,9 @@ dependencies = [
  "clap",
  "rcord-client-core",
  "rcord-common",
+ "rcord-db",
  "rcord-proto",
+ "rcord-server",
  "tokio",
  "tracing",
 ]

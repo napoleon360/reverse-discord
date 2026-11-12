@@ -262,7 +262,12 @@
     <header>
       <h2>{guild.name}</h2>
       <span class="header-actions">
-        <button type="button" class="small secondary" onclick={() => onsettings?.()}>
+        <button
+          type="button"
+          class="small secondary"
+          data-testid="open-guild-settings"
+          onclick={() => onsettings?.()}
+        >
           Serveur
         </button>
         <button type="button" class="small secondary" onclick={() => onroles?.()}>Rôles</button>

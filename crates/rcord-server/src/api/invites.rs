@@ -5,7 +5,7 @@ use crate::state::AppState;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::Json;
-use rcord_db::repos::{channels, guilds, invites};
+use rcord_db::repos::{channels, guilds, invites, moderation};
 use rcord_proto::ids::GuildId;
 use rcord_proto::rest::{CreateInviteRequest, Invite, InviteInfo};
 use rcord_proto::Permissions;
@@ -127,6 +127,11 @@ pub async fn join(
     Path(code): Path<String>,
 ) -> AppResult<Json<Invite>> {
     state.throttle(&format!("join:{}", user.id), JOIN_ATTEMPTS, JOIN_WINDOW)?;
+    if let Some(known) = invites::get(&state.db.pool, &code).await? {
+        if moderation::is_banned(&state.db.pool, known.guild_id, user.id).await? {
+            return Err(AppError::Forbidden);
+        }
+    }
     let redeemed = invites::redeem(&state.db.pool, &code, user.id)
         .await?
         .ok_or(AppError::NotFound)?;

@@ -1,3 +1,4 @@
+use super::audit::Audit;
 use super::guilds::{require_member, require_permission, validated_name};
 use super::roles::{managed_channel, throttle_changes};
 use crate::auth::AuthUser;
@@ -11,6 +12,7 @@ use axum::Json;
 use rcord_db::repos::channels;
 use rcord_proto::gateway::{ChannelDeleteEvent, CHANNEL_DELETE, CHANNEL_UPDATE};
 use rcord_proto::ids::{ChannelId, GuildId};
+use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{
     Channel, ChannelPlacement, ChannelType, CreateChannelRequest, UpdateChannelRequest,
     CHANNEL_POSITION_MAX, CHANNEL_REORDER_MAX,
@@ -164,6 +166,11 @@ pub async fn create(
         "CHANNEL_CREATE",
         GatewayEvent::payload(&ch),
     ));
+    Audit::new(guild_id, user.id, AuditActionType::ChannelCreate)
+        .target(ch.id)
+        .changes(serde_json::json!({ "old": null, "new": &ch }))
+        .record(&state)
+        .await;
     Ok(Json(ch))
 }
 
@@ -183,6 +190,11 @@ pub async fn update(
         return Err(AppError::NotFound);
     }
     announce_update(&state, &next);
+    Audit::new(next.guild_id, user.id, AuditActionType::ChannelUpdate)
+        .target(next.id)
+        .changes(serde_json::json!({ "old": &current, "new": &next }))
+        .record(&state)
+        .await;
     Ok(Json(next))
 }
 
@@ -225,6 +237,11 @@ pub async fn remove(
         }),
     ));
     local_fs::remove_all(&state.config.attachment_dir, &stored).await;
+    Audit::new(channel.guild_id, user.id, AuditActionType::ChannelDelete)
+        .target(channel.id)
+        .changes(serde_json::json!({ "old": &channel, "new": null }))
+        .record(&state)
+        .await;
     Ok("ok")
 }
 

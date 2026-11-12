@@ -22,8 +22,25 @@ export const ADD_REACTIONS = 1 << 13;
 export const STREAM = 1 << 14;
 export const MENTION_EVERYONE = 1 << 15;
 export const DEAFEN_MEMBERS = 1 << 16;
+export const MODERATE_MEMBERS = 1 << 17;
+export const VIEW_AUDIT_LOG = 1 << 18;
 
-export const ALL_PERMISSIONS = (1 << 17) - 1;
+export const ALL_PERMISSIONS = (1 << 19) - 1;
+
+export const MODERATION_PERMISSIONS =
+  MANAGE_MESSAGES | KICK_MEMBERS | BAN_MEMBERS | MODERATE_MEMBERS | ADMINISTRATOR;
+
+export const AUDITED_PERMISSIONS =
+  MANAGE_GUILD |
+  MANAGE_CHANNELS |
+  MANAGE_MESSAGES |
+  KICK_MEMBERS |
+  BAN_MEMBERS |
+  MODERATE_MEMBERS |
+  MUTE_MEMBERS |
+  DEAFEN_MEMBERS |
+  MOVE_MEMBERS |
+  ADMINISTRATOR;
 
 export const CHANNEL_PERMISSIONS =
   VIEW_CHANNEL |
@@ -77,6 +94,18 @@ export const PERMISSION_FLAGS: readonly PermissionFlag[] = [
     key: "BAN_MEMBERS",
     label: "Bannir des membres",
     hint: "Interdire définitivement l'accès au serveur.",
+  },
+  {
+    bit: MODERATE_MEMBERS,
+    key: "MODERATE_MEMBERS",
+    label: "Exclure temporairement",
+    hint: "Empêcher un membre d'écrire, de réagir et de rejoindre le vocal pendant une durée choisie.",
+  },
+  {
+    bit: VIEW_AUDIT_LOG,
+    key: "VIEW_AUDIT_LOG",
+    label: "Voir le journal d'audit",
+    hint: "Consulter l'historique des actions de gestion et de modération du serveur.",
   },
   {
     bit: VIEW_CHANNEL,
@@ -170,6 +199,10 @@ export function withChoice(
 
 export function grants(mask: number, required: number): boolean {
   return (mask & ADMINISTRATOR) !== 0 || (mask & required) === required;
+}
+
+export function grantsAny(mask: number, candidates: number): boolean {
+  return (mask & ADMINISTRATOR) !== 0 || (mask & candidates) !== 0;
 }
 
 export function withFlag(mask: number, bit: number, enabled: boolean): number {
