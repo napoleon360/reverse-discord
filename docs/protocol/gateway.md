@@ -72,7 +72,7 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 
 | Événement | Destinataires | Charge utile |
 | --- | --- | --- |
-| `READY` | la connexion | `session_id`, `resume_gateway_url`, `user` (`id`, `username`, `is_instance_admin`), `guilds`, `channels` (tous les salons de ces guildes), `presences` (membres visibles et connectés, par guilde), `voice_states`, `read_states` (un état de lecture par salon textuel visible et par message privé, voir `rest-api.md`) |
+| `READY` | la connexion | `session_id`, `resume_gateway_url`, `user` (`id`, `username`, `is_instance_admin` et, depuis J7, `status` : présence choisie par l’utilisateur, `online` par défaut, `dnd` s’il a choisi « Ne pas déranger », gardée en mémoire par le serveur tant qu’il tourne), `guilds`, `channels` (tous les salons de ces guildes), `presences` (membres visibles et connectés, par guilde), `voice_states`, `read_states` (un état de lecture par salon textuel visible et par message privé, voir `rest-api.md`), `settings` (depuis J7 : préférences d’interface et réglages de notifications, forme de `GET /users/@me/settings`) |
 | `RESUMED` | la connexion | objet vide |
 | `GUILD_CREATE` | l’utilisateur qui crée ou rejoint la guilde | `guild` (`id`, `name`, `owner_id`, `icon_url`), `channels`, `presences` (membres déjà présents, visibles et connectés, même forme que dans `READY`), `voice_states` (membres déjà dans un salon vocal de la guilde, même forme que `VOICE_STATE_UPDATE`) |
 | `GUILD_UPDATE` | guilde | `id`, `name`, `owner_id`, `icon_url` : nom ou icône modifiés, propriété transférée |
@@ -89,6 +89,7 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `CHANNEL_OVERWRITE_UPDATE` | guilde | `guild_id`, `channel_id`, `target_id`, `target_kind`, `allow`, `deny` |
 | `CHANNEL_OVERWRITE_DELETE` | guilde | `guild_id`, `channel_id`, `target_id` |
 | `USER_UPDATE` | l’utilisateur, les membres de ses guildes, ses amis | profil complet : `id`, `username`, `display_name`, `avatar_url`, `banner_url`, `bio`, `custom_status` |
+| `USER_SETTINGS_UPDATE` | toutes les connexions de l’utilisateur, et elles seules | état complet des réglages après un `PATCH /users/@me/settings` : `ui` et `notifications` (forme de `GET /users/@me/settings`) ; le client remplace ses réglages par cette charge |
 | `MESSAGE_CREATE` | membres qui voient le salon | le message complet : `id`, `channel_id`, `guild_id`, `author_id`, `content` (forme canonique), `reply_to`, `attachments` (avec leurs URL signées), `mentions` (utilisateurs), `mention_roles`, `mention_everyone` |
 | `MESSAGE_UPDATE` | membres qui voient le salon | `id`, `channel_id`, `guild_id`, `content`, `mentions`, `mention_roles`, `mention_everyone` |
 | `MESSAGE_DELETE` | membres qui voient le salon | `id`, `channel_id`, `guild_id` |
@@ -119,4 +120,4 @@ Précisions :
 - L’auteur d’un message ne reçoit pas de `MESSAGE_ACK` pour l’avancée de son propre état de lecture : le client l’applique de lui-même sur le `MESSAGE_CREATE` ou le `DM_MESSAGE_CREATE` dont il est l’auteur.
 - Un événement peut arriver en double à un même client (`USER_UPDATE` part vers chaque guilde commune et vers les amis ; l’auteur d’un changement reçoit aussi la réponse REST). Chaque charge utile décrit un état complet : l’appliquer deux fois est sans effet.
 
-Ce que les clients du dépôt appliquent : l’interface web (`store.ts`) traite tous les événements ci-dessus. `rcord-client-core` ne tient que les guildes, les salons, les messages et le profil de l’utilisateur connecté : il applique `READY`, `GUILD_CREATE`, `GUILD_UPDATE`, `GUILD_DELETE`, `CHANNEL_CREATE`, `CHANNEL_UPDATE`, `CHANNEL_DELETE`, `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE` et `USER_UPDATE` (pour soi), et ignore les événements de membres, de rôles, de réglages de salon, d’écriture, de lecture et de messages privés faute de liste correspondante.
+Ce que les clients du dépôt appliquent : l’interface web (`store.ts`) traite tous les événements ci-dessus. `rcord-client-core` ne tient que les guildes, les salons, les messages, le profil de l’utilisateur connecté et, depuis J7, ses réglages et son statut : il applique `READY` (dont `settings` et `user.status`), `GUILD_CREATE`, `GUILD_UPDATE`, `GUILD_DELETE`, `CHANNEL_CREATE`, `CHANNEL_UPDATE`, `CHANNEL_DELETE`, `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE`, `USER_UPDATE` (pour soi) et `USER_SETTINGS_UPDATE`, et ignore les événements de membres, de rôles, de réglages de salon, d’écriture, de lecture et de messages privés faute de liste correspondante.

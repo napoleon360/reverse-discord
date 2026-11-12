@@ -1,9 +1,10 @@
 use rcord_proto::gateway::{
     ChannelDeleteEvent, GatewayFrame, GuildCreateEvent, GuildDeleteEvent, MessageCreate,
-    MessageDelete, MessageUpdate, Opcode, ReadyEvent, CHANNEL_DELETE, CHANNEL_UPDATE, GUILD_DELETE,
-    GUILD_UPDATE, USER_UPDATE,
+    MessageDelete, MessageUpdate, Opcode, PresenceStatus, ReadyEvent, CHANNEL_DELETE,
+    CHANNEL_UPDATE, GUILD_DELETE, GUILD_UPDATE, USER_UPDATE,
 };
 use rcord_proto::ids::GuildId;
+use rcord_proto::preferences::{UserSettings, USER_SETTINGS_UPDATE};
 use rcord_proto::rest::{Channel, Guild, Message, User};
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
@@ -18,6 +19,8 @@ pub struct ClientState {
     pub messages: HashMap<u64, Vec<Message>>,
     pub session_id: Option<String>,
     pub last_seq: u64,
+    pub settings: UserSettings,
+    pub status: PresenceStatus,
 }
 
 fn payload<T: DeserializeOwned>(frame: &GatewayFrame) -> Option<T> {
@@ -45,6 +48,7 @@ impl ClientState {
             Some("CHANNEL_CREATE") | Some(CHANNEL_UPDATE) => self.on_channel_upsert(frame),
             Some(CHANNEL_DELETE) => self.on_channel_delete(frame),
             Some(USER_UPDATE) => self.on_user_update(frame),
+            Some(USER_SETTINGS_UPDATE) => self.on_settings_update(frame),
             Some("MESSAGE_CREATE") => self.on_message_create(frame),
             Some("MESSAGE_UPDATE") => self.on_message_update(frame),
             Some("MESSAGE_DELETE") => self.on_message_delete(frame),
@@ -88,6 +92,14 @@ impl ClientState {
         let mut user = known.unwrap_or_else(|| User::named(ready.user.id, ""));
         user.username = ready.user.username;
         self.user = Some(user);
+        self.status = ready.user.status;
+        self.settings = ready.settings;
+    }
+
+    fn on_settings_update(&mut self, frame: &GatewayFrame) {
+        if let Some(settings) = payload::<UserSettings>(frame) {
+            self.settings = settings;
+        }
     }
 
     fn on_guild_create(&mut self, frame: &GatewayFrame) {
@@ -247,6 +259,54 @@ mod tests {
         let user = state.user.as_ref().expect("user");
         assert_eq!(user.id.as_u64(), 7);
         assert_eq!(user.username, "alice");
+    }
+
+    #[test]
+    fn ready_and_settings_updates_carry_preferences_and_status() {
+        let mut state = ClientState::default();
+        state.apply_dispatch(&ready("s1"));
+        assert_eq!(state.status, PresenceStatus::Online);
+        assert_eq!(state.settings, UserSettings::default());
+        state.apply_dispatch(&dispatch(
+            1,
+            "READY",
+            json!({
+                "session_id": "s2",
+                "resume_gateway_url": "/gateway",
+                "user": { "id": 7, "username": "alice", "status": "dnd" },
+                "settings": {
+                    "ui": {
+                        "theme": "light",
+                        "font_scale": 110,
+                        "ptt_enabled": true,
+                        "ptt_key": "KeyV",
+                        "ptt_release_ms": 250,
+                        "vad_threshold": 0.04,
+                        "updated_at": 1700000000
+                    },
+                    "notifications": [
+                        { "scope": "guild", "scope_id": "3", "level": "nothing", "muted_until": null, "suppress_everyone": false }
+                    ]
+                }
+            }),
+        ));
+        assert_eq!(state.status, PresenceStatus::Dnd);
+        assert_eq!(state.settings.ui.font_scale, 110);
+        assert_eq!(state.settings.notifications.len(), 1);
+        state.apply_dispatch(&dispatch(
+            2,
+            USER_SETTINGS_UPDATE,
+            json!({ "ui": { "theme": "dark", "font_scale": 90, "ptt_enabled": false, "ptt_key": "Backquote", "ptt_release_ms": 0, "vad_threshold": 0.02 }, "notifications": [] }),
+        ));
+        assert_eq!(state.settings.ui.font_scale, 90);
+        assert!(state.settings.notifications.is_empty());
+        state.apply_dispatch(&dispatch(
+            3,
+            USER_SETTINGS_UPDATE,
+            json!({ "ui": "illisible" }),
+        ));
+        assert_eq!(state.settings.ui.font_scale, 90);
+        assert_eq!(state.last_seq, 3);
     }
 
     fn channel(id: u64, guild_id: u64, name: &str, kind: &str, position: i32) -> serde_json::Value {

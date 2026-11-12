@@ -1,15 +1,71 @@
 use anyhow::Context;
-use rcord_proto::ids::{ChannelId, GuildId, MessageId};
+use rcord_proto::admin::{Account, ChangePasswordRequest, DeleteAccountRequest, RevokedSessions};
+use rcord_proto::ids::{ChannelId, GuildId, MessageId, SessionId, UserId};
+use rcord_proto::moderation::{
+    AuditLogPage, AuditLogQuery, BanRequest, GuildBan, ModerationReason, UpdateMemberRequest,
+};
+use rcord_proto::preferences::{UserSettings, UserSettingsPatch};
 use rcord_proto::rest::{
     Channel, ChannelType, CreateChannelRequest, CreateGuildRequest, CreateInviteRequest,
     CreateMessageRequest, Guild, Invite, LoginRequest, Message, RegisterRequest, SessionResponse,
     User,
 };
+use rcord_proto::security::{DataExport, SessionInfo};
 use rcord_proto::voice::{VoiceJoinRequest, VoiceServerUpdate};
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
-use reqwest::{Client, Method, RequestBuilder};
+use reqwest::{Client, Method, RequestBuilder, Response};
 use serde::de::DeserializeOwned;
 use std::fmt;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApiError {
+    pub action: &'static str,
+    pub status: u16,
+    pub message: String,
+}
+
+impl fmt::Display for ApiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.message.is_empty() {
+            write!(f, "{} failed with HTTP {}", self.action, self.status)
+        } else {
+            write!(
+                f,
+                "{} failed with HTTP {}: {}",
+                self.action, self.status, self.message
+            )
+        }
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+fn error_message(body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("message")
+                .and_then(|m| m.as_str())
+                .map(String::from)
+        })
+        .unwrap_or_else(|| body.trim().chars().take(200).collect())
+}
+
+async fn checked(request: RequestBuilder, action: &'static str) -> anyhow::Result<Response> {
+    let response = request.send().await.context(action)?;
+    let status = response.status();
+    if status.is_client_error() || status.is_server_error() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(ApiError {
+            action,
+            status: status.as_u16(),
+            message: error_message(&body),
+        }
+        .into());
+    }
+    Ok(response)
+}
 
 #[derive(Clone)]
 pub struct RestClient {
@@ -31,24 +87,11 @@ async fn fetch<T: DeserializeOwned>(
     request: RequestBuilder,
     action: &'static str,
 ) -> anyhow::Result<T> {
-    request
-        .send()
-        .await
-        .context(action)?
-        .error_for_status()
-        .context(action)?
-        .json()
-        .await
-        .context(action)
+    checked(request, action).await?.json().await.context(action)
 }
 
 async fn execute(request: RequestBuilder, action: &'static str) -> anyhow::Result<()> {
-    request
-        .send()
-        .await
-        .context(action)?
-        .error_for_status()
-        .context(action)?;
+    checked(request, action).await?;
     Ok(())
 }
 
@@ -262,6 +305,152 @@ impl RestClient {
                 channel_id,
             });
         fetch(request, "join_voice").await
+    }
+
+    pub async fn settings(&self) -> anyhow::Result<UserSettings> {
+        fetch(self.request(Method::GET, "/users/@me/settings"), "settings").await
+    }
+
+    pub async fn update_settings(&self, patch: &UserSettingsPatch) -> anyhow::Result<UserSettings> {
+        let request = self
+            .request(Method::PATCH, "/users/@me/settings")
+            .json(patch);
+        fetch(request, "update_settings").await
+    }
+
+    pub async fn account(&self) -> anyhow::Result<Account> {
+        fetch(self.request(Method::GET, "/users/@me/account"), "account").await
+    }
+
+    pub async fn change_password(
+        &self,
+        current_password: &str,
+        new_password: &str,
+    ) -> anyhow::Result<RevokedSessions> {
+        let request = self
+            .request(Method::POST, "/auth/password")
+            .json(&ChangePasswordRequest {
+                current_password: current_password.into(),
+                new_password: new_password.into(),
+            });
+        fetch(request, "change_password").await
+    }
+
+    pub async fn delete_account(&mut self, password: &str) -> anyhow::Result<()> {
+        let request = self
+            .request(Method::DELETE, "/users/@me")
+            .json(&DeleteAccountRequest {
+                password: password.into(),
+            });
+        execute(request, "delete_account").await?;
+        self.token = None;
+        Ok(())
+    }
+
+    pub async fn sessions(&self) -> anyhow::Result<Vec<SessionInfo>> {
+        fetch(self.request(Method::GET, "/auth/sessions"), "sessions").await
+    }
+
+    pub async fn revoke_session(&self, session_id: SessionId) -> anyhow::Result<RevokedSessions> {
+        let path = format!("/auth/sessions/{session_id}");
+        fetch(self.request(Method::DELETE, &path), "revoke_session").await
+    }
+
+    pub async fn revoke_other_sessions(&self) -> anyhow::Result<RevokedSessions> {
+        fetch(
+            self.request(Method::DELETE, "/auth/sessions"),
+            "revoke_other_sessions",
+        )
+        .await
+    }
+
+    pub async fn export_data(&self) -> anyhow::Result<DataExport> {
+        fetch(
+            self.request(Method::GET, "/users/@me/export"),
+            "export_data",
+        )
+        .await
+    }
+
+    pub async fn kick(
+        &self,
+        guild_id: GuildId,
+        user_id: UserId,
+        reason: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let path = format!("/guilds/{guild_id}/members/{user_id}");
+        let request = self.request(Method::DELETE, &path).json(&ModerationReason {
+            reason: reason.map(String::from),
+        });
+        execute(request, "kick").await
+    }
+
+    pub async fn ban(
+        &self,
+        guild_id: GuildId,
+        user_id: UserId,
+        request: &BanRequest,
+    ) -> anyhow::Result<GuildBan> {
+        let path = format!("/guilds/{guild_id}/bans/{user_id}");
+        fetch(self.request(Method::PUT, &path).json(request), "ban").await
+    }
+
+    pub async fn unban(
+        &self,
+        guild_id: GuildId,
+        user_id: UserId,
+        reason: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let path = format!("/guilds/{guild_id}/bans/{user_id}");
+        let request = self.request(Method::DELETE, &path).json(&ModerationReason {
+            reason: reason.map(String::from),
+        });
+        execute(request, "unban").await
+    }
+
+    pub async fn bans(&self, guild_id: GuildId) -> anyhow::Result<Vec<GuildBan>> {
+        let path = format!("/guilds/{guild_id}/bans");
+        fetch(self.request(Method::GET, &path), "bans").await
+    }
+
+    pub async fn timeout(
+        &self,
+        guild_id: GuildId,
+        user_id: UserId,
+        until: Option<i64>,
+        reason: Option<&str>,
+    ) -> anyhow::Result<serde_json::Value> {
+        let path = format!("/guilds/{guild_id}/members/{user_id}");
+        let request = self
+            .request(Method::PATCH, &path)
+            .json(&UpdateMemberRequest {
+                communication_disabled_until: Some(until),
+                reason: reason.map(String::from),
+            });
+        fetch(request, "timeout").await
+    }
+
+    pub async fn audit_logs(
+        &self,
+        guild_id: GuildId,
+        query: &AuditLogQuery,
+    ) -> anyhow::Result<AuditLogPage> {
+        let path = format!("/guilds/{guild_id}/audit-logs");
+        let mut pairs: Vec<(&str, String)> = Vec::new();
+        if let Some(action) = query.action_type {
+            pairs.push(("action_type", action.as_str().to_string()));
+        }
+        if let Some(actor) = query.actor_id {
+            pairs.push(("actor_id", actor.to_string()));
+        }
+        if let Some(before) = query.before {
+            pairs.push(("before", before.to_string()));
+        }
+        if let Some(limit) = query.limit {
+            pairs.push(("limit", limit.to_string()));
+        }
+        let request = self.request(Method::GET, &path).query(&pairs);
+        fetch(request, "audit_logs").await
     }
 }
 

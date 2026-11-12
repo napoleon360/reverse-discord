@@ -1,0 +1,171 @@
+export type PushToTalkSource = {
+  enabled: () => boolean;
+  key: () => string;
+  releaseMs: () => number;
+  onChange: (held: boolean) => void;
+};
+
+export type PushToTalk = { release: () => void; uninstall: () => void };
+
+const NAMED_KEYS: Readonly<Record<string, string>> = {
+  Backquote: "²",
+  Space: "Espace",
+  Tab: "Tab",
+  Enter: "Entrée",
+  Backspace: "Retour arrière",
+  CapsLock: "Verr. maj.",
+  ControlLeft: "Ctrl gauche",
+  ControlRight: "Ctrl droit",
+  ShiftLeft: "Maj gauche",
+  ShiftRight: "Maj droite",
+  AltLeft: "Alt",
+  AltRight: "Alt Gr",
+  MetaLeft: "Windows gauche",
+  MetaRight: "Windows droite",
+  ContextMenu: "Menu",
+  Insert: "Inser",
+  Delete: "Suppr",
+  Home: "Origine",
+  End: "Fin",
+  PageUp: "Page précédente",
+  PageDown: "Page suivante",
+  ArrowUp: "Flèche haut",
+  ArrowDown: "Flèche bas",
+  ArrowLeft: "Flèche gauche",
+  ArrowRight: "Flèche droite",
+  Pause: "Pause",
+  ScrollLock: "Arrêt défil.",
+  PrintScreen: "Impr. écran",
+  NumLock: "Verr. num.",
+  Minus: "Moins",
+  Equal: "Égal",
+  BracketLeft: "Crochet gauche",
+  BracketRight: "Crochet droit",
+  Backslash: "Barre oblique inverse",
+  Semicolon: "Point-virgule",
+  Quote: "Apostrophe",
+  Comma: "Virgule",
+  Period: "Point",
+  Slash: "Barre oblique",
+  IntlBackslash: "Chevrons",
+};
+
+let suspended = false;
+
+export function keyLabel(code: string): string {
+  const named = NAMED_KEYS[code];
+  if (named !== undefined) {
+    return named;
+  }
+  const letter = /^Key([A-Z])$/.exec(code);
+  if (letter) {
+    return letter[1];
+  }
+  const digit = /^Digit(\d)$/.exec(code);
+  if (digit) {
+    return digit[1];
+  }
+  const numpad = /^Numpad(.+)$/.exec(code);
+  if (numpad) {
+    return `Pavé numérique ${numpad[1]}`;
+  }
+  return code;
+}
+
+export function suspendPushToTalk(value: boolean): void {
+  suspended = value;
+}
+
+function editable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  if (target.isContentEditable) {
+    return true;
+  }
+  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
+    return true;
+  }
+  if (target instanceof HTMLInputElement) {
+    return !["checkbox", "radio", "button", "submit", "reset", "range", "color", "file"].includes(
+      target.type,
+    );
+  }
+  return false;
+}
+
+export function installPushToTalk(source: PushToTalkSource): PushToTalk {
+  let held = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearTimer = (): void => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const release = (): void => {
+    clearTimer();
+    if (held) {
+      held = false;
+      source.onChange(false);
+    }
+  };
+
+  const matches = (event: KeyboardEvent): boolean =>
+    !suspended && source.enabled() && event.code !== "" && event.code === source.key();
+
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (!matches(event)) {
+      return;
+    }
+    if (!held && editable(event.target) && event.key.length === 1) {
+      return;
+    }
+    clearTimer();
+    if (event.repeat || held) {
+      return;
+    }
+    held = true;
+    source.onChange(true);
+  };
+
+  const onKeyUp = (event: KeyboardEvent): void => {
+    if (!held || event.code !== source.key()) {
+      return;
+    }
+    clearTimer();
+    const delay = Math.max(0, source.releaseMs());
+    if (delay === 0) {
+      release();
+      return;
+    }
+    timer = setTimeout(() => {
+      timer = null;
+      release();
+    }, delay);
+  };
+
+  const onVisibility = (): void => {
+    if (document.visibilityState !== "visible") {
+      release();
+    }
+  };
+
+  window.addEventListener("keydown", onKeyDown, true);
+  window.addEventListener("keyup", onKeyUp, true);
+  window.addEventListener("blur", release);
+  document.addEventListener("visibilitychange", onVisibility);
+
+  return {
+    release,
+    uninstall: () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", release);
+      document.removeEventListener("visibilitychange", onVisibility);
+      release();
+    },
+  };
+}

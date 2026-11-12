@@ -1,0 +1,142 @@
+import type { Id } from "./api";
+
+export type OutboxTarget = { kind: "channel"; id: Id; guildId: Id | null } | { kind: "dm"; id: Id };
+
+export type OutboxStatus = "waiting" | "sending" | "failed";
+
+export type OutboxItem = {
+  key: string;
+  target: OutboxTarget;
+  body: string;
+  text: string;
+  replyId: Id | null;
+  attachmentIds: Id[];
+  anchor: Id | null;
+  uncertain: boolean;
+  status: OutboxStatus;
+  error: string | null;
+  createdAt: number;
+};
+
+const STORAGE_PREFIX = "rcord.outbox";
+const DECIMAL_ID = /^\d{1,20}$/;
+const KEY_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
+const MAX_ITEMS = 200;
+
+let counter = 0;
+
+function record(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
+}
+
+function id(value: unknown): Id | null {
+  return typeof value === "string" && DECIMAL_ID.test(value) ? value : null;
+}
+
+export function outboxStorageKey(baseUrl: string, userId: Id): string {
+  return `${STORAGE_PREFIX}:${baseUrl}:${userId}`;
+}
+
+export function newOutboxKey(): string {
+  counter += 1;
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(36)}-${counter.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function readTarget(value: unknown): OutboxTarget | null {
+  const payload = record(value);
+  const target = id(payload?.id);
+  if (payload === null || target === null) {
+    return null;
+  }
+  if (payload.kind === "dm") {
+    return { kind: "dm", id: target };
+  }
+  if (payload.kind === "channel") {
+    return { kind: "channel", id: target, guildId: id(payload.guildId) };
+  }
+  return null;
+}
+
+function readItem(value: unknown): OutboxItem | null {
+  const payload = record(value);
+  if (payload === null) {
+    return null;
+  }
+  const target = readTarget(payload.target);
+  const key = payload.key;
+  if (
+    target === null ||
+    typeof key !== "string" ||
+    !KEY_PATTERN.test(key) ||
+    typeof payload.body !== "string" ||
+    typeof payload.text !== "string"
+  ) {
+    return null;
+  }
+  const attachments = Array.isArray(payload.attachmentIds)
+    ? payload.attachmentIds.flatMap((entry) => {
+        const parsed = id(entry);
+        return parsed === null ? [] : [parsed];
+      })
+    : [];
+  const failed = payload.status === "failed";
+  return {
+    key,
+    target,
+    body: payload.body,
+    text: payload.text,
+    replyId: id(payload.replyId),
+    attachmentIds: attachments,
+    anchor: id(payload.anchor),
+    uncertain: payload.uncertain === true || payload.status === "sending",
+    status: failed ? "failed" : "waiting",
+    error: failed && typeof payload.error === "string" ? payload.error : null,
+    createdAt: typeof payload.createdAt === "number" ? payload.createdAt : Date.now(),
+  };
+}
+
+export function loadOutbox(storageKey: string): OutboxItem[] {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (raw === null) {
+      return [];
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    const items: OutboxItem[] = [];
+    for (const entry of parsed) {
+      const item = readItem(entry);
+      if (item !== null && !items.some((known) => known.key === item.key)) {
+        items.push(item);
+      }
+    }
+    return items.slice(0, MAX_ITEMS);
+  } catch {
+    return [];
+  }
+}
+
+export function saveOutbox(storageKey: string, items: OutboxItem[]): void {
+  try {
+    if (items.length === 0) {
+      localStorage.removeItem(storageKey);
+    } else {
+      localStorage.setItem(storageKey, JSON.stringify(items.slice(0, MAX_ITEMS)));
+    }
+  } catch {
+    return;
+  }
+}
+
+export function outboxFull(items: OutboxItem[]): boolean {
+  return items.length >= MAX_ITEMS;
+}
+
+export function sameConversation(item: OutboxItem, kind: OutboxTarget["kind"], conversationId: Id): boolean {
+  return item.target.kind === kind && item.target.id === conversationId;
+}

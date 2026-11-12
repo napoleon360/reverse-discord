@@ -105,14 +105,14 @@
   }
   h3 {
     margin: 0 0 8px;
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
     text-transform: uppercase;
   }
   h4 {
     margin: 10px 0 4px;
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
     font-weight: 600;
     text-transform: uppercase;
   }
@@ -131,15 +131,15 @@
     border-radius: 6px;
     background: transparent;
     color: inherit;
-    font-size: 14px;
+    font-size: 0.875rem;
     text-align: left;
     cursor: pointer;
   }
   .member:hover {
-    background: #35373c;
+    background: var(--bg-hover);
   }
-  .member.offline {
-    opacity: 0.5;
+  .member.offline .text {
+    color: var(--text-faint);
   }
   .avatar {
     position: relative;
@@ -150,8 +150,8 @@
     width: 28px;
     height: 28px;
     border-radius: 50%;
-    color: #fff;
-    font-size: 11px;
+    color: var(--text-on-accent);
+    font-size: 0.6875rem;
     font-weight: 600;
   }
   .avatar img {
@@ -166,18 +166,18 @@
     bottom: -2px;
     width: 9px;
     height: 9px;
-    border: 2px solid #2b2d31;
+    border: 2px solid var(--bg-secondary);
     border-radius: 50%;
-    background: #80848e;
+    background: var(--status-offline);
   }
   .dot.online {
-    background: #23a559;
+    background: var(--status-online);
   }
   .dot.idle {
-    background: #f0b232;
+    background: var(--status-idle);
   }
   .dot.dnd {
-    background: #f23f43;
+    background: var(--status-dnd);
   }
   .text {
     display: flex;
@@ -189,9 +189,9 @@
     flex: none;
     padding: 1px 6px;
     border-radius: 8px;
-    background: #da373c;
-    color: #fff;
-    font-size: 10px;
+    background: var(--danger);
+    color: var(--text-on-accent);
+    font-size: 0.625rem;
     font-weight: 600;
   }
   .name,
@@ -201,12 +201,12 @@
     white-space: nowrap;
   }
   .status {
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
   }
   .empty {
-    color: #949ba4;
-    font-size: 13px;
+    color: var(--text-faint);
+    font-size: 0.8125rem;
   }
   .visually-hidden {
     position: absolute;

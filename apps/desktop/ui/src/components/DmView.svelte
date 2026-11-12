@@ -19,6 +19,10 @@
 
   type Tab = "online" | "all" | "pending" | "add";
 
+  type Props = { drawerId?: string; drawerOpen?: boolean; onnavigate?: () => void };
+
+  let { drawerId, drawerOpen = false, onnavigate }: Props = $props();
+
   const TABS: ReadonlyArray<{ id: Tab; label: string }> = [
     { id: "online", label: "En ligne" },
     { id: "all", label: "Tous" },
@@ -205,18 +209,21 @@
 {/snippet}
 
 <div class="home">
-  <nav class="sidebar" aria-label="Messages privés">
+  <nav class="sidebar" class:open={drawerOpen} id={drawerId} aria-label="Messages privés">
     <button
       type="button"
       class="entry friends-entry"
       class:active={activeDm === null}
       aria-current={activeDm === null ? "page" : undefined}
-      onclick={showFriends}
+      onclick={() => {
+        showFriends();
+        onnavigate?.();
+      }}
     >
       <span class="glyph" aria-hidden="true">👥</span>
       <span class="entry-text"><strong>Amis</strong></span>
       {#if incoming.length > 0}
-        <span class="badge" aria-label={`${incoming.length} demandes en attente`}>
+        <span class="badge" aria-label={incoming.length > 1 ? `${incoming.length} demandes en attente` : "1 demande en attente"}>
           {incoming.length}
         </span>
       {/if}
@@ -272,7 +279,10 @@
             class:active={channel.id === $app.activeDmId}
             class:unread={unread > 0}
             aria-current={channel.id === $app.activeDmId ? "page" : undefined}
-            onclick={() => void selectDm(channel.id)}
+            onclick={() => {
+              void selectDm(channel.id);
+              onnavigate?.();
+            }}
           >
             {#if channel.is_group || first === undefined}
               <span class="glyph group" aria-hidden="true">👪</span>
@@ -284,7 +294,7 @@
               <span class="muted">{subtitle(channel)}</span>
             </span>
             {#if unread > 0}
-              <span class="badge" aria-label={`${unread} messages non lus`}>{unread}</span>
+              <span class="badge" aria-label={unread > 1 ? `${unread} messages non lus` : "1 message non lu"}>{unread}</span>
             {/if}
           </button>
         </li>
@@ -450,7 +460,7 @@
     min-height: 0;
     padding: 12px 8px;
     overflow-y: auto;
-    background: #2b2d31;
+    background: var(--bg-secondary);
   }
   .entry {
     display: flex;
@@ -461,19 +471,22 @@
     border: 0;
     border-radius: 6px;
     background: transparent;
-    color: #b5bac1;
+    color: var(--text-muted);
     text-align: left;
     cursor: pointer;
   }
   .entry:hover {
-    background: #35373c;
+    background: var(--bg-hover);
   }
   .entry.active {
-    background: #404249;
-    color: #fff;
+    background: var(--bg-selected);
+    color: var(--text-selected);
+  }
+  .entry.active .muted {
+    color: var(--text-muted);
   }
   .entry.unread {
-    color: #f2f3f5;
+    color: var(--text-strong);
   }
   .entry-text,
   .person-text {
@@ -498,7 +511,7 @@
     width: 32px;
     height: 32px;
     border-radius: 50%;
-    background: #383a40;
+    background: var(--bg-input);
   }
   .section-title {
     display: flex;
@@ -508,8 +521,8 @@
   }
   h3 {
     margin: 0;
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
     text-transform: uppercase;
   }
   .icon {
@@ -519,13 +532,13 @@
     border: 0;
     border-radius: 4px;
     background: transparent;
-    color: #b5bac1;
-    font-size: 16px;
+    color: var(--text-muted);
+    font-size: 1rem;
     cursor: pointer;
   }
   .icon:hover {
-    background: #404249;
-    color: #fff;
+    background: var(--bg-selected);
+    color: var(--text-selected);
   }
   .conversations,
   .people {
@@ -542,8 +555,8 @@
     width: 32px;
     height: 32px;
     border-radius: 50%;
-    color: #fff;
-    font-size: 12px;
+    color: var(--text-on-accent);
+    font-size: 0.75rem;
     font-weight: 600;
   }
   .avatar img {
@@ -558,37 +571,37 @@
     bottom: -2px;
     width: 10px;
     height: 10px;
-    border: 2px solid #2b2d31;
+    border: 2px solid var(--bg-secondary);
     border-radius: 50%;
-    background: #80848e;
+    background: var(--status-offline);
   }
   .dot.online {
-    background: #23a559;
+    background: var(--status-online);
   }
   .dot.idle {
-    background: #f0b232;
+    background: var(--status-idle);
   }
   .dot.dnd {
-    background: #f23f43;
+    background: var(--status-dnd);
   }
   .badge {
     flex: none;
     min-width: 18px;
     padding: 1px 5px;
     border-radius: 9px;
-    background: #f23f43;
-    color: #fff;
-    font-size: 11px;
+    background: var(--danger);
+    color: var(--text-on-accent);
+    font-size: 0.6875rem;
     font-weight: 700;
     text-align: center;
   }
   .muted {
-    color: #949ba4;
-    font-size: 12px;
+    color: var(--text-faint);
+    font-size: 0.75rem;
   }
   .empty {
     padding: 12px 8px;
-    font-size: 13px;
+    font-size: 0.8125rem;
   }
   .group-form {
     display: flex;
@@ -596,14 +609,14 @@
     gap: 8px;
     padding: 8px;
     border-radius: 8px;
-    background: #232428;
+    background: var(--bg-secondary-alt);
   }
   .group-form label {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   .group-form fieldset {
     display: flex;
@@ -613,34 +626,34 @@
     margin: 0;
     padding: 6px;
     overflow-y: auto;
-    border: 1px solid #1e1f22;
+    border: 1px solid var(--border-subtle);
     border-radius: 6px;
   }
   .group-form legend {
     padding: 0 4px;
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
   }
   .group-form .check {
     flex-direction: row;
     align-items: center;
     gap: 6px;
-    color: #dbdee1;
+    color: var(--text-normal);
   }
   input[type="text"] {
     padding: 8px;
     border: 0;
     border-radius: 6px;
-    background: #1e1f22;
-    color: #f2f3f5;
+    background: var(--bg-tertiary);
+    color: var(--text-strong);
   }
   .main {
     display: flex;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    border-left: 1px solid #1e1f22;
-    background: #313338;
+    border-left: 1px solid var(--border-subtle);
+    background: var(--bg-primary);
   }
   .tabs {
     display: flex;
@@ -648,11 +661,11 @@
     align-items: center;
     gap: 12px;
     padding: 10px 16px;
-    border-bottom: 1px solid #1e1f22;
+    border-bottom: 1px solid var(--border-subtle);
   }
   h2 {
     margin: 0;
-    font-size: 16px;
+    font-size: 1rem;
   }
   [role="tablist"] {
     display: flex;
@@ -667,23 +680,23 @@
     border: 0;
     border-radius: 6px;
     background: transparent;
-    color: #b5bac1;
+    color: var(--text-muted);
     cursor: pointer;
   }
   .tab:hover {
-    background: #35373c;
+    background: var(--bg-hover);
   }
   .tab.active {
-    background: #404249;
-    color: #fff;
+    background: var(--bg-selected);
+    color: var(--text-selected);
   }
   .tab.accent {
-    background: #248046;
-    color: #fff;
+    background: var(--success);
+    color: var(--text-on-accent);
   }
   .tab.accent.active {
     background: transparent;
-    color: #2dc770;
+    color: var(--text-success);
   }
   .panel {
     flex: 1;
@@ -702,7 +715,7 @@
     align-items: center;
     gap: 12px;
     padding: 8px;
-    border-top: 1px solid #3f4147;
+    border-top: 1px solid var(--border-muted);
   }
   .people li.empty {
     border-top: 0;
@@ -731,16 +744,16 @@
     padding: 6px 10px;
     border: 0;
     border-radius: 6px;
-    background: #5865f2;
-    color: #fff;
-    font-size: 13px;
+    background: var(--accent);
+    color: var(--text-on-accent);
+    font-size: 0.8125rem;
     cursor: pointer;
   }
   button.secondary {
-    background: #4e5058;
+    background: var(--button-secondary-bg);
   }
   button.danger {
-    background: #da373c;
+    background: var(--danger);
   }
   button:disabled {
     opacity: 0.5;
@@ -758,10 +771,46 @@
   }
   .feedback {
     margin: 12px 0 0;
-    color: #f23f43;
-    font-size: 13px;
+    color: var(--text-danger);
+    font-size: 0.8125rem;
   }
   .feedback.ok {
-    color: #2dc770;
+    color: var(--text-success);
+  }
+  @media (max-width: 767px) {
+    .home {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .sidebar {
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      left: 72px;
+      z-index: 40;
+      width: min(240px, calc(100vw - 120px));
+      visibility: hidden;
+      transform: translateX(calc(-100% - 72px));
+      transition:
+        transform 0.2s ease,
+        visibility 0s linear 0.2s;
+    }
+    .sidebar.open {
+      visibility: visible;
+      transform: none;
+      box-shadow: 0 0 24px var(--shadow-high);
+      transition: transform 0.2s ease;
+    }
+    .main {
+      border-left: 0;
+    }
+    .people li {
+      flex-wrap: wrap;
+    }
+    .row-actions {
+      flex-wrap: wrap;
+    }
+    .add-form input {
+      min-width: 0;
+    }
   }
 </style>

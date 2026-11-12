@@ -499,13 +499,13 @@
     min-width: 0;
     margin: 0;
     padding: 12px;
-    border: 1px solid #1e1f22;
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
   }
   legend {
     padding: 0 6px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
     text-transform: uppercase;
   }
   form {
@@ -517,15 +517,15 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   input {
     padding: 8px;
     border: 0;
     border-radius: 6px;
-    background: #1e1f22;
-    color: #f2f3f5;
+    background: var(--bg-tertiary);
+    color: var(--text-strong);
   }
   .sessions {
     display: flex;
@@ -542,10 +542,10 @@
     gap: 12px;
     padding: 10px 12px;
     border-radius: 6px;
-    background: #2b2d31;
+    background: var(--bg-secondary);
   }
   .session.current {
-    outline: 1px solid #23a559;
+    outline: 1px solid var(--status-online);
   }
   .session-info {
     display: flex;
@@ -559,27 +559,27 @@
     align-items: center;
     gap: 8px;
     margin: 0;
-    color: #f2f3f5;
-    font-size: 14px;
+    color: var(--text-strong);
+    font-size: 0.875rem;
     font-weight: 600;
   }
   .badge {
     padding: 1px 6px;
     border-radius: 4px;
-    background: #23a559;
-    color: #fff;
-    font-size: 11px;
+    background: var(--success);
+    color: var(--text-on-accent);
+    font-size: 0.6875rem;
     font-weight: 600;
   }
   .meta {
     margin: 0;
     overflow-wrap: anywhere;
-    color: #949ba4;
-    font-size: 12px;
+    color: var(--text-faint);
+    font-size: 0.75rem;
   }
   .empty {
-    color: #949ba4;
-    font-size: 13px;
+    color: var(--text-faint);
+    font-size: 0.8125rem;
   }
   .actions {
     display: flex;
@@ -592,15 +592,15 @@
     padding: 8px 14px;
     border: 0;
     border-radius: 6px;
-    background: #5865f2;
-    color: #fff;
+    background: var(--accent);
+    color: var(--text-on-accent);
     cursor: pointer;
   }
   button.secondary {
-    background: #4e5058;
+    background: var(--button-secondary-bg);
   }
   button.danger {
-    background: #da373c;
+    background: var(--danger);
   }
   button:disabled {
     opacity: 0.5;
@@ -608,17 +608,17 @@
   }
   button:focus-visible,
   input:focus-visible {
-    outline: 2px solid #00a8fc;
+    outline: 2px solid var(--focus-ring);
     outline-offset: 1px;
   }
   .state {
     margin: 0;
-    color: #fbe2a4;
-    font-size: 14px;
+    color: var(--text-warning);
+    font-size: 0.875rem;
     font-weight: 600;
   }
   .state.enabled {
-    color: #23a559;
+    color: var(--text-success);
   }
   .enroll {
     display: flex;
@@ -631,7 +631,7 @@
     width: 200px;
     height: 200px;
     border-radius: 4px;
-    background: #fff;
+    background: var(--qr-bg);
   }
   .manual {
     display: flex;
@@ -640,8 +640,8 @@
     min-width: 0;
   }
   .caption {
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   .secret {
     display: flex;
@@ -649,10 +649,10 @@
     gap: 2px 0.75ch;
     padding: 8px;
     border-radius: 6px;
-    background: #1e1f22;
-    color: #f2f3f5;
+    background: var(--bg-tertiary);
+    color: var(--text-strong);
     font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-    font-size: 14px;
+    font-size: 0.875rem;
     letter-spacing: 0.05em;
     user-select: all;
   }
@@ -662,7 +662,7 @@
     gap: 8px;
     padding: 10px;
     border-radius: 6px;
-    background: #2b2d31;
+    background: var(--bg-secondary);
   }
   .codes {
     display: grid;
@@ -670,28 +670,28 @@
     gap: 6px 16px;
     margin: 0;
     padding: 0 0 0 20px;
-    color: #f2f3f5;
+    color: var(--text-strong);
     font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-    font-size: 14px;
+    font-size: 0.875rem;
   }
   .hint {
     margin: 0;
-    color: #949ba4;
-    font-size: 12px;
+    color: var(--text-faint);
+    font-size: 0.75rem;
   }
   .warning {
     margin: 0;
-    color: #fbe2a4;
-    font-size: 13px;
+    color: var(--text-warning);
+    font-size: 0.8125rem;
   }
   .error {
     margin: 0;
-    color: #f38c8f;
-    font-size: 13px;
+    color: var(--text-danger);
+    font-size: 0.8125rem;
   }
   .saved {
     margin: 0;
-    color: #23a559;
-    font-size: 13px;
+    color: var(--text-success);
+    font-size: 0.8125rem;
   }
 </style>

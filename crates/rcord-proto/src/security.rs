@@ -1,4 +1,5 @@
 use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, SessionId, UserId};
+use crate::preferences::UserSettings;
 use crate::rest::User;
 use serde::{Deserialize, Serialize};
 
@@ -117,7 +118,7 @@ pub struct ExportedAttachment {
     pub created_at: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DataExport {
     pub format: String,
     pub version: u32,
@@ -130,6 +131,8 @@ pub struct DataExport {
     pub dm_messages: Vec<ExportedDmMessage>,
     pub attachments: Vec<ExportedAttachment>,
     pub sessions: Vec<SessionInfo>,
+    #[serde(default)]
+    pub settings: UserSettings,
 }
 
 #[cfg(test)]

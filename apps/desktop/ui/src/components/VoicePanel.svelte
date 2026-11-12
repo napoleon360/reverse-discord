@@ -19,7 +19,12 @@
   } from "../lib/store";
   import type { VoiceModerationRights } from "../lib/store";
   import type { Id, VideoSource } from "../lib/api";
+  import { keyLabel } from "../lib/pushToTalk";
   import type { MicrophoneTest, QualityLevel } from "../lib/webrtc";
+
+  type Props = { onvoicesettings?: () => void };
+
+  let { onvoicesettings }: Props = $props();
 
   type Participant = {
     id: Id;
@@ -68,6 +73,10 @@
     $app.voice.mode === "sfu" ? "relais SFU chiffré (DTLS-SRTP)" : "pair-à-pair",
   );
   const quality = $derived($app.voice.quality);
+  const pushToTalk = $derived($app.settings.ui.ptt_enabled);
+  const pttKey = $derived(keyLabel($app.settings.ui.ptt_key));
+  const pttHeld = $derived($app.voice.pttHeld);
+  const pttBlocked = $derived($app.voice.muted || $app.voice.deafened || $app.voice.serverMuted);
   const participants = $derived.by((): Participant[] => {
     const channelId = shownChannelId;
     if (channelId === null) {
@@ -252,7 +261,7 @@
         disabled={!$app.voice.microphone || $app.voice.serverMuted}
         onclick={toggleMute}
       >
-        {$app.voice.muted ? "Réactiver le micro" : "Mute"}
+        {$app.voice.muted ? "Réactiver le micro" : "Couper le micro"}
       </button>
       <button
         type="button"
@@ -264,6 +273,23 @@
       </button>
       <button type="button" class="leave" onclick={disconnectVoice}>Quitter</button>
     </div>
+    {#if pushToTalk && $app.voice.microphone}
+      <div class="ptt" class:held={pttHeld && !pttBlocked} data-testid="ptt-indicator" data-held={pttHeld}>
+        <span class="ptt-dot" aria-hidden="true"></span>
+        <span>
+          {#if pttBlocked}
+            Appuyer pour parler : micro coupé
+          {:else if pttHeld}
+            Micro ouvert : vous pouvez parler
+          {:else}
+            Appuyez sur {pttKey} pour parler
+          {/if}
+        </span>
+      </div>
+    {/if}
+    <button type="button" class="link-button" data-testid="open-voice-settings" onclick={() => onvoicesettings?.()}>
+      Mode d'entrée : {pushToTalk ? "appuyer pour parler" : "détection de la voix"}
+    </button>
   {:else if selected}
     <p class="state">Salon sélectionné : {selected.name}</p>
     {#if silenced}
@@ -354,10 +380,10 @@
               <span class="flag server" data-testid="badge-server-deaf">sourdine (serveur)</span>
             {/if}
             {#if participant.streaming}
-              <span class="live" data-testid="badge-live">LIVE</span>
+              <span class="live" data-testid="badge-live">EN DIRECT</span>
             {/if}
             {#if participant.video}
-              <span class="live camera" data-testid="badge-camera">CAM</span>
+              <span class="live camera" data-testid="badge-camera">CAMÉRA</span>
             {/if}
             {#if participant.link}
               <span class="link">{participant.link}</span>
@@ -373,7 +399,7 @@
                   aria-pressed={watched(participant.id, "screen")}
                   onclick={() => toggleWatch(participant.id, "screen")}
                 >
-                  {watched(participant.id, "screen") ? "Arrêter le stream" : "Regarder le stream"}
+                  {watched(participant.id, "screen") ? "Arrêter de regarder l'écran" : "Regarder l'écran partagé"}
                 </button>
               {/if}
               {#if participant.video}
@@ -460,34 +486,34 @@
 <style>
   .voice {
     padding: 12px;
-    border-top: 1px solid #2b2d31;
+    border-top: 1px solid var(--border-faint);
   }
   h3 {
     margin: 0 0 8px;
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
     text-transform: uppercase;
   }
   .state {
     margin: 0 0 8px;
-    font-size: 13px;
+    font-size: 0.8125rem;
   }
   .detail {
     display: block;
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
   }
   .hint {
     margin: 0 0 8px;
-    color: #949ba4;
-    font-size: 13px;
+    color: var(--text-faint);
+    font-size: 0.8125rem;
   }
   .badge {
     margin: 0 0 6px;
     padding: 4px 6px;
     border-radius: 4px;
-    background: #5c2b2e;
-    font-size: 12px;
+    background: var(--bg-danger-soft);
+    font-size: 0.75rem;
   }
   .quality {
     display: flex;
@@ -495,39 +521,64 @@
     gap: 4px 6px;
     align-items: center;
     margin: 0 0 8px;
-    font-size: 12px;
+    font-size: 0.75rem;
   }
   .quality .metrics {
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
   }
   .dot {
     display: inline-block;
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: #80848e;
+    background: var(--status-offline);
   }
   .dot.good {
-    background: #23a55a;
+    background: var(--status-online);
   }
   .dot.fair {
-    background: #f0b232;
+    background: var(--status-idle);
   }
   .dot.poor {
-    background: #f23f43;
+    background: var(--status-dnd);
   }
   .controls {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
   }
+  .ptt {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 8px 0 0;
+    padding: 4px 8px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+  }
+  .ptt.held {
+    border-color: var(--status-online);
+    color: var(--text-strong);
+  }
+  .ptt-dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--status-offline);
+  }
+  .ptt.held .ptt-dot {
+    background: var(--status-online);
+  }
   .link-button {
     margin: 8px 0 0;
     padding: 0;
     background: transparent;
-    color: #00a8fc;
-    font-size: 12px;
+    color: var(--text-link);
+    font-size: 0.75rem;
   }
   .devices {
     display: flex;
@@ -535,15 +586,15 @@
     gap: 6px;
     margin: 6px 0 0;
     padding: 8px;
-    border: 1px solid #1e1f22;
+    border: 1px solid var(--border-subtle);
     border-radius: 6px;
-    font-size: 12px;
+    font-size: 0.75rem;
   }
   .devices label {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    color: #b5bac1;
+    color: var(--text-muted);
   }
   .devices .check {
     flex-direction: row;
@@ -555,7 +606,7 @@
     padding: 4px;
     border: 0;
     border-radius: 4px;
-    background: #383a40;
+    background: var(--bg-input);
     color: inherit;
   }
   .test {
@@ -568,19 +619,19 @@
     height: 6px;
     overflow: hidden;
     border-radius: 3px;
-    background: #1e1f22;
+    background: var(--bg-tertiary);
   }
   .fill {
     display: block;
     height: 100%;
-    background: #23a55a;
+    background: var(--status-online);
     transition: width 60ms linear;
   }
   .participants {
     margin: 10px 0 0;
     padding: 0;
     list-style: none;
-    font-size: 13px;
+    font-size: 0.8125rem;
   }
   .participants li {
     padding: 3px 0;
@@ -603,41 +654,41 @@
   }
   .flag,
   .link {
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
   }
   .flag.server {
-    color: #f23f43;
+    color: var(--text-danger);
   }
   .live {
     padding: 0 5px;
     border-radius: 8px;
-    background: #f23f43;
-    color: #fff;
-    font-size: 10px;
+    background: var(--danger);
+    color: var(--text-on-accent);
+    font-size: 0.625rem;
     font-weight: 700;
   }
   .live.camera {
-    background: #5865f2;
+    background: var(--accent);
   }
   button {
     padding: 6px 10px;
     border: 0;
     border-radius: 6px;
-    background: #4e5058;
-    color: #fff;
+    background: var(--button-secondary-bg);
+    color: var(--text-on-accent);
     cursor: pointer;
   }
   button.small {
     padding: 3px 6px;
-    font-size: 11px;
+    font-size: 0.6875rem;
   }
   button.on {
-    background: #f0b232;
-    color: #111214;
+    background: var(--warning);
+    color: var(--text-on-warning);
   }
   button.leave {
-    background: #da373c;
+    background: var(--danger);
   }
   button:disabled {
     opacity: 0.5;

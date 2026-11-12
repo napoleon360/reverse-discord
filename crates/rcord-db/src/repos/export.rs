@@ -1,4 +1,4 @@
-use super::{sessions, users};
+use super::{preferences, sessions, users};
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, SessionId, UserId};
 use rcord_proto::security::{
     DataExport, ExportedAccount, ExportedAttachment, ExportedDmMessage, ExportedGuild,
@@ -218,5 +218,6 @@ pub async fn collect(
         dm_messages: dm_messages(pool, id).await?,
         attachments: attachments(pool, id).await?,
         sessions: session_infos(pool, user_id, current).await?,
+        settings: preferences::settings(pool, user_id).await?,
     }))
 }

@@ -195,15 +195,15 @@
     flex-direction: column;
     gap: 4px;
     min-width: 180px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   select {
     padding: 8px;
     border: 0;
     border-radius: 6px;
-    background: #1e1f22;
-    color: #f2f3f5;
+    background: var(--bg-tertiary);
+    color: var(--text-strong);
   }
   .rows {
     display: flex;
@@ -219,12 +219,12 @@
     gap: 3px;
     padding: 8px;
     border-radius: 6px;
-    background: #2b2d31;
-    font-size: 13px;
+    background: var(--bg-secondary);
+    font-size: 0.8125rem;
   }
   .rows > li.empty {
     background: transparent;
-    color: #949ba4;
+    color: var(--text-faint);
   }
   .headline {
     display: flex;
@@ -233,18 +233,18 @@
   }
   time,
   .detail {
-    color: #949ba4;
-    font-size: 12px;
+    color: var(--text-faint);
+    font-size: 0.75rem;
     overflow-wrap: anywhere;
   }
   .reason {
-    color: #dbdee1;
+    color: var(--text-normal);
   }
   .changes {
     margin: 2px 0 0;
     padding-left: 18px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
     overflow-wrap: anywhere;
   }
   .older {
@@ -252,8 +252,8 @@
     padding: 8px 14px;
     border: 0;
     border-radius: 6px;
-    background: #4e5058;
-    color: #fff;
+    background: var(--button-secondary-bg);
+    color: var(--text-on-accent);
     cursor: pointer;
   }
   .older:disabled {
@@ -262,7 +262,7 @@
   }
   .error {
     margin: 0;
-    color: #f38c8f;
-    font-size: 13px;
+    color: var(--text-danger);
+    font-size: 0.8125rem;
   }
 </style>

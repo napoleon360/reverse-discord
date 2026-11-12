@@ -75,6 +75,7 @@ export type VoiceOptions = {
   volumes: Record<Id, number>;
   inputDeviceId: string | null;
   outputDeviceId: string | null;
+  microphoneEnabled: boolean;
   sendSignal: (userId: Id, signal: VoiceSignal) => void;
   onPeerStatus: (userId: Id, status: PeerStatus | null) => void;
   onLinkStatus: (status: PeerStatus) => void;
@@ -775,6 +776,9 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
     throw new Error("WebRTC n'est pas disponible dans cet environnement");
   }
   const microphone = await openMicrophone(options.inputDeviceId);
+  for (const track of microphone?.getAudioTracks() ?? []) {
+    track.enabled = options.microphoneEnabled;
+  }
   const voice: VoiceConnection = {
     mode: options.mode,
     selfId: options.selfId,
@@ -1154,6 +1158,7 @@ export async function startMicrophoneTest(options: {
 export function watchSpeaking(
   stream: MediaStream | null,
   onChange: (speaking: boolean) => void,
+  threshold: () => number = () => SPEAKING_THRESHOLD,
 ): SpeakingMonitor | null {
   if (stream === null || typeof AudioContext !== "function") {
     return null;
@@ -1182,7 +1187,7 @@ export function watchSpeaking(
       level = rootMeanSquare(samples);
     }
     const now = Date.now();
-    if (level >= SPEAKING_THRESHOLD) {
+    if (live && level >= threshold()) {
       quietSince = 0;
       if (!speaking) {
         speaking = true;

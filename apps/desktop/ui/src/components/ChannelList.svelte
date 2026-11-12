@@ -13,6 +13,7 @@
     makeInvite,
     moveChannel,
     removeChannel,
+    scopeMuted,
     selectChannel,
     selectVoiceChannel,
     sortChannels,
@@ -23,13 +24,16 @@
     onroles?: () => void;
     onsettings?: () => void;
     onpermissions?: (channelId: Id) => void;
+    onnavigate?: () => void;
+    onnotifications?: () => void;
   };
 
   type Section = { category: Channel | null; channels: Channel[] };
 
   const NO_CATEGORY = "";
 
-  let { participants, onroles, onsettings, onpermissions }: Props = $props();
+  let { participants, onroles, onsettings, onpermissions, onnavigate, onnotifications }: Props =
+    $props();
 
   let name = $state("");
   let kind = $state<ChannelKind>("text");
@@ -61,6 +65,7 @@
     invite !== null && invite.guildId === $app.activeGuildId ? invite.code : null,
   );
   const canManage = $derived(grants(guildPermissions($app), MANAGE_CHANNELS));
+  const guildMuted = $derived(guild !== null && scopeMuted($app, "guild", guild.id));
 
   function kindLabel(channel: Channel): string {
     if (channel.kind === "category") {
@@ -81,6 +86,7 @@
     } else {
       void selectChannel(channel.id);
     }
+    onnavigate?.();
   }
 
   function canMove(channel: Channel, direction: -1 | 1): boolean {
@@ -274,6 +280,16 @@
         <button type="button" class="small" disabled={busy} onclick={() => void createInvite()}>
           Inviter
         </button>
+        <button
+          type="button"
+          class="small secondary"
+          title="Notifications du serveur"
+          aria-label={guildMuted ? "Notifications du serveur, en sourdine" : "Notifications du serveur"}
+          data-testid="open-guild-notifications"
+          onclick={() => onnotifications?.()}
+        >
+          {guildMuted ? "🔕" : "🔔"}
+        </button>
       </span>
     </header>
     {#if inviteCode}
@@ -294,6 +310,7 @@
         {#each section.channels as channel (channel.id)}
           {@const unread = channel.kind === "text" && channelUnread($app, channel.id)}
           {@const mentions = channel.kind === "text" ? channelMentions($app, channel.id) : 0}
+          {@const muted = channel.kind === "text" && scopeMuted($app, "channel", channel.id)}
           <li>
             <div class="row">
               <button
@@ -305,7 +322,7 @@
                 aria-pressed={channel.kind === "voice" ? isActive(channel) : undefined}
                 aria-label={channel.kind === "voice"
                   ? `Salon vocal ${channel.name}`
-                  : `Salon ${channel.name}${unread ? ", messages non lus" : ""}${mentions > 0 ? `, ${mentions} mention${mentions > 1 ? "s" : ""}` : ""}`}
+                  : `Salon ${channel.name}${mentions > 0 ? `, ${mentions} mention${mentions > 1 ? "s" : ""}` : ""}${unread ? ", messages non lus" : ""}${muted ? ", en sourdine" : ""}`}
                 onclick={() => open(channel)}
               >
                 {#if unread}
@@ -315,6 +332,9 @@
                   {channel.kind === "voice" ? "🔊" : "#"}
                   {channel.name}
                 </span>
+                {#if muted}
+                  <span class="muted-icon" aria-hidden="true" title="En sourdine" data-testid="channel-muted">🔕</span>
+                {/if}
                 {#if mentions > 0}
                   <span class="mention-badge" aria-hidden="true">
                     {mentions > 99 ? "99+" : mentions}
@@ -384,7 +404,7 @@
     gap: 8px;
     min-height: 0;
     padding: 12px;
-    background: #2b2d31;
+    background: var(--bg-secondary);
     overflow-y: auto;
   }
   .header-actions {
@@ -395,7 +415,7 @@
     gap: 4px;
   }
   .small.secondary {
-    background: #4e5058;
+    background: var(--button-secondary-bg);
   }
   header {
     display: flex;
@@ -405,7 +425,7 @@
   }
   h2 {
     margin: 0;
-    font-size: 15px;
+    font-size: 0.9375rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -414,8 +434,8 @@
     flex: 1;
     margin: 0;
     overflow: hidden;
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
     text-overflow: ellipsis;
     text-transform: uppercase;
     white-space: nowrap;
@@ -447,7 +467,7 @@
     border: 0;
     border-radius: 4px;
     background: transparent;
-    color: #b5bac1;
+    color: var(--text-muted);
     text-align: left;
     cursor: pointer;
   }
@@ -459,11 +479,11 @@
     white-space: nowrap;
   }
   .channel.active {
-    background: #404249;
-    color: #fff;
+    background: var(--bg-selected);
+    color: var(--text-selected);
   }
   .channel.unread {
-    color: #f2f3f5;
+    color: var(--text-strong);
     font-weight: 600;
   }
   .unread-dot {
@@ -473,22 +493,26 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: #f2f3f5;
+    background: var(--interactive-strong);
     transform: translateY(-50%);
+  }
+  .muted-icon {
+    flex: none;
+    font-size: 0.75rem;
   }
   .mention-badge {
     flex: none;
     min-width: 18px;
     padding: 1px 5px;
     border-radius: 9px;
-    background: #f23f43;
-    color: #fff;
-    font-size: 11px;
+    background: var(--danger);
+    color: var(--text-on-accent);
+    font-size: 0.6875rem;
     font-weight: 700;
     text-align: center;
   }
   form button.secondary {
-    background: #4e5058;
+    background: var(--button-secondary-bg);
   }
   .gear {
     flex: none;
@@ -498,21 +522,21 @@
     border: 0;
     border-radius: 4px;
     background: transparent;
-    color: #949ba4;
+    color: var(--text-faint);
     cursor: pointer;
   }
   .gear:hover,
   .gear[aria-expanded="true"] {
-    background: #404249;
-    color: #fff;
+    background: var(--bg-selected);
+    color: var(--text-selected);
   }
   .empty {
-    color: #949ba4;
-    font-size: 13px;
+    color: var(--text-faint);
+    font-size: 0.8125rem;
   }
   .invite {
     margin: 0;
-    font-size: 12px;
+    font-size: 0.75rem;
     word-break: break-all;
   }
   form {
@@ -527,7 +551,7 @@
     margin: 4px 0 8px;
     padding: 8px;
     border-radius: 6px;
-    background: #232428;
+    background: var(--bg-secondary-alt);
   }
   .editor-actions {
     display: flex;
@@ -536,39 +560,39 @@
   }
   .warning {
     margin: 0;
-    color: #fbe2a4;
-    font-size: 12px;
+    color: var(--text-warning);
+    font-size: 0.75rem;
   }
   label {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   input,
   select {
     padding: 6px;
     border: 0;
     border-radius: 6px;
-    background: #383a40;
-    color: #f2f3f5;
+    background: var(--bg-input);
+    color: var(--text-strong);
   }
   form button,
   .small {
     padding: 6px 8px;
     border: 0;
     border-radius: 6px;
-    background: #5865f2;
-    color: #fff;
+    background: var(--accent);
+    color: var(--text-on-accent);
     cursor: pointer;
   }
   form button.icon {
     width: 30px;
-    background: #4e5058;
+    background: var(--button-secondary-bg);
   }
   form button.danger {
-    background: #da373c;
+    background: var(--danger);
   }
   form button:disabled,
   .small:disabled {

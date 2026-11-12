@@ -4,6 +4,7 @@
   import { ATTACH_FILES, SEND_MESSAGES, grants } from "../lib/permissions";
   import {
     app,
+    editLastMessage,
     findUser,
     mentionDirectory,
     messageExcerpt,
@@ -62,6 +63,7 @@
     canAttach={grants($app.channelPermissions, ATTACH_FILES)}
     onsend={postMessage}
     ontyping={notifyTyping}
+    onedit={() => editLastMessage("channel")}
   />
 </div>
 
@@ -74,9 +76,9 @@
     margin: 0 16px 6px;
     padding: 8px 12px;
     border-radius: 8px;
-    background: #5c2b2e;
-    color: #f2f3f5;
-    font-size: 13px;
+    background: var(--bg-danger-soft);
+    color: var(--text-strong);
+    font-size: 0.8125rem;
   }
   .replying {
     display: flex;
@@ -86,9 +88,9 @@
     margin: 0 16px;
     padding: 6px 12px;
     border-radius: 8px 8px 0 0;
-    background: #2b2d31;
-    color: #b5bac1;
-    font-size: 12px;
+    background: var(--bg-secondary);
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   .reply-text {
     display: flex;
@@ -97,7 +99,7 @@
   }
   .excerpt {
     overflow: hidden;
-    color: #949ba4;
+    color: var(--text-faint);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -108,9 +110,9 @@
     padding: 0;
     border: 0;
     border-radius: 50%;
-    background: #4e5058;
-    color: #fff;
-    font-size: 11px;
+    background: var(--button-secondary-bg);
+    color: var(--text-on-accent);
+    font-size: 0.6875rem;
     cursor: pointer;
   }
 </style>

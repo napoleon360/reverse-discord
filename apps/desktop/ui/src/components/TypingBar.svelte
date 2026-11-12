@@ -43,8 +43,8 @@
     margin: 0;
     padding: 0 16px;
     overflow: hidden;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
     white-space: nowrap;
   }
   .label {
@@ -59,7 +59,7 @@
     width: 5px;
     height: 5px;
     border-radius: 50%;
-    background: #b5bac1;
+    background: var(--text-muted);
     animation: pulse 1.2s infinite ease-in-out;
   }
   .dots span:nth-child(2) {

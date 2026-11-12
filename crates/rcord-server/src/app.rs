@@ -47,6 +47,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::account::routes())
         .merge(api::admin::routes())
         .merge(api::moderation::routes())
+        .merge(api::preferences::routes())
         .merge(api::friends::routes())
         .merge(api::dms::routes())
         .merge(api::reactions::routes())

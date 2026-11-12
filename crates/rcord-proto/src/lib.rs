@@ -5,6 +5,7 @@ pub mod ids;
 pub mod moderation;
 mod patch;
 pub mod permissions;
+pub mod preferences;
 pub mod rest;
 pub mod security;
 pub mod social;
