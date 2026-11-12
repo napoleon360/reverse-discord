@@ -1,6 +1,32 @@
-import type { Id, SfuAnswer, SfuSubscription } from "./api";
+import type {
+  Id,
+  SfuAnswer,
+  SfuPublication,
+  SfuSubscription,
+  StreamQuality,
+  VideoSource,
+} from "./api";
 
 export type VoiceMode = "sfu" | "p2p";
+
+export type ShareProfile = "720p30" | "1080p30";
+
+export type VideoStats = {
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  kbps: number | null;
+  framesDecoded: number | null;
+};
+
+export type LayerStats = {
+  rid: string | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  kbps: number | null;
+  active: boolean;
+};
 
 export type VoiceSignal =
   | { kind: "offer"; sdp: string }
@@ -28,6 +54,7 @@ export type SfuRequest = {
   session?: string | null;
   sdp?: string | null;
   subscriptions: SfuSubscription[];
+  publications?: SfuPublication[];
 };
 
 export type AudioDevice = { id: string; label: string };
@@ -76,11 +103,33 @@ type SfuSlot = Playback & {
   userId: Id | null;
 };
 
+type Watch = { userId: Id; source: VideoSource; quality: StreamQuality };
+
+type ByteSample = { bytes: number; at: number };
+
+type VideoSlot = {
+  transceiver: RTCRtpTransceiver;
+  stream: MediaStream;
+  watch: Watch | null;
+  sample: ByteSample | null;
+};
+
+type Outlet = {
+  source: VideoSource;
+  transceiver: RTCRtpTransceiver;
+  profile: ShareProfile;
+  live: boolean;
+  samples: Map<string, ByteSample>;
+};
+
 type SfuLink = {
   connection: RTCPeerConnection;
   sender: RTCRtpSender;
   slots: SfuSlot[];
   wanted: Id[];
+  videoSlots: VideoSlot[];
+  outlets: Outlet[];
+  renegotiate: boolean;
   session: string | null;
   token: string | null;
   busy: boolean;
@@ -132,6 +181,32 @@ const GOOD_JITTER_MS = 30;
 const POOR_JITTER_MS = 80;
 const CALL_TIMEOUT_MS = 6_000;
 const CALL_ATTEMPTS = 5;
+const VIDEO_CODECS = ["video/vp8", "video/h264", "video/rtx"];
+const SIMULCAST_RIDS = ["low", "mid", "high"];
+const VIDEO_FRAME_RATE = 30;
+
+type LayerPlan = { scale: number; maxBitrate: number; active: boolean };
+
+const PROFILES: Record<ShareProfile, { width: number; height: number; layers: LayerPlan[] }> = {
+  "1080p30": {
+    width: 1920,
+    height: 1080,
+    layers: [
+      { scale: 3, maxBitrate: 300_000, active: true },
+      { scale: 1.5, maxBitrate: 2_500_000, active: true },
+      { scale: 1, maxBitrate: 6_000_000, active: true },
+    ],
+  },
+  "720p30": {
+    width: 1280,
+    height: 720,
+    layers: [
+      { scale: 2, maxBitrate: 300_000, active: true },
+      { scale: 1, maxBitrate: 2_500_000, active: true },
+      { scale: 1, maxBitrate: 2_500_000, active: false },
+    ],
+  },
+};
 
 const VOICE_PROCESSING: MediaTrackConstraints = {
   echoCancellation: true,
@@ -291,6 +366,67 @@ function preferOpus(transceiver: RTCRtpTransceiver): void {
   }
   try {
     transceiver.setCodecPreferences(opus);
+  } catch {
+    return;
+  }
+}
+
+function preferVideo(transceiver: RTCRtpTransceiver): void {
+  if (typeof transceiver.setCodecPreferences !== "function") {
+    return;
+  }
+  const capabilities = RTCRtpReceiver.getCapabilities?.("video");
+  const codecs = capabilities?.codecs ?? [];
+  const ordered = VIDEO_CODECS.flatMap((mime) =>
+    codecs.filter((codec) => codec.mimeType.toLowerCase() === mime),
+  );
+  if (!ordered.some((codec) => codec.mimeType.toLowerCase() !== "video/rtx")) {
+    return;
+  }
+  try {
+    transceiver.setCodecPreferences(ordered);
+  } catch {
+    return;
+  }
+}
+
+export function captureConstraints(profile: ShareProfile): MediaTrackConstraints {
+  const { width, height } = PROFILES[profile];
+  return {
+    width: { ideal: width },
+    height: { ideal: height },
+    frameRate: { ideal: VIDEO_FRAME_RATE, max: VIDEO_FRAME_RATE },
+  };
+}
+
+function simulcastEncodings(profile: ShareProfile): RTCRtpEncodingParameters[] {
+  return PROFILES[profile].layers.map((layer, index) => ({
+    rid: SIMULCAST_RIDS[index],
+    active: layer.active,
+    scaleResolutionDownBy: layer.scale,
+    maxBitrate: layer.maxBitrate,
+    maxFramerate: VIDEO_FRAME_RATE,
+  }));
+}
+
+async function applyProfile(outlet: Outlet): Promise<void> {
+  const sender = outlet.transceiver.sender;
+  const parameters = sender.getParameters();
+  const layers = PROFILES[outlet.profile].layers;
+  if (parameters.encodings.length === 0) {
+    return;
+  }
+  const single = parameters.encodings.length === 1;
+  const ceiling = Math.max(...layers.filter((layer) => layer.active).map((layer) => layer.maxBitrate));
+  parameters.encodings.forEach((encoding, index) => {
+    const layer = layers[Math.min(index, layers.length - 1)];
+    encoding.active = outlet.live && (single || layer.active);
+    encoding.scaleResolutionDownBy = single ? 1 : layer.scale;
+    encoding.maxBitrate = single ? ceiling : layer.maxBitrate;
+    encoding.maxFramerate = VIDEO_FRAME_RATE;
+  });
+  try {
+    await sender.setParameters(parameters);
   } catch {
     return;
   }
@@ -467,7 +603,46 @@ function subscriptions(link: SfuLink): SfuSubscription[] {
       listed.push({ mid, user_id: slot.userId });
     }
   }
+  for (const slot of link.videoSlots) {
+    const mid = slot.transceiver.mid;
+    if (slot.watch !== null && mid !== null) {
+      listed.push({
+        mid,
+        user_id: slot.watch.userId,
+        source: slot.watch.source,
+        quality: slot.watch.quality,
+      });
+    }
+  }
   return listed;
+}
+
+function publications(link: SfuLink): SfuPublication[] {
+  const listed: SfuPublication[] = [];
+  for (const outlet of link.outlets) {
+    const mid = outlet.transceiver.mid;
+    if (mid !== null) {
+      listed.push({ mid, source: outlet.source });
+    }
+  }
+  return listed;
+}
+
+function watches(watch: Watch | null, userId: Id, source: VideoSource): boolean {
+  return watch !== null && watch.userId === userId && watch.source === source;
+}
+
+function videoSlot(link: SfuLink): VideoSlot {
+  const transceiver = link.connection.addTransceiver("video", { direction: "recvonly" });
+  preferVideo(transceiver);
+  const slot: VideoSlot = {
+    transceiver,
+    stream: new MediaStream([transceiver.receiver.track]),
+    watch: null,
+    sample: null,
+  };
+  link.videoSlots.push(slot);
+  return slot;
 }
 
 function receiverSlot(voice: VoiceConnection, link: SfuLink): SfuSlot {
@@ -503,12 +678,13 @@ function reconcileSlots(voice: VoiceConnection, link: SfuLink): boolean {
 }
 
 async function syncOnce(voice: VoiceConnection, link: SfuLink): Promise<void> {
-  const added = reconcileSlots(voice, link);
+  const added = reconcileSlots(voice, link) || link.renegotiate;
   if (link.session !== null && !added) {
     const answer = await link.negotiate({ session: link.session, subscriptions: subscriptions(link) });
     link.session = answer.session;
     return;
   }
+  link.renegotiate = false;
   const offer = await link.connection.createOffer();
   await link.connection.setLocalDescription(offer);
   if (voice.closed || !offer.sdp) {
@@ -518,6 +694,7 @@ async function syncOnce(voice: VoiceConnection, link: SfuLink): Promise<void> {
     link.session === null
       ? { token: link.token, sdp: offer.sdp, subscriptions: subscriptions(link) }
       : { session: link.session, sdp: offer.sdp, subscriptions: subscriptions(link) };
+  request.publications = publications(link);
   const answer = await link.negotiate(request);
   link.token = null;
   link.session = answer.session;
@@ -525,6 +702,7 @@ async function syncOnce(voice: VoiceConnection, link: SfuLink): Promise<void> {
     return;
   }
   await link.connection.setRemoteDescription({ type: "answer", sdp: answer.sdp });
+  await Promise.all(link.outlets.map((outlet) => applyProfile(outlet)));
 }
 
 function scheduleSync(voice: VoiceConnection, link: SfuLink): Promise<void> {
@@ -562,6 +740,9 @@ function openSfu(voice: VoiceConnection, options: VoiceOptions): SfuLink {
     sender: uplink.sender,
     slots: [],
     wanted: options.participants.filter((userId, index, all) => all.indexOf(userId) === index),
+    videoSlots: [],
+    outlets: [],
+    renegotiate: false,
     session: null,
     token: options.token,
     busy: false,
@@ -695,10 +876,11 @@ function playbacks(voice: VoiceConnection): Array<[Id | null, Playback]> {
 }
 
 function receivers(voice: VoiceConnection): RTCRtpReceiver[] {
-  if (voice.sfu !== null) {
-    return voice.sfu.connection.getReceivers();
-  }
-  return [...voice.peers.values()].flatMap((peer) => peer.connection.getReceivers());
+  const listed =
+    voice.sfu !== null
+      ? voice.sfu.connection.getReceivers()
+      : [...voice.peers.values()].flatMap((peer) => peer.connection.getReceivers());
+  return listed.filter((receiver) => receiver.track.kind === "audio");
 }
 
 export function hasMicrophone(connection: VoiceConnection): boolean {
@@ -1059,6 +1241,8 @@ export function leaveVoice(connection: VoiceConnection): void {
       detach(slot);
     }
     link.slots.length = 0;
+    link.videoSlots.length = 0;
+    link.outlets.length = 0;
     link.connection.close();
   }
   const context = connection.context;
@@ -1068,12 +1252,174 @@ export function leaveVoice(connection: VoiceConnection): void {
   }
 }
 
-export async function startScreenShare(): Promise<MediaStream> {
-  if (mediaDevices() === null || typeof navigator.mediaDevices.getDisplayMedia !== "function") {
+export async function captureScreen(profile: ShareProfile): Promise<MediaStream> {
+  const devices = mediaDevices();
+  if (devices === null || typeof devices.getDisplayMedia !== "function") {
     throw new Error("Le partage d'écran n'est pas disponible dans cet environnement");
   }
-  return navigator.mediaDevices.getDisplayMedia({
-    video: { frameRate: 30, height: 720 },
-    audio: false,
+  const stream = await devices.getDisplayMedia({ video: captureConstraints(profile), audio: false });
+  for (const track of stream.getVideoTracks()) {
+    track.contentHint = "detail";
+  }
+  return stream;
+}
+
+export async function captureCamera(): Promise<MediaStream> {
+  const devices = mediaDevices();
+  if (devices === null || typeof devices.getUserMedia !== "function") {
+    throw new Error("La caméra n'est pas disponible dans cet environnement");
+  }
+  const stream = await devices.getUserMedia({ video: captureConstraints("720p30"), audio: false });
+  for (const track of stream.getVideoTracks()) {
+    track.contentHint = "motion";
+  }
+  return stream;
+}
+
+export function carriesVideo(connection: VoiceConnection): boolean {
+  return !connection.closed && connection.sfu !== null;
+}
+
+export async function publishVideo(
+  connection: VoiceConnection,
+  source: VideoSource,
+  track: MediaStreamTrack | null,
+  profile: ShareProfile,
+): Promise<boolean> {
+  const link = connection.sfu;
+  if (link === null || connection.closed) {
+    return false;
+  }
+  let outlet = link.outlets.find((candidate) => candidate.source === source);
+  if (outlet === undefined) {
+    if (track === null) {
+      return true;
+    }
+    const transceiver = link.connection.addTransceiver(track, {
+      direction: "sendonly",
+      streams: [new MediaStream([track])],
+      sendEncodings: simulcastEncodings(profile),
+    });
+    preferVideo(transceiver);
+    outlet = { source, transceiver, profile, live: true, samples: new Map() };
+    link.outlets.push(outlet);
+    link.renegotiate = true;
+    await scheduleSync(connection, link);
+    return true;
+  }
+  outlet.profile = profile;
+  outlet.live = track !== null;
+  outlet.samples.clear();
+  await outlet.transceiver.sender.replaceTrack(track).catch(() => undefined);
+  await applyProfile(outlet);
+  return true;
+}
+
+export function watchVideo(
+  connection: VoiceConnection,
+  userId: Id,
+  source: VideoSource,
+  quality: StreamQuality,
+): MediaStream | null {
+  const link = connection.sfu;
+  if (link === null || connection.closed || userId === connection.selfId) {
+    return null;
+  }
+  let slot = link.videoSlots.find((candidate) => watches(candidate.watch, userId, source));
+  if (slot === undefined) {
+    slot = link.videoSlots.find((candidate) => candidate.watch === null);
+    if (slot === undefined) {
+      slot = videoSlot(link);
+      link.renegotiate = true;
+    }
+    slot.sample = null;
+  }
+  slot.watch = { userId, source, quality };
+  void scheduleSync(connection, link);
+  return slot.stream;
+}
+
+export function unwatchVideo(connection: VoiceConnection, userId: Id, source: VideoSource): void {
+  const link = connection.sfu;
+  if (link === null) {
+    return;
+  }
+  const slot = link.videoSlots.find((candidate) => watches(candidate.watch, userId, source));
+  if (slot === undefined) {
+    return;
+  }
+  slot.watch = null;
+  slot.sample = null;
+  if (!connection.closed) {
+    void scheduleSync(connection, link);
+  }
+}
+
+function kbpsSince(previous: ByteSample | undefined | null, bytes: number, at: number): number | null {
+  if (previous === undefined || previous === null || at <= previous.at || bytes < previous.bytes) {
+    return null;
+  }
+  return ((bytes - previous.bytes) * 8) / (at - previous.at);
+}
+
+export async function readVideoStats(
+  connection: VoiceConnection,
+  userId: Id,
+  source: VideoSource,
+): Promise<VideoStats | null> {
+  const slot = connection.sfu?.videoSlots.find((candidate) => watches(candidate.watch, userId, source));
+  if (slot === undefined || connection.closed) {
+    return null;
+  }
+  const report = await slot.transceiver.receiver.getStats();
+  let found: VideoStats | null = null;
+  report.forEach((stat: Record<string, unknown>) => {
+    if (stat.type !== "inbound-rtp" || stat.kind !== "video") {
+      return;
+    }
+    const bytes = numeric(stat.bytesReceived) ?? 0;
+    const at = numeric(stat.timestamp) ?? Date.now();
+    const kbps = kbpsSince(slot.sample, bytes, at);
+    slot.sample = { bytes, at };
+    found = {
+      width: numeric(stat.frameWidth),
+      height: numeric(stat.frameHeight),
+      fps: numeric(stat.framesPerSecond),
+      kbps: kbps === null ? null : Math.round(kbps),
+      framesDecoded: numeric(stat.framesDecoded),
+    };
   });
+  return found;
+}
+
+export async function readPublishStats(
+  connection: VoiceConnection,
+  source: VideoSource,
+): Promise<LayerStats[]> {
+  const outlet = connection.sfu?.outlets.find((candidate) => candidate.source === source);
+  if (outlet === undefined || connection.closed) {
+    return [];
+  }
+  const report = await outlet.transceiver.sender.getStats();
+  const layers: LayerStats[] = [];
+  report.forEach((stat: Record<string, unknown>) => {
+    if (stat.type !== "outbound-rtp" || stat.kind !== "video") {
+      return;
+    }
+    const rid = typeof stat.rid === "string" ? stat.rid : null;
+    const key = rid ?? "";
+    const bytes = numeric(stat.bytesSent) ?? 0;
+    const at = numeric(stat.timestamp) ?? Date.now();
+    const kbps = kbpsSince(outlet.samples.get(key), bytes, at);
+    outlet.samples.set(key, { bytes, at });
+    layers.push({
+      rid,
+      width: numeric(stat.frameWidth),
+      height: numeric(stat.frameHeight),
+      fps: numeric(stat.framesPerSecond),
+      kbps: kbps === null ? null : Math.round(kbps),
+      active: stat.active !== false,
+    });
+  });
+  return layers.sort((left, right) => SIMULCAST_RIDS.indexOf(left.rid ?? "") - SIMULCAST_RIDS.indexOf(right.rid ?? ""));
 }

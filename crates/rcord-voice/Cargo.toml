@@ -3,7 +3,7 @@ name = "rcord-voice"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Media SFU: WebRTC (ICE-lite, DTLS-SRTP) audio relay on a single UDP port, built on str0m."
+description = "Media SFU: WebRTC (ICE-lite, DTLS-SRTP) audio and simulcast video relay on a single UDP port, built on str0m."
 
 [dependencies]
 anyhow.workspace = true

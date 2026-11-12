@@ -66,6 +66,7 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | POST | `/voice/join` | oui | `CONNECT` dans le salon |
 | POST | `/voice/leave` | oui | |
 | POST | `/voice/sfu` | oui | être dans un salon vocal en mode `sfu` |
+| PATCH | `/voice/state` | oui | être dans un salon vocal ; `STREAM` dans ce salon pour activer l’écran ou la caméra |
 | PATCH | `/guilds/{id}/voice-states/{user_id}` | oui | `MUTE_MEMBERS`, `DEAFEN_MEMBERS` ou `MOVE_MEMBERS` selon l’action, et un rôle plus haut que la cible |
 | GET | `/metrics` | non | |
 | GET | `/health` | non | |
@@ -102,9 +103,10 @@ Les identifiants sont des snowflakes de 64 bits (`rcord-proto::ids`). Dans tout 
 - `POST /guilds/{id}/invites` : corps facultatif `{ "max_uses": 1..10000, "ttl_secs": 1..2592000 }`. Le code renvoyé fait 16 caractères hexadécimaux. `POST /invites/{code}` répond 404 pour un code inconnu, expiré ou épuisé.
 - `POST /uploads` : voir « Pièces jointes ».
 - `POST /voice/join` : `{ "guild_id", "channel_id" }`, salon vocal de la guilde. La réponse contient `guild_id`, `channel_id`, `mode` (`sfu` ou `p2p`, fixé pour tout le salon), `ssrc`, `participants` (membres déjà dans le salon et joignables par le gateway), `ice_servers` (`RCORD_STUN_SERVERS`), `endpoint` et `token` (jeton vocal à présenter au SFU ; tous deux `null` quand `RCORD_VOICE_TOKEN_SECRET` est vide). L’appel inscrit l’utilisateur dans le salon avec les drapeaux `server_mute` et `server_deaf` enregistrés sur le membre et diffuse `VOICE_STATE_UPDATE`. Parcours complet : `voice.md`.
-- `POST /voice/sfu` : `{ "token" | "session", "sdp", "subscriptions": [{ "mid", "user_id" }] }`. Avec `sdp`, offre WebRTC transmise au SFU ; réponse `{ session, sdp }`. Sans `sdp` (`session` obligatoire), simple mise à jour des abonnements ; réponse `{ session, sdp: null }`. 400 si l’appelant n’est dans aucun salon vocal, si le salon est en mode `p2p` ou si le SFU refuse (motif dans le message) ; 403 pour un jeton faux, expiré ou émis pour un autre utilisateur ou un autre salon ; 503 quand le SFU est injoignable, le salon basculant alors en `p2p` (`VOICE_MODE_UPDATE`). Détails et limites : `voice.md`.
+- `POST /voice/sfu` : `{ "token" | "session", "sdp", "subscriptions": [{ "mid", "user_id", "source"?, "quality"? }], "publications"?: [{ "mid", "source" }] }`. Un abonnement sans `source` reçoit l’audio du membre ; avec `source` (`screen` ou `camera`) il reçoit sa vidéo, `quality` valant `auto` (défaut), `720p30` ou `1080p30`. `publications` (deux au plus, une par source, avec `sdp` seulement) déclare les transceivers vidéo émis par l’appelant ; 400 au-delà, pour un `mid` illisible ou une source citée deux fois. Avec `sdp`, offre WebRTC transmise au SFU ; réponse `{ session, sdp }`. Sans `sdp` (`session` obligatoire), simple mise à jour des abonnements ; réponse `{ session, sdp: null }`. 400 si l’appelant n’est dans aucun salon vocal, si le salon est en mode `p2p` ou si le SFU refuse (motif dans le message) ; 403 pour un jeton faux, expiré ou émis pour un autre utilisateur ou un autre salon ; 503 quand le SFU est injoignable, le salon basculant alors en `p2p` (`VOICE_MODE_UPDATE`). Détails et limites : `voice.md`.
 - `PATCH /guilds/{id}/voice-states/{user_id}` : `{ "server_mute"?, "server_deaf"?, "channel_id"?, "disconnect"? }`, au moins un champ (400 sinon). Voir « Modération vocale ».
 - `POST /voice/leave` retire l’utilisateur de son salon vocal ; sans effet s’il n’y est pas.
+- `PATCH /voice/state` : `{ "self_stream"?: bool, "self_video"?: bool }`, au moins un champ (400 sinon), active ou coupe le partage d’écran et la caméra. 400 si l’appelant n’est dans aucun salon vocal ; 403 s’il active l’un des deux sans `STREAM` (avec `VIEW_CHANNEL` et `CONNECT`) dans ce salon ; couper est toujours permis. Réponse : l’état vocal complet (forme de `VOICE_STATE_UPDATE`), diffusé à la guilde quand il change, et transmis au SFU qui ne relaie la vidéo d’une source qu’autorisée. `POST /voice/join` remettant ces deux drapeaux à `false`, un client qui diffusait les redemande par cette route après chaque entrée dans un salon. 30 changements par minute. Voir `voice.md`, section « Vidéo ».
 - `POST /guilds`, `POST /invites/{code}` et `POST /guilds/{id}/channels` émettent aussi `GUILD_CREATE` (pour l’appelant) ou `CHANNEL_CREATE` (pour la guilde) sur le gateway. `POST /invites/{code}` émet en plus `GUILD_MEMBER_ADD` vers la guilde quand l’appelant n’en était pas déjà membre.
 
 ## Serveurs
@@ -280,6 +282,7 @@ Les actions ci-dessous ont en plus un compteur par fenêtre fixe. Les deux table
 | `POST /auth/login` | 10 par 5 minutes | nom d’utilisateur |
 | `POST /voice/join` | 20 par minute | utilisateur |
 | `POST /voice/sfu` | 60 par minute | utilisateur |
+| `PATCH /voice/state` | 30 par minute | utilisateur |
 | `PATCH /guilds/{id}/voice-states/{user_id}` | 30 par minute | modérateur |
 | `POST /channels/{id}/messages`, modification d’un message | 20 par 10 secondes | utilisateur |
 | `POST /channels/{id}/typing`, `POST /dms/{id}/typing` | 10 par 10 secondes, compteur commun | utilisateur |

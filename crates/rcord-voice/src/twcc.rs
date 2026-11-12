@@ -1,4 +1,4 @@
-use crate::bandwidth::{BandwidthEstimator, PacketFeedback};
+use crate::bandwidth::{BandwidthEstimator, PacketFeedback, MAX_KBPS, MIN_KBPS};
 pub const RTP_HEADER_LEN: usize = 12;
 pub const RTP_VERSION: u8 = 2;
 use rcord_proto::voice::TRANSPORT_CC_EXTENSION_ID;
@@ -390,6 +390,7 @@ pub struct Downlink {
     history: SendHistory,
     estimator: BandwidthEstimator,
     reference: Option<ReferencePoint>,
+    congestion_kbps: Option<u32>,
 }
 
 impl Downlink {
@@ -398,7 +399,16 @@ impl Downlink {
     }
 
     pub fn estimate_kbps(&self) -> u32 {
-        self.estimator.estimate_kbps()
+        self.congestion_kbps
+            .unwrap_or_else(|| self.estimator.estimate_kbps())
+    }
+
+    pub fn congestion_kbps(&self) -> Option<u32> {
+        self.congestion_kbps
+    }
+
+    pub fn on_congestion_estimate(&mut self, kbps: Option<u32>) {
+        self.congestion_kbps = kbps.map(|kbps| kbps.clamp(MIN_KBPS, MAX_KBPS));
     }
 
     fn reference_ms(&mut self, reference_time: u32, now_ms: u64) -> i64 {
@@ -794,6 +804,24 @@ mod tests {
         let mut delayed = Downlink::default();
         delayed.on_receiver_report(0, 5, Some(400), 1_000);
         assert!(delayed.estimate_kbps() < START_KBPS);
+    }
+
+    #[test]
+    fn the_congestion_controller_estimate_takes_precedence_while_it_lasts() {
+        let mut downlink = Downlink::default();
+        assert_eq!(downlink.congestion_kbps(), None);
+        downlink.on_congestion_estimate(Some(4_500));
+        assert_eq!(downlink.estimate_kbps(), 4_500);
+        assert_eq!(downlink.estimator.estimate_kbps(), START_KBPS);
+        downlink.on_receiver_report(10, 50, None, 1_000);
+        assert_eq!(downlink.estimate_kbps(), 4_500);
+        assert!(downlink.estimator.estimate_kbps() < START_KBPS);
+        downlink.on_congestion_estimate(Some(u32::MAX));
+        assert_eq!(downlink.estimate_kbps(), crate::bandwidth::MAX_KBPS);
+        downlink.on_congestion_estimate(Some(1));
+        assert_eq!(downlink.estimate_kbps(), crate::bandwidth::MIN_KBPS);
+        downlink.on_congestion_estimate(None);
+        assert_eq!(downlink.estimate_kbps(), downlink.estimator.estimate_kbps());
     }
 
     #[test]

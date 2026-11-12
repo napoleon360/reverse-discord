@@ -17,6 +17,7 @@ const CONTROL_QUEUE: usize = 256;
 const CONTROL_READ_TIMEOUT: Duration = Duration::from_secs(10);
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 const ROUTE_PROBE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 9);
+const LOAD_LOG_INTERVAL: Duration = Duration::from_secs(60);
 
 pub struct Job {
     pub command: SfuCommand,
@@ -56,6 +57,15 @@ impl SfuConfig {
             candidate,
             secret: env_or("RCORD_VOICE_TOKEN_SECRET", ""),
         })
+    }
+
+    pub fn control_target(&self) -> SocketAddr {
+        let ip = match self.control_bind.ip() {
+            IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+            ip => ip,
+        };
+        SocketAddr::new(ip, self.control_bind.port())
     }
 }
 
@@ -127,9 +137,23 @@ pub async fn serve(
         jobs_tx,
     )));
     let mut buf = vec![0u8; RECEIVE_BUFFER];
+    let mut census = tokio::time::interval(LOAD_LOG_INTERVAL);
     loop {
         let deadline = tokio::time::Instant::from_std(engine.next_deadline(Instant::now()));
         tokio::select! {
+            _ = census.tick() => {
+                let load = engine.load();
+                if !load.idle || load.participants > 0 {
+                    info!(
+                        participants = load.participants,
+                        rooms = load.rooms,
+                        audio_routes = load.audio_routes,
+                        screen_routes = load.screen_routes,
+                        camera_routes = load.camera_routes,
+                        "SFU load"
+                    );
+                }
+            }
             received = socket.recv_from(&mut buf) => {
                 let (len, from) = match received {
                     Ok(datagram) => datagram,
@@ -276,6 +300,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_status_command_reaches_the_control_channel_on_the_loopback() {
+        let config = |control_bind: &str| SfuConfig {
+            bind: loopback(50_000),
+            control_bind: control_bind.parse().expect("control address"),
+            candidate: loopback(50_000),
+            secret: SECRET.into(),
+        };
+        assert_eq!(config("0.0.0.0:50001").control_target(), loopback(50_001));
+        assert_eq!(
+            config("10.0.0.2:50009").control_target(),
+            "10.0.0.2:50009".parse().expect("addr")
+        );
+        assert_eq!(
+            config("[::]:50001").control_target(),
+            "[::1]:50001".parse().expect("addr")
+        );
+    }
+
     async fn pump(socket: &UdpSocket, client: &mut SfuClient) -> bool {
         let started = Instant::now();
         let mut buf = vec![0u8; RECEIVE_BUFFER];
@@ -333,7 +376,8 @@ mod tests {
         assert_eq!(
             status,
             SfuReply::Status {
-                participants: Vec::new()
+                participants: Vec::new(),
+                rooms: Vec::new(),
             }
         );
 
@@ -354,8 +398,11 @@ mod tests {
                 session: None,
                 sdp,
                 subscriptions,
+                publications: Vec::new(),
                 mute: false,
                 deaf: false,
+                stream: false,
+                video: false,
             },
             Duration::from_secs(5),
         )
@@ -378,9 +425,15 @@ mod tests {
         )
         .await
         .expect("status");
-        let SfuReply::Status { participants } = status else {
+        let SfuReply::Status {
+            participants,
+            rooms,
+        } = status
+        else {
             panic!("expected a status");
         };
+        assert_eq!(rooms.len(), 1);
+        assert_eq!(rooms[0].channel_id, CHANNEL);
         assert_eq!(participants.len(), 1);
         assert_eq!(participants[0].user_id, alice);
         assert!(participants[0].connected);

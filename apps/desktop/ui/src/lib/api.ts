@@ -183,7 +183,18 @@ export type VoiceServer = {
   ice_servers: string[];
 };
 
-export type SfuSubscription = { mid: string; user_id: Id };
+export type VideoSource = "screen" | "camera";
+
+export type StreamQuality = "auto" | "720p30" | "1080p30";
+
+export type SfuSubscription = {
+  mid: string;
+  user_id: Id;
+  source?: VideoSource;
+  quality?: StreamQuality;
+};
+
+export type SfuPublication = { mid: string; source: VideoSource };
 
 export type SfuAnswer = { session: string; sdp: string | null };
 
@@ -192,7 +203,10 @@ export type SfuNegotiation = {
   session?: string | null;
   sdp?: string | null;
   subscriptions: SfuSubscription[];
+  publications?: SfuPublication[];
 };
+
+export type VoiceStreamPatch = { self_stream?: boolean; self_video?: boolean };
 
 export type VoiceModeration = {
   server_mute?: boolean;
@@ -594,20 +608,37 @@ export function leaveVoice(): Promise<void> {
 }
 
 export async function negotiateSfu(body: SfuNegotiation): Promise<SfuAnswer> {
-  const subscriptions = body.subscriptions.map((subscription) => ({
-    mid: subscription.mid,
-    user_id: idSegment(subscription.user_id),
-  }));
-  const answer = await request<SfuAnswer>("POST", "/voice/sfu", {
+  const subscriptions = body.subscriptions.map((subscription) =>
+    subscription.source === undefined
+      ? { mid: subscription.mid, user_id: idSegment(subscription.user_id) }
+      : {
+          mid: subscription.mid,
+          user_id: idSegment(subscription.user_id),
+          source: subscription.source,
+          quality: subscription.quality ?? "auto",
+        },
+  );
+  const payload: Record<string, unknown> = {
     token: body.token ?? null,
     session: body.session ?? null,
     sdp: body.sdp ?? null,
     subscriptions,
-  });
+  };
+  if (body.sdp && body.publications !== undefined) {
+    payload.publications = body.publications.map((publication) => ({
+      mid: publication.mid,
+      source: publication.source,
+    }));
+  }
+  const answer = await request<SfuAnswer>("POST", "/voice/sfu", payload);
   if (typeof answer.session !== "string") {
     throw new Error("Réponse du relais vocal illisible");
   }
   return { session: answer.session, sdp: typeof answer.sdp === "string" ? answer.sdp : null };
+}
+
+export function setVoiceStream(patch: VoiceStreamPatch): Promise<unknown> {
+  return request<unknown>("PATCH", "/voice/state", patch);
 }
 
 export function moderateVoice(guildId: Id, userId: Id, patch: VoiceModeration): Promise<unknown> {
