@@ -11,7 +11,7 @@ use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
-use rcord_db::repos::{instance, moderation, sessions, users};
+use rcord_db::repos::{instance, moderation, security, sessions, users};
 use rcord_proto::admin::{
     AdminGuild, AdminOverview, AdminPasswordReset, AdminUser, AdminUserPatch, AdminUserQuery,
     BackupReport, CreateInstanceInviteRequest, InstanceInvite, InstanceSettings,
@@ -335,6 +335,7 @@ pub async fn reset_password(
     if !users::set_password_hash(&state.db.pool, target, &hash).await? {
         return Err(AppError::NotFound);
     }
+    security::disable(&state.db.pool, target).await?;
     let revoked_sessions = cut_off(&state, target).await?;
     Ok(Json(RevokedSessions { revoked_sessions }))
 }

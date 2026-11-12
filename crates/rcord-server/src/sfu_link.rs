@@ -1,6 +1,5 @@
 use rcord_common::time::unix_now_secs;
 use rcord_proto::voice::{SfuCommand, SfuEnvelope, SfuReply, SFU_CONTROL_MAX_BYTES};
-use std::net::SocketAddr;
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -26,14 +25,14 @@ pub enum SfuError {
 type Delivery = (SfuCommand, Option<oneshot::Sender<Option<SfuReply>>>);
 
 pub struct SfuLink {
-    addr: Option<SocketAddr>,
+    addr: Option<String>,
     secret: String,
     health: Mutex<Option<(Instant, bool)>>,
     queue: OnceLock<mpsc::UnboundedSender<Delivery>>,
 }
 
 impl SfuLink {
-    pub fn new(addr: Option<SocketAddr>, secret: &str) -> Self {
+    pub fn new(addr: Option<String>, secret: &str) -> Self {
         Self {
             addr: addr.filter(|_| !secret.is_empty()),
             secret: secret.to_owned(),
@@ -72,16 +71,16 @@ impl SfuLink {
         )
     }
 
-    fn sender(&self, addr: SocketAddr) -> &mpsc::UnboundedSender<Delivery> {
+    fn sender(&self, addr: &str) -> &mpsc::UnboundedSender<Delivery> {
         self.queue.get_or_init(|| {
             let (sender, receiver) = mpsc::unbounded_channel();
-            tokio::spawn(deliver(addr, self.secret.clone(), receiver));
+            tokio::spawn(deliver(addr.to_owned(), self.secret.clone(), receiver));
             sender
         })
     }
 
     pub async fn request(&self, command: &SfuCommand) -> Result<SfuReply, SfuError> {
-        let addr = self.addr.ok_or(SfuError::Disabled)?;
+        let addr = self.addr.as_deref().ok_or(SfuError::Disabled)?;
         let (reply, answer) = oneshot::channel();
         let queued = self
             .sender(addr)
@@ -113,15 +112,15 @@ impl SfuLink {
     }
 
     pub fn notify(&self, command: SfuCommand) {
-        if let Some(addr) = self.addr {
+        if let Some(addr) = self.addr.as_deref() {
             let _ = self.sender(addr).send((command, None));
         }
     }
 }
 
-async fn deliver(addr: SocketAddr, secret: String, mut queue: mpsc::UnboundedReceiver<Delivery>) {
+async fn deliver(addr: String, secret: String, mut queue: mpsc::UnboundedReceiver<Delivery>) {
     while let Some((command, reply)) = queue.recv().await {
-        let outcome = exchange(addr, &secret, &command).await;
+        let outcome = exchange(&addr, &secret, &command).await;
         match (reply, outcome) {
             (Some(reply), outcome) => {
                 let _ = reply.send(outcome);
@@ -135,7 +134,7 @@ async fn deliver(addr: SocketAddr, secret: String, mut queue: mpsc::UnboundedRec
     }
 }
 
-async fn exchange(addr: SocketAddr, secret: &str, command: &SfuCommand) -> Option<SfuReply> {
+async fn exchange(addr: &str, secret: &str, command: &SfuCommand) -> Option<SfuReply> {
     let mut stream = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(addr))
         .await
         .ok()?
@@ -160,12 +159,17 @@ async fn exchange(addr: SocketAddr, secret: &str, command: &SfuCommand) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::SocketAddr;
     use tokio::net::TcpListener;
 
     const SECRET: &str = "0123456789abcdef0123456789abcdef";
 
     async fn answering(reply: SfuReply, secret: &'static str) -> SocketAddr {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+        answering_on("127.0.0.1:0", reply, secret).await
+    }
+
+    async fn answering_on(bind: &str, reply: SfuReply, secret: &'static str) -> SocketAddr {
+        let listener = TcpListener::bind(bind).await.expect("listener");
         let addr = listener.local_addr().expect("address");
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
@@ -190,7 +194,7 @@ mod tests {
     #[tokio::test]
     async fn requests_are_signed_and_replies_authenticated() {
         let addr = answering(SfuReply::Done { applied: true }, SECRET).await;
-        let link = SfuLink::new(Some(addr), SECRET);
+        let link = SfuLink::new(Some(addr.to_string()), SECRET);
         assert!(link.configured());
         assert_eq!(
             link.request(&SfuCommand::Status).await,
@@ -204,7 +208,7 @@ mod tests {
             "ffffffffffffffffffffffffffffffff",
         )
         .await;
-        let fooled = SfuLink::new(Some(forger), SECRET);
+        let fooled = SfuLink::new(Some(forger.to_string()), SECRET);
         assert_eq!(
             fooled.request(&SfuCommand::Status).await,
             Err(SfuError::Unreachable)
@@ -219,7 +223,7 @@ mod tests {
         )
         .await;
         assert_eq!(
-            SfuLink::new(Some(refusing), SECRET)
+            SfuLink::new(Some(refusing.to_string()), SECRET)
                 .request(&SfuCommand::Status)
                 .await,
             Err(SfuError::Refused("invalid_token".into()))
@@ -228,7 +232,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_unconfigured_or_absent_sfu_is_reported_as_such() {
-        let disabled = SfuLink::new(Some("127.0.0.1:9".parse().expect("addr")), "");
+        let disabled = SfuLink::new(Some("127.0.0.1:9".to_string()), "");
         assert!(!disabled.configured());
         assert_eq!(
             disabled.request(&SfuCommand::Status).await,
@@ -240,12 +244,28 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
         let addr = listener.local_addr().expect("address");
         drop(listener);
-        let absent = SfuLink::new(Some(addr), SECRET);
+        let absent = SfuLink::new(Some(addr.to_string()), SECRET);
         assert_eq!(
             absent.request(&SfuCommand::Status).await,
             Err(SfuError::Unreachable)
         );
         assert_eq!(absent.cached(), Some(false));
         assert!(!absent.reachable().await);
+    }
+
+    #[tokio::test]
+    async fn a_control_address_may_name_a_host_resolved_at_each_connection() {
+        let addr = answering_on("localhost:0", SfuReply::Done { applied: true }, SECRET).await;
+        let named = SfuLink::new(Some(format!("localhost:{}", addr.port())), SECRET);
+        assert!(named.configured());
+        assert_eq!(
+            named.request(&SfuCommand::Status).await,
+            Ok(SfuReply::Done { applied: true })
+        );
+        let unknown = SfuLink::new(Some("rcord-voice.invalid:50001".to_string()), SECRET);
+        assert_eq!(
+            unknown.request(&SfuCommand::Status).await,
+            Err(SfuError::Unreachable)
+        );
     }
 }

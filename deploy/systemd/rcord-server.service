@@ -1,17 +1,43 @@
 [Unit]
-Description=rcord API + gateway
+Description=rcord API and gateway
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
 User=rcord
+Group=rcord
 WorkingDirectory=/opt/rcord
-EnvironmentFile=/opt/rcord/.env
+EnvironmentFile=/etc/rcord/rcord.env
 ExecStart=/opt/rcord/rcord-server
 Restart=always
 RestartSec=2
 LimitNOFILE=65535
+StateDirectory=rcord
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target

@@ -1,10 +1,31 @@
 #!/usr/bin/env bash
 set -euo pipefail
-HOST="${1:?usage: deploy-pi.sh user@pi}"
+
+HOST="${1:?usage: deploy-pi.sh user@pi [--firewall]}"
+FIREWALL="${2:-}"
+if [[ -n "$FIREWALL" && "$FIREWALL" != "--firewall" ]]; then
+  echo "usage: deploy-pi.sh user@pi [--firewall]" >&2
+  exit 2
+fi
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-cross build --release --target aarch64-unknown-linux-gnu -p rcord-server -p rcord-voice
-scp "$ROOT/target/aarch64-unknown-linux-gnu/release/rcord-server" \
-    "$ROOT/target/aarch64-unknown-linux-gnu/release/rcord-voice" \
-    "$HOST:/opt/rcord/"
-scp -r "$ROOT/deploy/systemd" "$HOST:/tmp/rcord-systemd"
-ssh "$HOST" 'sudo cp /tmp/rcord-systemd/*.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl restart rcord-server rcord-voice'
+TARGET="$ROOT/target/aarch64-unknown-linux-gnu/release"
+STAGE="$(mktemp -d)"
+trap 'rm -rf -- "$STAGE"' EXIT
+
+cd "$ROOT"
+cross build --release --target aarch64-unknown-linux-gnu -p rcord-server -p rcord-voice -p rcord-cli
+(cd "$ROOT/apps/desktop/ui" && npm ci --no-audit --no-fund && npx vite build)
+
+mkdir -p "$STAGE/bin" "$STAGE/ui" "$STAGE/systemd"
+cp "$TARGET/rcord-server" "$TARGET/rcord-voice" "$TARGET/rcord-cli" "$STAGE/bin/"
+cp "$ROOT/tools/scripts/backup.sh" "$ROOT/tools/scripts/restore.sh" "$STAGE/bin/"
+cp -r "$ROOT/apps/desktop/ui/dist/." "$STAGE/ui/"
+cp "$ROOT"/deploy/systemd/*.service "$ROOT"/deploy/systemd/*.timer "$STAGE/systemd/"
+cp "$ROOT/deploy/caddy/Caddyfile" "$ROOT/deploy/rcord.env.example" "$ROOT/deploy/ufw-rules.sh" \
+  "$ROOT/deploy/install-pi.sh" "$ROOT/deploy/sysctl/99-rcord.conf" "$STAGE/"
+find "$STAGE" -type f \( -name '*.sh' -o -name '*.service' -o -name '*.timer' -o -name 'Caddyfile' \
+  -o -name '*.conf' -o -name '*.example' \) -exec sed -i 's/\r$//' {} +
+
+ssh "$HOST" 'rm -rf /tmp/rcord-deploy && mkdir -m 0700 /tmp/rcord-deploy'
+scp -r "$STAGE/." "$HOST:/tmp/rcord-deploy/"
+ssh -t "$HOST" "sudo bash /tmp/rcord-deploy/install-pi.sh $FIREWALL; status=\$?; rm -rf /tmp/rcord-deploy; exit \$status"

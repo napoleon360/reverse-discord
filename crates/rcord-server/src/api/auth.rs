@@ -1,5 +1,6 @@
 use crate::auth::password::{hash_password, verify_password};
-use crate::auth::{generate_token, session_expiry, AuthUser};
+use crate::auth::session::SessionContext;
+use crate::auth::{generate_token, AuthUser};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use axum::extract::State;
@@ -82,6 +83,7 @@ async fn dummy_hash() -> AppResult<String> {
 
 pub async fn register(
     State(state): State<AppState>,
+    context: SessionContext,
     Json(body): Json<RegisterRequest>,
 ) -> AppResult<Json<SessionResponse>> {
     if !valid_username(&body.username) || !valid_password(&body.password) {
@@ -128,11 +130,12 @@ pub async fn register(
         }
         None => users::insert(&state.db.pool, id, &body.username, &hash).await?,
     }
-    issue_session(&state, User::named(id, body.username)).await
+    issue_session(&state, User::named(id, body.username), &context).await
 }
 
 pub async fn login(
     State(state): State<AppState>,
+    context: SessionContext,
     Json(body): Json<LoginRequest>,
 ) -> AppResult<Json<SessionResponse>> {
     if !valid_username(&body.username) {
@@ -148,13 +151,15 @@ pub async fn login(
     let valid = verify_blocking(body.password, hash).await?;
     match user {
         Some(user) if valid => {
+            super::security::require_second_factor(&state, user.id, body.totp_code.as_deref())
+                .await?;
             let usable = instance::account(&state.db.pool, user.id)
                 .await?
                 .is_some_and(|flags| !flags.is_disabled && !flags.deleted);
             if !usable {
                 return Err(AppError::Forbidden);
             }
-            issue_session(&state, user).await
+            issue_session(&state, user, &context).await
         }
         _ => Err(AppError::Unauthorized),
     }
@@ -171,10 +176,27 @@ pub async fn logout(
     Ok("ok")
 }
 
-async fn issue_session(state: &AppState, user: User) -> AppResult<Json<SessionResponse>> {
+async fn issue_session(
+    state: &AppState,
+    user: User,
+    context: &SessionContext,
+) -> AppResult<Json<SessionResponse>> {
     let token = generate_token();
-    let expires = session_expiry(state.config.session_ttl_secs);
-    sessions::insert(&state.db.pool, &token, user.id, &expires).await?;
+    let now = AppState::now_secs() as i64;
+    let id = state.next_id().await;
+    sessions::insert(
+        &state.db.pool,
+        &sessions::NewSession {
+            id,
+            token: &token,
+            user_id: user.id,
+            user_agent: context.user_agent.as_deref(),
+            ip_addr: context.ip_addr.as_deref(),
+            created_at: now,
+            expires_at: now.saturating_add(state.config.session_ttl_secs),
+        },
+    )
+    .await?;
     Ok(Json(SessionResponse { token, user }))
 }
 

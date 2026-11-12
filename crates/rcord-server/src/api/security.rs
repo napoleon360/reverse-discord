@@ -1,0 +1,259 @@
+use super::account::{announce_revocation, bearer, require_password};
+use crate::auth::totp;
+use crate::auth::AuthUser;
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+use axum::extract::{Path, State};
+use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
+use axum::http::{HeaderMap, HeaderValue};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use rcord_db::repos::security::{self, TotpState};
+use rcord_db::repos::{export, sessions, users};
+use rcord_proto::admin::RevokedSessions;
+use rcord_proto::ids::{SessionId, UserId};
+use rcord_proto::security::{
+    SessionInfo, TotpDisableRequest, TotpEnableRequest, TotpEnabled, TotpSetup, TotpSetupRequest,
+    TotpStatus,
+};
+use std::time::Duration;
+
+const SESSION_LIMIT: u32 = 30;
+const SESSION_WINDOW: Duration = Duration::from_secs(60);
+const TOTP_LIMIT: u32 = 10;
+const TOTP_WINDOW: Duration = Duration::from_secs(300);
+const EXPORT_LIMIT: u32 = 5;
+const EXPORT_WINDOW: Duration = Duration::from_secs(600);
+const CODE_MAX_CHARS: usize = 64;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/auth/sessions",
+            get(list_sessions).delete(revoke_other_sessions),
+        )
+        .route("/auth/sessions/{session_id}", delete(revoke_session))
+        .route("/auth/totp/setup", post(setup_totp))
+        .route("/auth/totp/enable", post(enable_totp))
+        .route("/auth/totp/disable", post(disable_totp))
+        .route("/users/@me/export", get(export_data))
+}
+
+fn already_enabled() -> AppError {
+    AppError::BadRequest("two-factor authentication is already enabled".into())
+}
+
+async fn totp_of(state: &AppState, user_id: UserId) -> AppResult<TotpState> {
+    security::totp_state(&state.db.pool, user_id)
+        .await?
+        .ok_or(AppError::NotFound)
+}
+
+async fn accept_second_factor(
+    state: &AppState,
+    user_id: UserId,
+    totp_state: &TotpState,
+    code: &str,
+) -> AppResult<bool> {
+    let code = code.trim();
+    if code.is_empty() || code.chars().count() > CODE_MAX_CHARS {
+        return Ok(false);
+    }
+    if totp::is_totp_code(code) {
+        let Some(secret) = totp_state.secret.as_deref() else {
+            return Ok(false);
+        };
+        return match totp::verify(secret, code, AppState::now_secs()) {
+            Some(step) => Ok(security::claim_step(&state.db.pool, user_id, step as i64).await?),
+            None => Ok(false),
+        };
+    }
+    match totp::normalize_backup_code(code) {
+        Some(normalized) => {
+            Ok(security::consume_backup_code(&state.db.pool, user_id, &normalized).await?)
+        }
+        None => Ok(false),
+    }
+}
+
+pub(super) async fn require_second_factor(
+    state: &AppState,
+    user_id: UserId,
+    code: Option<&str>,
+) -> AppResult<()> {
+    let Some(totp_state) = security::totp_state(&state.db.pool, user_id).await? else {
+        return Ok(());
+    };
+    if !totp_state.enabled {
+        return Ok(());
+    }
+    let code = code
+        .map(str::trim)
+        .filter(|code| !code.is_empty())
+        .ok_or(AppError::MfaRequired)?;
+    if accept_second_factor(state, user_id, &totp_state, code).await? {
+        Ok(())
+    } else {
+        Err(AppError::MfaInvalid)
+    }
+}
+
+pub async fn list_sessions(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<Vec<SessionInfo>>> {
+    Ok(Json(
+        export::session_infos(&state.db.pool, user.id, user.session_id).await?,
+    ))
+}
+
+pub async fn revoke_session(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(session_id): Path<u64>,
+) -> AppResult<Json<RevokedSessions>> {
+    state.throttle(
+        &format!("session-revoke:{}", user.id),
+        SESSION_LIMIT,
+        SESSION_WINDOW,
+    )?;
+    let revoked =
+        sessions::revoke_by_id(&state.db.pool, user.id, SessionId::from_u64(session_id)).await?;
+    if !revoked {
+        return Err(AppError::NotFound);
+    }
+    announce_revocation(&state, user.id);
+    Ok(Json(RevokedSessions {
+        revoked_sessions: 1,
+    }))
+}
+
+pub async fn revoke_other_sessions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    user: AuthUser,
+) -> AppResult<Json<RevokedSessions>> {
+    state.throttle(
+        &format!("session-revoke:{}", user.id),
+        SESSION_LIMIT,
+        SESSION_WINDOW,
+    )?;
+    let token = bearer(&headers)?;
+    let revoked_sessions = sessions::revoke_others(&state.db.pool, user.id, token).await?;
+    if revoked_sessions > 0 {
+        announce_revocation(&state, user.id);
+    }
+    Ok(Json(RevokedSessions { revoked_sessions }))
+}
+
+pub async fn setup_totp(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<TotpSetupRequest>,
+) -> AppResult<Json<TotpSetup>> {
+    state.throttle(&format!("totp-setup:{}", user.id), TOTP_LIMIT, TOTP_WINDOW)?;
+    require_password(&state, user.id, body.password).await?;
+    if totp_of(&state, user.id).await?.enabled {
+        return Err(already_enabled());
+    }
+    let profile = users::find_by_id(&state.db.pool, user.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let secret = totp::generate_secret();
+    if !security::set_pending_secret(&state.db.pool, user.id, &secret).await? {
+        return Err(already_enabled());
+    }
+    let uri = totp::provisioning_uri(&secret, &profile.username);
+    Ok(Json(TotpSetup { secret, uri }))
+}
+
+pub async fn enable_totp(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    user: AuthUser,
+    Json(body): Json<TotpEnableRequest>,
+) -> AppResult<Json<TotpEnabled>> {
+    state.throttle(&format!("totp-enable:{}", user.id), TOTP_LIMIT, TOTP_WINDOW)?;
+    if !totp::is_totp_code(&body.code) {
+        return Err(AppError::BadRequest("code: 6 digits".into()));
+    }
+    let token = bearer(&headers)?.to_string();
+    let current = totp_of(&state, user.id).await?;
+    if current.enabled {
+        return Err(already_enabled());
+    }
+    let secret = current
+        .secret
+        .ok_or_else(|| AppError::BadRequest("call POST /auth/totp/setup before enabling".into()))?;
+    let step =
+        totp::verify(&secret, &body.code, AppState::now_secs()).ok_or(AppError::Forbidden)?;
+    let backup_codes = totp::generate_backup_codes();
+    let normalized: Vec<String> = backup_codes
+        .iter()
+        .filter_map(|code| totp::normalize_backup_code(code))
+        .collect();
+    if !security::enable(&state.db.pool, user.id, step as i64, &normalized).await? {
+        return Err(already_enabled());
+    }
+    let revoked_sessions = sessions::revoke_others(&state.db.pool, user.id, &token).await?;
+    if revoked_sessions > 0 {
+        announce_revocation(&state, user.id);
+    }
+    Ok(Json(TotpEnabled {
+        backup_codes,
+        revoked_sessions,
+    }))
+}
+
+pub async fn disable_totp(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<TotpDisableRequest>,
+) -> AppResult<Json<TotpStatus>> {
+    state.throttle(
+        &format!("totp-disable:{}", user.id),
+        TOTP_LIMIT,
+        TOTP_WINDOW,
+    )?;
+    let current = totp_of(&state, user.id).await?;
+    if !current.enabled {
+        return Err(AppError::BadRequest(
+            "two-factor authentication is not enabled".into(),
+        ));
+    }
+    require_password(&state, user.id, body.password).await?;
+    if !accept_second_factor(&state, user.id, &current, &body.code).await? {
+        return Err(AppError::Forbidden);
+    }
+    security::disable(&state.db.pool, user.id).await?;
+    Ok(Json(TotpStatus {
+        totp_enabled: false,
+    }))
+}
+
+pub async fn export_data(State(state): State<AppState>, user: AuthUser) -> AppResult<Response> {
+    state.throttle(&format!("export:{}", user.id), EXPORT_LIMIT, EXPORT_WINDOW)?;
+    let exported = export::collect(
+        &state.db.pool,
+        user.id,
+        user.session_id,
+        AppState::now_secs() as i64,
+    )
+    .await?
+    .ok_or(AppError::NotFound)?;
+    let body = serde_json::to_vec_pretty(&exported).map_err(anyhow::Error::from)?;
+    let disposition = format!("attachment; filename=\"rcord-export-{}.json\"", user.id);
+    let mut response = body.into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    headers.insert(
+        CONTENT_DISPOSITION,
+        HeaderValue::from_str(&disposition).map_err(anyhow::Error::from)?,
+    );
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(response)
+}

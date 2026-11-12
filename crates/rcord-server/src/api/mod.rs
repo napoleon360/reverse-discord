@@ -14,6 +14,7 @@ pub mod reactions;
 pub mod read_states;
 pub mod roles;
 pub mod search;
+pub mod security;
 pub mod uploads;
 pub mod users;
 pub mod voice;

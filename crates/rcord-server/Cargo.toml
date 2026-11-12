@@ -13,6 +13,7 @@ chrono.workspace = true
 futures-util.workspace = true
 gif.workspace = true
 hex.workspace = true
+hmac.workspace = true
 image.workspace = true
 rand.workspace = true
 rcord-common.workspace = true
@@ -20,6 +21,7 @@ rcord-db.workspace = true
 rcord-proto.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha1.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
@@ -32,3 +34,4 @@ uuid.workspace = true
 rcord-voice = { path = "../rcord-voice" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio-tungstenite.workspace = true
+tracing-subscriber.workspace = true

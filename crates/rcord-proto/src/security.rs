@@ -1,0 +1,214 @@
+use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, SessionId, UserId};
+use crate::rest::User;
+use serde::{Deserialize, Serialize};
+
+pub const MFA_REQUIRED: &str = "mfa_required";
+pub const MFA_INVALID: &str = "mfa_invalid";
+pub const MFA_REQUIRED_CODE: i32 = 40011;
+pub const MFA_INVALID_CODE: i32 = 40012;
+pub const TOTP_DIGITS: u32 = 6;
+pub const TOTP_PERIOD_SECS: u64 = 30;
+pub const TOTP_ISSUER: &str = "rcord";
+pub const BACKUP_CODE_COUNT: usize = 8;
+pub const EXPORT_FORMAT: &str = "rcord-export";
+pub const EXPORT_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    pub id: SessionId,
+    pub user_agent: Option<String>,
+    pub ip_addr: Option<String>,
+    pub created_at: i64,
+    pub last_seen_at: i64,
+    pub expires_at: i64,
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TotpSetupRequest {
+    pub password: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TotpSetup {
+    pub secret: String,
+    pub uri: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TotpEnableRequest {
+    pub code: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TotpEnabled {
+    pub backup_codes: Vec<String>,
+    pub revoked_sessions: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TotpDisableRequest {
+    pub password: String,
+    pub code: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TotpStatus {
+    pub totp_enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedAccount {
+    pub created_at: String,
+    pub is_instance_admin: bool,
+    pub totp_enabled: bool,
+    pub storage_used_bytes: i64,
+    pub storage_quota_bytes: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedGuild {
+    pub id: GuildId,
+    pub name: String,
+    pub owner: bool,
+    pub nick: Option<String>,
+    pub joined_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedRelationship {
+    pub user_id: UserId,
+    pub username: String,
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedMessage {
+    pub id: MessageId,
+    pub guild_id: GuildId,
+    pub channel_id: ChannelId,
+    pub channel_name: String,
+    pub content: String,
+    pub reply_to: Option<MessageId>,
+    pub edited: bool,
+    pub pinned: bool,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedDmMessage {
+    pub id: MessageId,
+    pub dm_id: ChannelId,
+    pub content: String,
+    pub reply_to: Option<MessageId>,
+    pub edited: bool,
+    pub pinned: bool,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedAttachment {
+    pub id: AttachmentId,
+    pub message_id: Option<MessageId>,
+    pub dm_message_id: Option<MessageId>,
+    pub filename: String,
+    pub content_type: Option<String>,
+    pub size_bytes: i64,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataExport {
+    pub format: String,
+    pub version: u32,
+    pub generated_at: i64,
+    pub profile: User,
+    pub account: ExportedAccount,
+    pub guilds: Vec<ExportedGuild>,
+    pub relationships: Vec<ExportedRelationship>,
+    pub messages: Vec<ExportedMessage>,
+    pub dm_messages: Vec<ExportedDmMessage>,
+    pub attachments: Vec<ExportedAttachment>,
+    pub sessions: Vec<SessionInfo>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn session_and_totp_bodies_have_stable_json_shapes() {
+        let session = SessionInfo {
+            id: SessionId::from_u64(42),
+            user_agent: Some("Mozilla/5.0".into()),
+            ip_addr: Some("203.0.113.0/24".into()),
+            created_at: 10,
+            last_seen_at: 20,
+            expires_at: 30,
+            current: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&session).expect("session"),
+            json!({
+                "id": "42",
+                "user_agent": "Mozilla/5.0",
+                "ip_addr": "203.0.113.0/24",
+                "created_at": 10,
+                "last_seen_at": 20,
+                "expires_at": 30,
+                "current": true
+            })
+        );
+        let enabled = TotpEnabled {
+            backup_codes: vec!["abcd-efgh-ijkl-mnop".into()],
+            revoked_sessions: 2,
+        };
+        assert_eq!(
+            serde_json::to_value(&enabled).expect("enabled"),
+            json!({ "backup_codes": ["abcd-efgh-ijkl-mnop"], "revoked_sessions": 2 })
+        );
+        let disable: TotpDisableRequest =
+            serde_json::from_value(json!({ "password": "p", "code": "123456" }))
+                .expect("disable body");
+        assert_eq!(disable.code, "123456");
+        assert_eq!(
+            serde_json::to_value(TotpStatus {
+                totp_enabled: false
+            })
+            .expect("status"),
+            json!({ "totp_enabled": false })
+        );
+    }
+
+    #[test]
+    fn exported_messages_write_identifiers_as_strings() {
+        let message = ExportedMessage {
+            id: MessageId::from_u64(7),
+            guild_id: GuildId::from_u64(1),
+            channel_id: ChannelId::from_u64(2),
+            channel_name: "general".into(),
+            content: "bonjour".into(),
+            reply_to: None,
+            edited: false,
+            pinned: true,
+            created_at: "2026-11-12 03:00:00".into(),
+        };
+        let value = serde_json::to_value(&message).expect("message");
+        assert_eq!(value["id"], "7");
+        assert_eq!(value["guild_id"], "1");
+        assert_eq!(value["reply_to"], serde_json::Value::Null);
+        let attachment = ExportedAttachment {
+            id: AttachmentId::from_u64(9),
+            message_id: Some(MessageId::from_u64(7)),
+            dm_message_id: None,
+            filename: "plan.png".into(),
+            content_type: Some("image/png".into()),
+            size_bytes: 12,
+            created_at: "2026-11-12 03:00:00".into(),
+        };
+        let value = serde_json::to_value(&attachment).expect("attachment");
+        assert_eq!(value["message_id"], "7");
+        assert_eq!(value["dm_message_id"], serde_json::Value::Null);
+    }
+}

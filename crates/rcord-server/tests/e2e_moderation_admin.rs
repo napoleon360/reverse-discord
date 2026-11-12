@@ -1832,7 +1832,8 @@ async fn purges_and_backups_keep_only_what_the_database_references() {
         .await
         .expect("age the orphan");
     sqlx::query(
-        "INSERT INTO sessions (token, user_id, expires_at) VALUES ('perime', ?, '2000-01-01 00:00:00')",
+        "INSERT INTO sessions (id, token_hash, user_id, created_at, last_seen_at, expires_at)
+         VALUES (1, lower(hex(randomblob(32))), ?, 946684800, 946684800, 946684800)",
     )
     .bind(alice.id.as_u64() as i64)
     .execute(pool)

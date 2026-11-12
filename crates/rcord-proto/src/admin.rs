@@ -243,6 +243,8 @@ pub struct Account {
     pub storage_used_bytes: i64,
     pub storage_quota_bytes: Option<i64>,
     pub max_file_bytes: i64,
+    #[serde(default)]
+    pub totp_enabled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

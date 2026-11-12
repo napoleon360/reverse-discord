@@ -1,5 +1,5 @@
 use crate::api;
-use crate::config::Config;
+use crate::config::{Config, HttpPolicy};
 use crate::gateway;
 use crate::maintenance;
 use crate::metrics;
@@ -9,8 +9,8 @@ use axum::routing::get;
 use axum::Router;
 use rcord_db::Db;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use tokio::net::TcpListener;
-use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 use tracing::{info, warn};
 
@@ -22,10 +22,12 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
         warn!("RCORD_VOICE_TOKEN_SECRET is not set: POST /voice/join returns no SFU credentials");
     }
 
+    let http = Arc::new(HttpPolicy::from_env()?);
     let db = Db::connect(&config.database_url).await?;
     let initial_admin = std::env::var(maintenance::INITIAL_ADMIN_VAR).ok();
     maintenance::promote_initial_admin(&db.pool, initial_admin.as_deref()).await?;
-    let state = AppState::new(db, config.clone());
+    let mut state = AppState::new(db, config.clone());
+    state.http = http;
     tokio::spawn(gateway::voice_state::sweep_orphans(state.clone()));
     tokio::spawn(maintenance::run_periodic(state.clone()));
     let app = router(state);
@@ -51,9 +53,11 @@ fn api_routes() -> Router<AppState> {
         .merge(api::read_states::routes())
         .merge(api::roles::routes())
         .merge(api::search::routes())
+        .merge(api::security::routes())
 }
 
 pub fn router(state: AppState) -> Router {
+    let http = Arc::clone(&state.http);
     Router::new()
         .route("/health", get(health))
         .route("/metrics", get(metrics::handler))
@@ -65,8 +69,12 @@ pub fn router(state: AppState) -> Router {
         ))
         .with_state(state)
         .layer(axum::middleware::from_fn(metrics::track_requests))
-        .layer(TraceLayer::new_for_http())
-        .layer(CorsLayer::permissive())
+        .layer(TraceLayer::new_for_http().make_span_with(middleware::request_log::request_span))
+        .layer(middleware::security_headers::cors_layer(&http))
+        .layer(axum::middleware::from_fn_with_state(
+            http,
+            middleware::security_headers::apply,
+        ))
         .layer(axum::middleware::from_fn(
             middleware::request_log::log_requests,
         ))

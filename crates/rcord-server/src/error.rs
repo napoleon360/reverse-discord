@@ -1,6 +1,7 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use rcord_proto::security::{MFA_INVALID, MFA_INVALID_CODE, MFA_REQUIRED, MFA_REQUIRED_CODE};
 use rcord_proto::ProtoError;
 
 #[derive(Debug, thiserror::Error)]
@@ -13,6 +14,10 @@ pub enum AppError {
     BadRequest(String),
     #[error("unauthorized")]
     Unauthorized,
+    #[error("second factor required")]
+    MfaRequired,
+    #[error("invalid second factor")]
+    MfaInvalid,
     #[error("forbidden")]
     Forbidden,
     #[error("not found")]
@@ -31,6 +36,14 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, err) = match &self {
             AppError::Unauthorized => (StatusCode::UNAUTHORIZED, ProtoError::unauthorized()),
+            AppError::MfaRequired => (
+                StatusCode::UNAUTHORIZED,
+                ProtoError::new(MFA_REQUIRED_CODE, MFA_REQUIRED),
+            ),
+            AppError::MfaInvalid => (
+                StatusCode::UNAUTHORIZED,
+                ProtoError::new(MFA_INVALID_CODE, MFA_INVALID),
+            ),
             AppError::Forbidden => (StatusCode::FORBIDDEN, ProtoError::forbidden()),
             AppError::NotFound => (StatusCode::NOT_FOUND, ProtoError::not_found()),
             AppError::PayloadTooLarge => (

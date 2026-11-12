@@ -23,7 +23,8 @@ const GUILD: GuildId = GuildId::from_u64(100);
 const GENERAL: ChannelId = ChannelId::from_u64(110);
 const LOBBY: ChannelId = ChannelId::from_u64(111);
 const MODERATORS: RoleId = RoleId::from_u64(120);
-const FAR_FUTURE: &str = "2999-01-01 00:00:00";
+const FAR_FUTURE: i64 = 32_472_144_000;
+const LONG_AGO: i64 = 946_684_800;
 
 static LEGACY: Migrator = sqlx::migrate!("./migrations");
 
@@ -67,6 +68,23 @@ async fn seeded() -> SqlitePool {
         .await
         .expect("member");
     pool
+}
+
+async fn open_session(pool: &SqlitePool, id: u64, token: &str, user_id: UserId, expires_at: i64) {
+    sessions::insert(
+        pool,
+        &sessions::NewSession {
+            id: Snowflake::from_u64(id),
+            token,
+            user_id,
+            user_agent: None,
+            ip_addr: None,
+            created_at: LONG_AGO,
+            expires_at,
+        },
+    )
+    .await
+    .expect("session");
 }
 
 fn upload(id: u64, uploader: UserId, size_bytes: i64) -> StoredAttachment {
@@ -198,9 +216,13 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
         .await
         .expect("legacy attachment");
     }
-    sessions::insert(&legacy_pool, "jeton-ancien", MEMBER, FAR_FUTURE)
-        .await
-        .expect("legacy session");
+    sqlx::query(
+        "INSERT INTO sessions (token, user_id, expires_at) VALUES ('jeton-ancien', ?, '2999-01-01 00:00:00')",
+    )
+    .bind(MEMBER.as_u64() as i64)
+    .execute(&legacy_pool)
+    .await
+    .expect("legacy session");
     legacy_pool.close().await;
 
     let db = Db::connect(&url_of(&database))
@@ -211,8 +233,8 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
         .fetch_one(pool)
         .await
         .expect("applied version");
-    assert_eq!(version, 11);
-    assert_eq!(crate::pool::latest_migration(), 11);
+    assert_eq!(version, 12);
+    assert_eq!(crate::pool::latest_migration(), 12);
     assert_eq!(used_storage(pool, MEMBER).await, 1_750);
     assert_eq!(used_storage(pool, OWNER).await, 0);
     let flags = instance::account(pool, MEMBER)
@@ -240,8 +262,13 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
         sessions::user_id_for_token(pool, "jeton-ancien")
             .await
             .expect("session"),
-        Some(MEMBER)
+        None
     );
+    let (remaining_sessions,) = sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM sessions")
+        .fetch_one(pool)
+        .await
+        .expect("sessions after 0012");
+    assert_eq!(remaining_sessions, 0);
     assert_eq!(
         instance::settings(pool).await.expect("settings"),
         InstanceSettings::default()
@@ -260,7 +287,7 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
     let name = backups[0]
         .file_name()
         .map(|n| n.to_string_lossy().into_owned());
-    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0010-to-0011-")));
+    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0010-to-0012-")));
     let saved = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(SqliteConnectOptions::from_str(&url_of(&backups[0])).expect("backup options"))
@@ -618,14 +645,10 @@ async fn bulk_deletion_and_author_purge_remove_only_their_messages() {
 #[tokio::test]
 async fn sessions_can_be_revoked_except_one_and_purged() {
     let pool = seeded().await;
-    for token in ["a", "b", "c"] {
-        sessions::insert(&pool, token, MEMBER, FAR_FUTURE)
-            .await
-            .expect("session");
+    for (id, token) in [(1, "a"), (2, "b"), (3, "c")] {
+        open_session(&pool, id, token, MEMBER, FAR_FUTURE).await;
     }
-    sessions::insert(&pool, "vieux", MEMBER, "2000-01-01 00:00:00")
-        .await
-        .expect("expired session");
+    open_session(&pool, 4, "vieux", MEMBER, LONG_AGO).await;
     assert_eq!(
         sessions::revoke_others(&pool, MEMBER, "a")
             .await
@@ -797,9 +820,7 @@ async fn deleting_an_account_keeps_messages_under_a_tombstone() {
     attachments::insert_pending(&pool, &upload(1_200, MEMBER, 10))
         .await
         .expect("pending upload");
-    sessions::insert(&pool, "jeton", MEMBER, FAR_FUTURE)
-        .await
-        .expect("session");
+    open_session(&pool, 1, "jeton", MEMBER, FAR_FUTURE).await;
     let deleted = instance::delete_account(&pool, MEMBER, "deleted:2", "Utilisateur supprimé", 5)
         .await
         .expect("member deletion");

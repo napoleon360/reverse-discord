@@ -19,7 +19,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use rand::RngCore;
 use rcord_db::repos::instance::{self, AccountDeletion};
-use rcord_db::repos::{sessions, users};
+use rcord_db::repos::{security, sessions, users};
 use rcord_proto::admin::{
     Account, ChangePasswordRequest, DeleteAccountRequest, InstanceInfo, RevokedSessions,
     AVATAR_MAX_BYTES, AVATAR_MAX_EDGE, DELETED_USER_NAME,
@@ -72,7 +72,7 @@ pub(crate) fn announce_revocation(state: &AppState, user_id: UserId) {
     ));
 }
 
-fn bearer(headers: &HeaderMap) -> AppResult<&str> {
+pub(super) fn bearer(headers: &HeaderMap) -> AppResult<&str> {
     headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -80,7 +80,11 @@ fn bearer(headers: &HeaderMap) -> AppResult<&str> {
         .ok_or(AppError::Unauthorized)
 }
 
-async fn require_password(state: &AppState, user_id: UserId, password: String) -> AppResult<()> {
+pub(super) async fn require_password(
+    state: &AppState,
+    user_id: UserId,
+    password: String,
+) -> AppResult<()> {
     let hash = users::password_hash(&state.db.pool, user_id)
         .await?
         .ok_or(AppError::Unauthorized)?;
@@ -176,6 +180,9 @@ pub async fn account(State(state): State<AppState>, user: AuthUser) -> AppResult
         .await?
         .ok_or(AppError::NotFound)?;
     let settings = instance::settings(&state.db.pool).await?;
+    let totp_enabled = security::totp_state(&state.db.pool, user.id)
+        .await?
+        .is_some_and(|totp| totp.enabled);
     Ok(Json(Account {
         user: profile,
         is_instance_admin: flags.is_instance_admin,
@@ -184,6 +191,7 @@ pub async fn account(State(state): State<AppState>, user: AuthUser) -> AppResult
             .storage_quota_bytes
             .or(settings.default_storage_quota_bytes),
         max_file_bytes: settings.max_file_bytes,
+        totp_enabled,
     }))
 }
 

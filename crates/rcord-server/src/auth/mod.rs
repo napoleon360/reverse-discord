@@ -1,16 +1,20 @@
 pub mod password;
 pub mod session;
+pub mod totp;
 
-use crate::error::{AppError, AppResult};
+use crate::error::AppError;
 use crate::state::AppState;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use rcord_db::repos::sessions;
-use rcord_proto::ids::UserId;
+use rcord_proto::ids::{SessionId, UserId};
+
+pub const ACTIVITY_INTERVAL_SECS: i64 = 60;
 
 #[derive(Clone, Copy)]
 pub struct AuthUser {
     pub id: UserId,
+    pub session_id: SessionId,
 }
 
 impl FromRequestParts<AppState> for AuthUser {
@@ -28,10 +32,25 @@ impl FromRequestParts<AppState> for AuthUser {
         let token = header
             .strip_prefix("Bearer ")
             .ok_or(AppError::Unauthorized)?;
-        let id = sessions::user_id_for_token(&state.db.pool, token)
+        let session = sessions::authenticate(&state.db.pool, token)
             .await?
             .ok_or(AppError::Unauthorized)?;
-        Ok(AuthUser { id })
+        record_activity(state, session.session_id, session.last_seen_at).await;
+        Ok(AuthUser {
+            id: session.user_id,
+            session_id: session.session_id,
+        })
+    }
+}
+
+pub async fn record_activity(state: &AppState, session_id: SessionId, last_seen_at: i64) {
+    let now = AppState::now_secs() as i64;
+    let stale_before = now - ACTIVITY_INTERVAL_SECS;
+    if last_seen_at >= stale_before {
+        return;
+    }
+    if let Err(error) = sessions::touch(&state.db.pool, session_id, now, stale_before).await {
+        tracing::debug!(%error, "session activity not recorded");
     }
 }
 
@@ -40,16 +59,4 @@ pub fn generate_token() -> String {
     let mut bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut bytes);
     hex::encode(bytes)
-}
-
-pub fn session_expiry(ttl_secs: i64) -> String {
-    (chrono::Utc::now() + chrono::Duration::seconds(ttl_secs))
-        .format("%Y-%m-%d %H:%M:%S")
-        .to_string()
-}
-
-#[allow(dead_code)]
-pub async fn _touch_session(state: &AppState) -> AppResult<()> {
-    let _ = state;
-    Ok(())
 }
