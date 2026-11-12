@@ -1,12 +1,21 @@
+mod fixture;
+mod http;
+mod rest;
+mod voice;
+
 use anyhow::Context;
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use futures_util::{Sink, SinkExt, StreamExt};
-use rcord_client_core::api::RestClient;
+use http::{Http, Tally};
 use rcord_common::time::unix_now_ms;
 use rcord_proto::gateway::{GatewayFrame, Identify, Opcode};
-use rcord_proto::rest::ChannelType;
+use rcord_proto::ids::ChannelId;
+use rcord_proto::rest::{Channel, ChannelType, Guild, SessionResponse};
+use reqwest::Method;
+use serde_json::json;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::{interval_at, Instant, Interval, MissedTickBehavior};
@@ -24,11 +33,13 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const DRAIN_DELAY: Duration = Duration::from_secs(1);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
+static EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
+
 #[derive(Parser)]
 struct Args {
-    #[arg(long, default_value = "ws://127.0.0.1:8080/gateway")]
+    #[arg(long, global = true, default_value = "ws://127.0.0.1:8080/gateway")]
     url: String,
-    #[arg(long, default_value = "http://127.0.0.1:8080")]
+    #[arg(long, global = true, default_value = "http://127.0.0.1:8080")]
     api: String,
     #[arg(long, default_value_t = 10)]
     clients: usize,
@@ -38,6 +49,18 @@ struct Args {
     interval_ms: u64,
     #[arg(long, default_value_t = 15)]
     connect_timeout_secs: u64,
+    #[arg(long)]
+    state: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    Setup(fixture::SetupArgs),
+    Seed(fixture::SeedArgs),
+    Rest(rest::RestArgs),
+    Voice(voice::VoiceArgs),
 }
 
 #[derive(Default)]
@@ -45,18 +68,25 @@ struct Stats {
     established: AtomicUsize,
     failed: AtomicUsize,
     throttled: AtomicUsize,
-    handshake_ms: Mutex<Vec<u64>>,
-    delivery_ms: Mutex<Vec<u64>>,
+    handshake_us: Mutex<Vec<u64>>,
+    delivery_us: Mutex<Vec<u64>>,
 }
 
-fn record(samples: &Mutex<Vec<u64>>, value: u64) {
+pub(crate) fn monotonic_us() -> u64 {
+    EPOCH
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_micros() as u64
+}
+
+pub(crate) fn record(samples: &Mutex<Vec<u64>>, value: u64) {
     samples
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .push(value);
 }
 
-fn sorted(samples: &Mutex<Vec<u64>>) -> Vec<u64> {
+pub(crate) fn sorted(samples: &Mutex<Vec<u64>>) -> Vec<u64> {
     let mut values = samples
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -65,7 +95,7 @@ fn sorted(samples: &Mutex<Vec<u64>>) -> Vec<u64> {
     values
 }
 
-fn percentile(sorted: &[u64], fraction: f64) -> Option<u64> {
+pub(crate) fn percentile(sorted: &[u64], fraction: f64) -> Option<u64> {
     if sorted.is_empty() {
         return None;
     }
@@ -73,8 +103,42 @@ fn percentile(sorted: &[u64], fraction: f64) -> Option<u64> {
     sorted.get(rank.clamp(1, sorted.len()) - 1).copied()
 }
 
-fn millis(value: Option<u64>) -> String {
+pub(crate) fn millis(value: Option<u64>) -> String {
     value.map_or_else(|| "n/a".to_string(), |ms| format!("{ms} ms"))
+}
+
+pub(crate) fn precise(micros: Option<u64>) -> String {
+    micros.map_or_else(
+        || "n/a".to_string(),
+        |us| format!("{:.3} ms", us as f64 / 1000.0),
+    )
+}
+
+pub(crate) fn distribution(label: &str, sorted: &[u64]) -> String {
+    format!(
+        "{label}: n={}, p50 {}, p95 {}, p99 {}, max {}",
+        sorted.len(),
+        precise(percentile(sorted, 0.50)),
+        precise(percentile(sorted, 0.95)),
+        precise(percentile(sorted, 0.99)),
+        precise(sorted.last().copied())
+    )
+}
+
+pub(crate) fn distribution_json(sorted: &[u64]) -> serde_json::Value {
+    let mean = if sorted.is_empty() {
+        None
+    } else {
+        Some(sorted.iter().sum::<u64>() / sorted.len() as u64)
+    };
+    json!({
+        "count": sorted.len(),
+        "p50_us": percentile(sorted, 0.50),
+        "p95_us": percentile(sorted, 0.95),
+        "p99_us": percentile(sorted, 0.99),
+        "max_us": sorted.last(),
+        "mean_us": mean,
+    })
 }
 
 fn heartbeat_period(hello: &GatewayFrame) -> Duration {
@@ -203,12 +267,12 @@ async fn one_client(
                         match frame.t.as_deref() {
                             Some("READY") => {
                                 stats.established.fetch_add(1, Ordering::Relaxed);
-                                record(&stats.handshake_ms, started.elapsed().as_millis() as u64);
+                                record(&stats.handshake_us, started.elapsed().as_micros() as u64);
                             }
                             Some("MESSAGE_CREATE") => {
                                 if let Some(sent_at) = probe_sent_at(&frame) {
-                                    let latency = unix_now_ms().saturating_sub(sent_at);
-                                    record(&stats.delivery_ms, latency);
+                                    let latency = monotonic_us().saturating_sub(sent_at);
+                                    record(&stats.delivery_us, latency);
                                 }
                             }
                             _ => {}
@@ -223,6 +287,50 @@ async fn one_client(
     Ok(())
 }
 
+pub(crate) struct Fleet {
+    stats: Arc<Stats>,
+    stop: watch::Sender<bool>,
+    handles: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Fleet {
+    pub(crate) fn launch(url: &str, tokens: &[String], clients: usize) -> Self {
+        let stats = Arc::new(Stats::default());
+        let (stop, stop_rx) = watch::channel(false);
+        let mut handles = Vec::with_capacity(clients);
+        for index in 0..clients {
+            let url = url.to_string();
+            let token = tokens[index % tokens.len()].clone();
+            let stats = stats.clone();
+            let stop = stop_rx.clone();
+            handles.push(tokio::spawn(async move {
+                if let Err(error) = one_client(&url, &token, &stats, stop).await {
+                    stats.failed.fetch_add(1, Ordering::Relaxed);
+                    warn!(index, %error, "client failed");
+                }
+            }));
+        }
+        Self {
+            stats,
+            stop,
+            handles,
+        }
+    }
+
+    pub(crate) async fn settle(&self, clients: usize, timeout: Duration) -> usize {
+        wait_for_clients(&self.stats, clients, timeout).await;
+        self.stats.established.load(Ordering::Relaxed)
+    }
+
+    pub(crate) async fn shutdown(self) -> Arc<Stats> {
+        let _ = self.stop.send(true);
+        for handle in self.handles {
+            let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, handle).await;
+        }
+        self.stats
+    }
+}
+
 async fn wait_for_clients(stats: &Stats, clients: usize, timeout: Duration) {
     let deadline = Instant::now() + timeout;
     loop {
@@ -235,100 +343,178 @@ async fn wait_for_clients(stats: &Stats, clients: usize, timeout: Duration) {
     }
 }
 
-fn print_report(stats: &Stats, clients: usize, probes_sent: usize) {
-    let established = stats.established.load(Ordering::Relaxed);
-    let handshake = sorted(&stats.handshake_ms);
-    let delivery = sorted(&stats.delivery_ms);
-    println!("connections established: {established}/{clients}");
-    println!(
-        "connections failed: {}",
-        stats.failed.load(Ordering::Relaxed)
-    );
-    println!(
-        "connection attempts throttled (HTTP 429) and retried: {}",
-        stats.throttled.load(Ordering::Relaxed)
-    );
-    println!(
-        "handshake latency: p50 {}, p95 {}",
-        millis(percentile(&handshake, 0.50)),
-        millis(percentile(&handshake, 0.95))
-    );
-    println!(
-        "probe messages sent: {probes_sent}, deliveries received: {}/{}",
-        delivery.len(),
-        probes_sent * established
-    );
-    println!(
-        "delivery latency: p50 {}, p95 {}",
-        millis(percentile(&delivery, 0.50)),
-        millis(percentile(&delivery, 0.95))
-    );
+struct Campaign {
+    clients: usize,
+    probes_sent: usize,
+    ramp_up_ms: u64,
+    posts: Tally,
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    rcord_common::logging::init();
-    let args = Args::parse();
-    info!(clients = args.clients, url = %args.url, api = %args.api, "starting loadtest");
+fn print_report(stats: &Stats, campaign: &Campaign) {
+    let established = stats.established.load(Ordering::Relaxed);
+    let failed = stats.failed.load(Ordering::Relaxed);
+    let throttled = stats.throttled.load(Ordering::Relaxed);
+    let handshake = sorted(&stats.handshake_us);
+    let delivery = sorted(&stats.delivery_us);
+    let expected = campaign.probes_sent * established;
+    let posts = campaign.posts.sorted();
+    println!(
+        "connections established: {established}/{}",
+        campaign.clients
+    );
+    println!("connections failed: {failed}");
+    println!("connection attempts throttled (HTTP 429) and retried: {throttled}");
+    println!(
+        "ramp-up until every client is identified: {}",
+        millis(Some(campaign.ramp_up_ms))
+    );
+    println!("{}", distribution("handshake latency", &handshake));
+    println!(
+        "probe messages sent: {}, deliveries received: {}/{expected}",
+        campaign.probes_sent,
+        delivery.len()
+    );
+    println!("{}", distribution("delivery latency", &delivery));
+    println!(
+        "{} (throttled {}, failed {})",
+        distribution("probe POST latency", &posts),
+        campaign.posts.throttled,
+        campaign.posts.failed
+    );
+    let summary = json!({
+        "mode": "gateway",
+        "clients": campaign.clients,
+        "established": established,
+        "failed": failed,
+        "throttled_connects": throttled,
+        "ramp_up_ms": campaign.ramp_up_ms,
+        "probes_sent": campaign.probes_sent,
+        "deliveries": delivery.len(),
+        "deliveries_expected": expected,
+        "handshake": distribution_json(&handshake),
+        "delivery": distribution_json(&delivery),
+        "post": distribution_json(&posts),
+        "post_throttled": campaign.posts.throttled,
+        "post_failed": campaign.posts.failed,
+    });
+    println!("summary {summary}");
+}
 
+async fn standalone_target(http: &Http) -> anyhow::Result<(Vec<String>, ChannelId)> {
     let stamp = unix_now_ms();
     let username = format!("loadtest_{stamp}_{}", std::process::id() % 100_000);
     let password = format!("lt-{stamp}-{}-probe", std::process::id());
-    let mut api = RestClient::new(args.api.clone());
-    let session = api
-        .register(&username, &password)
+    let session: SessionResponse = serde_json::from_value(
+        http.expect(
+            Method::POST,
+            "/auth/register",
+            None,
+            Some(&json!({ "username": username, "password": password })),
+        )
         .await
-        .context("registering the loadtest user")?;
-    let guild = api.create_guild("loadtest").await?;
-    let channel = api
-        .list_channels(guild.id)
-        .await?
+        .context("registering the loadtest user")?,
+    )?;
+    let guild: Guild = serde_json::from_value(
+        http.expect(
+            Method::POST,
+            "/guilds",
+            Some(&session.token),
+            Some(&json!({ "name": "loadtest" })),
+        )
+        .await?,
+    )?;
+    let channels: Vec<Channel> = serde_json::from_value(
+        http.expect(
+            Method::GET,
+            &format!("/guilds/{}/channels", guild.id),
+            Some(&session.token),
+            None,
+        )
+        .await?,
+    )?;
+    let channel = channels
         .into_iter()
         .find(|channel| channel.kind == ChannelType::Text)
         .context("the loadtest guild has no text channel")?;
+    Ok((vec![session.token], channel.id))
+}
 
-    let stats = Arc::new(Stats::default());
-    let (stop_tx, stop_rx) = watch::channel(false);
-    let mut handles = Vec::with_capacity(args.clients);
-    for index in 0..args.clients {
-        let url = args.url.clone();
-        let token = session.token.clone();
-        let stats = stats.clone();
-        let stop = stop_rx.clone();
-        handles.push(tokio::spawn(async move {
-            if let Err(error) = one_client(&url, &token, &stats, stop).await {
-                stats.failed.fetch_add(1, Ordering::Relaxed);
-                warn!(index, %error, "client failed");
-            }
-        }));
-    }
-    drop(stop_rx);
-
-    let timeout = Duration::from_secs(args.connect_timeout_secs);
-    wait_for_clients(&stats, args.clients, timeout).await;
+async fn gateway(args: &Args, http: &Http) -> anyhow::Result<()> {
+    let (tokens, channel_id) = match &args.state {
+        Some(path) => {
+            let fixture = fixture::Fixture::load(path)?;
+            (fixture.tokens(), fixture.probe_channel)
+        }
+        None => standalone_target(http).await?,
+    };
     info!(
-        established = stats.established.load(Ordering::Relaxed),
-        "clients identified, sending probes"
+        clients = args.clients,
+        url = %args.url,
+        api = %args.api,
+        senders = tokens.len(),
+        "starting the gateway fan-out run"
+    );
+    let ramp = Instant::now();
+    let fleet = Fleet::launch(&args.url, &tokens, args.clients);
+    let established = fleet
+        .settle(args.clients, Duration::from_secs(args.connect_timeout_secs))
+        .await;
+    let ramp_up_ms = ramp.elapsed().as_millis() as u64;
+    info!(
+        established,
+        ramp_up_ms, "clients identified, sending probes"
     );
 
+    let mut posts = Tally::default();
     let mut probes_sent = 0usize;
-    for _ in 0..args.messages {
-        let content = format!("{PROBE_PREFIX}{}", unix_now_ms());
-        match api.send_message(channel.id, &content).await {
-            Ok(_) => probes_sent += 1,
-            Err(error) => warn!(%error, "probe message failed"),
+    let path = format!("/channels/{channel_id}/messages");
+    for index in 0..args.messages {
+        let token = &tokens[index % tokens.len()];
+        let content = format!("{PROBE_PREFIX}{}", monotonic_us());
+        let reply = http
+            .call(
+                Method::POST,
+                &path,
+                Some(token),
+                Some(&json!({ "content": content })),
+                &[],
+            )
+            .await;
+        if posts.add(&reply) {
+            probes_sent += 1;
+        } else if let Err(error) = &reply {
+            warn!(%error, "probe message failed");
         }
         tokio::time::sleep(Duration::from_millis(args.interval_ms)).await;
     }
 
     tokio::time::sleep(DRAIN_DELAY).await;
-    let _ = stop_tx.send(true);
-    for handle in handles {
-        let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, handle).await;
-    }
-
-    print_report(&stats, args.clients, probes_sent);
+    let stats = fleet.shutdown().await;
+    print_report(
+        &stats,
+        &Campaign {
+            clients: args.clients,
+            probes_sent,
+            ramp_up_ms,
+            posts,
+        },
+    );
     Ok(())
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    rcord_common::logging::init();
+    monotonic_us();
+    let args = Args::parse();
+    let http = Http::new(&args.api);
+    match &args.command {
+        None => gateway(&args, &http).await,
+        Some(Command::Setup(setup)) => fixture::setup(&http, setup).await,
+        Some(Command::Seed(seed)) => fixture::seed(seed).await,
+        Some(Command::Rest(rest)) => rest::run(&http, rest).await,
+        Some(Command::Voice(voice)) => voice::run(&http, &args.url, voice).await,
+    }
 }
 
 #[cfg(test)]
@@ -419,5 +605,23 @@ mod tests {
             heartbeat_period(&GatewayFrame::hello(1)),
             Duration::from_millis(MIN_HEARTBEAT_MS)
         );
+    }
+
+    #[test]
+    fn distributions_report_microseconds_as_milliseconds() {
+        assert_eq!(precise(Some(1_234)), "1.234 ms");
+        assert_eq!(precise(None), "n/a");
+        let values: Vec<u64> = (1..=200).map(|value| value * 10).collect();
+        assert_eq!(
+            distribution("x", &values),
+            "x: n=200, p50 1.000 ms, p95 1.900 ms, p99 1.980 ms, max 2.000 ms"
+        );
+        let summary = distribution_json(&values);
+        assert_eq!(summary["count"], 200);
+        assert_eq!(summary["p99_us"], 1_980);
+        assert_eq!(summary["mean_us"], 1_005);
+        assert_eq!(distribution_json(&[])["p50_us"], serde_json::Value::Null);
+        let first = monotonic_us();
+        assert!(monotonic_us() >= first);
     }
 }

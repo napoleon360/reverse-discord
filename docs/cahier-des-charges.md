@@ -96,6 +96,11 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 - **Priorité.** P1 : indispensable à la version 1.0. P2 : attendue en 1.0, peut glisser en 1.1 si le temps manque. P3 : souhaitable, réalisée seulement si les P1 et P2 sont terminées.
 - **État au 11 novembre 2026.** Fait : code présent et exécuté. Écrit : code présent, tests écrits mais pas encore exécutés. Partiel : une partie seulement existe. À faire : rien n’existe. Le détail vit dans `ETAT_PROJET.md` ; cette colonne n’est pas tenue à jour au fil de l’eau.
 - **Relevé du 11 novembre 2026.** `cargo test --workspace` a été exécuté par l’auteur sur le commit `fb242d9`, sous Windows : 174 tests passés, 0 échec. Les exigences de la passe « fonctionnalités sociales », notées « Écrit » jusque-là, passent donc à « Fait » ; une parenthèse garde ce qui reste à couvrir.
+- **Relevé de fin de jalon J8, 12 novembre 2026.** Mesures faites sur le poste de développement Windows seulement, en boucle locale ; matériel, commandes et chiffres dans `docs/benchmarks.md`, bilan dans `docs/rapport-final.md`. Aucune ne vaut pour le Raspberry Pi 4, où toutes restent à refaire.
+  - **États relevés, avec une preuve exécutée pendant J8 :** F-PROF-02 passe à « Partiel » (avatar envoyé comme fichier, vérifié dans le test de fumée Chrome de J8 ; la bannière reste une adresse saisie) ; N-PERF-01, 02 et 03 deviennent « Partiel » (mesurés sur Windows, à mesurer sur le Pi ; N-PERF-03 n’est pas atteint pour un terme présent dans la moitié des messages) ; N-PERF-04 devient « Fait » dans la portée qu’il définit (tests d’allocations nulles passés dans la suite finale).
+  - **Numérotation :** `.queue/J8.md` cite N-PERF-05 à 08, qui n’existent pas ici, et donne à N-PERF-01 à 03 et à F-SRCH-03 un autre sens (latences REST et gateway, mémoire, latence de la recherche plein texte) ; les états suivent le texte de ce cahier, et F-SRCH-03 (recherche dans les messages privés) reste « À faire ».
+  - **Décompte :** ce cahier identifie 136 exigences (99 fonctionnelles, 37 non fonctionnelles), et non 110 comme l’écrit `.queue/J8.md`.
+  - **Non faits :** comparaison avec Discord (protocole décrit dans `docs/benchmarks.md`, non exécuté, faute de compte et de second PC), essai d’une semaine, démonstration, toute mesure sur le Pi.
 - **Relevé de fin de jalon J6, 12 novembre 2026.**
   - **Faites :** F-AUTH-03, 06, 07, 08 et 10, N-SEC-02, 07, 08 et 09, N-CONF-01, avec 374 tests passés, dont `e2e_security` (5 tests) et `security_tests` (4 tests). L’interface a été essayée dans Chrome contre le vrai serveur, sous la CSP de production élargie à l’origine de l’API (39 contrôles).
   - **Écrits, jamais exécutés :** le déploiement sur le Pi (systemd, Caddy, pare-feu, minuteur de sauvegarde), l’image Docker et la compilation croisée. N-SEC-01, 10, 11 et 12 restent donc partielles, et le test de charge n’a pas été fait.
@@ -124,7 +129,7 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | Id | Exigence | Prio | État |
 | --- | --- | --- | --- |
 | F-PROF-01 | Nom affiché, avatar, bannière, biographie, statut personnalisé. | P1 | Fait |
-| F-PROF-02 | Envoi d’un avatar et d’une bannière comme fichiers, redimensionnés côté serveur. Aujourd’hui ce sont des URL saisies. | P2 | À faire |
+| F-PROF-02 | Envoi d’un avatar et d’une bannière comme fichiers, redimensionnés côté serveur. Aujourd’hui ce sont des URL saisies. | P2 | Partiel (avatar depuis J5 : fichier de 8 Mio au plus, recadré au carré, ré-encodé en PNG de 256 pixels au plus, servi sans en-tête ; vérifié par `e2e_moderation_admin` et, en J8, dans le test de fumée Chrome (PNG de 300 × 200 envoyé depuis « Mon compte », servi en PNG de 200 × 200) ; la bannière reste une adresse saisie) |
 | F-PROF-03 | Présence : en ligne, absent, ne pas déranger, invisible, hors ligne ; visible des membres des serveurs communs et des amis. | P1 | Partiel (pas d’invisible) |
 | F-PROF-04 | Carte de profil : rôles sur le serveur courant, serveurs et amis en commun. | P2 | Partiel |
 | F-PROF-05 | Note privée sur un autre utilisateur. | P3 | À faire |
@@ -279,10 +284,10 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 
 Les cibles de la section 1 s’appliquent. S’y ajoutent :
 
-- N-PERF-01 : première page du client web affichée en moins de 2 s sur le réseau local ; paquet JavaScript compressé de moins de 500 Kio.
-- N-PERF-02 : ouverture d’un salon de 10 000 messages en moins de 300 ms (pagination de 50 messages).
-- N-PERF-03 : recherche sur 100 000 messages en moins de 200 ms au 95e centile.
-- N-PERF-04 : le chemin média n’alloue pas de mémoire à chaque paquet. Depuis J3, tenu par la table de routage du SFU seule : str0m alloue pour déchiffrer et rechiffrer chaque paquet. Depuis J4, la décision de couche vidéo (routes par source, choix de couche) est couverte par le même test d’allocations à zéro ; la charge utile vidéo est partagée entre spectateurs (`Arc`), sans copie.
+- N-PERF-01 : première page du client web affichée en moins de 2 s sur le réseau local ; paquet JavaScript compressé de moins de 500 Kio. Partiel en J8 : paquet JavaScript de 141,15 Kio en gzip (444 Kio brut), sous le seuil ; première page connectée affichée en 228 ms (médiane de cinq démarrages à froid, cache vide) dans Chrome sans interface, l’interface étant servie par `vite preview` sur la même machine ; jamais mesurée sur un vrai réseau local ni servie par le Pi.
+- N-PERF-02 : ouverture d’un salon de 10 000 messages en moins de 300 ms (pagination de 50 messages). Partiel en J8 : sur le poste Windows, page la plus récente d’un salon de 10 000 messages servie par l’API en 5,9 ms au 95e centile (7,2 ms à la seconde campagne), salon affiché par l’interface en 34 ms ; à mesurer sur le Pi.
+- N-PERF-03 : recherche sur 100 000 messages en moins de 200 ms au 95e centile. Partiel en J8 : sur le poste Windows, 95e centile de 7 à 99 ms (7 à 107 ms à la seconde campagne) pour des termes présents dans 0,1 à 10 % des messages et de 19 à 22 ms pour une requête à deux termes, mais de 450 ms (465 ms à la seconde campagne) pour un terme présent dans la moitié des messages, où la cible n’est pas atteinte (la requête compte et trie toutes les correspondances) ; à mesurer sur le Pi.
+- N-PERF-04 : le chemin média n’alloue pas de mémoire à chaque paquet. Depuis J3, tenu par la table de routage du SFU seule : str0m alloue pour déchiffrer et rechiffrer chaque paquet. Depuis J4, la décision de couche vidéo (routes par source, choix de couche) est couverte par le même test d’allocations à zéro ; la charge utile vidéo est partagée entre spectateurs (`Arc`), sans copie. Fait en J8 dans cette portée : tests d’allocations nulles de la table de routage et de la décision de couche passés dans la suite finale ; recherche d’une route vers neuf destinataires en 8,5 ns (Criterion, poste Windows).
 
 ### 5.2 Fiabilité (N-FIAB)
 

@@ -1,0 +1,278 @@
+# Guide d’administration
+
+Ce guide explique comment compiler, configurer, installer et exploiter une instance rcord. Il décrit le code du dépôt à la fin du jalon J8 ; les variables, commandes et défauts cités sont ceux du code.
+
+> **Avertissement.** L’installation sur le Raspberry Pi 4, Caddy, les unités systemd, le pare-feu ufw, le minuteur de sauvegarde, `install-pi.sh`, `deploy-pi.sh`, `backup.sh`, `restore.sh`, Docker et la compilation croisée sont **écrits mais n’ont jamais été exécutés**. Sur le poste de développement (Windows), seuls ont été vérifiés la syntaxe des scripts (`bash -n`), la lecture des fichiers YAML et TOML, `cargo deny check` et la cohérence des variables avec le code. Ce qui a réellement tourné, ce sont les binaires `rcord-server`, `rcord-voice`, `rcord-cli` et `rcord-loadtest` sous Windows, avec les tests du dépôt et les scénarios Chrome décrits dans `ETAT_PROJET.md`. Chaque section concernée le rappelle. Le premier déploiement réel sur un Pi est donc aussi un essai.
+
+## 1. Vue d’ensemble
+
+| Élément | Rôle | Écoute par défaut |
+| --- | --- | --- |
+| `rcord-server` | API REST (`/api/v1`), gateway WebSocket (`/gateway`), `/health`, `/metrics`, base SQLite, fichiers | TCP `0.0.0.0:8080` (`127.0.0.1:8080` dans le fichier de production) |
+| `rcord-voice` | relais média (SFU WebRTC : ICE-lite, DTLS-SRTP) | UDP `0.0.0.0:50000` pour le média, TCP `127.0.0.1:50001` pour le canal de contrôle |
+| `rcord-cli` | client en ligne de commande et commandes d’exploitation (`admin`) | — |
+| Interface web | fichiers statiques produits par `vite build` (`apps/desktop/ui/dist`) ; `rcord-server` ne les sert pas | servie par Caddy en production |
+| Caddy | TLS, en-têtes, interface, proxy vers `127.0.0.1:8080` | TCP et UDP 443 |
+
+Le serveur joint le SFU par le canal de contrôle, signé par HMAC avec le secret vocal mais **non chiffré** : il doit rester sur la boucle locale ou un réseau privé. Les navigateurs envoient leur média au port UDP du SFU, chiffré par DTLS-SRTP.
+
+Le serveur ne lit aucun fichier `.env` : les variables viennent de l’environnement du processus (fichier `EnvironmentFile` de systemd, `env_file` de Docker, ou le shell).
+
+## 2. Prérequis
+
+- Rust stable (le fichier `rust-toolchain.toml` choisit `stable` avec `rustfmt` et `clippy` ; version minimale déclarée 1.89). Aucune bibliothèque système n’est liée : SQLite est embarqué, DTLS et SRTP sont en Rust ; seul `aws-lc-sys` (tiré par `rcgen` pour le certificat DTLS) se compile en C. Sous Windows, MSVC seul a suffi ; la compilation pour le Pi n’a jamais été tentée.
+- Node.js et npm pour construire l’interface (`apps/desktop/ui`).
+- Pour le Pi : Raspberry Pi OS Lite 64 bits (Debian 12 ou plus), Ethernet, nom de domaine public, redirection des ports 443 (TCP et UDP) et du port média UDP (50000 par défaut) vers le Pi ; sur le PC, l’outil `cross` pour la compilation croisée.
+
+## 3. Compiler
+
+```bash
+cargo build --release -p rcord-server -p rcord-voice -p rcord-cli
+cd apps/desktop/ui && npm ci && npx vite build
+```
+
+Le profil `release` active `lto = "thin"`, `codegen-units = 1` et retire les symboles. Le profil `release-pi` (`--profile release-pi`, LTO complet) existe dans `Cargo.toml` mais aucun script ne l’utilise.
+
+Compilation croisée pour le Pi (`aarch64-unknown-linux-gnu`), **jamais exécutée** (la compilation de `aws-lc-sys` pour `aarch64` n’a jamais été tentée) :
+
+```bash
+./tools/scripts/cross-build.sh
+```
+
+Le script lance `cross build --release --target aarch64-unknown-linux-gnu -p rcord-server -p rcord-voice -p rcord-cli` et affiche les chemins des trois binaires dans `target/aarch64-unknown-linux-gnu/release/`.
+
+## 4. Variables d’environnement
+
+Les fichiers de référence sont `.env.example` (développement) et `deploy/rcord.env.example` (production). Une valeur mal écrite empêche le démarrage.
+
+### `rcord-server`
+
+| Variable | Défaut du code | Règle |
+| --- | --- | --- |
+| `RCORD_HTTP_BIND` | `0.0.0.0:8080` | adresse `ip:port` d’écoute ; en production `127.0.0.1:8080`, seul Caddy y accède |
+| `DATABASE_URL` | `sqlite://data/rcord.db?mode=rwc` | base SQLite (mode WAL) ; chemin absolu Linux : `sqlite:///var/lib/rcord/rcord.db?mode=rwc` ; Windows : `sqlite://C:/chemin/rcord.db?mode=rwc` |
+| `RCORD_DATA_DIR` | `./data` | données : avatars (`avatars/`), sauvegardes (`backups/`) |
+| `RCORD_ATTACHMENT_DIR` | `<RCORD_DATA_DIR>/attachments` | pièces jointes et miniatures |
+| `RCORD_PUBLIC_HOST` | `127.0.0.1` | nom public de l’instance ; `install-pi.sh` exige un nom de domaine |
+| `RCORD_VOICE_PUBLIC_PORT` | `50000` | port média annoncé |
+| `RCORD_SESSION_TTL_SECS` | `1209600` (14 jours) | durée d’une session |
+| `RCORD_MAX_WS_CONNECTIONS` | `200` | plafond de connexions gateway simultanées |
+| `RCORD_GATEWAY_HEARTBEAT_MS` | `45000` | de 1 000 à 600 000 ; une connexion sans battement pendant deux intervalles est fermée (code 4009) |
+| `RCORD_GATEWAY_EVENT_BUFFER` | `1024` | de 16 à 65 536 événements ; une session trop en retard reçoit `Reconnect` puis le code 4010 |
+| `RCORD_ATTACHMENT_URL_SECRET` | vide | vide ou 32 octets au moins ; vide, un secret aléatoire est tiré à chaque démarrage et les liens de fichiers meurent au redémarrage |
+| `RCORD_ATTACHMENT_URL_TTL_SECS` | `3600` | de 60 à 604 800 ; un lien vaut une à deux fois cette durée |
+| `RCORD_VOICE_TOKEN_SECRET` | vide | vide ou 32 octets au moins, **identique pour le serveur et le SFU** ; vide, `POST /voice/join` ne donne aucun jeton, le SFU refuse tout et la voix passe en pair-à-pair |
+| `RCORD_VOICE_TOKEN_TTL_SECS` | `120` | de 10 à 3 600 secondes |
+| `RCORD_VOICE_CONTROL_ADDR` | `127.0.0.1:50001` | `ip:port` ou `nom:port` du canal de contrôle du SFU, résolu à chaque connexion ; vide pour désactiver le SFU |
+| `RCORD_STUN_SERVERS` | vide | quatre adresses `stun:` ou `stuns:` au plus, séparées par des virgules, transmises aux navigateurs (aucun serveur tiers par défaut ; TURN n’est pas pris en charge) |
+| `RCORD_ALLOWED_ORIGINS` | vide | origines CORS `https://hôte[:port]`, 32 au plus ; vide : boucle locale (tout port) et origines Tauri |
+| `RCORD_TRUSTED_PROXIES` | vide | adresses ou plages CIDR (64 au plus) dont on lit `X-Forwarded-For` et `X-Forwarded-Proto`, en plus de la boucle locale, toujours de confiance |
+| `RCORD_INITIAL_ADMIN` | vide | nom d’un compte **existant** promu administrateur au démarrage (section 7) |
+| `RUST_LOG` | `info` | filtre des journaux (`tracing`) |
+
+### `rcord-voice`
+
+| Variable | Défaut | Règle |
+| --- | --- | --- |
+| `RCORD_VOICE_BIND` | `0.0.0.0:50000` | port UDP du média |
+| `RCORD_VOICE_CONTROL_BIND` | `127.0.0.1:50001` | écoute du canal de contrôle ; à garder sur la boucle locale ou un réseau privé |
+| `RCORD_VOICE_PUBLIC_ADDR` | vide | `ip:port` annoncé aux navigateurs ; sans lui : `RCORD_PUBLIC_HOST` s’il s’agit d’une IP ni locale ni vide, puis l’IP de `RCORD_VOICE_BIND` si elle est précisée, puis l’IP de l’interface par défaut ; le port vient de `RCORD_VOICE_PUBLIC_PORT`, sinon de `RCORD_VOICE_BIND` |
+| `RCORD_VOICE_TOKEN_SECRET` | vide | le même que le serveur ; vide, le SFU refuse toute requête et le journalise |
+| `RUST_LOG` | `info` | — |
+
+### `rcord-cli`
+
+`RCORD_URL` (ou `--url`, placé avant la sous-commande) donne l’adresse de l’API, `http://127.0.0.1:8080` par défaut. Les commandes `admin` ouvrent directement la base et lisent la même configuration que le serveur (`DATABASE_URL`, `RCORD_DATA_DIR`, `RCORD_ATTACHMENT_DIR`…).
+
+> **À ne jamais oublier.** `rcord-server` et `rcord-cli` utilisent `sqlite://data/rcord.db` relatif au dossier courant quand `DATABASE_URL` manque, et créent la base si elle n’existe pas. Ne lancez jamais l’un d’eux, même pour un essai rapide, sans `DATABASE_URL`, `RCORD_DATA_DIR` et `RCORD_ATTACHMENT_DIR` choisis : sinon vous ouvrez (et migrez) la base qui se trouve là.
+
+## 5. Développement sous Windows ou Linux
+
+Sous PowerShell (adapter les chemins) :
+
+```powershell
+$env:DATABASE_URL = "sqlite://C:/rcord-dev/rcord.db?mode=rwc"
+$env:RCORD_DATA_DIR = "C:\rcord-dev\data"
+$env:RCORD_ATTACHMENT_DIR = "C:\rcord-dev\data\attachments"
+$env:RCORD_VOICE_TOKEN_SECRET = "un-secret-de-trente-deux-caracteres-au-moins"
+.\target\release\rcord-voice.exe
+.\target\release\rcord-server.exe
+```
+
+Chaque binaire se lance dans son propre terminal, avec les mêmes variables. Sous Linux, même chose avec `export`. L’interface de développement se lance par `npm run dev` dans `apps/desktop/ui` (port 1420) ; à l’écran de connexion, « Serveur » vaut `http://127.0.0.1:8080`. Sans `RCORD_ALLOWED_ORIGINS`, CORS admet la boucle locale sur tout port, ce qui suffit.
+
+Avec `RCORD_VOICE_BIND=0.0.0.0:50000` et `RCORD_PUBLIC_HOST=127.0.0.1` (valeurs de `.env.example`), le SFU annonce l’IP de l’interface réseau par défaut. S’il écoute sur `127.0.0.1`, ou pour forcer l’adresse, réglez `RCORD_VOICE_PUBLIC_ADDR=<ip du réseau local>:50000` : Chrome n’émet pas vers un candidat `127.0.0.1`. Les clients de test en Rust (`rcord-loadtest voice`), eux, joignent `127.0.0.1`.
+
+Sur un poste dont la stratégie de contrôle d’application bloque au hasard les binaires fraîchement compilés (erreur 4551, « Une stratégie de contrôle d’application a bloqué ce fichier »), il suffit de relier le binaire refusé (supprimer l’exécutable de test refusé dans `target/debug/deps`, ou changer la date du fichier source de la cible) ; ne touchez pas aux réglages de sécurité.
+
+## 6. Installation sur le Raspberry Pi 4
+
+Tout ce qui suit est **écrit, jamais exécuté**. Les fichiers sont décrits en détail dans `docs/deploy-raspberry-pi.md`.
+
+### 6.1 Préparer le Pi
+
+1. `sudo apt install caddy ufw`.
+2. SSH par clé seulement : dans `/etc/ssh/sshd_config`, `PasswordAuthentication no` et `PermitRootLogin no` ; `sudo apt install fail2ban` (jail `sshd` par défaut). Ces trois réglages ne sont pas automatisés.
+
+### 6.2 Déployer depuis le PC
+
+```bash
+./tools/scripts/deploy-pi.sh pi@<ip>
+```
+
+Le script compile les trois binaires avec `cross`, construit l’interface (`npm ci`, `vite build`), retire les fins de ligne CRLF des fichiers texte, copie le tout dans `/tmp/rcord-deploy` sur le Pi et y lance `sudo bash install-pi.sh`. Le premier passage crée `/etc/rcord/rcord.env` (droits `0600 root:root`) avec des secrets tirés de `/dev/urandom` pour `RCORD_VOICE_TOKEN_SECRET` et `RCORD_ATTACHMENT_URL_SECRET`, puis s’arrête.
+
+Complétez ce fichier sur le Pi :
+
+- `RCORD_PUBLIC_HOST` : le nom de domaine (le script refuse `chat.example.org`, `127.0.0.1` et tout ce qui n’est pas un nom nu) ;
+- `RCORD_ALLOWED_ORIGINS=https://<domaine>` ;
+- `RCORD_VOICE_PUBLIC_ADDR=<IP publique>:50000` : sans elle, le SFU annonce l’IP locale du Pi, injoignable depuis Internet.
+
+Puis relancez avec le pare-feu :
+
+```bash
+./tools/scripts/deploy-pi.sh pi@<ip> --firewall
+```
+
+`install-pi.sh` crée l’utilisateur système `rcord`, installe binaires et scripts dans `/opt/rcord`, l’interface dans `/opt/rcord/ui`, les unités systemd et `/etc/sysctl.d/99-rcord.conf` (tampons UDP), écrit `/etc/caddy/Caddyfile` avec le domaine, le valide, recharge Caddy, applique `ufw-rules.sh` si `--firewall` est donné, puis active et démarre `rcord-voice`, `rcord-server` et `rcord-backup.timer`.
+
+### 6.3 Caddy
+
+`deploy/caddy/Caddyfile` (jamais déployé) :
+
+- TLS 1.3 seulement, certificat Let’s Encrypt automatique, HTTP/3, compression zstd et gzip ;
+- en-têtes : HSTS (`max-age=31536000`), `nosniff`, `no-referrer`, `X-Frame-Options: DENY`, sans en-tête `Server` ;
+- `/metrics` et `/metrics/*` répondent 404 ;
+- `/api/*`, `/gateway` et `/health` vont à `127.0.0.1:8080` ;
+- le reste sert l’interface (`/opt/rcord/ui`, ou `RCORD_UI_DIR`) avec sa CSP : `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`.
+
+`img-src` admet `https:` pour que les icônes de serveur et les images de liens saisies par les membres s’affichent. L’API pose elle-même sa CSP et ses en-têtes, et HSTS derrière un proxy de confiance en HTTPS.
+
+### 6.4 systemd
+
+| Unité | Contenu |
+| --- | --- |
+| `rcord-server.service` | utilisateur `rcord`, `EnvironmentFile=/etc/rcord/rcord.env`, `Restart=always` (2 s), écriture seulement dans `/var/lib/rcord` (`StateDirectory`, `0700`), `UMask=0077`, `ProtectSystem=strict`, `NoNewPrivileges`, aucune capacité, filtre d’appels système `@system-service` |
+| `rcord-voice.service` | même durcissement, `Restart=always` (1 s), `Nice=-10` ; redémarrer le SFU ne coupe pas le texte, mais coupe les appels en cours (les navigateurs refont `/voice/join`) |
+| `rcord-backup.service`, `rcord-backup.timer` | sauvegarde quotidienne à 3 h 30 (± 15 min, rattrapée après une coupure), 7 sauvegardes gardées (section 9) |
+
+Commandes utiles : `sudo systemctl status rcord-server rcord-voice`, `sudo journalctl -u rcord-server -f`.
+
+### 6.5 Pare-feu
+
+`deploy/ufw-rules.sh` (jamais appliqué) refuse tout en entrée sauf SSH (limité en débit), 443 TCP et UDP, et le port média UDP. Le port 80 reste fermé : Caddy obtient son certificat par TLS-ALPN-01 sur le port 443 ; `RCORD_ALLOW_HTTP=1` l’ouvre (défi HTTP-01). Le script lit `RCORD_VOICE_PORT` (50000 par défaut) et `RCORD_SSH_PORT` (22), **pas** `RCORD_VOICE_PUBLIC_PORT` : si vous changez le port média, passez aussi `RCORD_VOICE_PORT`. Le port de contrôle 50001 et le port 8080 ne doivent jamais être ouverts.
+
+### 6.6 Docker
+
+`deploy/docker/docker-compose.yml` (jamais construit) place `server` et `voice` dans deux conteneurs construits par `Dockerfile.arm64`, sur le réseau privé `172.31.250.0/24` :
+
+- variables lues dans `.env` à la racine du dépôt (à créer depuis `.env.example`, avec au moins `RCORD_VOICE_TOKEN_SECRET`, `RCORD_PUBLIC_HOST` et `RCORD_VOICE_PUBLIC_ADDR`) ;
+- le serveur joint le SFU par `RCORD_VOICE_CONTROL_ADDR=voice:50001`, le SFU écoute son canal de contrôle sur `0.0.0.0:50001`, non publié ;
+- le port média `50000/udp` est publié tel quel, l’API seulement sur `127.0.0.1:8080` de l’hôte ;
+- la passerelle `172.31.250.1` est déclarée proxy de confiance ;
+- les données vivent dans le volume `rcord-data` (`/opt/rcord/data`).
+
+```bash
+docker compose -f deploy/docker/docker-compose.yml up -d --build
+```
+
+Caddy reste à installer sur l’hôte.
+
+## 7. Premier administrateur
+
+Inscrivez-vous d’abord par l’interface, puis promouvez le compte :
+
+```bash
+sudo bash -c 'set -a; . /etc/rcord/rcord.env; set +a; runuser -u rcord -- /opt/rcord/rcord-cli admin promote <nom>'
+```
+
+La commande ouvre directement la base (le serveur peut tourner) et affiche `<identifiant> admin`. `rcord-cli admin demote <nom>` retire le droit.
+
+Autre voie : `RCORD_INITIAL_ADMIN=<nom>` dans l’environnement, puis redémarrage du serveur. Elle ne promeut qu’un compte **qui existe déjà** au démarrage, jamais un compte au moment de son inscription (sinon le premier venu qui prendrait ce nom deviendrait administrateur) ; un nom inconnu est seulement journalisé.
+
+Un administrateur voit le bouton « Administration » dans le panneau de son compte. Le statut est lu à la connexion : rechargez la page après une promotion.
+
+## 8. Inscriptions, quotas et réglages de l’instance
+
+Panneau « Administration », section « Réglages », ou `rcord-cli admin settings` (sans option : affiche les réglages en JSON) :
+
+| Réglage | Panneau | Option du CLI | Défaut | Bornes |
+| --- | --- | --- | --- | --- |
+| Mode d’inscription | « Inscriptions » | `--registration-mode open\|invite-only\|closed` | ouvert | — |
+| Quota par défaut d’un compte | « Quota par défaut (octets, vide = illimité) » | `--default-quota-bytes <n>\|none` | illimité | positif ou vide |
+| Taille maximale d’un fichier | « Taille maximale d’un fichier (octets) » | `--max-file-bytes <n>` | 10 485 760 (10 Mio) | 1 024 à 104 857 600 |
+| Serveurs créés par compte | « Serveurs par utilisateur (vide = illimité) » | `--max-guilds-per-user <n>\|none` | illimité | 0 à 10 000 |
+| Conservation des envois non rattachés | « Conservation des envois non rattachés (heures) » | `--upload-retention-hours <n>` | 24 | 1 à 720 |
+
+Le changement prend effet sans redémarrer le serveur.
+
+- **Sur invitation** : section « Invitations d’inscription », « Utilisations maximales (vide = illimitées) », « Expiration » (« Jamais », « 1 heure », « 1 jour », « 7 jours », « 30 jours »), « Créer une invitation ». Le code (20 caractères hexadécimaux) est consommé dans la transaction qui crée le compte.
+- **Quotas** : quota du compte, sinon quota par défaut, sinon illimité ; contrôlés sur la taille reçue, avant ré-encodage ; les avatars et miniatures ne comptent pas. Il n’existe pas de quota global de l’instance.
+- **Comptes** (section « Comptes ») : recherche, « Désactiver » / « Réactiver » (un compte désactivé est refusé à la connexion), « Nommer administrateur », « Fermer les sessions », quota propre (« Enregistrer le quota »), « Réinitialiser le mot de passe » (qui désactive aussi la double authentification du compte). Un administrateur ne peut pas supprimer le compte d’un autre.
+- **Serveurs** : liste et suppression d’un serveur. **Signalements de l’instance** : tous les signalements, de tous les serveurs.
+- **Vue d’ensemble** : comptes, serveurs, messages, disque ; la mémoire du processus n’est lue que sous Linux (`/proc/self/status`), elle affiche « non disponible » ailleurs.
+
+Les limites de débit sont fixes dans le code (par compte et par adresse du client) et vivent en mémoire : elles repartent à zéro au redémarrage. Derrière un proxy, l’adresse du client n’est lue dans `X-Forwarded-For` que si le proxy est sur la boucle locale ou dans `RCORD_TRUSTED_PROXIES`.
+
+## 9. Sauvegarde
+
+```bash
+rcord-cli admin backup
+```
+
+La commande (ou « Créer une sauvegarde » dans le panneau, ou `POST /api/v1/admin/backup`) écrit un dossier `<RCORD_DATA_DIR>/backups/rcord-<AAAAMMJJ-HHMMSSmmm>/` avec `rcord.db` (copie cohérente par `VACUUM INTO`), `files.tar` (pièces jointes et avatars) et `manifest.json` (date, version du schéma, nombre de fichiers). Elle affiche `<dossier> <octets de la base> <fichiers> <octets de l’archive>`. Elle exige une base sur fichier et peut tourner serveur en marche ; la copie de la base précède l’archive, si bien qu’un fichier ajouté ou supprimé entre les deux peut manquer ou être en trop.
+
+Sur le Pi (jamais exécuté) : `rcord-backup.timer` lance chaque jour `/opt/rcord/backup.sh`, qui appelle `rcord-cli admin backup`, vérifie le dossier produit, garde les `RCORD_BACKUP_KEEP` plus récents (7 dans l’unité) et peut copier le dossier dans `RCORD_BACKUP_COPY_TO`. À la main : `sudo systemctl start rcord-backup.service`. Les dossiers vont dans `/var/lib/rcord/backups/`. Copiez-les hors du Pi : une sauvegarde sur la même carte ou le même disque ne protège pas d’une panne.
+
+Le secret de la double authentification est enregistré en clair dans la base, donc aussi dans les sauvegardes : protégez-les comme la base.
+
+## 10. Restauration
+
+Le serveur doit être arrêté. La restauration remplace la base (et retire ses fichiers `-wal` et `-shm`) et les fichiers stockés ; elle refuse une sauvegarde d’un schéma plus récent que le binaire.
+
+```bash
+rcord-cli admin restore <dossier de sauvegarde> --yes
+```
+
+Sans `--yes`, la commande refuse et rappelle d’arrêter `rcord-server`. Elle affiche `<base restaurée> <fichiers> <version du schéma>`.
+
+Sur le Pi (jamais exécuté) : `sudo /opt/rcord/restore.sh /var/lib/rcord/backups/rcord-<horodatage> --yes` arrête `rcord-server`, restaure sous l’utilisateur `rcord`, puis redémarre le service ; il reste arrêté si la restauration échoue. Le dossier doit être lisible par l’utilisateur `rcord`.
+
+## 11. Purge
+
+La purge tourne toutes les 30 minutes dans le serveur ; on peut la lancer par « Purger les données expirées », `POST /api/v1/admin/purge` ou :
+
+```bash
+rcord-cli admin purge
+```
+
+Elle supprime les sessions expirées ou révoquées, les envois jamais rattachés à un message après la durée de conservation réglée, et les fichiers que la base ne référence plus ou les envois interrompus vieux de plus d’une heure. Elle affiche `<sessions> <envois orphelins> <fichiers isolés>`. Les messages, eux, ne sont jamais purgés : il n’existe pas encore de durée de conservation des messages, des fichiers ni des journaux.
+
+## 12. Supervision
+
+- `GET /health` répond `ok`.
+- `GET /metrics` expose au format Prometheus `http_requests_total`, `ws_connections_active`, `messages_dispatched_total`, `voice_join_total`, `gateway_sessions_lagged_total` et `gateway_heartbeat_timeouts_total`. **Ce point n’est pas authentifié** : il est fermé de l’extérieur seulement parce que le serveur écoute sur `127.0.0.1` et que Caddy répond 404. Aucun tableau de bord Grafana n’est fourni.
+- État du SFU : `rcord-voice status`, lancé avec la même configuration que le SFU (`RCORD_VOICE_CONTROL_BIND`, `RCORD_VOICE_TOKEN_SECRET`) et `RUST_LOG=off`, interroge le SFU en marche et affiche en JSON ses salons, participants, débits estimés et compteurs vidéo. Le SFU écrit aussi un journal de charge toutes les 60 secondes.
+- Journaux : chemins masqués (segment après `invites`, chaînes de requête remplacées par `[REDACTED]`), aucun corps de requête, jeton, mot de passe ni adresse IP. En `RUST_LOG=debug`, sqlx journalise le texte des requêtes SQL, sans les valeurs.
+
+## 13. Mises à jour et migrations
+
+Relancez `deploy-pi.sh` (ou recompilez et remplacez les binaires). Au démarrage, `rcord-server` applique les migrations en attente ; avant, il copie une base sur fichier par `VACUUM INTO` dans `backups/pre-migration-<ancienne>-to-<nouvelle>-<horodatage>.db`, à côté de la base. Rien n’est copié pour une base neuve ou déjà à jour. La migration `0012` (jalon J6) supprime toutes les sessions, autrefois stockées en clair : chacun se reconnecte une fois. Les migrations publiées ne sont jamais modifiées.
+
+## 14. Dépannage
+
+| Symptôme | Cause probable |
+| --- | --- |
+| La voix reste « connexion… » ou échoue, alors que le texte marche | le SFU annonce une adresse injoignable : réglez `RCORD_VOICE_PUBLIC_ADDR` sur l’IP publique (ou l’IP du réseau local en essai), jamais `127.0.0.1` pour un navigateur ; ouvrez le port média UDP sur la box et le pare-feu |
+| Rien ne passe sur certains réseaux (entreprise, école) | l’UDP est bloqué et rcord n’a pas de relais TURN |
+| Tous les salons passent en « pair-à-pair » | le serveur ne joint pas le SFU : `RCORD_VOICE_CONTROL_ADDR`, `RCORD_VOICE_CONTROL_BIND` ou `RCORD_VOICE_TOKEN_SECRET` diffèrent, ou le secret est vide ; un salon basculé reste en pair-à-pair jusqu’à ce qu’il soit vide |
+| Le SFU paraît injoignable avec `RCORD_VOICE_CONTROL_ADDR=localhost:50001` | le nom est résolu à chaque connexion et `localhost` peut donner `::1` d’abord ; préférez `127.0.0.1:50001` |
+| Les images et fichiers anciens ne s’ouvrent plus après un redémarrage | `RCORD_ATTACHMENT_URL_SECRET` est vide : l’interface redemande des liens, mais fixez un secret en production |
+| L’interface refuse l’API (CORS) | ajoutez l’origine exacte de l’interface à `RCORD_ALLOWED_ORIGINS` |
+| Toutes les requêtes semblent venir de la même adresse (429) | le proxy n’est pas déclaré : ajoutez-le à `RCORD_TRUSTED_PROXIES` |
+| Le serveur refuse de démarrer | une variable est mal écrite (le message nomme la variable et sa règle) |
+| `rcord-cli admin backup` échoue sur une base en mémoire | la sauvegarde exige une `DATABASE_URL` sur fichier |
+
+## 15. Performances
+
+Les mesures réelles (latences REST et gateway, recherche, mémoire, CPU du SFU, taille des binaires et du paquet de l’interface), leur matériel et leurs commandes sont dans `docs/benchmarks.md`. Elles ont été faites sur le poste de développement Windows : aucune ne vaut pour le Raspberry Pi 4, où elles restent à refaire avec `rcord-loadtest`.

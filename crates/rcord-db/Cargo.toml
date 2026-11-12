@@ -17,3 +17,10 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 libsqlite3-sys = { version = "0.30", features = ["bundled"] }
+
+[dev-dependencies]
+criterion = "0.5"
+
+[[bench]]
+name = "history_search"
+harness = false
