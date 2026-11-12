@@ -22,6 +22,7 @@ import type {
   Id,
   InstanceInfo,
   InstanceInvite,
+  InstancePrivacy,
   InstanceSettings,
   InstanceSettingsPatch,
   InviteInfo,
@@ -5010,6 +5011,27 @@ export async function removeMessage(messageId: Id): Promise<boolean> {
   return outcome === true;
 }
 
+export async function bulkDeleteMessages(channelId: Id, messageIds: Id[]): Promise<Attempt<number>> {
+  if (messageIds.length < api.BULK_DELETE_MIN || messageIds.length > api.BULK_DELETE_MAX) {
+    return {
+      ok: false,
+      error: `Sélectionnez entre ${api.BULK_DELETE_MIN} et ${api.BULK_DELETE_MAX} messages`,
+    };
+  }
+  const outcome = await attempt(() => api.bulkDeleteMessages(channelId, messageIds), {
+    400: `Sélection refusée : choisissez entre ${api.BULK_DELETE_MIN} et ${api.BULK_DELETE_MAX} messages du même salon`,
+    403: "Vous n'avez plus la permission de gérer les messages de ce salon",
+    404: "Salon introuvable : il a peut-être été supprimé",
+    429: "Trop de suppressions à la suite, réessayez dans un instant",
+  });
+  if (!outcome.ok) {
+    return outcome;
+  }
+  const deleted = entries(outcome.value?.ids).filter(api.isId);
+  app.update((state) => deleted.reduce((next, messageId) => dropMessage(next, messageId), state));
+  return { ok: true, value: deleted.length };
+}
+
 export async function toggleReaction(messageId: Id, emoji: string): Promise<void> {
   const target = findMessage(get(app), messageId);
   if (target === null) {
@@ -6563,6 +6585,18 @@ export async function saveAdminSettings(
     }));
   }
   return outcome;
+}
+
+export function fetchInstancePrivacy(serverUrl: string): Promise<Attempt<InstancePrivacy>> {
+  return attempt(() => api.fetchInstancePrivacy(serverUrl), {
+    404: "Ce serveur ne publie pas de page de confidentialité",
+  });
+}
+
+export function saveAdminPrivacy(policy: string): Promise<Attempt<InstancePrivacy>> {
+  return attempt(() => api.updatePrivacyPolicy(policy), {
+    400: `Texte refusé : ${api.PRIVACY_POLICY_MAX.toLocaleString("fr-FR")} caractères au maximum`,
+  });
 }
 
 export function fetchAdminInvites(): Promise<Attempt<InstanceInvite[]>> {

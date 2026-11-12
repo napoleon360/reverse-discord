@@ -1,3 +1,4 @@
+use crate::gateway::PresenceStatus;
 use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, SessionId, UserId};
 use crate::preferences::UserSettings;
 use crate::rest::User;
@@ -65,6 +66,8 @@ pub struct ExportedAccount {
     pub totp_enabled: bool,
     pub storage_used_bytes: i64,
     pub storage_quota_bytes: Option<i64>,
+    #[serde(default)]
+    pub presence_status: PresenceStatus,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

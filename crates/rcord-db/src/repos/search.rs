@@ -33,6 +33,65 @@ pub fn match_expression(raw: &str) -> Option<String> {
     }
 }
 
+const COUNT_STATEMENT: &str = "SELECT COUNT(*)
+     FROM messages_fts
+     JOIN messages m ON m.id = messages_fts.rowid
+     WHERE messages_fts MATCH ?
+       AND m.deleted = 0
+       AND m.channel_id IN (SELECT value FROM json_each(?))";
+
+const RELEVANCE_STATEMENT: &str =
+    "SELECT m.id, m.channel_id, m.author_id, m.content, m.edited, m.reply_to, m.pinned,
+            m.mention_everyone, bm25(messages_fts) AS relevance
+     FROM messages_fts
+     JOIN messages m ON m.id = messages_fts.rowid
+     WHERE messages_fts MATCH ?
+       AND m.deleted = 0
+       AND m.channel_id IN (SELECT value FROM json_each(?))
+     ORDER BY relevance, m.id DESC
+     LIMIT ? OFFSET ?";
+
+const DATE_STATEMENT: &str =
+    "SELECT m.id, m.channel_id, m.author_id, m.content, m.edited, m.reply_to, m.pinned,
+            m.mention_everyone, bm25(messages_fts) AS relevance
+     FROM messages_fts
+     JOIN messages m ON m.id = messages_fts.rowid
+     WHERE messages_fts MATCH ?
+       AND m.deleted = 0
+       AND m.channel_id IN (SELECT value FROM json_each(?))
+     ORDER BY messages_fts.rowid DESC
+     LIMIT ? OFFSET ?";
+
+async fn total(pool: &SqlitePool, expression: &str, channels: &str) -> sqlx::Result<i64> {
+    let (total,) = sqlx::query_as::<_, (i64,)>(COUNT_STATEMENT)
+        .bind(expression)
+        .bind(channels)
+        .fetch_one(pool)
+        .await?;
+    Ok(total)
+}
+
+async fn page(
+    pool: &SqlitePool,
+    expression: &str,
+    channels: &str,
+    sort: SearchSort,
+    limit: i64,
+    offset: i64,
+) -> sqlx::Result<Vec<HitRow>> {
+    let statement = match sort {
+        SearchSort::Relevance => RELEVANCE_STATEMENT,
+        SearchSort::Date => DATE_STATEMENT,
+    };
+    sqlx::query_as::<_, HitRow>(statement)
+        .bind(expression)
+        .bind(channels)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(pool)
+        .await
+}
+
 pub async fn messages(
     pool: &SqlitePool,
     expression: &str,
@@ -48,49 +107,10 @@ pub async fn messages(
         });
     }
     let channels = id_list(channel_ids);
-    let (total,) = sqlx::query_as::<_, (i64,)>(
-        "SELECT COUNT(*)
-         FROM messages_fts
-         JOIN messages m ON m.id = messages_fts.rowid
-         WHERE messages_fts MATCH ?
-           AND m.deleted = 0
-           AND m.channel_id IN (SELECT value FROM json_each(?))",
-    )
-    .bind(expression)
-    .bind(&channels)
-    .fetch_one(pool)
-    .await?;
-    let statement = match sort {
-        SearchSort::Relevance => {
-            "SELECT m.id, m.channel_id, m.author_id, m.content, m.edited, m.reply_to, m.pinned,
-                    m.mention_everyone, bm25(messages_fts) AS relevance
-             FROM messages_fts
-             JOIN messages m ON m.id = messages_fts.rowid
-             WHERE messages_fts MATCH ?
-               AND m.deleted = 0
-               AND m.channel_id IN (SELECT value FROM json_each(?))
-             ORDER BY relevance, m.id DESC
-             LIMIT ? OFFSET ?"
-        }
-        SearchSort::Date => {
-            "SELECT m.id, m.channel_id, m.author_id, m.content, m.edited, m.reply_to, m.pinned,
-                    m.mention_everyone, bm25(messages_fts) AS relevance
-             FROM messages_fts
-             JOIN messages m ON m.id = messages_fts.rowid
-             WHERE messages_fts MATCH ?
-               AND m.deleted = 0
-               AND m.channel_id IN (SELECT value FROM json_each(?))
-             ORDER BY m.id DESC
-             LIMIT ? OFFSET ?"
-        }
-    };
-    let rows = sqlx::query_as::<_, HitRow>(statement)
-        .bind(expression)
-        .bind(&channels)
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(pool)
-        .await?;
+    let (total, rows) = tokio::try_join!(
+        total(pool, expression, &channels),
+        page(pool, expression, &channels, sort, limit, offset)
+    )?;
     let hits = rows
         .into_iter()
         .map(

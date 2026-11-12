@@ -8,6 +8,8 @@ pub const MAX_FILE_BYTES_FLOOR: i64 = 1024;
 pub const MAX_FILE_BYTES_CEILING: i64 = 100 * 1024 * 1024;
 pub const DEFAULT_PENDING_UPLOAD_RETENTION_HOURS: i64 = 24;
 pub const PENDING_UPLOAD_RETENTION_MAX_HOURS: i64 = 720;
+pub const RETENTION_MAX_DAYS: i64 = 3_650;
+pub const PRIVACY_POLICY_MAX_CHARS: usize = 20_000;
 pub const GUILDS_PER_USER_CEILING: i64 = 10_000;
 pub const ADMIN_USER_LIST_DEFAULT: u32 = 50;
 pub const ADMIN_USER_LIST_MAX: u32 = 200;
@@ -50,6 +52,12 @@ pub struct InstanceSettings {
     pub max_file_bytes: i64,
     pub max_guilds_per_user: Option<i64>,
     pub pending_upload_retention_hours: i64,
+    #[serde(default)]
+    pub message_retention_days: Option<i64>,
+    #[serde(default)]
+    pub attachment_retention_days: Option<i64>,
+    #[serde(default)]
+    pub audit_log_retention_days: Option<i64>,
 }
 
 impl Default for InstanceSettings {
@@ -60,6 +68,9 @@ impl Default for InstanceSettings {
             max_file_bytes: DEFAULT_MAX_FILE_BYTES,
             max_guilds_per_user: None,
             pending_upload_retention_hours: DEFAULT_PENDING_UPLOAD_RETENTION_HOURS,
+            message_retention_days: None,
+            attachment_retention_days: None,
+            audit_log_retention_days: None,
         }
     }
 }
@@ -84,6 +95,24 @@ pub struct InstanceSettingsPatch {
     pub max_guilds_per_user: Option<Option<i64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_upload_retention_hours: Option<i64>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub message_retention_days: Option<Option<i64>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub attachment_retention_days: Option<Option<i64>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub audit_log_retention_days: Option<Option<i64>>,
 }
 
 impl InstanceSettingsPatch {
@@ -93,6 +122,9 @@ impl InstanceSettingsPatch {
             && self.max_file_bytes.is_none()
             && self.max_guilds_per_user.is_none()
             && self.pending_upload_retention_hours.is_none()
+            && self.message_retention_days.is_none()
+            && self.attachment_retention_days.is_none()
+            && self.audit_log_retention_days.is_none()
     }
 }
 
@@ -100,6 +132,21 @@ impl InstanceSettingsPatch {
 pub struct InstanceInfo {
     pub registration_mode: RegistrationMode,
     pub max_file_bytes: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrivacyNotice {
+    pub policy: String,
+    pub updated_at: Option<i64>,
+    pub message_retention_days: Option<i64>,
+    pub attachment_retention_days: Option<i64>,
+    pub audit_log_retention_days: Option<i64>,
+    pub pending_upload_retention_hours: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrivacyPolicyUpdate {
+    pub policy: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -234,6 +281,12 @@ pub struct PurgeReport {
     pub expired_sessions: u64,
     pub orphan_uploads: u64,
     pub stray_files: u64,
+    #[serde(default)]
+    pub expired_messages: u64,
+    #[serde(default)]
+    pub expired_attachments: u64,
+    #[serde(default)]
+    pub expired_audit_entries: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -303,5 +356,72 @@ mod tests {
             ..AdminUserQuery::default()
         };
         assert_eq!(query.bounded_limit(), 1);
+    }
+
+    #[test]
+    fn retention_settings_default_to_unlimited_and_accept_null() {
+        let defaults = InstanceSettings::default();
+        assert_eq!(defaults.message_retention_days, None);
+        assert_eq!(defaults.attachment_retention_days, None);
+        assert_eq!(defaults.audit_log_retention_days, None);
+        let legacy: InstanceSettings = serde_json::from_value(json!({
+            "registration_mode": "open",
+            "default_storage_quota_bytes": null,
+            "max_file_bytes": 10_485_760,
+            "max_guilds_per_user": null,
+            "pending_upload_retention_hours": 24
+        }))
+        .expect("settings written before the retention fields");
+        assert_eq!(legacy, defaults);
+        let patch: InstanceSettingsPatch = serde_json::from_value(json!({
+            "message_retention_days": 365,
+            "attachment_retention_days": null
+        }))
+        .expect("retention patch");
+        assert_eq!(patch.message_retention_days, Some(Some(365)));
+        assert_eq!(patch.attachment_retention_days, Some(None));
+        assert_eq!(patch.audit_log_retention_days, None);
+        assert!(!patch.is_empty());
+        assert_eq!(
+            serde_json::to_value(patch).expect("patch json"),
+            json!({ "message_retention_days": 365, "attachment_retention_days": null })
+        );
+        assert_eq!(RETENTION_MAX_DAYS, 3_650);
+    }
+
+    #[test]
+    fn privacy_notices_and_purge_reports_have_stable_json_shapes() {
+        let notice = PrivacyNotice {
+            policy: "Texte".into(),
+            updated_at: Some(1_700_000_000),
+            message_retention_days: Some(365),
+            attachment_retention_days: None,
+            audit_log_retention_days: Some(30),
+            pending_upload_retention_hours: 24,
+        };
+        assert_eq!(
+            serde_json::to_value(&notice).expect("notice json"),
+            json!({
+                "policy": "Texte",
+                "updated_at": 1_700_000_000,
+                "message_retention_days": 365,
+                "attachment_retention_days": null,
+                "audit_log_retention_days": 30,
+                "pending_upload_retention_hours": 24
+            })
+        );
+        let update: PrivacyPolicyUpdate =
+            serde_json::from_value(json!({ "policy": "Nouveau texte" })).expect("update");
+        assert_eq!(update.policy, "Nouveau texte");
+        let earlier: PurgeReport = serde_json::from_value(json!({
+            "expired_sessions": 2,
+            "orphan_uploads": 1,
+            "stray_files": 0
+        }))
+        .expect("report written before the retention counters");
+        assert_eq!(earlier.expired_messages, 0);
+        assert_eq!(earlier.expired_attachments, 0);
+        assert_eq!(earlier.expired_audit_entries, 0);
+        assert_eq!(PRIVACY_POLICY_MAX_CHARS, 20_000);
     }
 }

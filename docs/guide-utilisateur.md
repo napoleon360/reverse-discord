@@ -41,7 +41,7 @@ Le panneau du compte, en bas de la liste des salons, affiche « Connecté en tan
 | --- | --- |
 | En ligne | Visible des membres de vos serveurs et de vos amis. |
 | Absent | Affiché tel quel aux autres. |
-| Ne pas déranger | Coupe tous les sons et toutes les notifications ; les pastilles de non-lus restent. Le statut survit à un rechargement, pas à un redémarrage du serveur. |
+| Ne pas déranger | Coupe tous les sons et toutes les notifications ; les pastilles de non-lus restent. Le statut choisi est enregistré sur le serveur : il survit à un rechargement, à une reconnexion et à un redémarrage du serveur, comme « Absent » et « Invisible ». |
 | Invisible | Vous apparaissez hors ligne aux autres tout en restant connecté. |
 
 ## 2. Profil
@@ -128,7 +128,9 @@ Survolez un message pour afficher ses actions :
 
 Le composeur vide, Flèche haut passe votre dernier message du salon en modification. « 📌 Épinglés », en tête du salon, liste les messages épinglés avec « Aller au message ».
 
-Supprimer un message supprime aussi ses fichiers. Il n’existe pas de sélection multiple de messages dans l’interface : la suppression en masse n’est possible que par l’API.
+Supprimer un message supprime aussi ses fichiers.
+
+**Suppression groupée.** Avec la permission « Gérer les messages » dans un salon de serveur, le bouton « Sélectionner des messages » de la barre d’actions d’un message ouvre le mode sélection : chaque message reçoit une case à cocher, une barre indique « N messages sélectionnés », et « Supprimer la sélection » demande une confirmation avant de supprimer de 2 à 100 messages d’un coup (au-delà de 100, les cases restantes sont désactivées). « Annuler » ou `Échap` quitte le mode sans rien supprimer. La sélection n’existe pas dans les messages privés.
 
 ### Non-lus
 
@@ -251,7 +253,7 @@ Quand la connexion au serveur se perd, une bannière l’annonce (« Connexion a
 
 - **Sessions actives** : appareil, « Adresse approximative » (réseau en `/24` ou `/48`, jamais l’adresse complète), date de connexion et dernière activité ; « Révoquer » une session, ou « Déconnecter toutes les autres sessions ». Le navigateur révoqué revient aussitôt à l’écran de connexion.
 - **Double authentification** : « Mot de passe actuel » puis « Configurer », scannez le QR code (dessiné dans la page, sans service extérieur) ou saisissez la « Clé de configuration » dans une application d’authentification TOTP, puis le « Code à 6 chiffres » et « Activer ». Les autres sessions sont fermées. Huit codes de secours s’affichent une seule fois : « Télécharger les codes ». Chacun sert une fois ; il n’existe pas de commande pour en régénérer : désactivez puis réactivez. « Désactiver » demande le mot de passe et un code. Si vous perdez à la fois l’application et les codes, l’administrateur peut réinitialiser votre mot de passe, ce qui désactive aussi la double authentification.
-- **Confidentialité** : « Exporter mes données (JSON) » télécharge `rcord-export-<identifiant>.json` : profil, compte, serveurs, relations, messages écrits non supprimés, liste des fichiers envoyés (sans les fichiers eux-mêmes), sessions et préférences. Aucun mot de passe, jeton ni secret n’y figure.
+- **Confidentialité** : « Exporter mes données (JSON) » télécharge `rcord-export-<identifiant>.json` : profil, compte, serveurs, relations, messages écrits non supprimés, liste des fichiers envoyés (sans les fichiers eux-mêmes), sessions et préférences. Aucun mot de passe, jeton ni secret n’y figure. Le bouton « Confidentialité & Données » du même encadré ouvre la page de confidentialité de l’instance : le texte écrit par son administrateur (ou, s’il n’en a pas écrit, un texte par défaut qui décrit ce que le serveur enregistre), les durées de conservation des messages, des fichiers et du journal d’audit (« illimitée » ou un nombre de jours), et des renvois vers l’export et la suppression du compte. La même page s’ouvre sans compte par le lien « Confidentialité & Données » de l’écran de connexion. Quand une durée de conservation est réglée, les messages ou fichiers plus anciens sont supprimés définitivement par le serveur, sans avertissement dans l’interface : ils ne sont plus là au prochain chargement.
 
 Onglet « Mon compte » :
 

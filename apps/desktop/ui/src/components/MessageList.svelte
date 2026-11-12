@@ -1,7 +1,11 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
+  import { trapDepth } from "../lib/a11y";
+  import { BULK_DELETE_MAX, BULK_DELETE_MIN } from "../lib/api";
   import { compareIds } from "../lib/format";
   import { windowIsActive } from "../lib/notify";
+  import { MANAGE_MESSAGES, grants } from "../lib/permissions";
+  import { endSelection, retainSelected, selection } from "../lib/selection";
   import {
     acknowledgeChannel,
     app,
@@ -12,10 +16,12 @@
     setAttention,
     showLatestMessages,
   } from "../lib/store";
+  import BulkDeleteDialog from "./BulkDeleteDialog.svelte";
   import GuildMessage from "./GuildMessage.svelte";
   import PendingMessages from "./PendingMessages.svelte";
 
   const BOTTOM_SLACK = 48;
+  const OVERLAYS = '[aria-modal="true"], #server-panel';
 
   let viewport = $state<HTMLDivElement | undefined>(undefined);
   let loadingOlder = $state(false);
@@ -44,6 +50,67 @@
     );
   });
   const firstNewId = $derived(fresh[0]?.id ?? null);
+
+  let confirming = $state(false);
+
+  const canModerate = $derived(
+    channel !== null && grants($app.channelPermissions, MANAGE_MESSAGES),
+  );
+  const selecting = $derived(
+    channel !== null && canModerate && $selection.channelId === channel.id,
+  );
+  const chosen = $derived.by((): string[] => {
+    if (!selecting) {
+      return [];
+    }
+    const picked = new Set($selection.ids);
+    return $app.messages.filter((message) => picked.has(message.id)).map((message) => message.id);
+  });
+  const selectionFull = $derived(chosen.length >= BULK_DELETE_MAX);
+  const selectionLabel = $derived(
+    chosen.length === 0
+      ? "Aucun message sélectionné"
+      : chosen.length === 1
+        ? "1 message sélectionné"
+        : `${chosen.length} messages sélectionnés`,
+  );
+
+  $effect(() => {
+    const selectedChannel = $selection.channelId;
+    if (selectedChannel === null) {
+      confirming = false;
+      return;
+    }
+    if (channel === null || selectedChannel !== channel.id || !canModerate) {
+      endSelection();
+      return;
+    }
+    const present = new Set($app.messages.map((message) => message.id));
+    untrack(() => retainSelected(present));
+  });
+
+  function onSelectionKey(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || !selecting || event.defaultPrevented || event.isComposing) {
+      return;
+    }
+    if (trapDepth() > 0 || document.querySelector(OVERLAYS) !== null) {
+      return;
+    }
+    event.preventDefault();
+    leaveSelection();
+  }
+
+  function leaveSelection(): void {
+    confirming = false;
+    endSelection();
+    viewport?.focus({ preventScroll: true });
+  }
+
+  function requestBulkDelete(): void {
+    if (chosen.length >= BULK_DELETE_MIN) {
+      confirming = true;
+    }
+  }
 
   function measure(): void {
     if (viewport === undefined) {
@@ -100,6 +167,7 @@
       window.removeEventListener("blur", refreshActivity);
       document.removeEventListener("visibilitychange", refreshActivity);
       setAttention("channel", null, false);
+      endSelection();
     };
   });
 
@@ -177,7 +245,46 @@
   });
 </script>
 
+<svelte:document onkeydown={onSelectionKey} />
+
 <div class="list">
+  {#if selecting && channel}
+    <div
+      class="selection-bar"
+      role="region"
+      aria-label="Sélection de messages"
+      data-testid="selection-bar"
+    >
+      <div class="selection-status" role="status">
+        <span class="selection-count" data-testid="selection-count">{selectionLabel}</span>
+        {#if selectionFull}
+          <span class="selection-note" data-testid="selection-limit">
+            Limite atteinte : {BULK_DELETE_MAX} messages au plus par suppression. Supprimez cette
+            sélection avant d'en choisir d'autres.
+          </span>
+        {:else if chosen.length < BULK_DELETE_MIN}
+          <span class="selection-note" data-testid="selection-hint">
+            Cochez au moins {BULK_DELETE_MIN} messages ({BULK_DELETE_MAX} au plus). Échap pour quitter.
+          </span>
+        {/if}
+      </div>
+      <div class="selection-actions">
+        <button
+          type="button"
+          class="danger"
+          data-testid="selection-delete"
+          disabled={chosen.length < BULK_DELETE_MIN}
+          onclick={requestBulkDelete}
+        >
+          Supprimer la sélection
+        </button>
+        <button type="button" class="secondary" data-testid="selection-cancel" onclick={leaveSelection}>
+          Annuler
+        </button>
+      </div>
+    </div>
+  {/if}
+
   {#if channel && (unread || firstNewId !== null)}
     <div class="unread-bar" role="status">
       <span>
@@ -194,6 +301,7 @@
   <div
     class="messages"
     role="log"
+    tabindex="-1"
     aria-live="polite"
     aria-relevant="additions"
     aria-label={channel ? `Messages du salon ${channel.name}` : "Messages"}
@@ -235,6 +343,16 @@
   </div>
 </div>
 
+{#if confirming && selecting && channel}
+  <BulkDeleteDialog
+    channelId={channel.id}
+    channelName={channel.name}
+    messageIds={chosen}
+    ondone={leaveSelection}
+    oncancel={() => (confirming = false)}
+  />
+{/if}
+
 <style>
   .list {
     display: flex;
@@ -247,6 +365,9 @@
     min-height: 0;
     padding: 16px 0;
     overflow-y: auto;
+  }
+  .messages:focus-visible {
+    outline-offset: -2px;
   }
   .unread-bar {
     display: flex;
@@ -267,6 +388,55 @@
     color: var(--text-on-accent);
     font-size: 0.75rem;
     cursor: pointer;
+  }
+  .selection-bar {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-secondary);
+    color: var(--text-strong);
+    font-size: 0.8125rem;
+  }
+  .selection-status {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 160px;
+  }
+  .selection-count {
+    font-weight: 600;
+  }
+  .selection-note {
+    color: var(--text-muted);
+    font-size: 0.75rem;
+  }
+  .selection-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .selection-actions button {
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 6px;
+    color: var(--text-on-accent);
+    cursor: pointer;
+  }
+  .selection-actions button.danger {
+    background: var(--danger);
+  }
+  .selection-actions button.secondary {
+    background: var(--button-secondary-bg);
+  }
+  .selection-actions button:disabled {
+    opacity: 0.5;
+    cursor: default;
   }
   .separator {
     display: flex;

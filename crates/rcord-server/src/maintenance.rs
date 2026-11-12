@@ -2,7 +2,7 @@ use crate::config::Config;
 use crate::state::AppState;
 use crate::storage::local_fs;
 use anyhow::Context;
-use rcord_db::repos::{attachments, instance, sessions};
+use rcord_db::repos::{attachments, instance, retention, sessions};
 use rcord_db::Db;
 use rcord_proto::admin::{BackupReport, PurgeReport};
 use rcord_proto::ids::UserId;
@@ -330,6 +330,18 @@ async fn remove_strays(
 pub async fn purge(pool: &SqlitePool, config: &Config) -> anyhow::Result<PurgeReport> {
     let expired_sessions = sessions::purge_expired(pool).await?;
     let settings = instance::settings(pool).await?;
+    let expired_messages = match settings.message_retention_days {
+        Some(days) => retention::expire_messages(pool, days).await?,
+        None => 0,
+    };
+    let expired_attachments = match settings.attachment_retention_days {
+        Some(days) => retention::expire_attachments(pool, days).await?,
+        None => 0,
+    };
+    let expired_audit_entries = match settings.audit_log_retention_days {
+        Some(days) => retention::expire_audit_entries(pool, days).await?,
+        None => 0,
+    };
     let retention = settings.pending_upload_retention_hours.max(1) * 3_600;
     let orphans = attachments::take_orphans(pool, retention).await?;
     let orphan_uploads = local_fs::remove_all(&config.attachment_dir, &orphans).await as u64;
@@ -351,6 +363,9 @@ pub async fn purge(pool: &SqlitePool, config: &Config) -> anyhow::Result<PurgeRe
         expired_sessions,
         orphan_uploads,
         stray_files,
+        expired_messages,
+        expired_attachments,
+        expired_audit_entries,
     })
 }
 
@@ -364,6 +379,9 @@ pub async fn run_periodic(state: AppState) {
                 expired_sessions = report.expired_sessions,
                 orphan_uploads = report.orphan_uploads,
                 stray_files = report.stray_files,
+                expired_messages = report.expired_messages,
+                expired_attachments = report.expired_attachments,
+                expired_audit_entries = report.expired_audit_entries,
                 "maintenance purge"
             ),
             Err(error) => warn!(%error, "maintenance purge failed"),

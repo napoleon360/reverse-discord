@@ -1,3 +1,4 @@
+use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::ids::UserId;
 use rcord_proto::rest::User;
 use rcord_proto::social::UpdateProfileRequest;
@@ -109,6 +110,30 @@ pub async fn set_password_hash(
     let updated =
         sqlx::query("UPDATE users SET password_hash = ? WHERE id = ? AND deleted_at IS NULL")
             .bind(password_hash)
+            .bind(id.as_u64() as i64)
+            .execute(pool)
+            .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+pub async fn presence_status(pool: &SqlitePool, id: UserId) -> sqlx::Result<PresenceStatus> {
+    let row = sqlx::query_as::<_, (String,)>("SELECT presence_status FROM users WHERE id = ?")
+        .bind(id.as_u64() as i64)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row
+        .and_then(|(raw,)| PresenceStatus::parse(&raw))
+        .unwrap_or_default())
+}
+
+pub async fn set_presence_status(
+    pool: &SqlitePool,
+    id: UserId,
+    status: PresenceStatus,
+) -> sqlx::Result<bool> {
+    let updated =
+        sqlx::query("UPDATE users SET presence_status = ? WHERE id = ? AND deleted_at IS NULL")
+            .bind(status.as_str())
             .bind(id.as_u64() as i64)
             .execute(pool)
             .await?;

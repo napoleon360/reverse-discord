@@ -1,7 +1,7 @@
 <script lang="ts">
   import { focusTrap } from "../lib/a11y";
   import { onDestroy, onMount } from "svelte";
-  import { REPORT_STATUSES } from "../lib/api";
+  import { PRIVACY_POLICY_MAX, REPORT_STATUSES, RETENTION_DAYS_MAX } from "../lib/api";
   import type {
     AdminGuild,
     AdminOverview,
@@ -9,6 +9,7 @@
     AdminUserPatch,
     Id,
     InstanceInvite,
+    InstancePrivacy,
     InstanceSettings,
     InstanceSettingsPatch,
     RegistrationMode,
@@ -27,10 +28,12 @@
     fetchAdminReports,
     fetchAdminSettings,
     fetchAdminUsers,
+    fetchInstancePrivacy,
     purgeInstance,
     resetAdminUserPassword,
     revokeAdminInvite,
     revokeAdminUserSessions,
+    saveAdminPrivacy,
     saveAdminSettings,
     updateAdminUser,
   } from "../lib/store";
@@ -40,6 +43,15 @@
   type Parsed = { ok: true; value: number | null } | { ok: false };
 
   type RowMessage = { text: string; error: boolean };
+
+  type RetentionKey =
+    | "message_retention_days"
+    | "attachment_retention_days"
+    | "audit_log_retention_days";
+
+  type RetentionDraft = { unlimited: boolean; days: string };
+
+  type RetentionField = { key: RetentionKey; label: string; testid: string };
 
   const USER_PAGE = 50;
   const SEARCH_DELAY_MS = 250;
@@ -63,6 +75,17 @@
     { label: "7 jours", seconds: 604_800 },
     { label: "30 jours", seconds: 2_592_000 },
   ];
+  const RETENTION_FIELDS: readonly RetentionField[] = [
+    { key: "message_retention_days", label: "Conservation des messages", testid: "admin-retention-messages" },
+    { key: "attachment_retention_days", label: "Conservation des fichiers", testid: "admin-retention-attachments" },
+    {
+      key: "audit_log_retention_days",
+      label: "Conservation du journal d'audit",
+      testid: "admin-retention-audit",
+    },
+  ];
+  const RETENTION_INVALID = `Durées de conservation : un nombre entier de 1 à ${RETENTION_DAYS_MAX} jours, ou « Illimitée ».`;
+  const POLICY_LIMIT = PRIVACY_POLICY_MAX.toLocaleString("fr-FR");
 
   let { onclose }: Props = $props();
 
@@ -83,6 +106,18 @@
   let settingsBusy = $state(false);
   let settingsSaved = $state<string | null>(null);
   let settingsError = $state<string | null>(null);
+  let retentionDrafts = $state<Record<RetentionKey, RetentionDraft>>({
+    message_retention_days: { unlimited: true, days: "" },
+    attachment_retention_days: { unlimited: true, days: "" },
+    audit_log_retention_days: { unlimited: true, days: "" },
+  });
+
+  let privacy = $state<InstancePrivacy | null>(null);
+  let privacyDraft = $state("");
+  let privacyBusy = $state(false);
+  let privacySaved = $state<string | null>(null);
+  let privacyError = $state<string | null>(null);
+  let privacyLoadError = $state<string | null>(null);
 
   let inviteUses = $state("");
   let inviteTtl = $state(0);
@@ -113,6 +148,8 @@
   let maintenanceError = $state<string | null>(null);
 
   const selfId = $derived($app.user?.id ?? null);
+  const privacyLength = $derived(Array.from(privacyDraft).length);
+  const privacyOver = $derived(privacyLength > PRIVACY_POLICY_MAX);
 
   onMount(() => {
     void refreshAll();
@@ -143,13 +180,77 @@
     return /^\d{1,15}$/.test(trimmed) ? { ok: true, value: Number(trimmed) } : { ok: false };
   }
 
+  function retentionDraft(days: number | null): RetentionDraft {
+    return days === null ? { unlimited: true, days: "" } : { unlimited: false, days: String(days) };
+  }
+
   function fillSettings(loaded: InstanceSettings): void {
-    settings = loaded;
-    draftMode = loaded.registration_mode;
-    draftQuota = loaded.default_storage_quota_bytes === null ? "" : String(loaded.default_storage_quota_bytes);
-    draftMaxFile = String(loaded.max_file_bytes);
-    draftMaxGuilds = loaded.max_guilds_per_user === null ? "" : String(loaded.max_guilds_per_user);
-    draftRetention = String(loaded.pending_upload_retention_hours);
+    const known: InstanceSettings = {
+      ...loaded,
+      message_retention_days: loaded.message_retention_days ?? null,
+      attachment_retention_days: loaded.attachment_retention_days ?? null,
+      audit_log_retention_days: loaded.audit_log_retention_days ?? null,
+    };
+    settings = known;
+    draftMode = known.registration_mode;
+    draftQuota = known.default_storage_quota_bytes === null ? "" : String(known.default_storage_quota_bytes);
+    draftMaxFile = String(known.max_file_bytes);
+    draftMaxGuilds = known.max_guilds_per_user === null ? "" : String(known.max_guilds_per_user);
+    draftRetention = String(known.pending_upload_retention_hours);
+    retentionDrafts = {
+      message_retention_days: retentionDraft(known.message_retention_days),
+      attachment_retention_days: retentionDraft(known.attachment_retention_days),
+      audit_log_retention_days: retentionDraft(known.audit_log_retention_days),
+    };
+  }
+
+  function parseRetention(draft: RetentionDraft): Parsed {
+    const trimmed = draft.days.replace(/\s+/g, "");
+    if (draft.unlimited || trimmed === "") {
+      return { ok: true, value: null };
+    }
+    if (!/^\d{1,4}$/.test(trimmed)) {
+      return { ok: false };
+    }
+    const days = Number(trimmed);
+    return days >= 1 && days <= RETENTION_DAYS_MAX ? { ok: true, value: days } : { ok: false };
+  }
+
+  function fillPrivacy(loaded: InstancePrivacy): void {
+    privacy = loaded;
+    privacyDraft = loaded.policy;
+  }
+
+  async function refreshPrivacy(): Promise<null> {
+    const outcome = await fetchInstancePrivacy($app.baseUrl);
+    if (outcome.ok) {
+      fillPrivacy(outcome.value);
+      privacyLoadError = null;
+    } else {
+      privacyLoadError = outcome.error;
+    }
+    return null;
+  }
+
+  async function savePrivacy(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (privacyBusy || privacyOver) {
+      return;
+    }
+    privacySaved = null;
+    privacyError = null;
+    privacyBusy = true;
+    const outcome = await saveAdminPrivacy(privacyDraft);
+    privacyBusy = false;
+    if (outcome.ok) {
+      fillPrivacy(outcome.value);
+      privacySaved =
+        outcome.value.policy.trim() === ""
+          ? "Texte vidé : la fenêtre affiche le texte par défaut."
+          : "Texte de confidentialité enregistré.";
+    } else {
+      privacyError = outcome.error;
+    }
   }
 
   async function refreshOverview(): Promise<string | null> {
@@ -231,6 +332,7 @@
     const failures = await Promise.all([
       refreshOverview(),
       refreshSettings(),
+      refreshPrivacy(),
       refreshInvites(),
       loadUsers(true),
       refreshGuilds(),
@@ -256,6 +358,16 @@
       return;
     }
     const patch: InstanceSettingsPatch = {};
+    for (const field of RETENTION_FIELDS) {
+      const days = parseRetention(retentionDrafts[field.key]);
+      if (!days.ok) {
+        settingsError = RETENTION_INVALID;
+        return;
+      }
+      if (days.value !== settings[field.key]) {
+        patch[field.key] = days.value;
+      }
+    }
     if (draftMode !== settings.registration_mode) {
       patch.registration_mode = draftMode;
     }
@@ -555,7 +667,7 @@
     maintenanceBusy = false;
     if (outcome.ok) {
       const report = outcome.value;
-      maintenanceResult = `Purge terminée : ${plural(report.expired_sessions, "session expirée")}, ${plural(report.orphan_uploads, "envoi orphelin")} et ${plural(report.stray_files, "fichier égaré")} supprimés.`;
+      maintenanceResult = `Purge terminée : ${plural(report.expired_sessions, "session expirée")}, ${plural(report.orphan_uploads, "envoi orphelin")} et ${plural(report.stray_files, "fichier égaré")} supprimés. Conservation : ${plural(report.expired_messages ?? 0, "message")}, ${plural(report.expired_attachments ?? 0, "fichier joint")} et ${plural(report.expired_audit_entries ?? 0, "entrée")} du journal d'audit au-delà de la durée fixée, supprimés définitivement.`;
       void refreshOverview();
     } else {
       maintenanceError = outcome.error;
@@ -620,50 +732,50 @@
             <div>
               <dt>Comptes</dt>
               <dd data-testid="admin-stat-users">{String(overview.users)}</dd>
-              <small>
+              <dd class="detail">
                 {plural(overview.disabled_users, "désactivé")} · {plural(overview.deleted_users, "supprimé")}
                 · {plural(overview.admins, "admin")} · {overview.online_users} en ligne
-              </small>
+              </dd>
             </div>
             <div>
               <dt>Serveurs</dt>
               <dd data-testid="admin-stat-guilds">{String(overview.guilds)}</dd>
-              <small>
+              <dd class="detail">
                 {plural(overview.channels, "salon")} · {plural(overview.voice_sessions, "session vocale")}
-              </small>
+              </dd>
             </div>
             <div>
               <dt>Messages</dt>
               <dd data-testid="admin-stat-messages">{String(overview.messages)}</dd>
-              <small>
+              <dd class="detail">
                 {plural(overview.attachments, "pièce jointe")} ({formatBytes(overview.attachment_bytes)})
-              </small>
+              </dd>
             </div>
             <div>
               <dt>Disque</dt>
               <dd data-testid="admin-stat-disk">
                 {formatBytes(overview.files_on_disk_bytes + overview.database_bytes)}
               </dd>
-              <small>
+              <dd class="detail">
                 fichiers {formatBytes(overview.files_on_disk_bytes)} · base {formatBytes(overview.database_bytes)}
-              </small>
+              </dd>
             </div>
             <div>
               <dt>Mémoire</dt>
               <dd data-testid="admin-stat-memory">
                 {overview.memory_rss_bytes === null ? "non disponible" : formatBytes(overview.memory_rss_bytes)}
               </dd>
-              <small>mémoire résidente du serveur</small>
+              <dd class="detail">mémoire résidente du serveur</dd>
             </div>
             <div>
               <dt>En service depuis</dt>
               <dd>{formatDuration(overview.uptime_secs)}</dd>
-              <small>version {overview.version}</small>
+              <dd class="detail">version {overview.version}</dd>
             </div>
             <div>
               <dt>Signalements ouverts</dt>
               <dd>{String(overview.open_reports)}</dd>
-              <small>inscriptions : {MODE_LABELS[overview.registration_mode]}</small>
+              <dd class="detail">inscriptions : {MODE_LABELS[overview.registration_mode]}</dd>
             </div>
           </dl>
         {:else}
@@ -699,6 +811,41 @@
               Conservation des envois non rattachés (heures)
               <input type="text" inputmode="numeric" bind:value={draftRetention} data-testid="admin-upload-retention" />
             </label>
+            <fieldset class="wide retention" data-testid="admin-retention">
+              <legend>Durées de conservation</legend>
+              <div class="retention-fields">
+                {#each RETENTION_FIELDS as field (field.key)}
+                  <div class="retention-field">
+                    <label>
+                      {field.label} (jours, vide = illimitée)
+                      <input
+                        type="text"
+                        inputmode="numeric"
+                        maxlength="4"
+                        placeholder="Illimitée"
+                        bind:value={retentionDrafts[field.key].days}
+                        disabled={retentionDrafts[field.key].unlimited}
+                        data-testid={field.testid}
+                      />
+                    </label>
+                    <label class="check">
+                      <input
+                        type="checkbox"
+                        aria-label={`${field.label} : illimitée`}
+                        bind:checked={retentionDrafts[field.key].unlimited}
+                        data-testid={`${field.testid}-unlimited`}
+                      />
+                      Illimitée
+                    </label>
+                  </div>
+                {/each}
+              </div>
+              <p class="warning" data-testid="admin-retention-warning">
+                Attention : la purge supprime définitivement, pour tout le monde, les messages, les
+                fichiers et les entrées du journal d'audit plus anciens que la durée choisie, y compris
+                ceux qui existent déjà. Seule une sauvegarde antérieure permet de les retrouver.
+              </p>
+            </fieldset>
             <div class="actions wide">
               <button type="submit" data-testid="admin-settings-save" disabled={settingsBusy}>
                 {settingsBusy ? "Enregistrement…" : "Enregistrer les réglages"}
@@ -713,6 +860,62 @@
           </form>
         {:else}
           <p class="hint">{refreshing ? "Chargement…" : "Réglages indisponibles."}</p>
+        {/if}
+      </section>
+
+      <section aria-labelledby="admin-privacy-title">
+        <h3 id="admin-privacy-title">Page « Confidentialité &amp; Données »</h3>
+        {#if privacy}
+          <form class="privacy" onsubmit={savePrivacy}>
+            <label>
+              Texte affiché aux utilisateurs
+              <textarea
+                rows="8"
+                spellcheck="true"
+                aria-describedby="admin-privacy-counter admin-privacy-hint"
+                bind:value={privacyDraft}
+                data-testid="admin-privacy-text"
+              ></textarea>
+            </label>
+            <p
+              class="hint counter"
+              class:over={privacyOver}
+              id="admin-privacy-counter"
+              data-testid="admin-privacy-counter"
+              data-count={privacyLength}
+            >
+              {privacyLength.toLocaleString("fr-FR")} / {POLICY_LIMIT} caractères
+            </p>
+            <p class="hint" id="admin-privacy-hint">
+              Texte brut, affiché tel quel dans la fenêtre « Confidentialité &amp; Données » de l'écran
+              de connexion et de « Mon compte » : aucune mise en forme, aucun HTML. Laissez vide pour
+              afficher le texte par défaut.
+              {privacy.updated_at === null
+                ? "Jamais modifié."
+                : `Dernière modification : ${formatDate(privacy.updated_at)}.`}
+            </p>
+            {#if privacyOver}
+              <p class="error" role="alert" data-testid="admin-privacy-over">
+                Le texte dépasse la limite de {POLICY_LIMIT} caractères : raccourcissez-le pour
+                l'enregistrer.
+              </p>
+            {/if}
+            <div class="actions">
+              <button type="submit" data-testid="admin-privacy-save" disabled={privacyBusy || privacyOver}>
+                {privacyBusy ? "Enregistrement…" : "Enregistrer"}
+              </button>
+              {#if privacySaved}
+                <span class="saved" role="status" data-testid="admin-privacy-saved">{privacySaved}</span>
+              {/if}
+            </div>
+            {#if privacyError}
+              <p class="error" role="alert" data-testid="admin-privacy-error">{privacyError}</p>
+            {/if}
+          </form>
+        {:else if privacyLoadError}
+          <p class="error" role="alert" data-testid="admin-privacy-load-error">{privacyLoadError}</p>
+        {:else}
+          <p class="hint">{refreshing ? "Chargement…" : "Texte de confidentialité indisponible."}</p>
         {/if}
       </section>
 
@@ -1134,6 +1337,12 @@
     font-size: 1.25rem;
     font-weight: 600;
   }
+  dd.detail {
+    color: var(--text-faint);
+    font-size: 0.75rem;
+    font-weight: 400;
+    overflow-wrap: anywhere;
+  }
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
@@ -1163,12 +1372,77 @@
     margin-bottom: 10px;
   }
   input,
-  select {
+  select,
+  textarea {
     padding: 8px;
     border: 0;
     border-radius: 6px;
     background: var(--bg-tertiary);
     color: var(--text-strong);
+  }
+  textarea {
+    min-height: 120px;
+    font: inherit;
+    font-size: 0.875rem;
+    resize: vertical;
+  }
+  fieldset.retention {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    margin: 0;
+    padding: 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+  }
+  fieldset.retention legend {
+    padding: 0 6px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    text-transform: uppercase;
+  }
+  .retention-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 10px;
+  }
+  .retention-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+  label.check {
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    color: var(--text-normal);
+    cursor: pointer;
+  }
+  label.check input {
+    margin: 0;
+    padding: 0;
+    accent-color: var(--accent);
+  }
+  .retention-field input:disabled {
+    opacity: 0.6;
+  }
+  form.privacy {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .counter {
+    font-variant-numeric: tabular-nums;
+  }
+  .counter.over {
+    color: var(--text-danger);
+  }
+  fieldset.retention .warning {
+    margin: 0;
   }
   button {
     flex: none;

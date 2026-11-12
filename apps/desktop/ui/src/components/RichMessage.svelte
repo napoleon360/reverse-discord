@@ -35,6 +35,12 @@
     canEdit?: boolean;
     canDelete?: boolean;
     canReport?: boolean;
+    canSelect?: boolean;
+    selecting?: boolean;
+    selected?: boolean;
+    selectLocked?: boolean;
+    onselectstart?: () => void;
+    onselecttoggle?: () => void;
     onreport?: () => void;
     onreact?: (emoji: string) => void;
     onreply?: () => void;
@@ -117,6 +123,12 @@
     canEdit = false,
     canDelete = false,
     canReport = false,
+    canSelect = false,
+    selecting = false,
+    selected = false,
+    selectLocked = false,
+    onselectstart,
+    onselecttoggle,
     onreport,
     onreact,
     onreply,
@@ -153,9 +165,40 @@
 
   const parsed = $derived(parseMessage(content, context));
   const avatar = $derived(avatarSource(avatarUrl));
+  let pickField = $state<HTMLInputElement | null>(null);
+  let focusPick = false;
+
   const hasToolbar = $derived(
-    canReact || canReply || canPin || canEdit || canDelete || (canReport && onreport !== undefined),
+    canReact ||
+      canReply ||
+      canPin ||
+      canEdit ||
+      canDelete ||
+      (canReport && onreport !== undefined) ||
+      (canSelect && onselectstart !== undefined),
   );
+
+  $effect(() => {
+    if (pickField !== null && focusPick) {
+      focusPick = false;
+      pickField.focus();
+    }
+  });
+
+  function startSelection(): void {
+    focusPick = true;
+    confirmingDelete = false;
+    pickerOpen = false;
+    onselectstart?.();
+  }
+
+  function onPick(event: Event): void {
+    const input = event.currentTarget as HTMLInputElement;
+    onselecttoggle?.();
+    void tick().then(() => {
+      input.checked = selected;
+    });
+  }
   const showPreviews = $derived(parsed.links.length > 0 && parsed.spoilers === 0);
 
   function mediaKind(attachment: Attachment): MediaKind {
@@ -466,6 +509,8 @@
   class="message"
   class:mentioned={parsed.mentionsSelf}
   class:highlighted
+  class:selecting
+  class:selected={selecting && selected}
   id={`message-${id}`}
   onmouseleave={leave}
 >
@@ -483,6 +528,19 @@
   {/if}
 
   <div class="row">
+    {#if selecting}
+      <label class="pick">
+        <input
+          type="checkbox"
+          checked={selected}
+          disabled={selectLocked && !selected}
+          aria-label={`Sélectionner le message de ${authorName}, ${formatTime(id)}`}
+          data-testid={`select-message-${id}`}
+          bind:this={pickField}
+          onchange={onPick}
+        />
+      </label>
+    {/if}
     <button
       type="button"
       class="avatar"
@@ -722,7 +780,7 @@
     </div>
   </div>
 
-  {#if hasToolbar && !editing}
+  {#if hasToolbar && !editing && !selecting}
     <div class="toolbar" class:open={pickerOpen || confirmingDelete} role="toolbar" aria-label="Actions du message">
       {#if canReact}
         <button
@@ -749,6 +807,17 @@
           onclick={() => onpin?.()}
         >
           📌
+        </button>
+      {/if}
+      {#if canSelect && onselectstart}
+        <button
+          type="button"
+          title="Sélectionner des messages"
+          aria-label="Sélectionner des messages"
+          data-testid="select-messages"
+          onclick={startSelection}
+        >
+          ☑
         </button>
       {/if}
       {#if canEdit}
@@ -807,6 +876,64 @@
   .message.highlighted {
     border-left-color: var(--accent);
     background: var(--bg-accent-tint);
+  }
+  .message.selected {
+    border-left-color: var(--accent);
+    background: var(--bg-accent-tint);
+  }
+  .message.selecting .reply-context {
+    margin-left: 80px;
+  }
+  .pick {
+    display: flex;
+    flex: none;
+    align-items: flex-start;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .pick input {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 36px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    cursor: pointer;
+    appearance: none;
+  }
+  .pick input::before {
+    box-sizing: border-box;
+    width: 20px;
+    height: 20px;
+    border: 2px solid var(--border-neutral);
+    border-radius: 4px;
+    color: var(--text-on-accent);
+    font-size: 0.875rem;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    content: "";
+  }
+  .pick input:checked::before {
+    border-color: var(--accent);
+    background: var(--accent);
+    content: "✓";
+  }
+  .pick input:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+  @media (max-width: 767px) {
+    .pick input {
+      width: 44px;
+      height: 44px;
+    }
+    .message.selecting .reply-context {
+      margin-left: 100px;
+    }
   }
   .reply-context {
     display: flex;

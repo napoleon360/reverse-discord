@@ -18,7 +18,7 @@
   import SecuritySettings from "./SecuritySettings.svelte";
   import VoiceSettings from "./VoiceSettings.svelte";
 
-  type Props = { onclose: () => void; initialTab?: Tab };
+  type Props = { onclose: () => void; initialTab?: Tab; onprivacy?: () => void };
 
   type Tab = "account" | "security" | "appearance" | "notifications" | "voice";
 
@@ -31,7 +31,7 @@
   const PASSWORD_MAX = 128;
   const IMAGE_TYPES = "image/png,image/jpeg,image/gif,image/webp";
 
-  let { onclose, initialTab = "account" }: Props = $props();
+  let { onclose, initialTab = "account", onprivacy }: Props = $props();
 
   let loadError = $state<string | null>(null);
   let avatarBusy = $state(false);
@@ -463,7 +463,7 @@
       hidden={tab !== "security"}
     >
       {#if securityVisited}
-        <SecuritySettings />
+        <SecuritySettings {onprivacy} />
       {/if}
     </div>
 

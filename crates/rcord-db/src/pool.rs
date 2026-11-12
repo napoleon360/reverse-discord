@@ -7,6 +7,7 @@ use std::str::FromStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const BACKUP_DIR: &str = "backups";
+const MMAP_BYTES: &str = "134217728";
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -95,7 +96,9 @@ impl Db {
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Normal)
             .busy_timeout(Duration::from_secs(5))
-            .foreign_keys(true);
+            .foreign_keys(true)
+            .pragma("wal_autocheckpoint", "1000")
+            .pragma("mmap_size", MMAP_BYTES);
         let database = options.get_filename().to_path_buf();
         let persistent = !in_memory(url, &database);
 
@@ -104,13 +107,6 @@ impl Db {
             .connect_with(options)
             .await
             .context("sqlite connect")?;
-
-        sqlx::query("PRAGMA wal_autocheckpoint = 1000")
-            .execute(&pool)
-            .await?;
-        sqlx::query("PRAGMA temp_store = MEMORY")
-            .execute(&pool)
-            .await?;
 
         if persistent {
             backup_before_migrating(&pool, &database).await?;

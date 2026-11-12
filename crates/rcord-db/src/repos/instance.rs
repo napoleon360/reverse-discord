@@ -2,7 +2,8 @@ use super::attachments::flatten_names;
 use super::begin_immediate;
 use super::users::map_user;
 use rcord_proto::admin::{
-    AdminGuild, AdminUser, AdminUserPatch, InstanceInvite, InstanceSettings, RegistrationMode,
+    AdminGuild, AdminUser, AdminUserPatch, InstanceInvite, InstanceSettings, PrivacyNotice,
+    RegistrationMode,
 };
 use rcord_proto::ids::{GuildId, Snowflake, UserId};
 use rcord_proto::rest::Guild;
@@ -15,6 +16,11 @@ const DEFAULT_STORAGE_QUOTA: &str = "default_storage_quota_bytes";
 const MAX_FILE_BYTES: &str = "max_file_bytes";
 const MAX_GUILDS_PER_USER: &str = "max_guilds_per_user";
 const PENDING_UPLOAD_RETENTION: &str = "pending_upload_retention_hours";
+const MESSAGE_RETENTION: &str = "message_retention_days";
+const ATTACHMENT_RETENTION: &str = "attachment_retention_days";
+const AUDIT_LOG_RETENTION: &str = "audit_log_retention_days";
+const PRIVACY_POLICY: &str = "privacy_policy";
+const PRIVACY_POLICY_UPDATED_AT: &str = "privacy_policy_updated_at";
 const INVITE_LIST_LIMIT: i64 = 500;
 const GUILD_LIST_LIMIT: i64 = 1_000;
 
@@ -163,11 +169,52 @@ pub async fn settings(pool: &SqlitePool) -> sqlx::Result<InstanceSettings> {
         max_guilds_per_user: parsed(lookup(MAX_GUILDS_PER_USER)),
         pending_upload_retention_hours: parsed(lookup(PENDING_UPLOAD_RETENTION))
             .unwrap_or(defaults.pending_upload_retention_hours),
+        message_retention_days: parsed(lookup(MESSAGE_RETENTION)),
+        attachment_retention_days: parsed(lookup(ATTACHMENT_RETENTION)),
+        audit_log_retention_days: parsed(lookup(AUDIT_LOG_RETENTION)),
     })
 }
 
+pub async fn privacy_notice(pool: &SqlitePool) -> sqlx::Result<PrivacyNotice> {
+    let rows = sqlx::query_as::<_, (String, String)>(
+        "SELECT key, value FROM instance_settings WHERE key IN (?, ?)",
+    )
+    .bind(PRIVACY_POLICY)
+    .bind(PRIVACY_POLICY_UPDATED_AT)
+    .fetch_all(pool)
+    .await?;
+    let lookup = |key: &str| rows.iter().find(|(name, _)| name == key).map(|(_, v)| v);
+    let settings = settings(pool).await?;
+    Ok(PrivacyNotice {
+        policy: lookup(PRIVACY_POLICY).cloned().unwrap_or_default(),
+        updated_at: parsed(lookup(PRIVACY_POLICY_UPDATED_AT)),
+        message_retention_days: settings.message_retention_days,
+        attachment_retention_days: settings.attachment_retention_days,
+        audit_log_retention_days: settings.audit_log_retention_days,
+        pending_upload_retention_hours: settings.pending_upload_retention_hours,
+    })
+}
+
+pub async fn save_privacy_policy(pool: &SqlitePool, policy: &str, now: i64) -> sqlx::Result<()> {
+    let mut tx = begin_immediate(pool).await?;
+    for (key, value) in [
+        (PRIVACY_POLICY, policy.to_string()),
+        (PRIVACY_POLICY_UPDATED_AT, now.to_string()),
+    ] {
+        sqlx::query(
+            "INSERT INTO instance_settings (key, value) VALUES (?, ?)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(key)
+        .bind(value)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}
+
 pub async fn save_settings(pool: &SqlitePool, settings: &InstanceSettings) -> sqlx::Result<()> {
-    let entries: [(&str, Option<String>); 5] = [
+    let entries: [(&str, Option<String>); 8] = [
         (
             REGISTRATION_MODE,
             Some(settings.registration_mode.as_str().to_string()),
@@ -184,6 +231,18 @@ pub async fn save_settings(pool: &SqlitePool, settings: &InstanceSettings) -> sq
         (
             PENDING_UPLOAD_RETENTION,
             Some(settings.pending_upload_retention_hours.to_string()),
+        ),
+        (
+            MESSAGE_RETENTION,
+            settings.message_retention_days.map(|v| v.to_string()),
+        ),
+        (
+            ATTACHMENT_RETENTION,
+            settings.attachment_retention_days.map(|v| v.to_string()),
+        ),
+        (
+            AUDIT_LOG_RETENTION,
+            settings.audit_log_retention_days.map(|v| v.to_string()),
         ),
     ];
     let mut tx = begin_immediate(pool).await?;

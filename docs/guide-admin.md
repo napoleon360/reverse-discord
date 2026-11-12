@@ -160,13 +160,13 @@ Commandes utiles : `sudo systemctl status rcord-server rcord-voice`, `sudo journ
 
 ### 6.5 Pare-feu
 
-`deploy/ufw-rules.sh` (jamais appliqué) refuse tout en entrée sauf SSH (limité en débit), 443 TCP et UDP, et le port média UDP. Le port 80 reste fermé : Caddy obtient son certificat par TLS-ALPN-01 sur le port 443 ; `RCORD_ALLOW_HTTP=1` l’ouvre (défi HTTP-01). Le script lit `RCORD_VOICE_PORT` (50000 par défaut) et `RCORD_SSH_PORT` (22), **pas** `RCORD_VOICE_PUBLIC_PORT` : si vous changez le port média, passez aussi `RCORD_VOICE_PORT`. Le port de contrôle 50001 et le port 8080 ne doivent jamais être ouverts.
+`deploy/ufw-rules.sh` (jamais appliqué) refuse tout en entrée sauf SSH (limité en débit), 443 TCP et UDP, et le port média UDP. Le port 80 reste fermé : Caddy obtient son certificat par TLS-ALPN-01 sur le port 443 ; `RCORD_ALLOW_HTTP=1` l’ouvre (défi HTTP-01). Le script prend le port média dans `RCORD_VOICE_PUBLIC_PORT`, à défaut dans `RCORD_VOICE_PORT`, à défaut dans la ligne `RCORD_VOICE_PUBLIC_PORT=` de `/etc/rcord/rcord.env` (`RCORD_ENV_FILE` pour un autre fichier), à défaut 50000 ; le port SSH vient de `RCORD_SSH_PORT` (22). Le port de contrôle 50001 et le port 8080 ne doivent jamais être ouverts.
 
 ### 6.6 Docker
 
 `deploy/docker/docker-compose.yml` (jamais construit) place `server` et `voice` dans deux conteneurs construits par `Dockerfile.arm64`, sur le réseau privé `172.31.250.0/24` :
 
-- variables lues dans `.env` à la racine du dépôt (à créer depuis `.env.example`, avec au moins `RCORD_VOICE_TOKEN_SECRET`, `RCORD_PUBLIC_HOST` et `RCORD_VOICE_PUBLIC_ADDR`) ;
+- variables lues dans `.env` à la racine du dépôt s’il existe (à créer depuis `.env.example`, avec au moins `RCORD_VOICE_TOKEN_SECRET`, `RCORD_PUBLIC_HOST` et `RCORD_VOICE_PUBLIC_ADDR`) ; le fichier est facultatif (`required: false`, Compose 2.24 ou plus récent), pour que `docker compose config` passe sur un dépôt neuf. Cette commande n’a pas été exécutée : Docker n’est pas installé sur le poste de développement ;
 - le serveur joint le SFU par `RCORD_VOICE_CONTROL_ADDR=voice:50001`, le SFU écoute son canal de contrôle sur `0.0.0.0:50001`, non publié ;
 - le port média `50000/udp` est publié tel quel, l’API seulement sur `127.0.0.1:8080` de l’hôte ;
 - la passerelle `172.31.250.1` est déclarée proxy de confiance ;
@@ -203,8 +203,15 @@ Panneau « Administration », section « Réglages », ou `rcord-cli admin setti
 | Taille maximale d’un fichier | « Taille maximale d’un fichier (octets) » | `--max-file-bytes <n>` | 10 485 760 (10 Mio) | 1 024 à 104 857 600 |
 | Serveurs créés par compte | « Serveurs par utilisateur (vide = illimité) » | `--max-guilds-per-user <n>\|none` | illimité | 0 à 10 000 |
 | Conservation des envois non rattachés | « Conservation des envois non rattachés (heures) » | `--upload-retention-hours <n>` | 24 | 1 à 720 |
+| Conservation des messages | « Conservation des messages » (jours, ou case « Illimitée ») | `--message-retention-days <n>` ou `none` | illimitée | 1 à 3650 |
+| Conservation des fichiers | « Conservation des fichiers » | `--attachment-retention-days <n>` ou `none` | illimitée | 1 à 3650 |
+| Conservation du journal d’audit | « Conservation du journal d’audit » | `--audit-retention-days <n>` ou `none` | illimitée | 1 à 3650 |
 
 Le changement prend effet sans redémarrer le serveur.
+
+**Durées de conservation.** Elles sont illimitées tant que vous ne les réglez pas : une mise à jour ne supprime rien. Une fois réglées, la purge (section 11) supprime **définitivement** les messages de salon et les messages privés plus vieux que la durée, épinglés compris, avec leurs fichiers ; les fichiers rattachés plus vieux que leur propre durée (le message reste) ; les entrées du journal d’audit. Aucune notification ne part vers les clients connectés. Faites une sauvegarde avant de régler une durée pour la première fois. Les journaux du processus (journald) ne sont pas concernés.
+
+**Page de confidentialité.** La section « Page « Confidentialité & Données » » du panneau d’administration enregistre un texte brut de 20 000 caractères au plus (`PUT /api/v1/admin/privacy`). Tout visiteur le lit sans compte, avec les durées de conservation, depuis l’écran de connexion (`GET /api/v1/instance/privacy`). Laissé vide, l’interface affiche un texte par défaut qui décrit ce que le serveur enregistre.
 
 - **Sur invitation** : section « Invitations d’inscription », « Utilisations maximales (vide = illimitées) », « Expiration » (« Jamais », « 1 heure », « 1 jour », « 7 jours », « 30 jours »), « Créer une invitation ». Le code (20 caractères hexadécimaux) est consommé dans la transaction qui crée le compte.
 - **Quotas** : quota du compte, sinon quota par défaut, sinon illimité ; contrôlés sur la taille reçue, avant ré-encodage ; les avatars et miniatures ne comptent pas. Il n’existe pas de quota global de l’instance.
@@ -246,7 +253,7 @@ La purge tourne toutes les 30 minutes dans le serveur ; on peut la lancer par «
 rcord-cli admin purge
 ```
 
-Elle supprime les sessions expirées ou révoquées, les envois jamais rattachés à un message après la durée de conservation réglée, et les fichiers que la base ne référence plus ou les envois interrompus vieux de plus d’une heure. Elle affiche `<sessions> <envois orphelins> <fichiers isolés>`. Les messages, eux, ne sont jamais purgés : il n’existe pas encore de durée de conservation des messages, des fichiers ni des journaux.
+Elle supprime les sessions expirées ou révoquées, les envois jamais rattachés à un message après la durée de conservation réglée, et les fichiers que la base ne référence plus ou les envois interrompus vieux de plus d’une heure. Elle applique aussi les durées de conservation des messages, des fichiers et du journal d’audit quand elles sont réglées (section 8), par lots de 500 lignes. `rcord-cli admin purge` affiche `<sessions> <envois orphelins> <fichiers isolés>` ; les trois compteurs de conservation (`expired_messages`, `expired_attachments`, `expired_audit_entries`) figurent dans la réponse de `POST /api/v1/admin/purge`, dans le panneau d’administration et dans le journal du serveur.
 
 ## 12. Supervision
 
@@ -276,3 +283,5 @@ Relancez `deploy-pi.sh` (ou recompilez et remplacez les binaires). Au démarrage
 ## 15. Performances
 
 Les mesures réelles (latences REST et gateway, recherche, mémoire, CPU du SFU, taille des binaires et du paquet de l’interface), leur matériel et leurs commandes sont dans `docs/benchmarks.md`. Elles ont été faites sur le poste de développement Windows : aucune ne vaut pour le Raspberry Pi 4, où elles restent à refaire avec `rcord-loadtest`.
+
+Le serveur lit les 128 premiers Mio du fichier de la base par projection mémoire (`mmap_size`, fixé dans le code). La mémoire résidente de `rcord-server` inclut donc les pages de la base qu’il a parcourues : c’est du cache de fichier que le système reprend au besoin, pas de la mémoire privée.

@@ -177,6 +177,12 @@ pub enum AdminCommand {
         max_guilds_per_user: Option<Limit>,
         #[arg(long)]
         upload_retention_hours: Option<i64>,
+        #[arg(long, value_parser = optional_count)]
+        message_retention_days: Option<Limit>,
+        #[arg(long, value_parser = optional_count)]
+        attachment_retention_days: Option<Limit>,
+        #[arg(long, value_parser = optional_count)]
+        audit_retention_days: Option<Limit>,
     },
 }
 
@@ -429,6 +435,9 @@ async fn administer(
             default_quota_bytes,
             max_guilds_per_user,
             upload_retention_hours,
+            message_retention_days,
+            attachment_retention_days,
+            audit_retention_days,
         } => {
             let db = Db::connect(&config.database_url).await?;
             let patch = InstanceSettingsPatch {
@@ -437,6 +446,9 @@ async fn administer(
                 max_file_bytes,
                 max_guilds_per_user: max_guilds_per_user.map(Limit::value),
                 pending_upload_retention_hours: upload_retention_hours,
+                message_retention_days: message_retention_days.map(Limit::value),
+                attachment_retention_days: attachment_retention_days.map(Limit::value),
+                audit_log_retention_days: audit_retention_days.map(Limit::value),
             };
             let current = instance::settings(&db.pool).await?;
             if !patch.is_empty() {
@@ -1022,6 +1034,10 @@ mod tests {
             "none",
             "--max-guilds-per-user",
             "3",
+            "--message-retention-days",
+            "365",
+            "--audit-retention-days",
+            "none",
         ])
         .map(|cli| cli.command);
         assert!(matches!(
@@ -1033,6 +1049,9 @@ mod tests {
                     max_guilds_per_user: Some(Limit::Count(3)),
                     max_file_bytes: None,
                     upload_retention_hours: None,
+                    message_retention_days: Some(Limit::Count(365)),
+                    attachment_retention_days: None,
+                    audit_retention_days: Some(Limit::Unlimited),
                 }
             })
         ));

@@ -17,12 +17,15 @@ fn presences() -> MutexGuard<'static, HashMap<UserId, Presence>> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
-pub fn connect(user_id: UserId) -> Option<PresenceStatus> {
+pub fn connect(user_id: UserId, chosen: PresenceStatus) -> Option<PresenceStatus> {
     let mut table = presences();
     let presence = table.entry(user_id).or_insert(Presence {
-        status: PresenceStatus::Online,
+        status: chosen,
         connections: 0,
     });
+    if presence.connections == 0 {
+        presence.status = chosen;
+    }
     presence.connections += 1;
     let first = presence.connections == 1;
     (first && presence.status != PresenceStatus::Offline).then_some(presence.status)
@@ -39,9 +42,7 @@ pub fn disconnect(user_id: UserId) -> Option<PresenceStatus> {
         return None;
     }
     let chosen = presence.status;
-    if chosen == PresenceStatus::Online {
-        table.remove(&user_id);
-    }
+    table.remove(&user_id);
     (chosen != PresenceStatus::Offline).then_some(PresenceStatus::Offline)
 }
 
@@ -117,8 +118,11 @@ mod tests {
     fn tracks_connections_and_status_changes() {
         let user = UserId::from_u64(42_001);
         assert!(!is_connected(user));
-        assert_eq!(connect(user), Some(PresenceStatus::Online));
-        assert_eq!(connect(user), None);
+        assert_eq!(
+            connect(user, PresenceStatus::Online),
+            Some(PresenceStatus::Online)
+        );
+        assert_eq!(connect(user, PresenceStatus::Online), None);
         assert!(is_connected(user));
         assert!(set_status(user, PresenceStatus::Dnd));
         assert!(!set_status(user, PresenceStatus::Dnd));
@@ -133,26 +137,42 @@ mod tests {
     }
 
     #[test]
-    fn chosen_status_survives_a_reconnection() {
+    fn a_reconnection_takes_the_stored_status() {
         let user = UserId::from_u64(42_003);
-        assert_eq!(connect(user), Some(PresenceStatus::Online));
+        assert_eq!(
+            connect(user, PresenceStatus::Online),
+            Some(PresenceStatus::Online)
+        );
         assert!(set_status(user, PresenceStatus::Dnd));
         assert_eq!(disconnect(user), Some(PresenceStatus::Offline));
-        assert_eq!(connect(user), Some(PresenceStatus::Dnd));
+        assert_eq!(visible(user), PresenceStatus::Offline);
+        assert_eq!(
+            connect(user, PresenceStatus::Dnd),
+            Some(PresenceStatus::Dnd)
+        );
+        assert_eq!(visible(user), PresenceStatus::Dnd);
+        assert_eq!(connect(user, PresenceStatus::Online), None);
         assert_eq!(visible(user), PresenceStatus::Dnd);
         assert!(set_status(user, PresenceStatus::Online));
+        assert_eq!(disconnect(user), None);
         assert_eq!(disconnect(user), Some(PresenceStatus::Offline));
-        assert_eq!(connect(user), Some(PresenceStatus::Online));
+        assert_eq!(
+            connect(user, PresenceStatus::Idle),
+            Some(PresenceStatus::Idle)
+        );
         assert_eq!(disconnect(user), Some(PresenceStatus::Offline));
     }
 
     #[test]
     fn invisible_user_leaves_and_returns_silently() {
         let user = UserId::from_u64(42_002);
-        assert_eq!(connect(user), Some(PresenceStatus::Online));
+        assert_eq!(
+            connect(user, PresenceStatus::Online),
+            Some(PresenceStatus::Online)
+        );
         assert!(set_status(user, PresenceStatus::Offline));
         assert_eq!(disconnect(user), None);
-        assert_eq!(connect(user), None);
+        assert_eq!(connect(user, PresenceStatus::Offline), None);
         assert!(is_connected(user));
         assert_eq!(visible(user), PresenceStatus::Offline);
         assert!(set_status(user, PresenceStatus::Online));
@@ -168,7 +188,7 @@ mod tests {
         let absent = UserId::from_u64(42_007);
         let gone = UserId::from_u64(42_008);
         for user in [online, away, hidden, gone] {
-            connect(user);
+            connect(user, PresenceStatus::Online);
         }
         assert!(set_status(away, PresenceStatus::Idle));
         assert!(set_status(hidden, PresenceStatus::Offline));

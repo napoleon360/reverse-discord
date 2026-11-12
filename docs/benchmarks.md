@@ -4,6 +4,8 @@ Ce document donne les mesures réellement faites au jalon J8, leur matériel, le
 
 **Aucune de ces mesures ne vaut pour le Raspberry Pi 4.** Elles ont toutes été faites sur le poste de développement Windows décrit ci-dessous, en boucle locale (client et serveur sur la même machine). Les cibles qui visent le Pi (charge processeur du Pi, réseau local réel, coupure de courant) restent **à mesurer sur le Pi** ; aucun chiffre n’en est déduit par règle de trois. La comparaison avec Discord est décrite (section 9) mais n’a pas été exécutée : il n’y a ici aucun chiffre de Discord.
 
+**Mise à jour du 12 novembre 2026, passe de finition.** La recherche a été corrigée après J8 et une troisième campagne (`m3`) a été faite sur les exécutables finaux. Les sections 3.2 (lignes de recherche), 5, 6, 7 (lignes de `rcord-db`) et 8 (tailles) gardent les valeurs de J8, relevées sur le commit `206a5ad` ; les valeurs à jour sont dans la colonne `m3` de la section 2.3 et dans la section 12, et le tableau de la section 9 est à jour.
+
 ## 1. Conditions
 
 | | |
@@ -75,28 +77,28 @@ Les autres variables gardent leur valeur par défaut (200 connexions gateway au 
 
 La campagne de référence (`m1`, de 11 h 51 à 12 h 02) a tourné pendant qu’un agent parallèle lisait le code du dépôt pour écrire les guides (de 11 h 46 à 12 h 00 environ, lectures de fichiers et requêtes sur le graphe du code, sans compilation) : elle recouvre les phases de repos, `setup`, `seed`, `rest` et la diffusion à 50 et 100 connexions. Une seconde campagne identique (`m2`, de 12 h 34 à 12 h 44) a donc été lancée, machine au repos (seuls le navigateur de l’utilisateur et le système tournaient). Les sections 3 à 5 donnent les chiffres de `m1` ; ceux de `m2`, résumés ici, mènent aux mêmes verdicts.
 
-| Mesure | `m1` | `m2` (machine au repos) |
-| --- | --- | --- |
-| `seed` de 100 000 messages | 40,6 s (2 465 messages/s) | 25,7 s (3 887 messages/s) |
-| Livraison gateway p50 / p95 / p99, 50 connexions | 1,431 / 1,901 / 5,900 ms | 1,526 / 2,058 / 6,718 ms |
-| idem, 100 connexions | 1,693 / 2,320 / 6,813 ms | 1,776 / 2,643 / 7,532 ms |
-| idem, 200 connexions (refus 429 au raccordement) | 2,181 / 3,332 / 6,188 ms (161) | 2,336 / 3,446 / 8,049 ms (161) |
-| Raccordement p99, 200 connexions | 511,142 ms | 510,722 ms |
-| `rcord-server`, processeur à 50 / 100 / 200 connexions | 1,40 / 3,67 / 6,54 % d’un fil | 2,00 / 3,08 / 5,29 % d’un fil |
-| `rcord-server`, working set max à 200 connexions | 116,4 Mio | 115,0 Mio |
-| Dernière page de 50, p50 / p95 / p99 | 2,587 / 5,913 / 8,945 ms | 1,537 / 7,231 / 7,461 ms |
-| Défilement par `before`, p95 (messages lus) | 6,757 ms (10 000) | 7,127 ms (10 000) |
-| `POST` d’un message, p95 | 2,093 ms | 2,764 ms |
-| Recherche `zircon` (0,1 %), p95 | 7,051 ms | 7,001 ms |
-| Recherche `lanterne` (1 %), p95 | 13,512 ms | 13,963 ms |
-| Recherche `cerise` (10 %), p95 | 98,666 ms | 107,338 ms |
-| Recherche `projet` (50 %), pertinence, p50 / p95 | 213,183 / 449,565 ms | 217,407 / 465,288 ms |
-| Recherche `projet` (50 %), date, p50 / p95 | 228,093 / 462,496 ms | 234,791 / 491,143 ms |
-| Recherche `projet lanterne`, p95 | 19,223 ms | 21,894 ms |
-| Voix, 6 participants : reçues, relais p95, processeur de `rcord-voice` | 45 000 / 45 000, 0,597 ms, 5,49 % | 45 000 / 45 000, 0,555 ms, 1,65 % |
-| Voix, 10 participants : reçues, relais p95, processeur de `rcord-voice` | 135 000 / 135 000, 1,334 ms, 9,19 % | 135 000 / 135 000, 1,362 ms, 6,29 % |
-| `rcord-voice`, working set max (10 participants) | 14,8 Mio | 15,0 Mio |
-| `rcord-server` au repos après la charge, working set / privée | 79,7 / 73,5 Mio | 82,5 / 75,8 Mio |
+| Mesure | `m1` | `m2` (machine au repos) | `m3` (passe de finition, machine au repos) |
+| --- | --- | --- | --- |
+| `seed` de 100 000 messages | 40,6 s (2 465 messages/s) | 25,7 s (3 887 messages/s) | 30,3 s (3 298 messages/s) |
+| Livraison gateway p50 / p95 / p99, 50 connexions | 1,431 / 1,901 / 5,900 ms | 1,526 / 2,058 / 6,718 ms | 1,885 / 2,516 / 7,745 ms |
+| idem, 100 connexions | 1,693 / 2,320 / 6,813 ms | 1,776 / 2,643 / 7,532 ms | 2,314 / 3,192 / 9,027 ms |
+| idem, 200 connexions (refus 429 au raccordement) | 2,181 / 3,332 / 6,188 ms (161) | 2,336 / 3,446 / 8,049 ms (161) | 2,848 / 4,046 / 17,083 ms (159) |
+| Raccordement p99, 200 connexions | 511,142 ms | 510,722 ms | 521,697 ms |
+| `rcord-server`, processeur à 50 / 100 / 200 connexions | 1,40 / 3,67 / 6,54 % d’un fil | 2,00 / 3,08 / 5,29 % d’un fil | 2,20 / 6,17 / 8,20 % d’un fil |
+| `rcord-server`, working set max à 200 connexions | 116,4 Mio | 115,0 Mio | 115,5 Mio |
+| Dernière page de 50, p50 / p95 / p99 | 2,587 / 5,913 / 8,945 ms | 1,537 / 7,231 / 7,461 ms | 1,526 / 7,075 / 7,348 ms |
+| Défilement par `before`, p95 (messages lus) | 6,757 ms (10 000) | 7,127 ms (10 000) | 5,665 ms (10 000) |
+| `POST` d’un message, p95 | 2,093 ms | 2,764 ms | 3,117 ms |
+| Recherche `zircon` (0,1 %), p95 | 7,051 ms | 7,001 ms | 6,085 ms |
+| Recherche `lanterne` (1 %), p95 | 13,512 ms | 13,963 ms | 7,400 ms |
+| Recherche `cerise` (10 %), p95 | 98,666 ms | 107,338 ms | 19,337 ms |
+| Recherche `projet` (50 %), pertinence, p50 / p95 | 213,183 / 449,565 ms | 217,407 / 465,288 ms | **44,367 / 48,140 ms** |
+| Recherche `projet` (50 %), date, p50 / p95 | 228,093 / 462,496 ms | 234,791 / 491,143 ms | **18,276 / 19,808 ms** |
+| Recherche `projet lanterne`, p95 | 19,223 ms | 21,894 ms | 8,400 ms |
+| Voix, 6 participants : reçues, relais p95, processeur de `rcord-voice` | 45 000 / 45 000, 0,597 ms, 5,49 % | 45 000 / 45 000, 0,555 ms, 1,65 % | 45 000 / 45 000, 0,567 ms, 2,99 % |
+| Voix, 10 participants : reçues, relais p95, processeur de `rcord-voice` | 135 000 / 135 000, 1,334 ms, 9,19 % | 135 000 / 135 000, 1,362 ms, 6,29 % | 135 000 / 135 000, 1,351 ms, 1,86 % |
+| `rcord-voice`, working set max (10 participants) | 14,8 Mio | 15,0 Mio | 14,5 Mio |
+| `rcord-server` au repos après la charge, working set / privée | 79,7 / 73,5 Mio | 82,5 / 75,8 Mio | 79,2 / 73,5 Mio |
 
 Les latences varient de quelques dixièmes de milliseconde d’une campagne à l’autre ; la charge processeur du SFU varie davantage (5,49 % puis 1,65 % d’un fil à 6 participants) : sur des phases de 30 s, elle est à prendre comme un ordre de grandeur.
 
@@ -263,13 +265,13 @@ Le relevé avance par pas d’environ 15 ms (minuterie de Windows). Le script de
 | Section 1 : salon vocal de 10 participants par le SFU, processeur du Pi < 40 % | 10 clients `str0m`, 0 % de perte ; `rcord-voice` à 9,19 % d’un fil du Ryzen | à mesurer sur le Pi |
 | Section 1 : 3 salons vocaux de 5 participants, processeur du Pi < 50 % | non mesuré | à mesurer sur le Pi |
 | Section 1 : partage d’écran 720p30 puis 1080p30 à 6 Mbit/s, 5 spectateurs, processeur du Pi < 60 % | non mesuré (640 × 360 à 20 images par seconde avec une source factice, un spectateur) | à mesurer sur le Pi |
-| Section 1 : mémoire < 300 Mo pour les deux binaires | 131,2 Mio au plus (somme des maxima de working set) | atteint sur Windows ; à mesurer sur le Pi (RSS) |
+| Section 1 : mémoire < 300 Mo pour les deux binaires | 131,2 Mio au plus en J8, 130,0 Mio à la campagne `m3` (115,5 + 14,5, somme des maxima de working set, pages projetées par `mmap` comprises) | atteint sur Windows ; à mesurer sur le Pi (RSS) |
 | Section 1 : service rétabli en < 30 s après une coupure de courant | non mesuré (systemd jamais exécuté) ; le processus seul répond à `/health` en 31 à 72 ms | à mesurer sur le Pi |
 | Section 1 : aucun message perdu ni dupliqué après une coupure réseau < 2 min | non mesuré en J8 (le scénario de J7, rejoué en J8, coupe et relance le serveur sans perte ni doublon) | à mesurer sur le Pi avec une vraie coupure réseau |
-| N-PERF-01 : paquet JavaScript compressé < 500 Kio | 141,15 Kio en gzip niveau 6 (117,90 Kio en brotli) | atteint (propriété du paquet construit) |
+| N-PERF-01 : paquet JavaScript compressé < 500 Kio | 148,01 Kio en gzip niveau 6 (123,17 Kio en brotli) après la passe de finition ; 141,15 Kio en J8 | atteint (propriété du paquet construit) |
 | N-PERF-01 : première page affichée en < 2 s sur le réseau local | médiane 228,0 ms, max 237,8 ms, cache vide, en boucle locale | atteint sur Windows ; à mesurer sur le réseau local, interface servie par le Pi |
 | N-PERF-02 : salon de 10 000 messages ouvert en < 300 ms, pages de 50 | REST p95 5,913 ms (page la plus récente) ; interface 34,4 ms jusqu’aux 50 messages rendus | atteint sur Windows ; à mesurer sur le Pi |
-| N-PERF-03 : recherche sur 100 000 messages en < 200 ms au p95 | p95 7,051 ms (0,1 % de résultats), 13,512 ms (1 %), 98,666 ms (10 %), 19,223 ms (deux termes), **449,565 ms (50 %, pertinence) et 462,496 ms (50 %, date)** ; à la seconde campagne, 107,338 ms (10 %) et **465,288 et 491,143 ms (50 %)** | atteint sur Windows sauf pour un terme présent dans la moitié des messages : **non atteint** dans ce cas ; à mesurer sur le Pi |
+| N-PERF-03 : recherche sur 100 000 messages en < 200 ms au p95 | campagne `m3`, après correction : p95 6,085 ms (0,1 % de résultats), 7,400 ms (1 %), 19,337 ms (10 %), 8,400 ms (deux termes), **48,140 ms (50 %, pertinence) et 19,808 ms (50 %, date)** ; en J8, avant correction : 449,565 et 462,496 ms pour le terme présent dans la moitié des messages (section 12) | **atteint sur Windows** dans tous les cas mesurés ; à mesurer sur le Pi |
 | N-PERF-04 : le chemin média n’alloue pas à chaque paquet (table de routage) | tests d’allocations nulles passés dans la suite finale ; recherche d’une route en 8,5 ns | atteint pour la table de routage (portée définie par le cahier) |
 
 `J8.md` cite aussi des identifiants N-PERF-05 à N-PERF-08, et appelle N-PERF-01 la latence de diffusion, N-PERF-02 et 03 la mémoire, F-SRCH-03 la latence de la recherche : ces numéros ne sont pas ceux du cahier, qui fait foi (N-PERF-01 à 04 seulement ; son F-SRCH-03 est la recherche dans les messages privés, non faite). Les mesures demandées par `J8.md` sous ces numéros sont toutes ci-dessus.
@@ -309,3 +311,73 @@ Hors du dépôt, dans le dossier de travail de la nuit (`scratchpad\J8`) :
 - `logs\bundle.json` (tailles de `dist/`), `logs\vite-build.log`, `logs\smoke-1.log` et `logs\smoke-2.log` (test de fumée), `chrome\run\measures.json` (mesures du dernier passage du test de fumée).
 
 Les rapports de Criterion restent dans `target/criterion`, hors du suivi de Git.
+
+## 12. Passe de finition : recherche corrigée et campagne `m3`
+
+Mesures du 12 novembre 2026 après-midi, même poste, mêmes outils, exécutables `release` de l’arbre final de la passe de finition, machine au repos (aucune compilation ni navigateur piloté pendant la campagne).
+
+### 12.1 Ce qui ralentissait la recherche
+
+La requête de J8 n’était pas la cause principale des 450 ms. `Db::connect` exécutait `PRAGMA temp_store = MEMORY` une seule fois : le réglage ne valait que pour une des huit connexions du pool. Sur cette connexion, et parfois sur d’autres, le cache de pages par défaut de SQLite (2 Mo) ne suffisait plus pendant la jointure entre l’index plein texte et la table des messages : chaque ligne relisait le fichier. Sonde hors dépôt sur la base de la campagne `m1` (SQLite 3.46 embarqué, une connexion à la fois, mêmes instructions) :
+
+| Instruction, terme `projet` (50 000 lignes) | Connexion ordinaire | Connexion ralentie |
+| --- | --- | --- |
+| comptage | 22 ms | 154 à 173 ms |
+| page triée par pertinence | 50 ms | 396 à 411 ms |
+| même comptage sans jointure (index seul) | 2,4 ms | 2 à 3 ms |
+
+Un cache de 16 Mo ou la lecture par projection mémoire supprime le ralentissement sur toutes les connexions (comptage à 15 à 17 ms partout). Le serveur alternant entre les connexions, une requête sur deux ou trois tombait sur la connexion lente : d’où un 95e centile au double de la médiane.
+
+### 12.2 Corrections
+
+- `crates/rcord-db/src/pool.rs` : `temp_store` revient à sa valeur par défaut ; `wal_autocheckpoint = 1000` et `mmap_size = 134217728` (128 Mio) sont posés par les options de connexion, donc sur les huit connexions.
+- `crates/rcord-db/src/repos/search.rs` : le tri par date se fait sur `messages_fts.rowid` (égal à l’identifiant du message), ce qui laisse FTS5 parcourir son index dans l’ordre et s’arrêter une fois la page remplie ; le comptage et la page partent en parallèle sur deux connexions. Le tri par pertinence garde `ORDER BY relevance, id DESC` et calcule toujours le score des 50 000 lignes.
+- Résultats inchangés : `search_tests` compare l’ancienne et la nouvelle requête sur 360 combinaisons (six expressions, cinq ensembles de salons dont une seconde guilde, deux tris, six fenêtres dont des décalages), avec des égalités de score, un message supprimé, un déplacé et un modifié : mêmes totaux, mêmes identifiants, même ordre, mêmes scores.
+
+Écartés après mesure sur la même base : un index couvrant `(id, channel_id)` (comptage à 14 ms au lieu de 20, contre une écriture d’index de plus par message), un parcours unique par CTE matérialisée (61 ms au lieu de 68 pour comptage et page, avec une table temporaire de 50 000 lignes), un jeton de salon indexé dans FTS5 (il changerait tous les scores bm25).
+
+### 12.3 Routes REST, campagne `m3`
+
+`rcord-loadtest rest --state <fichier>` sur 100 000 messages en 10 salons, insérés par `seed` en 30,3 s ; fichiers de la base après l’insertion : 41 689 088 octets. Chaque `total` a été comparé au compte écrit par `seed` (aucune anomalie).
+
+| Requête | n | p50 | p95 | p99 | max |
+| --- | --- | --- | --- | --- | --- |
+| dernière page de 50 d’un salon de 10 000 | 300 | 1,526 ms | 7,075 ms | 7,348 ms | 7,496 ms |
+| défilement par `before` jusqu’au début | 201 | 1,685 ms | 5,665 ms | 6,019 ms | 20,181 ms |
+| `POST /channels/{id}/messages` | 200 | 1,791 ms | 3,117 ms | 7,845 ms | 8,773 ms |
+| recherche `zircon` (100 résultats, 0,1 %), pertinence | 200 | 1,685 ms | 6,085 ms | 7,782 ms | 17,961 ms |
+| recherche `lanterne` (1 000, 1 %), pertinence | 200 | 3,335 ms | 7,400 ms | 22,990 ms | 43,163 ms |
+| recherche `cerise` (10 000, 10 %), pertinence | 200 | 12,228 ms | 19,337 ms | 24,047 ms | 26,194 ms |
+| recherche `projet` (50 000, 50 %), pertinence | 200 | 44,367 ms | 48,140 ms | 49,883 ms | 62,427 ms |
+| recherche `projet` (50 000), plus récents d’abord | 200 | 18,276 ms | 19,808 ms | 20,682 ms | 24,516 ms |
+| recherche `projet lanterne` (1 000, deux termes), pertinence | 200 | 6,681 ms | 8,400 ms | 9,363 ms | 9,500 ms |
+
+Pendant cette phase (169,1 s contre 268,9 s en J8), `rcord-server` a consommé 14,73 % d’un fil (44,16 % en J8). Son working set est monté à 78,1 Mio pour 7,6 Mio de mémoire privée au plus : l’écart est fait de pages du fichier de la base projetées par `mmap`, que le système peut reprendre. Les lectures d’historique restent bimodales (p50 vers 1,5 ms, p95 vers 7 ms) comme en J8 ; cette passe n’en a pas cherché la cause.
+
+### 12.4 Banc Criterion `history_search`
+
+`cargo bench -p rcord-db --bench history_search`, même corpus que la section 7.
+
+| Mesure | J8 | Passe de finition |
+| --- | --- | --- |
+| page de 50, la plus récente | 123,92 µs | 130,37 µs [129,39 ; 131,52] |
+| page de 50 avant le milieu | 124,98 µs | 130,52 µs [129,29 ; 132,18] |
+| fenêtre de 50 autour du milieu | 391,28 µs | 402,38 µs [399,61 ; 405,49] |
+| recherche `zircon` (100 résultats) | 512,14 µs | 256,06 µs [255,09 ; 256,99] |
+| recherche `lanterne` (1 000) | 8,3366 ms | 1,2477 ms [1,2382 ; 1,2582] |
+| recherche `cerise` (10 000) | 50,266 ms | 13,444 ms [13,285 ; 13,619] |
+| recherche `projet` (50 000), pertinence | 213,94 ms | 56,556 ms [55,342 ; 57,809] |
+| recherche `projet` (50 000), date | 213,70 ms | 13,523 ms [13,354 ; 13,705] |
+| `messages::create` à côté de 100 000 messages | 349,42 µs | 428,02 µs [422,84 ; 433,18] |
+
+**Les écritures sont plus lentes avec la projection mémoire.** Test A/B du même banc sur le même arbre : `messages::create` à 436,56 µs [430,79 ; 442,40] avec `mmap_size` à 128 Mio, contre 372,94 µs [367,46 ; 378,61] puis 346,24 µs [335,89 ; 362,00] avec `mmap_size` à 0. La campagne `m3` le montre aussi : la livraison par le gateway et le `POST` y sont de 20 à 35 % au-dessus de `m1` et `m2` (par exemple 3,2 ms au p95 à 100 connexions, contre 2,3 et 2,6 ms). Les cibles d’écriture restent tenues avec une marge de plus d’un facteur dix (50 ms visés pour la livraison) ; c’est le prix accepté pour des recherches quatre à neuf fois plus rapides et sans connexion lente.
+
+### 12.5 Mémoire, paquet, binaires, test de fumée
+
+- Mémoire de `rcord-server` (working set / privée, maximum par phase) : repos sur base neuve 11,7 / 4,2 Mio ; repos sur 100 000 messages 11,1 / 3,9 Mio ; phase REST 78,1 / 7,6 Mio ; 200 connexions 115,5 / 109,6 Mio ; repos après la charge 79,2 / 73,5 Mio. `rcord-voice` : 14,5 / 7,7 Mio à 10 participants. Somme des maxima : 130,0 Mio.
+- Paquet de production (`npx vite build`, 199 modules) : JavaScript 476 958 o bruts (465,78 Kio), 151 560 o en gzip niveau 6 (148,01 Kio), 151 353 o au niveau 9, 126 128 o en brotli (123,17 Kio) ; feuille de style 102 291 o bruts, 14 637 o en gzip niveau 6 (14,29 Kio), 12 216 o en brotli ; `index.html` 401 o.
+- Binaires `release` : `rcord-server.exe` 11 767 808 o, `rcord-voice.exe` 7 062 016 o, `rcord-cli.exe` 9 206 272 o, `rcord-loadtest.exe` 13 499 904 o, `rcord-desktop.exe` 3 745 280 o.
+- Test de fumée de J8 rejoué sur l’arbre final (18 contrôles sur 18) : démarrage à froid connecté, médiane 258,8 ms et maximum 260,5 ms sur 5 essais (228,0 ms en J8, avec un paquet plus petit de 22 791 octets) ; écran de connexion, médiane 221,4 ms ; salon de 10 000 messages ouvert en 33,8 ms, rouvert en 17,3 ms, page précédente en 21,6 ms ; message d’un navigateur à l’autre en 4 à 6 ms, médiane 4 ms.
+- Le démarrage du serveur jusqu’à `/health` n’a pas été remesuré.
+
+Journaux bruts : `scratchpad\J8\runs\m3\` (mêmes fichiers que `m1`), `scratchpad\gate\logs\final\` (scénarios Chrome), rapports Criterion dans `target/criterion`.

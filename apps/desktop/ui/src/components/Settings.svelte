@@ -16,9 +16,13 @@
   import type { PresenceStatus } from "../lib/store";
   import { PRESENCE_LABELS, isPresenceChoice } from "../lib/preferences";
 
-  type Props = { onaccount?: () => void; onadmin?: () => void };
+  type Props = {
+    onaccount?: () => void;
+    onadmin?: () => void;
+    onprivacy?: (serverUrl: string) => void;
+  };
 
-  let { onaccount, onadmin }: Props = $props();
+  let { onaccount, onadmin, onprivacy }: Props = $props();
 
   let baseUrl = $state("http://127.0.0.1:8080");
   let username = $state("");
@@ -295,6 +299,9 @@
       {:else if registration === "invite_only"}
         <p class="status">Inscription sur invitation uniquement.</p>
       {/if}
+      <button type="button" class="link" data-testid="open-privacy" onclick={() => onprivacy?.(baseUrl)}>
+        Confidentialité &amp; Données
+      </button>
     </form>
   {/if}
 </section>
@@ -352,6 +359,13 @@
     padding: 2px 6px;
     background: transparent;
     color: inherit;
+    text-decoration: underline;
+  }
+  button.link {
+    flex: none;
+    padding: 6px;
+    background: transparent;
+    color: var(--text-link);
     text-decoration: underline;
   }
   .error {

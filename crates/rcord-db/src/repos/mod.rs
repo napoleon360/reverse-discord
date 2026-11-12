@@ -12,6 +12,7 @@ pub mod moderation;
 pub mod preferences;
 pub mod reactions;
 pub mod read_states;
+pub mod retention;
 pub mod roles;
 pub mod search;
 pub mod security;
@@ -25,6 +26,10 @@ mod database_tests;
 mod moderation_tests;
 #[cfg(test)]
 mod preferences_tests;
+#[cfg(test)]
+mod release_tests;
+#[cfg(test)]
+mod search_tests;
 #[cfg(test)]
 mod security_tests;
 

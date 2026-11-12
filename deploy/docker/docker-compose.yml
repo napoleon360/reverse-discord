@@ -4,7 +4,9 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.arm64
     command: ["/opt/rcord/rcord-voice"]
-    env_file: ../../.env
+    env_file:
+      - path: ../../.env
+        required: false
     environment:
       RCORD_VOICE_BIND: 0.0.0.0:50000
       RCORD_VOICE_CONTROL_BIND: 0.0.0.0:50001
@@ -17,7 +19,9 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.arm64
-    env_file: ../../.env
+    env_file:
+      - path: ../../.env
+        required: false
     environment:
       RCORD_HTTP_BIND: 0.0.0.0:8080
       RCORD_VOICE_CONTROL_ADDR: voice:50001

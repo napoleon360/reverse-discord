@@ -340,9 +340,23 @@ export type InstanceSettings = {
   max_file_bytes: number;
   max_guilds_per_user: number | null;
   pending_upload_retention_hours: number;
+  message_retention_days: number | null;
+  attachment_retention_days: number | null;
+  audit_log_retention_days: number | null;
 };
 
 export type InstanceSettingsPatch = Partial<InstanceSettings>;
+
+export type InstancePrivacy = {
+  policy: string;
+  updated_at: number | null;
+  message_retention_days: number | null;
+  attachment_retention_days: number | null;
+  audit_log_retention_days: number | null;
+  pending_upload_retention_hours: number;
+};
+
+export type BulkDeleteResult = { ids: Id[]; channel_id: Id; guild_id: Id };
 
 export type InstanceInvite = {
   code: string;
@@ -400,7 +414,14 @@ export type AdminGuild = {
   messages: number;
 };
 
-export type PurgeReport = { expired_sessions: number; orphan_uploads: number; stray_files: number };
+export type PurgeReport = {
+  expired_sessions: number;
+  orphan_uploads: number;
+  stray_files: number;
+  expired_messages: number;
+  expired_attachments: number;
+  expired_audit_entries: number;
+};
 
 export type BackupReport = {
   directory: string;
@@ -476,6 +497,10 @@ export const DEFAULT_BASE_URL = servedOrigin() ?? LOCAL_BASE_URL;
 export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
 export const ATTACHMENTS_PER_MESSAGE = 10;
 export const UPLOAD_ABORTED = 499;
+export const BULK_DELETE_MIN = 2;
+export const BULK_DELETE_MAX = 100;
+export const RETENTION_DAYS_MAX = 3650;
+export const PRIVACY_POLICY_MAX = 20_000;
 
 const DECIMAL_ID = /^\d{1,20}$/;
 
@@ -620,6 +645,42 @@ export async function fetchInstance(serverUrl: string): Promise<InstanceInfo> {
   };
 }
 
+function retentionDays(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function readPrivacy(payload: unknown): InstancePrivacy {
+  const parsed = (typeof payload === "object" && payload !== null ? payload : {}) as Record<string, unknown>;
+  const policy = parsed.policy;
+  const pending = parsed.pending_upload_retention_hours;
+  if (typeof policy !== "string" || typeof pending !== "number" || !Number.isFinite(pending)) {
+    throw new Error("Réponse du serveur illisible");
+  }
+  return {
+    policy,
+    updated_at: retentionDays(parsed.updated_at),
+    message_retention_days: retentionDays(parsed.message_retention_days),
+    attachment_retention_days: retentionDays(parsed.attachment_retention_days),
+    audit_log_retention_days: retentionDays(parsed.audit_log_retention_days),
+    pending_upload_retention_hours: pending,
+  };
+}
+
+export async function fetchInstancePrivacy(serverUrl: string): Promise<InstancePrivacy> {
+  const response = await fetch(`${normalizeBaseUrl(serverUrl)}/api/v1/instance/privacy`);
+  const text = await response.text();
+  if (!response.ok) {
+    throw toApiError(response.status, text);
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    throw new Error("Réponse du serveur illisible");
+  }
+  return readPrivacy(payload);
+}
+
 export async function login(username: string, password: string, totpCode?: string): Promise<Session> {
   const body: Record<string, string> = { username, password };
   if (totpCode !== undefined) {
@@ -758,6 +819,11 @@ export function editMessage(
 export function deleteMessage(channelId: Id, messageId: Id): Promise<void> {
   const path = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}`;
   return request<void>("DELETE", path);
+}
+
+export function bulkDeleteMessages(channelId: Id, messageIds: Id[]): Promise<BulkDeleteResult> {
+  const path = `/channels/${idSegment(channelId)}/messages/bulk-delete`;
+  return request<BulkDeleteResult>("POST", path, { messages: messageIds.map(idSegment) });
 }
 
 export function listAttachments(channelId: Id, messageId: Id): Promise<Attachment[]> {
@@ -1319,6 +1385,10 @@ export function adminSettings(): Promise<InstanceSettings> {
 
 export function updateAdminSettings(patch: InstanceSettingsPatch): Promise<InstanceSettings> {
   return request<InstanceSettings>("PATCH", "/admin/settings", patch);
+}
+
+export async function updatePrivacyPolicy(policy: string): Promise<InstancePrivacy> {
+  return readPrivacy(await request<unknown>("PUT", "/admin/privacy", { policy }));
 }
 
 export function listAdminInvites(): Promise<InstanceInvite[]> {

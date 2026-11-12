@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VOICE_PORT="${RCORD_VOICE_PORT:-50000}"
+ENV_FILE="${RCORD_ENV_FILE:-/etc/rcord/rcord.env}"
+VOICE_PORT="${RCORD_VOICE_PUBLIC_PORT:-${RCORD_VOICE_PORT:-}}"
+if [[ -z "$VOICE_PORT" && -r "$ENV_FILE" ]]; then
+  VOICE_PORT="$(sed -n 's/^RCORD_VOICE_PUBLIC_PORT=//p' "$ENV_FILE" | tail -n 1)"
+fi
+VOICE_PORT="${VOICE_PORT:-50000}"
 SSH_PORT="${RCORD_SSH_PORT:-22}"
 ALLOW_HTTP="${RCORD_ALLOW_HTTP:-0}"
 

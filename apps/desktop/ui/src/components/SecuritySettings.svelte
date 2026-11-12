@@ -19,6 +19,10 @@
 
   type Scope = "sessions" | "totp" | "export";
 
+  type Props = { onprivacy?: () => void };
+
+  let { onprivacy }: Props = $props();
+
   const TOTP_DIGITS = 6;
   const SECRET_GROUP = 4;
   const QR_PIXELS = 200;
@@ -476,6 +480,16 @@
       >
         {exportBusy ? "Préparation de l'export…" : "Exporter mes données (JSON)"}
       </button>
+      {#if onprivacy}
+        <button
+          type="button"
+          class="secondary"
+          data-testid="account-open-privacy"
+          onclick={() => onprivacy?.()}
+        >
+          Confidentialité &amp; Données
+        </button>
+      {/if}
     </div>
     {#if exportNotice}
       <p class="saved" role="status" data-testid="export-status">{exportNotice}</p>

@@ -154,6 +154,27 @@ pub enum PresenceStatus {
     Offline,
 }
 
+impl PresenceStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Online => "online",
+            Self::Idle => "idle",
+            Self::Dnd => "dnd",
+            Self::Offline => "offline",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "online" => Some(Self::Online),
+            "idle" => Some(Self::Idle),
+            "dnd" => Some(Self::Dnd),
+            "offline" => Some(Self::Offline),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReadyEvent {
     pub session_id: String,
@@ -428,6 +449,25 @@ pub struct ChannelOverwriteDeleteEvent {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn presence_statuses_round_trip_through_their_stored_names() {
+        for status in [
+            PresenceStatus::Online,
+            PresenceStatus::Idle,
+            PresenceStatus::Dnd,
+            PresenceStatus::Offline,
+        ] {
+            assert_eq!(PresenceStatus::parse(status.as_str()), Some(status));
+            assert_eq!(
+                serde_json::to_value(status).expect("status json"),
+                serde_json::json!(status.as_str())
+            );
+        }
+        assert_eq!(PresenceStatus::parse("invisible"), None);
+        assert_eq!(PresenceStatus::parse(""), None);
+        assert_eq!(PresenceStatus::default(), PresenceStatus::Online);
+    }
 
     #[test]
     fn voice_signals_are_flattened_next_to_the_peer_id() {

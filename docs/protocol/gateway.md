@@ -48,7 +48,7 @@ Le flux d’événements du serveur est un tampon partagé de `RCORD_GATEWAY_EVE
 
 ## Présence
 
-`Presence Update` (`status` : `online`, `idle`, `dnd` ou `offline`) change le statut de l’utilisateur, 5 changements au plus par 10 secondes. Le statut choisi est conservé entre deux connexions : un utilisateur `dnd` qui se reconnecte redevient `dnd`, un utilisateur `offline` (invisible) reste invisible. Les autres membres voient `offline` tant qu’aucune connexion n’est ouverte ; `PRESENCE_UPDATE` est diffusé à la première connexion, à chaque changement et à la fermeture de la dernière connexion. Il part vers chaque guilde de l’utilisateur et, avec `guild_id: null`, vers chacun de ses amis.
+`Presence Update` (`status` : `online`, `idle`, `dnd` ou `offline`) change le statut de l’utilisateur, 5 changements au plus par 10 secondes. Le statut choisi est enregistré en base (`users.presence_status`, migration `0014`) à chaque changement et relu à la première connexion : un utilisateur `dnd` qui se reconnecte redevient `dnd`, un utilisateur `offline` (invisible) reste invisible, y compris après un redémarrage du serveur. Les autres membres voient `offline` tant qu’aucune connexion n’est ouverte ; `PRESENCE_UPDATE` est diffusé à la première connexion, à chaque changement et à la fermeture de la dernière connexion. Il part vers chaque guilde de l’utilisateur et, avec `guild_id: null`, vers chacun de ses amis.
 
 ## Voix
 
@@ -72,7 +72,7 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 
 | Événement | Destinataires | Charge utile |
 | --- | --- | --- |
-| `READY` | la connexion | `session_id`, `resume_gateway_url`, `user` (`id`, `username`, `is_instance_admin` et, depuis J7, `status` : présence choisie par l’utilisateur, `online` par défaut, `dnd` s’il a choisi « Ne pas déranger », gardée en mémoire par le serveur tant qu’il tourne), `guilds`, `channels` (tous les salons de ces guildes), `presences` (membres visibles et connectés, par guilde), `voice_states`, `read_states` (un état de lecture par salon textuel visible et par message privé, voir `rest-api.md`), `settings` (depuis J7 : préférences d’interface et réglages de notifications, forme de `GET /users/@me/settings`) |
+| `READY` | la connexion | `session_id`, `resume_gateway_url`, `user` (`id`, `username`, `is_instance_admin` et, depuis J7, `status` : présence choisie par l’utilisateur, `online` par défaut, `dnd` s’il a choisi « Ne pas déranger », `offline` s’il a choisi « Invisible » ; enregistrée en base depuis la migration `0014`, elle survit au redémarrage du serveur), `guilds`, `channels` (tous les salons de ces guildes), `presences` (membres visibles et connectés, par guilde), `voice_states`, `read_states` (un état de lecture par salon textuel visible et par message privé, voir `rest-api.md`), `settings` (depuis J7 : préférences d’interface et réglages de notifications, forme de `GET /users/@me/settings`) |
 | `RESUMED` | la connexion | objet vide |
 | `GUILD_CREATE` | l’utilisateur qui crée ou rejoint la guilde | `guild` (`id`, `name`, `owner_id`, `icon_url`), `channels`, `presences` (membres déjà présents, visibles et connectés, même forme que dans `READY`), `voice_states` (membres déjà dans un salon vocal de la guilde, même forme que `VOICE_STATE_UPDATE`) |
 | `GUILD_UPDATE` | guilde | `id`, `name`, `owner_id`, `icon_url` : nom ou icône modifiés, propriété transférée |

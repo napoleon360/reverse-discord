@@ -9,14 +9,15 @@ use crate::state::AppState;
 use axum::body::Bytes;
 use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use rcord_db::repos::{instance, moderation, security, sessions, users};
 use rcord_proto::admin::{
     AdminGuild, AdminOverview, AdminPasswordReset, AdminUser, AdminUserPatch, AdminUserQuery,
     BackupReport, CreateInstanceInviteRequest, InstanceInvite, InstanceSettings,
-    InstanceSettingsPatch, PurgeReport, RevokedSessions, GUILDS_PER_USER_CEILING,
-    MAX_FILE_BYTES_CEILING, MAX_FILE_BYTES_FLOOR, PENDING_UPLOAD_RETENTION_MAX_HOURS,
+    InstanceSettingsPatch, PrivacyNotice, PrivacyPolicyUpdate, PurgeReport, RevokedSessions,
+    GUILDS_PER_USER_CEILING, MAX_FILE_BYTES_CEILING, MAX_FILE_BYTES_FLOOR,
+    PENDING_UPLOAD_RETENTION_MAX_HOURS, PRIVACY_POLICY_MAX_CHARS, RETENTION_MAX_DAYS,
 };
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::moderation::{Report, ReportQuery};
@@ -57,6 +58,8 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/admin/overview", get(overview))
         .route("/admin/settings", get(settings).patch(update_settings))
+        .route("/admin/privacy", put(update_privacy))
+        .route("/instance/privacy", get(privacy))
         .route("/admin/invites", get(invites).post(create_invite))
         .route("/admin/invites/{code}", delete(revoke_invite))
         .route("/admin/users", get(list_users))
@@ -141,6 +144,15 @@ pub fn merged_settings(
         pending_upload_retention_hours: patch
             .pending_upload_retention_hours
             .unwrap_or(current.pending_upload_retention_hours),
+        message_retention_days: patch
+            .message_retention_days
+            .unwrap_or(current.message_retention_days),
+        attachment_retention_days: patch
+            .attachment_retention_days
+            .unwrap_or(current.attachment_retention_days),
+        audit_log_retention_days: patch
+            .audit_log_retention_days
+            .unwrap_or(current.audit_log_retention_days),
     };
     if !(MAX_FILE_BYTES_FLOOR..=MAX_FILE_BYTES_CEILING).contains(&next.max_file_bytes) {
         return Err(AppError::BadRequest(format!(
@@ -168,7 +180,39 @@ pub fn merged_settings(
             "pending_upload_retention_hours must be between 1 and {PENDING_UPLOAD_RETENTION_MAX_HOURS}"
         )));
     }
+    for (name, days) in [
+        ("message_retention_days", next.message_retention_days),
+        ("attachment_retention_days", next.attachment_retention_days),
+        ("audit_log_retention_days", next.audit_log_retention_days),
+    ] {
+        if days.is_some_and(|days| !(1..=RETENTION_MAX_DAYS).contains(&days)) {
+            return Err(AppError::BadRequest(format!(
+                "{name} must be between 1 and {RETENTION_MAX_DAYS}, or null"
+            )));
+        }
+    }
     Ok(next)
+}
+
+pub async fn privacy(State(state): State<AppState>) -> AppResult<Json<PrivacyNotice>> {
+    Ok(Json(instance::privacy_notice(&state.db.pool).await?))
+}
+
+pub async fn update_privacy(
+    State(state): State<AppState>,
+    admin: InstanceAdmin,
+    Json(update): Json<PrivacyPolicyUpdate>,
+) -> AppResult<Json<PrivacyNotice>> {
+    throttle(&state, &admin)?;
+    let policy = update.policy.trim();
+    if policy.chars().count() > PRIVACY_POLICY_MAX_CHARS {
+        return Err(AppError::BadRequest(format!(
+            "policy cannot exceed {PRIVACY_POLICY_MAX_CHARS} characters"
+        )));
+    }
+    let now = i64::try_from(AppState::now_secs()).unwrap_or(i64::MAX);
+    instance::save_privacy_policy(&state.db.pool, policy, now).await?;
+    Ok(Json(instance::privacy_notice(&state.db.pool).await?))
 }
 
 pub async fn update_settings(
@@ -416,7 +460,45 @@ mod tests {
         )
         .expect("cleared");
         assert_eq!(cleared.max_guilds_per_user, None);
+        assert_eq!(current.message_retention_days, None);
+        assert_eq!(current.attachment_retention_days, None);
+        assert_eq!(current.audit_log_retention_days, None);
+        let retained = merged_settings(
+            current,
+            InstanceSettingsPatch {
+                message_retention_days: Some(Some(365)),
+                attachment_retention_days: Some(Some(1)),
+                audit_log_retention_days: Some(Some(RETENTION_MAX_DAYS)),
+                ..InstanceSettingsPatch::default()
+            },
+        )
+        .expect("retention");
+        assert_eq!(retained.message_retention_days, Some(365));
+        assert_eq!(retained.attachment_retention_days, Some(1));
+        assert_eq!(retained.audit_log_retention_days, Some(RETENTION_MAX_DAYS));
+        let unlimited = merged_settings(
+            retained,
+            InstanceSettingsPatch {
+                message_retention_days: Some(None),
+                ..InstanceSettingsPatch::default()
+            },
+        )
+        .expect("unlimited");
+        assert_eq!(unlimited.message_retention_days, None);
+        assert_eq!(unlimited.attachment_retention_days, Some(1));
         for refused in [
+            InstanceSettingsPatch {
+                message_retention_days: Some(Some(0)),
+                ..InstanceSettingsPatch::default()
+            },
+            InstanceSettingsPatch {
+                attachment_retention_days: Some(Some(-3)),
+                ..InstanceSettingsPatch::default()
+            },
+            InstanceSettingsPatch {
+                audit_log_retention_days: Some(Some(RETENTION_MAX_DAYS + 1)),
+                ..InstanceSettingsPatch::default()
+            },
             InstanceSettingsPatch::default(),
             InstanceSettingsPatch {
                 max_file_bytes: Some(MAX_FILE_BYTES_CEILING + 1),

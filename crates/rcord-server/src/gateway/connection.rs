@@ -142,8 +142,15 @@ async fn broadcast_presence(state: &AppState, user_id: UserId, status: PresenceS
     }
 }
 
+async fn chosen_status(state: &AppState, user_id: UserId) -> PresenceStatus {
+    users::presence_status(&state.db.pool, user_id)
+        .await
+        .unwrap_or_default()
+}
+
 async fn announce(state: &AppState, user_id: UserId) {
-    if let Some(status) = presence::connect(user_id) {
+    let chosen = chosen_status(state, user_id).await;
+    if let Some(status) = presence::connect(user_id, chosen) {
         broadcast_presence(state, user_id, status).await;
     }
 }
@@ -214,7 +221,8 @@ async fn identify(
     let session_id = uuid::Uuid::new_v4().to_string();
     let events = state.events.subscribe();
     let link = resume::open(&session_id, user_id);
-    let announced = presence::connect(user_id);
+    let chosen = chosen_status(state, user_id).await;
+    let announced = presence::connect(user_id, chosen);
     let read_states = crate::api::read_states::snapshot(state, user_id)
         .await
         .unwrap_or_default();
@@ -297,6 +305,9 @@ async fn update_presence(state: &AppState, user_id: UserId, data: Option<serde_j
         .is_err()
     {
         return;
+    }
+    if let Err(error) = users::set_presence_status(&state.db.pool, user_id, request.status).await {
+        warn!(%error, "presence status could not be stored");
     }
     if presence::set_status(user_id, request.status) {
         broadcast_presence(state, user_id, request.status).await;

@@ -32,6 +32,7 @@
   import MessageInput from "./components/MessageInput.svelte";
   import MessageList from "./components/MessageList.svelte";
   import NotificationSettings from "./components/NotificationSettings.svelte";
+  import PrivacyNotice from "./components/PrivacyNotice.svelte";
   import ReportDialog from "./components/ReportDialog.svelte";
   import RoleManager from "./components/RoleManager.svelte";
   import ScreenShare from "./components/ScreenShare.svelte";
@@ -58,6 +59,9 @@
 
   type AccountTab = "account" | "security" | "appearance" | "notifications" | "voice";
 
+  type PrivacyView = { serverUrl: string; returnTab: AccountTab | null };
+
+  let privacy = $state<PrivacyView | null>(null);
   let rolesOpen = $state(false);
   let settingsOpen = $state(false);
   let accountOpen = $state(false);
@@ -112,6 +116,30 @@
   function openAccount(tab: AccountTab): void {
     accountTab = tab;
     accountOpen = true;
+  }
+
+  function openPrivacy(serverUrl: string): void {
+    privacy = { serverUrl, returnTab: null };
+  }
+
+  function openAccountPrivacy(): void {
+    accountOpen = false;
+    privacy = { serverUrl: $app.baseUrl, returnTab: "security" };
+  }
+
+  function closePrivacy(): void {
+    const returnTab = privacy?.returnTab ?? null;
+    privacy = null;
+    if (returnTab !== null && $app.user !== null) {
+      openAccount(returnTab);
+    }
+  }
+
+  function leavePrivacyFor(tab: AccountTab): void {
+    privacy = null;
+    if ($app.user !== null) {
+      openAccount(tab);
+    }
   }
 
   function openGuildNotifications(): void {
@@ -501,7 +529,11 @@
     {/if}
     <VoicePanel onvoicesettings={() => openAccount("voice")} />
     <ScreenShare />
-    <Settings onaccount={() => openAccount("account")} onadmin={() => (adminOpen = true)} />
+    <Settings
+      onaccount={() => openAccount("account")}
+      onadmin={() => (adminOpen = true)}
+      onprivacy={openPrivacy}
+    />
   </aside>
 
   {#if drawerOpen}
@@ -543,7 +575,21 @@
 {/if}
 
 {#if accountOpen && $app.user !== null}
-  <AccountSettings initialTab={accountTab} onclose={() => (accountOpen = false)} />
+  <AccountSettings
+    initialTab={accountTab}
+    onclose={() => (accountOpen = false)}
+    onprivacy={openAccountPrivacy}
+  />
+{/if}
+
+{#if privacy !== null}
+  <PrivacyNotice
+    serverUrl={privacy.serverUrl}
+    signedIn={$app.user !== null}
+    onclose={closePrivacy}
+    onexport={() => leavePrivacyFor("security")}
+    ondelete={() => leavePrivacyFor("account")}
+  />
 {/if}
 
 {#if notificationTarget !== null && notificationName !== null && !homeMode}

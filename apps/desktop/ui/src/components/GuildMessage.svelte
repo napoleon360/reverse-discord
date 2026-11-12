@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { BULK_DELETE_MAX } from "../lib/api";
   import type { Message } from "../lib/api";
   import { accentColor, displayName } from "../lib/format";
   import { ADD_REACTIONS, MANAGE_MESSAGES, SEND_MESSAGES, grants } from "../lib/permissions";
+  import { beginSelection, selection, toggleSelected } from "../lib/selection";
   import {
     app,
     editableContent,
@@ -48,6 +50,10 @@
   const canModerate = $derived(
     message.channel_id === $app.activeChannelId && grants($app.channelPermissions, MANAGE_MESSAGES),
   );
+  const selecting = $derived(
+    interactive && canModerate && $selection.channelId === message.channel_id,
+  );
+  const selected = $derived(selecting && $selection.ids.includes(message.id));
   const replyTarget = $derived(
     message.reply_to === null
       ? null
@@ -103,6 +109,12 @@
   canEdit={interactive && own}
   canDelete={interactive && (own || canModerate)}
   canReport={interactive && !own && $app.activeGuildId !== null}
+  canSelect={interactive && canModerate}
+  {selecting}
+  {selected}
+  selectLocked={$selection.ids.length >= BULK_DELETE_MAX}
+  onselectstart={() => beginSelection(message.channel_id, message.id)}
+  onselecttoggle={() => toggleSelected(message.id)}
   onreport={report}
   onreact={(emoji) => void toggleReaction(message.id, emoji)}
   onreply={() => setReplyTarget(message)}
