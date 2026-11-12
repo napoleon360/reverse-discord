@@ -2679,7 +2679,7 @@ dependencies = [
  "futures-util",
  "gif",
  "hex",
- "hmac 0.12.1",
+ "hmac 0.13.0",
  "image",
  "rand 0.8.8",
  "rcord-cli",

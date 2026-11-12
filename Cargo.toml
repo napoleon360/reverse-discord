@@ -36,7 +36,7 @@ clap = { version = "4", features = ["derive", "env"] }
 futures-util = "0.3"
 gif = "0.14"
 hex = "0.4"
-hmac = "0.12"
+hmac = "0.13"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 metrics = "0.24"
 metrics-exporter-prometheus = "0.16"
