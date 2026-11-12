@@ -8,6 +8,7 @@ pub const SFU_CONTROL_SKEW_SECS: u64 = 30;
 pub const SFU_SDP_MAX_BYTES: usize = 96 * 1024;
 pub const SFU_SUBSCRIPTIONS_MAX: usize = 64;
 pub const SFU_MID_MAX_BYTES: usize = 32;
+pub const SFU_PUBLICATIONS_MAX: usize = 2;
 const SFU_REQUEST_CONTEXT: &[u8] = b"rcord.voice.control.request.v1";
 const SFU_REPLY_CONTEXT: &[u8] = b"rcord.voice.control.reply.v1";
 
@@ -144,10 +145,112 @@ pub struct IceCandidate {
     pub sdp_mline_index: Option<u32>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoSource {
+    Screen,
+    Camera,
+}
+
+impl VideoSource {
+    pub const ALL: [VideoSource; 2] = [VideoSource::Screen, VideoSource::Camera];
+
+    pub fn index(self) -> usize {
+        match self {
+            VideoSource::Screen => 0,
+            VideoSource::Camera => 1,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StreamQuality {
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "720p30")]
+    Hd720,
+    #[serde(rename = "1080p30")]
+    Hd1080,
+}
+
+impl StreamQuality {
+    pub fn is_auto(&self) -> bool {
+        *self == StreamQuality::Auto
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SimulcastLayer {
+    Low,
+    Mid,
+    High,
+}
+
+impl SimulcastLayer {
+    pub const ALL: [SimulcastLayer; 3] = [
+        SimulcastLayer::Low,
+        SimulcastLayer::Mid,
+        SimulcastLayer::High,
+    ];
+
+    pub fn index(self) -> usize {
+        match self {
+            SimulcastLayer::Low => 0,
+            SimulcastLayer::Mid => 1,
+            SimulcastLayer::High => 2,
+        }
+    }
+
+    pub fn from_rid(rid: Option<&str>) -> Self {
+        match rid {
+            Some("low" | "l" | "q") => SimulcastLayer::Low,
+            Some("mid" | "m") => SimulcastLayer::Mid,
+            _ => SimulcastLayer::High,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SfuSubscription {
     pub mid: String,
     pub user_id: UserId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<VideoSource>,
+    #[serde(default, skip_serializing_if = "StreamQuality::is_auto")]
+    pub quality: StreamQuality,
+}
+
+impl SfuSubscription {
+    pub fn audio(mid: impl Into<String>, user_id: UserId) -> Self {
+        Self {
+            mid: mid.into(),
+            user_id,
+            source: None,
+            quality: StreamQuality::Auto,
+        }
+    }
+
+    pub fn video(
+        mid: impl Into<String>,
+        user_id: UserId,
+        source: VideoSource,
+        quality: StreamQuality,
+    ) -> Self {
+        Self {
+            mid: mid.into(),
+            user_id,
+            source: Some(source),
+            quality,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SfuPublication {
+    pub mid: String,
+    pub source: VideoSource,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +263,22 @@ pub struct SfuOfferRequest {
     pub sdp: Option<String>,
     #[serde(default)]
     pub subscriptions: Vec<SfuSubscription>,
+    #[serde(default)]
+    pub publications: Vec<SfuPublication>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceStreamRequest {
+    #[serde(default)]
+    pub self_stream: Option<bool>,
+    #[serde(default)]
+    pub self_video: Option<bool>,
+}
+
+impl VoiceStreamRequest {
+    pub fn enables_video(&self) -> bool {
+        self.self_stream == Some(true) || self.self_video == Some(true)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,8 +322,14 @@ pub enum SfuCommand {
         sdp: String,
         #[serde(default)]
         subscriptions: Vec<SfuSubscription>,
+        #[serde(default)]
+        publications: Vec<SfuPublication>,
         mute: bool,
         deaf: bool,
+        #[serde(default)]
+        stream: bool,
+        #[serde(default)]
+        video: bool,
     },
     Subscribe {
         user_id: UserId,
@@ -217,6 +342,10 @@ pub enum SfuCommand {
         channel_id: ChannelId,
         mute: bool,
         deaf: bool,
+        #[serde(default)]
+        stream: bool,
+        #[serde(default)]
+        video: bool,
     },
     Disconnect {
         user_id: UserId,
@@ -239,6 +368,42 @@ pub struct SfuParticipantStatus {
     pub downlink_kbps: u32,
     #[serde(default)]
     pub rtt_ms: Option<u32>,
+    #[serde(default)]
+    pub twcc_kbps: Option<u32>,
+    #[serde(default)]
+    pub stream: bool,
+    #[serde(default)]
+    pub video: bool,
+    #[serde(default)]
+    pub video_frames_in: u64,
+    #[serde(default)]
+    pub video_frames_out: u64,
+    #[serde(default)]
+    pub keyframe_requests: u64,
+    #[serde(default)]
+    pub nacks: u64,
+    #[serde(default)]
+    pub publishing: Vec<SfuPublishStatus>,
+    #[serde(default)]
+    pub watching: Vec<SfuWatchStatus>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SfuPublishStatus {
+    pub source: VideoSource,
+    pub layers: Vec<SimulcastLayer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SfuWatchStatus {
+    pub user_id: UserId,
+    pub source: VideoSource,
+    pub quality: StreamQuality,
+    #[serde(default)]
+    pub layer: Option<SimulcastLayer>,
+    #[serde(default)]
+    pub target: Option<SimulcastLayer>,
+    pub frames: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,10 +418,21 @@ pub enum SfuReply {
     },
     Status {
         participants: Vec<SfuParticipantStatus>,
+        #[serde(default)]
+        rooms: Vec<SfuRoomStatus>,
     },
     Error {
         reason: String,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SfuRoomStatus {
+    pub channel_id: ChannelId,
+    pub participants: usize,
+    pub packets_forwarded: u64,
+    pub packets_dropped: u64,
+    pub packets_lost: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -590,6 +766,8 @@ mod tests {
             channel_id: ChannelId::from_u64(9),
             mute: true,
             deaf: false,
+            stream: false,
+            video: false,
         };
         let request = SfuEnvelope::seal_request(secret, 1_000, &command);
         assert_eq!(request.mac.len(), SHA256_DIGEST_LEN * 2);
@@ -667,6 +845,90 @@ mod tests {
                 .expect("moderation json");
         assert_eq!(moderation.channel_id, Some(ChannelId::from_u64(4)));
         assert!(!moderation.is_empty());
+    }
+
+    #[test]
+    fn video_subscriptions_publications_and_layers_have_stable_json_shapes() {
+        let audio = SfuSubscription::audio("0", UserId::from_u64(3));
+        assert_eq!(
+            serde_json::to_value(&audio).expect("audio json"),
+            serde_json::json!({ "mid": "0", "user_id": "3" })
+        );
+        let video = SfuSubscription::video(
+            "4",
+            UserId::from_u64(3),
+            VideoSource::Screen,
+            StreamQuality::Hd1080,
+        );
+        let wire = serde_json::to_value(&video).expect("video json");
+        assert_eq!(
+            wire,
+            serde_json::json!({ "mid": "4", "user_id": "3", "source": "screen", "quality": "1080p30" })
+        );
+        assert_eq!(
+            serde_json::from_value::<SfuSubscription>(wire).expect("round trip"),
+            video
+        );
+        let defaulted: SfuSubscription = serde_json::from_value(
+            serde_json::json!({ "mid": "5", "user_id": "3", "source": "camera" }),
+        )
+        .expect("quality defaults to auto");
+        assert_eq!(defaulted.quality, StreamQuality::Auto);
+        assert_eq!(defaulted.source, Some(VideoSource::Camera));
+        assert!(serde_json::from_value::<SfuSubscription>(
+            serde_json::json!({ "mid": "5", "user_id": "3", "quality": "4k" })
+        )
+        .is_err());
+        assert_eq!(
+            serde_json::to_value(StreamQuality::Hd720).expect("quality json"),
+            serde_json::json!("720p30")
+        );
+
+        let request: SfuOfferRequest = serde_json::from_value(serde_json::json!({
+            "session": "k",
+            "sdp": "v=0",
+            "publications": [{ "mid": "1", "source": "screen" }]
+        }))
+        .expect("offer with a publication");
+        assert_eq!(
+            request.publications,
+            [SfuPublication {
+                mid: "1".into(),
+                source: VideoSource::Screen
+            }]
+        );
+        let legacy: SfuCommand = serde_json::from_value(serde_json::json!({
+            "op": "STATE",
+            "user_id": "7",
+            "channel_id": "9",
+            "mute": false,
+            "deaf": false
+        }))
+        .expect("state without stream flags");
+        assert!(matches!(
+            legacy,
+            SfuCommand::State {
+                stream: false,
+                video: false,
+                ..
+            }
+        ));
+
+        assert_eq!(SimulcastLayer::from_rid(Some("low")), SimulcastLayer::Low);
+        assert_eq!(SimulcastLayer::from_rid(Some("q")), SimulcastLayer::Low);
+        assert_eq!(SimulcastLayer::from_rid(Some("mid")), SimulcastLayer::Mid);
+        assert_eq!(SimulcastLayer::from_rid(Some("high")), SimulcastLayer::High);
+        assert_eq!(SimulcastLayer::from_rid(None), SimulcastLayer::High);
+        assert!(SimulcastLayer::Low < SimulcastLayer::Mid);
+        assert!(SimulcastLayer::Mid < SimulcastLayer::High);
+        assert_eq!(VideoSource::Camera.index(), 1);
+
+        let stream = VoiceStreamRequest {
+            self_stream: Some(false),
+            self_video: Some(true),
+        };
+        assert!(stream.enables_video());
+        assert!(!VoiceStreamRequest::default().enables_video());
     }
 
     #[test]

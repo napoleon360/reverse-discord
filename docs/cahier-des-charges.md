@@ -155,7 +155,7 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | F-ROLE-02 | Rôle « tout le monde » réel en base, modifiable, au lieu de la convention actuelle (identifiant de la guilde). | P1 | Fait (le rôle porte l’identifiant de sa guilde ; seules ses permissions se modifient) |
 | F-ROLE-03 | Hiérarchie stricte : on ne gère que les rôles et les membres placés sous son rôle le plus haut ; le propriétaire y échappe. | P1 | Fait |
 | F-ROLE-04 | Permissions vérifiées côté serveur pour chaque action et chaque salon ; l’interface n’affiche que ce qui est permis. | P1 | Fait |
-| F-ROLE-05 | Permissions couvertes : voir, écrire, gérer les messages, joindre des fichiers, réagir, mentionner tout le monde, se connecter, parler, partager son écran, rendre muet, déplacer, expulser, bannir, gérer les salons, les rôles, le serveur, les invitations, voir le journal d’audit, administrateur. | P1 | Partiel (« mentionner tout le monde » ajoutée en J2, « mettre en sourdine » en J3 ; restent les invitations et le journal d’audit) |
+| F-ROLE-05 | Permissions couvertes : voir, écrire, gérer les messages, joindre des fichiers, réagir, mentionner tout le monde, se connecter, parler, partager son écran, rendre muet, déplacer, expulser, bannir, gérer les salons, les rôles, le serveur, les invitations, voir le journal d’audit, administrateur. | P1 | Partiel (« mentionner tout le monde » ajoutée en J2, « mettre en sourdine » en J3, « partager son écran » (`STREAM`) appliquée en J4 à l’écran et à la caméra ; restent les invitations et le journal d’audit) |
 | F-ROLE-06 | Rôles mentionnables. | P2 | À faire |
 
 ### 4.6 Messages (F-MSG)
@@ -224,10 +224,10 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 
 | Id | Exigence | Prio | État |
 | --- | --- | --- | --- |
-| F-STREAM-01 | Partage d’un écran ou d’une fenêtre en 720p30 vers un salon vocal, par le SFU. | P1 | Partiel (aperçu local et badge `LIVE`) |
-| F-STREAM-02 | Spectateurs : choisir quel partage regarder, plein écran, plusieurs partages simultanés dans un salon. | P1 | À faire |
-| F-STREAM-03 | 1080p30 à 6 Mbit/s avec simulcast (2 ou 3 couches) et contrôle de congestion (TWCC, NACK, PLI). | P2 | À faire |
-| F-STREAM-04 | Caméra. | P2 | À faire |
+| F-STREAM-01 | Partage d’un écran ou d’une fenêtre en 720p30 vers un salon vocal, par le SFU. | P1 | Fait (J4 : publication simulcast vers `rcord-voice`, permission `STREAM` vérifiée, trames 720p décodées dans Chrome contre les vrais exécutables, à 19 ou 20 i/s avec la source factice de Chrome sans interface : 30 i/s jamais mesuré ; jamais essayé sur le Pi, entre deux machines ni sur un vrai réseau ; en repli pair-à-pair, la vidéo n’est pas transmise) |
+| F-STREAM-02 | Spectateurs : choisir quel partage regarder, plein écran, plusieurs partages simultanés dans un salon. | P1 | Fait (J4 : abonnement sélectif par le SFU, vue principale et vignettes, plein écran, arrêt immédiat de la réception, deux partages simultanés vérifiés dans Chrome et par `e2e_stream_sfu`) |
+| F-STREAM-03 | 1080p30 à 6 Mbit/s avec simulcast (2 ou 3 couches) et contrôle de congestion (TWCC, NACK, PLI). | P2 | Partiel (J4 : trois couches simulcast, choix 720p, 1080p ou auto, PLI et retransmission NACK vérifiés par les tests, 1920×1080 décodé dans Chrome, estimation TWCC de str0m utilisée pour le choix automatique ; 6 Mbit/s n’est qu’un plafond configuré, jamais atteint avec les sources factices (moins de 1 Mbit/s mesuré), et 30 i/s jamais mesuré ; l’analyseur TWCC brut de `twcc.rs` reste sans appelant en production) |
+| F-STREAM-04 | Caméra. | P2 | Fait (J4 : caméra 720p en simulcast par le SFU, permission `STREAM`, badge `CAM`, vérifiée dans Chrome avec la caméra factice) |
 | F-STREAM-05 | Partage de l’audio du système. | P3 | À faire |
 | F-STREAM-06 | 1080p60. | P3 | À faire |
 
@@ -276,7 +276,7 @@ Les cibles de la section 1 s’appliquent. S’y ajoutent :
 - N-PERF-01 : première page du client web affichée en moins de 2 s sur le réseau local ; paquet JavaScript compressé de moins de 500 Kio.
 - N-PERF-02 : ouverture d’un salon de 10 000 messages en moins de 300 ms (pagination de 50 messages).
 - N-PERF-03 : recherche sur 100 000 messages en moins de 200 ms au 95e centile.
-- N-PERF-04 : le chemin média n’alloue pas de mémoire à chaque paquet. Depuis J3, tenu par la table de routage du SFU seule : str0m alloue pour déchiffrer et rechiffrer chaque paquet.
+- N-PERF-04 : le chemin média n’alloue pas de mémoire à chaque paquet. Depuis J3, tenu par la table de routage du SFU seule : str0m alloue pour déchiffrer et rechiffrer chaque paquet. Depuis J4, la décision de couche vidéo (routes par source, choix de couche) est couverte par le même test d’allocations à zéro ; la charge utile vidéo est partagée entre spectateurs (`Arc`), sans copie.
 
 ### 5.2 Fiabilité (N-FIAB)
 

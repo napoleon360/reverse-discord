@@ -144,4 +144,39 @@ mod tests {
         assert_eq!(allocations() - before, 0);
         assert_eq!(delivered, 9_000);
     }
+
+    #[test]
+    fn video_layer_decisions_on_the_routing_path_do_not_allocate() {
+        use crate::simulcast::{choose_layer, Layer, LayerSet};
+        use rcord_proto::voice::StreamQuality;
+
+        let mut router: RtpRouter<u32> = RtpRouter::new();
+        router.set_route(7, 1, (2..=6u32).collect());
+        let offered = LayerSet::EMPTY
+            .with(Layer::Low)
+            .with(Layer::Mid)
+            .with(Layer::High);
+        let qualities = [
+            StreamQuality::Auto,
+            StreamQuality::Hd720,
+            StreamQuality::Hd1080,
+        ];
+        let before = allocations();
+        let mut chosen = [0usize; 3];
+        for round in 0..1_000u32 {
+            let Some(recipients) = router.recipients(7, 1) else {
+                continue;
+            };
+            for recipient in recipients {
+                let quality = qualities[((round + recipient) % 3) as usize];
+                if let Some(layer) = choose_layer(quality, round * 8, offered) {
+                    chosen[layer.index()] += 1;
+                }
+            }
+        }
+        assert_eq!(allocations() - before, 0);
+        assert_eq!(chosen.iter().sum::<usize>(), 5_000);
+        assert!(chosen.iter().all(|count| *count > 0));
+        assert_eq!(router.source_of(7), Some(1));
+    }
 }

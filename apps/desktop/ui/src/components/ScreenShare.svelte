@@ -1,81 +1,202 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
-  import { setScreenSharing } from "../lib/store";
-  import { startScreenShare, stopStream } from "../lib/webrtc";
+  import {
+    app,
+    broadcastStats,
+    changeShareProfile,
+    endCamera,
+    endScreenShare,
+    startCamera,
+    startScreenShare,
+  } from "../lib/store";
+  import type { LayerStats, ShareProfile } from "../lib/webrtc";
 
-  let stream = $state<MediaStream | null>(null);
-  let video = $state<HTMLVideoElement | undefined>(undefined);
-  let failure = $state<string | null>(null);
+  const PROFILE_LABELS: Record<ShareProfile, string> = {
+    "720p30": "720p · 30 i/s",
+    "1080p30": "1080p · 30 i/s (jusqu'à 6 Mbit/s)",
+  };
+  const PROFILES: ShareProfile[] = ["720p30", "1080p30"];
+
   let starting = $state(false);
+  let switching = $state(false);
+  let screenVideo = $state<HTMLVideoElement | undefined>(undefined);
+  let cameraVideo = $state<HTMLVideoElement | undefined>(undefined);
+  let layers = $state<LayerStats[]>([]);
 
-  function stop(): void {
-    stopStream(stream);
-    stream = null;
-    setScreenSharing(false);
-  }
+  const connected = $derived($app.voice.connected);
+  const allowed = $derived($app.voice.canStream);
+  const relayed = $derived($app.voice.connected && $app.voice.mode === "sfu");
+  const sampling = $derived($app.screenSharing && relayed);
 
-  async function start(): Promise<void> {
-    if (starting || stream !== null) {
+  async function share(): Promise<void> {
+    if (starting) {
       return;
     }
     starting = true;
-    failure = null;
-    try {
-      const captured = await startScreenShare();
-      for (const track of captured.getVideoTracks()) {
-        track.addEventListener("ended", stop, { once: true });
-      }
-      stream = captured;
-      setScreenSharing(true);
-    } catch (error) {
-      failure = error instanceof Error ? error.message : "Partage d'écran refusé";
-    } finally {
-      starting = false;
-    }
+    await startScreenShare($app.shareProfile);
+    starting = false;
   }
 
+  async function toggleCamera(): Promise<void> {
+    if (switching) {
+      return;
+    }
+    switching = true;
+    if ($app.cameraOn) {
+      await endCamera(true);
+    } else {
+      await startCamera();
+    }
+    switching = false;
+  }
+
+  function pickProfile(event: Event): void {
+    const value = (event.currentTarget as HTMLSelectElement).value as ShareProfile;
+    void changeShareProfile(PROFILES.includes(value) ? value : "720p30");
+  }
+
+  function describeLayer(layer: LayerStats): string {
+    const size = layer.width !== null && layer.height !== null ? `${layer.width}×${layer.height}` : "—";
+    const fps = layer.fps === null ? "—" : `${Math.round(layer.fps)} i/s`;
+    const kbps = layer.kbps === null ? "—" : `${layer.kbps} kbit/s`;
+    return `${layer.rid ?? "unique"} : ${size} · ${fps} · ${kbps}`;
+  }
+
+  const screenStream = $derived($app.localVideo.screen);
+  const cameraStream = $derived($app.localVideo.camera);
+
   $effect(() => {
-    if (video) {
-      video.srcObject = stream;
+    if (screenVideo && screenVideo.srcObject !== screenStream) {
+      screenVideo.srcObject = screenStream;
     }
   });
 
-  onDestroy(stop);
+  $effect(() => {
+    if (cameraVideo && cameraVideo.srcObject !== cameraStream) {
+      cameraVideo.srcObject = cameraStream;
+    }
+  });
+
+  $effect(() => {
+    if (!sampling) {
+      layers = [];
+      return;
+    }
+    const timer = setInterval(() => {
+      void broadcastStats("screen").then((value) => (layers = value));
+    }, 1000);
+    return () => clearInterval(timer);
+  });
 </script>
 
-<section class="share">
-  <h3>Partage d'écran</h3>
-  {#if stream}
+<section class="share" data-testid="share-panel">
+  <h3>Partage d'écran et caméra</h3>
+  {#if !connected}
+    <p class="hint">Rejoignez un salon vocal pour partager votre écran ou votre caméra.</p>
+  {:else if !allowed}
+    <p class="hint" data-testid="share-forbidden">
+      Vous n'avez pas la permission de diffuser de la vidéo dans ce salon.
+    </p>
+  {:else if !relayed}
+    <p class="hint">Salon en pair-à-pair : la vidéo n'est transmise que par le relais SFU.</p>
+  {/if}
+  <label class="profile">
+    Qualité d'envoi
+    <select data-testid="share-profile" value={$app.shareProfile} onchange={pickProfile}>
+      {#each PROFILES as profile (profile)}
+        <option value={profile}>{PROFILE_LABELS[profile]}</option>
+      {/each}
+    </select>
+  </label>
+  {#if $app.screenSharing}
     <p class="live"><span class="badge">LIVE</span> Partage en cours</p>
-    <video bind:this={video} autoplay muted playsinline></video>
-    <button type="button" class="stop" onclick={stop}>Arrêter le partage</button>
+    <video bind:this={screenVideo} data-testid="local-screen" autoplay muted playsinline></video>
+    {#if layers.length > 0}
+      <ul class="layers" data-testid="share-layers">
+        {#each layers as layer (layer.rid ?? "unique")}
+          <li data-rid={layer.rid ?? ""} class:idle={!layer.active}>{describeLayer(layer)}</li>
+        {/each}
+      </ul>
+    {/if}
+    <button type="button" class="stop" data-testid="share-stop" onclick={() => void endScreenShare(true)}>
+      Arrêter le partage
+    </button>
   {:else}
-    <button type="button" disabled={starting} onclick={() => void start()}>
-      {starting ? "Sélection…" : "Partager l'écran (720p, 30 i/s)"}
+    <button
+      type="button"
+      data-testid="share-start"
+      disabled={!connected || !allowed || !relayed || starting}
+      onclick={() => void share()}
+    >
+      {starting ? "Sélection…" : "Partager l'écran"}
     </button>
   {/if}
-  {#if failure}
-    <p class="error" role="alert">{failure}</p>
+  {#if $app.cameraOn}
+    <video bind:this={cameraVideo} class="camera" data-testid="local-camera" autoplay muted playsinline></video>
   {/if}
+  <button
+    type="button"
+    class:stop={$app.cameraOn}
+    data-testid="camera-toggle"
+    aria-pressed={$app.cameraOn}
+    disabled={!connected || ((!allowed || !relayed) && !$app.cameraOn) || switching}
+    onclick={() => void toggleCamera()}
+  >
+    {$app.cameraOn ? "Couper la caméra" : "Activer la caméra"}
+  </button>
 </section>
 
 <style>
   .share {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
     padding: 12px;
     border-top: 1px solid #2b2d31;
   }
   h3 {
-    margin: 0 0 8px;
+    margin: 0 0 2px;
     color: #949ba4;
     font-size: 11px;
     text-transform: uppercase;
   }
+  .hint {
+    margin: 0;
+    color: #949ba4;
+    font-size: 12px;
+  }
+  .profile {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    color: #b5bac1;
+    font-size: 12px;
+  }
+  select {
+    padding: 4px;
+    border: 0;
+    border-radius: 4px;
+    background: #383a40;
+    color: inherit;
+  }
   video {
     display: block;
     width: 100%;
-    margin-bottom: 8px;
     border-radius: 6px;
     background: #000;
+  }
+  video.camera {
+    max-height: 140px;
+    object-fit: cover;
+  }
+  .layers {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    color: #949ba4;
+    font-size: 11px;
+  }
+  .layers .idle {
+    opacity: 0.5;
   }
   button {
     width: 100%;
@@ -93,16 +214,11 @@
     opacity: 0.5;
     cursor: default;
   }
-  .error {
-    margin: 8px 0 0;
-    color: #f23f43;
-    font-size: 12px;
-  }
   .live {
     display: flex;
     align-items: center;
     gap: 6px;
-    margin: 0 0 8px;
+    margin: 0;
     font-size: 12px;
   }
   .badge {

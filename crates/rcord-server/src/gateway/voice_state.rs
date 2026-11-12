@@ -23,6 +23,7 @@ pub struct VoiceState {
     pub self_mute: bool,
     pub self_deaf: bool,
     pub self_stream: bool,
+    pub self_video: bool,
     pub server_mute: bool,
     pub server_deaf: bool,
     pub joined_at: Instant,
@@ -37,6 +38,19 @@ impl VoiceState {
         self.self_deaf || self.server_deaf
     }
 
+    pub fn broadcasting(&self) -> bool {
+        self.self_stream || self.self_video
+    }
+
+    pub fn flags(&self) -> VoiceFlags {
+        VoiceFlags {
+            self_mute: self.self_mute,
+            self_deaf: self.self_deaf,
+            self_stream: self.self_stream,
+            self_video: self.self_video,
+        }
+    }
+
     pub fn event(&self, user_id: UserId) -> VoiceStateEvent {
         VoiceStateEvent {
             guild_id: self.guild_id,
@@ -45,6 +59,7 @@ impl VoiceState {
             self_mute: self.self_mute,
             self_deaf: self.self_deaf,
             self_stream: self.self_stream,
+            self_video: self.self_video,
             server_mute: self.server_mute,
             server_deaf: self.server_deaf,
         }
@@ -56,6 +71,21 @@ pub struct VoiceFlags {
     pub self_mute: bool,
     pub self_deaf: bool,
     pub self_stream: bool,
+    pub self_video: bool,
+}
+
+impl VoiceFlags {
+    pub fn enables_video_over(&self, current: &VoiceFlags) -> bool {
+        (self.self_stream && !current.self_stream) || (self.self_video && !current.self_video)
+    }
+
+    pub fn without_video(self) -> Self {
+        Self {
+            self_stream: false,
+            self_video: false,
+            ..self
+        }
+    }
 }
 
 pub struct Joined {
@@ -122,6 +152,7 @@ impl VoiceRegistry {
                 self_mute: false,
                 self_deaf: false,
                 self_stream: false,
+                self_video: false,
                 server_mute: moderation.server_mute,
                 server_deaf: moderation.server_deaf,
                 joined_at: Instant::now(),
@@ -203,17 +234,13 @@ impl VoiceRegistry {
     ) -> Option<VoiceState> {
         let mut table = self.table();
         let state = table.states.get_mut(&user_id)?;
-        let current = VoiceFlags {
-            self_mute: state.self_mute,
-            self_deaf: state.self_deaf,
-            self_stream: state.self_stream,
-        };
-        if state.channel_id != channel_id || current == flags {
+        if state.channel_id != channel_id || state.flags() == flags {
             return None;
         }
         state.self_mute = flags.self_mute;
         state.self_deaf = flags.self_deaf;
         state.self_stream = flags.self_stream;
+        state.self_video = flags.self_video;
         Some(*state)
     }
 
@@ -256,6 +283,8 @@ impl VoiceRegistry {
         let state = table.states.get_mut(&user_id)?;
         state.channel_id = channel_id;
         state.joined_at = Instant::now();
+        state.self_stream = false;
+        state.self_video = false;
         let current = *state;
         table.forget_if_empty(previous.channel_id);
         Some((previous, current))
@@ -302,6 +331,7 @@ pub fn left_event(user_id: UserId, guild_id: GuildId) -> GatewayEvent {
         self_mute: false,
         self_deaf: false,
         self_stream: false,
+        self_video: false,
         server_mute: false,
         server_deaf: false,
     })
@@ -334,7 +364,28 @@ pub fn sync_sfu(state: &AppState, user_id: UserId, current: &VoiceState) {
             channel_id: current.channel_id,
             mute: current.muted(),
             deaf: current.deafened(),
+            stream: current.self_stream,
+            video: current.self_video,
         });
+    }
+}
+
+pub async fn may_stream(
+    state: &AppState,
+    guild_id: GuildId,
+    channel_id: ChannelId,
+    user_id: UserId,
+) -> crate::error::AppResult<bool> {
+    let granted = roles::channel_permissions(&state.db.pool, guild_id, channel_id, user_id).await?;
+    Ok(granted.is_some_and(|granted| {
+        granted.contains(Permissions::VIEW_CHANNEL | Permissions::CONNECT | Permissions::STREAM)
+    }))
+}
+
+pub fn apply_flags(state: &AppState, user_id: UserId, channel_id: ChannelId, flags: VoiceFlags) {
+    if let Some(updated) = state.voice.update(user_id, channel_id, flags) {
+        let _ = state.events.send(joined_event(user_id, updated));
+        sync_sfu(state, user_id, &updated);
     }
 }
 
@@ -404,17 +455,32 @@ pub async fn reconcile(state: &AppState, guild_id: GuildId) -> usize {
     for (user_id, current) in state.voice.in_guild(guild_id) {
         let granted =
             roles::channel_permissions(&state.db.pool, guild_id, current.channel_id, user_id).await;
-        let allowed = match granted {
-            Ok(Some(granted)) => granted.contains(required),
-            Ok(None) => false,
-            Err(_) => true,
+        let (allowed, streams) = match granted {
+            Ok(Some(granted)) => (
+                granted.contains(required),
+                granted.contains(Permissions::STREAM),
+            ),
+            Ok(None) => (false, false),
+            Err(_) => (true, true),
         };
-        let still_there = state
+        let latest = state
             .voice
             .get(user_id)
-            .is_some_and(|now| now.channel_id == current.channel_id);
-        if !allowed && still_there && leave(state, user_id) {
-            evicted += 1;
+            .filter(|now| now.channel_id == current.channel_id);
+        let Some(latest) = latest else {
+            continue;
+        };
+        if !allowed {
+            if leave(state, user_id) {
+                evicted += 1;
+            }
+        } else if !streams && latest.broadcasting() {
+            apply_flags(
+                state,
+                user_id,
+                latest.channel_id,
+                latest.flags().without_video(),
+            );
         }
     }
     evicted
@@ -455,6 +521,7 @@ mod tests {
             self_mute,
             self_deaf,
             self_stream,
+            self_video: false,
         }
     }
 
@@ -582,6 +649,40 @@ mod tests {
     }
 
     #[test]
+    fn video_flags_are_tracked_and_reset_by_a_move() {
+        let registry = VoiceRegistry::default();
+        join(&registry, 1, LOBBY);
+        let camera = VoiceFlags {
+            self_video: true,
+            ..VoiceFlags::default()
+        };
+        assert!(camera.enables_video_over(&VoiceFlags::default()));
+        assert!(!camera.enables_video_over(&camera));
+        assert!(flags(false, false, true).enables_video_over(&camera));
+        assert!(!camera
+            .without_video()
+            .enables_video_over(&VoiceFlags::default()));
+        let filming = registry.update(user(1), LOBBY, camera).expect("camera on");
+        assert!(filming.self_video && !filming.self_stream && filming.broadcasting());
+        assert_eq!(filming.flags(), camera);
+        let both = VoiceFlags {
+            self_stream: true,
+            ..camera
+        };
+        let live = registry.update(user(1), LOBBY, both).expect("screen on");
+        assert!(live.self_stream && live.self_video);
+        assert!(registry.snapshot(&[GUILD])[0].self_video);
+        let (before, after) = registry.move_to(user(1), STAGE).expect("moved");
+        assert!(before.broadcasting());
+        assert!(!after.broadcasting());
+        assert!(!after.self_stream && !after.self_video);
+        let quiet = registry
+            .update(user(1), STAGE, flags(true, false, false))
+            .expect("mute applies");
+        assert!(!quiet.broadcasting());
+    }
+
+    #[test]
     fn snapshot_is_limited_to_the_requested_guilds() {
         let registry = VoiceRegistry::default();
         let other_guild = GuildId::from_u64(2);
@@ -665,6 +766,7 @@ mod tests {
             self_mute: true,
             self_deaf: false,
             self_stream: true,
+            self_video: true,
             server_mute: false,
             server_deaf: true,
             joined_at: Instant::now(),
@@ -677,6 +779,7 @@ mod tests {
         assert_eq!(data["user_id"], "7");
         assert_eq!(data["self_mute"], true);
         assert_eq!(data["self_stream"], true);
+        assert_eq!(data["self_video"], true);
         assert_eq!(data["server_mute"], false);
         assert_eq!(data["server_deaf"], true);
 

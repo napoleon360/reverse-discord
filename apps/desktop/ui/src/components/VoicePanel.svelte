@@ -9,13 +9,15 @@
     moderateVoice,
     outputSelectable,
     refreshAudioDevices,
+    stopWatching,
     testMicrophone,
     toggleDeafen,
     toggleMute,
     voiceModerationRights,
+    watchStream,
   } from "../lib/store";
   import type { VoiceModerationRights } from "../lib/store";
-  import type { Id } from "../lib/api";
+  import type { Id, VideoSource } from "../lib/api";
   import type { MicrophoneTest, QualityLevel } from "../lib/webrtc";
 
   type Participant = {
@@ -26,6 +28,8 @@
     deafened: boolean;
     serverMuted: boolean;
     serverDeafened: boolean;
+    streaming: boolean;
+    video: boolean;
     link: string | null;
     rights: VoiceModerationRights;
   };
@@ -84,12 +88,35 @@
         deafened: presence.deafened,
         serverMuted: presence.serverMuted,
         serverDeafened: presence.serverDeafened,
+        streaming: presence.streaming,
+        video: presence.video,
         link: status ? LINK_LABELS[status] : null,
         rights: voiceModerationRights($app, userId),
       });
     }
     return listed.sort((left, right) => left.name.localeCompare(right.name));
   });
+
+  function watched(userId: Id, source: VideoSource): boolean {
+    return $app.watching.some((entry) => entry.userId === userId && entry.source === source);
+  }
+
+  function toggleWatch(userId: Id, source: VideoSource): void {
+    if (watched(userId, source)) {
+      stopWatching(userId, source);
+    } else {
+      watchStream(userId, source);
+    }
+  }
+
+  function canWatch(participant: Participant): boolean {
+    return (
+      !participant.self &&
+      $app.voice.connected &&
+      $app.voice.mode === "sfu" &&
+      $app.voice.channelId === shownChannelId
+    );
+  }
 
   function formatMs(value: number | null): string {
     return value === null ? "—" : `${Math.round(value)} ms`;
@@ -321,10 +348,42 @@
             {#if participant.serverDeafened}
               <span class="flag server" data-testid="badge-server-deaf">sourdine (serveur)</span>
             {/if}
+            {#if participant.streaming}
+              <span class="live" data-testid="badge-live">LIVE</span>
+            {/if}
+            {#if participant.video}
+              <span class="live camera" data-testid="badge-camera">CAM</span>
+            {/if}
             {#if participant.link}
               <span class="link">{participant.link}</span>
             {/if}
           </div>
+          {#if canWatch(participant) && (participant.streaming || participant.video)}
+            <div class="moderation">
+              {#if participant.streaming}
+                <button
+                  type="button"
+                  class="small"
+                  data-testid="watch-screen"
+                  aria-pressed={watched(participant.id, "screen")}
+                  onclick={() => toggleWatch(participant.id, "screen")}
+                >
+                  {watched(participant.id, "screen") ? "Arrêter le stream" : "Regarder le stream"}
+                </button>
+              {/if}
+              {#if participant.video}
+                <button
+                  type="button"
+                  class="small"
+                  data-testid="watch-camera"
+                  aria-pressed={watched(participant.id, "camera")}
+                  onclick={() => toggleWatch(participant.id, "camera")}
+                >
+                  {watched(participant.id, "camera") ? "Arrêter la caméra" : "Regarder la caméra"}
+                </button>
+              {/if}
+            </div>
+          {/if}
           {#if participant.rights.mute || participant.rights.deafen || participant.rights.move}
             <div class="moderation">
               {#if participant.rights.mute}
@@ -544,6 +603,17 @@
   }
   .flag.server {
     color: #f23f43;
+  }
+  .live {
+    padding: 0 5px;
+    border-radius: 8px;
+    background: #f23f43;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+  }
+  .live.camera {
+    background: #5865f2;
   }
   button {
     padding: 6px 10px;

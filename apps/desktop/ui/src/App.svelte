@@ -27,6 +27,7 @@
   import MessageList from "./components/MessageList.svelte";
   import RoleManager from "./components/RoleManager.svelte";
   import ScreenShare from "./components/ScreenShare.svelte";
+  import StreamViewer from "./components/StreamViewer.svelte";
   import ServerList from "./components/ServerList.svelte";
   import Settings from "./components/Settings.svelte";
   import TypingBar from "./components/TypingBar.svelte";
@@ -40,6 +41,7 @@
     muted: boolean;
     deafened: boolean;
     streaming: boolean;
+    video: boolean;
     speaking: boolean;
   };
 
@@ -64,6 +66,7 @@
         muted: presence.muted || presence.serverMuted,
         deafened: presence.deafened || presence.serverDeafened,
         streaming: presence.streaming,
+        video: presence.video,
         speaking: $app.speaking[userId] === true && !presence.muted && !presence.serverMuted,
       });
       grouped.set(presence.channelId, listed);
@@ -116,7 +119,7 @@
           <button
             type="button"
             class="voice-member"
-            aria-label={`${member.name}${member.speaking ? ", en train de parler" : ""}${member.streaming ? ", partage son écran" : ""}`}
+            aria-label={`${member.name}${member.speaking ? ", en train de parler" : ""}${member.streaming ? ", partage son écran" : ""}${member.video ? ", caméra allumée" : ""}`}
             onclick={(event) => openProfile(member.id, event.clientX, event.clientY)}
           >
             <span
@@ -133,6 +136,9 @@
             <span class="voice-name" class:speaking={member.speaking}>{member.name}</span>
             {#if member.streaming}
               <span class="live">LIVE</span>
+            {/if}
+            {#if member.video}
+              <span class="live camera">CAM</span>
             {/if}
             {#if member.muted}
               <span class="voice-flag" title="Micro coupé">🔇</span>
@@ -188,6 +194,8 @@
             📌 Épinglés
           </button>
         </header>
+
+        <StreamViewer />
 
         <div class="chat-body">
           <div class="conversation">
@@ -576,6 +584,9 @@
   }
   .voice-name.speaking {
     color: #f2f3f5;
+  }
+  .live.camera {
+    background: #5865f2;
   }
   .live {
     flex: none;

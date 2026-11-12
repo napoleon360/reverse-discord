@@ -291,7 +291,7 @@ async fn update_presence(state: &AppState, user_id: UserId, data: Option<serde_j
     }
 }
 
-fn update_voice_state(state: &AppState, user_id: UserId, data: Option<serde_json::Value>) {
+async fn update_voice_state(state: &AppState, user_id: UserId, data: Option<serde_json::Value>) {
     let Some(request) =
         data.and_then(|value| serde_json::from_value::<VoiceStateUpdate>(value).ok())
     else {
@@ -309,18 +309,27 @@ fn update_voice_state(state: &AppState, user_id: UserId, data: Option<serde_json
         voice_state::leave(state, user_id);
         return;
     };
-    let flags = voice_state::VoiceFlags {
+    let Some(current) = state
+        .voice
+        .get(user_id)
+        .filter(|current| current.channel_id == channel_id)
+    else {
+        return;
+    };
+    let mut flags = voice_state::VoiceFlags {
         self_mute: request.self_mute,
         self_deaf: request.self_deaf,
         self_stream: request.self_stream,
+        self_video: request.self_video,
     };
-    let updated = state.voice.update(user_id, channel_id, flags);
-    if let Some(updated) = updated {
-        let _ = state
-            .events
-            .send(voice_state::joined_event(user_id, updated));
-        voice_state::sync_sfu(state, user_id, &updated);
+    if flags.enables_video_over(&current.flags()) {
+        let allowed = voice_state::may_stream(state, current.guild_id, channel_id, user_id).await;
+        if !matches!(allowed, Ok(true)) {
+            flags.self_stream &= current.self_stream;
+            flags.self_video &= current.self_video;
+        }
     }
+    voice_state::apply_flags(state, user_id, channel_id, flags);
 }
 
 fn signal_within_limits(signal: &VoiceSignal) -> bool {
@@ -462,7 +471,7 @@ async fn on_frame(
             Flow::Continue
         }
         (Opcode::VOICE_STATE_UPDATE, Some(user_id)) => {
-            update_voice_state(state, user_id, frame.d);
+            update_voice_state(state, user_id, frame.d).await;
             Flow::Continue
         }
         (Opcode::VOICE_SIGNAL, Some(user_id)) => {

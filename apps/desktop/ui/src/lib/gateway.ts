@@ -97,7 +97,7 @@ export class GatewayConnection {
   sendVoiceState(
     guildId: Id,
     channelId: Id | null,
-    flags: { muted: boolean; deafened: boolean; streaming: boolean },
+    flags: { muted: boolean; deafened: boolean; streaming: boolean; video: boolean },
   ): boolean {
     return this.sendWhenReady({
       op: OP_VOICE_STATE_UPDATE,
@@ -107,6 +107,7 @@ export class GatewayConnection {
         self_mute: flags.muted,
         self_deaf: flags.deafened,
         self_stream: flags.streaming,
+        self_video: flags.video,
       },
     });
   }

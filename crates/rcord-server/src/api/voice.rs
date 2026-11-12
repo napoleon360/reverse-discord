@@ -18,8 +18,8 @@ use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::rest::ChannelType;
 use rcord_proto::voice::{
     SfuCommand, SfuOfferRequest, SfuOfferResponse, SfuReply, VoiceJoinRequest, VoiceMode,
-    VoiceModeration, VoiceServerUpdate, VoiceTokenClaims, SFU_MID_MAX_BYTES, SFU_SDP_MAX_BYTES,
-    SFU_SUBSCRIPTIONS_MAX,
+    VoiceModeration, VoiceServerUpdate, VoiceStreamRequest, VoiceTokenClaims, SFU_MID_MAX_BYTES,
+    SFU_PUBLICATIONS_MAX, SFU_SDP_MAX_BYTES, SFU_SUBSCRIPTIONS_MAX,
 };
 use rcord_proto::Permissions;
 use std::time::Duration;
@@ -30,6 +30,8 @@ const OFFER_LIMIT: u32 = 60;
 const OFFER_WINDOW: Duration = Duration::from_secs(60);
 const MODERATION_LIMIT: u32 = 30;
 const MODERATION_WINDOW: Duration = Duration::from_secs(60);
+const STREAM_LIMIT: u32 = 30;
+const STREAM_WINDOW: Duration = Duration::from_secs(60);
 
 pub async fn join(
     State(state): State<AppState>,
@@ -114,6 +116,41 @@ pub async fn leave(State(state): State<AppState>, user: AuthUser) -> AppResult<&
     Ok("ok")
 }
 
+pub async fn stream(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<VoiceStreamRequest>,
+) -> AppResult<Json<VoiceStateEvent>> {
+    if body.self_stream.is_none() && body.self_video.is_none() {
+        return Err(AppError::BadRequest(
+            "self_stream or self_video is required".into(),
+        ));
+    }
+    let current = state
+        .voice
+        .get(user.id)
+        .ok_or_else(|| AppError::BadRequest("join a voice channel before sharing video".into()))?;
+    let flags = voice_state::VoiceFlags {
+        self_stream: body.self_stream.unwrap_or(current.self_stream),
+        self_video: body.self_video.unwrap_or(current.self_video),
+        ..current.flags()
+    };
+    if body.enables_video()
+        && flags.enables_video_over(&current.flags())
+        && !voice_state::may_stream(&state, current.guild_id, current.channel_id, user.id).await?
+    {
+        return Err(AppError::Forbidden);
+    }
+    state.throttle(
+        &format!("voice-stream:{}", user.id),
+        STREAM_LIMIT,
+        STREAM_WINDOW,
+    )?;
+    voice_state::apply_flags(&state, user.id, current.channel_id, flags);
+    let latest = state.voice.get(user.id).unwrap_or(current);
+    Ok(Json(latest.event(user.id)))
+}
+
 fn validated_offer(body: &SfuOfferRequest) -> AppResult<()> {
     match body.sdp.as_deref() {
         Some(sdp) if sdp.is_empty() || sdp.len() > SFU_SDP_MAX_BYTES => {
@@ -133,15 +170,52 @@ fn validated_offer(body: &SfuOfferRequest) -> AppResult<()> {
             "at most {SFU_SUBSCRIPTIONS_MAX} subscriptions are accepted"
         )));
     }
-    let malformed = body.subscriptions.iter().any(|subscription| {
-        subscription.mid.is_empty()
-            || subscription.mid.len() > SFU_MID_MAX_BYTES
-            || !subscription.mid.chars().all(|c| c.is_ascii_graphic())
-    });
-    if malformed {
+    let printable = |mid: &str| {
+        !mid.is_empty()
+            && mid.len() <= SFU_MID_MAX_BYTES
+            && mid.chars().all(|c| c.is_ascii_graphic())
+    };
+    if !body
+        .subscriptions
+        .iter()
+        .all(|subscription| printable(&subscription.mid))
+    {
         return Err(AppError::BadRequest(format!(
             "every subscription needs a printable mid of at most {SFU_MID_MAX_BYTES} bytes"
         )));
+    }
+    if body.publications.len() > SFU_PUBLICATIONS_MAX {
+        return Err(AppError::BadRequest(format!(
+            "at most {SFU_PUBLICATIONS_MAX} video publications are accepted"
+        )));
+    }
+    if !body
+        .publications
+        .iter()
+        .all(|publication| printable(&publication.mid))
+    {
+        return Err(AppError::BadRequest(format!(
+            "every publication needs a printable mid of at most {SFU_MID_MAX_BYTES} bytes"
+        )));
+    }
+    let doubled = body
+        .publications
+        .iter()
+        .enumerate()
+        .any(|(index, publication)| {
+            body.publications[..index].iter().any(|earlier| {
+                earlier.source == publication.source || earlier.mid == publication.mid
+            })
+        });
+    if doubled {
+        return Err(AppError::BadRequest(
+            "each video source and mid can be published once".into(),
+        ));
+    }
+    if body.sdp.is_none() && !body.publications.is_empty() {
+        return Err(AppError::BadRequest(
+            "publications are declared with an sdp offer".into(),
+        ));
     }
     if body.token.is_none() && body.session.is_none() {
         return Err(AppError::BadRequest("token or session is required".into()));
@@ -188,8 +262,11 @@ pub async fn sfu_offer(
             session,
             sdp,
             subscriptions,
+            publications: body.publications,
             mute: current.muted(),
             deaf: current.deafened(),
+            stream: current.self_stream,
+            video: current.self_video,
         },
         (None, Some(session)) => SfuCommand::Subscribe {
             user_id: user.id,
@@ -304,6 +381,7 @@ fn described(
             self_mute: false,
             self_deaf: false,
             self_stream: false,
+            self_video: false,
             server_mute: moderation.server_mute,
             server_deaf: moderation.server_deaf,
         },
@@ -436,7 +514,7 @@ pub async fn moderate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rcord_proto::voice::SfuSubscription;
+    use rcord_proto::voice::{SfuPublication, SfuSubscription, StreamQuality, VideoSource};
 
     fn offer(sdp: &str, subscriptions: Vec<SfuSubscription>) -> SfuOfferRequest {
         SfuOfferRequest {
@@ -444,14 +522,74 @@ mod tests {
             session: None,
             sdp: Some(sdp.into()),
             subscriptions,
+            publications: Vec::new(),
         }
     }
 
     fn subscription(mid: &str) -> SfuSubscription {
-        SfuSubscription {
+        SfuSubscription::audio(mid, UserId::from_u64(2))
+    }
+
+    fn publication(mid: &str, source: VideoSource) -> SfuPublication {
+        SfuPublication {
             mid: mid.into(),
-            user_id: UserId::from_u64(2),
+            source,
         }
+    }
+
+    #[test]
+    fn video_publications_are_bounded_and_unique() {
+        let mut shared = offer(
+            "v=0",
+            vec![SfuSubscription::video(
+                "2",
+                UserId::from_u64(2),
+                VideoSource::Screen,
+                StreamQuality::Hd1080,
+            )],
+        );
+        shared.publications = vec![
+            publication("1", VideoSource::Screen),
+            publication("3", VideoSource::Camera),
+        ];
+        assert!(validated_offer(&shared).is_ok());
+        let crowded = SfuOfferRequest {
+            publications: vec![
+                publication("1", VideoSource::Screen),
+                publication("3", VideoSource::Camera),
+                publication("4", VideoSource::Camera),
+            ],
+            ..shared.clone()
+        };
+        assert!(validated_offer(&crowded).is_err());
+        let twice = SfuOfferRequest {
+            publications: vec![
+                publication("1", VideoSource::Screen),
+                publication("3", VideoSource::Screen),
+            ],
+            ..shared.clone()
+        };
+        assert!(validated_offer(&twice).is_err());
+        let same_mid = SfuOfferRequest {
+            publications: vec![
+                publication("1", VideoSource::Screen),
+                publication("1", VideoSource::Camera),
+            ],
+            ..shared.clone()
+        };
+        assert!(validated_offer(&same_mid).is_err());
+        let unprintable = SfuOfferRequest {
+            publications: vec![publication("a b", VideoSource::Screen)],
+            ..shared.clone()
+        };
+        assert!(validated_offer(&unprintable).is_err());
+        let without_sdp = SfuOfferRequest {
+            token: None,
+            session: Some("k".into()),
+            sdp: None,
+            ..shared
+        };
+        assert!(validated_offer(&without_sdp).is_err());
     }
 
     #[test]
@@ -475,6 +613,7 @@ mod tests {
             session: None,
             sdp: Some("v=0".into()),
             subscriptions: Vec::new(),
+            publications: Vec::new(),
         };
         assert!(validated_offer(&anonymous).is_err());
         let resubscribe = SfuOfferRequest {
@@ -482,6 +621,7 @@ mod tests {
             session: Some("k".into()),
             sdp: None,
             subscriptions: vec![subscription("3")],
+            publications: Vec::new(),
         };
         assert!(validated_offer(&resubscribe).is_ok());
         let sessionless = SfuOfferRequest {

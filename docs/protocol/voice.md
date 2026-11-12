@@ -1,6 +1,6 @@
 # Voix et média
 
-Le serveur HTTP ne transporte pas l’audio. Depuis le jalon J3 (décision D1), la voix des clients web passe par le relais média `rcord-voice` (SFU WebRTC, ICE-lite et DTLS-SRTP sur un seul port UDP). Le pair-à-pair entre navigateurs reste en repli.
+Le serveur HTTP ne transporte ni l’audio ni la vidéo. Depuis le jalon J3 (décision D1), la voix des clients web passe par le relais média `rcord-voice` (SFU WebRTC, ICE-lite et DTLS-SRTP sur un seul port UDP) ; depuis J4, le partage d’écran et la caméra empruntent le même chemin (section « Vidéo »). Le pair-à-pair entre navigateurs reste en repli, pour la voix seulement.
 
 | Mode | Quand | Chemin du son |
 | --- | --- | --- |
@@ -30,7 +30,22 @@ Réponses de `POST /voice/sfu` :
 | 403 | jeton fourni mais faux, expiré, ou émis pour un autre utilisateur ou un autre salon | idem |
 | 503 | SFU injoignable : le salon vient de basculer en `p2p` (`VOICE_MODE_UPDATE`) | refaire `POST /voice/join`, qui répond `mode: "p2p"` |
 
-Limites : `sdp` de 1 à 98 304 octets ; 64 abonnements au plus ; `mid` imprimable de 1 à 32 octets. Les abonnements qui désignent l’utilisateur lui-même, un `mid` inconnu, une piste non audio ou un `mid` déjà cité sont ignorés.
+Limites : `sdp` de 1 à 98 304 octets ; 64 abonnements au plus (audio et vidéo confondus) ; deux publications vidéo au plus, une par source, déclarées seulement avec une offre `sdp` ; `mid` imprimable de 1 à 32 octets. Les abonnements qui désignent l’utilisateur lui-même, un `mid` inconnu, un `mid` dont le type (audio ou vidéo) ne correspond pas à l’abonnement ou un `mid` déjà cité sont ignorés, de même qu’un second abonnement au même couple (utilisateur, source).
+
+## Vidéo : partage d’écran et caméra (J4)
+
+Un participant peut publier deux pistes vidéo en plus de sa piste Opus : `screen` (partage d’écran ou de fenêtre) et `camera`. Le SFU ne décode ni ne transcode jamais la vidéo : VP8 (préféré) ou H.264 sont encodés et décodés par les navigateurs, le SFU recopie les trames.
+
+1. **Permission.** `PATCH /api/v1/voice/state` avec `{ self_stream?: bool, self_video?: bool }` active ou coupe l’écran ou la caméra. Activer l’un des deux exige `STREAM` (bit 14) dans le salon vocal (avec `VIEW_CHANNEL` et `CONNECT`) : 403 sinon. `STREAM` ne fait pas partie des permissions de départ du rôle « tout le monde » : il s’accorde par un rôle ou un réglage de salon ; le propriétaire et les administrateurs l’ont. Le serveur diffuse `VOICE_STATE_UPDATE` (`self_stream`, `self_video`) et prévient le SFU (`STATE` avec `stream` et `video`). L’opcode 4 porte aussi ces deux drapeaux ; il ne peut en activer un que si `STREAM` est accordé, sinon le drapeau garde sa valeur. Un déplacement dans un autre salon les remet à `false`, une perte de `STREAM` aussi (même réconciliation que pour `VIEW_CHANNEL` et `CONNECT`).
+2. **Publication.** Le client ajoute un transceiver vidéo `sendonly` par source, en simulcast : trois encodages `rid` `low`, `mid`, `high`. Profil 1080p30 : 360p à 300 kbit/s, 720p à 2,5 Mbit/s, 1080p à 6 Mbit/s ; profil 720p30 : 360p à 300 kbit/s, 720p à 2,5 Mbit/s, `high` inactif. L’offre complète déclare `publications: [{ mid, source }]` à `POST /voice/sfu`. Le SFU accepte le simulcast (`a=simulcast:recv low;mid;high`) et ne relaie la vidéo d’une source que si le serveur l’y autorise (`stream` pour l’écran, `video` pour la caméra) : sinon les trames sont comptées comme écartées. Couper le partage remplace la piste par `null` sans renégociation.
+3. **Abonnement sélectif.** Un spectateur ajoute un transceiver vidéo `recvonly` par flux regardé (réutilisé ensuite comme les transceivers audio) et le déclare dans `subscriptions` : `{ mid, user_id, source: "screen" | "camera", quality: "auto" | "720p30" | "1080p30" }` (`quality` vaut `auto` par défaut). Le SFU n’écrit la vidéo d’un émetteur que vers les spectateurs abonnés à ce couple (émetteur, source) : un membre qui ne regarde pas un flux n’en reçoit aucun paquet. Arrêter de regarder, c’est renvoyer ses abonnements sans ce flux (`POST /voice/sfu` avec `session` et sans `sdp`) : la réception RTP s’arrête aussitôt. Changer de qualité, c’est renvoyer le même abonnement avec une autre `quality`. Plusieurs partages simultanés dans un salon sont routés indépendamment.
+4. **Choix de la couche.** Pour chaque spectateur, `1080p30` vise la couche `high`, `720p30` la couche `mid`, `auto` la couche que donne l’estimation de débit descendant de ce spectateur (`select_layer` : `high` dès 4 000 kbit/s, `mid` dès 1 200, `low` sinon). La cible est ensuite bornée aux couches que l’émetteur envoie réellement (vues depuis moins de 2 s et non suspendues) : la plus haute qui ne dépasse pas la cible, sinon la plus basse disponible. Le changement de couche n’a lieu que sur une image clé de la nouvelle couche ; d’ici là, l’ancienne continue d’être relayée, avec un horodatage recalé pour rester continu (+3 000 à 90 kHz).
+5. **Images clés (PLI).** Le SFU envoie un PLI à l’émetteur, sur la couche visée, dès qu’un spectateur s’abonne, change de qualité ou de couche, et répète la demande toutes les 500 ms tant que l’image clé n’est pas arrivée. Un PLI (ou FIR) émis par un spectateur est relayé à l’émetteur pour la couche que reçoit ce spectateur, au plus une fois par 500 ms et par couche.
+6. **Pertes (NACK) et congestion (TWCC).** `str0m` tient un tampon d’émission vidéo et retransmet sur demande NACK (RTX quand il est négocié) ; il émet aussi les NACK et les rapports TWCC vers les navigateurs émetteurs, ce qui règle leur propre estimation de débit montant et l’activation des couches simulcast. Côté descendant, l’estimation de bande passante de `str0m` (TWCC) est activée sur chaque session et nourrit `downlink_kbps` ; à défaut, l’estimateur de `twcc.rs` alimenté par les rapports de réception prend le relais.
+
+Le client choisit VP8 puis H.264 (avec RTX) par `setCodecPreferences` sur ses transceivers vidéo ; le SFU accepte les deux. En mode `p2p`, la vidéo n’est pas transmise : le client web désactive le partage, la caméra et le visionnage, et un salon qui bascule en `p2p` arrête les partages en cours.
+
+`POST /voice/join` remet toujours `self_stream` et `self_video` à `false` (arrivée, retour après une coupure, déplacement). Un client qui diffusait et rentre dans un salon redemande ses drapeaux par `PATCH /voice/state` avant de republier ses pistes ; un refus 403 (pas de `STREAM` dans ce salon) met fin au partage.
 
 Le client réagit aussi au gateway :
 
@@ -44,10 +59,11 @@ Le client réagit aussi au gateway :
 - ICE-lite : le SFU ne répond qu’aux requêtes STUN du navigateur, qui reste l’agent contrôlant. DTLS 1.2, rôle passif ; Chrome a négocié `SRTP_AEAD_AES_256_GCM` lors de l’essai.
 - Un seul port UDP (`RCORD_VOICE_BIND`, `0.0.0.0:50000` par défaut) pour STUN, DTLS, SRTP et SRTCP de tous les participants ; datagrammes de plus de 2048 octets ignorés.
 - Une instance `str0m::Rtc` par participant. Un datagramme est attribué à une instance par `Rtc::accepts` : le `ufrag` ICE pour une requête STUN, puis l’adresse source une fois la paire de candidats validée. L’adresse est alors mémorisée et revérifiée à chaque paquet.
-- Seul Opus est négocié. Le SFU déchiffre chaque trame, la recopie sans la décoder vers les sessions abonnées, puis la rechiffre pour chacune. Le routage passe par `RtpRouter` : pour chaque émetteur non muet, la liste des autres participants du salon qui ne sont pas en sourdine, recalculée à chaque arrivée, départ ou changement d’état.
-- Quand un `mid` change de participant, l’horodatage RTP sortant est recalé pour rester continu (+960 par trame de 20 ms).
+- Codecs négociés : Opus pour l’audio, VP8 et H.264 pour la vidéo. Le SFU déchiffre chaque trame, la recopie sans la décoder vers les sessions abonnées, puis la rechiffre pour chacune. Le routage audio passe par `RtpRouter` : pour chaque émetteur non muet, la liste des autres participants du salon qui ne sont pas en sourdine, recalculée à chaque arrivée, départ ou changement d’état. La vidéo a deux tables `RtpRouter` de plus, une par source, qui ne listent pour chaque émetteur autorisé que les spectateurs abonnés à cette source ; la décision de couche se fait sans allocation sur ce chemin.
+- Quand un `mid` change de participant ou de couche, l’horodatage RTP sortant est recalé pour rester continu (+960 par trame audio de 20 ms, +3 000 par image à 90 kHz).
 - Une session qui n’a pas établi DTLS en 30 secondes, ou dont l’ICE reste déconnecté plus de 10 secondes, est fermée. 64 participants au plus par salon.
-- Toutes les secondes, `str0m` fournit le temps aller-retour et le taux de pertes descendant ; ils nourrissent l’estimateur de débit de `twcc.rs`, publié par `STATUS`. Le TWCC lui-même (rapports aux navigateurs, lecture des leurs) est traité par `str0m`.
+- Toutes les secondes, `str0m` fournit le temps aller-retour et le taux de pertes descendant ; ils nourrissent l’estimateur de débit de `twcc.rs`. L’estimation TWCC de `str0m` (`twcc_kbps`) a priorité sur lui quand elle existe ; l’une ou l’autre est publiée par `STATUS` (`downlink_kbps`) et sert au choix automatique de couche. Le TWCC lui-même (rapports aux navigateurs, lecture des leurs) est traité par `str0m` : l’analyseur de rapports TWCC bruts de `twcc.rs` ne reçoit rien en production, `str0m` ne livrant pas le RTCP déchiffré.
+- Toutes les 60 secondes, si une session est ouverte, le SFU journalise sa charge (participants, salons, routes audio, écran et caméra). `rcord-voice status`, lancé avec la même configuration, interroge un SFU en marche par le canal de contrôle (`STATUS`) et imprime la réponse en JSON.
 
 Choix du candidat annoncé dans la réponse SDP, dans cet ordre : `RCORD_VOICE_PUBLIC_ADDR` (`ip:port`) ; sinon `RCORD_PUBLIC_HOST` s’il s’agit d’une adresse IP qui n’est ni de bouclage ni non spécifiée, avec `RCORD_VOICE_PUBLIC_PORT` (défaut : le port de `RCORD_VOICE_BIND`) ; sinon l’adresse de `RCORD_VOICE_BIND` si elle est précise ; sinon l’adresse IP de l’interface par défaut. Chrome n’émet pas depuis l’interface de bouclage : un candidat `127.0.0.1` ne convient qu’aux clients `str0m` des tests. Derrière un NAT, `RCORD_VOICE_PUBLIC_ADDR` doit être l’adresse publique dont le port UDP est redirigé vers le SFU.
 
@@ -61,11 +77,13 @@ Messages (`body`), avec un champ `op` :
 
 | Requête | Champs | Réponse |
 | --- | --- | --- |
-| `OFFER` | `user_id`, `channel_id`, `token` ou `session`, `sdp`, `subscriptions`, `mute`, `deaf` | `ANSWER` `{ session, sdp }` |
+| `OFFER` | `user_id`, `channel_id`, `token` ou `session`, `sdp`, `subscriptions`, `publications`, `mute`, `deaf`, `stream`, `video` | `ANSWER` `{ session, sdp }` |
 | `SUBSCRIBE` | `user_id`, `channel_id`, `session`, `subscriptions` | `DONE` `{ applied }` |
-| `STATE` | `user_id`, `channel_id`, `mute`, `deaf` | `DONE` `{ applied }` |
+| `STATE` | `user_id`, `channel_id`, `mute`, `deaf`, `stream`, `video` | `DONE` `{ applied }` |
 | `DISCONNECT` | `user_id`, `channel_id` facultatif | `DONE` `{ applied }` |
-| `STATUS` | — | `STATUS` `{ participants: [{ user_id, channel_id, connected, mute, deaf, frames_in, frames_out, frames_dropped, downlink_kbps, rtt_ms }] }` |
+| `STATUS` | — | `STATUS` `{ participants, rooms }` |
+
+Un abonnement vaut `{ mid, user_id }` pour l’audio et `{ mid, user_id, source, quality }` pour la vidéo ; une publication vaut `{ mid, source }`. `publications`, `stream` et `video` sont facultatifs (`[]` et `false`). Dans `STATUS`, chaque participant porte `user_id`, `channel_id`, `connected`, `mute`, `deaf`, `frames_in`, `frames_out`, `frames_dropped`, `downlink_kbps`, `rtt_ms`, `twcc_kbps`, `stream`, `video`, `video_frames_in`, `video_frames_out`, `keyframe_requests` (PLI envoyés à ce participant), `nacks` (NACK reçus de ce participant pour les flux que le SFU lui envoie), `publishing` (`[{ source, layers }]`, couches reçues) et `watching` (`[{ user_id, source, quality, layer, target, frames }]`) ; chaque salon porte `channel_id`, `participants`, `packets_forwarded`, `packets_dropped` et `packets_lost`. Refus propre à la vidéo : `too_many_publications`.
 
 Un refus prend la forme `{ "op": "ERROR", "reason": "…" }`.
 
@@ -130,3 +148,11 @@ Un membre qui perd `VIEW_CHANNEL` ou `CONNECT` dans le salon où il se trouve (r
 3. `VOICE_STATE_UPDATE` gagne `server_mute` et `server_deaf` ; `GUILD_CREATE` gagne `voice_states` ; nouvel événement `VOICE_MODE_UPDATE`.
 4. Nouvelle permission `DEAFEN_MEMBERS` (bit 16) et route de modération `PATCH /guilds/{guild_id}/voice-states/{user_id}`.
 5. Nouveaux réglages : `RCORD_VOICE_CONTROL_BIND` et `RCORD_VOICE_PUBLIC_ADDR` (SFU), `RCORD_VOICE_CONTROL_ADDR` (serveur).
+
+## Changements de protocole du jalon J4
+
+1. Nouvelle route `PATCH /voice/state` (`self_stream`, `self_video`), soumise à `STREAM`.
+2. `VOICE_STATE_UPDATE` et l’opcode 4 gagnent `self_video`.
+3. `POST /voice/sfu` accepte `publications` et des abonnements vidéo (`source`, `quality`).
+4. Canal de contrôle : `OFFER` gagne `publications`, `stream`, `video` ; `STATE` gagne `stream`, `video` ; `STATUS` gagne `rooms` et les champs vidéo des participants.
+5. Le SFU négocie VP8 et H.264, le simulcast à trois couches, et active l’estimation TWCC de `str0m`.

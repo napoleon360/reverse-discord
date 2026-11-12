@@ -139,6 +139,8 @@ pub struct VoiceStateUpdate {
     pub self_deaf: bool,
     #[serde(default)]
     pub self_stream: bool,
+    #[serde(default)]
+    pub self_video: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -188,6 +190,8 @@ pub struct VoiceStateEvent {
     pub self_deaf: bool,
     #[serde(default)]
     pub self_stream: bool,
+    #[serde(default)]
+    pub self_video: bool,
     #[serde(default)]
     pub server_mute: bool,
     #[serde(default)]
@@ -594,15 +598,26 @@ mod tests {
         }))
         .expect("voice state without moderation flags");
         assert!(legacy_voice.self_mute && !legacy_voice.server_mute && !legacy_voice.server_deaf);
+        assert!(!legacy_voice.self_stream && !legacy_voice.self_video);
         let moderated = VoiceStateEvent {
             server_mute: true,
             server_deaf: true,
+            self_video: true,
             ..legacy_voice
         };
         let wire = serde_json::to_value(&moderated).expect("voice state json");
         assert_eq!(wire["server_mute"], true);
         assert_eq!(wire["server_deaf"], true);
+        assert_eq!(wire["self_video"], true);
         assert_eq!(wire["channel_id"], "3");
+        let update: VoiceStateUpdate = serde_json::from_value(json!({
+            "guild_id": "1",
+            "channel_id": "3",
+            "self_stream": true,
+            "self_video": true
+        }))
+        .expect("voice state update with video flags");
+        assert!(update.self_stream && update.self_video);
 
         let mode = VoiceModeEvent {
             guild_id: GuildId::from_u64(1),

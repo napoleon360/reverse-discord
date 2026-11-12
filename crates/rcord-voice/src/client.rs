@@ -1,24 +1,63 @@
-use crate::engine::Engine;
+use crate::engine::{Engine, MediaFlags};
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
-use rcord_proto::voice::{SfuCommand, SfuReply, SfuSubscription, VoiceTokenClaims};
+use rcord_proto::voice::{
+    SfuCommand, SfuPublication, SfuReply, SfuSubscription, StreamQuality, VideoSource,
+    VoiceTokenClaims,
+};
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 use str0m::change::{SdpAnswer, SdpPendingOffer};
-use str0m::media::{Direction, Frequency, MediaKind, MediaTime, Mid};
+use str0m::format::Codec;
+use str0m::media::{
+    Direction, Frequency, KeyframeRequestKind, MediaKind, MediaTime, Mid, Rid, Simulcast,
+    SimulcastLayer,
+};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, Input, Output, Rtc};
 
 const OPUS_FRAME_TICKS: u64 = 960;
+const VIDEO_FRAME_TICKS: u64 = 3_000;
 const PUMP_LIMIT: usize = 100_000;
 const STEP: Duration = Duration::from_millis(10);
 const FRAME_DURATION: Duration = Duration::from_millis(20);
+const VIDEO_FRAME_DURATION: Duration = Duration::from_millis(32);
 const FRAME_STEPS: u32 = 4;
+const LARGE_MEDIA_BYTES: usize = 900;
+const RTCP_KINDS: std::ops::RangeInclusive<u8> = 64..=95;
+
+#[derive(Clone, Debug)]
+struct Outlet {
+    mid: Mid,
+    source: VideoSource,
+    time: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Watch {
+    user_id: UserId,
+    source: VideoSource,
+    quality: StreamQuality,
+}
+
+impl Watch {
+    fn matches(&self, user_id: UserId, source: VideoSource) -> bool {
+        self.user_id == user_id && self.source == source
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct VideoSlot {
+    mid: Mid,
+    watch: Option<Watch>,
+}
 
 struct Planned {
     offer: SdpPendingOffer,
     uplink: Mid,
     receivers: Vec<(Mid, UserId)>,
+    outlets: Vec<Outlet>,
+    slots: Vec<VideoSlot>,
 }
 
 pub struct SfuClient {
@@ -27,10 +66,18 @@ pub struct SfuClient {
     local: SocketAddr,
     uplink: Option<Mid>,
     receivers: Vec<(Mid, UserId)>,
+    outlets: Vec<Outlet>,
+    wanted_outlets: Vec<(VideoSource, Vec<String>)>,
+    slots: Vec<VideoSlot>,
+    wanted_watches: Vec<Watch>,
     pending: Option<Planned>,
     received: HashMap<UserId, u64>,
     last_payload: HashMap<UserId, Vec<u8>>,
     arrivals: Vec<(Mid, UserId, u64)>,
+    video_received: HashMap<(UserId, VideoSource), u64>,
+    video_last: HashMap<(UserId, VideoSource), Vec<u8>>,
+    video_arrivals: Vec<(UserId, VideoSource, u64)>,
+    keyframe_requests: HashMap<(VideoSource, Option<Rid>), u64>,
     connected: bool,
     next_timeout: Instant,
     rtp_time: u64,
@@ -41,6 +88,7 @@ impl SfuClient {
         let mut rtc = Rtc::builder()
             .clear_codecs()
             .enable_opus(true, false)
+            .enable_vp8(true)
             .set_reordering_size_audio(0)
             .build(now);
         if let Ok(candidate) = Candidate::host(local, "udp") {
@@ -52,10 +100,18 @@ impl SfuClient {
             local,
             uplink: None,
             receivers: Vec::new(),
+            outlets: Vec::new(),
+            wanted_outlets: Vec::new(),
+            slots: Vec::new(),
+            wanted_watches: Vec::new(),
             pending: None,
             received: HashMap::new(),
             last_payload: HashMap::new(),
             arrivals: Vec::new(),
+            video_received: HashMap::new(),
+            video_last: HashMap::new(),
+            video_arrivals: Vec::new(),
+            keyframe_requests: HashMap::new(),
             connected: false,
             next_timeout: now,
             rtp_time: 0,
@@ -90,6 +146,36 @@ impl SfuClient {
         self.last_payload.get(&user_id).map(Vec::as_slice)
     }
 
+    pub fn video_frames_from(&self, user_id: UserId, source: VideoSource) -> u64 {
+        self.video_received
+            .get(&(user_id, source))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub fn video_frames_received(&self) -> u64 {
+        self.video_received.values().sum()
+    }
+
+    pub fn last_video_from(&self, user_id: UserId, source: VideoSource) -> Option<&[u8]> {
+        self.video_last.get(&(user_id, source)).map(Vec::as_slice)
+    }
+
+    pub fn video_timeline_of(&self, user_id: UserId, source: VideoSource) -> Vec<u64> {
+        self.video_arrivals
+            .iter()
+            .filter(|(from, kind, _)| *from == user_id && *kind == source)
+            .map(|(_, _, time)| *time)
+            .collect()
+    }
+
+    pub fn keyframe_requests(&self, source: VideoSource, rid: Option<&str>) -> u64 {
+        self.keyframe_requests
+            .get(&(source, rid.map(Rid::from)))
+            .copied()
+            .unwrap_or(0)
+    }
+
     pub fn timeline_of(&self, user_id: UserId) -> Vec<(UserId, u64)> {
         let Some(mid) = self
             .receivers
@@ -106,12 +192,36 @@ impl SfuClient {
             .collect()
     }
 
-    pub fn subscriptions(&self) -> Vec<SfuSubscription> {
-        self.receivers
+    fn listed(receivers: &[(Mid, UserId)], slots: &[VideoSlot]) -> Vec<SfuSubscription> {
+        let audio = receivers
             .iter()
-            .map(|(mid, user_id)| SfuSubscription {
-                mid: mid.to_string(),
-                user_id: *user_id,
+            .map(|(mid, user_id)| SfuSubscription::audio(mid.to_string(), *user_id));
+        let video = slots.iter().filter_map(|slot| {
+            let watch = slot.watch?;
+            Some(SfuSubscription::video(
+                slot.mid.to_string(),
+                watch.user_id,
+                watch.source,
+                watch.quality,
+            ))
+        });
+        audio.chain(video).collect()
+    }
+
+    pub fn subscriptions(&self) -> Vec<SfuSubscription> {
+        Self::listed(&self.receivers, &self.slots)
+    }
+
+    pub fn publications(&self) -> Vec<SfuPublication> {
+        let outlets = match &self.pending {
+            Some(planned) => &planned.outlets,
+            None => &self.outlets,
+        };
+        outlets
+            .iter()
+            .map(|outlet| SfuPublication {
+                mid: outlet.mid.to_string(),
+                source: outlet.source,
             })
             .collect()
     }
@@ -123,6 +233,56 @@ impl SfuClient {
         match self.receivers.iter_mut().find(|(_, known)| *known == from) {
             Some(receiver) => {
                 receiver.1 = to;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn publish(&mut self, source: VideoSource, rids: &[&str]) {
+        let known = self.outlets.iter().any(|outlet| outlet.source == source)
+            || self
+                .wanted_outlets
+                .iter()
+                .any(|(wanted, _)| *wanted == source);
+        if !known {
+            self.wanted_outlets
+                .push((source, rids.iter().map(|rid| (*rid).to_owned()).collect()));
+        }
+    }
+
+    pub fn watch(&mut self, user_id: UserId, source: VideoSource, quality: StreamQuality) -> bool {
+        let watch = Watch {
+            user_id,
+            source,
+            quality,
+        };
+        if let Some(slot) = self.slots.iter_mut().find(|slot| {
+            slot.watch
+                .is_some_and(|known| known.matches(user_id, source))
+        }) {
+            slot.watch = Some(watch);
+            return true;
+        }
+        if let Some(slot) = self.slots.iter_mut().find(|slot| slot.watch.is_none()) {
+            slot.watch = Some(watch);
+            return true;
+        }
+        self.wanted_watches
+            .retain(|known| !known.matches(user_id, source));
+        self.wanted_watches.push(watch);
+        false
+    }
+
+    pub fn unwatch(&mut self, user_id: UserId, source: VideoSource) -> bool {
+        self.wanted_watches
+            .retain(|known| !known.matches(user_id, source));
+        match self.slots.iter_mut().find(|slot| {
+            slot.watch
+                .is_some_and(|known| known.matches(user_id, source))
+        }) {
+            Some(slot) => {
+                slot.watch = None;
                 true
             }
             None => false,
@@ -157,18 +317,44 @@ impl SfuClient {
             let mid = api.add_media(MediaKind::Audio, Direction::RecvOnly, None, None, None);
             planned.push((mid, *source));
         }
+        let mut outlets = self.outlets.clone();
+        for (source, rids) in &self.wanted_outlets {
+            let simulcast = (!rids.is_empty()).then(|| {
+                let mut simulcast = Simulcast::new();
+                for rid in rids {
+                    simulcast.add_send_layer(SimulcastLayer::new(rid));
+                }
+                simulcast
+            });
+            let mid = api.add_media(
+                MediaKind::Video,
+                Direction::SendOnly,
+                Some(format!("{}-{source:?}", self.user_id.as_u64())),
+                Some(format!("{source:?}")),
+                simulcast,
+            );
+            outlets.push(Outlet {
+                mid,
+                source: *source,
+                time: 0,
+            });
+        }
+        let mut slots = self.slots.clone();
+        for watch in &self.wanted_watches {
+            let mid = api.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+            slots.push(VideoSlot {
+                mid,
+                watch: Some(*watch),
+            });
+        }
         let (offer, pending) = api.apply()?;
-        let subscriptions = planned
-            .iter()
-            .map(|(mid, user_id)| SfuSubscription {
-                mid: mid.to_string(),
-                user_id: *user_id,
-            })
-            .collect();
+        let subscriptions = Self::listed(&planned, &slots);
         self.pending = Some(Planned {
             offer: pending,
             uplink,
             receivers: planned,
+            outlets,
+            slots,
         });
         Some((offer.to_sdp_string(), subscriptions))
     }
@@ -188,7 +374,30 @@ impl SfuClient {
         }
         self.uplink = Some(planned.uplink);
         self.receivers = planned.receivers;
+        self.outlets = planned.outlets;
+        self.slots = planned.slots;
+        self.wanted_outlets.clear();
+        self.wanted_watches.clear();
         true
+    }
+
+    pub fn request_keyframe(&mut self, user_id: UserId, source: VideoSource) -> bool {
+        let Some(mid) = self
+            .slots
+            .iter()
+            .find(|slot| {
+                slot.watch
+                    .is_some_and(|watch| watch.matches(user_id, source))
+            })
+            .map(|slot| slot.mid)
+        else {
+            return false;
+        };
+        self.rtc.writer(mid).is_some_and(|mut writer| {
+            writer
+                .request_keyframe(None, KeyframeRequestKind::Pli)
+                .is_ok()
+        })
     }
 
     pub fn send_frame(&mut self, now: Instant, payload: &[u8]) -> bool {
@@ -204,6 +413,45 @@ impl SfuClient {
         let time = MediaTime::new(self.rtp_time, Frequency::FORTY_EIGHT_KHZ);
         self.rtp_time += OPUS_FRAME_TICKS;
         writer.write(pt, now, time, payload.to_vec()).is_ok()
+    }
+
+    pub fn send_video(
+        &mut self,
+        now: Instant,
+        source: VideoSource,
+        layers: &[(Option<&str>, &[u8])],
+    ) -> usize {
+        let Some(outlet) = self
+            .outlets
+            .iter_mut()
+            .find(|outlet| outlet.source == source)
+        else {
+            return 0;
+        };
+        let (mid, time) = (outlet.mid, outlet.time);
+        outlet.time += VIDEO_FRAME_TICKS;
+        let mut written = 0;
+        for (rid, payload) in layers {
+            let Some(writer) = self.rtc.writer(mid) else {
+                return written;
+            };
+            let Some(pt) = writer
+                .payload_params()
+                .find(|params| params.spec().codec == Codec::Vp8)
+                .map(|params| params.pt())
+            else {
+                return written;
+            };
+            let writer = match rid {
+                Some(rid) => writer.rid(Rid::from(*rid)),
+                None => writer,
+            };
+            let time = MediaTime::new(time, Frequency::NINETY_KHZ);
+            if writer.write(pt, now, time, payload.to_vec()).is_ok() {
+                written += 1;
+            }
+        }
+        written
     }
 
     pub fn handle(&mut self, now: Instant, source: SocketAddr, datagram: &[u8]) -> bool {
@@ -236,6 +484,20 @@ impl SfuClient {
                 Ok(Output::Transmit(transmit)) => out(transmit.destination, &transmit.contents),
                 Ok(Output::Event(Event::Connected)) => self.connected = true,
                 Ok(Output::Event(Event::MediaData(data))) => {
+                    let watched = self
+                        .slots
+                        .iter()
+                        .find(|slot| slot.mid == data.mid)
+                        .and_then(|slot| slot.watch);
+                    if let Some(watch) = watched {
+                        let key = (watch.user_id, watch.source);
+                        *self.video_received.entry(key).or_insert(0) += 1;
+                        self.video_last.insert(key, data.data.to_vec());
+                        let time = data.time.rebase(Frequency::NINETY_KHZ).numer();
+                        self.video_arrivals
+                            .push((watch.user_id, watch.source, time));
+                        continue;
+                    }
                     let source = self
                         .receivers
                         .iter()
@@ -246,6 +508,19 @@ impl SfuClient {
                         self.last_payload.insert(source, data.data.to_vec());
                         let time = data.time.rebase(Frequency::FORTY_EIGHT_KHZ).numer();
                         self.arrivals.push((data.mid, source, time));
+                    }
+                }
+                Ok(Output::Event(Event::KeyframeRequest(request))) => {
+                    let source = self
+                        .outlets
+                        .iter()
+                        .find(|outlet| outlet.mid == request.mid)
+                        .map(|outlet| outlet.source);
+                    if let Some(source) = source {
+                        *self
+                            .keyframe_requests
+                            .entry((source, request.rid))
+                            .or_insert(0) += 1;
                     }
                 }
                 Ok(Output::Event(_)) => {}
@@ -276,6 +551,7 @@ struct Member {
     client: SfuClient,
     channel_id: ChannelId,
     session: Option<String>,
+    flags: MediaFlags,
 }
 
 pub struct Harness {
@@ -287,6 +563,7 @@ pub struct Harness {
     wall_ms: u64,
     next_ssrc: u32,
     engine_busy: Duration,
+    dropping: Option<(SocketAddr, u32)>,
 }
 
 impl Harness {
@@ -301,6 +578,7 @@ impl Harness {
             wall_ms,
             next_ssrc: 1,
             engine_busy: Duration::ZERO,
+            dropping: None,
         }
     }
 
@@ -344,6 +622,11 @@ impl Harness {
         )
     }
 
+    pub fn drop_once_towards(&mut self, index: usize, skipped: u32) {
+        let local = self.members[index].client.local;
+        self.dropping = Some((local, skipped));
+    }
+
     fn sources(&self, channel_id: ChannelId, except: UserId) -> Vec<UserId> {
         self.members
             .iter()
@@ -360,6 +643,7 @@ impl Harness {
             client: SfuClient::new(user_id, local, self.now),
             channel_id,
             session: None,
+            flags: MediaFlags::default(),
         });
         index
     }
@@ -375,6 +659,20 @@ impl Harness {
         )
     }
 
+    pub fn set_flags(&mut self, index: usize, flags: MediaFlags) -> SfuReply {
+        self.members[index].flags = flags;
+        let member = &self.members[index];
+        let command = SfuCommand::State {
+            user_id: member.client.user_id,
+            channel_id: member.channel_id,
+            mute: flags.mute,
+            deaf: flags.deaf,
+            stream: flags.stream,
+            video: flags.video,
+        };
+        self.execute(command)
+    }
+
     pub fn offer_with(
         &mut self,
         index: usize,
@@ -384,11 +682,13 @@ impl Harness {
     ) -> SfuReply {
         let channel_id = self.members[index].channel_id;
         let user_id = self.members[index].client.user_id;
+        let flags = self.members[index].flags;
         let Some((sdp, subscriptions)) = self.members[index].client.offer(sources) else {
             return SfuReply::Error {
                 reason: "no_offer".into(),
             };
         };
+        let publications = self.members[index].client.publications();
         let reply = self.execute(SfuCommand::Offer {
             user_id,
             channel_id,
@@ -396,8 +696,11 @@ impl Harness {
             session,
             sdp,
             subscriptions,
-            mute: false,
-            deaf: false,
+            publications,
+            mute: flags.mute,
+            deaf: flags.deaf,
+            stream: flags.stream,
+            video: flags.video,
         });
         if let SfuReply::Answer { session, sdp } = &reply {
             if self.members[index].client.accept(sdp) {
@@ -435,13 +738,70 @@ impl Harness {
         }
     }
 
+    pub fn publish(
+        &mut self,
+        index: usize,
+        source: VideoSource,
+        rids: &[&str],
+    ) -> Result<(), String> {
+        self.members[index].client.publish(source, rids);
+        self.renegotiate(index)?;
+        self.advance(STEP * 5);
+        Ok(())
+    }
+
+    fn resubscribe(&mut self, index: usize) -> SfuReply {
+        let member = &self.members[index];
+        let command = SfuCommand::Subscribe {
+            user_id: member.client.user_id,
+            channel_id: member.channel_id,
+            session: member.session.clone().unwrap_or_default(),
+            subscriptions: member.client.subscriptions(),
+        };
+        let reply = self.execute(command);
+        self.pump();
+        reply
+    }
+
+    pub fn watch(
+        &mut self,
+        index: usize,
+        user_id: UserId,
+        source: VideoSource,
+        quality: StreamQuality,
+    ) -> SfuReply {
+        if self.members[index].client.watch(user_id, source, quality) {
+            return self.resubscribe(index);
+        }
+        match self.renegotiate(index) {
+            Ok(()) => {
+                self.advance(STEP * 5);
+                SfuReply::Done { applied: true }
+            }
+            Err(reason) => SfuReply::Error { reason },
+        }
+    }
+
+    pub fn ask_keyframe(&mut self, index: usize, user_id: UserId, source: VideoSource) -> bool {
+        let asked = self.members[index].client.request_keyframe(user_id, source);
+        self.advance(STEP);
+        asked
+    }
+
+    pub fn unwatch(&mut self, index: usize, user_id: UserId, source: VideoSource) -> SfuReply {
+        if !self.members[index].client.unwatch(user_id, source) {
+            return SfuReply::Done { applied: false };
+        }
+        self.resubscribe(index)
+    }
+
     pub fn reassign(&mut self, index: usize, from: UserId, to: UserId) -> SfuReply {
-        let member = &mut self.members[index];
-        if !member.client.reassign(from, to) {
+        if !self.members[index].client.reassign(from, to) {
             return SfuReply::Error {
                 reason: "unknown_subscription".into(),
             };
         }
+        let member = &self.members[index];
         let command = SfuCommand::Subscribe {
             user_id: member.client.user_id,
             channel_id: member.channel_id,
@@ -461,16 +821,47 @@ impl Harness {
         self.execute(command)
     }
 
+    fn dropped(&mut self, destination: SocketAddr, datagram: &[u8]) -> bool {
+        let media = datagram.len() > LARGE_MEDIA_BYTES
+            && datagram.first().is_some_and(|first| first >> 6 == 2)
+            && datagram
+                .get(1)
+                .is_some_and(|kind| !(RTCP_KINDS).contains(&(kind & 0x7F)));
+        let Some((target, skipped)) = self.dropping.as_mut() else {
+            return false;
+        };
+        if *target != destination || !media {
+            return false;
+        }
+        if *skipped > 0 {
+            *skipped -= 1;
+            return false;
+        }
+        self.dropping = None;
+        true
+    }
+
     pub fn pump(&mut self) {
         let candidate = self.engine.candidate();
         for _ in 0..PUMP_LIMIT {
             let mut moved = false;
             for member in &mut self.members {
+                if member.client.next_timeout <= self.now {
+                    member.client.timeout(self.now);
+                }
                 let local = member.client.local;
                 let queue = &mut self.queue;
                 member.client.drain(&mut |destination, payload| {
                     queue.push_back((local, destination, payload.to_vec()))
                 });
+            }
+            if self.engine.next_deadline(self.now) <= self.now {
+                let queue = &mut self.queue;
+                let started = Instant::now();
+                self.engine.tick(self.now, &mut |destination, payload| {
+                    queue.push_back((candidate, destination, payload.to_vec()))
+                });
+                self.engine_busy += started.elapsed();
             }
             while let Some((source, destination, payload)) = self.queue.pop_front() {
                 moved = true;
@@ -482,6 +873,8 @@ impl Harness {
                             queue.push_back((candidate, to, bytes.to_vec()))
                         });
                     self.engine_busy += started.elapsed();
+                } else if self.dropped(destination, &payload) {
+                    continue;
                 } else if let Some(member) = self
                     .members
                     .iter_mut()
@@ -532,6 +925,20 @@ impl Harness {
         let sent = self.members[index].client.send_frame(now, payload);
         for _ in 0..FRAME_STEPS {
             self.advance(FRAME_DURATION / FRAME_STEPS);
+        }
+        sent
+    }
+
+    pub fn show(
+        &mut self,
+        index: usize,
+        source: VideoSource,
+        layers: &[(Option<&str>, &[u8])],
+    ) -> usize {
+        let now = self.now;
+        let sent = self.members[index].client.send_video(now, source, layers);
+        for _ in 0..FRAME_STEPS {
+            self.advance(VIDEO_FRAME_DURATION / FRAME_STEPS);
         }
         sent
     }
