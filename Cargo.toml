@@ -27,7 +27,7 @@ rcord-db = { path = "crates/rcord-db" }
 rcord-client-core = { path = "crates/rcord-client-core" }
 
 anyhow = "1"
-argon2 = "0.5"
+argon2 = "0.6"
 axum = { version = "0.8", features = ["ws", "multipart", "macros"] }
 bitflags = { version = "2", features = ["serde"] }
 bytes = "1"
