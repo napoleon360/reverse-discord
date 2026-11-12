@@ -2620,7 +2620,7 @@ dependencies = [
  "libsqlite3-sys",
  "rcord-proto",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "sqlx",
  "thiserror",
  "tokio",
