@@ -86,6 +86,7 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | GET/PATCH/DELETE | `/users/@me` | oui | `GET` et `PATCH` équivalent à `/users/me` ; `DELETE` avec le mot de passe |
 | GET | `/users/@me/account` | oui | |
 | GET | `/users/@me/export` | oui | |
+| GET/PATCH | `/users/@me/settings` | oui | réglages de l’appelant ; un réglage de serveur exige d’en être membre, un réglage de salon `VIEW_CHANNEL` |
 | POST/DELETE | `/users/@me/avatar` | oui | |
 | GET | `/avatars/{name}` | non | |
 | GET | `/instance` | non | |
@@ -378,7 +379,7 @@ TOTP selon la RFC 6238 : HMAC-SHA1, 6 chiffres, pas de 30 secondes, une période
 
 ## Export des données
 
-`GET /users/@me/export` renvoie l’archive JSON des données de l’appelant (`Content-Type: application/json`, `Content-Disposition: attachment; filename="rcord-export-<id>.json"`, `Cache-Control: no-store`) : `{ format: "rcord-export", version: 1, generated_at, profile, account, guilds, relationships, messages, dm_messages, attachments, sessions }`.
+`GET /users/@me/export` renvoie l’archive JSON des données de l’appelant (`Content-Type: application/json`, `Content-Disposition: attachment; filename="rcord-export-<id>.json"`, `Cache-Control: no-store`) : `{ format: "rcord-export", version: 1, generated_at, profile, account, guilds, relationships, messages, dm_messages, attachments, sessions, settings }`, `settings` ayant la forme de `GET /users/@me/settings` (depuis J7, champ ajouté sans changer `version`).
 
 - `profile` : l’utilisateur (forme de « Profils ») ; `account` : `{ created_at, is_instance_admin, totp_enabled, storage_used_bytes, storage_quota_bytes }`.
 - `guilds` : `[{ id, name, owner, nick, joined_at }]` des serveurs dont il est membre ; `relationships` : `[{ user_id, username, kind }]` (`friend`, `pending_in`, `pending_out`, `blocked`).
@@ -386,6 +387,30 @@ TOTP selon la RFC 6238 : HMAC-SHA1, 6 chiffres, pas de 30 secondes, une période
 - `attachments` : ses envois, `[{ id, message_id, dm_message_id, filename, content_type, size_bytes, created_at }]` (métadonnées seulement, les fichiers se téléchargent par leurs liens) ; `sessions` : comme `GET /auth/sessions`.
 - Jamais exportés : l’empreinte du mot de passe, le secret TOTP, les empreintes des codes de secours et des jetons.
 - 5 exports par 10 minutes.
+
+## Préférences
+
+Préférences d’interface et réglages de notifications de l’utilisateur (migration `0013`), partagés par toutes ses sessions.
+
+- `GET /users/@me/settings` : `{ ui, notifications }`.
+  - `ui` : `{ theme, font_scale, ptt_enabled, ptt_key, ptt_release_ms, vad_threshold, updated_at }`. `theme` vaut `dark` ou `light` ; `font_scale` 90, 100, 110 ou 125 (pour cent) ; `ptt_enabled` choisit « Appuyer pour parler » au lieu de la détection d’activité vocale ; `ptt_key` est un `KeyboardEvent.code` (1 à 32 lettres ou chiffres, par exemple `Backquote`, `KeyV`, `ControlLeft`, `F13`) ; `ptt_release_ms` est le délai de relâchement, de 0 à 500 ms ; `vad_threshold` est le seuil de détection de parole, de 0 à 1 ; `updated_at` est la date du dernier enregistrement en secondes Unix, `null` tant que l’utilisateur n’a rien enregistré.
+  - Sans enregistrement, les valeurs par défaut reproduisent le comportement d’avant J7 : `{ theme: "dark", font_scale: 100, ptt_enabled: false, ptt_key: "Backquote", ptt_release_ms: 200, vad_threshold: 0.02, updated_at: null }` et `notifications: []`.
+  - `notifications` : `[{ scope, scope_id, level, muted_until, suppress_everyone }]`, triés `global`, puis `guild`, puis `channel`, puis par identifiant. `scope` vaut `global` (`scope_id` nul), `guild` ou `channel` (`scope_id` : identifiant du serveur ou du salon, en chaîne). `level` vaut `all` (tout message), `mentions` (mentions de l’utilisateur, de ses rôles, et `@everyone`/`@here`) ou `nothing`. `muted_until` est la fin d’une mise en sourdine temporaire en secondes Unix (`null` : pas de sourdine ; une date passée ne coupe plus rien). `suppress_everyone` retire `@everyone` et `@here` des mentions qui notifient. Ne figurent que les réglages des serveurs dont l’utilisateur est membre et des salons qui existent dans ces serveurs : un réglage reste en base quand on quitte un serveur et réapparaît si l’on y revient.
+- `PATCH /users/@me/settings` avec `{ "ui"?: {…}, "notifications"?: [ … ], "reset"?: [{ "scope", "scope_id"? }] }`, tout facultatif :
+  - `ui` : champs partiels, fusionnés avec les préférences enregistrées ; `updated_at` est posé par le serveur ;
+  - `notifications` : réglages complets, chacun créé ou remplacé pour sa portée ;
+  - `reset` : portées dont le réglage est supprimé, pour revenir à l’héritage.
+  - Erreurs : 400 pour une taille de texte, une touche, un délai ou un seuil hors bornes, un `scope_id` présent sur `global` ou absent ailleurs, une portée répétée dans la même requête, un salon de catégorie, `muted_until` négatif ou au-delà de l’an 3000, plus de 100 réglages ou 100 remises à zéro par requête, ou plus de 500 réglages enregistrés au total ; 404 pour un serveur dont l’appelant n’est pas membre ou un salon inconnu ; 403 pour un salon sans `VIEW_CHANNEL` ; 422 pour un thème, un niveau ou une portée inconnus, ou un nombre mal typé. Une requête refusée n’écrit rien.
+  - Réponse : l’état complet, comme `GET`. Émet `USER_SETTINGS_UPDATE` (même charge) vers toutes les connexions gateway de l’utilisateur, et à lui seul. 30 modifications par minute.
+- `READY` porte les mêmes réglages (`settings`) et le statut de présence de l’utilisateur (`user.status`), pour que le client les applique dès sa connexion.
+- Les notifications sont produites par le client : le serveur n’envoie pas de notification système. Règle appliquée par l’interface web, dans l’ordre :
+  1. statut `dnd` (« Ne pas déranger ») : ni son ni notification système, quel que soit le réglage (les badges de non-lus et de mentions restent) ;
+  2. sourdine : un `muted_until` futur sur le salon, sur son serveur ou en global coupe le son et la notification système ;
+  3. niveau : celui du salon s’il a un réglage, sinon celui du serveur, sinon le réglage global, sinon `mentions` ; `suppress_everyone` est pris au même endroit, `false` par défaut ;
+  4. message privé : notifié sauf statut `dnd`, sourdine globale ou niveau global `nothing`.
+- La suppression du compte efface préférences et réglages ; l’export les inclut.
+
+En ligne de commande : `rcord-cli account settings <jeton> [--theme dark|light] [--font-scale N] [--ptt true|false] [--ptt-key CODE] [--ptt-release-ms N] [--vad-threshold X] [--notify PORTÉE=NIVEAU[,mute=SECONDES][,suppress-everyone]]… [--reset PORTÉE]…`, `PORTÉE` valant `global`, `guild:<id>` ou `channel:<id>` ; sans option, la commande affiche les réglages ; la sortie est le JSON de la réponse.
 
 ## Administration de l’instance
 
@@ -406,6 +431,17 @@ Un administrateur d’instance a `users.is_instance_admin = 1`. Le premier se no
 - `POST /admin/purge` : supprime les sessions expirées ou révoquées, les envois jamais rattachés plus vieux que `pending_upload_retention_hours`, les envois interrompus (`*_upload`) et les fichiers des dossiers de pièces jointes et d’avatars qu’aucune ligne ne référence, ces deux derniers seulement s’ils ont plus d’une heure. Réponse `{ expired_sessions, orphan_uploads, stray_files }`. La même purge tourne toutes les 30 minutes dans le serveur.
 - En ligne de commande, avec les mêmes variables d’environnement que le serveur (`DATABASE_URL`, `RCORD_DATA_DIR`, `RCORD_ATTACHMENT_DIR`) : `rcord-cli admin promote <nom>`, `rcord-cli admin demote <nom>`, `rcord-cli admin backup`, `rcord-cli admin purge`, et `rcord-cli admin restore <dossier> --yes`, qui remplace le fichier de base (après avoir retiré ses fichiers `-wal` et `-shm`) et réécrit les fichiers de l’archive ; à lancer serveur arrêté. Une sauvegarde d’un schéma plus récent que l’exécutable est refusée. Planification : par `cron` ou un minuteur systemd qui lance `rcord-cli admin backup`.
 - Au démarrage, quand des migrations restent à appliquer à une base sur fichier qui en a déjà, `rcord-server` en fait d’abord une copie par `VACUUM INTO` dans `backups/pre-migration-<ancienne>-to-<nouvelle>-<horodatage>.db`, à côté du fichier de base.
+- Depuis J7, `rcord-cli admin settings [--registration-mode open|invite-only|closed] [--max-file-bytes N] [--default-quota-bytes N|none] [--max-guilds-per-user N|none] [--upload-retention-hours N]` lit et modifie les réglages de l’instance en ouvrant directement la base, avec les bornes de `PATCH /admin/settings` ; sans option, il les affiche ; la sortie est le JSON des réglages.
+
+## Ligne de commande
+
+`rcord-cli` (variable `RCORD_URL` ou option `--url`, `http://127.0.0.1:8080` par défaut) couvre, en plus des commandes de messagerie et de `listen` :
+
+- modération par l’API, avec les droits du jeton donné : `mod kick <jeton> <serveur> <utilisateur> [--reason]`, `mod ban <jeton> <serveur> <utilisateur> [--delete-message-seconds N] [--reason]`, `mod unban`, `mod bans <jeton> <serveur>`, `mod timeout <jeton> <serveur> <utilisateur> <secondes> [--reason]` (0 lève l’exclusion), `mod audit-log <jeton> <serveur> [--action TYPE] [--limit N]` ;
+- compte par l’API : `account show`, `account password <jeton> <actuel> <nouveau>`, `account delete <jeton> <mot de passe>`, `account sessions`, `account revoke <jeton> <session>` ou `--others`, `account export <jeton> [--output fichier]`, `account settings` (voir « Préférences ») ;
+- exploitation par la base (voir « Maintenance ») : `admin promote`, `admin demote`, `admin settings`, `admin backup`, `admin restore`, `admin purge`.
+
+Une réponse d’erreur de l’API est affichée avec son statut HTTP et son message.
 
 ## Recherche
 
@@ -434,6 +470,7 @@ Les actions ci-dessous ont en plus un compteur par fenêtre fixe. Les deux table
 | `POST /auth/totp/setup`, `/enable`, `/disable` | 10 par 5 minutes, compteur par route | utilisateur |
 | `DELETE /auth/sessions`, `DELETE /auth/sessions/{id}` | 30 par minute, compteur commun | utilisateur |
 | `GET /users/@me/export` | 5 par 10 minutes | utilisateur |
+| `PATCH /users/@me/settings` | 30 par minute, compté après la validation | utilisateur |
 | `POST /voice/join` | 20 par minute | utilisateur |
 | `POST /voice/sfu` | 60 par minute | utilisateur |
 | `PATCH /voice/state` | 30 par minute | utilisateur |

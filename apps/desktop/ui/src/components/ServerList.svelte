@@ -5,6 +5,7 @@
     addGuild,
     app,
     guildBadge,
+    scopeMuted,
     selectGuild,
     showHome,
     totalDmUnread,
@@ -14,6 +15,18 @@
   let guildName = $state("");
   let inviteCode = $state("");
   let busy = $state(false);
+  let addButton = $state<HTMLButtonElement | null>(null);
+
+  function onKey(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || !panelOpen) {
+      return;
+    }
+    const inside = document.activeElement?.closest(".servers") !== null;
+    panelOpen = false;
+    if (inside) {
+      addButton?.focus();
+    }
+  }
 
   const homeActive = $derived($app.mode === "home");
   const notifications = $derived(
@@ -61,6 +74,8 @@
   }
 </script>
 
+<svelte:window onkeydown={onKey} />
+
 <aside class="servers">
   {#if $app.user}
     <button
@@ -69,7 +84,7 @@
       class:active={homeActive}
       title="Accueil : amis et messages privés"
       aria-label={notifications > 0
-        ? `Accueil, ${notifications} notifications`
+        ? `Accueil, ${notifications} notification${notifications > 1 ? "s" : ""}`
         : "Accueil : amis et messages privés"}
       aria-pressed={homeActive}
       onclick={showHome}
@@ -85,6 +100,7 @@
   {#each $app.guilds as guild (guild.id)}
     {@const icon = safeHttpUrl(guild.icon_url)}
     {@const badge = guildBadge($app, guild.id)}
+    {@const muted = scopeMuted($app, "guild", guild.id)}
     <span class="guild-slot">
       {#if badge.unread}
         <span class="unread-pill" aria-hidden="true"></span>
@@ -96,18 +112,21 @@
         class:pictured={icon !== null}
         class:unread={badge.unread}
         title={guild.name}
-        aria-label={`${guild.name}${badge.unread ? ", messages non lus" : ""}${badge.mentions > 0 ? `, ${badge.mentions} mention${badge.mentions > 1 ? "s" : ""}` : ""}`}
+        aria-label={`${guild.name}${badge.unread ? ", messages non lus" : ""}${badge.mentions > 0 ? `, ${badge.mentions} mention${badge.mentions > 1 ? "s" : ""}` : ""}${muted ? ", en sourdine" : ""}`}
         aria-pressed={!homeActive && guild.id === $app.activeGuildId}
         onclick={() => void selectGuild(guild.id)}
       >
         {#if icon}
           <img src={icon} alt="" loading="lazy" referrerpolicy="no-referrer" />
         {:else}
-          {initials(guild.name)}
+          <span class="initials" aria-hidden="true" data-initials={initials(guild.name)}></span>
         {/if}
       </button>
       {#if badge.mentions > 0}
         <span class="count" aria-hidden="true">{badge.mentions > 99 ? "99+" : badge.mentions}</span>
+      {/if}
+      {#if muted}
+        <span class="muted-flag" aria-hidden="true" title="En sourdine" data-testid="guild-muted">🔕</span>
       {/if}
     </span>
   {/each}
@@ -119,6 +138,8 @@
       title="Créer ou rejoindre un serveur"
       aria-label="Créer ou rejoindre un serveur"
       aria-expanded={panelOpen}
+      aria-controls={panelOpen ? "server-panel" : undefined}
+      bind:this={addButton}
       onclick={() => (panelOpen = !panelOpen)}
     >
       +
@@ -126,7 +147,7 @@
   {/if}
 
   {#if panelOpen}
-    <div class="panel">
+    <div class="panel" id="server-panel">
       <form onsubmit={create}>
         <label>
           Nouveau serveur
@@ -155,7 +176,7 @@
     gap: 8px;
     min-height: 0;
     padding: 8px;
-    background: #111214;
+    background: var(--bg-deep);
   }
   .guild {
     position: relative;
@@ -164,7 +185,7 @@
     height: 48px;
     border: 0;
     border-radius: 50%;
-    background: #313338;
+    background: var(--bg-primary);
     color: inherit;
     font-weight: 600;
     cursor: pointer;
@@ -175,10 +196,11 @@
   .guild:hover,
   .guild.active {
     border-radius: 16px;
-    background: #5865f2;
+    background: var(--accent);
+    color: var(--text-on-accent);
   }
   .guild.home {
-    font-size: 20px;
+    font-size: 1.25rem;
   }
   .guild.pictured {
     padding: 0;
@@ -196,11 +218,11 @@
     bottom: -4px;
     min-width: 18px;
     padding: 1px 4px;
-    border: 3px solid #111214;
+    border: 3px solid var(--bg-deep);
     border-radius: 10px;
-    background: #f23f43;
-    color: #fff;
-    font-size: 11px;
+    background: var(--danger);
+    color: var(--text-on-accent);
+    font-size: 0.6875rem;
     font-weight: 700;
     text-align: center;
     pointer-events: none;
@@ -210,6 +232,20 @@
     display: flex;
     flex: none;
   }
+  .muted-flag {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--bg-deep);
+    font-size: 0.625rem;
+    pointer-events: none;
+  }
   .unread-pill {
     position: absolute;
     top: 50%;
@@ -217,18 +253,24 @@
     width: 6px;
     height: 10px;
     border-radius: 0 4px 4px 0;
-    background: #f2f3f5;
+    background: var(--interactive-strong);
     transform: translateY(-50%);
   }
   .separator {
     width: 32px;
     height: 2px;
     border-radius: 1px;
-    background: #35373c;
+    background: var(--divider);
   }
   .guild.add {
-    color: #23a559;
-    font-size: 22px;
+    color: var(--text-success);
+    font-size: 1.375rem;
+  }
+  .guild.add:hover {
+    color: var(--text-on-accent);
+  }
+  .initials::before {
+    content: attr(data-initials);
   }
   .panel {
     position: absolute;
@@ -241,8 +283,8 @@
     width: 220px;
     padding: 12px;
     border-radius: 8px;
-    background: #2b2d31;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    background: var(--bg-secondary);
+    box-shadow: 0 8px 24px var(--shadow-medium);
   }
   form {
     display: flex;
@@ -253,22 +295,22 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   input {
     padding: 8px;
     border: 0;
     border-radius: 6px;
-    background: #383a40;
-    color: #f2f3f5;
+    background: var(--bg-input);
+    color: var(--text-strong);
   }
   form button {
     padding: 8px;
     border: 0;
     border-radius: 6px;
-    background: #5865f2;
-    color: #fff;
+    background: var(--accent);
+    color: var(--text-on-accent);
     cursor: pointer;
   }
   form button:disabled {

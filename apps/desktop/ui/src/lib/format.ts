@@ -3,7 +3,16 @@ import type { Id, User } from "./api";
 import { safeHttpUrl } from "./markdown";
 
 const RCORD_EPOCH_MS = 1_767_225_600_000n;
-const AVATAR_HUES = [210, 265, 330, 15, 45, 150, 185, 290];
+const AVATAR_TONES: ReadonlyArray<readonly [number, number]> = [
+  [210, 45],
+  [265, 45],
+  [330, 45],
+  [15, 45],
+  [45, 34],
+  [150, 32],
+  [185, 33],
+  [290, 45],
+];
 
 export function snowflakeDate(id: Id): Date | null {
   if (!/^\d+$/.test(id)) {
@@ -49,7 +58,8 @@ export function accentColor(id: Id): string {
   for (const character of id) {
     hash = (hash * 31 + character.charCodeAt(0)) % 9973;
   }
-  return `hsl(${AVATAR_HUES[hash % AVATAR_HUES.length]} 55% 45%)`;
+  const [hue, lightness] = AVATAR_TONES[hash % AVATAR_TONES.length];
+  return `hsl(${hue} 55% ${lightness}%)`;
 }
 
 export function compareIds(left: Id, right: Id): number {

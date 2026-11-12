@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusTrap } from "../lib/a11y";
   import { displayName } from "../lib/format";
   import { app, closeReport, findUser, messageExcerpt, submitReport } from "../lib/store";
 
@@ -57,7 +58,14 @@
 <div class="overlay">
   <button type="button" class="backdrop" aria-label="Fermer le signalement" onclick={closeReport}
   ></button>
-  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="report-title">
+  <div
+    class="panel"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="report-title"
+    data-testid="report-dialog"
+    use:focusTrap
+  >
     <h2 id="report-title">
       {target?.kind === "message" ? "Signaler un message" : "Signaler un membre"}
     </h2>
@@ -116,7 +124,7 @@
     position: absolute;
     inset: 0;
     border: 0;
-    background: rgba(0, 0, 0, 0.6);
+    background: var(--overlay);
     cursor: default;
   }
   .panel {
@@ -127,12 +135,12 @@
     width: min(440px, calc(100vw - 32px));
     padding: 18px;
     border-radius: 10px;
-    background: #313338;
-    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+    background: var(--bg-primary);
+    box-shadow: 0 16px 48px var(--shadow-high);
   }
   h2 {
     margin: 0;
-    font-size: 17px;
+    font-size: 1.0625rem;
   }
   form {
     display: flex;
@@ -141,29 +149,29 @@
   }
   .subject {
     margin: 0;
-    font-size: 13px;
+    font-size: 0.8125rem;
   }
   blockquote {
     margin: 0;
     padding: 6px 10px;
-    border-left: 3px solid #4e5058;
-    color: #b5bac1;
-    font-size: 13px;
+    border-left: 3px solid var(--border-strong);
+    color: var(--text-muted);
+    font-size: 0.8125rem;
     overflow-wrap: anywhere;
   }
   label {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   textarea {
     padding: 8px;
     border: 0;
     border-radius: 6px;
-    background: #1e1f22;
-    color: #f2f3f5;
+    background: var(--bg-tertiary);
+    color: var(--text-strong);
     font: inherit;
     resize: vertical;
   }
@@ -175,12 +183,12 @@
     padding: 8px 14px;
     border: 0;
     border-radius: 6px;
-    background: #5865f2;
-    color: #fff;
+    background: var(--accent);
+    color: var(--text-on-accent);
     cursor: pointer;
   }
   .actions button.secondary {
-    background: #4e5058;
+    background: var(--button-secondary-bg);
   }
   button:disabled {
     opacity: 0.5;
@@ -188,12 +196,12 @@
   }
   .error {
     margin: 0;
-    color: #f38c8f;
-    font-size: 13px;
+    color: var(--text-danger);
+    font-size: 0.8125rem;
   }
   .done {
     margin: 0;
-    color: #23a559;
-    font-size: 14px;
+    color: var(--text-success);
+    font-size: 0.875rem;
   }
 </style>

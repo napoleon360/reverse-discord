@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusTrap } from "../lib/a11y";
   import { onDestroy, onMount } from "svelte";
   import { REPORT_STATUSES } from "../lib/api";
   import type {
@@ -589,6 +590,7 @@
     aria-modal="true"
     aria-labelledby="admin-title"
     data-testid="admin-panel"
+    use:focusTrap
   >
     <header>
       <h2 id="admin-title">Administration de l'instance</h2>
@@ -1062,7 +1064,7 @@
     position: absolute;
     inset: 0;
     border: 0;
-    background: rgba(0, 0, 0, 0.6);
+    background: var(--overlay);
     cursor: default;
   }
   .panel {
@@ -1072,8 +1074,8 @@
     width: min(920px, calc(100vw - 32px));
     max-height: calc(100vh - 48px);
     border-radius: 10px;
-    background: #313338;
-    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+    background: var(--bg-primary);
+    box-shadow: 0 16px 48px var(--shadow-high);
   }
   header {
     display: flex;
@@ -1081,16 +1083,16 @@
     justify-content: space-between;
     gap: 12px;
     padding: 14px 18px;
-    border-bottom: 1px solid #1e1f22;
+    border-bottom: 1px solid var(--border-subtle);
   }
   h2 {
     margin: 0;
-    font-size: 17px;
+    font-size: 1.0625rem;
   }
   h3 {
     margin: 0 0 10px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
     text-transform: uppercase;
   }
   .header-actions {
@@ -1106,7 +1108,7 @@
   }
   section {
     padding: 12px;
-    border: 1px solid #1e1f22;
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
   }
   .stats {
@@ -1121,15 +1123,15 @@
     gap: 2px;
     padding: 10px;
     border-radius: 6px;
-    background: #2b2d31;
+    background: var(--bg-secondary);
   }
   dt {
-    color: #949ba4;
-    font-size: 12px;
+    color: var(--text-faint);
+    font-size: 0.75rem;
   }
   dd {
     margin: 0;
-    font-size: 20px;
+    font-size: 1.25rem;
     font-weight: 600;
   }
   .grid {
@@ -1153,8 +1155,8 @@
     flex-direction: column;
     gap: 4px;
     min-width: 160px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   label.filter {
     max-width: 240px;
@@ -1165,24 +1167,24 @@
     padding: 8px;
     border: 0;
     border-radius: 6px;
-    background: #1e1f22;
-    color: #f2f3f5;
+    background: var(--bg-tertiary);
+    color: var(--text-strong);
   }
   button {
     flex: none;
     padding: 8px 12px;
     border: 0;
     border-radius: 6px;
-    background: #5865f2;
-    color: #fff;
-    font-size: 13px;
+    background: var(--accent);
+    color: var(--text-on-accent);
+    font-size: 0.8125rem;
     cursor: pointer;
   }
   button.secondary {
-    background: #4e5058;
+    background: var(--button-secondary-bg);
   }
   button.danger {
-    background: #da373c;
+    background: var(--danger);
   }
   button:disabled {
     opacity: 0.5;
@@ -1213,8 +1215,8 @@
     gap: 8px;
     padding: 8px;
     border-radius: 6px;
-    background: #2b2d31;
-    font-size: 13px;
+    background: var(--bg-secondary);
+    font-size: 0.8125rem;
   }
   .rows li.user,
   .rows li.report {
@@ -1223,7 +1225,7 @@
   }
   .rows li.empty {
     background: transparent;
-    color: #949ba4;
+    color: var(--text-faint);
   }
   .text {
     display: flex;
@@ -1240,14 +1242,15 @@
   .badge {
     padding: 0 6px;
     border-radius: 8px;
-    background: #4e5058;
-    font-size: 11px;
+    background: var(--button-secondary-bg);
+    color: var(--text-on-accent);
+    font-size: 0.6875rem;
   }
   .badge.admin {
-    background: #5865f2;
+    background: var(--accent);
   }
   .badge.off {
-    background: #da373c;
+    background: var(--danger);
   }
   .row-actions,
   .row-fields {
@@ -1257,15 +1260,15 @@
     gap: 6px;
   }
   small {
-    color: #949ba4;
-    font-size: 12px;
+    color: var(--text-faint);
+    font-size: 0.75rem;
     overflow-wrap: anywhere;
   }
   blockquote {
     margin: 2px 0;
     padding: 4px 8px;
-    border-left: 3px solid #4e5058;
-    color: #b5bac1;
+    border-left: 3px solid var(--border-strong);
+    color: var(--text-muted);
     overflow-wrap: anywhere;
   }
   .reason {
@@ -1276,21 +1279,21 @@
   }
   .hint {
     margin: 0;
-    color: #949ba4;
-    font-size: 13px;
+    color: var(--text-faint);
+    font-size: 0.8125rem;
   }
   .warning {
-    color: #fbe2a4;
-    font-size: 13px;
+    color: var(--text-warning);
+    font-size: 0.8125rem;
   }
   .error {
     margin: 0;
-    color: #f38c8f;
-    font-size: 13px;
+    color: var(--text-danger);
+    font-size: 0.8125rem;
   }
   .saved {
     margin: 0;
-    color: #23a559;
-    font-size: 13px;
+    color: var(--text-success);
+    font-size: 0.8125rem;
   }
 </style>

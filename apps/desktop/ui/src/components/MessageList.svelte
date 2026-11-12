@@ -13,6 +13,7 @@
     showLatestMessages,
   } from "../lib/store";
   import GuildMessage from "./GuildMessage.svelte";
+  import PendingMessages from "./PendingMessages.svelte";
 
   const BOTTOM_SLACK = 48;
 
@@ -190,7 +191,15 @@
     </div>
   {/if}
 
-  <div class="messages" bind:this={viewport} onscroll={measure}>
+  <div
+    class="messages"
+    role="log"
+    aria-live="polite"
+    aria-relevant="additions"
+    aria-label={channel ? `Messages du salon ${channel.name}` : "Messages"}
+    bind:this={viewport}
+    onscroll={measure}
+  >
     {#if channel}
       {#if $app.messages.length > 0 && !$app.historyComplete}
         <button type="button" class="older" disabled={loadingOlder} onclick={() => void loadOlder()}>
@@ -219,6 +228,7 @@
           </button>
         </div>
       {/if}
+      <PendingMessages kind="channel" conversationId={channel.id} />
     {:else}
       <p class="empty">Sélectionnez un salon textuel.</p>
     {/if}
@@ -245,17 +255,17 @@
     justify-content: space-between;
     gap: 12px;
     padding: 4px 16px;
-    background: #5865f2;
-    color: #fff;
-    font-size: 13px;
+    background: var(--accent);
+    color: var(--text-on-accent);
+    font-size: 0.8125rem;
   }
   .unread-bar button {
     padding: 2px 10px;
     border: 0;
     border-radius: 4px;
-    background: rgba(0, 0, 0, 0.25);
-    color: #fff;
-    font-size: 12px;
+    background: var(--scrim-soft);
+    color: var(--text-on-accent);
+    font-size: 0.75rem;
     cursor: pointer;
   }
   .separator {
@@ -263,25 +273,25 @@
     align-items: center;
     gap: 8px;
     margin: 8px 16px;
-    color: #f23f43;
-    font-size: 12px;
+    color: var(--text-danger);
+    font-size: 0.75rem;
     font-weight: 600;
   }
   .separator::before,
   .separator::after {
     flex: 1;
     height: 1px;
-    background: #f23f43;
+    background: var(--danger-line);
     content: "";
   }
   .empty,
   .start {
     margin: 0;
     padding: 8px 16px;
-    color: #949ba4;
+    color: var(--text-faint);
   }
   .start {
-    font-size: 12px;
+    font-size: 0.75rem;
     text-align: center;
   }
   .older,
@@ -289,8 +299,8 @@
     padding: 6px 12px;
     border: 0;
     border-radius: 6px;
-    background: #4e5058;
-    color: #fff;
+    background: var(--button-secondary-bg);
+    color: var(--text-on-accent);
     cursor: pointer;
   }
   .older {
@@ -305,7 +315,7 @@
     margin: 8px 16px 0;
   }
   .newer button.secondary {
-    background: #35373c;
+    background: var(--button-muted-bg);
   }
   .older:disabled,
   .newer button:disabled {

@@ -1,0 +1,203 @@
+use super::begin_immediate;
+use rcord_proto::ids::{Snowflake, UserId};
+use rcord_proto::preferences::{
+    NotificationLevel, NotificationScope, NotificationSetting, NotificationTarget, Theme,
+    UiPreferences, UserSettings, DEFAULT_FONT_SCALE, DEFAULT_PTT_RELEASE_MS,
+    MAX_NOTIFICATION_SETTINGS,
+};
+use sqlx::{SqliteConnection, SqlitePool};
+
+type UiRow = (String, i64, i64, String, i64, f64, i64);
+
+type NotificationRow = (String, i64, String, Option<i64>, i64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateOutcome {
+    Applied,
+    TooManySettings,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SettingsUpdate<'a> {
+    pub ui: Option<&'a UiPreferences>,
+    pub notifications: &'a [NotificationSetting],
+    pub reset: &'a [NotificationTarget],
+    pub now: i64,
+}
+
+fn scope_key(target: NotificationTarget) -> i64 {
+    match target.scope {
+        NotificationScope::Global => 0,
+        NotificationScope::Guild | NotificationScope::Channel => {
+            target.scope_id.map_or(0, |id| id.as_u64() as i64)
+        }
+    }
+}
+
+fn map_ui(row: UiRow) -> UiPreferences {
+    let (theme, font_scale, ptt_enabled, ptt_key, ptt_release_ms, vad_threshold, updated_at) = row;
+    UiPreferences {
+        theme: Theme::parse(&theme).unwrap_or_default(),
+        font_scale: u16::try_from(font_scale).unwrap_or(DEFAULT_FONT_SCALE),
+        ptt_enabled: ptt_enabled != 0,
+        ptt_key,
+        ptt_release_ms: u16::try_from(ptt_release_ms).unwrap_or(DEFAULT_PTT_RELEASE_MS),
+        vad_threshold,
+        updated_at: Some(updated_at),
+    }
+}
+
+fn map_notification(row: NotificationRow) -> Option<NotificationSetting> {
+    let (scope, scope_id, level, muted_until, suppress_everyone) = row;
+    let scope = NotificationScope::parse(&scope)?;
+    let scope_id = match scope {
+        NotificationScope::Global => None,
+        NotificationScope::Guild | NotificationScope::Channel => {
+            Some(Snowflake::from_u64(scope_id as u64))
+        }
+    };
+    Some(NotificationSetting {
+        scope,
+        scope_id,
+        level: NotificationLevel::parse(&level)?,
+        muted_until,
+        suppress_everyone: suppress_everyone != 0,
+    })
+}
+
+pub async fn ui(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<UiPreferences> {
+    let row = sqlx::query_as::<_, UiRow>(
+        "SELECT theme, font_scale, ptt_enabled, ptt_key, ptt_release_ms, vad_threshold, updated_at
+         FROM user_ui_preferences WHERE user_id = ?",
+    )
+    .bind(user_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(map_ui).unwrap_or_default())
+}
+
+pub async fn notifications(
+    pool: &SqlitePool,
+    user_id: UserId,
+) -> sqlx::Result<Vec<NotificationSetting>> {
+    let rows = sqlx::query_as::<_, NotificationRow>(
+        "SELECT s.scope_type, s.scope_id, s.level, s.muted_until, s.suppress_everyone
+         FROM user_notification_settings s
+         WHERE s.user_id = ?1
+           AND (
+               s.scope_type = 'global'
+               OR (s.scope_type = 'guild' AND EXISTS (
+                   SELECT 1 FROM guild_members m
+                   WHERE m.guild_id = s.scope_id AND m.user_id = s.user_id
+               ))
+               OR (s.scope_type = 'channel' AND EXISTS (
+                   SELECT 1 FROM channels c
+                   JOIN guild_members m ON m.guild_id = c.guild_id
+                   WHERE c.id = s.scope_id AND m.user_id = s.user_id
+               ))
+           )
+         ORDER BY CASE s.scope_type WHEN 'global' THEN 0 WHEN 'guild' THEN 1 ELSE 2 END,
+                  s.scope_id",
+    )
+    .bind(user_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().filter_map(map_notification).collect())
+}
+
+pub async fn settings(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<UserSettings> {
+    Ok(UserSettings {
+        ui: ui(pool, user_id).await?,
+        notifications: notifications(pool, user_id).await?,
+    })
+}
+
+pub async fn update(
+    pool: &SqlitePool,
+    user_id: UserId,
+    update: SettingsUpdate<'_>,
+) -> sqlx::Result<UpdateOutcome> {
+    let id = user_id.as_u64() as i64;
+    let mut tx = begin_immediate(pool).await?;
+    if let Some(ui) = update.ui {
+        sqlx::query(
+            "INSERT INTO user_ui_preferences
+                 (user_id, theme, font_scale, ptt_enabled, ptt_key, ptt_release_ms, vad_threshold, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (user_id) DO UPDATE SET
+                 theme = excluded.theme,
+                 font_scale = excluded.font_scale,
+                 ptt_enabled = excluded.ptt_enabled,
+                 ptt_key = excluded.ptt_key,
+                 ptt_release_ms = excluded.ptt_release_ms,
+                 vad_threshold = excluded.vad_threshold,
+                 updated_at = excluded.updated_at",
+        )
+        .bind(id)
+        .bind(ui.theme.as_str())
+        .bind(i64::from(ui.font_scale))
+        .bind(i64::from(ui.ptt_enabled))
+        .bind(&ui.ptt_key)
+        .bind(i64::from(ui.ptt_release_ms))
+        .bind(ui.vad_threshold)
+        .bind(update.now)
+        .execute(&mut *tx)
+        .await?;
+    }
+    for target in update.reset {
+        sqlx::query(
+            "DELETE FROM user_notification_settings
+             WHERE user_id = ? AND scope_type = ? AND scope_id = ?",
+        )
+        .bind(id)
+        .bind(target.scope.as_str())
+        .bind(scope_key(*target))
+        .execute(&mut *tx)
+        .await?;
+    }
+    for setting in update.notifications {
+        sqlx::query(
+            "INSERT INTO user_notification_settings
+                 (user_id, scope_type, scope_id, level, muted_until, suppress_everyone)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT (user_id, scope_type, scope_id) DO UPDATE SET
+                 level = excluded.level,
+                 muted_until = excluded.muted_until,
+                 suppress_everyone = excluded.suppress_everyone",
+        )
+        .bind(id)
+        .bind(setting.scope.as_str())
+        .bind(scope_key(setting.target()))
+        .bind(setting.level.as_str())
+        .bind(setting.muted_until)
+        .bind(i64::from(setting.suppress_everyone))
+        .execute(&mut *tx)
+        .await?;
+    }
+    let (stored,) = sqlx::query_as::<_, (i64,)>(
+        "SELECT COUNT(*) FROM user_notification_settings WHERE user_id = ?",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if stored > MAX_NOTIFICATION_SETTINGS {
+        tx.rollback().await?;
+        return Ok(UpdateOutcome::TooManySettings);
+    }
+    tx.commit().await?;
+    Ok(UpdateOutcome::Applied)
+}
+
+pub async fn erase(connection: &mut SqliteConnection, user_id: UserId) -> sqlx::Result<()> {
+    let id = user_id.as_u64() as i64;
+    for statement in [
+        "DELETE FROM user_notification_settings WHERE user_id = ?",
+        "DELETE FROM user_ui_preferences WHERE user_id = ?",
+    ] {
+        sqlx::query(statement)
+            .bind(id)
+            .execute(&mut *connection)
+            .await?;
+    }
+    Ok(())
+}

@@ -8,10 +8,13 @@
     loadInstance,
     restoreSession,
     setNotificationPreference,
+    setPresenceStatus,
     signIn,
     signOut,
     testNotificationSound,
   } from "../lib/store";
+  import type { PresenceStatus } from "../lib/store";
+  import { PRESENCE_LABELS, isPresenceChoice } from "../lib/preferences";
 
   type Props = { onaccount?: () => void; onadmin?: () => void };
 
@@ -27,6 +30,7 @@
   let instanceTimer: ReturnType<typeof setTimeout> | null = null;
 
   const INSTANCE_DELAY_MS = 400;
+  const PRESENCE_ORDER: readonly PresenceStatus[] = ["online", "idle", "dnd", "offline"];
 
   const registration = $derived($app.instance?.registration_mode ?? "open");
   const mfaChallenge = $derived($app.mfaChallenge);
@@ -109,6 +113,13 @@
     }
   }
 
+  function pickPresence(event: Event): void {
+    const value = (event.currentTarget as HTMLSelectElement).value;
+    if (isPresenceChoice(value)) {
+      setPresenceStatus(value);
+    }
+  }
+
   function toggleSound(event: Event): void {
     const input = event.currentTarget as HTMLInputElement;
     setNotificationPreference("sound", input.checked);
@@ -150,6 +161,20 @@
   {#if $app.user}
     <p class="who">Connecté en tant que <strong>{$app.user.username}</strong></p>
     <p class="status">Temps réel : {statusLabel}</p>
+    <label class="presence">
+      <span class="presence-label">
+        <span class={`dot ${$app.selfStatus}`} aria-hidden="true"></span>
+        Statut
+      </span>
+      <select data-testid="status-select" value={$app.selfStatus} onchange={pickPresence}>
+        {#each PRESENCE_ORDER as status (status)}
+          <option value={status} data-testid={`status-${status}`}>{PRESENCE_LABELS[status]}</option>
+        {/each}
+      </select>
+    </label>
+    {#if $app.selfStatus === "dnd"}
+      <p class="dnd" data-testid="dnd-notice">Ne pas déranger : aucun son ni notification.</p>
+    {/if}
     <div class="actions panels">
       <button type="button" class="secondary" data-testid="open-settings" onclick={() => onaccount?.()}>
         Mon compte
@@ -277,8 +302,8 @@
 <style>
   .settings {
     padding: 12px;
-    border-top: 1px solid #2b2d31;
-    font-size: 13px;
+    border-top: 1px solid var(--border-faint);
+    font-size: 0.8125rem;
   }
   form {
     display: flex;
@@ -289,13 +314,13 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    color: #b5bac1;
+    color: var(--text-muted);
   }
   input {
     padding: 8px;
     border: 0;
     border-radius: 6px;
-    background: #383a40;
+    background: var(--bg-input);
     color: inherit;
   }
   .actions {
@@ -311,8 +336,8 @@
     padding: 8px;
     border: 0;
     border-radius: 6px;
-    background: #5865f2;
-    color: #fff;
+    background: var(--accent);
+    color: var(--text-on-accent);
     cursor: pointer;
   }
   button:disabled {
@@ -320,12 +345,13 @@
     cursor: default;
   }
   button.secondary {
-    background: #4e5058;
+    background: var(--button-secondary-bg);
   }
   button.ghost {
     flex: none;
     padding: 2px 6px;
     background: transparent;
+    color: inherit;
     text-decoration: underline;
   }
   .error {
@@ -335,7 +361,7 @@
     margin: 0 0 8px;
     padding: 8px;
     border-radius: 6px;
-    background: #5c2b2e;
+    background: var(--bg-danger-soft);
   }
   .notifications {
     display: flex;
@@ -343,13 +369,13 @@
     gap: 6px;
     margin: 0 0 8px;
     padding: 8px;
-    border: 1px solid #1e1f22;
+    border: 1px solid var(--border-subtle);
     border-radius: 6px;
   }
   .notifications legend {
     padding: 0 4px;
-    color: #b5bac1;
-    font-size: 11px;
+    color: var(--text-muted);
+    font-size: 0.6875rem;
     text-transform: uppercase;
   }
   .notifications .status {
@@ -359,7 +385,7 @@
     flex-direction: row;
     align-items: center;
     gap: 6px;
-    color: #dbdee1;
+    color: var(--text-normal);
   }
   .check input {
     padding: 0;
@@ -368,7 +394,41 @@
   .status {
     margin: 0 0 8px;
   }
+  .presence {
+    margin: 0 0 8px;
+  }
+  .presence-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .presence select {
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--bg-input);
+    color: var(--text-strong);
+  }
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--status-offline);
+  }
+  .dot.online {
+    background: var(--status-online);
+  }
+  .dot.idle {
+    background: var(--status-idle);
+  }
+  .dot.dnd {
+    background: var(--status-dnd);
+  }
+  .dnd {
+    margin: 0 0 8px;
+    color: var(--text-danger);
+  }
   .status {
-    color: #b5bac1;
+    color: var(--text-muted);
   }
 </style>

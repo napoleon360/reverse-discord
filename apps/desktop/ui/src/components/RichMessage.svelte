@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { absoluteUrl } from "../lib/api";
   import type { Attachment, Id, ReactionSummary } from "../lib/api";
   import { avatarSource, formatBytes, formatTime, initials } from "../lib/format";
@@ -48,6 +48,8 @@
     onrefresh?: () => Promise<boolean>;
     onchannel?: (channelId: Id) => void;
     onmention?: (userId: Id, event: MouseEvent) => void;
+    editSignal?: number;
+    oneditstart?: (signal: number) => void;
   };
 
   const QUICK_EMOJIS: readonly string[] = [
@@ -128,10 +130,14 @@
     onrefresh,
     onchannel,
     onmention,
+    editSignal = 0,
+    oneditstart,
   }: Props = $props();
 
   let pickerOpen = $state(false);
   let editing = $state(false);
+  let editField = $state<HTMLTextAreaElement | undefined>(undefined);
+  let returnFocus: HTMLElement | null = null;
   let saving = $state(false);
   let draft = $state("");
   let original = "";
@@ -334,9 +340,36 @@
     pickerOpen = false;
   }
 
+  $effect(() => {
+    const signal = editSignal;
+    if (signal <= 0 || !canEdit) {
+      return;
+    }
+    untrack(() => {
+      const focused = document.activeElement;
+      returnFocus = focused instanceof HTMLElement && focused !== document.body ? focused : null;
+      if (!editing) {
+        startEdit();
+      }
+      oneditstart?.(signal);
+    });
+    void tick().then(() => {
+      if (editField !== undefined) {
+        editField.focus();
+        editField.setSelectionRange(editField.value.length, editField.value.length);
+        editField.scrollIntoView({ block: "nearest" });
+      }
+    });
+  });
+
   function cancelEdit(): void {
     editing = false;
     draft = "";
+    const target = returnFocus;
+    returnFocus = null;
+    if (target !== null && target.isConnected) {
+      void tick().then(() => target.focus());
+    }
   }
 
   async function submitEdit(): Promise<void> {
@@ -486,6 +519,7 @@
       {#if editing}
         <form class="editor" onsubmit={onEditSubmit}>
           <textarea
+            bind:this={editField}
             bind:value={draft}
             maxlength="4000"
             rows="3"
@@ -764,15 +798,15 @@
     border-left: 2px solid transparent;
   }
   .message:hover {
-    background: #2e3035;
+    background: var(--bg-message-hover);
   }
   .message.mentioned {
-    border-left-color: #f0b232;
-    background: rgba(240, 178, 50, 0.08);
+    border-left-color: var(--warning);
+    background: var(--bg-warning-tint);
   }
   .message.highlighted {
-    border-left-color: #5865f2;
-    background: rgba(88, 101, 242, 0.14);
+    border-left-color: var(--accent);
+    background: var(--bg-accent-tint);
   }
   .reply-context {
     display: flex;
@@ -783,8 +817,8 @@
     padding: 0;
     border: 0;
     background: transparent;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
     text-align: left;
     cursor: pointer;
   }
@@ -793,7 +827,7 @@
     font-style: italic;
   }
   .reply-arrow {
-    color: #80848e;
+    color: var(--text-faint);
   }
   .reply-excerpt {
     overflow: hidden;
@@ -812,8 +846,8 @@
     overflow: hidden;
     border: 0;
     border-radius: 50%;
-    color: #fff;
-    font-size: 13px;
+    color: var(--text-on-accent);
+    font-size: 0.8125rem;
     font-weight: 600;
     cursor: pointer;
   }
@@ -837,8 +871,8 @@
     padding: 0;
     border: 0;
     background: transparent;
-    color: #f2f3f5;
-    font-size: 15px;
+    color: var(--text-strong);
+    font-size: 0.9375rem;
     font-weight: 600;
     cursor: pointer;
   }
@@ -848,8 +882,8 @@
   time,
   .edited,
   .tag {
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
   }
   .content {
     overflow-wrap: anywhere;
@@ -862,43 +896,44 @@
   }
   .content blockquote {
     padding-left: 10px;
-    border-left: 4px solid #4e5058;
-    color: #dbdee1;
+    border-left: 4px solid var(--border-strong);
+    color: var(--text-normal);
   }
   .content a {
-    color: #00a8fc;
-    text-decoration: none;
+    color: var(--text-link);
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
   .content a:hover {
-    text-decoration: underline;
+    text-decoration-thickness: 2px;
   }
   .inline-code {
     padding: 1px 4px;
     border-radius: 4px;
-    background: #1e1f22;
+    background: var(--bg-tertiary);
     font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
     font-size: 0.9em;
   }
   .codeblock {
     position: relative;
     margin: 4px 0;
-    border: 1px solid #1e1f22;
+    border: 1px solid var(--border-subtle);
     border-radius: 6px;
-    background: #2b2d31;
+    background: var(--bg-secondary);
   }
   .codeblock .language {
     position: absolute;
     top: 4px;
     right: 8px;
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
   }
   .codeblock pre {
     margin: 0;
     padding: 10px;
     overflow-x: auto;
     font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
-    font-size: 13px;
+    font-size: 0.8125rem;
     line-height: 1.35;
     white-space: pre;
   }
@@ -906,8 +941,8 @@
     padding: 0 3px;
     border: 0;
     border-radius: 4px;
-    background: rgba(88, 101, 242, 0.3);
-    color: #c9cdfb;
+    background: var(--bg-mention);
+    color: var(--text-mention);
     font: inherit;
     font-weight: 500;
   }
@@ -915,11 +950,11 @@
     cursor: pointer;
   }
   button.mention:hover {
-    background: rgba(88, 101, 242, 0.55);
+    background: var(--bg-mention-hover);
   }
   .mention.self {
-    background: rgba(240, 178, 50, 0.3);
-    color: #fbe2a4;
+    background: var(--bg-mention-self);
+    color: var(--text-warning);
   }
   .attachments {
     display: flex;
@@ -934,7 +969,7 @@
     max-height: 300px;
     height: auto;
     border-radius: 8px;
-    background: #2b2d31;
+    background: var(--bg-secondary);
   }
   .media {
     display: flex;
@@ -944,7 +979,7 @@
     margin: 0;
     padding: 8px;
     border-radius: 8px;
-    background: #2b2d31;
+    background: var(--bg-secondary);
   }
   .media figcaption {
     display: flex;
@@ -960,7 +995,7 @@
     max-width: 100%;
     max-height: 320px;
     border-radius: 6px;
-    background: #000;
+    background: var(--media-bg);
   }
   .file-card {
     display: flex;
@@ -968,18 +1003,18 @@
     gap: 10px;
     max-width: min(420px, 100%);
     padding: 8px 12px;
-    border: 1px solid #1e1f22;
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
-    background: #2b2d31;
+    background: var(--bg-secondary);
     color: inherit;
     text-decoration: none;
   }
   a.file-card:hover {
-    border-color: #5865f2;
+    border-color: var(--accent);
   }
   .file-icon {
     flex: none;
-    font-size: 22px;
+    font-size: 1.375rem;
   }
   .file-text {
     display: flex;
@@ -988,19 +1023,19 @@
   }
   .file-name {
     overflow: hidden;
-    color: #00a8fc;
-    font-size: 14px;
+    color: var(--text-link);
+    font-size: 0.875rem;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .file-meta {
     flex: none;
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
   }
   .spoiler {
     border-radius: 4px;
-    background: #111214;
+    background: var(--bg-spoiler);
     cursor: pointer;
   }
   .spoiler .veil {
@@ -1008,7 +1043,7 @@
     pointer-events: none;
   }
   .spoiler.revealed {
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--bg-spoiler-revealed);
     cursor: text;
   }
   .previews {
@@ -1030,21 +1065,21 @@
     gap: 2px;
     max-width: min(420px, 100%);
     padding: 8px 12px;
-    border-left: 4px solid #4e5058;
+    border-left: 4px solid var(--border-strong);
     border-radius: 4px;
-    background: #2b2d31;
+    background: var(--bg-secondary);
     color: inherit;
     text-decoration: none;
   }
   .link-preview .host {
-    color: #00a8fc;
-    font-size: 13px;
+    color: var(--text-link);
+    font-size: 0.8125rem;
     font-weight: 600;
   }
   .link-preview .path {
     overflow: hidden;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -1061,28 +1096,28 @@
     padding: 2px 8px;
     border: 1px solid transparent;
     border-radius: 10px;
-    background: #2b2d31;
-    color: #dbdee1;
-    font-size: 14px;
+    background: var(--bg-secondary);
+    color: var(--text-normal);
+    font-size: 0.875rem;
     cursor: pointer;
   }
   .reaction.mine {
-    border-color: #5865f2;
-    background: rgba(88, 101, 242, 0.2);
+    border-color: var(--accent);
+    background: var(--bg-accent-soft);
   }
   .reaction:disabled {
     cursor: default;
   }
   .reaction .count {
-    font-size: 12px;
+    font-size: 0.75rem;
     font-weight: 600;
   }
   .reaction.details {
-    color: #949ba4;
+    color: var(--text-faint);
   }
   .reaction.details[aria-expanded="true"] {
-    border-color: #5865f2;
-    color: #fff;
+    border-color: var(--accent);
+    color: var(--text-selected);
   }
   .reaction-wrap {
     position: relative;
@@ -1097,10 +1132,10 @@
     max-width: 260px;
     padding: 6px 8px;
     border-radius: 6px;
-    background: #111214;
-    color: #dbdee1;
-    font-size: 12px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+    background: var(--bg-floating);
+    color: var(--text-normal);
+    font-size: 0.75rem;
+    box-shadow: 0 4px 12px var(--shadow-medium);
     pointer-events: none;
   }
   .reactors {
@@ -1111,8 +1146,8 @@
     margin: 6px 0 0;
     padding: 8px 10px;
     border-radius: 8px;
-    background: #2b2d31;
-    font-size: 13px;
+    background: var(--bg-secondary);
+    font-size: 0.8125rem;
     list-style: none;
   }
   .reactors li {
@@ -1123,7 +1158,7 @@
     flex: none;
   }
   .reactor-names {
-    color: #dbdee1;
+    color: var(--text-normal);
     overflow-wrap: anywhere;
   }
   .toolbar {
@@ -1134,10 +1169,10 @@
     display: none;
     gap: 2px;
     padding: 2px;
-    border: 1px solid #1e1f22;
+    border: 1px solid var(--border-subtle);
     border-radius: 6px;
-    background: #313338;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+    background: var(--bg-primary);
+    box-shadow: 0 2px 6px var(--shadow-low);
   }
   .message:hover .toolbar,
   .message:focus-within .toolbar,
@@ -1151,17 +1186,17 @@
     border: 0;
     border-radius: 4px;
     background: transparent;
-    color: #dbdee1;
-    font-size: 14px;
+    color: var(--text-normal);
+    font-size: 0.875rem;
     cursor: pointer;
   }
   .toolbar > button:hover {
-    background: #404249;
+    background: var(--bg-selected);
   }
   .toolbar > button.danger {
-    background: #da373c;
-    color: #fff;
-    font-size: 12px;
+    background: var(--danger);
+    color: var(--text-on-accent);
+    font-size: 0.75rem;
   }
   .picker {
     position: absolute;
@@ -1171,10 +1206,10 @@
     grid-template-columns: repeat(6, 32px);
     gap: 2px;
     padding: 6px;
-    border: 1px solid #1e1f22;
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
-    background: #2b2d31;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    background: var(--bg-secondary);
+    box-shadow: 0 8px 24px var(--shadow-medium);
   }
   .picker button {
     width: 32px;
@@ -1183,11 +1218,11 @@
     border: 0;
     border-radius: 4px;
     background: transparent;
-    font-size: 18px;
+    font-size: 1.125rem;
     cursor: pointer;
   }
   .picker button:hover {
-    background: #404249;
+    background: var(--bg-selected);
   }
   .editor {
     display: flex;
@@ -1199,7 +1234,7 @@
     padding: 8px;
     border: 0;
     border-radius: 6px;
-    background: #383a40;
+    background: var(--bg-input);
     color: inherit;
     font: inherit;
     resize: vertical;
@@ -1214,19 +1249,19 @@
     padding: 6px 10px;
     border: 0;
     border-radius: 6px;
-    background: #5865f2;
-    color: #fff;
+    background: var(--accent);
+    color: var(--text-on-accent);
     cursor: pointer;
   }
   .editor-actions button.secondary {
-    background: #4e5058;
+    background: var(--button-secondary-bg);
   }
   .editor-actions button:disabled {
     opacity: 0.5;
     cursor: default;
   }
   .hint {
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
   }
 </style>

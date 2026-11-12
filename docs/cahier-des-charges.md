@@ -206,9 +206,9 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | Id | Exigence | Prio | État |
 | --- | --- | --- | --- |
 | F-NOTIF-01 | Badges de non-lus et de mentions sur les salons, les serveurs et les messages privés. | P1 | Fait |
-| F-NOTIF-02 | Notifications du système (navigateur ou bureau) pour les mentions et les messages privés, avec son. | P1 | Fait (notifications du navigateur et son synthétisé ; celles du bureau viendront avec Tauri en J7) |
-| F-NOTIF-03 | Réglage par serveur et par salon : tout, mentions seulement, rien ; mise en sourdine temporaire. | P2 | À faire |
-| F-NOTIF-04 | Mode « ne pas déranger » qui coupe les notifications. | P2 | À faire |
+| F-NOTIF-02 | Notifications du système (navigateur ou bureau) pour les mentions et les messages privés, avec son. | P1 | Fait (notifications du navigateur et son synthétisé ; celles du bureau restent à faire : Tauri toujours désactivé après J7) |
+| F-NOTIF-03 | Réglage par serveur et par salon : tout, mentions seulement, rien ; mise en sourdine temporaire. | P2 | Fait (J7 : niveaux `all`, `mentions`, `nothing` en global, par serveur et par salon texte, sourdine de 15 min à « jusqu’à réactivation », `@everyone`/`@here` ignorables, enregistrés par compte (migration `0013`, `GET`/`PATCH /users/@me/settings`, `READY`, `USER_SETTINGS_UPDATE`), appliqués au son et à la notification système, badges conservés ; vérifié par `e2e_ux_preferences` et dans Chrome sans interface en comptant les `new Notification` et les oscillateurs démarrés (pas de vraie notification du système ni de son entendu) ; pas de réglage pour un salon vocal ni pour un message privé particulier) |
+| F-NOTIF-04 | Mode « ne pas déranger » qui coupe les notifications. | P2 | Fait (J7 : statut « Ne pas déranger » choisi dans l’interface, envoyé par l’opcode 3, rendu par `READY.user.status`, coupe son et notification système en gardant les badges ; vérifié dans Chrome sans interface ; le statut vit en mémoire du serveur et revient à « En ligne » après son redémarrage) |
 
 ### 4.10 Voix (F-VOICE)
 
@@ -219,7 +219,7 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | F-VOICE-03 | Micro coupé, sourdine, indicateur de parole. | P1 | Fait |
 | F-VOICE-04 | Suppression de bruit, annulation d’écho, gain automatique (fournis par la pile WebRTC du client). | P1 | Fait (réglages du navigateur) |
 | F-VOICE-05 | Volume par participant de 0 à 200 %. | P1 | Fait (au-delà de 100 %, jamais essayé à l’oreille) |
-| F-VOICE-06 | Appuyer pour parler dans l’application ; raccourci global dans l’application de bureau. | P2 | À faire |
+| F-VOICE-06 | Appuyer pour parler dans l’application ; raccourci global dans l’application de bureau. | P2 | Partiel (J7 : appuyer pour parler dans l’application, touche configurable, délai de relâchement de 0 à 500 ms, relâché à la perte du focus, combiné au micro coupé, gardé après un changement de micro et une ré-entrée ; `track.enabled` de la piste réellement envoyée mesuré toutes les 10 ms dans Chrome sans interface, en pair-à-pair seulement (jamais par le SFU) ; raccourci global du bureau non fait : Tauri reste désactivé, voir F-CLI-02) |
 | F-VOICE-07 | Choix des périphériques d’entrée et de sortie, test du micro. | P1 | Fait en J3 (changement à chaud, choix gardé dans le navigateur, jauge de niveau et retour local) |
 | F-VOICE-08 | Indicateur de qualité réseau : ping, perte, gigue. | P2 | Fait en J3 (lu par `getStats()` toutes les 2 secondes) |
 | F-VOICE-09 | Modération vocale : rendre muet, mettre en sourdine, déplacer, déconnecter un participant. | P2 | Fait en J3 (imposée par le SFU ; en pair-à-pair, par les clients seulement) |
@@ -266,12 +266,12 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | Id | Exigence | Prio | État |
 | --- | --- | --- | --- |
 | F-CLI-01 | Client web servi par le Pi, utilisable dans Chrome, Edge et Firefox récents. | P1 | Fait |
-| F-CLI-02 | Application de bureau Windows : le client web dans Tauri 2, avec notifications natives, démarrage avec le système et raccourci global d’appui pour parler. | P2 | À faire (Tauri désactivé) |
+| F-CLI-02 | Application de bureau Windows : le client web dans Tauri 2, avec notifications natives, démarrage avec le système et raccourci global d’appui pour parler. | P2 | À faire (Tauri désactivé ; J7 : essai fait hors du dépôt, sur une copie, en n’ajoutant que les lignes de dépendance `tauri` 2 et `tauri-plugin-global-shortcut` 2 (ni `build.rs` ni `tauri-build`, ni icônes, ni `generate_context!`, ni application) : `cargo check -p rcord-desktop` (pas `--workspace`, et `cargo check` ne relie aucun exécutable) passe sous Windows une fois levés les blocages 4551, ce qui ne prouve pas qu’une application Tauri se construit ; ces dépendances tirent sous Linux `webkit2gtk-sys`, `gtk-sys`, `soup3-sys` et `javascriptcore-rs-sys` (bibliothèques du système, absentes de la CI Ubuntu) et `cargo deny check` refuse sept paquets sous MPL-2.0 et l’avis « non maintenu » de `proc-macro-error` ; non activé, aucun fichier Tauri ajouté au dépôt) |
 | F-CLI-03 | Application de bureau Linux et macOS. | P3 | À faire |
-| F-CLI-04 | Interface adaptée aux petits écrans (navigateur mobile), sans application mobile. | P2 | À faire |
-| F-CLI-05 | Paramètres utilisateur : thème clair ou sombre, taille du texte, langue, raccourcis clavier. | P2 | À faire |
-| F-CLI-06 | Client en ligne de commande pour les tests, couvrant toutes les routes. | P2 | Partiel (routes du MVP seulement) |
-| F-CLI-07 | Mode hors ligne dégradé : bannière de reconnexion, messages en attente renvoyés à la reconnexion. | P2 | Partiel (reconnexion automatique et état affiché dans les paramètres) |
+| F-CLI-04 | Interface adaptée aux petits écrans (navigateur mobile), sans application mobile. | P2 | Fait (J7 : sous 768 px, tiroirs pour les serveurs et salons et pour les membres, voile et `Échap`, toutes les cibles d’au moins 44 × 44 px et aucun débordement horizontal, mesurés dans dix-sept états à 375 × 812 dans Chrome sans interface avec émulation tactile ; jamais essayé sur un vrai téléphone) |
+| F-CLI-05 | Paramètres utilisateur : thème clair ou sombre, taille du texte, langue, raccourcis clavier. | P2 | Partiel (J7 : thèmes sombre et clair complets, taille du texte 90, 100, 110 et 125 %, enregistrés par compte et relus après rechargement ; raccourcis clavier `Ctrl+K`, `Échap`, `Flèche haut`, `?` et `Ctrl+/` avec leur aide, touche d’appuyer-pour-parler configurable, les autres raccourcis ne sont pas réglables ; pas de choix de langue, l’interface n’existe qu’en français) |
+| F-CLI-06 | Client en ligne de commande pour les tests, couvrant toutes les routes. | P2 | Partiel (routes du MVP ; J5 : `admin promote`, `demote`, `backup`, `restore`, `purge` ; J7 : modération par l’API (`mod kick`, `ban`, `unban`, `bans`, `timeout`, `audit-log`), compte (`account show`, `password`, `delete`, `sessions`, `revoke`, `export`, `settings`) et `admin settings`, tous exécutés contre un vrai serveur sur une base jetable par `e2e_ux_preferences` ; restent sans commande les amis, messages privés, rôles, réglages de salon, fichiers, réactions, épingles, recherche, signalements, double authentification, vidéo et la plupart des routes `/admin/…`) |
+| F-CLI-07 | Mode hors ligne dégradé : bannière de reconnexion, messages en attente renvoyés à la reconnexion. | P2 | Fait (J7 : bannière de reconnexion, file locale visible « En attente de réseau… » avec « Réessayer » et « Annuler », gardée dans le navigateur, envoyée dans l’ordre au retour de la connexion ; envoi sans réponse vérifié dans l’historique avant d’être renvoyé ; vérifié dans Chrome sans interface par un vrai arrêt du serveur puis sa relance sur la même base et le même port, message reçu une seule fois par l’autre client, message annulé reçu par personne ; l’envoi de la file après une reprise `RESUMED` et la file d’un message privé ne sont pas mesurés) |
 
 ## 5. Exigences non fonctionnelles
 
@@ -321,11 +321,11 @@ Un serveur exposé sur Internet depuis un réseau domestique est durci dès la v
 
 ### 5.5 Ergonomie et accessibilité (N-UX)
 
-- N-UX-01 : tout se fait au clavier ; ordre de tabulation logique ; raccourcis documentés.
-- N-UX-02 : contrastes conformes à WCAG 2.1 niveau AA, dans les deux thèmes.
-- N-UX-03 : éléments interactifs étiquetés pour les lecteurs d’écran ; annonces des nouveaux messages dans une région `aria-live`.
-- N-UX-04 : interface en français, textes regroupés pour permettre l’anglais en P2.
-- N-UX-05 : chaque erreur du serveur est montrée en clair, sans perte de la saisie en cours.
+- N-UX-01 : tout se fait au clavier ; ordre de tabulation logique ; raccourcis documentés. Partiel en J7 : raccourcis documentés dans l’aide (`?`, `Ctrl+/`), palette `Ctrl+K`, `Échap`, `Flèche haut`, fenêtres à focus piégé et rendu, anneau de focus visible ; vérifié dans Chrome pour la palette, l’aide, « Mon compte », les fenêtres de notifications et les tiroirs ; la tabulation complète de « Permissions du salon », du signalement et du panneau d’administration n’a pas été parcourue.
+- N-UX-02 : contrastes conformes à WCAG 2.1 niveau AA, dans les deux thèmes. Fait en J7 : jetons de couleur des deux thèmes, contraste calculé par `getComputedStyle` sur 973 paires texte et fond en sombre et 972 en clair dans quinze vues (minimum 4,57:1 et 4,61:1), plus 316 paires sur les fenêtres nouvelles de J7 (minimum 4,57:1), axe-core (WCAG 2.1 A et AA) sans violation sur les vues mesurées.
+- N-UX-03 : éléments interactifs étiquetés pour les lecteurs d’écran ; annonces des nouveaux messages dans une région `aria-live`. Fait en J7 : `aria-label` sur les boutons d’icône, `role="log"` et `aria-live="polite"` sur les flux de messages, `aria-live` sur l’indicateur d’écriture, fenêtres `role="dialog"` ; vérifié par axe-core et par le scénario Chrome (nouveau message reçu dans la région, aucun bouton sans nom) ; jamais essayé avec un vrai lecteur d’écran.
+- N-UX-04 : interface en français, textes regroupés pour permettre l’anglais en P2. Partiel en J7 : phrases revues et traduites (dont « Couper le micro », « EN DIRECT », erreurs du serveur traduites selon le code HTTP) ; les textes restent écrits dans les composants, pas regroupés dans un catalogue.
+- N-UX-05 : chaque erreur du serveur est montrée en clair, sans perte de la saisie en cours. Partiel en J7 : mesuré seulement pour l’envoi d’un message (429 du serveur affiché dans une alerte, texte gardé dans le composeur, rien mis en file, dans Chrome) ; un refus du serveur sur les réglages (message en français et retour à l’état du serveur) est écrit mais n’a pas été provoqué par le scénario ; les erreurs sont traduites par un message français générique selon le code HTTP, qui ne reprend pas le détail du serveur.
 
 ### 5.6 Compatibilité (N-COMP)
 
@@ -486,7 +486,7 @@ Les phases 0 à 2 de la version 1.0 sont faites ; les phases 3 (voix) et 5 (durc
 | J4 Partage d’écran | F-STREAM-01 et 02 en 720p30, puis F-STREAM-03 si le temps le permet. | Stream 720p30, puis 1080p30 | 2,5 semaines |
 | J5 Modération et administration | F-MOD-01 à 04, F-ADM-01 à 06, F-AUTH-04, 05 et 09. | Instance qu’on peut ouvrir à des inconnus | 2 semaines |
 | J6 Sécurité et déploiement (code réalisé le 12 novembre, 374 tests passés, 39 contrôles de l’interface contre le vrai serveur ; déploiement écrit, jamais exécuté) | Points N-SEC restants, F-AUTH-06 à 08, déploiement réel sur le Pi (systemd, Caddy, pare-feu), test de charge, sauvegarde et restauration. | Serveur stable, déployé et documenté | 2 semaines |
-| J7 Bureau et finition | F-CLI-02, F-VOICE-06, F-NOTIF-03 et 04, N-UX-01 à 03, F-CLI-04. | Application de bureau Windows | 1,5 semaine |
+| J7 Bureau et finition (finition réalisée le 12 novembre, 384 tests passés, 91 contrôles de l’interface contre le vrai serveur ; application de bureau non faite, Tauri désactivé) | F-CLI-02, F-VOICE-06, F-NOTIF-03 et 04, N-UX-01 à 03, F-CLI-04. | Application de bureau Windows | 1,5 semaine |
 | J8 Mesures et rapport | Benchmarks de `docs/benchmarks.md` sur le Pi, comparaison avec Discord, essai d’une semaine, démonstration. | Rapport final et démonstration | 1 semaine |
 
 Total estimé : environ 17 semaines.

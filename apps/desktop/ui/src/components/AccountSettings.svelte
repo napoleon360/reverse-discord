@@ -1,27 +1,37 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { focusTrap } from "../lib/a11y";
+  import { onMount, untrack } from "svelte";
   import { accentColor, avatarSource, displayName, formatBytes, initials } from "../lib/format";
   import {
     AVATAR_MAX_BYTES,
     app,
     changeAvatar,
     changePassword,
+    chooseAppearance,
     clearAvatar,
     deleteOwnAccount,
     loadAccount,
   } from "../lib/store";
+  import { FONT_SCALES, appearance } from "../lib/appearance";
+  import type { FontScale, Theme } from "../lib/appearance";
+  import NotificationControls from "./NotificationControls.svelte";
   import SecuritySettings from "./SecuritySettings.svelte";
+  import VoiceSettings from "./VoiceSettings.svelte";
 
-  type Props = { onclose: () => void };
+  type Props = { onclose: () => void; initialTab?: Tab };
 
-  type Tab = "account" | "security";
+  type Tab = "account" | "security" | "appearance" | "notifications" | "voice";
 
-  const TABS: readonly Tab[] = ["account", "security"];
+  const TABS: readonly Tab[] = ["account", "security", "appearance", "notifications", "voice"];
+  const THEME_CHOICES: ReadonlyArray<{ id: Theme; label: string }> = [
+    { id: "dark", label: "Sombre" },
+    { id: "light", label: "Clair" },
+  ];
   const PASSWORD_MIN = 8;
   const PASSWORD_MAX = 128;
   const IMAGE_TYPES = "image/png,image/jpeg,image/gif,image/webp";
 
-  let { onclose }: Props = $props();
+  let { onclose, initialTab = "account" }: Props = $props();
 
   let loadError = $state<string | null>(null);
   let avatarBusy = $state(false);
@@ -35,10 +45,15 @@
   let confirmingDelete = $state(false);
   let deleteBusy = $state(false);
   let deleteError = $state<string | null>(null);
-  let tab = $state<Tab>("account");
-  let securityVisited = $state(false);
-  let accountTab = $state<HTMLButtonElement | null>(null);
-  let securityTab = $state<HTMLButtonElement | null>(null);
+  let tab = $state<Tab>(untrack(() => initialTab));
+  let securityVisited = $state(untrack(() => initialTab) === "security");
+  let tabButtons = $state<Record<Tab, HTMLButtonElement | null>>({
+    account: null,
+    security: null,
+    appearance: null,
+    notifications: null,
+    voice: null,
+  });
 
   const user = $derived($app.user);
   const account = $derived($app.account);
@@ -97,7 +112,15 @@
     }
     event.preventDefault();
     selectTab(next);
-    (next === "account" ? accountTab : securityTab)?.focus();
+    tabButtons[next]?.focus();
+  }
+
+  function pickTheme(theme: Theme): void {
+    chooseAppearance({ theme });
+  }
+
+  function pickFontScale(fontScale: FontScale): void {
+    chooseAppearance({ fontScale });
   }
 
   async function pickAvatar(event: Event): Promise<void> {
@@ -194,6 +217,7 @@
     aria-modal="true"
     aria-labelledby="account-title"
     data-testid="account-panel"
+    use:focusTrap
   >
     <header>
       <h2 id="account-title">Mon compte{user ? ` — ${user.username}` : ""}</h2>
@@ -210,7 +234,7 @@
         aria-controls="settings-panel-account"
         tabindex={tab === "account" ? 0 : -1}
         data-testid="settings-tab-account"
-        bind:this={accountTab}
+        bind:this={tabButtons.account}
         onclick={() => selectTab("account")}
         onkeydown={onTabKey}
       >
@@ -225,11 +249,56 @@
         aria-controls="settings-panel-security"
         tabindex={tab === "security" ? 0 : -1}
         data-testid="settings-tab-security"
-        bind:this={securityTab}
+        bind:this={tabButtons.security}
         onclick={() => selectTab("security")}
         onkeydown={onTabKey}
       >
         Sécurité &amp; Confidentialité
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="tab"
+        id="settings-tab-appearance"
+        aria-selected={tab === "appearance"}
+        aria-controls="settings-panel-appearance"
+        tabindex={tab === "appearance" ? 0 : -1}
+        data-testid="settings-tab-appearance"
+        bind:this={tabButtons.appearance}
+        onclick={() => selectTab("appearance")}
+        onkeydown={onTabKey}
+      >
+        Apparence
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="tab"
+        id="settings-tab-notifications"
+        aria-selected={tab === "notifications"}
+        aria-controls="settings-panel-notifications"
+        tabindex={tab === "notifications" ? 0 : -1}
+        data-testid="settings-tab-notifications"
+        bind:this={tabButtons.notifications}
+        onclick={() => selectTab("notifications")}
+        onkeydown={onTabKey}
+      >
+        Notifications
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="tab"
+        id="settings-tab-voice"
+        aria-selected={tab === "voice"}
+        aria-controls="settings-panel-voice"
+        tabindex={tab === "voice" ? 0 : -1}
+        data-testid="settings-tab-voice"
+        bind:this={tabButtons.voice}
+        onclick={() => selectTab("voice")}
+        onkeydown={onTabKey}
+      >
+        Voix
       </button>
     </div>
 
@@ -397,6 +466,81 @@
         <SecuritySettings />
       {/if}
     </div>
+
+    <div
+      class="body"
+      role="tabpanel"
+      id="settings-panel-appearance"
+      aria-labelledby="settings-tab-appearance"
+      hidden={tab !== "appearance"}
+    >
+      <fieldset>
+        <legend>Thème</legend>
+        <div class="choices">
+          {#each THEME_CHOICES as choice (choice.id)}
+            <label class="choice">
+              <input
+                type="radio"
+                name="appearance-theme"
+                value={choice.id}
+                checked={$appearance.theme === choice.id}
+                data-testid={`theme-${choice.id}`}
+                onchange={() => pickTheme(choice.id)}
+              />
+              {choice.label}
+            </label>
+          {/each}
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Taille du texte</legend>
+        <div class="choices">
+          {#each FONT_SCALES as scale (scale)}
+            <label class="choice">
+              <input
+                type="radio"
+                name="appearance-font-scale"
+                value={scale}
+                checked={$appearance.fontScale === scale}
+                data-testid={`font-scale-${scale}`}
+                onchange={() => pickFontScale(scale)}
+              />
+              {`${scale} %`}
+            </label>
+          {/each}
+        </div>
+      </fieldset>
+      <p class="hint">
+        Le thème et la taille du texte s'appliquent aussitôt à toute l'interface et sont enregistrés
+        sur le serveur pour toutes vos sessions.
+      </p>
+    </div>
+
+    <div
+      class="body"
+      role="tabpanel"
+      id="settings-panel-notifications"
+      aria-labelledby="settings-tab-notifications"
+      hidden={tab !== "notifications"}
+      data-testid="notif-settings-global"
+    >
+      <p class="hint">
+        Réglage global, appliqué à tous les serveurs et salons qui n'ont pas leur propre réglage, et
+        aux messages privés (seuls « Rien » et la sourdine les concernent).
+      </p>
+      <NotificationControls scope="global" scopeId={null} />
+    </div>
+
+    <div
+      class="body"
+      role="tabpanel"
+      id="settings-panel-voice"
+      aria-labelledby="settings-tab-voice"
+      hidden={tab !== "voice"}
+      data-testid="voice-settings"
+    >
+      <VoiceSettings />
+    </div>
   </div>
 </div>
 
@@ -413,7 +557,7 @@
     position: absolute;
     inset: 0;
     border: 0;
-    background: rgba(0, 0, 0, 0.6);
+    background: var(--overlay);
     cursor: default;
   }
   .panel {
@@ -423,8 +567,8 @@
     width: min(560px, calc(100vw - 32px));
     max-height: calc(100vh - 48px);
     border-radius: 10px;
-    background: #313338;
-    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+    background: var(--bg-primary);
+    box-shadow: 0 16px 48px var(--shadow-high);
   }
   header {
     display: flex;
@@ -432,39 +576,40 @@
     justify-content: space-between;
     gap: 12px;
     padding: 14px 18px;
-    border-bottom: 1px solid #1e1f22;
+    border-bottom: 1px solid var(--border-subtle);
   }
   h2 {
     margin: 0;
     overflow: hidden;
-    font-size: 17px;
+    font-size: 1.0625rem;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .tabs {
     display: flex;
+    flex-wrap: wrap;
     gap: 4px;
     padding: 8px 16px 0;
-    border-bottom: 1px solid #1e1f22;
+    border-bottom: 1px solid var(--border-subtle);
   }
   .tab {
     padding: 8px 12px;
     border: 0;
     border-bottom: 2px solid transparent;
     background: transparent;
-    color: #b5bac1;
-    font-size: 14px;
+    color: var(--text-muted);
+    font-size: 0.875rem;
     cursor: pointer;
   }
   .tab:hover {
-    color: #f2f3f5;
+    color: var(--text-strong);
   }
   .tab[aria-selected="true"] {
-    border-bottom-color: #5865f2;
-    color: #f2f3f5;
+    border-bottom-color: var(--accent);
+    color: var(--text-strong);
   }
   .tab:focus-visible {
-    outline: 2px solid #00a8fc;
+    outline: 2px solid var(--focus-ring);
     outline-offset: -2px;
   }
   .body {
@@ -483,28 +628,28 @@
     gap: 10px;
     margin: 0;
     padding: 12px;
-    border: 1px solid #1e1f22;
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
   }
   legend {
     padding: 0 6px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
     text-transform: uppercase;
   }
   label {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   input {
     padding: 8px;
     border: 0;
     border-radius: 6px;
-    background: #1e1f22;
-    color: #f2f3f5;
+    background: var(--bg-tertiary);
+    color: var(--text-strong);
   }
   .avatar-row {
     display: flex;
@@ -520,8 +665,8 @@
     height: 80px;
     overflow: hidden;
     border-radius: 50%;
-    color: #fff;
-    font-size: 26px;
+    color: var(--text-on-accent);
+    font-size: 1.625rem;
     font-weight: 600;
   }
   .avatar img {
@@ -538,9 +683,9 @@
     position: relative;
     padding: 8px 14px;
     border-radius: 6px;
-    background: #5865f2;
-    color: #fff;
-    font-size: 14px;
+    background: var(--accent);
+    color: var(--text-on-accent);
+    font-size: 0.875rem;
     cursor: pointer;
   }
   .file input {
@@ -564,17 +709,17 @@
     padding: 8px 14px;
     border: 0;
     border-radius: 6px;
-    background: #5865f2;
-    color: #fff;
+    background: var(--accent);
+    color: var(--text-on-accent);
     cursor: pointer;
   }
   .ghost,
   button.secondary {
     flex: none;
-    background: #4e5058;
+    background: var(--button-secondary-bg);
   }
   button.danger {
-    background: #da373c;
+    background: var(--danger);
   }
   button:disabled {
     opacity: 0.5;
@@ -582,37 +727,54 @@
   }
   .usage {
     margin: 0;
-    font-size: 14px;
+    font-size: 0.875rem;
   }
   .meter {
     height: 8px;
     overflow: hidden;
     border-radius: 4px;
-    background: #1e1f22;
+    background: var(--bg-tertiary);
   }
   .meter span {
     display: block;
     height: 100%;
-    background: #5865f2;
+    background: var(--accent);
   }
   .hint {
     margin: 0;
-    color: #949ba4;
-    font-size: 12px;
+    color: var(--text-faint);
+    font-size: 0.75rem;
   }
   .warning {
     margin: 0;
-    color: #fbe2a4;
-    font-size: 13px;
+    color: var(--text-warning);
+    font-size: 0.8125rem;
   }
   .error {
     margin: 0;
-    color: #f38c8f;
-    font-size: 13px;
+    color: var(--text-danger);
+    font-size: 0.8125rem;
   }
   .saved {
     margin: 0;
-    color: #23a559;
-    font-size: 13px;
+    color: var(--text-success);
+    font-size: 0.8125rem;
+  }
+  .choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+  }
+  .choice {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-normal);
+    font-size: 0.875rem;
+    cursor: pointer;
+  }
+  .choice input {
+    margin: 0;
+    accent-color: var(--accent);
   }
 </style>

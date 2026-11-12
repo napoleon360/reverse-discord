@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusTrap } from "../lib/a11y";
   import type { Id, ProfilePatch } from "../lib/api";
   import { accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { safeHttpUrl } from "../lib/markdown";
@@ -255,12 +256,15 @@
 <div
   class="card"
   role="dialog"
-  aria-label={`Profil de ${name}`}
+  aria-modal="true"
+  aria-labelledby="user-popover-name"
   tabindex="-1"
+  data-testid="user-popover"
   style:left={`${left}px`}
   style:top={`${top}px`}
   style:max-height={`${maxHeight}px`}
   bind:clientHeight={cardHeight}
+  use:focusTrap
   use:focusCard
 >
   <div
@@ -278,7 +282,7 @@
       <span class="dot {presence}" title={PRESENCE_LABELS[presence]}></span>
     </div>
     <div class="names">
-      <strong>{name}</strong>
+      <strong id="user-popover-name">{name}</strong>
       <span class="username">@{user?.username ?? userId}</span>
       <span class="presence">{PRESENCE_LABELS[presence]}</span>
     </div>
@@ -539,8 +543,8 @@
     max-height: calc(100vh - 16px);
     overflow-y: auto;
     border-radius: 10px;
-    background: #232428;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+    background: var(--bg-secondary-alt);
+    box-shadow: 0 12px 32px var(--shadow-popover);
     outline: none;
   }
   .banner {
@@ -564,10 +568,10 @@
     justify-content: center;
     width: 64px;
     height: 64px;
-    border: 4px solid #232428;
+    border: 4px solid var(--bg-secondary-alt);
     border-radius: 50%;
-    color: #fff;
-    font-size: 22px;
+    color: var(--text-on-accent);
+    font-size: 1.375rem;
     font-weight: 600;
   }
   .avatar img {
@@ -582,18 +586,18 @@
     bottom: -2px;
     width: 14px;
     height: 14px;
-    border: 3px solid #232428;
+    border: 3px solid var(--bg-secondary-alt);
     border-radius: 50%;
-    background: #80848e;
+    background: var(--status-offline);
   }
   .dot.online {
-    background: #23a559;
+    background: var(--status-online);
   }
   .dot.idle {
-    background: #f0b232;
+    background: var(--status-idle);
   }
   .dot.dnd {
-    background: #f23f43;
+    background: var(--status-dnd);
   }
   .names {
     display: flex;
@@ -603,14 +607,14 @@
   }
   .names strong {
     overflow: hidden;
-    font-size: 17px;
+    font-size: 1.0625rem;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .username,
   .presence {
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   .details,
   .profile-form {
@@ -620,26 +624,26 @@
     margin: 12px;
     padding: 12px;
     border-radius: 8px;
-    background: #111214;
+    background: var(--bg-floating);
   }
   h4 {
     margin: 4px 0 0;
-    color: #b5bac1;
-    font-size: 11px;
+    color: var(--text-muted);
+    font-size: 0.6875rem;
     text-transform: uppercase;
   }
   .status,
   .bio,
   .empty {
     margin: 0;
-    font-size: 13px;
+    font-size: 0.8125rem;
     overflow-wrap: anywhere;
   }
   .bio {
     white-space: pre-wrap;
   }
   .empty {
-    color: #949ba4;
+    color: var(--text-faint);
   }
   .roles {
     display: flex;
@@ -655,8 +659,8 @@
     gap: 6px;
     padding: 2px 8px;
     border-radius: 4px;
-    background: #2b2d31;
-    font-size: 12px;
+    background: var(--bg-secondary);
+    font-size: 0.75rem;
   }
   .swatch {
     width: 10px;
@@ -668,17 +672,17 @@
     flex-direction: column;
     gap: 4px;
     margin-top: 4px;
-    font-size: 12px;
+    font-size: 0.75rem;
   }
   .volume input {
     width: 100%;
-    accent-color: #5865f2;
+    accent-color: var(--accent);
   }
   .scale {
     display: flex;
     justify-content: space-between;
-    color: #949ba4;
-    font-size: 10px;
+    color: var(--text-faint);
+    font-size: 0.625rem;
   }
   .actions {
     display: flex;
@@ -691,19 +695,19 @@
     padding: 8px;
     border: 0;
     border-radius: 6px;
-    background: #5865f2;
-    color: #fff;
-    font-size: 13px;
+    background: var(--accent);
+    color: var(--text-on-accent);
+    font-size: 0.8125rem;
     cursor: pointer;
   }
   button.secondary {
-    background: #4e5058;
+    background: var(--button-secondary-bg);
   }
   button.danger {
-    background: #da373c;
+    background: var(--danger);
   }
   button[aria-pressed="true"] {
-    box-shadow: inset 0 0 0 2px #f2f3f5;
+    box-shadow: inset 0 0 0 2px var(--text-strong);
   }
   button:disabled {
     opacity: 0.5;
@@ -713,67 +717,67 @@
     margin: 0;
     padding: 6px 8px;
     border-radius: 6px;
-    background: #5c2b2e;
-    font-size: 12px;
+    background: var(--bg-danger-soft);
+    font-size: 0.75rem;
   }
   .mod-form {
     display: flex;
     flex-direction: column;
     gap: 8px;
     padding: 8px;
-    border: 1px solid #2b2d31;
+    border: 1px solid var(--border-faint);
     border-radius: 6px;
   }
   .mod-title {
     margin: 0;
-    font-size: 13px;
+    font-size: 0.8125rem;
     font-weight: 600;
   }
   .mod-form label {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   .mod-form input,
   .mod-form select {
     padding: 6px;
     border: 0;
     border-radius: 6px;
-    background: #383a40;
-    color: #f2f3f5;
+    background: var(--bg-input);
+    color: var(--text-strong);
     font: inherit;
   }
   .mod-error,
   .mod-done {
     margin: 0;
-    font-size: 12px;
+    font-size: 0.75rem;
   }
   .mod-error {
-    color: #f38c8f;
+    color: var(--text-danger);
   }
   .mod-done {
-    color: #23a559;
+    color: var(--text-success);
   }
   .profile-form label {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   .profile-form input,
   .profile-form textarea {
     padding: 6px;
     border: 0;
     border-radius: 6px;
-    background: #383a40;
-    color: #f2f3f5;
+    background: var(--bg-input);
+    color: var(--text-strong);
     font: inherit;
   }
   .counter {
     float: right;
-    color: #949ba4;
+    color: var(--text-faint);
   }
 </style>

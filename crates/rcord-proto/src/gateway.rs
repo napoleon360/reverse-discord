@@ -1,5 +1,6 @@
 use crate::ids::{ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
 use crate::permissions::Permissions;
+use crate::preferences::UserSettings;
 use crate::rest::{Attachment, Channel, Guild, Message, User};
 use crate::social::{ChannelOverwrite, OverwriteTarget, ReadState};
 use serde::{Deserialize, Serialize};
@@ -143,9 +144,10 @@ pub struct VoiceStateUpdate {
     pub self_video: bool,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PresenceStatus {
+    #[default]
     Online,
     Idle,
     Dnd,
@@ -167,6 +169,8 @@ pub struct ReadyEvent {
     pub voice_states: Vec<VoiceStateEvent>,
     #[serde(default)]
     pub read_states: Vec<ReadState>,
+    #[serde(default)]
+    pub settings: UserSettings,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -245,6 +249,8 @@ pub struct ReadyUser {
     pub username: String,
     #[serde(default)]
     pub is_instance_admin: bool,
+    #[serde(default)]
+    pub status: PresenceStatus,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

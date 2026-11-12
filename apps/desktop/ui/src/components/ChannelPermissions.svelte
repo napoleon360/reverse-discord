@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusTrap } from "../lib/a11y";
   import { untrack } from "svelte";
   import type { Id, OverwriteTarget } from "../lib/api";
   import { displayName } from "../lib/format";
@@ -202,7 +203,14 @@
     aria-label="Fermer les permissions du salon"
     onclick={onclose}
   ></button>
-  <div class="manager" role="dialog" aria-modal="true" aria-labelledby="channel-permissions-title">
+  <div
+    class="manager"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="channel-permissions-title"
+    data-testid="channel-permissions-panel"
+    use:focusTrap
+  >
     <header>
       <h2 id="channel-permissions-title">
         Permissions{channel ? ` — ${channel.kind === "voice" ? "🔊" : "#"} ${channel.name}` : ""}
@@ -338,7 +346,7 @@
     position: absolute;
     inset: 0;
     border: 0;
-    background: rgba(0, 0, 0, 0.6);
+    background: var(--overlay);
     cursor: default;
   }
   .manager {
@@ -348,8 +356,8 @@
     width: min(860px, calc(100vw - 32px));
     max-height: calc(100vh - 48px);
     border-radius: 10px;
-    background: #313338;
-    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+    background: var(--bg-primary);
+    box-shadow: 0 16px 48px var(--shadow-high);
   }
   header {
     display: flex;
@@ -357,19 +365,19 @@
     justify-content: space-between;
     gap: 12px;
     padding: 14px 18px;
-    border-bottom: 1px solid #1e1f22;
+    border-bottom: 1px solid var(--border-subtle);
   }
   h2 {
     margin: 0;
     overflow: hidden;
-    font-size: 17px;
+    font-size: 1.0625rem;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   h3 {
     margin: 8px 0 2px;
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
     text-transform: uppercase;
   }
   h3:first-child {
@@ -378,13 +386,13 @@
   .banner {
     margin: 0;
     padding: 8px 18px;
-    background: #4a3f1c;
-    color: #fbe2a4;
-    font-size: 13px;
+    background: var(--bg-warning-soft);
+    color: var(--text-warning);
+    font-size: 0.8125rem;
   }
   .banner.error {
-    background: #5c2b2e;
-    color: #f2f3f5;
+    background: var(--bg-danger-soft);
+    color: var(--text-strong);
   }
   .layout {
     display: grid;
@@ -398,8 +406,8 @@
     gap: 4px;
     padding: 12px;
     overflow-y: auto;
-    border-right: 1px solid #1e1f22;
-    background: #2b2d31;
+    border-right: 1px solid var(--border-subtle);
+    background: var(--bg-secondary);
   }
   .target {
     display: flex;
@@ -409,13 +417,13 @@
     border: 0;
     border-radius: 6px;
     background: transparent;
-    color: #dbdee1;
+    color: var(--text-normal);
     text-align: left;
     cursor: pointer;
   }
   .target.active {
-    background: #404249;
-    color: #fff;
+    background: var(--bg-selected);
+    color: var(--text-selected);
   }
   .target-name {
     flex: 1;
@@ -431,40 +439,40 @@
   }
   .swatch.member {
     border-radius: 3px;
-    background: #5865f2;
+    background: var(--accent);
   }
   .badge {
     padding: 1px 6px;
     border-radius: 8px;
-    background: #1e1f22;
-    color: #b5bac1;
-    font-size: 10px;
+    background: var(--bg-tertiary);
+    color: var(--text-muted);
+    font-size: 0.625rem;
   }
   .add-member {
     display: flex;
     flex-direction: column;
     gap: 4px;
     margin-top: 8px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   select {
     padding: 6px;
     border: 0;
     border-radius: 6px;
-    background: #1e1f22;
-    color: #f2f3f5;
+    background: var(--bg-tertiary);
+    color: var(--text-strong);
   }
   .placeholder,
   .empty {
     margin: 0;
     padding: 24px;
-    color: #949ba4;
-    font-size: 14px;
+    color: var(--text-faint);
+    font-size: 0.875rem;
   }
   .empty {
     padding: 4px 8px;
-    font-size: 12px;
+    font-size: 0.75rem;
   }
   .editor {
     display: flex;
@@ -475,8 +483,8 @@
   }
   .intro {
     margin: 0 0 4px;
-    color: #b5bac1;
-    font-size: 13px;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
   }
   .flag {
     display: grid;
@@ -485,18 +493,18 @@
     gap: 2px 12px;
     margin: 0;
     padding: 8px 12px;
-    border: 1px solid #1e1f22;
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
   }
   .flag legend {
     padding: 0 6px;
-    color: #f2f3f5;
-    font-size: 13px;
+    color: var(--text-strong);
+    font-size: 0.8125rem;
     font-weight: 600;
   }
   small {
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
   }
   .choices {
     display: flex;
@@ -507,27 +515,27 @@
     align-items: center;
     gap: 4px;
     padding: 4px 8px;
-    border: 1px solid #1e1f22;
+    border: 1px solid var(--border-subtle);
     border-radius: 6px;
-    background: #2b2d31;
-    color: #b5bac1;
-    font-size: 12px;
+    background: var(--bg-secondary);
+    color: var(--text-muted);
+    font-size: 0.75rem;
     cursor: pointer;
   }
   .choice.active {
-    color: #fff;
+    color: var(--text-selected);
   }
   .choice.inherit.active {
-    border-color: #80848e;
-    background: #4e5058;
+    border-color: var(--border-neutral);
+    background: var(--bg-selected-strong);
   }
   .choice.allow.active {
-    border-color: #23a559;
-    background: rgba(35, 165, 89, 0.25);
+    border-color: var(--status-online);
+    background: var(--bg-success-tint);
   }
   .choice.deny.active {
-    border-color: #da373c;
-    background: rgba(218, 55, 60, 0.25);
+    border-color: var(--danger);
+    background: var(--bg-danger-tint);
   }
   .actions {
     position: sticky;
@@ -537,28 +545,28 @@
     align-items: center;
     gap: 8px;
     padding: 10px 0 16px;
-    background: #313338;
+    background: var(--bg-primary);
   }
   .actions button,
   .ghost {
     padding: 8px 14px;
     border: 0;
     border-radius: 6px;
-    background: #5865f2;
-    color: #fff;
+    background: var(--accent);
+    color: var(--text-on-accent);
     cursor: pointer;
   }
   .ghost,
   .actions button.secondary {
-    background: #4e5058;
+    background: var(--button-secondary-bg);
   }
   button:disabled {
     opacity: 0.5;
     cursor: default;
   }
   .saved {
-    color: #23a559;
-    font-size: 13px;
+    color: var(--text-success);
+    font-size: 0.8125rem;
   }
   @media (max-width: 640px) {
     .layout {

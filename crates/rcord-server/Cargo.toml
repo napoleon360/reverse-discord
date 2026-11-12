@@ -31,6 +31,9 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+clap.workspace = true
+rcord-cli = { path = "../rcord-cli" }
+rcord-client-core.workspace = true
 rcord-voice = { path = "../rcord-voice" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio-tungstenite.workspace = true

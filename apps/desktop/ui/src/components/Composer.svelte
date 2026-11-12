@@ -16,6 +16,7 @@
     canAttach?: boolean;
     onsend: (content: string, attachmentIds: Id[]) => Promise<boolean>;
     ontyping?: () => void;
+    onedit?: () => boolean;
   };
 
   type PendingUpload = {
@@ -54,6 +55,7 @@
     canAttach = false,
     onsend,
     ontyping,
+    onedit,
   }: Props = $props();
 
   let content = $state("");
@@ -327,6 +329,18 @@
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       void send();
+      return;
+    }
+    const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
+    if (
+      event.key === "ArrowUp" &&
+      plain &&
+      !event.isComposing &&
+      content === "" &&
+      uploads.length === 0 &&
+      onedit?.() === true
+    ) {
+      event.preventDefault();
     }
   }
 
@@ -514,16 +528,16 @@
     padding: 0 16px 16px;
   }
   .composer.dragging .row textarea {
-    outline: 2px dashed #5865f2;
+    outline: 2px dashed var(--accent);
   }
   .drop-hint {
     margin: 0;
     padding: 8px;
-    border: 1px dashed #5865f2;
+    border: 1px dashed var(--accent);
     border-radius: 8px;
-    background: rgba(88, 101, 242, 0.12);
-    color: #c9cdfb;
-    font-size: 13px;
+    background: var(--bg-accent-faint);
+    color: var(--text-mention);
+    font-size: 0.8125rem;
     text-align: center;
   }
   .row {
@@ -538,7 +552,7 @@
     padding: 10px 12px;
     border: 0;
     border-radius: 8px;
-    background: #383a40;
+    background: var(--bg-input);
     color: inherit;
     font: inherit;
     line-height: 1.35;
@@ -549,13 +563,13 @@
     padding: 10px 16px;
     border: 0;
     border-radius: 8px;
-    background: #5865f2;
-    color: #fff;
+    background: var(--accent);
+    color: var(--text-on-accent);
     cursor: pointer;
   }
   .attach {
     padding: 10px 12px;
-    background: #4e5058;
+    background: var(--button-secondary-bg);
   }
   button:disabled,
   textarea:disabled {
@@ -576,7 +590,7 @@
     margin: 0;
     padding: 8px;
     border-radius: 8px;
-    background: #2b2d31;
+    background: var(--bg-secondary);
     list-style: none;
   }
   .upload {
@@ -585,12 +599,12 @@
     gap: 8px;
     width: min(260px, 100%);
     padding: 6px;
-    border: 1px solid #1e1f22;
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
-    background: #313338;
+    background: var(--bg-primary);
   }
   .upload.failed {
-    border-color: #da373c;
+    border-color: var(--danger);
   }
   .upload img,
   .file-icon {
@@ -606,8 +620,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: #1e1f22;
-    font-size: 20px;
+    background: var(--bg-tertiary);
+    font-size: 1.25rem;
   }
   .upload-text {
     display: flex;
@@ -618,21 +632,21 @@
   }
   .upload-name {
     overflow: hidden;
-    font-size: 13px;
+    font-size: 0.8125rem;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .upload-meta {
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
   }
   .upload.failed .upload-meta {
-    color: #f38688;
+    color: var(--text-danger);
   }
   progress {
     width: 100%;
     height: 6px;
-    accent-color: #5865f2;
+    accent-color: var(--accent);
   }
   .remove {
     flex: none;
@@ -641,15 +655,15 @@
     padding: 0;
     border: 0;
     border-radius: 50%;
-    background: #4e5058;
-    color: #fff;
-    font-size: 11px;
+    background: var(--button-secondary-bg);
+    color: var(--text-on-accent);
+    font-size: 0.6875rem;
     cursor: pointer;
   }
   .notice {
     margin: 0;
-    color: #fbe2a4;
-    font-size: 12px;
+    color: var(--text-warning);
+    font-size: 0.75rem;
   }
   .suggestions {
     position: absolute;
@@ -661,10 +675,10 @@
     margin: 0;
     padding: 6px;
     overflow-y: auto;
-    border: 1px solid #1e1f22;
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
-    background: #2b2d31;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    background: var(--bg-secondary);
+    box-shadow: 0 8px 24px var(--shadow-medium);
     list-style: none;
   }
   .suggestion {
@@ -676,22 +690,26 @@
     border: 0;
     border-radius: 4px;
     background: transparent;
-    color: #dbdee1;
+    color: var(--text-normal);
     text-align: left;
     cursor: pointer;
   }
   .suggestion.active,
   .suggestion:hover {
-    background: #404249;
-    color: #fff;
+    background: var(--bg-selected);
+    color: var(--text-selected);
+  }
+  .suggestion.active .suggestion-detail,
+  .suggestion:hover .suggestion-detail {
+    color: var(--text-muted);
   }
   .suggestion-label {
     font-weight: 600;
   }
   .suggestion-detail {
     overflow: hidden;
-    color: #949ba4;
-    font-size: 12px;
+    color: var(--text-faint);
+    font-size: 0.75rem;
     text-overflow: ellipsis;
     white-space: nowrap;
   }

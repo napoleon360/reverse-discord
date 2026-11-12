@@ -95,7 +95,7 @@
   >
     <video use:play={entry.stream} autoplay muted playsinline data-testid="stream-video"></video>
     <header>
-      <span class="badge">LIVE</span>
+      <span class="badge">EN DIRECT</span>
       <span class="who">{name(entry.userId)} · {entry.source === "screen" ? "écran" : "caméra"}</span>
     </header>
     <p class="stats" data-testid="stream-stats">{describe(stats[key] ?? null)}</p>
@@ -153,8 +153,8 @@
     max-height: 60vh;
     padding: 8px 12px;
     overflow: auto;
-    border-bottom: 1px solid #1e1f22;
-    background: #111214;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-deep);
   }
   .thumbs {
     display: grid;
@@ -171,7 +171,7 @@
     width: 100%;
     max-height: 40vh;
     border-radius: 6px;
-    background: #000;
+    background: var(--media-bg);
     object-fit: contain;
   }
   .tile:not(.main) video {
@@ -181,20 +181,20 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
+    font-size: 0.75rem;
   }
   .badge {
     padding: 1px 5px;
     border-radius: 4px;
-    background: #f23f43;
-    color: #fff;
-    font-size: 10px;
+    background: var(--danger);
+    color: var(--text-on-accent);
+    font-size: 0.625rem;
     font-weight: 700;
   }
   .stats {
     margin: 0;
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
   }
   .actions {
     display: flex;
@@ -206,12 +206,12 @@
     padding: 3px 8px;
     border: 0;
     border-radius: 4px;
-    background: #4e5058;
-    color: #fff;
-    font-size: 11px;
+    background: var(--button-secondary-bg);
+    color: var(--text-on-accent);
+    font-size: 0.6875rem;
     cursor: pointer;
   }
   button.stop {
-    background: #da373c;
+    background: var(--danger);
   }
 </style>

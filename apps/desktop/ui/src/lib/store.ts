@@ -26,6 +26,9 @@ import type {
   InstanceSettingsPatch,
   InviteInfo,
   Message,
+  NotificationLevel,
+  NotificationScope,
+  NotificationSetting,
   OverwriteTarget,
   ProfilePatch,
   PurgeReport,
@@ -44,7 +47,10 @@ import type {
   TotpSetup,
   UploadTarget,
   User,
+  UserSettings,
+  UserSettingsPatch,
 } from "./api";
+import { appearance, isFontScale, setAppearance } from "./appearance";
 import { compareIds, displayName, formatBytes, latestId } from "./format";
 import { GatewayConnection } from "./gateway";
 import type { GatewayStatus } from "./gateway";
@@ -67,6 +73,33 @@ import {
   windowIsActive,
 } from "./notify";
 import type { NotificationPermissionState } from "./notify";
+import {
+  loadOutbox,
+  newOutboxKey,
+  outboxFull,
+  outboxStorageKey,
+  saveOutbox,
+} from "./outbox";
+import type { OutboxItem, OutboxTarget } from "./outbox";
+import {
+  DEFAULT_SETTINGS,
+  DEFAULT_UI,
+  MUTE_CHOICES,
+  applyPatch,
+  findSetting,
+  inheritedLevel,
+  isMuted,
+  isPresenceChoice,
+  mergePatches,
+  muteEnd,
+  nextMuteExpiry,
+  readSettings,
+  sameSettings,
+  shouldNotify,
+} from "./preferences";
+import type { Inherited, NotifyContext } from "./preferences";
+import { installPushToTalk } from "./pushToTalk";
+import type { PushToTalk } from "./pushToTalk";
 import {
   ADMINISTRATOR,
   ALL_PERMISSIONS,
@@ -149,7 +182,12 @@ export type VoiceState = {
   microphone: boolean;
   peers: Record<Id, PeerStatus>;
   canStream: boolean;
+  pttHeld: boolean;
 };
+
+export type EditRequest = { messageId: Id; nonce: number };
+
+export type PaletteChannel = Pick<Channel, "id" | "guild_id" | "name" | "kind">;
 
 export type VoicePresence = {
   guildId: Id;
@@ -371,6 +409,13 @@ export type AppState = {
   profileCard: ProfileCard | null;
   voice: VoiceState;
   gatewayStatus: GatewayStatus;
+  gatewayEverOnline: boolean;
+  settings: UserSettings;
+  settingsClock: number;
+  selfStatus: PresenceStatus;
+  outbox: OutboxItem[];
+  channelIndex: PaletteChannel[];
+  editRequest: EditRequest | null;
   error: string | null;
 };
 
@@ -420,6 +465,7 @@ function idleVoice(): VoiceState {
     microphone: false,
     peers: {},
     canStream: false,
+    pttHeld: false,
   };
 }
 
@@ -610,6 +656,13 @@ function initialState(): AppState {
     profileCard: null,
     voice: idleVoice(),
     gatewayStatus: "offline",
+    gatewayEverOnline: false,
+    settings: DEFAULT_SETTINGS,
+    settingsClock: nowSeconds(),
+    selfStatus: "online",
+    outbox: [],
+    channelIndex: [],
+    editRequest: null,
     error: null,
   };
 }
@@ -638,8 +691,52 @@ const ackFlights = new Map<string, { again: boolean }>();
 const ackTargets = new Map<string, Id>();
 let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
 let instanceEpoch = 0;
+let settingsConfirmed: UserSettings = DEFAULT_SETTINGS;
+let settingsInFlight = false;
+let settingsQueued: UserSettingsPatch | null = null;
+let settingsClockTimer: ReturnType<typeof setTimeout> | null = null;
+let pushToTalk: PushToTalk | null = null;
+let pendingPresence: PresenceStatus | null = null;
+let outboxKey: string | null = null;
+let outboxFlushing = false;
+let outboxAgain = false;
+let pendingReload: Promise<unknown> = Promise.resolve();
+let editNonce = 0;
+let restoreAttempts = 0;
+let outboxRetryTimer: ReturnType<typeof setTimeout> | null = null;
+const RESTORE_RETRY_MS: readonly number[] = [2_000, 4_000, 8_000, 15_000];
+const OUTBOX_RETRY_MS = 5_000;
+
+const SERVER_FAILURES: Readonly<Record<number, string>> = {
+  ...STATUS_MESSAGES,
+  400: "Demande refusée : données invalides",
+  401: "Authentification refusée",
+  409: "Conflit : l'élément a changé entre-temps, réessayez",
+};
+const DEVICE_FAILURES: Readonly<Record<string, string>> = {
+  NotAllowedError: "Accès refusé par le navigateur ou le système",
+  NotFoundError: "Aucun périphérique correspondant n'a été trouvé",
+  NotReadableError: "Périphérique indisponible : une autre application l'utilise peut-être",
+  OverconstrainedError: "Aucun périphérique ne correspond aux réglages demandés",
+  AbortError: "Opération interrompue",
+  SecurityError: "Opération refusée par le navigateur",
+};
 
 function describe(failure: unknown): string {
+  if (failure instanceof api.ApiError && failure.status >= 400 && failure.status !== api.UPLOAD_ABORTED) {
+    return (
+      SERVER_FAILURES[failure.status] ??
+      (failure.status >= 500
+        ? `Erreur du serveur (${failure.status}), réessayez plus tard`
+        : `Demande refusée par le serveur (${failure.status})`)
+    );
+  }
+  if (failure instanceof DOMException && DEVICE_FAILURES[failure.name] !== undefined) {
+    return DEVICE_FAILURES[failure.name];
+  }
+  if (failure instanceof TypeError) {
+    return "Serveur injoignable : vérifiez l'adresse et la connexion";
+  }
   if (failure instanceof Error && failure.message) {
     return failure.message;
   }
@@ -1500,6 +1597,11 @@ export function timeoutEnd(state: AppState, userId: Id): number | null {
   return until !== undefined && until * 1000 > Date.now() ? until : null;
 }
 
+function notificationAllowed(context: NotifyContext): boolean {
+  const { settings, selfStatus } = get(app);
+  return shouldNotify(settings, selfStatus, context, nowSeconds());
+}
+
 function announce(
   attentive: boolean,
   notification: { title: string; body: string; tag: string; onActivate: () => void },
@@ -1646,12 +1748,24 @@ function sendSignal(userId: Id, signal: VoiceSignal): void {
   gateway?.sendVoiceSignal(userId, signal);
 }
 
+function transmitting(state: AppState): boolean {
+  const { voice, settings } = state;
+  return (
+    !voice.muted &&
+    !voice.deafened &&
+    !voice.serverMuted &&
+    (!settings.ui.ptt_enabled || voice.pttHeld)
+  );
+}
+
 function applyLocalAudio(): void {
-  const { voice, voiceStates } = get(app);
+  const state = get(app);
+  const { voiceStates } = state;
   if (voiceConnection === null) {
     return;
   }
-  setMicrophoneEnabled(voiceConnection, !voice.muted && !voice.deafened && !voice.serverMuted);
+  setMicrophoneEnabled(voiceConnection, transmitting(state));
+  const { voice } = state;
   setPlaybackEnabled(voiceConnection, !voice.deafened && !voice.serverDeafened);
   if (voiceConnection.mode !== "p2p") {
     return;
@@ -1689,14 +1803,339 @@ function setSpeaking(userId: Id, speaking: boolean): void {
 }
 
 function reportOwnSpeech(speaking: boolean): void {
-  const { user, voice } = get(app);
+  const state = get(app);
+  const { user, voice } = state;
   if (user === null) {
     return;
   }
-  const audible =
-    speaking && voice.connected && !voice.muted && !voice.deafened && !voice.serverMuted;
+  const audible = speaking && voice.connected && transmitting(state);
   setSpeaking(user.id, audible);
   gateway?.sendSpeaking(audible);
+}
+
+function speechThreshold(): number {
+  return get(app).settings.ui.vad_threshold;
+}
+
+function setPushToTalkHeld(held: boolean): void {
+  if (get(app).voice.pttHeld === held) {
+    return;
+  }
+  app.update((state) => ({ ...state, voice: { ...state.voice, pttHeld: held } }));
+  applyLocalAudio();
+  if (!held) {
+    reportOwnSpeech(false);
+  }
+}
+
+function ensurePushToTalk(): void {
+  if (pushToTalk !== null || typeof window === "undefined") {
+    return;
+  }
+  pushToTalk = installPushToTalk({
+    enabled: () => {
+      const { settings, voice } = get(app);
+      return settings.ui.ptt_enabled && voice.connected;
+    },
+    key: () => get(app).settings.ui.ptt_key,
+    releaseMs: () => get(app).settings.ui.ptt_release_ms,
+    onChange: setPushToTalkHeld,
+  });
+}
+
+function removePushToTalk(): void {
+  pushToTalk?.uninstall();
+  pushToTalk = null;
+}
+
+function paletteChannel(channel: Channel): PaletteChannel {
+  return { id: channel.id, guild_id: channel.guild_id, name: channel.name, kind: channel.kind };
+}
+
+function indexChannels(guildId: Id, channels: Channel[]): void {
+  const texts = channels.filter((channel) => channel.kind === "text").map(paletteChannel);
+  app.update((state) => ({
+    ...state,
+    channelIndex: [...state.channelIndex.filter((entry) => entry.guild_id !== guildId), ...texts],
+  }));
+}
+
+function indexChannel(channel: Channel): void {
+  app.update((state) => {
+    const others = state.channelIndex.filter((entry) => entry.id !== channel.id);
+    return {
+      ...state,
+      channelIndex: channel.kind === "text" ? [...others, paletteChannel(channel)] : others,
+    };
+  });
+}
+
+function unindex(keep: (entry: PaletteChannel) => boolean): void {
+  app.update((state) => {
+    const channelIndex = state.channelIndex.filter(keep);
+    return channelIndex.length === state.channelIndex.length ? state : { ...state, channelIndex };
+  });
+}
+
+function trackChannelIndex(event: string, payload: Record<string, unknown>): void {
+  if (event === "CHANNEL_CREATE" || event === "CHANNEL_UPDATE") {
+    const channel = readChannel(payload);
+    if (channel !== null) {
+      indexChannel(channel);
+    }
+  } else if (event === "CHANNEL_DELETE") {
+    const channelId = text(payload.id);
+    if (channelId !== null) {
+      unindex((entry) => entry.id !== channelId);
+    }
+  } else if (event === "GUILD_DELETE") {
+    const guildId = text(payload.id);
+    if (guildId !== null) {
+      unindex((entry) => entry.guild_id !== guildId);
+    }
+  } else if (event === "GUILD_CREATE") {
+    const guildId = text(record(payload.guild)?.id);
+    if (guildId !== null) {
+      const channels = entries(payload.channels).flatMap((entry) => {
+        const channel = readChannel(record(entry) ?? {});
+        return channel === null ? [] : [channel];
+      });
+      indexChannels(guildId, channels);
+    }
+  }
+}
+
+function scheduleSettingsClock(settings: UserSettings): void {
+  if (settingsClockTimer !== null) {
+    clearTimeout(settingsClockTimer);
+    settingsClockTimer = null;
+  }
+  const now = nowSeconds();
+  const next = nextMuteExpiry(settings, now);
+  if (next === null) {
+    return;
+  }
+  const wait = Math.min((next - now) * 1000 + TIMEOUT_GRACE_MS, TIMER_MAX_MS);
+  settingsClockTimer = setTimeout(() => {
+    settingsClockTimer = null;
+    app.update((state) => ({ ...state, settingsClock: nowSeconds() }));
+    scheduleSettingsClock(get(app).settings);
+  }, wait);
+}
+
+function showSettings(settings: UserSettings): void {
+  if (get(app).user === null) {
+    return;
+  }
+  const before = get(app).settings;
+  app.update((state) => ({ ...state, settings, settingsClock: nowSeconds() }));
+  const scale = settings.ui.font_scale;
+  setAppearance({ theme: settings.ui.theme, fontScale: isFontScale(scale) ? scale : undefined });
+  if (!settings.ui.ptt_enabled || settings.ui.ptt_key !== before.ui.ptt_key) {
+    pushToTalk?.release();
+  }
+  applyLocalAudio();
+  scheduleSettingsClock(settings);
+}
+
+function receiveSettings(settings: UserSettings | null, fromReady: boolean): void {
+  if (settings === null || get(app).user === null) {
+    return;
+  }
+  settingsConfirmed = settings;
+  if (settingsInFlight || settingsQueued !== null) {
+    return;
+  }
+  if (fromReady && settings.ui.updated_at === null) {
+    const local = get(appearance);
+    if (local.theme !== DEFAULT_UI.theme || local.fontScale !== DEFAULT_UI.font_scale) {
+      app.update((state) => ({ ...state, settings }));
+      updateSettings({ ui: { theme: local.theme, font_scale: local.fontScale } });
+      return;
+    }
+  }
+  if (!sameSettings(settings, get(app).settings) || fromReady) {
+    showSettings(settings);
+  }
+}
+
+function settingsFailure(failure: unknown): string {
+  return explain(failure, {
+    400: "Préférence refusée par le serveur : valeur hors des limites",
+    403: "Réglage refusé : vous n'avez pas accès à ce salon",
+    404: "Réglage refusé : serveur ou salon introuvable",
+    422: "Préférence refusée par le serveur : valeur inconnue",
+    429: "Trop de modifications des préférences, réessayez dans une minute",
+  });
+}
+
+async function sendSettings(patch: UserSettingsPatch): Promise<void> {
+  settingsInFlight = true;
+  try {
+    const saved = readSettings(await api.updateUserSettings(patch));
+    if (saved !== null) {
+      settingsConfirmed = saved;
+    }
+  } catch (failure) {
+    settingsInFlight = false;
+    settingsQueued = null;
+    if (!sessionExpired(failure)) {
+      app.update((state) => ({ ...state, error: settingsFailure(failure) }));
+      showSettings(settingsConfirmed);
+    }
+    return;
+  }
+  const queued = settingsQueued;
+  settingsQueued = null;
+  if (queued !== null) {
+    await sendSettings(queued);
+    return;
+  }
+  settingsInFlight = false;
+  if (get(app).user !== null && !sameSettings(settingsConfirmed, get(app).settings)) {
+    showSettings(settingsConfirmed);
+  }
+}
+
+export function updateSettings(patch: UserSettingsPatch): void {
+  if (get(app).user === null) {
+    return;
+  }
+  showSettings(applyPatch(get(app).settings, patch));
+  if (settingsInFlight) {
+    settingsQueued = settingsQueued === null ? patch : mergePatches(settingsQueued, patch);
+    return;
+  }
+  void sendSettings(patch);
+}
+
+function channelGuild(state: AppState, channelId: Id): Id | null {
+  return (
+    state.channels.find((entry) => entry.id === channelId)?.guild_id ??
+    state.channelIndex.find((entry) => entry.id === channelId)?.guild_id ??
+    null
+  );
+}
+
+export function notificationTarget(
+  scope: NotificationScope,
+  scopeId: Id | null,
+): { scope: NotificationScope; scope_id: Id | null } {
+  return { scope, scope_id: scope === "global" ? null : scopeId };
+}
+
+export function notificationSetting(
+  state: AppState,
+  scope: NotificationScope,
+  scopeId: Id | null,
+): NotificationSetting | null {
+  return findSetting(state.settings, scope, notificationTarget(scope, scopeId).scope_id);
+}
+
+export function inheritedNotificationLevel(
+  state: AppState,
+  scope: NotificationScope,
+  scopeId: Id | null,
+): Inherited {
+  const guildId = scope === "channel" && scopeId !== null ? channelGuild(state, scopeId) : null;
+  return inheritedLevel(state.settings, scope, guildId);
+}
+
+export function scopeMuted(state: AppState, scope: NotificationScope, scopeId: Id | null): boolean {
+  return isMuted(notificationSetting(state, scope, scopeId), state.settingsClock);
+}
+
+function changeNotification(
+  scope: NotificationScope,
+  scopeId: Id | null,
+  change: Partial<Pick<NotificationSetting, "level" | "muted_until" | "suppress_everyone">>,
+): void {
+  const state = get(app);
+  const target = notificationTarget(scope, scopeId);
+  if (target.scope !== "global" && target.scope_id === null) {
+    return;
+  }
+  const current = findSetting(state.settings, target.scope, target.scope_id);
+  const inherited = inheritedNotificationLevel(state, scope, scopeId);
+  const base: NotificationSetting = current ?? {
+    ...target,
+    level: inherited.level,
+    muted_until: null,
+    suppress_everyone: inherited.suppress,
+  };
+  updateSettings({ notifications: [{ ...base, ...change, ...target }] });
+}
+
+export function setNotificationLevel(
+  scope: NotificationScope,
+  scopeId: Id | null,
+  level: NotificationLevel | "default",
+): void {
+  const target = notificationTarget(scope, scopeId);
+  if (level !== "default") {
+    changeNotification(scope, scopeId, { level });
+    return;
+  }
+  if (findSetting(get(app).settings, target.scope, target.scope_id) !== null) {
+    updateSettings({ reset: [target] });
+  }
+}
+
+export function muteNotifications(scope: NotificationScope, scopeId: Id | null, choice: string): void {
+  const picked = MUTE_CHOICES.find((entry) => entry.id === choice);
+  if (picked !== undefined) {
+    changeNotification(scope, scopeId, { muted_until: muteEnd(picked, nowSeconds()) });
+  }
+}
+
+export function unmuteNotifications(scope: NotificationScope, scopeId: Id | null): void {
+  if (notificationSetting(get(app), scope, scopeId) !== null) {
+    changeNotification(scope, scopeId, { muted_until: null });
+  }
+}
+
+export function setSuppressEveryone(
+  scope: NotificationScope,
+  scopeId: Id | null,
+  suppress: boolean,
+): void {
+  changeNotification(scope, scopeId, { suppress_everyone: suppress });
+}
+
+export function chooseAppearance(change: { theme?: "dark" | "light"; fontScale?: number }): void {
+  if (get(app).user === null) {
+    setAppearance({
+      theme: change.theme,
+      fontScale: isFontScale(change.fontScale) ? change.fontScale : undefined,
+    });
+    return;
+  }
+  const ui: api.UiSettingsPatch = {};
+  if (change.theme !== undefined && change.theme !== get(app).settings.ui.theme) {
+    ui.theme = change.theme;
+  }
+  if (
+    isFontScale(change.fontScale) &&
+    change.fontScale !== get(app).settings.ui.font_scale
+  ) {
+    ui.font_scale = change.fontScale;
+  }
+  if (Object.keys(ui).length > 0) {
+    updateSettings({ ui });
+  }
+}
+
+export function setPresenceStatus(status: PresenceStatus): void {
+  const user = get(app).user;
+  if (user === null || get(app).selfStatus === status) {
+    return;
+  }
+  app.update((state) => ({
+    ...state,
+    selfStatus: status,
+    presences: { ...state.presences, [user.id]: status },
+  }));
+  pendingPresence = gateway?.sendPresence(status) === true ? null : status;
 }
 
 function applyReady(payload: Record<string, unknown>): void {
@@ -1708,7 +2147,14 @@ function applyReady(payload: Record<string, unknown>): void {
     }
   }
   const voiceStates = readVoiceStates(payload.voice_states);
-  const isInstanceAdmin = record(payload.user)?.is_instance_admin === true;
+  const self = record(payload.user);
+  const isInstanceAdmin = self?.is_instance_admin === true;
+  const announced = isPresenceChoice(self?.status) ? self.status : "online";
+  const chosen = pendingPresence ?? announced;
+  const channelIndex = entries(payload.channels).flatMap((entry) => {
+    const channel = readChannel(record(entry) ?? {});
+    return channel === null || channel.kind !== "text" ? [] : [paletteChannel(channel)];
+  });
   app.update((state) => {
     const merged = { ...presences };
     for (const relation of state.relationships) {
@@ -1717,6 +2163,9 @@ function applyReady(payload: Record<string, unknown>): void {
         merged[relation.user.id] = known;
       }
     }
+    if (state.user !== null) {
+      merged[state.user.id] = chosen;
+    }
     return {
       ...state,
       presences: merged,
@@ -1724,8 +2173,22 @@ function applyReady(payload: Record<string, unknown>): void {
       speaking: {},
       typing: {},
       isInstanceAdmin,
+      selfStatus: chosen,
+      channelIndex,
     };
   });
+  if (pendingPresence !== null && gateway?.sendPresence(pendingPresence)) {
+    pendingPresence = null;
+  }
+  const settings = readSettings(payload.settings);
+  if (settings === null) {
+    void api
+      .getUserSettings()
+      .then((fetched) => receiveSettings(readSettings(fetched), true))
+      .catch(() => undefined);
+  } else {
+    receiveSettings(settings, true);
+  }
   if (!Array.isArray(payload.read_states)) {
     scheduleReadStateRefresh();
     return;
@@ -1966,7 +2429,9 @@ async function enterVoice(guildId: Id, channelId: Id, flags: VoiceFlags): Promis
       voice: { ...idleVoice(), ...flags, mode: server.mode, canStream: state.voice.canStream },
     };
   });
-  const { userVolumes, audioInputId, audioOutputId, user } = get(app);
+  const joiningState = get(app);
+  const { userVolumes, audioInputId, audioOutputId, user } = joiningState;
+  const ownPresence = user === null ? undefined : joiningState.voiceStates[user.id];
   let connection: VoiceConnection;
   try {
     connection = await joinVoice({
@@ -1978,6 +2443,11 @@ async function enterVoice(guildId: Id, channelId: Id, flags: VoiceFlags): Promis
       volumes: volumeGains(userVolumes),
       inputDeviceId: audioInputId,
       outputDeviceId: audioOutputId,
+      microphoneEnabled:
+        !flags.muted &&
+        !flags.deafened &&
+        ownPresence?.serverMuted !== true &&
+        !joiningState.settings.ui.ptt_enabled,
       sendSignal,
       onPeerStatus: setPeerStatus,
       onLinkStatus: (status) => setLinkStatus(epoch, status),
@@ -2028,10 +2498,11 @@ async function enterVoice(guildId: Id, channelId: Id, flags: VoiceFlags): Promis
       microphone,
       peers: state.voice.peers,
       canStream: state.voice.canStream,
+      pttHeld: false,
     },
   }));
   void refreshStreamPermission();
-  speakingMonitor = watchSpeaking(connection.microphone, reportOwnSpeech);
+  speakingMonitor = watchSpeaking(connection.microphone, reportOwnSpeech, speechThreshold);
   const queued = pendingSignals ?? [];
   pendingSignals = null;
   for (const [userId, signal] of queued) {
@@ -2046,6 +2517,13 @@ async function enterVoice(guildId: Id, channelId: Id, flags: VoiceFlags): Promis
   if (connection.mode === "sfu") {
     for (const [userId, presence] of Object.entries(voiceStates)) {
       if (presence.channelId === server.channel_id && userId !== ownId) {
+        addVoiceParticipant(connection, userId);
+      }
+    }
+  } else {
+    const linked = new Set(voicePeerIds(connection));
+    for (const [userId, presence] of Object.entries(voiceStates)) {
+      if (presence.channelId === server.channel_id && userId !== ownId && !linked.has(userId)) {
         addVoiceParticipant(connection, userId);
       }
     }
@@ -2114,6 +2592,20 @@ function dropSession(error: string | null): void {
   gateway = null;
   stopTimers();
   resetVoice();
+  removePushToTalk();
+  if (settingsClockTimer !== null) {
+    clearTimeout(settingsClockTimer);
+    settingsClockTimer = null;
+  }
+  settingsConfirmed = DEFAULT_SETTINGS;
+  settingsInFlight = false;
+  settingsQueued = null;
+  pendingPresence = null;
+  outboxKey = null;
+  if (outboxRetryTimer !== null) {
+    clearTimeout(outboxRetryTimer);
+    outboxRetryTimer = null;
+  }
   api.configure({ token: null });
   remember(TOKEN_KEY, null);
   app.update((state) => ({
@@ -2409,6 +2901,9 @@ function applyDmMessage(payload: Record<string, unknown>): void {
     requestAck("dm", channel.id);
     return;
   }
+  if (!notificationAllowed({ kind: "dm" })) {
+    return;
+  }
   const state = get(app);
   const author = displayName(findUser(state, message.author_id), message.author_id);
   announce(false, {
@@ -2560,16 +3055,33 @@ function applyMessageCreate(payload: Record<string, unknown>): void {
   }
   if (mentioned === null) {
     scheduleReadStateRefresh();
-    return;
   }
-  if (!mentioned) {
+  const selfId = before.user?.id;
+  const personal = (message.mentions ?? []).some((user) => user.id === selfId);
+  const everyone = message.mention_everyone === true;
+  const roles = message.mention_roles ?? [];
+  const held = selfId === undefined ? [] : (before.memberRoles[selfId] ?? []);
+  const role =
+    roles.length > 0 &&
+    guildId !== null &&
+    guildId === before.activeGuildId &&
+    roles.some((roleId) => held.includes(roleId));
+  const context: NotifyContext = { kind: "channel", guildId, channelId, personal, role, everyone };
+  if (!notificationAllowed(context)) {
     return;
   }
   const state = get(app);
   const author = displayName(findUser(state, message.author_id), message.author_id);
-  const channel = state.channels.find((entry) => entry.id === channelId);
+  const channel =
+    state.channels.find((entry) => entry.id === channelId) ??
+    state.channelIndex.find((entry) => entry.id === channelId);
   announce(false, {
-    title: channel === undefined ? `${author} vous a mentionné` : `${author} dans #${channel.name}`,
+    title:
+      channel !== undefined
+        ? `${author} dans #${channel.name}`
+        : personal || role || everyone
+          ? `${author} vous a mentionné`
+          : `Nouveau message de ${author}`,
     body: messageExcerpt(state, message, NOTIFICATION_EXCERPT),
     tag: `rcord-mention-${channelId}`,
     onActivate: () => void revealMessage(guildId, channelId, message.id),
@@ -2995,10 +3507,14 @@ function applyDispatch(event: string, data: unknown): void {
   }
   const payload = data as Record<string, unknown>;
   const id = text(payload.id);
+  trackChannelIndex(event, payload);
   if (event === "READY") {
     applyReady(payload);
     restoreVoice();
     void run(loadSocial);
+    scheduleOutboxFlush();
+  } else if (event === "USER_SETTINGS_UPDATE") {
+    receiveSettings(readSettings(payload), false);
   } else if (event === "GUILD_UPDATE") {
     const guild = readGuild(payload);
     if (guild !== null) {
@@ -3043,6 +3559,7 @@ function applyDispatch(event: string, data: unknown): void {
     }
   } else if (event === "RESUMED") {
     restoreVoice();
+    scheduleOutboxFlush();
   } else if (event === "VOICE_STATE_UPDATE") {
     applyVoiceState(payload);
   } else if (event === "VOICE_MODE_UPDATE") {
@@ -3123,10 +3640,14 @@ function applyDispatch(event: string, data: unknown): void {
       return;
     }
     const [userId, status] = parsed;
-    app.update((state) => ({
-      ...state,
-      presences: { ...state.presences, [userId]: status },
-    }));
+    app.update((state) => {
+      const own = state.user?.id === userId && pendingPresence === null;
+      return {
+        ...state,
+        presences: { ...state.presences, [userId]: status },
+        selfStatus: own ? status : state.selfStatus,
+      };
+    });
   }
 }
 
@@ -3134,7 +3655,11 @@ function trackGateway(status: GatewayStatus): void {
   if (status !== "online" && voiceConnection !== null) {
     voiceStale = true;
   }
-  app.update((state) => ({ ...state, gatewayStatus: status }));
+  app.update((state) => ({
+    ...state,
+    gatewayStatus: status,
+    gatewayEverOnline: state.gatewayEverOnline || status === "online",
+  }));
 }
 
 function openGateway(token: string): void {
@@ -3142,7 +3667,9 @@ function openGateway(token: string): void {
   gateway = new GatewayConnection(api.gatewayUrl(), token, {
     onStatus: trackGateway,
     onDispatch: applyDispatch,
-    onSessionReplaced: () => void run(reloadState),
+    onSessionReplaced: () => {
+      pendingReload = run(reloadState);
+    },
     onFatal: (reason) => dropSession(reason),
   });
   gateway.connect();
@@ -3226,6 +3753,7 @@ async function syncGuild(guildId: Id, preferredChannelId: Id | null): Promise<vo
     api.listMemberRoles(guildId),
     api.listTimeouts(guildId),
   ]);
+  indexChannels(guildId, channels);
   if (get(app).activeGuildId !== guildId) {
     return;
   }
@@ -3388,6 +3916,8 @@ async function loadOlder(channelId: Id): Promise<boolean> {
 async function startSession(token: string, user: User): Promise<void> {
   remember(TOKEN_KEY, token);
   installAudioUnlock();
+  outboxKey = outboxStorageKey(api.getBaseUrl(), user.id);
+  const outbox = loadOutbox(outboxKey);
   app.update((state) => ({
     ...state,
     token,
@@ -3395,13 +3925,17 @@ async function startSession(token: string, user: User): Promise<void> {
     error: null,
     mfaChallenge: null,
     presences: { ...state.presences, [user.id]: "online" },
+    outbox,
   }));
+  ensurePushToTalk();
   openGateway(token);
   void api
     .getAccount()
     .then(applyAccount)
     .catch(() => undefined);
-  await Promise.all([loadGuilds(), loadSocial()]);
+  const loading = Promise.all([loadGuilds(), loadSocial()]);
+  pendingReload = loading.catch(() => undefined);
+  await loading;
 }
 
 function applyAccount(account: Account): void {
@@ -3476,10 +4010,43 @@ export function restoreSession(): Promise<void> {
   }
   api.configure({ token: storedToken });
   app.update((state) => ({ ...state, token: storedToken }));
-  return run(async () => {
+  restoreAttempts = 0;
+  return resumeStoredSession(storedToken, api.getBaseUrl());
+}
+
+function stillRestoring(storedToken: string, baseUrl: string): boolean {
+  return (
+    get(app).user === null &&
+    recall(TOKEN_KEY) === storedToken &&
+    api.getToken() === storedToken &&
+    api.getBaseUrl() === baseUrl
+  );
+}
+
+async function resumeStoredSession(storedToken: string, baseUrl: string): Promise<void> {
+  try {
     const user = await api.me();
+    restoreAttempts = 0;
     await startSession(storedToken, user);
-  }).then(() => undefined);
+  } catch (failure) {
+    if (failure instanceof api.UnreachableError && stillRestoring(storedToken, baseUrl)) {
+      const wait = RESTORE_RETRY_MS[Math.min(restoreAttempts, RESTORE_RETRY_MS.length - 1)];
+      restoreAttempts += 1;
+      app.update((state) => ({
+        ...state,
+        error: "Serveur injoignable : nouvelle tentative de connexion automatique dans quelques secondes",
+      }));
+      setTimeout(() => {
+        if (stillRestoring(storedToken, baseUrl)) {
+          void resumeStoredSession(storedToken, baseUrl);
+        }
+      }, wait);
+      return;
+    }
+    if (!sessionExpired(failure)) {
+      app.update((state) => ({ ...state, error: describe(failure) }));
+    }
+  }
 }
 
 export async function signIn(
@@ -3557,7 +4124,12 @@ export async function addGuild(name: string): Promise<boolean> {
 
 export async function acceptInvite(code: string): Promise<boolean> {
   const outcome = await run(async () => {
-    const invite = await api.joinInvite(code);
+    const invite = await api.joinInvite(code).catch((failure: unknown) => {
+      if (failure instanceof api.ApiError && (failure.status === 404 || failure.status === 410)) {
+        throw new Error("Invitation introuvable ou expirée");
+      }
+      throw failure;
+    });
     const guilds = await api.listGuilds();
     app.update((state) => ({ ...state, guilds }));
     await openGuild(invite.guild_id);
@@ -3915,6 +4487,77 @@ export async function markChannelRead(): Promise<void> {
   await sendAck("channel", channelId);
 }
 
+function pendingRead(mark: ReadMark | undefined): boolean {
+  return mark !== undefined && (isUnread(mark) || mark.mentionCount > 0 || mark.unreadCount > 0);
+}
+
+export function markOpenConversationRead(): boolean {
+  const state = get(app);
+  if (state.user === null) {
+    return false;
+  }
+  if (state.mode === "guild" && state.activeChannelId !== null) {
+    if (!pendingRead(state.readStates[state.activeChannelId]) && state.unreadMarkerId === null) {
+      return false;
+    }
+    void markChannelRead();
+    return true;
+  }
+  if (state.mode === "home" && state.activeDmId !== null) {
+    if (!pendingRead(state.readStates[state.activeDmId]) && state.dmUnreadMarkerId === null) {
+      return false;
+    }
+    void markDmRead();
+    return true;
+  }
+  return false;
+}
+
+export function editLastMessage(kind: ConversationKind): boolean {
+  const state = get(app);
+  const selfId = state.user?.id;
+  if (selfId === undefined) {
+    return false;
+  }
+  const listed: Array<{ id: Id; author_id: Id }> =
+    kind === "channel"
+      ? state.mode === "guild"
+        ? state.messages.filter((message) => message.channel_id === state.activeChannelId)
+        : []
+      : state.mode === "home"
+        ? state.dmMessages.filter((message) => message.dm_id === state.activeDmId)
+        : [];
+  const own = [...listed].reverse().find((message) => message.author_id === selfId);
+  if (own === undefined) {
+    return false;
+  }
+  editNonce += 1;
+  const nonce = editNonce;
+  app.update((current) => ({ ...current, editRequest: { messageId: own.id, nonce } }));
+  return true;
+}
+
+export function settleEditRequest(nonce: number): void {
+  app.update((state) =>
+    state.editRequest?.nonce === nonce ? { ...state, editRequest: null } : state,
+  );
+}
+
+export async function goToChannel(guildId: Id, channelId: Id): Promise<void> {
+  const state = get(app);
+  if (!state.guilds.some((guild) => guild.id === guildId)) {
+    return;
+  }
+  if (state.activeGuildId !== guildId || state.channels.length === 0) {
+    await run(() => openGuild(guildId, channelId));
+    return;
+  }
+  if (state.mode !== "guild") {
+    app.update((current) => ({ ...current, mode: "guild", profileCard: null }));
+  }
+  await selectChannel(channelId);
+}
+
 export function notifyTyping(): void {
   const channelId = get(app).activeChannelId;
   if (channelId !== null) {
@@ -4051,31 +4694,284 @@ function withOwnMessage(
   };
 }
 
+function showChannelMessage(channelId: Id, replyId: Id | null, message: Message): void {
+  app.update((state) => {
+    const known = state.messages.some((existing) => existing.id === message.id);
+    const replyTo = replyId !== null && state.replyTo?.id === replyId ? null : state.replyTo;
+    const readStates = withOwnMessage(state, channelId, channelGuild(state, channelId), message.id);
+    if (state.activeChannelId !== channelId || known || state.newerAvailable) {
+      return { ...state, replyTo, readStates };
+    }
+    return { ...state, replyTo, readStates, messages: [...state.messages, message] };
+  });
+  const { newerAvailable, activeChannelId } = get(app);
+  if (newerAvailable && activeChannelId === channelId) {
+    void run(() => openChannel(channelId));
+  }
+}
+
+function showDirectMessage(dmId: Id, replyId: Id | null, message: DmMessage): void {
+  app.update((state) => {
+    const known = state.dmMessages.some((existing) => existing.id === message.id);
+    const dmReplyTo =
+      replyId !== null && state.dmReplyTo?.id === replyId ? null : state.dmReplyTo;
+    const readStates = withOwnMessage(state, dmId, null, message.id);
+    if (state.activeDmId !== dmId || known || state.dmNewerAvailable) {
+      return { ...state, dmReplyTo, readStates };
+    }
+    return { ...state, dmReplyTo, readStates, dmMessages: [...state.dmMessages, message] };
+  });
+  const { dmNewerAvailable, dms, activeDmId } = get(app);
+  const channel = dms.find((entry) => entry.id === dmId);
+  if (dmNewerAvailable && channel !== undefined && activeDmId === dmId) {
+    void run(() => openDm(channel));
+  }
+}
+
+function outboxPending(state: AppState): boolean {
+  return state.outbox.some((item) => item.status !== "failed");
+}
+
+function persistOutbox(): void {
+  if (outboxKey !== null) {
+    saveOutbox(outboxKey, get(app).outbox);
+  }
+}
+
+function updateOutbox(transform: (items: OutboxItem[]) => OutboxItem[]): void {
+  app.update((state) => ({ ...state, outbox: transform(state.outbox) }));
+  persistOutbox();
+}
+
+function patchOutboxItem(key: string, change: Partial<OutboxItem>): void {
+  updateOutbox((items) => items.map((item) => (item.key === key ? { ...item, ...change } : item)));
+}
+
+function conversationAnchor(state: AppState, target: OutboxTarget): Id | null {
+  const listed: Array<{ id: Id }> =
+    target.kind === "channel"
+      ? state.activeChannelId === target.id
+        ? state.messages
+        : []
+      : state.activeDmId === target.id
+        ? state.dmMessages
+        : [];
+  return latestId(state.readStates[target.id]?.lastMessageId ?? null, listed[listed.length - 1]?.id ?? null);
+}
+
+function queueMessage(
+  target: OutboxTarget,
+  body: string,
+  text: string,
+  replyId: Id | null,
+  attachmentIds: Id[],
+  uncertain: boolean,
+  anchor: Id | null,
+): boolean {
+  const state = get(app);
+  if (outboxFull(state.outbox)) {
+    app.update((current) => ({
+      ...current,
+      error: "Trop de messages en attente de réseau : attendez la reconnexion avant d'en écrire d'autres",
+    }));
+    return false;
+  }
+  const item: OutboxItem = {
+    key: newOutboxKey(),
+    target,
+    body,
+    text,
+    replyId,
+    attachmentIds,
+    anchor,
+    uncertain,
+    status: "waiting",
+    error: null,
+    createdAt: Date.now(),
+  };
+  app.update((current) => ({
+    ...current,
+    replyTo: target.kind === "channel" && replyId !== null && current.replyTo?.id === replyId ? null : current.replyTo,
+    dmReplyTo: target.kind === "dm" && replyId !== null && current.dmReplyTo?.id === replyId ? null : current.dmReplyTo,
+  }));
+  updateOutbox((items) => [...items, item]);
+  return true;
+}
+
+async function deliverOutboxItem(item: OutboxItem, claimed: Set<Id>): Promise<"delivered" | "offline" | string> {
+  const selfId = get(app).user?.id;
+  const cursor = item.anchor === null ? {} : { after: item.anchor };
+  const matches = (message: { id: Id; author_id: Id; content: string }): boolean =>
+    message.author_id === selfId &&
+    message.content.trim() === item.body.trim() &&
+    !claimed.has(message.id) &&
+    (item.anchor === null || compareIds(message.id, item.anchor) > 0);
+  try {
+    if (item.target.kind === "channel") {
+      const channelId = item.target.id;
+      if (item.uncertain) {
+        const found = (await api.listMessages(channelId, cursor, HISTORY_PAGE)).find(matches);
+        if (found !== undefined) {
+          claimed.add(found.id);
+          showChannelMessage(channelId, item.replyId, found);
+          return "delivered";
+        }
+      }
+      const sent = await api.sendMessage(channelId, item.body, item.replyId, item.attachmentIds);
+      claimed.add(sent.id);
+      showChannelMessage(channelId, item.replyId, sent);
+      return "delivered";
+    }
+    const dmId = item.target.id;
+    if (item.uncertain) {
+      const found = (await api.listDmMessages(dmId, cursor, HISTORY_PAGE)).find(matches);
+      if (found !== undefined) {
+        claimed.add(found.id);
+        showDirectMessage(dmId, item.replyId, found);
+        return "delivered";
+      }
+    }
+    const sent = await api.sendDmMessage(dmId, item.body, item.replyId, item.attachmentIds);
+    claimed.add(sent.id);
+    showDirectMessage(dmId, item.replyId, sent);
+    return "delivered";
+  } catch (failure) {
+    if (failure instanceof api.UnreachableError) {
+      return "offline";
+    }
+    if (sessionExpired(failure)) {
+      return SESSION_EXPIRED;
+    }
+    return describe(failure);
+  }
+}
+
+async function drainOutbox(): Promise<void> {
+  const claimed = new Set<Id>();
+  for (;;) {
+    const state = get(app);
+    const item = state.outbox.find((entry) => entry.status !== "failed");
+    if (state.user === null || item === undefined || item.status !== "waiting") {
+      return;
+    }
+    const key = item.key;
+    patchOutboxItem(key, { status: "sending", error: null });
+    const outcome = await deliverOutboxItem(item, claimed);
+    if (get(app).user === null) {
+      return;
+    }
+    if (outcome === "delivered") {
+      updateOutbox((items) => items.filter((entry) => entry.key !== key));
+      continue;
+    }
+    if (outcome === "offline") {
+      patchOutboxItem(key, { status: "waiting", uncertain: true });
+      retryOutboxSoon();
+      return;
+    }
+    patchOutboxItem(key, { status: "failed", error: outcome, uncertain: false });
+    return;
+  }
+}
+
+async function flushOutbox(): Promise<void> {
+  if (outboxFlushing) {
+    outboxAgain = true;
+    return;
+  }
+  outboxFlushing = true;
+  try {
+    do {
+      outboxAgain = false;
+      await drainOutbox();
+    } while (outboxAgain);
+  } finally {
+    outboxFlushing = false;
+  }
+}
+
+function retryOutboxSoon(): void {
+  if (outboxRetryTimer !== null) {
+    return;
+  }
+  outboxRetryTimer = setTimeout(() => {
+    outboxRetryTimer = null;
+    const state = get(app);
+    if (state.user !== null && state.gatewayStatus === "online" && outboxPending(state)) {
+      void flushOutbox();
+    }
+  }, OUTBOX_RETRY_MS);
+}
+
+function scheduleOutboxFlush(): void {
+  setTimeout(() => {
+    void pendingReload
+      .catch(() => undefined)
+      .then(() => {
+        const state = get(app);
+        if (state.outbox.length > 0 && state.gatewayStatus === "online") {
+          void flushOutbox();
+        }
+      });
+  }, 0);
+}
+
+export function retryOutboxItem(key: string): void {
+  const item = get(app).outbox.find((entry) => entry.key === key);
+  if (item === undefined || item.status === "sending") {
+    return;
+  }
+  if (item.status === "failed") {
+    patchOutboxItem(key, { status: "waiting", error: null });
+  }
+  void flushOutbox();
+}
+
+export function cancelOutboxItem(key: string): void {
+  const item = get(app).outbox.find((entry) => entry.key === key);
+  if (item === undefined || item.status === "sending") {
+    return;
+  }
+  updateOutbox((items) => items.filter((entry) => entry.key !== key));
+  if (get(app).gatewayStatus === "online") {
+    void flushOutbox();
+  }
+}
+
 export async function postMessage(content: string, attachmentIds: Id[] = []): Promise<boolean> {
-  const { activeChannelId: channelId, replyTo } = get(app);
-  const body = tokenizeMentions(content.trim(), mentionDirectory(get(app)));
+  const state = get(app);
+  const { activeChannelId: channelId, replyTo } = state;
+  const text = content.trim();
+  const body = tokenizeMentions(text, mentionDirectory(state));
   if (channelId === null || (body === "" && attachmentIds.length === 0)) {
     return false;
   }
   const replyId = replyTo !== null && replyTo.channel_id === channelId ? replyTo.id : null;
-  const outcome = await run(async () => {
-    const message = await api.sendMessage(channelId, body, replyId, attachmentIds);
-    app.update((state) => {
-      const known = state.messages.some((existing) => existing.id === message.id);
-      const replyTo = state.replyTo?.id === replyId ? null : state.replyTo;
-      const readStates = withOwnMessage(state, channelId, state.activeGuildId, message.id);
-      if (state.activeChannelId !== channelId || known || state.newerAvailable) {
-        return { ...state, replyTo, readStates };
-      }
-      return { ...state, replyTo, readStates, messages: [...state.messages, message] };
-    });
-    const { newerAvailable, activeChannelId } = get(app);
-    if (newerAvailable && activeChannelId === channelId) {
-      await openChannel(channelId);
+  const target: OutboxTarget = { kind: "channel", id: channelId, guildId: state.activeGuildId };
+  const anchor = conversationAnchor(state, target);
+  if (state.gatewayStatus !== "online" || outboxPending(state)) {
+    const queued = queueMessage(target, body, text, replyId, attachmentIds, false, anchor);
+    if (queued && state.gatewayStatus === "online") {
+      void flushOutbox();
     }
-    return true;
-  });
-  return outcome === true;
+    return queued;
+  }
+  let message: Message;
+  try {
+    message = await api.sendMessage(channelId, body, replyId, attachmentIds);
+  } catch (failure) {
+    if (failure instanceof api.UnreachableError) {
+      const queued = queueMessage(target, body, text, replyId, attachmentIds, true, anchor);
+      retryOutboxSoon();
+      return queued;
+    }
+    if (!sessionExpired(failure)) {
+      app.update((current) => ({ ...current, error: describe(failure) }));
+    }
+    return false;
+  }
+  showChannelMessage(channelId, replyId, message);
+  return true;
 }
 
 export async function reviseMessage(messageId: Id, content: string): Promise<boolean> {
@@ -4357,31 +5253,39 @@ export async function postDirectMessage(
   content: string,
   attachmentIds: Id[] = [],
 ): Promise<boolean> {
-  const { activeDmId: dmId, dmReplyTo } = get(app);
-  const body = tokenizeMentions(content.trim(), dmMentionDirectory(get(app)));
+  const state = get(app);
+  const { activeDmId: dmId, dmReplyTo } = state;
+  const text = content.trim();
+  const body = tokenizeMentions(text, dmMentionDirectory(state));
   if (dmId === null || (body === "" && attachmentIds.length === 0)) {
     return false;
   }
   const replyId = dmReplyTo !== null && dmReplyTo.dm_id === dmId ? dmReplyTo.id : null;
-  const outcome = await run(async () => {
-    const message = await api.sendDmMessage(dmId, body, replyId, attachmentIds);
-    app.update((state) => {
-      const known = state.dmMessages.some((existing) => existing.id === message.id);
-      const dmReplyTo = state.dmReplyTo?.id === replyId ? null : state.dmReplyTo;
-      const readStates = withOwnMessage(state, dmId, null, message.id);
-      if (state.activeDmId !== dmId || known || state.dmNewerAvailable) {
-        return { ...state, dmReplyTo, readStates };
-      }
-      return { ...state, dmReplyTo, readStates, dmMessages: [...state.dmMessages, message] };
-    });
-    const { dmNewerAvailable, dms } = get(app);
-    const channel = dms.find((entry) => entry.id === dmId);
-    if (dmNewerAvailable && channel !== undefined && get(app).activeDmId === dmId) {
-      await openDm(channel);
+  const target: OutboxTarget = { kind: "dm", id: dmId };
+  const anchor = conversationAnchor(state, target);
+  if (state.gatewayStatus !== "online" || outboxPending(state)) {
+    const queued = queueMessage(target, body, text, replyId, attachmentIds, false, anchor);
+    if (queued && state.gatewayStatus === "online") {
+      void flushOutbox();
     }
-    return true;
-  });
-  return outcome === true;
+    return queued;
+  }
+  let message: DmMessage;
+  try {
+    message = await api.sendDmMessage(dmId, body, replyId, attachmentIds);
+  } catch (failure) {
+    if (failure instanceof api.UnreachableError) {
+      const queued = queueMessage(target, body, text, replyId, attachmentIds, true, anchor);
+      retryOutboxSoon();
+      return queued;
+    }
+    if (!sessionExpired(failure)) {
+      app.update((current) => ({ ...current, error: describe(failure) }));
+    }
+    return false;
+  }
+  showDirectMessage(dmId, replyId, message);
+  return true;
 }
 
 export async function reviseDirectMessage(messageId: Id, content: string): Promise<boolean> {
@@ -4849,7 +5753,7 @@ function forgetWatched(state: AppState, gone: WatchedStream[]): AppState {
 
 function shareFailure(failure: unknown): string {
   if (failure instanceof api.ApiError && failure.status === 403) {
-    return "Vous n'avez pas la permission de diffuser de la vidéo dans ce salon (STREAM)";
+    return "Vous n'avez pas la permission de diffuser de la vidéo dans ce salon (permission « Partager son écran »)";
   }
   if (failure instanceof DOMException && failure.name === "NotAllowedError") {
     return "Capture refusée par le navigateur";
@@ -5748,7 +6652,7 @@ export async function chooseAudioInput(deviceId: string | null): Promise<void> {
     return;
   }
   stopSpeakingMonitor();
-  speakingMonitor = watchSpeaking(stream, reportOwnSpeech);
+  speakingMonitor = watchSpeaking(stream, reportOwnSpeech, speechThreshold);
   app.update((state) => ({ ...state, voice: { ...state.voice, microphone: true } }));
   applyLocalAudio();
 }

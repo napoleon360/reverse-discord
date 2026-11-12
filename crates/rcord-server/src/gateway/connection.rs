@@ -4,7 +4,7 @@ use crate::state::AppState;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
-use rcord_db::repos::{channels, friends, guilds, instance, sessions, users};
+use rcord_db::repos::{channels, friends, guilds, instance, preferences, sessions, users};
 use rcord_proto::gateway::{
     GatewayFrame, Identify, Opcode, PresenceStatus, ReadyEvent, ReadyUser, Resume, VoiceSignal,
     VoiceSignalEvent, VoiceSignalRequest, VoiceStateUpdate, CLOSE_HEARTBEAT_TIMEOUT,
@@ -223,6 +223,9 @@ async fn identify(
         .ok()
         .flatten()
         .is_some_and(|flags| flags.is_instance_admin);
+    let settings = preferences::settings(&state.db.pool, user_id)
+        .await
+        .unwrap_or_default();
     let ready = ReadyEvent {
         session_id: session_id.clone(),
         resume_gateway_url: "/gateway".into(),
@@ -230,12 +233,14 @@ async fn identify(
             id: user.id,
             username: user.username,
             is_instance_admin,
+            status: presence::visible(user_id),
         },
         presences: presence::snapshot(&snapshot.members),
         voice_states: state.voice.snapshot(&guild_ids),
         guilds: snapshot.guilds,
         channels: snapshot.channels,
         read_states,
+        settings,
     };
     resume::record(
         &session_id,

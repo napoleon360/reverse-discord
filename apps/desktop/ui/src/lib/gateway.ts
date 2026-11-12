@@ -20,6 +20,7 @@ type Frame = {
 const OP_DISPATCH = 0;
 const OP_HEARTBEAT = 1;
 const OP_IDENTIFY = 2;
+const OP_PRESENCE_UPDATE = 3;
 const OP_VOICE_STATE_UPDATE = 4;
 const OP_RESUME = 6;
 const OP_RECONNECT = 7;
@@ -75,7 +76,7 @@ export class GatewayConnection {
     } catch {
       this.stopped = true;
       this.handlers.onStatus("offline");
-      this.handlers.onFatal("Adresse du gateway invalide");
+      this.handlers.onFatal("Adresse de la connexion temps réel invalide");
       return;
     }
     this.socket = socket;
@@ -114,6 +115,10 @@ export class GatewayConnection {
 
   sendSpeaking(speaking: boolean): boolean {
     return this.sendWhenReady({ op: OP_VOICE_SPEAKING, d: { speaking } });
+  }
+
+  sendPresence(status: "online" | "idle" | "dnd" | "offline"): boolean {
+    return this.sendWhenReady({ op: OP_PRESENCE_UPDATE, d: { status } });
   }
 
   sendVoiceSignal(userId: Id, signal: VoiceSignal): boolean {

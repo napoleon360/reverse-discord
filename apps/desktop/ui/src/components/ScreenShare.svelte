@@ -108,7 +108,7 @@
     </select>
   </label>
   {#if $app.screenSharing}
-    <p class="live"><span class="badge">LIVE</span> Partage en cours</p>
+    <p class="live"><span class="badge">EN DIRECT</span> Partage en cours</p>
     <video bind:this={screenVideo} data-testid="local-screen" autoplay muted playsinline></video>
     {#if layers.length > 0}
       <ul class="layers" data-testid="share-layers">
@@ -151,38 +151,38 @@
     flex-direction: column;
     gap: 6px;
     padding: 12px;
-    border-top: 1px solid #2b2d31;
+    border-top: 1px solid var(--border-faint);
   }
   h3 {
     margin: 0 0 2px;
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
     text-transform: uppercase;
   }
   .hint {
     margin: 0;
-    color: #949ba4;
-    font-size: 12px;
+    color: var(--text-faint);
+    font-size: 0.75rem;
   }
   .profile {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   select {
     padding: 4px;
     border: 0;
     border-radius: 4px;
-    background: #383a40;
+    background: var(--bg-input);
     color: inherit;
   }
   video {
     display: block;
     width: 100%;
     border-radius: 6px;
-    background: #000;
+    background: var(--media-bg);
   }
   video.camera {
     max-height: 140px;
@@ -192,8 +192,8 @@
     margin: 0;
     padding: 0;
     list-style: none;
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
   }
   .layers .idle {
     opacity: 0.5;
@@ -203,12 +203,12 @@
     padding: 6px 10px;
     border: 0;
     border-radius: 6px;
-    background: #4e5058;
-    color: #fff;
+    background: var(--button-secondary-bg);
+    color: var(--text-on-accent);
     cursor: pointer;
   }
   button.stop {
-    background: #da373c;
+    background: var(--danger);
   }
   button:disabled {
     opacity: 0.5;
@@ -219,14 +219,14 @@
     align-items: center;
     gap: 6px;
     margin: 0;
-    font-size: 12px;
+    font-size: 0.75rem;
   }
   .badge {
     padding: 1px 5px;
     border-radius: 4px;
-    background: #f23f43;
-    color: #fff;
-    font-size: 10px;
+    background: var(--danger);
+    color: var(--text-on-accent);
+    font-size: 0.625rem;
     font-weight: 700;
   }
 </style>

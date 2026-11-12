@@ -120,7 +120,7 @@ pub async fn settings(
     Ok(Json(instance::settings(&state.db.pool).await?))
 }
 
-fn merged_settings(
+pub fn merged_settings(
     current: InstanceSettings,
     patch: InstanceSettingsPatch,
 ) -> AppResult<InstanceSettings> {

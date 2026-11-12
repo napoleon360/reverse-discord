@@ -19,6 +19,7 @@
     removeMessage,
     reviseMessage,
     setReplyTarget,
+    settleEditRequest,
     timeoutEnd,
     togglePin,
     toggleReaction,
@@ -115,4 +116,6 @@
   onrefresh={() => refreshAttachments(message.id)}
   onchannel={(channelId) => void openChannelLink(channelId)}
   onmention={(userId, event) => openProfile(userId, event.clientX, event.clientY)}
+  editSignal={interactive && $app.editRequest?.messageId === message.id ? $app.editRequest.nonce : 0}
+  oneditstart={settleEditRequest}
 />

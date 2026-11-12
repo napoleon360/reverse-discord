@@ -10,6 +10,7 @@ pub mod invites;
 mod mentions;
 pub mod messages;
 pub mod moderation;
+pub mod preferences;
 pub mod reactions;
 pub mod read_states;
 pub mod roles;

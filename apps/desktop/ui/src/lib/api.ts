@@ -410,6 +410,40 @@ export type BackupReport = {
   created_at: number;
 };
 
+export type ThemeName = "dark" | "light";
+
+export type UiSettings = {
+  theme: ThemeName;
+  font_scale: number;
+  ptt_enabled: boolean;
+  ptt_key: string;
+  ptt_release_ms: number;
+  vad_threshold: number;
+  updated_at: number | null;
+};
+
+export type UiSettingsPatch = Partial<Omit<UiSettings, "updated_at">>;
+
+export type NotificationLevel = "all" | "mentions" | "nothing";
+
+export type NotificationScope = "global" | "guild" | "channel";
+
+export type NotificationTarget = { scope: NotificationScope; scope_id: Id | null };
+
+export type NotificationSetting = NotificationTarget & {
+  level: NotificationLevel;
+  muted_until: number | null;
+  suppress_everyone: boolean;
+};
+
+export type UserSettings = { ui: UiSettings; notifications: NotificationSetting[] };
+
+export type UserSettingsPatch = {
+  ui?: UiSettingsPatch;
+  notifications?: NotificationSetting[];
+  reset?: NotificationTarget[];
+};
+
 export class ApiError extends Error {
   status: number;
   code: number | null;
@@ -419,6 +453,13 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+  }
+}
+
+export class UnreachableError extends TypeError {
+  constructor(cause: unknown) {
+    super(cause instanceof Error && cause.message ? cause.message : "Serveur injoignable");
+    this.name = "UnreachableError";
   }
 }
 
@@ -529,12 +570,18 @@ async function request<T>(
   if (authenticated && token) {
     headers["authorization"] = `Bearer ${token}`;
   }
-  const response = await fetch(`${baseUrl}/api/v1${path}`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const text = await response.text();
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(`${baseUrl}/api/v1${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    text = await response.text();
+  } catch (failure) {
+    throw new UnreachableError(failure);
+  }
   if (!response.ok) {
     throw toApiError(response.status, text);
   }
@@ -1346,4 +1393,12 @@ export function purgeInstance(): Promise<PurgeReport> {
 
 export function backupInstance(): Promise<BackupReport> {
   return request<BackupReport>("POST", "/admin/backup");
+}
+
+export function getUserSettings(): Promise<UserSettings> {
+  return request<UserSettings>("GET", "/users/@me/settings");
+}
+
+export function updateUserSettings(patch: UserSettingsPatch): Promise<UserSettings> {
+  return request<UserSettings>("PATCH", "/users/@me/settings", patch);
 }

@@ -26,13 +26,16 @@
     refreshDmAttachments,
     removeDirectMessage,
     reviseDirectMessage,
+    editLastMessage,
     setAttention,
     setDmReplyTarget,
+    settleEditRequest,
     showLatestDmMessages,
     toggleDmPin,
     toggleDmReaction,
   } from "../lib/store";
   import Composer from "./Composer.svelte";
+  import PendingMessages from "./PendingMessages.svelte";
   import RichMessage from "./RichMessage.svelte";
   import TypingBar from "./TypingBar.svelte";
 
@@ -263,6 +266,8 @@
     onrefresh={() => refreshDmAttachments(message.id)}
     onchannel={(channelId) => void openChannelLink(channelId)}
     onmention={(userId, event) => openProfile(userId, event.clientX, event.clientY)}
+    editSignal={interactive && $app.editRequest?.messageId === message.id ? $app.editRequest.nonce : 0}
+    oneditstart={settleEditRequest}
   />
 {/snippet}
 
@@ -294,7 +299,15 @@
       </div>
     {/if}
 
-    <div class="messages" bind:this={viewport} onscroll={measure}>
+    <div
+      class="messages"
+      role="log"
+      aria-live="polite"
+      aria-relevant="additions"
+      aria-label={`Messages de la conversation ${title}`}
+      bind:this={viewport}
+      onscroll={measure}
+    >
       {#if $app.dmMessages.length > 0 && !$app.dmHistoryComplete}
         <button type="button" class="older" disabled={loadingOlder} onclick={() => void loadOlder()}>
           {loadingOlder ? "Chargement…" : "Charger les messages précédents"}
@@ -320,6 +333,7 @@
           </button>
         </div>
       {/if}
+      <PendingMessages kind="dm" conversationId={channel.id} />
     </div>
 
     <TypingBar conversationId={channel.id} />
@@ -348,6 +362,7 @@
       canAttach
       onsend={postDirectMessage}
       ontyping={notifyDmTyping}
+      onedit={() => editLastMessage("dm")}
     />
   </div>
 
@@ -390,33 +405,33 @@
     align-items: center;
     gap: 12px;
     padding: 10px 16px;
-    border-bottom: 1px solid #1e1f22;
+    border-bottom: 1px solid var(--border-subtle);
   }
   h2 {
     margin: 0;
-    font-size: 16px;
+    font-size: 1rem;
   }
   h3 {
     margin: 0;
-    font-size: 14px;
+    font-size: 0.875rem;
   }
   .muted {
     flex: 1;
-    color: #949ba4;
-    font-size: 12px;
+    color: var(--text-faint);
+    font-size: 0.75rem;
   }
   .header-button,
   .result-meta button {
     padding: 6px 10px;
     border: 0;
     border-radius: 6px;
-    background: #4e5058;
-    color: #fff;
-    font-size: 13px;
+    background: var(--button-secondary-bg);
+    color: var(--text-on-accent);
+    font-size: 0.8125rem;
     cursor: pointer;
   }
   .header-button[aria-pressed="true"] {
-    background: #5865f2;
+    background: var(--accent);
   }
   .body {
     display: flex;
@@ -439,7 +454,7 @@
   .empty {
     margin: 0;
     padding: 12px 16px;
-    font-size: 13px;
+    font-size: 0.8125rem;
   }
   .unread-bar {
     display: flex;
@@ -448,17 +463,17 @@
     justify-content: space-between;
     gap: 12px;
     padding: 4px 16px;
-    background: #5865f2;
-    color: #fff;
-    font-size: 13px;
+    background: var(--accent);
+    color: var(--text-on-accent);
+    font-size: 0.8125rem;
   }
   .unread-bar button {
     padding: 2px 10px;
     border: 0;
     border-radius: 4px;
-    background: rgba(0, 0, 0, 0.25);
-    color: #fff;
-    font-size: 12px;
+    background: var(--scrim-soft);
+    color: var(--text-on-accent);
+    font-size: 0.75rem;
     cursor: pointer;
   }
   .separator {
@@ -466,15 +481,15 @@
     align-items: center;
     gap: 8px;
     margin: 8px 16px;
-    color: #f23f43;
-    font-size: 12px;
+    color: var(--text-danger);
+    font-size: 0.75rem;
     font-weight: 600;
   }
   .separator::before,
   .separator::after {
     flex: 1;
     height: 1px;
-    background: #f23f43;
+    background: var(--danger-line);
     content: "";
   }
   .older,
@@ -482,8 +497,8 @@
     padding: 6px 12px;
     border: 0;
     border-radius: 6px;
-    background: #4e5058;
-    color: #fff;
+    background: var(--button-secondary-bg);
+    color: var(--text-on-accent);
     cursor: pointer;
   }
   .older {
@@ -498,7 +513,7 @@
     margin: 8px 16px 0;
   }
   .newer button.secondary {
-    background: #35373c;
+    background: var(--button-muted-bg);
   }
   button:disabled {
     opacity: 0.5;
@@ -512,9 +527,9 @@
     margin: 0 16px;
     padding: 6px 12px;
     border-radius: 8px 8px 0 0;
-    background: #2b2d31;
-    color: #b5bac1;
-    font-size: 12px;
+    background: var(--bg-secondary);
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   .reply-text {
     display: flex;
@@ -523,7 +538,7 @@
   }
   .excerpt {
     overflow: hidden;
-    color: #949ba4;
+    color: var(--text-faint);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -535,9 +550,9 @@
     padding: 0;
     border: 0;
     border-radius: 50%;
-    background: #4e5058;
-    color: #fff;
-    font-size: 11px;
+    background: var(--button-secondary-bg);
+    color: var(--text-on-accent);
+    font-size: 0.6875rem;
     cursor: pointer;
   }
   .drawer {
@@ -549,8 +564,8 @@
     min-height: 0;
     padding: 12px 0;
     overflow-y: auto;
-    border-left: 1px solid #1e1f22;
-    background: #2b2d31;
+    border-left: 1px solid var(--border-subtle);
+    background: var(--bg-secondary);
   }
   .drawer header {
     display: flex;
@@ -568,13 +583,13 @@
   }
   .results li {
     border-radius: 8px;
-    background: #313338;
+    background: var(--bg-primary);
   }
   .results li.empty-pins {
     padding: 12px;
     background: transparent;
-    color: #949ba4;
-    font-size: 13px;
+    color: var(--text-faint);
+    font-size: 0.8125rem;
   }
   .result-meta {
     display: flex;
@@ -582,11 +597,11 @@
     justify-content: space-between;
     gap: 8px;
     padding: 6px 10px 0;
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
   }
   .result-meta button {
     padding: 2px 8px;
-    font-size: 11px;
+    font-size: 0.6875rem;
   }
 </style>

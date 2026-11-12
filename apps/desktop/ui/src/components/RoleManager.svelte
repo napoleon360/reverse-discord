@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusTrap } from "../lib/a11y";
   import type { Id, Role, RoleSpec } from "../lib/api";
   import { displayName } from "../lib/format";
   import {
@@ -165,7 +166,14 @@
 <div class="overlay">
   <button type="button" class="backdrop" aria-label="Fermer l'éditeur de rôles" onclick={onclose}
   ></button>
-  <div class="manager" role="dialog" aria-modal="true" aria-labelledby="role-manager-title">
+  <div
+    class="manager"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="role-manager-title"
+    data-testid="role-manager-panel"
+    use:focusTrap
+  >
     <header>
       <h2 id="role-manager-title">Rôles{guild ? ` — ${guild.name}` : ""}</h2>
       <button type="button" class="ghost" onclick={onclose}>Fermer</button>
@@ -319,7 +327,7 @@
     position: absolute;
     inset: 0;
     border: 0;
-    background: rgba(0, 0, 0, 0.6);
+    background: var(--overlay);
     cursor: default;
   }
   .manager {
@@ -329,26 +337,26 @@
     width: min(860px, calc(100vw - 32px));
     max-height: calc(100vh - 48px);
     border-radius: 10px;
-    background: #313338;
-    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+    background: var(--bg-primary);
+    box-shadow: 0 16px 48px var(--shadow-high);
   }
   header {
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: 14px 18px;
-    border-bottom: 1px solid #1e1f22;
+    border-bottom: 1px solid var(--border-subtle);
   }
   h2 {
     margin: 0;
-    font-size: 17px;
+    font-size: 1.0625rem;
   }
   .notice {
     margin: 0;
     padding: 8px 18px;
-    background: #4a3f1c;
-    color: #fbe2a4;
-    font-size: 13px;
+    background: var(--bg-warning-soft);
+    color: var(--text-warning);
+    font-size: 0.8125rem;
   }
   .layout {
     display: grid;
@@ -362,8 +370,8 @@
     gap: 4px;
     padding: 12px;
     overflow-y: auto;
-    border-right: 1px solid #1e1f22;
-    background: #2b2d31;
+    border-right: 1px solid var(--border-subtle);
+    background: var(--bg-secondary);
   }
   .role,
   .new {
@@ -374,18 +382,18 @@
     border: 0;
     border-radius: 6px;
     background: transparent;
-    color: #dbdee1;
+    color: var(--text-normal);
     text-align: left;
     cursor: pointer;
   }
   .new {
     justify-content: center;
-    background: #5865f2;
-    color: #fff;
+    background: var(--accent);
+    color: var(--text-on-accent);
   }
   .role.active {
-    background: #404249;
-    color: #fff;
+    background: var(--bg-selected);
+    color: var(--text-selected);
   }
   .role-name {
     flex: 1;
@@ -402,24 +410,24 @@
   .badge {
     padding: 1px 6px;
     border-radius: 8px;
-    background: #1e1f22;
-    color: #b5bac1;
-    font-size: 10px;
+    background: var(--bg-tertiary);
+    color: var(--text-muted);
+    font-size: 0.625rem;
   }
   .placeholder,
   .empty {
     margin: 0;
     padding: 24px;
-    color: #949ba4;
-    font-size: 14px;
+    color: var(--text-faint);
+    font-size: 0.875rem;
   }
   .everyone {
     margin: 0;
     padding: 10px 12px;
     border-radius: 8px;
-    background: #2b2d31;
-    color: #dbdee1;
-    font-size: 13px;
+    background: var(--bg-secondary);
+    color: var(--text-normal);
+    font-size: 0.8125rem;
   }
   .editor {
     display: flex;
@@ -434,21 +442,21 @@
     gap: 10px;
     margin: 0;
     padding: 12px;
-    border: 1px solid #1e1f22;
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
   }
   legend {
     padding: 0 6px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
     text-transform: uppercase;
   }
   label {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   .inline {
     display: grid;
@@ -460,8 +468,8 @@
     padding: 8px;
     border: 0;
     border-radius: 6px;
-    background: #1e1f22;
-    color: #f2f3f5;
+    background: var(--bg-tertiary);
+    color: var(--text-strong);
   }
   .color {
     display: flex;
@@ -480,16 +488,16 @@
     flex-direction: row;
     align-items: flex-start;
     gap: 8px;
-    color: #dbdee1;
-    font-size: 13px;
+    color: var(--text-normal);
+    font-size: 0.8125rem;
   }
   .check span {
     display: flex;
     flex-direction: column;
   }
   small {
-    color: #949ba4;
-    font-size: 11px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
   }
   .permissions,
   .members {
@@ -498,8 +506,8 @@
   }
   .preview {
     margin: 0;
-    color: #b5bac1;
-    font-size: 13px;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
   }
   .actions {
     display: flex;
@@ -512,23 +520,23 @@
     padding: 8px 14px;
     border: 0;
     border-radius: 6px;
-    background: #5865f2;
-    color: #fff;
+    background: var(--accent);
+    color: var(--text-on-accent);
     cursor: pointer;
   }
   .ghost {
-    background: #4e5058;
+    background: var(--button-secondary-bg);
   }
   .actions button.danger {
-    background: #da373c;
+    background: var(--danger);
   }
   button:disabled {
     opacity: 0.5;
     cursor: default;
   }
   .saved {
-    color: #23a559;
-    font-size: 13px;
+    color: var(--text-success);
+    font-size: 0.8125rem;
   }
   @media (max-width: 640px) {
     .layout {

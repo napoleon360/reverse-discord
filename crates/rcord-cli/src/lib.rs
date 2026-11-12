@@ -1,0 +1,1165 @@
+use clap::{Parser, Subcommand, ValueEnum};
+use rcord_client_core::api::RestClient;
+use rcord_client_core::gateway::{GatewayClient, GatewayError};
+use rcord_client_core::state::ClientState;
+use rcord_db::repos::instance;
+use rcord_db::Db;
+use rcord_proto::admin::{InstanceSettingsPatch, RegistrationMode};
+use rcord_proto::ids::{ChannelId, GuildId, MessageId, SessionId, Snowflake, UserId};
+use rcord_proto::moderation::{AuditActionType, AuditLogQuery, BanRequest};
+use rcord_proto::preferences::{
+    NotificationLevel, NotificationScope, NotificationSetting, NotificationTarget, Theme,
+    UiPreferencesPatch, UserSettingsPatch,
+};
+use rcord_proto::rest::ChannelType;
+use rcord_server::api::admin::merged_settings;
+use rcord_server::config::Config;
+use rcord_server::maintenance;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Mutex;
+
+const RECONNECT_DELAY: Duration = Duration::from_secs(2);
+
+#[derive(Parser)]
+#[command(name = "rcord", about = "rcord test CLI")]
+pub struct Cli {
+    #[arg(long, env = "RCORD_URL", default_value = "http://127.0.0.1:8080")]
+    pub url: String,
+    #[command(subcommand)]
+    pub command: Commands,
+}
+
+#[derive(Subcommand)]
+pub enum Commands {
+    Register {
+        username: String,
+        password: String,
+    },
+    Login {
+        username: String,
+        password: String,
+    },
+    Guild {
+        token: String,
+        name: String,
+    },
+    Guilds {
+        token: String,
+    },
+    Channels {
+        token: String,
+        guild_id: u64,
+    },
+    CreateChannel {
+        token: String,
+        guild_id: u64,
+        name: String,
+        #[arg(long)]
+        voice: bool,
+    },
+    Invite {
+        token: String,
+        guild_id: u64,
+        #[arg(long)]
+        max_uses: Option<i64>,
+        #[arg(long)]
+        ttl_secs: Option<i64>,
+    },
+    Join {
+        token: String,
+        code: String,
+    },
+    Send {
+        token: String,
+        channel_id: u64,
+        content: String,
+    },
+    History {
+        token: String,
+        channel_id: u64,
+        #[arg(long, default_value_t = 50)]
+        limit: u32,
+        #[arg(long)]
+        before: Option<u64>,
+    },
+    Edit {
+        token: String,
+        channel_id: u64,
+        message_id: u64,
+        content: String,
+    },
+    Delete {
+        token: String,
+        channel_id: u64,
+        message_id: u64,
+    },
+    VoiceJoin {
+        token: String,
+        guild_id: u64,
+        channel_id: u64,
+    },
+    Listen {
+        token: String,
+    },
+    Admin {
+        #[command(subcommand)]
+        action: AdminCommand,
+    },
+    #[command(name = "mod")]
+    Moderation {
+        #[command(subcommand)]
+        action: ModerationCommand,
+    },
+    Account {
+        #[command(subcommand)]
+        action: AccountCommand,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum RegistrationArg {
+    Open,
+    InviteOnly,
+    Closed,
+}
+
+impl From<RegistrationArg> for RegistrationMode {
+    fn from(value: RegistrationArg) -> Self {
+        match value {
+            RegistrationArg::Open => Self::Open,
+            RegistrationArg::InviteOnly => Self::InviteOnly,
+            RegistrationArg::Closed => Self::Closed,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ThemeArg {
+    Dark,
+    Light,
+}
+
+impl From<ThemeArg> for Theme {
+    fn from(value: ThemeArg) -> Self {
+        match value {
+            ThemeArg::Dark => Self::Dark,
+            ThemeArg::Light => Self::Light,
+        }
+    }
+}
+
+#[derive(Subcommand)]
+pub enum AdminCommand {
+    Promote {
+        username: String,
+    },
+    Demote {
+        username: String,
+    },
+    Backup,
+    Restore {
+        directory: PathBuf,
+        #[arg(long)]
+        yes: bool,
+    },
+    Purge,
+    Settings {
+        #[arg(long, value_enum)]
+        registration_mode: Option<RegistrationArg>,
+        #[arg(long)]
+        max_file_bytes: Option<i64>,
+        #[arg(long, value_parser = optional_count)]
+        default_quota_bytes: Option<Limit>,
+        #[arg(long, value_parser = optional_count)]
+        max_guilds_per_user: Option<Limit>,
+        #[arg(long)]
+        upload_retention_hours: Option<i64>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ModerationCommand {
+    Kick {
+        token: String,
+        guild_id: u64,
+        user_id: u64,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    Ban {
+        token: String,
+        guild_id: u64,
+        user_id: u64,
+        #[arg(long, default_value_t = 0)]
+        delete_message_seconds: u32,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    Unban {
+        token: String,
+        guild_id: u64,
+        user_id: u64,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    Bans {
+        token: String,
+        guild_id: u64,
+    },
+    Timeout {
+        token: String,
+        guild_id: u64,
+        user_id: u64,
+        seconds: u64,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    AuditLog {
+        token: String,
+        guild_id: u64,
+        #[arg(long)]
+        action: Option<String>,
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum AccountCommand {
+    Show {
+        token: String,
+    },
+    Password {
+        token: String,
+        current: String,
+        new: String,
+    },
+    Delete {
+        token: String,
+        password: String,
+    },
+    Sessions {
+        token: String,
+    },
+    Revoke {
+        token: String,
+        session_id: Option<u64>,
+        #[arg(long)]
+        others: bool,
+    },
+    Export {
+        token: String,
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    Settings {
+        token: String,
+        #[arg(long, value_enum)]
+        theme: Option<ThemeArg>,
+        #[arg(long)]
+        font_scale: Option<u16>,
+        #[arg(long)]
+        ptt: Option<bool>,
+        #[arg(long)]
+        ptt_key: Option<String>,
+        #[arg(long)]
+        ptt_release_ms: Option<u16>,
+        #[arg(long)]
+        vad_threshold: Option<f64>,
+        #[arg(long = "notify", value_parser = notification_setting)]
+        notify: Vec<NotificationSetting>,
+        #[arg(long, value_parser = notification_target)]
+        reset: Vec<NotificationTarget>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Limit {
+    Unlimited,
+    Count(i64),
+}
+
+impl Limit {
+    fn value(self) -> Option<i64> {
+        match self {
+            Self::Unlimited => None,
+            Self::Count(count) => Some(count),
+        }
+    }
+}
+
+fn optional_count(raw: &str) -> Result<Limit, String> {
+    if raw.eq_ignore_ascii_case("none") {
+        return Ok(Limit::Unlimited);
+    }
+    raw.parse::<i64>()
+        .map(Limit::Count)
+        .map_err(|_| format!("expected a number or none, got {raw}"))
+}
+
+fn notification_target(raw: &str) -> Result<NotificationTarget, String> {
+    let (scope, scope_id) = match raw.split_once(':') {
+        Some((scope, id)) => {
+            let id = Snowflake::parse_decimal(id).ok_or_else(|| format!("invalid id in {raw}"))?;
+            (scope, Some(id))
+        }
+        None => (raw, None),
+    };
+    let scope = NotificationScope::parse(scope)
+        .ok_or_else(|| format!("scope must be global, guild:<id> or channel:<id>, got {raw}"))?;
+    if (scope == NotificationScope::Global) != scope_id.is_none() {
+        return Err(format!(
+            "global takes no id, guild and channel need one, got {raw}"
+        ));
+    }
+    Ok(NotificationTarget { scope, scope_id })
+}
+
+fn notification_setting(raw: &str) -> Result<NotificationSetting, String> {
+    let (target, rest) = raw.split_once('=').ok_or_else(|| {
+        format!("expected SCOPE=LEVEL[,mute=SECONDS][,suppress-everyone], got {raw}")
+    })?;
+    let target = notification_target(target)?;
+    let mut parts = rest.split(',');
+    let level = parts
+        .next()
+        .and_then(NotificationLevel::parse)
+        .ok_or_else(|| format!("level must be all, mentions or nothing, got {raw}"))?;
+    let mut setting = NotificationSetting {
+        scope: target.scope,
+        scope_id: target.scope_id,
+        level,
+        muted_until: None,
+        suppress_everyone: false,
+    };
+    for option in parts {
+        match option.split_once('=') {
+            Some(("mute", seconds)) => {
+                let seconds: i64 = seconds
+                    .parse()
+                    .map_err(|_| format!("mute expects seconds, got {option}"))?;
+                setting.muted_until = Some(unix_now().saturating_add(seconds));
+            }
+            None if option == "suppress-everyone" => setting.suppress_everyone = true,
+            _ => return Err(format!("unknown option {option}")),
+        }
+    }
+    Ok(setting)
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or_default()
+}
+
+fn json_line(out: &mut dyn Write, value: &impl serde::Serialize) -> anyhow::Result<()> {
+    writeln!(out, "{}", serde_json::to_string_pretty(value)?)?;
+    Ok(())
+}
+
+async fn set_admin(
+    config: &Config,
+    username: &str,
+    granted: bool,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    let db = Db::connect(&config.database_url).await?;
+    let user_id = instance::set_admin_by_username(&db.pool, username, granted)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("no account is named {username}"))?;
+    writeln!(
+        out,
+        "{user_id} {}",
+        if granted { "admin" } else { "member" }
+    )?;
+    Ok(())
+}
+
+async fn administer(
+    action: AdminCommand,
+    config: Config,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    match action {
+        AdminCommand::Promote { username } => set_admin(&config, &username, true, out).await,
+        AdminCommand::Demote { username } => set_admin(&config, &username, false, out).await,
+        AdminCommand::Backup => {
+            let db = Db::connect(&config.database_url).await?;
+            let report = maintenance::backup(&db.pool, &config).await?;
+            writeln!(
+                out,
+                "{} {} {} {}",
+                report.directory, report.database_bytes, report.files, report.archive_bytes
+            )?;
+            Ok(())
+        }
+        AdminCommand::Restore { directory, yes } => {
+            anyhow::ensure!(
+                yes,
+                "restore overwrites the database and the stored files: stop rcord-server, then rerun with --yes"
+            );
+            let report = maintenance::restore(&config, &directory).await?;
+            writeln!(
+                out,
+                "{} {} {}",
+                report.database.display(),
+                report.files,
+                report.schema_version
+            )?;
+            Ok(())
+        }
+        AdminCommand::Purge => {
+            let db = Db::connect(&config.database_url).await?;
+            let report = maintenance::purge(&db.pool, &config).await?;
+            writeln!(
+                out,
+                "{} {} {}",
+                report.expired_sessions, report.orphan_uploads, report.stray_files
+            )?;
+            Ok(())
+        }
+        AdminCommand::Settings {
+            registration_mode,
+            max_file_bytes,
+            default_quota_bytes,
+            max_guilds_per_user,
+            upload_retention_hours,
+        } => {
+            let db = Db::connect(&config.database_url).await?;
+            let patch = InstanceSettingsPatch {
+                registration_mode: registration_mode.map(RegistrationMode::from),
+                default_storage_quota_bytes: default_quota_bytes.map(Limit::value),
+                max_file_bytes,
+                max_guilds_per_user: max_guilds_per_user.map(Limit::value),
+                pending_upload_retention_hours: upload_retention_hours,
+            };
+            let current = instance::settings(&db.pool).await?;
+            if !patch.is_empty() {
+                let next = merged_settings(current, patch)?;
+                instance::save_settings(&db.pool, &next).await?;
+            }
+            json_line(out, &instance::settings(&db.pool).await?)
+        }
+    }
+}
+
+async fn moderate(
+    api: &mut RestClient,
+    action: ModerationCommand,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    match action {
+        ModerationCommand::Kick {
+            token,
+            guild_id,
+            user_id,
+            reason,
+        } => {
+            api.set_token(token);
+            api.kick(
+                GuildId::from_u64(guild_id),
+                UserId::from_u64(user_id),
+                reason.as_deref(),
+            )
+            .await?;
+            writeln!(out, "ok")?;
+        }
+        ModerationCommand::Ban {
+            token,
+            guild_id,
+            user_id,
+            delete_message_seconds,
+            reason,
+        } => {
+            api.set_token(token);
+            let ban = api
+                .ban(
+                    GuildId::from_u64(guild_id),
+                    UserId::from_u64(user_id),
+                    &BanRequest {
+                        reason,
+                        delete_message_seconds,
+                    },
+                )
+                .await?;
+            writeln!(
+                out,
+                "{} {} {}",
+                ban.user.id,
+                ban.user.username,
+                ban.reason.as_deref().unwrap_or("-")
+            )?;
+        }
+        ModerationCommand::Unban {
+            token,
+            guild_id,
+            user_id,
+            reason,
+        } => {
+            api.set_token(token);
+            api.unban(
+                GuildId::from_u64(guild_id),
+                UserId::from_u64(user_id),
+                reason.as_deref(),
+            )
+            .await?;
+            writeln!(out, "ok")?;
+        }
+        ModerationCommand::Bans { token, guild_id } => {
+            api.set_token(token);
+            for ban in api.bans(GuildId::from_u64(guild_id)).await? {
+                writeln!(
+                    out,
+                    "{} {} {}",
+                    ban.user.id,
+                    ban.user.username,
+                    ban.reason.as_deref().unwrap_or("-")
+                )?;
+            }
+        }
+        ModerationCommand::Timeout {
+            token,
+            guild_id,
+            user_id,
+            seconds,
+            reason,
+        } => {
+            api.set_token(token);
+            let until = (seconds > 0)
+                .then(|| unix_now().saturating_add(i64::try_from(seconds).unwrap_or(i64::MAX)));
+            api.timeout(
+                GuildId::from_u64(guild_id),
+                UserId::from_u64(user_id),
+                until,
+                reason.as_deref(),
+            )
+            .await?;
+            match until {
+                Some(until) => writeln!(out, "{user_id} {until}")?,
+                None => writeln!(out, "{user_id} none")?,
+            }
+        }
+        ModerationCommand::AuditLog {
+            token,
+            guild_id,
+            action,
+            limit,
+        } => {
+            api.set_token(token);
+            let action_type = match action.as_deref() {
+                Some(name) => Some(
+                    AuditActionType::parse(name)
+                        .ok_or_else(|| anyhow::anyhow!("unknown audit action {name}"))?,
+                ),
+                None => None,
+            };
+            let page = api
+                .audit_logs(
+                    GuildId::from_u64(guild_id),
+                    &AuditLogQuery {
+                        action_type,
+                        limit,
+                        ..AuditLogQuery::default()
+                    },
+                )
+                .await?;
+            for entry in page.entries {
+                writeln!(
+                    out,
+                    "{} {} {} {}",
+                    entry.id,
+                    entry.action_type.as_str(),
+                    entry
+                        .actor_id
+                        .map_or_else(|| "-".to_string(), |id| id.to_string()),
+                    entry
+                        .target_id
+                        .map_or_else(|| "-".to_string(), |id| id.to_string())
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn manage_account(
+    api: &mut RestClient,
+    action: AccountCommand,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    match action {
+        AccountCommand::Show { token } => {
+            api.set_token(token);
+            let account = api.account().await?;
+            writeln!(
+                out,
+                "{} {} {}/{} admin={} totp={}",
+                account.user.id,
+                account.user.username,
+                account.storage_used_bytes,
+                account
+                    .storage_quota_bytes
+                    .map_or_else(|| "unlimited".to_string(), |quota| quota.to_string()),
+                account.is_instance_admin,
+                account.totp_enabled
+            )?;
+        }
+        AccountCommand::Password {
+            token,
+            current,
+            new,
+        } => {
+            api.set_token(token);
+            let revoked = api.change_password(&current, &new).await?;
+            writeln!(out, "{}", revoked.revoked_sessions)?;
+        }
+        AccountCommand::Delete { token, password } => {
+            api.set_token(token);
+            api.delete_account(&password).await?;
+            writeln!(out, "ok")?;
+        }
+        AccountCommand::Sessions { token } => {
+            api.set_token(token);
+            for session in api.sessions().await? {
+                writeln!(
+                    out,
+                    "{} {} {} {} {}",
+                    session.id,
+                    if session.current { "current" } else { "other" },
+                    session.ip_addr.as_deref().unwrap_or("-"),
+                    session.last_seen_at,
+                    session.user_agent.as_deref().unwrap_or("-")
+                )?;
+            }
+        }
+        AccountCommand::Revoke {
+            token,
+            session_id,
+            others,
+        } => {
+            api.set_token(token);
+            let revoked = match (session_id, others) {
+                (Some(id), false) => api.revoke_session(SessionId::from_u64(id)).await?,
+                (None, true) => api.revoke_other_sessions().await?,
+                _ => anyhow::bail!("give either a session id or --others"),
+            };
+            writeln!(out, "{}", revoked.revoked_sessions)?;
+        }
+        AccountCommand::Export { token, output } => {
+            api.set_token(token);
+            let export = api.export_data().await?;
+            match output {
+                Some(path) => {
+                    std::fs::write(&path, serde_json::to_vec_pretty(&export)?)?;
+                    writeln!(out, "{}", path.display())?;
+                }
+                None => json_line(out, &export)?,
+            }
+        }
+        AccountCommand::Settings {
+            token,
+            theme,
+            font_scale,
+            ptt,
+            ptt_key,
+            ptt_release_ms,
+            vad_threshold,
+            notify,
+            reset,
+        } => {
+            api.set_token(token);
+            let ui = UiPreferencesPatch {
+                theme: theme.map(Theme::from),
+                font_scale,
+                ptt_enabled: ptt,
+                ptt_key,
+                ptt_release_ms,
+                vad_threshold,
+            };
+            let patch = UserSettingsPatch {
+                ui: (!ui.is_empty()).then_some(ui),
+                notifications: notify,
+                reset,
+            };
+            let settings = if patch == UserSettingsPatch::default() {
+                api.settings().await?
+            } else {
+                api.update_settings(&patch).await?
+            };
+            json_line(out, &settings)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn gateway_url(base: &str) -> String {
+    let base = base.trim_end_matches('/');
+    let socket = match base.strip_prefix("https://") {
+        Some(rest) => format!("wss://{rest}"),
+        None => match base.strip_prefix("http://") {
+            Some(rest) => format!("ws://{rest}"),
+            None => base.to_string(),
+        },
+    };
+    format!("{socket}/gateway")
+}
+
+fn kind_label(kind: ChannelType) -> &'static str {
+    match kind {
+        ChannelType::Text => "text",
+        ChannelType::Voice => "voice",
+        ChannelType::Category => "category",
+    }
+}
+
+fn is_fatal(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<GatewayError>() == Some(&GatewayError::Unauthorized)
+}
+
+async fn listen(url: &str, token: String, out: &mut dyn Write) -> anyhow::Result<()> {
+    let client = GatewayClient::new(gateway_url(url), token);
+    let state = Arc::new(Mutex::new(ClientState::default()));
+    loop {
+        let outcome = client
+            .run_with_handler(state.clone(), |frame| {
+                let event = frame.t.as_deref().unwrap_or("UNKNOWN");
+                let seq = frame.s.unwrap_or_default();
+                let _ = match &frame.d {
+                    Some(data) => writeln!(out, "[{seq}] {event} {data}"),
+                    None => writeln!(out, "[{seq}] {event}"),
+                };
+            })
+            .await;
+        match outcome {
+            Ok(()) => eprintln!("gateway closed, reconnecting"),
+            Err(error) if is_fatal(&error) => return Err(error),
+            Err(error) => eprintln!("gateway error ({error:#}), reconnecting"),
+        }
+        tokio::time::sleep(RECONNECT_DELAY).await;
+    }
+}
+
+pub async fn execute(cli: Cli, config: Option<Config>, out: &mut dyn Write) -> anyhow::Result<()> {
+    let mut api = RestClient::new(cli.url.clone());
+    match cli.command {
+        Commands::Register { username, password } => {
+            let session = api.register(&username, &password).await?;
+            writeln!(out, "{}", session.token)?;
+        }
+        Commands::Login { username, password } => {
+            let session = api.login(&username, &password).await?;
+            writeln!(out, "{}", session.token)?;
+        }
+        Commands::Guild { token, name } => {
+            api.set_token(token);
+            let guild = api.create_guild(&name).await?;
+            writeln!(out, "{} {}", guild.id, guild.name)?;
+        }
+        Commands::Guilds { token } => {
+            api.set_token(token);
+            for guild in api.list_guilds().await? {
+                writeln!(out, "{} {}", guild.id, guild.name)?;
+            }
+        }
+        Commands::Channels { token, guild_id } => {
+            api.set_token(token);
+            let guild = api.get_guild(GuildId::from_u64(guild_id)).await?;
+            writeln!(out, "# {} {}", guild.id, guild.name)?;
+            for channel in api.list_channels(guild.id).await? {
+                writeln!(
+                    out,
+                    "{} {} {}",
+                    channel.id,
+                    kind_label(channel.kind),
+                    channel.name
+                )?;
+            }
+        }
+        Commands::CreateChannel {
+            token,
+            guild_id,
+            name,
+            voice,
+        } => {
+            api.set_token(token);
+            let kind = if voice {
+                ChannelType::Voice
+            } else {
+                ChannelType::Text
+            };
+            let channel = api
+                .create_channel(GuildId::from_u64(guild_id), &name, kind, None)
+                .await?;
+            writeln!(
+                out,
+                "{} {} {}",
+                channel.id,
+                kind_label(channel.kind),
+                channel.name
+            )?;
+        }
+        Commands::Invite {
+            token,
+            guild_id,
+            max_uses,
+            ttl_secs,
+        } => {
+            api.set_token(token);
+            let invite = api
+                .create_invite(GuildId::from_u64(guild_id), max_uses, ttl_secs)
+                .await?;
+            writeln!(out, "{}", invite.code)?;
+        }
+        Commands::Join { token, code } => {
+            api.set_token(token);
+            let invite = api.join_invite(&code).await?;
+            writeln!(out, "{}", invite.guild_id)?;
+        }
+        Commands::Send {
+            token,
+            channel_id,
+            content,
+        } => {
+            api.set_token(token);
+            let msg = api
+                .send_message(ChannelId::from_u64(channel_id), &content)
+                .await?;
+            writeln!(out, "{}", msg.id)?;
+        }
+        Commands::History {
+            token,
+            channel_id,
+            limit,
+            before,
+        } => {
+            api.set_token(token);
+            let messages = api
+                .list_messages(
+                    ChannelId::from_u64(channel_id),
+                    before.map(MessageId::from_u64),
+                    limit,
+                )
+                .await?;
+            for message in messages {
+                let edited = if message.edited { " (edited)" } else { "" };
+                writeln!(
+                    out,
+                    "{} {} {}{edited}",
+                    message.id, message.author_id, message.content
+                )?;
+            }
+        }
+        Commands::Edit {
+            token,
+            channel_id,
+            message_id,
+            content,
+        } => {
+            api.set_token(token);
+            api.edit_message(
+                ChannelId::from_u64(channel_id),
+                MessageId::from_u64(message_id),
+                &content,
+            )
+            .await?;
+            writeln!(out, "ok")?;
+        }
+        Commands::Delete {
+            token,
+            channel_id,
+            message_id,
+        } => {
+            api.set_token(token);
+            api.delete_message(
+                ChannelId::from_u64(channel_id),
+                MessageId::from_u64(message_id),
+            )
+            .await?;
+            writeln!(out, "ok")?;
+        }
+        Commands::VoiceJoin {
+            token,
+            guild_id,
+            channel_id,
+        } => {
+            api.set_token(token);
+            let voice = api
+                .join_voice(GuildId::from_u64(guild_id), ChannelId::from_u64(channel_id))
+                .await?;
+            writeln!(
+                out,
+                "{} {} {}",
+                voice.endpoint.as_deref().unwrap_or("-"),
+                voice.ssrc,
+                voice.token.as_deref().unwrap_or("-")
+            )?;
+        }
+        Commands::Listen { token } => {
+            listen(&cli.url, token, out).await?;
+        }
+        Commands::Admin { action } => {
+            let config = match config {
+                Some(config) => config,
+                None => Config::from_env()?,
+            };
+            administer(action, config, out).await?;
+        }
+        Commands::Moderation { action } => moderate(&mut api, action, out).await?,
+        Commands::Account { action } => manage_account(&mut api, action, out).await?,
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derives_the_gateway_url_from_the_rest_url() {
+        assert_eq!(
+            gateway_url("http://127.0.0.1:8080"),
+            "ws://127.0.0.1:8080/gateway"
+        );
+        assert_eq!(
+            gateway_url("https://chat.example.org/"),
+            "wss://chat.example.org/gateway"
+        );
+    }
+
+    #[test]
+    fn only_a_rejected_token_stops_the_listener() {
+        assert!(is_fatal(&anyhow::Error::from(GatewayError::Unauthorized)));
+        assert!(!is_fatal(&anyhow::Error::from(
+            GatewayError::HeartbeatTimeout
+        )));
+        assert!(!is_fatal(&anyhow::anyhow!("connection reset by peer")));
+    }
+
+    #[test]
+    fn identifiers_are_read_as_decimal_arguments_and_printed_as_decimal_text() {
+        let args = ["rcord", "send", "tok", "9007199254740993", "salut"];
+        let parsed = Cli::try_parse_from(args).map(|cli| cli.command);
+        let Ok(Commands::Send { channel_id, .. }) = parsed else {
+            panic!("send command expected");
+        };
+        let channel_id = ChannelId::from_u64(channel_id);
+        assert_eq!(channel_id.to_string(), "9007199254740993");
+        assert_eq!(
+            ChannelId::parse_decimal("9007199254740993"),
+            Some(channel_id)
+        );
+        assert!(Cli::try_parse_from(["rcord", "send", "tok", "abc", "salut"]).is_err());
+    }
+
+    #[test]
+    fn parses_the_new_subcommands() {
+        let args = ["rcord", "create-channel", "tok", "42", "general", "--voice"];
+        let parsed = Cli::try_parse_from(args).map(|cli| cli.command);
+        assert!(matches!(
+            parsed,
+            Ok(Commands::CreateChannel {
+                voice: true,
+                guild_id: 42,
+                ..
+            })
+        ));
+        let args = ["rcord", "history", "tok", "7", "--limit", "10"];
+        let parsed = Cli::try_parse_from(args).map(|cli| cli.command);
+        assert!(matches!(
+            parsed,
+            Ok(Commands::History {
+                limit: 10,
+                before: None,
+                ..
+            })
+        ));
+        assert!(Cli::try_parse_from(["rcord", "listen", "tok"]).is_ok());
+        assert!(Cli::try_parse_from(["rcord", "voice-join", "tok", "1", "2"]).is_ok());
+    }
+
+    #[test]
+    fn parses_the_administration_subcommands() {
+        let parsed =
+            Cli::try_parse_from(["rcord", "admin", "promote", "alice"]).map(|cli| cli.command);
+        assert!(matches!(
+            parsed,
+            Ok(Commands::Admin {
+                action: AdminCommand::Promote { ref username }
+            }) if username == "alice"
+        ));
+        let parsed = Cli::try_parse_from(["rcord", "admin", "restore", "data/backups/x", "--yes"])
+            .map(|cli| cli.command);
+        assert!(matches!(
+            parsed,
+            Ok(Commands::Admin {
+                action: AdminCommand::Restore { yes: true, .. }
+            })
+        ));
+        for args in [
+            &["rcord", "admin", "backup"][..],
+            &["rcord", "admin", "purge"],
+            &["rcord", "admin", "demote", "bob"],
+        ] {
+            assert!(Cli::try_parse_from(args).is_ok());
+        }
+        assert!(Cli::try_parse_from(["rcord", "admin", "promote"]).is_err());
+    }
+
+    #[test]
+    fn parses_instance_settings_moderation_and_account_subcommands() {
+        let parsed = Cli::try_parse_from([
+            "rcord",
+            "admin",
+            "settings",
+            "--registration-mode",
+            "invite-only",
+            "--default-quota-bytes",
+            "none",
+            "--max-guilds-per-user",
+            "3",
+        ])
+        .map(|cli| cli.command);
+        assert!(matches!(
+            parsed,
+            Ok(Commands::Admin {
+                action: AdminCommand::Settings {
+                    registration_mode: Some(RegistrationArg::InviteOnly),
+                    default_quota_bytes: Some(Limit::Unlimited),
+                    max_guilds_per_user: Some(Limit::Count(3)),
+                    max_file_bytes: None,
+                    upload_retention_hours: None,
+                }
+            })
+        ));
+        assert!(Cli::try_parse_from(["rcord", "admin", "settings"]).is_ok());
+        assert!(Cli::try_parse_from([
+            "rcord",
+            "admin",
+            "settings",
+            "--registration-mode",
+            "sometimes"
+        ])
+        .is_err());
+        let parsed = Cli::try_parse_from([
+            "rcord",
+            "mod",
+            "ban",
+            "tok",
+            "1",
+            "2",
+            "--delete-message-seconds",
+            "3600",
+            "--reason",
+            "spam",
+        ])
+        .map(|cli| cli.command);
+        assert!(matches!(
+            parsed,
+            Ok(Commands::Moderation {
+                action: ModerationCommand::Ban {
+                    guild_id: 1,
+                    user_id: 2,
+                    delete_message_seconds: 3600,
+                    reason: Some(ref reason),
+                    ..
+                }
+            }) if reason == "spam"
+        ));
+        for args in [
+            &["rcord", "mod", "kick", "tok", "1", "2"][..],
+            &["rcord", "mod", "unban", "tok", "1", "2"],
+            &["rcord", "mod", "bans", "tok", "1"],
+            &["rcord", "mod", "timeout", "tok", "1", "2", "600"],
+            &[
+                "rcord",
+                "mod",
+                "audit-log",
+                "tok",
+                "1",
+                "--action",
+                "member_kick",
+            ],
+            &["rcord", "account", "show", "tok"],
+            &["rcord", "account", "password", "tok", "old", "new"],
+            &["rcord", "account", "delete", "tok", "secret"],
+            &["rcord", "account", "sessions", "tok"],
+            &["rcord", "account", "revoke", "tok", "--others"],
+            &["rcord", "account", "export", "tok", "--output", "x.json"],
+        ] {
+            assert!(Cli::try_parse_from(args).is_ok(), "{args:?}");
+        }
+        let parsed = Cli::try_parse_from([
+            "rcord",
+            "account",
+            "settings",
+            "tok",
+            "--theme",
+            "light",
+            "--font-scale",
+            "110",
+            "--ptt",
+            "true",
+            "--notify",
+            "guild:42=nothing,mute=3600,suppress-everyone",
+            "--notify",
+            "global=all",
+            "--reset",
+            "channel:7",
+        ])
+        .map(|cli| cli.command);
+        let Ok(Commands::Account {
+            action:
+                AccountCommand::Settings {
+                    theme,
+                    font_scale,
+                    ptt,
+                    notify,
+                    reset,
+                    ..
+                },
+        }) = parsed
+        else {
+            panic!("account settings expected");
+        };
+        assert_eq!(theme, Some(ThemeArg::Light));
+        assert_eq!(font_scale, Some(110));
+        assert_eq!(ptt, Some(true));
+        assert_eq!(notify.len(), 2);
+        assert_eq!(notify[0].scope, NotificationScope::Guild);
+        assert_eq!(notify[0].scope_id, Some(Snowflake::from_u64(42)));
+        assert_eq!(notify[0].level, NotificationLevel::Nothing);
+        assert!(notify[0].suppress_everyone);
+        assert!(notify[0]
+            .muted_until
+            .is_some_and(|until| until > unix_now()));
+        assert_eq!(notify[1].scope, NotificationScope::Global);
+        assert_eq!(notify[1].scope_id, None);
+        assert_eq!(
+            reset,
+            [NotificationTarget {
+                scope: NotificationScope::Channel,
+                scope_id: Some(Snowflake::from_u64(7)),
+            }]
+        );
+        for wrong in [
+            "guild=all",
+            "global:3=all",
+            "guild:42=loud",
+            "server:1=all",
+            "guild:42",
+            "guild:42=all,mute=soon",
+            "guild:42=all,quiet",
+        ] {
+            assert!(
+                Cli::try_parse_from(["rcord", "account", "settings", "tok", "--notify", wrong])
+                    .is_err(),
+                "{wrong}"
+            );
+        }
+    }
+}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusTrap } from "../lib/a11y";
   import { onDestroy, onMount } from "svelte";
   import type { GuildPatch, Id, InviteInfo } from "../lib/api";
   import { displayName } from "../lib/format";
@@ -239,7 +240,14 @@
     aria-label="Fermer les paramètres du serveur"
     onclick={onclose}
   ></button>
-  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="guild-settings-title">
+  <div
+    class="panel"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="guild-settings-title"
+    data-testid="guild-settings-panel"
+    use:focusTrap
+  >
     <header>
       <h2 id="guild-settings-title">Serveur{guild ? ` — ${guild.name}` : ""}</h2>
       <button type="button" class="ghost" onclick={onclose}>Fermer</button>
@@ -442,7 +450,7 @@
     position: absolute;
     inset: 0;
     border: 0;
-    background: rgba(0, 0, 0, 0.6);
+    background: var(--overlay);
     cursor: default;
   }
   .panel {
@@ -452,8 +460,8 @@
     width: min(620px, calc(100vw - 32px));
     max-height: calc(100vh - 48px);
     border-radius: 10px;
-    background: #313338;
-    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+    background: var(--bg-primary);
+    box-shadow: 0 16px 48px var(--shadow-high);
   }
   header {
     display: flex;
@@ -461,12 +469,12 @@
     justify-content: space-between;
     gap: 12px;
     padding: 14px 18px;
-    border-bottom: 1px solid #1e1f22;
+    border-bottom: 1px solid var(--border-subtle);
   }
   h2 {
     margin: 0;
     overflow: hidden;
-    font-size: 17px;
+    font-size: 1.0625rem;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -482,20 +490,20 @@
     flex-wrap: wrap;
     gap: 4px;
     padding: 8px 16px 0;
-    border-bottom: 1px solid #1e1f22;
+    border-bottom: 1px solid var(--border-subtle);
   }
   .tabs button {
     padding: 8px 12px;
     border: 0;
     border-bottom: 2px solid transparent;
     background: transparent;
-    color: #b5bac1;
-    font-size: 13px;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
     cursor: pointer;
   }
   .tabs button.active {
-    border-bottom-color: #5865f2;
-    color: #f2f3f5;
+    border-bottom-color: var(--accent);
+    color: var(--text-strong);
   }
   fieldset {
     display: flex;
@@ -503,13 +511,13 @@
     gap: 10px;
     margin: 0;
     padding: 12px;
-    border: 1px solid #1e1f22;
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
   }
   legend {
     padding: 0 6px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
     text-transform: uppercase;
   }
   label {
@@ -517,16 +525,16 @@
     flex: 1;
     flex-direction: column;
     gap: 4px;
-    color: #b5bac1;
-    font-size: 12px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   input,
   select {
     padding: 8px;
     border: 0;
     border-radius: 6px;
-    background: #1e1f22;
-    color: #f2f3f5;
+    background: var(--bg-tertiary);
+    color: var(--text-strong);
   }
   form.inline {
     display: flex;
@@ -546,16 +554,16 @@
     padding: 8px 14px;
     border: 0;
     border-radius: 6px;
-    background: #5865f2;
-    color: #fff;
+    background: var(--accent);
+    color: var(--text-on-accent);
     cursor: pointer;
   }
   .ghost {
     flex: none;
-    background: #4e5058;
+    background: var(--button-secondary-bg);
   }
   button.danger {
-    background: #da373c;
+    background: var(--danger);
   }
   button:disabled {
     opacity: 0.5;
@@ -576,12 +584,12 @@
     gap: 8px;
     padding: 8px;
     border-radius: 6px;
-    background: #2b2d31;
+    background: var(--bg-secondary);
   }
   .invites li.empty {
     background: transparent;
-    color: #949ba4;
-    font-size: 13px;
+    color: var(--text-faint);
+    font-size: 0.8125rem;
   }
   .invite-text {
     display: flex;
@@ -595,21 +603,21 @@
   small,
   .hint {
     margin: 0;
-    color: #949ba4;
-    font-size: 12px;
+    color: var(--text-faint);
+    font-size: 0.75rem;
   }
   .code {
     margin: 0;
-    font-size: 13px;
+    font-size: 0.8125rem;
   }
   .warning {
     margin: 0;
-    color: #fbe2a4;
-    font-size: 13px;
+    color: var(--text-warning);
+    font-size: 0.8125rem;
   }
   .saved {
     margin: 0;
-    color: #23a559;
-    font-size: 13px;
+    color: var(--text-success);
+    font-size: 0.8125rem;
   }
 </style>

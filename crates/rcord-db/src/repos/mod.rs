@@ -9,6 +9,7 @@ pub mod invites;
 pub mod mentions;
 pub mod messages;
 pub mod moderation;
+pub mod preferences;
 pub mod reactions;
 pub mod read_states;
 pub mod roles;
@@ -22,6 +23,8 @@ pub mod voice;
 mod database_tests;
 #[cfg(test)]
 mod moderation_tests;
+#[cfg(test)]
+mod preferences_tests;
 #[cfg(test)]
 mod security_tests;
 
