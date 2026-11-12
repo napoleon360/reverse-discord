@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { UploadTarget } from "../lib/api";
-  import { displayName } from "../lib/format";
+  import { displayName, formatDate } from "../lib/format";
   import { ATTACH_FILES, SEND_MESSAGES, grants } from "../lib/permissions";
   import {
     app,
@@ -10,13 +10,17 @@
     notifyTyping,
     postMessage,
     setReplyTarget,
+    timeoutEnd,
   } from "../lib/store";
   import Composer from "./Composer.svelte";
 
   const channel = $derived(
     $app.channels.find((entry) => entry.id === $app.activeChannelId) ?? null,
   );
-  const allowed = $derived(grants($app.channelPermissions, SEND_MESSAGES));
+  const silencedUntil = $derived($app.user === null ? null : timeoutEnd($app, $app.user.id));
+  const allowed = $derived(
+    grants($app.channelPermissions, SEND_MESSAGES) && silencedUntil === null,
+  );
   const replyTo = $derived($app.replyTo);
   const uploadTarget = $derived<UploadTarget | null>(
     channel === null ? null : { channelId: channel.id },
@@ -24,13 +28,21 @@
   const placeholder = $derived(
     channel === null
       ? "Sélectionnez un salon"
-      : allowed
-        ? `Envoyer un message dans #${channel.name}`
-        : "Vous n'avez pas la permission d'écrire dans ce salon",
+      : silencedUntil !== null
+        ? "Vous êtes exclu temporairement de ce serveur"
+        : allowed
+          ? `Envoyer un message dans #${channel.name}`
+          : "Vous n'avez pas la permission d'écrire dans ce salon",
   );
 </script>
 
 <div class="input">
+  {#if silencedUntil !== null}
+    <p class="timeout" role="status" data-testid="timeout-notice">
+      Vous êtes exclu temporairement de ce serveur jusqu'au {formatDate(silencedUntil)} : vous ne
+      pouvez ni écrire, ni réagir, ni rejoindre un salon vocal.
+    </p>
+  {/if}
   {#if replyTo}
     <div class="replying" role="status">
       <span class="reply-text">
@@ -57,6 +69,14 @@
   .input {
     display: flex;
     flex-direction: column;
+  }
+  .timeout {
+    margin: 0 16px 6px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: #5c2b2e;
+    color: #f2f3f5;
+    font-size: 13px;
   }
   .replying {
     display: flex;

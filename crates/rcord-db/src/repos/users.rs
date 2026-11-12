@@ -91,6 +91,38 @@ pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> sqlx::Result<Option<Us
     Ok(row.map(map_user))
 }
 
+pub async fn password_hash(pool: &SqlitePool, id: UserId) -> sqlx::Result<Option<String>> {
+    let row = sqlx::query_as::<_, (String,)>(
+        "SELECT password_hash FROM users WHERE id = ? AND deleted_at IS NULL",
+    )
+    .bind(id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(hash,)| hash))
+}
+
+pub async fn set_password_hash(
+    pool: &SqlitePool,
+    id: UserId,
+    password_hash: &str,
+) -> sqlx::Result<bool> {
+    let updated =
+        sqlx::query("UPDATE users SET password_hash = ? WHERE id = ? AND deleted_at IS NULL")
+            .bind(password_hash)
+            .bind(id.as_u64() as i64)
+            .execute(pool)
+            .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+pub async fn avatar_path(pool: &SqlitePool, id: UserId) -> sqlx::Result<Option<String>> {
+    let row = sqlx::query_as::<_, (Option<String>,)>("SELECT avatar_path FROM users WHERE id = ?")
+        .bind(id.as_u64() as i64)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.and_then(|(path,)| path))
+}
+
 pub async fn update_profile(
     pool: &SqlitePool,
     id: UserId,

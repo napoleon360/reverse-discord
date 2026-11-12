@@ -8,15 +8,18 @@
     fetchReactors,
     findUser,
     jumpToMessage,
+    lookupUser,
     memberColor,
     mentionContext,
     messageExcerpt,
     openChannelLink,
     openProfile,
+    openReport,
     refreshAttachments,
     removeMessage,
     reviseMessage,
     setReplyTarget,
+    timeoutEnd,
     togglePin,
     toggleReaction,
   } from "../lib/store";
@@ -31,11 +34,19 @@
   let { message, interactive = true, highlighted = false }: Props = $props();
 
   const author = $derived(findUser($app, message.author_id));
+  $effect(() => {
+    if (author === null) {
+      lookupUser(message.author_id);
+    }
+  });
   const own = $derived($app.user?.id === message.author_id);
+  const silenced = $derived($app.user !== null && timeoutEnd($app, $app.user.id) !== null);
   const granted = $derived(
-    message.channel_id === $app.activeChannelId ? $app.channelPermissions : 0,
+    message.channel_id === $app.activeChannelId && !silenced ? $app.channelPermissions : 0,
   );
-  const canModerate = $derived(grants(granted, MANAGE_MESSAGES));
+  const canModerate = $derived(
+    message.channel_id === $app.activeChannelId && grants($app.channelPermissions, MANAGE_MESSAGES),
+  );
   const replyTarget = $derived(
     message.reply_to === null
       ? null
@@ -53,6 +64,19 @@
   function jumpToReply(): void {
     if (replyTarget !== null) {
       void jumpToMessage(replyTarget.channel_id, replyTarget.id);
+    }
+  }
+
+  function report(): void {
+    const guildId = $app.activeGuildId;
+    if (guildId !== null) {
+      openReport({
+        kind: "message",
+        guildId,
+        channelId: message.channel_id,
+        messageId: message.id,
+        authorId: message.author_id,
+      });
     }
   }
 </script>
@@ -77,6 +101,8 @@
   canPin={canModerate}
   canEdit={interactive && own}
   canDelete={interactive && (own || canModerate)}
+  canReport={interactive && !own && $app.activeGuildId !== null}
+  onreport={report}
   onreact={(emoji) => void toggleReaction(message.id, emoji)}
   onreply={() => setReplyTarget(message)}
   onpin={() => void togglePin(message.id)}

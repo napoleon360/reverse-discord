@@ -6,7 +6,8 @@ use axum::extract::State;
 use axum::http::header::AUTHORIZATION;
 use axum::http::HeaderMap;
 use axum::Json;
-use rcord_db::repos::{sessions, users};
+use rcord_db::repos::{instance, sessions, users};
+use rcord_proto::admin::RegistrationMode;
 use rcord_proto::rest::{LoginRequest, RegisterRequest, SessionResponse, User};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -20,6 +21,7 @@ const LOGIN_ATTEMPTS: u32 = 10;
 const LOGIN_WINDOW: Duration = Duration::from_secs(300);
 const HASH_CONCURRENCY: usize = 2;
 const HASH_QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
+const INVITE_CODE_MAX_CHARS: usize = 64;
 
 static DUMMY_HASH: OnceLock<String> = OnceLock::new();
 static HASH_SLOTS: Semaphore = Semaphore::const_new(HASH_CONCURRENCY);
@@ -33,6 +35,14 @@ fn valid_username(username: &str) -> bool {
 
 fn valid_password(password: &str) -> bool {
     (PASSWORD_MIN_CHARS..=PASSWORD_MAX_CHARS).contains(&password.chars().count())
+}
+
+pub(super) fn password_rules(password: &str) -> AppResult<()> {
+    if valid_password(password) {
+        Ok(())
+    } else {
+        Err(AppError::BadRequest("password: 8 to 128 characters".into()))
+    }
 }
 
 async fn run_hashing<T, F>(job: F) -> AppResult<T>
@@ -54,11 +64,11 @@ where
     Ok(output)
 }
 
-async fn hash_blocking(password: String) -> AppResult<String> {
+pub(super) async fn hash_blocking(password: String) -> AppResult<String> {
     Ok(run_hashing(move || hash_password(&password)).await??)
 }
 
-async fn verify_blocking(password: String, hash: String) -> AppResult<bool> {
+pub(super) async fn verify_blocking(password: String, hash: String) -> AppResult<bool> {
     run_hashing(move || verify_password(&password, &hash)).await
 }
 
@@ -80,6 +90,19 @@ pub async fn register(
                 .into(),
         ));
     }
+    let settings = instance::settings(&state.db.pool).await?;
+    let invite_code = match settings.registration_mode {
+        RegistrationMode::Open => None,
+        RegistrationMode::Closed => return Err(AppError::Forbidden),
+        RegistrationMode::InviteOnly => Some(
+            body.invite_code
+                .as_deref()
+                .map(str::trim)
+                .filter(|code| !code.is_empty() && code.len() <= INVITE_CODE_MAX_CHARS)
+                .ok_or(AppError::Forbidden)?
+                .to_string(),
+        ),
+    };
     if users::find_by_username(&state.db.pool, &body.username)
         .await?
         .is_some()
@@ -88,7 +111,23 @@ pub async fn register(
     }
     let id = state.next_id().await;
     let hash = hash_blocking(body.password).await?;
-    users::insert(&state.db.pool, id, &body.username, &hash).await?;
+    match invite_code {
+        Some(code) => {
+            let registered = instance::register_with_invite(
+                &state.db.pool,
+                &code,
+                id,
+                &body.username,
+                &hash,
+                AppState::now_secs() as i64,
+            )
+            .await?;
+            if !registered {
+                return Err(AppError::Forbidden);
+            }
+        }
+        None => users::insert(&state.db.pool, id, &body.username, &hash).await?,
+    }
     issue_session(&state, User::named(id, body.username)).await
 }
 
@@ -108,7 +147,15 @@ pub async fn login(
     };
     let valid = verify_blocking(body.password, hash).await?;
     match user {
-        Some(user) if valid => issue_session(&state, user).await,
+        Some(user) if valid => {
+            let usable = instance::account(&state.db.pool, user.id)
+                .await?
+                .is_some_and(|flags| !flags.is_disabled && !flags.deleted);
+            if !usable {
+                return Err(AppError::Forbidden);
+            }
+            issue_session(&state, user).await
+        }
         _ => Err(AppError::Unauthorized),
     }
 }

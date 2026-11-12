@@ -215,6 +215,181 @@ export type VoiceModeration = {
   disconnect?: boolean;
 };
 
+export type RegistrationMode = "open" | "invite_only" | "closed";
+
+export type InstanceInfo = { registration_mode: RegistrationMode; max_file_bytes: number };
+
+export type Account = {
+  user: User;
+  is_instance_admin: boolean;
+  storage_used_bytes: number;
+  storage_quota_bytes: number | null;
+  max_file_bytes: number;
+};
+
+export type RevokedSessions = { revoked_sessions: number };
+
+export type GuildBan = {
+  guild_id: Id;
+  user: User;
+  moderator_id: Id | null;
+  reason: string | null;
+  created_at: number;
+};
+
+export type MemberTimeout = { user_id: Id; communication_disabled_until: number };
+
+export type MemberUpdate = {
+  guild_id: Id;
+  user_id: Id;
+  role_ids: Id[];
+  communication_disabled_until?: number | null;
+};
+
+export const AUDIT_ACTION_TYPES = [
+  "guild_update",
+  "channel_create",
+  "channel_update",
+  "channel_delete",
+  "overwrite_update",
+  "overwrite_delete",
+  "role_create",
+  "role_update",
+  "role_delete",
+  "member_kick",
+  "member_ban_add",
+  "member_ban_remove",
+  "member_timeout",
+  "member_role_update",
+  "member_voice_moderate",
+  "message_delete",
+  "message_bulk_delete",
+] as const;
+
+export type AuditActionType = (typeof AUDIT_ACTION_TYPES)[number];
+
+export type AuditLogEntry = {
+  id: Id;
+  guild_id: Id;
+  actor_id: Id | null;
+  target_id: Id | null;
+  action_type: AuditActionType;
+  changes: unknown;
+  reason: string | null;
+  created_at: number;
+};
+
+export type AuditLogPage = { entries: AuditLogEntry[]; users: User[] };
+
+export type AuditLogQuery = {
+  actionType?: AuditActionType | null;
+  actorId?: Id | null;
+  before?: Id | null;
+  limit?: number;
+};
+
+export const REPORT_STATUSES = ["open", "resolved", "dismissed"] as const;
+
+export type ReportStatus = (typeof REPORT_STATUSES)[number];
+
+export type Report = {
+  id: Id;
+  guild_id: Id;
+  reporter_id: Id | null;
+  target_user_id: Id | null;
+  target_message_id: Id | null;
+  channel_id: Id | null;
+  message_content: string | null;
+  reason: string;
+  status: ReportStatus;
+  resolved_by: Id | null;
+  resolved_at: number | null;
+  created_at: number;
+};
+
+export type ReportRequest = {
+  target_user_id?: Id;
+  target_message_id?: Id;
+  channel_id?: Id;
+  reason: string;
+};
+
+export type InstanceSettings = {
+  registration_mode: RegistrationMode;
+  default_storage_quota_bytes: number | null;
+  max_file_bytes: number;
+  max_guilds_per_user: number | null;
+  pending_upload_retention_hours: number;
+};
+
+export type InstanceSettingsPatch = Partial<InstanceSettings>;
+
+export type InstanceInvite = {
+  code: string;
+  created_by: Id | null;
+  max_uses: number | null;
+  uses: number;
+  expires_at: number | null;
+  created_at: number;
+};
+
+export type AdminOverview = {
+  users: number;
+  disabled_users: number;
+  deleted_users: number;
+  admins: number;
+  guilds: number;
+  channels: number;
+  messages: number;
+  attachments: number;
+  attachment_bytes: number;
+  database_bytes: number;
+  files_on_disk_bytes: number;
+  memory_rss_bytes: number | null;
+  uptime_secs: number;
+  online_users: number;
+  voice_sessions: number;
+  open_reports: number;
+  registration_mode: RegistrationMode;
+  version: string;
+};
+
+export type AdminUser = {
+  user: User;
+  is_instance_admin: boolean;
+  is_disabled: boolean;
+  deleted: boolean;
+  storage_used_bytes: number;
+  storage_quota_bytes: number | null;
+  guilds_owned: number;
+  active_sessions: number;
+  created_at: number;
+};
+
+export type AdminUserPatch = {
+  is_disabled?: boolean;
+  is_instance_admin?: boolean;
+  storage_quota_bytes?: number | null;
+};
+
+export type AdminGuild = {
+  guild: Guild;
+  owner: User | null;
+  members: number;
+  channels: number;
+  messages: number;
+};
+
+export type PurgeReport = { expired_sessions: number; orphan_uploads: number; stray_files: number };
+
+export type BackupReport = {
+  directory: string;
+  database_bytes: number;
+  files: number;
+  archive_bytes: number;
+  created_at: number;
+};
+
 export class ApiError extends Error {
   status: number;
   code: number | null;
@@ -341,10 +516,32 @@ async function request<T>(
   return JSON.parse(text) as T;
 }
 
-export async function register(username: string, password: string): Promise<Session> {
-  const session = await request<Session>("POST", "/auth/register", { username, password }, false);
+export async function register(
+  username: string,
+  password: string,
+  inviteCode: string | null = null,
+): Promise<Session> {
+  const body: Record<string, string> = { username, password };
+  if (inviteCode !== null && inviteCode.trim() !== "") {
+    body.invite_code = inviteCode.trim();
+  }
+  const session = await request<Session>("POST", "/auth/register", body, false);
   token = session.token;
   return session;
+}
+
+export async function fetchInstance(serverUrl: string): Promise<InstanceInfo> {
+  const response = await fetch(`${normalizeBaseUrl(serverUrl)}/api/v1/instance`);
+  const text = await response.text();
+  if (!response.ok) {
+    throw toApiError(response.status, text);
+  }
+  const parsed = JSON.parse(text) as Partial<InstanceInfo>;
+  const mode = parsed.registration_mode;
+  return {
+    registration_mode: mode === "invite_only" || mode === "closed" ? mode : "open",
+    max_file_bytes: typeof parsed.max_file_bytes === "number" ? parsed.max_file_bytes : UPLOAD_MAX_BYTES,
+  };
 }
 
 export async function login(username: string, password: string): Promise<Session> {
@@ -854,4 +1051,230 @@ export function searchMessages(
     query.set("channel_id", idSegment(options.channelId));
   }
   return request<SearchResults>("GET", `/guilds/${idSegment(guildId)}/search?${query}`);
+}
+
+function reasonBody(reason: string | null): { reason: string } | undefined {
+  const trimmed = reason?.trim() ?? "";
+  return trimmed === "" ? undefined : { reason: trimmed };
+}
+
+function memberPath(guildId: Id, userId: Id): string {
+  return `/guilds/${idSegment(guildId)}/members/${idSegment(userId)}`;
+}
+
+function banPath(guildId: Id, userId: Id): string {
+  return `/guilds/${idSegment(guildId)}/bans/${idSegment(userId)}`;
+}
+
+export function kickMember(guildId: Id, userId: Id, reason: string | null): Promise<void> {
+  return request<void>("DELETE", memberPath(guildId, userId), reasonBody(reason));
+}
+
+export function banMember(
+  guildId: Id,
+  userId: Id,
+  reason: string | null,
+  deleteMessageSeconds: number,
+): Promise<GuildBan> {
+  return request<GuildBan>("PUT", banPath(guildId, userId), {
+    ...reasonBody(reason),
+    delete_message_seconds: deleteMessageSeconds,
+  });
+}
+
+export function unbanMember(guildId: Id, userId: Id, reason: string | null): Promise<void> {
+  return request<void>("DELETE", banPath(guildId, userId), reasonBody(reason));
+}
+
+export function listBans(guildId: Id): Promise<GuildBan[]> {
+  return request<GuildBan[]>("GET", `/guilds/${idSegment(guildId)}/bans`);
+}
+
+export function setMemberTimeout(
+  guildId: Id,
+  userId: Id,
+  until: number | null,
+  reason: string | null,
+): Promise<MemberUpdate> {
+  return request<MemberUpdate>("PATCH", memberPath(guildId, userId), {
+    communication_disabled_until: until,
+    ...reasonBody(reason),
+  });
+}
+
+export function listTimeouts(guildId: Id): Promise<MemberTimeout[]> {
+  return request<MemberTimeout[]>("GET", `/guilds/${idSegment(guildId)}/timeouts`);
+}
+
+export function listAuditLog(guildId: Id, options: AuditLogQuery = {}): Promise<AuditLogPage> {
+  const query = new URLSearchParams();
+  if (options.actionType) {
+    query.set("action_type", options.actionType);
+  }
+  if (options.actorId) {
+    query.set("actor_id", idSegment(options.actorId));
+  }
+  if (options.before) {
+    query.set("before", idSegment(options.before));
+  }
+  if (options.limit !== undefined) {
+    query.set("limit", String(options.limit));
+  }
+  const encoded = query.toString();
+  const suffix = encoded === "" ? "" : `?${encoded}`;
+  return request<AuditLogPage>("GET", `/guilds/${idSegment(guildId)}/audit-logs${suffix}`);
+}
+
+export function createReport(guildId: Id, report: ReportRequest): Promise<Report> {
+  const body: ReportRequest = { reason: report.reason };
+  if (report.target_user_id !== undefined) {
+    body.target_user_id = idSegment(report.target_user_id);
+  }
+  if (report.target_message_id !== undefined) {
+    body.target_message_id = idSegment(report.target_message_id);
+  }
+  if (report.channel_id !== undefined) {
+    body.channel_id = idSegment(report.channel_id);
+  }
+  return request<Report>("POST", `/guilds/${idSegment(guildId)}/reports`, body);
+}
+
+function statusQuery(status: ReportStatus | null): string {
+  return status === null ? "" : `?${new URLSearchParams({ status })}`;
+}
+
+export function listReports(guildId: Id, status: ReportStatus | null): Promise<Report[]> {
+  return request<Report[]>("GET", `/guilds/${idSegment(guildId)}/reports${statusQuery(status)}`);
+}
+
+export function updateReport(guildId: Id, reportId: Id, status: ReportStatus): Promise<Report> {
+  const path = `/guilds/${idSegment(guildId)}/reports/${idSegment(reportId)}`;
+  return request<Report>("PATCH", path, { status });
+}
+
+export function getAccount(): Promise<Account> {
+  return request<Account>("GET", "/users/@me/account");
+}
+
+export function changePassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<RevokedSessions> {
+  return request<RevokedSessions>("POST", "/auth/password", {
+    current_password: currentPassword,
+    new_password: newPassword,
+  });
+}
+
+export function deleteAccount(password: string): Promise<void> {
+  return request<void>("DELETE", "/users/@me", { password });
+}
+
+export async function uploadAvatar(file: File): Promise<User> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  const headers: Record<string, string> = {};
+  if (token) {
+    headers["authorization"] = `Bearer ${token}`;
+  }
+  const response = await fetch(`${baseUrl}/api/v1/users/@me/avatar`, {
+    method: "POST",
+    headers,
+    body: form,
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    throw toApiError(response.status, text);
+  }
+  return JSON.parse(text) as User;
+}
+
+export function removeAvatar(): Promise<User> {
+  return request<User>("DELETE", "/users/@me/avatar");
+}
+
+export function adminOverview(): Promise<AdminOverview> {
+  return request<AdminOverview>("GET", "/admin/overview");
+}
+
+export function adminSettings(): Promise<InstanceSettings> {
+  return request<InstanceSettings>("GET", "/admin/settings");
+}
+
+export function updateAdminSettings(patch: InstanceSettingsPatch): Promise<InstanceSettings> {
+  return request<InstanceSettings>("PATCH", "/admin/settings", patch);
+}
+
+export function listAdminInvites(): Promise<InstanceInvite[]> {
+  return request<InstanceInvite[]>("GET", "/admin/invites");
+}
+
+export function createAdminInvite(
+  options: { maxUses?: number; ttlSecs?: number } = {},
+): Promise<InstanceInvite> {
+  const body: Record<string, number> = {};
+  if (options.maxUses !== undefined) {
+    body.max_uses = options.maxUses;
+  }
+  if (options.ttlSecs !== undefined) {
+    body.ttl_secs = options.ttlSecs;
+  }
+  return request<InstanceInvite>("POST", "/admin/invites", body);
+}
+
+export function revokeAdminInvite(code: string): Promise<void> {
+  return request<void>("DELETE", `/admin/invites/${encodeURIComponent(code)}`);
+}
+
+export function listAdminUsers(
+  options: { query?: string; limit?: number; offset?: number } = {},
+): Promise<AdminUser[]> {
+  const query = new URLSearchParams();
+  const search = options.query?.trim() ?? "";
+  if (search !== "") {
+    query.set("query", search);
+  }
+  if (options.limit !== undefined) {
+    query.set("limit", String(options.limit));
+  }
+  if (options.offset !== undefined && options.offset > 0) {
+    query.set("offset", String(options.offset));
+  }
+  const encoded = query.toString();
+  const suffix = encoded === "" ? "" : `?${encoded}`;
+  return request<AdminUser[]>("GET", `/admin/users${suffix}`);
+}
+
+export function updateAdminUser(userId: Id, patch: AdminUserPatch): Promise<AdminUser> {
+  return request<AdminUser>("PATCH", `/admin/users/${idSegment(userId)}`, patch);
+}
+
+export function revokeAdminUserSessions(userId: Id): Promise<RevokedSessions> {
+  return request<RevokedSessions>("POST", `/admin/users/${idSegment(userId)}/revoke-sessions`);
+}
+
+export function resetAdminUserPassword(userId: Id, newPassword: string): Promise<RevokedSessions> {
+  return request<RevokedSessions>("POST", `/admin/users/${idSegment(userId)}/password`, {
+    new_password: newPassword,
+  });
+}
+
+export function listAdminGuilds(): Promise<AdminGuild[]> {
+  return request<AdminGuild[]>("GET", "/admin/guilds");
+}
+
+export function deleteAdminGuild(guildId: Id): Promise<void> {
+  return request<void>("DELETE", `/admin/guilds/${idSegment(guildId)}`);
+}
+
+export function listAdminReports(status: ReportStatus | null): Promise<Report[]> {
+  return request<Report[]>("GET", `/admin/reports${statusQuery(status)}`);
+}
+
+export function purgeInstance(): Promise<PurgeReport> {
+  return request<PurgeReport>("POST", "/admin/purge");
+}
+
+export function backupInstance(): Promise<BackupReport> {
+  return request<BackupReport>("POST", "/admin/backup");
 }

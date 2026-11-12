@@ -62,6 +62,13 @@ pub fn is_connected(user_id: UserId) -> bool {
         .is_some_and(|presence| presence.connections > 0)
 }
 
+pub fn connected_count() -> usize {
+    presences()
+        .values()
+        .filter(|presence| presence.connections > 0)
+        .count()
+}
+
 pub fn visible(user_id: UserId) -> PresenceStatus {
     match presences().get(&user_id) {
         Some(presence) if presence.connections > 0 => presence.status,

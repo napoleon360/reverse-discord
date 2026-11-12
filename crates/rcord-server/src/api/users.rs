@@ -107,7 +107,7 @@ pub async fn update_me(
     Ok(Json(updated))
 }
 
-async fn announce_profile(state: &AppState, user: &User) -> AppResult<()> {
+pub(super) async fn announce_profile(state: &AppState, user: &User) -> AppResult<()> {
     let payload = GatewayEvent::payload(user);
     let _ = state
         .events

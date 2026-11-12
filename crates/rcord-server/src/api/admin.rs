@@ -1,0 +1,460 @@
+use super::account::announce_revocation;
+use super::auth::{hash_blocking, password_rules};
+use super::guilds::dissolve;
+use crate::auth::{generate_token, AuthUser};
+use crate::error::{AppError, AppResult};
+use crate::gateway::{presence, voice_state};
+use crate::maintenance;
+use crate::state::AppState;
+use axum::body::Bytes;
+use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
+use axum::routing::{delete, get, patch, post};
+use axum::{Json, Router};
+use rcord_db::repos::{instance, moderation, sessions, users};
+use rcord_proto::admin::{
+    AdminGuild, AdminOverview, AdminPasswordReset, AdminUser, AdminUserPatch, AdminUserQuery,
+    BackupReport, CreateInstanceInviteRequest, InstanceInvite, InstanceSettings,
+    InstanceSettingsPatch, PurgeReport, RevokedSessions, GUILDS_PER_USER_CEILING,
+    MAX_FILE_BYTES_CEILING, MAX_FILE_BYTES_FLOOR, PENDING_UPLOAD_RETENTION_MAX_HOURS,
+};
+use rcord_proto::ids::{GuildId, UserId};
+use rcord_proto::moderation::{Report, ReportQuery};
+use std::time::Duration;
+
+const INVITE_CODE_CHARS: usize = 20;
+const INVITE_MAX_USES: i64 = 10_000;
+const INVITE_MAX_TTL_SECS: i64 = 90 * 24 * 3600;
+const ADMIN_LIMIT: u32 = 120;
+const ADMIN_WINDOW: Duration = Duration::from_secs(60);
+const MAINTENANCE_LIMIT: u32 = 6;
+const MAINTENANCE_WINDOW: Duration = Duration::from_secs(60);
+
+pub struct InstanceAdmin {
+    pub id: UserId,
+}
+
+impl FromRequestParts<AppState> for InstanceAdmin {
+    type Rejection = AppError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let user = AuthUser::from_request_parts(parts, state).await?;
+        let flags = instance::account(&state.db.pool, user.id)
+            .await?
+            .ok_or(AppError::Unauthorized)?;
+        if flags.is_instance_admin {
+            Ok(Self { id: user.id })
+        } else {
+            Err(AppError::Forbidden)
+        }
+    }
+}
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/admin/overview", get(overview))
+        .route("/admin/settings", get(settings).patch(update_settings))
+        .route("/admin/invites", get(invites).post(create_invite))
+        .route("/admin/invites/{code}", delete(revoke_invite))
+        .route("/admin/users", get(list_users))
+        .route("/admin/users/{user_id}", patch(update_user))
+        .route(
+            "/admin/users/{user_id}/revoke-sessions",
+            post(revoke_sessions),
+        )
+        .route("/admin/users/{user_id}/password", post(reset_password))
+        .route("/admin/guilds", get(list_guilds))
+        .route("/admin/guilds/{guild_id}", delete(delete_guild))
+        .route("/admin/reports", get(reports))
+        .route("/admin/backup", post(backup))
+        .route("/admin/purge", post(purge))
+}
+
+fn throttle(state: &AppState, admin: &InstanceAdmin) -> AppResult<()> {
+    state.throttle(&format!("admin:{}", admin.id), ADMIN_LIMIT, ADMIN_WINDOW)
+}
+
+fn throttle_maintenance(state: &AppState, admin: &InstanceAdmin) -> AppResult<()> {
+    state.throttle(
+        &format!("admin-maintenance:{}", admin.id),
+        MAINTENANCE_LIMIT,
+        MAINTENANCE_WINDOW,
+    )
+}
+
+pub async fn overview(
+    State(state): State<AppState>,
+    _admin: InstanceAdmin,
+) -> AppResult<Json<AdminOverview>> {
+    let counts = instance::counts(&state.db.pool).await?;
+    let settings = instance::settings(&state.db.pool).await?;
+    Ok(Json(AdminOverview {
+        users: counts.users,
+        disabled_users: counts.disabled_users,
+        deleted_users: counts.deleted_users,
+        admins: counts.admins,
+        guilds: counts.guilds,
+        channels: counts.channels,
+        messages: counts.messages,
+        attachments: counts.attachments,
+        attachment_bytes: counts.attachment_bytes,
+        database_bytes: counts.database_bytes,
+        files_on_disk_bytes: maintenance::files_on_disk(&state.config).await,
+        memory_rss_bytes: maintenance::process_memory(),
+        uptime_secs: state.started_at.elapsed().as_secs(),
+        online_users: presence::connected_count(),
+        voice_sessions: state.voice.session_count(),
+        open_reports: moderation::open_reports(&state.db.pool).await?,
+        registration_mode: settings.registration_mode,
+        version: env!("CARGO_PKG_VERSION").to_string(),
+    }))
+}
+
+pub async fn settings(
+    State(state): State<AppState>,
+    _admin: InstanceAdmin,
+) -> AppResult<Json<InstanceSettings>> {
+    Ok(Json(instance::settings(&state.db.pool).await?))
+}
+
+fn merged_settings(
+    current: InstanceSettings,
+    patch: InstanceSettingsPatch,
+) -> AppResult<InstanceSettings> {
+    if patch.is_empty() {
+        return Err(AppError::BadRequest(
+            "at least one setting is required".into(),
+        ));
+    }
+    let next = InstanceSettings {
+        registration_mode: patch.registration_mode.unwrap_or(current.registration_mode),
+        default_storage_quota_bytes: patch
+            .default_storage_quota_bytes
+            .unwrap_or(current.default_storage_quota_bytes),
+        max_file_bytes: patch.max_file_bytes.unwrap_or(current.max_file_bytes),
+        max_guilds_per_user: patch
+            .max_guilds_per_user
+            .unwrap_or(current.max_guilds_per_user),
+        pending_upload_retention_hours: patch
+            .pending_upload_retention_hours
+            .unwrap_or(current.pending_upload_retention_hours),
+    };
+    if !(MAX_FILE_BYTES_FLOOR..=MAX_FILE_BYTES_CEILING).contains(&next.max_file_bytes) {
+        return Err(AppError::BadRequest(format!(
+            "max_file_bytes must be between {MAX_FILE_BYTES_FLOOR} and {MAX_FILE_BYTES_CEILING}"
+        )));
+    }
+    if next
+        .default_storage_quota_bytes
+        .is_some_and(|quota| quota < 0)
+    {
+        return Err(AppError::BadRequest(
+            "default_storage_quota_bytes must be positive or null".into(),
+        ));
+    }
+    if next
+        .max_guilds_per_user
+        .is_some_and(|limit| !(0..=GUILDS_PER_USER_CEILING).contains(&limit))
+    {
+        return Err(AppError::BadRequest(format!(
+            "max_guilds_per_user must be between 0 and {GUILDS_PER_USER_CEILING}, or null"
+        )));
+    }
+    if !(1..=PENDING_UPLOAD_RETENTION_MAX_HOURS).contains(&next.pending_upload_retention_hours) {
+        return Err(AppError::BadRequest(format!(
+            "pending_upload_retention_hours must be between 1 and {PENDING_UPLOAD_RETENTION_MAX_HOURS}"
+        )));
+    }
+    Ok(next)
+}
+
+pub async fn update_settings(
+    State(state): State<AppState>,
+    admin: InstanceAdmin,
+    Json(patch): Json<InstanceSettingsPatch>,
+) -> AppResult<Json<InstanceSettings>> {
+    throttle(&state, &admin)?;
+    let current = instance::settings(&state.db.pool).await?;
+    let next = merged_settings(current, patch)?;
+    instance::save_settings(&state.db.pool, &next).await?;
+    Ok(Json(instance::settings(&state.db.pool).await?))
+}
+
+pub async fn invites(
+    State(state): State<AppState>,
+    _admin: InstanceAdmin,
+) -> AppResult<Json<Vec<InstanceInvite>>> {
+    Ok(Json(instance::invites(&state.db.pool).await?))
+}
+
+fn invite_options(body: &[u8]) -> AppResult<CreateInstanceInviteRequest> {
+    let options = if body.iter().all(u8::is_ascii_whitespace) {
+        CreateInstanceInviteRequest::default()
+    } else {
+        serde_json::from_slice::<CreateInstanceInviteRequest>(body)
+            .map_err(|_| AppError::BadRequest("invalid invite options".into()))?
+    };
+    let uses_ok = options
+        .max_uses
+        .is_none_or(|uses| (1..=INVITE_MAX_USES).contains(&uses));
+    let ttl_ok = options
+        .ttl_secs
+        .is_none_or(|ttl| (1..=INVITE_MAX_TTL_SECS).contains(&ttl));
+    if uses_ok && ttl_ok {
+        Ok(options)
+    } else {
+        Err(AppError::BadRequest(format!(
+            "max_uses must be 1 to {INVITE_MAX_USES} and ttl_secs 1 to {INVITE_MAX_TTL_SECS}"
+        )))
+    }
+}
+
+pub async fn create_invite(
+    State(state): State<AppState>,
+    admin: InstanceAdmin,
+    body: Bytes,
+) -> AppResult<Json<InstanceInvite>> {
+    let options = invite_options(&body)?;
+    throttle(&state, &admin)?;
+    let code = generate_token()[..INVITE_CODE_CHARS].to_string();
+    let expires_at = options
+        .ttl_secs
+        .map(|ttl| AppState::now_secs() as i64 + ttl);
+    Ok(Json(
+        instance::create_invite(
+            &state.db.pool,
+            &code,
+            admin.id,
+            options.max_uses,
+            expires_at,
+        )
+        .await?,
+    ))
+}
+
+pub async fn revoke_invite(
+    State(state): State<AppState>,
+    admin: InstanceAdmin,
+    Path(code): Path<String>,
+) -> AppResult<&'static str> {
+    throttle(&state, &admin)?;
+    if instance::revoke_invite(&state.db.pool, &code).await? {
+        Ok("ok")
+    } else {
+        Err(AppError::NotFound)
+    }
+}
+
+pub async fn list_users(
+    State(state): State<AppState>,
+    _admin: InstanceAdmin,
+    Query(query): Query<AdminUserQuery>,
+) -> AppResult<Json<Vec<AdminUser>>> {
+    Ok(Json(
+        instance::admin_users(
+            &state.db.pool,
+            query.query.as_deref(),
+            query.bounded_limit(),
+            query.bounded_offset(),
+        )
+        .await?,
+    ))
+}
+
+async fn cut_off(state: &AppState, user_id: UserId) -> AppResult<u64> {
+    let revoked = sessions::revoke_all(&state.db.pool, user_id).await?;
+    voice_state::leave(state, user_id);
+    announce_revocation(state, user_id);
+    Ok(revoked)
+}
+
+pub async fn update_user(
+    State(state): State<AppState>,
+    admin: InstanceAdmin,
+    Path(user_id): Path<u64>,
+    Json(patch): Json<AdminUserPatch>,
+) -> AppResult<Json<AdminUser>> {
+    let target = UserId::from_u64(user_id);
+    if patch.is_empty() {
+        return Err(AppError::BadRequest(
+            "is_disabled, is_instance_admin or storage_quota_bytes is required".into(),
+        ));
+    }
+    let locks_out = patch.is_disabled == Some(true) || patch.is_instance_admin == Some(false);
+    if target == admin.id && locks_out {
+        return Err(AppError::BadRequest(
+            "an administrator cannot disable or demote their own account".into(),
+        ));
+    }
+    if patch
+        .storage_quota_bytes
+        .flatten()
+        .is_some_and(|quota| quota < 0)
+    {
+        return Err(AppError::BadRequest(
+            "storage_quota_bytes must be positive or null".into(),
+        ));
+    }
+    throttle(&state, &admin)?;
+    let updated = instance::update_admin_user(&state.db.pool, target, &patch)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if patch.is_disabled == Some(true) {
+        cut_off(&state, target).await?;
+    }
+    Ok(Json(updated))
+}
+
+pub async fn revoke_sessions(
+    State(state): State<AppState>,
+    admin: InstanceAdmin,
+    Path(user_id): Path<u64>,
+) -> AppResult<Json<RevokedSessions>> {
+    let target = UserId::from_u64(user_id);
+    throttle(&state, &admin)?;
+    users::find_by_id(&state.db.pool, target)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let revoked_sessions = cut_off(&state, target).await?;
+    Ok(Json(RevokedSessions { revoked_sessions }))
+}
+
+pub async fn reset_password(
+    State(state): State<AppState>,
+    admin: InstanceAdmin,
+    Path(user_id): Path<u64>,
+    Json(body): Json<AdminPasswordReset>,
+) -> AppResult<Json<RevokedSessions>> {
+    let target = UserId::from_u64(user_id);
+    password_rules(&body.new_password)?;
+    throttle(&state, &admin)?;
+    let hash = hash_blocking(body.new_password).await?;
+    if !users::set_password_hash(&state.db.pool, target, &hash).await? {
+        return Err(AppError::NotFound);
+    }
+    let revoked_sessions = cut_off(&state, target).await?;
+    Ok(Json(RevokedSessions { revoked_sessions }))
+}
+
+pub async fn list_guilds(
+    State(state): State<AppState>,
+    _admin: InstanceAdmin,
+) -> AppResult<Json<Vec<AdminGuild>>> {
+    Ok(Json(instance::admin_guilds(&state.db.pool).await?))
+}
+
+pub async fn delete_guild(
+    State(state): State<AppState>,
+    admin: InstanceAdmin,
+    Path(guild_id): Path<u64>,
+) -> AppResult<&'static str> {
+    throttle(&state, &admin)?;
+    dissolve(&state, GuildId::from_u64(guild_id)).await?;
+    Ok("ok")
+}
+
+pub async fn reports(
+    State(state): State<AppState>,
+    _admin: InstanceAdmin,
+    Query(query): Query<ReportQuery>,
+) -> AppResult<Json<Vec<Report>>> {
+    Ok(Json(
+        moderation::reports(&state.db.pool, None, query.status).await?,
+    ))
+}
+
+pub async fn backup(
+    State(state): State<AppState>,
+    admin: InstanceAdmin,
+) -> AppResult<Json<BackupReport>> {
+    throttle_maintenance(&state, &admin)?;
+    Ok(Json(
+        maintenance::backup(&state.db.pool, &state.config).await?,
+    ))
+}
+
+pub async fn purge(
+    State(state): State<AppState>,
+    admin: InstanceAdmin,
+) -> AppResult<Json<PurgeReport>> {
+    throttle_maintenance(&state, &admin)?;
+    Ok(Json(
+        maintenance::purge(&state.db.pool, &state.config).await?,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rcord_proto::admin::RegistrationMode;
+
+    #[test]
+    fn settings_patches_are_merged_and_bounded() {
+        let current = InstanceSettings::default();
+        let merged = merged_settings(
+            current,
+            InstanceSettingsPatch {
+                registration_mode: Some(RegistrationMode::Closed),
+                max_guilds_per_user: Some(Some(3)),
+                ..InstanceSettingsPatch::default()
+            },
+        )
+        .expect("merged");
+        assert_eq!(merged.registration_mode, RegistrationMode::Closed);
+        assert_eq!(merged.max_guilds_per_user, Some(3));
+        assert_eq!(merged.max_file_bytes, current.max_file_bytes);
+        let cleared = merged_settings(
+            merged,
+            InstanceSettingsPatch {
+                max_guilds_per_user: Some(None),
+                ..InstanceSettingsPatch::default()
+            },
+        )
+        .expect("cleared");
+        assert_eq!(cleared.max_guilds_per_user, None);
+        for refused in [
+            InstanceSettingsPatch::default(),
+            InstanceSettingsPatch {
+                max_file_bytes: Some(MAX_FILE_BYTES_CEILING + 1),
+                ..InstanceSettingsPatch::default()
+            },
+            InstanceSettingsPatch {
+                max_file_bytes: Some(10),
+                ..InstanceSettingsPatch::default()
+            },
+            InstanceSettingsPatch {
+                default_storage_quota_bytes: Some(Some(-1)),
+                ..InstanceSettingsPatch::default()
+            },
+            InstanceSettingsPatch {
+                pending_upload_retention_hours: Some(0),
+                ..InstanceSettingsPatch::default()
+            },
+            InstanceSettingsPatch {
+                max_guilds_per_user: Some(Some(-2)),
+                ..InstanceSettingsPatch::default()
+            },
+        ] {
+            assert!(matches!(
+                merged_settings(current, refused),
+                Err(AppError::BadRequest(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn instance_invite_options_are_bounded() {
+        assert_eq!(
+            invite_options(b"").expect("empty"),
+            CreateInstanceInviteRequest::default()
+        );
+        let limited = invite_options(br#"{"max_uses":3,"ttl_secs":600}"#).expect("limited");
+        assert_eq!(limited.max_uses, Some(3));
+        assert!(invite_options(br#"{"max_uses":0}"#).is_err());
+        assert!(invite_options(br#"{"ttl_secs":99999999}"#).is_err());
+        assert!(invite_options(b"nope").is_err());
+    }
+}

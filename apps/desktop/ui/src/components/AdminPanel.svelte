@@ -1,0 +1,1296 @@
+<script lang="ts">
+  import { onDestroy, onMount } from "svelte";
+  import { REPORT_STATUSES } from "../lib/api";
+  import type {
+    AdminGuild,
+    AdminOverview,
+    AdminUser,
+    AdminUserPatch,
+    Id,
+    InstanceInvite,
+    InstanceSettings,
+    InstanceSettingsPatch,
+    RegistrationMode,
+    Report,
+    ReportStatus,
+  } from "../lib/api";
+  import { displayName, formatBytes, formatDate, formatDuration } from "../lib/format";
+  import {
+    app,
+    backupInstance,
+    createAdminInvite,
+    deleteAdminGuild,
+    fetchAdminGuilds,
+    fetchAdminInvites,
+    fetchAdminOverview,
+    fetchAdminReports,
+    fetchAdminSettings,
+    fetchAdminUsers,
+    purgeInstance,
+    resetAdminUserPassword,
+    revokeAdminInvite,
+    revokeAdminUserSessions,
+    saveAdminSettings,
+    updateAdminUser,
+  } from "../lib/store";
+
+  type Props = { onclose: () => void };
+
+  type Parsed = { ok: true; value: number | null } | { ok: false };
+
+  type RowMessage = { text: string; error: boolean };
+
+  const USER_PAGE = 50;
+  const SEARCH_DELAY_MS = 250;
+  const PASSWORD_MIN = 8;
+  const PASSWORD_MAX = 128;
+  const MODES: readonly RegistrationMode[] = ["open", "invite_only", "closed"];
+  const MODE_LABELS: Record<RegistrationMode, string> = {
+    open: "Ouvertes à tous",
+    invite_only: "Sur invitation",
+    closed: "Fermées",
+  };
+  const STATUS_LABELS: Record<ReportStatus, string> = {
+    open: "Ouvert",
+    resolved: "Résolu",
+    dismissed: "Rejeté",
+  };
+  const INVITE_LIFETIMES: ReadonlyArray<{ label: string; seconds: number }> = [
+    { label: "Jamais", seconds: 0 },
+    { label: "1 heure", seconds: 3_600 },
+    { label: "1 jour", seconds: 86_400 },
+    { label: "7 jours", seconds: 604_800 },
+    { label: "30 jours", seconds: 2_592_000 },
+  ];
+
+  let { onclose }: Props = $props();
+
+  let overview = $state<AdminOverview | null>(null);
+  let settings = $state<InstanceSettings | null>(null);
+  let invites = $state<InstanceInvite[]>([]);
+  let users = $state<AdminUser[]>([]);
+  let guilds = $state<AdminGuild[]>([]);
+  let reports = $state<Report[]>([]);
+  let refreshing = $state(false);
+  let panelError = $state<string | null>(null);
+
+  let draftMode = $state<RegistrationMode>("open");
+  let draftQuota = $state("");
+  let draftMaxFile = $state("");
+  let draftMaxGuilds = $state("");
+  let draftRetention = $state("");
+  let settingsBusy = $state(false);
+  let settingsSaved = $state<string | null>(null);
+  let settingsError = $state<string | null>(null);
+
+  let inviteUses = $state("");
+  let inviteTtl = $state(0);
+  let inviteBusy = $state(false);
+  let inviteError = $state<string | null>(null);
+  let createdCode = $state<string | null>(null);
+
+  let userQuery = $state("");
+  let usersLoading = $state(false);
+  let usersComplete = $state(true);
+  let userBusyId = $state<Id | null>(null);
+  let rowMessages = $state<Record<Id, RowMessage>>({});
+  let passwordResults = $state<Record<Id, RowMessage>>({});
+  let quotaDrafts = $state<Record<Id, string>>({});
+  let passwordDrafts = $state<Record<Id, string>>({});
+  let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  let userEpoch = 0;
+
+  let confirmingGuild = $state<Id | null>(null);
+  let guildBusyId = $state<Id | null>(null);
+  let guildErrors = $state<Record<Id, string>>({});
+
+  let reportStatus = $state<ReportStatus | null>("open");
+  let reportsError = $state<string | null>(null);
+
+  let maintenanceBusy = $state(false);
+  let maintenanceResult = $state<string | null>(null);
+  let maintenanceError = $state<string | null>(null);
+
+  const selfId = $derived($app.user?.id ?? null);
+
+  onMount(() => {
+    void refreshAll();
+  });
+
+  onDestroy(() => {
+    if (searchTimer !== null) {
+      clearTimeout(searchTimer);
+    }
+  });
+
+  function onKey(event: KeyboardEvent): void {
+    if (event.key === "Escape") {
+      onclose();
+    }
+  }
+
+  function plural(count: number, word: string): string {
+    const shown = count > 1 ? word.split(" ").map((part) => `${part}s`).join(" ") : word;
+    return `${count} ${shown}`;
+  }
+
+  function parseCount(raw: string, optional: boolean): Parsed {
+    const trimmed = raw.replace(/\s+/g, "");
+    if (trimmed === "") {
+      return optional ? { ok: true, value: null } : { ok: false };
+    }
+    return /^\d{1,15}$/.test(trimmed) ? { ok: true, value: Number(trimmed) } : { ok: false };
+  }
+
+  function fillSettings(loaded: InstanceSettings): void {
+    settings = loaded;
+    draftMode = loaded.registration_mode;
+    draftQuota = loaded.default_storage_quota_bytes === null ? "" : String(loaded.default_storage_quota_bytes);
+    draftMaxFile = String(loaded.max_file_bytes);
+    draftMaxGuilds = loaded.max_guilds_per_user === null ? "" : String(loaded.max_guilds_per_user);
+    draftRetention = String(loaded.pending_upload_retention_hours);
+  }
+
+  async function refreshOverview(): Promise<string | null> {
+    const outcome = await fetchAdminOverview();
+    if (outcome.ok) {
+      overview = outcome.value;
+      return null;
+    }
+    return outcome.error;
+  }
+
+  async function refreshSettings(): Promise<string | null> {
+    const outcome = await fetchAdminSettings();
+    if (outcome.ok) {
+      fillSettings(outcome.value);
+      return null;
+    }
+    return outcome.error;
+  }
+
+  async function refreshInvites(): Promise<string | null> {
+    const outcome = await fetchAdminInvites();
+    if (outcome.ok) {
+      invites = outcome.value;
+      return null;
+    }
+    return outcome.error;
+  }
+
+  async function refreshGuilds(): Promise<string | null> {
+    const outcome = await fetchAdminGuilds();
+    if (outcome.ok) {
+      guilds = outcome.value;
+      return null;
+    }
+    return outcome.error;
+  }
+
+  async function refreshReports(): Promise<string | null> {
+    const status = reportStatus;
+    const outcome = await fetchAdminReports(status);
+    if (status !== reportStatus) {
+      return null;
+    }
+    if (outcome.ok) {
+      reports = outcome.value;
+      reportsError = null;
+      return null;
+    }
+    reportsError = outcome.error;
+    return outcome.error;
+  }
+
+  async function loadUsers(reset: boolean): Promise<string | null> {
+    userEpoch += 1;
+    const epoch = userEpoch;
+    const offset = reset ? 0 : users.length;
+    usersLoading = true;
+    const outcome = await fetchAdminUsers(userQuery, offset, USER_PAGE);
+    if (epoch !== userEpoch) {
+      return null;
+    }
+    usersLoading = false;
+    if (!outcome.ok) {
+      return outcome.error;
+    }
+    const known = reset ? [] : users;
+    const fresh = outcome.value.filter((entry) => !known.some((existing) => existing.user.id === entry.user.id));
+    users = [...known, ...fresh];
+    usersComplete = outcome.value.length < USER_PAGE;
+    return null;
+  }
+
+  async function refreshAll(): Promise<void> {
+    if (refreshing) {
+      return;
+    }
+    refreshing = true;
+    const failures = await Promise.all([
+      refreshOverview(),
+      refreshSettings(),
+      refreshInvites(),
+      loadUsers(true),
+      refreshGuilds(),
+      refreshReports(),
+    ]);
+    refreshing = false;
+    panelError = failures.find((failure) => failure !== null) ?? null;
+  }
+
+  async function saveSettings(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (settings === null || settingsBusy) {
+      return;
+    }
+    settingsSaved = null;
+    settingsError = null;
+    const quota = parseCount(draftQuota, true);
+    const maxFile = parseCount(draftMaxFile, false);
+    const maxGuilds = parseCount(draftMaxGuilds, true);
+    const retention = parseCount(draftRetention, false);
+    if (!quota.ok || !maxFile.ok || !maxGuilds.ok || !retention.ok) {
+      settingsError = "Saisissez des nombres entiers positifs (laissez vide pour « illimité »).";
+      return;
+    }
+    const patch: InstanceSettingsPatch = {};
+    if (draftMode !== settings.registration_mode) {
+      patch.registration_mode = draftMode;
+    }
+    if (quota.value !== settings.default_storage_quota_bytes) {
+      patch.default_storage_quota_bytes = quota.value;
+    }
+    if (maxFile.value !== null && maxFile.value !== settings.max_file_bytes) {
+      patch.max_file_bytes = maxFile.value;
+    }
+    if (maxGuilds.value !== settings.max_guilds_per_user) {
+      patch.max_guilds_per_user = maxGuilds.value;
+    }
+    if (retention.value !== null && retention.value !== settings.pending_upload_retention_hours) {
+      patch.pending_upload_retention_hours = retention.value;
+    }
+    if (Object.keys(patch).length === 0) {
+      settingsSaved = "Aucune modification à enregistrer.";
+      return;
+    }
+    settingsBusy = true;
+    const outcome = await saveAdminSettings(patch);
+    settingsBusy = false;
+    if (outcome.ok) {
+      fillSettings(outcome.value);
+      settingsSaved = "Réglages enregistrés.";
+      void refreshOverview();
+    } else {
+      settingsError = outcome.error;
+    }
+  }
+
+  async function createInvite(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (inviteBusy) {
+      return;
+    }
+    inviteError = null;
+    const uses = parseCount(inviteUses, true);
+    if (!uses.ok || uses.value === 0) {
+      inviteError = "Le nombre d'utilisations doit être un entier positif, ou vide pour « illimité ».";
+      return;
+    }
+    inviteBusy = true;
+    const outcome = await createAdminInvite({
+      maxUses: uses.value ?? undefined,
+      ttlSecs: inviteTtl === 0 ? undefined : inviteTtl,
+    });
+    inviteBusy = false;
+    if (outcome.ok) {
+      const created = outcome.value;
+      invites = [created, ...invites.filter((entry) => entry.code !== created.code)];
+      createdCode = created.code;
+      inviteUses = "";
+    } else {
+      inviteError = outcome.error;
+    }
+  }
+
+  async function revokeInvite(code: string): Promise<void> {
+    if (inviteBusy) {
+      return;
+    }
+    inviteBusy = true;
+    inviteError = null;
+    const outcome = await revokeAdminInvite(code);
+    inviteBusy = false;
+    if (outcome.ok) {
+      invites = invites.filter((entry) => entry.code !== code);
+      if (createdCode === code) {
+        createdCode = null;
+      }
+    } else {
+      inviteError = outcome.error;
+    }
+  }
+
+  function inviteUsage(invite: InstanceInvite): string {
+    const limit = invite.max_uses === null ? "illimitées" : String(invite.max_uses);
+    const expiry =
+      invite.expires_at === null ? "n'expire pas" : `expire le ${formatDate(invite.expires_at)}`;
+    return `${plural(invite.uses, "utilisation")} sur ${limit} · ${expiry}`;
+  }
+
+  function onSearch(): void {
+    if (searchTimer !== null) {
+      clearTimeout(searchTimer);
+    }
+    searchTimer = setTimeout(() => {
+      searchTimer = null;
+      void reportUserFailure(loadUsers(true));
+    }, SEARCH_DELAY_MS);
+  }
+
+  function submitSearch(event: SubmitEvent): void {
+    event.preventDefault();
+    if (searchTimer !== null) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+    void reportUserFailure(loadUsers(true));
+  }
+
+  async function reportUserFailure(pending: Promise<string | null>): Promise<void> {
+    const failure = await pending;
+    if (failure !== null) {
+      panelError = failure;
+    }
+  }
+
+  function replaceUserRow(updated: AdminUser): void {
+    users = users.map((entry) => (entry.user.id === updated.user.id ? updated : entry));
+  }
+
+  function setRowMessage(userId: Id, text: string, error: boolean): void {
+    rowMessages = { ...rowMessages, [userId]: { text, error } };
+  }
+
+  function quotaValue(entry: AdminUser): string {
+    return quotaDrafts[entry.user.id] ??
+      (entry.storage_quota_bytes === null ? "" : String(entry.storage_quota_bytes));
+  }
+
+  function editQuota(userId: Id, event: Event): void {
+    quotaDrafts = { ...quotaDrafts, [userId]: (event.currentTarget as HTMLInputElement).value };
+  }
+
+  function editPassword(userId: Id, event: Event): void {
+    passwordDrafts = { ...passwordDrafts, [userId]: (event.currentTarget as HTMLInputElement).value };
+  }
+
+  async function patchUser(entry: AdminUser, patch: AdminUserPatch, done: string): Promise<boolean> {
+    const userId = entry.user.id;
+    if (userBusyId !== null) {
+      return false;
+    }
+    userBusyId = userId;
+    const outcome = await updateAdminUser(userId, patch);
+    userBusyId = null;
+    if (outcome.ok) {
+      replaceUserRow(outcome.value);
+      setRowMessage(userId, done, false);
+      return true;
+    }
+    setRowMessage(userId, outcome.error, true);
+    return false;
+  }
+
+  function toggleDisabled(entry: AdminUser): void {
+    const disabling = !entry.is_disabled;
+    void patchUser(
+      entry,
+      { is_disabled: disabling },
+      disabling ? "Compte désactivé." : "Compte réactivé.",
+    );
+  }
+
+  function toggleAdmin(entry: AdminUser): void {
+    const promoting = !entry.is_instance_admin;
+    void patchUser(
+      entry,
+      { is_instance_admin: promoting },
+      promoting ? "Droits d'administration accordés." : "Droits d'administration retirés.",
+    );
+  }
+
+  async function saveQuota(entry: AdminUser): Promise<void> {
+    const userId = entry.user.id;
+    const parsed = parseCount(quotaValue(entry), true);
+    if (!parsed.ok) {
+      setRowMessage(userId, "Le quota doit être un nombre entier d'octets, ou vide pour le quota par défaut.", true);
+      return;
+    }
+    const saved = await patchUser(
+      entry,
+      { storage_quota_bytes: parsed.value },
+      parsed.value === null ? "Quota par défaut rétabli." : `Quota fixé à ${formatBytes(parsed.value)}.`,
+    );
+    if (saved) {
+      const drafts = { ...quotaDrafts };
+      delete drafts[userId];
+      quotaDrafts = drafts;
+    }
+  }
+
+  async function revokeSessions(entry: AdminUser): Promise<void> {
+    const userId = entry.user.id;
+    if (userBusyId !== null) {
+      return;
+    }
+    userBusyId = userId;
+    const outcome = await revokeAdminUserSessions(userId);
+    userBusyId = null;
+    if (outcome.ok) {
+      replaceUserRow({ ...entry, active_sessions: 0 });
+      setRowMessage(userId, `${plural(outcome.value, "session")} fermée${outcome.value > 1 ? "s" : ""}.`, false);
+    } else {
+      setRowMessage(userId, outcome.error, true);
+    }
+  }
+
+  async function resetPassword(entry: AdminUser): Promise<void> {
+    const userId = entry.user.id;
+    const password = passwordDrafts[userId] ?? "";
+    const length = Array.from(password).length;
+    if (length < PASSWORD_MIN || length > PASSWORD_MAX) {
+      passwordResults = {
+        ...passwordResults,
+        [userId]: { text: `Le mot de passe doit contenir entre ${PASSWORD_MIN} et ${PASSWORD_MAX} caractères.`, error: true },
+      };
+      return;
+    }
+    if (userBusyId !== null) {
+      return;
+    }
+    userBusyId = userId;
+    const outcome = await resetAdminUserPassword(userId, password);
+    userBusyId = null;
+    if (outcome.ok) {
+      const revoked = outcome.value;
+      replaceUserRow({ ...entry, active_sessions: 0 });
+      passwordResults = {
+        ...passwordResults,
+        [userId]: {
+          text: `Mot de passe réinitialisé : ${plural(revoked, "session")} fermée${revoked > 1 ? "s" : ""}.`,
+          error: false,
+        },
+      };
+      const drafts = { ...passwordDrafts };
+      delete drafts[userId];
+      passwordDrafts = drafts;
+    } else {
+      passwordResults = { ...passwordResults, [userId]: { text: outcome.error, error: true } };
+    }
+  }
+
+  function storageLabel(entry: AdminUser): string {
+    const used = formatBytes(entry.storage_used_bytes);
+    if (entry.storage_quota_bytes !== null) {
+      return `${used} sur ${formatBytes(entry.storage_quota_bytes)}`;
+    }
+    const fallback = settings?.default_storage_quota_bytes ?? null;
+    return fallback === null ? `${used} (quota par défaut : illimité)` : `${used} sur ${formatBytes(fallback)} (défaut)`;
+  }
+
+  async function removeGuild(guildId: Id): Promise<void> {
+    if (guildBusyId !== null) {
+      return;
+    }
+    if (confirmingGuild !== guildId) {
+      confirmingGuild = guildId;
+      return;
+    }
+    guildBusyId = guildId;
+    const outcome = await deleteAdminGuild(guildId);
+    guildBusyId = null;
+    confirmingGuild = null;
+    if (outcome.ok) {
+      guilds = guilds.filter((entry) => entry.guild.id !== guildId);
+      const errors = { ...guildErrors };
+      delete errors[guildId];
+      guildErrors = errors;
+      void refreshOverview();
+    } else {
+      guildErrors = { ...guildErrors, [guildId]: outcome.error };
+    }
+  }
+
+  function chooseReportStatus(event: Event): void {
+    const value = (event.currentTarget as HTMLSelectElement).value;
+    reportStatus = REPORT_STATUSES.find((status) => status === value) ?? null;
+    void refreshReports();
+  }
+
+  function guildName(guildId: Id): string {
+    return (
+      guilds.find((entry) => entry.guild.id === guildId)?.guild.name ??
+      $app.guilds.find((entry) => entry.id === guildId)?.name ??
+      `Serveur ${guildId}`
+    );
+  }
+
+  function userName(userId: Id | null): string {
+    if (userId === null) {
+      return "inconnu";
+    }
+    const listed = users.find((entry) => entry.user.id === userId)?.user ?? null;
+    return displayName(listed, userId);
+  }
+
+  async function purge(): Promise<void> {
+    if (maintenanceBusy) {
+      return;
+    }
+    maintenanceBusy = true;
+    maintenanceError = null;
+    const outcome = await purgeInstance();
+    maintenanceBusy = false;
+    if (outcome.ok) {
+      const report = outcome.value;
+      maintenanceResult = `Purge terminée : ${plural(report.expired_sessions, "session expirée")}, ${plural(report.orphan_uploads, "envoi orphelin")} et ${plural(report.stray_files, "fichier égaré")} supprimés.`;
+      void refreshOverview();
+    } else {
+      maintenanceError = outcome.error;
+    }
+  }
+
+  async function backup(): Promise<void> {
+    if (maintenanceBusy) {
+      return;
+    }
+    maintenanceBusy = true;
+    maintenanceError = null;
+    const outcome = await backupInstance();
+    maintenanceBusy = false;
+    if (outcome.ok) {
+      const report = outcome.value;
+      maintenanceResult = `Sauvegarde créée le ${formatDate(report.created_at)} dans ${report.directory} : base ${formatBytes(report.database_bytes)}, ${plural(report.files, "fichier")}, archive ${formatBytes(report.archive_bytes)}.`;
+    } else {
+      maintenanceError = outcome.error;
+    }
+  }
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+<div class="overlay">
+  <button type="button" class="backdrop" aria-label="Fermer l'administration" onclick={onclose}
+  ></button>
+  <div
+    class="panel"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="admin-title"
+    data-testid="admin-panel"
+  >
+    <header>
+      <h2 id="admin-title">Administration de l'instance</h2>
+      <span class="header-actions">
+        <button
+          type="button"
+          class="secondary"
+          data-testid="admin-refresh"
+          disabled={refreshing}
+          onclick={() => void refreshAll()}
+        >
+          {refreshing ? "Actualisation…" : "Actualiser"}
+        </button>
+        <button type="button" class="secondary" onclick={onclose}>Fermer</button>
+      </span>
+    </header>
+
+    <div class="body">
+      {#if panelError}
+        <p class="error" role="alert" data-testid="admin-error">{panelError}</p>
+      {/if}
+
+      <section aria-labelledby="admin-overview-title">
+        <h3 id="admin-overview-title">Vue d'ensemble</h3>
+        {#if overview}
+          <dl class="stats">
+            <div>
+              <dt>Comptes</dt>
+              <dd data-testid="admin-stat-users">{String(overview.users)}</dd>
+              <small>
+                {plural(overview.disabled_users, "désactivé")} · {plural(overview.deleted_users, "supprimé")}
+                · {plural(overview.admins, "admin")} · {overview.online_users} en ligne
+              </small>
+            </div>
+            <div>
+              <dt>Serveurs</dt>
+              <dd data-testid="admin-stat-guilds">{String(overview.guilds)}</dd>
+              <small>
+                {plural(overview.channels, "salon")} · {plural(overview.voice_sessions, "session vocale")}
+              </small>
+            </div>
+            <div>
+              <dt>Messages</dt>
+              <dd data-testid="admin-stat-messages">{String(overview.messages)}</dd>
+              <small>
+                {plural(overview.attachments, "pièce jointe")} ({formatBytes(overview.attachment_bytes)})
+              </small>
+            </div>
+            <div>
+              <dt>Disque</dt>
+              <dd data-testid="admin-stat-disk">
+                {formatBytes(overview.files_on_disk_bytes + overview.database_bytes)}
+              </dd>
+              <small>
+                fichiers {formatBytes(overview.files_on_disk_bytes)} · base {formatBytes(overview.database_bytes)}
+              </small>
+            </div>
+            <div>
+              <dt>Mémoire</dt>
+              <dd data-testid="admin-stat-memory">
+                {overview.memory_rss_bytes === null ? "non disponible" : formatBytes(overview.memory_rss_bytes)}
+              </dd>
+              <small>mémoire résidente du serveur</small>
+            </div>
+            <div>
+              <dt>En service depuis</dt>
+              <dd>{formatDuration(overview.uptime_secs)}</dd>
+              <small>version {overview.version}</small>
+            </div>
+            <div>
+              <dt>Signalements ouverts</dt>
+              <dd>{String(overview.open_reports)}</dd>
+              <small>inscriptions : {MODE_LABELS[overview.registration_mode]}</small>
+            </div>
+          </dl>
+        {:else}
+          <p class="hint">{refreshing ? "Chargement…" : "Vue d'ensemble indisponible."}</p>
+        {/if}
+      </section>
+
+      <section aria-labelledby="admin-settings-title">
+        <h3 id="admin-settings-title">Réglages</h3>
+        {#if settings}
+          <form class="grid" onsubmit={saveSettings}>
+            <label>
+              Inscriptions
+              <select data-testid="admin-registration-mode" bind:value={draftMode}>
+                {#each MODES as mode (mode)}
+                  <option value={mode}>{MODE_LABELS[mode]}</option>
+                {/each}
+              </select>
+            </label>
+            <label>
+              Quota par défaut (octets, vide = illimité)
+              <input type="text" inputmode="numeric" bind:value={draftQuota} data-testid="admin-quota-default" />
+            </label>
+            <label>
+              Taille maximale d'un fichier (octets)
+              <input type="text" inputmode="numeric" bind:value={draftMaxFile} data-testid="admin-max-file" />
+            </label>
+            <label>
+              Serveurs par utilisateur (vide = illimité)
+              <input type="text" inputmode="numeric" bind:value={draftMaxGuilds} data-testid="admin-max-guilds" />
+            </label>
+            <label>
+              Conservation des envois non rattachés (heures)
+              <input type="text" inputmode="numeric" bind:value={draftRetention} data-testid="admin-upload-retention" />
+            </label>
+            <div class="actions wide">
+              <button type="submit" data-testid="admin-settings-save" disabled={settingsBusy}>
+                {settingsBusy ? "Enregistrement…" : "Enregistrer les réglages"}
+              </button>
+              {#if settingsSaved}
+                <span class="saved" role="status" data-testid="admin-settings-saved">{settingsSaved}</span>
+              {/if}
+            </div>
+            {#if settingsError}
+              <p class="error wide" role="alert" data-testid="admin-settings-error">{settingsError}</p>
+            {/if}
+          </form>
+        {:else}
+          <p class="hint">{refreshing ? "Chargement…" : "Réglages indisponibles."}</p>
+        {/if}
+      </section>
+
+      <section aria-labelledby="admin-invites-title">
+        <h3 id="admin-invites-title">Invitations d'inscription</h3>
+        <form class="inline" onsubmit={createInvite}>
+          <label>
+            Utilisations maximales (vide = illimitées)
+            <input type="text" inputmode="numeric" bind:value={inviteUses} data-testid="admin-invite-uses" />
+          </label>
+          <label>
+            Expiration
+            <select bind:value={inviteTtl} data-testid="admin-invite-ttl">
+              {#each INVITE_LIFETIMES as lifetime (lifetime.seconds)}
+                <option value={lifetime.seconds}>{lifetime.label}</option>
+              {/each}
+            </select>
+          </label>
+          <button type="submit" data-testid="admin-invite-create" disabled={inviteBusy}>
+            Créer une invitation
+          </button>
+        </form>
+        {#if createdCode}
+          <p class="saved" role="status">Nouveau code : <code>{createdCode}</code></p>
+        {/if}
+        {#if inviteError}
+          <p class="error" role="alert">{inviteError}</p>
+        {/if}
+        <ul class="rows">
+          {#each invites as invite (invite.code)}
+            <li data-testid={`admin-invite-${invite.code}`}>
+              <span class="text">
+                <code>{invite.code}</code>
+                <small>
+                  {inviteUsage(invite)} · créée le {formatDate(invite.created_at)}{invite.created_by === null
+                    ? ""
+                    : ` par ${userName(invite.created_by)}`}
+                </small>
+              </span>
+              <button
+                type="button"
+                class="danger"
+                data-testid={`admin-invite-revoke-${invite.code}`}
+                disabled={inviteBusy}
+                onclick={() => void revokeInvite(invite.code)}
+              >
+                Révoquer
+              </button>
+            </li>
+          {:else}
+            <li class="empty">Aucune invitation active.</li>
+          {/each}
+        </ul>
+      </section>
+
+      <section aria-labelledby="admin-users-title">
+        <h3 id="admin-users-title">Comptes</h3>
+        <form class="inline" role="search" onsubmit={submitSearch}>
+          <label>
+            Rechercher un compte
+            <input
+              type="search"
+              bind:value={userQuery}
+              oninput={onSearch}
+              placeholder="Nom d'utilisateur ou nom affiché"
+              data-testid="admin-user-search"
+            />
+          </label>
+          <button type="submit" disabled={usersLoading}>Rechercher</button>
+        </form>
+        <ul class="rows">
+          {#each users as entry (entry.user.id)}
+            {@const userId = entry.user.id}
+            {@const message = rowMessages[userId]}
+            {@const passwordResult = passwordResults[userId]}
+            <li
+              class="user"
+              data-testid={`admin-user-${userId}`}
+              data-disabled={entry.is_disabled}
+              data-admin={entry.is_instance_admin}
+            >
+              <span class="text">
+                <span class="name-line">
+                  <strong>{displayName(entry.user)}</strong>
+                  <small>@{entry.user.username}</small>
+                  {#if userId === selfId}
+                    <span class="badge">vous</span>
+                  {/if}
+                  {#if entry.is_instance_admin}
+                    <span class="badge admin">admin</span>
+                  {/if}
+                  {#if entry.is_disabled}
+                    <span class="badge off">désactivé</span>
+                  {/if}
+                  {#if entry.deleted}
+                    <span class="badge off">supprimé</span>
+                  {/if}
+                </span>
+                <small>
+                  Créé le {formatDate(entry.created_at)} · {plural(entry.guilds_owned, "serveur possédé")}
+                  · {plural(entry.active_sessions, "session active")} · stockage {storageLabel(entry)}
+                </small>
+              </span>
+              {#if !entry.deleted}
+                <span class="row-actions">
+                  <button
+                    type="button"
+                    class={entry.is_disabled ? "" : "danger"}
+                    data-testid={`admin-user-toggle-${userId}`}
+                    disabled={userBusyId !== null}
+                    onclick={() => toggleDisabled(entry)}
+                  >
+                    {entry.is_disabled ? "Réactiver" : "Désactiver"}
+                  </button>
+                  <button
+                    type="button"
+                    class="secondary"
+                    data-testid={`admin-user-admin-${userId}`}
+                    disabled={userBusyId !== null}
+                    onclick={() => toggleAdmin(entry)}
+                  >
+                    {entry.is_instance_admin ? "Retirer l'administration" : "Nommer administrateur"}
+                  </button>
+                  <button
+                    type="button"
+                    class="secondary"
+                    data-testid={`admin-user-revoke-${userId}`}
+                    disabled={userBusyId !== null}
+                    onclick={() => void revokeSessions(entry)}
+                  >
+                    Fermer les sessions
+                  </button>
+                </span>
+                <span class="row-fields">
+                  <label>
+                    Quota (octets, vide = défaut)
+                    <input
+                      type="text"
+                      inputmode="numeric"
+                      value={quotaValue(entry)}
+                      oninput={(event) => editQuota(userId, event)}
+                      data-testid={`admin-user-quota-${userId}`}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    data-testid={`admin-user-quota-save-${userId}`}
+                    disabled={userBusyId !== null}
+                    onclick={() => void saveQuota(entry)}
+                  >
+                    Enregistrer le quota
+                  </button>
+                  <label>
+                    Nouveau mot de passe
+                    <input
+                      type="password"
+                      autocomplete="new-password"
+                      maxlength={PASSWORD_MAX}
+                      value={passwordDrafts[userId] ?? ""}
+                      oninput={(event) => editPassword(userId, event)}
+                      data-testid={`admin-user-password-${userId}`}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    data-testid={`admin-user-password-save-${userId}`}
+                    disabled={userBusyId !== null}
+                    onclick={() => void resetPassword(entry)}
+                  >
+                    Réinitialiser le mot de passe
+                  </button>
+                </span>
+              {/if}
+              {#if message}
+                <small
+                  class={message.error ? "error" : "saved"}
+                  role={message.error ? "alert" : "status"}
+                  data-testid={`admin-user-result-${userId}`}
+                >
+                  {message.text}
+                </small>
+              {/if}
+              {#if passwordResult}
+                <small
+                  class={passwordResult.error ? "error" : "saved"}
+                  role={passwordResult.error ? "alert" : "status"}
+                  data-testid={`admin-user-password-result-${userId}`}
+                >
+                  {passwordResult.text}
+                </small>
+              {/if}
+            </li>
+          {:else}
+            <li class="empty">{usersLoading ? "Chargement des comptes…" : "Aucun compte trouvé."}</li>
+          {/each}
+        </ul>
+        {#if !usersComplete}
+          <button
+            type="button"
+            class="secondary more"
+            data-testid="admin-user-more"
+            disabled={usersLoading}
+            onclick={() => void reportUserFailure(loadUsers(false))}
+          >
+            {usersLoading ? "Chargement…" : "Afficher plus de comptes"}
+          </button>
+        {/if}
+      </section>
+
+      <section aria-labelledby="admin-guilds-title">
+        <h3 id="admin-guilds-title">Serveurs</h3>
+        <ul class="rows">
+          {#each guilds as entry (entry.guild.id)}
+            {@const guildId = entry.guild.id}
+            <li data-testid={`admin-guild-${guildId}`}>
+              <span class="text">
+                <strong>{entry.guild.name}</strong>
+                <small>
+                  propriétaire {entry.owner === null ? "inconnu" : `${displayName(entry.owner)} (@${entry.owner.username})`}
+                  · {plural(entry.members, "membre")} · {plural(entry.channels, "salon")}
+                  · {plural(entry.messages, "message")}
+                </small>
+                {#if guildErrors[guildId]}
+                  <small class="error" role="alert">{guildErrors[guildId]}</small>
+                {/if}
+              </span>
+              <span class="row-actions">
+                {#if confirmingGuild === guildId}
+                  <span class="warning">Supprimer définitivement ce serveur ?</span>
+                  <button
+                    type="button"
+                    class="danger"
+                    data-testid={`admin-guild-confirm-${guildId}`}
+                    disabled={guildBusyId !== null}
+                    onclick={() => void removeGuild(guildId)}
+                  >
+                    {guildBusyId === guildId ? "Suppression…" : "Confirmer la suppression"}
+                  </button>
+                  <button
+                    type="button"
+                    class="secondary"
+                    disabled={guildBusyId !== null}
+                    onclick={() => (confirmingGuild = null)}
+                  >
+                    Annuler
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    class="danger"
+                    data-testid={`admin-guild-delete-${guildId}`}
+                    disabled={guildBusyId !== null}
+                    onclick={() => void removeGuild(guildId)}
+                  >
+                    Supprimer
+                  </button>
+                {/if}
+              </span>
+            </li>
+          {:else}
+            <li class="empty">Aucun serveur.</li>
+          {/each}
+        </ul>
+      </section>
+
+      <section aria-labelledby="admin-reports-title">
+        <h3 id="admin-reports-title">Signalements de l'instance</h3>
+        <label class="filter">
+          Statut
+          <select data-testid="admin-report-filter" value={reportStatus ?? ""} onchange={chooseReportStatus}>
+            {#each REPORT_STATUSES as status (status)}
+              <option value={status}>{STATUS_LABELS[status]}</option>
+            {/each}
+            <option value="">Tous</option>
+          </select>
+        </label>
+        {#if reportsError}
+          <p class="error" role="alert">{reportsError}</p>
+        {/if}
+        <ul class="rows">
+          {#each reports as report (report.id)}
+            <li class="report" data-testid={`admin-report-${report.id}`} data-status={report.status}>
+              <span class="text">
+                <strong>
+                  {guildName(report.guild_id)} · {report.target_message_id === null ? "membre" : "message"}
+                  signalé : {userName(report.target_user_id)}
+                </strong>
+                <small>
+                  par {userName(report.reporter_id)} le {formatDate(report.created_at)} ·
+                  {STATUS_LABELS[report.status]}
+                </small>
+                {#if report.message_content}
+                  <blockquote>{report.message_content}</blockquote>
+                {/if}
+                <span class="reason">Raison : {report.reason}</span>
+              </span>
+            </li>
+          {:else}
+            <li class="empty">Aucun signalement.</li>
+          {/each}
+        </ul>
+      </section>
+
+      <section aria-labelledby="admin-maintenance-title">
+        <h3 id="admin-maintenance-title">Maintenance</h3>
+        <div class="actions">
+          <button
+            type="button"
+            class="secondary"
+            data-testid="admin-purge"
+            disabled={maintenanceBusy}
+            onclick={() => void purge()}
+          >
+            Purger les données expirées
+          </button>
+          <button
+            type="button"
+            data-testid="admin-backup"
+            disabled={maintenanceBusy}
+            onclick={() => void backup()}
+          >
+            Créer une sauvegarde
+          </button>
+        </div>
+        {#if maintenanceBusy}
+          <p class="hint" role="status">Opération en cours…</p>
+        {/if}
+        {#if maintenanceResult}
+          <p class="saved" role="status" data-testid="admin-maintenance-result">{maintenanceResult}</p>
+        {/if}
+        {#if maintenanceError}
+          <p class="error" role="alert" data-testid="admin-maintenance-error">{maintenanceError}</p>
+        {/if}
+      </section>
+    </div>
+  </div>
+</div>
+
+<style>
+  .overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .backdrop {
+    position: absolute;
+    inset: 0;
+    border: 0;
+    background: rgba(0, 0, 0, 0.6);
+    cursor: default;
+  }
+  .panel {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: min(920px, calc(100vw - 32px));
+    max-height: calc(100vh - 48px);
+    border-radius: 10px;
+    background: #313338;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 18px;
+    border-bottom: 1px solid #1e1f22;
+  }
+  h2 {
+    margin: 0;
+    font-size: 17px;
+  }
+  h3 {
+    margin: 0 0 10px;
+    color: #b5bac1;
+    font-size: 12px;
+    text-transform: uppercase;
+  }
+  .header-actions {
+    display: flex;
+    gap: 8px;
+  }
+  .body {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 16px;
+    overflow-y: auto;
+  }
+  section {
+    padding: 12px;
+    border: 1px solid #1e1f22;
+    border-radius: 8px;
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 8px;
+    margin: 0;
+  }
+  .stats div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px;
+    border-radius: 6px;
+    background: #2b2d31;
+  }
+  dt {
+    color: #949ba4;
+    font-size: 12px;
+  }
+  dd {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 10px;
+  }
+  .wide {
+    grid-column: 1 / -1;
+  }
+  form.inline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  label {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 160px;
+    color: #b5bac1;
+    font-size: 12px;
+  }
+  label.filter {
+    max-width: 240px;
+    margin-bottom: 10px;
+  }
+  input,
+  select {
+    padding: 8px;
+    border: 0;
+    border-radius: 6px;
+    background: #1e1f22;
+    color: #f2f3f5;
+  }
+  button {
+    flex: none;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 6px;
+    background: #5865f2;
+    color: #fff;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  button.secondary {
+    background: #4e5058;
+  }
+  button.danger {
+    background: #da373c;
+  }
+  button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .more {
+    margin-top: 8px;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .rows {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .rows li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px;
+    border-radius: 6px;
+    background: #2b2d31;
+    font-size: 13px;
+  }
+  .rows li.user,
+  .rows li.report {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .rows li.empty {
+    background: transparent;
+    color: #949ba4;
+  }
+  .text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .name-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .badge {
+    padding: 0 6px;
+    border-radius: 8px;
+    background: #4e5058;
+    font-size: 11px;
+  }
+  .badge.admin {
+    background: #5865f2;
+  }
+  .badge.off {
+    background: #da373c;
+  }
+  .row-actions,
+  .row-fields {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 6px;
+  }
+  small {
+    color: #949ba4;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  blockquote {
+    margin: 2px 0;
+    padding: 4px 8px;
+    border-left: 3px solid #4e5058;
+    color: #b5bac1;
+    overflow-wrap: anywhere;
+  }
+  .reason {
+    overflow-wrap: anywhere;
+  }
+  code {
+    word-break: break-all;
+  }
+  .hint {
+    margin: 0;
+    color: #949ba4;
+    font-size: 13px;
+  }
+  .warning {
+    color: #fbe2a4;
+    font-size: 13px;
+  }
+  .error {
+    margin: 0;
+    color: #f38c8f;
+    font-size: 13px;
+  }
+  .saved {
+    margin: 0;
+    color: #23a559;
+    font-size: 13px;
+  }
+</style>

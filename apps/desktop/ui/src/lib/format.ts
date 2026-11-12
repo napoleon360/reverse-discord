@@ -1,4 +1,6 @@
+import { absoluteUrl } from "./api";
 import type { Id, User } from "./api";
+import { safeHttpUrl } from "./markdown";
 
 const RCORD_EPOCH_MS = 1_767_225_600_000n;
 const AVATAR_HUES = [210, 265, 330, 15, 45, 150, 185, 290];
@@ -83,4 +85,29 @@ export function formatBytes(size: number): string {
   }
   const digits = value >= 100 ? 0 : 1;
   return `${value.toLocaleString("fr-FR", { maximumFractionDigits: digits })} ${units[unit]}`;
+}
+
+export function avatarSource(url: string | null | undefined): string | null {
+  return safeHttpUrl(absoluteUrl(url));
+}
+
+export function formatDate(seconds: number | null | undefined): string {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds)) {
+    return "";
+  }
+  return new Date(seconds * 1000).toLocaleString("fr-FR");
+}
+
+export function formatDuration(totalSeconds: number): string {
+  const seconds = Math.max(Math.floor(totalSeconds), 0);
+  const days = Math.floor(seconds / 86_400);
+  const hours = Math.floor((seconds % 86_400) / 3_600);
+  const minutes = Math.floor((seconds % 3_600) / 60);
+  if (days > 0) {
+    return `${days} j ${hours} h`;
+  }
+  if (hours > 0) {
+    return `${hours} h ${minutes} min`;
+  }
+  return minutes > 0 ? `${minutes} min` : `${seconds} s`;
 }

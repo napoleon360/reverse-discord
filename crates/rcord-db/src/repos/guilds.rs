@@ -260,6 +260,40 @@ pub async fn share_guild(pool: &SqlitePool, left: UserId, right: UserId) -> sqlx
     Ok(row.is_some())
 }
 
+pub async fn members_with(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    required: Permissions,
+) -> sqlx::Result<Vec<UserId>> {
+    let rows = sqlx::query_as::<_, (i64, i64, Option<i64>, Option<i64>)>(
+        "SELECT m.user_id, g.owner_id, e.permissions, r.permissions
+         FROM guild_members m
+         JOIN guilds g ON g.id = m.guild_id
+         LEFT JOIN roles e ON e.id = g.id AND e.guild_id = g.id
+         LEFT JOIN member_roles mr ON mr.guild_id = m.guild_id AND mr.user_id = m.user_id
+         LEFT JOIN roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
+         WHERE m.guild_id = ?
+         ORDER BY m.user_id",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    let mut granted: Vec<(UserId, Vec<PermissionRow>)> = Vec::new();
+    for (user_id, owner_id, everyone_bits, role_bits) in rows {
+        let member = UserId::from_u64(user_id as u64);
+        let row = (owner_id, Some(user_id), everyone_bits, role_bits);
+        match granted.last_mut() {
+            Some((known, listed)) if *known == member => listed.push(row),
+            _ => granted.push((member, vec![row])),
+        }
+    }
+    Ok(granted
+        .into_iter()
+        .filter(|(member, listed)| resolve_permissions(*member, listed).grants(required))
+        .map(|(member, _)| member)
+        .collect())
+}
+
 fn resolve_permissions(user_id: UserId, rows: &[PermissionRow]) -> Permissions {
     let Some(&(owner_id, membership, everyone_bits, _)) = rows.first() else {
         return Permissions::empty();

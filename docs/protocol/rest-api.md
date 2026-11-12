@@ -68,6 +68,34 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | POST | `/voice/sfu` | oui | être dans un salon vocal en mode `sfu` |
 | PATCH | `/voice/state` | oui | être dans un salon vocal ; `STREAM` dans ce salon pour activer l’écran ou la caméra |
 | PATCH | `/guilds/{id}/voice-states/{user_id}` | oui | `MUTE_MEMBERS`, `DEAFEN_MEMBERS` ou `MOVE_MEMBERS` selon l’action, et un rôle plus haut que la cible |
+| DELETE | `/guilds/{id}/members/{user_id}` | oui | `KICK_MEMBERS`, hiérarchie |
+| PATCH | `/guilds/{id}/members/{user_id}` | oui | `MODERATE_MEMBERS`, hiérarchie |
+| GET | `/guilds/{id}/timeouts` | oui | membre |
+| GET | `/guilds/{id}/bans` | oui | `BAN_MEMBERS` |
+| PUT/DELETE | `/guilds/{id}/bans/{user_id}` | oui | `BAN_MEMBERS`, hiérarchie pour un membre |
+| GET | `/guilds/{id}/audit-logs` | oui | `VIEW_AUDIT_LOG` |
+| POST | `/guilds/{id}/reports` | oui | membre |
+| GET | `/guilds/{id}/reports` | oui | modérateur : `MANAGE_MESSAGES`, `KICK_MEMBERS`, `BAN_MEMBERS` ou `MODERATE_MEMBERS` |
+| PATCH | `/guilds/{id}/reports/{report_id}` | oui | modérateur |
+| POST | `/channels/{id}/messages/bulk-delete` | oui | `MANAGE_MESSAGES` dans le salon |
+| POST | `/invites/{code}/accept` | oui | comme `POST /invites/{code}` |
+| POST | `/auth/password` | oui | |
+| GET/PATCH/DELETE | `/users/@me` | oui | `GET` et `PATCH` équivalent à `/users/me` ; `DELETE` avec le mot de passe |
+| GET | `/users/@me/account` | oui | |
+| POST/DELETE | `/users/@me/avatar` | oui | |
+| GET | `/avatars/{name}` | non | |
+| GET | `/instance` | non | |
+| GET | `/admin/overview` | oui | administrateur de l’instance |
+| GET/PATCH | `/admin/settings` | oui | administrateur de l’instance |
+| GET/POST | `/admin/invites` | oui | administrateur de l’instance |
+| DELETE | `/admin/invites/{code}` | oui | administrateur de l’instance |
+| GET | `/admin/users` | oui | administrateur de l’instance |
+| PATCH | `/admin/users/{user_id}` | oui | administrateur de l’instance |
+| POST | `/admin/users/{user_id}/revoke-sessions`, `/admin/users/{user_id}/password` | oui | administrateur de l’instance |
+| GET | `/admin/guilds` | oui | administrateur de l’instance |
+| DELETE | `/admin/guilds/{guild_id}` | oui | administrateur de l’instance |
+| GET | `/admin/reports` | oui | administrateur de l’instance |
+| POST | `/admin/backup`, `/admin/purge` | oui | administrateur de l’instance |
 | GET | `/metrics` | non | |
 | GET | `/health` | non | |
 
@@ -88,8 +116,8 @@ Les identifiants sont des snowflakes de 64 bits (`rcord-proto::ids`). Dans tout 
 | --- | --- |
 | 400 | entrée invalide |
 | 422 | corps JSON bien formé mais illisible pour la route : champ obligatoire absent, type inattendu, identifiant mal écrit |
-| 401 | session absente, révoquée ou expirée ; identifiants de connexion incorrects |
-| 403 | membre de la guilde sans la permission requise ; relation bloquée ; message privé vers un inconnu ; URL de fichier mal signée ou expirée |
+| 401 | session absente, révoquée ou expirée ; compte désactivé ou supprimé (pour un jeton) ; identifiants de connexion incorrects |
+| 403 | membre de la guilde sans la permission requise ou de rang insuffisant ; relation bloquée ; message privé vers un inconnu ; URL de fichier mal signée ou expirée ; membre exclu temporairement ; utilisateur banni qui suit une invitation ; inscription fermée ou code d’invitation d’instance invalide ; connexion à un compte désactivé ; mot de passe actuel incorrect ; route d’administration sans être administrateur |
 | 404 | ressource inconnue, ou guilde dont l’appelant n’est pas membre |
 | 413 | fichier ou corps de requête trop volumineux |
 | 429 | limite de débit atteinte |
@@ -97,10 +125,12 @@ Les identifiants sont des snowflakes de 64 bits (`rcord-proto::ids`). Dans tout 
 
 ## Entrées
 
-- `POST /auth/register` : `username` de 2 à 32 caractères (lettres, chiffres, `_`, `-`, `.`), `password` de 8 à 128 caractères. Un nom déjà pris répond 400.
+- `POST /auth/register` : `username` de 2 à 32 caractères (lettres, chiffres, `_`, `-`, `.`), `password` de 8 à 128 caractères, `invite_code` facultatif. Un nom déjà pris répond 400. Le mode d’inscription de l’instance (`GET /instance`) décide : `open` accepte tout le monde ; `invite_only` exige un `invite_code` d’instance valide (ni expiré, ni épuisé), consommé dans la même transaction que la création du compte (403 sinon) ; `closed` répond 403.
+- `POST /auth/login` : 403 pour un compte désactivé par l’administrateur, après vérification du mot de passe (un mot de passe faux répond toujours 401).
 - Noms de guilde et de salon : 1 à 64 caractères après suppression des espaces de début et de fin.
 - Messages : `content` de 1 à 4000 caractères après la même suppression, ou vide s’il y a au moins une pièce jointe ; `reply_to` facultatif, message non supprimé du même salon ; `attachment_ids` facultatif, 10 au plus. Voir « Messages ».
-- `POST /guilds/{id}/invites` : corps facultatif `{ "max_uses": 1..10000, "ttl_secs": 1..2592000 }`. Le code renvoyé fait 16 caractères hexadécimaux. `POST /invites/{code}` répond 404 pour un code inconnu, expiré ou épuisé.
+- `POST /guilds/{id}/invites` : corps facultatif `{ "max_uses": 1..10000, "ttl_secs": 1..2592000 }`. Le code renvoyé fait 16 caractères hexadécimaux. `POST /invites/{code}` (ou `POST /invites/{code}/accept`, même route) répond 404 pour un code inconnu, expiré ou épuisé, et 403 à un utilisateur banni de la guilde.
+- `POST /guilds` : 400 quand l’appelant possède déjà `max_guilds_per_user` serveurs (réglage de l’instance, sans limite par défaut).
 - `POST /uploads` : voir « Pièces jointes ».
 - `POST /voice/join` : `{ "guild_id", "channel_id" }`, salon vocal de la guilde. La réponse contient `guild_id`, `channel_id`, `mode` (`sfu` ou `p2p`, fixé pour tout le salon), `ssrc`, `participants` (membres déjà dans le salon et joignables par le gateway), `ice_servers` (`RCORD_STUN_SERVERS`), `endpoint` et `token` (jeton vocal à présenter au SFU ; tous deux `null` quand `RCORD_VOICE_TOKEN_SECRET` est vide). L’appel inscrit l’utilisateur dans le salon avec les drapeaux `server_mute` et `server_deaf` enregistrés sur le membre et diffuse `VOICE_STATE_UPDATE`. Parcours complet : `voice.md`.
 - `POST /voice/sfu` : `{ "token" | "session", "sdp", "subscriptions": [{ "mid", "user_id", "source"?, "quality"? }], "publications"?: [{ "mid", "source" }] }`. Un abonnement sans `source` reçoit l’audio du membre ; avec `source` (`screen` ou `camera`) il reçoit sa vidéo, `quality` valant `auto` (défaut), `720p30` ou `1080p30`. `publications` (deux au plus, une par source, avec `sdp` seulement) déclare les transceivers vidéo émis par l’appelant ; 400 au-delà, pour un `mid` illisible ou une source citée deux fois. Avec `sdp`, offre WebRTC transmise au SFU ; réponse `{ session, sdp }`. Sans `sdp` (`session` obligatoire), simple mise à jour des abonnements ; réponse `{ session, sdp: null }`. 400 si l’appelant n’est dans aucun salon vocal, si le salon est en mode `p2p` ou si le SFU refuse (motif dans le message) ; 403 pour un jeton faux, expiré ou émis pour un autre utilisateur ou un autre salon ; 503 quand le SFU est injoignable, le salon basculant alors en `p2p` (`VOICE_MODE_UPDATE`). Détails et limites : `voice.md`.
@@ -160,7 +190,7 @@ Le serveur résout les mentions à l’envoi et à la modification, puis enregis
 
 Une pièce jointe est `{ id, message_id, filename, content_type, size_bytes, width, height, url, thumb_url }`. `message_id` vaut `null` tant que l’envoi n’est rattaché à aucun message ; `width`, `height` et `thumb_url` ne sont renseignés que pour une image.
 
-- `POST /uploads` : `multipart/form-data` avec un champ texte `channel_id` **ou** `dm_id` (le salon ou le message privé auquel le fichier est destiné, à placer avant le fichier), puis un champ `file` unique de 1 octet à 10 Mio (413 au-delà). Le fichier est lu en flux et écrit sur disque par morceaux, sans jamais être chargé en entier en mémoire. Renvoie la pièce jointe en attente. 20 envois en attente au plus par utilisateur (400) ; un envoi jamais rattaché est supprimé au bout de 24 heures.
+- `POST /uploads` : `multipart/form-data` avec un champ texte `channel_id` **ou** `dm_id` (le salon ou le message privé auquel le fichier est destiné, à placer avant le fichier), puis un champ `file` unique de 1 octet à `max_file_bytes` (réglage de l’instance, 10 Mio par défaut, 100 Mio au plus ; 413 au-delà). Le quota de stockage de l’envoyeur s’applique aussi : son propre `storage_quota_bytes`, à défaut `default_storage_quota_bytes` de l’instance, sans limite si les deux sont nuls ; un envoi qui ferait dépasser l’espace restant répond 413. L’espace utilisé (`storage_used_bytes`) est la somme des tailles enregistrées des pièces jointes envoyées, tenue à jour par des déclencheurs SQL à chaque ajout et suppression. Le fichier est lu en flux et écrit sur disque par morceaux, sans jamais être chargé en entier en mémoire. Renvoie la pièce jointe en attente. 20 envois en attente au plus par utilisateur (400) ; un envoi jamais rattaché est supprimé au bout de `pending_upload_retention_hours` (24 heures par défaut). Un membre exclu temporairement reçoit 403 pour un salon de la guilde.
 - Le type est déterminé par le serveur d’après les premiers octets du fichier ; le type annoncé par le client n’est jamais repris tel quel (il ne sert qu’à départager audio et vidéo dans un même conteneur). Un contenu qui n’est reconnu comme rien d’autre est `text/plain; charset=utf-8` s’il est du texte UTF-8, `application/octet-stream` sinon.
 - Les images PNG, JPEG, WebP et GIF sont décodées puis ré-encodées par le serveur : métadonnées EXIF, commentaires et données ajoutées en fin de fichier disparaissent ; l’orientation EXIF est appliquée aux pixels avant d’être retirée. JPEG : qualité 90. WebP : ré-encodé sans perte (une animation WebP est réduite à sa première image). GIF : images et palettes recopiées sans perte, animation conservée. Une miniature de 400 pixels au plus sur le grand côté est produite (JPEG, ou PNG si l’image a de la transparence). Une image illisible, de plus de 40 millions de pixels ou de plus de 16 384 pixels de côté est refusée (400).
 - `DELETE /uploads/{attachment_id}` annule un envoi en attente de l’appelant (404 sinon).
@@ -195,6 +225,8 @@ Un état de lecture est `{ channel_id, guild_id, last_read_message_id, last_mess
 Un utilisateur est `{ id, username, display_name, avatar_url, banner_url, bio, custom_status }`. `POST /auth/login`, `GET /users/me`, `GET /users/{id}`, `GET /guilds/{id}/members` et les listes d’amis ou de destinataires renvoient cette forme.
 
 `PATCH /users/me` ne modifie que les champs présents dans le corps ; `null` ou une chaîne vide efface le champ. `display_name` : 32 caractères au plus. `bio` : 190 caractères au plus, retours à la ligne admis. `custom_status` : 128 caractères au plus, sur une ligne. `avatar_url` et `banner_url` : URL `http` ou `https` de 512 caractères au plus. Une valeur hors limites répond 400. Chaque modification émet `USER_UPDATE` vers l’utilisateur, les membres de ses guildes et ses amis.
+
+`avatar_url` peut aussi être un chemin relatif au serveur, `/api/v1/avatars/{name}`, posé uniquement par `POST /users/@me/avatar` (voir « Compte ») ; le client le préfixe par l’adresse du serveur. Un compte supprimé garde son identifiant, s’appelle `deleted:{id}` et a pour `display_name` « Utilisateur supprimé », les autres champs à `null`.
 
 ## Amis
 
@@ -267,6 +299,79 @@ Le rôle « tout le monde » : chaque guilde possède un rôle de base, ligne r�
 
 Éviction automatique : quand un réglage de salon, une modification, suppression, attribution ou retrait de rôle, ou un transfert de propriété retire `VIEW_CHANNEL` ou `CONNECT` à un membre dans le salon vocal où il se trouve, il en est retiré (`VOICE_STATE_UPDATE` avec `channel_id: null`, session SFU fermée).
 
+## Modération du serveur
+
+Permissions de guilde (aucune n’est dans les permissions de départ, aucune ne se règle par salon) : `KICK_MEMBERS` (bit 9, 512), `BAN_MEMBERS` (bit 10, 1024), `MODERATE_MEMBERS` (bit 17, 131072, exclusion temporaire) et `VIEW_AUDIT_LOG` (bit 18, 262144). Le propriétaire et `ADMINISTRATOR` les ont toutes.
+
+Hiérarchie, la même que pour la modération vocale : le propriétaire n’est visé par personne, et un autre modérateur ne vise qu’un membre dont le rôle le plus haut est strictement plus bas que le sien (403). On ne se vise pas soi-même (400). Les motifs (`reason`) sont facultatifs, 512 caractères au plus, retours à la ligne admis (400 au-delà) ; ils sont écrits dans le journal d’audit.
+
+- `DELETE /guilds/{id}/members/{user_id}`, corps facultatif `{ "reason" }` : expulse un membre (404 s’il ne l’est pas). Le serveur envoie `GUILD_DELETE` à l’expulsé (ses connexions cessent aussitôt de recevoir la guilde), le retire de son salon vocal, puis diffuse `GUILD_MEMBER_REMOVE`. L’expulsé peut revenir par une invitation.
+- `PUT /guilds/{id}/bans/{user_id}`, corps facultatif `{ "reason", "delete_message_seconds": 0..604800 }` (400 au-delà) : bannit un utilisateur existant (404 sinon), membre ou non ; la hiérarchie ne s’applique qu’à un membre. Un membre banni est expulsé comme ci-dessus ; ses messages de la guilde postés pendant les `delete_message_seconds` dernières secondes sont supprimés (pièces jointes comprises) et annoncés par un `MESSAGE_DELETE_BULK` par salon. Bannir de nouveau met à jour le motif et le modérateur. Réponse `GuildBan` : `{ guild_id, user, moderator_id, reason, created_at }`. Émet `GUILD_BAN_ADD` vers les détenteurs de `BAN_MEMBERS`. Un banni reçoit 403 sur `POST /invites/{code}` (et `…/accept`), contrôle répété dans la transaction qui consomme l’invitation.
+- `DELETE /guilds/{id}/bans/{user_id}`, corps facultatif `{ "reason" }` : lève le bannissement (404 s’il n’existe pas) ; émet `GUILD_BAN_REMOVE` vers les détenteurs de `BAN_MEMBERS`.
+- `GET /guilds/{id}/bans` : bannissements, du plus récent au plus ancien.
+- `PATCH /guilds/{id}/members/{user_id}` avec `{ "communication_disabled_until": <secondes Unix> | null, "reason"? }` : exclusion temporaire jusqu’à l’instant donné, au plus 28 jours plus tard (400 si le champ manque, si l’instant est passé ou trop lointain) ; `null` la lève. 404 pour un non-membre ; 403 pour un membre `ADMINISTRATOR`. Tant que l’échéance n’est pas passée, le membre reçoit 403 en envoyant ou en modifiant un message, en écrivant (`typing`), en ajoutant une réaction, en envoyant un fichier vers un salon de la guilde et sur `POST /voice/join` ; il est retiré aussitôt du salon vocal où il se trouve. Il garde la lecture. Réponse et diffusion à la guilde : `GUILD_MEMBER_UPDATE` `{ guild_id, user_id, role_ids, communication_disabled_until }`, ce dernier champ absent quand le membre n’est pas exclu.
+- `GET /guilds/{id}/timeouts` : exclusions en cours, `[{ user_id, communication_disabled_until }]`.
+- `DELETE /channels/{id}/messages/{id}` par un autre que l’auteur (`MANAGE_MESSAGES` dans le salon) écrit une entrée `message_delete` au journal, sans le contenu du message.
+- `POST /channels/{id}/messages/bulk-delete` avec `{ "messages": [ids] }`, de 2 à 100 identifiants distincts (400 sinon) : supprime ceux qui appartiennent au salon et ne sont pas déjà supprimés, même ceux de l’appelant (`MANAGE_MESSAGES` exigé dans tous les cas). Réponse et diffusion aux membres qui voient le salon : `MESSAGE_DELETE_BULK` `{ ids, channel_id, guild_id }`, `ids` ne listant que les messages réellement supprimés.
+- 30 actions de modération par minute et par modérateur (expulsions, bannissements, levées, exclusions, suppressions en masse, changements de statut des signalements).
+
+## Journal d’audit
+
+`GET /guilds/{id}/audit-logs?action_type=&actor_id=&before=&limit=` (`VIEW_AUDIT_LOG`) renvoie `{ entries, users }` : `entries` du plus récent au plus ancien, `limit` de 1 à 100 (50 par défaut), `before` un identifiant d’entrée pour la page suivante ; `users` donne les utilisateurs cités comme auteur ou cible, y compris ceux qui ont quitté la guilde. Une entrée est `{ id, guild_id, actor_id, target_id, action_type, changes, reason, created_at }`, `changes` étant un objet JSON propre à l’action (ou `null`) et `created_at` en secondes Unix.
+
+| `action_type` | Écrit par | `target_id` | `changes` |
+| --- | --- | --- | --- |
+| `guild_update` | `PATCH /guilds/{id}` | guilde | `name`, `icon_url` : `{ old, new }` |
+| `channel_create`, `channel_update`, `channel_delete` | routes des salons (pas le réordonnancement groupé) | salon | `{ old, new }` (salon complet ou `null`) |
+| `overwrite_update`, `overwrite_delete` | réglages de salon | salon | `channel_id`, `target_id`, et pour une mise à jour `target_kind`, `allow`, `deny` |
+| `role_create`, `role_update`, `role_delete` | routes des rôles | rôle | `{ old, new }` |
+| `member_role_update` | attribution ou retrait d’un rôle | membre | `added` ou `removed` (liste d’identifiants), `role_name` |
+| `member_kick` | expulsion | membre | — |
+| `member_ban_add` | bannissement | utilisateur | `delete_message_seconds`, `deleted_messages` |
+| `member_ban_remove` | levée | utilisateur | — |
+| `member_timeout` | exclusion temporaire ou levée | membre | `communication_disabled_until` : `{ old, new }` |
+| `member_voice_moderate` | `PATCH /guilds/{id}/voice-states/{user_id}` | membre | `server_mute`, `server_deaf`, `channel_id`, `disconnect` |
+| `message_delete` | suppression du message d’autrui | auteur du message | `channel_id`, `message_id` |
+| `message_bulk_delete` | suppression en masse | salon | `channel_id`, `count` |
+
+Chaque entrée écrite est envoyée aux détenteurs de `VIEW_AUDIT_LOG` par `AUDIT_LOG_ENTRY_CREATE`. Une entrée qui ne peut pas être écrite est journalisée par le serveur sans faire échouer l’action déjà accomplie.
+
+## Signalements
+
+- `POST /guilds/{id}/reports` (tout membre) avec `{ "target_user_id"?, "target_message_id"?, "channel_id"?, "reason" }` : au moins une cible (400 sinon), motif de 1 à 512 caractères. Pour un message, l’appelant doit pouvoir le voir (404 sinon), `channel_id` s’il est donné doit être son salon, `target_user_id` s’il est donné doit être son auteur (400), et le contenu du message (2000 caractères au plus) est copié dans le signalement. On ne se signale pas soi-même (400). 10 signalements par 10 minutes.
+- Un signalement est `{ id, guild_id, reporter_id, target_user_id, target_message_id, channel_id, message_content, reason, status, resolved_by, resolved_at, created_at }`, `status` valant `open`, `resolved` ou `dismissed`.
+- `GET /guilds/{id}/reports?status=` et `PATCH /guilds/{id}/reports/{report_id}` avec `{ "status" }` sont réservés aux modérateurs : détenteurs de l’un de `MANAGE_MESSAGES`, `KICK_MEMBERS`, `BAN_MEMBERS`, `MODERATE_MEMBERS` (ou `ADMINISTRATOR`, propriétaire). Repasser un signalement à `open` efface `resolved_by` et `resolved_at`. 200 signalements au plus par liste.
+- L’administrateur de l’instance voit ceux de toutes les guildes par `GET /admin/reports?status=`.
+
+## Compte
+
+- `GET /users/@me/account` : `{ user, is_instance_admin, storage_used_bytes, storage_quota_bytes, max_file_bytes }`, `storage_quota_bytes` étant le quota effectif (personnel, sinon celui de l’instance, sinon `null`).
+- `POST /auth/password` avec `{ "current_password", "new_password" }` : vérifie l’ancien mot de passe (403 s’il est faux), applique les règles d’inscription au nouveau (400), le hache en Argon2id, révoque toutes les autres sessions de l’utilisateur et renvoie `{ revoked_sessions }`. Les connexions gateway des sessions révoquées sont fermées aussitôt (opcode 9). 5 essais par 5 minutes.
+- `DELETE /users/@me` avec `{ "password" }` : 403 pour un mot de passe faux, 400 tant que l’utilisateur possède une guilde (transfert ou suppression d’abord). Supprime les sessions, les relations d’amitié et de blocage, les appartenances aux guildes (avec leurs réglages de salon personnels et états de lecture), la participation aux groupes privés, les envois en attente et le fichier d’avatar ; vide le profil. Les messages restent, signés par le compte anonymisé (voir « Profils ») ; les conversations privées à deux restent lisibles par l’autre personne. Le nom d’utilisateur est libéré. Émet `USER_UPDATE` (profil anonyme) et `GUILD_MEMBER_REMOVE` vers chaque ancienne guilde, `USER_UPDATE` vers les anciens amis et correspondants, et ferme les connexions gateway du compte.
+- `POST /users/@me/avatar` : `multipart/form-data` avec un champ `file` (PNG, JPEG, GIF ou WebP reconnu par ses premiers octets, 8 Mio au plus : 400 ou 413 sinon). L’image est décodée, recadrée au carré central, réduite à 256 × 256 au plus et ré-encodée en PNG, sans métadonnées. Elle reçoit un nom neuf à chaque envoi ; l’ancienne est effacée. Renvoie l’utilisateur et émet `USER_UPDATE`. `DELETE /users/@me/avatar` retire l’avatar. 10 changements par 10 minutes.
+- `GET /avatars/{name}` sert l’image sans authentification (`Content-Type: image/png`, `X-Content-Type-Options: nosniff`, CSP `default-src 'none'; img-src 'self'; sandbox`, cache public d’un an) ; 404 pour un nom inconnu ou mal formé.
+- `GET /instance` (sans authentification) : `{ registration_mode, max_file_bytes }`, pour l’écran d’inscription.
+
+## Administration de l’instance
+
+Un administrateur d’instance a `users.is_instance_admin = 1`. Le premier se nomme hors de l’API : `rcord-cli admin promote <nom>` (voir « Maintenance ») ou la variable `RCORD_INITIAL_ADMIN=<nom>` lue au démarrage de `rcord-server`, qui promeut ce compte s’il existe déjà (sinon un avertissement est journalisé). Toutes les routes `/admin/…` répondent 403 à un autre utilisateur. `READY.user.is_instance_admin` indique le statut au client.
+
+- `GET /admin/overview` : `{ users, disabled_users, deleted_users, admins, guilds, channels, messages, attachments, attachment_bytes, database_bytes, files_on_disk_bytes, memory_rss_bytes, uptime_secs, online_users, voice_sessions, open_reports, registration_mode, version }`. `database_bytes` vient de `PRAGMA page_count` × `page_size` ; `files_on_disk_bytes` additionne les fichiers des dossiers de pièces jointes et d’avatars ; `memory_rss_bytes` est lu dans `/proc/self/status` (`null` hors Linux).
+- `GET /admin/settings` et `PATCH /admin/settings` : `{ registration_mode, default_storage_quota_bytes, max_file_bytes, max_guilds_per_user, pending_upload_retention_hours }`. Le `PATCH` est partiel (au moins un champ, 400 sinon) ; `null` efface un quota ou une limite. Bornes : `registration_mode` parmi `open`, `invite_only`, `closed` (422 sinon) ; `max_file_bytes` de 1024 à 104857600 ; quota par défaut positif ; `max_guilds_per_user` de 0 à 10000 ; `pending_upload_retention_hours` de 1 à 720. Valeurs de départ (migration `0011`) : `open`, 10 Mio, pas de quota, pas de limite de serveurs, 24 heures.
+- `GET /admin/invites`, `POST /admin/invites` avec `{ "max_uses"?: 1..10000, "ttl_secs"?: 1..7776000 }` et `DELETE /admin/invites/{code}` : codes d’inscription d’instance, `{ code, created_by, max_uses, uses, expires_at, created_at }` (code de 20 caractères hexadécimaux, dates en secondes Unix).
+- `GET /admin/users?query=&limit=&offset=` : comptes (`query` cherche dans le nom et le nom affiché ; `limit` de 1 à 200, 50 par défaut), `{ user, is_instance_admin, is_disabled, deleted, storage_used_bytes, storage_quota_bytes, guilds_owned, active_sessions, created_at }`.
+- `PATCH /admin/users/{user_id}` avec `{ "is_disabled"?, "is_instance_admin"?, "storage_quota_bytes"? }` : 400 si l’administrateur se désactive ou se retire ses droits ; 404 pour un compte inconnu ou supprimé. Désactiver révoque toutes les sessions, ferme les connexions gateway et retire de la voix ; le compte ne peut plus se connecter (403) tant qu’il n’est pas réactivé.
+- `POST /admin/users/{user_id}/revoke-sessions` et `POST /admin/users/{user_id}/password` avec `{ "new_password" }` (réinitialisation par l’administrateur) : révoquent toutes les sessions du compte et renvoient `{ revoked_sessions }`.
+- `GET /admin/guilds` : `{ guild, owner, members, channels, messages }` par serveur ; `DELETE /admin/guilds/{guild_id}` supprime un serveur comme son propriétaire le ferait.
+- 120 actions d’administration par minute ; sauvegarde et purge : 6 par minute.
+
+## Maintenance
+
+- `POST /admin/backup` : sauvegarde cohérente dans `<RCORD_DATA_DIR>/backups/rcord-<horodatage>/` : `rcord.db` (instantané par `VACUUM INTO`, pris en premier), `files.tar` (archive ustar des pièces jointes et des avatars, envois en cours exclus) et `manifest.json` (`created_at`, `schema_version`, `files`, `database_bytes`). Réponse `{ directory, database_bytes, files, archive_bytes, created_at }`. Exige une base sur fichier (500 sinon). Le dossier est choisi par le serveur, jamais par le client.
+- `POST /admin/purge` : supprime les sessions expirées ou révoquées, les envois jamais rattachés plus vieux que `pending_upload_retention_hours`, les envois interrompus (`*_upload`) et les fichiers des dossiers de pièces jointes et d’avatars qu’aucune ligne ne référence, ces deux derniers seulement s’ils ont plus d’une heure. Réponse `{ expired_sessions, orphan_uploads, stray_files }`. La même purge tourne toutes les 30 minutes dans le serveur.
+- En ligne de commande, avec les mêmes variables d’environnement que le serveur (`DATABASE_URL`, `RCORD_DATA_DIR`, `RCORD_ATTACHMENT_DIR`) : `rcord-cli admin promote <nom>`, `rcord-cli admin demote <nom>`, `rcord-cli admin backup`, `rcord-cli admin purge`, et `rcord-cli admin restore <dossier> --yes`, qui remplace le fichier de base (après avoir retiré ses fichiers `-wal` et `-shm`) et réécrit les fichiers de l’archive ; à lancer serveur arrêté. Une sauvegarde d’un schéma plus récent que l’exécutable est refusée. Planification : par `cron` ou un minuteur systemd qui lance `rcord-cli admin backup`.
+- Au démarrage, quand des migrations restent à appliquer à une base sur fichier qui en a déjà, `rcord-server` en fait d’abord une copie par `VACUUM INTO` dans `backups/pre-migration-<ancienne>-to-<nouvelle>-<horodatage>.db`, à côté du fichier de base.
+
 ## Recherche
 
 `GET /guilds/{id}/search?q=&channel_id=&sort=&limit=&offset=` interroge l’index FTS5 `messages_fts`, tenu à jour par des déclencheurs SQL. `q` fait 1 à 256 caractères ; chaque mot est recherché comme préfixe, sans tenir compte de la casse ni des accents, et tous les mots doivent être présents. Les opérateurs de FTS5 saisis par l’utilisateur sont neutralisés. `sort` vaut `relevance` (BM25, par défaut) ou `date` ; `limit` va de 1 à 50 (25 par défaut), `offset` jusqu’à 5000. Seuls les salons où l’appelant a `VIEW_CHANNEL` sont parcourus ; `channel_id` restreint à un salon (404 s’il n’est pas visible). Réponse : `{ total, offset, limit, hits: [{ message, score }] }`, chaque `message` étant complet (pièces jointes, mentions, réactions). Pour ouvrir un résultat dans son contexte : `GET /channels/{channel_id}/messages?around={id}`.
@@ -301,3 +406,10 @@ Les actions ci-dessous ont en plus un compteur par fenêtre fixe. Les deux table
 | épingles, salons et messages privés | 30 par minute | utilisateur |
 | rôles, réglages de salon, création, modification, réordonnancement et suppression de salons | 60 par minute, compteur commun | utilisateur |
 | `GET /guilds/{id}/search` | 30 par 10 secondes | utilisateur |
+| actions de modération (expulsion, bannissement, levée, exclusion, suppression en masse, statut d’un signalement) | 30 par minute, compteur commun | modérateur |
+| `POST /guilds/{id}/reports` | 10 par 10 minutes | utilisateur |
+| `POST /auth/password` | 5 par 5 minutes | utilisateur |
+| `DELETE /users/@me` | 5 par 5 minutes | utilisateur |
+| `POST` et `DELETE /users/@me/avatar` | 10 par 10 minutes | utilisateur |
+| routes `/admin/…` qui modifient | 120 par minute | administrateur |
+| `POST /admin/backup`, `POST /admin/purge` | 6 par minute, compteur commun | administrateur |

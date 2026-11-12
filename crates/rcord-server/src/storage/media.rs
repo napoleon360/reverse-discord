@@ -365,6 +365,34 @@ fn copy_animation(source: &Path, target: &Path) -> Result<(), MediaError> {
     Ok(())
 }
 
+pub fn avatar(
+    kind: ImageKind,
+    source: &Path,
+    target: &Path,
+    max_edge: u32,
+) -> Result<(u32, u32), MediaError> {
+    let decoded = decode(kind, source)?;
+    let side = decoded.width().min(decoded.height());
+    let left = (decoded.width() - side) / 2;
+    let top = (decoded.height() - side) / 2;
+    let square = decoded.crop_imm(left, top, side, side);
+    let edge = side.min(max_edge.max(1));
+    let resized = if edge == side {
+        square
+    } else {
+        square.resize_exact(edge, edge, image::imageops::FilterType::Lanczos3)
+    };
+    let mut out = BufWriter::new(File::create(target)?);
+    if resized.color().has_alpha() {
+        DynamicImage::ImageRgba8(resized.to_rgba8())
+            .write_with_encoder(PngEncoder::new(&mut out))?;
+    } else {
+        opaque(&resized).write_with_encoder(PngEncoder::new(&mut out))?;
+    }
+    out.flush()?;
+    Ok((resized.width(), resized.height()))
+}
+
 pub fn process(
     kind: ImageKind,
     source: &Path,
@@ -706,6 +734,33 @@ mod tests {
             Err(MediaError::TooLarge)
         ));
         assert!(within_budget(6_000, 4_000).is_ok());
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn avatars_are_cropped_to_a_square_and_shrunk_to_the_edge() {
+        let dir = workspace("avatar");
+        let source = dir.join("wide.jpg");
+        std::fs::write(&source, bytes_of(&gradient(900, 300), ImageFormat::Jpeg))
+            .expect("source file");
+        let target = dir.join("avatar");
+        assert_eq!(
+            avatar(ImageKind::Jpeg, &source, &target, 256).expect("avatar"),
+            (256, 256)
+        );
+        let written = std::fs::read(&target).expect("avatar bytes");
+        assert!(written.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let small = dir.join("small.png");
+        std::fs::write(&small, bytes_of(&gradient(40, 64), ImageFormat::Png)).expect("small file");
+        assert_eq!(
+            avatar(ImageKind::Png, &small, &target, 256).expect("small avatar"),
+            (40, 40)
+        );
+        std::fs::write(&source, b"not an image").expect("broken file");
+        assert!(matches!(
+            avatar(ImageKind::Png, &source, &target, 256),
+            Err(MediaError::Unreadable)
+        ));
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 }

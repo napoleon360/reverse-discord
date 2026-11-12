@@ -11,6 +11,7 @@
     refreshAudioDevices,
     stopWatching,
     testMicrophone,
+    timeoutEnd,
     toggleDeafen,
     toggleMute,
     voiceModerationRights,
@@ -61,6 +62,7 @@
     $app.channels.find((entry) => entry.id === $app.voice.channelId) ?? null,
   );
   const shownChannelId = $derived($app.voice.connected ? $app.voice.channelId : $app.voiceChannelId);
+  const silenced = $derived($app.user !== null && timeoutEnd($app, $app.user.id) !== null);
   const voiceChannels = $derived($app.channels.filter((entry) => entry.kind === "voice"));
   const modeLabel = $derived(
     $app.voice.mode === "sfu" ? "relais SFU chiffré (DTLS-SRTP)" : "pair-à-pair",
@@ -264,7 +266,10 @@
     </div>
   {:else if selected}
     <p class="state">Salon sélectionné : {selected.name}</p>
-    <button type="button" disabled={joining} onclick={() => void join()}>
+    {#if silenced}
+      <p class="hint">Exclu temporairement : impossible de rejoindre un salon vocal.</p>
+    {/if}
+    <button type="button" disabled={joining || silenced} onclick={() => void join()}>
       {joining ? "Connexion…" : "Rejoindre"}
     </button>
   {:else}

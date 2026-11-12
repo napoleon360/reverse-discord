@@ -243,6 +243,8 @@ pub struct VoiceSignalEvent {
 pub struct ReadyUser {
     pub id: UserId,
     pub username: String,
+    #[serde(default)]
+    pub is_instance_admin: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -370,6 +372,8 @@ pub struct GuildMemberUpdateEvent {
     pub guild_id: GuildId,
     pub user_id: UserId,
     pub role_ids: Vec<RoleId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub communication_disabled_until: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -493,9 +497,25 @@ mod tests {
                 guild_id: GuildId::from_u64(1),
                 user_id: UserId::from_u64(9),
                 role_ids: vec![RoleId::from_u64(4), RoleId::from_u64(5)],
+                communication_disabled_until: None,
             })
             .expect("member update json"),
             json!({ "guild_id": "1", "user_id": "9", "role_ids": ["4", "5"] })
+        );
+        assert_eq!(
+            serde_json::to_value(GuildMemberUpdateEvent {
+                guild_id: GuildId::from_u64(1),
+                user_id: UserId::from_u64(9),
+                role_ids: Vec::new(),
+                communication_disabled_until: Some(1_900_000_000),
+            })
+            .expect("timed out member json"),
+            json!({
+                "guild_id": "1",
+                "user_id": "9",
+                "role_ids": [],
+                "communication_disabled_until": 1_900_000_000
+            })
         );
         assert_eq!(
             serde_json::to_value(GuildDeleteEvent {

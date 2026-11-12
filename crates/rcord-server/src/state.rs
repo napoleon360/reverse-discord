@@ -7,7 +7,7 @@ use crate::sfu_link::SfuLink;
 use rcord_db::Db;
 use rcord_proto::ids::SnowflakeGenerator;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{broadcast, Mutex, Semaphore};
 
 const IMAGE_JOB_SLOTS: usize = 2;
@@ -23,6 +23,7 @@ pub struct AppState {
     pub voice: Arc<VoiceRegistry>,
     pub sfu: Arc<SfuLink>,
     pub image_jobs: Arc<Semaphore>,
+    pub started_at: Instant,
 }
 
 impl AppState {
@@ -43,6 +44,7 @@ impl AppState {
             voice: Arc::new(VoiceRegistry::default()),
             sfu,
             image_jobs: Arc::new(Semaphore::new(IMAGE_JOB_SLOTS)),
+            started_at: Instant::now(),
         }
     }
 

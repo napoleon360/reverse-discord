@@ -4,13 +4,14 @@ use crate::state::AppState;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
-use rcord_db::repos::{channels, friends, guilds, sessions, users};
+use rcord_db::repos::{channels, friends, guilds, instance, sessions, users};
 use rcord_proto::gateway::{
     GatewayFrame, Identify, Opcode, PresenceStatus, ReadyEvent, ReadyUser, Resume, VoiceSignal,
     VoiceSignalEvent, VoiceSignalRequest, VoiceStateUpdate, CLOSE_HEARTBEAT_TIMEOUT,
     CLOSE_SESSION_LAGGED, HEARTBEAT_TOLERANCE,
 };
 use rcord_proto::ids::{GuildId, UserId};
+use rcord_proto::moderation::SESSIONS_REVOKED;
 use rcord_proto::rest::{Channel, Guild};
 use rcord_proto::social::{VoiceSpeakingEvent, VoiceSpeakingRequest, VOICE_SPEAKING};
 use serde::Deserialize;
@@ -217,12 +218,18 @@ async fn identify(
     let read_states = crate::api::read_states::snapshot(state, user_id)
         .await
         .unwrap_or_default();
+    let is_instance_admin = instance::account(&state.db.pool, user_id)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|flags| flags.is_instance_admin);
     let ready = ReadyEvent {
         session_id: session_id.clone(),
         resume_gateway_url: "/gateway".into(),
         user: ReadyUser {
             id: user.id,
             username: user.username,
+            is_instance_admin,
         },
         presences: presence::snapshot(&snapshot.members),
         voice_states: state.voice.snapshot(&guild_ids),
@@ -446,6 +453,9 @@ async fn on_frame(
                 announce(state, resumed.user_id).await;
                 *session = Some(resumed);
                 for replayed in &missed {
+                    if replayed.t.as_deref() == Some(SESSIONS_REVOKED) {
+                        continue;
+                    }
                     if !deliver(sink, text(replayed)).await {
                         return Flow::Disconnect;
                     }
@@ -546,6 +556,21 @@ pub async fn handle(socket: WebSocket, state: AppState) {
             }
             outbound = next_outbound(&mut session) => {
                 let Some(frame) = outbound else { break Closing::StreamInterrupted };
+                if frame.t.as_deref() == Some(SESSIONS_REVOKED) {
+                    let still_valid = match &session {
+                        Some(active) => {
+                            authenticate(&state, &active.token).await == Some(active.user_id)
+                        }
+                        None => false,
+                    };
+                    if !still_valid {
+                        if let Some(active) = &session {
+                            resume::close(&active.id);
+                        }
+                        break Closing::Rejected;
+                    }
+                    continue;
+                }
                 if !deliver(&mut sink, text(&frame)).await {
                     break Closing::Peer;
                 }

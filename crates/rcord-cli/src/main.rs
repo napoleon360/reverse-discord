@@ -2,8 +2,13 @@ use clap::{Parser, Subcommand};
 use rcord_client_core::api::RestClient;
 use rcord_client_core::gateway::{GatewayClient, GatewayError};
 use rcord_client_core::state::ClientState;
+use rcord_db::repos::instance;
+use rcord_db::Db;
 use rcord_proto::ids::{ChannelId, GuildId, MessageId};
 use rcord_proto::rest::ChannelType;
+use rcord_server::config::Config;
+use rcord_server::maintenance;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -91,6 +96,76 @@ enum Commands {
     Listen {
         token: String,
     },
+    Admin {
+        #[command(subcommand)]
+        action: AdminCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum AdminCommand {
+    Promote {
+        username: String,
+    },
+    Demote {
+        username: String,
+    },
+    Backup,
+    Restore {
+        directory: PathBuf,
+        #[arg(long)]
+        yes: bool,
+    },
+    Purge,
+}
+
+async fn set_admin(config: &Config, username: &str, granted: bool) -> anyhow::Result<()> {
+    let db = Db::connect(&config.database_url).await?;
+    let user_id = instance::set_admin_by_username(&db.pool, username, granted)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("no account is named {username}"))?;
+    println!("{user_id} {}", if granted { "admin" } else { "member" });
+    Ok(())
+}
+
+async fn administer(action: AdminCommand) -> anyhow::Result<()> {
+    let config = Config::from_env()?;
+    match action {
+        AdminCommand::Promote { username } => set_admin(&config, &username, true).await,
+        AdminCommand::Demote { username } => set_admin(&config, &username, false).await,
+        AdminCommand::Backup => {
+            let db = Db::connect(&config.database_url).await?;
+            let report = maintenance::backup(&db.pool, &config).await?;
+            println!(
+                "{} {} {} {}",
+                report.directory, report.database_bytes, report.files, report.archive_bytes
+            );
+            Ok(())
+        }
+        AdminCommand::Restore { directory, yes } => {
+            anyhow::ensure!(
+                yes,
+                "restore overwrites the database and the stored files: stop rcord-server, then rerun with --yes"
+            );
+            let report = maintenance::restore(&config, &directory).await?;
+            println!(
+                "{} {} {}",
+                report.database.display(),
+                report.files,
+                report.schema_version
+            );
+            Ok(())
+        }
+        AdminCommand::Purge => {
+            let db = Db::connect(&config.database_url).await?;
+            let report = maintenance::purge(&db.pool, &config).await?;
+            println!(
+                "{} {} {}",
+                report.expired_sessions, report.orphan_uploads, report.stray_files
+            );
+            Ok(())
+        }
+    }
 }
 
 fn gateway_url(base: &str) -> String {
@@ -297,6 +372,9 @@ async fn main() -> anyhow::Result<()> {
         Commands::Listen { token } => {
             listen(&cli.url, token).await?;
         }
+        Commands::Admin { action } => {
+            administer(action).await?;
+        }
     }
     Ok(())
 }
@@ -366,5 +444,33 @@ mod tests {
         ));
         assert!(Cli::try_parse_from(["rcord", "listen", "tok"]).is_ok());
         assert!(Cli::try_parse_from(["rcord", "voice-join", "tok", "1", "2"]).is_ok());
+    }
+
+    #[test]
+    fn parses_the_administration_subcommands() {
+        let parsed =
+            Cli::try_parse_from(["rcord", "admin", "promote", "alice"]).map(|cli| cli.command);
+        assert!(matches!(
+            parsed,
+            Ok(Commands::Admin {
+                action: AdminCommand::Promote { ref username }
+            }) if username == "alice"
+        ));
+        let parsed = Cli::try_parse_from(["rcord", "admin", "restore", "data/backups/x", "--yes"])
+            .map(|cli| cli.command);
+        assert!(matches!(
+            parsed,
+            Ok(Commands::Admin {
+                action: AdminCommand::Restore { yes: true, .. }
+            })
+        ));
+        for args in [
+            &["rcord", "admin", "backup"][..],
+            &["rcord", "admin", "purge"],
+            &["rcord", "admin", "demote", "bob"],
+        ] {
+            assert!(Cli::try_parse_from(args).is_ok());
+        }
+        assert!(Cli::try_parse_from(["rcord", "admin", "promote"]).is_err());
     }
 }

@@ -1,21 +1,27 @@
 <script lang="ts">
   import type { Id, ProfilePatch } from "../lib/api";
-  import { accentColor, displayName, initials } from "../lib/format";
+  import { accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { safeHttpUrl } from "../lib/markdown";
   import { roleColor } from "../lib/permissions";
   import {
     VOLUME_PERCENT_MAX,
     acceptFriendRequest,
     app,
+    banMember,
     befriend,
     findUser,
+    kickMember,
+    memberModerationRights,
     openDirectMessage,
+    openReport,
     removeFriend,
     rolesOf,
     saveProfile,
     setUserVolume,
+    timeoutEnd,
+    timeoutMember,
   } from "../lib/store";
-  import type { PresenceStatus } from "../lib/store";
+  import type { Attempt, PresenceStatus } from "../lib/store";
 
   type Props = {
     userId: Id;
@@ -35,11 +41,47 @@
     offline: "Hors ligne",
   };
 
+  type ModAction = "kick" | "ban" | "timeout" | "untimeout";
+
+  type Choice = { label: string; seconds: number };
+
+  const ACTION_TITLES: Record<ModAction, string> = {
+    kick: "Expulser du serveur",
+    ban: "Bannir du serveur",
+    timeout: "Exclure temporairement",
+    untimeout: "Lever l'exclusion temporaire",
+  };
+  const TIMEOUT_CHOICES: readonly Choice[] = [
+    { label: "60 secondes", seconds: 60 },
+    { label: "5 minutes", seconds: 300 },
+    { label: "10 minutes", seconds: 600 },
+    { label: "1 heure", seconds: 3_600 },
+    { label: "1 jour", seconds: 86_400 },
+    { label: "1 semaine", seconds: 604_800 },
+  ];
+  const PURGE_CHOICES: readonly Choice[] = [
+    { label: "Ne rien supprimer", seconds: 0 },
+    { label: "La dernière heure", seconds: 3_600 },
+    { label: "Les 6 dernières heures", seconds: 21_600 },
+    { label: "Les 12 dernières heures", seconds: 43_200 },
+    { label: "Les dernières 24 heures", seconds: 86_400 },
+    { label: "Les 3 derniers jours", seconds: 259_200 },
+    { label: "Les 7 derniers jours", seconds: 604_800 },
+  ];
+  const REASON_MAX = 512;
+
   let { userId, x, y, onclose }: Props = $props();
 
   let editing = $state(false);
   let busy = $state(false);
   let form = $state({ displayName: "", customStatus: "", bio: "", avatarUrl: "", bannerUrl: "" });
+  let initialAvatar = "";
+  let action = $state<ModAction | null>(null);
+  let reason = $state("");
+  let duration = $state(600);
+  let purge = $state(0);
+  let modError = $state<string | null>(null);
+  let modDone = $state<string | null>(null);
 
   const user = $derived(findUser($app, userId));
   const self = $derived($app.user?.id === userId);
@@ -50,14 +92,29 @@
     roles.map((role) => roleColor(role.color)).find((color) => color !== null) ??
       accentColor(userId),
   );
-  const avatar = $derived(safeHttpUrl(user?.avatar_url));
+  const avatar = $derived(avatarSource(user?.avatar_url));
   const banner = $derived(safeHttpUrl(user?.banner_url));
+  const inGuild = $derived($app.mode === "guild" && $app.activeGuildId !== null);
+  const rights = $derived(memberModerationRights($app, userId));
+  const silencedUntil = $derived(inGuild ? timeoutEnd($app, userId) : null);
+  const canReport = $derived(inGuild && !self);
+  const moderates = $derived(
+    rights.kick || rights.ban || rights.timeout || (rights.untimeout && silencedUntil !== null),
+  );
   const relation = $derived(
     $app.relationships.find((entry) => entry.user.id === userId)?.kind ?? null,
   );
   const volume = $derived($app.userVolumes[userId] ?? 100);
+  let cardHeight = $state(CARD_HEIGHT);
+
   const left = $derived(Math.max(8, Math.min(x, window.innerWidth - CARD_WIDTH - 8)));
-  const top = $derived(Math.max(8, Math.min(y, window.innerHeight - CARD_HEIGHT - 8)));
+  const top = $derived(
+    Math.max(
+      8,
+      Math.min(y, window.innerHeight - Math.min(cardHeight, window.innerHeight - 16) - 8),
+    ),
+  );
+  const maxHeight = $derived(Math.max(window.innerHeight - top - 8, 120));
 
   function onKey(event: KeyboardEvent): void {
     if (event.key === "Escape") {
@@ -87,11 +144,12 @@
   }
 
   function startEdit(): void {
+    initialAvatar = safeHttpUrl(user?.avatar_url) === null ? "" : (user?.avatar_url ?? "");
     form = {
       displayName: user?.display_name ?? "",
       customStatus: user?.custom_status ?? "",
       bio: user?.bio ?? "",
-      avatarUrl: user?.avatar_url ?? "",
+      avatarUrl: initialAvatar,
       bannerUrl: user?.banner_url ?? "",
     };
     editing = true;
@@ -108,14 +166,79 @@
       display_name: optional(form.displayName),
       custom_status: optional(form.customStatus),
       bio: optional(form.bio),
-      avatar_url: optional(form.avatarUrl),
       banner_url: optional(form.bannerUrl),
     };
+    if (form.avatarUrl.trim() !== initialAvatar.trim()) {
+      patch.avatar_url = optional(form.avatarUrl);
+    }
     await act(async () => {
       if (await saveProfile(patch)) {
         editing = false;
       }
     });
+  }
+
+  function chooseAction(next: ModAction): void {
+    action = action === next ? null : next;
+    reason = "";
+    modError = null;
+    modDone = null;
+  }
+
+  function cancelAction(): void {
+    action = null;
+    reason = "";
+    modError = null;
+  }
+
+  function doneMessage(done: ModAction, target: string): string {
+    if (done === "kick") {
+      return `${target} a été expulsé du serveur.`;
+    }
+    if (done === "ban") {
+      return `${target} a été banni du serveur.`;
+    }
+    if (done === "untimeout") {
+      return `L'exclusion de ${target} est levée.`;
+    }
+    const until = timeoutEnd($app, userId);
+    return until === null
+      ? `${target} est exclu temporairement.`
+      : `${target} est exclu jusqu'au ${formatDate(until)}.`;
+  }
+
+  async function confirmAction(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    const chosen = action;
+    const target = name;
+    if (busy || chosen === null) {
+      return;
+    }
+    busy = true;
+    modError = null;
+    let outcome: Attempt<void>;
+    if (chosen === "kick") {
+      outcome = await kickMember(userId, reason);
+    } else if (chosen === "ban") {
+      outcome = await banMember(userId, reason, purge);
+    } else {
+      outcome = await timeoutMember(userId, chosen === "timeout" ? duration : null, reason);
+    }
+    busy = false;
+    if (outcome.ok) {
+      action = null;
+      reason = "";
+      modDone = doneMessage(chosen, target);
+    } else {
+      modError = outcome.error;
+    }
+  }
+
+  function reportUser(): void {
+    const guildId = $app.activeGuildId;
+    if (guildId !== null) {
+      openReport({ kind: "user", guildId, userId });
+    }
   }
 
   function onVolume(event: Event): void {
@@ -136,6 +259,8 @@
   tabindex="-1"
   style:left={`${left}px`}
   style:top={`${top}px`}
+  style:max-height={`${maxHeight}px`}
+  bind:clientHeight={cardHeight}
   use:focusCard
 >
   <div
@@ -272,6 +397,127 @@
             </button>
           {/if}
         </div>
+      {/if}
+
+      {#if silencedUntil !== null}
+        <p class="silenced" role="status">
+          Exclu temporairement jusqu'au {formatDate(silencedUntil)}
+        </p>
+      {/if}
+
+      {#if moderates || canReport}
+        <h4>Modération</h4>
+        <div class="actions">
+          {#if rights.timeout}
+            <button
+              type="button"
+              class="secondary"
+              data-testid="mod-timeout"
+              aria-pressed={action === "timeout"}
+              disabled={busy}
+              onclick={() => chooseAction("timeout")}
+            >
+              Exclure temporairement
+            </button>
+          {/if}
+          {#if rights.untimeout && silencedUntil !== null}
+            <button
+              type="button"
+              class="secondary"
+              data-testid="mod-untimeout"
+              aria-pressed={action === "untimeout"}
+              disabled={busy}
+              onclick={() => chooseAction("untimeout")}
+            >
+              Lever l'exclusion
+            </button>
+          {/if}
+          {#if rights.kick}
+            <button
+              type="button"
+              class="danger"
+              data-testid="mod-kick"
+              aria-pressed={action === "kick"}
+              disabled={busy}
+              onclick={() => chooseAction("kick")}
+            >
+              Expulser
+            </button>
+          {/if}
+          {#if rights.ban}
+            <button
+              type="button"
+              class="danger"
+              data-testid="mod-ban"
+              aria-pressed={action === "ban"}
+              disabled={busy}
+              onclick={() => chooseAction("ban")}
+            >
+              Bannir
+            </button>
+          {/if}
+          {#if canReport}
+            <button
+              type="button"
+              class="secondary"
+              data-testid="report-user"
+              disabled={busy}
+              onclick={reportUser}
+            >
+              Signaler
+            </button>
+          {/if}
+        </div>
+
+        {#if action !== null}
+          <form class="mod-form" onsubmit={confirmAction}>
+            <p class="mod-title">{ACTION_TITLES[action]}</p>
+            {#if action === "timeout"}
+              <label>
+                Durée
+                <select data-testid="timeout-duration" bind:value={duration}>
+                  {#each TIMEOUT_CHOICES as choice (choice.seconds)}
+                    <option value={choice.seconds}>{choice.label}</option>
+                  {/each}
+                </select>
+              </label>
+            {:else if action === "ban"}
+              <label>
+                Supprimer ses messages envoyés
+                <select data-testid="ban-purge" bind:value={purge}>
+                  {#each PURGE_CHOICES as choice (choice.seconds)}
+                    <option value={choice.seconds}>{choice.label}</option>
+                  {/each}
+                </select>
+              </label>
+            {/if}
+            <label>
+              Raison (facultative)
+              <input
+                type="text"
+                data-testid="mod-reason"
+                bind:value={reason}
+                maxlength={REASON_MAX}
+                autocomplete="off"
+              />
+            </label>
+            {#if modError}
+              <p class="mod-error" role="alert" data-testid="mod-error">{modError}</p>
+            {/if}
+            <div class="actions">
+              <button type="submit" class="danger" data-testid="mod-confirm" disabled={busy}>
+                {busy ? "Envoi…" : "Confirmer"}
+              </button>
+              <button type="button" class="secondary" disabled={busy} onclick={cancelAction}>
+                Annuler
+              </button>
+            </div>
+          </form>
+        {/if}
+      {/if}
+
+      {#if modDone}
+        <p class="mod-done" role="status" data-testid="mod-done">{modDone}</p>
       {/if}
     </div>
   {/if}
@@ -453,9 +699,62 @@
   button.secondary {
     background: #4e5058;
   }
+  button.danger {
+    background: #da373c;
+  }
+  button[aria-pressed="true"] {
+    box-shadow: inset 0 0 0 2px #f2f3f5;
+  }
   button:disabled {
     opacity: 0.5;
     cursor: default;
+  }
+  .silenced {
+    margin: 0;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: #5c2b2e;
+    font-size: 12px;
+  }
+  .mod-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+    border: 1px solid #2b2d31;
+    border-radius: 6px;
+  }
+  .mod-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .mod-form label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: #b5bac1;
+    font-size: 12px;
+  }
+  .mod-form input,
+  .mod-form select {
+    padding: 6px;
+    border: 0;
+    border-radius: 6px;
+    background: #383a40;
+    color: #f2f3f5;
+    font: inherit;
+  }
+  .mod-error,
+  .mod-done {
+    margin: 0;
+    font-size: 12px;
+  }
+  .mod-error {
+    color: #f38c8f;
+  }
+  .mod-done {
+    color: #23a559;
   }
   .profile-form label {
     display: flex;

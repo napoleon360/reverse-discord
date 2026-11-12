@@ -148,9 +148,13 @@ pub async fn redeem(
          WHERE code = ?
            AND (expires_at IS NULL OR expires_at > datetime('now'))
            AND (max_uses IS NULL OR uses < max_uses)
+           AND NOT EXISTS (
+               SELECT 1 FROM guild_bans b WHERE b.guild_id = invites.guild_id AND b.user_id = ?
+           )
          RETURNING code, guild_id",
     )
     .bind(code)
+    .bind(user_id.as_u64() as i64)
     .fetch_optional(&mut *tx)
     .await?;
     let Some((code, guild_id)) = redeemed else {

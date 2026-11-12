@@ -1,3 +1,4 @@
+use super::audit::Audit;
 use super::guilds::{require_member, require_permission, validated_name};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
@@ -7,13 +8,14 @@ use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::routing::{get, patch, put};
 use axum::{Json, Router};
-use rcord_db::repos::{channels, guilds, roles};
+use rcord_db::repos::{channels, guilds, moderation, roles};
 use rcord_proto::gateway::{
     ChannelOverwriteDeleteEvent, ChannelOverwriteUpdateEvent, GuildMemberUpdateEvent,
     GuildRoleDeleteEvent, CHANNEL_OVERWRITE_DELETE, CHANNEL_OVERWRITE_UPDATE, GUILD_MEMBER_UPDATE,
     GUILD_ROLE_CREATE, GUILD_ROLE_DELETE, GUILD_ROLE_UPDATE,
 };
 use rcord_proto::ids::{ChannelId, GuildId, RoleId, Snowflake, UserId};
+use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{Channel, Role};
 use rcord_proto::social::{
     ChannelOverwrite, ChannelPermissions, MemberRoles, OverwriteSpec, OverwriteTarget, RoleSpec,
@@ -202,22 +204,41 @@ fn announce_role(state: &AppState, event: &str, role: &Role) {
     ));
 }
 
-async fn announce_member_roles(
+pub(super) async fn member_state(
     state: &AppState,
     guild_id: GuildId,
     user_id: UserId,
-) -> AppResult<()> {
+) -> AppResult<GuildMemberUpdateEvent> {
     let role_ids = roles::member_role_ids(&state.db.pool, guild_id, user_id).await?;
+    let now = AppState::now_secs() as i64;
+    let communication_disabled_until = moderation::timeout_of(&state.db.pool, guild_id, user_id)
+        .await?
+        .flatten()
+        .filter(|until| *until > now);
+    Ok(GuildMemberUpdateEvent {
+        guild_id,
+        user_id,
+        role_ids,
+        communication_disabled_until,
+    })
+}
+
+pub(super) async fn announce_member_state(
+    state: &AppState,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> AppResult<GuildMemberUpdateEvent> {
+    let current = member_state(state, guild_id, user_id).await?;
     let _ = state.events.send(GatewayEvent::guild(
         guild_id,
         GUILD_MEMBER_UPDATE,
-        GatewayEvent::payload(&GuildMemberUpdateEvent {
-            guild_id,
-            user_id,
-            role_ids,
-        }),
+        GatewayEvent::payload(&current),
     ));
-    Ok(())
+    Ok(current)
+}
+
+fn role_changes(previous: Option<&Role>, next: Option<&Role>) -> serde_json::Value {
+    serde_json::json!({ "old": previous, "new": next })
 }
 
 async fn managed_role(
@@ -289,6 +310,11 @@ pub async fn create(
     };
     roles::insert(&state.db.pool, &role).await?;
     announce_role(&state, GUILD_ROLE_CREATE, &role);
+    Audit::new(guild_id, user.id, AuditActionType::RoleCreate)
+        .target(role.id)
+        .changes(role_changes(None, Some(&role)))
+        .record(&state)
+        .await;
     Ok(Json(role))
 }
 
@@ -317,6 +343,11 @@ pub async fn update(
     }
     announce_role(&state, GUILD_ROLE_UPDATE, &next);
     voice_state::reconcile(&state, guild_id).await;
+    Audit::new(guild_id, user.id, AuditActionType::RoleUpdate)
+        .target(next.id)
+        .changes(role_changes(Some(&current), Some(&next)))
+        .record(&state)
+        .await;
     Ok(Json(next))
 }
 
@@ -342,6 +373,11 @@ pub async fn delete(
         }),
     ));
     voice_state::reconcile(&state, guild_id).await;
+    Audit::new(guild_id, user.id, AuditActionType::RoleDelete)
+        .target(role.id)
+        .changes(role_changes(Some(&role), None))
+        .record(&state)
+        .await;
     Ok("ok")
 }
 
@@ -381,8 +417,13 @@ pub async fn assign(
     let guild_id = GuildId::from_u64(guild_id);
     let (member_id, role) = assignable(&state, user.id, guild_id, member_id, role_id).await?;
     if roles::assign(&state.db.pool, guild_id, member_id, role.id).await? {
-        announce_member_roles(&state, guild_id, member_id).await?;
+        announce_member_state(&state, guild_id, member_id).await?;
         voice_state::reconcile(&state, guild_id).await;
+        Audit::new(guild_id, user.id, AuditActionType::MemberRoleUpdate)
+            .target(member_id)
+            .changes(serde_json::json!({ "added": [role.id], "role_name": role.name }))
+            .record(&state)
+            .await;
     }
     Ok("ok")
 }
@@ -395,8 +436,13 @@ pub async fn unassign(
     let guild_id = GuildId::from_u64(guild_id);
     let (member_id, role) = assignable(&state, user.id, guild_id, member_id, role_id).await?;
     if roles::unassign(&state.db.pool, guild_id, member_id, role.id).await? {
-        announce_member_roles(&state, guild_id, member_id).await?;
+        announce_member_state(&state, guild_id, member_id).await?;
         voice_state::reconcile(&state, guild_id).await;
+        Audit::new(guild_id, user.id, AuditActionType::MemberRoleUpdate)
+            .target(member_id)
+            .changes(serde_json::json!({ "removed": [role.id], "role_name": role.name }))
+            .record(&state)
+            .await;
     }
     Ok("ok")
 }
@@ -491,6 +537,15 @@ pub async fn put_overwrite(
         allow: spec.allow,
         deny: spec.deny,
     };
+    let audit = Audit::new(channel.guild_id, user.id, AuditActionType::OverwriteUpdate)
+        .target(channel.id)
+        .changes(serde_json::json!({
+            "channel_id": channel.id,
+            "target_id": target_id,
+            "target_kind": spec.target_kind,
+            "allow": spec.allow,
+            "deny": spec.deny,
+        }));
     if spec.allow.is_empty() && spec.deny.is_empty() {
         if roles::delete_overwrite(&state.db.pool, channel.id, target_id).await? {
             announce_overwrite_removal(&state, &channel, target_id);
@@ -507,6 +562,7 @@ pub async fn put_overwrite(
         ));
     }
     voice_state::reconcile(&state, channel.guild_id).await;
+    audit.record(&state).await;
     Ok(Json(overwrite))
 }
 
@@ -534,6 +590,11 @@ pub async fn delete_overwrite(
     }
     announce_overwrite_removal(&state, &channel, target_id);
     voice_state::reconcile(&state, channel.guild_id).await;
+    Audit::new(channel.guild_id, user.id, AuditActionType::OverwriteDelete)
+        .target(channel.id)
+        .changes(serde_json::json!({ "channel_id": channel.id, "target_id": target_id }))
+        .record(&state)
+        .await;
     Ok("ok")
 }
 

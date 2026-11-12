@@ -10,6 +10,8 @@ anyhow.workspace = true
 clap.workspace = true
 rcord-client-core.workspace = true
 rcord-common.workspace = true
+rcord-db.workspace = true
 rcord-proto.workspace = true
+rcord-server = { path = "../rcord-server" }
 tokio.workspace = true
 tracing.workspace = true
