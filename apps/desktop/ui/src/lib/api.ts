@@ -225,9 +225,29 @@ export type Account = {
   storage_used_bytes: number;
   storage_quota_bytes: number | null;
   max_file_bytes: number;
+  totp_enabled: boolean;
 };
 
 export type RevokedSessions = { revoked_sessions: number };
+
+export type SessionInfo = {
+  id: Id;
+  user_agent: string | null;
+  ip_addr: string | null;
+  created_at: number;
+  last_seen_at: number;
+  expires_at: number;
+  current: boolean;
+};
+
+export type TotpSetup = { secret: string; uri: string };
+
+export type TotpEnabled = { backup_codes: string[]; revoked_sessions: number };
+
+export type TotpStatus = { totp_enabled: boolean };
+
+export const MFA_REQUIRED_CODE = 40011;
+export const MFA_INVALID_CODE = 40012;
 
 export type GuildBan = {
   guild_id: Id;
@@ -402,7 +422,16 @@ export class ApiError extends Error {
   }
 }
 
-export const DEFAULT_BASE_URL = "http://127.0.0.1:8080";
+const LOCAL_BASE_URL = "http://127.0.0.1:8080";
+
+function servedOrigin(): string | null {
+  if (typeof window === "undefined" || window.location.protocol !== "https:") {
+    return null;
+  }
+  return window.location.origin;
+}
+
+export const DEFAULT_BASE_URL = servedOrigin() ?? LOCAL_BASE_URL;
 export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
 export const ATTACHMENTS_PER_MESSAGE = 10;
 export const UPLOAD_ABORTED = 499;
@@ -544,8 +573,12 @@ export async function fetchInstance(serverUrl: string): Promise<InstanceInfo> {
   };
 }
 
-export async function login(username: string, password: string): Promise<Session> {
-  const session = await request<Session>("POST", "/auth/login", { username, password }, false);
+export async function login(username: string, password: string, totpCode?: string): Promise<Session> {
+  const body: Record<string, string> = { username, password };
+  if (totpCode !== undefined) {
+    body.totp_code = totpCode;
+  }
+  const session = await request<Session>("POST", "/auth/login", body, false);
   token = session.token;
   return session;
 }
@@ -1168,6 +1201,42 @@ export function changePassword(
 
 export function deleteAccount(password: string): Promise<void> {
   return request<void>("DELETE", "/users/@me", { password });
+}
+
+export function listSessions(): Promise<SessionInfo[]> {
+  return request<SessionInfo[]>("GET", "/auth/sessions");
+}
+
+export function revokeSession(sessionId: Id): Promise<RevokedSessions> {
+  return request<RevokedSessions>("DELETE", `/auth/sessions/${idSegment(sessionId)}`);
+}
+
+export function revokeOtherSessions(): Promise<RevokedSessions> {
+  return request<RevokedSessions>("DELETE", "/auth/sessions");
+}
+
+export function setupTotp(password: string): Promise<TotpSetup> {
+  return request<TotpSetup>("POST", "/auth/totp/setup", { password });
+}
+
+export function enableTotp(code: string): Promise<TotpEnabled> {
+  return request<TotpEnabled>("POST", "/auth/totp/enable", { code });
+}
+
+export function disableTotp(password: string, code: string): Promise<TotpStatus> {
+  return request<TotpStatus>("POST", "/auth/totp/disable", { password, code });
+}
+
+export async function exportData(): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  if (token) {
+    headers["authorization"] = `Bearer ${token}`;
+  }
+  const response = await fetch(`${baseUrl}/api/v1/users/@me/export`, { method: "GET", headers });
+  if (!response.ok) {
+    throw toApiError(response.status, await response.text());
+  }
+  return response.blob();
 }
 
 export async function uploadAvatar(file: File): Promise<User> {

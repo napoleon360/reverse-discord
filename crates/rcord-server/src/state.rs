@@ -1,4 +1,4 @@
-use crate::config::Config;
+use crate::config::{Config, HttpPolicy};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::voice_state::VoiceRegistry;
@@ -16,6 +16,7 @@ const IMAGE_JOB_SLOTS: usize = 2;
 pub struct AppState {
     pub db: Db,
     pub config: Config,
+    pub http: Arc<HttpPolicy>,
     pub ids: Arc<Mutex<SnowflakeGenerator>>,
     pub events: broadcast::Sender<GatewayEvent>,
     pub ws_connections: Arc<Semaphore>,
@@ -31,12 +32,13 @@ impl AppState {
         let (events, _) = broadcast::channel(config.gateway_event_buffer.max(1));
         let ws_connections = Arc::new(Semaphore::new(config.max_ws_connections));
         let sfu = Arc::new(SfuLink::new(
-            config.voice_control_addr,
+            config.voice_control_addr.clone(),
             &config.voice_token_secret,
         ));
         Self {
             db,
             config,
+            http: Arc::new(HttpPolicy::default()),
             ids: Arc::new(Mutex::new(SnowflakeGenerator::new(1))),
             events,
             ws_connections,

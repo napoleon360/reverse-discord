@@ -18,7 +18,8 @@ jobs:
       - run: cargo test --workspace --all-targets
       - name: cargo deny
         uses: EmbarkStudios/cargo-deny-action@v2
-        continue-on-error: true
+        with:
+          command: check
 
   audit:
     runs-on: ubuntu-latest
@@ -27,4 +28,4 @@ jobs:
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-        continue-on-error: true
+          ignore: RUSTSEC-2026-0459

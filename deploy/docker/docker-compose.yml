@@ -1,19 +1,44 @@
 services:
-  server:
-    build:
-      context: ../..
-      dockerfile: deploy/docker/Dockerfile.arm64
-    env_file: ../../.env
-    ports:
-      - "8080:8080"
-    volumes:
-      - rcord-data:/opt/rcord/data
   voice:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.arm64
     command: ["/opt/rcord/rcord-voice"]
     env_file: ../../.env
-    network_mode: host
+    environment:
+      RCORD_VOICE_BIND: 0.0.0.0:50000
+      RCORD_VOICE_CONTROL_BIND: 0.0.0.0:50001
+    ports:
+      - "50000:50000/udp"
+    networks:
+      - rcord
+    restart: unless-stopped
+  server:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.arm64
+    env_file: ../../.env
+    environment:
+      RCORD_HTTP_BIND: 0.0.0.0:8080
+      RCORD_VOICE_CONTROL_ADDR: voice:50001
+      RCORD_TRUSTED_PROXIES: 172.31.250.1
+      DATABASE_URL: sqlite:///opt/rcord/data/rcord.db?mode=rwc
+      RCORD_DATA_DIR: /opt/rcord/data
+      RCORD_ATTACHMENT_DIR: /opt/rcord/data/attachments
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - rcord-data:/opt/rcord/data
+    depends_on:
+      - voice
+    networks:
+      - rcord
+    restart: unless-stopped
+networks:
+  rcord:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+          gateway: 172.31.250.1
 volumes:
   rcord-data:

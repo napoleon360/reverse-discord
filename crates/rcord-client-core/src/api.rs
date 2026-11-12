@@ -116,6 +116,7 @@ impl RestClient {
         let request = self.http.post(self.url("/auth/login")).json(&LoginRequest {
             username: username.into(),
             password: password.into(),
+            totp_code: None,
         });
         let session: SessionResponse = fetch(request, "login").await?;
         self.token = Some(session.token.clone());

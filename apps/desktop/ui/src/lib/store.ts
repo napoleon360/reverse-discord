@@ -39,6 +39,9 @@ import type {
   RoleSpec,
   SearchHit,
   SearchSort,
+  SessionInfo,
+  TotpEnabled,
+  TotpSetup,
   UploadTarget,
   User,
 } from "./api";
@@ -336,6 +339,7 @@ export type AppState = {
   directory: Record<Id, User>;
   isInstanceAdmin: boolean;
   account: Account | null;
+  mfaChallenge: string | null;
   instance: InstanceInfo | null;
   relationships: Relationship[];
   dms: DmChannel[];
@@ -582,6 +586,7 @@ function initialState(): AppState {
     directory: {},
     isInstanceAdmin: false,
     account: null,
+    mfaChallenge: null,
     instance: null,
     relationships: [],
     dms: [],
@@ -3388,6 +3393,7 @@ async function startSession(token: string, user: User): Promise<void> {
     token,
     user,
     error: null,
+    mfaChallenge: null,
     presences: { ...state.presences, [user.id]: "online" },
   }));
   openGateway(token);
@@ -3419,6 +3425,9 @@ function authFailure(mode: "login" | "register", failure: unknown): string {
     return "Trop de tentatives, réessayez dans un instant";
   }
   if (mode === "login") {
+    if (failure.status === 401 && failure.code === api.MFA_INVALID_CODE) {
+      return "Code de vérification invalide";
+    }
     if (failure.status === 403) {
       return "Compte désactivé";
     }
@@ -3479,25 +3488,43 @@ export async function signIn(
   username: string,
   password: string,
   inviteCode: string | null = null,
+  totpCode: string | null = null,
 ): Promise<boolean> {
   const outcome = await run(async () => {
     api.configure({ baseUrl });
     remember(BASE_URL_KEY, api.getBaseUrl());
     app.update((state) => ({ ...state, baseUrl: api.getBaseUrl() }));
     const name = username.trim();
+    const code = totpCode?.trim() ?? "";
     let session: api.Session;
     try {
       session =
         mode === "register"
           ? await api.register(name, password, inviteCode)
-          : await api.login(name, password);
+          : await api.login(name, password, code === "" ? undefined : code);
     } catch (failure) {
+      if (mode === "login" && mfaRequired(failure)) {
+        app.update((state) => ({ ...state, mfaChallenge: name, error: null }));
+        return false;
+      }
       throw new Error(authFailure(mode, failure));
     }
     await startSession(session.token, session.user);
     return true;
   });
   return outcome === true;
+}
+
+function mfaRequired(failure: unknown): boolean {
+  return (
+    failure instanceof api.ApiError && failure.status === 401 && failure.code === api.MFA_REQUIRED_CODE
+  );
+}
+
+export function dismissMfaChallenge(): void {
+  if (get(app).mfaChallenge !== null) {
+    app.update((state) => ({ ...state, mfaChallenge: null }));
+  }
 }
 
 export async function signOut(): Promise<void> {
@@ -5538,6 +5565,76 @@ export async function clearAvatar(): Promise<Attempt<User>> {
     applyOwnUser(outcome.value);
   }
   return outcome;
+}
+
+const SECURITY_RATE_LIMITED = "Trop de tentatives, réessayez dans un instant";
+
+function applyTotp(enabled: boolean): void {
+  if (get(app).account === null) {
+    void loadAccount();
+    return;
+  }
+  app.update((state) =>
+    state.account === null ? state : { ...state, account: { ...state.account, totp_enabled: enabled } },
+  );
+}
+
+export function fetchSessions(): Promise<Attempt<SessionInfo[]>> {
+  return attempt(() => api.listSessions(), { 429: SECURITY_RATE_LIMITED });
+}
+
+export function revokeSession(sessionId: Id): Promise<Attempt<number>> {
+  return attempt(async () => (await api.revokeSession(sessionId)).revoked_sessions, {
+    404: "Session introuvable ou déjà révoquée",
+    429: SECURITY_RATE_LIMITED,
+  });
+}
+
+export function revokeOtherSessions(): Promise<Attempt<number>> {
+  return attempt(async () => (await api.revokeOtherSessions()).revoked_sessions, {
+    429: SECURITY_RATE_LIMITED,
+  });
+}
+
+export function setupTotp(password: string): Promise<Attempt<TotpSetup>> {
+  return attempt(() => api.setupTotp(password), {
+    400: "La double authentification est déjà activée",
+    403: "Mot de passe incorrect",
+    429: SECURITY_RATE_LIMITED,
+  });
+}
+
+export async function enableTotp(code: string): Promise<Attempt<TotpEnabled>> {
+  const outcome = await attempt(() => api.enableTotp(code), {
+    400: "Aucune configuration en attente : relancez la configuration",
+    403: "Code invalide",
+    429: SECURITY_RATE_LIMITED,
+  });
+  if (outcome.ok) {
+    applyTotp(true);
+  }
+  return outcome;
+}
+
+export async function disableTotp(password: string, code: string): Promise<Attempt<void>> {
+  const outcome = await attempt(
+    async () => {
+      await api.disableTotp(password, code);
+    },
+    {
+      400: "La double authentification n'est pas activée",
+      403: "Mot de passe ou code incorrect",
+      429: SECURITY_RATE_LIMITED,
+    },
+  );
+  if (outcome.ok) {
+    applyTotp(false);
+  }
+  return outcome;
+}
+
+export function exportAccountData(): Promise<Attempt<Blob>> {
+  return attempt(() => api.exportData(), { 429: SECURITY_RATE_LIMITED });
 }
 
 export function fetchAdminOverview(): Promise<Attempt<AdminOverview>> {

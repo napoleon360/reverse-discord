@@ -1,0 +1,222 @@
+use super::{sessions, users};
+use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, SessionId, UserId};
+use rcord_proto::security::{
+    DataExport, ExportedAccount, ExportedAttachment, ExportedDmMessage, ExportedGuild,
+    ExportedMessage, ExportedRelationship, SessionInfo, EXPORT_FORMAT, EXPORT_VERSION,
+};
+use sqlx::SqlitePool;
+
+type MessageRow = (i64, i64, i64, String, String, Option<i64>, i64, i64, String);
+
+type DmMessageRow = (i64, i64, String, Option<i64>, i64, i64, String);
+
+type AttachmentRow = (
+    i64,
+    Option<i64>,
+    Option<i64>,
+    String,
+    Option<String>,
+    i64,
+    String,
+);
+
+fn snowflake(raw: i64) -> MessageId {
+    MessageId::from_u64(raw as u64)
+}
+
+async fn account(pool: &SqlitePool, id: i64) -> sqlx::Result<Option<ExportedAccount>> {
+    let row = sqlx::query_as::<_, (String, i64, i64, i64, Option<i64>)>(
+        "SELECT created_at, is_instance_admin, totp_enabled, storage_used_bytes, storage_quota_bytes
+         FROM users WHERE id = ? AND deleted_at IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(
+        row.map(|(created_at, admin, totp, used, quota)| ExportedAccount {
+            created_at,
+            is_instance_admin: admin != 0,
+            totp_enabled: totp != 0,
+            storage_used_bytes: used,
+            storage_quota_bytes: quota,
+        }),
+    )
+}
+
+async fn guilds(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedGuild>> {
+    let rows = sqlx::query_as::<_, (i64, String, i64, Option<String>, String)>(
+        "SELECT g.id, g.name, g.owner_id = gm.user_id, gm.nick, gm.joined_at
+         FROM guild_members gm JOIN guilds g ON g.id = gm.guild_id
+         WHERE gm.user_id = ? ORDER BY g.id",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(guild_id, name, owner, nick, joined_at)| ExportedGuild {
+            id: GuildId::from_u64(guild_id as u64),
+            name,
+            owner: owner != 0,
+            nick,
+            joined_at,
+        })
+        .collect())
+}
+
+async fn relationships(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedRelationship>> {
+    let rows = sqlx::query_as::<_, (i64, String, String)>(
+        "SELECT r.target_id, u.username, r.kind
+         FROM relationships r JOIN users u ON u.id = r.target_id
+         WHERE r.user_id = ? ORDER BY r.target_id",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(target, username, kind)| ExportedRelationship {
+            user_id: UserId::from_u64(target as u64),
+            username,
+            kind,
+        })
+        .collect())
+}
+
+async fn messages(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedMessage>> {
+    let rows = sqlx::query_as::<_, MessageRow>(
+        "SELECT m.id, c.guild_id, m.channel_id, c.name, m.content, m.reply_to,
+                m.edited, m.pinned, m.created_at
+         FROM messages m JOIN channels c ON c.id = m.channel_id
+         WHERE m.author_id = ? AND m.deleted = 0 ORDER BY m.id",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(
+                message,
+                guild,
+                channel,
+                channel_name,
+                content,
+                reply_to,
+                edited,
+                pinned,
+                created_at,
+            )| {
+                ExportedMessage {
+                    id: snowflake(message),
+                    guild_id: GuildId::from_u64(guild as u64),
+                    channel_id: ChannelId::from_u64(channel as u64),
+                    channel_name,
+                    content,
+                    reply_to: reply_to.map(snowflake),
+                    edited: edited != 0,
+                    pinned: pinned != 0,
+                    created_at,
+                }
+            },
+        )
+        .collect())
+}
+
+async fn dm_messages(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedDmMessage>> {
+    let rows = sqlx::query_as::<_, DmMessageRow>(
+        "SELECT id, dm_id, content, reply_to_id, edited, pinned, created_at
+         FROM dm_messages WHERE author_id = ? AND deleted = 0 ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(message, dm, content, reply_to, edited, pinned, created_at)| ExportedDmMessage {
+                id: snowflake(message),
+                dm_id: ChannelId::from_u64(dm as u64),
+                content,
+                reply_to: reply_to.map(snowflake),
+                edited: edited != 0,
+                pinned: pinned != 0,
+                created_at,
+            },
+        )
+        .collect())
+}
+
+async fn attachments(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedAttachment>> {
+    let rows = sqlx::query_as::<_, AttachmentRow>(
+        "SELECT id, message_id, dm_message_id, filename, content_type, size_bytes, created_at
+         FROM attachments WHERE uploader_id = ? ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(attachment, message, dm_message, filename, content_type, size_bytes, created_at)| {
+                ExportedAttachment {
+                    id: AttachmentId::from_u64(attachment as u64),
+                    message_id: message.map(snowflake),
+                    dm_message_id: dm_message.map(snowflake),
+                    filename,
+                    content_type,
+                    size_bytes,
+                    created_at,
+                }
+            },
+        )
+        .collect())
+}
+
+pub async fn session_infos(
+    pool: &SqlitePool,
+    user_id: UserId,
+    current: SessionId,
+) -> sqlx::Result<Vec<SessionInfo>> {
+    Ok(sessions::active(pool, user_id)
+        .await?
+        .into_iter()
+        .map(|session| SessionInfo {
+            current: session.id == current,
+            id: session.id,
+            user_agent: session.user_agent,
+            ip_addr: session.ip_addr,
+            created_at: session.created_at,
+            last_seen_at: session.last_seen_at,
+            expires_at: session.expires_at,
+        })
+        .collect())
+}
+
+pub async fn collect(
+    pool: &SqlitePool,
+    user_id: UserId,
+    current: SessionId,
+    generated_at: i64,
+) -> sqlx::Result<Option<DataExport>> {
+    let id = user_id.as_u64() as i64;
+    let Some(profile) = users::find_by_id(pool, user_id).await? else {
+        return Ok(None);
+    };
+    let Some(account) = account(pool, id).await? else {
+        return Ok(None);
+    };
+    Ok(Some(DataExport {
+        format: EXPORT_FORMAT.to_string(),
+        version: EXPORT_VERSION,
+        generated_at,
+        profile,
+        account,
+        guilds: guilds(pool, id).await?,
+        relationships: relationships(pool, id).await?,
+        messages: messages(pool, id).await?,
+        dm_messages: dm_messages(pool, id).await?,
+        attachments: attachments(pool, id).await?,
+        sessions: session_infos(pool, user_id, current).await?,
+    }))
+}

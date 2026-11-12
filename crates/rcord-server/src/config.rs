@@ -1,3 +1,5 @@
+use crate::middleware::client_ip::TrustedProxies;
+use crate::middleware::security_headers::AllowedOrigins;
 use rcord_common::config::env_or;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -15,6 +17,7 @@ const EVENT_BUFFER_MAX: usize = 65_536;
 const URL_SECRET_MIN_BYTES: usize = 32;
 const URL_TTL_MIN_SECS: u64 = 60;
 const URL_TTL_MAX_SECS: u64 = 604_800;
+const CONTROL_HOST_MAX_CHARS: usize = 253;
 
 pub const DEFAULT_GATEWAY_HEARTBEAT_MS: u64 = 45_000;
 pub const DEFAULT_GATEWAY_EVENT_BUFFER: usize = 1_024;
@@ -33,7 +36,7 @@ pub struct Config {
     pub max_ws_connections: usize,
     pub voice_token_secret: String,
     pub voice_token_ttl_secs: u64,
-    pub voice_control_addr: Option<SocketAddr>,
+    pub voice_control_addr: Option<String>,
     pub stun_servers: Vec<String>,
     pub gateway_heartbeat_ms: u64,
     pub gateway_event_buffer: usize,
@@ -86,14 +89,49 @@ pub fn parse_gateway_event_buffer(raw: &str) -> anyhow::Result<usize> {
     Ok(capacity)
 }
 
-pub fn parse_voice_control_addr(raw: &str) -> anyhow::Result<Option<SocketAddr>> {
+fn valid_host_name(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= CONTROL_HOST_MAX_CHARS
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+}
+
+pub fn parse_voice_control_addr(raw: &str) -> anyhow::Result<Option<String>> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Ok(None);
     }
-    Ok(Some(trimmed.parse().map_err(|_| {
-        anyhow::anyhow!("RCORD_VOICE_CONTROL_ADDR must be empty or host:port, got {trimmed:?}")
-    })?))
+    if trimmed.parse::<SocketAddr>().is_ok() {
+        return Ok(Some(trimmed.to_string()));
+    }
+    let named = trimmed
+        .rsplit_once(':')
+        .filter(|(host, port)| valid_host_name(host) && port.parse::<u16>().is_ok_and(|p| p > 0));
+    match named {
+        Some(_) => Ok(Some(trimmed.to_string())),
+        None => Err(anyhow::anyhow!(
+            "RCORD_VOICE_CONTROL_ADDR must be empty, ip:port or hostname:port, got {trimmed:?}"
+        )),
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HttpPolicy {
+    pub allowed_origins: AllowedOrigins,
+    pub trusted_proxies: TrustedProxies,
+}
+
+impl HttpPolicy {
+    pub fn from_env() -> anyhow::Result<Self> {
+        Ok(Self {
+            allowed_origins: AllowedOrigins::parse(&env_or("RCORD_ALLOWED_ORIGINS", ""))?,
+            trusted_proxies: TrustedProxies::parse(&env_or("RCORD_TRUSTED_PROXIES", ""))?,
+        })
+    }
 }
 
 pub fn parse_stun_servers(raw: &str) -> anyhow::Result<Vec<String>> {
@@ -198,9 +236,47 @@ mod tests {
         assert_eq!(parse_voice_control_addr("  ").expect("blank"), None);
         assert_eq!(
             parse_voice_control_addr(DEFAULT_VOICE_CONTROL_ADDR).expect("default"),
-            Some(SocketAddr::from(([127, 0, 0, 1], 50_001)))
+            Some(SocketAddr::from(([127, 0, 0, 1], 50_001)).to_string())
         );
         assert!(parse_voice_control_addr("sfu.local").is_err());
+        assert_eq!(
+            parse_voice_control_addr(" voice:50001 ").expect("compose service"),
+            Some("voice:50001".to_string())
+        );
+        assert_eq!(
+            parse_voice_control_addr("sfu.lan.example:7000").expect("host name"),
+            Some("sfu.lan.example:7000".to_string())
+        );
+        assert_eq!(
+            parse_voice_control_addr("[::1]:50001").expect("ipv6"),
+            Some("[::1]:50001".to_string())
+        );
+        for invalid in [
+            "voice:",
+            "voice:0",
+            "voice:abc",
+            ":50001",
+            "bad host:50001",
+            "-voice:50001",
+            "voice..lan:50001",
+            "::1:50001",
+        ] {
+            assert!(parse_voice_control_addr(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn the_http_policy_defaults_to_local_origins_and_loopback_proxies() {
+        let policy = HttpPolicy::default();
+        assert_eq!(policy.allowed_origins, AllowedOrigins::Loopback);
+        assert!(policy.allowed_origins.allows("http://127.0.0.1:4173"));
+        assert!(!policy.allowed_origins.allows("https://chat.example.org"));
+        assert!(policy
+            .trusted_proxies
+            .trusts("127.0.0.1".parse().expect("ip")));
+        assert!(!policy
+            .trusted_proxies
+            .trusts("172.31.250.1".parse().expect("ip")));
     }
 
     #[test]

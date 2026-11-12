@@ -96,6 +96,11 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 - **Priorité.** P1 : indispensable à la version 1.0. P2 : attendue en 1.0, peut glisser en 1.1 si le temps manque. P3 : souhaitable, réalisée seulement si les P1 et P2 sont terminées.
 - **État au 11 novembre 2026.** Fait : code présent et exécuté. Écrit : code présent, tests écrits mais pas encore exécutés. Partiel : une partie seulement existe. À faire : rien n’existe. Le détail vit dans `ETAT_PROJET.md` ; cette colonne n’est pas tenue à jour au fil de l’eau.
 - **Relevé du 11 novembre 2026.** `cargo test --workspace` a été exécuté par l’auteur sur le commit `fb242d9`, sous Windows : 174 tests passés, 0 échec. Les exigences de la passe « fonctionnalités sociales », notées « Écrit » jusque-là, passent donc à « Fait » ; une parenthèse garde ce qui reste à couvrir.
+- **Relevé de fin de jalon J6, 12 novembre 2026.**
+  - **Faites :** F-AUTH-03, 06, 07, 08 et 10, N-SEC-02, 07, 08 et 09, N-CONF-01, avec 374 tests passés, dont `e2e_security` (5 tests) et `security_tests` (4 tests). L’interface a été essayée dans Chrome contre le vrai serveur, sous la CSP de production élargie à l’origine de l’API (39 contrôles).
+  - **Écrits, jamais exécutés :** le déploiement sur le Pi (systemd, Caddy, pare-feu, minuteur de sauvegarde), l’image Docker et la compilation croisée. N-SEC-01, 10, 11 et 12 restent donc partielles, et le test de charge n’a pas été fait.
+  - **Numérotation :** les identifiants de `.queue/J6.md` ne sont pas ceux de ce cahier (par exemple, ses N-SEC-09, N-CONF-02, N-CONF-03 et F-AUTH-08 correspondent ici à N-SEC-02, F-AUTH-10, N-SEC-09 et F-AUTH-07 ; ses N-DEPL-01 à 05 n’existent pas ici). Les états ci-dessous suivent le texte de ce cahier.
+  - **Non traitées :** N-CONF-02 (durées de conservation) et N-CONF-03 (page de confidentialité).
 - **Relevé de fin de jalon J5, 12 novembre 2026.** Les exigences de J5 (F-MOD-01 à 06, F-ADM-01 à 06, F-AUTH-04, 05 et 09) sont faites, sauf F-MOD-05, partielle (pas de sélection multiple dans l’interface) : 346 tests passés, dont `e2e_moderation_admin` (8 tests) ; interface essayée dans Chrome contre le vrai serveur et le vrai CLI (66 contrôles). Les numéros de `.queue/J5.md` diffèrent de ceux de ce cahier pour F-MOD-04 et F-MOD-05 : les états ci-dessous suivent le texte du cahier. Rien n’a été essayé sur le Pi ni entre deux machines.
 - **Relevé de fin de jalon J1, 11 novembre 2026.** Les exigences de J1 (F-SRV-02 à 04, F-CHAN-02, F-ROLE-02, N-FIAB-01 à 03) et les décisions D4 et D5 sont réalisées : 228 tests passés, interface essayée dans Chrome contre le vrai serveur (51 contrôles). Le défaut de permission relevé pendant le jalon sur le gateway (événements de salon non filtrés par `VIEW_CHANNEL`) a été corrigé et testé avant le commit de J1.
 
@@ -105,14 +110,14 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | --- | --- | --- | --- |
 | F-AUTH-01 | Inscription par nom d’utilisateur unique (2 à 32 caractères) et mot de passe (8 à 128), haché en Argon2id. | P1 | Fait |
 | F-AUTH-02 | Connexion, déconnexion, sessions opaques révocables, durée configurable. | P1 | Fait |
-| F-AUTH-03 | Limitation des tentatives de connexion par compte et par adresse, sans permettre de bloquer durablement le titulaire légitime. | P1 | Partiel |
+| F-AUTH-03 | Limitation des tentatives de connexion par compte et par adresse, sans permettre de bloquer durablement le titulaire légitime. | P1 | Fait (J6 : 10 essais par 5 minutes par nom d’utilisateur, fenêtre fixe qui se rouvre d’elle-même, plus un seau par adresse réelle du client (rafale de 30, recharge d’un essai par 10 s) partagé avec les routes TOTP ; vérifié par `e2e_security` et des tests unitaires, derrière la boucle locale seulement) |
 | F-AUTH-04 | Mode d’inscription choisi par l’administrateur : ouverte, sur invitation, fermée. | P1 | Fait (J5 : `open`, `invite_only` avec codes d’instance consommés dans la transaction d’inscription, `closed` ; écran d’inscription selon `GET /instance` ; vérifié par `e2e_moderation_admin` et dans Chrome) |
 | F-AUTH-05 | Changement de mot de passe, qui révoque les autres sessions. | P1 | Fait (J5 : ancien mot de passe vérifié, toutes les autres sessions révoquées et leurs connexions gateway fermées aussitôt ; vérifié par `e2e_moderation_admin` et dans Chrome) |
-| F-AUTH-06 | Liste des sessions actives (appareil, date, adresse approximative) et révocation individuelle. | P2 | À faire |
-| F-AUTH-07 | Double authentification TOTP, avec codes de secours. | P2 | À faire |
-| F-AUTH-08 | Récupération de compte sans e-mail : codes de secours, ou réinitialisation par l’administrateur. | P2 | À faire |
+| F-AUTH-06 | Liste des sessions actives (appareil, date, adresse approximative) et révocation individuelle. | P2 | Fait (J6 : `GET /auth/sessions` avec user-agent, réseau `/24` ou `/48`, création, dernière activité et session courante ; `DELETE /auth/sessions/{id}` et `DELETE /auth/sessions` (toutes les autres), connexions gateway fermées aussitôt ; vérifié par `e2e_security` et dans Chrome contre le vrai serveur) |
+| F-AUTH-07 | Double authentification TOTP, avec codes de secours. | P2 | Fait (J6 : RFC 6238 en Rust pur (HMAC-SHA1, 6 chiffres, 30 s, une période de tolérance, rejeu refusé), QR code SVG généré dans l’interface, 8 codes de secours à usage unique hachés, connexion en deux temps (`mfa_required`), désactivation par mot de passe et code ; vérifié par les vecteurs des RFC 4226 et 6238, `e2e_security` et dans Chrome, QR code décodé par `jsqr`) |
+| F-AUTH-08 | Récupération de compte sans e-mail : codes de secours, ou réinitialisation par l’administrateur. | P2 | Fait (J6 : codes de secours ; la réinitialisation du mot de passe par l’administrateur désactive aussi la double authentification ; vérifié par `e2e_security`, codes de secours aussi dans Chrome) |
 | F-AUTH-09 | Suppression de son compte : messages anonymisés, données personnelles effacées. | P1 | Fait (J5 : messages conservés sous « Utilisateur supprimé », profil, sessions, relations, appartenances, groupes privés, envois en attente et avatar effacés, nom libéré ; refusée tant que l’utilisateur possède un serveur ; vérifié par `e2e_moderation_admin` et dans Chrome) |
-| F-AUTH-10 | Export de ses données (profil, messages, fichiers envoyés) en archive JSON. | P2 | À faire |
+| F-AUTH-10 | Export de ses données (profil, messages, fichiers envoyés) en archive JSON. | P2 | Fait (J6 : `GET /users/@me/export`, profil, compte, serveurs, relations, messages de salon et privés écrits, métadonnées des fichiers envoyés, sessions ; jamais d’empreinte ni de secret ; les fichiers eux-mêmes ne sont pas dans l’archive ; vérifié par `e2e_security`, `security_tests` et dans Chrome) |
 
 ### 4.2 Profils et présence (F-PROF)
 
@@ -251,10 +256,10 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | F-ADM-01 | Compte administrateur créé à l’installation par une commande du serveur. | P1 | Fait (J5 : `rcord-cli admin promote <nom>` sur la base du serveur, ou `RCORD_INITIAL_ADMIN` au démarrage pour un compte existant ; vérifié par `e2e_moderation_admin` et, pour la commande, dans le scénario Chrome) |
 | F-ADM-02 | Page d’administration : réglages de l’instance, liste des comptes, suspension, réinitialisation d’un mot de passe. | P1 | Fait (J5 : vue d’ensemble, réglages, codes d’inscription, comptes (recherche, désactivation et réactivation, quota, révocation des sessions, réinitialisation du mot de passe), serveurs, signalements, purge et sauvegarde ; vérifié par `e2e_moderation_admin` et dans Chrome) |
 | F-ADM-03 | Quotas : taille maximale d’un fichier, espace total par utilisateur, nombre de serveurs créés par utilisateur. | P2 | Fait (J5 : taille par fichier réglable de 1 Kio à 100 Mio, quota par utilisateur et quota par défaut, nombre de serveurs possédés par utilisateur ; vérifié par `e2e_moderation_admin`, quota personnel aussi dans Chrome) |
-| F-ADM-04 | Sauvegarde et restauration de la base et des fichiers par une commande, planifiable. | P1 | Fait (J5 : `rcord-cli admin backup` et `POST /admin/backup` (`VACUUM INTO` et archive des fichiers), `rcord-cli admin restore <dossier> --yes`, serveur arrêté ; commandes non interactives, à planifier par cron ou un minuteur systemd, aucun minuteur fourni ; vérifié par `e2e_moderation_admin` et dans le scénario Chrome, instance restaurée redémarrée ; jamais exécuté sur le Pi) |
+| F-ADM-04 | Sauvegarde et restauration de la base et des fichiers par une commande, planifiable. | P1 | Fait (J5 : `rcord-cli admin backup` et `POST /admin/backup` (`VACUUM INTO` et archive des fichiers), `rcord-cli admin restore <dossier> --yes`, serveur arrêté ; commandes non interactives ; J6 : minuteur systemd quotidien `rcord-backup.timer` avec rotation (`tools/scripts/backup.sh`) et `restore.sh`, écrits, jamais exécutés ; vérifié par `e2e_moderation_admin` et dans le scénario Chrome, instance restaurée redémarrée ; jamais exécuté sur le Pi) |
 | F-ADM-05 | Mise à jour sans perte : migrations appliquées au démarrage, sauvegarde automatique juste avant. | P1 | Fait (J5 : copie `VACUUM INTO` avant toute migration en attente sur une base sur fichier ; vérifié en rejouant `0011` sur une base `0010` peuplée) |
 | F-ADM-06 | Purge des sessions expirées et des fichiers orphelins ; durées de conservation réglables. | P1 | Fait (J5 : tâche toutes les 30 minutes, route et commande ; sessions expirées ou révoquées, envois jamais rattachés après une durée réglable (24 h par défaut, effet du réglage vérifié par le test), fichiers non référencés de plus d’une heure ; la durée de conservation des sessions n’est pas réglable : elles sont purgées dès leur expiration ; vérifié par `e2e_moderation_admin` et dans Chrome) |
-| F-ADM-07 | Santé et métriques : `/health`, `/metrics` Prometheus réservé à l’administrateur ou au réseau local, tableau de bord Grafana fourni en exemple. | P2 | Partiel (métriques publiques, pas de tableau de bord) |
+| F-ADM-07 | Santé et métriques : `/health`, `/metrics` Prometheus réservé à l’administrateur ou au réseau local, tableau de bord Grafana fourni en exemple. | P2 | Partiel (J6 : le Caddyfile répond 404 à `/metrics` et l’environnement de production n’écoute que sur `127.0.0.1`, jamais déployé ; `/metrics` reste public pour qui atteint le port du serveur ; pas de tableau de bord) |
 
 ### 4.14 Clients (F-CLI)
 
@@ -285,7 +290,7 @@ Les cibles de la section 1 s’appliquent. S’y ajoutent :
 - N-FIAB-02 : une connexion gateway sans battement de cœur est fermée après deux intervalles. Fait en J1 (code de fermeture 4009).
 - N-FIAB-03 : un client trop lent pour le flux d’événements est déconnecté proprement et invité à reprendre, sans perte silencieuse. Fait en J1 (`Reconnect` puis code de fermeture 4010).
 - N-FIAB-04 : chaque écriture sur plusieurs tables se fait dans une seule transaction.
-- N-FIAB-05 : redémarrage automatique par systemd ; le relais média redémarre seul sans couper le texte.
+- N-FIAB-05 : redémarrage automatique par systemd ; le relais média redémarre seul sans couper le texte. (J6 : unités `Restart=always` séparées pour le serveur et le SFU, écrites, jamais exécutées.)
 - N-FIAB-06 : aucune perte de données après une coupure de courant (SQLite en mode WAL, synchronisation `NORMAL` au minimum).
 
 ### 5.3 Sécurité (N-SEC)
@@ -294,25 +299,25 @@ Un serveur exposé sur Internet depuis un réseau domestique est durci dès la v
 
 | Id | Exigence | État |
 | --- | --- | --- |
-| N-SEC-01 | TLS 1.3 sur l’API et le gateway (Caddy et Let’s Encrypt) ; DTLS-SRTP sur tout le média, y compris par le SFU. | Partiel (DTLS-SRTP sur tout le média depuis J3 ; TLS par Caddy jamais déployé) |
-| N-SEC-02 | Jetons de session stockés hachés en base ; sessions expirées purgées. | À faire |
+| N-SEC-01 | TLS 1.3 sur l’API et le gateway (Caddy et Let’s Encrypt) ; DTLS-SRTP sur tout le média, y compris par le SFU. | Partiel (DTLS-SRTP sur tout le média depuis J3 ; Caddyfile en TLS 1.3 seul écrit en J6, jamais déployé) |
+| N-SEC-02 | Jetons de session stockés hachés en base ; sessions expirées purgées. | Fait (J6 : migration `0012`, seule l’empreinte SHA-256 du jeton est écrite (`token_hash`), les sessions en clair antérieures sont supprimées ; purge depuis J5 ; vérifié par `security_tests` et `e2e_security`) |
 | N-SEC-03 | Permissions vérifiées côté serveur pour chaque action ; une ressource inaccessible répond 404, une action interdite 403. | Fait |
 | N-SEC-04 | Validation de chaque champ ; taille maximale des messages et des trames ; noms de fichiers générés par le serveur. | Fait |
 | N-SEC-05 | Fichiers : type vérifié sur le contenu, images ré-encodées sans métadonnées, envoi en flux sans tout charger en mémoire, servis avec `Content-Disposition` et `X-Content-Type-Options: nosniff`. | Fait (PNG, JPEG, WebP et GIF ré-encodés ; tout autre fichier servi en téléchargement) |
 | N-SEC-06 | Accès aux fichiers par URL signée à durée limitée, pour que les balises `<img>` fonctionnent sans exposer le jeton de session. | Fait (HMAC-SHA256, valable une à deux heures par défaut) |
-| N-SEC-07 | Politique CORS limitée à l’origine de l’instance ; en-têtes de sécurité (CSP stricte, HSTS, `frame-ancestors`). | À faire |
-| N-SEC-08 | Limitation de débit par compte et par adresse réelle du client derrière le proxy ; plafond de connexions gateway. | Partiel |
-| N-SEC-09 | Journaux sans données personnelles ni secrets : codes d’invitation, termes de recherche et jetons masqués. | À faire |
-| N-SEC-10 | `cargo audit` et `cargo deny` bloquants en CI ; mises à jour de dépendances au moins mensuelles. | Partiel (non bloquants) |
-| N-SEC-11 | Pi : pare-feu limité aux ports 443 et au port UDP média, SSH par clé uniquement, fail2ban. | À faire (documenté, jamais appliqué) |
-| N-SEC-12 | Secrets par variables d’environnement ou fichier hors dépôt, droits de fichier restreints. | Partiel (`.env` hors dépôt, droits non fixés) |
+| N-SEC-07 | Politique CORS limitée à l’origine de l’instance ; en-têtes de sécurité (CSP stricte, HSTS, `frame-ancestors`). | Fait pour le serveur (J6 : liste blanche `RCORD_ALLOWED_ORIGINS`, boucle locale et Tauri par défaut ; CSP `default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`, `nosniff`, `no-referrer`, `X-Frame-Options`, HSTS derrière un proxy de confiance en HTTPS ; vérifié par `e2e_security` et contre le vrai serveur, interface servie sous la CSP du Caddyfile, élargie à l’origine de l’API, sans violation dans Chrome ; Caddy jamais déployé) |
+| N-SEC-08 | Limitation de débit par compte et par adresse réelle du client derrière le proxy ; plafond de connexions gateway. | Fait (J6 : `X-Forwarded-For` lu de droite à gauche seulement depuis la boucle locale ou `RCORD_TRUSTED_PROXIES`, seaux par adresse pour la connexion, l’inscription, l’envoi de messages et les fichiers ; vérifié par tests unitaires et `e2e_security` derrière la boucle locale, jamais derrière un vrai Caddy) |
+| N-SEC-09 | Journaux sans données personnelles ni secrets : codes d’invitation, termes de recherche et jetons masqués. | Fait (J6 : chemin masqué dans `request_log` et le span HTTP, chaîne de requête remplacée par `[REDACTED]`, aucun corps journalisé ; vérifié par `e2e_security` sur la sortie réelle des journaux et dans le journal du vrai serveur pendant le scénario Chrome) |
+| N-SEC-10 | `cargo audit` et `cargo deny` bloquants en CI ; mises à jour de dépendances au moins mensuelles. | Partiel (J6 : `deny.toml` au format 2, `cargo deny check` passe sur le poste, les deux étapes ne sont plus `continue-on-error`, Dependabot mensuel ; un avis ignoré par décision écrite (RUSTSEC-2026-0459, SQLite de `libsqlite3-sys` 0.30) ; GitHub Actions jamais relevé) |
+| N-SEC-11 | Pi : pare-feu limité aux ports 443 et au port UDP média, SSH par clé uniquement, fail2ban. | Partiel (J6 : `deploy/ufw-rules.sh` écrit, syntaxe vérifiée, jamais appliqué ; SSH par clé et fail2ban documentés, non automatisés) |
+| N-SEC-12 | Secrets par variables d’environnement ou fichier hors dépôt, droits de fichier restreints. | Partiel (J6 : `/etc/rcord/rcord.env` en `0600 root`, secrets tirés à l’installation, données en `0700` et `UMask=0077` dans les unités ; écrit, jamais exécuté sur le Pi) |
 
 ### 5.4 Confidentialité (N-CONF)
 
-- N-CONF-01 : export et suppression des données d’un compte (F-AUTH-09, F-AUTH-10).
+- N-CONF-01 : export et suppression des données d’un compte (F-AUTH-09, F-AUTH-10). Fait (suppression en J5, export en J6).
 - N-CONF-02 : durées de conservation réglables pour les messages, les fichiers et les journaux.
 - N-CONF-03 : page « confidentialité » de l’instance, modifiable par l’administrateur.
-- N-CONF-04 : aucune donnée envoyée à un service tiers par défaut ; un serveur STUN ou TURN externe n’est utilisé que s’il est configuré.
+- N-CONF-04 : aucune donnée envoyée à un service tiers par défaut ; un serveur STUN ou TURN externe n’est utilisé que s’il est configuré. (J6 : le QR code de la double authentification est dessiné dans l’interface, sans service tiers ; restent chargées depuis leur site les images que des utilisateurs ont eux-mêmes saisies : icônes de serveur par URL et aperçus d’images des liens.)
 
 ### 5.5 Ergonomie et accessibilité (N-UX)
 
@@ -480,7 +485,7 @@ Les phases 0 à 2 de la version 1.0 sont faites ; les phases 3 (voix) et 5 (durc
 | J3 Voix par le SFU (réalisé les 11 et 12 novembre, 291 tests passés, 46 contrôles dans Chrome contre les vrais `rcord-server` et `rcord-voice` ; restent les mesures sur le Pi et le relevé de latence) | str0m dans `rcord-voice` avec un backend cryptographique Rust pur ou compatible MSVC (ni OpenSSL, ni NASM, ni CMake), ICE-lite et DTLS-SRTP sur un port UDP, bascule du client web, F-VOICE-07 à 09, mesures de chiffrement sur le Pi, premier relevé de latence. | Salon vocal de 6 personnes par le SFU | 4 semaines |
 | J4 Partage d’écran | F-STREAM-01 et 02 en 720p30, puis F-STREAM-03 si le temps le permet. | Stream 720p30, puis 1080p30 | 2,5 semaines |
 | J5 Modération et administration | F-MOD-01 à 04, F-ADM-01 à 06, F-AUTH-04, 05 et 09. | Instance qu’on peut ouvrir à des inconnus | 2 semaines |
-| J6 Sécurité et déploiement | Points N-SEC restants, F-AUTH-06 à 08, déploiement réel sur le Pi (systemd, Caddy, pare-feu), test de charge, sauvegarde et restauration. | Serveur stable, déployé et documenté | 2 semaines |
+| J6 Sécurité et déploiement (code réalisé le 12 novembre, 374 tests passés, 39 contrôles de l’interface contre le vrai serveur ; déploiement écrit, jamais exécuté) | Points N-SEC restants, F-AUTH-06 à 08, déploiement réel sur le Pi (systemd, Caddy, pare-feu), test de charge, sauvegarde et restauration. | Serveur stable, déployé et documenté | 2 semaines |
 | J7 Bureau et finition | F-CLI-02, F-VOICE-06, F-NOTIF-03 et 04, N-UX-01 à 03, F-CLI-04. | Application de bureau Windows | 1,5 semaine |
 | J8 Mesures et rapport | Benchmarks de `docs/benchmarks.md` sur le Pi, comparaison avec Discord, essai d’une semaine, démonstration. | Rapport final et démonstration | 1 semaine |
 

@@ -10,9 +10,13 @@
     deleteOwnAccount,
     loadAccount,
   } from "../lib/store";
+  import SecuritySettings from "./SecuritySettings.svelte";
 
   type Props = { onclose: () => void };
 
+  type Tab = "account" | "security";
+
+  const TABS: readonly Tab[] = ["account", "security"];
   const PASSWORD_MIN = 8;
   const PASSWORD_MAX = 128;
   const IMAGE_TYPES = "image/png,image/jpeg,image/gif,image/webp";
@@ -31,6 +35,10 @@
   let confirmingDelete = $state(false);
   let deleteBusy = $state(false);
   let deleteError = $state<string | null>(null);
+  let tab = $state<Tab>("account");
+  let securityVisited = $state(false);
+  let accountTab = $state<HTMLButtonElement | null>(null);
+  let securityTab = $state<HTMLButtonElement | null>(null);
 
   const user = $derived($app.user);
   const account = $derived($app.account);
@@ -64,6 +72,32 @@
     if (event.key === "Escape") {
       onclose();
     }
+  }
+
+  function selectTab(next: Tab): void {
+    tab = next;
+    if (next === "security") {
+      securityVisited = true;
+    }
+  }
+
+  function onTabKey(event: KeyboardEvent): void {
+    const index = TABS.indexOf(tab);
+    let next: Tab;
+    if (event.key === "ArrowRight") {
+      next = TABS[(index + 1) % TABS.length];
+    } else if (event.key === "ArrowLeft") {
+      next = TABS[(index + TABS.length - 1) % TABS.length];
+    } else if (event.key === "Home") {
+      next = TABS[0];
+    } else if (event.key === "End") {
+      next = TABS[TABS.length - 1];
+    } else {
+      return;
+    }
+    event.preventDefault();
+    selectTab(next);
+    (next === "account" ? accountTab : securityTab)?.focus();
   }
 
   async function pickAvatar(event: Event): Promise<void> {
@@ -166,7 +200,46 @@
       <button type="button" class="ghost" onclick={onclose}>Fermer</button>
     </header>
 
-    <div class="body">
+    <div class="tabs" role="tablist" aria-label="Sections des paramètres utilisateur">
+      <button
+        type="button"
+        role="tab"
+        class="tab"
+        id="settings-tab-account"
+        aria-selected={tab === "account"}
+        aria-controls="settings-panel-account"
+        tabindex={tab === "account" ? 0 : -1}
+        data-testid="settings-tab-account"
+        bind:this={accountTab}
+        onclick={() => selectTab("account")}
+        onkeydown={onTabKey}
+      >
+        Mon compte
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="tab"
+        id="settings-tab-security"
+        aria-selected={tab === "security"}
+        aria-controls="settings-panel-security"
+        tabindex={tab === "security" ? 0 : -1}
+        data-testid="settings-tab-security"
+        bind:this={securityTab}
+        onclick={() => selectTab("security")}
+        onkeydown={onTabKey}
+      >
+        Sécurité &amp; Confidentialité
+      </button>
+    </div>
+
+    <div
+      class="body"
+      role="tabpanel"
+      id="settings-panel-account"
+      aria-labelledby="settings-tab-account"
+      hidden={tab !== "account"}
+    >
       {#if loadError}
         <p class="error" role="alert">{loadError}</p>
       {/if}
@@ -312,6 +385,18 @@
         </div>
       </fieldset>
     </div>
+
+    <div
+      class="body"
+      role="tabpanel"
+      id="settings-panel-security"
+      aria-labelledby="settings-tab-security"
+      hidden={tab !== "security"}
+    >
+      {#if securityVisited}
+        <SecuritySettings />
+      {/if}
+    </div>
   </div>
 </div>
 
@@ -356,12 +441,41 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .tabs {
+    display: flex;
+    gap: 4px;
+    padding: 8px 16px 0;
+    border-bottom: 1px solid #1e1f22;
+  }
+  .tab {
+    padding: 8px 12px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: #b5bac1;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .tab:hover {
+    color: #f2f3f5;
+  }
+  .tab[aria-selected="true"] {
+    border-bottom-color: #5865f2;
+    color: #f2f3f5;
+  }
+  .tab:focus-visible {
+    outline: 2px solid #00a8fc;
+    outline-offset: -2px;
+  }
   .body {
     display: flex;
     flex-direction: column;
     gap: 12px;
     padding: 16px;
     overflow-y: auto;
+  }
+  .body[hidden] {
+    display: none;
   }
   fieldset {
     display: flex;

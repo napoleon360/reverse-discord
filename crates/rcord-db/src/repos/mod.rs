@@ -1,6 +1,7 @@
 pub mod attachments;
 pub mod channels;
 pub mod dms;
+pub mod export;
 pub mod friends;
 pub mod guilds;
 pub mod instance;
@@ -12,6 +13,7 @@ pub mod reactions;
 pub mod read_states;
 pub mod roles;
 pub mod search;
+pub mod security;
 pub mod sessions;
 pub mod users;
 pub mod voice;
@@ -20,6 +22,8 @@ pub mod voice;
 mod database_tests;
 #[cfg(test)]
 mod moderation_tests;
+#[cfg(test)]
+mod security_tests;
 
 use rcord_proto::ids::Snowflake;
 use sqlx::{Sqlite, SqlitePool, Transaction};

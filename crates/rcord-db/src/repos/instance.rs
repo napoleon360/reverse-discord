@@ -59,7 +59,8 @@ const ADMIN_USER_COLUMNS: &str = "u.id, u.username, u.display_name, u.avatar_pat
      u.storage_used_bytes, u.storage_quota_bytes,
      (SELECT COUNT(*) FROM guilds g WHERE g.owner_id = u.id),
      (SELECT COUNT(*) FROM sessions s
-      WHERE s.user_id = u.id AND s.revoked = 0 AND s.expires_at > datetime('now')),
+      WHERE s.user_id = u.id AND s.revoked = 0
+        AND s.expires_at > CAST(strftime('%s', 'now') AS INTEGER)),
      COALESCE(CAST(strftime('%s', u.created_at) AS INTEGER), 0)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -566,6 +567,7 @@ pub async fn delete_account(
     contacts.dedup();
     for statement in [
         "DELETE FROM sessions WHERE user_id = ?1",
+        "DELETE FROM user_backup_codes WHERE user_id = ?1",
         "DELETE FROM relationships WHERE user_id = ?1 OR target_id = ?1",
         "DELETE FROM channel_overwrites WHERE target_kind = 'member' AND target_id = ?1",
         "DELETE FROM guild_members WHERE user_id = ?1",
@@ -596,6 +598,9 @@ pub async fn delete_account(
              is_instance_admin = 0,
              is_disabled = 1,
              storage_quota_bytes = NULL,
+             totp_secret = NULL,
+             totp_enabled = 0,
+             totp_last_step = 0,
              deleted_at = ?
          WHERE id = ?",
     )

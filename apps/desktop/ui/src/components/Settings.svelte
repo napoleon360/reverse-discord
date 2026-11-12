@@ -3,6 +3,7 @@
   import {
     app,
     clearError,
+    dismissMfaChallenge,
     enableNotifications,
     loadInstance,
     restoreSession,
@@ -20,12 +21,15 @@
   let username = $state("");
   let password = $state("");
   let inviteCode = $state("");
+  let totpCode = $state("");
+  let totpInput = $state<HTMLInputElement | null>(null);
   let busy = $state(false);
   let instanceTimer: ReturnType<typeof setTimeout> | null = null;
 
   const INSTANCE_DELAY_MS = 400;
 
   const registration = $derived($app.instance?.registration_mode ?? "open");
+  const mfaChallenge = $derived($app.mfaChallenge);
 
   const statusLabel = $derived(
     $app.gatewayStatus === "online"
@@ -61,7 +65,23 @@
     }
   });
 
+  $effect(() => {
+    totpInput?.focus();
+  });
+
   onDestroy(cancelInstanceRefresh);
+
+  function forgetChallenge(): void {
+    if (mfaChallenge !== null) {
+      totpCode = "";
+      dismissMfaChallenge();
+    }
+  }
+
+  function onServerInput(): void {
+    forgetChallenge();
+    scheduleInstanceRefresh();
+  }
 
   function cancelInstanceRefresh(): void {
     if (instanceTimer !== null) {
@@ -103,12 +123,14 @@
     }
     busy = true;
     const code = mode === "register" && registration === "invite_only" ? inviteCode : null;
-    const signedIn = await signIn(mode, baseUrl, username, password, code);
+    const totp = mode === "login" && mfaChallenge !== null ? totpCode : null;
+    const signedIn = await signIn(mode, baseUrl, username, password, code, totp);
     busy = false;
     if (signedIn) {
       password = "";
       inviteCode = "";
     }
+    totpCode = "";
   }
 
   function onSubmit(event: SubmitEvent): void {
@@ -170,7 +192,7 @@
           bind:value={baseUrl}
           placeholder="http://127.0.0.1:8080"
           required
-          oninput={scheduleInstanceRefresh}
+          oninput={onServerInput}
           onchange={refreshInstance}
         />
       </label>
@@ -182,6 +204,7 @@
           autocomplete="username"
           required
           data-testid="login-username"
+          oninput={forgetChallenge}
         />
       </label>
       <label>
@@ -194,6 +217,26 @@
           data-testid="login-password"
         />
       </label>
+      {#if mfaChallenge !== null}
+        <label>
+          Code 2FA ou code de secours
+          <input
+            type="text"
+            bind:value={totpCode}
+            bind:this={totpInput}
+            autocomplete="one-time-code"
+            autocapitalize="off"
+            spellcheck="false"
+            maxlength="64"
+            required
+            data-testid="login-totp"
+          />
+        </label>
+        <p class="status" data-testid="login-totp-hint">
+          Le compte « {mfaChallenge} » est protégé par la double authentification : saisissez le code
+          à 6 chiffres de votre application ou l'un de vos codes de secours.
+        </p>
+      {/if}
       {#if registration === "invite_only"}
         <label>
           Code d'invitation (inscription)

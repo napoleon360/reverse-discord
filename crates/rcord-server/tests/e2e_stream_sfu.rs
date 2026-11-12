@@ -84,7 +84,7 @@ fn test_config(voice_control_addr: SocketAddr) -> Config {
         max_ws_connections: 16,
         voice_token_secret: SECRET.into(),
         voice_token_ttl_secs: 120,
-        voice_control_addr: Some(voice_control_addr),
+        voice_control_addr: Some(voice_control_addr.to_string()),
         stun_servers: Vec::new(),
         gateway_heartbeat_ms: DEFAULT_GATEWAY_HEARTBEAT_MS,
         gateway_event_buffer: DEFAULT_GATEWAY_EVENT_BUFFER,

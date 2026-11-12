@@ -118,9 +118,9 @@ async fn deliver(sink: &mut Sink, message: Message) -> bool {
 }
 
 async fn authenticate(state: &AppState, token: &str) -> Option<UserId> {
-    sessions::user_id_for_token(&state.db.pool, token)
-        .await
-        .ok()?
+    let session = sessions::authenticate(&state.db.pool, token).await.ok()??;
+    crate::auth::record_activity(state, session.session_id, session.last_seen_at).await;
+    Some(session.user_id)
 }
 
 async fn broadcast_presence(state: &AppState, user_id: UserId, status: PresenceStatus) {

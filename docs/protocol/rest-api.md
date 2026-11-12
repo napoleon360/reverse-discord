@@ -7,6 +7,9 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | POST | `/auth/register` | non | |
 | POST | `/auth/login` | non | |
 | POST | `/auth/logout` | oui | |
+| GET/DELETE | `/auth/sessions` | oui | sessions de l’appelant ; `DELETE` révoque toutes les autres |
+| DELETE | `/auth/sessions/{session_id}` | oui | session de l’appelant |
+| POST | `/auth/totp/setup`, `/auth/totp/enable`, `/auth/totp/disable` | oui | mot de passe (`setup`, `disable`), code (`enable`, `disable`) |
 | GET/PATCH | `/users/me` | oui | |
 | GET | `/users/{id}` | oui | |
 | GET/POST | `/friends` | oui | |
@@ -82,6 +85,7 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | POST | `/auth/password` | oui | |
 | GET/PATCH/DELETE | `/users/@me` | oui | `GET` et `PATCH` équivalent à `/users/me` ; `DELETE` avec le mot de passe |
 | GET | `/users/@me/account` | oui | |
+| GET | `/users/@me/export` | oui | |
 | POST/DELETE | `/users/@me/avatar` | oui | |
 | GET | `/avatars/{name}` | non | |
 | GET | `/instance` | non | |
@@ -99,7 +103,7 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | GET | `/metrics` | non | |
 | GET | `/health` | non | |
 
-Mots de passe : Argon2id.
+Mots de passe : Argon2id. Jetons de session : 32 octets aléatoires en hexadécimal, rendus une seule fois au client ; la base n’en garde que l’empreinte SHA-256 (`sessions.token_hash`, depuis la migration `0012`).
 
 ## Identifiants
 
@@ -116,8 +120,8 @@ Les identifiants sont des snowflakes de 64 bits (`rcord-proto::ids`). Dans tout 
 | --- | --- |
 | 400 | entrée invalide |
 | 422 | corps JSON bien formé mais illisible pour la route : champ obligatoire absent, type inattendu, identifiant mal écrit |
-| 401 | session absente, révoquée ou expirée ; compte désactivé ou supprimé (pour un jeton) ; identifiants de connexion incorrects |
-| 403 | membre de la guilde sans la permission requise ou de rang insuffisant ; relation bloquée ; message privé vers un inconnu ; URL de fichier mal signée ou expirée ; membre exclu temporairement ; utilisateur banni qui suit une invitation ; inscription fermée ou code d’invitation d’instance invalide ; connexion à un compte désactivé ; mot de passe actuel incorrect ; route d’administration sans être administrateur |
+| 401 | session absente, révoquée ou expirée ; compte désactivé ou supprimé (pour un jeton) ; identifiants de connexion incorrects ; second facteur manquant (`code` 40011, `message` `mfa_required`) ou faux (`code` 40012, `message` `mfa_invalid`) |
+| 403 | membre de la guilde sans la permission requise ou de rang insuffisant ; relation bloquée ; message privé vers un inconnu ; URL de fichier mal signée ou expirée ; membre exclu temporairement ; utilisateur banni qui suit une invitation ; inscription fermée ou code d’invitation d’instance invalide ; connexion à un compte désactivé ; mot de passe actuel incorrect ; code TOTP ou de secours faux hors de la connexion ; route d’administration sans être administrateur |
 | 404 | ressource inconnue, ou guilde dont l’appelant n’est pas membre |
 | 413 | fichier ou corps de requête trop volumineux |
 | 429 | limite de débit atteinte |
@@ -126,7 +130,8 @@ Les identifiants sont des snowflakes de 64 bits (`rcord-proto::ids`). Dans tout 
 ## Entrées
 
 - `POST /auth/register` : `username` de 2 à 32 caractères (lettres, chiffres, `_`, `-`, `.`), `password` de 8 à 128 caractères, `invite_code` facultatif. Un nom déjà pris répond 400. Le mode d’inscription de l’instance (`GET /instance`) décide : `open` accepte tout le monde ; `invite_only` exige un `invite_code` d’instance valide (ni expiré, ni épuisé), consommé dans la même transaction que la création du compte (403 sinon) ; `closed` répond 403.
-- `POST /auth/login` : 403 pour un compte désactivé par l’administrateur, après vérification du mot de passe (un mot de passe faux répond toujours 401).
+- `POST /auth/login` : `{ "username", "password", "totp_code"? }`. Un mot de passe faux répond toujours 401 (`code` 40001). Mot de passe juste et double authentification active : sans `totp_code` (ou vide), 401 `{ "code": 40011, "message": "mfa_required" }` ; code faux, déjà utilisé ou hors fenêtre, 401 `{ "code": 40012, "message": "mfa_invalid" }`. `totp_code` vaut soit 6 chiffres (TOTP), soit un code de secours (16 caractères, tirets, espaces et casse ignorés), qui est alors consommé. Ensuite seulement, 403 pour un compte désactivé par l’administrateur. La session créée retient le `User-Agent` (256 caractères au plus, sans caractère de contrôle) et l’adresse approximative du client (voir « Sessions »).
+- `POST /auth/register` crée aussi une session, avec les mêmes informations.
 - Noms de guilde et de salon : 1 à 64 caractères après suppression des espaces de début et de fin.
 - Messages : `content` de 1 à 4000 caractères après la même suppression, ou vide s’il y a au moins une pièce jointe ; `reply_to` facultatif, message non supprimé du même salon ; `attachment_ids` facultatif, 10 au plus. Voir « Messages ».
 - `POST /guilds/{id}/invites` : corps facultatif `{ "max_uses": 1..10000, "ttl_secs": 1..2592000 }`. Le code renvoyé fait 16 caractères hexadécimaux. `POST /invites/{code}` (ou `POST /invites/{code}/accept`, même route) répond 404 pour un code inconnu, expiré ou épuisé, et 403 à un utilisateur banni de la guilde.
@@ -352,6 +357,36 @@ Chaque entrée écrite est envoyée aux détenteurs de `VIEW_AUDIT_LOG` par `AUD
 - `GET /avatars/{name}` sert l’image sans authentification (`Content-Type: image/png`, `X-Content-Type-Options: nosniff`, CSP `default-src 'none'; img-src 'self'; sandbox`, cache public d’un an) ; 404 pour un nom inconnu ou mal formé.
 - `GET /instance` (sans authentification) : `{ registration_mode, max_file_bytes }`, pour l’écran d’inscription.
 
+## Sessions
+
+- `GET /auth/sessions` : sessions actives de l’appelant, de la plus récemment active à la plus ancienne : `[{ id, user_agent, ip_addr, created_at, last_seen_at, expires_at, current }]`, dates en secondes Unix, `current` vrai pour la session qui fait la requête. `ip_addr` est approximative : réseau `/24` en IPv4 (`203.0.113.0/24`), `/48` en IPv6 ; c’est l’adresse réelle du client derrière un proxy de confiance (voir « Limites de débit »). `last_seen_at` est mis à jour au plus une fois par minute, par les requêtes REST authentifiées et par les vérifications du gateway.
+- `DELETE /auth/sessions/{session_id}` : révoque une session de l’appelant (404 si elle n’existe pas, n’est pas à lui, est expirée ou déjà révoquée) et renvoie `{ revoked_sessions: 1 }`. Les connexions gateway de cette session reçoivent aussitôt `Invalid Session` et sont fermées ; les autres continuent. Révoquer la session courante équivaut à `POST /auth/logout`.
+- `DELETE /auth/sessions` : révoque toutes les autres sessions de l’appelant, renvoie `{ revoked_sessions }` et ferme leurs connexions gateway.
+- 30 révocations par minute.
+
+## Double authentification
+
+TOTP selon la RFC 6238 : HMAC-SHA1, 6 chiffres, pas de 30 secondes, une période d’écart tolérée de part et d’autre. Un code n’est accepté qu’une fois : le serveur retient la dernière période utilisée (`users.totp_last_step`) et refuse toute période égale ou antérieure.
+
+- `POST /auth/totp/setup` avec `{ "password" }` : 403 pour un mot de passe faux, 400 si la double authentification est déjà active. Tire un secret de 20 octets et renvoie `{ secret, uri }` : `secret` en base32 sans remplissage (32 caractères), `uri` au format `otpauth://totp/rcord:<nom>?secret=<secret>&issuer=rcord&algorithm=SHA1&digits=6&period=30` (nom encodé en pourcentage). Rappeler la route remplace le secret en attente. Rien n’est encore exigé à la connexion.
+- `POST /auth/totp/enable` avec `{ "code" }` : 400 si `code` n’est pas fait de 6 chiffres, si aucun secret n’attend ou si la double authentification est déjà active ; 403 pour un code faux. Active la double authentification, tire 8 codes de secours à usage unique (16 caractères base32 en minuscules, groupés par 4 avec des tirets) dont seule l’empreinte SHA-256 est gardée, révoque toutes les autres sessions de l’utilisateur (connexions gateway fermées aussitôt) et renvoie `{ backup_codes, revoked_sessions }`. Les codes ne sont plus jamais affichés ensuite.
+- `POST /auth/totp/disable` avec `{ "password", "code" }`, `code` étant un code TOTP ou un code de secours : 400 si la double authentification n’est pas active, 403 pour un mot de passe ou un code faux. Efface le secret et les codes de secours, renvoie `{ totp_enabled: false }`.
+- `GET /users/@me/account` porte `totp_enabled`.
+- Récupération sans e-mail : un code de secours, ou la réinitialisation du mot de passe par l’administrateur (`POST /admin/users/{user_id}/password`), qui désactive aussi la double authentification du compte.
+- Le secret TOTP est gardé en clair dans `users.totp_secret` (il faut le connaître pour calculer les codes) ; la suppression du compte l’efface avec les codes de secours.
+- 10 appels par 5 minutes pour chacune des trois routes, par utilisateur, en plus du seau par adresse de `POST /auth/login`.
+
+## Export des données
+
+`GET /users/@me/export` renvoie l’archive JSON des données de l’appelant (`Content-Type: application/json`, `Content-Disposition: attachment; filename="rcord-export-<id>.json"`, `Cache-Control: no-store`) : `{ format: "rcord-export", version: 1, generated_at, profile, account, guilds, relationships, messages, dm_messages, attachments, sessions }`.
+
+- `profile` : l’utilisateur (forme de « Profils ») ; `account` : `{ created_at, is_instance_admin, totp_enabled, storage_used_bytes, storage_quota_bytes }`.
+- `guilds` : `[{ id, name, owner, nick, joined_at }]` des serveurs dont il est membre ; `relationships` : `[{ user_id, username, kind }]` (`friend`, `pending_in`, `pending_out`, `blocked`).
+- `messages` : messages de salon qu’il a écrits et non supprimés, `[{ id, guild_id, channel_id, channel_name, content, reply_to, edited, pinned, created_at }]` ; `dm_messages` : ses messages privés non supprimés, `[{ id, dm_id, content, reply_to, edited, pinned, created_at }]`. Les messages des autres n’y figurent pas.
+- `attachments` : ses envois, `[{ id, message_id, dm_message_id, filename, content_type, size_bytes, created_at }]` (métadonnées seulement, les fichiers se téléchargent par leurs liens) ; `sessions` : comme `GET /auth/sessions`.
+- Jamais exportés : l’empreinte du mot de passe, le secret TOTP, les empreintes des codes de secours et des jetons.
+- 5 exports par 10 minutes.
+
 ## Administration de l’instance
 
 Un administrateur d’instance a `users.is_instance_admin = 1`. Le premier se nomme hors de l’API : `rcord-cli admin promote <nom>` (voir « Maintenance ») ou la variable `RCORD_INITIAL_ADMIN=<nom>` lue au démarrage de `rcord-server`, qui promeut ce compte s’il existe déjà (sinon un avertissement est journalisé). Toutes les routes `/admin/…` répondent 403 à un autre utilisateur. `READY.user.is_instance_admin` indique le statut au client.
@@ -361,7 +396,7 @@ Un administrateur d’instance a `users.is_instance_admin = 1`. Le premier se no
 - `GET /admin/invites`, `POST /admin/invites` avec `{ "max_uses"?: 1..10000, "ttl_secs"?: 1..7776000 }` et `DELETE /admin/invites/{code}` : codes d’inscription d’instance, `{ code, created_by, max_uses, uses, expires_at, created_at }` (code de 20 caractères hexadécimaux, dates en secondes Unix).
 - `GET /admin/users?query=&limit=&offset=` : comptes (`query` cherche dans le nom et le nom affiché ; `limit` de 1 à 200, 50 par défaut), `{ user, is_instance_admin, is_disabled, deleted, storage_used_bytes, storage_quota_bytes, guilds_owned, active_sessions, created_at }`.
 - `PATCH /admin/users/{user_id}` avec `{ "is_disabled"?, "is_instance_admin"?, "storage_quota_bytes"? }` : 400 si l’administrateur se désactive ou se retire ses droits ; 404 pour un compte inconnu ou supprimé. Désactiver révoque toutes les sessions, ferme les connexions gateway et retire de la voix ; le compte ne peut plus se connecter (403) tant qu’il n’est pas réactivé.
-- `POST /admin/users/{user_id}/revoke-sessions` et `POST /admin/users/{user_id}/password` avec `{ "new_password" }` (réinitialisation par l’administrateur) : révoquent toutes les sessions du compte et renvoient `{ revoked_sessions }`.
+- `POST /admin/users/{user_id}/revoke-sessions` et `POST /admin/users/{user_id}/password` avec `{ "new_password" }` (réinitialisation par l’administrateur) : révoquent toutes les sessions du compte et renvoient `{ revoked_sessions }`. La réinitialisation désactive aussi la double authentification du compte (secret et codes de secours effacés), pour qu’un utilisateur qui a perdu son appareil et ses codes puisse se reconnecter.
 - `GET /admin/guilds` : `{ guild, owner, members, channels, messages }` par serveur ; `DELETE /admin/guilds/{guild_id}` supprime un serveur comme son propriétaire le ferait.
 - 120 actions d’administration par minute ; sauvegarde et purge : 6 par minute.
 
@@ -378,13 +413,27 @@ Un administrateur d’instance a `users.is_instance_admin = 1`. Le premier se no
 
 ## Limites de débit
 
-Toutes les routes sauf `/health` passent d’abord par un seau à jetons par adresse IP : rafale de 120 requêtes, recharge de 20 par seconde, HTTP 429 avec `Retry-After` au-delà. L’adresse est celle du pair TCP ; si ce pair est local (proxy sur la même machine), c’est la dernière entrée de `X-Forwarded-For`.
+Toutes les routes sauf `/health` passent d’abord par un seau à jetons par adresse IP : rafale de 120 requêtes, recharge de 20 par seconde, HTTP 429 avec `Retry-After` au-delà.
+
+L’adresse retenue est celle du pair TCP, sauf si ce pair est un proxy de confiance : la boucle locale (`127.0.0.1`, `::1`) ou une entrée de `RCORD_TRUSTED_PROXIES` (adresses ou plages CIDR séparées par des virgules, 64 au plus, par exemple `172.31.250.1,10.0.0.0/8`). Dans ce cas seulement, `X-Forwarded-For` (tous les en-têtes, dans l’ordre) est lu de droite à gauche en sautant les proxys de confiance : la première adresse qui n’en est pas un est le client ; une entrée illisible arrête la lecture (la dernière adresse lue est alors retenue) ; 16 sauts au plus. Un `X-Forwarded-For` envoyé directement par un client qui n’est pas un proxy de confiance est ignoré.
+
+Quatre groupes de routes ont en plus leur propre seau par adresse :
+
+| Routes | Rafale | Recharge |
+| --- | --- | --- |
+| `POST /auth/login`, `POST /auth/totp/*` | 30 | 1 toutes les 10 secondes |
+| `POST /auth/register` | 20 | 20 par heure |
+| `POST /channels/{id}/messages`, `POST /dms/{id}/messages` | 120 | 10 par seconde |
+| `POST /uploads`, `POST /users/@me/avatar` | 60 | 1 toutes les 5 secondes |
 
 Les actions ci-dessous ont en plus un compteur par fenêtre fixe. Les deux tables vivent en mémoire du processus, repartent de zéro au redémarrage et sont bornées à 10 000 clés chacune : quand une table est pleine, les entrées les moins sollicitées sont évincées pour faire place aux nouvelles, et les clés déjà bloquées restent bloquées.
 
 | Action | Limite | Clé |
 | --- | --- | --- |
 | `POST /auth/login` | 10 par 5 minutes | nom d’utilisateur |
+| `POST /auth/totp/setup`, `/enable`, `/disable` | 10 par 5 minutes, compteur par route | utilisateur |
+| `DELETE /auth/sessions`, `DELETE /auth/sessions/{id}` | 30 par minute, compteur commun | utilisateur |
+| `GET /users/@me/export` | 5 par 10 minutes | utilisateur |
 | `POST /voice/join` | 20 par minute | utilisateur |
 | `POST /voice/sfu` | 60 par minute | utilisateur |
 | `PATCH /voice/state` | 30 par minute | utilisateur |
@@ -413,3 +462,13 @@ Les actions ci-dessous ont en plus un compteur par fenêtre fixe. Les deux table
 | `POST` et `DELETE /users/@me/avatar` | 10 par 10 minutes | utilisateur |
 | routes `/admin/…` qui modifient | 120 par minute | administrateur |
 | `POST /admin/backup`, `POST /admin/purge` | 6 par minute, compteur commun | administrateur |
+
+## En-têtes de sécurité et CORS
+
+Toute réponse du serveur porte `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` et, si la route n’en a pas posé une plus stricte (avatars et pièces jointes gardent leur `default-src 'none'; … sandbox`), `Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`. `Strict-Transport-Security: max-age=31536000` s’ajoute quand la requête arrive d’un proxy de confiance avec `X-Forwarded-Proto: https`.
+
+CORS : seules les origines autorisées reçoivent `Access-Control-Allow-Origin` (écho de l’origine, sans `Access-Control-Allow-Credentials` : l’authentification passe par l’en-tête `Authorization`, jamais par un cookie). Méthodes `GET`, `POST`, `PUT`, `PATCH`, `DELETE` ; en-têtes `Authorization` et `Content-Type` ; `Content-Disposition` et `Retry-After` exposés ; pré-vérification gardée 10 minutes. `RCORD_ALLOWED_ORIGINS` liste les origines admises (`https://chat.example.org,http://10.0.0.5:8080`, 32 au plus, sans chemin). Vide, c’est la valeur de développement : toute origine `http` ou `https` sur `localhost`, `127.0.0.1` ou `[::1]`, quel que soit le port, plus `tauri://localhost`, `http://tauri.localhost` et `https://tauri.localhost`. Une interface servie par la même origine que l’API (Caddy en production) n’a pas besoin d’y figurer. Le gateway WebSocket n’est pas concerné par CORS : son jeton passe dans `Identify`.
+
+## Journaux
+
+Chaque requête est journalisée avec sa méthode, son statut et son chemin masqué : le segment qui suit `invites` devient `[REDACTED]` (`/api/v1/invites/[REDACTED]`, `/api/v1/invites/[REDACTED]/accept`, `/api/v1/guilds/{id}/invites/[REDACTED]`, `/api/v1/admin/invites/[REDACTED]`) et toute chaîne de requête est remplacée par `?[REDACTED]` (termes de recherche, signatures des liens de fichiers). Le span de traçage HTTP utilise le même chemin masqué. Aucun corps de requête n’est journalisé : ni mot de passe, ni jeton, ni contenu de message ; les adresses IP ne le sont pas non plus.

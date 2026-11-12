@@ -1,12 +1,13 @@
+use super::client_ip::{ClientIp, TrustedProxies};
 use crate::error::AppError;
 use crate::state::AppState;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::header::RETRY_AFTER;
-use axum::http::HeaderValue;
+use axum::http::{HeaderValue, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -16,7 +17,35 @@ const MAX_KEY_CHARS: usize = 96;
 const REQUEST_BURST: f64 = 120.0;
 const REQUEST_REFILL_PER_SEC: f64 = 20.0;
 const EXEMPT_PATHS: [&str; 1] = ["/health"];
-const FORWARDED_FOR: &str = "x-forwarded-for";
+const API_PREFIX: &str = "/api/v1/";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tier {
+    pub name: &'static str,
+    pub burst: f64,
+    pub refill_per_sec: f64,
+}
+
+pub const LOGIN_TIER: Tier = Tier {
+    name: "login",
+    burst: 30.0,
+    refill_per_sec: 0.1,
+};
+pub const REGISTER_TIER: Tier = Tier {
+    name: "register",
+    burst: 20.0,
+    refill_per_sec: 20.0 / 3600.0,
+};
+pub const SEND_TIER: Tier = Tier {
+    name: "send",
+    burst: 120.0,
+    refill_per_sec: 10.0,
+};
+pub const UPLOAD_TIER: Tier = Tier {
+    name: "upload",
+    burst: 60.0,
+    refill_per_sec: 0.2,
+};
 
 struct Window {
     started: Instant,
@@ -158,58 +187,83 @@ impl RateLimiter {
     }
 }
 
-fn forwarded_ip(req: &Request) -> Option<IpAddr> {
-    req.headers()
-        .get(FORWARDED_FOR)?
-        .to_str()
-        .ok()?
-        .rsplit(',')
-        .next()?
-        .trim()
-        .parse()
-        .ok()
-}
-
-fn client_key(req: &Request) -> String {
+fn client_ip(req: &Request, proxies: &TrustedProxies) -> ClientIp {
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(addr)| addr.ip());
-    let client = match peer {
-        Some(ip) if ip.is_loopback() => forwarded_ip(req).or(Some(ip)),
-        other => other,
-    };
+    ClientIp(proxies.client_ip(peer, req.headers()))
+}
+
+fn client_key(client: ClientIp) -> String {
     match client {
-        Some(ip) => format!("ip:{ip}"),
-        None => "ip:unknown".to_string(),
+        ClientIp(Some(ip)) => format!("ip:{ip}"),
+        ClientIp(None) => "ip:unknown".to_string(),
     }
 }
 
-pub async fn limit_requests(State(state): State<AppState>, req: Request, next: Next) -> Response {
+pub fn tier_of(method: &Method, path: &str) -> Option<Tier> {
+    if method != Method::POST {
+        return None;
+    }
+    let route: Vec<&str> = path.strip_prefix(API_PREFIX)?.split('/').collect();
+    match route.as_slice() {
+        ["auth", "login"] | ["auth", "totp", _] => Some(LOGIN_TIER),
+        ["auth", "register"] => Some(REGISTER_TIER),
+        ["channels", _, "messages"] | ["dms", _, "messages"] => Some(SEND_TIER),
+        ["uploads"] | ["users", "@me", "avatar"] => Some(UPLOAD_TIER),
+        _ => None,
+    }
+}
+
+fn limited(retry_after: Duration) -> Response {
+    let mut response = AppError::TooManyRequests.into_response();
+    let seconds = retry_after.as_secs().saturating_add(1);
+    response
+        .headers_mut()
+        .insert(RETRY_AFTER, HeaderValue::from(seconds));
+    response
+}
+
+pub async fn limit_requests(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let client = client_ip(&req, &state.http.trusted_proxies);
+    req.extensions_mut().insert(client);
     if EXEMPT_PATHS.contains(&req.uri().path()) {
         return next.run(req).await;
     }
-    let key = client_key(&req);
-    match state
+    let key = client_key(client);
+    if let Err(retry_after) = state
         .rate_limiter
         .take(&key, REQUEST_BURST, REQUEST_REFILL_PER_SEC)
     {
-        Ok(()) => next.run(req).await,
-        Err(retry_after) => {
-            let mut response = AppError::TooManyRequests.into_response();
-            let seconds = retry_after.as_secs().saturating_add(1);
-            response
-                .headers_mut()
-                .insert(RETRY_AFTER, HeaderValue::from(seconds));
-            response
+        return limited(retry_after);
+    }
+    if let Some(tier) = tier_of(req.method(), req.uri().path()) {
+        let tier_key = format!("{}:{key}", tier.name);
+        if let Err(retry_after) =
+            state
+                .rate_limiter
+                .take(&tier_key, tier.burst, tier.refill_per_sec)
+        {
+            return limited(retry_after);
         }
     }
+    next.run(req).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::middleware::client_ip::FORWARDED_FOR;
     use axum::body::Body;
+
+    fn key(req: Request) -> String {
+        client_key(client_ip(&req, &TrustedProxies::default()))
+    }
 
     fn request(peer: Option<&str>, forwarded: Option<&str>) -> Request {
         let mut builder = axum::http::Request::builder().uri("/api/v1/guilds");
@@ -323,25 +377,108 @@ mod tests {
 
     #[test]
     fn client_key_uses_the_peer_and_trusts_forwarding_only_from_loopback() {
-        assert_eq!(client_key(&request(None, None)), "ip:unknown");
+        assert_eq!(key(request(None, None)), "ip:unknown");
         assert_eq!(
-            client_key(&request(Some("203.0.113.7:4000"), None)),
+            key(request(Some("203.0.113.7:4000"), None)),
             "ip:203.0.113.7"
         );
         assert_eq!(
-            client_key(&request(Some("203.0.113.7:4000"), Some("10.0.0.1"))),
+            key(request(Some("203.0.113.7:4000"), Some("10.0.0.1"))),
             "ip:203.0.113.7"
         );
         assert_eq!(
-            client_key(&request(
+            key(request(
                 Some("127.0.0.1:4000"),
                 Some("198.51.100.1, 192.0.2.44")
             )),
             "ip:192.0.2.44"
         );
         assert_eq!(
-            client_key(&request(Some("127.0.0.1:4000"), Some("not-an-ip"))),
+            key(request(Some("127.0.0.1:4000"), Some("not-an-ip"))),
             "ip:127.0.0.1"
         );
+        let proxies = TrustedProxies::parse("172.31.250.1").expect("proxies");
+        assert_eq!(
+            client_key(client_ip(
+                &request(Some("172.31.250.1:4000"), Some("198.51.100.8")),
+                &proxies
+            )),
+            "ip:198.51.100.8"
+        );
+        assert_eq!(
+            key(request(Some("172.31.250.1:4000"), Some("198.51.100.8"))),
+            "ip:172.31.250.1"
+        );
+    }
+
+    #[test]
+    fn sensitive_routes_get_their_own_tier() {
+        let post = Method::POST;
+        assert_eq!(tier_of(&post, "/api/v1/auth/login"), Some(LOGIN_TIER));
+        assert_eq!(
+            tier_of(&post, "/api/v1/auth/totp/disable"),
+            Some(LOGIN_TIER)
+        );
+        assert_eq!(tier_of(&post, "/api/v1/auth/register"), Some(REGISTER_TIER));
+        assert_eq!(
+            tier_of(&post, "/api/v1/channels/5/messages"),
+            Some(SEND_TIER)
+        );
+        assert_eq!(tier_of(&post, "/api/v1/dms/9/messages"), Some(SEND_TIER));
+        assert_eq!(tier_of(&post, "/api/v1/uploads"), Some(UPLOAD_TIER));
+        assert_eq!(
+            tier_of(&post, "/api/v1/users/@me/avatar"),
+            Some(UPLOAD_TIER)
+        );
+        assert_eq!(
+            tier_of(&post, "/api/v1/channels/5/messages/bulk-delete"),
+            None
+        );
+        assert_eq!(tier_of(&Method::GET, "/api/v1/channels/5/messages"), None);
+        assert_eq!(tier_of(&Method::PATCH, "/api/v1/auth/login"), None);
+        assert_eq!(tier_of(&post, "/auth/login"), None);
+        assert_eq!(tier_of(&post, "/api/v1/guilds"), None);
+        for tier in [LOGIN_TIER, REGISTER_TIER, SEND_TIER, UPLOAD_TIER] {
+            assert!(
+                tier.burst >= 20.0 && tier.refill_per_sec > 0.0,
+                "{}",
+                tier.name
+            );
+        }
+    }
+
+    #[test]
+    fn a_tier_runs_out_before_the_general_bucket() {
+        let limiter = RateLimiter::default();
+        let start = Instant::now();
+        let mut admitted = 0;
+        while limiter
+            .take_at(
+                "register:ip:198.51.100.8",
+                REGISTER_TIER.burst,
+                REGISTER_TIER.refill_per_sec,
+                start,
+            )
+            .is_ok()
+        {
+            admitted += 1;
+            assert!(limiter
+                .take_at(
+                    "ip:198.51.100.8",
+                    REQUEST_BURST,
+                    REQUEST_REFILL_PER_SEC,
+                    start
+                )
+                .is_ok());
+        }
+        assert_eq!(admitted, 20);
+        assert!(limiter
+            .take_at(
+                "register:ip:203.0.113.1",
+                REGISTER_TIER.burst,
+                REGISTER_TIER.refill_per_sec,
+                start
+            )
+            .is_ok());
     }
 }
