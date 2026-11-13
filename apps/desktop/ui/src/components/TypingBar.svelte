@@ -39,9 +39,9 @@
     flex: none;
     align-items: center;
     gap: 6px;
-    height: 20px;
+    height: 22px;
     margin: 0;
-    padding: 0 16px;
+    padding: 0 22px;
     overflow: hidden;
     color: var(--text-muted);
     font-size: 0.75rem;
@@ -59,7 +59,7 @@
     width: 5px;
     height: 5px;
     border-radius: 50%;
-    background: var(--text-muted);
+    background-color: var(--text-accent);
     animation: pulse 1.2s infinite ease-in-out;
   }
   .dots span:nth-child(2) {

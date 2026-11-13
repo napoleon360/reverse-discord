@@ -1,0 +1,1046 @@
+use crate::gateway::voice_state::VoiceState;
+use crate::state::AppState;
+use axum::body::Bytes;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use futures_util::{SinkExt, StreamExt};
+use rcord_db::repos::sessions;
+use rcord_proto::ids::{ChannelId, UserId};
+use rcord_proto::relay::{
+    RelayClientMessage, RelayDemand, RelayKind, RelayServerMessage, RelayStream, RelayUplink,
+    RELAY_AUDIO_MAX_BYTES, RELAY_BYTES_PER_SECOND, RELAY_CONTROL_MAX_BYTES, RELAY_HELLO_TIMEOUT_MS,
+    RELAY_MESSAGE_MAX_BYTES, RELAY_UNREACHABLE_MAX, RELAY_VIDEO_MAX_BYTES, RELAY_WATCH_MAX,
+};
+use rcord_proto::voice::VideoSource;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+use tracing::debug;
+
+const OUTBOUND_QUEUE: usize = 256;
+const REFRESH_INTERVAL: Duration = Duration::from_millis(500);
+const PING_INTERVAL: Duration = Duration::from_secs(15);
+const KEYFRAME_SPACING: Duration = Duration::from_secs(1);
+const BUDGET_WINDOW: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Debug)]
+pub enum Outbound {
+    Control(RelayServerMessage),
+    Media(Bytes),
+    Close,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MemberFlags {
+    pub muted: bool,
+    pub screen: bool,
+    pub camera: bool,
+}
+
+impl MemberFlags {
+    pub fn of(state: &VoiceState) -> Self {
+        Self {
+            muted: state.server_mute,
+            screen: state.self_stream,
+            camera: state.self_video,
+        }
+    }
+
+    fn publishes(&self, source: VideoSource) -> bool {
+        match source {
+            VideoSource::Screen => self.screen,
+            VideoSource::Camera => self.camera,
+        }
+    }
+}
+
+struct Member {
+    connection: u64,
+    outbound: mpsc::Sender<Outbound>,
+    webrtc: bool,
+    unreachable: HashSet<UserId>,
+    watching: HashSet<RelayStream>,
+    flags: MemberFlags,
+    demand: RelayDemand,
+    stalled: HashSet<RelayStream>,
+    keyframes: HashMap<VideoSource, Instant>,
+}
+
+impl Member {
+    fn send(&self, message: RelayServerMessage) {
+        let _ = self.outbound.try_send(Outbound::Control(message));
+    }
+}
+
+#[derive(Default)]
+struct Room {
+    members: HashMap<UserId, Member>,
+    present: Vec<UserId>,
+    relay_only: Vec<UserId>,
+}
+
+fn needs_relay(sender: UserId, from: &Member, receiver: UserId, to: &Member) -> bool {
+    !from.webrtc
+        || !to.webrtc
+        || from.unreachable.contains(&receiver)
+        || to.unreachable.contains(&sender)
+}
+
+impl Room {
+    fn flows_of(&self, sender: UserId, from: &Member) -> RelayDemand {
+        let audio = self
+            .members
+            .iter()
+            .any(|(receiver, to)| *receiver != sender && needs_relay(sender, from, *receiver, to));
+        let watched = |source: VideoSource| {
+            from.flags.publishes(source)
+                && self.members.iter().any(|(receiver, to)| {
+                    *receiver != sender
+                        && to.watching.contains(&RelayStream {
+                            user_id: sender,
+                            source,
+                        })
+                })
+        };
+        RelayDemand {
+            audio,
+            screen: watched(VideoSource::Screen),
+            camera: watched(VideoSource::Camera),
+            keyframe: Vec::new(),
+        }
+    }
+
+    fn announce(&mut self) {
+        let mut present: Vec<UserId> = self.members.keys().copied().collect();
+        present.sort();
+        let mut relay_only: Vec<UserId> = self
+            .members
+            .iter()
+            .filter(|(_, member)| !member.webrtc)
+            .map(|(user_id, _)| *user_id)
+            .collect();
+        relay_only.sort();
+        if present != self.present || relay_only != self.relay_only {
+            self.present = present;
+            self.relay_only = relay_only;
+            for member in self.members.values() {
+                member.send(RelayServerMessage::Peers {
+                    present: self.present.clone(),
+                    relay_only: self.relay_only.clone(),
+                });
+            }
+        }
+        let flows: Vec<(UserId, RelayDemand)> = self
+            .members
+            .iter()
+            .map(|(user_id, member)| (*user_id, self.flows_of(*user_id, member)))
+            .collect();
+        for (user_id, mut next) in flows {
+            let Some(member) = self.members.get_mut(&user_id) else {
+                continue;
+            };
+            if next.same_flows(&member.demand) {
+                continue;
+            }
+            for source in VideoSource::ALL {
+                let kind = RelayKind::of_source(source);
+                if next.wants(kind) && !member.demand.wants(kind) {
+                    next.keyframe.push(source);
+                    member.keyframes.insert(source, Instant::now());
+                }
+            }
+            member.demand = RelayDemand {
+                keyframe: Vec::new(),
+                ..next.clone()
+            };
+            member.send(RelayServerMessage::Demand(next));
+        }
+    }
+
+    fn ask_keyframe(&mut self, sender: UserId, source: VideoSource) {
+        let Some(member) = self.members.get_mut(&sender) else {
+            return;
+        };
+        if !member.demand.wants(RelayKind::of_source(source)) {
+            return;
+        }
+        let now = Instant::now();
+        let recent = member
+            .keyframes
+            .get(&source)
+            .is_some_and(|asked| now.duration_since(*asked) < KEYFRAME_SPACING);
+        if recent {
+            return;
+        }
+        member.keyframes.insert(source, now);
+        member.send(RelayServerMessage::Demand(RelayDemand {
+            keyframe: vec![source],
+            ..member.demand.clone()
+        }));
+    }
+}
+
+#[derive(Default)]
+pub struct RelayHub {
+    rooms: Mutex<HashMap<ChannelId, Room>>,
+    connections: AtomicU64,
+}
+
+impl RelayHub {
+    fn rooms(&self) -> MutexGuard<'_, HashMap<ChannelId, Room>> {
+        self.rooms.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn join(
+        &self,
+        channel_id: ChannelId,
+        user_id: UserId,
+        outbound: mpsc::Sender<Outbound>,
+        flags: MemberFlags,
+    ) -> u64 {
+        let connection = self.connections.fetch_add(1, Ordering::Relaxed) + 1;
+        let mut rooms = self.rooms();
+        let room = rooms.entry(channel_id).or_default();
+        let replaced = room.members.insert(
+            user_id,
+            Member {
+                connection,
+                outbound,
+                webrtc: true,
+                unreachable: HashSet::new(),
+                watching: HashSet::new(),
+                flags,
+                demand: RelayDemand::default(),
+                stalled: HashSet::new(),
+                keyframes: HashMap::new(),
+            },
+        );
+        if let Some(previous) = replaced {
+            let _ = previous.outbound.try_send(Outbound::Close);
+        }
+        room.present.clear();
+        room.announce();
+        connection
+    }
+
+    pub fn leave(&self, channel_id: ChannelId, user_id: UserId, connection: u64) {
+        let mut rooms = self.rooms();
+        let Some(room) = rooms.get_mut(&channel_id) else {
+            return;
+        };
+        if room
+            .members
+            .get(&user_id)
+            .is_none_or(|member| member.connection != connection)
+        {
+            return;
+        }
+        room.members.remove(&user_id);
+        if room.members.is_empty() {
+            rooms.remove(&channel_id);
+            return;
+        }
+        for member in room.members.values_mut() {
+            member.unreachable.remove(&user_id);
+            member.watching.retain(|stream| stream.user_id != user_id);
+            member.stalled.retain(|stream| stream.user_id != user_id);
+        }
+        room.announce();
+    }
+
+    fn with_member(
+        &self,
+        channel_id: ChannelId,
+        user_id: UserId,
+        connection: u64,
+        change: impl FnOnce(&mut Member),
+    ) -> bool {
+        let mut rooms = self.rooms();
+        let Some(room) = rooms.get_mut(&channel_id) else {
+            return false;
+        };
+        match room.members.get_mut(&user_id) {
+            Some(member) if member.connection == connection => change(member),
+            _ => return false,
+        }
+        room.announce();
+        true
+    }
+
+    pub fn set_status(
+        &self,
+        channel_id: ChannelId,
+        user_id: UserId,
+        connection: u64,
+        webrtc: bool,
+        unreachable: Vec<UserId>,
+    ) -> bool {
+        self.with_member(channel_id, user_id, connection, |member| {
+            member.webrtc = webrtc;
+            member.unreachable = unreachable
+                .into_iter()
+                .filter(|peer| *peer != user_id)
+                .take(RELAY_UNREACHABLE_MAX)
+                .collect();
+        })
+    }
+
+    pub fn set_watch(
+        &self,
+        channel_id: ChannelId,
+        user_id: UserId,
+        connection: u64,
+        streams: Vec<RelayStream>,
+    ) -> bool {
+        self.with_member(channel_id, user_id, connection, |member| {
+            let wanted: HashSet<RelayStream> = streams
+                .into_iter()
+                .filter(|stream| stream.user_id != user_id)
+                .take(RELAY_WATCH_MAX)
+                .collect();
+            member.stalled.retain(|stream| wanted.contains(stream));
+            for added in wanted.difference(&member.watching) {
+                member.stalled.insert(*added);
+            }
+            member.watching = wanted;
+        })
+    }
+
+    pub fn refresh(
+        &self,
+        channel_id: ChannelId,
+        user_id: UserId,
+        connection: u64,
+        flags: MemberFlags,
+    ) -> bool {
+        self.with_member(channel_id, user_id, connection, |member| {
+            member.flags = flags;
+        })
+    }
+
+    pub fn request_keyframe(&self, channel_id: ChannelId, viewer: UserId, stream: RelayStream) {
+        let mut rooms = self.rooms();
+        let Some(room) = rooms.get_mut(&channel_id) else {
+            return;
+        };
+        let watches = room
+            .members
+            .get(&viewer)
+            .is_some_and(|member| member.watching.contains(&stream));
+        if watches {
+            if let Some(member) = room.members.get_mut(&viewer) {
+                member.stalled.insert(stream);
+            }
+            room.ask_keyframe(stream.user_id, stream.source);
+        }
+    }
+
+    pub fn route(
+        &self,
+        channel_id: ChannelId,
+        sender: UserId,
+        connection: u64,
+        flags: MemberFlags,
+        frame: &RelayUplink<'_>,
+        deafened: impl Fn(UserId) -> bool,
+    ) -> usize {
+        let mut rooms = self.rooms();
+        let Some(room) = rooms.get_mut(&channel_id) else {
+            return 0;
+        };
+        let (webrtc, unreachable) = match room.members.get_mut(&sender) {
+            Some(member) if member.connection == connection => {
+                member.flags = flags;
+                (member.webrtc, member.unreachable.clone())
+            }
+            _ => return 0,
+        };
+        let media = Bytes::from(frame.downlink(sender));
+        let mut delivered = 0;
+        let Some(source) = frame.kind.source() else {
+            if flags.muted {
+                return 0;
+            }
+            for (receiver, member) in &room.members {
+                let needed = !webrtc
+                    || !member.webrtc
+                    || unreachable.contains(receiver)
+                    || member.unreachable.contains(&sender);
+                if *receiver == sender || !needed || deafened(*receiver) {
+                    continue;
+                }
+                if member
+                    .outbound
+                    .try_send(Outbound::Media(media.clone()))
+                    .is_ok()
+                {
+                    delivered += 1;
+                }
+            }
+            return delivered;
+        };
+        if !flags.publishes(source) {
+            return 0;
+        }
+        let stream = RelayStream {
+            user_id: sender,
+            source,
+        };
+        let mut starved = false;
+        for (receiver, member) in room.members.iter_mut() {
+            if *receiver == sender || !member.watching.contains(&stream) {
+                continue;
+            }
+            if member.stalled.contains(&stream) {
+                if frame.is_keyframe() {
+                    member.stalled.remove(&stream);
+                } else {
+                    starved = true;
+                    continue;
+                }
+            }
+            if member
+                .outbound
+                .try_send(Outbound::Media(media.clone()))
+                .is_ok()
+            {
+                delivered += 1;
+            } else {
+                member.stalled.insert(stream);
+                starved = true;
+            }
+        }
+        if starved {
+            room.ask_keyframe(sender, source);
+        }
+        delivered
+    }
+
+    pub fn member_count(&self, channel_id: ChannelId) -> usize {
+        self.rooms()
+            .get(&channel_id)
+            .map_or(0, |room| room.members.len())
+    }
+}
+
+struct ByteBudget {
+    started: Instant,
+    spent: usize,
+}
+
+impl ByteBudget {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            spent: 0,
+        }
+    }
+
+    fn admit(&mut self, bytes: usize) -> bool {
+        let now = Instant::now();
+        if now.duration_since(self.started) >= BUDGET_WINDOW {
+            self.started = now;
+            self.spent = 0;
+        }
+        if self.spent + bytes > RELAY_BYTES_PER_SECOND {
+            return false;
+        }
+        self.spent += bytes;
+        true
+    }
+}
+
+pub async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
+    match state.relay_connections.clone().try_acquire_owned() {
+        Ok(permit) => ws
+            .max_message_size(RELAY_MESSAGE_MAX_BYTES)
+            .max_frame_size(RELAY_MESSAGE_MAX_BYTES)
+            .on_upgrade(move |socket| async move {
+                let _permit = permit;
+                handle(socket, state).await;
+            }),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+async fn refuse(socket: &mut WebSocket, message: &str) {
+    let error = RelayServerMessage::Error {
+        message: message.to_string(),
+    };
+    if let Ok(text) = serde_json::to_string(&error) {
+        let _ = socket.send(Message::Text(text.into())).await;
+    }
+    let _ = socket.send(Message::Close(None)).await;
+}
+
+struct Greeting {
+    user_id: UserId,
+    webrtc: bool,
+    unreachable: Vec<UserId>,
+}
+
+async fn greeted(socket: &mut WebSocket, state: &AppState) -> Option<Greeting> {
+    let first = tokio::time::timeout(Duration::from_millis(RELAY_HELLO_TIMEOUT_MS), socket.recv())
+        .await
+        .ok()??
+        .ok()?;
+    let Message::Text(text) = first else {
+        return None;
+    };
+    if text.len() > RELAY_CONTROL_MAX_BYTES {
+        return None;
+    }
+    let RelayClientMessage::Hello {
+        token,
+        webrtc,
+        unreachable,
+    } = serde_json::from_str(&text).ok()?
+    else {
+        return None;
+    };
+    let session = sessions::authenticate(&state.db.pool, &token)
+        .await
+        .ok()??;
+    crate::auth::record_activity(state, session.session_id, session.last_seen_at).await;
+    Some(Greeting {
+        user_id: session.user_id,
+        webrtc: webrtc.unwrap_or(true),
+        unreachable,
+    })
+}
+
+fn control(
+    state: &AppState,
+    channel_id: ChannelId,
+    user_id: UserId,
+    connection: u64,
+    text: &str,
+) -> bool {
+    if text.len() > RELAY_CONTROL_MAX_BYTES {
+        return false;
+    }
+    match serde_json::from_str::<RelayClientMessage>(text) {
+        Ok(RelayClientMessage::Status {
+            webrtc,
+            unreachable,
+        }) => state
+            .relay
+            .set_status(channel_id, user_id, connection, webrtc, unreachable),
+        Ok(RelayClientMessage::Watch { streams }) => state
+            .relay
+            .set_watch(channel_id, user_id, connection, streams),
+        Ok(RelayClientMessage::Keyframe {
+            user_id: sender,
+            source,
+        }) => {
+            state.relay.request_keyframe(
+                channel_id,
+                user_id,
+                RelayStream {
+                    user_id: sender,
+                    source,
+                },
+            );
+            true
+        }
+        Ok(RelayClientMessage::Hello { .. }) => true,
+        Err(_) => false,
+    }
+}
+
+async fn handle(mut socket: WebSocket, state: AppState) {
+    let Some(greeting) = greeted(&mut socket, &state).await else {
+        refuse(&mut socket, "unauthorized").await;
+        return;
+    };
+    let user_id = greeting.user_id;
+    let Some(current) = state.voice.get(user_id) else {
+        refuse(&mut socket, "not in a voice channel").await;
+        return;
+    };
+    let channel_id = current.channel_id;
+    let (outbound, mut queue) = mpsc::channel(OUTBOUND_QUEUE);
+    let connection = state
+        .relay
+        .join(channel_id, user_id, outbound, MemberFlags::of(&current));
+    if !greeting.webrtc || !greeting.unreachable.is_empty() {
+        state.relay.set_status(
+            channel_id,
+            user_id,
+            connection,
+            greeting.webrtc,
+            greeting.unreachable,
+        );
+    }
+    let (mut sink, mut stream) = socket.split();
+    let ready = RelayServerMessage::Ready {
+        user_id,
+        channel_id,
+        audio_max_bytes: RELAY_AUDIO_MAX_BYTES,
+        video_max_bytes: RELAY_VIDEO_MAX_BYTES,
+    };
+    let greeting = serde_json::to_string(&ready).unwrap_or_default();
+    if sink.send(Message::Text(greeting.into())).await.is_err() {
+        state.relay.leave(channel_id, user_id, connection);
+        return;
+    }
+    let mut refresh = tokio::time::interval(REFRESH_INTERVAL);
+    let mut ping = tokio::time::interval(PING_INTERVAL);
+    let mut budget = ByteBudget::new();
+    loop {
+        tokio::select! {
+            queued = queue.recv() => {
+                let sent = match queued {
+                    Some(Outbound::Control(message)) => match serde_json::to_string(&message) {
+                        Ok(text) => sink.send(Message::Text(text.into())).await,
+                        Err(_) => Ok(()),
+                    },
+                    Some(Outbound::Media(bytes)) => sink.send(Message::Binary(bytes)).await,
+                    Some(Outbound::Close) | None => break,
+                };
+                if sent.is_err() {
+                    break;
+                }
+            }
+            received = stream.next() => {
+                match received {
+                    Some(Ok(Message::Binary(bytes))) => {
+                        let Some(now) = state.voice.get(user_id).filter(|now| now.channel_id == channel_id) else {
+                            break;
+                        };
+                        if !budget.admit(bytes.len()) {
+                            continue;
+                        }
+                        if let Some(frame) = RelayUplink::parse(&bytes) {
+                            state.relay.route(
+                                channel_id,
+                                user_id,
+                                connection,
+                                MemberFlags::of(&now),
+                                &frame,
+                                |listener| state.voice.get(listener).is_some_and(|heard| heard.deafened()),
+                            );
+                        }
+                    }
+                    Some(Ok(Message::Text(text))) => {
+                        if !control(&state, channel_id, user_id, connection, &text) {
+                            debug!(%user_id, "relay control message ignored");
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                    Some(Ok(_)) => {}
+                }
+            }
+            _ = refresh.tick() => {
+                match state.voice.get(user_id) {
+                    Some(now) if now.channel_id == channel_id => {
+                        if !state.relay.refresh(channel_id, user_id, connection, MemberFlags::of(&now)) {
+                            break;
+                        }
+                    }
+                    _ => break,
+                }
+            }
+            _ = ping.tick() => {
+                if sink.send(Message::Ping(Bytes::new())).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    state.relay.leave(channel_id, user_id, connection);
+    let _ = sink.send(Message::Close(None)).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rcord_proto::relay::{RelayDownlink, RELAY_FLAG_KEYFRAME};
+
+    const ROOM: ChannelId = ChannelId::from_u64(500);
+    const ALICE: UserId = UserId::from_u64(1);
+    const BOB: UserId = UserId::from_u64(2);
+    const CAROL: UserId = UserId::from_u64(3);
+
+    struct Seat {
+        connection: u64,
+        queue: mpsc::Receiver<Outbound>,
+    }
+
+    fn seat(hub: &RelayHub, user: UserId, flags: MemberFlags) -> Seat {
+        let (outbound, queue) = mpsc::channel(8);
+        let connection = hub.join(ROOM, user, outbound, flags);
+        Seat { connection, queue }
+    }
+
+    fn drain(seat: &mut Seat) -> (Vec<RelayServerMessage>, Vec<Bytes>) {
+        let mut controls = Vec::new();
+        let mut media = Vec::new();
+        while let Ok(outbound) = seat.queue.try_recv() {
+            match outbound {
+                Outbound::Control(message) => controls.push(message),
+                Outbound::Media(bytes) => media.push(bytes),
+                Outbound::Close => {}
+            }
+        }
+        (controls, media)
+    }
+
+    fn last_demand(controls: &[RelayServerMessage]) -> Option<RelayDemand> {
+        controls.iter().rev().find_map(|message| match message {
+            RelayServerMessage::Demand(demand) => Some(demand.clone()),
+            _ => None,
+        })
+    }
+
+    fn last_peers(controls: &[RelayServerMessage]) -> Option<(Vec<UserId>, Vec<UserId>)> {
+        controls.iter().rev().find_map(|message| match message {
+            RelayServerMessage::Peers {
+                present,
+                relay_only,
+            } => Some((present.clone(), relay_only.clone())),
+            _ => None,
+        })
+    }
+
+    fn audio(stamp: u64) -> Vec<u8> {
+        RelayUplink {
+            kind: RelayKind::Audio,
+            flags: 0,
+            timestamp_us: stamp,
+            payload: &[1, 2, 3],
+        }
+        .encode()
+    }
+
+    fn video(kind: RelayKind, key: bool, stamp: u64) -> Vec<u8> {
+        RelayUplink {
+            kind,
+            flags: if key { RELAY_FLAG_KEYFRAME } else { 0 },
+            timestamp_us: stamp,
+            payload: &[4, 5, 6, 7],
+        }
+        .encode()
+    }
+
+    fn send(hub: &RelayHub, user: UserId, seat: &Seat, flags: MemberFlags, bytes: &[u8]) -> usize {
+        let frame = RelayUplink::parse(bytes).expect("frame");
+        hub.route(ROOM, user, seat.connection, flags, &frame, |_| false)
+    }
+
+    #[test]
+    fn audio_flows_only_where_webrtc_does_not() {
+        let hub = RelayHub::default();
+        let quiet = MemberFlags::default();
+        let mut alice = seat(&hub, ALICE, quiet);
+        let mut bob = seat(&hub, BOB, quiet);
+        let mut carol = seat(&hub, CAROL, quiet);
+        let (controls, _) = drain(&mut alice);
+        assert_eq!(
+            last_peers(&controls),
+            Some((vec![ALICE, BOB, CAROL], Vec::new()))
+        );
+        assert_eq!(last_demand(&controls), None);
+        assert_eq!(send(&hub, ALICE, &alice, quiet, &audio(1)), 0);
+        assert!(drain(&mut bob).1.is_empty());
+
+        assert!(hub.set_status(ROOM, BOB, bob.connection, false, Vec::new()));
+        let (controls, _) = drain(&mut alice);
+        assert_eq!(
+            last_peers(&controls),
+            Some((vec![ALICE, BOB, CAROL], vec![BOB]))
+        );
+        assert_eq!(
+            last_demand(&controls).map(|demand| demand.audio),
+            Some(true)
+        );
+        let (controls, _) = drain(&mut bob);
+        assert_eq!(
+            last_demand(&controls).map(|demand| demand.audio),
+            Some(true)
+        );
+
+        assert_eq!(send(&hub, ALICE, &alice, quiet, &audio(2)), 1);
+        let (_, media) = drain(&mut bob);
+        assert_eq!(media.len(), 1);
+        let heard = RelayDownlink::parse(&media[0]).expect("downlink");
+        assert_eq!(heard.sender, ALICE);
+        assert_eq!(heard.kind, RelayKind::Audio);
+        assert_eq!(heard.timestamp_us, 2);
+        assert_eq!(heard.payload, &[1, 2, 3]);
+        assert!(drain(&mut carol).1.is_empty());
+
+        assert_eq!(send(&hub, BOB, &bob, quiet, &audio(3)), 2);
+        assert_eq!(drain(&mut alice).1.len(), 1);
+        assert_eq!(drain(&mut carol).1.len(), 1);
+
+        assert!(hub.set_status(ROOM, BOB, bob.connection, true, Vec::new()));
+        let (controls, _) = drain(&mut alice);
+        assert_eq!(
+            last_demand(&controls).map(|demand| demand.audio),
+            Some(false)
+        );
+        assert_eq!(send(&hub, BOB, &bob, quiet, &audio(4)), 0);
+    }
+
+    #[test]
+    fn unreachable_pairs_are_bridged_in_both_directions() {
+        let hub = RelayHub::default();
+        let quiet = MemberFlags::default();
+        let alice = seat(&hub, ALICE, quiet);
+        let mut bob = seat(&hub, BOB, quiet);
+        let mut carol = seat(&hub, CAROL, quiet);
+        assert!(hub.set_status(ROOM, ALICE, alice.connection, true, vec![CAROL, ALICE]));
+        assert_eq!(send(&hub, ALICE, &alice, quiet, &audio(1)), 1);
+        assert!(drain(&mut bob).1.is_empty());
+        assert_eq!(drain(&mut carol).1.len(), 1);
+        assert_eq!(send(&hub, CAROL, &carol, quiet, &audio(2)), 1);
+        assert_eq!(send(&hub, BOB, &bob, quiet, &audio(3)), 0);
+    }
+
+    #[test]
+    fn server_mute_and_deafened_listeners_are_respected() {
+        let hub = RelayHub::default();
+        let quiet = MemberFlags::default();
+        let alice = seat(&hub, ALICE, quiet);
+        let mut bob = seat(&hub, BOB, quiet);
+        let mut carol = seat(&hub, CAROL, quiet);
+        assert!(hub.set_status(ROOM, ALICE, alice.connection, false, Vec::new()));
+        let first = audio(1);
+        let frame = RelayUplink::parse(&first).expect("frame");
+        let delivered = hub.route(ROOM, ALICE, alice.connection, quiet, &frame, |listener| {
+            listener == CAROL
+        });
+        assert_eq!(delivered, 1);
+        assert_eq!(drain(&mut bob).1.len(), 1);
+        assert!(drain(&mut carol).1.is_empty());
+        let muted = MemberFlags {
+            muted: true,
+            ..quiet
+        };
+        assert_eq!(send(&hub, ALICE, &alice, muted, &audio(2)), 0);
+        assert_eq!(send(&hub, ALICE, &alice, quiet, &audio(3)), 2);
+    }
+
+    #[test]
+    fn video_goes_to_watchers_starting_on_a_keyframe() {
+        let hub = RelayHub::default();
+        let quiet = MemberFlags::default();
+        let sharing = MemberFlags {
+            screen: true,
+            ..quiet
+        };
+        let mut alice = seat(&hub, ALICE, sharing);
+        let mut bob = seat(&hub, BOB, quiet);
+        let mut carol = seat(&hub, CAROL, quiet);
+        drain(&mut alice);
+        let screen = RelayStream {
+            user_id: ALICE,
+            source: VideoSource::Screen,
+        };
+        assert_eq!(
+            send(
+                &hub,
+                ALICE,
+                &alice,
+                sharing,
+                &video(RelayKind::Screen, true, 1)
+            ),
+            0
+        );
+        assert!(hub.set_watch(ROOM, BOB, bob.connection, vec![screen]));
+        let (controls, _) = drain(&mut alice);
+        let demand = last_demand(&controls).expect("demand");
+        assert!(demand.screen && !demand.camera && !demand.audio);
+        assert_eq!(demand.keyframe, vec![VideoSource::Screen]);
+
+        assert_eq!(
+            send(
+                &hub,
+                ALICE,
+                &alice,
+                sharing,
+                &video(RelayKind::Screen, false, 2)
+            ),
+            0
+        );
+        assert_eq!(
+            send(
+                &hub,
+                ALICE,
+                &alice,
+                sharing,
+                &video(RelayKind::Screen, true, 3)
+            ),
+            1
+        );
+        assert_eq!(
+            send(
+                &hub,
+                ALICE,
+                &alice,
+                sharing,
+                &video(RelayKind::Screen, false, 4)
+            ),
+            1
+        );
+        let (_, media) = drain(&mut bob);
+        assert_eq!(media.len(), 2);
+        let first = RelayDownlink::parse(&media[0]).expect("downlink");
+        assert_eq!(first.kind, RelayKind::Screen);
+        assert_eq!(first.flags & RELAY_FLAG_KEYFRAME, RELAY_FLAG_KEYFRAME);
+        assert!(drain(&mut carol).1.is_empty());
+
+        assert_eq!(
+            send(
+                &hub,
+                ALICE,
+                &alice,
+                quiet,
+                &video(RelayKind::Screen, true, 5)
+            ),
+            0
+        );
+        assert_eq!(
+            send(
+                &hub,
+                ALICE,
+                &alice,
+                sharing,
+                &video(RelayKind::Camera, true, 6)
+            ),
+            0
+        );
+        assert!(hub.set_watch(ROOM, BOB, bob.connection, Vec::new()));
+        let (controls, _) = drain(&mut alice);
+        assert_eq!(
+            last_demand(&controls).map(|demand| demand.screen),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn a_slow_watcher_waits_for_the_next_keyframe() {
+        let hub = RelayHub::default();
+        let sharing = MemberFlags {
+            camera: true,
+            ..MemberFlags::default()
+        };
+        let mut alice = seat(&hub, ALICE, sharing);
+        let mut bob = seat(&hub, BOB, MemberFlags::default());
+        let camera = RelayStream {
+            user_id: ALICE,
+            source: VideoSource::Camera,
+        };
+        assert!(hub.set_watch(ROOM, BOB, bob.connection, vec![camera]));
+        drain(&mut alice);
+        drain(&mut bob);
+        assert_eq!(
+            send(
+                &hub,
+                ALICE,
+                &alice,
+                sharing,
+                &video(RelayKind::Camera, true, 1)
+            ),
+            1
+        );
+        for stamp in 2..9 {
+            send(
+                &hub,
+                ALICE,
+                &alice,
+                sharing,
+                &video(RelayKind::Camera, false, stamp),
+            );
+        }
+        assert_eq!(
+            send(
+                &hub,
+                ALICE,
+                &alice,
+                sharing,
+                &video(RelayKind::Camera, false, 9)
+            ),
+            0
+        );
+        let (_, media) = drain(&mut bob);
+        assert_eq!(media.len(), 8);
+        assert_eq!(
+            send(
+                &hub,
+                ALICE,
+                &alice,
+                sharing,
+                &video(RelayKind::Camera, false, 10)
+            ),
+            0
+        );
+        assert_eq!(
+            send(
+                &hub,
+                ALICE,
+                &alice,
+                sharing,
+                &video(RelayKind::Camera, true, 11)
+            ),
+            1
+        );
+        hub.request_keyframe(ROOM, BOB, camera);
+        assert_eq!(
+            send(
+                &hub,
+                ALICE,
+                &alice,
+                sharing,
+                &video(RelayKind::Camera, false, 12)
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn leaving_and_replacing_a_seat_updates_the_room() {
+        let hub = RelayHub::default();
+        let quiet = MemberFlags::default();
+        let mut alice = seat(&hub, ALICE, quiet);
+        let mut bob = seat(&hub, BOB, quiet);
+        assert!(hub.set_status(ROOM, BOB, bob.connection, false, Vec::new()));
+        drain(&mut alice);
+        let mut again = seat(&hub, BOB, quiet);
+        assert!(
+            matches!(bob.queue.try_recv(), Ok(Outbound::Close)) || {
+                let mut closed = false;
+                while let Ok(outbound) = bob.queue.try_recv() {
+                    closed |= matches!(outbound, Outbound::Close);
+                }
+                closed
+            }
+        );
+        assert!(!hub.set_status(ROOM, BOB, bob.connection, false, Vec::new()));
+        hub.leave(ROOM, BOB, bob.connection);
+        assert_eq!(hub.member_count(ROOM), 2);
+        let (controls, _) = drain(&mut alice);
+        assert_eq!(last_peers(&controls), Some((vec![ALICE, BOB], Vec::new())));
+        hub.leave(ROOM, BOB, again.connection);
+        assert_eq!(hub.member_count(ROOM), 1);
+        let (controls, _) = drain(&mut alice);
+        assert_eq!(last_peers(&controls), Some((vec![ALICE], Vec::new())));
+        drain(&mut again);
+        hub.leave(ROOM, ALICE, alice.connection);
+        assert_eq!(hub.member_count(ROOM), 0);
+    }
+
+    #[test]
+    fn the_byte_budget_refuses_bursts_within_a_window() {
+        let mut budget = ByteBudget::new();
+        assert!(budget.admit(RELAY_BYTES_PER_SECOND));
+        assert!(!budget.admit(1));
+        budget.started = Instant::now() - BUDGET_WINDOW;
+        assert!(budget.admit(1));
+    }
+}

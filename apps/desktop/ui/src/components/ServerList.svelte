@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { initials } from "../lib/format";
   import { safeHttpUrl } from "../lib/markdown";
   import {
     acceptInvite,
@@ -10,6 +11,7 @@
     showHome,
     totalDmUnread,
   } from "../lib/store";
+  import Icon from "./Icon.svelte";
 
   let panelOpen = $state(false);
   let guildName = $state("");
@@ -32,16 +34,6 @@
   const notifications = $derived(
     totalDmUnread($app) + $app.relationships.filter((entry) => entry.kind === "pending_in").length,
   );
-
-  function initials(name: string): string {
-    const letters = name
-      .split(/\s+/)
-      .filter((word) => word !== "")
-      .slice(0, 2)
-      .map((word) => word.charAt(0).toUpperCase())
-      .join("");
-    return letters === "" ? "?" : letters;
-  }
 
   async function create(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -76,8 +68,9 @@
 
 <svelte:window onkeydown={onKey} />
 
-<aside class="servers">
-  {#if $app.user}
+<aside class="servers" aria-label="Serveurs">
+  <span class="guild-slot" class:active={homeActive}>
+    <span class="pill" aria-hidden="true"></span>
     <button
       type="button"
       class="guild home"
@@ -89,78 +82,81 @@
       aria-pressed={homeActive}
       onclick={showHome}
     >
-      💬
-      {#if notifications > 0}
-        <span class="count" aria-hidden="true">{notifications > 99 ? "99+" : notifications}</span>
-      {/if}
+      <Icon name="message" size={22} />
     </button>
-    <span class="separator" aria-hidden="true"></span>
-  {/if}
+    {#if notifications > 0}
+      <span class="count" aria-hidden="true">{notifications > 99 ? "99+" : notifications}</span>
+    {/if}
+  </span>
+  <span class="separator" aria-hidden="true"></span>
 
-  {#each $app.guilds as guild (guild.id)}
-    {@const icon = safeHttpUrl(guild.icon_url)}
-    {@const badge = guildBadge($app, guild.id)}
-    {@const muted = scopeMuted($app, "guild", guild.id)}
+  <div class="guilds">
+    {#each $app.guilds as guild (guild.id)}
+      {@const icon = safeHttpUrl(guild.icon_url)}
+      {@const badge = guildBadge($app, guild.id)}
+      {@const muted = scopeMuted($app, "guild", guild.id)}
+      {@const active = !homeActive && guild.id === $app.activeGuildId}
+      <span class="guild-slot" class:active class:unread={badge.unread}>
+        <span class="pill" aria-hidden="true"></span>
+        <button
+          type="button"
+          class="guild"
+          class:active
+          class:pictured={icon !== null}
+          title={guild.name}
+          aria-label={`${guild.name}${badge.unread ? ", messages non lus" : ""}${badge.mentions > 0 ? `, ${badge.mentions} mention${badge.mentions > 1 ? "s" : ""}` : ""}${muted ? ", en sourdine" : ""}`}
+          aria-pressed={active}
+          onclick={() => void selectGuild(guild.id)}
+        >
+          {#if icon}
+            <img src={icon} alt="" loading="lazy" referrerpolicy="no-referrer" />
+          {:else}
+            <span class="initials" aria-hidden="true" data-initials={initials(guild.name)}></span>
+          {/if}
+        </button>
+        {#if badge.mentions > 0}
+          <span class="count" aria-hidden="true">{badge.mentions > 99 ? "99+" : badge.mentions}</span>
+        {/if}
+        {#if muted}
+          <span class="muted-flag" aria-hidden="true" title="En sourdine" data-testid="guild-muted">
+            <Icon name="bell-off" size={11} />
+          </span>
+        {/if}
+      </span>
+    {/each}
+
     <span class="guild-slot">
-      {#if badge.unread}
-        <span class="unread-pill" aria-hidden="true"></span>
-      {/if}
       <button
         type="button"
-        class="guild"
-        class:active={!homeActive && guild.id === $app.activeGuildId}
-        class:pictured={icon !== null}
-        class:unread={badge.unread}
-        title={guild.name}
-        aria-label={`${guild.name}${badge.unread ? ", messages non lus" : ""}${badge.mentions > 0 ? `, ${badge.mentions} mention${badge.mentions > 1 ? "s" : ""}` : ""}${muted ? ", en sourdine" : ""}`}
-        aria-pressed={!homeActive && guild.id === $app.activeGuildId}
-        onclick={() => void selectGuild(guild.id)}
+        class="guild add"
+        title="Créer ou rejoindre un serveur"
+        aria-label="Créer ou rejoindre un serveur"
+        aria-expanded={panelOpen}
+        aria-controls={panelOpen ? "server-panel" : undefined}
+        bind:this={addButton}
+        onclick={() => (panelOpen = !panelOpen)}
       >
-        {#if icon}
-          <img src={icon} alt="" loading="lazy" referrerpolicy="no-referrer" />
-        {:else}
-          <span class="initials" aria-hidden="true" data-initials={initials(guild.name)}></span>
-        {/if}
+        <Icon name="plus" size={22} />
       </button>
-      {#if badge.mentions > 0}
-        <span class="count" aria-hidden="true">{badge.mentions > 99 ? "99+" : badge.mentions}</span>
-      {/if}
-      {#if muted}
-        <span class="muted-flag" aria-hidden="true" title="En sourdine" data-testid="guild-muted">🔕</span>
-      {/if}
     </span>
-  {/each}
-
-  {#if $app.user}
-    <button
-      type="button"
-      class="guild add"
-      title="Créer ou rejoindre un serveur"
-      aria-label="Créer ou rejoindre un serveur"
-      aria-expanded={panelOpen}
-      aria-controls={panelOpen ? "server-panel" : undefined}
-      bind:this={addButton}
-      onclick={() => (panelOpen = !panelOpen)}
-    >
-      +
-    </button>
-  {/if}
+  </div>
 
   {#if panelOpen}
-    <div class="panel" id="server-panel">
+    <div class="panel ui-glass" id="server-panel">
       <form onsubmit={create}>
         <label>
           Nouveau serveur
-          <input type="text" bind:value={guildName} placeholder="Nom du serveur" maxlength="64" />
+          <input class="ui-field" type="text" bind:value={guildName} placeholder="Nom du serveur" maxlength="64" />
         </label>
-        <button type="submit" disabled={busy || guildName.trim() === ""}>Créer</button>
+        <button type="submit" class="button-primary" disabled={busy || guildName.trim() === ""}>Créer</button>
       </form>
+      <span class="or" aria-hidden="true"></span>
       <form onsubmit={join}>
         <label>
           Code d'invitation
-          <input type="text" bind:value={inviteCode} placeholder="Code" />
+          <input class="ui-field" type="text" bind:value={inviteCode} placeholder="Code" />
         </label>
-        <button type="submit" disabled={busy || inviteCode.trim() === ""}>Rejoindre</button>
+        <button type="submit" class="button-quiet" disabled={busy || inviteCode.trim() === ""}>Rejoindre</button>
       </form>
     </div>
   {/if}
@@ -174,37 +170,103 @@
     flex-direction: column;
     align-items: center;
     gap: 8px;
+    box-sizing: border-box;
+    width: var(--rail-width);
     min-height: 0;
-    padding: 8px;
-    background: var(--bg-deep);
+    padding: 12px 0 0;
+    background-color: var(--surface-rail);
+  }
+  .guilds {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 0;
+    padding: 4px 0 12px;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  .guild-slot {
+    position: relative;
+    display: flex;
+    flex: none;
+    justify-content: center;
+    width: 100%;
+  }
+  .pill {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    width: 4px;
+    height: 0;
+    border-radius: 0 4px 4px 0;
+    background-color: var(--interactive-strong);
+    opacity: 0;
+    transform: translateY(-50%);
+    transition:
+      height var(--transition),
+      opacity var(--transition);
+  }
+  .guild-slot.unread .pill {
+    height: 8px;
+    opacity: 1;
+  }
+  .guild-slot:hover .pill {
+    height: 20px;
+    opacity: 1;
+  }
+  .guild-slot.active .pill {
+    height: 34px;
+    background-image: var(--brand-gradient);
+    opacity: 1;
   }
   .guild {
     position: relative;
+    display: flex;
     flex: none;
-    width: 48px;
-    height: 48px;
+    align-items: center;
+    justify-content: center;
+    width: 46px;
+    height: 46px;
+    padding: 0;
     border: 0;
-    border-radius: 50%;
-    background: var(--bg-primary);
-    color: inherit;
-    font-weight: 600;
+    border-radius: 23px;
+    background-color: var(--surface-raised);
+    color: var(--text-normal);
+    font-size: 0.875rem;
+    font-weight: 700;
     cursor: pointer;
     transition:
-      border-radius 0.15s ease,
-      background-color 0.15s ease;
+      border-radius var(--transition),
+      background-color var(--transition),
+      color var(--transition),
+      box-shadow var(--transition),
+      transform var(--transition);
   }
-  .guild:hover,
-  .guild.active {
-    border-radius: 16px;
-    background: var(--accent);
+  .guild:hover {
+    border-radius: 15px;
+    background-color: var(--accent);
     color: var(--text-on-accent);
   }
-  .guild.home {
-    font-size: 1.25rem;
+  .guild:active {
+    transform: translateY(1px);
+  }
+  .guild.active {
+    border-radius: 15px;
+    background-color: var(--accent);
+    background-image: var(--brand-gradient);
+    color: var(--text-on-accent);
+    box-shadow:
+      0 0 0 2px var(--surface-rail),
+      0 0 0 4px var(--brand),
+      0 6px 16px var(--glow-brand);
   }
   .guild.pictured {
-    padding: 0;
     overflow: hidden;
+    background-image: none;
   }
   .guild img {
     display: block;
@@ -212,109 +274,95 @@
     height: 100%;
     object-fit: cover;
   }
+  .initials::before {
+    content: attr(data-initials);
+  }
+  .guild.add {
+    border: 1px dashed var(--border-strong);
+    background-color: transparent;
+    color: var(--text-success);
+  }
+  .guild.add:hover,
+  .guild.add[aria-expanded="true"] {
+    border-color: transparent;
+    border-radius: 15px;
+    background-color: var(--success);
+    color: var(--text-on-accent);
+  }
   .count {
     position: absolute;
-    right: -4px;
-    bottom: -4px;
-    min-width: 18px;
+    right: 8px;
+    bottom: -3px;
+    min-width: 1.125rem;
     padding: 1px 4px;
-    border: 3px solid var(--bg-deep);
-    border-radius: 10px;
-    background: var(--danger);
+    border: 2px solid var(--surface-rail);
+    border-radius: var(--radius-pill);
+    background-color: var(--danger);
     color: var(--text-on-accent);
     font-size: 0.6875rem;
     font-weight: 700;
+    line-height: 1.25;
     text-align: center;
+    box-sizing: border-box;
     pointer-events: none;
-  }
-  .guild-slot {
-    position: relative;
-    display: flex;
-    flex: none;
   }
   .muted-flag {
     position: absolute;
-    top: -4px;
-    right: -4px;
+    top: -3px;
+    right: 8px;
     display: flex;
     align-items: center;
     justify-content: center;
     width: 18px;
     height: 18px;
+    border: 2px solid var(--surface-rail);
     border-radius: 50%;
-    background: var(--bg-deep);
-    font-size: 0.625rem;
+    background-color: var(--surface-raised);
+    color: var(--text-muted);
+    box-sizing: border-box;
     pointer-events: none;
   }
-  .unread-pill {
-    position: absolute;
-    top: 50%;
-    left: -10px;
-    width: 6px;
-    height: 10px;
-    border-radius: 0 4px 4px 0;
-    background: var(--interactive-strong);
-    transform: translateY(-50%);
-  }
   .separator {
+    flex: none;
     width: 32px;
     height: 2px;
     border-radius: 1px;
-    background: var(--divider);
-  }
-  .guild.add {
-    color: var(--text-success);
-    font-size: 1.375rem;
-  }
-  .guild.add:hover {
-    color: var(--text-on-accent);
-  }
-  .initials::before {
-    content: attr(data-initials);
+    background-image: linear-gradient(90deg, transparent, var(--border-strong), transparent);
   }
   .panel {
     position: absolute;
     top: 8px;
-    left: 72px;
+    left: calc(var(--rail-width) + 4px);
     z-index: 10;
     display: flex;
     flex-direction: column;
     gap: 12px;
-    width: 220px;
-    padding: 12px;
-    border-radius: 8px;
-    background: var(--bg-secondary);
-    box-shadow: 0 8px 24px var(--shadow-medium);
+    box-sizing: border-box;
+    width: 236px;
+    padding: 14px;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
   }
   form {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
   }
   label {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 6px;
     color: var(--text-muted);
     font-size: 0.75rem;
+    font-weight: 600;
   }
-  input {
-    padding: 8px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--bg-input);
-    color: var(--text-strong);
+  .or {
+    height: 1px;
+    background-color: var(--border-muted);
   }
-  form button {
-    padding: 8px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--text-on-accent);
-    cursor: pointer;
-  }
-  form button:disabled {
-    opacity: 0.5;
-    cursor: default;
+  @media (max-width: 767px) {
+    .panel {
+      width: min(236px, calc(100vw - var(--rail-width) - 60px));
+    }
   }
 </style>

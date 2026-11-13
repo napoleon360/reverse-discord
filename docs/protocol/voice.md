@@ -1,6 +1,6 @@
 # Voix et média
 
-Le serveur HTTP ne transporte ni l’audio ni la vidéo. Depuis le jalon J3 (décision D1), la voix des clients web passe par le relais média `rcord-voice` (SFU WebRTC, ICE-lite et DTLS-SRTP sur un seul port UDP) ; depuis J4, le partage d’écran et la caméra empruntent le même chemin (section « Vidéo »). Le pair-à-pair entre navigateurs reste en repli, pour la voix seulement.
+Le serveur HTTP ne transporte l’audio et la vidéo que par son relais WebSocket de repli (section « Repli par WebSocket »). Depuis le jalon J3 (décision D1), la voix des clients web passe par le relais média `rcord-voice` (SFU WebRTC, ICE-lite et DTLS-SRTP sur un seul port UDP) ; depuis J4, le partage d’écran et la caméra empruntent le même chemin (section « Vidéo »). Le pair-à-pair entre navigateurs reste en repli, pour la voix seulement ; quand ni le SFU ni le pair-à-pair ne passent, et pour toute vidéo en mode `p2p`, le média emprunte le relais WebSocket de `rcord-server` (section « Repli par WebSocket »).
 
 | Mode | Quand | Chemin du son |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ Un participant peut publier deux pistes vidéo en plus de sa piste Opus : `scree
 5. **Images clés (PLI).** Le SFU envoie un PLI à l’émetteur, sur la couche visée, dès qu’un spectateur s’abonne, change de qualité ou de couche, et répète la demande toutes les 500 ms tant que l’image clé n’est pas arrivée. Un PLI (ou FIR) émis par un spectateur est relayé à l’émetteur pour la couche que reçoit ce spectateur, au plus une fois par 500 ms et par couche.
 6. **Pertes (NACK) et congestion (TWCC).** `str0m` tient un tampon d’émission vidéo et retransmet sur demande NACK (RTX quand il est négocié) ; il émet aussi les NACK et les rapports TWCC vers les navigateurs émetteurs, ce qui règle leur propre estimation de débit montant et l’activation des couches simulcast. Côté descendant, l’estimation de bande passante de `str0m` (TWCC) est activée sur chaque session et nourrit `downlink_kbps` ; à défaut, l’estimateur de `twcc.rs` alimenté par les rapports de réception prend le relais.
 
-Le client choisit VP8 puis H.264 (avec RTX) par `setCodecPreferences` sur ses transceivers vidéo ; le SFU accepte les deux. En mode `p2p`, la vidéo n’est pas transmise : le client web désactive le partage, la caméra et le visionnage, et un salon qui bascule en `p2p` arrête les partages en cours.
+Le client choisit VP8 puis H.264 (avec RTX) par `setCodecPreferences` sur ses transceivers vidéo ; le SFU accepte les deux. En mode `p2p`, la vidéo ne passe jamais de navigateur à navigateur : elle emprunte le relais WebSocket de `rcord-server` (section « Repli par WebSocket »), en VP8 et en une seule qualité.
 
 `POST /voice/join` remet toujours `self_stream` et `self_video` à `false` (arrivée, retour après une coupure, déplacement). Un client qui diffusait et rentre dans un salon redemande ses drapeaux par `PATCH /voice/state` avant de republier ses pistes ; un refus 403 (pas de `STREAM` dans ce salon) met fin au partage.
 
@@ -123,9 +123,39 @@ Les jetons déjà admis ne sont retenus qu’en mémoire : après un redémarrag
 3. Mute et sourdine : opcode 4.
 4. Le serveur retire l’état vocal quand la dernière connexion gateway de l’utilisateur se ferme. Le client web refait de lui-même `POST /voice/join` dès que son gateway est rétabli.
 
-`RCORD_STUN_SERVERS` : au plus quatre URL `stun:` ou `stuns:` séparées par des virgules, vide par défaut. Sans serveur STUN, seuls des clients du même réseau local se joignent. Il n’y a pas de relais TURN.
+`RCORD_STUN_SERVERS` : au plus quatre URL `stun:` ou `stuns:` séparées par des virgules, vide par défaut. Sans serveur STUN, seuls des clients du même réseau local se joignent directement. Il n’y a pas de relais TURN ; quand un chemin direct manque, le repli par WebSocket ci-dessous prend le relais.
 
 Le maillage ouvre une connexion par paire de participants et convient aux salons de deux ou trois personnes. `server_mute` et `server_deaf` n’y sont appliqués que par les clients : celui qui est visé coupe son micro ou son écoute, les autres coupent sa piste.
+
+## Repli par WebSocket (relais média de `rcord-server`)
+
+Quand WebRTC ne passe pas (UDP du SFU injoignable derrière un tunnel HTTP, un pare-feu ou un réseau d’entreprise ; pair-à-pair sans chemin direct), la voix et la vidéo passent par un WebSocket ouvert sur le port et l’origine de l’API : `GET /api/v1/voice/relay`. Tout ce qui laisse passer l’API le laisse passer. Le relais ne remplace pas WebRTC : il ne transporte que les flux qui n’ont pas d’autre chemin. Types et constantes : `crates/rcord-proto/src/relay.rs` ; salle et routage : `crates/rcord-server/src/gateway/relay.rs`.
+
+**Ouverture.** Après un `POST /voice/join` réussi, le client ouvre le WebSocket et envoie sous 5 secondes `{ "op": "hello", "token": "<jeton de session>", "webrtc"?: bool, "unreachable"?: [ids] }` ; les deux champs facultatifs donnent d’emblée l’état décrit plus bas pour `status` (une reconnexion ne repasse donc pas par un état « tout va bien »). Le serveur répond `{ "op": "ready", "user_id", "channel_id", "audio_max_bytes": 1500, "video_max_bytes": 524288 }`, ou `{ "op": "error", "message": "unauthorized" | "not in a voice channel" }` puis ferme. Une seconde connexion du même utilisateur remplace la première. Le serveur ferme la connexion dès que l’utilisateur quitte ou change de salon vocal (vérifié toutes les 500 ms) et envoie un ping toutes les 15 secondes.
+
+**Messages du client (texte JSON).**
+
+- `{ "op": "status", "webrtc": bool, "unreachable": [ids] }` : `webrtc` dit si le chemin WebRTC du client marche (mode `sfu` : connexion au SFU établie) ; `unreachable` liste les participants qu’il ne joint pas en pair-à-pair (64 au plus). À l’ouverture, `webrtc` vaut `true` et la liste est vide.
+- `{ "op": "watch", "streams": [{ "user_id", "source": "screen" | "camera" }] }` : ensemble complet des flux vidéo voulus par le relais (8 au plus) ; il remplace le précédent.
+- `{ "op": "keyframe", "user_id", "source" }` : demande d’image clé pour un flux regardé.
+
+**Messages du serveur (texte JSON).**
+
+- `{ "op": "peers", "present": [ids], "relay_only": [ids] }` : membres du salon connectés au relais et, parmi eux, ceux dont `webrtc` vaut `false` ; envoyé à chaque changement.
+- `{ "op": "demand", "audio": bool, "screen": bool, "camera": bool, "keyframe"?: ["screen" | "camera"] }` : ce que le client doit émettre par le relais. `audio` est vrai dès qu’au moins un autre participant n’a pas de chemin WebRTC avec lui ; `screen` et `camera` sont vrais quand le client publie cette source et qu’un spectateur l’a demandée ; `keyframe` liste les sources dont la prochaine image doit être une image clé (au plus une demande par seconde et par source).
+
+**Trames binaires.** Montantes : `[kind u8][flags u8][timestamp_us u64 gros-boutiste][charge]` (10 octets d’en-tête). Descendantes : `[kind][flags][sender u64][timestamp_us u64][charge]` (18 octets). `kind` : 1 audio (un paquet Opus de 20 ms), 2 écran, 3 caméra (un bloc VP8 encodé). `flags`, bit 0 : image clé.
+
+**Routage.**
+
+- Audio de S vers R : seulement si `!S.webrtc`, ou `!R.webrtc`, ou si l’un a listé l’autre dans `unreachable`. Jamais si S est rendu muet par un modérateur (lu à chaque trame), jamais vers un R en sourdine (lu à chaque trame aussi). Le muet volontaire est appliqué par le client, qui cesse d’émettre.
+- Vidéo de S vers R : seulement si R a listé le flux dans `watch` et si S a son drapeau `self_stream` (écran) ou `self_video` (caméra), donc la permission `STREAM`. Un spectateur ne reçoit rien avant une image clé ; si sa file d’envoi (256 messages) déborde, il est remis en attente d’image clé et le serveur en demande une à l’émetteur.
+
+**Limites.** Charge audio de 1 500 octets au plus, vidéo de 524 288 octets au plus, 1 536 Kio par seconde et par connexion (au-delà, les trames sont ignorées) ; autant de connexions que `RCORD_MAX_WS_CONNECTIONS`, compté à part du gateway. Les trames mal formées sont ignorées.
+
+**Sécurité.** Le relais lit les médias en clair, comme le SFU (chiffrement de saut en saut : TLS entre le navigateur et le serveur quand l’instance est servie en HTTPS). Le jeton de session ne circule que dans le premier message, jamais dans l’URL.
+
+**Côté interface.** Le client annonce `webrtc: false` quand sa connexion au SFU n’est pas établie 4 secondes après l’entrée dans le salon (ou échoue), reste dans le salon et bascule sur le relais ; en pair-à-pair, il liste les participants qu’il ne joint pas. Audio en Opus et vidéo en VP8 par WebCodecs : un navigateur sans WebCodecs garde le comportement d’avant.
 
 ## Modération vocale
 

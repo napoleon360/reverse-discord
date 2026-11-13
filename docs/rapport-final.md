@@ -111,7 +111,7 @@ Les tests couvrent : les requêtes SQL sur de vraies bases (dont le rejeu des mi
 ## 6. Défauts et limites principaux
 
 - Recherche : pas de recherche dans les messages privés ; le tri par pertinence calcule encore le score de toutes les correspondances (48 ms au p95 pour 50 000 sur Windows), ce qui reste à mesurer sur le Pi.
-- Voix et vidéo : pas de TURN, donc rien ne passe si l’UDP est bloqué ; chiffrement de saut en saut (le SFU déchiffre) ; pas de vidéo en pair-à-pair ; H.264 jamais exercé.
+- Voix et vidéo : pas de TURN ; depuis la refonte qui a suivi ce rapport, quand l’UDP est bloqué, le média passe par un relais WebSocket du serveur, en clair dans le serveur et en une seule qualité vidéo ; chiffrement de saut en saut (le SFU déchiffre) ; en pair-à-pair, la vidéo passe par ce relais ; H.264 jamais exercé.
 - Bureau : Tauri désactivé, donc ni raccourci global, ni notifications natives (voir `ETAT_PROJET.md`, section 8, pour les conditions d’activation).
 - Exploitation : `/metrics` sans authentification (fermé seulement par l’écoute locale et Caddy) ; avis RUSTSEC-2026-0459 ignoré par décision écrite tant que le `rust-version` du workspace (1.89) bloque sqlx 0.9 ; résultat de la CI GitHub jamais relevé depuis ce poste (dépôt privé).
 - Mémoire : le serveur garde environ 80 Mio après la fermeture de 200 connexions.

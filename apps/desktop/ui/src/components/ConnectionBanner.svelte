@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from "../lib/store";
+  import Icon from "./Icon.svelte";
 
   const disconnected = $derived(
     $app.user !== null && $app.gatewayEverOnline && $app.gatewayStatus !== "online",
@@ -14,14 +15,19 @@
 
 <div class="connection" role="status">
   {#if disconnected}
-    <p class="banner" data-testid="reconnect-banner">
-      <strong>
-        {$app.gatewayStatus === "connecting"
-          ? "Connexion au serveur perdue : reconnexion en cours…"
-          : "Connexion au serveur perdue : nouvelle tentative dans un instant…"}
-      </strong>
-      <span>{waitingLabel}</span>
-    </p>
+    <div class="banner" data-testid="reconnect-banner">
+      <span class="mark" class:busy={$app.gatewayStatus === "connecting"} aria-hidden="true">
+        <Icon name="refresh" size={16} />
+      </span>
+      <p class="lines">
+        <strong>
+          {$app.gatewayStatus === "connecting"
+            ? "Connexion au serveur perdue : reconnexion en cours…"
+            : "Connexion au serveur perdue : nouvelle tentative dans un instant…"}
+        </strong>
+        <span>{waitingLabel}</span>
+      </p>
+    </div>
   {/if}
 </div>
 
@@ -37,15 +43,40 @@
   }
   .banner {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
-    margin: 0;
-    padding: 8px 14px;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px 8px 10px;
     border: 1px solid var(--warning);
-    border-radius: 8px;
-    background: var(--bg-warning-soft);
+    border-radius: var(--radius-lg);
+    background-color: var(--bg-warning-soft);
     color: var(--text-strong);
     font-size: 0.8125rem;
-    box-shadow: 0 8px 24px var(--shadow-medium);
+    box-shadow: var(--shadow-lg);
+  }
+  .mark {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 50%;
+    background-color: var(--bg-warning-tint);
+    color: var(--text-warning);
+  }
+  .mark.busy {
+    animation: turn 1.4s linear infinite;
+  }
+  .lines {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    margin: 0;
+  }
+  @keyframes turn {
+    to {
+      transform: rotate(360deg);
+    }
   }
 </style>

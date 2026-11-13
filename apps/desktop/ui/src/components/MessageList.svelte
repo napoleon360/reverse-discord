@@ -18,6 +18,7 @@
   } from "../lib/store";
   import BulkDeleteDialog from "./BulkDeleteDialog.svelte";
   import GuildMessage from "./GuildMessage.svelte";
+  import Icon from "./Icon.svelte";
   import PendingMessages from "./PendingMessages.svelte";
 
   const BOTTOM_SLACK = 48;
@@ -271,14 +272,14 @@
       <div class="selection-actions">
         <button
           type="button"
-          class="danger"
+          class="button-danger"
           data-testid="selection-delete"
           disabled={chosen.length < BULK_DELETE_MIN}
           onclick={requestBulkDelete}
         >
           Supprimer la sélection
         </button>
-        <button type="button" class="secondary" data-testid="selection-cancel" onclick={leaveSelection}>
+        <button type="button" class="button-quiet" data-testid="selection-cancel" onclick={leaveSelection}>
           Annuler
         </button>
       </div>
@@ -287,14 +288,20 @@
 
   {#if channel && (unread || firstNewId !== null)}
     <div class="unread-bar" role="status">
-      <span>
-        {fresh.length > 1
-          ? `${fresh.length} nouveaux messages`
-          : fresh.length === 1
-            ? "1 nouveau message"
-            : "Nouveaux messages non lus"}
+      <span class="unread-text">
+        <Icon name="arrow-down" size={14} />
+        <span>
+          {fresh.length > 1
+            ? `${fresh.length} nouveaux messages`
+            : fresh.length === 1
+              ? "1 nouveau message"
+              : "Nouveaux messages non lus"}
+        </span>
       </span>
-      <button type="button" onclick={() => void markChannelRead()}>Marquer comme lu</button>
+      <button type="button" onclick={() => void markChannelRead()}>
+        <Icon name="check" size={14} />
+        <span>Marquer comme lu</span>
+      </button>
     </div>
   {/if}
 
@@ -310,11 +317,15 @@
   >
     {#if channel}
       {#if $app.messages.length > 0 && !$app.historyComplete}
-        <button type="button" class="older" disabled={loadingOlder} onclick={() => void loadOlder()}>
+        <button type="button" class="button-quiet older" disabled={loadingOlder} onclick={() => void loadOlder()}>
           {loadingOlder ? "Chargement…" : "Charger les messages précédents"}
         </button>
       {:else if $app.messages.length > 0}
-        <p class="start">Début du salon #{channel.name}</p>
+        <div class="start">
+          <span class="start-mark" aria-hidden="true"><Icon name="hash" size={28} /></span>
+          <p class="start-title">Bienvenue dans #{channel.name}</p>
+          <p class="start-note">Début du salon #{channel.name} : aucun message plus ancien.</p>
+        </div>
       {/if}
       {#each $app.messages as message (message.id)}
         {#if message.id === firstNewId}
@@ -328,10 +339,10 @@
       {/each}
       {#if $app.newerAvailable}
         <div class="newer">
-          <button type="button" disabled={loadingNewer} onclick={() => void loadNewer()}>
+          <button type="button" class="button-quiet" disabled={loadingNewer} onclick={() => void loadNewer()}>
             {loadingNewer ? "Chargement…" : "Charger les messages suivants"}
           </button>
-          <button type="button" class="secondary" onclick={() => void showLatestMessages()}>
+          <button type="button" class="button-primary" onclick={() => void showLatestMessages()}>
             Revenir aux messages récents
           </button>
         </div>
@@ -363,7 +374,7 @@
   .messages {
     flex: 1;
     min-height: 0;
-    padding: 16px 0;
+    padding: 12px 0 10px;
     overflow-y: auto;
   }
   .messages:focus-visible {
@@ -375,19 +386,40 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 4px 16px;
-    background: var(--accent);
+    margin: 8px 12px 0;
+    padding: 5px 6px 5px 12px;
+    border-radius: var(--radius-lg);
+    background-color: var(--accent);
+    background-image: var(--accent-gradient);
     color: var(--text-on-accent);
     font-size: 0.8125rem;
+    font-weight: 600;
+    box-shadow: var(--shadow-sm);
+  }
+  .unread-text {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
   }
   .unread-bar button {
-    padding: 2px 10px;
-    border: 0;
-    border-radius: 4px;
-    background: var(--scrim-soft);
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    background-color: var(--scrim-soft);
     color: var(--text-on-accent);
     font-size: 0.75rem;
+    font-weight: 600;
     cursor: pointer;
+    transition: border-color var(--transition);
+  }
+  .unread-bar button:hover {
+    border-color: var(--border-on-accent);
   }
   .selection-bar {
     display: flex;
@@ -396,11 +428,14 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px 12px;
-    padding: 8px 16px;
-    border-bottom: 1px solid var(--border-subtle);
-    background: var(--bg-secondary);
+    margin: 8px 12px 0;
+    padding: 10px 12px 10px 14px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-lg);
+    background-color: var(--surface-raised);
     color: var(--text-strong);
     font-size: 0.8125rem;
+    box-shadow: var(--shadow-md);
   }
   .selection-status {
     display: flex;
@@ -410,7 +445,7 @@
     min-width: 160px;
   }
   .selection-count {
-    font-weight: 600;
+    font-weight: 700;
   }
   .selection-note {
     color: var(--text-muted);
@@ -421,75 +456,90 @@
     flex-wrap: wrap;
     gap: 8px;
   }
-  .selection-actions button {
-    padding: 6px 12px;
-    border: 0;
-    border-radius: 6px;
-    color: var(--text-on-accent);
-    cursor: pointer;
-  }
-  .selection-actions button.danger {
-    background: var(--danger);
-  }
-  .selection-actions button.secondary {
-    background: var(--button-secondary-bg);
-  }
-  .selection-actions button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
   .separator {
     display: flex;
     align-items: center;
-    gap: 8px;
-    margin: 8px 16px;
+    gap: 10px;
+    margin: 10px 20px;
     color: var(--text-danger);
-    font-size: 0.75rem;
-    font-weight: 600;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
   }
   .separator::before,
   .separator::after {
     flex: 1;
     height: 1px;
-    background: var(--danger-line);
+    background-color: var(--danger-line);
     content: "";
   }
-  .empty,
-  .start {
-    margin: 0;
-    padding: 8px 16px;
-    color: var(--text-faint);
+  .separator span {
+    padding: 2px 9px;
+    border-radius: var(--radius-pill);
+    background-color: var(--bg-danger-soft);
   }
-  .start {
-    font-size: 0.75rem;
+  .empty {
+    margin: 0;
+    padding: 28px 20px;
+    color: var(--text-faint);
+    font-size: 0.875rem;
     text-align: center;
   }
-  .older,
-  .newer button {
-    padding: 6px 12px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--button-secondary-bg);
-    color: var(--text-on-accent);
-    cursor: pointer;
+  .start {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 12px 20px 14px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .start-mark {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 3.5rem;
+    height: 3.5rem;
+    margin-bottom: 4px;
+    border-radius: 50%;
+    background-color: var(--bg-selected);
+    color: var(--text-strong);
+  }
+  .start-title,
+  .start-note {
+    margin: 0;
+  }
+  .start-title {
+    color: var(--text-strong);
+    font-size: 1.375rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    overflow-wrap: anywhere;
+  }
+  .start-note {
+    color: var(--text-faint);
+    font-size: 0.8125rem;
   }
   .older {
-    display: block;
-    margin: 0 auto 8px;
+    display: flex;
+    margin: 4px auto 12px;
   }
   .newer {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     gap: 8px;
-    margin: 8px 16px 0;
+    margin: 10px 16px 4px;
   }
-  .newer button.secondary {
-    background: var(--button-muted-bg);
-  }
-  .older:disabled,
-  .newer button:disabled {
-    opacity: 0.5;
-    cursor: default;
+  @media (max-width: 767px) {
+    .unread-bar,
+    .selection-bar {
+      margin: 6px 8px 0;
+    }
+    .start,
+    .separator {
+      margin-right: 12px;
+      margin-left: 12px;
+    }
   }
 </style>

@@ -4,6 +4,7 @@
   import type { AuditActionType, AuditLogEntry, Id } from "../lib/api";
   import { displayName, formatDate } from "../lib/format";
   import { app, auditActors, auditUser, loadAuditLog, loadOlderAudit } from "../lib/store";
+  import Icon from "./Icon.svelte";
 
   const ACTION_LABELS: Record<AuditActionType, string> = {
     guild_update: "Serveur modifié",
@@ -112,18 +113,18 @@
 
 <section class="tab" aria-label="Journal d'audit">
   <div class="filters">
-    <label>
+    <label class="ui-form-label">
       Action
-      <select data-testid="audit-filter-action" value={actionFilter} onchange={chooseAction}>
+      <select class="ui-field" data-testid="audit-filter-action" value={actionFilter} onchange={chooseAction}>
         <option value="">Toutes les actions</option>
         {#each AUDIT_ACTION_TYPES as kind (kind)}
           <option value={kind}>{ACTION_LABELS[kind]}</option>
         {/each}
       </select>
     </label>
-    <label>
+    <label class="ui-form-label">
       Modérateur
-      <select data-testid="audit-filter-actor" value={actorFilter} onchange={chooseActor}>
+      <select class="ui-field" data-testid="audit-filter-actor" value={actorFilter} onchange={chooseActor}>
         <option value="">Tous les modérateurs</option>
         {#each actors as actorId (actorId)}
           <option value={actorId}>{personName(actorId)}</option>
@@ -132,7 +133,7 @@
     </label>
   </div>
   {#if audit?.error}
-    <p class="error" role="alert">{audit.error}</p>
+    <p class="ui-alert danger" role="alert">{audit.error}</p>
   {/if}
   <ol class="rows">
     {#each audit?.entries ?? [] as entry (entry.id)}
@@ -168,7 +169,7 @@
   {#if audit !== null && !audit.complete && audit.entries.length > 0}
     <button
       type="button"
-      class="older"
+      class="button-quiet ui-compact older"
       data-testid="audit-older"
       disabled={audit.loading}
       onclick={() => void loadOlderAudit()}
@@ -179,31 +180,10 @@
 </section>
 
 <style>
-  .tab {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
   .filters {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-  }
-  label {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 180px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-  }
-  select {
-    padding: 8px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--bg-tertiary);
-    color: var(--text-strong);
   }
   .rows {
     display: flex;
@@ -212,19 +192,6 @@
     margin: 0;
     padding: 0;
     list-style: none;
-  }
-  .rows > li {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    padding: 8px;
-    border-radius: 6px;
-    background: var(--bg-secondary);
-    font-size: 0.8125rem;
-  }
-  .rows > li.empty {
-    background: transparent;
-    color: var(--text-faint);
   }
   .headline {
     display: flex;
@@ -247,22 +214,43 @@
     font-size: 0.75rem;
     overflow-wrap: anywhere;
   }
+  .tab {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .rows {
+    gap: 6px;
+  }
+  .rows > li {
+    padding: 10px 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background-color: var(--surface-inset);
+    transition: border-color var(--transition);
+  }
+  .rows > li:hover {
+    border-color: var(--border-strong);
+  }
+  .rows > li.empty {
+    padding: 20px 12px;
+    border-color: transparent;
+    background-color: transparent;
+    text-align: center;
+  }
+  .filters > label {
+    flex: 1 1 180px;
+  }
   .older {
     align-self: flex-start;
-    padding: 8px 14px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--button-secondary-bg);
-    color: var(--text-on-accent);
-    cursor: pointer;
   }
-  .older:disabled {
-    opacity: 0.5;
-    cursor: default;
+  .headline strong {
+    color: var(--text-strong);
   }
-  .error {
-    margin: 0;
-    color: var(--text-danger);
+  .rows > li {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
     font-size: 0.8125rem;
   }
 </style>

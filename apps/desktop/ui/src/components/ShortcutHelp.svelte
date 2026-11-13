@@ -2,6 +2,7 @@
   import { focusTrap } from "../lib/a11y";
   import { keyLabel } from "../lib/pushToTalk";
   import { app } from "../lib/store";
+  import Icon from "./Icon.svelte";
 
   type Props = { onclose: () => void };
 
@@ -16,6 +17,7 @@
       title: "Partout",
       items: [
         { keys: ["Ctrl", "K"], action: "Ouvrir la palette : aller à un salon, un serveur ou un message privé" },
+        { keys: ["Ctrl", "F"], action: "Rechercher dans les messages du serveur ouvert" },
         { keys: ["?"], action: "Afficher cette aide (hors d'un champ de saisie)" },
         { keys: ["Ctrl", "/"], action: "Afficher cette aide, même depuis un champ de saisie" },
         { keys: ["Échap"], action: "Fermer la fenêtre ouverte ; sinon marquer le salon ou la conversation comme lu" },
@@ -70,22 +72,27 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="overlay">
-  <button type="button" class="backdrop" aria-label="Fermer l'aide des raccourcis" onclick={onclose}
+<div class="ui-overlay top">
+  <button type="button" class="ui-backdrop" aria-label="Fermer l'aide des raccourcis" onclick={onclose}
   ></button>
   <div
-    class="panel"
+    class="ui-dialog panel"
     role="dialog"
     aria-modal="true"
     aria-labelledby="shortcut-help-title"
     data-testid="shortcut-help"
     use:focusTrap
   >
-    <header>
-      <h2 id="shortcut-help-title">Raccourcis clavier</h2>
-      <button type="button" class="ghost" onclick={onclose}>Fermer</button>
+    <header class="ui-dialog-head">
+      <span class="ui-dialog-mark" aria-hidden="true"><Icon name="keyboard" size={20} /></span>
+      <div class="ui-dialog-titles">
+        <h2 class="ui-dialog-title" id="shortcut-help-title">Raccourcis clavier</h2>
+      </div>
+      <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={onclose}>
+        <Icon name="close" size={18} />
+      </button>
     </header>
-    <div class="body">
+    <div class="ui-dialog-body body">
       {#each groups as group (group.title)}
         <section>
           <h3>{group.title}</h3>
@@ -108,69 +115,13 @@
 </div>
 
 <style>
-  .overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 40;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .backdrop {
-    position: absolute;
-    inset: 0;
-    border: 0;
-    background: var(--overlay);
-    cursor: default;
-  }
   .panel {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    width: min(620px, calc(100vw - 32px));
-    max-height: calc(100vh - 48px);
-    border-radius: 10px;
-    background: var(--bg-primary);
-    box-shadow: 0 16px 48px var(--shadow-high);
-  }
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 14px 18px;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-  h2 {
-    margin: 0;
-    font-size: 1.0625rem;
-  }
-  .ghost {
-    flex: none;
-    padding: 8px 14px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--button-secondary-bg);
-    color: var(--text-on-accent);
-    cursor: pointer;
-  }
-  .body {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    padding: 16px;
+    width: min(660px, 100%);
     overflow-y: auto;
   }
-  section {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  h3 {
-    margin: 0;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-    text-transform: uppercase;
+  .body {
+    flex: none;
+    overflow: visible;
   }
   dl {
     display: flex;
@@ -195,23 +146,56 @@
     color: var(--text-normal);
     font-size: 0.875rem;
   }
-  kbd {
-    padding: 2px 6px;
-    border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    background: var(--bg-secondary);
-    color: var(--text-strong);
-    font-family: inherit;
-    font-size: 0.8125rem;
-  }
   .plus {
     color: var(--text-muted);
     font-size: 0.75rem;
   }
   @media (max-width: 767px) {
-    .row {
-      grid-template-columns: 1fr;
-      gap: 2px;
-    }
+  .row {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  }
+  .top {
+    z-index: 40;
+  }
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  h3 {
+    margin: 0;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  dl {
+    gap: 2px;
+  }
+  .row {
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    transition: background-color var(--transition);
+  }
+  .row:hover {
+    background-color: var(--bg-hover);
+  }
+  kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.5rem;
+    padding: 2px 7px;
+    border: 1px solid var(--border-muted);
+    border-bottom-width: 2px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-hover);
+    color: var(--text-strong);
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    font-weight: 700;
   }
 </style>

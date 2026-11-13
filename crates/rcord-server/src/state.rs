@@ -1,6 +1,7 @@
 use crate::config::{Config, HttpPolicy};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::relay::RelayHub;
 use crate::gateway::voice_state::VoiceRegistry;
 use crate::middleware::rate_limit::RateLimiter;
 use crate::sfu_link::SfuLink;
@@ -22,6 +23,8 @@ pub struct AppState {
     pub ws_connections: Arc<Semaphore>,
     pub rate_limiter: Arc<RateLimiter>,
     pub voice: Arc<VoiceRegistry>,
+    pub relay: Arc<RelayHub>,
+    pub relay_connections: Arc<Semaphore>,
     pub sfu: Arc<SfuLink>,
     pub image_jobs: Arc<Semaphore>,
     pub started_at: Instant,
@@ -31,6 +34,7 @@ impl AppState {
     pub fn new(db: Db, config: Config) -> Self {
         let (events, _) = broadcast::channel(config.gateway_event_buffer.max(1));
         let ws_connections = Arc::new(Semaphore::new(config.max_ws_connections));
+        let relay_connections = Arc::new(Semaphore::new(config.max_ws_connections));
         let sfu = Arc::new(SfuLink::new(
             config.voice_control_addr.clone(),
             &config.voice_token_secret,
@@ -44,6 +48,8 @@ impl AppState {
             ws_connections,
             rate_limiter: Arc::new(RateLimiter::default()),
             voice: Arc::new(VoiceRegistry::default()),
+            relay: Arc::new(RelayHub::default()),
+            relay_connections,
             sfu,
             image_jobs: Arc::new(Semaphore::new(IMAGE_JOB_SLOTS)),
             started_at: Instant::now(),

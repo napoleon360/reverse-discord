@@ -66,6 +66,7 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_VOICE_CONTROL_ADDR` | `127.0.0.1:50001` | `ip:port` ou `nom:port` du canal de contrôle du SFU, résolu à chaque connexion ; vide pour désactiver le SFU |
 | `RCORD_STUN_SERVERS` | vide | quatre adresses `stun:` ou `stuns:` au plus, séparées par des virgules, transmises aux navigateurs (aucun serveur tiers par défaut ; TURN n’est pas pris en charge) |
 | `RCORD_ALLOWED_ORIGINS` | vide | origines CORS `https://hôte[:port]`, 32 au plus ; vide : boucle locale (tout port) et origines Tauri |
+| `RCORD_UI_DIR` | vide | dossier de l’interface construite (celui qui contient `index.html`, par exemple `apps/desktop/ui/dist`) : le serveur la sert alors lui-même sur son port, avec la CSP de l’interface, et l’interface prend ce port comme adresse du serveur ; vide : le serveur ne sert que l’API (cas du Pi, où Caddy sert l’interface). Un dossier sans `index.html` empêche le démarrage |
 | `RCORD_TRUSTED_PROXIES` | vide | adresses ou plages CIDR (64 au plus) dont on lit `X-Forwarded-For` et `X-Forwarded-Proto`, en plus de la boucle locale, toujours de confiance |
 | `RCORD_INITIAL_ADMIN` | vide | nom d’un compte **existant** promu administrateur au démarrage (section 7) |
 | `RUST_LOG` | `info` | filtre des journaux (`tracing`) |
@@ -102,6 +103,22 @@ $env:RCORD_VOICE_TOKEN_SECRET = "un-secret-de-trente-deux-caracteres-au-moins"
 Chaque binaire se lance dans son propre terminal, avec les mêmes variables. Sous Linux, même chose avec `export`. L’interface de développement se lance par `npm run dev` dans `apps/desktop/ui` (port 1420) ; à l’écran de connexion, « Serveur » vaut `http://127.0.0.1:8080`. Sans `RCORD_ALLOWED_ORIGINS`, CORS admet la boucle locale sur tout port, ce qui suffit.
 
 Avec `RCORD_VOICE_BIND=0.0.0.0:50000` et `RCORD_PUBLIC_HOST=127.0.0.1` (valeurs de `.env.example`), le SFU annonce l’IP de l’interface réseau par défaut. S’il écoute sur `127.0.0.1`, ou pour forcer l’adresse, réglez `RCORD_VOICE_PUBLIC_ADDR=<ip du réseau local>:50000` : Chrome n’émet pas vers un candidat `127.0.0.1`. Les clients de test en Rust (`rcord-loadtest voice`), eux, joignent `127.0.0.1`.
+
+### 5.1 Partager l’instance par un seul port (tunnel HTTP)
+
+Pour faire essayer l’instance à quelqu’un d’extérieur sans ouvrir de port sur la box (redirection de ports de VS Code, tunnel HTTP équivalent) :
+
+```powershell
+cd apps\desktop\ui; npm ci; npx vite build; cd ..\..\..
+$env:RCORD_UI_DIR = "apps\desktop\ui\dist"
+.\target\release\rcord-server.exe
+```
+
+Le serveur sert alors l’interface et l’API sur le même port (8080 par défaut) : il suffit de partager ce seul port, sans réglage CORS, et l’invité ouvre l’adresse du tunnel. Un tunnel HTTP ne transporte pas l’UDP : l’invité ne peut pas joindre le SFU, et son navigateur bascule de lui-même, après quatre secondes, sur le **relais média par WebSocket** du serveur (`/api/v1/voice/relay`), qui passe par le même tunnel. Voix, partage d’écran et caméra fonctionnent alors par le serveur, avec plus de latence qu’en direct et une vidéo limitée à 720p à environ 15 images par seconde. Le dock vocal de l’invité affiche « Relais serveur ».
+
+Tout ce que le tunnel expose est joignable par quiconque en connaît l’adresse, selon la visibilité choisie dans l’outil (la redirection de VS Code est privée par défaut ; un invité sans votre compte demande une visibilité publique) : l’interface, l’API, mais aussi `/metrics`, qui n’est pas authentifié (section 12). Ne laissez le tunnel ouvert que le temps de l’essai. Par le relais, le son et l’image traversent `rcord-server` sans chiffrement de bout en bout : seul le HTTPS du tunnel les protège en route. Le relais demande un navigateur doté de WebCodecs pour Opus et VP8 ; seul Chrome a été essayé, et jamais à travers un vrai tunnel.
+
+Pour une vraie liaison directe (meilleure qualité), il faut que l’UDP du SFU soit joignable : redirection du port UDP 50000 de la box vers la machine et `RCORD_VOICE_PUBLIC_ADDR=<adresse publique>:50000`, ou l’installation derrière Caddy décrite en section 6.
 
 Sur un poste dont la stratégie de contrôle d’application bloque au hasard les binaires fraîchement compilés (erreur 4551, « Une stratégie de contrôle d’application a bloqué ce fichier »), il suffit de relier le binaire refusé (supprimer l’exécutable de test refusé dans `target/debug/deps`, ou changer la date du fichier source de la cible) ; ne touchez pas aux réglages de sécurité.
 
@@ -271,7 +288,7 @@ Relancez `deploy-pi.sh` (ou recompilez et remplacez les binaires). Au démarrage
 | Symptôme | Cause probable |
 | --- | --- |
 | La voix reste « connexion… » ou échoue, alors que le texte marche | le SFU annonce une adresse injoignable : réglez `RCORD_VOICE_PUBLIC_ADDR` sur l’IP publique (ou l’IP du réseau local en essai), jamais `127.0.0.1` pour un navigateur ; ouvrez le port média UDP sur la box et le pare-feu |
-| Rien ne passe sur certains réseaux (entreprise, école) | l’UDP est bloqué et rcord n’a pas de relais TURN |
+| Rien ne passe sur certains réseaux (entreprise, école) | l’UDP est bloqué et rcord n’a pas de relais TURN : le navigateur doit basculer seul sur le relais WebSocket du serveur (« Relais serveur » dans le dock) ; s’il ne le fait pas, il lui manque WebCodecs (essayez Chrome ou Edge récents) |
 | Tous les salons passent en « pair-à-pair » | le serveur ne joint pas le SFU : `RCORD_VOICE_CONTROL_ADDR`, `RCORD_VOICE_CONTROL_BIND` ou `RCORD_VOICE_TOKEN_SECRET` diffèrent, ou le secret est vide ; un salon basculé reste en pair-à-pair jusqu’à ce qu’il soit vide |
 | Le SFU paraît injoignable avec `RCORD_VOICE_CONTROL_ADDR=localhost:50001` | le nom est résolu à chaque connexion et `localhost` peut donner `::1` d’abord ; préférez `127.0.0.1:50001` |
 | Les images et fichiers anciens ne s’ouvrent plus après un redémarrage | `RCORD_ATTACHMENT_URL_SECRET` est vide : l’interface redemande des liens, mais fixez un secret en production |

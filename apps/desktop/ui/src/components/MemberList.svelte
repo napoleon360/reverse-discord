@@ -1,11 +1,14 @@
 <script lang="ts">
-  import type { User } from "../lib/api";
+  import type { Role, User } from "../lib/api";
   import { accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { roleColor } from "../lib/permissions";
-  import { app, memberColor, openProfile, rolesOf, timeoutEnd } from "../lib/store";
+  import { app, isEveryoneRole, memberColor, openProfile, rolesOf, timeoutEnd } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
+  import Icon from "./Icon.svelte";
 
   type Group = { key: string; title: string; color: string | null; members: User[] };
+
+  type Activity = { channel: string; streaming: boolean; video: boolean; speaking: boolean };
 
   const labels: Record<PresenceStatus, string> = {
     online: "en ligne",
@@ -42,17 +45,36 @@
   function presence(member: User): PresenceStatus {
     return $app.presences[member.id] ?? "offline";
   }
+
+  function topRole(member: User): Role | null {
+    return rolesOf($app, member.id).find((role) => !isEveryoneRole(role)) ?? null;
+  }
+
+  function activity(member: User): Activity | null {
+    const state = $app.voiceStates[member.id];
+    if (state === undefined || state.guildId !== $app.activeGuildId) {
+      return null;
+    }
+    return {
+      channel: $app.channels.find((entry) => entry.id === state.channelId)?.name ?? "salon vocal",
+      streaming: state.streaming,
+      video: state.video,
+      speaking: $app.speaking[member.id] === true && !state.muted && !state.serverMuted,
+    };
+  }
 </script>
 
-<section class="members">
-  <h3>Membres — {$app.members.length}</h3>
+<section class="members" aria-label="Membres du serveur">
+  <h3 class="ui-label">Membres — {$app.members.length}</h3>
   {#each groups as group (group.key)}
-    <h4 style:color={group.color ?? undefined}>{group.title} — {group.members.length}</h4>
+    <h4 class="ui-label" style:color={group.color ?? undefined}>{group.title} — {group.members.length}</h4>
     <ul>
       {#each group.members as member (member.id)}
         {@const status = presence(member)}
         {@const picture = avatarSource(member.avatar_url)}
         {@const silencedUntil = timeoutEnd($app, member.id)}
+        {@const role = topRole(member)}
+        {@const doing = activity(member)}
         <li>
           <button
             type="button"
@@ -63,6 +85,7 @@
           >
             <span
               class="avatar"
+              class:speaking={doing?.speaking === true}
               style:background={picture === null ? accentColor(member.id) : undefined}
             >
               {#if picture}
@@ -73,23 +96,39 @@
               <span class="dot {status}" title={labels[status]}></span>
             </span>
             <span class="text">
-              <span class="name" style:color={memberColor($app, member.id) ?? undefined}>
-                {displayName(member)}
+              <span class="headline">
+                <span class="name" style:color={memberColor($app, member.id) ?? undefined}>
+                  {displayName(member)}
+                </span>
+                {#if role}
+                  <span class="role" style:--role-color={roleColor(role.color) ?? undefined} title={`Rôle : ${role.name}`}>
+                    <span class="role-pip" aria-hidden="true"></span>
+                    <span class="role-name">{role.name}</span>
+                  </span>
+                {/if}
               </span>
-              {#if member.custom_status}
-                <span class="status">{member.custom_status}</span>
+              {#if doing}
+                <span class="activity live">
+                  <Icon name={doing.video ? "camera" : "volume"} size={12} />
+                  <span class="activity-text">{doing.channel}</span>
+                  {#if doing.streaming}
+                    <span class="ui-badge live">LIVE</span>
+                  {/if}
+                </span>
+              {:else if member.custom_status}
+                <span class="activity">{member.custom_status}</span>
               {/if}
             </span>
             {#if silencedUntil !== null}
               <span
-                class="timeout"
+                class="ui-badge danger"
                 data-testid={`timeout-badge-${member.id}`}
                 title={`Exclu temporairement jusqu'au ${formatDate(silencedUntil)}`}
               >
                 exclu
               </span>
             {/if}
-            <span class="visually-hidden">({labels[status]})</span>
+            <span class="sr-only">({labels[status]})</span>
           </button>
         </li>
       {/each}
@@ -101,42 +140,52 @@
 
 <style>
   .members {
-    padding: 12px;
+    padding: 16px 8px 12px;
   }
   h3 {
-    margin: 0 0 8px;
-    color: var(--text-faint);
-    font-size: 0.6875rem;
-    text-transform: uppercase;
+    margin: 0 0 4px;
+    padding: 0 8px;
   }
   h4 {
-    margin: 10px 0 4px;
-    color: var(--text-faint);
-    font-size: 0.6875rem;
-    font-weight: 600;
-    text-transform: uppercase;
+    margin: 16px 0 4px;
+    padding: 0 8px;
   }
   ul {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
     margin: 0;
     padding: 0;
     list-style: none;
   }
   .member {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     width: 100%;
-    padding: 4px 6px;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    color: inherit;
+    min-height: 2.75rem;
+    padding: 5px 8px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-lg);
+    background-color: transparent;
+    color: var(--text-normal);
     font-size: 0.875rem;
     text-align: left;
     cursor: pointer;
+    box-sizing: border-box;
+    transition:
+      background-color var(--transition),
+      border-color var(--transition),
+      box-shadow var(--transition),
+      transform var(--transition);
   }
-  .member:hover {
-    background: var(--bg-hover);
+  .member:hover,
+  .member:focus-visible {
+    border-color: var(--border-subtle);
+    background-color: var(--surface-raised);
+    box-shadow: var(--shadow-md);
+    transform: translateX(-2px);
   }
   .member.offline .text {
     color: var(--text-faint);
@@ -147,12 +196,18 @@
     flex: none;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: 2rem;
+    height: 2rem;
     border-radius: 50%;
     color: var(--text-on-accent);
-    font-size: 0.6875rem;
-    font-weight: 600;
+    font-size: 0.75rem;
+    font-weight: 700;
+    transition: box-shadow var(--transition);
+  }
+  .avatar.speaking {
+    box-shadow:
+      0 0 0 2px var(--surface-sidebar),
+      0 0 0 4px var(--emerald);
   }
   .avatar img {
     width: 100%;
@@ -162,58 +217,99 @@
   }
   .dot {
     position: absolute;
-    right: -2px;
-    bottom: -2px;
-    width: 9px;
-    height: 9px;
-    border: 2px solid var(--bg-secondary);
+    right: -3px;
+    bottom: -3px;
+    width: 0.625rem;
+    height: 0.625rem;
+    border: 3px solid var(--surface-sidebar);
     border-radius: 50%;
-    background: var(--status-offline);
+    background-color: var(--status-offline);
+    transition: border-color var(--transition);
+  }
+  .member:hover .dot,
+  .member:focus-visible .dot {
+    border-color: var(--surface-raised);
   }
   .dot.online {
-    background: var(--status-online);
+    background-color: var(--status-online);
   }
   .dot.idle {
-    background: var(--status-idle);
+    background-color: var(--status-idle);
   }
   .dot.dnd {
-    background: var(--status-dnd);
+    background-color: var(--status-dnd);
   }
   .text {
     display: flex;
     flex: 1;
     flex-direction: column;
+    gap: 1px;
     min-width: 0;
   }
-  .timeout {
+  .headline {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .name {
+    min-width: 0;
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .role {
+    display: inline-flex;
     flex: none;
-    padding: 1px 6px;
-    border-radius: 8px;
-    background: var(--danger);
-    color: var(--text-on-accent);
+    align-items: center;
+    gap: 4px;
+    max-width: 5.5rem;
+    padding: 0 6px 0 5px;
+    border: 1px solid var(--role-color, var(--border-strong));
+    border-radius: var(--radius-pill);
+    background-color: var(--bg-hover);
+    color: var(--text-muted);
     font-size: 0.625rem;
     font-weight: 600;
+    line-height: 1.5;
+    box-sizing: border-box;
   }
-  .name,
-  .status {
+  .role-pip {
+    flex: none;
+    width: 0.375rem;
+    height: 0.375rem;
+    border-radius: 50%;
+    background-color: var(--role-color, var(--role-default));
+  }
+  .role-name {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .status {
+  .activity {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    overflow: hidden;
     color: var(--text-faint);
     font-size: 0.6875rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .activity.live {
+    color: var(--text-success);
+  }
+  .activity-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .empty {
+    padding: 0 8px;
     color: var(--text-faint);
     font-size: 0.8125rem;
-  }
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 </style>

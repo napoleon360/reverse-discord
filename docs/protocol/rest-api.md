@@ -70,6 +70,7 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | POST | `/voice/leave` | oui | |
 | POST | `/voice/sfu` | oui | être dans un salon vocal en mode `sfu` |
 | PATCH | `/voice/state` | oui | être dans un salon vocal ; `STREAM` dans ce salon pour activer l’écran ou la caméra |
+| GET (WebSocket) | `/voice/relay` | jeton dans le premier message | être dans un salon vocal ; repli média décrit dans `voice.md` |
 | PATCH | `/guilds/{id}/voice-states/{user_id}` | oui | `MUTE_MEMBERS`, `DEAFEN_MEMBERS` ou `MOVE_MEMBERS` selon l’action, et un rôle plus haut que la cible |
 | DELETE | `/guilds/{id}/members/{user_id}` | oui | `KICK_MEMBERS`, hiérarchie |
 | PATCH | `/guilds/{id}/members/{user_id}` | oui | `MODERATE_MEMBERS`, hiérarchie |

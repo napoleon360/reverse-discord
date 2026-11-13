@@ -3,6 +3,7 @@
   import type { GuildBan, Id } from "../lib/api";
   import { displayName, formatDate } from "../lib/format";
   import { app, findUser, loadBans, unbanMember } from "../lib/store";
+  import Icon from "./Icon.svelte";
 
   let filter = $state("");
   let busyId = $state<Id | null>(null);
@@ -52,17 +53,18 @@
 <section class="tab" aria-label="Membres bannis">
   <div class="toolbar">
     <input
+      class="ui-field"
       type="search"
       bind:value={filter}
       placeholder="Rechercher un membre banni"
       aria-label="Rechercher un membre banni"
     />
-    <button type="button" class="secondary" disabled={list?.loading} onclick={() => void loadBans()}>
+    <button type="button" class="button-quiet" disabled={list?.loading} onclick={() => void loadBans()}>
       Actualiser
     </button>
   </div>
   {#if list?.error}
-    <p class="error" role="alert">{list.error}</p>
+    <p class="ui-alert danger" role="alert">{list.error}</p>
   {/if}
   <ul class="rows">
     {#each shown as ban (ban.user.id)}
@@ -82,6 +84,7 @@
           {/if}
         </span>
         <button
+          class="button-quiet ui-compact"
           type="button"
           data-testid={`unban-${ban.user.id}`}
           disabled={busyId !== null}
@@ -99,38 +102,9 @@
 </section>
 
 <style>
-  .tab {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
   .toolbar {
     display: flex;
     gap: 8px;
-  }
-  .toolbar input {
-    flex: 1;
-    padding: 8px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--bg-tertiary);
-    color: var(--text-strong);
-  }
-  button {
-    flex: none;
-    padding: 8px 14px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--text-on-accent);
-    cursor: pointer;
-  }
-  button.secondary {
-    background: var(--button-secondary-bg);
-  }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
   }
   .rows {
     display: flex;
@@ -139,20 +113,6 @@
     margin: 0;
     padding: 0;
     list-style: none;
-  }
-  .rows li {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 8px;
-    border-radius: 6px;
-    background: var(--bg-secondary);
-  }
-  .rows li.empty {
-    background: transparent;
-    color: var(--text-faint);
-    font-size: 0.8125rem;
   }
   .text {
     display: flex;
@@ -168,9 +128,49 @@
   .reason {
     color: var(--text-normal);
   }
+  .tab {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .rows {
+    gap: 6px;
+  }
+  .rows > li {
+    padding: 10px 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background-color: var(--surface-inset);
+    transition: border-color var(--transition);
+  }
+  .rows > li:hover {
+    border-color: var(--border-strong);
+  }
+  .rows > li.empty {
+    padding: 20px 12px;
+    border-color: transparent;
+    background-color: transparent;
+    text-align: center;
+  }
   .error {
-    margin: 0;
     color: var(--text-danger);
+  }
+  .toolbar input {
+    flex: 1;
+  }
+  .rows > li strong {
+    color: var(--text-strong);
+  }
+  @media (max-width: 767px) {
+    .rows > li {
+      flex-wrap: wrap;
+    }
+  }
+  .rows > li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
     font-size: 0.8125rem;
   }
 </style>

@@ -9,6 +9,8 @@ export const FONT_SCALES: readonly FontScale[] = [90, 100, 110, 125];
 export const DEFAULT_APPEARANCE: Appearance = { theme: "dark", fontScale: 100 };
 export const APPEARANCE_STORAGE_KEY = "rcord.appearance";
 
+const SWITCH_ATTRIBUTE = "data-theme-switch";
+
 export function isTheme(value: unknown): value is Theme {
   return THEMES.includes(value as Theme);
 }
@@ -47,8 +49,17 @@ function writeCache(value: Appearance): void {
 
 export function applyAppearance(theme: Theme, fontScale: FontScale): void {
   const root = document.documentElement;
+  const scale = String(fontScale);
+  if (root.dataset.theme === theme && root.dataset.fontScale === scale) {
+    return;
+  }
+  root.setAttribute(SWITCH_ATTRIBUTE, "");
   root.dataset.theme = theme;
-  root.dataset.fontScale = String(fontScale);
+  root.dataset.fontScale = scale;
+  if (document.body !== null) {
+    void document.body.offsetHeight;
+  }
+  root.removeAttribute(SWITCH_ATTRIBUTE);
 }
 
 const state = writable<Appearance>(DEFAULT_APPEARANCE);

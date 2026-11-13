@@ -1,16 +1,24 @@
 use crate::api;
-use crate::config::{Config, HttpPolicy};
+use crate::config::{Config, HttpPolicy, UI_INDEX_FILE};
 use crate::gateway;
 use crate::maintenance;
 use crate::metrics;
 use crate::middleware;
 use crate::state::AppState;
+use axum::extract::Request;
+use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY};
+use axum::http::{HeaderValue, StatusCode, Uri};
+use axum::middleware::Next;
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use rcord_db::Db;
+use rcord_proto::relay::RELAY_PATH;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::net::TcpListener;
+use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 use tracing::{info, warn};
 
@@ -55,11 +63,66 @@ fn api_routes() -> Router<AppState> {
         .merge(api::roles::routes())
         .merge(api::search::routes())
         .merge(api::security::routes())
+        .route(RELAY_PATH, get(gateway::relay::ws_handler))
+}
+
+pub const UI_CONTENT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+pub const UI_SAME_ORIGIN_META: &str = "<meta name=\"rcord-api\" content=\"same-origin\" />";
+
+pub fn same_origin_page(page: &str) -> String {
+    match page.find("</head>") {
+        Some(at) => format!("{}{UI_SAME_ORIGIN_META}{}", &page[..at], &page[at..]),
+        None => format!("{UI_SAME_ORIGIN_META}{page}"),
+    }
+}
+
+async fn ui_index(index: &Path) -> Response {
+    match tokio::fs::read_to_string(index).await {
+        Ok(page) => (
+            [(CACHE_CONTROL, HeaderValue::from_static("no-cache"))],
+            Html(same_origin_page(&page)),
+        )
+            .into_response(),
+        Err(error) => {
+            warn!(%error, file = %index.display(), "interface page could not be read");
+            StatusCode::NOT_FOUND.into_response()
+        }
+    }
+}
+
+async fn ui_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    response.headers_mut().insert(
+        CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(UI_CONTENT_POLICY),
+    );
+    response
+}
+
+fn ui_routes(directory: PathBuf) -> Router {
+    let index = directory.join(UI_INDEX_FILE);
+    let page = move |uri: Uri| {
+        let index = index.clone();
+        async move {
+            if uri.path().starts_with("/api/") {
+                return StatusCode::NOT_FOUND.into_response();
+            }
+            ui_index(&index).await
+        }
+    };
+    let files = ServeDir::new(directory)
+        .append_index_html_on_directories(false)
+        .fallback(get(page.clone()));
+    Router::new()
+        .route("/", get(page.clone()))
+        .route("/index.html", get(page))
+        .fallback_service(files)
+        .layer(axum::middleware::from_fn(ui_headers))
 }
 
 pub fn router(state: AppState) -> Router {
     let http = Arc::clone(&state.http);
-    Router::new()
+    let served = Router::new()
         .route("/health", get(health))
         .route("/metrics", get(metrics::handler))
         .route("/gateway", get(gateway::ws_handler))
@@ -68,7 +131,12 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             middleware::rate_limit::limit_requests,
         ))
-        .with_state(state)
+        .with_state(state);
+    let served = match http.ui_dir.clone() {
+        Some(directory) => served.fallback_service(ui_routes(directory)),
+        None => served,
+    };
+    served
         .layer(axum::middleware::from_fn(metrics::track_requests))
         .layer(TraceLayer::new_for_http().make_span_with(middleware::request_log::request_span))
         .layer(middleware::security_headers::cors_layer(&http))

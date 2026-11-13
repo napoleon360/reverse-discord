@@ -1,6 +1,7 @@
 pub mod connection;
 pub mod dispatcher;
 pub mod presence;
+pub mod relay;
 pub mod resume;
 pub mod voice_state;
 

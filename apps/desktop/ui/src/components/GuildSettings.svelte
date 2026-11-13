@@ -22,6 +22,7 @@
   import AuditLog from "./AuditLog.svelte";
   import GuildBans from "./GuildBans.svelte";
   import GuildReports from "./GuildReports.svelte";
+  import Icon from "./Icon.svelte";
 
   type Props = { onclose: () => void };
 
@@ -233,30 +234,36 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="overlay">
+<div class="ui-overlay">
   <button
     type="button"
-    class="backdrop"
+    class="ui-backdrop"
     aria-label="Fermer les paramètres du serveur"
     onclick={onclose}
   ></button>
   <div
-    class="panel"
+    class="ui-dialog panel"
     role="dialog"
     aria-modal="true"
     aria-labelledby="guild-settings-title"
     data-testid="guild-settings-panel"
     use:focusTrap
   >
-    <header>
-      <h2 id="guild-settings-title">Serveur{guild ? ` — ${guild.name}` : ""}</h2>
-      <button type="button" class="ghost" onclick={onclose}>Fermer</button>
+    <header class="ui-dialog-head">
+      <span class="ui-dialog-mark" aria-hidden="true"><Icon name="settings" size={20} /></span>
+      <div class="ui-dialog-titles">
+        <h2 class="ui-dialog-title" id="guild-settings-title">Serveur{guild ? ` — ${guild.name}` : ""}</h2>
+      </div>
+      <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={onclose}>
+        <Icon name="close" size={18} />
+      </button>
     </header>
 
     {#if tabs.length > 1}
-      <div class="tabs" role="tablist" aria-label="Sections des paramètres du serveur">
+      <div class="ui-tabs" role="tablist" aria-label="Sections des paramètres du serveur">
         {#each tabs as entry (entry.id)}
           <button
+            class="ui-tab"
             type="button"
             role="tab"
             class:active={shownTab === entry.id}
@@ -270,7 +277,7 @@
       </div>
     {/if}
 
-    <div class="body">
+    <div class="ui-dialog-body">
       {#if shownTab === "bans"}
         <GuildBans />
       {:else if shownTab === "audit"}
@@ -279,43 +286,45 @@
         <GuildReports />
       {:else}
       {#if notice}
-        <p class="saved" role="status">{notice}</p>
+        <p class="ui-alert success" role="status">{notice}</p>
       {/if}
 
       <form onsubmit={saveGeneral}>
-        <fieldset disabled={!canManage || busy}>
+        <fieldset class="ui-section" disabled={!canManage || busy}>
           <legend>Général</legend>
           {#if !canManage}
-            <p class="hint">
+            <p class="ui-hint">
               Lecture seule : la permission « Gérer le serveur » est nécessaire pour modifier le
               serveur.
             </p>
           {/if}
-          <label>
+          <label class="ui-form-label">
             Nom du serveur
-            <input type="text" bind:value={name} maxlength="64" required />
+            <input class="ui-field" type="text" bind:value={name} maxlength="64" required />
           </label>
-          <label>
+          <label class="ui-form-label">
             Adresse de l'icône
             <input
+              class="ui-field"
               type="url"
               bind:value={iconUrl}
               maxlength="512"
               placeholder="https://exemple.org/icone.png"
             />
           </label>
-          <div class="actions">
-            <button type="submit" disabled={!dirty || name.trim() === ""}>Enregistrer</button>
+          <div class="ui-actions">
+            <button class="button-primary" type="submit" disabled={!dirty || name.trim() === ""}>Enregistrer</button>
           </div>
         </fieldset>
       </form>
 
-      <fieldset>
+      <fieldset class="ui-section">
         <legend>Invitations</legend>
         <form class="inline" onsubmit={createInvite}>
-          <label>
+          <label class="ui-form-label">
             Utilisations maximales
             <input
+              class="ui-field"
               type="number"
               bind:value={maxUses}
               min="1"
@@ -323,18 +332,18 @@
               placeholder="Illimitées"
             />
           </label>
-          <label>
+          <label class="ui-form-label">
             Expiration
-            <select bind:value={lifetime}>
+            <select class="ui-field" bind:value={lifetime}>
               {#each LIFETIMES as option (option.seconds)}
                 <option value={option.seconds}>{option.label}</option>
               {/each}
             </select>
           </label>
-          <button type="submit" disabled={busy}>Créer une invitation</button>
+          <button class="button-primary" type="submit" disabled={busy}>Créer une invitation</button>
         </form>
         {#if createdCode}
-          <p class="code" role="status">Nouveau code : <code>{createdCode}</code></p>
+          <p class="ui-alert success code" role="status"><Icon name="link" size={16} /><span>Nouveau code : <code>{createdCode}</code></span></p>
         {/if}
         <ul class="invites">
           {#each invites as invite (invite.code)}
@@ -348,7 +357,7 @@
               {#if canRevoke(invite)}
                 <button
                   type="button"
-                  class="danger"
+                  class="button-danger"
                   disabled={busy}
                   aria-label={`Révoquer l'invitation ${invite.code}`}
                   onclick={() => void revoke(invite)}
@@ -358,22 +367,22 @@
               {/if}
             </li>
           {:else}
-            <li class="empty">
+            <li class="ui-empty">
               {invitesLoaded ? "Aucune invitation active." : "Chargement des invitations…"}
             </li>
           {/each}
         </ul>
         {#if !canManage}
-          <p class="hint">Seules vos propres invitations sont listées.</p>
+          <p class="ui-hint">Seules vos propres invitations sont listées.</p>
         {/if}
       </fieldset>
 
       {#if owner}
-        <fieldset disabled={busy}>
+        <fieldset class="ui-section" disabled={busy}>
           <legend>Propriété</legend>
-          <label>
+          <label class="ui-form-label">
             Nouveau propriétaire
-            <select bind:value={successorId} onchange={() => (confirmingTransfer = false)}>
+            <select class="ui-field" bind:value={successorId} onchange={() => (confirmingTransfer = false)}>
               <option value="">Choisir un membre</option>
               {#each candidates as member (member.id)}
                 <option value={member.id}>{displayName(member)} (@{member.username})</option>
@@ -381,14 +390,14 @@
             </select>
           </label>
           {#if confirmingTransfer}
-            <p class="warning" role="alert">
+            <p class="ui-alert warning" role="alert">
               Vous perdrez tous vos droits de propriétaire sur ce serveur.
             </p>
           {/if}
-          <div class="actions">
+          <div class="ui-actions">
             <button
               type="button"
-              class="danger"
+              class="button-danger"
               disabled={successorId === ""}
               onclick={() => void transfer()}
             >
@@ -398,20 +407,20 @@
         </fieldset>
 
         <form onsubmit={destroy}>
-          <fieldset disabled={busy}>
+          <fieldset class="ui-section" disabled={busy}>
             <legend>Supprimer le serveur</legend>
-            <p class="warning">
+            <p class="ui-alert warning">
               Les salons, les messages, les rôles et les invitations seront supprimés
               définitivement.
             </p>
-            <label>
+            <label class="ui-form-label">
               Saisissez le nom du serveur pour confirmer
-              <input type="text" bind:value={deletionName} maxlength="64" autocomplete="off" />
+              <input class="ui-field" type="text" bind:value={deletionName} maxlength="64" autocomplete="off" />
             </label>
-            <div class="actions">
+            <div class="ui-actions">
               <button
                 type="submit"
-                class="danger"
+                class="button-danger"
                 disabled={guild === null || deletionName.trim() !== guild.name}
               >
                 Supprimer définitivement
@@ -420,13 +429,13 @@
           </fieldset>
         </form>
       {:else}
-        <fieldset disabled={busy}>
+        <fieldset class="ui-section" disabled={busy}>
           <legend>Quitter le serveur</legend>
-          <p class="hint">
+          <p class="ui-hint">
             Vos rôles sur ce serveur seront retirés. Il faudra une invitation pour revenir.
           </p>
-          <div class="actions">
-            <button type="button" class="danger" onclick={() => void leave()}>
+          <div class="ui-actions">
+            <button type="button" class="button-danger" onclick={() => void leave()}>
               {confirmingLeave ? "Confirmer le départ" : "Quitter le serveur"}
             </button>
           </div>
@@ -438,136 +447,14 @@
 </div>
 
 <style>
-  .overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 30;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .backdrop {
-    position: absolute;
-    inset: 0;
-    border: 0;
-    background: var(--overlay);
-    cursor: default;
-  }
   .panel {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    width: min(620px, calc(100vw - 32px));
-    max-height: calc(100vh - 48px);
-    border-radius: 10px;
-    background: var(--bg-primary);
-    box-shadow: 0 16px 48px var(--shadow-high);
-  }
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 14px 18px;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-  h2 {
-    margin: 0;
-    overflow: hidden;
-    font-size: 1.0625rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .body {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 16px;
-    overflow-y: auto;
-  }
-  .tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    padding: 8px 16px 0;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-  .tabs button {
-    padding: 8px 12px;
-    border: 0;
-    border-bottom: 2px solid transparent;
-    background: transparent;
-    color: var(--text-muted);
-    font-size: 0.8125rem;
-    cursor: pointer;
-  }
-  .tabs button.active {
-    border-bottom-color: var(--accent);
-    color: var(--text-strong);
-  }
-  fieldset {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin: 0;
-    padding: 12px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-  }
-  legend {
-    padding: 0 6px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-    text-transform: uppercase;
-  }
-  label {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 4px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-  }
-  input,
-  select {
-    padding: 8px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--bg-tertiary);
-    color: var(--text-strong);
+    width: min(680px, 100%);
   }
   form.inline {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
     gap: 8px;
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  button[type="submit"],
-  .actions button,
-  .invites button,
-  .ghost {
-    padding: 8px 14px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--text-on-accent);
-    cursor: pointer;
-  }
-  .ghost {
-    flex: none;
-    background: var(--button-secondary-bg);
-  }
-  button.danger {
-    background: var(--danger);
-  }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
   }
   .invites {
     display: flex;
@@ -576,20 +463,6 @@
     margin: 0;
     padding: 0;
     list-style: none;
-  }
-  .invites li {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 8px;
-    border-radius: 6px;
-    background: var(--bg-secondary);
-  }
-  .invites li.empty {
-    background: transparent;
-    color: var(--text-faint);
-    font-size: 0.8125rem;
   }
   .invite-text {
     display: flex;
@@ -600,24 +473,29 @@
   code {
     word-break: break-all;
   }
-  small,
-  .hint {
+  small {
     margin: 0;
     color: var(--text-faint);
     font-size: 0.75rem;
   }
-  .code {
-    margin: 0;
-    font-size: 0.8125rem;
+  .invites li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background-color: var(--surface-inset);
   }
-  .warning {
-    margin: 0;
-    color: var(--text-warning);
-    font-size: 0.8125rem;
+  .invites code,
+  .code code {
+    color: var(--text-strong);
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+    font-weight: 700;
   }
-  .saved {
-    margin: 0;
-    color: var(--text-success);
-    font-size: 0.8125rem;
+  form.inline > label {
+    flex: 1 1 160px;
   }
 </style>

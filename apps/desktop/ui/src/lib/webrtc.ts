@@ -6,8 +6,17 @@ import type {
   StreamQuality,
   VideoSource,
 } from "./api";
+import type { RelaySession } from "./relay/session";
 
 export type VoiceMode = "sfu" | "p2p";
+
+export type VoiceTransport = "pending" | "direct" | "relay";
+
+export type TransportReport = {
+  transport: VoiceTransport;
+  relayPeers: Id[];
+  videoReady: boolean;
+};
 
 export type ShareProfile = "720p30" | "1080p30";
 
@@ -76,9 +85,12 @@ export type VoiceOptions = {
   inputDeviceId: string | null;
   outputDeviceId: string | null;
   microphoneEnabled: boolean;
+  playbackEnabled: boolean;
+  relay: RelaySession | null;
   sendSignal: (userId: Id, signal: VoiceSignal) => void;
   onPeerStatus: (userId: Id, status: PeerStatus | null) => void;
   onLinkStatus: (status: PeerStatus) => void;
+  onTransport: (report: TransportReport) => void;
   negotiate: (request: SfuRequest) => Promise<SfuAnswer>;
   onSfuFailure: (failure: unknown) => void;
 };
@@ -105,6 +117,10 @@ type SfuSlot = Playback & {
 };
 
 type Watch = { userId: Id; source: VideoSource; quality: StreamQuality };
+
+type VideoRoute = "sfu" | "relay";
+
+type Viewing = Watch & { route: VideoRoute | null };
 
 type ByteSample = { bytes: number; at: number };
 
@@ -158,8 +174,18 @@ export type VoiceConnection = {
   closed: boolean;
   queue: Promise<void>;
   sample: QualitySample | null;
+  relay: RelaySession | null;
+  relayOff: (() => void) | null;
+  relayTimer: ReturnType<typeof setInterval> | null;
+  joinedAt: number;
+  lostAt: number | null;
+  direct: boolean;
+  roster: Map<Id, number | null>;
+  viewings: Viewing[];
+  report: TransportReport;
   sendSignal: (userId: Id, signal: VoiceSignal) => void;
   onPeerStatus: (userId: Id, status: PeerStatus | null) => void;
+  onTransport: (report: TransportReport) => void;
 };
 
 export type SpeakingMonitor = { stop: () => void };
@@ -182,6 +208,8 @@ const GOOD_JITTER_MS = 30;
 const POOR_JITTER_MS = 80;
 const CALL_TIMEOUT_MS = 6_000;
 const CALL_ATTEMPTS = 5;
+const RELAY_GRACE_MS = 4_000;
+const RELAY_ASSESS_MS = 500;
 const VIDEO_CODECS = ["video/vp8", "video/h264", "video/rtx"];
 const SIMULCAST_RIDS = ["low", "mid", "high"];
 const VIDEO_FRAME_RATE = 30;
@@ -467,6 +495,7 @@ function createPeer(voice: VoiceConnection, userId: Id, initiator: boolean): Voi
       voice.attempts.delete(userId);
     }
     voice.onPeerStatus(userId, peerStatus(connection.connectionState));
+    assess(voice);
   };
 
   const microphone = voice.microphone;
@@ -480,8 +509,15 @@ function createPeer(voice: VoiceConnection, userId: Id, initiator: boolean): Voi
     connection.addTransceiver("audio", { direction: "recvonly" });
   }
   voice.peers.set(userId, peer);
+  enroll(voice, userId);
   voice.onPeerStatus(userId, "connecting");
   return peer;
+}
+
+function enroll(voice: VoiceConnection, userId: Id): void {
+  if (!voice.roster.has(userId)) {
+    voice.roster.set(userId, performance.now());
+  }
 }
 
 async function flushCandidates(peer: VoicePeer): Promise<void> {
@@ -714,12 +750,12 @@ function scheduleSync(voice: VoiceConnection, link: SfuLink): Promise<void> {
   link.busy = true;
   return (async () => {
     try {
-      while (link.dirty && !voice.closed) {
+      while (link.dirty && !voice.closed && voice.sfu === link) {
         link.dirty = false;
         await syncOnce(voice, link);
       }
     } catch (failure) {
-      if (!voice.closed) {
+      if (!voice.closed && voice.sfu === link) {
         link.onFailure(failure);
       }
     } finally {
@@ -763,12 +799,231 @@ function openSfu(voice: VoiceConnection, options: VoiceOptions): SfuLink {
     }
     const status = peerStatus(connection.connectionState);
     options.onLinkStatus(status);
+    assess(voice);
     if (status === "failed") {
       link.onFailure(new Error("La connexion au relais vocal a échoué"));
     }
   };
   options.onLinkStatus("connecting");
   return link;
+}
+
+function dropSfu(voice: VoiceConnection): void {
+  const link = voice.sfu;
+  voice.sfu = null;
+  if (link === null) {
+    return;
+  }
+  link.connection.ontrack = null;
+  link.connection.onconnectionstatechange = null;
+  for (const slot of link.slots) {
+    detach(slot);
+  }
+  link.slots.length = 0;
+  link.videoSlots.length = 0;
+  link.outlets.length = 0;
+  link.connection.close();
+  for (const viewing of voice.viewings) {
+    if (viewing.route === "sfu") {
+      viewing.route = null;
+    }
+  }
+}
+
+function relayReady(voice: VoiceConnection): boolean {
+  return voice.relay !== null && voice.relay.ready;
+}
+
+function assessSfu(voice: VoiceConnection, now: number): boolean {
+  const state = voice.sfu?.connection.connectionState ?? "closed";
+  if (state === "connected") {
+    voice.lostAt = null;
+    return true;
+  }
+  if (state === "failed" || state === "closed") {
+    return false;
+  }
+  if (state === "disconnected") {
+    voice.lostAt ??= now;
+    return voice.direct && now - voice.lostAt < RELAY_GRACE_MS;
+  }
+  return voice.direct && now - voice.joinedAt < RELAY_GRACE_MS;
+}
+
+function assessPeers(voice: VoiceConnection, now: number): Id[] {
+  const unreachable: Id[] = [];
+  for (const [userId, since] of voice.roster) {
+    const state = voice.peers.get(userId)?.connection.connectionState;
+    if (state === "connected") {
+      voice.roster.set(userId, null);
+      continue;
+    }
+    if (since === null) {
+      voice.roster.set(userId, now);
+    }
+    if (state === "failed" || state === "closed" || now - (since ?? now) >= RELAY_GRACE_MS) {
+      unreachable.push(userId);
+    }
+  }
+  return unreachable.sort();
+}
+
+function relayedPeers(voice: VoiceConnection, unreachable: Id[]): Id[] {
+  const relay = voice.relay;
+  if (relay === null || !relay.ready) {
+    return [];
+  }
+  const everyone = voice.mode === "sfu" && !voice.direct;
+  const heard = relay.hears();
+  return [...relay.present]
+    .filter(
+      (userId) =>
+        userId !== voice.selfId &&
+        (everyone || relay.relayOnly.has(userId) || unreachable.includes(userId) || heard.includes(userId)),
+    )
+    .sort();
+}
+
+function routeOf(voice: VoiceConnection, userId: Id): VideoRoute | null {
+  const relay = voice.relay;
+  const linked = voice.mode === "sfu" && voice.sfu !== null;
+  if (linked && voice.direct && relay?.relayOnly.has(userId) !== true) {
+    return "sfu";
+  }
+  if (relay !== null && relay.video) {
+    return "relay";
+  }
+  return linked ? "sfu" : null;
+}
+
+function setRoute(voice: VoiceConnection, viewing: Viewing, route: VideoRoute | null): void {
+  const link = voice.sfu;
+  if (viewing.route === "sfu" && link !== null) {
+    const slot = link.videoSlots.find((candidate) => watches(candidate.watch, viewing.userId, viewing.source));
+    if (slot !== undefined) {
+      slot.watch = null;
+      slot.sample = null;
+      void scheduleSync(voice, link);
+    }
+  } else if (viewing.route === "relay") {
+    voice.relay?.unwatch(viewing.userId, viewing.source);
+  }
+  viewing.route = null;
+  if (route === "sfu" && link !== null) {
+    let slot = link.videoSlots.find((candidate) => candidate.watch === null);
+    if (slot === undefined) {
+      slot = videoSlot(link);
+      link.renegotiate = true;
+    }
+    slot.sample = null;
+    slot.watch = { userId: viewing.userId, source: viewing.source, quality: viewing.quality };
+    viewing.route = "sfu";
+    void scheduleSync(voice, link);
+  } else if (route === "relay" && voice.relay !== null) {
+    if (voice.relay.watch(viewing.userId, viewing.source) !== null) {
+      viewing.route = "relay";
+    }
+  }
+}
+
+function routeViewings(voice: VoiceConnection): boolean {
+  let changed = false;
+  for (const viewing of voice.viewings) {
+    const previous = viewing.route;
+    const route = routeOf(voice, viewing.userId);
+    if (route !== previous) {
+      setRoute(voice, viewing, route);
+      changed = changed || viewing.route !== previous;
+    }
+  }
+  return changed;
+}
+
+function viewingStream(voice: VoiceConnection, viewing: Viewing): MediaStream | null {
+  if (viewing.route === "relay") {
+    return voice.relay?.watched(viewing.userId, viewing.source) ?? null;
+  }
+  if (viewing.route === "sfu") {
+    const slot = voice.sfu?.videoSlots.find((candidate) =>
+      watches(candidate.watch, viewing.userId, viewing.source),
+    );
+    return slot?.stream ?? null;
+  }
+  return null;
+}
+
+function sameReport(left: TransportReport, right: TransportReport): boolean {
+  return (
+    left.transport === right.transport &&
+    left.videoReady === right.videoReady &&
+    left.relayPeers.length === right.relayPeers.length &&
+    left.relayPeers.every((userId, index) => userId === right.relayPeers[index])
+  );
+}
+
+function assess(voice: VoiceConnection): void {
+  if (voice.closed) {
+    return;
+  }
+  const now = performance.now();
+  const ready = relayReady(voice);
+  let transport: VoiceTransport;
+  let unreachable: Id[] = [];
+  if (voice.mode === "sfu") {
+    voice.direct = assessSfu(voice, now);
+    if (voice.sfu?.connection.connectionState === "connected") {
+      transport = "direct";
+    } else {
+      transport = !voice.direct && ready ? "relay" : "pending";
+    }
+  } else {
+    unreachable = assessPeers(voice, now);
+    const present = voice.relay?.present;
+    const linked = [...voice.roster.values()].some((since) => since === null);
+    const relayed = ready && unreachable.some((userId) => present?.has(userId) === true);
+    if (voice.roster.size === 0 || linked) {
+      transport = "direct";
+    } else {
+      transport = relayed ? "relay" : "pending";
+    }
+  }
+  voice.relay?.announce(voice.mode === "p2p" || voice.direct, unreachable);
+  const rerouted = routeViewings(voice);
+  const report: TransportReport = {
+    transport,
+    relayPeers: relayedPeers(voice, unreachable),
+    videoReady: carriesVideo(voice),
+  };
+  if (rerouted || !sameReport(report, voice.report)) {
+    voice.report = report;
+    voice.onTransport(report);
+  }
+}
+
+function attachRelay(voice: VoiceConnection): void {
+  const relay = voice.relay;
+  if (relay !== null) {
+    relay.adopt(voice, voice.microphone, {
+      volumes: voice.volumes,
+      silenced: voice.silenced,
+      enabled: voice.playback,
+      outputDeviceId: voice.outputDeviceId,
+    });
+    voice.relayOff = relay.subscribe(() => assess(voice));
+  }
+  voice.relayTimer = setInterval(() => assess(voice), RELAY_ASSESS_MS);
+  assess(voice);
+}
+
+function detachRelay(voice: VoiceConnection): void {
+  if (voice.relayTimer !== null) {
+    clearInterval(voice.relayTimer);
+    voice.relayTimer = null;
+  }
+  voice.relayOff?.();
+  voice.relayOff = null;
+  voice.relay?.release(voice);
+  voice.viewings.length = 0;
 }
 
 export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection> {
@@ -795,31 +1050,51 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
       iceServers: options.iceServers.map((urls) => ({ urls })),
       bundlePolicy: "max-bundle",
     },
-    playback: true,
+    playback: options.playbackEnabled,
     closed: false,
     queue: Promise.resolve(),
     sample: null,
+    relay: options.relay,
+    relayOff: null,
+    relayTimer: null,
+    joinedAt: performance.now(),
+    lostAt: null,
+    direct: options.relay?.direct ?? true,
+    roster: new Map(),
+    viewings: [],
+    report: { transport: "pending", relayPeers: [], videoReady: false },
     sendSignal: options.sendSignal,
     onPeerStatus: options.onPeerStatus,
+    onTransport: options.onTransport,
   };
   if (options.mode === "sfu") {
     const link = openSfu(voice, options);
     voice.sfu = link;
+    attachRelay(voice);
     link.dirty = true;
     link.busy = true;
     try {
-      while (link.dirty && !voice.closed) {
+      while (link.dirty && !voice.closed && voice.sfu === link) {
         link.dirty = false;
         await syncOnce(voice, link);
       }
     } catch (failure) {
-      leaveVoice(voice);
-      throw failure;
+      if (voice.closed || !relayReady(voice)) {
+        leaveVoice(voice);
+        throw failure;
+      }
+      dropSfu(voice);
+      options.onLinkStatus("failed");
+      assess(voice);
     } finally {
       link.busy = false;
     }
     return voice;
   }
+  for (const userId of options.participants) {
+    enroll(voice, userId);
+  }
+  attachRelay(voice);
   for (const userId of options.participants) {
     if (initiates(voice, userId)) {
       await enqueue(voice, userId, () => callPeer(voice, userId));
@@ -834,7 +1109,11 @@ export function addVoiceParticipant(voice: VoiceConnection, userId: Id): void {
   }
   const link = voice.sfu;
   if (link === null) {
-    if (voice.mode === "p2p" && initiates(voice, userId)) {
+    if (voice.mode !== "p2p") {
+      return;
+    }
+    enroll(voice, userId);
+    if (initiates(voice, userId)) {
       voice.attempts.delete(userId);
       void enqueue(voice, userId, () => callPeer(voice, userId));
     }
@@ -856,13 +1135,16 @@ export function removeVoicePeer(voice: VoiceConnection, userId: Id): void {
   }
   disarm(voice, userId);
   voice.attempts.delete(userId);
+  const enrolled = voice.roster.delete(userId);
   const peer = voice.peers.get(userId);
-  if (!peer) {
-    return;
+  if (peer) {
+    voice.peers.delete(userId);
+    releasePeer(peer);
+    voice.onPeerStatus(userId, null);
   }
-  voice.peers.delete(userId);
-  releasePeer(peer);
-  voice.onPeerStatus(userId, null);
+  if (enrolled) {
+    assess(voice);
+  }
 }
 
 export function voicePeerIds(voice: VoiceConnection): Id[] {
@@ -909,15 +1191,18 @@ export function setPlaybackEnabled(connection: VoiceConnection, enabled: boolean
   for (const receiver of receivers(connection)) {
     receiver.track.enabled = enabled;
   }
+  connection.relay?.setPlayback(enabled);
 }
 
 export function setPeerVolume(connection: VoiceConnection, userId: Id, volume: number): void {
-  connection.volumes.set(userId, clampVolume(volume));
+  const bounded = clampVolume(volume);
+  connection.volumes.set(userId, bounded);
   for (const [owner, playback] of playbacks(connection)) {
     if (owner === userId) {
       applyVolume(connection, userId, playback);
     }
   }
+  connection.relay?.setVolume(userId, bounded);
 }
 
 export function setPeerSilenced(connection: VoiceConnection, userId: Id, silenced: boolean): void {
@@ -934,6 +1219,7 @@ export function setPeerSilenced(connection: VoiceConnection, userId: Id, silence
       applyVolume(connection, userId, playback);
     }
   }
+  connection.relay?.setSilenced(userId, silenced);
 }
 
 function senders(connection: VoiceConnection): RTCRtpSender[] {
@@ -964,6 +1250,7 @@ export async function replaceMicrophone(
   }
   stopStream(connection.microphone);
   connection.microphone = next;
+  connection.relay?.bindMicrophone(next);
   return next;
 }
 
@@ -979,6 +1266,7 @@ export async function setOutputDevice(
   if (connection.context !== null) {
     routes.push(routeTo(connection.context as SinkTarget, deviceId));
   }
+  connection.relay?.setOutput(deviceId);
   await Promise.all(routes);
 }
 
@@ -1232,24 +1520,14 @@ export function leaveVoice(connection: VoiceConnection): void {
     clearTimeout(timer);
   }
   connection.watchdogs.clear();
+  detachRelay(connection);
   stopStream(connection.microphone);
   for (const peer of connection.peers.values()) {
     releasePeer(peer);
   }
   connection.peers.clear();
-  const link = connection.sfu;
-  connection.sfu = null;
-  if (link !== null) {
-    link.connection.ontrack = null;
-    link.connection.onconnectionstatechange = null;
-    for (const slot of link.slots) {
-      detach(slot);
-    }
-    link.slots.length = 0;
-    link.videoSlots.length = 0;
-    link.outlets.length = 0;
-    link.connection.close();
-  }
+  connection.roster.clear();
+  dropSfu(connection);
   const context = connection.context;
   connection.context = null;
   if (context !== null) {
@@ -1282,7 +1560,27 @@ export async function captureCamera(): Promise<MediaStream> {
 }
 
 export function carriesVideo(connection: VoiceConnection): boolean {
-  return !connection.closed && connection.sfu !== null;
+  if (connection.closed) {
+    return false;
+  }
+  if (connection.sfu !== null && connection.sfu.connection.connectionState === "connected") {
+    return true;
+  }
+  return relayReady(connection) && connection.relay?.video === true;
+}
+
+export function supportsVideo(connection: VoiceConnection): boolean {
+  return !connection.closed && (connection.sfu !== null || connection.relay?.video === true);
+}
+
+export function fallBackToRelay(connection: VoiceConnection): boolean {
+  if (connection.closed || connection.mode !== "sfu" || !relayReady(connection)) {
+    return false;
+  }
+  dropSfu(connection);
+  connection.direct = false;
+  assess(connection);
+  return true;
 }
 
 export async function publishVideo(
@@ -1291,9 +1589,13 @@ export async function publishVideo(
   track: MediaStreamTrack | null,
   profile: ShareProfile,
 ): Promise<boolean> {
-  const link = connection.sfu;
-  if (link === null || connection.closed) {
+  if (connection.closed) {
     return false;
+  }
+  const relayed = connection.relay?.publish(source, track) === true;
+  const link = connection.sfu;
+  if (link === null) {
+    return relayed;
   }
   let outlet = link.outlets.find((candidate) => candidate.source === source);
   if (outlet === undefined) {
@@ -1326,38 +1628,48 @@ export function watchVideo(
   source: VideoSource,
   quality: StreamQuality,
 ): MediaStream | null {
-  const link = connection.sfu;
-  if (link === null || connection.closed || userId === connection.selfId) {
+  if (connection.closed || userId === connection.selfId) {
     return null;
   }
-  let slot = link.videoSlots.find((candidate) => watches(candidate.watch, userId, source));
-  if (slot === undefined) {
-    slot = link.videoSlots.find((candidate) => candidate.watch === null);
-    if (slot === undefined) {
-      slot = videoSlot(link);
-      link.renegotiate = true;
-    }
-    slot.sample = null;
+  let viewing = connection.viewings.find((candidate) => watches(candidate, userId, source));
+  if (viewing === undefined) {
+    viewing = { userId, source, quality, route: null };
+    connection.viewings.push(viewing);
   }
-  slot.watch = { userId, source, quality };
-  void scheduleSync(connection, link);
-  return slot.stream;
+  viewing.quality = quality;
+  const route = routeOf(connection, userId);
+  const link = connection.sfu;
+  if (viewing.route !== route) {
+    setRoute(connection, viewing, route);
+  } else if (route === "sfu" && link !== null) {
+    const slot = link.videoSlots.find((candidate) => watches(candidate.watch, userId, source));
+    if (slot !== undefined) {
+      slot.watch = { userId, source, quality };
+      void scheduleSync(connection, link);
+    }
+  }
+  const stream = viewingStream(connection, viewing);
+  if (stream === null) {
+    forgetViewing(connection, viewing);
+  }
+  return stream;
+}
+
+function forgetViewing(connection: VoiceConnection, viewing: Viewing): void {
+  connection.viewings = connection.viewings.filter((candidate) => candidate !== viewing);
+  setRoute(connection, viewing, null);
 }
 
 export function unwatchVideo(connection: VoiceConnection, userId: Id, source: VideoSource): void {
-  const link = connection.sfu;
-  if (link === null) {
-    return;
+  const viewing = connection.viewings.find((candidate) => watches(candidate, userId, source));
+  if (viewing !== undefined) {
+    forgetViewing(connection, viewing);
   }
-  const slot = link.videoSlots.find((candidate) => watches(candidate.watch, userId, source));
-  if (slot === undefined) {
-    return;
-  }
-  slot.watch = null;
-  slot.sample = null;
-  if (!connection.closed) {
-    void scheduleSync(connection, link);
-  }
+}
+
+export function watchedStream(connection: VoiceConnection, userId: Id, source: VideoSource): MediaStream | null {
+  const viewing = connection.viewings.find((candidate) => watches(candidate, userId, source));
+  return viewing === undefined || connection.closed ? null : viewingStream(connection, viewing);
 }
 
 function kbpsSince(previous: ByteSample | undefined | null, bytes: number, at: number): number | null {
@@ -1372,8 +1684,19 @@ export async function readVideoStats(
   userId: Id,
   source: VideoSource,
 ): Promise<VideoStats | null> {
+  const viewing = connection.viewings.find((candidate) => watches(candidate, userId, source));
+  if (viewing === undefined || connection.closed) {
+    return null;
+  }
+  if (viewing.route === "relay") {
+    const flow = connection.relay?.videoStats(userId, source) ?? null;
+    if (flow === null) {
+      return null;
+    }
+    return { width: flow.width, height: flow.height, fps: flow.fps, kbps: flow.kbps, framesDecoded: flow.frames };
+  }
   const slot = connection.sfu?.videoSlots.find((candidate) => watches(candidate.watch, userId, source));
-  if (slot === undefined || connection.closed) {
+  if (slot === undefined) {
     return null;
   }
   const report = await slot.transceiver.receiver.getStats();
@@ -1401,9 +1724,16 @@ export async function readPublishStats(
   connection: VoiceConnection,
   source: VideoSource,
 ): Promise<LayerStats[]> {
-  const outlet = connection.sfu?.outlets.find((candidate) => candidate.source === source);
-  if (outlet === undefined || connection.closed) {
+  if (connection.closed) {
     return [];
+  }
+  const outlet = connection.sfu?.outlets.find((candidate) => candidate.source === source);
+  if (outlet === undefined) {
+    const flow = connection.relay?.publishStats(source) ?? null;
+    if (flow === null) {
+      return [];
+    }
+    return [{ rid: null, width: flow.width, height: flow.height, fps: flow.fps, kbps: flow.kbps, active: true }];
   }
   const report = await outlet.transceiver.sender.getStats();
   const layers: LayerStats[] = [];

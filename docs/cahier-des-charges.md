@@ -236,7 +236,7 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 
 | Id | Exigence | Prio | État |
 | --- | --- | --- | --- |
-| F-STREAM-01 | Partage d’un écran ou d’une fenêtre en 720p30 vers un salon vocal, par le SFU. | P1 | Fait (J4 : publication simulcast vers `rcord-voice`, permission `STREAM` vérifiée, trames 720p décodées dans Chrome contre les vrais exécutables, à 19 ou 20 i/s avec la source factice de Chrome sans interface : 30 i/s jamais mesuré ; jamais essayé sur le Pi, entre deux machines ni sur un vrai réseau ; en repli pair-à-pair, la vidéo n’est pas transmise) |
+| F-STREAM-01 | Partage d’un écran ou d’une fenêtre en 720p30 vers un salon vocal, par le SFU. | P1 | Fait (J4 : publication simulcast vers `rcord-voice`, permission `STREAM` vérifiée, trames 720p décodées dans Chrome contre les vrais exécutables, à 19 ou 20 i/s avec la source factice de Chrome sans interface : 30 i/s jamais mesuré ; jamais essayé sur le Pi, entre deux machines ni sur un vrai réseau ; en repli pair-à-pair, la vidéo passe depuis la refonte par le relais WebSocket du serveur, en une seule qualité) |
 | F-STREAM-02 | Spectateurs : choisir quel partage regarder, plein écran, plusieurs partages simultanés dans un salon. | P1 | Fait (J4 : abonnement sélectif par le SFU, vue principale et vignettes, plein écran, arrêt immédiat de la réception, deux partages simultanés vérifiés dans Chrome et par `e2e_stream_sfu`) |
 | F-STREAM-03 | 1080p30 à 6 Mbit/s avec simulcast (2 ou 3 couches) et contrôle de congestion (TWCC, NACK, PLI). | P2 | Partiel (J4 : trois couches simulcast, choix 720p, 1080p ou auto, PLI et retransmission NACK vérifiés par les tests, 1920×1080 décodé dans Chrome, estimation TWCC de str0m utilisée pour le choix automatique ; 6 Mbit/s n’est qu’un plafond configuré, jamais atteint avec les sources factices (moins de 1 Mbit/s mesuré), et 30 i/s jamais mesuré ; l’analyseur TWCC brut de `twcc.rs` reste sans appelant en production) |
 | F-STREAM-04 | Caméra. | P2 | Fait (J4 : caméra 720p en simulcast par le SFU, permission `STREAM`, badge `CAM`, vérifiée dans Chrome avec la caméra factice) |
@@ -305,7 +305,7 @@ Un serveur exposé sur Internet depuis un réseau domestique est durci dès la v
 
 | Id | Exigence | État |
 | --- | --- | --- |
-| N-SEC-01 | TLS 1.3 sur l’API et le gateway (Caddy et Let’s Encrypt) ; DTLS-SRTP sur tout le média, y compris par le SFU. | Partiel (DTLS-SRTP sur tout le média depuis J3 ; Caddyfile en TLS 1.3 seul écrit en J6, jamais déployé) |
+| N-SEC-01 | TLS 1.3 sur l’API et le gateway (Caddy et Let’s Encrypt) ; DTLS-SRTP sur tout le média, y compris par le SFU. | Partiel (DTLS-SRTP sur tout le média WebRTC depuis J3 ; le média passé par le relais WebSocket de la refonte n’est protégé que par TLS ; Caddyfile en TLS 1.3 seul écrit en J6, jamais déployé) |
 | N-SEC-02 | Jetons de session stockés hachés en base ; sessions expirées purgées. | Fait (J6 : migration `0012`, seule l’empreinte SHA-256 du jeton est écrite (`token_hash`), les sessions en clair antérieures sont supprimées ; purge depuis J5 ; vérifié par `security_tests` et `e2e_security`) |
 | N-SEC-03 | Permissions vérifiées côté serveur pour chaque action ; une ressource inaccessible répond 404, une action interdite 403. | Fait |
 | N-SEC-04 | Validation de chaque champ ; taille maximale des messages et des trames ; noms de fichiers générés par le serveur. | Fait |

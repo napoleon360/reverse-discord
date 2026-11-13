@@ -23,6 +23,7 @@ pub const DEFAULT_GATEWAY_HEARTBEAT_MS: u64 = 45_000;
 pub const DEFAULT_GATEWAY_EVENT_BUFFER: usize = 1_024;
 pub const DEFAULT_ATTACHMENT_URL_TTL_SECS: u64 = 3_600;
 pub const DEFAULT_VOICE_CONTROL_ADDR: &str = "127.0.0.1:50001";
+pub const UI_INDEX_FILE: &str = "index.html";
 
 #[derive(Clone)]
 pub struct Config {
@@ -123,6 +124,7 @@ pub fn parse_voice_control_addr(raw: &str) -> anyhow::Result<Option<String>> {
 pub struct HttpPolicy {
     pub allowed_origins: AllowedOrigins,
     pub trusted_proxies: TrustedProxies,
+    pub ui_dir: Option<PathBuf>,
 }
 
 impl HttpPolicy {
@@ -130,8 +132,22 @@ impl HttpPolicy {
         Ok(Self {
             allowed_origins: AllowedOrigins::parse(&env_or("RCORD_ALLOWED_ORIGINS", ""))?,
             trusted_proxies: TrustedProxies::parse(&env_or("RCORD_TRUSTED_PROXIES", ""))?,
+            ui_dir: parse_ui_dir(&env_or("RCORD_UI_DIR", ""))?,
         })
     }
+}
+
+pub fn parse_ui_dir(raw: &str) -> anyhow::Result<Option<PathBuf>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let directory = PathBuf::from(trimmed);
+    anyhow::ensure!(
+        directory.join(UI_INDEX_FILE).is_file(),
+        "RCORD_UI_DIR must be empty or a directory that contains {UI_INDEX_FILE}, got {trimmed:?}"
+    );
+    Ok(Some(directory))
 }
 
 pub fn parse_stun_servers(raw: &str) -> anyhow::Result<Vec<String>> {
@@ -215,6 +231,23 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_interface_directory_must_hold_an_index_page() {
+        assert_eq!(parse_ui_dir("").expect("unset"), None);
+        assert_eq!(parse_ui_dir("   ").expect("blank"), None);
+        let directory = std::env::temp_dir().join(format!("rcord-ui-dir-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("directory");
+        let raw = directory.to_string_lossy().into_owned();
+        assert!(parse_ui_dir(&raw).is_err());
+        std::fs::write(directory.join(UI_INDEX_FILE), "<!doctype html>").expect("index");
+        assert_eq!(
+            parse_ui_dir(&format!("  {raw} ")).expect("with index"),
+            Some(directory.clone())
+        );
+        assert!(parse_ui_dir(&directory.join(UI_INDEX_FILE).to_string_lossy()).is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
 
     #[test]
     fn stun_servers_are_trimmed_and_validated() {

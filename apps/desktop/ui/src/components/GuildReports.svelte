@@ -4,6 +4,7 @@
   import type { Id, Report, ReportStatus } from "../lib/api";
   import { displayName, formatDate } from "../lib/format";
   import { app, findUser, loadGuildReports, setGuildReportStatus } from "../lib/store";
+  import Icon from "./Icon.svelte";
 
   const STATUS_LABELS: Record<ReportStatus, string> = {
     open: "Ouvert",
@@ -62,9 +63,9 @@
 
 <section class="tab" aria-label="Signalements du serveur">
   <div class="toolbar">
-    <label>
+    <label class="ui-form-label">
       Statut
-      <select data-testid="report-filter-status" value={statusFilter} onchange={chooseStatus}>
+      <select class="ui-field" data-testid="report-filter-status" value={statusFilter} onchange={chooseStatus}>
         {#each REPORT_STATUSES as status (status)}
           <option value={status}>{FILTER_LABELS[status]}</option>
         {/each}
@@ -73,7 +74,7 @@
     </label>
     <button
       type="button"
-      class="secondary"
+      class="button-quiet"
       disabled={queue?.loading}
       onclick={() => void loadGuildReports(queue?.status ?? "open")}
     >
@@ -81,7 +82,7 @@
     </button>
   </div>
   {#if queue?.error}
-    <p class="error" role="alert">{queue.error}</p>
+    <p class="ui-alert danger" role="alert">{queue.error}</p>
   {/if}
   <ul class="rows">
     {#each queue?.reports ?? [] as report (report.id)}
@@ -116,6 +117,7 @@
         <span class="actions">
           {#if report.status !== "resolved"}
             <button
+              class="button-quiet ui-compact"
               type="button"
               data-testid={`report-resolve-${report.id}`}
               disabled={busyId !== null}
@@ -127,7 +129,7 @@
           {#if report.status !== "dismissed"}
             <button
               type="button"
-              class="secondary"
+              class="button-quiet"
               data-testid={`report-dismiss-${report.id}`}
               disabled={busyId !== null}
               onclick={() => void update(report, "dismissed")}
@@ -138,7 +140,7 @@
           {#if report.status !== "open"}
             <button
               type="button"
-              class="secondary"
+              class="button-quiet"
               data-testid={`report-reopen-${report.id}`}
               disabled={busyId !== null}
               onclick={() => void update(report, "open")}
@@ -157,46 +159,10 @@
 </section>
 
 <style>
-  .tab {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
   .toolbar {
     display: flex;
     align-items: flex-end;
     gap: 8px;
-  }
-  label {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 4px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-  }
-  select {
-    padding: 8px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--bg-tertiary);
-    color: var(--text-strong);
-  }
-  button {
-    padding: 6px 12px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--text-on-accent);
-    font-size: 0.8125rem;
-    cursor: pointer;
-  }
-  button.secondary {
-    background: var(--button-secondary-bg);
-  }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
   }
   .rows {
     display: flex;
@@ -206,37 +172,10 @@
     padding: 0;
     list-style: none;
   }
-  .rows li {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 8px;
-    border-radius: 6px;
-    background: var(--bg-secondary);
-    font-size: 0.8125rem;
-  }
-  .rows li.empty {
-    background: transparent;
-    color: var(--text-faint);
-  }
   .headline {
     display: flex;
     justify-content: space-between;
     gap: 8px;
-  }
-  .status {
-    flex: none;
-    padding: 1px 8px;
-    border-radius: 8px;
-    background: var(--button-secondary-bg);
-    color: var(--text-on-accent);
-    font-size: 0.6875rem;
-  }
-  .status.open {
-    background: var(--danger);
-  }
-  .status.resolved {
-    background: var(--success);
   }
   .detail {
     color: var(--text-faint);
@@ -252,14 +191,67 @@
   .reason {
     overflow-wrap: anywhere;
   }
+  .tab {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .rows {
+    gap: 6px;
+  }
+  .rows > li {
+    padding: 10px 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background-color: var(--surface-inset);
+    transition: border-color var(--transition);
+  }
+  .rows > li:hover {
+    border-color: var(--border-strong);
+  }
+  .rows > li.empty {
+    padding: 20px 12px;
+    border-color: transparent;
+    background-color: transparent;
+    text-align: center;
+  }
+  .error {
+    color: var(--text-danger);
+  }
+  .toolbar > label {
+    flex: 1 1 180px;
+  }
+  .status {
+    flex: none;
+    padding: 1px 9px;
+    border-radius: var(--radius-pill);
+    background-color: var(--bg-selected);
+    color: var(--text-normal);
+    font-size: 0.6875rem;
+    font-weight: 700;
+  }
+  .status.open {
+    background-color: var(--bg-danger-soft);
+    color: var(--text-danger);
+  }
+  .status.resolved {
+    background-color: var(--bg-success-soft);
+    color: var(--text-success);
+  }
+  blockquote {
+    border-left-color: var(--brand);
+    border-radius: 2px;
+    background-color: var(--surface-raised);
+  }
+  .rows > li {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 0.8125rem;
+  }
   .actions {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-  }
-  .error {
-    margin: 0;
-    color: var(--text-danger);
-    font-size: 0.8125rem;
   }
 </style>

@@ -3,7 +3,6 @@
   import { fade, fly } from "svelte/transition";
   import { focusTrap } from "./lib/a11y";
   import type { Id, SearchSort } from "./lib/api";
-  import { accentColor, avatarSource, displayName, initials } from "./lib/format";
   import {
     app,
     clearError,
@@ -11,55 +10,55 @@
     closePins,
     closeProfile,
     closeSearch,
-    findUser,
     jumpToMessage,
+    loadInstance,
     openOverwriteEditor,
     openPins,
-    openProfile,
+    restoreSession,
     runSearch,
     scopeMuted,
     searchMore,
   } from "./lib/store";
-  import AccountSettings from "./components/AccountSettings.svelte";
-  import AdminPanel from "./components/AdminPanel.svelte";
+  import { voiceJoining } from "./lib/voiceDock";
+  import ChannelCreate from "./components/ChannelCreate.svelte";
   import ChannelList from "./components/ChannelList.svelte";
-  import ChannelPermissions from "./components/ChannelPermissions.svelte";
   import ConnectionBanner from "./components/ConnectionBanner.svelte";
   import DmView from "./components/DmView.svelte";
   import GuildMessage from "./components/GuildMessage.svelte";
-  import GuildSettings from "./components/GuildSettings.svelte";
+  import Icon from "./components/Icon.svelte";
+  import LoginScreen from "./components/LoginScreen.svelte";
   import MemberList from "./components/MemberList.svelte";
   import MessageInput from "./components/MessageInput.svelte";
   import MessageList from "./components/MessageList.svelte";
   import NotificationSettings from "./components/NotificationSettings.svelte";
   import PrivacyNotice from "./components/PrivacyNotice.svelte";
   import ReportDialog from "./components/ReportDialog.svelte";
-  import RoleManager from "./components/RoleManager.svelte";
-  import ScreenShare from "./components/ScreenShare.svelte";
   import StreamViewer from "./components/StreamViewer.svelte";
   import ServerList from "./components/ServerList.svelte";
-  import Settings from "./components/Settings.svelte";
   import Shortcuts from "./components/Shortcuts.svelte";
   import TypingBar from "./components/TypingBar.svelte";
+  import UserBar from "./components/UserBar.svelte";
   import UserPopover from "./components/UserPopover.svelte";
-  import VoicePanel from "./components/VoicePanel.svelte";
-
-  type VoiceMember = {
-    id: Id;
-    name: string;
-    picture: string | null;
-    muted: boolean;
-    deafened: boolean;
-    streaming: boolean;
-    video: boolean;
-    speaking: boolean;
-  };
+  import VoiceDock from "./components/VoiceDock.svelte";
 
   type NotificationTarget = { scope: "guild" | "channel"; id: Id };
 
   type AccountTab = "account" | "security" | "appearance" | "notifications" | "voice";
 
   type PrivacyView = { serverUrl: string; returnTab: AccountTab | null };
+
+  type ChannelDraft = { parentId: Id | null };
+
+  const MOBILE_QUERY = "(max-width: 767px)";
+  const DM_DRAWER_ID = "dm-drawer";
+  const DOCK_GAP = 16;
+  const WARM_DELAY_MS = 1200;
+
+  const loadAccount = () => import("./components/AccountSettings.svelte");
+  const loadGuildSettings = () => import("./components/GuildSettings.svelte");
+  const loadRoles = () => import("./components/RoleManager.svelte");
+  const loadPermissions = () => import("./components/ChannelPermissions.svelte");
+  const loadAdmin = () => import("./components/AdminPanel.svelte");
 
   let privacy = $state<PrivacyView | null>(null);
   let rolesOpen = $state(false);
@@ -70,17 +69,26 @@
   let notificationTarget = $state<NotificationTarget | null>(null);
   let query = $state("");
   let sort = $state<SearchSort>("relevance");
-  let mobile = $state(false);
+  let channelDraft = $state<ChannelDraft | null>(null);
+  let mobile = $state(window.matchMedia(MOBILE_QUERY).matches);
   let navOpen = $state(false);
   let membersOpen = $state(false);
   let navToggle = $state<HTMLButtonElement | null>(null);
   let membersToggle = $state<HTMLButtonElement | null>(null);
+  let dockHeight = $state(0);
 
-  const MOBILE_QUERY = "(max-width: 767px)";
-  const DM_DRAWER_ID = "dm-drawer";
+  void restoreSession();
 
   const homeMode = $derived($app.mode === "home");
   const signedOut = $derived($app.user === null);
+  const serverUrl = $derived($app.baseUrl);
+  const voiceActive = $derived(
+    $app.voice.connected || $app.voice.mode !== null || $voiceJoining !== null,
+  );
+  const voiceListed = $derived(
+    !homeMode && $app.channels.some((entry) => entry.id === $app.voice.channelId),
+  );
+  const dockSpace = $derived(mobile || signedOut ? "0px" : `${dockHeight + DOCK_GAP}px`);
 
   $effect(() => {
     if (signedOut) {
@@ -89,8 +97,33 @@
       navOpen = false;
       membersOpen = false;
       notificationTarget = null;
+      channelDraft = null;
     }
   });
+
+  $effect(() => {
+    if (signedOut) {
+      void loadInstance(serverUrl);
+    }
+  });
+
+  const warmAdmin = $derived(!signedOut && $app.isInstanceAdmin);
+
+  $effect(() => {
+    if (signedOut) {
+      return;
+    }
+    const admin = warmAdmin;
+    const timer = setTimeout(() => {
+      const pending: Promise<unknown>[] = [loadAccount(), loadGuildSettings(), loadRoles(), loadPermissions()];
+      if (admin) {
+        pending.push(loadAdmin());
+      }
+      void Promise.allSettled(pending);
+    }, WARM_DELAY_MS);
+    return () => clearTimeout(timer);
+  });
+
   const channel = $derived(
     $app.channels.find((entry) => entry.id === $app.activeChannelId) ?? null,
   );
@@ -207,28 +240,6 @@
       closeDrawers();
     }
   }
-  const voiceMembers = $derived.by((): Map<Id, VoiceMember[]> => {
-    const grouped = new Map<Id, VoiceMember[]>();
-    for (const [userId, presence] of Object.entries($app.voiceStates)) {
-      const user = findUser($app, userId);
-      const listed = grouped.get(presence.channelId) ?? [];
-      listed.push({
-        id: userId,
-        name: displayName(user, userId),
-        picture: avatarSource(user?.avatar_url),
-        muted: presence.muted || presence.serverMuted,
-        deafened: presence.deafened || presence.serverDeafened,
-        streaming: presence.streaming,
-        video: presence.video,
-        speaking: $app.speaking[userId] === true && !presence.muted && !presence.serverMuted,
-      });
-      grouped.set(presence.channelId, listed);
-    }
-    for (const listed of grouped.values()) {
-      listed.sort((left, right) => left.name.localeCompare(right.name));
-    }
-    return grouped;
-  });
 
   function channelName(channelId: Id): string {
     return $app.channels.find((entry) => entry.id === channelId)?.name ?? "salon inconnu";
@@ -263,57 +274,35 @@
   }
 </script>
 
-{#snippet voiceParticipants(channelId: Id)}
-  {@const listed = voiceMembers.get(channelId) ?? []}
-  {#if listed.length > 0}
-    <ul class="voice-members">
-      {#each listed as member (member.id)}
-        <li>
-          <button
-            type="button"
-            class="voice-member"
-            aria-label={`${member.name}${member.speaking ? ", en train de parler" : ""}${member.streaming ? ", partage son écran" : ""}${member.video ? ", caméra allumée" : ""}`}
-            onclick={(event) => openProfile(member.id, event.clientX, event.clientY)}
-          >
-            <span
-              class="voice-avatar"
-              class:speaking={member.speaking}
-              style:background={member.picture === null ? accentColor(member.id) : undefined}
-            >
-              {#if member.picture}
-                <img src={member.picture} alt="" loading="lazy" referrerpolicy="no-referrer" />
-              {:else}
-                {initials(member.name)}
-              {/if}
-            </span>
-            <span class="voice-name" class:speaking={member.speaking}>{member.name}</span>
-            {#if member.streaming}
-              <span class="live">EN DIRECT</span>
-            {/if}
-            {#if member.video}
-              <span class="live camera">CAMÉRA</span>
-            {/if}
-            {#if member.muted}
-              <span class="voice-flag" title="Micro coupé">🔇</span>
-            {/if}
-            {#if member.deafened}
-              <span class="voice-flag" title="Sourdine">🎧</span>
-            {/if}
-          </button>
-        </li>
-      {/each}
-    </ul>
+{#snippet dock()}
+  {#if voiceActive}
+    <VoiceDock roster={!voiceListed} onvoicesettings={() => openAccount("voice")} />
   {/if}
+  <UserBar
+    audio={!voiceActive}
+    onaccount={() => openAccount("account")}
+    onadmin={() => (adminOpen = true)}
+  />
+{/snippet}
+
+{#snippet loadFailure(dismiss: () => void)}
+  <p class="load-failure" role="alert">
+    <Icon name="alert" size={16} />
+    <span>Cette fenêtre n'a pas pu être chargée : vérifiez la connexion au serveur, puis réessayez.</span>
+    <button type="button" class="button-quiet ui-compact" onclick={dismiss}>Fermer</button>
+  </p>
 {/snippet}
 
 <svelte:window onkeydown={onWindowKey} />
 
-<main class="shell" class:home={homeMode} class:signed-out={signedOut}>
-  {#if !signedOut}
+<main class="shell" class:home={homeMode} class:signed-out={signedOut} style:--dock-space={dockSpace}>
+  {#if signedOut}
+    <LoginScreen onprivacy={openPrivacy} />
+  {:else}
     <header class="mobile-bar">
       <button
         type="button"
-        class="drawer-toggle"
+        class="icon-button drawer-toggle"
         aria-label="Ouvrir la navigation"
         aria-expanded={navOpen}
         aria-controls={homeMode ? `nav-drawer ${DM_DRAWER_ID}` : "nav-drawer"}
@@ -321,12 +310,12 @@
         bind:this={navToggle}
         onclick={toggleNav}
       >
-        ☰
+        <Icon name="menu" size={22} />
       </button>
       <p class="mobile-title">{mobileTitle}</p>
       <button
         type="button"
-        class="drawer-toggle"
+        class="icon-button drawer-toggle"
         aria-label={homeMode ? "Afficher le panneau du compte" : "Afficher les membres"}
         aria-expanded={membersOpen}
         aria-controls="members-drawer"
@@ -334,218 +323,260 @@
         bind:this={membersToggle}
         onclick={toggleMembers}
       >
-        👥
+        <Icon name={homeMode ? "user" : "users"} size={22} />
       </button>
     </header>
-  {/if}
 
-  {#if mobile && !membersOpen && $app.user !== null && $app.error}
-    <p class="mobile-error" role="alert" data-testid="app-error-banner">
-      <span>{$app.error}</span>
-      <button type="button" onclick={clearError}>Fermer</button>
-    </p>
-  {/if}
-
-  <div
-    class="nav"
-    class:open={navOpen}
-    id="nav-drawer"
-    data-testid="nav-drawer"
-    use:focusTrap={{ active: mobile && navOpen, restore: () => navToggle, extra: dmDrawer }}
-  >
-    <ServerList />
-    {#if !homeMode}
-      <ChannelList
-        participants={voiceParticipants}
-        onroles={() => (rolesOpen = true)}
-        onsettings={() => (settingsOpen = true)}
-        onpermissions={(channelId) => void openOverwriteEditor(channelId)}
-        onnavigate={onNavigate}
-        onnotifications={openGuildNotifications}
-      />
+    {#if mobile && !membersOpen && $app.error}
+      <p class="mobile-error" role="alert" data-testid="app-error-banner">
+        <span>{$app.error}</span>
+        <button type="button" onclick={clearError}>Fermer</button>
+      </p>
     {/if}
-  </div>
 
-  {#if homeMode}
-    <div class="stage" in:fade={{ duration: 160 }}>
-      <DmView drawerId={DM_DRAWER_ID} drawerOpen={mobile && navOpen} onnavigate={onNavigate} />
+    <div
+      class="nav"
+      class:open={navOpen}
+      id="nav-drawer"
+      data-testid="nav-drawer"
+      use:focusTrap={{ active: mobile && navOpen, restore: () => navToggle, extra: dmDrawer }}
+    >
+      <ServerList />
+      {#if !homeMode}
+        <ChannelList
+          onroles={() => (rolesOpen = true)}
+          onsettings={() => (settingsOpen = true)}
+          onpermissions={(channelId) => void openOverwriteEditor(channelId)}
+          onnavigate={onNavigate}
+          onnotifications={openGuildNotifications}
+          oncreate={(parentId) => (channelDraft = { parentId })}
+        />
+      {/if}
     </div>
-  {:else}
-    <div class="stage guild" in:fade={{ duration: 160 }}>
-      <section class="chat">
-        <header class="chat-header">
-          <h2>{channel ? `# ${channel.name}` : "Aucun salon"}</h2>
-          <form class="search" role="search" onsubmit={submitSearch}>
-            <input
-              type="search"
-              bind:value={query}
-              maxlength="256"
-              placeholder="Rechercher dans le serveur"
-              aria-label="Rechercher dans les messages du serveur"
-              disabled={$app.activeGuildId === null}
-            />
-            <button type="submit" disabled={query.trim() === "" || $app.activeGuildId === null}>
-              Rechercher
-            </button>
-          </form>
-          <button
-            type="button"
-            class="header-button"
-            aria-pressed={$app.pinsOpen}
-            disabled={channel === null}
-            onclick={togglePins}
-          >
-            📌 Épinglés
-          </button>
-          <button
-            type="button"
-            class="header-button"
-            title="Notifications du salon"
-            aria-label={channel === null
-              ? "Notifications du salon"
-              : `Notifications du salon ${channel.name}${channelMuted ? ", en sourdine" : ""}`}
-            data-testid="open-channel-notifications"
-            disabled={channel === null}
-            onclick={openChannelNotifications}
-          >
-            {channelMuted ? "🔕" : "🔔"}
-          </button>
-        </header>
 
-        <StreamViewer />
+    {#if !mobile}
+      <div class="dock ui-glass" bind:clientHeight={dockHeight}>
+        {@render dock()}
+      </div>
+    {/if}
 
-        <div class="chat-body">
-          <div class="conversation">
-            <MessageList />
-            <TypingBar conversationId={$app.activeChannelId} />
-            <MessageInput />
-          </div>
-
-          {#if $app.search.open}
-            <aside class="drawer" aria-label="Résultats de recherche" transition:fly={{ x: 24, duration: 160 }}>
-              <header>
-                <h3>
-                  {$app.search.loading && $app.search.hits.length === 0
-                    ? "Recherche…"
-                    : `${$app.search.total} résultat${$app.search.total > 1 ? "s" : ""}`}
-                </h3>
-                <button type="button" class="close" aria-label="Fermer la recherche" onclick={dismissSearch}>
-                  ✕
-                </button>
-              </header>
-              <p class="query">« {$app.search.query} »</p>
-              <div class="sort" role="group" aria-label="Trier les résultats">
-                <button
-                  type="button"
-                  class:active={$app.search.sort === "relevance"}
-                  aria-pressed={$app.search.sort === "relevance"}
-                  onclick={() => changeSort("relevance")}
-                >
-                  Pertinence
-                </button>
-                <button
-                  type="button"
-                  class:active={$app.search.sort === "date"}
-                  aria-pressed={$app.search.sort === "date"}
-                  onclick={() => changeSort("date")}
-                >
-                  Plus récents
-                </button>
-              </div>
-              <ul class="results">
-                {#each $app.search.hits as hit (hit.message.id)}
-                  <li>
-                    <div class="result-meta">
-                      <span># {channelName(hit.message.channel_id)}</span>
-                      <button
-                        type="button"
-                        onclick={() => void jumpToMessage(hit.message.channel_id, hit.message.id)}
-                      >
-                        Aller au message
-                      </button>
-                    </div>
-                    <GuildMessage message={hit.message} interactive={false} />
-                  </li>
-                {:else}
-                  {#if !$app.search.loading}
-                    <li class="empty">Aucun message ne correspond à cette recherche.</li>
-                  {/if}
-                {/each}
-              </ul>
-              {#if $app.search.hits.length < $app.search.total}
-                <button
-                  type="button"
-                  class="more"
-                  disabled={$app.search.loading}
-                  onclick={() => void searchMore()}
-                >
-                  {$app.search.loading ? "Chargement…" : "Afficher plus de résultats"}
-                </button>
+    {#if homeMode}
+      <div class="stage" in:fade={{ duration: 150 }}>
+        <DmView drawerId={DM_DRAWER_ID} drawerOpen={mobile && navOpen} onnavigate={onNavigate} />
+      </div>
+    {:else}
+      <div class="stage guild" in:fade={{ duration: 150 }}>
+        <section class="chat">
+          <header class="chat-header ui-glass">
+            <h2>
+              {#if channel}
+                <span class="sigil" aria-hidden="true"><Icon name="hash" size={20} /></span><span class="sr-only"
+                  >{"# "}</span
+                >{channel.name}
+              {:else}
+                Aucun salon
               {/if}
-            </aside>
-          {:else if $app.pinsOpen}
-            <aside class="drawer" aria-label="Messages épinglés" transition:fly={{ x: 24, duration: 160 }}>
-              <header>
-                <h3>Messages épinglés</h3>
-                <button type="button" class="close" aria-label="Fermer les messages épinglés" onclick={closePins}>
-                  ✕
-                </button>
-              </header>
-              <ul class="results">
-                {#each $app.pins as message (message.id)}
-                  <li>
-                    <div class="result-meta">
-                      <span>📌 # {channelName(message.channel_id)}</span>
-                      <button
-                        type="button"
-                        onclick={() => void jumpToMessage(message.channel_id, message.id)}
-                      >
-                        Aller au message
-                      </button>
-                    </div>
-                    <GuildMessage {message} interactive={false} />
-                  </li>
-                {:else}
-                  <li class="empty">Aucun message épinglé dans ce salon.</li>
-                {/each}
-              </ul>
-            </aside>
-          {/if}
-        </div>
-      </section>
-    </div>
-  {/if}
+            </h2>
+            <form class="search" role="search" onsubmit={submitSearch}>
+              <input
+                type="search"
+                bind:value={query}
+                maxlength="256"
+                placeholder="Rechercher dans le serveur"
+                aria-label="Rechercher dans les messages du serveur"
+                aria-keyshortcuts="Control+F"
+                disabled={$app.activeGuildId === null}
+              />
+              {#if query === ""}
+                <kbd class="shortcut" aria-hidden="true">Ctrl F</kbd>
+              {/if}
+              <button
+                type="submit"
+                title="Rechercher"
+                disabled={query.trim() === "" || $app.activeGuildId === null}
+              >
+                <Icon name="search" size={16} />
+                <span class="sr-only">Rechercher</span>
+              </button>
+            </form>
+            <button
+              type="button"
+              class="icon-button header-button"
+              title="Messages épinglés"
+              aria-label="Messages épinglés"
+              aria-pressed={$app.pinsOpen}
+              disabled={channel === null}
+              onclick={togglePins}
+            >
+              <Icon name="pin" size={18} />
+            </button>
+            <button
+              type="button"
+              class="icon-button header-button"
+              class:muted={channelMuted}
+              title="Notifications du salon"
+              aria-label={channel === null
+                ? "Notifications du salon"
+                : `Notifications du salon ${channel.name}${channelMuted ? ", en sourdine" : ""}`}
+              data-testid="open-channel-notifications"
+              disabled={channel === null}
+              onclick={openChannelNotifications}
+            >
+              <Icon name={channelMuted ? "bell-off" : "bell"} size={18} />
+            </button>
+          </header>
 
-  <aside
-    class="side"
-    class:open={membersOpen}
-    id="members-drawer"
-    data-testid="members-drawer"
-    aria-label={homeMode ? "Panneau du compte" : "Membres et compte"}
-    use:focusTrap={{ active: mobile && membersOpen, restore: () => membersToggle }}
-  >
-    {#if !homeMode}
-      <MemberList />
+          <StreamViewer />
+
+          <div class="chat-body">
+            <div class="conversation">
+              <MessageList />
+              <TypingBar conversationId={$app.activeChannelId} />
+              <MessageInput />
+            </div>
+
+            {#if $app.search.open}
+              <aside class="drawer ui-glass" aria-label="Résultats de recherche" transition:fly={{ x: 24, duration: 160 }}>
+                <header>
+                  <span class="drawer-mark" aria-hidden="true"><Icon name="search" size={16} /></span>
+                  <h3>
+                    {$app.search.loading && $app.search.hits.length === 0
+                      ? "Recherche…"
+                      : `${$app.search.total} résultat${$app.search.total > 1 ? "s" : ""}`}
+                  </h3>
+                  <button
+                    type="button"
+                    class="icon-button close"
+                    title="Fermer"
+                    aria-label="Fermer la recherche"
+                    onclick={dismissSearch}
+                  >
+                    <Icon name="close" size={16} />
+                  </button>
+                </header>
+                <p class="query">« {$app.search.query} »</p>
+                <div class="sort" role="group" aria-label="Trier les résultats">
+                  <button
+                    type="button"
+                    class:active={$app.search.sort === "relevance"}
+                    aria-pressed={$app.search.sort === "relevance"}
+                    onclick={() => changeSort("relevance")}
+                  >
+                    Pertinence
+                  </button>
+                  <button
+                    type="button"
+                    class:active={$app.search.sort === "date"}
+                    aria-pressed={$app.search.sort === "date"}
+                    onclick={() => changeSort("date")}
+                  >
+                    Plus récents
+                  </button>
+                </div>
+                <ul class="results">
+                  {#each $app.search.hits as hit (hit.message.id)}
+                    <li>
+                      <div class="result-meta">
+                        <span class="origin"><Icon name="hash" size={12} />{channelName(hit.message.channel_id)}</span>
+                        <button
+                          type="button"
+                          class="jump"
+                          onclick={() => void jumpToMessage(hit.message.channel_id, hit.message.id)}
+                        >
+                          Aller au message
+                        </button>
+                      </div>
+                      <GuildMessage message={hit.message} interactive={false} />
+                    </li>
+                  {:else}
+                    {#if !$app.search.loading}
+                      <li class="empty">Aucun message ne correspond à cette recherche.</li>
+                    {/if}
+                  {/each}
+                </ul>
+                {#if $app.search.hits.length < $app.search.total}
+                  <button
+                    type="button"
+                    class="button-quiet more"
+                    disabled={$app.search.loading}
+                    onclick={() => void searchMore()}
+                  >
+                    {$app.search.loading ? "Chargement…" : "Afficher plus de résultats"}
+                  </button>
+                {/if}
+              </aside>
+            {:else if $app.pinsOpen}
+              <aside class="drawer ui-glass" aria-label="Messages épinglés" transition:fly={{ x: 24, duration: 160 }}>
+                <header>
+                  <span class="drawer-mark" aria-hidden="true"><Icon name="pin" size={16} /></span>
+                  <h3>Messages épinglés</h3>
+                  <button
+                    type="button"
+                    class="icon-button close"
+                    title="Fermer"
+                    aria-label="Fermer les messages épinglés"
+                    onclick={closePins}
+                  >
+                    <Icon name="close" size={16} />
+                  </button>
+                </header>
+                <ul class="results">
+                  {#each $app.pins as message (message.id)}
+                    <li>
+                      <div class="result-meta">
+                        <span class="origin"><Icon name="pin" size={12} />{channelName(message.channel_id)}</span>
+                        <button
+                          type="button"
+                          class="jump"
+                          onclick={() => void jumpToMessage(message.channel_id, message.id)}
+                        >
+                          Aller au message
+                        </button>
+                      </div>
+                      <GuildMessage {message} interactive={false} />
+                    </li>
+                  {:else}
+                    <li class="empty">Aucun message épinglé dans ce salon.</li>
+                  {/each}
+                </ul>
+              </aside>
+            {/if}
+          </div>
+        </section>
+      </div>
     {/if}
-    <VoicePanel onvoicesettings={() => openAccount("voice")} />
-    <ScreenShare />
-    <Settings
-      onaccount={() => openAccount("account")}
-      onadmin={() => (adminOpen = true)}
-      onprivacy={openPrivacy}
-    />
-  </aside>
 
-  {#if drawerOpen}
-    <button
-      type="button"
-      class="scrim"
-      tabindex="-1"
-      aria-label="Fermer le panneau"
-      data-testid="drawer-scrim"
-      onclick={closeDrawers}
-      transition:fade={{ duration: 120 }}
-    ></button>
+    <aside
+      class="side"
+      class:open={membersOpen}
+      id="members-drawer"
+      data-testid="members-drawer"
+      aria-label={homeMode ? "Panneau du compte" : mobile ? "Membres et compte" : "Membres"}
+      use:focusTrap={{ active: mobile && membersOpen, restore: () => membersToggle }}
+    >
+      {#if !homeMode}
+        <div class="roster">
+          <MemberList />
+        </div>
+      {/if}
+      {#if mobile}
+        <div class="dock docked">
+          {@render dock()}
+        </div>
+      {/if}
+    </aside>
+
+    {#if drawerOpen}
+      <button
+        type="button"
+        class="scrim"
+        tabindex="-1"
+        aria-label="Fermer le panneau"
+        data-testid="drawer-scrim"
+        onclick={closeDrawers}
+        transition:fade={{ duration: 120 }}
+      ></button>
+    {/if}
   {/if}
 </main>
 
@@ -561,25 +592,45 @@
 {/if}
 
 {#if rolesOpen && !homeMode && $app.activeGuildId !== null}
-  <RoleManager onclose={() => (rolesOpen = false)} />
+  {#await loadRoles() then view}
+    <view.default onclose={() => (rolesOpen = false)} />
+  {:catch}
+    {@render loadFailure(() => (rolesOpen = false))}
+  {/await}
 {/if}
 
 {#if settingsOpen && !homeMode && $app.activeGuildId !== null}
-  <GuildSettings onclose={() => (settingsOpen = false)} />
+  {#await loadGuildSettings() then view}
+    <view.default onclose={() => (settingsOpen = false)} />
+  {:catch}
+    {@render loadFailure(() => (settingsOpen = false))}
+  {/await}
 {/if}
 
 {#if $app.overwriteEditor !== null && !homeMode && $app.activeGuildId !== null}
-  {#key $app.overwriteEditor.channelId}
-    <ChannelPermissions onclose={closeOverwriteEditor} />
-  {/key}
+  {#await loadPermissions() then view}
+    {#key $app.overwriteEditor?.channelId}
+      <view.default onclose={closeOverwriteEditor} />
+    {/key}
+  {:catch}
+    {@render loadFailure(closeOverwriteEditor)}
+  {/await}
+{/if}
+
+{#if channelDraft !== null && !homeMode && $app.activeGuildId !== null}
+  <ChannelCreate parentId={channelDraft.parentId} onclose={() => (channelDraft = null)} />
 {/if}
 
 {#if accountOpen && $app.user !== null}
-  <AccountSettings
-    initialTab={accountTab}
-    onclose={() => (accountOpen = false)}
-    onprivacy={openAccountPrivacy}
-  />
+  {#await loadAccount() then view}
+    <view.default
+      initialTab={accountTab}
+      onclose={() => (accountOpen = false)}
+      onprivacy={openAccountPrivacy}
+    />
+  {:catch}
+    {@render loadFailure(() => (accountOpen = false))}
+  {/await}
 {/if}
 
 {#if privacy !== null}
@@ -605,7 +656,11 @@
 <Shortcuts />
 
 {#if adminOpen && $app.user !== null && $app.isInstanceAdmin}
-  <AdminPanel onclose={() => (adminOpen = false)} />
+  {#await loadAdmin() then view}
+    <view.default onclose={() => (adminOpen = false)} />
+  {:catch}
+    {@render loadFailure(() => (adminOpen = false))}
+  {/await}
 {/if}
 
 {#if $app.reportTarget !== null && !homeMode}
@@ -613,24 +668,33 @@
 {/if}
 
 <style>
-  :global(html),
-  :global(body) {
-    height: 100%;
-  }
-  :global(body) {
+  .load-failure {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: min(420px, calc(100vw - 32px));
     margin: 0;
-    overflow: hidden;
-    font-family: system-ui, sans-serif;
-    background: var(--bg-tertiary);
+    padding: 10px 12px;
+    border: 1px solid var(--danger-line);
+    border-radius: var(--radius-lg);
+    background-color: var(--bg-danger-soft);
     color: var(--text-strong);
-  }
-  :global(#app) {
-    height: 100%;
+    font-size: 0.8125rem;
+    box-shadow: var(--shadow-lg);
   }
   .shell {
+    position: relative;
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) 240px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     height: 100vh;
+    background-color: var(--surface-rail);
+  }
+  .shell.signed-out {
+    display: block;
   }
   .mobile-bar,
   .mobile-error,
@@ -639,12 +703,29 @@
   }
   .nav {
     display: grid;
-    grid-template-columns: 72px 240px;
+    grid-template-columns: var(--rail-width) var(--sidebar-width);
     min-height: 0;
     height: 100vh;
   }
   .shell.home .nav {
-    grid-template-columns: 72px;
+    grid-template-columns: var(--rail-width);
+  }
+  .dock {
+    position: absolute;
+    bottom: 8px;
+    left: calc(var(--rail-width) + 8px);
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    width: calc(var(--sidebar-width) - 16px);
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
+  }
+  .dock :global(.voice) {
+    border-bottom: 1px solid var(--border-subtle);
   }
   .stage {
     min-width: 0;
@@ -656,60 +737,127 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .chat {
+    position: relative;
     display: flex;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
     border-left: 1px solid var(--border-subtle);
     border-right: 1px solid var(--border-subtle);
-    background: var(--bg-primary);
+    background-color: var(--bg-primary);
   }
   .chat-header {
+    position: relative;
+    z-index: 3;
     display: flex;
-    flex-wrap: wrap;
+    flex: none;
     align-items: center;
-    gap: 10px;
-    padding: 8px 16px;
-    border-bottom: 1px solid var(--border-subtle);
+    gap: 8px;
+    box-sizing: border-box;
+    min-height: var(--header-height);
+    margin: 8px 12px 0;
+    padding: 0 8px 0 14px;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
   }
   .chat-header h2 {
+    position: relative;
     flex: 1;
     min-width: 120px;
     margin: 0;
     overflow: hidden;
+    color: var(--text-strong);
     font-size: 1rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    line-height: 1.5;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .sigil {
+    display: inline-flex;
+    margin-right: 6px;
+    color: var(--text-faint);
+    vertical-align: -0.25em;
+  }
   .search {
     display: flex;
-    gap: 6px;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    box-sizing: border-box;
+    width: 288px;
+    height: 2.125rem;
+    padding: 0 3px 0 10px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-inset);
+    transition:
+      border-color var(--transition),
+      box-shadow var(--transition);
+  }
+  .search:hover {
+    border-color: var(--border-strong);
+  }
+  .search:focus-within {
+    border-color: var(--brand);
+    box-shadow: 0 0 0 3px var(--glow-brand);
   }
   .search input {
-    width: 220px;
-    padding: 6px 8px;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
     border: 0;
-    border-radius: 6px;
-    background: var(--bg-tertiary);
+    outline: none;
+    background-color: transparent;
     color: var(--text-strong);
   }
-  .search button,
-  .header-button,
-  .more,
-  .result-meta button {
-    padding: 6px 10px;
+  .shortcut {
+    flex: none;
+    padding: 1px 6px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-xs);
+    background-color: var(--bg-hover);
+    color: var(--text-faint);
+    font-family: var(--font-sans);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .search button {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
     border: 0;
-    border-radius: 6px;
-    background: var(--button-secondary-bg);
-    color: var(--text-on-accent);
-    font-size: 0.8125rem;
+    border-radius: var(--radius-sm);
+    background-color: transparent;
+    color: var(--text-muted);
     cursor: pointer;
+    transition:
+      background-color var(--transition),
+      color var(--transition);
+  }
+  .search button:hover:not(:disabled) {
+    background-color: var(--bg-selected);
+    color: var(--text-strong);
   }
   .header-button[aria-pressed="true"] {
-    background: var(--accent);
+    background-color: var(--bg-accent-soft);
+    color: var(--text-accent);
   }
-  button:disabled {
-    opacity: 0.5;
+  .header-button.muted {
+    color: var(--text-warning);
+  }
+  .chat button:disabled {
+    opacity: 0.45;
     cursor: default;
   }
   .chat-body {
@@ -728,33 +876,44 @@
     display: flex;
     flex: none;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
+    box-sizing: border-box;
     width: min(380px, 45%);
     min-height: 0;
+    margin: 8px 12px 12px 0;
     padding: 12px 0;
     overflow-y: auto;
-    border-left: 1px solid var(--border-subtle);
-    background: var(--bg-secondary);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
   }
   .drawer header {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 8px;
     padding: 0 12px;
   }
+  .drawer-mark {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-accent-soft);
+    color: var(--text-accent);
+  }
   .drawer h3 {
+    flex: 1;
+    min-width: 0;
     margin: 0;
+    color: var(--text-strong);
     font-size: 0.875rem;
+    font-weight: 700;
   }
   .close {
-    width: 24px;
-    height: 24px;
-    padding: 0;
-    border: 0;
-    border-radius: 50%;
-    background: var(--button-secondary-bg);
-    color: var(--text-on-accent);
-    cursor: pointer;
+    width: 1.75rem;
+    height: 1.75rem;
   }
   .query {
     margin: 0;
@@ -767,21 +926,33 @@
   }
   .sort {
     display: flex;
-    gap: 6px;
-    padding: 0 12px;
+    gap: 2px;
+    margin: 0 12px;
+    padding: 3px;
+    border-radius: var(--radius-md);
+    background-color: var(--surface-inset);
   }
   .sort button {
-    padding: 4px 10px;
+    flex: 1;
+    padding: 5px 10px;
     border: 0;
-    border-radius: 12px;
-    background: var(--bg-tertiary);
+    border-radius: var(--radius-sm);
+    background-color: transparent;
     color: var(--text-muted);
     font-size: 0.75rem;
+    font-weight: 600;
     cursor: pointer;
+    transition:
+      background-color var(--transition),
+      color var(--transition);
+  }
+  .sort button:hover {
+    color: var(--text-strong);
   }
   .sort button.active {
-    background: var(--accent);
-    color: var(--text-on-accent);
+    background-color: var(--bg-selected-strong);
+    color: var(--text-strong);
+    box-shadow: var(--shadow-sm);
   }
   .results {
     display: flex;
@@ -792,111 +963,84 @@
     list-style: none;
   }
   .results li {
-    border-radius: 8px;
-    background: var(--bg-primary);
+    overflow: hidden;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-primary);
+    transition: border-color var(--transition);
+  }
+  .results li:hover {
+    border-color: var(--border-strong);
   }
   .results li.empty {
-    padding: 12px;
-    background: transparent;
+    padding: 16px 12px;
+    border-color: transparent;
+    background-color: transparent;
     color: var(--text-faint);
     font-size: 0.8125rem;
+    text-align: center;
   }
   .result-meta {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 6px 10px 0;
+    padding: 6px 8px 0 12px;
     color: var(--text-faint);
     font-size: 0.6875rem;
-  }
-  .result-meta button {
-    padding: 2px 8px;
-    font-size: 0.6875rem;
-  }
-  .more {
-    margin: 0 12px;
-  }
-  .side {
-    min-height: 0;
-    overflow-y: auto;
-    background: var(--bg-secondary);
-  }
-  .voice-members {
-    margin: 2px 0 6px;
-    padding: 0 0 0 20px;
-    list-style: none;
-  }
-  .voice-member {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    padding: 3px 6px;
-    border: 0;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--text-faint);
-    font-size: 0.8125rem;
-    text-align: left;
-    cursor: pointer;
-  }
-  .voice-member:hover {
-    background: var(--bg-hover);
-    color: var(--text-normal);
-  }
-  .voice-avatar {
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 22px;
-    overflow: hidden;
-    border-radius: 50%;
-    color: var(--text-on-accent);
-    font-size: 0.5625rem;
     font-weight: 600;
-    box-shadow: 0 0 0 2px transparent;
-    transition: box-shadow 0.12s ease;
   }
-  .voice-avatar.speaking {
-    box-shadow: 0 0 0 2px var(--status-online);
-  }
-  .voice-avatar img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-  .voice-name {
-    flex: 1;
+  .origin {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .voice-name.speaking {
+  .jump {
+    flex: none;
+    padding: 3px 9px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-pill);
+    background-color: var(--bg-hover);
+    color: var(--text-normal);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      border-color var(--transition),
+      color var(--transition);
+  }
+  .jump:hover {
+    border-color: var(--brand);
     color: var(--text-strong);
   }
-  .live.camera {
-    background: var(--accent);
-  }
-  .live {
+  .more {
     flex: none;
-    padding: 0 5px;
-    border-radius: 8px;
-    background: var(--danger);
-    color: var(--text-on-accent);
-    font-size: 0.625rem;
-    font-weight: 700;
-    letter-spacing: 0.02em;
+    margin: 0 12px;
   }
-  .voice-flag {
-    flex: none;
-    font-size: 0.6875rem;
+  .side {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    width: var(--members-width);
+    min-height: 0;
+    height: 100vh;
+    background-color: var(--surface-sidebar);
   }
-  @media (max-width: 1100px) {
-    .search input {
-      width: 140px;
+  .shell.home .side {
+    display: none;
+  }
+  .roster {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  @media (max-width: 1180px) {
+    .search {
+      width: 200px;
     }
   }
   @media (max-width: 767px) {
@@ -906,9 +1050,6 @@
       height: 100vh;
       height: 100dvh;
     }
-    .shell.signed-out {
-      grid-template-rows: minmax(0, 1fr);
-    }
     .mobile-bar {
       display: flex;
       grid-row: 1;
@@ -916,7 +1057,7 @@
       gap: 8px;
       padding: 4px 8px;
       border-bottom: 1px solid var(--border-subtle);
-      background: var(--bg-secondary);
+      background-color: var(--surface-sidebar);
     }
     .mobile-title {
       flex: 1;
@@ -924,25 +1065,14 @@
       margin: 0;
       overflow: hidden;
       font-size: 1rem;
-      font-weight: 600;
+      font-weight: 700;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
     .drawer-toggle {
-      flex: none;
       width: 44px;
       height: 44px;
-      padding: 0;
-      border: 0;
-      border-radius: 8px;
-      background: transparent;
       color: var(--text-strong);
-      font-size: 1.25rem;
-      cursor: pointer;
-    }
-    .drawer-toggle:hover,
-    .drawer-toggle[aria-expanded="true"] {
-      background: var(--bg-hover);
     }
     .mobile-error {
       display: flex;
@@ -975,25 +1105,27 @@
       position: fixed;
       top: 0;
       bottom: 0;
-      z-index: 40;
+      z-index: 20;
       height: auto;
       visibility: hidden;
       transition:
-        transform 0.2s ease,
-        visibility 0s linear 0.2s;
+        transform 0.18s var(--ease),
+        visibility 0s linear 0.18s;
     }
     .nav {
       left: 0;
-      width: min(312px, calc(100vw - 48px));
-      grid-template-columns: 72px minmax(0, 1fr);
+      width: min(calc(var(--rail-width) + var(--sidebar-width)), calc(100vw - 48px));
+      grid-template-columns: var(--rail-width) minmax(0, 1fr);
       transform: translateX(-100%);
     }
     .shell.home .nav {
-      width: 72px;
+      width: var(--rail-width);
     }
-    .side {
+    .side,
+    .shell.home .side {
       right: 0;
-      width: min(300px, calc(100vw - 48px));
+      display: flex;
+      width: min(320px, calc(100vw - 48px));
       transform: translateX(100%);
     }
     .nav.open,
@@ -1001,24 +1133,23 @@
       visibility: visible;
       transform: none;
       box-shadow: 0 0 24px var(--shadow-high);
-      transition: transform 0.2s ease;
+      transition: transform 0.18s var(--ease);
     }
-    .shell.signed-out .nav,
-    .shell.signed-out .stage {
-      display: none;
-    }
-    .shell.signed-out .side {
+    .dock.docked {
       position: static;
-      grid-row: 1;
+      flex: none;
       width: auto;
-      visibility: visible;
-      transform: none;
-      transition: none;
+      max-height: 70%;
+      margin-top: auto;
+      border-top: 1px solid var(--border-subtle);
+      border-radius: 0;
+      background-color: var(--surface-raised);
+      box-shadow: none;
     }
     .scrim {
       position: fixed;
       inset: 0;
-      z-index: 35;
+      z-index: 15;
       display: block;
       width: 100%;
       height: 100%;
@@ -1027,10 +1158,15 @@
       background: var(--overlay);
       cursor: default;
     }
+    .chat {
+      border-left: 0;
+      border-right: 0;
+    }
     .chat-header {
-      flex-wrap: nowrap;
-      gap: 6px;
-      padding: 6px 8px;
+      gap: 4px;
+      min-height: 0;
+      margin: 6px 8px 0;
+      padding: 4px 6px;
     }
     .chat-header h2 {
       position: absolute;
@@ -1042,21 +1178,29 @@
     }
     .search {
       flex: 1;
-      min-width: 0;
-    }
-    .search input {
-      flex: 1;
       width: auto;
       min-width: 0;
+      height: 44px;
+    }
+    .shortcut {
+      display: none;
+    }
+    .header-button {
+      width: 44px;
+      height: 44px;
     }
     .chat-body {
       position: relative;
+      overflow: hidden;
     }
     .drawer {
       position: absolute;
       inset: 0;
       z-index: 5;
       width: auto;
+      margin: 0;
+      border-radius: 0;
+      background-color: var(--surface-raised);
     }
   }
 </style>

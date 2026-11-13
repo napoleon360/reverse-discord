@@ -67,6 +67,15 @@
       }
       return;
     }
+    if (command && !event.shiftKey && key === "f") {
+      const field = document.querySelector<HTMLInputElement>('form.search input[type="search"]');
+      if (field !== null && !field.disabled && field.checkVisibility() && !overlayAtCapture && !paletteOpen && !helpOpen) {
+        event.preventDefault();
+        field.focus();
+        field.select();
+      }
+      return;
+    }
     if (command && (event.key === "/" || event.code === "Slash" || event.code === "NumpadDivide")) {
       event.preventDefault();
       if (helpOpen) {

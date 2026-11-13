@@ -16,6 +16,7 @@
     setupTotp,
   } from "../lib/store";
   import { describeDevice } from "../lib/useragent";
+  import Icon from "./Icon.svelte";
 
   type Scope = "sessions" | "totp" | "export";
 
@@ -249,9 +250,9 @@
 </script>
 
 <div class="security" data-testid="security-settings">
-  <fieldset>
+  <fieldset class="ui-section">
     <legend>Sessions actives</legend>
-    <p class="hint">
+    <p class="ui-hint">
       Appareils actuellement connectés à votre compte. Révoquez ceux que vous ne reconnaissez pas.
     </p>
     <ul class="sessions" data-testid="sessions-list" aria-busy={sessionsBusy}>
@@ -263,6 +264,7 @@
           data-testid="session-item"
           data-session-id={session.id}
         >
+          <span class="session-icon" aria-hidden="true"><Icon name={session.current ? "shield-check" : "key"} size={18} /></span>
           <div class="session-info" id={`session-${session.id}`}>
             <p class="device">
               <span title={session.user_agent ?? undefined}>{device}</span>
@@ -277,7 +279,7 @@
           {#if !session.current}
             <button
               type="button"
-              class="secondary"
+              class="button-quiet"
               data-testid="session-revoke"
               aria-describedby={`session-${session.id}`}
               disabled={sessionsBusy}
@@ -291,10 +293,10 @@
         <li class="empty">{sessionsLoaded ? "Aucune session active" : "Chargement…"}</li>
       {/each}
     </ul>
-    <div class="actions">
+    <div class="ui-actions">
       <button
         type="button"
-        class="secondary"
+        class="button-quiet"
         data-testid="sessions-refresh"
         disabled={sessionsBusy}
         onclick={() => void refreshSessions()}
@@ -303,7 +305,7 @@
       </button>
       <button
         type="button"
-        class="danger"
+        class="button-danger"
         data-testid="sessions-revoke-others"
         disabled={sessionsBusy}
         onclick={() => void revokeOthers()}
@@ -312,17 +314,17 @@
       </button>
     </div>
     {#if sessionsNotice}
-      <p class="saved" role="status" data-testid="sessions-status">{sessionsNotice}</p>
+      <p class="ui-alert success" role="status" data-testid="sessions-status">{sessionsNotice}</p>
     {/if}
     {#if failure?.scope === "sessions"}
-      <p class="error" role="alert" data-testid="security-error">{failure.message}</p>
+      <p class="ui-alert danger" role="alert" data-testid="security-error">{failure.message}</p>
     {/if}
   </fieldset>
 
-  <fieldset disabled={totpBusy}>
+  <fieldset class="ui-section" disabled={totpBusy}>
     <legend>Double authentification</legend>
     {#if account === null}
-      <p class="hint">Chargement…</p>
+      <p class="ui-hint">Chargement…</p>
     {:else}
       <p
         class="state"
@@ -336,10 +338,10 @@
 
     {#if backupCodes !== null}
       <div class="backup" data-testid="totp-backup">
-        <p class="saved" role="status" data-testid="totp-revoked-sessions">
+        <p class="ui-alert success" role="status" data-testid="totp-revoked-sessions">
           Double authentification activée. {revokedSummary}
         </p>
-        <p class="warning">
+        <p class="ui-alert warning">
           Notez ou téléchargez ces codes de secours maintenant : ils ne seront plus affichés. Chacun
           permet une seule connexion si vous perdez l'accès à votre application d'authentification.
         </p>
@@ -348,8 +350,8 @@
             <li data-testid="totp-backup-code">{code}</li>
           {/each}
         </ol>
-        <div class="actions">
-          <button type="button" data-testid="totp-backup-download" onclick={downloadBackupCodes}>
+        <div class="ui-actions">
+          <button type="button" class="button-primary" data-testid="totp-backup-download" onclick={downloadBackupCodes}>
             Télécharger les codes
           </button>
         </div>
@@ -359,28 +361,29 @@
     {#if account !== null && !totpEnabled}
       {#if pending === null}
         <form onsubmit={startSetup}>
-          <p class="hint">
+          <p class="ui-hint">
             Protégez votre compte avec un code à {TOTP_DIGITS} chiffres généré par une application
             d'authentification (TOTP). Confirmez d'abord votre mot de passe.
           </p>
-          <label>
+          <label class="ui-form-label">
             Mot de passe actuel
             <input
+              class="ui-field"
               type="password"
               bind:value={setupPassword}
               autocomplete="current-password"
               data-testid="totp-password"
             />
           </label>
-          <div class="actions">
-            <button type="submit" data-testid="totp-setup">
+          <div class="ui-actions">
+            <button type="submit" class="button-primary" data-testid="totp-setup">
               {totpBusy ? "Préparation…" : "Configurer"}
             </button>
           </div>
         </form>
       {:else}
         <form onsubmit={confirmEnable}>
-          <p class="hint">
+          <p class="ui-hint">
             Scannez ce QR code avec votre application d'authentification, ou saisissez la clé à la
             main, puis indiquez le code à {TOTP_DIGITS} chiffres affiché.
           </p>
@@ -399,16 +402,17 @@
                 <path d={qr.d} fill="#000" shape-rendering="crispEdges" />
               </svg>
             {:else}
-              <p class="warning">QR code indisponible : saisissez la clé à la main.</p>
+              <p class="ui-alert warning">QR code indisponible : saisissez la clé à la main.</p>
             {/if}
             <div class="manual">
               <span class="caption">Clé de configuration</span>
               <code class="secret" data-testid="totp-secret" data-secret={pending.secret}>{#each secretGroups as group, index (index)}<span>{group}</span>{/each}</code>
             </div>
           </div>
-          <label>
+          <label class="ui-form-label">
             Code à {TOTP_DIGITS} chiffres
             <input
+              class="ui-field"
               type="text"
               inputmode="numeric"
               autocomplete="one-time-code"
@@ -416,11 +420,11 @@
               data-testid="totp-code"
             />
           </label>
-          <div class="actions">
-            <button type="submit" data-testid="totp-enable">
+          <div class="ui-actions">
+            <button type="submit" class="button-primary" data-testid="totp-enable">
               {totpBusy ? "Activation…" : "Activer"}
             </button>
-            <button type="button" class="secondary" data-testid="totp-cancel" onclick={cancelSetup}>
+            <button type="button" class="button-quiet" data-testid="totp-cancel" onclick={cancelSetup}>
               Annuler
             </button>
           </div>
@@ -428,52 +432,55 @@
       {/if}
     {:else if account !== null}
       <form onsubmit={confirmDisable}>
-        <p class="hint">
+        <p class="ui-hint">
           Pour désactiver la double authentification, confirmez votre mot de passe et saisissez un
           code de votre application ou l'un de vos codes de secours.
         </p>
-        <label>
+        <label class="ui-form-label">
           Mot de passe actuel
           <input
+            class="ui-field"
             type="password"
             bind:value={disablePassword}
             autocomplete="current-password"
             data-testid="totp-disable-password"
           />
         </label>
-        <label>
+        <label class="ui-form-label">
           Code 2FA ou code de secours
           <input
+            class="ui-field"
             type="text"
             bind:value={disableCode}
             autocomplete="one-time-code"
             data-testid="totp-disable-code"
           />
         </label>
-        <div class="actions">
-          <button type="submit" class="danger" data-testid="totp-disable">
+        <div class="ui-actions">
+          <button type="submit" class="button-danger" data-testid="totp-disable">
             {totpBusy ? "Désactivation…" : "Désactiver"}
           </button>
         </div>
       </form>
     {/if}
     {#if totpNotice}
-      <p class="saved" role="status" data-testid="totp-notice">{totpNotice}</p>
+      <p class="ui-alert success" role="status" data-testid="totp-notice">{totpNotice}</p>
     {/if}
     {#if failure?.scope === "totp"}
-      <p class="error" role="alert" data-testid="security-error">{failure.message}</p>
+      <p class="ui-alert danger" role="alert" data-testid="security-error">{failure.message}</p>
     {/if}
   </fieldset>
 
-  <fieldset>
+  <fieldset class="ui-section">
     <legend>Confidentialité</legend>
-    <p class="hint">
+    <p class="ui-hint">
       Téléchargez une archive JSON de vos données : profil, compte, serveurs, relations, messages,
       pièces jointes et sessions.
     </p>
-    <div class="actions">
+    <div class="ui-actions">
       <button
         type="button"
+        class="button-primary"
         data-testid="export-data"
         disabled={exportBusy || user === null}
         onclick={() => void downloadExport()}
@@ -483,7 +490,7 @@
       {#if onprivacy}
         <button
           type="button"
-          class="secondary"
+          class="button-quiet"
           data-testid="account-open-privacy"
           onclick={() => onprivacy?.()}
         >
@@ -492,10 +499,10 @@
       {/if}
     </div>
     {#if exportNotice}
-      <p class="saved" role="status" data-testid="export-status">{exportNotice}</p>
+      <p class="ui-alert success" role="status" data-testid="export-status">{exportNotice}</p>
     {/if}
     {#if failure?.scope === "export"}
-      <p class="error" role="alert" data-testid="security-error">{failure.message}</p>
+      <p class="ui-alert danger" role="alert" data-testid="security-error">{failure.message}</p>
     {/if}
   </fieldset>
 </div>
@@ -504,47 +511,20 @@
   .security {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-  }
-  fieldset {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    min-width: 0;
-    margin: 0;
-    padding: 12px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-  }
-  legend {
-    padding: 0 6px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-    text-transform: uppercase;
+    gap: 16px;
   }
   form {
     display: flex;
     flex-direction: column;
     gap: 10px;
   }
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-  }
-  input {
-    padding: 8px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--bg-tertiary);
-    color: var(--text-strong);
+  fieldset:disabled {
+    opacity: 0.75;
   }
   .sessions {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -552,19 +532,40 @@
   .session {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 12px;
     padding: 10px 12px;
-    border-radius: 6px;
-    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background-color: var(--surface-inset);
+    transition: border-color var(--transition);
+  }
+  .session:hover {
+    border-color: var(--border-strong);
   }
   .session.current {
-    outline: 1px solid var(--status-online);
+    border-color: var(--brand);
+    background-color: var(--bg-accent-faint);
+  }
+  .session-icon {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-selected);
+    color: var(--text-strong);
+  }
+  .session.current .session-icon {
+    background-color: var(--bg-accent-soft);
+    color: var(--text-accent);
   }
   .session-info {
     display: flex;
+    flex: 1;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
     min-width: 0;
   }
   .device {
@@ -572,83 +573,91 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    margin: 0;
+    margin: 0 0 2px;
     color: var(--text-strong);
     font-size: 0.875rem;
     font-weight: 600;
+    overflow-wrap: anywhere;
   }
   .badge {
-    padding: 1px 6px;
-    border-radius: 4px;
-    background: var(--success);
-    color: var(--text-on-accent);
+    padding: 1px 8px;
+    border-radius: var(--radius-pill);
+    background-color: var(--bg-success-soft);
+    color: var(--text-success);
     font-size: 0.6875rem;
-    font-weight: 600;
+    font-weight: 700;
   }
   .meta {
     margin: 0;
-    overflow-wrap: anywhere;
-    color: var(--text-faint);
+    color: var(--text-muted);
     font-size: 0.75rem;
+    overflow-wrap: anywhere;
   }
   .empty {
+    padding: 14px;
     color: var(--text-faint);
     font-size: 0.8125rem;
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
-  button {
-    flex: none;
-    padding: 8px 14px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--text-on-accent);
-    cursor: pointer;
-  }
-  button.secondary {
-    background: var(--button-secondary-bg);
-  }
-  button.danger {
-    background: var(--danger);
-  }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  button:focus-visible,
-  input:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 1px;
+    text-align: center;
   }
   .state {
+    display: inline-flex;
+    align-self: flex-start;
+    align-items: center;
+    gap: 8px;
     margin: 0;
+    padding: 6px 12px;
+    border-radius: var(--radius-pill);
+    background-color: var(--bg-warning-soft);
     color: var(--text-warning);
-    font-size: 0.875rem;
-    font-weight: 600;
+    font-size: 0.8125rem;
+    font-weight: 700;
   }
   .state.enabled {
+    background-color: var(--bg-success-soft);
     color: var(--text-success);
+  }
+  .backup {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .codes {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .codes li {
+    padding: 8px 10px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-inset);
+    color: var(--text-strong);
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+    text-align: center;
   }
   .enroll {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 16px;
+    padding: 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background-color: var(--surface-inset);
   }
   .qr {
     flex: none;
-    width: 200px;
-    height: 200px;
-    border-radius: 4px;
-    background: var(--qr-bg);
+    padding: 8px;
+    border-radius: var(--radius-md);
+    background-color: var(--qr-bg);
   }
   .manual {
     display: flex;
+    flex: 1;
     flex-direction: column;
     gap: 6px;
     min-width: 0;
@@ -656,56 +665,30 @@
   .caption {
     color: var(--text-muted);
     font-size: 0.75rem;
+    font-weight: 600;
   }
   .secret {
     display: flex;
     flex-wrap: wrap;
-    gap: 2px 0.75ch;
-    padding: 8px;
-    border-radius: 6px;
-    background: var(--bg-tertiary);
+    gap: 6px;
     color: var(--text-strong);
-    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-    font-size: 0.875rem;
-    letter-spacing: 0.05em;
-    user-select: all;
+    font-family: var(--font-mono);
+    font-size: 0.9375rem;
+    letter-spacing: 0.06em;
   }
-  .backup {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px;
-    border-radius: 6px;
-    background: var(--bg-secondary);
+  .secret span {
+    padding: 3px 6px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-selected);
   }
-  .codes {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-    gap: 6px 16px;
-    margin: 0;
-    padding: 0 0 0 20px;
-    color: var(--text-strong);
-    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-    font-size: 0.875rem;
-  }
-  .hint {
-    margin: 0;
-    color: var(--text-faint);
-    font-size: 0.75rem;
-  }
-  .warning {
-    margin: 0;
-    color: var(--text-warning);
-    font-size: 0.8125rem;
-  }
-  .error {
-    margin: 0;
-    color: var(--text-danger);
-    font-size: 0.8125rem;
-  }
-  .saved {
-    margin: 0;
-    color: var(--text-success);
-    font-size: 0.8125rem;
+  @media (max-width: 767px) {
+    .session {
+      flex-wrap: wrap;
+    }
+    .qr {
+      width: 100%;
+      max-width: 240px;
+      height: auto;
+    }
   }
 </style>

@@ -20,6 +20,7 @@
     resetOverwrite,
     saveOverwrite,
   } from "../lib/store";
+  import Icon from "./Icon.svelte";
 
   type Props = { onclose: () => void };
 
@@ -196,26 +197,31 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="overlay">
+<div class="ui-overlay">
   <button
     type="button"
-    class="backdrop"
+    class="ui-backdrop"
     aria-label="Fermer les permissions du salon"
     onclick={onclose}
   ></button>
   <div
-    class="manager"
+    class="ui-dialog manager"
     role="dialog"
     aria-modal="true"
     aria-labelledby="channel-permissions-title"
     data-testid="channel-permissions-panel"
     use:focusTrap
   >
-    <header>
-      <h2 id="channel-permissions-title">
-        Permissions{channel ? ` — ${channel.kind === "voice" ? "🔊" : "#"} ${channel.name}` : ""}
+    <header class="ui-dialog-head">
+      <span class="ui-dialog-mark" aria-hidden="true"><Icon name="lock" size={20} /></span>
+      <div class="ui-dialog-titles">
+        <h2 class="ui-dialog-title" id="channel-permissions-title">
+        Permissions{channel ? ` — ${channel.kind === "voice" ? "salon vocal " : "#"}${channel.name}` : ""}
       </h2>
-      <button type="button" class="ghost" onclick={onclose}>Fermer</button>
+      </div>
+      <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={onclose}>
+        <Icon name="close" size={18} />
+      </button>
     </header>
 
     {#if !canManage}
@@ -268,6 +274,7 @@
         <label class="add-member">
           Ajouter un membre
           <select
+            class="ui-field"
             bind:value={memberToAdd}
             disabled={!canManage || addable.length === 0}
             onchange={addMember}
@@ -313,11 +320,11 @@
             </fieldset>
           {/each}
 
-          <div class="actions">
-            <button type="submit" disabled={!canManage || busy || !dirty}>Enregistrer</button>
+          <div class="ui-actions">
+            <button class="button-primary" type="submit" disabled={!canManage || busy || !dirty}>Enregistrer</button>
             <button
               type="button"
-              class="secondary"
+              class="button-quiet"
               disabled={!canManage || busy || (current === null && !dirty)}
               onclick={() => void reset()}
             >
@@ -334,46 +341,6 @@
 </div>
 
 <style>
-  .overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 30;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .backdrop {
-    position: absolute;
-    inset: 0;
-    border: 0;
-    background: var(--overlay);
-    cursor: default;
-  }
-  .manager {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    width: min(860px, calc(100vw - 32px));
-    max-height: calc(100vh - 48px);
-    border-radius: 10px;
-    background: var(--bg-primary);
-    box-shadow: 0 16px 48px var(--shadow-high);
-  }
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 14px 18px;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-  h2 {
-    margin: 0;
-    overflow: hidden;
-    font-size: 1.0625rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   h3 {
     margin: 8px 0 2px;
     color: var(--text-faint);
@@ -456,13 +423,6 @@
     color: var(--text-muted);
     font-size: 0.75rem;
   }
-  select {
-    padding: 6px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--bg-tertiary);
-    color: var(--text-strong);
-  }
   .placeholder,
   .empty {
     margin: 0;
@@ -537,41 +497,83 @@
     border-color: var(--danger);
     background: var(--bg-danger-tint);
   }
-  .actions {
+  @media (max-width: 640px) {
+  .layout {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  }
+  .manager {
+    width: min(900px, 100%);
+    height: min(700px, 100%);
+  }
+  .layout {
+    flex: 1;
+  }
+  .editor > .ui-actions {
     position: sticky;
     bottom: 0;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
+    z-index: 1;
+    margin-top: auto;
+    padding: 12px 0 16px;
+    border-top: 1px solid var(--border-subtle);
+    background-color: var(--surface-raised);
+  }
+  .swatch {
+    box-shadow: 0 0 0 2px var(--border-muted);
+  }
+  .badge {
+    border-radius: var(--radius-pill);
+    font-weight: 700;
+  }
+  .targets {
+    gap: 2px;
+    padding: 10px;
+    background-color: var(--surface-sidebar);
+  }
+  .target {
+    min-height: 2.25rem;
+    padding: 6px 10px;
+    border-radius: var(--radius-md);
+    font-size: 0.875rem;
+    transition:
+      background-color var(--transition),
+      color var(--transition);
+  }
+  .target:hover {
+    background-color: var(--bg-hover);
+    color: var(--text-strong);
+  }
+  .target.active {
+    box-shadow: inset 2px 0 0 var(--brand);
+  }
+  .editor {
     gap: 8px;
-    padding: 10px 0 16px;
-    background: var(--bg-primary);
+    padding: 16px 18px 0;
   }
-  .actions button,
-  .ghost {
-    padding: 8px 14px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--text-on-accent);
+  .flag {
+    border-radius: var(--radius-md);
+    background-color: var(--surface-inset);
+  }
+  .choice {
+    border-radius: var(--radius-pill);
+    font-weight: 600;
     cursor: pointer;
+    transition:
+      border-color var(--transition),
+      background-color var(--transition);
   }
-  .ghost,
-  .actions button.secondary {
-    background: var(--button-secondary-bg);
-  }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
+  @media (max-width: 767px) {
+    .manager {
+      height: 100%;
+    }
+    .target {
+      min-height: 44px;
+    }
   }
   .saved {
     color: var(--text-success);
     font-size: 0.8125rem;
-  }
-  @media (max-width: 640px) {
-    .layout {
-      grid-template-columns: 1fr;
-      overflow-y: auto;
-    }
+    font-weight: 600;
   }
 </style>

@@ -106,10 +106,10 @@
   onDestroy(stopCapture);
 </script>
 
-<fieldset>
+<fieldset class="ui-section">
   <legend>Mode d'entrée</legend>
   <div class="choices">
-    <label class="choice">
+    <label class="ui-choice">
       <input
         type="radio"
         name="voice-input-mode"
@@ -120,7 +120,7 @@
       />
       Détection de la voix
     </label>
-    <label class="choice">
+    <label class="ui-choice">
       <input
         type="radio"
         name="voice-input-mode"
@@ -132,21 +132,22 @@
       Appuyer pour parler
     </label>
   </div>
-  <p class="hint">
+  <p class="ui-hint">
     En mode « Appuyer pour parler », le micro n'émet que pendant l'appui sur la touche choisie,
     quand la fenêtre de rcord est au premier plan.
   </p>
 </fieldset>
 
-<fieldset>
+<fieldset class="ui-section">
   <legend>Appuyer pour parler</legend>
   <p class="value">
     Touche : <strong data-testid="ptt-key-label">{keyLabel(ui.ptt_key)}</strong>
     <span class="code">({ui.ptt_key})</span>
   </p>
-  <div class="actions">
+  <div class="ui-actions">
     <button
       type="button"
+      class="button-quiet"
       class:capturing
       aria-pressed={capturing}
       data-testid="ptt-key-capture"
@@ -156,7 +157,7 @@
     </button>
   </div>
   {#if captureError}
-    <p class="error" role="alert">{captureError}</p>
+    <p class="ui-alert danger" role="alert">{captureError}</p>
   {/if}
   <label class="range">
     <span>Délai de relâchement : <output data-testid="ptt-release-value">{release} ms</output></span>
@@ -173,7 +174,7 @@
   </label>
 </fieldset>
 
-<fieldset>
+<fieldset class="ui-section">
   <legend>Détection de la voix</legend>
   <label class="range">
     <span>Seuil de détection : <output data-testid="vad-threshold-value">{thresholdPercent}</output></span>
@@ -188,91 +189,62 @@
       onchange={commitThreshold}
     />
   </label>
-  <p class="hint">
+  <p class="ui-hint">
     Niveau du micro au-delà duquel vous êtes signalé comme en train de parler.
   </p>
 </fieldset>
 
 <style>
-  fieldset {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin: 0;
-    padding: 12px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-  }
-  legend {
-    padding: 0 6px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-    text-transform: uppercase;
-  }
   .choices {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px 20px;
-  }
-  .choice {
-    display: flex;
-    align-items: center;
     gap: 8px;
-    color: var(--text-normal);
-    font-size: 0.875rem;
-    cursor: pointer;
-  }
-  .choice input {
-    margin: 0;
-    accent-color: var(--accent);
   }
   .value {
-    margin: 0;
-    color: var(--text-normal);
-    font-size: 0.875rem;
-  }
-  .code {
-    color: var(--text-muted);
-    font-size: 0.75rem;
-  }
-  .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    align-items: baseline;
+    gap: 6px;
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.875rem;
   }
-  button {
-    padding: 8px 14px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--button-secondary-bg);
-    color: var(--text-on-accent);
-    cursor: pointer;
+  .value strong {
+    padding: 2px 8px;
+    border: 1px solid var(--border-muted);
+    border-bottom-width: 2px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-hover);
+    color: var(--text-strong);
+    font-size: 0.8125rem;
   }
-  button.capturing {
-    background: var(--accent);
+  .code {
+    color: var(--text-faint);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+  }
+  .capturing {
+    border-color: var(--brand);
+    background-color: var(--bg-accent-soft);
+    color: var(--text-strong);
+    box-shadow: 0 0 0 3px var(--glow-brand);
   }
   .range {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    color: var(--text-normal);
-    font-size: 0.875rem;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+  .range output {
+    color: var(--text-strong);
+    font-variant-numeric: tabular-nums;
   }
   .range input {
     width: 100%;
+    margin: 0;
     accent-color: var(--accent);
-  }
-  output {
-    font-weight: 600;
-  }
-  .hint {
-    margin: 0;
-    color: var(--text-faint);
-    font-size: 0.75rem;
-  }
-  .error {
-    margin: 0;
-    color: var(--text-danger);
-    font-size: 0.8125rem;
+    cursor: pointer;
   }
 </style>

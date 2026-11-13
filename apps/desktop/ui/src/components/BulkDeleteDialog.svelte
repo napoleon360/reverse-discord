@@ -2,6 +2,7 @@
   import { focusTrap } from "../lib/a11y";
   import type { Id } from "../lib/api";
   import { bulkDeleteMessages } from "../lib/store";
+  import Icon from "./Icon.svelte";
 
   type Props = {
     channelId: Id;
@@ -50,16 +51,16 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="overlay">
+<div class="ui-overlay top">
   <button
     type="button"
-    class="backdrop"
+    class="ui-backdrop"
     tabindex="-1"
     aria-label="Annuler la suppression"
     onclick={cancel}
   ></button>
   <div
-    class="panel"
+    class="ui-dialog panel"
     role="dialog"
     aria-modal="true"
     aria-labelledby="bulk-delete-title"
@@ -67,27 +68,23 @@
     data-testid="bulk-delete-dialog"
     use:focusTrap={{ initial: () => cancelButton }}
   >
-    <h2 id="bulk-delete-title">Supprimer {count} messages ?</h2>
-    <p class="text" id="bulk-delete-text">
-      Les {count} messages sélectionnés dans #{channelName} et leurs fichiers joints seront supprimés
-      pour tous les membres. Cette action est définitive.
-    </p>
-    {#if error}
-      <p class="error" role="alert" data-testid="bulk-delete-error">{error}</p>
-    {/if}
-    <div class="actions">
+    <div class="content">
+      <span class="ui-dialog-mark danger" aria-hidden="true"><Icon name="trash" size={20} /></span>
+      <div class="ui-stack">
+        <h2 class="ui-dialog-title" id="bulk-delete-title">Supprimer {count} messages ?</h2>
+        <p class="text" id="bulk-delete-text">
+          Les {count} messages sélectionnés dans #{channelName} et leurs fichiers joints seront supprimés
+          pour tous les membres. Cette action est définitive.
+        </p>
+        {#if error}
+          <p class="ui-alert danger" role="alert" data-testid="bulk-delete-error">{error}</p>
+        {/if}
+      </div>
+    </div>
+    <div class="ui-dialog-foot">
       <button
         type="button"
-        class="danger"
-        data-testid="bulk-delete-confirm"
-        disabled={busy}
-        onclick={() => void confirm()}
-      >
-        {busy ? "Suppression…" : `Supprimer ${count} messages`}
-      </button>
-      <button
-        type="button"
-        class="secondary"
+        class="button-quiet"
         data-testid="bulk-delete-cancel"
         disabled={busy}
         bind:this={cancelButton}
@@ -95,72 +92,41 @@
       >
         Annuler
       </button>
+      <button
+        type="button"
+        class="button-danger"
+        data-testid="bulk-delete-confirm"
+        disabled={busy}
+        onclick={() => void confirm()}
+      >
+        <Icon name="trash" size={16} />
+        {busy ? "Suppression…" : `Supprimer ${count} messages`}
+      </button>
     </div>
   </div>
 </div>
 
 <style>
-  .overlay {
-    position: fixed;
-    inset: 0;
+  .top {
     z-index: 50;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .backdrop {
-    position: absolute;
-    inset: 0;
-    border: 0;
-    background: var(--overlay);
-    cursor: default;
   }
   .panel {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    width: min(440px, calc(100vw - 32px));
-    padding: 18px;
-    border-radius: 10px;
-    background: var(--bg-primary);
-    box-shadow: 0 16px 48px var(--shadow-high);
+    width: min(460px, 100%);
   }
-  h2 {
-    margin: 0;
-    font-size: 1.0625rem;
+  .content {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    padding: 20px 20px 16px;
+  }
+  .ui-dialog-title {
+    white-space: normal;
   }
   .text {
     margin: 0;
     color: var(--text-normal);
     font-size: 0.875rem;
+    line-height: 1.5;
     overflow-wrap: anywhere;
-  }
-  .error {
-    margin: 0;
-    color: var(--text-danger);
-    font-size: 0.8125rem;
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .actions button {
-    padding: 8px 14px;
-    border: 0;
-    border-radius: 6px;
-    color: var(--text-on-accent);
-    cursor: pointer;
-  }
-  .actions button.danger {
-    background: var(--danger);
-  }
-  .actions button.secondary {
-    background: var(--button-secondary-bg);
-  }
-  .actions button:disabled {
-    opacity: 0.5;
-    cursor: default;
   }
 </style>

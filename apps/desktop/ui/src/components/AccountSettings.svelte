@@ -14,6 +14,7 @@
   } from "../lib/store";
   import { FONT_SCALES, appearance } from "../lib/appearance";
   import type { FontScale, Theme } from "../lib/appearance";
+  import Icon from "./Icon.svelte";
   import NotificationControls from "./NotificationControls.svelte";
   import SecuritySettings from "./SecuritySettings.svelte";
   import VoiceSettings from "./VoiceSettings.svelte";
@@ -208,27 +209,33 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="overlay">
-  <button type="button" class="backdrop" aria-label="Fermer les paramètres du compte" onclick={onclose}
+<div class="ui-overlay">
+  <button type="button" class="ui-backdrop" aria-label="Fermer les paramètres du compte" onclick={onclose}
   ></button>
   <div
-    class="panel"
+    class="ui-dialog panel"
     role="dialog"
     aria-modal="true"
     aria-labelledby="account-title"
     data-testid="account-panel"
     use:focusTrap
   >
-    <header>
-      <h2 id="account-title">Mon compte{user ? ` — ${user.username}` : ""}</h2>
-      <button type="button" class="ghost" onclick={onclose}>Fermer</button>
+    <header class="ui-dialog-head">
+      <span class="ui-dialog-mark" aria-hidden="true"><Icon name="user" size={20} /></span>
+      <div class="ui-dialog-titles">
+        <h2 class="ui-dialog-title" id="account-title">Mon compte{user ? ` — ${user.username}` : ""}</h2>
+        <p class="ui-dialog-subtitle">Profil, sécurité, apparence, notifications et voix</p>
+      </div>
+      <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={onclose}>
+        <Icon name="close" size={18} />
+      </button>
     </header>
 
-    <div class="tabs" role="tablist" aria-label="Sections des paramètres utilisateur">
+    <div class="ui-tabs" role="tablist" aria-label="Sections des paramètres utilisateur">
       <button
         type="button"
         role="tab"
-        class="tab"
+        class="ui-tab"
         id="settings-tab-account"
         aria-selected={tab === "account"}
         aria-controls="settings-panel-account"
@@ -238,12 +245,13 @@
         onclick={() => selectTab("account")}
         onkeydown={onTabKey}
       >
+        <Icon name="user" size={16} />
         Mon compte
       </button>
       <button
         type="button"
         role="tab"
-        class="tab"
+        class="ui-tab"
         id="settings-tab-security"
         aria-selected={tab === "security"}
         aria-controls="settings-panel-security"
@@ -253,12 +261,13 @@
         onclick={() => selectTab("security")}
         onkeydown={onTabKey}
       >
+        <Icon name="shield-check" size={16} />
         Sécurité &amp; Confidentialité
       </button>
       <button
         type="button"
         role="tab"
-        class="tab"
+        class="ui-tab"
         id="settings-tab-appearance"
         aria-selected={tab === "appearance"}
         aria-controls="settings-panel-appearance"
@@ -268,12 +277,13 @@
         onclick={() => selectTab("appearance")}
         onkeydown={onTabKey}
       >
+        <Icon name="sparkle" size={16} />
         Apparence
       </button>
       <button
         type="button"
         role="tab"
-        class="tab"
+        class="ui-tab"
         id="settings-tab-notifications"
         aria-selected={tab === "notifications"}
         aria-controls="settings-panel-notifications"
@@ -283,12 +293,13 @@
         onclick={() => selectTab("notifications")}
         onkeydown={onTabKey}
       >
+        <Icon name="bell" size={16} />
         Notifications
       </button>
       <button
         type="button"
         role="tab"
-        class="tab"
+        class="ui-tab"
         id="settings-tab-voice"
         aria-selected={tab === "voice"}
         aria-controls="settings-panel-voice"
@@ -298,22 +309,23 @@
         onclick={() => selectTab("voice")}
         onkeydown={onTabKey}
       >
+        <Icon name="mic" size={16} />
         Voix
       </button>
     </div>
 
     <div
-      class="body"
+      class="ui-dialog-body"
       role="tabpanel"
       id="settings-panel-account"
       aria-labelledby="settings-tab-account"
       hidden={tab !== "account"}
     >
       {#if loadError}
-        <p class="error" role="alert">{loadError}</p>
+        <p class="ui-alert danger" role="alert">{loadError}</p>
       {/if}
 
-      <fieldset disabled={avatarBusy}>
+      <fieldset class="ui-section" disabled={avatarBusy}>
         <legend>Avatar</legend>
         <div class="avatar-row">
           <span
@@ -326,43 +338,46 @@
               <span data-testid="avatar-placeholder">{initials(name)}</span>
             {/if}
           </span>
-          <div class="avatar-actions">
-            <label class="file">
-              {avatarBusy ? "Envoi…" : "Choisir une image"}
-              <input
-                type="file"
-                accept={IMAGE_TYPES}
-                data-testid="avatar-input"
-                onchange={(event) => void pickAvatar(event)}
-              />
-            </label>
-            {#if picture}
-              <button
-                type="button"
-                class="secondary"
-                data-testid="avatar-remove"
-                onclick={() => void dropAvatar()}
-              >
-                Retirer l'avatar
-              </button>
-            {/if}
+          <div class="avatar-side">
+            <div class="ui-actions">
+              <label class="button-primary file">
+                <Icon name="upload" size={16} />
+                {avatarBusy ? "Envoi…" : "Choisir une image"}
+                <input
+                  type="file"
+                  accept={IMAGE_TYPES}
+                  data-testid="avatar-input"
+                  onchange={(event) => void pickAvatar(event)}
+                />
+              </label>
+              {#if picture}
+                <button
+                  type="button"
+                  class="button-quiet"
+                  data-testid="avatar-remove"
+                  onclick={() => void dropAvatar()}
+                >
+                  Retirer l'avatar
+                </button>
+              {/if}
+            </div>
+            <p class="ui-hint">
+              PNG, JPEG, GIF ou WebP, {formatBytes(AVATAR_MAX_BYTES)} au maximum. L'image est recadrée au
+              carré (256 × 256).
+            </p>
           </div>
         </div>
-        <p class="hint">
-          PNG, JPEG, GIF ou WebP, {formatBytes(AVATAR_MAX_BYTES)} au maximum. L'image est recadrée au
-          carré (256 × 256).
-        </p>
         {#if avatarError}
-          <p class="error" role="alert" data-testid="avatar-error">{avatarError}</p>
+          <p class="ui-alert danger" role="alert" data-testid="avatar-error">{avatarError}</p>
         {/if}
       </fieldset>
 
-      <fieldset>
+      <fieldset class="ui-section">
         <legend>Stockage</legend>
         <p class="usage" data-testid="storage-usage">{usage}</p>
         {#if usedPercent !== null}
           <div
-            class="meter"
+            class="ui-meter"
             role="progressbar"
             aria-label="Espace de stockage utilisé"
             aria-valuemin="0"
@@ -373,16 +388,17 @@
           </div>
         {/if}
         {#if account}
-          <p class="hint">Taille maximale d'un fichier : {formatBytes(account.max_file_bytes)}.</p>
+          <p class="ui-hint">Taille maximale d'un fichier : {formatBytes(account.max_file_bytes)}.</p>
         {/if}
       </fieldset>
 
       <form onsubmit={submitPassword}>
-        <fieldset disabled={passwordBusy}>
+        <fieldset class="ui-section" disabled={passwordBusy}>
           <legend>Mot de passe</legend>
-          <label>
+          <label class="ui-form-label">
             Mot de passe actuel
             <input
+              class="ui-field"
               type="password"
               bind:value={currentPassword}
               autocomplete="current-password"
@@ -390,9 +406,10 @@
               data-testid="password-current"
             />
           </label>
-          <label>
+          <label class="ui-form-label">
             Nouveau mot de passe ({PASSWORD_MIN} à {PASSWORD_MAX} caractères)
             <input
+              class="ui-field"
               type="password"
               bind:value={newPassword}
               autocomplete="new-password"
@@ -401,30 +418,31 @@
               data-testid="password-new"
             />
           </label>
-          <p class="hint">Vos autres sessions seront déconnectées.</p>
+          <p class="ui-hint">Vos autres sessions seront déconnectées.</p>
           {#if passwordError}
-            <p class="error" role="alert" data-testid="password-error">{passwordError}</p>
+            <p class="ui-alert danger" role="alert" data-testid="password-error">{passwordError}</p>
           {/if}
           {#if passwordResult}
-            <p class="saved" role="status" data-testid="password-result">{passwordResult}</p>
+            <p class="ui-alert success" role="status" data-testid="password-result">{passwordResult}</p>
           {/if}
-          <div class="actions">
-            <button type="submit" data-testid="password-submit">
+          <div class="ui-actions">
+            <button type="submit" class="button-primary" data-testid="password-submit">
               {passwordBusy ? "Modification…" : "Changer le mot de passe"}
             </button>
           </div>
         </fieldset>
       </form>
 
-      <fieldset disabled={deleteBusy}>
+      <fieldset class="ui-section danger-zone" disabled={deleteBusy}>
         <legend>Supprimer le compte</legend>
-        <p class="warning">
+        <p class="ui-alert warning">
           Votre profil est anonymisé, vos sessions sont fermées et vos fichiers effacés. Transférez ou
           supprimez d'abord les serveurs dont vous êtes propriétaire.
         </p>
-        <label>
+        <label class="ui-form-label">
           Mot de passe
           <input
+            class="ui-field"
             type="password"
             bind:value={deletePassword}
             autocomplete="current-password"
@@ -432,22 +450,25 @@
           />
         </label>
         {#if deleteError}
-          <p class="error" role="alert" data-testid="delete-error">{deleteError}</p>
+          <p class="ui-alert danger" role="alert" data-testid="delete-error">{deleteError}</p>
         {/if}
-        <div class="actions">
+        <div class="ui-actions">
           {#if confirmingDelete}
-            <p class="warning" role="alert">Cette action est définitive. Confirmer la suppression ?</p>
+            <p class="ui-alert danger confirm" role="alert">
+              Cette action est définitive. Confirmer la suppression ?
+            </p>
             <button
               type="button"
-              class="danger"
+              class="button-danger"
               data-testid="delete-confirm"
               onclick={() => void confirmDelete()}
             >
               {deleteBusy ? "Suppression…" : "Oui, supprimer mon compte"}
             </button>
-            <button type="button" class="secondary" onclick={cancelDelete}>Annuler</button>
+            <button type="button" class="button-quiet" onclick={cancelDelete}>Annuler</button>
           {:else}
-            <button type="button" class="danger" data-testid="delete-account" onclick={requestDelete}>
+            <button type="button" class="button-danger" data-testid="delete-account" onclick={requestDelete}>
+              <Icon name="trash" size={16} />
               Supprimer mon compte
             </button>
           {/if}
@@ -456,7 +477,7 @@
     </div>
 
     <div
-      class="body"
+      class="ui-dialog-body"
       role="tabpanel"
       id="settings-panel-security"
       aria-labelledby="settings-tab-security"
@@ -468,17 +489,17 @@
     </div>
 
     <div
-      class="body"
+      class="ui-dialog-body"
       role="tabpanel"
       id="settings-panel-appearance"
       aria-labelledby="settings-tab-appearance"
       hidden={tab !== "appearance"}
     >
-      <fieldset>
+      <fieldset class="ui-section">
         <legend>Thème</legend>
         <div class="choices">
           {#each THEME_CHOICES as choice (choice.id)}
-            <label class="choice">
+            <label class="ui-choice theme">
               <input
                 type="radio"
                 name="appearance-theme"
@@ -487,16 +508,17 @@
                 data-testid={`theme-${choice.id}`}
                 onchange={() => pickTheme(choice.id)}
               />
+              <span class="swatch {choice.id}" aria-hidden="true"><span></span></span>
               {choice.label}
             </label>
           {/each}
         </div>
       </fieldset>
-      <fieldset>
+      <fieldset class="ui-section">
         <legend>Taille du texte</legend>
         <div class="choices">
           {#each FONT_SCALES as scale (scale)}
-            <label class="choice">
+            <label class="ui-choice">
               <input
                 type="radio"
                 name="appearance-font-scale"
@@ -505,26 +527,26 @@
                 data-testid={`font-scale-${scale}`}
                 onchange={() => pickFontScale(scale)}
               />
-              {`${scale} %`}
+              {`${scale} %`}
             </label>
           {/each}
         </div>
       </fieldset>
-      <p class="hint">
+      <p class="ui-hint">
         Le thème et la taille du texte s'appliquent aussitôt à toute l'interface et sont enregistrés
         sur le serveur pour toutes vos sessions.
       </p>
     </div>
 
     <div
-      class="body"
+      class="ui-dialog-body"
       role="tabpanel"
       id="settings-panel-notifications"
       aria-labelledby="settings-tab-notifications"
       hidden={tab !== "notifications"}
       data-testid="notif-settings-global"
     >
-      <p class="hint">
+      <p class="ui-hint">
         Réglage global, appliqué à tous les serveurs et salons qui n'ont pas leur propre réglage, et
         aux messages privés (seuls « Rien » et la sourdine les concernent).
       </p>
@@ -532,7 +554,7 @@
     </div>
 
     <div
-      class="body"
+      class="ui-dialog-body"
       role="tabpanel"
       id="settings-panel-voice"
       aria-labelledby="settings-tab-voice"
@@ -545,111 +567,9 @@
 </div>
 
 <style>
-  .overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 30;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .backdrop {
-    position: absolute;
-    inset: 0;
-    border: 0;
-    background: var(--overlay);
-    cursor: default;
-  }
   .panel {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    width: min(560px, calc(100vw - 32px));
-    max-height: calc(100vh - 48px);
-    border-radius: 10px;
-    background: var(--bg-primary);
-    box-shadow: 0 16px 48px var(--shadow-high);
-  }
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 14px 18px;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-  h2 {
-    margin: 0;
-    overflow: hidden;
-    font-size: 1.0625rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    padding: 8px 16px 0;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-  .tab {
-    padding: 8px 12px;
-    border: 0;
-    border-bottom: 2px solid transparent;
-    background: transparent;
-    color: var(--text-muted);
-    font-size: 0.875rem;
-    cursor: pointer;
-  }
-  .tab:hover {
-    color: var(--text-strong);
-  }
-  .tab[aria-selected="true"] {
-    border-bottom-color: var(--accent);
-    color: var(--text-strong);
-  }
-  .tab:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: -2px;
-  }
-  .body {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 16px;
-    overflow-y: auto;
-  }
-  .body[hidden] {
-    display: none;
-  }
-  fieldset {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin: 0;
-    padding: 12px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-  }
-  legend {
-    padding: 0 6px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-    text-transform: uppercase;
-  }
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-  }
-  input {
-    padding: 8px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--bg-tertiary);
-    color: var(--text-strong);
+    width: min(720px, 100%);
+    height: min(740px, 100%);
   }
   .avatar-row {
     display: flex;
@@ -667,26 +587,26 @@
     border-radius: 50%;
     color: var(--text-on-accent);
     font-size: 1.625rem;
-    font-weight: 600;
+    font-weight: 700;
+    box-shadow:
+      0 0 0 3px var(--surface-raised),
+      0 0 0 5px var(--brand);
   }
   .avatar img {
     width: 100%;
     height: 100%;
     object-fit: cover;
   }
-  .avatar-actions {
+  .avatar-side {
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
     gap: 8px;
+    min-width: 0;
   }
   .file {
     position: relative;
-    padding: 8px 14px;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--text-on-accent);
-    font-size: 0.875rem;
-    cursor: pointer;
+    overflow: hidden;
+    font-size: 0.8333333rem;
   }
   .file input {
     position: absolute;
@@ -697,84 +617,62 @@
     opacity: 0;
     cursor: pointer;
   }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
+  .file:focus-within {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
   }
-  .actions button,
-  .avatar-actions button,
-  .ghost {
-    padding: 8px 14px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--text-on-accent);
-    cursor: pointer;
-  }
-  .ghost,
-  button.secondary {
-    flex: none;
-    background: var(--button-secondary-bg);
-  }
-  button.danger {
-    background: var(--danger);
-  }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
+  fieldset:disabled {
+    opacity: 0.7;
   }
   .usage {
     margin: 0;
+    color: var(--text-strong);
     font-size: 0.875rem;
+    font-weight: 600;
   }
-  .meter {
-    height: 8px;
-    overflow: hidden;
-    border-radius: 4px;
-    background: var(--bg-tertiary);
-  }
-  .meter span {
-    display: block;
-    height: 100%;
-    background: var(--accent);
-  }
-  .hint {
-    margin: 0;
-    color: var(--text-faint);
-    font-size: 0.75rem;
-  }
-  .warning {
-    margin: 0;
-    color: var(--text-warning);
-    font-size: 0.8125rem;
-  }
-  .error {
-    margin: 0;
-    color: var(--text-danger);
-    font-size: 0.8125rem;
-  }
-  .saved {
-    margin: 0;
-    color: var(--text-success);
-    font-size: 0.8125rem;
+  .confirm {
+    flex: 1 1 100%;
   }
   .choices {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px 20px;
-  }
-  .choice {
-    flex-direction: row;
-    align-items: center;
     gap: 8px;
-    color: var(--text-normal);
-    font-size: 0.875rem;
-    cursor: pointer;
   }
-  .choice input {
-    margin: 0;
-    accent-color: var(--accent);
+  .swatch {
+    display: flex;
+    flex: none;
+    align-items: flex-end;
+    justify-content: flex-end;
+    width: 2.25rem;
+    height: 1.5rem;
+    padding: 3px;
+    border: 1px solid var(--border-neutral);
+    border-radius: var(--radius-sm);
+    box-sizing: border-box;
+  }
+  .swatch > span {
+    width: 0.625rem;
+    height: 0.625rem;
+    border-radius: 50%;
+    background-color: var(--brand);
+  }
+  .swatch.dark {
+    background-color: var(--swatch-dark);
+  }
+  .swatch.light {
+    background-color: var(--swatch-light);
+  }
+  @media (max-width: 767px) {
+    .panel {
+      width: 100%;
+      height: 100%;
+    }
+    .avatar-row {
+      align-items: flex-start;
+    }
+    .avatar {
+      width: 64px;
+      height: 64px;
+    }
   }
 </style>

@@ -38,6 +38,7 @@
   import PendingMessages from "./PendingMessages.svelte";
   import RichMessage from "./RichMessage.svelte";
   import TypingBar from "./TypingBar.svelte";
+  import Icon from "./Icon.svelte";
 
   type Props = { channel: DmChannel; title: string; subtitle: string };
 
@@ -271,16 +272,19 @@
   />
 {/snippet}
 
-<header class="conversation-header">
-  <h2>{channel.is_group ? "👪" : "@"} {title}</h2>
+<header class="conversation-header ui-glass">
+  <span class="sigil" aria-hidden="true"><Icon name={channel.is_group ? "users" : "at"} size={20} /></span>
+  <h2>{title}</h2>
   <span class="muted">{subtitle}</span>
   <button
     type="button"
-    class="header-button"
+    class="icon-button header-button"
+    title="Messages épinglés"
+    aria-label="Messages épinglés"
     aria-pressed={$app.dmPinsOpen}
     onclick={togglePins}
   >
-    📌 Épinglés
+    <Icon name="pin" size={18} />
   </button>
 </header>
 
@@ -288,14 +292,20 @@
   <div class="conversation">
     {#if unread || firstNewId !== null}
       <div class="unread-bar" role="status">
-        <span>
-          {fresh.length > 1
-            ? `${fresh.length} nouveaux messages`
-            : fresh.length === 1
-              ? "1 nouveau message"
-              : "Nouveaux messages non lus"}
+        <span class="unread-text">
+          <Icon name="arrow-down" size={14} />
+          <span>
+            {fresh.length > 1
+              ? `${fresh.length} nouveaux messages`
+              : fresh.length === 1
+                ? "1 nouveau message"
+                : "Nouveaux messages non lus"}
+          </span>
         </span>
-        <button type="button" onclick={() => void markDmRead()}>Marquer comme lu</button>
+        <button type="button" onclick={() => void markDmRead()}>
+          <Icon name="check" size={14} />
+          <span>Marquer comme lu</span>
+        </button>
       </div>
     {/if}
 
@@ -309,7 +319,7 @@
       onscroll={measure}
     >
       {#if $app.dmMessages.length > 0 && !$app.dmHistoryComplete}
-        <button type="button" class="older" disabled={loadingOlder} onclick={() => void loadOlder()}>
+        <button type="button" class="button-quiet older" disabled={loadingOlder} onclick={() => void loadOlder()}>
           {loadingOlder ? "Chargement…" : "Charger les messages précédents"}
         </button>
       {/if}
@@ -321,14 +331,18 @@
         {/if}
         {@render row(message, true)}
       {:else}
-        <p class="muted empty">C'est le début de votre conversation avec {title}.</p>
+        <div class="start">
+          <span class="start-mark" aria-hidden="true"><Icon name={channel.is_group ? "users" : "at"} size={28} /></span>
+          <p class="start-title">{title}</p>
+          <p class="start-note">C'est le début de votre conversation avec {title}.</p>
+        </div>
       {/each}
       {#if $app.dmNewerAvailable}
         <div class="newer">
-          <button type="button" disabled={loadingNewer} onclick={() => void loadNewer()}>
+          <button type="button" class="button-quiet" disabled={loadingNewer} onclick={() => void loadNewer()}>
             {loadingNewer ? "Chargement…" : "Charger les messages suivants"}
           </button>
-          <button type="button" class="secondary" onclick={() => void showLatestDmMessages()}>
+          <button type="button" class="button-primary" onclick={() => void showLatestDmMessages()}>
             Revenir aux messages récents
           </button>
         </div>
@@ -340,6 +354,7 @@
 
     {#if replyTo}
       <div class="replying" role="status">
+        <span class="reply-mark" aria-hidden="true"><Icon name="reply" size={14} /></span>
         <span class="reply-text">
           Réponse à
           <strong>{displayName(findUser($app, replyTo.author_id), replyTo.author_id)}</strong>
@@ -347,10 +362,12 @@
         </span>
         <button
           type="button"
+          class="icon-button dismiss"
+          title="Annuler la réponse"
           aria-label="Annuler la réponse"
           onclick={() => setDmReplyTarget(null)}
         >
-          ✕
+          <Icon name="close" size={14} />
         </button>
       </div>
     {/if}
@@ -367,24 +384,26 @@
   </div>
 
   {#if $app.dmPinsOpen}
-    <aside class="drawer" aria-label="Messages épinglés">
+    <aside class="drawer ui-glass" aria-label="Messages épinglés">
       <header>
+        <span class="drawer-mark" aria-hidden="true"><Icon name="pin" size={16} /></span>
         <h3>Messages épinglés</h3>
         <button
           type="button"
-          class="close"
+          class="icon-button close"
+          title="Fermer"
           aria-label="Fermer les messages épinglés"
           onclick={closeDmPins}
         >
-          ✕
+          <Icon name="close" size={16} />
         </button>
       </header>
       <ul class="results">
         {#each $app.dmPins as message (message.id)}
           <li>
             <div class="result-meta">
-              <span>📌 épinglé</span>
-              <button type="button" onclick={() => void jumpToDmMessage(message.id)}>
+              <span class="origin"><Icon name="pin" size={12} />épinglé</span>
+              <button type="button" class="jump" onclick={() => void jumpToDmMessage(message.id)}>
                 Aller au message
               </button>
             </div>
@@ -400,38 +419,47 @@
 
 <style>
   .conversation-header {
+    position: relative;
+    z-index: 3;
     display: flex;
-    flex-wrap: wrap;
+    flex: none;
     align-items: center;
-    gap: 12px;
-    padding: 10px 16px;
-    border-bottom: 1px solid var(--border-subtle);
+    gap: 8px;
+    box-sizing: border-box;
+    min-height: var(--header-height);
+    margin: 8px 12px 0;
+    padding: 0 8px 0 14px;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
+  }
+  .sigil {
+    display: inline-flex;
+    flex: none;
+    color: var(--text-faint);
   }
   h2 {
+    min-width: 0;
     margin: 0;
+    overflow: hidden;
+    color: var(--text-strong);
     font-size: 1rem;
-  }
-  h3 {
-    margin: 0;
-    font-size: 0.875rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .muted {
     flex: 1;
+    min-width: 0;
+    overflow: hidden;
     color: var(--text-faint);
     font-size: 0.75rem;
-  }
-  .header-button,
-  .result-meta button {
-    padding: 6px 10px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--button-secondary-bg);
-    color: var(--text-on-accent);
-    font-size: 0.8125rem;
-    cursor: pointer;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .header-button[aria-pressed="true"] {
-    background: var(--accent);
+    background-color: var(--bg-accent-soft);
+    color: var(--text-accent);
   }
   .body {
     display: flex;
@@ -448,12 +476,42 @@
   .messages {
     flex: 1;
     min-height: 0;
-    padding: 16px 0;
+    padding: 12px 0 10px;
     overflow-y: auto;
   }
-  .empty {
+  .start {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 12px 20px 14px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .start-mark {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 3.5rem;
+    height: 3.5rem;
+    margin-bottom: 4px;
+    border-radius: 50%;
+    background-color: var(--bg-selected);
+    color: var(--text-strong);
+  }
+  .start-title,
+  .start-note {
     margin: 0;
-    padding: 12px 16px;
+  }
+  .start-title {
+    color: var(--text-strong);
+    font-size: 1.375rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    overflow-wrap: anywhere;
+  }
+  .start-note {
+    color: var(--text-faint);
     font-size: 0.8125rem;
   }
   .unread-bar {
@@ -462,77 +520,93 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 4px 16px;
-    background: var(--accent);
+    margin: 8px 12px 0;
+    padding: 5px 6px 5px 12px;
+    border-radius: var(--radius-lg);
+    background-color: var(--accent);
+    background-image: var(--accent-gradient);
     color: var(--text-on-accent);
     font-size: 0.8125rem;
+    font-weight: 600;
+    box-shadow: var(--shadow-sm);
+  }
+  .unread-text {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
   }
   .unread-bar button {
-    padding: 2px 10px;
-    border: 0;
-    border-radius: 4px;
-    background: var(--scrim-soft);
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    background-color: var(--scrim-soft);
     color: var(--text-on-accent);
     font-size: 0.75rem;
+    font-weight: 600;
     cursor: pointer;
+  }
+  .unread-bar button:hover {
+    border-color: var(--border-on-accent);
   }
   .separator {
     display: flex;
     align-items: center;
-    gap: 8px;
-    margin: 8px 16px;
+    gap: 10px;
+    margin: 10px 20px;
     color: var(--text-danger);
-    font-size: 0.75rem;
-    font-weight: 600;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
   }
   .separator::before,
   .separator::after {
     flex: 1;
     height: 1px;
-    background: var(--danger-line);
+    background-color: var(--danger-line);
     content: "";
   }
-  .older,
-  .newer button {
-    padding: 6px 12px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--button-secondary-bg);
-    color: var(--text-on-accent);
-    cursor: pointer;
+  .separator span {
+    padding: 2px 9px;
+    border-radius: var(--radius-pill);
+    background-color: var(--bg-danger-soft);
   }
   .older {
-    display: block;
-    margin: 0 auto 8px;
+    display: flex;
+    margin: 4px auto 12px;
   }
   .newer {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     gap: 8px;
-    margin: 8px 16px 0;
-  }
-  .newer button.secondary {
-    background: var(--button-muted-bg);
-  }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
+    margin: 10px 16px 4px;
   }
   .replying {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 8px;
-    margin: 0 16px;
-    padding: 6px 12px;
-    border-radius: 8px 8px 0 0;
-    background: var(--bg-secondary);
+    margin: 0 16px 6px;
+    padding: 4px 6px 4px 10px;
+    border: 1px solid var(--border-subtle);
+    border-left: 3px solid var(--brand);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-secondary);
     color: var(--text-muted);
     font-size: 0.75rem;
   }
+  .reply-mark {
+    display: inline-flex;
+    flex: none;
+    color: var(--text-accent);
+  }
   .reply-text {
     display: flex;
+    flex: 1;
     gap: 6px;
     min-width: 0;
   }
@@ -542,36 +616,53 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .replying button,
-  .close {
-    flex: none;
-    width: 22px;
-    height: 22px;
-    padding: 0;
-    border: 0;
+  .dismiss {
+    width: 1.625rem;
+    height: 1.625rem;
     border-radius: 50%;
-    background: var(--button-secondary-bg);
-    color: var(--text-on-accent);
-    font-size: 0.6875rem;
-    cursor: pointer;
   }
   .drawer {
     display: flex;
     flex: none;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
+    box-sizing: border-box;
     width: min(380px, 45%);
     min-height: 0;
+    margin: 8px 12px 12px 0;
     padding: 12px 0;
     overflow-y: auto;
-    border-left: 1px solid var(--border-subtle);
-    background: var(--bg-secondary);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
   }
   .drawer header {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 8px;
     padding: 0 12px;
+  }
+  .drawer-mark {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-accent-soft);
+    color: var(--text-accent);
+  }
+  h3 {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    color: var(--text-strong);
+    font-size: 0.875rem;
+    font-weight: 700;
+  }
+  .close {
+    width: 1.75rem;
+    height: 1.75rem;
   }
   .results {
     display: flex;
@@ -582,26 +673,95 @@
     list-style: none;
   }
   .results li {
-    border-radius: 8px;
-    background: var(--bg-primary);
+    overflow: hidden;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-primary);
+    transition: border-color var(--transition);
+  }
+  .results li:hover {
+    border-color: var(--border-strong);
   }
   .results li.empty-pins {
-    padding: 12px;
-    background: transparent;
+    padding: 16px 12px;
+    border-color: transparent;
+    background-color: transparent;
     color: var(--text-faint);
     font-size: 0.8125rem;
+    text-align: center;
   }
   .result-meta {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 6px 10px 0;
+    padding: 6px 8px 0 12px;
     color: var(--text-faint);
     font-size: 0.6875rem;
+    font-weight: 600;
   }
-  .result-meta button {
-    padding: 2px 8px;
+  .origin {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .jump {
+    flex: none;
+    padding: 3px 9px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-pill);
+    background-color: var(--bg-hover);
+    color: var(--text-normal);
     font-size: 0.6875rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      border-color var(--transition),
+      color var(--transition);
+  }
+  .jump:hover {
+    border-color: var(--brand);
+    color: var(--text-strong);
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  @media (max-width: 767px) {
+    .conversation-header {
+      min-height: 0;
+      margin: 6px 8px 0;
+      padding: 4px 6px 4px 12px;
+    }
+    .header-button,
+    .close,
+    .dismiss {
+      width: 44px;
+      height: 44px;
+    }
+    .unread-bar {
+      margin: 6px 8px 0;
+    }
+    .replying {
+      margin-right: 8px;
+      margin-left: 8px;
+    }
+    .start,
+    .separator {
+      margin-right: 12px;
+      margin-left: 12px;
+    }
+    .drawer {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      width: auto;
+      margin: 0;
+      border-radius: 0;
+      background-color: var(--surface-raised);
+    }
+    .body {
+      position: relative;
+    }
   }
 </style>

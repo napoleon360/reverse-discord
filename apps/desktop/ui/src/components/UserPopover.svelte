@@ -23,6 +23,7 @@
     timeoutMember,
   } from "../lib/store";
   import type { Attempt, PresenceStatus } from "../lib/store";
+  import Icon from "./Icon.svelte";
 
   type Props = {
     userId: Id;
@@ -290,35 +291,35 @@
 
   {#if editing}
     <form class="profile-form" onsubmit={submitProfile}>
-      <label>
+      <label class="ui-form-label">
         Nom affiché
-        <input type="text" bind:value={form.displayName} maxlength="32" />
+        <input class="ui-field" type="text" bind:value={form.displayName} maxlength="32" />
       </label>
-      <label>
+      <label class="ui-form-label">
         Statut personnalisé
-        <input type="text" bind:value={form.customStatus} maxlength={STATUS_MAX} />
+        <input class="ui-field" type="text" bind:value={form.customStatus} maxlength={STATUS_MAX} />
       </label>
-      <label>
+      <label class="ui-form-label">
         Bio <span class="counter">{Array.from(form.bio).length} / {BIO_MAX}</span>
-        <textarea bind:value={form.bio} maxlength={BIO_MAX} rows="3"></textarea>
+        <textarea class="ui-field" bind:value={form.bio} maxlength={BIO_MAX} rows="3"></textarea>
       </label>
-      <label>
+      <label class="ui-form-label">
         Adresse de l'avatar
-        <input type="url" bind:value={form.avatarUrl} maxlength="512" placeholder="https://…" />
+        <input class="ui-field" type="url" bind:value={form.avatarUrl} maxlength="512" placeholder="https://…" />
       </label>
-      <label>
+      <label class="ui-form-label">
         Adresse de la bannière
-        <input type="url" bind:value={form.bannerUrl} maxlength="512" placeholder="https://…" />
+        <input class="ui-field" type="url" bind:value={form.bannerUrl} maxlength="512" placeholder="https://…" />
       </label>
-      <div class="actions">
-        <button type="submit" disabled={busy}>Enregistrer</button>
-        <button type="button" class="secondary" onclick={() => (editing = false)}>Annuler</button>
+      <div class="ui-actions">
+        <button class="button-primary" type="submit" disabled={busy}>Enregistrer</button>
+        <button type="button" class="button-quiet" onclick={() => (editing = false)}>Annuler</button>
       </div>
     </form>
   {:else}
     <div class="details">
       {#if user?.custom_status}
-        <p class="status">💬 {user.custom_status}</p>
+        <p class="status"><Icon name="message" size={14} /><span>{user.custom_status}</span></p>
       {/if}
       <h4>À propos</h4>
       {#if user?.bio}
@@ -340,8 +341,8 @@
       {/if}
 
       {#if self}
-        <div class="actions">
-          <button type="button" onclick={startEdit}>Modifier mon profil</button>
+        <div class="ui-actions">
+          <button class="button-quiet" type="button" onclick={startEdit}>Modifier mon profil</button>
         </div>
       {:else}
         <label class="volume">
@@ -357,14 +358,14 @@
           />
           <span class="scale"><span>0 %</span><span>100 %</span><span>200 %</span></span>
         </label>
-        <div class="actions">
-          <button type="button" disabled={busy || relation === "blocked"} onclick={() => void message()}>
+        <div class="ui-actions">
+          <button class="button-quiet" type="button" disabled={busy || relation === "blocked"} onclick={() => void message()}>
             Envoyer un message
           </button>
           {#if relation === null}
             <button
               type="button"
-              class="secondary"
+              class="button-quiet"
               disabled={busy}
               onclick={() => void act(() => befriend(userId))}
             >
@@ -373,18 +374,18 @@
           {:else if relation === "pending_in"}
             <button
               type="button"
-              class="secondary"
+              class="button-quiet"
               disabled={busy}
               onclick={() => void act(() => acceptFriendRequest(userId))}
             >
               Accepter la demande
             </button>
           {:else if relation === "pending_out"}
-            <button type="button" class="secondary" disabled>Demande envoyée</button>
+            <button type="button" class="button-quiet" disabled>Demande envoyée</button>
           {:else if relation === "friend"}
             <button
               type="button"
-              class="secondary"
+              class="button-quiet"
               disabled={busy}
               onclick={() => void act(() => removeFriend(userId))}
             >
@@ -393,7 +394,7 @@
           {:else}
             <button
               type="button"
-              class="secondary"
+              class="button-quiet"
               disabled={busy}
               onclick={() => void act(() => removeFriend(userId))}
             >
@@ -411,11 +412,11 @@
 
       {#if moderates || canReport}
         <h4>Modération</h4>
-        <div class="actions">
+        <div class="ui-actions">
           {#if rights.timeout}
             <button
               type="button"
-              class="secondary"
+              class="button-quiet"
               data-testid="mod-timeout"
               aria-pressed={action === "timeout"}
               disabled={busy}
@@ -427,7 +428,7 @@
           {#if rights.untimeout && silencedUntil !== null}
             <button
               type="button"
-              class="secondary"
+              class="button-quiet"
               data-testid="mod-untimeout"
               aria-pressed={action === "untimeout"}
               disabled={busy}
@@ -439,7 +440,7 @@
           {#if rights.kick}
             <button
               type="button"
-              class="danger"
+              class="button-danger"
               data-testid="mod-kick"
               aria-pressed={action === "kick"}
               disabled={busy}
@@ -451,7 +452,7 @@
           {#if rights.ban}
             <button
               type="button"
-              class="danger"
+              class="button-danger"
               data-testid="mod-ban"
               aria-pressed={action === "ban"}
               disabled={busy}
@@ -463,7 +464,7 @@
           {#if canReport}
             <button
               type="button"
-              class="secondary"
+              class="button-quiet"
               data-testid="report-user"
               disabled={busy}
               onclick={reportUser}
@@ -477,27 +478,28 @@
           <form class="mod-form" onsubmit={confirmAction}>
             <p class="mod-title">{ACTION_TITLES[action]}</p>
             {#if action === "timeout"}
-              <label>
+              <label class="ui-form-label">
                 Durée
-                <select data-testid="timeout-duration" bind:value={duration}>
+                <select class="ui-field" data-testid="timeout-duration" bind:value={duration}>
                   {#each TIMEOUT_CHOICES as choice (choice.seconds)}
                     <option value={choice.seconds}>{choice.label}</option>
                   {/each}
                 </select>
               </label>
             {:else if action === "ban"}
-              <label>
+              <label class="ui-form-label">
                 Supprimer ses messages envoyés
-                <select data-testid="ban-purge" bind:value={purge}>
+                <select class="ui-field" data-testid="ban-purge" bind:value={purge}>
                   {#each PURGE_CHOICES as choice (choice.seconds)}
                     <option value={choice.seconds}>{choice.label}</option>
                   {/each}
                 </select>
               </label>
             {/if}
-            <label>
+            <label class="ui-form-label">
               Raison (facultative)
               <input
+                class="ui-field"
                 type="text"
                 data-testid="mod-reason"
                 bind:value={reason}
@@ -508,11 +510,11 @@
             {#if modError}
               <p class="mod-error" role="alert" data-testid="mod-error">{modError}</p>
             {/if}
-            <div class="actions">
-              <button type="submit" class="danger" data-testid="mod-confirm" disabled={busy}>
+            <div class="ui-actions">
+              <button type="submit" class="button-danger" data-testid="mod-confirm" disabled={busy}>
                 {busy ? "Envoi…" : "Confirmer"}
               </button>
-              <button type="button" class="secondary" disabled={busy} onclick={cancelAction}>
+              <button type="button" class="button-quiet" disabled={busy} onclick={cancelAction}>
                 Annuler
               </button>
             </div>
@@ -528,25 +530,6 @@
 </div>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 40;
-    border: 0;
-    background: transparent;
-    cursor: default;
-  }
-  .card {
-    position: fixed;
-    z-index: 41;
-    width: 320px;
-    max-height: calc(100vh - 16px);
-    overflow-y: auto;
-    border-radius: 10px;
-    background: var(--bg-secondary-alt);
-    box-shadow: 0 12px 32px var(--shadow-popover);
-    outline: none;
-  }
   .banner {
     height: 72px;
     border-radius: 10px 10px 0 0;
@@ -580,16 +563,6 @@
     border-radius: 50%;
     object-fit: cover;
   }
-  .dot {
-    position: absolute;
-    right: -2px;
-    bottom: -2px;
-    width: 14px;
-    height: 14px;
-    border: 3px solid var(--bg-secondary-alt);
-    border-radius: 50%;
-    background: var(--status-offline);
-  }
   .dot.online {
     background: var(--status-online);
   }
@@ -616,22 +589,6 @@
     color: var(--text-muted);
     font-size: 0.75rem;
   }
-  .details,
-  .profile-form {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin: 12px;
-    padding: 12px;
-    border-radius: 8px;
-    background: var(--bg-floating);
-  }
-  h4 {
-    margin: 4px 0 0;
-    color: var(--text-muted);
-    font-size: 0.6875rem;
-    text-transform: uppercase;
-  }
   .status,
   .bio,
   .empty {
@@ -652,15 +609,6 @@
     margin: 0;
     padding: 0;
     list-style: none;
-  }
-  .roles li {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 2px 8px;
-    border-radius: 4px;
-    background: var(--bg-secondary);
-    font-size: 0.75rem;
   }
   .swatch {
     width: 10px;
@@ -684,49 +632,12 @@
     color: var(--text-faint);
     font-size: 0.625rem;
   }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 4px;
-  }
-  button:not(.backdrop) {
-    flex: 1;
-    padding: 8px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--text-on-accent);
-    font-size: 0.8125rem;
-    cursor: pointer;
-  }
-  button.secondary {
-    background: var(--button-secondary-bg);
-  }
-  button.danger {
-    background: var(--danger);
-  }
-  button[aria-pressed="true"] {
-    box-shadow: inset 0 0 0 2px var(--text-strong);
-  }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
   .silenced {
     margin: 0;
     padding: 6px 8px;
     border-radius: 6px;
     background: var(--bg-danger-soft);
     font-size: 0.75rem;
-  }
-  .mod-form {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 8px;
-    border: 1px solid var(--border-faint);
-    border-radius: 6px;
   }
   .mod-title {
     margin: 0;
@@ -739,15 +650,6 @@
     gap: 4px;
     color: var(--text-muted);
     font-size: 0.75rem;
-  }
-  .mod-form input,
-  .mod-form select {
-    padding: 6px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--bg-input);
-    color: var(--text-strong);
-    font: inherit;
   }
   .mod-error,
   .mod-done {
@@ -767,17 +669,112 @@
     color: var(--text-muted);
     font-size: 0.75rem;
   }
-  .profile-form input,
-  .profile-form textarea {
-    padding: 6px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--bg-input);
-    color: var(--text-strong);
-    font: inherit;
-  }
   .counter {
     float: right;
     color: var(--text-faint);
+  }
+  .card {
+    position: fixed;
+    z-index: 41;
+    width: 320px;
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-xl);
+    background-color: var(--surface-glass);
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(140%);
+    backdrop-filter: blur(var(--blur)) saturate(140%);
+    color: var(--text-normal);
+    box-shadow: var(--shadow-lg);
+  }
+  .banner {
+    border-radius: 15px 15px 0 0;
+  }
+  .avatar {
+    box-shadow: 0 0 0 4px var(--surface-raised);
+  }
+  .dot {
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    width: 14px;
+    height: 14px;
+    border: 3px solid var(--surface-raised);
+    border-radius: 50%;
+    background-color: var(--status-offline);
+  }
+  .names strong {
+    color: var(--text-strong);
+    font-weight: 700;
+  }
+  .details,
+  .profile-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 12px;
+    padding: 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background-color: var(--surface-inset);
+  }
+  .status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-normal);
+  }
+  h4 {
+    margin: 4px 0 0;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .roles li {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 9px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-pill);
+    background-color: var(--surface-raised);
+    color: var(--text-normal);
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+  .mod-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-raised);
+  }
+  .ui-actions > button {
+    flex: 1 1 auto;
+    padding: 0.4375rem 0.75rem;
+    font-size: 0.8125rem;
+  }
+  .identity {
+    align-items: flex-start;
+  }
+  .names {
+    padding-top: 32px;
+  }
+  .button-quiet[aria-pressed="true"] {
+    border-color: var(--brand);
+    background-color: var(--bg-accent-soft);
+    color: var(--text-strong);
+  }
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    border: 0;
+    background-color: transparent;
+    cursor: default;
   }
 </style>

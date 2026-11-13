@@ -486,8 +486,18 @@ export class UnreachableError extends TypeError {
 
 const LOCAL_BASE_URL = "http://127.0.0.1:8080";
 
+function servedBySameOrigin(): boolean {
+  if (typeof document === "undefined") {
+    return false;
+  }
+  return document.querySelector('meta[name="rcord-api"]')?.getAttribute("content") === "same-origin";
+}
+
 function servedOrigin(): string | null {
-  if (typeof window === "undefined" || window.location.protocol !== "https:") {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  if (window.location.protocol !== "https:" && !servedBySameOrigin()) {
     return null;
   }
   return window.location.origin;
@@ -1471,4 +1481,8 @@ export function getUserSettings(): Promise<UserSettings> {
 
 export function updateUserSettings(patch: UserSettingsPatch): Promise<UserSettings> {
   return request<UserSettings>("PATCH", "/users/@me/settings", patch);
+}
+
+export function relayUrl(): string {
+  return `${baseUrl.replace(/^http/, "ws")}/api/v1/voice/relay`;
 }

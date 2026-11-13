@@ -2,6 +2,7 @@
   import { focusTrap } from "../lib/a11y";
   import { displayName } from "../lib/format";
   import { app, closeReport, findUser, messageExcerpt, submitReport } from "../lib/store";
+  import Icon from "./Icon.svelte";
 
   const REASON_MAX = 512;
 
@@ -55,55 +56,76 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="overlay">
-  <button type="button" class="backdrop" aria-label="Fermer le signalement" onclick={closeReport}
+<div class="ui-overlay top">
+  <button type="button" class="ui-backdrop" aria-label="Fermer le signalement" onclick={closeReport}
   ></button>
   <div
-    class="panel"
+    class="ui-dialog panel"
     role="dialog"
     aria-modal="true"
     aria-labelledby="report-title"
     data-testid="report-dialog"
     use:focusTrap
   >
-    <h2 id="report-title">
-      {target?.kind === "message" ? "Signaler un message" : "Signaler un membre"}
-    </h2>
+    <header class="ui-dialog-head">
+      <span class="ui-dialog-mark danger" aria-hidden="true"><Icon name="flag" size={20} /></span>
+      <div class="ui-dialog-titles">
+        <h2 class="ui-dialog-title" id="report-title">
+          {target?.kind === "message" ? "Signaler un message" : "Signaler un membre"}
+        </h2>
+        <p class="ui-dialog-subtitle">Les modérateurs du serveur recevront votre signalement</p>
+      </div>
+      <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={closeReport}>
+        <Icon name="close" size={18} />
+      </button>
+    </header>
     {#if done}
-      <p class="done" role="status" data-testid="report-done">
-        Signalement envoyé. Les modérateurs du serveur vont l'examiner.
-      </p>
-      <div class="actions">
-        <button type="button" onclick={closeReport}>Fermer</button>
+      <div class="ui-dialog-body">
+        <p class="ui-alert success" role="status" data-testid="report-done">
+          <Icon name="check" size={16} />
+          <span>Signalement envoyé. Les modérateurs du serveur vont l'examiner.</span>
+        </p>
+      </div>
+      <div class="ui-dialog-foot">
+        <button type="button" class="button-primary" onclick={closeReport}>Fermer</button>
       </div>
     {:else}
-      <form onsubmit={submit}>
-        <p class="subject">
-          {target?.kind === "message" ? "Message de" : "Membre :"} <strong>{subject}</strong>
-        </p>
-        {#if excerpt !== null}
-          <blockquote>{excerpt}</blockquote>
-        {/if}
-        <label>
-          Raison du signalement
-          <textarea
-            data-testid="report-reason"
-            bind:value={reason}
-            maxlength={REASON_MAX}
-            rows="4"
-            required
-            use:focusField
-          ></textarea>
-        </label>
-        {#if error}
-          <p class="error" role="alert" data-testid="report-error">{error}</p>
-        {/if}
-        <div class="actions">
-          <button type="submit" data-testid="report-submit" disabled={busy || reason.trim() === ""}>
-            {busy ? "Envoi…" : "Envoyer le signalement"}
-          </button>
-          <button type="button" class="secondary" disabled={busy} onclick={closeReport}>
+      <form class="form" onsubmit={submit}>
+        <div class="ui-dialog-body">
+          <p class="subject">
+            {target?.kind === "message" ? "Message de" : "Membre :"} <strong>{subject}</strong>
+          </p>
+          {#if excerpt !== null}
+            <blockquote>{excerpt}</blockquote>
+          {/if}
+          <label class="ui-form-label">
+            Raison du signalement
+            <textarea
+              class="ui-field"
+              data-testid="report-reason"
+              bind:value={reason}
+              maxlength={REASON_MAX}
+              rows="4"
+              required
+              use:focusField
+            ></textarea>
+          </label>
+          {#if error}
+            <p class="ui-alert danger" role="alert" data-testid="report-error">{error}</p>
+          {/if}
+        </div>
+        <div class="ui-dialog-foot">
+          <button type="button" class="button-quiet" disabled={busy} onclick={closeReport}>
             Annuler
+          </button>
+          <button
+            type="submit"
+            class="button-danger"
+            data-testid="report-submit"
+            disabled={busy || reason.trim() === ""}
+          >
+            <Icon name="flag" size={16} />
+            {busy ? "Envoi…" : "Envoyer le signalement"}
           </button>
         </div>
       </form>
@@ -112,96 +134,39 @@
 </div>
 
 <style>
-  .overlay {
-    position: fixed;
-    inset: 0;
+  .top {
     z-index: 50;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .backdrop {
-    position: absolute;
-    inset: 0;
-    border: 0;
-    background: var(--overlay);
-    cursor: default;
   }
   .panel {
-    position: relative;
+    width: min(480px, 100%);
+  }
+  .form {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    width: min(440px, calc(100vw - 32px));
-    padding: 18px;
-    border-radius: 10px;
-    background: var(--bg-primary);
-    box-shadow: 0 16px 48px var(--shadow-high);
-  }
-  h2 {
-    margin: 0;
-    font-size: 1.0625rem;
-  }
-  form {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
+    min-height: 0;
   }
   .subject {
     margin: 0;
+    color: var(--text-muted);
     font-size: 0.8125rem;
+  }
+  .subject strong {
+    color: var(--text-strong);
   }
   blockquote {
     margin: 0;
-    padding: 6px 10px;
-    border-left: 3px solid var(--border-strong);
-    color: var(--text-muted);
+    padding: 8px 12px;
+    border-left: 3px solid var(--brand);
+    border-radius: var(--radius-sm);
+    background-color: var(--surface-inset);
+    color: var(--text-normal);
     font-size: 0.8125rem;
+    line-height: 1.45;
     overflow-wrap: anywhere;
   }
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-  }
   textarea {
-    padding: 8px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--bg-tertiary);
-    color: var(--text-strong);
     font: inherit;
-    resize: vertical;
-  }
-  .actions {
-    display: flex;
-    gap: 8px;
-  }
-  .actions button {
-    padding: 8px 14px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--text-on-accent);
-    cursor: pointer;
-  }
-  .actions button.secondary {
-    background: var(--button-secondary-bg);
-  }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  .error {
-    margin: 0;
-    color: var(--text-danger);
-    font-size: 0.8125rem;
-  }
-  .done {
-    margin: 0;
-    color: var(--text-success);
     font-size: 0.875rem;
+    resize: vertical;
   }
 </style>

@@ -16,6 +16,7 @@
   } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
   import DmConversation from "./DmConversation.svelte";
+  import Icon from "./Icon.svelte";
 
   type Tab = "online" | "all" | "pending" | "add";
 
@@ -220,7 +221,7 @@
         onnavigate?.();
       }}
     >
-      <span class="glyph" aria-hidden="true">👥</span>
+      <span class="glyph" aria-hidden="true"><Icon name="users" size={18} /></span>
       <span class="entry-text"><strong>Amis</strong></span>
       {#if incoming.length > 0}
         <span class="badge" aria-label={incoming.length > 1 ? `${incoming.length} demandes en attente` : "1 demande en attente"}>
@@ -239,7 +240,7 @@
         aria-expanded={groupOpen}
         onclick={() => (groupOpen = !groupOpen)}
       >
-        +
+        <Icon name="plus" size={16} />
       </button>
     </div>
 
@@ -285,7 +286,7 @@
             }}
           >
             {#if channel.is_group || first === undefined}
-              <span class="glyph group" aria-hidden="true">👪</span>
+              <span class="glyph group" aria-hidden="true"><Icon name="users" size={18} /></span>
             {:else}
               {@render avatar(first, true)}
             {/if}
@@ -312,8 +313,8 @@
         subtitle={subtitle(activeDm)}
       />
     {:else}
-      <header class="tabs">
-        <h2>Amis</h2>
+      <header class="tabs ui-glass">
+        <h2><Icon name="users" size={20} /><span>Amis</span></h2>
         <div role="tablist" aria-label="Filtrer les amis">
           {#each TABS as entry (entry.id)}
             <button
@@ -449,7 +450,7 @@
 <style>
   .home {
     display: grid;
-    grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
     min-height: 0;
     height: 100%;
   }
@@ -458,7 +459,7 @@
     flex-direction: column;
     gap: 6px;
     min-height: 0;
-    padding: 12px 8px;
+    padding: 12px 8px calc(var(--dock-space, 0px) + 12px);
     overflow-y: auto;
     background: var(--bg-secondary);
   }
@@ -777,7 +778,120 @@
   .feedback.ok {
     color: var(--text-success);
   }
+  .entry {
+    border-radius: var(--radius-md);
+    transition:
+      background-color var(--transition),
+      color var(--transition);
+  }
+  .glyph {
+    background-color: var(--bg-selected);
+    color: var(--text-strong);
+  }
+  .entry.active .glyph {
+    background-color: var(--accent);
+    background-image: var(--accent-gradient);
+    color: var(--text-on-accent);
+  }
+  .icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: var(--radius-sm);
+    transition:
+      background-color var(--transition),
+      color var(--transition);
+  }
+  .group-form {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+  }
+  input[type="text"] {
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-inset);
+  }
+  .tabs {
+    position: relative;
+    z-index: 3;
+    box-sizing: border-box;
+    min-height: var(--header-height);
+    margin: 8px 12px 0;
+    padding: 6px 10px 6px 14px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
+  }
+  .tabs h2 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-right: 12px;
+    border-right: 1px solid var(--border-muted);
+    color: var(--text-strong);
+    font-weight: 700;
+  }
+  .tab {
+    padding: 5px 12px;
+    border-radius: var(--radius-md);
+    font-weight: 600;
+    transition:
+      background-color var(--transition),
+      color var(--transition);
+  }
+  .tab.active {
+    background-color: var(--bg-accent-soft);
+    color: var(--text-strong);
+  }
+  .panel {
+    padding: 16px 20px;
+  }
+  .people li {
+    border-top: 0;
+    border-radius: var(--radius-md);
+    transition: background-color var(--transition);
+  }
+  .people li:hover {
+    background-color: var(--bg-hover);
+  }
+  .row-actions button,
+  .add-form button,
+  .group-form button {
+    min-height: 1.875rem;
+    padding: 5px 12px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    background-color: var(--accent);
+    background-image: var(--accent-gradient);
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      border-color var(--transition),
+      box-shadow var(--transition);
+  }
+  .row-actions button:hover:not(:disabled),
+  .add-form button:hover:not(:disabled),
+  .group-form button:hover:not(:disabled) {
+    box-shadow: 0 0 0 3px var(--glow-brand);
+  }
+  .row-actions button.secondary {
+    border-color: var(--border-muted);
+    background-color: var(--bg-hover);
+    background-image: none;
+    color: var(--text-normal);
+  }
+  .row-actions button.danger {
+    background-color: var(--danger);
+    background-image: none;
+  }
   @media (max-width: 767px) {
+    .row-actions button,
+    .add-form button,
+    .group-form button {
+      min-height: 44px;
+    }
     .home {
       grid-template-columns: minmax(0, 1fr);
     }
@@ -785,9 +899,9 @@
       position: fixed;
       top: 0;
       bottom: 0;
-      left: 72px;
-      z-index: 40;
-      width: min(240px, calc(100vw - 120px));
+      left: var(--rail-width);
+      z-index: 20;
+      width: min(var(--sidebar-width), calc(100vw - 120px));
       visibility: hidden;
       transform: translateX(calc(-100% - 72px));
       transition:

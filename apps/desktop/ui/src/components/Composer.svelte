@@ -6,6 +6,7 @@
   import { EMPTY_DIRECTORY, mentionQuery } from "../lib/markdown";
   import type { MentionDirectory, MentionQuery } from "../lib/markdown";
   import { discardUpload, startUpload } from "../lib/store";
+  import Icon from "./Icon.svelte";
 
   type Props = {
     placeholder: string;
@@ -417,7 +418,7 @@
           {#if upload.preview}
             <img src={upload.preview} alt={`Aperçu de ${upload.name}`} />
           {:else}
-            <span class="file-icon" aria-hidden="true">📄</span>
+            <span class="file-icon" aria-hidden="true"><Icon name="file" size={22} /></span>
           {/if}
           <span class="upload-text">
             <span class="upload-name">{upload.name}</span>
@@ -440,11 +441,12 @@
           </span>
           <button
             type="button"
-            class="remove"
+            class="icon-button remove"
+            title="Retirer"
             aria-label={`Retirer ${upload.name}`}
             onclick={() => removeUpload(upload.key)}
           >
-            ✕
+            <Icon name="close" size={14} />
           </button>
         </li>
       {/each}
@@ -492,13 +494,13 @@
     />
     <button
       type="button"
-      class="attach"
+      class="icon-button attach"
       title="Joindre un fichier"
       aria-label="Joindre un fichier"
       disabled={!attachable || uploads.length >= ATTACHMENTS_PER_MESSAGE}
       onclick={() => picker?.click()}
     >
-      📎
+      <Icon name="paperclip" size={20} />
     </button>
     <textarea
       bind:this={field}
@@ -515,7 +517,10 @@
       onblur={() => (query = null)}
       onpaste={onPaste}
     ></textarea>
-    <button type="submit" class="send" disabled={!sendable}>Envoyer</button>
+    <button type="submit" class="send" title="Envoyer" disabled={!sendable}>
+      <Icon name="send" size={18} />
+      <span class="sr-only">Envoyer</span>
+    </button>
   </div>
 </form>
 
@@ -524,56 +529,104 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     padding: 0 16px 16px;
   }
-  .composer.dragging .row textarea {
-    outline: 2px dashed var(--accent);
+  .composer.dragging .row {
+    border-style: dashed;
+    border-color: var(--brand);
   }
   .drop-hint {
     margin: 0;
-    padding: 8px;
-    border: 1px dashed var(--accent);
-    border-radius: 8px;
-    background: var(--bg-accent-faint);
+    padding: 10px;
+    border: 1px dashed var(--brand);
+    border-radius: var(--radius-lg);
+    background-color: var(--bg-accent-faint);
     color: var(--text-mention);
     font-size: 0.8125rem;
+    font-weight: 600;
     text-align: center;
   }
   .row {
     position: relative;
     display: flex;
     align-items: flex-end;
-    gap: 8px;
+    gap: 4px;
+    padding: 5px 6px;
+    border: 1px solid var(--border-muted);
+    border-radius: 12px;
+    background-color: var(--bg-input);
+    box-shadow: var(--shadow-md);
+    transition:
+      border-color var(--transition),
+      box-shadow var(--transition);
+  }
+  .row:hover {
+    border-color: var(--border-strong);
+  }
+  .row:focus-within {
+    border-color: var(--brand);
+    box-shadow:
+      0 0 0 3px var(--glow-brand),
+      var(--shadow-md);
+  }
+  .row:has(textarea:disabled) {
+    border-color: var(--border-subtle);
+    background-color: var(--bg-secondary);
+    box-shadow: none;
   }
   textarea {
     flex: 1;
+    align-self: center;
     min-width: 0;
-    padding: 10px 12px;
+    padding: 8px 6px;
     border: 0;
-    border-radius: 8px;
-    background: var(--bg-input);
-    color: inherit;
+    outline: none;
+    background-color: transparent;
+    color: var(--text-strong);
     font: inherit;
-    line-height: 1.35;
+    font-size: 0.9375rem;
+    line-height: 1.4;
     resize: none;
   }
-  .send,
+  textarea:disabled {
+    cursor: not-allowed;
+  }
   .attach {
-    padding: 10px 16px;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 9px;
+  }
+  .send {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
     border: 0;
-    border-radius: 8px;
-    background: var(--accent);
+    border-radius: 9px;
+    background-color: var(--accent);
+    background-image: var(--accent-gradient);
     color: var(--text-on-accent);
     cursor: pointer;
+    transition:
+      background-color var(--transition),
+      box-shadow var(--transition),
+      transform var(--transition);
   }
-  .attach {
-    padding: 10px 12px;
-    background: var(--button-secondary-bg);
+  .send:hover:not(:disabled) {
+    box-shadow: 0 0 0 3px var(--glow-brand);
   }
-  button:disabled,
-  textarea:disabled {
-    opacity: 0.5;
+  .send:active:not(:disabled) {
+    transform: scale(0.94);
+  }
+  .send:disabled {
+    background-color: var(--bg-selected);
+    background-image: none;
+    color: var(--text-faint);
     cursor: default;
   }
   .picker {
@@ -589,29 +642,31 @@
     gap: 8px;
     margin: 0;
     padding: 8px;
-    border-radius: 8px;
-    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    background-color: var(--bg-secondary);
     list-style: none;
   }
   .upload {
     display: flex;
     align-items: center;
-    gap: 8px;
-    width: min(260px, 100%);
+    gap: 10px;
+    box-sizing: border-box;
+    width: min(280px, 100%);
     padding: 6px;
     border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-    background: var(--bg-primary);
+    border-radius: 10px;
+    background-color: var(--bg-primary);
   }
   .upload.failed {
-    border-color: var(--danger);
+    border-color: var(--danger-line);
   }
   .upload img,
   .file-icon {
     flex: none;
-    width: 44px;
-    height: 44px;
-    border-radius: 6px;
+    width: 48px;
+    height: 48px;
+    border-radius: var(--radius-md);
   }
   .upload img {
     object-fit: cover;
@@ -620,8 +675,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--bg-tertiary);
-    font-size: 1.25rem;
+    background-color: var(--bg-accent-soft);
+    color: var(--text-accent);
   }
   .upload-text {
     display: flex;
@@ -632,7 +687,9 @@
   }
   .upload-name {
     overflow: hidden;
+    color: var(--text-strong);
     font-size: 0.8125rem;
+    font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -645,40 +702,36 @@
   }
   progress {
     width: 100%;
-    height: 6px;
-    accent-color: var(--accent);
+    height: 4px;
+    accent-color: var(--brand);
   }
   .remove {
-    flex: none;
-    width: 22px;
-    height: 22px;
-    padding: 0;
-    border: 0;
+    width: 1.625rem;
+    height: 1.625rem;
     border-radius: 50%;
-    background: var(--button-secondary-bg);
-    color: var(--text-on-accent);
-    font-size: 0.6875rem;
-    cursor: pointer;
   }
   .notice {
     margin: 0;
+    padding: 6px 10px;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-warning-soft);
     color: var(--text-warning);
     font-size: 0.75rem;
   }
   .suggestions {
     position: absolute;
     right: 0;
-    bottom: calc(100% + 6px);
+    bottom: calc(100% + 8px);
     left: 0;
     z-index: 4;
     max-height: 260px;
     margin: 0;
     padding: 6px;
     overflow-y: auto;
-    border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-    background: var(--bg-secondary);
-    box-shadow: 0 8px 24px var(--shadow-medium);
+    border: 1px solid var(--border-muted);
+    border-radius: 12px;
+    background-color: var(--surface-raised);
+    box-shadow: var(--shadow-lg);
     list-style: none;
   }
   .suggestion {
@@ -686,17 +739,18 @@
     align-items: baseline;
     gap: 8px;
     width: 100%;
-    padding: 6px 8px;
+    padding: 7px 10px;
     border: 0;
-    border-radius: 4px;
-    background: transparent;
+    border-radius: var(--radius-md);
+    background-color: transparent;
     color: var(--text-normal);
     text-align: left;
     cursor: pointer;
+    transition: background-color var(--transition);
   }
   .suggestion.active,
   .suggestion:hover {
-    background: var(--bg-selected);
+    background-color: var(--bg-selected);
     color: var(--text-selected);
   }
   .suggestion.active .suggestion-detail,
@@ -712,5 +766,19 @@
     font-size: 0.75rem;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  @media (max-width: 767px) {
+    .composer {
+      padding: 0 8px 8px;
+    }
+    .row {
+      padding: 2px;
+    }
+    .attach,
+    .send,
+    .remove {
+      width: 44px;
+      height: 44px;
+    }
   }
 </style>

@@ -6,6 +6,7 @@ pub mod moderation;
 mod patch;
 pub mod permissions;
 pub mod preferences;
+pub mod relay;
 pub mod rest;
 pub mod security;
 pub mod social;

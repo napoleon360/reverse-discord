@@ -14,6 +14,7 @@
     timeoutEnd,
   } from "../lib/store";
   import Composer from "./Composer.svelte";
+  import Icon from "./Icon.svelte";
 
   const channel = $derived(
     $app.channels.find((entry) => entry.id === $app.activeChannelId) ?? null,
@@ -40,18 +41,28 @@
 <div class="input">
   {#if silencedUntil !== null}
     <p class="timeout" role="status" data-testid="timeout-notice">
-      Vous êtes exclu temporairement de ce serveur jusqu'au {formatDate(silencedUntil)} : vous ne
-      pouvez ni écrire, ni réagir, ni rejoindre un salon vocal.
+      <Icon name="clock" size={16} />
+      <span>
+        Vous êtes exclu temporairement de ce serveur jusqu'au {formatDate(silencedUntil)} : vous ne
+        pouvez ni écrire, ni réagir, ni rejoindre un salon vocal.
+      </span>
     </p>
   {/if}
   {#if replyTo}
     <div class="replying" role="status">
+      <span class="reply-mark" aria-hidden="true"><Icon name="reply" size={14} /></span>
       <span class="reply-text">
         Réponse à <strong>{displayName(findUser($app, replyTo.author_id), replyTo.author_id)}</strong>
         <span class="excerpt">{messageExcerpt($app, replyTo, 90)}</span>
       </span>
-      <button type="button" aria-label="Annuler la réponse" onclick={() => setReplyTarget(null)}>
-        ✕
+      <button
+        type="button"
+        class="icon-button dismiss"
+        title="Annuler la réponse"
+        aria-label="Annuler la réponse"
+        onclick={() => setReplyTarget(null)}
+      >
+        <Icon name="close" size={14} />
       </button>
     </div>
   {/if}
@@ -73,27 +84,39 @@
     flex-direction: column;
   }
   .timeout {
-    margin: 0 16px 6px;
-    padding: 8px 12px;
-    border-radius: 8px;
-    background: var(--bg-danger-soft);
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 0 16px 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--danger-line);
+    border-radius: var(--radius-lg);
+    background-color: var(--bg-danger-soft);
     color: var(--text-strong);
     font-size: 0.8125rem;
+    line-height: 1.4;
   }
   .replying {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 8px;
-    margin: 0 16px;
-    padding: 6px 12px;
-    border-radius: 8px 8px 0 0;
-    background: var(--bg-secondary);
+    margin: 0 16px 6px;
+    padding: 4px 6px 4px 10px;
+    border: 1px solid var(--border-subtle);
+    border-left: 3px solid var(--brand);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-secondary);
     color: var(--text-muted);
     font-size: 0.75rem;
   }
+  .reply-mark {
+    display: inline-flex;
+    flex: none;
+    color: var(--text-accent);
+  }
   .reply-text {
     display: flex;
+    flex: 1;
     gap: 6px;
     min-width: 0;
   }
@@ -103,16 +126,20 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  button {
-    flex: none;
-    width: 22px;
-    height: 22px;
-    padding: 0;
-    border: 0;
+  .dismiss {
+    width: 1.625rem;
+    height: 1.625rem;
     border-radius: 50%;
-    background: var(--button-secondary-bg);
-    color: var(--text-on-accent);
-    font-size: 0.6875rem;
-    cursor: pointer;
+  }
+  @media (max-width: 767px) {
+    .timeout,
+    .replying {
+      margin-right: 8px;
+      margin-left: 8px;
+    }
+    .dismiss {
+      width: 44px;
+      height: 44px;
+    }
   }
 </style>

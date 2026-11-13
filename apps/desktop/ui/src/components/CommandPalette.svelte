@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import { focusTrap } from "../lib/a11y";
   import { app, dmTitle, goToChannel, selectDm, selectGuild } from "../lib/store";
+  import Icon from "./Icon.svelte";
 
   type Props = { onclose: () => void };
 
@@ -174,19 +175,20 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="overlay">
-  <button type="button" class="backdrop" aria-label="Fermer la palette de navigation" onclick={onclose}
+<div class="ui-overlay top">
+  <button type="button" class="ui-backdrop" aria-label="Fermer la palette de navigation" onclick={onclose}
   ></button>
   <div
-    class="panel"
+    class="ui-dialog panel"
     role="dialog"
     aria-modal="true"
     aria-labelledby="palette-title"
     data-testid="command-palette"
     use:focusTrap
   >
-    <h2 id="palette-title" class="title">Aller à un salon, un serveur ou un message privé</h2>
+    <h2 id="palette-title" class="title"><Icon name="search" size={14} />Aller à un salon, un serveur ou un message privé</h2>
     <input
+      class="ui-field"
       type="text"
       role="combobox"
       aria-expanded="true"
@@ -224,54 +226,23 @@
         <li class="empty" role="presentation">Aucune destination ne correspond.</li>
       {/each}
     </ul>
-    <p class="hint">
+    <p class="ui-hint">
       Flèches haut et bas pour choisir, Entrée pour y aller, Échap pour fermer.
     </p>
   </div>
 </div>
 
 <style>
-  .overlay {
-    position: fixed;
-    inset: 0;
+  .top {
     z-index: 40;
-    display: flex;
     align-items: flex-start;
-    justify-content: center;
     padding-top: 12vh;
-  }
-  .backdrop {
-    position: absolute;
-    inset: 0;
-    border: 0;
-    background: var(--overlay);
-    cursor: default;
-  }
-  .panel {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    width: min(560px, calc(100vw - 32px));
-    max-height: 70vh;
-    padding: 16px;
-    border-radius: 10px;
-    background: var(--bg-primary);
-    box-shadow: 0 16px 48px var(--shadow-high);
   }
   .title {
     margin: 0;
     color: var(--text-muted);
     font-size: 0.8125rem;
     font-weight: 600;
-  }
-  input {
-    padding: 10px 12px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--bg-tertiary);
-    color: var(--text-strong);
-    font-size: 1rem;
   }
   .results {
     flex: 1;
@@ -280,19 +251,6 @@
     padding: 0;
     overflow-y: auto;
     list-style: none;
-  }
-  li[role="option"] {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 8px 10px;
-    border-radius: 6px;
-    color: var(--text-normal);
-    cursor: pointer;
-  }
-  li[role="option"].active {
-    background: var(--bg-selected);
-    color: var(--text-selected);
   }
   .label {
     overflow: hidden;
@@ -304,21 +262,54 @@
     color: var(--text-muted);
     font-size: 0.75rem;
   }
+  .panel {
+    gap: 10px;
+    width: min(580px, 100%);
+    max-height: min(520px, 100%);
+    padding: 14px;
+  }
+  .title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-muted);
+  }
+  .panel input {
+    min-height: 2.75rem;
+    font-size: 1rem;
+  }
+  li[role="option"] {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 12px;
+    border-radius: var(--radius-md);
+    color: var(--text-normal);
+    cursor: pointer;
+    transition: background-color var(--transition);
+  }
+  li[role="option"]:hover {
+    background-color: var(--bg-hover);
+  }
+  li[role="option"].active {
+    background-color: var(--bg-selected);
+    color: var(--text-selected);
+    box-shadow: inset 2px 0 0 var(--brand);
+  }
   li[role="option"].active .detail {
     color: var(--text-normal);
   }
   .empty {
-    padding: 8px 10px;
+    padding: 16px 12px;
     color: var(--text-faint);
-  }
-  .hint {
-    margin: 0;
-    color: var(--text-faint);
-    font-size: 0.75rem;
+    text-align: center;
   }
   @media (max-width: 767px) {
-    .overlay {
+    .top {
       padding-top: 16px;
+    }
+    .panel input {
+      min-height: 44px;
     }
     li[role="option"] {
       min-height: 44px;

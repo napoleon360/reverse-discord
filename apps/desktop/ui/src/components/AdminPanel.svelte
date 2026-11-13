@@ -37,6 +37,7 @@
     saveAdminSettings,
     updateAdminUser,
   } from "../lib/store";
+  import Icon from "./Icon.svelte";
 
   type Props = { onclose: () => void };
 
@@ -693,36 +694,41 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="overlay">
-  <button type="button" class="backdrop" aria-label="Fermer l'administration" onclick={onclose}
+<div class="ui-overlay">
+  <button type="button" class="ui-backdrop" aria-label="Fermer l'administration" onclick={onclose}
   ></button>
   <div
-    class="panel"
+    class="ui-dialog panel"
     role="dialog"
     aria-modal="true"
     aria-labelledby="admin-title"
     data-testid="admin-panel"
     use:focusTrap
   >
-    <header>
-      <h2 id="admin-title">Administration de l'instance</h2>
-      <span class="header-actions">
-        <button
-          type="button"
-          class="secondary"
-          data-testid="admin-refresh"
-          disabled={refreshing}
-          onclick={() => void refreshAll()}
-        >
-          {refreshing ? "Actualisation…" : "Actualiser"}
-        </button>
-        <button type="button" class="secondary" onclick={onclose}>Fermer</button>
-      </span>
+    <header class="ui-dialog-head">
+      <span class="ui-dialog-mark" aria-hidden="true"><Icon name="server" size={20} /></span>
+      <div class="ui-dialog-titles">
+        <h2 class="ui-dialog-title" id="admin-title">Administration de l'instance</h2>
+        <p class="ui-dialog-subtitle">Comptes, serveurs, réglages, confidentialité et maintenance</p>
+      </div>
+      <button
+        type="button"
+        class="button-quiet ui-compact"
+        data-testid="admin-refresh"
+        disabled={refreshing}
+        onclick={() => void refreshAll()}
+      >
+        <Icon name="refresh" size={14} />
+        {refreshing ? "Actualisation…" : "Actualiser"}
+      </button>
+      <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={onclose}>
+        <Icon name="close" size={18} />
+      </button>
     </header>
 
-    <div class="body">
+    <div class="ui-dialog-body">
       {#if panelError}
-        <p class="error" role="alert" data-testid="admin-error">{panelError}</p>
+        <p class="ui-alert danger" role="alert" data-testid="admin-error">{panelError}</p>
       {/if}
 
       <section aria-labelledby="admin-overview-title">
@@ -779,7 +785,7 @@
             </div>
           </dl>
         {:else}
-          <p class="hint">{refreshing ? "Chargement…" : "Vue d'ensemble indisponible."}</p>
+          <p class="ui-hint">{refreshing ? "Chargement…" : "Vue d'ensemble indisponible."}</p>
         {/if}
       </section>
 
@@ -787,38 +793,39 @@
         <h3 id="admin-settings-title">Réglages</h3>
         {#if settings}
           <form class="grid" onsubmit={saveSettings}>
-            <label>
+            <label class="ui-form-label">
               Inscriptions
-              <select data-testid="admin-registration-mode" bind:value={draftMode}>
+              <select class="ui-field" data-testid="admin-registration-mode" bind:value={draftMode}>
                 {#each MODES as mode (mode)}
                   <option value={mode}>{MODE_LABELS[mode]}</option>
                 {/each}
               </select>
             </label>
-            <label>
+            <label class="ui-form-label">
               Quota par défaut (octets, vide = illimité)
-              <input type="text" inputmode="numeric" bind:value={draftQuota} data-testid="admin-quota-default" />
+              <input class="ui-field" type="text" inputmode="numeric" bind:value={draftQuota} data-testid="admin-quota-default" />
             </label>
-            <label>
+            <label class="ui-form-label">
               Taille maximale d'un fichier (octets)
-              <input type="text" inputmode="numeric" bind:value={draftMaxFile} data-testid="admin-max-file" />
+              <input class="ui-field" type="text" inputmode="numeric" bind:value={draftMaxFile} data-testid="admin-max-file" />
             </label>
-            <label>
+            <label class="ui-form-label">
               Serveurs par utilisateur (vide = illimité)
-              <input type="text" inputmode="numeric" bind:value={draftMaxGuilds} data-testid="admin-max-guilds" />
+              <input class="ui-field" type="text" inputmode="numeric" bind:value={draftMaxGuilds} data-testid="admin-max-guilds" />
             </label>
-            <label>
+            <label class="ui-form-label">
               Conservation des envois non rattachés (heures)
-              <input type="text" inputmode="numeric" bind:value={draftRetention} data-testid="admin-upload-retention" />
+              <input class="ui-field" type="text" inputmode="numeric" bind:value={draftRetention} data-testid="admin-upload-retention" />
             </label>
             <fieldset class="wide retention" data-testid="admin-retention">
               <legend>Durées de conservation</legend>
               <div class="retention-fields">
                 {#each RETENTION_FIELDS as field (field.key)}
                   <div class="retention-field">
-                    <label>
+                    <label class="ui-form-label">
                       {field.label} (jours, vide = illimitée)
                       <input
+                        class="ui-field"
                         type="text"
                         inputmode="numeric"
                         maxlength="4"
@@ -840,14 +847,14 @@
                   </div>
                 {/each}
               </div>
-              <p class="warning" data-testid="admin-retention-warning">
+              <p class="ui-alert warning" data-testid="admin-retention-warning">
                 Attention : la purge supprime définitivement, pour tout le monde, les messages, les
                 fichiers et les entrées du journal d'audit plus anciens que la durée choisie, y compris
                 ceux qui existent déjà. Seule une sauvegarde antérieure permet de les retrouver.
               </p>
             </fieldset>
             <div class="actions wide">
-              <button type="submit" data-testid="admin-settings-save" disabled={settingsBusy}>
+              <button class="button-primary" type="submit" data-testid="admin-settings-save" disabled={settingsBusy}>
                 {settingsBusy ? "Enregistrement…" : "Enregistrer les réglages"}
               </button>
               {#if settingsSaved}
@@ -859,7 +866,7 @@
             {/if}
           </form>
         {:else}
-          <p class="hint">{refreshing ? "Chargement…" : "Réglages indisponibles."}</p>
+          <p class="ui-hint">{refreshing ? "Chargement…" : "Réglages indisponibles."}</p>
         {/if}
       </section>
 
@@ -867,9 +874,10 @@
         <h3 id="admin-privacy-title">Page « Confidentialité &amp; Données »</h3>
         {#if privacy}
           <form class="privacy" onsubmit={savePrivacy}>
-            <label>
+            <label class="ui-form-label">
               Texte affiché aux utilisateurs
               <textarea
+                class="ui-field"
                 rows="8"
                 spellcheck="true"
                 aria-describedby="admin-privacy-counter admin-privacy-hint"
@@ -886,7 +894,7 @@
             >
               {privacyLength.toLocaleString("fr-FR")} / {POLICY_LIMIT} caractères
             </p>
-            <p class="hint" id="admin-privacy-hint">
+            <p class="ui-hint" id="admin-privacy-hint">
               Texte brut, affiché tel quel dans la fenêtre « Confidentialité &amp; Données » de l'écran
               de connexion et de « Mon compte » : aucune mise en forme, aucun HTML. Laissez vide pour
               afficher le texte par défaut.
@@ -895,13 +903,13 @@
                 : `Dernière modification : ${formatDate(privacy.updated_at)}.`}
             </p>
             {#if privacyOver}
-              <p class="error" role="alert" data-testid="admin-privacy-over">
+              <p class="ui-alert danger" role="alert" data-testid="admin-privacy-over">
                 Le texte dépasse la limite de {POLICY_LIMIT} caractères : raccourcissez-le pour
                 l'enregistrer.
               </p>
             {/if}
-            <div class="actions">
-              <button type="submit" data-testid="admin-privacy-save" disabled={privacyBusy || privacyOver}>
+            <div class="ui-actions">
+              <button class="button-primary" type="submit" data-testid="admin-privacy-save" disabled={privacyBusy || privacyOver}>
                 {privacyBusy ? "Enregistrement…" : "Enregistrer"}
               </button>
               {#if privacySaved}
@@ -909,40 +917,40 @@
               {/if}
             </div>
             {#if privacyError}
-              <p class="error" role="alert" data-testid="admin-privacy-error">{privacyError}</p>
+              <p class="ui-alert danger" role="alert" data-testid="admin-privacy-error">{privacyError}</p>
             {/if}
           </form>
         {:else if privacyLoadError}
-          <p class="error" role="alert" data-testid="admin-privacy-load-error">{privacyLoadError}</p>
+          <p class="ui-alert danger" role="alert" data-testid="admin-privacy-load-error">{privacyLoadError}</p>
         {:else}
-          <p class="hint">{refreshing ? "Chargement…" : "Texte de confidentialité indisponible."}</p>
+          <p class="ui-hint">{refreshing ? "Chargement…" : "Texte de confidentialité indisponible."}</p>
         {/if}
       </section>
 
       <section aria-labelledby="admin-invites-title">
         <h3 id="admin-invites-title">Invitations d'inscription</h3>
         <form class="inline" onsubmit={createInvite}>
-          <label>
+          <label class="ui-form-label">
             Utilisations maximales (vide = illimitées)
-            <input type="text" inputmode="numeric" bind:value={inviteUses} data-testid="admin-invite-uses" />
+            <input class="ui-field" type="text" inputmode="numeric" bind:value={inviteUses} data-testid="admin-invite-uses" />
           </label>
-          <label>
+          <label class="ui-form-label">
             Expiration
-            <select bind:value={inviteTtl} data-testid="admin-invite-ttl">
+            <select class="ui-field" bind:value={inviteTtl} data-testid="admin-invite-ttl">
               {#each INVITE_LIFETIMES as lifetime (lifetime.seconds)}
                 <option value={lifetime.seconds}>{lifetime.label}</option>
               {/each}
             </select>
           </label>
-          <button type="submit" data-testid="admin-invite-create" disabled={inviteBusy}>
+          <button class="button-primary" type="submit" data-testid="admin-invite-create" disabled={inviteBusy}>
             Créer une invitation
           </button>
         </form>
         {#if createdCode}
-          <p class="saved" role="status">Nouveau code : <code>{createdCode}</code></p>
+          <p class="ui-alert success" role="status">Nouveau code : <code>{createdCode}</code></p>
         {/if}
         {#if inviteError}
-          <p class="error" role="alert">{inviteError}</p>
+          <p class="ui-alert danger" role="alert">{inviteError}</p>
         {/if}
         <ul class="rows">
           {#each invites as invite (invite.code)}
@@ -957,7 +965,7 @@
               </span>
               <button
                 type="button"
-                class="danger"
+                class="button-danger"
                 data-testid={`admin-invite-revoke-${invite.code}`}
                 disabled={inviteBusy}
                 onclick={() => void revokeInvite(invite.code)}
@@ -974,9 +982,10 @@
       <section aria-labelledby="admin-users-title">
         <h3 id="admin-users-title">Comptes</h3>
         <form class="inline" role="search" onsubmit={submitSearch}>
-          <label>
+          <label class="ui-form-label">
             Rechercher un compte
             <input
+              class="ui-field"
               type="search"
               bind:value={userQuery}
               oninput={onSearch}
@@ -984,7 +993,7 @@
               data-testid="admin-user-search"
             />
           </label>
-          <button type="submit" disabled={usersLoading}>Rechercher</button>
+          <button class="button-primary" type="submit" disabled={usersLoading}>Rechercher</button>
         </form>
         <ul class="rows">
           {#each users as entry (entry.user.id)}
@@ -1023,7 +1032,7 @@
                 <span class="row-actions">
                   <button
                     type="button"
-                    class={entry.is_disabled ? "" : "danger"}
+                    class={entry.is_disabled ? "button-primary ui-compact" : "button-danger ui-compact"}
                     data-testid={`admin-user-toggle-${userId}`}
                     disabled={userBusyId !== null}
                     onclick={() => toggleDisabled(entry)}
@@ -1032,7 +1041,7 @@
                   </button>
                   <button
                     type="button"
-                    class="secondary"
+                    class="button-quiet"
                     data-testid={`admin-user-admin-${userId}`}
                     disabled={userBusyId !== null}
                     onclick={() => toggleAdmin(entry)}
@@ -1041,7 +1050,7 @@
                   </button>
                   <button
                     type="button"
-                    class="secondary"
+                    class="button-quiet"
                     data-testid={`admin-user-revoke-${userId}`}
                     disabled={userBusyId !== null}
                     onclick={() => void revokeSessions(entry)}
@@ -1050,9 +1059,10 @@
                   </button>
                 </span>
                 <span class="row-fields">
-                  <label>
+                  <label class="ui-form-label">
                     Quota (octets, vide = défaut)
                     <input
+                      class="ui-field"
                       type="text"
                       inputmode="numeric"
                       value={quotaValue(entry)}
@@ -1061,6 +1071,7 @@
                     />
                   </label>
                   <button
+                    class="button-quiet ui-compact"
                     type="button"
                     data-testid={`admin-user-quota-save-${userId}`}
                     disabled={userBusyId !== null}
@@ -1068,9 +1079,10 @@
                   >
                     Enregistrer le quota
                   </button>
-                  <label>
+                  <label class="ui-form-label">
                     Nouveau mot de passe
                     <input
+                      class="ui-field"
                       type="password"
                       autocomplete="new-password"
                       maxlength={PASSWORD_MAX}
@@ -1080,6 +1092,7 @@
                     />
                   </label>
                   <button
+                    class="button-quiet ui-compact"
                     type="button"
                     data-testid={`admin-user-password-save-${userId}`}
                     disabled={userBusyId !== null}
@@ -1115,7 +1128,7 @@
         {#if !usersComplete}
           <button
             type="button"
-            class="secondary more"
+            class="button-quiet more"
             data-testid="admin-user-more"
             disabled={usersLoading}
             onclick={() => void reportUserFailure(loadUsers(false))}
@@ -1147,7 +1160,7 @@
                   <span class="warning">Supprimer définitivement ce serveur ?</span>
                   <button
                     type="button"
-                    class="danger"
+                    class="button-danger"
                     data-testid={`admin-guild-confirm-${guildId}`}
                     disabled={guildBusyId !== null}
                     onclick={() => void removeGuild(guildId)}
@@ -1156,7 +1169,7 @@
                   </button>
                   <button
                     type="button"
-                    class="secondary"
+                    class="button-quiet"
                     disabled={guildBusyId !== null}
                     onclick={() => (confirmingGuild = null)}
                   >
@@ -1165,7 +1178,7 @@
                 {:else}
                   <button
                     type="button"
-                    class="danger"
+                    class="button-danger"
                     data-testid={`admin-guild-delete-${guildId}`}
                     disabled={guildBusyId !== null}
                     onclick={() => void removeGuild(guildId)}
@@ -1183,9 +1196,9 @@
 
       <section aria-labelledby="admin-reports-title">
         <h3 id="admin-reports-title">Signalements de l'instance</h3>
-        <label class="filter">
+        <label class="ui-form-label filter">
           Statut
-          <select data-testid="admin-report-filter" value={reportStatus ?? ""} onchange={chooseReportStatus}>
+          <select class="ui-field" data-testid="admin-report-filter" value={reportStatus ?? ""} onchange={chooseReportStatus}>
             {#each REPORT_STATUSES as status (status)}
               <option value={status}>{STATUS_LABELS[status]}</option>
             {/each}
@@ -1193,7 +1206,7 @@
           </select>
         </label>
         {#if reportsError}
-          <p class="error" role="alert">{reportsError}</p>
+          <p class="ui-alert danger" role="alert">{reportsError}</p>
         {/if}
         <ul class="rows">
           {#each reports as report (report.id)}
@@ -1221,10 +1234,10 @@
 
       <section aria-labelledby="admin-maintenance-title">
         <h3 id="admin-maintenance-title">Maintenance</h3>
-        <div class="actions">
+        <div class="ui-actions">
           <button
             type="button"
-            class="secondary"
+            class="button-quiet"
             data-testid="admin-purge"
             disabled={maintenanceBusy}
             onclick={() => void purge()}
@@ -1232,6 +1245,7 @@
             Purger les données expirées
           </button>
           <button
+            class="button-quiet ui-compact"
             type="button"
             data-testid="admin-backup"
             disabled={maintenanceBusy}
@@ -1241,13 +1255,13 @@
           </button>
         </div>
         {#if maintenanceBusy}
-          <p class="hint" role="status">Opération en cours…</p>
+          <p class="ui-hint" role="status">Opération en cours…</p>
         {/if}
         {#if maintenanceResult}
-          <p class="saved" role="status" data-testid="admin-maintenance-result">{maintenanceResult}</p>
+          <p class="ui-alert success" role="status" data-testid="admin-maintenance-result">{maintenanceResult}</p>
         {/if}
         {#if maintenanceError}
-          <p class="error" role="alert" data-testid="admin-maintenance-error">{maintenanceError}</p>
+          <p class="ui-alert danger" role="alert" data-testid="admin-maintenance-error">{maintenanceError}</p>
         {/if}
       </section>
     </div>
@@ -1255,64 +1269,8 @@
 </div>
 
 <style>
-  .overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 30;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .backdrop {
-    position: absolute;
-    inset: 0;
-    border: 0;
-    background: var(--overlay);
-    cursor: default;
-  }
   .panel {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    width: min(920px, calc(100vw - 32px));
-    max-height: calc(100vh - 48px);
-    border-radius: 10px;
-    background: var(--bg-primary);
-    box-shadow: 0 16px 48px var(--shadow-high);
-  }
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 14px 18px;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-  h2 {
-    margin: 0;
-    font-size: 1.0625rem;
-  }
-  h3 {
-    margin: 0 0 10px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-    text-transform: uppercase;
-  }
-  .header-actions {
-    display: flex;
-    gap: 8px;
-  }
-  .body {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    padding: 16px;
-    overflow-y: auto;
-  }
-  section {
-    padding: 12px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 8px;
+    width: min(980px, 100%);
   }
   .stats {
     display: grid;
@@ -1320,22 +1278,9 @@
     gap: 8px;
     margin: 0;
   }
-  .stats div {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 10px;
-    border-radius: 6px;
-    background: var(--bg-secondary);
-  }
   dt {
     color: var(--text-faint);
     font-size: 0.75rem;
-  }
-  dd {
-    margin: 0;
-    font-size: 1.25rem;
-    font-weight: 600;
   }
   dd.detail {
     color: var(--text-faint);
@@ -1358,33 +1303,9 @@
     gap: 8px;
     margin-bottom: 10px;
   }
-  label {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 160px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-  }
   label.filter {
     max-width: 240px;
     margin-bottom: 10px;
-  }
-  input,
-  select,
-  textarea {
-    padding: 8px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--bg-tertiary);
-    color: var(--text-strong);
-  }
-  textarea {
-    min-height: 120px;
-    font: inherit;
-    font-size: 0.875rem;
-    resize: vertical;
   }
   fieldset.retention {
     display: flex;
@@ -1414,6 +1335,8 @@
     min-width: 0;
   }
   label.check {
+    display: flex;
+    font-size: 0.8125rem;
     flex: none;
     flex-direction: row;
     align-items: center;
@@ -1444,34 +1367,8 @@
   fieldset.retention .warning {
     margin: 0;
   }
-  button {
-    flex: none;
-    padding: 8px 12px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--text-on-accent);
-    font-size: 0.8125rem;
-    cursor: pointer;
-  }
-  button.secondary {
-    background: var(--button-secondary-bg);
-  }
-  button.danger {
-    background: var(--danger);
-  }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
   .more {
     margin-top: 8px;
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
   }
   .rows {
     display: flex;
@@ -1481,25 +1378,10 @@
     padding: 0;
     list-style: none;
   }
-  .rows li {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 8px;
-    border-radius: 6px;
-    background: var(--bg-secondary);
-    font-size: 0.8125rem;
-  }
   .rows li.user,
   .rows li.report {
     flex-direction: column;
     align-items: stretch;
-  }
-  .rows li.empty {
-    background: transparent;
-    color: var(--text-faint);
   }
   .text {
     display: flex;
@@ -1512,19 +1394,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-  }
-  .badge {
-    padding: 0 6px;
-    border-radius: 8px;
-    background: var(--button-secondary-bg);
-    color: var(--text-on-accent);
-    font-size: 0.6875rem;
-  }
-  .badge.admin {
-    background: var(--accent);
-  }
-  .badge.off {
-    background: var(--danger);
   }
   .row-actions,
   .row-fields {
@@ -1551,23 +1420,120 @@
   code {
     word-break: break-all;
   }
-  .hint {
+  .panel {
+    height: min(860px, 100%);
+  }
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 16px 16px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background-color: var(--surface-raised);
+  }
+  h3 {
     margin: 0;
     color: var(--text-faint);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .stats div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 12px 14px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-inset);
+  }
+  dd {
+    margin: 0;
+    color: var(--text-strong);
+    font-size: 1.375rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+  }
+  form.inline > label,
+  .row-fields > label {
+    flex: 1 1 160px;
+  }
+  textarea {
+    min-height: 120px;
+    font: inherit;
+    font-size: 0.875rem;
+    resize: vertical;
+  }
+  .rows li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-inset);
     font-size: 0.8125rem;
+    transition: border-color var(--transition);
+  }
+  .rows li:hover {
+    border-color: var(--border-strong);
+  }
+  .rows li.empty {
+    justify-content: center;
+    border-color: transparent;
+    background-color: transparent;
+    color: var(--text-faint);
+  }
+  .name-line strong {
+    color: var(--text-strong);
+  }
+  .badge {
+    padding: 1px 8px;
+    border-radius: var(--radius-pill);
+    background-color: var(--bg-selected);
+    color: var(--text-normal);
+    font-size: 0.6875rem;
+    font-weight: 700;
+  }
+  .badge.admin {
+    background-color: var(--bg-accent-soft);
+    color: var(--text-accent);
+  }
+  .badge.off {
+    background-color: var(--bg-danger-soft);
+    color: var(--text-danger);
+  }
+  .error {
+    color: var(--text-danger);
+  }
+  .saved {
+    color: var(--text-success);
   }
   .warning {
     color: var(--text-warning);
-    font-size: 0.8125rem;
   }
-  .error {
-    margin: 0;
-    color: var(--text-danger);
-    font-size: 0.8125rem;
+  @media (max-width: 767px) {
+    .panel {
+      height: 100%;
+    }
+    section {
+      padding: 12px;
+    }
   }
-  .saved {
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .hint {
     margin: 0;
-    color: var(--text-success);
-    font-size: 0.8125rem;
+    color: var(--text-faint);
+    font-size: 0.75rem;
   }
 </style>

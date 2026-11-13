@@ -906,6 +906,7 @@ async fn headers_cors_rate_tiers_and_redacted_logs_protect_the_api() {
     let listed = spawn_server_with(HttpPolicy {
         allowed_origins: AllowedOrigins::parse("https://chat.example.org").expect("origins"),
         trusted_proxies: TrustedProxies::default(),
+        ui_dir: None,
     })
     .await;
     let (_, from_listed, _) = listed

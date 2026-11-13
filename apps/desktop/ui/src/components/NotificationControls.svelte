@@ -13,6 +13,7 @@
     setSuppressEveryone,
     unmuteNotifications,
   } from "../lib/store";
+  import Icon from "./Icon.svelte";
 
   type Props = { scope: NotificationScope; scopeId: Id | null };
 
@@ -52,7 +53,7 @@
 </script>
 
 <div class="controls" data-testid={`notif-controls-${scope}`}>
-  <fieldset>
+  <fieldset class="ui-section">
     <legend>Niveau de notification</legend>
     <div class="choices">
       {#each LEVELS as level (level)}
@@ -90,14 +91,17 @@
     </div>
   </fieldset>
 
-  <fieldset>
+  <fieldset class="ui-section">
     <legend>Mise en sourdine</legend>
-    <p class="state" class:muted data-testid="notif-mute-state">{muteLabel}</p>
-    <div class="mutes" role="group" aria-label="Mettre en sourdine pendant">
+    <p class="state" class:muted>
+      <Icon name={muted ? "bell-off" : "bell"} size={16} />
+      <span data-testid="notif-mute-state">{muteLabel}</span>
+    </p>
+    <div class="ui-actions" role="group" aria-label="Mettre en sourdine pendant">
       {#each MUTE_CHOICES as choice (choice.id)}
         <button
           type="button"
-          class="secondary"
+          class="button-quiet ui-compact"
           data-testid={`notif-mute-${choice.id}`}
           onclick={() => muteNotifications(scope, scopeId, choice.id)}
         >
@@ -106,76 +110,88 @@
       {/each}
     </div>
     {#if muted}
-      <button type="button" data-testid="notif-unmute" onclick={() => unmuteNotifications(scope, scopeId)}>
-        Réactiver les notifications
-      </button>
+      <div class="ui-actions">
+        <button
+          type="button"
+          class="button-primary ui-compact"
+          data-testid="notif-unmute"
+          onclick={() => unmuteNotifications(scope, scopeId)}
+        >
+          <Icon name="bell" size={14} />
+          Réactiver les notifications
+        </button>
+      </div>
     {/if}
   </fieldset>
 
-  <label class="check">
-    <input
-      type="checkbox"
-      checked={suppress}
-      data-testid="notif-suppress-everyone"
-      onchange={toggleSuppress}
-    />
-    Ignorer @everyone et @here
-  </label>
+  <fieldset class="ui-section">
+    <legend>Mentions de groupe</legend>
+    <label class="ui-choice check">
+      <input
+        type="checkbox"
+        checked={suppress}
+        data-testid="notif-suppress-everyone"
+        onchange={toggleSuppress}
+      />
+      Ignorer @everyone et @here
+    </label>
+  </fieldset>
 </div>
 
 <style>
   .controls {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-  }
-  fieldset {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin: 0;
-    padding: 12px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-  }
-  legend {
-    padding: 0 6px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-    text-transform: uppercase;
+    gap: 16px;
   }
   .choices {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
   }
-  .choice,
-  .check {
+  .choice {
     display: flex;
     align-items: flex-start;
-    gap: 8px;
+    gap: 10px;
+    padding: 9px 12px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-inset);
     color: var(--text-normal);
     font-size: 0.875rem;
     cursor: pointer;
+    transition:
+      border-color var(--transition),
+      background-color var(--transition);
   }
-  .check {
-    align-items: center;
+  .choice:hover {
+    border-color: var(--border-strong);
   }
-  .choice input,
-  .check input {
+  .choice:has(input:checked) {
+    border-color: var(--brand);
+    background-color: var(--bg-accent-soft);
+  }
+  .choice input {
     flex: none;
     margin: 2px 0 0;
     accent-color: var(--accent);
   }
   .label {
     display: block;
+    color: var(--text-strong);
+    font-weight: 600;
   }
   .help {
     display: block;
+    margin-top: 1px;
     color: var(--text-muted);
     font-size: 0.75rem;
+    line-height: 1.4;
   }
   .state {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin: 0;
     color: var(--text-muted);
     font-size: 0.8125rem;
@@ -183,20 +199,16 @@
   .state.muted {
     color: var(--text-warning);
   }
-  .mutes {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+  .check {
+    align-self: flex-start;
   }
-  button {
-    padding: 6px 12px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--text-on-accent);
-    cursor: pointer;
-  }
-  button.secondary {
-    background: var(--button-secondary-bg);
+  @media (max-width: 767px) {
+    .choice {
+      align-items: center;
+      padding: 4px 12px 4px 4px;
+    }
+    .choice input {
+      margin: 0;
+    }
   }
 </style>

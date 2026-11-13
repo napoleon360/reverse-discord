@@ -124,7 +124,7 @@ import {
   captureCamera,
   captureConstraints,
   captureScreen,
-  carriesVideo,
+  fallBackToRelay,
   handleVoiceSignal,
   hasMicrophone,
   joinVoice,
@@ -143,11 +143,13 @@ import {
   setPlaybackEnabled,
   startMicrophoneTest,
   stopStream,
+  supportsVideo,
   unwatchVideo,
   voicePeerIds,
   watchDevices,
   watchSpeaking,
   watchVideo,
+  watchedStream,
 } from "./webrtc";
 import type {
   AudioDevices,
@@ -157,11 +159,14 @@ import type {
   PeerStatus,
   ShareProfile,
   SpeakingMonitor,
+  TransportReport,
   VideoStats,
   VoiceConnection,
   VoiceMode,
   VoiceSignal,
+  VoiceTransport,
 } from "./webrtc";
+import type { RelaySession } from "./relay/session";
 
 export type PresenceStatus = "online" | "idle" | "dnd" | "offline";
 
@@ -184,6 +189,9 @@ export type VoiceState = {
   peers: Record<Id, PeerStatus>;
   canStream: boolean;
   pttHeld: boolean;
+  transport: VoiceTransport;
+  relayPeers: Id[];
+  videoReady: boolean;
 };
 
 export type EditRequest = { messageId: Id; nonce: number };
@@ -211,6 +219,8 @@ export type WatchedStream = {
 export type LocalVideo = { screen: MediaStream | null; camera: MediaStream | null };
 
 export type VoiceModerationRights = { mute: boolean; deafen: boolean; move: boolean };
+
+type RelayModule = typeof import("./relay/session");
 
 export type SearchState = {
   open: boolean;
@@ -427,6 +437,7 @@ const AUDIO_INPUT_KEY = "rcord.audioInput";
 const AUDIO_OUTPUT_KEY = "rcord.audioOutput";
 const QUALITY_POLL_MS = 2_000;
 const VOICE_RECOVERY_LIMIT = 3;
+const RELAY_LOAD_TIMEOUT_MS = 4_000;
 const PRESENCE_VALUES: readonly string[] = ["online", "idle", "dnd", "offline"];
 const RELATIONSHIP_KINDS: readonly string[] = ["pending_out", "pending_in", "friend", "blocked"];
 const HISTORY_PAGE = 50;
@@ -467,6 +478,9 @@ function idleVoice(): VoiceState {
     peers: {},
     canStream: false,
     pttHeld: false,
+    transport: "pending",
+    relayPeers: [],
+    videoReady: false,
   };
 }
 
@@ -672,6 +686,8 @@ export const app = writable<AppState>(initialState());
 
 let gateway: GatewayConnection | null = null;
 let voiceConnection: VoiceConnection | null = null;
+let voiceRelay: { channelId: Id; session: RelaySession } | null = null;
+let relayModule: Promise<RelayModule | null> | null = null;
 let voiceTarget: { guildId: Id; channelId: Id } | null = null;
 let voiceEpoch = 0;
 let voiceStale = false;
@@ -1111,12 +1127,51 @@ function closeVoice(): void {
   }
 }
 
+function closeRelay(): void {
+  if (voiceRelay !== null) {
+    voiceRelay.session.close();
+    voiceRelay = null;
+  }
+}
+
+function loadRelay(): Promise<RelayModule | null> {
+  if (relayModule === null) {
+    relayModule = import("./relay/session").catch(() => {
+      relayModule = null;
+      return null;
+    });
+  }
+  const loading = relayModule;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), RELAY_LOAD_TIMEOUT_MS);
+    void loading.then((module) => {
+      clearTimeout(timer);
+      resolve(module);
+    });
+  });
+}
+
+function relayFor(module: RelayModule | null, channelId: Id): RelaySession | null {
+  if (voiceRelay !== null && voiceRelay.channelId === channelId) {
+    voiceRelay.session.wake();
+    return voiceRelay.session;
+  }
+  closeRelay();
+  const token = api.getToken();
+  if (module === null || token === null) {
+    return null;
+  }
+  voiceRelay = { channelId, session: new module.RelaySession(api.relayUrl(), token) };
+  return voiceRelay.session;
+}
+
 function resetVoice(): void {
   voiceEpoch += 1;
   voiceTarget = null;
   voiceStale = false;
   pendingSignals = null;
   closeVoice();
+  closeRelay();
   stopStream(screenCapture);
   stopStream(cameraCapture);
   screenCapture = null;
@@ -2310,9 +2365,32 @@ function setLinkStatus(epoch: number, status: PeerStatus): void {
   app.update((state) => ({ ...state, voice: { ...state.voice, link: status } }));
 }
 
+function setTransport(epoch: number, report: TransportReport): void {
+  if (epoch !== voiceEpoch) {
+    return;
+  }
+  app.update((state) => ({ ...state, voice: { ...state.voice, ...report } }));
+  const connection = voiceConnection;
+  if (connection === null) {
+    return;
+  }
+  const { watching } = get(app);
+  const routed = watching.map((entry) => {
+    const stream = watchedStream(connection, entry.userId, entry.source);
+    return stream === entry.stream ? entry : { ...entry, stream };
+  });
+  if (routed.some((entry, index) => entry !== watching[index])) {
+    app.update((state) => ({ ...state, watching: routed }));
+  }
+}
+
 function recoverVoice(epoch: number, failure: unknown): void {
   const target = voiceTarget;
   if (epoch !== voiceEpoch || target === null) {
+    return;
+  }
+  if (voiceConnection !== null && fallBackToRelay(voiceConnection)) {
+    voiceRecoveries = 0;
     return;
   }
   const { muted, deafened } = get(app).voice;
@@ -2395,6 +2473,7 @@ async function enterVoice(guildId: Id, channelId: Id, flags: VoiceFlags): Promis
   voiceTarget = { guildId, channelId };
   pendingSignals = previousTarget?.channelId === channelId ? (previousSignals ?? []) : [];
   rejoining = screenCapture !== null || cameraCapture !== null;
+  const relayLoading = loadRelay();
   let server: api.VoiceServer;
   try {
     server = await api.joinVoice(guildId, channelId);
@@ -2409,7 +2488,12 @@ async function enterVoice(guildId: Id, channelId: Id, flags: VoiceFlags): Promis
   if (epoch !== voiceEpoch) {
     return;
   }
+  const relayCode = await relayLoading;
+  if (epoch !== voiceEpoch) {
+    return;
+  }
   closeVoice();
+  const relay = relayFor(relayCode, server.channel_id);
   app.update((state) => {
     const voiceStates = { ...state.voiceStates };
     for (const userId of server.participants) {
@@ -2449,9 +2533,12 @@ async function enterVoice(guildId: Id, channelId: Id, flags: VoiceFlags): Promis
         !flags.deafened &&
         ownPresence?.serverMuted !== true &&
         !joiningState.settings.ui.ptt_enabled,
+      playbackEnabled: !flags.deafened && ownPresence?.serverDeafened !== true,
+      relay,
       sendSignal,
       onPeerStatus: setPeerStatus,
       onLinkStatus: (status) => setLinkStatus(epoch, status),
+      onTransport: (report) => setTransport(epoch, report),
       negotiate: (request) => api.negotiateSfu(request),
       onSfuFailure: (failure) => recoverVoice(epoch, failure),
     });
@@ -2500,6 +2587,9 @@ async function enterVoice(guildId: Id, channelId: Id, flags: VoiceFlags): Promis
       peers: state.voice.peers,
       canStream: state.voice.canStream,
       pttHeld: false,
+      transport: state.voice.transport,
+      relayPeers: state.voice.relayPeers,
+      videoReady: state.voice.videoReady,
     },
   }));
   void refreshStreamPermission();
@@ -2541,7 +2631,7 @@ async function enterVoice(guildId: Id, channelId: Id, flags: VoiceFlags): Promis
 async function restoreVideo(connection: VoiceConnection, profile: ShareProfile): Promise<void> {
   const screenTrack = screenCapture?.getVideoTracks()[0] ?? null;
   const cameraTrack = cameraCapture?.getVideoTracks()[0] ?? null;
-  if (!carriesVideo(connection)) {
+  if (!supportsVideo(connection)) {
     rejoining = false;
     if (screenTrack !== null) {
       await endScreenShare(true);
@@ -5931,7 +6021,7 @@ export function watchStream(userId: Id, source: api.VideoSource): boolean {
   if (stream === null) {
     app.update((state) => ({
       ...state,
-      error: "La vidéo passe par le relais SFU : ce salon est en mode pair-à-pair",
+      error: "Aucun chemin vidéo vers ce participant : ni le relais SFU ni le relais du serveur ne sont utilisables",
     }));
     return false;
   }

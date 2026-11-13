@@ -5,6 +5,7 @@
   import { avatarSource, formatBytes, formatTime, initials } from "../lib/format";
   import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../lib/markdown";
   import type { InlineNode, MarkdownContext } from "../lib/markdown";
+  import Icon from "./Icon.svelte";
 
   type ReplyPreview = { author: string; content: string };
 
@@ -516,13 +517,13 @@
 >
   {#if reply}
     <button type="button" class="reply-context" onclick={() => onjumpreply?.()}>
-      <span class="reply-arrow" aria-hidden="true">↱</span>
+      <span class="reply-arrow" aria-hidden="true"><Icon name="thread" size={14} /></span>
       <strong>{reply.author}</strong>
       <span class="reply-excerpt">{plainExcerpt(reply.content)}</span>
     </button>
   {:else if replyMissing}
     <p class="reply-context missing">
-      <span class="reply-arrow" aria-hidden="true">↱</span>
+      <span class="reply-arrow" aria-hidden="true"><Icon name="thread" size={14} /></span>
       Message d'origine indisponible
     </p>
   {/if}
@@ -567,7 +568,7 @@
         </button>
         <time>{formatTime(id)}</time>
         {#if pinned}
-          <span class="tag" title="Message épinglé">📌 épinglé</span>
+          <span class="tag" title="Message épinglé"><Icon name="pin" size={12} />épinglé</span>
         {/if}
         {#if edited}
           <span class="edited">(modifié)</span>
@@ -585,8 +586,8 @@
             onkeydown={onEditKey}
           ></textarea>
           <div class="editor-actions">
-            <button type="submit" disabled={saving || draft.trim() === ""}>Enregistrer</button>
-            <button type="button" class="secondary" onclick={cancelEdit}>Annuler</button>
+            <button type="submit" class="button-primary" disabled={saving || draft.trim() === ""}>Enregistrer</button>
+            <button type="button" class="button-quiet" onclick={cancelEdit}>Annuler</button>
             <span class="hint">Entrée pour enregistrer, Échap pour annuler</span>
           </div>
         </form>
@@ -649,7 +650,7 @@
               {@const size = thumbSize(attachment)}
               {#if url === null}
                 <span class="file-card">
-                  <span class="file-icon" aria-hidden="true">📄</span>
+                  <span class="file-icon" aria-hidden="true"><Icon name="file" size={22} /></span>
                   <span class="file-text">
                     <span class="file-name">{attachment.filename}</span>
                     <span class="file-meta">Fichier indisponible</span>
@@ -714,7 +715,7 @@
                   aria-label={`Télécharger ${attachment.filename}`}
                   onclick={(event) => void openAttachment(event, attachment)}
                 >
-                  <span class="file-icon" aria-hidden="true">📄</span>
+                  <span class="file-icon" aria-hidden="true"><Icon name="file" size={22} /></span>
                   <span class="file-text">
                     <span class="file-name">{attachment.filename}</span>
                     <span class="file-meta">
@@ -761,7 +762,7 @@
                 aria-expanded={detailsOpen}
                 onclick={() => (detailsOpen = !detailsOpen)}
               >
-                ⋯
+                <Icon name="more" size={16} />
               </button>
             {/if}
           </div>
@@ -790,12 +791,12 @@
           aria-expanded={pickerOpen}
           onclick={() => (pickerOpen = !pickerOpen)}
         >
-          😊
+          <Icon name="smile" size={18} />
         </button>
       {/if}
       {#if canReply}
         <button type="button" title="Répondre" aria-label="Répondre" onclick={() => onreply?.()}>
-          ↩
+          <Icon name="reply" size={18} />
         </button>
       {/if}
       {#if canPin}
@@ -804,9 +805,10 @@
           title={pinned ? "Désépingler" : "Épingler"}
           aria-label={pinned ? "Désépingler le message" : "Épingler le message"}
           aria-pressed={pinned}
+          class:active={pinned}
           onclick={() => onpin?.()}
         >
-          📌
+          <Icon name="pin" size={18} />
         </button>
       {/if}
       {#if canSelect && onselectstart}
@@ -817,12 +819,12 @@
           data-testid="select-messages"
           onclick={startSelection}
         >
-          ☑
+          <Icon name="check-square" size={18} />
         </button>
       {/if}
       {#if canEdit}
         <button type="button" title="Modifier" aria-label="Modifier le message" onclick={startEdit}>
-          ✏️
+          <Icon name="pencil" size={18} />
         </button>
       {/if}
       {#if canDelete}
@@ -833,7 +835,11 @@
           aria-label={confirmingDelete ? "Confirmer la suppression" : "Supprimer le message"}
           onclick={requestDelete}
         >
-          {confirmingDelete ? "Confirmer ?" : "🗑️"}
+          {#if confirmingDelete}
+            Confirmer ?
+          {:else}
+            <Icon name="trash" size={18} />
+          {/if}
         </button>
       {/if}
       {#if canReport && onreport}
@@ -844,7 +850,7 @@
           data-testid="report-message"
           onclick={() => onreport?.()}
         >
-          ⚑
+          <Icon name="flag" size={18} />
         </button>
       {/if}
       {#if pickerOpen}
@@ -863,26 +869,29 @@
 <style>
   .message {
     position: relative;
-    padding: 6px 16px;
+    padding: 7px 20px 7px 18px;
     border-left: 2px solid transparent;
+    transition: background-color var(--transition);
   }
-  .message:hover {
-    background: var(--bg-message-hover);
+  .message:hover,
+  .message:focus-within {
+    background-color: var(--bg-message-hover);
   }
   .message.mentioned {
     border-left-color: var(--warning);
-    background: var(--bg-warning-tint);
+    background-color: var(--bg-warning-tint);
   }
   .message.highlighted {
-    border-left-color: var(--accent);
-    background: var(--bg-accent-tint);
+    border-left-color: var(--brand);
+    background-color: var(--bg-accent-tint);
   }
   .message.selected {
-    border-left-color: var(--accent);
-    background: var(--bg-accent-tint);
+    border-left-color: var(--brand);
+    background-color: var(--bg-accent-tint);
   }
   .message.selecting .reply-context {
-    margin-left: 80px;
+    max-width: calc(100% - 92px);
+    margin-left: 92px;
   }
   .pick {
     display: flex;
@@ -892,15 +901,16 @@
     cursor: pointer;
   }
   .pick input {
+    position: relative;
     display: grid;
     place-items: center;
     width: 24px;
-    height: 36px;
+    height: 40px;
     margin: 0;
     padding: 0;
     border: 0;
-    border-radius: 4px;
-    background: transparent;
+    border-radius: var(--radius-xs);
+    background-color: transparent;
     cursor: pointer;
     appearance: none;
   }
@@ -909,51 +919,61 @@
     width: 20px;
     height: 20px;
     border: 2px solid var(--border-neutral);
-    border-radius: 4px;
-    color: var(--text-on-accent);
-    font-size: 0.875rem;
-    font-weight: 700;
-    line-height: 16px;
-    text-align: center;
+    border-radius: var(--radius-sm);
     content: "";
+    transition:
+      background-color var(--transition),
+      border-color var(--transition);
+  }
+  .pick input::after {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 5px;
+    height: 10px;
+    border: solid var(--text-on-accent);
+    border-width: 0 2px 2px 0;
+    content: "";
+    opacity: 0;
+    transform: translate(-50%, -60%) rotate(45deg);
   }
   .pick input:checked::before {
     border-color: var(--accent);
-    background: var(--accent);
-    content: "✓";
+    background-color: var(--accent);
+  }
+  .pick input:checked::after {
+    opacity: 1;
   }
   .pick input:disabled {
     cursor: default;
     opacity: 0.5;
   }
-  @media (max-width: 767px) {
-    .pick input {
-      width: 44px;
-      height: 44px;
-    }
-    .message.selecting .reply-context {
-      margin-left: 100px;
-    }
-  }
   .reply-context {
     display: flex;
     align-items: center;
     gap: 6px;
-    max-width: 100%;
-    margin: 0 0 2px 44px;
+    box-sizing: border-box;
+    max-width: calc(100% - 54px);
+    margin: 0 0 3px 54px;
     padding: 0;
     border: 0;
-    background: transparent;
+    background-color: transparent;
     color: var(--text-muted);
     font-size: 0.75rem;
     text-align: left;
     cursor: pointer;
+    transition: color var(--transition);
+  }
+  button.reply-context:hover {
+    color: var(--text-strong);
   }
   .reply-context.missing {
     cursor: default;
     font-style: italic;
   }
   .reply-arrow {
+    display: inline-flex;
+    flex: none;
     color: var(--text-faint);
   }
   .reply-excerpt {
@@ -963,20 +983,32 @@
   }
   .row {
     display: flex;
-    gap: 12px;
+    gap: 14px;
   }
   .avatar {
     flex: none;
-    width: 36px;
-    height: 36px;
+    width: 40px;
+    height: 40px;
+    margin-top: 2px;
     padding: 0;
     overflow: hidden;
     border: 0;
     border-radius: 50%;
     color: var(--text-on-accent);
     font-size: 0.8125rem;
-    font-weight: 600;
+    font-weight: 700;
+    letter-spacing: 0.02em;
     cursor: pointer;
+    box-shadow: 0 0 0 1px var(--border-subtle);
+    transition:
+      box-shadow var(--transition),
+      transform var(--transition);
+  }
+  .avatar:hover {
+    box-shadow: 0 0 0 2px var(--brand);
+  }
+  .avatar:active {
+    transform: scale(0.96);
   }
   .avatar img {
     display: block;
@@ -997,14 +1029,17 @@
   .author {
     padding: 0;
     border: 0;
-    background: transparent;
+    border-radius: var(--radius-xs);
+    background-color: transparent;
     color: var(--text-strong);
     font-size: 0.9375rem;
     font-weight: 600;
+    line-height: 1.375;
     cursor: pointer;
   }
   .author:hover {
     text-decoration: underline;
+    text-underline-offset: 2px;
   }
   time,
   .edited,
@@ -1012,75 +1047,96 @@
     color: var(--text-faint);
     font-size: 0.6875rem;
   }
+  time {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+  }
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 7px 1px 5px;
+    border-radius: var(--radius-pill);
+    background-color: var(--bg-accent-soft);
+    color: var(--text-accent);
+    font-weight: 600;
+  }
   .content {
+    font-size: 0.9375rem;
+    line-height: 1.5;
     overflow-wrap: anywhere;
-    line-height: 1.4;
   }
   .content p,
   .content blockquote {
-    margin: 2px 0;
+    margin: 1px 0;
     white-space: pre-wrap;
   }
   .content blockquote {
-    padding-left: 10px;
-    border-left: 4px solid var(--border-strong);
+    margin: 4px 0;
+    padding: 1px 0 1px 12px;
+    border-left: 3px solid var(--border-strong);
+    border-radius: 2px;
     color: var(--text-normal);
   }
   .content a {
     color: var(--text-link);
     text-decoration: underline;
-    text-underline-offset: 2px;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
   }
   .content a:hover {
     text-decoration-thickness: 2px;
   }
   .inline-code {
-    padding: 1px 4px;
-    border-radius: 4px;
-    background: var(--bg-tertiary);
-    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
-    font-size: 0.9em;
+    padding: 1px 5px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-xs);
+    background-color: var(--surface-inset);
+    font-family: var(--font-mono);
+    font-size: 0.875em;
   }
   .codeblock {
     position: relative;
-    margin: 4px 0;
+    margin: 6px 0;
     border: 1px solid var(--border-subtle);
-    border-radius: 6px;
-    background: var(--bg-secondary);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-inset);
   }
   .codeblock .language {
     position: absolute;
-    top: 4px;
-    right: 8px;
+    top: 6px;
+    right: 10px;
     color: var(--text-faint);
+    font-family: var(--font-mono);
     font-size: 0.6875rem;
   }
   .codeblock pre {
     margin: 0;
-    padding: 10px;
+    padding: 12px 14px;
     overflow-x: auto;
-    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-family: var(--font-mono);
     font-size: 0.8125rem;
-    line-height: 1.35;
+    line-height: 1.5;
     white-space: pre;
   }
   .mention {
-    padding: 0 3px;
+    padding: 0 4px;
     border: 0;
-    border-radius: 4px;
-    background: var(--bg-mention);
+    border-radius: var(--radius-xs);
+    background-color: var(--bg-mention);
     color: var(--text-mention);
     font: inherit;
-    font-weight: 500;
+    font-weight: 600;
+    transition: background-color var(--transition);
   }
   button.mention {
     cursor: pointer;
   }
   button.mention:hover {
-    background: var(--bg-mention-hover);
+    background-color: var(--bg-mention-hover);
   }
   .mention.self {
-    background: var(--bg-mention-self);
+    background-color: var(--bg-mention-self);
     color: var(--text-warning);
   }
   .attachments {
@@ -1090,23 +1146,33 @@
     gap: 6px;
     margin-top: 6px;
   }
+  .image-attachment {
+    display: block;
+    border-radius: var(--radius-lg);
+  }
   .image-attachment img {
     display: block;
-    max-width: min(400px, 100%);
-    max-height: 300px;
+    max-width: min(420px, 100%);
+    max-height: 320px;
     height: auto;
-    border-radius: 8px;
-    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background-color: var(--surface-inset);
+    transition: box-shadow var(--transition);
+  }
+  .image-attachment:hover img {
+    box-shadow: var(--shadow-md);
   }
   .media {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    max-width: min(420px, 100%);
+    gap: 6px;
+    max-width: min(440px, 100%);
     margin: 0;
-    padding: 8px;
-    border-radius: 8px;
-    background: var(--bg-secondary);
+    padding: 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background-color: var(--bg-secondary);
   }
   .media figcaption {
     display: flex;
@@ -1115,43 +1181,56 @@
     min-width: 0;
   }
   .media audio {
-    width: min(380px, 100%);
+    width: min(400px, 100%);
   }
   .media video {
     display: block;
     max-width: 100%;
     max-height: 320px;
-    border-radius: 6px;
-    background: var(--media-bg);
+    border-radius: var(--radius-md);
+    background-color: var(--media-bg);
   }
   .file-card {
     display: flex;
     align-items: center;
-    gap: 10px;
-    max-width: min(420px, 100%);
-    padding: 8px 12px;
+    gap: 12px;
+    max-width: min(440px, 100%);
+    padding: 10px 14px 10px 10px;
     border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-    background: var(--bg-secondary);
+    border-radius: var(--radius-lg);
+    background-color: var(--bg-secondary);
     color: inherit;
     text-decoration: none;
+    transition:
+      border-color var(--transition),
+      background-color var(--transition);
   }
   a.file-card:hover {
-    border-color: var(--accent);
+    border-color: var(--brand);
+    background-color: var(--bg-hover);
   }
   .file-icon {
+    display: flex;
     flex: none;
-    font-size: 1.375rem;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-accent-soft);
+    color: var(--text-accent);
   }
   .file-text {
     display: flex;
     flex-direction: column;
+    gap: 1px;
     min-width: 0;
   }
   .file-name {
     overflow: hidden;
     color: var(--text-link);
     font-size: 0.875rem;
+    font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -1161,8 +1240,8 @@
     font-size: 0.6875rem;
   }
   .spoiler {
-    border-radius: 4px;
-    background: var(--bg-spoiler);
+    border-radius: var(--radius-xs);
+    background-color: var(--bg-spoiler);
     cursor: pointer;
   }
   .spoiler .veil {
@@ -1170,7 +1249,7 @@
     pointer-events: none;
   }
   .spoiler.revealed {
-    background: var(--bg-spoiler-revealed);
+    background-color: var(--bg-spoiler-revealed);
     cursor: text;
   }
   .previews {
@@ -1182,21 +1261,27 @@
   }
   .image-preview img {
     display: block;
-    max-width: min(400px, 100%);
-    max-height: 300px;
-    border-radius: 8px;
+    max-width: min(420px, 100%);
+    max-height: 320px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
   }
   .link-preview {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    max-width: min(420px, 100%);
-    padding: 8px 12px;
-    border-left: 4px solid var(--border-strong);
-    border-radius: 4px;
-    background: var(--bg-secondary);
+    max-width: min(440px, 100%);
+    padding: 9px 14px;
+    border: 1px solid var(--border-subtle);
+    border-left: 3px solid var(--brand);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-secondary);
     color: inherit;
     text-decoration: none;
+    transition: background-color var(--transition);
+  }
+  .link-preview:hover {
+    background-color: var(--bg-hover);
   }
   .link-preview .host {
     color: var(--text-link);
@@ -1220,31 +1305,44 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 2px 8px;
-    border: 1px solid transparent;
-    border-radius: 10px;
-    background: var(--bg-secondary);
+    padding: 2px 9px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-pill);
+    background-color: var(--bg-secondary);
     color: var(--text-normal);
     font-size: 0.875rem;
     cursor: pointer;
+    transition:
+      background-color var(--transition),
+      border-color var(--transition),
+      transform var(--transition);
+  }
+  .reaction:hover:not(:disabled) {
+    border-color: var(--border-strong);
+    background-color: var(--bg-hover);
+  }
+  .reaction:active:not(:disabled) {
+    transform: scale(0.96);
   }
   .reaction.mine {
-    border-color: var(--accent);
-    background: var(--bg-accent-soft);
+    border-color: var(--brand);
+    background-color: var(--bg-accent-soft);
   }
   .reaction:disabled {
     cursor: default;
   }
   .reaction .count {
     font-size: 0.75rem;
-    font-weight: 600;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
   }
   .reaction.details {
+    padding: 1px 6px;
     color: var(--text-faint);
   }
   .reaction.details[aria-expanded="true"] {
-    border-color: var(--accent);
-    color: var(--text-selected);
+    border-color: var(--brand);
+    color: var(--text-strong);
   }
   .reaction-wrap {
     position: relative;
@@ -1257,23 +1355,25 @@
     z-index: 3;
     width: max-content;
     max-width: 260px;
-    padding: 6px 8px;
-    border-radius: 6px;
-    background: var(--bg-floating);
+    padding: 6px 10px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-floating);
     color: var(--text-normal);
     font-size: 0.75rem;
-    box-shadow: 0 4px 12px var(--shadow-medium);
+    box-shadow: var(--shadow-md);
     pointer-events: none;
   }
   .reactors {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    max-width: min(420px, 100%);
+    max-width: min(440px, 100%);
     margin: 6px 0 0;
-    padding: 8px 10px;
-    border-radius: 8px;
-    background: var(--bg-secondary);
+    padding: 8px 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-secondary);
     font-size: 0.8125rem;
     list-style: none;
   }
@@ -1290,16 +1390,16 @@
   }
   .toolbar {
     position: absolute;
-    top: -14px;
-    right: 16px;
+    top: -16px;
+    right: 20px;
     z-index: 2;
     display: none;
     gap: 2px;
-    padding: 2px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 6px;
-    background: var(--bg-primary);
-    box-shadow: 0 2px 6px var(--shadow-low);
+    padding: 3px;
+    border: 1px solid var(--border-muted);
+    border-radius: 10px;
+    background-color: var(--surface-raised);
+    box-shadow: var(--shadow-md);
   }
   .message:hover .toolbar,
   .message:focus-within .toolbar,
@@ -1307,88 +1407,125 @@
     display: flex;
   }
   .toolbar > button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     min-width: 30px;
-    height: 28px;
+    height: 30px;
     padding: 0 6px;
     border: 0;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--text-normal);
-    font-size: 0.875rem;
+    border-radius: 7px;
+    background-color: transparent;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    font-weight: 600;
     cursor: pointer;
+    transition:
+      background-color var(--transition),
+      color var(--transition);
   }
   .toolbar > button:hover {
-    background: var(--bg-selected);
+    background-color: var(--bg-selected);
+    color: var(--text-strong);
+  }
+  .toolbar > button.active,
+  .toolbar > button[aria-expanded="true"] {
+    background-color: var(--bg-accent-soft);
+    color: var(--text-accent);
   }
   .toolbar > button.danger {
-    background: var(--danger);
+    padding: 0 10px;
+    background-color: var(--danger);
     color: var(--text-on-accent);
-    font-size: 0.75rem;
   }
   .picker {
     position: absolute;
-    top: 34px;
+    top: 40px;
     right: 0;
     display: grid;
-    grid-template-columns: repeat(6, 32px);
+    grid-template-columns: repeat(6, 34px);
     gap: 2px;
     padding: 6px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-    background: var(--bg-secondary);
-    box-shadow: 0 8px 24px var(--shadow-medium);
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-lg);
+    background-color: var(--surface-raised);
+    box-shadow: var(--shadow-lg);
   }
   .picker button {
-    width: 32px;
-    height: 32px;
+    width: 34px;
+    height: 34px;
     padding: 0;
     border: 0;
-    border-radius: 4px;
-    background: transparent;
+    border-radius: var(--radius-md);
+    background-color: transparent;
     font-size: 1.125rem;
     cursor: pointer;
+    transition:
+      background-color var(--transition),
+      transform var(--transition);
   }
   .picker button:hover {
-    background: var(--bg-selected);
+    background-color: var(--bg-selected);
+    transform: scale(1.12);
   }
   .editor {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     margin-top: 4px;
   }
   .editor textarea {
-    padding: 8px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--bg-input);
+    padding: 10px 12px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-inset);
     color: inherit;
     font: inherit;
+    font-size: 0.9375rem;
+    line-height: 1.5;
     resize: vertical;
+  }
+  .editor textarea:focus-visible {
+    border-color: var(--brand);
   }
   .editor-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
-  }
-  .editor-actions button {
-    padding: 6px 10px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--text-on-accent);
-    cursor: pointer;
-  }
-  .editor-actions button.secondary {
-    background: var(--button-secondary-bg);
-  }
-  .editor-actions button:disabled {
-    opacity: 0.5;
-    cursor: default;
+    gap: 8px;
   }
   .hint {
     color: var(--text-faint);
     font-size: 0.6875rem;
+  }
+  @media (max-width: 767px) {
+    .message {
+      padding: 6px 12px 6px 10px;
+    }
+    .row {
+      gap: 10px;
+    }
+    .avatar {
+      width: 44px;
+      height: 44px;
+    }
+    .pick input {
+      width: 44px;
+      height: 44px;
+    }
+    .reply-context {
+      margin-left: 54px;
+    }
+    .message.selecting .reply-context {
+      max-width: calc(100% - 108px);
+      margin-left: 108px;
+    }
+    .toolbar {
+      right: 12px;
+    }
+    .reaction {
+      min-height: 44px;
+      padding: 2px 12px;
+    }
   }
 </style>

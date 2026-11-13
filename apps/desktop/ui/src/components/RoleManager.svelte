@@ -19,6 +19,7 @@
     saveRole,
     setMemberRole,
   } from "../lib/store";
+  import Icon from "./Icon.svelte";
 
   type Props = { onclose: () => void };
 
@@ -163,20 +164,25 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="overlay">
-  <button type="button" class="backdrop" aria-label="Fermer l'éditeur de rôles" onclick={onclose}
+<div class="ui-overlay">
+  <button type="button" class="ui-backdrop" aria-label="Fermer l'éditeur de rôles" onclick={onclose}
   ></button>
   <div
-    class="manager"
+    class="ui-dialog manager"
     role="dialog"
     aria-modal="true"
     aria-labelledby="role-manager-title"
     data-testid="role-manager-panel"
     use:focusTrap
   >
-    <header>
-      <h2 id="role-manager-title">Rôles{guild ? ` — ${guild.name}` : ""}</h2>
-      <button type="button" class="ghost" onclick={onclose}>Fermer</button>
+    <header class="ui-dialog-head">
+      <span class="ui-dialog-mark" aria-hidden="true"><Icon name="shield" size={20} /></span>
+      <div class="ui-dialog-titles">
+        <h2 class="ui-dialog-title" id="role-manager-title">Rôles{guild ? ` — ${guild.name}` : ""}</h2>
+      </div>
+      <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={onclose}>
+        <Icon name="close" size={18} />
+      </button>
     </header>
 
     {#if !canManage}
@@ -222,23 +228,23 @@
               ni supprimé.
             </p>
           {/if}
-          <fieldset disabled={!canManage || busy || everyoneSelected}>
+          <fieldset class="ui-section" disabled={!canManage || busy || everyoneSelected}>
             <legend>{selectedId === NEW_ROLE ? "Nouveau rôle" : "Modifier le rôle"}</legend>
-            <label>
+            <label class="ui-form-label">
               Nom
-              <input type="text" bind:value={draft.name} maxlength="64" required />
+              <input class="ui-field" type="text" bind:value={draft.name} maxlength="64" required />
             </label>
             <div class="inline">
-              <label>
+              <label class="ui-form-label">
                 Couleur
                 <span class="color">
                   <input type="color" bind:value={draft.colorHex} aria-label="Couleur du rôle" />
                   <code>{draft.colorHex.toUpperCase()}</code>
                 </span>
               </label>
-              <label>
+              <label class="ui-form-label">
                 Position hiérarchique
-                <input type="number" bind:value={draft.position} min="0" max={POSITION_MAX} />
+                <input class="ui-field" type="number" bind:value={draft.position} min="0" max={POSITION_MAX} />
               </label>
             </div>
             <label class="check">
@@ -254,7 +260,7 @@
             </p>
           </fieldset>
 
-          <fieldset class="permissions" disabled={!canManage || busy}>
+          <fieldset class="ui-section permissions" disabled={!canManage || busy}>
             <legend>Permissions</legend>
             {#each PERMISSION_FLAGS as flag (flag.key)}
               <label class="check">
@@ -271,8 +277,9 @@
             {/each}
           </fieldset>
 
-          <div class="actions">
+          <div class="ui-actions">
             <button
+              class="button-primary"
               type="submit"
               disabled={!canManage || busy || (draft.name.trim() === "" && !everyoneSelected)}
             >
@@ -281,7 +288,7 @@
             {#if selectedRole !== null && !everyoneSelected}
               <button
                 type="button"
-                class="danger"
+                class="button-danger"
                 disabled={!canManage || busy}
                 onclick={() => void remove()}
               >
@@ -294,7 +301,7 @@
           </div>
 
           {#if selectedRole !== null && !everyoneSelected}
-            <fieldset class="members" disabled={!canManage}>
+            <fieldset class="ui-section members" disabled={!canManage}>
               <legend>Membres ayant ce rôle — {holders}</legend>
               {#each $app.members as member (member.id)}
                 <label class="check">
@@ -315,42 +322,6 @@
 </div>
 
 <style>
-  .overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 30;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .backdrop {
-    position: absolute;
-    inset: 0;
-    border: 0;
-    background: var(--overlay);
-    cursor: default;
-  }
-  .manager {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    width: min(860px, calc(100vw - 32px));
-    max-height: calc(100vh - 48px);
-    border-radius: 10px;
-    background: var(--bg-primary);
-    box-shadow: 0 16px 48px var(--shadow-high);
-  }
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 14px 18px;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-  h2 {
-    margin: 0;
-    font-size: 1.0625rem;
-  }
   .notice {
     margin: 0;
     padding: 8px 18px;
@@ -436,28 +407,6 @@
     padding: 16px;
     overflow-y: auto;
   }
-  fieldset {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin: 0;
-    padding: 12px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-  }
-  legend {
-    padding: 0 6px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-    text-transform: uppercase;
-  }
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-  }
   .inline {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -485,6 +434,7 @@
     cursor: pointer;
   }
   .check {
+    display: flex;
     flex-direction: row;
     align-items: flex-start;
     gap: 8px;
@@ -509,39 +459,97 @@
     color: var(--text-muted);
     font-size: 0.8125rem;
   }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
+  @media (max-width: 640px) {
+  .layout {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
   }
-  .actions button,
-  .ghost {
-    padding: 8px 14px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--text-on-accent);
+  }
+  .manager {
+    width: min(900px, 100%);
+    height: min(700px, 100%);
+  }
+  .layout {
+    flex: 1;
+  }
+  .editor > .ui-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin-top: auto;
+    padding: 12px 0 16px;
+    border-top: 1px solid var(--border-subtle);
+    background-color: var(--surface-raised);
+  }
+  .swatch {
+    box-shadow: 0 0 0 2px var(--border-muted);
+  }
+  .badge {
+    border-radius: var(--radius-pill);
+    font-weight: 700;
+  }
+  .role-list {
+    gap: 2px;
+    padding: 10px;
+    background-color: var(--surface-sidebar);
+  }
+  .role,
+  .new {
+    min-height: 2.25rem;
+    padding: 6px 10px;
+    border-radius: var(--radius-md);
+    font-size: 0.875rem;
+    transition:
+      background-color var(--transition),
+      color var(--transition);
+  }
+  .role:hover {
+    background-color: var(--bg-hover);
+    color: var(--text-strong);
+  }
+  .role.active {
+    box-shadow: inset 2px 0 0 var(--brand);
+  }
+  .new {
+    margin-bottom: 6px;
+    background-image: var(--accent-gradient);
+    font-weight: 600;
+  }
+  .editor {
+    gap: 16px;
+    padding: 16px 18px 0;
+  }
+  .everyone {
+    border: 1px solid var(--border-subtle);
+    background-color: var(--surface-inset);
+  }
+  .check {
+    padding: 8px 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-inset);
     cursor: pointer;
   }
-  .ghost {
-    background: var(--button-secondary-bg);
+  .check input {
+    margin: 2px 0 0;
+    accent-color: var(--accent);
   }
-  .actions button.danger {
-    background: var(--danger);
+  .permissions,
+  .members {
+    gap: 6px;
   }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
+  @media (max-width: 767px) {
+    .manager {
+      height: 100%;
+    }
+    .role,
+    .new {
+      min-height: 44px;
+    }
   }
   .saved {
     color: var(--text-success);
     font-size: 0.8125rem;
-  }
-  @media (max-width: 640px) {
-    .layout {
-      grid-template-columns: 1fr;
-      overflow-y: auto;
-    }
+    font-weight: 600;
   }
 </style>

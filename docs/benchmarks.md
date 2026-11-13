@@ -268,7 +268,7 @@ Le relevé avance par pas d’environ 15 ms (minuterie de Windows). Le script de
 | Section 1 : mémoire < 300 Mo pour les deux binaires | 131,2 Mio au plus en J8, 130,0 Mio à la campagne `m3` (115,5 + 14,5, somme des maxima de working set, pages projetées par `mmap` comprises) | atteint sur Windows ; à mesurer sur le Pi (RSS) |
 | Section 1 : service rétabli en < 30 s après une coupure de courant | non mesuré (systemd jamais exécuté) ; le processus seul répond à `/health` en 31 à 72 ms | à mesurer sur le Pi |
 | Section 1 : aucun message perdu ni dupliqué après une coupure réseau < 2 min | non mesuré en J8 (le scénario de J7, rejoué en J8, coupe et relance le serveur sans perte ni doublon) | à mesurer sur le Pi avec une vraie coupure réseau |
-| N-PERF-01 : paquet JavaScript compressé < 500 Kio | 148,01 Kio en gzip niveau 6 (123,17 Kio en brotli) après la passe de finition ; 141,15 Kio en J8 | atteint (propriété du paquet construit) |
+| N-PERF-01 : paquet JavaScript compressé < 500 Kio | 132,65 Kio en gzip niveau 6 au démarrage après la refonte, 177,90 Kio avec tous les blocs chargés à la demande (section 13) ; 148,01 Kio à la passe de finition ; 141,15 Kio en J8 | atteint (propriété du paquet construit) |
 | N-PERF-01 : première page affichée en < 2 s sur le réseau local | médiane 228,0 ms, max 237,8 ms, cache vide, en boucle locale | atteint sur Windows ; à mesurer sur le réseau local, interface servie par le Pi |
 | N-PERF-02 : salon de 10 000 messages ouvert en < 300 ms, pages de 50 | REST p95 5,913 ms (page la plus récente) ; interface 34,4 ms jusqu’aux 50 messages rendus | atteint sur Windows ; à mesurer sur le Pi |
 | N-PERF-03 : recherche sur 100 000 messages en < 200 ms au p95 | campagne `m3`, après correction : p95 6,085 ms (0,1 % de résultats), 7,400 ms (1 %), 19,337 ms (10 %), 8,400 ms (deux termes), **48,140 ms (50 %, pertinence) et 19,808 ms (50 %, date)** ; en J8, avant correction : 449,565 et 462,496 ms pour le terme présent dans la moitié des messages (section 12) | **atteint sur Windows** dans tous les cas mesurés ; à mesurer sur le Pi |
@@ -381,3 +381,49 @@ Pendant cette phase (169,1 s contre 268,9 s en J8), `rcord-server` a consommé 1
 - Le démarrage du serveur jusqu’à `/health` n’a pas été remesuré.
 
 Journaux bruts : `scratchpad\J8\runs\m3\` (mêmes fichiers que `m1`), `scratchpad\gate\logs\final\` (scénarios Chrome), rapports Criterion dans `target/criterion`.
+
+## 13. Relais média et refonte de l’interface (13 novembre 2026, branche `refonte-ui`)
+
+Mesures relevées sur le poste Windows, dans Chrome sans interface, par les scénarios de l’orchestrateur sur l’arbre commité `200a1fd`. Aucune n’a été faite sur le Pi, entre deux machines ni à travers un vrai tunnel.
+
+### 13.1 Paquet de l’interface
+
+`npx vite build` sur une copie hors dépôt (217 modules), octets lus dans `dist/` et compressés par Node 24.12.0 comme en section 12.5 :
+
+| Fichier | Brut | gzip niveau 6 | gzip niveau 9 | brotli qualité 11 |
+| --- | --- | --- | --- | --- |
+| `index-*.js` (chargé au démarrage) | 424 713 o | 135 835 o (132,65 Kio) | 135 664 o | 114 680 o (111,99 Kio) |
+| `index-*.css` | 120 414 o | 18 746 o | 18 575 o | 15 662 o |
+| `AccountSettings-*.js` (à la demande) | 37 653 o | 13 392 o | 13 381 o | 11 769 o |
+| `AdminPanel-*.js` (à la demande) | 32 835 o | 10 174 o | 10 158 o | 8 917 o |
+| `session-*.js` (relais, à la demande) | 22 626 o | 7 229 o | 7 223 o | 6 555 o |
+| `GuildSettings-*.js` (à la demande) | 22 580 o | 8 114 o | 8 112 o | 7 118 o |
+| `RoleManager-*.js` (à la demande) | 8 320 o | 3 443 o | 3 443 o | 3 058 o |
+| `ChannelPermissions-*.js` (à la demande) | 8 263 o | 3 409 o | 3 407 o | 3 026 o |
+| `capture-worklet-*.js` (relais) | 1 593 o | 575 o | 575 o | 470 o |
+| Tout le JavaScript | 558 583 o | 182 171 o (177,90 Kio) | 181 963 o | 155 593 o |
+| Toutes les feuilles de style | 145 045 o | 24 665 o | 24 477 o | 20 604 o |
+
+Le JavaScript chargé au démarrage passe de 476 958 à 424 713 octets bruts (151 560 à 135 835 en gzip) : cinq écrans et le relais sont chargés à la demande, préchargés 1,2 s après la connexion. Même en comptant tous les blocs, le JavaScript compressé reste sous les 500 Kio de N-PERF-01.
+
+### 13.2 Relais média par WebSocket
+
+Scénario du relais, deux passages de 274 s chacun (89 contrôles sur 89 à chaque fois), exécutables release, UDP vers le SFU coupé par redirection vers un port mort :
+
+| Mesure | Passage 1 | Passage 2 |
+| --- | --- | --- |
+| Jonction d’un salon vocal d’un clic, jusqu’à « connectée » | 838 ms | 803 ms |
+| Bascule de Bob en « relay » après le clic (délai de grâce de 4 s compris) | 4 199 ms | 4 636 ms |
+| Audio relayé, dans chaque sens, en 3 s | 150 trames, 150 tampons joués | 150 trames, 150 tampons joués |
+| Écran d’Alice reçu par Bob en relais (mode SFU) | 1280 × 720, 16 i/s, 408 kbit/s | 1280 × 720, 15 i/s, 354 kbit/s |
+| Envoi de Bob, en relais, regardé par Alice en WebRTC (statistiques du dock, une seule couche) | 15 i/s, 345 kbit/s | 15 i/s, 342 kbit/s |
+| Encodeur d’Alice pendant la mesure | 78 images, 1 clé (4 922 o), 0 sautée | 77 images, 1 clé (4 803 o), 0 sautée |
+| Endurance sans UDP | 194 s, 9 relevés sur 9 en relais, audio et vidéo encore reçus | 194 s, 9 sur 9 |
+| Écran de Dave reçu par Erin (salon en pair-à-pair) | 1280 × 720, 15 i/s, 351 kbit/s | 1280 × 720, 16 i/s, 361 kbit/s |
+| Envoi de Dave | 15 i/s, 373 kbit/s ; 67 images, 1 clé (4 922 o), 0 sautée | 15 i/s, 362 kbit/s ; 67 images, 1 clé (4 922 o), 0 sautée |
+
+Le débit vidéo dépend de la source factice de Chrome (une mire presque fixe) : il ne dit rien d’un vrai écran. La charge du relais sur le processeur et la mémoire de `rcord-server` n’a pas été mesurée.
+
+### 13.3 Test de fumée de J8 rejoué
+
+18 contrôles sur 18 : démarrage à froid connecté, médiane 261 ms sur 5 essais (246 à 296 ms ; 258,8 ms à la passe de finition) ; écran de connexion 182 à 204 ms ; salon de 10 000 messages ouvert en 41 ms, rouvert en 19 ms, page précédente en 31 ms ; message d’un navigateur à l’autre en 4 à 7 ms, médiane 4 ms ; 156 182 octets transférés au démarrage.

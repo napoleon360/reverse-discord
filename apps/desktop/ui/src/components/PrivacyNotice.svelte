@@ -4,6 +4,7 @@
   import type { InstancePrivacy } from "../lib/api";
   import { formatDate } from "../lib/format";
   import { fetchInstancePrivacy } from "../lib/store";
+  import Icon from "./Icon.svelte";
 
   type Props = {
     serverUrl: string;
@@ -99,50 +100,62 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="overlay">
+<div class="ui-overlay top">
   <button
     type="button"
-    class="backdrop"
+    class="ui-backdrop"
     tabindex="-1"
     aria-label="Fermer la fenêtre Confidentialité et Données"
     onclick={onclose}
   ></button>
   <div
-    class="panel"
+    class="ui-dialog panel"
     role="dialog"
     aria-modal="true"
     aria-labelledby="privacy-title"
     data-testid="privacy-notice"
     use:focusTrap
   >
-    <header>
-      <h2 id="privacy-title">Confidentialité &amp; Données</h2>
-      <button type="button" class="ghost" data-testid="privacy-close" onclick={onclose}>Fermer</button>
+    <header class="ui-dialog-head">
+      <span class="ui-dialog-mark" aria-hidden="true"><Icon name="shield-check" size={20} /></span>
+      <div class="ui-dialog-titles">
+        <h2 class="ui-dialog-title" id="privacy-title">Confidentialité &amp; Données</h2>
+        <p class="ui-dialog-subtitle server" data-testid="privacy-server">Instance : {serverUrl}</p>
+      </div>
+      <button
+        type="button"
+        class="icon-button close"
+        title="Fermer"
+        aria-label="Fermer"
+        data-testid="privacy-close"
+        onclick={onclose}
+      >
+        <Icon name="close" size={18} />
+      </button>
     </header>
 
-    <div class="body">
-      <p class="server" data-testid="privacy-server">Instance : {serverUrl}</p>
+    <div class="ui-dialog-body body">
 
       {#if loading}
-        <p class="hint" role="status" data-testid="privacy-loading">Chargement…</p>
+        <p class="ui-hint" role="status" data-testid="privacy-loading">Chargement…</p>
       {:else if notice === null}
-        <p class="error" role="alert" data-testid="privacy-error">
+        <p class="ui-alert danger" role="alert" data-testid="privacy-error">
           {failure ?? "Page de confidentialité indisponible."}
         </p>
-        <div class="actions">
-          <button type="button" data-testid="privacy-retry" onclick={() => void load()}>Réessayer</button>
+        <div class="ui-actions">
+          <button type="button" class="button-quiet" data-testid="privacy-retry" onclick={() => void load()}>Réessayer</button>
         </div>
       {:else}
-        <section aria-labelledby="privacy-policy-title">
-          <h3 id="privacy-policy-title">Ce que cette instance enregistre</h3>
+        <section class="ui-section" aria-labelledby="privacy-policy-title">
+          <h3 class="ui-section-title" id="privacy-policy-title">Ce que cette instance enregistre</h3>
           <div class="policy" data-testid="privacy-policy" data-source={custom ? "admin" : "default"}>
             {#if custom}
-              <p class="hint">Texte rédigé par l'administrateur de cette instance.</p>
+              <p class="ui-hint">Texte rédigé par l'administrateur de cette instance.</p>
               {#each paragraphs as paragraph, index (index)}
                 <p class="paragraph" data-testid="privacy-paragraph">{paragraph}</p>
               {/each}
             {:else}
-              <p class="hint">
+              <p class="ui-hint">
                 L'administrateur de cette instance n'a pas rédigé de texte : voici ce que le logiciel
                 enregistre.
               </p>
@@ -159,8 +172,8 @@
           </div>
         </section>
 
-        <section aria-labelledby="privacy-retention-title">
-          <h3 id="privacy-retention-title">Durées de conservation</h3>
+        <section class="ui-section" aria-labelledby="privacy-retention-title">
+          <h3 class="ui-section-title" id="privacy-retention-title">Durées de conservation</h3>
           <dl class="retention" data-testid="privacy-retention">
             <div>
               <dt>Messages</dt>
@@ -179,33 +192,33 @@
               <dd data-testid="privacy-retention-pending">{hours(notice.pending_upload_retention_hours)}</dd>
             </div>
           </dl>
-          <p class="hint">
+          <p class="ui-hint">
             Passé ces durées, les éléments concernés sont supprimés définitivement de l'instance.
           </p>
         </section>
 
-        <p class="hint" data-testid="privacy-updated">
+        <p class="ui-hint" data-testid="privacy-updated">
           {notice.updated_at === null
             ? "Dernière mise à jour : jamais."
             : `Dernière mise à jour : ${formatDate(notice.updated_at)}.`}
         </p>
       {/if}
 
-      <section aria-labelledby="privacy-rights-title">
-        <h3 id="privacy-rights-title">Vos données</h3>
+      <section class="ui-section" aria-labelledby="privacy-rights-title">
+        <h3 class="ui-section-title" id="privacy-rights-title">Vos données</h3>
         {#if signedIn}
           <p class="text">
             L'export de vos données et la suppression de votre compte se font dans « Mon compte ».
           </p>
-          <div class="actions">
-            <button type="button" data-testid="privacy-export" onclick={() => onexport?.()}>
+          <div class="ui-actions">
+            <button type="button" class="button-primary" data-testid="privacy-export" onclick={() => onexport?.()}>
               Aller à l'export de mes données
             </button>
-            <button type="button" class="secondary" data-testid="privacy-delete" onclick={() => ondelete?.()}>
+            <button type="button" class="button-quiet" data-testid="privacy-delete" onclick={() => ondelete?.()}>
               Aller à la suppression de mon compte
             </button>
           </div>
-          <p class="hint">
+          <p class="ui-hint">
             Export : onglet « Sécurité &amp; Confidentialité ». Suppression : onglet « Mon compte ».
           </p>
         {:else}
@@ -220,63 +233,20 @@
 </div>
 
 <style>
-  .overlay {
-    position: fixed;
-    inset: 0;
+  .top {
     z-index: 50;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .backdrop {
-    position: absolute;
-    inset: 0;
-    border: 0;
-    background: var(--overlay);
-    cursor: default;
   }
   .panel {
-    position: relative;
-    width: min(620px, calc(100vw - 32px));
-    max-height: calc(100vh - 48px);
+    width: min(620px, 100%);
+    max-height: min(780px, 100%);
     overflow-y: auto;
-    border-radius: 10px;
-    background: var(--bg-primary);
-    color: var(--text-strong);
-    box-shadow: 0 16px 48px var(--shadow-high);
-  }
-  header {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 14px 18px;
-    border-bottom: 1px solid var(--border-subtle);
-    background: var(--bg-primary);
-  }
-  h2 {
-    margin: 0;
-    font-size: 1.0625rem;
-  }
-  h3 {
-    margin: 0;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-    text-transform: uppercase;
   }
   .body {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    padding: 16px 18px 18px;
+    flex: none;
+    overflow: visible;
   }
-  section {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+  .server {
+    font-family: var(--font-mono);
   }
   .policy {
     display: flex;
@@ -288,7 +258,7 @@
     margin: 0;
     color: var(--text-normal);
     font-size: 0.875rem;
-    line-height: 1.45;
+    line-height: 1.55;
     overflow-wrap: anywhere;
   }
   .paragraph {
@@ -299,66 +269,47 @@
     flex-direction: column;
     gap: 6px;
     margin: 0;
-    padding-left: 18px;
+    padding: 0 0 0 18px;
     color: var(--text-normal);
-    font-size: 0.875rem;
-    line-height: 1.45;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+  }
+  .topics strong {
+    color: var(--text-strong);
   }
   .retention {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 8px;
     margin: 0;
   }
   .retention div {
     display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 4px 12px;
-    padding: 8px 10px;
-    border-radius: 6px;
-    background: var(--bg-secondary);
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-inset);
   }
   dt {
-    color: var(--text-normal);
-    font-size: 0.8125rem;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   dd {
     margin: 0;
     color: var(--text-strong);
-    font-size: 0.875rem;
-    font-weight: 600;
+    font-size: 0.9375rem;
+    font-weight: 700;
   }
-  .server,
-  .hint {
-    margin: 0;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-    overflow-wrap: anywhere;
-  }
-  .error {
-    margin: 0;
-    color: var(--text-danger);
-    font-size: 0.8125rem;
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .actions button,
-  .ghost {
-    padding: 8px 14px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--text-on-accent);
-    cursor: pointer;
-  }
-  .ghost,
-  .actions button.secondary {
-    flex: none;
-    background: var(--button-secondary-bg);
+  @media (max-width: 767px) {
+    .panel {
+      max-height: 100%;
+    }
+    .close {
+      width: 44px;
+      height: 44px;
+    }
   }
 </style>
