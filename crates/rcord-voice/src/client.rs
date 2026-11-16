@@ -539,7 +539,7 @@ pub fn voice_token(
 ) -> String {
     VoiceTokenClaims {
         user_id,
-        guild_id: GuildId::from_u64(1),
+        guild_id: Some(GuildId::from_u64(1)),
         channel_id,
         exp,
         ssrc,

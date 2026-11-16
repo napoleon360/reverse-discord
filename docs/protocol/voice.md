@@ -100,7 +100,7 @@ Le jeton est une chaîne de 138 caractères hexadécimaux minuscules :
 | Octets | Contenu |
 | --- | --- |
 | 1 | version `01` |
-| 8 + 8 + 8 | `user_id`, `guild_id`, `channel_id` (u64 big-endian) |
+| 8 + 8 + 8 | `user_id`, `guild_id` (0 pour un appel privé), `channel_id` (identifiant du message privé pour un appel privé) (u64 big-endian) |
 | 8 | `exp`, secondes Unix (u64 big-endian) |
 | 4 | `ssrc` (u32 big-endian, jamais 0) |
 | 32 | HMAC-SHA256 du secret sur `rcord.voice.token.v1` suivi des 37 octets précédents |
@@ -171,6 +171,27 @@ Un membre qui perd `VIEW_CHANNEL` ou `CONNECT` dans le salon où il se trouve (r
 - Une requête STUN n’est acceptée que si son `ufrag` et son intégrité correspondent à la session ; un paquet DTLS ou SRTP n’est accepté que depuis l’adresse validée par ICE.
 - `server_mute` et `server_deaf` sont imposés par le SFU en mode `sfu`, seulement par les clients en mode `p2p`.
 
+## Appels privés (J10)
+
+Un message privé, 1 à 1 ou de groupe, accueille un appel vocal et vidéo exactement comme un salon vocal de serveur : son identifiant `dm_id` tient lieu de `channel_id` dans le registre vocal, au SFU (salle, jeton, `OFFER`, `STATE`, `DISCONNECT`) et dans le relais WebSocket. Les trois chemins média (SFU, pair-à-pair, relais WebSocket) fonctionnent sans changement côté `rcord-voice` : le jeton d’un appel privé porte `guild_id = 0` et `channel_id = dm_id`.
+
+**Entrer.** `POST /api/v1/voice/join` avec `{ "dm_id" }` (sans `guild_id` ni `channel_id` ; un corps qui nomme les deux cibles, ou aucune, répond 400). Le serveur vérifie que l’utilisateur est destinataire (404 sinon) et, pour un message privé 1 à 1, qu’aucun des deux n’a bloqué l’autre (403). La réponse porte `guild_id: null`, `channel_id` et `dm_id` égaux à l’identifiant du message privé. Le même contrôle (destinataire, blocage) est refait par `PATCH /voice/state`, `POST /voice/sfu`, l’opcode 4 et l’ouverture du relais WebSocket (`{ "op": "error", "message": "forbidden" }`). Dans un message privé, tout destinataire a d’office le droit `STREAM` : écran et caméra sont permis sans permission de guilde.
+
+**Diffusion.** `VOICE_STATE_UPDATE`, `VOICE_MODE_UPDATE`, `VOICE_SIGNAL` et `VOICE_SPEAKING` d’un appel privé portent `guild_id: null` et `dm_id`, et ne partent qu’aux destinataires du message privé (et non à une guilde). `READY.voice_states` inclut les participants des appels des messages privés de l’utilisateur ; `READY.calls` liste ces appels.
+
+**Sonnerie.** Le premier participant qui entre ouvre l’appel : il en devient l’appelant, et tous les autres destinataires (sauf ceux qui ont un blocage avec lui) entrent dans la liste `ringing` ; les destinataires reçoivent `CALL_RINGING`. Chaque arrivée retire l’arrivant de `ringing` ; tout changement (arrivée, départ, drapeaux `self_mute`, `self_deaf`, `self_stream`, `self_video`, refus, fin de sonnerie) envoie `CALL_UPDATE` avec l’état complet. `POST /dms/{dm_id}/call/ring` refait sonner les destinataires absents (le demandeur doit être dans l’appel, sinon 400). `POST /dms/{dm_id}/call/decline` retire le demandeur de `ringing`, sans couper l’appel des autres.
+
+**Fin.** `CALL_ENDED { dm_id, reason }` part aux destinataires quand :
+
+| `reason` | Cause |
+| --- | --- |
+| `left` | le dernier participant est parti |
+| `unanswered` | 45 secondes après la sonnerie, personne n’a répondu et l’appelant est seul : il est retiré de l’appel |
+| `declined` | tous les destinataires sonnés ont refusé alors que l’appelant est seul : il est retiré de l’appel |
+| `blocked` | l’un des deux destinataires d’un message privé 1 à 1 a bloqué l’autre : les participants sont retirés |
+
+Quand l’appel a eu une réponse, la fin du délai de 45 secondes ne fait qu’arrêter la sonnerie des destinataires restés silencieux (`CALL_UPDATE` avec `ringing: []`). Un nouvel appel (`ring`) relance le délai. Les états d’appel ne vivent qu’en mémoire : un redémarrage du serveur les efface.
+
 ## Changements de protocole du jalon J3
 
 1. Le SFU parle WebRTC (ICE-lite, DTLS-SRTP). Le protocole UDP en clair (paquets `JOIN`, `LEAVE`, `MUTE`, `PING`, RTP non chiffré, feedback TWCC lu par le SFU) est supprimé.
@@ -186,3 +207,11 @@ Un membre qui perd `VIEW_CHANNEL` ou `CONNECT` dans le salon où il se trouve (r
 3. `POST /voice/sfu` accepte `publications` et des abonnements vidéo (`source`, `quality`).
 4. Canal de contrôle : `OFFER` gagne `publications`, `stream`, `video` ; `STATE` gagne `stream`, `video` ; `STATUS` gagne `rooms` et les champs vidéo des participants.
 5. Le SFU négocie VP8 et H.264, le simulcast à trois couches, et active l’estimation TWCC de `str0m`.
+
+## Changements de protocole du jalon J10
+
+1. `POST /voice/join` accepte `{ dm_id }` à la place de `{ guild_id, channel_id }` ; sa réponse gagne `dm_id`, et `guild_id` y devient nul pour un appel privé.
+2. `VOICE_STATE_UPDATE`, `VOICE_MODE_UPDATE`, `VOICE_SIGNAL` et `VOICE_SPEAKING` : `guild_id` peut être nul et `dm_id` apparaît pour un appel privé ; l’opcode 4 accepte `dm_id` à la place de `guild_id` et `channel_id`.
+3. Le jeton vocal code `guild_id = 0` pour un appel privé.
+4. Nouveaux événements `CALL_RINGING`, `CALL_UPDATE`, `CALL_ENDED` ; `READY` gagne `calls`.
+5. Nouvelles routes `POST /dms/{dm_id}/call/ring` et `POST /dms/{dm_id}/call/decline`.

@@ -1,16 +1,18 @@
+use crate::gateway::calls;
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
 use crate::state::AppState;
 use rcord_db::repos::roles;
 use rcord_db::repos::voice::Moderation;
+use rcord_proto::calls::{CallParticipant, DmCall};
 use rcord_proto::gateway::{
     VoiceModeEvent, VoiceStateEvent, VOICE_MODE_UPDATE, VOICE_STATE_UPDATE,
 };
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
-use rcord_proto::voice::{SfuCommand, VoiceMode};
+use rcord_proto::voice::{SfuCommand, VoiceMode, VoiceTarget};
 use rcord_proto::Permissions;
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 const ORPHAN_GRACE: Duration = Duration::from_secs(60);
@@ -18,7 +20,7 @@ const ORPHAN_SWEEP: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VoiceState {
-    pub guild_id: GuildId,
+    pub guild_id: Option<GuildId>,
     pub channel_id: ChannelId,
     pub self_mute: bool,
     pub self_deaf: bool,
@@ -42,6 +44,27 @@ impl VoiceState {
         self.self_stream || self.self_video
     }
 
+    pub fn dm_id(&self) -> Option<ChannelId> {
+        self.guild_id.is_none().then_some(self.channel_id)
+    }
+
+    pub fn in_guild(&self, guild_id: GuildId) -> bool {
+        self.guild_id == Some(guild_id)
+    }
+
+    pub fn reaches_audience_of(&self, target: VoiceTarget) -> bool {
+        match (self.guild_id, target) {
+            (
+                Some(guild_id),
+                VoiceTarget::Guild {
+                    guild_id: other, ..
+                },
+            ) => guild_id == other,
+            (None, VoiceTarget::Dm(dm_id)) => self.channel_id == dm_id,
+            _ => false,
+        }
+    }
+
     pub fn flags(&self) -> VoiceFlags {
         VoiceFlags {
             self_mute: self.self_mute,
@@ -55,6 +78,7 @@ impl VoiceState {
         VoiceStateEvent {
             guild_id: self.guild_id,
             channel_id: Some(self.channel_id),
+            dm_id: self.dm_id(),
             user_id,
             self_mute: self.self_mute,
             self_deaf: self.self_deaf,
@@ -62,6 +86,31 @@ impl VoiceState {
             self_video: self.self_video,
             server_mute: self.server_mute,
             server_deaf: self.server_deaf,
+        }
+    }
+
+    pub fn departure(&self, user_id: UserId) -> VoiceStateEvent {
+        VoiceStateEvent {
+            guild_id: self.guild_id,
+            channel_id: None,
+            dm_id: self.dm_id(),
+            user_id,
+            self_mute: false,
+            self_deaf: false,
+            self_stream: false,
+            self_video: false,
+            server_mute: false,
+            server_deaf: false,
+        }
+    }
+
+    fn participant(&self, user_id: UserId) -> CallParticipant {
+        CallParticipant {
+            user_id,
+            self_mute: self.self_mute,
+            self_deaf: self.self_deaf,
+            self_stream: self.self_stream,
+            self_video: self.self_video,
         }
     }
 }
@@ -88,16 +137,52 @@ impl VoiceFlags {
     }
 }
 
+pub struct CallSeat {
+    pub recipients: Vec<UserId>,
+    pub group: bool,
+    pub ring: Vec<UserId>,
+}
+
 pub struct Joined {
     pub previous: Option<VoiceState>,
     pub participants: Vec<UserId>,
     pub mode: VoiceMode,
+    pub ring: Option<u64>,
+}
+
+pub type Evicted = Vec<(UserId, VoiceState)>;
+
+pub enum Declined {
+    Idle,
+    Updated(DmCall),
+    Ended(Evicted),
+}
+
+pub enum Expired {
+    Stale,
+    Silenced(DmCall),
+    Ended(Evicted),
+}
+
+struct Call {
+    caller: UserId,
+    ringing: Vec<UserId>,
+    answered: bool,
+    epoch: u64,
+}
+
+struct Room {
+    recipients: Arc<[UserId]>,
+    group: bool,
 }
 
 #[derive(Default)]
 struct Table {
     states: HashMap<UserId, VoiceState>,
     modes: HashMap<ChannelId, VoiceMode>,
+    calls: HashMap<ChannelId, Call>,
+    rooms: HashMap<ChannelId, Room>,
+    epochs: u64,
 }
 
 impl Table {
@@ -110,7 +195,96 @@ impl Table {
     fn forget_if_empty(&mut self, channel_id: ChannelId) {
         if !self.occupied(channel_id) {
             self.modes.remove(&channel_id);
+            self.calls.remove(&channel_id);
         }
+    }
+
+    fn members(&self, channel_id: ChannelId) -> Evicted {
+        let mut listed: Evicted = self
+            .states
+            .iter()
+            .filter(|(_, state)| state.channel_id == channel_id)
+            .map(|(user_id, state)| (*user_id, *state))
+            .collect();
+        listed.sort_unstable_by_key(|(user_id, _)| *user_id);
+        listed
+    }
+
+    fn next_epoch(&mut self) -> u64 {
+        self.epochs += 1;
+        self.epochs
+    }
+
+    fn call(&self, dm_id: ChannelId) -> Option<DmCall> {
+        let call = self.calls.get(&dm_id)?;
+        Some(DmCall {
+            dm_id,
+            caller_id: call.caller,
+            ringing: call.ringing.clone(),
+            participants: self
+                .members(dm_id)
+                .into_iter()
+                .map(|(user_id, state)| state.participant(user_id))
+                .collect(),
+        })
+    }
+
+    fn unanswered(&self, dm_id: ChannelId) -> bool {
+        self.calls.get(&dm_id).is_some_and(|call| !call.answered) && self.members(dm_id).len() <= 1
+    }
+
+    fn end_call(&mut self, dm_id: ChannelId) -> Evicted {
+        let evicted = self.members(dm_id);
+        for (user_id, _) in &evicted {
+            self.states.remove(user_id);
+        }
+        self.modes.remove(&dm_id);
+        self.calls.remove(&dm_id);
+        evicted
+    }
+
+    fn seat(&mut self, dm_id: ChannelId, user_id: UserId, seat: CallSeat) -> Option<u64> {
+        self.rooms.insert(
+            dm_id,
+            Room {
+                recipients: seat.recipients.into(),
+                group: seat.group,
+            },
+        );
+        if let Some(call) = self.calls.get_mut(&dm_id) {
+            call.ringing.retain(|rung| *rung != user_id);
+            if call.caller != user_id {
+                call.answered = true;
+            }
+            return None;
+        }
+        let present: Vec<UserId> = self
+            .members(dm_id)
+            .into_iter()
+            .map(|(member, _)| member)
+            .collect();
+        let epoch = self.next_epoch();
+        let ringing = seat
+            .ring
+            .into_iter()
+            .filter(|rung| !present.contains(rung))
+            .collect();
+        self.calls.insert(
+            dm_id,
+            Call {
+                caller: user_id,
+                ringing,
+                answered: false,
+                epoch,
+            },
+        );
+        Some(epoch)
+    }
+
+    fn hears(&self, dm_id: ChannelId, user_id: UserId) -> bool {
+        self.rooms
+            .get(&dm_id)
+            .is_some_and(|room| room.recipients.contains(&user_id))
     }
 }
 
@@ -127,11 +301,12 @@ impl VoiceRegistry {
     pub fn join(
         &self,
         user_id: UserId,
-        guild_id: GuildId,
-        channel_id: ChannelId,
+        target: VoiceTarget,
         moderation: Moderation,
         preferred: VoiceMode,
+        seat: Option<CallSeat>,
     ) -> Joined {
+        let channel_id = target.channel_id();
         let mut table = self.table();
         let mut participants: Vec<UserId> = table
             .states
@@ -147,7 +322,7 @@ impl VoiceRegistry {
         let previous = table.states.insert(
             user_id,
             VoiceState {
-                guild_id,
+                guild_id: target.guild_id(),
                 channel_id,
                 self_mute: false,
                 self_deaf: false,
@@ -161,10 +336,15 @@ impl VoiceRegistry {
         if let Some(previous) = previous.filter(|previous| previous.channel_id != channel_id) {
             table.forget_if_empty(previous.channel_id);
         }
+        let ring = match (target, seat) {
+            (VoiceTarget::Dm(dm_id), Some(seat)) => table.seat(dm_id, user_id, seat),
+            _ => None,
+        };
         Joined {
             previous,
             participants,
             mode,
+            ring,
         }
     }
 
@@ -202,9 +382,9 @@ impl VoiceRegistry {
         Some(previous)
     }
 
-    fn evict(&self, matches: impl Fn(&VoiceState) -> bool) -> Vec<(UserId, VoiceState)> {
+    fn evict(&self, matches: impl Fn(&VoiceState) -> bool) -> Evicted {
         let mut table = self.table();
-        let mut evicted: Vec<(UserId, VoiceState)> = table
+        let mut evicted: Evicted = table
             .states
             .iter()
             .filter(|(_, state)| matches(state))
@@ -218,12 +398,12 @@ impl VoiceRegistry {
         evicted
     }
 
-    pub fn leave_channel(&self, channel_id: ChannelId) -> Vec<(UserId, VoiceState)> {
+    pub fn leave_channel(&self, channel_id: ChannelId) -> Evicted {
         self.evict(|state| state.channel_id == channel_id)
     }
 
-    pub fn leave_guild(&self, guild_id: GuildId) -> Vec<(UserId, VoiceState)> {
-        self.evict(|state| state.guild_id == guild_id)
+    pub fn leave_guild(&self, guild_id: GuildId) -> Evicted {
+        self.evict(|state| state.in_guild(guild_id))
     }
 
     pub fn update(
@@ -254,7 +434,7 @@ impl VoiceRegistry {
         let state = table
             .states
             .get_mut(&user_id)
-            .filter(|state| state.guild_id == guild_id)?;
+            .filter(|state| state.in_guild(guild_id))?;
         let changed = state.server_mute != moderation.server_mute
             || state.server_deaf != moderation.server_deaf;
         state.server_mute = moderation.server_mute;
@@ -303,7 +483,7 @@ impl VoiceRegistry {
             .table()
             .states
             .iter()
-            .filter(|(_, state)| state.guild_id == guild_id)
+            .filter(|(_, state)| state.in_guild(guild_id))
             .map(|(user_id, state)| (*user_id, *state))
             .collect();
         listed.sort_unstable_by_key(|(user_id, _)| *user_id);
@@ -311,54 +491,202 @@ impl VoiceRegistry {
     }
 
     pub fn snapshot(&self, guild_ids: &[GuildId]) -> Vec<VoiceStateEvent> {
-        let mut listed: Vec<VoiceStateEvent> = self
-            .table()
+        self.visible_to(guild_ids, None)
+    }
+
+    pub fn visible_to(
+        &self,
+        guild_ids: &[GuildId],
+        viewer: Option<UserId>,
+    ) -> Vec<VoiceStateEvent> {
+        let table = self.table();
+        let mut listed: Vec<VoiceStateEvent> = table
             .states
             .iter()
-            .filter(|(_, state)| guild_ids.contains(&state.guild_id))
+            .filter(|(_, state)| match state.guild_id {
+                Some(guild_id) => guild_ids.contains(&guild_id),
+                None => viewer.is_some_and(|viewer| table.hears(state.channel_id, viewer)),
+            })
             .map(|(user_id, state)| state.event(*user_id))
             .collect();
         listed.sort_unstable_by_key(|entry| entry.user_id);
         listed
     }
+
+    pub fn recipients(&self, dm_id: ChannelId) -> Arc<[UserId]> {
+        self.table()
+            .rooms
+            .get(&dm_id)
+            .map_or_else(|| Arc::from(Vec::new()), |room| room.recipients.clone())
+    }
+
+    pub fn call(&self, dm_id: ChannelId) -> Option<DmCall> {
+        self.table().call(dm_id)
+    }
+
+    pub fn calls_for(&self, user_id: UserId) -> Vec<DmCall> {
+        let table = self.table();
+        let mut listed: Vec<DmCall> = table
+            .calls
+            .keys()
+            .filter(|dm_id| table.hears(**dm_id, user_id))
+            .filter_map(|dm_id| table.call(*dm_id))
+            .collect();
+        listed.sort_unstable_by_key(|call| call.dm_id);
+        listed
+    }
+
+    pub fn ring(&self, dm_id: ChannelId, user_id: UserId, ring: Vec<UserId>) -> Option<u64> {
+        let mut table = self.table();
+        let inside = table
+            .states
+            .get(&user_id)
+            .is_some_and(|state| state.dm_id() == Some(dm_id));
+        if !inside || !table.calls.contains_key(&dm_id) {
+            return None;
+        }
+        let present: Vec<UserId> = table
+            .members(dm_id)
+            .into_iter()
+            .map(|(member, _)| member)
+            .collect();
+        let epoch = table.next_epoch();
+        let call = table.calls.get_mut(&dm_id)?;
+        call.caller = user_id;
+        call.ringing = ring
+            .into_iter()
+            .filter(|rung| !present.contains(rung))
+            .collect();
+        call.answered = false;
+        call.epoch = epoch;
+        Some(epoch)
+    }
+
+    pub fn decline(&self, dm_id: ChannelId, user_id: UserId) -> Declined {
+        let mut table = self.table();
+        let Some(call) = table.calls.get_mut(&dm_id) else {
+            return Declined::Idle;
+        };
+        call.ringing.retain(|rung| *rung != user_id);
+        let silent = call.ringing.is_empty();
+        if silent && table.unanswered(dm_id) {
+            return Declined::Ended(table.end_call(dm_id));
+        }
+        table.call(dm_id).map_or(Declined::Idle, Declined::Updated)
+    }
+
+    pub fn expire(&self, dm_id: ChannelId, epoch: u64) -> Expired {
+        let mut table = self.table();
+        if !table
+            .calls
+            .get(&dm_id)
+            .is_some_and(|call| call.epoch == epoch)
+        {
+            return Expired::Stale;
+        }
+        if table.unanswered(dm_id) {
+            return Expired::Ended(table.end_call(dm_id));
+        }
+        let Some(call) = table
+            .calls
+            .get_mut(&dm_id)
+            .filter(|call| !call.ringing.is_empty())
+        else {
+            return Expired::Stale;
+        };
+        call.ringing.clear();
+        table.call(dm_id).map_or(Expired::Stale, Expired::Silenced)
+    }
+
+    pub fn sever(&self, left: UserId, right: UserId) -> Vec<(ChannelId, Evicted)> {
+        let mut table = self.table();
+        let mut doomed: Vec<ChannelId> = table
+            .calls
+            .keys()
+            .filter(|dm_id| {
+                table.rooms.get(dm_id).is_some_and(|room| {
+                    !room.group
+                        && room.recipients.contains(&left)
+                        && room.recipients.contains(&right)
+                })
+            })
+            .copied()
+            .collect();
+        doomed.sort_unstable();
+        doomed
+            .into_iter()
+            .map(|dm_id| (dm_id, table.end_call(dm_id)))
+            .collect()
+    }
 }
 
-pub fn joined_event(user_id: UserId, state: VoiceState) -> GatewayEvent {
-    event(state.event(user_id))
+pub fn deliveries(
+    recipients: &[UserId],
+    scope: &VoiceState,
+    name: &str,
+    payload: serde_json::Value,
+) -> Vec<GatewayEvent> {
+    match scope.guild_id {
+        Some(guild_id) => vec![GatewayEvent::guild(guild_id, name, payload)],
+        None => GatewayEvent::users(recipients, name, &payload),
+    }
 }
 
-pub fn left_event(user_id: UserId, guild_id: GuildId) -> GatewayEvent {
-    event(VoiceStateEvent {
-        guild_id,
-        channel_id: None,
-        user_id,
-        self_mute: false,
-        self_deaf: false,
-        self_stream: false,
-        self_video: false,
-        server_mute: false,
-        server_deaf: false,
-    })
+pub fn publish(state: &AppState, scope: &VoiceState, name: &str, payload: serde_json::Value) {
+    let recipients = match scope.dm_id() {
+        Some(dm_id) => state.voice.recipients(dm_id),
+        None => Arc::from(Vec::new()),
+    };
+    for event in deliveries(&recipients, scope, name, payload) {
+        let _ = state.events.send(event);
+    }
 }
 
-pub fn mode_event(guild_id: GuildId, channel_id: ChannelId, mode: VoiceMode) -> GatewayEvent {
-    GatewayEvent::guild(
-        guild_id,
-        VOICE_MODE_UPDATE,
-        GatewayEvent::payload(&VoiceModeEvent {
-            guild_id,
-            channel_id,
-            mode,
-        }),
-    )
-}
-
-fn event(payload: VoiceStateEvent) -> GatewayEvent {
-    GatewayEvent::guild(
-        payload.guild_id,
+pub fn announce_state(state: &AppState, user_id: UserId, current: &VoiceState) {
+    publish(
+        state,
+        current,
         VOICE_STATE_UPDATE,
-        serde_json::to_value(&payload).unwrap_or_default(),
-    )
+        GatewayEvent::payload(&current.event(user_id)),
+    );
+}
+
+pub fn announce(state: &AppState, user_id: UserId, current: &VoiceState) {
+    announce_state(state, user_id, current);
+    if let Some(dm_id) = current.dm_id() {
+        calls::refresh(state, dm_id);
+    }
+}
+
+pub fn announce_departure(state: &AppState, user_id: UserId, previous: &VoiceState) {
+    publish(
+        state,
+        previous,
+        VOICE_STATE_UPDATE,
+        GatewayEvent::payload(&previous.departure(user_id)),
+    );
+}
+
+pub fn mode_event(scope: &VoiceState, mode: VoiceMode) -> VoiceModeEvent {
+    VoiceModeEvent {
+        guild_id: scope.guild_id,
+        channel_id: scope.channel_id,
+        dm_id: scope.dm_id(),
+        mode,
+    }
+}
+
+pub fn moved(state: &AppState, user_id: UserId, previous: &VoiceState, target: VoiceTarget) {
+    if previous.channel_id == target.channel_id() {
+        return;
+    }
+    if !previous.reaches_audience_of(target) {
+        announce_departure(state, user_id, previous);
+    }
+    drop_sfu_session(state, user_id, previous.channel_id);
+    if let Some(dm_id) = previous.dm_id() {
+        calls::settle(state, dm_id);
+    }
 }
 
 pub fn sync_sfu(state: &AppState, user_id: UserId, current: &VoiceState) {
@@ -376,10 +704,13 @@ pub fn sync_sfu(state: &AppState, user_id: UserId, current: &VoiceState) {
 
 pub async fn may_stream(
     state: &AppState,
-    guild_id: GuildId,
+    guild_id: Option<GuildId>,
     channel_id: ChannelId,
     user_id: UserId,
 ) -> crate::error::AppResult<bool> {
+    let Some(guild_id) = guild_id else {
+        return Ok(true);
+    };
     let granted = roles::channel_permissions(&state.db.pool, guild_id, channel_id, user_id).await?;
     Ok(granted.is_some_and(|granted| {
         granted.contains(Permissions::VIEW_CHANNEL | Permissions::CONNECT | Permissions::STREAM)
@@ -388,7 +719,7 @@ pub async fn may_stream(
 
 pub fn apply_flags(state: &AppState, user_id: UserId, channel_id: ChannelId, flags: VoiceFlags) {
     if let Some(updated) = state.voice.update(user_id, channel_id, flags) {
-        let _ = state.events.send(joined_event(user_id, updated));
+        announce(state, user_id, &updated);
         sync_sfu(state, user_id, &updated);
     }
 }
@@ -402,9 +733,19 @@ pub fn drop_sfu_session(state: &AppState, user_id: UserId, channel_id: ChannelId
 
 fn depart(state: &AppState, user_id: UserId, previous: &VoiceState, announce: bool) {
     if announce {
-        let _ = state.events.send(left_event(user_id, previous.guild_id));
+        announce_departure(state, user_id, previous);
     }
     drop_sfu_session(state, user_id, previous.channel_id);
+    if let Some(dm_id) = previous.dm_id() {
+        calls::settle(state, dm_id);
+    }
+}
+
+pub fn dismiss(state: &AppState, evicted: &Evicted) {
+    for (user_id, previous) in evicted {
+        announce_departure(state, *user_id, previous);
+        drop_sfu_session(state, *user_id, previous.channel_id);
+    }
 }
 
 pub fn leave(state: &AppState, user_id: UserId) -> bool {
@@ -421,7 +762,7 @@ pub fn leave_guild_member(state: &AppState, guild_id: GuildId, user_id: UserId) 
     let inside = state
         .voice
         .get(user_id)
-        .is_some_and(|current| current.guild_id == guild_id);
+        .is_some_and(|current| current.in_guild(guild_id));
     inside && leave(state, user_id)
 }
 
@@ -445,11 +786,12 @@ pub fn fall_back_to_peers(state: &AppState, current: &VoiceState) -> bool {
     if !state.voice.set_mode(current.channel_id, VoiceMode::P2p) {
         return false;
     }
-    let _ = state.events.send(mode_event(
-        current.guild_id,
-        current.channel_id,
-        VoiceMode::P2p,
-    ));
+    publish(
+        state,
+        current,
+        VOICE_MODE_UPDATE,
+        GatewayEvent::payload(&mode_event(current, VoiceMode::P2p)),
+    );
     true
 }
 
@@ -511,6 +853,8 @@ mod tests {
     const GUILD: GuildId = GuildId::from_u64(1);
     const LOBBY: ChannelId = ChannelId::from_u64(10);
     const STAGE: ChannelId = ChannelId::from_u64(11);
+    const DIRECT: ChannelId = ChannelId::from_u64(40);
+    const GROUP: ChannelId = ChannelId::from_u64(41);
     const FREE: Moderation = Moderation {
         server_mute: false,
         server_deaf: false,
@@ -518,6 +862,13 @@ mod tests {
 
     fn user(id: u64) -> UserId {
         UserId::from_u64(id)
+    }
+
+    fn room(channel_id: ChannelId) -> VoiceTarget {
+        VoiceTarget::Guild {
+            guild_id: GUILD,
+            channel_id,
+        }
     }
 
     fn flags(self_mute: bool, self_deaf: bool, self_stream: bool) -> VoiceFlags {
@@ -530,7 +881,33 @@ mod tests {
     }
 
     fn join(registry: &VoiceRegistry, id: u64, channel_id: ChannelId) -> Joined {
-        registry.join(user(id), GUILD, channel_id, FREE, VoiceMode::Sfu)
+        registry.join(user(id), room(channel_id), FREE, VoiceMode::Sfu, None)
+    }
+
+    fn seat(members: &[u64], caller: u64) -> CallSeat {
+        CallSeat {
+            recipients: members.iter().map(|id| user(*id)).collect(),
+            group: members.len() > 2,
+            ring: members
+                .iter()
+                .filter(|id| **id != caller)
+                .map(|id| user(*id))
+                .collect(),
+        }
+    }
+
+    fn call_in(registry: &VoiceRegistry, id: u64, dm_id: ChannelId, members: &[u64]) -> Joined {
+        registry.join(
+            user(id),
+            VoiceTarget::Dm(dm_id),
+            FREE,
+            VoiceMode::Sfu,
+            Some(seat(members, id)),
+        )
+    }
+
+    fn ids(evicted: &Evicted) -> Vec<UserId> {
+        evicted.iter().map(|(user_id, _)| *user_id).collect()
     }
 
     #[test]
@@ -539,6 +916,7 @@ mod tests {
         let first = join(&registry, 3, LOBBY);
         assert!(first.previous.is_none());
         assert!(first.participants.is_empty());
+        assert!(first.ring.is_none());
         join(&registry, 2, LOBBY);
         join(&registry, 9, STAGE);
         let third = join(&registry, 1, LOBBY);
@@ -556,22 +934,22 @@ mod tests {
     #[test]
     fn the_mode_of_a_channel_is_frozen_while_it_is_occupied() {
         let registry = VoiceRegistry::default();
-        let first = registry.join(user(1), GUILD, LOBBY, FREE, VoiceMode::Sfu);
+        let first = registry.join(user(1), room(LOBBY), FREE, VoiceMode::Sfu, None);
         assert_eq!(first.mode, VoiceMode::Sfu);
-        let second = registry.join(user(2), GUILD, LOBBY, FREE, VoiceMode::P2p);
+        let second = registry.join(user(2), room(LOBBY), FREE, VoiceMode::P2p, None);
         assert_eq!(second.mode, VoiceMode::Sfu);
         assert!(registry.set_mode(LOBBY, VoiceMode::P2p));
         assert!(!registry.set_mode(LOBBY, VoiceMode::P2p));
         assert!(!registry.set_mode(STAGE, VoiceMode::P2p));
-        let third = registry.join(user(3), GUILD, LOBBY, FREE, VoiceMode::Sfu);
+        let third = registry.join(user(3), room(LOBBY), FREE, VoiceMode::Sfu, None);
         assert_eq!(third.mode, VoiceMode::P2p);
         for id in 1..=3 {
             registry.leave(user(id));
         }
         assert_eq!(registry.mode_of(LOBBY), None);
-        let fresh = registry.join(user(4), GUILD, LOBBY, FREE, VoiceMode::Sfu);
+        let fresh = registry.join(user(4), room(LOBBY), FREE, VoiceMode::Sfu, None);
         assert_eq!(fresh.mode, VoiceMode::Sfu);
-        let elsewhere = registry.join(user(4), GUILD, STAGE, FREE, VoiceMode::P2p);
+        let elsewhere = registry.join(user(4), room(STAGE), FREE, VoiceMode::P2p, None);
         assert_eq!(elsewhere.mode, VoiceMode::P2p);
         assert_eq!(registry.mode_of(LOBBY), None);
     }
@@ -583,7 +961,7 @@ mod tests {
             server_mute: true,
             server_deaf: false,
         };
-        let joined = registry.join(user(1), GUILD, LOBBY, muted, VoiceMode::Sfu);
+        let joined = registry.join(user(1), room(LOBBY), muted, VoiceMode::Sfu, None);
         assert!(joined.previous.is_none());
         let state = registry.get(user(1)).expect("state");
         assert!(state.server_mute && state.muted() && !state.deafened());
@@ -694,16 +1072,26 @@ mod tests {
         join(&registry, 4, STAGE);
         registry.join(
             user(6),
-            other_guild,
-            ChannelId::from_u64(20),
+            VoiceTarget::Guild {
+                guild_id: other_guild,
+                channel_id: ChannelId::from_u64(20),
+            },
             FREE,
             VoiceMode::P2p,
+            None,
         );
+        call_in(&registry, 7, DIRECT, &[7, 8]);
         let listed = registry.snapshot(&[GUILD]);
         let users: Vec<u64> = listed.iter().map(|entry| entry.user_id.as_u64()).collect();
         assert_eq!(users, [4, 5]);
         assert_eq!(listed[0].channel_id, Some(STAGE));
         assert!(registry.snapshot(&[]).is_empty());
+        let heard = registry.visible_to(&[GUILD], Some(user(8)));
+        let users: Vec<u64> = heard.iter().map(|entry| entry.user_id.as_u64()).collect();
+        assert_eq!(users, [4, 5, 7]);
+        assert_eq!(heard[2].guild_id, None);
+        assert_eq!(heard[2].dm_id, Some(DIRECT));
+        assert!(registry.visible_to(&[], Some(user(9))).is_empty());
     }
 
     #[test]
@@ -715,17 +1103,17 @@ mod tests {
         join(&registry, 2, STAGE);
         registry.join(
             user(4),
-            other_guild,
-            ChannelId::from_u64(20),
+            VoiceTarget::Guild {
+                guild_id: other_guild,
+                channel_id: ChannelId::from_u64(20),
+            },
             FREE,
             VoiceMode::P2p,
+            None,
         );
+        call_in(&registry, 5, DIRECT, &[5, 6]);
 
-        let evicted: Vec<UserId> = registry
-            .leave_channel(LOBBY)
-            .into_iter()
-            .map(|(user_id, _)| user_id)
-            .collect();
+        let evicted = ids(&registry.leave_channel(LOBBY));
         assert_eq!(evicted, [user(1), user(3)]);
         assert!(registry.leave_channel(LOBBY).is_empty());
         assert_eq!(registry.mode_of(LOBBY), None);
@@ -736,14 +1124,17 @@ mod tests {
         );
 
         let evicted = registry.leave_guild(GUILD);
-        assert_eq!(evicted.len(), 1);
-        assert_eq!(evicted[0].0, user(2));
+        assert_eq!(ids(&evicted), [user(2)]);
         assert!(registry.leave_guild(GUILD).is_empty());
         assert_eq!(
-            registry.get(user(4)).map(|state| state.guild_id),
+            registry.get(user(4)).and_then(|state| state.guild_id),
             Some(other_guild)
         );
         assert_eq!(registry.leave_guild(other_guild).len(), 1);
+        assert_eq!(
+            registry.get(user(5)).and_then(|state| state.dm_id()),
+            Some(DIRECT)
+        );
     }
 
     #[test]
@@ -763,9 +1154,112 @@ mod tests {
     }
 
     #[test]
-    fn events_target_the_guild_and_describe_the_transition() {
+    fn the_first_participant_starts_a_call_that_rings_the_others() {
+        let registry = VoiceRegistry::default();
+        let opened = call_in(&registry, 1, GROUP, &[1, 2, 3]);
+        let epoch = opened.ring.expect("a new call rings");
+        let call = registry.call(GROUP).expect("active call");
+        assert_eq!(call.caller_id, user(1));
+        assert_eq!(call.ringing, [user(2), user(3)]);
+        assert_eq!(call.participants.len(), 1);
+        let state = registry.get(user(1)).expect("caller state");
+        assert_eq!(state.dm_id(), Some(GROUP));
+        assert!(state.guild_id.is_none());
+        assert!(registry.ring(GROUP, user(9), vec![user(2)]).is_none());
+
+        let rejoined = call_in(&registry, 1, GROUP, &[1, 2, 3]);
+        assert!(rejoined.ring.is_none());
+        assert_eq!(registry.call(GROUP).expect("call").ringing.len(), 2);
+
+        let answered = call_in(&registry, 2, GROUP, &[1, 2, 3]);
+        assert!(answered.ring.is_none());
+        assert_eq!(answered.participants, [user(1)]);
+        let call = registry.call(GROUP).expect("call");
+        assert_eq!(call.ringing, [user(3)]);
+        assert_eq!(call.participants.len(), 2);
+        assert!(matches!(registry.expire(GROUP, epoch + 1), Expired::Stale));
+        match registry.expire(GROUP, epoch) {
+            Expired::Silenced(call) => assert!(call.ringing.is_empty()),
+            _ => panic!("an answered call only stops ringing"),
+        }
+        assert!(matches!(registry.expire(GROUP, epoch), Expired::Stale));
+        assert_eq!(registry.calls_for(user(3)).len(), 1);
+        assert!(registry.calls_for(user(9)).is_empty());
+
+        registry.leave(user(1));
+        assert!(registry.call(GROUP).is_some());
+        registry.leave(user(2));
+        assert!(registry.call(GROUP).is_none());
+        assert_eq!(registry.mode_of(GROUP), None);
+        assert_eq!(registry.recipients(GROUP).len(), 3);
+    }
+
+    #[test]
+    fn unanswered_and_declined_calls_end_and_evict_the_caller() {
+        let registry = VoiceRegistry::default();
+        let epoch = call_in(&registry, 1, DIRECT, &[1, 2])
+            .ring
+            .expect("ringing");
+        match registry.expire(DIRECT, epoch) {
+            Expired::Ended(evicted) => assert_eq!(ids(&evicted), [user(1)]),
+            _ => panic!("an unanswered call ends"),
+        }
+        assert!(registry.get(user(1)).is_none());
+        assert!(registry.call(DIRECT).is_none());
+
+        call_in(&registry, 1, DIRECT, &[1, 2]);
+        match registry.decline(DIRECT, user(2)) {
+            Declined::Ended(evicted) => assert_eq!(ids(&evicted), [user(1)]),
+            _ => panic!("a declined direct call ends"),
+        }
+        assert!(matches!(registry.decline(DIRECT, user(2)), Declined::Idle));
+
+        call_in(&registry, 1, GROUP, &[1, 2, 3]);
+        match registry.decline(GROUP, user(2)) {
+            Declined::Updated(call) => assert_eq!(call.ringing, [user(3)]),
+            _ => panic!("the group keeps ringing the others"),
+        }
+        assert!(matches!(
+            registry.decline(GROUP, user(3)),
+            Declined::Ended(_)
+        ));
+
+        call_in(&registry, 1, GROUP, &[1, 2, 3]);
+        call_in(&registry, 2, GROUP, &[1, 2, 3]);
+        assert!(matches!(
+            registry.decline(GROUP, user(3)),
+            Declined::Updated(_)
+        ));
+        registry.leave(user(2));
+        let epoch = registry
+            .ring(GROUP, user(1), vec![user(2), user(3)])
+            .expect("ring again");
+        assert_eq!(
+            registry.call(GROUP).expect("call").ringing,
+            [user(2), user(3)]
+        );
+        assert!(matches!(registry.expire(GROUP, epoch), Expired::Ended(_)));
+    }
+
+    #[test]
+    fn blocking_severs_only_direct_calls_between_the_two_users() {
+        let registry = VoiceRegistry::default();
+        call_in(&registry, 1, DIRECT, &[1, 2]);
+        call_in(&registry, 2, DIRECT, &[1, 2]);
+        call_in(&registry, 3, GROUP, &[1, 2, 3]);
+        assert!(registry.sever(user(1), user(3)).is_empty());
+        let severed = registry.sever(user(2), user(1));
+        assert_eq!(severed.len(), 1);
+        assert_eq!(severed[0].0, DIRECT);
+        assert_eq!(ids(&severed[0].1), [user(1), user(2)]);
+        assert!(registry.call(DIRECT).is_none());
+        assert!(registry.call(GROUP).is_some());
+    }
+
+    #[test]
+    fn events_reach_the_guild_or_the_call_recipients() {
         let state = VoiceState {
-            guild_id: GUILD,
+            guild_id: Some(GUILD),
             channel_id: LOBBY,
             self_mute: true,
             self_deaf: false,
@@ -775,10 +1269,16 @@ mod tests {
             server_deaf: true,
             joined_at: Instant::now(),
         };
-        let joined = joined_event(user(7), state);
-        assert_eq!(joined.scope, Scope::Guild(GUILD));
-        assert_eq!(joined.frame.t.as_deref(), Some("VOICE_STATE_UPDATE"));
-        let data = joined.frame.d.unwrap_or_default();
+        let joined = deliveries(
+            &[],
+            &state,
+            VOICE_STATE_UPDATE,
+            GatewayEvent::payload(&state.event(user(7))),
+        );
+        assert_eq!(joined.len(), 1);
+        assert_eq!(joined[0].scope, Scope::Guild(GUILD));
+        assert_eq!(joined[0].frame.t.as_deref(), Some("VOICE_STATE_UPDATE"));
+        let data = joined[0].frame.d.clone().unwrap_or_default();
         assert_eq!(data["channel_id"], "10");
         assert_eq!(data["user_id"], "7");
         assert_eq!(data["self_mute"], true);
@@ -786,17 +1286,40 @@ mod tests {
         assert_eq!(data["self_video"], true);
         assert_eq!(data["server_mute"], false);
         assert_eq!(data["server_deaf"], true);
+        assert!(data.get("dm_id").is_none());
 
-        let left = left_event(user(7), GUILD);
-        let data = left.frame.d.unwrap_or_default();
-        assert!(data["channel_id"].is_null());
-        assert_eq!(data["guild_id"], "1");
+        let left = serde_json::to_value(state.departure(user(7))).unwrap_or_default();
+        assert!(left["channel_id"].is_null());
+        assert_eq!(left["guild_id"], "1");
 
-        let mode = mode_event(GUILD, LOBBY, VoiceMode::P2p);
-        assert_eq!(mode.scope, Scope::Guild(GUILD));
-        assert_eq!(mode.frame.t.as_deref(), Some("VOICE_MODE_UPDATE"));
-        let data = mode.frame.d.unwrap_or_default();
-        assert_eq!(data["mode"], "p2p");
-        assert_eq!(data["channel_id"], "10");
+        let mode = serde_json::to_value(mode_event(&state, VoiceMode::P2p)).unwrap_or_default();
+        assert_eq!(mode["mode"], "p2p");
+        assert_eq!(mode["channel_id"], "10");
+
+        let private = VoiceState {
+            guild_id: None,
+            channel_id: DIRECT,
+            ..state
+        };
+        let rung = deliveries(
+            &[user(7), user(8)],
+            &private,
+            VOICE_STATE_UPDATE,
+            GatewayEvent::payload(&private.event(user(7))),
+        );
+        let scopes: Vec<Scope> = rung.iter().map(|event| event.scope).collect();
+        assert_eq!(scopes, [Scope::User(user(7)), Scope::User(user(8))]);
+        let data = rung[0].frame.d.clone().unwrap_or_default();
+        assert!(data["guild_id"].is_null());
+        assert_eq!(data["dm_id"], "40");
+        assert_eq!(data["channel_id"], "40");
+        let left = serde_json::to_value(private.departure(user(7))).unwrap_or_default();
+        assert_eq!(left["dm_id"], "40");
+        assert!(left["channel_id"].is_null());
+        assert!(private.reaches_audience_of(VoiceTarget::Dm(DIRECT)));
+        assert!(!private.reaches_audience_of(VoiceTarget::Dm(GROUP)));
+        assert!(!private.reaches_audience_of(room(LOBBY)));
+        assert!(state.reaches_audience_of(room(STAGE)));
+        assert!(!state.reaches_audience_of(VoiceTarget::Dm(DIRECT)));
     }
 }

@@ -10,16 +10,19 @@
     closePins,
     closeProfile,
     closeSearch,
+    dmTitle,
     jumpToMessage,
     loadInstance,
     openOverwriteEditor,
     openPins,
     restoreSession,
+    ringingCalls,
     runSearch,
     scopeMuted,
     searchMore,
   } from "./lib/store";
   import { voiceJoining } from "./lib/voiceDock";
+  import CallBanner from "./components/CallBanner.svelte";
   import ChannelCreate from "./components/ChannelCreate.svelte";
   import ChannelList from "./components/ChannelList.svelte";
   import ConnectionBanner from "./components/ConnectionBanner.svelte";
@@ -88,6 +91,14 @@
   const voiceListed = $derived(
     !homeMode && $app.channels.some((entry) => entry.id === $app.voice.channelId),
   );
+  const incomingCall = $derived(
+    ringingCalls($app).find((call) => !homeMode || call.dmId !== $app.activeDmId) ?? null,
+  );
+  const incomingTitle = $derived.by((): string => {
+    const conversation =
+      incomingCall === null ? undefined : $app.dms.find((entry) => entry.id === incomingCall.dmId);
+    return conversation === undefined ? "Conversation privée" : dmTitle($app, conversation);
+  });
   const dockSpace = $derived(mobile || signedOut ? "0px" : `${dockHeight + DOCK_GAP}px`);
 
   $effect(() => {
@@ -650,6 +661,12 @@
     name={notificationName}
     onclose={() => (notificationTarget = null)}
   />
+{/if}
+
+{#if incomingCall !== null && $app.user !== null}
+  {#key incomingCall.dmId}
+    <CallBanner call={incomingCall} title={incomingTitle} floating />
+  {/key}
 {/if}
 
 <ConnectionBanner />

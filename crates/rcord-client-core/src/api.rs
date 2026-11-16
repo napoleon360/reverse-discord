@@ -300,10 +300,7 @@ impl RestClient {
     ) -> anyhow::Result<VoiceServerUpdate> {
         let request = self
             .request(Method::POST, "/voice/join")
-            .json(&VoiceJoinRequest {
-                guild_id,
-                channel_id,
-            });
+            .json(&VoiceJoinRequest::guild(guild_id, channel_id));
         fetch(request, "join_voice").await
     }
 

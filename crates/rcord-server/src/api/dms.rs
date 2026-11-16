@@ -11,7 +11,9 @@ use super::reactions::{
 use super::uploads::{present, present_grouped};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
+use crate::gateway::calls;
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::voice_state::CallSeat;
 use crate::state::AppState;
 use crate::storage::local_fs;
 use axum::extract::{Path, Query, State};
@@ -20,6 +22,7 @@ use axum::{Json, Router};
 use rcord_db::repos::dms::NewDmMessage;
 use rcord_db::repos::reactions::{self, AddOutcome, Board, PinOutcome};
 use rcord_db::repos::{attachments, dms, friends, guilds, mentions as mention_rows, users};
+use rcord_proto::calls::DmCall;
 use rcord_proto::gateway::{TypingStartEvent, TYPING_START};
 use rcord_proto::ids::{ChannelId, MessageId, UserId};
 use rcord_proto::rest::{AroundMessagesQuery, Attachment, HistoryWindow};
@@ -34,6 +37,10 @@ use std::time::Duration;
 const GROUP_MAX_RECIPIENTS: usize = 9;
 const OPEN_LIMIT: u32 = 30;
 const OPEN_WINDOW: Duration = Duration::from_secs(600);
+const RING_LIMIT: u32 = 10;
+const RING_WINDOW: Duration = Duration::from_secs(60);
+const DECLINE_LIMIT: u32 = 30;
+const DECLINE_WINDOW: Duration = Duration::from_secs(60);
 
 fn distinct_recipients(requested: &[UserId], owner: UserId) -> Vec<UserId> {
     let mut recipients: Vec<UserId> = Vec::with_capacity(requested.len());
@@ -128,6 +135,44 @@ async fn refuse_blocked(state: &AppState, channel: &DmChannel, user_id: UserId) 
     Ok(())
 }
 
+pub(crate) async fn call_channel(
+    state: &AppState,
+    dm_id: ChannelId,
+    user_id: UserId,
+) -> AppResult<DmChannel> {
+    let channel = recipient_channel(state, dm_id.as_u64(), user_id).await?;
+    refuse_blocked(state, &channel, user_id).await?;
+    Ok(channel)
+}
+
+async fn ringable(
+    state: &AppState,
+    channel: &DmChannel,
+    user_id: UserId,
+) -> AppResult<Vec<UserId>> {
+    let mut ring = Vec::new();
+    for other in other_recipients(channel, user_id) {
+        if !friends::blocked_between(&state.db.pool, user_id, other).await? {
+            ring.push(other);
+        }
+    }
+    Ok(ring)
+}
+
+pub(crate) async fn call_seat(
+    state: &AppState,
+    dm_id: ChannelId,
+    user_id: UserId,
+) -> AppResult<CallSeat> {
+    let channel = call_channel(state, dm_id, user_id).await?;
+    let ring = ringable(state, &channel, user_id).await?;
+    Ok(CallSeat {
+        recipients: recipient_ids(&channel),
+        group: channel.is_group,
+        ring,
+    })
+}
+
 async fn open_direct(state: &AppState, user_id: UserId, target_id: UserId) -> AppResult<ChannelId> {
     users::find_by_id(&state.db.pool, target_id)
         .await?
@@ -183,6 +228,40 @@ pub fn routes() -> Router<AppState> {
         .route("/dms/{dm_id}/pins", get(pins))
         .route("/dms/{dm_id}/pins/{message_id}", put(pin).delete(unpin))
         .route("/dms/{dm_id}/typing", post(typing))
+        .route("/dms/{dm_id}/call/ring", post(ring_call))
+        .route("/dms/{dm_id}/call/decline", post(decline_call))
+}
+
+pub async fn ring_call(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(dm_id): Path<u64>,
+) -> AppResult<Json<DmCall>> {
+    let dm_id = ChannelId::from_u64(dm_id);
+    let channel = call_channel(&state, dm_id, user.id).await?;
+    state.throttle(&format!("call-ring:{}", user.id), RING_LIMIT, RING_WINDOW)?;
+    let ring = ringable(&state, &channel, user.id).await?;
+    let epoch = state
+        .voice
+        .ring(dm_id, user.id, ring)
+        .ok_or_else(|| AppError::BadRequest("join the call before ringing".into()))?;
+    calls::ring(&state, dm_id, epoch)
+        .map(Json)
+        .ok_or(AppError::NotFound)
+}
+
+pub async fn decline_call(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(dm_id): Path<u64>,
+) -> AppResult<Json<Option<DmCall>>> {
+    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    state.throttle(
+        &format!("call-decline:{}", user.id),
+        DECLINE_LIMIT,
+        DECLINE_WINDOW,
+    )?;
+    Ok(Json(calls::decline(&state, channel.id, user.id)))
 }
 
 pub async fn list(

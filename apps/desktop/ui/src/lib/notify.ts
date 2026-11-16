@@ -20,12 +20,21 @@ const CHIME_PEAK = 0.07;
 const CHIME_ATTACK = 0.012;
 const CHIME_FLOOR = 0.0001;
 const CHIME_MIN_GAP_MS = 1500;
+const RING_NOTES: readonly ChimeNote[] = [
+  { frequency: 659.25, start: 0, duration: 0.36 },
+  { frequency: 783.99, start: 0.42, duration: 0.36 },
+  { frequency: 659.25, start: 0.84, duration: 0.6 },
+];
+const RING_PEAK = 0.045;
+const RING_ATTACK = 0.04;
+const RING_PERIOD_MS = 3200;
 const BODY_MAX_CHARS = 180;
 const UNLOCK_EVENTS: readonly string[] = ["pointerdown", "keydown"];
 
 let audio: AudioContext | null = null;
 let unlockInstalled = false;
 let lastChime = 0;
+let ringTimer: ReturnType<typeof setInterval> | null = null;
 
 function notificationApi(): typeof Notification | null {
   return typeof Notification === "undefined" ? null : Notification;
@@ -134,8 +143,18 @@ export function playChime(): boolean {
     return false;
   }
   lastChime = now;
+  playNotes(context, CHIME_NOTES, CHIME_PEAK, CHIME_ATTACK);
+  return true;
+}
+
+function playNotes(
+  context: AudioContext,
+  notes: readonly ChimeNote[],
+  peak: number,
+  attack: number,
+): void {
   const origin = context.currentTime + 0.01;
-  for (const note of CHIME_NOTES) {
+  for (const note of notes) {
     const oscillator = context.createOscillator();
     const gain = context.createGain();
     const start = origin + note.start;
@@ -143,14 +162,41 @@ export function playChime(): boolean {
     oscillator.type = "sine";
     oscillator.frequency.setValueAtTime(note.frequency, start);
     gain.gain.setValueAtTime(CHIME_FLOOR, start);
-    gain.gain.linearRampToValueAtTime(CHIME_PEAK, start + CHIME_ATTACK);
+    gain.gain.linearRampToValueAtTime(peak, start + attack);
     gain.gain.exponentialRampToValueAtTime(CHIME_FLOOR, end);
     oscillator.connect(gain);
     gain.connect(context.destination);
     oscillator.start(start);
     oscillator.stop(end + 0.02);
   }
-  return true;
+}
+
+function ringOnce(): void {
+  const context = audioContext();
+  if (context === null) {
+    return;
+  }
+  if (context.state === "suspended") {
+    void context.resume().catch(() => undefined);
+  }
+  if (context.state === "running") {
+    playNotes(context, RING_NOTES, RING_PEAK, RING_ATTACK);
+  }
+}
+
+export function startRingtone(): void {
+  if (ringTimer !== null) {
+    return;
+  }
+  ringOnce();
+  ringTimer = setInterval(ringOnce, RING_PERIOD_MS);
+}
+
+export function stopRingtone(): void {
+  if (ringTimer !== null) {
+    clearInterval(ringTimer);
+    ringTimer = null;
+  }
 }
 
 export async function previewChime(): Promise<boolean> {

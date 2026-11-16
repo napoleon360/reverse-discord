@@ -1,3 +1,4 @@
+use crate::calls::DmCall;
 use crate::ids::{ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
 use crate::permissions::Permissions;
 use crate::preferences::UserSettings;
@@ -132,8 +133,12 @@ pub struct Resume {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VoiceStateUpdate {
-    pub guild_id: GuildId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+    #[serde(default)]
     pub channel_id: Option<ChannelId>,
+    #[serde(default)]
+    pub dm_id: Option<ChannelId>,
     #[serde(default)]
     pub self_mute: bool,
     #[serde(default)]
@@ -192,6 +197,8 @@ pub struct ReadyEvent {
     pub read_states: Vec<ReadState>,
     #[serde(default)]
     pub settings: UserSettings,
+    #[serde(default)]
+    pub calls: Vec<DmCall>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -206,8 +213,11 @@ pub struct GuildCreateEvent {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceStateEvent {
-    pub guild_id: GuildId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
     pub channel_id: Option<ChannelId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_id: Option<ChannelId>,
     pub user_id: UserId,
     #[serde(default)]
     pub self_mute: bool,
@@ -225,8 +235,11 @@ pub struct VoiceStateEvent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceModeEvent {
-    pub guild_id: GuildId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
     pub channel_id: ChannelId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_id: Option<ChannelId>,
     pub mode: crate::voice::VoiceMode,
 }
 
@@ -257,8 +270,11 @@ pub struct VoiceSignalRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceSignalEvent {
-    pub guild_id: GuildId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
     pub channel_id: ChannelId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_id: Option<ChannelId>,
     pub user_id: UserId,
     #[serde(flatten)]
     pub signal: VoiceSignal,
@@ -494,8 +510,9 @@ mod tests {
         );
 
         let event = VoiceSignalEvent {
-            guild_id: GuildId::from_u64(1),
+            guild_id: Some(GuildId::from_u64(1)),
             channel_id: ChannelId::from_u64(2),
+            dm_id: None,
             user_id: UserId::from_u64(3),
             signal: VoiceSignal::Answer { sdp: "v=0".into() },
         };
@@ -684,16 +701,43 @@ mod tests {
         }))
         .expect("voice state update with video flags");
         assert!(update.self_stream && update.self_video);
+        assert_eq!(update.guild_id, Some(GuildId::from_u64(1)));
+        let private: VoiceStateUpdate = serde_json::from_value(json!({
+            "dm_id": "8",
+            "self_mute": true
+        }))
+        .expect("voice state update in a private call");
+        assert_eq!(private.guild_id, None);
+        assert_eq!(private.channel_id, None);
+        assert_eq!(private.dm_id, Some(ChannelId::from_u64(8)));
 
         let mode = VoiceModeEvent {
-            guild_id: GuildId::from_u64(1),
+            guild_id: Some(GuildId::from_u64(1)),
             channel_id: ChannelId::from_u64(3),
+            dm_id: None,
             mode: crate::voice::VoiceMode::P2p,
         };
         assert_eq!(
             serde_json::to_value(mode).expect("mode json"),
             json!({ "guild_id": "1", "channel_id": "3", "mode": "p2p" })
         );
+        let call = VoiceStateEvent {
+            guild_id: None,
+            dm_id: Some(ChannelId::from_u64(8)),
+            channel_id: Some(ChannelId::from_u64(8)),
+            ..moderated
+        };
+        let wire = serde_json::to_value(&call).expect("private voice state json");
+        assert!(wire["guild_id"].is_null());
+        assert_eq!(wire["dm_id"], "8");
+        assert_eq!(wire["channel_id"], "8");
+        let ready: ReadyEvent = serde_json::from_value(json!({
+            "session_id": "s",
+            "resume_gateway_url": "ws://x",
+            "user": { "id": "7", "username": "alice" }
+        }))
+        .expect("ready without calls");
+        assert!(ready.calls.is_empty());
     }
 
     #[test]

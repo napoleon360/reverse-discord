@@ -83,7 +83,7 @@ mod tests {
     fn token(exp: u64) -> String {
         VoiceTokenClaims {
             user_id: UserId::from_u64(1),
-            guild_id: GuildId::from_u64(2),
+            guild_id: Some(GuildId::from_u64(2)),
             channel_id: ChannelId::from_u64(3),
             exp,
             ssrc: 77,

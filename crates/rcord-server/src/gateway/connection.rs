@@ -244,11 +244,12 @@ async fn identify(
             status: presence::visible(user_id),
         },
         presences: presence::snapshot(&snapshot.members),
-        voice_states: state.voice.snapshot(&guild_ids),
+        voice_states: state.voice.visible_to(&guild_ids, Some(user_id)),
         guilds: snapshot.guilds,
         channels: snapshot.channels,
         read_states,
         settings,
+        calls: state.voice.calls_for(user_id),
     };
     resume::record(
         &session_id,
@@ -328,7 +329,7 @@ async fn update_voice_state(state: &AppState, user_id: UserId, data: Option<serd
     {
         return;
     }
-    let Some(channel_id) = request.channel_id else {
+    let Some(channel_id) = request.channel_id.or(request.dm_id) else {
         voice_state::leave(state, user_id);
         return;
     };
@@ -339,6 +340,12 @@ async fn update_voice_state(state: &AppState, user_id: UserId, data: Option<serd
     else {
         return;
     };
+    if crate::api::voice::require_call_access(state, &current, user_id)
+        .await
+        .is_err()
+    {
+        return;
+    }
     let mut flags = voice_state::VoiceFlags {
         self_mute: request.self_mute,
         self_deaf: request.self_deaf,
@@ -395,6 +402,7 @@ fn relay_voice_signal(state: &AppState, user_id: UserId, data: Option<serde_json
     let event = VoiceSignalEvent {
         guild_id: own.guild_id,
         channel_id: own.channel_id,
+        dm_id: own.dm_id(),
         user_id,
         signal: request.signal,
     };
@@ -428,14 +436,16 @@ fn relay_voice_speaking(state: &AppState, user_id: UserId, data: Option<serde_js
     let event = VoiceSpeakingEvent {
         guild_id: own.guild_id,
         channel_id: own.channel_id,
+        dm_id: own.dm_id(),
         user_id,
         speaking: request.speaking,
     };
-    let _ = state.events.send(GatewayEvent::guild(
-        own.guild_id,
+    voice_state::publish(
+        state,
+        &own,
         VOICE_SPEAKING,
         serde_json::to_value(event).unwrap_or_default(),
-    ));
+    );
 }
 
 async fn on_frame(

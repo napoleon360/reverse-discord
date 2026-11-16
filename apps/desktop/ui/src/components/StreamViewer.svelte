@@ -1,18 +1,21 @@
 <script lang="ts">
   import type { Id, StreamQuality, VideoSource } from "../lib/api";
-  import { accentColor, avatarSource, displayName, initials } from "../lib/format";
+  import { accentColor, avatarSource, compareIds, displayName, initials } from "../lib/format";
   import {
     app,
+    dmTitle,
     endCamera,
     endScreenShare,
     findUser,
     focusStream,
+    inDmCall,
+    ringDmCall,
     setStreamQuality,
     stopWatching,
     streamKey,
     streamStats,
   } from "../lib/store";
-  import type { WatchedStream } from "../lib/store";
+  import type { VoicePresence, WatchedStream } from "../lib/store";
   import {
     relayedVideo,
     showStream,
@@ -24,6 +27,13 @@
   import type { StageOffer } from "../lib/voiceDock";
   import type { VideoStats } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
+  import VoiceDock from "./VoiceDock.svelte";
+
+  type Props = { call?: Id | null };
+
+  type Seat = { userId: Id; presence: VoicePresence; speaking: boolean };
+
+  let { call = null }: Props = $props();
 
   const QUALITIES: StreamQuality[] = ["auto", "720p30", "1080p30"];
   const QUALITY_LABELS: Record<StreamQuality, string> = {
@@ -39,7 +49,11 @@
   let stats = $state<Record<string, VideoStats | null>>({});
   let idleTiles = $state<Record<string, boolean>>({});
 
-  const watchedCount = $derived($app.watching.length);
+  const inCall = $derived(call !== null && inDmCall($app, call));
+  const shown = $derived(
+    inCall || (call === null && !($app.voice.connected && $app.voice.guildId === null)),
+  );
+  const watchedCount = $derived(shown ? $app.watching.length : 0);
   const focusedKey = $derived.by((): string | null => {
     const keys = $app.watching.map((entry) => streamKey(entry.userId, entry.source));
     if ($app.focusedStream !== null && keys.includes($app.focusedStream)) {
@@ -47,13 +61,34 @@
     }
     return keys[0] ?? null;
   });
-  const offers = $derived(stageOffers($app));
+  const offers = $derived(shown ? stageOffers($app) : []);
   const pending = $derived(offers.filter((offer) => !offer.watched));
-  const broadcasting = $derived($app.voice.connected && ($app.screenSharing || $app.cameraOn));
-  const visible = $derived(watchedCount > 0 || pending.length > 0 || broadcasting);
+  const broadcasting = $derived(
+    shown && $app.voice.connected && ($app.screenSharing || $app.cameraOn),
+  );
+  const visible = $derived(inCall || watchedCount > 0 || pending.length > 0 || broadcasting);
   const grid = $derived($stageLayout === "grid" && watchedCount > 1);
+  const seats = $derived.by((): Seat[] => {
+    if (!inCall || call === null) {
+      return [];
+    }
+    return Object.entries($app.voiceStates)
+      .filter(([, presence]) => presence.channelId === call)
+      .map(([userId, presence]) => ({
+        userId,
+        presence,
+        speaking: $app.speaking[userId] === true && !presence.muted && !presence.serverMuted,
+      }))
+      .sort((left, right) => compareIds(left.userId, right.userId));
+  });
+  const alone = $derived(inCall && seats.length <= 1);
+  const selfId = $derived($app.user?.id ?? null);
   const place = $derived.by((): string | null => {
     const id = $app.voice.channelId;
+    if (call !== null) {
+      const conversation = $app.dms.find((entry) => entry.id === call);
+      return conversation === undefined ? null : dmTitle($app, conversation);
+    }
     return (
       $app.channels.find((entry) => entry.id === id)?.name ??
       $app.channelIndex.find((entry) => entry.id === id)?.name ??
@@ -61,6 +96,9 @@
     );
   });
   const summary = $derived.by((): string => {
+    if (inCall && watchedCount === 0 && pending.length === 0) {
+      return `${seats.length} participant${seats.length > 1 ? "s" : ""}`;
+    }
     if (watchedCount > 0) {
       return `${watchedCount} flux regardé${watchedCount > 1 ? "s" : ""}`;
     }
@@ -76,6 +114,17 @@
 
   function picture(userId: Id): string | null {
     return avatarSource(findUser($app, userId)?.avatar_url);
+  }
+
+  let ringing = $state(false);
+
+  async function ringAgain(): Promise<void> {
+    if (call === null || ringing) {
+      return;
+    }
+    ringing = true;
+    await ringDmCall(call);
+    ringing = false;
   }
 
   function invitation(offer: StageOffer): string {
@@ -235,11 +284,17 @@
 {/snippet}
 
 {#if visible && $stageOpen}
-  <section class="viewer" class:grid data-testid="stream-viewer" aria-label="Scène de diffusion">
+  <section
+    class="viewer"
+    class:grid
+    class:call={inCall}
+    data-testid={inCall ? "call-stage" : "stream-viewer"}
+    aria-label={inCall ? "Appel en cours" : "Scène de diffusion"}
+  >
     <header class="stage-bar">
       <p class="stage-title">
-        <Icon name="screen" size={16} />
-        <strong>Scène</strong>
+        <Icon name={inCall ? "phone" : "screen"} size={16} />
+        <strong>{inCall ? "Appel" : "Scène"}</strong>
         {#if place}
           <span class="stage-place">{place}</span>
         {/if}
@@ -284,6 +339,71 @@
         </button>
       </div>
     </header>
+
+    {#if inCall}
+      <ul class="seats" data-testid="call-participants" aria-label="Participants de l'appel">
+        {#each seats as seat (seat.userId)}
+          {@const portrait = picture(seat.userId)}
+          <li
+            class="seat"
+            class:speaking={seat.speaking}
+            data-testid="call-participant"
+            data-user-id={seat.userId}
+            data-speaking={seat.speaking ? "true" : "false"}
+          >
+            <span
+              class="seat-face"
+              class:speaking={seat.speaking}
+              aria-hidden="true"
+              style:background={portrait === null ? accentColor(seat.userId) : undefined}
+            >
+              {#if portrait}
+                <img src={portrait} alt="" loading="lazy" referrerpolicy="no-referrer" />
+              {:else}
+                {initials(name(seat.userId))}
+              {/if}
+            </span>
+            <span class="seat-name">
+              {name(seat.userId)}{seat.userId === selfId ? " (vous)" : ""}
+            </span>
+            <span class="seat-flags">
+              {#if seat.presence.muted || seat.presence.serverMuted}
+                <Icon name="mic-off" size={14} />
+                <span class="sr-only">micro coupé</span>
+              {/if}
+              {#if seat.presence.deafened || seat.presence.serverDeafened}
+                <Icon name="headphones-off" size={14} />
+                <span class="sr-only">en sourdine</span>
+              {/if}
+              {#if seat.presence.streaming}
+                <span class="ui-badge live">LIVE</span>
+              {/if}
+              {#if seat.presence.video}
+                <span class="ui-badge accent">CAM</span>
+              {/if}
+              {#if seat.speaking}
+                <span class="sr-only">parle</span>
+              {/if}
+            </span>
+          </li>
+        {/each}
+      </ul>
+      {#if alone}
+        <p class="waiting" role="status" data-testid="call-waiting">
+          <span>En attente des autres participants…</span>
+          <button
+            type="button"
+            class="button-quiet"
+            data-testid="call-ring-again"
+            disabled={ringing}
+            onclick={() => void ringAgain()}
+          >
+            <Icon name="phone-incoming" size={14} />
+            <span>Faire sonner à nouveau</span>
+          </button>
+        </p>
+      {/if}
+    {/if}
 
     {#if watchedCount > 0}
       <div class="tiles" class:solo={watchedCount === 1}>
@@ -385,11 +505,17 @@
         {/if}
       </ul>
     {/if}
+
+    {#if inCall}
+      <div class="call-controls">
+        <VoiceDock compact />
+      </div>
+    {/if}
   </section>
 {:else if visible}
   <button type="button" class="stage-strip" data-testid="stage-expand" onclick={toggleStage}>
-    <Icon name="screen" size={16} />
-    <span>Afficher la scène · {summary}</span>
+    <Icon name={inCall ? "phone" : "screen"} size={16} />
+    <span>{inCall ? "Afficher l'appel" : "Afficher la scène"} · {summary}</span>
     <Icon name="chevron-down" size={16} />
   </button>
 {/if}
@@ -741,6 +867,112 @@
   }
   .watch {
     flex: none;
+  }
+  .seats {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 14px;
+    margin: 0;
+    padding: 8px 12px 12px;
+    list-style: none;
+  }
+  .seat {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    width: 6.5rem;
+    min-width: 0;
+  }
+  .seat-face {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 4rem;
+    height: 4rem;
+    overflow: hidden;
+    border-radius: 50%;
+    color: var(--text-on-accent);
+    font-size: 1.125rem;
+    font-weight: 700;
+    box-shadow: 0 0 0 3px transparent;
+    transition: box-shadow var(--transition);
+  }
+  .seat-face img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .seat-face.speaking {
+    box-shadow:
+      0 0 0 3px var(--surface-stage),
+      0 0 0 6px var(--emerald);
+    animation: speak 1.4s var(--ease) infinite;
+  }
+  .seat-name {
+    max-width: 100%;
+    overflow: hidden;
+    color: var(--stage-text);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .seat-flags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 1rem;
+    color: var(--stage-text-muted);
+  }
+  .waiting {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin: 0;
+    padding: 0 12px 10px;
+    color: var(--stage-text-muted);
+    font-size: 0.8125rem;
+  }
+  .waiting .button-quiet {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-color: var(--stage-border);
+    background-color: var(--stage-control-solid);
+    color: var(--stage-text);
+  }
+  .call-controls {
+    display: flex;
+    flex: none;
+    justify-content: center;
+    padding: 8px 12px 12px;
+    border-top: 1px solid var(--stage-border);
+  }
+  @keyframes speak {
+    0%,
+    100% {
+      box-shadow:
+        0 0 0 3px var(--surface-stage),
+        0 0 0 6px var(--emerald);
+    }
+    50% {
+      box-shadow:
+        0 0 0 3px var(--surface-stage),
+        0 0 0 4px var(--emerald);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .seat-face.speaking {
+      animation: none;
+    }
   }
   .stage-strip {
     display: flex;

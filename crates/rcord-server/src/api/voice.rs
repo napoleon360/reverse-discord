@@ -1,9 +1,11 @@
 use super::audit::Audit;
+use super::dms;
 use super::guilds::require_member;
 use super::moderation::require_not_timed_out;
 use super::roles::require_channel_permission;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
+use crate::gateway::calls;
 use crate::gateway::presence;
 use crate::gateway::voice_state::{self, VoiceState};
 use crate::metrics;
@@ -21,8 +23,8 @@ use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::ChannelType;
 use rcord_proto::voice::{
     SfuCommand, SfuOfferRequest, SfuOfferResponse, SfuReply, VoiceJoinRequest, VoiceMode,
-    VoiceModeration, VoiceServerUpdate, VoiceStreamRequest, VoiceTokenClaims, SFU_MID_MAX_BYTES,
-    SFU_PUBLICATIONS_MAX, SFU_SDP_MAX_BYTES, SFU_SUBSCRIPTIONS_MAX,
+    VoiceModeration, VoiceServerUpdate, VoiceStreamRequest, VoiceTarget, VoiceTokenClaims,
+    SFU_MID_MAX_BYTES, SFU_PUBLICATIONS_MAX, SFU_SDP_MAX_BYTES, SFU_SUBSCRIPTIONS_MAX,
 };
 use rcord_proto::Permissions;
 use std::time::Duration;
@@ -41,17 +43,29 @@ pub async fn join(
     user: AuthUser,
     Json(body): Json<VoiceJoinRequest>,
 ) -> AppResult<Json<VoiceServerUpdate>> {
-    let channel = channels::get(&state.db.pool, body.channel_id)
-        .await?
-        .filter(|channel| channel.guild_id == body.guild_id)
-        .ok_or(AppError::NotFound)?;
-    require_channel_permission(&state, &channel, user.id, Permissions::CONNECT).await?;
-    if channel.kind != ChannelType::Voice {
-        return Err(AppError::BadRequest(
-            "channel_id must reference a voice channel".into(),
-        ));
-    }
-    require_not_timed_out(&state, channel.guild_id, user.id).await?;
+    let target = body.target().ok_or_else(|| {
+        AppError::BadRequest("name guild_id and channel_id, or dm_id alone".into())
+    })?;
+    let seat = match target {
+        VoiceTarget::Guild {
+            guild_id,
+            channel_id,
+        } => {
+            let channel = channels::get(&state.db.pool, channel_id)
+                .await?
+                .filter(|channel| channel.guild_id == guild_id)
+                .ok_or(AppError::NotFound)?;
+            require_channel_permission(&state, &channel, user.id, Permissions::CONNECT).await?;
+            if channel.kind != ChannelType::Voice {
+                return Err(AppError::BadRequest(
+                    "channel_id must reference a voice channel".into(),
+                ));
+            }
+            require_not_timed_out(&state, guild_id, user.id).await?;
+            None
+        }
+        VoiceTarget::Dm(dm_id) => Some(dms::call_seat(&state, dm_id, user.id).await?),
+    };
     state.throttle(&format!("voice:{}", user.id), JOIN_LIMIT, JOIN_WINDOW)?;
     metrics::voice_join_total();
     let ssrc = rand::thread_rng().next_u32().max(1);
@@ -61,8 +75,8 @@ pub async fn join(
     } else {
         let claims = VoiceTokenClaims {
             user_id: user.id,
-            guild_id: channel.guild_id,
-            channel_id: channel.id,
+            guild_id: target.guild_id(),
+            channel_id: target.channel_id(),
             exp: unix_now_secs().saturating_add(state.config.voice_token_ttl_secs),
             ssrc,
         };
@@ -77,26 +91,28 @@ pub async fn join(
     } else {
         VoiceMode::P2p
     };
-    let moderation = voice::moderation(&state.db.pool, channel.guild_id, user.id)
-        .await?
-        .unwrap_or_default();
+    let moderation = match target.guild_id() {
+        Some(guild_id) => voice::moderation(&state.db.pool, guild_id, user.id)
+            .await?
+            .unwrap_or_default(),
+        None => Moderation::default(),
+    };
     let joined = state
         .voice
-        .join(user.id, channel.guild_id, channel.id, moderation, preferred);
+        .join(user.id, target, moderation, preferred, seat);
     if let Some(previous) = joined.previous {
-        if previous.guild_id != channel.guild_id {
-            let _ = state
-                .events
-                .send(voice_state::left_event(user.id, previous.guild_id));
-        }
-        if previous.channel_id != channel.id {
-            voice_state::drop_sfu_session(&state, user.id, previous.channel_id);
-        }
+        voice_state::moved(&state, user.id, &previous, target);
     }
     if let Some(current) = state.voice.get(user.id) {
-        let _ = state
-            .events
-            .send(voice_state::joined_event(user.id, current));
+        voice_state::announce_state(&state, user.id, &current);
+    }
+    if let VoiceTarget::Dm(dm_id) = target {
+        match joined.ring {
+            Some(epoch) => {
+                calls::ring(&state, dm_id, epoch);
+            }
+            None => calls::refresh(&state, dm_id),
+        }
     }
     let participants = joined
         .participants
@@ -104,8 +120,12 @@ pub async fn join(
         .filter(|peer| presence::is_connected(*peer))
         .collect();
     Ok(Json(VoiceServerUpdate {
-        guild_id: channel.guild_id,
-        channel_id: channel.id,
+        guild_id: target.guild_id(),
+        channel_id: target.channel_id(),
+        dm_id: match target {
+            VoiceTarget::Dm(dm_id) => Some(dm_id),
+            VoiceTarget::Guild { .. } => None,
+        },
         mode: joined.mode,
         endpoint,
         token,
@@ -113,6 +133,17 @@ pub async fn join(
         participants,
         ice_servers: state.config.stun_servers.clone(),
     }))
+}
+
+pub(crate) async fn require_call_access(
+    state: &AppState,
+    current: &VoiceState,
+    user_id: UserId,
+) -> AppResult<()> {
+    if let Some(dm_id) = current.dm_id() {
+        dms::call_channel(state, dm_id, user_id).await?;
+    }
+    Ok(())
 }
 
 pub async fn leave(State(state): State<AppState>, user: AuthUser) -> AppResult<&'static str> {
@@ -134,6 +165,7 @@ pub async fn stream(
         .voice
         .get(user.id)
         .ok_or_else(|| AppError::BadRequest("join a voice channel before sharing video".into()))?;
+    require_call_access(&state, &current, user.id).await?;
     let flags = voice_state::VoiceFlags {
         self_stream: body.self_stream.unwrap_or(current.self_stream),
         self_video: body.self_video.unwrap_or(current.self_video),
@@ -236,6 +268,7 @@ pub async fn sfu_offer(
     let current = state.voice.get(user.id).ok_or_else(|| {
         AppError::BadRequest("join a voice channel before negotiating with the SFU".into())
     })?;
+    require_call_access(&state, &current, user.id).await?;
     if state.voice.mode_of(current.channel_id) != Some(VoiceMode::Sfu) {
         return Err(AppError::BadRequest(
             "this voice channel uses peer-to-peer mode".into(),
@@ -385,8 +418,9 @@ fn described(
     match current {
         Some(current) => current.event(user_id),
         None => VoiceStateEvent {
-            guild_id,
+            guild_id: Some(guild_id),
             channel_id: None,
+            dm_id: None,
             user_id,
             self_mute: false,
             self_deaf: false,
@@ -427,7 +461,7 @@ pub async fn moderate(
     let current = state
         .voice
         .get(target)
-        .filter(|current| current.guild_id == guild_id);
+        .filter(|current| current.in_guild(guild_id));
     if (disconnect || body.channel_id.is_some()) && current.is_none() {
         return Err(AppError::BadRequest(
             "the member is not connected to a voice channel of this guild".into(),
@@ -494,9 +528,7 @@ pub async fn moderate(
     let mut announced = false;
     if let Some((updated, changed)) = state.voice.moderate(target, guild_id, moderation) {
         if changed && !disconnect && destination.is_none() {
-            let _ = state
-                .events
-                .send(voice_state::joined_event(target, updated));
+            voice_state::announce_state(&state, target, &updated);
             voice_state::sync_sfu(&state, target, &updated);
             announced = true;
         }
@@ -507,9 +539,9 @@ pub async fn moderate(
         if let Some((before, after)) = state.voice.move_to(target, destination) {
             if before.channel_id != after.channel_id {
                 voice_state::drop_sfu_session(&state, target, before.channel_id);
-                let _ = state.events.send(voice_state::joined_event(target, after));
+                voice_state::announce_state(&state, target, &after);
             } else if !announced {
-                let _ = state.events.send(voice_state::joined_event(target, after));
+                voice_state::announce_state(&state, target, &after);
                 voice_state::sync_sfu(&state, target, &after);
             }
         }
@@ -517,7 +549,7 @@ pub async fn moderate(
     let latest = state
         .voice
         .get(target)
-        .filter(|latest| latest.guild_id == guild_id);
+        .filter(|latest| latest.in_guild(guild_id));
     Audit::new(guild_id, actor.id, AuditActionType::MemberVoiceModerate)
         .target(target)
         .changes(serde_json::json!({

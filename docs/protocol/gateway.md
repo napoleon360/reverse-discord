@@ -63,6 +63,7 @@ Le gateway porte l’état vocal de chaque membre et, en mode pair-à-pair seule
 7. L’état vocal est aussi retiré quand le salon vocal est supprimé, quand le membre quitte la guilde, en est expulsé ou banni, quand il est exclu temporairement, quand la guilde est supprimée, quand un modérateur le déconnecte, quand son compte est désactivé ou supprimé, et quand il perd `VIEW_CHANNEL` ou `CONNECT` dans le salon. La guilde reçoit alors `VOICE_STATE_UPDATE` avec `channel_id: null`, sauf à la suppression de la guilde où `GUILD_DELETE` suffit. Dans tous les cas la session SFU est fermée.
 8. Un modérateur qui déplace un membre provoque un `VOICE_STATE_UPDATE` portant le nouveau `channel_id` ; le client visé doit alors rejoindre ce salon (`POST /voice/join` puis une offre au SFU).
 9. `VOICE_MODE_UPDATE` annonce qu’un salon change de mode, aujourd’hui seulement de `sfu` vers `p2p` quand le SFU devient injoignable. Les membres du salon refont `POST /voice/join`.
+10. Appels privés (J10) : un message privé accueille un appel comme un salon vocal, son identifiant tenant lieu de `channel_id` (voir `voice.md`, « Appels privés »). L’opcode 4 accepte `{ "dm_id", self_mute, self_deaf, self_stream, self_video }` à la place de `guild_id` et `channel_id` ; `self_stream` et `self_video` y sont toujours permis, mais un destinataire bloqué dans un message privé 1 à 1 est ignoré. `VOICE_STATE_UPDATE`, `VOICE_MODE_UPDATE`, `VOICE_SPEAKING` et `VOICE_SIGNAL` d’un appel privé portent `guild_id: null` et `dm_id`, et ne partent qu’aux destinataires du message privé. Quand un membre passe d’un appel privé à un salon de guilde (ou l’inverse, ou d’un appel privé à un autre), le départ (`channel_id: null`) part à l’ancienne audience avant l’arrivée dans la nouvelle.
 
 Le maillage pair-à-pair convient aux petits salons : chaque participant ouvre une connexion vers chacun des autres.
 
@@ -72,7 +73,7 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 
 | Événement | Destinataires | Charge utile |
 | --- | --- | --- |
-| `READY` | la connexion | `session_id`, `resume_gateway_url`, `user` (`id`, `username`, `is_instance_admin` et, depuis J7, `status` : présence choisie par l’utilisateur, `online` par défaut, `dnd` s’il a choisi « Ne pas déranger », `offline` s’il a choisi « Invisible » ; enregistrée en base depuis la migration `0014`, elle survit au redémarrage du serveur), `guilds`, `channels` (tous les salons de ces guildes), `presences` (membres visibles et connectés, par guilde), `voice_states`, `read_states` (un état de lecture par salon textuel visible et par message privé, voir `rest-api.md`), `settings` (depuis J7 : préférences d’interface et réglages de notifications, forme de `GET /users/@me/settings`) |
+| `READY` | la connexion | `session_id`, `resume_gateway_url`, `user` (`id`, `username`, `is_instance_admin` et, depuis J7, `status` : présence choisie par l’utilisateur, `online` par défaut, `dnd` s’il a choisi « Ne pas déranger », `offline` s’il a choisi « Invisible » ; enregistrée en base depuis la migration `0014`, elle survit au redémarrage du serveur), `guilds`, `channels` (tous les salons de ces guildes), `presences` (membres visibles et connectés, par guilde), `voice_states`, `read_states` (un état de lecture par salon textuel visible et par message privé, voir `rest-api.md`), `settings` (depuis J7 : préférences d’interface et réglages de notifications, forme de `GET /users/@me/settings`), `calls` (depuis J10 : appels en cours dans les messages privés de l’utilisateur, forme de `CALL_UPDATE`) ; depuis J10, `voice_states` comprend aussi les participants de ces appels |
 | `RESUMED` | la connexion | objet vide |
 | `GUILD_CREATE` | l’utilisateur qui crée ou rejoint la guilde | `guild` (`id`, `name`, `owner_id`, `icon_url`), `channels`, `presences` (membres déjà présents, visibles et connectés, même forme que dans `READY`), `voice_states` (membres déjà dans un salon vocal de la guilde, même forme que `VOICE_STATE_UPDATE`) |
 | `GUILD_UPDATE` | guilde | `id`, `name`, `owner_id`, `icon_url` : nom ou icône modifiés, propriété transférée |
@@ -97,9 +98,12 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `TYPING_START` | membres qui voient le salon ; dans un message privé, les autres destinataires | `channel_id`, `guild_id` (`null` pour un message privé), `user_id` |
 | `MESSAGE_ACK` | toutes les connexions de l’utilisateur qui vient de marquer un salon ou un message privé comme lu | un état de lecture : `channel_id`, `guild_id`, `last_read_message_id`, `last_message_id`, `mention_count`, `unread_count` |
 | `PRESENCE_UPDATE` | guilde, amis | `user_id`, `guild_id` (`null` pour un ami), `status` |
-| `VOICE_STATE_UPDATE` | guilde | `guild_id`, `channel_id` (`null` = a quitté), `user_id`, `self_mute`, `self_deaf`, `self_stream`, `self_video`, `server_mute`, `server_deaf` ; `self_stream` et `self_video` repassent à `false` quand le membre change de salon ou perd `STREAM` |
-| `VOICE_MODE_UPDATE` | guilde | `guild_id`, `channel_id`, `mode` (`sfu` ou `p2p`) |
-| `VOICE_SPEAKING` | guilde | `guild_id`, `channel_id`, `user_id`, `speaking` |
+| `VOICE_STATE_UPDATE` | guilde ; destinataires du message privé pour un appel privé | `guild_id` (`null` pour un appel privé), `dm_id` (appel privé seulement), `channel_id` (`null` = a quitté ; l’identifiant du message privé pour un appel privé), `user_id`, `self_mute`, `self_deaf`, `self_stream`, `self_video`, `server_mute`, `server_deaf` ; `self_stream` et `self_video` repassent à `false` quand le membre change de salon ou perd `STREAM` |
+| `VOICE_MODE_UPDATE` | guilde ; destinataires pour un appel privé | `guild_id`, `channel_id`, `dm_id` (appel privé), `mode` (`sfu` ou `p2p`) |
+| `VOICE_SPEAKING` | guilde ; destinataires pour un appel privé | `guild_id`, `channel_id`, `dm_id` (appel privé), `user_id`, `speaking` |
+| `CALL_RINGING` | chaque destinataire du message privé | état complet de l’appel qui vient de s’ouvrir ou de resonner : `dm_id`, `caller_id`, `ringing` (destinataires qui sonnent), `participants` (`user_id`, `self_mute`, `self_deaf`, `self_stream`, `self_video`) ; le client ne fait sonner que si son identifiant figure dans `ringing` |
+| `CALL_UPDATE` | chaque destinataire | même forme que `CALL_RINGING`, après une arrivée, un départ, un changement de drapeaux, un refus ou la fin de la sonnerie |
+| `CALL_ENDED` | chaque destinataire | `dm_id`, `reason` (`left`, `unanswered`, `declined`, `blocked`) |
 | `REACTION_ADD`, `REACTION_REMOVE` | membres qui voient le salon | `guild_id`, `channel_id`, `message_id`, `user_id`, `emoji` |
 | `CHANNEL_PINS_UPDATE` | membres qui voient le salon | `guild_id`, `channel_id`, `message_id`, `pinned` |
 | `FRIEND_UPDATE` | chaque utilisateur concerné | `user` (l’autre utilisateur), `kind` (`null` = relation supprimée), `status` pour un ami |
@@ -108,7 +112,7 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `DM_MESSAGE_DELETE` | chaque destinataire | `id`, `dm_id` |
 | `DM_REACTION_ADD`, `DM_REACTION_REMOVE` | chaque destinataire | `dm_id`, `message_id`, `user_id`, `emoji` |
 | `DM_PINS_UPDATE` | chaque destinataire | `dm_id`, `message_id`, `pinned` |
-| `VOICE_SIGNAL` | le pair visé | `guild_id`, `channel_id`, `user_id` (émetteur), `kind`, puis `sdp` ou `candidate`, `sdp_mid`, `sdp_mline_index` |
+| `VOICE_SIGNAL` | le pair visé | `guild_id` (`null` pour un appel privé), `channel_id`, `dm_id` (appel privé), `user_id` (émetteur), `kind`, puis `sdp` ou `candidate`, `sdp_mid`, `sdp_mline_index` |
 
 Précisions :
 

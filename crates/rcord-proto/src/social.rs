@@ -421,8 +421,11 @@ pub struct VoiceSpeakingRequest {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceSpeakingEvent {
-    pub guild_id: GuildId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
     pub channel_id: ChannelId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_id: Option<ChannelId>,
     pub user_id: UserId,
     pub speaking: bool,
 }
@@ -689,8 +692,9 @@ mod tests {
             })
         );
         let speaking = VoiceSpeakingEvent {
-            guild_id: GuildId::from_u64(1),
+            guild_id: Some(GuildId::from_u64(1)),
             channel_id: ChannelId::from_u64(2),
+            dm_id: None,
             user_id: UserId::from_u64(4),
             speaking: true,
         };

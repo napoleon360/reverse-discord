@@ -52,8 +52,11 @@ pub enum VoiceMode {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VoiceServerUpdate {
-    pub guild_id: GuildId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
     pub channel_id: ChannelId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_id: Option<ChannelId>,
     #[serde(default)]
     pub mode: VoiceMode,
     #[serde(default)]
@@ -67,16 +70,66 @@ pub struct VoiceServerUpdate {
     pub ice_servers: Vec<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VoiceTarget {
+    Guild {
+        guild_id: GuildId,
+        channel_id: ChannelId,
+    },
+    Dm(ChannelId),
+}
+
+impl VoiceTarget {
+    pub fn guild_id(&self) -> Option<GuildId> {
+        match self {
+            Self::Guild { guild_id, .. } => Some(*guild_id),
+            Self::Dm(_) => None,
+        }
+    }
+
+    pub fn channel_id(&self) -> ChannelId {
+        match self {
+            Self::Guild { channel_id, .. } => *channel_id,
+            Self::Dm(dm_id) => *dm_id,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceJoinRequest {
-    pub guild_id: GuildId,
-    pub channel_id: ChannelId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guild_id: Option<GuildId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<ChannelId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_id: Option<ChannelId>,
+}
+
+impl VoiceJoinRequest {
+    pub fn guild(guild_id: GuildId, channel_id: ChannelId) -> Self {
+        Self {
+            guild_id: Some(guild_id),
+            channel_id: Some(channel_id),
+            dm_id: None,
+        }
+    }
+
+    pub fn target(&self) -> Option<VoiceTarget> {
+        match (self.guild_id, self.channel_id, self.dm_id) {
+            (Some(guild_id), Some(channel_id), None) => Some(VoiceTarget::Guild {
+                guild_id,
+                channel_id,
+            }),
+            (None, None, Some(dm_id)) => Some(VoiceTarget::Dm(dm_id)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VoiceTokenClaims {
     pub user_id: UserId,
-    pub guild_id: GuildId,
+    pub guild_id: Option<GuildId>,
     pub channel_id: ChannelId,
     pub exp: u64,
     pub ssrc: u32,
@@ -114,7 +167,7 @@ impl VoiceTokenClaims {
         }
         Some(Self {
             user_id: UserId::from_u64(user_id),
-            guild_id: GuildId::from_u64(guild_id),
+            guild_id: (guild_id != 0).then(|| GuildId::from_u64(guild_id)),
             channel_id: ChannelId::from_u64(channel_id),
             exp,
             ssrc,
@@ -125,7 +178,8 @@ impl VoiceTokenClaims {
         let mut body = [0u8; TOKEN_BODY_LEN];
         body[0] = TOKEN_VERSION;
         body[TOKEN_USER_ID].copy_from_slice(&self.user_id.as_u64().to_be_bytes());
-        body[TOKEN_GUILD_ID].copy_from_slice(&self.guild_id.as_u64().to_be_bytes());
+        let guild_id = self.guild_id.map_or(0, |guild_id| guild_id.as_u64());
+        body[TOKEN_GUILD_ID].copy_from_slice(&guild_id.to_be_bytes());
         body[TOKEN_CHANNEL_ID].copy_from_slice(&self.channel_id.as_u64().to_be_bytes());
         body[TOKEN_EXP].copy_from_slice(&self.exp.to_be_bytes());
         body[TOKEN_SSRC].copy_from_slice(&self.ssrc.to_be_bytes());
@@ -685,7 +739,7 @@ mod tests {
     fn sample_claims() -> VoiceTokenClaims {
         VoiceTokenClaims {
             user_id: UserId::from_u64(0x0102_0304_0506_0708),
-            guild_id: GuildId::from_u64(0x1112_1314_1516_1718),
+            guild_id: Some(GuildId::from_u64(0x1112_1314_1516_1718)),
             channel_id: ChannelId::from_u64(0x2122_2324_2526_2728),
             exp: 0x3132_3334_3536_3738,
             ssrc: 0x4142_4344,
@@ -756,6 +810,67 @@ mod tests {
         assert_eq!(decoded.channel_id, claims.channel_id);
         assert_eq!(decoded.exp, claims.exp);
         assert_eq!(decoded.ssrc, claims.ssrc);
+    }
+
+    #[test]
+    fn private_call_tokens_carry_no_guild() {
+        let claims = VoiceTokenClaims {
+            guild_id: None,
+            ..sample_claims()
+        };
+        let token = claims.encode_signed(SECRET);
+        assert_eq!(token.len(), TOKEN_HEX_LEN);
+        assert_eq!(&token[18..34], "0000000000000000");
+        let decoded = VoiceTokenClaims::decode_verified(&token, SECRET, claims.exp - 1)
+            .expect("private call token");
+        assert_eq!(decoded.guild_id, None);
+        assert_eq!(decoded.channel_id, claims.channel_id);
+    }
+
+    #[test]
+    fn join_requests_name_exactly_one_target() {
+        let guild = GuildId::from_u64(3);
+        let channel = ChannelId::from_u64(4);
+        let dm = ChannelId::from_u64(5);
+        let parse = |value: serde_json::Value| -> Option<VoiceTarget> {
+            serde_json::from_value::<VoiceJoinRequest>(value)
+                .ok()
+                .and_then(|request| request.target())
+        };
+        assert_eq!(
+            parse(serde_json::json!({ "guild_id": "3", "channel_id": "4" })),
+            Some(VoiceTarget::Guild {
+                guild_id: guild,
+                channel_id: channel
+            })
+        );
+        assert_eq!(
+            parse(serde_json::json!({ "dm_id": "5" })),
+            Some(VoiceTarget::Dm(dm))
+        );
+        assert_eq!(parse(serde_json::json!({ "channel_id": "4" })), None);
+        assert_eq!(
+            parse(serde_json::json!({ "guild_id": "3", "channel_id": "4", "dm_id": "5" })),
+            None
+        );
+        assert_eq!(parse(serde_json::json!({})), None);
+        let private = VoiceJoinRequest {
+            dm_id: Some(dm),
+            ..VoiceJoinRequest::default()
+        };
+        assert_eq!(
+            serde_json::to_value(private).expect("dm request"),
+            serde_json::json!({ "dm_id": "5" })
+        );
+        assert_eq!(
+            VoiceJoinRequest::guild(guild, channel).target(),
+            Some(VoiceTarget::Guild {
+                guild_id: guild,
+                channel_id: channel
+            })
+        );
+        assert_eq!(VoiceTarget::Dm(dm).guild_id(), None);
+        assert_eq!(VoiceTarget::Dm(dm).channel_id(), dm);
     }
 
     #[test]

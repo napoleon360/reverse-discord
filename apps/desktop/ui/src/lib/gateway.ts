@@ -96,15 +96,15 @@ export class GatewayConnection {
   }
 
   sendVoiceState(
-    guildId: Id,
-    channelId: Id | null,
+    guildId: Id | null,
+    channelId: Id,
     flags: { muted: boolean; deafened: boolean; streaming: boolean; video: boolean },
   ): boolean {
+    const target = guildId === null ? { dm_id: channelId } : { guild_id: guildId, channel_id: channelId };
     return this.sendWhenReady({
       op: OP_VOICE_STATE_UPDATE,
       d: {
-        guild_id: guildId,
-        channel_id: channelId,
+        ...target,
         self_mute: flags.muted,
         self_deaf: flags.deafened,
         self_stream: flags.streaming,

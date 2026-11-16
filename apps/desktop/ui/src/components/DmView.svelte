@@ -294,6 +294,12 @@
               <strong>{title(channel)}</strong>
               <span class="muted">{subtitle(channel)}</span>
             </span>
+            {#if $app.calls[channel.id]}
+              <span class="call-mark" title="Appel en cours" data-testid="dm-call-indicator">
+                <Icon name="phone" size={14} />
+                <span class="sr-only">Appel en cours</span>
+              </span>
+            {/if}
             {#if unread > 0}
               <span class="badge" aria-label={unread > 1 ? `${unread} messages non lus` : "1 message non lu"}>{unread}</span>
             {/if}
@@ -584,6 +590,17 @@
   }
   .dot.dnd {
     background: var(--status-dnd);
+  }
+  .call-mark {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 50%;
+    background-color: var(--bg-success-soft);
+    color: var(--text-success);
   }
   .badge {
     flex: none;

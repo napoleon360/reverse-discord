@@ -6,6 +6,7 @@
     broadcastStats,
     changeShareProfile,
     disconnectVoice,
+    dmTitle,
     endCamera,
     endScreenShare,
     startCamera,
@@ -19,7 +20,7 @@
   import Icon from "./Icon.svelte";
   import VoiceParticipants from "./VoiceParticipants.svelte";
 
-  type Props = { onvoicesettings?: () => void; roster?: boolean };
+  type Props = { onvoicesettings?: () => void; roster?: boolean; compact?: boolean };
 
   type Tone = "ok" | "pending" | "bad";
 
@@ -51,7 +52,7 @@
   const SINGLE_LAYER_HINT =
     "Votre vidéo passe par le serveur : une seule qualité est envoyée (720p au plus pour l'écran, 15 i/s).";
 
-  let { onvoicesettings, roster = false }: Props = $props();
+  let { onvoicesettings, roster = false, compact = false }: Props = $props();
 
   let panelOpen = $state(false);
   let devicesOpen = $state(false);
@@ -68,7 +69,7 @@
   const videoReady = $derived(connected && $app.voice.videoReady);
   const singleLayer = $derived(relayedBroadcast($app.voice));
   const relayedCount = $derived(connected ? $app.voice.relayPeers.length : 0);
-  const sampling = $derived($app.screenSharing && videoReady);
+  const sampling = $derived(!compact && $app.screenSharing && videoReady);
   const quality = $derived($app.voice.quality);
   const pushToTalk = $derived($app.settings.ui.ptt_enabled);
   const pttKey = $derived(keyLabel($app.settings.ui.ptt_key));
@@ -82,8 +83,12 @@
   const shownChannelId = $derived(
     connected ? $app.voice.channelId : ($voiceJoining ?? $app.voiceChannelId),
   );
+  const call = $derived($app.dms.find((entry) => entry.id === shownChannelId) ?? null);
   const place = $derived.by((): { channel: string | null; guild: string | null } => {
     const id = shownChannelId;
+    if (call !== null) {
+      return { channel: dmTitle($app, call), guild: "Appel privé" };
+    }
     const local = $app.channels.find((entry) => entry.id === id);
     const indexed = $app.channelIndex.find((entry) => entry.id === id);
     const guildId = $app.voice.guildId ?? local?.guild_id ?? indexed?.guild_id ?? null;
@@ -185,7 +190,13 @@
   });
 </script>
 
-<section class="voice" aria-label="Salon vocal en cours">
+<section
+  class="voice"
+  class:compact
+  aria-label={call === null ? "Salon vocal en cours" : "Appel en cours"}
+  data-testid={compact ? "call-controls" : undefined}
+>
+  {#if !compact}
   <div class="summary">
     <span class="beacon {status.tone}" aria-hidden="true">
       <Icon name="radio" size={18} />
@@ -193,7 +204,7 @@
     <div class="where">
       <p class="state {status.tone}">{status.label}</p>
       <p class="place" title={place.guild ?? undefined}>
-        {place.channel ?? "Salon vocal"}{place.guild ? ` · ${place.guild}` : ""}
+        {place.channel ?? (call === null ? "Salon vocal" : "Appel")}{place.guild ? ` · ${place.guild}` : ""}
       </p>
     </div>
     <button
@@ -245,6 +256,7 @@
         {/if}
       </span>
     </div>
+  {/if}
   {/if}
 
   <div class="controls">
@@ -310,21 +322,31 @@
       <Icon name="camera" size={18} />
       <span class="sr-only">{$app.cameraOn ? "Couper la caméra" : "Activer la caméra"}</span>
     </button>
+    {#if !compact}
+      <button
+        type="button"
+        class="icon-button tonal"
+        title="Réglages audio"
+        aria-expanded={devicesOpen}
+        onclick={() => (devicesOpen = !devicesOpen)}
+      >
+        <Icon name="sliders" size={18} />
+        <span class="sr-only">{devicesOpen ? "Masquer les réglages audio" : "Réglages audio"}</span>
+      </button>
+    {/if}
     <button
       type="button"
-      class="icon-button tonal"
-      title="Réglages audio"
-      aria-expanded={devicesOpen}
-      onclick={() => (devicesOpen = !devicesOpen)}
+      class="icon-button danger"
+      title={call === null ? "Quitter le salon vocal" : "Quitter l'appel"}
+      data-testid={compact ? "call-hangup" : undefined}
+      onclick={disconnectVoice}
     >
-      <Icon name="sliders" size={18} />
-      <span class="sr-only">{devicesOpen ? "Masquer les réglages audio" : "Réglages audio"}</span>
-    </button>
-    <button type="button" class="icon-button danger" title="Quitter le salon vocal" onclick={disconnectVoice}>
       <Icon name="phone-off" size={18} />
-      <span class="sr-only">Quitter</span>
+      <span class="sr-only">{call === null ? "Quitter" : "Quitter l'appel"}</span>
     </button>
   </div>
+
+  {#if !compact}
 
   {#if $app.screenSharing || $app.cameraOn}
     <div class="previews">
@@ -426,6 +448,7 @@
       </div>
     {/if}
   </div>
+  {/if}
 </section>
 
 <style>
@@ -435,6 +458,9 @@
     gap: 8px;
     min-width: 0;
     padding: 10px;
+  }
+  .voice.compact {
+    padding: 0;
   }
   .summary {
     display: flex;

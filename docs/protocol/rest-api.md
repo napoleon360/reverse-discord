@@ -24,6 +24,8 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | GET | `/dms/{id}/pins` | oui | destinataire |
 | PUT/DELETE | `/dms/{id}/pins/{message_id}` | oui | destinataire |
 | POST | `/dms/{id}/typing` | oui | destinataire |
+| POST | `/dms/{id}/call/ring` | oui | destinataire présent dans l’appel, non bloqué (1 à 1) |
+| POST | `/dms/{id}/call/decline` | oui | destinataire |
 | POST | `/dms/{id}/ack` | oui | destinataire |
 | GET | `/read-states` | oui | |
 | GET/POST | `/guilds` | oui | |
@@ -66,7 +68,7 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | DELETE | `/uploads/{attachment_id}` | oui | auteur de l’envoi, tant qu’il n’est rattaché à aucun message |
 | GET | `/attachments/{id}/download` | non, URL signée | signature `exp` + `sig` délivrée par le serveur |
 | GET | `/attachments/{id}` | oui | `VIEW_CHANNEL` dans le salon du message, destinataire du message privé, ou auteur d’un envoi en attente |
-| POST | `/voice/join` | oui | `CONNECT` dans le salon |
+| POST | `/voice/join` | oui | `CONNECT` dans le salon ; pour un appel privé, destinataire du message privé non bloqué (1 à 1) |
 | POST | `/voice/leave` | oui | |
 | POST | `/voice/sfu` | oui | être dans un salon vocal en mode `sfu` |
 | PATCH | `/voice/state` | oui | être dans un salon vocal ; `STREAM` dans ce salon pour activer l’écran ou la caméra |
@@ -141,11 +143,11 @@ Les identifiants sont des snowflakes de 64 bits (`rcord-proto::ids`). Dans tout 
 - `POST /guilds/{id}/invites` : corps facultatif `{ "max_uses": 1..10000, "ttl_secs": 1..2592000 }`. Le code renvoyé fait 16 caractères hexadécimaux. `POST /invites/{code}` (ou `POST /invites/{code}/accept`, même route) répond 404 pour un code inconnu, expiré ou épuisé, et 403 à un utilisateur banni de la guilde.
 - `POST /guilds` : 400 quand l’appelant possède déjà `max_guilds_per_user` serveurs (réglage de l’instance, sans limite par défaut).
 - `POST /uploads` : voir « Pièces jointes ».
-- `POST /voice/join` : `{ "guild_id", "channel_id" }`, salon vocal de la guilde. La réponse contient `guild_id`, `channel_id`, `mode` (`sfu` ou `p2p`, fixé pour tout le salon), `ssrc`, `participants` (membres déjà dans le salon et joignables par le gateway), `ice_servers` (`RCORD_STUN_SERVERS`), `endpoint` et `token` (jeton vocal à présenter au SFU ; tous deux `null` quand `RCORD_VOICE_TOKEN_SECRET` est vide). L’appel inscrit l’utilisateur dans le salon avec les drapeaux `server_mute` et `server_deaf` enregistrés sur le membre et diffuse `VOICE_STATE_UPDATE`. Parcours complet : `voice.md`.
+- `POST /voice/join` : `{ "guild_id", "channel_id" }`, salon vocal de la guilde, ou depuis J10 `{ "dm_id" }` pour un appel privé (400 si le corps nomme les deux cibles ou aucune ; 404 pour un non-destinataire ; 403 dans un message privé 1 à 1 dont l’un des deux membres a bloqué l’autre). Pour un appel privé, la réponse porte `guild_id: null` et `dm_id`, `channel_id` valant l’identifiant du message privé ; voir `voice.md`, « Appels privés ». La réponse contient `guild_id`, `channel_id`, `mode` (`sfu` ou `p2p`, fixé pour tout le salon), `ssrc`, `participants` (membres déjà dans le salon et joignables par le gateway), `ice_servers` (`RCORD_STUN_SERVERS`), `endpoint` et `token` (jeton vocal à présenter au SFU ; tous deux `null` quand `RCORD_VOICE_TOKEN_SECRET` est vide). L’appel inscrit l’utilisateur dans le salon avec les drapeaux `server_mute` et `server_deaf` enregistrés sur le membre et diffuse `VOICE_STATE_UPDATE`. Parcours complet : `voice.md`.
 - `POST /voice/sfu` : `{ "token" | "session", "sdp", "subscriptions": [{ "mid", "user_id", "source"?, "quality"? }], "publications"?: [{ "mid", "source" }] }`. Un abonnement sans `source` reçoit l’audio du membre ; avec `source` (`screen` ou `camera`) il reçoit sa vidéo, `quality` valant `auto` (défaut), `720p30` ou `1080p30`. `publications` (deux au plus, une par source, avec `sdp` seulement) déclare les transceivers vidéo émis par l’appelant ; 400 au-delà, pour un `mid` illisible ou une source citée deux fois. Avec `sdp`, offre WebRTC transmise au SFU ; réponse `{ session, sdp }`. Sans `sdp` (`session` obligatoire), simple mise à jour des abonnements ; réponse `{ session, sdp: null }`. 400 si l’appelant n’est dans aucun salon vocal, si le salon est en mode `p2p` ou si le SFU refuse (motif dans le message) ; 403 pour un jeton faux, expiré ou émis pour un autre utilisateur ou un autre salon ; 503 quand le SFU est injoignable, le salon basculant alors en `p2p` (`VOICE_MODE_UPDATE`). Détails et limites : `voice.md`.
 - `PATCH /guilds/{id}/voice-states/{user_id}` : `{ "server_mute"?, "server_deaf"?, "channel_id"?, "disconnect"? }`, au moins un champ (400 sinon). Voir « Modération vocale ».
 - `POST /voice/leave` retire l’utilisateur de son salon vocal ; sans effet s’il n’y est pas.
-- `PATCH /voice/state` : `{ "self_stream"?: bool, "self_video"?: bool }`, au moins un champ (400 sinon), active ou coupe le partage d’écran et la caméra. 400 si l’appelant n’est dans aucun salon vocal ; 403 s’il active l’un des deux sans `STREAM` (avec `VIEW_CHANNEL` et `CONNECT`) dans ce salon ; couper est toujours permis. Réponse : l’état vocal complet (forme de `VOICE_STATE_UPDATE`), diffusé à la guilde quand il change, et transmis au SFU qui ne relaie la vidéo d’une source qu’autorisée. `POST /voice/join` remettant ces deux drapeaux à `false`, un client qui diffusait les redemande par cette route après chaque entrée dans un salon. 30 changements par minute. Voir `voice.md`, section « Vidéo ».
+- `PATCH /voice/state` : `{ "self_stream"?: bool, "self_video"?: bool }`, au moins un champ (400 sinon), active ou coupe le partage d’écran et la caméra. 400 si l’appelant n’est dans aucun salon vocal ; 403 s’il active l’un des deux sans `STREAM` (avec `VIEW_CHANNEL` et `CONNECT`) dans ce salon ; couper est toujours permis. Dans un appel privé, tout destinataire a d’office le droit de diffuser, mais un membre d’un message privé 1 à 1 bloqué reçoit 403 (le contrôle vaut aussi pour `POST /voice/sfu`). Réponse : l’état vocal complet (forme de `VOICE_STATE_UPDATE`), diffusé à la guilde quand il change, et transmis au SFU qui ne relaie la vidéo d’une source qu’autorisée. `POST /voice/join` remettant ces deux drapeaux à `false`, un client qui diffusait les redemande par cette route après chaque entrée dans un salon. 30 changements par minute. Voir `voice.md`, section « Vidéo ».
 - `POST /guilds`, `POST /invites/{code}` et `POST /guilds/{id}/channels` émettent aussi `GUILD_CREATE` (pour l’appelant) ou `CHANNEL_CREATE` (pour la guilde) sur le gateway. `POST /invites/{code}` émet en plus `GUILD_MEMBER_ADD` vers la guilde quand l’appelant n’en était pas déjà membre.
 
 ## Serveurs
@@ -262,6 +264,9 @@ Un salon privé est `{ id, is_group, name, recipients }`, `recipients` comprenan
 - `PUT`, `DELETE` et `GET /dms/{id}/messages/{id}/reactions/{emoji}` : mêmes règles et mêmes réponses que pour un salon ; émettent `DM_REACTION_ADD` et `DM_REACTION_REMOVE`.
 - `GET /dms/{id}/pins`, `PUT` et `DELETE /dms/{id}/pins/{message_id}` : tout destinataire peut épingler, 50 messages au plus ; émettent `DM_PINS_UPDATE`.
 - Seuls les destinataires sont mentionnables ; `@everyone` et `@here` y sont toujours acceptés.
+
+- `POST /dms/{id}/call/ring` (sans corps, depuis J10) : refait sonner les destinataires absents de l’appel en cours, sauf ceux qui ont un blocage avec l’appelant ; 400 si l’appelant n’est pas dans l’appel du message privé, 403 dans un message privé 1 à 1 bloqué. Réponse : l’état de l’appel (`dm_id`, `caller_id`, `ringing`, `participants`), aussi diffusé en `CALL_RINGING` ; un nouveau délai de 45 secondes commence.
+- `POST /dms/{id}/call/decline` (sans corps) : arrête la sonnerie pour l’appelant sans couper l’appel des autres. Réponse : l’état de l’appel, diffusé en `CALL_UPDATE`, ou `null` s’il n’y a pas d’appel ou si ce refus le termine (tous les sonnés ont refusé et l’appelant est seul : `CALL_ENDED` avec `reason: "declined"`).
 
 Un utilisateur qui n’est pas destinataire reçoit 404.
 
@@ -493,6 +498,8 @@ Les actions ci-dessous ont en plus un compteur par fenêtre fixe. Les deux table
 | `GET /users/@me/export` | 5 par 10 minutes | utilisateur |
 | `PATCH /users/@me/settings` | 30 par minute, compté après la validation | utilisateur |
 | `POST /voice/join` | 20 par minute | utilisateur |
+| `POST /dms/{id}/call/ring` | 10 par minute | utilisateur |
+| `POST /dms/{id}/call/decline` | 30 par minute | utilisateur |
 | `POST /voice/sfu` | 60 par minute | utilisateur |
 | `PATCH /voice/state` | 30 par minute | utilisateur |
 | `PATCH /guilds/{id}/voice-states/{user_id}` | 30 par minute | modérateur |

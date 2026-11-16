@@ -1,6 +1,14 @@
 import { get, writable } from "svelte/store";
 import type { Id, VideoSource } from "./api";
-import { app, connectVoice, focusStream, selectVoiceChannel, timeoutEnd, watchStream } from "./store";
+import {
+  app,
+  connectVoice,
+  focusStream,
+  joinDmCall,
+  selectVoiceChannel,
+  timeoutEnd,
+  watchStream,
+} from "./store";
 import type { AppState, VoiceState } from "./store";
 
 export type JoinOutcome = "joined" | "toggled" | "busy" | "silenced" | "failed";
@@ -68,6 +76,22 @@ export function showStream(userId: Id, source: VideoSource): boolean {
     return true;
   }
   return false;
+}
+
+export async function joinCall(dmId: Id, video: boolean): Promise<JoinOutcome> {
+  if (get(voiceJoining) !== null) {
+    return "busy";
+  }
+  voiceJoining.set(dmId);
+  try {
+    const joined = await joinDmCall(dmId, video);
+    if (joined) {
+      stageOpen.set(true);
+    }
+    return joined ? "joined" : "failed";
+  } finally {
+    voiceJoining.set(null);
+  }
 }
 
 export async function joinVoiceChannel(channelId: Id): Promise<JoinOutcome> {

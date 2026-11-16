@@ -7,6 +7,8 @@
     acknowledgeDm,
     app,
     closeDmPins,
+    disconnectVoice,
+    dismissCallNotice,
     dmMentionDirectory,
     dmUnreadCount,
     editableContent,
@@ -27,22 +29,35 @@
     removeDirectMessage,
     reviseDirectMessage,
     editLastMessage,
+    endCamera,
+    inDmCall,
     setAttention,
     setDmReplyTarget,
     settleEditRequest,
     showLatestDmMessages,
+    startCamera,
     toggleDmPin,
     toggleDmReaction,
   } from "../lib/store";
+  import type { CallEndReason } from "../lib/store";
+  import { joinCall, voiceJoining } from "../lib/voiceDock";
+  import CallBanner from "./CallBanner.svelte";
   import Composer from "./Composer.svelte";
   import PendingMessages from "./PendingMessages.svelte";
   import RichMessage from "./RichMessage.svelte";
+  import StreamViewer from "./StreamViewer.svelte";
   import TypingBar from "./TypingBar.svelte";
   import Icon from "./Icon.svelte";
 
   type Props = { channel: DmChannel; title: string; subtitle: string };
 
   const BOTTOM_SLACK = 48;
+  const CALL_NOTICES: Record<CallEndReason, string> = {
+    left: "L'appel est terminé.",
+    unanswered: "Personne n'a répondu à l'appel.",
+    declined: "L'appel a été refusé.",
+    blocked: "L'appel a été interrompu.",
+  };
 
   let { channel, title, subtitle }: Props = $props();
 
@@ -70,6 +85,33 @@
     );
   });
   const firstNewId = $derived(fresh[0]?.id ?? null);
+  const activeCall = $derived($app.calls[channel.id] ?? null);
+  const inCall = $derived(inDmCall($app, channel.id));
+  const joining = $derived($voiceJoining === channel.id);
+  const callBusy = $derived($voiceJoining !== null);
+  const notice = $derived(
+    $app.callNotice !== null && $app.callNotice.dmId === channel.id && activeCall === null
+      ? CALL_NOTICES[$app.callNotice.reason]
+      : null,
+  );
+  let cameraSwitching = $state(false);
+
+  async function videoCall(): Promise<void> {
+    if (!inCall) {
+      await joinCall(channel.id, true);
+      return;
+    }
+    if (cameraSwitching) {
+      return;
+    }
+    cameraSwitching = true;
+    if ($app.cameraOn) {
+      await endCamera(true);
+    } else {
+      await startCamera();
+    }
+    cameraSwitching = false;
+  }
 
   function replyPreview(message: DmMessage): { author: string; content: string } | null {
     const target =
@@ -276,6 +318,47 @@
   <span class="sigil" aria-hidden="true"><Icon name={channel.is_group ? "users" : "at"} size={20} /></span>
   <h2>{title}</h2>
   <span class="muted">{subtitle}</span>
+  {#if inCall}
+    <button
+      type="button"
+      class="icon-button header-button hangup"
+      title="Quitter l'appel"
+      aria-label="Quitter l'appel"
+      data-testid="dm-hangup"
+      onclick={disconnectVoice}
+    >
+      <Icon name="phone-off" size={18} />
+    </button>
+  {:else}
+    <button
+      type="button"
+      class="icon-button header-button"
+      class:pending={joining}
+      title={activeCall === null ? "Appeler (voix)" : "Rejoindre l'appel"}
+      aria-label={activeCall === null ? `Appeler ${title}` : `Rejoindre l'appel avec ${title}`}
+      data-testid="dm-call"
+      disabled={callBusy}
+      onclick={() => void joinCall(channel.id, false)}
+    >
+      <Icon name="phone" size={18} />
+    </button>
+  {/if}
+  <button
+    type="button"
+    class="icon-button header-button"
+    title={inCall ? ($app.cameraOn ? "Couper la caméra" : "Activer la caméra") : "Appel vidéo"}
+    aria-label={inCall
+      ? $app.cameraOn
+        ? "Couper la caméra"
+        : "Activer la caméra"
+      : `Appel vidéo avec ${title}`}
+    aria-pressed={inCall ? $app.cameraOn : undefined}
+    data-testid="dm-video-call"
+    disabled={callBusy || cameraSwitching}
+    onclick={() => void videoCall()}
+  >
+    <Icon name="camera" size={18} />
+  </button>
   <button
     type="button"
     class="icon-button header-button"
@@ -287,6 +370,26 @@
     <Icon name="pin" size={18} />
   </button>
 </header>
+
+{#if inCall}
+  <StreamViewer call={channel.id} />
+{:else if activeCall !== null}
+  <CallBanner call={activeCall} {title} />
+{:else if notice !== null}
+  <p class="call-notice" role="status" data-testid="call-notice">
+    <Icon name="phone-off" size={14} />
+    <span>{notice}</span>
+    <button
+      type="button"
+      class="icon-button dismiss"
+      title="Masquer"
+      aria-label="Masquer l'avis d'appel"
+      onclick={dismissCallNotice}
+    >
+      <Icon name="close" size={14} />
+    </button>
+  </p>
+{/if}
 
 <div class="body">
   <div class="conversation">
@@ -460,6 +563,29 @@
   .header-button[aria-pressed="true"] {
     background-color: var(--bg-accent-soft);
     color: var(--text-accent);
+  }
+  .header-button.hangup {
+    color: var(--text-danger);
+  }
+  .header-button.pending {
+    color: var(--text-accent);
+  }
+  .call-notice {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 12px 0;
+    padding: 4px 6px 4px 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background-color: var(--bg-secondary);
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+  }
+  .call-notice span {
+    flex: 1;
+    min-width: 0;
   }
   .body {
     display: flex;
@@ -739,7 +865,8 @@
       width: 44px;
       height: 44px;
     }
-    .unread-bar {
+    .unread-bar,
+    .call-notice {
       margin: 6px 8px 0;
     }
     .replying {

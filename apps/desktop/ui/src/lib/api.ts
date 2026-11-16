@@ -173,8 +173,9 @@ export type Message = {
 export type Invite = { code: string; guild_id: Id };
 
 export type VoiceServer = {
-  guild_id: Id;
+  guild_id: Id | null;
   channel_id: Id;
+  dm_id: Id | null;
   mode: "sfu" | "p2p";
   endpoint: string | null;
   token: string | null;
@@ -941,15 +942,18 @@ export function deleteOverwrite(channelId: Id, targetId: Id): Promise<void> {
   return request<void>("DELETE", path);
 }
 
-export async function joinVoice(guildId: Id, channelId: Id): Promise<VoiceServer> {
-  const server = await request<VoiceServer>("POST", "/voice/join", {
-    guild_id: idSegment(guildId),
-    channel_id: idSegment(channelId),
-  });
+export async function joinVoice(guildId: Id | null, channelId: Id): Promise<VoiceServer> {
+  const target =
+    guildId === null
+      ? { dm_id: idSegment(channelId) }
+      : { guild_id: idSegment(guildId), channel_id: idSegment(channelId) };
+  const server = await request<VoiceServer>("POST", "/voice/join", target);
   const participants: unknown[] = Array.isArray(server.participants) ? server.participants : [];
   const iceServers: unknown[] = Array.isArray(server.ice_servers) ? server.ice_servers : [];
   return {
     ...server,
+    guild_id: isId(server.guild_id) ? server.guild_id : null,
+    dm_id: isId(server.dm_id) ? server.dm_id : null,
     mode: server.mode === "sfu" ? "sfu" : "p2p",
     endpoint: server.endpoint ?? null,
     token: server.token ?? null,
@@ -960,6 +964,14 @@ export async function joinVoice(guildId: Id, channelId: Id): Promise<VoiceServer
 
 export function leaveVoice(): Promise<void> {
   return request<void>("POST", "/voice/leave");
+}
+
+export function ringDmCall(dmId: Id): Promise<unknown> {
+  return request<unknown>("POST", `/dms/${idSegment(dmId)}/call/ring`, {});
+}
+
+export function declineDmCall(dmId: Id): Promise<unknown> {
+  return request<unknown>("POST", `/dms/${idSegment(dmId)}/call/decline`, {});
 }
 
 export async function negotiateSfu(body: SfuNegotiation): Promise<SfuAnswer> {
@@ -1042,6 +1054,10 @@ export function blockUser(userId: Id): Promise<Relationship> {
 
 export function listDms(): Promise<DmChannel[]> {
   return request<DmChannel[]>("GET", "/dms");
+}
+
+export function getDm(dmId: Id): Promise<unknown> {
+  return request<unknown>("GET", `/dms/${idSegment(dmId)}`);
 }
 
 export function openDm(recipientIds: Id[], name: string | null = null): Promise<DmChannel> {

@@ -562,6 +562,13 @@ async fn handle(mut socket: WebSocket, state: AppState) {
         refuse(&mut socket, "not in a voice channel").await;
         return;
     };
+    if crate::api::voice::require_call_access(&state, &current, user_id)
+        .await
+        .is_err()
+    {
+        refuse(&mut socket, "forbidden").await;
+        return;
+    }
     let channel_id = current.channel_id;
     let (outbound, mut queue) = mpsc::channel(OUTBOUND_QUEUE);
     let connection = state

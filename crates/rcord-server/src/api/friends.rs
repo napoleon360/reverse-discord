@@ -1,5 +1,6 @@
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
+use crate::gateway::calls;
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
 use crate::state::AppState;
@@ -183,6 +184,7 @@ pub async fn block(
         return Err(AppError::BadRequest("you cannot block yourself".into()));
     }
     let mirrored = friends::block(&state.db.pool, user.id, target.id).await?;
+    calls::sever(&state, user.id, target.id);
     notify(&state, user.id, &target, Some(RelationshipKind::Blocked));
     if mirrored {
         let me = known_user(&state, user.id).await?;

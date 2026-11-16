@@ -547,7 +547,7 @@ async fn voice_signalling_is_relayed_between_channel_participants() {
     let claims = VoiceTokenClaims::decode_verified(token, VOICE_SECRET, unix_now_secs())
         .expect("token verifies with the shared secret");
     assert_eq!(claims.user_id, alice_id);
-    assert_eq!(claims.guild_id, guild_id);
+    assert_eq!(claims.guild_id, Some(guild_id));
     assert_eq!(claims.channel_id, voice_id);
     assert_eq!(u64::from(claims.ssrc), joined["ssrc"].as_u64().unwrap_or(0));
     assert_voice_state(&next_voice(&mut bob_ws).await, alice_id, Some(voice_id));

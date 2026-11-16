@@ -71,6 +71,8 @@ import {
   requestNotificationPermission,
   savePreferences,
   showSystemNotification,
+  startRingtone,
+  stopRingtone,
   windowIsActive,
 } from "./notify";
 import type { NotificationPermissionState } from "./notify";
@@ -199,7 +201,7 @@ export type EditRequest = { messageId: Id; nonce: number };
 export type PaletteChannel = Pick<Channel, "id" | "guild_id" | "name" | "kind">;
 
 export type VoicePresence = {
-  guildId: Id;
+  guildId: Id | null;
   channelId: Id;
   muted: boolean;
   deafened: boolean;
@@ -217,6 +219,20 @@ export type WatchedStream = {
 };
 
 export type LocalVideo = { screen: MediaStream | null; camera: MediaStream | null };
+
+export type CallEndReason = "left" | "unanswered" | "declined" | "blocked";
+
+export type CallMember = {
+  userId: Id;
+  muted: boolean;
+  deafened: boolean;
+  streaming: boolean;
+  video: boolean;
+};
+
+export type DmCallState = { dmId: Id; callerId: Id; ringing: Id[]; participants: CallMember[] };
+
+export type CallNotice = { dmId: Id; reason: CallEndReason };
 
 export type VoiceModerationRights = { mute: boolean; deafen: boolean; move: boolean };
 
@@ -406,6 +422,8 @@ export type AppState = {
   notifications: NotificationSettings;
   presences: Record<Id, PresenceStatus>;
   voiceStates: Record<Id, VoicePresence>;
+  calls: Record<Id, DmCallState>;
+  callNotice: CallNotice | null;
   speaking: Record<Id, boolean>;
   userVolumes: Record<Id, number>;
   audioDevices: AudioDevices;
@@ -657,6 +675,8 @@ function initialState(): AppState {
     notifications: initialNotifications(),
     presences: {},
     voiceStates: {},
+    calls: {},
+    callNotice: null,
     speaking: {},
     userVolumes: recallVolumes(),
     audioDevices: { inputs: [], outputs: [] },
@@ -684,11 +704,26 @@ function initialState(): AppState {
 
 export const app = writable<AppState>(initialState());
 
+let ringtoneOn = false;
+
+app.subscribe((state) => {
+  const wanted = ringingCalls(state).length > 0 && ringtoneAudible(state);
+  if (wanted === ringtoneOn) {
+    return;
+  }
+  ringtoneOn = wanted;
+  if (wanted) {
+    startRingtone();
+  } else {
+    stopRingtone();
+  }
+});
+
 let gateway: GatewayConnection | null = null;
 let voiceConnection: VoiceConnection | null = null;
 let voiceRelay: { channelId: Id; session: RelaySession } | null = null;
 let relayModule: Promise<RelayModule | null> | null = null;
-let voiceTarget: { guildId: Id; channelId: Id } | null = null;
+let voiceTarget: { guildId: Id | null; channelId: Id } | null = null;
 let voiceEpoch = 0;
 let voiceStale = false;
 let pendingSignals: Array<[Id, VoiceSignal]> | null = null;
@@ -1209,7 +1244,8 @@ function readVoiceState(entry: unknown): { userId: Id; presence: VoicePresence |
   const payload = record(entry);
   const userId = text(payload?.user_id);
   const guildId = text(payload?.guild_id);
-  if (payload === null || userId === null || guildId === null) {
+  const dmId = text(payload?.dm_id);
+  if (payload === null || userId === null || (guildId === null && dmId === null)) {
     return null;
   }
   const channelId = text(payload.channel_id);
@@ -1238,6 +1274,50 @@ function readVoiceStates(value: unknown): Record<Id, VoicePresence> {
     }
   }
   return voiceStates;
+}
+
+function readCall(entry: unknown): DmCallState | null {
+  const payload = record(entry);
+  const dmId = text(payload?.dm_id);
+  const callerId = text(payload?.caller_id);
+  if (payload === null || dmId === null || callerId === null) {
+    return null;
+  }
+  const participants = entries(payload.participants).flatMap((value): CallMember[] => {
+    const member = record(value);
+    const userId = text(member?.user_id);
+    if (member === null || userId === null) {
+      return [];
+    }
+    return [
+      {
+        userId,
+        muted: member.self_mute === true,
+        deafened: member.self_deaf === true,
+        streaming: member.self_stream === true,
+        video: member.self_video === true,
+      },
+    ];
+  });
+  const ringing = entries(payload.ringing).filter(api.isId);
+  return { dmId, callerId, ringing, participants };
+}
+
+function readCalls(value: unknown): Record<Id, DmCallState> {
+  const calls: Record<Id, DmCallState> = {};
+  for (const entry of entries(value)) {
+    const call = readCall(entry);
+    if (call !== null) {
+      calls[call.dmId] = call;
+    }
+  }
+  return calls;
+}
+
+const CALL_END_REASONS: readonly string[] = ["left", "unanswered", "declined", "blocked"];
+
+function isCallEndReason(value: unknown): value is CallEndReason {
+  return typeof value === "string" && CALL_END_REASONS.includes(value);
 }
 
 function readSignal(payload: Record<string, unknown>): VoiceSignal | null {
@@ -1833,7 +1913,7 @@ function applyLocalAudio(): void {
 
 function syncVoiceFlags(): void {
   const { voice, screenSharing, cameraOn } = get(app);
-  if (voice.connected && voice.guildId !== null && voice.channelId !== null) {
+  if (voice.connected && voice.channelId !== null) {
     gateway?.sendVoiceState(voice.guildId, voice.channelId, {
       muted: voice.muted,
       deafened: voice.deafened,
@@ -2203,6 +2283,7 @@ function applyReady(payload: Record<string, unknown>): void {
     }
   }
   const voiceStates = readVoiceStates(payload.voice_states);
+  const calls = readCalls(payload.calls);
   const self = record(payload.user);
   const isInstanceAdmin = self?.is_instance_admin === true;
   const announced = isPresenceChoice(self?.status) ? self.status : "online";
@@ -2226,6 +2307,7 @@ function applyReady(payload: Record<string, unknown>): void {
       ...state,
       presences: merged,
       voiceStates,
+      calls,
       speaking: {},
       typing: {},
       isInstanceAdmin,
@@ -2318,6 +2400,9 @@ function applyVoiceState(payload: Record<string, unknown>): void {
     return;
   }
   if (presence === null) {
+    if (previous !== undefined && previous.channelId !== voiceTarget.channelId) {
+      return;
+    }
     resetVoice();
     app.update((state) => ({ ...state, voice: idleVoice() }));
     return;
@@ -2448,9 +2533,144 @@ function applyVoiceSpeaking(payload: Record<string, unknown>): void {
   setSpeaking(userId, payload.speaking === true);
 }
 
+function applyCall(payload: Record<string, unknown>, fresh: boolean): void {
+  const call = readCall(payload);
+  if (call === null) {
+    return;
+  }
+  app.update((state) => ({
+    ...state,
+    calls: { ...state.calls, [call.dmId]: call },
+    callNotice: state.callNotice?.dmId === call.dmId ? null : state.callNotice,
+  }));
+  learnDm(call.dmId);
+  const state = get(app);
+  const self = state.user?.id;
+  if (!fresh || self === undefined || !call.ringing.includes(self)) {
+    return;
+  }
+  if (!callAlertsAllowed(state) || !state.notifications.desktop || windowIsActive()) {
+    return;
+  }
+  const caller = displayName(findUser(state, call.callerId), call.callerId);
+  showSystemNotification({
+    title: `Appel de ${caller}`,
+    body: "Ouvrez la conversation pour répondre",
+    tag: `call-${call.dmId}`,
+    onActivate: () => void selectDm(call.dmId),
+  });
+}
+
+function learnDm(dmId: Id): void {
+  if (get(app).dms.some((entry) => entry.id === dmId)) {
+    return;
+  }
+  void api
+    .getDm(dmId)
+    .then((value) => {
+      const channel = readDmChannel(value);
+      if (channel === null) {
+        return;
+      }
+      app.update((state) =>
+        state.dms.some((entry) => entry.id === channel.id)
+          ? state
+          : { ...state, dms: [channel, ...state.dms] },
+      );
+    })
+    .catch(() => undefined);
+}
+
+function applyCallEnded(payload: Record<string, unknown>): void {
+  const dmId = text(payload.dm_id);
+  if (dmId === null) {
+    return;
+  }
+  const reason = isCallEndReason(payload.reason) ? payload.reason : "left";
+  app.update((state) => {
+    const calls = { ...state.calls };
+    const ended = calls[dmId];
+    delete calls[dmId];
+    const self = state.user?.id;
+    const concerned =
+      ended !== undefined &&
+      self !== undefined &&
+      (ended.callerId === self ||
+        ended.ringing.includes(self) ||
+        ended.participants.some((member) => member.userId === self));
+    return { ...state, calls, callNotice: concerned ? { dmId, reason } : state.callNotice };
+  });
+}
+
+function callAlertsAllowed(state: AppState): boolean {
+  return shouldNotify(state.settings, state.selfStatus, { kind: "dm" }, Date.now());
+}
+
+export function inDmCall(state: AppState, dmId: Id): boolean {
+  return state.voice.connected && state.voice.guildId === null && state.voice.channelId === dmId;
+}
+
+export function ringingCalls(state: AppState): DmCallState[] {
+  const self = state.user?.id;
+  if (self === undefined || state.gatewayStatus !== "online") {
+    return [];
+  }
+  return Object.values(state.calls).filter(
+    (call) => call.ringing.includes(self) && !inDmCall(state, call.dmId),
+  );
+}
+
+export function ringtoneAudible(state: AppState): boolean {
+  return state.notifications.sound && callAlertsAllowed(state);
+}
+
+export async function joinDmCall(dmId: Id, video: boolean): Promise<boolean> {
+  if (!inDmCall(get(app), dmId)) {
+    const joined = await run(async () => {
+      await enterVoice(null, dmId, { muted: false, deafened: false });
+      return inDmCall(get(app), dmId);
+    });
+    if (joined !== true) {
+      return false;
+    }
+  }
+  if (video) {
+    return startCamera();
+  }
+  return true;
+}
+
+export async function ringDmCall(dmId: Id): Promise<boolean> {
+  const outcome = await run(async () => {
+    await api.ringDmCall(dmId);
+    return true;
+  });
+  return outcome === true;
+}
+
+export async function declineDmCall(dmId: Id): Promise<void> {
+  const self = get(app).user?.id;
+  if (self === undefined) {
+    return;
+  }
+  app.update((state) => {
+    const call = state.calls[dmId];
+    if (call === undefined) {
+      return state;
+    }
+    const ringing = call.ringing.filter((userId) => userId !== self);
+    return { ...state, calls: { ...state.calls, [dmId]: { ...call, ringing } } };
+  });
+  await api.declineDmCall(dmId).catch(() => undefined);
+}
+
+export function dismissCallNotice(): void {
+  app.update((state) => ({ ...state, callNotice: null }));
+}
+
 function restoreVoice(): void {
   const { guildId, channelId, muted, deafened } = get(app).voice;
-  if (!voiceStale || guildId === null || channelId === null) {
+  if (!voiceStale || channelId === null) {
     return;
   }
   voiceStale = false;
@@ -2465,7 +2685,7 @@ function volumeGains(volumes: Record<Id, number>): Record<Id, number> {
   return gains;
 }
 
-async function enterVoice(guildId: Id, channelId: Id, flags: VoiceFlags): Promise<void> {
+async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags): Promise<void> {
   voiceEpoch += 1;
   const epoch = voiceEpoch;
   const previousTarget = voiceTarget;
@@ -3669,6 +3889,10 @@ function applyDispatch(event: string, data: unknown): void {
     applyVoiceSignal(payload);
   } else if (event === "VOICE_SPEAKING") {
     applyVoiceSpeaking(payload);
+  } else if (event === "CALL_RINGING" || event === "CALL_UPDATE") {
+    applyCall(payload, event === "CALL_RINGING");
+  } else if (event === "CALL_ENDED") {
+    applyCallEnded(payload);
   } else if (event === "REACTION_ADD") {
     applyReaction(payload, true);
   } else if (event === "REACTION_REMOVE") {
@@ -5884,8 +6108,16 @@ function shareFailure(failure: unknown): string {
 }
 
 async function refreshStreamPermission(): Promise<void> {
-  const channelId = get(app).voice.channelId;
+  const { channelId, guildId } = get(app).voice;
   if (channelId === null) {
+    return;
+  }
+  if (guildId === null) {
+    app.update((state) =>
+      state.voice.channelId === channelId
+        ? { ...state, voice: { ...state.voice, canStream: true } }
+        : state,
+    );
     return;
   }
   try {
