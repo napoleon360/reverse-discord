@@ -1,3 +1,4 @@
+use crate::auth::vault::TotpVault;
 use crate::config::{Config, HttpPolicy};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
@@ -18,6 +19,7 @@ pub struct AppState {
     pub db: Db,
     pub config: Config,
     pub http: Arc<HttpPolicy>,
+    pub totp_vault: Arc<TotpVault>,
     pub ids: Arc<Mutex<SnowflakeGenerator>>,
     pub events: broadcast::Sender<GatewayEvent>,
     pub ws_connections: Arc<Semaphore>,
@@ -39,10 +41,12 @@ impl AppState {
             config.voice_control_addr.clone(),
             &config.voice_token_secret,
         ));
+        let totp_vault = Arc::new(TotpVault::from_sources(&[&config.voice_token_secret]));
         Self {
             db,
             config,
             http: Arc::new(HttpPolicy::default()),
+            totp_vault,
             ids: Arc::new(Mutex::new(SnowflakeGenerator::new(1))),
             events,
             ws_connections,

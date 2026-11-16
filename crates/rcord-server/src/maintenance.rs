@@ -1,11 +1,16 @@
 use crate::config::Config;
+use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
 use crate::storage::local_fs;
 use anyhow::Context;
-use rcord_db::repos::{attachments, instance, retention, sessions};
+use rcord_db::repos::retention::ExpiredMessages;
+use rcord_db::repos::{attachments, dms, instance, retention, sessions};
 use rcord_db::Db;
 use rcord_proto::admin::{BackupReport, PurgeReport};
 use rcord_proto::ids::UserId;
+use rcord_proto::moderation::{
+    DmMessageDeleteBulkEvent, MessageDeleteBulkEvent, MESSAGE_DELETE_BULK,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use std::fs::File;
@@ -24,6 +29,7 @@ pub const MANIFEST_FILE: &str = "manifest.json";
 pub const UPLOAD_SUFFIX: &str = "_upload";
 pub const STRAY_MIN_AGE: Duration = Duration::from_secs(3_600);
 const PURGE_INTERVAL: Duration = Duration::from_secs(1_800);
+pub const EXPIRED_EVENT_MAX_IDS: usize = 500;
 const BLOCK: usize = 512;
 const ATTACHMENT_PREFIX: &str = "attachments/";
 const AVATAR_PREFIX: &str = "avatars/";
@@ -34,6 +40,12 @@ pub struct Manifest {
     pub schema_version: i64,
     pub files: u64,
     pub database_bytes: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sweep {
+    pub report: PurgeReport,
+    pub expired: ExpiredMessages,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -327,13 +339,14 @@ async fn remove_strays(
     removed
 }
 
-pub async fn purge(pool: &SqlitePool, config: &Config) -> anyhow::Result<PurgeReport> {
+pub async fn sweep(pool: &SqlitePool, config: &Config) -> anyhow::Result<Sweep> {
     let expired_sessions = sessions::purge_expired(pool).await?;
     let settings = instance::settings(pool).await?;
-    let expired_messages = match settings.message_retention_days {
-        Some(days) => retention::expire_messages(pool, days).await?,
-        None => 0,
+    let expired = match settings.message_retention_days {
+        Some(days) => retention::expire_messages_listed(pool, days).await?,
+        None => ExpiredMessages::default(),
     };
+    let expired_messages = expired.removed;
     let expired_attachments = match settings.attachment_retention_days {
         Some(days) => retention::expire_attachments(pool, days).await?,
         None => 0,
@@ -359,21 +372,74 @@ pub async fn purge(pool: &SqlitePool, config: &Config) -> anyhow::Result<PurgeRe
     stray_files +=
         local_fs::purge_suffixed(&avatar_directory, UPLOAD_SUFFIX, STRAY_MIN_AGE).await as u64;
     stray_files += remove_strays(&avatar_directory, &avatars, STRAY_MIN_AGE).await;
-    Ok(PurgeReport {
-        expired_sessions,
-        orphan_uploads,
-        stray_files,
-        expired_messages,
-        expired_attachments,
-        expired_audit_entries,
+    Ok(Sweep {
+        report: PurgeReport {
+            expired_sessions,
+            orphan_uploads,
+            stray_files,
+            expired_messages,
+            expired_attachments,
+            expired_audit_entries,
+        },
+        expired,
     })
+}
+
+pub async fn purge(pool: &SqlitePool, config: &Config) -> anyhow::Result<PurgeReport> {
+    Ok(sweep(pool, config).await?.report)
+}
+
+pub async fn announce_expired(state: &AppState, expired: &ExpiredMessages) {
+    for (guild_id, channel_id, ids) in &expired.channels {
+        for chunk in ids.chunks(EXPIRED_EVENT_MAX_IDS) {
+            let _ = state.events.send(GatewayEvent::channel(
+                *guild_id,
+                *channel_id,
+                MESSAGE_DELETE_BULK,
+                GatewayEvent::payload(&MessageDeleteBulkEvent {
+                    ids: chunk.to_vec(),
+                    channel_id: *channel_id,
+                    guild_id: *guild_id,
+                }),
+            ));
+        }
+    }
+    for (dm_id, ids) in &expired.dms {
+        let recipients = match dms::recipient_ids(&state.db.pool, *dm_id).await {
+            Ok(recipients) => recipients,
+            Err(error) => {
+                warn!(%error, "expired direct messages could not be announced");
+                continue;
+            }
+        };
+        for chunk in ids.chunks(EXPIRED_EVENT_MAX_IDS) {
+            let payload = GatewayEvent::payload(&DmMessageDeleteBulkEvent {
+                ids: chunk.to_vec(),
+                dm_id: *dm_id,
+            });
+            for event in GatewayEvent::users(&recipients, MESSAGE_DELETE_BULK, &payload) {
+                let _ = state.events.send(event);
+            }
+        }
+    }
+}
+
+pub async fn purge_and_announce(state: &AppState) -> anyhow::Result<PurgeReport> {
+    let swept = sweep(&state.db.pool, &state.config).await?;
+    announce_expired(state, &swept.expired).await;
+    Ok(swept.report)
 }
 
 pub async fn run_periodic(state: AppState) {
     let mut ticker = tokio::time::interval(PURGE_INTERVAL);
     loop {
         ticker.tick().await;
-        match purge(&state.db.pool, &state.config).await {
+        let outcome = purge_and_announce(&state).await;
+        match state.db.shrink_memory().await {
+            Ok(connections) => tracing::debug!(connections, "sqlite memory released"),
+            Err(error) => warn!(%error, "sqlite memory could not be released"),
+        }
+        match outcome {
             Ok(report) if report == PurgeReport::default() => {}
             Ok(report) => info!(
                 expired_sessions = report.expired_sessions,

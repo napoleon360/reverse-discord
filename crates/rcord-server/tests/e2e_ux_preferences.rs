@@ -968,12 +968,26 @@ async fn cli_commands_drive_preferences_moderation_accounts_and_the_instance() {
         .await
         .is_err());
     let purged = server.cli_ok(&["admin", "purge"]).await;
-    let counts: Vec<u64> = purged
+    let counts: Vec<(&str, u64)> = purged
         .split_whitespace()
-        .map(|value| value.parse().expect("purge count"))
+        .map(|pair| {
+            let (name, value) = pair.split_once('=').expect("name=value");
+            (name, value.parse().expect("purge count"))
+        })
         .collect();
-    assert_eq!(counts.len(), 3);
-    assert!(counts[0] >= 1, "revoked sessions are purged: {purged}");
+    let names: Vec<&str> = counts.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        names,
+        [
+            "expired_sessions",
+            "orphan_uploads",
+            "stray_files",
+            "expired_messages",
+            "expired_attachments",
+            "expired_audit_entries"
+        ]
+    );
+    assert!(counts[0].1 >= 1, "revoked sessions are purged: {purged}");
     let backup = server.cli_ok(&["admin", "backup"]).await;
     let directory = PathBuf::from(backup.split_whitespace().next().expect("backup directory"));
     assert!(directory.join("rcord.db").is_file());

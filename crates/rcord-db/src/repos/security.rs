@@ -65,19 +65,77 @@ pub async fn enable(
         tx.rollback().await?;
         return Ok(false);
     }
+    store_backup_codes(&mut tx, id, backup_codes).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+async fn store_backup_codes(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    id: i64,
+    backup_codes: &[String],
+) -> sqlx::Result<()> {
     sqlx::query("DELETE FROM user_backup_codes WHERE user_id = ?")
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     for code in backup_codes {
         sqlx::query("INSERT INTO user_backup_codes (user_id, code_hash) VALUES (?, ?)")
             .bind(id)
             .bind(backup_code_hash(code))
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
     }
+    Ok(())
+}
+
+pub async fn replace_backup_codes(
+    pool: &SqlitePool,
+    user_id: UserId,
+    backup_codes: &[String],
+) -> sqlx::Result<bool> {
+    let id = user_id.as_u64() as i64;
+    let mut tx = begin_immediate(pool).await?;
+    let (enabled,) = sqlx::query_as::<_, (i64,)>(
+        "SELECT COUNT(*) FROM users WHERE id = ? AND totp_enabled = 1 AND deleted_at IS NULL",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if enabled == 0 {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    store_backup_codes(&mut tx, id, backup_codes).await?;
     tx.commit().await?;
     Ok(true)
+}
+
+pub async fn stored_secrets(pool: &SqlitePool) -> sqlx::Result<Vec<(UserId, String)>> {
+    let rows = sqlx::query_as::<_, (i64, String)>(
+        "SELECT id, totp_secret FROM users WHERE totp_secret IS NOT NULL ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, secret)| (UserId::from_u64(id as u64), secret))
+        .collect())
+}
+
+pub async fn replace_secret(
+    pool: &SqlitePool,
+    user_id: UserId,
+    current: &str,
+    replacement: &str,
+) -> sqlx::Result<bool> {
+    let replaced = sqlx::query("UPDATE users SET totp_secret = ? WHERE id = ? AND totp_secret = ?")
+        .bind(replacement)
+        .bind(user_id.as_u64() as i64)
+        .bind(current)
+        .execute(pool)
+        .await?;
+    Ok(replaced.rows_affected() > 0)
 }
 
 pub async fn claim_step(pool: &SqlitePool, user_id: UserId, step: i64) -> sqlx::Result<bool> {

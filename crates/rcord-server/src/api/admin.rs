@@ -426,9 +426,7 @@ pub async fn purge(
     admin: InstanceAdmin,
 ) -> AppResult<Json<PurgeReport>> {
     throttle_maintenance(&state, &admin)?;
-    Ok(Json(
-        maintenance::purge(&state.db.pool, &state.config).await?,
-    ))
+    Ok(Json(maintenance::purge_and_announce(&state).await?))
 }
 
 #[cfg(test)]

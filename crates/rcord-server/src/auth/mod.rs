@@ -1,6 +1,7 @@
 pub mod password;
 pub mod session;
 pub mod totp;
+pub mod vault;
 
 use crate::error::AppError;
 use crate::state::AppState;

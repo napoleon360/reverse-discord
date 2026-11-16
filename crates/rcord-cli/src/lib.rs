@@ -424,8 +424,13 @@ async fn administer(
             let report = maintenance::purge(&db.pool, &config).await?;
             writeln!(
                 out,
-                "{} {} {}",
-                report.expired_sessions, report.orphan_uploads, report.stray_files
+                "expired_sessions={} orphan_uploads={} stray_files={} expired_messages={} expired_attachments={} expired_audit_entries={}",
+                report.expired_sessions,
+                report.orphan_uploads,
+                report.stray_files,
+                report.expired_messages,
+                report.expired_attachments,
+                report.expired_audit_entries
             )?;
             Ok(())
         }

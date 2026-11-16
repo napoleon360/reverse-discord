@@ -246,6 +246,8 @@ export type TotpEnabled = { backup_codes: string[]; revoked_sessions: number };
 
 export type TotpStatus = { totp_enabled: boolean };
 
+export type TotpBackupCodes = { backup_codes: string[] };
+
 export const MFA_REQUIRED_CODE = 40011;
 export const MFA_INVALID_CODE = 40012;
 
@@ -1348,6 +1350,10 @@ export function enableTotp(code: string): Promise<TotpEnabled> {
 
 export function disableTotp(password: string, code: string): Promise<TotpStatus> {
   return request<TotpStatus>("POST", "/auth/totp/disable", { password, code });
+}
+
+export function regenerateBackupCodes(password: string, code: string): Promise<TotpBackupCodes> {
+  return request<TotpBackupCodes>("POST", "/auth/totp/backup-codes", { password, code });
 }
 
 export async function exportData(): Promise<Blob> {

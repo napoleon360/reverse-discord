@@ -52,7 +52,7 @@ import type {
   UserSettingsPatch,
 } from "./api";
 import { appearance, isFontScale, setAppearance } from "./appearance";
-import { compareIds, displayName, formatBytes, latestId } from "./format";
+import { compactCode, compareIds, displayName, formatBytes, latestId } from "./format";
 import { GatewayConnection } from "./gateway";
 import type { GatewayStatus } from "./gateway";
 import { plainExcerpt, readableText, tokenizeMentions } from "./markdown";
@@ -3219,7 +3219,17 @@ function applyMessageDelete(payload: Record<string, unknown>): void {
 function applyBulkDelete(payload: Record<string, unknown>): void {
   const messageIds = entries(payload.ids).filter(api.isId);
   const channelId = text(payload.channel_id);
+  const dmId = text(payload.dm_id);
   if (messageIds.length === 0) {
+    return;
+  }
+  if (dmId !== null) {
+    app.update((state) =>
+      messageIds.reduce((next, messageId) => dropDmMessage(next, messageId), state),
+    );
+    if (isUnread(get(app).readStates[dmId])) {
+      scheduleReadStateRefresh();
+    }
     return;
   }
   app.update((state) => messageIds.reduce((next, messageId) => dropMessage(next, messageId), state));
@@ -4153,7 +4163,7 @@ export async function signIn(
     remember(BASE_URL_KEY, api.getBaseUrl());
     app.update((state) => ({ ...state, baseUrl: api.getBaseUrl() }));
     const name = username.trim();
-    const code = totpCode?.trim() ?? "";
+    const code = compactCode(totpCode ?? "");
     let session: api.Session;
     try {
       session =
@@ -6621,7 +6631,7 @@ export function setupTotp(password: string): Promise<Attempt<TotpSetup>> {
 }
 
 export async function enableTotp(code: string): Promise<Attempt<TotpEnabled>> {
-  const outcome = await attempt(() => api.enableTotp(code), {
+  const outcome = await attempt(() => api.enableTotp(compactCode(code)), {
     400: "Aucune configuration en attente : relancez la configuration",
     403: "Code invalide",
     429: SECURITY_RATE_LIMITED,
@@ -6635,7 +6645,7 @@ export async function enableTotp(code: string): Promise<Attempt<TotpEnabled>> {
 export async function disableTotp(password: string, code: string): Promise<Attempt<void>> {
   const outcome = await attempt(
     async () => {
-      await api.disableTotp(password, code);
+      await api.disableTotp(password, compactCode(code));
     },
     {
       400: "La double authentification n'est pas activée",
@@ -6647,6 +6657,17 @@ export async function disableTotp(password: string, code: string): Promise<Attem
     applyTotp(false);
   }
   return outcome;
+}
+
+export function regenerateBackupCodes(password: string, code: string): Promise<Attempt<string[]>> {
+  return attempt(
+    async () => (await api.regenerateBackupCodes(password, compactCode(code))).backup_codes,
+    {
+      400: "Saisissez le code à 6 chiffres affiché par votre application d'authentification",
+      403: "Mot de passe ou code incorrect",
+      429: SECURITY_RATE_LIMITED,
+    },
+  );
 }
 
 export function exportAccountData(): Promise<Attempt<Blob>> {

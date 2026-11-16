@@ -60,6 +60,17 @@ pub struct TotpStatus {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TotpBackupCodesRequest {
+    pub password: String,
+    pub code: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TotpBackupCodes {
+    pub backup_codes: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportedAccount {
     pub created_at: String,
     pub is_instance_admin: bool,

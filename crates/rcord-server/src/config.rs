@@ -1,6 +1,8 @@
 use crate::middleware::client_ip::TrustedProxies;
 use crate::middleware::security_headers::AllowedOrigins;
 use rcord_common::config::env_or;
+use rcord_proto::voice::constant_time_eq;
+use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
@@ -18,12 +20,15 @@ const URL_SECRET_MIN_BYTES: usize = 32;
 const URL_TTL_MIN_SECS: u64 = 60;
 const URL_TTL_MAX_SECS: u64 = 604_800;
 const CONTROL_HOST_MAX_CHARS: usize = 253;
+const METRICS_TOKEN_MIN_BYTES: usize = 32;
+const METRICS_TOKEN_MAX_BYTES: usize = 512;
 
 pub const DEFAULT_GATEWAY_HEARTBEAT_MS: u64 = 45_000;
 pub const DEFAULT_GATEWAY_EVENT_BUFFER: usize = 1_024;
 pub const DEFAULT_ATTACHMENT_URL_TTL_SECS: u64 = 3_600;
 pub const DEFAULT_VOICE_CONTROL_ADDR: &str = "127.0.0.1:50001";
 pub const UI_INDEX_FILE: &str = "index.html";
+pub const METRICS_TOKEN_VAR: &str = "RCORD_METRICS_TOKEN";
 
 #[derive(Clone)]
 pub struct Config {
@@ -120,11 +125,40 @@ pub fn parse_voice_control_addr(raw: &str) -> anyhow::Result<Option<String>> {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct MetricsToken(String);
+
+impl MetricsToken {
+    pub fn parse(raw: &str) -> anyhow::Result<Option<Self>> {
+        let token = raw.trim();
+        if token.is_empty() {
+            return Ok(None);
+        }
+        anyhow::ensure!(
+            (METRICS_TOKEN_MIN_BYTES..=METRICS_TOKEN_MAX_BYTES).contains(&token.len())
+                && token.bytes().all(|byte| byte.is_ascii_graphic()),
+            "{METRICS_TOKEN_VAR} must be empty or {METRICS_TOKEN_MIN_BYTES} to {METRICS_TOKEN_MAX_BYTES} printable ASCII characters"
+        );
+        Ok(Some(Self(token.to_string())))
+    }
+
+    pub fn matches(&self, candidate: &str) -> bool {
+        constant_time_eq(self.0.as_bytes(), candidate.as_bytes())
+    }
+}
+
+impl fmt::Debug for MetricsToken {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("MetricsToken([redacted])")
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HttpPolicy {
     pub allowed_origins: AllowedOrigins,
     pub trusted_proxies: TrustedProxies,
     pub ui_dir: Option<PathBuf>,
+    pub metrics_token: Option<MetricsToken>,
 }
 
 impl HttpPolicy {
@@ -133,6 +167,7 @@ impl HttpPolicy {
             allowed_origins: AllowedOrigins::parse(&env_or("RCORD_ALLOWED_ORIGINS", ""))?,
             trusted_proxies: TrustedProxies::parse(&env_or("RCORD_TRUSTED_PROXIES", ""))?,
             ui_dir: parse_ui_dir(&env_or("RCORD_UI_DIR", ""))?,
+            metrics_token: MetricsToken::parse(&env_or(METRICS_TOKEN_VAR, ""))?,
         })
     }
 }
@@ -310,6 +345,24 @@ mod tests {
         assert!(!policy
             .trusted_proxies
             .trusts("172.31.250.1".parse().expect("ip")));
+    }
+
+    #[test]
+    fn the_metrics_token_is_optional_long_and_never_printed() {
+        assert_eq!(MetricsToken::parse("").expect("unset"), None);
+        assert_eq!(MetricsToken::parse("   ").expect("blank"), None);
+        assert!(MetricsToken::parse("short").is_err());
+        assert!(MetricsToken::parse(&format!("{}\u{e9}", "a".repeat(40))).is_err());
+        assert!(MetricsToken::parse(&"a".repeat(METRICS_TOKEN_MAX_BYTES + 1)).is_err());
+        let raw = "0123456789abcdef0123456789abcdef";
+        let token = MetricsToken::parse(&format!(" {raw} "))
+            .expect("parsed")
+            .expect("set");
+        assert!(token.matches(raw));
+        assert!(!token.matches("0123456789abcdef0123456789abcdee"));
+        assert!(!token.matches(""));
+        assert!(!format!("{token:?}").contains(raw));
+        assert_eq!(HttpPolicy::default().metrics_token, None);
     }
 
     #[test]

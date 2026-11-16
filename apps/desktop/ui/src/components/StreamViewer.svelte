@@ -33,8 +33,11 @@
   };
   const SOURCE_LABELS: Record<VideoSource, string> = { screen: "écran", camera: "caméra" };
   const RELAY_NOTE = "Ce flux passe par le serveur : une seule qualité est disponible";
+  const CONTROLS_IDLE_MS = 3000;
+  const TOUCH_QUERY = "(hover: none)";
 
   let stats = $state<Record<string, VideoStats | null>>({});
+  let idleTiles = $state<Record<string, boolean>>({});
 
   const watchedCount = $derived($app.watching.length);
   const focusedKey = $derived.by((): string | null => {
@@ -98,6 +101,48 @@
       destroy: () => {
         node.removeEventListener("dblclick", enlarge);
         node.srcObject = null;
+      },
+    };
+  }
+
+  function markIdle(key: string, value: boolean): void {
+    if ((idleTiles[key] ?? false) !== value) {
+      idleTiles = { ...idleTiles, [key]: value };
+    }
+  }
+
+  function idleControls(node: HTMLElement, key: string) {
+    const touch = window.matchMedia(TOUCH_QUERY);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const halt = (): void => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+    const wake = (): void => {
+      halt();
+      markIdle(key, false);
+      if (touch.matches) {
+        timer = setTimeout(() => {
+          timer = null;
+          markIdle(key, true);
+        }, CONTROLS_IDLE_MS);
+      }
+    };
+    const events = ["pointerdown", "focusin", "keydown"] as const;
+    for (const name of events) {
+      node.addEventListener(name, wake);
+    }
+    touch.addEventListener("change", wake);
+    wake();
+    return {
+      destroy: () => {
+        halt();
+        for (const name of events) {
+          node.removeEventListener(name, wake);
+        }
+        touch.removeEventListener("change", wake);
       },
     };
   }
@@ -249,6 +294,8 @@
           <article
             class="tile"
             class:main
+            use:idleControls={key}
+            data-idle={idleTiles[key] === true ? "true" : undefined}
             data-testid="stream-tile"
             data-user-id={entry.userId}
             data-source={entry.source}
@@ -724,6 +771,13 @@
       position: static;
       padding: 4px;
       background-image: none;
+    }
+    .tile[data-idle="true"] .bar {
+      opacity: 0;
+    }
+    .tile[data-idle="true"] .bar > select,
+    .tile[data-idle="true"] .bar > button {
+      pointer-events: none;
     }
   }
   @media (max-width: 767px) {

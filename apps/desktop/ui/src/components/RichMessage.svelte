@@ -1527,5 +1527,16 @@
       min-height: 44px;
       padding: 2px 12px;
     }
+    button.mention {
+      position: relative;
+      min-width: 0;
+      min-height: 0;
+      vertical-align: baseline;
+    }
+    button.mention::after {
+      position: absolute;
+      inset: -11px -3px;
+      content: "";
+    }
   }
 </style>

@@ -14,6 +14,7 @@
   let totpCode = $state("");
   let totpInput = $state<HTMLInputElement | null>(null);
   let busy = $state(false);
+  let intent = $state<"login" | "register">("login");
   let instanceTimer: ReturnType<typeof setTimeout> | null = null;
 
   const INSTANCE_DELAY_MS = 400;
@@ -77,9 +78,18 @@
     totpCode = "";
   }
 
+  function aim(next: "login" | "register"): void {
+    intent = next;
+  }
+
   function onSubmit(event: SubmitEvent): void {
     event.preventDefault();
-    void submit("login");
+    const submitter = event.submitter;
+    const registering =
+      registration !== "closed" &&
+      submitter instanceof HTMLButtonElement &&
+      submitter.value === "register";
+    void submit(registering ? "register" : "login");
   }
 </script>
 
@@ -120,8 +130,11 @@
         <input
           class="ui-field"
           type="text"
+          name="username"
           bind:value={username}
           autocomplete="username"
+          autocapitalize="off"
+          spellcheck="false"
           required
           data-testid="login-username"
           oninput={forgetChallenge}
@@ -132,10 +145,12 @@
         <input
           class="ui-field"
           type="password"
+          name="password"
           bind:value={password}
-          autocomplete="current-password"
+          autocomplete={intent === "register" ? "new-password" : "current-password"}
           required
           data-testid="login-password"
+          onfocus={() => (intent = "login")}
         />
       </label>
       {#if mfaChallenge !== null}
@@ -144,6 +159,7 @@
           <input
             class="ui-field"
             type="text"
+            name="one-time-code"
             bind:value={totpCode}
             bind:this={totpInput}
             autocomplete="one-time-code"
@@ -173,14 +189,29 @@
         </label>
       {/if}
       <div class="actions">
-        <button type="submit" class="button-primary" disabled={busy} data-testid="login-submit">Connexion</button>
+        <button
+          type="submit"
+          name="intent"
+          value="login"
+          class="button-primary"
+          disabled={busy}
+          data-testid="login-submit"
+          onpointerdown={() => aim("login")}
+          onfocus={() => aim("login")}
+        >
+          Connexion
+        </button>
         {#if registration !== "closed"}
           <button
-            type="button"
+            type="submit"
+            name="intent"
+            value="register"
+            formnovalidate
             class="button-quiet"
             disabled={busy || username.trim() === "" || password === ""}
             data-testid="register-submit"
-            onclick={() => void submit("register")}
+            onpointerdown={() => aim("register")}
+            onfocus={() => aim("register")}
           >
             Inscription
           </button>

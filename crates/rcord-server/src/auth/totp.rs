@@ -11,6 +11,10 @@ const BACKUP_CODE_CHARS: usize = 16;
 const BACKUP_GROUP_CHARS: usize = 4;
 const ALLOWED_DRIFT_STEPS: u64 = 1;
 const SECRET_MAX_CHARS: usize = 128;
+const CODE_INPUT_MAX_CHARS: usize = 64;
+const CODE_DASHES: [char; 7] = [
+    '-', '\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}', '\u{2014}', '\u{2212}',
+];
 
 pub fn base32_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(5) * 8);
@@ -82,17 +86,34 @@ pub fn code_for_step(key: &[u8], step: u64) -> String {
     format!("{:0width$}", hotp(key, step), width = TOTP_DIGITS as usize)
 }
 
+pub fn is_code_separator(c: char) -> bool {
+    c.is_whitespace() || CODE_DASHES.contains(&c)
+}
+
+fn compact(code: &str) -> Option<String> {
+    if code.chars().count() > CODE_INPUT_MAX_CHARS {
+        return None;
+    }
+    Some(code.chars().filter(|c| !is_code_separator(*c)).collect())
+}
+
+pub fn normalize_totp_code(code: &str) -> Option<String> {
+    let compacted = compact(code)?;
+    let valid = compacted.len() == TOTP_DIGITS as usize
+        && compacted.bytes().all(|byte| byte.is_ascii_digit());
+    valid.then_some(compacted)
+}
+
 pub fn is_totp_code(code: &str) -> bool {
-    let code = code.trim();
-    code.len() == TOTP_DIGITS as usize && code.bytes().all(|byte| byte.is_ascii_digit())
+    normalize_totp_code(code).is_some()
 }
 
 pub fn verify(secret: &str, code: &str, unix_secs: u64) -> Option<u64> {
-    if secret.len() > SECRET_MAX_CHARS || !is_totp_code(code) {
+    if secret.len() > SECRET_MAX_CHARS {
         return None;
     }
+    let code = normalize_totp_code(code)?;
     let key = base32_decode(secret).filter(|key| !key.is_empty())?;
-    let code = code.trim();
     let current = step_of(unix_secs);
     let mut matched = None;
     for step in current.saturating_sub(ALLOWED_DRIFT_STEPS)..=current + ALLOWED_DRIFT_STEPS {
@@ -143,11 +164,7 @@ pub fn generate_backup_codes() -> Vec<String> {
 }
 
 pub fn normalize_backup_code(code: &str) -> Option<String> {
-    let normalized: String = code
-        .chars()
-        .filter(|c| !matches!(c, '-' | ' '))
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
+    let normalized = compact(code)?.to_ascii_lowercase();
     let valid = normalized.len() == BACKUP_CODE_CHARS
         && normalized
             .bytes()
@@ -194,6 +211,15 @@ mod tests {
         assert_eq!(secret, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
         assert_eq!(verify(&secret, "287082", 59), Some(1));
         assert_eq!(verify(&secret, " 287082 ", 59), Some(1));
+        assert_eq!(verify(&secret, "287 082", 59), Some(1));
+        assert_eq!(verify(&secret, "287-082", 59), Some(1));
+        assert_eq!(verify(&secret, "2 8 7\t0\u{a0}8\u{2013}2", 59), Some(1));
+        assert_eq!(verify(&secret, "287 0820", 59), None);
+        assert_eq!(verify(&secret, "287.082", 59), None);
+        assert_eq!(
+            verify(&secret, &format!("287082{}", " ".repeat(80)), 59),
+            None
+        );
         assert_eq!(verify(&secret, "287082", 89), Some(1));
         assert_eq!(verify(&secret, "287082", 30), Some(1));
         assert_eq!(verify(&secret, "287082", 0), Some(1));
@@ -262,7 +288,16 @@ mod tests {
         assert_eq!(normalize_backup_code("abcd-efgh-ijkl-mno"), None);
         assert_eq!(normalize_backup_code("abcd-efgh-ijkl-mno1"), None);
         assert_eq!(normalize_backup_code("123456"), None);
+        assert_eq!(
+            normalize_backup_code(" ABCD efgh\u{2013}ijkl\u{a0}mnop "),
+            Some("abcdefghijklmnop".to_string())
+        );
+        assert_eq!(normalize_backup_code("abcd_efgh_ijkl_mnop"), None);
         assert!(is_totp_code("012345"));
+        assert!(is_totp_code("012 345"));
+        assert!(is_totp_code("01-23-45"));
         assert!(!is_totp_code("01234"));
+        assert_eq!(normalize_totp_code(" 12 34 56 ").as_deref(), Some("123456"));
+        assert_eq!(normalize_totp_code("12a456"), None);
     }
 }

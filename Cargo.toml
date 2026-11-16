@@ -26,6 +26,7 @@ rcord-common = { path = "crates/rcord-common" }
 rcord-db = { path = "crates/rcord-db" }
 rcord-client-core = { path = "crates/rcord-client-core" }
 
+aes-gcm = "0.11"
 anyhow = "1"
 argon2 = "0.5"
 axum = { version = "0.8", features = ["ws", "multipart", "macros"] }
@@ -36,6 +37,7 @@ clap = { version = "4", features = ["derive", "env"] }
 futures-util = "0.3"
 gif = "0.14"
 hex = "0.4"
+hkdf = "0.12"
 hmac = "0.12"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 metrics = "0.24"
@@ -65,7 +67,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 [profile.release]
 lto = "thin"
 codegen-units = 1
-strip = true
+strip = "symbols"
 
 [profile.release-pi]
 inherits = "release"

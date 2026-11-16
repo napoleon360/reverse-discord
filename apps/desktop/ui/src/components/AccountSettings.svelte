@@ -189,6 +189,11 @@
     deleteError = null;
   }
 
+  function submitDelete(event: SubmitEvent): void {
+    event.preventDefault();
+    requestDelete();
+  }
+
   async function confirmDelete(): Promise<void> {
     if (deleteBusy) {
       return;
@@ -395,11 +400,13 @@
       <form onsubmit={submitPassword}>
         <fieldset class="ui-section" disabled={passwordBusy}>
           <legend>Mot de passe</legend>
+          <input type="text" name="username" autocomplete="username" value={user?.username ?? ""} readonly hidden />
           <label class="ui-form-label">
             Mot de passe actuel
             <input
               class="ui-field"
               type="password"
+              name="current-password"
               bind:value={currentPassword}
               autocomplete="current-password"
               required
@@ -411,6 +418,7 @@
             <input
               class="ui-field"
               type="password"
+              name="new-password"
               bind:value={newPassword}
               autocomplete="new-password"
               maxlength={PASSWORD_MAX}
@@ -433,47 +441,51 @@
         </fieldset>
       </form>
 
-      <fieldset class="ui-section danger-zone" disabled={deleteBusy}>
-        <legend>Supprimer le compte</legend>
-        <p class="ui-alert warning">
-          Votre profil est anonymisé, vos sessions sont fermées et vos fichiers effacés. Transférez ou
-          supprimez d'abord les serveurs dont vous êtes propriétaire.
-        </p>
-        <label class="ui-form-label">
-          Mot de passe
-          <input
-            class="ui-field"
-            type="password"
-            bind:value={deletePassword}
-            autocomplete="current-password"
-            data-testid="delete-password"
-          />
-        </label>
-        {#if deleteError}
-          <p class="ui-alert danger" role="alert" data-testid="delete-error">{deleteError}</p>
-        {/if}
-        <div class="ui-actions">
-          {#if confirmingDelete}
-            <p class="ui-alert danger confirm" role="alert">
-              Cette action est définitive. Confirmer la suppression ?
-            </p>
-            <button
-              type="button"
-              class="button-danger"
-              data-testid="delete-confirm"
-              onclick={() => void confirmDelete()}
-            >
-              {deleteBusy ? "Suppression…" : "Oui, supprimer mon compte"}
-            </button>
-            <button type="button" class="button-quiet" onclick={cancelDelete}>Annuler</button>
-          {:else}
-            <button type="button" class="button-danger" data-testid="delete-account" onclick={requestDelete}>
-              <Icon name="trash" size={16} />
-              Supprimer mon compte
-            </button>
+      <form onsubmit={submitDelete}>
+        <fieldset class="ui-section danger-zone" disabled={deleteBusy}>
+          <legend>Supprimer le compte</legend>
+          <p class="ui-alert warning">
+            Votre profil est anonymisé, vos sessions sont fermées et vos fichiers effacés. Transférez ou
+            supprimez d'abord les serveurs dont vous êtes propriétaire.
+          </p>
+          <input type="text" name="username" autocomplete="username" value={user?.username ?? ""} readonly hidden />
+          <label class="ui-form-label">
+            Mot de passe
+            <input
+              class="ui-field"
+              type="password"
+              name="password"
+              bind:value={deletePassword}
+              autocomplete="current-password"
+              data-testid="delete-password"
+            />
+          </label>
+          {#if deleteError}
+            <p class="ui-alert danger" role="alert" data-testid="delete-error">{deleteError}</p>
           {/if}
-        </div>
-      </fieldset>
+          <div class="ui-actions">
+            {#if confirmingDelete}
+              <p class="ui-alert danger confirm" role="alert">
+                Cette action est définitive. Confirmer la suppression ?
+              </p>
+              <button
+                type="button"
+                class="button-danger"
+                data-testid="delete-confirm"
+                onclick={() => void confirmDelete()}
+              >
+                {deleteBusy ? "Suppression…" : "Oui, supprimer mon compte"}
+              </button>
+              <button type="button" class="button-quiet" onclick={cancelDelete}>Annuler</button>
+            {:else}
+              <button type="submit" class="button-danger" data-testid="delete-account">
+                <Icon name="trash" size={16} />
+                Supprimer mon compte
+              </button>
+            {/if}
+          </div>
+        </fieldset>
+      </form>
     </div>
 
     <div

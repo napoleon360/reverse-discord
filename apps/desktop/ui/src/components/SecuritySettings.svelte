@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import type { SessionInfo, TotpSetup } from "../lib/api";
   import { saveBlob } from "../lib/download";
-  import { formatDate } from "../lib/format";
+  import { compactCode, formatDate } from "../lib/format";
   import { qrMatrix, qrPath } from "../lib/qrcode";
   import type { QrPath } from "../lib/qrcode";
   import {
@@ -11,6 +11,7 @@
     enableTotp,
     exportAccountData,
     fetchSessions,
+    regenerateBackupCodes,
     revokeOtherSessions,
     revokeSession,
     setupTotp,
@@ -25,6 +26,7 @@
   let { onprivacy }: Props = $props();
 
   const TOTP_DIGITS = 6;
+  const BACKUP_COUNT = 8;
   const SECRET_GROUP = 4;
   const QR_PIXELS = 200;
   const BACKUP_FILENAME = "rcord-codes-de-secours.txt";
@@ -40,7 +42,10 @@
   let pending = $state<TotpSetup | null>(null);
   let enableCode = $state("");
   let backupCodes = $state<string[] | null>(null);
+  let backupOrigin = $state<"enabled" | "renewed">("enabled");
   let revokedOnEnable = $state(0);
+  let renewPassword = $state("");
+  let renewCode = $state("");
   let disablePassword = $state("");
   let disableCode = $state("");
   let exportBusy = $state(false);
@@ -171,7 +176,7 @@
       return;
     }
     failure = null;
-    const code = enableCode.replace(/\s+/g, "");
+    const code = compactCode(enableCode);
     if (code.length !== TOTP_DIGITS || !/^[0-9]+$/.test(code)) {
       fail("totp", `Saisissez le code à ${TOTP_DIGITS} chiffres affiché par votre application`);
       return;
@@ -185,6 +190,7 @@
       return;
     }
     backupCodes = outcome.value.backup_codes;
+    backupOrigin = "enabled";
     revokedOnEnable = outcome.value.revoked_sessions;
     pending = null;
     void refreshSessions();
@@ -197,7 +203,7 @@
     }
     failure = null;
     totpNotice = null;
-    const code = disableCode.trim();
+    const code = compactCode(disableCode);
     if (disablePassword === "" || code === "") {
       fail("totp", "Saisissez votre mot de passe et un code de vérification");
       return;
@@ -213,6 +219,34 @@
     disablePassword = "";
     backupCodes = null;
     totpNotice = "Double authentification désactivée";
+  }
+
+  async function confirmRenew(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (totpBusy) {
+      return;
+    }
+    failure = null;
+    totpNotice = null;
+    const code = compactCode(renewCode);
+    if (renewPassword === "" || code.length !== TOTP_DIGITS || !/^[0-9]+$/.test(code)) {
+      fail(
+        "totp",
+        `Saisissez votre mot de passe et le code à ${TOTP_DIGITS} chiffres de votre application`,
+      );
+      return;
+    }
+    totpBusy = true;
+    const outcome = await regenerateBackupCodes(renewPassword, code);
+    totpBusy = false;
+    renewCode = "";
+    if (!outcome.ok) {
+      fail("totp", outcome.error);
+      return;
+    }
+    renewPassword = "";
+    backupCodes = outcome.value;
+    backupOrigin = "renewed";
   }
 
   function downloadBackupCodes(): void {
@@ -338,9 +372,15 @@
 
     {#if backupCodes !== null}
       <div class="backup" data-testid="totp-backup">
-        <p class="ui-alert success" role="status" data-testid="totp-revoked-sessions">
-          Double authentification activée. {revokedSummary}
-        </p>
+        {#if backupOrigin === "renewed"}
+          <p class="ui-alert success" role="status" data-testid="totp-backup-renewed">
+            Nouveaux codes de secours générés : les anciens ne fonctionnent plus.
+          </p>
+        {:else}
+          <p class="ui-alert success" role="status" data-testid="totp-revoked-sessions">
+            Double authentification activée. {revokedSummary}
+          </p>
+        {/if}
         <p class="ui-alert warning">
           Notez ou téléchargez ces codes de secours maintenant : ils ne seront plus affichés. Chacun
           permet une seule connexion si vous perdez l'accès à votre application d'authentification.
@@ -365,11 +405,13 @@
             Protégez votre compte avec un code à {TOTP_DIGITS} chiffres généré par une application
             d'authentification (TOTP). Confirmez d'abord votre mot de passe.
           </p>
+          <input type="text" name="username" autocomplete="username" value={user?.username ?? ""} readonly hidden />
           <label class="ui-form-label">
             Mot de passe actuel
             <input
               class="ui-field"
               type="password"
+              name="password"
               bind:value={setupPassword}
               autocomplete="current-password"
               data-testid="totp-password"
@@ -414,8 +456,10 @@
             <input
               class="ui-field"
               type="text"
+              name="one-time-code"
               inputmode="numeric"
               autocomplete="one-time-code"
+              maxlength="64"
               bind:value={enableCode}
               data-testid="totp-code"
             />
@@ -436,11 +480,13 @@
           Pour désactiver la double authentification, confirmez votre mot de passe et saisissez un
           code de votre application ou l'un de vos codes de secours.
         </p>
+        <input type="text" name="username" autocomplete="username" value={user?.username ?? ""} readonly hidden />
         <label class="ui-form-label">
           Mot de passe actuel
           <input
             class="ui-field"
             type="password"
+            name="password"
             bind:value={disablePassword}
             autocomplete="current-password"
             data-testid="totp-disable-password"
@@ -451,14 +497,54 @@
           <input
             class="ui-field"
             type="text"
+            name="one-time-code"
             bind:value={disableCode}
             autocomplete="one-time-code"
+            autocapitalize="off"
+            spellcheck="false"
+            maxlength="64"
             data-testid="totp-disable-code"
           />
         </label>
         <div class="ui-actions">
           <button type="submit" class="button-danger" data-testid="totp-disable">
             {totpBusy ? "Désactivation…" : "Désactiver"}
+          </button>
+        </div>
+      </form>
+      <form onsubmit={confirmRenew} data-testid="totp-renew-form">
+        <p class="ui-hint">
+          Codes de secours perdus ou presque épuisés ? Générez-en {BACKUP_COUNT} nouveaux : les anciens
+          cessent aussitôt de fonctionner. Il faut votre mot de passe et un code de votre application.
+        </p>
+        <input type="text" name="username" autocomplete="username" value={user?.username ?? ""} readonly hidden />
+        <label class="ui-form-label">
+          Mot de passe actuel
+          <input
+            class="ui-field"
+            type="password"
+            name="password"
+            bind:value={renewPassword}
+            autocomplete="current-password"
+            data-testid="totp-renew-password"
+          />
+        </label>
+        <label class="ui-form-label">
+          Code à {TOTP_DIGITS} chiffres de l'application
+          <input
+            class="ui-field"
+            type="text"
+            name="one-time-code"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            maxlength="64"
+            bind:value={renewCode}
+            data-testid="totp-renew-code"
+          />
+        </label>
+        <div class="ui-actions">
+          <button type="submit" class="button-quiet" data-testid="totp-backup-regenerate">
+            {totpBusy ? "Génération…" : "Régénérer les codes de secours"}
           </button>
         </div>
       </form>

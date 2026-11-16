@@ -22,6 +22,7 @@
   import PendingMessages from "./PendingMessages.svelte";
 
   const BOTTOM_SLACK = 48;
+  const SEPARATOR_GAP = 12;
   const OVERLAYS = '[aria-modal="true"], #server-panel';
 
   let viewport = $state<HTMLDivElement | undefined>(undefined);
@@ -121,6 +122,18 @@
     atBottom = remaining < BOTTOM_SLACK;
   }
 
+  function revealSeparator(separator: HTMLElement): void {
+    if (viewport === undefined) {
+      return;
+    }
+    const origin = viewport.getBoundingClientRect().top - viewport.scrollTop;
+    const offset = separator.getBoundingClientRect().top - origin;
+    const welcomed = viewport.querySelector(".start") !== null;
+    viewport.scrollTop =
+      welcomed && offset < viewport.clientHeight / 2 ? 0 : Math.max(0, offset - SEPARATOR_GAP);
+    measure();
+  }
+
   function scrollToBottom(): void {
     if (viewport !== undefined) {
       viewport.scrollTop = viewport.scrollHeight;
@@ -211,10 +224,9 @@
       positioned = true;
       lastMessageId = newest.id;
       void tick().then(() => {
-        const separator = viewport?.querySelector(".separator");
+        const separator = viewport?.querySelector<HTMLElement>(".separator");
         if (separator) {
-          separator.scrollIntoView({ block: "start" });
-          measure();
+          revealSeparator(separator);
         } else {
           scrollToBottom();
         }

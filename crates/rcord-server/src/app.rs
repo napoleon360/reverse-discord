@@ -1,4 +1,5 @@
 use crate::api;
+use crate::auth::vault::{TotpVault, TOTP_SECRET_VAR};
 use crate::config::{Config, HttpPolicy, UI_INDEX_FILE};
 use crate::gateway;
 use crate::maintenance;
@@ -6,7 +7,7 @@ use crate::metrics;
 use crate::middleware;
 use crate::state::AppState;
 use axum::extract::Request;
-use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY};
+use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Response};
@@ -31,11 +32,29 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     }
 
     let http = Arc::new(HttpPolicy::from_env()?);
+    let vault = Arc::new(TotpVault::from_env(&config.voice_token_secret)?);
+    if !vault.seals() {
+        warn!("neither {TOTP_SECRET_VAR} nor RCORD_VOICE_TOKEN_SECRET is set: two-factor secrets are stored in clear");
+    }
     let db = Db::connect(&config.database_url).await?;
+    let resealed = vault.reseal_stored(&db.pool).await?;
+    if resealed.sealed > 0 {
+        info!(
+            sealed = resealed.sealed,
+            "two-factor secrets encrypted at rest"
+        );
+    }
+    if resealed.unreadable > 0 {
+        warn!(
+            unreadable = resealed.unreadable,
+            "two-factor secrets cannot be decrypted with the configured keys: those accounts sign in with a backup code or after an administrator reset"
+        );
+    }
     let initial_admin = std::env::var(maintenance::INITIAL_ADMIN_VAR).ok();
     maintenance::promote_initial_admin(&db.pool, initial_admin.as_deref()).await?;
     let mut state = AppState::new(db, config.clone());
     state.http = http;
+    state.totp_vault = vault;
     tokio::spawn(gateway::voice_state::sweep_orphans(state.clone()));
     tokio::spawn(maintenance::run_periodic(state.clone()));
     let app = router(state);
@@ -66,7 +85,17 @@ fn api_routes() -> Router<AppState> {
         .route(RELAY_PATH, get(gateway::relay::ws_handler))
 }
 
-pub const UI_CONTENT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+pub const UI_CONTENT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+pub const UI_STATIC_FILES: [(&str, &str, &str); 4] = [
+    (
+        "/manifest.webmanifest",
+        "application/manifest+json",
+        "no-cache",
+    ),
+    ("/sw.js", "text/javascript; charset=utf-8", "no-cache"),
+    ("/favicon.ico", "image/x-icon", "public, max-age=86400"),
+    ("/favicon.svg", "image/svg+xml", "public, max-age=86400"),
+];
 pub const UI_SAME_ORIGIN_META: &str = "<meta name=\"rcord-api\" content=\"same-origin\" />";
 
 pub fn same_origin_page(page: &str) -> String {
@@ -90,6 +119,20 @@ async fn ui_index(index: &Path) -> Response {
     }
 }
 
+async fn ui_static_file(file: &Path, content_type: &'static str, cache: &'static str) -> Response {
+    match tokio::fs::read(file).await {
+        Ok(bytes) => (
+            [
+                (CONTENT_TYPE, HeaderValue::from_static(content_type)),
+                (CACHE_CONTROL, HeaderValue::from_static(cache)),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn ui_headers(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     response.headers_mut().insert(
@@ -110,12 +153,23 @@ fn ui_routes(directory: PathBuf) -> Router {
             ui_index(&index).await
         }
     };
+    let mut router = Router::new()
+        .route("/", get(page.clone()))
+        .route("/index.html", get(page.clone()));
+    for (path, content_type, cache) in UI_STATIC_FILES {
+        let file = directory.join(path.trim_start_matches('/'));
+        router = router.route(
+            path,
+            get(move || {
+                let file = file.clone();
+                async move { ui_static_file(&file, content_type, cache).await }
+            }),
+        );
+    }
     let files = ServeDir::new(directory)
         .append_index_html_on_directories(false)
-        .fallback(get(page.clone()));
-    Router::new()
-        .route("/", get(page.clone()))
-        .route("/index.html", get(page))
+        .fallback(get(page));
+    router
         .fallback_service(files)
         .layer(axum::middleware::from_fn(ui_headers))
 }

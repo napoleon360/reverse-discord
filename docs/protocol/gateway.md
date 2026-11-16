@@ -93,7 +93,7 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `MESSAGE_CREATE` | membres qui voient le salon | le message complet : `id`, `channel_id`, `guild_id`, `author_id`, `content` (forme canonique), `reply_to`, `attachments` (avec leurs URL signées), `mentions` (utilisateurs), `mention_roles`, `mention_everyone` |
 | `MESSAGE_UPDATE` | membres qui voient le salon | `id`, `channel_id`, `guild_id`, `content`, `mentions`, `mention_roles`, `mention_everyone` |
 | `MESSAGE_DELETE` | membres qui voient le salon | `id`, `channel_id`, `guild_id` |
-| `MESSAGE_DELETE_BULK` | membres qui voient le salon | `ids` (messages supprimés), `channel_id`, `guild_id` ; émis par la suppression en masse et par la purge d’un bannissement, un par salon touché |
+| `MESSAGE_DELETE_BULK` | membres qui voient le salon ; destinataires pour un message privé | `ids` (messages supprimés), `channel_id`, `guild_id` ; émis par la suppression en masse, par la purge d’un bannissement et, depuis J9, par la purge des durées de conservation, un par salon touché (au plus 500 identifiants par événement). Pour des messages privés expirés, la charge est `{ ids, dm_id }` sans `channel_id` ni `guild_id`, envoyée aux destinataires de la conversation |
 | `TYPING_START` | membres qui voient le salon ; dans un message privé, les autres destinataires | `channel_id`, `guild_id` (`null` pour un message privé), `user_id` |
 | `MESSAGE_ACK` | toutes les connexions de l’utilisateur qui vient de marquer un salon ou un message privé comme lu | un état de lecture : `channel_id`, `guild_id`, `last_read_message_id`, `last_message_id`, `mention_count`, `unread_count` |
 | `PRESENCE_UPDATE` | guilde, amis | `user_id`, `guild_id` (`null` pour un ami), `status` |

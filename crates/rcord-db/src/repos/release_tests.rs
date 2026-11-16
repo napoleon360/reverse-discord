@@ -2,7 +2,7 @@ use super::{export, instance, retention, users};
 use crate::Db;
 use rcord_proto::admin::InstanceSettings;
 use rcord_proto::gateway::PresenceStatus;
-use rcord_proto::ids::{SessionId, UserId};
+use rcord_proto::ids::{ChannelId, GuildId, MessageId, SessionId, UserId};
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
@@ -370,6 +370,41 @@ async fn retention_removes_only_what_is_older_than_the_window() {
             .expect("second pass"),
         0
     );
+}
+
+#[tokio::test]
+async fn expired_messages_are_listed_by_channel_and_conversation() {
+    let pool = history().await;
+    sqlx::query(
+        "INSERT INTO messages (id, channel_id, author_id, content, deleted, created_at)
+         VALUES (504, 110, 1, 'déjà effacé', 1, '2019-03-06 10:00:00')",
+    )
+    .execute(&pool)
+    .await
+    .expect("soft-deleted message");
+    let expired = retention::expire_messages_listed(&pool, 30)
+        .await
+        .expect("old messages");
+    assert_eq!(expired.removed, 4);
+    assert_eq!(
+        expired.channels,
+        [(
+            GuildId::from_u64(100),
+            ChannelId::from_u64(110),
+            vec![MessageId::from_u64(500), MessageId::from_u64(501)]
+        )]
+    );
+    assert_eq!(
+        expired.dms,
+        [(ChannelId::from_u64(300), vec![MessageId::from_u64(600)])]
+    );
+    assert_eq!(expired.announced(), 3);
+    assert_eq!(count(&pool, "SELECT COUNT(*) FROM messages").await, 2);
+    assert_eq!(count(&pool, "SELECT COUNT(*) FROM dm_messages").await, 1);
+    let again = retention::expire_messages_listed(&pool, 30)
+        .await
+        .expect("second pass");
+    assert_eq!(again, retention::ExpiredMessages::default());
 }
 
 #[tokio::test]

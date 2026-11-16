@@ -715,11 +715,12 @@
         type="button"
         class="button-quiet ui-compact"
         data-testid="admin-refresh"
+        title="Actualiser"
         disabled={refreshing}
         onclick={() => void refreshAll()}
       >
         <Icon name="refresh" size={14} />
-        {refreshing ? "Actualisation…" : "Actualiser"}
+        <span class="refresh-label">{refreshing ? "Actualisation…" : "Actualiser"}</span>
       </button>
       <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={onclose}>
         <Icon name="close" size={18} />
@@ -1523,6 +1524,24 @@
     }
     section {
       padding: 12px;
+    }
+    .panel .ui-dialog-mark {
+      display: none;
+    }
+    .panel .ui-dialog-title,
+    .panel .ui-dialog-subtitle {
+      overflow: visible;
+      text-overflow: clip;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .refresh-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
     }
   }
   .actions {

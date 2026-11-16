@@ -3,6 +3,7 @@ import type { Id, User } from "./api";
 import { safeHttpUrl } from "./markdown";
 
 const RCORD_EPOCH_MS = 1_767_225_600_000n;
+const CODE_SEPARATORS = /[\s\u2010-\u2014\u2212-]+/g;
 const AVATAR_TONES: ReadonlyArray<readonly [number, number]> = [
   [210, 45],
   [265, 45],
@@ -13,6 +14,10 @@ const AVATAR_TONES: ReadonlyArray<readonly [number, number]> = [
   [185, 33],
   [290, 45],
 ];
+
+export function compactCode(code: string): string {
+  return code.replace(CODE_SEPARATORS, "");
+}
 
 export function snowflakeDate(id: Id): Date | null {
   if (!/^\d+$/.test(id)) {

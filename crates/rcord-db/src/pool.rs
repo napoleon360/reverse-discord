@@ -7,7 +7,30 @@ use std::str::FromStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const BACKUP_DIR: &str = "backups";
-const MMAP_BYTES: &str = "134217728";
+pub const MMAP_VAR: &str = "RCORD_DB_MMAP_MB";
+pub const DEFAULT_MMAP_MB: u64 = 128;
+const MMAP_MAX_MB: u64 = 16_384;
+const MEBIBYTE: u64 = 1_048_576;
+
+pub fn parse_mmap_mb(raw: &str) -> anyhow::Result<u64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(DEFAULT_MMAP_MB);
+    }
+    let megabytes: u64 = trimmed
+        .parse()
+        .with_context(|| format!("{MMAP_VAR} must be a whole number of MiB, got {trimmed:?}"))?;
+    anyhow::ensure!(
+        megabytes <= MMAP_MAX_MB,
+        "{MMAP_VAR} must be between 0 and {MMAP_MAX_MB} MiB, got {megabytes}"
+    );
+    Ok(megabytes)
+}
+
+pub fn mmap_bytes_from_env() -> anyhow::Result<u64> {
+    let raw = std::env::var(MMAP_VAR).unwrap_or_default();
+    Ok(parse_mmap_mb(&raw)? * MEBIBYTE)
+}
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -90,6 +113,10 @@ async fn backup_before_migrating(
 
 impl Db {
     pub async fn connect(url: &str) -> anyhow::Result<Self> {
+        Self::connect_with_mmap(url, mmap_bytes_from_env()?).await
+    }
+
+    pub async fn connect_with_mmap(url: &str, mmap_bytes: u64) -> anyhow::Result<Self> {
         let options = SqliteConnectOptions::from_str(url)
             .with_context(|| format!("invalid DATABASE_URL: {url}"))?
             .create_if_missing(true)
@@ -98,7 +125,7 @@ impl Db {
             .busy_timeout(Duration::from_secs(5))
             .foreign_keys(true)
             .pragma("wal_autocheckpoint", "1000")
-            .pragma("mmap_size", MMAP_BYTES);
+            .pragma("mmap_size", mmap_bytes.to_string());
         let database = options.get_filename().to_path_buf();
         let persistent = !in_memory(url, &database);
 
@@ -120,5 +147,101 @@ impl Db {
             .with_context(|| format!("invalid DATABASE_URL: {url}"))?;
         let database = options.get_filename().to_path_buf();
         Ok((!in_memory(url, &database)).then_some(database))
+    }
+
+    pub async fn shrink_memory(&self) -> sqlx::Result<usize> {
+        let mut idle = Vec::new();
+        while let Some(connection) = self.pool.try_acquire() {
+            idle.push(connection);
+        }
+        for connection in &mut idle {
+            sqlx::query("PRAGMA shrink_memory")
+                .execute(&mut **connection)
+                .await?;
+        }
+        Ok(idle.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_memory_map_size_is_read_in_mebibytes() {
+        assert_eq!(parse_mmap_mb("").expect("default"), DEFAULT_MMAP_MB);
+        assert_eq!(parse_mmap_mb("  ").expect("blank"), DEFAULT_MMAP_MB);
+        assert_eq!(parse_mmap_mb("0").expect("disabled"), 0);
+        assert_eq!(parse_mmap_mb(" 64 ").expect("trimmed"), 64);
+        assert_eq!(parse_mmap_mb("16384").expect("largest"), MMAP_MAX_MB);
+        for invalid in ["16385", "-1", "1.5", "128M", "beaucoup"] {
+            assert!(parse_mmap_mb(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    async fn settle_idle(db: &Db, wanted: usize) {
+        for _ in 0..200 {
+            if db.pool.num_idle() >= wanted {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!(
+            "{wanted} idle connections expected, {} found",
+            db.pool.num_idle()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_mapping_applies_to_every_connection_and_idle_ones_shrink() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or_default();
+        let directory =
+            std::env::temp_dir().join(format!("rcord-pool-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("scratch directory");
+        let url = format!(
+            "sqlite://{}?mode=rwc",
+            directory
+                .join("rcord.db")
+                .to_string_lossy()
+                .replace('\\', "/")
+        );
+        let db = Db::connect_with_mmap(&url, 64 * MEBIBYTE)
+            .await
+            .expect("database");
+        let mut busy = Vec::new();
+        for _ in 0..3 {
+            busy.push(db.pool.acquire().await.expect("connection"));
+        }
+        for connection in &mut busy {
+            let (mapped,) = sqlx::query_as::<_, (i64,)>("PRAGMA mmap_size")
+                .fetch_one(&mut **connection)
+                .await
+                .expect("mmap_size");
+            assert_eq!(mapped, (64 * MEBIBYTE) as i64);
+        }
+        let held = busy.pop().expect("held connection");
+        drop(busy);
+        settle_idle(&db, 2).await;
+        let shrunk = db.shrink_memory().await.expect("shrink");
+        assert!(shrunk >= 2, "{shrunk}");
+        drop(held);
+        settle_idle(&db, 3).await;
+        assert!(db.shrink_memory().await.expect("shrink again") >= 3);
+        let (users,) = sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM users")
+            .fetch_one(&db.pool)
+            .await
+            .expect("still usable");
+        assert_eq!(users, 0);
+        db.pool.close().await;
+        for _ in 0..50 {
+            if std::fs::remove_dir_all(&directory).is_ok() || !directory.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!directory.exists());
     }
 }

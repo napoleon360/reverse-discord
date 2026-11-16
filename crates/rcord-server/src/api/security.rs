@@ -14,8 +14,8 @@ use rcord_db::repos::{export, sessions, users};
 use rcord_proto::admin::RevokedSessions;
 use rcord_proto::ids::{SessionId, UserId};
 use rcord_proto::security::{
-    SessionInfo, TotpDisableRequest, TotpEnableRequest, TotpEnabled, TotpSetup, TotpSetupRequest,
-    TotpStatus,
+    SessionInfo, TotpBackupCodes, TotpBackupCodesRequest, TotpDisableRequest, TotpEnableRequest,
+    TotpEnabled, TotpSetup, TotpSetupRequest, TotpStatus,
 };
 use std::time::Duration;
 
@@ -37,11 +37,49 @@ pub fn routes() -> Router<AppState> {
         .route("/auth/totp/setup", post(setup_totp))
         .route("/auth/totp/enable", post(enable_totp))
         .route("/auth/totp/disable", post(disable_totp))
+        .route("/auth/totp/backup-codes", post(regenerate_backup_codes))
         .route("/users/@me/export", get(export_data))
 }
 
 fn already_enabled() -> AppError {
     AppError::BadRequest("two-factor authentication is already enabled".into())
+}
+
+fn not_enabled() -> AppError {
+    AppError::BadRequest("two-factor authentication is not enabled".into())
+}
+
+fn fresh_backup_codes() -> (Vec<String>, Vec<String>) {
+    let backup_codes = totp::generate_backup_codes();
+    let normalized = backup_codes
+        .iter()
+        .filter_map(|code| totp::normalize_backup_code(code))
+        .collect();
+    (backup_codes, normalized)
+}
+
+fn opened_secret(state: &AppState, user_id: UserId, totp_state: &TotpState) -> Option<String> {
+    let stored = totp_state.secret.as_deref()?;
+    let opened = state.totp_vault.open(user_id, stored);
+    if opened.is_none() {
+        tracing::warn!(%user_id, "the stored TOTP secret cannot be decrypted with the configured keys");
+    }
+    opened
+}
+
+async fn accept_totp_code(
+    state: &AppState,
+    user_id: UserId,
+    totp_state: &TotpState,
+    code: &str,
+) -> AppResult<bool> {
+    let Some(secret) = opened_secret(state, user_id, totp_state) else {
+        return Ok(false);
+    };
+    match totp::verify(&secret, code, AppState::now_secs()) {
+        Some(step) => Ok(security::claim_step(&state.db.pool, user_id, step as i64).await?),
+        None => Ok(false),
+    }
 }
 
 async fn totp_of(state: &AppState, user_id: UserId) -> AppResult<TotpState> {
@@ -61,13 +99,7 @@ async fn accept_second_factor(
         return Ok(false);
     }
     if totp::is_totp_code(code) {
-        let Some(secret) = totp_state.secret.as_deref() else {
-            return Ok(false);
-        };
-        return match totp::verify(secret, code, AppState::now_secs()) {
-            Some(step) => Ok(security::claim_step(&state.db.pool, user_id, step as i64).await?),
-            None => Ok(false),
-        };
+        return accept_totp_code(state, user_id, totp_state, code).await;
     }
     match totp::normalize_backup_code(code) {
         Some(normalized) => {
@@ -161,7 +193,8 @@ pub async fn setup_totp(
         .await?
         .ok_or(AppError::NotFound)?;
     let secret = totp::generate_secret();
-    if !security::set_pending_secret(&state.db.pool, user.id, &secret).await? {
+    let sealed = state.totp_vault.seal(user.id, &secret)?;
+    if !security::set_pending_secret(&state.db.pool, user.id, &sealed).await? {
         return Err(already_enabled());
     }
     let uri = totp::provisioning_uri(&secret, &profile.username);
@@ -183,16 +216,11 @@ pub async fn enable_totp(
     if current.enabled {
         return Err(already_enabled());
     }
-    let secret = current
-        .secret
+    let secret = opened_secret(&state, user.id, &current)
         .ok_or_else(|| AppError::BadRequest("call POST /auth/totp/setup before enabling".into()))?;
     let step =
         totp::verify(&secret, &body.code, AppState::now_secs()).ok_or(AppError::Forbidden)?;
-    let backup_codes = totp::generate_backup_codes();
-    let normalized: Vec<String> = backup_codes
-        .iter()
-        .filter_map(|code| totp::normalize_backup_code(code))
-        .collect();
+    let (backup_codes, normalized) = fresh_backup_codes();
     if !security::enable(&state.db.pool, user.id, step as i64, &normalized).await? {
         return Err(already_enabled());
     }
@@ -218,9 +246,7 @@ pub async fn disable_totp(
     )?;
     let current = totp_of(&state, user.id).await?;
     if !current.enabled {
-        return Err(AppError::BadRequest(
-            "two-factor authentication is not enabled".into(),
-        ));
+        return Err(not_enabled());
     }
     require_password(&state, user.id, body.password).await?;
     if !accept_second_factor(&state, user.id, &current, &body.code).await? {
@@ -230,6 +256,36 @@ pub async fn disable_totp(
     Ok(Json(TotpStatus {
         totp_enabled: false,
     }))
+}
+
+pub async fn regenerate_backup_codes(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<TotpBackupCodesRequest>,
+) -> AppResult<Json<TotpBackupCodes>> {
+    state.throttle(
+        &format!("totp-backup-codes:{}", user.id),
+        TOTP_LIMIT,
+        TOTP_WINDOW,
+    )?;
+    let current = totp_of(&state, user.id).await?;
+    if !current.enabled {
+        return Err(not_enabled());
+    }
+    if !totp::is_totp_code(&body.code) {
+        return Err(AppError::BadRequest(
+            "code: the 6 digits shown by the authenticator app".into(),
+        ));
+    }
+    require_password(&state, user.id, body.password).await?;
+    if !accept_totp_code(&state, user.id, &current, &body.code).await? {
+        return Err(AppError::Forbidden);
+    }
+    let (backup_codes, normalized) = fresh_backup_codes();
+    if !security::replace_backup_codes(&state.db.pool, user.id, &normalized).await? {
+        return Err(not_enabled());
+    }
+    Ok(Json(TotpBackupCodes { backup_codes }))
 }
 
 pub async fn export_data(State(state): State<AppState>, user: AuthUser) -> AppResult<Response> {

@@ -6,6 +6,7 @@ license.workspace = true
 description = "REST API + WebSocket gateway."
 
 [dependencies]
+aes-gcm.workspace = true
 anyhow.workspace = true
 argon2.workspace = true
 axum.workspace = true
@@ -13,6 +14,7 @@ chrono.workspace = true
 futures-util.workspace = true
 gif.workspace = true
 hex.workspace = true
+hkdf.workspace = true
 hmac.workspace = true
 image.workspace = true
 rand.workspace = true
@@ -22,6 +24,7 @@ rcord-proto.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha1.workspace = true
+sha2.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

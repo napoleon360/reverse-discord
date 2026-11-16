@@ -253,6 +253,12 @@ pub struct MessageDeleteBulkEvent {
     pub guild_id: GuildId,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DmMessageDeleteBulkEvent {
+    pub ids: Vec<MessageId>,
+    pub dm_id: ChannelId,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,6 +337,14 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&bulk).expect("bulk json"),
             json!({ "ids": ["8", "9"], "channel_id": "6", "guild_id": "2" })
+        );
+        let private = DmMessageDeleteBulkEvent {
+            ids: vec![MessageId::from_u64(10)],
+            dm_id: ChannelId::from_u64(11),
+        };
+        assert_eq!(
+            serde_json::to_value(&private).expect("private bulk json"),
+            json!({ "ids": ["10"], "dm_id": "11" })
         );
     }
 }
