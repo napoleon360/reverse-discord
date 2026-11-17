@@ -7,6 +7,8 @@ import type {
   VideoSource,
 } from "./api";
 import type { RelaySession } from "./relay/session";
+import { OutgoingAudio } from "./outgoing";
+import { withOpusParams } from "./sdp";
 
 export type VoiceMode = "sfu" | "p2p";
 
@@ -18,7 +20,13 @@ export type TransportReport = {
   videoReady: boolean;
 };
 
-export type ShareProfile = "720p30" | "1080p30";
+export type ShareProfile = "720p30" | "1080p30" | "720p60" | "1080p60" | "1440p60";
+
+export const SHARE_PROFILES: readonly ShareProfile[] = ["720p30", "1080p30", "720p60", "1080p60", "1440p60"];
+
+export type ProbeToken = { token: string };
+
+export type VoiceActivation = { enabled: boolean; threshold: number };
 
 export type VideoStats = {
   width: number | null;
@@ -86,12 +94,16 @@ export type VoiceOptions = {
   outputDeviceId: string | null;
   microphoneEnabled: boolean;
   playbackEnabled: boolean;
+  voiceActivation: VoiceActivation;
+  streamVolumes: Record<Id, number>;
   relay: RelaySession | null;
   sendSignal: (userId: Id, signal: VoiceSignal) => void;
   onPeerStatus: (userId: Id, status: PeerStatus | null) => void;
   onLinkStatus: (status: PeerStatus) => void;
   onTransport: (report: TransportReport) => void;
+  onSending: (sending: boolean) => void;
   negotiate: (request: SfuRequest) => Promise<SfuAnswer>;
+  probeToken: (() => Promise<ProbeToken>) | null;
   onSfuFailure: (failure: unknown) => void;
 };
 
@@ -115,6 +127,10 @@ type SfuSlot = Playback & {
   transceiver: RTCRtpTransceiver;
   userId: Id | null;
 };
+
+type ScreenOutlet = { transceiver: RTCRtpTransceiver };
+
+type Published = { track: MediaStreamTrack; profile: ShareProfile };
 
 type Watch = { userId: Id; source: VideoSource; quality: StreamQuality };
 
@@ -143,9 +159,12 @@ type SfuLink = {
   connection: RTCPeerConnection;
   sender: RTCRtpSender;
   slots: SfuSlot[];
+  ears: SfuSlot[];
   wanted: Id[];
   videoSlots: VideoSlot[];
   outlets: Outlet[];
+  screenOutlet: ScreenOutlet | null;
+  probing: boolean;
   renegotiate: boolean;
   session: string | null;
   token: string | null;
@@ -161,6 +180,14 @@ export type VoiceConnection = {
   mode: VoiceMode;
   selfId: Id;
   microphone: MediaStream | null;
+  outgoing: OutgoingAudio;
+  published: Map<VideoSource, Published>;
+  screenAudio: MediaStreamTrack | null;
+  streamVolumes: Map<Id, number>;
+  probeToken: (() => Promise<ProbeToken>) | null;
+  prober: () => Promise<boolean>;
+  linkOptions: VoiceOptions;
+  members: Set<Id>;
   peers: Map<Id, VoicePeer>;
   watchdogs: Map<Id, ReturnType<typeof setTimeout>>;
   attempts: Map<Id, number>;
@@ -212,30 +239,76 @@ const RELAY_GRACE_MS = 4_000;
 const RELAY_ASSESS_MS = 500;
 const VIDEO_CODECS = ["video/vp8", "video/h264", "video/rtx"];
 const SIMULCAST_RIDS = ["low", "mid", "high"];
-const VIDEO_FRAME_RATE = 30;
+const SCREEN_AUDIO_BITRATE = 96_000;
+const STEREO_SEND = { stereo: "1", "sprop-stereo": "1", maxaveragebitrate: String(SCREEN_AUDIO_BITRATE) };
+const STEREO_RECEIVE = { stereo: "1" };
+const VOICE_SEND = { usedtx: "1" };
+const PROBE_CONNECT_MS = 8_000;
 
-type LayerPlan = { scale: number; maxBitrate: number; active: boolean };
+type LayerPlan = { scale: number; maxBitrate: number; fps: number; active: boolean };
 
-const PROFILES: Record<ShareProfile, { width: number; height: number; layers: LayerPlan[] }> = {
-  "1080p30": {
-    width: 1920,
-    height: 1080,
-    layers: [
-      { scale: 3, maxBitrate: 300_000, active: true },
-      { scale: 1.5, maxBitrate: 2_500_000, active: true },
-      { scale: 1, maxBitrate: 6_000_000, active: true },
-    ],
-  },
+type ProfilePlan = { width: number; height: number; fps: number; layers: LayerPlan[] };
+
+const PROFILES: Record<ShareProfile, ProfilePlan> = {
   "720p30": {
     width: 1280,
     height: 720,
+    fps: 30,
     layers: [
-      { scale: 2, maxBitrate: 300_000, active: true },
-      { scale: 1, maxBitrate: 2_500_000, active: true },
-      { scale: 1, maxBitrate: 2_500_000, active: false },
+      { scale: 2, maxBitrate: 300_000, fps: 30, active: true },
+      { scale: 1, maxBitrate: 2_500_000, fps: 30, active: true },
+      { scale: 1, maxBitrate: 2_500_000, fps: 30, active: false },
+    ],
+  },
+  "1080p30": {
+    width: 1920,
+    height: 1080,
+    fps: 30,
+    layers: [
+      { scale: 3, maxBitrate: 300_000, fps: 30, active: true },
+      { scale: 1.5, maxBitrate: 2_500_000, fps: 30, active: true },
+      { scale: 1, maxBitrate: 6_000_000, fps: 30, active: true },
+    ],
+  },
+  "720p60": {
+    width: 1280,
+    height: 720,
+    fps: 60,
+    layers: [
+      { scale: 2, maxBitrate: 500_000, fps: 30, active: true },
+      { scale: 1, maxBitrate: 4_000_000, fps: 60, active: true },
+      { scale: 1, maxBitrate: 4_000_000, fps: 60, active: false },
+    ],
+  },
+  "1080p60": {
+    width: 1920,
+    height: 1080,
+    fps: 60,
+    layers: [
+      { scale: 3, maxBitrate: 500_000, fps: 30, active: true },
+      { scale: 1.5, maxBitrate: 3_000_000, fps: 60, active: true },
+      { scale: 1, maxBitrate: 8_000_000, fps: 60, active: true },
+    ],
+  },
+  "1440p60": {
+    width: 2560,
+    height: 1440,
+    fps: 60,
+    layers: [
+      { scale: 4, maxBitrate: 500_000, fps: 30, active: true },
+      { scale: 2, maxBitrate: 3_000_000, fps: 60, active: true },
+      { scale: 1, maxBitrate: 12_000_000, fps: 60, active: true },
     ],
   },
 };
+
+export function profileFrameRate(profile: ShareProfile): number {
+  return PROFILES[profile].fps;
+}
+
+export function profileCeilingKbps(profile: ShareProfile): number {
+  return Math.max(...PROFILES[profile].layers.filter((layer) => layer.active).map((layer) => layer.maxBitrate)) / 1000;
+}
 
 const VOICE_PROCESSING: MediaTrackConstraints = {
   echoCancellation: true,
@@ -380,10 +453,6 @@ function peerStatus(state: RTCPeerConnectionState): PeerStatus {
   return state === "failed" || state === "closed" ? "failed" : "connecting";
 }
 
-function microphoneTrack(voice: VoiceConnection): MediaStreamTrack | null {
-  return voice.microphone?.getAudioTracks()[0] ?? null;
-}
-
 function preferOpus(transceiver: RTCRtpTransceiver): void {
   if (typeof transceiver.setCodecPreferences !== "function") {
     return;
@@ -420,11 +489,11 @@ function preferVideo(transceiver: RTCRtpTransceiver): void {
 }
 
 export function captureConstraints(profile: ShareProfile): MediaTrackConstraints {
-  const { width, height } = PROFILES[profile];
+  const { width, height, fps } = PROFILES[profile];
   return {
     width: { ideal: width },
     height: { ideal: height },
-    frameRate: { ideal: VIDEO_FRAME_RATE, max: VIDEO_FRAME_RATE },
+    frameRate: { ideal: fps, max: fps },
   };
 }
 
@@ -434,14 +503,15 @@ function simulcastEncodings(profile: ShareProfile): RTCRtpEncodingParameters[] {
     active: layer.active,
     scaleResolutionDownBy: layer.scale,
     maxBitrate: layer.maxBitrate,
-    maxFramerate: VIDEO_FRAME_RATE,
+    maxFramerate: layer.fps,
   }));
 }
 
 async function applyProfile(outlet: Outlet): Promise<void> {
   const sender = outlet.transceiver.sender;
   const parameters = sender.getParameters();
-  const layers = PROFILES[outlet.profile].layers;
+  const plan = PROFILES[outlet.profile];
+  const layers = plan.layers;
   if (parameters.encodings.length === 0) {
     return;
   }
@@ -452,7 +522,7 @@ async function applyProfile(outlet: Outlet): Promise<void> {
     encoding.active = outlet.live && (single || layer.active);
     encoding.scaleResolutionDownBy = single ? 1 : layer.scale;
     encoding.maxBitrate = single ? ceiling : layer.maxBitrate;
-    encoding.maxFramerate = VIDEO_FRAME_RATE;
+    encoding.maxFramerate = single ? plan.fps : layer.fps;
   });
   try {
     await sender.setParameters(parameters);
@@ -498,11 +568,11 @@ function createPeer(voice: VoiceConnection, userId: Id, initiator: boolean): Voi
     assess(voice);
   };
 
-  const microphone = voice.microphone;
-  const tracks = microphone?.getAudioTracks() ?? [];
-  if (microphone) {
+  const outgoing = voice.outgoing.stream;
+  const tracks = outgoing?.getAudioTracks() ?? [];
+  if (outgoing !== null) {
     for (const track of tracks) {
-      connection.addTrack(track, microphone);
+      connection.addTrack(track, outgoing);
     }
   }
   if (initiator && tracks.length === 0) {
@@ -651,6 +721,12 @@ function subscriptions(link: SfuLink): SfuSubscription[] {
       });
     }
   }
+  for (const ear of link.ears) {
+    const mid = ear.transceiver.mid;
+    if (ear.userId !== null && mid !== null) {
+      listed.push({ mid, user_id: ear.userId, source: "screen", track: "audio" });
+    }
+  }
   return listed;
 }
 
@@ -659,10 +735,99 @@ function publications(link: SfuLink): SfuPublication[] {
   for (const outlet of link.outlets) {
     const mid = outlet.transceiver.mid;
     if (mid !== null) {
-      listed.push({ mid, source: outlet.source });
+      listed.push({ mid, source: outlet.source, profile: outlet.profile });
     }
   }
+  const mid = link.screenOutlet?.transceiver.mid ?? null;
+  if (mid !== null) {
+    listed.push({ mid, source: "screen", track: "audio" });
+  }
   return listed;
+}
+
+function streamVolume(voice: VoiceConnection, userId: Id | null): number {
+  const volume = userId === null ? 0 : (voice.streamVolumes.get(userId) ?? 1);
+  return Number.isFinite(volume) ? Math.min(Math.max(volume, 0), 1) : 1;
+}
+
+function applyEar(voice: VoiceConnection, link: SfuLink, ear: SfuSlot): void {
+  ear.audio.volume = streamVolume(voice, ear.userId);
+  ear.audio.muted = !voice.playback || ear.userId === null || link.probing;
+}
+
+function earSlot(voice: VoiceConnection, link: SfuLink): SfuSlot {
+  const transceiver = link.connection.addTransceiver("audio", { direction: "recvonly" });
+  preferOpus(transceiver);
+  const ear: SfuSlot = { ...createPlayback(voice), transceiver, userId: null };
+  ear.audio.muted = true;
+  link.ears.push(ear);
+  return ear;
+}
+
+function hearScreen(voice: VoiceConnection, link: SfuLink, userId: Id): boolean {
+  if (link.ears.some((ear) => ear.userId === userId)) {
+    return false;
+  }
+  let ear = link.ears.find((candidate) => candidate.userId === null);
+  let added = false;
+  if (ear === undefined) {
+    ear = earSlot(voice, link);
+    added = true;
+  }
+  ear.userId = userId;
+  applyEar(voice, link, ear);
+  return added;
+}
+
+function muteScreen(voice: VoiceConnection, link: SfuLink, userId: Id): void {
+  for (const ear of link.ears) {
+    if (ear.userId === userId) {
+      ear.userId = null;
+      applyEar(voice, link, ear);
+    }
+  }
+}
+
+function senderMids(link: SfuLink): Set<string> {
+  const mid = link.screenOutlet?.transceiver.mid ?? null;
+  return new Set(mid === null ? [] : [mid]);
+}
+
+function uplinkMids(link: SfuLink): Set<string> {
+  const uplink = link.connection.getTransceivers().find((transceiver) => transceiver.sender === link.sender);
+  const mid = uplink?.mid ?? null;
+  return new Set(mid === null ? [] : [mid]);
+}
+
+async function applyScreenAudioBitrate(link: SfuLink): Promise<void> {
+  const sender = link.screenOutlet?.transceiver.sender;
+  if (sender === undefined) {
+    return;
+  }
+  const parameters = sender.getParameters();
+  if (parameters.encodings.length === 0) {
+    return;
+  }
+  for (const encoding of parameters.encodings) {
+    encoding.maxBitrate = SCREEN_AUDIO_BITRATE;
+  }
+  await sender.setParameters(parameters).catch(() => undefined);
+}
+
+async function describeLocally(connection: RTCPeerConnection, offer: RTCSessionDescriptionInit): Promise<string | null> {
+  const sdp = offer.sdp ?? null;
+  if (sdp === null) {
+    await connection.setLocalDescription(offer);
+    return null;
+  }
+  const stereo = withOpusParams(sdp, null, STEREO_RECEIVE);
+  try {
+    await connection.setLocalDescription({ type: "offer", sdp: stereo });
+    return stereo;
+  } catch {
+    await connection.setLocalDescription(offer);
+    return sdp;
+  }
 }
 
 function watches(watch: Watch | null, userId: Id, source: VideoSource): boolean {
@@ -710,6 +875,9 @@ function reconcileSlots(voice: VoiceConnection, link: SfuLink): boolean {
     }
     slot.userId = userId;
     applyVolume(voice, userId, slot);
+    if (link.probing) {
+      silence(slot);
+    }
   }
   return added;
 }
@@ -723,14 +891,14 @@ async function syncOnce(voice: VoiceConnection, link: SfuLink): Promise<void> {
   }
   link.renegotiate = false;
   const offer = await link.connection.createOffer();
-  await link.connection.setLocalDescription(offer);
-  if (voice.closed || !offer.sdp) {
+  const sdp = await describeLocally(link.connection, offer);
+  if (voice.closed || sdp === null) {
     return;
   }
   const request: SfuRequest =
     link.session === null
-      ? { token: link.token, sdp: offer.sdp, subscriptions: subscriptions(link) }
-      : { session: link.session, sdp: offer.sdp, subscriptions: subscriptions(link) };
+      ? { token: link.token, sdp, subscriptions: subscriptions(link) }
+      : { session: link.session, sdp, subscriptions: subscriptions(link) };
   request.publications = publications(link);
   const answer = await link.negotiate(request);
   link.token = null;
@@ -738,8 +906,13 @@ async function syncOnce(voice: VoiceConnection, link: SfuLink): Promise<void> {
   if (voice.closed || answer.sdp === null) {
     return;
   }
-  await link.connection.setRemoteDescription({ type: "answer", sdp: answer.sdp });
-  await Promise.all(link.outlets.map((outlet) => applyProfile(outlet)));
+  const remote = withOpusParams(
+    withOpusParams(answer.sdp, senderMids(link), STEREO_SEND),
+    uplinkMids(link),
+    VOICE_SEND,
+  );
+  await link.connection.setRemoteDescription({ type: "answer", sdp: remote });
+  await Promise.all([...link.outlets.map((outlet) => applyProfile(outlet)), applyScreenAudioBitrate(link)]);
 }
 
 function scheduleSync(voice: VoiceConnection, link: SfuLink): Promise<void> {
@@ -764,24 +937,34 @@ function scheduleSync(voice: VoiceConnection, link: SfuLink): Promise<void> {
   })();
 }
 
-function openSfu(voice: VoiceConnection, options: VoiceOptions): SfuLink {
+function silence(slot: SfuSlot): void {
+  releaseBoost(slot);
+  slot.audio.muted = true;
+}
+
+function buildLink(voice: VoiceConnection, token: string | null, probing: boolean): SfuLink {
+  const options = voice.linkOptions;
   const connection = new RTCPeerConnection(voice.configuration);
-  const track = microphoneTrack(voice);
+  const track = voice.outgoing.track;
+  const stream = voice.outgoing.stream;
   const uplink = connection.addTransceiver(track ?? "audio", {
     direction: "sendonly",
-    streams: voice.microphone ? [voice.microphone] : [],
+    streams: stream !== null ? [stream] : [],
   });
   preferOpus(uplink);
   const link: SfuLink = {
     connection,
     sender: uplink.sender,
     slots: [],
-    wanted: options.participants.filter((userId, index, all) => all.indexOf(userId) === index),
+    ears: [],
+    wanted: [...voice.members],
     videoSlots: [],
     outlets: [],
+    screenOutlet: null,
+    probing,
     renegotiate: false,
     session: null,
-    token: options.token,
+    token,
     busy: false,
     dirty: false,
     negotiate: options.negotiate,
@@ -791,21 +974,53 @@ function openSfu(voice: VoiceConnection, options: VoiceOptions): SfuLink {
     const slot = link.slots.find((candidate) => candidate.transceiver === event.transceiver);
     if (slot !== undefined) {
       attach(voice, slot.userId, slot, event.track, new MediaStream([event.track]));
+      if (link.probing) {
+        silence(slot);
+      }
+      return;
+    }
+    const ear = link.ears.find((candidate) => candidate.transceiver === event.transceiver);
+    if (ear !== undefined) {
+      attach(voice, null, ear, event.track, new MediaStream([event.track]));
+      applyEar(voice, link, ear);
     }
   };
-  connection.onconnectionstatechange = () => {
+  return link;
+}
+
+function watchLink(voice: VoiceConnection, link: SfuLink): void {
+  link.connection.onconnectionstatechange = () => {
     if (voice.closed || voice.sfu !== link) {
       return;
     }
-    const status = peerStatus(connection.connectionState);
-    options.onLinkStatus(status);
+    const status = peerStatus(link.connection.connectionState);
+    voice.linkOptions.onLinkStatus(status);
     assess(voice);
     if (status === "failed") {
       link.onFailure(new Error("La connexion au relais vocal a échoué"));
     }
   };
+}
+
+function openSfu(voice: VoiceConnection, options: VoiceOptions): SfuLink {
+  const link = buildLink(voice, options.token, false);
+  watchLink(voice, link);
   options.onLinkStatus("connecting");
   return link;
+}
+
+function closeLink(link: SfuLink): void {
+  link.connection.ontrack = null;
+  link.connection.onconnectionstatechange = null;
+  for (const slot of [...link.slots, ...link.ears]) {
+    detach(slot);
+  }
+  link.slots.length = 0;
+  link.ears.length = 0;
+  link.videoSlots.length = 0;
+  link.outlets.length = 0;
+  link.screenOutlet = null;
+  link.connection.close();
 }
 
 function dropSfu(voice: VoiceConnection): void {
@@ -814,19 +1029,159 @@ function dropSfu(voice: VoiceConnection): void {
   if (link === null) {
     return;
   }
-  link.connection.ontrack = null;
-  link.connection.onconnectionstatechange = null;
-  for (const slot of link.slots) {
-    detach(slot);
-  }
-  link.slots.length = 0;
-  link.videoSlots.length = 0;
-  link.outlets.length = 0;
-  link.connection.close();
+  closeLink(link);
   for (const viewing of voice.viewings) {
     if (viewing.route === "sfu") {
       viewing.route = null;
     }
+  }
+}
+
+function addOutlet(link: SfuLink, source: VideoSource, track: MediaStreamTrack, profile: ShareProfile): Outlet {
+  const transceiver = link.connection.addTransceiver(track, {
+    direction: "sendonly",
+    streams: [new MediaStream([track])],
+    sendEncodings: simulcastEncodings(profile),
+  });
+  preferVideo(transceiver);
+  const outlet: Outlet = { source, transceiver, profile, live: true, samples: new Map() };
+  link.outlets.push(outlet);
+  link.renegotiate = true;
+  return outlet;
+}
+
+function addScreenOutlet(link: SfuLink, track: MediaStreamTrack): void {
+  const transceiver = link.connection.addTransceiver(track, {
+    direction: "sendonly",
+    streams: [new MediaStream([track])],
+  });
+  preferOpus(transceiver);
+  link.screenOutlet = { transceiver };
+  link.renegotiate = true;
+}
+
+function connectedWithin(connection: RTCPeerConnection, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const settle = (connected: boolean): void => {
+      clearTimeout(timer);
+      connection.removeEventListener("connectionstatechange", check);
+      resolve(connected);
+    };
+    const check = (): void => {
+      const state = connection.connectionState;
+      if (state === "connected") {
+        settle(true);
+      } else if (state === "failed" || state === "closed") {
+        settle(false);
+      }
+    };
+    const timer = setTimeout(() => settle(false), timeoutMs);
+    connection.addEventListener("connectionstatechange", check);
+    check();
+  });
+}
+
+function resyncLink(voice: VoiceConnection, link: SfuLink): void {
+  link.wanted = [...voice.members];
+  for (const [source, published] of voice.published) {
+    const outlet = link.outlets.find((candidate) => candidate.source === source);
+    if (outlet === undefined) {
+      addOutlet(link, source, published.track, published.profile);
+    } else if (outlet.transceiver.sender.track !== published.track || outlet.profile !== published.profile) {
+      outlet.profile = published.profile;
+      outlet.live = true;
+      void outlet.transceiver.sender.replaceTrack(published.track).catch(() => undefined);
+      link.renegotiate = true;
+    }
+  }
+  for (const outlet of link.outlets) {
+    if (outlet.live && !voice.published.has(outlet.source)) {
+      outlet.live = false;
+      void outlet.transceiver.sender.replaceTrack(null).catch(() => undefined);
+      void applyProfile(outlet);
+    }
+  }
+  if (link.screenOutlet === null) {
+    if (voice.screenAudio !== null) {
+      addScreenOutlet(link, voice.screenAudio);
+    }
+  } else if (link.screenOutlet.transceiver.sender.track !== voice.screenAudio) {
+    void link.screenOutlet.transceiver.sender.replaceTrack(voice.screenAudio).catch(() => undefined);
+  }
+  void scheduleSync(voice, link);
+}
+
+function adoptProbe(voice: VoiceConnection, link: SfuLink): void {
+  if (voice.sfu !== null && voice.sfu !== link) {
+    dropSfu(voice);
+  }
+  link.probing = false;
+  voice.sfu = link;
+  watchLink(voice, link);
+  if (link.sender.track !== voice.outgoing.track) {
+    void link.sender.replaceTrack(voice.outgoing.track).catch(() => undefined);
+  }
+  resyncLink(voice, link);
+  for (const slot of link.slots) {
+    if (slot.userId !== null) {
+      applyVolume(voice, slot.userId, slot);
+    }
+  }
+  for (const ear of link.ears) {
+    applyEar(voice, link, ear);
+  }
+  voice.direct = true;
+  voice.lostAt = null;
+  voice.linkOptions.onLinkStatus("connected");
+  assess(voice);
+}
+
+async function probeSfu(voice: VoiceConnection): Promise<boolean> {
+  const fetchToken = voice.probeToken;
+  if (voice.closed || voice.mode !== "sfu" || fetchToken === null || voice.direct) {
+    return true;
+  }
+  let token: string;
+  try {
+    token = (await fetchToken()).token;
+  } catch {
+    return false;
+  }
+  if (voice.closed || voice.direct) {
+    return true;
+  }
+  const link = buildLink(voice, token, true);
+  for (const [source, published] of voice.published) {
+    addOutlet(link, source, published.track, published.profile);
+  }
+  if (voice.screenAudio !== null) {
+    addScreenOutlet(link, voice.screenAudio);
+  }
+  try {
+    await syncOnce(voice, link);
+    const connected = await connectedWithin(link.connection, PROBE_CONNECT_MS);
+    if (!connected || voice.closed || voice.direct) {
+      closeLink(link);
+      return voice.closed || voice.direct;
+    }
+    adoptProbe(voice, link);
+    return true;
+  } catch {
+    closeLink(link);
+    return false;
+  }
+}
+
+function manageProbe(voice: VoiceConnection, ready: boolean): void {
+  const relay = voice.relay;
+  if (relay === null) {
+    return;
+  }
+  const wanted = !voice.closed && voice.mode === "sfu" && !voice.direct && ready && voice.probeToken !== null;
+  if (wanted) {
+    relay.startProbing(voice.prober);
+  } else if (relay.probeArmed) {
+    relay.stopProbing();
   }
 }
 
@@ -899,6 +1254,9 @@ function routeOf(voice: VoiceConnection, userId: Id): VideoRoute | null {
 function setRoute(voice: VoiceConnection, viewing: Viewing, route: VideoRoute | null): void {
   const link = voice.sfu;
   if (viewing.route === "sfu" && link !== null) {
+    if (viewing.source === "screen") {
+      muteScreen(voice, link, viewing.userId);
+    }
     const slot = link.videoSlots.find((candidate) => watches(candidate.watch, viewing.userId, viewing.source));
     if (slot !== undefined) {
       slot.watch = null;
@@ -917,6 +1275,9 @@ function setRoute(voice: VoiceConnection, viewing: Viewing, route: VideoRoute | 
     }
     slot.sample = null;
     slot.watch = { userId: viewing.userId, source: viewing.source, quality: viewing.quality };
+    if (viewing.source === "screen" && hearScreen(voice, link, viewing.userId)) {
+      link.renegotiate = true;
+    }
     viewing.route = "sfu";
     void scheduleSync(voice, link);
   } else if (route === "relay" && voice.relay !== null) {
@@ -988,6 +1349,7 @@ function assess(voice: VoiceConnection): void {
     }
   }
   voice.relay?.announce(voice.mode === "p2p" || voice.direct, unreachable);
+  manageProbe(voice, ready);
   const rerouted = routeViewings(voice);
   const report: TransportReport = {
     transport,
@@ -1003,12 +1365,17 @@ function assess(voice: VoiceConnection): void {
 function attachRelay(voice: VoiceConnection): void {
   const relay = voice.relay;
   if (relay !== null) {
-    relay.adopt(voice, voice.microphone, {
-      volumes: voice.volumes,
-      silenced: voice.silenced,
-      enabled: voice.playback,
-      outputDeviceId: voice.outputDeviceId,
-    });
+    relay.adopt(
+      voice,
+      voice.outgoing.stream,
+      {
+        volumes: voice.volumes,
+        silenced: voice.silenced,
+        enabled: voice.playback,
+        outputDeviceId: voice.outputDeviceId,
+      },
+      voice.streamVolumes,
+    );
     voice.relayOff = relay.subscribe(() => assess(voice));
   }
   voice.relayTimer = setInterval(() => assess(voice), RELAY_ASSESS_MS);
@@ -1034,10 +1401,30 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
   for (const track of microphone?.getAudioTracks() ?? []) {
     track.enabled = options.microphoneEnabled;
   }
+  let created: VoiceConnection | null = null;
+  const outgoing = new OutgoingAudio(microphone, {
+    onTrack: (track, stream) => {
+      if (created !== null) {
+        swapOutgoing(created, track, stream);
+      }
+    },
+    onSending: (sending) => options.onSending(sending),
+  });
+  outgoing.setTransmitting(options.microphoneEnabled);
+  outgoing.setActivation(options.voiceActivation.enabled, options.voiceActivation.threshold);
+  outgoing.setOutput(options.outputDeviceId);
   const voice: VoiceConnection = {
     mode: options.mode,
     selfId: options.selfId,
     microphone,
+    outgoing,
+    published: new Map(),
+    screenAudio: null,
+    streamVolumes: new Map(Object.entries(options.streamVolumes)),
+    probeToken: options.probeToken,
+    prober: () => Promise.resolve(false),
+    linkOptions: options,
+    members: new Set(options.participants.filter((userId) => userId !== options.selfId)),
     peers: new Map(),
     watchdogs: new Map(),
     attempts: new Map(),
@@ -1067,6 +1454,8 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
     onPeerStatus: options.onPeerStatus,
     onTransport: options.onTransport,
   };
+  voice.prober = () => probeSfu(voice);
+  created = voice;
   if (options.mode === "sfu") {
     const link = openSfu(voice, options);
     voice.sfu = link;
@@ -1107,6 +1496,7 @@ export function addVoiceParticipant(voice: VoiceConnection, userId: Id): void {
   if (voice.closed || userId === voice.selfId) {
     return;
   }
+  voice.members.add(userId);
   const link = voice.sfu;
   if (link === null) {
     if (voice.mode !== "p2p") {
@@ -1127,6 +1517,7 @@ export function addVoiceParticipant(voice: VoiceConnection, userId: Id): void {
 }
 
 export function removeVoicePeer(voice: VoiceConnection, userId: Id): void {
+  voice.members.delete(userId);
   const link = voice.sfu;
   if (link !== null) {
     link.wanted = link.wanted.filter((known) => known !== userId);
@@ -1177,6 +1568,11 @@ export function setMicrophoneEnabled(connection: VoiceConnection, enabled: boole
   for (const track of connection.microphone?.getAudioTracks() ?? []) {
     track.enabled = enabled;
   }
+  connection.outgoing.setTransmitting(enabled);
+}
+
+export function setVoiceActivation(connection: VoiceConnection, activation: VoiceActivation): void {
+  connection.outgoing.setActivation(activation.enabled, activation.threshold);
 }
 
 export function setPlaybackEnabled(connection: VoiceConnection, enabled: boolean): void {
@@ -1188,10 +1584,28 @@ export function setPlaybackEnabled(connection: VoiceConnection, enabled: boolean
       applyVolume(connection, userId, playback);
     }
   }
+  const link = connection.sfu;
+  for (const ear of link?.ears ?? []) {
+    if (link !== null) {
+      applyEar(connection, link, ear);
+    }
+  }
   for (const receiver of receivers(connection)) {
     receiver.track.enabled = enabled;
   }
   connection.relay?.setPlayback(enabled);
+}
+
+export function setStreamVolume(connection: VoiceConnection, userId: Id, volume: number): void {
+  const bounded = Number.isFinite(volume) ? Math.min(Math.max(volume, 0), 1) : 1;
+  connection.streamVolumes.set(userId, bounded);
+  const link = connection.sfu;
+  for (const ear of link?.ears ?? []) {
+    if (link !== null && ear.userId === userId) {
+      applyEar(connection, link, ear);
+    }
+  }
+  connection.relay?.setStreamVolume(userId, bounded);
 }
 
 export function setPeerVolume(connection: VoiceConnection, userId: Id, volume: number): void {
@@ -1245,13 +1659,33 @@ export async function replaceMicrophone(
   if (track !== null) {
     track.enabled = enabled;
   }
-  for (const sender of senders(connection)) {
-    await sender.replaceTrack(track).catch(() => undefined);
-  }
-  stopStream(connection.microphone);
+  const previous = connection.microphone;
   connection.microphone = next;
-  connection.relay?.bindMicrophone(next);
+  connection.outgoing.rebind(next);
+  stopStream(previous);
   return next;
+}
+
+function swapOutgoing(voice: VoiceConnection, track: MediaStreamTrack | null, stream: MediaStream | null): void {
+  if (voice.closed) {
+    return;
+  }
+  for (const sender of senders(voice)) {
+    void sender.replaceTrack(track).catch(() => undefined);
+  }
+  voice.relay?.bindMicrophone(stream);
+}
+
+export function playOutgoingSound(
+  connection: VoiceConnection,
+  buffer: AudioBuffer,
+  volume: number,
+  maxSeconds: number,
+): Promise<boolean> {
+  if (connection.closed) {
+    return Promise.resolve(false);
+  }
+  return connection.outgoing.play(buffer, volume, maxSeconds);
 }
 
 export async function setOutputDevice(
@@ -1263,9 +1697,13 @@ export async function setOutputDevice(
   for (const [, playback] of playbacks(connection)) {
     routes.push(routeTo(playback.audio as SinkTarget, deviceId));
   }
+  for (const ear of connection.sfu?.ears ?? []) {
+    routes.push(routeTo(ear.audio as SinkTarget, deviceId));
+  }
   if (connection.context !== null) {
     routes.push(routeTo(connection.context as SinkTarget, deviceId));
   }
+  connection.outgoing.setOutput(deviceId);
   connection.relay?.setOutput(deviceId);
   await Promise.all(routes);
 }
@@ -1521,6 +1959,7 @@ export function leaveVoice(connection: VoiceConnection): void {
   }
   connection.watchdogs.clear();
   detachRelay(connection);
+  connection.outgoing.close();
   stopStream(connection.microphone);
   for (const peer of connection.peers.values()) {
     releasePeer(peer);
@@ -1540,9 +1979,15 @@ export async function captureScreen(profile: ShareProfile): Promise<MediaStream>
   if (devices === null || typeof devices.getDisplayMedia !== "function") {
     throw new Error("Le partage d'écran n'est pas disponible dans cet environnement");
   }
-  const stream = await devices.getDisplayMedia({ video: captureConstraints(profile), audio: false });
+  const stream = await devices.getDisplayMedia({
+    video: captureConstraints(profile),
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  });
   for (const track of stream.getVideoTracks()) {
-    track.contentHint = "detail";
+    track.contentHint = profileFrameRate(profile) > 30 ? "motion" : "detail";
+  }
+  for (const track of stream.getAudioTracks()) {
+    track.contentHint = "music";
   }
   return stream;
 }
@@ -1592,33 +2037,60 @@ export async function publishVideo(
   if (connection.closed) {
     return false;
   }
+  if (track === null) {
+    connection.published.delete(source);
+  } else {
+    connection.published.set(source, { track, profile });
+  }
   const relayed = connection.relay?.publish(source, track) === true;
   const link = connection.sfu;
   if (link === null) {
     return relayed;
   }
-  let outlet = link.outlets.find((candidate) => candidate.source === source);
+  const outlet = link.outlets.find((candidate) => candidate.source === source);
   if (outlet === undefined) {
     if (track === null) {
       return true;
     }
-    const transceiver = link.connection.addTransceiver(track, {
-      direction: "sendonly",
-      streams: [new MediaStream([track])],
-      sendEncodings: simulcastEncodings(profile),
-    });
-    preferVideo(transceiver);
-    outlet = { source, transceiver, profile, live: true, samples: new Map() };
-    link.outlets.push(outlet);
-    link.renegotiate = true;
+    addOutlet(link, source, track, profile);
     await scheduleSync(connection, link);
     return true;
   }
+  const reprofiled = outlet.profile !== profile;
   outlet.profile = profile;
   outlet.live = track !== null;
   outlet.samples.clear();
   await outlet.transceiver.sender.replaceTrack(track).catch(() => undefined);
   await applyProfile(outlet);
+  if (reprofiled) {
+    link.renegotiate = true;
+    await scheduleSync(connection, link);
+  }
+  return true;
+}
+
+export async function publishScreenAudio(
+  connection: VoiceConnection,
+  track: MediaStreamTrack | null,
+): Promise<boolean> {
+  if (connection.closed) {
+    return false;
+  }
+  connection.screenAudio = track;
+  const relayed = connection.relay?.publishScreenAudio(track) === true;
+  const link = connection.sfu;
+  if (link === null) {
+    return relayed;
+  }
+  if (link.screenOutlet === null) {
+    if (track === null) {
+      return relayed;
+    }
+    addScreenOutlet(link, track);
+    await scheduleSync(connection, link);
+    return true;
+  }
+  await link.screenOutlet.transceiver.sender.replaceTrack(track).catch(() => undefined);
   return true;
 }
 

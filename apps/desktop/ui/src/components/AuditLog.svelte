@@ -24,6 +24,8 @@
     member_voice_moderate: "Modération vocale",
     message_delete: "Message supprimé",
     message_bulk_delete: "Messages supprimés en masse",
+    sound_create: "Son ajouté au soundboard",
+    sound_delete: "Son retiré du soundboard",
   };
   const CHANGE_LIMIT = 8;
   const VALUE_LIMIT = 60;

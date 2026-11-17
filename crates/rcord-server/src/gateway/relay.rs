@@ -246,8 +246,13 @@ impl RelayHub {
         }
         for member in room.members.values_mut() {
             member.unreachable.remove(&user_id);
-            member.watching.retain(|stream| stream.user_id != user_id);
-            member.stalled.retain(|stream| stream.user_id != user_id);
+            let lingering: Vec<RelayStream> = member
+                .watching
+                .iter()
+                .filter(|stream| stream.user_id == user_id)
+                .copied()
+                .collect();
+            member.stalled.extend(lingering);
         }
         room.announce();
     }
@@ -361,6 +366,29 @@ impl RelayHub {
         };
         let media = Bytes::from(frame.downlink(sender));
         let mut delivered = 0;
+        if frame.kind == RelayKind::ScreenAudio {
+            if !flags.publishes(VideoSource::Screen) {
+                return 0;
+            }
+            let stream = RelayStream {
+                user_id: sender,
+                source: VideoSource::Screen,
+            };
+            for (receiver, member) in &room.members {
+                if *receiver == sender || !member.watching.contains(&stream) || deafened(*receiver)
+                {
+                    continue;
+                }
+                if member
+                    .outbound
+                    .try_send(Outbound::Media(media.clone()))
+                    .is_ok()
+                {
+                    delivered += 1;
+                }
+            }
+            return delivered;
+        }
         let Some(source) = frame.kind.source() else {
             if flags.muted {
                 return 0;
@@ -1040,6 +1068,155 @@ mod tests {
         drain(&mut again);
         hub.leave(ROOM, ALICE, alice.connection);
         assert_eq!(hub.member_count(ROOM), 0);
+    }
+
+    fn screen_audio(stamp: u64) -> Vec<u8> {
+        RelayUplink {
+            kind: RelayKind::ScreenAudio,
+            flags: 0,
+            timestamp_us: stamp,
+            payload: &[7; 240],
+        }
+        .encode()
+    }
+
+    #[test]
+    fn screen_audio_reaches_only_the_watchers_of_the_screen() {
+        let hub = RelayHub::default();
+        let quiet = MemberFlags::default();
+        let sharing = MemberFlags {
+            screen: true,
+            ..quiet
+        };
+        let mut alice = seat(&hub, ALICE, sharing);
+        let mut bob = seat(&hub, BOB, quiet);
+        let mut carol = seat(&hub, CAROL, quiet);
+        let screen = RelayStream {
+            user_id: ALICE,
+            source: VideoSource::Screen,
+        };
+        let camera = RelayStream {
+            user_id: ALICE,
+            source: VideoSource::Camera,
+        };
+        assert_eq!(send(&hub, ALICE, &alice, sharing, &screen_audio(1)), 0);
+        assert!(hub.set_watch(ROOM, BOB, bob.connection, vec![screen]));
+        assert!(hub.set_watch(ROOM, CAROL, carol.connection, vec![camera]));
+        let (controls, _) = drain(&mut alice);
+        assert!(last_demand(&controls).is_some_and(|demand| demand.screen && !demand.audio));
+        drain(&mut bob);
+        drain(&mut carol);
+
+        assert_eq!(send(&hub, ALICE, &alice, sharing, &screen_audio(2)), 1);
+        assert_eq!(send(&hub, ALICE, &alice, sharing, &screen_audio(3)), 1);
+        let (_, media) = drain(&mut bob);
+        assert_eq!(media.len(), 2);
+        let heard = RelayDownlink::parse(&media[0]).expect("downlink");
+        assert_eq!(heard.kind, RelayKind::ScreenAudio);
+        assert_eq!(heard.sender, ALICE);
+        assert_eq!(heard.payload.len(), 240);
+        assert!(drain(&mut carol).1.is_empty());
+        assert_eq!(send(&hub, ALICE, &alice, sharing, &audio(4)), 0);
+
+        let frame = screen_audio(5);
+        let parsed = RelayUplink::parse(&frame).expect("frame");
+        assert_eq!(
+            hub.route(
+                ROOM,
+                ALICE,
+                alice.connection,
+                sharing,
+                &parsed,
+                |listener| { listener == BOB }
+            ),
+            0
+        );
+        assert_eq!(send(&hub, ALICE, &alice, quiet, &screen_audio(6)), 0);
+        let muted = MemberFlags {
+            muted: true,
+            ..sharing
+        };
+        assert_eq!(send(&hub, ALICE, &alice, muted, &screen_audio(7)), 1);
+        assert_eq!(send(&hub, BOB, &bob, sharing, &screen_audio(8)), 0);
+        assert!(hub.set_watch(ROOM, BOB, bob.connection, Vec::new()));
+        assert_eq!(send(&hub, ALICE, &alice, sharing, &screen_audio(9)), 0);
+    }
+
+    #[test]
+    fn watchers_keep_their_stream_while_the_publisher_comes_back() {
+        let hub = RelayHub::default();
+        let quiet = MemberFlags::default();
+        let sharing = MemberFlags {
+            screen: true,
+            ..quiet
+        };
+        let mut alice = seat(&hub, ALICE, sharing);
+        let mut bob = seat(&hub, BOB, quiet);
+        let screen = RelayStream {
+            user_id: ALICE,
+            source: VideoSource::Screen,
+        };
+        assert!(hub.set_watch(ROOM, BOB, bob.connection, vec![screen]));
+        assert_eq!(
+            send(
+                &hub,
+                ALICE,
+                &alice,
+                sharing,
+                &video(RelayKind::Screen, true, 1)
+            ),
+            1
+        );
+        hub.leave(ROOM, ALICE, alice.connection);
+        drain(&mut alice);
+        drain(&mut bob);
+        assert_eq!(hub.member_count(ROOM), 1);
+
+        let mut back = seat(&hub, ALICE, sharing);
+        let (controls, _) = drain(&mut back);
+        let demand = last_demand(&controls).expect("the watcher is still there");
+        assert!(demand.screen);
+        assert_eq!(demand.keyframe, vec![VideoSource::Screen]);
+        assert_eq!(
+            send(
+                &hub,
+                ALICE,
+                &back,
+                sharing,
+                &video(RelayKind::Screen, false, 2)
+            ),
+            0
+        );
+        assert_eq!(send(&hub, ALICE, &back, sharing, &screen_audio(3)), 1);
+        assert_eq!(
+            send(
+                &hub,
+                ALICE,
+                &back,
+                sharing,
+                &video(RelayKind::Screen, true, 4)
+            ),
+            1
+        );
+        assert_eq!(
+            send(
+                &hub,
+                ALICE,
+                &back,
+                sharing,
+                &video(RelayKind::Screen, false, 5)
+            ),
+            1
+        );
+        let (_, media) = drain(&mut bob);
+        let kinds: Vec<RelayKind> = media
+            .iter()
+            .filter_map(|bytes| RelayDownlink::parse(bytes).map(|frame| frame.kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            [RelayKind::ScreenAudio, RelayKind::Screen, RelayKind::Screen]
+        );
     }
 
     #[test]

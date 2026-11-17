@@ -16,6 +16,7 @@ pub mod read_states;
 pub mod roles;
 pub mod search;
 pub mod security;
+pub mod sounds;
 pub mod uploads;
 pub mod users;
 pub mod voice;
@@ -88,6 +89,7 @@ pub fn router() -> Router<AppState> {
         .route("/voice/join", post(voice::join))
         .route("/voice/leave", post(voice::leave))
         .route("/voice/sfu", post(voice::sfu_offer))
+        .route("/voice/token", post(voice::probe_token))
         .route("/voice/state", patch(voice::stream))
         .route(
             "/guilds/{guild_id}/voice-states/{user_id}",

@@ -150,6 +150,7 @@ pub async fn serve(
                         audio_routes = load.audio_routes,
                         screen_routes = load.screen_routes,
                         camera_routes = load.camera_routes,
+                        screen_audio_routes = load.screen_audio_routes,
                         "SFU load"
                     );
                 }

@@ -132,6 +132,7 @@
   <ul class="participants">
     {#each participants as participant (participant.id)}
       {@const open = expandedId === participant.id}
+      {@const badge = $app.soundboard.badges[participant.id] ?? null}
       <li class="participant" data-testid="voice-participant" data-user-id={participant.id}>
         <div class="line">
           <button
@@ -141,19 +142,29 @@
             title={live(participant) ? "Regarder la diffusion en grand" : "Voir le profil"}
             onclick={(event) => activate(participant, event)}
           >
-            <span
-              class="avatar"
-              class:speaking={participant.speaking}
-              aria-hidden="true"
-              style:background={participant.picture === null ? accentColor(participant.id) : undefined}
-            >
-              {#if participant.picture}
-                <img src={participant.picture} alt="" loading="lazy" referrerpolicy="no-referrer" />
-              {:else}
-                {initials(participant.name)}
+            <span class="avatar-wrap">
+              <span
+                class="avatar"
+                class:speaking={participant.speaking}
+                aria-hidden="true"
+                style:background={participant.picture === null ? accentColor(participant.id) : undefined}
+              >
+                {#if participant.picture}
+                  <img src={participant.picture} alt="" loading="lazy" referrerpolicy="no-referrer" />
+                {:else}
+                  {initials(participant.name)}
+                {/if}
+              </span>
+              {#if badge !== null}
+                <span class="sound-badge" data-testid="sound-badge" title={`Joue ${badge.name}`} aria-hidden="true">
+                  {badge.emoji ?? "🔊"}
+                </span>
               {/if}
             </span>
             <span class="name">{participant.name}{participant.self ? " (vous)" : ""}</span>
+            {#if badge !== null}
+              <span class="sr-only">joue {badge.name}</span>
+            {/if}
             {#if describe(participant) !== ""}
               <span class="sr-only">{describe(participant)}</span>
             {/if}
@@ -403,6 +414,34 @@
     font-weight: 700;
     box-shadow: 0 0 0 2px transparent;
     transition: box-shadow var(--transition);
+  }
+  .avatar-wrap {
+    position: relative;
+    display: flex;
+    flex: none;
+  }
+  .sound-badge {
+    position: absolute;
+    right: -6px;
+    bottom: -6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1rem;
+    height: 1rem;
+    border-radius: 50%;
+    background-color: var(--bg-floating);
+    box-shadow: 0 0 0 2px var(--surface-sidebar);
+    font-size: 0.5625rem;
+    animation: sound-pop 0.9s var(--ease) infinite alternate;
+  }
+  @keyframes sound-pop {
+    from {
+      transform: scale(1);
+    }
+    to {
+      transform: scale(1.25);
+    }
   }
   .avatar.speaking {
     box-shadow:

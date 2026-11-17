@@ -237,6 +237,11 @@ export const ICONS = {
   ],
   thread: ["M5 19v-5a4 4 0 0 1 4-4h10", "M15.5 6l4 4-4 4"],
   sparkle: ["M12 3.5l1.8 5.2 5.2 1.8-5.2 1.8L12 17.5l-1.8-5.2L5 10.5l5.2-1.8z", "M18.5 16v4", "M16.5 18h4"],
+  music: [
+    "M9 18V5.5l10-2v12.5",
+    "M4 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0z",
+    "M14 16a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0z",
+  ],
 } as const satisfies Record<string, readonly string[]>;
 
 export type IconName = keyof typeof ICONS;

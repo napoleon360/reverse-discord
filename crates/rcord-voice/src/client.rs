@@ -58,6 +58,8 @@ struct Planned {
     receivers: Vec<(Mid, UserId)>,
     outlets: Vec<Outlet>,
     slots: Vec<VideoSlot>,
+    screen_audio: Option<Mid>,
+    ears: Vec<(Mid, Option<UserId>)>,
 }
 
 pub struct SfuClient {
@@ -70,6 +72,12 @@ pub struct SfuClient {
     wanted_outlets: Vec<(VideoSource, Vec<String>)>,
     slots: Vec<VideoSlot>,
     wanted_watches: Vec<Watch>,
+    screen_audio: Option<Mid>,
+    wants_screen_audio: bool,
+    screen_audio_time: u64,
+    ears: Vec<(Mid, Option<UserId>)>,
+    wanted_ears: Vec<UserId>,
+    screen_audio_received: HashMap<UserId, u64>,
     pending: Option<Planned>,
     received: HashMap<UserId, u64>,
     last_payload: HashMap<UserId, Vec<u8>>,
@@ -104,6 +112,12 @@ impl SfuClient {
             wanted_outlets: Vec::new(),
             slots: Vec::new(),
             wanted_watches: Vec::new(),
+            screen_audio: None,
+            wants_screen_audio: false,
+            screen_audio_time: 0,
+            ears: Vec::new(),
+            wanted_ears: Vec::new(),
+            screen_audio_received: HashMap::new(),
             pending: None,
             received: HashMap::new(),
             last_payload: HashMap::new(),
@@ -157,6 +171,13 @@ impl SfuClient {
         self.video_received.values().sum()
     }
 
+    pub fn screen_audio_from(&self, user_id: UserId) -> u64 {
+        self.screen_audio_received
+            .get(&user_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
     pub fn last_video_from(&self, user_id: UserId, source: VideoSource) -> Option<&[u8]> {
         self.video_last.get(&(user_id, source)).map(Vec::as_slice)
     }
@@ -192,7 +213,11 @@ impl SfuClient {
             .collect()
     }
 
-    fn listed(receivers: &[(Mid, UserId)], slots: &[VideoSlot]) -> Vec<SfuSubscription> {
+    fn listed(
+        receivers: &[(Mid, UserId)],
+        slots: &[VideoSlot],
+        ears: &[(Mid, Option<UserId>)],
+    ) -> Vec<SfuSubscription> {
         let audio = receivers
             .iter()
             .map(|(mid, user_id)| SfuSubscription::audio(mid.to_string(), *user_id));
@@ -205,25 +230,59 @@ impl SfuClient {
                 watch.quality,
             ))
         });
-        audio.chain(video).collect()
+        let heard = ears.iter().filter_map(|(mid, user_id)| {
+            Some(SfuSubscription::screen_audio(mid.to_string(), (*user_id)?))
+        });
+        audio.chain(video).chain(heard).collect()
     }
 
     pub fn subscriptions(&self) -> Vec<SfuSubscription> {
-        Self::listed(&self.receivers, &self.slots)
+        Self::listed(&self.receivers, &self.slots, &self.ears)
     }
 
     pub fn publications(&self) -> Vec<SfuPublication> {
-        let outlets = match &self.pending {
-            Some(planned) => &planned.outlets,
-            None => &self.outlets,
+        let (outlets, screen_audio) = match &self.pending {
+            Some(planned) => (&planned.outlets, planned.screen_audio),
+            None => (&self.outlets, self.screen_audio),
         };
         outlets
             .iter()
-            .map(|outlet| SfuPublication {
-                mid: outlet.mid.to_string(),
-                source: outlet.source,
-            })
+            .map(|outlet| SfuPublication::video(outlet.mid.to_string(), outlet.source, None))
+            .chain(screen_audio.map(|mid| SfuPublication::screen_audio(mid.to_string())))
             .collect()
+    }
+
+    pub fn publish_screen_audio(&mut self) {
+        self.wants_screen_audio = true;
+    }
+
+    pub fn hear_screen(&mut self, user_id: UserId) -> bool {
+        if self.ears.iter().any(|(_, known)| *known == Some(user_id)) {
+            return true;
+        }
+        if let Some(ear) = self.ears.iter_mut().find(|(_, known)| known.is_none()) {
+            ear.1 = Some(user_id);
+            return true;
+        }
+        if !self.wanted_ears.contains(&user_id) {
+            self.wanted_ears.push(user_id);
+        }
+        false
+    }
+
+    pub fn unhear_screen(&mut self, user_id: UserId) -> bool {
+        self.wanted_ears.retain(|known| *known != user_id);
+        match self
+            .ears
+            .iter_mut()
+            .find(|(_, known)| *known == Some(user_id))
+        {
+            Some(ear) => {
+                ear.1 = None;
+                true
+            }
+            None => false,
+        }
     }
 
     pub fn reassign(&mut self, from: UserId, to: UserId) -> bool {
@@ -347,14 +406,32 @@ impl SfuClient {
                 watch: Some(*watch),
             });
         }
+        let screen_audio = match self.screen_audio {
+            Some(mid) => Some(mid),
+            None if self.wants_screen_audio => Some(api.add_media(
+                MediaKind::Audio,
+                Direction::SendOnly,
+                Some(format!("{}-screen-audio", self.user_id.as_u64())),
+                Some("screen-audio".to_owned()),
+                None,
+            )),
+            None => None,
+        };
+        let mut ears = self.ears.clone();
+        for user_id in &self.wanted_ears {
+            let mid = api.add_media(MediaKind::Audio, Direction::RecvOnly, None, None, None);
+            ears.push((mid, Some(*user_id)));
+        }
         let (offer, pending) = api.apply()?;
-        let subscriptions = Self::listed(&planned, &slots);
+        let subscriptions = Self::listed(&planned, &slots, &ears);
         self.pending = Some(Planned {
             offer: pending,
             uplink,
             receivers: planned,
             outlets,
             slots,
+            screen_audio,
+            ears,
         });
         Some((offer.to_sdp_string(), subscriptions))
     }
@@ -376,8 +453,11 @@ impl SfuClient {
         self.receivers = planned.receivers;
         self.outlets = planned.outlets;
         self.slots = planned.slots;
+        self.screen_audio = planned.screen_audio;
+        self.ears = planned.ears;
         self.wanted_outlets.clear();
         self.wanted_watches.clear();
+        self.wanted_ears.clear();
         true
     }
 
@@ -412,6 +492,21 @@ impl SfuClient {
         };
         let time = MediaTime::new(self.rtp_time, Frequency::FORTY_EIGHT_KHZ);
         self.rtp_time += OPUS_FRAME_TICKS;
+        writer.write(pt, now, time, payload.to_vec()).is_ok()
+    }
+
+    pub fn send_screen_audio(&mut self, now: Instant, payload: &[u8]) -> bool {
+        let Some(mid) = self.screen_audio else {
+            return false;
+        };
+        let Some(writer) = self.rtc.writer(mid) else {
+            return false;
+        };
+        let Some(pt) = writer.payload_params().next().map(|params| params.pt()) else {
+            return false;
+        };
+        let time = MediaTime::new(self.screen_audio_time, Frequency::FORTY_EIGHT_KHZ);
+        self.screen_audio_time += OPUS_FRAME_TICKS;
         writer.write(pt, now, time, payload.to_vec()).is_ok()
     }
 
@@ -484,6 +579,15 @@ impl SfuClient {
                 Ok(Output::Transmit(transmit)) => out(transmit.destination, &transmit.contents),
                 Ok(Output::Event(Event::Connected)) => self.connected = true,
                 Ok(Output::Event(Event::MediaData(data))) => {
+                    let heard = self
+                        .ears
+                        .iter()
+                        .find(|(mid, _)| *mid == data.mid)
+                        .and_then(|(_, user_id)| *user_id);
+                    if let Some(user_id) = heard {
+                        *self.screen_audio_received.entry(user_id).or_insert(0) += 1;
+                        continue;
+                    }
                     let watched = self
                         .slots
                         .iter()
@@ -780,6 +884,42 @@ impl Harness {
             }
             Err(reason) => SfuReply::Error { reason },
         }
+    }
+
+    pub fn publish_screen_audio(&mut self, index: usize) -> Result<(), String> {
+        self.members[index].client.publish_screen_audio();
+        self.renegotiate(index)?;
+        self.advance(STEP * 5);
+        Ok(())
+    }
+
+    pub fn hear_screen(&mut self, index: usize, user_id: UserId) -> SfuReply {
+        if self.members[index].client.hear_screen(user_id) {
+            return self.resubscribe(index);
+        }
+        match self.renegotiate(index) {
+            Ok(()) => {
+                self.advance(STEP * 5);
+                SfuReply::Done { applied: true }
+            }
+            Err(reason) => SfuReply::Error { reason },
+        }
+    }
+
+    pub fn unhear_screen(&mut self, index: usize, user_id: UserId) -> SfuReply {
+        if !self.members[index].client.unhear_screen(user_id) {
+            return SfuReply::Done { applied: false };
+        }
+        self.resubscribe(index)
+    }
+
+    pub fn play_screen_audio(&mut self, index: usize, payload: &[u8]) -> bool {
+        let now = self.now;
+        let sent = self.members[index].client.send_screen_audio(now, payload);
+        for _ in 0..FRAME_STEPS {
+            self.advance(FRAME_DURATION / FRAME_STEPS);
+        }
+        sent
     }
 
     pub fn ask_keyframe(&mut self, index: usize, user_id: UserId, source: VideoSource) -> bool {

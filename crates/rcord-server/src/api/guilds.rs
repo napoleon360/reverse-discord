@@ -234,9 +234,11 @@ pub async fn update(
 }
 
 pub(super) async fn dissolve(state: &AppState, guild_id: GuildId) -> AppResult<()> {
+    let clips = rcord_db::repos::sounds::stored_names_in_guild(&state.db.pool, guild_id).await?;
     let stored = guilds::delete(&state.db.pool, guild_id)
         .await?
         .ok_or(AppError::NotFound)?;
+    local_fs::remove_all(&crate::maintenance::sound_dir(&state.config), &clips).await;
     voice_state::close_guild(state, guild_id);
     let _ = state.events.send(GatewayEvent::closed(
         guild_id,

@@ -2,6 +2,7 @@ import type { Id, VideoSource } from "../api";
 import {
   AUDIO_MAX_BYTES,
   KIND_AUDIO,
+  KIND_SCREEN_AUDIO,
   VIDEO_MAX_BYTES,
   encodeUplink,
   helloMessage,
@@ -147,7 +148,8 @@ export class RelayLink {
 
   sendMedia(kind: number, keyframe: boolean, timestampUs: number, payload: Uint8Array): boolean {
     const socket = this.socket;
-    const ceiling = kind === KIND_AUDIO ? this.limits.audioMaxBytes : this.limits.videoMaxBytes;
+    const audio = kind === KIND_AUDIO || kind === KIND_SCREEN_AUDIO;
+    const ceiling = audio ? this.limits.audioMaxBytes : this.limits.videoMaxBytes;
     if (socket === null || !this.live || payload.byteLength === 0 || payload.byteLength > ceiling) {
       return false;
     }

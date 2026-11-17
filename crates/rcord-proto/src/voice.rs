@@ -8,7 +8,7 @@ pub const SFU_CONTROL_SKEW_SECS: u64 = 30;
 pub const SFU_SDP_MAX_BYTES: usize = 96 * 1024;
 pub const SFU_SUBSCRIPTIONS_MAX: usize = 64;
 pub const SFU_MID_MAX_BYTES: usize = 32;
-pub const SFU_PUBLICATIONS_MAX: usize = 2;
+pub const SFU_PUBLICATIONS_MAX: usize = 3;
 const SFU_REQUEST_CONTEXT: &[u8] = b"rcord.voice.control.request.v1";
 const SFU_REPLY_CONTEXT: &[u8] = b"rcord.voice.control.reply.v1";
 
@@ -226,11 +226,58 @@ pub enum StreamQuality {
     Hd720,
     #[serde(rename = "1080p30")]
     Hd1080,
+    #[serde(rename = "720p60")]
+    Hd720p60,
+    #[serde(rename = "1080p60")]
+    Hd1080p60,
+    #[serde(rename = "1440p60")]
+    Qhd1440p60,
 }
 
 impl StreamQuality {
+    pub const PROFILES: [StreamQuality; 5] = [
+        StreamQuality::Hd720,
+        StreamQuality::Hd1080,
+        StreamQuality::Hd720p60,
+        StreamQuality::Hd1080p60,
+        StreamQuality::Qhd1440p60,
+    ];
+
     pub fn is_auto(&self) -> bool {
         *self == StreamQuality::Auto
+    }
+
+    pub fn height(self) -> Option<u32> {
+        match self {
+            StreamQuality::Auto => None,
+            StreamQuality::Hd720 | StreamQuality::Hd720p60 => Some(720),
+            StreamQuality::Hd1080 | StreamQuality::Hd1080p60 => Some(1080),
+            StreamQuality::Qhd1440p60 => Some(1440),
+        }
+    }
+
+    pub fn frame_rate(self) -> Option<u32> {
+        match self {
+            StreamQuality::Auto => None,
+            StreamQuality::Hd720 | StreamQuality::Hd1080 => Some(30),
+            StreamQuality::Hd720p60 | StreamQuality::Hd1080p60 | StreamQuality::Qhd1440p60 => {
+                Some(60)
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrackKind {
+    #[default]
+    Video,
+    Audio,
+}
+
+impl TrackKind {
+    pub fn is_video(&self) -> bool {
+        *self == TrackKind::Video
     }
 }
 
@@ -274,6 +321,8 @@ pub struct SfuSubscription {
     pub source: Option<VideoSource>,
     #[serde(default, skip_serializing_if = "StreamQuality::is_auto")]
     pub quality: StreamQuality,
+    #[serde(default, skip_serializing_if = "TrackKind::is_video")]
+    pub track: TrackKind,
 }
 
 impl SfuSubscription {
@@ -283,6 +332,7 @@ impl SfuSubscription {
             user_id,
             source: None,
             quality: StreamQuality::Auto,
+            track: TrackKind::Video,
         }
     }
 
@@ -297,7 +347,22 @@ impl SfuSubscription {
             user_id,
             source: Some(source),
             quality,
+            track: TrackKind::Video,
         }
+    }
+
+    pub fn screen_audio(mid: impl Into<String>, user_id: UserId) -> Self {
+        Self {
+            mid: mid.into(),
+            user_id,
+            source: Some(VideoSource::Screen),
+            quality: StreamQuality::Auto,
+            track: TrackKind::Audio,
+        }
+    }
+
+    pub fn is_screen_audio(&self) -> bool {
+        self.source == Some(VideoSource::Screen) && self.track == TrackKind::Audio
     }
 }
 
@@ -305,6 +370,38 @@ impl SfuSubscription {
 pub struct SfuPublication {
     pub mid: String,
     pub source: VideoSource,
+    #[serde(default, skip_serializing_if = "TrackKind::is_video")]
+    pub track: TrackKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<StreamQuality>,
+}
+
+impl SfuPublication {
+    pub fn video(
+        mid: impl Into<String>,
+        source: VideoSource,
+        profile: Option<StreamQuality>,
+    ) -> Self {
+        Self {
+            mid: mid.into(),
+            source,
+            track: TrackKind::Video,
+            profile: profile.filter(|quality| !quality.is_auto()),
+        }
+    }
+
+    pub fn screen_audio(mid: impl Into<String>) -> Self {
+        Self {
+            mid: mid.into(),
+            source: VideoSource::Screen,
+            track: TrackKind::Audio,
+            profile: None,
+        }
+    }
+
+    pub fn is_valid_track(&self) -> bool {
+        self.track.is_video() || self.source == VideoSource::Screen
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -340,6 +437,13 @@ pub struct SfuOfferResponse {
     pub session: String,
     #[serde(default)]
     pub sdp: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SfuProbeToken {
+    pub channel_id: ChannelId,
+    pub token: String,
+    pub ssrc: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -440,12 +544,20 @@ pub struct SfuParticipantStatus {
     pub publishing: Vec<SfuPublishStatus>,
     #[serde(default)]
     pub watching: Vec<SfuWatchStatus>,
+    #[serde(default)]
+    pub screen_audio_frames_in: u64,
+    #[serde(default)]
+    pub screen_audio_frames_out: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SfuPublishStatus {
     pub source: VideoSource,
     pub layers: Vec<SimulcastLayer>,
+    #[serde(default, skip_serializing_if = "TrackKind::is_video")]
+    pub track: TrackKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<StreamQuality>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -458,6 +570,8 @@ pub struct SfuWatchStatus {
     #[serde(default)]
     pub target: Option<SimulcastLayer>,
     pub frames: u64,
+    #[serde(default, skip_serializing_if = "TrackKind::is_video")]
+    pub track: TrackKind,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1007,10 +1121,7 @@ mod tests {
         .expect("offer with a publication");
         assert_eq!(
             request.publications,
-            [SfuPublication {
-                mid: "1".into(),
-                source: VideoSource::Screen
-            }]
+            [SfuPublication::video("1", VideoSource::Screen, None)]
         );
         let legacy: SfuCommand = serde_json::from_value(serde_json::json!({
             "op": "STATE",
@@ -1044,6 +1155,70 @@ mod tests {
         };
         assert!(stream.enables_video());
         assert!(!VoiceStreamRequest::default().enables_video());
+    }
+
+    #[test]
+    fn sixty_frame_profiles_and_screen_audio_tracks_have_stable_json_shapes() {
+        let names = StreamQuality::PROFILES
+            .iter()
+            .map(|quality| serde_json::to_value(quality).expect("quality json"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            ["720p30", "1080p30", "720p60", "1080p60", "1440p60"].map(serde_json::Value::from)
+        );
+        for quality in StreamQuality::PROFILES {
+            let wire = serde_json::to_value(quality).expect("quality json");
+            assert_eq!(
+                serde_json::from_value::<StreamQuality>(wire).expect("quality round trip"),
+                quality
+            );
+        }
+        assert_eq!(StreamQuality::Hd1080p60.frame_rate(), Some(60));
+        assert_eq!(StreamQuality::Hd1080.frame_rate(), Some(30));
+        assert_eq!(StreamQuality::Qhd1440p60.height(), Some(1440));
+        assert_eq!(StreamQuality::Hd720p60.height(), Some(720));
+        assert_eq!(StreamQuality::Auto.height(), None);
+        assert!(serde_json::from_value::<StreamQuality>(serde_json::json!("2160p60")).is_err());
+
+        let heard = SfuSubscription::screen_audio("7", UserId::from_u64(3));
+        let wire = serde_json::to_value(&heard).expect("screen audio json");
+        assert_eq!(
+            wire,
+            serde_json::json!({ "mid": "7", "user_id": "3", "source": "screen", "track": "audio" })
+        );
+        let parsed: SfuSubscription = serde_json::from_value(wire).expect("round trip");
+        assert!(parsed.is_screen_audio());
+        assert!(!SfuSubscription::video(
+            "4",
+            UserId::from_u64(3),
+            VideoSource::Screen,
+            StreamQuality::Hd1080p60
+        )
+        .is_screen_audio());
+
+        let published =
+            SfuPublication::video("1", VideoSource::Screen, Some(StreamQuality::Qhd1440p60));
+        assert_eq!(
+            serde_json::to_value(&published).expect("publication json"),
+            serde_json::json!({ "mid": "1", "source": "screen", "profile": "1440p60" })
+        );
+        assert_eq!(
+            SfuPublication::video("1", VideoSource::Camera, Some(StreamQuality::Auto)).profile,
+            None
+        );
+        let audio = SfuPublication::screen_audio("2");
+        assert_eq!(
+            serde_json::to_value(&audio).expect("audio publication json"),
+            serde_json::json!({ "mid": "2", "source": "screen", "track": "audio" })
+        );
+        assert!(audio.is_valid_track());
+        let camera_audio: SfuPublication = serde_json::from_value(
+            serde_json::json!({ "mid": "3", "source": "camera", "track": "audio" }),
+        )
+        .expect("camera audio parses");
+        assert!(!camera_audio.is_valid_track());
+        assert_eq!(SFU_PUBLICATIONS_MAX, 3);
     }
 
     #[test]

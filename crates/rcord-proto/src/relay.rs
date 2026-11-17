@@ -21,6 +21,7 @@ pub enum RelayKind {
     Audio,
     Screen,
     Camera,
+    ScreenAudio,
 }
 
 impl RelayKind {
@@ -29,6 +30,7 @@ impl RelayKind {
             Self::Audio => 1,
             Self::Screen => 2,
             Self::Camera => 3,
+            Self::ScreenAudio => 4,
         }
     }
 
@@ -37,17 +39,18 @@ impl RelayKind {
             1 => Some(Self::Audio),
             2 => Some(Self::Screen),
             3 => Some(Self::Camera),
+            4 => Some(Self::ScreenAudio),
             _ => None,
         }
     }
 
     pub const fn is_video(self) -> bool {
-        !matches!(self, Self::Audio)
+        matches!(self, Self::Screen | Self::Camera)
     }
 
     pub const fn max_payload(self) -> usize {
         match self {
-            Self::Audio => RELAY_AUDIO_MAX_BYTES,
+            Self::Audio | Self::ScreenAudio => RELAY_AUDIO_MAX_BYTES,
             Self::Screen | Self::Camera => RELAY_VIDEO_MAX_BYTES,
         }
     }
@@ -61,8 +64,16 @@ impl RelayKind {
 
     pub const fn source(self) -> Option<VideoSource> {
         match self {
-            Self::Audio => None,
+            Self::Audio | Self::ScreenAudio => None,
             Self::Screen => Some(VideoSource::Screen),
+            Self::Camera => Some(VideoSource::Camera),
+        }
+    }
+
+    pub const fn stream(self) -> Option<VideoSource> {
+        match self {
+            Self::Audio => None,
+            Self::Screen | Self::ScreenAudio => Some(VideoSource::Screen),
             Self::Camera => Some(VideoSource::Camera),
         }
     }
@@ -112,7 +123,7 @@ impl RelayDemand {
     pub fn wants(&self, kind: RelayKind) -> bool {
         match kind {
             RelayKind::Audio => self.audio,
-            RelayKind::Screen => self.screen,
+            RelayKind::Screen | RelayKind::ScreenAudio => self.screen,
             RelayKind::Camera => self.camera,
         }
     }
@@ -225,16 +236,32 @@ mod tests {
 
     #[test]
     fn kinds_round_trip_through_their_codes() {
-        for kind in [RelayKind::Audio, RelayKind::Screen, RelayKind::Camera] {
+        for kind in [
+            RelayKind::Audio,
+            RelayKind::Screen,
+            RelayKind::Camera,
+            RelayKind::ScreenAudio,
+        ] {
             assert_eq!(RelayKind::from_code(kind.code()), Some(kind));
         }
         assert_eq!(RelayKind::from_code(0), None);
-        assert_eq!(RelayKind::from_code(4), None);
+        assert_eq!(RelayKind::from_code(5), None);
         assert!(!RelayKind::Audio.is_video());
+        assert!(!RelayKind::ScreenAudio.is_video());
         assert!(RelayKind::Screen.is_video() && RelayKind::Camera.is_video());
         assert_eq!(RelayKind::of_source(VideoSource::Screen), RelayKind::Screen);
         assert_eq!(RelayKind::Camera.source(), Some(VideoSource::Camera));
         assert_eq!(RelayKind::Audio.source(), None);
+        assert_eq!(RelayKind::ScreenAudio.source(), None);
+        assert_eq!(RelayKind::ScreenAudio.stream(), Some(VideoSource::Screen));
+        assert_eq!(RelayKind::Audio.stream(), None);
+        assert_eq!(RelayKind::ScreenAudio.max_payload(), RELAY_AUDIO_MAX_BYTES);
+        let demand = RelayDemand {
+            screen: true,
+            ..RelayDemand::default()
+        };
+        assert!(demand.wants(RelayKind::ScreenAudio));
+        assert!(!RelayDemand::default().wants(RelayKind::ScreenAudio));
     }
 
     #[test]
@@ -263,6 +290,22 @@ mod tests {
         let mut unknown = bytes.clone();
         unknown[0] = 7;
         assert!(RelayUplink::parse(&unknown).is_none());
+        let stereo = RelayUplink {
+            kind: RelayKind::ScreenAudio,
+            flags: 0,
+            timestamp_us: 20_000,
+            payload: &[0u8; RELAY_AUDIO_MAX_BYTES + 1],
+        }
+        .encode();
+        assert!(RelayUplink::parse(&stereo).is_none());
+        let music = RelayUplink {
+            kind: RelayKind::ScreenAudio,
+            flags: 0,
+            timestamp_us: 20_000,
+            payload: &[3u8; 240],
+        };
+        let relayed = music.encode();
+        assert_eq!(RelayUplink::parse(&relayed), Some(music));
         let loud = RelayUplink {
             kind: RelayKind::Audio,
             flags: 0,

@@ -52,6 +52,73 @@ function trackProcessor(): TrackProcessorConstructor | null {
   return typeof candidate === "function" ? candidate : null;
 }
 
+class TrackReader {
+  private readonly reader: ReadableStreamDefaultReader<VideoFrame>;
+  private sink: ((frame: VideoFrame) => void) | null = null;
+  private wake: (() => void) | null = null;
+  private done = false;
+
+  constructor(reader: ReadableStreamDefaultReader<VideoFrame>) {
+    this.reader = reader;
+    void this.loop();
+  }
+
+  attach(sink: (frame: VideoFrame) => void): void {
+    this.sink = sink;
+    this.rouse();
+  }
+
+  detach(): void {
+    this.sink = null;
+  }
+
+  close(): void {
+    this.done = true;
+    this.sink = null;
+    this.rouse();
+    void this.reader.cancel().catch(() => undefined);
+  }
+
+  private rouse(): void {
+    const wake = this.wake;
+    this.wake = null;
+    wake?.();
+  }
+
+  private async loop(): Promise<void> {
+    while (!this.done) {
+      if (this.sink === null) {
+        await new Promise<void>((resolve) => {
+          this.wake = resolve;
+        });
+        continue;
+      }
+      const result = await this.reader.read().catch(() => null);
+      if (result === null || result.done) {
+        return;
+      }
+      const sink = this.sink;
+      if (sink === null || this.done) {
+        result.value.close();
+      } else {
+        sink(result.value);
+      }
+    }
+  }
+}
+
+function openReader(track: MediaStreamTrack): TrackReader | null {
+  const Processor = trackProcessor();
+  if (Processor === null) {
+    return null;
+  }
+  try {
+    return new TrackReader(new Processor({ track, maxBufferSize: 2 }).readable.getReader());
+  } catch {
+    return null;
+  }
+}
+
 function fit(width: number, height: number, limits: Limits): Size {
   const scale = Math.min(1, limits.maxWidth / width, limits.maxHeight / height);
   const even = (value: number): number => Math.max(2, Math.floor((value * scale) / 2) * 2);
@@ -81,6 +148,7 @@ export class RelayVideoSender {
   private wanted = false;
   private closed = false;
   private pump: Pump | null = null;
+  private reader: TrackReader | null = null;
   private idleTimer: ReturnType<typeof setInterval> | null = null;
   private encoder: VideoEncoder | null = null;
   private size: Size | null = null;
@@ -108,9 +176,14 @@ export class RelayVideoSender {
     if (this.track === track) {
       return;
     }
-    this.track = track;
-    if (this.pump !== null) {
+    const running = this.idleTimer !== null;
+    if (running) {
       this.stop();
+    }
+    this.reader?.close();
+    this.reader = null;
+    this.track = track;
+    if (running) {
       this.start();
     }
   }
@@ -152,17 +225,25 @@ export class RelayVideoSender {
     this.closed = true;
     this.wanted = false;
     this.stop();
+    this.reader?.close();
+    this.reader = null;
   }
 
   private start(): void {
     this.forceKey = true;
     this.faults = 0;
     this.sample = null;
-    this.pump = this.readTrack() ?? this.readElement();
+    this.reader ??= openReader(this.track);
+    if (this.reader !== null) {
+      this.reader.attach((frame) => this.offer(frame));
+    } else {
+      this.pump = this.readElement();
+    }
     this.idleTimer = setInterval(() => this.refresh(), IDLE_POLL_MS);
   }
 
   private stop(): void {
+    this.reader?.detach();
     this.pump?.stop();
     this.pump = null;
     if (this.idleTimer !== null) {
@@ -173,40 +254,6 @@ export class RelayVideoSender {
     this.latest = null;
     this.fresh = false;
     this.dropEncoder();
-  }
-
-  private readTrack(): Pump | null {
-    const Processor = trackProcessor();
-    if (Processor === null) {
-      return null;
-    }
-    let reader: ReadableStreamDefaultReader<VideoFrame>;
-    try {
-      reader = new Processor({ track: this.track, maxBufferSize: 2 }).readable.getReader();
-    } catch {
-      return null;
-    }
-    let active = true;
-    const loop = async (): Promise<void> => {
-      while (active) {
-        const result = await reader.read().catch(() => null);
-        if (result === null || result.done) {
-          return;
-        }
-        if (active) {
-          this.offer(result.value);
-        } else {
-          result.value.close();
-        }
-      }
-    };
-    void loop();
-    return {
-      stop: () => {
-        active = false;
-        void reader.cancel().catch(() => undefined);
-      },
-    };
   }
 
   private readElement(): Pump {

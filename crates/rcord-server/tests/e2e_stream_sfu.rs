@@ -2,14 +2,15 @@ use futures_util::{SinkExt, StreamExt};
 use rcord_db::Db;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
 use rcord_proto::voice::{
-    SfuCommand, SfuParticipantStatus, SfuReply, SimulcastLayer, StreamQuality, VideoSource,
+    SfuCommand, SfuParticipantStatus, SfuReply, SimulcastLayer, StreamQuality, TrackKind,
+    VideoSource,
 };
 use rcord_proto::Permissions;
 use rcord_server::config::{Config, DEFAULT_GATEWAY_EVENT_BUFFER, DEFAULT_GATEWAY_HEARTBEAT_MS};
 use rcord_server::state::AppState;
 use rcord_voice::client::SfuClient;
 use rcord_voice::engine::Engine;
-use rcord_voice::simulcast::select_layer;
+use rcord_voice::simulcast::{select_layer, LayerPlan};
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
@@ -846,7 +847,11 @@ async fn screen_shares_and_cameras_reach_only_their_viewers_through_the_sfu() {
     assert_eq!(automatic.quality, StreamQuality::Auto);
     let layer = automatic.layer.expect("a layer is forwarded");
     assert!(
-        [select_layer(before), select_layer(after)].contains(&layer),
+        [
+            select_layer(before, None, &LayerPlan::DEFAULT),
+            select_layer(after, None, &LayerPlan::DEFAULT),
+        ]
+        .contains(&layer),
         "{layer:?} for {before} then {after} kbit/s"
     );
 
@@ -926,4 +931,152 @@ async fn screen_shares_and_cameras_reach_only_their_viewers_through_the_sfu() {
     let statuses = sfu_status(control).await;
     let bob_status = status_of(&statuses, bob.id);
     assert!(!bob_status.stream && !bob_status.video);
+}
+
+async fn negotiate_profiled(
+    server: &TestServer,
+    account: &Account,
+    peer: &mut Peer,
+    sources: &[Snowflake],
+    profile: &str,
+) -> (StatusCode, Value) {
+    let (sdp, subscriptions) = peer.client.offer(sources).expect("offer");
+    let mut publications = serde_json::to_value(peer.client.publications()).expect("publications");
+    for publication in publications.as_array_mut().expect("publication list") {
+        if publication.get("track").is_none() {
+            publication["profile"] = json!(profile);
+        }
+    }
+    let body = json!({
+        "session": peer.session.clone(),
+        "sdp": sdp,
+        "subscriptions": serde_json::to_value(&subscriptions).expect("subscriptions"),
+        "publications": publications,
+    });
+    let (status, answer) = server.post("/voice/sfu", account, body).await;
+    if status == StatusCode::OK {
+        assert!(peer
+            .client
+            .accept(answer["sdp"].as_str().expect("answer sdp")));
+        peer.session = answer["session"].as_str().map(str::to_owned);
+    }
+    (status, answer)
+}
+
+#[tokio::test]
+async fn sixty_frame_profiles_and_screen_audio_reach_only_screen_viewers_through_the_sfu() {
+    let control = spawn_sfu().await;
+    let server = spawn_server(control).await;
+    let alice = server.register("alice_sixty").await;
+    let bob = server.register("bob_sixty").await;
+    let carol = server.register("carol_sixty").await;
+    let guild_id = server.create_guild(&alice, &[&bob, &carol]).await;
+    let lobby = server.voice_channel(&alice, guild_id).await;
+    let mut a = Peer::bind(alice.id).await;
+    let mut b = Peer::bind(bob.id).await;
+    let mut c = Peer::bind(carol.id).await;
+    enter(&server, &alice, &mut a, guild_id, lobby).await;
+    enter(&server, &bob, &mut b, guild_id, lobby).await;
+    enter(&server, &carol, &mut c, guild_id, lobby).await;
+    assert!(
+        settle(&mut [&mut a, &mut b, &mut c], |peers| peers
+            .iter()
+            .all(|peer| peer.client.connected()))
+        .await
+    );
+    let (status, live) = server
+        .stream_state(&alice, json!({ "self_stream": true }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{live}");
+
+    a.client.publish(VideoSource::Screen, &SIMULCAST);
+    a.client.publish_screen_audio();
+    let (status, answer) =
+        negotiate_profiled(&server, &alice, &mut a, &[bob.id, carol.id], "1080p60").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, refused) = server
+        .post(
+            "/voice/sfu",
+            &alice,
+            json!({
+                "session": a.session.clone(),
+                "sdp": "v=0",
+                "publications": [
+                    { "mid": "8", "source": "camera", "track": "audio" }
+                ],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+
+    assert!(!b
+        .client
+        .watch(alice.id, VideoSource::Screen, StreamQuality::Auto));
+    assert!(!b.client.hear_screen(alice.id));
+    let (status, answer) = negotiate(&server, &bob, &mut b, None, &[alice.id, carol.id]).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(!c.client.hear_screen(alice.id));
+    let (status, answer) = negotiate(&server, &carol, &mut c, None, &[alice.id, bob.id]).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    idle(&mut [&mut a, &mut b, &mut c], QUIET).await;
+
+    for round in 0..40 {
+        let frames = if round % 10 == 0 {
+            simulcast(keyframe)
+        } else {
+            simulcast(delta)
+        };
+        let layers: Vec<(Option<&str>, &[u8])> = frames
+            .iter()
+            .map(|(rid, frame)| (*rid, frame.as_slice()))
+            .collect();
+        a.show(VideoSource::Screen, &layers);
+        assert!(a.client.send_screen_audio(Instant::now(), &[0x5a; 160]));
+        let deadline = Instant::now() + VIDEO_INTERVAL;
+        while Instant::now() < deadline {
+            for peer in [&mut a, &mut b, &mut c] {
+                peer.service();
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    }
+    assert!(
+        settle(&mut [&mut a, &mut b, &mut c], |peers| peers[1]
+            .client
+            .screen_audio_from(alice.id)
+            > 10)
+        .await
+    );
+    idle(&mut [&mut a, &mut b, &mut c], QUIET).await;
+    assert_eq!(c.client.screen_audio_from(alice.id), 0);
+    assert_eq!(c.client.video_frames_received(), 0);
+    assert!(b.client.video_frames_from(alice.id, VideoSource::Screen) > 0);
+
+    let statuses = sfu_status(control).await;
+    let publisher = status_of(&statuses, alice.id);
+    assert!(publisher
+        .publishing
+        .iter()
+        .any(|published| published.source == VideoSource::Screen
+            && published.track == TrackKind::Video
+            && published.profile == Some(StreamQuality::Hd1080p60)));
+    assert!(publisher
+        .publishing
+        .iter()
+        .any(|published| published.track == TrackKind::Audio && published.layers.is_empty()));
+    assert!(publisher.screen_audio_frames_in > 20);
+    assert!(publisher.video_frames_in > 0);
+    let viewer = status_of(&statuses, bob.id);
+    assert!(viewer.screen_audio_frames_out > 10);
+    assert!(viewer
+        .watching
+        .iter()
+        .any(|watch| watch.user_id == alice.id && watch.track == TrackKind::Audio));
+    let listener = status_of(&statuses, carol.id);
+    assert_eq!(listener.screen_audio_frames_out, 0);
+    assert_eq!(listener.video_frames_out, 0);
+    assert!(listener
+        .watching
+        .iter()
+        .all(|watch| watch.track == TrackKind::Audio));
 }

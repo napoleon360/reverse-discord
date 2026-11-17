@@ -1,6 +1,7 @@
 import type { Id, VideoSource } from "../api";
 
 export const KIND_AUDIO = 1;
+export const KIND_SCREEN_AUDIO = 4;
 export const AUDIO_MAX_BYTES = 1_500;
 export const VIDEO_MAX_BYTES = 512 * 1024;
 export const WATCH_MAX = 8;
@@ -77,7 +78,7 @@ export function parseDownlink(data: ArrayBuffer): RelayFrame | null {
   }
   const view = new DataView(data);
   const kind = view.getUint8(0);
-  if (kind !== KIND_AUDIO && kind !== KIND_SCREEN && kind !== KIND_CAMERA) {
+  if (kind !== KIND_AUDIO && kind !== KIND_SCREEN && kind !== KIND_CAMERA && kind !== KIND_SCREEN_AUDIO) {
     return null;
   }
   return {

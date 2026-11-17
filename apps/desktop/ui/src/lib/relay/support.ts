@@ -2,13 +2,24 @@ export type RelaySupport = { audio: boolean; video: boolean };
 
 export const AUDIO_SAMPLE_RATE = 48_000;
 
-export const OPUS_DECODER_CONFIG: AudioDecoderConfig = {
-  codec: "opus",
-  sampleRate: AUDIO_SAMPLE_RATE,
-  numberOfChannels: 1,
-};
+export const SCREEN_AUDIO_CHANNELS = 2;
+
+export const SCREEN_AUDIO_BITRATE = 96_000;
+
+export function opusDecoderConfig(channels: number): AudioDecoderConfig {
+  return { codec: "opus", sampleRate: AUDIO_SAMPLE_RATE, numberOfChannels: channels };
+}
+
+export const OPUS_DECODER_CONFIG: AudioDecoderConfig = opusDecoderConfig(1);
 
 export const OPUS_ENCODER_CONFIG: AudioEncoderConfig = { ...OPUS_DECODER_CONFIG, bitrate: 32_000 };
+
+export const SCREEN_OPUS_DECODER_CONFIG: AudioDecoderConfig = opusDecoderConfig(SCREEN_AUDIO_CHANNELS);
+
+export const SCREEN_OPUS_ENCODER_CONFIG: AudioEncoderConfig = {
+  ...SCREEN_OPUS_DECODER_CONFIG,
+  bitrate: SCREEN_AUDIO_BITRATE,
+};
 
 export const VP8_DECODER_CONFIG: VideoDecoderConfig = { codec: "vp8", optimizeForLatency: true };
 

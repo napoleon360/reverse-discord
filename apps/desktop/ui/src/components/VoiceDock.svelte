@@ -15,9 +15,11 @@
     toggleMute,
   } from "../lib/store";
   import { relayedBroadcast, voiceJoining } from "../lib/voiceDock";
+  import { SHARE_PROFILES, profileCeilingKbps, profileFrameRate } from "../lib/webrtc";
   import type { LayerStats, PeerStatus, QualityLevel, ShareProfile, VoiceTransport } from "../lib/webrtc";
   import AudioDevices from "./AudioDevices.svelte";
   import Icon from "./Icon.svelte";
+  import Soundboard from "./Soundboard.svelte";
   import VoiceParticipants from "./VoiceParticipants.svelte";
 
   type Props = { onvoicesettings?: () => void; roster?: boolean; compact?: boolean };
@@ -34,15 +36,15 @@
     fair: "moyenne",
     poor: "mauvaise",
   };
-  const PROFILE_LABELS: Record<ShareProfile, string> = {
-    "720p30": "720p · 30 i/s",
-    "1080p30": "1080p · 30 i/s (jusqu'à 6 Mbit/s)",
-  };
-  const CAPTURE_LABELS: Record<ShareProfile, string> = {
-    "720p30": "Capture en 720p",
-    "1080p30": "Capture en 1080p",
-  };
-  const PROFILES: ShareProfile[] = ["720p30", "1080p30"];
+  function profileLabel(profile: ShareProfile): string {
+    const height = profile.slice(0, profile.indexOf("p"));
+    const mbps = profileCeilingKbps(profile) / 1000;
+    return `${height}p · ${profileFrameRate(profile)} i/s (jusqu'à ${mbps.toLocaleString("fr-FR")} Mbit/s)`;
+  }
+
+  function captureLabel(profile: ShareProfile): string {
+    return `Capture en ${profile.slice(0, profile.indexOf("p"))}p · ${profileFrameRate(profile)} i/s`;
+  }
   const RELAY_HINT = "La connexion directe a échoué : le son passe par le serveur";
   const ROUTE_LABELS: Record<VoiceTransport, string> = {
     pending: "recherche d'un chemin…",
@@ -56,6 +58,7 @@
 
   let panelOpen = $state(false);
   let devicesOpen = $state(false);
+  let soundsOpen = $state(false);
   let starting = $state(false);
   let switching = $state(false);
   let layers = $state<LayerStats[]>([]);
@@ -74,6 +77,7 @@
   const pushToTalk = $derived($app.settings.ui.ptt_enabled);
   const pttKey = $derived(keyLabel($app.settings.ui.ptt_key));
   const pttHeld = $derived($app.voice.pttHeld);
+  const sending = $derived($app.voice.sending);
   const pttBlocked = $derived($app.voice.muted || $app.voice.deafened || $app.voice.serverMuted);
   const screenStream = $derived($app.localVideo.screen);
   const cameraStream = $derived($app.localVideo.camera);
@@ -151,7 +155,7 @@
 
   function pickProfile(event: Event): void {
     const value = (event.currentTarget as HTMLSelectElement).value as ShareProfile;
-    void changeShareProfile(PROFILES.includes(value) ? value : "720p30");
+    void changeShareProfile(SHARE_PROFILES.includes(value) ? value : "720p30");
   }
 
   function describeLayer(layer: LayerStats): string {
@@ -257,6 +261,26 @@
       </span>
     </div>
   {/if}
+  {#if connected && !pushToTalk && $app.voice.microphone}
+    <div
+      class="ptt"
+      class:held={sending && !pttBlocked}
+      data-testid="vad-indicator"
+      data-sending={sending}
+      title="Détection de la voix : le micro n'émet que lorsque vous parlez"
+    >
+      <span class="ptt-dot" aria-hidden="true"></span>
+      <span>
+        {#if pttBlocked}
+          Détection de la voix : micro coupé
+        {:else if sending}
+          Voix détectée : émission en cours
+        {:else}
+          Détection de la voix : en attente
+        {/if}
+      </span>
+    </div>
+  {/if}
   {/if}
 
   <div class="controls">
@@ -322,6 +346,20 @@
       <Icon name="camera" size={18} />
       <span class="sr-only">{$app.cameraOn ? "Couper la caméra" : "Activer la caméra"}</span>
     </button>
+    <button
+      type="button"
+      class="icon-button"
+      class:tonal={!soundsOpen}
+      class:live={soundsOpen}
+      title="Soundboard"
+      data-testid="soundboard-toggle"
+      aria-expanded={soundsOpen}
+      disabled={!connected}
+      onclick={() => (soundsOpen = !soundsOpen)}
+    >
+      <Icon name="music" size={18} />
+      <span class="sr-only">{soundsOpen ? "Fermer le soundboard" : "Soundboard"}</span>
+    </button>
     {#if !compact}
       <button
         type="button"
@@ -346,6 +384,10 @@
     </button>
   </div>
 
+  {#if soundsOpen && connected}
+    <Soundboard guildId={$app.voice.guildId} />
+  {/if}
+
   {#if !compact}
 
   {#if $app.screenSharing || $app.cameraOn}
@@ -356,7 +398,9 @@
             <video bind:this={screenVideo} data-testid="local-screen" autoplay muted playsinline></video>
             <span class="ui-badge live">LIVE</span>
           </span>
-          <figcaption>Votre écran</figcaption>
+          <figcaption data-testid="local-screen-audio" data-audio={$app.screenAudio}>
+            Votre écran{$app.screenAudio ? " · avec le son" : ""}
+          </figcaption>
         </figure>
       {/if}
       {#if $app.cameraOn}
@@ -433,8 +477,8 @@
         <label class="profile">
           Qualité d'envoi
           <select class="ui-field" data-testid="share-profile" value={$app.shareProfile} onchange={pickProfile}>
-            {#each PROFILES as profile (profile)}
-              <option value={profile}>{singleLayer ? CAPTURE_LABELS[profile] : PROFILE_LABELS[profile]}</option>
+            {#each SHARE_PROFILES as profile (profile)}
+              <option value={profile}>{singleLayer ? captureLabel(profile) : profileLabel(profile)}</option>
             {/each}
           </select>
         </label>

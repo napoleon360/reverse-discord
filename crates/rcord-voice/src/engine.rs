@@ -1,13 +1,15 @@
 use crate::bandwidth::START_KBPS;
 use crate::rtp_router::RtpRouter;
 use crate::signaling::{SessionKey, TokenValidator};
-use crate::simulcast::{choose_layer, layer_kbps, wanted_layer, Layer, LayerSet};
+use crate::simulcast::{
+    choose_layer, quality_ceiling_kbps, Layer, LayerPlan, LayerSelector, LayerSet,
+};
 use crate::stats::{RoomStats, StreamStats};
 use crate::twcc::Downlink;
 use rcord_proto::ids::{ChannelId, UserId};
 use rcord_proto::voice::{
     SfuCommand, SfuParticipantStatus, SfuPublication, SfuPublishStatus, SfuReply, SfuRoomStatus,
-    SfuSubscription, SfuWatchStatus, StreamQuality, VideoSource, SFU_MID_MAX_BYTES,
+    SfuSubscription, SfuWatchStatus, StreamQuality, TrackKind, VideoSource, SFU_MID_MAX_BYTES,
     SFU_PUBLICATIONS_MAX, SFU_SDP_MAX_BYTES, SFU_SUBSCRIPTIONS_MAX,
 };
 use std::collections::HashMap;
@@ -44,33 +46,64 @@ struct Outbound {
     mid: Mid,
     user_id: UserId,
     source: Option<VideoSource>,
+    track: TrackKind,
     quality: StreamQuality,
     origin: Option<Origin>,
     offset: i64,
     last_out: Option<u64>,
     layer: Option<Layer>,
     target: Option<Layer>,
+    selector: LayerSelector,
+    publisher: Option<Slot>,
+    ceiling_kbps: u32,
     frames: u64,
 }
 
+fn subscribed_track(subscription: &SfuSubscription) -> TrackKind {
+    match subscription.source {
+        Some(_) => subscription.track,
+        None => TrackKind::Video,
+    }
+}
+
 impl Outbound {
-    fn new(mid: Mid, user_id: UserId, source: Option<VideoSource>, quality: StreamQuality) -> Self {
+    fn new(mid: Mid, subscription: &SfuSubscription) -> Self {
         Self {
             mid,
-            user_id,
-            source,
-            quality,
+            user_id: subscription.user_id,
+            source: subscription.source,
+            track: subscribed_track(subscription),
+            quality: subscription.quality,
             origin: None,
             offset: 0,
             last_out: None,
             layer: None,
             target: None,
+            selector: LayerSelector::default(),
+            publisher: None,
+            ceiling_kbps: quality_ceiling_kbps(subscription.quality, &LayerPlan::DEFAULT),
             frames: 0,
         }
     }
 
+    fn is_video(&self) -> bool {
+        self.source.is_some() && self.track.is_video()
+    }
+
     fn watches(&self, user_id: UserId, source: VideoSource) -> bool {
-        self.user_id == user_id && self.source == Some(source)
+        self.user_id == user_id && self.source == Some(source) && self.track.is_video()
+    }
+
+    fn hears_screen(&self, user_id: UserId) -> bool {
+        self.user_id == user_id
+            && self.source == Some(VideoSource::Screen)
+            && self.track == TrackKind::Audio
+    }
+
+    fn same_feed(&self, subscription: &SfuSubscription) -> bool {
+        self.user_id == subscription.user_id
+            && self.source == subscription.source
+            && self.track == subscribed_track(subscription)
     }
 
     fn rebase(&mut self, origin: Origin, ticks: u64, step: u64) -> u64 {
@@ -101,16 +134,32 @@ struct Feed {
 struct Publication {
     mid: Mid,
     source: VideoSource,
+    track: TrackKind,
+    profile: Option<StreamQuality>,
     feeds: [Feed; 3],
 }
 
 impl Publication {
-    fn new(mid: Mid, source: VideoSource) -> Self {
+    fn new(mid: Mid, declared: &SfuPublication) -> Self {
         Self {
             mid,
-            source,
+            source: declared.source,
+            track: declared.track,
+            profile: declared.profile.filter(|quality| !quality.is_auto()),
             feeds: [Feed::default(); 3],
         }
+    }
+
+    fn plan(&self) -> LayerPlan {
+        LayerPlan::of(self.profile)
+    }
+
+    fn carries_video(&self, source: VideoSource) -> bool {
+        self.source == source && self.track.is_video()
+    }
+
+    fn carries_screen_audio(&self) -> bool {
+        self.source == VideoSource::Screen && self.track == TrackKind::Audio
     }
 
     fn observe(&mut self, rid: Option<Rid>, now: Instant) {
@@ -170,6 +219,8 @@ struct Participant {
     frames_dropped: u64,
     video_frames_in: u64,
     video_frames_out: u64,
+    screen_audio_frames_in: u64,
+    screen_audio_frames_out: u64,
     keyframe_requests: u64,
     nacks: Vec<(Mid, Option<Rid>, u64)>,
     reported_out: u64,
@@ -205,7 +256,13 @@ impl Participant {
                 .iter()
                 .map(|publication| SfuPublishStatus {
                     source: publication.source,
-                    layers: publication.available(now).layers().collect(),
+                    layers: if publication.track.is_video() {
+                        publication.available(now).layers().collect()
+                    } else {
+                        Vec::new()
+                    },
+                    track: publication.track,
+                    profile: publication.profile,
                 })
                 .collect(),
             watching: self
@@ -219,9 +276,12 @@ impl Participant {
                         layer: outbound.layer,
                         target: outbound.target,
                         frames: outbound.frames,
+                        track: outbound.track,
                     })
                 })
                 .collect(),
+            screen_audio_frames_in: self.screen_audio_frames_in,
+            screen_audio_frames_out: self.screen_audio_frames_out,
         }
     }
 
@@ -234,45 +294,45 @@ impl Participant {
             {
                 continue;
             }
-            let mid = Mid::from(subscription.mid.as_str());
-            let kind = if subscription.source.is_some() {
-                MediaKind::Video
-            } else {
-                MediaKind::Audio
+            let kind = match (subscription.source, subscribed_track(subscription)) {
+                (None, _) => MediaKind::Audio,
+                (Some(_), TrackKind::Video) => MediaKind::Video,
+                (Some(VideoSource::Screen), TrackKind::Audio) => MediaKind::Audio,
+                (Some(VideoSource::Camera), TrackKind::Audio) => continue,
             };
+            let mid = Mid::from(subscription.mid.as_str());
             let sendable = self.rtc.media(mid).is_some_and(|media| {
                 media.kind() == kind
                     && matches!(media.direction(), Direction::SendOnly | Direction::SendRecv)
             });
-            let duplicate = next.iter().any(|known: &Outbound| {
-                known.mid == mid
-                    || (known.user_id == subscription.user_id
-                        && known.source == subscription.source)
-            });
+            let duplicate = next
+                .iter()
+                .any(|known: &Outbound| known.mid == mid || known.same_feed(subscription));
             if !sendable || duplicate {
                 continue;
             }
             match self.outbound.iter().position(|known| known.mid == mid) {
                 Some(position) => {
                     let mut kept = self.outbound.swap_remove(position);
-                    if kept.user_id != subscription.user_id || kept.source != subscription.source {
+                    if !kept.same_feed(subscription) {
                         kept.origin = None;
                         kept.layer = None;
                         kept.target = None;
+                        kept.publisher = None;
                         kept.frames = 0;
+                        kept.selector.reset();
+                    }
+                    if kept.quality != subscription.quality {
+                        kept.selector.reset();
                     }
                     kept.user_id = subscription.user_id;
                     kept.source = subscription.source;
+                    kept.track = subscribed_track(subscription);
                     kept.quality = subscription.quality;
                     next.push(kept);
                 }
                 None => {
-                    let mut created = Outbound::new(
-                        mid,
-                        subscription.user_id,
-                        subscription.source,
-                        subscription.quality,
-                    );
+                    let mut created = Outbound::new(mid, subscription);
                     created.last_out = self
                         .timelines
                         .iter()
@@ -302,27 +362,41 @@ impl Participant {
     fn publish(&mut self, publications: &[SfuPublication]) {
         let mut next: Vec<Publication> = Vec::with_capacity(SFU_PUBLICATIONS_MAX);
         for publication in publications.iter().take(SFU_PUBLICATIONS_MAX) {
-            if publication.mid.is_empty() || publication.mid.len() > SFU_MID_MAX_BYTES {
+            if publication.mid.is_empty()
+                || publication.mid.len() > SFU_MID_MAX_BYTES
+                || !publication.is_valid_track()
+            {
                 continue;
             }
             let mid = Mid::from(publication.mid.as_str());
+            let kind = if publication.track.is_video() {
+                MediaKind::Video
+            } else {
+                MediaKind::Audio
+            };
             let receivable = self.rtc.media(mid).is_some_and(|media| {
-                media.kind() == MediaKind::Video
+                media.kind() == kind
                     && matches!(media.direction(), Direction::RecvOnly | Direction::SendRecv)
             });
-            let duplicate = next
-                .iter()
-                .any(|known| known.mid == mid || known.source == publication.source);
+            let duplicate = next.iter().any(|known| {
+                known.mid == mid
+                    || (known.source == publication.source && known.track == publication.track)
+            });
             if !receivable || duplicate {
                 continue;
             }
-            let previous = self
-                .publications
-                .iter()
-                .position(|known| known.mid == mid && known.source == publication.source);
+            let previous = self.publications.iter().position(|known| {
+                known.mid == mid
+                    && known.source == publication.source
+                    && known.track == publication.track
+            });
             match previous {
-                Some(position) => next.push(self.publications.swap_remove(position)),
-                None => next.push(Publication::new(mid, publication.source)),
+                Some(position) => {
+                    let mut kept = self.publications.swap_remove(position);
+                    kept.profile = publication.profile.filter(|quality| !quality.is_auto());
+                    next.push(kept);
+                }
+                None => next.push(Publication::new(mid, publication)),
             }
         }
         self.publications = next;
@@ -332,8 +406,8 @@ impl Participant {
         let desired = self
             .outbound
             .iter()
-            .filter(|outbound| outbound.source.is_some())
-            .map(|outbound| layer_kbps(wanted_layer(outbound.quality, u32::MAX)))
+            .filter(|outbound| outbound.is_video())
+            .map(|outbound| outbound.ceiling_kbps)
             .fold(0u32, u32::saturating_add);
         let plan = (0, desired);
         if plan != self.bandwidth_plan {
@@ -384,6 +458,7 @@ pub struct EngineLoad {
     pub audio_routes: usize,
     pub screen_routes: usize,
     pub camera_routes: usize,
+    pub screen_audio_routes: usize,
     pub idle: bool,
 }
 
@@ -409,6 +484,7 @@ pub struct Engine {
     by_addr: HashMap<SocketAddr, Slot>,
     router: RtpRouter<Slot>,
     video_routes: [RtpRouter<Slot>; 2],
+    screen_audio_routes: RtpRouter<Slot>,
     rooms: HashMap<ChannelId, RoomStats>,
     pending: Vec<(Slot, MediaData)>,
     forwarding: Vec<(Slot, MediaData)>,
@@ -441,6 +517,7 @@ impl Engine {
             by_addr: HashMap::new(),
             router: RtpRouter::new(),
             video_routes: [RtpRouter::new(), RtpRouter::new()],
+            screen_audio_routes: RtpRouter::new(),
             rooms: HashMap::new(),
             pending: Vec::new(),
             forwarding: Vec::new(),
@@ -475,6 +552,10 @@ impl Engine {
 
     pub fn video_routes(&self, source: VideoSource) -> usize {
         self.video_routes[source.index()].len()
+    }
+
+    pub fn screen_audio_routes(&self) -> usize {
+        self.screen_audio_routes.len()
     }
 
     pub fn status(&self) -> Vec<SfuParticipantStatus> {
@@ -512,7 +593,10 @@ impl Engine {
             audio_routes: self.routes(),
             screen_routes: self.video_routes(VideoSource::Screen),
             camera_routes: self.video_routes(VideoSource::Camera),
-            idle: self.router.is_empty() && self.video_routes.iter().all(RtpRouter::is_empty),
+            screen_audio_routes: self.screen_audio_routes(),
+            idle: self.router.is_empty()
+                && self.video_routes.iter().all(RtpRouter::is_empty)
+                && self.screen_audio_routes.is_empty(),
         }
     }
 
@@ -724,6 +808,8 @@ impl Engine {
             frames_dropped: 0,
             video_frames_in: 0,
             video_frames_out: 0,
+            screen_audio_frames_in: 0,
+            screen_audio_frames_out: 0,
             keyframe_requests: 0,
             nacks: Vec::new(),
             reported_out: 0,
@@ -845,7 +931,10 @@ impl Engine {
         }
         self.by_addr.retain(|_, known| *known != slot);
         let key = participant.route_key;
-        for routes in std::iter::once(&mut self.router).chain(self.video_routes.iter_mut()) {
+        for routes in std::iter::once(&mut self.router)
+            .chain(self.video_routes.iter_mut())
+            .chain(std::iter::once(&mut self.screen_audio_routes))
+        {
             if routes.source_of(key) == Some(slot) {
                 routes.remove_ssrc(key);
             }
@@ -890,7 +979,7 @@ impl Engine {
                     && publisher
                         .publications
                         .iter()
-                        .any(|publication| publication.source == source);
+                        .any(|publication| publication.carries_video(source));
                 let mut recipients: Vec<Slot> = if live {
                     members
                         .iter()
@@ -916,6 +1005,75 @@ impl Engine {
                     routes.set_route(*key, *slot, recipients);
                 }
             }
+        }
+        for (slot, key, flags) in &members {
+            let Some(publisher) = self.participants.get(slot) else {
+                continue;
+            };
+            let user_id = publisher.user_id;
+            let live = flags.stream
+                && publisher
+                    .publications
+                    .iter()
+                    .any(Publication::carries_screen_audio);
+            let mut recipients: Vec<Slot> = if live {
+                members
+                    .iter()
+                    .filter(|(other, _, other_flags)| other != slot && !other_flags.deaf)
+                    .filter(|(other, _, _)| {
+                        self.participants.get(other).is_some_and(|viewer| {
+                            let hears = viewer
+                                .outbound
+                                .iter()
+                                .any(|outbound| outbound.hears_screen(user_id));
+                            let watches = viewer
+                                .outbound
+                                .iter()
+                                .any(|outbound| outbound.watches(user_id, VideoSource::Screen));
+                            hears && watches
+                        })
+                    })
+                    .map(|(other, _, _)| *other)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if recipients.is_empty() {
+                self.screen_audio_routes.remove_ssrc(*key);
+            } else {
+                recipients.sort_unstable();
+                self.screen_audio_routes.set_route(*key, *slot, recipients);
+            }
+        }
+        let plans: Vec<(UserId, VideoSource, LayerPlan)> = members
+            .iter()
+            .filter_map(|(slot, _, _)| self.participants.get(slot))
+            .flat_map(|publisher| {
+                publisher
+                    .publications
+                    .iter()
+                    .filter(|publication| publication.track.is_video())
+                    .map(|publication| (publisher.user_id, publication.source, publication.plan()))
+            })
+            .collect();
+        for (slot, _, _) in &members {
+            let Some(viewer) = self.participants.get_mut(slot) else {
+                continue;
+            };
+            for outbound in viewer
+                .outbound
+                .iter_mut()
+                .filter(|outbound| outbound.is_video())
+            {
+                let plan = plans
+                    .iter()
+                    .find(|(user_id, source, _)| {
+                        *user_id == outbound.user_id && Some(*source) == outbound.source
+                    })
+                    .map_or(LayerPlan::DEFAULT, |(_, _, plan)| *plan);
+                outbound.ceiling_kbps = quality_ceiling_kbps(outbound.quality, &plan);
+            }
+            viewer.plan_bandwidth();
         }
     }
 
@@ -1097,7 +1255,11 @@ impl Engine {
                 if let Some(publication) = published {
                     publication.observe(data.rid, now);
                     let allowed = participant.flags.allows(publication.source);
-                    participant.video_frames_in += 1;
+                    if publication.track.is_video() {
+                        participant.video_frames_in += 1;
+                    } else {
+                        participant.screen_audio_frames_in += 1;
+                    }
                     if allowed {
                         self.pending.push((slot, data));
                     } else if let Some(room) = self.rooms.get_mut(&channel_id) {
@@ -1191,14 +1353,14 @@ impl Engine {
         let Some(participant) = self.participants.get(&viewer) else {
             return;
         };
-        let estimate = participant.downlink.estimate_kbps();
-        let waiting: Vec<(UserId, VideoSource, StreamQuality)> = participant
+        let waiting: Vec<(usize, UserId, VideoSource)> = participant
             .outbound
             .iter()
-            .filter(|outbound| outbound.layer.is_none())
-            .filter_map(|outbound| Some((outbound.user_id, outbound.source?, outbound.quality)))
+            .enumerate()
+            .filter(|(_, outbound)| outbound.layer.is_none() && outbound.is_video())
+            .filter_map(|(position, outbound)| Some((position, outbound.user_id, outbound.source?)))
             .collect();
-        for (user_id, source, quality) in waiting {
+        for (position, user_id, source) in waiting {
             let Some(publisher) = self.by_user.get(&user_id).copied() else {
                 continue;
             };
@@ -1207,13 +1369,25 @@ impl Engine {
                     .publications
                     .iter()
                     .enumerate()
-                    .find(|(_, publication)| publication.source == source)
-                    .map(|(index, publication)| (index, publication.available(now)))
+                    .find(|(_, publication)| publication.carries_video(source))
+                    .map(|(index, publication)| {
+                        (index, publication.available(now), publication.plan())
+                    })
             });
-            let Some((index, available)) = found else {
+            let Some((index, available, plan)) = found else {
                 continue;
             };
-            if let Some(target) = choose_layer(quality, estimate, available) {
+            let Some(participant) = self.participants.get_mut(&viewer) else {
+                return;
+            };
+            let estimate = participant.downlink.estimate_kbps();
+            let Some(outbound) = participant.outbound.get_mut(position) else {
+                continue;
+            };
+            let wanted = outbound
+                .selector
+                .wanted(outbound.quality, estimate, &plan, now);
+            if let Some(target) = choose_layer(wanted, available) {
                 self.ask_keyframes(publisher, index, LayerSet::EMPTY.with(target), now, out);
             }
         }
@@ -1230,7 +1404,9 @@ impl Engine {
             return;
         };
         let Some((user_id, source, layer)) = participant.outbound.iter().find_map(|outbound| {
-            let source = outbound.source.filter(|_| outbound.mid == mid)?;
+            let source = outbound
+                .source
+                .filter(|_| outbound.mid == mid && outbound.track.is_video())?;
             Some((
                 outbound.user_id,
                 source,
@@ -1246,7 +1422,7 @@ impl Engine {
             participant
                 .publications
                 .iter()
-                .position(|publication| publication.source == source)
+                .position(|publication| publication.carries_video(source))
         });
         if let Some(index) = index {
             self.ask_keyframes(publisher, index, LayerSet::EMPTY.with(layer), now, out);
@@ -1307,10 +1483,78 @@ impl Engine {
         let published = sender
             .publications
             .iter()
-            .position(|publication| publication.mid == data.mid);
+            .enumerate()
+            .find(|(_, publication)| publication.mid == data.mid)
+            .map(|(index, publication)| (index, publication.track));
         match published {
-            Some(index) => self.forward_video(source, index, data, now, out),
+            Some((index, TrackKind::Video)) => self.forward_video(source, index, data, now, out),
+            Some((_, TrackKind::Audio)) => self.forward_screen_audio(source, data, now, out),
             None => self.forward_audio(source, data, now, out),
+        }
+    }
+
+    fn forward_screen_audio(
+        &mut self,
+        source: Slot,
+        data: &MediaData,
+        now: Instant,
+        out: &mut dyn FnMut(SocketAddr, &[u8]),
+    ) {
+        let Some(sender) = self.participants.get(&source) else {
+            return;
+        };
+        let (key, user_id, channel_id) = (sender.route_key, sender.user_id, sender.channel_id);
+        self.scratch.clear();
+        match self.screen_audio_routes.recipients(key, source) {
+            Some(recipients) => self.scratch.extend_from_slice(recipients),
+            None => {
+                if let Some(room) = self.rooms.get_mut(&channel_id) {
+                    room.packets_dropped += 1;
+                }
+                return;
+            }
+        }
+        let ticks = data.time.rebase(Frequency::FORTY_EIGHT_KHZ).numer();
+        let mut forwarded = 0u64;
+        for index in 0..self.scratch.len() {
+            let recipient = self.scratch[index];
+            let Some(participant) = self.participants.get_mut(&recipient) else {
+                continue;
+            };
+            if !participant.connected {
+                continue;
+            }
+            let Some(outbound) = participant
+                .outbound
+                .iter_mut()
+                .find(|outbound| outbound.hears_screen(user_id))
+            else {
+                continue;
+            };
+            let mid = outbound.mid;
+            let time = MediaTime::new(
+                outbound.rebase((source, 0), ticks, OPUS_FRAME_TICKS),
+                Frequency::FORTY_EIGHT_KHZ,
+            );
+            let Some(writer) = participant.rtc.writer(mid) else {
+                continue;
+            };
+            let Some(pt) = writer.match_params(data.params) else {
+                continue;
+            };
+            if writer
+                .write(pt, data.network_time, time, data.data.clone())
+                .is_err()
+            {
+                continue;
+            }
+            outbound.frames += 1;
+            participant.screen_audio_frames_out += 1;
+            forwarded += 1;
+            self.settle(recipient, now, out);
+        }
+        if let Some(room) = self.rooms.get_mut(&channel_id) {
+            room.packets_forwarded += forwarded;
         }
     }
 
@@ -1395,6 +1639,7 @@ impl Engine {
         };
         let video_source = publication.source;
         let available = publication.available(now);
+        let plan = publication.plan();
         self.scratch.clear();
         match self.video_routes[video_source.index()].recipients(key, source) {
             Some(recipients) => self.scratch.extend_from_slice(recipients),
@@ -1421,7 +1666,15 @@ impl Engine {
             else {
                 continue;
             };
-            outbound.target = choose_layer(outbound.quality, estimate, available);
+            if outbound.publisher != Some(source) {
+                outbound.publisher = Some(source);
+                outbound.layer = None;
+                outbound.target = None;
+            }
+            let requested = outbound
+                .selector
+                .wanted(outbound.quality, estimate, &plan, now);
+            outbound.target = choose_layer(requested, available);
             let Some(target) = outbound.target else {
                 continue;
             };
@@ -1747,10 +2000,7 @@ mod tests {
             sdp: "v=0".into(),
             subscriptions: Vec::new(),
             publications: vec![
-                SfuPublication {
-                    mid: "1".into(),
-                    source: VideoSource::Screen,
-                };
+                SfuPublication::video("1", VideoSource::Screen, None);
                 SFU_PUBLICATIONS_MAX + 1
             ],
             mute: false,
@@ -1873,7 +2123,7 @@ mod tests {
 
     #[test]
     fn rebasing_keeps_the_outgoing_timeline_continuous_across_sources() {
-        let mut outbound = Outbound::new(Mid::from("1"), user(1), None, StreamQuality::Auto);
+        let mut outbound = Outbound::new(Mid::from("1"), &SfuSubscription::audio("1", user(1)));
         assert_eq!(outbound.rebase((1, 0), 10_000, OPUS_FRAME_TICKS), 10_000);
         assert_eq!(outbound.rebase((1, 0), 10_960, OPUS_FRAME_TICKS), 10_960);
         assert_eq!(outbound.rebase((2, 0), 500, OPUS_FRAME_TICKS), 11_920);
@@ -1882,9 +2132,7 @@ mod tests {
         assert_eq!(outbound.rebase((1, 0), 90_960, OPUS_FRAME_TICKS), 14_800);
         let mut video = Outbound::new(
             Mid::from("2"),
-            user(1),
-            Some(VideoSource::Screen),
-            StreamQuality::Hd1080,
+            &SfuSubscription::video("2", user(1), VideoSource::Screen, StreamQuality::Hd1080),
         );
         assert_eq!(video.rebase((1, 2), 6_000, VIDEO_FRAME_TICKS), 6_000);
         assert_eq!(video.rebase((1, 1), 777, VIDEO_FRAME_TICKS), 9_000);
@@ -2160,6 +2408,8 @@ mod tests {
                 .find(|status| status.user_id == user(3))
                 .map(|status| status.downlink_kbps)
                 .unwrap_or_default(),
+            None,
+            &LayerPlan::DEFAULT,
         );
         let tag = match expected {
             Layer::Low => b'L',
@@ -2215,8 +2465,8 @@ mod tests {
         let after = status[1].downlink_kbps;
         assert!(status[1].twcc_kbps.is_some(), "{status:?}");
         let expected = [
-            crate::simulcast::select_layer(before),
-            crate::simulcast::select_layer(after),
+            crate::simulcast::select_layer(before, None, &LayerPlan::DEFAULT),
+            crate::simulcast::select_layer(after, None, &LayerPlan::DEFAULT),
         ];
         let layer = status[1].watching[0].layer.expect("a layer is forwarded");
         assert!(
@@ -2321,5 +2571,174 @@ mod tests {
                 .keyframe_requests(VideoSource::Screen, Some("high")),
             0
         );
+    }
+
+    #[test]
+    fn screen_audio_reaches_only_listeners_who_also_watch_the_screen() {
+        let mut harness = room(4);
+        harness.set_flags(0, SHARING);
+        harness
+            .publish(0, VideoSource::Screen, &[])
+            .expect("alice shares her screen");
+        harness
+            .publish_screen_audio(0)
+            .expect("alice shares the sound of her screen");
+        assert_eq!(harness.engine.screen_audio_routes(), 0);
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::Auto);
+        assert_eq!(
+            harness.hear_screen(1, user(1)),
+            SfuReply::Done { applied: true }
+        );
+        harness.hear_screen(2, user(1));
+        harness.watch(3, user(1), VideoSource::Screen, StreamQuality::Hd1080p60);
+        assert_eq!(harness.engine.screen_audio_routes(), 1);
+        let heard = |harness: &Harness| -> Vec<u64> {
+            (0..harness.len())
+                .map(|index| harness.client(index).screen_audio_from(user(1)))
+                .collect()
+        };
+        for _ in 0..5 {
+            assert!(harness.play_screen_audio(0, &FRAME));
+        }
+        assert_eq!(heard(&harness), [0, 5, 0, 0]);
+        assert_eq!(received(&harness, 1), [0, 0, 0, 0]);
+
+        harness.speak(0, &FRAME);
+        assert_eq!(received(&harness, 1), [0, 1, 1, 1]);
+        assert_eq!(heard(&harness), [0, 5, 0, 0]);
+
+        harness.set_flags(
+            1,
+            MediaFlags {
+                deaf: true,
+                ..MediaFlags::default()
+            },
+        );
+        assert_eq!(harness.engine.screen_audio_routes(), 0);
+        harness.play_screen_audio(0, &FRAME);
+        assert_eq!(heard(&harness), [0, 5, 0, 0]);
+        harness.set_flags(1, MediaFlags::default());
+        harness.play_screen_audio(0, &FRAME);
+        assert_eq!(heard(&harness), [0, 6, 0, 0]);
+
+        harness.set_flags(0, MediaFlags::default());
+        assert_eq!(harness.engine.screen_audio_routes(), 0);
+        harness.play_screen_audio(0, &FRAME);
+        assert_eq!(heard(&harness), [0, 6, 0, 0]);
+        harness.set_flags(0, SHARING);
+
+        harness.watch(2, user(1), VideoSource::Screen, StreamQuality::Auto);
+        harness.play_screen_audio(0, &FRAME);
+        assert_eq!(heard(&harness), [0, 7, 1, 0]);
+
+        assert_eq!(
+            harness.unwatch(1, user(1), VideoSource::Screen),
+            SfuReply::Done { applied: true }
+        );
+        harness.play_screen_audio(0, &FRAME);
+        assert_eq!(heard(&harness), [0, 7, 2, 0]);
+        assert_eq!(
+            harness.unhear_screen(2, user(1)),
+            SfuReply::Done { applied: true }
+        );
+        assert_eq!(harness.engine.screen_audio_routes(), 0);
+        harness.play_screen_audio(0, &FRAME);
+        assert_eq!(heard(&harness), [0, 7, 2, 0]);
+
+        let status = harness.engine.status();
+        assert_eq!(status[0].screen_audio_frames_in, 11);
+        assert_eq!(status[1].screen_audio_frames_out, 7);
+        assert_eq!(status[2].screen_audio_frames_out, 2);
+        assert!(status[0]
+            .publishing
+            .iter()
+            .any(|published| published.track == TrackKind::Audio && published.layers.is_empty()));
+        assert_eq!(status[0].video_frames_in, 0);
+        assert_eq!(harness.engine.load().screen_audio_routes, 0);
+    }
+
+    #[test]
+    fn published_profiles_set_the_viewer_ceiling_and_thresholds() {
+        let mut harness = room(2);
+        harness.set_flags(0, SHARING);
+        harness
+            .publish(0, VideoSource::Screen, &SIMULCAST)
+            .expect("alice publishes three layers");
+        let slot = harness.engine.by_user[&user(1)];
+        let publication = &mut harness
+            .engine
+            .participants
+            .get_mut(&slot)
+            .expect("alice")
+            .publications[0];
+        publication.profile = Some(StreamQuality::Qhd1440p60);
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::Auto);
+        let viewer = harness.engine.by_user[&user(2)];
+        let ceiling = harness.engine.participants[&viewer]
+            .outbound
+            .iter()
+            .find(|outbound| outbound.is_video())
+            .map(|outbound| outbound.ceiling_kbps);
+        assert_eq!(ceiling, Some(12_000));
+        assert_eq!(
+            harness.engine.participants[&viewer].bandwidth_plan,
+            (0, 12_000)
+        );
+        let status = harness.engine.status();
+        assert_eq!(
+            status[0].publishing[0].profile,
+            Some(StreamQuality::Qhd1440p60)
+        );
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::Hd720p60);
+        let ceiling = harness.engine.participants[&viewer]
+            .outbound
+            .iter()
+            .find(|outbound| outbound.is_video())
+            .map(|outbound| outbound.ceiling_kbps);
+        assert_eq!(ceiling, Some(3_000));
+        harness.show(0, VideoSource::Screen, &layers(&keyframes()));
+        assert_eq!(last_tag(&harness, 1, 1, VideoSource::Screen), Some(b'M'));
+    }
+
+    #[test]
+    fn a_viewer_keeps_watching_a_publisher_who_comes_back_with_a_new_session() {
+        let mut harness = room(2);
+        harness.set_flags(0, SHARING);
+        harness
+            .publish(0, VideoSource::Screen, &[])
+            .expect("alice shares her screen");
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::Auto);
+        harness.show(0, VideoSource::Screen, &[(None, &keyframe(b'A'))]);
+        harness.show(0, VideoSource::Screen, &[(None, &delta(b'a'))]);
+        assert_eq!(last_tag(&harness, 1, 1, VideoSource::Screen), Some(b'a'));
+        assert_eq!(harness.leave(0), SfuReply::Done { applied: true });
+        assert_eq!(harness.engine.video_routes(VideoSource::Screen), 0);
+        assert_eq!(watch_status(&harness, 2).len(), 1);
+
+        let back = harness.join(user(1), LOBBY).expect("alice comes back");
+        harness.renegotiate(back).expect("alice subscribes again");
+        assert!(harness.connect(Duration::from_secs(10)));
+        harness.set_flags(back, SHARING);
+        harness
+            .publish(back, VideoSource::Screen, &[])
+            .expect("alice shares again");
+        assert_eq!(harness.engine.video_routes(VideoSource::Screen), 1);
+        harness.show(back, VideoSource::Screen, &[(None, &delta(b'x'))]);
+        assert_eq!(last_tag(&harness, 1, 1, VideoSource::Screen), Some(b'a'));
+        assert!(
+            harness
+                .client(back)
+                .keyframe_requests(VideoSource::Screen, None)
+                >= 1
+        );
+        harness.show(back, VideoSource::Screen, &[(None, &keyframe(b'B'))]);
+        harness.show(back, VideoSource::Screen, &[(None, &delta(b'b'))]);
+        assert_eq!(last_tag(&harness, 1, 1, VideoSource::Screen), Some(b'b'));
+        let timeline = harness
+            .client(1)
+            .video_timeline_of(user(1), VideoSource::Screen);
+        for pair in timeline.windows(2) {
+            assert_eq!(pair[1].wrapping_sub(pair[0]), VIDEO_FRAME_TICKS);
+        }
     }
 }

@@ -22,9 +22,10 @@ use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::ChannelType;
 use rcord_proto::voice::{
-    SfuCommand, SfuOfferRequest, SfuOfferResponse, SfuReply, VoiceJoinRequest, VoiceMode,
-    VoiceModeration, VoiceServerUpdate, VoiceStreamRequest, VoiceTarget, VoiceTokenClaims,
-    SFU_MID_MAX_BYTES, SFU_PUBLICATIONS_MAX, SFU_SDP_MAX_BYTES, SFU_SUBSCRIPTIONS_MAX,
+    SfuCommand, SfuOfferRequest, SfuOfferResponse, SfuProbeToken, SfuPublication, SfuReply,
+    TrackKind, VoiceJoinRequest, VoiceMode, VoiceModeration, VoiceServerUpdate, VoiceStreamRequest,
+    VoiceTarget, VoiceTokenClaims, SFU_MID_MAX_BYTES, SFU_PUBLICATIONS_MAX, SFU_SDP_MAX_BYTES,
+    SFU_SUBSCRIPTIONS_MAX,
 };
 use rcord_proto::Permissions;
 use std::time::Duration;
@@ -37,6 +38,8 @@ const MODERATION_LIMIT: u32 = 30;
 const MODERATION_WINDOW: Duration = Duration::from_secs(60);
 const STREAM_LIMIT: u32 = 30;
 const STREAM_WINDOW: Duration = Duration::from_secs(60);
+const PROBE_LIMIT: u32 = 6;
+const PROBE_WINDOW: Duration = Duration::from_secs(60);
 
 pub async fn join(
     State(state): State<AppState>,
@@ -151,6 +154,43 @@ pub async fn leave(State(state): State<AppState>, user: AuthUser) -> AppResult<&
     Ok("ok")
 }
 
+pub async fn probe_token(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<SfuProbeToken>> {
+    let current = state.voice.get(user.id).ok_or_else(|| {
+        AppError::BadRequest("join a voice channel before probing the SFU".into())
+    })?;
+    require_call_access(&state, &current, user.id).await?;
+    if state.voice.mode_of(current.channel_id) != Some(VoiceMode::Sfu) {
+        return Err(AppError::BadRequest(
+            "this voice channel uses peer-to-peer mode".into(),
+        ));
+    }
+    let secret = &state.config.voice_token_secret;
+    if secret.is_empty() {
+        return Err(AppError::Unavailable);
+    }
+    state.throttle(
+        &format!("voice-probe:{}", user.id),
+        PROBE_LIMIT,
+        PROBE_WINDOW,
+    )?;
+    let ssrc = rand::thread_rng().next_u32().max(1);
+    let claims = VoiceTokenClaims {
+        user_id: user.id,
+        guild_id: current.guild_id,
+        channel_id: current.channel_id,
+        exp: unix_now_secs().saturating_add(state.config.voice_token_ttl_secs),
+        ssrc,
+    };
+    Ok(Json(SfuProbeToken {
+        channel_id: current.channel_id,
+        token: claims.encode_signed(secret),
+        ssrc,
+    }))
+}
+
 pub async fn stream(
     State(state): State<AppState>,
     user: AuthUser,
@@ -234,13 +274,26 @@ fn validated_offer(body: &SfuOfferRequest) -> AppResult<()> {
             "every publication needs a printable mid of at most {SFU_MID_MAX_BYTES} bytes"
         )));
     }
+    if !body.publications.iter().all(SfuPublication::is_valid_track) {
+        return Err(AppError::BadRequest(
+            "only the screen can publish an audio track".into(),
+        ));
+    }
+    if body.subscriptions.iter().any(|subscription| {
+        subscription.track == TrackKind::Audio && !subscription.is_screen_audio()
+    }) {
+        return Err(AppError::BadRequest(
+            "only the screen carries an audio track".into(),
+        ));
+    }
     let doubled = body
         .publications
         .iter()
         .enumerate()
         .any(|(index, publication)| {
             body.publications[..index].iter().any(|earlier| {
-                earlier.source == publication.source || earlier.mid == publication.mid
+                (earlier.source == publication.source && earlier.track == publication.track)
+                    || earlier.mid == publication.mid
             })
         });
     if doubled {
@@ -583,10 +636,7 @@ mod tests {
     }
 
     fn publication(mid: &str, source: VideoSource) -> SfuPublication {
-        SfuPublication {
-            mid: mid.into(),
-            source,
-        }
+        SfuPublication::video(mid, source, None)
     }
 
     #[test]
@@ -635,6 +685,63 @@ mod tests {
             ..shared.clone()
         };
         assert!(validated_offer(&unprintable).is_err());
+        let with_sound = SfuOfferRequest {
+            publications: vec![
+                SfuPublication::video("1", VideoSource::Screen, Some(StreamQuality::Hd1080p60)),
+                SfuPublication::screen_audio("2"),
+                publication("3", VideoSource::Camera),
+            ],
+            subscriptions: vec![
+                SfuSubscription::video(
+                    "4",
+                    UserId::from_u64(2),
+                    VideoSource::Screen,
+                    StreamQuality::Qhd1440p60,
+                ),
+                SfuSubscription::screen_audio("5", UserId::from_u64(2)),
+            ],
+            ..shared.clone()
+        };
+        assert!(validated_offer(&with_sound).is_ok());
+        let four = SfuOfferRequest {
+            publications: vec![
+                publication("1", VideoSource::Screen),
+                SfuPublication::screen_audio("2"),
+                publication("3", VideoSource::Camera),
+                publication("4", VideoSource::Camera),
+            ],
+            ..shared.clone()
+        };
+        assert!(validated_offer(&four).is_err());
+        let two_sounds = SfuOfferRequest {
+            publications: vec![
+                SfuPublication::screen_audio("1"),
+                SfuPublication::screen_audio("2"),
+            ],
+            ..shared.clone()
+        };
+        assert!(validated_offer(&two_sounds).is_err());
+        let camera_sound = SfuOfferRequest {
+            publications: vec![SfuPublication {
+                track: TrackKind::Audio,
+                ..publication("1", VideoSource::Camera)
+            }],
+            ..shared.clone()
+        };
+        assert!(validated_offer(&camera_sound).is_err());
+        let camera_ear = SfuOfferRequest {
+            subscriptions: vec![SfuSubscription {
+                track: TrackKind::Audio,
+                ..SfuSubscription::video(
+                    "4",
+                    UserId::from_u64(2),
+                    VideoSource::Camera,
+                    StreamQuality::Auto,
+                )
+            }],
+            ..shared.clone()
+        };
+        assert!(validated_offer(&camera_ear).is_err());
         let without_sdp = SfuOfferRequest {
             token: None,
             session: Some("k".into()),

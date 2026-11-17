@@ -192,6 +192,51 @@ Un message privé, 1 à 1 ou de groupe, accueille un appel vocal et vidéo exact
 
 Quand l’appel a eu une réponse, la fin du délai de 45 secondes ne fait qu’arrêter la sonnerie des destinataires restés silencieux (`CALL_UPDATE` avec `ringing: []`). Un nouvel appel (`ring`) relance le délai. Les états d’appel ne vivent qu’en mémoire : un redémarrage du serveur les efface.
 
+## Partage à 60 i/s, son de l’écran, détection de la voix, sonde et soundboard (J11)
+
+### Profils de qualité
+
+`StreamQuality` compte six valeurs : `auto`, `720p30`, `1080p30`, `720p60`, `1080p60`, `1440p60`. Ces profils sont ouverts à tout membre qui a `STREAM` (et d’office dans un appel privé) ; aucune permission nouvelle.
+
+| Profil d’émission | Couche `low` | Couche `mid` | Couche `high` |
+| --- | --- | --- | --- |
+| `720p30` | ÷2, 300 kbit/s, 30 i/s | 720p, 2,5 Mbit/s, 30 i/s | inactive |
+| `1080p30` | ÷3, 300 kbit/s, 30 i/s | ÷1,5, 2,5 Mbit/s, 30 i/s | 1080p, 6 Mbit/s, 30 i/s |
+| `720p60` | ÷2, 500 kbit/s, 30 i/s | 720p, 4 Mbit/s, 60 i/s | inactive |
+| `1080p60` | ÷3, 500 kbit/s, 30 i/s | ÷1,5, 3 Mbit/s, 60 i/s | 1080p, 8 Mbit/s, 60 i/s |
+| `1440p60` | ÷4, 500 kbit/s, 30 i/s | ÷2, 3 Mbit/s, 60 i/s | 1440p, 12 Mbit/s, 60 i/s |
+
+L’émetteur déclare son profil dans `publications` (`{ "mid", "source", "profile"? }`) ; un changement de profil en cours de partage renégocie pour le transmettre. Le SFU en tire, pour chaque publication, les débits des couches et les seuils de la qualité automatique (`LayerPlan` de `simulcast.rs`) : 1 200 et 4 000 kbit/s pour `1080p30` et sans profil (comportement d’avant J11), 2 000 et 6 000 pour `720p60`, 1 500 et 5 400 pour `1080p60`, 1 500 et 8 000 pour `1440p60`. Côté spectateur, `quality` plafonne la couche : `720p30` et `720p60` donnent `mid`, `1080p30`, `1080p60` et `1440p60` donnent `high` (dans la limite des couches émises) ; l’interface propose « Auto », « 720p » et « Pleine qualité ». Le débit visé par l’estimation de bande passante d’un spectateur suit la couche plafond du profil regardé (12 Mbit/s au plus en `auto` sur un `1440p60`).
+
+### Qualité automatique stable
+
+`simulcast::select_layer(estimation, couche courante, plan)` applique une hystérésis de 15 % : monter d’une couche demande 115 % du seuil, la garder 85 %. `LayerSelector`, tenu par chaque abonnement vidéo, n’adopte une couche différente qu’après 3 secondes de proposition continue (dans les deux sens) ; la première sélection, un changement de `quality` ou de flux, et la disparition de la couche courante (choix borné par les couches réellement reçues) s’appliquent tout de suite. Quand l’émetteur suivi change de session SFU, l’abonnement repart sur une image clé.
+
+### Son de l’écran
+
+`getDisplayMedia` est demandé avec `audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }`. Si le navigateur fournit une piste audio (onglet, fenêtre ou écran selon le système), elle part en Opus stéréo à 96 kbit/s :
+
+- par le SFU, sur un transceiver audio `sendonly` déclaré `{ "mid", "source": "screen", "track": "audio" }` (`SFU_PUBLICATIONS_MAX` passe à 3 : écran, son de l’écran, caméra ; 400 pour une piste audio d’une autre source que l’écran ou un couple source et piste déclaré deux fois). Le spectateur s’abonne par `{ "mid", "user_id", "source": "screen", "track": "audio" }` sur un transceiver audio `recvonly`. Le SFU ne relaie ce son qu’aux spectateurs qui ont à la fois l’abonnement audio et l’abonnement vidéo à l’écran de l’émetteur, jamais à un spectateur en sourdine, et seulement si l’émetteur a `self_stream` ; le micro coupé de l’émetteur ne coupe pas ce son. Le client ajoute `stereo=1;sprop-stereo=1;maxaveragebitrate=96000` au `fmtp` Opus de la réponse pour ce seul `mid`, et `stereo=1` aux sections audio de sa propre offre pour décoder en stéréo (retour à l’offre d’origine si le navigateur refuse la retouche) ;
+- par le relais WebSocket, en trames de type 4 (`RelayKind::ScreenAudio`, 1 500 octets au plus) envoyées tant que `demand.screen` est vrai, routées vers les membres qui regardent l’écran de l’émetteur (`watch`), sans attente d’image clé, jamais vers un membre en sourdine.
+
+Chaque tuile d’écran porte un curseur de volume propre (0 à 100 %), gardé par spectateur et par émetteur (`rcord.streamVolumes`).
+
+### Micro-coupure de l’émetteur
+
+Une coupure du gateway de l’émetteur le retire du salon (départ, retour sans diffusion, puis diffusion). Le spectateur garde alors son abonnement 10 secondes (`STREAM_HOLD_MS`, `lib/streamHold.ts`) : la tuile affiche « le flux reprend tout seul », l’abonnement SFU et la demande du relais restent en place, et le flux reprend sans nouveau clic dès que l’émetteur rediffuse. Un arrêt explicite du partage (diffusion qui s’arrête sans départ) coupe aussitôt. Côté relais, le départ d’un émetteur ne retire plus les demandes `watch` de ses spectateurs : elles attendent une image clé, réclamée dès son retour.
+
+### Détection de la voix
+
+En mode détection de la voix (`ptt_enabled` faux), un worklet (`voice-gate-worklet.js`) mesure le niveau RMS du micro par fenêtres de 20 ms ; la piste réellement émise (une copie de la piste du micro, ou la sortie du mélangeur du soundboard) n’est active (`track.enabled`) que pendant la parole, avec un maintien de 180 ms sous `vad_threshold`. Piste désactivée : WebRTC n’envoie plus que des trames de silence et le relais n’encode ni n’envoie plus rien. Faute de mesure récente (contexte audio suspendu, worklet indisponible), la porte reste ouverte. Elle est forcée ouverte pendant un son du soundboard.
+
+### Sonde UDP
+
+Quand un client en mode `sfu` passe par le relais WebSocket, `RelaySession` lance toutes les 45 secondes une sonde : `POST /voice/token` fournit un jeton vocal neuf, un second lien WebRTC (micro, publications en cours, abonnements) négocie avec le SFU sans jouer de son ; s’il atteint l’état `connected` en 8 secondes, il remplace le lien vocal, le client se déclare joignable au relais (qui cesse de relayer son audio) et les visionnages repassent par le SFU. Sinon le lien d’essai est fermé et le relais continue sans coupure.
+
+### Soundboard
+
+Un son se joue depuis le dock : le client prévient le serveur (`POST /voice/soundboard`), qui vérifie l’appel, le micro (403 si muet ou en sourdine) et le son, puis diffuse `VOICE_SOUNDBOARD` à l’audience vocale (badge animé sur l’avatar) ; le son est mélangé dans la piste émise (WebRTC et relais), joué localement et borné à 5 secondes. Les six sons intégrés (`airhorn`, `applause`, `drumroll`, `chime`, `tada`, `sad-trombone`) sont synthétisés par le client ; dans un appel privé seuls eux sont jouables. Sons des serveurs : `rest-api.md`, « Soundboard ».
+
 ## Changements de protocole du jalon J3
 
 1. Le SFU parle WebRTC (ICE-lite, DTLS-SRTP). Le protocole UDP en clair (paquets `JOIN`, `LEAVE`, `MUTE`, `PING`, RTP non chiffré, feedback TWCC lu par le SFU) est supprimé.
@@ -215,3 +260,11 @@ Quand l’appel a eu une réponse, la fin du délai de 45 secondes ne fait qu’
 3. Le jeton vocal code `guild_id = 0` pour un appel privé.
 4. Nouveaux événements `CALL_RINGING`, `CALL_UPDATE`, `CALL_ENDED` ; `READY` gagne `calls`.
 5. Nouvelles routes `POST /dms/{dm_id}/call/ring` et `POST /dms/{dm_id}/call/decline`.
+
+## Changements de protocole du jalon J11
+
+1. `StreamQuality` gagne `720p60`, `1080p60` et `1440p60`.
+2. `publications` gagne `profile` et `track` (`audio` pour le son de l’écran) ; `subscriptions` gagne `track` ; trois publications au plus.
+3. Relais : trame de type 4 (son de l’écran) ; les demandes `watch` survivent au départ de l’émetteur.
+4. Nouvelles routes `POST /voice/token` et `POST /voice/soundboard`, routes des sons de serveur ; nouvel événement `VOICE_SOUNDBOARD` ; nouveaux types d’audit `sound_create` et `sound_delete`.
+5. Canal de contrôle : `STATUS` gagne `screen_audio_frames_in`, `screen_audio_frames_out`, et `track` et `profile` dans `publishing` et `watching`.

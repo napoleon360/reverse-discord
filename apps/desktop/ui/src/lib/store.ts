@@ -132,6 +132,8 @@ import {
   joinVoice,
   leaveVoice,
   listAudioDevices,
+  playOutgoingSound,
+  publishScreenAudio,
   publishVideo,
   readPublishStats,
   readQuality,
@@ -143,6 +145,8 @@ import {
   setPeerSilenced,
   setPeerVolume,
   setPlaybackEnabled,
+  setStreamVolume,
+  setVoiceActivation,
   startMicrophoneTest,
   stopStream,
   supportsVideo,
@@ -165,10 +169,13 @@ import type {
   VideoStats,
   VoiceConnection,
   VoiceMode,
+  VoiceActivation,
   VoiceSignal,
   VoiceTransport,
 } from "./webrtc";
 import type { RelaySession } from "./relay/session";
+import { holdDecision, STREAM_HOLD_MS } from "./streamHold";
+import { SOUND_MAX_SECONDS, builtinBuffer, builtinSound, forgetSound, soundBuffer } from "./soundboard";
 
 export type PresenceStatus = "online" | "idle" | "dnd" | "offline";
 
@@ -194,6 +201,15 @@ export type VoiceState = {
   transport: VoiceTransport;
   relayPeers: Id[];
   videoReady: boolean;
+  sending: boolean;
+};
+
+export type SoundBadge = { name: string; emoji: string | null; until: number };
+
+export type SoundboardState = {
+  sounds: Record<Id, api.GuildSound[]>;
+  loading: Record<Id, boolean>;
+  badges: Record<Id, SoundBadge>;
 };
 
 export type EditRequest = { messageId: Id; nonce: number };
@@ -216,6 +232,7 @@ export type WatchedStream = {
   source: api.VideoSource;
   quality: api.StreamQuality;
   stream: MediaStream | null;
+  held: boolean;
 };
 
 export type LocalVideo = { screen: MediaStream | null; camera: MediaStream | null };
@@ -426,10 +443,13 @@ export type AppState = {
   callNotice: CallNotice | null;
   speaking: Record<Id, boolean>;
   userVolumes: Record<Id, number>;
+  streamVolumes: Record<Id, number>;
+  soundboard: SoundboardState;
   audioDevices: AudioDevices;
   audioInputId: string | null;
   audioOutputId: string | null;
   screenSharing: boolean;
+  screenAudio: boolean;
   cameraOn: boolean;
   shareProfile: ShareProfile;
   localVideo: LocalVideo;
@@ -451,6 +471,8 @@ export type AppState = {
 const BASE_URL_KEY = "rcord.baseUrl";
 const TOKEN_KEY = "rcord.token";
 const VOLUMES_KEY = "rcord.userVolumes";
+const STREAM_VOLUMES_KEY = "rcord.streamVolumes";
+export const STREAM_VOLUME_MAX = 100;
 const AUDIO_INPUT_KEY = "rcord.audioInput";
 const AUDIO_OUTPUT_KEY = "rcord.audioOutput";
 const QUALITY_POLL_MS = 2_000;
@@ -498,6 +520,7 @@ function idleVoice(): VoiceState {
     pttHeld: false,
     transport: "pending",
     relayPeers: [],
+    sending: false,
     videoReady: false,
   };
 }
@@ -610,8 +633,8 @@ function clampPercent(value: number): number {
   return Math.min(Math.max(Math.round(value), 0), VOLUME_PERCENT_MAX);
 }
 
-function recallVolumes(): Record<Id, number> {
-  const stored = recall(VOLUMES_KEY);
+function recallVolumes(key: string = VOLUMES_KEY, ceiling: number = VOLUME_PERCENT_MAX): Record<Id, number> {
+  const stored = recall(key);
   if (stored === null) {
     return {};
   }
@@ -623,7 +646,7 @@ function recallVolumes(): Record<Id, number> {
     const volumes: Record<Id, number> = {};
     for (const [userId, percent] of Object.entries(parsed)) {
       if (/^\d+$/.test(userId) && typeof percent === "number" && Number.isFinite(percent)) {
-        volumes[userId] = clampPercent(percent);
+        volumes[userId] = Math.min(clampPercent(percent), ceiling);
       }
     }
     return volumes;
@@ -679,10 +702,13 @@ function initialState(): AppState {
     callNotice: null,
     speaking: {},
     userVolumes: recallVolumes(),
+    streamVolumes: recallVolumes(STREAM_VOLUMES_KEY, STREAM_VOLUME_MAX),
+    soundboard: { sounds: {}, loading: {}, badges: {} },
     audioDevices: { inputs: [], outputs: [] },
     audioInputId: recall(AUDIO_INPUT_KEY),
     audioOutputId: recall(AUDIO_OUTPUT_KEY),
     screenSharing: false,
+    screenAudio: false,
     cameraOn: false,
     shareProfile: "720p30",
     localVideo: { screen: null, camera: null },
@@ -731,6 +757,8 @@ let speakingMonitor: SpeakingMonitor | null = null;
 let qualityTimer: ReturnType<typeof setInterval> | null = null;
 let voiceRecoveries = 0;
 let screenCapture: MediaStream | null = null;
+const streamHolds = new Map<string, { since: number; timer: ReturnType<typeof setTimeout> }>();
+const badgeTimers = new Map<Id, ReturnType<typeof setTimeout>>();
 let cameraCapture: MediaStream | null = null;
 let rejoining = false;
 let deviceWatch: (() => void) | null = null;
@@ -1212,14 +1240,23 @@ function resetVoice(): void {
   screenCapture = null;
   cameraCapture = null;
   rejoining = false;
+  releaseHolds();
   app.update((state) => ({
     ...state,
     screenSharing: false,
+    screenAudio: false,
     cameraOn: false,
     localVideo: { screen: null, camera: null },
     watching: [],
     focusedStream: null,
   }));
+}
+
+function releaseHolds(): void {
+  for (const hold of streamHolds.values()) {
+    clearTimeout(hold.timer);
+  }
+  streamHolds.clear();
 }
 
 function entries(value: unknown): unknown[] {
@@ -1901,6 +1938,7 @@ function applyLocalAudio(): void {
     return;
   }
   setMicrophoneEnabled(voiceConnection, transmitting(state));
+  setVoiceActivation(voiceConnection, activationOf(state.settings));
   const { voice } = state;
   setPlaybackEnabled(voiceConnection, !voice.deafened && !voice.serverDeafened);
   if (voiceConnection.mode !== "p2p") {
@@ -1909,6 +1947,17 @@ function applyLocalAudio(): void {
   for (const userId of voicePeerIds(voiceConnection)) {
     setPeerSilenced(voiceConnection, userId, voiceStates[userId]?.serverMuted === true);
   }
+}
+
+function activationOf(settings: UserSettings): VoiceActivation {
+  return { enabled: !settings.ui.ptt_enabled, threshold: settings.ui.vad_threshold };
+}
+
+function setSending(epoch: number, sending: boolean): void {
+  if (epoch !== voiceEpoch || get(app).voice.sending === sending) {
+    return;
+  }
+  app.update((state) => ({ ...state, voice: { ...state.voice, sending } }));
 }
 
 function syncVoiceFlags(): void {
@@ -2754,12 +2803,16 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
         ownPresence?.serverMuted !== true &&
         !joiningState.settings.ui.ptt_enabled,
       playbackEnabled: !flags.deafened && ownPresence?.serverDeafened !== true,
+      voiceActivation: activationOf(joiningState.settings),
+      streamVolumes: volumeGains(joiningState.streamVolumes),
       relay,
       sendSignal,
       onPeerStatus: setPeerStatus,
       onLinkStatus: (status) => setLinkStatus(epoch, status),
       onTransport: (report) => setTransport(epoch, report),
+      onSending: (sending) => setSending(epoch, sending),
       negotiate: (request) => api.negotiateSfu(request),
+      probeToken: () => api.probeToken(),
       onSfuFailure: (failure) => recoverVoice(epoch, failure),
     });
   } catch (failure) {
@@ -2810,6 +2863,7 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
       transport: state.voice.transport,
       relayPeers: state.voice.relayPeers,
       videoReady: state.voice.videoReady,
+      sending: state.voice.sending,
     },
   }));
   void refreshStreamPermission();
@@ -2875,6 +2929,10 @@ async function restoreVideo(connection: VoiceConnection, profile: ShareProfile):
   rejoining = false;
   if (screenCapture !== null && screenTrack !== null) {
     await publishVideo(connection, "screen", screenTrack, profile);
+    const sound = screenCapture.getAudioTracks()[0] ?? null;
+    if (sound !== null) {
+      await publishScreenAudio(connection, sound).catch(() => false);
+    }
   }
   if (cameraCapture !== null && cameraTrack !== null) {
     await publishVideo(connection, "camera", cameraTrack, "720p30");
@@ -3889,6 +3947,8 @@ function applyDispatch(event: string, data: unknown): void {
     applyVoiceSignal(payload);
   } else if (event === "VOICE_SPEAKING") {
     applyVoiceSpeaking(payload);
+  } else if (event === "VOICE_SOUNDBOARD") {
+    applySoundboard(payload);
   } else if (event === "CALL_RINGING" || event === "CALL_UPDATE") {
     applyCall(payload, event === "CALL_RINGING");
   } else if (event === "CALL_ENDED") {
@@ -6065,22 +6125,106 @@ export function setUserVolume(userId: Id, percent: number): void {
   }
 }
 
-function pruneWatching(userId: Id, presence: VoicePresence | null): void {
+function streamPresence(presence: VoicePresence | null, source: api.VideoSource) {
   const channelId = voiceTarget?.channelId ?? null;
-  const gone = get(app).watching.filter(
-    (entry) =>
-      entry.userId === userId &&
-      (presence === null || presence.channelId !== channelId || !broadcasts(presence, entry.source)),
-  );
-  if (gone.length === 0) {
+  return {
+    present: presence !== null,
+    sameChannel: presence !== null && presence.channelId === channelId,
+    broadcasting: presence !== null && broadcasts(presence, source),
+  };
+}
+
+function markHeld(key: string, held: boolean, stream: MediaStream | null): void {
+  app.update((state) => ({
+    ...state,
+    watching: state.watching.map((entry) =>
+      streamKey(entry.userId, entry.source) === key
+        ? { ...entry, held, stream: stream ?? entry.stream }
+        : entry,
+    ),
+  }));
+}
+
+function endHold(key: string): void {
+  const hold = streamHolds.get(key);
+  if (hold !== undefined) {
+    clearTimeout(hold.timer);
+    streamHolds.delete(key);
+  }
+}
+
+function dropWatched(keys: string[]): void {
+  if (keys.length === 0) {
     return;
   }
+  const gone = get(app).watching.filter((entry) => keys.includes(streamKey(entry.userId, entry.source)));
   for (const entry of gone) {
+    endHold(streamKey(entry.userId, entry.source));
     if (voiceConnection !== null) {
       unwatchVideo(voiceConnection, entry.userId, entry.source);
     }
   }
-  app.update((state) => forgetWatched(state, gone));
+  app.update((state) => forgetWatched(state, state.watching.filter((entry) => gone.includes(entry))));
+}
+
+function resumeStream(entry: WatchedStream): void {
+  const key = streamKey(entry.userId, entry.source);
+  endHold(key);
+  const stream =
+    voiceConnection === null ? null : watchVideo(voiceConnection, entry.userId, entry.source, entry.quality);
+  markHeld(key, false, stream);
+}
+
+function expireHold(key: string): void {
+  if (!streamHolds.has(key)) {
+    return;
+  }
+  const entry = get(app).watching.find((candidate) => streamKey(candidate.userId, candidate.source) === key);
+  if (entry === undefined) {
+    endHold(key);
+    return;
+  }
+  const presence = get(app).voiceStates[entry.userId] ?? null;
+  const since = streamHolds.get(key)?.since ?? null;
+  const decision = holdDecision(streamPresence(presence, entry.source), since, Date.now());
+  if (decision === "resume" || decision === "keep") {
+    resumeStream(entry);
+  } else {
+    dropWatched([key]);
+  }
+}
+
+function holdStream(entry: WatchedStream): void {
+  const key = streamKey(entry.userId, entry.source);
+  if (!streamHolds.has(key)) {
+    streamHolds.set(key, {
+      since: Date.now(),
+      timer: setTimeout(() => expireHold(key), STREAM_HOLD_MS),
+    });
+  }
+  if (!entry.held) {
+    markHeld(key, true, null);
+  }
+}
+
+function pruneWatching(userId: Id, presence: VoicePresence | null): void {
+  const now = Date.now();
+  const gone: string[] = [];
+  for (const entry of get(app).watching) {
+    if (entry.userId !== userId) {
+      continue;
+    }
+    const key = streamKey(entry.userId, entry.source);
+    const decision = holdDecision(streamPresence(presence, entry.source), streamHolds.get(key)?.since ?? null, now);
+    if (decision === "drop") {
+      gone.push(key);
+    } else if (decision === "hold") {
+      holdStream(entry);
+    } else if (decision === "resume") {
+      resumeStream(entry);
+    }
+  }
+  dropWatched(gone);
 }
 
 function forgetWatched(state: AppState, gone: WatchedStream[]): AppState {
@@ -6176,9 +6320,14 @@ export async function startScreenShare(profile: ShareProfile): Promise<boolean> 
   for (const track of stream.getVideoTracks()) {
     track.addEventListener("ended", () => void endScreenShare(true), { once: true });
   }
+  const sound = stream.getAudioTracks()[0] ?? null;
+  if (sound !== null && voiceConnection !== null) {
+    await publishScreenAudio(voiceConnection, sound).catch(() => false);
+  }
   app.update((state) => ({
     ...state,
     screenSharing: true,
+    screenAudio: sound !== null,
     localVideo: { ...state.localVideo, screen: stream },
   }));
   return true;
@@ -6191,9 +6340,11 @@ export async function endScreenShare(notify: boolean): Promise<void> {
   app.update((state) => ({
     ...state,
     screenSharing: false,
+    screenAudio: false,
     localVideo: { ...state.localVideo, screen: null },
   }));
   if (voiceConnection !== null) {
+    await publishScreenAudio(voiceConnection, null).catch(() => false);
     await publishVideo(voiceConnection, "screen", null, get(app).shareProfile).catch(() => false);
   }
   stopStream(stream);
@@ -6272,7 +6423,7 @@ export function watchStream(userId: Id, source: api.VideoSource): boolean {
     ...state,
     watching: [
       ...state.watching.filter((entry) => streamKey(entry.userId, entry.source) !== key),
-      { userId, source, quality, stream },
+      { userId, source, quality, stream, held: false },
     ],
     focusedStream: key,
   }));
@@ -6280,6 +6431,7 @@ export function watchStream(userId: Id, source: api.VideoSource): boolean {
 }
 
 export function stopWatching(userId: Id, source: api.VideoSource): void {
+  endHold(streamKey(userId, source));
   if (voiceConnection !== null) {
     unwatchVideo(voiceConnection, userId, source);
   }
@@ -6305,6 +6457,148 @@ export function setStreamQuality(
       entry.userId === userId && entry.source === source ? { ...entry, quality } : entry,
     ),
   }));
+}
+
+export function setStreamVolumeOf(userId: Id, percent: number): void {
+  const bounded = Math.min(Math.max(Math.round(Number.isFinite(percent) ? percent : 100), 0), STREAM_VOLUME_MAX);
+  app.update((state) => {
+    const streamVolumes = { ...state.streamVolumes, [userId]: bounded };
+    remember(STREAM_VOLUMES_KEY, JSON.stringify(streamVolumes));
+    return { ...state, streamVolumes };
+  });
+  if (voiceConnection !== null) {
+    setStreamVolume(voiceConnection, userId, bounded / 100);
+  }
+}
+
+export function canPlaySounds(state: AppState): boolean {
+  const { voice } = state;
+  return (
+    voice.connected &&
+    voice.microphone &&
+    !voice.muted &&
+    !voice.deafened &&
+    !voice.serverMuted &&
+    !voice.serverDeafened
+  );
+}
+
+function setSoundboard(update: (soundboard: SoundboardState) => SoundboardState): void {
+  app.update((state) => ({ ...state, soundboard: update(state.soundboard) }));
+}
+
+function showBadge(userId: Id, name: string, emoji: string | null, durationMs: number): void {
+  const lasting = Math.min(Math.max(durationMs, 1_200), SOUND_MAX_SECONDS * 1000);
+  const previous = badgeTimers.get(userId);
+  if (previous !== undefined) {
+    clearTimeout(previous);
+  }
+  badgeTimers.set(
+    userId,
+    setTimeout(() => {
+      badgeTimers.delete(userId);
+      setSoundboard((soundboard) => {
+        const badges = { ...soundboard.badges };
+        delete badges[userId];
+        return { ...soundboard, badges };
+      });
+    }, lasting),
+  );
+  setSoundboard((soundboard) => ({
+    ...soundboard,
+    badges: { ...soundboard.badges, [userId]: { name, emoji, until: Date.now() + lasting } },
+  }));
+}
+
+function applySoundboard(payload: Record<string, unknown>): void {
+  const userId = text(payload.user_id);
+  const name = typeof payload.name === "string" ? payload.name : null;
+  const duration = typeof payload.duration_ms === "number" ? payload.duration_ms : null;
+  if (userId === null || name === null || duration === null) {
+    return;
+  }
+  showBadge(userId, name, typeof payload.emoji === "string" ? payload.emoji : null, duration);
+}
+
+export async function loadSounds(guildId: Id): Promise<void> {
+  setSoundboard((soundboard) => ({ ...soundboard, loading: { ...soundboard.loading, [guildId]: true } }));
+  const listed = await run(() => api.listSounds(guildId));
+  setSoundboard((soundboard) => ({
+    ...soundboard,
+    loading: { ...soundboard.loading, [guildId]: false },
+    sounds: listed === undefined ? soundboard.sounds : { ...soundboard.sounds, [guildId]: listed },
+  }));
+}
+
+export type SoundChoice = { builtin: string } | { sound: api.GuildSound };
+
+export async function playSound(choice: SoundChoice): Promise<boolean> {
+  const connection = voiceConnection;
+  if (connection === null || !canPlaySounds(get(app))) {
+    app.update((state) => ({
+      ...state,
+      error: "Rejoignez un salon vocal, micro et son actifs, pour jouer un son",
+    }));
+    return false;
+  }
+  const known = "builtin" in choice ? builtinSound(choice.builtin) !== null : true;
+  const buffer =
+    "builtin" in choice
+      ? await builtinBuffer(choice.builtin)
+      : await soundBuffer(`sound:${choice.sound.id}`, () => api.soundAudio(choice.sound.guild_id, choice.sound.id));
+  if (buffer === null || !known) {
+    app.update((state) => ({ ...state, error: "Ce son n'a pas pu être lu" }));
+    return false;
+  }
+  const event = await run(() =>
+    api.playSoundboard("builtin" in choice ? { builtin: choice.builtin } : { sound_id: choice.sound.id }),
+  );
+  if (event === undefined || voiceConnection !== connection) {
+    return false;
+  }
+  showBadge(event.user_id, event.name, event.emoji, event.duration_ms);
+  const volume = "sound" in choice ? choice.sound.volume : 1;
+  return playOutgoingSound(connection, buffer, volume, SOUND_MAX_SECONDS);
+}
+
+export async function addSound(
+  guildId: Id,
+  file: File,
+  name: string,
+  emoji: string,
+  volume: number,
+): Promise<boolean> {
+  const created = await run(() => api.uploadSound(guildId, file, name, emoji, volume));
+  if (created === undefined) {
+    return false;
+  }
+  setSoundboard((soundboard) => ({
+    ...soundboard,
+    sounds: {
+      ...soundboard.sounds,
+      [guildId]: [...(soundboard.sounds[guildId] ?? []).filter((sound) => sound.id !== created.id), created],
+    },
+  }));
+  return true;
+}
+
+export async function removeSound(guildId: Id, soundId: Id): Promise<boolean> {
+  const removed = await run(async () => {
+    await api.deleteSound(guildId, soundId);
+    return true;
+  });
+  if (removed !== true) {
+    return false;
+  }
+  forgetSound(`sound:${soundId}`);
+  setSoundboard((soundboard) => ({
+    ...soundboard,
+    sounds: {
+      ...soundboard.sounds,
+      [guildId]: (soundboard.sounds[guildId] ?? []).filter((sound) => sound.id !== soundId),
+    },
+  }));
+  return true;
 }
 
 export function focusStream(userId: Id, source: api.VideoSource): void {

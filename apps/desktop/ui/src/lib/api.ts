@@ -186,16 +186,47 @@ export type VoiceServer = {
 
 export type VideoSource = "screen" | "camera";
 
-export type StreamQuality = "auto" | "720p30" | "1080p30";
+export type StreamQuality = "auto" | "720p30" | "1080p30" | "720p60" | "1080p60" | "1440p60";
+
+export type TrackKind = "video" | "audio";
 
 export type SfuSubscription = {
   mid: string;
   user_id: Id;
   source?: VideoSource;
   quality?: StreamQuality;
+  track?: TrackKind;
 };
 
-export type SfuPublication = { mid: string; source: VideoSource };
+export type SfuPublication = { mid: string; source: VideoSource; track?: TrackKind; profile?: StreamQuality };
+
+export type ProbeToken = { channel_id: Id; token: string; ssrc: number };
+
+export type GuildSound = {
+  id: Id;
+  guild_id: Id;
+  name: string;
+  emoji: string | null;
+  uploader_id: Id;
+  content_type: string;
+  duration_ms: number;
+  volume: number;
+  created_at: number;
+};
+
+export type SoundboardPlay = { sound_id: Id } | { builtin: string };
+
+export type SoundboardEvent = {
+  guild_id: Id | null;
+  channel_id: Id;
+  dm_id?: Id;
+  user_id: Id;
+  sound_id?: Id;
+  builtin?: string;
+  name: string;
+  emoji: string | null;
+  duration_ms: number;
+};
 
 export type SfuAnswer = { session: string; sdp: string | null };
 
@@ -287,6 +318,8 @@ export const AUDIT_ACTION_TYPES = [
   "member_voice_moderate",
   "message_delete",
   "message_bulk_delete",
+  "sound_create",
+  "sound_delete",
 ] as const;
 
 export type AuditActionType = (typeof AUDIT_ACTION_TYPES)[number];
@@ -966,6 +999,112 @@ export function leaveVoice(): Promise<void> {
   return request<void>("POST", "/voice/leave");
 }
 
+export function probeToken(): Promise<ProbeToken> {
+  return request<ProbeToken>("POST", "/voice/token", {});
+}
+
+function readSound(value: unknown): GuildSound | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const sound = value as Record<string, unknown>;
+  if (
+    !isId(sound.id) ||
+    !isId(sound.guild_id) ||
+    !isId(sound.uploader_id) ||
+    typeof sound.name !== "string" ||
+    typeof sound.duration_ms !== "number" ||
+    typeof sound.volume !== "number"
+  ) {
+    return null;
+  }
+  return {
+    id: sound.id,
+    guild_id: sound.guild_id,
+    name: sound.name,
+    emoji: typeof sound.emoji === "string" ? sound.emoji : null,
+    uploader_id: sound.uploader_id,
+    content_type: typeof sound.content_type === "string" ? sound.content_type : "application/octet-stream",
+    duration_ms: sound.duration_ms,
+    volume: sound.volume,
+    created_at: typeof sound.created_at === "number" ? sound.created_at : 0,
+  };
+}
+
+export async function listSounds(guildId: Id): Promise<GuildSound[]> {
+  const listed = await request<unknown>("GET", `/guilds/${idSegment(guildId)}/sounds`);
+  return (Array.isArray(listed) ? listed : []).map(readSound).filter((sound): sound is GuildSound => sound !== null);
+}
+
+export async function uploadSound(
+  guildId: Id,
+  file: File,
+  name: string,
+  emoji: string,
+  volume: number,
+): Promise<GuildSound> {
+  const form = new FormData();
+  form.append("name", name);
+  if (emoji.trim() !== "") {
+    form.append("emoji", emoji.trim());
+  }
+  form.append("volume", String(volume));
+  form.append("file", file, file.name);
+  const headers: Record<string, string> = {};
+  if (token) {
+    headers["authorization"] = `Bearer ${token}`;
+  }
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(`${baseUrl}/api/v1/guilds/${idSegment(guildId)}/sounds`, {
+      method: "POST",
+      headers,
+      body: form,
+    });
+    text = await response.text();
+  } catch (failure) {
+    throw new UnreachableError(failure);
+  }
+  if (!response.ok) {
+    throw toApiError(response.status, text);
+  }
+  const sound = readSound(JSON.parse(text));
+  if (sound === null) {
+    throw new Error("Réponse du serveur illisible");
+  }
+  return sound;
+}
+
+export function deleteSound(guildId: Id, soundId: Id): Promise<void> {
+  return request<void>("DELETE", `/guilds/${idSegment(guildId)}/sounds/${idSegment(soundId)}`);
+}
+
+export async function soundAudio(guildId: Id, soundId: Id): Promise<ArrayBuffer> {
+  const headers: Record<string, string> = {};
+  if (token) {
+    headers["authorization"] = `Bearer ${token}`;
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}/api/v1/guilds/${idSegment(guildId)}/sounds/${idSegment(soundId)}/audio`, {
+      method: "GET",
+      headers,
+    });
+  } catch (failure) {
+    throw new UnreachableError(failure);
+  }
+  if (!response.ok) {
+    throw toApiError(response.status, await response.text());
+  }
+  return response.arrayBuffer();
+}
+
+export function playSoundboard(play: SoundboardPlay): Promise<SoundboardEvent> {
+  const body = "sound_id" in play ? { sound_id: idSegment(play.sound_id) } : { builtin: play.builtin };
+  return request<SoundboardEvent>("POST", "/voice/soundboard", body);
+}
+
 export function ringDmCall(dmId: Id): Promise<unknown> {
   return request<unknown>("POST", `/dms/${idSegment(dmId)}/call/ring`, {});
 }
@@ -975,16 +1114,25 @@ export function declineDmCall(dmId: Id): Promise<unknown> {
 }
 
 export async function negotiateSfu(body: SfuNegotiation): Promise<SfuAnswer> {
-  const subscriptions = body.subscriptions.map((subscription) =>
-    subscription.source === undefined
-      ? { mid: subscription.mid, user_id: idSegment(subscription.user_id) }
-      : {
-          mid: subscription.mid,
-          user_id: idSegment(subscription.user_id),
-          source: subscription.source,
-          quality: subscription.quality ?? "auto",
-        },
-  );
+  const subscriptions = body.subscriptions.map((subscription) => {
+    if (subscription.source === undefined) {
+      return { mid: subscription.mid, user_id: idSegment(subscription.user_id) };
+    }
+    if (subscription.track === "audio") {
+      return {
+        mid: subscription.mid,
+        user_id: idSegment(subscription.user_id),
+        source: subscription.source,
+        track: "audio",
+      };
+    }
+    return {
+      mid: subscription.mid,
+      user_id: idSegment(subscription.user_id),
+      source: subscription.source,
+      quality: subscription.quality ?? "auto",
+    };
+  });
   const payload: Record<string, unknown> = {
     token: body.token ?? null,
     session: body.session ?? null,
@@ -992,10 +1140,16 @@ export async function negotiateSfu(body: SfuNegotiation): Promise<SfuAnswer> {
     subscriptions,
   };
   if (body.sdp && body.publications !== undefined) {
-    payload.publications = body.publications.map((publication) => ({
-      mid: publication.mid,
-      source: publication.source,
-    }));
+    payload.publications = body.publications.map((publication) => {
+      const listed: Record<string, string> = { mid: publication.mid, source: publication.source };
+      if (publication.track === "audio") {
+        listed.track = "audio";
+      }
+      if (publication.profile !== undefined && publication.profile !== "auto") {
+        listed.profile = publication.profile;
+      }
+      return listed;
+    });
   }
   const answer = await request<SfuAnswer>("POST", "/voice/sfu", payload);
   if (typeof answer.session !== "string") {

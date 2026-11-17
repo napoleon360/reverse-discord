@@ -560,6 +560,102 @@ async fn video_reaches_watchers_only_and_starts_on_a_keyframe() {
 }
 
 #[tokio::test]
+async fn screen_audio_follows_the_screen_watchers_across_a_publisher_rejoin() {
+    let (server, files) = spawn_server("screen-audio", None).await;
+    let alice = server.register("alice_sound").await;
+    let bob = server.register("bob_sound").await;
+    let carol = server.register("carol_sound").await;
+    let (guild_id, channel_id) = server.voice_room(&alice, &[&bob, &carol]).await;
+    for account in [&alice, &bob, &carol] {
+        server.join_voice(account, guild_id, channel_id).await;
+    }
+    let mut alice_relay = Relay::open(&server, &alice).await;
+    let mut bob_relay = Relay::open(&server, &bob).await;
+    let mut carol_relay = Relay::open(&server, &carol).await;
+    let (status, sharing) = server
+        .patch("/voice/state", &alice, json!({ "self_stream": true }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "stream flag: {sharing}");
+    bob_relay
+        .say(json!({ "op": "watch", "streams": [{ "user_id": alice.id, "source": "screen" }] }))
+        .await;
+    carol_relay
+        .say(json!({ "op": "watch", "streams": [{ "user_id": alice.id, "source": "camera" }] }))
+        .await;
+    let demand = alice_relay.control("demand").await;
+    assert_eq!(demand["screen"], true);
+    assert_eq!(demand["audio"], false);
+
+    let music = [5u8; 240];
+    alice_relay
+        .push(RelayKind::ScreenAudio, 0, 10, &music)
+        .await;
+    let (kind, flags, sender, stamp, payload) = bob_relay.media().await;
+    assert_eq!(kind, RelayKind::ScreenAudio);
+    assert_eq!(flags, 0);
+    assert_eq!(sender, alice.id);
+    assert_eq!(stamp, 10);
+    assert_eq!(payload, music);
+    assert!(carol_relay.silent().await);
+    alice_relay.push(RelayKind::Audio, 0, 11, &[1]).await;
+    assert!(bob_relay.silent().await);
+
+    let (status, _) = server
+        .patch(
+            &format!("/guilds/{guild_id}/voice-states/{}", bob.id),
+            &alice,
+            json!({ "server_deaf": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    alice_relay
+        .push(RelayKind::ScreenAudio, 0, 12, &music)
+        .await;
+    assert!(bob_relay.silent().await);
+    let (status, _) = server
+        .patch(
+            &format!("/guilds/{guild_id}/voice-states/{}", bob.id),
+            &alice,
+            json!({ "server_deaf": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    alice_relay
+        .push(RelayKind::ScreenAudio, 0, 13, &music)
+        .await;
+    assert_eq!(bob_relay.media().await.3, 13);
+
+    let (status, left) = server.post("/voice/leave", &alice, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "leave: {left}");
+    assert!(alice_relay.ended().await);
+    server.join_voice(&alice, guild_id, channel_id).await;
+    let mut alice_back = Relay::open(&server, &alice).await;
+    let (status, _) = server
+        .patch("/voice/state", &alice, json!({ "self_stream": true }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let resumed = alice_back.control("demand").await;
+    assert_eq!(resumed["screen"], true);
+    assert_eq!(resumed["keyframe"], json!(["screen"]));
+    alice_back.push(RelayKind::Screen, 0, 20, &[2]).await;
+    assert!(bob_relay.silent().await);
+    alice_back.push(RelayKind::ScreenAudio, 0, 21, &music).await;
+    assert_eq!(bob_relay.media().await.0, RelayKind::ScreenAudio);
+    alice_back
+        .push(RelayKind::Screen, RELAY_FLAG_KEYFRAME, 22, &[3, 3])
+        .await;
+    let (kind, flags, sender, stamp, _) = bob_relay.media().await;
+    assert_eq!(
+        (kind, flags, sender, stamp),
+        (RelayKind::Screen, RELAY_FLAG_KEYFRAME, alice.id, 22)
+    );
+    assert!(carol_relay.silent().await);
+    let _ = std::fs::remove_dir_all(files);
+}
+
+#[tokio::test]
 async fn the_relay_is_closed_to_strangers_and_follows_the_voice_session() {
     let (server, files) = spawn_server("access", None).await;
     let alice = server.register("alice_access").await;

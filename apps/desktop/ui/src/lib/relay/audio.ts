@@ -1,5 +1,5 @@
 import type { Id } from "../api";
-import { AUDIO_SAMPLE_RATE, OPUS_DECODER_CONFIG, OPUS_ENCODER_CONFIG } from "./support";
+import { AUDIO_SAMPLE_RATE, OPUS_ENCODER_CONFIG, opusDecoderConfig } from "./support";
 
 const FRAME_SAMPLES = 960;
 const FRAME_US = 20_000;
@@ -26,6 +26,10 @@ type Voice = {
   nextTime: number;
   sources: Set<AudioBufferSourceNode>;
 };
+
+export type CaptureOptions = { channels: number; config: AudioEncoderConfig };
+
+const MONO_CAPTURE: CaptureOptions = { channels: 1, config: OPUS_ENCODER_CONFIG };
 
 export type PlaybackSettings = {
   volumes: Map<Id, number>;
@@ -56,6 +60,8 @@ function liveTrack(stream: MediaStream | null): MediaStreamTrack | null {
 
 export class RelayCapture {
   private readonly emit: (timestampUs: number, payload: Uint8Array) => void;
+  private readonly channels: number;
+  private readonly config: AudioEncoderConfig;
   private stream: MediaStream | null = null;
   private wanted = false;
   private closed = false;
@@ -66,8 +72,10 @@ export class RelayCapture {
   private nextStampUs = 0;
   private faults = 0;
 
-  constructor(emit: (timestampUs: number, payload: Uint8Array) => void) {
+  constructor(emit: (timestampUs: number, payload: Uint8Array) => void, options: CaptureOptions = MONO_CAPTURE) {
     this.emit = emit;
+    this.channels = options.channels === 2 ? 2 : 1;
+    this.config = options.config;
   }
 
   bind(stream: MediaStream | null): void {
@@ -136,9 +144,10 @@ export class RelayCapture {
         node = new AudioWorkletNode(context, WORKLET_NAME, {
           numberOfInputs: 1,
           numberOfOutputs: 0,
-          channelCount: 1,
+          channelCount: this.channels,
           channelCountMode: "explicit",
           channelInterpretation: "speakers",
+          processorOptions: { channels: this.channels },
         });
       } catch {
         node = null;
@@ -198,7 +207,7 @@ export class RelayCapture {
           }
         },
       });
-      encoder.configure(OPUS_ENCODER_CONFIG);
+      encoder.configure(this.config);
       this.encoder = encoder;
     } catch {
       this.faults += 1;
@@ -208,7 +217,7 @@ export class RelayCapture {
   }
 
   private frame(samples: unknown): void {
-    if (!(samples instanceof Float32Array) || samples.length !== FRAME_SAMPLES || !this.running()) {
+    if (!(samples instanceof Float32Array) || samples.length !== FRAME_SAMPLES * this.channels || !this.running()) {
       return;
     }
     if (liveTrack(this.stream)?.enabled !== true) {
@@ -225,10 +234,10 @@ export class RelayCapture {
     const timestamp = Math.round(this.nextStampUs);
     this.nextStampUs += FRAME_US;
     const data = new AudioData({
-      format: "f32",
+      format: "f32-planar",
       sampleRate: AUDIO_SAMPLE_RATE,
       numberOfFrames: FRAME_SAMPLES,
-      numberOfChannels: 1,
+      numberOfChannels: this.channels,
       timestamp,
       data: samples as Float32Array<ArrayBuffer>,
     });
@@ -243,6 +252,7 @@ export class RelayCapture {
 }
 
 export class RelayPlayback {
+  private readonly decoderConfig: AudioDecoderConfig;
   private context: AudioContext | null = null;
   private readonly voices = new Map<Id, Voice>();
   private volumes = new Map<Id, number>();
@@ -250,6 +260,10 @@ export class RelayPlayback {
   private enabled = true;
   private outputDeviceId: string | null = null;
   private closed = false;
+
+  constructor(channels: number = 1) {
+    this.decoderConfig = opusDecoderConfig(channels === 2 ? 2 : 1);
+  }
 
   configure(settings: PlaybackSettings): void {
     this.volumes = new Map(settings.volumes);
@@ -318,7 +332,7 @@ export class RelayPlayback {
     try {
       if (decoder.decodeQueueSize > DECODE_BACKLOG) {
         decoder.reset();
-        decoder.configure(OPUS_DECODER_CONFIG);
+        decoder.configure(this.decoderConfig);
       }
       decoder.decode(new EncodedAudioChunk({ type: "key", timestamp: timestampUs, data: payload }));
     } catch {
@@ -391,7 +405,7 @@ export class RelayPlayback {
           }
         },
       });
-      decoder.configure(OPUS_DECODER_CONFIG);
+      decoder.configure(this.decoderConfig);
       return decoder;
     } catch {
       return null;
@@ -405,17 +419,22 @@ export class RelayPlayback {
       data.close();
       return;
     }
-    const samples = new Float32Array(frames);
+    const channels = Math.min(Math.max(data.numberOfChannels, 1), 2);
     const rate = data.sampleRate;
+    const planes: Float32Array<ArrayBuffer>[] = [];
     try {
-      data.copyTo(samples, { planeIndex: 0, format: "f32-planar" });
+      for (let plane = 0; plane < channels; plane += 1) {
+        const samples = new Float32Array(frames);
+        data.copyTo(samples, { planeIndex: plane, format: "f32-planar" });
+        planes.push(samples);
+      }
     } catch {
       data.close();
       return;
     }
     data.close();
-    const buffer = context.createBuffer(1, frames, rate);
-    buffer.copyToChannel(samples, 0);
+    const buffer = context.createBuffer(channels, frames, rate);
+    planes.forEach((samples, plane) => buffer.copyToChannel(samples, plane));
     const now = context.currentTime;
     if (voice.nextTime < now + LATE_SECONDS) {
       voice.nextTime = now + JITTER_SECONDS;

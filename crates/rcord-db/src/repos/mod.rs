@@ -17,6 +17,7 @@ pub mod roles;
 pub mod search;
 pub mod security;
 pub mod sessions;
+pub mod sounds;
 pub mod users;
 pub mod voice;
 
@@ -32,6 +33,8 @@ mod release_tests;
 mod search_tests;
 #[cfg(test)]
 mod security_tests;
+#[cfg(test)]
+mod soundboard_tests;
 
 use rcord_proto::ids::Snowflake;
 use sqlx::{Sqlite, SqlitePool, Transaction};

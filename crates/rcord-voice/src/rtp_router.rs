@@ -147,8 +147,9 @@ mod tests {
 
     #[test]
     fn video_layer_decisions_on_the_routing_path_do_not_allocate() {
-        use crate::simulcast::{choose_layer, Layer, LayerSet};
+        use crate::simulcast::{choose_layer, Layer, LayerPlan, LayerSelector, LayerSet};
         use rcord_proto::voice::StreamQuality;
+        use std::time::{Duration, Instant};
 
         let mut router: RtpRouter<u32> = RtpRouter::new();
         router.set_route(7, 1, (2..=6u32).collect());
@@ -161,15 +162,21 @@ mod tests {
             StreamQuality::Hd720,
             StreamQuality::Hd1080,
         ];
+        let plan = LayerPlan::DEFAULT;
+        let start = Instant::now();
+        let mut selectors = [LayerSelector::default(); 7];
         let before = allocations();
         let mut chosen = [0usize; 3];
         for round in 0..1_000u32 {
             let Some(recipients) = router.recipients(7, 1) else {
                 continue;
             };
+            let now = start + Duration::from_millis(u64::from(round) * 20);
             for recipient in recipients {
                 let quality = qualities[((round + recipient) % 3) as usize];
-                if let Some(layer) = choose_layer(quality, round * 8, offered) {
+                let selector = &mut selectors[*recipient as usize];
+                let wanted = selector.wanted(quality, round * 8, &plan, now);
+                if let Some(layer) = choose_layer(wanted, offered) {
                     chosen[layer.index()] += 1;
                 }
             }

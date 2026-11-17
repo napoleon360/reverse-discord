@@ -71,6 +71,12 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | POST | `/voice/join` | oui | `CONNECT` dans le salon ; pour un appel privé, destinataire du message privé non bloqué (1 à 1) |
 | POST | `/voice/leave` | oui | |
 | POST | `/voice/sfu` | oui | être dans un salon vocal en mode `sfu` |
+| POST | `/voice/token` | oui | être dans un salon vocal en mode `sfu` (sonde UDP, J11) |
+| POST | `/voice/soundboard` | oui | être dans un salon vocal ou un appel, ni muet ni en sourdine |
+| GET | `/guilds/{id}/sounds` | oui | membre |
+| POST | `/guilds/{id}/sounds` | oui | `MANAGE_GUILD` |
+| DELETE | `/guilds/{id}/sounds/{sound_id}` | oui | auteur du son ou `MANAGE_GUILD` |
+| GET | `/guilds/{id}/sounds/{sound_id}/audio` | oui | membre |
 | PATCH | `/voice/state` | oui | être dans un salon vocal ; `STREAM` dans ce salon pour activer l’écran ou la caméra |
 | GET (WebSocket) | `/voice/relay` | jeton dans le premier message | être dans un salon vocal ; repli média décrit dans `voice.md` |
 | PATCH | `/guilds/{id}/voice-states/{user_id}` | oui | `MUTE_MEMBERS`, `DEAFEN_MEMBERS` ou `MOVE_MEMBERS` selon l’action, et un rôle plus haut que la cible |
@@ -144,9 +150,11 @@ Les identifiants sont des snowflakes de 64 bits (`rcord-proto::ids`). Dans tout 
 - `POST /guilds` : 400 quand l’appelant possède déjà `max_guilds_per_user` serveurs (réglage de l’instance, sans limite par défaut).
 - `POST /uploads` : voir « Pièces jointes ».
 - `POST /voice/join` : `{ "guild_id", "channel_id" }`, salon vocal de la guilde, ou depuis J10 `{ "dm_id" }` pour un appel privé (400 si le corps nomme les deux cibles ou aucune ; 404 pour un non-destinataire ; 403 dans un message privé 1 à 1 dont l’un des deux membres a bloqué l’autre). Pour un appel privé, la réponse porte `guild_id: null` et `dm_id`, `channel_id` valant l’identifiant du message privé ; voir `voice.md`, « Appels privés ». La réponse contient `guild_id`, `channel_id`, `mode` (`sfu` ou `p2p`, fixé pour tout le salon), `ssrc`, `participants` (membres déjà dans le salon et joignables par le gateway), `ice_servers` (`RCORD_STUN_SERVERS`), `endpoint` et `token` (jeton vocal à présenter au SFU ; tous deux `null` quand `RCORD_VOICE_TOKEN_SECRET` est vide). L’appel inscrit l’utilisateur dans le salon avec les drapeaux `server_mute` et `server_deaf` enregistrés sur le membre et diffuse `VOICE_STATE_UPDATE`. Parcours complet : `voice.md`.
-- `POST /voice/sfu` : `{ "token" | "session", "sdp", "subscriptions": [{ "mid", "user_id", "source"?, "quality"? }], "publications"?: [{ "mid", "source" }] }`. Un abonnement sans `source` reçoit l’audio du membre ; avec `source` (`screen` ou `camera`) il reçoit sa vidéo, `quality` valant `auto` (défaut), `720p30` ou `1080p30`. `publications` (deux au plus, une par source, avec `sdp` seulement) déclare les transceivers vidéo émis par l’appelant ; 400 au-delà, pour un `mid` illisible ou une source citée deux fois. Avec `sdp`, offre WebRTC transmise au SFU ; réponse `{ session, sdp }`. Sans `sdp` (`session` obligatoire), simple mise à jour des abonnements ; réponse `{ session, sdp: null }`. 400 si l’appelant n’est dans aucun salon vocal, si le salon est en mode `p2p` ou si le SFU refuse (motif dans le message) ; 403 pour un jeton faux, expiré ou émis pour un autre utilisateur ou un autre salon ; 503 quand le SFU est injoignable, le salon basculant alors en `p2p` (`VOICE_MODE_UPDATE`). Détails et limites : `voice.md`.
+- `POST /voice/sfu` : `{ "token" | "session", "sdp", "subscriptions": [{ "mid", "user_id", "source"?, "quality"? }], "publications"?: [{ "mid", "source" }] }`. Un abonnement sans `source` reçoit l’audio du membre ; avec `source` (`screen` ou `camera`) il reçoit sa vidéo, `quality` valant `auto` (défaut), `720p30`, `1080p30`, `720p60`, `1080p60` ou `1440p60` ; avec `"source": "screen", "track": "audio"` il reçoit le son de l’écran (J11). `publications` (trois au plus, avec `sdp` seulement) déclare les transceivers émis par l’appelant : `{ "mid", "source", "profile"?, "track"? }`, `profile` étant le profil d’émission et `track: "audio"` le son de l’écran ; 400 au-delà, pour un `mid` illisible, une piste audio d’une autre source que l’écran ou un couple source et piste cité deux fois. Avec `sdp`, offre WebRTC transmise au SFU ; réponse `{ session, sdp }`. Sans `sdp` (`session` obligatoire), simple mise à jour des abonnements ; réponse `{ session, sdp: null }`. 400 si l’appelant n’est dans aucun salon vocal, si le salon est en mode `p2p` ou si le SFU refuse (motif dans le message) ; 403 pour un jeton faux, expiré ou émis pour un autre utilisateur ou un autre salon ; 503 quand le SFU est injoignable, le salon basculant alors en `p2p` (`VOICE_MODE_UPDATE`). Détails et limites : `voice.md`.
 - `PATCH /guilds/{id}/voice-states/{user_id}` : `{ "server_mute"?, "server_deaf"?, "channel_id"?, "disconnect"? }`, au moins un champ (400 sinon). Voir « Modération vocale ».
 - `POST /voice/leave` retire l’utilisateur de son salon vocal ; sans effet s’il n’y est pas.
+- `POST /voice/token` (J11) : `{ channel_id, token, ssrc }`, un jeton vocal neuf pour le salon de l’appelant, à usage unique, présenté ensuite à `POST /voice/sfu` par la sonde UDP d’un client relayé (`voice.md`, « Sonde UDP »). 400 hors d’un salon vocal ou dans un salon en `p2p` ; 403 pour un appel privé bloqué ; 503 sans `RCORD_VOICE_TOKEN_SECRET` ; 6 par minute.
+- `POST /voice/soundboard` (J11) : `{ "sound_id" }` (son de la guilde du salon vocal) ou `{ "builtin" }` (`airhorn`, `applause`, `drumroll`, `chime`, `tada`, `sad-trombone`), l’un ou l’autre (400 sinon). 400 hors d’un salon vocal ou pour un `sound_id` dans un appel privé ; 403 si l’appelant est muet ou en sourdine (lui-même ou par un modérateur) ; 404 pour un son inconnu de la guilde. Réponse et diffusion à l’audience vocale : `VOICE_SOUNDBOARD`. 8 par 20 secondes.
 - `PATCH /voice/state` : `{ "self_stream"?: bool, "self_video"?: bool }`, au moins un champ (400 sinon), active ou coupe le partage d’écran et la caméra. 400 si l’appelant n’est dans aucun salon vocal ; 403 s’il active l’un des deux sans `STREAM` (avec `VIEW_CHANNEL` et `CONNECT`) dans ce salon ; couper est toujours permis. Dans un appel privé, tout destinataire a d’office le droit de diffuser, mais un membre d’un message privé 1 à 1 bloqué reçoit 403 (le contrôle vaut aussi pour `POST /voice/sfu`). Réponse : l’état vocal complet (forme de `VOICE_STATE_UPDATE`), diffusé à la guilde quand il change, et transmis au SFU qui ne relaie la vidéo d’une source qu’autorisée. `POST /voice/join` remettant ces deux drapeaux à `false`, un client qui diffusait les redemande par cette route après chaque entrée dans un salon. 30 changements par minute. Voir `voice.md`, section « Vidéo ».
 - `POST /guilds`, `POST /invites/{code}` et `POST /guilds/{id}/channels` émettent aussi `GUILD_CREATE` (pour l’appelant) ou `CHANNEL_CREATE` (pour la guilde) sur le gateway. `POST /invites/{code}` émet en plus `GUILD_MEMBER_ADD` vers la guilde quand l’appelant n’en était pas déjà membre.
 
@@ -347,6 +355,8 @@ Hiérarchie, la même que pour la modération vocale : le propriétaire n’est 
 | `member_voice_moderate` | `PATCH /guilds/{id}/voice-states/{user_id}` | membre | `server_mute`, `server_deaf`, `channel_id`, `disconnect` |
 | `message_delete` | suppression du message d’autrui | auteur du message | `channel_id`, `message_id` |
 | `message_bulk_delete` | suppression en masse | salon | `channel_id`, `count` |
+| `sound_create` | `POST /guilds/{id}/sounds` | son | `name`, `duration_ms` |
+| `sound_delete` | `DELETE /guilds/{id}/sounds/{sound_id}` | son | `name` |
 
 Chaque entrée écrite est envoyée aux détenteurs de `VIEW_AUDIT_LOG` par `AUDIT_LOG_ENTRY_CREATE`. Une entrée qui ne peut pas être écrite est journalisée par le serveur sans faire échouer l’action déjà accomplie.
 
@@ -502,6 +512,9 @@ Les actions ci-dessous ont en plus un compteur par fenêtre fixe. Les deux table
 | `POST /dms/{id}/call/decline` | 30 par minute | utilisateur |
 | `POST /voice/sfu` | 60 par minute | utilisateur |
 | `PATCH /voice/state` | 30 par minute | utilisateur |
+| `POST /voice/token` | 6 par minute | utilisateur |
+| `POST /voice/soundboard` | 8 par 20 secondes | utilisateur |
+| `POST /guilds/{id}/sounds`, `DELETE /guilds/{id}/sounds/{sound_id}` | 10 par 10 minutes, compteur commun | utilisateur |
 | `PATCH /guilds/{id}/voice-states/{user_id}` | 30 par minute | modérateur |
 | `POST /channels/{id}/messages`, modification d’un message | 20 par 10 secondes | utilisateur |
 | `POST /channels/{id}/typing`, `POST /dms/{id}/typing` | 10 par 10 secondes, compteur commun | utilisateur |
@@ -537,3 +550,12 @@ CORS : seules les origines autorisées reçoivent `Access-Control-Allow-Origin` 
 ## Journaux
 
 Chaque requête est journalisée avec sa méthode, son statut et son chemin masqué : le segment qui suit `invites` devient `[REDACTED]` (`/api/v1/invites/[REDACTED]`, `/api/v1/invites/[REDACTED]/accept`, `/api/v1/guilds/{id}/invites/[REDACTED]`, `/api/v1/admin/invites/[REDACTED]`) et toute chaîne de requête est remplacée par `?[REDACTED]` (termes de recherche, signatures des liens de fichiers). Le span de traçage HTTP utilise le même chemin masqué. Aucun corps de requête n’est journalisé : ni mot de passe, ni jeton, ni contenu de message ; les adresses IP ne le sont pas non plus.
+
+## Soundboard (J11)
+
+Un son de serveur est `{ id, guild_id, name, emoji, uploader_id, content_type, duration_ms, volume, created_at }` (table `guild_sounds`, migration `0015`).
+
+- `GET /guilds/{id}/sounds` (membre, 404 sinon) : les sons de la guilde, du plus ancien au plus récent.
+- `POST /guilds/{id}/sounds` (`MANAGE_GUILD`, 403 sinon), `multipart/form-data` : `name` (1 à 32 caractères imprimables), `emoji` facultatif (16 caractères au plus), `volume` facultatif (0 à 1, 1 par défaut), `file`. Le fichier fait au plus 512 Kio (413 au-delà) ; `storage/media.rs` en déduit le type par ses premiers octets (WAV PCM ou flottant, OGG Opus ou Vorbis, MP3) et en mesure la durée (en-tête WAV, dernière position de page OGG moins le pré-saut Opus, somme des trames MP3) : 400 pour un autre format, un fichier illisible ou plus de 5 000 ms. 48 sons au plus par guilde (400). Fichier rangé dans `<RCORD_DATA_DIR>/sounds/<id>_<ogg|mp3|wav>`, sauvegardé et purgé avec les avatars, supprimé avec la guilde. Réponse 201 et entrée `sound_create` au journal d’audit.
+- `DELETE /guilds/{id}/sounds/{sound_id}` : l’auteur du son ou un détenteur de `MANAGE_GUILD` (403 sinon) ; 404 pour un non-membre ou un son inconnu. Fichier supprimé, entrée `sound_delete`.
+- `GET /guilds/{id}/sounds/{sound_id}/audio` (membre) : le fichier, avec son type, `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` et un cache privé d’un jour.

@@ -85,10 +85,12 @@ pub enum AuditActionType {
     MemberVoiceModerate,
     MessageDelete,
     MessageBulkDelete,
+    SoundCreate,
+    SoundDelete,
 }
 
 impl AuditActionType {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
         Self::GuildUpdate,
         Self::ChannelCreate,
         Self::ChannelUpdate,
@@ -106,6 +108,8 @@ impl AuditActionType {
         Self::MemberVoiceModerate,
         Self::MessageDelete,
         Self::MessageBulkDelete,
+        Self::SoundCreate,
+        Self::SoundDelete,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -127,6 +131,8 @@ impl AuditActionType {
             Self::MemberVoiceModerate => "member_voice_moderate",
             Self::MessageDelete => "message_delete",
             Self::MessageBulkDelete => "message_bulk_delete",
+            Self::SoundCreate => "sound_create",
+            Self::SoundDelete => "sound_delete",
         }
     }
 

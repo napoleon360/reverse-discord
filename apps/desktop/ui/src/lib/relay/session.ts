@@ -2,20 +2,24 @@ import type { Id, VideoSource } from "../api";
 import { RelayCapture, RelayPlayback } from "./audio";
 import type { PlaybackSettings } from "./audio";
 import { RelayLink } from "./client";
-import { KIND_AUDIO, NO_DEMAND, WATCH_MAX, sourceOf, streamKey } from "./protocol";
+import { KIND_AUDIO, KIND_SCREEN_AUDIO, NO_DEMAND, WATCH_MAX, sourceOf, streamKey } from "./protocol";
 import type { RelayDemand, RelayFrame } from "./protocol";
-import { detectRelaySupport, knownRelaySupport } from "./support";
+import { SCREEN_AUDIO_CHANNELS, SCREEN_OPUS_ENCODER_CONFIG, detectRelaySupport, knownRelaySupport } from "./support";
 import { RelayVideoReceiver, RelayVideoSender } from "./video";
 import type { FlowStats } from "./video";
 
 const HEARD_WINDOW_MS = 2_500;
+
+export const PROBE_INTERVAL_MS = 45_000;
 
 type Viewing = { userId: Id; source: VideoSource; receiver: RelayVideoReceiver };
 
 export class RelaySession {
   private readonly link: RelayLink;
   private readonly capture: RelayCapture;
+  private readonly screenCapture: RelayCapture;
   private readonly playback = new RelayPlayback();
+  private readonly screenPlayback = new RelayPlayback(SCREEN_AUDIO_CHANNELS);
   private readonly listeners = new Set<() => void>();
   private readonly senders = new Map<VideoSource, RelayVideoSender>();
   private readonly viewings = new Map<string, Viewing>();
@@ -28,6 +32,9 @@ export class RelaySession {
   private usable = false;
   private videoCapable: boolean;
   private closed = false;
+  private probeTimer: ReturnType<typeof setInterval> | null = null;
+  private prober: (() => Promise<boolean>) | null = null;
+  private probing = false;
 
   constructor(url: string, token: string) {
     this.videoCapable = knownRelaySupport()?.video ?? false;
@@ -41,6 +48,12 @@ export class RelaySession {
     this.capture = new RelayCapture((timestampUs, payload) => {
       this.link.sendMedia(KIND_AUDIO, false, timestampUs, payload);
     });
+    this.screenCapture = new RelayCapture(
+      (timestampUs, payload) => {
+        this.link.sendMedia(KIND_SCREEN_AUDIO, false, timestampUs, payload);
+      },
+      { channels: SCREEN_AUDIO_CHANNELS, config: SCREEN_OPUS_ENCODER_CONFIG },
+    );
     void detectRelaySupport().then((support) => {
       if (this.closed) {
         return;
@@ -74,6 +87,10 @@ export class RelaySession {
     return this.relayed;
   }
 
+  get probeArmed(): boolean {
+    return this.probeTimer !== null;
+  }
+
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => {
@@ -92,16 +109,23 @@ export class RelaySession {
     this.link.setStatus(webrtc, unreachable);
   }
 
-  adopt(owner: object, microphone: MediaStream | null, settings: PlaybackSettings): void {
+  adopt(
+    owner: object,
+    microphone: MediaStream | null,
+    settings: PlaybackSettings,
+    streamVolumes: Map<Id, number>,
+  ): void {
     if (this.closed) {
       return;
     }
     if (this.owner !== owner) {
       this.dismissViewings();
+      this.stopProbing();
     }
     this.owner = owner;
     this.capture.bind(microphone);
     this.playback.configure(settings);
+    this.screenPlayback.configure({ ...settings, volumes: streamVolumes, silenced: new Set() });
   }
 
   release(owner: object): void {
@@ -110,7 +134,26 @@ export class RelaySession {
     }
     this.owner = null;
     this.capture.bind(null);
+    this.screenCapture.bind(null);
+    this.stopProbing();
     this.dismissViewings();
+  }
+
+  startProbing(prober: () => Promise<boolean>, intervalMs: number = PROBE_INTERVAL_MS): void {
+    if (this.closed || (this.prober === prober && this.probeTimer !== null)) {
+      return;
+    }
+    this.stopProbing();
+    this.prober = prober;
+    this.probeTimer = setInterval(() => void this.probe(), intervalMs);
+  }
+
+  stopProbing(): void {
+    if (this.probeTimer !== null) {
+      clearInterval(this.probeTimer);
+      this.probeTimer = null;
+    }
+    this.prober = null;
   }
 
   bindMicrophone(microphone: MediaStream | null): void {
@@ -125,12 +168,27 @@ export class RelaySession {
     this.playback.setSilenced(userId, silenced);
   }
 
+  setStreamVolume(userId: Id, volume: number): void {
+    this.screenPlayback.setVolume(userId, volume);
+  }
+
   setPlayback(enabled: boolean): void {
     this.playback.setEnabled(enabled);
+    this.screenPlayback.setEnabled(enabled);
   }
 
   setOutput(deviceId: string | null): void {
     this.playback.setOutput(deviceId);
+    this.screenPlayback.setOutput(deviceId);
+  }
+
+  publishScreenAudio(track: MediaStreamTrack | null): boolean {
+    if (this.closed) {
+      return false;
+    }
+    this.screenCapture.bind(track === null ? null : new MediaStream([track]));
+    this.screenCapture.setWanted(this.demand.screen);
+    return track !== null;
   }
 
   hears(): Id[] {
@@ -193,6 +251,7 @@ export class RelaySession {
     }
     this.viewings.delete(key);
     viewing.receiver.close();
+    this.retainScreens();
     this.syncWatch();
   }
 
@@ -210,10 +269,13 @@ export class RelaySession {
     }
     this.closed = true;
     this.owner = null;
+    this.stopProbing();
     this.listeners.clear();
     this.link.close();
     this.capture.close();
+    this.screenCapture.close();
     this.playback.close();
+    this.screenPlayback.close();
     for (const sender of this.senders.values()) {
       sender.close();
     }
@@ -222,6 +284,29 @@ export class RelaySession {
       viewing.receiver.close();
     }
     this.viewings.clear();
+  }
+
+  private async probe(): Promise<void> {
+    const prober = this.prober;
+    if (prober === null || this.probing || this.closed) {
+      return;
+    }
+    this.probing = true;
+    const linked = await prober().catch(() => false);
+    this.probing = false;
+    if (linked && this.prober === prober) {
+      this.stopProbing();
+    }
+  }
+
+  private retainScreens(): void {
+    const watched = new Set<Id>();
+    for (const viewing of this.viewings.values()) {
+      if (viewing.source === "screen") {
+        watched.add(viewing.userId);
+      }
+    }
+    this.screenPlayback.retain(watched);
   }
 
   private notify(): void {
@@ -244,11 +329,13 @@ export class RelaySession {
       viewing.receiver.close();
     }
     this.viewings.clear();
+    this.retainScreens();
     this.syncWatch();
   }
 
   private applyDemand(keyframes: VideoSource[]): void {
     this.capture.setWanted(this.demand.audio);
+    this.screenCapture.setWanted(this.demand.screen);
     for (const [source, sender] of this.senders) {
       sender.setDemand(this.demand[source], keyframes.includes(source));
     }
@@ -285,6 +372,12 @@ export class RelaySession {
   }
 
   private received(frame: RelayFrame): void {
+    if (frame.kind === KIND_SCREEN_AUDIO) {
+      if (this.viewings.has(streamKey(frame.sender, "screen"))) {
+        this.screenPlayback.push(frame.sender, frame.timestampUs, frame.payload);
+      }
+      return;
+    }
     if (frame.kind === KIND_AUDIO) {
       this.heard.set(frame.sender, performance.now());
       this.playback.push(frame.sender, frame.timestampUs, frame.payload);

@@ -11,6 +11,7 @@
     inDmCall,
     ringDmCall,
     setStreamQuality,
+    setStreamVolumeOf,
     stopWatching,
     streamKey,
     streamStats,
@@ -35,11 +36,14 @@
 
   let { call = null }: Props = $props();
 
-  const QUALITIES: StreamQuality[] = ["auto", "720p30", "1080p30"];
+  const QUALITIES: StreamQuality[] = ["auto", "720p60", "1440p60"];
   const QUALITY_LABELS: Record<StreamQuality, string> = {
     auto: "Auto",
     "720p30": "720p",
-    "1080p30": "1080p",
+    "720p60": "720p",
+    "1080p30": "Pleine qualité",
+    "1080p60": "Pleine qualité",
+    "1440p60": "Pleine qualité",
   };
   const SOURCE_LABELS: Record<VideoSource, string> = { screen: "écran", camera: "caméra" };
   const RELAY_NOTE = "Ce flux passe par le serveur : une seule qualité est disponible";
@@ -210,6 +214,14 @@
     setStreamQuality(entry.userId, entry.source, QUALITIES.includes(value) ? value : "auto");
   }
 
+  function streamVolume(userId: Id): number {
+    return $app.streamVolumes[userId] ?? 100;
+  }
+
+  function pickVolume(entry: WatchedStream, event: Event): void {
+    setStreamVolumeOf(entry.userId, Number((event.currentTarget as HTMLInputElement).value));
+  }
+
   function enlarge(entry: WatchedStream): void {
     focusStream(entry.userId, entry.source);
     stageLayout.set("focus");
@@ -344,6 +356,7 @@
       <ul class="seats" data-testid="call-participants" aria-label="Participants de l'appel">
         {#each seats as seat (seat.userId)}
           {@const portrait = picture(seat.userId)}
+          {@const badge = $app.soundboard.badges[seat.userId] ?? null}
           <li
             class="seat"
             class:speaking={seat.speaking}
@@ -351,16 +364,23 @@
             data-user-id={seat.userId}
             data-speaking={seat.speaking ? "true" : "false"}
           >
-            <span
-              class="seat-face"
-              class:speaking={seat.speaking}
-              aria-hidden="true"
-              style:background={portrait === null ? accentColor(seat.userId) : undefined}
-            >
-              {#if portrait}
-                <img src={portrait} alt="" loading="lazy" referrerpolicy="no-referrer" />
-              {:else}
-                {initials(name(seat.userId))}
+            <span class="seat-avatar">
+              <span
+                class="seat-face"
+                class:speaking={seat.speaking}
+                aria-hidden="true"
+                style:background={portrait === null ? accentColor(seat.userId) : undefined}
+              >
+                {#if portrait}
+                  <img src={portrait} alt="" loading="lazy" referrerpolicy="no-referrer" />
+                {:else}
+                  {initials(name(seat.userId))}
+                {/if}
+              </span>
+              {#if badge !== null}
+                <span class="sound-badge" data-testid="sound-badge" title={`Joue ${badge.name}`}>
+                  {badge.emoji ?? "🔊"}
+                </span>
               {/if}
             </span>
             <span class="seat-name">
@@ -383,6 +403,9 @@
               {/if}
               {#if seat.speaking}
                 <span class="sr-only">parle</span>
+              {/if}
+              {#if badge !== null}
+                <span class="sr-only">joue {badge.name}</span>
               {/if}
             </span>
           </li>
@@ -421,9 +444,16 @@
             data-source={entry.source}
             data-focused={main}
             data-route={relayed ? "relay" : "direct"}
+            data-held={entry.held ? "true" : "false"}
           >
             <div class="frame">
               <video use:play={entry.stream} autoplay muted playsinline data-testid="stream-video"></video>
+              {#if entry.held}
+                <p class="held" role="status" data-testid="stream-held">
+                  <Icon name="refresh" size={16} />
+                  <span>Connexion de {name(entry.userId)} perdue, le flux reprend tout seul…</span>
+                </p>
+              {/if}
               {#if !main}
                 <button type="button" class="expand" data-testid="stream-focus" onclick={() => enlarge(entry)}>
                   <span class="sr-only">Afficher en grand</span>
@@ -439,6 +469,21 @@
             </div>
             <div class="bar">
               <p class="stats" data-testid="stream-stats">{describe(stats[key] ?? null)}</p>
+              {#if entry.source === "screen"}
+                <label class="volume" title={`Volume du son de l'écran : ${streamVolume(entry.userId)} %`}>
+                  <Icon name={streamVolume(entry.userId) === 0 ? "volume-off" : "volume"} size={14} />
+                  <span class="sr-only">Volume du son de l'écran de {name(entry.userId)}</span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="5"
+                    value={streamVolume(entry.userId)}
+                    data-testid="stream-volume"
+                    oninput={(event) => pickVolume(entry, event)}
+                  />
+                </label>
+              {/if}
               <select
                 class="quality"
                 data-testid="stream-quality"
@@ -886,6 +931,59 @@
     width: 6.5rem;
     min-width: 0;
   }
+  .seat-avatar {
+    position: relative;
+    display: flex;
+  }
+  .sound-badge {
+    position: absolute;
+    right: -4px;
+    bottom: -4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border: 2px solid var(--stage-surface);
+    border-radius: 50%;
+    background-color: var(--bg-floating);
+    font-size: 0.875rem;
+    animation: sound-pop 0.9s var(--ease) infinite alternate;
+  }
+  .held {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin: 0;
+    padding: 12px;
+    background-color: var(--stage-scrim);
+    color: var(--stage-text);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-align: center;
+  }
+  .volume {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--stage-text);
+  }
+  .volume input {
+    width: 5rem;
+    accent-color: var(--emerald);
+  }
+  @keyframes sound-pop {
+    from {
+      transform: scale(1);
+    }
+    to {
+      transform: scale(1.18);
+    }
+  }
   .seat-face {
     display: flex;
     align-items: center;
@@ -970,7 +1068,8 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .seat-face.speaking {
+    .seat-face.speaking,
+    .sound-badge {
       animation: none;
     }
   }

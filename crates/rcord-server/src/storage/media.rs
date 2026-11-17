@@ -219,6 +219,300 @@ pub fn is_inline(content_type: &str) -> bool {
     INLINE_TYPES.contains(&content_type)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SoundKind {
+    Wav,
+    Ogg,
+    Mp3,
+}
+
+impl SoundKind {
+    pub const ALL: [SoundKind; 3] = [SoundKind::Wav, SoundKind::Ogg, SoundKind::Mp3];
+
+    pub const fn content_type(self) -> &'static str {
+        match self {
+            Self::Wav => "audio/wav",
+            Self::Ogg => "audio/ogg",
+            Self::Mp3 => "audio/mpeg",
+        }
+    }
+
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Wav => "wav",
+            Self::Ogg => "ogg",
+            Self::Mp3 => "mp3",
+        }
+    }
+
+    pub fn stored_name(self, id: impl std::fmt::Display) -> String {
+        format!("{id}_{}", self.extension())
+    }
+
+    pub fn of_stored_name(name: &str) -> Option<SoundKind> {
+        let (_, extension) = name.rsplit_once('_')?;
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.extension() == extension)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SoundClip {
+    pub kind: SoundKind,
+    pub duration_ms: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum SoundError {
+    #[error("a sound must be a WAV, MP3 or OGG (Opus or Vorbis) file")]
+    Unsupported,
+    #[error("the sound could not be read")]
+    Unreadable,
+    #[error("a sound must last at most {0} ms")]
+    TooLong(u32),
+}
+
+fn le_u16(bytes: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
+}
+
+fn le_u32(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+}
+
+fn le_i64(bytes: &[u8], at: usize) -> Option<i64> {
+    Some(i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
+}
+
+fn wav_duration_ms(bytes: &[u8]) -> Option<u64> {
+    if bytes.get(0..4)? != b"RIFF" || bytes.get(8..12)? != b"WAVE" {
+        return None;
+    }
+    let mut offset = 12usize;
+    let mut byte_rate = None;
+    while let Some(id) = bytes.get(offset..offset.checked_add(4)?) {
+        let size = usize::try_from(le_u32(bytes, offset + 4)?).ok()?;
+        let body = offset + 8;
+        let available = bytes.len().saturating_sub(body);
+        match id {
+            b"fmt " => {
+                let format = le_u16(bytes, body)?;
+                let channels = le_u16(bytes, body + 2)?;
+                let sample_rate = le_u32(bytes, body + 4)?;
+                let rate = le_u32(bytes, body + 8)?;
+                if size < 16 || !matches!(format, 1 | 3 | 0xFFFE) {
+                    return None;
+                }
+                if channels == 0 || sample_rate == 0 || rate == 0 {
+                    return None;
+                }
+                byte_rate = Some(u64::from(rate));
+            }
+            b"data" => {
+                let rate = byte_rate?;
+                let length = u64::try_from(size.min(available)).ok()?;
+                return Some(length * 1000 / rate);
+            }
+            _ => {}
+        }
+        offset = body.checked_add(size)?.checked_add(size & 1)?;
+    }
+    None
+}
+
+#[derive(Clone, Copy)]
+enum OggCodec {
+    Opus { pre_skip: u64 },
+    Vorbis { rate: u64 },
+}
+
+fn ogg_codec(packet: &[u8]) -> Option<OggCodec> {
+    if packet.starts_with(b"OpusHead") {
+        let channels = *packet.get(9)?;
+        let pre_skip = le_u16(packet, 10)?;
+        return (channels > 0).then_some(OggCodec::Opus {
+            pre_skip: u64::from(pre_skip),
+        });
+    }
+    if packet.starts_with(b"\x01vorbis") {
+        let channels = *packet.get(11)?;
+        let rate = le_u32(packet, 12)?;
+        return (channels > 0 && rate > 0).then_some(OggCodec::Vorbis {
+            rate: u64::from(rate),
+        });
+    }
+    None
+}
+
+fn ogg_duration_ms(bytes: &[u8]) -> Option<u64> {
+    let mut offset = 0usize;
+    let mut stream: Option<(u32, OggCodec)> = None;
+    let mut last_granule: Option<u64> = None;
+    while let Some(page) = bytes.get(offset..offset + 27) {
+        if &page[0..4] != b"OggS" || page[4] != 0 {
+            break;
+        }
+        let header_type = page[5];
+        let granule = le_i64(page, 6)?;
+        let serial = le_u32(page, 14)?;
+        let segments = usize::from(page[26]);
+        let Some(table) = bytes.get(offset + 27..offset + 27 + segments) else {
+            break;
+        };
+        let body_len: usize = table.iter().map(|lace| usize::from(*lace)).sum();
+        let body_start = offset + 27 + segments;
+        let Some(body) = bytes.get(body_start..body_start + body_len) else {
+            break;
+        };
+        match stream {
+            None => {
+                if header_type & 0x02 == 0 {
+                    return None;
+                }
+                stream = Some((serial, ogg_codec(body)?));
+            }
+            Some((known, _)) if known == serial => {
+                if let Ok(granule) = u64::try_from(granule) {
+                    last_granule = Some(granule);
+                }
+            }
+            Some(_) => {}
+        }
+        offset = body_start + body_len;
+    }
+    let (_, codec) = stream?;
+    let granule = last_granule?;
+    Some(match codec {
+        OggCodec::Opus { pre_skip } => granule.saturating_sub(pre_skip) * 1000 / 48_000,
+        OggCodec::Vorbis { rate } => granule * 1000 / rate,
+    })
+}
+
+struct MpegFrame {
+    length: usize,
+    samples: u64,
+    sample_rate: u64,
+}
+
+const MPEG1_LAYER1_KBPS: [u32; 15] = [
+    0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448,
+];
+const MPEG1_LAYER2_KBPS: [u32; 15] = [
+    0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384,
+];
+const MPEG1_LAYER3_KBPS: [u32; 15] = [
+    0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+];
+const MPEG2_LAYER1_KBPS: [u32; 15] = [
+    0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256,
+];
+const MPEG2_LAYER23_KBPS: [u32; 15] =
+    [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+const MPEG_RATES: [u32; 3] = [44_100, 48_000, 32_000];
+
+fn mpeg_frame(header: &[u8]) -> Option<MpegFrame> {
+    let (first, second, third) = (*header.first()?, *header.get(1)?, *header.get(2)?);
+    if first != 0xFF || second & 0xE0 != 0xE0 {
+        return None;
+    }
+    let version = (second >> 3) & 0x03;
+    let layer = (second >> 1) & 0x03;
+    let bitrate_index = usize::from(third >> 4);
+    let rate_index = usize::from((third >> 2) & 0x03);
+    let padding = u32::from((third >> 1) & 0x01);
+    if version == 1 || layer == 0 || bitrate_index == 0 || bitrate_index == 15 || rate_index == 3 {
+        return None;
+    }
+    let mpeg1 = version == 3;
+    let table = match (mpeg1, layer) {
+        (true, 3) => &MPEG1_LAYER1_KBPS,
+        (true, 2) => &MPEG1_LAYER2_KBPS,
+        (true, _) => &MPEG1_LAYER3_KBPS,
+        (false, 3) => &MPEG2_LAYER1_KBPS,
+        (false, _) => &MPEG2_LAYER23_KBPS,
+    };
+    let bitrate = table[bitrate_index] * 1000;
+    let base = MPEG_RATES[rate_index];
+    let sample_rate = match version {
+        3 => base,
+        2 => base / 2,
+        _ => base / 4,
+    };
+    let (samples, length) = match layer {
+        3 => (384, (12 * bitrate / sample_rate + padding) * 4),
+        2 => (1152, 144 * bitrate / sample_rate + padding),
+        _ if mpeg1 => (1152, 144 * bitrate / sample_rate + padding),
+        _ => (576, 72 * bitrate / sample_rate + padding),
+    };
+    let length = usize::try_from(length).ok()?;
+    (length >= 4).then_some(MpegFrame {
+        length,
+        samples,
+        sample_rate: u64::from(sample_rate),
+    })
+}
+
+fn mp3_duration_ms(bytes: &[u8]) -> Option<u64> {
+    let mut offset = 0usize;
+    if bytes.starts_with(b"ID3") {
+        let flags = *bytes.get(5)?;
+        let size = bytes
+            .get(6..10)?
+            .iter()
+            .fold(0usize, |size, byte| (size << 7) | usize::from(byte & 0x7F));
+        let footer = if flags & 0x10 != 0 { 10 } else { 0 };
+        offset = 10usize.checked_add(size)?.checked_add(footer)?;
+    }
+    let mut samples = 0u64;
+    let mut rate: Option<u64> = None;
+    while let Some(header) = bytes.get(offset..offset + 4) {
+        if header.starts_with(b"TAG") {
+            break;
+        }
+        let Some(frame) = mpeg_frame(header) else {
+            rate?;
+            break;
+        };
+        if rate.is_some_and(|known| known != frame.sample_rate) {
+            break;
+        }
+        if offset + frame.length > bytes.len() {
+            break;
+        }
+        rate = Some(frame.sample_rate);
+        samples += frame.samples;
+        offset += frame.length;
+    }
+    Some(samples * 1000 / rate?)
+}
+
+pub fn sound_clip(bytes: &[u8], max_duration_ms: u32) -> Result<SoundClip, SoundError> {
+    let head = &bytes[..bytes.len().min(SNIFF_BYTES)];
+    let kind = match sniff(head, None) {
+        Detected::Other("audio/wav") => SoundKind::Wav,
+        Detected::Other("audio/ogg") => SoundKind::Ogg,
+        Detected::Other("audio/mpeg") => SoundKind::Mp3,
+        _ => return Err(SoundError::Unsupported),
+    };
+    let measured = match kind {
+        SoundKind::Wav => wav_duration_ms(bytes),
+        SoundKind::Ogg => ogg_duration_ms(bytes),
+        SoundKind::Mp3 => mp3_duration_ms(bytes),
+    }
+    .ok_or(SoundError::Unreadable)?;
+    if measured == 0 {
+        return Err(SoundError::Unreadable);
+    }
+    if measured > u64::from(max_duration_ms) {
+        return Err(SoundError::TooLong(max_duration_ms));
+    }
+    Ok(SoundClip {
+        kind,
+        duration_ms: u32::try_from(measured).map_err(|_| SoundError::TooLong(max_duration_ms))?,
+    })
+}
+
 pub fn thumbnail_name(stored_name: &str, alpha: bool) -> String {
     let suffix = if alpha {
         PNG_THUMBNAIL_SUFFIX
@@ -762,5 +1056,207 @@ mod tests {
             Err(MediaError::Unreadable)
         ));
         std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    const LIMIT_MS: u32 = 5_000;
+
+    fn wav(duration_ms: u32, rate: u32, channels: u16) -> Vec<u8> {
+        let block = channels * 2;
+        let byte_rate = rate * u32::from(block);
+        let data_len = u32::try_from(u64::from(byte_rate) * u64::from(duration_ms) / 1000)
+            .expect("short clip");
+        let mut out = b"RIFF".to_vec();
+        out.extend((36 + 12 + data_len).to_le_bytes());
+        out.extend(b"WAVE");
+        out.extend(b"fmt ");
+        out.extend(16u32.to_le_bytes());
+        out.extend(1u16.to_le_bytes());
+        out.extend(channels.to_le_bytes());
+        out.extend(rate.to_le_bytes());
+        out.extend(byte_rate.to_le_bytes());
+        out.extend(block.to_le_bytes());
+        out.extend(16u16.to_le_bytes());
+        out.extend(b"LIST");
+        out.extend(3u32.to_le_bytes());
+        out.extend(b"abc\0");
+        out.extend(b"data");
+        out.extend(data_len.to_le_bytes());
+        out.resize(out.len() + data_len as usize, 0);
+        out
+    }
+
+    fn ogg_page(header_type: u8, granule: i64, sequence: u32, packet: &[u8]) -> Vec<u8> {
+        let mut page = b"OggS".to_vec();
+        page.push(0);
+        page.push(header_type);
+        page.extend(granule.to_le_bytes());
+        page.extend(7u32.to_le_bytes());
+        page.extend(sequence.to_le_bytes());
+        page.extend(0u32.to_le_bytes());
+        let mut laces = vec![255u8; packet.len() / 255];
+        laces.push((packet.len() % 255) as u8);
+        page.push(laces.len() as u8);
+        page.extend(laces);
+        page.extend(packet);
+        page
+    }
+
+    fn ogg(identification: &[u8], samples: u64, step: u64) -> Vec<u8> {
+        let mut out = ogg_page(0x02, 0, 0, identification);
+        out.extend(ogg_page(0, 0, 1, b"tags-packet"));
+        let mut granule = 0u64;
+        let mut sequence = 2;
+        while granule < samples {
+            granule = (granule + step).min(samples);
+            let last = if granule == samples { 0x04 } else { 0 };
+            out.extend(ogg_page(
+                last,
+                i64::try_from(granule).expect("granule"),
+                sequence,
+                &[0xFC; 120],
+            ));
+            sequence += 1;
+        }
+        out
+    }
+
+    fn opus(duration_ms: u64) -> Vec<u8> {
+        let mut head = b"OpusHead".to_vec();
+        head.push(1);
+        head.push(2);
+        head.extend(312u16.to_le_bytes());
+        head.extend(48_000u32.to_le_bytes());
+        head.extend(0u16.to_le_bytes());
+        head.push(0);
+        ogg(&head, duration_ms * 48 + 312, 48_000)
+    }
+
+    fn vorbis(duration_ms: u64) -> Vec<u8> {
+        let mut head = b"\x01vorbis".to_vec();
+        head.extend(0u32.to_le_bytes());
+        head.push(2);
+        head.extend(44_100u32.to_le_bytes());
+        head.extend([0u8; 12]);
+        head.push(0xB8);
+        head.push(1);
+        ogg(&head, duration_ms * 441 / 10, 44_100)
+    }
+
+    fn mp3(header: [u8; 4], frames: usize, length: usize) -> Vec<u8> {
+        let mut out = b"ID3\x04\0\0\0\0\0\x05tag!!".to_vec();
+        for _ in 0..frames {
+            out.extend(header);
+            out.resize(out.len() + length - 4, 0);
+        }
+        out.extend(b"TAG");
+        out.resize(out.len() + 125, b' ');
+        out
+    }
+
+    #[test]
+    fn short_wav_ogg_and_mp3_clips_are_measured() {
+        let stereo = sound_clip(&wav(1_500, 48_000, 2), LIMIT_MS).expect("wav");
+        assert_eq!(
+            stereo,
+            SoundClip {
+                kind: SoundKind::Wav,
+                duration_ms: 1_500
+            }
+        );
+        assert_eq!(
+            sound_clip(&wav(5_000, 22_050, 1), LIMIT_MS).map(|clip| clip.duration_ms),
+            Ok(5_000)
+        );
+        assert_eq!(
+            sound_clip(&wav(5_001, 8_000, 1), LIMIT_MS),
+            Err(SoundError::TooLong(LIMIT_MS))
+        );
+        assert_eq!(
+            sound_clip(&opus(2_000), LIMIT_MS),
+            Ok(SoundClip {
+                kind: SoundKind::Ogg,
+                duration_ms: 2_000
+            })
+        );
+        assert_eq!(
+            sound_clip(&opus(5_200), LIMIT_MS),
+            Err(SoundError::TooLong(LIMIT_MS))
+        );
+        assert_eq!(
+            sound_clip(&vorbis(1_000), LIMIT_MS).map(|clip| clip.duration_ms),
+            Ok(1_000)
+        );
+        let mpeg1 = sound_clip(&mp3([0xFF, 0xFB, 0x90, 0x00], 100, 417), LIMIT_MS).expect("mp3");
+        assert_eq!(
+            mpeg1,
+            SoundClip {
+                kind: SoundKind::Mp3,
+                duration_ms: 2_612
+            }
+        );
+        assert_eq!(
+            sound_clip(&mp3([0xFF, 0xF3, 0x80, 0x00], 50, 208), LIMIT_MS)
+                .map(|clip| clip.duration_ms),
+            Ok(1_306)
+        );
+        assert_eq!(
+            sound_clip(&mp3([0xFF, 0xFB, 0x90, 0x00], 192, 417), LIMIT_MS),
+            Err(SoundError::TooLong(LIMIT_MS))
+        );
+        assert_eq!(SoundKind::of_stored_name("17_ogg"), Some(SoundKind::Ogg));
+        assert_eq!(SoundKind::of_stored_name("17_mp3"), Some(SoundKind::Mp3));
+        assert_eq!(SoundKind::of_stored_name("17_flac"), None);
+        assert_eq!(SoundKind::of_stored_name("17"), None);
+        for kind in SoundKind::ALL {
+            let name = kind.stored_name(42);
+            assert!(crate::storage::local_fs::is_plain_name(&name), "{name}");
+            assert_eq!(SoundKind::of_stored_name(&name), Some(kind));
+            assert!(is_inline(kind.content_type()));
+        }
+    }
+
+    #[test]
+    fn other_formats_and_broken_clips_are_refused_without_panicking() {
+        let png = bytes_of(&gradient(8, 8), ImageFormat::Png);
+        for unsupported in [
+            png.as_slice(),
+            b"fLaC\0\0\0\x22rest-of-flac".as_slice(),
+            [0xFF, 0xF1, 0x50, 0x80, 0, 0, 0].as_slice(),
+            b"just some words".as_slice(),
+            b"".as_slice(),
+        ] {
+            assert_eq!(
+                sound_clip(unsupported, LIMIT_MS),
+                Err(SoundError::Unsupported)
+            );
+        }
+        let mut no_data = wav(500, 8_000, 1);
+        no_data.truncate(44 + 12 - 8);
+        let mut theora = b"\x80theora".to_vec();
+        theora.extend([0u8; 40]);
+        for unreadable in [
+            no_data,
+            ogg(&theora, 48_000, 48_000),
+            b"OggS\0\0garbage-that-is-not-a-page".to_vec(),
+            b"ID3\x04\0\0\0\0\0\0not a frame at all".to_vec(),
+            wav(0, 8_000, 1),
+        ] {
+            assert_eq!(
+                sound_clip(&unreadable, LIMIT_MS),
+                Err(SoundError::Unreadable)
+            );
+        }
+        for clip in [
+            wav(700, 16_000, 2),
+            opus(900),
+            vorbis(400),
+            mp3([0xFF, 0xFB, 0x90, 0x00], 12, 417),
+        ] {
+            for end in 0..clip.len() {
+                if let Ok(prefix) = sound_clip(&clip[..end], LIMIT_MS) {
+                    assert!(prefix.duration_ms <= 900);
+                }
+            }
+        }
     }
 }

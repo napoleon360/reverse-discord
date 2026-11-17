@@ -4,7 +4,7 @@ use crate::state::AppState;
 use crate::storage::local_fs;
 use anyhow::Context;
 use rcord_db::repos::retention::ExpiredMessages;
-use rcord_db::repos::{attachments, dms, instance, retention, sessions};
+use rcord_db::repos::{attachments, dms, instance, retention, sessions, sounds};
 use rcord_db::Db;
 use rcord_proto::admin::{BackupReport, PurgeReport};
 use rcord_proto::ids::UserId;
@@ -21,6 +21,7 @@ use tracing::{info, warn};
 
 pub const BACKUP_DIR: &str = "backups";
 pub const AVATAR_DIR: &str = "avatars";
+pub const SOUND_DIR: &str = "sounds";
 pub const AVATAR_ROUTE: &str = "/api/v1/avatars/";
 pub const INITIAL_ADMIN_VAR: &str = "RCORD_INITIAL_ADMIN";
 pub const DATABASE_FILE: &str = "rcord.db";
@@ -33,6 +34,7 @@ pub const EXPIRED_EVENT_MAX_IDS: usize = 500;
 const BLOCK: usize = 512;
 const ATTACHMENT_PREFIX: &str = "attachments/";
 const AVATAR_PREFIX: &str = "avatars/";
+const SOUND_PREFIX: &str = "sounds/";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Manifest {
@@ -57,6 +59,10 @@ pub struct RestoreReport {
 
 pub fn avatar_dir(config: &Config) -> PathBuf {
     config.data_dir.join(AVATAR_DIR)
+}
+
+pub fn sound_dir(config: &Config) -> PathBuf {
+    config.data_dir.join(SOUND_DIR)
 }
 
 pub fn backup_root(config: &Config) -> PathBuf {
@@ -140,6 +146,7 @@ pub fn write_archive(
     target: &Path,
     attachment_dir: &Path,
     avatar_dir: &Path,
+    sound_dir: &Path,
 ) -> anyhow::Result<u64> {
     let mut out = BufWriter::new(
         File::create(target).with_context(|| format!("cannot create {}", target.display()))?,
@@ -148,6 +155,7 @@ pub fn write_archive(
     for (prefix, directory) in [
         (ATTACHMENT_PREFIX, attachment_dir),
         (AVATAR_PREFIX, avatar_dir),
+        (SOUND_PREFIX, sound_dir),
     ] {
         for (name, path, size, mtime) in listed_files(directory) {
             let mut source = match File::open(&path) {
@@ -176,12 +184,14 @@ pub fn extract_archive(
     source: &Path,
     attachment_dir: &Path,
     avatar_dir: &Path,
+    sound_dir: &Path,
 ) -> anyhow::Result<u64> {
     let mut input = BufReader::new(
         File::open(source).with_context(|| format!("cannot open {}", source.display()))?,
     );
     std::fs::create_dir_all(attachment_dir)?;
     std::fs::create_dir_all(avatar_dir)?;
+    std::fs::create_dir_all(sound_dir)?;
     let mut files = 0u64;
     let mut block = [0u8; BLOCK];
     loop {
@@ -205,6 +215,8 @@ pub fn extract_archive(
             (attachment_dir, file)
         } else if let Some(file) = name.strip_prefix(AVATAR_PREFIX) {
             (avatar_dir, file)
+        } else if let Some(file) = name.strip_prefix(SOUND_PREFIX) {
+            (sound_dir, file)
         } else {
             anyhow::bail!("unexpected archive entry {name}");
         };
@@ -238,10 +250,12 @@ pub async fn backup(pool: &SqlitePool, config: &Config) -> anyhow::Result<Backup
     let archive = directory.join(ARCHIVE_FILE);
     let attachment_dir = config.attachment_dir.clone();
     let avatars = avatar_dir(config);
+    let sounds = sound_dir(config);
     let target = archive.clone();
-    let files =
-        tokio::task::spawn_blocking(move || write_archive(&target, &attachment_dir, &avatars))
-            .await??;
+    let files = tokio::task::spawn_blocking(move || {
+        write_archive(&target, &attachment_dir, &avatars, &sounds)
+    })
+    .await??;
     let archive_bytes = tokio::fs::metadata(&archive).await?.len();
     let manifest = Manifest {
         created_at,
@@ -297,9 +311,11 @@ pub async fn restore(config: &Config, source: &Path) -> anyhow::Result<RestoreRe
     let archive = source.join(ARCHIVE_FILE);
     let attachment_dir = config.attachment_dir.clone();
     let avatars = avatar_dir(config);
-    let files =
-        tokio::task::spawn_blocking(move || extract_archive(&archive, &attachment_dir, &avatars))
-            .await??;
+    let sounds = sound_dir(config);
+    let files = tokio::task::spawn_blocking(move || {
+        extract_archive(&archive, &attachment_dir, &avatars, &sounds)
+    })
+    .await??;
     info!(database = %database.display(), files, "backup restored");
     Ok(RestoreReport {
         database,
@@ -372,6 +388,11 @@ pub async fn sweep(pool: &SqlitePool, config: &Config) -> anyhow::Result<Sweep> 
     stray_files +=
         local_fs::purge_suffixed(&avatar_directory, UPLOAD_SUFFIX, STRAY_MIN_AGE).await as u64;
     stray_files += remove_strays(&avatar_directory, &avatars, STRAY_MIN_AGE).await;
+    let kept_sounds = sounds::stored_names(pool).await?;
+    let sound_directory = sound_dir(config);
+    stray_files +=
+        local_fs::purge_suffixed(&sound_directory, UPLOAD_SUFFIX, STRAY_MIN_AGE).await as u64;
+    stray_files += remove_strays(&sound_directory, &kept_sounds, STRAY_MIN_AGE).await;
     Ok(Sweep {
         report: PurgeReport {
             expired_sessions,
@@ -487,7 +508,11 @@ pub fn process_memory() -> Option<u64> {
 }
 
 pub async fn files_on_disk(config: &Config) -> u64 {
-    let directories = [config.attachment_dir.clone(), avatar_dir(config)];
+    let directories = [
+        config.attachment_dir.clone(),
+        avatar_dir(config),
+        sound_dir(config),
+    ];
     tokio::task::spawn_blocking(move || {
         directories
             .iter()
@@ -517,11 +542,17 @@ mod tests {
     }
 
     #[test]
-    fn archives_round_trip_attachments_and_avatars() {
+    fn archives_round_trip_attachments_avatars_and_sounds() {
         let root = workspace("archive");
-        let (files, avatars) = (root.join("files"), root.join("avatars"));
+        let (files, avatars, sounds) = (
+            root.join("files"),
+            root.join("avatars"),
+            root.join("sounds"),
+        );
         std::fs::create_dir_all(&files).expect("files");
         std::fs::create_dir_all(&avatars).expect("avatars");
+        std::fs::create_dir_all(&sounds).expect("sounds");
+        std::fs::write(sounds.join("77_ogg"), b"OggS-clip").expect("sound");
         std::fs::write(files.join("101"), b"bonjour").expect("first");
         std::fs::write(files.join("101_tj"), vec![7u8; 1_500]).expect("thumbnail");
         std::fs::write(files.join("102_upload"), b"partial").expect("partial");
@@ -529,17 +560,25 @@ mod tests {
         std::fs::write(avatars.join("9_abcdef"), b"png").expect("avatar");
         let archive = root.join("files.tar");
         assert_eq!(
-            write_archive(&archive, &files, &avatars).expect("archive"),
-            3
+            write_archive(&archive, &files, &avatars, &sounds).expect("archive"),
+            4
         );
         let bytes = std::fs::read(&archive).expect("archive bytes");
         assert_eq!(bytes.len() % BLOCK, 0);
         assert_eq!(&bytes[257..263], b"ustar\0");
         let restored = root.join("restored");
-        let (out_files, out_avatars) = (restored.join("files"), restored.join("avatars"));
+        let (out_files, out_avatars, out_sounds) = (
+            restored.join("files"),
+            restored.join("avatars"),
+            restored.join("sounds"),
+        );
         assert_eq!(
-            extract_archive(&archive, &out_files, &out_avatars).expect("extract"),
-            3
+            extract_archive(&archive, &out_files, &out_avatars, &out_sounds).expect("extract"),
+            4
+        );
+        assert_eq!(
+            std::fs::read(out_sounds.join("77_ogg")).expect("sound"),
+            b"OggS-clip"
         );
         assert_eq!(
             std::fs::read(out_files.join("101")).expect("101"),
@@ -565,11 +604,15 @@ mod tests {
         bytes.extend_from_slice(b"bad");
         bytes.extend(std::iter::repeat_n(0u8, BLOCK - 3 + BLOCK * 2));
         std::fs::write(&archive, &bytes).expect("archive");
-        assert!(extract_archive(&archive, &root.join("a"), &root.join("b")).is_err());
+        assert!(
+            extract_archive(&archive, &root.join("a"), &root.join("b"), &root.join("c")).is_err()
+        );
         let mut bytes = header("attachments/../x", 1, 0).expect("header").to_vec();
         bytes.extend(std::iter::repeat_n(0u8, BLOCK * 3));
         std::fs::write(&archive, &bytes).expect("archive");
-        assert!(extract_archive(&archive, &root.join("a"), &root.join("b")).is_err());
+        assert!(
+            extract_archive(&archive, &root.join("a"), &root.join("b"), &root.join("c")).is_err()
+        );
         assert!(header(&"a".repeat(100), 0, 0).is_err());
         std::fs::remove_dir_all(&root).expect("cleanup");
     }
