@@ -147,7 +147,7 @@ Le champ « Rechercher dans le serveur », dans l’en-tête du salon (Ctrl+F y 
 
 Joignez des fichiers par le bouton « Joindre un fichier », par glisser-déposer sur la conversation (« Déposez les fichiers pour les joindre au message ») ou par collage. Chaque envoi affiche sa progression et peut être retiré avant l’envoi du message.
 
-- Taille : 10 Mio par fichier par défaut ; l’administrateur peut la régler de 1 Kio à 100 Mio, et fixer un quota d’espace par compte. « Mon compte » affiche l’espace utilisé et la taille maximale d’un fichier.
+- Taille : 10 Mio par fichier par défaut ; l’administrateur peut la régler de 1 Kio à 500 Mio, et fixer un quota d’espace par compte. « Mon compte » affiche l’espace utilisé et la taille maximale d’un fichier.
 - 10 fichiers au plus par message, 20 envois au plus en attente d’un message ; un envoi jamais rattaché à un message est supprimé au bout de 24 heures par défaut.
 - Le serveur reconnaît le type au contenu du fichier. Les images PNG, JPEG, WebP et GIF sont ré-encodées sans leurs métadonnées (orientation appliquée) et reçoivent une miniature cliquable ; un WebP animé perd son animation, un GIF la garde. Les fichiers audio et vidéo se lisent dans la conversation ; tout autre fichier, HEIC et AVIF compris, s’affiche comme une carte de téléchargement.
 - Les liens de fichiers sont signés et expirent (une à deux heures par défaut) ; l’interface en redemande un quand il a expiré.

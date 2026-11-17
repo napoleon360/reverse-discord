@@ -21,7 +21,7 @@ use rcord_db::repos::attachments::{self, AttachmentScope, StoredAttachment};
 use rcord_db::repos::{dms, instance};
 use rcord_proto::admin::MAX_FILE_BYTES_CEILING;
 use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, UserId};
-use rcord_proto::rest::Attachment;
+use rcord_proto::rest::{Attachment, VOICE_MESSAGE_MAX_DURATION_MS, VOICE_WAVEFORM_MAX_BYTES};
 use rcord_proto::{Permissions, Snowflake};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -39,6 +39,7 @@ const UPLOAD_WINDOW: Duration = Duration::from_secs(600);
 const FILENAME_MAX_CHARS: usize = 255;
 pub(super) const IMAGE_QUEUE_TIMEOUT: Duration = Duration::from_secs(20);
 const CACHE_MAX_AGE_SECS: u64 = 86_400;
+const VOICE_FIELD_MAX_BYTES: usize = 512;
 const FILE_POLICY: &str =
     "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox";
 
@@ -53,6 +54,64 @@ struct Staged {
     declared: Option<String>,
     head: Vec<u8>,
     size: u64,
+    voice: Option<VoiceNote>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct VoiceNote {
+    duration_ms: u32,
+    waveform: String,
+}
+
+fn waveform_bytes(raw: &str) -> Option<usize> {
+    let bytes = raw.as_bytes();
+    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let padding = bytes.iter().rev().take_while(|byte| **byte == b'=').count();
+    let body = &bytes[..bytes.len() - padding];
+    let alphabet = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(*byte, b'+' | b'/');
+    (padding <= 2 && body.iter().all(alphabet)).then(|| bytes.len() / 4 * 3 - padding)
+}
+
+fn voice_note(duration: Option<String>, waveform: Option<String>) -> AppResult<Option<VoiceNote>> {
+    let (duration, waveform) = match (duration, waveform) {
+        (None, None) => return Ok(None),
+        (Some(duration), Some(waveform)) => (duration, waveform),
+        _ => {
+            return Err(AppError::BadRequest(
+                "duration_ms and waveform go together".into(),
+            ))
+        }
+    };
+    let duration_ms = duration
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|ms| (1..=VOICE_MESSAGE_MAX_DURATION_MS).contains(ms))
+        .ok_or_else(|| {
+            AppError::BadRequest(format!(
+                "duration_ms must be between 1 and {VOICE_MESSAGE_MAX_DURATION_MS}"
+            ))
+        })?;
+    let waveform = waveform.trim().to_string();
+    if !waveform_bytes(&waveform).is_some_and(|size| size <= VOICE_WAVEFORM_MAX_BYTES) {
+        return Err(AppError::BadRequest(format!(
+            "waveform must be base64 of 1 to {VOICE_WAVEFORM_MAX_BYTES} bytes"
+        )));
+    }
+    Ok(Some(VoiceNote {
+        duration_ms,
+        waveform,
+    }))
+}
+
+async fn short_text(field: Field<'_>, name: &str) -> AppResult<String> {
+    let text = field.text().await.map_err(invalid_multipart)?;
+    if text.len() > VOICE_FIELD_MAX_BYTES {
+        return Err(AppError::BadRequest(format!("{name} is too long")));
+    }
+    Ok(text)
 }
 
 #[derive(Deserialize)]
@@ -175,6 +234,8 @@ pub(super) fn present(state: &AppState, stored: &StoredAttachment) -> Attachment
             .thumb_path
             .as_ref()
             .map(|_| signed_url::path(secret, stored.id, Variant::Thumbnail, exp)),
+        duration_ms: stored.duration_ms,
+        waveform: stored.waveform.clone(),
     }
 }
 
@@ -252,6 +313,7 @@ async fn stage(mut field: Field<'_>, temp_path: &FilePath, limit: u64) -> AppRes
         declared,
         head,
         size,
+        voice: None,
     })
 }
 
@@ -264,6 +326,8 @@ async fn receive(
     let limit = upload_allowance(state, user_id).await?;
     let mut target: Option<Target> = None;
     let mut staged: Option<Staged> = None;
+    let mut duration: Option<String> = None;
+    let mut waveform: Option<String> = None;
     while let Some(field) = multipart.next_field().await.map_err(invalid_multipart)? {
         let name = field.name().map(str::to_owned);
         match name.as_deref() {
@@ -293,6 +357,8 @@ async fn receive(
                 }
                 staged = Some(stage(field, temp_path, limit).await?);
             }
+            Some("duration_ms") => duration = Some(short_text(field, "duration_ms").await?),
+            Some("waveform") => waveform = Some(short_text(field, "waveform").await?),
             _ => {}
         }
     }
@@ -301,10 +367,11 @@ async fn receive(
             "channel_id or dm_id field is required".into(),
         ));
     }
-    let staged = staged.ok_or_else(|| AppError::BadRequest("file field is required".into()))?;
+    let mut staged = staged.ok_or_else(|| AppError::BadRequest("file field is required".into()))?;
     if staged.size == 0 {
         return Err(AppError::BadRequest("file must not be empty".into()));
     }
+    staged.voice = voice_note(duration, waveform)?;
     Ok(staged)
 }
 
@@ -348,6 +415,12 @@ async fn store(
     }
     let stored_name = id.to_string();
     let detected = media::sniff(&staged.head, staged.declared.as_deref());
+    if staged.voice.is_some() && !detected.content_type().starts_with("audio/") {
+        return Err(AppError::BadRequest(
+            "a voice message must be an audio file".into(),
+        ));
+    }
+    let voice = staged.voice.clone();
     let mut record = StoredAttachment {
         id,
         message_id: None,
@@ -360,6 +433,8 @@ async fn store(
         width: None,
         height: None,
         thumb_path: None,
+        duration_ms: voice.as_ref().map(|note| note.duration_ms),
+        waveform: voice.map(|note| note.waveform),
     };
     match detected {
         Detected::Image(kind) => {
@@ -560,6 +635,38 @@ pub async fn download_authenticated(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_notes_need_a_bounded_duration_and_a_small_base64_waveform() {
+        assert_eq!(waveform_bytes("AAECAw=="), Some(4));
+        assert_eq!(waveform_bytes("AAEC"), Some(3));
+        assert_eq!(waveform_bytes("AAE"), None);
+        assert_eq!(waveform_bytes("AA=C"), None);
+        assert_eq!(waveform_bytes("A==="), None);
+        assert_eq!(waveform_bytes(""), None);
+        assert_eq!(
+            voice_note(Some(" 3250 ".into()), Some("AAECAw==".into())).expect("note"),
+            Some(VoiceNote {
+                duration_ms: 3_250,
+                waveform: "AAECAw==".into(),
+            })
+        );
+        assert_eq!(voice_note(None, None).expect("plain file"), None);
+        let long = "A".repeat(4 * 86);
+        for (duration, waveform) in [
+            (Some("0"), Some("AAEC")),
+            (Some("1200001"), Some("AAEC")),
+            (Some("12"), None),
+            (None, Some("AAEC")),
+            (Some("12"), Some("pas du base64")),
+            (Some("12"), Some(long.as_str())),
+        ] {
+            assert!(
+                voice_note(duration.map(str::to_string), waveform.map(str::to_string)).is_err(),
+                "{duration:?} {waveform:?}"
+            );
+        }
+    }
 
     #[test]
     fn file_names_are_reduced_to_their_last_segment() {

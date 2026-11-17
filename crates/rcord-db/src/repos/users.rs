@@ -148,6 +148,14 @@ pub async fn avatar_path(pool: &SqlitePool, id: UserId) -> sqlx::Result<Option<S
     Ok(row.and_then(|(path,)| path))
 }
 
+pub async fn banner_path(pool: &SqlitePool, id: UserId) -> sqlx::Result<Option<String>> {
+    let row = sqlx::query_as::<_, (Option<String>,)>("SELECT banner_path FROM users WHERE id = ?")
+        .bind(id.as_u64() as i64)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.and_then(|(path,)| path))
+}
+
 pub async fn update_profile(
     pool: &SqlitePool,
     id: UserId,

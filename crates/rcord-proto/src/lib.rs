@@ -1,5 +1,6 @@
 pub mod admin;
 pub mod calls;
+pub mod emoji;
 pub mod error;
 pub mod gateway;
 pub mod ids;
@@ -7,6 +8,7 @@ pub mod moderation;
 mod patch;
 pub mod permissions;
 pub mod preferences;
+pub mod profile;
 pub mod relay;
 pub mod rest;
 pub mod security;

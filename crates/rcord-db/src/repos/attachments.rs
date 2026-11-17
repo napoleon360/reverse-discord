@@ -3,7 +3,7 @@ use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, UserId};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::HashMap;
 
-const COLUMNS: &str = "id, message_id, dm_message_id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path";
+const COLUMNS: &str = "id, message_id, dm_message_id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path, duration_ms, waveform";
 
 type AttachmentRow = (
     i64,
@@ -15,6 +15,8 @@ type AttachmentRow = (
     Option<String>,
     i64,
     Option<i64>,
+    Option<i64>,
+    Option<String>,
     Option<i64>,
     Option<String>,
 );
@@ -40,6 +42,8 @@ pub struct StoredAttachment {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub thumb_path: Option<String>,
+    pub duration_ms: Option<u32>,
+    pub waveform: Option<String>,
 }
 
 impl StoredAttachment {
@@ -82,6 +86,8 @@ fn map_attachment(row: AttachmentRow) -> StoredAttachment {
         width,
         height,
         thumb_path,
+        duration_ms,
+        waveform,
     ) = row;
     StoredAttachment {
         id: AttachmentId::from_u64(id as u64),
@@ -95,6 +101,8 @@ fn map_attachment(row: AttachmentRow) -> StoredAttachment {
         width: dimension(width),
         height: dimension(height),
         thumb_path,
+        duration_ms: dimension(duration_ms),
+        waveform,
     }
 }
 
@@ -118,8 +126,8 @@ fn resolve_scope(row: ScopeRow) -> AttachmentScope {
 pub async fn insert_pending(pool: &SqlitePool, attachment: &StoredAttachment) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO attachments
-             (id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path, duration_ms, waveform)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(attachment.id.as_u64() as i64)
     .bind(attachment.uploader_id.map(|id| id.as_u64() as i64))
@@ -130,6 +138,8 @@ pub async fn insert_pending(pool: &SqlitePool, attachment: &StoredAttachment) ->
     .bind(attachment.width.map(i64::from))
     .bind(attachment.height.map(i64::from))
     .bind(&attachment.thumb_path)
+    .bind(attachment.duration_ms.map(i64::from))
+    .bind(&attachment.waveform)
     .execute(pool)
     .await?;
     Ok(())
@@ -358,6 +368,8 @@ mod tests {
             Some(640),
             Some(-1),
             Some("100_tp".into()),
+            Some(1_500),
+            None,
         ));
         assert_eq!(attachment.owner_message(), Some(MessageId::from_u64(5)));
         assert_eq!(attachment.width, Some(640));

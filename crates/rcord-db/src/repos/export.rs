@@ -46,9 +46,21 @@ async fn account(pool: &SqlitePool, id: i64) -> sqlx::Result<Option<ExportedAcco
     ))
 }
 
+type GuildExportRow = (
+    i64,
+    String,
+    i64,
+    Option<String>,
+    String,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+);
+
 async fn guilds(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedGuild>> {
-    let rows = sqlx::query_as::<_, (i64, String, i64, Option<String>, String)>(
-        "SELECT g.id, g.name, g.owner_id = gm.user_id, gm.nick, gm.joined_at
+    let rows = sqlx::query_as::<_, GuildExportRow>(
+        "SELECT g.id, g.name, g.owner_id = gm.user_id, gm.nickname, gm.joined_at,
+                gm.guild_bio, gm.accent_color, gm.guild_avatar_path
          FROM guild_members gm JOIN guilds g ON g.id = gm.guild_id
          WHERE gm.user_id = ? ORDER BY g.id",
     )
@@ -57,13 +69,20 @@ async fn guilds(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedGuild>> 
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(guild_id, name, owner, nick, joined_at)| ExportedGuild {
-            id: GuildId::from_u64(guild_id as u64),
-            name,
-            owner: owner != 0,
-            nick,
-            joined_at,
-        })
+        .map(
+            |(guild_id, name, owner, nick, joined_at, bio, accent_color, avatar_url)| {
+                ExportedGuild {
+                    id: GuildId::from_u64(guild_id as u64),
+                    name,
+                    owner: owner != 0,
+                    nick,
+                    joined_at,
+                    bio,
+                    accent_color: accent_color.and_then(|value| u32::try_from(value).ok()),
+                    avatar_url,
+                }
+            },
+        )
         .collect())
 }
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import type { DmChannel, DmMessage, UploadTarget } from "../lib/api";
+  import { usableEmojis } from "../lib/emoji";
   import { accentColor, compareIds, displayName } from "../lib/format";
   import { windowIsActive } from "../lib/notify";
   import {
@@ -283,6 +284,7 @@
     attachments={message.attachments ?? []}
     authorName={displayName(author, message.author_id)}
     avatarUrl={author?.avatar_url ?? null}
+    reactionEmojis={usableEmojis($app.emojis, $app.guilds, null)}
     accent={accentColor(message.author_id)}
     context={mentionContext($app, message)}
     {reply}

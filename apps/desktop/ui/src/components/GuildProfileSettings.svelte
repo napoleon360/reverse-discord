@@ -1,0 +1,227 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import type { GuildProfilePatch, Id } from "../lib/api";
+  import { hexOf, parseHex } from "../lib/accent";
+  import { accentColor, avatarSource, displayName, initials } from "../lib/format";
+  import { app, changeGuildAvatar, fetchGuildProfile, saveGuildProfile } from "../lib/store";
+  import Icon from "./Icon.svelte";
+
+  type Props = { guildId: Id };
+
+  const NICK_MAX = 32;
+  const BIO_MAX = 190;
+  const IMAGE_TYPES = "image/png,image/jpeg,image/gif,image/webp";
+  const DEFAULT_ACCENT = "#6366f1";
+
+  let { guildId }: Props = $props();
+
+  let nick = $state("");
+  let bio = $state("");
+  let accent = $state(DEFAULT_ACCENT);
+  let accentEnabled = $state(false);
+  let busy = $state(false);
+  let error = $state<string | null>(null);
+  let notice = $state<string | null>(null);
+  let loaded = $state(false);
+
+  const profile = $derived($app.memberProfiles[$app.user?.id ?? ""] ?? null);
+  const picture = $derived(avatarSource(profile?.avatar_url ?? $app.user?.avatar_url));
+  const shownName = $derived(nick.trim() === "" ? displayName($app.user) : nick.trim());
+
+  onMount(() => {
+    void load();
+  });
+
+  async function load(): Promise<void> {
+    const outcome = await fetchGuildProfile(guildId);
+    if (outcome.ok) {
+      nick = outcome.value.nick ?? "";
+      bio = outcome.value.bio ?? "";
+      accentEnabled = outcome.value.accent_color !== null;
+      accent = outcome.value.accent_color === null ? DEFAULT_ACCENT : hexOf(outcome.value.accent_color);
+      loaded = true;
+    } else {
+      error = outcome.error;
+    }
+  }
+
+  async function save(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (busy) {
+      return;
+    }
+    const patch: GuildProfilePatch = {
+      nick: nick.trim() === "" ? null : nick.trim(),
+      bio: bio.trim() === "" ? null : bio.trim(),
+      accent_color: accentEnabled ? parseHex(accent) : null,
+    };
+    busy = true;
+    error = null;
+    notice = null;
+    const outcome = await saveGuildProfile(guildId, patch);
+    busy = false;
+    if (outcome.ok) {
+      notice = "Profil de serveur enregistré.";
+    } else {
+      error = outcome.error;
+    }
+  }
+
+  async function pickAvatar(event: Event): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0] ?? null;
+    input.value = "";
+    if (file === null || busy) {
+      return;
+    }
+    busy = true;
+    error = null;
+    const outcome = await changeGuildAvatar(guildId, file);
+    busy = false;
+    if (!outcome.ok) {
+      error = outcome.error;
+    }
+  }
+
+  async function dropAvatar(): Promise<void> {
+    if (busy) {
+      return;
+    }
+    busy = true;
+    error = null;
+    const outcome = await changeGuildAvatar(guildId, null);
+    busy = false;
+    if (!outcome.ok) {
+      error = outcome.error;
+    }
+  }
+</script>
+
+<form class="guild-profile" onsubmit={save} data-testid="guild-profile">
+  <p class="ui-hint">
+    Ce profil ne s'affiche que sur ce serveur : liste des membres, messages et carte de profil.
+  </p>
+  <div class="preview" style:--profile-accent={accentEnabled ? accent : undefined}>
+    <span class="avatar" style:background={picture === null && $app.user ? accentColor($app.user.id) : undefined}>
+      {#if picture}
+        <img src={picture} alt="" />
+      {:else}
+        {initials(shownName)}
+      {/if}
+    </span>
+    <span class="who">
+      <strong>{shownName}</strong>
+      <small>@{$app.user?.username ?? ""}</small>
+    </span>
+  </div>
+  <fieldset class="ui-section" disabled={busy || !loaded}>
+    <legend>Avatar du serveur</legend>
+    <div class="ui-actions">
+      <label class="button-primary file">
+        <Icon name="upload" size={16} />
+        Choisir une image
+        <input type="file" accept={IMAGE_TYPES} onchange={(event) => void pickAvatar(event)} data-testid="guild-avatar-input" />
+      </label>
+      {#if profile?.avatar_url}
+        <button type="button" class="button-quiet" onclick={() => void dropAvatar()}>Retirer</button>
+      {/if}
+    </div>
+    <p class="ui-hint">GIF animé accepté, recadré au carré (256 × 256).</p>
+  </fieldset>
+  <fieldset class="ui-section" disabled={busy || !loaded}>
+    <legend>Identité</legend>
+    <label class="ui-form-label">
+      Surnom ({NICK_MAX} caractères au plus)
+      <input class="ui-field" type="text" bind:value={nick} maxlength={NICK_MAX} data-testid="guild-nick" />
+    </label>
+    <label class="ui-form-label">
+      Biographie sur ce serveur ({Array.from(bio).length} / {BIO_MAX})
+      <textarea class="ui-field" bind:value={bio} maxlength={BIO_MAX} rows="3" data-testid="guild-bio"></textarea>
+    </label>
+    <label class="ui-choice">
+      <input type="checkbox" bind:checked={accentEnabled} data-testid="guild-accent-enabled" />
+      Couleur d'accentuation du profil
+    </label>
+    {#if accentEnabled}
+      <input class="color" type="color" bind:value={accent} aria-label="Couleur d'accentuation" data-testid="guild-accent" />
+    {/if}
+  </fieldset>
+  {#if error}
+    <p class="ui-alert danger" role="alert">{error}</p>
+  {/if}
+  {#if notice}
+    <p class="ui-alert success" role="status">{notice}</p>
+  {/if}
+  <div class="ui-actions">
+    <button class="button-primary" type="submit" disabled={busy || !loaded} data-testid="guild-profile-save">
+      Enregistrer
+    </button>
+  </div>
+</form>
+
+<style>
+  .guild-profile {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .preview {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px;
+    border-top: 6px solid var(--profile-accent, var(--brand));
+    border-radius: var(--radius-lg);
+    background-color: var(--bg-secondary);
+  }
+  .avatar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 56px;
+    height: 56px;
+    overflow: hidden;
+    border-radius: 50%;
+    color: var(--text-on-accent);
+    font-weight: 700;
+  }
+  .avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .who {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .who strong {
+    color: var(--text-strong);
+  }
+  .who small {
+    color: var(--text-faint);
+  }
+  .file {
+    position: relative;
+    overflow: hidden;
+  }
+  .file input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .file:focus-within {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+  .color {
+    width: 64px;
+    height: 36px;
+    padding: 2px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-input);
+  }
+</style>

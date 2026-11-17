@@ -1,11 +1,16 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
-  import { ATTACHMENTS_PER_MESSAGE } from "../lib/api";
-  import type { Id, UploadTarget } from "../lib/api";
+  import { onDestroy, tick, untrack } from "svelte";
+  import { ATTACHMENTS_PER_MESSAGE, MESSAGE_MAX_CHARS, emojiUrl } from "../lib/api";
+  import type { Id, UploadTarget, VoiceNote } from "../lib/api";
+  import { loadDraft, saveDraft } from "../lib/drafts";
+  import { customToken, emojiQuery, findCustom, searchCustom, usableEmojis } from "../lib/emoji";
+  import type { EmojiQuery } from "../lib/emoji";
+  import type { StandardEmoji } from "../lib/emojiCatalog";
   import { formatBytes } from "../lib/format";
-  import { EMPTY_DIRECTORY, mentionQuery } from "../lib/markdown";
+  import { EMPTY_DIRECTORY, mentionQuery, tokenizeEmojis, tokenizeMentions } from "../lib/markdown";
   import type { MentionDirectory, MentionQuery } from "../lib/markdown";
-  import { discardUpload, startUpload } from "../lib/store";
+  import { app, discardUpload, startUpload } from "../lib/store";
+  import type { RecordedNote } from "../lib/voiceRecorder";
   import Icon from "./Icon.svelte";
 
   type Props = {
@@ -33,15 +38,22 @@
 
   type Suggestion = {
     key: string;
-    kind: "user" | "role" | "everyone" | "channel";
+    kind: "user" | "role" | "everyone" | "channel" | "emoji";
     label: string;
     detail: string | null;
     color: string | null;
+    image: string | null;
+    glyph: string | null;
     insert: string;
   };
 
+  type Catalog = typeof import("../lib/emojiCatalog");
+
   const TYPING_INTERVAL_MS = 8000;
   const SUGGESTION_LIMIT = 8;
+  const DRAFT_SAVE_MS = 400;
+  const COUNTER_FROM = 3000;
+  const COUNTER_WARNING = 3800;
   const BROADCASTS: ReadonlyArray<{ name: string; detail: string }> = [
     { name: "everyone", detail: "Notifier tous les membres du salon" },
     { name: "here", detail: "Notifier les membres connectés" },
@@ -65,11 +77,17 @@
   let notice = $state<string | null>(null);
   let uploads = $state<PendingUpload[]>([]);
   let query = $state<MentionQuery | null>(null);
+  let emojiSearch = $state<EmojiQuery | null>(null);
   let selected = $state(0);
   let field = $state<HTMLTextAreaElement | undefined>(undefined);
   let picker = $state<HTMLInputElement | undefined>(undefined);
+  let catalog = $state<Catalog | null>(null);
+  let pickerOpen = $state(false);
+  let recording = $state(false);
+  let voiceBusy = $state(false);
   let nextKey = 1;
   let lastTyping = 0;
+  let draftTimer: ReturnType<typeof setTimeout> | null = null;
   const aborts = new Map<number, () => void>();
 
   const rows = $derived(Math.min(Math.max(content.split("\n").length, 1), 8));
@@ -80,32 +98,43 @@
         ? `channel:${uploadTarget.channelId}`
         : `dm:${uploadTarget.dmId}`,
   );
+  const owner = $derived($app.user?.id ?? null);
+  const emojiGroups = $derived(usableEmojis($app.emojis, $app.guilds, $app.activeGuildId));
   const attachable = $derived(canAttach && !disabled && uploadTarget !== null);
   const uploading = $derived(uploads.some((upload) => upload.status === "uploading"));
   const ready = $derived(uploads.filter((upload) => upload.status === "done"));
+  const outgoing = $derived(tokenizeMentions(prepared(content), directory));
+  const length = $derived(Array.from(outgoing.trim()).length);
+  const overLimit = $derived(length > MESSAGE_MAX_CHARS);
   const sendable = $derived(
-    !disabled && !sending && !uploading && (content.trim() !== "" || ready.length > 0),
+    !disabled &&
+      !sending &&
+      !uploading &&
+      !overLimit &&
+      !recording &&
+      (content.trim() !== "" || ready.length > 0),
   );
   const suggestions = $derived.by((): Suggestion[] => {
     if (query === null) {
-      return [];
+      return emojiSearch === null ? [] : emojiSuggestions(emojiSearch.query);
     }
     const needle = query.query.toLowerCase();
     const ranked: Array<{ rank: number; suggestion: Suggestion }> = [];
     const rank = (name: string): number => (name.toLowerCase().startsWith(needle) ? 0 : 1);
+    const entry = (
+      key: string,
+      kind: Suggestion["kind"],
+      text: string,
+      detail: string | null,
+      color: string | null,
+      insert: string,
+    ): Suggestion => ({ key, kind, label: text, detail, color, image: null, glyph: null, insert });
     if (query.trigger === "#") {
       for (const channel of directory.channels) {
         if (channel.name.toLowerCase().includes(needle)) {
           ranked.push({
             rank: rank(channel.name),
-            suggestion: {
-              key: `channel:${channel.id}`,
-              kind: "channel",
-              label: `#${channel.name}`,
-              detail: null,
-              color: null,
-              insert: `#${channel.name} `,
-            },
+            suggestion: entry(`channel:${channel.id}`, "channel", `#${channel.name}`, null, null, `#${channel.name} `),
           });
         }
       }
@@ -115,14 +144,14 @@
           if (broadcast.name.startsWith(needle)) {
             ranked.push({
               rank: 0,
-              suggestion: {
-                key: `everyone:${broadcast.name}`,
-                kind: "everyone",
-                label: `@${broadcast.name}`,
-                detail: broadcast.detail,
-                color: null,
-                insert: `@${broadcast.name} `,
-              },
+              suggestion: entry(
+                `everyone:${broadcast.name}`,
+                "everyone",
+                `@${broadcast.name}`,
+                broadcast.detail,
+                null,
+                `@${broadcast.name} `,
+              ),
             });
           }
         }
@@ -131,14 +160,7 @@
         if (role.name.toLowerCase().includes(needle)) {
           ranked.push({
             rank: rank(role.name),
-            suggestion: {
-              key: `role:${role.id}`,
-              kind: "role",
-              label: `@${role.name}`,
-              detail: "Rôle",
-              color: role.color,
-              insert: `@${role.name} `,
-            },
+            suggestion: entry(`role:${role.id}`, "role", `@${role.name}`, "Rôle", role.color, `@${role.name} `),
           });
         }
       }
@@ -147,14 +169,7 @@
         if (named || user.label.toLowerCase().includes(needle)) {
           ranked.push({
             rank: Math.min(rank(user.username), rank(user.label)),
-            suggestion: {
-              key: `user:${user.id}`,
-              kind: "user",
-              label: user.label,
-              detail: `@${user.username}`,
-              color: null,
-              insert: `@${user.username} `,
-            },
+            suggestion: entry(`user:${user.id}`, "user", user.label, `@${user.username}`, null, `@${user.username} `),
           });
         }
       }
@@ -162,9 +177,61 @@
     return ranked
       .sort((left, right) => left.rank - right.rank)
       .slice(0, SUGGESTION_LIMIT)
-      .map((entry) => entry.suggestion);
+      .map((ranking) => ranking.suggestion);
   });
   const activeIndex = $derived(Math.min(selected, Math.max(suggestions.length - 1, 0)));
+
+  function uniqueName(name: string): boolean {
+    let seen = 0;
+    for (const group of emojiGroups) {
+      seen += group.emojis.filter((emoji) => emoji.name === name).length;
+    }
+    return seen === 1;
+  }
+
+  function emojiSuggestions(needle: string): Suggestion[] {
+    const custom = searchCustom(emojiGroups, needle, SUGGESTION_LIMIT).map(
+      ({ emoji, guild }): Suggestion => ({
+        key: `emoji:${emoji.id}`,
+        kind: "emoji",
+        label: `:${emoji.name}:`,
+        detail: guild.name,
+        color: null,
+        image: emojiUrl(emoji.id, emoji.animated),
+        glyph: null,
+        insert: `${uniqueName(emoji.name) ? `:${emoji.name}:` : customToken(emoji)} `,
+      }),
+    );
+    const standard = (catalog?.searchStandard(needle, SUGGESTION_LIMIT) ?? []).map(
+      (emoji: StandardEmoji): Suggestion => ({
+        key: `standard:${emoji.char}`,
+        kind: "emoji",
+        label: `:${emoji.names[0]}:`,
+        detail: null,
+        color: null,
+        image: null,
+        glyph: emoji.char,
+        insert: `${emoji.char} `,
+      }),
+    );
+    return [...custom, ...standard].slice(0, SUGGESTION_LIMIT);
+  }
+
+  function prepared(text: string): string {
+    return tokenizeEmojis(text, (name) => {
+      const custom = findCustom(emojiGroups, name);
+      if (custom !== null) {
+        return customToken(custom);
+      }
+      return catalog?.standardEmoji(name) ?? null;
+    });
+  }
+
+  async function loadCatalog(): Promise<void> {
+    if (catalog === null) {
+      catalog = await import("../lib/emojiCatalog");
+    }
+  }
 
   function releasePreview(upload: PendingUpload): void {
     if (upload.preview !== null) {
@@ -199,9 +266,10 @@
     notice = null;
   }
 
-  function addFiles(files: File[]): void {
+  function addFiles(files: File[], voice: VoiceNote | null = null): number[] {
+    const added: number[] = [];
     if (!attachable || uploadTarget === null || files.length === 0) {
-      return;
+      return added;
     }
     notice = null;
     for (const file of files) {
@@ -211,6 +279,7 @@
       }
       const key = nextKey;
       nextKey += 1;
+      added.push(key);
       uploads.push({
         key,
         name: file.name === "" ? "fichier" : file.name,
@@ -221,12 +290,17 @@
         error: null,
         attachmentId: null,
       });
-      const task = startUpload(uploadTarget, file, (fraction) => {
-        const pending = uploads.find((entry) => entry.key === key);
-        if (pending !== undefined) {
-          pending.progress = fraction;
-        }
-      });
+      const task = startUpload(
+        uploadTarget,
+        file,
+        (fraction) => {
+          const pending = uploads.find((entry) => entry.key === key);
+          if (pending !== undefined) {
+            pending.progress = fraction;
+          }
+        },
+        voice,
+      );
       aborts.set(key, task.abort);
       void task.done.then((outcome) => {
         aborts.delete(key);
@@ -247,31 +321,76 @@
         }
       });
     }
+    return added;
   }
 
   function refreshQuery(): void {
     if (field === undefined) {
       query = null;
-      return;
-    }
-    const next = mentionQuery(content, field.selectionStart ?? content.length);
-    if (next?.start !== query?.start || next?.query !== query?.query) {
-      selected = 0;
-    }
-    query = next;
-  }
-
-  async function choose(suggestion: Suggestion): Promise<void> {
-    if (query === null || field === undefined) {
+      emojiSearch = null;
       return;
     }
     const caret = field.selectionStart ?? content.length;
-    const position = query.start + suggestion.insert.length;
-    content = `${content.slice(0, query.start)}${suggestion.insert}${content.slice(caret)}`;
-    query = null;
+    const next = mentionQuery(content, caret);
+    const emoji = next === null ? emojiQuery(content, caret) : null;
+    if (
+      next?.start !== query?.start ||
+      next?.query !== query?.query ||
+      emoji?.start !== emojiSearch?.start ||
+      emoji?.query !== emojiSearch?.query
+    ) {
+      selected = 0;
+    }
+    query = next;
+    emojiSearch = emoji;
+    if (emoji !== null) {
+      void loadCatalog();
+    }
+  }
+
+  async function placeCaret(position: number): Promise<void> {
     await tick();
-    field.focus();
-    field.setSelectionRange(position, position);
+    field?.focus();
+    field?.setSelectionRange(position, position);
+  }
+
+  async function choose(suggestion: Suggestion): Promise<void> {
+    const start = query?.start ?? emojiSearch?.start;
+    if (start === undefined || field === undefined) {
+      return;
+    }
+    const caret = field.selectionStart ?? content.length;
+    content = `${content.slice(0, start)}${suggestion.insert}${content.slice(caret)}`;
+    query = null;
+    emojiSearch = null;
+    scheduleDraft();
+    await placeCaret(start + suggestion.insert.length);
+  }
+
+  async function insertEmoji(text: string): Promise<void> {
+    const caret = field?.selectionStart ?? content.length;
+    const end = field?.selectionEnd ?? caret;
+    const spaced = `${text} `;
+    content = `${content.slice(0, caret)}${spaced}${content.slice(end)}`;
+    scheduleDraft();
+    await placeCaret(caret + spaced.length);
+  }
+
+  function storeDraft(): void {
+    if (draftTimer !== null) {
+      clearTimeout(draftTimer);
+      draftTimer = null;
+    }
+    if (owner !== null && targetKey !== "") {
+      saveDraft(owner, targetKey, content);
+    }
+  }
+
+  function scheduleDraft(): void {
+    if (draftTimer !== null) {
+      clearTimeout(draftTimer);
+    }
+    draftTimer = setTimeout(storeDraft, DRAFT_SAVE_MS);
   }
 
   async function send(): Promise<void> {
@@ -282,14 +401,16 @@
     const attachmentIds = ready.flatMap((upload) =>
       upload.attachmentId === null ? [] : [upload.attachmentId],
     );
-    const sent = await onsend(content, attachmentIds);
+    const sent = await onsend(prepared(content), attachmentIds);
     sending = false;
     if (sent) {
       content = "";
       query = null;
+      emojiSearch = null;
       notice = null;
       lastTyping = 0;
       clearUploads(false);
+      storeDraft();
     }
     field?.focus();
   }
@@ -301,6 +422,7 @@
 
   function onInput(): void {
     refreshQuery();
+    scheduleDraft();
     const now = Date.now();
     if (content.trim() !== "" && now - lastTyping >= TYPING_INTERVAL_MS) {
       lastTyping = now;
@@ -324,6 +446,7 @@
       if (event.key === "Escape") {
         event.preventDefault();
         query = null;
+        emojiSearch = null;
         return;
       }
     }
@@ -386,16 +509,89 @@
     input.value = "";
   }
 
+  function togglePicker(): void {
+    pickerOpen = !pickerOpen;
+    if (pickerOpen) {
+      void loadCatalog();
+    }
+  }
+
+  function startRecording(): void {
+    if (attachable && !recording && !voiceBusy) {
+      notice = null;
+      recording = true;
+    }
+  }
+
+  function recordingFailed(message: string): void {
+    recording = false;
+    notice = message;
+  }
+
+  async function sendRecording(note: RecordedNote): Promise<void> {
+    recording = false;
+    voiceBusy = true;
+    try {
+      const extension = note.type.includes("ogg") ? "ogg" : "webm";
+      const file = new File([note.blob], `message-vocal.${extension}`, { type: note.type });
+      const [key] = addFiles([file], { durationMs: note.durationMs, waveform: note.waveform });
+      if (key === undefined) {
+        return;
+      }
+      const attachmentId = await settled(key);
+      if (attachmentId !== null) {
+        const sent = await onsend("", [attachmentId]);
+        if (sent) {
+          uploads = uploads.filter((entry) => entry.key !== key);
+        }
+      }
+    } finally {
+      voiceBusy = false;
+    }
+  }
+
+  async function settled(key: number): Promise<Id | null> {
+    for (;;) {
+      const upload = uploads.find((entry) => entry.key === key);
+      if (upload === undefined || upload.status === "error") {
+        return null;
+      }
+      if (upload.status === "done") {
+        return upload.attachmentId;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+
   $effect(() => {
     const key = targetKey;
     return () => {
       if (key !== "") {
         clearUploads(true);
+        recording = false;
       }
     };
   });
 
-  onDestroy(() => clearUploads(true));
+  $effect(() => {
+    const key = targetKey;
+    const user = owner;
+    if (key === "" || user === null) {
+      return;
+    }
+    content = untrack(() => loadDraft(user, key));
+    return () => {
+      if (draftTimer !== null) {
+        clearTimeout(draftTimer);
+        draftTimer = null;
+      }
+      saveDraft(user, key, untrack(() => content));
+    };
+  });
+
+  onDestroy(() => {
+    clearUploads(true);
+  });
 </script>
 
 <form
@@ -457,9 +653,36 @@
     <p class="notice" role="alert">{notice}</p>
   {/if}
 
+  {#if pickerOpen}
+    {#await import("./EmojiPicker.svelte") then picked}
+      {@const Picker = picked.default}
+      <Picker
+        groups={emojiGroups}
+        {catalog}
+        onpick={(text: string) => void insertEmoji(text)}
+        onclose={() => {
+          pickerOpen = false;
+          field?.focus();
+        }}
+      />
+    {/await}
+  {/if}
+
+  {#if recording}
+    {#await import("./VoiceRecorder.svelte") then loaded}
+      {@const Recorder = loaded.default}
+      <Recorder
+        deviceId={$app.audioInputId}
+        onrecorded={(note: RecordedNote) => void sendRecording(note)}
+        oncancel={() => (recording = false)}
+        onerror={recordingFailed}
+      />
+    {/await}
+  {/if}
+
   <div class="row">
     {#if suggestions.length > 0}
-      <ul class="suggestions" role="listbox" aria-label="Suggestions de mention">
+      <ul class="suggestions" role="listbox" aria-label="Suggestions">
         {#each suggestions as suggestion, index (suggestion.key)}
           <li role="presentation">
             <button
@@ -471,6 +694,11 @@
               onmousedown={(event) => event.preventDefault()}
               onclick={() => void choose(suggestion)}
             >
+              {#if suggestion.image}
+                <img class="suggestion-emoji" src={suggestion.image} alt="" loading="lazy" />
+              {:else if suggestion.glyph}
+                <span class="suggestion-glyph" aria-hidden="true">{suggestion.glyph}</span>
+              {/if}
               <span class="suggestion-label" style:color={suggestion.color ?? undefined}>
                 {suggestion.label}
               </span>
@@ -506,17 +734,58 @@
       bind:this={field}
       bind:value={content}
       {rows}
-      maxlength="4000"
+      maxlength={MESSAGE_MAX_CHARS}
       {disabled}
       aria-label={label}
+      aria-describedby={length >= COUNTER_FROM ? "composer-counter" : undefined}
       {placeholder}
       oninput={onInput}
       onkeydown={onKey}
       onkeyup={refreshQuery}
       onclick={refreshQuery}
-      onblur={() => (query = null)}
+      onblur={() => {
+        query = null;
+        emojiSearch = null;
+      }}
       onpaste={onPaste}
     ></textarea>
+    {#if length >= COUNTER_FROM}
+      <span
+        class="counter"
+        class:warning={length >= COUNTER_WARNING}
+        class:over={overLimit}
+        id="composer-counter"
+        data-testid="composer-counter"
+        aria-live="polite"
+      >
+        {MESSAGE_MAX_CHARS - length}
+      </span>
+    {/if}
+    <button
+      type="button"
+      class="icon-button attach"
+      class:active={pickerOpen}
+      title="Emojis"
+      aria-label="Choisir un emoji"
+      aria-expanded={pickerOpen}
+      disabled={disabled}
+      data-testid="emoji-button"
+      onclick={togglePicker}
+    >
+      <Icon name="smile" size={20} />
+    </button>
+    <button
+      type="button"
+      class="icon-button attach"
+      class:active={recording}
+      title="Message vocal"
+      aria-label="Enregistrer un message vocal"
+      disabled={!attachable || recording || voiceBusy}
+      data-testid="voice-button"
+      onclick={startRecording}
+    >
+      <Icon name="mic" size={20} />
+    </button>
     <button type="submit" class="send" title="Envoyer" disabled={!sendable}>
       <Icon name="send" size={18} />
       <span class="sr-only">Envoyer</span>
@@ -596,6 +865,25 @@
     width: 2.25rem;
     height: 2.25rem;
     border-radius: 9px;
+  }
+  .attach.active {
+    background-color: var(--bg-accent-soft);
+    color: var(--text-accent);
+  }
+  .counter {
+    align-self: center;
+    min-width: 2.5rem;
+    color: var(--text-faint);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+  .counter.warning {
+    color: var(--text-warning);
+  }
+  .counter.over {
+    color: var(--text-danger);
+    font-weight: 700;
   }
   .send {
     position: relative;
@@ -736,7 +1024,7 @@
   }
   .suggestion {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 8px;
     width: 100%;
     padding: 7px 10px;
@@ -756,6 +1044,19 @@
   .suggestion.active .suggestion-detail,
   .suggestion:hover .suggestion-detail {
     color: var(--text-muted);
+  }
+  .suggestion-emoji {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    object-fit: contain;
+  }
+  .suggestion-glyph {
+    flex: none;
+    width: 22px;
+    font-size: 1.125rem;
+    line-height: 1;
+    text-align: center;
   }
   .suggestion-label {
     font-weight: 600;

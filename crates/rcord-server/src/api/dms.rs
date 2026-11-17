@@ -1,3 +1,4 @@
+use super::emojis::{canonical_content, stored_reaction, usable_reaction};
 use super::guilds::validated_name;
 use super::mentions;
 use super::messages::{
@@ -5,8 +6,7 @@ use super::messages::{
     SEND_WINDOW, TYPING_LIMIT, TYPING_WINDOW,
 };
 use super::reactions::{
-    reactors, require_emoji, summary, throttle_pins, throttle_reactions, too_many_emojis,
-    too_many_pins, valid_emoji,
+    reactors, summary, throttle_pins, throttle_reactions, too_many_emojis, too_many_pins,
 };
 use super::uploads::{present, present_grouped};
 use crate::auth::AuthUser;
@@ -327,7 +327,10 @@ pub async fn send(
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
     let channel = recipient_channel(&state, dm_id, user.id).await?;
     let attachment_ids = validated_attachments(&body.attachment_ids)?;
-    let content = validated_content(&body.content, attachment_ids.len())?;
+    let content = validated_content(
+        &canonical_content(&state, user.id, &body.content).await?,
+        attachment_ids.len(),
+    )?;
     refuse_blocked(&state, &channel, user.id).await?;
     if let Some(reply_to) = body.reply_to {
         let target = dms::get_message(&state.db.pool, reply_to).await?;
@@ -378,7 +381,10 @@ pub async fn edit(
     let message = own_message(&state, &channel, message_id, user.id).await?;
     let stored = attachments::for_dm_messages(&state.db.pool, &[message.id]).await?;
     let attached = stored.get(&message.id).map_or(0, Vec::len);
-    let content = validated_content(&body.content, attached)?;
+    let content = validated_content(
+        &canonical_content(&state, user.id, &body.content).await?,
+        attached,
+    )?;
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
     let found = mentions::in_dm(&channel, &content);
     let mut edited = vec![DmMessage {
@@ -446,10 +452,11 @@ pub async fn react(
     user: AuthUser,
     Path((dm_id, message_id, emoji)): Path<(u64, u64, String)>,
 ) -> AppResult<Json<Vec<ReactionSummary>>> {
-    require_emoji(&emoji)?;
+    stored_reaction(&emoji)?;
     throttle_reactions(&state, user.id)?;
     let channel = recipient_channel(&state, dm_id, user.id).await?;
     let message = dm_message(&state, &channel, message_id).await?;
+    let emoji = usable_reaction(&state, user.id, &emoji).await?;
     match reactions::add(&state.db.pool, Board::Dm, message.id, user.id, &emoji).await? {
         AddOutcome::Added => announce(
             &state,
@@ -473,9 +480,7 @@ pub async fn unreact(
     user: AuthUser,
     Path((dm_id, message_id, emoji)): Path<(u64, u64, String)>,
 ) -> AppResult<Json<Vec<ReactionSummary>>> {
-    if !valid_emoji(&emoji) {
-        return Err(AppError::NotFound);
-    }
+    let emoji = stored_reaction(&emoji).map_err(|_| AppError::NotFound)?;
     throttle_reactions(&state, user.id)?;
     let channel = recipient_channel(&state, dm_id, user.id).await?;
     let message = dm_message(&state, &channel, message_id).await?;
@@ -501,9 +506,7 @@ pub async fn reaction_users(
     user: AuthUser,
     Path((dm_id, message_id, emoji)): Path<(u64, u64, String)>,
 ) -> AppResult<Json<ReactionUsers>> {
-    if !valid_emoji(&emoji) {
-        return Err(AppError::NotFound);
-    }
+    let emoji = stored_reaction(&emoji).map_err(|_| AppError::NotFound)?;
     throttle_reactions(&state, user.id)?;
     let channel = recipient_channel(&state, dm_id, user.id).await?;
     let message = dm_message(&state, &channel, message_id).await?;

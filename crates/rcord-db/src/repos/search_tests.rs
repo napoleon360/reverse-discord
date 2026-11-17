@@ -84,6 +84,7 @@ async fn corpus() -> SqlitePool {
             name: format!("guilde-{guild_id}"),
             owner_id: AUTHOR,
             icon_url: None,
+            banner_url: None,
         };
         guilds::create(&pool, &guild, &channels)
             .await

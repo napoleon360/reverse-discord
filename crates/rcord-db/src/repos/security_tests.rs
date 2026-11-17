@@ -70,6 +70,7 @@ async fn seeded() -> SqlitePool {
         name: "HQ".into(),
         owner_id: ALICE,
         icon_url: None,
+        banner_url: None,
     };
     let general = Channel {
         id: GENERAL,
@@ -157,7 +158,7 @@ async fn migration_0012_replays_on_a_populated_0011_database() {
     let pool = &db.pool;
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        15
+        16
     );
     assert_eq!(count(pool, "SELECT COUNT(*) FROM sessions").await, 0);
     for token in ["jeton-en-clair", "jeton-revoque", "jeton-perime"] {
@@ -256,7 +257,7 @@ async fn migration_0012_replays_on_a_populated_0011_database() {
     let name = backups[0]
         .file_name()
         .map(|n| n.to_string_lossy().into_owned());
-    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0011-to-0015-")));
+    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0011-to-0016-")));
     let saved = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(SqliteConnectOptions::from_str(&url_of(&backups[0])).expect("backup options"))
@@ -542,7 +543,7 @@ async fn exports_gather_what_the_user_wrote_and_nothing_secret() {
     let pool = seeded().await;
     sqlx::raw_sql(
         "UPDATE users SET totp_secret = 'JBSWY3DPEHPK3PXP', totp_enabled = 1 WHERE id = 2;
-         UPDATE guild_members SET nick = 'bobby' WHERE guild_id = 100 AND user_id = 2;
+         UPDATE guild_members SET nickname = 'bobby', guild_bio = 'pilote' WHERE guild_id = 100 AND user_id = 2;
          INSERT INTO messages (id, channel_id, author_id, content, reply_to) VALUES (500, 110, 2, 'premier', NULL);
          INSERT INTO messages (id, channel_id, author_id, content, reply_to, edited) VALUES (501, 110, 2, 'second', 500, 1);
          INSERT INTO messages (id, channel_id, author_id, content, deleted) VALUES (502, 110, 2, '', 1);
@@ -586,6 +587,7 @@ async fn exports_gather_what_the_user_wrote_and_nothing_secret() {
     assert_eq!(exported.guilds[0].id, GUILD);
     assert!(!exported.guilds[0].owner);
     assert_eq!(exported.guilds[0].nick.as_deref(), Some("bobby"));
+    assert_eq!(exported.guilds[0].bio.as_deref(), Some("pilote"));
     assert_eq!(exported.relationships.len(), 1);
     assert_eq!(exported.relationships[0].user_id, ALICE);
     assert_eq!(exported.relationships[0].username, "alice");

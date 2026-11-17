@@ -19,7 +19,12 @@ const UPDATE_WINDOW: Duration = Duration::from_secs(60);
 
 pub(super) type Patch = Option<Option<String>>;
 
-fn bounded_text(field: &str, raw: Patch, max_chars: usize, multiline: bool) -> AppResult<Patch> {
+pub(super) fn bounded_text(
+    field: &str,
+    raw: Patch,
+    max_chars: usize,
+    multiline: bool,
+) -> AppResult<Patch> {
     let Some(value) = raw else {
         return Ok(None);
     };

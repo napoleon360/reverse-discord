@@ -88,6 +88,12 @@ pub struct ExportedGuild {
     pub owner: bool,
     pub nick: Option<String>,
     pub joined_at: String,
+    #[serde(default)]
+    pub bio: Option<String>,
+    #[serde(default)]
+    pub accent_color: Option<u32>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

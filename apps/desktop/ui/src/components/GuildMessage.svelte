@@ -1,6 +1,7 @@
 <script lang="ts">
   import { BULK_DELETE_MAX } from "../lib/api";
   import type { Message } from "../lib/api";
+  import { usableEmojis } from "../lib/emoji";
   import { accentColor, displayName } from "../lib/format";
   import { ADD_REACTIONS, MANAGE_MESSAGES, SEND_MESSAGES, grants } from "../lib/permissions";
   import { beginSelection, selection, toggleSelected } from "../lib/selection";
@@ -37,6 +38,8 @@
   let { message, interactive = true, highlighted = false }: Props = $props();
 
   const author = $derived(findUser($app, message.author_id));
+  const profile = $derived($app.memberProfiles[message.author_id] ?? null);
+  const reactionEmojis = $derived(usableEmojis($app.emojis, $app.guilds, $app.activeGuildId));
   $effect(() => {
     if (author === null) {
       lookupUser(message.author_id);
@@ -95,9 +98,10 @@
   pinned={message.pinned === true}
   reactions={message.reactions ?? []}
   attachments={message.attachments ?? []}
-  authorName={displayName(author, message.author_id)}
+  authorName={profile?.nick ?? displayName(author, message.author_id)}
   authorColor={memberColor($app, message.author_id)}
-  avatarUrl={author?.avatar_url ?? null}
+  avatarUrl={profile?.avatar_url ?? author?.avatar_url ?? null}
+  {reactionEmojis}
   accent={accentColor(message.author_id)}
   context={mentionContext($app, message)}
   {reply}

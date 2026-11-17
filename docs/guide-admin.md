@@ -220,7 +220,7 @@ Panneau « Administration », section « Réglages », ou `rcord-cli admin setti
 | --- | --- | --- | --- | --- |
 | Mode d’inscription | « Inscriptions » | `--registration-mode open\|invite-only\|closed` | ouvert | — |
 | Quota par défaut d’un compte | « Quota par défaut (octets, vide = illimité) » | `--default-quota-bytes <n>\|none` | illimité | positif ou vide |
-| Taille maximale d’un fichier | « Taille maximale d’un fichier (octets) » | `--max-file-bytes <n>` | 10 485 760 (10 Mio) | 1 024 à 104 857 600 |
+| Taille maximale d’un fichier | « Taille maximale d’un fichier (octets) » | `--max-file-bytes <n>` | 10 485 760 (10 Mio) | 1 024 à 524 288 000 (500 Mio depuis J12) |
 | Serveurs créés par compte | « Serveurs par utilisateur (vide = illimité) » | `--max-guilds-per-user <n>\|none` | illimité | 0 à 10 000 |
 | Conservation des envois non rattachés | « Conservation des envois non rattachés (heures) » | `--upload-retention-hours <n>` | 24 | 1 à 720 |
 | Conservation des messages | « Conservation des messages » (jours, ou case « Illimitée ») | `--message-retention-days <n>` ou `none` | illimitée | 1 à 3650 |

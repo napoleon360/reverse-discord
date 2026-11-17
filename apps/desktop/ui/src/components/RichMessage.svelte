@@ -1,7 +1,9 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { absoluteUrl } from "../lib/api";
+  import { absoluteUrl, animatedAvatarUrl, emojiUrl } from "../lib/api";
   import type { Attachment, Id, ReactionSummary } from "../lib/api";
+  import { customToken } from "../lib/emoji";
+  import type { GuildEmojis } from "../lib/emoji";
   import { avatarSource, formatBytes, formatTime, initials } from "../lib/format";
   import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../lib/markdown";
   import type { InlineNode, MarkdownContext } from "../lib/markdown";
@@ -57,7 +59,10 @@
     onmention?: (userId: Id, event: MouseEvent) => void;
     editSignal?: number;
     oneditstart?: (signal: number) => void;
+    reactionEmojis?: GuildEmojis[];
   };
+
+  type CustomReaction = { id: Id; name: string; animated: boolean };
 
   const QUICK_EMOJIS: readonly string[] = [
     "👍",
@@ -102,6 +107,10 @@
   const REFRESH_GAP_MS = 30_000;
   const EXPIRY_MARGIN_MS = 5_000;
   const HOVER_DELAY_MS = 300;
+  const CUSTOM_TOKEN = /^<(a?):([A-Za-z0-9_]{2,32}):(\d{1,20})>$/;
+  const NO_EMOJI_GROUPS: GuildEmojis[] = [];
+  const STILL_MOTION =
+    typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   let {
     id,
@@ -145,7 +154,10 @@
     onmention,
     editSignal = 0,
     oneditstart,
+    reactionEmojis = NO_EMOJI_GROUPS,
   }: Props = $props();
+
+  let hovering = $state(false);
 
   let pickerOpen = $state(false);
   let editing = $state(false);
@@ -166,6 +178,22 @@
 
   const parsed = $derived(parseMessage(content, context));
   const avatar = $derived(avatarSource(avatarUrl));
+  const movingAvatar = $derived(STILL_MOTION ? null : animatedAvatarUrl(avatar));
+  const shownAvatar = $derived(hovering && movingAvatar !== null ? movingAvatar : avatar);
+
+  function customReaction(emoji: string): CustomReaction | null {
+    const found = CUSTOM_TOKEN.exec(emoji);
+    return found === null ? null : { id: found[3], name: found[2], animated: found[1] === "a" };
+  }
+
+  function reactionLabel(emoji: string): string {
+    const custom = customReaction(emoji);
+    return custom === null ? emoji : `:${custom.name}:`;
+  }
+
+  function customImage(id: Id, animated: boolean): string {
+    return emojiUrl(id, animated && !STILL_MOTION);
+  }
   let pickField = $state<HTMLInputElement | null>(null);
   let focusPick = false;
 
@@ -492,7 +520,15 @@
         type="button"
         class="mention channel"
         onclick={() => onchannel?.(node.id)}>#{node.name}</button
-      >{:else if node.kind === "spoiler"}{#if isRevealed(node.id)}<span class="spoiler revealed"
+      >{:else if node.kind === "emoji"}<img
+        class="emoji"
+        class:jumbo={parsed.emojiOnly}
+        src={customImage(node.id, node.animated)}
+        alt={`:${node.name}:`}
+        title={`:${node.name}:`}
+        loading="lazy"
+        draggable="false"
+      />{:else if node.kind === "spoiler"}{#if isRevealed(node.id)}<span class="spoiler revealed"
           >{@render inline(node.children)}</span
         >{:else}<span
           class="spoiler"
@@ -513,7 +549,11 @@
   class:selecting
   class:selected={selecting && selected}
   id={`message-${id}`}
-  onmouseleave={leave}
+  onmouseenter={() => (hovering = true)}
+  onmouseleave={() => {
+    hovering = false;
+    leave();
+  }}
 >
   {#if reply}
     <button type="button" class="reply-context" onclick={() => onjumpreply?.()}>
@@ -549,8 +589,8 @@
       aria-label={`Profil de ${authorName}`}
       onclick={(event) => onauthor?.(event)}
     >
-      {#if avatar}
-        <img src={avatar} alt="" loading="lazy" referrerpolicy="no-referrer" />
+      {#if shownAvatar}
+        <img src={shownAvatar} alt="" loading="lazy" referrerpolicy="no-referrer" />
       {:else}
         {initials(authorName)}
       {/if}
@@ -592,7 +632,7 @@
           </div>
         </form>
       {:else}
-        <div class="content">
+        <div class="content" class:jumbo={parsed.emojiOnly}>
           {#each parsed.blocks as block}
             {#if block.kind === "codeblock"}
               <div class="codeblock">
@@ -675,6 +715,16 @@
                     onerror={() => void mediaFailed(attachment)}
                   />
                 </a>
+              {:else if kind === "audio" && attachment.duration_ms}
+                {#await import("./VoiceNotePlayer.svelte") then player}
+                  {@const VoiceNotePlayer = player.default}
+                  <VoiceNotePlayer
+                    {url}
+                    durationMs={attachment.duration_ms}
+                    waveform={attachment.waveform ?? null}
+                    onerror={() => void mediaFailed(attachment)}
+                  />
+                {/await}
               {:else if kind === "audio"}
                 <figure class="media">
                   <figcaption>
@@ -731,13 +781,14 @@
         {#if reactions.length > 0}
           <div class="reactions">
             {#each reactions as reaction (reaction.emoji)}
+              {@const custom = customReaction(reaction.emoji)}
               <span class="reaction-wrap">
                 <button
                   type="button"
                   class="reaction"
                   class:mine={reaction.me}
                   aria-pressed={reaction.me}
-                  aria-label={`${reaction.emoji} ${reaction.count} réaction${reaction.count > 1 ? "s" : ""}`}
+                  aria-label={`${reactionLabel(reaction.emoji)} ${reaction.count} réaction${reaction.count > 1 ? "s" : ""}`}
                   disabled={!canReact && !reaction.me}
                   onclick={() => react(reaction.emoji)}
                   onmouseenter={() => hoverReaction(reaction)}
@@ -745,7 +796,16 @@
                   onfocus={() => hoverReaction(reaction)}
                   onblur={leaveReaction}
                 >
-                  <span aria-hidden="true">{reaction.emoji}</span>
+                  {#if custom}
+                    <img
+                      class="reaction-emoji"
+                      src={customImage(custom.id, custom.animated)}
+                      alt=""
+                      loading="lazy"
+                    />
+                  {:else}
+                    <span aria-hidden="true">{reaction.emoji}</span>
+                  {/if}
                   <span class="count">{reaction.count}</span>
                 </button>
                 {#if hovered === reaction.emoji}
@@ -770,7 +830,7 @@
             <ul class="reactors" aria-label="Personnes ayant réagi">
               {#each reactions as reaction (reaction.emoji)}
                 <li>
-                  <span class="reactor-emoji" aria-hidden="true">{reaction.emoji}</span>
+                  <span class="reactor-emoji" aria-hidden="true">{reactionLabel(reaction.emoji)}</span>
                   <span class="reactor-names">{reactorsLabel(reaction)}</span>
                 </li>
               {/each}
@@ -860,6 +920,20 @@
               {emoji}
             </button>
           {/each}
+          {#each reactionEmojis as group (group.guild.id)}
+            {#each group.emojis as emoji (emoji.id)}
+              <button
+                type="button"
+                role="menuitem"
+                title={`:${emoji.name}: — ${group.guild.name}`}
+                aria-label={`Réagir avec :${emoji.name}:`}
+                data-testid={`react-${emoji.name}`}
+                onclick={() => react(customToken(emoji))}
+              >
+                <img class="picker-emoji" src={customImage(emoji.id, emoji.animated)} alt="" loading="lazy" />
+              </button>
+            {/each}
+          {/each}
         </div>
       {/if}
     </div>
@@ -867,6 +941,33 @@
 </article>
 
 <style>
+  .emoji {
+    display: inline-block;
+    width: 1.375em;
+    height: 1.375em;
+    margin: 0 0.05em;
+    vertical-align: -0.3em;
+    object-fit: contain;
+  }
+  .emoji.jumbo {
+    width: 3rem;
+    height: 3rem;
+    vertical-align: middle;
+  }
+  .content.jumbo p {
+    font-size: 2.25rem;
+    line-height: 1.2;
+  }
+  .reaction-emoji {
+    width: 1.125rem;
+    height: 1.125rem;
+    object-fit: contain;
+  }
+  .picker-emoji {
+    width: 1.375rem;
+    height: 1.375rem;
+    object-fit: contain;
+  }
   .message {
     position: relative;
     padding: 7px 20px 7px 18px;
@@ -1445,7 +1546,9 @@
     display: grid;
     grid-template-columns: repeat(6, 34px);
     gap: 2px;
+    max-height: 260px;
     padding: 6px;
+    overflow-y: auto;
     border: 1px solid var(--border-muted);
     border-radius: var(--radius-lg);
     background-color: var(--surface-raised);

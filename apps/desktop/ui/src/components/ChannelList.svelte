@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { Channel, ChannelPatch, Id } from "../lib/api";
-  import { initials } from "../lib/format";
-  import { safeHttpUrl } from "../lib/markdown";
+  import { avatarSource, initials } from "../lib/format";
   import { MANAGE_CHANNELS, grants } from "../lib/permissions";
   import {
     app,
@@ -47,7 +46,8 @@
   let refusedVoiceId = $state<Id | null>(null);
 
   const guild = $derived($app.guilds.find((entry) => entry.id === $app.activeGuildId) ?? null);
-  const guildIcon = $derived(safeHttpUrl(guild?.icon_url));
+  const guildIcon = $derived(avatarSource(guild?.icon_url));
+  const guildBanner = $derived(avatarSource(guild?.banner_url));
   const categories = $derived(
     sortChannels($app.channels.filter((channel) => channel.kind === "category")),
   );
@@ -298,7 +298,14 @@
 
 <nav class="channels" aria-label="Salons du serveur">
   {#if guild}
-    <header class="guild">
+    <header
+      class="guild"
+      class:bannered={guildBanner !== null}
+      style:background-image={guildBanner === null
+        ? undefined
+        : `linear-gradient(to bottom, transparent 30%, var(--surface-sidebar)), url("${guildBanner}")`}
+      data-testid="guild-banner"
+    >
       <div class="identity">
         <span class="guild-badge" class:pictured={guildIcon !== null} aria-hidden="true">
           {#if guildIcon}
@@ -477,6 +484,12 @@
     gap: 6px;
     padding: 10px 12px 8px;
     border-bottom: 1px solid var(--border-subtle);
+  }
+  .guild.bannered {
+    min-height: 96px;
+    justify-content: flex-end;
+    background-position: center;
+    background-size: cover;
   }
   .identity {
     display: flex;

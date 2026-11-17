@@ -83,6 +83,8 @@ fn api_routes() -> Router<AppState> {
         .merge(api::search::routes())
         .merge(api::security::routes())
         .merge(api::sounds::routes())
+        .merge(api::emojis::routes())
+        .merge(api::profiles::routes())
         .route(RELAY_PATH, get(gateway::relay::ws_handler))
 }
 

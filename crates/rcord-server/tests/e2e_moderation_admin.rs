@@ -1590,7 +1590,7 @@ async fn registration_modes_quotas_and_account_administration() {
     for invalid in [
         json!({}),
         json!({ "max_file_bytes": 10 }),
-        json!({ "max_file_bytes": 200 * 1024 * 1024 }),
+        json!({ "max_file_bytes": 500 * 1024 * 1024 + 1 }),
         json!({ "pending_upload_retention_hours": 0 }),
         json!({ "default_storage_quota_bytes": -5 }),
         json!({ "registration_mode": "public" }),

@@ -19,23 +19,40 @@ pub enum Theme {
     #[default]
     Dark,
     Light,
+    MidnightObsidian,
+    AbyssalCyan,
+    CrimsonEclipse,
+    EmeraldForest,
 }
 
 impl Theme {
+    pub const ALL: [Theme; 6] = [
+        Self::Dark,
+        Self::Light,
+        Self::MidnightObsidian,
+        Self::AbyssalCyan,
+        Self::CrimsonEclipse,
+        Self::EmeraldForest,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Dark => "dark",
             Self::Light => "light",
+            Self::MidnightObsidian => "midnight_obsidian",
+            Self::AbyssalCyan => "abyssal_cyan",
+            Self::CrimsonEclipse => "crimson_eclipse",
+            Self::EmeraldForest => "emerald_forest",
         }
     }
 
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "dark" => Some(Self::Dark),
-            "light" => Some(Self::Light),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|theme| theme.as_str() == raw)
     }
+}
+
+pub fn is_accent_color(value: u32) -> bool {
+    value <= 0x00FF_FFFF
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +119,8 @@ pub struct UiPreferences {
     pub ptt_release_ms: u16,
     pub vad_threshold: f64,
     #[serde(default)]
+    pub accent_color: Option<u32>,
+    #[serde(default)]
     pub updated_at: Option<i64>,
 }
 
@@ -114,6 +133,7 @@ impl Default for UiPreferences {
             ptt_key: DEFAULT_PTT_KEY.to_string(),
             ptt_release_ms: DEFAULT_PTT_RELEASE_MS,
             vad_threshold: DEFAULT_VAD_THRESHOLD,
+            accent_color: None,
             updated_at: None,
         }
     }
@@ -133,6 +153,12 @@ pub struct UiPreferencesPatch {
     pub ptt_release_ms: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vad_threshold: Option<f64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub accent_color: Option<Option<u32>>,
 }
 
 impl UiPreferencesPatch {
@@ -143,6 +169,7 @@ impl UiPreferencesPatch {
             && self.ptt_key.is_none()
             && self.ptt_release_ms.is_none()
             && self.vad_threshold.is_none()
+            && self.accent_color.is_none()
     }
 
     pub fn apply_to(&self, current: &UiPreferences) -> UiPreferences {
@@ -156,6 +183,7 @@ impl UiPreferencesPatch {
                 .unwrap_or_else(|| current.ptt_key.clone()),
             ptt_release_ms: self.ptt_release_ms.unwrap_or(current.ptt_release_ms),
             vad_threshold: self.vad_threshold.unwrap_or(current.vad_threshold),
+            accent_color: self.accent_color.unwrap_or(current.accent_color),
             updated_at: current.updated_at,
         }
     }
@@ -239,6 +267,7 @@ mod tests {
                     "ptt_key": "Backquote",
                     "ptt_release_ms": 200,
                     "vad_threshold": 0.02,
+                    "accent_color": null,
                     "updated_at": null
                 },
                 "notifications": []
@@ -247,6 +276,34 @@ mod tests {
         assert_eq!(NotificationLevel::default(), NotificationLevel::Mentions);
         let empty: UserSettings = serde_json::from_value(json!({})).expect("empty settings");
         assert_eq!(empty, settings);
+    }
+
+    #[test]
+    fn crafted_themes_and_accent_colours_round_trip() {
+        for theme in Theme::ALL {
+            assert_eq!(Theme::parse(theme.as_str()), Some(theme));
+            assert_eq!(
+                serde_json::to_value(theme).expect("theme"),
+                json!(theme.as_str())
+            );
+        }
+        assert_eq!(
+            serde_json::from_value::<Theme>(json!("crimson_eclipse")).expect("theme"),
+            Theme::CrimsonEclipse
+        );
+        assert_eq!(Theme::parse("sepia"), None);
+        let patch: UiPreferencesPatch =
+            serde_json::from_value(json!({ "accent_color": 16_711_935 })).expect("accent");
+        assert_eq!(patch.accent_color, Some(Some(0xFF00FF)));
+        let cleared: UiPreferencesPatch =
+            serde_json::from_value(json!({ "accent_color": null })).expect("cleared");
+        assert_eq!(cleared.accent_color, Some(None));
+        assert!(!cleared.is_empty());
+        let coloured = patch.apply_to(&UiPreferences::default());
+        assert_eq!(coloured.accent_color, Some(0xFF00FF));
+        assert_eq!(cleared.apply_to(&coloured).accent_color, None);
+        assert!(is_accent_color(0xFFFFFF));
+        assert!(!is_accent_color(0x1000000));
     }
 
     #[test]

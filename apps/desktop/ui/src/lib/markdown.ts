@@ -16,7 +16,8 @@ export type InlineNode =
       color: string | null;
       self: boolean;
     }
-  | { kind: "channel"; id: Id; name: string };
+  | { kind: "channel"; id: Id; name: string }
+  | { kind: "emoji"; id: Id; name: string; animated: boolean };
 
 export type BlockNode =
   | { kind: "paragraph"; children: InlineNode[] }
@@ -35,6 +36,7 @@ export type ParsedMessage = {
   links: LinkPreview[];
   mentionsSelf: boolean;
   spoilers: number;
+  emojiOnly: boolean;
 };
 
 export type MentionLabel = { label: string; color: string | null };
@@ -101,6 +103,12 @@ const USER_TOKEN = /<@(\d{1,20})>/y;
 const ROLE_TOKEN = /<@&(\d{1,20})>/y;
 const CHANNEL_TOKEN = /<#(\d{1,20})>/y;
 const ANY_TOKEN = /<(@&|@|#)(\d{1,20})>/g;
+const EMOJI_TOKEN = /<(a?):([A-Za-z0-9_]{2,32}):(\d{1,20})>/y;
+const ANY_EMOJI = /<a?:([A-Za-z0-9_]{2,32}):\d{1,20}>/g;
+const SHORTCODE = /<a?:[A-Za-z0-9_]{2,32}:\d{1,20}>|:([A-Za-z0-9_+-]{2,32}):/g;
+const PICTOGRAPHS = /^[\s\p{Extended_Pictographic}\u200d\ufe0f\u20e3\u{1F3FB}-\u{1F3FF}\u{1F1E6}-\u{1F1FF}]+$/u;
+const PICTOGRAPH = /\p{Extended_Pictographic}|[\u{1F1E6}-\u{1F1FF}]{2}/gu;
+const JUMBO_LIMIT = 27;
 const BROADCAST = /@(everyone|here)(?![\p{L}\p{N}_])/uy;
 const USERNAME_RUN = /[\p{L}\p{N}_.-]{2,32}/uy;
 const QUERY_PATTERN = /^[\p{L}\p{N}_.-]{0,32}$/u;
@@ -201,6 +209,14 @@ function matchLink(source: string, index: number, state: ParseState): Match | nu
 
 function matchToken(source: string, index: number, state: ParseState): Match | null {
   const { context } = state;
+  EMOJI_TOKEN.lastIndex = index;
+  const emoji = EMOJI_TOKEN.exec(source);
+  if (emoji !== null) {
+    return {
+      node: { kind: "emoji", id: emoji[3], name: emoji[2], animated: emoji[1] === "a" },
+      end: index + emoji[0].length,
+    };
+  }
   USER_TOKEN.lastIndex = index;
   const user = USER_TOKEN.exec(source);
   if (user !== null) {
@@ -436,7 +452,25 @@ export function parseMessage(content: string, context: MarkdownContext): ParsedM
     links: state.links,
     mentionsSelf: state.mentionsSelf,
     spoilers: state.spoilers,
+    emojiOnly: onlyEmojis(blocks),
   };
+}
+
+function onlyEmojis(blocks: BlockNode[]): boolean {
+  if (blocks.length !== 1 || blocks[0].kind !== "paragraph") {
+    return false;
+  }
+  let total = 0;
+  for (const node of blocks[0].children) {
+    if (node.kind === "emoji") {
+      total += 1;
+    } else if (node.kind === "text" && PICTOGRAPHS.test(node.text)) {
+      total += node.text.match(PICTOGRAPH)?.length ?? 0;
+    } else if (node.kind !== "text" || node.text.trim() !== "") {
+      return false;
+    }
+  }
+  return total > 0 && total <= JUMBO_LIMIT;
 }
 
 function mapOutsideCode(content: string, transform: (segment: string) => string): string {
@@ -451,7 +485,8 @@ function mapOutsideCode(content: string, transform: (segment: string) => string)
 }
 
 function readableSegment(segment: string, labels: TokenLabels): string {
-  return segment.replace(ANY_TOKEN, (token: string, sigil: string, id: string) => {
+  const named = segment.replace(ANY_EMOJI, (_token: string, name: string) => `:${name}:`);
+  return named.replace(ANY_TOKEN, (token: string, sigil: string, id: string) => {
     if (sigil === "#") {
       const channel = labels.channel(id);
       return channel === null ? token : `#${channel}`;
@@ -567,6 +602,14 @@ export function tokenizeMentions(text: string, directory: MentionDirectory): str
     }
     return output;
   });
+}
+
+export function tokenizeEmojis(text: string, resolve: (name: string) => string | null): string {
+  return mapOutsideCode(text, (segment) =>
+    segment.replace(SHORTCODE, (found: string, name: string | undefined) =>
+      name === undefined ? found : (resolve(name) ?? found),
+    ),
+  );
 }
 
 export function mentionQuery(text: string, caret: number): MentionQuery | null {

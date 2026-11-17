@@ -55,6 +55,7 @@ type AdminGuildRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
     i64,
     i64,
     i64,
@@ -97,7 +98,7 @@ pub struct DeletedAccount {
     pub guild_ids: Vec<GuildId>,
     pub contacts: Vec<UserId>,
     pub stored: Vec<String>,
-    pub avatar_path: Option<String>,
+    pub media_paths: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -501,7 +502,7 @@ pub async fn update_admin_user(
 
 pub async fn admin_guilds(pool: &SqlitePool) -> sqlx::Result<Vec<AdminGuild>> {
     let rows = sqlx::query_as::<_, AdminGuildRow>(
-        "SELECT g.id, g.name, g.owner_id, g.icon_path,
+        "SELECT g.id, g.name, g.owner_id, g.icon_path, g.banner_path,
                 u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status,
                 (SELECT COUNT(*) FROM guild_members m WHERE m.guild_id = g.id),
                 (SELECT COUNT(*) FROM channels c WHERE c.guild_id = g.id),
@@ -523,6 +524,7 @@ pub async fn admin_guilds(pool: &SqlitePool) -> sqlx::Result<Vec<AdminGuild>> {
                 name,
                 owner_id,
                 icon,
+                banner_url,
                 username,
                 display_name,
                 avatar,
@@ -550,6 +552,7 @@ pub async fn admin_guilds(pool: &SqlitePool) -> sqlx::Result<Vec<AdminGuild>> {
                         name,
                         owner_id: UserId::from_u64(owner_id as u64),
                         icon_url: icon,
+                        banner_url,
                     },
                     owner,
                     members,
@@ -578,13 +581,13 @@ pub async fn delete_account(
 ) -> sqlx::Result<AccountDeletion> {
     let id = user_id.as_u64() as i64;
     let mut tx = begin_immediate(pool).await?;
-    let current = sqlx::query_as::<_, (Option<String>,)>(
-        "SELECT avatar_path FROM users WHERE id = ? AND deleted_at IS NULL",
+    let current = sqlx::query_as::<_, (Option<String>, Option<String>)>(
+        "SELECT avatar_path, banner_path FROM users WHERE id = ? AND deleted_at IS NULL",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((avatar_path,)) = current else {
+    let Some((avatar_path, banner_path)) = current else {
         tx.rollback().await?;
         return Ok(AccountDeletion::Unknown);
     };
@@ -624,6 +627,18 @@ pub async fn delete_account(
     .collect();
     contacts.sort();
     contacts.dedup();
+    let mut media_paths: Vec<String> = sqlx::query_as::<_, (String,)>(
+        "SELECT guild_avatar_path FROM guild_members
+         WHERE user_id = ? AND guild_avatar_path IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .map(|(path,)| path)
+    .collect();
+    media_paths.extend(avatar_path);
+    media_paths.extend(banner_path);
     for statement in [
         "DELETE FROM sessions WHERE user_id = ?1",
         "DELETE FROM user_backup_codes WHERE user_id = ?1",
@@ -675,7 +690,7 @@ pub async fn delete_account(
         guild_ids,
         contacts,
         stored: flatten_names(pending),
-        avatar_path,
+        media_paths,
     }))
 }
 
@@ -690,7 +705,11 @@ pub async fn referenced_files(pool: &SqlitePool) -> sqlx::Result<HashSet<String>
 
 pub async fn avatar_paths(pool: &SqlitePool) -> sqlx::Result<HashSet<String>> {
     let rows = sqlx::query_as::<_, (String,)>(
-        "SELECT avatar_path FROM users WHERE avatar_path IS NOT NULL",
+        "SELECT avatar_path FROM users WHERE avatar_path IS NOT NULL
+         UNION SELECT banner_path FROM users WHERE banner_path IS NOT NULL
+         UNION SELECT icon_path FROM guilds WHERE icon_path IS NOT NULL
+         UNION SELECT banner_path FROM guilds WHERE banner_path IS NOT NULL
+         UNION SELECT guild_avatar_path FROM guild_members WHERE guild_avatar_path IS NOT NULL",
     )
     .fetch_all(pool)
     .await?;

@@ -109,6 +109,7 @@ fn build(messages: u64) -> Corpus {
             name: "Banc".into(),
             owner_id: author(0),
             icon_url: None,
+            banner_url: None,
         };
         guilds::create(&pool, &guild, &defaults)
             .await

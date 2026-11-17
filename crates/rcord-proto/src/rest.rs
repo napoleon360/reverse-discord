@@ -10,6 +10,8 @@ pub const CHANNEL_REORDER_MAX: usize = 200;
 pub const HISTORY_DEFAULT_LIMIT: u32 = 50;
 pub const HISTORY_MAX_LIMIT: u32 = 100;
 pub const MAX_ATTACHMENTS_PER_MESSAGE: usize = 10;
+pub const VOICE_MESSAGE_MAX_DURATION_MS: u32 = 20 * 60 * 1000;
+pub const VOICE_WAVEFORM_MAX_BYTES: usize = 256;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RegisterRequest {
@@ -73,6 +75,8 @@ pub struct Guild {
     pub owner_id: UserId,
     #[serde(default)]
     pub icon_url: Option<String>,
+    #[serde(default)]
+    pub banner_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -255,6 +259,10 @@ pub struct Attachment {
     pub url: String,
     #[serde(default)]
     pub thumb_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waveform: Option<String>,
 }
 
 fn default_history_limit() -> u32 {
@@ -367,10 +375,11 @@ mod tests {
             name: "HQ".into(),
             owner_id: UserId::from_u64(7),
             icon_url: None,
+            banner_url: None,
         };
         assert_eq!(
             serde_json::to_value(&guild).expect("guild json"),
-            json!({ "id": "10", "name": "HQ", "owner_id": "7", "icon_url": null })
+            json!({ "id": "10", "name": "HQ", "owner_id": "7", "icon_url": null, "banner_url": null })
         );
         let legacy: Guild =
             serde_json::from_value(json!({ "id": 10, "name": "HQ", "owner_id": 7 }))
@@ -474,6 +483,8 @@ mod tests {
             height: Some(480),
             url: "/api/v1/attachments/9/download?exp=10&sig=ab".into(),
             thumb_url: Some("/api/v1/attachments/9/download?thumb=1&exp=10&sig=cd".into()),
+            duration_ms: None,
+            waveform: None,
         };
         let rich = Message {
             attachments: vec![attachment],

@@ -10,9 +10,9 @@ use axum::{Json, Router};
 use rcord_db::repos::preferences::{self, SettingsUpdate, UpdateOutcome};
 use rcord_proto::ids::UserId;
 use rcord_proto::preferences::{
-    is_font_scale, is_ptt_key, is_vad_threshold, NotificationScope, NotificationSetting,
-    NotificationTarget, UiPreferencesPatch, UserSettings, UserSettingsPatch, MAX_MUTED_UNTIL,
-    MAX_NOTIFICATION_CHANGES, MAX_PTT_RELEASE_MS, USER_SETTINGS_UPDATE,
+    is_accent_color, is_font_scale, is_ptt_key, is_vad_threshold, NotificationScope,
+    NotificationSetting, NotificationTarget, UiPreferencesPatch, UserSettings, UserSettingsPatch,
+    MAX_MUTED_UNTIL, MAX_NOTIFICATION_CHANGES, MAX_PTT_RELEASE_MS, USER_SETTINGS_UPDATE,
 };
 use rcord_proto::rest::ChannelType;
 use std::collections::HashSet;
@@ -49,6 +49,13 @@ fn validated_ui(patch: &UiPreferencesPatch) -> AppResult<()> {
         .is_some_and(|threshold| !is_vad_threshold(threshold))
     {
         return Err(invalid("vad_threshold must be between 0 and 1"));
+    }
+    if patch
+        .accent_color
+        .flatten()
+        .is_some_and(|color| !is_accent_color(color))
+    {
+        return Err(invalid("accent_color must be between 0 and 16777215"));
     }
     Ok(())
 }

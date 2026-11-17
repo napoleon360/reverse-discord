@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { animatedAvatarUrl } from "../lib/api";
   import type { Role, User } from "../lib/api";
   import { accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { roleColor } from "../lib/permissions";
@@ -16,6 +17,8 @@
     dnd: "ne pas déranger",
     offline: "hors ligne",
   };
+
+  let hovered = $state<string | null>(null);
 
   const groups = $derived.by((): Group[] => {
     const hoisted = $app.roles.filter((role) => role.hoist);
@@ -71,7 +74,9 @@
     <ul>
       {#each group.members as member (member.id)}
         {@const status = presence(member)}
-        {@const picture = avatarSource(member.avatar_url)}
+        {@const profile = $app.memberProfiles[member.id]}
+        {@const picture = avatarSource(profile?.avatar_url ?? member.avatar_url)}
+        {@const moving = animatedAvatarUrl(picture)}
         {@const silencedUntil = timeoutEnd($app, member.id)}
         {@const role = topRole(member)}
         {@const doing = activity(member)}
@@ -82,6 +87,8 @@
             class:offline={status === "offline"}
             data-testid={`member-${member.id}`}
             onclick={(event) => openProfile(member.id, event.clientX, event.clientY)}
+            onmouseenter={() => (hovered = member.id)}
+            onmouseleave={() => (hovered = null)}
           >
             <span
               class="avatar"
@@ -89,16 +96,25 @@
               style:background={picture === null ? accentColor(member.id) : undefined}
             >
               {#if picture}
-                <img src={picture} alt="" loading="lazy" referrerpolicy="no-referrer" />
+                <img
+                  src={moving !== null && (hovered === member.id || doing?.speaking === true) ? moving : picture}
+                  alt=""
+                  loading="lazy"
+                  referrerpolicy="no-referrer"
+                />
               {:else}
-                {initials(displayName(member))}
+                {initials(profile?.nick ?? displayName(member))}
               {/if}
               <span class="dot {status}" title={labels[status]}></span>
             </span>
             <span class="text">
               <span class="headline">
-                <span class="name" style:color={memberColor($app, member.id) ?? undefined}>
-                  {displayName(member)}
+                <span
+                  class="name"
+                  style:color={memberColor($app, member.id) ?? undefined}
+                  data-testid={`member-name-${member.id}`}
+                >
+                  {profile?.nick ?? displayName(member)}
                 </span>
                 {#if role}
                   <span class="role" style:--role-color={roleColor(role.color) ?? undefined} title={`Rôle : ${role.name}`}>

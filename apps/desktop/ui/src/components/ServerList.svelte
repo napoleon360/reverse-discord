@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { initials } from "../lib/format";
-  import { safeHttpUrl } from "../lib/markdown";
+  import { avatarSource, initials } from "../lib/format";
   import {
     acceptInvite,
     addGuild,
@@ -92,7 +91,7 @@
 
   <div class="guilds">
     {#each $app.guilds as guild (guild.id)}
-      {@const icon = safeHttpUrl(guild.icon_url)}
+      {@const icon = avatarSource(guild.icon_url)}
       {@const badge = guildBadge($app, guild.id)}
       {@const muted = scopeMuted($app, "guild", guild.id)}
       {@const active = !homeActive && guild.id === $app.activeGuildId}

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Id, VideoSource } from "../lib/api";
+  import { animatedAvatarUrl } from "../lib/api";
   import { accentColor, avatarSource, displayName, initials } from "../lib/format";
   import { app, findUser, moderateVoice, openProfile, voiceModerationRights } from "../lib/store";
   import type { VoiceModerationRights } from "../lib/store";
@@ -50,11 +51,12 @@
       }
       const self = userId === $app.user?.id;
       const user = findUser($app, userId);
+      const profile = presence.guildId === $app.activeGuildId ? $app.memberProfiles[userId] : undefined;
       const peer = joined && !self && $app.voice.mode === "p2p" ? $app.voice.peers[userId] : undefined;
       listed.push({
         id: userId,
-        name: displayName(user, userId),
-        picture: avatarSource(user?.avatar_url),
+        name: profile?.nick ?? displayName(user, userId),
+        picture: avatarSource(profile?.avatar_url ?? user?.avatar_url),
         self,
         muted: presence.muted,
         deafened: presence.deafened,
@@ -150,7 +152,14 @@
                 style:background={participant.picture === null ? accentColor(participant.id) : undefined}
               >
                 {#if participant.picture}
-                  <img src={participant.picture} alt="" loading="lazy" referrerpolicy="no-referrer" />
+                  <img
+                    src={participant.speaking
+                      ? (animatedAvatarUrl(participant.picture) ?? participant.picture)
+                      : participant.picture}
+                    alt=""
+                    loading="lazy"
+                    referrerpolicy="no-referrer"
+                  />
                 {:else}
                   {initials(participant.name)}
                 {/if}

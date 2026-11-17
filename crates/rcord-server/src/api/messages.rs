@@ -1,4 +1,5 @@
 use super::audit::Audit;
+use super::emojis::canonical_content;
 use super::mentions;
 use super::moderation::require_not_timed_out;
 use super::roles::{channel_access, ChannelAccess};
@@ -133,7 +134,10 @@ pub async fn create(
     if !attachment_ids.is_empty() {
         access.require(Permissions::ATTACH_FILES)?;
     }
-    let content = validated_content(&body.content, attachment_ids.len())?;
+    let content = validated_content(
+        &canonical_content(&state, user.id, &body.content).await?,
+        attachment_ids.len(),
+    )?;
     let ChannelAccess { channel, granted } = access;
     if let Some(reply_to) = body.reply_to {
         let target = messages::get(&state.db.pool, reply_to).await?;
@@ -187,7 +191,10 @@ pub async fn edit(
     require_not_timed_out(&state, channel.guild_id, user.id).await?;
     let files = attachments::for_messages(&state.db.pool, &[msg.id]).await?;
     let attached = files.get(&msg.id).map_or(0, Vec::len);
-    let content = validated_content(&body.content, attached)?;
+    let content = validated_content(
+        &canonical_content(&state, user.id, &body.content).await?,
+        attached,
+    )?;
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
     let found = mentions::in_channel(&state, &channel, granted, &content).await?;
     let mut edited = vec![Message {

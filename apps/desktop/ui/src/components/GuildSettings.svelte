@@ -1,12 +1,13 @@
 <script lang="ts">
   import { focusTrap } from "../lib/a11y";
   import { onDestroy, onMount } from "svelte";
-  import type { GuildPatch, Id, InviteInfo } from "../lib/api";
-  import { displayName } from "../lib/format";
+  import type { GuildArtwork, GuildPatch, Id, InviteInfo } from "../lib/api";
+  import { avatarSource, displayName } from "../lib/format";
   import { BAN_MEMBERS, MANAGE_GUILD, VIEW_AUDIT_LOG, grants } from "../lib/permissions";
   import {
     app,
     canModerateGuild,
+    changeGuildArtwork,
     closeGuildModeration,
     fetchInvites,
     findUser,
@@ -21,15 +22,17 @@
   } from "../lib/store";
   import AuditLog from "./AuditLog.svelte";
   import GuildBans from "./GuildBans.svelte";
+  import GuildProfileSettings from "./GuildProfileSettings.svelte";
   import GuildReports from "./GuildReports.svelte";
   import Icon from "./Icon.svelte";
 
   type Props = { onclose: () => void };
 
-  type Tab = "general" | "bans" | "audit" | "reports";
+  type Tab = "general" | "profile" | "emojis" | "bans" | "audit" | "reports";
 
   type Lifetime = { label: string; seconds: number };
 
+  const IMAGE_TYPES = "image/png,image/jpeg,image/gif,image/webp";
   const NEVER = 0;
   const USES_MAX = 10_000;
   const LIFETIMES: readonly Lifetime[] = [
@@ -45,8 +48,8 @@
   const openedFor = $app.activeGuildId;
 
   let name = $state("");
-  let iconUrl = $state("");
   let busy = $state(false);
+  let artworkError = $state<string | null>(null);
   let notice = $state<string | null>(null);
   let invites = $state<InviteInfo[]>([]);
   let invitesLoaded = $state(false);
@@ -63,7 +66,11 @@
   const canManage = $derived(grants(guildPermissions($app), MANAGE_GUILD));
   const tabs = $derived.by((): Array<{ id: Tab; label: string }> => {
     const granted = guildPermissions($app);
-    const listed: Array<{ id: Tab; label: string }> = [{ id: "general", label: "Général" }];
+    const listed: Array<{ id: Tab; label: string }> = [
+      { id: "general", label: "Général" },
+      { id: "profile", label: "Mon profil" },
+      { id: "emojis", label: "Emojis" },
+    ];
     if (grants(granted, BAN_MEMBERS)) {
       listed.push({ id: "bans", label: "Bannissements" });
     }
@@ -78,15 +85,39 @@
   const shownTab = $derived(tabs.some((entry) => entry.id === tab) ? tab : "general");
   const owner = $derived(isGuildOwner($app));
   const candidates = $derived($app.members.filter((member) => member.id !== $app.user?.id));
-  const dirty = $derived(
-    guild !== null && (name.trim() !== guild.name || iconUrl.trim() !== (guild.icon_url ?? "")),
-  );
+  const dirty = $derived(guild !== null && name.trim() !== guild.name);
+  const icon = $derived(avatarSource(guild?.icon_url));
+  const banner = $derived(avatarSource(guild?.banner_url));
 
   onMount(() => {
     name = guild?.name ?? "";
-    iconUrl = guild?.icon_url ?? "";
     void refreshInvites();
   });
+
+  async function pickArtwork(event: Event, kind: GuildArtwork): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0] ?? null;
+    input.value = "";
+    if (file === null || busy || guild === null) {
+      return;
+    }
+    busy = true;
+    artworkError = null;
+    const outcome = await changeGuildArtwork(guild.id, kind, file);
+    busy = false;
+    artworkError = outcome.ok ? null : outcome.error;
+  }
+
+  async function dropArtwork(kind: GuildArtwork): Promise<void> {
+    if (busy || guild === null) {
+      return;
+    }
+    busy = true;
+    artworkError = null;
+    const outcome = await changeGuildArtwork(guild.id, kind, null);
+    busy = false;
+    artworkError = outcome.ok ? null : outcome.error;
+  }
 
   $effect(() => {
     if ($app.activeGuildId !== openedFor || $app.mode !== "guild") {
@@ -133,10 +164,6 @@
     const patch: GuildPatch = {};
     if (trimmedName !== guild.name) {
       patch.name = trimmedName;
-    }
-    const trimmedIcon = iconUrl.trim();
-    if (trimmedIcon !== (guild.icon_url ?? "")) {
-      patch.icon_url = trimmedIcon === "" ? null : trimmedIcon;
     }
     busy = true;
     const saved = await saveGuild(patch);
@@ -284,6 +311,15 @@
         <AuditLog />
       {:else if shownTab === "reports"}
         <GuildReports />
+      {:else if shownTab === "emojis" && guild}
+        {#await import("./GuildEmojis.svelte")}
+          <p class="ui-hint">Chargement…</p>
+        {:then loaded}
+          {@const GuildEmojis = loaded.default}
+          <GuildEmojis guildId={guild.id} {canManage} />
+        {/await}
+      {:else if shownTab === "profile" && guild}
+        <GuildProfileSettings guildId={guild.id} />
       {:else}
       {#if notice}
         <p class="ui-alert success" role="status">{notice}</p>
@@ -302,21 +338,70 @@
             Nom du serveur
             <input class="ui-field" type="text" bind:value={name} maxlength="64" required />
           </label>
-          <label class="ui-form-label">
-            Adresse de l'icône
-            <input
-              class="ui-field"
-              type="url"
-              bind:value={iconUrl}
-              maxlength="512"
-              placeholder="https://exemple.org/icone.png"
-            />
-          </label>
           <div class="ui-actions">
             <button class="button-primary" type="submit" disabled={!dirty || name.trim() === ""}>Enregistrer</button>
           </div>
         </fieldset>
       </form>
+
+      <fieldset class="ui-section" disabled={!canManage || busy}>
+        <legend>Icône et bannière</legend>
+        <div class="artwork">
+          <div class="artwork-item">
+            <span class="artwork-icon">
+              {#if icon}
+                <img src={icon} alt="Icône actuelle" data-testid="guild-icon-preview" />
+              {:else}
+                <Icon name="image" size={22} />
+              {/if}
+            </span>
+            <div class="ui-actions">
+              <label class="button-primary file">
+                <Icon name="upload" size={16} />
+                Icône
+                <input
+                  type="file"
+                  accept={IMAGE_TYPES}
+                  data-testid="guild-icon-input"
+                  onchange={(event) => void pickArtwork(event, "icon")}
+                />
+              </label>
+              {#if icon}
+                <button type="button" class="button-quiet" onclick={() => void dropArtwork("icon")}>Retirer</button>
+              {/if}
+            </div>
+          </div>
+          <div class="artwork-item">
+            <span
+              class="artwork-banner"
+              style:background-image={banner === null ? undefined : `url("${banner}")`}
+              data-testid="guild-banner-preview"
+            ></span>
+            <div class="ui-actions">
+              <label class="button-primary file">
+                <Icon name="upload" size={16} />
+                Bannière
+                <input
+                  type="file"
+                  accept={IMAGE_TYPES}
+                  data-testid="guild-banner-input"
+                  onchange={(event) => void pickArtwork(event, "banner")}
+                />
+              </label>
+              {#if banner}
+                <button type="button" class="button-quiet" onclick={() => void dropArtwork("banner")}>Retirer</button>
+              {/if}
+            </div>
+          </div>
+        </div>
+        <p class="ui-hint">
+          PNG, JPEG, WebP ou GIF animé. Icône recadrée au carré (256 × 256, 8 Mio), bannière de
+          960 × 540 au plus (10 Mio).
+        </p>
+        {#if artworkError}
+          <p class="ui-alert danger" role="alert">{artworkError}</p>
+        {/if}
+      </fieldset>
 
       <fieldset class="ui-section">
         <legend>Invitations</legend>
@@ -449,6 +534,55 @@
 <style>
   .panel {
     width: min(680px, 100%);
+  }
+  .artwork {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+  .artwork-item {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .artwork-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 72px;
+    height: 72px;
+    overflow: hidden;
+    border-radius: var(--radius-xl);
+    background-color: var(--bg-secondary);
+    color: var(--text-faint);
+  }
+  .artwork-icon img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .artwork-banner {
+    width: 240px;
+    height: 72px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background-color: var(--bg-secondary);
+    background-position: center;
+    background-size: cover;
+  }
+  .file {
+    position: relative;
+    overflow: hidden;
+  }
+  .file input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .file:focus-within {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
   }
   form.inline {
     display: flex;

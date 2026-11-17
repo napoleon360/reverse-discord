@@ -8,7 +8,7 @@ use crate::state::AppState;
 use crate::storage::local_fs;
 use axum::extract::{Path, State};
 use axum::Json;
-use rcord_db::repos::{guilds, instance, users};
+use rcord_db::repos::{emojis, guilds, instance, users};
 use rcord_proto::gateway::{
     GuildCreateEvent, GuildDeleteEvent, GuildMemberAddEvent, GuildMemberRemoveEvent, GUILD_DELETE,
     GUILD_MEMBER_ADD, GUILD_MEMBER_REMOVE, GUILD_UPDATE,
@@ -98,7 +98,7 @@ fn validated_update(body: UpdateGuildRequest) -> AppResult<UpdateGuildRequest> {
     })
 }
 
-fn announce_update(state: &AppState, guild: &Guild) {
+pub(super) fn announce_update(state: &AppState, guild: &Guild) {
     let _ = state.events.send(GatewayEvent::guild(
         guild.id,
         GUILD_UPDATE,
@@ -129,6 +129,7 @@ pub async fn create(
         name,
         owner_id: user.id,
         icon_url: None,
+        banner_url: None,
     };
     let general = Channel {
         id: state.next_id().await,
@@ -168,6 +169,7 @@ pub(super) async fn announce_membership(
         channels,
         presences: presence::snapshot(&members),
         voice_states: state.voice.snapshot(&[guild.id]),
+        emojis: emojis::list_for_guild(&state.db.pool, guild.id).await?,
     };
     let _ = state.events.send(GatewayEvent::joined(
         user_id,
@@ -235,10 +237,20 @@ pub async fn update(
 
 pub(super) async fn dissolve(state: &AppState, guild_id: GuildId) -> AppResult<()> {
     let clips = rcord_db::repos::sounds::stored_names_in_guild(&state.db.pool, guild_id).await?;
+    let emoji_files = emojis::guild_files(&state.db.pool, guild_id).await?;
+    let artwork = guilds::get(&state.db.pool, guild_id).await?;
     let stored = guilds::delete(&state.db.pool, guild_id)
         .await?
         .ok_or(AppError::NotFound)?;
     local_fs::remove_all(&crate::maintenance::sound_dir(&state.config), &clips).await;
+    local_fs::remove_all(&crate::maintenance::emoji_dir(&state.config), &emoji_files).await;
+    if let Some(guild) = artwork {
+        let paths: Vec<String> = [guild.icon_url, guild.banner_url]
+            .into_iter()
+            .flatten()
+            .collect();
+        super::profile_media::discard_all(state, &paths).await;
+    }
     voice_state::close_guild(state, guild_id);
     let _ = state.events.send(GatewayEvent::closed(
         guild_id,

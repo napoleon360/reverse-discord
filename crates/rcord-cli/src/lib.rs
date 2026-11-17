@@ -140,6 +140,10 @@ impl From<RegistrationArg> for RegistrationMode {
 pub enum ThemeArg {
     Dark,
     Light,
+    MidnightObsidian,
+    AbyssalCyan,
+    CrimsonEclipse,
+    EmeraldForest,
 }
 
 impl From<ThemeArg> for Theme {
@@ -147,9 +151,16 @@ impl From<ThemeArg> for Theme {
         match value {
             ThemeArg::Dark => Self::Dark,
             ThemeArg::Light => Self::Light,
+            ThemeArg::MidnightObsidian => Self::MidnightObsidian,
+            ThemeArg::AbyssalCyan => Self::AbyssalCyan,
+            ThemeArg::CrimsonEclipse => Self::CrimsonEclipse,
+            ThemeArg::EmeraldForest => Self::EmeraldForest,
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Accent(pub Option<u32>);
 
 #[derive(Subcommand)]
 pub enum AdminCommand {
@@ -275,6 +286,8 @@ pub enum AccountCommand {
         ptt_release_ms: Option<u16>,
         #[arg(long)]
         vad_threshold: Option<f64>,
+        #[arg(long, value_parser = accent_color)]
+        accent_color: Option<Accent>,
         #[arg(long = "notify", value_parser = notification_setting)]
         notify: Vec<NotificationSetting>,
         #[arg(long, value_parser = notification_target)]
@@ -304,6 +317,19 @@ fn optional_count(raw: &str) -> Result<Limit, String> {
     raw.parse::<i64>()
         .map(Limit::Count)
         .map_err(|_| format!("expected a number or none, got {raw}"))
+}
+
+fn accent_color(raw: &str) -> Result<Accent, String> {
+    if raw.eq_ignore_ascii_case("none") {
+        return Ok(Accent(None));
+    }
+    let digits = raw.strip_prefix('#').unwrap_or(raw);
+    if digits.len() != 6 {
+        return Err(format!("expected #RRGGBB or none, got {raw}"));
+    }
+    u32::from_str_radix(digits, 16)
+        .map(|value| Accent(Some(value)))
+        .map_err(|_| format!("expected #RRGGBB or none, got {raw}"))
 }
 
 fn notification_target(raw: &str) -> Result<NotificationTarget, String> {
@@ -686,6 +712,7 @@ async fn manage_account(
             ptt_key,
             ptt_release_ms,
             vad_threshold,
+            accent_color,
             notify,
             reset,
         } => {
@@ -697,6 +724,7 @@ async fn manage_account(
                 ptt_key,
                 ptt_release_ms,
                 vad_threshold,
+                accent_color: accent_color.map(|accent| accent.0),
             };
             let patch = UserSettingsPatch {
                 ui: (!ui.is_empty()).then_some(ui),
@@ -1114,9 +1142,46 @@ mod tests {
             &["rcord", "account", "sessions", "tok"],
             &["rcord", "account", "revoke", "tok", "--others"],
             &["rcord", "account", "export", "tok", "--output", "x.json"],
+            &[
+                "rcord",
+                "account",
+                "settings",
+                "tok",
+                "--theme",
+                "crimson-eclipse",
+            ],
+            &[
+                "rcord",
+                "account",
+                "settings",
+                "tok",
+                "--accent-color",
+                "#7C3AED",
+            ],
+            &[
+                "rcord",
+                "account",
+                "settings",
+                "tok",
+                "--accent-color",
+                "none",
+            ],
         ] {
             assert!(Cli::try_parse_from(args).is_ok(), "{args:?}");
         }
+        assert_eq!(accent_color("#7c3aed"), Ok(Accent(Some(0x7C3AED))));
+        assert_eq!(accent_color("NONE"), Ok(Accent(None)));
+        assert!(accent_color("#12345").is_err());
+        assert!(accent_color("#GGGGGG").is_err());
+        assert!(Cli::try_parse_from([
+            "rcord",
+            "account",
+            "settings",
+            "tok",
+            "--accent-color",
+            "rouge"
+        ])
+        .is_err());
         let parsed = Cli::try_parse_from([
             "rcord",
             "account",

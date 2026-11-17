@@ -77,6 +77,15 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | POST | `/guilds/{id}/sounds` | oui | `MANAGE_GUILD` |
 | DELETE | `/guilds/{id}/sounds/{sound_id}` | oui | auteur du son ou `MANAGE_GUILD` |
 | GET | `/guilds/{id}/sounds/{sound_id}/audio` | oui | membre |
+| GET | `/guilds/{id}/emojis` | oui | membre |
+| POST | `/guilds/{id}/emojis` | oui | `MANAGE_GUILD`, hors exclusion temporaire |
+| DELETE | `/guilds/{id}/emojis/{emoji_id}` | oui | auteur de l’emoji ou `MANAGE_GUILD` |
+| GET | `/emojis/{id}.png`, `/emojis/{id}.gif` | non | public, cache d’un an |
+| POST/DELETE | `/guilds/{id}/icon`, `/guilds/{id}/banner` | oui | `MANAGE_GUILD` |
+| GET | `/guilds/{id}/member-profiles` | oui | membre |
+| GET/PATCH | `/guilds/{id}/members/@me` | oui | membre |
+| POST/DELETE | `/guilds/{id}/members/@me/avatar` | oui | membre |
+| POST/DELETE | `/users/@me/banner` | oui | soi |
 | PATCH | `/voice/state` | oui | être dans un salon vocal ; `STREAM` dans ce salon pour activer l’écran ou la caméra |
 | GET (WebSocket) | `/voice/relay` | jeton dans le premier message | être dans un salon vocal ; repli média décrit dans `voice.md` |
 | PATCH | `/guilds/{id}/voice-states/{user_id}` | oui | `MUTE_MEMBERS`, `DEAFEN_MEMBERS` ou `MOVE_MEMBERS` selon l’action, et un rôle plus haut que la cible |
@@ -282,7 +291,7 @@ Un utilisateur qui n’est pas destinataire reçoit 404.
 
 Un message porte `pinned` et `reactions`, liste de `{ emoji, count, me }` dans l’ordre de première apparition.
 
-- `PUT` et `DELETE /channels/{id}/messages/{id}/reactions/{emoji}` : `emoji` encodé dans l’URL, 32 octets au plus, sans espace ni caractère ASCII seul. 20 emojis différents au plus par message. Les deux appels renvoient les compteurs à jour et émettent `REACTION_ADD` ou `REACTION_REMOVE` ; ajouter deux fois la même réaction est sans effet, retirer une réaction absente répond 404.
+- `PUT` et `DELETE /channels/{id}/messages/{id}/reactions/{emoji}` : `emoji` encodé dans l’URL, 32 octets au plus, sans espace ni caractère ASCII seul. 20 emojis différents au plus par message. Les deux appels renvoient les compteurs à jour et émettent `REACTION_ADD` ou `REACTION_REMOVE` ; ajouter deux fois la même réaction est sans effet, retirer une réaction absente répond 404. Depuis J12, `emoji` peut aussi être un emoji personnalisé `<:nom:id>` d’une guilde dont l’utilisateur est membre (voir « Emojis personnalisés »), dans les salons comme dans les messages privés.
 - `PUT` et `DELETE /channels/{id}/pins/{message_id}` : 50 messages épinglés au plus par salon ; émettent `CHANNEL_PINS_UPDATE` quand l’état change. Supprimer un message le désépingle.
 - `GET /channels/{id}/pins` : messages épinglés, du plus récent au plus ancien.
 - `GET /channels/{id}/messages/{id}/reactions/{emoji}` renvoie `{ emoji, count, users }` : `count` est le nombre total de réactions, `users` les 100 premiers utilisateurs à avoir réagi, dans l’ordre.
@@ -559,3 +568,41 @@ Un son de serveur est `{ id, guild_id, name, emoji, uploader_id, content_type, d
 - `POST /guilds/{id}/sounds` (`MANAGE_GUILD`, 403 sinon), `multipart/form-data` : `name` (1 à 32 caractères imprimables), `emoji` facultatif (16 caractères au plus), `volume` facultatif (0 à 1, 1 par défaut), `file`. Le fichier fait au plus 512 Kio (413 au-delà) ; `storage/media.rs` en déduit le type par ses premiers octets (WAV PCM ou flottant, OGG Opus ou Vorbis, MP3) et en mesure la durée (en-tête WAV, dernière position de page OGG moins le pré-saut Opus, somme des trames MP3) : 400 pour un autre format, un fichier illisible ou plus de 5 000 ms. 48 sons au plus par guilde (400). Fichier rangé dans `<RCORD_DATA_DIR>/sounds/<id>_<ogg|mp3|wav>`, sauvegardé et purgé avec les avatars, supprimé avec la guilde. Réponse 201 et entrée `sound_create` au journal d’audit.
 - `DELETE /guilds/{id}/sounds/{sound_id}` : l’auteur du son ou un détenteur de `MANAGE_GUILD` (403 sinon) ; 404 pour un non-membre ou un son inconnu. Fichier supprimé, entrée `sound_delete`.
 - `GET /guilds/{id}/sounds/{sound_id}/audio` (membre) : le fichier, avec son type, `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` et un cache privé d’un jour.
+
+## Emojis personnalisés (J12)
+
+Un emoji est `{ id, guild_id, name, creator_id, animated, created_at }` (table `custom_emojis`, migration `0016`). Sa forme canonique dans un message ou une réaction est `<:nom:id>`, ou `<a:nom:id>` pour un emoji animé.
+
+- `GET /guilds/{id}/emojis` (membre, 404 sinon) : les emojis de la guilde, du plus ancien au plus récent.
+- `POST /guilds/{id}/emojis` (`MANAGE_GUILD`, 403 sinon ; refusé pendant une exclusion temporaire), `multipart/form-data` : `name` (2 à 32 lettres ASCII, chiffres ou `_`, unique dans la guilde, sensible à la casse) et `file` (PNG, WebP ou GIF, 2 Mio au plus ; JPEG refusé). L’image est ramenée par `storage/media.rs` dans un carré de 128 × 128 sans déformation ; un GIF animé est redimensionné image par image (fusionnées sur la toile entière, délais et boucle conservés ; 2 000 images et 60 millions de pixels produits au plus, 400 au-delà), ou recopié sans ré-encodage s’il tient déjà dans le cadre. Fichiers dans `<RCORD_DATA_DIR>/emojis/` : `<id>_png` (image fixe, toujours, première image pour un GIF) et `<id>_gif` (animation), sauvegardés, restaurés et purgés avec les autres. 200 emojis au plus par guilde (400). Réponse 201, `GUILD_EMOJIS_UPDATE` à la guilde et entrée `emoji_create` au journal d’audit. 10 envois et suppressions par 10 minutes et par utilisateur.
+- `DELETE /guilds/{id}/emojis/{emoji_id}` : l’auteur ou un détenteur de `MANAGE_GUILD` (403 sinon) ; 404 pour un non-membre ou un emoji d’une autre guilde. Fichiers supprimés, `GUILD_EMOJIS_UPDATE`, entrée `emoji_delete`. Supprimer la guilde supprime ses emojis et leurs fichiers.
+- `GET /emojis/{id}.png` et `GET /emojis/{id}.gif`, sans authentification (une balise `<img>` d’un non-membre ou d’un destinataire de message privé doit pouvoir l’afficher) : l’image, `nosniff`, `Content-Security-Policy: default-src 'none'; img-src 'self'; sandbox` et `Cache-Control: public, max-age=31536000, immutable`. `.png` existe pour tout emoji, `.gif` seulement pour un emoji animé ; 404 pour un emoji supprimé.
+- Usage partout : à l’envoi et à l’édition d’un message de salon ou privé, le serveur relit chaque jeton `<:nom:id>`. Un emoji d’une guilde dont l’auteur est membre est réécrit sous sa forme canonique (nom et drapeau animé tirés de la base, quel que soit le salon, le serveur ou la conversation privée) ; un emoji inconnu, supprimé ou d’une guilde dont l’auteur n’est pas membre devient le texte `:nom:`. La limite de 4 000 caractères porte sur le texte ainsi réécrit.
+- Réactions (salons et messages privés) : le segment `{emoji}` accepte, encodé dans l’URL, un emoji Unicode (32 octets au plus, comme avant) ou un emoji personnalisé (`<:nom:id>`, `<a:nom:id>`, `nom:id` ou `a:nom:id`). Ajouter une réaction personnalisée exige d’être membre de la guilde de l’emoji (400 sinon) ; la réaction est enregistrée sous la forme canonique, que renvoient les compteurs et les événements. Retirer une réaction ou lister ses auteurs ne vérifie que la forme (404 si elle est invalide).
+
+## Images de profil et de serveur (J12)
+
+- `POST /users/@me/banner` (`multipart/form-data`, champ `file`, PNG, JPEG, WebP ou GIF, 10 Mio au plus, 413 au-delà) : bannière ramenée dans 960 × 540 sans déformation ; `DELETE` la retire. Renvoient le profil et émettent `USER_UPDATE`.
+- `POST /users/@me/avatar` accepte désormais un GIF animé (8 Mio au plus, recadré au carré de 256 px, animation conservée).
+- `POST`/`DELETE /guilds/{id}/icon` (8 Mio, carré de 256 px) et `/guilds/{id}/banner` (10 Mio, 960 × 540) : `MANAGE_GUILD` (403), renvoient la guilde, émettent `GUILD_UPDATE` et écrivent `guild_update` au journal d’audit (`changes` : `icon_url` ou `banner_url`, ancien et nouveau chemin). `Guild` gagne `banner_url`.
+- Toutes ces images sont servies par `GET /avatars/{nom}` (public, cache d’un an). Le nom dit le format : `<propriétaire>_<jeton>` est un PNG, `<propriétaire>_<jeton>_jpg` un JPEG (bannière opaque), `a_<propriétaire>_<jeton>` l’image fixe PNG d’une animation, dont le GIF est à `a_<propriétaire>_<jeton>_gif`. Le profil et la guilde ne donnent que le chemin de l’image fixe ; le client ajoute `_gif` à un nom qui commence par `a_` pour l’animer (au survol, quand le membre parle, dans la carte de profil). L’ancienne image est supprimée au remplacement ; la purge garde les fichiers cités par `users.avatar_path`, `users.banner_path`, `guilds.icon_path`, `guilds.banner_path` et `guild_members.guild_avatar_path`, animations comprises.
+- `PATCH /users/me` et `PATCH /guilds/{id}` acceptent toujours des URL `http`/`https` saisies ; l’interface n’envoie plus que des fichiers.
+
+## Profils par serveur (J12)
+
+Un profil de serveur est `{ guild_id, user_id, nick, avatar_url, bio, accent_color }` (colonnes `nickname`, `guild_avatar_path`, `guild_bio`, `accent_color` de `guild_members`, migration `0016`) ; un champ `null` laisse place au profil global.
+
+- `GET /guilds/{id}/member-profiles` (membre, 404 sinon) : les profils non vides de la guilde.
+- `GET /guilds/{id}/members/@me` : son propre profil de serveur (404 pour un non-membre).
+- `PATCH /guilds/{id}/members/@me` avec `{ "nick", "bio", "accent_color" }` : seuls les champs présents changent, au moins un est requis (400) ; `null` ou une chaîne vide efface. `nick` : 32 caractères imprimables au plus, sur une ligne ; `bio` : 190 caractères, retours à la ligne admis ; `accent_color` : entier de 0 à 16 777 215 (`0xRRGGBB`). 10 modifications par minute. Émet `GUILD_MEMBER_PROFILE_UPDATE` à la guilde.
+- `POST`/`DELETE /guilds/{id}/members/@me/avatar` : avatar propre au serveur (mêmes règles que l’avatar global, GIF animé compris), même événement. 10 envois par 10 minutes (compteur partagé avec l’icône et la bannière de serveur).
+- L’export (`GET /users/@me/export`) ajoute à chaque serveur `bio`, `accent_color` et `avatar_url`.
+
+## Limites « Nitro » gratuites et messages vocaux (J12)
+
+- Messages : 4 000 caractères (déjà vrai depuis la première version) ; l’interface affiche un compteur à partir de 3 000.
+- Fichiers : `max_file_bytes` de l’instance peut monter jusqu’à 500 Mio (`MAX_FILE_BYTES_CEILING`, 100 Mio avant J12) ; l’envoi est écrit sur disque au fil de la réception et le téléchargement servi par `ServeFile` (lecture par plages), sans tout charger en mémoire.
+- Serveurs : la migration `0016` pose `max_guilds_per_user = 200` sur une instance qui n’en avait pas (une valeur choisie est gardée ; `null` reste « illimité ») ; la règle compte toujours les serveurs possédés, au moment de la création.
+- Messages vocaux : `POST /uploads` accepte deux champs facultatifs, toujours ensemble (400 sinon) : `duration_ms` (1 à 1 200 000) et `waveform` (base64 standard de 1 à 256 octets, un octet de 0 à 255 par barre). Ils ne valent que pour un fichier reconnu comme audio (400 sinon). La pièce jointe les renvoie (`duration_ms`, `waveform`, colonnes de `attachments`) ; le lecteur s’en sert pour la courbe et la recherche, car la durée d’un WebM de `MediaRecorder` est souvent inconnue.
+- Préférences : `ui.theme` admet aussi `midnight_obsidian`, `abyssal_cyan`, `crimson_eclipse` et `emerald_forest` ; `ui.accent_color` (entier `0xRRGGBB` ou `null`, 400 au-delà de 16 777 215) donne la couleur d’accentuation personnalisée. `rcord-cli account settings` accepte `--theme midnight-obsidian` … et `--accent-color '#RRGGBB'` ou `none`.
+- Limites de débit : les envois d’images ci-dessus (bannière, icône, bannière et avatar de serveur, emojis) passent par le palier `upload` ; les `GET` publics de `/avatars/` et `/emojis/` ont leur propre seau par adresse (rafale de 600, 60 par seconde) au lieu du seau général de 120.

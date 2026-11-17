@@ -5,12 +5,13 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_MAX_FILE_BYTES: i64 = 10 * 1024 * 1024;
 pub const MAX_FILE_BYTES_FLOOR: i64 = 1024;
-pub const MAX_FILE_BYTES_CEILING: i64 = 100 * 1024 * 1024;
+pub const MAX_FILE_BYTES_CEILING: i64 = 500 * 1024 * 1024;
 pub const DEFAULT_PENDING_UPLOAD_RETENTION_HOURS: i64 = 24;
 pub const PENDING_UPLOAD_RETENTION_MAX_HOURS: i64 = 720;
 pub const RETENTION_MAX_DAYS: i64 = 3_650;
 pub const PRIVACY_POLICY_MAX_CHARS: usize = 20_000;
 pub const GUILDS_PER_USER_CEILING: i64 = 10_000;
+pub const DEFAULT_MAX_GUILDS_PER_USER: i64 = 200;
 pub const ADMIN_USER_LIST_DEFAULT: u32 = 50;
 pub const ADMIN_USER_LIST_MAX: u32 = 200;
 pub const AVATAR_MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -66,7 +67,7 @@ impl Default for InstanceSettings {
             registration_mode: RegistrationMode::Open,
             default_storage_quota_bytes: None,
             max_file_bytes: DEFAULT_MAX_FILE_BYTES,
-            max_guilds_per_user: None,
+            max_guilds_per_user: Some(DEFAULT_MAX_GUILDS_PER_USER),
             pending_upload_retention_hours: DEFAULT_PENDING_UPLOAD_RETENTION_HOURS,
             message_retention_days: None,
             attachment_retention_days: None,
@@ -331,6 +332,7 @@ mod tests {
         }
         assert_eq!(RegistrationMode::parse("public"), None);
         assert_eq!(InstanceSettings::default().max_file_bytes, 10_485_760);
+        assert_eq!(InstanceSettings::default().max_guilds_per_user, Some(200));
     }
 
     #[test]
@@ -368,7 +370,7 @@ mod tests {
             "registration_mode": "open",
             "default_storage_quota_bytes": null,
             "max_file_bytes": 10_485_760,
-            "max_guilds_per_user": null,
+            "max_guilds_per_user": 200,
             "pending_upload_retention_hours": 24
         }))
         .expect("settings written before the retention fields");

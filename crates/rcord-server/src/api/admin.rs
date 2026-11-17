@@ -458,6 +458,24 @@ mod tests {
         )
         .expect("cleared");
         assert_eq!(cleared.max_guilds_per_user, None);
+        assert_eq!(current.max_guilds_per_user, Some(200));
+        let largest = merged_settings(
+            current,
+            InstanceSettingsPatch {
+                max_file_bytes: Some(500 * 1024 * 1024),
+                ..InstanceSettingsPatch::default()
+            },
+        )
+        .expect("500 MiB files");
+        assert_eq!(largest.max_file_bytes, 524_288_000);
+        assert!(merged_settings(
+            current,
+            InstanceSettingsPatch {
+                max_file_bytes: Some(500 * 1024 * 1024 + 1),
+                ..InstanceSettingsPatch::default()
+            },
+        )
+        .is_err());
         assert_eq!(current.message_retention_days, None);
         assert_eq!(current.attachment_retention_days, None);
         assert_eq!(current.audit_log_retention_days, None);

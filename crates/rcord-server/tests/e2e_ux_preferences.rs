@@ -330,6 +330,7 @@ fn default_settings() -> Value {
             "ptt_key": "Backquote",
             "ptt_release_ms": 200,
             "vad_threshold": 0.02,
+            "accent_color": null,
             "updated_at": null
         },
         "notifications": []

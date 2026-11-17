@@ -79,6 +79,7 @@ async fn seeded() -> SqlitePool {
         name: "HQ".into(),
         owner_id: ALICE,
         icon_url: None,
+        banner_url: None,
     };
     let text = |id: ChannelId, name: &str, position: i32| Channel {
         id,
@@ -171,9 +172,9 @@ async fn migration_0013_replays_on_a_populated_0012_database() {
     let pool = &db.pool;
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        15
+        16
     );
-    assert_eq!(crate::pool::latest_migration(), 15);
+    assert_eq!(crate::pool::latest_migration(), 16);
     assert_eq!(
         count(pool, "SELECT COUNT(*) FROM user_notification_settings").await,
         0
@@ -285,7 +286,7 @@ async fn migration_0013_replays_on_a_populated_0012_database() {
     let name = backups[0]
         .file_name()
         .map(|n| n.to_string_lossy().into_owned());
-    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0012-to-0015-")));
+    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0012-to-0016-")));
     let saved = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(SqliteConnectOptions::from_str(&url_of(&backups[0])).expect("backup options"))
@@ -341,6 +342,7 @@ async fn settings_are_upserted_reset_filtered_bounded_exported_and_erased() {
         ptt_key: "KeyV".into(),
         ptt_release_ms: 300,
         vad_threshold: 0.05,
+        accent_color: Some(0x7C3AED),
         updated_at: None,
     };
     let first = [

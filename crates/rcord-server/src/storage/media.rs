@@ -1,8 +1,11 @@
+use image::codecs::gif::{GifDecoder, GifEncoder, Repeat};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
 use image::codecs::webp::WebPEncoder;
-use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader, Limits};
+use image::metadata::{LoopCount, Orientation};
+use image::{
+    AnimationDecoder, DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader, Limits,
+};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Write};
 use std::num::NonZeroU64;
@@ -21,6 +24,8 @@ const THUMBNAIL_JPEG_QUALITY: u8 = 80;
 const GIF_MAX_FRAMES: usize = 2_000;
 const GIF_MAX_TOTAL_PIXELS: u64 = 400_000_000;
 const GIF_FRAME_BYTES: u64 = 64 * 1024 * 1024;
+const ANIMATION_OUTPUT_PIXELS: u64 = 60_000_000;
+const ANIMATION_SPEED: i32 = 10;
 const JPEG_THUMBNAIL_SUFFIX: &str = "_tj";
 const PNG_THUMBNAIL_SUFFIX: &str = "_tp";
 const INLINE_TYPES: [&str; 14] = [
@@ -659,32 +664,241 @@ fn copy_animation(source: &Path, target: &Path) -> Result<(), MediaError> {
     Ok(())
 }
 
-pub fn avatar(
-    kind: ImageKind,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    Square(u32),
+    Within(u32, u32),
+}
+
+impl Fit {
+    fn crop(self, width: u32, height: u32) -> (u32, u32, u32, u32) {
+        match self {
+            Self::Square(_) => {
+                let side = width.min(height);
+                ((width - side) / 2, (height - side) / 2, side, side)
+            }
+            Self::Within(_, _) => (0, 0, width, height),
+        }
+    }
+
+    fn target(self, width: u32, height: u32) -> (u32, u32) {
+        match self {
+            Self::Square(edge) => {
+                let side = width.min(edge.max(1));
+                (side, side)
+            }
+            Self::Within(max_width, max_height) => {
+                let (max_width, max_height) = (max_width.max(1), max_height.max(1));
+                if width <= max_width && height <= max_height {
+                    return (width, height);
+                }
+                let scale = (f64::from(max_width) / f64::from(width))
+                    .min(f64::from(max_height) / f64::from(height));
+                let scaled = |side: u32, bound: u32| {
+                    ((f64::from(side) * scale).round() as u32).clamp(1, bound)
+                };
+                (scaled(width, max_width), scaled(height, max_height))
+            }
+        }
+    }
+
+    fn keeps(self, width: u32, height: u32) -> bool {
+        let (left, top, cropped_width, cropped_height) = self.crop(width, height);
+        (left, top, cropped_width, cropped_height) == (0, 0, width, height)
+            && self.target(width, height) == (width, height)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StillFormat {
+    Png,
+    Jpeg,
+}
+
+impl StillFormat {
+    pub const fn content_type(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RenderOptions {
+    pub fit: Fit,
+    pub jpeg_for_opaque: bool,
+    pub keep_animation: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RenderTargets<'a> {
+    pub still: &'a Path,
+    pub animation: &'a Path,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rendered {
+    pub width: u32,
+    pub height: u32,
+    pub still: StillFormat,
+    pub animated: bool,
+}
+
+fn fitted(picture: &DynamicImage, fit: Fit) -> DynamicImage {
+    let (left, top, width, height) = fit.crop(picture.width(), picture.height());
+    let cropped = if (width, height) == (picture.width(), picture.height()) {
+        picture.clone()
+    } else {
+        picture.crop_imm(left, top, width, height)
+    };
+    let (target_width, target_height) = fit.target(width, height);
+    if (target_width, target_height) == (width, height) {
+        cropped
+    } else {
+        cropped.resize_exact(
+            target_width,
+            target_height,
+            image::imageops::FilterType::Lanczos3,
+        )
+    }
+}
+
+fn write_still(
+    picture: &DynamicImage,
+    target: &Path,
+    jpeg: bool,
+) -> Result<StillFormat, MediaError> {
+    let mut out = BufWriter::new(File::create(target)?);
+    let format = if picture.color().has_alpha() {
+        DynamicImage::ImageRgba8(picture.to_rgba8())
+            .write_with_encoder(PngEncoder::new(&mut out))?;
+        StillFormat::Png
+    } else if jpeg {
+        opaque(picture)
+            .write_with_encoder(JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY))?;
+        StillFormat::Jpeg
+    } else {
+        opaque(picture).write_with_encoder(PngEncoder::new(&mut out))?;
+        StillFormat::Png
+    };
+    out.flush()?;
+    Ok(format)
+}
+
+fn frame_count(source: &Path) -> Result<usize, MediaError> {
+    let mut options = gif::DecodeOptions::new();
+    options.set_color_output(gif::ColorOutput::Indexed);
+    if let Some(bytes) = NonZeroU64::new(GIF_FRAME_BYTES) {
+        options.set_memory_limit(gif::MemoryLimit::Bytes(bytes));
+    }
+    let mut decoder = options
+        .read_info(BufReader::new(File::open(source)?))
+        .map_err(unreadable)?;
+    let mut frames = 0usize;
+    while decoder.read_next_frame().map_err(unreadable)?.is_some() {
+        frames += 1;
+        if frames > GIF_MAX_FRAMES {
+            break;
+        }
+    }
+    Ok(frames)
+}
+
+fn composited_budget(width: u32, height: u32, frames: usize) -> Result<(), MediaError> {
+    let canvas = u64::from(width) * u64::from(height);
+    let frames = u64::try_from(frames).unwrap_or(u64::MAX);
+    if frames > GIF_MAX_FRAMES as u64 || canvas.saturating_mul(frames) > GIF_MAX_TOTAL_PIXELS {
+        Err(MediaError::TooLarge)
+    } else {
+        Ok(())
+    }
+}
+
+fn resize_animation(
     source: &Path,
     target: &Path,
-    max_edge: u32,
-) -> Result<(u32, u32), MediaError> {
-    let decoded = decode(kind, source)?;
-    let side = decoded.width().min(decoded.height());
-    let left = (decoded.width() - side) / 2;
-    let top = (decoded.height() - side) / 2;
-    let square = decoded.crop_imm(left, top, side, side);
-    let edge = side.min(max_edge.max(1));
-    let resized = if edge == side {
-        square
-    } else {
-        square.resize_exact(edge, edge, image::imageops::FilterType::Lanczos3)
+    fit: Fit,
+    frames_expected: usize,
+) -> Result<(), MediaError> {
+    let mut decoder = GifDecoder::new(BufReader::new(File::open(source)?))?;
+    decoder.set_limits(limits())?;
+    let (width, height) = decoder.dimensions();
+    within_budget(width, height)?;
+    composited_budget(width, height, frames_expected)?;
+    let (left, top, cropped_width, cropped_height) = fit.crop(width, height);
+    let (target_width, target_height) = fit.target(cropped_width, cropped_height);
+    let repeat = match decoder.loop_count() {
+        LoopCount::Infinite => Repeat::Infinite,
+        LoopCount::Finite(count) => Repeat::Finite(u16::try_from(count.get()).unwrap_or(u16::MAX)),
     };
-    let mut out = BufWriter::new(File::create(target)?);
-    if resized.color().has_alpha() {
-        DynamicImage::ImageRgba8(resized.to_rgba8())
-            .write_with_encoder(PngEncoder::new(&mut out))?;
-    } else {
-        opaque(&resized).write_with_encoder(PngEncoder::new(&mut out))?;
+    let mut written = Vec::new();
+    {
+        let mut encoder = GifEncoder::new_with_speed(&mut written, ANIMATION_SPEED);
+        encoder.set_repeat(repeat)?;
+        let mut frames = 0usize;
+        let mut pixels = 0u64;
+        for frame in decoder.into_frames() {
+            frames += 1;
+            pixels += u64::from(target_width) * u64::from(target_height);
+            if frames > GIF_MAX_FRAMES || pixels > ANIMATION_OUTPUT_PIXELS {
+                return Err(MediaError::TooLarge);
+            }
+            composited_budget(width, height, frames)?;
+            let frame = frame?;
+            let delay = frame.delay();
+            let canvas = frame.into_buffer();
+            let cropped =
+                image::imageops::crop_imm(&canvas, left, top, cropped_width, cropped_height)
+                    .to_image();
+            let resized = if (target_width, target_height) == (cropped_width, cropped_height) {
+                cropped
+            } else {
+                image::imageops::resize(
+                    &cropped,
+                    target_width,
+                    target_height,
+                    image::imageops::FilterType::Triangle,
+                )
+            };
+            encoder.encode_frame(image::Frame::from_parts(resized, 0, 0, delay))?;
+        }
+        if frames == 0 {
+            return Err(MediaError::Unreadable);
+        }
     }
-    out.flush()?;
-    Ok((resized.width(), resized.height()))
+    std::fs::write(target, written)?;
+    Ok(())
+}
+
+pub fn render(
+    kind: ImageKind,
+    source: &Path,
+    targets: RenderTargets<'_>,
+    options: RenderOptions,
+) -> Result<Rendered, MediaError> {
+    let decoded = decode(kind, source)?;
+    let still = fitted(&decoded, options.fit);
+    let format = write_still(&still, targets.still, options.jpeg_for_opaque)?;
+    let frames = if options.keep_animation && kind == ImageKind::Gif {
+        frame_count(source)?
+    } else {
+        1
+    };
+    let animated = frames > 1;
+    if animated {
+        if options.fit.keeps(decoded.width(), decoded.height()) {
+            copy_animation(source, targets.animation)?;
+        } else {
+            resize_animation(source, targets.animation, options.fit, frames)?;
+        }
+    }
+    Ok(Rendered {
+        width: still.width(),
+        height: still.height(),
+        still: format,
+        animated,
+    })
 }
 
 pub fn process(
@@ -1037,23 +1251,232 @@ mod tests {
         let source = dir.join("wide.jpg");
         std::fs::write(&source, bytes_of(&gradient(900, 300), ImageFormat::Jpeg))
             .expect("source file");
-        let target = dir.join("avatar");
+        let still = dir.join("avatar");
+        let animation = dir.join("avatar_gif");
+        let targets = RenderTargets {
+            still: &still,
+            animation: &animation,
+        };
+        let square = RenderOptions {
+            fit: Fit::Square(256),
+            jpeg_for_opaque: false,
+            keep_animation: true,
+        };
         assert_eq!(
-            avatar(ImageKind::Jpeg, &source, &target, 256).expect("avatar"),
-            (256, 256)
+            render(ImageKind::Jpeg, &source, targets, square).expect("avatar"),
+            Rendered {
+                width: 256,
+                height: 256,
+                still: StillFormat::Png,
+                animated: false,
+            }
         );
-        let written = std::fs::read(&target).expect("avatar bytes");
+        let written = std::fs::read(&still).expect("avatar bytes");
         assert!(written.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(!animation.exists());
         let small = dir.join("small.png");
         std::fs::write(&small, bytes_of(&gradient(40, 64), ImageFormat::Png)).expect("small file");
-        assert_eq!(
-            avatar(ImageKind::Png, &small, &target, 256).expect("small avatar"),
-            (40, 40)
-        );
+        let rendered = render(ImageKind::Png, &small, targets, square).expect("small avatar");
+        assert_eq!((rendered.width, rendered.height), (40, 40));
         std::fs::write(&source, b"not an image").expect("broken file");
         assert!(matches!(
-            avatar(ImageKind::Png, &source, &target, 256),
+            render(ImageKind::Png, &source, targets, square),
             Err(MediaError::Unreadable)
+        ));
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn banners_keep_their_ratio_and_opaque_ones_become_jpeg() {
+        let dir = workspace("banner");
+        let source = dir.join("photo.png");
+        std::fs::write(&source, bytes_of(&gradient(1920, 600), ImageFormat::Png))
+            .expect("source file");
+        let still = dir.join("banner");
+        let animation = dir.join("banner_gif");
+        let options = RenderOptions {
+            fit: Fit::Within(960, 540),
+            jpeg_for_opaque: true,
+            keep_animation: true,
+        };
+        let rendered = render(
+            ImageKind::Png,
+            &source,
+            RenderTargets {
+                still: &still,
+                animation: &animation,
+            },
+            options,
+        )
+        .expect("banner");
+        assert_eq!(
+            rendered,
+            Rendered {
+                width: 960,
+                height: 300,
+                still: StillFormat::Jpeg,
+                animated: false,
+            }
+        );
+        assert_eq!(
+            sniff(&std::fs::read(&still).expect("still"), None),
+            Detected::Image(ImageKind::Jpeg)
+        );
+        assert_eq!(Fit::Within(960, 540).target(400, 1200), (180, 540));
+        assert_eq!(Fit::Within(960, 540).target(10, 10), (10, 10));
+        assert_eq!(Fit::Square(128).target(64, 64), (64, 64));
+        assert!(Fit::Within(128, 128).keeps(100, 20));
+        assert!(!Fit::Square(128).keeps(100, 20));
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    fn animated_gif(path: &Path, width: u32, height: u32, frames: usize) {
+        let mut out = Vec::new();
+        {
+            let mut encoder = GifEncoder::new_with_speed(&mut out, 30);
+            encoder.set_repeat(Repeat::Infinite).expect("repeat");
+            for index in 0..frames {
+                let shade = u8::try_from(index * 60 % 256).expect("shade");
+                let canvas = RgbaImage::from_fn(width, height, |x, _| {
+                    Rgba([shade, (x % 256) as u8, 40, 255])
+                });
+                encoder
+                    .encode_frame(image::Frame::from_parts(
+                        canvas,
+                        0,
+                        0,
+                        image::Delay::from_numer_denom_ms(80, 1),
+                    ))
+                    .expect("frame");
+            }
+        }
+        std::fs::write(path, out).expect("gif file");
+    }
+
+    fn frames_of(path: &Path) -> Vec<(u16, u16, u16)> {
+        let mut options = gif::DecodeOptions::new();
+        options.set_color_output(gif::ColorOutput::Indexed);
+        let mut decoder = options
+            .read_info(BufReader::new(File::open(path).expect("animation")))
+            .expect("decoder");
+        let mut frames = Vec::new();
+        while let Some(frame) = decoder.read_next_frame().expect("frame") {
+            frames.push((frame.width, frame.height, frame.delay));
+        }
+        frames
+    }
+
+    #[test]
+    fn animated_gifs_are_resized_frame_by_frame_and_keep_their_loop() {
+        let dir = workspace("animated");
+        let source = dir.join("dance.gif");
+        animated_gif(&source, 300, 200, 3);
+        let still = dir.join("emoji_png");
+        let animation = dir.join("emoji_gif");
+        let targets = RenderTargets {
+            still: &still,
+            animation: &animation,
+        };
+        let emoji = RenderOptions {
+            fit: Fit::Within(128, 128),
+            jpeg_for_opaque: false,
+            keep_animation: true,
+        };
+        let rendered = render(ImageKind::Gif, &source, targets, emoji).expect("emoji");
+        assert_eq!(
+            rendered,
+            Rendered {
+                width: 128,
+                height: 85,
+                still: StillFormat::Png,
+                animated: true,
+            }
+        );
+        assert_eq!(frames_of(&animation), [(128, 85, 8); 3]);
+        assert_eq!(
+            sniff(&std::fs::read(&still).expect("still"), None),
+            Detected::Image(ImageKind::Png)
+        );
+        let square = RenderOptions {
+            fit: Fit::Square(64),
+            ..emoji
+        };
+        render(ImageKind::Gif, &source, targets, square).expect("square avatar");
+        assert_eq!(frames_of(&animation), [(64, 64, 8); 3]);
+        let small = dir.join("small.gif");
+        animated_gif(&small, 40, 30, 2);
+        let kept = render(ImageKind::Gif, &small, targets, emoji).expect("small emoji");
+        assert!(kept.animated);
+        assert_eq!(frames_of(&animation), [(40, 30, 8); 2]);
+        let frozen = RenderOptions {
+            keep_animation: false,
+            ..emoji
+        };
+        std::fs::remove_file(&animation).expect("reset");
+        assert!(
+            !render(ImageKind::Gif, &small, targets, frozen)
+                .expect("frozen")
+                .animated
+        );
+        assert!(!animation.exists());
+        let single = dir.join("single.gif");
+        animated_gif(&single, 20, 20, 1);
+        assert!(
+            !render(ImageKind::Gif, &single, targets, emoji)
+                .expect("single")
+                .animated
+        );
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn huge_canvases_with_many_tiny_frames_are_refused_before_compositing() {
+        let dir = workspace("canvas");
+        let source = dir.join("sparse.gif");
+        {
+            let palette = [0u8, 0, 0, 255, 255, 255];
+            let mut encoder = gif::Encoder::new(
+                File::create(&source).expect("source file"),
+                4_000,
+                2_500,
+                &palette,
+            )
+            .expect("gif encoder");
+            for index in 0..41u16 {
+                let frame = gif::Frame {
+                    left: index,
+                    top: 0,
+                    width: 1,
+                    height: 1,
+                    delay: 2,
+                    buffer: std::borrow::Cow::Owned(vec![1]),
+                    ..gif::Frame::default()
+                };
+                encoder.write_frame(&frame).expect("frame");
+            }
+        }
+        assert_eq!(frame_count(&source).expect("frames"), 41);
+        let targets = RenderTargets {
+            still: &dir.join("still"),
+            animation: &dir.join("animation"),
+        };
+        let emoji = RenderOptions {
+            fit: Fit::Within(128, 128),
+            jpeg_for_opaque: false,
+            keep_animation: true,
+        };
+        assert!(matches!(
+            render(ImageKind::Gif, &source, targets, emoji),
+            Err(MediaError::TooLarge)
+        ));
+        assert!(composited_budget(4_000, 2_500, 40).is_ok());
+        assert!(matches!(
+            composited_budget(4_000, 2_500, 41),
+            Err(MediaError::TooLarge)
+        ));
+        assert!(matches!(
+            composited_budget(1, 1, GIF_MAX_FRAMES + 1),
+            Err(MediaError::TooLarge)
         ));
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }

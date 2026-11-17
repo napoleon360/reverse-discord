@@ -45,7 +45,39 @@ export type Attachment = {
   height: number | null;
   url: string;
   thumb_url: string | null;
+  duration_ms?: number | null;
+  waveform?: string | null;
 };
+
+export type CustomEmoji = {
+  id: Id;
+  guild_id: Id;
+  name: string;
+  creator_id: Id;
+  animated: boolean;
+  created_at: number;
+};
+
+export type GuildMemberProfile = {
+  guild_id: Id;
+  user_id: Id;
+  nick: string | null;
+  avatar_url: string | null;
+  bio: string | null;
+  accent_color: number | null;
+};
+
+export type GuildProfilePatch = {
+  nick?: string | null;
+  bio?: string | null;
+  accent_color?: number | null;
+};
+
+export type VoiceNote = { durationMs: number; waveform: string };
+
+export const EMOJI_MAX_BYTES = 2 * 1024 * 1024;
+export const BANNER_MAX_BYTES = 10 * 1024 * 1024;
+export const MESSAGE_MAX_CHARS = 4000;
 
 export type DmMessage = {
   id: Id;
@@ -126,7 +158,13 @@ export type SearchResults = {
 
 export type Session = { token: string; user: User };
 
-export type Guild = { id: Id; name: string; owner_id: Id; icon_url?: string | null };
+export type Guild = {
+  id: Id;
+  name: string;
+  owner_id: Id;
+  icon_url?: string | null;
+  banner_url?: string | null;
+};
 
 export type GuildPatch = { name?: string; icon_url?: string | null };
 
@@ -467,7 +505,13 @@ export type BackupReport = {
   created_at: number;
 };
 
-export type ThemeName = "dark" | "light";
+export type ThemeName =
+  | "dark"
+  | "light"
+  | "midnight_obsidian"
+  | "abyssal_cyan"
+  | "crimson_eclipse"
+  | "emerald_forest";
 
 export type UiSettings = {
   theme: ThemeName;
@@ -476,6 +520,7 @@ export type UiSettings = {
   ptt_key: string;
   ptt_release_ms: number;
   vad_threshold: number;
+  accent_color?: number | null;
   updated_at: number | null;
 };
 
@@ -886,12 +931,17 @@ export function uploadFile(
   target: UploadTarget,
   file: File,
   onProgress: (fraction: number) => void,
+  voice: VoiceNote | null = null,
 ): UploadHandle {
   const form = new FormData();
   if ("channelId" in target) {
     form.append("channel_id", idSegment(target.channelId));
   } else {
     form.append("dm_id", idSegment(target.dmId));
+  }
+  if (voice !== null) {
+    form.append("duration_ms", String(Math.max(1, Math.round(voice.durationMs))));
+    form.append("waveform", voice.waveform);
   }
   form.append("file", file, file.name);
   const transfer = new XMLHttpRequest();
@@ -1538,14 +1588,17 @@ export async function exportData(): Promise<Blob> {
   return response.blob();
 }
 
-export async function uploadAvatar(file: File): Promise<User> {
+async function postForm<T>(path: string, fields: Record<string, string>, file: File): Promise<T> {
   const form = new FormData();
+  for (const [name, value] of Object.entries(fields)) {
+    form.append(name, value);
+  }
   form.append("file", file, file.name);
   const headers: Record<string, string> = {};
   if (token) {
     headers["authorization"] = `Bearer ${token}`;
   }
-  const response = await fetch(`${baseUrl}/api/v1/users/@me/avatar`, {
+  const response = await fetch(`${baseUrl}/api/v1${path}`, {
     method: "POST",
     headers,
     body: form,
@@ -1554,11 +1607,76 @@ export async function uploadAvatar(file: File): Promise<User> {
   if (!response.ok) {
     throw toApiError(response.status, text);
   }
-  return JSON.parse(text) as User;
+  return JSON.parse(text) as T;
+}
+
+export function uploadAvatar(file: File): Promise<User> {
+  return postForm<User>("/users/@me/avatar", {}, file);
 }
 
 export function removeAvatar(): Promise<User> {
   return request<User>("DELETE", "/users/@me/avatar");
+}
+
+export function uploadBanner(file: File): Promise<User> {
+  return postForm<User>("/users/@me/banner", {}, file);
+}
+
+export function removeBanner(): Promise<User> {
+  return request<User>("DELETE", "/users/@me/banner");
+}
+
+export type GuildArtwork = "icon" | "banner";
+
+export function uploadGuildArtwork(guildId: Id, kind: GuildArtwork, file: File): Promise<Guild> {
+  return postForm<Guild>(`/guilds/${idSegment(guildId)}/${kind}`, {}, file);
+}
+
+export function removeGuildArtwork(guildId: Id, kind: GuildArtwork): Promise<Guild> {
+  return request<Guild>("DELETE", `/guilds/${idSegment(guildId)}/${kind}`);
+}
+
+export function uploadGuildEmoji(guildId: Id, name: string, file: File): Promise<CustomEmoji> {
+  return postForm<CustomEmoji>(`/guilds/${idSegment(guildId)}/emojis`, { name }, file);
+}
+
+export function deleteGuildEmoji(guildId: Id, emojiId: Id): Promise<void> {
+  return request<void>("DELETE", `/guilds/${idSegment(guildId)}/emojis/${idSegment(emojiId)}`);
+}
+
+export function emojiUrl(emojiId: Id, animated: boolean): string {
+  return `${baseUrl}/api/v1/emojis/${idSegment(emojiId)}.${animated ? "gif" : "png"}`;
+}
+
+export function listMemberProfiles(guildId: Id): Promise<GuildMemberProfile[]> {
+  return request<GuildMemberProfile[]>("GET", `/guilds/${idSegment(guildId)}/member-profiles`);
+}
+
+export function myGuildProfile(guildId: Id): Promise<GuildMemberProfile> {
+  return request<GuildMemberProfile>("GET", `/guilds/${idSegment(guildId)}/members/@me`);
+}
+
+export function updateGuildProfile(
+  guildId: Id,
+  patch: GuildProfilePatch,
+): Promise<GuildMemberProfile> {
+  return request<GuildMemberProfile>("PATCH", `/guilds/${idSegment(guildId)}/members/@me`, patch);
+}
+
+export function uploadGuildAvatar(guildId: Id, file: File): Promise<GuildMemberProfile> {
+  return postForm<GuildMemberProfile>(`/guilds/${idSegment(guildId)}/members/@me/avatar`, {}, file);
+}
+
+export function removeGuildAvatar(guildId: Id): Promise<GuildMemberProfile> {
+  return request<GuildMemberProfile>("DELETE", `/guilds/${idSegment(guildId)}/members/@me/avatar`);
+}
+
+export function animatedAvatarUrl(url: string | null): string | null {
+  if (url === null) {
+    return null;
+  }
+  const name = url.slice(url.lastIndexOf("/") + 1);
+  return name.startsWith("a_") && url.includes("/api/v1/avatars/") ? `${url}_gif` : null;
 }
 
 export function adminOverview(): Promise<AdminOverview> {

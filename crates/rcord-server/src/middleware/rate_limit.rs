@@ -18,6 +18,7 @@ const REQUEST_BURST: f64 = 120.0;
 const REQUEST_REFILL_PER_SEC: f64 = 20.0;
 const EXEMPT_PATHS: [&str; 1] = ["/health"];
 const API_PREFIX: &str = "/api/v1/";
+const PUBLIC_MEDIA_PREFIXES: [&str; 2] = ["/api/v1/avatars/", "/api/v1/emojis/"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tier {
@@ -46,6 +47,18 @@ pub const UPLOAD_TIER: Tier = Tier {
     burst: 60.0,
     refill_per_sec: 0.2,
 };
+pub const MEDIA_TIER: Tier = Tier {
+    name: "media",
+    burst: 600.0,
+    refill_per_sec: 60.0,
+};
+
+pub fn is_public_media(method: &Method, path: &str) -> bool {
+    (method == Method::GET || method == Method::HEAD)
+        && PUBLIC_MEDIA_PREFIXES
+            .iter()
+            .any(|prefix| path.starts_with(prefix))
+}
 
 struct Window {
     started: Instant,
@@ -211,7 +224,9 @@ pub fn tier_of(method: &Method, path: &str) -> Option<Tier> {
         ["auth", "login"] | ["auth", "totp", _] => Some(LOGIN_TIER),
         ["auth", "register"] => Some(REGISTER_TIER),
         ["channels", _, "messages"] | ["dms", _, "messages"] => Some(SEND_TIER),
-        ["uploads"] | ["users", "@me", "avatar"] => Some(UPLOAD_TIER),
+        ["uploads"] | ["users", "@me", "avatar" | "banner"] => Some(UPLOAD_TIER),
+        ["guilds", _, "icon" | "banner" | "emojis"] => Some(UPLOAD_TIER),
+        ["guilds", _, "members", "@me", "avatar"] => Some(UPLOAD_TIER),
         _ => None,
     }
 }
@@ -236,10 +251,18 @@ pub async fn limit_requests(
         return next.run(req).await;
     }
     let key = client_key(client);
-    if let Err(retry_after) = state
-        .rate_limiter
-        .take(&key, REQUEST_BURST, REQUEST_REFILL_PER_SEC)
-    {
+    let general = if is_public_media(req.method(), req.uri().path()) {
+        state.rate_limiter.take(
+            &format!("{}:{key}", MEDIA_TIER.name),
+            MEDIA_TIER.burst,
+            MEDIA_TIER.refill_per_sec,
+        )
+    } else {
+        state
+            .rate_limiter
+            .take(&key, REQUEST_BURST, REQUEST_REFILL_PER_SEC)
+    };
+    if let Err(retry_after) = general {
         return limited(retry_after);
     }
     if let Some(tier) = tier_of(req.method(), req.uri().path()) {
@@ -430,6 +453,32 @@ mod tests {
             tier_of(&post, "/api/v1/users/@me/avatar"),
             Some(UPLOAD_TIER)
         );
+        for route in [
+            "/api/v1/users/@me/banner",
+            "/api/v1/guilds/4/icon",
+            "/api/v1/guilds/4/banner",
+            "/api/v1/guilds/4/emojis",
+            "/api/v1/guilds/4/members/@me/avatar",
+        ] {
+            assert_eq!(tier_of(&post, route), Some(UPLOAD_TIER), "{route}");
+        }
+        assert_eq!(tier_of(&post, "/api/v1/guilds/4/sounds"), None);
+        assert!(is_public_media(&Method::GET, "/api/v1/emojis/12.gif"));
+        assert!(is_public_media(&Method::HEAD, "/api/v1/avatars/a_1_ff"));
+        assert!(!is_public_media(&post, "/api/v1/avatars/a_1_ff"));
+        assert!(!is_public_media(&Method::GET, "/api/v1/guilds/4/emojis"));
+        let limiter = RateLimiter::default();
+        let start = Instant::now();
+        for _ in 0..=REQUEST_BURST as usize {
+            assert!(limiter
+                .take_at(
+                    "media:ip:198.51.100.9",
+                    MEDIA_TIER.burst,
+                    MEDIA_TIER.refill_per_sec,
+                    start
+                )
+                .is_ok());
+        }
         assert_eq!(
             tier_of(&post, "/api/v1/channels/5/messages/bulk-delete"),
             None

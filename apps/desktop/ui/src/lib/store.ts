@@ -14,11 +14,14 @@ import type {
   ChannelKind,
   ChannelOverwrite,
   ChannelPatch,
+  CustomEmoji,
   DmChannel,
   DmMessage,
   Guild,
   GuildBan,
+  GuildMemberProfile,
   GuildPatch,
+  GuildProfilePatch,
   Id,
   InstanceInfo,
   InstanceInvite,
@@ -40,6 +43,7 @@ import type {
   Report,
   ReportStatus,
   Role,
+  ThemeName,
   RoleSpec,
   SearchHit,
   SearchSort,
@@ -48,6 +52,7 @@ import type {
   TotpSetup,
   UploadTarget,
   User,
+  VoiceNote,
   UserSettings,
   UserSettingsPatch,
 } from "./api";
@@ -55,7 +60,8 @@ import { appearance, isFontScale, setAppearance } from "./appearance";
 import { compactCode, compareIds, displayName, formatBytes, latestId } from "./format";
 import { GatewayConnection } from "./gateway";
 import type { GatewayStatus } from "./gateway";
-import { plainExcerpt, readableText, tokenizeMentions } from "./markdown";
+import { customToken, findCustom, usableEmojis } from "./emoji";
+import { plainExcerpt, readableText, tokenizeEmojis, tokenizeMentions } from "./markdown";
 import type {
   MarkdownContext,
   MentionDirectory,
@@ -343,6 +349,7 @@ type GuildView = Pick<
   | "members"
   | "roles"
   | "memberRoles"
+  | "memberProfiles"
   | "activeChannelId"
   | "voiceChannelId"
   | "messages"
@@ -407,6 +414,8 @@ export type AppState = {
   members: User[];
   roles: Role[];
   memberRoles: Record<Id, Id[]>;
+  memberProfiles: Record<Id, GuildMemberProfile>;
+  emojis: Record<Id, CustomEmoji[]>;
   channelPermissions: number;
   replyTo: Message | null;
   pinsOpen: boolean;
@@ -554,6 +563,7 @@ function emptyGuildView(): GuildView {
     members: [],
     roles: [],
     memberRoles: {},
+    memberProfiles: {},
     voiceChannelId: null,
     pinsOpen: false,
     search: closedSearch(),
@@ -674,6 +684,8 @@ function initialState(): AppState {
     members: [],
     roles: [],
     memberRoles: {},
+    memberProfiles: {},
+    emojis: {},
     channelPermissions: 0,
     replyTo: null,
     pinsOpen: false,
@@ -1399,7 +1411,75 @@ function readGuild(entry: unknown): Guild | null {
   if (payload === null || id === null || name === null || ownerId === null) {
     return null;
   }
-  return { id, name, owner_id: ownerId, icon_url: text(payload.icon_url) };
+  return {
+    id,
+    name,
+    owner_id: ownerId,
+    icon_url: text(payload.icon_url),
+    banner_url: text(payload.banner_url),
+  };
+}
+
+function readEmoji(entry: unknown): CustomEmoji | null {
+  const payload = record(entry);
+  const id = text(payload?.id);
+  const guildId = text(payload?.guild_id);
+  const name = text(payload?.name);
+  if (payload === null || id === null || guildId === null || name === null) {
+    return null;
+  }
+  return {
+    id,
+    guild_id: guildId,
+    name,
+    creator_id: text(payload.creator_id) ?? "0",
+    animated: payload.animated === true,
+    created_at: count(payload.created_at),
+  };
+}
+
+function readEmojis(value: unknown): CustomEmoji[] {
+  return entries(value).flatMap((entry) => {
+    const emoji = readEmoji(entry);
+    return emoji === null ? [] : [emoji];
+  });
+}
+
+function groupEmojis(listed: CustomEmoji[]): Record<Id, CustomEmoji[]> {
+  const grouped: Record<Id, CustomEmoji[]> = {};
+  for (const emoji of listed) {
+    (grouped[emoji.guild_id] ??= []).push(emoji);
+  }
+  return grouped;
+}
+
+function readMemberProfile(entry: unknown): GuildMemberProfile | null {
+  const payload = record(entry);
+  const guildId = text(payload?.guild_id);
+  const userId = text(payload?.user_id);
+  if (payload === null || guildId === null || userId === null) {
+    return null;
+  }
+  const accent = payload.accent_color;
+  return {
+    guild_id: guildId,
+    user_id: userId,
+    nick: text(payload.nick),
+    avatar_url: text(payload.avatar_url),
+    bio: text(payload.bio),
+    accent_color:
+      typeof accent === "number" && Number.isInteger(accent) && accent >= 0 && accent <= 0xffffff
+        ? accent
+        : null,
+  };
+}
+
+function indexProfiles(listed: GuildMemberProfile[]): Record<Id, GuildMemberProfile> {
+  const indexed: Record<Id, GuildMemberProfile> = {};
+  for (const profile of listed) {
+    indexed[profile.user_id] = profile;
+  }
+  return indexed;
 }
 
 function readRole(payload: Record<string, unknown>): Role | null {
@@ -1480,6 +1560,8 @@ function readAttachment(entry: unknown): Attachment | null {
     height: dimension(payload.height),
     url,
     thumb_url: text(payload.thumb_url),
+    duration_ms: dimension(payload.duration_ms),
+    waveform: text(payload.waveform),
   };
 }
 
@@ -2115,7 +2197,11 @@ function showSettings(settings: UserSettings): void {
   const before = get(app).settings;
   app.update((state) => ({ ...state, settings, settingsClock: nowSeconds() }));
   const scale = settings.ui.font_scale;
-  setAppearance({ theme: settings.ui.theme, fontScale: isFontScale(scale) ? scale : undefined });
+  setAppearance({
+    theme: settings.ui.theme,
+    fontScale: isFontScale(scale) ? scale : undefined,
+    accent: settings.ui.accent_color ?? null,
+  });
   if (!settings.ui.ptt_enabled || settings.ui.ptt_key !== before.ui.ptt_key) {
     pushToTalk?.release();
   }
@@ -2133,9 +2219,15 @@ function receiveSettings(settings: UserSettings | null, fromReady: boolean): voi
   }
   if (fromReady && settings.ui.updated_at === null) {
     const local = get(appearance);
-    if (local.theme !== DEFAULT_UI.theme || local.fontScale !== DEFAULT_UI.font_scale) {
+    if (
+      local.theme !== DEFAULT_UI.theme ||
+      local.fontScale !== DEFAULT_UI.font_scale ||
+      local.accent !== null
+    ) {
       app.update((state) => ({ ...state, settings }));
-      updateSettings({ ui: { theme: local.theme, font_scale: local.fontScale } });
+      updateSettings({
+        ui: { theme: local.theme, font_scale: local.fontScale, accent_color: local.accent },
+      });
       return;
     }
   }
@@ -2287,17 +2379,25 @@ export function setSuppressEveryone(
   changeNotification(scope, scopeId, { suppress_everyone: suppress });
 }
 
-export function chooseAppearance(change: { theme?: "dark" | "light"; fontScale?: number }): void {
+export function chooseAppearance(change: {
+  theme?: ThemeName;
+  fontScale?: number;
+  accent?: number | null;
+}): void {
   if (get(app).user === null) {
     setAppearance({
       theme: change.theme,
       fontScale: isFontScale(change.fontScale) ? change.fontScale : undefined,
+      accent: change.accent,
     });
     return;
   }
   const ui: api.UiSettingsPatch = {};
   if (change.theme !== undefined && change.theme !== get(app).settings.ui.theme) {
     ui.theme = change.theme;
+  }
+  if (change.accent !== undefined && change.accent !== (get(app).settings.ui.accent_color ?? null)) {
+    ui.accent_color = change.accent;
   }
   if (
     isFontScale(change.fontScale) &&
@@ -2341,6 +2441,7 @@ function applyReady(payload: Record<string, unknown>): void {
     const channel = readChannel(record(entry) ?? {});
     return channel === null || channel.kind !== "text" ? [] : [paletteChannel(channel)];
   });
+  const emojis = groupEmojis(readEmojis(payload.emojis));
   app.update((state) => {
     const merged = { ...presences };
     for (const relation of state.relationships) {
@@ -2362,6 +2463,7 @@ function applyReady(payload: Record<string, unknown>): void {
       isInstanceAdmin,
       selfStatus: chosen,
       channelIndex,
+      emojis,
     };
   });
   if (pendingPresence !== null && gateway?.sendPresence(pendingPresence)) {
@@ -3597,6 +3699,28 @@ function replaceGuild(guild: Guild): void {
   }));
 }
 
+function applyGuildEmojis(guildId: Id, listed: CustomEmoji[]): void {
+  app.update((state) => ({
+    ...state,
+    emojis: { ...state.emojis, [guildId]: listed.filter((emoji) => emoji.guild_id === guildId) },
+  }));
+}
+
+function applyMemberProfile(profile: GuildMemberProfile | null): void {
+  if (profile === null) {
+    return;
+  }
+  app.update((state) => {
+    if (state.activeGuildId !== profile.guild_id) {
+      return state;
+    }
+    return {
+      ...state,
+      memberProfiles: { ...state.memberProfiles, [profile.user_id]: profile },
+    };
+  });
+}
+
 function forgetGuild(guildId: Id): void {
   const before = get(app);
   const known = before.guilds.some((guild) => guild.id === guildId);
@@ -3619,11 +3743,14 @@ function forgetGuild(guildId: Id): void {
         readStates[conversationId] = mark;
       }
     }
+    const emojis = { ...state.emojis };
+    delete emojis[guildId];
     const next = {
       ...state,
       guilds: state.guilds.filter((guild) => guild.id !== guildId),
       voiceStates,
       readStates,
+      emojis,
       voice: state.voice.guildId === guildId ? idleVoice() : state.voice,
     };
     return state.activeGuildId === guildId
@@ -3676,11 +3803,14 @@ function applyMemberRemove(payload: Record<string, unknown>): void {
     delete memberRoles[userId];
     const timeouts = { ...state.timeouts };
     delete timeouts[userId];
+    const memberProfiles = { ...state.memberProfiles };
+    delete memberProfiles[userId];
     const departed = state.members.find((member) => member.id === userId);
     return {
       ...state,
       members: state.members.filter((member) => member.id !== userId),
       memberRoles,
+      memberProfiles,
       timeouts,
       directory: departed ? { ...state.directory, [userId]: departed } : state.directory,
     };
@@ -3909,6 +4039,13 @@ function applyDispatch(event: string, data: unknown): void {
     applyMemberRemove(payload);
   } else if (event === "GUILD_MEMBER_UPDATE") {
     applyMemberUpdate(payload);
+  } else if (event === "GUILD_MEMBER_PROFILE_UPDATE") {
+    applyMemberProfile(readMemberProfile(payload));
+  } else if (event === "GUILD_EMOJIS_UPDATE") {
+    const guildId = text(payload.guild_id);
+    if (guildId !== null) {
+      applyGuildEmojis(guildId, readEmojis(payload.emojis));
+    }
   } else if (event === "GUILD_BAN_ADD" || event === "GUILD_BAN_REMOVE") {
     applyBanChange(payload, event === "GUILD_BAN_ADD");
   } else if (event === "AUDIT_LOG_ENTRY_CREATE") {
@@ -3998,6 +4135,9 @@ function applyDispatch(event: string, data: unknown): void {
       }
     }
     const speakers = readVoiceStates(payload.voice_states);
+    if (Array.isArray(payload.emojis)) {
+      applyGuildEmojis(guild.id, readEmojis(payload.emojis));
+    }
     app.update((state) => {
       const presences = { ...state.presences, ...joined };
       const voiceStates: Record<Id, VoicePresence> = {};
@@ -4131,12 +4271,13 @@ function indexTimeouts(listed: api.MemberTimeout[]): Record<Id, number> {
 }
 
 async function syncGuild(guildId: Id, preferredChannelId: Id | null): Promise<void> {
-  const [channels, members, roles, memberRoles, timeouts] = await Promise.all([
+  const [channels, members, roles, memberRoles, timeouts, profiles] = await Promise.all([
     api.listChannels(guildId),
     api.listMembers(guildId),
     api.listRoles(guildId),
     api.listMemberRoles(guildId),
     api.listTimeouts(guildId),
+    api.listMemberProfiles(guildId),
   ]);
   indexChannels(guildId, channels);
   if (get(app).activeGuildId !== guildId) {
@@ -4149,6 +4290,12 @@ async function syncGuild(guildId: Id, preferredChannelId: Id | null): Promise<vo
     members: sortMembers(members),
     roles: sortRoles(roles),
     memberRoles: indexMemberRoles(memberRoles),
+    memberProfiles: indexProfiles(
+      profiles.flatMap((entry) => {
+        const profile = readMemberProfile(entry);
+        return profile === null ? [] : [profile];
+      }),
+    ),
     timeouts: indexTimeouts(timeouts),
     voiceChannelId: ordered.some((channel) => channel.id === state.voiceChannelId)
       ? state.voiceChannelId
@@ -4981,6 +5128,7 @@ export function startUpload(
   target: UploadTarget,
   file: File,
   onProgress: (fraction: number) => void,
+  voice: VoiceNote | null = null,
 ): UploadTask {
   const refused = (error: string): UploadTask => ({
     done: Promise.resolve({ attachment: null, error }),
@@ -4994,7 +5142,7 @@ export function startUpload(
   }
   let handle: api.UploadHandle;
   try {
-    handle = api.uploadFile(target, file, onProgress);
+    handle = api.uploadFile(target, file, onProgress, voice);
   } catch (failure) {
     return refused(describe(failure));
   }
@@ -5359,9 +5507,20 @@ export async function postMessage(content: string, attachmentIds: Id[] = []): Pr
   return true;
 }
 
+function withEmojiTokens(state: AppState, text: string): string {
+  const groups = usableEmojis(state.emojis, state.guilds, state.activeGuildId);
+  return tokenizeEmojis(text, (name) => {
+    const found = findCustom(groups, name);
+    return found === null ? null : customToken(found);
+  });
+}
+
 export async function reviseMessage(messageId: Id, content: string): Promise<boolean> {
   const target = findMessage(get(app), messageId);
-  const body = tokenizeMentions(content.trim(), mentionDirectory(get(app)));
+  const body = tokenizeMentions(
+    withEmojiTokens(get(app), content.trim()),
+    mentionDirectory(get(app)),
+  );
   if (target === null || (body === "" && (target.attachments ?? []).length === 0)) {
     return false;
   }
@@ -5696,7 +5855,10 @@ export async function postDirectMessage(
 
 export async function reviseDirectMessage(messageId: Id, content: string): Promise<boolean> {
   const target = findDmMessage(get(app), messageId);
-  const body = tokenizeMentions(content.trim(), dmMentionDirectory(get(app)));
+  const body = tokenizeMentions(
+    withEmojiTokens(get(app), content.trim()),
+    dmMentionDirectory(get(app)),
+  );
   if (target === null || (body === "" && (target.attachments ?? []).length === 0)) {
     return false;
   }
@@ -7105,6 +7267,133 @@ export async function changeAvatar(file: File): Promise<Attempt<User>> {
   });
   if (outcome.ok) {
     applyOwnUser(outcome.value);
+  }
+  return outcome;
+}
+
+export async function changeBanner(file: File | null): Promise<Attempt<User>> {
+  if (file !== null && file.size > api.BANNER_MAX_BYTES) {
+    return { ok: false, error: "Image trop volumineuse (10 Mio au maximum)" };
+  }
+  const outcome = await attempt(
+    () => (file === null ? api.removeBanner() : api.uploadBanner(file)),
+    {
+      400: "Image refusée : envoyez une image PNG, JPEG, GIF ou WebP valide",
+      413: "Image trop volumineuse (10 Mio au maximum)",
+      429: "Trop de changements d'image, réessayez plus tard",
+    },
+  );
+  if (outcome.ok) {
+    applyOwnUser(outcome.value);
+  }
+  return outcome;
+}
+
+export async function changeGuildArtwork(
+  guildId: Id,
+  kind: api.GuildArtwork,
+  file: File | null,
+): Promise<Attempt<Guild>> {
+  const ceiling = kind === "icon" ? AVATAR_MAX_BYTES : api.BANNER_MAX_BYTES;
+  if (file !== null && file.size > ceiling) {
+    return { ok: false, error: `Image trop volumineuse (${formatBytes(ceiling)} au maximum)` };
+  }
+  const outcome = await attempt(
+    () =>
+      file === null
+        ? api.removeGuildArtwork(guildId, kind)
+        : api.uploadGuildArtwork(guildId, kind, file),
+    {
+      400: "Image refusée : envoyez une image PNG, JPEG, GIF ou WebP valide",
+      403: "Il faut la permission « Gérer le serveur »",
+      413: "Image trop volumineuse",
+      429: "Trop de changements d'image, réessayez plus tard",
+    },
+  );
+  if (outcome.ok) {
+    replaceGuild(outcome.value);
+  }
+  return outcome;
+}
+
+export async function addGuildEmoji(
+  guildId: Id,
+  name: string,
+  file: File,
+): Promise<Attempt<CustomEmoji>> {
+  if (file.size > api.EMOJI_MAX_BYTES) {
+    return { ok: false, error: "Image trop volumineuse (2 Mio au maximum)" };
+  }
+  const outcome = await attempt(() => api.uploadGuildEmoji(guildId, name, file), {
+    400: "Emoji refusé : nom de 2 à 32 lettres, chiffres ou « _ », image PNG, WebP ou GIF, nom libre sur ce serveur",
+    403: "Il faut la permission « Gérer le serveur »",
+    413: "Image trop volumineuse (2 Mio au maximum)",
+    429: "Trop de changements d'emojis, réessayez plus tard",
+  });
+  if (outcome.ok) {
+    const added = outcome.value;
+    app.update((state) => {
+      const current = (state.emojis[guildId] ?? []).filter((emoji) => emoji.id !== added.id);
+      return { ...state, emojis: { ...state.emojis, [guildId]: [...current, added] } };
+    });
+  }
+  return outcome;
+}
+
+export async function removeGuildEmoji(guildId: Id, emojiId: Id): Promise<Attempt<void>> {
+  const outcome = await attempt(() => api.deleteGuildEmoji(guildId, emojiId), {
+    403: "Seul l'auteur de l'emoji ou un gestionnaire du serveur peut le supprimer",
+    404: "Emoji introuvable",
+    429: "Trop de changements d'emojis, réessayez plus tard",
+  });
+  if (outcome.ok) {
+    app.update((state) => ({
+      ...state,
+      emojis: {
+        ...state.emojis,
+        [guildId]: (state.emojis[guildId] ?? []).filter((emoji) => emoji.id !== emojiId),
+      },
+    }));
+  }
+  return outcome;
+}
+
+export function fetchGuildProfile(guildId: Id): Promise<Attempt<GuildMemberProfile>> {
+  return attempt(() => api.myGuildProfile(guildId), { 404: "Vous n'êtes pas membre de ce serveur" });
+}
+
+export async function saveGuildProfile(
+  guildId: Id,
+  patch: GuildProfilePatch,
+): Promise<Attempt<GuildMemberProfile>> {
+  const outcome = await attempt(() => api.updateGuildProfile(guildId, patch), {
+    400: "Profil refusé : surnom de 32 caractères et biographie de 190 caractères au plus",
+    404: "Vous n'êtes pas membre de ce serveur",
+    429: "Trop de modifications, réessayez dans un instant",
+  });
+  if (outcome.ok) {
+    applyMemberProfile(outcome.value);
+  }
+  return outcome;
+}
+
+export async function changeGuildAvatar(
+  guildId: Id,
+  file: File | null,
+): Promise<Attempt<GuildMemberProfile>> {
+  if (file !== null && file.size > AVATAR_MAX_BYTES) {
+    return { ok: false, error: "Image trop volumineuse (8 Mio au maximum)" };
+  }
+  const outcome = await attempt(
+    () => (file === null ? api.removeGuildAvatar(guildId) : api.uploadGuildAvatar(guildId, file)),
+    {
+      400: "Image refusée : envoyez une image PNG, JPEG, GIF ou WebP valide",
+      413: "Image trop volumineuse (8 Mio au maximum)",
+      429: "Trop de changements d'image, réessayez plus tard",
+    },
+  );
+  if (outcome.ok) {
+    applyMemberProfile(outcome.value);
   }
   return outcome;
 }

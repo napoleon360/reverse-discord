@@ -1,3 +1,4 @@
+use super::emojis::{stored_reaction, usable_reaction};
 use super::messages::{channel_message, hydrate};
 use super::moderation::require_not_timed_out;
 use super::roles::channel_access;
@@ -29,16 +30,6 @@ pub(super) fn valid_emoji(emoji: &str) -> bool {
         && emoji.len() <= EMOJI_MAX_BYTES
         && emoji.chars().all(|c| !c.is_control() && !c.is_whitespace())
         && !emoji.is_ascii()
-}
-
-pub(super) fn require_emoji(emoji: &str) -> AppResult<()> {
-    if valid_emoji(emoji) {
-        Ok(())
-    } else {
-        Err(AppError::BadRequest(
-            "emoji must be a single emoji of at most 32 bytes".into(),
-        ))
-    }
 }
 
 pub(super) fn throttle_reactions(state: &AppState, user_id: UserId) -> AppResult<()> {
@@ -116,12 +107,13 @@ pub async fn add(
     user: AuthUser,
     Path((channel_id, message_id, emoji)): Path<(u64, u64, String)>,
 ) -> AppResult<Json<Vec<ReactionSummary>>> {
-    require_emoji(&emoji)?;
+    stored_reaction(&emoji)?;
     throttle_reactions(&state, user.id)?;
     let access = channel_access(&state, channel_id, user.id).await?;
     access.require(Permissions::ADD_REACTIONS)?;
     require_not_timed_out(&state, access.channel.guild_id, user.id).await?;
     let message = channel_message(&state, &access.channel, message_id).await?;
+    let emoji = usable_reaction(&state, user.id, &emoji).await?;
     match reactions::add(&state.db.pool, Board::Channel, message.id, user.id, &emoji).await? {
         AddOutcome::Added => {
             let payload = ReactionEvent {
@@ -149,9 +141,7 @@ pub async fn remove(
     user: AuthUser,
     Path((channel_id, message_id, emoji)): Path<(u64, u64, String)>,
 ) -> AppResult<Json<Vec<ReactionSummary>>> {
-    if !valid_emoji(&emoji) {
-        return Err(AppError::NotFound);
-    }
+    let emoji = stored_reaction(&emoji).map_err(|_| AppError::NotFound)?;
     throttle_reactions(&state, user.id)?;
     let access = channel_access(&state, channel_id, user.id).await?;
     let message = channel_message(&state, &access.channel, message_id).await?;
@@ -179,9 +169,7 @@ pub async fn users(
     user: AuthUser,
     Path((channel_id, message_id, emoji)): Path<(u64, u64, String)>,
 ) -> AppResult<Json<ReactionUsers>> {
-    if !valid_emoji(&emoji) {
-        return Err(AppError::NotFound);
-    }
+    let emoji = stored_reaction(&emoji).map_err(|_| AppError::NotFound)?;
     throttle_reactions(&state, user.id)?;
     let access = channel_access(&state, channel_id, user.id).await?;
     let message = channel_message(&state, &access.channel, message_id).await?;
@@ -271,9 +259,9 @@ mod tests {
         assert!(!valid_emoji("👍 👍"));
         assert!(!valid_emoji("👍\n"));
         assert!(!valid_emoji(&"👍".repeat(9)));
-        assert!(require_emoji("🎉").is_ok());
+        assert!(stored_reaction("🎉").is_ok());
         assert!(matches!(
-            require_emoji("party"),
+            stored_reaction("party"),
             Err(AppError::BadRequest(_))
         ));
     }

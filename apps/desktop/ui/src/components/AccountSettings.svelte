@@ -2,17 +2,20 @@
   import { focusTrap } from "../lib/a11y";
   import { onMount, untrack } from "svelte";
   import { accentColor, avatarSource, displayName, formatBytes, initials } from "../lib/format";
+  import { BANNER_MAX_BYTES } from "../lib/api";
+  import { hexOf, parseHex } from "../lib/accent";
   import {
     AVATAR_MAX_BYTES,
     app,
     changeAvatar,
+    changeBanner,
     changePassword,
     chooseAppearance,
     clearAvatar,
     deleteOwnAccount,
     loadAccount,
   } from "../lib/store";
-  import { FONT_SCALES, appearance } from "../lib/appearance";
+  import { FONT_SCALES, THEMES, THEME_LABELS, appearance } from "../lib/appearance";
   import type { FontScale, Theme } from "../lib/appearance";
   import Icon from "./Icon.svelte";
   import NotificationControls from "./NotificationControls.svelte";
@@ -24,9 +27,19 @@
   type Tab = "account" | "security" | "appearance" | "notifications" | "voice";
 
   const TABS: readonly Tab[] = ["account", "security", "appearance", "notifications", "voice"];
-  const THEME_CHOICES: ReadonlyArray<{ id: Theme; label: string }> = [
-    { id: "dark", label: "Sombre" },
-    { id: "light", label: "Clair" },
+  const THEME_CHOICES: ReadonlyArray<{ id: Theme; label: string }> = THEMES.map((id) => ({
+    id,
+    label: THEME_LABELS[id],
+  }));
+  const ACCENT_PRESETS: readonly string[] = [
+    "#6366f1",
+    "#8b5cf6",
+    "#ec4899",
+    "#f43f5e",
+    "#f97316",
+    "#eab308",
+    "#10b981",
+    "#06b6d4",
   ];
   const PASSWORD_MIN = 8;
   const PASSWORD_MAX = 128;
@@ -37,6 +50,8 @@
   let loadError = $state<string | null>(null);
   let avatarBusy = $state(false);
   let avatarError = $state<string | null>(null);
+  let bannerError = $state<string | null>(null);
+  let accentDraft = $state<string | null>(null);
   let currentPassword = $state("");
   let newPassword = $state("");
   let passwordBusy = $state(false);
@@ -60,6 +75,10 @@
   const account = $derived($app.account);
   const name = $derived(displayName(user));
   const picture = $derived(avatarSource(user?.avatar_url));
+  const bannerPicture = $derived(avatarSource(user?.banner_url));
+  const accentValue = $derived(
+    accentDraft ?? ($appearance.accent === null ? "#6366f1" : hexOf($appearance.accent)),
+  );
   const usage = $derived.by((): string => {
     if (account === null) {
       return loadError === null ? "Chargement…" : "Indisponible";
@@ -122,6 +141,44 @@
 
   function pickFontScale(fontScale: FontScale): void {
     chooseAppearance({ fontScale });
+  }
+
+  function pickAccent(raw: string): void {
+    const value = parseHex(raw);
+    accentDraft = null;
+    if (value !== null) {
+      chooseAppearance({ accent: value });
+    }
+  }
+
+  function resetAccent(): void {
+    accentDraft = null;
+    chooseAppearance({ accent: null });
+  }
+
+  async function pickBanner(event: Event): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0] ?? null;
+    input.value = "";
+    if (file === null || avatarBusy) {
+      return;
+    }
+    avatarBusy = true;
+    bannerError = null;
+    const outcome = await changeBanner(file);
+    avatarBusy = false;
+    bannerError = outcome.ok ? null : outcome.error;
+  }
+
+  async function dropBanner(): Promise<void> {
+    if (avatarBusy) {
+      return;
+    }
+    avatarBusy = true;
+    bannerError = null;
+    const outcome = await changeBanner(null);
+    avatarBusy = false;
+    bannerError = outcome.ok ? null : outcome.error;
   }
 
   async function pickAvatar(event: Event): Promise<void> {
@@ -367,13 +424,45 @@
               {/if}
             </div>
             <p class="ui-hint">
-              PNG, JPEG, GIF ou WebP, {formatBytes(AVATAR_MAX_BYTES)} au maximum. L'image est recadrée au
-              carré (256 × 256).
+              PNG, JPEG, GIF (animé) ou WebP, {formatBytes(AVATAR_MAX_BYTES)} au maximum. L'image est
+              recadrée au carré (256 × 256) ; un GIF animé s'anime au survol et quand vous parlez.
             </p>
           </div>
         </div>
         {#if avatarError}
           <p class="ui-alert danger" role="alert" data-testid="avatar-error">{avatarError}</p>
+        {/if}
+      </fieldset>
+
+      <fieldset class="ui-section" disabled={avatarBusy}>
+        <legend>Bannière</legend>
+        <span
+          class="banner-preview"
+          style:background-image={bannerPicture === null ? undefined : `url("${bannerPicture}")`}
+          data-testid="banner-preview"
+        ></span>
+        <div class="ui-actions">
+          <label class="button-primary file">
+            <Icon name="upload" size={16} />
+            {avatarBusy ? "Envoi…" : "Choisir une bannière"}
+            <input
+              type="file"
+              accept={IMAGE_TYPES}
+              data-testid="banner-upload"
+              onchange={(event) => void pickBanner(event)}
+            />
+          </label>
+          {#if bannerPicture}
+            <button type="button" class="button-quiet" data-testid="banner-remove" onclick={() => void dropBanner()}>
+              Retirer la bannière
+            </button>
+          {/if}
+        </div>
+        <p class="ui-hint">
+          PNG, JPEG, WebP ou GIF animé, {formatBytes(BANNER_MAX_BYTES)} au maximum, réduite à 960 × 540.
+        </p>
+        {#if bannerError}
+          <p class="ui-alert danger" role="alert">{bannerError}</p>
         {/if}
       </fieldset>
 
@@ -527,6 +616,46 @@
         </div>
       </fieldset>
       <fieldset class="ui-section">
+        <legend>Couleur d'accentuation</legend>
+        <div class="choices">
+          {#each ACCENT_PRESETS as preset (preset)}
+            <button
+              type="button"
+              class="accent-swatch"
+              class:chosen={$appearance.accent !== null && hexOf($appearance.accent) === preset}
+              style:background-color={preset}
+              aria-label={`Accent ${preset}`}
+              aria-pressed={$appearance.accent !== null && hexOf($appearance.accent) === preset}
+              onclick={() => pickAccent(preset)}
+            ></button>
+          {/each}
+          <label class="ui-choice">
+            <input
+              class="accent-input"
+              type="color"
+              value={accentValue}
+              data-testid="accent-color"
+              oninput={(event) => (accentDraft = (event.currentTarget as HTMLInputElement).value)}
+              onchange={(event) => pickAccent((event.currentTarget as HTMLInputElement).value)}
+            />
+            Personnalisée
+          </label>
+          <button
+            type="button"
+            class="button-quiet"
+            disabled={$appearance.accent === null}
+            data-testid="accent-reset"
+            onclick={resetAccent}
+          >
+            Couleur du thème
+          </button>
+        </div>
+        <p class="ui-hint">
+          Les textes et boutons accentués gardent un contraste d'au moins 4,5:1 : la teinte est
+          éclaircie ou foncée au besoin.
+        </p>
+      </fieldset>
+      <fieldset class="ui-section">
         <legend>Taille du texte</legend>
         <div class="choices">
           {#each FONT_SCALES as scale (scale)}
@@ -545,8 +674,8 @@
         </div>
       </fieldset>
       <p class="ui-hint">
-        Le thème et la taille du texte s'appliquent aussitôt à toute l'interface et sont enregistrés
-        sur le serveur pour toutes vos sessions.
+        Le thème, l'accent et la taille du texte s'appliquent aussitôt à toute l'interface et sont
+        enregistrés sur le serveur pour toutes vos sessions.
       </p>
     </div>
 
@@ -673,6 +802,60 @@
   }
   .swatch.light {
     background-color: var(--swatch-light);
+  }
+  .swatch.midnight_obsidian {
+    background-color: var(--swatch-midnight-obsidian);
+  }
+  .swatch.midnight_obsidian > span {
+    background-color: var(--swatch-midnight-obsidian-mark);
+  }
+  .swatch.abyssal_cyan {
+    background-color: var(--swatch-abyssal-cyan);
+  }
+  .swatch.abyssal_cyan > span {
+    background-color: var(--swatch-abyssal-cyan-mark);
+  }
+  .swatch.crimson_eclipse {
+    background-color: var(--swatch-crimson-eclipse);
+  }
+  .swatch.crimson_eclipse > span {
+    background-color: var(--swatch-crimson-eclipse-mark);
+  }
+  .swatch.emerald_forest {
+    background-color: var(--swatch-emerald-forest);
+  }
+  .swatch.emerald_forest > span {
+    background-color: var(--swatch-emerald-forest-mark);
+  }
+  .accent-swatch {
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    border: 2px solid var(--border-muted);
+    border-radius: 50%;
+    cursor: pointer;
+  }
+  .accent-swatch.chosen {
+    border-color: var(--text-strong);
+    box-shadow: 0 0 0 2px var(--focus-ring);
+  }
+  .accent-input {
+    width: 2.5rem;
+    height: 2rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .banner-preview {
+    display: block;
+    width: 100%;
+    max-width: 480px;
+    aspect-ratio: 16 / 5;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background-color: var(--bg-secondary);
+    background-position: center;
+    background-size: cover;
   }
   @media (max-width: 767px) {
     .panel {

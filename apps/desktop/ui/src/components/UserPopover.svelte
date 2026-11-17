@@ -1,8 +1,9 @@
 <script lang="ts">
   import { focusTrap } from "../lib/a11y";
+  import { animatedAvatarUrl } from "../lib/api";
   import type { Id, ProfilePatch } from "../lib/api";
+  import { hexOf } from "../lib/accent";
   import { accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
-  import { safeHttpUrl } from "../lib/markdown";
   import { roleColor } from "../lib/permissions";
   import {
     VOLUME_PERCENT_MAX,
@@ -10,6 +11,8 @@
     app,
     banMember,
     befriend,
+    changeAvatar,
+    changeBanner,
     findUser,
     kickMember,
     memberModerationRights,
@@ -32,6 +35,9 @@
     onclose: () => void;
   };
 
+  const IMAGE_TYPES = "image/png,image/jpeg,image/gif,image/webp";
+  const STILL_MOTION =
+    typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const CARD_WIDTH = 320;
   const CARD_HEIGHT = 480;
   const BIO_MAX = 190;
@@ -76,8 +82,8 @@
 
   let editing = $state(false);
   let busy = $state(false);
-  let form = $state({ displayName: "", customStatus: "", bio: "", avatarUrl: "", bannerUrl: "" });
-  let initialAvatar = "";
+  let form = $state({ displayName: "", customStatus: "", bio: "" });
+  let imageError = $state<string | null>(null);
   let action = $state<ModAction | null>(null);
   let reason = $state("");
   let duration = $state(600);
@@ -87,16 +93,21 @@
 
   const user = $derived(findUser($app, userId));
   const self = $derived($app.user?.id === userId);
-  const name = $derived(displayName(user, userId));
+  const inGuild = $derived($app.mode === "guild" && $app.activeGuildId !== null);
+  const profile = $derived(inGuild ? ($app.memberProfiles[userId] ?? null) : null);
+  const globalName = $derived(displayName(user, userId));
+  const name = $derived(profile?.nick ?? globalName);
   const presence = $derived<PresenceStatus>($app.presences[userId] ?? "offline");
   const roles = $derived($app.mode === "guild" ? rolesOf($app, userId) : []);
   const accent = $derived(
-    roles.map((role) => roleColor(role.color)).find((color) => color !== null) ??
+    (profile?.accent_color == null ? null : hexOf(profile.accent_color)) ??
+      roles.map((role) => roleColor(role.color)).find((color) => color !== null) ??
       accentColor(userId),
   );
-  const avatar = $derived(avatarSource(user?.avatar_url));
-  const banner = $derived(safeHttpUrl(user?.banner_url));
-  const inGuild = $derived($app.mode === "guild" && $app.activeGuildId !== null);
+  const stillAvatar = $derived(avatarSource(profile?.avatar_url ?? user?.avatar_url));
+  const avatar = $derived(STILL_MOTION ? stillAvatar : (animatedAvatarUrl(stillAvatar) ?? stillAvatar));
+  const stillBanner = $derived(avatarSource(user?.banner_url));
+  const banner = $derived(STILL_MOTION ? stillBanner : (animatedAvatarUrl(stillBanner) ?? stillBanner));
   const rights = $derived(memberModerationRights($app, userId));
   const silencedUntil = $derived(inGuild ? timeoutEnd($app, userId) : null);
   const canReport = $derived(inGuild && !self);
@@ -146,15 +157,33 @@
   }
 
   function startEdit(): void {
-    initialAvatar = safeHttpUrl(user?.avatar_url) === null ? "" : (user?.avatar_url ?? "");
     form = {
       displayName: user?.display_name ?? "",
       customStatus: user?.custom_status ?? "",
       bio: user?.bio ?? "",
-      avatarUrl: initialAvatar,
-      bannerUrl: user?.banner_url ?? "",
     };
+    imageError = null;
     editing = true;
+  }
+
+  async function pickImage(event: Event, kind: "avatar" | "banner"): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0] ?? null;
+    input.value = "";
+    if (file === null) {
+      return;
+    }
+    await act(async () => {
+      const outcome = kind === "avatar" ? await changeAvatar(file) : await changeBanner(file);
+      imageError = outcome.ok ? null : outcome.error;
+    });
+  }
+
+  async function dropBanner(): Promise<void> {
+    await act(async () => {
+      const outcome = await changeBanner(null);
+      imageError = outcome.ok ? null : outcome.error;
+    });
   }
 
   function optional(value: string): string | null {
@@ -168,11 +197,7 @@
       display_name: optional(form.displayName),
       custom_status: optional(form.customStatus),
       bio: optional(form.bio),
-      banner_url: optional(form.bannerUrl),
     };
-    if (form.avatarUrl.trim() !== initialAvatar.trim()) {
-      patch.avatar_url = optional(form.avatarUrl);
-    }
     await act(async () => {
       if (await saveProfile(patch)) {
         editing = false;
@@ -283,7 +308,10 @@
       <span class="dot {presence}" title={PRESENCE_LABELS[presence]}></span>
     </div>
     <div class="names">
-      <strong id="user-popover-name">{name}</strong>
+      <strong id="user-popover-name" data-testid="user-popover-name">{name}</strong>
+      {#if profile?.nick}
+        <span class="username">{globalName}</span>
+      {/if}
       <span class="username">@{user?.username ?? userId}</span>
       <span class="presence">{PRESENCE_LABELS[presence]}</span>
     </div>
@@ -303,14 +331,32 @@
         Bio <span class="counter">{Array.from(form.bio).length} / {BIO_MAX}</span>
         <textarea class="ui-field" bind:value={form.bio} maxlength={BIO_MAX} rows="3"></textarea>
       </label>
-      <label class="ui-form-label">
-        Adresse de l'avatar
-        <input class="ui-field" type="url" bind:value={form.avatarUrl} maxlength="512" placeholder="https://…" />
-      </label>
-      <label class="ui-form-label">
-        Adresse de la bannière
-        <input class="ui-field" type="url" bind:value={form.bannerUrl} maxlength="512" placeholder="https://…" />
-      </label>
+      <div class="ui-actions images">
+        <label class="button-quiet file">
+          <Icon name="upload" size={14} />
+          Avatar
+          <input type="file" accept={IMAGE_TYPES} onchange={(event) => void pickImage(event, "avatar")} />
+        </label>
+        <label class="button-quiet file">
+          <Icon name="image" size={14} />
+          Bannière
+          <input
+            type="file"
+            accept={IMAGE_TYPES}
+            data-testid="banner-input"
+            onchange={(event) => void pickImage(event, "banner")}
+          />
+        </label>
+        {#if user?.banner_url}
+          <button type="button" class="button-quiet" disabled={busy} onclick={() => void dropBanner()}>
+            Retirer la bannière
+          </button>
+        {/if}
+      </div>
+      <p class="hint">GIF animés acceptés : avatar 256 × 256, bannière 960 × 540 au plus (10 Mio).</p>
+      {#if imageError}
+        <p class="ui-alert danger" role="alert">{imageError}</p>
+      {/if}
       <div class="ui-actions">
         <button class="button-primary" type="submit" disabled={busy}>Enregistrer</button>
         <button type="button" class="button-quiet" onclick={() => (editing = false)}>Annuler</button>
@@ -320,6 +366,10 @@
     <div class="details">
       {#if user?.custom_status}
         <p class="status"><Icon name="message" size={14} /><span>{user.custom_status}</span></p>
+      {/if}
+      {#if profile?.bio}
+        <h4>Sur ce serveur</h4>
+        <p class="bio" data-testid="user-popover-guild-bio">{profile.bio}</p>
       {/if}
       <h4>À propos</h4>
       {#if user?.bio}
@@ -530,6 +580,28 @@
 </div>
 
 <style>
+  .images {
+    flex-wrap: wrap;
+  }
+  .file {
+    position: relative;
+    overflow: hidden;
+  }
+  .file input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .file:focus-within {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+  .hint {
+    margin: 0;
+    color: var(--text-faint);
+    font-size: 0.75rem;
+  }
   .banner {
     height: 72px;
     border-radius: 10px 10px 0 0;

@@ -1,4 +1,5 @@
 use crate::calls::DmCall;
+use crate::emoji::CustomEmoji;
 use crate::ids::{ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
 use crate::permissions::Permissions;
 use crate::preferences::UserSettings;
@@ -199,6 +200,8 @@ pub struct ReadyEvent {
     pub settings: UserSettings,
     #[serde(default)]
     pub calls: Vec<DmCall>,
+    #[serde(default)]
+    pub emojis: Vec<CustomEmoji>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -209,6 +212,8 @@ pub struct GuildCreateEvent {
     pub presences: Vec<PresenceUpdateEvent>,
     #[serde(default)]
     pub voice_states: Vec<VoiceStateEvent>,
+    #[serde(default)]
+    pub emojis: Vec<CustomEmoji>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

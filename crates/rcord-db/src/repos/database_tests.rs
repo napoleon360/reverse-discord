@@ -37,6 +37,17 @@ const LEGACY_MIGRATIONS: [&str; 7] = [
 ];
 const EVERYONE_MIGRATION: &str = include_str!("../../migrations/0008_everyone_role.sql");
 const MESSAGING_MIGRATION: &str = include_str!("../../migrations/0009_j2_messaging.sql");
+
+type LegacyAttachmentRow = (
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    String,
+    String,
+    Option<String>,
+    i64,
+    Option<String>,
+);
 const DIRECT: ChannelId = ChannelId::from_u64(300);
 const THUMBS_UP: &str = "👍";
 
@@ -59,6 +70,7 @@ fn guild(id: GuildId, owner_id: UserId) -> Guild {
         name: format!("guilde-{id}"),
         owner_id,
         icon_url: None,
+        banner_url: None,
     }
 }
 
@@ -90,6 +102,8 @@ fn upload(id: u64, uploader: UserId, thumb: Option<&str>) -> StoredAttachment {
         width: Some(640),
         height: Some(480),
         thumb_path: thumb.map(str::to_string),
+        duration_ms: None,
+        waveform: None,
     }
 }
 
@@ -800,20 +814,31 @@ async fn migration_0009_keeps_attachments_and_marks_existing_history_as_read() {
         .await
         .expect("messaging migration");
 
-    let kept = attachments::get(&pool, AttachmentId::from_u64(600))
-        .await
-        .expect("attachment lookup")
-        .expect("migrated attachment");
-    assert_eq!(kept.message_id, Some(MessageId::from_u64(500)));
-    assert_eq!(kept.dm_message_id, None);
-    assert_eq!(kept.uploader_id, Some(OWNER));
-    assert_eq!(kept.filename, "plan.html");
-    assert_eq!(kept.stored_name, "600");
-    assert_eq!(kept.content_type, None);
-    assert_eq!(kept.size_bytes, 42);
-    assert_eq!(kept.thumb_path, None);
+    let kept = sqlx::query_as::<_, LegacyAttachmentRow>(
+        "SELECT message_id, dm_message_id, uploader_id, filename, stored_name, content_type,
+                size_bytes, thumb_path
+         FROM attachments WHERE id = 600",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("migrated attachment");
     assert_eq!(
-        attachments::scope(&pool, kept.id).await.expect("scope"),
+        kept,
+        (
+            Some(500),
+            None,
+            Some(OWNER.as_u64() as i64),
+            "plan.html".to_string(),
+            "600".to_string(),
+            None,
+            42,
+            None,
+        )
+    );
+    assert_eq!(
+        attachments::scope(&pool, AttachmentId::from_u64(600))
+            .await
+            .expect("scope"),
         Some(AttachmentScope::Channel {
             guild_id: GUILD,
             channel_id: GENERAL,
@@ -857,9 +882,15 @@ async fn migration_0009_keeps_attachments_and_marks_existing_history_as_read() {
     assert!(!legacy_dm.pinned);
     assert!(!legacy_dm.mention_everyone);
 
-    attachments::insert_pending(&pool, &upload(601, MEMBER, Some("601_tj")))
-        .await
-        .expect("pending upload after the migration");
+    sqlx::query(
+        "INSERT INTO attachments
+             (id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path)
+         VALUES (601, ?, 'fichier-601.png', '601', 'image/png', 42, 640, 480, '601_tj')",
+    )
+    .bind(MEMBER.as_u64() as i64)
+    .execute(&pool)
+    .await
+    .expect("pending upload after the migration");
     assert_eq!(
         attachments::scope(&pool, AttachmentId::from_u64(601))
             .await

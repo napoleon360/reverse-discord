@@ -37,6 +37,9 @@ export const MUTED_FOREVER = 32_503_680_000;
 export const PTT_RELEASE_MAX = 500;
 export const PTT_RELEASE_STEP = 10;
 export const VAD_THRESHOLD_MAX = 0.2;
+import { isAccent } from "./accent";
+import { isTheme } from "./appearance";
+
 export const VAD_THRESHOLD_STEP = 0.005;
 export const DEFAULT_LEVEL: NotificationLevel = "mentions";
 
@@ -47,6 +50,7 @@ export const DEFAULT_UI: UiSettings = {
   ptt_key: "Backquote",
   ptt_release_ms: 200,
   vad_threshold: 0.02,
+  accent_color: null,
   updated_at: null,
 };
 
@@ -107,7 +111,7 @@ function readUi(value: unknown): UiSettings {
   if (payload === null) {
     return DEFAULT_UI;
   }
-  const theme: ThemeName = payload.theme === "light" ? "light" : "dark";
+  const theme: ThemeName = isTheme(payload.theme) ? payload.theme : DEFAULT_UI.theme;
   const scale = finite(payload.font_scale);
   const release = finite(payload.ptt_release_ms);
   const threshold = finite(payload.vad_threshold);
@@ -123,6 +127,7 @@ function readUi(value: unknown): UiSettings {
         : DEFAULT_UI.ptt_release_ms,
     vad_threshold:
       threshold !== null && threshold >= 0 && threshold <= 1 ? threshold : DEFAULT_UI.vad_threshold,
+    accent_color: isAccent(payload.accent_color) ? payload.accent_color : null,
     updated_at: updated,
   };
 }
@@ -305,6 +310,7 @@ export function sameSettings(left: UserSettings, right: UserSettings): boolean {
       value.ptt_key,
       value.ptt_release_ms,
       value.vad_threshold,
+      value.accent_color ?? null,
     ]);
   return (
     ui(left.ui) === ui(right.ui) &&
