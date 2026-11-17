@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod bookmark;
 pub mod calls;
 pub mod emoji;
 pub mod error;
@@ -7,6 +8,7 @@ pub mod ids;
 pub mod moderation;
 mod patch;
 pub mod permissions;
+pub mod poll;
 pub mod preferences;
 pub mod profile;
 pub mod relay;

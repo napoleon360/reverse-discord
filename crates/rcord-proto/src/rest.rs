@@ -1,6 +1,7 @@
 use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, UserId};
 use crate::patch::nullable;
 use crate::permissions::Permissions;
+use crate::poll::{CreatePollRequest, Poll};
 use crate::social::ReactionSummary;
 use serde::{Deserialize, Serialize};
 
@@ -195,6 +196,8 @@ pub struct CreateMessageRequest {
     pub reply_to: Option<MessageId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachment_ids: Vec<AttachmentId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<CreatePollRequest>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,6 +221,8 @@ pub struct Message {
     pub mention_roles: Vec<RoleId>,
     #[serde(default)]
     pub mention_everyone: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<Poll>,
 }
 
 impl Message {
@@ -240,6 +245,7 @@ impl Message {
             mentions: Vec::new(),
             mention_roles: Vec::new(),
             mention_everyone: false,
+            poll: None,
         }
     }
 }

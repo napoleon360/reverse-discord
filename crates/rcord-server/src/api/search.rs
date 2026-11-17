@@ -13,11 +13,11 @@ use rcord_proto::social::{SearchHit, SearchQuery, SearchResults, SEARCH_MAX_LIMI
 use std::time::Duration;
 
 const QUERY_MAX_CHARS: usize = 256;
-const OFFSET_MAX: u32 = 5000;
-const SEARCH_LIMIT: u32 = 30;
-const SEARCH_WINDOW: Duration = Duration::from_secs(10);
+pub(super) const OFFSET_MAX: u32 = 5000;
+pub(super) const SEARCH_LIMIT: u32 = 30;
+pub(super) const SEARCH_WINDOW: Duration = Duration::from_secs(10);
 
-fn validated_query(raw: &str) -> AppResult<&str> {
+pub(super) fn validated_query(raw: &str) -> AppResult<&str> {
     let query = raw.trim();
     if (1..=QUERY_MAX_CHARS).contains(&query.chars().count()) {
         Ok(query)

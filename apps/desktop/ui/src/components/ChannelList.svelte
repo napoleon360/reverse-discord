@@ -1,9 +1,20 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import type { Channel, ChannelPatch, Id } from "../lib/api";
+  import {
+    applyPlacements,
+    categoriesOf,
+    groups,
+    nudge,
+    planMove,
+    spotOf,
+  } from "../lib/channelLayout";
+  import type { DropSpot } from "../lib/channelLayout";
   import { avatarSource, initials } from "../lib/format";
   import { MANAGE_CHANNELS, grants } from "../lib/permissions";
   import {
     app,
+    arrangeChannels,
     channelMentions,
     channelSiblings,
     channelUnread,
@@ -44,16 +55,23 @@
   let draft = $state<{ name: string; parentId: string }>({ name: "", parentId: NO_CATEGORY });
   let confirmingDelete = $state(false);
   let refusedVoiceId = $state<Id | null>(null);
+  let dragId = $state<Id | null>(null);
+  let mark = $state<{ id: string; after: boolean } | null>(null);
+  let grabbed = $state<Id | null>(null);
+  let preview = $state<Channel[] | null>(null);
+  let announcement = $state("");
+  let moving = false;
 
+  const layout = $derived(preview ?? $app.channels);
   const guild = $derived($app.guilds.find((entry) => entry.id === $app.activeGuildId) ?? null);
   const guildIcon = $derived(avatarSource(guild?.icon_url));
   const guildBanner = $derived(avatarSource(guild?.banner_url));
   const categories = $derived(
-    sortChannels($app.channels.filter((channel) => channel.kind === "category")),
+    sortChannels(layout.filter((channel) => channel.kind === "category")),
   );
   const sections = $derived.by((): Section[] => {
     const known = new Set(categories.map((category) => category.id));
-    const placed = $app.channels.filter((channel) => channel.kind !== "category");
+    const placed = layout.filter((channel) => channel.kind !== "category");
     const loose = placed.filter(
       (channel) => channel.parent_id === null || !known.has(channel.parent_id),
     );
@@ -146,6 +164,177 @@
     busy = true;
     await moveChannel(channel.id, direction);
     busy = false;
+  }
+
+  function place(channels: Channel[], channelId: Id): string {
+    const spot = spotOf(channels, channelId);
+    const moved = channels.find((entry) => entry.id === channelId);
+    if (spot === null || moved === undefined) {
+      return "";
+    }
+    if (moved.kind === "category") {
+      return `position ${spot.index + 1} sur ${categoriesOf(channels).length} parmi les catégories`;
+    }
+    const group = groups(channels).find((entry) => entry.parentId === spot.parentId);
+    const name =
+      spot.parentId === null
+        ? "Salons"
+        : (channels.find((entry) => entry.id === spot.parentId)?.name ?? "catégorie");
+    return `position ${spot.index + 1} sur ${group?.channels.length ?? 1} dans ${name}`;
+  }
+
+  async function commit(channelId: Id, spot: DropSpot): Promise<boolean> {
+    const placements = planMove($app.channels, channelId, spot);
+    if (placements.length === 0) {
+      return true;
+    }
+    busy = true;
+    const done = await arrangeChannels(placements);
+    busy = false;
+    return done;
+  }
+
+  function dropSpot(target: Channel | null, parentId: Id | null, after: boolean): DropSpot | null {
+    const moved = $app.channels.find((entry) => entry.id === dragId);
+    if (moved === undefined) {
+      return null;
+    }
+    if (moved.kind === "category") {
+      if (target === null || target.kind !== "category") {
+        return null;
+      }
+      const others = categoriesOf($app.channels).filter((entry) => entry.id !== moved.id);
+      const index = others.findIndex((entry) => entry.id === target.id);
+      return index < 0 ? null : { parentId: null, index: index + Number(after) };
+    }
+    if (target === null || target.kind === "category") {
+      return { parentId: target?.id ?? null, index: 0 };
+    }
+    const group = groups($app.channels).find((entry) => entry.parentId === parentId);
+    const others = (group?.channels ?? []).filter((entry) => entry.id !== moved.id);
+    const index = others.findIndex((entry) => entry.id === target.id);
+    return index < 0 ? null : { parentId, index: index + Number(after) };
+  }
+
+  function below(event: DragEvent): boolean {
+    const element = event.currentTarget as HTMLElement;
+    const box = (element.querySelector(":scope > .row") ?? element).getBoundingClientRect();
+    return event.clientY > box.top + box.height / 2;
+  }
+
+  function dragStart(event: DragEvent, channel: Channel): void {
+    const origin = event.target instanceof Element ? event.target : null;
+    if (!canManage || busy || grabbed !== null || origin?.closest(".row, .category") === null) {
+      event.preventDefault();
+      return;
+    }
+    dragId = channel.id;
+    event.dataTransfer?.setData("text/plain", channel.id);
+    if (event.dataTransfer !== null) {
+      event.dataTransfer.effectAllowed = "move";
+    }
+  }
+
+  function dragOver(event: DragEvent, target: Channel | null, parentId: Id | null): void {
+    if (dragId === null) {
+      return;
+    }
+    const after = below(event);
+    if (dropSpot(target, parentId, after) === null) {
+      return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer !== null) {
+      event.dataTransfer.dropEffect = "move";
+    }
+    const id = target?.id ?? NO_CATEGORY;
+    if (mark?.id !== id || mark.after !== after) {
+      mark = { id, after };
+    }
+  }
+
+  function endDrag(): void {
+    dragId = null;
+    mark = null;
+  }
+
+  async function dropOn(event: DragEvent, target: Channel | null, parentId: Id | null): Promise<void> {
+    const moved = dragId;
+    const spot = dropSpot(target, parentId, below(event));
+    endDrag();
+    if (moved === null || spot === null) {
+      return;
+    }
+    event.preventDefault();
+    if (await commit(moved, spot)) {
+      announcement = `Déplacé : ${place($app.channels, moved)}.`;
+    }
+  }
+
+  async function refocus(channelId: Id): Promise<void> {
+    await tick();
+    document.querySelector<HTMLButtonElement>(`[data-grip="${channelId}"]`)?.focus();
+    moving = false;
+  }
+
+  function grab(channel: Channel): void {
+    grabbed = channel.id;
+    preview = $app.channels;
+    announcement = `${channel.name} saisi, ${place($app.channels, channel.id)}. Flèches haut et bas pour déplacer, Espace pour déposer, Échap pour annuler.`;
+  }
+
+  async function release(channel: Channel, keep: boolean): Promise<void> {
+    const arranged = preview;
+    grabbed = null;
+    preview = null;
+    if (!keep || arranged === null) {
+      announcement = `Déplacement de ${channel.name} annulé.`;
+      return;
+    }
+    const spot = spotOf(arranged, channel.id);
+    const done = spot === null || (await commit(channel.id, spot));
+    announcement = done
+      ? `${channel.name} déposé, ${place($app.channels, channel.id)}.`
+      : `Déplacement de ${channel.name} refusé.`;
+    moving = true;
+    void refocus(channel.id);
+  }
+
+  function toggleGrab(channel: Channel): void {
+    if (grabbed === channel.id) {
+      void release(channel, true);
+    } else if (grabbed === null && !busy) {
+      grab(channel);
+    }
+  }
+
+  function gripKey(event: KeyboardEvent, channel: Channel): void {
+    if (grabbed !== channel.id) {
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      void release(channel, false);
+    } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      event.preventDefault();
+      const current = preview ?? $app.channels;
+      const spot = nudge(current, channel.id, event.key === "ArrowUp" ? -1 : 1);
+      if (spot === null) {
+        announcement = `${channel.name} ne peut pas aller plus loin.`;
+        return;
+      }
+      moving = true;
+      preview = applyPlacements(current, planMove(current, channel.id, spot));
+      announcement = `${channel.name}, ${place(preview, channel.id)}.`;
+      void refocus(channel.id);
+    }
+  }
+
+  function gripBlur(channel: Channel): void {
+    if (grabbed === channel.id && !moving) {
+      void release(channel, false);
+    }
   }
 
   async function remove(channel: Channel): Promise<void> {
@@ -267,6 +456,26 @@
   </form>
 {/snippet}
 
+{#snippet grip(channel: Channel)}
+  {#if canManage}
+    <button
+      type="button"
+      class="icon-button grip"
+      title="Glisser pour déplacer"
+      aria-label={`Déplacer ${kindLabel(channel)} ${channel.name}`}
+      aria-describedby="channel-drag-help"
+      aria-pressed={grabbed === channel.id}
+      data-grip={channel.id}
+      disabled={busy && grabbed !== channel.id}
+      onkeydown={(event) => gripKey(event, channel)}
+      onclick={() => toggleGrab(channel)}
+      onblur={() => gripBlur(channel)}
+    >
+      <Icon name="grip" size={14} />
+    </button>
+  {/if}
+{/snippet}
+
 {#snippet gear(channel: Channel)}
   {#if canManage}
     <button
@@ -383,9 +592,34 @@
         </div>
       {/if}
 
+      {#if canManage}
+        <p id="channel-drag-help" class="sr-only">
+          Espace saisit l'élément, les flèches le déplacent, Espace le dépose et Échap annule. Un
+          salon glissé sur une catégorie s'y range en tête.
+        </p>
+      {/if}
+      <p class="sr-only" aria-live="assertive" data-testid="channel-drag-status">{announcement}</p>
       {#each sections as section (section.category?.id ?? NO_CATEGORY)}
         {#if section.category}
-          <div class="row category">
+          {@const category = section.category}
+          <div
+            class="row category"
+            class:grabbed={grabbed === category.id}
+            class:drop-before={mark?.id === category.id && !mark.after && dragId !== category.id}
+            class:drop-after={mark?.id === category.id && mark.after && dragId !== category.id}
+            class:drop-into={mark?.id === category.id &&
+              $app.channels.find((entry) => entry.id === dragId)?.kind !== "category"}
+            draggable={canManage && grabbed === null ? "true" : undefined}
+            role="group"
+            aria-label={`Catégorie ${category.name}`}
+            data-testid="category-row"
+            data-channel-id={category.id}
+            ondragstart={(event) => dragStart(event, category)}
+            ondragover={(event) => dragOver(event, category, null)}
+            ondrop={(event) => void dropOn(event, category, null)}
+            ondragend={endDrag}
+          >
+            {@render grip(category)}
             <h3 class="ui-label">{section.category.name}</h3>
             {@render adder(section.category)}
             {@render gear(section.category)}
@@ -394,7 +628,14 @@
             {@render editor(section.category)}
           {/if}
         {:else if section.channels.length > 0 || canManage}
-          <div class="row category">
+          <div
+            class="row category"
+            class:drop-into={mark?.id === NO_CATEGORY}
+            role="group"
+            aria-label="Salons sans catégorie"
+            ondragover={(event) => dragOver(event, null, null)}
+            ondrop={(event) => void dropOn(event, null, null)}
+          >
             <h3 class="ui-label">Salons</h3>
             {@render adder(null)}
           </div>
@@ -405,8 +646,24 @@
             {@const mentions = channel.kind === "text" ? channelMentions($app, channel.id) : 0}
             {@const muted = channel.kind === "text" && scopeMuted($app, "channel", channel.id)}
             {@const joining = channel.kind === "voice" && $voiceJoining === channel.id}
-            <li>
-              <div class="row">
+            {@const parentId = section.category?.id ?? null}
+            <li
+              ondragstart={(event) => dragStart(event, channel)}
+              ondragover={(event) => dragOver(event, channel, parentId)}
+              ondrop={(event) => void dropOn(event, channel, parentId)}
+              ondragend={endDrag}
+            >
+              <div
+                class="row"
+                class:grabbed={grabbed === channel.id}
+                class:dragging={dragId === channel.id}
+                class:drop-before={mark?.id === channel.id && !mark.after && dragId !== channel.id}
+                class:drop-after={mark?.id === channel.id && mark.after && dragId !== channel.id}
+                draggable={canManage && grabbed === null ? "true" : undefined}
+                data-testid="channel-row"
+                data-channel-id={channel.id}
+              >
+                {@render grip(channel)}
                 <button
                   type="button"
                   class="channel"
@@ -582,6 +839,37 @@
     min-height: 1.75rem;
     margin-top: 10px;
     padding-left: 8px;
+  }
+  .grip {
+    flex: none;
+    width: 1.25rem;
+    height: 1.625rem;
+    color: var(--text-faint);
+    cursor: grab;
+    opacity: 0;
+  }
+  .row:hover .grip,
+  .grip:focus-visible,
+  .grip[aria-pressed="true"] {
+    opacity: 1;
+  }
+  .row.grabbed {
+    border-radius: var(--radius-sm);
+    outline: 2px dashed var(--accent);
+    outline-offset: -2px;
+  }
+  .row.dragging {
+    opacity: 0.5;
+  }
+  .row.drop-before {
+    box-shadow: inset 0 2px 0 var(--accent);
+  }
+  .row.drop-after {
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  .row.drop-into {
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-accent-soft);
   }
   .row.category h3 {
     flex: 1;

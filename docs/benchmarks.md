@@ -274,7 +274,7 @@ Le relevé avance par pas d’environ 15 ms (minuterie de Windows). Le script de
 | N-PERF-03 : recherche sur 100 000 messages en < 200 ms au p95 | campagne `m3`, après correction : p95 6,085 ms (0,1 % de résultats), 7,400 ms (1 %), 19,337 ms (10 %), 8,400 ms (deux termes), **48,140 ms (50 %, pertinence) et 19,808 ms (50 %, date)** ; en J8, avant correction : 449,565 et 462,496 ms pour le terme présent dans la moitié des messages (section 12) | **atteint sur Windows** dans tous les cas mesurés ; à mesurer sur le Pi |
 | N-PERF-04 : le chemin média n’alloue pas à chaque paquet (table de routage) | tests d’allocations nulles passés dans la suite finale ; recherche d’une route en 8,5 ns | atteint pour la table de routage (portée définie par le cahier) |
 
-`J8.md` cite aussi des identifiants N-PERF-05 à N-PERF-08, et appelle N-PERF-01 la latence de diffusion, N-PERF-02 et 03 la mémoire, F-SRCH-03 la latence de la recherche : ces numéros ne sont pas ceux du cahier, qui fait foi (N-PERF-01 à 04 seulement ; son F-SRCH-03 est la recherche dans les messages privés, non faite). Les mesures demandées par `J8.md` sous ces numéros sont toutes ci-dessus.
+`J8.md` cite aussi des identifiants N-PERF-05 à N-PERF-08, et appelle N-PERF-01 la latence de diffusion, N-PERF-02 et 03 la mémoire, F-SRCH-03 la latence de la recherche : ces numéros ne sont pas ceux du cahier, qui fait foi (N-PERF-01 à 04 seulement ; son F-SRCH-03 est la recherche dans les messages privés, faite en J13, section 14). Les mesures demandées par `J8.md` sous ces numéros sont toutes ci-dessus.
 
 ## 10. Protocoles à exécuter sur le Pi et pour la comparaison avec Discord
 
@@ -427,3 +427,21 @@ Le débit vidéo dépend de la source factice de Chrome (une mire presque fixe) 
 ### 13.3 Test de fumée de J8 rejoué
 
 18 contrôles sur 18 : démarrage à froid connecté, médiane 261 ms sur 5 essais (246 à 296 ms ; 258,8 ms à la passe de finition) ; écran de connexion 182 à 204 ms ; salon de 10 000 messages ouvert en 41 ms, rouvert en 19 ms, page précédente en 31 ms ; message d’un navigateur à l’autre en 4 à 7 ms, médiane 4 ms ; 156 182 octets transférés au démarrage.
+
+## 14. Recherche dans les messages privés (J13, 17 novembre 2026)
+
+Banc `history_search` de `rcord-db` lancé par `cargo bench -p rcord-db --bench history_search -- dm_search` (profil `bench`, base SQLite sur fichier temporaire, même réglage `mmap` que le serveur) : 100 000 messages de salon et 100 000 messages privés répartis entre 2 000 conversations de deux personnes, le terme `projet` présent dans la moitié des messages, trois appelants dans 3, 50 et 400 conversations (environ 150, 2 500 et 20 000 messages à eux). Avant de mesurer, le banc vérifie que chaque appelant compte exactement ses correspondances. La fonction mesurée est `search::dm_messages` seule (comptage et page de 25 en parallèle), sans HTTP ni hydratation, contrairement aux chiffres de la campagne `m3` des salons ; 200 requêtes chronométrées une à une par cas, puis Criterion.
+
+| Appelant | Tri | p50 | p95 | Criterion (moyenne) |
+| --- | --- | --- | --- | --- |
+| 3 conversations | pertinence | 4,90 ms | 5,54 ms | 4,09 ms |
+| 3 conversations | date | 4,95 ms | 5,66 ms | 4,36 ms |
+| 50 conversations | pertinence | 9,17 ms | 10,01 ms | 7,99 ms |
+| 50 conversations | date | 6,28 ms | 7,44 ms | 6,19 ms |
+| 400 conversations | pertinence | 27,24 ms | **32,99 ms** | 27,78 ms |
+| 400 conversations | date | 12,49 ms | 13,79 ms | 15,77 ms |
+
+L’objectif de la consigne de J13, 20 ms au p95, est tenu partout sauf dans un cas : le tri par pertinence pour un appelant de 400 conversations (10 000 correspondances à lui), à 33,0 ms. La cible du cahier (N-PERF-03, 200 ms au p95) est tenue dans tous les cas. Rien n’est mesuré sur le Pi.
+
+Choix de la requête, fait avant d’écrire le code sur un prototype Python (`sqlite3` 3.49, base en mémoire, même corpus) : avec `dm_id` en colonne non indexée et un simple filtre par jointure, comptage et page parcourent toutes les correspondances de l’instance (10,8 / 5,2 / 12,1 ms au p95 pour 3 conversations : comptage, date, pertinence) ; avec `dm_id` indexé et la liste des conversations poussée dans `MATCH`, 1,7 / 1,8 / 3,5 ms pour 3 conversations et 3,3 / 2,6 / 7,8 ms pour 50, mais 28 / 8,6 / 80 ms pour 400 (la disjonction de 400 termes coûte plus que la jointure : 11 / 1,5 / 20 ms). D’où la forme retenue : liste dans `MATCH` jusqu’à 64 conversations (`DM_SCOPE_TERMS`), jointure seule au-delà, et la jointure sur `dm_recipients` toujours présente comme contrôle d’accès.
+

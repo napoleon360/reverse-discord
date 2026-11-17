@@ -1,7 +1,9 @@
+use crate::bookmark::BookmarkKey;
 use crate::calls::DmCall;
 use crate::emoji::CustomEmoji;
 use crate::ids::{ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
 use crate::permissions::Permissions;
+use crate::poll::Poll;
 use crate::preferences::UserSettings;
 use crate::rest::{Attachment, Channel, Guild, Message, User};
 use crate::social::{ChannelOverwrite, OverwriteTarget, ReadState};
@@ -202,6 +204,8 @@ pub struct ReadyEvent {
     pub calls: Vec<DmCall>,
     #[serde(default)]
     pub emojis: Vec<CustomEmoji>,
+    #[serde(default)]
+    pub bookmarks: Vec<BookmarkKey>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -312,6 +316,8 @@ pub struct MessageCreate {
     pub mention_roles: Vec<RoleId>,
     #[serde(default)]
     pub mention_everyone: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<Poll>,
 }
 
 impl MessageCreate {
@@ -327,6 +333,7 @@ impl MessageCreate {
             mentions: message.mentions.clone(),
             mention_roles: message.mention_roles.clone(),
             mention_everyone: message.mention_everyone,
+            poll: message.poll.clone(),
         }
     }
 
@@ -344,6 +351,7 @@ impl MessageCreate {
             mentions: self.mentions,
             mention_roles: self.mention_roles,
             mention_everyone: self.mention_everyone,
+            poll: self.poll,
         }
     }
 }

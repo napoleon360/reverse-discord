@@ -30,6 +30,11 @@ import type {
   InstanceSettingsPatch,
   InviteInfo,
   Message,
+  BookmarkKey,
+  DmSearchHit,
+  Poll,
+  PollDraft,
+  PollTarget,
   NotificationLevel,
   NotificationScope,
   NotificationSetting,
@@ -270,6 +275,18 @@ export type SearchState = {
   hits: SearchHit[];
 };
 
+export type DmSearchState = {
+  open: boolean;
+  query: string;
+  sort: SearchSort;
+  loading: boolean;
+  total: number;
+  hits: DmSearchHit[];
+  dmId: Id | null;
+};
+
+export type HomeView = "friends" | "saved";
+
 export type ProfileCard = { userId: Id; x: number; y: number };
 
 export type InviteOptions = { maxUses?: number; ttlSecs?: number };
@@ -443,6 +460,9 @@ export type AppState = {
   dmReplyTo: DmMessage | null;
   dmPinsOpen: boolean;
   dmPins: DmMessage[];
+  dmSearch: DmSearchState;
+  bookmarkKeys: BookmarkKey[];
+  homeView: HomeView;
   readStates: Record<Id, ReadMark>;
   typing: Record<Id, Record<Id, number>>;
   notifications: NotificationSettings;
@@ -540,6 +560,10 @@ export function streamKey(userId: Id, source: api.VideoSource): string {
 
 function closedSearch(): SearchState {
   return { open: false, query: "", sort: "relevance", loading: false, total: 0, hits: [] };
+}
+
+export function closedDmSearch(): DmSearchState {
+  return { ...closedSearch(), hits: [], dmId: null };
 }
 
 function emptyChannelView(channelId: Id | null): ChannelView {
@@ -705,6 +729,9 @@ function initialState(): AppState {
     relationships: [],
     dms: [],
     ...emptyDmConversation(null),
+    dmSearch: closedDmSearch(),
+    bookmarkKeys: [],
+    homeView: "friends",
     readStates: {},
     typing: {},
     notifications: initialNotifications(),
@@ -1042,7 +1069,13 @@ export function messageExcerpt(
 ): string {
   const excerpt = plainExcerpt(message.content, limit, tokenLabels(state, message));
   const files = message.attachments ?? [];
-  if (excerpt !== "" || files.length === 0) {
+  if (excerpt !== "") {
+    return excerpt;
+  }
+  if (message.poll !== undefined) {
+    return `📊 ${message.poll.question.slice(0, limit)}`;
+  }
+  if (files.length === 0) {
     return excerpt;
   }
   return files.length === 1 ? `📎 ${files[0].filename}` : `📎 ${files.length} fichiers`;
@@ -1599,6 +1632,45 @@ function readReactions(value: unknown): ReactionSummary[] {
   return listed;
 }
 
+function readPoll(value: unknown): Poll | undefined {
+  const payload = record(value);
+  const question = text(payload?.question);
+  if (payload === null || question === null) {
+    return undefined;
+  }
+  const answers = entries(payload.answers).flatMap((entry) => {
+    const answer = record(entry);
+    const label = text(answer?.text);
+    if (answer === null || label === null || typeof answer.answer_id !== "number") {
+      return [];
+    }
+    return [
+      {
+        answer_id: answer.answer_id,
+        text: label,
+        votes: count(answer.votes),
+        me_voted: answer.me_voted === true,
+      },
+    ];
+  });
+  return {
+    question,
+    answers,
+    allow_multiselect: payload.allow_multiselect === true,
+    voters: count(payload.voters),
+  };
+}
+
+function readBookmarkKey(entry: unknown): BookmarkKey | null {
+  const payload = record(entry);
+  const id = text(payload?.id);
+  const messageId = text(payload?.message_id);
+  if (payload === null || id === null || messageId === null) {
+    return null;
+  }
+  return { id, message_id: messageId, attachment_id: text(payload.attachment_id) };
+}
+
 function readMessage(payload: Record<string, unknown>): Message | null {
   const id = text(payload.id);
   const channelId = text(payload.channel_id);
@@ -1619,6 +1691,7 @@ function readMessage(payload: Record<string, unknown>): Message | null {
     mentions: readUsers(payload.mentions),
     mention_roles: entries(payload.mention_roles).filter(api.isId),
     mention_everyone: payload.mention_everyone === true,
+    poll: readPoll(payload.poll),
   };
 }
 
@@ -1643,6 +1716,7 @@ function readDmMessage(entry: unknown): DmMessage | null {
     mentions: readUsers(payload.mentions),
     mention_roles: [],
     mention_everyone: payload.mention_everyone === true,
+    poll: readPoll(payload.poll),
   };
 }
 
@@ -2442,6 +2516,10 @@ function applyReady(payload: Record<string, unknown>): void {
     return channel === null || channel.kind !== "text" ? [] : [paletteChannel(channel)];
   });
   const emojis = groupEmojis(readEmojis(payload.emojis));
+  const bookmarkKeys = entries(payload.bookmarks).flatMap((entry) => {
+    const key = readBookmarkKey(entry);
+    return key === null ? [] : [key];
+  });
   app.update((state) => {
     const merged = { ...presences };
     for (const relation of state.relationships) {
@@ -2464,6 +2542,7 @@ function applyReady(payload: Record<string, unknown>): void {
       selfStatus: chosen,
       channelIndex,
       emojis,
+      bookmarkKeys,
     };
   });
   if (pendingPresence !== null && gateway?.sendPresence(pendingPresence)) {
@@ -3105,7 +3184,7 @@ function explain(failure: unknown, overrides: Partial<Record<number, string>>): 
   return describe(failure);
 }
 
-async function run<T>(task: () => Promise<T>): Promise<T | undefined> {
+export async function run<T>(task: () => Promise<T>): Promise<T | undefined> {
   try {
     return await task();
   } catch (failure) {
@@ -3290,6 +3369,10 @@ function patchDmMessage(
     dmMessages: state.dmMessages.map(apply),
     dmPins: state.dmPins.map(apply),
     dmReplyTo: state.dmReplyTo === null ? null : apply(state.dmReplyTo),
+    dmSearch: {
+      ...state.dmSearch,
+      hits: state.dmSearch.hits.map((hit) => ({ ...hit, message: apply(hit.message) })),
+    },
   };
 }
 
@@ -3299,7 +3382,81 @@ function dropDmMessage(state: AppState, messageId: Id): AppState {
     dmMessages: state.dmMessages.filter((message) => message.id !== messageId),
     dmPins: state.dmPins.filter((message) => message.id !== messageId),
     dmReplyTo: state.dmReplyTo?.id === messageId ? null : state.dmReplyTo,
+    dmSearch: {
+      ...state.dmSearch,
+      total: state.dmSearch.hits.some((hit) => hit.message.id === messageId)
+        ? Math.max(state.dmSearch.total - 1, 0)
+        : state.dmSearch.total,
+      hits: state.dmSearch.hits.filter((hit) => hit.message.id !== messageId),
+    },
   };
+}
+
+function updatePoll(state: AppState, messageId: Id, change: (poll: Poll) => Poll): AppState {
+  const withPoll = <T extends { poll?: Poll }>(message: T): T =>
+    message.poll === undefined ? message : { ...message, poll: change(message.poll) };
+  return patchDmMessage(patchMessage(state, messageId, withPoll), messageId, withPoll);
+}
+
+export function setPoll(messageId: Id, poll: Poll): void {
+  app.update((state) => updatePoll(state, messageId, () => poll));
+}
+
+function applyPollVote(payload: Record<string, unknown>): void {
+  const messageId = text(payload.message_id);
+  if (messageId === null) {
+    return;
+  }
+  const voter = text(payload.user_id);
+  const chosen = entries(payload.answer_ids).filter((entry) => typeof entry === "number");
+  const tallies = new Map<number, number>();
+  for (const entry of entries(payload.tallies)) {
+    const tally = record(entry);
+    if (tally !== null && typeof tally.answer_id === "number") {
+      tallies.set(tally.answer_id, count(tally.votes));
+    }
+  }
+  const voters = count(payload.voters);
+  app.update((state) => {
+    const mine = voter !== null && voter === state.user?.id;
+    return updatePoll(state, messageId, (poll) => ({
+      ...poll,
+      voters,
+      answers: poll.answers.map((answer) => ({
+        ...answer,
+        votes: tallies.get(answer.answer_id) ?? answer.votes,
+        me_voted: mine ? chosen.includes(answer.answer_id) : answer.me_voted,
+      })),
+    }));
+  });
+}
+
+function applyBookmark(payload: Record<string, unknown>, created: boolean): void {
+  const key = readBookmarkKey(payload);
+  if (key === null) {
+    return;
+  }
+  app.update((state) => {
+    const others = state.bookmarkKeys.filter((entry) => entry.id !== key.id);
+    return { ...state, bookmarkKeys: created ? [key, ...others] : others };
+  });
+}
+
+function forgetSaved(messageId: Id | null): void {
+  if (messageId !== null && get(app).bookmarkKeys.some((key) => key.message_id === messageId)) {
+    app.update((state) => ({
+      ...state,
+      bookmarkKeys: state.bookmarkKeys.filter((key) => key.message_id !== messageId),
+    }));
+  }
+}
+
+export function savedKey(state: AppState, messageId: Id, attachmentId: Id | null): BookmarkKey | null {
+  return (
+    state.bookmarkKeys.find(
+      (key) => key.message_id === messageId && key.attachment_id === attachmentId,
+    ) ?? null
+  );
 }
 
 function findDmMessage(state: AppState, messageId: Id): DmMessage | null {
@@ -3602,6 +3759,9 @@ function applyBulkDelete(payload: Record<string, unknown>): void {
   const dmId = text(payload.dm_id);
   if (messageIds.length === 0) {
     return;
+  }
+  for (const messageId of messageIds) {
+    forgetSaved(messageId);
   }
   if (dmId !== null) {
     app.update((state) =>
@@ -4104,6 +4264,11 @@ function applyDispatch(event: string, data: unknown): void {
     applyDmUpdate(payload);
   } else if (event === "DM_MESSAGE_DELETE") {
     applyDmDelete(payload);
+    forgetSaved(id);
+  } else if (event === "POLL_VOTE_UPDATE") {
+    applyPollVote(payload);
+  } else if (event === "BOOKMARK_CREATE" || event === "BOOKMARK_DELETE") {
+    applyBookmark(payload, event === "BOOKMARK_CREATE");
   } else if (event === "DM_REACTION_ADD") {
     applyDmReaction(payload, true);
   } else if (event === "DM_REACTION_REMOVE") {
@@ -4159,6 +4324,7 @@ function applyDispatch(event: string, data: unknown): void {
     applyMessageUpdate(payload);
   } else if (event === "MESSAGE_DELETE") {
     applyMessageDelete(payload);
+    forgetSaved(id);
   } else if (event === "PRESENCE_UPDATE") {
     const parsed = readPresence(payload);
     if (parsed === null) {
@@ -4756,7 +4922,12 @@ export async function moveChannel(channelId: Id, direction: -1 | 1): Promise<boo
     .map((entry, position) => ({ id: entry.id, position, previous: entry.position }))
     .filter((entry) => entry.position !== entry.previous)
     .map(({ id, position }) => ({ id, position }));
-  if (placements.length === 0) {
+  return arrangeChannels(placements);
+}
+
+export async function arrangeChannels(placements: api.ChannelPlacement[]): Promise<boolean> {
+  const guildId = get(app).activeGuildId;
+  if (guildId === null || placements.length === 0) {
     return false;
   }
   const outcome = await run(async () => {
@@ -4968,7 +5139,11 @@ export async function jumpToMessage(channelId: Id, messageId: Id): Promise<void>
   });
 }
 
-async function revealMessage(guildId: Id | null, channelId: Id, messageId: Id): Promise<void> {
+export async function revealMessage(
+  guildId: Id | null,
+  channelId: Id,
+  messageId: Id,
+): Promise<void> {
   await run(async () => {
     const state = get(app);
     if (guildId !== null && state.activeGuildId !== guildId) {
@@ -5807,7 +5982,46 @@ export async function selectDm(dmId: Id): Promise<void> {
 }
 
 export function showFriends(): void {
-  app.update((state) => ({ ...state, mode: "home", ...emptyDmConversation(null) }));
+  app.update((state) => ({
+    ...state,
+    mode: "home",
+    homeView: "friends",
+    ...emptyDmConversation(null),
+  }));
+}
+
+export function showSaved(): void {
+  app.update((state) => ({
+    ...state,
+    mode: "home",
+    homeView: "saved",
+    ...emptyDmConversation(null),
+  }));
+}
+
+export async function revealDmMessage(dmId: Id, messageId: Id): Promise<void> {
+  const state = get(app);
+  if (state.mode !== "home" || state.activeDmId !== dmId) {
+    const channel = state.dms.find((entry) => entry.id === dmId);
+    if (channel === undefined) {
+      return;
+    }
+    await run(() => openDm(channel));
+  }
+  await jumpToDmMessage(messageId);
+}
+
+export async function postPoll(target: PollTarget, draft: PollDraft): Promise<boolean> {
+  const sent = await run(() => api.sendPoll(target, draft));
+  if (sent === undefined) {
+    return false;
+  }
+  if (target.kind === "channel" && "channel_id" in sent) {
+    showChannelMessage(target.channelId, null, sent);
+  } else if (target.kind === "dm" && "dm_id" in sent) {
+    showDirectMessage(target.dmId, null, sent);
+  }
+  return true;
 }
 
 export function setDmReplyTarget(message: DmMessage | null): void {

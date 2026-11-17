@@ -647,6 +647,8 @@ pub async fn delete_account(
         "DELETE FROM guild_members WHERE user_id = ?1",
         "DELETE FROM channel_read_states WHERE user_id = ?1",
         "DELETE FROM dm_read_states WHERE user_id = ?1",
+        "DELETE FROM bookmarks WHERE user_id = ?1",
+        "DELETE FROM poll_votes WHERE user_id = ?1",
         "DELETE FROM dm_recipients
          WHERE user_id = ?1 AND dm_id IN (SELECT id FROM dm_channels WHERE is_group = 1)",
     ] {

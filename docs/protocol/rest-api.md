@@ -16,8 +16,13 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | PUT/DELETE | `/friends/{user_id}` | oui | |
 | PUT | `/friends/{user_id}/block` | oui | |
 | GET/POST | `/dms` | oui | ami ou guilde commune (1 à 1), amis (groupe) |
+| GET | `/dms/search` | oui | messages des seules conversations de l’appelant (J13) |
 | GET | `/dms/{id}` | oui | destinataire |
 | GET/POST | `/dms/{id}/messages` | oui | destinataire |
+| PUT | `/dms/{id}/messages/{message_id}/poll/votes` | oui | destinataire, pas de blocage en 1 à 1 (J13) |
+| PUT | `/channels/{id}/messages/{message_id}/poll/votes` | oui | `VIEW_CHANNEL`, pas d’exclusion temporaire (J13) |
+| GET/POST | `/users/@me/bookmarks` | oui | signets de l’appelant ; création : accès au message (J13) |
+| DELETE | `/users/@me/bookmarks/{bookmark_id}` | oui | signet de l’appelant (J13) |
 | PATCH/DELETE | `/dms/{id}/messages/{id}` | oui | destinataire, auteur du message |
 | GET | `/dms/{id}/messages/{id}/attachments` | oui | destinataire |
 | PUT/DELETE/GET | `/dms/{id}/messages/{id}/reactions/{emoji}` | oui | destinataire |
@@ -287,6 +292,27 @@ Un salon privé est `{ id, is_group, name, recipients }`, `recipients` comprenan
 
 Un utilisateur qui n’est pas destinataire reçoit 404.
 
+- `GET /dms/search?q=&dm_id=&sort=&limit=&offset=` (J13, F-SRCH-03) : mêmes paramètres, mêmes bornes et même forme de réponse que la recherche d’une guilde (`{ total, offset, limit, hits: [{ message, score }] }`, `message` étant un message privé complet), sur l’index FTS5 `dm_messages_fts` (migration `0017`). Sans `dm_id`, toutes les conversations dont l’appelant est destinataire sont parcourues ; `dm_id` restreint à une conversation, 404 si l’appelant n’en est pas destinataire. Le contrôle d’accès est fait dans la requête SQL elle-même (jointure sur `dm_recipients`), quel que soit le chemin choisi : jusqu’à 64 conversations, la liste des conversations est aussi poussée dans l’expression FTS5 (`{content} : (…) AND {dm_id} : ("…" OR …)`), au-delà la jointure seule filtre. Les mots tapés ne portent que sur la colonne `content`. Même seau de débit que la recherche de guilde (30 recherches par 10 secondes et par utilisateur). Pour ouvrir un résultat dans son contexte : `GET /dms/{dm_id}/messages?around={id}`.
+
+## Sondages (J13)
+
+Un message de salon ou privé peut porter un sondage : `POST /channels/{id}/messages` et `POST /dms/{id}/messages` acceptent `poll: { question, answers, allow_multiselect }`. `question` fait 1 à 300 caractères, `answers` compte 2 à 10 réponses distinctes de 1 à 55 caractères (espaces de bord retirés) ; 400 sinon. Un message qui porte un sondage peut avoir un `content` vide, à l’envoi comme à l’édition ; le sondage lui-même ne se modifie pas. Le sondage n’a pas d’échéance : il reste ouvert tant que le message existe.
+
+Le message renvoyé, `MESSAGE_CREATE`, `DM_MESSAGE_CREATE`, l’historique, les épingles, la recherche et les signets portent alors `poll: { question, answers: [{ answer_id, text, votes, me_voted }], allow_multiselect, voters }` : `answer_id` va de 1 à 10 dans l’ordre des réponses, `votes` compte les voix de chaque réponse, `voters` les votants distincts, `me_voted` dit si l’appelant a choisi cette réponse. Un message sans sondage n’a pas de champ `poll`.
+
+- `PUT /channels/{id}/messages/{message_id}/poll/votes` et `PUT /dms/{id}/messages/{message_id}/poll/votes` avec `{ "answer_ids": [...] }` : remplace le vote de l’appelant ; une liste vide le retire. 400 si une réponse n’existe pas ou si plusieurs réponses sont données à un sondage à choix unique ; 404 si le message n’a pas de sondage. Réponse : le sondage vu par l’appelant. Émet `POLL_VOTE_UPDATE`. Contrôles : `VIEW_CHANNEL` et pas d’exclusion temporaire dans un salon, destinataire et pas de blocage en 1 à 1 dans un message privé ; 20 votes par 10 secondes et par utilisateur.
+- Supprimer le message supprime son sondage et ses votes ; supprimer le compte supprime ses votes (sans événement) ; l’export (`GET /users/@me/export`) les contient dans `poll_votes: [{ message_id, answer_ids }]`.
+
+## Messages enregistrés (J13)
+
+Signets personnels, gardés par le serveur et donc retrouvés sur tous les appareils.
+
+- `POST /users/@me/bookmarks` avec `{ "channel_id" | "dm_id", "message_id", "attachment_id" }` : enregistre un message, ou un de ses fichiers si `attachment_id` est donné (400 s’il n’appartient pas au message). Exactement un de `channel_id` et `dm_id` (400 sinon) ; l’appelant doit voir le message (404 sinon). Enregistrer deux fois la même cible renvoie le signet existant, sans événement. 1 000 signets au plus (400 au-delà) ; 30 créations ou retraits par minute. Réponse : le signet, émis aussi en `BOOKMARK_CREATE` vers les autres connexions de l’appelant.
+- Forme d’un signet : `{ id, message_id, attachment_id, created_at, kind, … }` avec `kind: "channel"`, `guild_id` et `message` (message de salon complet), ou `kind: "dm"` et `message` (message privé complet) ; `created_at` en millisecondes Unix ; les URL des pièces jointes sont signées au moment de la lecture.
+- `GET /users/@me/bookmarks?before=&limit=` : du plus récent au plus ancien, `limit` de 1 à 100 (50 par défaut), `before` = identifiant de signet pour la page suivante. Les signets d’un message supprimé disparaissent ; ceux d’un salon que l’appelant ne voit plus (guilde quittée, `VIEW_CHANNEL` retiré) ou d’une conversation dont il n’est plus destinataire sont masqués, pas effacés, et reviennent avec l’accès.
+- `DELETE /users/@me/bookmarks/{bookmark_id}` : 404 si le signet n’est pas à l’appelant ; émet `BOOKMARK_DELETE`.
+- `READY.bookmarks` donne les clés `{ id, message_id, attachment_id }` de tous les signets (pour l’état des boutons). Supprimer le compte supprime ses signets ; l’export les contient dans `bookmarks: [{ id, message_id, direct, attachment_id, created_at }]`.
+
 ## Réactions et épingles
 
 Un message porte `pinned` et `reactions`, liste de `{ emoji, count, me }` dans l’ordre de première apparition.
@@ -492,6 +518,8 @@ Quand `RCORD_UI_DIR` désigne un `dist/` construit, `rcord-server` sert aussi, a
 
 `GET /guilds/{id}/search?q=&channel_id=&sort=&limit=&offset=` interroge l’index FTS5 `messages_fts`, tenu à jour par des déclencheurs SQL. `q` fait 1 à 256 caractères ; chaque mot est recherché comme préfixe, sans tenir compte de la casse ni des accents, et tous les mots doivent être présents. Les opérateurs de FTS5 saisis par l’utilisateur sont neutralisés. `sort` vaut `relevance` (BM25, par défaut) ou `date` ; `limit` va de 1 à 50 (25 par défaut), `offset` jusqu’à 5000. Seuls les salons où l’appelant a `VIEW_CHANNEL` sont parcourus ; `channel_id` restreint à un salon (404 s’il n’est pas visible). Réponse : `{ total, offset, limit, hits: [{ message, score }] }`, chaque `message` étant complet (pièces jointes, mentions, réactions). Pour ouvrir un résultat dans son contexte : `GET /channels/{channel_id}/messages?around={id}`.
 
+Les messages privés ont leur propre recherche, `GET /dms/search` (J13), décrite dans « Messages privés ».
+
 ## Limites de débit
 
 Toutes les routes sauf `/health` passent d’abord par un seau à jetons par adresse IP : rafale de 120 requêtes, recharge de 20 par seconde, HTTP 429 avec `Retry-After` au-delà.
@@ -541,7 +569,9 @@ Les actions ci-dessous ont en plus un compteur par fenêtre fixe. Les deux table
 | réactions (ajout, retrait, liste), salons et messages privés | 40 par 10 secondes | utilisateur |
 | épingles, salons et messages privés | 30 par minute | utilisateur |
 | rôles, réglages de salon, création, modification, réordonnancement et suppression de salons | 60 par minute, compteur commun | utilisateur |
-| `GET /guilds/{id}/search` | 30 par 10 secondes | utilisateur |
+| `GET /guilds/{id}/search` et `GET /dms/search` (J13) | 30 par 10 secondes, compteur commun | utilisateur |
+| votes de sondage, salons et messages privés (J13) | 20 par 10 secondes | utilisateur |
+| création et retrait de signets (J13) | 30 par minute, compteur commun | utilisateur |
 | actions de modération (expulsion, bannissement, levée, exclusion, suppression en masse, statut d’un signalement) | 30 par minute, compteur commun | modérateur |
 | `POST /guilds/{id}/reports` | 10 par 10 minutes | utilisateur |
 | `POST /auth/password` | 5 par 5 minutes | utilisateur |

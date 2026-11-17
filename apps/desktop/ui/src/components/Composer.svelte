@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from "svelte";
   import { ATTACHMENTS_PER_MESSAGE, MESSAGE_MAX_CHARS, emojiUrl } from "../lib/api";
-  import type { Id, UploadTarget, VoiceNote } from "../lib/api";
+  import type { Id, PollDraft, UploadTarget, VoiceNote } from "../lib/api";
   import { loadDraft, saveDraft } from "../lib/drafts";
   import { customToken, emojiQuery, findCustom, searchCustom, usableEmojis } from "../lib/emoji";
   import type { EmojiQuery } from "../lib/emoji";
@@ -21,6 +21,7 @@
     uploadTarget?: UploadTarget | null;
     canAttach?: boolean;
     onsend: (content: string, attachmentIds: Id[]) => Promise<boolean>;
+    onpoll?: (draft: PollDraft) => Promise<boolean>;
     ontyping?: () => void;
     onedit?: () => boolean;
   };
@@ -67,10 +68,12 @@
     uploadTarget = null,
     canAttach = false,
     onsend,
+    onpoll,
     ontyping,
     onedit,
   }: Props = $props();
 
+  let pollOpen = $state(false);
   let content = $state("");
   let sending = $state(false);
   let dragging = $state(false);
@@ -668,6 +671,19 @@
     {/await}
   {/if}
 
+  {#if pollOpen && onpoll}
+    {#await import("./PollComposer.svelte") then loaded}
+      {@const PollComposer = loaded.default}
+      <PollComposer
+        onsubmit={onpoll}
+        onclose={() => {
+          pollOpen = false;
+          field?.focus();
+        }}
+      />
+    {/await}
+  {/if}
+
   {#if recording}
     {#await import("./VoiceRecorder.svelte") then loaded}
       {@const Recorder = loaded.default}
@@ -786,6 +802,21 @@
     >
       <Icon name="mic" size={20} />
     </button>
+    {#if onpoll}
+      <button
+        type="button"
+        class="icon-button attach"
+        class:active={pollOpen}
+        title="Sondage"
+        aria-label="Créer un sondage"
+        aria-haspopup="dialog"
+        disabled={disabled}
+        data-testid="poll-button"
+        onclick={() => (pollOpen = true)}
+      >
+        <Icon name="poll" size={20} />
+      </button>
+    {/if}
     <button type="submit" class="send" title="Envoyer" disabled={!sendable}>
       <Icon name="send" size={18} />
       <span class="sr-only">Envoyer</span>

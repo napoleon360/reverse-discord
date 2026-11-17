@@ -1,8 +1,6 @@
 <script lang="ts">
   import { trapDepth } from "../lib/a11y";
   import { app, markOpenConversationRead } from "../lib/store";
-  import CommandPalette from "./CommandPalette.svelte";
-  import ShortcutHelp from "./ShortcutHelp.svelte";
 
   const OVERLAYS = '[aria-modal="true"], #server-panel';
 
@@ -68,8 +66,10 @@
       return;
     }
     if (command && !event.shiftKey && key === "f") {
-      const field = document.querySelector<HTMLInputElement>('form.search input[type="search"]');
-      if (field !== null && !field.disabled && field.checkVisibility() && !overlayAtCapture && !paletteOpen && !helpOpen) {
+      const field = Array.from(
+        document.querySelectorAll<HTMLInputElement>('form.search input[type="search"]'),
+      ).find((candidate) => !candidate.disabled && candidate.checkVisibility());
+      if (field !== undefined && !overlayAtCapture && !paletteOpen && !helpOpen) {
         event.preventDefault();
         field.focus();
         field.select();
@@ -115,9 +115,15 @@
 <svelte:window onkeydowncapture={onCapture} onkeydown={onKey} />
 
 {#if paletteOpen && signedIn}
-  <CommandPalette onclose={() => (paletteOpen = false)} />
+  {#await import("./CommandPalette.svelte") then loaded}
+    {@const CommandPalette = loaded.default}
+    <CommandPalette onclose={() => (paletteOpen = false)} />
+  {/await}
 {/if}
 
 {#if helpOpen && signedIn}
-  <ShortcutHelp onclose={() => (helpOpen = false)} />
+  {#await import("./ShortcutHelp.svelte") then loaded}
+    {@const ShortcutHelp = loaded.default}
+    <ShortcutHelp onclose={() => (helpOpen = false)} />
+  {/await}
 {/if}

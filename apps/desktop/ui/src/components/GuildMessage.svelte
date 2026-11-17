@@ -1,6 +1,6 @@
 <script lang="ts">
   import { BULK_DELETE_MAX } from "../lib/api";
-  import type { Message } from "../lib/api";
+  import type { Id, Message } from "../lib/api";
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, displayName } from "../lib/format";
   import { ADD_REACTIONS, MANAGE_MESSAGES, SEND_MESSAGES, grants } from "../lib/permissions";
@@ -21,6 +21,7 @@
     refreshAttachments,
     removeMessage,
     reviseMessage,
+    savedKey,
     setReplyTarget,
     settleEditRequest,
     timeoutEnd,
@@ -134,4 +135,20 @@
   onmention={(userId, event) => openProfile(userId, event.clientX, event.clientY)}
   editSignal={interactive && $app.editRequest?.messageId === message.id ? $app.editRequest.nonce : 0}
   oneditstart={settleEditRequest}
+  poll={message.poll ?? null}
+  canVote={interactive}
+  onvote={(answerIds: number[]) =>
+    import("../lib/collections").then((loaded) =>
+      loaded.castVote({ kind: "channel", channelId: message.channel_id }, message.id, answerIds),
+    )}
+  saved={savedKey($app, message.id, null) !== null}
+  savedFiles={(message.attachments ?? [])
+    .filter((file) => savedKey($app, message.id, file.id) !== null)
+    .map((file) => file.id)}
+  onsave={interactive
+    ? (attachmentId: Id | null) =>
+        void import("../lib/collections").then((loaded) =>
+          loaded.toggleSaved({ channelId: message.channel_id }, message.id, attachmentId),
+        )
+    : undefined}
 />

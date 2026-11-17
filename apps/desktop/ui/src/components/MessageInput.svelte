@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { UploadTarget } from "../lib/api";
+  import type { PollDraft, UploadTarget } from "../lib/api";
   import { displayName, formatDate } from "../lib/format";
   import { ATTACH_FILES, SEND_MESSAGES, grants } from "../lib/permissions";
   import {
@@ -10,6 +10,7 @@
     messageExcerpt,
     notifyTyping,
     postMessage,
+    postPoll,
     setReplyTarget,
     timeoutEnd,
   } from "../lib/store";
@@ -73,6 +74,8 @@
     {uploadTarget}
     canAttach={grants($app.channelPermissions, ATTACH_FILES)}
     onsend={postMessage}
+    onpoll={(draft: PollDraft) =>
+      channel === null ? Promise.resolve(false) : postPoll({ kind: "channel", channelId: channel.id }, draft)}
     ontyping={notifyTyping}
     onedit={() => editLastMessage("channel")}
   />

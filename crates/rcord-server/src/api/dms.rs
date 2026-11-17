@@ -5,9 +5,11 @@ use super::messages::{
     history_window, validated_attachments, validated_content, FOREIGN_ATTACHMENT, SEND_LIMIT,
     SEND_WINDOW, TYPING_LIMIT, TYPING_WINDOW,
 };
+use super::polls::{cast, throttle_votes, validated_poll, Ballot};
 use super::reactions::{
     reactors, summary, throttle_pins, throttle_reactions, too_many_emojis, too_many_pins,
 };
+use super::search::{validated_query, OFFSET_MAX, SEARCH_LIMIT, SEARCH_WINDOW};
 use super::uploads::{present, present_grouped};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
@@ -21,16 +23,20 @@ use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use rcord_db::repos::dms::NewDmMessage;
 use rcord_db::repos::reactions::{self, AddOutcome, Board, PinOutcome};
-use rcord_db::repos::{attachments, dms, friends, guilds, mentions as mention_rows, users};
+use rcord_db::repos::{
+    attachments, dms, friends, guilds, mentions as mention_rows, polls, search, users,
+};
 use rcord_proto::calls::DmCall;
 use rcord_proto::gateway::{TypingStartEvent, TYPING_START};
 use rcord_proto::ids::{ChannelId, MessageId, UserId};
+use rcord_proto::poll::{Poll, PollVoteRequest, PollVoteUpdateEvent, POLL_VOTE_UPDATE};
 use rcord_proto::rest::{AroundMessagesQuery, Attachment, HistoryWindow};
 use rcord_proto::social::{
     CreateDmMessageRequest, DmChannel, DmMessage, DmMessageCreateEvent, DmMessageDeleteEvent,
-    DmMessageUpdateEvent, DmPinsUpdateEvent, DmReactionEvent, OpenDmRequest, ReactionSummary,
-    ReactionUsers, RelationshipKind, DM_MESSAGE_CREATE, DM_MESSAGE_DELETE, DM_MESSAGE_UPDATE,
-    DM_PINS_UPDATE, DM_REACTION_ADD, DM_REACTION_REMOVE,
+    DmMessageUpdateEvent, DmPinsUpdateEvent, DmReactionEvent, DmSearchHit, DmSearchQuery,
+    DmSearchResults, OpenDmRequest, ReactionSummary, ReactionUsers, RelationshipKind,
+    DM_MESSAGE_CREATE, DM_MESSAGE_DELETE, DM_MESSAGE_UPDATE, DM_PINS_UPDATE, DM_REACTION_ADD,
+    DM_REACTION_REMOVE, SEARCH_MAX_LIMIT,
 };
 use std::time::Duration;
 
@@ -86,7 +92,7 @@ pub(super) async fn recipient_channel(
         .ok_or(AppError::NotFound)
 }
 
-async fn dm_message(
+pub(super) async fn dm_message(
     state: &AppState,
     channel: &DmChannel,
     message_id: u64,
@@ -111,10 +117,15 @@ async fn own_message(
     }
 }
 
-async fn hydrate(state: &AppState, listed: &mut [DmMessage], viewer: UserId) -> AppResult<()> {
+pub(super) async fn hydrate(
+    state: &AppState,
+    listed: &mut [DmMessage],
+    viewer: UserId,
+) -> AppResult<()> {
     let pool = &state.db.pool;
     reactions::attach_dm(pool, listed, viewer).await?;
     mention_rows::attach_dm(pool, listed).await?;
+    polls::attach_dm(pool, listed, viewer).await?;
     let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
     let mut files = present_grouped(state, attachments::for_dm_messages(pool, &ids).await?);
     for message in listed {
@@ -214,6 +225,7 @@ async fn open_group(
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/dms", get(list).post(open))
+        .route("/dms/search", get(search))
         .route("/dms/{dm_id}", get(show))
         .route("/dms/{dm_id}/messages", get(history).post(send))
         .route(
@@ -221,6 +233,10 @@ pub fn routes() -> Router<AppState> {
             patch(edit).delete(remove),
         )
         .route("/dms/{dm_id}/messages/{message_id}/attachments", get(files))
+        .route(
+            "/dms/{dm_id}/messages/{message_id}/poll/votes",
+            put(vote_poll),
+        )
         .route(
             "/dms/{dm_id}/messages/{message_id}/reactions/{emoji}",
             put(react).delete(unreact).get(reaction_users),
@@ -318,6 +334,79 @@ pub async fn history(
     Ok(Json(listed))
 }
 
+pub async fn search(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<DmSearchQuery>,
+) -> AppResult<Json<DmSearchResults>> {
+    let text = validated_query(&query.q)?;
+    if query.offset > OFFSET_MAX {
+        return Err(AppError::BadRequest(format!(
+            "offset cannot exceed {OFFSET_MAX}"
+        )));
+    }
+    let scope = match query.dm_id {
+        Some(dm_id) => vec![recipient_channel(&state, dm_id.as_u64(), user.id).await?.id],
+        None => dms::conversation_ids(&state.db.pool, user.id).await?,
+    };
+    state.throttle(&format!("search:{}", user.id), SEARCH_LIMIT, SEARCH_WINDOW)?;
+    let limit = query.limit.clamp(1, SEARCH_MAX_LIMIT);
+    let empty = DmSearchResults {
+        total: 0,
+        offset: query.offset,
+        limit,
+        hits: Vec::new(),
+    };
+    let Some(terms) = search::match_expression(text) else {
+        return Ok(Json(empty));
+    };
+    let page = search::dm_messages(
+        &state.db.pool,
+        &terms,
+        user.id,
+        &scope,
+        query.sort,
+        i64::from(limit),
+        i64::from(query.offset),
+    )
+    .await?;
+    let (mut messages, scores): (Vec<DmMessage>, Vec<f64>) = page.hits.into_iter().unzip();
+    hydrate(&state, &mut messages, user.id).await?;
+    let hits = messages
+        .into_iter()
+        .zip(scores)
+        .map(|(message, score)| DmSearchHit { message, score })
+        .collect();
+    Ok(Json(DmSearchResults {
+        total: u64::try_from(page.total).unwrap_or_default(),
+        hits,
+        ..empty
+    }))
+}
+
+pub async fn vote_poll(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((dm_id, message_id)): Path<(u64, u64)>,
+    Json(body): Json<PollVoteRequest>,
+) -> AppResult<Json<Poll>> {
+    throttle_votes(&state, user.id)?;
+    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    refuse_blocked(&state, &channel, user.id).await?;
+    let message = dm_message(&state, &channel, message_id).await?;
+    let Ballot { poll, event } = cast(&state, message.id, user.id, &body).await?;
+    announce(
+        &state,
+        &recipient_ids(&channel),
+        POLL_VOTE_UPDATE,
+        &PollVoteUpdateEvent {
+            dm_id: Some(channel.id),
+            ..event
+        },
+    );
+    Ok(Json(poll))
+}
+
 pub async fn send(
     State(state): State<AppState>,
     user: AuthUser,
@@ -327,9 +416,10 @@ pub async fn send(
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
     let channel = recipient_channel(&state, dm_id, user.id).await?;
     let attachment_ids = validated_attachments(&body.attachment_ids)?;
+    let poll = body.poll.as_ref().map(validated_poll).transpose()?;
     let content = validated_content(
         &canonical_content(&state, user.id, &body.content).await?,
-        attachment_ids.len(),
+        attachment_ids.len() + usize::from(poll.is_some()),
     )?;
     refuse_blocked(&state, &channel, user.id).await?;
     if let Some(reply_to) = body.reply_to {
@@ -345,6 +435,7 @@ pub async fn send(
         reply_to: body.reply_to,
         mention_everyone: found.mention_everyone(),
         mentions: found.users,
+        poll,
         ..DmMessage::plain(state.next_id().await, channel.id, user.id, found.content)
     };
     let draft = NewDmMessage {
@@ -380,7 +471,10 @@ pub async fn edit(
     let channel = recipient_channel(&state, dm_id, user.id).await?;
     let message = own_message(&state, &channel, message_id, user.id).await?;
     let stored = attachments::for_dm_messages(&state.db.pool, &[message.id]).await?;
-    let attached = stored.get(&message.id).map_or(0, Vec::len);
+    let polled = polls::get(&state.db.pool, message.id, user.id)
+        .await?
+        .is_some();
+    let attached = stored.get(&message.id).map_or(0, Vec::len) + usize::from(polled);
     let content = validated_content(
         &canonical_content(&state, user.id, &body.content).await?,
         attached,

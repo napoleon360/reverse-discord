@@ -237,6 +237,9 @@ async fn identify(
     let emojis = rcord_db::repos::emojis::list_for_user(&state.db.pool, user_id)
         .await
         .unwrap_or_default();
+    let bookmarks = rcord_db::repos::bookmarks::keys(&state.db.pool, user_id)
+        .await
+        .unwrap_or_default();
     let ready = ReadyEvent {
         session_id: session_id.clone(),
         resume_gateway_url: "/gateway".into(),
@@ -254,6 +257,7 @@ async fn identify(
         settings,
         calls: state.voice.calls_for(user_id),
         emojis,
+        bookmarks,
     };
     resume::record(
         &session_id,

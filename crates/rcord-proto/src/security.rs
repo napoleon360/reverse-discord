@@ -1,5 +1,7 @@
+use crate::bookmark::BookmarkId;
 use crate::gateway::PresenceStatus;
 use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, SessionId, UserId};
+use crate::poll::AnswerId;
 use crate::preferences::UserSettings;
 use crate::rest::User;
 use serde::{Deserialize, Serialize};
@@ -138,6 +140,21 @@ pub struct ExportedAttachment {
     pub created_at: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedBookmark {
+    pub id: BookmarkId,
+    pub message_id: MessageId,
+    pub direct: bool,
+    pub attachment_id: Option<AttachmentId>,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedPollVote {
+    pub message_id: MessageId,
+    pub answer_ids: Vec<AnswerId>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DataExport {
     pub format: String,
@@ -153,6 +170,10 @@ pub struct DataExport {
     pub sessions: Vec<SessionInfo>,
     #[serde(default)]
     pub settings: UserSettings,
+    #[serde(default)]
+    pub bookmarks: Vec<ExportedBookmark>,
+    #[serde(default)]
+    pub poll_votes: Vec<ExportedPollVote>,
 }
 
 #[cfg(test)]

@@ -1,9 +1,10 @@
-use super::{preferences, sessions, users};
+use super::{bookmarks, polls, preferences, sessions, users};
 use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, SessionId, UserId};
 use rcord_proto::security::{
-    DataExport, ExportedAccount, ExportedAttachment, ExportedDmMessage, ExportedGuild,
-    ExportedMessage, ExportedRelationship, SessionInfo, EXPORT_FORMAT, EXPORT_VERSION,
+    DataExport, ExportedAccount, ExportedAttachment, ExportedBookmark, ExportedDmMessage,
+    ExportedGuild, ExportedMessage, ExportedPollVote, ExportedRelationship, SessionInfo,
+    EXPORT_FORMAT, EXPORT_VERSION,
 };
 use sqlx::SqlitePool;
 
@@ -241,5 +242,24 @@ pub async fn collect(
         attachments: attachments(pool, id).await?,
         sessions: session_infos(pool, user_id, current).await?,
         settings: preferences::settings(pool, user_id).await?,
+        bookmarks: bookmarks::exported(pool, user_id)
+            .await?
+            .into_iter()
+            .map(|(key, direct, created_at)| ExportedBookmark {
+                id: key.id,
+                message_id: key.message_id,
+                direct,
+                attachment_id: key.attachment_id,
+                created_at,
+            })
+            .collect(),
+        poll_votes: polls::votes_of(pool, user_id)
+            .await?
+            .into_iter()
+            .map(|(message_id, answer_ids)| ExportedPollVote {
+                message_id,
+                answer_ids,
+            })
+            .collect(),
     }))
 }

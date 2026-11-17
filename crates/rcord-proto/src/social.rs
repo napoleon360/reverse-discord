@@ -2,6 +2,7 @@ use crate::gateway::PresenceStatus;
 use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
 use crate::patch::nullable;
 use crate::permissions::Permissions;
+use crate::poll::{CreatePollRequest, Poll};
 use crate::rest::{Attachment, Message, User};
 use serde::{Deserialize, Serialize};
 
@@ -126,6 +127,8 @@ pub struct DmMessage {
     pub mention_roles: Vec<RoleId>,
     #[serde(default)]
     pub mention_everyone: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<Poll>,
 }
 
 impl DmMessage {
@@ -148,6 +151,7 @@ impl DmMessage {
             mentions: Vec::new(),
             mention_roles: Vec::new(),
             mention_everyone: false,
+            poll: None,
         }
     }
 }
@@ -160,6 +164,8 @@ pub struct CreateDmMessageRequest {
     pub reply_to: Option<MessageId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachment_ids: Vec<AttachmentId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<CreatePollRequest>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -412,6 +418,33 @@ pub struct SearchResults {
     pub offset: u32,
     pub limit: u32,
     pub hits: Vec<SearchHit>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DmSearchQuery {
+    pub q: String,
+    #[serde(default)]
+    pub dm_id: Option<ChannelId>,
+    #[serde(default)]
+    pub sort: SearchSort,
+    #[serde(default = "default_search_limit")]
+    pub limit: u32,
+    #[serde(default)]
+    pub offset: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DmSearchHit {
+    pub message: DmMessage,
+    pub score: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DmSearchResults {
+    pub total: u64,
+    pub offset: u32,
+    pub limit: u32,
+    pub hits: Vec<DmSearchHit>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

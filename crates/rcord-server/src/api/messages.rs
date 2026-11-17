@@ -2,6 +2,7 @@ use super::audit::Audit;
 use super::emojis::canonical_content;
 use super::mentions;
 use super::moderation::require_not_timed_out;
+use super::polls::validated_poll;
 use super::roles::{channel_access, ChannelAccess};
 use super::uploads::present_grouped;
 use crate::auth::AuthUser;
@@ -12,7 +13,7 @@ use crate::storage::local_fs;
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use rcord_db::repos::messages::NewMessage;
-use rcord_db::repos::{attachments, mentions as mention_rows, messages, reactions};
+use rcord_db::repos::{attachments, mentions as mention_rows, messages, polls, reactions};
 use rcord_proto::gateway::{
     MessageCreate, MessageDelete, MessageUpdate, TypingStartEvent, MESSAGE_CREATE, MESSAGE_DELETE,
     MESSAGE_UPDATE, TYPING_START,
@@ -86,6 +87,7 @@ pub(super) async fn hydrate(
     let pool = &state.db.pool;
     reactions::attach(pool, listed, viewer).await?;
     mention_rows::attach(pool, listed).await?;
+    polls::attach(pool, listed, viewer).await?;
     let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
     let mut files = present_grouped(state, attachments::for_messages(pool, &ids).await?);
     for message in listed {
@@ -134,9 +136,10 @@ pub async fn create(
     if !attachment_ids.is_empty() {
         access.require(Permissions::ATTACH_FILES)?;
     }
+    let poll = body.poll.as_ref().map(validated_poll).transpose()?;
     let content = validated_content(
         &canonical_content(&state, user.id, &body.content).await?,
-        attachment_ids.len(),
+        attachment_ids.len() + usize::from(poll.is_some()),
     )?;
     let ChannelAccess { channel, granted } = access;
     if let Some(reply_to) = body.reply_to {
@@ -154,6 +157,7 @@ pub async fn create(
         mention_everyone: found.mention_everyone(),
         mentions: found.users,
         mention_roles: found.role_ids,
+        poll,
         ..Message::plain(state.next_id().await, channel.id, user.id, found.content)
     };
     let draft = NewMessage {
@@ -190,7 +194,8 @@ pub async fn edit(
     }
     require_not_timed_out(&state, channel.guild_id, user.id).await?;
     let files = attachments::for_messages(&state.db.pool, &[msg.id]).await?;
-    let attached = files.get(&msg.id).map_or(0, Vec::len);
+    let polled = polls::get(&state.db.pool, msg.id, user.id).await?.is_some();
+    let attached = files.get(&msg.id).map_or(0, Vec::len) + usize::from(polled);
     let content = validated_content(
         &canonical_content(&state, user.id, &body.content).await?,
         attached,

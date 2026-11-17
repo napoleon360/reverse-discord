@@ -1,14 +1,14 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { focusTrap } from "../lib/a11y";
-  import { app, dmTitle, goToChannel, selectDm, selectGuild } from "../lib/store";
+  import { app, dmTitle, goToChannel, selectDm, selectGuild, showSaved } from "../lib/store";
   import Icon from "./Icon.svelte";
 
   type Props = { onclose: () => void };
 
   type Entry = {
     key: string;
-    kind: "channel" | "dm" | "guild";
+    kind: "channel" | "dm" | "guild" | "view";
     label: string;
     detail: string;
     haystack: string;
@@ -16,11 +16,12 @@
   };
 
   const LIMIT = 40;
-  const KIND_ORDER: Readonly<Record<Entry["kind"], number>> = { channel: 0, dm: 1, guild: 2 };
+  const KIND_ORDER: Readonly<Record<Entry["kind"], number>> = { channel: 0, dm: 1, guild: 2, view: 3 };
   const KIND_LABELS: Readonly<Record<Entry["kind"], string>> = {
     channel: "Salon",
     dm: "Message privé",
     guild: "Serveur",
+    view: "Vue",
   };
 
   let { onclose }: Props = $props();
@@ -80,6 +81,14 @@
         go: () => void selectGuild(guild.id),
       });
     }
+    listed.push({
+      key: "view:saved",
+      kind: "view",
+      label: "Messages enregistrés",
+      detail: "Signets personnels",
+      haystack: fold("messages enregistres signets favoris"),
+      go: showSaved,
+    });
     return listed;
   });
 

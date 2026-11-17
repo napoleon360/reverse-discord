@@ -92,7 +92,32 @@ export type DmMessage = {
   mentions?: User[];
   mention_roles?: Id[];
   mention_everyone?: boolean;
+  poll?: Poll;
 };
+
+export type PollAnswer = { answer_id: number; text: string; votes: number; me_voted: boolean };
+
+export type Poll = {
+  question: string;
+  answers: PollAnswer[];
+  allow_multiselect: boolean;
+  voters: number;
+};
+
+export type PollDraft = { question: string; answers: string[]; allow_multiselect: boolean };
+
+export type PollTarget = { kind: "channel"; channelId: Id } | { kind: "dm"; dmId: Id };
+
+export type BookmarkKey = { id: Id; message_id: Id; attachment_id: Id | null };
+
+export type Bookmark = BookmarkKey & { created_at: number } & (
+    | { kind: "channel"; guild_id: Id; message: Message }
+    | { kind: "dm"; message: DmMessage }
+  );
+
+export type DmSearchHit = { message: DmMessage; score: number };
+
+export type DmSearchResults = { total: number; offset: number; limit: number; hits: DmSearchHit[] };
 
 export type ReactionSummary = { emoji: string; count: number; me: boolean };
 
@@ -206,6 +231,7 @@ export type Message = {
   mentions?: User[];
   mention_roles?: Id[];
   mention_everyone?: boolean;
+  poll?: Poll;
 };
 
 export type Invite = { code: string; guild_id: Id };
@@ -1278,6 +1304,69 @@ export function listDmMessages(
 ): Promise<DmMessage[]> {
   const query = historyQuery(cursor, limit);
   return request<DmMessage[]>("GET", `/dms/${idSegment(dmId)}/messages?${query}`);
+}
+
+export function sendPoll(target: PollTarget, poll: PollDraft): Promise<Message | DmMessage> {
+  const path =
+    target.kind === "channel"
+      ? `/channels/${idSegment(target.channelId)}/messages`
+      : `/dms/${idSegment(target.dmId)}/messages`;
+  return request<Message | DmMessage>("POST", path, { content: "", poll });
+}
+
+export function votePoll(target: PollTarget, messageId: Id, answerIds: number[]): Promise<Poll> {
+  const base =
+    target.kind === "channel"
+      ? `/channels/${idSegment(target.channelId)}`
+      : `/dms/${idSegment(target.dmId)}`;
+  return request<Poll>("PUT", `${base}/messages/${idSegment(messageId)}/poll/votes`, {
+    answer_ids: answerIds,
+  });
+}
+
+export function searchDmMessages(options: {
+  query: string;
+  dmId?: Id | null;
+  sort?: SearchSort;
+  limit?: number;
+  offset?: number;
+}): Promise<DmSearchResults> {
+  const query = new URLSearchParams({
+    q: options.query,
+    sort: options.sort ?? "relevance",
+    limit: String(options.limit ?? 25),
+    offset: String(options.offset ?? 0),
+  });
+  if (options.dmId) {
+    query.set("dm_id", idSegment(options.dmId));
+  }
+  return request<DmSearchResults>("GET", `/dms/search?${query}`);
+}
+
+export function listBookmarks(before: Id | null, limit = 50): Promise<Bookmark[]> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (before !== null) {
+    query.set("before", idSegment(before));
+  }
+  return request<Bookmark[]>("GET", `/users/@me/bookmarks?${query}`);
+}
+
+export function saveBookmark(
+  place: { channelId: Id } | { dmId: Id },
+  messageId: Id,
+  attachmentId: Id | null,
+): Promise<Bookmark> {
+  return request<Bookmark>("POST", "/users/@me/bookmarks", {
+    ...("channelId" in place
+      ? { channel_id: idSegment(place.channelId) }
+      : { dm_id: idSegment(place.dmId) }),
+    message_id: idSegment(messageId),
+    attachment_id: attachmentId === null ? null : idSegment(attachmentId),
+  });
+}
+
+export function removeBookmark(bookmarkId: Id): Promise<void> {
+  return request<void>("DELETE", `/users/@me/bookmarks/${idSegment(bookmarkId)}`);
 }
 
 export function sendDmMessage(

@@ -13,6 +13,7 @@
     selectDm,
     sendFriendRequest,
     showFriends,
+    showSaved,
   } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
   import DmConversation from "./DmConversation.svelte";
@@ -53,6 +54,20 @@
   const outgoing = $derived($app.relationships.filter((entry) => entry.kind === "pending_out"));
   const blocked = $derived($app.relationships.filter((entry) => entry.kind === "blocked"));
   const activeDm = $derived($app.dms.find((entry) => entry.id === $app.activeDmId) ?? null);
+  const savedView = $derived(activeDm === null && $app.homeView === "saved");
+  const globalSearch = $derived($app.dmSearch.open && $app.dmSearch.dmId === null);
+
+  let searchQuery = $state("");
+
+  function submitSearch(event: SubmitEvent): void {
+    event.preventDefault();
+    const query = searchQuery.trim();
+    if (query === "") {
+      return;
+    }
+    const sort = $app.dmSearch.open ? $app.dmSearch.sort : "relevance";
+    void import("../lib/dmSearch").then((loaded) => loaded.runDmSearch(query, sort, null));
+  }
 
   function presenceOf(userId: Id): PresenceStatus {
     return $app.presences[userId] ?? "offline";
@@ -214,8 +229,8 @@
     <button
       type="button"
       class="entry friends-entry"
-      class:active={activeDm === null}
-      aria-current={activeDm === null ? "page" : undefined}
+      class:active={activeDm === null && !savedView}
+      aria-current={activeDm === null && !savedView ? "page" : undefined}
       onclick={() => {
         showFriends();
         onnavigate?.();
@@ -228,6 +243,20 @@
           {incoming.length}
         </span>
       {/if}
+    </button>
+    <button
+      type="button"
+      class="entry friends-entry"
+      class:active={savedView}
+      aria-current={savedView ? "page" : undefined}
+      data-testid="open-saved"
+      onclick={() => {
+        showSaved();
+        onnavigate?.();
+      }}
+    >
+      <span class="glyph" aria-hidden="true"><Icon name="bookmark" size={18} /></span>
+      <span class="entry-text"><strong>Messages enregistrés</strong></span>
     </button>
 
     <div class="section-title">
@@ -318,9 +347,29 @@
         title={title(activeDm)}
         subtitle={subtitle(activeDm)}
       />
+    {:else if savedView}
+      {#await import("./SavedMessages.svelte") then loaded}
+        {@const Saved = loaded.default}
+        <Saved />
+      {/await}
     {:else}
       <header class="tabs ui-glass">
         <h2><Icon name="users" size={20} /><span>Amis</span></h2>
+        <form class="search search-box" role="search" onsubmit={submitSearch}>
+          <input
+            type="search"
+            bind:value={searchQuery}
+            maxlength="256"
+            placeholder="Rechercher dans les messages privés"
+            aria-label="Rechercher dans tous les messages privés"
+            aria-keyshortcuts="Control+F"
+            data-testid="dm-global-search"
+          />
+          <button type="submit" title="Rechercher" disabled={searchQuery.trim() === ""}>
+            <Icon name="search" size={16} />
+            <span class="sr-only">Rechercher</span>
+          </button>
+        </form>
         <div role="tablist" aria-label="Filtrer les amis">
           {#each TABS as entry (entry.id)}
             <button
@@ -341,6 +390,14 @@
         </div>
       </header>
 
+      {#if globalSearch}
+        <div class="search-page">
+          {#await import("./DmSearchResults.svelte") then loaded}
+            {@const Results = loaded.default}
+            <Results />
+          {/await}
+        </div>
+      {:else}
       <div class="panel" role="tabpanel">
         {#if tab === "online"}
           <h3>En ligne — {onlineFriends.length}</h3>
@@ -449,6 +506,7 @@
           {/if}
         {/if}
       </div>
+      {/if}
     {/if}
   </section>
 </div>
@@ -672,6 +730,11 @@
     min-height: 0;
     border-left: 1px solid var(--border-subtle);
     background: var(--bg-primary);
+  }
+  .search-page {
+    display: flex;
+    flex: 1;
+    min-height: 0;
   }
   .tabs {
     display: flex;

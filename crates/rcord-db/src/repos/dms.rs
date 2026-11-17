@@ -1,6 +1,7 @@
+use super::reactions::Board;
 use super::reactions::MAX_PINS;
 use super::users::map_user;
-use super::{attachments, begin_immediate, id_list, read_states};
+use super::{attachments, begin_immediate, bookmarks, id_list, polls, read_states};
 use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, UserId};
 use rcord_proto::rest::{HistoryWindow, User};
 use rcord_proto::social::{DmChannel, DmMessage};
@@ -12,7 +13,7 @@ const MESSAGE_COLUMNS: &str =
     "id, dm_id, author_id, content, edited, reply_to_id, pinned, mention_everyone";
 
 type DmRow = (i64, i32, Option<String>);
-type DmMessageRow = (i64, i64, i64, String, i32, Option<i64>, i32, i32);
+pub(crate) type DmMessageRow = (i64, i64, i64, String, i32, Option<i64>, i32, i32);
 
 pub struct NewDmMessage<'a> {
     pub message: &'a DmMessage,
@@ -43,7 +44,7 @@ fn map_recipient(row: RecipientRow) -> (i64, User) {
     (dm_id, user)
 }
 
-fn map_message(row: DmMessageRow) -> DmMessage {
+pub(crate) fn map_message(row: DmMessageRow) -> DmMessage {
     let (id, dm_id, author_id, content, edited, reply_to, pinned, mention_everyone) = row;
     DmMessage {
         edited: edited != 0,
@@ -242,6 +243,9 @@ pub async fn create_message(pool: &SqlitePool, draft: &NewDmMessage<'_>) -> sqlx
     .execute(&mut *tx)
     .await?;
     replace_mentions(&mut tx, message).await?;
+    if let Some(poll) = &message.poll {
+        polls::insert(&mut tx, Board::Dm, message.id, poll).await?;
+    }
     let linked = attachments::link_to_dm_message(
         &mut tx,
         draft.attachment_ids,
@@ -257,6 +261,20 @@ pub async fn create_message(pool: &SqlitePool, draft: &NewDmMessage<'_>) -> sqlx
     read_states::bump_dm_unread(&mut tx, message.dm_id, message.author_id).await?;
     tx.commit().await?;
     Ok(true)
+}
+
+pub async fn messages_by_ids(pool: &SqlitePool, ids: &[MessageId]) -> sqlx::Result<Vec<DmMessage>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query_as::<_, DmMessageRow>(&format!(
+        "SELECT {MESSAGE_COLUMNS} FROM dm_messages
+         WHERE deleted = 0 AND id IN (SELECT value FROM json_each(?))"
+    ))
+    .bind(id_list(ids))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(map_message).collect())
 }
 
 pub async fn get_message(pool: &SqlitePool, id: MessageId) -> sqlx::Result<Option<DmMessage>> {
@@ -355,6 +373,8 @@ pub async fn soft_delete_message(
         .bind(message.id.as_u64() as i64)
         .execute(&mut *tx)
         .await?;
+    polls::discard(&mut tx, message.id).await?;
+    bookmarks::discard(&mut tx, message.id).await?;
     let stored = attachments::detach_from_message(&mut tx, "dm_message_id", message.id).await?;
     read_states::recount_dm(&mut tx, message.dm_id).await?;
     tx.commit().await?;
@@ -372,6 +392,19 @@ pub async fn list_pinned(pool: &SqlitePool, dm_id: ChannelId) -> sqlx::Result<Ve
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(map_message).collect())
+}
+
+pub async fn conversation_ids(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<ChannelId>> {
+    let rows = sqlx::query_as::<_, (i64,)>(
+        "SELECT dm_id FROM dm_recipients WHERE user_id = ? ORDER BY dm_id",
+    )
+    .bind(user_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id,)| ChannelId::from_u64(id as u64))
+        .collect())
 }
 
 pub async fn recipient_ids(pool: &SqlitePool, dm_id: ChannelId) -> sqlx::Result<Vec<UserId>> {

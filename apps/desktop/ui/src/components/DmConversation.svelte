@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import type { DmChannel, DmMessage, UploadTarget } from "../lib/api";
+  import type { DmChannel, DmMessage, PollDraft, UploadTarget } from "../lib/api";
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, compareIds, displayName } from "../lib/format";
   import { windowIsActive } from "../lib/notify";
@@ -8,6 +8,7 @@
     acknowledgeDm,
     app,
     closeDmPins,
+    closedDmSearch,
     disconnectVoice,
     dismissCallNotice,
     dmMentionDirectory,
@@ -26,9 +27,11 @@
     openDmPins,
     openProfile,
     postDirectMessage,
+    postPoll,
     refreshDmAttachments,
     removeDirectMessage,
     reviseDirectMessage,
+    savedKey,
     editLastMessage,
     endCamera,
     inDmCall,
@@ -178,8 +181,25 @@
     if ($app.dmPinsOpen) {
       closeDmPins();
     } else {
+      app.update((state) => ({ ...state, dmSearch: closedDmSearch() }));
       void openDmPins();
     }
+  }
+
+  let searchQuery = $state("");
+
+  const searchHere = $derived(
+    $app.dmSearch.open && ($app.dmSearch.dmId === null || $app.dmSearch.dmId === channel.id),
+  );
+
+  function submitSearch(event: SubmitEvent): void {
+    event.preventDefault();
+    const query = searchQuery.trim();
+    if (query === "") {
+      return;
+    }
+    const sort = $app.dmSearch.open ? $app.dmSearch.sort : "relevance";
+    void import("../lib/dmSearch").then((loaded) => loaded.runDmSearch(query, sort, channel.id));
   }
 
   function refreshActivity(): void {
@@ -312,6 +332,22 @@
     onchannel={(channelId) => void openChannelLink(channelId)}
     onmention={(userId, event) => openProfile(userId, event.clientX, event.clientY)}
     editSignal={interactive && $app.editRequest?.messageId === message.id ? $app.editRequest.nonce : 0}
+    poll={message.poll ?? null}
+    canVote={interactive}
+    onvote={(answerIds: number[]) =>
+      import("../lib/collections").then((loaded) =>
+        loaded.castVote({ kind: "dm", dmId: message.dm_id }, message.id, answerIds),
+      )}
+    saved={savedKey($app, message.id, null) !== null}
+    savedFiles={(message.attachments ?? [])
+      .filter((file) => savedKey($app, message.id, file.id) !== null)
+      .map((file) => file.id)}
+    onsave={interactive
+      ? (attachmentId: string | null) =>
+          void import("../lib/collections").then((loaded) =>
+            loaded.toggleSaved({ dmId: message.dm_id }, message.id, attachmentId),
+          )
+      : undefined}
     oneditstart={settleEditRequest}
   />
 {/snippet}
@@ -320,6 +356,21 @@
   <span class="sigil" aria-hidden="true"><Icon name={channel.is_group ? "users" : "at"} size={20} /></span>
   <h2>{title}</h2>
   <span class="muted">{subtitle}</span>
+  <form class="search search-box" role="search" onsubmit={submitSearch}>
+    <input
+      type="search"
+      bind:value={searchQuery}
+      maxlength="256"
+      placeholder="Rechercher"
+      aria-label={`Rechercher dans la conversation ${title}`}
+      aria-keyshortcuts="Control+F"
+      data-testid="dm-search-input"
+    />
+    <button type="submit" title="Rechercher" disabled={searchQuery.trim() === ""}>
+      <Icon name="search" size={16} />
+      <span class="sr-only">Rechercher</span>
+    </button>
+  </form>
   {#if inCall}
     <button
       type="button"
@@ -483,12 +534,20 @@
       {uploadTarget}
       canAttach
       onsend={postDirectMessage}
+      onpoll={(draft: PollDraft) => postPoll({ kind: "dm", dmId: channel.id }, draft)}
       ontyping={notifyDmTyping}
       onedit={() => editLastMessage("dm")}
     />
   </div>
 
-  {#if $app.dmPinsOpen}
+  {#if searchHere}
+    <div class="drawer ui-glass">
+      {#await import("./DmSearchResults.svelte") then loaded}
+        {@const Results = loaded.default}
+        <Results />
+      {/await}
+    </div>
+  {:else if $app.dmPinsOpen}
     <aside class="drawer ui-glass" aria-label="Messages épinglés">
       <header>
         <span class="drawer-mark" aria-hidden="true"><Icon name="pin" size={16} /></span>
@@ -866,6 +925,15 @@
     .dismiss {
       width: 44px;
       height: 44px;
+    }
+    .muted {
+      display: none;
+    }
+    .conversation-header h2 {
+      flex: 0 1 auto;
+    }
+    .conversation-header .search-box {
+      flex: 1 1 120px;
     }
     .unread-bar,
     .call-notice {

@@ -1,4 +1,5 @@
-use super::{attachments, begin_immediate, id_list, read_states};
+use super::reactions::Board;
+use super::{attachments, begin_immediate, bookmarks, id_list, polls, read_states};
 use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, RoleId, UserId};
 use rcord_proto::rest::{HistoryWindow, Message};
 use sqlx::{Executor, Sqlite, SqlitePool, Transaction};
@@ -89,6 +90,9 @@ pub async fn create(pool: &SqlitePool, draft: &NewMessage<'_>) -> sqlx::Result<b
     let mut tx = begin_immediate(pool).await?;
     insert_with(&mut *tx, msg).await?;
     replace_mentions(&mut tx, msg).await?;
+    if let Some(poll) = &msg.poll {
+        polls::insert(&mut tx, Board::Channel, msg.id, poll).await?;
+    }
     if !attachments::link_to_message(&mut tx, draft.attachment_ids, msg.author_id, msg.id).await? {
         tx.rollback().await?;
         return Ok(false);
@@ -97,6 +101,20 @@ pub async fn create(pool: &SqlitePool, draft: &NewMessage<'_>) -> sqlx::Result<b
     read_states::bump_mentions(&mut tx, msg.channel_id, draft.notified).await?;
     tx.commit().await?;
     Ok(true)
+}
+
+pub async fn by_ids(pool: &SqlitePool, ids: &[MessageId]) -> sqlx::Result<Vec<Message>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query_as::<_, MessageRow>(&format!(
+        "SELECT {MESSAGE_COLUMNS} FROM messages
+         WHERE deleted = 0 AND id IN (SELECT value FROM json_each(?))"
+    ))
+    .bind(id_list(ids))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(map_message).collect())
 }
 
 pub async fn get(pool: &SqlitePool, id: MessageId) -> sqlx::Result<Option<Message>> {
@@ -197,6 +215,8 @@ pub async fn soft_delete(pool: &SqlitePool, msg: &Message) -> sqlx::Result<Vec<S
         .execute(&mut *tx)
         .await?;
     read_states::forget_mentions(&mut tx, msg.channel_id, msg.id).await?;
+    polls::discard(&mut tx, msg.id).await?;
+    bookmarks::discard(&mut tx, msg.id).await?;
     let stored = attachments::detach_from_message(&mut tx, "message_id", msg.id).await?;
     tx.commit().await?;
     Ok(stored)
@@ -227,6 +247,8 @@ async fn erase(
             .execute(&mut **tx)
             .await?;
         read_states::forget_mentions(tx, channel_id, message_id).await?;
+        polls::discard(tx, message_id).await?;
+        bookmarks::discard(tx, message_id).await?;
         purged
             .stored
             .extend(attachments::detach_from_message(tx, "message_id", message_id).await?);

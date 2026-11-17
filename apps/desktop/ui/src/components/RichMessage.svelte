@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { absoluteUrl, animatedAvatarUrl, emojiUrl } from "../lib/api";
-  import type { Attachment, Id, ReactionSummary } from "../lib/api";
+  import type { Attachment, Id, Poll, ReactionSummary } from "../lib/api";
   import { customToken } from "../lib/emoji";
   import type { GuildEmojis } from "../lib/emoji";
   import { avatarSource, formatBytes, formatTime, initials } from "../lib/format";
@@ -60,6 +60,12 @@
     editSignal?: number;
     oneditstart?: (signal: number) => void;
     reactionEmojis?: GuildEmojis[];
+    poll?: Poll | null;
+    canVote?: boolean;
+    onvote?: (answerIds: number[]) => Promise<boolean>;
+    saved?: boolean;
+    savedFiles?: readonly Id[];
+    onsave?: (attachmentId: Id | null) => void;
   };
 
   type CustomReaction = { id: Id; name: string; animated: boolean };
@@ -109,6 +115,7 @@
   const HOVER_DELAY_MS = 300;
   const CUSTOM_TOKEN = /^<(a?):([A-Za-z0-9_]{2,32}):(\d{1,20})>$/;
   const NO_EMOJI_GROUPS: GuildEmojis[] = [];
+  const NO_IDS: readonly Id[] = [];
   const STILL_MOTION =
     typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -155,6 +162,12 @@
     editSignal = 0,
     oneditstart,
     reactionEmojis = NO_EMOJI_GROUPS,
+    poll = null,
+    canVote = false,
+    onvote,
+    saved = false,
+    savedFiles = NO_IDS,
+    onsave,
   }: Props = $props();
 
   let hovering = $state(false);
@@ -203,6 +216,7 @@
       canPin ||
       canEdit ||
       canDelete ||
+      onsave !== undefined ||
       (canReport && onreport !== undefined) ||
       (canSelect && onselectstart !== undefined),
   );
@@ -682,12 +696,26 @@
           </div>
         {/if}
 
+        {#if poll !== null}
+          {#await import("./PollView.svelte") then loaded}
+            {@const PollView = loaded.default}
+            <PollView
+              messageId={id}
+              {poll}
+              canVote={canVote && onvote !== undefined}
+              onvote={(answerIds: number[]) => onvote?.(answerIds) ?? Promise.resolve(false)}
+            />
+          {/await}
+        {/if}
+
         {#if attachments.length > 0}
           <div class="attachments">
             {#each attachments as attachment (attachment.id)}
               {@const url = absoluteUrl(attachment.url)}
               {@const kind = mediaKind(attachment)}
               {@const size = thumbSize(attachment)}
+              {@const fileSaved = savedFiles.includes(attachment.id)}
+              <div class="attachment-row">
               {#if url === null}
                 <span class="file-card">
                   <span class="file-icon" aria-hidden="true"><Icon name="file" size={22} /></span>
@@ -774,6 +802,23 @@
                   </span>
                 </a>
               {/if}
+              {#if onsave}
+                <button
+                  type="button"
+                  class="icon-button save-file"
+                  class:active={fileSaved}
+                  title={fileSaved ? "Retirer des fichiers enregistrés" : "Enregistrer le fichier"}
+                  aria-label={fileSaved
+                    ? `Retirer ${attachment.filename} des fichiers enregistrés`
+                    : `Enregistrer le fichier ${attachment.filename}`}
+                  aria-pressed={fileSaved}
+                  data-testid="save-file"
+                  onclick={() => onsave?.(attachment.id)}
+                >
+                  <Icon name="bookmark" size={14} filled={fileSaved} />
+                </button>
+              {/if}
+              </div>
             {/each}
           </div>
         {/if}
@@ -869,6 +914,19 @@
           onclick={() => onpin?.()}
         >
           <Icon name="pin" size={18} />
+        </button>
+      {/if}
+      {#if onsave}
+        <button
+          type="button"
+          title={saved ? "Retirer des messages enregistrés" : "Enregistrer le message"}
+          aria-label={saved ? "Retirer des messages enregistrés" : "Enregistrer le message"}
+          aria-pressed={saved}
+          class:active={saved}
+          data-testid="save-message"
+          onclick={() => onsave?.(null)}
+        >
+          <Icon name="bookmark" size={18} filled={saved} />
         </button>
       {/if}
       {#if canSelect && onselectstart}
@@ -1246,6 +1304,36 @@
     align-items: flex-start;
     gap: 6px;
     margin-top: 6px;
+  }
+
+  .attachment-row {
+    display: flex;
+    gap: 4px;
+    align-items: flex-start;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .attachment-row > :global(*) {
+    min-width: 0;
+  }
+
+  .save-file {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    opacity: 0.55;
+  }
+
+  .attachment-row:hover .save-file,
+  .save-file:focus-visible,
+  .save-file.active {
+    opacity: 1;
+  }
+
+  .save-file.active {
+    color: var(--text-accent);
   }
   .image-attachment {
     display: block;

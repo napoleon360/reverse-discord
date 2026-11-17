@@ -23,7 +23,6 @@
   } from "./lib/store";
   import { voiceJoining } from "./lib/voiceDock";
   import CallBanner from "./components/CallBanner.svelte";
-  import ChannelCreate from "./components/ChannelCreate.svelte";
   import ChannelList from "./components/ChannelList.svelte";
   import ConnectionBanner from "./components/ConnectionBanner.svelte";
   import DmView from "./components/DmView.svelte";
@@ -34,14 +33,11 @@
   import MessageInput from "./components/MessageInput.svelte";
   import MessageList from "./components/MessageList.svelte";
   import NotificationSettings from "./components/NotificationSettings.svelte";
-  import PrivacyNotice from "./components/PrivacyNotice.svelte";
-  import ReportDialog from "./components/ReportDialog.svelte";
   import StreamViewer from "./components/StreamViewer.svelte";
   import ServerList from "./components/ServerList.svelte";
   import Shortcuts from "./components/Shortcuts.svelte";
   import TypingBar from "./components/TypingBar.svelte";
   import UserBar from "./components/UserBar.svelte";
-  import UserPopover from "./components/UserPopover.svelte";
   import VoiceDock from "./components/VoiceDock.svelte";
 
   type NotificationTarget = { scope: "guild" | "channel"; id: Id };
@@ -593,12 +589,17 @@
 
 {#if $app.profileCard}
   {#key $app.profileCard.userId}
-    <UserPopover
-      userId={$app.profileCard.userId}
-      x={$app.profileCard.x}
-      y={$app.profileCard.y}
-      onclose={closeProfile}
-    />
+    {#await import("./components/UserPopover.svelte") then loaded}
+      {@const UserPopover = loaded.default}
+      {#if $app.profileCard}
+        <UserPopover
+          userId={$app.profileCard.userId}
+          x={$app.profileCard.x}
+          y={$app.profileCard.y}
+          onclose={closeProfile}
+        />
+      {/if}
+    {/await}
   {/key}
 {/if}
 
@@ -629,7 +630,12 @@
 {/if}
 
 {#if channelDraft !== null && !homeMode && $app.activeGuildId !== null}
-  <ChannelCreate parentId={channelDraft.parentId} onclose={() => (channelDraft = null)} />
+  {#await import("./components/ChannelCreate.svelte") then loaded}
+    {@const ChannelCreate = loaded.default}
+    {#if channelDraft !== null}
+      <ChannelCreate parentId={channelDraft.parentId} onclose={() => (channelDraft = null)} />
+    {/if}
+  {/await}
 {/if}
 
 {#if accountOpen && $app.user !== null}
@@ -645,13 +651,18 @@
 {/if}
 
 {#if privacy !== null}
-  <PrivacyNotice
-    serverUrl={privacy.serverUrl}
-    signedIn={$app.user !== null}
-    onclose={closePrivacy}
-    onexport={() => leavePrivacyFor("security")}
-    ondelete={() => leavePrivacyFor("account")}
-  />
+  {#await import("./components/PrivacyNotice.svelte") then loaded}
+    {@const PrivacyNotice = loaded.default}
+    {#if privacy !== null}
+      <PrivacyNotice
+        serverUrl={privacy.serverUrl}
+        signedIn={$app.user !== null}
+        onclose={closePrivacy}
+        onexport={() => leavePrivacyFor("security")}
+        ondelete={() => leavePrivacyFor("account")}
+      />
+    {/if}
+  {/await}
 {/if}
 
 {#if notificationTarget !== null && notificationName !== null && !homeMode}
@@ -681,7 +692,10 @@
 {/if}
 
 {#if $app.reportTarget !== null && !homeMode}
-  <ReportDialog />
+  {#await import("./components/ReportDialog.svelte") then loaded}
+    {@const ReportDialog = loaded.default}
+    <ReportDialog />
+  {/await}
 {/if}
 
 <style>

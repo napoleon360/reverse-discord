@@ -1,4 +1,5 @@
 pub mod attachments;
+pub mod bookmarks;
 pub mod channels;
 pub mod dms;
 pub mod emojis;
@@ -10,6 +11,7 @@ pub mod invites;
 pub mod mentions;
 pub mod messages;
 pub mod moderation;
+pub mod polls;
 pub mod preferences;
 pub mod profiles;
 pub mod reactions;
@@ -27,6 +29,8 @@ pub mod voice;
 mod cosmetics_tests;
 #[cfg(test)]
 mod database_tests;
+#[cfg(test)]
+mod j13_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]
