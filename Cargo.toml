@@ -32,7 +32,6 @@ argon2 = "0.5"
 axum = { version = "0.8", features = ["ws", "multipart", "macros"] }
 bitflags = { version = "2", features = ["serde"] }
 bytes = "1"
-chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive", "env"] }
 futures-util = "0.3"
 gif = "0.14"
@@ -53,9 +52,9 @@ sqlx = { version = "0.8", default-features = false, features = [
     "sqlite",
     "macros",
     "migrate",
-    "chrono",
 ] }
 thiserror = "2"
+time = "0.3"
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
 tower = { version = "0.5", features = ["limit", "util"] }

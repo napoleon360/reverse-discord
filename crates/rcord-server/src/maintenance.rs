@@ -17,6 +17,7 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use time::{OffsetDateTime, UtcOffset};
 use tracing::{info, warn};
 
 pub const BACKUP_DIR: &str = "backups";
@@ -74,6 +75,20 @@ fn now_secs() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs() as i64)
         .unwrap_or_default()
+}
+
+fn backup_stamp(at: OffsetDateTime) -> String {
+    let at = at.to_offset(UtcOffset::UTC);
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}{:03}",
+        at.year(),
+        u8::from(at.month()),
+        at.day(),
+        at.hour(),
+        at.minute(),
+        at.second(),
+        at.millisecond()
+    )
 }
 
 fn octal(field: &mut [u8], value: u64) {
@@ -237,7 +252,7 @@ pub async fn backup(pool: &SqlitePool, config: &Config) -> anyhow::Result<Backup
     Db::database_path(&config.database_url)?
         .context("backups need a DATABASE_URL that points to a file")?;
     let created_at = now_secs();
-    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S%3f");
+    let stamp = backup_stamp(OffsetDateTime::now_utc());
     let directory = backup_root(config).join(format!("rcord-{stamp}"));
     tokio::fs::create_dir_all(&directory)
         .await
@@ -539,6 +554,17 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).expect("workspace");
         dir
+    }
+
+    #[test]
+    fn backup_stamps_are_utc_with_truncated_milliseconds() {
+        let at =
+            OffsetDateTime::from_unix_timestamp_nanos(1_700_000_000_123_987_654).expect("instant");
+        assert_eq!(backup_stamp(at), "20231114-221320123");
+        let shifted = at.to_offset(UtcOffset::from_hms(5, 30, 0).expect("offset"));
+        assert_eq!(backup_stamp(shifted), "20231114-221320123");
+        let epoch = OffsetDateTime::from_unix_timestamp(0).expect("epoch");
+        assert_eq!(backup_stamp(epoch), "19700101-000000000");
     }
 
     #[test]
