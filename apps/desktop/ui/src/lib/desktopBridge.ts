@@ -1,0 +1,51 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { ShortcutReport } from "./desktopState";
+
+export type ShortcutName = "push-to-talk" | "toggle-mute";
+
+export type ShortcutSignal = { name: ShortcutName; pressed: boolean };
+
+export type ShortcutPlan = { pushToTalk: string | null; toggleMute: boolean };
+
+export type TrayState = { inVoice: boolean; muted: boolean; deafened: boolean };
+
+export type TrayAction = "toggle-mute" | "toggle-deafen";
+
+type Unlisten = () => void;
+
+export function notify(title: string, body: string, tag: string): Promise<void> {
+  return invoke("notify", { title, body, tag });
+}
+
+export function planShortcuts(plan: ShortcutPlan): Promise<ShortcutReport> {
+  return invoke("plan_shortcuts", { plan });
+}
+
+export function showTrayState(state: TrayState): Promise<void> {
+  return invoke("tray_state", { state });
+}
+
+export function autostartEnabled(): Promise<boolean> {
+  return invoke("autostart_enabled");
+}
+
+export function setAutostart(enabled: boolean): Promise<boolean> {
+  return invoke("set_autostart", { enabled });
+}
+
+export function onShortcut(handler: (signal: ShortcutSignal) => void): Promise<Unlisten> {
+  return listen<ShortcutSignal>("rcord:shortcut", (event) => handler(event.payload));
+}
+
+export function onShortcutReport(handler: (report: ShortcutReport) => void): Promise<Unlisten> {
+  return listen<ShortcutReport>("rcord:shortcut-report", (event) => handler(event.payload));
+}
+
+export function onTray(handler: (action: TrayAction) => void): Promise<Unlisten> {
+  return listen<TrayAction>("rcord:tray", (event) => handler(event.payload));
+}
+
+export function onNotificationOpen(handler: (tag: string) => void): Promise<Unlisten> {
+  return listen<string>("rcord:notification", (event) => handler(event.payload));
+}

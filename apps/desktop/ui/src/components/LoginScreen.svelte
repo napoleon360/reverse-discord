@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
+  import { SERVED_ORIGIN } from "../lib/api";
+  import { DESKTOP } from "../lib/platform";
   import { app, clearError, dismissMfaChallenge, loadInstance, signIn } from "../lib/store";
   import Icon from "./Icon.svelte";
 
@@ -7,7 +9,7 @@
 
   let { onprivacy }: Props = $props();
 
-  let baseUrl = $state("http://127.0.0.1:8080");
+  let baseUrl = $state(SERVED_ORIGIN ?? "");
   let username = $state("");
   let password = $state("");
   let inviteCode = $state("");
@@ -113,18 +115,35 @@
     {/if}
 
     <form onsubmit={onSubmit}>
-      <label>
-        Serveur
-        <input
-          class="ui-field"
-          type="url"
-          bind:value={baseUrl}
-          placeholder="http://127.0.0.1:8080"
-          required
-          oninput={onServerInput}
-          onchange={refreshInstance}
-        />
-      </label>
+      {#if SERVED_ORIGIN !== null}
+        <p class="server-fixed" data-testid="login-server-fixed">
+          <Icon name="server" size={14} />
+          <span>Serveur : {SERVED_ORIGIN}</span>
+        </p>
+      {:else}
+        <label>
+          Serveur
+          <input
+            class="ui-field"
+            type="url"
+            bind:value={baseUrl}
+            placeholder={DESKTOP ? "https://mon-serveur.exemple" : "http://127.0.0.1:8080"}
+            autocomplete="url"
+            autocapitalize="off"
+            spellcheck="false"
+            required
+            data-testid="login-server"
+            oninput={onServerInput}
+            onchange={refreshInstance}
+          />
+        </label>
+        {#if DESKTOP}
+          <p class="status" data-testid="login-server-hint">
+            Adresse HTTPS ou Tailscale de votre serveur rcord, par exemple
+            https://pi.tailnet.ts.net ou http://100.64.0.1:8080. Elle reste mémorisée sur ce poste.
+          </p>
+        {/if}
+      {/if}
       <label>
         Nom d'utilisateur
         <input
@@ -325,6 +344,15 @@
     margin: 0;
     color: var(--text-muted);
     font-size: 0.75rem;
+  }
+  .server-fixed {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
   }
   .resume {
     color: var(--text-accent);

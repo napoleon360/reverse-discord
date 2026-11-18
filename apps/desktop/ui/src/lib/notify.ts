@@ -1,3 +1,5 @@
+import { DESKTOP } from "./platform";
+
 export type NotificationPermissionState = "unsupported" | "default" | "granted" | "denied";
 
 export type NotificationPreferences = { desktop: boolean; sound: boolean };
@@ -30,7 +32,9 @@ const RING_ATTACK = 0.04;
 const RING_PERIOD_MS = 3200;
 const BODY_MAX_CHARS = 180;
 const UNLOCK_EVENTS: readonly string[] = ["pointerdown", "keydown"];
+const DESKTOP_PENDING_MAX = 50;
 
+const desktopPending = new Map<string, () => void>();
 let audio: AudioContext | null = null;
 let unlockInstalled = false;
 let lastChime = 0;
@@ -41,11 +45,17 @@ function notificationApi(): typeof Notification | null {
 }
 
 export function notificationPermission(): NotificationPermissionState {
+  if (DESKTOP) {
+    return "granted";
+  }
   const supported = notificationApi();
   return supported === null ? "unsupported" : supported.permission;
 }
 
 export async function requestNotificationPermission(): Promise<NotificationPermissionState> {
+  if (DESKTOP) {
+    return "granted";
+  }
   const supported = notificationApi();
   if (supported === null) {
     return "unsupported";
@@ -215,16 +225,46 @@ export async function previewChime(): Promise<boolean> {
   return playChime();
 }
 
+function clipped(text: string): string {
+  const characters = Array.from(text);
+  return characters.length > BODY_MAX_CHARS
+    ? `${characters.slice(0, BODY_MAX_CHARS).join("")}…`
+    : text;
+}
+
+function showDesktopNotification(notification: SystemNotification): boolean {
+  desktopPending.delete(notification.tag);
+  if (notification.onActivate !== undefined) {
+    desktopPending.set(notification.tag, notification.onActivate);
+    while (desktopPending.size > DESKTOP_PENDING_MAX) {
+      const oldest = desktopPending.keys().next();
+      if (oldest.done === true) {
+        break;
+      }
+      desktopPending.delete(oldest.value);
+    }
+  }
+  void import("./desktopBridge")
+    .then((bridge) => bridge.notify(notification.title, clipped(notification.body), notification.tag))
+    .catch(() => undefined);
+  return true;
+}
+
+export function activateNotification(tag: string): void {
+  const activate = desktopPending.get(tag);
+  desktopPending.delete(tag);
+  activate?.();
+}
+
 export function showSystemNotification(notification: SystemNotification): boolean {
+  if (DESKTOP) {
+    return showDesktopNotification(notification);
+  }
   const supported = notificationApi();
   if (supported === null || supported.permission !== "granted") {
     return false;
   }
-  const characters = Array.from(notification.body);
-  const body =
-    characters.length > BODY_MAX_CHARS
-      ? `${characters.slice(0, BODY_MAX_CHARS).join("")}…`
-      : notification.body;
+  const body = clipped(notification.body);
   try {
     const shown = new supported(notification.title, { body, tag: notification.tag });
     shown.onclick = () => {

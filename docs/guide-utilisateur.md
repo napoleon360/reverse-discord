@@ -4,13 +4,13 @@ Ce guide décrit l’interface web de rcord telle qu’elle existe dans le dép�
 
 L’écran se lit de gauche à droite : le rail des serveurs, la colonne des salons (avec, en bas, le dock vocal et la barre du compte), la zone centrale (en-tête du salon, scène des diffusions, messages, composeur) et la colonne des membres.
 
-rcord s’utilise dans un navigateur récent (Chrome, Edge ou Firefox ; tous les essais automatisés ont été faits dans Chrome). **Il n’y a pas d’application de bureau** : le client Tauri est désactivé, si bien qu’il n’existe ni raccourci global d’appuyer-pour-parler, ni notification native du système, ni démarrage avec l’ordinateur. Les notifications passent par le navigateur.
+rcord s’utilise de deux façons, sans rien installer d’autre : par un simple lien ouvert dans un navigateur récent (Chrome, Edge ou Firefox ; tous les essais automatisés ont été faits dans Chrome), ou par l’application de bureau Windows, qui affiche la même interface et se connecte au même serveur (section 18). L’application de bureau ajoute la zone de notification, les notifications de Windows, les raccourcis globaux pendant un appel et le démarrage avec Windows.
 
 ## 1. Se connecter
 
 ### Adresse du serveur
 
-L’écran de connexion demande d’abord le « Serveur », l’adresse de l’instance (par exemple `https://chat.exemple.org`). Quand l’interface est servie en HTTP, la valeur proposée est `http://127.0.0.1:8080` ; servie en HTTPS, elle prend l’adresse de la page. L’interface interroge l’instance dès que l’adresse change pour savoir si les inscriptions sont ouvertes.
+Ouverte par le lien du serveur (l’interface servie par rcord lui-même), la page affiche « Serveur : » suivi de sa propre adresse : il n’y a rien à saisir, et une adresse gardée d’une ancienne visite est ignorée. Dans l’application de bureau, l’écran de connexion demande le « Serveur », l’adresse HTTPS ou Tailscale de l’instance (par exemple `https://pi.tailnet.ts.net` ou `http://100.64.0.1:8080`) ; elle reste mémorisée sur le poste et se change dans « Mon compte », section « Serveur » (section 18). Pendant le développement (`npm run dev`), la valeur proposée est `http://127.0.0.1:8080`. L’interface interroge l’instance dès que l’adresse change pour savoir si les inscriptions sont ouvertes.
 
 ### Créer un compte
 
@@ -162,7 +162,7 @@ Un message privé à deux s’ouvre avec un ami ou avec un membre d’un serveur
 
 ### Notifications du navigateur et son
 
-Dans « Statut et préférences » (clic sur votre nom, en bas de la colonne des salons), « Notifications » : « Activer les notifications » demande l’autorisation du navigateur, « Notifier les mentions et les messages privés » et « Jouer un son » s’activent séparément. Si le navigateur a bloqué les notifications, il faut les autoriser dans ses propres réglages.
+Dans « Statut et préférences » (clic sur votre nom, en bas de la colonne des salons), « Notifications » : « Activer les notifications » demande l’autorisation du navigateur, « Notifier les mentions et les messages privés » et « Jouer un son » s’activent séparément. Si le navigateur a bloqué les notifications, il faut les autoriser dans ses propres réglages. Dans l’application de bureau, aucune autorisation n’est demandée : les notifications sont celles de Windows, avec exactement les mêmes règles (section 18).
 
 ### Niveaux et sourdine
 
@@ -216,7 +216,7 @@ Quand aucun de ces chemins ne passe (tunnel HTTP, pare-feu ou réseau qui bloque
 
 ### Appuyer pour parler
 
-« Mon compte », onglet « Voix », « Mode d’entrée » : « Détection de la voix » (le micro émet en continu ; le « Seuil de détection » ne règle que l’indicateur de parole) ou « Appuyer pour parler ». « Changer la touche » puis appuyez sur la touche voulue (Échap annule) ; « Délai de relâchement » de 0 à 500 ms. La touche par défaut est celle à gauche de 1 sur un clavier AZERTY, affichée « ² ». Le micro n’émet que pendant l’appui, **seulement quand la fenêtre de rcord est au premier plan** : il n’y a pas de raccourci global. Une touche qui produit un caractère n’agit pas pendant la saisie dans un champ ; F9 ou Ctrl agissent partout. Le dock vocal indique « Appuyez sur … pour parler » ou « Micro ouvert : vous pouvez parler ».
+« Mon compte », onglet « Voix », « Mode d’entrée » : « Détection de la voix » (le micro émet en continu ; le « Seuil de détection » ne règle que l’indicateur de parole) ou « Appuyer pour parler ». « Changer la touche » puis appuyez sur la touche voulue (Échap annule) ; « Délai de relâchement » de 0 à 500 ms. La touche par défaut est celle à gauche de 1 sur un clavier AZERTY, affichée « ² ». Le micro n’émet que pendant l’appui. Dans le navigateur, cela ne marche que fenêtre de rcord au premier plan ; dans l’application de bureau, la touche marche aussi dans tout Windows pendant un appel (section 18). Une touche qui produit un caractère n’agit pas pendant la saisie dans un champ de rcord ; F9 ou Ctrl agissent partout. Le dock vocal indique « Appuyez sur … pour parler » ou « Micro ouvert : vous pouvez parler ».
 
 ## 11. Partage d’écran et caméra
 
@@ -290,9 +290,52 @@ Onglet « Mon compte » :
 
 Aucune donnée n’est envoyée à un service tiers par défaut. Les icônes de serveur et les images de liens saisies par les membres sont chargées depuis leur site d’origine.
 
-## 18. Ce qui n’existe pas
+## 18. Application de bureau Windows et accès par un lien
 
-- Application de bureau (Windows, Linux, macOS) : Tauri est désactivé, donc ni notifications natives, ni raccourci global d’appuyer-pour-parler.
+### Par un lien, dans un navigateur
+
+Ouvrez l’adresse de votre serveur, par exemple `https://pi.tailnet.ts.net`. Le serveur sert lui-même l’interface complète : messages, voix, vidéo, partage d’écran, soundboard, fichiers et réglages, sans extension, module ni logiciel à installer. Le micro, la caméra, le partage d’écran et l’installation en application web exigent une page sécurisée : une adresse en `https://` (Caddy, ou le nom HTTPS que donne Tailscale) ou `http://localhost`. Une adresse en `http://100.…` ou `http://192.168.…` ouvre bien rcord, mais le navigateur y refuse le micro et l’écran.
+
+### Installer l’application de bureau
+
+1. Lancez `rcord_1.0.0_x64-setup.exe`. Il s’installe pour vous seul, dans `%LOCALAPPDATA%\rcord`, sans demander de droits d’administrateur.
+2. L’installateur n’est pas signé : Windows SmartScreen peut afficher « Windows a protégé votre ordinateur ». Cliquez sur « Informations complémentaires », puis sur « Exécuter quand même ». Si l’administrateur de votre serveur vous a donné l’empreinte SHA-256 du fichier (affichée par `tools/scripts/build-windows-installer.ps1`), comparez-la avant avec `Get-FileHash rcord_1.0.0_x64-setup.exe` dans PowerShell.
+3. L’assistant, en français, demande « Suivant », puis « Installer », puis « Suivant » et « Fermer ». La dernière page coche par défaut « Créer un raccourci sur le bureau » et le lancement de rcord. Un raccourci est aussi créé dans le menu Démarrer, et rcord apparaît dans « Paramètres », « Applications installées ».
+4. Pour installer sans aucune question (raccourcis compris), lancez `rcord_1.0.0_x64-setup.exe /P` dans une invite de commandes.
+
+L’installateur embarque l’amorceur de WebView2, le moteur web de Microsoft. Sur Windows 10 et 11 à jour, WebView2 est déjà présent et rien n’est téléchargé. S’il manque, l’amorceur le télécharge : il faut alors un accès à Internet.
+
+Pour désinstaller : « Paramètres », « Applications installées », rcord, « Désinstaller » (ou `%LOCALAPPDATA%\rcord\uninstall.exe`). La désinstallation retire les raccourcis et le démarrage avec Windows ; la case « Supprimer les données de l’application » efface aussi la session et les réglages gardés sur le poste.
+
+Au premier appel, WebView2 peut demander l’autorisation d’utiliser le micro (puis la caméra) : acceptez. « Partager l’écran » ouvre le sélecteur d’écran ou de fenêtre de WebView2. Un lien dans un message s’ouvre dans votre navigateur habituel ; la fenêtre de rcord ne le suit jamais.
+
+`rcord.exe` seul marche aussi sans installation (WebView2 requis). Windows n’affiche les notifications de rcord de façon fiable qu’une fois l’application installée, car elles s’appuient sur le raccourci du menu Démarrer.
+
+### Adresse du serveur
+
+Au premier lancement, saisissez dans « Serveur » l’adresse HTTPS ou Tailscale de votre serveur, par exemple `https://pi.tailnet.ts.net` ou `http://100.64.0.1:8080` (l’application de bureau accepte aussi une adresse en `http://`, micro et écran compris). L’adresse reste mémorisée sur le poste : l’application n’a jamais besoin d’être recompilée. Pour en changer : « Mon compte », onglet du compte, section « Serveur », « Changer de serveur » ; rcord vérifie l’adresse, vous déconnecte et revient à l’écran de connexion.
+
+### Zone de notification
+
+Fermer la fenêtre ne quitte pas rcord : il se range dans la zone de notification, à côté de l’horloge, et reste connecté (messages, notifications, appel en cours). Un clic sur son icône rouvre la fenêtre ; le clic droit ouvre le menu « Ouvrir rcord », « Couper le micro », « Mettre en sourdine » (pendant un appel) et « Quitter rcord ». Relancer rcord depuis le menu Démarrer ramène la fenêtre déjà ouverte. Si Windows refuse de la mettre devant, son bouton clignote dans la barre des tâches. Hors appel, rcord réduit fortement sa mémoire tant qu’il est caché.
+
+### Raccourcis dans tout Windows
+
+Pendant un appel, quand la fenêtre de rcord n’est pas au premier plan, la touche d’appuyer-pour-parler (onglet « Voix ») et Ctrl+Maj+M (couper ou rétablir le micro) marchent depuis n’importe quelle application, un jeu compris. rcord passe par l’enregistrement de raccourcis standard de Windows, sans crochet clavier ni pilote. Le délai de relâchement réglé s’applique.
+
+Ces touches sont alors réservées à rcord : les autres applications ne les reçoivent plus pendant l’appel. Choisissez donc une touche que vous ne tapez pas, comme F13 à F24 (souvent attribuables à un bouton de souris), Pause ou une touche du pavé numérique. Ctrl, Maj, Alt ou Windows seuls, la touche Menu et la touche « < » ne peuvent pas servir de raccourci global ; un avertissement l’indique alors dans « Mon compte », section « Application de bureau », et la touche ne marche que fenêtre au premier plan. Fenêtre au premier plan, la touche se comporte comme dans le navigateur.
+
+### Notifications de Windows
+
+Les notifications de rcord deviennent celles de Windows, avec les mêmes règles (niveaux par serveur et par salon, sourdine, « Ne pas déranger »). Un clic sur la notification tant qu’elle est affichée ramène rcord au premier plan et ouvre le salon ou la conversation. Depuis le Centre de notifications, le clic n’ouvre pas le salon concerné.
+
+### Démarrage avec Windows
+
+« Mon compte », section « Application de bureau », « Lancer rcord au démarrage de Windows, réduit dans la zone de notification » : désactivé par défaut, pour votre compte Windows seulement.
+
+## 19. Ce qui n’existe pas
+
+- Application de bureau pour Linux ou macOS : seule l’application Windows existe.
 - Choix de la langue : l’interface est en français seulement.
 - Recherche dans les messages privés, filtres de recherche autres que le salon (et ce filtre n’existe que dans l’API).
 - Surnom propre à un serveur, sujet de salon, mode lent, limite de participants d’un salon vocal, fils de discussion, emojis personnalisés.

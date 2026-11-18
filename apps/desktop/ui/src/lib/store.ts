@@ -4693,7 +4693,7 @@ export async function loadInstance(serverUrl: string): Promise<void> {
 }
 
 export function restoreSession(): Promise<void> {
-  const storedUrl = recall(BASE_URL_KEY);
+  const storedUrl = api.SERVED_ORIGIN === null ? recall(BASE_URL_KEY) : null;
   const storedToken = recall(TOKEN_KEY);
   if (storedUrl !== null) {
     try {
@@ -4799,6 +4799,43 @@ export async function signOut(): Promise<void> {
     api.configure({ token: null });
   }
   dropSession(null);
+}
+
+export async function switchServer(serverUrl: string): Promise<string | null> {
+  let target: string;
+  try {
+    target = api.normalizeBaseUrl(serverUrl);
+    await api.fetchInstance(target);
+  } catch (failure) {
+    return describe(failure);
+  }
+  if (target === api.getBaseUrl()) {
+    return null;
+  }
+  const signedIn = get(app).user !== null;
+  if (signedIn) {
+    try {
+      await api.logout();
+    } catch {
+      api.configure({ token: null });
+    }
+  }
+  api.configure({ baseUrl: target });
+  remember(BASE_URL_KEY, api.getBaseUrl());
+  app.update((state) => ({ ...state, baseUrl: api.getBaseUrl(), instance: null }));
+  if (signedIn) {
+    dropSession(null);
+  }
+  await loadInstance(api.getBaseUrl());
+  return null;
+}
+
+export function holdPushToTalk(held: boolean): void {
+  if (held) {
+    pushToTalk?.press();
+  } else {
+    pushToTalk?.lift();
+  }
 }
 
 export async function refreshGuilds(): Promise<void> {

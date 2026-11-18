@@ -933,6 +933,30 @@ async fn headers_cors_rate_tiers_and_redacted_logs_protect_the_api() {
         )
         .await;
     assert!(!from_local.contains_key("access-control-allow-origin"));
+    let (status, desktop_preflight, _) = listed
+        .send(
+            Method::OPTIONS,
+            "/users/@me",
+            None,
+            &[
+                ("origin", "http://tauri.localhost"),
+                ("access-control-request-method", "GET"),
+                ("access-control-request-headers", "authorization"),
+            ],
+            None,
+        )
+        .await;
+    assert!(status.is_success(), "{status}");
+    assert_eq!(
+        desktop_preflight["access-control-allow-origin"],
+        "http://tauri.localhost"
+    );
+    let allowed_headers = desktop_preflight["access-control-allow-headers"]
+        .to_str()
+        .expect("allowed headers")
+        .to_ascii_lowercase();
+    assert!(allowed_headers.contains("authorization"));
+    assert!(!desktop_preflight.contains_key("access-control-allow-credentials"));
 
     let mut limited_after = None;
     for attempt in 1..=40 {

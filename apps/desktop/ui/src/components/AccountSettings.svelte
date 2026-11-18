@@ -2,7 +2,7 @@
   import { focusTrap } from "../lib/a11y";
   import { onMount, untrack } from "svelte";
   import { accentColor, avatarSource, displayName, formatBytes, initials } from "../lib/format";
-  import { BANNER_MAX_BYTES } from "../lib/api";
+  import { BANNER_MAX_BYTES, SERVED_ORIGIN } from "../lib/api";
   import { hexOf, parseHex } from "../lib/accent";
   import {
     AVATAR_MAX_BYTES,
@@ -20,6 +20,7 @@
   import Icon from "./Icon.svelte";
   import NotificationControls from "./NotificationControls.svelte";
   import SecuritySettings from "./SecuritySettings.svelte";
+  import ServerSettings from "./ServerSettings.svelte";
   import VoiceSettings from "./VoiceSettings.svelte";
 
   type Props = { onclose: () => void; initialTab?: Tab; onprivacy?: () => void };
@@ -485,6 +486,10 @@
           <p class="ui-hint">Taille maximale d'un fichier : {formatBytes(account.max_file_bytes)}.</p>
         {/if}
       </fieldset>
+
+      {#if SERVED_ORIGIN === null}
+        <ServerSettings />
+      {/if}
 
       <form onsubmit={submitPassword}>
         <fieldset class="ui-section" disabled={passwordBusy}>

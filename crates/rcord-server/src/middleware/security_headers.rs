@@ -100,7 +100,9 @@ impl AllowedOrigins {
         let origin = origin.to_ascii_lowercase();
         match self {
             Self::Loopback => loopback_origin(&origin),
-            Self::Listed(listed) => listed.contains(&origin),
+            Self::Listed(listed) => {
+                listed.contains(&origin) || DESKTOP_ORIGINS.contains(&origin.as_str())
+            }
         }
     }
 }
@@ -199,6 +201,15 @@ mod tests {
         assert!(origins.allows("HTTPS://CHAT.EXAMPLE.ORG"));
         assert!(!origins.allows("http://127.0.0.1:4173"));
         assert!(!origins.allows("https://chat.example.org:444"));
+        for desktop in [
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+            "tauri://localhost",
+        ] {
+            assert!(origins.allows(desktop), "{desktop}");
+        }
+        assert!(!origins.allows("http://tauri.localhost:8080"));
+        assert!(!origins.allows("http://evil.tauri.localhost"));
         assert_eq!(
             AllowedOrigins::parse(" , ").expect("empty"),
             AllowedOrigins::Loopback

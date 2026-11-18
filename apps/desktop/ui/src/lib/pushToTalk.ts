@@ -5,7 +5,14 @@ export type PushToTalkSource = {
   onChange: (held: boolean) => void;
 };
 
-export type PushToTalk = { release: () => void; uninstall: () => void };
+export type PushToTalk = {
+  release: () => void;
+  uninstall: () => void;
+  press: () => void;
+  lift: () => void;
+};
+
+type HoldOrigin = "window" | "global";
 
 const NAMED_KEYS: Readonly<Record<string, string>> = {
   Backquote: "²",
@@ -96,6 +103,7 @@ function editable(target: EventTarget | null): boolean {
 
 export function installPushToTalk(source: PushToTalkSource): PushToTalk {
   let held = false;
+  let origin: HoldOrigin | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const clearTimer = (): void => {
@@ -107,9 +115,42 @@ export function installPushToTalk(source: PushToTalkSource): PushToTalk {
 
   const release = (): void => {
     clearTimer();
+    origin = null;
     if (held) {
       held = false;
       source.onChange(false);
+    }
+  };
+
+  const hold = (from: HoldOrigin): void => {
+    clearTimer();
+    if (held) {
+      return;
+    }
+    held = true;
+    origin = from;
+    source.onChange(true);
+  };
+
+  const scheduleRelease = (): void => {
+    if (!held) {
+      return;
+    }
+    clearTimer();
+    const delay = Math.max(0, source.releaseMs());
+    if (delay === 0) {
+      release();
+      return;
+    }
+    timer = setTimeout(() => {
+      timer = null;
+      release();
+    }, delay);
+  };
+
+  const releaseWindowHold = (): void => {
+    if (origin !== "global") {
+      release();
     }
   };
 
@@ -127,43 +168,38 @@ export function installPushToTalk(source: PushToTalkSource): PushToTalk {
     if (event.repeat || held) {
       return;
     }
-    held = true;
-    source.onChange(true);
+    hold("window");
   };
 
   const onKeyUp = (event: KeyboardEvent): void => {
-    if (!held || event.code !== source.key()) {
-      return;
+    if (held && event.code === source.key()) {
+      scheduleRelease();
     }
-    clearTimer();
-    const delay = Math.max(0, source.releaseMs());
-    if (delay === 0) {
-      release();
-      return;
-    }
-    timer = setTimeout(() => {
-      timer = null;
-      release();
-    }, delay);
   };
 
   const onVisibility = (): void => {
     if (document.visibilityState !== "visible") {
-      release();
+      releaseWindowHold();
     }
   };
 
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("keyup", onKeyUp, true);
-  window.addEventListener("blur", release);
+  window.addEventListener("blur", releaseWindowHold);
   document.addEventListener("visibilitychange", onVisibility);
 
   return {
     release,
+    press: () => {
+      if (!suspended && source.enabled()) {
+        hold("global");
+      }
+    },
+    lift: scheduleRelease,
     uninstall: () => {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp, true);
-      window.removeEventListener("blur", release);
+      window.removeEventListener("blur", releaseWindowHold);
       document.removeEventListener("visibilitychange", onVisibility);
       release();
     },

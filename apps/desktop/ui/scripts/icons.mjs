@@ -4,6 +4,15 @@ import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "public");
+const DESKTOP = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src-tauri", "icons");
+const DESKTOP_ICO_SIZES = [16, 32, 48, 64, 128, 256];
+const DESKTOP_PNG_SIZES = [
+  ["32x32.png", 32],
+  ["64x64.png", 64],
+  ["128x128.png", 128],
+  ["128x128@2x.png", 256],
+  ["icon.png", 512],
+];
 const CANVAS = 512;
 const CORNER = 112;
 const SAMPLES = 4;
@@ -170,6 +179,54 @@ function ico(sizes) {
   return Buffer.concat([header, ...entries, ...images]);
 }
 
+function bitmap(size) {
+  const pixels = render(size, { rounded: true, scale: 1 });
+  const maskStride = Math.ceil(size / 32) * 4;
+  const header = Buffer.alloc(40);
+  header.writeUInt32LE(40, 0);
+  header.writeInt32LE(size, 4);
+  header.writeInt32LE(size * 2, 8);
+  header.writeUInt16LE(1, 12);
+  header.writeUInt16LE(32, 14);
+  header.writeUInt32LE(size * size * 4 + maskStride * size, 20);
+  const colors = Buffer.alloc(size * size * 4);
+  for (let row = 0; row < size; row += 1) {
+    const source = (size - 1 - row) * size * 4;
+    for (let column = 0; column < size; column += 1) {
+      const from = source + column * 4;
+      const to = (row * size + column) * 4;
+      colors[to] = pixels[from + 2];
+      colors[to + 1] = pixels[from + 1];
+      colors[to + 2] = pixels[from];
+      colors[to + 3] = pixels[from + 3];
+    }
+  }
+  return Buffer.concat([header, colors, Buffer.alloc(maskStride * size)]);
+}
+
+function desktopIco(sizes) {
+  const images = sizes.map((size) =>
+    size >= 256 ? png(size, { rounded: true, scale: 1 }) : bitmap(size),
+  );
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(0, 0);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(sizes.length, 4);
+  let offset = 6 + sizes.length * 16;
+  const entries = sizes.map((size, index) => {
+    const entry = Buffer.alloc(16);
+    entry[0] = size >= 256 ? 0 : size;
+    entry[1] = size >= 256 ? 0 : size;
+    entry.writeUInt16LE(1, 4);
+    entry.writeUInt16LE(32, 6);
+    entry.writeUInt32LE(images[index].length, 8);
+    entry.writeUInt32LE(offset, 12);
+    offset += images[index].length;
+    return entry;
+  });
+  return Buffer.concat([header, ...entries, ...images]);
+}
+
 function svg() {
   const tail = TAIL.map(([x, y]) => `${x} ${y}`).join(" ");
   const dots = DOTS.map(
@@ -198,3 +255,8 @@ writeFileSync(join(ROOT, "icons", "icon-192.png"), png(192, { rounded: true, sca
 writeFileSync(join(ROOT, "icons", "icon-512.png"), png(512, { rounded: true, scale: 1 }));
 writeFileSync(join(ROOT, "icons", "maskable-512.png"), png(512, { rounded: false, scale: 0.8 }));
 writeFileSync(join(ROOT, "icons", "apple-touch-icon.png"), png(180, { rounded: false, scale: 0.86 }));
+mkdirSync(DESKTOP, { recursive: true });
+writeFileSync(join(DESKTOP, "icon.ico"), desktopIco(DESKTOP_ICO_SIZES));
+for (const [name, size] of DESKTOP_PNG_SIZES) {
+  writeFileSync(join(DESKTOP, name), png(size, { rounded: true, scale: 1 }));
+}

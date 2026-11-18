@@ -3,7 +3,21 @@ name = "rcord-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Desktop command bridge over rcord-client-core; the Tauri 2 shell stays opt-in (see the tauri line below)."
+description = "rcord desktop application for Windows (Tauri 2, built only with the desktop-gui feature) and command-line bridge over rcord-client-core."
+
+[features]
+desktop-gui = [
+    "dep:global-hotkey",
+    "dep:tauri",
+    "dep:tauri-build",
+    "dep:tauri-plugin-autostart",
+    "dep:tauri-plugin-global-shortcut",
+    "dep:tauri-plugin-notification",
+    "dep:tauri-plugin-single-instance",
+    "dep:webview2-com",
+    "dep:windows",
+    "dep:windows-core",
+]
 
 [dependencies]
 rcord-client-core.workspace = true
@@ -12,4 +26,26 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-# tauri = { version = "2", features = [] }
+
+[target.'cfg(windows)'.dependencies]
+global-hotkey = { version = "0.8", optional = true }
+tauri = { version = "2.12", optional = true, default-features = false, features = [
+    "wry",
+    "compression",
+    "common-controls-v6",
+    "tray-icon",
+] }
+tauri-plugin-autostart = { version = "2", optional = true }
+tauri-plugin-global-shortcut = { version = "2.4", optional = true }
+tauri-plugin-notification = { version = "2", optional = true }
+tauri-plugin-single-instance = { version = "2", optional = true }
+webview2-com = { version = "0.39", optional = true }
+windows = { version = "0.62", optional = true, features = [
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = { version = "0.62", optional = true }
+
+[target.'cfg(windows)'.build-dependencies]
+tauri-build = { version = "2.7", optional = true, features = [] }

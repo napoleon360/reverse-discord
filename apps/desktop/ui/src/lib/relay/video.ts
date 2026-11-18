@@ -476,6 +476,8 @@ export class RelayVideoReceiver {
     for (const track of this.stream.getTracks()) {
       track.stop();
     }
+    this.canvas.width = 0;
+    this.canvas.height = 0;
   }
 
   private ask(): void {

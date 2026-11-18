@@ -1,5 +1,15 @@
 const WORKER_PATH = "sw.js";
 
+export function removeServiceWorkers(): void {
+  if (!("serviceWorker" in navigator)) {
+    return;
+  }
+  void navigator.serviceWorker
+    .getRegistrations()
+    .then((registrations) => Promise.all(registrations.map((registration) => registration.unregister())))
+    .catch(() => undefined);
+}
+
 export function registerServiceWorker(): void {
   if (!("serviceWorker" in navigator) || !window.isSecureContext) {
     return;

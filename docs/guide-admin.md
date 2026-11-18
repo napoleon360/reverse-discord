@@ -41,6 +41,14 @@ Compilation croisée pour le Pi (`aarch64-unknown-linux-gnu`), **jamais exécut�
 
 Le script lance `cross build --release --target aarch64-unknown-linux-gnu -p rcord-server -p rcord-voice -p rcord-cli` et affiche les chemins des trois binaires dans `target/aarch64-unknown-linux-gnu/release/`.
 
+Application de bureau Windows (depuis J14), sur un poste Windows avec Rust, les outils de compilation MSVC et Node.js :
+
+```powershell
+.\tools\scripts\build-windows-installer.ps1
+```
+
+Le script lance `vite build`, compile `rcord-desktop` en release avec la feature `desktop-gui` par le CLI Tauri (`@tauri-apps/cli`, dépendance de développement de l’interface), puis copie dans `dist\windows\` le binaire portable `rcord.exe` et l’installateur `rcord_1.0.0_x64-setup.exe` (NSIS, pour l’utilisateur courant, avec `uninstall.exe` et l’amorceur de WebView2). Il affiche l’empreinte SHA-256 de chacun, à communiquer aux utilisateurs puisque l’installateur n’est pas signé. Le premier passage télécharge NSIS et l’amorceur de WebView2 dans `%LOCALAPPDATA%\tauri`. Sans la feature (`cargo build --workspace`, et toute la CI Linux), aucune dépendance Tauri n’est compilée : `rcord-desktop` reste le pont en ligne de commande. L’application de bureau se connecte à l’adresse saisie par l’utilisateur ; le serveur l’admet par CORS quelle que soit `RCORD_ALLOWED_ORIGINS`. Pour que le lien du serveur offre aussi la voix et l’écran dans un navigateur, servez-le en HTTPS (Caddy, section 6.3, ou le nom HTTPS de Tailscale) : les navigateurs refusent le micro et l’écran à une page en `http://` hors de `localhost`.
+
 ## 4. Variables d’environnement
 
 Les fichiers de référence sont `.env.example` (développement) et `deploy/rcord.env.example` (production). Une valeur mal écrite empêche le démarrage.
@@ -68,7 +76,7 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_DB_MMAP_MB` | `128` | de 0 (désactivé) à 16 384 Mio de base projetés en mémoire par connexion SQLite ; à baisser sur un Pi de 1 ou 2 Go |
 | `RCORD_VOICE_CONTROL_ADDR` | `127.0.0.1:50001` | `ip:port` ou `nom:port` du canal de contrôle du SFU, résolu à chaque connexion ; vide pour désactiver le SFU |
 | `RCORD_STUN_SERVERS` | vide | quatre adresses `stun:` ou `stuns:` au plus, séparées par des virgules, transmises aux navigateurs (aucun serveur tiers par défaut ; TURN n’est pas pris en charge) |
-| `RCORD_ALLOWED_ORIGINS` | vide | origines CORS `https://hôte[:port]`, 32 au plus ; vide : boucle locale (tout port) et origines Tauri |
+| `RCORD_ALLOWED_ORIGINS` | vide | origines CORS `https://hôte[:port]`, 32 au plus ; vide : boucle locale (tout port) ; l’application de bureau (`http://tauri.localhost` et les deux autres origines Tauri) est admise dans tous les cas |
 | `RCORD_UI_DIR` | vide | dossier de l’interface construite (celui qui contient `index.html`, par exemple `apps/desktop/ui/dist`) : le serveur la sert alors lui-même sur son port, avec la CSP de l’interface, et l’interface prend ce port comme adresse du serveur ; vide : le serveur ne sert que l’API (cas du Pi, où Caddy sert l’interface). Un dossier sans `index.html` empêche le démarrage |
 | `RCORD_TRUSTED_PROXIES` | vide | adresses ou plages CIDR (64 au plus) dont on lit `X-Forwarded-For` et `X-Forwarded-Proto`, en plus de la boucle locale, toujours de confiance |
 | `RCORD_INITIAL_ADMIN` | vide | nom d’un compte **existant** promu administrateur au démarrage (section 7) |
@@ -295,7 +303,7 @@ Relancez `deploy-pi.sh` (ou recompilez et remplacez les binaires). Au démarrage
 | Tous les salons passent en « pair-à-pair » | le serveur ne joint pas le SFU : `RCORD_VOICE_CONTROL_ADDR`, `RCORD_VOICE_CONTROL_BIND` ou `RCORD_VOICE_TOKEN_SECRET` diffèrent, ou le secret est vide ; un salon basculé reste en pair-à-pair jusqu’à ce qu’il soit vide |
 | Le SFU paraît injoignable avec `RCORD_VOICE_CONTROL_ADDR=localhost:50001` | le nom est résolu à chaque connexion et `localhost` peut donner `::1` d’abord ; préférez `127.0.0.1:50001` |
 | Les images et fichiers anciens ne s’ouvrent plus après un redémarrage | `RCORD_ATTACHMENT_URL_SECRET` est vide : l’interface redemande des liens, mais fixez un secret en production |
-| L’interface refuse l’API (CORS) | ajoutez l’origine exacte de l’interface à `RCORD_ALLOWED_ORIGINS` |
+| L’interface refuse l’API (CORS) | ajoutez l’origine exacte de l’interface à `RCORD_ALLOWED_ORIGINS` ; l’application de bureau n’a pas besoin d’y figurer |
 | Toutes les requêtes semblent venir de la même adresse (429) | le proxy n’est pas déclaré : ajoutez-le à `RCORD_TRUSTED_PROXIES` |
 | Le serveur refuse de démarrer | une variable est mal écrite (le message nomme la variable et sa règle) |
 | `rcord-cli admin backup` échoue sur une base en mémoire | la sauvegarde exige une `DATABASE_URL` sur fichier |

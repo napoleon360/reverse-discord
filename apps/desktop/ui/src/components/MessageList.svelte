@@ -4,6 +4,8 @@
   import { BULK_DELETE_MAX, BULK_DELETE_MIN } from "../lib/api";
   import { compareIds } from "../lib/format";
   import { windowIsActive } from "../lib/notify";
+  import { LATEST, WINDOW_LEAD, WINDOW_MAX, around, earlier, frozen, later, spanOf } from "../lib/messageWindow";
+  import type { Frame } from "../lib/messageWindow";
   import { MANAGE_MESSAGES, grants } from "../lib/permissions";
   import { endSelection, retainSelected, selection } from "../lib/selection";
   import {
@@ -23,6 +25,7 @@
 
   const BOTTOM_SLACK = 48;
   const SEPARATOR_GAP = 12;
+  const WINDOW_EDGE = 600;
   const OVERLAYS = '[aria-modal="true"], #server-panel';
 
   let viewport = $state<HTMLDivElement | undefined>(undefined);
@@ -34,6 +37,14 @@
   let lastChannelId: string | null = null;
   let lastMessageId: string | null = null;
   let lastHighlight: string | null = null;
+  let frame = $state<Frame>(LATEST);
+  let reframing = false;
+
+  const ids = $derived($app.messages.map((message) => message.id));
+  const span = $derived(spanOf(ids, frame));
+  const shown = $derived($app.messages.slice(span.start, span.end));
+  const atStart = $derived(span.start === 0);
+  const atEnd = $derived(span.end === $app.messages.length);
 
   const channel = $derived(
     $app.channels.find((entry) => entry.id === $app.activeChannelId) ?? null,
@@ -141,20 +152,67 @@
     measure();
   }
 
+  function pivotMessage(container: HTMLElement): HTMLElement | null {
+    const top = container.getBoundingClientRect().top;
+    for (const node of container.querySelectorAll<HTMLElement>('[id^="message-"]')) {
+      if (node.getBoundingClientRect().bottom > top) {
+        return node;
+      }
+    }
+    return null;
+  }
+
+  async function keepPivot(change: () => Promise<void> | void): Promise<void> {
+    if (viewport === undefined) {
+      await change();
+      return;
+    }
+    reframing = true;
+    const pivot = pivotMessage(viewport);
+    const before = pivot?.getBoundingClientRect().top ?? null;
+    await change();
+    await tick();
+    if (viewport && pivot !== null && before !== null && pivot.isConnected) {
+      viewport.scrollTop += pivot.getBoundingClientRect().top - before;
+    }
+    reframing = false;
+    measure();
+  }
+
+  function reframe(next: Frame): Promise<void> {
+    return keepPivot(() => {
+      frame = next;
+    });
+  }
+
+  function onScroll(): void {
+    measure();
+    if (reframing || viewport === undefined || ids.length <= WINDOW_MAX) {
+      return;
+    }
+    if (!atBottom && frame.kind === "latest") {
+      frame = frozen(ids, span);
+    }
+    if (viewport.scrollTop < WINDOW_EDGE && span.start > 0) {
+      void reframe(earlier(ids, span));
+      return;
+    }
+    const remaining = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+    if (remaining < WINDOW_EDGE && span.end < ids.length) {
+      void reframe(later(ids, span));
+    }
+  }
+
   async function loadOlder(): Promise<void> {
     if (loadingOlder || viewport === undefined) {
       return;
     }
     loadingOlder = true;
-    const previousHeight = viewport.scrollHeight;
-    await loadOlderMessages();
-    loadingOlder = false;
-    requestAnimationFrame(() => {
-      if (viewport) {
-        viewport.scrollTop += viewport.scrollHeight - previousHeight;
-      }
-      measure();
+    await keepPivot(async () => {
+      await loadOlderMessages();
+      frame = earlier(ids, spanOf(ids, frame));
     });
+    loadingOlder = false;
   }
 
   async function loadNewer(): Promise<void> {
@@ -162,8 +220,10 @@
       return;
     }
     loadingNewer = true;
-    await loadNewerMessages();
-    await tick();
+    await keepPivot(async () => {
+      await loadNewerMessages();
+      frame = later(ids, spanOf(ids, frame));
+    });
     loadingNewer = false;
     measure();
   }
@@ -201,11 +261,14 @@
       lastHighlight = null;
       positioned = false;
       atBottom = false;
+      frame = LATEST;
     }
     if (highlight !== null && highlight !== lastHighlight) {
       lastHighlight = highlight;
       lastMessageId = newest?.id ?? null;
       positioned = true;
+      const target = untrack(() => ids).indexOf(highlight);
+      frame = target < 0 ? LATEST : around(untrack(() => ids), target);
       void tick().then(() => {
         document.getElementById(`message-${highlight}`)?.scrollIntoView({ block: "center" });
         measure();
@@ -223,6 +286,12 @@
       }
       positioned = true;
       lastMessageId = newest.id;
+      const marker = untrack(() => firstNewId);
+      const markerIndex = marker === null ? -1 : untrack(() => ids).indexOf(marker);
+      frame =
+        markerIndex >= 0 && markerIndex < count - WINDOW_MAX
+          ? around(untrack(() => ids), markerIndex, WINDOW_LEAD)
+          : LATEST;
       void tick().then(() => {
         const separator = viewport?.querySelector<HTMLElement>(".separator");
         if (separator) {
@@ -243,8 +312,17 @@
       appended &&
       !untrack(() => loadingNewer) &&
       (untrack(() => atBottom) || newest?.author_id === selfId);
+    if (follow) {
+      frame = LATEST;
+    }
     lastMessageId = newestId;
     void tick().then(follow ? scrollToBottom : measure);
+  });
+
+  $effect(() => {
+    if (ids.length <= WINDOW_MAX && untrack(() => frame).kind !== "latest") {
+      frame = LATEST;
+    }
   });
 
   $effect(() => {
@@ -325,21 +403,21 @@
     aria-relevant="additions"
     aria-label={channel ? `Messages du salon ${channel.name}` : "Messages"}
     bind:this={viewport}
-    onscroll={measure}
+    onscroll={onScroll}
   >
     {#if channel}
-      {#if $app.messages.length > 0 && !$app.historyComplete}
+      {#if $app.messages.length > 0 && atStart && !$app.historyComplete}
         <button type="button" class="button-quiet older" disabled={loadingOlder} onclick={() => void loadOlder()}>
           {loadingOlder ? "Chargement…" : "Charger les messages précédents"}
         </button>
-      {:else if $app.messages.length > 0}
+      {:else if $app.messages.length > 0 && atStart}
         <div class="start">
           <span class="start-mark" aria-hidden="true"><Icon name="hash" size={28} /></span>
           <p class="start-title">Bienvenue dans #{channel.name}</p>
           <p class="start-note">Début du salon #{channel.name} : aucun message plus ancien.</p>
         </div>
       {/if}
-      {#each $app.messages as message (message.id)}
+      {#each shown as message (message.id)}
         {#if message.id === firstNewId}
           <div class="separator" role="separator" aria-label="Nouveaux messages">
             <span>Nouveaux messages</span>
@@ -349,7 +427,7 @@
       {:else}
         <p class="empty">Aucun message pour l'instant.</p>
       {/each}
-      {#if $app.newerAvailable}
+      {#if $app.newerAvailable && atEnd}
         <div class="newer">
           <button type="button" class="button-quiet" disabled={loadingNewer} onclick={() => void loadNewer()}>
             {loadingNewer ? "Chargement…" : "Charger les messages suivants"}
@@ -359,7 +437,9 @@
           </button>
         </div>
       {/if}
-      <PendingMessages kind="channel" conversationId={channel.id} />
+      {#if atEnd}
+        <PendingMessages kind="channel" conversationId={channel.id} />
+      {/if}
     {:else}
       <p class="empty">Sélectionnez un salon textuel.</p>
     {/if}

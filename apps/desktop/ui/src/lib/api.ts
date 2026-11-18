@@ -1,3 +1,5 @@
+import { DESKTOP } from "./platform";
+
 export type Id = string;
 
 export type User = {
@@ -601,7 +603,7 @@ function servedBySameOrigin(): boolean {
 }
 
 function servedOrigin(): string | null {
-  if (typeof window === "undefined") {
+  if (typeof window === "undefined" || DESKTOP) {
     return null;
   }
   if (window.location.protocol !== "https:" && !servedBySameOrigin()) {
@@ -610,7 +612,8 @@ function servedOrigin(): string | null {
   return window.location.origin;
 }
 
-export const DEFAULT_BASE_URL = servedOrigin() ?? LOCAL_BASE_URL;
+export const SERVED_ORIGIN = servedOrigin();
+export const DEFAULT_BASE_URL = SERVED_ORIGIN ?? (DESKTOP ? "" : LOCAL_BASE_URL);
 export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
 export const ATTACHMENTS_PER_MESSAGE = 10;
 export const UPLOAD_ABORTED = 499;

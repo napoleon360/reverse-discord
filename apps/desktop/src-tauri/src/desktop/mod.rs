@@ -1,0 +1,148 @@
+mod keymap;
+mod links;
+#[cfg(test)]
+mod release_tests;
+mod shortcuts;
+mod tray;
+mod window;
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use tauri::webview::NewWindowResponse;
+use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_notification::NotificationExt;
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+
+pub const MAIN_WINDOW: &str = "main";
+pub const AUTOSTART_FLAG: &str = "--autostart";
+const TAP: &str = "tap";
+const TAG: &str = "tag";
+
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[tauri::command]
+fn notify(app: AppHandle, title: String, body: String, tag: String) -> Result<(), String> {
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .extra(TAG, tag)
+        .show()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn autostart_enabled(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch()
+        .is_enabled()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let launcher = app.autolaunch();
+    let changed = if enabled {
+        launcher.enable()
+    } else {
+        launcher.disable()
+    };
+    changed.map_err(|error| error.to_string())?;
+    launcher.is_enabled().map_err(|error| error.to_string())
+}
+
+fn listen_to_notifications(app: &AppHandle) -> Result<(), tauri_plugin_notification::Error> {
+    let handle = app.clone();
+    app.notification().on_action(move |performed| {
+        if performed.action_id() != TAP {
+            return;
+        }
+        let tag = performed
+            .notification()
+            .and_then(|notification| notification.extra().get(TAG))
+            .and_then(|value| value.as_str())
+            .map(str::to_owned);
+        let target = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            window::reveal(&target);
+            if let Some(tag) = tag {
+                let _ = target.emit("rcord:notification", tag);
+            }
+        });
+    })
+}
+
+pub fn run() {
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    let context = tauri::generate_context!();
+    let started_hidden = std::env::args().any(|argument| argument == AUTOSTART_FLAG);
+    let built = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            window::reveal(app)
+        }))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .args([AUTOSTART_FLAG])
+                .build(),
+        )
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(shortcuts::dispatch)
+                .build(),
+        )
+        .manage(shortcuts::Shortcuts::default())
+        .invoke_handler(tauri::generate_handler![
+            notify,
+            autostart_enabled,
+            set_autostart,
+            shortcuts::plan_shortcuts,
+            tray::tray_state
+        ])
+        .setup(move |app| {
+            let config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == MAIN_WINDOW)
+                .cloned()
+                .ok_or("the main window is missing from tauri.conf.json")?;
+            WebviewWindowBuilder::from_config(app.handle(), &config)?
+                .on_navigation(links::navigation)
+                .on_new_window(|url, _| {
+                    links::open_external(&url);
+                    NewWindowResponse::Deny
+                })
+                .build()?;
+            tray::install(app.handle())?;
+            listen_to_notifications(app.handle())?;
+            if started_hidden {
+                window::conceal(app.handle());
+            } else {
+                window::reveal(app.handle());
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } if window.label() == MAIN_WINDOW => {
+                api.prevent_close();
+                window::conceal(window.app_handle());
+            }
+            WindowEvent::Focused(focused) if window.label() == MAIN_WINDOW => {
+                shortcuts::focus_changed(window.app_handle(), *focused);
+            }
+            _ => {}
+        })
+        .build(context);
+    match built {
+        Ok(app) => app.run(|_, _| {}),
+        Err(error) => {
+            eprintln!("rcord: {error}");
+            std::process::exit(1);
+        }
+    }
+}

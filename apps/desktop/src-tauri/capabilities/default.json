@@ -1,0 +1,6 @@
+{
+  "identifier": "main-window",
+  "description": "Event listening for the rcord window; every other command is an application command.",
+  "windows": ["main"],
+  "permissions": ["core:event:default"]
+}
