@@ -4,15 +4,17 @@ use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::Json;
-use rcord_db::repos::{friends, guilds, users};
+use rcord_db::repos::{friends, guilds, roles, users};
 use rcord_proto::gateway::USER_UPDATE;
 use rcord_proto::ids::UserId;
 use rcord_proto::rest::User;
 use rcord_proto::social::{
     UpdateProfileRequest, BIO_MAX_CHARS, CUSTOM_STATUS_MAX_CHARS, DISPLAY_NAME_MAX_CHARS,
 };
+use rcord_proto::Permissions;
 use std::time::Duration;
 
+const AUTHORED_CHANNELS_CHECKED: i64 = 64;
 const UPDATE_LIMIT: u32 = 10;
 const UPDATE_WINDOW: Duration = Duration::from_secs(60);
 
@@ -121,13 +123,37 @@ pub async fn get(
     Path(user_id): Path<u64>,
 ) -> AppResult<Json<User>> {
     let target = UserId::from_u64(user_id);
-    if !users::profile_visible(&state.db.pool, viewer.id, target).await? {
+    let pool = &state.db.pool;
+    let full = users::profile_visible(pool, viewer.id, target).await?;
+    if !full && !reads_messages_of(&state, viewer.id, target).await? {
         return Err(AppError::NotFound);
     }
-    let user = users::find_by_id(&state.db.pool, target)
+    let user = users::find_by_id(pool, target)
         .await?
         .ok_or(AppError::NotFound)?;
-    Ok(Json(user))
+    Ok(Json(if full { user } else { author_card(user) }))
+}
+
+fn author_card(user: User) -> User {
+    User {
+        banner_url: None,
+        bio: None,
+        custom_status: None,
+        ..user
+    }
+}
+
+async fn reads_messages_of(state: &AppState, viewer: UserId, author: UserId) -> AppResult<bool> {
+    let pool = &state.db.pool;
+    for (guild_id, channel_id) in
+        users::authored_channels(pool, viewer, author, AUTHORED_CHANNELS_CHECKED).await?
+    {
+        let granted = roles::channel_permissions(pool, guild_id, channel_id, viewer).await?;
+        if granted.is_some_and(|permissions| permissions.contains(Permissions::VIEW_CHANNEL)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

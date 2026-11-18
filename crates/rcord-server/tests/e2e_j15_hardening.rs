@@ -1313,3 +1313,120 @@ async fn the_export_is_streamed_page_by_page_and_matches_the_archive() {
     assert_eq!(streamed, expected);
     server.cleanup().await;
 }
+
+#[tokio::test]
+async fn departed_authors_keep_a_minimal_profile_where_their_messages_are_visible() {
+    let server = spawn("departed").await;
+    let kim = server.register("kim").await;
+    let lea = server.register("lea").await;
+    let max = server.register("max").await;
+    let noe = server.register("noe").await;
+    let channel = server.shared_channel(&kim, &lea).await;
+    let (_, guilds) = server.call(Method::GET, "/guilds", &kim, None).await;
+    let guild = id_of(&guilds[0]["id"]);
+    let (_, invite) = server
+        .call(
+            Method::POST,
+            &format!("/guilds/{guild}/invites"),
+            &kim,
+            Some(json!({})),
+        )
+        .await;
+    let code = invite["code"].as_str().expect("invite code").to_string();
+    let (status, _) = server
+        .call(
+            Method::POST,
+            &format!("/invites/{code}"),
+            &max,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = server
+        .call(
+            Method::PATCH,
+            "/users/me",
+            &lea,
+            Some(json!({ "display_name": "Léa D.", "bio": "bio privée", "custom_status": "en pause" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = server
+        .call(
+            Method::POST,
+            &format!("/channels/{channel}/messages"),
+            &lea,
+            Some(json!({ "content": "au revoir" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = server
+        .call(
+            Method::DELETE,
+            &format!("/guilds/{guild}/members/me"),
+            &lea,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let path = format!("/users/{}", lea.id);
+    for reader in [&kim, &max] {
+        let (status, card) = server.call(Method::GET, &path, reader, None).await;
+        assert_eq!(status, StatusCode::OK, "{card}");
+        assert_eq!(card["username"], "lea");
+        assert_eq!(card["display_name"], "Léa D.");
+        assert!(card.get("avatar_url").is_some());
+        assert!(
+            card["bio"].is_null()
+                && card["custom_status"].is_null()
+                && card["banner_url"].is_null(),
+            "only the name and the avatar of a departed author: {card}"
+        );
+    }
+    let (status, hidden) = server.call(Method::GET, &path, &noe, None).await;
+    let (_, unknown) = server
+        .call(Method::GET, "/users/4242424242", &noe, None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(hidden, unknown, "no message in common is no link at all");
+
+    let (status, _) = server
+        .call(
+            Method::PUT,
+            &format!("/channels/{channel}/overwrites/{guild}"),
+            &kim,
+            Some(json!({ "target_kind": "role", "deny": 1 })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = server.call(Method::GET, &path, &max, None).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "a channel the reader can no longer view gives no profile"
+    );
+    let (status, _) = server.call(Method::GET, &path, &kim, None).await;
+    assert_eq!(status, StatusCode::OK, "the owner still views the channel");
+
+    let (status, _) = server
+        .call(
+            Method::POST,
+            "/friends",
+            &lea,
+            Some(json!({ "user_id": kim.id })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = server
+        .call(Method::PUT, &format!("/friends/{}", lea.id), &kim, None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, friend) = server.call(Method::GET, &path, &kim, None).await;
+    assert_eq!(
+        friend["bio"], "bio privée",
+        "a friend sees the whole profile"
+    );
+    server.cleanup().await;
+}

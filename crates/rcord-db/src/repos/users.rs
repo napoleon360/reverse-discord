@@ -1,5 +1,5 @@
 use rcord_proto::gateway::PresenceStatus;
-use rcord_proto::ids::UserId;
+use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::rest::User;
 use rcord_proto::social::UpdateProfileRequest;
 use sqlx::SqlitePool;
@@ -209,6 +209,36 @@ pub async fn profile_visible(
     .fetch_optional(pool)
     .await?;
     Ok(row.is_some())
+}
+
+pub async fn authored_channels(
+    pool: &SqlitePool,
+    viewer: UserId,
+    author: UserId,
+    limit: i64,
+) -> sqlx::Result<Vec<(GuildId, ChannelId)>> {
+    let rows = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT DISTINCT c.guild_id, m.channel_id
+         FROM messages m
+         JOIN channels c ON c.id = m.channel_id
+         JOIN guild_members gm ON gm.guild_id = c.guild_id AND gm.user_id = ?
+         WHERE m.author_id = ? AND m.deleted = 0
+         LIMIT ?",
+    )
+    .bind(viewer.as_u64() as i64)
+    .bind(author.as_u64() as i64)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(guild, channel)| {
+            (
+                GuildId::from_u64(guild as u64),
+                ChannelId::from_u64(channel as u64),
+            )
+        })
+        .collect())
 }
 
 pub async fn created_within(pool: &SqlitePool, seconds: i64) -> sqlx::Result<i64> {
