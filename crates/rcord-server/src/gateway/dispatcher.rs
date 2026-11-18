@@ -113,7 +113,7 @@ impl GatewayEvent {
     }
 }
 
-fn payload_guild_id(frame: &GatewayFrame) -> Option<GuildId> {
+pub fn payload_guild_id(frame: &GatewayFrame) -> Option<GuildId> {
     let value = frame.d.as_ref()?.get("guild_id")?;
     value
         .as_u64()

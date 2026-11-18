@@ -1,6 +1,6 @@
 # Guide d’administration
 
-Ce guide explique comment compiler, configurer, installer et exploiter une instance rcord. Il décrit le code du dépôt à la fin du jalon J8 ; les variables, commandes et défauts cités sont ceux du code.
+Ce guide explique comment compiler, configurer, installer et exploiter une instance rcord. Il décrit le code du dépôt à la fin du jalon J8, mis à jour au jalon J15 (HTTPS partout et durcissement) ; les variables, commandes et défauts cités sont ceux du code.
 
 > **Avertissement.** L’installation sur le Raspberry Pi 4, Caddy, les unités systemd, le pare-feu ufw, le minuteur de sauvegarde, `install-pi.sh`, `deploy-pi.sh`, `backup.sh`, `restore.sh`, Docker et la compilation croisée sont **écrits mais n’ont jamais été exécutés**. Sur le poste de développement (Windows), seuls ont été vérifiés la syntaxe des scripts (`bash -n`), la lecture des fichiers YAML et TOML, `cargo deny check` et la cohérence des variables avec le code. Ce qui a réellement tourné, ce sont les binaires `rcord-server`, `rcord-voice`, `rcord-cli` et `rcord-loadtest` sous Windows, avec les tests du dépôt et les scénarios Chrome décrits dans `ETAT_PROJET.md`. Chaque section concernée le rappelle. Le premier déploiement réel sur un Pi est donc aussi un essai.
 
@@ -8,11 +8,11 @@ Ce guide explique comment compiler, configurer, installer et exploiter une insta
 
 | Élément | Rôle | Écoute par défaut |
 | --- | --- | --- |
-| `rcord-server` | API REST (`/api/v1`), gateway WebSocket (`/gateway`), `/health`, `/metrics`, base SQLite, fichiers | TCP `0.0.0.0:8080` (`127.0.0.1:8080` dans le fichier de production) |
+| `rcord-server` | API REST (`/api/v1`), gateway WebSocket (`/gateway`), `/health`, `/metrics`, base SQLite, fichiers | TCP `127.0.0.1:8080` (depuis J15 ; HTTP en clair réservé à la machine elle-même) |
 | `rcord-voice` | relais média (SFU WebRTC : ICE-lite, DTLS-SRTP) | UDP `0.0.0.0:50000` pour le média, TCP `127.0.0.1:50001` pour le canal de contrôle |
 | `rcord-cli` | client en ligne de commande et commandes d’exploitation (`admin`) | — |
 | Interface web | fichiers statiques produits par `vite build` (`apps/desktop/ui/dist`) ; `rcord-server` ne les sert pas | servie par Caddy en production |
-| Caddy | TLS, en-têtes, interface, proxy vers `127.0.0.1:8080` | TCP et UDP 443 |
+| Caddy | TLS 1.3, redirection de HTTP vers HTTPS, en-têtes, interface, proxy vers `127.0.0.1:8080` | TCP et UDP 443 (TCP 80 pour la redirection, fermé par défaut au pare-feu) |
 
 Le serveur joint le SFU par le canal de contrôle, signé par HMAC avec le secret vocal mais **non chiffré** : il doit rester sur la boucle locale ou un réseau privé. Les navigateurs envoient leur média au port UDP du SFU, chiffré par DTLS-SRTP.
 
@@ -57,7 +57,7 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 
 | Variable | Défaut du code | Règle |
 | --- | --- | --- |
-| `RCORD_HTTP_BIND` | `0.0.0.0:8080` | adresse `ip:port` d’écoute ; en production `127.0.0.1:8080`, seul Caddy y accède |
+| `RCORD_HTTP_BIND` | `127.0.0.1:8080` (depuis J15) | adresse `ip:port` d’écoute. Quelle qu’elle soit, le serveur ne répond en HTTP clair qu’aux clients de sa propre machine : une requête venue d’une autre machine sans passer par un proxy de confiance qui transmet `X-Forwarded-Proto: https` reçoit 403 (`code` 40030). Une adresse d’écoute hors de la boucle locale est signalée au démarrage (cas de Docker, où Caddy est sur l’hôte) |
 | `DATABASE_URL` | `sqlite://data/rcord.db?mode=rwc` | base SQLite (mode WAL) ; chemin absolu Linux : `sqlite:///var/lib/rcord/rcord.db?mode=rwc` ; Windows : `sqlite://C:/chemin/rcord.db?mode=rwc` |
 | `RCORD_DATA_DIR` | `./data` | données : avatars (`avatars/`), sauvegardes (`backups/`) |
 | `RCORD_ATTACHMENT_DIR` | `<RCORD_DATA_DIR>/attachments` | pièces jointes et miniatures |
@@ -71,14 +71,17 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_ATTACHMENT_URL_TTL_SECS` | `3600` | de 60 à 604 800 ; un lien vaut une à deux fois cette durée |
 | `RCORD_VOICE_TOKEN_SECRET` | vide | vide ou 32 octets au moins, **identique pour le serveur et le SFU** ; vide, `POST /voice/join` ne donne aucun jeton, le SFU refuse tout et la voix passe en pair-à-pair. Depuis J9, quand `RCORD_TOTP_SECRET` est vide, il sert aussi de source à la clé qui chiffre les secrets de double authentification : avant de le changer, copier son ancienne valeur dans `RCORD_TOTP_SECRET`, sinon ces secrets deviennent illisibles |
 | `RCORD_VOICE_TOKEN_TTL_SECS` | `120` | de 10 à 3 600 secondes |
-| `RCORD_TOTP_SECRET` | vide | vide ou 32 octets au moins ; source de la clé AES-256-GCM (HKDF-SHA256) qui chiffre les secrets de double authentification en base ; vide, la clé vient de `RCORD_VOICE_TOKEN_SECRET`, et sans aucun des deux les secrets restent en clair (avertissement au démarrage). Garder l’ancienne valeur dans `RCORD_VOICE_TOKEN_SECRET` quand on règle ce secret pour la première fois : le serveur relit les secrets avec l’une ou l’autre clé et les rechiffre au démarrage. Perdre les deux rend la double authentification illisible (connexion par code de secours ou réinitialisation par l’administrateur) |
-| `RCORD_METRICS_TOKEN` | vide | 32 à 512 caractères ASCII imprimables ; jeton `Bearer` qui ouvre `/metrics` hors de la boucle locale (section 12) |
+| `RCORD_TOTP_SECRET` | vide (tiré au hasard par `install-pi.sh` depuis J15) | vide ou 32 octets au moins ; source de la clé AES-256-GCM (HKDF-SHA256) qui chiffre les secrets de double authentification en base ; vide, la clé vient de `RCORD_VOICE_TOKEN_SECRET`. Sans aucun des deux (J15) : aucun secret n’est écrit en clair, la double authentification ne s’active pas (`POST /auth/totp/setup` répond 503) et un bandeau l’annonce en tête du journal ; si la base contient déjà un secret TOTP, le serveur **refuse de démarrer** tant qu’une clé n’est pas posée. Garder l’ancienne valeur dans `RCORD_VOICE_TOKEN_SECRET` quand on règle ce secret pour la première fois : le serveur relit les secrets avec l’une ou l’autre clé et les rechiffre au démarrage. Perdre les deux rend la double authentification illisible (connexion par code de secours ou réinitialisation par l’administrateur) |
+| `RCORD_METRICS_TOKEN` | vide (tiré au hasard par `install-pi.sh` depuis J15) | 32 à 512 caractères ASCII imprimables ; jeton `Bearer` qui ouvre `/metrics`, boucle locale comprise depuis J15 (section 12) |
 | `RCORD_DB_MMAP_MB` | `128` | de 0 (désactivé) à 16 384 Mio de base projetés en mémoire par connexion SQLite ; à baisser sur un Pi de 1 ou 2 Go |
 | `RCORD_VOICE_CONTROL_ADDR` | `127.0.0.1:50001` | `ip:port` ou `nom:port` du canal de contrôle du SFU, résolu à chaque connexion ; vide pour désactiver le SFU |
 | `RCORD_STUN_SERVERS` | vide | quatre adresses `stun:` ou `stuns:` au plus, séparées par des virgules, transmises aux navigateurs (aucun serveur tiers par défaut ; TURN n’est pas pris en charge) |
-| `RCORD_ALLOWED_ORIGINS` | vide | origines CORS `https://hôte[:port]`, 32 au plus ; vide : boucle locale (tout port) ; l’application de bureau (`http://tauri.localhost` et les deux autres origines Tauri) est admise dans tous les cas |
+| `RCORD_ALLOWED_ORIGINS` | vide | origines `https://hôte[:port]`, 32 au plus, admises par CORS et à l’ouverture des WebSocket ; en production, la seule origine HTTPS de l’instance (`https://pi.tailnet.ts.net` ou `https://chat.example.org`). Depuis J15, une origine `http://` autre que `http://localhost` ou `http://127.0.0.1` (tout port) empêche le démarrage ; pour le serveur de développement de Vite, ajoutez `http://localhost:1420`. Vide : boucle locale (tout port, `[::1]` compris). L’application de bureau (`http://tauri.localhost` et les deux autres origines Tauri, internes à WebView2) est admise dans tous les cas |
 | `RCORD_UI_DIR` | vide | dossier de l’interface construite (celui qui contient `index.html`, par exemple `apps/desktop/ui/dist`) : le serveur la sert alors lui-même sur son port, avec la CSP de l’interface, et l’interface prend ce port comme adresse du serveur ; vide : le serveur ne sert que l’API (cas du Pi, où Caddy sert l’interface). Un dossier sans `index.html` empêche le démarrage |
-| `RCORD_TRUSTED_PROXIES` | vide | adresses ou plages CIDR (64 au plus) dont on lit `X-Forwarded-For` et `X-Forwarded-Proto`, en plus de la boucle locale, toujours de confiance |
+| `RCORD_TRUSTED_PROXIES` | vide | adresses ou plages CIDR (64 au plus) d’où l’on accepte `X-Forwarded-For` et `X-Forwarded-Proto`, en plus de la boucle locale, et seulement avec le secret du proxy (ligne suivante). Le fichier de production pose `127.0.0.1,::1` (Caddy sur le Pi), Docker `172.31.250.1` |
+| `RCORD_PROXY_SECRET` | vide (tiré au hasard par `install-pi.sh` depuis la finalisation de J15) | 32 à 512 caractères ASCII imprimables. Le proxy doit l’envoyer dans `X-Rcord-Proxy-Secret` (le `Caddyfile` fourni le fait par `header_up`) ; sans lui, les en-têtes transmis sont ignorés, même depuis la boucle locale, pour qu’un redirecteur TCP local ne laisse pas le client choisir son adresse. Vide : aucun en-tête transmis n’est lu ; derrière un proxy de la même machine, tous ses clients partagent son adresse (une seule limite de débit pour tous) ; derrière un proxy d’une autre adresse (passerelle du pont Docker), toutes les requêtes reçoivent 403 `40030`. Le serveur l’annonce au démarrage |
+| `RCORD_TLS_MODE` | `acme` | lu par `install-pi.sh` seulement (J15) : `acme` (Caddy et un nom de domaine public) ou `tailscale` (certificat de `tailscale cert`), section 6.3 |
+| `RCORD_UFW_INTERFACE` | vide | lu par `ufw-rules.sh` seulement (J15) : interface sur laquelle ouvrir 443 et le port média (`tailscale0` pour une instance joignable seulement par le tailnet) ; vide, toutes |
 | `RCORD_INITIAL_ADMIN` | vide | nom d’un compte **existant** promu administrateur au démarrage (section 7) |
 | `RUST_LOG` | `info` | filtre des journaux (`tracing`) |
 
@@ -125,9 +128,9 @@ $env:RCORD_UI_DIR = "apps\desktop\ui\dist"
 .\target\release\rcord-server.exe
 ```
 
-Le serveur sert alors l’interface et l’API sur le même port (8080 par défaut) : il suffit de partager ce seul port, sans réglage CORS, et l’invité ouvre l’adresse du tunnel. Un tunnel HTTP ne transporte pas l’UDP : l’invité ne peut pas joindre le SFU, et son navigateur bascule de lui-même, après quatre secondes, sur le **relais média par WebSocket** du serveur (`/api/v1/voice/relay`), qui passe par le même tunnel. Voix, partage d’écran et caméra fonctionnent alors par le serveur, avec plus de latence qu’en direct et une vidéo limitée à 720p à environ 15 images par seconde. Le dock vocal de l’invité affiche « Relais serveur ».
+Le serveur sert alors l’interface et l’API sur le même port (8080 par défaut) : il suffit de partager ce seul port et l’invité ouvre l’adresse du tunnel, qui doit être en `https://`. Le tunnel ne connaît pas le secret du proxy : depuis la finalisation de J15, ses invités sont tous vus comme la boucle locale (une seule limite de débit pour tous, par exemple 30 connexions puis une toutes les 10 secondes ; adresse de session `127.0.0.0/24` ; pas d’en-tête HSTS). Depuis J15, l’ouverture du gateway compare l’en-tête `Origin` à `Host` : si le tunnel réécrit `Host` (jamais vérifié pour VS Code) et que le gateway répond 403, ajoutez l’origine du tunnel à `RCORD_ALLOWED_ORIGINS`. Un tunnel HTTP ne transporte pas l’UDP : l’invité ne peut pas joindre le SFU, et son navigateur bascule de lui-même, après quatre secondes, sur le **relais média par WebSocket** du serveur (`/api/v1/voice/relay`), qui passe par le même tunnel. Voix, partage d’écran et caméra fonctionnent alors par le serveur, avec plus de latence qu’en direct et une vidéo limitée à 720p à environ 15 images par seconde. Le dock vocal de l’invité affiche « Relais serveur ».
 
-Tout ce que le tunnel expose est joignable par quiconque en connaît l’adresse, selon la visibilité choisie dans l’outil (la redirection de VS Code est privée par défaut ; un invité sans votre compte demande une visibilité publique) : l’interface, l’API, mais aussi `/metrics` : il ne s’ouvre sans jeton qu’à la boucle locale, or un redirecteur installé sur la même machine qui n’ajoute pas `X-Forwarded-For` (redirection de ports de VS Code, `ssh -L`) fait passer tout client distant pour la boucle locale, si bien que `/metrics` reste lisible à travers le tunnel (section 12). Ne laissez le tunnel ouvert que le temps de l’essai. Par le relais, le son et l’image traversent `rcord-server` sans chiffrement de bout en bout : seul le HTTPS du tunnel les protège en route. Le relais demande un navigateur doté de WebCodecs pour Opus et VP8 ; seul Chrome a été essayé, et jamais à travers un vrai tunnel.
+Tout ce que le tunnel expose est joignable par quiconque en connaît l’adresse, selon la visibilité choisie dans l’outil (la redirection de VS Code est privée par défaut ; un invité sans votre compte demande une visibilité publique) : l’interface et l’API. Depuis J15, `/metrics` exige un jeton même depuis la boucle locale : un redirecteur installé sur la même machine qui n’ajoute pas `X-Forwarded-For` (redirection de ports de VS Code, `ssh -L`) fait passer tout client distant pour la boucle locale, ce qui l’ouvrait en J9. Le redirecteur parle au serveur en clair sur la boucle locale ; le tronçon public doit être chiffré par l’outil (les tunnels de VS Code sont en HTTPS ; `ssh -L` chiffre aussi). Ne laissez le tunnel ouvert que le temps de l’essai. Par le relais, le son et l’image traversent `rcord-server` sans chiffrement de bout en bout : seul le HTTPS du tunnel les protège en route. Le relais demande un navigateur doté de WebCodecs pour Opus et VP8 ; seul Chrome a été essayé, et jamais à travers un vrai tunnel.
 
 Pour une vraie liaison directe (meilleure qualité), il faut que l’UDP du SFU soit joignable : redirection du port UDP 50000 de la box vers la machine et `RCORD_VOICE_PUBLIC_ADDR=<adresse publique>:50000`, ou l’installation derrière Caddy décrite en section 6.
 
@@ -148,13 +151,16 @@ Tout ce qui suit est **écrit, jamais exécuté**. Les fichiers sont décrits en
 ./tools/scripts/deploy-pi.sh pi@<ip>
 ```
 
-Le script compile les trois binaires avec `cross`, construit l’interface (`npm ci`, `vite build`), retire les fins de ligne CRLF des fichiers texte, copie le tout dans `/tmp/rcord-deploy` sur le Pi et y lance `sudo bash install-pi.sh`. Le premier passage crée `/etc/rcord/rcord.env` (droits `0600 root:root`) avec des secrets tirés de `/dev/urandom` pour `RCORD_VOICE_TOKEN_SECRET` et `RCORD_ATTACHMENT_URL_SECRET`, puis s’arrête.
+Le script compile les trois binaires avec `cross`, construit l’interface (`npm ci`, `vite build`), retire les fins de ligne CRLF des fichiers texte, copie le tout dans `/tmp/rcord-deploy` sur le Pi et y lance `sudo bash install-pi.sh`. Le premier passage crée `/etc/rcord/rcord.env` (droits `0600 root:root`) avec des secrets tirés de `/dev/urandom` pour `RCORD_VOICE_TOKEN_SECRET`, `RCORD_ATTACHMENT_URL_SECRET`, `RCORD_TOTP_SECRET`, `RCORD_METRICS_TOKEN` et `RCORD_PROXY_SECRET` (les deux suivants depuis J15, le dernier depuis sa finalisation ; un fichier existant où ils sont vides ou absents est complété au passage suivant), puis s’arrête.
 
 Complétez ce fichier sur le Pi :
 
-- `RCORD_PUBLIC_HOST` : le nom de domaine (le script refuse `chat.example.org`, `127.0.0.1` et tout ce qui n’est pas un nom nu) ;
-- `RCORD_ALLOWED_ORIGINS=https://<domaine>` ;
-- `RCORD_VOICE_PUBLIC_ADDR=<IP publique>:50000` : sans elle, le SFU annonce l’IP locale du Pi, injoignable depuis Internet.
+- `RCORD_TLS_MODE` : `tailscale` ou `acme` (section 6.3) ;
+- `RCORD_PUBLIC_HOST` : le nom HTTPS du Pi, `pi.<tailnet>.ts.net` en mode `tailscale`, le nom de domaine en mode `acme` (le script refuse `chat.example.org`, `127.0.0.1` et tout ce qui n’est pas un nom nu) ;
+- `RCORD_ALLOWED_ORIGINS=https://<nom>` : la seule origine HTTPS (le script refuse toute autre origine `http://` que `localhost` et `127.0.0.1`) ;
+- `RCORD_TRUSTED_PROXIES=127.0.0.1,::1` et `RCORD_PROXY_SECRET` (déjà posés ; le secret doit rester 64 caractères hexadécimaux, `install-pi.sh` le recopie dans le `Caddyfile`) ;
+- `RCORD_VOICE_PUBLIC_ADDR=<IP publique>:50000` (mode `acme`) ou `<IP Tailscale du Pi>:50000` (mode `tailscale`, `tailscale ip -4`) : sans elle, le SFU annonce l’IP locale du Pi, injoignable depuis Internet ;
+- en mode `tailscale`, `RCORD_UFW_INTERFACE=tailscale0` pour n’ouvrir 443 et le port média que sur le tailnet.
 
 Puis relancez avec le pare-feu :
 
@@ -162,49 +168,83 @@ Puis relancez avec le pare-feu :
 ./tools/scripts/deploy-pi.sh pi@<ip> --firewall
 ```
 
-`install-pi.sh` crée l’utilisateur système `rcord`, installe binaires et scripts dans `/opt/rcord`, l’interface dans `/opt/rcord/ui`, les unités systemd et `/etc/sysctl.d/99-rcord.conf` (tampons UDP), écrit `/etc/caddy/Caddyfile` avec le domaine, le valide, recharge Caddy, applique `ufw-rules.sh` si `--firewall` est donné, puis active et démarre `rcord-voice`, `rcord-server` et `rcord-backup.timer`.
+`install-pi.sh` crée l’utilisateur système `rcord`, installe binaires et scripts dans `/opt/rcord`, l’interface dans `/opt/rcord/ui`, les unités systemd et `/etc/sysctl.d/99-rcord.conf` (tampons UDP), en mode `tailscale` obtient d’abord le certificat (`rcord-tailscale-cert.service`) et active son minuteur, écrit `/etc/caddy/Caddyfile` (droits `0640 root:caddy`, puisqu’il contient le secret du proxy) avec le nom, le mode TLS et le secret du proxy, le valide, recharge Caddy, applique `ufw-rules.sh` si `--firewall` est donné, puis active et démarre `rcord-voice`, `rcord-server` et `rcord-backup.timer`.
 
-### 6.3 Caddy
+### 6.3 HTTPS sur le Pi : deux façons
+
+Depuis J15, rien ne passe plus en HTTP ou en WebSocket clair, sauf vers `localhost` et `127.0.0.1` : l’application de bureau, l’interface, `rcord-cli` et `rcord-loadtest` refusent une adresse `http://` vers une autre machine, et le serveur refuse les requêtes en clair venues d’une autre machine. Il faut donc un certificat. Les deux façons ci-dessous passent par Caddy, qui termine TLS 1.3 et transmet à `127.0.0.1:8080`. **Rien de cette section n’a été exécuté** : ni Caddy, ni Tailscale, ni le minuteur.
+
+**A. Certificat Tailscale (instance réservée au tailnet).**
+
+1. Console d’administration de Tailscale, page **DNS** : activer **MagicDNS** s’il ne l’est pas.
+2. Même page, section **HTTPS Certificates** : **Enable HTTPS**, puis accepter que les noms des machines et le nom DNS du tailnet soient publiés dans le registre public de transparence des certificats (Certificate Transparency). Un nom de machine qui révélerait une information sensible est à changer avant.
+3. Sur le Pi, noter son nom complet : `tailscale status --self` ou la console (par exemple `pi.tailnet-1234.ts.net`) et son adresse : `tailscale ip -4`.
+4. Dans `/etc/rcord/rcord.env` : `RCORD_TLS_MODE=tailscale`, `RCORD_PUBLIC_HOST=pi.tailnet-1234.ts.net`, `RCORD_ALLOWED_ORIGINS=https://pi.tailnet-1234.ts.net`, `RCORD_VOICE_PUBLIC_ADDR=<IP Tailscale>:50000`, `RCORD_UFW_INTERFACE=tailscale0`.
+5. `install-pi.sh` (par `deploy-pi.sh`) exige `tailscale` et `openssl`, crée `/etc/caddy/tls` (`root:caddy`, `0750`), lance une première fois `rcord-tailscale-cert.service`, puis active `rcord-tailscale-cert.timer`.
+
+Le service lance `tailscale cert --cert-file /etc/caddy/tls/rcord.crt --key-file /etc/caddy/tls/rcord.key --min-validity 720h <RCORD_PUBLIC_HOST>`, donne la clé au groupe `caddy` (`0640`) et recharge Caddy. Le minuteur le déclenche chaque jour vers 4 h 10 (± 30 min, rattrapé après une coupure, et 5 minutes après le démarrage) ; une condition (`openssl x509 -checkend 2592000`) n’appelle `tailscale cert` que si le certificat manque ou expire dans moins de 30 jours, pour ne pas approcher des limites de Let’s Encrypt (la documentation de Tailscale prévient qu’un dépassement impose d’attendre jusqu’à 34 heures). **Le renouvellement est à votre charge** : Tailscale ne renouvelle pas un certificat obtenu par `tailscale cert` (90 jours de validité). Vérifiez de temps en temps `systemctl list-timers rcord-tailscale-cert.timer`, `journalctl -u rcord-tailscale-cert` et la date de fin : `openssl x509 -enddate -noout -in /etc/caddy/tls/rcord.crt`. Le Caddyfile charge alors ces fichiers (`import tls_tailscale`).
+
+**B. Caddy et un nom de domaine public.**
+
+1. Un nom de domaine (enregistrement A, et AAAA si l’IPv6 est routée) qui pointe vers la box, et la redirection des ports 443 TCP et UDP et du port média UDP (50000) vers le Pi ; le port 80 aussi si vous voulez la redirection depuis `http://` ou le défi HTTP-01.
+2. Dans `/etc/rcord/rcord.env` : `RCORD_TLS_MODE=acme`, `RCORD_PUBLIC_HOST=chat.example.org`, `RCORD_ALLOWED_ORIGINS=https://chat.example.org`, `RCORD_VOICE_PUBLIC_ADDR=<IP publique>:50000`.
+3. Caddy obtient et renouvelle seul son certificat Let’s Encrypt (`import tls_acme`), par TLS-ALPN-01 sur le port 443 quand le port 80 est fermé.
+
+**Ce qui reste hors HTTPS, par conception.**
+
+- Le média du SFU : UDP sur le port 50000, chiffré par DTLS-SRTP (pas de TLS, ni besoin).
+- Le canal de contrôle serveur ↔ SFU (TCP `127.0.0.1:50001`) : signé par HMAC avec le secret vocal, non chiffré ; il porte les SDP (identifiants ICE, empreintes DTLS). À garder sur la boucle locale. Dans la variante Docker, il traverse le réseau pont privé `172.31.250.0/24` de l’hôte, pas la boucle locale.
+- Le tronçon Caddy → `rcord-server` (`127.0.0.1:8080`), en HTTP sur la boucle locale.
+- La sonde STUN vers les serveurs de `RCORD_STUN_SERVERS`, en UDP clair, seulement si la variable est posée (vide par défaut).
+- La copie de sauvegarde `RCORD_BACKUP_COPY_TO` : un `cp` local ; si le dossier est un partage réseau monté (NFS, SMB), son chiffrement est celui du montage.
+- Le port 80, si vous l’ouvrez (`RCORD_ALLOW_HTTP=1`) : Caddy n’y fait que rediriger vers HTTPS, il n’y sert rien d’autre. Fermé par défaut, la redirection est alors injoignable.
+- Le repli pair-à-pair de WebRTC, d’un navigateur à l’autre, chiffré par DTLS-SRTP comme le SFU.
+- Dans l’application de bureau, `http://tauri.localhost` et `http://ipc.localhost` sont des adresses internes de WebView2 (rien ne passe sur le réseau).
+
+### 6.4 Caddy
 
 `deploy/caddy/Caddyfile` (jamais déployé) :
 
-- TLS 1.3 seulement, certificat Let’s Encrypt automatique, HTTP/3, compression zstd et gzip ;
+- deux variantes TLS en extraits (`tls_acme`, `tls_tailscale`), choisies par `install-pi.sh` d’après `RCORD_TLS_MODE`, TLS 1.3 seulement dans les deux cas ;
+- un bloc `http://<nom>` qui redirige tout vers `https://` (308) ;
+- certificat Let’s Encrypt automatique (mode `acme`) ou fichiers de `tailscale cert` (mode `tailscale`), HTTP/3, compression zstd et gzip ;
 - en-têtes : HSTS (`max-age=31536000`), `nosniff`, `no-referrer`, `X-Frame-Options: DENY`, sans en-tête `Server` ;
 - `/metrics` et `/metrics/*` répondent 404 ;
 - `/api/*`, `/gateway` et `/health` vont à `127.0.0.1:8080` ;
-- le reste sert l’interface (`/opt/rcord/ui`, ou `RCORD_UI_DIR`) avec sa CSP : `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`.
+- le reste sert l’interface (`/opt/rcord/ui`, ou `RCORD_UI_DIR`) avec sa CSP, identique à celle que `rcord-server` pose quand il sert l’interface lui-même (un test le vérifie) : `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`.
 
-`img-src` admet `https:` pour que les icônes de serveur et les images de liens saisies par les membres s’affichent. L’API pose elle-même sa CSP et ses en-têtes, et HSTS derrière un proxy de confiance en HTTPS.
+Depuis J15, `img-src` n’admet plus `https:` : l’interface ne charge plus aucune image d’un autre site (une image tierce révélerait l’adresse IP des membres à ce site). Les aperçus de liens sont des cartes sans image, et les avatars, bannières et icônes ne s’envoient qu’en fichiers. L’API pose elle-même sa CSP et ses en-têtes, et HSTS derrière un proxy de confiance en HTTPS.
 
-### 6.4 systemd
+### 6.5 systemd
 
 | Unité | Contenu |
 | --- | --- |
 | `rcord-server.service` | utilisateur `rcord`, `EnvironmentFile=/etc/rcord/rcord.env`, `Restart=always` (2 s), écriture seulement dans `/var/lib/rcord` (`StateDirectory`, `0700`), `UMask=0077`, `ProtectSystem=strict`, `NoNewPrivileges`, aucune capacité, filtre d’appels système `@system-service` |
 | `rcord-voice.service` | même durcissement, `Restart=always` (1 s), `Nice=-10` ; redémarrer le SFU ne coupe pas le texte, mais coupe les appels en cours (les navigateurs refont `/voice/join`) |
 | `rcord-backup.service`, `rcord-backup.timer` | sauvegarde quotidienne à 3 h 30 (± 15 min, rattrapée après une coupure), 7 sauvegardes gardées (section 9) |
+| `rcord-tailscale-cert.service`, `rcord-tailscale-cert.timer` | mode `tailscale` seulement (J15) : contrôle quotidien du certificat Tailscale, renouvelé à moins de 30 jours de son échéance, Caddy rechargé (section 6.3) ; désactivés en mode `acme` |
 
 Commandes utiles : `sudo systemctl status rcord-server rcord-voice`, `sudo journalctl -u rcord-server -f`.
 
-### 6.5 Pare-feu
+### 6.6 Pare-feu
 
-`deploy/ufw-rules.sh` (jamais appliqué) refuse tout en entrée sauf SSH (limité en débit), 443 TCP et UDP, et le port média UDP. Le port 80 reste fermé : Caddy obtient son certificat par TLS-ALPN-01 sur le port 443 ; `RCORD_ALLOW_HTTP=1` l’ouvre (défi HTTP-01). Le script prend le port média dans `RCORD_VOICE_PUBLIC_PORT`, à défaut dans `RCORD_VOICE_PORT`, à défaut dans la ligne `RCORD_VOICE_PUBLIC_PORT=` de `/etc/rcord/rcord.env` (`RCORD_ENV_FILE` pour un autre fichier), à défaut 50000 ; le port SSH vient de `RCORD_SSH_PORT` (22). Le port de contrôle 50001 et le port 8080 ne doivent jamais être ouverts.
+`deploy/ufw-rules.sh` (jamais appliqué) refuse tout en entrée sauf SSH (limité en débit), 443 TCP et UDP, et le port média UDP. Le port 80 reste fermé : Caddy obtient son certificat par TLS-ALPN-01 sur le port 443, et rien n’est servi en clair ; `RCORD_ALLOW_HTTP=1` l’ouvre (défi HTTP-01 et redirection de `http://` vers `https://`). Depuis J15, `RCORD_UFW_INTERFACE` (variable, ou ligne du fichier d’environnement) restreint 443, le port média et le port 80 à une interface, par exemple `tailscale0`. Le script prend le port média dans `RCORD_VOICE_PUBLIC_PORT`, à défaut dans `RCORD_VOICE_PORT`, à défaut dans la ligne `RCORD_VOICE_PUBLIC_PORT=` de `/etc/rcord/rcord.env` (`RCORD_ENV_FILE` pour un autre fichier), à défaut 50000 ; le port SSH vient de `RCORD_SSH_PORT` (22). Le port de contrôle 50001 et le port 8080 ne doivent jamais être ouverts.
 
-### 6.6 Docker
+### 6.7 Docker
 
 `deploy/docker/docker-compose.yml` (jamais construit) place `server` et `voice` dans deux conteneurs construits par `Dockerfile.arm64`, sur le réseau privé `172.31.250.0/24` :
 
 - variables lues dans `.env` à la racine du dépôt s’il existe (à créer depuis `.env.example`, avec au moins `RCORD_VOICE_TOKEN_SECRET`, `RCORD_PUBLIC_HOST` et `RCORD_VOICE_PUBLIC_ADDR`) ; le fichier est facultatif (`required: false`, Compose 2.24 ou plus récent), pour que `docker compose config` passe sur un dépôt neuf. Cette commande n’a pas été exécutée : Docker n’est pas installé sur le poste de développement ;
 - le serveur joint le SFU par `RCORD_VOICE_CONTROL_ADDR=voice:50001`, le SFU écoute son canal de contrôle sur `0.0.0.0:50001`, non publié ;
 - le port média `50000/udp` est publié tel quel, l’API seulement sur `127.0.0.1:8080` de l’hôte ;
-- la passerelle `172.31.250.1` est déclarée proxy de confiance ;
+- la passerelle `172.31.250.1` est déclarée proxy de confiance ; mettez `RCORD_PROXY_SECRET` dans `.env` (64 caractères hexadécimaux, par exemple `openssl rand -hex 32`) et le même dans le `Caddyfile` de l’hôte, à la place de `{$RCORD_PROXY_SECRET}` (ou dans l’environnement du service Caddy) ;
 - les données vivent dans le volume `rcord-data` (`/opt/rcord/data`).
 
 ```bash
 docker compose -f deploy/docker/docker-compose.yml up -d --build
 ```
 
-Caddy reste à installer sur l’hôte.
+Caddy reste à installer sur l’hôte. Depuis J15, le serveur du conteneur voit tout client de l’hôte arriver de la passerelle `172.31.250.1`, qui n’est pas la boucle locale : Caddy transmet `X-Forwarded-Proto: https` et le secret du proxy, et passe ; un client en clair de l’hôte (`rcord-cli`, `curl`, Prometheus sur `127.0.0.1:8080`) reçoit 403 (`code` 40030). **C’est voulu et ne sera pas assoupli** : déclarer la passerelle « locale » ouvrirait le HTTP clair à tout ce qui sort par elle (autre conteneur du pont, Docker sans mandataire en espace utilisateur ou en mode sans racine, où l’adresse d’origine se perd), ce qu’on ne peut pas vérifier ici. Pour un contrôle local : passez par l’adresse HTTPS de Caddy, ou lancez la commande dans le conteneur, où `127.0.0.1` est bien local (`docker compose exec server /opt/rcord/rcord-cli --url http://127.0.0.1:8080 …`). L’image ne contient pas `curl` ; les mesures ne sont donc pas lisibles de l’hôte en variante Docker sans un bloc HTTPS de Caddy dédié, restreint par `remote_ip`, qui relaie `/metrics` avec le jeton.
 
 ## 7. Premier administrateur
 
@@ -234,6 +274,7 @@ Panneau « Administration », section « Réglages », ou `rcord-cli admin setti
 | Conservation des messages | « Conservation des messages » (jours, ou case « Illimitée ») | `--message-retention-days <n>` ou `none` | illimitée | 1 à 3650 |
 | Conservation des fichiers | « Conservation des fichiers » | `--attachment-retention-days <n>` ou `none` | illimitée | 1 à 3650 |
 | Conservation du journal d’audit | « Conservation du journal d’audit » | `--audit-retention-days <n>` ou `none` | illimitée | 1 à 3650 |
+| Quota de toute l’instance (J15) | « Quota de toute l’instance (octets, vide = illimité) » | `--instance-quota-bytes <n>\|none` | illimité | positif ou vide |
 
 Le changement prend effet sans redémarrer le serveur.
 
@@ -242,12 +283,12 @@ Le changement prend effet sans redémarrer le serveur.
 **Page de confidentialité.** La section « Page « Confidentialité & Données » » du panneau d’administration enregistre un texte brut de 20 000 caractères au plus (`PUT /api/v1/admin/privacy`). Tout visiteur le lit sans compte, avec les durées de conservation, depuis l’écran de connexion (`GET /api/v1/instance/privacy`). Laissé vide, l’interface affiche un texte par défaut qui décrit ce que le serveur enregistre.
 
 - **Sur invitation** : section « Invitations d’inscription », « Utilisations maximales (vide = illimitées) », « Expiration » (« Jamais », « 1 heure », « 1 jour », « 7 jours », « 30 jours »), « Créer une invitation ». Le code (20 caractères hexadécimaux) est consommé dans la transaction qui crée le compte.
-- **Quotas** : quota du compte, sinon quota par défaut, sinon illimité ; contrôlés sur la taille reçue, avant ré-encodage ; les avatars et miniatures ne comptent pas. Il n’existe pas de quota global de l’instance.
+- **Quotas** : quota du compte, sinon quota par défaut, sinon illimité ; contrôlés sur la taille reçue, avant ré-encodage ; les avatars, bannières, emojis, sons et miniatures ne comptent pas. Depuis J15, « Quota de toute l’instance (octets, vide = illimité) » (`--instance-quota-bytes <n>|none`, `instance_storage_quota_bytes`) borne en plus la somme des pièces jointes de toute l’instance, envois en attente compris : un envoi qui la dépasserait répond 413 à tout le monde.
 - **Comptes** (section « Comptes ») : recherche, « Désactiver » / « Réactiver » (un compte désactivé est refusé à la connexion), « Nommer administrateur », « Fermer les sessions », quota propre (« Enregistrer le quota »), « Réinitialiser le mot de passe » (qui désactive aussi la double authentification du compte). Un administrateur ne peut pas supprimer le compte d’un autre.
 - **Serveurs** : liste et suppression d’un serveur. **Signalements de l’instance** : tous les signalements, de tous les serveurs.
 - **Vue d’ensemble** : comptes, serveurs, messages, disque ; la mémoire du processus n’est lue que sous Linux (`/proc/self/status`), elle affiche « non disponible » ailleurs.
 
-Les limites de débit sont fixes dans le code (par compte et par adresse du client) et vivent en mémoire : elles repartent à zéro au redémarrage. Derrière un proxy, l’adresse du client n’est lue dans `X-Forwarded-For` que si le proxy est sur la boucle locale ou dans `RCORD_TRUSTED_PROXIES`.
+Les limites de débit sont fixes dans le code (par compte et par adresse du client). Les seaux par adresse et les compteurs par action vivent en mémoire et repartent à zéro au redémarrage (les garder en base coûterait une écriture SQLite par requête sur la carte SD). Depuis J15, les compteurs d’authentification sont en base et survivent au redémarrage : 10 échecs de connexion par 5 minutes et par compte depuis un appareil inconnu, 10 par appareil connu (depuis la finalisation de J15, ces deux compteurs ne refusent que les mots de passe faux : le bon passe toujours, depuis n’importe quel appareil ; le nombre d’essais d’un attaquant n’est alors borné que par la limite de connexion par adresse, 30 puis une toutes les 10 secondes, une adresse IPv6 publique comptant pour tout son /64, une adresse privée comme celles de Tailscale pour elle seule), 10 échecs du second facteur par 15 minutes et par compte (celui-ci refuse même un bon code tant qu’il est plein : seul qui connaît déjà le mot de passe peut le remplir, et le titulaire doit alors en changer), et 30 inscriptions ouvertes par heure pour toute l’instance (une inscription sur invitation y échappe ; ce plafond peut être épuisé par n’importe qui : passez en mode « sur invitation » si cela arrive). Derrière un proxy, l’adresse du client n’est lue dans `X-Forwarded-For` que si le proxy est sur la boucle locale ou dans `RCORD_TRUSTED_PROXIES`, et qu’il présente `RCORD_PROXY_SECRET`.
 
 ## 9. Sauvegarde
 
@@ -286,7 +327,7 @@ Elle supprime les sessions expirées ou révoquées, les envois jamais rattaché
 ## 12. Supervision
 
 - `GET /health` répond `ok`.
-- `GET /metrics` expose au format Prometheus `http_requests_total`, `ws_connections_active`, `messages_dispatched_total`, `voice_join_total`, `gateway_sessions_lagged_total` et `gateway_heartbeat_timeouts_total`. Depuis J9, il n’est ouvert sans jeton qu’à la boucle locale (adresse du client lue comme pour les limites de débit, donc derrière Caddy celle du vrai client) ; ailleurs, il faut `Authorization: Bearer` avec `RCORD_METRICS_TOKEN` ou le jeton de session d’un administrateur de l’instance (401 sinon, 403 pour un compte ordinaire). Le `Caddyfile` fourni répond toujours 404 : un Prometheus distant passe par un autre bloc ou interroge le port du serveur directement avec le jeton. Aucun tableau de bord Grafana n’est fourni.
+- `GET /metrics` expose au format Prometheus `http_requests_total`, `ws_connections_active`, `messages_dispatched_total`, `voice_join_total`, `gateway_sessions_lagged_total` et `gateway_heartbeat_timeouts_total`. Depuis J15, il exige toujours `Authorization: Bearer` avec `RCORD_METRICS_TOKEN` ou le jeton de session d’un administrateur de l’instance, boucle locale comprise (401 sinon, 403 pour un compte ordinaire) : un Prometheus local interroge `http://127.0.0.1:8080/metrics` avec `bearer_token`. Le `Caddyfile` fourni répond toujours 404 : un Prometheus distant passe par un autre bloc HTTPS de Caddy avec le jeton (le port du serveur ne répond pas en clair à une autre machine depuis J15). Aucun tableau de bord Grafana n’est fourni.
 - État du SFU : `rcord-voice status`, lancé avec la même configuration que le SFU (`RCORD_VOICE_CONTROL_BIND`, `RCORD_VOICE_TOKEN_SECRET`) et `RUST_LOG=off`, interroge le SFU en marche et affiche en JSON ses salons, participants, débits estimés et compteurs vidéo. Le SFU écrit aussi un journal de charge toutes les 60 secondes.
 - Journaux : chemins masqués (segment après `invites`, chaînes de requête remplacées par `[REDACTED]`), aucun corps de requête, jeton, mot de passe ni adresse IP. En `RUST_LOG=debug`, sqlx journalise le texte des requêtes SQL, sans les valeurs.
 
@@ -304,8 +345,11 @@ Relancez `deploy-pi.sh` (ou recompilez et remplacez les binaires). Au démarrage
 | Le SFU paraît injoignable avec `RCORD_VOICE_CONTROL_ADDR=localhost:50001` | le nom est résolu à chaque connexion et `localhost` peut donner `::1` d’abord ; préférez `127.0.0.1:50001` |
 | Les images et fichiers anciens ne s’ouvrent plus après un redémarrage | `RCORD_ATTACHMENT_URL_SECRET` est vide : l’interface redemande des liens, mais fixez un secret en production |
 | L’interface refuse l’API (CORS) | ajoutez l’origine exacte de l’interface à `RCORD_ALLOWED_ORIGINS` ; l’application de bureau n’a pas besoin d’y figurer |
-| Toutes les requêtes semblent venir de la même adresse (429) | le proxy n’est pas déclaré : ajoutez-le à `RCORD_TRUSTED_PROXIES` |
-| Le serveur refuse de démarrer | une variable est mal écrite (le message nomme la variable et sa règle) |
+| Toutes les requêtes semblent venir de la même adresse (429), journal « X-Forwarded-For and X-Forwarded-Proto were ignored » | le proxy n’est pas déclaré (ajoutez-le à `RCORD_TRUSTED_PROXIES`) ou n’envoie pas le bon `X-Rcord-Proxy-Secret` : comparez `RCORD_PROXY_SECRET` et la ligne `header_up` du `Caddyfile` installé |
+| Le serveur refuse de démarrer | une variable est mal écrite (le message nomme la variable et sa règle) ; depuis J15 aussi : une origine `http://` distante dans `RCORD_ALLOWED_ORIGINS`, ou des secrets TOTP en base sans `RCORD_TOTP_SECRET` ni `RCORD_VOICE_TOKEN_SECRET` |
+| 403 `{"code":40030}` (« only answers over HTTPS ») | la requête arrive en HTTP clair d’une autre machine : passez par l’adresse `https://` de Caddy ; derrière un proxy, vérifiez qu’il est dans `RCORD_TRUSTED_PROXIES`, qu’il transmet `X-Forwarded-Proto: https` et le secret du proxy |
+| L’application ou l’interface refuse l’adresse du serveur | elle est en `http://` vers une autre machine que `localhost` ou `127.0.0.1` : utilisez l’adresse `https://` (section 6.3) |
+| « Trop de tentatives sur ce compte » à la connexion | 10 échecs récents depuis des appareils inconnus : connectez-vous depuis un appareil où vous l’avez déjà fait, ou attendez 5 minutes ; un administrateur peut réinitialiser le mot de passe |
 | `rcord-cli admin backup` échoue sur une base en mémoire | la sauvegarde exige une `DATABASE_URL` sur fichier |
 
 ## 15. Performances

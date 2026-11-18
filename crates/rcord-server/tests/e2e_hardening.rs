@@ -5,6 +5,7 @@ use rcord_server::app::UI_CONTENT_POLICY;
 use rcord_server::auth::totp::{base32_decode, code_for_step, step_of};
 use rcord_server::auth::vault::{TotpVault, SEALED_PREFIX};
 use rcord_server::config::{Config, HttpPolicy, MetricsToken};
+use rcord_server::middleware::client_ip::{ProxySecret, PROXY_SECRET_HEADER};
 use rcord_server::state::AppState;
 use reqwest::header::{HeaderMap, CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use reqwest::{Client, Method, StatusCode};
@@ -21,6 +22,7 @@ use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
+const PROXY_SECRET: &str = "j15-e2e-hardening-proxy-secret-0123456789ab";
 const QUIET: Duration = Duration::from_millis(400);
 const OP_DISPATCH: u64 = 0;
 const OP_IDENTIFY: u64 = 2;
@@ -105,6 +107,10 @@ async fn spawn_server(label: &str, voice_token_secret: &str, policy: HttpPolicy)
         .await
         .expect("in-memory database");
     let mut state = AppState::new(db, config);
+    let mut policy = policy;
+    policy.trusted_proxies = policy
+        .trusted_proxies
+        .with_secret(ProxySecret::parse(PROXY_SECRET).expect("proxy secret"));
     state.http = Arc::new(policy);
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
     let app = rcord_server::app::router(state.clone());
@@ -213,7 +219,10 @@ impl TestServer {
     ) -> (StatusCode, HeaderMap) {
         let mut request = self.client.get(format!("{}/metrics", self.http));
         if let Some(forwarded) = forwarded {
-            request = request.header("x-forwarded-for", forwarded);
+            request = request
+                .header("x-forwarded-for", forwarded)
+                .header("x-forwarded-proto", "https")
+                .header(PROXY_SECRET_HEADER, PROXY_SECRET);
         }
         if let Some(token) = token {
             request = request.bearer_auth(token);
@@ -514,21 +523,21 @@ async fn clear_secrets_keep_working_and_are_sealed_on_startup() {
 
     let plain = spawn_server("plain", "", HttpPolicy::default()).await;
     let fred = plain.register("fred").await;
-    let (status, setup) = plain
+    let (status, refused) = plain
         .post("/auth/totp/setup", &fred, json!({ "password": PASSWORD }))
         .await;
-    assert_eq!(status, StatusCode::OK, "{setup}");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{refused}");
     assert_eq!(
-        plain.stored_secret(fred.id).await.as_deref(),
-        setup["secret"].as_str(),
-        "without any configured secret the value stays readable as before"
+        plain.stored_secret(fred.id).await,
+        None,
+        "without any configured key no two-factor secret is ever written"
     );
     plain.cleanup().await;
     server.cleanup().await;
 }
 
 #[tokio::test]
-async fn metrics_need_the_loopback_a_dedicated_token_or_an_instance_administrator() {
+async fn metrics_need_a_dedicated_token_or_an_instance_administrator_even_from_the_loopback() {
     let policy = HttpPolicy {
         metrics_token: MetricsToken::parse(METRICS_TOKEN).expect("token"),
         ..HttpPolicy::default()
@@ -539,6 +548,13 @@ async fn metrics_need_the_loopback_a_dedicated_token_or_an_instance_administrato
     server.promote("gerant").await;
 
     let (status, headers) = server.metrics(None, None).await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "a local forwarder is no longer trusted"
+    );
+    assert_eq!(headers["www-authenticate"], "Bearer realm=\"metrics\"");
+    let (status, headers) = server.metrics(None, Some(METRICS_TOKEN)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(headers[CONTENT_TYPE]
         .to_str()
@@ -569,7 +585,7 @@ async fn metrics_need_the_loopback_a_dedicated_token_or_an_instance_administrato
     let (status, _) = open.metrics(remote, Some(METRICS_TOKEN)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "no token configured");
     let (status, _) = open.metrics(None, None).await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
     open.cleanup().await;
     server.cleanup().await;
 }

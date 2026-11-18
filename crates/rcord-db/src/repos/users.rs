@@ -186,3 +186,37 @@ pub async fn update_profile(
     .await?;
     Ok(row.map(map_user))
 }
+
+pub async fn profile_visible(
+    pool: &SqlitePool,
+    viewer: UserId,
+    target: UserId,
+) -> sqlx::Result<bool> {
+    let viewer = viewer.as_u64() as i64;
+    let row = sqlx::query_as::<_, (i64,)>(
+        "SELECT 1 FROM users t
+         WHERE t.id = ?1
+           AND (t.id = ?2
+                OR t.deleted_at IS NOT NULL
+                OR EXISTS (SELECT 1 FROM relationships r
+                           WHERE r.user_id = ?2 AND r.target_id = t.id AND r.kind = 'friend')
+                OR EXISTS (SELECT 1 FROM guild_members a
+                           JOIN guild_members b ON b.guild_id = a.guild_id
+                           WHERE a.user_id = ?2 AND b.user_id = t.id))",
+    )
+    .bind(target.as_u64() as i64)
+    .bind(viewer)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.is_some())
+}
+
+pub async fn created_within(pool: &SqlitePool, seconds: i64) -> sqlx::Result<i64> {
+    let (count,) = sqlx::query_as::<_, (i64,)>(
+        "SELECT COUNT(*) FROM users WHERE created_at > datetime('now', ?)",
+    )
+    .bind(format!("-{} seconds", seconds.max(0)))
+    .fetch_one(pool)
+    .await?;
+    Ok(count)
+}

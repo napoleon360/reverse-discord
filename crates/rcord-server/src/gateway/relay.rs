@@ -482,7 +482,14 @@ impl ByteBudget {
     }
 }
 
-pub async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
+pub async fn ws_handler(
+    ws: WebSocketUpgrade,
+    headers: axum::http::HeaderMap,
+    State(state): State<AppState>,
+) -> Response {
+    if !crate::middleware::security_headers::websocket_origin_allowed(&state.http, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     match state.relay_connections.clone().try_acquire_owned() {
         Ok(permit) => ws
             .max_message_size(RELAY_MESSAGE_MAX_BYTES)

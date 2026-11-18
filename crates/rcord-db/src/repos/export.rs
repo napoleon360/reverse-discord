@@ -7,6 +7,10 @@ use rcord_proto::security::{
     EXPORT_FORMAT, EXPORT_VERSION,
 };
 use sqlx::SqlitePool;
+use std::future::Future;
+
+pub const EXPORT_PAGE_ROWS: i64 = 500;
+pub const FIRST_PAGE: i64 = i64::MIN;
 
 type MessageRow = (i64, i64, i64, String, String, Option<i64>, i64, i64, String);
 
@@ -106,14 +110,21 @@ async fn relationships(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedR
         .collect())
 }
 
-async fn messages(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedMessage>> {
+pub async fn messages_page(
+    pool: &SqlitePool,
+    user_id: UserId,
+    after: i64,
+    limit: i64,
+) -> sqlx::Result<Vec<ExportedMessage>> {
     let rows = sqlx::query_as::<_, MessageRow>(
         "SELECT m.id, c.guild_id, m.channel_id, c.name, m.content, m.reply_to,
                 m.edited, m.pinned, m.created_at
          FROM messages m JOIN channels c ON c.id = m.channel_id
-         WHERE m.author_id = ? AND m.deleted = 0 ORDER BY m.id",
+         WHERE m.author_id = ? AND m.deleted = 0 AND m.id > ? ORDER BY m.id LIMIT ?",
     )
-    .bind(id)
+    .bind(user_id.as_u64() as i64)
+    .bind(after)
+    .bind(limit)
     .fetch_all(pool)
     .await?;
     Ok(rows
@@ -146,12 +157,19 @@ async fn messages(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedMessag
         .collect())
 }
 
-async fn dm_messages(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedDmMessage>> {
+pub async fn dm_messages_page(
+    pool: &SqlitePool,
+    user_id: UserId,
+    after: i64,
+    limit: i64,
+) -> sqlx::Result<Vec<ExportedDmMessage>> {
     let rows = sqlx::query_as::<_, DmMessageRow>(
         "SELECT id, dm_id, content, reply_to_id, edited, pinned, created_at
-         FROM dm_messages WHERE author_id = ? AND deleted = 0 ORDER BY id",
+         FROM dm_messages WHERE author_id = ? AND deleted = 0 AND id > ? ORDER BY id LIMIT ?",
     )
-    .bind(id)
+    .bind(user_id.as_u64() as i64)
+    .bind(after)
+    .bind(limit)
     .fetch_all(pool)
     .await?;
     Ok(rows
@@ -170,12 +188,19 @@ async fn dm_messages(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedDmM
         .collect())
 }
 
-async fn attachments(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedAttachment>> {
+pub async fn attachments_page(
+    pool: &SqlitePool,
+    user_id: UserId,
+    after: i64,
+    limit: i64,
+) -> sqlx::Result<Vec<ExportedAttachment>> {
     let rows = sqlx::query_as::<_, AttachmentRow>(
         "SELECT id, message_id, dm_message_id, filename, content_type, size_bytes, created_at
-         FROM attachments WHERE uploader_id = ? ORDER BY id",
+         FROM attachments WHERE uploader_id = ? AND id > ? ORDER BY id LIMIT ?",
     )
-    .bind(id)
+    .bind(user_id.as_u64() as i64)
+    .bind(after)
+    .bind(limit)
     .fetch_all(pool)
     .await?;
     Ok(rows
@@ -216,7 +241,66 @@ pub async fn session_infos(
         .collect())
 }
 
+pub fn message_cursor(message: &ExportedMessage) -> i64 {
+    message.id.as_u64() as i64
+}
+
+pub fn dm_message_cursor(message: &ExportedDmMessage) -> i64 {
+    message.id.as_u64() as i64
+}
+
+pub fn attachment_cursor(attachment: &ExportedAttachment) -> i64 {
+    attachment.id.as_u64() as i64
+}
+
+async fn every_page<T, F, Fut>(mut page: F, cursor: fn(&T) -> i64) -> sqlx::Result<Vec<T>>
+where
+    F: FnMut(i64) -> Fut,
+    Fut: Future<Output = sqlx::Result<Vec<T>>>,
+{
+    let mut rows = Vec::new();
+    let mut after = FIRST_PAGE;
+    loop {
+        let batch = page(after).await?;
+        let full = batch.len() as i64 == EXPORT_PAGE_ROWS;
+        if let Some(last) = batch.last() {
+            after = cursor(last);
+        }
+        rows.extend(batch);
+        if !full {
+            return Ok(rows);
+        }
+    }
+}
+
 pub async fn collect(
+    pool: &SqlitePool,
+    user_id: UserId,
+    current: SessionId,
+    generated_at: i64,
+) -> sqlx::Result<Option<DataExport>> {
+    let Some(mut exported) = head(pool, user_id, current, generated_at).await? else {
+        return Ok(None);
+    };
+    exported.messages = every_page(
+        |after| messages_page(pool, user_id, after, EXPORT_PAGE_ROWS),
+        message_cursor,
+    )
+    .await?;
+    exported.dm_messages = every_page(
+        |after| dm_messages_page(pool, user_id, after, EXPORT_PAGE_ROWS),
+        dm_message_cursor,
+    )
+    .await?;
+    exported.attachments = every_page(
+        |after| attachments_page(pool, user_id, after, EXPORT_PAGE_ROWS),
+        attachment_cursor,
+    )
+    .await?;
+    Ok(Some(exported))
+}
+
+pub async fn head(
     pool: &SqlitePool,
     user_id: UserId,
     current: SessionId,
@@ -237,9 +321,9 @@ pub async fn collect(
         account,
         guilds: guilds(pool, id).await?,
         relationships: relationships(pool, id).await?,
-        messages: messages(pool, id).await?,
-        dm_messages: dm_messages(pool, id).await?,
-        attachments: attachments(pool, id).await?,
+        messages: Vec::new(),
+        dm_messages: Vec::new(),
+        attachments: Vec::new(),
         sessions: session_infos(pool, user_id, current).await?,
         settings: preferences::settings(pool, user_id).await?,
         bookmarks: bookmarks::exported(pool, user_id)

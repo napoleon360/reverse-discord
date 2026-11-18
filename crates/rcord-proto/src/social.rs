@@ -22,7 +22,6 @@ pub const REACTION_USERS_MAX: usize = 100;
 pub const BIO_MAX_CHARS: usize = 190;
 pub const CUSTOM_STATUS_MAX_CHARS: usize = 128;
 pub const DISPLAY_NAME_MAX_CHARS: usize = 32;
-pub const PROFILE_URL_MAX_CHARS: usize = 512;
 pub const ROLE_COLOR_MAX: u32 = 0x00FF_FFFF;
 pub const SEARCH_DEFAULT_LIMIT: u32 = 25;
 pub const SEARCH_MAX_LIMIT: u32 = 50;

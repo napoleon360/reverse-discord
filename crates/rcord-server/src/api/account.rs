@@ -170,6 +170,8 @@ pub async fn account(State(state): State<AppState>, user: AuthUser) -> AppResult
     let totp_enabled = security::totp_state(&state.db.pool, user.id)
         .await?
         .is_some_and(|totp| totp.enabled);
+    let backup_codes_outdated =
+        totp_enabled && security::has_outdated_backup_codes(&state.db.pool, user.id).await?;
     Ok(Json(Account {
         user: profile,
         is_instance_admin: flags.is_instance_admin,
@@ -179,6 +181,7 @@ pub async fn account(State(state): State<AppState>, user: AuthUser) -> AppResult
             .or(settings.default_storage_quota_bytes),
         max_file_bytes: settings.max_file_bytes,
         totp_enabled,
+        backup_codes_outdated,
     }))
 }
 

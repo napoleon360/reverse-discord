@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use rcord_db::repos::security::{self, TotpState};
-use rcord_db::repos::{export, sessions, users};
+use rcord_db::repos::{export, sessions, throttle, users};
 use rcord_proto::admin::RevokedSessions;
 use rcord_proto::ids::{SessionId, UserId};
 use rcord_proto::security::{
@@ -26,6 +26,8 @@ const TOTP_WINDOW: Duration = Duration::from_secs(300);
 const EXPORT_LIMIT: u32 = 5;
 const EXPORT_WINDOW: Duration = Duration::from_secs(600);
 const CODE_MAX_CHARS: usize = 64;
+pub const SECOND_FACTOR_FAILURES: u32 = 10;
+pub const SECOND_FACTOR_WINDOW_SECS: i64 = 900;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -109,6 +111,36 @@ async fn accept_second_factor(
     }
 }
 
+pub fn second_factor_key(user_id: UserId) -> String {
+    format!("mfa:{user_id}")
+}
+
+async fn second_factor_open(state: &AppState, user_id: UserId, now: i64) -> AppResult<()> {
+    let hits = throttle::hits(
+        &state.db.pool,
+        &second_factor_key(user_id),
+        now,
+        SECOND_FACTOR_WINDOW_SECS,
+    )
+    .await?;
+    if hits >= SECOND_FACTOR_FAILURES {
+        Err(AppError::TooManyRequests)
+    } else {
+        Ok(())
+    }
+}
+
+async fn second_factor_failed(state: &AppState, user_id: UserId, now: i64) -> AppResult<()> {
+    throttle::record(
+        &state.db.pool,
+        &second_factor_key(user_id),
+        now,
+        SECOND_FACTOR_WINDOW_SECS,
+    )
+    .await?;
+    Ok(())
+}
+
 pub(super) async fn require_second_factor(
     state: &AppState,
     user_id: UserId,
@@ -124,9 +156,12 @@ pub(super) async fn require_second_factor(
         .map(str::trim)
         .filter(|code| !code.is_empty())
         .ok_or(AppError::MfaRequired)?;
+    let now = AppState::now_secs() as i64;
+    second_factor_open(state, user_id, now).await?;
     if accept_second_factor(state, user_id, &totp_state, code).await? {
         Ok(())
     } else {
+        second_factor_failed(state, user_id, now).await?;
         Err(AppError::MfaInvalid)
     }
 }
@@ -185,6 +220,9 @@ pub async fn setup_totp(
     Json(body): Json<TotpSetupRequest>,
 ) -> AppResult<Json<TotpSetup>> {
     state.throttle(&format!("totp-setup:{}", user.id), TOTP_LIMIT, TOTP_WINDOW)?;
+    if !state.totp_vault.seals() {
+        return Err(AppError::Unavailable);
+    }
     require_password(&state, user.id, body.password).await?;
     if totp_of(&state, user.id).await?.enabled {
         return Err(already_enabled());
@@ -249,7 +287,10 @@ pub async fn disable_totp(
         return Err(not_enabled());
     }
     require_password(&state, user.id, body.password).await?;
+    let now = AppState::now_secs() as i64;
+    second_factor_open(&state, user.id, now).await?;
     if !accept_second_factor(&state, user.id, &current, &body.code).await? {
+        second_factor_failed(&state, user.id, now).await?;
         return Err(AppError::Forbidden);
     }
     security::disable(&state.db.pool, user.id).await?;
@@ -278,7 +319,10 @@ pub async fn regenerate_backup_codes(
         ));
     }
     require_password(&state, user.id, body.password).await?;
+    let now = AppState::now_secs() as i64;
+    second_factor_open(&state, user.id, now).await?;
     if !accept_totp_code(&state, user.id, &current, &body.code).await? {
+        second_factor_failed(&state, user.id, now).await?;
         return Err(AppError::Forbidden);
     }
     let (backup_codes, normalized) = fresh_backup_codes();
@@ -290,7 +334,7 @@ pub async fn regenerate_backup_codes(
 
 pub async fn export_data(State(state): State<AppState>, user: AuthUser) -> AppResult<Response> {
     state.throttle(&format!("export:{}", user.id), EXPORT_LIMIT, EXPORT_WINDOW)?;
-    let exported = export::collect(
+    let head = export::head(
         &state.db.pool,
         user.id,
         user.session_id,
@@ -298,9 +342,9 @@ pub async fn export_data(State(state): State<AppState>, user: AuthUser) -> AppRe
     )
     .await?
     .ok_or(AppError::NotFound)?;
-    let body = serde_json::to_vec_pretty(&exported).map_err(anyhow::Error::from)?;
     let disposition = format!("attachment; filename=\"rcord-export-{}.json\"", user.id);
-    let mut response = body.into_response();
+    let mut response =
+        super::export_stream::body(state.db.pool.clone(), user.id, head).into_response();
     let headers = response.headers_mut();
     headers.insert(
         CONTENT_TYPE,

@@ -31,14 +31,14 @@ pub struct DesktopState {
 }
 
 impl DesktopState {
-    pub fn new(base_url: &str, token: Option<String>) -> Self {
-        let mut api = RestClient::new(base_url);
+    pub fn new(base_url: &str, token: Option<String>) -> Result<Self, String> {
+        let mut api = RestClient::new(base_url).map_err(|error| error.to_string())?;
         if let Some(token) = token {
             api.set_token(token);
         }
-        Self {
+        Ok(Self {
             api: Mutex::new(api),
-        }
+        })
     }
 }
 

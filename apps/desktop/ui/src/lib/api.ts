@@ -1,4 +1,7 @@
 import { DESKTOP } from "./platform";
+import { normalizeServerAddress, sameServer, serverAddressIssue, socketAddress } from "./serverAddress";
+
+export { serverAddressIssue };
 
 export type Id = string;
 
@@ -183,7 +186,7 @@ export type SearchResults = {
   hits: SearchHit[];
 };
 
-export type Session = { token: string; user: User };
+export type Session = { token: string; user: User; device_token?: string | null };
 
 export type Guild = {
   id: Id;
@@ -324,6 +327,7 @@ export type Account = {
   storage_quota_bytes: number | null;
   max_file_bytes: number;
   totp_enabled: boolean;
+  backup_codes_outdated?: boolean;
 };
 
 export type RevokedSessions = { revoked_sessions: number };
@@ -445,6 +449,7 @@ export type InstanceSettings = {
   message_retention_days: number | null;
   attachment_retention_days: number | null;
   audit_log_retention_days: number | null;
+  instance_storage_quota_bytes?: number | null;
 };
 
 export type InstanceSettingsPatch = Partial<InstanceSettings>;
@@ -609,12 +614,13 @@ function servedOrigin(): string | null {
   if (window.location.protocol !== "https:" && !servedBySameOrigin()) {
     return null;
   }
-  return window.location.origin;
+  return serverAddressIssue(window.location.origin) === null ? window.location.origin : null;
 }
 
 export const SERVED_ORIGIN = servedOrigin();
 export const DEFAULT_BASE_URL = SERVED_ORIGIN ?? (DESKTOP ? "" : LOCAL_BASE_URL);
 export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+export const HTTPS_REQUIRED_CODE = 40030;
 export const ATTACHMENTS_PER_MESSAGE = 10;
 export const UPLOAD_ABORTED = 499;
 export const BULK_DELETE_MIN = 2;
@@ -628,11 +634,7 @@ let baseUrl = DEFAULT_BASE_URL;
 let token: string | null = null;
 
 export function normalizeBaseUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, "");
-  if (!/^https?:\/\/[^\s/]+/.test(trimmed)) {
-    throw new Error("L'adresse du serveur doit commencer par http:// ou https://");
-  }
-  return trimmed;
+  return normalizeServerAddress(raw);
 }
 
 export function configure(options: { baseUrl?: string; token?: string | null }): void {
@@ -653,7 +655,7 @@ export function getToken(): string | null {
 }
 
 export function gatewayUrl(): string {
-  return `${baseUrl.replace(/^http/, "ws")}/gateway`;
+  return socketAddress(baseUrl, "/gateway");
 }
 
 export function isId(value: unknown): value is Id {
@@ -671,8 +673,8 @@ export function absoluteUrl(path: string | null | undefined): string | null {
   if (typeof path !== "string" || path === "") {
     return null;
   }
-  if (/^https?:\/\/[^\s/]+/i.test(path)) {
-    return path;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(path)) {
+    return baseUrl === "" ? null : sameServer(path, baseUrl);
   }
   return path.startsWith("/") && !path.startsWith("//") ? `${baseUrl}${path}` : null;
 }
@@ -801,10 +803,18 @@ export async function fetchInstancePrivacy(serverUrl: string): Promise<InstanceP
   return readPrivacy(payload);
 }
 
-export async function login(username: string, password: string, totpCode?: string): Promise<Session> {
+export async function login(
+  username: string,
+  password: string,
+  totpCode?: string,
+  deviceToken?: string,
+): Promise<Session> {
   const body: Record<string, string> = { username, password };
   if (totpCode !== undefined) {
     body.totp_code = totpCode;
+  }
+  if (deviceToken !== undefined) {
+    body.device_token = deviceToken;
   }
   const session = await request<Session>("POST", "/auth/login", body, false);
   token = session.token;
@@ -1870,5 +1880,5 @@ export function updateUserSettings(patch: UserSettingsPatch): Promise<UserSettin
 }
 
 export function relayUrl(): string {
-  return `${baseUrl.replace(/^http/, "ws")}/api/v1/voice/relay`;
+  return socketAddress(baseUrl, "/api/v1/voice/relay");
 }

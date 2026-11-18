@@ -8,6 +8,7 @@ description = "SQLite persistence (WAL) and repositories."
 [dependencies]
 anyhow.workspace = true
 hex.workspace = true
+rand.workspace = true
 rcord-proto.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

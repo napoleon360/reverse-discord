@@ -1,0 +1,160 @@
+# Mise en route sur le Raspberry Pi avec Tailscale
+
+Cette fiche se suit seule, dans l’ordre, du poste Windows et du Pi. Elle installe rcord sur un Raspberry Pi 4 joignable seulement par votre tailnet, en HTTPS avec un certificat Tailscale. Le détail de chaque fichier est dans `docs/guide-admin.md` (sections 6 à 12) et `docs/deploy-raspberry-pi.md`.
+
+> **Rien de ce qui suit n’a encore tourné sur un vrai Pi.** Caddy, systemd, Tailscale, ufw, `install-pi.sh`, `deploy-pi.sh` et la compilation croisée pour `aarch64` sont écrits et relus, mais jamais exécutés. La première installation est aussi un essai : à chaque étape, gardez la sortie d’une commande qui échoue.
+
+Ce qu’il vous faut : un Pi 4 sous Raspberry Pi OS 64 bits (Bookworm) avec Tailscale installé, un compte administrateur de votre tailnet, et le poste Windows de développement avec ce dépôt.
+
+## 1. Console Tailscale : MagicDNS et certificats HTTPS
+
+1. Ouvrez la console d’administration de Tailscale, page **Machines**. Si le nom du Pi dit quelque chose de vous (prénom, adresse), renommez-le d’abord : l’étape suivante le publie.
+2. Page **DNS** : activez **MagicDNS**.
+3. Toujours page **DNS**, rubrique **HTTPS Certificates** : cliquez sur **Enable HTTPS** et acceptez l’avertissement. Les noms de vos machines seront inscrits dans le registre public de transparence des certificats.
+
+Le nom HTTPS du Pi sera `pi.<votre-tailnet>.ts.net` (le préfixe est le nom de la machine).
+
+## 2. Sur le Pi : paquets, nom et adresse
+
+```bash
+sudo apt update
+sudo apt install caddy ufw openssl fail2ban
+sudo tailscale up
+tailscale ip -4
+```
+
+Notez l’adresse `100.x.y.z` affichée, et le nom complet du Pi (page **Machines** de la console, ou `tailscale status` sur le Pi).
+
+## 3. SSH par clé seulement
+
+Depuis le poste Windows (Git Bash) : `ssh-copy-id pi@<IP Tailscale>`, puis vérifiez qu’une connexion `ssh pi@<IP Tailscale>` ne demande plus de mot de passe. Sur le Pi :
+
+```bash
+printf 'PasswordAuthentication no\nPermitRootLogin no\n' | sudo tee /etc/ssh/sshd_config.d/10-rcord.conf
+sudo systemctl reload ssh
+```
+
+Ouvrez une **nouvelle** session SSH pour vérifier avant de fermer l’ancienne.
+
+## 4. Sur le poste Windows : outils de compilation
+
+- Git Bash (les scripts de déploiement sont en bash), `ssh` et `scp` dans le `PATH` ;
+- Rust (rustup), puis `cargo install cross --locked` ;
+- Docker Desktop **démarré** : `cross` compile dans un conteneur ;
+- Node.js 20 ou plus récent, pour construire l’interface.
+
+## 5. Premier déploiement : création du fichier de configuration
+
+Dans Git Bash, à la racine du dépôt :
+
+```bash
+./tools/scripts/deploy-pi.sh pi@<IP Tailscale>
+```
+
+C’est **le premier point qui peut échouer** : la compilation croisée pour `aarch64` (dont `aws-lc-sys`) n’a jamais été tentée. Gardez la sortie complète si elle échoue.
+
+Ce premier passage crée `/etc/rcord/rcord.env` (droits `0600 root:root`) avec cinq secrets tirés au hasard (`RCORD_VOICE_TOKEN_SECRET`, `RCORD_ATTACHMENT_URL_SECRET`, `RCORD_TOTP_SECRET`, `RCORD_METRICS_TOKEN`, `RCORD_PROXY_SECRET`), puis s’arrête.
+
+## 6. Remplir `/etc/rcord/rcord.env`
+
+Sur le Pi, `sudo nano /etc/rcord/rcord.env`, et posez :
+
+```
+RCORD_TLS_MODE=tailscale
+RCORD_PUBLIC_HOST=pi.<votre-tailnet>.ts.net
+RCORD_ALLOWED_ORIGINS=https://pi.<votre-tailnet>.ts.net
+RCORD_VOICE_PUBLIC_ADDR=<IP Tailscale>:50000
+RCORD_UFW_INTERFACE=tailscale0
+```
+
+Vérifiez aussi, sans les modifier :
+
+- `RCORD_TRUSTED_PROXIES=127.0.0.1,::1` (Caddy est sur le Pi) ;
+- `RCORD_TOTP_SECRET`, `RCORD_METRICS_TOKEN` et `RCORD_PROXY_SECRET` ne sont pas vides. `RCORD_PROXY_SECRET` doit rester 64 caractères hexadécimaux : `install-pi.sh` le recopie dans le `Caddyfile`, qui l’envoie au serveur (`X-Rcord-Proxy-Secret`). Sans lui, le serveur ignore l’adresse réelle des clients (tous partageraient une seule limite de débit).
+- Gardez une copie de `RCORD_TOTP_SECRET` hors du Pi (gestionnaire de mots de passe) : sans elle, une base restaurée qui contient des secrets de double authentification refuse de démarrer.
+
+## 7. Second déploiement avec le pare-feu, puis contrôles
+
+Sur le poste Windows :
+
+```bash
+./tools/scripts/deploy-pi.sh pi@<IP Tailscale> --firewall
+```
+
+Puis sur le Pi :
+
+```bash
+systemctl status rcord-tailscale-cert caddy rcord-server rcord-voice
+sudo openssl x509 -enddate -noout -in /etc/caddy/tls/rcord.crt
+systemctl list-timers rcord-tailscale-cert.timer
+sudo ufw status verbose
+sudo stat -c '%a %U:%G' /etc/caddy/Caddyfile
+sudo grep -c 'header_up x-rcord-proxy-secret' /etc/caddy/Caddyfile
+```
+
+Attendu :
+
+- les quatre unités sont actives (le service de certificat est `oneshot` : « inactive (dead) » après un succès est normal, vérifiez `Result=success`) ;
+- le certificat finit dans environ 90 jours ;
+- le minuteur a une prochaine échéance ;
+- ufw n’ouvre 443 et `50000/udp` que sur `tailscale0`, plus SSH ;
+- le `Caddyfile` est en `640 root:caddy` ;
+- la commande `grep -c` affiche `1`.
+
+## 8. Premier administrateur
+
+Ouvrez `https://pi.<votre-tailnet>.ts.net` depuis une machine du tailnet, inscrivez-vous, puis sur le Pi :
+
+```bash
+sudo bash -c 'set -a; . /etc/rcord/rcord.env; set +a; runuser -u rcord -- /opt/rcord/rcord-cli admin promote <votre nom>'
+```
+
+Rechargez la page : le bouton « Administration » apparaît dans le panneau du compte. Dans « Administration », passez les inscriptions en mode « sur invitation » si l’instance ne doit pas être ouverte à tout le tailnet.
+
+## 9. Réinstaller l’application de bureau sur chaque PC
+
+Désinstallez l’application de J14 (Paramètres Windows, Applications), puis installez `dist\windows\rcord_1.0.0_x64-setup.exe` reconstruit en J15. L’ancienne accepte encore une adresse `http://` et charge des images de sites tiers. À la première connexion, saisissez `https://pi.<votre-tailnet>.ts.net`.
+
+## 10. Essai réel
+
+Dans un navigateur du tailnet, puis dans l’application de bureau : connexion, un message, un fichier, un salon vocal à deux (le SFU annonce l’IP Tailscale du Pi), et un partage d’écran. Si la voix ne s’établit pas, notez ce qu’affiche le dock vocal et la sortie de `journalctl -u rcord-voice -n 50` sur le Pi.
+
+## 11. Ce qui ne doit pas répondre
+
+Depuis le poste Windows :
+
+```bash
+curl -m 5 http://<IP Tailscale>:8080/health
+curl -m 5 -o /dev/null -w '%{http_code}\n' http://pi.<votre-tailnet>.ts.net/
+```
+
+Attendu :
+
+- la première commande échoue (connexion refusée ou délai dépassé : le serveur n’écoute que sur `127.0.0.1` du Pi) ;
+- la seconde affiche `308` (redirection vers HTTPS) si le port 80 est ouvert. Il reste fermé par défaut (choix validé), donc un délai dépassé est aussi correct.
+
+Sur le Pi :
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/metrics
+sudo bash -c '. /etc/rcord/rcord.env; curl -s -H "Authorization: Bearer $RCORD_METRICS_TOKEN" http://127.0.0.1:8080/metrics | head -3'
+```
+
+La première doit afficher `401`, la seconde des lignes `# HELP`.
+
+## 12. Renouvellement du certificat : à votre charge
+
+Le certificat Tailscale dure 90 jours. Le minuteur `rcord-tailscale-cert.timer` tente chaque nuit (entre 4 h 10 et 4 h 40) de le renouveler quand il lui reste moins de 30 jours, puis recharge Caddy. Notez la date de fin (étape 7) dans un agenda, un mois avant. Ce jour-là, sur le Pi :
+
+```bash
+journalctl -u rcord-tailscale-cert -n 20
+sudo openssl x509 -enddate -noout -in /etc/caddy/tls/rcord.crt
+```
+
+Si le certificat n’a pas été renouvelé, lancez `sudo systemctl start rcord-tailscale-cert.service` et relisez le journal.
+
+## 13. Plus tard
+
+- **Domaine public (ACME)** : `RCORD_TLS_MODE=acme`, `RCORD_PUBLIC_HOST` et `RCORD_ALLOWED_ORIGINS` sur le domaine, `RCORD_VOICE_PUBLIC_ADDR` sur l’IP publique, `RCORD_UFW_INTERFACE=` vide. Sur la box, redirigez 443 (TCP et UDP) et `50000/udp` vers le Pi, plus 80 en TCP si vous voulez la redirection vers HTTPS (sur le Pi, `sudo ufw allow 80/tcp`). Puis `deploy-pi.sh pi@<ip> --firewall` (section 6.3 du guide d’administration).
+- **sqlx 0.9.1** : l’avis RUSTSEC-2026-0459 (SQLite embarqué) reste ignoré dans `deny.toml`. Le corriger demande sqlx 0.9.1, donc de passer `rust-version` de 1.89 à 1.94 : environ une demi-journée (section 9 de `ETAT_PROJET.md`).
+- **Avis « non maintenu » de Tauri** : `cargo deny check advisories` échoue sur `proc-macro-error`, `zvariant`, `zbus_names` et `zvariant_derive`, tirés sous Linux par les greffons de Tauri de l’application de bureau. Ils ne concernent pas le Pi, mais le job `audit` de la CI reste rouge tant qu’une décision n’est pas prise.

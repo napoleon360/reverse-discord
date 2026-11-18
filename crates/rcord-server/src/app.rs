@@ -32,11 +32,10 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     }
 
     let http = Arc::new(HttpPolicy::from_env()?);
+    warn_about_transport(&config, &http);
     let vault = Arc::new(TotpVault::from_env(&config.voice_token_secret)?);
-    if !vault.seals() {
-        warn!("neither {TOTP_SECRET_VAR} nor RCORD_VOICE_TOKEN_SECRET is set: two-factor secrets are stored in clear");
-    }
     let db = Db::connect(&config.database_url).await?;
+    require_totp_key(&vault, &db).await?;
     let resealed = vault.reseal_stored(&db.pool).await?;
     if resealed.sealed > 0 {
         info!(
@@ -69,6 +68,57 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub fn totp_key_refusal(vault: &TotpVault, stored_secrets: usize) -> Option<String> {
+    if vault.seals() || stored_secrets == 0 {
+        return None;
+    }
+    Some(format!(
+        "{TOTP_SECRET_VAR} is not set (nor RCORD_VOICE_TOKEN_SECRET) while {stored_secrets} account(s) hold a two-factor secret: refusing to start rather than keep those secrets in clear; set {TOTP_SECRET_VAR} to at least 32 random bytes"
+    ))
+}
+
+async fn require_totp_key(vault: &TotpVault, db: &Db) -> anyhow::Result<()> {
+    let stored = rcord_db::repos::security::stored_secrets(&db.pool)
+        .await?
+        .len();
+    if let Some(refusal) = totp_key_refusal(vault, stored) {
+        anyhow::bail!(refusal);
+    }
+    if !vault.seals() {
+        for line in [
+            "================================================================",
+            "NO KEY FOR TWO-FACTOR SECRETS: RCORD_TOTP_SECRET is not set.",
+            "Two-factor authentication stays unavailable (POST /auth/totp/setup answers 503)",
+            "until RCORD_TOTP_SECRET (32 random bytes or more) is set and the server restarted.",
+            "================================================================",
+        ] {
+            warn!("{line}");
+        }
+    } else if std::env::var(TOTP_SECRET_VAR).map_or(true, |value| value.trim().is_empty()) {
+        warn!("{TOTP_SECRET_VAR} is not set: two-factor secrets are sealed with a key derived from RCORD_VOICE_TOKEN_SECRET, so rotating that secret makes them unreadable");
+    }
+    Ok(())
+}
+
+fn warn_about_transport(config: &Config, http: &HttpPolicy) {
+    if !config.http_bind.ip().is_loopback() {
+        warn!(
+            addr = %config.http_bind,
+            "the HTTP listener is not bound to the loopback interface: plain HTTP requests from other hosts are refused unless they come through a trusted proxy that forwarded HTTPS"
+        );
+    }
+    if http.trusted_proxies.is_loopback_only() && !config.http_bind.ip().is_loopback() {
+        warn!(
+            "RCORD_TRUSTED_PROXIES is empty: only a proxy on this host can forward HTTPS requests"
+        );
+    }
+    if !http.trusted_proxies.has_secret() {
+        warn!(
+            "RCORD_PROXY_SECRET is empty: X-Forwarded-For and X-Forwarded-Proto are ignored, so behind a reverse proxy on this host every client shares the proxy address (one rate limit for all) and HSTS is not sent, and a proxy on another address (Docker bridge gateway) gets 403 for every request; set the same secret here and in the proxy (header X-Rcord-Proxy-Secret)"
+        );
+    }
+}
+
 fn api_routes() -> Router<AppState> {
     api::router()
         .merge(api::account::routes())
@@ -90,7 +140,7 @@ fn api_routes() -> Router<AppState> {
         .route(RELAY_PATH, get(gateway::relay::ws_handler))
 }
 
-pub const UI_CONTENT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+pub const UI_CONTENT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 pub const UI_STATIC_FILES: [(&str, &str, &str); 4] = [
     (
         "/manifest.webmanifest",
@@ -200,6 +250,10 @@ pub fn router(state: AppState) -> Router {
         .layer(TraceLayer::new_for_http().make_span_with(middleware::request_log::request_span))
         .layer(middleware::security_headers::cors_layer(&http))
         .layer(axum::middleware::from_fn_with_state(
+            Arc::clone(&http),
+            middleware::security_headers::require_secure_transport,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
             http,
             middleware::security_headers::apply,
         ))
@@ -210,4 +264,36 @@ pub fn router(state: AppState) -> Router {
 
 async fn health() -> &'static str {
     "ok"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_two_factor_secrets_need_a_key_to_start() {
+        let keyless = TotpVault::default();
+        let keyed = TotpVault::from_sources(&["j15 app test sealing key 0123456789abcdef"]);
+        assert_eq!(totp_key_refusal(&keyless, 0), None);
+        assert_eq!(totp_key_refusal(&keyed, 3), None);
+        let refusal = totp_key_refusal(&keyless, 3).expect("refusal");
+        assert!(refusal.contains("3 account(s)"));
+        assert!(refusal.contains(TOTP_SECRET_VAR));
+    }
+
+    #[test]
+    fn the_interface_loads_no_third_party_resource_and_caddy_serves_the_same_policy() {
+        assert!(!UI_CONTENT_POLICY.contains("https:"));
+        assert!(!UI_CONTENT_POLICY.contains("http:"));
+        assert!(UI_CONTENT_POLICY.contains("img-src 'self' data: blob:;"));
+        let caddyfile = include_str!("../../../deploy/caddy/Caddyfile");
+        assert!(caddyfile.contains(&format!("Content-Security-Policy \"{UI_CONTENT_POLICY}\"")));
+        assert!(caddyfile.contains("protocols tls1.3"));
+        assert!(caddyfile.contains("Strict-Transport-Security \"max-age=31536000\""));
+        assert!(caddyfile.contains("redir https://{host}{uri} 308"));
+        assert!(caddyfile.contains(&format!(
+            "header_up {} {{$RCORD_PROXY_SECRET}}",
+            crate::middleware::client_ip::PROXY_SECRET_HEADER
+        )));
+    }
 }

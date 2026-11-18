@@ -1,5 +1,4 @@
 use crate::error::{AppError, AppResult};
-use crate::middleware::client_ip::ClientIp;
 use crate::state::AppState;
 use axum::extract::{Request, State};
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, WWW_AUTHENTICATE};
@@ -7,7 +6,6 @@ use axum::http::{HeaderMap, HeaderValue};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use rcord_db::repos::{instance, sessions};
-use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const PROMETHEUS_TEXT: &str = "text/plain; version=0.0.4; charset=utf-8";
@@ -137,10 +135,6 @@ pub enum MetricsAccess {
     Forbidden,
 }
 
-pub fn from_loopback(client: Option<IpAddr>) -> bool {
-    client.is_some_and(|ip| ip.to_canonical().is_loopback())
-}
-
 fn bearer_of(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(AUTHORIZATION)?
@@ -151,14 +145,7 @@ fn bearer_of(headers: &HeaderMap) -> Option<&str> {
         .filter(|token| !token.is_empty())
 }
 
-pub async fn authorize(
-    state: &AppState,
-    client: Option<IpAddr>,
-    bearer: Option<&str>,
-) -> AppResult<MetricsAccess> {
-    if from_loopback(client) {
-        return Ok(MetricsAccess::Granted);
-    }
+pub async fn authorize(state: &AppState, bearer: Option<&str>) -> AppResult<MetricsAccess> {
     let Some(token) = bearer else {
         return Ok(MetricsAccess::Unauthorized);
     };
@@ -184,11 +171,7 @@ pub async fn authorize(
 }
 
 pub async fn handler(State(state): State<AppState>, request: Request) -> Response {
-    let client = request
-        .extensions()
-        .get::<ClientIp>()
-        .and_then(|client| client.0);
-    let access = match authorize(&state, client, bearer_of(request.headers())).await {
+    let access = match authorize(&state, bearer_of(request.headers())).await {
         Ok(access) => access,
         Err(error) => return error.into_response(),
     };
@@ -275,22 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn only_loopback_clients_skip_the_metrics_token() {
-        for local in ["127.0.0.1", "127.8.9.10", "::1", "::ffff:127.0.0.1"] {
-            assert!(from_loopback(Some(local.parse().expect("ip"))), "{local}");
-        }
-        for remote in [
-            "192.168.1.20",
-            "10.0.0.1",
-            "2001:db8::1",
-            "::ffff:203.0.113.4",
-        ] {
-            assert!(
-                !from_loopback(Some(remote.parse().expect("ip"))),
-                "{remote}"
-            );
-        }
-        assert!(!from_loopback(None));
+    fn the_metrics_token_is_read_from_a_bearer_header_only() {
         let mut headers = HeaderMap::new();
         assert_eq!(bearer_of(&headers), None);
         headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer  abc "));

@@ -1,7 +1,21 @@
-{$RCORD_DOMAIN:localhost} {
+(tls_acme) {
 	tls {
 		protocols tls1.3
 	}
+}
+
+(tls_tailscale) {
+	tls /etc/caddy/tls/rcord.crt /etc/caddy/tls/rcord.key {
+		protocols tls1.3
+	}
+}
+
+http://{$RCORD_DOMAIN:localhost} {
+	redir https://{host}{uri} 308
+}
+
+https://{$RCORD_DOMAIN:localhost} {
+	import tls_{$RCORD_TLS_MODE:acme}
 	encode zstd gzip
 	header {
 		Strict-Transport-Security "max-age=31536000"
@@ -16,7 +30,9 @@
 	}
 	@backend path /api/* /gateway /health
 	handle @backend {
-		reverse_proxy 127.0.0.1:8080
+		reverse_proxy 127.0.0.1:8080 {
+			header_up x-rcord-proxy-secret {$RCORD_PROXY_SECRET}
+		}
 	}
 	@pwa path /sw.js /manifest.webmanifest
 	header @pwa Cache-Control "no-cache"
@@ -24,7 +40,7 @@
 	header @manifest >Content-Type "application/manifest+json"
 	handle {
 		root * {$RCORD_UI_DIR:/opt/rcord/ui}
-		header ?Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		header ?Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 		try_files {path} /index.html
 		file_server
 	}

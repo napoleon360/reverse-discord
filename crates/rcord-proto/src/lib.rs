@@ -16,6 +16,7 @@ pub mod rest;
 pub mod security;
 pub mod social;
 pub mod soundboard;
+pub mod transport;
 pub mod voice;
 
 pub use error::ProtoError;

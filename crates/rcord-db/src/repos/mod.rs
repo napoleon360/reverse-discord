@@ -1,6 +1,7 @@
 pub mod attachments;
 pub mod bookmarks;
 pub mod channels;
+pub mod devices;
 pub mod dms;
 pub mod emojis;
 pub mod export;
@@ -22,6 +23,7 @@ pub mod search;
 pub mod security;
 pub mod sessions;
 pub mod sounds;
+pub mod throttle;
 pub mod users;
 pub mod voice;
 
@@ -31,6 +33,8 @@ mod cosmetics_tests;
 mod database_tests;
 #[cfg(test)]
 mod j13_tests;
+#[cfg(test)]
+mod j15_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

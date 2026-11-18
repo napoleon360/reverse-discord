@@ -10,21 +10,25 @@ use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
 use crate::storage::local_fs;
+use crate::storage::signed_url::UrlScope;
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use rcord_db::repos::messages::NewMessage;
-use rcord_db::repos::{attachments, mentions as mention_rows, messages, polls, reactions};
+use rcord_db::repos::{
+    attachments, channels, mentions as mention_rows, messages, polls, reactions,
+};
 use rcord_proto::gateway::{
     MessageCreate, MessageDelete, MessageUpdate, TypingStartEvent, MESSAGE_CREATE, MESSAGE_DELETE,
     MESSAGE_UPDATE, TYPING_START,
 };
-use rcord_proto::ids::{AttachmentId, MessageId, UserId};
+use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{
     AroundMessagesQuery, Channel, CreateMessageRequest, HistoryWindow, Message,
     MAX_ATTACHMENTS_PER_MESSAGE,
 };
 use rcord_proto::Permissions;
+use std::collections::HashMap;
 use std::time::Duration;
 
 const CONTENT_MAX_CHARS: usize = 4000;
@@ -89,7 +93,19 @@ pub(super) async fn hydrate(
     mention_rows::attach(pool, listed).await?;
     polls::attach(pool, listed, viewer).await?;
     let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
-    let mut files = present_grouped(state, attachments::for_messages(pool, &ids).await?);
+    let channel_ids: Vec<ChannelId> = listed.iter().map(|message| message.channel_id).collect();
+    let guilds = channels::guilds_of(pool, &channel_ids).await?;
+    let scopes: HashMap<MessageId, UrlScope> = listed
+        .iter()
+        .filter_map(|message| {
+            guilds
+                .get(&message.channel_id)
+                .map(|guild_id| (message.id, UrlScope::Guild(*guild_id)))
+        })
+        .collect();
+    let mut files = present_grouped(state, attachments::for_messages(pool, &ids).await?, |id| {
+        scopes.get(&id).copied().unwrap_or(UrlScope::Private)
+    });
     for message in listed {
         message.attachments = files.remove(&message.id).unwrap_or_default();
     }
@@ -169,7 +185,7 @@ pub async fn create(
         return Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into()));
     }
     let stored = attachments::for_messages(&state.db.pool, &[msg.id]).await?;
-    msg.attachments = present_grouped(&state, stored)
+    msg.attachments = present_grouped(&state, stored, |_| UrlScope::Guild(channel.guild_id))
         .remove(&msg.id)
         .unwrap_or_default();
     announce(

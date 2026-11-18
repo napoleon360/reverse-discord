@@ -54,6 +54,7 @@
   const user = $derived($app.user);
   const account = $derived($app.account);
   const totpEnabled = $derived(account?.totp_enabled === true);
+  const outdatedCodes = $derived(totpEnabled && account?.backup_codes_outdated === true);
   const secretGroups = $derived(pending === null ? [] : groupSecret(pending.secret));
   const qr = $derived.by((): QrPath | null => {
     if (pending === null) {
@@ -512,6 +513,13 @@
           </button>
         </div>
       </form>
+      {#if outdatedCodes}
+        <p class="ui-alert warning" role="status" data-testid="totp-backup-outdated">
+          Vos codes de secours ont été créés avant le renforcement de leur stockage. Ils restent
+          valables, mais régénérez-les ci-dessous pour qu'ils soient enregistrés avec un sel : les
+          anciens cesseront alors de fonctionner.
+        </p>
+      {/if}
       <form onsubmit={confirmRenew} data-testid="totp-renew-form">
         <p class="ui-hint">
           Codes de secours perdus ou presque épuisés ? Générez-en {BACKUP_COUNT} nouveaux : les anciens

@@ -10,7 +10,7 @@ rcord s’utilise de deux façons, sans rien installer d’autre : par un simple
 
 ### Adresse du serveur
 
-Ouverte par le lien du serveur (l’interface servie par rcord lui-même), la page affiche « Serveur : » suivi de sa propre adresse : il n’y a rien à saisir, et une adresse gardée d’une ancienne visite est ignorée. Dans l’application de bureau, l’écran de connexion demande le « Serveur », l’adresse HTTPS ou Tailscale de l’instance (par exemple `https://pi.tailnet.ts.net` ou `http://100.64.0.1:8080`) ; elle reste mémorisée sur le poste et se change dans « Mon compte », section « Serveur » (section 18). Pendant le développement (`npm run dev`), la valeur proposée est `http://127.0.0.1:8080`. L’interface interroge l’instance dès que l’adresse change pour savoir si les inscriptions sont ouvertes.
+Ouverte par le lien du serveur (l’interface servie par rcord lui-même), la page affiche « Serveur : » suivi de sa propre adresse : il n’y a rien à saisir, et une adresse gardée d’une ancienne visite est ignorée. Dans l’application de bureau, l’écran de connexion demande le « Serveur », l’adresse HTTPS de l’instance (par exemple `https://pi.tailnet.ts.net`) ; depuis J15, une adresse en `http://` n’est acceptée que pour `localhost` et `127.0.0.1` : toute autre est refusée avec un message, et n’est pas mémorisée ; elle reste mémorisée sur le poste et se change dans « Mon compte », section « Serveur » (section 18). Pendant le développement (`npm run dev`), la valeur proposée est `http://127.0.0.1:8080`. L’interface interroge l’instance dès que l’adresse change pour savoir si les inscriptions sont ouvertes.
 
 ### Créer un compte
 
@@ -294,7 +294,7 @@ Aucune donnée n’est envoyée à un service tiers par défaut. Les icônes de 
 
 ### Par un lien, dans un navigateur
 
-Ouvrez l’adresse de votre serveur, par exemple `https://pi.tailnet.ts.net`. Le serveur sert lui-même l’interface complète : messages, voix, vidéo, partage d’écran, soundboard, fichiers et réglages, sans extension, module ni logiciel à installer. Le micro, la caméra, le partage d’écran et l’installation en application web exigent une page sécurisée : une adresse en `https://` (Caddy, ou le nom HTTPS que donne Tailscale) ou `http://localhost`. Une adresse en `http://100.…` ou `http://192.168.…` ouvre bien rcord, mais le navigateur y refuse le micro et l’écran.
+Ouvrez l’adresse de votre serveur, par exemple `https://pi.tailnet.ts.net`. Le serveur sert lui-même l’interface complète : messages, voix, vidéo, partage d’écran, soundboard, fichiers et réglages, sans extension, module ni logiciel à installer. Le micro, la caméra, le partage d’écran et l’installation en application web exigent une page sécurisée : une adresse en `https://` (Caddy, ou le nom HTTPS que donne Tailscale) ou `http://localhost`. Depuis J15, le serveur ne répond plus du tout en `http://` à une autre machine : une adresse en `http://100.…` ou `http://192.168.…` affiche une erreur « HTTPS requis ».
 
 ### Installer l’application de bureau
 
@@ -313,7 +313,7 @@ Au premier appel, WebView2 peut demander l’autorisation d’utiliser le micro 
 
 ### Adresse du serveur
 
-Au premier lancement, saisissez dans « Serveur » l’adresse HTTPS ou Tailscale de votre serveur, par exemple `https://pi.tailnet.ts.net` ou `http://100.64.0.1:8080` (l’application de bureau accepte aussi une adresse en `http://`, micro et écran compris). L’adresse reste mémorisée sur le poste : l’application n’a jamais besoin d’être recompilée. Pour en changer : « Mon compte », onglet du compte, section « Serveur », « Changer de serveur » ; rcord vérifie l’adresse, vous déconnecte et revient à l’écran de connexion.
+Au premier lancement, saisissez dans « Serveur » l’adresse HTTPS de votre serveur, par exemple `https://pi.tailnet.ts.net` (son nom HTTPS Tailscale) ou `https://chat.example.org`. Depuis J15, l’application refuse toute adresse en `http://` vers une autre machine que `localhost` ou `127.0.0.1`, avec un message, et ne la mémorise pas ; une adresse `http://` mémorisée par une version antérieure est oubliée au démarrage, avec un message. L’adresse reste mémorisée sur le poste : l’application n’a jamais besoin d’être recompilée. Pour en changer : « Mon compte », onglet du compte, section « Serveur », « Changer de serveur » ; rcord vérifie l’adresse, vous déconnecte et revient à l’écran de connexion.
 
 ### Zone de notification
 

@@ -66,7 +66,7 @@ pub enum AttachmentScope {
     },
     Dm(ChannelId),
     Pending(Option<UserId>),
-    Removed,
+    Removed(Option<GuildId>),
 }
 
 fn dimension(value: Option<i64>) -> Option<u32> {
@@ -119,7 +119,7 @@ fn resolve_scope(row: ScopeRow) -> AttachmentScope {
         (None, _, None) if deleted.is_none() && dm_deleted.is_none() => {
             AttachmentScope::Pending(uploader_id.map(|id| UserId::from_u64(id as u64)))
         }
-        _ => AttachmentScope::Removed,
+        _ => AttachmentScope::Removed(guild_id.map(|id| GuildId::from_u64(id as u64))),
     }
 }
 
@@ -329,7 +329,7 @@ mod tests {
         );
         assert_eq!(
             resolve_scope((Some(7), Some(20), Some(10), Some(1), None, None)),
-            AttachmentScope::Removed
+            AttachmentScope::Removed(Some(GuildId::from_u64(10)))
         );
         assert_eq!(
             resolve_scope((Some(7), None, None, None, Some(30), Some(0))),
@@ -337,7 +337,7 @@ mod tests {
         );
         assert_eq!(
             resolve_scope((Some(7), None, None, None, Some(30), Some(1))),
-            AttachmentScope::Removed
+            AttachmentScope::Removed(None)
         );
         assert_eq!(
             resolve_scope((Some(7), None, None, None, None, None)),

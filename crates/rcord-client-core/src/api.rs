@@ -96,12 +96,13 @@ async fn execute(request: RequestBuilder, action: &'static str) -> anyhow::Resul
 }
 
 impl RestClient {
-    pub fn new(base: impl Into<String>) -> Self {
-        Self {
+    pub fn new(base: impl Into<String>) -> anyhow::Result<Self> {
+        let base = rcord_proto::transport::require_secure_base(&base.into())?;
+        Ok(Self {
             http: Client::new(),
-            base: base.into().trim_end_matches('/').to_string(),
+            base,
             token: None,
-        }
+        })
     }
 
     pub fn set_token(&mut self, token: String) {
@@ -160,6 +161,7 @@ impl RestClient {
             username: username.into(),
             password: password.into(),
             totp_code: None,
+            device_token: None,
         });
         let session: SessionResponse = fetch(request, "login").await?;
         self.token = Some(session.token.clone());
@@ -457,7 +459,7 @@ mod tests {
 
     #[test]
     fn headers_inject_bearer_token() {
-        let mut client = RestClient::new("http://localhost:8080/");
+        let mut client = RestClient::new("http://localhost:8080/").expect("local client");
         assert!(client.headers().get(AUTHORIZATION).is_none());
         client.set_token("secret-token".into());
         let headers = client.headers();
@@ -468,7 +470,7 @@ mod tests {
 
     #[test]
     fn debug_hides_the_token() {
-        let mut client = RestClient::new("http://localhost:8080");
+        let mut client = RestClient::new("http://localhost:8080").expect("local client");
         client.set_token("secret-token".into());
         let printed = format!("{client:?}");
         assert!(!printed.contains("secret-token"));
@@ -479,7 +481,24 @@ mod tests {
 
     #[test]
     fn base_url_is_normalized() {
-        let client = RestClient::new("http://localhost:8080///");
+        let client = RestClient::new("http://localhost:8080///").expect("local client");
         assert_eq!(client.url("/guilds"), "http://localhost:8080/api/v1/guilds");
+        let remote = RestClient::new("https://chat.example.org/").expect("https client");
+        assert_eq!(
+            remote.url("/guilds"),
+            "https://chat.example.org/api/v1/guilds"
+        );
+    }
+
+    #[test]
+    fn clear_text_servers_other_than_this_machine_are_refused() {
+        for refused in [
+            "http://192.168.1.20:8080",
+            "http://pi.tailnet.ts.net",
+            "http://127.0.0.1:8080@evil.example",
+            "ftp://chat.example.org",
+        ] {
+            assert!(RestClient::new(refused).is_err(), "{refused}");
+        }
     }
 }

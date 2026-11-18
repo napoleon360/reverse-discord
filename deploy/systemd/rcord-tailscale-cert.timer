@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily check of the Tailscale HTTPS certificate of rcord
+
+[Timer]
+OnBootSec=5min
+OnCalendar=*-*-* 04:10:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

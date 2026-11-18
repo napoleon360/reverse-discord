@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { serverAddressIssue } from "../lib/api";
   import { desktopShortcuts } from "../lib/desktopState";
   import { DESKTOP, DESKTOP_MUTE_SHORTCUT } from "../lib/platform";
   import { keyLabel } from "../lib/pushToTalk";
@@ -12,6 +13,7 @@
   let autostartBusy = $state(false);
   let autostartError = $state<string | null>(null);
 
+  const draftIssue = $derived(draft.trim() === "" ? null : serverAddressIssue(draft));
   const pttKey = $derived($app.settings.ui.ptt_key);
   const pttEnabled = $derived($app.settings.ui.ptt_enabled);
 
@@ -50,6 +52,10 @@
     if (busy) {
       return;
     }
+    if (draftIssue !== null) {
+      error = draftIssue;
+      return;
+    }
     busy = true;
     error = await switchServer(draft);
     busy = false;
@@ -61,7 +67,8 @@
     <legend>Serveur</legend>
     <p class="ui-hint" data-testid="server-current">
       Connecté à {$app.baseUrl}. Changer de serveur vous déconnecte de celui-ci ; l'adresse choisie reste
-      mémorisée sur ce poste.
+      mémorisée sur ce poste. Seules les adresses https:// sont acceptées (http:// seulement pour
+      localhost et 127.0.0.1).
     </p>
     <label class="ui-form-label">
       Adresse du serveur
@@ -74,11 +81,18 @@
         autocapitalize="off"
         spellcheck="false"
         required
+        aria-invalid={draftIssue !== null}
+        aria-describedby={draftIssue !== null ? "server-url-issue" : undefined}
         data-testid="server-url"
       />
     </label>
+    {#if draftIssue !== null}
+      <p class="ui-alert warning" id="server-url-issue" role="status" data-testid="server-url-issue">
+        {draftIssue}
+      </p>
+    {/if}
     <div class="ui-actions">
-      <button type="submit" class="button-primary" data-testid="server-switch">
+      <button type="submit" class="button-primary" disabled={draftIssue !== null} data-testid="server-switch">
         {busy ? "Vérification…" : "Changer de serveur"}
       </button>
     </div>

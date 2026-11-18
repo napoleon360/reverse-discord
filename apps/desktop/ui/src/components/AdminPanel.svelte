@@ -101,6 +101,7 @@
 
   let draftMode = $state<RegistrationMode>("open");
   let draftQuota = $state("");
+  let draftInstanceQuota = $state("");
   let draftMaxFile = $state("");
   let draftMaxGuilds = $state("");
   let draftRetention = $state("");
@@ -191,10 +192,15 @@
       message_retention_days: loaded.message_retention_days ?? null,
       attachment_retention_days: loaded.attachment_retention_days ?? null,
       audit_log_retention_days: loaded.audit_log_retention_days ?? null,
+      instance_storage_quota_bytes: loaded.instance_storage_quota_bytes ?? null,
     };
     settings = known;
     draftMode = known.registration_mode;
     draftQuota = known.default_storage_quota_bytes === null ? "" : String(known.default_storage_quota_bytes);
+    draftInstanceQuota =
+      known.instance_storage_quota_bytes === null || known.instance_storage_quota_bytes === undefined
+        ? ""
+        : String(known.instance_storage_quota_bytes);
     draftMaxFile = String(known.max_file_bytes);
     draftMaxGuilds = known.max_guilds_per_user === null ? "" : String(known.max_guilds_per_user);
     draftRetention = String(known.pending_upload_retention_hours);
@@ -351,10 +357,11 @@
     settingsSaved = null;
     settingsError = null;
     const quota = parseCount(draftQuota, true);
+    const instanceQuota = parseCount(draftInstanceQuota, true);
     const maxFile = parseCount(draftMaxFile, false);
     const maxGuilds = parseCount(draftMaxGuilds, true);
     const retention = parseCount(draftRetention, false);
-    if (!quota.ok || !maxFile.ok || !maxGuilds.ok || !retention.ok) {
+    if (!quota.ok || !instanceQuota.ok || !maxFile.ok || !maxGuilds.ok || !retention.ok) {
       settingsError = "Saisissez des nombres entiers positifs (laissez vide pour « illimité »).";
       return;
     }
@@ -374,6 +381,9 @@
     }
     if (quota.value !== settings.default_storage_quota_bytes) {
       patch.default_storage_quota_bytes = quota.value;
+    }
+    if (instanceQuota.value !== (settings.instance_storage_quota_bytes ?? null)) {
+      patch.instance_storage_quota_bytes = instanceQuota.value;
     }
     if (maxFile.value !== null && maxFile.value !== settings.max_file_bytes) {
       patch.max_file_bytes = maxFile.value;
@@ -805,6 +815,16 @@
             <label class="ui-form-label">
               Quota par défaut (octets, vide = illimité)
               <input class="ui-field" type="text" inputmode="numeric" bind:value={draftQuota} data-testid="admin-quota-default" />
+            </label>
+            <label class="ui-form-label">
+              Quota de toute l'instance (octets, vide = illimité)
+              <input
+                class="ui-field"
+                type="text"
+                inputmode="numeric"
+                bind:value={draftInstanceQuota}
+                data-testid="admin-quota-instance"
+              />
             </label>
             <label class="ui-form-label">
               Taille maximale d'un fichier (octets)

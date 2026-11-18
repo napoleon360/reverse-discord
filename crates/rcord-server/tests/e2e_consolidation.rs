@@ -17,6 +17,7 @@ use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
+const METRICS_TOKEN: &str = "j15-e2e-metrics-token-0123456789abcdef";
 const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 const OP_DISPATCH: u64 = 0;
 const OP_HEARTBEAT: u64 = 1;
@@ -84,7 +85,12 @@ async fn spawn_configured(config: Config) -> TestServer {
     let db = Db::connect(&config.database_url)
         .await
         .expect("in-memory database");
-    let state = AppState::new(db, config);
+    let mut state = AppState::new(db, config);
+    state.http = std::sync::Arc::new(rcord_server::config::HttpPolicy {
+        metrics_token: rcord_server::config::MetricsToken::parse(METRICS_TOKEN)
+            .expect("metrics token"),
+        ..rcord_server::config::HttpPolicy::default()
+    });
     let worker = NEXT_WORKER.fetch_add(1, Ordering::Relaxed);
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
     let app = rcord_server::app::router(state.clone());
@@ -264,6 +270,7 @@ impl TestServer {
         let text = self
             .client
             .get(format!("{}/metrics", self.http))
+            .bearer_auth(METRICS_TOKEN)
             .send()
             .await
             .expect("metrics request")
@@ -584,33 +591,20 @@ async fn guilds_are_updated_transferred_and_deleted_by_the_right_people() {
     assert_eq!(updated["d"]["id"].snowflake(), Some(guild_id));
     assert_eq!(updated["d"]["name"], "Atelier Rust");
 
-    let (status, iconed) = server
-        .patch(
-            &guild_path,
-            &alice,
-            json!({ "icon_url": "https://cdn.example.org/atelier.png" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(iconed["icon_url"], "https://cdn.example.org/atelier.png");
-    assert_eq!(iconed["name"], "Atelier Rust");
-    let updated = next_dispatch(&mut bob_ws, "GUILD_UPDATE").await;
-    assert_eq!(
-        updated["d"]["icon_url"],
-        "https://cdn.example.org/atelier.png"
-    );
     for rejected in [
         json!({}),
         json!({ "name": "   " }),
         json!({ "name": "a".repeat(65) }),
         json!({ "icon_url": "javascript:alert(1)" }),
+        json!({ "icon_url": "https://cdn.example.org/atelier.png" }),
     ] {
         let (status, _) = server.patch(&guild_path, &alice, rejected).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
     let (status, fetched) = server.get(&guild_path, &carol).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(fetched, iconed);
+    assert_eq!(fetched["name"], "Atelier Rust");
+    assert!(fetched["icon_url"].is_null());
     let (status, cleared) = server
         .patch(&guild_path, &alice, json!({ "icon_url": null }))
         .await;

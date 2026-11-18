@@ -502,11 +502,18 @@ async fn gateway(args: &Args, http: &Http) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn secured(args: &Args) -> anyhow::Result<()> {
+    rcord_proto::transport::require_secure_socket(&args.url)?;
+    rcord_proto::transport::require_secure_base(&args.api)?;
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     rcord_common::logging::init();
     monotonic_us();
     let args = Args::parse();
+    secured(&args)?;
     let http = Http::new(&args.api);
     match &args.command {
         None => gateway(&args, &http).await,
@@ -520,6 +527,25 @@ async fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn campaigns_reach_this_machine_in_clear_and_others_only_over_tls() {
+        let parsed = |extra: &[&str]| {
+            let mut argv = vec!["rcord-loadtest"];
+            argv.extend_from_slice(extra);
+            Args::try_parse_from(argv).expect("arguments")
+        };
+        assert!(secured(&parsed(&[])).is_ok());
+        assert!(secured(&parsed(&[
+            "--url",
+            "wss://chat.example.org/gateway",
+            "--api",
+            "https://chat.example.org"
+        ]))
+        .is_ok());
+        assert!(secured(&parsed(&["--url", "ws://192.168.1.20:8080/gateway"])).is_err());
+        assert!(secured(&parsed(&["--api", "http://pi.tailnet.ts.net"])).is_err());
+    }
 
     #[test]
     fn percentiles_use_the_nearest_rank() {

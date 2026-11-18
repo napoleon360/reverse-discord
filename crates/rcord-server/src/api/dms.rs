@@ -18,6 +18,7 @@ use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::voice_state::CallSeat;
 use crate::state::AppState;
 use crate::storage::local_fs;
+use crate::storage::signed_url::UrlScope;
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
@@ -127,7 +128,11 @@ pub(super) async fn hydrate(
     mention_rows::attach_dm(pool, listed).await?;
     polls::attach_dm(pool, listed, viewer).await?;
     let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
-    let mut files = present_grouped(state, attachments::for_dm_messages(pool, &ids).await?);
+    let mut files = present_grouped(
+        state,
+        attachments::for_dm_messages(pool, &ids).await?,
+        |_| UrlScope::Private,
+    );
     for message in listed {
         message.attachments = files.remove(&message.id).unwrap_or_default();
     }
@@ -446,7 +451,7 @@ pub async fn send(
         return Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into()));
     }
     let stored = attachments::for_dm_messages(&state.db.pool, &[message.id]).await?;
-    message.attachments = present_grouped(&state, stored)
+    message.attachments = present_grouped(&state, stored, |_| UrlScope::Private)
         .remove(&message.id)
         .unwrap_or_default();
     let recipients = recipient_ids(&channel);
@@ -537,7 +542,10 @@ pub async fn files(
     let mut grouped = attachments::for_dm_messages(&state.db.pool, &[message.id]).await?;
     let stored = grouped.remove(&message.id).unwrap_or_default();
     Ok(Json(
-        stored.iter().map(|entry| present(&state, entry)).collect(),
+        stored
+            .iter()
+            .map(|entry| present(&state, UrlScope::Private, entry))
+            .collect(),
     ))
 }
 

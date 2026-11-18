@@ -4,8 +4,9 @@ use rcord_db::repos::sessions::token_hash;
 use rcord_db::Db;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
 use rcord_server::auth::totp::{base32_decode, code_for_step, step_of};
+use rcord_server::auth::vault::TotpVault;
 use rcord_server::config::{Config, HttpPolicy};
-use rcord_server::middleware::client_ip::TrustedProxies;
+use rcord_server::middleware::client_ip::{ProxySecret, TrustedProxies, PROXY_SECRET_HEADER};
 use rcord_server::middleware::security_headers::{AllowedOrigins, CONTENT_POLICY};
 use rcord_server::state::AppState;
 use reqwest::header::{HeaderMap, CONTENT_TYPE};
@@ -33,6 +34,8 @@ const PASSWORD: &str = "j6 correct horse battery";
 const BOUNDARY: &str = "rcord-j6-boundary-7d2e";
 const LOCAL_ORIGIN: &str = "http://127.0.0.1:4173";
 const FOREIGN_ORIGIN: &str = "https://evil.example";
+const TOTP_KEY: &str = "j15 e2e security totp sealing key 0123456789";
+const PROXY_SECRET: &str = "j15-e2e-security-proxy-secret-0123456789abc";
 
 trait JsonId {
     fn snowflake(&self) -> Option<Snowflake>;
@@ -156,7 +159,12 @@ async fn spawn_server_with(policy: HttpPolicy) -> TestServer {
         .await
         .expect("in-memory database");
     let mut state = AppState::new(db, config);
+    let mut policy = policy;
+    policy.trusted_proxies = policy
+        .trusted_proxies
+        .with_secret(ProxySecret::parse(PROXY_SECRET).expect("proxy secret"));
     state.http = Arc::new(policy);
+    state.totp_vault = Arc::new(TotpVault::from_sources(&[TOTP_KEY]));
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
     let app = rcord_server::app::router(state.clone());
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -246,6 +254,12 @@ impl TestServer {
         }
         for (name, value) in headers {
             request = request.header(*name, *value);
+        }
+        if headers
+            .iter()
+            .any(|(name, _)| name.starts_with("x-forwarded-"))
+        {
+            request = request.header(PROXY_SECRET_HEADER, PROXY_SECRET);
         }
         if let Some(body) = body {
             request = request.json(&body);
@@ -408,6 +422,7 @@ async fn sessions_are_stored_hashed_listed_and_revoked_with_their_gateway() {
             &[
                 ("user-agent", "rcord-mobile/1.0"),
                 ("x-forwarded-for", "198.51.100.23"),
+                ("x-forwarded-proto", "https"),
             ],
         )
         .await;
@@ -961,7 +976,15 @@ async fn headers_cors_rate_tiers_and_redacted_logs_protect_the_api() {
     let mut limited_after = None;
     for attempt in 1..=40 {
         let (status, _) = server
-            .login_with("!", "x", None, &[("x-forwarded-for", "198.51.100.200")])
+            .login_with(
+                "!",
+                "x",
+                None,
+                &[
+                    ("x-forwarded-for", "198.51.100.200"),
+                    ("x-forwarded-proto", "https"),
+                ],
+            )
             .await;
         if status == StatusCode::TOO_MANY_REQUESTS {
             limited_after = Some(attempt);
@@ -971,9 +994,22 @@ async fn headers_cors_rate_tiers_and_redacted_logs_protect_the_api() {
     }
     assert_eq!(limited_after, Some(31));
     let (status, _) = server
-        .login_with("!", "x", None, &[("x-forwarded-for", "198.51.100.201")])
+        .login_with(
+            "!",
+            "x",
+            None,
+            &[
+                ("x-forwarded-for", "198.51.100.201"),
+                ("x-forwarded-proto", "https"),
+            ],
+        )
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, refused) = server
+        .login_with("!", "x", None, &[("x-forwarded-for", "198.51.100.202")])
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(refused["code"], 40030);
     let mut registrations_refused_after = None;
     for attempt in 1..=30 {
         let (status, _, _) = server
@@ -981,7 +1017,10 @@ async fn headers_cors_rate_tiers_and_redacted_logs_protect_the_api() {
                 Method::POST,
                 "/auth/register",
                 None,
-                &[("x-forwarded-for", "203.0.113.90")],
+                &[
+                    ("x-forwarded-for", "203.0.113.90"),
+                    ("x-forwarded-proto", "https"),
+                ],
                 Some(json!({ "username": "!", "password": "short" })),
             )
             .await;

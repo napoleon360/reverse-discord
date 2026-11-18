@@ -6,6 +6,7 @@ pub mod bookmarks;
 pub mod channels;
 pub mod dms;
 pub mod emojis;
+pub mod export_stream;
 pub mod friends;
 pub mod guilds;
 pub mod invites;

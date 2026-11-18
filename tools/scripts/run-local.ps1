@@ -1,0 +1,138 @@
+param(
+  [switch]$Check,
+  [switch]$NoBuild,
+  [int]$Port = 8080,
+  [string]$PublicHost = "127.0.0.1",
+  [string]$DataDir = ""
+)
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+if ($DataDir) { $data = [System.IO.Path]::GetFullPath($DataDir) } else { $data = Join-Path $root "data" }
+$secretsFile = Join-Path $data "dev-secrets.env"
+$secretNames = @("RCORD_TOTP_SECRET", "RCORD_VOICE_TOKEN_SECRET", "RCORD_ATTACHMENT_URL_SECRET", "RCORD_METRICS_TOKEN")
+$serverExe = Join-Path $root "target\debug\rcord-server.exe"
+$voiceExe = Join-Path $root "target\debug\rcord-voice.exe"
+$uiDist = Join-Path $root "apps\desktop\ui\dist"
+
+function New-DevSecret {
+  $bytes = New-Object byte[] 32
+  $generator = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+  try { $generator.GetBytes($bytes) } finally { $generator.Dispose() }
+  -join ($bytes | ForEach-Object { $_.ToString("x2") })
+}
+
+function Get-DevSecrets {
+  $stored = @{}
+  if (Test-Path $secretsFile) {
+    foreach ($line in Get-Content $secretsFile) {
+      if ($line -match '^([A-Z_]+)=(\S+)$') { $stored[$Matches[1]] = $Matches[2] }
+    }
+  }
+  $missing = @($secretNames | Where-Object { -not $stored.ContainsKey($_) })
+  if ($missing.Count -gt 0) {
+    foreach ($name in $missing) { $stored[$name] = New-DevSecret }
+    New-Item -ItemType Directory -Force $data | Out-Null
+    $secretNames | ForEach-Object { "$_=$($stored[$_])" } | Set-Content -Encoding ascii $secretsFile
+    Write-Host "Wrote development secrets to $secretsFile. Keep this file: RCORD_TOTP_SECRET seals the TOTP secrets of $data\rcord.db, which then refuses to start without it."
+  }
+  $chosen = @{}
+  foreach ($name in $secretNames) {
+    $current = [Environment]::GetEnvironmentVariable($name)
+    if ([string]::IsNullOrWhiteSpace($current)) { $chosen[$name] = $stored[$name] } else { $chosen[$name] = $current }
+  }
+  $chosen
+}
+
+function Stop-Started($processes) {
+  foreach ($process in $processes) {
+    if ($process -and -not $process.HasExited) {
+      Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+      $process.WaitForExit(5000) | Out-Null
+    }
+  }
+}
+
+if (-not $NoBuild) {
+  Push-Location $root
+  try {
+    cargo build -p rcord-server -p rcord-voice
+    if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE (on error 4551, follow section 10 of ETAT_PROJET.md, never change a security setting)" }
+  } finally {
+    Pop-Location
+  }
+}
+foreach ($exe in @($serverExe, $voiceExe)) {
+  if (-not (Test-Path $exe)) { throw "$exe is missing: run without -NoBuild" }
+}
+
+$secrets = Get-DevSecrets
+New-Item -ItemType Directory -Force (Join-Path $data "attachments") | Out-Null
+$uiDir = ""
+if (Test-Path (Join-Path $uiDist "index.html")) { $uiDir = $uiDist }
+$settings = [ordered]@{
+  RCORD_HTTP_BIND = "127.0.0.1:$Port"
+  RCORD_ALLOWED_ORIGINS = ""
+  RCORD_TRUSTED_PROXIES = ""
+  RCORD_PROXY_SECRET = ""
+  RCORD_UI_DIR = $uiDir
+  DATABASE_URL = "sqlite://" + ($data -replace '\\', '/') + "/rcord.db?mode=rwc"
+  RCORD_DATA_DIR = $data
+  RCORD_ATTACHMENT_DIR = Join-Path $data "attachments"
+  RCORD_VOICE_BIND = "0.0.0.0:50000"
+  RCORD_VOICE_CONTROL_BIND = "127.0.0.1:50001"
+  RCORD_VOICE_CONTROL_ADDR = "127.0.0.1:50001"
+  RCORD_PUBLIC_HOST = $PublicHost
+  RCORD_VOICE_PUBLIC_PORT = "50000"
+  RUST_LOG = "info,rcord_server=debug,rcord_voice=debug"
+}
+foreach ($name in $secretNames) { $settings[$name] = $secrets[$name] }
+foreach ($entry in $settings.GetEnumerator()) {
+  [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, "Process")
+}
+
+$started = @()
+$code = 0
+try {
+  if ($Check) {
+    $voiceLog = Join-Path $data "run-local-voice.log"
+    $serverLog = Join-Path $data "run-local-server.log"
+    $voice = Start-Process -FilePath $voiceExe -PassThru -NoNewWindow -RedirectStandardOutput $voiceLog -RedirectStandardError "$voiceLog.err"
+    $started += $voice
+    $server = Start-Process -FilePath $serverExe -PassThru -NoNewWindow -RedirectStandardOutput $serverLog -RedirectStandardError "$serverLog.err"
+    $started += $server
+    $health = $null
+    for ($attempt = 0; $attempt -lt 80 -and $null -eq $health; $attempt++) {
+      if ($server.HasExited) { break }
+      try { $health = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "http://127.0.0.1:$Port/health" } catch { Start-Sleep -Milliseconds 250 }
+    }
+    if ($null -eq $health) {
+      Get-Content "$serverLog.err" -Tail 20 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "server: $_" }
+      throw "rcord-server did not answer on http://127.0.0.1:$Port/health"
+    }
+    $instance = Invoke-RestMethod -TimeoutSec 5 "http://127.0.0.1:$Port/api/v1/instance"
+    if ($voice.HasExited) { throw "rcord-voice exited early, see $voiceLog.err" }
+    $warnings = @(Get-Content "$serverLog.err", $serverLog -ErrorAction SilentlyContinue | Select-String -SimpleMatch -Pattern "WARN" | ForEach-Object { $_.Line })
+    Write-Host "rcord-server answers on http://127.0.0.1:$Port (health: $($health.Content), registration: $($instance.registration_mode)), rcord-voice is running."
+    $warnings | ForEach-Object { Write-Host "server: $_" }
+  } else {
+    $voice = Start-Process -FilePath $voiceExe -PassThru -NoNewWindow
+    $started += $voice
+    $server = Start-Process -FilePath $serverExe -PassThru -NoNewWindow
+    $started += $server
+    if ($uiDir) {
+      Write-Host "Open http://127.0.0.1:$Port (interface served from $uiDir)."
+    } else {
+      Write-Host "API on http://127.0.0.1:$Port. Run 'npm run dev' in apps\desktop\ui and open http://localhost:1420 (allowed by the empty RCORD_ALLOWED_ORIGINS)."
+    }
+    Write-Host "Press Ctrl+C to stop rcord-server and rcord-voice."
+    $server.WaitForExit()
+    $code = $server.ExitCode
+  }
+} catch {
+  Write-Host $_
+  $code = 1
+} finally {
+  Stop-Started $started
+}
+exit $code

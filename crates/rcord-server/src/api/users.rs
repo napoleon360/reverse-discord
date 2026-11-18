@@ -10,7 +10,6 @@ use rcord_proto::ids::UserId;
 use rcord_proto::rest::User;
 use rcord_proto::social::{
     UpdateProfileRequest, BIO_MAX_CHARS, CUSTOM_STATUS_MAX_CHARS, DISPLAY_NAME_MAX_CHARS,
-    PROFILE_URL_MAX_CHARS,
 };
 use std::time::Duration;
 
@@ -43,7 +42,7 @@ pub(super) fn bounded_text(
     Ok(Some(Some(trimmed.to_string())))
 }
 
-pub(super) fn web_url(field: &str, raw: Patch) -> AppResult<Patch> {
+pub(super) fn removal_only(field: &str, raw: Patch) -> AppResult<Patch> {
     let Some(value) = raw else {
         return Ok(None);
     };
@@ -51,22 +50,9 @@ pub(super) fn web_url(field: &str, raw: Patch) -> AppResult<Patch> {
     if trimmed.is_empty() {
         return Ok(Some(None));
     }
-    let host = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"))
-        .unwrap_or_default();
-    let well_formed = !host.is_empty()
-        && !host.starts_with('/')
-        && trimmed.chars().count() <= PROFILE_URL_MAX_CHARS
-        && trimmed
-            .chars()
-            .all(|c| !c.is_control() && !c.is_whitespace() && !matches!(c, '"' | '<' | '>'));
-    if !well_formed {
-        return Err(AppError::BadRequest(format!(
-            "{field} must be an http or https URL of at most {PROFILE_URL_MAX_CHARS} characters"
-        )));
-    }
-    Ok(Some(Some(trimmed.to_string())))
+    Err(AppError::BadRequest(format!(
+        "{field} only accepts null: images are uploaded as files, never linked from another site"
+    )))
 }
 
 fn validated_profile(body: UpdateProfileRequest) -> AppResult<UpdateProfileRequest> {
@@ -77,8 +63,8 @@ fn validated_profile(body: UpdateProfileRequest) -> AppResult<UpdateProfileReque
             DISPLAY_NAME_MAX_CHARS,
             false,
         )?,
-        avatar_url: web_url("avatar_url", body.avatar_url)?,
-        banner_url: web_url("banner_url", body.banner_url)?,
+        avatar_url: removal_only("avatar_url", body.avatar_url)?,
+        banner_url: removal_only("banner_url", body.banner_url)?,
         bio: bounded_text("bio", body.bio, BIO_MAX_CHARS, true)?,
         custom_status: bounded_text(
             "custom_status",
@@ -131,10 +117,14 @@ pub(super) async fn announce_profile(state: &AppState, user: &User) -> AppResult
 
 pub async fn get(
     State(state): State<AppState>,
-    _viewer: AuthUser,
+    viewer: AuthUser,
     Path(user_id): Path<u64>,
 ) -> AppResult<Json<User>> {
-    let user = users::find_by_id(&state.db.pool, UserId::from_u64(user_id))
+    let target = UserId::from_u64(user_id);
+    if !users::profile_visible(&state.db.pool, viewer.id, target).await? {
+        return Err(AppError::NotFound);
+    }
+    let user = users::find_by_id(&state.db.pool, target)
         .await?
         .ok_or(AppError::NotFound)?;
     Ok(Json(user))
@@ -192,26 +182,22 @@ mod tests {
     }
 
     #[test]
-    fn profile_urls_must_be_plain_http_links() {
-        assert_eq!(web_url("avatar_url", None).unwrap(), None);
-        assert_eq!(web_url("avatar_url", set(" ")).unwrap(), Some(None));
-        assert_eq!(
-            web_url("avatar_url", set(" https://cdn.example.org/a.png ")).unwrap(),
-            set("https://cdn.example.org/a.png")
-        );
-        assert!(rejected(web_url("avatar_url", set("javascript:alert(1)"))));
-        assert!(rejected(web_url("avatar_url", set("https://"))));
-        assert!(rejected(web_url("avatar_url", set("https:///nohost"))));
-        assert!(rejected(web_url(
-            "avatar_url",
-            set("https://example.org/a b.png")
-        )));
-        assert!(rejected(web_url(
-            "avatar_url",
-            set("https://example.org/\"onerror=\"x")
-        )));
-        let long = format!("https://example.org/{}", "a".repeat(PROFILE_URL_MAX_CHARS));
-        assert!(rejected(web_url("avatar_url", set(&long))));
+    fn profile_images_can_only_be_removed_never_linked() {
+        assert_eq!(removal_only("avatar_url", None).unwrap(), None);
+        assert_eq!(removal_only("avatar_url", set(" ")).unwrap(), Some(None));
+        assert_eq!(removal_only("banner_url", Some(None)).unwrap(), Some(None));
+        for linked in [
+            " https://cdn.example.org/a.png ",
+            "http://127.0.0.1:8080/a.png",
+            "/api/v1/avatars/7_00ff00ff00ff00ff",
+            "//cdn.example.org/a.png",
+            "javascript:alert(1)",
+        ] {
+            assert!(
+                rejected(removal_only("avatar_url", set(linked))),
+                "{linked}"
+            );
+        }
     }
 
     #[test]

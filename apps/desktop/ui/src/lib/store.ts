@@ -499,6 +499,9 @@ export type AppState = {
 
 const BASE_URL_KEY = "rcord.baseUrl";
 const TOKEN_KEY = "rcord.token";
+const DEVICES_KEY = "rcord.devices";
+const DEVICES_MAX = 20;
+const DEVICE_TOKEN = /^[0-9a-f]{64}$/i;
 const VOLUMES_KEY = "rcord.userVolumes";
 const STREAM_VOLUMES_KEY = "rcord.streamVolumes";
 export const STREAM_VOLUME_MAX = 100;
@@ -661,6 +664,44 @@ function remember(key: string, value: string | null): void {
   } catch {
     return;
   }
+}
+
+function deviceSlot(baseUrl: string, username: string): string {
+  return `${baseUrl}|${username.toLowerCase()}`;
+}
+
+function recallDevices(): Record<string, string> {
+  const stored = recall(DEVICES_KEY);
+  if (stored === null) {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(stored) as unknown;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return {};
+    }
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string" && DEVICE_TOKEN.test(entry[1]),
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+function recallDevice(baseUrl: string, username: string): string | undefined {
+  return recallDevices()[deviceSlot(baseUrl, username)];
+}
+
+function rememberDevice(baseUrl: string, username: string, deviceToken: string | null | undefined): void {
+  if (typeof deviceToken !== "string" || !DEVICE_TOKEN.test(deviceToken)) {
+    return;
+  }
+  const slot = deviceSlot(baseUrl, username);
+  const devices = Object.entries(recallDevices()).filter(([key]) => key !== slot);
+  devices.push([slot, deviceToken]);
+  remember(DEVICES_KEY, JSON.stringify(Object.fromEntries(devices.slice(-DEVICES_MAX))));
 }
 
 function clampPercent(value: number): number {
@@ -4649,12 +4690,20 @@ function applyAccount(account: Account): void {
   });
 }
 
-function authFailure(mode: "login" | "register", failure: unknown): string {
+function authFailure(mode: "login" | "register", failure: unknown, withCode = false): string {
   if (!(failure instanceof api.ApiError)) {
     return describe(failure);
   }
   if (failure.status === 429) {
-    return "Trop de tentatives, réessayez dans un instant";
+    if (mode === "register") {
+      return "Trop d'inscriptions récentes sur ce serveur, réessayez plus tard";
+    }
+    return withCode
+      ? "Trop d'essais faux sur ce compte (mot de passe ou code) : vérifiez-les, ou réessayez dans 15 minutes au plus ; si ce n'est pas vous, changez votre mot de passe"
+      : "Mot de passe refusé, et trop d'essais faux récents : vérifiez-le (le bon mot de passe passe toujours), ou attendez quelques minutes si ce poste a fait trop de demandes";
+  }
+  if (failure.status === 403 && failure.code === api.HTTPS_REQUIRED_CODE) {
+    return "Ce serveur ne répond qu'en HTTPS : utilisez son adresse https://";
   }
   if (mode === "login") {
     if (failure.status === 401 && failure.code === api.MFA_INVALID_CODE) {
@@ -4699,8 +4748,14 @@ export function restoreSession(): Promise<void> {
     try {
       api.configure({ baseUrl: storedUrl });
       app.update((state) => ({ ...state, baseUrl: api.getBaseUrl() }));
-    } catch {
+    } catch (failure) {
       remember(BASE_URL_KEY, null);
+      remember(TOKEN_KEY, null);
+      app.update((state) => ({
+        ...state,
+        error: `Adresse mémorisée oubliée (${storedUrl}) : ${describe(failure)}`,
+      }));
+      return Promise.resolve();
     }
   }
   if (storedToken === null || get(app).user !== null) {
@@ -4762,18 +4817,20 @@ export async function signIn(
     const name = username.trim();
     const code = compactCode(totpCode ?? "");
     let session: api.Session;
+    const server = api.getBaseUrl();
     try {
       session =
         mode === "register"
           ? await api.register(name, password, inviteCode)
-          : await api.login(name, password, code === "" ? undefined : code);
+          : await api.login(name, password, code === "" ? undefined : code, recallDevice(server, name));
     } catch (failure) {
       if (mode === "login" && mfaRequired(failure)) {
         app.update((state) => ({ ...state, mfaChallenge: name, error: null }));
         return false;
       }
-      throw new Error(authFailure(mode, failure));
+      throw new Error(authFailure(mode, failure, code !== ""));
     }
+    rememberDevice(server, name, session.device_token);
     await startSession(session.token, session.user);
     return true;
   });
@@ -7667,7 +7724,9 @@ function applyTotp(enabled: boolean): void {
     return;
   }
   app.update((state) =>
-    state.account === null ? state : { ...state, account: { ...state.account, totp_enabled: enabled } },
+    state.account === null
+      ? state
+      : { ...state, account: { ...state.account, totp_enabled: enabled, backup_codes_outdated: false } },
   );
 }
 
@@ -7693,6 +7752,7 @@ export function setupTotp(password: string): Promise<Attempt<TotpSetup>> {
     400: "La double authentification est déjà activée",
     403: "Mot de passe incorrect",
     429: SECURITY_RATE_LIMITED,
+    503: "La double authentification n'est pas disponible sur ce serveur : son administrateur doit d'abord poser RCORD_TOTP_SECRET",
   });
 }
 
@@ -7725,8 +7785,8 @@ export async function disableTotp(password: string, code: string): Promise<Attem
   return outcome;
 }
 
-export function regenerateBackupCodes(password: string, code: string): Promise<Attempt<string[]>> {
-  return attempt(
+export async function regenerateBackupCodes(password: string, code: string): Promise<Attempt<string[]>> {
+  const outcome = await attempt(
     async () => (await api.regenerateBackupCodes(password, compactCode(code))).backup_codes,
     {
       400: "Saisissez le code à 6 chiffres affiché par votre application d'authentification",
@@ -7734,6 +7794,10 @@ export function regenerateBackupCodes(password: string, code: string): Promise<A
       429: SECURITY_RATE_LIMITED,
     },
   );
+  if (outcome.ok) {
+    applyTotp(true);
+  }
+  return outcome;
 }
 
 export function exportAccountData(): Promise<Attempt<Blob>> {

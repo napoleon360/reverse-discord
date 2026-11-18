@@ -1,19 +1,63 @@
 use crate::auth::vault::TotpVault;
 use crate::config::{Config, HttpPolicy};
 use crate::error::{AppError, AppResult};
-use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::dispatcher::{self, GatewayEvent, Scope};
 use crate::gateway::relay::RelayHub;
 use crate::gateway::voice_state::VoiceRegistry;
 use crate::middleware::rate_limit::RateLimiter;
 use crate::sfu_link::SfuLink;
+use crate::storage::signed_url::AccessEpochs;
 use rcord_db::Db;
 use rcord_proto::calls::CALL_RING_TIMEOUT_SECS;
-use rcord_proto::ids::SnowflakeGenerator;
+use rcord_proto::ids::{GuildId, SnowflakeGenerator};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::sync::broadcast::error::SendError;
 use tokio::sync::{broadcast, Mutex, Semaphore};
 
 const IMAGE_JOB_SLOTS: usize = 2;
+
+#[derive(Clone)]
+pub struct EventBus {
+    sender: broadcast::Sender<GatewayEvent>,
+    access: Arc<AccessEpochs>,
+}
+
+fn event_guild(event: &GatewayEvent) -> Option<GuildId> {
+    match event.scope {
+        Scope::Guild(guild_id) | Scope::Closed(guild_id) => Some(guild_id),
+        Scope::Channel { guild_id, .. }
+        | Scope::Joined { guild_id, .. }
+        | Scope::Left { guild_id, .. } => Some(guild_id),
+        Scope::User(_) => dispatcher::payload_guild_id(&event.frame),
+    }
+}
+
+pub fn revokes_access(event: &GatewayEvent) -> bool {
+    matches!(event.scope, Scope::Left { .. } | Scope::Closed(_))
+        || dispatcher::changes_permissions(&event.frame)
+}
+
+impl EventBus {
+    pub fn new(capacity: usize, access: Arc<AccessEpochs>) -> Self {
+        let (sender, _) = broadcast::channel(capacity.max(1));
+        Self { sender, access }
+    }
+
+    pub fn send(&self, event: GatewayEvent) -> Result<usize, SendError<GatewayEvent>> {
+        if revokes_access(&event) {
+            match event_guild(&event) {
+                Some(guild_id) => self.access.revoke_guild(guild_id),
+                None => self.access.revoke_all(),
+            }
+        }
+        self.sender.send(event)
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<GatewayEvent> {
+        self.sender.subscribe()
+    }
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -22,7 +66,8 @@ pub struct AppState {
     pub http: Arc<HttpPolicy>,
     pub totp_vault: Arc<TotpVault>,
     pub ids: Arc<Mutex<SnowflakeGenerator>>,
-    pub events: broadcast::Sender<GatewayEvent>,
+    pub events: EventBus,
+    pub access: Arc<AccessEpochs>,
     pub ws_connections: Arc<Semaphore>,
     pub rate_limiter: Arc<RateLimiter>,
     pub voice: Arc<VoiceRegistry>,
@@ -36,7 +81,8 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(db: Db, config: Config) -> Self {
-        let (events, _) = broadcast::channel(config.gateway_event_buffer.max(1));
+        let access = Arc::new(AccessEpochs::default());
+        let events = EventBus::new(config.gateway_event_buffer, Arc::clone(&access));
         let ws_connections = Arc::new(Semaphore::new(config.max_ws_connections));
         let relay_connections = Arc::new(Semaphore::new(config.max_ws_connections));
         let sfu = Arc::new(SfuLink::new(
@@ -51,6 +97,7 @@ impl AppState {
             totp_vault,
             ids: Arc::new(Mutex::new(SnowflakeGenerator::new(1))),
             events,
+            access,
             ws_connections,
             rate_limiter: Arc::new(RateLimiter::default()),
             voice: Arc::new(VoiceRegistry::default()),
@@ -80,5 +127,65 @@ impl AppState {
         } else {
             Err(AppError::TooManyRequests)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::signed_url::UrlScope;
+    use rcord_proto::gateway::{GUILD_MEMBER_UPDATE, MESSAGE_CREATE};
+    use rcord_proto::ids::{ChannelId, UserId};
+    use serde_json::json;
+
+    const GUILD: GuildId = GuildId::from_u64(7);
+    const OTHER: GuildId = GuildId::from_u64(8);
+
+    fn bus() -> (EventBus, Arc<AccessEpochs>) {
+        let access = Arc::new(AccessEpochs::default());
+        (EventBus::new(16, Arc::clone(&access)), access)
+    }
+
+    #[test]
+    fn permission_changes_and_departures_revoke_the_links_of_their_guild() {
+        let (bus, access) = bus();
+        let mut receiver = bus.subscribe();
+        let guild = access.stamp(UrlScope::Guild(GUILD));
+        let other = access.stamp(UrlScope::Guild(OTHER));
+        let private = access.stamp(UrlScope::Private);
+        let _ = bus.send(GatewayEvent::channel(
+            GUILD,
+            ChannelId::from_u64(70),
+            MESSAGE_CREATE,
+            json!({}),
+        ));
+        assert_eq!(guild, access.stamp(UrlScope::Guild(GUILD)));
+        let _ = bus.send(GatewayEvent::guild(GUILD, GUILD_MEMBER_UPDATE, json!({})));
+        let after_roles = access.stamp(UrlScope::Guild(GUILD));
+        assert_ne!(guild, after_roles);
+        assert_eq!(other, access.stamp(UrlScope::Guild(OTHER)));
+        let _ = bus.send(GatewayEvent::left(
+            UserId::from_u64(3),
+            OTHER,
+            "GUILD_DELETE",
+            json!({}),
+        ));
+        assert_ne!(other, access.stamp(UrlScope::Guild(OTHER)));
+        assert_eq!(after_roles, access.stamp(UrlScope::Guild(GUILD)));
+        assert_eq!(private, access.stamp(UrlScope::Private));
+        let _ = bus.send(GatewayEvent::user(
+            UserId::from_u64(3),
+            GUILD_MEMBER_UPDATE,
+            json!({}),
+        ));
+        assert_ne!(
+            private,
+            access.stamp(UrlScope::Private),
+            "an event without guild revokes everything"
+        );
+        assert!(
+            receiver.try_recv().is_ok(),
+            "events still reach the gateway"
+        );
     }
 }

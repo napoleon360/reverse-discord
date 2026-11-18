@@ -27,6 +27,27 @@ pub async fn insert(pool: &SqlitePool, ch: &Channel) -> sqlx::Result<()> {
     insert_with(pool, ch).await
 }
 
+pub async fn guilds_of(
+    pool: &SqlitePool,
+    channel_ids: &[ChannelId],
+) -> sqlx::Result<std::collections::HashMap<ChannelId, GuildId>> {
+    let rows = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT id, guild_id FROM channels WHERE id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(super::id_list(channel_ids))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, guild_id)| {
+            (
+                ChannelId::from_u64(id as u64),
+                GuildId::from_u64(guild_id as u64),
+            )
+        })
+        .collect())
+}
+
 pub async fn list_guild(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Vec<Channel>> {
     let rows = sqlx::query_as::<_, ChannelRow>(
         "SELECT id, guild_id, name, kind, parent_id, position FROM channels

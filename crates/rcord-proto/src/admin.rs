@@ -59,6 +59,8 @@ pub struct InstanceSettings {
     pub attachment_retention_days: Option<i64>,
     #[serde(default)]
     pub audit_log_retention_days: Option<i64>,
+    #[serde(default)]
+    pub instance_storage_quota_bytes: Option<i64>,
 }
 
 impl Default for InstanceSettings {
@@ -72,6 +74,7 @@ impl Default for InstanceSettings {
             message_retention_days: None,
             attachment_retention_days: None,
             audit_log_retention_days: None,
+            instance_storage_quota_bytes: None,
         }
     }
 }
@@ -114,6 +117,12 @@ pub struct InstanceSettingsPatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub audit_log_retention_days: Option<Option<i64>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub instance_storage_quota_bytes: Option<Option<i64>>,
 }
 
 impl InstanceSettingsPatch {
@@ -126,6 +135,7 @@ impl InstanceSettingsPatch {
             && self.message_retention_days.is_none()
             && self.attachment_retention_days.is_none()
             && self.audit_log_retention_days.is_none()
+            && self.instance_storage_quota_bytes.is_none()
     }
 }
 
@@ -299,6 +309,8 @@ pub struct Account {
     pub max_file_bytes: i64,
     #[serde(default)]
     pub totp_enabled: bool,
+    #[serde(default)]
+    pub backup_codes_outdated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

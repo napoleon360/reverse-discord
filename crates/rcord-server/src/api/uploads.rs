@@ -7,7 +7,7 @@ use crate::maintenance::UPLOAD_SUFFIX;
 use crate::state::AppState;
 use crate::storage::local_fs;
 use crate::storage::media::{self, Detected, ImageKind, MediaError, Processed};
-use crate::storage::signed_url::{self, Variant};
+use crate::storage::signed_url::{self, Presented, UrlScope, Variant};
 use axum::extract::multipart::{Field, MultipartError};
 use axum::extract::{Multipart, Path, Query, Request, State};
 use axum::http::header::{
@@ -218,9 +218,10 @@ fn header(value: &str) -> HeaderValue {
     HeaderValue::from_str(value).unwrap_or_else(|_| HeaderValue::from_static("attachment"))
 }
 
-pub(super) fn present(state: &AppState, stored: &StoredAttachment) -> Attachment {
+pub(super) fn present(state: &AppState, scope: UrlScope, stored: &StoredAttachment) -> Attachment {
     let secret = &state.config.attachment_url_secret;
     let exp = signed_url::expiry(AppState::now_secs(), state.config.attachment_url_ttl_secs);
+    let stamp = state.access.stamp(scope);
     Attachment {
         id: stored.id,
         message_id: stored.owner_message(),
@@ -229,11 +230,11 @@ pub(super) fn present(state: &AppState, stored: &StoredAttachment) -> Attachment
         size_bytes: stored.size_bytes,
         width: stored.width,
         height: stored.height,
-        url: signed_url::path(secret, stored.id, Variant::Original, exp),
+        url: signed_url::path(secret, stored.id, Variant::Original, exp, &stamp),
         thumb_url: stored
             .thumb_path
             .as_ref()
-            .map(|_| signed_url::path(secret, stored.id, Variant::Thumbnail, exp)),
+            .map(|_| signed_url::path(secret, stored.id, Variant::Thumbnail, exp, &stamp)),
         duration_ms: stored.duration_ms,
         waveform: stored.waveform.clone(),
     }
@@ -242,14 +243,30 @@ pub(super) fn present(state: &AppState, stored: &StoredAttachment) -> Attachment
 pub(super) fn present_grouped(
     state: &AppState,
     grouped: HashMap<MessageId, Vec<StoredAttachment>>,
+    scope_of: impl Fn(MessageId) -> UrlScope,
 ) -> HashMap<MessageId, Vec<Attachment>> {
     grouped
         .into_iter()
         .map(|(message_id, stored)| {
-            let listed = stored.iter().map(|entry| present(state, entry)).collect();
+            let scope = scope_of(message_id);
+            let listed = stored
+                .iter()
+                .map(|entry| present(state, scope, entry))
+                .collect();
             (message_id, listed)
         })
         .collect()
+}
+
+fn url_scope(scope: Option<&AttachmentScope>) -> UrlScope {
+    match scope {
+        Some(AttachmentScope::Channel { guild_id, .. })
+        | Some(AttachmentScope::Removed(Some(guild_id))) => UrlScope::Guild(*guild_id),
+        Some(AttachmentScope::Dm(_))
+        | Some(AttachmentScope::Pending(_))
+        | Some(AttachmentScope::Removed(None))
+        | None => UrlScope::Private,
+    }
 }
 
 async fn authorize(state: &AppState, user_id: UserId, target: Target) -> AppResult<()> {
@@ -269,19 +286,29 @@ async fn authorize(state: &AppState, user_id: UserId, target: Target) -> AppResu
     }
 }
 
+fn allowance(per_file: i64, quotas: [Option<(i64, i64)>; 2]) -> i64 {
+    quotas
+        .into_iter()
+        .flatten()
+        .map(|(quota, used)| quota.saturating_sub(used))
+        .fold(per_file, i64::min)
+}
+
 pub(super) async fn upload_allowance(state: &AppState, user_id: UserId) -> AppResult<u64> {
     let settings = instance::settings(&state.db.pool).await?;
     let account = instance::account(&state.db.pool, user_id)
         .await?
         .ok_or(AppError::Unauthorized)?;
     let per_file = settings.max_file_bytes.clamp(1, MAX_FILE_BYTES_CEILING);
-    let allowance = match account
+    let personal = account
         .storage_quota_bytes
         .or(settings.default_storage_quota_bytes)
-    {
-        Some(quota) => per_file.min(quota.saturating_sub(account.storage_used_bytes)),
-        None => per_file,
+        .map(|quota| (quota, account.storage_used_bytes));
+    let shared = match settings.instance_storage_quota_bytes {
+        Some(quota) => Some((quota, instance::attachment_bytes(&state.db.pool).await?)),
+        None => None,
     };
+    let allowance = allowance(per_file, [personal, shared]);
     if allowance <= 0 {
         return Err(AppError::PayloadTooLarge);
     }
@@ -454,7 +481,7 @@ async fn store(
         }
     }
     attachments::insert_pending(&state.db.pool, &record).await?;
-    Ok(present(state, &record))
+    Ok(present(state, UrlScope::Private, &record))
 }
 
 async fn discard(state: &AppState, id: AttachmentId) {
@@ -514,8 +541,12 @@ pub async fn list(
     let message = channel_message(&state, &access.channel, message_id).await?;
     let mut grouped = attachments::for_messages(&state.db.pool, &[message.id]).await?;
     let stored = grouped.remove(&message.id).unwrap_or_default();
+    let scope = UrlScope::Guild(access.channel.guild_id);
     Ok(Json(
-        stored.iter().map(|entry| present(&state, entry)).collect(),
+        stored
+            .iter()
+            .map(|entry| present(&state, scope, entry))
+            .collect(),
     ))
 }
 
@@ -530,7 +561,7 @@ async fn readable(state: &AppState, id: AttachmentId, user_id: UserId) -> AppRes
         }
         AttachmentScope::Dm(dm_id) => dms::is_recipient(&state.db.pool, dm_id, user_id).await?,
         AttachmentScope::Pending(uploader_id) => uploader_id == Some(user_id),
-        AttachmentScope::Removed => false,
+        AttachmentScope::Removed(_) => false,
     };
     if allowed {
         Ok(())
@@ -548,7 +579,7 @@ async fn serve(
 ) -> AppResult<Response> {
     let pool = &state.db.pool;
     let scope = attachments::scope(pool, id).await?;
-    if matches!(scope, None | Some(AttachmentScope::Removed)) {
+    if matches!(scope, None | Some(AttachmentScope::Removed(_))) {
         return Err(AppError::NotFound);
     }
     let stored = attachments::get(pool, id)
@@ -607,12 +638,17 @@ pub async fn download(
 ) -> AppResult<Response> {
     let id = AttachmentId::from_u64(attachment_id);
     let variant = query.variant();
+    let scope = url_scope(attachments::scope(&state.db.pool, id).await?.as_ref());
+    let presented = Presented {
+        variant,
+        exp: query.exp,
+        signature: &query.sig,
+    };
     let valid = signed_url::verify(
         &state.config.attachment_url_secret,
         id,
-        variant,
-        query.exp,
-        &query.sig,
+        &presented,
+        &state.access.stamp(scope),
         AppState::now_secs(),
     );
     if !valid {
@@ -635,6 +671,19 @@ pub async fn download_authenticated(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_allowance_is_the_smallest_of_the_file_limit_and_both_quotas() {
+        assert_eq!(allowance(10_000, [None, None]), 10_000);
+        assert_eq!(allowance(10_000, [Some((4_000, 1_000)), None]), 3_000);
+        assert_eq!(allowance(10_000, [None, Some((50_000, 45_000))]), 5_000);
+        assert_eq!(
+            allowance(10_000, [Some((100_000, 0)), Some((50_000, 49_500))]),
+            500
+        );
+        assert_eq!(allowance(10_000, [None, Some((50_000, 60_000))]), -10_000);
+        assert_eq!(allowance(10_000, [Some((0, 0)), None]), 0);
+    }
 
     #[test]
     fn voice_notes_need_a_bounded_duration_and_a_small_base64_waveform() {

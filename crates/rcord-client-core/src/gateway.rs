@@ -71,11 +71,11 @@ async fn next_beat(heartbeat: &mut Option<Interval>) {
 }
 
 impl GatewayClient {
-    pub fn new(url: impl Into<String>, token: impl Into<String>) -> Self {
-        Self {
-            url: url.into(),
+    pub fn new(url: impl Into<String>, token: impl Into<String>) -> anyhow::Result<Self> {
+        Ok(Self {
+            url: rcord_proto::transport::require_secure_socket(&url.into())?,
             token: token.into(),
-        }
+        })
     }
 
     async fn handshake(&self, state: &Mutex<ClientState>) -> anyhow::Result<(GatewayFrame, bool)> {
@@ -247,7 +247,9 @@ mod tests {
 
     #[tokio::test]
     async fn handshake_resumes_only_with_a_known_session() {
-        let client = GatewayClient::new("ws://localhost/gateway", "token");
+        assert!(GatewayClient::new("ws://chat.example.org/gateway", "token").is_err());
+        assert!(GatewayClient::new("wss://chat.example.org/gateway", "token").is_ok());
+        let client = GatewayClient::new("ws://localhost/gateway", "token").expect("local gateway");
         let state = Mutex::new(ClientState::default());
         let (frame, resume) = client.handshake(&state).await.expect("identify");
         assert_eq!(frame.op, Opcode::IDENTIFY);

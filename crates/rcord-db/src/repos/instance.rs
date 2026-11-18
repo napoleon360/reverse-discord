@@ -19,6 +19,7 @@ const PENDING_UPLOAD_RETENTION: &str = "pending_upload_retention_hours";
 const MESSAGE_RETENTION: &str = "message_retention_days";
 const ATTACHMENT_RETENTION: &str = "attachment_retention_days";
 const AUDIT_LOG_RETENTION: &str = "audit_log_retention_days";
+const INSTANCE_STORAGE_QUOTA: &str = "instance_storage_quota_bytes";
 const PRIVACY_POLICY: &str = "privacy_policy";
 const PRIVACY_POLICY_UPDATED_AT: &str = "privacy_policy_updated_at";
 const INVITE_LIST_LIMIT: i64 = 500;
@@ -173,7 +174,16 @@ pub async fn settings(pool: &SqlitePool) -> sqlx::Result<InstanceSettings> {
         message_retention_days: parsed(lookup(MESSAGE_RETENTION)),
         attachment_retention_days: parsed(lookup(ATTACHMENT_RETENTION)),
         audit_log_retention_days: parsed(lookup(AUDIT_LOG_RETENTION)),
+        instance_storage_quota_bytes: parsed(lookup(INSTANCE_STORAGE_QUOTA)),
     })
+}
+
+pub async fn attachment_bytes(pool: &SqlitePool) -> sqlx::Result<i64> {
+    let (used,) =
+        sqlx::query_as::<_, (i64,)>("SELECT COALESCE(SUM(size_bytes), 0) FROM attachments")
+            .fetch_one(pool)
+            .await?;
+    Ok(used)
 }
 
 pub async fn privacy_notice(pool: &SqlitePool) -> sqlx::Result<PrivacyNotice> {
@@ -215,7 +225,7 @@ pub async fn save_privacy_policy(pool: &SqlitePool, policy: &str, now: i64) -> s
 }
 
 pub async fn save_settings(pool: &SqlitePool, settings: &InstanceSettings) -> sqlx::Result<()> {
-    let entries: [(&str, Option<String>); 8] = [
+    let entries: [(&str, Option<String>); 9] = [
         (
             REGISTRATION_MODE,
             Some(settings.registration_mode.as_str().to_string()),
@@ -244,6 +254,10 @@ pub async fn save_settings(pool: &SqlitePool, settings: &InstanceSettings) -> sq
         (
             AUDIT_LOG_RETENTION,
             settings.audit_log_retention_days.map(|v| v.to_string()),
+        ),
+        (
+            INSTANCE_STORAGE_QUOTA,
+            settings.instance_storage_quota_bytes.map(|v| v.to_string()),
         ),
     ];
     let mut tx = begin_immediate(pool).await?;
@@ -642,6 +656,7 @@ pub async fn delete_account(
     for statement in [
         "DELETE FROM sessions WHERE user_id = ?1",
         "DELETE FROM user_backup_codes WHERE user_id = ?1",
+        "DELETE FROM login_devices WHERE user_id = ?1",
         "DELETE FROM relationships WHERE user_id = ?1 OR target_id = ?1",
         "DELETE FROM channel_overwrites WHERE target_kind = 'member' AND target_id = ?1",
         "DELETE FROM guild_members WHERE user_id = ?1",

@@ -11,7 +11,7 @@ use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
-use rcord_db::repos::{instance, moderation, security, sessions, users};
+use rcord_db::repos::{devices, instance, moderation, security, sessions, users};
 use rcord_proto::admin::{
     AdminGuild, AdminOverview, AdminPasswordReset, AdminUser, AdminUserPatch, AdminUserQuery,
     BackupReport, CreateInstanceInviteRequest, InstanceInvite, InstanceSettings,
@@ -153,19 +153,30 @@ pub fn merged_settings(
         audit_log_retention_days: patch
             .audit_log_retention_days
             .unwrap_or(current.audit_log_retention_days),
+        instance_storage_quota_bytes: patch
+            .instance_storage_quota_bytes
+            .unwrap_or(current.instance_storage_quota_bytes),
     };
     if !(MAX_FILE_BYTES_FLOOR..=MAX_FILE_BYTES_CEILING).contains(&next.max_file_bytes) {
         return Err(AppError::BadRequest(format!(
             "max_file_bytes must be between {MAX_FILE_BYTES_FLOOR} and {MAX_FILE_BYTES_CEILING}"
         )));
     }
-    if next
-        .default_storage_quota_bytes
-        .is_some_and(|quota| quota < 0)
-    {
-        return Err(AppError::BadRequest(
-            "default_storage_quota_bytes must be positive or null".into(),
-        ));
+    for (name, quota) in [
+        (
+            "default_storage_quota_bytes",
+            next.default_storage_quota_bytes,
+        ),
+        (
+            "instance_storage_quota_bytes",
+            next.instance_storage_quota_bytes,
+        ),
+    ] {
+        if quota.is_some_and(|quota| quota < 0) {
+            return Err(AppError::BadRequest(format!(
+                "{name} must be positive or null"
+            )));
+        }
     }
     if next
         .max_guilds_per_user
@@ -310,6 +321,7 @@ pub async fn list_users(
 
 async fn cut_off(state: &AppState, user_id: UserId) -> AppResult<u64> {
     let revoked = sessions::revoke_all(&state.db.pool, user_id).await?;
+    state.access.revoke_all();
     voice_state::leave(state, user_id);
     announce_revocation(state, user_id);
     Ok(revoked)
@@ -380,6 +392,7 @@ pub async fn reset_password(
         return Err(AppError::NotFound);
     }
     security::disable(&state.db.pool, target).await?;
+    devices::forget_user(&state.db.pool, target).await?;
     let revoked_sessions = cut_off(&state, target).await?;
     Ok(Json(RevokedSessions { revoked_sessions }))
 }
@@ -502,6 +515,29 @@ mod tests {
         .expect("unlimited");
         assert_eq!(unlimited.message_retention_days, None);
         assert_eq!(unlimited.attachment_retention_days, Some(1));
+        assert_eq!(current.instance_storage_quota_bytes, None);
+        let capped = merged_settings(
+            current,
+            InstanceSettingsPatch {
+                instance_storage_quota_bytes: Some(Some(64 * 1024 * 1024 * 1024)),
+                ..InstanceSettingsPatch::default()
+            },
+        )
+        .expect("instance quota");
+        assert_eq!(
+            capped.instance_storage_quota_bytes,
+            Some(64 * 1024 * 1024 * 1024)
+        );
+        assert_eq!(capped.default_storage_quota_bytes, None);
+        let uncapped = merged_settings(
+            capped,
+            InstanceSettingsPatch {
+                instance_storage_quota_bytes: Some(None),
+                ..InstanceSettingsPatch::default()
+            },
+        )
+        .expect("instance quota lifted");
+        assert_eq!(uncapped.instance_storage_quota_bytes, None);
         for refused in [
             InstanceSettingsPatch {
                 message_retention_days: Some(Some(0)),
@@ -526,6 +562,10 @@ mod tests {
             },
             InstanceSettingsPatch {
                 default_storage_quota_bytes: Some(Some(-1)),
+                ..InstanceSettingsPatch::default()
+            },
+            InstanceSettingsPatch {
+                instance_storage_quota_bytes: Some(Some(-1)),
                 ..InstanceSettingsPatch::default()
             },
             InstanceSettingsPatch {

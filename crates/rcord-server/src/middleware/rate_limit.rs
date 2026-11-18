@@ -1,4 +1,4 @@
-use super::client_ip::{ClientIp, TrustedProxies};
+use super::client_ip::{rate_network, ClientIp, TrustedProxies};
 use crate::error::AppError;
 use crate::state::AppState;
 use axum::extract::{ConnectInfo, Request, State};
@@ -210,7 +210,7 @@ fn client_ip(req: &Request, proxies: &TrustedProxies) -> ClientIp {
 
 fn client_key(client: ClientIp) -> String {
     match client {
-        ClientIp(Some(ip)) => format!("ip:{ip}"),
+        ClientIp(Some(ip)) => format!("ip:{}", rate_network(ip)),
         ClientIp(None) => "ip:unknown".to_string(),
     }
 }
@@ -281,17 +281,25 @@ pub async fn limit_requests(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::middleware::client_ip::FORWARDED_FOR;
+    use crate::middleware::client_ip::{ProxySecret, FORWARDED_FOR, PROXY_SECRET_HEADER};
     use axum::body::Body;
 
+    const SECRET: &str = "rate-limit-proxy-secret-0123456789abcdef";
+
+    fn vouched(proxies: TrustedProxies) -> TrustedProxies {
+        proxies.with_secret(ProxySecret::parse(SECRET).expect("secret"))
+    }
+
     fn key(req: Request) -> String {
-        client_key(client_ip(&req, &TrustedProxies::default()))
+        client_key(client_ip(&req, &vouched(TrustedProxies::default())))
     }
 
     fn request(peer: Option<&str>, forwarded: Option<&str>) -> Request {
         let mut builder = axum::http::Request::builder().uri("/api/v1/guilds");
         if let Some(forwarded) = forwarded {
-            builder = builder.header(FORWARDED_FOR, forwarded);
+            builder = builder
+                .header(FORWARDED_FOR, forwarded)
+                .header(PROXY_SECRET_HEADER, SECRET);
         }
         let mut req = builder.body(Body::empty()).expect("request");
         if let Some(peer) = peer {
@@ -420,7 +428,7 @@ mod tests {
             key(request(Some("127.0.0.1:4000"), Some("not-an-ip"))),
             "ip:127.0.0.1"
         );
-        let proxies = TrustedProxies::parse("172.31.250.1").expect("proxies");
+        let proxies = vouched(TrustedProxies::parse("172.31.250.1").expect("proxies"));
         assert_eq!(
             client_key(client_ip(
                 &request(Some("172.31.250.1:4000"), Some("198.51.100.8")),
@@ -429,9 +437,49 @@ mod tests {
             "ip:198.51.100.8"
         );
         assert_eq!(
+            client_key(client_ip(
+                &request(Some("127.0.0.1:4000"), Some("198.51.100.8")),
+                &TrustedProxies::default()
+            )),
+            "ip:127.0.0.1"
+        );
+        assert_eq!(
             key(request(Some("172.31.250.1:4000"), Some("198.51.100.8"))),
             "ip:172.31.250.1"
         );
+    }
+
+    #[test]
+    fn an_ipv6_client_is_limited_by_its_whole_slash_64() {
+        let first = key(request(Some("[2001:db8:1:2:aaaa::1]:4000"), None));
+        assert_eq!(first, "ip:2001:db8:1:2::/64");
+        assert_eq!(
+            key(request(
+                Some("[2001:db8:1:2:ffff:ffff:ffff:ffff]:4000"),
+                None
+            )),
+            first
+        );
+        assert_ne!(key(request(Some("[2001:db8:1:3::1]:4000"), None)), first);
+        assert_eq!(
+            key(request(Some("[::ffff:203.0.113.7]:4000"), None)),
+            "ip:203.0.113.7"
+        );
+        let tailnet = key(request(
+            Some("[fd7a:115c:a1e0:ab12:4843:cd96:626b:430b]:4000"),
+            None,
+        ));
+        assert_eq!(tailnet, "ip:fd7a:115c:a1e0:ab12:4843:cd96:626b:430b");
+        assert_ne!(
+            key(request(
+                Some("[fd7a:115c:a1e0:ab12:4843:cd96:626b:430c]:4000"),
+                None
+            )),
+            tailnet,
+            "private addresses are not grouped: a tailnet shares one /64"
+        );
+        assert_eq!(key(request(Some("[::1]:4000"), None)), "ip:::1");
+        assert_eq!(key(request(Some("[fe80::1]:4000"), None)), "ip:fe80::1");
     }
 
     #[test]

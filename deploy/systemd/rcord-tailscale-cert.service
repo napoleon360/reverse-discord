@@ -1,0 +1,28 @@
+[Unit]
+Description=Renew the Tailscale HTTPS certificate that Caddy serves for rcord
+After=network-online.target tailscaled.service
+Wants=network-online.target
+Requires=tailscaled.service
+ConditionPathExists=/etc/rcord/rcord.env
+ConditionPathIsDirectory=/etc/caddy/tls
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/rcord/rcord.env
+ExecCondition=/bin/sh -c '! /usr/bin/openssl x509 -checkend 2592000 -noout -in /etc/caddy/tls/rcord.crt'
+ExecStart=/usr/bin/tailscale cert --cert-file /etc/caddy/tls/rcord.crt --key-file /etc/caddy/tls/rcord.key --min-validity 720h ${RCORD_PUBLIC_HOST}
+ExecStartPost=/usr/bin/chown root:caddy /etc/caddy/tls/rcord.crt /etc/caddy/tls/rcord.key
+ExecStartPost=/usr/bin/chmod 0644 /etc/caddy/tls/rcord.crt
+ExecStartPost=/usr/bin/chmod 0640 /etc/caddy/tls/rcord.key
+ExecStartPost=/usr/bin/systemctl reload-or-restart caddy.service
+UMask=0027
+NoNewPrivileges=true
+ProtectSystem=full
+ReadWritePaths=/etc/caddy/tls
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true

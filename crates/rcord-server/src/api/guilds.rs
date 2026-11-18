@@ -1,5 +1,5 @@
 use super::audit::Audit;
-use super::users::web_url;
+use super::users::removal_only;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
@@ -94,7 +94,7 @@ fn validated_update(body: UpdateGuildRequest) -> AppResult<UpdateGuildRequest> {
     };
     Ok(UpdateGuildRequest {
         name,
-        icon_url: web_url("icon_url", body.icon_url)?,
+        icon_url: removal_only("icon_url", body.icon_url)?,
     })
 }
 
@@ -374,15 +374,6 @@ mod tests {
         assert_eq!(renamed.name.as_deref(), Some("Annexe"));
         assert_eq!(renamed.icon_url, None);
 
-        let iconed = validated_update(UpdateGuildRequest {
-            name: None,
-            icon_url: Some(Some(" https://cdn.example.org/icon.png ".into())),
-        })
-        .expect("icon");
-        assert_eq!(
-            iconed.icon_url,
-            Some(Some("https://cdn.example.org/icon.png".into()))
-        );
         let cleared = validated_update(UpdateGuildRequest {
             name: None,
             icon_url: Some(None),
@@ -399,6 +390,10 @@ mod tests {
             UpdateGuildRequest {
                 name: None,
                 icon_url: Some(Some("javascript:alert(1)".into())),
+            },
+            UpdateGuildRequest {
+                name: None,
+                icon_url: Some(Some(" https://cdn.example.org/icon.png ".into())),
             },
         ] {
             assert!(matches!(

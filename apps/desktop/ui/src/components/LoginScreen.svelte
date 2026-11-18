@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { SERVED_ORIGIN } from "../lib/api";
+  import { SERVED_ORIGIN, serverAddressIssue } from "../lib/api";
   import { DESKTOP } from "../lib/platform";
   import { app, clearError, dismissMfaChallenge, loadInstance, signIn } from "../lib/store";
   import Icon from "./Icon.svelte";
@@ -21,6 +21,9 @@
 
   const INSTANCE_DELAY_MS = 400;
 
+  const serverIssue = $derived(
+    SERVED_ORIGIN !== null || baseUrl.trim() === "" ? null : serverAddressIssue(baseUrl),
+  );
   const registration = $derived($app.instance?.registration_mode ?? "open");
   const mfaChallenge = $derived($app.mfaChallenge);
   const resuming = $derived($app.token !== null && $app.user === null && !$app.error);
@@ -56,7 +59,9 @@
 
   function refreshInstance(): void {
     cancelInstanceRefresh();
-    void loadInstance(baseUrl);
+    if (serverAddressIssue(baseUrl) === null) {
+      void loadInstance(baseUrl);
+    }
   }
 
   function scheduleInstanceRefresh(): void {
@@ -132,15 +137,22 @@
             autocapitalize="off"
             spellcheck="false"
             required
+            aria-invalid={serverIssue !== null}
+            aria-describedby={serverIssue !== null ? "login-server-issue" : undefined}
             data-testid="login-server"
             oninput={onServerInput}
             onchange={refreshInstance}
           />
         </label>
+        {#if serverIssue !== null}
+          <p class="ui-alert warning" id="login-server-issue" role="status" data-testid="login-server-issue">
+            {serverIssue}
+          </p>
+        {/if}
         {#if DESKTOP}
           <p class="status" data-testid="login-server-hint">
-            Adresse HTTPS ou Tailscale de votre serveur rcord, par exemple
-            https://pi.tailnet.ts.net ou http://100.64.0.1:8080. Elle reste mémorisée sur ce poste.
+            Adresse HTTPS de votre serveur rcord, par exemple https://pi.tailnet.ts.net. Le http:// n'est
+            accepté que pour localhost et 127.0.0.1. L'adresse reste mémorisée sur ce poste.
           </p>
         {/if}
       {/if}

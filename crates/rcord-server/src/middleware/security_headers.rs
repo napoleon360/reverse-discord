@@ -1,23 +1,33 @@
 use crate::config::HttpPolicy;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::header::{
-    AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY,
-    RETRY_AFTER, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+    AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST, ORIGIN,
+    REFERRER_POLICY, RETRY_AFTER, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS,
+    X_FRAME_OPTIONS,
 };
-use axum::http::{HeaderValue, Method};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use rcord_proto::transport::CLEAR_TEXT_HOSTS;
+use rcord_proto::ProtoError;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tower_http::cors::{AllowOrigin, CorsLayer};
+use tracing::warn;
+
+static IGNORED_FORWARDING_REPORTED: AtomicBool = AtomicBool::new(false);
 
 pub const CONTENT_POLICY: &str = "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 pub const TRANSPORT_POLICY: &str = "max-age=31536000";
+pub const HTTPS_REQUIRED_CODE: i32 = 40030;
+pub const HTTPS_REQUIRED: &str =
+    "this server only answers over HTTPS, or to clients on its own machine";
 const PREFLIGHT_MAX_AGE: Duration = Duration::from_secs(600);
 const MAX_ORIGINS: usize = 32;
 const ORIGIN_MAX_CHARS: usize = 255;
-const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
 const DESKTOP_ORIGINS: [&str; 3] = [
     "tauri://localhost",
     "http://tauri.localhost",
@@ -64,7 +74,7 @@ fn loopback_origin(origin: &str) -> bool {
         return true;
     }
     split_origin(origin).is_some_and(|(scheme, host, _)| {
-        matches!(scheme, "http" | "https") && LOOPBACK_HOSTS.contains(&host)
+        matches!(scheme, "http" | "https") && CLEAR_TEXT_HOSTS.contains(&host)
     })
 }
 
@@ -81,6 +91,11 @@ impl AllowedOrigins {
                     "RCORD_ALLOWED_ORIGINS entries must look like https://host[:port], got {entry:?}"
                 )
             })?;
+            if origin.starts_with("http://") && !loopback_origin(&origin) {
+                anyhow::bail!(
+                    "RCORD_ALLOWED_ORIGINS must list https:// origins (http:// is only accepted for localhost and 127.0.0.1), got {entry:?}"
+                );
+            }
             if !listed.contains(&origin) {
                 listed.push(origin);
             }
@@ -104,6 +119,61 @@ impl AllowedOrigins {
                 listed.contains(&origin) || DESKTOP_ORIGINS.contains(&origin.as_str())
             }
         }
+    }
+}
+
+fn authority_of(origin: &str) -> Option<&str> {
+    let (_, rest) = origin.split_once("://")?;
+    (!rest.is_empty() && !rest.contains(['/', '?', '#', '@'])).then_some(rest)
+}
+
+pub fn websocket_origin_allowed(policy: &HttpPolicy, headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(ORIGIN) else {
+        return true;
+    };
+    let Ok(origin) = origin.to_str() else {
+        return false;
+    };
+    if policy.allowed_origins.allows(origin) {
+        return true;
+    }
+    let host = headers.get(HOST).and_then(|host| host.to_str().ok());
+    match (authority_of(origin), host) {
+        (Some(authority), Some(host)) => authority.eq_ignore_ascii_case(host.trim()),
+        _ => false,
+    }
+}
+
+fn https_required() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(ProtoError::new(HTTPS_REQUIRED_CODE, HTTPS_REQUIRED)),
+    )
+        .into_response()
+}
+
+pub async fn require_secure_transport(
+    State(policy): State<Arc<HttpPolicy>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let peer = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(addr)| addr.ip());
+    if policy
+        .trusted_proxies
+        .ignores_forwarding(peer, req.headers())
+        && !IGNORED_FORWARDING_REPORTED.swap(true, Ordering::Relaxed)
+    {
+        warn!(
+            "X-Forwarded-For and X-Forwarded-Proto were ignored: the request did not carry the proxy secret (set RCORD_PROXY_SECRET here and in the proxy, see docs/guide-admin.md)"
+        );
+    }
+    if policy.trusted_proxies.secure_transport(peer, req.headers()) {
+        next.run(req).await
+    } else {
+        https_required()
     }
 }
 
@@ -164,7 +234,6 @@ mod tests {
             "http://localhost:1420",
             "HTTP://LOCALHOST",
             "https://127.0.0.1",
-            "http://[::1]:5173",
             "tauri://localhost",
             "http://tauri.localhost",
         ] {
@@ -179,22 +248,26 @@ mod tests {
             "file://",
             "http://localhost:4173/path",
             "http://user@localhost",
+            "http://[::1]:5173",
+            "https://[::1]:5173",
         ] {
             assert!(!origins.allows(refused), "{refused}");
         }
+        assert!(AllowedOrigins::parse("http://[::1]:5173").is_err());
+        assert!(AllowedOrigins::parse("https://[::1]:5173").is_ok());
     }
 
     #[test]
     fn listed_origins_replace_the_default() {
         let origins = AllowedOrigins::parse(
-            " https://Chat.Example.org/ ,https://chat.example.org,http://10.0.0.5:8080",
+            " https://Chat.Example.org/ ,https://chat.example.org,https://pi.tailnet.ts.net:8443",
         )
         .expect("origins");
         assert_eq!(
             origins,
             AllowedOrigins::Listed(vec![
                 "https://chat.example.org".into(),
-                "http://10.0.0.5:8080".into()
+                "https://pi.tailnet.ts.net:8443".into()
             ])
         );
         assert!(origins.allows("https://chat.example.org"));
@@ -221,8 +294,101 @@ mod tests {
             "https://chat example.org",
             "https://chat.example.org:99999",
             "*",
+            "http://10.0.0.5:8080",
+            "http://chat.example.org",
+            "https://chat.example.org,http://100.64.0.1:8080",
+            "http://localhost.evil.example",
         ] {
             assert!(AllowedOrigins::parse(invalid).is_err(), "{invalid}");
         }
+        assert_eq!(
+            AllowedOrigins::parse(
+                "https://chat.example.org,http://localhost:5173,http://127.0.0.1:4173"
+            )
+            .expect("local development origins"),
+            AllowedOrigins::Listed(vec![
+                "https://chat.example.org".into(),
+                "http://localhost:5173".into(),
+                "http://127.0.0.1:4173".into()
+            ])
+        );
+    }
+
+    fn headers_of(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        for (name, value) in pairs {
+            map.insert(*name, HeaderValue::from_static(value));
+        }
+        map
+    }
+
+    #[test]
+    fn websocket_upgrades_accept_native_clients_listed_origins_and_the_same_origin() {
+        let default = HttpPolicy::default();
+        let listed = HttpPolicy {
+            allowed_origins: AllowedOrigins::parse("https://chat.example.org").expect("origins"),
+            ..HttpPolicy::default()
+        };
+        assert!(websocket_origin_allowed(
+            &default,
+            &headers_of(&[("host", "pi.lan")])
+        ));
+        assert!(websocket_origin_allowed(
+            &default,
+            &headers_of(&[
+                ("origin", "http://127.0.0.1:4173"),
+                ("host", "127.0.0.1:8080")
+            ])
+        ));
+        assert!(websocket_origin_allowed(
+            &default,
+            &headers_of(&[
+                ("origin", "https://pi.tailnet.ts.net"),
+                ("host", "pi.tailnet.ts.net")
+            ])
+        ));
+        assert!(websocket_origin_allowed(
+            &default,
+            &headers_of(&[
+                ("origin", "http://tauri.localhost"),
+                ("host", "pi.tailnet.ts.net")
+            ])
+        ));
+        assert!(websocket_origin_allowed(
+            &listed,
+            &headers_of(&[
+                ("origin", "https://chat.example.org"),
+                ("host", "127.0.0.1:8080")
+            ])
+        ));
+        let refused: [[(&'static str, &'static str); 2]; 4] = [
+            [
+                ("origin", "https://evil.example"),
+                ("host", "pi.tailnet.ts.net"),
+            ],
+            [("origin", "null"), ("host", "pi.tailnet.ts.net")],
+            [
+                ("origin", "https://pi.tailnet.ts.net.evil.example"),
+                ("host", "pi.tailnet.ts.net"),
+            ],
+            [
+                ("origin", "https://user@pi.tailnet.ts.net"),
+                ("host", "pi.tailnet.ts.net"),
+            ],
+        ];
+        for pairs in refused {
+            assert!(
+                !websocket_origin_allowed(&default, &headers_of(&pairs)),
+                "{pairs:?}"
+            );
+            assert!(
+                !websocket_origin_allowed(&listed, &headers_of(&pairs)),
+                "{pairs:?}"
+            );
+        }
+        assert!(!websocket_origin_allowed(
+            &default,
+            &headers_of(&[("origin", "https://evil.example")])
+        ));
     }
 }

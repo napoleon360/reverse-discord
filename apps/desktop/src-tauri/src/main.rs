@@ -5,6 +5,8 @@
 
 #[cfg(not(all(windows, feature = "desktop-gui")))]
 mod commands;
+#[cfg(test)]
+mod csp_tests;
 #[cfg(all(windows, feature = "desktop-gui"))]
 mod desktop;
 
@@ -29,7 +31,13 @@ async fn main() {
     };
     let raw_args = args.next().unwrap_or_else(|| "{}".to_string());
     let base_url = std::env::var("RCORD_URL").unwrap_or_else(|_| DEFAULT_URL.to_string());
-    let state = commands::DesktopState::new(&base_url, std::env::var("RCORD_TOKEN").ok());
+    let state = match commands::DesktopState::new(&base_url, std::env::var("RCORD_TOKEN").ok()) {
+        Ok(state) => state,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
 
     let outcome = match commands::parse(&name, &raw_args) {
         Ok(command) => commands::invoke(&state, command).await,

@@ -181,7 +181,6 @@
   let original = "";
   let confirmingDelete = $state(false);
   let reveal = $state<{ source: string; ids: Record<number, boolean> }>({ source: "", ids: {} });
-  let brokenImages = $state<Record<string, boolean>>({});
   let failedMedia = $state<Record<string, string>>({});
   let reactors = $state<Record<string, KnownReactors>>({});
   let hovered = $state<string | null>(null);
@@ -505,9 +504,6 @@
     leaveReaction();
   }
 
-  function markBroken(url: string): void {
-    brokenImages = { ...brokenImages, [url]: true };
-  }
 </script>
 
 {#snippet inline(nodes: InlineNode[])}
@@ -666,32 +662,15 @@
         {#if showPreviews}
           <div class="previews">
             {#each parsed.links as link (link.url)}
-              {#if link.image && !brokenImages[link.url]}
-                <a
-                  class="image-preview"
-                  href={link.url}
-                  target="_blank"
-                  rel="noopener noreferrer nofollow"
-                >
-                  <img
-                    src={link.url}
-                    alt={`Image partagée depuis ${link.host}`}
-                    loading="lazy"
-                    referrerpolicy="no-referrer"
-                    onerror={() => markBroken(link.url)}
-                  />
-                </a>
-              {:else}
-                <a
-                  class="link-preview"
-                  href={link.url}
-                  target="_blank"
-                  rel="noopener noreferrer nofollow"
-                >
-                  <span class="host">{link.host}</span>
-                  <span class="path">{link.path === "" ? link.url : link.path}</span>
-                </a>
-              {/if}
+              <a
+                class="link-preview"
+                href={link.url}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+              >
+                <span class="host">{link.host}</span>
+                <span class="path">{link.path === "" ? link.url : link.path}</span>
+              </a>
             {/each}
           </div>
         {/if}
@@ -1447,13 +1426,6 @@
     align-items: flex-start;
     gap: 6px;
     margin-top: 6px;
-  }
-  .image-preview img {
-    display: block;
-    max-width: min(420px, 100%);
-    max-height: 320px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-lg);
   }
   .link-preview {
     display: flex;

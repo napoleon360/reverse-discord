@@ -6,15 +6,23 @@ pub mod relay;
 pub mod resume;
 pub mod voice_state;
 
+use crate::middleware::security_headers::websocket_origin_allowed;
 use crate::state::AppState;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
 const MAX_FRAME_BYTES: usize = 64 * 1024;
 
-pub async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
+pub async fn ws_handler(
+    ws: WebSocketUpgrade,
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Response {
+    if !websocket_origin_allowed(&state.http, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     match state.ws_connections.clone().try_acquire_owned() {
         Ok(permit) => ws
             .max_message_size(MAX_FRAME_BYTES)

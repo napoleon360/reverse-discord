@@ -28,7 +28,6 @@ export type LinkPreview = {
   url: string;
   host: string;
   path: string;
-  image: boolean;
 };
 
 export type ParsedMessage = {
@@ -113,7 +112,6 @@ const BROADCAST = /@(everyone|here)(?![\p{L}\p{N}_])/uy;
 const USERNAME_RUN = /[\p{L}\p{N}_.-]{2,32}/uy;
 const QUERY_PATTERN = /^[\p{L}\p{N}_.-]{0,32}$/u;
 const WORD_CHARACTER = /[\p{L}\p{N}_]/u;
-const IMAGE_EXTENSION = /\.(png|jpe?g|gif|webp|avif)$/i;
 const TRAILING_PUNCTUATION = /[.,;:!?'")\]]+$/;
 const BROADCAST_NAMES: readonly string[] = ["everyone", "here"];
 const MAX_DEPTH = 6;
@@ -185,7 +183,6 @@ function registerLink(state: ParseState, href: string): void {
     url: href,
     host: parsed.host,
     path: path === "/" ? "" : path,
-    image: IMAGE_EXTENSION.test(parsed.pathname),
   });
 }
 

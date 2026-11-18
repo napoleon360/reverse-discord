@@ -5,7 +5,9 @@ use crate::state::AppState;
 use crate::storage::local_fs;
 use anyhow::Context;
 use rcord_db::repos::retention::ExpiredMessages;
-use rcord_db::repos::{attachments, dms, emojis, instance, retention, sessions, sounds};
+use rcord_db::repos::{
+    attachments, devices, dms, emojis, instance, retention, sessions, sounds, throttle,
+};
 use rcord_db::Db;
 use rcord_proto::admin::{BackupReport, PurgeReport};
 use rcord_proto::ids::UserId;
@@ -377,8 +379,13 @@ async fn remove_strays(
     removed
 }
 
+pub const THROTTLE_KEEP_SECS: i64 = 3_600;
+
 pub async fn sweep(pool: &SqlitePool, config: &Config) -> anyhow::Result<Sweep> {
     let expired_sessions = sessions::purge_expired(pool).await?;
+    let now = now_secs();
+    throttle::purge(pool, now.saturating_sub(THROTTLE_KEEP_SECS)).await?;
+    devices::purge(pool, now).await?;
     let settings = instance::settings(pool).await?;
     let expired = match settings.message_retention_days {
         Some(days) => retention::expire_messages_listed(pool, days).await?,

@@ -16,6 +16,7 @@ use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
+const METRICS_TOKEN: &str = "j15-e2e-metrics-token-0123456789abcdef";
 const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 const OP_DISPATCH: u64 = 0;
 const OP_IDENTIFY: u64 = 2;
@@ -75,7 +76,12 @@ async fn spawn_configured(config: Config) -> TestServer {
     let db = Db::connect(&config.database_url)
         .await
         .expect("in-memory database");
-    let state = AppState::new(db, config);
+    let mut state = AppState::new(db, config);
+    state.http = std::sync::Arc::new(rcord_server::config::HttpPolicy {
+        metrics_token: rcord_server::config::MetricsToken::parse(METRICS_TOKEN)
+            .expect("metrics token"),
+        ..rcord_server::config::HttpPolicy::default()
+    });
     let worker = NEXT_WORKER.fetch_add(1, Ordering::Relaxed);
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
     let app = rcord_server::app::router(state);
@@ -488,6 +494,7 @@ async fn mvp_flow_from_registration_to_realtime_delivery() {
     let metrics = server
         .client
         .get(format!("{}/metrics", server.http))
+        .bearer_auth(METRICS_TOKEN)
         .send()
         .await
         .expect("metrics request")

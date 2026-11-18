@@ -1,7 +1,11 @@
 use super::begin_immediate;
+use rand::RngCore;
 use rcord_proto::ids::UserId;
+use rcord_proto::voice::constant_time_eq;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
+
+pub const BACKUP_SALT_BYTES: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TotpState {
@@ -10,8 +14,28 @@ pub struct TotpState {
     pub last_step: i64,
 }
 
-pub fn backup_code_hash(normalized: &str) -> String {
+pub fn legacy_backup_code_hash(normalized: &str) -> String {
     hex::encode(Sha256::digest(normalized.as_bytes()))
+}
+
+pub fn salted_backup_code_hash(salt: &[u8], normalized: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(salt);
+    digest.update(normalized.as_bytes());
+    hex::encode(digest.finalize())
+}
+
+fn stored_hash_matches(salt: Option<&str>, stored: &str, normalized: &str) -> bool {
+    let candidate = match salt {
+        Some(salt) => match hex::decode(salt) {
+            Ok(salt) if salt.len() == BACKUP_SALT_BYTES => {
+                salted_backup_code_hash(&salt, normalized)
+            }
+            _ => return false,
+        },
+        None => legacy_backup_code_hash(normalized),
+    };
+    constant_time_eq(candidate.as_bytes(), stored.as_bytes())
 }
 
 pub async fn totp_state(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Option<TotpState>> {
@@ -80,13 +104,28 @@ async fn store_backup_codes(
         .execute(&mut **tx)
         .await?;
     for code in backup_codes {
-        sqlx::query("INSERT INTO user_backup_codes (user_id, code_hash) VALUES (?, ?)")
+        let mut salt = [0u8; BACKUP_SALT_BYTES];
+        rand::thread_rng().fill_bytes(&mut salt);
+        sqlx::query("INSERT INTO user_backup_codes (user_id, code_hash, salt) VALUES (?, ?, ?)")
             .bind(id)
-            .bind(backup_code_hash(code))
+            .bind(salted_backup_code_hash(&salt, code))
+            .bind(hex::encode(salt))
             .execute(&mut **tx)
             .await?;
     }
     Ok(())
+}
+
+pub async fn has_outdated_backup_codes(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<bool> {
+    let (outdated,) = sqlx::query_as::<_, (i64,)>(
+        "SELECT EXISTS (
+             SELECT 1 FROM user_backup_codes WHERE user_id = ? AND used = 0 AND salt IS NULL
+         )",
+    )
+    .bind(user_id.as_u64() as i64)
+    .fetch_one(pool)
+    .await?;
+    Ok(outdated != 0)
 }
 
 pub async fn replace_backup_codes(
@@ -156,14 +195,33 @@ pub async fn consume_backup_code(
     user_id: UserId,
     normalized: &str,
 ) -> sqlx::Result<bool> {
+    let id = user_id.as_u64() as i64;
+    let candidates = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT code_hash, salt FROM user_backup_codes
+         WHERE user_id = ? AND used = 0
+           AND EXISTS (SELECT 1 FROM users WHERE id = ? AND totp_enabled = 1)",
+    )
+    .bind(id)
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    let mut matched = None;
+    for (stored, salt) in &candidates {
+        if stored_hash_matches(salt.as_deref(), stored, normalized) {
+            matched = Some(stored.clone());
+        }
+    }
+    let Some(stored) = matched else {
+        return Ok(false);
+    };
     let consumed = sqlx::query(
         "UPDATE user_backup_codes SET used = 1
          WHERE user_id = ? AND code_hash = ? AND used = 0
            AND EXISTS (SELECT 1 FROM users WHERE id = ? AND totp_enabled = 1)",
     )
-    .bind(user_id.as_u64() as i64)
-    .bind(backup_code_hash(normalized))
-    .bind(user_id.as_u64() as i64)
+    .bind(id)
+    .bind(stored)
+    .bind(id)
     .execute(pool)
     .await?;
     Ok(consumed.rows_affected() > 0)

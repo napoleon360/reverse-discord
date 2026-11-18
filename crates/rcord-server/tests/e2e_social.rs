@@ -345,7 +345,6 @@ async fn profiles_are_enriched_updated_and_validated() {
             &alice,
             json!({
                 "display_name": "  Alice L. ",
-                "avatar_url": "https://cdn.example.org/alice.png",
                 "bio": "Bonjour à tous",
                 "custom_status": "En pause"
             }),
@@ -353,10 +352,17 @@ async fn profiles_are_enriched_updated_and_validated() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(updated["display_name"], "Alice L.");
-    assert_eq!(updated["avatar_url"], "https://cdn.example.org/alice.png");
+    assert!(updated["avatar_url"].is_null());
     assert_eq!(updated["bio"], "Bonjour à tous");
     assert_eq!(updated["custom_status"], "En pause");
 
+    let (status, _) = server.get(&format!("/users/{}", alice.id), &bob).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "strangers do not see the profile"
+    );
+    server.befriend(&bob, &alice).await;
     let (status, seen) = server.get(&format!("/users/{}", alice.id), &bob).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(seen, updated);
@@ -383,6 +389,8 @@ async fn profiles_are_enriched_updated_and_validated() {
         json!({ "bio": "é".repeat(191) }),
         json!({ "custom_status": "a".repeat(129) }),
         json!({ "avatar_url": "javascript:alert(1)" }),
+        json!({ "avatar_url": "https://cdn.example.org/alice.png" }),
+        json!({ "banner_url": "https://cdn.example.org/alice-banner.png" }),
         json!({ "display_name": "a".repeat(33) }),
     ] {
         let (status, _) = server.patch("/users/me", &alice, rejected).await;

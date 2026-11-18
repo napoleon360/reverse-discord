@@ -1,4 +1,4 @@
-use crate::middleware::client_ip::TrustedProxies;
+use crate::middleware::client_ip::{ProxySecret, TrustedProxies, PROXY_SECRET_VAR};
 use crate::middleware::security_headers::AllowedOrigins;
 use rcord_common::config::env_or;
 use rcord_proto::voice::constant_time_eq;
@@ -27,6 +27,7 @@ pub const DEFAULT_GATEWAY_HEARTBEAT_MS: u64 = 45_000;
 pub const DEFAULT_GATEWAY_EVENT_BUFFER: usize = 1_024;
 pub const DEFAULT_ATTACHMENT_URL_TTL_SECS: u64 = 3_600;
 pub const DEFAULT_VOICE_CONTROL_ADDR: &str = "127.0.0.1:50001";
+pub const DEFAULT_HTTP_BIND: &str = "127.0.0.1:8080";
 pub const UI_INDEX_FILE: &str = "index.html";
 pub const METRICS_TOKEN_VAR: &str = "RCORD_METRICS_TOKEN";
 
@@ -165,7 +166,8 @@ impl HttpPolicy {
     pub fn from_env() -> anyhow::Result<Self> {
         Ok(Self {
             allowed_origins: AllowedOrigins::parse(&env_or("RCORD_ALLOWED_ORIGINS", ""))?,
-            trusted_proxies: TrustedProxies::parse(&env_or("RCORD_TRUSTED_PROXIES", ""))?,
+            trusted_proxies: TrustedProxies::parse(&env_or("RCORD_TRUSTED_PROXIES", ""))?
+                .with_secret(ProxySecret::parse(&env_or(PROXY_SECRET_VAR, ""))?),
             ui_dir: parse_ui_dir(&env_or("RCORD_UI_DIR", ""))?,
             metrics_token: MetricsToken::parse(&env_or(METRICS_TOKEN_VAR, ""))?,
         })
@@ -211,7 +213,7 @@ pub fn parse_stun_servers(raw: &str) -> anyhow::Result<Vec<String>> {
 
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
-        let http_bind: SocketAddr = env_or("RCORD_HTTP_BIND", "0.0.0.0:8080").parse()?;
+        let http_bind: SocketAddr = env_or("RCORD_HTTP_BIND", DEFAULT_HTTP_BIND).parse()?;
         let data_dir = PathBuf::from(env_or("RCORD_DATA_DIR", "./data"));
         let attachment_dir = PathBuf::from(env_or(
             "RCORD_ATTACHMENT_DIR",
@@ -331,6 +333,13 @@ mod tests {
         ] {
             assert!(parse_voice_control_addr(invalid).is_err(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn the_listener_defaults_to_the_loopback_interface() {
+        let bind: SocketAddr = DEFAULT_HTTP_BIND.parse().expect("default bind");
+        assert!(bind.ip().is_loopback());
+        assert_eq!(bind.port(), 8080);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use axum::extract::State;
 use axum::http::header::AUTHORIZATION;
 use axum::http::HeaderMap;
 use axum::Json;
-use rcord_db::repos::{instance, sessions, users};
+use rcord_db::repos::{devices, instance, sessions, throttle, users};
 use rcord_proto::admin::RegistrationMode;
 use rcord_proto::rest::{LoginRequest, RegisterRequest, SessionResponse, User};
 use std::sync::OnceLock;
@@ -18,8 +18,11 @@ const USERNAME_MIN_CHARS: usize = 2;
 const USERNAME_MAX_CHARS: usize = 32;
 const PASSWORD_MIN_CHARS: usize = 8;
 const PASSWORD_MAX_CHARS: usize = 128;
-const LOGIN_ATTEMPTS: u32 = 10;
-const LOGIN_WINDOW: Duration = Duration::from_secs(300);
+pub const LOGIN_FAILURES: u32 = 10;
+pub const LOGIN_WINDOW_SECS: i64 = 300;
+pub const OPEN_REGISTRATIONS_PER_HOUR: i64 = 30;
+const REGISTRATION_WINDOW_SECS: i64 = 3_600;
+const DEVICE_TOKEN_CHARS: usize = 64;
 const HASH_CONCURRENCY: usize = 2;
 const HASH_QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
 const INVITE_CODE_MAX_CHARS: usize = 64;
@@ -94,7 +97,13 @@ pub async fn register(
     }
     let settings = instance::settings(&state.db.pool).await?;
     let invite_code = match settings.registration_mode {
-        RegistrationMode::Open => None,
+        RegistrationMode::Open => {
+            let recent = users::created_within(&state.db.pool, REGISTRATION_WINDOW_SECS).await?;
+            if recent >= OPEN_REGISTRATIONS_PER_HOUR {
+                return Err(AppError::TooManyRequests);
+            }
+            None
+        }
         RegistrationMode::Closed => return Err(AppError::Forbidden),
         RegistrationMode::InviteOnly => Some(
             body.invite_code
@@ -130,7 +139,35 @@ pub async fn register(
         }
         None => users::insert(&state.db.pool, id, &body.username, &hash).await?,
     }
-    issue_session(&state, User::named(id, body.username), &context).await
+    let device_token = generate_token();
+    devices::remember(
+        &state.db.pool,
+        id,
+        &device_token,
+        AppState::now_secs() as i64,
+    )
+    .await?;
+    issue_session(
+        &state,
+        User::named(id, body.username),
+        &context,
+        Some(device_token),
+    )
+    .await
+}
+
+fn presented_device(raw: Option<&str>) -> Option<&str> {
+    raw.map(str::trim).filter(|token| {
+        token.len() == DEVICE_TOKEN_CHARS && token.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
+}
+
+pub fn untrusted_login_key(username: &str) -> String {
+    format!("login:{}", username.to_lowercase())
+}
+
+pub fn device_login_key(token: &str) -> String {
+    format!("login-device:{}", sessions::token_hash(token))
 }
 
 pub async fn login(
@@ -141,28 +178,45 @@ pub async fn login(
     if !valid_username(&body.username) {
         return Err(AppError::Unauthorized);
     }
-    let key = format!("login:{}", body.username.to_lowercase());
-    state.throttle(&key, LOGIN_ATTEMPTS, LOGIN_WINDOW)?;
-    let found = users::find_by_username(&state.db.pool, &body.username).await?;
+    let pool = &state.db.pool;
+    let now = AppState::now_secs() as i64;
+    let found = users::find_by_username(pool, &body.username).await?;
+    let device = presented_device(body.device_token.as_deref());
+    let trusted = match (device, &found) {
+        (Some(token), Some((user, _))) => devices::owner(pool, token, now).await? == Some(user.id),
+        _ => false,
+    };
+    let key = match device.filter(|_| trusted) {
+        Some(token) => device_login_key(token),
+        None => untrusted_login_key(&body.username),
+    };
+    let locked = throttle::hits(pool, &key, now, LOGIN_WINDOW_SECS).await? >= LOGIN_FAILURES;
     let (user, hash) = match found {
         Some((user, hash)) => (Some(user), hash),
         None => (None, dummy_hash().await?),
     };
     let valid = verify_blocking(body.password, hash).await?;
-    match user {
-        Some(user) if valid => {
-            super::security::require_second_factor(&state, user.id, body.totp_code.as_deref())
-                .await?;
-            let usable = instance::account(&state.db.pool, user.id)
-                .await?
-                .is_some_and(|flags| !flags.is_disabled && !flags.deleted);
-            if !usable {
-                return Err(AppError::Forbidden);
-            }
-            issue_session(&state, user, &context).await
-        }
-        _ => Err(AppError::Unauthorized),
+    let Some(user) = user.filter(|_| valid) else {
+        throttle::record(pool, &key, now, LOGIN_WINDOW_SECS).await?;
+        return Err(if locked {
+            AppError::TooManyRequests
+        } else {
+            AppError::Unauthorized
+        });
+    };
+    super::security::require_second_factor(&state, user.id, body.totp_code.as_deref()).await?;
+    let usable = instance::account(pool, user.id)
+        .await?
+        .is_some_and(|flags| !flags.is_disabled && !flags.deleted);
+    if !usable {
+        return Err(AppError::Forbidden);
     }
+    let device_token = match device.filter(|_| trusted) {
+        Some(token) => token.to_string(),
+        None => generate_token(),
+    };
+    devices::remember(pool, user.id, &device_token, now).await?;
+    issue_session(&state, user, &context, Some(device_token)).await
 }
 
 pub async fn logout(
@@ -180,6 +234,7 @@ async fn issue_session(
     state: &AppState,
     user: User,
     context: &SessionContext,
+    device_token: Option<String>,
 ) -> AppResult<Json<SessionResponse>> {
     let token = generate_token();
     let now = AppState::now_secs() as i64;
@@ -197,7 +252,11 @@ async fn issue_session(
         },
     )
     .await?;
-    Ok(Json(SessionResponse { token, user }))
+    Ok(Json(SessionResponse {
+        token,
+        user,
+        device_token,
+    }))
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {

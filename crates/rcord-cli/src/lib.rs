@@ -194,6 +194,8 @@ pub enum AdminCommand {
         attachment_retention_days: Option<Limit>,
         #[arg(long, value_parser = optional_count)]
         audit_retention_days: Option<Limit>,
+        #[arg(long, value_parser = optional_count)]
+        instance_quota_bytes: Option<Limit>,
     },
 }
 
@@ -469,6 +471,7 @@ async fn administer(
             message_retention_days,
             attachment_retention_days,
             audit_retention_days,
+            instance_quota_bytes,
         } => {
             let db = Db::connect(&config.database_url).await?;
             let patch = InstanceSettingsPatch {
@@ -480,6 +483,7 @@ async fn administer(
                 message_retention_days: message_retention_days.map(Limit::value),
                 attachment_retention_days: attachment_retention_days.map(Limit::value),
                 audit_log_retention_days: audit_retention_days.map(Limit::value),
+                instance_storage_quota_bytes: instance_quota_bytes.map(Limit::value),
             };
             let current = instance::settings(&db.pool).await?;
             if !patch.is_empty() {
@@ -742,16 +746,8 @@ async fn manage_account(
     Ok(())
 }
 
-pub fn gateway_url(base: &str) -> String {
-    let base = base.trim_end_matches('/');
-    let socket = match base.strip_prefix("https://") {
-        Some(rest) => format!("wss://{rest}"),
-        None => match base.strip_prefix("http://") {
-            Some(rest) => format!("ws://{rest}"),
-            None => base.to_string(),
-        },
-    };
-    format!("{socket}/gateway")
+pub fn gateway_url(base: &str) -> anyhow::Result<String> {
+    Ok(rcord_proto::transport::socket_url(base, "/gateway")?)
 }
 
 fn kind_label(kind: ChannelType) -> &'static str {
@@ -767,7 +763,7 @@ fn is_fatal(error: &anyhow::Error) -> bool {
 }
 
 async fn listen(url: &str, token: String, out: &mut dyn Write) -> anyhow::Result<()> {
-    let client = GatewayClient::new(gateway_url(url), token);
+    let client = GatewayClient::new(gateway_url(url)?, token)?;
     let state = Arc::new(Mutex::new(ClientState::default()));
     loop {
         let outcome = client
@@ -790,7 +786,7 @@ async fn listen(url: &str, token: String, out: &mut dyn Write) -> anyhow::Result
 }
 
 pub async fn execute(cli: Cli, config: Option<Config>, out: &mut dyn Write) -> anyhow::Result<()> {
-    let mut api = RestClient::new(cli.url.clone());
+    let mut api = RestClient::new(cli.url.clone())?;
     match cli.command {
         Commands::Register { username, password } => {
             let session = api.register(&username, &password).await?;
@@ -967,13 +963,15 @@ mod tests {
     #[test]
     fn derives_the_gateway_url_from_the_rest_url() {
         assert_eq!(
-            gateway_url("http://127.0.0.1:8080"),
-            "ws://127.0.0.1:8080/gateway"
+            gateway_url("http://127.0.0.1:8080").ok().as_deref(),
+            Some("ws://127.0.0.1:8080/gateway")
         );
         assert_eq!(
-            gateway_url("https://chat.example.org/"),
-            "wss://chat.example.org/gateway"
+            gateway_url("https://chat.example.org/").ok().as_deref(),
+            Some("wss://chat.example.org/gateway")
         );
+        assert!(gateway_url("http://chat.example.org").is_err());
+        assert!(gateway_url("http://192.168.1.20:8080").is_err());
     }
 
     #[test]
@@ -1071,6 +1069,8 @@ mod tests {
             "365",
             "--audit-retention-days",
             "none",
+            "--instance-quota-bytes",
+            "1073741824",
         ])
         .map(|cli| cli.command);
         assert!(matches!(
@@ -1085,6 +1085,7 @@ mod tests {
                     message_retention_days: Some(Limit::Count(365)),
                     attachment_retention_days: None,
                     audit_retention_days: Some(Limit::Unlimited),
+                    instance_quota_bytes: Some(Limit::Count(1_073_741_824)),
                 }
             })
         ));

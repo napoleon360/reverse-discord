@@ -1,0 +1,51 @@
+const CONFIG: &str = include_str!("../tauri.conf.json");
+const LOCAL_SOURCES: [&str; 4] = [
+    "http://localhost:*",
+    "http://127.0.0.1:*",
+    "ws://localhost:*",
+    "ws://127.0.0.1:*",
+];
+const INTERNAL_SOURCES: [&str; 2] = ["ipc:", "http://ipc.localhost"];
+
+fn directive(policy: &str, name: &str) -> Vec<String> {
+    policy
+        .split(';')
+        .map(str::trim)
+        .find_map(|entry| entry.strip_prefix(name))
+        .map(|sources| sources.split_whitespace().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+fn window_policy() -> String {
+    let config: serde_json::Value = serde_json::from_str(CONFIG).expect("tauri.conf.json");
+    config["app"]["security"]["csp"]
+        .as_str()
+        .expect("window content security policy")
+        .to_string()
+}
+
+#[test]
+fn the_window_reaches_servers_over_tls_or_on_this_machine_only() {
+    let policy = window_policy();
+    for name in ["connect-src", "img-src", "media-src"] {
+        let sources = directive(&policy, name);
+        assert!(!sources.is_empty(), "{name}");
+        for source in &sources {
+            let clear = source == "http:" || source == "ws:";
+            let local_or_internal = LOCAL_SOURCES.contains(&source.as_str())
+                || INTERNAL_SOURCES.contains(&source.as_str());
+            assert!(!clear, "{name} allows every {source} address");
+            assert!(
+                !(source.starts_with("http://") || source.starts_with("ws://"))
+                    || local_or_internal,
+                "{name} allows {source} in clear"
+            );
+        }
+    }
+    let connect = directive(&policy, "connect-src");
+    for needed in ["https:", "wss:", "ws://127.0.0.1:*", "http://127.0.0.1:*"] {
+        assert!(connect.iter().any(|source| source == needed), "{needed}");
+    }
+    assert_eq!(directive(&policy, "script-src"), ["'self'"]);
+    assert_eq!(directive(&policy, "object-src"), ["'none'"]);
+}
