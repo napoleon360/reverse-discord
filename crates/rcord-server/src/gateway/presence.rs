@@ -70,6 +70,18 @@ pub fn connected_count() -> usize {
         .count()
 }
 
+pub fn online_count(users: &[UserId]) -> usize {
+    let table = presences();
+    users
+        .iter()
+        .filter(|user_id| {
+            table.get(user_id).is_some_and(|presence| {
+                presence.connections > 0 && presence.status != PresenceStatus::Offline
+            })
+        })
+        .count()
+}
+
 pub fn visible(user_id: UserId) -> PresenceStatus {
     match presences().get(&user_id) {
         Some(presence) if presence.connections > 0 => presence.status,
@@ -210,6 +222,9 @@ mod tests {
                 (away.as_u64(), PresenceStatus::Idle),
             ]
         );
+        assert_eq!(online_count(&[online, away, hidden, absent, gone]), 2);
+        assert_eq!(online_count(&[hidden, absent]), 0);
+        assert_eq!(online_count(&[]), 0);
         for user in [online, away, hidden] {
             disconnect(user);
         }

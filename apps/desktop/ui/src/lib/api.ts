@@ -241,6 +241,22 @@ export type Message = {
 
 export type Invite = { code: string; guild_id: Id };
 
+export type InviteAcceptance = { code: string; guild_id: Id; guild?: Guild; joined?: boolean };
+
+export type InvitePreview = {
+  code: string;
+  guild_id: Id;
+  guild_name: string;
+  guild_icon_url: string | null;
+  guild_banner_url: string | null;
+  member_count: number;
+  online_count: number;
+  inviter_name: string | null;
+  expires_at: number | null;
+  max_uses: number | null;
+  uses: number;
+};
+
 export type VoiceServer = {
   guild_id: Id | null;
   channel_id: Id;
@@ -911,8 +927,12 @@ export function createInvite(
   });
 }
 
-export function joinInvite(code: string): Promise<Invite> {
-  return request<Invite>("POST", `/invites/${encodeURIComponent(code.trim())}`);
+export function previewInvite(code: string): Promise<InvitePreview> {
+  return request<InvitePreview>("GET", `/invites/${encodeURIComponent(code)}`, undefined, false);
+}
+
+export function joinInvite(code: string): Promise<InviteAcceptance> {
+  return request<InviteAcceptance>("POST", `/invites/${encodeURIComponent(code.trim())}`);
 }
 
 export function listMessages(

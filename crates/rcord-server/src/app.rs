@@ -6,7 +6,7 @@ use crate::maintenance;
 use crate::metrics;
 use crate::middleware;
 use crate::state::AppState;
-use axum::extract::Request;
+use axum::extract::{Path as RoutePath, Request, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode, Uri};
 use axum::middleware::Next;
@@ -15,6 +15,7 @@ use axum::routing::get;
 use axum::Router;
 use rcord_db::Db;
 use rcord_proto::relay::RELAY_PATH;
+use rcord_proto::rest::InvitePreview;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -153,18 +154,72 @@ pub const UI_STATIC_FILES: [(&str, &str, &str); 4] = [
 ];
 pub const UI_SAME_ORIGIN_META: &str = "<meta name=\"rcord-api\" content=\"same-origin\" />";
 
-pub fn same_origin_page(page: &str) -> String {
+pub const INVITE_PAGE_ROUTE: &str = "/invite/{code}";
+const INVITE_FALLBACK_TITLE: &str = "Invitation rcord";
+const INVITE_FALLBACK_DESCRIPTION: &str = "Cette invitation est invalide ou a expiré.";
+
+pub fn page_with_head(page: &str, tags: &str) -> String {
     match page.find("</head>") {
-        Some(at) => format!("{}{UI_SAME_ORIGIN_META}{}", &page[..at], &page[at..]),
-        None => format!("{UI_SAME_ORIGIN_META}{page}"),
+        Some(at) => format!("{}{tags}{}", &page[..at], &page[at..]),
+        None => format!("{tags}{page}"),
     }
 }
 
-async fn ui_index(index: &Path) -> Response {
+pub fn same_origin_page(page: &str) -> String {
+    page_with_head(page, UI_SAME_ORIGIN_META)
+}
+
+pub fn escape_attribute(raw: &str) -> String {
+    let mut escaped = String::with_capacity(raw.len());
+    for character in raw.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            other if other.is_control() => escaped.push(' '),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
+fn counted(count: i64, singular: &str) -> String {
+    if count > 1 {
+        format!("{count} {singular}s")
+    } else {
+        format!("{count} {singular}")
+    }
+}
+
+pub fn invite_meta(preview: Option<&InvitePreview>) -> String {
+    let (title, description) = match preview {
+        Some(preview) => (
+            format!("Rejoindre {} sur rcord", preview.guild_name),
+            format!(
+                "{} · {} en ligne",
+                counted(preview.member_count, "membre"),
+                preview.online_count
+            ),
+        ),
+        None => (
+            INVITE_FALLBACK_TITLE.to_string(),
+            INVITE_FALLBACK_DESCRIPTION.to_string(),
+        ),
+    };
+    format!(
+        "<meta property=\"og:type\" content=\"website\" /><meta property=\"og:site_name\" content=\"rcord\" /><meta property=\"og:title\" content=\"{}\" /><meta property=\"og:description\" content=\"{}\" />",
+        escape_attribute(&title),
+        escape_attribute(&description)
+    )
+}
+
+async fn ui_index(index: &Path, head: &str) -> Response {
     match tokio::fs::read_to_string(index).await {
         Ok(page) => (
             [(CACHE_CONTROL, HeaderValue::from_static("no-cache"))],
-            Html(same_origin_page(&page)),
+            Html(page_with_head(&same_origin_page(&page), head)),
         )
             .into_response(),
         Err(error) => {
@@ -197,6 +252,28 @@ async fn ui_headers(request: Request, next: Next) -> Response {
     response
 }
 
+async fn invite_page(
+    State(state): State<AppState>,
+    RoutePath(code): RoutePath<String>,
+    request: Request,
+) -> Response {
+    let Some(directory) = state.http.ui_dir.clone() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let index = directory.join(UI_INDEX_FILE);
+    if !middleware::rate_limit::invite_page_admitted(&state, &request) {
+        return ui_index(&index, "").await;
+    }
+    let preview = match api::invites::usable_preview(&state, &code).await {
+        Ok(preview) => preview,
+        Err(error) => {
+            warn!(%error, "invite preview unavailable for the invitation page");
+            None
+        }
+    };
+    ui_index(&index, &invite_meta(preview.as_ref())).await
+}
+
 fn ui_routes(directory: PathBuf) -> Router {
     let index = directory.join(UI_INDEX_FILE);
     let page = move |uri: Uri| {
@@ -205,7 +282,7 @@ fn ui_routes(directory: PathBuf) -> Router {
             if uri.path().starts_with("/api/") {
                 return StatusCode::NOT_FOUND.into_response();
             }
-            ui_index(&index).await
+            ui_index(&index, "").await
         }
     };
     let mut router = Router::new()
@@ -231,7 +308,7 @@ fn ui_routes(directory: PathBuf) -> Router {
 
 pub fn router(state: AppState) -> Router {
     let http = Arc::clone(&state.http);
-    let served = Router::new()
+    let mut routes = Router::new()
         .route("/health", get(health))
         .route("/metrics", get(metrics::handler))
         .route("/gateway", get(gateway::ws_handler))
@@ -239,8 +316,14 @@ pub fn router(state: AppState) -> Router {
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             middleware::rate_limit::limit_requests,
-        ))
-        .with_state(state);
+        ));
+    if http.ui_dir.is_some() {
+        routes = routes.route(
+            INVITE_PAGE_ROUTE,
+            get(invite_page).layer(axum::middleware::from_fn(ui_headers)),
+        );
+    }
+    let served = routes.with_state(state);
     let served = match http.ui_dir.clone() {
         Some(directory) => served.fallback_service(ui_routes(directory)),
         None => served,
@@ -282,6 +365,48 @@ mod tests {
     }
 
     #[test]
+    fn invitation_pages_carry_escaped_open_graph_tags() {
+        let preview = InvitePreview {
+            code: "0123456789abcdef".into(),
+            guild_id: rcord_proto::ids::GuildId::from_u64(9),
+            guild_name: "Les <amis> & \"co\" d'ici".into(),
+            guild_icon_url: None,
+            guild_banner_url: None,
+            member_count: 12,
+            online_count: 3,
+            inviter_name: Some("alice".into()),
+            expires_at: None,
+            max_uses: None,
+            uses: 0,
+        };
+        let tags = invite_meta(Some(&preview));
+        assert!(tags.contains(
+            "<meta property=\"og:title\" content=\"Rejoindre Les &lt;amis&gt; &amp; &quot;co&quot; d&#39;ici sur rcord\" />"
+        ));
+        assert!(tags
+            .contains("<meta property=\"og:description\" content=\"12 membres · 3 en ligne\" />"));
+        assert_eq!(tags.matches('<').count(), 4);
+        let alone = InvitePreview {
+            member_count: 1,
+            online_count: 0,
+            ..preview
+        };
+        assert!(invite_meta(Some(&alone)).contains("content=\"1 membre · 0 en ligne\""));
+        let unknown = invite_meta(None);
+        assert!(unknown.contains("content=\"Invitation rcord\""));
+        assert!(unknown.contains("invalide ou a expiré"));
+        assert_eq!(escape_attribute("a\nb\u{0}c"), "a b c");
+        let page = page_with_head(
+            &same_origin_page("<html><head><title>rcord</title></head><body></body></html>"),
+            &unknown,
+        );
+        let head_end = page.find("</head>").expect("head");
+        assert!(page.find("og:title").expect("tag") < head_end);
+        assert!(page.find("rcord-api").expect("meta") < head_end);
+        assert!(page_with_head("<body></body>", "<meta />").starts_with("<meta />"));
+    }
+
+    #[test]
     fn the_interface_loads_no_third_party_resource_and_caddy_serves_the_same_policy() {
         assert!(!UI_CONTENT_POLICY.contains("https:"));
         assert!(!UI_CONTENT_POLICY.contains("http:"));
@@ -291,6 +416,8 @@ mod tests {
         assert!(caddyfile.contains("protocols tls1.3"));
         assert!(caddyfile.contains("Strict-Transport-Security \"max-age=31536000\""));
         assert!(caddyfile.contains("redir https://{host}{uri} 308"));
+        assert!(caddyfile.contains("@invite path /invite/*"));
+        assert!(caddyfile.contains("rewrite @invite /index.html"));
         assert!(caddyfile.contains(&format!(
             "header_up {} {{$RCORD_PROXY_SECRET}}",
             crate::middleware::client_ip::PROXY_SECRET_HEADER

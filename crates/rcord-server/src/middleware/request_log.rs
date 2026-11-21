@@ -5,7 +5,7 @@ use axum::response::Response;
 use tracing::{info, Span};
 
 pub const REDACTED: &str = "[REDACTED]";
-const SECRET_AFTER: [&str; 1] = ["invites"];
+const SECRET_AFTER: [&str; 2] = ["invites", "invite"];
 
 pub fn redacted_path(uri: &Uri) -> String {
     let mut previous = "";
@@ -72,6 +72,8 @@ mod tests {
             redact("/api/v1/guilds/12/invites"),
             "/api/v1/guilds/12/invites"
         );
+        assert_eq!(redact("/invite/k3yC0de"), "/invite/[REDACTED]");
+        assert_eq!(redact("/invite/"), "/invite/");
         assert_eq!(
             redact("/api/v1/admin/invites/abcdef"),
             "/api/v1/admin/invites/[REDACTED]"

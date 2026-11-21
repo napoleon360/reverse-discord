@@ -75,6 +75,7 @@ import type { AudioPrefs, AudioPrefsPatch, InputMode } from "./audioPrefs";
 import { compactCode, compareIds, displayName, formatBytes, latestId } from "./format";
 import { GatewayConnection } from "./gateway";
 import type { GatewayStatus } from "./gateway";
+import { PENDING_INVITE_KEY, inviteCodeFrom, invitePathCode, isInviteCode } from "./invites";
 import { customToken, findCustom, usableEmojis } from "./emoji";
 import { plainExcerpt, readableText, tokenizeEmojis, tokenizeMentions } from "./markdown";
 import type {
@@ -308,6 +309,12 @@ export type HomeView = "friends" | "saved";
 export type ProfileCard = { userId: Id; x: number; y: number };
 
 export type InviteOptions = { maxUses?: number; ttlSecs?: number };
+
+export type InviteLanding = { code: string; stage: "card" | "login" | "joining"; error: string | null };
+
+export type InviteOutcome =
+  | { ok: true; guildId: Id }
+  | { ok: false; invalid: boolean; error: string };
 
 export type ReadMark = {
   guildId: Id | null;
@@ -545,6 +552,7 @@ const AUDIT_PAGE = 50;
 const TIMER_MAX_MS = 2_147_483_647;
 const TIMEOUT_GRACE_MS = 250;
 const SESSION_EXPIRED = "Session expirée, reconnectez-vous";
+const INVITE_INVALID = "Invitation invalide ou expirée";
 const STATUS_MESSAGES: Readonly<Record<number, string>> = {
   403: "Action refusée : vous n'avez pas la permission nécessaire",
   404: "Élément introuvable",
@@ -3308,7 +3316,7 @@ export async function run<T>(task: () => Promise<T>): Promise<T | undefined> {
   }
 }
 
-async function attempt<T>(
+export async function attempt<T>(
   task: () => Promise<T>,
   overrides: Partial<Record<number, string>> = {},
 ): Promise<Attempt<T>> {
@@ -4766,7 +4774,13 @@ async function startSession(token: string, user: User): Promise<void> {
     .catch(() => undefined);
   const loading = Promise.all([loadGuilds(), loadSocial()]);
   pendingReload = loading.catch(() => undefined);
-  await loading;
+  try {
+    await loading;
+  } finally {
+    if (get(inviteLanding)?.stage === "login") {
+      await confirmInvite();
+    }
+  }
 }
 
 function applyAccount(account: Account): void {
@@ -5006,20 +5020,120 @@ export async function addGuild(name: string): Promise<boolean> {
   return outcome === true;
 }
 
-export async function acceptInvite(code: string): Promise<boolean> {
-  const outcome = await run(async () => {
-    const invite = await api.joinInvite(code).catch((failure: unknown) => {
-      if (failure instanceof api.ApiError && (failure.status === 404 || failure.status === 410)) {
-        throw new Error("Invitation introuvable ou expirée");
+function pendingInvite(): InviteLanding | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  const visited = invitePathCode(window.location.pathname);
+  if (visited !== null) {
+    return { code: visited, stage: "card", error: null };
+  }
+  let held: string | null;
+  try {
+    held = sessionStorage.getItem(PENDING_INVITE_KEY);
+  } catch {
+    held = null;
+  }
+  return held !== null && isInviteCode(held) ? { code: held, stage: "login", error: null } : null;
+}
+
+export const inviteLanding = writable<InviteLanding | null>(pendingInvite());
+
+function holdInvite(code: string | null): void {
+  try {
+    if (code === null) {
+      sessionStorage.removeItem(PENDING_INVITE_KEY);
+    } else {
+      sessionStorage.setItem(PENDING_INVITE_KEY, code);
+    }
+  } catch {
+    return;
+  }
+}
+
+export function openInviteLanding(code: string): void {
+  if (isInviteCode(code)) {
+    inviteLanding.set({ code, stage: "card", error: null });
+  }
+}
+
+export function closeInviteLanding(): void {
+  holdInvite(null);
+  if (invitePathCode(window.location.pathname) !== null) {
+    window.history.replaceState(null, "", "/");
+  }
+  inviteLanding.set(null);
+}
+
+export function requestInviteLogin(): void {
+  const current = get(inviteLanding);
+  if (current !== null) {
+    holdInvite(current.code);
+    inviteLanding.set({ ...current, stage: "login", error: null });
+  }
+}
+
+export function showInviteCard(): void {
+  inviteLanding.update((current) => (current === null ? null : { ...current, stage: "card" }));
+}
+
+export async function redeemInvite(input: string): Promise<InviteOutcome> {
+  const code = inviteCodeFrom(input);
+  if (code === null) {
+    return { ok: false, invalid: true, error: INVITE_INVALID };
+  }
+  try {
+    const accepted = await api.joinInvite(code);
+    const joined = accepted.guild;
+    const guilds = joined === undefined ? await api.listGuilds() : null;
+    app.update((state) => {
+      if (guilds !== null) {
+        return { ...state, guilds };
       }
-      throw failure;
+      return joined === undefined || state.guilds.some((guild) => guild.id === joined.id)
+        ? state
+        : { ...state, guilds: [...state.guilds, joined] };
     });
-    const guilds = await api.listGuilds();
-    app.update((state) => ({ ...state, guilds }));
-    await openGuild(invite.guild_id);
-    return true;
-  });
-  return outcome === true;
+    await openGuild(accepted.guild_id);
+    return { ok: true, guildId: accepted.guild_id };
+  } catch (failure) {
+    if (sessionExpired(failure)) {
+      return { ok: false, invalid: false, error: SESSION_EXPIRED };
+    }
+    if (failure instanceof api.ApiError && (failure.status === 404 || failure.status === 410)) {
+      return { ok: false, invalid: true, error: INVITE_INVALID };
+    }
+    if (failure instanceof api.ApiError && failure.status === 403) {
+      return { ok: false, invalid: false, error: "Vous ne pouvez pas rejoindre ce serveur" };
+    }
+    return { ok: false, invalid: false, error: describe(failure) };
+  }
+}
+
+export async function acceptInvite(input: string): Promise<boolean> {
+  const outcome = await redeemInvite(input);
+  if (!outcome.ok) {
+    app.update((state) => (state.user === null ? state : { ...state, error: outcome.error }));
+  }
+  return outcome.ok;
+}
+
+export async function confirmInvite(): Promise<void> {
+  const current = get(inviteLanding);
+  if (current === null || current.stage === "joining" || get(app).user === null) {
+    return;
+  }
+  inviteLanding.set({ ...current, stage: "joining", error: null });
+  const outcome = await redeemInvite(current.code);
+  if (get(inviteLanding)?.code !== current.code) {
+    return;
+  }
+  if (outcome.ok) {
+    closeInviteLanding();
+    return;
+  }
+  holdInvite(null);
+  inviteLanding.set({ code: current.code, stage: "card", error: outcome.error });
 }
 
 export async function selectGuild(guildId: Id): Promise<void> {

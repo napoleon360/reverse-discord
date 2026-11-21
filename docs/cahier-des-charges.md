@@ -146,7 +146,7 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | --- | --- | --- | --- |
 | F-SRV-01 | Créer un serveur, qui reçoit un salon texte et un salon vocal par défaut. | P1 | Fait |
 | F-SRV-02 | Modifier le nom et l’icône ; supprimer le serveur ; transférer la propriété. | P1 | Fait (l’icône est une URL saisie) |
-| F-SRV-03 | Invitations à durée et nombre d’usages limités ; liste et révocation des invitations. | P1 | Fait |
+| F-SRV-03 | Invitations à durée et nombre d’usages limités ; liste et révocation des invitations. | P1 | Fait (J17 : vrais liens `<origine>/invite/<code>`, aperçu public `GET /api/v1/invites/{code}` limité par adresse, acceptation idempotente qui renvoie la guilde, page d’invitation avec carte, fenêtre « Inviter des amis », cartes dans les messages, liens `rcord://` de l’application de bureau ; vérifié par `e2e_invites` et dans Chrome, l’association `rcord://` seulement compilée) |
 | F-SRV-04 | Quitter un serveur. | P1 | Fait |
 | F-SRV-05 | Liste des membres avec rôles et présence, regroupés par rôle affiché séparément. | P1 | Fait |
 | F-SRV-06 | Surnom propre au serveur. | P2 | À faire |

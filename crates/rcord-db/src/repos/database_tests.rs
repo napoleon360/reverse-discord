@@ -694,12 +694,44 @@ async fn invites_are_listed_while_usable_and_can_be_revoked() {
         .expect("other guild")
         .is_empty());
 
+    let usable = invites::find_usable(&pool, "limitee")
+        .await
+        .expect("usable lookup")
+        .expect("usable invite");
+    assert_eq!(usable, limited);
+    for code in ["expiree", "inconnue"] {
+        assert!(
+            invites::find_usable(&pool, code)
+                .await
+                .expect("unusable lookup")
+                .is_none(),
+            "{code}"
+        );
+    }
+    assert!(!guilds::member_ids(&pool, GUILD)
+        .await
+        .expect("members")
+        .contains(&STRANGER));
+
     let first = invites::redeem(&pool, "limitee", STRANGER)
         .await
         .expect("redeem")
         .expect("usable invite");
     assert!(first.joined);
     assert_eq!(first.invite.guild_id, GUILD);
+    assert!(invites::find_usable(&pool, "limitee")
+        .await
+        .expect("exhausted lookup")
+        .is_none());
+    assert!(guilds::member_ids(&pool, GUILD)
+        .await
+        .expect("members")
+        .contains(&STRANGER));
+    assert!(guilds::member_ids(&pool, OTHER_GUILD)
+        .await
+        .expect("other members")
+        .iter()
+        .all(|member| *member != STRANGER));
     assert!(invites::redeem(&pool, "limitee", OWNER)
         .await
         .expect("exhausted invite")

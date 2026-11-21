@@ -49,3 +49,11 @@ export function onTray(handler: (action: TrayAction) => void): Promise<Unlisten>
 export function onNotificationOpen(handler: (tag: string) => void): Promise<Unlisten> {
   return listen<string>("rcord:notification", (event) => handler(event.payload));
 }
+
+export function takePendingInvite(): Promise<string | null> {
+  return invoke("pending_invite");
+}
+
+export function onInvite(handler: () => void): Promise<Unlisten> {
+  return listen("rcord:invite", () => handler());
+}

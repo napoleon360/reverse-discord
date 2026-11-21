@@ -57,9 +57,9 @@ L’avatar peut aussi être envoyé comme fichier : Paramètres utilisateur, sec
 Le rail de gauche liste vos serveurs ; une pilule à gauche de l’icône marque le serveur ouvert. Le premier bouton (« Accueil : amis et messages privés ») ouvre l’accueil ; le bouton `+` (« Créer ou rejoindre un serveur ») ouvre deux formulaires :
 
 - « Nom du serveur » puis « Créer » : le serveur reçoit un salon texte et un salon vocal ; vous en êtes propriétaire ;
-- « Code » puis « Rejoindre » : rejoindre un serveur avec un code d’invitation.
+- « Rejoindre un serveur » : collez un lien d’invitation complet (`https://pi.tailnet.ts.net/invite/0123456789abcdef`, avec ou sans `https://`, ou `rcord://invite/…`) ou le code seul, puis « Rejoindre ».
 
-Depuis J16, l’en-tête de la colonne des salons est le nom du serveur suivi d’une flèche, avec à droite l’icône « Inviter sur le serveur » (elle crée aussitôt un code sans limite et l’affiche dans un encadré « Invitation », avec « Copier » et « Masquer »). Un clic sur le nom ouvre le menu du serveur, la flèche se retourne :
+Depuis J16, l’en-tête de la colonne des salons est le nom du serveur suivi d’une flèche, avec à droite l’icône « Inviter sur le serveur ». Un clic sur le nom ouvre le menu du serveur, la flèche se retourne :
 
 - « Inviter sur le serveur », « Paramètres du serveur », et, avec « Gérer les salons », « Créer un salon » et « Créer une catégorie » ;
 - « Paramètres de notifications » (notifications du serveur, section 9) et « Paramètres de confidentialité » (section « Sécurité & Confidentialité » des paramètres utilisateur) ;
@@ -77,11 +77,25 @@ Sections « Vue d’ensemble », « Invitations » et « Supprimer le serveur »
 
 Les sections « Bannissements », « Journal d’audit » et « Signalements » n’apparaissent qu’aux membres qui en ont le droit (section 13).
 
+### Inviter des amis (J17)
+
+« Inviter sur le serveur » (icône de l’en-tête ou menu du serveur) et l’icône « Inviter » d’un salon ouvrent la fenêtre « Inviter des amis sur <Serveur> » :
+
+- en haut, « Rechercher des amis » filtre la liste de vos amis et de vos conversations privées (sans tenir compte des majuscules ni des accents). Vos amis déjà membres du serveur et les personnes que vous avez bloquées n’y figurent pas. « Inviter » envoie aussitôt le lien dans la conversation privée (créée au besoin) et devient « Envoyé » ;
+- en bas, « Ou envoyez un lien d’invitation à un ami » : le lien complet, par exemple `https://pi.tailnet.ts.net/invite/0123456789abcdef`, et « Copier », qui affiche « Copié » un instant. Si le navigateur refuse la copie, le lien est sélectionné : utilisez Ctrl+C ;
+- « Modifier le lien d’invitation » : « Expire après » (30 minutes, 1 heure, 6 heures, 12 heures, 1 jour, 7 jours, Jamais) et « Nombre maximum d’utilisations » (Illimité, 1, 5, 10, 25, 50, 100), puis « Générer un nouveau lien ». L’ancien lien reste valable jusqu’à son échéance ; révoquez-le dans les paramètres du serveur, section « Invitations », s’il ne doit plus servir.
+
+Par défaut le lien expire dans 7 jours, sans limite d’utilisations. Rouvrir la fenêtre redonne le même lien tant qu’il lui reste plus de la moitié de sa durée : aucun lien n’est créé pour rien.
+
+Un lien d’invitation ouvert dans un navigateur affiche une carte : icône et bannière du serveur, « Vous avez été invité à rejoindre » suivi du nom, « Invitation de » suivi du nom de qui vous invite, puis « X en ligne » et « Y membres ». Connecté, cliquez sur « Accepter l’invitation » (ou « Non merci »). Déconnecté, cliquez sur « Se connecter / Créer un compte pour rejoindre » : l’écran de connexion s’affiche, et dès que vous êtes connecté ou inscrit, vous arrivez sur le serveur. Un lien inconnu, expiré ou épuisé affiche « Invitation invalide ou expirée ». Qui détient le lien voit le nom du serveur, ses images et ces deux compteurs sans avoir de compte : ne le publiez pas.
+
+Dans un salon ou une conversation privée, un message qui contient un lien d’invitation vers votre serveur (ou `rcord://invite/<code>`) affiche sous le texte une carte : icône, nom, compteurs, et un bouton vert « Rejoindre » qui vous fait entrer et ouvre le serveur. Si vous en êtes déjà membre, le bouton, gris, dit « Rejoint » et ouvre le serveur. Un lien qui ne marche plus affiche « Invitation invalide / expirée ». Trois cartes au plus par message ; un lien placé dans du code ou sous un spoiler n’en affiche pas.
+
 ## 4. Salons et catégories
 
 Un serveur contient des salons textuels (icône `#`), des salons vocaux (icône de haut-parleur) et des catégories qui les regroupent. Avec la permission « Gérer les salons », le `+` d’un en-tête de section (« Créer un salon ») ouvre la fenêtre « Nouveau salon » : « Type » « Textuel », « Vocal » ou « Catégorie », « Nom », « Catégorie » de rattachement (le `+` d’une catégorie la choisit d’avance), puis « Créer le salon » ou « Créer la catégorie ».
 
-Au survol d’un salon (ou quand il a le focus au clavier) apparaissent deux icônes : « Inviter » (crée un code d’invitation du serveur) et, avec « Gérer les salons », « Modifier le salon ». Un petit cadenas sur l’icône d’un salon signale un salon privé : le rôle de base s’y voit refuser « Voir les salons ». L’icône « Modifier » d’un salon ou d’une catégorie permet de le renommer, de le ranger dans une catégorie (« Aucune » pour l’en sortir), de le déplacer par « Monter » et « Descendre » (pas de glisser-déposer), et de le supprimer (« Supprimer », puis un second clic pour confirmer). Supprimer un salon supprime définitivement ses messages et ses fichiers ; supprimer une catégorie garde ses salons, sans catégorie.
+Au survol d’un salon (ou quand il a le focus au clavier) apparaissent deux icônes : « Inviter » (ouvre la fenêtre « Inviter des amis », voir la section 3 : l’invitation vaut pour tout le serveur) et, avec « Gérer les salons », « Modifier le salon ». Un petit cadenas sur l’icône d’un salon signale un salon privé : le rôle de base s’y voit refuser « Voir les salons ». L’icône « Modifier » d’un salon ou d’une catégorie permet de le renommer, de le ranger dans une catégorie (« Aucune » pour l’en sortir), de le déplacer par « Monter » et « Descendre » (pas de glisser-déposer), et de le supprimer (« Supprimer », puis un second clic pour confirmer). Supprimer un salon supprime définitivement ses messages et ses fichiers ; supprimer une catégorie garde ses salons, sans catégorie.
 
 ## 5. Rôles et permissions
 
@@ -321,6 +335,10 @@ Pour désinstaller : « Paramètres », « Applications installées », rcord, �
 Au premier appel, WebView2 peut demander l’autorisation d’utiliser le micro (puis la caméra) : acceptez. « Partager l’écran » ouvre le sélecteur d’écran ou de fenêtre de WebView2. Un lien dans un message s’ouvre dans votre navigateur habituel ; la fenêtre de rcord ne le suit jamais.
 
 `rcord.exe` seul marche aussi sans installation (WebView2 requis). Windows n’affiche les notifications de rcord de façon fiable qu’une fois l’application installée, car elles s’appuient sur le raccourci du menu Démarrer.
+
+### Liens `rcord://` (J17)
+
+L’installateur associe les liens `rcord://` à l’application, pour votre compte Windows seulement (clés `HKCU\Software\Classes\rcord`, sans droit d’administrateur) ; la désinstallation retire l’association. Un lien `rcord://invite/<code>` ouvert depuis un navigateur, un courriel ou « Exécuter » lance rcord, ou ramène la fenêtre déjà ouverte, et affiche la carte de l’invitation : il reste à cliquer sur « Accepter l’invitation ». Le code est cherché sur le serveur dont l’adresse est mémorisée dans l’application. `rcord.exe` lancé sans installation ne crée pas l’association. Tout autre lien `rcord://` est ignoré.
 
 ### Adresse du serveur
 

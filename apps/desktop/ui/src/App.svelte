@@ -6,11 +6,13 @@
   import {
     app,
     clearError,
+    closeInviteLanding,
     closeOverwriteEditor,
     closePins,
     closeProfile,
     closeSearch,
     dmTitle,
+    inviteLanding,
     jumpToMessage,
     loadInstance,
     openOverwriteEditor,
@@ -20,6 +22,7 @@
     runSearch,
     scopeMuted,
     searchMore,
+    showInviteCard,
   } from "./lib/store";
   import { voiceJoining } from "./lib/voiceDock";
   import CallBanner from "./components/CallBanner.svelte";
@@ -70,6 +73,7 @@
   let query = $state("");
   let sort = $state<SearchSort>("relevance");
   let channelDraft = $state<ChannelDraft | null>(null);
+  let inviteOpen = $state(false);
   let mobile = $state(window.matchMedia(MOBILE_QUERY).matches);
   let navOpen = $state(false);
   let membersOpen = $state(false);
@@ -97,6 +101,8 @@
     return conversation === undefined ? "Conversation privée" : dmTitle($app, conversation);
   });
   const dockSpace = $derived(mobile || signedOut ? "0px" : `${dockHeight + DOCK_GAP}px`);
+  const inviteLogin = $derived(signedOut && $inviteLanding?.stage === "login");
+  const landingShown = $derived($inviteLanding !== null && !inviteLogin);
 
   $effect(() => {
     if (signedOut) {
@@ -106,6 +112,7 @@
       membersOpen = false;
       notificationTarget = null;
       channelDraft = null;
+      inviteOpen = false;
     }
   });
 
@@ -306,7 +313,18 @@
 
 <main class="shell" class:home={homeMode} class:signed-out={signedOut} style:--dock-space={dockSpace}>
   {#if signedOut}
-    <LoginScreen onprivacy={openPrivacy} />
+    {#if inviteLogin}
+      <p class="invite-notice ui-glass" role="status" data-testid="invite-login-notice">
+        <Icon name="user-plus" size={16} />
+        <span>Connectez-vous ou créez un compte pour rejoindre le serveur.</span>
+        <button type="button" class="button-quiet ui-compact" onclick={showInviteCard}>
+          Revenir à l'invitation
+        </button>
+      </p>
+    {/if}
+    {#if !landingShown}
+      <LoginScreen onprivacy={openPrivacy} />
+    {/if}
   {:else}
     <header class="mobile-bar">
       <button
@@ -359,6 +377,7 @@
           onnotifications={openGuildNotifications}
           onprivacy={() => openAccount("security")}
           oncreate={(parentId, kind) => (channelDraft = { parentId, kind })}
+          oninvite={() => (inviteOpen = true)}
         />
       {/if}
     </div>
@@ -636,6 +655,34 @@
   {/await}
 {/if}
 
+{#if inviteOpen && activeGuild !== null}
+  {#await import("./components/InviteModal.svelte") then loaded}
+    {@const InviteModal = loaded.default}
+    {#if inviteOpen && activeGuild !== null}
+      {#key activeGuild.id}
+        <InviteModal
+          guildId={activeGuild.id}
+          guildName={activeGuild.name}
+          onclose={() => (inviteOpen = false)}
+        />
+      {/key}
+    {/if}
+  {:catch}
+    {@render loadFailure(() => (inviteOpen = false))}
+  {/await}
+{/if}
+
+{#if landingShown}
+  {#await import("./components/InviteLanding.svelte") then loaded}
+    {@const InviteLanding = loaded.default}
+    {#if landingShown}
+      <InviteLanding />
+    {/if}
+  {:catch}
+    {@render loadFailure(closeInviteLanding)}
+  {/await}
+{/if}
+
 {#if accountOpen && $app.user !== null}
   {#await loadAccount() then view}
     <view.default
@@ -715,6 +762,24 @@
     color: var(--text-strong);
     font-size: 0.8125rem;
     box-shadow: var(--shadow-lg);
+  }
+  .invite-notice {
+    position: fixed;
+    top: 12px;
+    left: 50%;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-sizing: border-box;
+    max-width: calc(100vw - 24px);
+    margin: 0;
+    padding: 8px 10px 8px 14px;
+    border-radius: var(--radius-lg);
+    color: var(--text-strong);
+    font-size: 0.8125rem;
+    box-shadow: var(--shadow-md);
+    transform: translateX(-50%);
   }
   .shell {
     position: relative;

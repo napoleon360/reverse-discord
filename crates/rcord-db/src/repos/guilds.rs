@@ -291,6 +291,17 @@ pub async fn list_members(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<
     Ok(rows.into_iter().map(map_user).collect())
 }
 
+pub async fn member_ids(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Vec<UserId>> {
+    let rows = sqlx::query_as::<_, (i64,)>("SELECT user_id FROM guild_members WHERE guild_id = ?")
+        .bind(guild_id.as_u64() as i64)
+        .fetch_all(pool)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(user_id,)| UserId::from_u64(user_id as u64))
+        .collect())
+}
+
 pub async fn share_guild(pool: &SqlitePool, left: UserId, right: UserId) -> sqlx::Result<bool> {
     let row = sqlx::query_as::<_, (i64,)>(
         "SELECT a.guild_id

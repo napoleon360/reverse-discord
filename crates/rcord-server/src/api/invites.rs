@@ -1,13 +1,16 @@
 use super::guilds::{announce_arrival, announce_membership, known_user, require_member};
 use crate::auth::{generate_token, AuthUser};
 use crate::error::{AppError, AppResult};
+use crate::gateway::presence;
 use crate::state::AppState;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::Json;
-use rcord_db::repos::{channels, guilds, invites, moderation};
+use rcord_db::repos::{channels, guilds, invites, moderation, users};
 use rcord_proto::ids::GuildId;
-use rcord_proto::rest::{CreateInviteRequest, Invite, InviteInfo};
+use rcord_proto::rest::{
+    CreateInviteRequest, Guild, Invite, InviteAcceptance, InviteInfo, InvitePreview, User,
+};
 use rcord_proto::Permissions;
 use std::time::Duration;
 
@@ -121,30 +124,93 @@ pub async fn revoke(
     Ok("ok")
 }
 
+fn shown_name(user: User) -> String {
+    user.display_name
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(user.username)
+}
+
+pub async fn usable_preview(state: &AppState, code: &str) -> AppResult<Option<InvitePreview>> {
+    if !well_formed_code(code) {
+        return Ok(None);
+    }
+    let Some(invite) = invites::find_usable(&state.db.pool, code).await? else {
+        return Ok(None);
+    };
+    let Some(guild) = guilds::get(&state.db.pool, invite.guild_id).await? else {
+        return Ok(None);
+    };
+    let members = guilds::member_ids(&state.db.pool, guild.id).await?;
+    let inviter_name = users::find_by_id(&state.db.pool, invite.inviter_id)
+        .await?
+        .map(shown_name);
+    Ok(Some(InvitePreview {
+        code: invite.code,
+        guild_id: guild.id,
+        guild_name: guild.name,
+        guild_icon_url: guild.icon_url,
+        guild_banner_url: guild.banner_url,
+        member_count: i64::try_from(members.len()).unwrap_or(i64::MAX),
+        online_count: i64::try_from(presence::online_count(&members)).unwrap_or(i64::MAX),
+        inviter_name,
+        expires_at: invite.expires_at,
+        max_uses: invite.max_uses,
+        uses: invite.uses,
+    }))
+}
+
+pub async fn preview(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+) -> AppResult<Json<InvitePreview>> {
+    usable_preview(&state, &code)
+        .await?
+        .map(Json)
+        .ok_or(AppError::NotFound)
+}
+
+async fn joined_guild(state: &AppState, invite: &Invite) -> AppResult<Guild> {
+    guilds::get(&state.db.pool, invite.guild_id)
+        .await?
+        .ok_or(AppError::NotFound)
+}
+
 pub async fn join(
     State(state): State<AppState>,
     user: AuthUser,
     Path(code): Path<String>,
-) -> AppResult<Json<Invite>> {
+) -> AppResult<Json<InviteAcceptance>> {
     state.throttle(&format!("join:{}", user.id), JOIN_ATTEMPTS, JOIN_WINDOW)?;
-    if let Some(known) = invites::get(&state.db.pool, &code).await? {
-        if moderation::is_banned(&state.db.pool, known.guild_id, user.id).await? {
-            return Err(AppError::Forbidden);
-        }
+    if !well_formed_code(&code) {
+        return Err(AppError::NotFound);
     }
-    let redeemed = invites::redeem(&state.db.pool, &code, user.id)
+    let known = invites::get(&state.db.pool, &code)
         .await?
         .ok_or(AppError::NotFound)?;
-    let invite = redeemed.invite;
-    if let Some(guild) = guilds::get(&state.db.pool, invite.guild_id).await? {
-        let listed = channels::list_guild(&state.db.pool, guild.id).await?;
-        announce_membership(&state, user.id, &guild, listed).await?;
-        if redeemed.joined {
-            let member = known_user(&state, user.id).await?;
-            announce_arrival(&state, guild.id, member);
-        }
+    if moderation::is_banned(&state.db.pool, known.guild_id, user.id).await? {
+        return Err(AppError::Forbidden);
     }
-    Ok(Json(invite))
+    let (invite, joined) = if guilds::is_member(&state.db.pool, known.guild_id, user.id).await? {
+        (known, false)
+    } else {
+        let redeemed = invites::redeem(&state.db.pool, &code, user.id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        (redeemed.invite, redeemed.joined)
+    };
+    let guild = joined_guild(&state, &invite).await?;
+    let listed = channels::list_guild(&state.db.pool, guild.id).await?;
+    announce_membership(&state, user.id, &guild, listed).await?;
+    if joined {
+        let member = known_user(&state, user.id).await?;
+        announce_arrival(&state, guild.id, member);
+    }
+    Ok(Json(InviteAcceptance {
+        code: invite.code,
+        guild_id: invite.guild_id,
+        guild,
+        joined,
+    }))
 }
 
 #[cfg(test)]
@@ -182,5 +248,15 @@ mod tests {
         assert!(!well_formed_code("a/b"));
         assert!(!well_formed_code("é"));
         assert!(!well_formed_code(&"a".repeat(CODE_MAX_CHARS + 1)));
+    }
+
+    #[test]
+    fn the_inviter_is_shown_by_display_name_when_there_is_one() {
+        let mut inviter = User::named(rcord_proto::ids::UserId::from_u64(7), "alice");
+        assert_eq!(shown_name(inviter.clone()), "alice");
+        inviter.display_name = Some("   ".into());
+        assert_eq!(shown_name(inviter.clone()), "alice");
+        inviter.display_name = Some("Alice L.".into());
+        assert_eq!(shown_name(inviter), "Alice L.");
     }
 }

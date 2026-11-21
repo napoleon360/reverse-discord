@@ -1,12 +1,14 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { absoluteUrl, animatedAvatarUrl, emojiUrl } from "../lib/api";
+  import { absoluteUrl, animatedAvatarUrl, emojiUrl, getBaseUrl } from "../lib/api";
   import type { Attachment, Id, Poll, ReactionSummary } from "../lib/api";
   import { customToken } from "../lib/emoji";
   import type { GuildEmojis } from "../lib/emoji";
   import { avatarSource, formatBytes, formatTime, initials } from "../lib/format";
+  import { inviteCodeOf, inviteCodesIn } from "../lib/invites";
   import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../lib/markdown";
   import type { InlineNode, MarkdownContext } from "../lib/markdown";
+  import { openInviteLanding } from "../lib/store";
   import Icon from "./Icon.svelte";
 
   type ReplyPreview = { author: string; content: string };
@@ -241,7 +243,22 @@
       input.checked = selected;
     });
   }
-  const showPreviews = $derived(parsed.links.length > 0 && parsed.spoilers === 0);
+  const inviteCodes = $derived(inviteCodesIn(content, getBaseUrl()));
+  const previewLinks = $derived(
+    inviteCodes.length === 0
+      ? parsed.links
+      : parsed.links.filter((link) => inviteCodeOf(link.url, getBaseUrl()) === null),
+  );
+  const showPreviews = $derived(previewLinks.length > 0 && parsed.spoilers === 0);
+
+  function followLink(event: MouseEvent, url: string): void {
+    const code = inviteCodeOf(url, getBaseUrl());
+    if (code === null || event.ctrlKey || event.metaKey || event.shiftKey) {
+      return;
+    }
+    event.preventDefault();
+    openInviteLanding(code);
+  }
 
   function mediaKind(attachment: Attachment): MediaKind {
     const type = attachment.content_type ?? "";
@@ -517,7 +534,8 @@
       >{:else if node.kind === "link"}<a
         href={node.url}
         target="_blank"
-        rel="noopener noreferrer nofollow">{node.text}</a
+        rel="noopener noreferrer nofollow"
+        onclick={(event) => followLink(event, node.url)}>{node.text}</a
       >{:else if node.kind === "mention"}{#if node.target === "user"}<button
           type="button"
           class="mention"
@@ -661,7 +679,7 @@
 
         {#if showPreviews}
           <div class="previews">
-            {#each parsed.links as link (link.url)}
+            {#each previewLinks as link (link.url)}
               <a
                 class="link-preview"
                 href={link.url}
@@ -673,6 +691,15 @@
               </a>
             {/each}
           </div>
+        {/if}
+
+        {#if inviteCodes.length > 0}
+          {#await import("./InviteCard.svelte") then loaded}
+            {@const InviteCard = loaded.default}
+            {#each inviteCodes as code (code)}
+              <InviteCard {code} />
+            {/each}
+          {/await}
         {/if}
 
         {#if poll !== null}

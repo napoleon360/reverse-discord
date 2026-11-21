@@ -75,6 +75,22 @@ pub async fn get(pool: &SqlitePool, code: &str) -> sqlx::Result<Option<Invite>> 
     }))
 }
 
+pub async fn find_usable(pool: &SqlitePool, code: &str) -> sqlx::Result<Option<InviteInfo>> {
+    let row = sqlx::query_as::<_, InviteRow>(
+        "SELECT code, guild_id, inviter_id, max_uses, uses,
+                CAST(strftime('%s', expires_at) AS INTEGER),
+                CAST(strftime('%s', created_at) AS INTEGER)
+         FROM invites
+         WHERE code = ?
+           AND (expires_at IS NULL OR expires_at > datetime('now'))
+           AND (max_uses IS NULL OR uses < max_uses)",
+    )
+    .bind(code)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(map_invite))
+}
+
 pub async fn find(
     pool: &SqlitePool,
     guild_id: GuildId,

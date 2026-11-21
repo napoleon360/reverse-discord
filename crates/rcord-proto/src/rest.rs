@@ -339,6 +339,29 @@ pub struct InviteInfo {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvitePreview {
+    pub code: String,
+    pub guild_id: GuildId,
+    pub guild_name: String,
+    pub guild_icon_url: Option<String>,
+    pub guild_banner_url: Option<String>,
+    pub member_count: i64,
+    pub online_count: i64,
+    pub inviter_name: Option<String>,
+    pub expires_at: Option<i64>,
+    pub max_uses: Option<i64>,
+    pub uses: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteAcceptance {
+    pub code: String,
+    pub guild_id: GuildId,
+    pub guild: Guild,
+    pub joined: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Role {
     pub id: RoleId,
     pub guild_id: GuildId,

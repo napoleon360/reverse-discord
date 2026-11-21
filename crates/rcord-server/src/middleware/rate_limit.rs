@@ -52,6 +52,11 @@ pub const MEDIA_TIER: Tier = Tier {
     burst: 600.0,
     refill_per_sec: 60.0,
 };
+pub const INVITE_TIER: Tier = Tier {
+    name: "invite",
+    burst: 40.0,
+    refill_per_sec: 0.5,
+};
 
 pub fn is_public_media(method: &Method, path: &str) -> bool {
     (method == Method::GET || method == Method::HEAD)
@@ -215,7 +220,31 @@ fn client_key(client: ClientIp) -> String {
     }
 }
 
+pub fn is_invite_lookup(method: &Method, path: &str) -> bool {
+    if method != Method::GET && method != Method::HEAD {
+        return false;
+    }
+    path.strip_prefix(API_PREFIX)
+        .and_then(|route| route.strip_prefix("invites/"))
+        .is_some_and(|code| !code.is_empty() && !code.contains('/'))
+}
+
+pub fn invite_page_admitted(state: &AppState, req: &Request) -> bool {
+    let key = client_key(client_ip(req, &state.http.trusted_proxies));
+    state
+        .rate_limiter
+        .take(
+            &format!("{}:{key}", INVITE_TIER.name),
+            INVITE_TIER.burst,
+            INVITE_TIER.refill_per_sec,
+        )
+        .is_ok()
+}
+
 pub fn tier_of(method: &Method, path: &str) -> Option<Tier> {
+    if is_invite_lookup(method, path) {
+        return Some(INVITE_TIER);
+    }
     if method != Method::POST {
         return None;
     }
@@ -535,7 +564,29 @@ mod tests {
         assert_eq!(tier_of(&Method::PATCH, "/api/v1/auth/login"), None);
         assert_eq!(tier_of(&post, "/auth/login"), None);
         assert_eq!(tier_of(&post, "/api/v1/guilds"), None);
-        for tier in [LOGIN_TIER, REGISTER_TIER, SEND_TIER, UPLOAD_TIER] {
+        let lookup = "/api/v1/invites/0123456789abcdef";
+        assert_eq!(tier_of(&Method::GET, lookup), Some(INVITE_TIER));
+        assert_eq!(tier_of(&Method::HEAD, lookup), Some(INVITE_TIER));
+        assert_eq!(tier_of(&post, lookup), None);
+        for route in [
+            "/api/v1/invites/",
+            "/api/v1/invites/abc/accept",
+            "/api/v1/guilds/4/invites",
+            "/api/v1/guilds/4/invites/abc",
+            "/api/v1/admin/invites",
+            "/invite/0123456789abcdef",
+            "/invite/abc/def",
+            "/invites/abc",
+        ] {
+            assert_eq!(tier_of(&Method::GET, route), None, "{route}");
+        }
+        for tier in [
+            LOGIN_TIER,
+            REGISTER_TIER,
+            SEND_TIER,
+            UPLOAD_TIER,
+            INVITE_TIER,
+        ] {
             assert!(
                 tier.burst >= 20.0 && tier.refill_per_sec > 0.0,
                 "{}",

@@ -26,7 +26,6 @@
     guildPermissions,
     isGuildOwner,
     leaveGuild,
-    makeInvite,
     moveChannel,
     removeChannel,
     scopeMuted,
@@ -44,6 +43,7 @@
     onnotifications?: () => void;
     onprivacy?: () => void;
     oncreate?: (parentId: Id | null, kind: ChannelKind) => void;
+    oninvite?: () => void;
   };
 
   type Section = { category: Channel | null; channels: Channel[] };
@@ -55,11 +55,10 @@
 
   const loadMenu = () => import("./GuildMenu.svelte");
 
-  let { onsettings, onpermissions, onnavigate, onnotifications, onprivacy, oncreate }: Props = $props();
+  let { onsettings, onpermissions, onnavigate, onnotifications, onprivacy, oncreate, oninvite }: Props =
+    $props();
 
   let busy = $state(false);
-  let invite = $state<{ guildId: string; code: string } | null>(null);
-  let copied = $state(false);
   let editingId = $state<Id | null>(null);
   let draft = $state<{ name: string; parentId: string }>({ name: "", parentId: NO_CATEGORY });
   let confirmingDelete = $state(false);
@@ -96,9 +95,6 @@
     }
     return listed;
   });
-  const inviteCode = $derived(
-    invite !== null && invite.guildId === $app.activeGuildId ? invite.code : null,
-  );
   const canManage = $derived(grants(guildPermissions($app), MANAGE_CHANNELS));
   const guildMuted = $derived(guild !== null && scopeMuted($app, "guild", guild.id));
   const hideMuted = $derived(guild !== null && hiddenGuilds.includes(guild.id));
@@ -164,7 +160,7 @@
     }
     closeMenu();
     if (action === "invite") {
-      void createInvite();
+      oninvite?.();
     } else if (action === "settings") {
       onsettings?.("overview");
     } else if (action === "create-channel") {
@@ -462,31 +458,6 @@
       editingId = null;
     }
   }
-
-  async function createInvite(): Promise<void> {
-    const guildId = $app.activeGuildId;
-    if (guildId === null || busy) {
-      return;
-    }
-    busy = true;
-    const code = await makeInvite();
-    busy = false;
-    copied = false;
-    invite = code === null ? null : { guildId, code };
-  }
-
-  async function copyInvite(): Promise<void> {
-    if (inviteCode === null) {
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(inviteCode);
-      copied = true;
-      setTimeout(() => (copied = false), COPIED_MS);
-    } catch {
-      copied = false;
-    }
-  }
 </script>
 
 {#snippet editor(channel: Channel)}
@@ -608,8 +579,7 @@
     title="Inviter"
     aria-label={`Inviter dans ${kindLabel(channel)} ${channel.name}`}
     data-testid="channel-invite"
-    disabled={busy}
-    onclick={() => void createInvite()}
+    onclick={() => oninvite?.()}
   >
     <Icon name="user-plus" size={16} />
   </button>
@@ -675,8 +645,7 @@
           title="Inviter sur le serveur"
           aria-label="Inviter sur le serveur"
           data-testid="guild-invite"
-          disabled={busy}
-          onclick={() => void createInvite()}
+          onclick={() => oninvite?.()}
         >
           <Icon name="user-plus" size={18} />
         </button>
@@ -701,33 +670,6 @@
     </header>
 
     <div class="scroller">
-      {#if inviteCode}
-        <div class="invite" role="status">
-          <span class="invite-text">
-            <span class="ui-label">Invitation</span>
-            <code>{inviteCode}</code>
-          </span>
-          <button
-            type="button"
-            class="icon-button"
-            title={copied ? "Copié" : "Copier"}
-            aria-label="Copier le code d'invitation"
-            onclick={() => void copyInvite()}
-          >
-            <Icon name={copied ? "check" : "copy"} size={16} />
-          </button>
-          <button
-            type="button"
-            class="icon-button"
-            title="Masquer"
-            aria-label="Masquer le code d'invitation"
-            onclick={() => (invite = null)}
-          >
-            <Icon name="close" size={16} />
-          </button>
-        </div>
-      {/if}
-
       {#if canManage}
         <p id="channel-drag-help" class="sr-only">
           Espace saisit l'élément, les flèches le déplacent, Espace le dépose et Échap annule. Un
@@ -1216,30 +1158,6 @@
   .empty.lone {
     margin: 0;
     padding: 16px;
-  }
-  .invite {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 6px 6px 6px 10px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-lg);
-    background-color: var(--surface-raised);
-  }
-  .invite-text {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-  code {
-    overflow: hidden;
-    color: var(--text-strong);
-    font-family: var(--font-mono);
-    font-size: 0.8125rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .editor {
     display: flex;

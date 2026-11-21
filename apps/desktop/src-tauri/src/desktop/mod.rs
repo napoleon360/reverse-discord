@@ -6,9 +6,10 @@ mod shortcuts;
 mod tray;
 mod window;
 
+use crate::deeplink;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
 use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
@@ -20,6 +21,19 @@ const TAG: &str = "tag";
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[derive(Default)]
+struct PendingInvite(Mutex<Option<String>>);
+
+#[tauri::command]
+fn pending_invite(pending: State<'_, PendingInvite>) -> Option<String> {
+    lock(&pending.0).take()
+}
+
+fn deliver_invite(app: &AppHandle, code: String) {
+    *lock(&app.state::<PendingInvite>().0) = Some(code);
+    let _ = app.emit(deeplink::INVITE_EVENT, ());
 }
 
 #[tauri::command]
@@ -79,9 +93,13 @@ pub fn run() {
     }
     let context = tauri::generate_context!();
     let started_hidden = std::env::args().any(|argument| argument == AUTOSTART_FLAG);
+    let launch_invite = deeplink::invite_from_arguments(std::env::args().skip(1));
     let built = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            window::reveal(app)
+        .plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
+            window::reveal(app);
+            if let Some(code) = deeplink::invite_from_arguments(arguments.iter().skip(1)) {
+                deliver_invite(app, code);
+            }
         }))
         .plugin(tauri_plugin_notification::init())
         .plugin(
@@ -95,8 +113,10 @@ pub fn run() {
                 .build(),
         )
         .manage(shortcuts::Shortcuts::default())
+        .manage(PendingInvite(Mutex::new(launch_invite)))
         .invoke_handler(tauri::generate_handler![
             notify,
+            pending_invite,
             autostart_enabled,
             set_autostart,
             shortcuts::plan_shortcuts,

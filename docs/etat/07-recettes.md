@@ -96,6 +96,14 @@ Interface de J16 :
 - Un son d’interface : une entrée dans `CUES` de `lib/uiSounds.ts` et un appel à `playUi` du store ; dans un scénario Chrome, les sons se constatent en enveloppant `AudioContext.prototype.createOscillator` avant le chargement de la page.
 - Scénario Chrome : `overridePermissions` de Puppeteer rejette toute permission non listée ; pour le presse-papiers, lister `clipboard-read`, `clipboard-write` et `clipboard-sanitized-write`. Une jauge qui ne s’allume que le temps d’un bip du micro factice s’observe par `MutationObserver`, pas par un sondage toutes les 100 ms.
 
+Invitations de J17 :
+
+- Tout ce qui lit ou écrit un lien d’invitation passe par `lib/invites.ts` (`inviteLink`, `inviteCodeOf` pour un lien vers le serveur courant ou `rcord://`, `inviteCodeFrom` pour une saisie libre, `inviteCodesIn` pour un message) : pur, sans import de valeur, testé par `tests/invites.test.ts`. Les trois composants et `inviteActions.ts` restent chargés à la demande : le paquet de démarrage est à 493,62 kB, à 6,4 kB du seuil.
+- Une route publique sans authentification : handler sans `AuthUser`, réponse 404 unique pour tous les refus, seau par adresse dans `middleware/rate_limit.rs` (`tier_of`), segment secret ajouté à `SECRET_AFTER` de `request_log.rs`, test e2e du seau avec une seconde adresse par `X-Forwarded-For`, `X-Forwarded-Proto: https` et le secret du proxy.
+- Une page servie hors `/api/v1` ne doit jamais répondre en JSON : `invite_page` est montée après la couche `limit_requests` et compte elle-même son jeton (`invite_page_admitted`) ; seau vide, elle sert la page sans requête en base.
+- Scénario Chrome : les trois contextes partagent l’adresse `127.0.0.1`, donc le seau général (120 puis 20 par seconde) ; quatre rechargements de page rapprochés le vident (une trentaine de requêtes d’API par chargement) et l’interface affiche « Trop de requêtes » : espacer les rechargements de 3 secondes. Attendre qu’un panneau soit refermé avant de le rouvrir (`openGuild` change l’en-tête avant la fin de l’acceptation).
+- Le crochet NSIS se vérifie sans construire l’application : un script `.nsi` jetable dans `target\` qui inclut `installer-hooks.nsh` et insère les deux macros, compilé par `%LOCALAPPDATA%\tauri\NSIS\makensis.exe`, puis supprimé ; ne pas lancer l’exécutable produit (il écrirait dans `HKCU`).
+
 Mesurer (J8) :
 
 - Tout lancement de `rcord-server`, `rcord-voice`, `rcord-cli` ou `rcord-loadtest`, même `--help`, se fait avec `DATABASE_URL`, `RCORD_DATA_DIR` et `RCORD_ATTACHMENT_DIR` pointés vers un dossier jetable ; `rcord-loadtest seed` n’a pas de valeur par défaut pour la base (`--database-url` ou `DATABASE_URL` obligatoire).

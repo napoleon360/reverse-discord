@@ -77,7 +77,7 @@ pub fn router() -> Router<AppState> {
             get(invites::list).post(invites::create),
         )
         .route("/guilds/{guild_id}/invites/{code}", delete(invites::revoke))
-        .route("/invites/{code}", post(invites::join))
+        .route("/invites/{code}", get(invites::preview).post(invites::join))
         .route("/invites/{code}/accept", post(invites::join))
         .route(
             "/uploads",

@@ -2,7 +2,14 @@ import * as bridge from "./desktopBridge";
 import type { ShortcutPlan, TrayState } from "./desktopBridge";
 import { desktopShortcuts } from "./desktopState";
 import { activateNotification } from "./notify";
-import { app, holdPushToTalk, toggleDeafen, toggleMute, voiceInput } from "./store";
+import {
+  app,
+  holdPushToTalk,
+  openInviteLanding,
+  toggleDeafen,
+  toggleMute,
+  voiceInput,
+} from "./store";
 
 let started = false;
 
@@ -34,6 +41,18 @@ export async function startDesktop(): Promise<void> {
     }
   });
   await bridge.onNotificationOpen(activateNotification);
+  const showPendingInvite = (): void => {
+    void bridge
+      .takePendingInvite()
+      .then((code) => {
+        if (code !== null) {
+          openInviteLanding(code);
+        }
+      })
+      .catch(() => undefined);
+  };
+  await bridge.onInvite(showPendingInvite);
+  showPendingInvite();
   let lastPlan = "";
   let lastTray = "";
   app.subscribe((state) => {

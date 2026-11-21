@@ -152,10 +152,24 @@
       <span class="or" aria-hidden="true"></span>
       <form onsubmit={join}>
         <label>
-          Code d'invitation
-          <input class="ui-field" type="text" bind:value={inviteCode} placeholder="Code" />
+          Rejoindre un serveur
+          <input
+            class="ui-field"
+            type="text"
+            bind:value={inviteCode}
+            placeholder="Lien d'invitation ou code"
+            autocomplete="off"
+            data-testid="join-invite-input"
+          />
         </label>
-        <button type="submit" class="button-quiet" disabled={busy || inviteCode.trim() === ""}>Rejoindre</button>
+        <button
+          type="submit"
+          class="button-quiet"
+          disabled={busy || inviteCode.trim() === ""}
+          data-testid="join-invite-submit"
+        >
+          Rejoindre
+        </button>
       </form>
     </div>
   {/if}

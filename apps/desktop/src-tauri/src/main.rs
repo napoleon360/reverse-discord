@@ -7,6 +7,8 @@
 mod commands;
 #[cfg(test)]
 mod csp_tests;
+#[cfg(any(test, all(windows, feature = "desktop-gui")))]
+mod deeplink;
 #[cfg(all(windows, feature = "desktop-gui"))]
 mod desktop;
 
