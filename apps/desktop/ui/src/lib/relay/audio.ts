@@ -36,6 +36,7 @@ export type PlaybackSettings = {
   silenced: Set<Id>;
   enabled: boolean;
   outputDeviceId: string | null;
+  master: number;
 };
 
 function openContext(nativeRate: boolean): AudioContext | null {
@@ -257,6 +258,7 @@ export class RelayPlayback {
   private readonly voices = new Map<Id, Voice>();
   private volumes = new Map<Id, number>();
   private silenced = new Set<Id>();
+  private master = 1;
   private enabled = true;
   private outputDeviceId: string | null = null;
   private closed = false;
@@ -268,6 +270,7 @@ export class RelayPlayback {
   configure(settings: PlaybackSettings): void {
     this.volumes = new Map(settings.volumes);
     this.silenced = new Set(settings.silenced);
+    this.master = settings.master;
     this.outputDeviceId = settings.outputDeviceId;
     this.route();
     this.setEnabled(settings.enabled);
@@ -279,6 +282,13 @@ export class RelayPlayback {
   setVolume(userId: Id, volume: number): void {
     this.volumes.set(userId, volume);
     this.refresh(userId);
+  }
+
+  setMaster(master: number): void {
+    this.master = master;
+    for (const [userId, voice] of this.voices) {
+      this.applyGain(userId, voice);
+    }
   }
 
   setSilenced(userId: Id, silenced: boolean): void {
@@ -371,7 +381,7 @@ export class RelayPlayback {
   }
 
   private applyGain(userId: Id, voice: Voice): void {
-    voice.gain.gain.value = this.silenced.has(userId) ? 0 : (this.volumes.get(userId) ?? 1);
+    voice.gain.gain.value = this.silenced.has(userId) ? 0 : (this.volumes.get(userId) ?? 1) * this.master;
   }
 
   private voice(sender: Id): Voice | null {

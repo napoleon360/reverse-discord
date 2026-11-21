@@ -2,6 +2,7 @@ use crate::gateway::calls;
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
 use crate::state::AppState;
+use rcord_common::time::unix_now_ms;
 use rcord_db::repos::roles;
 use rcord_db::repos::voice::Moderation;
 use rcord_proto::calls::{CallParticipant, DmCall};
@@ -29,6 +30,7 @@ pub struct VoiceState {
     pub server_mute: bool,
     pub server_deaf: bool,
     pub joined_at: Instant,
+    pub occupied_since: u64,
 }
 
 impl VoiceState {
@@ -86,6 +88,7 @@ impl VoiceState {
             self_video: self.self_video,
             server_mute: self.server_mute,
             server_deaf: self.server_deaf,
+            occupied_since: Some(self.occupied_since),
         }
     }
 
@@ -101,6 +104,7 @@ impl VoiceState {
             self_video: false,
             server_mute: false,
             server_deaf: false,
+            occupied_since: None,
         }
     }
 
@@ -190,6 +194,15 @@ impl Table {
         self.states
             .values()
             .any(|state| state.channel_id == channel_id)
+    }
+
+    fn occupied_since(&self, channel_id: ChannelId, now: u64) -> u64 {
+        self.states
+            .values()
+            .filter(|state| state.channel_id == channel_id)
+            .map(|state| state.occupied_since)
+            .min()
+            .unwrap_or(now)
     }
 
     fn forget_if_empty(&mut self, channel_id: ChannelId) {
@@ -319,6 +332,7 @@ impl VoiceRegistry {
             table.modes.insert(channel_id, preferred);
         }
         let mode = *table.modes.entry(channel_id).or_insert(preferred);
+        let occupied_since = table.occupied_since(channel_id, unix_now_ms());
         let previous = table.states.insert(
             user_id,
             VoiceState {
@@ -331,6 +345,7 @@ impl VoiceRegistry {
                 server_mute: moderation.server_mute,
                 server_deaf: moderation.server_deaf,
                 joined_at: Instant::now(),
+                occupied_since,
             },
         );
         if let Some(previous) = previous.filter(|previous| previous.channel_id != channel_id) {
@@ -460,9 +475,11 @@ impl VoiceRegistry {
         if !table.occupied(channel_id) {
             table.modes.insert(channel_id, inherited);
         }
+        let occupied_since = table.occupied_since(channel_id, unix_now_ms());
         let state = table.states.get_mut(&user_id)?;
         state.channel_id = channel_id;
         state.joined_at = Instant::now();
+        state.occupied_since = occupied_since;
         state.self_stream = false;
         state.self_video = false;
         let current = *state;
@@ -932,6 +949,60 @@ mod tests {
     }
 
     #[test]
+    fn the_occupancy_start_lasts_while_the_channel_stays_occupied() {
+        let registry = VoiceRegistry::default();
+        join(&registry, 1, LOBBY);
+        let opened = registry.get(user(1)).expect("first state").occupied_since;
+        assert!(opened > 0);
+        assert_eq!(
+            registry
+                .get(user(1))
+                .expect("first state")
+                .event(user(1))
+                .occupied_since,
+            Some(opened)
+        );
+        std::thread::sleep(Duration::from_millis(3));
+        join(&registry, 2, LOBBY);
+        assert_eq!(
+            registry.get(user(2)).expect("second state").occupied_since,
+            opened
+        );
+        registry.leave(user(1));
+        join(&registry, 3, LOBBY);
+        assert_eq!(
+            registry.get(user(3)).expect("third state").occupied_since,
+            opened
+        );
+        join(&registry, 2, LOBBY);
+        assert_eq!(
+            registry
+                .get(user(2))
+                .expect("rejoined state")
+                .occupied_since,
+            opened
+        );
+
+        join(&registry, 9, STAGE);
+        let stage = registry.get(user(9)).expect("stage state").occupied_since;
+        assert!(stage > opened);
+        let (_, moved) = registry.move_to(user(2), STAGE).expect("moved state");
+        assert_eq!(moved.occupied_since, stage);
+        assert_eq!(moved.departure(user(2)).occupied_since, None);
+
+        registry.leave(user(3));
+        std::thread::sleep(Duration::from_millis(3));
+        join(&registry, 4, LOBBY);
+        assert!(
+            registry
+                .get(user(4))
+                .expect("reopened state")
+                .occupied_since
+                > opened
+        );
+    }
+
+    #[test]
     fn the_mode_of_a_channel_is_frozen_while_it_is_occupied() {
         let registry = VoiceRegistry::default();
         let first = registry.join(user(1), room(LOBBY), FREE, VoiceMode::Sfu, None);
@@ -1268,6 +1339,7 @@ mod tests {
             server_mute: false,
             server_deaf: true,
             joined_at: Instant::now(),
+            occupied_since: 1_700_000_000_000,
         };
         let joined = deliveries(
             &[],

@@ -11,7 +11,7 @@ export type SystemNotification = {
   onActivate?: () => void;
 };
 
-type ChimeNote = { frequency: number; start: number; duration: number };
+export type ChimeNote = { frequency: number; start: number; duration: number };
 
 const PREFERENCES_KEY = "rcord.notifications";
 const CHIME_NOTES: readonly ChimeNote[] = [
@@ -179,6 +179,26 @@ function playNotes(
     oscillator.start(start);
     oscillator.stop(end + 0.02);
   }
+}
+
+export function playCue(notes: readonly ChimeNote[], peak: number): boolean {
+  const context = audioContext();
+  if (context === null) {
+    return false;
+  }
+  if (context.state === "running") {
+    playNotes(context, notes, peak, CHIME_ATTACK);
+    return true;
+  }
+  void context
+    .resume()
+    .then(() => {
+      if (context.state === "running") {
+        playNotes(context, notes, peak, CHIME_ATTACK);
+      }
+    })
+    .catch(() => undefined);
+  return false;
 }
 
 function ringOnce(): void {

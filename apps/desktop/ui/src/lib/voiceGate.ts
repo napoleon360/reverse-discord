@@ -45,3 +45,29 @@ export function transmits(inputs: TransmitInputs): boolean {
   }
   return !inputs.fresh || inputs.gateOpen;
 }
+
+export const AUTO_THRESHOLD_MIN = 0.006;
+export const AUTO_THRESHOLD_MAX = 0.05;
+export const AUTO_FLOOR_RATIO = 2.5;
+export const AUTO_FLOOR_MARGIN = 0.004;
+export const FLOOR_FALL_RATE = 0.25;
+export const FLOOR_RISE_RATE = 0.004;
+
+export function trackFloor(floor: number | null, level: number): number | null {
+  if (!Number.isFinite(level) || level < 0) {
+    return floor;
+  }
+  if (floor === null) {
+    return level;
+  }
+  const rate = level < floor ? FLOOR_FALL_RATE : FLOOR_RISE_RATE;
+  return floor + (level - floor) * rate;
+}
+
+export function autoThreshold(floor: number | null): number {
+  if (floor === null) {
+    return AUTO_THRESHOLD_MIN;
+  }
+  const wanted = floor * AUTO_FLOOR_RATIO + AUTO_FLOOR_MARGIN;
+  return Math.min(Math.max(wanted, AUTO_THRESHOLD_MIN), AUTO_THRESHOLD_MAX);
+}

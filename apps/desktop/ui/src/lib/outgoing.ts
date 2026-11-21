@@ -1,9 +1,18 @@
-import { CLOSED_GATE, GATE_STALE_MS, isFresh, stepGate, transmits } from "./voiceGate";
+import {
+  CLOSED_GATE,
+  GATE_STALE_MS,
+  autoThreshold,
+  isFresh,
+  stepGate,
+  trackFloor,
+  transmits,
+} from "./voiceGate";
 import type { GateState } from "./voiceGate";
 
 const GATE_WORKLET = "rcord-voice-gate";
 const WATCHDOG_MS = GATE_STALE_MS;
 const SOUND_GRACE_MS = 150;
+const GAIN_MAX = 2;
 
 type SinkTarget = { setSinkId?: (sinkId: string) => Promise<void> };
 
@@ -60,6 +69,9 @@ export class OutgoingAudio {
   private transmitting = true;
   private activation = false;
   private threshold = 0.02;
+  private automatic = false;
+  private floor: number | null = null;
+  private gain = 1;
   private playing = 0;
   private sending: boolean | null = null;
   private outputDeviceId: string | null = null;
@@ -86,9 +98,27 @@ export class OutgoingAudio {
     this.apply();
   }
 
-  setActivation(enabled: boolean, threshold: number): void {
+  get sensitivity(): number {
+    return this.automatic ? autoThreshold(this.floor) : this.threshold;
+  }
+
+  setGain(gain: number): void {
+    this.gain = Number.isFinite(gain) ? Math.min(Math.max(gain, 0), GAIN_MAX) : 1;
+    const node = this.graph?.micGain ?? null;
+    if (node !== null) {
+      node.gain.value = this.gain;
+    } else if (this.gain !== 1) {
+      void this.ensureMixer();
+    }
+  }
+
+  setActivation(enabled: boolean, threshold: number, automatic: boolean = false): void {
     this.activation = enabled;
     this.threshold = Number.isFinite(threshold) ? Math.min(Math.max(threshold, 0), 1) : 0.02;
+    if (automatic !== this.automatic) {
+      this.automatic = automatic;
+      this.floor = null;
+    }
     if (enabled) {
       void this.ensureGraph().then((graph) => graph?.gate?.port.postMessage(this.activation));
       this.startWatchdog();
@@ -221,8 +251,12 @@ export class OutgoingAudio {
       return;
     }
     const now = performance.now();
+    const level = value * this.gain;
     this.lastLevelAt = now;
-    this.gateState = stepGate(this.gateState, value, this.threshold, now);
+    if (this.automatic) {
+      this.floor = trackFloor(this.floor, level);
+    }
+    this.gateState = stepGate(this.gateState, level, this.sensitivity, now);
     this.apply();
   }
 
@@ -313,6 +347,7 @@ export class OutgoingAudio {
     }
     const destination = graph.context.createMediaStreamDestination();
     const micGain = graph.context.createGain();
+    micGain.gain.value = this.gain;
     graph.source?.connect(micGain);
     micGain.connect(destination);
     graph.micGain = micGain;

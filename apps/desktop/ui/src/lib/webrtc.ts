@@ -6,6 +6,7 @@ import type {
   StreamQuality,
   VideoSource,
 } from "./api";
+import type { Processing } from "./audioPrefs";
 import type { RelaySession } from "./relay/session";
 import { OutgoingAudio } from "./outgoing";
 import { withOpusParams } from "./sdp";
@@ -26,7 +27,7 @@ export const SHARE_PROFILES: readonly ShareProfile[] = ["720p30", "1080p30", "72
 
 export type ProbeToken = { token: string };
 
-export type VoiceActivation = { enabled: boolean; threshold: number };
+export type VoiceActivation = { enabled: boolean; threshold: number; automatic: boolean };
 
 export type VideoStats = {
   width: number | null;
@@ -81,6 +82,7 @@ export type AudioDevices = { inputs: AudioDevice[]; outputs: AudioDevice[] };
 export type MicrophoneTest = {
   stop: () => void;
   setLoopback: (enabled: boolean) => void;
+  setGain: (gain: number) => void;
 };
 
 export type VoiceOptions = {
@@ -95,6 +97,9 @@ export type VoiceOptions = {
   microphoneEnabled: boolean;
   playbackEnabled: boolean;
   voiceActivation: VoiceActivation;
+  processing: Processing;
+  inputGain: number;
+  outputGain: number;
   streamVolumes: Record<Id, number>;
   relay: RelaySession | null;
   sendSignal: (userId: Id, signal: VoiceSignal) => void;
@@ -193,6 +198,7 @@ export type VoiceConnection = {
   attempts: Map<Id, number>;
   sfu: SfuLink | null;
   volumes: Map<Id, number>;
+  master: number;
   silenced: Set<Id>;
   context: AudioContext | null;
   outputDeviceId: string | null;
@@ -310,18 +316,12 @@ export function profileCeilingKbps(profile: ShareProfile): number {
   return Math.max(...PROFILES[profile].layers.filter((layer) => layer.active).map((layer) => layer.maxBitrate)) / 1000;
 }
 
-const VOICE_PROCESSING: MediaTrackConstraints = {
-  echoCancellation: true,
-  noiseSuppression: true,
-  autoGainControl: true,
-};
-
 function mediaDevices(): MediaDevices | null {
   const devices: MediaDevices | undefined = navigator.mediaDevices;
   return devices ?? null;
 }
 
-async function openMicrophone(deviceId: string | null): Promise<MediaStream | null> {
+async function openMicrophone(deviceId: string | null, processing: Processing): Promise<MediaStream | null> {
   const devices = mediaDevices();
   if (devices === null || typeof devices.getUserMedia !== "function") {
     return null;
@@ -329,15 +329,15 @@ async function openMicrophone(deviceId: string | null): Promise<MediaStream | nu
   if (deviceId !== null) {
     try {
       return await devices.getUserMedia({
-        audio: { ...VOICE_PROCESSING, deviceId: { exact: deviceId } },
+        audio: { ...processing, deviceId: { exact: deviceId } },
         video: false,
       });
     } catch {
-      return openMicrophone(null);
+      return openMicrophone(null, processing);
     }
   }
   try {
-    return await devices.getUserMedia({ audio: VOICE_PROCESSING, video: false });
+    return await devices.getUserMedia({ audio: { ...processing }, video: false });
   } catch {
     return null;
   }
@@ -387,7 +387,7 @@ function clampVolume(volume: number): number {
 }
 
 function applyVolume(voice: VoiceConnection, userId: Id, playback: Playback): void {
-  const volume = voice.silenced.has(userId) ? 0 : clampVolume(voice.volumes.get(userId) ?? 1);
+  const volume = voice.silenced.has(userId) ? 0 : clampVolume(voice.volumes.get(userId) ?? 1) * voice.master;
   const context = volume > 1 && playback.stream !== null ? boostContext(voice) : null;
   if (context === null || playback.stream === null) {
     releaseBoost(playback);
@@ -751,7 +751,7 @@ function streamVolume(voice: VoiceConnection, userId: Id | null): number {
 }
 
 function applyEar(voice: VoiceConnection, link: SfuLink, ear: SfuSlot): void {
-  ear.audio.volume = streamVolume(voice, ear.userId);
+  ear.audio.volume = Math.min(streamVolume(voice, ear.userId) * voice.master, 1);
   ear.audio.muted = !voice.playback || ear.userId === null || link.probing;
 }
 
@@ -1373,6 +1373,7 @@ function attachRelay(voice: VoiceConnection): void {
         silenced: voice.silenced,
         enabled: voice.playback,
         outputDeviceId: voice.outputDeviceId,
+        master: voice.master,
       },
       voice.streamVolumes,
     );
@@ -1397,7 +1398,7 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
   if (typeof RTCPeerConnection !== "function") {
     throw new Error("WebRTC n'est pas disponible dans cet environnement");
   }
-  const microphone = await openMicrophone(options.inputDeviceId);
+  const microphone = await openMicrophone(options.inputDeviceId, options.processing);
   for (const track of microphone?.getAudioTracks() ?? []) {
     track.enabled = options.microphoneEnabled;
   }
@@ -1411,7 +1412,12 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
     onSending: (sending) => options.onSending(sending),
   });
   outgoing.setTransmitting(options.microphoneEnabled);
-  outgoing.setActivation(options.voiceActivation.enabled, options.voiceActivation.threshold);
+  outgoing.setActivation(
+    options.voiceActivation.enabled,
+    options.voiceActivation.threshold,
+    options.voiceActivation.automatic,
+  );
+  outgoing.setGain(options.inputGain);
   outgoing.setOutput(options.outputDeviceId);
   const voice: VoiceConnection = {
     mode: options.mode,
@@ -1430,6 +1436,7 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
     attempts: new Map(),
     sfu: null,
     volumes: new Map(Object.entries(options.volumes)),
+    master: clampVolume(options.outputGain),
     silenced: new Set(),
     context: null,
     outputDeviceId: options.outputDeviceId,
@@ -1572,7 +1579,31 @@ export function setMicrophoneEnabled(connection: VoiceConnection, enabled: boole
 }
 
 export function setVoiceActivation(connection: VoiceConnection, activation: VoiceActivation): void {
-  connection.outgoing.setActivation(activation.enabled, activation.threshold);
+  connection.outgoing.setActivation(activation.enabled, activation.threshold, activation.automatic);
+}
+
+export function voiceSensitivity(connection: VoiceConnection): number {
+  return connection.outgoing.sensitivity;
+}
+
+export function setInputGain(connection: VoiceConnection, gain: number): void {
+  connection.outgoing.setGain(gain);
+}
+
+export function setOutputGain(connection: VoiceConnection, gain: number): void {
+  connection.master = clampVolume(gain);
+  for (const [userId, playback] of playbacks(connection)) {
+    if (userId !== null) {
+      applyVolume(connection, userId, playback);
+    }
+  }
+  const link = connection.sfu;
+  for (const ear of link?.ears ?? []) {
+    if (link !== null) {
+      applyEar(connection, link, ear);
+    }
+  }
+  connection.relay?.setMaster(connection.master);
 }
 
 export function setPlaybackEnabled(connection: VoiceConnection, enabled: boolean): void {
@@ -1648,8 +1679,9 @@ function senders(connection: VoiceConnection): RTCRtpSender[] {
 export async function replaceMicrophone(
   connection: VoiceConnection,
   deviceId: string | null,
+  processing: Processing,
 ): Promise<MediaStream | null> {
-  const next = await openMicrophone(deviceId);
+  const next = await openMicrophone(deviceId, processing);
   if (next === null || connection.closed) {
     stopStream(next);
     return null;
@@ -1824,12 +1856,14 @@ export async function startMicrophoneTest(options: {
   deviceId: string | null;
   outputDeviceId: string | null;
   loopback: boolean;
-  onLevel: (level: number) => void;
+  processing: Processing;
+  gain: number;
+  onLevel: (level: number, raw: number) => void;
 }): Promise<MicrophoneTest | null> {
   if (typeof AudioContext !== "function") {
     return null;
   }
-  const stream = await openMicrophone(options.deviceId);
+  const stream = await openMicrophone(options.deviceId, options.processing);
   if (stream === null) {
     return null;
   }
@@ -1842,9 +1876,12 @@ export async function startMicrophoneTest(options: {
   }
   await routeTo(context as SinkTarget, options.outputDeviceId);
   const source = context.createMediaStreamSource(stream);
+  const volume = context.createGain();
+  volume.gain.value = clampVolume(options.gain);
   const analyser = context.createAnalyser();
   analyser.fftSize = ANALYSER_SIZE;
-  source.connect(analyser);
+  source.connect(volume);
+  volume.connect(analyser);
   let looping = false;
   const setLoopback = (enabled: boolean): void => {
     if (enabled === looping) {
@@ -1852,16 +1889,17 @@ export async function startMicrophoneTest(options: {
     }
     looping = enabled;
     if (enabled) {
-      source.connect(context.destination);
+      volume.connect(context.destination);
     } else {
-      source.disconnect(context.destination);
+      volume.disconnect(context.destination);
     }
   };
   setLoopback(options.loopback);
   const samples = new Float32Array(ANALYSER_SIZE);
   const timer = setInterval(() => {
     analyser.getFloatTimeDomainData(samples);
-    options.onLevel(Math.min(1, rootMeanSquare(samples) * LEVEL_GAIN));
+    const raw = rootMeanSquare(samples);
+    options.onLevel(Math.min(1, raw * LEVEL_GAIN), raw);
   }, LEVEL_POLL_MS);
   void context.resume().catch(() => undefined);
   let stopped = false;
@@ -1873,11 +1911,15 @@ export async function startMicrophoneTest(options: {
       stopped = true;
       clearInterval(timer);
       source.disconnect();
+      volume.disconnect();
       stopStream(stream);
       void context.close().catch(() => undefined);
-      options.onLevel(0);
+      options.onLevel(0, 0);
     },
     setLoopback,
+    setGain: (gain: number) => {
+      volume.gain.value = clampVolume(gain);
+    },
   };
 }
 
@@ -1974,14 +2016,14 @@ export function leaveVoice(connection: VoiceConnection): void {
   }
 }
 
-export async function captureScreen(profile: ShareProfile): Promise<MediaStream> {
+export async function captureScreen(profile: ShareProfile, withAudio: boolean = true): Promise<MediaStream> {
   const devices = mediaDevices();
   if (devices === null || typeof devices.getDisplayMedia !== "function") {
     throw new Error("Le partage d'écran n'est pas disponible dans cet environnement");
   }
   const stream = await devices.getDisplayMedia({
     video: captureConstraints(profile),
-    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
   });
   for (const track of stream.getVideoTracks()) {
     track.contentHint = profileFrameRate(profile) > 30 ? "motion" : "detail";
@@ -1992,16 +2034,43 @@ export async function captureScreen(profile: ShareProfile): Promise<MediaStream>
   return stream;
 }
 
-export async function captureCamera(): Promise<MediaStream> {
+async function openCamera(devices: MediaDevices, deviceId: string | null): Promise<MediaStream> {
+  const video = captureConstraints("720p30");
+  if (deviceId === null) {
+    return devices.getUserMedia({ video, audio: false });
+  }
+  try {
+    return await devices.getUserMedia({ video: { ...video, deviceId: { exact: deviceId } }, audio: false });
+  } catch {
+    return devices.getUserMedia({ video, audio: false });
+  }
+}
+
+export async function captureCamera(deviceId: string | null = null): Promise<MediaStream> {
   const devices = mediaDevices();
   if (devices === null || typeof devices.getUserMedia !== "function") {
     throw new Error("La caméra n'est pas disponible dans cet environnement");
   }
-  const stream = await devices.getUserMedia({ video: captureConstraints("720p30"), audio: false });
+  const stream = await openCamera(devices, deviceId);
   for (const track of stream.getVideoTracks()) {
     track.contentHint = "motion";
   }
   return stream;
+}
+
+export async function listCameras(): Promise<AudioDevice[]> {
+  const devices = mediaDevices();
+  if (devices === null || typeof devices.enumerateDevices !== "function") {
+    return [];
+  }
+  try {
+    const listed = await devices.enumerateDevices();
+    return listed
+      .filter((device) => device.kind === "videoinput" && device.deviceId !== "")
+      .map((device, index) => ({ id: device.deviceId, label: device.label || `Caméra ${index + 1}` }));
+  } catch {
+    return [];
+  }
 }
 
 export function carriesVideo(connection: VoiceConnection): boolean {

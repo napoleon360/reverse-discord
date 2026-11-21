@@ -2,7 +2,7 @@ import * as bridge from "./desktopBridge";
 import type { ShortcutPlan, TrayState } from "./desktopBridge";
 import { desktopShortcuts } from "./desktopState";
 import { activateNotification } from "./notify";
-import { app, holdPushToTalk, toggleDeafen, toggleMute } from "./store";
+import { app, holdPushToTalk, toggleDeafen, toggleMute, voiceInput } from "./store";
 
 let started = false;
 
@@ -38,7 +38,7 @@ export async function startDesktop(): Promise<void> {
   let lastTray = "";
   app.subscribe((state) => {
     const { voice, settings } = state;
-    const plan = planOf(voice.connected, settings.ui.ptt_enabled, settings.ui.ptt_key);
+    const plan = planOf(voice.connected, voiceInput(state).pushToTalk, settings.ui.ptt_key);
     const planKey = `${plan.pushToTalk ?? ""}|${plan.toggleMute}`;
     if (planKey !== lastPlan) {
       lastPlan = planKey;

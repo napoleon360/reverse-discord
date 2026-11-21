@@ -1,6 +1,10 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import type { Channel, ChannelPatch, Id } from "../lib/api";
+  import type { Channel, ChannelKind, ChannelPatch, Id } from "../lib/api";
+  import { formatElapsed, occupancyStart } from "../lib/audioPrefs";
+  import { HIDE_MUTED_KEY, channelShown, readHideMuted, withHideMuted } from "../lib/channelFilter";
+  import type { GuildMenuAction } from "../lib/channelFilter";
+  import { dismissable } from "../lib/dismiss";
   import {
     applyPlacements,
     categoriesOf,
@@ -20,6 +24,8 @@
     channelUnread,
     editChannel,
     guildPermissions,
+    isGuildOwner,
+    leaveGuild,
     makeInvite,
     moveChannel,
     removeChannel,
@@ -32,12 +38,12 @@
   import VoiceParticipants from "./VoiceParticipants.svelte";
 
   type Props = {
-    onroles?: () => void;
-    onsettings?: () => void;
+    onsettings?: (section: "overview" | "profile") => void;
     onpermissions?: (channelId: Id) => void;
     onnavigate?: () => void;
     onnotifications?: () => void;
-    oncreate?: (parentId: Id | null) => void;
+    onprivacy?: () => void;
+    oncreate?: (parentId: Id | null, kind: ChannelKind) => void;
   };
 
   type Section = { category: Channel | null; channels: Channel[] };
@@ -45,8 +51,11 @@
   const NO_CATEGORY = "";
   const SILENCED_NOTICE = "Exclu temporairement : impossible de rejoindre un salon vocal.";
   const COPIED_MS = 1600;
+  const TICK_MS = 1000;
 
-  let { onroles, onsettings, onpermissions, onnavigate, onnotifications, oncreate }: Props = $props();
+  const loadMenu = () => import("./GuildMenu.svelte");
+
+  let { onsettings, onpermissions, onnavigate, onnotifications, onprivacy, oncreate }: Props = $props();
 
   let busy = $state(false);
   let invite = $state<{ guildId: string; code: string } | null>(null);
@@ -60,6 +69,11 @@
   let grabbed = $state<Id | null>(null);
   let preview = $state<Channel[] | null>(null);
   let announcement = $state("");
+  let menuOpen = $state(false);
+  let menuToggle = $state<HTMLButtonElement | null>(null);
+  let idCopied = $state(false);
+  let hiddenGuilds = $state<string[]>(readStoredHidden());
+  let now = $state(Date.now());
   let moving = false;
 
   const layout = $derived(preview ?? $app.channels);
@@ -87,6 +101,101 @@
   );
   const canManage = $derived(grants(guildPermissions($app), MANAGE_CHANNELS));
   const guildMuted = $derived(guild !== null && scopeMuted($app, "guild", guild.id));
+  const hideMuted = $derived(guild !== null && hiddenGuilds.includes(guild.id));
+  const presences = $derived(Object.values($app.voiceStates));
+  const ticking = $derived(
+    $app.channels.some((channel) => channel.kind === "voice" && occupancyStart(presences, channel.id) !== null),
+  );
+
+  function readStoredHidden(): string[] {
+    try {
+      return readHideMuted(localStorage.getItem(HIDE_MUTED_KEY));
+    } catch {
+      return [];
+    }
+  }
+
+  function toggleHideMuted(): void {
+    if (guild === null) {
+      return;
+    }
+    hiddenGuilds = withHideMuted(hiddenGuilds, guild.id, !hideMuted);
+    try {
+      localStorage.setItem(HIDE_MUTED_KEY, JSON.stringify(hiddenGuilds));
+    } catch {
+      return;
+    }
+  }
+
+  function elapsed(channelId: Id): string | null {
+    const start = occupancyStart(presences, channelId);
+    return start === null ? null : formatElapsed((now - start) / 1000);
+  }
+
+  function closeMenu(): void {
+    const inside = document.activeElement?.closest('[data-testid="guild-menu"]') !== null;
+    menuOpen = false;
+    if (inside) {
+      menuToggle?.focus();
+    }
+  }
+
+  async function copyGuildId(): Promise<void> {
+    if (guild === null) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(guild.id);
+      idCopied = true;
+      setTimeout(() => (idCopied = false), COPIED_MS);
+    } catch {
+      idCopied = false;
+    }
+  }
+
+  function onMenuAction(action: GuildMenuAction): void {
+    if (action === "hide-muted") {
+      toggleHideMuted();
+      return;
+    }
+    if (action === "copy-id") {
+      void copyGuildId();
+      return;
+    }
+    closeMenu();
+    if (action === "invite") {
+      void createInvite();
+    } else if (action === "settings") {
+      onsettings?.("overview");
+    } else if (action === "create-channel") {
+      oncreate?.(null, "text");
+    } else if (action === "create-category") {
+      oncreate?.(null, "category");
+    } else if (action === "notifications") {
+      onnotifications?.();
+    } else if (action === "privacy") {
+      onprivacy?.();
+    } else if (action === "profile") {
+      onsettings?.("profile");
+    } else {
+      void leaveGuild();
+    }
+  }
+
+  $effect(() => {
+    if (guild === null) {
+      menuOpen = false;
+    }
+  });
+
+  $effect(() => {
+    if (!ticking) {
+      return;
+    }
+    now = Date.now();
+    const timer = setInterval(() => (now = Date.now()), TICK_MS);
+    return () => clearInterval(timer);
+  });
 
   function kindLabel(channel: Channel): string {
     if (channel.kind === "category") {
@@ -481,14 +590,29 @@
     <button
       type="button"
       class="icon-button gear"
-      title="Modifier"
+      title={channel.kind === "category" ? "Modifier la catégorie" : "Modifier le salon"}
       aria-label={`Modifier ${kindLabel(channel)} ${channel.name}`}
       aria-expanded={editingId === channel.id}
+      data-testid="channel-edit"
       onclick={() => toggleEditor(channel)}
     >
       <Icon name="settings" size={16} />
     </button>
   {/if}
+{/snippet}
+
+{#snippet inviter(channel: Channel)}
+  <button
+    type="button"
+    class="icon-button gear"
+    title="Inviter"
+    aria-label={`Inviter dans ${kindLabel(channel)} ${channel.name}`}
+    data-testid="channel-invite"
+    disabled={busy}
+    onclick={() => void createInvite()}
+  >
+    <Icon name="user-plus" size={16} />
+  </button>
 {/snippet}
 
 {#snippet adder(category: Channel | null)}
@@ -498,7 +622,7 @@
       class="icon-button add"
       title="Créer un salon"
       aria-label={category === null ? "Créer un salon ou une catégorie" : `Créer un salon dans ${category.name}`}
-      onclick={() => oncreate?.(category?.id ?? null)}
+      onclick={() => oncreate?.(category?.id ?? null, "text")}
     >
       <Icon name="plus" size={16} />
     </button>
@@ -516,51 +640,63 @@
       data-testid="guild-banner"
     >
       <div class="identity">
-        <span class="guild-badge" class:pictured={guildIcon !== null} aria-hidden="true">
-          {#if guildIcon}
-            <img src={guildIcon} alt="" loading="lazy" referrerpolicy="no-referrer" />
-          {:else}
-            <span class="initials" data-initials={initials(guild.name)}></span>
-          {/if}
-        </span>
-        <h2 title={guild.name}>{guild.name}</h2>
-      </div>
-      <div class="guild-actions">
         <button
           type="button"
-          class="icon-button"
-          title="Paramètres du serveur"
-          aria-label="Paramètres du serveur"
-          data-testid="open-guild-settings"
-          onclick={() => onsettings?.()}
+          class="guild-toggle"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          title={guild.name}
+          data-testid="guild-menu-toggle"
+          bind:this={menuToggle}
+          onclick={() => (menuOpen = !menuOpen)}
         >
-          <Icon name="settings" size={18} />
-        </button>
-        <button type="button" class="icon-button" title="Rôles" onclick={() => onroles?.()}>
-          <Icon name="shield" size={18} />
-          <span class="sr-only">Rôles</span>
+          <span class="guild-badge" class:pictured={guildIcon !== null} aria-hidden="true">
+            {#if guildIcon}
+              <img src={guildIcon} alt="" loading="lazy" referrerpolicy="no-referrer" />
+            {:else}
+              <span class="initials" data-initials={initials(guild.name)}></span>
+            {/if}
+          </span>
+          <span class="guild-name">{guild.name}</span>
+          {#if guildMuted}
+            <span class="silenced" title="Serveur en sourdine" data-testid="guild-muted">
+              <Icon name="bell-off" size={14} />
+              <span class="sr-only">, en sourdine</span>
+            </span>
+          {/if}
+          <span class="caret" class:open={menuOpen} aria-hidden="true">
+            <Icon name="chevron-down" size={16} />
+          </span>
+          <span class="sr-only">, menu du serveur</span>
         </button>
         <button
           type="button"
-          class="icon-button"
-          title="Inviter"
-          aria-label="Créer une invitation"
+          class="icon-button quick-invite"
+          title="Inviter sur le serveur"
+          aria-label="Inviter sur le serveur"
+          data-testid="guild-invite"
           disabled={busy}
           onclick={() => void createInvite()}
         >
           <Icon name="user-plus" size={18} />
         </button>
-        <button
-          type="button"
-          class="icon-button"
-          class:silenced={guildMuted}
-          title="Notifications du serveur"
-          aria-label={guildMuted ? "Notifications du serveur, en sourdine" : "Notifications du serveur"}
-          data-testid="open-guild-notifications"
-          onclick={() => onnotifications?.()}
-        >
-          <Icon name={guildMuted ? "bell-off" : "bell"} size={18} />
-        </button>
+      </div>
+      <div
+        class="menu-anchor"
+        use:dismissable={{ active: menuOpen, onclose: closeMenu, outside: true, anchors: () => [menuToggle] }}
+      >
+        {#if menuOpen}
+          {#await loadMenu() then loaded}
+            {@const GuildMenu = loaded.default}
+            <GuildMenu
+              {canManage}
+              owner={isGuildOwner($app)}
+              {hideMuted}
+              copied={idCopied}
+              onaction={onMenuAction}
+            />
+          {/await}
+        {/if}
       </div>
     </header>
 
@@ -647,6 +783,9 @@
             {@const muted = channel.kind === "text" && scopeMuted($app, "channel", channel.id)}
             {@const joining = channel.kind === "voice" && $voiceJoining === channel.id}
             {@const parentId = section.category?.id ?? null}
+            {@const locked = $app.lockedChannels.includes(channel.id)}
+            {@const timer = channel.kind === "voice" ? elapsed(channel.id) : null}
+            {#if channelShown({ kind: channel.kind, muted, mentions, active: isActive(channel), hideMuted })}
             <li
               ondragstart={(event) => dragStart(event, channel)}
               ondragover={(event) => dragOver(event, channel, parentId)}
@@ -674,8 +813,8 @@
                   aria-current={channel.kind === "text" && isActive(channel) ? "page" : undefined}
                   aria-pressed={channel.kind === "voice" ? isActive(channel) : undefined}
                   aria-label={channel.kind === "voice"
-                    ? `Salon vocal ${channel.name}`
-                    : `Salon ${channel.name}${mentions > 0 ? `, ${mentions} mention${mentions > 1 ? "s" : ""}` : ""}${unread ? ", messages non lus" : ""}${muted ? ", en sourdine" : ""}`}
+                    ? `Salon vocal ${locked ? "privé " : ""}${channel.name}${timer === null ? "" : ", occupé"}`
+                    : `Salon ${locked ? "privé " : ""}${channel.name}${mentions > 0 ? `, ${mentions} mention${mentions > 1 ? "s" : ""}` : ""}${unread ? ", messages non lus" : ""}${muted ? ", en sourdine" : ""}`}
                   onclick={() => void open(channel)}
                 >
                   {#if unread}
@@ -683,10 +822,18 @@
                   {/if}
                   <span class="glyph" aria-hidden="true">
                     <Icon name={channel.kind === "voice" ? "volume" : "hash"} size={16} />
+                    {#if locked}
+                      <span class="lock" data-testid="channel-lock" title="Salon privé">
+                        <Icon name="lock" size={9} />
+                      </span>
+                    {/if}
                   </span>
                   <span class="channel-name">{channel.name}</span>
                   {#if joining}
                     <span class="joining-hint" aria-hidden="true">Connexion…</span>
+                  {/if}
+                  {#if timer !== null}
+                    <span class="timer" aria-hidden="true" data-testid="voice-timer">{timer}</span>
                   {/if}
                   {#if muted}
                     <span class="muted-icon" aria-hidden="true" title="En sourdine" data-testid="channel-muted">
@@ -699,6 +846,7 @@
                     </span>
                   {/if}
                 </button>
+                {@render inviter(channel)}
                 {@render gear(channel)}
               </div>
               {#if editingId === channel.id}
@@ -711,6 +859,7 @@
                 <VoiceParticipants channelId={channel.id} />
               {/if}
             </li>
+            {/if}
           {:else}
             {#if section.category}
               <li class="empty">Catégorie vide</li>
@@ -735,11 +884,13 @@
     background-color: var(--surface-sidebar);
   }
   .guild {
+    position: relative;
+    z-index: 5;
     display: flex;
     flex: none;
     flex-direction: column;
     gap: 6px;
-    padding: 10px 12px 8px;
+    padding: 8px;
     border-bottom: 1px solid var(--border-subtle);
   }
   .guild.bannered {
@@ -751,9 +902,58 @@
   .identity {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 4px;
     min-width: 0;
     min-height: 2rem;
+  }
+  .guild-toggle {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    min-height: 2.25rem;
+    padding: 2px 6px 2px 4px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background-color: transparent;
+    color: var(--text-strong);
+    text-align: left;
+    cursor: pointer;
+    transition: background-color var(--transition);
+  }
+  .guild-toggle:hover,
+  .guild-toggle[aria-expanded="true"] {
+    background-color: var(--bg-hover);
+  }
+  .caret {
+    display: flex;
+    flex: none;
+    color: var(--text-muted);
+    transition: transform var(--transition);
+  }
+  .caret.open {
+    transform: rotate(180deg);
+  }
+  .silenced {
+    display: flex;
+    flex: none;
+    color: var(--text-warning);
+  }
+  .quick-invite {
+    flex: none;
+    width: 2rem;
+    height: 2.25rem;
+  }
+  .menu-anchor {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: 0;
+  }
+  .menu-anchor :global(.menu) {
+    top: 2px;
   }
   .guild-badge {
     display: flex;
@@ -782,10 +982,9 @@
   .initials::before {
     content: attr(data-initials);
   }
-  h2 {
+  .guild-name {
     flex: 1;
     min-width: 0;
-    margin: 0;
     overflow: hidden;
     color: var(--text-strong);
     font-size: 0.9375rem;
@@ -793,23 +992,6 @@
     letter-spacing: -0.01em;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .guild-actions {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 2px;
-    padding: 2px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 10px;
-    background-color: var(--surface-inset);
-  }
-  .guild-actions .icon-button {
-    flex: 1;
-    height: 1.875rem;
-  }
-  .guild-actions .silenced {
-    color: var(--text-warning);
   }
   .scroller {
     display: flex;
@@ -930,8 +1112,29 @@
     font-weight: 600;
   }
   .glyph {
+    position: relative;
     display: flex;
     flex: none;
+  }
+  .lock {
+    position: absolute;
+    top: -4px;
+    right: -5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 0.75rem;
+    height: 0.75rem;
+    border-radius: 50%;
+    background-color: var(--surface-sidebar);
+    color: var(--text-muted);
+  }
+  .timer {
+    flex: none;
+    color: var(--text-success);
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
   }
   .channel.vocal.active .glyph {
     color: var(--text-success);
@@ -992,6 +1195,13 @@
   .row:focus-within .gear,
   .gear[aria-expanded="true"] {
     opacity: 1;
+  }
+  @media (min-width: 768px) {
+    .row:not(.category):not(:hover):not(:focus-within) .gear:not([aria-expanded="true"]) {
+      position: absolute;
+      right: 0;
+      pointer-events: none;
+    }
   }
   .notice {
     margin: 2px 0 4px 30px;

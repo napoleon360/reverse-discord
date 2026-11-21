@@ -4,11 +4,11 @@
   import { app } from "../lib/store";
   import Icon from "./Icon.svelte";
 
-  type Props = { onclose: () => void };
+  type Props = { onclose?: () => void; embedded?: boolean };
 
   type Shortcut = { keys: string[]; action: string };
 
-  let { onclose }: Props = $props();
+  let { onclose, embedded = false }: Props = $props();
 
   const pushToTalk = $derived(keyLabel($app.settings.ui.ptt_key));
 
@@ -56,63 +56,77 @@
           keys: [pushToTalk],
           action: $app.settings.ui.ptt_enabled
             ? "Maintenir pour parler (mode « Appuyer pour parler »)"
-            : "Maintenir pour parler, une fois le mode « Appuyer pour parler » choisi dans Mon compte, onglet Voix",
+            : "Maintenir pour parler, une fois l'appuyer-pour-parler activé dans Paramètres utilisateur, Voix & Vidéo, profil « Personnalisés »",
         },
       ],
     },
   ]);
 
   function onKey(event: KeyboardEvent): void {
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && !embedded) {
       event.preventDefault();
-      onclose();
+      onclose?.();
     }
   }
 </script>
 
 <svelte:window onkeydown={onKey} />
 
-<div class="ui-overlay top">
-  <button type="button" class="ui-backdrop" aria-label="Fermer l'aide des raccourcis" onclick={onclose}
-  ></button>
-  <div
-    class="ui-dialog panel"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="shortcut-help-title"
-    data-testid="shortcut-help"
-    use:focusTrap
-  >
-    <header class="ui-dialog-head">
-      <span class="ui-dialog-mark" aria-hidden="true"><Icon name="keyboard" size={20} /></span>
-      <div class="ui-dialog-titles">
-        <h2 class="ui-dialog-title" id="shortcut-help-title">Raccourcis clavier</h2>
+{#snippet list()}
+  {#each groups as group (group.title)}
+    <section>
+      <h3>{group.title}</h3>
+      <dl>
+        {#each group.items as item (item.action)}
+          <div class="row" data-testid="shortcut-row">
+            <dt>
+              {#each item.keys as key, index (index)}
+                {#if index > 0}<span class="plus">+</span>{/if}<kbd>{key}</kbd>
+              {/each}
+            </dt>
+            <dd>{item.action}</dd>
+          </div>
+        {/each}
+      </dl>
+    </section>
+  {/each}
+{/snippet}
+
+{#if embedded}
+  <div class="embedded" data-testid="shortcut-list">
+    {@render list()}
+  </div>
+{:else}
+  <div class="ui-overlay top">
+    <button
+      type="button"
+      class="ui-backdrop"
+      aria-label="Fermer l'aide des raccourcis"
+      onclick={() => onclose?.()}
+    ></button>
+    <div
+      class="ui-dialog panel"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="shortcut-help-title"
+      data-testid="shortcut-help"
+      use:focusTrap
+    >
+      <header class="ui-dialog-head">
+        <span class="ui-dialog-mark" aria-hidden="true"><Icon name="keyboard" size={20} /></span>
+        <div class="ui-dialog-titles">
+          <h2 class="ui-dialog-title" id="shortcut-help-title">Raccourcis clavier</h2>
+        </div>
+        <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={() => onclose?.()}>
+          <Icon name="close" size={18} />
+        </button>
+      </header>
+      <div class="ui-dialog-body body">
+        {@render list()}
       </div>
-      <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={onclose}>
-        <Icon name="close" size={18} />
-      </button>
-    </header>
-    <div class="ui-dialog-body body">
-      {#each groups as group (group.title)}
-        <section>
-          <h3>{group.title}</h3>
-          <dl>
-            {#each group.items as item (item.action)}
-              <div class="row" data-testid="shortcut-row">
-                <dt>
-                  {#each item.keys as key, index (index)}
-                    {#if index > 0}<span class="plus">+</span>{/if}<kbd>{key}</kbd>
-                  {/each}
-                </dt>
-                <dd>{item.action}</dd>
-              </div>
-            {/each}
-          </dl>
-        </section>
-      {/each}
     </div>
   </div>
-</div>
+{/if}
 
 <style>
   .panel {
@@ -122,6 +136,11 @@
   .body {
     flex: none;
     overflow: visible;
+  }
+  .embedded {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
   }
   dl {
     display: flex;

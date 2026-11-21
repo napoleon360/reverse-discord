@@ -4,7 +4,11 @@
   import { desktopShortcuts } from "../lib/desktopState";
   import { DESKTOP, DESKTOP_MUTE_SHORTCUT } from "../lib/platform";
   import { keyLabel } from "../lib/pushToTalk";
-  import { app, switchServer } from "../lib/store";
+  import { app, switchServer, voiceInput } from "../lib/store";
+
+  type Props = { part: "server" | "desktop" };
+
+  let { part }: Props = $props();
 
   let draft = $state("");
   let busy = $state(false);
@@ -15,7 +19,7 @@
 
   const draftIssue = $derived(draft.trim() === "" ? null : serverAddressIssue(draft));
   const pttKey = $derived($app.settings.ui.ptt_key);
-  const pttEnabled = $derived($app.settings.ui.ptt_enabled);
+  const pttEnabled = $derived(voiceInput($app).pushToTalk);
 
   onMount(() => {
     draft = $app.baseUrl;
@@ -62,6 +66,7 @@
   }
 </script>
 
+{#if part === "server"}
 <form onsubmit={submit}>
   <fieldset class="ui-section" disabled={busy}>
     <legend>Serveur</legend>
@@ -101,8 +106,9 @@
     {/if}
   </fieldset>
 </form>
+{/if}
 
-{#if DESKTOP}
+{#if DESKTOP && part === "desktop"}
   <fieldset class="ui-section" data-testid="desktop-settings">
     <legend>Application de bureau</legend>
     <label class="ui-choice check">

@@ -208,7 +208,8 @@
         <h3 class="ui-section-title" id="privacy-rights-title">Vos données</h3>
         {#if signedIn}
           <p class="text">
-            L'export de vos données et la suppression de votre compte se font dans « Mon compte ».
+            L'export de vos données et la suppression de votre compte se font dans les paramètres
+            utilisateur.
           </p>
           <div class="ui-actions">
             <button type="button" class="button-primary" data-testid="privacy-export" onclick={() => onexport?.()}>
@@ -219,12 +220,12 @@
             </button>
           </div>
           <p class="ui-hint">
-            Export : onglet « Sécurité &amp; Confidentialité ». Suppression : onglet « Mon compte ».
+            Export : section « Sécurité &amp; Confidentialité ». Suppression : section « Compte ».
           </p>
         {:else}
           <p class="text" data-testid="privacy-signed-out">
-            Une fois connecté, vous pouvez exporter vos données (« Mon compte », onglet « Sécurité &amp;
-            Confidentialité ») et supprimer votre compte (« Mon compte », onglet « Mon compte »).
+            Une fois connecté, vous pouvez exporter vos données (paramètres utilisateur, section
+            « Sécurité &amp; Confidentialité ») et supprimer votre compte (section « Compte »).
           </p>
         {/if}
       </section>

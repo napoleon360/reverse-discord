@@ -78,7 +78,6 @@
     return $app.watching.some((entry) => entry.userId === userId && entry.source === source);
   }
 
-
   function live(participant: Participant): boolean {
     return participant.watchable && (participant.streaming || participant.video);
   }
@@ -237,14 +236,14 @@
                   type="button"
                   class="tap"
                   title="Regarder l'écran partagé en grand"
-                  aria-label={`LIVE : regarder en grand l'écran de ${participant.name}`}
+                  aria-label={`En direct : regarder en grand l'écran de ${participant.name}`}
                   data-testid="badge-live"
                   onclick={() => showStream(participant.id, "screen")}
                 >
-                  <span class="ui-badge live">LIVE</span>
+                  <span class="ui-badge live">EN DIRECT</span>
                 </button>
               {:else}
-                <span class="ui-badge live" title="Partage son écran" data-testid="badge-live">LIVE</span>
+                <span class="ui-badge live" title="Partage son écran" data-testid="badge-live">EN DIRECT</span>
               {/if}
             {/if}
           </span>

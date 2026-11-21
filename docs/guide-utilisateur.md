@@ -10,7 +10,7 @@ rcord s’utilise de deux façons, sans rien installer d’autre : par un simple
 
 ### Adresse du serveur
 
-Ouverte par le lien du serveur (l’interface servie par rcord lui-même), la page affiche « Serveur : » suivi de sa propre adresse : il n’y a rien à saisir, et une adresse gardée d’une ancienne visite est ignorée. Dans l’application de bureau, l’écran de connexion demande le « Serveur », l’adresse HTTPS de l’instance (par exemple `https://pi.tailnet.ts.net`) ; depuis J15, une adresse en `http://` n’est acceptée que pour `localhost` et `127.0.0.1` : toute autre est refusée avec un message, et n’est pas mémorisée ; elle reste mémorisée sur le poste et se change dans « Mon compte », section « Serveur » (section 18). Pendant le développement (`npm run dev`), la valeur proposée est `http://127.0.0.1:8080`. L’interface interroge l’instance dès que l’adresse change pour savoir si les inscriptions sont ouvertes.
+Ouverte par le lien du serveur (l’interface servie par rcord lui-même), la page affiche « Serveur : » suivi de sa propre adresse : il n’y a rien à saisir, et une adresse gardée d’une ancienne visite est ignorée. Dans l’application de bureau, l’écran de connexion demande le « Serveur », l’adresse HTTPS de l’instance (par exemple `https://pi.tailnet.ts.net`) ; depuis J15, une adresse en `http://` n’est acceptée que pour `localhost` et `127.0.0.1` : toute autre est refusée avec un message, et n’est pas mémorisée ; elle reste mémorisée sur le poste et se change dans les paramètres utilisateur, section « Serveur » (section 18). Pendant le développement (`npm run dev`), la valeur proposée est `http://127.0.0.1:8080`. L’interface interroge l’instance dès que l’adresse change pour savoir si les inscriptions sont ouvertes.
 
 ### Créer un compte
 
@@ -37,7 +37,7 @@ Dix tentatives de connexion manquées en cinq minutes bloquent ce nom d’utilis
 
 ### Déconnexion et statut
 
-La barre du compte, en bas de la colonne des salons, affiche votre nom, l’état du temps réel (« connecté », « connexion… », « hors ligne ») et trois icônes : « Administration » (administrateurs de l’instance seulement), « Mon compte » et « Déconnexion ». Un clic sur votre nom ouvre « Statut et préférences » : « Connecté en tant que … », le sélecteur « Statut », les notifications du navigateur (section 9), les « Réglages audio » quand vous n’êtes pas dans un salon vocal (sinon ils sont dans le dock vocal) et un second bouton « Déconnexion ».
+Depuis J16, la barre utilisateur forme, avec le dock vocal quand vous êtes en appel, une seule carte flottante arrondie en bas de la colonne des salons. Elle affiche votre avatar (pastille de statut en bas à droite, anneau vert quand vous parlez), votre nom en gras et une ligne d’état (« En ligne », « Absent », « Ne pas déranger », « Invisible », « En vocal », ou « Connexion… » et « Hors ligne » quand le temps réel est coupé). À droite : le bouton du micro et son chevron, le bouton du casque et son chevron (section 10), puis l’engrenage « Paramètres utilisateur ». Un clic sur votre nom ouvre « Statut et préférences » : « Connecté en tant que … », le sélecteur « Statut », les notifications du navigateur (section 9) et « Déconnexion » ; « Déconnexion » figure aussi, en rouge, au bas de la barre latérale des paramètres, et « Administration » (administrateurs de l’instance seulement) y a sa propre entrée.
 
 | Statut | Effet |
 | --- | --- |
@@ -50,7 +50,7 @@ La barre du compte, en bas de la colonne des salons, affiche votre nom, l’éta
 
 Cliquez sur votre nom dans la liste des membres pour ouvrir votre carte, puis « Modifier mon profil » : « Nom affiché » (32 caractères), « Statut personnalisé », « Bio », « Adresse de l’avatar », « Adresse de la bannière ». La bannière n’est qu’une adresse d’image saisie.
 
-L’avatar peut aussi être envoyé comme fichier : « Mon compte », onglet « Mon compte », « Choisir une image ». PNG, JPEG, GIF ou WebP de 8 Mio au plus, recadré au carré et réduit à 256 × 256 pixels ; « Retirer l’avatar » le supprime.
+L’avatar peut aussi être envoyé comme fichier : Paramètres utilisateur, section « Compte », « Choisir une image ». PNG, JPEG, GIF ou WebP de 8 Mio au plus, recadré au carré et réduit à 256 × 256 pixels ; « Retirer l’avatar » le supprime.
 
 ## 3. Serveurs et invitations
 
@@ -59,31 +59,33 @@ Le rail de gauche liste vos serveurs ; une pilule à gauche de l’icône marque
 - « Nom du serveur » puis « Créer » : le serveur reçoit un salon texte et un salon vocal ; vous en êtes propriétaire ;
 - « Code » puis « Rejoindre » : rejoindre un serveur avec un code d’invitation.
 
-Sous le nom du serveur, en tête de la colonne des salons, quatre icônes :
+Depuis J16, l’en-tête de la colonne des salons est le nom du serveur suivi d’une flèche, avec à droite l’icône « Inviter sur le serveur » (elle crée aussitôt un code sans limite et l’affiche dans un encadré « Invitation », avec « Copier » et « Masquer »). Un clic sur le nom ouvre le menu du serveur, la flèche se retourne :
 
-- « Paramètres du serveur » ouvre les réglages du serveur ;
-- « Rôles » ouvre l’éditeur de rôles ;
-- « Inviter » crée aussitôt un code sans limite et l’affiche dans un encadré « Invitation », avec « Copier » et « Masquer » ;
-- « Notifications du serveur » règle les notifications du serveur (section 9).
+- « Inviter sur le serveur », « Paramètres du serveur », et, avec « Gérer les salons », « Créer un salon » et « Créer une catégorie » ;
+- « Paramètres de notifications » (notifications du serveur, section 9) et « Paramètres de confidentialité » (section « Sécurité & Confidentialité » des paramètres utilisateur) ;
+- « Modifier le profil par serveur » et la case « Masquer les salons muets » : cochée, elle cache les salons texte mis en sourdine de ce serveur, sauf celui qui est ouvert et ceux qui portent une mention non lue ; le choix est gardé dans le navigateur, serveur par serveur ;
+- « Copier l’identifiant du serveur » et, en rouge, « Quitter le serveur » (un second clic confirme ; absent pour le propriétaire).
 
-Réglages du serveur, onglet « Général » :
+Les paramètres du serveur s’ouvrent en plein écran : à gauche les sections (« Vue d’ensemble », « Rôles », « Emojis », « Soundboard », « Invitations », « Bannissements », « Journal d’audit », « Signalements », « Mon profil de serveur », puis en rouge « Supprimer le serveur » ou, pour un membre, « Quitter le serveur »), à droite la section choisie, sous une barre qui porte son titre et un bouton rond de fermeture (Échap ferme aussi).
+
+Sections « Vue d’ensemble », « Invitations » et « Supprimer le serveur » :
 
 - « Nom du serveur » et « Adresse de l’icône » (une adresse d’image, pas un fichier) demandent la permission « Gérer le serveur » ;
 - « Invitations » : « Utilisations maximales » (vide = illimitées), « Expiration » (« Jamais », « 30 minutes », « 1 heure », « 1 jour », « 7 jours »), « Créer une invitation », liste des invitations encore utilisables avec « Révoquer ». Sans « Gérer le serveur », vous ne voyez et ne révoquez que les vôtres ;
 - propriétaire : « Propriété » (« Transférer la propriété » à un membre, puis confirmation ; vous redevenez simple membre) et « Supprimer le serveur » (saisir le nom du serveur, puis « Supprimer définitivement » : salons, messages, fichiers, rôles et invitations disparaissent) ;
 - autres membres : « Quitter le serveur ». Le propriétaire ne peut pas quitter son serveur : il le transfère ou le supprime.
 
-Les onglets « Bannissements », « Journal d’audit » et « Signalements » n’apparaissent qu’aux membres qui en ont le droit (section 13).
+Les sections « Bannissements », « Journal d’audit » et « Signalements » n’apparaissent qu’aux membres qui en ont le droit (section 13).
 
 ## 4. Salons et catégories
 
 Un serveur contient des salons textuels (icône `#`), des salons vocaux (icône de haut-parleur) et des catégories qui les regroupent. Avec la permission « Gérer les salons », le `+` d’un en-tête de section (« Créer un salon ») ouvre la fenêtre « Nouveau salon » : « Type » « Textuel », « Vocal » ou « Catégorie », « Nom », « Catégorie » de rattachement (le `+` d’une catégorie la choisit d’avance), puis « Créer le salon » ou « Créer la catégorie ».
 
-L’icône « Modifier » d’un salon ou d’une catégorie permet de le renommer, de le ranger dans une catégorie (« Aucune » pour l’en sortir), de le déplacer par « Monter » et « Descendre » (pas de glisser-déposer), et de le supprimer (« Supprimer », puis un second clic pour confirmer). Supprimer un salon supprime définitivement ses messages et ses fichiers ; supprimer une catégorie garde ses salons, sans catégorie.
+Au survol d’un salon (ou quand il a le focus au clavier) apparaissent deux icônes : « Inviter » (crée un code d’invitation du serveur) et, avec « Gérer les salons », « Modifier le salon ». Un petit cadenas sur l’icône d’un salon signale un salon privé : le rôle de base s’y voit refuser « Voir les salons ». L’icône « Modifier » d’un salon ou d’une catégorie permet de le renommer, de le ranger dans une catégorie (« Aucune » pour l’en sortir), de le déplacer par « Monter » et « Descendre » (pas de glisser-déposer), et de le supprimer (« Supprimer », puis un second clic pour confirmer). Supprimer un salon supprime définitivement ses messages et ses fichiers ; supprimer une catégorie garde ses salons, sans catégorie.
 
 ## 5. Rôles et permissions
 
-L’éditeur de rôles (« Rôles ») liste les rôles, dont le rôle de base de tous les membres (badge « base »), dont seules les permissions se règlent. « + Nouveau rôle » : « Nom », « Couleur », « Position hiérarchique », « Afficher les membres de ce rôle séparément », puis les cases de « Permissions » et « Membres ayant ce rôle » pour l’attribuer. Il faut « Gérer le serveur ». On ne gère que les rôles et les membres placés sous son propre rôle le plus haut ; le propriétaire échappe à cette règle.
+L’éditeur de rôles (section « Rôles » des paramètres du serveur depuis J16) liste les rôles, dont le rôle de base de tous les membres (badge « base »), dont seules les permissions se règlent. « + Nouveau rôle » : « Nom », « Couleur », « Position hiérarchique », « Afficher les membres de ce rôle séparément », puis les cases de « Permissions » et « Membres ayant ce rôle » pour l’attribuer. Il faut « Gérer le serveur ». On ne gère que les rôles et les membres placés sous son propre rôle le plus haut ; le propriétaire échappe à cette règle.
 
 Permissions disponibles : « Administrateur », « Gérer le serveur », « Gérer les salons », « Gérer les messages », « Expulser des membres », « Bannir des membres », « Exclure temporairement », « Voir le journal d’audit », « Voir les salons », « Envoyer des messages », « Joindre des fichiers », « Ajouter des réactions », « Mentionner @everyone et @here », « Se connecter en vocal », « Parler », « Partager son écran », « Rendre muet », « Mettre en sourdine », « Déplacer des membres ».
 
@@ -147,7 +149,7 @@ Le champ « Rechercher dans le serveur », dans l’en-tête du salon (Ctrl+F y 
 
 Joignez des fichiers par le bouton « Joindre un fichier », par glisser-déposer sur la conversation (« Déposez les fichiers pour les joindre au message ») ou par collage. Chaque envoi affiche sa progression et peut être retiré avant l’envoi du message.
 
-- Taille : 10 Mio par fichier par défaut ; l’administrateur peut la régler de 1 Kio à 500 Mio, et fixer un quota d’espace par compte. « Mon compte » affiche l’espace utilisé et la taille maximale d’un fichier.
+- Taille : 10 Mio par fichier par défaut ; l’administrateur peut la régler de 1 Kio à 500 Mio, et fixer un quota d’espace par compte. La section « Compte » des paramètres utilisateur affiche l’espace utilisé et la taille maximale d’un fichier.
 - 10 fichiers au plus par message, 20 envois au plus en attente d’un message ; un envoi jamais rattaché à un message est supprimé au bout de 24 heures par défaut.
 - Le serveur reconnaît le type au contenu du fichier. Les images PNG, JPEG, WebP et GIF sont ré-encodées sans leurs métadonnées (orientation appliquée) et reçoivent une miniature cliquable ; un WebP animé perd son animation, un GIF la garde. Les fichiers audio et vidéo se lisent dans la conversation ; tout autre fichier, HEIC et AVIF compris, s’affiche comme une carte de téléchargement.
 - Les liens de fichiers sont signés et expirent (une à deux heures par défaut) ; l’interface en redemande un quand il a expiré.
@@ -170,7 +172,7 @@ Trois portées, de la plus précise à la plus générale :
 
 - un salon textuel : l’icône « Notifications du salon », en tête du salon ouvert ;
 - un serveur : l’icône « Notifications du serveur », sous le nom du serveur ;
-- toute l’instance : « Mon compte », onglet « Notifications » (ce réglage global s’applique aussi aux messages privés, mais seuls « Rien » et la sourdine les concernent).
+- toute l’instance : paramètres utilisateur, section « Notifications » (ce réglage global s’applique aussi aux messages privés, mais seuls « Rien » et la sourdine les concernent).
 
 | Choix | Effet |
 | --- | --- |
@@ -185,16 +187,25 @@ Les réglages sont enregistrés sur le serveur et suivent votre compte sur tous 
 
 ## 10. Voix
 
-Un clic sur un salon vocal le rejoint : « Connexion… » s’affiche à côté de son nom le temps d’entrer. Un clic sur le salon où vous êtes déjà ouvre ou replie la scène (section 11) ; un clic sur un autre salon vocal quitte le premier et rejoint le second. Les participants s’affichent sous le salon, avec un anneau vert quand ils parlent.
+Un clic sur un salon vocal le rejoint : « Connexion… » s’affiche à côté de son nom le temps d’entrer. Un clic sur le salon où vous êtes déjà ouvre ou replie la scène (section 11) ; un clic sur un autre salon vocal quitte le premier et rejoint le second. Les participants s’affichent sous le salon, avec un anneau vert quand ils parlent. À droite d’un salon vocal occupé, un chronomètre vert (MM:SS, puis HH:MM:SS) compte depuis que le salon est occupé sans interruption ; l’heure de départ vient du serveur, tous les membres voient donc le même.
 
-Le dock vocal, en bas de la colonne des salons au-dessus de la barre du compte, indique « Voix connectée » (ou « Connexion… », « Liaison interrompue »), le salon et le serveur, et le ping. Ses boutons en icônes :
+Depuis J16, le dock vocal est la partie haute de la carte flottante, au-dessus de la barre utilisateur :
 
-- « Couper le micro » / « Réactiver le micro », « Sourdine » / « Réactiver le son » ;
-- « Partager l’écran » et « Activer la caméra » (section 11) ;
-- « Réglages audio » : « Entrée », « Sortie » (désactivée si le navigateur ne permet pas de la choisir), « Tester le micro » avec une jauge, « M’entendre » pour le retour local (utilisez un casque : sans lui, il peut y avoir de l’écho). Les choix sont gardés dans le navigateur ; un changement d’entrée s’applique en plein appel ;
-- « Quitter le salon vocal ».
+- première ligne : un badge de signal, « Voix connectée » en vert (ou « Connexion… », « Liaison interrompue ») et, dessous, « salon / serveur » ; un clic sur ce texte ouvre la scène (section 11). À droite, le bouton en forme d’onde ouvre l’état de la connexion et le profil d’entrée, puis « Quitter le salon vocal » ;
+- seconde ligne : quatre boutons égaux, « Activer la caméra », « Partager l’écran », « Ouvrir la scène » et « Soundboard » ; un bouton actif passe au vert.
 
-Le bouton du ping (« Détails de la connexion ») ouvre les détails : « Transport », « Acheminement » (« liaison directe », « relais du serveur » ou « recherche d’un chemin… », et le nombre de participants entendus par le serveur), « Réseau bonne », « moyenne » ou « mauvaise » avec le ping, la perte et la gigue relus toutes les deux secondes, « Mode d’entrée : … » (ouvre l’onglet « Voix » de « Mon compte ») et la « Qualité d’envoi » des vidéos.
+Le micro et le casque se pilotent dans la barre utilisateur. Le bouton du micro coupe ou rétablit le micro ; son chevron ouvre le choix du « Micro », le « Profil d’entrée audio » et le « Volume d’entrée ». Le bouton du casque active ou lève la sourdine ; son chevron ouvre le choix du « Haut-parleur » (désactivé si le navigateur ne permet pas de le choisir) et le « Volume de sortie », appliqué à toutes les voix. Hors d’un appel, ces deux boutons sont grisés, mais leurs chevrons restent utilisables. Un lien « Paramètres vocaux » mène à « Voix & Vidéo ». De courts sons signalent l’entrée et la sortie d’un salon vocal (la vôtre et celle des autres participants de votre salon), le micro coupé ou rétabli et la sourdine ; ils se désactivent par famille dans « Voix & Vidéo », « Sons », et se taisent en « Ne pas déranger ».
+
+Le bouton en forme d’onde ouvre les détails : « Transport », « Acheminement » (« liaison directe », « relais du serveur » ou « recherche d’un chemin… », et le nombre de participants entendus par le serveur), « Réseau bonne », « moyenne » ou « mauvaise » avec le ping, la perte et la gigue relus toutes les deux secondes, « Profil d’entrée : … » (ouvre « Voix & Vidéo » dans les paramètres utilisateur) et la « Qualité d’envoi » des vidéos.
+
+Paramètres utilisateur, « Voix & Vidéo » (depuis J16) :
+
+- « Voix » : « Micro » et « Haut-parleur », « Volume du micro » et « Volume du haut-parleur » de 0 à 200 % (au-delà de 100 %, jamais vérifié à l’oreille), « Test du micro » avec une jauge à barres et « M’entendre pendant le test » (utilisez un casque), puis le « Profil d’entrée audio » : « Isolement de la voix » (annulation d’écho, suppression de bruit, gain automatique et détection de la voix : le comportement d’avant J16), « Studio » (aucun traitement, micro ouvert tant qu’il n’est pas coupé) ou « Personnalisés » (détection automatique de la sensibilité, sensibilité manuelle avec sa jauge en direct, appuyer-pour-parler et sa touche, délai de relâchement, suppression de bruit, annulation d’écho, contrôle automatique du gain) ;
+- « Caméra » : choix de la caméra et « Tester la vidéo » pour un aperçu local ;
+- « Streaming » : qualité de partage par défaut et « Partager le son du système par défaut » ;
+- « Sons » : volume du soundboard (celui de vos propres sons) et interrupteurs des sons d’interface.
+
+Le profil, les volumes, la caméra, les réglages de streaming et les sons d’interface sont gardés dans le navigateur de ce poste ; la touche et le seuil de l’appuyer-pour-parler suivent le compte, comme avant.
 
 ### Les chemins du son
 
@@ -211,12 +222,12 @@ Quand aucun de ces chemins ne passe (tunnel HTTP, pare-feu ou réseau qui bloque
 
 - Volume par personne : cliquez sur un participant sous le salon (« Voir le profil ») pour ouvrir sa carte, « Volume de l’utilisateur », de 0 à 200 %. Au-delà de 100 %, le réglage n’a jamais été vérifié à l’oreille.
 - La suppression de bruit, l’annulation d’écho et le gain automatique sont ceux du navigateur.
-- Icônes d’un participant : « Micro coupé », « Sourdine », « Rendu muet par un modérateur », « Mis en sourdine par un modérateur », le badge « LIVE » (« Partage son écran ») et l’icône de caméra (« Caméra allumée »).
+- Icônes d’un participant : « Micro coupé », « Sourdine », « Rendu muet par un modérateur », « Mis en sourdine par un modérateur », le badge rouge « EN DIRECT » (« Partage son écran ») et l’icône de caméra (« Caméra allumée »).
 - Le bouton « Actions » d’un participant (trois points) propose « Profil et volume » et, à un modérateur, « Rendre muet (serveur) », « Sourdine (serveur) », « Déplacer » vers un autre salon et « Déconnecter ».
 
 ### Appuyer pour parler
 
-« Mon compte », onglet « Voix », « Mode d’entrée » : « Détection de la voix » (le micro émet en continu ; le « Seuil de détection » ne règle que l’indicateur de parole) ou « Appuyer pour parler ». « Changer la touche » puis appuyez sur la touche voulue (Échap annule) ; « Délai de relâchement » de 0 à 500 ms. La touche par défaut est celle à gauche de 1 sur un clavier AZERTY, affichée « ² ». Le micro n’émet que pendant l’appui. Dans le navigateur, cela ne marche que fenêtre de rcord au premier plan ; dans l’application de bureau, la touche marche aussi dans tout Windows pendant un appel (section 18). Une touche qui produit un caractère n’agit pas pendant la saisie dans un champ de rcord ; F9 ou Ctrl agissent partout. Le dock vocal indique « Appuyez sur … pour parler » ou « Micro ouvert : vous pouvez parler ».
+Paramètres utilisateur, « Voix & Vidéo », profil « Personnalisés » : l’interrupteur « Appuyer-pour-parler » remplace la détection de la voix (depuis J11, celle-ci coupe réellement l’émission sous le seuil de sensibilité). « Changer la touche » puis appuyez sur la touche voulue (Échap annule) ; « Délai de relâchement » de 0 à 500 ms. La touche par défaut est celle à gauche de 1 sur un clavier AZERTY, affichée « ² ». Le micro n’émet que pendant l’appui. Dans le navigateur, cela ne marche que fenêtre de rcord au premier plan ; dans l’application de bureau, la touche marche aussi dans tout Windows pendant un appel (section 18). Une touche qui produit un caractère n’agit pas pendant la saisie dans un champ de rcord ; F9 ou Ctrl agissent partout. Le dock vocal indique « Appuyez sur … pour parler » ou « Micro ouvert : vous pouvez parler ».
 
 ## 11. Partage d’écran et caméra
 
@@ -265,7 +276,7 @@ Les actions s’affichent selon vos permissions et la hiérarchie des rôles ; l
 
 ## 14. Apparence et accessibilité
 
-« Mon compte », onglet « Apparence » : thème « Sombre » ou « Clair », « Taille du texte » 90, 100, 110 ou 125 %. Le choix s’applique aussitôt et suit le compte sur toutes ses sessions. Les deux thèmes visent un contraste d’au moins 4,5:1 ; toutes les fenêtres se ferment par Échap et gardent le focus au clavier ; les nouveaux messages sont annoncés aux lecteurs d’écran. L’interface a été mesurée dans Chrome sans interface, jamais avec un vrai lecteur d’écran.
+Paramètres utilisateur, section « Apparence » : thème « Sombre » ou « Clair », « Taille du texte » 90, 100, 110 ou 125 %. Le choix s’applique aussitôt et suit le compte sur toutes ses sessions. Les deux thèmes visent un contraste d’au moins 4,5:1 ; toutes les fenêtres se ferment par Échap et gardent le focus au clavier ; les nouveaux messages sont annoncés aux lecteurs d’écran. L’interface a été mesurée dans Chrome sans interface, jamais avec un vrai lecteur d’écran.
 
 ## 15. Sur un téléphone
 
@@ -277,13 +288,13 @@ Quand la connexion au serveur se perd, une bannière l’annonce (« Connexion a
 
 ## 17. Sécurité et confidentialité
 
-« Mon compte », onglet « Sécurité & Confidentialité » :
+Paramètres utilisateur, section « Sécurité & Confidentialité » :
 
 - **Sessions actives** : appareil, « Adresse approximative » (réseau en `/24` ou `/48`, jamais l’adresse complète), date de connexion et dernière activité ; « Révoquer » une session, ou « Déconnecter toutes les autres sessions ». Le navigateur révoqué revient aussitôt à l’écran de connexion.
 - **Double authentification** : « Mot de passe actuel » puis « Configurer », scannez le QR code (dessiné dans la page, sans service extérieur) ou saisissez la « Clé de configuration » dans une application d’authentification TOTP, puis le « Code à 6 chiffres » et « Activer ». Les autres sessions sont fermées. Huit codes de secours s’affichent une seule fois : « Télécharger les codes ». Chacun sert une fois ; il n’existe pas de commande pour en régénérer : désactivez puis réactivez. « Désactiver » demande le mot de passe et un code. Si vous perdez à la fois l’application et les codes, l’administrateur peut réinitialiser votre mot de passe, ce qui désactive aussi la double authentification.
 - **Confidentialité** : « Exporter mes données (JSON) » télécharge `rcord-export-<identifiant>.json` : profil, compte, serveurs, relations, messages écrits non supprimés, liste des fichiers envoyés (sans les fichiers eux-mêmes), sessions et préférences. Aucun mot de passe, jeton ni secret n’y figure. Le bouton « Confidentialité & Données » du même encadré ouvre la page de confidentialité de l’instance : le texte écrit par son administrateur (ou, s’il n’en a pas écrit, un texte par défaut qui décrit ce que le serveur enregistre), les durées de conservation des messages, des fichiers et du journal d’audit (« illimitée » ou un nombre de jours), et des renvois vers l’export et la suppression du compte. La même page s’ouvre sans compte par le lien « Confidentialité & Données » de l’écran de connexion. Quand une durée de conservation est réglée, les messages ou fichiers plus anciens sont supprimés définitivement par le serveur, sans avertissement dans l’interface : ils ne sont plus là au prochain chargement.
 
-Onglet « Mon compte » :
+Section « Compte » :
 
 - **Mot de passe** : « Mot de passe actuel », « Nouveau mot de passe (8 à 128 caractères) », « Changer le mot de passe » ; vos autres sessions sont déconnectées.
 - **Supprimer le compte** : mot de passe, « Supprimer mon compte », puis « Oui, supprimer mon compte ». Votre profil est anonymisé, vos messages restent signés « Utilisateur supprimé », vos sessions, relations, appartenances aux serveurs, préférences, envois en attente et avatar sont effacés, vous quittez vos groupes privés (les conversations à deux restent), et votre nom est libéré. La suppression est refusée tant que vous possédez un serveur : transférez-le ou supprimez-le d’abord.
@@ -313,7 +324,7 @@ Au premier appel, WebView2 peut demander l’autorisation d’utiliser le micro 
 
 ### Adresse du serveur
 
-Au premier lancement, saisissez dans « Serveur » l’adresse HTTPS de votre serveur, par exemple `https://pi.tailnet.ts.net` (son nom HTTPS Tailscale) ou `https://chat.example.org`. Depuis J15, l’application refuse toute adresse en `http://` vers une autre machine que `localhost` ou `127.0.0.1`, avec un message, et ne la mémorise pas ; une adresse `http://` mémorisée par une version antérieure est oubliée au démarrage, avec un message. L’adresse reste mémorisée sur le poste : l’application n’a jamais besoin d’être recompilée. Pour en changer : « Mon compte », onglet du compte, section « Serveur », « Changer de serveur » ; rcord vérifie l’adresse, vous déconnecte et revient à l’écran de connexion.
+Au premier lancement, saisissez dans « Serveur » l’adresse HTTPS de votre serveur, par exemple `https://pi.tailnet.ts.net` (son nom HTTPS Tailscale) ou `https://chat.example.org`. Depuis J15, l’application refuse toute adresse en `http://` vers une autre machine que `localhost` ou `127.0.0.1`, avec un message, et ne la mémorise pas ; une adresse `http://` mémorisée par une version antérieure est oubliée au démarrage, avec un message. L’adresse reste mémorisée sur le poste : l’application n’a jamais besoin d’être recompilée. Pour en changer : paramètres utilisateur, section « Serveur », « Changer de serveur » ; rcord vérifie l’adresse, vous déconnecte et revient à l’écran de connexion.
 
 ### Zone de notification
 
@@ -323,7 +334,7 @@ Fermer la fenêtre ne quitte pas rcord : il se range dans la zone de notificatio
 
 Pendant un appel, quand la fenêtre de rcord n’est pas au premier plan, la touche d’appuyer-pour-parler (onglet « Voix ») et Ctrl+Maj+M (couper ou rétablir le micro) marchent depuis n’importe quelle application, un jeu compris. rcord passe par l’enregistrement de raccourcis standard de Windows, sans crochet clavier ni pilote. Le délai de relâchement réglé s’applique.
 
-Ces touches sont alors réservées à rcord : les autres applications ne les reçoivent plus pendant l’appel. Choisissez donc une touche que vous ne tapez pas, comme F13 à F24 (souvent attribuables à un bouton de souris), Pause ou une touche du pavé numérique. Ctrl, Maj, Alt ou Windows seuls, la touche Menu et la touche « < » ne peuvent pas servir de raccourci global ; un avertissement l’indique alors dans « Mon compte », section « Application de bureau », et la touche ne marche que fenêtre au premier plan. Fenêtre au premier plan, la touche se comporte comme dans le navigateur.
+Ces touches sont alors réservées à rcord : les autres applications ne les reçoivent plus pendant l’appel. Choisissez donc une touche que vous ne tapez pas, comme F13 à F24 (souvent attribuables à un bouton de souris), Pause ou une touche du pavé numérique. Ctrl, Maj, Alt ou Windows seuls, la touche Menu et la touche « < » ne peuvent pas servir de raccourci global ; un avertissement l’indique alors dans les paramètres utilisateur, section « Bureau Windows », et la touche ne marche que fenêtre au premier plan. Fenêtre au premier plan, la touche se comporte comme dans le navigateur.
 
 ### Notifications de Windows
 
@@ -331,7 +342,7 @@ Les notifications de rcord deviennent celles de Windows, avec les mêmes règles
 
 ### Démarrage avec Windows
 
-« Mon compte », section « Application de bureau », « Lancer rcord au démarrage de Windows, réduit dans la zone de notification » : désactivé par défaut, pour votre compte Windows seulement.
+Paramètres utilisateur, section « Bureau Windows », « Lancer rcord au démarrage de Windows, réduit dans la zone de notification » : désactivé par défaut, pour votre compte Windows seulement.
 
 ## 19. Ce qui n’existe pas
 

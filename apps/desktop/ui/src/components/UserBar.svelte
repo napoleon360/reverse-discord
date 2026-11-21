@@ -10,36 +10,53 @@
     setPresenceStatus,
     signOut,
     testNotificationSound,
+    toggleDeafen,
+    toggleMute,
   } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
-  import AudioDevices from "./AudioDevices.svelte";
   import Icon from "./Icon.svelte";
 
   type Props = {
-    audio?: boolean;
     onaccount?: () => void;
-    onadmin?: () => void;
+    onvoicesettings?: () => void;
   };
+
+  type Quick = "input" | "output";
 
   const PRESENCE_ORDER: readonly PresenceStatus[] = ["online", "idle", "dnd", "offline"];
   const REALTIME_PREFIX = "Temps réel : ";
 
-  let { audio = true, onaccount, onadmin }: Props = $props();
+  const loadDevices = () => import("./AudioDevices.svelte");
+
+  let { onaccount, onvoicesettings }: Props = $props();
 
   let panelOpen = $state(false);
-  let devicesOpen = $state(false);
+  let quick = $state<Quick | null>(null);
   let identity = $state<HTMLButtonElement | null>(null);
+  let inputChevron = $state<HTMLButtonElement | null>(null);
+  let outputChevron = $state<HTMLButtonElement | null>(null);
 
   const user = $derived($app.user);
   const name = $derived(displayName(user));
   const picture = $derived(avatarSource(user?.avatar_url));
-  const statusLabel = $derived(
+  const connected = $derived($app.voice.connected);
+  const speaking = $derived(user !== null && $app.speaking[user.id] === true);
+  const realtime = $derived(
     $app.gatewayStatus === "online"
       ? "connecté"
       : $app.gatewayStatus === "connecting"
         ? "connexion…"
         : "hors ligne",
   );
+  const activity = $derived.by((): string => {
+    if ($app.gatewayStatus !== "online") {
+      return $app.gatewayStatus === "connecting" ? "Connexion…" : "Hors ligne";
+    }
+    if (connected) {
+      return speaking ? "Parle en vocal" : "En vocal";
+    }
+    return PRESENCE_LABELS[$app.selfStatus];
+  });
   const permission = $derived($app.notifications.permission);
   const permissionLabel = $derived(
     permission === "granted"
@@ -50,16 +67,8 @@
           ? "non prises en charge"
           : "non autorisées",
   );
-
-  $effect(() => {
-    if (!audio) {
-      devicesOpen = false;
-    }
-  });
-
-  function closePanel(): void {
-    panelOpen = false;
-  }
+  const muteLabel = $derived($app.voice.muted ? "Réactiver le micro" : "Couper le micro");
+  const deafenLabel = $derived($app.voice.deafened ? "Réactiver le son" : "Sourdine");
 
   function dismissPanel(): void {
     const inside = document.activeElement?.closest("#user-panel") !== null;
@@ -67,6 +76,25 @@
     if (inside) {
       identity?.focus();
     }
+  }
+
+  function toggleQuick(next: Quick): void {
+    panelOpen = false;
+    quick = quick === next ? null : next;
+  }
+
+  function dismissQuick(): void {
+    const anchor = quick === "input" ? inputChevron : outputChevron;
+    const inside = document.activeElement?.closest("#audio-quick-panel") !== null;
+    quick = null;
+    if (inside) {
+      anchor?.focus();
+    }
+  }
+
+  function togglePanel(): void {
+    quick = null;
+    panelOpen = !panelOpen;
   }
 
   function toggleDesktop(event: Event): void {
@@ -94,17 +122,18 @@
   }
 
   function openAccount(): void {
-    closePanel();
+    panelOpen = false;
+    quick = null;
     onaccount?.();
   }
 
-  function openAdmin(): void {
-    closePanel();
-    onadmin?.();
+  function openVoiceSettings(): void {
+    quick = null;
+    onvoicesettings?.();
   }
 </script>
 
-<section class="settings" aria-label="Compte">
+<section class="settings" aria-label="Compte" data-testid="user-bar">
   {#if $app.error}
     <p class="error" role="alert" data-testid="app-error">
       <span>{$app.error}</span>
@@ -149,24 +178,31 @@
         Jouer un son
       </label>
     </fieldset>
-    {#if audio}
-      <button
-        type="button"
-        class="button-quiet compact"
-        aria-expanded={devicesOpen}
-        onclick={() => (devicesOpen = !devicesOpen)}
-      >
-        <Icon name="sliders" size={14} />
-        <span>{devicesOpen ? "Masquer les réglages audio" : "Réglages audio"}</span>
-      </button>
-      {#if devicesOpen}
-        <AudioDevices />
-      {/if}
-    {/if}
     <button type="button" class="button-quiet compact leave" onclick={() => void signOut()}>
       <Icon name="logout" size={14} />
       <span>Déconnexion</span>
     </button>
+  </div>
+
+  <div
+    class="quick"
+    id="audio-quick-panel"
+    hidden={quick === null}
+    use:dismissable={{
+      active: quick !== null,
+      onclose: dismissQuick,
+      outside: true,
+      anchors: () => [inputChevron, outputChevron],
+    }}
+  >
+    {#if quick !== null}
+      {#await loadDevices() then loaded}
+        {@const AudioDevices = loaded.default}
+        {#key quick}
+          <AudioDevices variant={quick} onsettings={openVoiceSettings} />
+        {/key}
+      {/await}
+    {/if}
   </div>
 
   <div class="bar">
@@ -177,11 +213,14 @@
       aria-controls="user-panel"
       title="Statut et préférences"
       bind:this={identity}
-      onclick={() => (panelOpen = !panelOpen)}
+      onclick={togglePanel}
     >
       <span
         class="avatar"
+        class:speaking
         aria-hidden="true"
+        data-testid="self-avatar"
+        data-speaking={speaking}
         style:background={picture === null && user !== null ? accentColor(user.id) : undefined}
       >
         {#if picture}
@@ -193,31 +232,80 @@
       </span>
       <span class="text">
         <span class="name">{name}</span>
-        <span class="status" class:offline={$app.gatewayStatus !== "online"} title={`${REALTIME_PREFIX}${statusLabel}`}>
-          <Icon name="activity" size={11} />
-          <span class="sr-only">{REALTIME_PREFIX}</span><span class="status-text">{statusLabel}</span>
+        <span
+          class="status"
+          class:offline={$app.gatewayStatus !== "online"}
+          class:live={connected && $app.gatewayStatus === "online"}
+          title={`${REALTIME_PREFIX}${realtime}`}
+        >
+          <span class="sr-only">{REALTIME_PREFIX}{realtime}, </span><span class="status-text">{activity}</span>
         </span>
       </span>
       <span class="sr-only">, statut et préférences</span>
     </button>
-    {#if $app.isInstanceAdmin}
-      <button type="button" class="icon-button" title="Administration" data-testid="open-admin" onclick={openAdmin}>
-        <Icon name="server" size={18} />
-        <span class="sr-only">Administration</span>
+    <div class="split" class:warn={$app.voice.muted}>
+      <button
+        type="button"
+        class="icon-button main"
+        aria-pressed={$app.voice.muted}
+        title={connected ? muteLabel : "Micro : rejoignez un salon vocal"}
+        data-testid="mic-toggle"
+        disabled={!connected || !$app.voice.microphone || $app.voice.serverMuted}
+        onclick={toggleMute}
+      >
+        <Icon name={$app.voice.muted ? "mic-off" : "mic"} size={18} />
+        <span class="sr-only">{muteLabel}</span>
       </button>
-    {/if}
-    <button type="button" class="icon-button" title="Mon compte" data-testid="open-settings" onclick={openAccount}>
-      <Icon name="settings" size={18} />
-      <span class="sr-only">Mon compte</span>
-    </button>
+      <button
+        type="button"
+        class="icon-button chevron"
+        aria-expanded={quick === "input"}
+        aria-controls="audio-quick-panel"
+        aria-label="Réglages rapides du micro"
+        title="Réglages rapides du micro"
+        data-testid="mic-chevron"
+        bind:this={inputChevron}
+        onclick={() => toggleQuick("input")}
+      >
+        <Icon name={quick === "input" ? "chevron-down" : "chevron-up"} size={12} />
+      </button>
+    </div>
+    <div class="split" class:warn={$app.voice.deafened}>
+      <button
+        type="button"
+        class="icon-button main"
+        aria-pressed={$app.voice.deafened}
+        title={connected ? deafenLabel : "Casque : rejoignez un salon vocal"}
+        data-testid="deafen-toggle"
+        disabled={!connected}
+        onclick={toggleDeafen}
+      >
+        <Icon name={$app.voice.deafened ? "headphones-off" : "headphones"} size={18} />
+        <span class="sr-only">{deafenLabel}</span>
+      </button>
+      <button
+        type="button"
+        class="icon-button chevron"
+        aria-expanded={quick === "output"}
+        aria-controls="audio-quick-panel"
+        aria-label="Réglages rapides de la sortie audio"
+        title="Réglages rapides de la sortie audio"
+        data-testid="deafen-chevron"
+        bind:this={outputChevron}
+        onclick={() => toggleQuick("output")}
+      >
+        <Icon name={quick === "output" ? "chevron-down" : "chevron-up"} size={12} />
+      </button>
+    </div>
     <button
       type="button"
-      class="icon-button"
-      title="Déconnexion"
-      aria-label="Se déconnecter"
-      onclick={() => void signOut()}
+      class="icon-button gear"
+      title="Paramètres utilisateur"
+      data-testid="open-settings"
+      onclick={openAccount}
     >
-      <Icon name="logout" size={18} />
+      <Icon name="settings" size={18} />
+      <span class="sr-only">Paramètres utilisateur</span>
     </button>
   </div>
 
@@ -241,7 +329,7 @@
   .bar {
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: 4px;
     min-width: 0;
   }
   .identity {
@@ -249,7 +337,7 @@
     display: flex;
     flex: 1;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     min-width: 0;
     padding: 3px 4px 3px 3px;
     border: 0;
@@ -276,6 +364,13 @@
     color: var(--text-on-accent);
     font-size: 0.75rem;
     font-weight: 700;
+    box-shadow: 0 0 0 2px transparent;
+    transition: box-shadow var(--transition);
+  }
+  .avatar.speaking {
+    box-shadow:
+      0 0 0 2px var(--surface-raised),
+      0 0 0 4px var(--emerald);
   }
   .avatar img {
     width: 100%;
@@ -321,24 +416,44 @@
   }
   .status {
     position: relative;
-    display: flex;
-    align-items: center;
-    gap: 3px;
-    color: var(--text-success);
+    color: var(--text-faint);
     font-size: 0.6875rem;
     line-height: 1.35;
+  }
+  .status.live {
+    color: var(--text-success);
   }
   .status.offline {
     color: var(--text-warning);
   }
-  .status-text {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .split {
+    display: flex;
+    flex: none;
+    align-items: stretch;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-hover);
   }
-  .bar .icon-button {
-    width: 28px;
-    height: 30px;
+  .split .main {
+    width: 30px;
+    height: 32px;
+    border-radius: var(--radius-md) 0 0 var(--radius-md);
+  }
+  .split .chevron {
+    width: 16px;
+    height: 32px;
+    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+    color: var(--text-faint);
+  }
+  .split.warn {
+    background-color: var(--bg-danger-soft);
+  }
+  .split.warn .main {
+    color: var(--text-danger);
+  }
+  .gear {
+    flex: none;
+    width: 30px;
+    height: 32px;
   }
   .quiet-notice {
     display: flex;
@@ -379,7 +494,8 @@
     padding: 6px 6px 10px;
     border-bottom: 1px solid var(--border-subtle);
   }
-  .panel[hidden] {
+  .panel[hidden],
+  .quick[hidden] {
     display: none;
   }
   .who {
@@ -443,6 +559,14 @@
   @media (max-width: 767px) {
     .compact {
       min-height: 44px;
+    }
+    .split .main,
+    .split .chevron,
+    .gear {
+      height: 44px;
+    }
+    .split .chevron {
+      width: 28px;
     }
   }
 </style>

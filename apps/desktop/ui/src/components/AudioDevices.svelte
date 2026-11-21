@@ -1,125 +1,164 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onMount } from "svelte";
+  import { AUDIO_VOLUME_MAX, chosenProfile } from "../lib/audioPrefs";
+  import type { InputProfile } from "../lib/audioPrefs";
   import {
     app,
     chooseAudioInput,
     chooseAudioOutput,
     outputSelectable,
     refreshAudioDevices,
-    testMicrophone,
+    setAudioPrefs,
   } from "../lib/store";
-  import type { MicrophoneTest } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
 
-  let test = $state<MicrophoneTest | null>(null);
-  let starting = $state(false);
-  let level = $state(0);
-  let loopback = $state(false);
+  type Variant = "input" | "output" | "settings";
+
+  type Props = { variant?: Variant; onsettings?: () => void };
+
+  const PROFILE_LABELS: ReadonlyArray<{ id: InputProfile; label: string }> = [
+    { id: "isolation", label: "Isolement de la voix" },
+    { id: "studio", label: "Studio" },
+    { id: "custom", label: "Personnalisés" },
+  ];
+
+  let { variant = "settings", onsettings }: Props = $props();
+
+  const showInput = $derived(variant !== "output");
+  const showOutput = $derived(variant !== "input");
+  const profile = $derived(chosenProfile($app.audio, $app.settings.ui));
+  const canRoute = outputSelectable();
 
   function pickInput(event: Event): void {
     const value = (event.currentTarget as HTMLSelectElement).value;
-    stopTest();
     void chooseAudioInput(value === "" ? null : value);
   }
 
   function pickOutput(event: Event): void {
     const value = (event.currentTarget as HTMLSelectElement).value;
-    stopTest();
     void chooseAudioOutput(value === "" ? null : value);
   }
 
-  function stopTest(): void {
-    test?.stop();
-    test = null;
-    level = 0;
-  }
-
-  async function toggleTest(): Promise<void> {
-    if (test !== null) {
-      stopTest();
-      return;
-    }
-    if (starting) {
-      return;
-    }
-    starting = true;
-    test = await testMicrophone((value) => (level = value), loopback);
-    starting = false;
-  }
-
-  function toggleLoopback(event: Event): void {
-    loopback = (event.currentTarget as HTMLInputElement).checked;
-    test?.setLoopback(loopback);
+  function slide(event: Event, key: "inputVolume" | "outputVolume"): void {
+    const value = Number((event.currentTarget as HTMLInputElement).value);
+    setAudioPrefs(key === "inputVolume" ? { inputVolume: value } : { outputVolume: value });
   }
 
   onMount(() => {
     void refreshAudioDevices();
   });
-
-  onDestroy(stopTest);
 </script>
 
-<div class="devices" data-testid="audio-devices">
-  <label>
-    Entrée
-    <select class="ui-field" data-testid="audio-input" value={$app.audioInputId ?? ""} onchange={pickInput}>
-      <option value="">Micro par défaut</option>
-      {#each $app.audioDevices.inputs as device (device.id)}
-        <option value={device.id}>{device.label}</option>
-      {/each}
-    </select>
+{#snippet volume(key: "inputVolume" | "outputVolume", label: string, testid: string)}
+  <label class="range">
+    <span>{label} : <output data-testid={`${testid}-value`}>{$app.audio[key]} %</output></span>
+    <input
+      type="range"
+      min="0"
+      max={AUDIO_VOLUME_MAX}
+      step="1"
+      value={$app.audio[key]}
+      data-testid={testid}
+      oninput={(event) => slide(event, key)}
+    />
   </label>
-  <label>
-    Sortie
-    <select
-      class="ui-field"
-      data-testid="audio-output"
-      value={$app.audioOutputId ?? ""}
-      disabled={!outputSelectable()}
-      onchange={pickOutput}
-    >
-      <option value="">Sortie par défaut</option>
-      {#each $app.audioDevices.outputs as device (device.id)}
-        <option value={device.id}>{device.label}</option>
-      {/each}
-    </select>
-  </label>
-  {#if !outputSelectable()}
+{/snippet}
+
+<div class="devices {variant}" data-testid={variant === "settings" ? "audio-devices" : `audio-quick-${variant}`}>
+  <div class="grid">
+    {#if showInput}
+      <label>
+        Micro
+        <select class="ui-field" data-testid="audio-input" value={$app.audioInputId ?? ""} onchange={pickInput}>
+          <option value="">Micro par défaut</option>
+          {#each $app.audioDevices.inputs as device (device.id)}
+            <option value={device.id}>{device.label}</option>
+          {/each}
+        </select>
+      </label>
+    {/if}
+    {#if showOutput}
+      <label>
+        Haut-parleur
+        <select
+          class="ui-field"
+          data-testid="audio-output"
+          value={$app.audioOutputId ?? ""}
+          disabled={!canRoute}
+          onchange={pickOutput}
+        >
+          <option value="">Sortie par défaut</option>
+          {#each $app.audioDevices.outputs as device (device.id)}
+            <option value={device.id}>{device.label}</option>
+          {/each}
+        </select>
+      </label>
+    {/if}
+  </div>
+  {#if showOutput && !canRoute}
     <p class="hint">Ce navigateur ne permet pas de choisir la sortie.</p>
   {/if}
-  <div class="test">
-    <button type="button" class="button-quiet" data-testid="mic-test" disabled={starting} onclick={() => void toggleTest()}>
-      <Icon name={test ? "stop" : "mic"} size={14} />
-      <span>{test ? "Arrêter le test" : "Tester le micro"}</span>
+  {#if variant === "input"}
+    <fieldset class="profiles">
+      <legend>Profil d'entrée audio</legend>
+      {#each PROFILE_LABELS as entry (entry.id)}
+        <label class="choice">
+          <input
+            type="radio"
+            name="quick-input-profile"
+            value={entry.id}
+            checked={profile === entry.id}
+            data-testid={`quick-profile-${entry.id}`}
+            onchange={() => setAudioPrefs({ inputProfile: entry.id })}
+          />
+          {entry.label}
+        </label>
+      {/each}
+    </fieldset>
+  {/if}
+  <div class="grid">
+    {#if showInput}
+      {@render volume("inputVolume", variant === "input" ? "Volume d'entrée" : "Volume du micro", "input-volume")}
+    {/if}
+    {#if showOutput}
+      {@render volume(
+        "outputVolume",
+        variant === "output" ? "Volume de sortie" : "Volume du haut-parleur",
+        "output-volume",
+      )}
+    {/if}
+  </div>
+  {#if variant !== "settings" && onsettings}
+    <button type="button" class="more" data-testid={`audio-quick-${variant}-settings`} onclick={onsettings}>
+      <Icon name="settings" size={14} />
+      <span>Paramètres vocaux</span>
     </button>
-    <label class="check">
-      <input type="checkbox" checked={loopback} onchange={toggleLoopback} />
-      M'entendre
-    </label>
-  </div>
-  <div
-    class="meter"
-    role="meter"
-    aria-label="Niveau du microphone"
-    aria-valuemin="0"
-    aria-valuemax="100"
-    aria-valuenow={Math.round(level * 100)}
-    data-testid="mic-level"
-  >
-    <span class="fill" style:width={`${Math.round(level * 100)}%`}></span>
-  </div>
+  {/if}
 </div>
 
 <style>
   .devices {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
+    min-width: 0;
+    font-size: 0.75rem;
+  }
+  .devices.input,
+  .devices.output {
     padding: 10px;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
     background-color: var(--surface-inset);
-    font-size: 0.75rem;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .devices.settings .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
   }
   label {
     display: flex;
@@ -129,18 +168,46 @@
     color: var(--text-muted);
     font-weight: 600;
   }
+  .devices.settings label {
+    font-size: 0.8125rem;
+  }
   select {
     min-width: 0;
     background-color: var(--bg-input);
   }
-  .check {
+  .range output {
+    color: var(--text-strong);
+    font-variant-numeric: tabular-nums;
+  }
+  .range input {
+    width: 100%;
+    margin: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .profiles {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .profiles legend {
+    margin-bottom: 4px;
+    padding: 0;
+    color: var(--text-muted);
+    font-weight: 600;
+  }
+  .choice {
     flex-direction: row;
     align-items: center;
     gap: 6px;
     color: var(--text-normal);
     font-weight: 500;
   }
-  .check input {
+  .choice input {
     margin: 0;
     accent-color: var(--accent);
   }
@@ -148,32 +215,24 @@
     margin: 0;
     color: var(--text-faint);
   }
-  .test {
-    display: flex;
-    flex-wrap: wrap;
+  .more {
+    display: inline-flex;
     align-items: center;
-    gap: 10px;
+    align-self: flex-start;
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    background-color: transparent;
+    color: var(--text-link);
+    font-size: 0.75rem;
+    cursor: pointer;
   }
-  .test .button-quiet {
-    min-height: 1.875rem;
-    padding: 0.25rem 0.625rem;
-  }
-  .meter {
-    height: 6px;
-    overflow: hidden;
-    border-radius: 3px;
-    background-color: var(--bg-selected);
-  }
-  .fill {
-    display: block;
-    height: 100%;
-    border-radius: 3px;
-    background-image: linear-gradient(90deg, var(--emerald), var(--amber));
-    transition: width 60ms linear;
+  .more:hover {
+    text-decoration: underline;
   }
   @media (max-width: 767px) {
-    .test .button-quiet {
-      min-height: 44px;
+    .devices.settings .grid {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

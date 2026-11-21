@@ -21,7 +21,7 @@
   } from "../lib/store";
   import Icon from "./Icon.svelte";
 
-  type Props = { onclose: () => void };
+  type Props = { onclose?: () => void; embedded?: boolean };
 
   type Draft = {
     name: string;
@@ -36,7 +36,7 @@
   const POSITION_MAX = 1000;
   const EVERYONE_LABEL = "Tout le monde";
 
-  let { onclose }: Props = $props();
+  let { onclose, embedded = false }: Props = $props();
 
   let selectedId = $state<Id | typeof NEW_ROLE | null>(null);
   let draft = $state<Draft>(emptyDraft());
@@ -156,35 +156,15 @@
   }
 
   function onKey(event: KeyboardEvent): void {
-    if (event.key === "Escape") {
-      onclose();
+    if (event.key === "Escape" && !embedded) {
+      onclose?.();
     }
   }
 </script>
 
 <svelte:window onkeydown={onKey} />
 
-<div class="ui-overlay">
-  <button type="button" class="ui-backdrop" aria-label="Fermer l'éditeur de rôles" onclick={onclose}
-  ></button>
-  <div
-    class="ui-dialog manager"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="role-manager-title"
-    data-testid="role-manager-panel"
-    use:focusTrap
-  >
-    <header class="ui-dialog-head">
-      <span class="ui-dialog-mark" aria-hidden="true"><Icon name="shield" size={20} /></span>
-      <div class="ui-dialog-titles">
-        <h2 class="ui-dialog-title" id="role-manager-title">Rôles{guild ? ` — ${guild.name}` : ""}</h2>
-      </div>
-      <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={onclose}>
-        <Icon name="close" size={18} />
-      </button>
-    </header>
-
+{#snippet body()}
     {#if !canManage}
       <p class="notice">
         Lecture seule : la permission « Gérer le serveur » est nécessaire pour modifier les rôles.
@@ -318,8 +298,41 @@
         </form>
       {/if}
     </div>
+{/snippet}
+
+{#if embedded}
+  <div class="manager embedded" data-testid="role-manager-panel">
+    {@render body()}
   </div>
-</div>
+{:else}
+  <div class="ui-overlay">
+    <button
+      type="button"
+      class="ui-backdrop"
+      aria-label="Fermer l'éditeur de rôles"
+      onclick={() => onclose?.()}
+    ></button>
+    <div
+      class="ui-dialog manager"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="role-manager-title"
+      data-testid="role-manager-panel"
+      use:focusTrap
+    >
+      <header class="ui-dialog-head">
+        <span class="ui-dialog-mark" aria-hidden="true"><Icon name="shield" size={20} /></span>
+        <div class="ui-dialog-titles">
+          <h2 class="ui-dialog-title" id="role-manager-title">Rôles{guild ? ` — ${guild.name}` : ""}</h2>
+        </div>
+        <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={() => onclose?.()}>
+          <Icon name="close" size={18} />
+        </button>
+      </header>
+      {@render body()}
+    </div>
+  </div>
+{/if}
 
 <style>
   .notice {
@@ -468,6 +481,15 @@
   .manager {
     width: min(900px, 100%);
     height: min(700px, 100%);
+  }
+  .manager.embedded {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: min(640px, calc(100vh - 140px));
+    overflow: hidden;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
   }
   .layout {
     flex: 1;

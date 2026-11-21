@@ -1,0 +1,210 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import type { GuildMenuAction } from "../lib/channelFilter";
+  import type { IconName } from "../lib/icons";
+  import Icon from "./Icon.svelte";
+
+  type Props = {
+    canManage: boolean;
+    owner: boolean;
+    hideMuted: boolean;
+    copied: boolean;
+    onaction: (action: GuildMenuAction) => void;
+  };
+
+  type Entry = { id: GuildMenuAction; label: string; icon: IconName; danger?: boolean };
+
+  let { canManage, owner, hideMuted, copied, onaction }: Props = $props();
+
+  let menu = $state<HTMLDivElement | null>(null);
+  let confirmingLeave = $state(false);
+
+  const groups = $derived.by((): Entry[][] => {
+    const first: Entry[] = [
+      { id: "invite", label: "Inviter sur le serveur", icon: "user-plus" },
+      { id: "settings", label: "Paramètres du serveur", icon: "settings" },
+    ];
+    if (canManage) {
+      first.push(
+        { id: "create-channel", label: "Créer un salon", icon: "plus" },
+        { id: "create-category", label: "Créer une catégorie", icon: "folder" },
+      );
+    }
+    const last: Entry[] = [
+      { id: "copy-id", label: copied ? "Identifiant copié" : "Copier l'identifiant du serveur", icon: "copy" },
+    ];
+    if (!owner) {
+      last.push({
+        id: "leave",
+        label: confirmingLeave ? "Confirmer : quitter le serveur" : "Quitter le serveur",
+        icon: "logout",
+        danger: true,
+      });
+    }
+    return [
+      first,
+      [
+        { id: "notifications", label: "Paramètres de notifications", icon: "bell" },
+        { id: "privacy", label: "Paramètres de confidentialité", icon: "shield-check" },
+      ],
+      [
+        { id: "profile", label: "Modifier le profil par serveur", icon: "pencil" },
+        { id: "hide-muted", label: "Masquer les salons muets", icon: "bell-off" },
+      ],
+      last,
+    ];
+  });
+
+  function items(): HTMLElement[] {
+    return [...(menu?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
+  }
+
+  function onKey(event: KeyboardEvent): void {
+    const listed = items();
+    const index = listed.findIndex((entry) => entry === document.activeElement);
+    let next: number;
+    if (event.key === "ArrowDown") {
+      next = (index + 1) % listed.length;
+    } else if (event.key === "ArrowUp") {
+      next = (index + listed.length - 1) % listed.length;
+    } else if (event.key === "Home") {
+      next = 0;
+    } else if (event.key === "End") {
+      next = listed.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    listed[next]?.focus();
+  }
+
+  function pick(entry: Entry): void {
+    if (entry.id === "leave" && !confirmingLeave) {
+      confirmingLeave = true;
+      return;
+    }
+    onaction(entry.id);
+  }
+
+  onMount(() => {
+    items()[0]?.focus();
+  });
+</script>
+
+<div
+  class="menu ui-glass"
+  role="menu"
+  tabindex="-1"
+  aria-label="Menu du serveur"
+  data-testid="guild-menu"
+  bind:this={menu}
+  onkeydown={onKey}
+>
+  {#each groups as group, index (index)}
+    {#if index > 0}
+      <hr />
+    {/if}
+    {#each group as entry (entry.id)}
+      <button
+        type="button"
+        class="item"
+        class:danger={entry.danger === true}
+        role={entry.id === "hide-muted" ? "menuitemcheckbox" : "menuitem"}
+        aria-checked={entry.id === "hide-muted" ? hideMuted : undefined}
+        data-testid={`guild-menu-${entry.id}`}
+        onclick={() => pick(entry)}
+      >
+        <span class="label">{entry.label}</span>
+        {#if entry.id === "hide-muted"}
+          <span class="box" class:checked={hideMuted} aria-hidden="true">
+            {#if hideMuted}
+              <Icon name="check" size={12} />
+            {/if}
+          </span>
+        {:else}
+          <Icon name={entry.icon} size={16} />
+        {/if}
+      </button>
+    {/each}
+  {/each}
+</div>
+
+<style>
+  .menu {
+    position: absolute;
+    top: calc(100% - 4px);
+    right: 8px;
+    left: 8px;
+    z-index: 6;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+  }
+  hr {
+    width: calc(100% - 12px);
+    height: 1px;
+    margin: 4px 6px;
+    border: 0;
+    background-color: var(--border-subtle);
+  }
+  .item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 2rem;
+    padding: 5px 8px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background-color: transparent;
+    color: var(--text-normal);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition:
+      background-color var(--transition),
+      color var(--transition);
+  }
+  .item:hover,
+  .item:focus-visible {
+    background-color: var(--bg-accent-soft);
+    color: var(--text-strong);
+  }
+  .item.danger {
+    color: var(--text-danger);
+  }
+  .item.danger:hover,
+  .item.danger:focus-visible {
+    background-color: var(--bg-danger-soft);
+    color: var(--text-danger);
+  }
+  .label {
+    flex: 1;
+    min-width: 0;
+  }
+  .box {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1rem;
+    height: 1rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-xs);
+    box-sizing: border-box;
+  }
+  .box.checked {
+    border-color: var(--accent);
+    background-color: var(--accent);
+    color: var(--text-on-accent);
+  }
+  @media (max-width: 767px) {
+    .item {
+      min-height: 44px;
+    }
+  }
+</style>

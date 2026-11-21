@@ -13,9 +13,9 @@
   } from "../lib/store";
   import Icon from "./Icon.svelte";
 
-  type Props = { guildId: Id | null };
+  type Props = { guildId: Id | null; manage?: boolean };
 
-  let { guildId }: Props = $props();
+  let { guildId, manage = false }: Props = $props();
 
   let busy = $state<string | null>(null);
   let adding = $state(false);
@@ -92,26 +92,33 @@
 </script>
 
 <section class="soundboard" data-testid="soundboard" aria-label="Soundboard" data-ready={ready}>
-  {#if !ready}
-    <p class="hint" data-testid="soundboard-blocked">Activez le micro et le son pour jouer un son.</p>
+  {#if manage}
+    <p class="hint">
+      Les sons se jouent depuis le dock vocal, une fois dans un salon ; ici, ajoutez ou retirez ceux
+      du serveur.
+    </p>
+  {:else}
+    {#if !ready}
+      <p class="hint" data-testid="soundboard-blocked">Activez le micro et le son pour jouer un son.</p>
+    {/if}
+    <p class="ui-label">Sons intégrés</p>
+    <div class="grid">
+      {#each BUILTIN_SOUNDS as sound (sound.key)}
+        <button
+          type="button"
+          class="sound"
+          data-testid={`sound-builtin-${sound.key}`}
+          title={sound.name}
+          disabled={!ready || busy !== null}
+          aria-busy={busy === sound.key}
+          onclick={() => void play(sound.key, { builtin: sound.key })}
+        >
+          <span class="emoji" aria-hidden="true">{sound.emoji}</span>
+          <span class="name">{sound.name}</span>
+        </button>
+      {/each}
+    </div>
   {/if}
-  <p class="ui-label">Sons intégrés</p>
-  <div class="grid">
-    {#each BUILTIN_SOUNDS as sound (sound.key)}
-      <button
-        type="button"
-        class="sound"
-        data-testid={`sound-builtin-${sound.key}`}
-        title={sound.name}
-        disabled={!ready || busy !== null}
-        aria-busy={busy === sound.key}
-        onclick={() => void play(sound.key, { builtin: sound.key })}
-      >
-        <span class="emoji" aria-hidden="true">{sound.emoji}</span>
-        <span class="name">{sound.name}</span>
-      </button>
-    {/each}
-  </div>
   {#if guildId !== null}
     <p class="ui-label">Sons du serveur</p>
     {#if loading && sounds.length === 0}

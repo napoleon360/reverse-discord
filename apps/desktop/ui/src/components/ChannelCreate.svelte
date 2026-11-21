@@ -6,7 +6,7 @@
   import { addChannel, app, sortChannels } from "../lib/store";
   import Icon from "./Icon.svelte";
 
-  type Props = { parentId: Id | null; onclose: () => void };
+  type Props = { parentId: Id | null; initialKind?: ChannelKind; onclose: () => void };
 
   type KindChoice = { id: ChannelKind; label: string; hint: string; icon: IconName };
 
@@ -17,10 +17,10 @@
     { id: "category", label: "Catégorie", hint: "Regroupe plusieurs salons", icon: "folder" },
   ];
 
-  let { parentId, onclose }: Props = $props();
+  let { parentId, initialKind = "text", onclose }: Props = $props();
 
   let name = $state("");
-  let kind = $state<ChannelKind>("text");
+  let kind = $state<ChannelKind>(untrack(() => initialKind));
   let chosenParent = $state<string>(untrack(() => parentId) ?? NO_CATEGORY);
   let busy = $state(false);
   let nameInput = $state<HTMLInputElement | null>(null);

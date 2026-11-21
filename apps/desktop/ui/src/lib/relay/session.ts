@@ -172,6 +172,11 @@ export class RelaySession {
     this.screenPlayback.setVolume(userId, volume);
   }
 
+  setMaster(master: number): void {
+    this.playback.setMaster(master);
+    this.screenPlayback.setMaster(master);
+  }
+
   setPlayback(enabled: boolean): void {
     this.playback.setEnabled(enabled);
     this.screenPlayback.setEnabled(enabled);

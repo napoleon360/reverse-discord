@@ -528,6 +528,11 @@ async fn identifiers_travel_as_strings_and_are_accepted_in_both_forms() {
         assert!(is_decimal_string(&voice_state["user_id"]));
         assert_eq!(voice_state["channel_id"], json!(voice_id.to_string()));
     }
+    let occupied_since = voice_states[0]["occupied_since"]
+        .as_u64()
+        .expect("occupancy start");
+    assert!(occupied_since > 1_700_000_000_000);
+    assert_eq!(voice_states[1]["occupied_since"], json!(occupied_since));
     assert!(ready["s"].is_u64());
 
     let (mut bob_ws, _) = connect_as(&server, &bob).await;
@@ -1681,6 +1686,27 @@ async fn channel_events_only_reach_members_who_can_view_the_channel() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+
+    let guild_overwrites = format!("/guilds/{guild_id}/overwrites");
+    let (status, listed) = server.get(&guild_overwrites, &carol).await;
+    assert_eq!(status, StatusCode::OK);
+    let listed = listed.as_array().expect("guild overwrites").clone();
+    assert_eq!(listed.len(), 2);
+    assert!(listed
+        .iter()
+        .all(|entry| entry["channel_id"].snowflake() == Some(staff)));
+    let everyone = listed
+        .iter()
+        .find(|entry| entry["target_id"].snowflake() == Some(guild_id))
+        .expect("everyone overwrite");
+    assert_eq!(everyone["target_kind"], "role");
+    assert_eq!(everyone["deny"], bits(Permissions::VIEW_CHANNEL));
+    assert!(listed.iter().any(|entry| {
+        entry["target_id"].snowflake() == Some(bob.id) && entry["target_kind"] == "member"
+    }));
+    let outsider = server.register("dave").await;
+    let (status, _) = server.get(&guild_overwrites, &outsider).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
     let (mut alice_ws, _) = connect_as(&server, &alice).await;
     let (mut bob_ws, _) = connect_as(&server, &bob).await;

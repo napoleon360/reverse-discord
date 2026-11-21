@@ -1247,3 +1247,120 @@ textarea {
     height: 44px;
   }
 }
+
+.settings-group {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--text-faint);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.settings-item,
+.settings-subitem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 2rem;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--transition),
+    color var(--transition);
+}
+
+.settings-subitem {
+  min-height: 1.75rem;
+  margin-left: 24px;
+  padding: 3px 10px;
+  color: var(--text-faint);
+  font-size: 0.8125rem;
+}
+
+.settings-item:hover,
+.settings-subitem:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-strong);
+}
+
+.settings-item.active {
+  background-color: var(--bg-selected);
+  color: var(--text-strong);
+}
+
+.settings-item.danger {
+  color: var(--text-danger);
+}
+
+.settings-item.danger:hover {
+  background-color: var(--bg-danger-soft);
+  color: var(--text-danger);
+}
+
+.settings-separator {
+  width: calc(100% - 20px);
+  height: 1px;
+  margin: 8px 10px;
+  border: 0;
+  background-color: var(--border-subtle);
+}
+
+.settings-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 2rem;
+  margin: 8px 0;
+  padding: 0 8px;
+  border: 1px solid var(--border-muted);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-inset);
+  color: var(--text-faint);
+}
+
+.settings-search:focus-within {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px var(--glow-brand);
+}
+
+.settings-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background-color: transparent;
+  color: var(--text-strong);
+  font-size: 0.8125rem;
+}
+
+.settings-empty {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--text-faint);
+  font-size: 0.8125rem;
+}
+
+@media (max-width: 767px) {
+  .settings-item,
+  .settings-subitem {
+    min-height: 44px;
+  }
+}
+
+.ui-section.first {
+  padding-top: 0;
+  border-top: 0;
+}

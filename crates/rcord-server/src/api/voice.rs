@@ -481,6 +481,7 @@ fn described(
             self_video: false,
             server_mute: moderation.server_mute,
             server_deaf: moderation.server_deaf,
+            occupied_since: None,
         },
     }
 }

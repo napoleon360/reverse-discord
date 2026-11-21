@@ -240,6 +240,8 @@ pub struct VoiceStateEvent {
     pub server_mute: bool,
     #[serde(default)]
     pub server_deaf: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occupied_since: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -706,6 +708,14 @@ mod tests {
         assert_eq!(wire["server_deaf"], true);
         assert_eq!(wire["self_video"], true);
         assert_eq!(wire["channel_id"], "3");
+        assert!(legacy_voice.occupied_since.is_none());
+        assert!(wire.get("occupied_since").is_none());
+        let timed = VoiceStateEvent {
+            occupied_since: Some(1_700_000_000_000),
+            ..moderated.clone()
+        };
+        let wire = serde_json::to_value(&timed).expect("timed voice state json");
+        assert_eq!(wire["occupied_since"], 1_700_000_000_000_u64);
         let update: VoiceStateUpdate = serde_json::from_value(json!({
             "guild_id": "1",
             "channel_id": "3",

@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { focusTrap } from "../lib/a11y";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import type { GuildArtwork, GuildPatch, Id, InviteInfo } from "../lib/api";
   import { avatarSource, displayName } from "../lib/format";
+  import type { IconName } from "../lib/icons";
   import { BAN_MEMBERS, MANAGE_GUILD, VIEW_AUDIT_LOG, grants } from "../lib/permissions";
   import {
     app,
@@ -25,12 +25,27 @@
   import GuildProfileSettings from "./GuildProfileSettings.svelte";
   import GuildReports from "./GuildReports.svelte";
   import Icon from "./Icon.svelte";
+  import SettingsShell from "./SettingsShell.svelte";
 
-  type Props = { onclose: () => void };
+  type Section =
+    | "overview"
+    | "roles"
+    | "emojis"
+    | "soundboard"
+    | "invites"
+    | "bans"
+    | "audit"
+    | "reports"
+    | "profile"
+    | "delete";
 
-  type Tab = "general" | "profile" | "emojis" | "bans" | "audit" | "reports";
+  type Props = { onclose: () => void; initialSection?: Section };
 
   type Lifetime = { label: string; seconds: number };
+
+  type NavEntry = { id: Section; label: string; icon: IconName; danger?: boolean };
+
+  type NavGroup = { title: string; entries: NavEntry[] };
 
   const IMAGE_TYPES = "image/png,image/jpeg,image/gif,image/webp";
   const NEVER = 0;
@@ -43,7 +58,11 @@
     { label: "7 jours", seconds: 604_800 },
   ];
 
-  let { onclose }: Props = $props();
+  const loadRoles = () => import("./RoleManager.svelte");
+  const loadEmojis = () => import("./GuildEmojis.svelte");
+  const loadSounds = () => import("./Soundboard.svelte");
+
+  let { onclose, initialSection = "overview" }: Props = $props();
 
   const openedFor = $app.activeGuildId;
 
@@ -60,30 +79,52 @@
   let confirmingTransfer = $state(false);
   let confirmingLeave = $state(false);
   let deletionName = $state("");
-  let tab = $state<Tab>("general");
+  let section = $state<Section>(untrack(() => initialSection));
 
   const guild = $derived($app.guilds.find((entry) => entry.id === openedFor) ?? null);
   const canManage = $derived(grants(guildPermissions($app), MANAGE_GUILD));
-  const tabs = $derived.by((): Array<{ id: Tab; label: string }> => {
+  const owner = $derived(isGuildOwner($app));
+  const groups = $derived.by((): NavGroup[] => {
     const granted = guildPermissions($app);
-    const listed: Array<{ id: Tab; label: string }> = [
-      { id: "general", label: "Général" },
-      { id: "profile", label: "Mon profil" },
-      { id: "emojis", label: "Emojis" },
-    ];
+    const moderation: NavEntry[] = [];
     if (grants(granted, BAN_MEMBERS)) {
-      listed.push({ id: "bans", label: "Bannissements" });
+      moderation.push({ id: "bans", label: "Bannissements", icon: "ban" });
     }
     if (grants(granted, VIEW_AUDIT_LOG)) {
-      listed.push({ id: "audit", label: "Journal d'audit" });
+      moderation.push({ id: "audit", label: "Journal d'audit", icon: "clock" });
     }
     if (canModerateGuild($app)) {
-      listed.push({ id: "reports", label: "Signalements" });
+      moderation.push({ id: "reports", label: "Signalements", icon: "flag" });
     }
+    const listed: NavGroup[] = [
+      {
+        title: guild?.name ?? "Serveur",
+        entries: [
+          { id: "overview", label: "Vue d'ensemble", icon: "settings" },
+          { id: "roles", label: "Rôles", icon: "shield" },
+          { id: "emojis", label: "Emojis", icon: "smile" },
+          { id: "soundboard", label: "Soundboard", icon: "music" },
+        ],
+      },
+      { title: "Personnes", entries: [{ id: "invites", label: "Invitations", icon: "user-plus" }] },
+    ];
+    if (moderation.length > 0) {
+      listed.push({ title: "Modération", entries: moderation });
+    }
+    listed.push({
+      title: "Vous",
+      entries: [{ id: "profile", label: "Mon profil de serveur", icon: "user" }],
+    });
     return listed;
   });
-  const shownTab = $derived(tabs.some((entry) => entry.id === tab) ? tab : "general");
-  const owner = $derived(isGuildOwner($app));
+  const closing = $derived<NavEntry>(
+    owner
+      ? { id: "delete", label: "Supprimer le serveur", icon: "trash", danger: true }
+      : { id: "delete", label: "Quitter le serveur", icon: "logout", danger: true },
+  );
+  const entries = $derived([...groups.flatMap((group) => group.entries), closing]);
+  const shown = $derived(entries.some((entry) => entry.id === section) ? section : "overview");
+  const title = $derived(entries.find((entry) => entry.id === shown)?.label ?? "Vue d'ensemble");
   const candidates = $derived($app.members.filter((member) => member.id !== $app.user?.id));
   const dirty = $derived(guild !== null && name.trim() !== guild.name);
   const icon = $derived(avatarSource(guild?.icon_url));
@@ -251,290 +292,287 @@
       onclose();
     }
   }
-
-  function onKey(event: KeyboardEvent): void {
-    if (event.key === "Escape") {
-      onclose();
-    }
-  }
 </script>
 
-<svelte:window onkeydown={onKey} />
-
-<div class="ui-overlay">
+{#snippet navItem(entry: NavEntry)}
   <button
     type="button"
-    class="ui-backdrop"
-    aria-label="Fermer les paramètres du serveur"
-    onclick={onclose}
-  ></button>
-  <div
-    class="ui-dialog panel"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="guild-settings-title"
-    data-testid="guild-settings-panel"
-    use:focusTrap
+    class="settings-item"
+    class:active={shown === entry.id}
+    class:danger={entry.danger === true}
+    aria-current={shown === entry.id ? "page" : undefined}
+    data-testid={`guild-tab-${entry.id}`}
+    onclick={() => (section = entry.id)}
   >
-    <header class="ui-dialog-head">
-      <span class="ui-dialog-mark" aria-hidden="true"><Icon name="settings" size={20} /></span>
-      <div class="ui-dialog-titles">
-        <h2 class="ui-dialog-title" id="guild-settings-title">Serveur{guild ? ` — ${guild.name}` : ""}</h2>
-      </div>
-      <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={onclose}>
-        <Icon name="close" size={18} />
-      </button>
-    </header>
+    <Icon name={entry.icon} size={16} />
+    <span>{entry.label}</span>
+  </button>
+{/snippet}
 
-    {#if tabs.length > 1}
-      <div class="ui-tabs" role="tablist" aria-label="Sections des paramètres du serveur">
-        {#each tabs as entry (entry.id)}
-          <button
-            class="ui-tab"
-            type="button"
-            role="tab"
-            class:active={shownTab === entry.id}
-            aria-selected={shownTab === entry.id}
-            data-testid={`guild-tab-${entry.id}`}
-            onclick={() => (tab = entry.id)}
-          >
-            {entry.label}
-          </button>
-        {/each}
-      </div>
-    {/if}
-
-    <div class="ui-dialog-body">
-      {#if shownTab === "bans"}
-        <GuildBans />
-      {:else if shownTab === "audit"}
-        <AuditLog />
-      {:else if shownTab === "reports"}
-        <GuildReports />
-      {:else if shownTab === "emojis" && guild}
-        {#await import("./GuildEmojis.svelte")}
-          <p class="ui-hint">Chargement…</p>
-        {:then loaded}
-          {@const GuildEmojis = loaded.default}
-          <GuildEmojis guildId={guild.id} {canManage} />
-        {/await}
-      {:else if shownTab === "profile" && guild}
-        <GuildProfileSettings guildId={guild.id} />
-      {:else}
-      {#if notice}
-        <p class="ui-alert success" role="status">{notice}</p>
+<SettingsShell
+  {title}
+  label={`Paramètres du serveur${guild ? ` ${guild.name}` : ""}`}
+  testid="guild-settings-panel"
+  section={shown}
+  wide={shown === "roles"}
+  {onclose}
+>
+  {#snippet sidebar()}
+    {#each groups as group, index (group.title)}
+      {#if index > 0}
+        <hr class="settings-separator" />
       {/if}
+      <p class="settings-group">{group.title}</p>
+      {#each group.entries as entry (entry.id)}
+        {@render navItem(entry)}
+      {/each}
+    {/each}
+    <hr class="settings-separator" />
+    {@render navItem(closing)}
+  {/snippet}
 
-      <form onsubmit={saveGeneral}>
-        <fieldset class="ui-section" disabled={!canManage || busy}>
-          <legend>Général</legend>
-          {#if !canManage}
-            <p class="ui-hint">
-              Lecture seule : la permission « Gérer le serveur » est nécessaire pour modifier le
-              serveur.
-            </p>
-          {/if}
+  {#if shown === "roles"}
+    {#await loadRoles()}
+      <p class="ui-hint">Chargement…</p>
+    {:then loaded}
+      {@const RoleManager = loaded.default}
+      <RoleManager embedded />
+    {:catch}
+      <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
+    {/await}
+  {:else if shown === "emojis" && guild}
+    {#await loadEmojis()}
+      <p class="ui-hint">Chargement…</p>
+    {:then loaded}
+      {@const GuildEmojis = loaded.default}
+      <GuildEmojis guildId={guild.id} {canManage} />
+    {:catch}
+      <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
+    {/await}
+  {:else if shown === "soundboard" && guild}
+    {#await loadSounds()}
+      <p class="ui-hint">Chargement…</p>
+    {:then loaded}
+      {@const Soundboard = loaded.default}
+      <Soundboard guildId={guild.id} manage />
+    {:catch}
+      <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
+    {/await}
+  {:else if shown === "invites"}
+    <fieldset class="ui-section first" data-testid="guild-invites">
+      <legend>Invitations</legend>
+      <form class="inline" onsubmit={createInvite}>
+        <label class="ui-form-label">
+          Utilisations maximales
+          <input
+            class="ui-field"
+            type="number"
+            bind:value={maxUses}
+            min="1"
+            max={USES_MAX}
+            placeholder="Illimitées"
+          />
+        </label>
+        <label class="ui-form-label">
+          Expiration
+          <select class="ui-field" bind:value={lifetime}>
+            {#each LIFETIMES as option (option.seconds)}
+              <option value={option.seconds}>{option.label}</option>
+            {/each}
+          </select>
+        </label>
+        <button class="button-primary" type="submit" disabled={busy}>Créer une invitation</button>
+      </form>
+      {#if createdCode}
+        <p class="ui-alert success code" role="status">
+          <Icon name="link" size={16} /><span>Nouveau code : <code>{createdCode}</code></span>
+        </p>
+      {/if}
+      <ul class="invites">
+        {#each invites as invite (invite.code)}
+          <li>
+            <span class="invite-text">
+              <code>{invite.code}</code>
+              <small>
+                par {inviterName(invite.inviter_id)} · {usage(invite)} · {expiry(invite)}
+              </small>
+            </span>
+            {#if canRevoke(invite)}
+              <button
+                type="button"
+                class="button-danger"
+                disabled={busy}
+                aria-label={`Révoquer l'invitation ${invite.code}`}
+                onclick={() => void revoke(invite)}
+              >
+                Révoquer
+              </button>
+            {/if}
+          </li>
+        {:else}
+          <li class="ui-empty">
+            {invitesLoaded ? "Aucune invitation active." : "Chargement des invitations…"}
+          </li>
+        {/each}
+      </ul>
+      {#if !canManage}
+        <p class="ui-hint">Seules vos propres invitations sont listées.</p>
+      {/if}
+    </fieldset>
+  {:else if shown === "bans"}
+    <GuildBans />
+  {:else if shown === "audit"}
+    <AuditLog />
+  {:else if shown === "reports"}
+    <GuildReports />
+  {:else if shown === "profile" && guild}
+    <GuildProfileSettings guildId={guild.id} />
+  {:else if shown === "delete"}
+    {#if owner}
+      <form onsubmit={destroy}>
+        <fieldset class="ui-section first" disabled={busy} data-testid="guild-delete">
+          <legend>Supprimer le serveur</legend>
+          <p class="ui-alert warning">
+            Les salons, les messages, les rôles et les invitations seront supprimés définitivement.
+          </p>
           <label class="ui-form-label">
-            Nom du serveur
-            <input class="ui-field" type="text" bind:value={name} maxlength="64" required />
+            Saisissez le nom du serveur pour confirmer
+            <input class="ui-field" type="text" bind:value={deletionName} maxlength="64" autocomplete="off" />
           </label>
           <div class="ui-actions">
-            <button class="button-primary" type="submit" disabled={!dirty || name.trim() === ""}>Enregistrer</button>
+            <button
+              type="submit"
+              class="button-danger"
+              disabled={guild === null || deletionName.trim() !== guild.name}
+            >
+              Supprimer définitivement
+            </button>
           </div>
         </fieldset>
       </form>
+    {:else}
+      <fieldset class="ui-section first" disabled={busy} data-testid="guild-leave">
+        <legend>Quitter le serveur</legend>
+        <p class="ui-hint">
+          Vos rôles sur ce serveur seront retirés. Il faudra une invitation pour revenir.
+        </p>
+        <div class="ui-actions">
+          <button type="button" class="button-danger" onclick={() => void leave()}>
+            {confirmingLeave ? "Confirmer le départ" : "Quitter le serveur"}
+          </button>
+        </div>
+      </fieldset>
+    {/if}
+  {:else}
+    {#if notice}
+      <p class="ui-alert success" role="status">{notice}</p>
+    {/if}
 
-      <fieldset class="ui-section" disabled={!canManage || busy}>
-        <legend>Icône et bannière</legend>
-        <div class="artwork">
-          <div class="artwork-item">
-            <span class="artwork-icon">
-              {#if icon}
-                <img src={icon} alt="Icône actuelle" data-testid="guild-icon-preview" />
-              {:else}
-                <Icon name="image" size={22} />
-              {/if}
-            </span>
-            <div class="ui-actions">
-              <label class="button-primary file">
-                <Icon name="upload" size={16} />
-                Icône
-                <input
-                  type="file"
-                  accept={IMAGE_TYPES}
-                  data-testid="guild-icon-input"
-                  onchange={(event) => void pickArtwork(event, "icon")}
-                />
-              </label>
-              {#if icon}
-                <button type="button" class="button-quiet" onclick={() => void dropArtwork("icon")}>Retirer</button>
-              {/if}
-            </div>
-          </div>
-          <div class="artwork-item">
-            <span
-              class="artwork-banner"
-              style:background-image={banner === null ? undefined : `url("${banner}")`}
-              data-testid="guild-banner-preview"
-            ></span>
-            <div class="ui-actions">
-              <label class="button-primary file">
-                <Icon name="upload" size={16} />
-                Bannière
-                <input
-                  type="file"
-                  accept={IMAGE_TYPES}
-                  data-testid="guild-banner-input"
-                  onchange={(event) => void pickArtwork(event, "banner")}
-                />
-              </label>
-              {#if banner}
-                <button type="button" class="button-quiet" onclick={() => void dropArtwork("banner")}>Retirer</button>
-              {/if}
-            </div>
+    <form onsubmit={saveGeneral}>
+      <fieldset class="ui-section first" disabled={!canManage || busy} data-testid="guild-overview">
+        <legend>Général</legend>
+        {#if !canManage}
+          <p class="ui-hint">
+            Lecture seule : la permission « Gérer le serveur » est nécessaire pour modifier le serveur.
+          </p>
+        {/if}
+        <label class="ui-form-label">
+          Nom du serveur
+          <input class="ui-field" type="text" bind:value={name} maxlength="64" required />
+        </label>
+        <div class="ui-actions">
+          <button class="button-primary" type="submit" disabled={!dirty || name.trim() === ""}>Enregistrer</button>
+        </div>
+      </fieldset>
+    </form>
+
+    <fieldset class="ui-section" disabled={!canManage || busy}>
+      <legend>Icône et bannière</legend>
+      <div class="artwork">
+        <div class="artwork-item">
+          <span class="artwork-icon">
+            {#if icon}
+              <img src={icon} alt="Icône actuelle" data-testid="guild-icon-preview" />
+            {:else}
+              <Icon name="image" size={22} />
+            {/if}
+          </span>
+          <div class="ui-actions">
+            <label class="button-primary file">
+              <Icon name="upload" size={16} />
+              Icône
+              <input
+                type="file"
+                accept={IMAGE_TYPES}
+                data-testid="guild-icon-input"
+                onchange={(event) => void pickArtwork(event, "icon")}
+              />
+            </label>
+            {#if icon}
+              <button type="button" class="button-quiet" onclick={() => void dropArtwork("icon")}>Retirer</button>
+            {/if}
           </div>
         </div>
-        <p class="ui-hint">
-          PNG, JPEG, WebP ou GIF animé. Icône recadrée au carré (256 × 256, 8 Mio), bannière de
-          960 × 540 au plus (10 Mio).
-        </p>
-        {#if artworkError}
-          <p class="ui-alert danger" role="alert">{artworkError}</p>
-        {/if}
-      </fieldset>
-
-      <fieldset class="ui-section">
-        <legend>Invitations</legend>
-        <form class="inline" onsubmit={createInvite}>
-          <label class="ui-form-label">
-            Utilisations maximales
-            <input
-              class="ui-field"
-              type="number"
-              bind:value={maxUses}
-              min="1"
-              max={USES_MAX}
-              placeholder="Illimitées"
-            />
-          </label>
-          <label class="ui-form-label">
-            Expiration
-            <select class="ui-field" bind:value={lifetime}>
-              {#each LIFETIMES as option (option.seconds)}
-                <option value={option.seconds}>{option.label}</option>
-              {/each}
-            </select>
-          </label>
-          <button class="button-primary" type="submit" disabled={busy}>Créer une invitation</button>
-        </form>
-        {#if createdCode}
-          <p class="ui-alert success code" role="status"><Icon name="link" size={16} /><span>Nouveau code : <code>{createdCode}</code></span></p>
-        {/if}
-        <ul class="invites">
-          {#each invites as invite (invite.code)}
-            <li>
-              <span class="invite-text">
-                <code>{invite.code}</code>
-                <small>
-                  par {inviterName(invite.inviter_id)} · {usage(invite)} · {expiry(invite)}
-                </small>
-              </span>
-              {#if canRevoke(invite)}
-                <button
-                  type="button"
-                  class="button-danger"
-                  disabled={busy}
-                  aria-label={`Révoquer l'invitation ${invite.code}`}
-                  onclick={() => void revoke(invite)}
-                >
-                  Révoquer
-                </button>
-              {/if}
-            </li>
-          {:else}
-            <li class="ui-empty">
-              {invitesLoaded ? "Aucune invitation active." : "Chargement des invitations…"}
-            </li>
-          {/each}
-        </ul>
-        {#if !canManage}
-          <p class="ui-hint">Seules vos propres invitations sont listées.</p>
-        {/if}
-      </fieldset>
-
-      {#if owner}
-        <fieldset class="ui-section" disabled={busy}>
-          <legend>Propriété</legend>
-          <label class="ui-form-label">
-            Nouveau propriétaire
-            <select class="ui-field" bind:value={successorId} onchange={() => (confirmingTransfer = false)}>
-              <option value="">Choisir un membre</option>
-              {#each candidates as member (member.id)}
-                <option value={member.id}>{displayName(member)} (@{member.username})</option>
-              {/each}
-            </select>
-          </label>
-          {#if confirmingTransfer}
-            <p class="ui-alert warning" role="alert">
-              Vous perdrez tous vos droits de propriétaire sur ce serveur.
-            </p>
-          {/if}
+        <div class="artwork-item">
+          <span
+            class="artwork-banner"
+            style:background-image={banner === null ? undefined : `url("${banner}")`}
+            data-testid="guild-banner-preview"
+          ></span>
           <div class="ui-actions">
-            <button
-              type="button"
-              class="button-danger"
-              disabled={successorId === ""}
-              onclick={() => void transfer()}
-            >
-              {confirmingTransfer ? "Confirmer le transfert" : "Transférer la propriété"}
-            </button>
-          </div>
-        </fieldset>
-
-        <form onsubmit={destroy}>
-          <fieldset class="ui-section" disabled={busy}>
-            <legend>Supprimer le serveur</legend>
-            <p class="ui-alert warning">
-              Les salons, les messages, les rôles et les invitations seront supprimés
-              définitivement.
-            </p>
-            <label class="ui-form-label">
-              Saisissez le nom du serveur pour confirmer
-              <input class="ui-field" type="text" bind:value={deletionName} maxlength="64" autocomplete="off" />
+            <label class="button-primary file">
+              <Icon name="upload" size={16} />
+              Bannière
+              <input
+                type="file"
+                accept={IMAGE_TYPES}
+                data-testid="guild-banner-input"
+                onchange={(event) => void pickArtwork(event, "banner")}
+              />
             </label>
-            <div class="ui-actions">
-              <button
-                type="submit"
-                class="button-danger"
-                disabled={guild === null || deletionName.trim() !== guild.name}
-              >
-                Supprimer définitivement
-              </button>
-            </div>
-          </fieldset>
-        </form>
-      {:else}
-        <fieldset class="ui-section" disabled={busy}>
-          <legend>Quitter le serveur</legend>
-          <p class="ui-hint">
-            Vos rôles sur ce serveur seront retirés. Il faudra une invitation pour revenir.
-          </p>
-          <div class="ui-actions">
-            <button type="button" class="button-danger" onclick={() => void leave()}>
-              {confirmingLeave ? "Confirmer le départ" : "Quitter le serveur"}
-            </button>
+            {#if banner}
+              <button type="button" class="button-quiet" onclick={() => void dropArtwork("banner")}>Retirer</button>
+            {/if}
           </div>
-        </fieldset>
+        </div>
+      </div>
+      <p class="ui-hint">
+        PNG, JPEG, WebP ou GIF animé. Icône recadrée au carré (256 × 256, 8 Mio), bannière de
+        960 × 540 au plus (10 Mio).
+      </p>
+      {#if artworkError}
+        <p class="ui-alert danger" role="alert">{artworkError}</p>
       {/if}
-      {/if}
-    </div>
-  </div>
-</div>
+    </fieldset>
+
+    {#if owner}
+      <fieldset class="ui-section" disabled={busy}>
+        <legend>Propriété</legend>
+        <label class="ui-form-label">
+          Nouveau propriétaire
+          <select class="ui-field" bind:value={successorId} onchange={() => (confirmingTransfer = false)}>
+            <option value="">Choisir un membre</option>
+            {#each candidates as member (member.id)}
+              <option value={member.id}>{displayName(member)} (@{member.username})</option>
+            {/each}
+          </select>
+        </label>
+        {#if confirmingTransfer}
+          <p class="ui-alert warning" role="alert">
+            Vous perdrez tous vos droits de propriétaire sur ce serveur.
+          </p>
+        {/if}
+        <div class="ui-actions">
+          <button type="button" class="button-danger" disabled={successorId === ""} onclick={() => void transfer()}>
+            {confirmingTransfer ? "Confirmer le transfert" : "Transférer la propriété"}
+          </button>
+        </div>
+      </fieldset>
+    {/if}
+  {/if}
+</SettingsShell>
 
 <style>
-  .panel {
-    width: min(680px, 100%);
-  }
   .artwork {
     display: flex;
     flex-wrap: wrap;

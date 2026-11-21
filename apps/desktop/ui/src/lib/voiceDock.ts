@@ -5,6 +5,8 @@ import {
   connectVoice,
   focusStream,
   joinDmCall,
+  selectDm,
+  selectGuild,
   selectVoiceChannel,
   timeoutEnd,
   watchStream,
@@ -25,6 +27,35 @@ export const stageLayout = writable<StageLayout>("focus");
 
 export function toggleStage(): void {
   stageOpen.update((open) => !open);
+}
+
+export function onStage(state: AppState): boolean {
+  const { voice } = state;
+  if (!voice.connected || voice.channelId === null) {
+    return false;
+  }
+  if (voice.guildId === null) {
+    return state.mode === "home" && state.activeDmId === voice.channelId;
+  }
+  return state.mode === "guild" && state.activeGuildId === voice.guildId;
+}
+
+export function openStage(): void {
+  const state = get(app);
+  const { voice } = state;
+  if (!voice.connected || voice.channelId === null) {
+    return;
+  }
+  if (onStage(state)) {
+    toggleStage();
+    return;
+  }
+  stageOpen.set(true);
+  if (voice.guildId === null) {
+    void selectDm(voice.channelId);
+  } else {
+    void selectGuild(voice.guildId);
+  }
 }
 
 export function relayedVideo(voice: VoiceState, userId: Id): boolean {

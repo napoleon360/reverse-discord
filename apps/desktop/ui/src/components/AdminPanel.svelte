@@ -917,7 +917,7 @@
             </p>
             <p class="ui-hint" id="admin-privacy-hint">
               Texte brut, affiché tel quel dans la fenêtre « Confidentialité &amp; Données » de l'écran
-              de connexion et de « Mon compte » : aucune mise en forme, aucun HTML. Laissez vide pour
+              de connexion et des paramètres utilisateur : aucune mise en forme, aucun HTML. Laissez vide pour
               afficher le texte par défaut.
               {privacy.updated_at === null
                 ? "Jamais modifié."

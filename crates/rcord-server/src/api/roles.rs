@@ -265,6 +265,7 @@ pub fn routes() -> Router<AppState> {
             patch(update).delete(delete),
         )
         .route("/guilds/{guild_id}/member-roles", get(member_roles))
+        .route("/guilds/{guild_id}/overwrites", get(guild_overwrites))
         .route(
             "/guilds/{guild_id}/members/{user_id}/roles/{role_id}",
             put(assign).delete(unassign),
@@ -474,6 +475,18 @@ pub async fn overwrites(
         .ok_or(AppError::NotFound)?;
     require_member(&state, channel.guild_id, user.id).await?;
     Ok(Json(roles::overwrites(&state.db.pool, channel.id).await?))
+}
+
+pub async fn guild_overwrites(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+) -> AppResult<Json<Vec<ChannelOverwrite>>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_member(&state, guild_id, user.id).await?;
+    let mut listed = roles::guild_overwrites(&state.db.pool, guild_id).await?;
+    listed.sort_unstable_by_key(|overwrite| (overwrite.channel_id, overwrite.target_id));
+    Ok(Json(listed))
 }
 
 fn validated_overwrite(spec: &OverwriteSpec, granted: Permissions) -> AppResult<()> {

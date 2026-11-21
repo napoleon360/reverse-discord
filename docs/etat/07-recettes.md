@@ -89,6 +89,13 @@ Toucher à la voix :
 - Le scénario Chrome vidéo tourne sur les exécutables `release`, par précaution : le chiffrement SRTP de `str0m` est bien plus lent en `debug`, mais le scénario n’a jamais été essayé avec les exécutables `debug`.
 - Appels privés (J10) : un état vocal porte `guild_id: Option<GuildId>`, `None` désignant un appel privé dont `channel_id` vaut le `dm_id`. Tout événement vocal part par `voice_state::publish` (guilde ou destinataires gardés par le registre), tout changement de salle par `voice_state::moved` (départ annoncé avant l’arrivée), toute fin d’appel par `gateway/calls.rs` (`settle`, `finish`) ; une route qui touche un appel privé appelle `voice::require_call_access` (destinataire, blocage). Côté interface, la cible vocale `{ guildId: null, channelId: dmId }` passe par les mêmes `enterVoice` et `webrtc.ts` que les salons.
 
+Interface de J16 :
+
+- Une préférence propre au poste (périphérique, volume, profil d’entrée, sons d’interface) va dans `lib/audioPrefs.ts` (type `AudioPrefs`, valeur par défaut, `normalizeAudioPrefs`) et se change par `setAudioPrefs` du store, qui l’écrit dans `localStorage` et l’applique à l’appel en cours ; une préférence qui suit le compte reste dans `UiPreferences` (serveur). Le mode d’entrée effectif (traitement, porte, appuyer-pour-parler) se lit toujours par `voiceInput(state)`, jamais dans `settings.ui.ptt_enabled` seul.
+- Une nouvelle section de paramètres : une entrée dans `ENTRIES` de `AccountSettings.svelte` (libellé, icône, options de recherche avec leur ancre `settings-anchor-…`), un bloc dans la colonne de droite, chargé par `import()` si le composant est nouveau ; la vue plein écran est `SettingsShell.svelte`.
+- Un son d’interface : une entrée dans `CUES` de `lib/uiSounds.ts` et un appel à `playUi` du store ; dans un scénario Chrome, les sons se constatent en enveloppant `AudioContext.prototype.createOscillator` avant le chargement de la page.
+- Scénario Chrome : `overridePermissions` de Puppeteer rejette toute permission non listée ; pour le presse-papiers, lister `clipboard-read`, `clipboard-write` et `clipboard-sanitized-write`. Une jauge qui ne s’allume que le temps d’un bip du micro factice s’observe par `MutationObserver`, pas par un sondage toutes les 100 ms.
+
 Mesurer (J8) :
 
 - Tout lancement de `rcord-server`, `rcord-voice`, `rcord-cli` ou `rcord-loadtest`, même `--help`, se fait avec `DATABASE_URL`, `RCORD_DATA_DIR` et `RCORD_ATTACHMENT_DIR` pointés vers un dossier jetable ; `rcord-loadtest seed` n’a pas de valeur par défaut pour la base (`--database-url` ou `DATABASE_URL` obligatoire).

@@ -62,6 +62,16 @@ import type {
   UserSettingsPatch,
 } from "./api";
 import { appearance, isFontScale, setAppearance } from "./appearance";
+import {
+  AUDIO_PREFS_KEY,
+  gainOf,
+  inputMode,
+  occupancyStart,
+  patchAudioPrefs,
+  readAudioPrefs,
+  sameProcessing,
+} from "./audioPrefs";
+import type { AudioPrefs, AudioPrefsPatch, InputMode } from "./audioPrefs";
 import { compactCode, compareIds, displayName, formatBytes, latestId } from "./format";
 import { GatewayConnection } from "./gateway";
 import type { GatewayStatus } from "./gateway";
@@ -127,11 +137,13 @@ import {
   MOVE_MEMBERS,
   MUTE_MEMBERS,
   STREAM,
+  VIEW_CHANNEL,
   grants,
   grantsAny,
   roleColor,
 } from "./permissions";
 import {
+  SHARE_PROFILES,
   addVoiceParticipant,
   canChooseOutput,
   captureCamera,
@@ -151,8 +163,10 @@ import {
   readVideoStats,
   removeVoicePeer,
   replaceMicrophone,
+  setInputGain,
   setMicrophoneEnabled,
   setOutputDevice,
+  setOutputGain,
   setPeerSilenced,
   setPeerVolume,
   setPlaybackEnabled,
@@ -163,6 +177,7 @@ import {
   supportsVideo,
   unwatchVideo,
   voicePeerIds,
+  voiceSensitivity,
   watchDevices,
   watchSpeaking,
   watchVideo,
@@ -187,6 +202,8 @@ import type {
 import type { RelaySession } from "./relay/session";
 import { holdDecision, STREAM_HOLD_MS } from "./streamHold";
 import { SOUND_MAX_SECONDS, builtinBuffer, builtinSound, forgetSound, soundBuffer } from "./soundboard";
+import { playUiSound } from "./uiSounds";
+import type { UiSound } from "./uiSounds";
 
 export type PresenceStatus = "online" | "idle" | "dnd" | "offline";
 
@@ -236,6 +253,7 @@ export type VoicePresence = {
   serverDeafened: boolean;
   streaming: boolean;
   video: boolean;
+  since: number | null;
 };
 
 export type WatchedStream = {
@@ -363,6 +381,7 @@ type Attention = { kind: ConversationKind; id: Id };
 type GuildView = Pick<
   AppState,
   | "channels"
+  | "lockedChannels"
   | "members"
   | "roles"
   | "memberRoles"
@@ -421,6 +440,7 @@ export type AppState = {
   guilds: Guild[];
   activeGuildId: Id | null;
   channels: Channel[];
+  lockedChannels: Id[];
   activeChannelId: Id | null;
   voiceChannelId: Id | null;
   messages: Message[];
@@ -477,6 +497,7 @@ export type AppState = {
   audioDevices: AudioDevices;
   audioInputId: string | null;
   audioOutputId: string | null;
+  audio: AudioPrefs;
   screenSharing: boolean;
   screenAudio: boolean;
   cameraOn: boolean;
@@ -587,6 +608,7 @@ function emptyGuildView(): GuildView {
   return {
     ...emptyChannelView(null),
     channels: [],
+    lockedChannels: [],
     members: [],
     roles: [],
     memberRoles: {},
@@ -730,7 +752,12 @@ function recallVolumes(key: string = VOLUMES_KEY, ceiling: number = VOLUME_PERCE
   }
 }
 
+function initialShareProfile(audio: AudioPrefs): ShareProfile {
+  return SHARE_PROFILES.find((profile) => profile === audio.shareProfile) ?? "720p30";
+}
+
 function initialState(): AppState {
+  const audio = readAudioPrefs(recall(AUDIO_PREFS_KEY));
   return {
     baseUrl: api.DEFAULT_BASE_URL,
     token: null,
@@ -739,6 +766,7 @@ function initialState(): AppState {
     guilds: [],
     activeGuildId: null,
     channels: [],
+    lockedChannels: [],
     activeChannelId: null,
     voiceChannelId: null,
     messages: [],
@@ -787,10 +815,11 @@ function initialState(): AppState {
     audioDevices: { inputs: [], outputs: [] },
     audioInputId: recall(AUDIO_INPUT_KEY),
     audioOutputId: recall(AUDIO_OUTPUT_KEY),
+    audio,
     screenSharing: false,
     screenAudio: false,
     cameraOn: false,
-    shareProfile: "720p30",
+    shareProfile: initialShareProfile(audio),
     localVideo: { screen: null, camera: null },
     watching: [],
     focusedStream: null,
@@ -856,6 +885,7 @@ let settingsInFlight = false;
 let settingsQueued: UserSettingsPatch | null = null;
 let settingsClockTimer: ReturnType<typeof setTimeout> | null = null;
 let pushToTalk: PushToTalk | null = null;
+let microphoneQueue: Promise<void> = Promise.resolve();
 let pendingPresence: PresenceStatus | null = null;
 let outboxKey: string | null = null;
 let outboxFlushing = false;
@@ -1375,6 +1405,7 @@ function readVoiceState(entry: unknown): { userId: Id; presence: VoicePresence |
   if (channelId === null) {
     return { userId, presence: null };
   }
+  const since = payload.occupied_since;
   const presence: VoicePresence = {
     guildId,
     channelId,
@@ -1384,8 +1415,17 @@ function readVoiceState(entry: unknown): { userId: Id; presence: VoicePresence |
     serverDeafened: payload.server_deaf === true,
     streaming: payload.self_stream === true,
     video: payload.self_video === true,
+    since: typeof since === "number" && Number.isFinite(since) && since > 0 ? since : null,
   };
   return { userId, presence };
+}
+
+function rememberedSince(state: AppState, userId: Id, presence: VoicePresence): number {
+  const previous = state.voiceStates[userId];
+  if (previous !== undefined && previous.channelId === presence.channelId && previous.since !== null) {
+    return previous.since;
+  }
+  return occupancyStart(Object.values(state.voiceStates), presence.channelId) ?? Date.now();
 }
 
 function readVoiceStates(value: unknown): Record<Id, VoicePresence> {
@@ -2118,14 +2158,23 @@ function sendSignal(userId: Id, signal: VoiceSignal): void {
   gateway?.sendVoiceSignal(userId, signal);
 }
 
+export function voiceInput(state: AppState): InputMode {
+  return inputMode(state.audio, state.settings.ui);
+}
+
 function transmitting(state: AppState): boolean {
-  const { voice, settings } = state;
+  const { voice } = state;
   return (
     !voice.muted &&
     !voice.deafened &&
     !voice.serverMuted &&
-    (!settings.ui.ptt_enabled || voice.pttHeld)
+    (!voiceInput(state).pushToTalk || voice.pttHeld)
   );
+}
+
+export function playUi(sound: UiSound): void {
+  const state = get(app);
+  playUiSound(sound, state.audio, state.selfStatus === "dnd");
 }
 
 function applyLocalAudio(): void {
@@ -2135,7 +2184,7 @@ function applyLocalAudio(): void {
     return;
   }
   setMicrophoneEnabled(voiceConnection, transmitting(state));
-  setVoiceActivation(voiceConnection, activationOf(state.settings));
+  setVoiceActivation(voiceConnection, activationOf(state));
   const { voice } = state;
   setPlaybackEnabled(voiceConnection, !voice.deafened && !voice.serverDeafened);
   if (voiceConnection.mode !== "p2p") {
@@ -2146,8 +2195,9 @@ function applyLocalAudio(): void {
   }
 }
 
-function activationOf(settings: UserSettings): VoiceActivation {
-  return { enabled: !settings.ui.ptt_enabled, threshold: settings.ui.vad_threshold };
+function activationOf(state: AppState): VoiceActivation {
+  const mode = voiceInput(state);
+  return { enabled: mode.gate, threshold: mode.threshold, automatic: mode.auto };
 }
 
 function setSending(epoch: number, sending: boolean): void {
@@ -2196,7 +2246,10 @@ function reportOwnSpeech(speaking: boolean): void {
 }
 
 function speechThreshold(): number {
-  return get(app).settings.ui.vad_threshold;
+  const state = get(app);
+  const mode = voiceInput(state);
+  const wanted = voiceConnection !== null && mode.gate ? voiceSensitivity(voiceConnection) : mode.threshold;
+  return wanted / Math.max(gainOf(state.audio.inputVolume), 0.05);
 }
 
 function setPushToTalkHeld(held: boolean): void {
@@ -2216,8 +2269,8 @@ function ensurePushToTalk(): void {
   }
   pushToTalk = installPushToTalk({
     enabled: () => {
-      const { settings, voice } = get(app);
-      return settings.ui.ptt_enabled && voice.connected;
+      const state = get(app);
+      return voiceInput(state).pushToTalk && state.voice.connected;
     },
     key: () => get(app).settings.ui.ptt_key,
     releaseMs: () => get(app).settings.ui.ptt_release_ms,
@@ -2317,7 +2370,7 @@ function showSettings(settings: UserSettings): void {
     fontScale: isFontScale(scale) ? scale : undefined,
     accent: settings.ui.accent_color ?? null,
   });
-  if (!settings.ui.ptt_enabled || settings.ui.ptt_key !== before.ui.ptt_key) {
+  if (!voiceInput(get(app)).pushToTalk || settings.ui.ptt_key !== before.ui.ptt_key) {
     pushToTalk?.release();
   }
   applyLocalAudio();
@@ -2618,8 +2671,12 @@ function applyVoiceState(payload: Record<string, unknown>): void {
   if (parsed === null) {
     return;
   }
-  const { userId, presence } = parsed;
+  const { userId } = parsed;
   const previous = get(app).voiceStates[userId];
+  const presence =
+    parsed.presence !== null && parsed.presence.since === null
+      ? { ...parsed.presence, since: rememberedSince(get(app), userId, parsed.presence) }
+      : parsed.presence;
   app.update((state) => {
     const voiceStates = { ...state.voiceStates };
     const speaking = { ...state.speaking };
@@ -2662,8 +2719,14 @@ function applyVoiceState(payload: Record<string, unknown>): void {
         addVoiceParticipant(voiceConnection, userId);
       }
       applyLocalAudio();
+      if (arrived) {
+        playUi("join");
+      }
     } else {
       removeVoicePeer(voiceConnection, userId);
+      if (previous?.channelId === voiceTarget.channelId) {
+        playUi("leave");
+      }
     }
     return;
   }
@@ -2676,6 +2739,7 @@ function applyVoiceState(payload: Record<string, unknown>): void {
     }
     resetVoice();
     app.update((state) => ({ ...state, voice: idleVoice() }));
+    playUi("leave");
     return;
   }
   if (!here) {
@@ -2997,6 +3061,7 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
         serverDeafened: false,
         streaming: false,
         video: false,
+        since: null,
       };
     }
     return {
@@ -3008,6 +3073,7 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
   const joiningState = get(app);
   const { userVolumes, audioInputId, audioOutputId, user } = joiningState;
   const ownPresence = user === null ? undefined : joiningState.voiceStates[user.id];
+  const joiningMode = voiceInput(joiningState);
   let connection: VoiceConnection;
   try {
     connection = await joinVoice({
@@ -3023,9 +3089,12 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
         !flags.muted &&
         !flags.deafened &&
         ownPresence?.serverMuted !== true &&
-        !joiningState.settings.ui.ptt_enabled,
+        !joiningMode.pushToTalk,
       playbackEnabled: !flags.deafened && ownPresence?.serverDeafened !== true,
-      voiceActivation: activationOf(joiningState.settings),
+      voiceActivation: activationOf(joiningState),
+      processing: joiningMode.processing,
+      inputGain: gainOf(joiningState.audio.inputVolume),
+      outputGain: gainOf(joiningState.audio.outputVolume),
       streamVolumes: volumeGains(joiningState.streamVolumes),
       relay,
       sendSignal,
@@ -3058,6 +3127,9 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
   voiceConnection = connection;
   if (server.mode === "p2p") {
     voiceRecoveries = 0;
+  }
+  if (previousTarget?.channelId !== channelId) {
+    playUi("join");
   }
   const microphone = hasMicrophone(connection);
   const muted = flags.muted || !microphone;
@@ -3830,6 +3902,20 @@ function upsertOverwrite(state: AppState, overwrite: ChannelOverwrite): AppState
   return { ...state, overwriteEditor: { ...editor, overwrites } };
 }
 
+function lockChannel(state: AppState, guildId: Id, channelId: Id, locked: boolean): AppState {
+  if (state.activeGuildId !== guildId || state.lockedChannels.includes(channelId) === locked) {
+    return state;
+  }
+  const others = state.lockedChannels.filter((entry) => entry !== channelId);
+  return { ...state, lockedChannels: locked ? [...others, channelId] : others };
+}
+
+function lockedChannelsOf(guildId: Id, overwrites: ChannelOverwrite[]): Id[] {
+  return overwrites
+    .filter((entry) => entry.target_id === guildId && grants(entry.deny, VIEW_CHANNEL))
+    .map((entry) => entry.channel_id);
+}
+
 function dropOverwrite(state: AppState, channelId: Id, targetId: Id): AppState {
   const editor = state.overwriteEditor;
   if (editor === null || editor.channelId !== channelId) {
@@ -4205,6 +4291,10 @@ function applyOverwriteChange(payload: Record<string, unknown>, removed: boolean
   } else if (removed && targetId !== null) {
     app.update((state) => dropOverwrite(state, channelId, targetId));
   }
+  if (targetId !== null && targetId === text(payload.guild_id)) {
+    const locked = overwrite !== null && grants(overwrite.deny, VIEW_CHANNEL);
+    app.update((state) => lockChannel(state, targetId, channelId, locked));
+  }
   scheduleReadStateRefresh();
   if (channelId === get(app).activeChannelId) {
     refreshChannelPermissions();
@@ -4478,13 +4568,14 @@ function indexTimeouts(listed: api.MemberTimeout[]): Record<Id, number> {
 }
 
 async function syncGuild(guildId: Id, preferredChannelId: Id | null): Promise<void> {
-  const [channels, members, roles, memberRoles, timeouts, profiles] = await Promise.all([
+  const [channels, members, roles, memberRoles, timeouts, profiles, overwrites] = await Promise.all([
     api.listChannels(guildId),
     api.listMembers(guildId),
     api.listRoles(guildId),
     api.listMemberRoles(guildId),
     api.listTimeouts(guildId),
     api.listMemberProfiles(guildId),
+    api.listGuildOverwrites(guildId).catch((): ChannelOverwrite[] => []),
   ]);
   indexChannels(guildId, channels);
   if (get(app).activeGuildId !== guildId) {
@@ -4494,6 +4585,7 @@ async function syncGuild(guildId: Id, preferredChannelId: Id | null): Promise<vo
   app.update((state) => ({
     ...state,
     channels: ordered,
+    lockedChannels: lockedChannelsOf(guildId, overwrites),
     members: sortMembers(members),
     roles: sortRoles(roles),
     memberRoles: indexMemberRoles(memberRoles),
@@ -6782,7 +6874,8 @@ export async function startScreenShare(profile: ShareProfile): Promise<boolean> 
     return true;
   }
   app.update((state) => ({ ...state, shareProfile: profile }));
-  const stream = await beginBroadcast("screen", () => captureScreen(profile), profile);
+  const withAudio = get(app).audio.shareAudio;
+  const stream = await beginBroadcast("screen", () => captureScreen(profile, withAudio), profile);
   if (stream === null) {
     return false;
   }
@@ -6839,7 +6932,8 @@ export async function startCamera(): Promise<boolean> {
   if (get(app).cameraOn) {
     return true;
   }
-  const stream = await beginBroadcast("camera", captureCamera, "720p30");
+  const cameraId = get(app).audio.cameraId;
+  const stream = await beginBroadcast("camera", () => captureCamera(cameraId), "720p30");
   if (stream === null) {
     return false;
   }
@@ -7027,7 +7121,7 @@ export async function playSound(choice: SoundChoice): Promise<boolean> {
     return false;
   }
   showBadge(event.user_id, event.name, event.emoji, event.duration_ms);
-  const volume = "sound" in choice ? choice.sound.volume : 1;
+  const volume = ("sound" in choice ? choice.sound.volume : 1) * (get(app).audio.soundboardVolume / 100);
   return playOutgoingSound(connection, buffer, volume, SOUND_MAX_SECONDS);
 }
 
@@ -7107,6 +7201,7 @@ export function disconnectVoice(): void {
     return { ...state, speaking, voice: idleVoice() };
   });
   if (joined) {
+    playUi("leave");
     void api.leaveVoice().catch(() => undefined);
   }
 }
@@ -7120,6 +7215,7 @@ export function toggleMute(): void {
   app.update((state) => ({ ...state, voice: { ...state.voice, muted } }));
   applyLocalAudio();
   syncVoiceFlags();
+  playUi(muted ? "mute" : "unmute");
   if (muted) {
     reportOwnSpeech(false);
   }
@@ -7134,6 +7230,7 @@ export function toggleDeafen(): void {
   app.update((state) => ({ ...state, voice: { ...state.voice, deafened } }));
   applyLocalAudio();
   syncVoiceFlags();
+  playUi(deafened ? "deafen" : "undeafen");
   if (deafened) {
     reportOwnSpeech(false);
   }
@@ -7915,21 +8012,57 @@ export function outputSelectable(): boolean {
   return canChooseOutput();
 }
 
-export async function chooseAudioInput(deviceId: string | null): Promise<void> {
-  remember(AUDIO_INPUT_KEY, deviceId);
-  app.update((state) => ({ ...state, audioInputId: deviceId }));
+async function reopenMicrophone(): Promise<void> {
   const connection = voiceConnection;
   if (connection === null) {
     return;
   }
-  const stream = await replaceMicrophone(connection, deviceId);
+  const state = get(app);
+  const stream = await replaceMicrophone(connection, state.audioInputId, voiceInput(state).processing);
   if (stream === null || connection !== voiceConnection) {
     return;
   }
   stopSpeakingMonitor();
   speakingMonitor = watchSpeaking(stream, reportOwnSpeech, speechThreshold);
-  app.update((state) => ({ ...state, voice: { ...state.voice, microphone: true } }));
+  app.update((current) => ({ ...current, voice: { ...current.voice, microphone: true } }));
   applyLocalAudio();
+}
+
+function queueMicrophone(): Promise<void> {
+  microphoneQueue = microphoneQueue.then(reopenMicrophone, reopenMicrophone);
+  return microphoneQueue;
+}
+
+export async function chooseAudioInput(deviceId: string | null): Promise<void> {
+  remember(AUDIO_INPUT_KEY, deviceId);
+  app.update((state) => ({ ...state, audioInputId: deviceId }));
+  await queueMicrophone();
+}
+
+export function setAudioPrefs(patch: AudioPrefsPatch): void {
+  const before = get(app);
+  const audio = patchAudioPrefs(before.audio, patch);
+  remember(AUDIO_PREFS_KEY, JSON.stringify(audio));
+  app.update((state) => ({ ...state, audio }));
+  const connection = voiceConnection;
+  if (connection === null) {
+    return;
+  }
+  if (audio.inputVolume !== before.audio.inputVolume) {
+    setInputGain(connection, gainOf(audio.inputVolume));
+  }
+  if (audio.outputVolume !== before.audio.outputVolume) {
+    setOutputGain(connection, gainOf(audio.outputVolume));
+  }
+  const previous = voiceInput(before);
+  const next = voiceInput(get(app));
+  if (previous.pushToTalk && !next.pushToTalk) {
+    pushToTalk?.release();
+  }
+  applyLocalAudio();
+  if (!sameProcessing(previous.processing, next.processing)) {
+    void queueMicrophone();
+  }
 }
 
 export async function chooseAudioOutput(deviceId: string | null): Promise<void> {
@@ -7941,18 +8074,23 @@ export async function chooseAudioOutput(deviceId: string | null): Promise<void> 
 }
 
 export async function testMicrophone(
-  onLevel: (level: number) => void,
+  onLevel: (level: number, raw: number) => void,
   loopback: boolean,
+  quiet: boolean = false,
 ): Promise<MicrophoneTest | null> {
-  const { audioInputId, audioOutputId } = get(app);
+  const state = get(app);
   const test = await startMicrophoneTest({
-    deviceId: audioInputId,
-    outputDeviceId: audioOutputId,
+    deviceId: state.audioInputId,
+    outputDeviceId: state.audioOutputId,
     loopback,
+    processing: voiceInput(state).processing,
+    gain: gainOf(state.audio.inputVolume),
     onLevel,
   });
   if (test === null) {
-    app.update((state) => ({ ...state, error: "Impossible d'ouvrir le microphone" }));
+    if (!quiet) {
+      app.update((current) => ({ ...current, error: "Impossible d'ouvrir le microphone" }));
+    }
     return null;
   }
   void refreshAudioDevices();

@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { fade, fly } from "svelte/transition";
   import { focusTrap } from "./lib/a11y";
-  import type { Id, SearchSort } from "./lib/api";
+  import type { ChannelKind, Id, SearchSort } from "./lib/api";
   import {
     app,
     clearError,
@@ -44,9 +44,11 @@
 
   type AccountTab = "account" | "security" | "appearance" | "notifications" | "voice";
 
+  type GuildSection = "overview" | "profile";
+
   type PrivacyView = { serverUrl: string; returnTab: AccountTab | null };
 
-  type ChannelDraft = { parentId: Id | null };
+  type ChannelDraft = { parentId: Id | null; kind: ChannelKind };
 
   const MOBILE_QUERY = "(max-width: 767px)";
   const DM_DRAWER_ID = "dm-drawer";
@@ -55,13 +57,12 @@
 
   const loadAccount = () => import("./components/AccountSettings.svelte");
   const loadGuildSettings = () => import("./components/GuildSettings.svelte");
-  const loadRoles = () => import("./components/RoleManager.svelte");
   const loadPermissions = () => import("./components/ChannelPermissions.svelte");
   const loadAdmin = () => import("./components/AdminPanel.svelte");
 
   let privacy = $state<PrivacyView | null>(null);
-  let rolesOpen = $state(false);
   let settingsOpen = $state(false);
+  let guildSection = $state<GuildSection>("overview");
   let accountOpen = $state(false);
   let accountTab = $state<AccountTab>("account");
   let adminOpen = $state(false);
@@ -122,7 +123,7 @@
     }
     const admin = warmAdmin;
     const timer = setTimeout(() => {
-      const pending: Promise<unknown>[] = [loadAccount(), loadGuildSettings(), loadRoles(), loadPermissions()];
+      const pending: Promise<unknown>[] = [loadAccount(), loadGuildSettings(), loadPermissions()];
       if (admin) {
         pending.push(loadAdmin());
       }
@@ -156,6 +157,11 @@
   function openAccount(tab: AccountTab): void {
     accountTab = tab;
     accountOpen = true;
+  }
+
+  function openGuildSettings(section: GuildSection): void {
+    guildSection = section;
+    settingsOpen = true;
   }
 
   function openPrivacy(serverUrl: string): void {
@@ -285,11 +291,7 @@
   {#if voiceActive}
     <VoiceDock roster={!voiceListed} onvoicesettings={() => openAccount("voice")} />
   {/if}
-  <UserBar
-    audio={!voiceActive}
-    onaccount={() => openAccount("account")}
-    onadmin={() => (adminOpen = true)}
-  />
+  <UserBar onaccount={() => openAccount("account")} onvoicesettings={() => openAccount("voice")} />
 {/snippet}
 
 {#snippet loadFailure(dismiss: () => void)}
@@ -351,12 +353,12 @@
       <ServerList />
       {#if !homeMode}
         <ChannelList
-          onroles={() => (rolesOpen = true)}
-          onsettings={() => (settingsOpen = true)}
+          onsettings={openGuildSettings}
           onpermissions={(channelId) => void openOverwriteEditor(channelId)}
           onnavigate={onNavigate}
           onnotifications={openGuildNotifications}
-          oncreate={(parentId) => (channelDraft = { parentId })}
+          onprivacy={() => openAccount("security")}
+          oncreate={(parentId, kind) => (channelDraft = { parentId, kind })}
         />
       {/if}
     </div>
@@ -603,17 +605,9 @@
   {/key}
 {/if}
 
-{#if rolesOpen && !homeMode && $app.activeGuildId !== null}
-  {#await loadRoles() then view}
-    <view.default onclose={() => (rolesOpen = false)} />
-  {:catch}
-    {@render loadFailure(() => (rolesOpen = false))}
-  {/await}
-{/if}
-
 {#if settingsOpen && !homeMode && $app.activeGuildId !== null}
   {#await loadGuildSettings() then view}
-    <view.default onclose={() => (settingsOpen = false)} />
+    <view.default initialSection={guildSection} onclose={() => (settingsOpen = false)} />
   {:catch}
     {@render loadFailure(() => (settingsOpen = false))}
   {/await}
@@ -633,7 +627,11 @@
   {#await import("./components/ChannelCreate.svelte") then loaded}
     {@const ChannelCreate = loaded.default}
     {#if channelDraft !== null}
-      <ChannelCreate parentId={channelDraft.parentId} onclose={() => (channelDraft = null)} />
+      <ChannelCreate
+        parentId={channelDraft.parentId}
+        initialKind={channelDraft.kind}
+        onclose={() => (channelDraft = null)}
+      />
     {/if}
   {/await}
 {/if}
@@ -644,6 +642,7 @@
       initialTab={accountTab}
       onclose={() => (accountOpen = false)}
       onprivacy={openAccountPrivacy}
+      onadmin={() => (adminOpen = true)}
     />
   {:catch}
     {@render loadFailure(() => (accountOpen = false))}

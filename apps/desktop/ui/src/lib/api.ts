@@ -1044,6 +1044,10 @@ export function sendDmTyping(dmId: Id): Promise<void> {
   return request<void>("POST", `/dms/${idSegment(dmId)}/typing`);
 }
 
+export function listGuildOverwrites(guildId: Id): Promise<ChannelOverwrite[]> {
+  return request<ChannelOverwrite[]>("GET", `/guilds/${idSegment(guildId)}/overwrites`);
+}
+
 export function listOverwrites(channelId: Id): Promise<ChannelOverwrite[]> {
   return request<ChannelOverwrite[]>("GET", `/channels/${idSegment(channelId)}/overwrites`);
 }
