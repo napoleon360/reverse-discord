@@ -156,6 +156,9 @@ pub fn merged_settings(
         instance_storage_quota_bytes: patch
             .instance_storage_quota_bytes
             .unwrap_or(current.instance_storage_quota_bytes),
+        link_previews_enabled: patch
+            .link_previews_enabled
+            .unwrap_or(current.link_previews_enabled),
     };
     if !(MAX_FILE_BYTES_FLOOR..=MAX_FILE_BYTES_CEILING).contains(&next.max_file_bytes) {
         return Err(AppError::BadRequest(format!(
@@ -538,6 +541,25 @@ mod tests {
         )
         .expect("instance quota lifted");
         assert_eq!(uncapped.instance_storage_quota_bytes, None);
+        assert!(current.link_previews_enabled);
+        let silenced = merged_settings(
+            current,
+            InstanceSettingsPatch {
+                link_previews_enabled: Some(false),
+                ..InstanceSettingsPatch::default()
+            },
+        )
+        .expect("link previews turned off");
+        assert!(!silenced.link_previews_enabled);
+        let untouched = merged_settings(
+            silenced,
+            InstanceSettingsPatch {
+                max_file_bytes: Some(MAX_FILE_BYTES_FLOOR),
+                ..InstanceSettingsPatch::default()
+            },
+        )
+        .expect("another setting");
+        assert!(!untouched.link_previews_enabled);
         for refused in [
             InstanceSettingsPatch {
                 message_retention_days: Some(Some(0)),

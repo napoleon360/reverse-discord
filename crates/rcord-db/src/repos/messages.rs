@@ -4,10 +4,10 @@ use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, RoleId, UserId};
 use rcord_proto::rest::{HistoryWindow, Message};
 use sqlx::{Executor, Sqlite, SqlitePool, Transaction};
 
-pub(crate) type MessageRow = (i64, i64, i64, String, i32, Option<i64>, i32, i32);
+pub(crate) type MessageRow = (i64, i64, i64, String, i32, Option<i64>, i32, i32, i32);
 
 pub(crate) const MESSAGE_COLUMNS: &str =
-    "id, channel_id, author_id, content, edited, reply_to, pinned, mention_everyone";
+    "id, channel_id, author_id, content, edited, reply_to, pinned, mention_everyone, embeds_suppressed";
 
 pub struct NewMessage<'a> {
     pub message: &'a Message,
@@ -208,6 +208,19 @@ pub async fn edit(pool: &SqlitePool, msg: &Message) -> sqlx::Result<()> {
     tx.commit().await
 }
 
+pub async fn set_embeds_suppressed(
+    pool: &SqlitePool,
+    id: MessageId,
+    suppressed: bool,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE messages SET embeds_suppressed = ? WHERE id = ? AND deleted = 0")
+        .bind(suppressed as i32)
+        .bind(id.as_u64() as i64)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub async fn soft_delete(pool: &SqlitePool, msg: &Message) -> sqlx::Result<Vec<String>> {
     let mut tx = begin_immediate(pool).await?;
     sqlx::query("UPDATE messages SET deleted = 1, pinned = 0 WHERE id = ?")
@@ -308,12 +321,23 @@ pub async fn purge_author(
 }
 
 pub(crate) fn map_message(row: MessageRow) -> Message {
-    let (id, channel_id, author_id, content, edited, reply_to, pinned, mention_everyone) = row;
+    let (
+        id,
+        channel_id,
+        author_id,
+        content,
+        edited,
+        reply_to,
+        pinned,
+        mention_everyone,
+        embeds_suppressed,
+    ) = row;
     Message {
         edited: edited != 0,
         reply_to: reply_to.map(|id| MessageId::from_u64(id as u64)),
         pinned: pinned != 0,
         mention_everyone: mention_everyone != 0,
+        embeds_suppressed: embeds_suppressed != 0,
         ..Message::plain(
             MessageId::from_u64(id as u64),
             ChannelId::from_u64(channel_id as u64),
@@ -339,7 +363,10 @@ mod tests {
 
     #[test]
     fn rows_map_to_messages_without_their_related_lists() {
-        let message = map_message((5, 2, 7, "salut".into(), 1, Some(4), 1, 1));
+        let message = map_message((5, 2, 7, "salut".into(), 1, Some(4), 1, 1, 1));
+        assert!(message.embeds_suppressed);
+        assert!(message.embeds.is_empty());
+        assert!(!map_message((5, 2, 7, "salut".into(), 0, None, 0, 0, 0)).embeds_suppressed);
         assert_eq!(message.id, MessageId::from_u64(5));
         assert!(message.edited);
         assert!(message.pinned);

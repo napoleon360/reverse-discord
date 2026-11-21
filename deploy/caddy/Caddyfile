@@ -40,7 +40,7 @@ https://{$RCORD_DOMAIN:localhost} {
 	header @manifest >Content-Type "application/manifest+json"
 	handle {
 		root * {$RCORD_UI_DIR:/opt/rcord/ui}
-		header ?Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		header ?Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 		@invite path /invite/*
 		rewrite @invite /index.html
 		try_files {path} /index.html

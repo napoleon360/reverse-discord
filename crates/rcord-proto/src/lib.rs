@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod bookmark;
 pub mod calls;
+pub mod embed;
 pub mod emoji;
 pub mod error;
 pub mod gateway;

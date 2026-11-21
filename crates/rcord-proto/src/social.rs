@@ -1,3 +1,4 @@
+use crate::embed::{edited_by_default, is_false, Embed};
 use crate::gateway::PresenceStatus;
 use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
 use crate::patch::nullable;
@@ -128,6 +129,10 @@ pub struct DmMessage {
     pub mention_everyone: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<Poll>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<Embed>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub embeds_suppressed: bool,
 }
 
 impl DmMessage {
@@ -151,6 +156,8 @@ impl DmMessage {
             mention_roles: Vec::new(),
             mention_everyone: false,
             poll: None,
+            embeds: Vec::new(),
+            embeds_suppressed: false,
         }
     }
 }
@@ -182,6 +189,27 @@ pub struct DmMessageUpdateEvent {
     pub mentions: Vec<User>,
     #[serde(default)]
     pub mention_everyone: bool,
+    #[serde(default = "edited_by_default")]
+    pub edited: bool,
+    #[serde(default)]
+    pub embeds: Vec<Embed>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub embeds_suppressed: bool,
+}
+
+impl DmMessageUpdateEvent {
+    pub fn new(message: &DmMessage) -> Self {
+        Self {
+            id: message.id,
+            dm_id: message.dm_id,
+            content: message.content.clone(),
+            mentions: message.mentions.clone(),
+            mention_everyone: message.mention_everyone,
+            edited: message.edited,
+            embeds: message.embeds.clone(),
+            embeds_suppressed: message.embeds_suppressed,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -676,9 +704,31 @@ mod tests {
             content: "corrigé <@8>".into(),
             mentions: vec![User::named(UserId::from_u64(8), "bob")],
             mention_everyone: false,
+            edited: true,
+            embeds: Vec::new(),
+            embeds_suppressed: true,
         };
         let wire = serde_json::to_value(&update).expect("update json");
         assert_eq!(wire["mentions"][0]["username"], "bob");
+        assert_eq!(wire["edited"], true);
+        assert_eq!(wire["embeds"], json!([]));
+        assert_eq!(wire["embeds_suppressed"], true);
+        let legacy: DmMessageUpdateEvent = serde_json::from_value(json!({
+            "id": "5",
+            "dm_id": "2",
+            "content": "corrigé"
+        }))
+        .expect("update of an older server");
+        assert!(legacy.edited);
+        assert!(!legacy.embeds_suppressed);
+        let untouched = DmMessageUpdateEvent::new(&DmMessage::plain(
+            MessageId::from_u64(5),
+            ChannelId::from_u64(2),
+            UserId::from_u64(7),
+            "salut",
+        ));
+        assert!(!untouched.edited);
+        assert!(untouched.embeds.is_empty());
         assert_eq!(
             serde_json::from_value::<DmMessageUpdateEvent>(wire).expect("round trip"),
             update

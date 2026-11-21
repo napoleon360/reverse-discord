@@ -10,10 +10,10 @@ use std::collections::HashMap;
 
 const LIST_LIMIT: i64 = 200;
 const MESSAGE_COLUMNS: &str =
-    "id, dm_id, author_id, content, edited, reply_to_id, pinned, mention_everyone";
+    "id, dm_id, author_id, content, edited, reply_to_id, pinned, mention_everyone, embeds_suppressed";
 
 type DmRow = (i64, i32, Option<String>);
-pub(crate) type DmMessageRow = (i64, i64, i64, String, i32, Option<i64>, i32, i32);
+pub(crate) type DmMessageRow = (i64, i64, i64, String, i32, Option<i64>, i32, i32, i32);
 
 pub struct NewDmMessage<'a> {
     pub message: &'a DmMessage,
@@ -45,12 +45,23 @@ fn map_recipient(row: RecipientRow) -> (i64, User) {
 }
 
 pub(crate) fn map_message(row: DmMessageRow) -> DmMessage {
-    let (id, dm_id, author_id, content, edited, reply_to, pinned, mention_everyone) = row;
+    let (
+        id,
+        dm_id,
+        author_id,
+        content,
+        edited,
+        reply_to,
+        pinned,
+        mention_everyone,
+        embeds_suppressed,
+    ) = row;
     DmMessage {
         edited: edited != 0,
         reply_to: reply_to.map(|id| MessageId::from_u64(id as u64)),
         pinned: pinned != 0,
         mention_everyone: mention_everyone != 0,
+        embeds_suppressed: embeds_suppressed != 0,
         ..DmMessage::plain(
             MessageId::from_u64(id as u64),
             ChannelId::from_u64(dm_id as u64),
@@ -362,6 +373,19 @@ pub async fn edit_message(pool: &SqlitePool, message: &DmMessage) -> sqlx::Resul
     .await?;
     replace_mentions(&mut tx, message).await?;
     tx.commit().await
+}
+
+pub async fn set_message_embeds_suppressed(
+    pool: &SqlitePool,
+    id: MessageId,
+    suppressed: bool,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE dm_messages SET embeds_suppressed = ? WHERE id = ? AND deleted = 0")
+        .bind(suppressed as i32)
+        .bind(id.as_u64() as i64)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 pub async fn soft_delete_message(

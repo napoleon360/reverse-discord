@@ -1,9 +1,10 @@
+use super::embeds::{self, EmbedTarget, LinkRef};
 use super::emojis::{canonical_content, stored_reaction, usable_reaction};
 use super::guilds::validated_name;
 use super::mentions;
 use super::messages::{
-    history_window, validated_attachments, validated_content, FOREIGN_ATTACHMENT, SEND_LIMIT,
-    SEND_WINDOW, TYPING_LIMIT, TYPING_WINDOW,
+    history_window, validated_attachments, validated_content, EMPTY_EDIT, FOREIGN_ATTACHMENT,
+    SEND_LIMIT, SEND_WINDOW, TYPING_LIMIT, TYPING_WINDOW,
 };
 use super::polls::{cast, throttle_votes, validated_poll, Ballot};
 use super::reactions::{
@@ -31,7 +32,7 @@ use rcord_proto::calls::DmCall;
 use rcord_proto::gateway::{TypingStartEvent, TYPING_START};
 use rcord_proto::ids::{ChannelId, MessageId, UserId};
 use rcord_proto::poll::{Poll, PollVoteRequest, PollVoteUpdateEvent, POLL_VOTE_UPDATE};
-use rcord_proto::rest::{AroundMessagesQuery, Attachment, HistoryWindow};
+use rcord_proto::rest::{AroundMessagesQuery, Attachment, EditMessageRequest, HistoryWindow};
 use rcord_proto::social::{
     CreateDmMessageRequest, DmChannel, DmMessage, DmMessageCreateEvent, DmMessageDeleteEvent,
     DmMessageUpdateEvent, DmPinsUpdateEvent, DmReactionEvent, DmSearchHit, DmSearchQuery,
@@ -123,6 +124,14 @@ pub(super) async fn hydrate(
     listed: &mut [DmMessage],
     viewer: UserId,
 ) -> AppResult<()> {
+    hydrate_links(state, listed, viewer).await.map(|_| ())
+}
+
+async fn hydrate_links(
+    state: &AppState,
+    listed: &mut [DmMessage],
+    viewer: UserId,
+) -> AppResult<Vec<LinkRef>> {
     let pool = &state.db.pool;
     reactions::attach_dm(pool, listed, viewer).await?;
     mention_rows::attach_dm(pool, listed).await?;
@@ -133,9 +142,38 @@ pub(super) async fn hydrate(
         attachments::for_dm_messages(pool, &ids).await?,
         |_| UrlScope::Private,
     );
-    for message in listed {
+    for message in listed.iter_mut() {
         message.attachments = files.remove(&message.id).unwrap_or_default();
     }
+    embeds::attach(state, listed).await
+}
+
+pub(super) async fn announce_embeds(
+    state: &AppState,
+    dm_id: ChannelId,
+    message_id: MessageId,
+) -> AppResult<()> {
+    let pool = &state.db.pool;
+    let found = dms::get_message(pool, message_id)
+        .await?
+        .filter(|message| message.dm_id == dm_id);
+    let Some(message) = found else {
+        return Ok(());
+    };
+    let viewer = message.author_id;
+    let mut listed = vec![message];
+    hydrate(state, &mut listed, viewer).await?;
+    let updated = listed.remove(0);
+    if updated.embeds.is_empty() {
+        return Ok(());
+    }
+    let recipients = dms::recipient_ids(pool, dm_id).await?;
+    announce(
+        state,
+        &recipients,
+        DM_MESSAGE_UPDATE,
+        &DmMessageUpdateEvent::new(&updated),
+    );
     Ok(())
 }
 
@@ -454,7 +492,12 @@ pub async fn send(
     message.attachments = present_grouped(&state, stored, |_| UrlScope::Private)
         .remove(&message.id)
         .unwrap_or_default();
+    let missing = embeds::attach(&state, std::slice::from_mut(&mut message)).await?;
     let recipients = recipient_ids(&channel);
+    let target = EmbedTarget::Dm {
+        dm_id: channel.id,
+        message_id: message.id,
+    };
     announce(
         &state,
         &recipients,
@@ -464,6 +507,7 @@ pub async fn send(
             message: message.clone(),
         },
     );
+    embeds::schedule(&state, target, user.id, missing);
     Ok(Json(message))
 }
 
@@ -471,43 +515,63 @@ pub async fn edit(
     State(state): State<AppState>,
     user: AuthUser,
     Path((dm_id, message_id)): Path<(u64, u64)>,
-    Json(body): Json<CreateDmMessageRequest>,
+    Json(body): Json<EditMessageRequest>,
 ) -> AppResult<Json<DmMessage>> {
+    if body.is_empty() {
+        return Err(AppError::BadRequest(EMPTY_EDIT.into()));
+    }
     let channel = recipient_channel(&state, dm_id, user.id).await?;
-    let message = own_message(&state, &channel, message_id, user.id).await?;
-    let stored = attachments::for_dm_messages(&state.db.pool, &[message.id]).await?;
-    let polled = polls::get(&state.db.pool, message.id, user.id)
-        .await?
-        .is_some();
-    let attached = stored.get(&message.id).map_or(0, Vec::len) + usize::from(polled);
-    let content = validated_content(
-        &canonical_content(&state, user.id, &body.content).await?,
-        attached,
-    )?;
-    state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
-    let found = mentions::in_dm(&channel, &content);
-    let mut edited = vec![DmMessage {
-        edited: true,
-        mention_everyone: found.mention_everyone(),
-        mentions: found.users,
-        content: found.content,
-        ..message
-    }];
-    dms::edit_message(&state.db.pool, &edited[0]).await?;
-    hydrate(&state, &mut edited, user.id).await?;
+    let mut next = own_message(&state, &channel, message_id, user.id).await?;
+    let mut changed = false;
+    if let Some(raw) = &body.content {
+        let stored = attachments::for_dm_messages(&state.db.pool, &[next.id]).await?;
+        let polled = polls::get(&state.db.pool, next.id, user.id)
+            .await?
+            .is_some();
+        let attached = stored.get(&next.id).map_or(0, Vec::len) + usize::from(polled);
+        let content = validated_content(&canonical_content(&state, user.id, raw).await?, attached)?;
+        state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
+        let found = mentions::in_dm(&channel, &content);
+        next = DmMessage {
+            edited: true,
+            mention_everyone: found.mention_everyone(),
+            mentions: found.users,
+            content: found.content,
+            ..next
+        };
+        dms::edit_message(&state.db.pool, &next).await?;
+        changed = true;
+    } else {
+        state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
+    }
+    if let Some(suppressed) = body
+        .suppress_embeds
+        .filter(|wanted| *wanted != next.embeds_suppressed)
+    {
+        dms::set_message_embeds_suppressed(&state.db.pool, next.id, suppressed).await?;
+        next.embeds_suppressed = suppressed;
+        changed = true;
+    }
+    let mut edited = vec![next];
+    let missing = hydrate_links(&state, &mut edited, user.id).await?;
     let updated = edited.remove(0);
-    announce(
-        &state,
-        &recipient_ids(&channel),
-        DM_MESSAGE_UPDATE,
-        &DmMessageUpdateEvent {
-            id: updated.id,
-            dm_id: channel.id,
-            content: updated.content.clone(),
-            mentions: updated.mentions.clone(),
-            mention_everyone: updated.mention_everyone,
-        },
-    );
+    if changed {
+        announce(
+            &state,
+            &recipient_ids(&channel),
+            DM_MESSAGE_UPDATE,
+            &DmMessageUpdateEvent::new(&updated),
+        );
+        embeds::schedule(
+            &state,
+            EmbedTarget::Dm {
+                dm_id: channel.id,
+                message_id: updated.id,
+            },
+            user.id,
+            missing,
+        );
+    }
     Ok(Json(updated))
 }
 

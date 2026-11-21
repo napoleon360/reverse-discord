@@ -20,6 +20,7 @@ rand.workspace = true
 rcord-common.workspace = true
 rcord-db.workspace = true
 rcord-proto.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde.workspace = true
 serde_json.workspace = true
 sha1.workspace = true
@@ -38,6 +39,5 @@ clap.workspace = true
 rcord-cli = { path = "../rcord-cli" }
 rcord-client-core.workspace = true
 rcord-voice = { path = "../rcord-voice" }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio-tungstenite.workspace = true
 tracing-subscriber.workspace = true

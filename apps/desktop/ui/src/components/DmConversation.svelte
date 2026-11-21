@@ -16,6 +16,7 @@
     editableContent,
     fetchDmReactors,
     findUser,
+    hideEmbeds,
     jumpToDmMessage,
     loadNewerDmMessages,
     loadOlderDmMessages,
@@ -333,6 +334,10 @@
     onmention={(userId, event) => openProfile(userId, event.clientX, event.clientY)}
     editSignal={interactive && $app.editRequest?.messageId === message.id ? $app.editRequest.nonce : 0}
     poll={message.poll ?? null}
+    embeds={message.embeds}
+    embedsSuppressed={message.embeds_suppressed === true}
+    linkPreviews={$app.showEmbeds}
+    onsuppress={interactive && own ? () => void hideEmbeds(message.id) : undefined}
     canVote={interactive}
     onvote={(answerIds: number[]) =>
       import("../lib/collections").then((loaded) =>

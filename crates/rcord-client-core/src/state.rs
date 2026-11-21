@@ -201,7 +201,9 @@ impl ClientState {
             .and_then(|list| list.iter_mut().find(|message| message.id == event.id));
         if let Some(message) = cached {
             message.content = event.content;
-            message.edited = true;
+            message.edited = event.edited;
+            message.embeds = event.embeds;
+            message.embeds_suppressed = event.embeds_suppressed;
         }
     }
 

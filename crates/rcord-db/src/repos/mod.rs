@@ -9,6 +9,7 @@ pub mod friends;
 pub mod guilds;
 pub mod instance;
 pub mod invites;
+pub mod link_previews;
 pub mod mentions;
 pub mod messages;
 pub mod moderation;
@@ -35,6 +36,8 @@ mod database_tests;
 mod j13_tests;
 #[cfg(test)]
 mod j15_tests;
+#[cfg(test)]
+mod j18_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

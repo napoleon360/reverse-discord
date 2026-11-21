@@ -10,6 +10,7 @@
     editableContent,
     fetchReactors,
     findUser,
+    hideEmbeds,
     jumpToMessage,
     lookupUser,
     memberColor,
@@ -136,6 +137,10 @@
   editSignal={interactive && $app.editRequest?.messageId === message.id ? $app.editRequest.nonce : 0}
   oneditstart={settleEditRequest}
   poll={message.poll ?? null}
+  embeds={message.embeds}
+  embedsSuppressed={message.embeds_suppressed === true}
+  linkPreviews={$app.showEmbeds}
+  onsuppress={interactive && (own || canModerate) ? () => void hideEmbeds(message.id) : undefined}
   canVote={interactive}
   onvote={(answerIds: number[]) =>
     import("../lib/collections").then((loaded) =>

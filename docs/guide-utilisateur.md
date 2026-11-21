@@ -167,6 +167,17 @@ Joignez des fichiers par le bouton « Joindre un fichier », par glisser-dépose
 - 10 fichiers au plus par message, 20 envois au plus en attente d’un message ; un envoi jamais rattaché à un message est supprimé au bout de 24 heures par défaut.
 - Le serveur reconnaît le type au contenu du fichier. Les images PNG, JPEG, WebP et GIF sont ré-encodées sans leurs métadonnées (orientation appliquée) et reçoivent une miniature cliquable ; un WebP animé perd son animation, un GIF la garde. Les fichiers audio et vidéo se lisent dans la conversation ; tout autre fichier, HEIC et AVIF compris, s’affiche comme une carte de téléchargement.
 - Les liens de fichiers sont signés et expirent (une à deux heures par défaut) ; l’interface en redemande un quand il a expiré.
+- **Visionneuse (J18).** Un clic sur une image jointe l’ouvre en plein écran sur fond assombri, dans sa taille d’origine. Flèche gauche et Flèche droite passent d’une image à l’autre quand le message en porte plusieurs ; un clic sur l’image, la molette, « + », « − » et « 0 » règlent le zoom (de 100 à 400 %), et l’image zoomée se déplace en la faisant glisser. « Ouvrir l’original » l’ouvre dans un nouvel onglet, « Télécharger » l’enregistre ; Échap, le bouton de fermeture ou un clic sur le fond referment. Ctrl, Maj ou Cmd avec le clic gardent le comportement d’un lien.
+
+### Aperçus de liens et vidéos (J18)
+
+Sous un message qui contient un lien `https://`, une carte affiche le nom du site, l’auteur, le titre (cliquable), un extrait de la description et une miniature, avec une bordure à la couleur du site. C’est le serveur rcord qui va chercher ces informations et qui sert la miniature : afficher un salon ne contacte aucun autre site. La carte arrive une à deux secondes après le message quand le lien n’a pas encore été vu par le serveur ; un lien sans aperçu garde une petite carte avec le nom du site. Trois aperçus au plus par message ; rien pour un lien dans du code, sous un spoiler `||…||` ou écrit entre chevrons (`<https://…>`).
+
+- **YouTube** : la carte porte la miniature de la vidéo et, au centre, deux boutons : « Lecture » remplace la miniature par le lecteur, sur place ; « Ouvrir dans un nouvel onglet » ouvre la vidéo sur YouTube. Tant que vous n’avez pas cliqué sur « Lecture », rien n’est demandé à YouTube ; après le clic, le lecteur vient de `youtube-nocookie.com`, qui voit alors votre adresse IP et l’adresse du serveur rcord (pas le salon ni le message).
+- **Miniature** : un clic l’ouvre dans la visionneuse ; « Ouvrir l’original » y mène à la page d’origine.
+- **Masquer** : au survol de la carte, le bouton « × » retire tous les aperçus du message, pour tout le monde. Il est proposé à l’auteur du message et, dans un serveur, à qui a la permission « Gérer les messages ».
+- **Ne plus les voir** : paramètres utilisateur, « Apparence », « Afficher les aperçus de liens et lecteurs intégrés ». Décochée, l’option retire toutes les cartes et tous les lecteurs sur cet appareil (le choix n’est pas partagé avec vos autres appareils).
+- Un aperçu disparaît de lui-même quand son lien n’a plus été publié depuis 7 jours ; l’administrateur peut désactiver les aperçus pour toute l’instance.
 
 ## 8. Amis et messages privés
 

@@ -1,3 +1,4 @@
+use crate::api::embeds::EmbedService;
 use crate::auth::vault::TotpVault;
 use crate::config::{Config, HttpPolicy};
 use crate::error::{AppError, AppResult};
@@ -7,6 +8,7 @@ use crate::gateway::voice_state::VoiceRegistry;
 use crate::middleware::rate_limit::RateLimiter;
 use crate::sfu_link::SfuLink;
 use crate::storage::signed_url::AccessEpochs;
+use crate::storage::unfurl::Network;
 use rcord_db::Db;
 use rcord_proto::calls::CALL_RING_TIMEOUT_SECS;
 use rcord_proto::ids::{GuildId, SnowflakeGenerator};
@@ -75,6 +77,7 @@ pub struct AppState {
     pub relay_connections: Arc<Semaphore>,
     pub sfu: Arc<SfuLink>,
     pub image_jobs: Arc<Semaphore>,
+    pub embeds: Arc<EmbedService>,
     pub call_ring_timeout: Duration,
     pub started_at: Instant,
 }
@@ -105,6 +108,7 @@ impl AppState {
             relay_connections,
             sfu,
             image_jobs: Arc::new(Semaphore::new(IMAGE_JOB_SLOTS)),
+            embeds: Arc::new(EmbedService::new(Network::Public)),
             call_ring_timeout: Duration::from_secs(CALL_RING_TIMEOUT_SECS),
             started_at: Instant::now(),
         }

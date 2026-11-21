@@ -17,6 +17,7 @@
     clearAvatar,
     deleteOwnAccount,
     loadAccount,
+    setShowEmbeds,
     signOut,
   } from "../lib/store";
   import { FONT_SCALES, THEMES, THEME_LABELS, appearance } from "../lib/appearance";
@@ -124,6 +125,7 @@
         { label: "Thème", anchor: "theme" },
         { label: "Couleur d'accentuation", anchor: "accent" },
         { label: "Taille du texte", anchor: "font" },
+        { label: "Aperçus de liens et lecteurs intégrés", anchor: "embeds" },
       ],
     },
     shortcuts: {
@@ -794,6 +796,25 @@
         Le thème, l'accent et la taille du texte s'appliquent aussitôt à toute l'interface et sont
         enregistrés sur le serveur pour toutes vos sessions.
       </p>
+      <fieldset class="ui-section" id="settings-anchor-embeds">
+        <legend>Liens et médias</legend>
+        <div class="choices">
+          <label class="ui-choice">
+            <input
+              type="checkbox"
+              checked={$app.showEmbeds}
+              data-testid="embeds-toggle"
+              onchange={(event) => setShowEmbeds((event.currentTarget as HTMLInputElement).checked)}
+            />
+            Afficher les aperçus de liens et lecteurs intégrés
+          </label>
+        </div>
+        <p class="ui-hint">
+          Les aperçus et leurs miniatures viennent de votre serveur rcord : aucun site tiers n'est
+          contacté tant que vous ne lancez pas vous-même une lecture, qui charge alors le lecteur de
+          youtube-nocookie.com. Ce choix est gardé sur cet appareil.
+        </p>
+      </fieldset>
     </div>
   {:else if shown === "shortcuts"}
     <div class="pane" data-testid="settings-panel-shortcuts">

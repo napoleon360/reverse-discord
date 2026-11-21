@@ -84,6 +84,21 @@ export const EMOJI_MAX_BYTES = 2 * 1024 * 1024;
 export const BANNER_MAX_BYTES = 10 * 1024 * 1024;
 export const MESSAGE_MAX_CHARS = 4000;
 
+export type EmbedThumbnail = { url: string; width: number; height: number };
+
+export type Embed = {
+  url: string;
+  kind: "link" | "video" | "image";
+  provider: "youtube" | "generic";
+  site_name: string | null;
+  author_name: string | null;
+  title: string | null;
+  description: string | null;
+  theme_color: string | null;
+  video_id: string | null;
+  thumbnail: EmbedThumbnail | null;
+};
+
 export type DmMessage = {
   id: Id;
   dm_id: Id;
@@ -98,6 +113,8 @@ export type DmMessage = {
   mention_roles?: Id[];
   mention_everyone?: boolean;
   poll?: Poll;
+  embeds?: Embed[];
+  embeds_suppressed?: boolean;
 };
 
 export type PollAnswer = { answer_id: number; text: string; votes: number; me_voted: boolean };
@@ -237,6 +254,8 @@ export type Message = {
   mention_roles?: Id[];
   mention_everyone?: boolean;
   poll?: Poll;
+  embeds?: Embed[];
+  embeds_suppressed?: boolean;
 };
 
 export type Invite = { code: string; guild_id: Id };
@@ -466,6 +485,7 @@ export type InstanceSettings = {
   attachment_retention_days: number | null;
   audit_log_retention_days: number | null;
   instance_storage_quota_bytes?: number | null;
+  link_previews_enabled?: boolean;
 };
 
 export type InstanceSettingsPatch = Partial<InstanceSettings>;
@@ -544,6 +564,7 @@ export type PurgeReport = {
   expired_messages: number;
   expired_attachments: number;
   expired_audit_entries: number;
+  expired_link_previews?: number;
 };
 
 export type BackupReport = {
@@ -964,6 +985,11 @@ export function editMessage(
 ): Promise<Message | undefined> {
   const path = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}`;
   return request<Message | undefined>("PATCH", path, { content });
+}
+
+export function suppressEmbeds(channelId: Id, messageId: Id): Promise<Message | undefined> {
+  const path = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}`;
+  return request<Message | undefined>("PATCH", path, { suppress_embeds: true });
 }
 
 export function deleteMessage(channelId: Id, messageId: Id): Promise<void> {
@@ -1426,6 +1452,11 @@ export function editDmMessage(
 ): Promise<DmMessage | undefined> {
   const path = `/dms/${idSegment(dmId)}/messages/${idSegment(messageId)}`;
   return request<DmMessage | undefined>("PATCH", path, { content });
+}
+
+export function suppressDmEmbeds(dmId: Id, messageId: Id): Promise<DmMessage | undefined> {
+  const path = `/dms/${idSegment(dmId)}/messages/${idSegment(messageId)}`;
+  return request<DmMessage | undefined>("PATCH", path, { suppress_embeds: true });
 }
 
 export function deleteDmMessage(dmId: Id, messageId: Id): Promise<void> {

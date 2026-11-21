@@ -17,6 +17,7 @@ import type {
   CustomEmoji,
   DmChannel,
   DmMessage,
+  Embed,
   Guild,
   GuildBan,
   GuildMemberProfile,
@@ -72,6 +73,7 @@ import {
   sameProcessing,
 } from "./audioPrefs";
 import type { AudioPrefs, AudioPrefsPatch, InputMode } from "./audioPrefs";
+import { EMBEDS_KEY, EMBEDS_OFF, EMBEDS_ON, embedsWanted } from "./embedPrefs";
 import { compactCode, compareIds, displayName, formatBytes, latestId } from "./format";
 import { GatewayConnection } from "./gateway";
 import type { GatewayStatus } from "./gateway";
@@ -505,6 +507,7 @@ export type AppState = {
   audioInputId: string | null;
   audioOutputId: string | null;
   audio: AudioPrefs;
+  showEmbeds: boolean;
   screenSharing: boolean;
   screenAudio: boolean;
   cameraOn: boolean;
@@ -824,6 +827,7 @@ function initialState(): AppState {
     audioInputId: recall(AUDIO_INPUT_KEY),
     audioOutputId: recall(AUDIO_OUTPUT_KEY),
     audio,
+    showEmbeds: embedsWanted(recall(EMBEDS_KEY)),
     screenSharing: false,
     screenAudio: false,
     cameraOn: false,
@@ -1781,6 +1785,8 @@ function readMessage(payload: Record<string, unknown>): Message | null {
     mention_roles: entries(payload.mention_roles).filter(api.isId),
     mention_everyone: payload.mention_everyone === true,
     poll: readPoll(payload.poll),
+    embeds: embedsOf(payload.embeds),
+    embeds_suppressed: payload.embeds_suppressed === true,
   };
 }
 
@@ -1806,7 +1812,22 @@ function readDmMessage(entry: unknown): DmMessage | null {
     mention_roles: [],
     mention_everyone: payload.mention_everyone === true,
     poll: readPoll(payload.poll),
+    embeds: embedsOf(payload.embeds),
+    embeds_suppressed: payload.embeds_suppressed === true,
   };
+}
+
+function embedsOf(value: unknown): Embed[] {
+  return Array.isArray(value) ? (value as Embed[]) : [];
+}
+
+function embedChanges(payload: Record<string, unknown>): {
+  embeds?: Embed[];
+  embeds_suppressed?: boolean;
+} {
+  return Array.isArray(payload.embeds)
+    ? { embeds: embedsOf(payload.embeds), embeds_suppressed: payload.embeds_suppressed === true }
+    : {};
 }
 
 function readReadState(entry: unknown): ReadState | null {
@@ -3674,12 +3695,13 @@ function applyDmUpdate(payload: Record<string, unknown>): void {
     patchDmMessage(state, messageId, (message) => ({
       ...message,
       content,
-      edited: true,
+      edited: payload.edited !== false,
       mentions: mentions ?? message.mentions,
       mention_everyone:
         typeof payload.mention_everyone === "boolean"
           ? payload.mention_everyone
           : message.mention_everyone,
+      ...embedChanges(payload),
     })),
   );
 }
@@ -3851,13 +3873,14 @@ function applyMessageUpdate(payload: Record<string, unknown>): void {
     patchMessage(state, messageId, (message) => ({
       ...message,
       content,
-      edited: true,
+      edited: payload.edited !== false,
       mentions: mentions ?? message.mentions,
       mention_roles: roles ?? message.mention_roles,
       mention_everyone:
         typeof payload.mention_everyone === "boolean"
           ? payload.mention_everyone
           : message.mention_everyone,
+      ...embedChanges(payload),
     })),
   );
 }
@@ -6009,11 +6032,38 @@ export async function reviseMessage(messageId: Id, content: string): Promise<boo
         mentions: updated?.mentions ?? message.mentions,
         mention_roles: updated?.mention_roles ?? message.mention_roles,
         mention_everyone: updated?.mention_everyone ?? message.mention_everyone,
+        embeds: embedsOf(updated?.embeds),
       })),
     );
     return true;
   });
   return outcome === true;
+}
+
+export async function hideEmbeds(messageId: Id): Promise<boolean> {
+  const state = get(app);
+  const target = findMessage(state, messageId);
+  const direct = target === null ? findDmMessage(state, messageId) : null;
+  if (target === null && direct === null) {
+    return false;
+  }
+  const hidden = { embeds: [], embeds_suppressed: true };
+  const outcome = await run(async () => {
+    if (target !== null) {
+      await api.suppressEmbeds(target.channel_id, messageId);
+      app.update((next) => patchMessage(next, messageId, (message) => ({ ...message, ...hidden })));
+    } else if (direct !== null) {
+      await api.suppressDmEmbeds(direct.dm_id, messageId);
+      app.update((next) => patchDmMessage(next, messageId, (message) => ({ ...message, ...hidden })));
+    }
+    return true;
+  });
+  return outcome === true;
+}
+
+export function setShowEmbeds(shown: boolean): void {
+  remember(EMBEDS_KEY, shown ? EMBEDS_ON : EMBEDS_OFF);
+  app.update((state) => ({ ...state, showEmbeds: shown }));
 }
 
 export async function removeMessage(messageId: Id): Promise<boolean> {
@@ -6385,6 +6435,7 @@ export async function reviseDirectMessage(messageId: Id, content: string): Promi
         edited: true,
         mentions: updated?.mentions ?? message.mentions,
         mention_everyone: updated?.mention_everyone ?? message.mention_everyone,
+        embeds: embedsOf(updated?.embeds),
       })),
     );
     return true;

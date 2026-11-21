@@ -1,11 +1,13 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { absoluteUrl, animatedAvatarUrl, emojiUrl, getBaseUrl } from "../lib/api";
-  import type { Attachment, Id, Poll, ReactionSummary } from "../lib/api";
+  import type { Attachment, Embed, Id, Poll, ReactionSummary } from "../lib/api";
   import { customToken } from "../lib/emoji";
   import type { GuildEmojis } from "../lib/emoji";
   import { avatarSource, formatBytes, formatTime, initials } from "../lib/format";
   import { inviteCodeOf, inviteCodesIn } from "../lib/invites";
+  import { openLightbox } from "../lib/lightbox";
+  import type { LightboxItem } from "../lib/lightbox";
   import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../lib/markdown";
   import type { InlineNode, MarkdownContext } from "../lib/markdown";
   import { openInviteLanding } from "../lib/store";
@@ -68,6 +70,10 @@
     saved?: boolean;
     savedFiles?: readonly Id[];
     onsave?: (attachmentId: Id | null) => void;
+    embeds?: readonly Embed[];
+    embedsSuppressed?: boolean;
+    linkPreviews?: boolean;
+    onsuppress?: () => void;
   };
 
   type CustomReaction = { id: Id; name: string; animated: boolean };
@@ -110,6 +116,7 @@
   ];
   const VIDEO_TYPES: readonly string[] = ["video/mp4", "video/webm", "video/ogg"];
   const NO_ATTACHMENTS: Attachment[] = [];
+  const NO_EMBEDS: readonly Embed[] = [];
   const THUMB_MAX_WIDTH = 400;
   const THUMB_MAX_HEIGHT = 300;
   const REFRESH_GAP_MS = 30_000;
@@ -170,6 +177,10 @@
     saved = false,
     savedFiles = NO_IDS,
     onsave,
+    embeds = NO_EMBEDS,
+    embedsSuppressed = false,
+    linkPreviews = true,
+    onsuppress,
   }: Props = $props();
 
   let hovering = $state(false);
@@ -249,7 +260,10 @@
       ? parsed.links
       : parsed.links.filter((link) => inviteCodeOf(link.url, getBaseUrl()) === null),
   );
-  const showPreviews = $derived(previewLinks.length > 0 && parsed.spoilers === 0);
+  const cardLinks = $derived(parsed.spoilers === 0 ? previewLinks : []);
+  const showCards = $derived(
+    linkPreviews && !embedsSuppressed && embeds.length + cardLinks.length > 0,
+  );
 
   function followLink(event: MouseEvent, url: string): void {
     const code = inviteCodeOf(url, getBaseUrl());
@@ -334,6 +348,38 @@
     }
     tab.opener = null;
     tab.location.replace(next);
+  }
+
+  function gallery(): LightboxItem[] {
+    const items: LightboxItem[] = [];
+    for (const attachment of attachments) {
+      const url = absoluteUrl(attachment.url);
+      if (url !== null && mediaKind(attachment) === "image") {
+        items.push({
+          key: attachment.id,
+          src: url,
+          fallback: absoluteUrl(attachment.thumb_url),
+          original: url,
+          name: attachment.filename,
+          download: true,
+        });
+      }
+    }
+    return items;
+  }
+
+  async function zoomAttachment(event: MouseEvent, attachment: Attachment): Promise<void> {
+    if (event.ctrlKey || event.metaKey || event.shiftKey) {
+      await openAttachment(event, attachment);
+      return;
+    }
+    event.preventDefault();
+    const url = absoluteUrl(attachment.url);
+    if (url !== null && onrefresh !== undefined && linkExpired(url)) {
+      lastRefresh = Date.now();
+      await onrefresh();
+    }
+    openLightbox(gallery(), attachment.id);
   }
 
   function reactionStamp(reaction: ReactionSummary): string {
@@ -677,20 +723,11 @@
           {/each}
         </div>
 
-        {#if showPreviews}
-          <div class="previews">
-            {#each previewLinks as link (link.url)}
-              <a
-                class="link-preview"
-                href={link.url}
-                target="_blank"
-                rel="noopener noreferrer nofollow"
-              >
-                <span class="host">{link.host}</span>
-                <span class="path">{link.path === "" ? link.url : link.path}</span>
-              </a>
-            {/each}
-          </div>
+        {#if showCards}
+          {#await import("./EmbedList.svelte") then loaded}
+            {@const EmbedList = loaded.default}
+            <EmbedList {embeds} links={cardLinks} {onsuppress} />
+          {/await}
         {/if}
 
         {#if inviteCodes.length > 0}
@@ -737,8 +774,9 @@
                   target="_blank"
                   rel="noopener noreferrer"
                   title={attachment.filename}
-                  aria-label={`Ouvrir l'image ${attachment.filename}`}
-                  onclick={(event) => void openAttachment(event, attachment)}
+                  aria-label={`Agrandir l'image ${attachment.filename}`}
+                  data-testid="image-attachment"
+                  onclick={(event) => void zoomAttachment(event, attachment)}
                 >
                   <img
                     src={absoluteUrl(attachment.thumb_url) ?? url}
@@ -1344,6 +1382,7 @@
   .image-attachment {
     display: block;
     border-radius: var(--radius-lg);
+    cursor: zoom-in;
   }
   .image-attachment img {
     display: block;
@@ -1446,42 +1485,6 @@
   .spoiler.revealed {
     background-color: var(--bg-spoiler-revealed);
     cursor: text;
-  }
-  .previews {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-    margin-top: 6px;
-  }
-  .link-preview {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    max-width: min(440px, 100%);
-    padding: 9px 14px;
-    border: 1px solid var(--border-subtle);
-    border-left: 3px solid var(--brand);
-    border-radius: var(--radius-md);
-    background-color: var(--bg-secondary);
-    color: inherit;
-    text-decoration: none;
-    transition: background-color var(--transition);
-  }
-  .link-preview:hover {
-    background-color: var(--bg-hover);
-  }
-  .link-preview .host {
-    color: var(--text-link);
-    font-size: 0.8125rem;
-    font-weight: 600;
-  }
-  .link-preview .path {
-    overflow: hidden;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .reactions {
     display: flex;

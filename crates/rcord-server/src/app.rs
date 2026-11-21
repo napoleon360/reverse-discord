@@ -138,10 +138,11 @@ fn api_routes() -> Router<AppState> {
         .merge(api::profiles::routes())
         .merge(api::polls::routes())
         .merge(api::bookmarks::routes())
+        .merge(api::embeds::routes())
         .route(RELAY_PATH, get(gateway::relay::ws_handler))
 }
 
-pub const UI_CONTENT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+pub const UI_CONTENT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 pub const UI_STATIC_FILES: [(&str, &str, &str); 4] = [
     (
         "/manifest.webmanifest",
@@ -408,9 +409,25 @@ mod tests {
 
     #[test]
     fn the_interface_loads_no_third_party_resource_and_caddy_serves_the_same_policy() {
-        assert!(!UI_CONTENT_POLICY.contains("https:"));
+        let directive = |name: &str| -> Vec<&str> {
+            UI_CONTENT_POLICY
+                .split(';')
+                .map(str::trim)
+                .find_map(|entry| entry.strip_prefix(name))
+                .map(|sources| sources.split_whitespace().collect())
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            directive("frame-src"),
+            [rcord_proto::embed::YOUTUBE_EMBED_ORIGIN]
+        );
+        assert_eq!(UI_CONTENT_POLICY.matches("https:").count(), 1);
         assert!(!UI_CONTENT_POLICY.contains("http:"));
         assert!(UI_CONTENT_POLICY.contains("img-src 'self' data: blob:;"));
+        assert_eq!(directive("img-src"), ["'self'", "data:", "blob:"]);
+        assert_eq!(directive("connect-src"), ["'self'"]);
+        assert_eq!(directive("script-src"), ["'self'"]);
+        assert_eq!(directive("default-src"), ["'self'"]);
         let caddyfile = include_str!("../../../deploy/caddy/Caddyfile");
         assert!(caddyfile.contains(&format!("Content-Security-Policy \"{UI_CONTENT_POLICY}\"")));
         assert!(caddyfile.contains("protocols tls1.3"));

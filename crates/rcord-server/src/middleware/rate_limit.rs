@@ -18,7 +18,11 @@ const REQUEST_BURST: f64 = 120.0;
 const REQUEST_REFILL_PER_SEC: f64 = 20.0;
 const EXEMPT_PATHS: [&str; 1] = ["/health"];
 const API_PREFIX: &str = "/api/v1/";
-const PUBLIC_MEDIA_PREFIXES: [&str; 2] = ["/api/v1/avatars/", "/api/v1/emojis/"];
+const PUBLIC_MEDIA_PREFIXES: [&str; 3] = [
+    "/api/v1/avatars/",
+    "/api/v1/emojis/",
+    rcord_proto::embed::EMBED_THUMB_ROUTE,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tier {
@@ -542,6 +546,11 @@ mod tests {
         assert_eq!(tier_of(&post, "/api/v1/guilds/4/sounds"), None);
         assert!(is_public_media(&Method::GET, "/api/v1/emojis/12.gif"));
         assert!(is_public_media(&Method::HEAD, "/api/v1/avatars/a_1_ff"));
+        assert!(is_public_media(
+            &Method::GET,
+            "/api/v1/embeds/thumb/0123456789abcdef0123456789abcdef_jpg"
+        ));
+        assert!(!is_public_media(&post, "/api/v1/embeds/thumb/0123"));
         assert!(!is_public_media(&post, "/api/v1/avatars/a_1_ff"));
         assert!(!is_public_media(&Method::GET, "/api/v1/guilds/4/emojis"));
         let limiter = RateLimiter::default();

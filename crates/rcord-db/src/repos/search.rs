@@ -10,7 +10,7 @@ const MAX_TERMS: usize = 16;
 const MAX_TERM_CHARS: usize = 64;
 pub const DM_SCOPE_TERMS: usize = 64;
 
-type HitRow = (i64, i64, i64, String, i32, Option<i64>, i32, i32, f64);
+type HitRow = (i64, i64, i64, String, i32, Option<i64>, i32, i32, i32, f64);
 
 #[derive(Clone, Debug)]
 pub struct SearchPage {
@@ -50,7 +50,7 @@ const COUNT_STATEMENT: &str = "SELECT COUNT(*)
 
 const RELEVANCE_STATEMENT: &str =
     "SELECT m.id, m.channel_id, m.author_id, m.content, m.edited, m.reply_to, m.pinned,
-            m.mention_everyone, bm25(messages_fts) AS relevance
+            m.mention_everyone, m.embeds_suppressed, bm25(messages_fts) AS relevance
      FROM messages_fts
      JOIN messages m ON m.id = messages_fts.rowid
      WHERE messages_fts MATCH ?
@@ -61,7 +61,7 @@ const RELEVANCE_STATEMENT: &str =
 
 const DATE_STATEMENT: &str =
     "SELECT m.id, m.channel_id, m.author_id, m.content, m.edited, m.reply_to, m.pinned,
-            m.mention_everyone, bm25(messages_fts) AS relevance
+            m.mention_everyone, m.embeds_suppressed, bm25(messages_fts) AS relevance
      FROM messages_fts
      JOIN messages m ON m.id = messages_fts.rowid
      WHERE messages_fts MATCH ?
@@ -131,10 +131,12 @@ pub async fn messages(
                 reply_to,
                 pinned,
                 everyone,
+                suppressed,
                 relevance,
             )| {
                 let message = map_message((
                     id, channel_id, author_id, content, edited, reply_to, pinned, everyone,
+                    suppressed,
                 ));
                 (message, -relevance)
             },
@@ -164,7 +166,7 @@ const DM_COUNT_STATEMENT: &str = "SELECT COUNT(*)
 
 const DM_RELEVANCE_STATEMENT: &str =
     "SELECT m.id, m.dm_id, m.author_id, m.content, m.edited, m.reply_to_id, m.pinned,
-            m.mention_everyone, bm25(dm_messages_fts, 1.0, 0.0) AS relevance
+            m.mention_everyone, m.embeds_suppressed, bm25(dm_messages_fts, 1.0, 0.0) AS relevance
      FROM dm_messages_fts
      JOIN dm_messages m ON m.id = dm_messages_fts.rowid
      WHERE dm_messages_fts MATCH ?
@@ -175,7 +177,7 @@ const DM_RELEVANCE_STATEMENT: &str =
 
 const DM_DATE_STATEMENT: &str =
     "SELECT m.id, m.dm_id, m.author_id, m.content, m.edited, m.reply_to_id, m.pinned,
-            m.mention_everyone, bm25(dm_messages_fts, 1.0, 0.0) AS relevance
+            m.mention_everyone, m.embeds_suppressed, bm25(dm_messages_fts, 1.0, 0.0) AS relevance
      FROM dm_messages_fts
      JOIN dm_messages m ON m.id = dm_messages_fts.rowid
      WHERE dm_messages_fts MATCH ?
@@ -237,9 +239,20 @@ pub async fn dm_messages(
     let hits = rows
         .into_iter()
         .map(
-            |(id, dm_id, author_id, content, edited, reply_to, pinned, everyone, relevance)| {
+            |(
+                id,
+                dm_id,
+                author_id,
+                content,
+                edited,
+                reply_to,
+                pinned,
+                everyone,
+                suppressed,
+                relevance,
+            )| {
                 let message = dms::map_message((
-                    id, dm_id, author_id, content, edited, reply_to, pinned, everyone,
+                    id, dm_id, author_id, content, edited, reply_to, pinned, everyone, suppressed,
                 ));
                 (message, -relevance)
             },

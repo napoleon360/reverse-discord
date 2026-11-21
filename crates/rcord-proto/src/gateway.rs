@@ -1,5 +1,6 @@
 use crate::bookmark::BookmarkKey;
 use crate::calls::DmCall;
+use crate::embed::{edited_by_default, is_false, Embed};
 use crate::emoji::CustomEmoji;
 use crate::ids::{ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
 use crate::permissions::Permissions;
@@ -320,6 +321,8 @@ pub struct MessageCreate {
     pub mention_everyone: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<Poll>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<Embed>,
 }
 
 impl MessageCreate {
@@ -336,6 +339,7 @@ impl MessageCreate {
             mention_roles: message.mention_roles.clone(),
             mention_everyone: message.mention_everyone,
             poll: message.poll.clone(),
+            embeds: message.embeds.clone(),
         }
     }
 
@@ -354,6 +358,8 @@ impl MessageCreate {
             mention_roles: self.mention_roles,
             mention_everyone: self.mention_everyone,
             poll: self.poll,
+            embeds: self.embeds,
+            embeds_suppressed: false,
         }
     }
 }
@@ -370,6 +376,12 @@ pub struct MessageUpdate {
     pub mention_roles: Vec<RoleId>,
     #[serde(default)]
     pub mention_everyone: bool,
+    #[serde(default = "edited_by_default")]
+    pub edited: bool,
+    #[serde(default)]
+    pub embeds: Vec<Embed>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub embeds_suppressed: bool,
 }
 
 impl MessageUpdate {
@@ -382,6 +394,9 @@ impl MessageUpdate {
             mentions: message.mentions.clone(),
             mention_roles: message.mention_roles.clone(),
             mention_everyone: message.mention_everyone,
+            edited: message.edited,
+            embeds: message.embeds.clone(),
+            embeds_suppressed: message.embeds_suppressed,
         }
     }
 }
@@ -801,6 +816,60 @@ mod tests {
         let updated = MessageUpdate::new(GuildId::from_u64(1), &message);
         assert_eq!(updated.content, "salut <@8>");
         assert_eq!(updated.mentions, message.mentions);
+        assert!(!updated.edited);
+        let wire = serde_json::to_value(&updated).expect("message update json");
+        assert_eq!(wire["edited"], false);
+        assert_eq!(wire["embeds"], json!([]));
+        assert!(wire.get("embeds_suppressed").is_none());
+        let embedded = Message {
+            edited: true,
+            embeds: vec![crate::embed::Embed {
+                url: "https://example.org/".into(),
+                kind: crate::embed::EmbedKind::Link,
+                provider: crate::embed::EmbedProvider::Generic,
+                site_name: Some("Example".into()),
+                author_name: None,
+                title: Some("Un titre".into()),
+                description: None,
+                theme_color: None,
+                video_id: None,
+                thumbnail: None,
+            }],
+            ..message.clone()
+        };
+        let announced = MessageCreate::new(GuildId::from_u64(1), &embedded);
+        let wire = serde_json::to_value(&announced).expect("message create json");
+        assert_eq!(wire["embeds"][0]["title"], "Un titre");
+        assert_eq!(announced.into_message().embeds, embedded.embeds);
+        let refreshed = MessageUpdate::new(GuildId::from_u64(1), &embedded);
+        let wire = serde_json::to_value(&refreshed).expect("message update json");
+        assert_eq!(wire["edited"], true);
+        assert_eq!(wire["embeds"][0]["site_name"], "Example");
+        assert_eq!(
+            serde_json::from_value::<MessageUpdate>(wire).expect("round trip"),
+            refreshed
+        );
+        let hidden = MessageUpdate::new(
+            GuildId::from_u64(1),
+            &Message {
+                embeds_suppressed: true,
+                ..message.clone()
+            },
+        );
+        assert_eq!(
+            serde_json::to_value(&hidden).expect("message update json")["embeds_suppressed"],
+            true
+        );
+        let legacy_update: MessageUpdate = serde_json::from_value(json!({
+            "id": "5",
+            "channel_id": "2",
+            "guild_id": "1",
+            "content": "corrigé"
+        }))
+        .expect("message update of an older server");
+        assert!(legacy_update.edited);
+        assert!(legacy_update.embeds.is_empty());
+        assert!(!legacy_update.embeds_suppressed);
         assert_eq!(
             serde_json::to_value(TypingStartEvent {
                 channel_id: ChannelId::from_u64(2),

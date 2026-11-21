@@ -49,3 +49,14 @@ fn the_window_reaches_servers_over_tls_or_on_this_machine_only() {
     assert_eq!(directive(&policy, "script-src"), ["'self'"]);
     assert_eq!(directive(&policy, "object-src"), ["'none'"]);
 }
+
+#[test]
+fn the_window_frames_the_privacy_enhanced_video_player_only() {
+    let policy = window_policy();
+    assert_eq!(
+        directive(&policy, "frame-src"),
+        [rcord_proto::embed::YOUTUBE_EMBED_ORIGIN]
+    );
+    assert_eq!(directive(&policy, "default-src"), ["'self'"]);
+    assert_eq!(policy.matches("youtube").count(), 1);
+}

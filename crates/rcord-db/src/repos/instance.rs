@@ -20,6 +20,7 @@ const MESSAGE_RETENTION: &str = "message_retention_days";
 const ATTACHMENT_RETENTION: &str = "attachment_retention_days";
 const AUDIT_LOG_RETENTION: &str = "audit_log_retention_days";
 const INSTANCE_STORAGE_QUOTA: &str = "instance_storage_quota_bytes";
+const LINK_PREVIEWS_ENABLED: &str = "link_previews_enabled";
 const PRIVACY_POLICY: &str = "privacy_policy";
 const PRIVACY_POLICY_UPDATED_AT: &str = "privacy_policy_updated_at";
 const INVITE_LIST_LIMIT: i64 = 500;
@@ -175,6 +176,8 @@ pub async fn settings(pool: &SqlitePool) -> sqlx::Result<InstanceSettings> {
         attachment_retention_days: parsed(lookup(ATTACHMENT_RETENTION)),
         audit_log_retention_days: parsed(lookup(AUDIT_LOG_RETENTION)),
         instance_storage_quota_bytes: parsed(lookup(INSTANCE_STORAGE_QUOTA)),
+        link_previews_enabled: parsed(lookup(LINK_PREVIEWS_ENABLED))
+            .unwrap_or(defaults.link_previews_enabled),
     })
 }
 
@@ -225,7 +228,7 @@ pub async fn save_privacy_policy(pool: &SqlitePool, policy: &str, now: i64) -> s
 }
 
 pub async fn save_settings(pool: &SqlitePool, settings: &InstanceSettings) -> sqlx::Result<()> {
-    let entries: [(&str, Option<String>); 9] = [
+    let entries: [(&str, Option<String>); 10] = [
         (
             REGISTRATION_MODE,
             Some(settings.registration_mode.as_str().to_string()),
@@ -258,6 +261,10 @@ pub async fn save_settings(pool: &SqlitePool, settings: &InstanceSettings) -> sq
         (
             INSTANCE_STORAGE_QUOTA,
             settings.instance_storage_quota_bytes.map(|v| v.to_string()),
+        ),
+        (
+            LINK_PREVIEWS_ENABLED,
+            Some(settings.link_previews_enabled.to_string()),
         ),
     ];
     let mut tx = begin_immediate(pool).await?;

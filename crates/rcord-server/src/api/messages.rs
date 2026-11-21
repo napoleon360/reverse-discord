@@ -1,4 +1,5 @@
 use super::audit::Audit;
+use super::embeds::{self, EmbedTarget, LinkRef};
 use super::emojis::canonical_content;
 use super::mentions;
 use super::moderation::require_not_timed_out;
@@ -21,10 +22,10 @@ use rcord_proto::gateway::{
     MessageCreate, MessageDelete, MessageUpdate, TypingStartEvent, MESSAGE_CREATE, MESSAGE_DELETE,
     MESSAGE_UPDATE, TYPING_START,
 };
-use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, UserId};
+use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{
-    AroundMessagesQuery, Channel, CreateMessageRequest, HistoryWindow, Message,
+    AroundMessagesQuery, Channel, CreateMessageRequest, EditMessageRequest, HistoryWindow, Message,
     MAX_ATTACHMENTS_PER_MESSAGE,
 };
 use rcord_proto::Permissions;
@@ -38,6 +39,7 @@ pub(super) const TYPING_LIMIT: u32 = 10;
 pub(super) const TYPING_WINDOW: Duration = Duration::from_secs(10);
 pub(super) const FOREIGN_ATTACHMENT: &str =
     "attachment_ids must name uploads of yours that are not attached to a message yet";
+pub(super) const EMPTY_EDIT: &str = "content or suppress_embeds is required";
 
 pub(super) fn validated_content(raw: &str, attachments: usize) -> AppResult<String> {
     let content = raw.trim();
@@ -88,6 +90,14 @@ pub(super) async fn hydrate(
     listed: &mut [Message],
     viewer: UserId,
 ) -> AppResult<()> {
+    hydrate_links(state, listed, viewer).await.map(|_| ())
+}
+
+async fn hydrate_links(
+    state: &AppState,
+    listed: &mut [Message],
+    viewer: UserId,
+) -> AppResult<Vec<LinkRef>> {
     let pool = &state.db.pool;
     reactions::attach(pool, listed, viewer).await?;
     mention_rows::attach(pool, listed).await?;
@@ -106,10 +116,10 @@ pub(super) async fn hydrate(
     let mut files = present_grouped(state, attachments::for_messages(pool, &ids).await?, |id| {
         scopes.get(&id).copied().unwrap_or(UrlScope::Private)
     });
-    for message in listed {
+    for message in listed.iter_mut() {
         message.attachments = files.remove(&message.id).unwrap_or_default();
     }
-    Ok(())
+    embeds::attach(state, listed).await
 }
 
 fn announce<T: serde::Serialize>(state: &AppState, channel: &Channel, event: &str, payload: &T) {
@@ -119,6 +129,34 @@ fn announce<T: serde::Serialize>(state: &AppState, channel: &Channel, event: &st
         event,
         GatewayEvent::payload(payload),
     ));
+}
+
+pub(super) async fn announce_embeds(
+    state: &AppState,
+    guild_id: GuildId,
+    channel_id: ChannelId,
+    message_id: MessageId,
+) -> AppResult<()> {
+    let found = messages::get(&state.db.pool, message_id)
+        .await?
+        .filter(|message| message.channel_id == channel_id);
+    let Some(message) = found else {
+        return Ok(());
+    };
+    let viewer = message.author_id;
+    let mut listed = vec![message];
+    hydrate(state, &mut listed, viewer).await?;
+    let updated = listed.remove(0);
+    if updated.embeds.is_empty() {
+        return Ok(());
+    }
+    let _ = state.events.send(GatewayEvent::channel(
+        guild_id,
+        channel_id,
+        MESSAGE_UPDATE,
+        GatewayEvent::payload(&MessageUpdate::new(guild_id, &updated)),
+    ));
+    Ok(())
 }
 
 pub async fn list(
@@ -188,11 +226,22 @@ pub async fn create(
     msg.attachments = present_grouped(&state, stored, |_| UrlScope::Guild(channel.guild_id))
         .remove(&msg.id)
         .unwrap_or_default();
+    let missing = embeds::attach(&state, std::slice::from_mut(&mut msg)).await?;
     announce(
         &state,
         &channel,
         MESSAGE_CREATE,
         &MessageCreate::new(channel.guild_id, &msg),
+    );
+    embeds::schedule(
+        &state,
+        EmbedTarget::Channel {
+            guild_id: channel.guild_id,
+            channel_id: channel.id,
+            message_id: msg.id,
+        },
+        user.id,
+        missing,
     );
     Ok(Json(msg))
 }
@@ -201,40 +250,75 @@ pub async fn edit(
     State(state): State<AppState>,
     user: AuthUser,
     Path((channel_id, message_id)): Path<(u64, u64)>,
-    Json(body): Json<CreateMessageRequest>,
+    Json(body): Json<EditMessageRequest>,
 ) -> AppResult<Json<Message>> {
-    let ChannelAccess { channel, granted } = channel_access(&state, channel_id, user.id).await?;
-    let msg = channel_message(&state, &channel, message_id).await?;
-    if msg.author_id != user.id {
+    if body.is_empty() {
+        return Err(AppError::BadRequest(EMPTY_EDIT.into()));
+    }
+    let access = channel_access(&state, channel_id, user.id).await?;
+    let msg = channel_message(&state, &access.channel, message_id).await?;
+    let own = msg.author_id == user.id;
+    if body.content.is_some() && !own {
         return Err(AppError::Forbidden);
     }
+    if !own {
+        access.require(Permissions::MANAGE_MESSAGES)?;
+    }
+    let ChannelAccess { channel, granted } = access;
     require_not_timed_out(&state, channel.guild_id, user.id).await?;
-    let files = attachments::for_messages(&state.db.pool, &[msg.id]).await?;
-    let polled = polls::get(&state.db.pool, msg.id, user.id).await?.is_some();
-    let attached = files.get(&msg.id).map_or(0, Vec::len) + usize::from(polled);
-    let content = validated_content(
-        &canonical_content(&state, user.id, &body.content).await?,
-        attached,
-    )?;
-    state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
-    let found = mentions::in_channel(&state, &channel, granted, &content).await?;
-    let mut edited = vec![Message {
-        edited: true,
-        mention_everyone: found.mention_everyone(),
-        mentions: found.users,
-        mention_roles: found.role_ids,
-        content: found.content,
-        ..msg
-    }];
-    messages::edit(&state.db.pool, &edited[0]).await?;
-    hydrate(&state, &mut edited, user.id).await?;
+    let mut next = msg;
+    let mut changed = false;
+    if let Some(raw) = &body.content {
+        let files = attachments::for_messages(&state.db.pool, &[next.id]).await?;
+        let polled = polls::get(&state.db.pool, next.id, user.id)
+            .await?
+            .is_some();
+        let attached = files.get(&next.id).map_or(0, Vec::len) + usize::from(polled);
+        let content = validated_content(&canonical_content(&state, user.id, raw).await?, attached)?;
+        state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
+        let found = mentions::in_channel(&state, &channel, granted, &content).await?;
+        next = Message {
+            edited: true,
+            mention_everyone: found.mention_everyone(),
+            mentions: found.users,
+            mention_roles: found.role_ids,
+            content: found.content,
+            ..next
+        };
+        messages::edit(&state.db.pool, &next).await?;
+        changed = true;
+    } else {
+        state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
+    }
+    if let Some(suppressed) = body
+        .suppress_embeds
+        .filter(|wanted| *wanted != next.embeds_suppressed)
+    {
+        messages::set_embeds_suppressed(&state.db.pool, next.id, suppressed).await?;
+        next.embeds_suppressed = suppressed;
+        changed = true;
+    }
+    let mut edited = vec![next];
+    let missing = hydrate_links(&state, &mut edited, user.id).await?;
     let updated = edited.remove(0);
-    announce(
-        &state,
-        &channel,
-        MESSAGE_UPDATE,
-        &MessageUpdate::new(channel.guild_id, &updated),
-    );
+    if changed {
+        announce(
+            &state,
+            &channel,
+            MESSAGE_UPDATE,
+            &MessageUpdate::new(channel.guild_id, &updated),
+        );
+        embeds::schedule(
+            &state,
+            EmbedTarget::Channel {
+                guild_id: channel.guild_id,
+                channel_id: channel.id,
+                message_id: updated.id,
+            },
+            user.id,
+            missing,
+        );
+    }
     Ok(Json(updated))
 }
 

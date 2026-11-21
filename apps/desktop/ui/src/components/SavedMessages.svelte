@@ -148,6 +148,9 @@
           accent={accentColor(message.author_id)}
           context={mentionContext($app, message)}
           poll={message.poll ?? null}
+          embeds={file === null ? message.embeds : undefined}
+          embedsSuppressed={message.embeds_suppressed === true}
+          linkPreviews={$app.showEmbeds}
         />
       </li>
     {:else}

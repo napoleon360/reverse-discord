@@ -6,7 +6,8 @@ use crate::storage::local_fs;
 use anyhow::Context;
 use rcord_db::repos::retention::ExpiredMessages;
 use rcord_db::repos::{
-    attachments, devices, dms, emojis, instance, retention, sessions, sounds, throttle,
+    attachments, devices, dms, emojis, instance, link_previews, retention, sessions, sounds,
+    throttle,
 };
 use rcord_db::Db;
 use rcord_proto::admin::{BackupReport, PurgeReport};
@@ -27,6 +28,8 @@ pub const BACKUP_DIR: &str = "backups";
 pub const AVATAR_DIR: &str = "avatars";
 pub const SOUND_DIR: &str = "sounds";
 pub const EMOJI_DIR: &str = "emojis";
+pub const EMBED_THUMB_DIR: &str = "embed_thumbs";
+pub const EMBED_RETENTION_SECS: i64 = 7 * 86_400;
 pub const AVATAR_ROUTE: &str = "/api/v1/avatars/";
 pub const INITIAL_ADMIN_VAR: &str = "RCORD_INITIAL_ADMIN";
 pub const DATABASE_FILE: &str = "rcord.db";
@@ -73,6 +76,10 @@ pub fn sound_dir(config: &Config) -> PathBuf {
 
 pub fn emoji_dir(config: &Config) -> PathBuf {
     config.data_dir.join(EMOJI_DIR)
+}
+
+pub fn embed_thumb_dir(config: &Config) -> PathBuf {
+    config.data_dir.join(EMBED_THUMB_DIR)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -423,6 +430,14 @@ pub async fn sweep(pool: &SqlitePool, config: &Config) -> anyhow::Result<Sweep> 
     stray_files +=
         local_fs::purge_suffixed(&emoji_directory, UPLOAD_SUFFIX, STRAY_MIN_AGE).await as u64;
     stray_files += remove_strays(&emoji_directory, &kept_emojis, STRAY_MIN_AGE).await;
+    let embed_directory = embed_thumb_dir(config);
+    let expired_previews =
+        link_previews::take_fetched_before(pool, now.saturating_sub(EMBED_RETENTION_SECS)).await?;
+    local_fs::remove_all(&embed_directory, &expired_previews.thumbs).await;
+    let kept_thumbs = link_previews::thumb_names(pool).await?;
+    stray_files +=
+        local_fs::purge_suffixed(&embed_directory, UPLOAD_SUFFIX, STRAY_MIN_AGE).await as u64;
+    stray_files += remove_strays(&embed_directory, &kept_thumbs, STRAY_MIN_AGE).await;
     Ok(Sweep {
         report: PurgeReport {
             expired_sessions,
@@ -431,6 +446,7 @@ pub async fn sweep(pool: &SqlitePool, config: &Config) -> anyhow::Result<Sweep> 
             expired_messages,
             expired_attachments,
             expired_audit_entries,
+            expired_link_previews: expired_previews.removed,
         },
         expired,
     })
@@ -499,6 +515,7 @@ pub async fn run_periodic(state: AppState) {
                 expired_messages = report.expired_messages,
                 expired_attachments = report.expired_attachments,
                 expired_audit_entries = report.expired_audit_entries,
+                expired_link_previews = report.expired_link_previews,
                 "maintenance purge"
             ),
             Err(error) => warn!(%error, "maintenance purge failed"),
@@ -543,6 +560,7 @@ pub async fn files_on_disk(config: &Config) -> u64 {
         avatar_dir(config),
         sound_dir(config),
         emoji_dir(config),
+        embed_thumb_dir(config),
     ];
     tokio::task::spawn_blocking(move || {
         directories

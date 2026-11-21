@@ -878,11 +878,14 @@ async fn migration_0009_keeps_attachments_and_marks_existing_history_as_read() {
     );
     assert_eq!(count(&pool, "messages_fts").await, 2);
 
-    let old = messages::get(&pool, MessageId::from_u64(500))
-        .await
-        .expect("message lookup")
-        .expect("migrated message");
-    assert!(!old.mention_everyone);
+    assert_eq!(
+        count(
+            &pool,
+            "messages WHERE id = 500 AND deleted = 0 AND mention_everyone = 0"
+        )
+        .await,
+        1
+    );
     for user_id in [OWNER, MEMBER] {
         let states = read_states::channels(&pool, user_id, &[GENERAL, LOBBY])
             .await
@@ -906,13 +909,15 @@ async fn migration_0009_keeps_attachments_and_marks_existing_history_as_read() {
         assert_eq!(direct[0].unread_count, 0);
         assert!(!direct[0].is_unread());
     }
-    let legacy_dm = dms::get_message(&pool, MessageId::from_u64(700))
-        .await
-        .expect("dm lookup")
-        .expect("migrated dm message");
-    assert_eq!(legacy_dm.reply_to, None);
-    assert!(!legacy_dm.pinned);
-    assert!(!legacy_dm.mention_everyone);
+    assert_eq!(
+        count(
+            &pool,
+            "dm_messages WHERE id = 700 AND deleted = 0 AND reply_to_id IS NULL
+                 AND pinned = 0 AND mention_everyone = 0"
+        )
+        .await,
+        1
+    );
 
     sqlx::query(
         "INSERT INTO attachments

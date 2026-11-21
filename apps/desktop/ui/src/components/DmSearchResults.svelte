@@ -89,6 +89,9 @@
           accent={accentColor(hit.message.author_id)}
           context={mentionContext($app, hit.message)}
           poll={hit.message.poll ?? null}
+          embeds={hit.message.embeds}
+          embedsSuppressed={hit.message.embeds_suppressed === true}
+          linkPreviews={$app.showEmbeds}
         />
       </li>
     {:else}

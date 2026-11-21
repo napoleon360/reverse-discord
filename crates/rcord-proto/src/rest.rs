@@ -1,3 +1,4 @@
+use crate::embed::{is_false, Embed};
 use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, UserId};
 use crate::patch::nullable;
 use crate::permissions::Permissions;
@@ -204,6 +205,20 @@ pub struct CreateMessageRequest {
     pub poll: Option<CreatePollRequest>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditMessageRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suppress_embeds: Option<bool>,
+}
+
+impl EditMessageRequest {
+    pub fn is_empty(&self) -> bool {
+        self.content.is_none() && self.suppress_embeds.is_none()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     pub id: MessageId,
@@ -227,6 +242,10 @@ pub struct Message {
     pub mention_everyone: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<Poll>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<Embed>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub embeds_suppressed: bool,
 }
 
 impl Message {
@@ -250,6 +269,8 @@ impl Message {
             mention_roles: Vec::new(),
             mention_everyone: false,
             poll: None,
+            embeds: Vec::new(),
+            embeds_suppressed: false,
         }
     }
 }

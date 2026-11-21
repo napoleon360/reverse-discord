@@ -196,6 +196,8 @@ pub enum AdminCommand {
         audit_retention_days: Option<Limit>,
         #[arg(long, value_parser = optional_count)]
         instance_quota_bytes: Option<Limit>,
+        #[arg(long)]
+        link_previews: Option<bool>,
     },
 }
 
@@ -452,13 +454,14 @@ async fn administer(
             let report = maintenance::purge(&db.pool, &config).await?;
             writeln!(
                 out,
-                "expired_sessions={} orphan_uploads={} stray_files={} expired_messages={} expired_attachments={} expired_audit_entries={}",
+                "expired_sessions={} orphan_uploads={} stray_files={} expired_messages={} expired_attachments={} expired_audit_entries={} expired_link_previews={}",
                 report.expired_sessions,
                 report.orphan_uploads,
                 report.stray_files,
                 report.expired_messages,
                 report.expired_attachments,
-                report.expired_audit_entries
+                report.expired_audit_entries,
+                report.expired_link_previews
             )?;
             Ok(())
         }
@@ -472,6 +475,7 @@ async fn administer(
             attachment_retention_days,
             audit_retention_days,
             instance_quota_bytes,
+            link_previews,
         } => {
             let db = Db::connect(&config.database_url).await?;
             let patch = InstanceSettingsPatch {
@@ -484,6 +488,7 @@ async fn administer(
                 attachment_retention_days: attachment_retention_days.map(Limit::value),
                 audit_log_retention_days: audit_retention_days.map(Limit::value),
                 instance_storage_quota_bytes: instance_quota_bytes.map(Limit::value),
+                link_previews_enabled: link_previews,
             };
             let current = instance::settings(&db.pool).await?;
             if !patch.is_empty() {
@@ -1071,6 +1076,8 @@ mod tests {
             "none",
             "--instance-quota-bytes",
             "1073741824",
+            "--link-previews",
+            "false",
         ])
         .map(|cli| cli.command);
         assert!(matches!(
@@ -1086,6 +1093,7 @@ mod tests {
                     attachment_retention_days: None,
                     audit_retention_days: Some(Limit::Unlimited),
                     instance_quota_bytes: Some(Limit::Count(1_073_741_824)),
+                    link_previews: Some(false),
                 }
             })
         ));

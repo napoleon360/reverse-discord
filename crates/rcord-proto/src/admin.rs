@@ -61,6 +61,12 @@ pub struct InstanceSettings {
     pub audit_log_retention_days: Option<i64>,
     #[serde(default)]
     pub instance_storage_quota_bytes: Option<i64>,
+    #[serde(default = "link_previews_by_default")]
+    pub link_previews_enabled: bool,
+}
+
+const fn link_previews_by_default() -> bool {
+    true
 }
 
 impl Default for InstanceSettings {
@@ -75,6 +81,7 @@ impl Default for InstanceSettings {
             attachment_retention_days: None,
             audit_log_retention_days: None,
             instance_storage_quota_bytes: None,
+            link_previews_enabled: true,
         }
     }
 }
@@ -123,6 +130,8 @@ pub struct InstanceSettingsPatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub instance_storage_quota_bytes: Option<Option<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_previews_enabled: Option<bool>,
 }
 
 impl InstanceSettingsPatch {
@@ -136,6 +145,7 @@ impl InstanceSettingsPatch {
             && self.attachment_retention_days.is_none()
             && self.audit_log_retention_days.is_none()
             && self.instance_storage_quota_bytes.is_none()
+            && self.link_previews_enabled.is_none()
     }
 }
 
@@ -298,6 +308,8 @@ pub struct PurgeReport {
     pub expired_attachments: u64,
     #[serde(default)]
     pub expired_audit_entries: u64,
+    #[serde(default)]
+    pub expired_link_previews: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

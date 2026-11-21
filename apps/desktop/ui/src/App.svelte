@@ -3,6 +3,7 @@
   import { fade, fly } from "svelte/transition";
   import { focusTrap } from "./lib/a11y";
   import type { ChannelKind, Id, SearchSort } from "./lib/api";
+  import { closeLightbox, lightbox } from "./lib/lightbox";
   import {
     app,
     clearError,
@@ -106,6 +107,7 @@
 
   $effect(() => {
     if (signedOut) {
+      closeLightbox();
       accountOpen = false;
       adminOpen = false;
       navOpen = false;
@@ -669,6 +671,15 @@
     {/if}
   {:catch}
     {@render loadFailure(() => (inviteOpen = false))}
+  {/await}
+{/if}
+
+{#if $lightbox !== null}
+  {#await import("./components/ImageLightbox.svelte") then loaded}
+    {@const ImageLightbox = loaded.default}
+    <ImageLightbox />
+  {:catch}
+    {@render loadFailure(closeLightbox)}
   {/await}
 {/if}
 

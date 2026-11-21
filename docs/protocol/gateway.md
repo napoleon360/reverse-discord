@@ -94,8 +94,8 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `CHANNEL_OVERWRITE_DELETE` | guilde | `guild_id`, `channel_id`, `target_id` |
 | `USER_UPDATE` | l’utilisateur, les membres de ses guildes, ses amis | profil complet : `id`, `username`, `display_name`, `avatar_url`, `banner_url`, `bio`, `custom_status` |
 | `USER_SETTINGS_UPDATE` | toutes les connexions de l’utilisateur, et elles seules | état complet des réglages après un `PATCH /users/@me/settings` : `ui` et `notifications` (forme de `GET /users/@me/settings`) ; le client remplace ses réglages par cette charge |
-| `MESSAGE_CREATE` | membres qui voient le salon | le message complet : `id`, `channel_id`, `guild_id`, `author_id`, `content` (forme canonique), `reply_to`, `attachments` (avec leurs URL signées), `mentions` (utilisateurs), `mention_roles`, `mention_everyone`, `poll` (J13, seulement si le message porte un sondage) |
-| `MESSAGE_UPDATE` | membres qui voient le salon | `id`, `channel_id`, `guild_id`, `content`, `mentions`, `mention_roles`, `mention_everyone` |
+| `MESSAGE_CREATE` | membres qui voient le salon | le message complet : `id`, `channel_id`, `guild_id`, `author_id`, `content` (forme canonique), `reply_to`, `attachments` (avec leurs URL signées), `mentions` (utilisateurs), `mention_roles`, `mention_everyone`, `poll` (J13, seulement si le message porte un sondage), `embeds` (J18, seulement les aperçus de liens déjà en cache) |
+| `MESSAGE_UPDATE` | membres qui voient le salon | `id`, `channel_id`, `guild_id`, `content`, `mentions`, `mention_roles`, `mention_everyone` et, depuis J18, `edited`, `embeds` (liste complète, vide comprise), `embeds_suppressed` (seulement à `true`) |
 | `MESSAGE_DELETE` | membres qui voient le salon | `id`, `channel_id`, `guild_id` |
 | `MESSAGE_DELETE_BULK` | membres qui voient le salon ; destinataires pour un message privé | `ids` (messages supprimés), `channel_id`, `guild_id` ; émis par la suppression en masse, par la purge d’un bannissement et, depuis J9, par la purge des durées de conservation, un par salon touché (au plus 500 identifiants par événement). Pour des messages privés expirés, la charge est `{ ids, dm_id }` sans `channel_id` ni `guild_id`, envoyée aux destinataires de la conversation |
 | `TYPING_START` | membres qui voient le salon ; dans un message privé, les autres destinataires | `channel_id`, `guild_id` (`null` pour un message privé), `user_id` |
@@ -112,7 +112,7 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `CHANNEL_PINS_UPDATE` | membres qui voient le salon | `guild_id`, `channel_id`, `message_id`, `pinned` |
 | `FRIEND_UPDATE` | chaque utilisateur concerné | `user` (l’autre utilisateur), `kind` (`null` = relation supprimée), `status` pour un ami |
 | `DM_MESSAGE_CREATE` | chaque destinataire du salon privé | `channel` (`id`, `is_group`, `name`, `recipients`), `message` (le message privé complet : `id`, `dm_id`, `author_id`, `content`, `edited`, `reply_to`, `pinned`, `reactions`, `attachments`, `mentions`, `mention_roles`, `mention_everyone`, `poll` depuis J13) |
-| `DM_MESSAGE_UPDATE` | chaque destinataire | `id`, `dm_id`, `content`, `mentions`, `mention_everyone` |
+| `DM_MESSAGE_UPDATE` | chaque destinataire | `id`, `dm_id`, `content`, `mentions`, `mention_everyone` et, depuis J18, `edited`, `embeds`, `embeds_suppressed` |
 | `DM_MESSAGE_DELETE` | chaque destinataire | `id`, `dm_id` |
 | `DM_REACTION_ADD`, `DM_REACTION_REMOVE` | chaque destinataire | `dm_id`, `message_id`, `user_id`, `emoji` |
 | `DM_PINS_UPDATE` | chaque destinataire | `dm_id`, `message_id`, `pinned` |
@@ -124,6 +124,7 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 Précisions :
 
 - Un réordonnancement (`PATCH /guilds/{id}/channels`) émet un `CHANNEL_UPDATE` par salon réellement déplacé, dans l’ordre de la requête.
+- Depuis J18, `MESSAGE_UPDATE` et `DM_MESSAGE_UPDATE` servent aussi quand seuls les aperçus de liens changent (aperçu résolu en tâche de fond, aperçus masqués ou rétablis) : `content` et les mentions sont alors ceux du message tel qu’il est, et `edited` dit si le message a réellement été modifié. Un client ne doit donc plus marquer « modifié » tout message qui reçoit cet événement : il recopie `edited` (absent, venant d’un serveur plus ancien, il vaut `true`) et remplace sa liste `embeds` quand le champ est présent.
 - La suppression d’une catégorie n’émet que son `CHANNEL_DELETE` : ses salons repassent à `parent_id: null` et le client doit l’appliquer lui-même.
 - Le rôle « tout le monde » est un rôle comme les autres dans ces événements ; son `id` est égal à son `guild_id`. Un changement de ses permissions arrive en `GUILD_ROLE_UPDATE`.
 - Les URL signées contenues dans `MESSAGE_CREATE` et `DM_MESSAGE_CREATE` sont celles que renverrait l’API REST au même instant : elles expirent de la même façon, et un événement rejoué par `Resume` peut donc porter un lien périmé, à rafraîchir par la route `…/attachments` du message.

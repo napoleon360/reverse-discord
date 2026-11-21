@@ -985,7 +985,8 @@ async fn cli_commands_drive_preferences_moderation_accounts_and_the_instance() {
             "stray_files",
             "expired_messages",
             "expired_attachments",
-            "expired_audit_entries"
+            "expired_audit_entries",
+            "expired_link_previews"
         ]
     );
     assert!(counts[0].1 >= 1, "revoked sessions are purged: {purged}");

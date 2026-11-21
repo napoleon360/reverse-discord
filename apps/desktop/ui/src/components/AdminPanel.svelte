@@ -105,6 +105,7 @@
   let draftMaxFile = $state("");
   let draftMaxGuilds = $state("");
   let draftRetention = $state("");
+  let draftLinkPreviews = $state(true);
   let settingsBusy = $state(false);
   let settingsSaved = $state<string | null>(null);
   let settingsError = $state<string | null>(null);
@@ -204,6 +205,7 @@
     draftMaxFile = String(known.max_file_bytes);
     draftMaxGuilds = known.max_guilds_per_user === null ? "" : String(known.max_guilds_per_user);
     draftRetention = String(known.pending_upload_retention_hours);
+    draftLinkPreviews = known.link_previews_enabled !== false;
     retentionDrafts = {
       message_retention_days: retentionDraft(known.message_retention_days),
       attachment_retention_days: retentionDraft(known.attachment_retention_days),
@@ -393,6 +395,9 @@
     }
     if (retention.value !== null && retention.value !== settings.pending_upload_retention_hours) {
       patch.pending_upload_retention_hours = retention.value;
+    }
+    if (draftLinkPreviews !== (settings.link_previews_enabled !== false)) {
+      patch.link_previews_enabled = draftLinkPreviews;
     }
     if (Object.keys(patch).length === 0) {
       settingsSaved = "Aucune modification à enregistrer.";
@@ -678,7 +683,7 @@
     maintenanceBusy = false;
     if (outcome.ok) {
       const report = outcome.value;
-      maintenanceResult = `Purge terminée : ${plural(report.expired_sessions, "session expirée")}, ${plural(report.orphan_uploads, "envoi orphelin")} et ${plural(report.stray_files, "fichier égaré")} supprimés. Conservation : ${plural(report.expired_messages ?? 0, "message")}, ${plural(report.expired_attachments ?? 0, "fichier joint")} et ${plural(report.expired_audit_entries ?? 0, "entrée")} du journal d'audit au-delà de la durée fixée, supprimés définitivement.`;
+      maintenanceResult = `Purge terminée : ${plural(report.expired_sessions, "session expirée")}, ${plural(report.orphan_uploads, "envoi orphelin")} et ${plural(report.stray_files, "fichier égaré")} supprimés. Conservation : ${plural(report.expired_messages ?? 0, "message")}, ${plural(report.expired_attachments ?? 0, "fichier joint")} et ${plural(report.expired_audit_entries ?? 0, "entrée")} du journal d'audit au-delà de la durée fixée, supprimés définitivement. Aperçus de liens de plus de 7 jours retirés : ${String(report.expired_link_previews ?? 0)}.`;
       void refreshOverview();
     } else {
       maintenanceError = outcome.error;
@@ -837,6 +842,11 @@
             <label class="ui-form-label">
               Conservation des envois non rattachés (heures)
               <input class="ui-field" type="text" inputmode="numeric" bind:value={draftRetention} data-testid="admin-upload-retention" />
+            </label>
+            <label class="ui-choice wide">
+              <input type="checkbox" bind:checked={draftLinkPreviews} data-testid="admin-link-previews" />
+              Aperçus de liens : le serveur va chercher le titre, la description et la miniature des
+              liens publiés (https seulement, jamais vers une adresse privée)
             </label>
             <fieldset class="wide retention" data-testid="admin-retention">
               <legend>Durées de conservation</legend>
