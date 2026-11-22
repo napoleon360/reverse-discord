@@ -16,16 +16,18 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --all-targets
-      - name: cargo deny
-        uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check bans licenses sources
 
-  audit:
+  deny:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        checks:
+          - advisories
+          - bans licenses sources
     steps:
       - uses: actions/checkout@v4
-      - name: cargo deny advisories
+      - name: cargo deny ${{ matrix.checks }}
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          command: check advisories
+          command: check ${{ matrix.checks }}
