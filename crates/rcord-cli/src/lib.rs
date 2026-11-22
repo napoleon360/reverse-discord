@@ -734,6 +734,7 @@ async fn manage_account(
                 ptt_release_ms,
                 vad_threshold,
                 accent_color: accent_color.map(|accent| accent.0),
+                ..UiPreferencesPatch::default()
             };
             let patch = UserSettingsPatch {
                 ui: (!ui.is_empty()).then_some(ui),

@@ -547,6 +547,8 @@ Depuis J17, `GET /invite/{code}` sert la page de l’interface (`index.html`, m�
 
 Les messages privés ont leur propre recherche, `GET /dms/search` (J13), décrite dans « Messages privés ».
 
+Depuis J20, les deux recherches acceptent `author_id`, `before`, `after` et `has`, et `q` devient facultatif dès qu’un filtre est donné : voir « Filtres de recherche » dans la section J20.
+
 ## Limites de débit
 
 Toutes les routes sauf `/health` passent d’abord par un seau à jetons par adresse IP : rafale de 120 requêtes, recharge de 20 par seconde, HTTP 429 avec `Retry-After` au-delà.
@@ -696,3 +698,70 @@ Un aperçu est `{ url, kind, provider, site_name, author_name, title, descriptio
 - **Héritage et synchronisation** : voir « Rôles et permissions de salon » (`POST /channels/{id}/sync-permissions`, événement `CHANNEL_PERMISSIONS_SYNC`).
 - **Serveur marqué lu** : `POST /guilds/{id}/ack` (voir « États de lecture »).
 - **Liens de messages** : un lien a la forme `<origine>/channels/<guild_id>/<channel_id>/<message_id>`, ou `<origine>/channels/@me/<dm_id>/<message_id>` pour un message privé ; les trois identifiants sont des entiers décimaux de 1 à 20 chiffres. Ce n’est pas une route de l’API : quand `RCORD_UI_DIR` est posé, le serveur répond à ces chemins par la page de l’interface (comme à tout chemin hors `/api/`, `/health`, `/metrics` et `/gateway`), et le `Caddyfile` fait de même par `try_files`. C’est l’interface qui lit le chemin au chargement, attend la session, ouvre le serveur et le salon (ou la conversation privée), charge `GET …/messages?around=<message_id>` et surligne le message, puis ramène l’adresse à `/`. Le serveur ne révèle donc rien à qui n’est pas connecté : un lien vers un salon inaccessible aboutit aux 403 et 404 ordinaires de l’API. Dans un message, un lien de cette forme vers l’origine du serveur est suivi dans l’application au lieu d’ouvrir un onglet.
+
+## Groupes, confidentialité, filtres, profils, fils et événements (J20)
+
+Migration `0022_j20_social_complete.sql`. Codes d’erreur nouveaux : `40033` (fil archivé).
+
+### Groupes de messages privés
+
+Une conversation porte désormais `owner_id` (le créateur d’un groupe, `null` pour une conversation à deux et pour un groupe créé avant J20) et `icon_url` (`null` ou `/api/v1/avatars/<nom>`). Un groupe compte 10 membres au plus, créateur compris.
+
+- `PATCH /dms/{id}` avec `{ "name": "…" }` ou `{ "name": null }` : renomme le groupe ou lui retire son nom (1 à 100 caractères). Tout membre du groupe le peut. 400 pour une conversation à deux ou un corps sans `name`, 404 pour qui n’est pas destinataire.
+- `POST /dms/{id}/icon` (multipart, champ `file`, PNG, JPEG, GIF ou WebP de 2 Mio au plus, ré-encodé en carré comme une icône de serveur) et `DELETE /dms/{id}/icon` : tout membre du groupe. L’ancienne image est supprimée du disque.
+- `PUT /dms/{id}/recipients/{user_id}` : ajoute un ami de l’appelant. 403 si la cible n’est pas son ami, 404 si elle n’existe pas, 400 au-delà de 10 membres ou pour une conversation à deux ; rejouée, la requête répond 200 sans rien changer. Le nouveau membre part avec tout l’historique marqué lu.
+- `DELETE /dms/{id}/recipients/{user_id}` : le créateur retire un membre (403 pour les autres) ; `DELETE /dms/{id}/recipients/@me` : quitter le groupe. Quand le créateur part, le groupe passe au membre restant de plus petit identifiant. Quand le dernier membre part, la conversation, ses messages et leurs fichiers sont supprimés.
+- Chacune de ces routes (sauf le départ) répond par la conversation complète et émet `DM_UPDATE` vers tous les destinataires. Le membre retiré ou parti reçoit `DM_DELETE`.
+- Appels en cours : un membre retiré est sorti de l’appel du groupe et reçoit `CALL_ENDED` (`reason: "left"`) ; les autres reçoivent `CALL_UPDATE`. Un membre ajouté pendant un appel reçoit `CALL_UPDATE` et peut le rejoindre ; il n’est pas sonné.
+
+### Confidentialité sociale
+
+`ui.dm_privacy` (`everyone`, `guild_members` par défaut, `friends_only`) et `ui.friend_request_privacy` (`everyone` par défaut, `guild_members`, `none`) se lisent et s’écrivent par `GET` et `PATCH /users/@me/settings`.
+
+- `POST /dms` vers une seule personne applique le réglage de la **cible** : `everyone` admet tout compte, `guild_members` un ami ou un membre d’un serveur commun (comportement d’avant J20), `friends_only` un ami seulement ; sinon 403. Un blocage dans un sens ou dans l’autre reste un 403.
+- `POST /friends` applique le réglage de la cible à une **nouvelle** demande : `guild_members` exige un serveur commun, `none` refuse tout (403). Accepter par ce moyen une demande déjà reçue n’est jamais refusé.
+- Les valeurs par défaut reproduisent le comportement d’avant la migration.
+
+### Filtres de recherche
+
+`GET /guilds/{id}/search` et `GET /dms/search` acceptent quatre paramètres facultatifs, combinables entre eux et avec `q` :
+
+- `author_id` : messages de cet auteur ;
+- `before`, `after` : borne stricte, donnée en identifiant de message, en secondes Unix (11 chiffres au plus) ou en millisecondes Unix ; une valeur inférieure à 10^14 est lue comme une date ;
+- `has` : `file` (au moins une pièce jointe), `image` (une pièce jointe d’image), `link` (le contenu porte `http://` ou `https://`), `embed` (un lien `https://` dont les aperçus ne sont pas masqués, que l’aperçu ait abouti ou non).
+
+`q` peut être vide ou absent dès qu’un filtre est donné : les résultats sont alors triés du plus récent au plus ancien et `score` vaut 0. Sans `q` ni filtre, 400. Une valeur de `has` inconnue ou un `author_id` non numérique répond 400.
+
+### Notes privées et « en commun »
+
+- `GET /users/{id}` ajoute `note` : la note que **l’appelant** a écrite sur cet utilisateur, `null` sinon. Personne d’autre ne la reçoit, pas même l’intéressé.
+- `PUT /users/{id}/note` avec `{ "note": "…" }` : 256 caractères au plus, retours à la ligne admis ; vide ou `null` l’efface. Réponse `{ target_id, note }`. 404 si le profil n’est pas visible de l’appelant, 400 au-delà de 256 caractères ou de 1 000 notes par compte.
+- `GET /users/{id}/mutuals` : `{ guilds: [{ id, name, icon_url }], friends: [profil] }`, serveurs et amis communs à l’appelant et à la cible (100 amis au plus). 404 si la cible n’est ni un ami ni un membre d’un serveur commun ; listes vides pour soi-même.
+- L’export (`GET /users/@me/export`) gagne `notes: [{ target_id, username, note, updated_at }]`. La suppression d’un compte efface ses notes et celles écrites sur lui.
+
+### Rôles mentionnables
+
+Un rôle porte `mentionable` (vrai par défaut, y compris pour les rôles d’avant J20) ; `POST` et `PATCH …/roles` l’acceptent. Quand il est faux, seul un membre qui a `MENTION_EVERYONE` dans le salon peut mentionner le rôle : pour les autres, `@Nom` reste du texte, `<@&id>` est laissé tel quel, `mention_roles` ne contient pas le rôle et personne n’est notifié. Le rôle « tout le monde » n’a pas ce réglage (400).
+
+### Fils de discussion
+
+Un fil est rattaché à un salon texte et à un message de départ ; ses messages vivent dans la table `messages` avec un `thread_id` et gardent le `channel_id` du salon, dont ils suivent les permissions, le mode lent et l’exclusion temporaire. Un fil est `{ id, guild_id, parent_channel_id, starter_message_id, creator_id, name, archived, message_count, last_message_id, created_at }`.
+
+- `POST /channels/{id}/messages/{message_id}/threads` avec `{ "name": "…" }` (1 à 100 caractères) : `SEND_MESSAGES` requis. 400 si le message a déjà un fil, s’il appartient lui-même à un fil, si le salon n’est pas un salon texte ou au-delà de 1 000 fils par salon.
+- `GET /channels/{id}/threads?archived=true|false` : les fils du salon (100 au plus), actifs d’abord, puis du plus récemment actif au plus ancien.
+- `GET /threads/{id}` ; `PATCH /threads/{id}` avec `name` ou `archived` : le créateur du fil ou un membre qui a `MANAGE_CHANNELS` (403 sinon).
+- `GET /threads/{id}/messages` (mêmes paramètres que l’historique d’un salon) et `POST /threads/{id}/messages` (même corps que l’envoi dans un salon). Écrire dans un fil archivé répond 400 avec le code `40033`. `reply_to` doit désigner un message du même fil.
+- Un message de fil porte `thread_id`. Il n’apparaît pas dans `GET /channels/{id}/messages`, ne change ni le dernier message ni les compteurs de mentions du salon, et ne peut pas être épinglé (404). Il se modifie, se supprime et reçoit des réactions par les routes du salon. La recherche le renvoie, avec son `thread_id`.
+- Le message de départ porte `thread` (le fil et son compte de réponses) dans l’historique, la recherche et les épingles.
+- Événements : `THREAD_CREATE`, `THREAD_UPDATE` (aussi après chaque message envoyé ou supprimé dans le fil), `MESSAGE_CREATE` et `MESSAGE_DELETE` avec `thread_id`.
+
+### Événements de serveur
+
+Un événement est `{ id, guild_id, channel_id, creator_id, name, description, starts_at, ends_at, status, interested_count, interested }`, les dates en secondes Unix. `status` vaut `scheduled`, `active`, `completed` ou `canceled` ; le serveur le calcule à la lecture : un événement prévu devient `active` à `starts_at` et `completed` à `ends_at`, ou 24 heures après son début s’il n’a pas de fin.
+
+- `GET /guilds/{id}/events` : événements prévus ou en cours (100 au plus), par date de début ; `interested` dit si l’appelant s’est déclaré intéressé.
+- `POST /guilds/{id}/events` avec `name` (1 à 100 caractères), `description` (1 000 au plus), `channel_id` (salon vocal du serveur, facultatif), `starts_at` (dans le futur, cinq ans au plus), `ends_at` (facultatif, après le début) : `MANAGE_GUILD` requis.
+- `PATCH /guilds/{id}/events/{event_id}` : mêmes champs, plus `status` qui ne va que de `scheduled` à `active` ou `canceled`, et de `active` à `completed` ; `starts_at` ne change plus une fois l’événement commencé ; un événement terminé ou annulé ne se modifie plus. `DELETE` le supprime. `MANAGE_GUILD` requis.
+- `PUT` et `DELETE /guilds/{id}/events/{event_id}/interested` : tout membre ; réponse : l’événement.
+- Événements gateway : `GUILD_EVENT_CREATE`, `GUILD_EVENT_UPDATE`, `GUILD_EVENT_DELETE`, `GUILD_EVENT_USER_ADD`, `GUILD_EVENT_USER_REMOVE`.
+- Un membre qui quitte le serveur perd ses marques d’intérêt ; la purge périodique supprime les événements finis depuis plus de 30 jours ; la suppression d’un salon vocal laisse l’événement sans salon.

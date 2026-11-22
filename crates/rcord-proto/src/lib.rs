@@ -4,6 +4,7 @@ pub mod calls;
 pub mod embed;
 pub mod emoji;
 pub mod error;
+pub mod event;
 pub mod gateway;
 pub mod ids;
 pub mod moderation;
@@ -17,6 +18,7 @@ pub mod rest;
 pub mod security;
 pub mod social;
 pub mod soundboard;
+pub mod thread;
 pub mod transport;
 pub mod voice;
 

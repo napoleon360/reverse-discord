@@ -132,3 +132,11 @@ Mesurer (J8) :
 - Le générateur respecte les limites de débit du serveur (rotation des comptes, pauses) ; une réponse 429 est comptée à part et n’entre pas dans les centiles. Ne pas simuler d’adresses par `X-Forwarded-For` et ne pas toucher aux limites du serveur pour mesurer.
 - Une nouvelle mesure : une fonction qui renvoie une `Measure` dans `rest.rs` (ou un champ du `summary` JSON final d’un mode), un test unitaire de ses parties pures, une ligne dans `docs/benchmarks.md` avec sa commande.
 - `cargo test --workspace --all-targets` (CI) exécute aussi les bancs Criterion en mode test : un banc garde une préparation courte sans `--bench` (voir `corpus_size` de `history_search.rs`).
+
+Groupes, recherche, fils et événements de J20 :
+
+- Un écran nouveau qui dépend du gateway se charge à la demande : son état d’ouverture vit dans un magasin de `lib/panels.ts` (au démarrage), son module s’abonne aux événements par `onDispatch`, et `store.ts` ne traite lui-même que ce qui touche l’état déjà affiché (`DM_UPDATE`, `DM_DELETE`, le champ `thread` d’un message). Les appels d’API nouveaux passent par `request` et `idSegment` dans le module chargé à la demande, pas par `api.ts`.
+- Un message de fil garde le `channel_id` de son salon : toute requête qui lit les messages d’un salon (historique, dernier message, compteurs, épingles) doit écarter `thread_id IS NOT NULL` ; `messages::thread_history` lit un fil par l’index partiel `(thread_id, id)`. `MESSAGE_CREATE` avec `thread_id` ne doit pas entrer dans l’historique ni les non-lus d’un salon côté client.
+- Un filtre de recherche s’ajoute dans `SearchFilters` (`rcord-proto`), `Narrowing` (`repos/search.rs` : clause et valeur liée dans le même ordre) et `searchTokens.ts` (jeton, suggestions, `filtersOf`), avec son cas dans `j20_tests.rs` et `tests/j20.test.ts`.
+- Le statut d’un événement de serveur se calcule (`GuildEventStatus::at`, `eventStatus` côté interface) : ne jamais se fier au statut stocké seul.
+- Un test qui rejoue une ancienne migration et lit ensuite par les requêtes du dépôt doit ajouter les colonnes apparues depuis (`LATER_COLUMNS` dans `database_tests.rs`) ; chaque nouvelle migration décale les attentes de version et les noms `pre-migration-…-to-00NN-` des tests de migration.

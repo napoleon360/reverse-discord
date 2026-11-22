@@ -2,9 +2,10 @@
   import { onMount, tick } from "svelte";
   import { fade, fly } from "svelte/transition";
   import { focusTrap } from "./lib/a11y";
-  import type { ChannelKind, Id, SearchSort } from "./lib/api";
+  import type { ChannelKind, Id, Message, SearchSort } from "./lib/api";
   import { closeContextMenu, contextMenu, uiIntent } from "./lib/contextMenu";
   import { closeLightbox, lightbox } from "./lib/lightbox";
+  import { closePanels, eventsModal, groupModal, threadPanel } from "./lib/panels";
   import {
     app,
     clearError,
@@ -17,6 +18,7 @@
     inviteLanding,
     jumpToMessage,
     loadInstance,
+    openChannelLink,
     openOverwriteEditor,
     openPins,
     restoreSession,
@@ -30,7 +32,6 @@
   import CallBanner from "./components/CallBanner.svelte";
   import ChannelList from "./components/ChannelList.svelte";
   import ConnectionBanner from "./components/ConnectionBanner.svelte";
-  import DmView from "./components/DmView.svelte";
   import GuildMessage from "./components/GuildMessage.svelte";
   import Icon from "./components/Icon.svelte";
   import MemberList from "./components/MemberList.svelte";
@@ -45,7 +46,7 @@
 
   type NotificationTarget = { scope: "guild" | "channel"; id: Id };
 
-  type AccountTab = "account" | "security" | "appearance" | "notifications" | "voice";
+  type AccountTab = "account" | "security" | "privacy" | "appearance" | "notifications" | "voice";
 
   type GuildSection = "overview" | "profile";
 
@@ -62,6 +63,7 @@
   const loadGuildSettings = () => import("./components/GuildSettings.svelte");
   const loadPermissions = () => import("./components/ChannelPermissions.svelte");
   const loadAdmin = () => import("./components/AdminPanel.svelte");
+  const loadHome = () => import("./components/DmView.svelte");
 
   let privacy = $state<PrivacyView | null>(null);
   let settingsOpen = $state(false);
@@ -82,6 +84,7 @@
   let navToggle = $state<HTMLButtonElement | null>(null);
   let membersToggle = $state<HTMLButtonElement | null>(null);
   let dockHeight = $state(0);
+  let searchAssist = $state(false);
 
   void restoreSession();
 
@@ -119,6 +122,14 @@
       editedChannelId = null;
       topicChannelId = null;
       closeContextMenu();
+      closePanels();
+    }
+  });
+
+  $effect(() => {
+    const view = $threadPanel;
+    if (view !== null && (homeMode || view.channelId !== $app.activeChannelId)) {
+      threadPanel.set(null);
     }
   });
 
@@ -154,7 +165,12 @@
     }
     const admin = warmAdmin;
     const timer = setTimeout(() => {
-      const pending: Promise<unknown>[] = [loadAccount(), loadGuildSettings(), loadPermissions()];
+      const pending: Promise<unknown>[] = [
+        loadAccount(),
+        loadGuildSettings(),
+        loadPermissions(),
+        loadHome(),
+      ];
       if (admin) {
         pending.push(loadAdmin());
       }
@@ -292,7 +308,21 @@
   function submitSearch(event: SubmitEvent): void {
     event.preventDefault();
     if (query.trim() !== "") {
-      void runSearch(query, sort);
+      threadPanel.set(null);
+      void runSearch(query, sort, {}, undefined);
+    }
+  }
+
+  function toggleThreads(): void {
+    if (channel === null) {
+      return;
+    }
+    if ($threadPanel !== null) {
+      threadPanel.set(null);
+    } else {
+      closeSearch();
+      closePins();
+      threadPanel.set({ channelId: channel.id, threadId: null, starterId: null });
     }
   }
 
@@ -308,15 +338,52 @@
     closeSearch();
   }
 
+  function jumpToHit(message: Message): void {
+    if (message.thread_id === undefined) {
+      void jumpToMessage(message.channel_id, message.id);
+      return;
+    }
+    const target = { channelId: message.channel_id, threadId: message.thread_id, starterId: null };
+    closeSearch();
+    void openChannelLink(message.channel_id).then(() => threadPanel.set(target));
+  }
+
   function togglePins(): void {
     if ($app.pinsOpen) {
       closePins();
     } else {
       closeSearch();
+      threadPanel.set(null);
       void openPins();
     }
   }
 </script>
+
+{#snippet plainSearch()}
+  <form class="search" role="search" onsubmit={submitSearch}>
+    <input
+      type="search"
+      bind:value={query}
+      maxlength="256"
+      placeholder="Rechercher dans le serveur"
+      aria-label="Rechercher dans les messages du serveur"
+      aria-keyshortcuts="Control+F"
+      disabled={$app.activeGuildId === null}
+      onfocus={() => (searchAssist = true)}
+    />
+    {#if query === ""}
+      <kbd class="shortcut" aria-hidden="true">Ctrl F</kbd>
+    {/if}
+    <button
+      type="submit"
+      title="Rechercher"
+      disabled={query.trim() === "" || $app.activeGuildId === null}
+    >
+      <Icon name="search" size={16} />
+      <span class="sr-only">Rechercher</span>
+    </button>
+  </form>
+{/snippet}
 
 {#snippet dock()}
   {#if voiceActive}
@@ -404,7 +471,7 @@
           onpermissions={(channelId) => void openOverwriteEditor(channelId)}
           onnavigate={onNavigate}
           onnotifications={openGuildNotifications}
-          onprivacy={() => openAccount("security")}
+          onprivacy={() => openAccount("privacy")}
           oncreate={(parentId, kind) => (channelDraft = { parentId, kind })}
           oninvite={() => (inviteOpen = true)}
         />
@@ -419,7 +486,11 @@
 
     {#if homeMode}
       <div class="stage" in:fade={{ duration: 150 }}>
-        <DmView drawerId={DM_DRAWER_ID} drawerOpen={mobile && navOpen} onnavigate={onNavigate} />
+        {#await loadHome() then view}
+          <view.default drawerId={DM_DRAWER_ID} drawerOpen={mobile && navOpen} onnavigate={onNavigate} />
+        {:catch}
+          {@render loadFailure(() => window.location.reload())}
+        {/await}
       </div>
     {:else}
       <div class="stage guild" in:fade={{ duration: 150 }}>
@@ -446,28 +517,30 @@
                 {channel.topic}
               </button>
             {/if}
-            <form class="search" role="search" onsubmit={submitSearch}>
-              <input
-                type="search"
-                bind:value={query}
-                maxlength="256"
-                placeholder="Rechercher dans le serveur"
-                aria-label="Rechercher dans les messages du serveur"
-                aria-keyshortcuts="Control+F"
-                disabled={$app.activeGuildId === null}
-              />
-              {#if query === ""}
-                <kbd class="shortcut" aria-hidden="true">Ctrl F</kbd>
-              {/if}
-              <button
-                type="submit"
-                title="Rechercher"
-                disabled={query.trim() === "" || $app.activeGuildId === null}
-              >
-                <Icon name="search" size={16} />
-                <span class="sr-only">Rechercher</span>
-              </button>
-            </form>
+            {#if searchAssist}
+              {#await import("./components/SearchBar.svelte")}
+                {@render plainSearch()}
+              {:then loaded}
+                {@const SearchBar = loaded.default}
+                <SearchBar initial={query} {sort} disabled={$app.activeGuildId === null} />
+              {:catch}
+                {@render plainSearch()}
+              {/await}
+            {:else}
+              {@render plainSearch()}
+            {/if}
+            <button
+              type="button"
+              class="icon-button header-button"
+              title="Fils de discussion"
+              aria-label="Fils de discussion"
+              aria-pressed={$threadPanel !== null}
+              data-testid="open-threads"
+              disabled={channel === null}
+              onclick={toggleThreads}
+            >
+              <Icon name="thread" size={18} />
+            </button>
             <button
               type="button"
               class="icon-button header-button"
@@ -504,7 +577,16 @@
               <MessageInput />
             </div>
 
-            {#if $app.search.open}
+            {#if $threadPanel !== null}
+              {#await import("./components/ThreadPanel.svelte") then loaded}
+                {@const ThreadPanel = loaded.default}
+                {#if $threadPanel !== null}
+                  <ThreadPanel view={$threadPanel} />
+                {/if}
+              {:catch}
+                {@render loadFailure(() => threadPanel.set(null))}
+              {/await}
+            {:else if $app.search.open}
               <aside class="drawer ui-glass" aria-label="Résultats de recherche" transition:fly={{ x: 24, duration: 160 }}>
                 <header>
                   <span class="drawer-mark" aria-hidden="true"><Icon name="search" size={16} /></span>
@@ -523,7 +605,9 @@
                     <Icon name="close" size={16} />
                   </button>
                 </header>
-                <p class="query">« {$app.search.query} »</p>
+                <p class="query" data-testid="search-summary">
+                  {$app.search.label ?? `« ${$app.search.query} »`}
+                </p>
                 <div class="sort" role="group" aria-label="Trier les résultats">
                   <button
                     type="button"
@@ -550,9 +634,9 @@
                         <button
                           type="button"
                           class="jump"
-                          onclick={() => void jumpToMessage(hit.message.channel_id, hit.message.id)}
+                          onclick={() => jumpToHit(hit.message)}
                         >
-                          Aller au message
+                          {hit.message.thread_id === undefined ? "Aller au message" : "Ouvrir le fil"}
                         </button>
                       </div>
                       <GuildMessage message={hit.message} interactive={false} />
@@ -798,6 +882,32 @@
     {/if}
   {:catch}
     {@render loadFailure(() => (topicChannelId = null))}
+  {/await}
+{/if}
+
+{#if $eventsModal !== null && !homeMode}
+  {#await import("./components/GuildEvents.svelte") then loaded}
+    {@const GuildEvents = loaded.default}
+    {#if $eventsModal !== null}
+      {#key $eventsModal.guildId}
+        <GuildEvents view={$eventsModal} onclose={() => eventsModal.set(null)} />
+      {/key}
+    {/if}
+  {:catch}
+    {@render loadFailure(() => eventsModal.set(null))}
+  {/await}
+{/if}
+
+{#if $groupModal !== null && homeMode}
+  {#await import("./components/GroupSettings.svelte") then loaded}
+    {@const GroupSettings = loaded.default}
+    {#if $groupModal !== null}
+      {#key $groupModal}
+        <GroupSettings dmId={$groupModal} onclose={() => groupModal.set(null)} />
+      {/key}
+    {/if}
+  {:catch}
+    {@render loadFailure(() => groupModal.set(null))}
   {/await}
 {/if}
 

@@ -6,6 +6,7 @@ use crate::state::AppState;
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
+use rcord_db::repos::search::{Narrowing, Paging};
 use rcord_db::repos::{roles, search};
 use rcord_proto::ids::GuildId;
 use rcord_proto::rest::Message;
@@ -40,7 +41,12 @@ pub async fn guild_messages(
 ) -> AppResult<Json<SearchResults>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_member(&state, guild_id, user.id).await?;
-    let text = validated_query(&query.q)?;
+    let narrowing = Narrowing::of(&query.filters());
+    let text = if narrowing.is_empty() || !query.q.trim().is_empty() {
+        Some(validated_query(&query.q)?)
+    } else {
+        None
+    };
     if query.offset > OFFSET_MAX {
         return Err(AppError::BadRequest(format!(
             "offset cannot exceed {OFFSET_MAX}"
@@ -63,16 +69,20 @@ pub async fn guild_messages(
         limit,
         hits: Vec::new(),
     };
-    let Some(expression) = search::match_expression(text) else {
+    let expression = text.map(search::match_expression);
+    if matches!(expression, Some(None)) {
         return Ok(Json(empty));
-    };
-    let page = search::messages(
+    }
+    let page = search::filtered_messages(
         &state.db.pool,
-        &expression,
+        expression.flatten().as_deref(),
         &channel_ids,
-        query.sort,
-        i64::from(limit),
-        i64::from(query.offset),
+        &narrowing,
+        Paging {
+            sort: query.sort,
+            limit: i64::from(limit),
+            offset: i64::from(query.offset),
+        },
     )
     .await?;
     let (mut messages, scores): (Vec<Message>, Vec<f64>) = page.hits.into_iter().unzip();

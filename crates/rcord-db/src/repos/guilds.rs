@@ -234,6 +234,15 @@ pub async fn remove_member(
         .bind(guild_id.as_u64() as i64)
         .execute(&mut *tx)
         .await?;
+        sqlx::query(
+            "DELETE FROM guild_event_rsvps
+             WHERE user_id = ?
+               AND event_id IN (SELECT id FROM guild_events WHERE guild_id = ?)",
+        )
+        .bind(user_id.as_u64() as i64)
+        .bind(guild_id.as_u64() as i64)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
     } else {
         tx.rollback().await?;

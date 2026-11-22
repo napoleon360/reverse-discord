@@ -110,6 +110,72 @@ impl NotificationScope {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DmPrivacy {
+    Everyone,
+    #[default]
+    GuildMembers,
+    FriendsOnly,
+}
+
+impl DmPrivacy {
+    pub const ALL: [Self; 3] = [Self::Everyone, Self::GuildMembers, Self::FriendsOnly];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Everyone => "everyone",
+            Self::GuildMembers => "guild_members",
+            Self::FriendsOnly => "friends_only",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|level| level.as_str() == raw)
+    }
+
+    pub const fn admits(self, friend: bool, shares_guild: bool) -> bool {
+        match self {
+            Self::Everyone => true,
+            Self::GuildMembers => friend || shares_guild,
+            Self::FriendsOnly => friend,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FriendRequestPrivacy {
+    #[default]
+    Everyone,
+    GuildMembers,
+    None,
+}
+
+impl FriendRequestPrivacy {
+    pub const ALL: [Self; 3] = [Self::Everyone, Self::GuildMembers, Self::None];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Everyone => "everyone",
+            Self::GuildMembers => "guild_members",
+            Self::None => "none",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|level| level.as_str() == raw)
+    }
+
+    pub const fn admits(self, shares_guild: bool) -> bool {
+        match self {
+            Self::Everyone => true,
+            Self::GuildMembers => shares_guild,
+            Self::None => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UiPreferences {
     pub theme: Theme,
@@ -120,6 +186,10 @@ pub struct UiPreferences {
     pub vad_threshold: f64,
     #[serde(default)]
     pub accent_color: Option<u32>,
+    #[serde(default)]
+    pub dm_privacy: DmPrivacy,
+    #[serde(default)]
+    pub friend_request_privacy: FriendRequestPrivacy,
     #[serde(default)]
     pub updated_at: Option<i64>,
 }
@@ -134,6 +204,8 @@ impl Default for UiPreferences {
             ptt_release_ms: DEFAULT_PTT_RELEASE_MS,
             vad_threshold: DEFAULT_VAD_THRESHOLD,
             accent_color: None,
+            dm_privacy: DmPrivacy::default(),
+            friend_request_privacy: FriendRequestPrivacy::default(),
             updated_at: None,
         }
     }
@@ -159,6 +231,10 @@ pub struct UiPreferencesPatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub accent_color: Option<Option<u32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_privacy: Option<DmPrivacy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub friend_request_privacy: Option<FriendRequestPrivacy>,
 }
 
 impl UiPreferencesPatch {
@@ -170,6 +246,8 @@ impl UiPreferencesPatch {
             && self.ptt_release_ms.is_none()
             && self.vad_threshold.is_none()
             && self.accent_color.is_none()
+            && self.dm_privacy.is_none()
+            && self.friend_request_privacy.is_none()
     }
 
     pub fn apply_to(&self, current: &UiPreferences) -> UiPreferences {
@@ -184,6 +262,10 @@ impl UiPreferencesPatch {
             ptt_release_ms: self.ptt_release_ms.unwrap_or(current.ptt_release_ms),
             vad_threshold: self.vad_threshold.unwrap_or(current.vad_threshold),
             accent_color: self.accent_color.unwrap_or(current.accent_color),
+            dm_privacy: self.dm_privacy.unwrap_or(current.dm_privacy),
+            friend_request_privacy: self
+                .friend_request_privacy
+                .unwrap_or(current.friend_request_privacy),
             updated_at: current.updated_at,
         }
     }
@@ -268,6 +350,8 @@ mod tests {
                     "ptt_release_ms": 200,
                     "vad_threshold": 0.02,
                     "accent_color": null,
+                    "dm_privacy": "guild_members",
+                    "friend_request_privacy": "everyone",
                     "updated_at": null
                 },
                 "notifications": []
@@ -276,6 +360,49 @@ mod tests {
         assert_eq!(NotificationLevel::default(), NotificationLevel::Mentions);
         let empty: UserSettings = serde_json::from_value(json!({})).expect("empty settings");
         assert_eq!(empty, settings);
+    }
+
+    #[test]
+    fn privacy_levels_round_trip_and_decide_who_gets_through() {
+        for level in DmPrivacy::ALL {
+            assert_eq!(DmPrivacy::parse(level.as_str()), Some(level));
+            assert_eq!(
+                serde_json::to_value(level).expect("dm privacy"),
+                json!(level.as_str())
+            );
+        }
+        for level in FriendRequestPrivacy::ALL {
+            assert_eq!(FriendRequestPrivacy::parse(level.as_str()), Some(level));
+            assert_eq!(
+                serde_json::to_value(level).expect("friend privacy"),
+                json!(level.as_str())
+            );
+        }
+        assert_eq!(DmPrivacy::parse("nobody"), None);
+        assert!(DmPrivacy::Everyone.admits(false, false));
+        assert!(DmPrivacy::GuildMembers.admits(false, true));
+        assert!(DmPrivacy::GuildMembers.admits(true, false));
+        assert!(!DmPrivacy::GuildMembers.admits(false, false));
+        assert!(DmPrivacy::FriendsOnly.admits(true, false));
+        assert!(!DmPrivacy::FriendsOnly.admits(false, true));
+        assert!(FriendRequestPrivacy::Everyone.admits(false));
+        assert!(FriendRequestPrivacy::GuildMembers.admits(true));
+        assert!(!FriendRequestPrivacy::GuildMembers.admits(false));
+        assert!(!FriendRequestPrivacy::None.admits(true));
+        let patch: UiPreferencesPatch = serde_json::from_value(json!({
+            "dm_privacy": "friends_only",
+            "friend_request_privacy": "none"
+        }))
+        .expect("privacy patch");
+        assert!(!patch.is_empty());
+        let merged = patch.apply_to(&UiPreferences::default());
+        assert_eq!(merged.dm_privacy, DmPrivacy::FriendsOnly);
+        assert_eq!(merged.friend_request_privacy, FriendRequestPrivacy::None);
+        assert_eq!(merged.theme, Theme::Dark);
+        assert!(serde_json::from_value::<UiPreferencesPatch>(json!({
+            "dm_privacy": "nobody"
+        }))
+        .is_err());
     }
 
     #[test]

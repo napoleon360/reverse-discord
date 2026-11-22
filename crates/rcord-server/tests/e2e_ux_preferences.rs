@@ -331,6 +331,8 @@ fn default_settings() -> Value {
             "ptt_release_ms": 200,
             "vad_threshold": 0.02,
             "accent_color": null,
+            "dm_privacy": "guild_members",
+            "friend_request_privacy": "everyone",
             "updated_at": null
         },
         "notifications": []

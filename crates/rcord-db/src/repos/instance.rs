@@ -673,6 +673,11 @@ pub async fn delete_account(
         "DELETE FROM poll_votes WHERE user_id = ?1",
         "DELETE FROM dm_recipients
          WHERE user_id = ?1 AND dm_id IN (SELECT id FROM dm_channels WHERE is_group = 1)",
+        "UPDATE dm_channels
+         SET owner_id = (SELECT MIN(r.user_id) FROM dm_recipients r WHERE r.dm_id = dm_channels.id)
+         WHERE owner_id = ?1",
+        "DELETE FROM user_notes WHERE owner_id = ?1 OR target_id = ?1",
+        "DELETE FROM guild_event_rsvps WHERE user_id = ?1",
     ] {
         sqlx::query(statement).bind(id).execute(&mut *tx).await?;
     }
@@ -733,7 +738,8 @@ pub async fn avatar_paths(pool: &SqlitePool) -> sqlx::Result<HashSet<String>> {
          UNION SELECT banner_path FROM users WHERE banner_path IS NOT NULL
          UNION SELECT icon_path FROM guilds WHERE icon_path IS NOT NULL
          UNION SELECT banner_path FROM guilds WHERE banner_path IS NOT NULL
-         UNION SELECT guild_avatar_path FROM guild_members WHERE guild_avatar_path IS NOT NULL",
+         UNION SELECT guild_avatar_path FROM guild_members WHERE guild_avatar_path IS NOT NULL
+         UNION SELECT icon_path FROM dm_channels WHERE icon_path IS NOT NULL",
     )
     .fetch_all(pool)
     .await?;

@@ -36,6 +36,8 @@ const LEGACY_MIGRATIONS: [&str; 7] = [
     include_str!("../../migrations/0007_discord_features.sql"),
 ];
 const EVERYONE_MIGRATION: &str = include_str!("../../migrations/0008_everyone_role.sql");
+const LATER_COLUMNS: &str = "ALTER TABLE roles ADD COLUMN mentionable INTEGER NOT NULL DEFAULT 1;
+     ALTER TABLE messages ADD COLUMN thread_id INTEGER;";
 const MESSAGING_MIGRATION: &str = include_str!("../../migrations/0009_j2_messaging.sql");
 
 type LegacyAttachmentRow = (
@@ -208,6 +210,10 @@ async fn migration_0008_backfills_the_everyone_role_of_existing_guilds() {
             .await
             .expect("legacy migration");
     }
+    sqlx::raw_sql(LATER_COLUMNS)
+        .execute(&pool)
+        .await
+        .expect("columns read by the current queries");
     register(&pool, OWNER, "alice").await;
     register(&pool, MEMBER, "bob").await;
     for (id, name) in [(GUILD, "HQ"), (OTHER_GUILD, "Annexe")] {
@@ -233,6 +239,7 @@ async fn migration_0008_backfills_the_everyone_role_of_existing_guilds() {
         position: 3,
         color: 0,
         hoist: false,
+        mentionable: true,
     };
     roles::insert(&pool, &moderators)
         .await
@@ -425,6 +432,7 @@ async fn guild_updates_ownership_transfers_and_departures_touch_the_right_rows()
         position: 1,
         color: 0,
         hoist: false,
+        mentionable: true,
     };
     roles::insert(&pool, &helpers).await.expect("role");
     assert!(roles::assign(&pool, GUILD, OWNER, MODERATORS)
@@ -828,6 +836,10 @@ async fn migration_0009_keeps_attachments_and_marks_existing_history_as_read() {
             .await
             .expect("legacy migration");
     }
+    sqlx::raw_sql(LATER_COLUMNS)
+        .execute(&pool)
+        .await
+        .expect("columns read by the current queries");
     sqlx::raw_sql(EVERYONE_MIGRATION)
         .execute(&pool)
         .await
@@ -966,6 +978,7 @@ async fn messages_carry_mentions_attachments_and_read_states() {
         position: 3,
         color: 0,
         hoist: false,
+        mentionable: true,
     };
     roles::insert(&pool, &moderators).await.expect("role");
     attachments::insert_pending(&pool, &upload(600, OWNER, Some("600_tj")))
@@ -1129,6 +1142,7 @@ async fn partial_acknowledgements_recount_the_mentions_that_remain() {
         position: 1,
         color: 0,
         hoist: false,
+        mentionable: true,
     };
     roles::insert(&pool, &moderators).await.expect("role");
     assert!(roles::assign(&pool, GUILD, MEMBER, MODERATORS)
@@ -1490,6 +1504,7 @@ async fn mention_targets_are_limited_to_members_who_can_view_the_channel() {
         position: 3,
         color: 0,
         hoist: false,
+        mentionable: true,
     };
     roles::insert(&pool, &moderators).await.expect("role");
     assert!(roles::assign(&pool, GUILD, dave, MODERATORS)

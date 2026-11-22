@@ -1,13 +1,45 @@
 use super::reactions::Board;
 use super::{attachments, begin_immediate, bookmarks, id_list, polls, read_states};
-use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, RoleId, UserId};
+use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, RoleId, ThreadId, UserId};
 use rcord_proto::rest::{HistoryWindow, Message};
 use sqlx::{Executor, Sqlite, SqlitePool, Transaction};
 
-pub(crate) type MessageRow = (i64, i64, i64, String, i32, Option<i64>, i32, i32, i32);
+pub(crate) type MessageRow = (
+    i64,
+    i64,
+    i64,
+    String,
+    i32,
+    Option<i64>,
+    i32,
+    i32,
+    i32,
+    Option<i64>,
+);
 
 pub(crate) const MESSAGE_COLUMNS: &str =
-    "id, channel_id, author_id, content, edited, reply_to, pinned, mention_everyone, embeds_suppressed";
+    "id, channel_id, author_id, content, edited, reply_to, pinned, mention_everyone, embeds_suppressed, thread_id";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lane {
+    Channel(ChannelId),
+    Thread(ThreadId),
+}
+
+impl Lane {
+    const fn clause(self) -> &'static str {
+        match self {
+            Self::Channel(_) => "channel_id = ? AND thread_id IS NULL",
+            Self::Thread(_) => "thread_id = ?",
+        }
+    }
+
+    const fn key(self) -> i64 {
+        match self {
+            Self::Channel(id) | Self::Thread(id) => id.as_u64() as i64,
+        }
+    }
+}
 
 pub struct NewMessage<'a> {
     pub message: &'a Message,
@@ -20,8 +52,8 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     sqlx::query(
-        "INSERT INTO messages (id, channel_id, author_id, content, reply_to, edited, mention_everyone)
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO messages (id, channel_id, author_id, content, reply_to, edited, mention_everyone, thread_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(msg.id.as_u64() as i64)
     .bind(msg.channel_id.as_u64() as i64)
@@ -30,6 +62,7 @@ where
     .bind(msg.reply_to.map(|id| id.as_u64() as i64))
     .bind(msg.edited as i32)
     .bind(msg.mention_everyone as i32)
+    .bind(msg.thread_id.map(|id| id.as_u64() as i64))
     .execute(executor)
     .await?;
     Ok(())
@@ -97,8 +130,10 @@ pub async fn create(pool: &SqlitePool, draft: &NewMessage<'_>) -> sqlx::Result<b
         tx.rollback().await?;
         return Ok(false);
     }
-    read_states::advance_author(&mut tx, msg.channel_id, msg.author_id, msg.id).await?;
-    read_states::bump_mentions(&mut tx, msg.channel_id, draft.notified).await?;
+    if msg.thread_id.is_none() {
+        read_states::advance_author(&mut tx, msg.channel_id, msg.author_id, msg.id).await?;
+        read_states::bump_mentions(&mut tx, msg.channel_id, draft.notified).await?;
+    }
     tx.commit().await?;
     Ok(true)
 }
@@ -129,16 +164,17 @@ pub async fn get(pool: &SqlitePool, id: MessageId) -> sqlx::Result<Option<Messag
 
 async fn older(
     pool: &SqlitePool,
-    channel_id: ChannelId,
+    lane: Lane,
     before: i64,
     limit: i64,
 ) -> sqlx::Result<Vec<Message>> {
     let rows = sqlx::query_as::<_, MessageRow>(&format!(
         "SELECT {MESSAGE_COLUMNS} FROM messages
-         WHERE channel_id = ? AND deleted = 0 AND id < ?
-         ORDER BY id DESC LIMIT ?"
+         WHERE {} AND deleted = 0 AND id < ?
+         ORDER BY id DESC LIMIT ?",
+        lane.clause()
     ))
-    .bind(channel_id.as_u64() as i64)
+    .bind(lane.key())
     .bind(before)
     .bind(limit)
     .fetch_all(pool)
@@ -150,17 +186,18 @@ async fn older(
 
 async fn newer(
     pool: &SqlitePool,
-    channel_id: ChannelId,
+    lane: Lane,
     from: i64,
     inclusive: bool,
     limit: i64,
 ) -> sqlx::Result<Vec<Message>> {
     let rows = sqlx::query_as::<_, MessageRow>(&format!(
         "SELECT {MESSAGE_COLUMNS} FROM messages
-         WHERE channel_id = ? AND deleted = 0 AND (id > ? OR (? AND id = ?))
-         ORDER BY id ASC LIMIT ?"
+         WHERE {} AND deleted = 0 AND (id > ? OR (? AND id = ?))
+         ORDER BY id ASC LIMIT ?",
+        lane.clause()
     ))
-    .bind(channel_id.as_u64() as i64)
+    .bind(lane.key())
     .bind(from)
     .bind(inclusive)
     .bind(from)
@@ -176,24 +213,42 @@ pub fn around_split(limit: i64) -> (i64, i64) {
     (before, limit - before)
 }
 
+async fn lane_history(
+    pool: &SqlitePool,
+    lane: Lane,
+    window: HistoryWindow,
+    limit: i64,
+) -> sqlx::Result<Vec<Message>> {
+    match window {
+        HistoryWindow::Latest => older(pool, lane, i64::MAX, limit).await,
+        HistoryWindow::Before(id) => older(pool, lane, id.as_u64() as i64, limit).await,
+        HistoryWindow::After(id) => newer(pool, lane, id.as_u64() as i64, false, limit).await,
+        HistoryWindow::Around(id) => {
+            let (before, from_target) = around_split(limit);
+            let anchor = id.as_u64() as i64;
+            let mut listed = older(pool, lane, anchor, before).await?;
+            listed.extend(newer(pool, lane, anchor, true, from_target).await?);
+            Ok(listed)
+        }
+    }
+}
+
 pub async fn history(
     pool: &SqlitePool,
     channel_id: ChannelId,
     window: HistoryWindow,
     limit: i64,
 ) -> sqlx::Result<Vec<Message>> {
-    match window {
-        HistoryWindow::Latest => older(pool, channel_id, i64::MAX, limit).await,
-        HistoryWindow::Before(id) => older(pool, channel_id, id.as_u64() as i64, limit).await,
-        HistoryWindow::After(id) => newer(pool, channel_id, id.as_u64() as i64, false, limit).await,
-        HistoryWindow::Around(id) => {
-            let (before, from_target) = around_split(limit);
-            let anchor = id.as_u64() as i64;
-            let mut listed = older(pool, channel_id, anchor, before).await?;
-            listed.extend(newer(pool, channel_id, anchor, true, from_target).await?);
-            Ok(listed)
-        }
-    }
+    lane_history(pool, Lane::Channel(channel_id), window, limit).await
+}
+
+pub async fn thread_history(
+    pool: &SqlitePool,
+    thread_id: ThreadId,
+    window: HistoryWindow,
+    limit: i64,
+) -> sqlx::Result<Vec<Message>> {
+    lane_history(pool, Lane::Thread(thread_id), window, limit).await
 }
 
 pub async fn edit(pool: &SqlitePool, msg: &Message) -> sqlx::Result<()> {
@@ -331,6 +386,7 @@ pub(crate) fn map_message(row: MessageRow) -> Message {
         pinned,
         mention_everyone,
         embeds_suppressed,
+        thread_id,
     ) = row;
     Message {
         edited: edited != 0,
@@ -338,6 +394,7 @@ pub(crate) fn map_message(row: MessageRow) -> Message {
         pinned: pinned != 0,
         mention_everyone: mention_everyone != 0,
         embeds_suppressed: embeds_suppressed != 0,
+        thread_id: thread_id.map(|id| ThreadId::from_u64(id as u64)),
         ..Message::plain(
             MessageId::from_u64(id as u64),
             ChannelId::from_u64(channel_id as u64),
@@ -363,10 +420,23 @@ mod tests {
 
     #[test]
     fn rows_map_to_messages_without_their_related_lists() {
-        let message = map_message((5, 2, 7, "salut".into(), 1, Some(4), 1, 1, 1));
+        let message = map_message((5, 2, 7, "salut".into(), 1, Some(4), 1, 1, 1, Some(9)));
         assert!(message.embeds_suppressed);
         assert!(message.embeds.is_empty());
-        assert!(!map_message((5, 2, 7, "salut".into(), 0, None, 0, 0, 0)).embeds_suppressed);
+        assert_eq!(message.thread_id, Some(ThreadId::from_u64(9)));
+        assert_eq!(message.thread, None);
+        let plain = map_message((5, 2, 7, "salut".into(), 0, None, 0, 0, 0, None));
+        assert!(!plain.embeds_suppressed);
+        assert_eq!(plain.thread_id, None);
+        assert_eq!(
+            Lane::Channel(ChannelId::from_u64(2)).clause(),
+            "channel_id = ? AND thread_id IS NULL"
+        );
+        assert_eq!(
+            Lane::Thread(ThreadId::from_u64(9)).clause(),
+            "thread_id = ?"
+        );
+        assert_eq!(Lane::Thread(ThreadId::from_u64(9)).key(), 9);
         assert_eq!(message.id, MessageId::from_u64(5));
         assert!(message.edited);
         assert!(message.pinned);

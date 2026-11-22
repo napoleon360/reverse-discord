@@ -38,7 +38,30 @@ export type DmChannel = {
   is_group: boolean;
   name: string | null;
   recipients: User[];
+  owner_id?: Id | null;
+  icon_url?: string | null;
 };
+
+export type ThreadInfo = {
+  id: Id;
+  guild_id: Id;
+  parent_channel_id: Id;
+  starter_message_id: Id | null;
+  creator_id: Id;
+  name: string;
+  archived: boolean;
+  message_count: number;
+  last_message_id: Id | null;
+  created_at: number;
+};
+
+export type DmPrivacy = "everyone" | "guild_members" | "friends_only";
+
+export type FriendRequestPrivacy = "everyone" | "guild_members" | "none";
+
+export type SearchFilters = Partial<
+  Record<"author_id" | "channel_id" | "before" | "after" | "has", string>
+>;
 
 export type Attachment = {
   id: Id;
@@ -178,12 +201,14 @@ export type Role = {
   position: number;
   color: number;
   hoist: boolean;
+  mentionable?: boolean;
 };
 
 export type RoleSpec = {
   name?: string;
   color?: number;
   hoist?: boolean;
+  mentionable?: boolean;
   position?: number;
   permissions?: number;
 };
@@ -266,6 +291,8 @@ export type Message = {
   poll?: Poll;
   embeds?: Embed[];
   embeds_suppressed?: boolean;
+  thread_id?: Id;
+  thread?: ThreadInfo;
 };
 
 export type Invite = { code: string; guild_id: Id };
@@ -601,6 +628,8 @@ export type UiSettings = {
   ptt_release_ms: number;
   vad_threshold: number;
   accent_color?: number | null;
+  dm_privacy?: DmPrivacy;
+  friend_request_privacy?: FriendRequestPrivacy;
   updated_at: number | null;
 };
 
@@ -711,7 +740,7 @@ export function isId(value: unknown): value is Id {
   return typeof value === "string" && DECIMAL_ID.test(value);
 }
 
-function idSegment(id: Id): string {
+export function idSegment(id: Id): string {
   if (!isId(id)) {
     throw new Error("Identifiant invalide");
   }
@@ -1406,8 +1435,10 @@ export function searchDmMessages(options: {
   sort?: SearchSort;
   limit?: number;
   offset?: number;
+  filters?: SearchFilters;
 }): Promise<DmSearchResults> {
   const query = new URLSearchParams({
+    ...options.filters,
     q: options.query,
     sort: options.sort ?? "relevance",
     limit: String(options.limit ?? 25),
@@ -1587,9 +1618,11 @@ export function searchMessages(
     sort?: SearchSort;
     limit?: number;
     offset?: number;
+    filters?: SearchFilters;
   },
 ): Promise<SearchResults> {
   const query = new URLSearchParams({
+    ...options.filters,
     q: options.query,
     sort: options.sort ?? "relevance",
     limit: String(options.limit ?? 25),
@@ -1758,7 +1791,11 @@ export async function exportData(): Promise<Blob> {
   return response.blob();
 }
 
-async function postForm<T>(path: string, fields: Record<string, string>, file: File): Promise<T> {
+export async function postForm<T>(
+  path: string,
+  fields: Record<string, string>,
+  file: File,
+): Promise<T> {
   const form = new FormData();
   for (const [name, value] of Object.entries(fields)) {
     form.append(name, value);

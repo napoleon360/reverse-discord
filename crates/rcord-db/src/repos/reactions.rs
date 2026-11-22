@@ -37,6 +37,13 @@ impl Board {
             Self::Dm => "dm_id",
         }
     }
+
+    const fn pinnable(self) -> &'static str {
+        match self {
+            Self::Channel => "AND thread_id IS NULL",
+            Self::Dm => "",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,7 +232,8 @@ pub async fn set_pinned(
     let parent = board.parent();
     let mut tx = begin_immediate(pool).await?;
     let current = sqlx::query_as::<_, (i32,)>(&format!(
-        "SELECT pinned FROM {table} WHERE id = ? AND {parent} = ? AND deleted = 0"
+        "SELECT pinned FROM {table} WHERE id = ? AND {parent} = ? AND deleted = 0 {}",
+        board.pinnable()
     ))
     .bind(message_id.as_u64() as i64)
     .bind(parent_id.as_u64() as i64)

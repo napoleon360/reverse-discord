@@ -315,7 +315,14 @@
             }}
           >
             {#if channel.is_group || first === undefined}
-              <span class="glyph group" aria-hidden="true"><Icon name="users" size={18} /></span>
+              {@const groupIcon = avatarSource(channel.icon_url)}
+              {#if groupIcon}
+                <span class="avatar" data-testid="dm-group-icon">
+                  <img src={groupIcon} alt="" loading="lazy" referrerpolicy="no-referrer" />
+                </span>
+              {:else}
+                <span class="glyph group" aria-hidden="true"><Icon name="users" size={18} /></span>
+              {/if}
             {:else}
               {@render avatar(first, true)}
             {/if}

@@ -5,6 +5,7 @@
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, compareIds, displayName } from "../lib/format";
   import { windowIsActive } from "../lib/notify";
+  import { groupModal } from "../lib/panels";
   import {
     acknowledgeDm,
     app,
@@ -383,6 +384,18 @@
       <span class="sr-only">Rechercher</span>
     </button>
   </form>
+  {#if channel.is_group}
+    <button
+      type="button"
+      class="icon-button header-button"
+      title="Gérer le groupe"
+      aria-label={`Gérer le groupe ${title}`}
+      data-testid="dm-group-settings"
+      onclick={() => groupModal.set(channel.id)}
+    >
+      <Icon name="settings" size={18} />
+    </button>
+  {/if}
   {#if inCall}
     <button
       type="button"

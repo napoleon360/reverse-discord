@@ -6,6 +6,7 @@ pub mod dms;
 pub mod emojis;
 pub mod export;
 pub mod friends;
+pub mod guild_events;
 pub mod guilds;
 pub mod instance;
 pub mod invites;
@@ -13,6 +14,7 @@ pub mod link_previews;
 pub mod mentions;
 pub mod messages;
 pub mod moderation;
+pub mod notes;
 pub mod polls;
 pub mod preferences;
 pub mod profiles;
@@ -24,6 +26,7 @@ pub mod search;
 pub mod security;
 pub mod sessions;
 pub mod sounds;
+pub mod threads;
 pub mod throttle;
 pub mod users;
 pub mod voice;
@@ -40,6 +43,8 @@ mod j15_tests;
 mod j18_tests;
 #[cfg(test)]
 mod j19_tests;
+#[cfg(test)]
+mod j20_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

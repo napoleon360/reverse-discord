@@ -6,6 +6,7 @@
 
   type Props = {
     canManage: boolean;
+    canEvents: boolean;
     owner: boolean;
     hideMuted: boolean;
     copied: boolean;
@@ -14,7 +15,7 @@
 
   type Entry = { id: GuildMenuAction; label: string; icon: IconName; danger?: boolean };
 
-  let { canManage, owner, hideMuted, copied, onaction }: Props = $props();
+  let { canManage, canEvents, owner, hideMuted, copied, onaction }: Props = $props();
 
   let menu = $state<HTMLDivElement | null>(null);
   let confirmingLeave = $state(false);
@@ -29,6 +30,9 @@
         { id: "create-channel", label: "Créer un salon", icon: "plus" },
         { id: "create-category", label: "Créer une catégorie", icon: "folder" },
       );
+    }
+    if (canEvents) {
+      first.push({ id: "create-event", label: "Créer un événement", icon: "clock" });
     }
     const last: Entry[] = [
       { id: "copy-id", label: copied ? "Identifiant copié" : "Copier l'identifiant du serveur", icon: "copy" },

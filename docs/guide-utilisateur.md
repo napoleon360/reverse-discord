@@ -52,6 +52,8 @@ Cliquez sur votre nom dans la liste des membres pour ouvrir votre carte, puis «
 
 L’avatar peut aussi être envoyé comme fichier : Paramètres utilisateur, section « Compte », « Choisir une image ». PNG, JPEG, GIF ou WebP de 8 Mio au plus, recadré au carré et réduit à 256 × 256 pixels ; « Retirer l’avatar » le supprime.
 
+**Carte d’un autre membre (J20).** La carte a trois onglets : « Profil », « Serveurs en commun » et « Amis en commun » (un clic sur un serveur l’ouvre, un clic sur un ami ouvre sa carte). Sous « Profil », le champ « Note » garde un mémo de 256 caractères au plus, visible de vous seul ; il s’enregistre quand vous quittez le champ et figure dans l’export de vos données.
+
 ## 3. Serveurs et invitations
 
 Le rail de gauche liste vos serveurs ; une pilule à gauche de l’icône marque le serveur ouvert. Le premier bouton (« Accueil : amis et messages privés ») ouvre l’accueil ; le bouton `+` (« Créer ou rejoindre un serveur ») ouvre deux formulaires :
@@ -90,6 +92,10 @@ Par défaut le lien expire dans 7 jours, sans limite d’utilisations. Rouvrir l
 Un lien d’invitation ouvert dans un navigateur affiche une carte : icône et bannière du serveur, « Vous avez été invité à rejoindre » suivi du nom, « Invitation de » suivi du nom de qui vous invite, puis « X en ligne » et « Y membres ». Connecté, cliquez sur « Accepter l’invitation » (ou « Non merci »). Déconnecté, cliquez sur « Se connecter / Créer un compte pour rejoindre » : l’écran de connexion s’affiche, et dès que vous êtes connecté ou inscrit, vous arrivez sur le serveur. Un lien inconnu, expiré ou épuisé affiche « Invitation invalide ou expirée ». Qui détient le lien voit le nom du serveur, ses images et ces deux compteurs sans avoir de compte : ne le publiez pas.
 
 Dans un salon ou une conversation privée, un message qui contient un lien d’invitation vers votre serveur (ou `rcord://invite/<code>`) affiche sous le texte une carte : icône, nom, compteurs, et un bouton vert « Rejoindre » qui vous fait entrer et ouvre le serveur. Si vous en êtes déjà membre, le bouton, gris, dit « Rejoint » et ouvre le serveur. Un lien qui ne marche plus affiche « Invitation invalide / expirée ». Trois cartes au plus par message ; un lien placé dans du code ou sous un spoiler n’en affiche pas.
+
+### Événements du serveur (J20)
+
+Avec la permission « Gérer le serveur », le menu du serveur propose « Créer un événement » : nom, description, salon vocal facultatif, début et fin facultative. Tant qu’un événement est prévu ou en cours, un bandeau « N événement(s) » s’affiche en haut de la colonne des salons ; il ouvre la liste. Chacun peut y cocher « Intéressé » (le nombre d’intéressés est visible de tous). Un événement passe « En cours » à l’heure dite, ou quand un gestionnaire clique sur « Démarrer » ; s’il a un salon vocal, « Rejoindre le vocal » y fait entrer d’un clic. Il se termine à sa fin prévue, par « Terminer », ou 24 heures après son début s’il n’a pas de fin. « Annuler l’événement » et « Supprimer » sont réservés aux gestionnaires. Il n’y a ni rappel, ni notification au démarrage.
 
 ## 4. Salons et catégories
 
@@ -139,6 +145,8 @@ Permissions disponibles : « Administrateur », « Gérer le serveur », « Gér
 Le bouton « Permissions » d’un salon (sous son icône « Modifier », ou par un clic droit sur le salon) ouvre ses réglages propres : pour chaque rôle ou membre, chaque permission de salon vaut « Hériter », « Autoriser » ou « Refuser ».
 
 Depuis J19, les salons d’une catégorie héritent des réglages de la catégorie : rendre une catégorie privée rend privés tous ses salons, sauf ceux qui s’en écartent par un réglage propre. Dans un salon, « Hériter » reprend donc le réglage de la catégorie, puis celui du serveur ; un réglage propre ne remplace que les permissions qu’il autorise ou refuse, pour le rôle ou le membre visé. En tête de l’éditeur, un bandeau indique « Synchronisé avec la catégorie … » quand le salon n’a aucun réglage propre, sinon « Non synchronisé avec la catégorie … » avec le bouton « Synchroniser », qui supprime les réglages propres du salon. Un rôle réglé seulement par la catégorie porte le badge « hérité ».
+
+**Rôles mentionnables (J20).** Dans la fiche d’un rôle, « Autoriser tout le monde à @mentionner ce rôle » est coché par défaut. Décoché, seuls les membres qui ont « Mentionner @everyone » peuvent mentionner le rôle : pour les autres, `@Nom` reste du texte et personne n’est notifié.
 
 ## 6. Messages
 
@@ -190,7 +198,13 @@ Un point marque un salon non lu, un compteur rouge les mentions, sur les salons,
 
 ### Recherche
 
-Le champ « Rechercher dans le serveur », dans l’en-tête du salon (Ctrl+F y place le curseur), cherche dans les salons du serveur que vous pouvez voir. Chaque mot est cherché comme début de mot et tous les mots doivent être présents. Les résultats se trient par « Pertinence » ou « Plus récents » ; « Afficher plus de résultats » continue ; « Aller au message » ouvre le salon autour du message, le met en surbrillance et laisse charger la suite. Les messages privés ne sont pas cherchables. Un compte peut lancer 30 recherches par 10 secondes.
+Le champ « Rechercher dans le serveur », dans l’en-tête du salon (Ctrl+F y place le curseur), cherche dans les salons du serveur que vous pouvez voir. Chaque mot est cherché comme début de mot et tous les mots doivent être présents. Les résultats se trient par « Pertinence » ou « Plus récents » ; « Afficher plus de résultats » continue ; « Aller au message » ouvre le salon autour du message, le met en surbrillance et laisse charger la suite. Un compte peut lancer 30 recherches par 10 secondes.
+
+**Filtres (J20).** Dès que le champ a le curseur, il propose cinq options : `de:` (un membre), `dans:` (un salon), `contient:` (lien, fichier, image ou intégration), `avant:` et `après:` (une date : « aujourd'hui », « hier », `AAAA-MM-JJ` ou `JJ/MM/AAAA`). Tapez le début d’une option puis Tab, ou choisissez-la aux flèches et Entrée ; les valeurs possibles s’affichent ensuite, et celle que vous retenez devient une pastille dans le champ. Un jeton tapé en entier (`contient:image` puis Espace) devient aussi une pastille. Le × d’une pastille la retire, Retour arrière dans un champ vide retire la dernière. Les filtres se combinent entre eux et avec des mots ; une recherche peut ne comporter que des filtres, elle est alors triée du plus récent au plus ancien. Dans la recherche des messages privés (Ctrl+F dans une conversation ou sur l’accueil), les mêmes jetons se tapent dans le champ, sans liste de suggestions ; `dans:` n’y existe pas.
+
+### Fils de discussion (J20)
+
+Un fil regroupe les réponses à un message sans encombrer le salon. Clic droit sur un message, « Créer un fil » : le panneau de droite propose un nom (repris du message), puis « Créer le fil ». Le message porte ensuite un bouton avec le nom du fil et « N réponses », qui rouvre le panneau ; le bouton « Fils de discussion » de l’en-tête du salon liste tous les fils, actifs puis archivés. Dans le panneau, on lit les réponses, on écrit (Entrée envoie, Maj+Entrée va à la ligne) et on supprime ses propres réponses. Le créateur du fil et les membres qui ont « Gérer les salons » peuvent le renommer et l’archiver ; un fil archivé se lit encore mais n’accepte plus de réponse tant qu’il n’est pas rouvert. Les réponses d’un fil n’apparaissent pas dans le salon, ne le marquent pas comme non lu et ne s’épinglent pas ; la recherche les trouve et propose « Ouvrir le fil ». Le panneau n’offre ni réactions, ni pièces jointes, ni indicateur d’écriture.
 
 ## 7. Pièces jointes
 
@@ -216,7 +230,9 @@ Sous un message qui contient un lien `https://`, une carte affiche le nom du sit
 
 L’accueil (premier bouton de la colonne de gauche) ouvre « Amis », avec les onglets « En ligne », « Tous », « En attente » et « Ajouter un ami » (nom d’utilisateur exact, puis « Envoyer une demande d’ami »). Une demande reçue s’« Accepter » ou se « Refuser » ; une demande envoyée s’« Annuler ». Un ami se « Retirer » ou se « Bloquer » ; « Débloquer » dans « Tous ». Un blocage masque ses messages et empêche tout contact. La carte d’un membre propose aussi « Ajouter en ami » et « Envoyer un message ».
 
-Un message privé à deux s’ouvre avec un ami ou avec un membre d’un serveur commun (« Message » dans la liste d’amis, « Envoyer un message » sur sa carte). « Créer un groupe » réunit vos amis, dix personnes au plus, avec un nom facultatif. Les messages privés ont les mêmes fonctions qu’un salon : réponses, modification, suppression, réactions, épingles, fichiers, mentions, indicateur d’écriture et non-lus. Il n’y a ni appel vocal en message privé, ni gestion des membres d’un groupe après sa création.
+Un message privé à deux s’ouvre avec un ami ou avec un membre d’un serveur commun (« Message » dans la liste d’amis, « Envoyer un message » sur sa carte). « Créer un groupe » réunit vos amis, dix personnes au plus, avec un nom facultatif. Les messages privés ont les mêmes fonctions qu’un salon : réponses, modification, suppression, réactions, épingles, fichiers, mentions, indicateur d’écriture et non-lus.
+
+**Gérer un groupe (J20).** L’engrenage de l’en-tête d’un groupe ouvre sa fenêtre de gestion : « Nom du groupe » et « Renommer », « Changer l’icône » (PNG, JPEG, GIF ou WebP) et « Retirer l’icône », la liste des membres (une couronne marque le créateur), « Ajouter des amis » tant que le groupe compte moins de 10 membres, et « Quitter le groupe » (à confirmer). Tout membre peut renommer le groupe, changer son icône et y ajouter l’un de ses amis ; seul le créateur peut « Retirer » un membre. Quand le créateur part, le groupe passe à un autre membre ; quand le dernier membre part, la conversation et ses messages sont supprimés. Un membre retiré pendant un appel du groupe en sort aussitôt. Un groupe créé avant J20 n’a pas de créateur : personne ne peut y retirer quelqu’un.
 
 ## 9. Notifications
 
@@ -352,6 +368,11 @@ Paramètres utilisateur, section « Sécurité & Confidentialité » :
 - **Double authentification** : « Mot de passe actuel » puis « Configurer », scannez le QR code (dessiné dans la page, sans service extérieur) ou saisissez la « Clé de configuration » dans une application d’authentification TOTP, puis le « Code à 6 chiffres » et « Activer ». Les autres sessions sont fermées. Huit codes de secours s’affichent une seule fois : « Télécharger les codes ». Chacun sert une fois ; il n’existe pas de commande pour en régénérer : désactivez puis réactivez. « Désactiver » demande le mot de passe et un code. Si vous perdez à la fois l’application et les codes, l’administrateur peut réinitialiser votre mot de passe, ce qui désactive aussi la double authentification.
 - **Confidentialité** : « Exporter mes données (JSON) » télécharge `rcord-export-<identifiant>.json` : profil, compte, serveurs, relations, messages écrits non supprimés, liste des fichiers envoyés (sans les fichiers eux-mêmes), sessions et préférences. Aucun mot de passe, jeton ni secret n’y figure. Le bouton « Confidentialité & Données » du même encadré ouvre la page de confidentialité de l’instance : le texte écrit par son administrateur (ou, s’il n’en a pas écrit, un texte par défaut qui décrit ce que le serveur enregistre), les durées de conservation des messages, des fichiers et du journal d’audit (« illimitée » ou un nombre de jours), et des renvois vers l’export et la suppression du compte. La même page s’ouvre sans compte par le lien « Confidentialité & Données » de l’écran de connexion. Quand une durée de conservation est réglée, les messages ou fichiers plus anciens sont supprimés définitivement par le serveur, sans avertissement dans l’interface : ils ne sont plus là au prochain chargement.
 
+Paramètres utilisateur, section « Données et confidentialité » (J20) :
+
+- **Qui peut m’envoyer un message privé** : « Tout le monde », « Membres de mes serveurs et amis » (réglage d’origine) ou « Amis seulement ». Le réglage vaut pour les nouvelles conversations ; celles déjà ouvertes restent dans votre liste.
+- **Qui peut m’envoyer une demande d’ami** : « Tout le monde » (réglage d’origine), « Membres de mes serveurs » ou « Personne ». Avec « Personne », les demandes que vous envoyez restent acceptables.
+
 Section « Compte » :
 
 - **Mot de passe** : « Mot de passe actuel », « Nouveau mot de passe (8 à 128 caractères) », « Changer le mot de passe » ; vos autres sessions sont déconnectées.
@@ -410,8 +431,8 @@ Paramètres utilisateur, section « Bureau Windows », « Lancer rcord au démar
 
 - Application de bureau pour Linux ou macOS : seule l’application Windows existe.
 - Choix de la langue : l’interface est en français seulement.
-- Recherche dans les messages privés, filtres de recherche autres que le salon (et ce filtre n’existe que dans l’API).
-- Surnom propre à un serveur, sujet de salon, mode lent, limite de participants d’un salon vocal, fils de discussion, emojis personnalisés.
+- Filtre de recherche « contient une mention » ; rappels et notifications des événements de serveur.
+- Surnom propre à un serveur, sujet de salon, mode lent, limite de participants d’un salon vocal, emojis personnalisés (tous ajoutés depuis) : seuls manquent les fils dans les messages privés, et les réactions, pièces jointes et indicateur d’écriture dans le panneau d’un fil.
 - Relais TURN : si votre réseau bloque l’UDP, la voix et la vidéo passent par le relais WebSocket du serveur rcord (section 10), avec une seule qualité vidéo et sans chiffrement de bout en bout.
 - Vidéo directe de navigateur à navigateur : dans un salon en pair-à-pair, la vidéo passe par le serveur rcord.
 - Son de l’ordinateur dans un partage, 1080p à 60 i/s.

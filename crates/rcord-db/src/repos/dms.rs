@@ -12,7 +12,37 @@ const LIST_LIMIT: i64 = 200;
 const MESSAGE_COLUMNS: &str =
     "id, dm_id, author_id, content, edited, reply_to_id, pinned, mention_everyone, embeds_suppressed";
 
-type DmRow = (i64, i32, Option<String>);
+type DmRow = (i64, i32, Option<String>, Option<i64>, Option<String>);
+
+const DM_COLUMNS: &str = "d.id, d.is_group, d.name, d.owner_id, d.icon_path";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddOutcome {
+    Added,
+    AlreadyPresent,
+    Full,
+    NotGroup,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Departure {
+    pub owner_id: Option<UserId>,
+    pub emptied: bool,
+    pub stored: Vec<String>,
+    pub icon_path: Option<String>,
+}
+
+fn map_channel(row: DmRow, recipients: Vec<User>) -> DmChannel {
+    let (id, is_group, name, owner_id, icon_url) = row;
+    DmChannel {
+        id: ChannelId::from_u64(id as u64),
+        is_group: is_group != 0,
+        name,
+        recipients,
+        owner_id: owner_id.map(|owner| UserId::from_u64(owner as u64)),
+        icon_url,
+    }
+}
 pub(crate) type DmMessageRow = (i64, i64, i64, String, i32, Option<i64>, i32, i32, i32);
 
 pub struct NewDmMessage<'a> {
@@ -139,9 +169,10 @@ pub async fn create_group(
     members: &[UserId],
 ) -> sqlx::Result<()> {
     let mut tx = begin_immediate(pool).await?;
-    sqlx::query("INSERT INTO dm_channels (id, is_group, name) VALUES (?, 1, ?)")
+    sqlx::query("INSERT INTO dm_channels (id, is_group, name, owner_id) VALUES (?, 1, ?, ?)")
         .bind(id.as_u64() as i64)
         .bind(name)
+        .bind(members.first().map(|owner| owner.as_u64() as i64))
         .execute(&mut *tx)
         .await?;
     for member in members {
@@ -170,13 +201,16 @@ pub async fn is_recipient(
 }
 
 pub async fn get(pool: &SqlitePool, dm_id: ChannelId) -> sqlx::Result<Option<DmChannel>> {
-    let row = sqlx::query_as::<_, DmRow>("SELECT id, is_group, name FROM dm_channels WHERE id = ?")
-        .bind(dm_id.as_u64() as i64)
-        .fetch_optional(pool)
-        .await?;
-    let Some((id, is_group, name)) = row else {
+    let row = sqlx::query_as::<_, DmRow>(&format!(
+        "SELECT {DM_COLUMNS} FROM dm_channels d WHERE d.id = ?"
+    ))
+    .bind(dm_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else {
         return Ok(None);
     };
+    let id = row.0;
     let recipients = sqlx::query_as::<_, RecipientRow>(
         "SELECT r.dm_id, u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status
          FROM dm_recipients r
@@ -187,26 +221,24 @@ pub async fn get(pool: &SqlitePool, dm_id: ChannelId) -> sqlx::Result<Option<DmC
     .bind(id)
     .fetch_all(pool)
     .await?;
-    Ok(Some(DmChannel {
-        id: ChannelId::from_u64(id as u64),
-        is_group: is_group != 0,
-        name,
-        recipients: recipients
+    Ok(Some(map_channel(
+        row,
+        recipients
             .into_iter()
             .map(|row| map_recipient(row).1)
             .collect(),
-    }))
+    )))
 }
 
 pub async fn list_for_user(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<DmChannel>> {
-    let channels = sqlx::query_as::<_, DmRow>(
-        "SELECT d.id, d.is_group, d.name
+    let channels = sqlx::query_as::<_, DmRow>(&format!(
+        "SELECT {DM_COLUMNS}
          FROM dm_channels d
          JOIN dm_recipients r ON r.dm_id = d.id
          WHERE r.user_id = ?
          ORDER BY COALESCE((SELECT MAX(m.id) FROM dm_messages m WHERE m.dm_id = d.id), d.id) DESC
-         LIMIT ?",
-    )
+         LIMIT ?"
+    ))
     .bind(user_id.as_u64() as i64)
     .bind(LIST_LIMIT)
     .fetch_all(pool)
@@ -229,13 +261,185 @@ pub async fn list_for_user(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<V
     }
     Ok(channels
         .into_iter()
-        .map(|(id, is_group, name)| DmChannel {
-            id: ChannelId::from_u64(id as u64),
-            is_group: is_group != 0,
-            name,
-            recipients: by_channel.remove(&id).unwrap_or_default(),
+        .map(|row| {
+            let recipients = by_channel.remove(&row.0).unwrap_or_default();
+            map_channel(row, recipients)
         })
         .collect())
+}
+
+pub async fn rename(pool: &SqlitePool, dm_id: ChannelId, name: Option<&str>) -> sqlx::Result<bool> {
+    let updated = sqlx::query("UPDATE dm_channels SET name = ? WHERE id = ? AND is_group = 1")
+        .bind(name)
+        .bind(dm_id.as_u64() as i64)
+        .execute(pool)
+        .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+pub async fn replace_icon(
+    pool: &SqlitePool,
+    dm_id: ChannelId,
+    icon_path: Option<&str>,
+) -> sqlx::Result<Option<Option<String>>> {
+    let mut tx = begin_immediate(pool).await?;
+    let previous = sqlx::query_as::<_, (Option<String>,)>(
+        "SELECT icon_path FROM dm_channels WHERE id = ? AND is_group = 1",
+    )
+    .bind(dm_id.as_u64() as i64)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((previous,)) = previous else {
+        tx.rollback().await?;
+        return Ok(None);
+    };
+    sqlx::query("UPDATE dm_channels SET icon_path = ? WHERE id = ?")
+        .bind(icon_path)
+        .bind(dm_id.as_u64() as i64)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Some(previous))
+}
+
+pub async fn add_recipient(
+    pool: &SqlitePool,
+    dm_id: ChannelId,
+    user_id: UserId,
+    capacity: i64,
+) -> sqlx::Result<AddOutcome> {
+    let dm = dm_id.as_u64() as i64;
+    let user = user_id.as_u64() as i64;
+    let mut tx = begin_immediate(pool).await?;
+    let group = sqlx::query_as::<_, (i64,)>("SELECT is_group FROM dm_channels WHERE id = ?")
+        .bind(dm)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if !group.is_some_and(|(is_group,)| is_group != 0) {
+        tx.rollback().await?;
+        return Ok(AddOutcome::NotGroup);
+    }
+    let members = sqlx::query_as::<_, (i64,)>("SELECT user_id FROM dm_recipients WHERE dm_id = ?")
+        .bind(dm)
+        .fetch_all(&mut *tx)
+        .await?;
+    if members.iter().any(|(member,)| *member == user) {
+        tx.rollback().await?;
+        return Ok(AddOutcome::AlreadyPresent);
+    }
+    if members.len() as i64 >= capacity {
+        tx.rollback().await?;
+        return Ok(AddOutcome::Full);
+    }
+    sqlx::query("INSERT INTO dm_recipients (dm_id, user_id) VALUES (?, ?)")
+        .bind(dm)
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
+    let (newest,) =
+        sqlx::query_as::<_, (i64,)>("SELECT COALESCE(MAX(id), 0) FROM dm_messages WHERE dm_id = ?")
+            .bind(dm)
+            .fetch_one(&mut *tx)
+            .await?;
+    sqlx::query(
+        "INSERT INTO dm_read_states (user_id, dm_id, last_read_message_id, unread_count)
+         VALUES (?, ?, ?, 0)
+         ON CONFLICT (user_id, dm_id) DO UPDATE SET
+             last_read_message_id = excluded.last_read_message_id,
+             unread_count = 0",
+    )
+    .bind(user)
+    .bind(dm)
+    .bind(newest)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(AddOutcome::Added)
+}
+
+pub async fn remove_recipient(
+    pool: &SqlitePool,
+    dm_id: ChannelId,
+    user_id: UserId,
+) -> sqlx::Result<Option<Departure>> {
+    let dm = dm_id.as_u64() as i64;
+    let user = user_id.as_u64() as i64;
+    let mut tx = begin_immediate(pool).await?;
+    let group = sqlx::query_as::<_, (Option<i64>, Option<String>)>(
+        "SELECT owner_id, icon_path FROM dm_channels WHERE id = ? AND is_group = 1",
+    )
+    .bind(dm)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((owner, icon_path)) = group else {
+        tx.rollback().await?;
+        return Ok(None);
+    };
+    let removed = sqlx::query("DELETE FROM dm_recipients WHERE dm_id = ? AND user_id = ?")
+        .bind(dm)
+        .bind(user)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+        == 1;
+    if !removed {
+        tx.rollback().await?;
+        return Ok(None);
+    }
+    sqlx::query("DELETE FROM dm_read_states WHERE dm_id = ? AND user_id = ?")
+        .bind(dm)
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
+    let (heir,) = sqlx::query_as::<_, (Option<i64>,)>(
+        "SELECT MIN(user_id) FROM dm_recipients WHERE dm_id = ?",
+    )
+    .bind(dm)
+    .fetch_one(&mut *tx)
+    .await?;
+    let Some(heir) = heir else {
+        let stored = sqlx::query_as::<_, (String, Option<String>)>(
+            "SELECT a.stored_name, a.thumb_path
+             FROM attachments a
+             JOIN dm_messages m ON m.id = a.dm_message_id
+             WHERE m.dm_id = ?
+             ORDER BY a.id",
+        )
+        .bind(dm)
+        .fetch_all(&mut *tx)
+        .await?;
+        for statement in [
+            "DELETE FROM dm_messages WHERE dm_id = ?",
+            "DELETE FROM dm_channels WHERE id = ?",
+        ] {
+            sqlx::query(statement).bind(dm).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        return Ok(Some(Departure {
+            owner_id: None,
+            emptied: true,
+            stored: attachments::flatten_names(stored),
+            icon_path,
+        }));
+    };
+    let next_owner = match owner {
+        Some(current) if current == user => {
+            sqlx::query("UPDATE dm_channels SET owner_id = ? WHERE id = ?")
+                .bind(heir)
+                .bind(dm)
+                .execute(&mut *tx)
+                .await?;
+            Some(heir)
+        }
+        other => other,
+    };
+    tx.commit().await?;
+    Ok(Some(Departure {
+        owner_id: next_owner.map(|owner| UserId::from_u64(owner as u64)),
+        emptied: false,
+        stored: Vec::new(),
+        icon_path: None,
+    }))
 }
 
 pub async fn create_message(pool: &SqlitePool, draft: &NewDmMessage<'_>) -> sqlx::Result<bool> {

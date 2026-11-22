@@ -2,7 +2,7 @@ use crate::bookmark::BookmarkKey;
 use crate::calls::DmCall;
 use crate::embed::{edited_by_default, is_false, Embed};
 use crate::emoji::CustomEmoji;
-use crate::ids::{ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
+use crate::ids::{ChannelId, GuildId, MessageId, RoleId, Snowflake, ThreadId, UserId};
 use crate::permissions::Permissions;
 use crate::poll::Poll;
 use crate::preferences::UserSettings;
@@ -324,6 +324,8 @@ pub struct MessageCreate {
     pub poll: Option<Poll>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub embeds: Vec<Embed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<ThreadId>,
 }
 
 impl MessageCreate {
@@ -341,6 +343,7 @@ impl MessageCreate {
             mention_everyone: message.mention_everyone,
             poll: message.poll.clone(),
             embeds: message.embeds.clone(),
+            thread_id: message.thread_id,
         }
     }
 
@@ -361,6 +364,8 @@ impl MessageCreate {
             poll: self.poll,
             embeds: self.embeds,
             embeds_suppressed: false,
+            thread_id: self.thread_id,
+            thread: None,
         }
     }
 }
@@ -407,6 +412,8 @@ pub struct MessageDelete {
     pub id: MessageId,
     pub channel_id: ChannelId,
     pub guild_id: Option<GuildId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<ThreadId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -139,8 +139,8 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | F-PROF-01 | Nom affiché, avatar, bannière, biographie, statut personnalisé. | P1 | Fait |
 | F-PROF-02 | Envoi d’un avatar et d’une bannière comme fichiers, redimensionnés côté serveur. Aujourd’hui ce sont des URL saisies. | P2 | Fait en J12 (avatar depuis J5, 8 Mio, carré de 256 px ; depuis J12 : GIF animé conservé et animé au survol ou quand l’utilisateur parle, bannière de 10 Mio ramenée dans 960 × 540, icône et bannière de serveur, avatar par serveur ; type déduit des octets, image ré-encodée ; vérifié par `e2e_cosmetics` et dans Chrome (47 contrôles) ; les URL saisies restent acceptées par l’API) |
 | F-PROF-03 | Présence : en ligne, absent, ne pas déranger, invisible, hors ligne ; visible des membres des serveurs communs et des amis. | P1 | Fait (les quatre statuts au choix, dont « Invisible » ; depuis la passe de finition, le statut choisi est enregistré en base par la migration `0014` et survit au redémarrage du serveur, vérifié par `e2e_release` et dans Chrome avec un vrai arrêt du serveur) |
-| F-PROF-04 | Carte de profil : rôles sur le serveur courant, serveurs et amis en commun. | P2 | Partiel |
-| F-PROF-05 | Note privée sur un autre utilisateur. | P3 | À faire |
+| F-PROF-04 | Carte de profil : rôles sur le serveur courant, serveurs et amis en commun. | P2 | Fait (J20 : `GET /users/{id}/mutuals`, onglets de la carte) |
+| F-PROF-05 | Note privée sur un autre utilisateur. | P3 | Fait (J20 : `PUT /users/{id}/note`, 256 caractères, dans l’export) |
 
 ### 4.3 Serveurs et invitations (F-SRV)
 
@@ -164,7 +164,7 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | F-CHAN-04 | Permissions propres au salon ou à la catégorie, par rôle ou par membre, héritées par les salons d’une catégorie. | P1 | Fait (J19 : les réglages de la catégorie s’appliquent à ses salons, affinés par ceux du salon cible par cible ; `POST /channels/{id}/sync-permissions` et état « Synchronisé avec la catégorie » dans l’éditeur) |
 | F-CHAN-05 | Écran de réglage des permissions d’un salon. | P1 | Fait (par rôle et par membre : hériter, autoriser ou refuser chaque permission de salon) |
 | F-CHAN-06 | Limite de participants d’un salon vocal. | P2 | Fait (J19 : 0 à 99, 403 quand le salon est plein sauf `MOVE_MEMBERS` et administrateurs, compteur `2/5` dans la liste des salons) |
-| F-CHAN-07 | Fils de discussion rattachés à un message. | P3 | À faire |
+| F-CHAN-07 | Fils de discussion rattachés à un message. | P3 | Fait dans les salons (J20 : table `threads`, `messages.thread_id`, panneau latéral) ; pas dans les messages privés |
 
 ### 4.5 Rôles et permissions (F-ROLE)
 
@@ -175,7 +175,7 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | F-ROLE-03 | Hiérarchie stricte : on ne gère que les rôles et les membres placés sous son rôle le plus haut ; le propriétaire y échappe. | P1 | Fait |
 | F-ROLE-04 | Permissions vérifiées côté serveur pour chaque action et chaque salon ; l’interface n’affiche que ce qui est permis. | P1 | Fait |
 | F-ROLE-05 | Permissions couvertes : voir, écrire, gérer les messages, joindre des fichiers, réagir, mentionner tout le monde, se connecter, parler, partager son écran, rendre muet, déplacer, expulser, bannir, gérer les salons, les rôles, le serveur, les invitations, voir le journal d’audit, administrateur. | P1 | Partiel (« mentionner tout le monde » ajoutée en J2, « mettre en sourdine » en J3, « partager son écran » (`STREAM`) appliquée en J4 à l’écran et à la caméra ; restent les invitations et le journal d’audit) |
-| F-ROLE-06 | Rôles mentionnables. | P2 | À faire |
+| F-ROLE-06 | Rôles mentionnables. | P2 | Fait (J20 : `mentionable`, vrai par défaut) |
 
 ### 4.6 Messages (F-MSG)
 
@@ -199,7 +199,7 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | Id | Exigence | Prio | État |
 | --- | --- | --- | --- |
 | F-SRCH-01 | Recherche plein texte (FTS5) limitée aux salons visibles, triée par pertinence ou par date, paginée. | P1 | Fait |
-| F-SRCH-02 | Filtres : auteur, salon, avant ou après une date, contient un fichier, un lien, une mention. | P2 | Partiel (salon seulement) |
+| F-SRCH-02 | Filtres : auteur, salon, avant ou après une date, contient un fichier, un lien, une mention. | P2 | Fait sauf « contient une mention » (J20 : `author_id`, `before`, `after`, `has`, jetons `de:`, `dans:`, `contient:`, `avant:`, `après:`) |
 | F-SRCH-03 | Recherche dans les messages privés. | P2 | Fait (J13 : index FTS5 `dm_messages_fts` (migration `0017`), `GET /dms/search` limité par la requête SQL aux conversations dont l’appelant est destinataire, tri par pertinence ou par date, une conversation ou toutes ; Ctrl+F dans une conversation et sur l’accueil, saut au message par `around` ; banc sur 100 000 messages privés : p95 de 5,5 à 13,8 ms sauf la pertinence pour un appelant de 400 conversations, 33,0 ms ; vérifié par `j13_tests`, `e2e_collections` et dans Chrome) |
 | F-SRCH-04 | Saut au message trouvé dans son contexte. | P1 | Fait (fenêtre `around`, chargement vers le haut et vers le bas, surbrillance) |
 
@@ -210,8 +210,8 @@ Chaque exigence a un identifiant stable, une priorité et un état de départ.
 | F-SOC-01 | Demandes d’ami, acceptation, refus, retrait, blocage. Un blocage masque les messages et empêche tout contact. | P1 | Fait |
 | F-SOC-02 | Messages privés à deux et en groupe (10 personnes au plus). | P1 | Fait |
 | F-SOC-03 | Mêmes fonctions qu’un salon dans les messages privés : édition, suppression, réponses, réactions, pièces jointes, état de lecture. | P1 | Fait (avec les épingles et l’indicateur d’écriture) |
-| F-SOC-04 | Gestion d’un groupe : nom, ajout et retrait de membres, départ. | P2 | À faire |
-| F-SOC-05 | Réglage de confidentialité : qui peut m’envoyer une demande d’ami ou un message privé. | P2 | À faire |
+| F-SOC-04 | Gestion d’un groupe : nom, ajout et retrait de membres, départ. | P2 | Fait (J20 : nom, icône, ajout, retrait par le créateur, départ, appels tenus à jour) |
+| F-SOC-05 | Réglage de confidentialité : qui peut m’envoyer une demande d’ami ou un message privé. | P2 | Fait (J20 : `dm_privacy`, `friend_request_privacy`) |
 | F-SOC-06 | Appel vocal en message privé. | P3 | Fait en J10 (appels vocaux et vidéo 1 à 1 et de groupe : `POST /voice/join` avec `dm_id`, sonnerie `CALL_RINGING`, `CALL_UPDATE`, `CALL_ENDED` après le dernier départ ou 45 s sans réponse, `POST /dms/{id}/call/ring` et `/call/decline`, droit `STREAM` d’office, blocage refusé ; SFU et relais WebSocket vérifiés par `e2e_dm_calls`, pair-à-pair et interface essayés dans Chrome seulement, sans SFU, sonnerie jamais entendue) |
 
 ### 4.9 Notifications (F-NOTIF)

@@ -8,6 +8,7 @@ export type GuildMenuAction =
   | "settings"
   | "create-channel"
   | "create-category"
+  | "create-event"
   | "notifications"
   | "privacy"
   | "profile"

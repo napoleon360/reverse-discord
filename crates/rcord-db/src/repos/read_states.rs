@@ -56,7 +56,8 @@ pub async fn channels(
     }
     let rows = sqlx::query_as::<_, ChannelStateRow>(
         "SELECT c.id, c.guild_id,
-                (SELECT MAX(m.id) FROM messages m WHERE m.channel_id = c.id AND m.deleted = 0),
+                (SELECT MAX(m.id) FROM messages m
+                 WHERE m.channel_id = c.id AND m.deleted = 0 AND m.thread_id IS NULL),
                 r.last_read_message_id, r.mention_count
          FROM channels c
          LEFT JOIN channel_read_states r ON r.channel_id = c.id AND r.user_id = ?
@@ -122,7 +123,7 @@ pub async fn ack_channel(
 ) -> sqlx::Result<()> {
     let mut tx = begin_immediate(pool).await?;
     let (newest,) = sqlx::query_as::<_, (i64,)>(
-        "SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel_id = ?",
+        "SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel_id = ? AND thread_id IS NULL",
     )
     .bind(channel_id.as_u64() as i64)
     .fetch_one(&mut *tx)
@@ -130,7 +131,7 @@ pub async fn ack_channel(
     let marker = acknowledged(requested, newest);
     let (remaining,) = sqlx::query_as::<_, (i64,)>(
         "SELECT COUNT(*) FROM messages m
-         WHERE m.channel_id = ? AND m.deleted = 0 AND m.id > ? AND m.author_id <> ?
+         WHERE m.channel_id = ? AND m.deleted = 0 AND m.thread_id IS NULL AND m.id > ? AND m.author_id <> ?
            AND (m.mention_everyone = 1
                 OR EXISTS (
                     SELECT 1 FROM message_mentions mm
@@ -182,7 +183,8 @@ pub async fn ack_channels(
          WHERE c.kind = 'text' AND c.id IN (SELECT value FROM json_each(?2))
            AND (COALESCE(r.mention_count, 0) <> 0
                 OR COALESCE(r.last_read_message_id, 0) < COALESCE(
-                    (SELECT MAX(m.id) FROM messages m WHERE m.channel_id = c.id), 0))
+                    (SELECT MAX(m.id) FROM messages m
+                     WHERE m.channel_id = c.id AND m.thread_id IS NULL), 0))
          ORDER BY c.id",
     )
     .bind(user_id.as_u64() as i64)
@@ -192,7 +194,8 @@ pub async fn ack_channels(
     sqlx::query(
         "INSERT INTO channel_read_states (user_id, channel_id, last_read_message_id, mention_count)
          SELECT ?1, c.id,
-                COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.channel_id = c.id), 0), 0
+                COALESCE((SELECT MAX(m.id) FROM messages m
+                          WHERE m.channel_id = c.id AND m.thread_id IS NULL), 0), 0
          FROM channels c
          WHERE c.kind = 'text' AND c.id IN (SELECT value FROM json_each(?2))
          ON CONFLICT (user_id, channel_id) DO UPDATE SET

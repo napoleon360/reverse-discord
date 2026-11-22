@@ -5,6 +5,9 @@
   import { hexOf } from "../lib/accent";
   import { accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { roleColor } from "../lib/permissions";
+  import { loadProfileExtras, saveNote } from "../lib/profileExtras";
+  import type { Mutuals } from "../lib/profileExtras";
+  import { NOTE_MAX, mutualTabLabel } from "../lib/socialView";
   import {
     VOLUME_PERCENT_MAX,
     acceptFriendRequest,
@@ -17,10 +20,12 @@
     kickMember,
     memberModerationRights,
     openDirectMessage,
+    openProfile,
     openReport,
     removeFriend,
     rolesOf,
     saveProfile,
+    selectGuild,
     setUserVolume,
     timeoutEnd,
     timeoutMember,
@@ -50,6 +55,8 @@
   };
 
   type ModAction = "kick" | "ban" | "timeout" | "untimeout";
+
+  type Tab = "profile" | "guilds" | "friends";
 
   type Choice = { label: string; seconds: number };
 
@@ -90,6 +97,11 @@
   let purge = $state(0);
   let modError = $state<string | null>(null);
   let modDone = $state<string | null>(null);
+  let tab = $state<Tab>("profile");
+  let note = $state("");
+  let savedNote = $state("");
+  let noteState = $state<"idle" | "saved" | "failed">("idle");
+  let mutuals = $state<Mutuals>({ guilds: [], friends: [] });
 
   const user = $derived(findUser($app, userId));
   const self = $derived($app.user?.id === userId);
@@ -128,6 +140,47 @@
     ),
   );
   const maxHeight = $derived(Math.max(window.innerHeight - top - 8, 120));
+
+  $effect(() => {
+    if ($app.user === null || $app.user.id === userId) {
+      return;
+    }
+    let stale = false;
+    void loadProfileExtras(userId).then((extras) => {
+      if (!stale) {
+        note = extras.note;
+        savedNote = extras.note;
+        mutuals = extras.mutuals;
+      }
+    });
+    return () => {
+      stale = true;
+    };
+  });
+
+  async function keepNote(): Promise<void> {
+    const wanted = note.trim();
+    if (wanted === savedNote) {
+      return;
+    }
+    const saved = await saveNote(userId, wanted);
+    if (saved === null) {
+      noteState = "failed";
+      return;
+    }
+    savedNote = saved;
+    note = saved;
+    noteState = "saved";
+  }
+
+  function visitGuild(guildId: Id): void {
+    onclose();
+    void selectGuild(guildId);
+  }
+
+  function visitFriend(friendId: Id): void {
+    openProfile(friendId, x, y);
+  }
 
   function onKey(event: KeyboardEvent): void {
     if (event.key === "Escape") {
@@ -363,6 +416,81 @@
       </div>
     </form>
   {:else}
+    {#if !self}
+      <div class="ui-tabs tabs" role="tablist" aria-label="Sections du profil">
+        <button
+          type="button"
+          class="ui-tab"
+          role="tab"
+          aria-selected={tab === "profile"}
+          data-testid="profile-tab-profile"
+          onclick={() => (tab = "profile")}
+        >
+          Profil
+        </button>
+        <button
+          type="button"
+          class="ui-tab"
+          role="tab"
+          aria-selected={tab === "guilds"}
+          data-testid="profile-tab-guilds"
+          onclick={() => (tab = "guilds")}
+        >
+          {mutualTabLabel("guilds", mutuals.guilds.length)}
+        </button>
+        <button
+          type="button"
+          class="ui-tab"
+          role="tab"
+          aria-selected={tab === "friends"}
+          data-testid="profile-tab-friends"
+          onclick={() => (tab = "friends")}
+        >
+          {mutualTabLabel("friends", mutuals.friends.length)}
+        </button>
+      </div>
+    {/if}
+    {#if tab === "guilds"}
+      <ul class="mutuals" data-testid="mutual-guilds">
+        {#each mutuals.guilds as guild (guild.id)}
+          {@const picture = avatarSource(guild.icon_url)}
+          <li>
+            <button type="button" class="mutual" data-testid="mutual-guild" onclick={() => visitGuild(guild.id)}>
+              <span class="mutual-mark" style:background={picture === null ? accentColor(guild.id) : undefined}>
+                {#if picture}
+                  <img src={picture} alt="" loading="lazy" referrerpolicy="no-referrer" />
+                {:else}
+                  {initials(guild.name)}
+                {/if}
+              </span>
+              <span class="mutual-name">{guild.name}</span>
+            </button>
+          </li>
+        {:else}
+          <li class="empty">Aucun serveur en commun.</li>
+        {/each}
+      </ul>
+    {:else if tab === "friends"}
+      <ul class="mutuals" data-testid="mutual-friends">
+        {#each mutuals.friends as friend (friend.id)}
+          {@const picture = avatarSource(friend.avatar_url)}
+          <li>
+            <button type="button" class="mutual" data-testid="mutual-friend" onclick={() => visitFriend(friend.id)}>
+              <span class="mutual-mark round" style:background={picture === null ? accentColor(friend.id) : undefined}>
+                {#if picture}
+                  <img src={picture} alt="" loading="lazy" referrerpolicy="no-referrer" />
+                {:else}
+                  {initials(displayName(friend))}
+                {/if}
+              </span>
+              <span class="mutual-name">{displayName(friend)}</span>
+            </button>
+          </li>
+        {:else}
+          <li class="empty">Aucun ami en commun.</li>
+        {/each}
+      </ul>
+    {:else}
     <div class="details">
       {#if user?.custom_status}
         <p class="status"><Icon name="message" size={14} /><span>{user.custom_status}</span></p>
@@ -395,6 +523,26 @@
           <button class="button-quiet" type="button" onclick={startEdit}>Modifier mon profil</button>
         </div>
       {:else}
+        <label class="ui-form-label note">
+          Note <span class="counter">{Array.from(note).length} / {NOTE_MAX}</span>
+          <textarea
+            class="ui-field"
+            rows="2"
+            maxlength={NOTE_MAX}
+            placeholder="Cliquez pour ajouter une note visible de vous seul"
+            data-testid="user-note"
+            bind:value={note}
+            oninput={() => (noteState = "idle")}
+            onblur={() => void keepNote()}
+          ></textarea>
+        </label>
+        {#if noteState === "saved"}
+          <p class="hint" role="status" data-testid="user-note-saved">Note enregistrée.</p>
+        {:else if noteState === "failed"}
+          <p class="hint" role="alert" data-testid="user-note-failed">
+            La note n'a pas pu être enregistrée.
+          </p>
+        {/if}
         <label class="volume">
           <span>Volume de l'utilisateur : <strong>{volume} %</strong></span>
           <input
@@ -576,6 +724,7 @@
         <p class="mod-done" role="status" data-testid="mod-done">{modDone}</p>
       {/if}
     </div>
+    {/if}
   {/if}
 </div>
 
@@ -601,6 +750,72 @@
     margin: 0;
     color: var(--text-faint);
     font-size: 0.75rem;
+  }
+  .tabs {
+    padding: 6px 10px;
+  }
+  .tabs .ui-tab {
+    padding: 5px 8px;
+    font-size: 0.75rem;
+  }
+  .note textarea {
+    resize: none;
+    font: inherit;
+  }
+  .mutuals {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 10px;
+    list-style: none;
+  }
+  .mutuals .empty {
+    padding: 12px 6px;
+  }
+  .mutual {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background-color: transparent;
+    color: var(--text-strong);
+    font-size: 0.875rem;
+    text-align: left;
+    cursor: pointer;
+  }
+  .mutual:hover {
+    background-color: var(--bg-hover);
+  }
+  .mutual-mark {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+    color: #fff;
+    font-size: 0.75rem;
+    font-weight: 700;
+  }
+  .mutual-mark.round {
+    border-radius: 50%;
+  }
+  .mutual-mark img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .mutual-name {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .banner {
     height: 72px;

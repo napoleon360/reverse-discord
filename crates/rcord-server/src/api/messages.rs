@@ -18,13 +18,13 @@ use rcord_common::time::unix_now_ms;
 use rcord_db::repos::channels::SlowmodeClaim;
 use rcord_db::repos::messages::NewMessage;
 use rcord_db::repos::{
-    attachments, channels, mentions as mention_rows, messages, polls, reactions,
+    attachments, channels, mentions as mention_rows, messages, polls, reactions, threads,
 };
 use rcord_proto::gateway::{
     MessageCreate, MessageDelete, MessageUpdate, TypingStartEvent, MESSAGE_CREATE, MESSAGE_DELETE,
     MESSAGE_UPDATE, TYPING_START,
 };
-use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, UserId};
+use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, ThreadId, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{
     AroundMessagesQuery, Channel, CreateMessageRequest, EditMessageRequest, HistoryWindow, Message,
@@ -136,6 +136,7 @@ async fn hydrate_links(
     reactions::attach(pool, listed, viewer).await?;
     mention_rows::attach(pool, listed).await?;
     polls::attach(pool, listed, viewer).await?;
+    threads::attach(pool, listed).await?;
     let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
     let channel_ids: Vec<ChannelId> = listed.iter().map(|message| message.channel_id).collect();
     let guilds = channels::guilds_of(pool, &channel_ids).await?;
@@ -202,7 +203,10 @@ pub async fn list(
     let ChannelAccess { channel, .. } = channel_access(&state, channel_id, user.id).await?;
     let window = history_window(&query)?;
     if let HistoryWindow::Around(anchor) = window {
-        channel_message(&state, &channel, anchor.as_u64()).await?;
+        let anchored = channel_message(&state, &channel, anchor.as_u64()).await?;
+        if anchored.thread_id.is_some() {
+            return Err(AppError::NotFound);
+        }
     }
     let mut listed =
         messages::history(&state.db.pool, channel.id, window, query.bounded_limit()).await?;
@@ -218,73 +222,89 @@ pub async fn create(
 ) -> AppResult<Json<Message>> {
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
     let access = channel_access(&state, channel_id, user.id).await?;
+    Ok(Json(post(&state, user.id, access, body, None).await?))
+}
+
+pub(super) async fn post(
+    state: &AppState,
+    user_id: UserId,
+    access: ChannelAccess,
+    body: CreateMessageRequest,
+    thread_id: Option<ThreadId>,
+) -> AppResult<Message> {
     access.require(Permissions::SEND_MESSAGES)?;
-    require_not_timed_out(&state, access.channel.guild_id, user.id).await?;
+    require_not_timed_out(state, access.channel.guild_id, user_id).await?;
     let attachment_ids = validated_attachments(&body.attachment_ids)?;
     if !attachment_ids.is_empty() {
         access.require(Permissions::ATTACH_FILES)?;
     }
     let poll = body.poll.as_ref().map(validated_poll).transpose()?;
     let content = validated_content(
-        &canonical_content(&state, user.id, &body.content).await?,
+        &canonical_content(state, user_id, &body.content).await?,
         attachment_ids.len() + usize::from(poll.is_some()),
     )?;
     let ChannelAccess { channel, granted } = access;
     if let Some(reply_to) = body.reply_to {
         let target = messages::get(&state.db.pool, reply_to).await?;
-        if !target.is_some_and(|target| target.channel_id == channel.id) {
+        if !target
+            .is_some_and(|target| target.channel_id == channel.id && target.thread_id == thread_id)
+        {
             return Err(AppError::BadRequest(
                 "reply_to must reference a message of the same channel".into(),
             ));
         }
     }
-    let found = mentions::in_channel(&state, &channel, granted, &content).await?;
-    let notified = mentions::notified(&state, &channel, user.id, &found).await?;
+    let found = mentions::in_channel(state, &channel, granted, &content).await?;
+    let notified = match thread_id {
+        Some(_) => Vec::new(),
+        None => mentions::notified(state, &channel, user_id, &found).await?,
+    };
     let mut msg = Message {
         reply_to: body.reply_to,
         mention_everyone: found.mention_everyone(),
         mentions: found.users,
         mention_roles: found.role_ids,
         poll,
-        ..Message::plain(state.next_id().await, channel.id, user.id, found.content)
+        thread_id,
+        ..Message::plain(state.next_id().await, channel.id, user_id, found.content)
     };
     let draft = NewMessage {
         message: &msg,
         attachment_ids: &attachment_ids,
         notified: &notified,
     };
-    let claimed = claim_slowmode(&state, &channel, granted, user.id).await?;
+    let claimed = claim_slowmode(state, &channel, granted, user_id).await?;
     let created = messages::create(&state.db.pool, &draft).await;
     if !matches!(created, Ok(true)) {
         if let Some(previous) = claimed {
-            channels::restore_slowmode(&state.db.pool, channel.id, user.id, previous).await?;
+            channels::restore_slowmode(&state.db.pool, channel.id, user_id, previous).await?;
         }
     }
     if !created? {
         return Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into()));
     }
     let stored = attachments::for_messages(&state.db.pool, &[msg.id]).await?;
-    msg.attachments = present_grouped(&state, stored, |_| UrlScope::Guild(channel.guild_id))
+    msg.attachments = present_grouped(state, stored, |_| UrlScope::Guild(channel.guild_id))
         .remove(&msg.id)
         .unwrap_or_default();
-    let missing = embeds::attach(&state, std::slice::from_mut(&mut msg)).await?;
+    let missing = embeds::attach(state, std::slice::from_mut(&mut msg)).await?;
     announce(
-        &state,
+        state,
         &channel,
         MESSAGE_CREATE,
         &MessageCreate::new(channel.guild_id, &msg),
     );
     embeds::schedule(
-        &state,
+        state,
         EmbedTarget::Channel {
             guild_id: channel.guild_id,
             channel_id: channel.id,
             message_id: msg.id,
         },
-        user.id,
+        user_id,
         missing,
     );
-    Ok(Json(msg))
+    Ok(msg)
 }
 
 pub async fn edit(
@@ -384,8 +404,12 @@ pub async fn delete(
             id: msg.id,
             channel_id: channel.id,
             guild_id: Some(channel.guild_id),
+            thread_id: msg.thread_id,
         },
     );
+    if let Some(thread_id) = msg.thread_id {
+        super::threads::announce_change(&state, thread_id).await?;
+    }
     local_fs::remove_all(&state.config.attachment_dir, &stored).await;
     if moderated {
         Audit::new(channel.guild_id, user.id, AuditActionType::MessageDelete)

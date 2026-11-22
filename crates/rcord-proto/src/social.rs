@@ -15,6 +15,12 @@ pub const DM_MESSAGE_DELETE: &str = "DM_MESSAGE_DELETE";
 pub const DM_REACTION_ADD: &str = "DM_REACTION_ADD";
 pub const DM_REACTION_REMOVE: &str = "DM_REACTION_REMOVE";
 pub const DM_PINS_UPDATE: &str = "DM_PINS_UPDATE";
+pub const DM_UPDATE: &str = "DM_UPDATE";
+pub const DM_DELETE: &str = "DM_DELETE";
+pub const GROUP_DM_MAX_MEMBERS: usize = 10;
+pub const USER_NOTE_MAX_CHARS: usize = 256;
+pub const SELF_RECIPIENT: &str = "@me";
+pub const SEARCH_BOUND_ID_FLOOR: u64 = 100_000_000_000_000;
 pub const FRIEND_UPDATE: &str = "FRIEND_UPDATE";
 pub const VOICE_SPEAKING: &str = "VOICE_SPEAKING";
 pub const CHANNEL_PINS_UPDATE: &str = "CHANNEL_PINS_UPDATE";
@@ -96,6 +102,61 @@ pub struct DmChannel {
     pub is_group: bool,
     pub name: Option<String>,
     pub recipients: Vec<User>,
+    #[serde(default)]
+    pub owner_id: Option<UserId>,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateDmRequest {
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub name: Option<Option<String>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DmDeleteEvent {
+    pub id: ChannelId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserProfile {
+    #[serde(flatten)]
+    pub user: User,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateNoteRequest {
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserNote {
+    pub target_id: UserId,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MutualGuild {
+    pub id: GuildId,
+    pub name: String,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mutuals {
+    #[serde(default)]
+    pub guilds: Vec<MutualGuild>,
+    #[serde(default)]
+    pub friends: Vec<User>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -352,6 +413,8 @@ pub struct RoleSpec {
     pub position: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permissions: Option<Permissions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mentionable: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -420,8 +483,79 @@ fn default_search_limit() -> u32 {
     SEARCH_DEFAULT_LIMIT
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchHas {
+    File,
+    Image,
+    Link,
+    Embed,
+}
+
+impl SearchHas {
+    pub const ALL: [Self; 4] = [Self::File, Self::Image, Self::Link, Self::Embed];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Image => "image",
+            Self::Link => "link",
+            Self::Embed => "embed",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|has| has.as_str() == raw)
+    }
+}
+
+const SEARCH_BOUND_SECONDS_MAX: u64 = 99_999_999_999;
+
+pub fn search_bound_id(raw: Snowflake) -> MessageId {
+    let value = raw.as_u64();
+    if value >= SEARCH_BOUND_ID_FLOOR {
+        return raw;
+    }
+    let millis = if value <= SEARCH_BOUND_SECONDS_MAX {
+        value.saturating_mul(1000)
+    } else {
+        value
+    };
+    MessageId::from_u64(millis.saturating_sub(crate::ids::RCORD_EPOCH_MS) << 22)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchFilters {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_id: Option<UserId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Snowflake>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<Snowflake>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has: Option<SearchHas>,
+}
+
+impl SearchFilters {
+    pub fn is_empty(&self) -> bool {
+        self.author_id.is_none()
+            && self.before.is_none()
+            && self.after.is_none()
+            && self.has.is_none()
+    }
+
+    pub fn before_id(&self) -> Option<MessageId> {
+        self.before.map(search_bound_id)
+    }
+
+    pub fn after_id(&self) -> Option<MessageId> {
+        self.after.map(search_bound_id)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchQuery {
+    #[serde(default)]
     pub q: String,
     #[serde(default)]
     pub channel_id: Option<ChannelId>,
@@ -431,6 +565,25 @@ pub struct SearchQuery {
     pub limit: u32,
     #[serde(default)]
     pub offset: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_id: Option<UserId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Snowflake>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<Snowflake>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has: Option<SearchHas>,
+}
+
+impl SearchQuery {
+    pub fn filters(&self) -> SearchFilters {
+        SearchFilters {
+            author_id: self.author_id,
+            before: self.before,
+            after: self.after,
+            has: self.has,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -449,6 +602,7 @@ pub struct SearchResults {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DmSearchQuery {
+    #[serde(default)]
     pub q: String,
     #[serde(default)]
     pub dm_id: Option<ChannelId>,
@@ -458,6 +612,25 @@ pub struct DmSearchQuery {
     pub limit: u32,
     #[serde(default)]
     pub offset: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_id: Option<UserId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Snowflake>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<Snowflake>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has: Option<SearchHas>,
+}
+
+impl DmSearchQuery {
+    pub fn filters(&self) -> SearchFilters {
+        SearchFilters {
+            author_id: self.author_id,
+            before: self.before,
+            after: self.after,
+            has: self.has,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -584,6 +757,84 @@ mod tests {
         let numeric: SearchQuery =
             serde_json::from_value(json!({ "q": "rust", "channel_id": 7 })).expect("numeric id");
         assert_eq!(numeric.channel_id, Some(ChannelId::from_u64(7)));
+        assert!(query.filters().is_empty());
+    }
+
+    #[test]
+    fn search_filters_accept_identifiers_and_timestamps_as_bounds() {
+        let filtered: SearchQuery = serde_json::from_value(json!({
+            "author_id": "7",
+            "before": "1800000000",
+            "after": "1800000000000",
+            "has": "image"
+        }))
+        .expect("filters without text");
+        assert_eq!(filtered.q, "");
+        let filters = filtered.filters();
+        assert!(!filters.is_empty());
+        assert_eq!(filters.author_id, Some(UserId::from_u64(7)));
+        assert_eq!(filters.has, Some(SearchHas::Image));
+        let expected = (1_800_000_000_000 - crate::ids::RCORD_EPOCH_MS) << 22;
+        assert_eq!(filters.before_id(), Some(MessageId::from_u64(expected)));
+        assert_eq!(filters.after_id(), Some(MessageId::from_u64(expected)));
+        assert_eq!(
+            MessageId::from_u64(expected).timestamp_ms(),
+            1_800_000_000_000
+        );
+        let exact = Snowflake::from_u64(SEARCH_BOUND_ID_FLOOR + 5);
+        assert_eq!(search_bound_id(exact), exact);
+        assert_eq!(
+            search_bound_id(Snowflake::from_u64(0)),
+            MessageId::from_u64(0)
+        );
+        for has in SearchHas::ALL {
+            assert_eq!(SearchHas::parse(has.as_str()), Some(has));
+        }
+        assert_eq!(SearchHas::parse("video"), None);
+        assert!(serde_json::from_value::<DmSearchQuery>(json!({ "has": "video" })).is_err());
+        let direct: DmSearchQuery =
+            serde_json::from_value(json!({ "has": "link", "dm_id": "4" })).expect("dm filters");
+        assert_eq!(direct.filters().has, Some(SearchHas::Link));
+    }
+
+    #[test]
+    fn group_conversations_and_profiles_keep_their_wire_shape() {
+        let legacy: DmChannel = serde_json::from_value(json!({
+            "id": "9",
+            "is_group": true,
+            "name": null,
+            "recipients": []
+        }))
+        .expect("conversation of an older server");
+        assert_eq!(legacy.owner_id, None);
+        assert_eq!(legacy.icon_url, None);
+        let rename: UpdateDmRequest =
+            serde_json::from_value(json!({ "name": null })).expect("cleared name");
+        assert_eq!(rename.name, Some(None));
+        assert_eq!(
+            serde_json::from_value::<UpdateDmRequest>(json!({})).expect("empty"),
+            UpdateDmRequest::default()
+        );
+        let profile = UserProfile {
+            user: User::named(UserId::from_u64(8), "bob"),
+            note: Some("collègue".into()),
+        };
+        let wire = serde_json::to_value(&profile).expect("profile json");
+        assert_eq!(wire["id"], "8");
+        assert_eq!(wire["username"], "bob");
+        assert_eq!(wire["note"], "collègue");
+        let plain: User = serde_json::from_value(wire).expect("profile read as a user");
+        assert_eq!(plain.username, "bob");
+        let role: RoleSpec =
+            serde_json::from_value(json!({ "mentionable": false })).expect("role spec");
+        assert_eq!(role.mentionable, Some(false));
+        assert_eq!(
+            serde_json::to_value(DmDeleteEvent {
+                id: ChannelId::from_u64(9)
+            })
+            .expect("delete json"),
+            json!({ "id": "9" })
+        );
     }
 
     #[test]

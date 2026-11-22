@@ -4,6 +4,7 @@
   import { openContextMenu } from "../lib/contextMenu";
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, displayName } from "../lib/format";
+  import { threadPanel } from "../lib/panels";
   import { ADD_REACTIONS, MANAGE_MESSAGES, SEND_MESSAGES, grants } from "../lib/permissions";
   import { beginSelection, selection, toggleSelected } from "../lib/selection";
   import {
@@ -30,6 +31,7 @@
     togglePin,
     toggleReaction,
   } from "../lib/store";
+  import Icon from "./Icon.svelte";
   import RichMessage from "./RichMessage.svelte";
 
   type Props = {
@@ -164,3 +166,58 @@
         )
     : undefined}
 />
+{#if interactive && message.thread !== undefined}
+  {@const thread = message.thread}
+  <button
+    type="button"
+    class="thread"
+    data-testid="thread-indicator"
+    onclick={() =>
+      threadPanel.set({ channelId: message.channel_id, threadId: thread.id, starterId: null })}
+  >
+    <Icon name="thread" size={14} />
+    <span class="name">{thread.name}</span>
+    <span class="count">
+      {thread.message_count} réponse{thread.message_count > 1 ? "s" : ""}
+    </span>
+  </button>
+{/if}
+
+<style>
+  .thread {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    max-width: calc(100% - 96px);
+    margin: 0 20px 6px 72px;
+    padding: 4px 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-inset);
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    cursor: pointer;
+  }
+  .thread:hover {
+    border-color: var(--border-strong);
+    color: var(--text-strong);
+  }
+  .name {
+    overflow: hidden;
+    color: var(--text-strong);
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .count {
+    flex: none;
+    color: var(--text-accent);
+    font-weight: 600;
+  }
+  @media (max-width: 767px) {
+    .thread {
+      max-width: calc(100% - 76px);
+      margin-left: 64px;
+    }
+  }
+</style>

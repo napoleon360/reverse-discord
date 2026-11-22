@@ -4,16 +4,19 @@ use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::Json;
-use rcord_db::repos::{friends, guilds, roles, users};
+use rcord_db::repos::{friends, guilds, notes, roles, users};
 use rcord_proto::gateway::USER_UPDATE;
 use rcord_proto::ids::UserId;
 use rcord_proto::rest::User;
 use rcord_proto::social::{
-    UpdateProfileRequest, BIO_MAX_CHARS, CUSTOM_STATUS_MAX_CHARS, DISPLAY_NAME_MAX_CHARS,
+    Mutuals, UpdateNoteRequest, UpdateProfileRequest, UserNote, UserProfile, BIO_MAX_CHARS,
+    CUSTOM_STATUS_MAX_CHARS, DISPLAY_NAME_MAX_CHARS, USER_NOTE_MAX_CHARS,
 };
 use rcord_proto::Permissions;
 use std::time::Duration;
 
+const NOTE_LIMIT: u32 = 30;
+const NOTE_WINDOW: Duration = Duration::from_secs(60);
 const AUTHORED_CHANNELS_CHECKED: i64 = 64;
 const UPDATE_LIMIT: u32 = 10;
 const UPDATE_WINDOW: Duration = Duration::from_secs(60);
@@ -117,21 +120,83 @@ pub(super) async fn announce_profile(state: &AppState, user: &User) -> AppResult
     Ok(())
 }
 
-pub async fn get(
-    State(state): State<AppState>,
-    viewer: AuthUser,
-    Path(user_id): Path<u64>,
-) -> AppResult<Json<User>> {
-    let target = UserId::from_u64(user_id);
+async fn visible_profile(state: &AppState, viewer: UserId, target: UserId) -> AppResult<User> {
     let pool = &state.db.pool;
-    let full = users::profile_visible(pool, viewer.id, target).await?;
-    if !full && !reads_messages_of(&state, viewer.id, target).await? {
+    let full = users::profile_visible(pool, viewer, target).await?;
+    if !full && !reads_messages_of(state, viewer, target).await? {
         return Err(AppError::NotFound);
     }
     let user = users::find_by_id(pool, target)
         .await?
         .ok_or(AppError::NotFound)?;
-    Ok(Json(if full { user } else { author_card(user) }))
+    Ok(if full { user } else { author_card(user) })
+}
+
+pub async fn get(
+    State(state): State<AppState>,
+    viewer: AuthUser,
+    Path(user_id): Path<u64>,
+) -> AppResult<Json<UserProfile>> {
+    let target = UserId::from_u64(user_id);
+    let user = visible_profile(&state, viewer.id, target).await?;
+    let note = notes::get(&state.db.pool, viewer.id, target).await?;
+    Ok(Json(UserProfile { user, note }))
+}
+
+fn validated_note(raw: Option<&str>) -> AppResult<Option<String>> {
+    let note = raw.map(str::trim).unwrap_or_default();
+    if note.is_empty() {
+        return Ok(None);
+    }
+    let printable = note.chars().all(|c| !c.is_control() || c == '\n');
+    if note.chars().count() > USER_NOTE_MAX_CHARS || !printable {
+        return Err(AppError::BadRequest(format!(
+            "note must contain at most {USER_NOTE_MAX_CHARS} printable characters"
+        )));
+    }
+    Ok(Some(note.to_string()))
+}
+
+pub async fn set_note(
+    State(state): State<AppState>,
+    viewer: AuthUser,
+    Path(user_id): Path<u64>,
+    Json(body): Json<UpdateNoteRequest>,
+) -> AppResult<Json<UserNote>> {
+    let target = UserId::from_u64(user_id);
+    let note = validated_note(body.note.as_deref())?;
+    visible_profile(&state, viewer.id, target).await?;
+    state.throttle(&format!("note:{}", viewer.id), NOTE_LIMIT, NOTE_WINDOW)?;
+    let now = i64::try_from(AppState::now_secs()).unwrap_or(i64::MAX);
+    if !notes::set(&state.db.pool, viewer.id, target, note.as_deref(), now).await? {
+        return Err(AppError::BadRequest(format!(
+            "an account cannot keep more than {} notes",
+            notes::MAX_NOTES_PER_USER
+        )));
+    }
+    Ok(Json(UserNote {
+        target_id: target,
+        note,
+    }))
+}
+
+pub async fn mutuals(
+    State(state): State<AppState>,
+    viewer: AuthUser,
+    Path(user_id): Path<u64>,
+) -> AppResult<Json<Mutuals>> {
+    let target = UserId::from_u64(user_id);
+    let pool = &state.db.pool;
+    if target == viewer.id {
+        return Ok(Json(Mutuals::default()));
+    }
+    if !users::profile_visible(pool, viewer.id, target).await? {
+        return Err(AppError::NotFound);
+    }
+    Ok(Json(Mutuals {
+        guilds: users::mutual_guilds(pool, viewer.id, target).await?,
+        friends: users::mutual_friends(pool, viewer.id, target).await?,
+    }))
 }
 
 fn author_card(user: User) -> User {
@@ -224,6 +289,30 @@ mod tests {
                 "{linked}"
             );
         }
+    }
+
+    #[test]
+    fn notes_are_trimmed_bounded_and_cleared_when_blank() {
+        assert_eq!(validated_note(None).unwrap(), None);
+        assert_eq!(validated_note(Some("  \n ")).unwrap(), None);
+        assert_eq!(
+            validated_note(Some("  collègue\ndu lundi ")).unwrap(),
+            Some("collègue\ndu lundi".to_string())
+        );
+        assert_eq!(
+            validated_note(Some(&"é".repeat(USER_NOTE_MAX_CHARS)))
+                .unwrap()
+                .map(|note| note.chars().count()),
+            Some(USER_NOTE_MAX_CHARS)
+        );
+        assert!(matches!(
+            validated_note(Some(&"é".repeat(USER_NOTE_MAX_CHARS + 1))),
+            Err(AppError::BadRequest(_))
+        ));
+        assert!(matches!(
+            validated_note(Some("bip\u{7}")),
+            Err(AppError::BadRequest(_))
+        ));
     }
 
     #[test]

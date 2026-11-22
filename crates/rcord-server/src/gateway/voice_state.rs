@@ -570,6 +570,22 @@ impl VoiceRegistry {
         self.table().call(dm_id)
     }
 
+    pub fn reseat(&self, dm_id: ChannelId, recipients: &[UserId]) -> bool {
+        let mut guard = self.table();
+        let table = &mut *guard;
+        let Some(room) = table.rooms.get_mut(&dm_id) else {
+            return false;
+        };
+        room.recipients = recipients.into();
+        match table.calls.get_mut(&dm_id) {
+            Some(call) => {
+                call.ringing.retain(|rung| recipients.contains(rung));
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn calls_for(&self, user_id: UserId) -> Vec<DmCall> {
         let table = self.table();
         let mut listed: Vec<DmCall> = table

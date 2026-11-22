@@ -365,7 +365,10 @@ async fn profiles_are_enriched_updated_and_validated() {
     server.befriend(&bob, &alice).await;
     let (status, seen) = server.get(&format!("/users/{}", alice.id), &bob).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(seen, updated);
+    assert_eq!(seen["note"], Value::Null);
+    let mut profile = seen.clone();
+    profile.as_object_mut().expect("profile").remove("note");
+    assert_eq!(profile, updated);
     let (status, _) = server.get(&format!("/users/{UNKNOWN_ID}"), &bob).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 

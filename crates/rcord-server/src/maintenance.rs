@@ -6,8 +6,8 @@ use crate::storage::local_fs;
 use anyhow::Context;
 use rcord_db::repos::retention::ExpiredMessages;
 use rcord_db::repos::{
-    attachments, channels, devices, dms, emojis, instance, link_previews, retention, sessions,
-    sounds, throttle,
+    attachments, channels, devices, dms, emojis, guild_events, instance, link_previews, retention,
+    sessions, sounds, throttle,
 };
 use rcord_db::Db;
 use rcord_proto::admin::{BackupReport, PurgeReport};
@@ -435,6 +435,7 @@ pub async fn sweep(pool: &SqlitePool, config: &Config) -> anyhow::Result<Sweep> 
         .saturating_sub(i64::from(CHANNEL_SLOWMODE_MAX_SECS))
         .saturating_mul(1000);
     channels::purge_slowmode(pool, slowmode_horizon_ms).await?;
+    guild_events::purge(pool, now).await?;
     let embed_directory = embed_thumb_dir(config);
     let expired_previews =
         link_previews::take_fetched_before(pool, now.saturating_sub(EMBED_RETENTION_SECS)).await?;

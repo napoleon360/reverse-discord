@@ -7,6 +7,7 @@ use super::messages::{
     SEND_LIMIT, SEND_WINDOW, TYPING_LIMIT, TYPING_WINDOW,
 };
 use super::polls::{cast, throttle_votes, validated_poll, Ballot};
+use super::profile_media::{self, ProfileImage};
 use super::reactions::{
     reactors, summary, throttle_pins, throttle_reactions, too_many_emojis, too_many_pins,
 };
@@ -20,13 +21,14 @@ use crate::gateway::voice_state::CallSeat;
 use crate::state::AppState;
 use crate::storage::local_fs;
 use crate::storage::signed_url::UrlScope;
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
-use rcord_db::repos::dms::NewDmMessage;
+use rcord_db::repos::dms::{AddOutcome as SeatOutcome, NewDmMessage};
 use rcord_db::repos::reactions::{self, AddOutcome, Board, PinOutcome};
+use rcord_db::repos::search::{Narrowing, Paging};
 use rcord_db::repos::{
-    attachments, dms, friends, guilds, mentions as mention_rows, polls, search, users,
+    attachments, dms, friends, guilds, mentions as mention_rows, polls, preferences, search, users,
 };
 use rcord_proto::calls::DmCall;
 use rcord_proto::gateway::{TypingStartEvent, TYPING_START};
@@ -34,15 +36,22 @@ use rcord_proto::ids::{ChannelId, MessageId, UserId};
 use rcord_proto::poll::{Poll, PollVoteRequest, PollVoteUpdateEvent, POLL_VOTE_UPDATE};
 use rcord_proto::rest::{AroundMessagesQuery, Attachment, EditMessageRequest, HistoryWindow};
 use rcord_proto::social::{
-    CreateDmMessageRequest, DmChannel, DmMessage, DmMessageCreateEvent, DmMessageDeleteEvent,
-    DmMessageUpdateEvent, DmPinsUpdateEvent, DmReactionEvent, DmSearchHit, DmSearchQuery,
-    DmSearchResults, OpenDmRequest, ReactionSummary, ReactionUsers, RelationshipKind,
-    DM_MESSAGE_CREATE, DM_MESSAGE_DELETE, DM_MESSAGE_UPDATE, DM_PINS_UPDATE, DM_REACTION_ADD,
-    DM_REACTION_REMOVE, SEARCH_MAX_LIMIT,
+    CreateDmMessageRequest, DmChannel, DmDeleteEvent, DmMessage, DmMessageCreateEvent,
+    DmMessageDeleteEvent, DmMessageUpdateEvent, DmPinsUpdateEvent, DmReactionEvent, DmSearchHit,
+    DmSearchQuery, DmSearchResults, OpenDmRequest, ReactionSummary, ReactionUsers,
+    RelationshipKind, UpdateDmRequest, DM_DELETE, DM_MESSAGE_CREATE, DM_MESSAGE_DELETE,
+    DM_MESSAGE_UPDATE, DM_PINS_UPDATE, DM_REACTION_ADD, DM_REACTION_REMOVE, DM_UPDATE,
+    GROUP_DM_MAX_MEMBERS, SEARCH_MAX_LIMIT, SELF_RECIPIENT,
 };
+use rcord_proto::Snowflake;
 use std::time::Duration;
 
-const GROUP_MAX_RECIPIENTS: usize = 9;
+const GROUP_MAX_RECIPIENTS: usize = GROUP_DM_MAX_MEMBERS - 1;
+const GROUP_CHANGE_LIMIT: u32 = 30;
+const GROUP_CHANGE_WINDOW: Duration = Duration::from_secs(60);
+const GROUP_ICON_LIMIT: u32 = 10;
+const GROUP_ICON_WINDOW: Duration = Duration::from_secs(600);
+const NOT_A_GROUP: &str = "only group conversations can be managed";
 const OPEN_LIMIT: u32 = 30;
 const OPEN_WINDOW: Duration = Duration::from_secs(600);
 const RING_LIMIT: u32 = 10;
@@ -236,7 +245,9 @@ async fn open_direct(state: &AppState, user_id: UserId, target_id: UserId) -> Ap
     }
     let friend =
         friends::kind(&state.db.pool, user_id, target_id).await? == Some(RelationshipKind::Friend);
-    if !friend && !guilds::share_guild(&state.db.pool, user_id, target_id).await? {
+    let shares_guild = guilds::share_guild(&state.db.pool, user_id, target_id).await?;
+    let (admitted, _) = preferences::privacy(&state.db.pool, target_id).await?;
+    if !admitted.admits(friend, shares_guild) {
         return Err(AppError::Forbidden);
     }
     let new_id = state.next_id().await;
@@ -269,7 +280,17 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/dms", get(list).post(open))
         .route("/dms/search", get(search))
-        .route("/dms/{dm_id}", get(show))
+        .route("/dms/{dm_id}", get(show).patch(rename))
+        .route(
+            "/dms/{dm_id}/icon",
+            post(upload_icon)
+                .delete(remove_icon)
+                .layer(DefaultBodyLimit::max(ProfileImage::GuildIcon.body_limit())),
+        )
+        .route(
+            "/dms/{dm_id}/recipients/{user_id}",
+            put(add_recipient).delete(remove_recipient),
+        )
         .route("/dms/{dm_id}/messages", get(history).post(send))
         .route(
             "/dms/{dm_id}/messages/{message_id}",
@@ -289,6 +310,180 @@ pub fn routes() -> Router<AppState> {
         .route("/dms/{dm_id}/typing", post(typing))
         .route("/dms/{dm_id}/call/ring", post(ring_call))
         .route("/dms/{dm_id}/call/decline", post(decline_call))
+}
+
+async fn group_channel(state: &AppState, dm_id: u64, user_id: UserId) -> AppResult<DmChannel> {
+    let channel = recipient_channel(state, dm_id, user_id).await?;
+    if channel.is_group {
+        Ok(channel)
+    } else {
+        Err(AppError::BadRequest(NOT_A_GROUP.into()))
+    }
+}
+
+async fn announce_group(state: &AppState, dm_id: ChannelId) -> AppResult<DmChannel> {
+    let channel = dms::get(&state.db.pool, dm_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    announce(state, &recipient_ids(&channel), DM_UPDATE, &channel);
+    Ok(channel)
+}
+
+fn throttle_group(state: &AppState, user_id: UserId) -> AppResult<()> {
+    state.throttle(
+        &format!("dm-group:{user_id}"),
+        GROUP_CHANGE_LIMIT,
+        GROUP_CHANGE_WINDOW,
+    )
+}
+
+fn departing(raw: &str, caller: UserId) -> AppResult<UserId> {
+    if raw == SELF_RECIPIENT {
+        Ok(caller)
+    } else {
+        Snowflake::parse_decimal(raw).ok_or(AppError::NotFound)
+    }
+}
+
+pub async fn rename(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(dm_id): Path<u64>,
+    Json(body): Json<UpdateDmRequest>,
+) -> AppResult<Json<DmChannel>> {
+    let channel = group_channel(&state, dm_id, user.id).await?;
+    let Some(requested) = body.name else {
+        return Err(AppError::BadRequest("name is required".into()));
+    };
+    throttle_group(&state, user.id)?;
+    let name = match requested
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        Some(name) => Some(validated_name(name)?),
+        None => None,
+    };
+    if name == channel.name {
+        return Ok(Json(channel));
+    }
+    if !dms::rename(&state.db.pool, channel.id, name.as_deref()).await? {
+        return Err(AppError::NotFound);
+    }
+    Ok(Json(announce_group(&state, channel.id).await?))
+}
+
+async fn replace_icon(
+    state: &AppState,
+    dm_id: ChannelId,
+    next: Option<&str>,
+) -> AppResult<DmChannel> {
+    let previous = dms::replace_icon(&state.db.pool, dm_id, next)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    profile_media::discard(state, previous.as_deref()).await;
+    announce_group(state, dm_id).await
+}
+
+pub async fn upload_icon(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(dm_id): Path<u64>,
+    mut multipart: Multipart,
+) -> AppResult<Json<DmChannel>> {
+    let channel = group_channel(&state, dm_id, user.id).await?;
+    state.throttle(
+        &format!("dm-icon:{}", user.id),
+        GROUP_ICON_LIMIT,
+        GROUP_ICON_WINDOW,
+    )?;
+    let path =
+        profile_media::receive(&state, &mut multipart, ProfileImage::GuildIcon, channel.id).await?;
+    match replace_icon(&state, channel.id, Some(&path)).await {
+        Ok(updated) => Ok(Json(updated)),
+        Err(error) => {
+            profile_media::discard(&state, Some(&path)).await;
+            Err(error)
+        }
+    }
+}
+
+pub async fn remove_icon(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(dm_id): Path<u64>,
+) -> AppResult<Json<DmChannel>> {
+    let channel = group_channel(&state, dm_id, user.id).await?;
+    throttle_group(&state, user.id)?;
+    if channel.icon_url.is_none() {
+        return Ok(Json(channel));
+    }
+    Ok(Json(replace_icon(&state, channel.id, None).await?))
+}
+
+pub async fn add_recipient(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((dm_id, target_id)): Path<(u64, u64)>,
+) -> AppResult<Json<DmChannel>> {
+    let channel = group_channel(&state, dm_id, user.id).await?;
+    let target_id = UserId::from_u64(target_id);
+    throttle_group(&state, user.id)?;
+    users::find_by_id(&state.db.pool, target_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let friend =
+        friends::kind(&state.db.pool, user.id, target_id).await? == Some(RelationshipKind::Friend);
+    if !friend {
+        return Err(AppError::Forbidden);
+    }
+    let capacity = i64::try_from(GROUP_DM_MAX_MEMBERS).unwrap_or(i64::MAX);
+    match dms::add_recipient(&state.db.pool, channel.id, target_id, capacity).await? {
+        SeatOutcome::Added => {
+            let updated = announce_group(&state, channel.id).await?;
+            calls::resync(&state, updated.id, &recipient_ids(&updated), None);
+            Ok(Json(updated))
+        }
+        SeatOutcome::AlreadyPresent => Ok(Json(channel)),
+        SeatOutcome::Full => Err(AppError::BadRequest(format!(
+            "a group conversation cannot hold more than {GROUP_DM_MAX_MEMBERS} members"
+        ))),
+        SeatOutcome::NotGroup => Err(AppError::BadRequest(NOT_A_GROUP.into())),
+    }
+}
+
+pub async fn remove_recipient(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((dm_id, target)): Path<(u64, String)>,
+) -> AppResult<&'static str> {
+    let channel = group_channel(&state, dm_id, user.id).await?;
+    let target_id = departing(&target, user.id)?;
+    if target_id != user.id && channel.owner_id != Some(user.id) {
+        return Err(AppError::Forbidden);
+    }
+    throttle_group(&state, user.id)?;
+    let departure = dms::remove_recipient(&state.db.pool, channel.id, target_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let remaining: Vec<UserId> = recipient_ids(&channel)
+        .into_iter()
+        .filter(|member| *member != target_id)
+        .collect();
+    calls::resync(&state, channel.id, &remaining, Some(target_id));
+    announce(
+        &state,
+        &[target_id],
+        DM_DELETE,
+        &DmDeleteEvent { id: channel.id },
+    );
+    if departure.emptied {
+        local_fs::remove_all(&state.config.attachment_dir, &departure.stored).await;
+        profile_media::discard(&state, departure.icon_path.as_deref()).await;
+    } else {
+        announce_group(&state, channel.id).await?;
+    }
+    Ok("ok")
 }
 
 pub async fn ring_call(
@@ -382,7 +577,12 @@ pub async fn search(
     user: AuthUser,
     Query(query): Query<DmSearchQuery>,
 ) -> AppResult<Json<DmSearchResults>> {
-    let text = validated_query(&query.q)?;
+    let narrowing = Narrowing::of(&query.filters());
+    let text = if narrowing.is_empty() || !query.q.trim().is_empty() {
+        Some(validated_query(&query.q)?)
+    } else {
+        None
+    };
     if query.offset > OFFSET_MAX {
         return Err(AppError::BadRequest(format!(
             "offset cannot exceed {OFFSET_MAX}"
@@ -400,17 +600,21 @@ pub async fn search(
         limit,
         hits: Vec::new(),
     };
-    let Some(terms) = search::match_expression(text) else {
+    let terms = text.map(search::match_expression);
+    if matches!(terms, Some(None)) {
         return Ok(Json(empty));
-    };
-    let page = search::dm_messages(
+    }
+    let page = search::filtered_dm_messages(
         &state.db.pool,
-        &terms,
+        terms.flatten().as_deref(),
         user.id,
         &scope,
-        query.sort,
-        i64::from(limit),
-        i64::from(query.offset),
+        &narrowing,
+        Paging {
+            sort: query.sort,
+            limit: i64::from(limit),
+            offset: i64::from(query.offset),
+        },
     )
     .await?;
     let (mut messages, scores): (Vec<DmMessage>, Vec<f64>) = page.hits.into_iter().unzip();
@@ -792,7 +996,21 @@ mod tests {
                 User::named(UserId::from_u64(2), "bob"),
                 User::named(UserId::from_u64(3), "carol"),
             ],
+            owner_id: Some(UserId::from_u64(1)),
+            icon_url: None,
         };
+        assert_eq!(
+            departing(SELF_RECIPIENT, UserId::from_u64(2)).unwrap(),
+            UserId::from_u64(2)
+        );
+        assert_eq!(
+            departing("3", UserId::from_u64(2)).unwrap(),
+            UserId::from_u64(3)
+        );
+        assert!(matches!(
+            departing("me", UserId::from_u64(2)),
+            Err(AppError::NotFound)
+        ));
         assert_eq!(
             recipient_ids(&channel),
             [

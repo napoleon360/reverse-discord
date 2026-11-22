@@ -24,6 +24,7 @@
   import type { FontScale, Theme } from "../lib/appearance";
   import Icon from "./Icon.svelte";
   import NotificationControls from "./NotificationControls.svelte";
+  import PrivacySettings from "./PrivacySettings.svelte";
   import SecuritySettings from "./SecuritySettings.svelte";
   import ServerSettings from "./ServerSettings.svelte";
   import SettingsShell from "./SettingsShell.svelte";
@@ -31,6 +32,7 @@
   type Section =
     | "account"
     | "security"
+    | "privacy"
     | "notifications"
     | "voice"
     | "appearance"
@@ -78,6 +80,15 @@
         { label: "Codes de secours" },
         { label: "Export de mes données" },
         { label: "Politique de confidentialité" },
+      ],
+    },
+    privacy: {
+      id: "privacy",
+      label: "Données et confidentialité",
+      icon: "lock",
+      options: [
+        { label: "Qui peut m'envoyer un message privé" },
+        { label: "Qui peut m'envoyer une demande d'ami" },
       ],
     },
     notifications: {
@@ -207,7 +218,7 @@
     return [
       {
         title: "Paramètres utilisateur",
-        entries: [ENTRIES.account, ENTRIES.security, ENTRIES.notifications],
+        entries: [ENTRIES.account, ENTRIES.security, ENTRIES.privacy, ENTRIES.notifications],
       },
       { title: "Expérience", entries: experience },
     ];
@@ -693,6 +704,10 @@
   {#if shown === "security"}
     <div class="pane" data-testid="settings-panel-security">
       <SecuritySettings {onprivacy} />
+    </div>
+  {:else if shown === "privacy"}
+    <div class="pane" data-testid="settings-panel-privacy">
+      <PrivacySettings />
     </div>
   {:else if shown === "notifications"}
     <div class="pane" data-testid="notif-settings-global">

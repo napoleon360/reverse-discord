@@ -1,13 +1,24 @@
 use super::begin_immediate;
 use rcord_proto::ids::{Snowflake, UserId};
 use rcord_proto::preferences::{
-    NotificationLevel, NotificationScope, NotificationSetting, NotificationTarget, Theme,
-    UiPreferences, UserSettings, DEFAULT_FONT_SCALE, DEFAULT_PTT_RELEASE_MS,
-    MAX_NOTIFICATION_SETTINGS,
+    DmPrivacy, FriendRequestPrivacy, NotificationLevel, NotificationScope, NotificationSetting,
+    NotificationTarget, Theme, UiPreferences, UserSettings, DEFAULT_FONT_SCALE,
+    DEFAULT_PTT_RELEASE_MS, MAX_NOTIFICATION_SETTINGS,
 };
 use sqlx::{SqliteConnection, SqlitePool};
 
-type UiRow = (String, i64, i64, String, i64, f64, Option<i64>, i64);
+type UiRow = (
+    String,
+    i64,
+    i64,
+    String,
+    i64,
+    f64,
+    Option<i64>,
+    String,
+    String,
+    i64,
+);
 
 type NotificationRow = (String, i64, String, Option<i64>, i64);
 
@@ -43,6 +54,8 @@ fn map_ui(row: UiRow) -> UiPreferences {
         ptt_release_ms,
         vad_threshold,
         accent_color,
+        dm_privacy,
+        friend_request_privacy,
         updated_at,
     ) = row;
     UiPreferences {
@@ -53,8 +66,29 @@ fn map_ui(row: UiRow) -> UiPreferences {
         ptt_release_ms: u16::try_from(ptt_release_ms).unwrap_or(DEFAULT_PTT_RELEASE_MS),
         vad_threshold,
         accent_color: accent_color.and_then(|value| u32::try_from(value).ok()),
+        dm_privacy: DmPrivacy::parse(&dm_privacy).unwrap_or_default(),
+        friend_request_privacy: FriendRequestPrivacy::parse(&friend_request_privacy)
+            .unwrap_or_default(),
         updated_at: Some(updated_at),
     }
+}
+
+pub async fn privacy(
+    pool: &SqlitePool,
+    user_id: UserId,
+) -> sqlx::Result<(DmPrivacy, FriendRequestPrivacy)> {
+    let row = sqlx::query_as::<_, (String, String)>(
+        "SELECT dm_privacy, friend_request_privacy FROM user_ui_preferences WHERE user_id = ?",
+    )
+    .bind(user_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map_or_else(Default::default, |(dm, friend)| {
+        (
+            DmPrivacy::parse(&dm).unwrap_or_default(),
+            FriendRequestPrivacy::parse(&friend).unwrap_or_default(),
+        )
+    }))
 }
 
 fn map_notification(row: NotificationRow) -> Option<NotificationSetting> {
@@ -77,7 +111,8 @@ fn map_notification(row: NotificationRow) -> Option<NotificationSetting> {
 
 pub async fn ui(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<UiPreferences> {
     let row = sqlx::query_as::<_, UiRow>(
-        "SELECT theme, font_scale, ptt_enabled, ptt_key, ptt_release_ms, vad_threshold, accent_color, updated_at
+        "SELECT theme, font_scale, ptt_enabled, ptt_key, ptt_release_ms, vad_threshold, accent_color,
+                dm_privacy, friend_request_privacy, updated_at
          FROM user_ui_preferences WHERE user_id = ?",
     )
     .bind(user_id.as_u64() as i64)
@@ -132,8 +167,9 @@ pub async fn update(
     if let Some(ui) = update.ui {
         sqlx::query(
             "INSERT INTO user_ui_preferences
-                 (user_id, theme, font_scale, ptt_enabled, ptt_key, ptt_release_ms, vad_threshold, accent_color, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 (user_id, theme, font_scale, ptt_enabled, ptt_key, ptt_release_ms, vad_threshold, accent_color,
+                  dm_privacy, friend_request_privacy, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (user_id) DO UPDATE SET
                  theme = excluded.theme,
                  font_scale = excluded.font_scale,
@@ -142,6 +178,8 @@ pub async fn update(
                  ptt_release_ms = excluded.ptt_release_ms,
                  vad_threshold = excluded.vad_threshold,
                  accent_color = excluded.accent_color,
+                 dm_privacy = excluded.dm_privacy,
+                 friend_request_privacy = excluded.friend_request_privacy,
                  updated_at = excluded.updated_at",
         )
         .bind(id)
@@ -152,6 +190,8 @@ pub async fn update(
         .bind(i64::from(ui.ptt_release_ms))
         .bind(ui.vad_threshold)
         .bind(ui.accent_color.map(i64::from))
+        .bind(ui.dm_privacy.as_str())
+        .bind(ui.friend_request_privacy.as_str())
         .bind(update.now)
         .execute(&mut *tx)
         .await?;

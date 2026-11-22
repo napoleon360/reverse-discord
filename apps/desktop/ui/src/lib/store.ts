@@ -51,9 +51,11 @@ import type {
   Role,
   ThemeName,
   RoleSpec,
+  SearchFilters,
   SearchHit,
   SearchSort,
   SessionInfo,
+  ThreadInfo,
   TotpEnabled,
   TotpSetup,
   UploadTarget,
@@ -80,6 +82,7 @@ import type { GatewayStatus } from "./gateway";
 import { lockedChannelIds } from "./channelAccess";
 import { PENDING_INVITE_KEY, inviteCodeFrom, invitePathCode, isInviteCode } from "./invites";
 import { messagePathTarget } from "./messageLinks";
+import { relayDispatch } from "./panels";
 import { holdSlowmode } from "./slowmode";
 import { customToken, findCustom, usableEmojis } from "./emoji";
 import { plainExcerpt, readableText, tokenizeEmojis, tokenizeMentions } from "./markdown";
@@ -298,6 +301,8 @@ export type SearchState = {
   loading: boolean;
   total: number;
   hits: SearchHit[];
+  filters?: SearchFilters;
+  label?: string;
 };
 
 export type DmSearchState = {
@@ -1645,6 +1650,7 @@ function readRole(payload: Record<string, unknown>): Role | null {
     position: count(payload.position),
     color: count(payload.color),
     hoist: payload.hoist === true,
+    mentionable: payload.mentionable !== false,
   };
 }
 
@@ -1679,7 +1685,14 @@ function readDmChannel(entry: unknown): DmChannel | null {
       recipients.push(user);
     }
   }
-  return { id, is_group: payload.is_group === true, name: text(payload.name), recipients };
+  return {
+    id,
+    is_group: payload.is_group === true,
+    name: text(payload.name),
+    recipients,
+    owner_id: text(payload.owner_id),
+    icon_url: text(payload.icon_url),
+  };
 }
 
 function count(value: unknown): number {
@@ -1808,6 +1821,8 @@ function readMessage(payload: Record<string, unknown>): Message | null {
     poll: readPoll(payload.poll),
     embeds: embedsOf(payload.embeds),
     embeds_suppressed: payload.embeds_suppressed === true,
+    thread_id: text(payload.thread_id) ?? undefined,
+    thread: (record(payload.thread) as ThreadInfo | null) ?? undefined,
   };
 }
 
@@ -3792,7 +3807,7 @@ function mentionsViewer(state: AppState, message: Message, guildId: Id | null): 
 
 function applyMessageCreate(payload: Record<string, unknown>): void {
   const message = readMessage(payload);
-  if (message === null) {
+  if (message === null || message.thread_id !== undefined) {
     return;
   }
   const guildId = text(payload.guild_id);
@@ -4389,7 +4404,30 @@ function applyDispatch(event: string, data: unknown): void {
   const payload = data as Record<string, unknown>;
   const id = text(payload.id);
   trackChannelIndex(event, payload);
-  if (event === "READY") {
+  relayDispatch(event, payload);
+  if (event === "THREAD_CREATE" || event === "THREAD_UPDATE") {
+    const starter = text(payload.starter_message_id);
+    if (starter !== null) {
+      app.update((state) =>
+        patchMessage(state, starter, (message) => ({ ...message, thread: payload as ThreadInfo })),
+      );
+    }
+  } else if (event === "DM_UPDATE") {
+    const channel = readDmChannel(payload);
+    if (channel !== null) {
+      app.update((state) => ({
+        ...state,
+        dms: state.dms.some((entry) => entry.id === channel.id)
+          ? state.dms.map((entry) => (entry.id === channel.id ? channel : entry))
+          : [channel, ...state.dms],
+      }));
+    }
+  } else if (event === "DM_DELETE") {
+    if (get(app).activeDmId === id) {
+      showFriends();
+    }
+    app.update((state) => ({ ...state, dms: state.dms.filter((entry) => entry.id !== id) }));
+  } else if (event === "READY") {
     applyReady(payload);
     restoreVoice();
     void run(loadSocial);
@@ -6218,20 +6256,25 @@ export function closePins(): void {
   app.update((state) => ({ ...state, pinsOpen: false, pins: [] }));
 }
 
-export async function runSearch(query: string, sort: SearchSort): Promise<void> {
+export async function runSearch(
+  query: string,
+  sort: SearchSort,
+  filters: SearchFilters = get(app).search.filters ?? {},
+  label = get(app).search.label,
+): Promise<void> {
   const guildId = get(app).activeGuildId;
   const trimmed = query.trim();
-  if (guildId === null || trimmed === "") {
+  if (guildId === null || (trimmed === "" && Object.keys(filters).length === 0)) {
     return;
   }
   searchEpoch += 1;
   const epoch = searchEpoch;
   app.update((state) => ({
     ...state,
-    search: { open: true, query: trimmed, sort, loading: true, total: 0, hits: [] },
+    search: { open: true, query: trimmed, sort, loading: true, total: 0, hits: [], filters, label },
   }));
   const results = await run(() =>
-    api.searchMessages(guildId, { query: trimmed, sort, limit: SEARCH_PAGE, offset: 0 }),
+    api.searchMessages(guildId, { query: trimmed, sort, limit: SEARCH_PAGE, offset: 0, filters }),
   );
   if (epoch !== searchEpoch) {
     return;
@@ -6260,6 +6303,7 @@ export async function searchMore(): Promise<void> {
       sort: search.sort,
       limit: SEARCH_PAGE,
       offset: search.hits.length,
+      filters: search.filters,
     }),
   );
   if (epoch !== searchEpoch) {

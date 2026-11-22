@@ -5,6 +5,7 @@ import { uiIntent } from "./contextMenu";
 import type { MenuAction, MenuItem, MenuTarget, MenuView, UiIntent } from "./contextMenu";
 import type { IconName } from "./icons";
 import { messageLink } from "./messageLinks";
+import { threadPanel } from "./panels";
 import {
   ADD_REACTIONS,
   MANAGE_CHANNELS,
@@ -449,6 +450,20 @@ function guildMessageItems(messageId: Id): MenuItem[] {
     items.push(
       action("pin", message.pinned === true ? "Désépingler" : "Épingler", "pin", () =>
         void togglePin(messageId),
+      ),
+    );
+  }
+  const thread = message.thread;
+  if (thread !== undefined) {
+    items.push(
+      action("thread", "Ouvrir le fil", "thread", () =>
+        threadPanel.set({ channelId: message.channel_id, threadId: thread.id, starterId: null }),
+      ),
+    );
+  } else if (active && grants(granted, SEND_MESSAGES)) {
+    items.push(
+      action("thread", "Créer un fil", "thread", () =>
+        threadPanel.set({ channelId: message.channel_id, threadId: null, starterId: messageId }),
       ),
     );
   }

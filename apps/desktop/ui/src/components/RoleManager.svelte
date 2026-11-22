@@ -27,6 +27,7 @@
     name: string;
     colorHex: string;
     hoist: boolean;
+    mentionable: boolean;
     position: number;
     permissions: number;
   };
@@ -61,7 +62,14 @@
   const everyoneSelected = $derived(selectedRole !== null && isEveryoneRole(selectedRole));
 
   function emptyDraft(): Draft {
-    return { name: "", colorHex: DEFAULT_COLOR, hoist: false, position: 0, permissions: 0 };
+    return {
+      name: "",
+      colorHex: DEFAULT_COLOR,
+      hoist: false,
+      mentionable: true,
+      position: 0,
+      permissions: 0,
+    };
   }
 
   function roleLabel(role: Role): string {
@@ -74,6 +82,7 @@
       name: role.name,
       colorHex: role.color > 0 ? colorToHex(role.color) : DEFAULT_COLOR,
       hoist: role.hoist,
+      mentionable: role.mentionable !== false,
       position: role.position,
       permissions: role.permissions,
     };
@@ -110,6 +119,7 @@
           name,
           color: hexToColor(draft.colorHex),
           hoist: draft.hoist,
+          mentionable: draft.mentionable,
           position: boundedPosition(),
           permissions: draft.permissions,
         };
@@ -232,6 +242,15 @@
               <span>
                 Afficher les membres de ce rôle séparément
                 <small>Les membres apparaissent sous un intitulé dédié dans la liste.</small>
+              </span>
+            </label>
+            <label class="check">
+              <input type="checkbox" data-testid="role-mentionable" bind:checked={draft.mentionable} />
+              <span>
+                Autoriser tout le monde à @mentionner ce rôle
+                <small>
+                  Décoché, seuls les membres autorisés à mentionner @everyone peuvent le mentionner.
+                </small>
               </span>
             </label>
             <p class="preview">

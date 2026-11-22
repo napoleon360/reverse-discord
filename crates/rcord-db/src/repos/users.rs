@@ -1,8 +1,10 @@
 use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::rest::User;
-use rcord_proto::social::UpdateProfileRequest;
+use rcord_proto::social::{MutualGuild, UpdateProfileRequest};
 use sqlx::SqlitePool;
+
+pub const MUTUAL_FRIENDS_MAX: i64 = 100;
 
 pub(crate) type UserRow = (
     i64,
@@ -209,6 +211,55 @@ pub async fn profile_visible(
     .fetch_optional(pool)
     .await?;
     Ok(row.is_some())
+}
+
+pub async fn mutual_guilds(
+    pool: &SqlitePool,
+    viewer: UserId,
+    target: UserId,
+) -> sqlx::Result<Vec<MutualGuild>> {
+    let rows = sqlx::query_as::<_, (i64, String, Option<String>)>(
+        "SELECT g.id, g.name, g.icon_path
+         FROM guilds g
+         JOIN guild_members a ON a.guild_id = g.id AND a.user_id = ?
+         JOIN guild_members b ON b.guild_id = g.id AND b.user_id = ?
+         ORDER BY g.name COLLATE NOCASE, g.id",
+    )
+    .bind(viewer.as_u64() as i64)
+    .bind(target.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, icon_url)| MutualGuild {
+            id: GuildId::from_u64(id as u64),
+            name,
+            icon_url,
+        })
+        .collect())
+}
+
+pub async fn mutual_friends(
+    pool: &SqlitePool,
+    viewer: UserId,
+    target: UserId,
+) -> sqlx::Result<Vec<User>> {
+    let rows = sqlx::query_as::<_, UserRow>(
+        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status
+         FROM relationships mine
+         JOIN relationships theirs
+           ON theirs.target_id = mine.target_id AND theirs.user_id = ? AND theirs.kind = 'friend'
+         JOIN users u ON u.id = mine.target_id
+         WHERE mine.user_id = ? AND mine.kind = 'friend' AND u.deleted_at IS NULL
+         ORDER BY u.username COLLATE NOCASE
+         LIMIT ?",
+    )
+    .bind(target.as_u64() as i64)
+    .bind(viewer.as_u64() as i64)
+    .bind(MUTUAL_FRIENDS_MAX)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(map_user).collect())
 }
 
 pub async fn authored_channels(

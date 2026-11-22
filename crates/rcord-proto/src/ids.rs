@@ -19,6 +19,8 @@ pub type RoleId = Snowflake;
 pub type InviteId = Snowflake;
 pub type AttachmentId = Snowflake;
 pub type SessionId = Snowflake;
+pub type ThreadId = Snowflake;
+pub type GuildEventId = Snowflake;
 
 impl Snowflake {
     pub const fn from_u64(value: u64) -> Self {

@@ -86,7 +86,7 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `GUILD_MEMBER_UPDATE` | guilde | état complet du membre : `guild_id`, `user_id`, `role_ids` (liste complète de ses rôles) et `communication_disabled_until` (secondes Unix, présent seulement pendant une exclusion temporaire) ; envoyé après une attribution ou un retrait de rôle, une exclusion ou sa levée |
 | `GUILD_BAN_ADD`, `GUILD_BAN_REMOVE` | membres qui ont `BAN_MEMBERS` | `guild_id`, `user` (profil complet du banni) |
 | `AUDIT_LOG_ENTRY_CREATE` | membres qui ont `VIEW_AUDIT_LOG` | l’entrée complète : `id`, `guild_id`, `actor_id`, `target_id`, `action_type`, `changes`, `reason`, `created_at` (voir `rest-api.md`, « Journal d’audit ») |
-| `GUILD_ROLE_CREATE`, `GUILD_ROLE_UPDATE` | guilde | `id`, `guild_id`, `name`, `permissions`, `position`, `color`, `hoist` |
+| `GUILD_ROLE_CREATE`, `GUILD_ROLE_UPDATE` | guilde | `id`, `guild_id`, `name`, `permissions`, `position`, `color`, `hoist` et, depuis J20, `mentionable` |
 | `GUILD_ROLE_DELETE` | guilde | `guild_id`, `role_id` |
 | `CHANNEL_CREATE`, `CHANNEL_UPDATE` | guilde | `id`, `guild_id`, `name`, `kind`, `parent_id`, `position` et, depuis J19, `topic`, `slowmode_secs`, `user_limit` ; `topic` y est toujours vide |
 | `CHANNEL_UPDATE` (J19, second envoi) | membres qui ont `VIEW_CHANNEL` dans le salon, seulement quand le salon a un sujet | le salon complet, `topic` compris |
@@ -98,7 +98,7 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `USER_SETTINGS_UPDATE` | toutes les connexions de l’utilisateur, et elles seules | état complet des réglages après un `PATCH /users/@me/settings` : `ui` et `notifications` (forme de `GET /users/@me/settings`) ; le client remplace ses réglages par cette charge |
 | `MESSAGE_CREATE` | membres qui voient le salon | le message complet : `id`, `channel_id`, `guild_id`, `author_id`, `content` (forme canonique), `reply_to`, `attachments` (avec leurs URL signées), `mentions` (utilisateurs), `mention_roles`, `mention_everyone`, `poll` (J13, seulement si le message porte un sondage), `embeds` (J18, seulement les aperçus de liens déjà en cache) |
 | `MESSAGE_UPDATE` | membres qui voient le salon | `id`, `channel_id`, `guild_id`, `content`, `mentions`, `mention_roles`, `mention_everyone` et, depuis J18, `edited`, `embeds` (liste complète, vide comprise), `embeds_suppressed` (seulement à `true`) |
-| `MESSAGE_DELETE` | membres qui voient le salon | `id`, `channel_id`, `guild_id` |
+| `MESSAGE_DELETE` | membres qui voient le salon | `id`, `channel_id`, `guild_id` et, depuis J20, `thread_id` pour un message de fil |
 | `MESSAGE_DELETE_BULK` | membres qui voient le salon ; destinataires pour un message privé | `ids` (messages supprimés), `channel_id`, `guild_id` ; émis par la suppression en masse, par la purge d’un bannissement et, depuis J9, par la purge des durées de conservation, un par salon touché (au plus 500 identifiants par événement). Pour des messages privés expirés, la charge est `{ ids, dm_id }` sans `channel_id` ni `guild_id`, envoyée aux destinataires de la conversation |
 | `TYPING_START` | membres qui voient le salon ; dans un message privé, les autres destinataires | `channel_id`, `guild_id` (`null` pour un message privé), `user_id` |
 | `MESSAGE_ACK` | toutes les connexions de l’utilisateur qui vient de marquer un salon ou un message privé comme lu | un état de lecture : `channel_id`, `guild_id`, `last_read_message_id`, `last_message_id`, `mention_count`, `unread_count` |
@@ -121,10 +121,18 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `POLL_VOTE_UPDATE` (J13) | salon (avec `VIEW_CHANNEL`) ou chaque destinataire du message privé | `message_id`, `guild_id`, `channel_id` (salon) ou `dm_id` (message privé, les deux autres à `null`), `user_id` (le votant), `answer_ids` (son nouveau choix, vide s’il retire son vote), `tallies` (`[{ answer_id, votes }]` pour toutes les réponses), `voters` ; le client met à jour les compteurs et, si `user_id` est le sien, `me_voted` |
 | `BOOKMARK_CREATE` (J13) | les connexions de l’utilisateur | le signet complet, forme de `POST /users/@me/bookmarks` |
 | `BOOKMARK_DELETE` (J13) | les connexions de l’utilisateur | `id`, `message_id`, `attachment_id` |
+| `THREAD_CREATE`, `THREAD_UPDATE` (J20) | membres qui voient le salon du fil | le fil complet : `id`, `guild_id`, `parent_channel_id`, `starter_message_id`, `creator_id`, `name`, `archived`, `message_count`, `last_message_id`, `created_at` ; `THREAD_UPDATE` suit un renommage, un archivage et chaque message envoyé ou supprimé dans le fil |
+| `GUILD_EVENT_CREATE`, `GUILD_EVENT_UPDATE` (J20) | guilde | l’événement complet (forme de `GET /guilds/{id}/events`), `interested` toujours à `false` : le client garde sa propre marque |
+| `GUILD_EVENT_DELETE` (J20) | guilde | `guild_id`, `id` |
+| `GUILD_EVENT_USER_ADD`, `GUILD_EVENT_USER_REMOVE` (J20) | guilde | `guild_id`, `event_id`, `user_id`, `interested_count` |
+| `DM_UPDATE` (J20) | chaque destinataire du groupe, nouveau membre compris | la conversation complète : `id`, `is_group`, `name`, `recipients`, `owner_id`, `icon_url` |
+| `DM_DELETE` (J20) | le membre retiré du groupe ou qui vient de le quitter | `id` |
 | `VOICE_SIGNAL` | le pair visé | `guild_id` (`null` pour un appel privé), `channel_id`, `dm_id` (appel privé), `user_id` (émetteur), `kind`, puis `sdp` ou `candidate`, `sdp_mid`, `sdp_mline_index` |
 
 Précisions :
 
+- Depuis J20, `MESSAGE_CREATE` porte `thread_id` pour un message de fil : un client ne l’ajoute pas à l’historique du salon et ne compte ni non-lu ni mention. `DM_MESSAGE_CREATE` porte `owner_id` et `icon_url` dans `channel`. `READY` porte `dm_privacy` et `friend_request_privacy` dans `settings.ui`.
+- Les marques d’intérêt et le statut d’un événement de serveur qui change avec l’heure (début, fin) ne donnent lieu à aucun envoi : le client recalcule le statut à partir de `starts_at` et `ends_at`.
 - Un réordonnancement (`PATCH /guilds/{id}/channels`) émet un `CHANNEL_UPDATE` par salon réellement déplacé, dans l’ordre de la requête.
 - Depuis J19, le sujet d’un salon ne part jamais vers un membre qui ne voit pas ce salon : le `CHANNEL_UPDATE` de guilde porte un `topic` vide, et un second `CHANNEL_UPDATE`, limité aux membres qui ont `VIEW_CHANNEL`, porte le salon complet. Un client applique les deux dans l’ordre. Un membre qui gagne ensuite l’accès relit la liste des salons (l’interface le fait à chaque `CHANNEL_OVERWRITE_*` et `CHANNEL_PERMISSIONS_SYNC`).
 - `POST /guilds/{id}/ack` (J19) émet un `MESSAGE_ACK` par salon dont l’état de lecture a changé, vers toutes les connexions de l’appelant ; il n’existe pas d’événement d’acquittement de guilde.

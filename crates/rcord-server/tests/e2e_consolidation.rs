@@ -1223,7 +1223,8 @@ async fn the_everyone_role_is_a_real_protected_and_editable_role() {
             "permissions": bits(defaults),
             "position": 0,
             "color": 0,
-            "hoist": false
+            "hoist": false,
+            "mentionable": true
         }])
     );
     let (status, granted) = server.get(&permissions_path, &bob).await;

@@ -17,7 +17,8 @@
   } from "../lib/channelLayout";
   import type { DropSpot } from "../lib/channelLayout";
   import { avatarSource, initials } from "../lib/format";
-  import { MANAGE_CHANNELS, grants } from "../lib/permissions";
+  import { eventCounts, eventsModal } from "../lib/panels";
+  import { MANAGE_CHANNELS, MANAGE_GUILD, grants } from "../lib/permissions";
   import {
     app,
     arrangeChannels,
@@ -98,6 +99,17 @@
     return listed;
   });
   const canManage = $derived(grants(guildPermissions($app), MANAGE_CHANNELS));
+  const canEvents = $derived(grants(guildPermissions($app), MANAGE_GUILD));
+  const eventCount = $derived(guild === null ? 0 : ($eventCounts[guild.id] ?? 0));
+
+  $effect(() => {
+    const guildId = guild?.id;
+    if (guildId !== undefined) {
+      void import("../lib/guildEvents")
+        .then((loaded) => loaded.watchGuildEvents(guildId))
+        .catch(() => undefined);
+    }
+  });
   const guildMuted = $derived(guild !== null && scopeMuted($app, "guild", guild.id));
   const hideMuted = $derived(guild !== null && hiddenGuilds.includes(guild.id));
   const presences = $derived(Object.values($app.voiceStates));
@@ -169,6 +181,10 @@
       oncreate?.(null, "text");
     } else if (action === "create-category") {
       oncreate?.(null, "category");
+    } else if (action === "create-event") {
+      if (guild !== null) {
+        eventsModal.set({ guildId: guild.id, create: true });
+      }
     } else if (action === "notifications") {
       onnotifications?.();
     } else if (action === "privacy") {
@@ -671,6 +687,7 @@
             {@const GuildMenu = loaded.default}
             <GuildMenu
               {canManage}
+              {canEvents}
               owner={isGuildOwner($app)}
               {hideMuted}
               copied={idCopied}
@@ -680,6 +697,19 @@
         {/if}
       </div>
     </header>
+
+    {#if eventCount > 0}
+      <button
+        type="button"
+        class="events"
+        data-testid="guild-events-banner"
+        onclick={() => eventsModal.set({ guildId: guild.id, create: false })}
+      >
+        <Icon name="clock" size={16} />
+        <span>{eventCount} événement{eventCount > 1 ? "s" : ""}</span>
+        <Icon name="chevron-right" size={14} />
+      </button>
+    {/if}
 
     <div class="scroller">
       {#if canManage}
@@ -957,6 +987,29 @@
     letter-spacing: -0.01em;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .events {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 8px 0;
+    padding: 7px 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-accent-soft);
+    color: var(--text-strong);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+  .events span {
+    flex: 1;
+    min-width: 0;
+  }
+  .events:hover {
+    border-color: var(--brand);
   }
   .scroller {
     display: flex;

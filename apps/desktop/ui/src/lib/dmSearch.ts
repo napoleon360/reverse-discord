@@ -1,11 +1,27 @@
 import { get } from "svelte/store";
 import * as api from "./api";
-import type { Id, SearchSort } from "./api";
+import type { Id, SearchFilters, SearchSort } from "./api";
+import { displayName } from "./format";
+import { filtersOf, parseTyped } from "./searchTokens";
 import { app, closedDmSearch, run } from "./store";
 
 const PAGE = 25;
 
 let epoch = 0;
+
+function criteria(query: string, dmId: Id | null): { text: string; filters: SearchFilters } {
+  const state = get(app);
+  const people = state.dms
+    .filter((dm) => dmId === null || dm.id === dmId)
+    .flatMap((dm) => dm.recipients);
+  const members = new Map(
+    people.map((user) => [user.id, { id: user.id, username: user.username, name: displayName(user) }]),
+  );
+  const parsed = parseTyped(query, { members: [...members.values()], channels: [], now: Date.now() });
+  const filters: SearchFilters = filtersOf(parsed.tokens);
+  delete filters.channel_id;
+  return { text: parsed.text, filters };
+}
 
 export async function runDmSearch(query: string, sort: SearchSort, dmId: Id | null): Promise<void> {
   const trimmed = query.trim();
@@ -20,8 +36,9 @@ export async function runDmSearch(query: string, sort: SearchSort, dmId: Id | nu
     dmPins: [],
     dmSearch: { open: true, query: trimmed, sort, loading: true, total: 0, hits: [], dmId },
   }));
+  const { text, filters } = criteria(trimmed, dmId);
   const results = await run(() =>
-    api.searchDmMessages({ query: trimmed, sort, dmId, limit: PAGE, offset: 0 }),
+    api.searchDmMessages({ query: text, sort, dmId, limit: PAGE, offset: 0, filters }),
   );
   if (current !== epoch || !get(app).dmSearch.open) {
     return;
@@ -51,13 +68,15 @@ export async function dmSearchMore(): Promise<void> {
   }
   const current = epoch;
   app.update((state) => ({ ...state, dmSearch: { ...state.dmSearch, loading: true } }));
+  const { text, filters } = criteria(dmSearch.query, dmSearch.dmId);
   const results = await run(() =>
     api.searchDmMessages({
-      query: dmSearch.query,
+      query: text,
       sort: dmSearch.sort,
       dmId: dmSearch.dmId,
       limit: PAGE,
       offset: dmSearch.hits.length,
+      filters,
     }),
   );
   if (current !== epoch || !get(app).dmSearch.open) {

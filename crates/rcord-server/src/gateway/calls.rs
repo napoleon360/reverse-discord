@@ -74,6 +74,32 @@ pub fn decline(state: &AppState, dm_id: ChannelId, user_id: UserId) -> Option<Dm
     }
 }
 
+pub fn resync(state: &AppState, dm_id: ChannelId, recipients: &[UserId], departed: Option<UserId>) {
+    if let Some(user_id) = departed {
+        let inside = state
+            .voice
+            .get(user_id)
+            .is_some_and(|current| current.dm_id() == Some(dm_id));
+        if inside {
+            voice_state::leave(state, user_id);
+        }
+    }
+    if !state.voice.reseat(dm_id, recipients) {
+        return;
+    }
+    if let Some(user_id) = departed {
+        let _ = state.events.send(GatewayEvent::user(
+            user_id,
+            CALL_ENDED,
+            GatewayEvent::payload(&CallEndedEvent {
+                dm_id,
+                reason: CallEndReason::Left,
+            }),
+        ));
+    }
+    refresh(state, dm_id);
+}
+
 pub fn sever(state: &AppState, left: UserId, right: UserId) {
     for (dm_id, evicted) in state.voice.sever(left, right) {
         finish(state, dm_id, &evicted, CallEndReason::Blocked);

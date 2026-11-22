@@ -7,7 +7,7 @@ use sqlx::{Executor, Sqlite, SqlitePool};
 
 pub const MAX_ROLES_PER_GUILD: i64 = 250;
 
-type RoleRow = (i64, i64, String, i64, i32, i64, i32);
+type RoleRow = (i64, i64, String, i64, i32, i64, i32, i32);
 type OverwriteRow = (i64, i64, String, i64, i64);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,7 +19,7 @@ pub struct MemberAccess {
 }
 
 fn map_role(row: RoleRow) -> Role {
-    let (id, guild_id, name, permissions, position, color, hoist) = row;
+    let (id, guild_id, name, permissions, position, color, hoist, mentionable) = row;
     Role {
         id: RoleId::from_u64(id as u64),
         guild_id: GuildId::from_u64(guild_id as u64),
@@ -28,6 +28,7 @@ fn map_role(row: RoleRow) -> Role {
         position,
         color: u32::try_from(color).unwrap_or(0),
         hoist: hoist != 0,
+        mentionable: mentionable != 0,
     }
 }
 
@@ -123,7 +124,7 @@ pub fn effective_permissions(
 
 pub async fn list(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Vec<Role>> {
     let rows = sqlx::query_as::<_, RoleRow>(
-        "SELECT id, guild_id, name, permissions, position, color, hoist FROM roles
+        "SELECT id, guild_id, name, permissions, position, color, hoist, mentionable FROM roles
          WHERE guild_id = ?
          ORDER BY (id = guild_id), position DESC, id",
     )
@@ -139,7 +140,7 @@ pub async fn get(
     role_id: RoleId,
 ) -> sqlx::Result<Option<Role>> {
     let row = sqlx::query_as::<_, RoleRow>(
-        "SELECT id, guild_id, name, permissions, position, color, hoist FROM roles
+        "SELECT id, guild_id, name, permissions, position, color, hoist, mentionable FROM roles
          WHERE id = ? AND guild_id = ?",
     )
     .bind(role_id.as_u64() as i64)
@@ -162,8 +163,8 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     sqlx::query(
-        "INSERT INTO roles (id, guild_id, name, permissions, position, color, hoist)
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO roles (id, guild_id, name, permissions, position, color, hoist, mentionable)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(role.id.as_u64() as i64)
     .bind(role.guild_id.as_u64() as i64)
@@ -172,6 +173,7 @@ where
     .bind(role.position)
     .bind(i64::from(role.color))
     .bind(role.hoist)
+    .bind(role.mentionable)
     .execute(executor)
     .await?;
     Ok(())
@@ -183,7 +185,7 @@ pub async fn insert(pool: &SqlitePool, role: &Role) -> sqlx::Result<()> {
 
 pub async fn update(pool: &SqlitePool, role: &Role) -> sqlx::Result<bool> {
     let updated = sqlx::query(
-        "UPDATE roles SET name = ?, permissions = ?, position = ?, color = ?, hoist = ?
+        "UPDATE roles SET name = ?, permissions = ?, position = ?, color = ?, hoist = ?, mentionable = ?
          WHERE id = ? AND guild_id = ?",
     )
     .bind(&role.name)
@@ -191,6 +193,7 @@ pub async fn update(pool: &SqlitePool, role: &Role) -> sqlx::Result<bool> {
     .bind(role.position)
     .bind(i64::from(role.color))
     .bind(role.hoist)
+    .bind(role.mentionable)
     .bind(role.id.as_u64() as i64)
     .bind(role.guild_id.as_u64() as i64)
     .execute(pool)

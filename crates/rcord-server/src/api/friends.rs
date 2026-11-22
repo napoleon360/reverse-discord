@@ -8,7 +8,7 @@ use axum::extract::{Path, State};
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use rcord_db::repos::friends::{self, RequestOutcome};
-use rcord_db::repos::users;
+use rcord_db::repos::{guilds, preferences, users};
 use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::ids::UserId;
 use rcord_proto::rest::User;
@@ -111,6 +111,16 @@ pub async fn request(
         ));
     }
     let me = known_user(&state, user.id).await?;
+    if friends::kind(&state.db.pool, user.id, target.id)
+        .await?
+        .is_none()
+    {
+        let (_, admitted) = preferences::privacy(&state.db.pool, target.id).await?;
+        let shares_guild = guilds::share_guild(&state.db.pool, user.id, target.id).await?;
+        if !admitted.admits(shares_guild) {
+            return Err(AppError::Forbidden);
+        }
+    }
     let kind = match friends::request(&state.db.pool, user.id, target.id).await? {
         RequestOutcome::Requested => {
             notify(&state, user.id, &target, Some(RelationshipKind::PendingOut));

@@ -1,16 +1,56 @@
 use super::dms;
 use super::id_list;
 use super::messages::map_message;
+use super::reactions::Board;
 use rcord_proto::ids::{ChannelId, UserId};
 use rcord_proto::rest::Message;
-use rcord_proto::social::{DmMessage, SearchSort};
-use sqlx::SqlitePool;
+use rcord_proto::social::{DmMessage, SearchFilters, SearchHas, SearchSort};
+use sqlx::query::QueryAs;
+use sqlx::sqlite::SqliteArguments;
+use sqlx::{Sqlite, SqlitePool};
 
 const MAX_TERMS: usize = 16;
 const MAX_TERM_CHARS: usize = 64;
 pub const DM_SCOPE_TERMS: usize = 64;
 
-type HitRow = (i64, i64, i64, String, i32, Option<i64>, i32, i32, i32, f64);
+type HitRow = (
+    i64,
+    i64,
+    i64,
+    String,
+    i32,
+    Option<i64>,
+    i32,
+    i32,
+    i32,
+    Option<i64>,
+    f64,
+);
+type DmHitRow = (i64, i64, i64, String, i32, Option<i64>, i32, i32, i32, f64);
+
+const MESSAGE_FIELDS: &str =
+    "m.id, m.channel_id, m.author_id, m.content, m.edited, m.reply_to, m.pinned,
+            m.mention_everyone, m.embeds_suppressed, m.thread_id";
+const DM_MESSAGE_FIELDS: &str =
+    "m.id, m.dm_id, m.author_id, m.content, m.edited, m.reply_to_id, m.pinned,
+            m.mention_everyone, m.embeds_suppressed";
+const INDEXED_MESSAGES: &str = "FROM messages_fts
+     JOIN messages m ON m.id = messages_fts.rowid
+     WHERE messages_fts MATCH ?
+       AND m.deleted = 0
+       AND m.channel_id IN (SELECT value FROM json_each(?))";
+const LISTED_MESSAGES: &str = "FROM messages m
+     WHERE m.deleted = 0
+       AND m.channel_id IN (SELECT value FROM json_each(?))";
+const INDEXED_DM_MESSAGES: &str = "FROM dm_messages_fts
+     JOIN dm_messages m ON m.id = dm_messages_fts.rowid
+     WHERE dm_messages_fts MATCH ?
+       AND m.deleted = 0
+       AND m.dm_id IN (SELECT dm_id FROM dm_recipients WHERE user_id = ?)";
+const LISTED_DM_MESSAGES: &str = "FROM dm_messages m
+     WHERE m.deleted = 0
+       AND m.dm_id IN (SELECT value FROM json_each(?))
+       AND m.dm_id IN (SELECT dm_id FROM dm_recipients WHERE user_id = ?)";
 
 #[derive(Clone, Debug)]
 pub struct SearchPage {
@@ -22,6 +62,99 @@ pub struct SearchPage {
 pub struct DmSearchPage {
     pub total: i64,
     pub hits: Vec<(DmMessage, f64)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Paging {
+    pub sort: SearchSort,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Narrowing {
+    pub author_id: Option<i64>,
+    pub before: Option<i64>,
+    pub after: Option<i64>,
+    pub has: Option<SearchHas>,
+}
+
+fn bound(id: rcord_proto::Snowflake) -> i64 {
+    i64::try_from(id.as_u64()).unwrap_or(i64::MAX)
+}
+
+const fn has_clause(has: SearchHas, board: Board) -> &'static str {
+    match (has, board) {
+        (SearchHas::File, Board::Channel) => {
+            " AND EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id)"
+        }
+        (SearchHas::File, Board::Dm) => {
+            " AND EXISTS (SELECT 1 FROM attachments a WHERE a.dm_message_id = m.id)"
+        }
+        (SearchHas::Image, Board::Channel) => {
+            " AND EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.content_type LIKE 'image/%')"
+        }
+        (SearchHas::Image, Board::Dm) => {
+            " AND EXISTS (SELECT 1 FROM attachments a WHERE a.dm_message_id = m.id AND a.content_type LIKE 'image/%')"
+        }
+        (SearchHas::Link, _) => {
+            " AND (m.content LIKE '%http://%' OR m.content LIKE '%https://%')"
+        }
+        (SearchHas::Embed, _) => " AND m.embeds_suppressed = 0 AND m.content LIKE '%https://%'",
+    }
+}
+
+impl Narrowing {
+    pub fn of(filters: &SearchFilters) -> Self {
+        Self {
+            author_id: filters.author_id.map(bound),
+            before: filters.before_id().map(bound),
+            after: filters.after_id().map(bound),
+            has: filters.has,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.author_id.is_none()
+            && self.before.is_none()
+            && self.after.is_none()
+            && self.has.is_none()
+    }
+
+    fn clause(&self, board: Board) -> String {
+        let mut clause = String::new();
+        if self.author_id.is_some() {
+            clause.push_str(" AND m.author_id = ?");
+        }
+        if self.before.is_some() {
+            clause.push_str(" AND m.id < ?");
+        }
+        if self.after.is_some() {
+            clause.push_str(" AND m.id > ?");
+        }
+        if let Some(has) = self.has {
+            clause.push_str(has_clause(has, board));
+        }
+        clause
+    }
+
+    fn bind<'q, O>(
+        &self,
+        query: QueryAs<'q, Sqlite, O, SqliteArguments<'q>>,
+    ) -> QueryAs<'q, Sqlite, O, SqliteArguments<'q>> {
+        [self.author_id, self.before, self.after]
+            .into_iter()
+            .flatten()
+            .fold(query, |query, value| query.bind(value))
+    }
+}
+
+fn score(relevance: f64) -> f64 {
+    if relevance == 0.0 {
+        0.0
+    } else {
+        -relevance
+    }
 }
 
 pub fn match_expression(raw: &str) -> Option<String> {
@@ -41,74 +174,71 @@ pub fn match_expression(raw: &str) -> Option<String> {
     }
 }
 
-const COUNT_STATEMENT: &str = "SELECT COUNT(*)
-     FROM messages_fts
-     JOIN messages m ON m.id = messages_fts.rowid
-     WHERE messages_fts MATCH ?
-       AND m.deleted = 0
-       AND m.channel_id IN (SELECT value FROM json_each(?))";
-
-const RELEVANCE_STATEMENT: &str =
-    "SELECT m.id, m.channel_id, m.author_id, m.content, m.edited, m.reply_to, m.pinned,
-            m.mention_everyone, m.embeds_suppressed, bm25(messages_fts) AS relevance
-     FROM messages_fts
-     JOIN messages m ON m.id = messages_fts.rowid
-     WHERE messages_fts MATCH ?
-       AND m.deleted = 0
-       AND m.channel_id IN (SELECT value FROM json_each(?))
-     ORDER BY relevance, m.id DESC
-     LIMIT ? OFFSET ?";
-
-const DATE_STATEMENT: &str =
-    "SELECT m.id, m.channel_id, m.author_id, m.content, m.edited, m.reply_to, m.pinned,
-            m.mention_everyone, m.embeds_suppressed, bm25(messages_fts) AS relevance
-     FROM messages_fts
-     JOIN messages m ON m.id = messages_fts.rowid
-     WHERE messages_fts MATCH ?
-       AND m.deleted = 0
-       AND m.channel_id IN (SELECT value FROM json_each(?))
-     ORDER BY messages_fts.rowid DESC
-     LIMIT ? OFFSET ?";
-
-async fn total(pool: &SqlitePool, expression: &str, channels: &str) -> sqlx::Result<i64> {
-    let (total,) = sqlx::query_as::<_, (i64,)>(COUNT_STATEMENT)
-        .bind(expression)
-        .bind(channels)
-        .fetch_one(pool)
-        .await?;
+async fn total(
+    pool: &SqlitePool,
+    expression: Option<&str>,
+    channels: &str,
+    narrowing: &Narrowing,
+) -> sqlx::Result<i64> {
+    let source = if expression.is_some() {
+        INDEXED_MESSAGES
+    } else {
+        LISTED_MESSAGES
+    };
+    let statement = format!(
+        "SELECT COUNT(*) {source}{}",
+        narrowing.clause(Board::Channel)
+    );
+    let mut query = sqlx::query_as::<_, (i64,)>(&statement);
+    if let Some(expression) = expression {
+        query = query.bind(expression);
+    }
+    let (total,) = narrowing.bind(query.bind(channels)).fetch_one(pool).await?;
     Ok(total)
 }
 
 async fn page(
     pool: &SqlitePool,
-    expression: &str,
+    expression: Option<&str>,
     channels: &str,
-    sort: SearchSort,
-    limit: i64,
-    offset: i64,
+    narrowing: &Narrowing,
+    paging: Paging,
 ) -> sqlx::Result<Vec<HitRow>> {
-    let statement = match sort {
-        SearchSort::Relevance => RELEVANCE_STATEMENT,
-        SearchSort::Date => DATE_STATEMENT,
+    let narrowed = narrowing.clause(Board::Channel);
+    let statement = match (expression, paging.sort) {
+        (Some(_), SearchSort::Relevance) => format!(
+            "SELECT {MESSAGE_FIELDS}, bm25(messages_fts) AS relevance {INDEXED_MESSAGES}{narrowed}
+             ORDER BY relevance, m.id DESC LIMIT ? OFFSET ?"
+        ),
+        (Some(_), SearchSort::Date) => format!(
+            "SELECT {MESSAGE_FIELDS}, bm25(messages_fts) AS relevance {INDEXED_MESSAGES}{narrowed}
+             ORDER BY messages_fts.rowid DESC LIMIT ? OFFSET ?"
+        ),
+        (None, _) => format!(
+            "SELECT {MESSAGE_FIELDS}, 0.0 AS relevance {LISTED_MESSAGES}{narrowed}
+             ORDER BY m.id DESC LIMIT ? OFFSET ?"
+        ),
     };
-    sqlx::query_as::<_, HitRow>(statement)
-        .bind(expression)
-        .bind(channels)
-        .bind(limit)
-        .bind(offset)
+    let mut query = sqlx::query_as::<_, HitRow>(&statement);
+    if let Some(expression) = expression {
+        query = query.bind(expression);
+    }
+    narrowing
+        .bind(query.bind(channels))
+        .bind(paging.limit)
+        .bind(paging.offset)
         .fetch_all(pool)
         .await
 }
 
-pub async fn messages(
+pub async fn filtered_messages(
     pool: &SqlitePool,
-    expression: &str,
+    expression: Option<&str>,
     channel_ids: &[ChannelId],
-    sort: SearchSort,
-    limit: i64,
-    offset: i64,
+    narrowing: &Narrowing,
+    paging: Paging,
 ) -> sqlx::Result<SearchPage> {
-    if channel_ids.is_empty() {
+    if channel_ids.is_empty() || (expression.is_none() && narrowing.is_empty()) {
         return Ok(SearchPage {
             total: 0,
             hits: Vec::new(),
@@ -116,8 +246,8 @@ pub async fn messages(
     }
     let channels = id_list(channel_ids);
     let (total, rows) = tokio::try_join!(
-        total(pool, expression, &channels),
-        page(pool, expression, &channels, sort, limit, offset)
+        total(pool, expression, &channels, narrowing),
+        page(pool, expression, &channels, narrowing, paging)
     )?;
     let hits = rows
         .into_iter()
@@ -132,17 +262,40 @@ pub async fn messages(
                 pinned,
                 everyone,
                 suppressed,
+                thread_id,
                 relevance,
             )| {
                 let message = map_message((
                     id, channel_id, author_id, content, edited, reply_to, pinned, everyone,
-                    suppressed,
+                    suppressed, thread_id,
                 ));
-                (message, -relevance)
+                (message, score(relevance))
             },
         )
         .collect();
     Ok(SearchPage { total, hits })
+}
+
+pub async fn messages(
+    pool: &SqlitePool,
+    expression: &str,
+    channel_ids: &[ChannelId],
+    sort: SearchSort,
+    limit: i64,
+    offset: i64,
+) -> sqlx::Result<SearchPage> {
+    filtered_messages(
+        pool,
+        Some(expression),
+        channel_ids,
+        &Narrowing::default(),
+        Paging {
+            sort,
+            limit,
+            offset,
+        },
+    )
+    .await
 }
 
 pub fn dm_expression(terms: &str, scope: &[ChannelId]) -> String {
@@ -157,39 +310,43 @@ pub fn dm_expression(terms: &str, scope: &[ChannelId]) -> String {
     format!("{{content}} : ({terms}) AND {{dm_id}} : ({conversations})")
 }
 
-const DM_COUNT_STATEMENT: &str = "SELECT COUNT(*)
-     FROM dm_messages_fts
-     JOIN dm_messages m ON m.id = dm_messages_fts.rowid
-     WHERE dm_messages_fts MATCH ?
-       AND m.deleted = 0
-       AND m.dm_id IN (SELECT dm_id FROM dm_recipients WHERE user_id = ?)";
+struct DmScope<'a> {
+    user_id: UserId,
+    expression: Option<String>,
+    listed: String,
+    narrowing: &'a Narrowing,
+}
 
-const DM_RELEVANCE_STATEMENT: &str =
-    "SELECT m.id, m.dm_id, m.author_id, m.content, m.edited, m.reply_to_id, m.pinned,
-            m.mention_everyone, m.embeds_suppressed, bm25(dm_messages_fts, 1.0, 0.0) AS relevance
-     FROM dm_messages_fts
-     JOIN dm_messages m ON m.id = dm_messages_fts.rowid
-     WHERE dm_messages_fts MATCH ?
-       AND m.deleted = 0
-       AND m.dm_id IN (SELECT dm_id FROM dm_recipients WHERE user_id = ?)
-     ORDER BY relevance, m.id DESC
-     LIMIT ? OFFSET ?";
+impl DmScope<'_> {
+    const fn source(&self) -> &'static str {
+        if self.expression.is_some() {
+            INDEXED_DM_MESSAGES
+        } else {
+            LISTED_DM_MESSAGES
+        }
+    }
 
-const DM_DATE_STATEMENT: &str =
-    "SELECT m.id, m.dm_id, m.author_id, m.content, m.edited, m.reply_to_id, m.pinned,
-            m.mention_everyone, m.embeds_suppressed, bm25(dm_messages_fts, 1.0, 0.0) AS relevance
-     FROM dm_messages_fts
-     JOIN dm_messages m ON m.id = dm_messages_fts.rowid
-     WHERE dm_messages_fts MATCH ?
-       AND m.deleted = 0
-       AND m.dm_id IN (SELECT dm_id FROM dm_recipients WHERE user_id = ?)
-     ORDER BY dm_messages_fts.rowid DESC
-     LIMIT ? OFFSET ?";
+    fn bind<'q, O>(
+        &'q self,
+        query: QueryAs<'q, Sqlite, O, SqliteArguments<'q>>,
+    ) -> QueryAs<'q, Sqlite, O, SqliteArguments<'q>> {
+        let scoped = match &self.expression {
+            Some(expression) => query.bind(expression.as_str()),
+            None => query.bind(self.listed.as_str()),
+        };
+        self.narrowing
+            .bind(scoped.bind(self.user_id.as_u64() as i64))
+    }
+}
 
-async fn dm_total(pool: &SqlitePool, expression: &str, user_id: UserId) -> sqlx::Result<i64> {
-    let (total,) = sqlx::query_as::<_, (i64,)>(DM_COUNT_STATEMENT)
-        .bind(expression)
-        .bind(user_id.as_u64() as i64)
+async fn dm_total(pool: &SqlitePool, scope: &DmScope<'_>) -> sqlx::Result<i64> {
+    let statement = format!(
+        "SELECT COUNT(*) {}{}",
+        scope.source(),
+        scope.narrowing.clause(Board::Dm)
+    );
+    let (total,) = scope
+        .bind(sqlx::query_as::<_, (i64,)>(&statement))
         .fetch_one(pool)
         .await?;
     Ok(total)
@@ -197,45 +354,55 @@ async fn dm_total(pool: &SqlitePool, expression: &str, user_id: UserId) -> sqlx:
 
 async fn dm_page(
     pool: &SqlitePool,
-    expression: &str,
-    user_id: UserId,
-    sort: SearchSort,
-    limit: i64,
-    offset: i64,
-) -> sqlx::Result<Vec<HitRow>> {
-    let statement = match sort {
-        SearchSort::Relevance => DM_RELEVANCE_STATEMENT,
-        SearchSort::Date => DM_DATE_STATEMENT,
+    scope: &DmScope<'_>,
+    paging: Paging,
+) -> sqlx::Result<Vec<DmHitRow>> {
+    let narrowed = scope.narrowing.clause(Board::Dm);
+    let statement = match (&scope.expression, paging.sort) {
+        (Some(_), SearchSort::Relevance) => format!(
+            "SELECT {DM_MESSAGE_FIELDS}, bm25(dm_messages_fts, 1.0, 0.0) AS relevance
+             {INDEXED_DM_MESSAGES}{narrowed}
+             ORDER BY relevance, m.id DESC LIMIT ? OFFSET ?"
+        ),
+        (Some(_), SearchSort::Date) => format!(
+            "SELECT {DM_MESSAGE_FIELDS}, bm25(dm_messages_fts, 1.0, 0.0) AS relevance
+             {INDEXED_DM_MESSAGES}{narrowed}
+             ORDER BY dm_messages_fts.rowid DESC LIMIT ? OFFSET ?"
+        ),
+        (None, _) => format!(
+            "SELECT {DM_MESSAGE_FIELDS}, 0.0 AS relevance {LISTED_DM_MESSAGES}{narrowed}
+             ORDER BY m.id DESC LIMIT ? OFFSET ?"
+        ),
     };
-    sqlx::query_as::<_, HitRow>(statement)
-        .bind(expression)
-        .bind(user_id.as_u64() as i64)
-        .bind(limit)
-        .bind(offset)
+    scope
+        .bind(sqlx::query_as::<_, DmHitRow>(&statement))
+        .bind(paging.limit)
+        .bind(paging.offset)
         .fetch_all(pool)
         .await
 }
 
-pub async fn dm_messages(
+pub async fn filtered_dm_messages(
     pool: &SqlitePool,
-    terms: &str,
+    terms: Option<&str>,
     user_id: UserId,
     scope: &[ChannelId],
-    sort: SearchSort,
-    limit: i64,
-    offset: i64,
+    narrowing: &Narrowing,
+    paging: Paging,
 ) -> sqlx::Result<DmSearchPage> {
-    if scope.is_empty() {
+    if scope.is_empty() || (terms.is_none() && narrowing.is_empty()) {
         return Ok(DmSearchPage {
             total: 0,
             hits: Vec::new(),
         });
     }
-    let expression = dm_expression(terms, scope);
-    let (total, rows) = tokio::try_join!(
-        dm_total(pool, &expression, user_id),
-        dm_page(pool, &expression, user_id, sort, limit, offset)
-    )?;
+    let scoped = DmScope {
+        user_id,
+        expression: terms.map(|terms| dm_expression(terms, scope)),
+        listed: id_list(scope),
+        narrowing,
+    };
+    let (total, rows) = tokio::try_join!(dm_total(pool, &scoped), dm_page(pool, &scoped, paging))?;
     let hits = rows
         .into_iter()
         .map(
@@ -254,11 +421,35 @@ pub async fn dm_messages(
                 let message = dms::map_message((
                     id, dm_id, author_id, content, edited, reply_to, pinned, everyone, suppressed,
                 ));
-                (message, -relevance)
+                (message, score(relevance))
             },
         )
         .collect();
     Ok(DmSearchPage { total, hits })
+}
+
+pub async fn dm_messages(
+    pool: &SqlitePool,
+    terms: &str,
+    user_id: UserId,
+    scope: &[ChannelId],
+    sort: SearchSort,
+    limit: i64,
+    offset: i64,
+) -> sqlx::Result<DmSearchPage> {
+    filtered_dm_messages(
+        pool,
+        Some(terms),
+        user_id,
+        scope,
+        &Narrowing::default(),
+        Paging {
+            sort,
+            limit,
+            offset,
+        },
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -284,6 +475,44 @@ mod tests {
             .map(ChannelId::from_u64)
             .collect();
         assert!(dm_expression(&terms, &edge).ends_with("OR \"64\")"));
+    }
+
+    #[test]
+    fn filters_become_bound_clauses_in_a_fixed_order() {
+        let none = Narrowing::default();
+        assert!(none.is_empty());
+        assert_eq!(none.clause(Board::Channel), "");
+        let narrowed = Narrowing {
+            author_id: Some(7),
+            before: Some(90),
+            after: Some(10),
+            has: Some(SearchHas::Image),
+        };
+        assert!(!narrowed.is_empty());
+        let clause = narrowed.clause(Board::Channel);
+        assert!(clause.starts_with(" AND m.author_id = ? AND m.id < ? AND m.id > ? AND EXISTS"));
+        assert!(clause.contains("a.message_id = m.id"));
+        assert!(narrowed
+            .clause(Board::Dm)
+            .contains("a.dm_message_id = m.id"));
+        assert_eq!(clause.matches('?').count(), 3);
+        for has in SearchHas::ALL {
+            for board in [Board::Channel, Board::Dm] {
+                assert!(has_clause(has, board).starts_with(" AND "));
+                assert!(!has_clause(has, board).contains('?'));
+            }
+        }
+        let resolved = Narrowing::of(&SearchFilters {
+            author_id: Some(UserId::from_u64(7)),
+            before: Some(rcord_proto::Snowflake::from_u64(u64::MAX)),
+            after: None,
+            has: Some(SearchHas::Link),
+        });
+        assert_eq!(resolved.author_id, Some(7));
+        assert_eq!(resolved.before, Some(i64::MAX));
+        assert_eq!(resolved.after, None);
+        assert_eq!(score(0.0).to_bits(), 0.0_f64.to_bits());
+        assert_eq!(score(-2.5), 2.5);
     }
 
     #[test]

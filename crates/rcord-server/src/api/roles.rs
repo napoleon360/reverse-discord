@@ -162,6 +162,10 @@ fn merged_role(
             .hoist
             .or(current.map(|role| role.hoist))
             .unwrap_or_default(),
+        mentionable: spec
+            .mentionable
+            .or(current.map(|role| role.mentionable))
+            .unwrap_or(true),
     })
 }
 
@@ -181,6 +185,9 @@ fn everyone_spec_allowed(current: &Role, spec: &RoleSpec) -> bool {
     same_name
         && spec.color.is_none_or(|color| color == current.color)
         && spec.hoist.is_none_or(|hoist| hoist == current.hoist)
+        && spec
+            .mentionable
+            .is_none_or(|mentionable| mentionable == current.mentionable)
         && spec
             .position
             .is_none_or(|position| position == current.position)
@@ -656,6 +663,7 @@ mod tests {
             position,
             color: 0,
             hoist: false,
+            mentionable: true,
         }
     }
 
@@ -685,9 +693,26 @@ mod tests {
                 hoist: Some(true),
                 position: Some(3),
                 permissions: Some(Permissions::MANAGE_GUILD),
+                mentionable: None,
             },
         )
         .expect("valid role");
+        assert!(created.mentionable);
+        let closed = merged_role(
+            created.id,
+            GUILD,
+            Some(&created),
+            RoleSpec {
+                mentionable: Some(false),
+                ..RoleSpec::default()
+            },
+        )
+        .expect("closed role");
+        assert!(!closed.mentionable);
+        assert_eq!(closed.name, "Admins");
+        let kept = merged_role(closed.id, GUILD, Some(&closed), RoleSpec::default())
+            .expect("untouched role");
+        assert!(!kept.mentionable);
         assert_eq!(created.name, "Admins");
         assert_eq!(created.color, 0x00FF_0000);
         assert!(created.hoist);
@@ -804,6 +829,14 @@ mod tests {
                 hoist: Some(false),
                 position: Some(0),
                 permissions: Some(Permissions::empty()),
+                mentionable: Some(true),
+            }
+        ));
+        assert!(!everyone_spec_allowed(
+            &everyone,
+            &RoleSpec {
+                mentionable: Some(false),
+                ..RoleSpec::default()
             }
         ));
         for refused in [

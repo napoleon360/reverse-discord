@@ -9,6 +9,7 @@ pub mod embeds;
 pub mod emojis;
 pub mod export_stream;
 pub mod friends;
+pub mod guild_events;
 pub mod guilds;
 pub mod invites;
 mod mentions;
@@ -24,6 +25,7 @@ pub mod roles;
 pub mod search;
 pub mod security;
 pub mod sounds;
+pub mod threads;
 pub mod uploads;
 pub mod users;
 pub mod voice;
@@ -40,6 +42,8 @@ pub fn router() -> Router<AppState> {
         .route("/auth/logout", post(auth::logout))
         .route("/users/me", get(users::me).patch(users::update_me))
         .route("/users/{user_id}", get(users::get))
+        .route("/users/{user_id}/note", put(users::set_note))
+        .route("/users/{user_id}/mutuals", get(users::mutuals))
         .route("/guilds", get(guilds::list).post(guilds::create))
         .route(
             "/guilds/{guild_id}",

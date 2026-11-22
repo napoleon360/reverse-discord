@@ -121,6 +121,7 @@ async fn write_all(
         settings,
         bookmarks,
         poll_votes,
+        notes,
     } = head;
     out.raw("{\"format\":");
     out.value(&format)?;
@@ -152,6 +153,7 @@ async fn write_all(
     out.field("settings", &settings)?;
     out.field("bookmarks", &bookmarks)?;
     out.field("poll_votes", &poll_votes)?;
+    out.field("notes", &notes)?;
     out.raw("}");
     out.flush().await
 }

@@ -1,9 +1,10 @@
 use crate::embed::{is_false, Embed};
-use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, UserId};
+use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, ThreadId, UserId};
 use crate::patch::nullable;
 use crate::permissions::Permissions;
 use crate::poll::{CreatePollRequest, Poll};
 use crate::social::ReactionSummary;
+use crate::thread::Thread;
 use serde::{Deserialize, Serialize};
 
 pub const EVERYONE_ROLE_NAME: &str = "@everyone";
@@ -316,6 +317,10 @@ pub struct Message {
     pub embeds: Vec<Embed>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub embeds_suppressed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<Thread>,
 }
 
 impl Message {
@@ -341,6 +346,8 @@ impl Message {
             poll: None,
             embeds: Vec::new(),
             embeds_suppressed: false,
+            thread_id: None,
+            thread: None,
         }
     }
 }
@@ -463,6 +470,12 @@ pub struct Role {
     pub color: u32,
     #[serde(default)]
     pub hoist: bool,
+    #[serde(default = "mentionable_by_default")]
+    pub mentionable: bool,
+}
+
+pub fn mentionable_by_default() -> bool {
+    true
 }
 
 impl Role {
@@ -479,6 +492,7 @@ impl Role {
             position: 0,
             color: 0,
             hoist: false,
+            mentionable: true,
         }
     }
 

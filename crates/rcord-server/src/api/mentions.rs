@@ -79,6 +79,7 @@ impl Directory {
         let mut roles: Vec<(String, RoleId)> = listed
             .iter()
             .filter(|role| !role.is_everyone())
+            .filter(|role| allow_everyone || role.mentionable)
             .map(|role| (role.name.to_lowercase(), role.id))
             .filter(|(name, _)| !name.is_empty())
             .collect();
@@ -541,12 +542,40 @@ mod tests {
     }
 
     #[test]
+    fn roles_closed_to_mentions_only_answer_to_members_who_may_mention_everyone() {
+        let members = [User::named(ALICE, "Alice")];
+        let roles = [
+            Role {
+                mentionable: false,
+                ..role(MODERATORS, "Modérateurs")
+            },
+            role(CHEFS, "Chefs"),
+            Role::everyone(GUILD),
+        ];
+        let content = format!("@Modérateurs @Chefs <@&{MODERATORS}> <@&{CHEFS}>");
+        let member = resolve(&content, &Directory::new(&members, &roles, false));
+        assert_eq!(member.role_ids, [CHEFS]);
+        assert_eq!(
+            member.content,
+            format!("@Modérateurs <@&{CHEFS}> <@&{MODERATORS}> <@&{CHEFS}>")
+        );
+        let trusted = resolve(&content, &Directory::new(&members, &roles, true));
+        assert_eq!(trusted.role_ids, [MODERATORS, CHEFS]);
+        assert_eq!(
+            trusted.content,
+            format!("<@&{MODERATORS}> <@&{CHEFS}> <@&{MODERATORS}> <@&{CHEFS}>")
+        );
+    }
+
+    #[test]
     fn direct_messages_only_mention_their_recipients() {
         let channel = DmChannel {
             id: rcord_proto::ids::ChannelId::from_u64(5),
             is_group: true,
             name: None,
             recipients: vec![User::named(ALICE, "Alice"), User::named(BOB, "bob")],
+            owner_id: Some(ALICE),
+            icon_url: None,
         };
         let found = in_dm(&channel, "@alice @jean-luc.p @everyone <@11> <@12>");
         assert_eq!(found.content, "<@10> @jean-luc.p @everyone <@11> <@12>");
