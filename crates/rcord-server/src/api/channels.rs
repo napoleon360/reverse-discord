@@ -9,13 +9,17 @@ use crate::state::AppState;
 use crate::storage::local_fs;
 use axum::extract::{Path, State};
 use axum::Json;
-use rcord_db::repos::channels;
-use rcord_proto::gateway::{ChannelDeleteEvent, CHANNEL_DELETE, CHANNEL_UPDATE};
-use rcord_proto::ids::{ChannelId, GuildId};
+use rcord_db::repos::{channels, roles};
+use rcord_proto::gateway::{
+    ChannelDeleteEvent, ChannelPermissionsSyncEvent, CHANNEL_DELETE, CHANNEL_PERMISSIONS_SYNC,
+    CHANNEL_UPDATE,
+};
+use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{
     Channel, ChannelPlacement, ChannelType, CreateChannelRequest, UpdateChannelRequest,
-    CHANNEL_POSITION_MAX, CHANNEL_REORDER_MAX,
+    CHANNEL_POSITION_MAX, CHANNEL_REORDER_MAX, CHANNEL_SLOWMODE_MAX_SECS, CHANNEL_TOPIC_MAX_CHARS,
+    CHANNEL_USER_LIMIT_MAX,
 };
 use rcord_proto::Permissions;
 
@@ -54,6 +58,49 @@ fn validated_parent(
     }
 }
 
+fn validated_topic(kind: ChannelType, raw: &str) -> AppResult<String> {
+    let topic = raw.trim();
+    if topic.chars().count() > CHANNEL_TOPIC_MAX_CHARS {
+        return Err(AppError::BadRequest(format!(
+            "topic must contain at most {CHANNEL_TOPIC_MAX_CHARS} characters"
+        )));
+    }
+    if !topic.is_empty() && kind != ChannelType::Text {
+        return Err(AppError::BadRequest(
+            "only text channels have a topic".into(),
+        ));
+    }
+    Ok(topic.to_string())
+}
+
+fn validated_slowmode(kind: ChannelType, seconds: u32) -> AppResult<u32> {
+    if seconds > CHANNEL_SLOWMODE_MAX_SECS {
+        return Err(AppError::BadRequest(format!(
+            "slowmode_secs must be between 0 and {CHANNEL_SLOWMODE_MAX_SECS}"
+        )));
+    }
+    if seconds != 0 && kind != ChannelType::Text {
+        return Err(AppError::BadRequest(
+            "only text channels have a slowmode".into(),
+        ));
+    }
+    Ok(seconds)
+}
+
+fn validated_user_limit(kind: ChannelType, limit: u32) -> AppResult<u32> {
+    if limit > CHANNEL_USER_LIMIT_MAX {
+        return Err(AppError::BadRequest(format!(
+            "user_limit must be between 0 and {CHANNEL_USER_LIMIT_MAX}"
+        )));
+    }
+    if limit != 0 && kind != ChannelType::Voice {
+        return Err(AppError::BadRequest(
+            "only voice channels have a user limit".into(),
+        ));
+    }
+    Ok(limit)
+}
+
 fn merged_channel(
     current: &Channel,
     siblings: &[Channel],
@@ -61,7 +108,7 @@ fn merged_channel(
 ) -> AppResult<Channel> {
     if patch.is_empty() {
         return Err(AppError::BadRequest(
-            "name, position or parent_id is required".into(),
+            "name, position, parent_id, topic, slowmode_secs or user_limit is required".into(),
         ));
     }
     let name = match patch.name {
@@ -76,10 +123,25 @@ fn merged_channel(
         Some(parent_id) => validated_parent(siblings, current.kind, parent_id)?,
         None => current.parent_id,
     };
+    let topic = match patch.topic {
+        Some(topic) => validated_topic(current.kind, &topic)?,
+        None => current.topic.clone(),
+    };
+    let slowmode_secs = match patch.slowmode_secs {
+        Some(seconds) => validated_slowmode(current.kind, seconds)?,
+        None => current.slowmode_secs,
+    };
+    let user_limit = match patch.user_limit {
+        Some(limit) => validated_user_limit(current.kind, limit)?,
+        None => current.user_limit,
+    };
     Ok(Channel {
         name,
         position,
         parent_id,
+        topic,
+        slowmode_secs,
+        user_limit,
         ..current.clone()
     })
 }
@@ -120,12 +182,62 @@ fn planned_layout(current: &[Channel], placements: &[ChannelPlacement]) -> AppRe
     Ok(moved)
 }
 
+fn without_topic(channel: &Channel) -> Channel {
+    Channel {
+        topic: String::new(),
+        ..channel.clone()
+    }
+}
+
 fn announce_update(state: &AppState, channel: &Channel) {
     let _ = state.events.send(GatewayEvent::guild(
         channel.guild_id,
         CHANNEL_UPDATE,
-        GatewayEvent::payload(channel),
+        GatewayEvent::payload(&without_topic(channel)),
     ));
+    if !channel.topic.is_empty() {
+        let _ = state.events.send(GatewayEvent::channel(
+            channel.guild_id,
+            channel.id,
+            CHANNEL_UPDATE,
+            GatewayEvent::payload(channel),
+        ));
+    }
+}
+
+pub(super) fn announce_permissions_sync(state: &AppState, channel: &Channel) {
+    let _ = state.events.send(GatewayEvent::guild(
+        channel.guild_id,
+        CHANNEL_PERMISSIONS_SYNC,
+        GatewayEvent::payload(&ChannelPermissionsSyncEvent {
+            guild_id: channel.guild_id,
+            channel_id: channel.id,
+        }),
+    ));
+}
+
+pub(crate) async fn visible_to(
+    state: &AppState,
+    guild_id: GuildId,
+    user_id: UserId,
+    listed: Vec<Channel>,
+) -> AppResult<Vec<Channel>> {
+    if listed.iter().all(|channel| channel.topic.is_empty()) {
+        return Ok(listed);
+    }
+    let visible = roles::visible_channel_ids(&state.db.pool, guild_id, user_id)
+        .await?
+        .unwrap_or_default();
+    Ok(listed
+        .into_iter()
+        .map(|channel| {
+            if visible.contains(&channel.id) {
+                channel
+            } else {
+                without_topic(&channel)
+            }
+        })
+        .collect())
 }
 
 pub async fn list(
@@ -135,7 +247,8 @@ pub async fn list(
 ) -> AppResult<Json<Vec<Channel>>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_member(&state, guild_id, user.id).await?;
-    Ok(Json(channels::list_guild(&state.db.pool, guild_id).await?))
+    let listed = channels::list_guild(&state.db.pool, guild_id).await?;
+    Ok(Json(visible_to(&state, guild_id, user.id, listed).await?))
 }
 
 pub async fn create(
@@ -150,16 +263,16 @@ pub async fn create(
     let siblings = channels::list_guild(&state.db.pool, guild_id).await?;
     let parent_id = validated_parent(&siblings, body.kind, body.parent_id)?;
     throttle_changes(&state, user.id)?;
-    let ch = Channel {
-        id: state.next_id().await,
+    let ch = Channel::new(
+        state.next_id().await,
         guild_id,
         name,
-        kind: body.kind,
+        body.kind,
         parent_id,
-        position: channels::next_position(&state.db.pool, guild_id)
+        channels::next_position(&state.db.pool, guild_id)
             .await?
             .min(CHANNEL_POSITION_MAX),
-    };
+    );
     channels::insert(&state.db.pool, &ch).await?;
     let _ = state.events.send(GatewayEvent::guild(
         guild_id,
@@ -190,6 +303,10 @@ pub async fn update(
         return Err(AppError::NotFound);
     }
     announce_update(&state, &next);
+    if next.parent_id != current.parent_id {
+        announce_permissions_sync(&state, &next);
+        voice_state::reconcile(&state, next.guild_id).await;
+    }
     Audit::new(next.guild_id, user.id, AuditActionType::ChannelUpdate)
         .target(next.id)
         .changes(serde_json::json!({ "old": &current, "new": &next }))
@@ -211,11 +328,21 @@ pub async fn reorder(
     throttle_changes(&state, user.id)?;
     if !moved.is_empty() {
         channels::apply_layout(&state.db.pool, &moved).await?;
+        let mut reparented = false;
         for channel in &moved {
             announce_update(&state, channel);
+            let previous = current.iter().find(|known| known.id == channel.id);
+            if previous.is_some_and(|known| known.parent_id != channel.parent_id) {
+                announce_permissions_sync(&state, channel);
+                reparented = true;
+            }
+        }
+        if reparented {
+            voice_state::reconcile(&state, guild_id).await;
         }
     }
-    Ok(Json(channels::list_guild(&state.db.pool, guild_id).await?))
+    let listed = channels::list_guild(&state.db.pool, guild_id).await?;
+    Ok(Json(visible_to(&state, guild_id, user.id, listed).await?))
 }
 
 pub async fn remove(
@@ -268,6 +395,9 @@ mod tests {
             kind,
             parent_id,
             position,
+            topic: String::new(),
+            slowmode_secs: 0,
+            user_limit: 0,
         }
     }
 
@@ -349,9 +479,9 @@ mod tests {
             general,
             &listed,
             UpdateChannelRequest {
-                name: None,
                 position: Some(7),
                 parent_id: Some(Some(ARCHIVE)),
+                ..UpdateChannelRequest::default()
             },
         )
         .expect("move");
@@ -401,6 +531,118 @@ mod tests {
                 ..UpdateChannelRequest::default()
             }
         )));
+    }
+
+    #[test]
+    fn topics_slowmode_and_user_limits_are_bounded_and_tied_to_the_channel_kind() {
+        let listed = layout();
+        let general = &listed[2];
+        let lobby = &listed[3];
+        let described = merged_channel(
+            general,
+            &listed,
+            UpdateChannelRequest {
+                topic: Some("  Annonces de la semaine  ".into()),
+                slowmode_secs: Some(30),
+                ..UpdateChannelRequest::default()
+            },
+        )
+        .expect("topic and slowmode");
+        assert_eq!(described.topic, "Annonces de la semaine");
+        assert_eq!(described.slowmode_secs, 30);
+        assert_eq!(described.user_limit, 0);
+        assert_eq!(described.name, general.name);
+
+        let cleared = merged_channel(
+            &described,
+            &listed,
+            UpdateChannelRequest {
+                topic: Some(String::new()),
+                slowmode_secs: Some(0),
+                ..UpdateChannelRequest::default()
+            },
+        )
+        .expect("cleared settings");
+        assert_eq!(cleared.topic, "");
+        assert_eq!(cleared.slowmode_secs, 0);
+
+        let limited = merged_channel(
+            lobby,
+            &listed,
+            UpdateChannelRequest {
+                user_limit: Some(CHANNEL_USER_LIMIT_MAX),
+                ..UpdateChannelRequest::default()
+            },
+        )
+        .expect("user limit");
+        assert_eq!(limited.user_limit, 99);
+        assert!(merged_channel(
+            general,
+            &listed,
+            UpdateChannelRequest {
+                topic: Some("é".repeat(CHANNEL_TOPIC_MAX_CHARS)),
+                slowmode_secs: Some(CHANNEL_SLOWMODE_MAX_SECS),
+                user_limit: Some(0),
+                ..UpdateChannelRequest::default()
+            },
+        )
+        .is_ok());
+
+        for (target, invalid) in [
+            (
+                general,
+                UpdateChannelRequest {
+                    topic: Some("a".repeat(CHANNEL_TOPIC_MAX_CHARS + 1)),
+                    ..UpdateChannelRequest::default()
+                },
+            ),
+            (
+                general,
+                UpdateChannelRequest {
+                    slowmode_secs: Some(CHANNEL_SLOWMODE_MAX_SECS + 1),
+                    ..UpdateChannelRequest::default()
+                },
+            ),
+            (
+                general,
+                UpdateChannelRequest {
+                    user_limit: Some(5),
+                    ..UpdateChannelRequest::default()
+                },
+            ),
+            (
+                lobby,
+                UpdateChannelRequest {
+                    user_limit: Some(CHANNEL_USER_LIMIT_MAX + 1),
+                    ..UpdateChannelRequest::default()
+                },
+            ),
+            (
+                lobby,
+                UpdateChannelRequest {
+                    topic: Some("vocal".into()),
+                    ..UpdateChannelRequest::default()
+                },
+            ),
+            (
+                lobby,
+                UpdateChannelRequest {
+                    slowmode_secs: Some(5),
+                    ..UpdateChannelRequest::default()
+                },
+            ),
+            (
+                &listed[0],
+                UpdateChannelRequest {
+                    topic: Some("catégorie".into()),
+                    ..UpdateChannelRequest::default()
+                },
+            ),
+        ] {
+            assert!(bad_request(merged_channel(target, &listed, invalid)));
+        }
+        assert_eq!(without_topic(&described).topic, "");
+        assert_eq!(without_topic(&described).slowmode_secs, 30);
     }
 
     #[test]

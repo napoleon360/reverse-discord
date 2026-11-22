@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import type { DmChannel, DmMessage, PollDraft, UploadTarget } from "../lib/api";
+  import { openContextMenu } from "../lib/contextMenu";
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, compareIds, displayName } from "../lib/format";
   import { windowIsActive } from "../lib/notify";
@@ -323,6 +324,12 @@
     ondraft={() => editableContent($app, message)}
     ondelete={() => void removeDirectMessage(message.id)}
     onauthor={(event) => openProfile(message.author_id, event.clientX, event.clientY)}
+    oncontext={interactive
+      ? (event) => openContextMenu(event, { kind: "message", messageId: message.id, dm: true })
+      : undefined}
+    onauthorcontext={interactive
+      ? (event) => openContextMenu(event, { kind: "member", userId: message.author_id })
+      : undefined}
     onjumpreply={() => {
       if (message.reply_to) {
         void jumpToDmMessage(message.reply_to);

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { focusTrap } from "../lib/a11y";
   import { untrack } from "svelte";
-  import type { Id, OverwriteTarget } from "../lib/api";
+  import { listOverwrites, request } from "../lib/api";
+  import type { ChannelOverwrite, Id, OverwriteTarget } from "../lib/api";
   import { displayName } from "../lib/format";
   import {
     CHANNEL_PERMISSION_FLAGS,
@@ -17,7 +18,9 @@
     clearError,
     guildPermissions,
     isEveryoneRole,
+    openOverwriteEditor,
     resetOverwrite,
+    run,
     saveOverwrite,
   } from "../lib/store";
   import Icon from "./Icon.svelte";
@@ -45,6 +48,8 @@
   let notice = $state<string | null>(null);
   let extraMembers = $state<Id[]>([]);
   let memberToAdd = $state<string>(NO_MEMBER);
+  let inherited = $state<ChannelOverwrite[]>([]);
+  let syncing = $state(false);
 
   const editor = $derived($app.overwriteEditor);
   const overwrites = $derived(editor?.overwrites ?? []);
@@ -52,6 +57,13 @@
     $app.channels.find((entry) => entry.id === editor?.channelId) ?? null,
   );
   const canManage = $derived(grants(guildPermissions($app), MANAGE_CHANNELS));
+  const category = $derived(
+    channel === null || channel.parent_id === null
+      ? null
+      : ($app.channels.find((entry) => entry.id === channel.parent_id) ?? null),
+  );
+  const loaded = $derived(editor !== null && !editor.loading);
+  const synced = $derived(category !== null && loaded && overwrites.length === 0);
   const roles = $derived(
     [...$app.roles].sort(
       (left, right) => Number(isEveryoneRole(right)) - Number(isEveryoneRole(left)),
@@ -101,6 +113,33 @@
 
   function isCustom(targetId: Id): boolean {
     return overwrites.some((entry) => entry.target_id === targetId);
+  }
+
+  function isInherited(targetId: Id): boolean {
+    return !isCustom(targetId) && inherited.some((entry) => entry.target_id === targetId);
+  }
+
+  async function sync(): Promise<void> {
+    if (channel === null || busy || syncing) {
+      return;
+    }
+    const channelId = channel.id;
+    syncing = true;
+    clearError();
+    const applied = await run(() =>
+      request<ChannelOverwrite[]>(
+        "POST",
+        `/channels/${encodeURIComponent(channelId)}/sync-permissions`,
+        {},
+      ),
+    );
+    syncing = false;
+    if (applied !== undefined) {
+      inherited = applied;
+      dirty = false;
+      notice = "Salon synchronisé avec sa catégorie.";
+      void openOverwriteEditor(channelId);
+    }
   }
 
   function select(target: Target): void {
@@ -177,12 +216,32 @@
 
   $effect(() => {
     const everyone = roles.find((role) => isEveryoneRole(role));
-    const loaded = editor !== null && !editor.loading;
+    const ready = loaded;
     untrack(() => {
-      if (selected === null && loaded && everyone !== undefined) {
+      if (selected === null && ready && everyone !== undefined) {
         select({ id: everyone.id, kind: "role" });
       }
     });
+  });
+
+  $effect(() => {
+    const parentId = category?.id ?? null;
+    void $app.lockedChannels;
+    if (parentId === null) {
+      inherited = [];
+      return;
+    }
+    let stale = false;
+    void listOverwrites(parentId)
+      .then((listed) => {
+        if (!stale) {
+          inherited = listed;
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      stale = true;
+    };
   });
 
   $effect(() => {
@@ -230,6 +289,33 @@
         réglages.
       </p>
     {/if}
+    {#if category !== null && loaded}
+      <p class="banner sync" class:synced role="status" data-testid="category-sync-state">
+        <Icon name={synced ? "check" : "info"} size={16} />
+        <span class="sync-text">
+          {#if synced}
+            Synchronisé avec la catégorie <strong>{category.name}</strong> : ce salon reprend toutes
+            ses permissions.
+          {:else}
+            Non synchronisé avec la catégorie <strong>{category.name}</strong> :
+            {overwrites.length} réglage{overwrites.length > 1 ? "s" : ""} propre{overwrites.length > 1
+              ? "s"
+              : ""} à ce salon s'y ajoute{overwrites.length > 1 ? "nt" : ""}.
+          {/if}
+        </span>
+        {#if !synced && canManage}
+          <button
+            type="button"
+            class="button-quiet ui-compact"
+            disabled={syncing || busy}
+            data-testid="category-sync"
+            onclick={() => void sync()}
+          >
+            Synchroniser
+          </button>
+        {/if}
+      </p>
+    {/if}
     {#if $app.error}
       <p class="banner error" role="alert">{$app.error}</p>
     {/if}
@@ -249,6 +335,8 @@
             <span class="target-name">{isEveryoneRole(role) ? EVERYONE_LABEL : role.name}</span>
             {#if isCustom(role.id)}
               <span class="badge" title="Réglage propre à ce salon">réglé</span>
+            {:else if isInherited(role.id)}
+              <span class="badge" title="Réglage hérité de la catégorie">hérité</span>
             {/if}
           </button>
         {/each}
@@ -295,8 +383,9 @@
         <form class="editor" onsubmit={save}>
           <p class="intro">
             Réglages de <strong>{selectedLabel}</strong> dans ce salon. « Hériter » reprend les
-            permissions du serveur ; « Refuser » l'emporte sur les rôles, et le réglage d'un membre
-            l'emporte sur celui de ses rôles.
+            permissions {category === null ? "du serveur" : "de la catégorie, puis du serveur"} ;
+            « Refuser » l'emporte sur les rôles, et le réglage d'un membre l'emporte sur celui de
+            ses rôles.
           </p>
           {#each CHANNEL_PERMISSION_FLAGS as flag (flag.key)}
             {@const value = overwriteChoice(draft.allow, draft.deny, flag.bit)}
@@ -360,6 +449,19 @@
   .banner.error {
     background: var(--bg-danger-soft);
     color: var(--text-strong);
+  }
+  .banner.sync {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .banner.synced {
+    background: var(--bg-accent-soft);
+    color: var(--text-strong);
+  }
+  .sync-text {
+    flex: 1;
+    min-width: 0;
   }
   .layout {
     display: grid;

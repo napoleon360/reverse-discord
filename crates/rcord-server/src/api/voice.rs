@@ -49,6 +49,7 @@ pub async fn join(
     let target = body.target().ok_or_else(|| {
         AppError::BadRequest("name guild_id and channel_id, or dm_id alone".into())
     })?;
+    let mut capacity: Option<usize> = None;
     let seat = match target {
         VoiceTarget::Guild {
             guild_id,
@@ -58,18 +59,25 @@ pub async fn join(
                 .await?
                 .filter(|channel| channel.guild_id == guild_id)
                 .ok_or(AppError::NotFound)?;
-            require_channel_permission(&state, &channel, user.id, Permissions::CONNECT).await?;
+            let granted =
+                require_channel_permission(&state, &channel, user.id, Permissions::CONNECT).await?;
             if channel.kind != ChannelType::Voice {
                 return Err(AppError::BadRequest(
                     "channel_id must reference a voice channel".into(),
                 ));
             }
             require_not_timed_out(&state, guild_id, user.id).await?;
+            if channel.user_limit > 0 && !granted.grants(Permissions::MOVE_MEMBERS) {
+                capacity = usize::try_from(channel.user_limit).ok();
+            }
             None
         }
         VoiceTarget::Dm(dm_id) => Some(dms::call_seat(&state, dm_id, user.id).await?),
     };
     state.throttle(&format!("voice:{}", user.id), JOIN_LIMIT, JOIN_WINDOW)?;
+    if capacity.is_some_and(|limit| state.voice.is_full(user.id, target.channel_id(), limit)) {
+        return Err(AppError::VoiceChannelFull);
+    }
     metrics::voice_join_total();
     let ssrc = rand::thread_rng().next_u32().max(1);
     let secret = &state.config.voice_token_secret;
@@ -102,7 +110,8 @@ pub async fn join(
     };
     let joined = state
         .voice
-        .join(user.id, target, moderation, preferred, seat);
+        .join(user.id, target, moderation, preferred, seat, capacity)
+        .ok_or(AppError::VoiceChannelFull)?;
     if let Some(previous) = joined.previous {
         voice_state::moved(&state, user.id, &previous, target);
     }

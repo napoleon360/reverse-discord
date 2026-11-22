@@ -217,7 +217,14 @@ export type GuildPatch = { name?: string; icon_url?: string | null };
 
 export type ChannelKind = "text" | "voice" | "category";
 
-export type ChannelPatch = { name?: string; position?: number; parent_id?: Id | null };
+export type ChannelPatch = {
+  name?: string;
+  position?: number;
+  parent_id?: Id | null;
+  topic?: string;
+  slowmode_secs?: number;
+  user_limit?: number;
+};
 
 export type ChannelPlacement = { id: Id; position: number; parent_id?: Id | null };
 
@@ -238,6 +245,9 @@ export type Channel = {
   kind: ChannelKind;
   parent_id: Id | null;
   position: number;
+  topic?: string;
+  slowmode_secs?: number;
+  user_limit?: number;
 };
 
 export type Message = {
@@ -619,12 +629,14 @@ export type UserSettingsPatch = {
 export class ApiError extends Error {
   status: number;
   code: number | null;
+  retryAfter: number | null;
 
-  constructor(status: number, code: number | null, message: string) {
+  constructor(status: number, code: number | null, message: string, retryAfter: number | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -730,10 +742,11 @@ function historyQuery(cursor: HistoryCursor, limit: number): URLSearchParams {
 
 function toApiError(status: number, text: string): ApiError {
   try {
-    const parsed = JSON.parse(text) as { code?: unknown; message?: unknown };
+    const parsed = JSON.parse(text) as { code?: unknown; message?: unknown; retry_after?: unknown };
     if (typeof parsed.message === "string") {
       const code = typeof parsed.code === "number" ? parsed.code : null;
-      return new ApiError(status, code, parsed.message);
+      const wait = typeof parsed.retry_after === "number" ? parsed.retry_after : null;
+      return new ApiError(status, code, parsed.message, wait);
     }
   } catch {
     return new ApiError(status, null, text.trim() || `Erreur HTTP ${status}`);
@@ -741,7 +754,7 @@ function toApiError(status: number, text: string): ApiError {
   return new ApiError(status, null, text.trim() || `Erreur HTTP ${status}`);
 }
 
-async function request<T>(
+export async function request<T>(
   method: string,
   path: string,
   body?: unknown,

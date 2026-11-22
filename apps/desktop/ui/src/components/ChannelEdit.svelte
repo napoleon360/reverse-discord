@@ -1,0 +1,240 @@
+<script lang="ts">
+  import { untrack } from "svelte";
+  import { focusTrap } from "../lib/a11y";
+  import type { ChannelPatch, Id } from "../lib/api";
+  import {
+    SLOWMODE_CHOICES,
+    SLOWMODE_MAX,
+    TOPIC_MAX,
+    USER_LIMIT_MAX,
+    boundedSetting,
+    formatSlowmode,
+  } from "../lib/channelSettings";
+  import { app, editChannel } from "../lib/store";
+  import Icon from "./Icon.svelte";
+
+  type Props = { channelId: Id; onclose: () => void };
+
+  let { channelId, onclose }: Props = $props();
+
+  const channel = $derived($app.channels.find((entry) => entry.id === channelId) ?? null);
+  const initial = untrack(() => channel);
+
+  let name = $state(initial?.name ?? "");
+  let topic = $state(initial?.topic ?? "");
+  let slowmode = $state(initial?.slowmode_secs ?? 0);
+  let userLimit = $state(initial?.user_limit ?? 0);
+  let busy = $state(false);
+
+  const kind = $derived(channel?.kind ?? "text");
+  const title = $derived(
+    kind === "category" ? "Modifier la catégorie" : kind === "voice" ? "Modifier le salon vocal" : "Modifier le salon",
+  );
+  const slowmodeChoices = $derived(
+    SLOWMODE_CHOICES.some((choice) => choice.seconds === slowmode)
+      ? SLOWMODE_CHOICES
+      : [...SLOWMODE_CHOICES, { seconds: slowmode, label: formatSlowmode(slowmode) }].sort(
+          (left, right) => left.seconds - right.seconds,
+        ),
+  );
+  const topicLength = $derived([...topic.trim()].length);
+  const valid = $derived(name.trim() !== "" && topicLength <= TOPIC_MAX);
+
+  $effect(() => {
+    if (channel === null) {
+      onclose();
+    }
+  });
+
+  function onKey(event: KeyboardEvent): void {
+    if (event.key === "Escape") {
+      onclose();
+    }
+  }
+
+  async function save(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (channel === null || busy || !valid) {
+      return;
+    }
+    const patch: ChannelPatch = {};
+    if (name.trim() !== channel.name) {
+      patch.name = name.trim();
+    }
+    if (kind === "text") {
+      if (topic.trim() !== (channel.topic ?? "")) {
+        patch.topic = topic.trim();
+      }
+      const seconds = boundedSetting(slowmode, SLOWMODE_MAX);
+      if (seconds !== (channel.slowmode_secs ?? 0)) {
+        patch.slowmode_secs = seconds;
+      }
+    }
+    if (kind === "voice") {
+      const limit = boundedSetting(userLimit, USER_LIMIT_MAX);
+      if (limit !== (channel.user_limit ?? 0)) {
+        patch.user_limit = limit;
+      }
+    }
+    if (Object.keys(patch).length === 0) {
+      onclose();
+      return;
+    }
+    busy = true;
+    const saved = await editChannel(channel.id, patch);
+    busy = false;
+    if (saved) {
+      onclose();
+    }
+  }
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+<div class="ui-overlay">
+  <button type="button" class="ui-backdrop" aria-label="Fermer la modification du salon" onclick={onclose}
+  ></button>
+  <div
+    class="ui-dialog panel"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="channel-edit-title"
+    data-testid="channel-edit-dialog"
+    use:focusTrap
+  >
+    <header class="ui-dialog-head">
+      <span class="ui-dialog-mark" aria-hidden="true">
+        <Icon name={kind === "voice" ? "volume" : kind === "category" ? "folder" : "hash"} size={20} />
+      </span>
+      <div class="ui-dialog-titles">
+        <h2 class="ui-dialog-title" id="channel-edit-title">{title}</h2>
+        <p class="ui-dialog-subtitle">{channel?.name ?? ""}</p>
+      </div>
+      <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={onclose}>
+        <Icon name="close" size={18} />
+      </button>
+    </header>
+    <form class="form" onsubmit={save}>
+    <div class="ui-dialog-body fields">
+      <label class="entry">
+        Nom
+        <input
+          class="ui-field"
+          type="text"
+          bind:value={name}
+          maxlength="64"
+          autocomplete="off"
+          required
+          data-testid="channel-edit-name"
+        />
+      </label>
+      {#if kind === "text"}
+        <label class="entry">
+          <span class="entry-head">
+            Sujet du salon
+            <span class="counter" class:over={topicLength > TOPIC_MAX} data-testid="channel-edit-topic-count">
+              {topicLength}/{TOPIC_MAX}
+            </span>
+          </span>
+          <textarea
+            class="ui-field"
+            rows="4"
+            bind:value={topic}
+            placeholder="Dites à tout le monde à quoi sert ce salon"
+            data-testid="channel-edit-topic"
+          ></textarea>
+        </label>
+        <label class="entry">
+          Mode lent
+          <select class="ui-field" bind:value={slowmode} data-testid="channel-edit-slowmode">
+            {#each slowmodeChoices as choice (choice.seconds)}
+              <option value={choice.seconds}>{choice.label}</option>
+            {/each}
+          </select>
+        </label>
+        <p class="ui-hint">
+          Délai minimal entre deux messages d'un même membre. Les membres qui peuvent gérer les
+          salons ou les messages n'y sont pas soumis.
+        </p>
+      {/if}
+      {#if kind === "voice"}
+        <label class="entry">
+          <span class="entry-head">
+            Limite d'utilisateurs
+            <output class="counter" data-testid="channel-edit-limit-value">
+              {userLimit === 0 ? "Illimité" : `${userLimit} personne${userLimit > 1 ? "s" : ""}`}
+            </output>
+          </span>
+          <input
+            type="range"
+            min="0"
+            max={USER_LIMIT_MAX}
+            step="1"
+            bind:value={userLimit}
+            data-testid="channel-edit-limit"
+          />
+        </label>
+        <p class="ui-hint">
+          À 0, le salon n'a pas de limite. Les membres qui peuvent déplacer des membres entrent même
+          dans un salon plein.
+        </p>
+      {/if}
+    </div>
+    <footer class="ui-dialog-foot">
+      <button type="button" class="button-quiet" onclick={onclose}>Annuler</button>
+      <button type="submit" class="button-primary" disabled={busy || !valid} data-testid="channel-edit-save">
+        Enregistrer
+      </button>
+    </footer>
+    </form>
+  </div>
+</div>
+
+<style>
+  .panel {
+    width: min(480px, 100%);
+  }
+  .form {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .fields {
+    gap: 12px;
+  }
+  .entry {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+  .entry-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .counter {
+    color: var(--text-faint);
+    font-size: 0.75rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  .counter.over {
+    color: var(--text-danger);
+  }
+  textarea {
+    min-height: 5rem;
+    resize: vertical;
+    font: inherit;
+    font-weight: 400;
+  }
+  input[type="range"] {
+    width: 100%;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+</style>

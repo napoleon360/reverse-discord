@@ -2,6 +2,8 @@
   import { tick } from "svelte";
   import type { Channel, ChannelKind, ChannelPatch, Id } from "../lib/api";
   import { formatElapsed, occupancyStart } from "../lib/audioPrefs";
+  import { channelFull, occupancyLabel } from "../lib/channelAccess";
+  import { openContextMenu, uiIntent } from "../lib/contextMenu";
   import { HIDE_MUTED_KEY, channelShown, readHideMuted, withHideMuted } from "../lib/channelFilter";
   import type { GuildMenuAction } from "../lib/channelFilter";
   import { dismissable } from "../lib/dismiss";
@@ -502,6 +504,16 @@
         <button
           type="button"
           class="icon-button tonal"
+          title={channel.kind === "voice" ? "Limite d'utilisateurs" : "Sujet et mode lent"}
+          aria-label={`Réglages avancés de ${channel.name}`}
+          data-testid="channel-advanced"
+          onclick={() => uiIntent.set({ kind: "channel-edit", channelId: channel.id })}
+        >
+          <Icon name="sliders" size={16} />
+        </button>
+        <button
+          type="button"
+          class="icon-button tonal"
           title="Permissions"
           aria-label={`Permissions de ${channel.name}`}
           onclick={() => onpermissions?.(channel.id)}
@@ -696,6 +708,7 @@
             ondragover={(event) => dragOver(event, category, null)}
             ondrop={(event) => void dropOn(event, category, null)}
             ondragend={endDrag}
+            oncontextmenu={(event) => openContextMenu(event, { kind: "channel", channelId: category.id })}
           >
             {@render grip(category)}
             <h3 class="ui-label">{section.category.name}</h3>
@@ -727,12 +740,19 @@
             {@const parentId = section.category?.id ?? null}
             {@const locked = $app.lockedChannels.includes(channel.id)}
             {@const timer = channel.kind === "voice" ? elapsed(channel.id) : null}
+            {@const seated =
+              channel.kind === "voice"
+                ? presences.filter((entry) => entry.channelId === channel.id).length
+                : 0}
+            {@const occupancy = channel.kind === "voice" ? occupancyLabel(seated, channel.user_limit) : null}
+            {@const full = channel.kind === "voice" && channelFull(seated, channel.user_limit)}
             {#if channelShown({ kind: channel.kind, muted, mentions, active: isActive(channel), hideMuted })}
             <li
               ondragstart={(event) => dragStart(event, channel)}
               ondragover={(event) => dragOver(event, channel, parentId)}
               ondrop={(event) => void dropOn(event, channel, parentId)}
               ondragend={endDrag}
+              oncontextmenu={(event) => openContextMenu(event, { kind: "channel", channelId: channel.id })}
             >
               <div
                 class="row"
@@ -755,7 +775,7 @@
                   aria-current={channel.kind === "text" && isActive(channel) ? "page" : undefined}
                   aria-pressed={channel.kind === "voice" ? isActive(channel) : undefined}
                   aria-label={channel.kind === "voice"
-                    ? `Salon vocal ${locked ? "privé " : ""}${channel.name}${timer === null ? "" : ", occupé"}`
+                    ? `Salon vocal ${locked ? "privé " : ""}${channel.name}${timer === null ? "" : ", occupé"}${occupancy === null ? "" : `, ${occupancy} places${full ? ", complet" : ""}`}`
                     : `Salon ${locked ? "privé " : ""}${channel.name}${mentions > 0 ? `, ${mentions} mention${mentions > 1 ? "s" : ""}` : ""}${unread ? ", messages non lus" : ""}${muted ? ", en sourdine" : ""}`}
                   onclick={() => void open(channel)}
                 >
@@ -776,6 +796,9 @@
                   {/if}
                   {#if timer !== null}
                     <span class="timer" aria-hidden="true" data-testid="voice-timer">{timer}</span>
+                  {/if}
+                  {#if occupancy !== null}
+                    <span class="timer" class:full aria-hidden="true" data-testid="voice-occupancy">{occupancy}</span>
                   {/if}
                   {#if muted}
                     <span class="muted-icon" aria-hidden="true" title="En sourdine" data-testid="channel-muted">
@@ -1077,6 +1100,9 @@
     font-size: 0.6875rem;
     font-variant-numeric: tabular-nums;
     font-weight: 600;
+  }
+  .timer.full {
+    color: var(--text-danger);
   }
   .channel.vocal.active .glyph {
     color: var(--text-success);

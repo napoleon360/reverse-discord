@@ -6,6 +6,7 @@
   import type { GuildEmojis } from "../lib/emoji";
   import { avatarSource, formatBytes, formatTime, initials } from "../lib/format";
   import { inviteCodeOf, inviteCodesIn } from "../lib/invites";
+  import { messageLinkTarget } from "../lib/messageLinks";
   import { openLightbox } from "../lib/lightbox";
   import type { LightboxItem } from "../lib/lightbox";
   import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../lib/markdown";
@@ -56,6 +57,8 @@
     ondraft?: () => string;
     ondelete?: () => void;
     onauthor?: (event: MouseEvent) => void;
+    oncontext?: (event: MouseEvent) => void;
+    onauthorcontext?: (event: MouseEvent) => void;
     onjumpreply?: () => void;
     onreactors?: (emoji: string) => Promise<ReactorList | null>;
     onrefresh?: () => Promise<boolean>;
@@ -163,6 +166,8 @@
     ondraft,
     ondelete,
     onauthor,
+    oncontext,
+    onauthorcontext,
     onjumpreply,
     onreactors,
     onrefresh,
@@ -266,12 +271,20 @@
   );
 
   function followLink(event: MouseEvent, url: string): void {
-    const code = inviteCodeOf(url, getBaseUrl());
-    if (code === null || event.ctrlKey || event.metaKey || event.shiftKey) {
+    if (event.ctrlKey || event.metaKey || event.shiftKey) {
       return;
     }
-    event.preventDefault();
-    openInviteLanding(code);
+    const code = inviteCodeOf(url, getBaseUrl());
+    if (code !== null) {
+      event.preventDefault();
+      openInviteLanding(code);
+      return;
+    }
+    const linked = messageLinkTarget(url, getBaseUrl());
+    if (linked !== null) {
+      event.preventDefault();
+      void import("../lib/linkNav").then((loaded) => loaded.followMessageLink(linked));
+    }
   }
 
   function mediaKind(attachment: Attachment): MediaKind {
@@ -628,6 +641,7 @@
     hovering = false;
     leave();
   }}
+  oncontextmenu={(event) => oncontext?.(event)}
 >
   {#if reply}
     <button type="button" class="reply-context" onclick={() => onjumpreply?.()}>
@@ -662,6 +676,7 @@
       style:background={avatar === null ? accent : undefined}
       aria-label={`Profil de ${authorName}`}
       onclick={(event) => onauthor?.(event)}
+      oncontextmenu={(event) => onauthorcontext?.(event)}
     >
       {#if shownAvatar}
         <img src={shownAvatar} alt="" loading="lazy" referrerpolicy="no-referrer" />
@@ -677,6 +692,7 @@
           class="author"
           style:color={authorColor ?? undefined}
           onclick={(event) => onauthor?.(event)}
+          oncontextmenu={(event) => onauthorcontext?.(event)}
         >
           {authorName}
         </button>

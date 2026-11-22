@@ -9,8 +9,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use rcord_db::repos::{guilds, read_states, roles};
 use rcord_proto::gateway::MESSAGE_ACK;
-use rcord_proto::ids::{ChannelId, UserId};
-use rcord_proto::rest::ChannelType;
+use rcord_proto::ids::{ChannelId, GuildId, UserId};
+use rcord_proto::rest::{ChannelType, GuildAck};
 use rcord_proto::social::{AckRequest, ReadState};
 use std::time::Duration;
 
@@ -46,6 +46,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/read-states", get(list))
         .route("/channels/{channel_id}/ack", post(ack_channel))
+        .route("/guilds/{guild_id}/ack", post(ack_guild))
         .route("/dms/{dm_id}/ack", post(ack_dm))
 }
 
@@ -77,6 +78,31 @@ pub async fn ack_channel(
         .ok_or(AppError::NotFound)?;
     announce(&state, user.id, &acknowledged);
     Ok(Json(acknowledged))
+}
+
+pub async fn ack_guild(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+) -> AppResult<Json<GuildAck>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    let pool = &state.db.pool;
+    let visible = roles::visible_channel_ids(pool, guild_id, user.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    throttle(&state, user.id)?;
+    let changed = read_states::ack_channels(pool, user.id, &visible).await?;
+    let acknowledged = read_states::channels(pool, user.id, &visible).await?;
+    for state_of in acknowledged
+        .iter()
+        .filter(|entry| changed.contains(&entry.channel_id))
+    {
+        announce(&state, user.id, state_of);
+    }
+    Ok(Json(GuildAck {
+        guild_id,
+        read_states: acknowledged,
+    }))
 }
 
 pub async fn ack_dm(

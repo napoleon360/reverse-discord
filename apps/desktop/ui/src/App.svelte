@@ -3,6 +3,7 @@
   import { fade, fly } from "svelte/transition";
   import { focusTrap } from "./lib/a11y";
   import type { ChannelKind, Id, SearchSort } from "./lib/api";
+  import { closeContextMenu, contextMenu, uiIntent } from "./lib/contextMenu";
   import { closeLightbox, lightbox } from "./lib/lightbox";
   import {
     app,
@@ -32,11 +33,9 @@
   import DmView from "./components/DmView.svelte";
   import GuildMessage from "./components/GuildMessage.svelte";
   import Icon from "./components/Icon.svelte";
-  import LoginScreen from "./components/LoginScreen.svelte";
   import MemberList from "./components/MemberList.svelte";
   import MessageInput from "./components/MessageInput.svelte";
   import MessageList from "./components/MessageList.svelte";
-  import NotificationSettings from "./components/NotificationSettings.svelte";
   import StreamViewer from "./components/StreamViewer.svelte";
   import ServerList from "./components/ServerList.svelte";
   import Shortcuts from "./components/Shortcuts.svelte";
@@ -71,6 +70,8 @@
   let accountTab = $state<AccountTab>("account");
   let adminOpen = $state(false);
   let notificationTarget = $state<NotificationTarget | null>(null);
+  let editedChannelId = $state<Id | null>(null);
+  let topicChannelId = $state<Id | null>(null);
   let query = $state("");
   let sort = $state<SearchSort>("relevance");
   let channelDraft = $state<ChannelDraft | null>(null);
@@ -115,6 +116,27 @@
       notificationTarget = null;
       channelDraft = null;
       inviteOpen = false;
+      editedChannelId = null;
+      topicChannelId = null;
+      closeContextMenu();
+    }
+  });
+
+  $effect(() => {
+    const intent = $uiIntent;
+    if (intent === null) {
+      return;
+    }
+    uiIntent.set(null);
+    topicChannelId = null;
+    if (intent.kind === "invite") {
+      inviteOpen = true;
+    } else if (intent.kind === "guild-settings") {
+      openGuildSettings(intent.section);
+    } else if (intent.kind === "notifications") {
+      notificationTarget = { scope: intent.scope, id: intent.id };
+    } else {
+      editedChannelId = intent.channelId;
     }
   });
 
@@ -325,7 +347,12 @@
       </p>
     {/if}
     {#if !landingShown}
-      <LoginScreen onprivacy={openPrivacy} />
+      {#await import("./components/LoginScreen.svelte") then loaded}
+        {@const LoginScreen = loaded.default}
+        <LoginScreen onprivacy={openPrivacy} />
+      {:catch}
+        {@render loadFailure(() => window.location.reload())}
+      {/await}
     {/if}
   {:else}
     <header class="mobile-bar">
@@ -407,6 +434,18 @@
                 Aucun salon
               {/if}
             </h2>
+            {#if channel?.topic}
+              <button
+                type="button"
+                class="topic"
+                title="Lire le sujet en entier"
+                aria-label={`Sujet du salon : ${channel.topic}`}
+                data-testid="channel-topic"
+                onclick={() => (topicChannelId = channel.id)}
+              >
+                {channel.topic}
+              </button>
+            {/if}
             <form class="search" role="search" onsubmit={submitSearch}>
               <input
                 type="search"
@@ -723,12 +762,54 @@
 {/if}
 
 {#if notificationTarget !== null && notificationName !== null && !homeMode}
-  <NotificationSettings
-    scope={notificationTarget.scope}
-    scopeId={notificationTarget.id}
-    name={notificationName}
-    onclose={() => (notificationTarget = null)}
-  />
+  {#await import("./components/NotificationSettings.svelte") then loaded}
+    {@const NotificationSettings = loaded.default}
+    {#if notificationTarget !== null && notificationName !== null}
+      <NotificationSettings
+        scope={notificationTarget.scope}
+        scopeId={notificationTarget.id}
+        name={notificationName}
+        onclose={() => (notificationTarget = null)}
+      />
+    {/if}
+  {:catch}
+    {@render loadFailure(() => (notificationTarget = null))}
+  {/await}
+{/if}
+
+{#if editedChannelId !== null && !homeMode}
+  {#await import("./components/ChannelEdit.svelte") then loaded}
+    {@const ChannelEdit = loaded.default}
+    {#if editedChannelId !== null}
+      {#key editedChannelId}
+        <ChannelEdit channelId={editedChannelId} onclose={() => (editedChannelId = null)} />
+      {/key}
+    {/if}
+  {:catch}
+    {@render loadFailure(() => (editedChannelId = null))}
+  {/await}
+{/if}
+
+{#if topicChannelId !== null && !homeMode}
+  {#await import("./components/ChannelTopic.svelte") then loaded}
+    {@const ChannelTopic = loaded.default}
+    {#if topicChannelId !== null}
+      <ChannelTopic channelId={topicChannelId} onclose={() => (topicChannelId = null)} />
+    {/if}
+  {:catch}
+    {@render loadFailure(() => (topicChannelId = null))}
+  {/await}
+{/if}
+
+{#if $contextMenu !== null}
+  {#await import("./components/ContextMenu.svelte") then loaded}
+    {@const ContextMenu = loaded.default}
+    {#if $contextMenu !== null}
+      {#key $contextMenu}
+        <ContextMenu view={$contextMenu} />
+      {/key}
+    {/if}
+  {/await}
 {/if}
 
 {#if incomingCall !== null && $app.user !== null}
@@ -865,6 +946,26 @@
     padding: 0 8px 0 14px;
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-md);
+  }
+  .topic {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 40%;
+    padding: 2px 8px;
+    overflow: hidden;
+    border: 0;
+    border-left: 1px solid var(--border-muted);
+    background-color: transparent;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .topic:hover,
+  .topic:focus-visible {
+    color: var(--text-strong);
   }
   .chat-header h2 {
     position: relative;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { openContextMenu } from "../lib/contextMenu";
   import { avatarSource, initials } from "../lib/format";
   import {
     acceptInvite,
@@ -105,7 +106,9 @@
           title={guild.name}
           aria-label={`${guild.name}${badge.unread ? ", messages non lus" : ""}${badge.mentions > 0 ? `, ${badge.mentions} mention${badge.mentions > 1 ? "s" : ""}` : ""}${muted ? ", en sourdine" : ""}`}
           aria-pressed={active}
+          data-testid={`guild-${guild.id}`}
           onclick={() => void selectGuild(guild.id)}
+          oncontextmenu={(event) => openContextMenu(event, { kind: "guild", guildId: guild.id })}
         >
           {#if icon}
             <img src={icon} alt="" loading="lazy" referrerpolicy="no-referrer" />

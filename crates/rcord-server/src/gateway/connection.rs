@@ -198,6 +198,9 @@ async fn load_snapshot(state: &AppState, user_id: UserId) -> Option<Snapshot> {
     let mut members = Vec::new();
     for guild in &guild_list {
         let listed = channels::list_guild(&state.db.pool, guild.id).await.ok()?;
+        let listed = crate::api::channels::visible_to(state, guild.id, user_id, listed)
+            .await
+            .ok()?;
         channel_list.extend(listed);
         let joined = guilds::list_members(&state.db.pool, guild.id).await.ok()?;
         members.extend(joined.into_iter().map(|member| (guild.id, member.id)));

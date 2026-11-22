@@ -1,7 +1,8 @@
 use rcord_db::repos::{guilds, roles};
 use rcord_proto::gateway::{
     GatewayFrame, CHANNEL_DELETE, CHANNEL_OVERWRITE_DELETE, CHANNEL_OVERWRITE_UPDATE,
-    GUILD_MEMBER_UPDATE, GUILD_ROLE_DELETE, GUILD_ROLE_UPDATE, GUILD_UPDATE,
+    CHANNEL_PERMISSIONS_SYNC, GUILD_MEMBER_UPDATE, GUILD_ROLE_DELETE, GUILD_ROLE_UPDATE,
+    GUILD_UPDATE,
 };
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::Permissions;
@@ -10,7 +11,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 const MEMBERSHIP_CACHE_TTL: Duration = Duration::from_secs(30);
-const PERMISSION_EVENTS: [&str; 7] = [
+const PERMISSION_EVENTS: [&str; 8] = [
     GUILD_UPDATE,
     GUILD_MEMBER_UPDATE,
     GUILD_ROLE_UPDATE,
@@ -18,6 +19,7 @@ const PERMISSION_EVENTS: [&str; 7] = [
     CHANNEL_DELETE,
     CHANNEL_OVERWRITE_UPDATE,
     CHANNEL_OVERWRITE_DELETE,
+    CHANNEL_PERMISSIONS_SYNC,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

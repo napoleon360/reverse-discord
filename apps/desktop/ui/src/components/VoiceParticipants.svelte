@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Id, VideoSource } from "../lib/api";
   import { animatedAvatarUrl } from "../lib/api";
+  import { openContextMenu } from "../lib/contextMenu";
   import { accentColor, avatarSource, displayName, initials } from "../lib/format";
   import { app, findUser, moderateVoice, openProfile, voiceModerationRights } from "../lib/store";
   import type { VoiceModerationRights } from "../lib/store";
@@ -134,7 +135,12 @@
     {#each participants as participant (participant.id)}
       {@const open = expandedId === participant.id}
       {@const badge = $app.soundboard.badges[participant.id] ?? null}
-      <li class="participant" data-testid="voice-participant" data-user-id={participant.id}>
+      <li
+        class="participant"
+        data-testid="voice-participant"
+        data-user-id={participant.id}
+        oncontextmenu={(event) => openContextMenu(event, { kind: "member", userId: participant.id })}
+      >
         <div class="line">
           <button
             type="button"

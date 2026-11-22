@@ -42,6 +42,42 @@ fn map_overwrite(row: OverwriteRow) -> Option<ChannelOverwrite> {
     })
 }
 
+pub fn layered_overwrites(
+    channel_id: ChannelId,
+    inherited: &[ChannelOverwrite],
+    own: &[ChannelOverwrite],
+) -> Vec<ChannelOverwrite> {
+    let mut layered: Vec<ChannelOverwrite> = inherited
+        .iter()
+        .map(|base| {
+            let specific = own.iter().find(|entry| entry.target_id == base.target_id);
+            match specific {
+                Some(specific) => ChannelOverwrite {
+                    channel_id,
+                    target_id: specific.target_id,
+                    target_kind: specific.target_kind,
+                    allow: (base.allow - specific.deny) | specific.allow,
+                    deny: (base.deny - specific.allow) | specific.deny,
+                },
+                None => ChannelOverwrite {
+                    channel_id,
+                    ..*base
+                },
+            }
+        })
+        .collect();
+    layered.extend(
+        own.iter()
+            .filter(|entry| {
+                !inherited
+                    .iter()
+                    .any(|base| base.target_id == entry.target_id)
+            })
+            .copied(),
+    );
+    layered
+}
+
 pub fn effective_permissions(
     access: &MemberAccess,
     overwrites: &[ChannelOverwrite],
@@ -313,6 +349,46 @@ pub async fn guild_overwrites(
     Ok(rows.into_iter().filter_map(map_overwrite).collect())
 }
 
+pub async fn scoped_overwrites(
+    pool: &SqlitePool,
+    channel_id: ChannelId,
+) -> sqlx::Result<Vec<ChannelOverwrite>> {
+    let rows = sqlx::query_as::<_, OverwriteRow>(
+        "SELECT channel_id, target_id, target_kind, allow_bits, deny_bits
+         FROM channel_overwrites
+         WHERE channel_id = ?1
+            OR channel_id = (SELECT parent_id FROM channels WHERE id = ?1)",
+    )
+    .bind(channel_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    let (own, inherited): (Vec<ChannelOverwrite>, Vec<ChannelOverwrite>) = rows
+        .into_iter()
+        .filter_map(map_overwrite)
+        .partition(|overwrite| overwrite.channel_id == channel_id);
+    Ok(layered_overwrites(channel_id, &inherited, &own))
+}
+
+pub async fn clear_overwrites(
+    pool: &SqlitePool,
+    channel_id: ChannelId,
+) -> sqlx::Result<Vec<ChannelOverwrite>> {
+    let mut tx = begin_immediate(pool).await?;
+    let rows = sqlx::query_as::<_, OverwriteRow>(
+        "SELECT channel_id, target_id, target_kind, allow_bits, deny_bits
+         FROM channel_overwrites WHERE channel_id = ? ORDER BY target_kind DESC, target_id",
+    )
+    .bind(channel_id.as_u64() as i64)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM channel_overwrites WHERE channel_id = ?")
+        .bind(channel_id.as_u64() as i64)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(rows.into_iter().filter_map(map_overwrite).collect())
+}
+
 pub async fn upsert_overwrite(pool: &SqlitePool, overwrite: &ChannelOverwrite) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO channel_overwrites (channel_id, target_id, target_kind, allow_bits, deny_bits)
@@ -373,7 +449,7 @@ pub async fn channel_permissions(
     let Some(access) = member_access(pool, guild_id, user_id).await? else {
         return Ok(None);
     };
-    let listed = overwrites(pool, channel_id).await?;
+    let listed = scoped_overwrites(pool, channel_id).await?;
     Ok(Some(effective_permissions(&access, &listed)))
 }
 
@@ -418,7 +494,7 @@ pub async fn channel_viewers(
     .bind(&listed)
     .fetch_all(pool)
     .await?;
-    let scoped = overwrites(pool, channel_id).await?;
+    let scoped = scoped_overwrites(pool, channel_id).await?;
     let everyone = Permissions::from_bits_truncate(everyone_bits.unwrap_or_default() as u64);
     let viewers = members
         .into_iter()
@@ -460,22 +536,34 @@ pub async fn visible_channel_ids(
     let Some(access) = member_access(pool, guild_id, user_id).await? else {
         return Ok(None);
     };
-    let channel_ids = sqlx::query_as::<_, (i64,)>("SELECT id FROM channels WHERE guild_id = ?")
-        .bind(guild_id.as_u64() as i64)
-        .fetch_all(pool)
-        .await?;
+    let placed = sqlx::query_as::<_, (i64, Option<i64>)>(
+        "SELECT id, parent_id FROM channels WHERE guild_id = ?",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
     let listed = guild_overwrites(pool, guild_id).await?;
-    let visible = channel_ids
+    let of = |channel_id: ChannelId| -> Vec<ChannelOverwrite> {
+        listed
+            .iter()
+            .filter(|overwrite| overwrite.channel_id == channel_id)
+            .copied()
+            .collect()
+    };
+    let visible = placed
         .into_iter()
-        .map(|(id,)| ChannelId::from_u64(id as u64))
-        .filter(|channel_id| {
-            let scoped: Vec<ChannelOverwrite> = listed
-                .iter()
-                .filter(|overwrite| overwrite.channel_id == *channel_id)
-                .copied()
-                .collect();
+        .map(|(id, parent_id)| {
+            (
+                ChannelId::from_u64(id as u64),
+                parent_id.map(|parent_id| ChannelId::from_u64(parent_id as u64)),
+            )
+        })
+        .filter(|(channel_id, parent_id)| {
+            let inherited = parent_id.map(of).unwrap_or_default();
+            let scoped = layered_overwrites(*channel_id, &inherited, &of(*channel_id));
             effective_permissions(&access, &scoped).contains(Permissions::VIEW_CHANNEL)
         })
+        .map(|(channel_id, _)| channel_id)
         .collect();
     Ok(Some(visible))
 }
@@ -623,5 +711,91 @@ mod tests {
             Permissions::empty(),
         )];
         assert_eq!(effective_permissions(&access(base, &[]), &escalation), base);
+    }
+
+    #[test]
+    fn category_overwrites_apply_first_and_the_channel_refines_them_per_target() {
+        const CATEGORY: ChannelId = ChannelId::from_u64(9);
+        let base = Permissions::everyone_default();
+        let inherited = [
+            ChannelOverwrite {
+                channel_id: CATEGORY,
+                ..overwrite(
+                    GUILD,
+                    OverwriteTarget::Role,
+                    Permissions::empty(),
+                    Permissions::VIEW_CHANNEL,
+                )
+            },
+            ChannelOverwrite {
+                channel_id: CATEGORY,
+                ..overwrite(
+                    MODERATORS,
+                    OverwriteTarget::Role,
+                    Permissions::VIEW_CHANNEL | Permissions::MANAGE_MESSAGES,
+                    Permissions::empty(),
+                )
+            },
+        ];
+        let synced = layered_overwrites(CHANNEL, &inherited, &[]);
+        assert_eq!(synced.len(), 2);
+        assert!(synced.iter().all(|entry| entry.channel_id == CHANNEL));
+        assert!(effective_permissions(&access(base, &[]), &synced).is_empty());
+        let moderator = effective_permissions(&access(base, &[MODERATORS]), &synced);
+        assert!(moderator.contains(Permissions::VIEW_CHANNEL | Permissions::MANAGE_MESSAGES));
+
+        let own = [
+            overwrite(
+                MODERATORS,
+                OverwriteTarget::Role,
+                Permissions::empty(),
+                Permissions::MANAGE_MESSAGES,
+            ),
+            overwrite(
+                MUTED,
+                OverwriteTarget::Role,
+                Permissions::empty(),
+                Permissions::SEND_MESSAGES,
+            ),
+        ];
+        let refined = layered_overwrites(CHANNEL, &inherited, &own);
+        assert_eq!(refined.len(), 3);
+        let moderators = refined
+            .iter()
+            .find(|entry| entry.target_id == MODERATORS)
+            .expect("merged entry");
+        assert_eq!(moderators.allow, Permissions::VIEW_CHANNEL);
+        assert_eq!(moderators.deny, Permissions::MANAGE_MESSAGES);
+        let granted = effective_permissions(&access(base, &[MODERATORS, MUTED]), &refined);
+        assert!(granted.contains(Permissions::VIEW_CHANNEL));
+        assert!(!granted.contains(Permissions::MANAGE_MESSAGES));
+        assert!(!granted.contains(Permissions::SEND_MESSAGES));
+
+        let reopened = [overwrite(
+            GUILD,
+            OverwriteTarget::Role,
+            Permissions::VIEW_CHANNEL,
+            Permissions::empty(),
+        )];
+        let public = layered_overwrites(CHANNEL, &inherited, &reopened);
+        assert!(
+            effective_permissions(&access(base, &[]), &public).contains(Permissions::VIEW_CHANNEL)
+        );
+
+        let banned = [ChannelOverwrite {
+            channel_id: CATEGORY,
+            ..overwrite(
+                MEMBER,
+                OverwriteTarget::Member,
+                Permissions::empty(),
+                Permissions::VIEW_CHANNEL,
+            )
+        }];
+        let still_banned = layered_overwrites(CHANNEL, &banned, &reopened);
+        assert!(
+            effective_permissions(&access(base, &[]), &still_banned).is_empty(),
+            "a member refused by the category stays refused when the channel opens to everyone"
+        );
+        assert_eq!(layered_overwrites(CHANNEL, &[], &own), own);
     }
 }

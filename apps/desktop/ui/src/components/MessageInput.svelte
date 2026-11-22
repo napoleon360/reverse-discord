@@ -2,6 +2,7 @@
   import type { PollDraft, UploadTarget } from "../lib/api";
   import { displayName, formatDate } from "../lib/format";
   import { ATTACH_FILES, SEND_MESSAGES, grants } from "../lib/permissions";
+  import { slowmodeHeld } from "../lib/slowmode";
   import {
     app,
     editLastMessage,
@@ -12,6 +13,7 @@
     postMessage,
     postPoll,
     setReplyTarget,
+    slowmodeOf,
     timeoutEnd,
   } from "../lib/store";
   import Composer from "./Composer.svelte";
@@ -25,6 +27,7 @@
     grants($app.channelPermissions, SEND_MESSAGES) && silencedUntil === null,
   );
   const replyTo = $derived($app.replyTo);
+  const slowmode = $derived(channel?.slowmode_secs ?? 0);
   const uploadTarget = $derived<UploadTarget | null>(
     channel === null ? null : { channelId: channel.id },
   );
@@ -73,12 +76,23 @@
     directory={mentionDirectory($app)}
     {uploadTarget}
     canAttach={grants($app.channelPermissions, ATTACH_FILES)}
-    onsend={postMessage}
+    onsend={(content: string, attachmentIds?: string[]) =>
+      slowmodeHeld(channel?.id ?? null) ? Promise.resolve(false) : postMessage(content, attachmentIds)}
     onpoll={(draft: PollDraft) =>
       channel === null ? Promise.resolve(false) : postPoll({ kind: "channel", channelId: channel.id }, draft)}
     ontyping={notifyTyping}
     onedit={() => editLastMessage("channel")}
   />
+  {#if channel !== null && slowmode > 0 && allowed}
+    {#await import("./SlowmodeNotice.svelte") then loaded}
+      {@const SlowmodeNotice = loaded.default}
+      <SlowmodeNotice
+        channelId={channel.id}
+        seconds={slowmode}
+        exempt={slowmodeOf($app, channel.id) === 0}
+      />
+    {/await}
+  {/if}
 </div>
 
 <style>

@@ -1,6 +1,8 @@
-use axum::http::StatusCode;
+use axum::http::header::RETRY_AFTER;
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use rcord_proto::rest::{SlowmodeNotice, VOICE_CHANNEL_FULL, VOICE_CHANNEL_FULL_CODE};
 use rcord_proto::security::{MFA_INVALID, MFA_INVALID_CODE, MFA_REQUIRED, MFA_REQUIRED_CODE};
 use rcord_proto::ProtoError;
 
@@ -26,6 +28,10 @@ pub enum AppError {
     PayloadTooLarge,
     #[error("too many requests")]
     TooManyRequests,
+    #[error("slowmode, retry in {0} s")]
+    Slowmode(u64),
+    #[error("voice channel is full")]
+    VoiceChannelFull,
     #[error("service unavailable")]
     Unavailable,
     #[error(transparent)]
@@ -34,6 +40,17 @@ pub enum AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
+        if let AppError::Slowmode(retry_after) = self {
+            let mut response = (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(SlowmodeNotice::new(retry_after)),
+            )
+                .into_response();
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from(retry_after));
+            return response;
+        }
         let (status, err) = match &self {
             AppError::Unauthorized => (StatusCode::UNAUTHORIZED, ProtoError::unauthorized()),
             AppError::MfaRequired => (
@@ -45,6 +62,10 @@ impl IntoResponse for AppError {
                 ProtoError::new(MFA_INVALID_CODE, MFA_INVALID),
             ),
             AppError::Forbidden => (StatusCode::FORBIDDEN, ProtoError::forbidden()),
+            AppError::VoiceChannelFull => (
+                StatusCode::FORBIDDEN,
+                ProtoError::new(VOICE_CHANNEL_FULL_CODE, VOICE_CHANNEL_FULL),
+            ),
             AppError::NotFound => (StatusCode::NOT_FOUND, ProtoError::not_found()),
             AppError::PayloadTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -75,3 +96,39 @@ impl IntoResponse for AppError {
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rcord_proto::rest::SLOWMODE_CODE;
+
+    #[tokio::test]
+    async fn slowmode_answers_429_with_the_wait_in_the_body_and_the_header() {
+        let response = AppError::Slowmode(7).into_response();
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            response
+                .headers()
+                .get(RETRY_AFTER)
+                .map(HeaderValue::as_bytes),
+            Some(b"7".as_slice())
+        );
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .expect("body");
+        let notice: SlowmodeNotice = serde_json::from_slice(&body).expect("slowmode notice");
+        assert_eq!(notice.code, SLOWMODE_CODE);
+        assert_eq!(notice.retry_after, 7);
+    }
+
+    #[tokio::test]
+    async fn a_full_voice_channel_is_a_403_with_its_own_code() {
+        let response = AppError::VoiceChannelFull.into_response();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .expect("body");
+        let error: ProtoError = serde_json::from_slice(&body).expect("error");
+        assert_eq!(error.code, VOICE_CHANNEL_FULL_CODE);
+    }
+}

@@ -196,6 +196,19 @@ impl Table {
             .any(|state| state.channel_id == channel_id)
     }
 
+    fn full_for(&self, user_id: UserId, channel_id: ChannelId, limit: usize) -> bool {
+        let seated = self
+            .states
+            .get(&user_id)
+            .is_some_and(|state| state.channel_id == channel_id);
+        let present = self
+            .states
+            .values()
+            .filter(|state| state.channel_id == channel_id)
+            .count();
+        !seated && present >= limit
+    }
+
     fn occupied_since(&self, channel_id: ChannelId, now: u64) -> u64 {
         self.states
             .values()
@@ -318,9 +331,13 @@ impl VoiceRegistry {
         moderation: Moderation,
         preferred: VoiceMode,
         seat: Option<CallSeat>,
-    ) -> Joined {
+        capacity: Option<usize>,
+    ) -> Option<Joined> {
         let channel_id = target.channel_id();
         let mut table = self.table();
+        if capacity.is_some_and(|limit| table.full_for(user_id, channel_id, limit)) {
+            return None;
+        }
         let mut participants: Vec<UserId> = table
             .states
             .iter()
@@ -355,12 +372,24 @@ impl VoiceRegistry {
             (VoiceTarget::Dm(dm_id), Some(seat)) => table.seat(dm_id, user_id, seat),
             _ => None,
         };
-        Joined {
+        Some(Joined {
             previous,
             participants,
             mode,
             ring,
-        }
+        })
+    }
+
+    pub fn is_full(&self, user_id: UserId, channel_id: ChannelId, limit: usize) -> bool {
+        self.table().full_for(user_id, channel_id, limit)
+    }
+
+    pub fn occupancy(&self, channel_id: ChannelId) -> usize {
+        self.table()
+            .states
+            .values()
+            .filter(|state| state.channel_id == channel_id)
+            .count()
     }
 
     pub fn mode_of(&self, channel_id: ChannelId) -> Option<VoiceMode> {
@@ -898,7 +927,9 @@ mod tests {
     }
 
     fn join(registry: &VoiceRegistry, id: u64, channel_id: ChannelId) -> Joined {
-        registry.join(user(id), room(channel_id), FREE, VoiceMode::Sfu, None)
+        registry
+            .join(user(id), room(channel_id), FREE, VoiceMode::Sfu, None, None)
+            .expect("unlimited channel")
     }
 
     fn seat(members: &[u64], caller: u64) -> CallSeat {
@@ -914,13 +945,16 @@ mod tests {
     }
 
     fn call_in(registry: &VoiceRegistry, id: u64, dm_id: ChannelId, members: &[u64]) -> Joined {
-        registry.join(
-            user(id),
-            VoiceTarget::Dm(dm_id),
-            FREE,
-            VoiceMode::Sfu,
-            Some(seat(members, id)),
-        )
+        registry
+            .join(
+                user(id),
+                VoiceTarget::Dm(dm_id),
+                FREE,
+                VoiceMode::Sfu,
+                Some(seat(members, id)),
+                None,
+            )
+            .expect("private call")
     }
 
     fn ids(evicted: &Evicted) -> Vec<UserId> {
@@ -1003,24 +1037,62 @@ mod tests {
     }
 
     #[test]
+    fn a_limited_channel_refuses_newcomers_once_it_is_full() {
+        let registry = VoiceRegistry::default();
+        let limited = |id: u64, capacity: Option<usize>| {
+            registry.join(user(id), room(LOBBY), FREE, VoiceMode::Sfu, None, capacity)
+        };
+        assert!(limited(1, Some(2)).is_some());
+        assert!(limited(2, Some(2)).is_some());
+        assert_eq!(registry.occupancy(LOBBY), 2);
+        assert!(registry.is_full(user(3), LOBBY, 2));
+        assert!(limited(3, Some(2)).is_none(), "the channel is full");
+        assert!(registry.get(user(3)).is_none());
+        assert!(
+            limited(2, Some(2)).is_some(),
+            "a member already seated rejoins freely"
+        );
+        assert!(!registry.is_full(user(2), LOBBY, 2));
+        assert!(
+            limited(4, None).is_some(),
+            "members who may move others ignore the limit"
+        );
+        assert_eq!(registry.occupancy(LOBBY), 3);
+        registry.leave(user(1));
+        registry.leave(user(4));
+        assert!(limited(3, Some(2)).is_some());
+        assert_eq!(registry.occupancy(STAGE), 0);
+    }
+
+    #[test]
     fn the_mode_of_a_channel_is_frozen_while_it_is_occupied() {
         let registry = VoiceRegistry::default();
-        let first = registry.join(user(1), room(LOBBY), FREE, VoiceMode::Sfu, None);
+        let first = registry
+            .join(user(1), room(LOBBY), FREE, VoiceMode::Sfu, None, None)
+            .expect("unlimited channel");
         assert_eq!(first.mode, VoiceMode::Sfu);
-        let second = registry.join(user(2), room(LOBBY), FREE, VoiceMode::P2p, None);
+        let second = registry
+            .join(user(2), room(LOBBY), FREE, VoiceMode::P2p, None, None)
+            .expect("unlimited channel");
         assert_eq!(second.mode, VoiceMode::Sfu);
         assert!(registry.set_mode(LOBBY, VoiceMode::P2p));
         assert!(!registry.set_mode(LOBBY, VoiceMode::P2p));
         assert!(!registry.set_mode(STAGE, VoiceMode::P2p));
-        let third = registry.join(user(3), room(LOBBY), FREE, VoiceMode::Sfu, None);
+        let third = registry
+            .join(user(3), room(LOBBY), FREE, VoiceMode::Sfu, None, None)
+            .expect("unlimited channel");
         assert_eq!(third.mode, VoiceMode::P2p);
         for id in 1..=3 {
             registry.leave(user(id));
         }
         assert_eq!(registry.mode_of(LOBBY), None);
-        let fresh = registry.join(user(4), room(LOBBY), FREE, VoiceMode::Sfu, None);
+        let fresh = registry
+            .join(user(4), room(LOBBY), FREE, VoiceMode::Sfu, None, None)
+            .expect("unlimited channel");
         assert_eq!(fresh.mode, VoiceMode::Sfu);
-        let elsewhere = registry.join(user(4), room(STAGE), FREE, VoiceMode::P2p, None);
+        let elsewhere = registry
+            .join(user(4), room(STAGE), FREE, VoiceMode::P2p, None, None)
+            .expect("unlimited channel");
         assert_eq!(elsewhere.mode, VoiceMode::P2p);
         assert_eq!(registry.mode_of(LOBBY), None);
     }
@@ -1032,7 +1104,9 @@ mod tests {
             server_mute: true,
             server_deaf: false,
         };
-        let joined = registry.join(user(1), room(LOBBY), muted, VoiceMode::Sfu, None);
+        let joined = registry
+            .join(user(1), room(LOBBY), muted, VoiceMode::Sfu, None, None)
+            .expect("unlimited channel");
         assert!(joined.previous.is_none());
         let state = registry.get(user(1)).expect("state");
         assert!(state.server_mute && state.muted() && !state.deafened());
@@ -1141,16 +1215,19 @@ mod tests {
         let other_guild = GuildId::from_u64(2);
         join(&registry, 5, LOBBY);
         join(&registry, 4, STAGE);
-        registry.join(
-            user(6),
-            VoiceTarget::Guild {
-                guild_id: other_guild,
-                channel_id: ChannelId::from_u64(20),
-            },
-            FREE,
-            VoiceMode::P2p,
-            None,
-        );
+        registry
+            .join(
+                user(6),
+                VoiceTarget::Guild {
+                    guild_id: other_guild,
+                    channel_id: ChannelId::from_u64(20),
+                },
+                FREE,
+                VoiceMode::P2p,
+                None,
+                None,
+            )
+            .expect("unlimited channel");
         call_in(&registry, 7, DIRECT, &[7, 8]);
         let listed = registry.snapshot(&[GUILD]);
         let users: Vec<u64> = listed.iter().map(|entry| entry.user_id.as_u64()).collect();
@@ -1172,16 +1249,19 @@ mod tests {
         join(&registry, 3, LOBBY);
         join(&registry, 1, LOBBY);
         join(&registry, 2, STAGE);
-        registry.join(
-            user(4),
-            VoiceTarget::Guild {
-                guild_id: other_guild,
-                channel_id: ChannelId::from_u64(20),
-            },
-            FREE,
-            VoiceMode::P2p,
-            None,
-        );
+        registry
+            .join(
+                user(4),
+                VoiceTarget::Guild {
+                    guild_id: other_guild,
+                    channel_id: ChannelId::from_u64(20),
+                },
+                FREE,
+                VoiceMode::P2p,
+                None,
+                None,
+            )
+            .expect("unlimited channel");
         call_in(&registry, 5, DIRECT, &[5, 6]);
 
         let evicted = ids(&registry.leave_channel(LOBBY));

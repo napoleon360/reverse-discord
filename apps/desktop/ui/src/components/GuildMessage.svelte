@@ -1,6 +1,7 @@
 <script lang="ts">
   import { BULK_DELETE_MAX } from "../lib/api";
   import type { Id, Message } from "../lib/api";
+  import { openContextMenu } from "../lib/contextMenu";
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, displayName } from "../lib/format";
   import { ADD_REACTIONS, MANAGE_MESSAGES, SEND_MESSAGES, grants } from "../lib/permissions";
@@ -129,6 +130,12 @@
   ondraft={() => editableContent($app, message)}
   ondelete={() => void removeMessage(message.id)}
   onauthor={(event) => openProfile(message.author_id, event.clientX, event.clientY)}
+  oncontext={interactive
+    ? (event) => openContextMenu(event, { kind: "message", messageId: message.id, dm: false })
+    : undefined}
+  onauthorcontext={interactive
+    ? (event) => openContextMenu(event, { kind: "member", userId: message.author_id })
+    : undefined}
   onjumpreply={jumpToReply}
   onreactors={(emoji) => fetchReactors(message.id, emoji)}
   onrefresh={() => refreshAttachments(message.id)}

@@ -74,6 +74,22 @@ fn guild(id: GuildId, owner_id: UserId) -> Guild {
     }
 }
 
+async fn legacy_channel(pool: &SqlitePool, channel: &Channel) {
+    sqlx::query(
+        "INSERT INTO channels (id, guild_id, name, kind, parent_id, position)
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(channel.id.as_u64() as i64)
+    .bind(channel.guild_id.as_u64() as i64)
+    .bind(&channel.name)
+    .bind(channel.kind.as_str())
+    .bind(channel.parent_id.map(|id| id.as_u64() as i64))
+    .bind(channel.position)
+    .execute(pool)
+    .await
+    .expect("channel of a schema older than 0021");
+}
+
 fn channel(id: ChannelId, kind: ChannelType, position: i32) -> Channel {
     Channel {
         id,
@@ -82,6 +98,9 @@ fn channel(id: ChannelId, kind: ChannelType, position: i32) -> Channel {
         kind,
         parent_id: None,
         position,
+        topic: String::new(),
+        slowmode_secs: 0,
+        user_limit: 0,
     }
 }
 
@@ -205,9 +224,7 @@ async fn migration_0008_backfills_the_everyone_role_of_existing_guilds() {
                 .expect("legacy member");
         }
     }
-    channels::insert(&pool, &channel(GENERAL, ChannelType::Text, 0))
-        .await
-        .expect("legacy channel");
+    legacy_channel(&pool, &channel(GENERAL, ChannelType::Text, 0)).await;
     let moderators = Role {
         id: MODERATORS,
         guild_id: GUILD,
@@ -817,13 +834,15 @@ async fn migration_0009_keeps_attachments_and_marks_existing_history_as_read() {
         .expect("everyone migration");
     register(&pool, OWNER, "alice").await;
     register(&pool, MEMBER, "bob").await;
-    let defaults = [
-        channel(GENERAL, ChannelType::Text, 0),
-        channel(LOBBY, ChannelType::Voice, 1),
-    ];
-    guilds::create(&pool, &guild(GUILD, OWNER), &defaults)
+    guilds::create(&pool, &guild(GUILD, OWNER), &[])
         .await
         .expect("legacy guild");
+    for legacy in [
+        channel(GENERAL, ChannelType::Text, 0),
+        channel(LOBBY, ChannelType::Voice, 1),
+    ] {
+        legacy_channel(&pool, &legacy).await;
+    }
     guilds::add_member(&pool, GUILD, MEMBER)
         .await
         .expect("legacy member");

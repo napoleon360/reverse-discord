@@ -14,6 +14,8 @@ use crate::storage::local_fs;
 use crate::storage::signed_url::UrlScope;
 use axum::extract::{Path, Query, State};
 use axum::Json;
+use rcord_common::time::unix_now_ms;
+use rcord_db::repos::channels::SlowmodeClaim;
 use rcord_db::repos::messages::NewMessage;
 use rcord_db::repos::{
     attachments, channels, mentions as mention_rows, messages, polls, reactions,
@@ -50,6 +52,38 @@ pub(super) fn validated_content(raw: &str, attachments: usize) -> AppResult<Stri
         Err(AppError::BadRequest(format!(
             "content must contain between 1 and {CONTENT_MAX_CHARS} characters, or come with an attachment"
         )))
+    }
+}
+
+fn slowmode_exempt(granted: Permissions) -> bool {
+    granted.contains(Permissions::ADMINISTRATOR)
+        || granted.intersects(Permissions::MANAGE_CHANNELS | Permissions::MANAGE_MESSAGES)
+}
+
+fn slowmode_retry_secs(remaining_ms: i64) -> u64 {
+    u64::try_from(remaining_ms.max(1))
+        .unwrap_or(1)
+        .div_ceil(1000)
+}
+
+async fn claim_slowmode(
+    state: &AppState,
+    channel: &Channel,
+    granted: Permissions,
+    user_id: UserId,
+) -> AppResult<Option<Option<i64>>> {
+    if channel.slowmode_secs == 0 || slowmode_exempt(granted) {
+        return Ok(None);
+    }
+    let now_ms = i64::try_from(unix_now_ms()).unwrap_or(i64::MAX);
+    let interval_ms = i64::from(channel.slowmode_secs) * 1000;
+    let claim =
+        channels::claim_slowmode(&state.db.pool, channel.id, user_id, now_ms, interval_ms).await?;
+    match claim {
+        SlowmodeClaim::Granted { previous } => Ok(Some(previous)),
+        SlowmodeClaim::Wait { remaining_ms } => {
+            Err(AppError::Slowmode(slowmode_retry_secs(remaining_ms)))
+        }
     }
 }
 
@@ -219,7 +253,14 @@ pub async fn create(
         attachment_ids: &attachment_ids,
         notified: &notified,
     };
-    if !messages::create(&state.db.pool, &draft).await? {
+    let claimed = claim_slowmode(&state, &channel, granted, user.id).await?;
+    let created = messages::create(&state.db.pool, &draft).await;
+    if !matches!(created, Ok(true)) {
+        if let Some(previous) = claimed {
+            channels::restore_slowmode(&state.db.pool, channel.id, user.id, previous).await?;
+        }
+    }
+    if !created? {
         return Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into()));
     }
     let stored = attachments::for_messages(&state.db.pool, &[msg.id]).await?;

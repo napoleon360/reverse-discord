@@ -9,6 +9,13 @@ use serde::{Deserialize, Serialize};
 pub const EVERYONE_ROLE_NAME: &str = "@everyone";
 pub const CHANNEL_POSITION_MAX: i32 = 10_000;
 pub const CHANNEL_REORDER_MAX: usize = 200;
+pub const CHANNEL_TOPIC_MAX_CHARS: usize = 1024;
+pub const CHANNEL_SLOWMODE_MAX_SECS: u32 = 21_600;
+pub const CHANNEL_USER_LIMIT_MAX: u32 = 99;
+pub const SLOWMODE_CODE: i32 = 40031;
+pub const SLOWMODE_MESSAGE: &str = "slowmode is active in this channel";
+pub const VOICE_CHANNEL_FULL_CODE: i32 = 40032;
+pub const VOICE_CHANNEL_FULL: &str = "voice channel is full";
 pub const HISTORY_DEFAULT_LIMIT: u32 = 50;
 pub const HISTORY_MAX_LIMIT: u32 = 100;
 pub const MAX_ATTACHMENTS_PER_MESSAGE: usize = 10;
@@ -151,6 +158,58 @@ pub struct Channel {
     pub kind: ChannelType,
     pub parent_id: Option<ChannelId>,
     pub position: i32,
+    #[serde(default)]
+    pub topic: String,
+    #[serde(default)]
+    pub slowmode_secs: u32,
+    #[serde(default)]
+    pub user_limit: u32,
+}
+
+impl Channel {
+    pub fn new(
+        id: ChannelId,
+        guild_id: GuildId,
+        name: impl Into<String>,
+        kind: ChannelType,
+        parent_id: Option<ChannelId>,
+        position: i32,
+    ) -> Self {
+        Self {
+            id,
+            guild_id,
+            name: name.into(),
+            kind,
+            parent_id,
+            position,
+            topic: String::new(),
+            slowmode_secs: 0,
+            user_limit: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlowmodeNotice {
+    pub code: i32,
+    pub message: String,
+    pub retry_after: u64,
+}
+
+impl SlowmodeNotice {
+    pub fn new(retry_after: u64) -> Self {
+        Self {
+            code: SLOWMODE_CODE,
+            message: SLOWMODE_MESSAGE.to_string(),
+            retry_after,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildAck {
+    pub guild_id: GuildId,
+    pub read_states: Vec<crate::social::ReadState>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -173,11 +232,22 @@ pub struct UpdateChannelRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub parent_id: Option<Option<ChannelId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slowmode_secs: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_limit: Option<u32>,
 }
 
 impl UpdateChannelRequest {
     pub fn is_empty(&self) -> bool {
-        self.name.is_none() && self.position.is_none() && self.parent_id.is_none()
+        self.name.is_none()
+            && self.position.is_none()
+            && self.parent_id.is_none()
+            && self.topic.is_none()
+            && self.slowmode_secs.is_none()
+            && self.user_limit.is_none()
     }
 }
 
@@ -441,12 +511,16 @@ mod tests {
         assert_eq!(legacy, guild);
 
         let channel = Channel {
-            id: ChannelId::from_u64(30),
-            guild_id: guild.id,
-            name: "general".into(),
-            kind: ChannelType::Text,
-            parent_id: Some(ChannelId::from_u64(29)),
-            position: 2,
+            topic: "Annonces de la semaine".into(),
+            slowmode_secs: 30,
+            ..Channel::new(
+                ChannelId::from_u64(30),
+                guild.id,
+                "general",
+                ChannelType::Text,
+                Some(ChannelId::from_u64(29)),
+                2,
+            )
         };
         assert_eq!(
             serde_json::to_value(&channel).expect("channel json"),
@@ -456,8 +530,27 @@ mod tests {
                 "name": "general",
                 "kind": "text",
                 "parent_id": "29",
-                "position": 2
+                "position": 2,
+                "topic": "Annonces de la semaine",
+                "slowmode_secs": 30,
+                "user_limit": 0
             })
+        );
+        let legacy: Channel = serde_json::from_value(json!({
+            "id": "30",
+            "guild_id": "10",
+            "name": "general",
+            "kind": "text",
+            "parent_id": "29",
+            "position": 2
+        }))
+        .expect("channel of an older server");
+        assert_eq!(legacy.topic, "");
+        assert_eq!((legacy.slowmode_secs, legacy.user_limit), (0, 0));
+        let notice = SlowmodeNotice::new(12);
+        assert_eq!(
+            serde_json::to_value(&notice).expect("slowmode json"),
+            json!({ "code": SLOWMODE_CODE, "message": SLOWMODE_MESSAGE, "retry_after": 12 })
         );
         for kind in [ChannelType::Text, ChannelType::Voice, ChannelType::Category] {
             assert_eq!(ChannelType::parse(kind.as_str()), Some(kind));
@@ -495,6 +588,13 @@ mod tests {
             serde_json::to_value(&detached).expect("patch json"),
             json!({ "parent_id": null })
         );
+        let settings: UpdateChannelRequest =
+            serde_json::from_value(json!({ "topic": "", "slowmode_secs": 10, "user_limit": 5 }))
+                .expect("channel settings");
+        assert_eq!(settings.topic.as_deref(), Some(""));
+        assert_eq!(settings.slowmode_secs, Some(10));
+        assert_eq!(settings.user_limit, Some(5));
+        assert!(!settings.is_empty());
 
         let placements: Vec<ChannelPlacement> = serde_json::from_value(json!([
             { "id": "5", "position": 0 },

@@ -138,6 +138,9 @@ pub async fn create(
         kind: ChannelType::Text,
         parent_id: None,
         position: 0,
+        topic: String::new(),
+        slowmode_secs: 0,
+        user_limit: 0,
     };
     let voice = Channel {
         id: state.next_id().await,
@@ -146,6 +149,9 @@ pub async fn create(
         kind: ChannelType::Voice,
         parent_id: None,
         position: 1,
+        topic: String::new(),
+        slowmode_secs: 0,
+        user_limit: 0,
     };
     let defaults = vec![general, voice];
     guilds::create(&state.db.pool, &guild, &defaults).await?;
@@ -166,7 +172,7 @@ pub(super) async fn announce_membership(
         .collect();
     let payload = GuildCreateEvent {
         guild: guild.clone(),
-        channels,
+        channels: super::channels::visible_to(state, guild.id, user_id, channels).await?,
         presences: presence::snapshot(&members),
         voice_states: state.voice.snapshot(&[guild.id]),
         emojis: emojis::list_for_guild(&state.db.pool, guild.id).await?,

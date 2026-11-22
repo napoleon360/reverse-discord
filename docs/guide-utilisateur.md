@@ -97,6 +97,37 @@ Un serveur contient des salons textuels (icône `#`), des salons vocaux (icône 
 
 Au survol d’un salon (ou quand il a le focus au clavier) apparaissent deux icônes : « Inviter » (ouvre la fenêtre « Inviter des amis », voir la section 3 : l’invitation vaut pour tout le serveur) et, avec « Gérer les salons », « Modifier le salon ». Un petit cadenas sur l’icône d’un salon signale un salon privé : le rôle de base s’y voit refuser « Voir les salons ». L’icône « Modifier » d’un salon ou d’une catégorie permet de le renommer, de le ranger dans une catégorie (« Aucune » pour l’en sortir), de le déplacer par « Monter » et « Descendre » (pas de glisser-déposer), et de le supprimer (« Supprimer », puis un second clic pour confirmer). Supprimer un salon supprime définitivement ses messages et ses fichiers ; supprimer une catégorie garde ses salons, sans catégorie.
 
+### Sujet, mode lent et limite vocale (J19)
+
+Avec « Gérer les salons », la fenêtre « Modifier le salon » s’ouvre par un clic droit sur le salon (« Modifier le salon »), ou par le bouton aux curseurs de l’éditeur du salon. Elle règle :
+
+- le **nom** ;
+- pour un salon textuel, le **sujet du salon** (1 024 caractères au plus, avec un compteur) et le **mode lent** (« Désactivé », puis de 5 secondes à 6 heures) ;
+- pour un salon vocal, la **limite d’utilisateurs** (curseur de 0 à 99 ; 0 affiche « Illimité »).
+
+Le sujet s’affiche dans l’en-tête du salon, à droite de son nom, coupé s’il est long : un clic l’ouvre en entier. Le sujet d’un salon privé n’est envoyé qu’aux membres qui voient ce salon.
+
+Quand le mode lent est actif, une ligne sous le composeur l’annonce (« Mode lent activé : un message toutes les 5 s. »). Après chaque envoi, elle devient un compte à rebours (« Mode lent : prochain message dans 0:04 ») ; tant qu’il tourne, Entrée n’envoie rien et votre texte reste dans le composeur. Les membres qui peuvent gérer les salons ou les messages n’y sont pas soumis, et la ligne le leur dit. Le délai est tenu par le serveur : un autre appareil ou un rechargement ne le contourne pas.
+
+Un salon vocal limité affiche son occupation à droite de son nom, par exemple `2/5`, en rouge quand il est plein. Rejoindre un salon plein échoue avec « Ce salon vocal est plein » ; les membres qui peuvent déplacer des membres entrent quand même, et personne n’est sorti quand on abaisse la limite.
+
+### Menus du clic droit (J19)
+
+Un clic droit (ou un appui long sur un écran tactile, ou la touche Menu) ouvre un menu propre à ce qui est visé. Le menu reste dans la fenêtre, se parcourt aux flèches haut et bas, s’active par Entrée ; flèche droite ouvre un sous-menu, flèche gauche le referme, Échap ferme le menu. Une action irréversible demande un second clic (« Confirmer : … »). Maj + clic droit, ou un clic droit sur un lien, une image d’un message ou un texte sélectionné, garde le menu du navigateur.
+
+| Sur | Entrées |
+| --- | --- |
+| un membre (liste des membres, auteur d’un message, participant vocal) | « Profil », « Envoyer un message », « Appeler », le curseur « Volume de l’utilisateur » (0 à 200 %), « Rendre muet localement », « Changer le pseudo » (sur soi), puis selon vos droits « Muet serveur », « Sourdine serveur », « Déconnecter », « Exclure » (de 60 secondes à 1 semaine) ou « Lever l’exclusion », « Expulser », « Bannir », enfin « Copier l’identifiant » |
+| un salon ou une catégorie | « Marquer comme lu », « Inviter des gens », « Mettre en sourdine » (15 minutes à « Jusqu’à réactivation ») ou « Réactiver les notifications », « Modifier le salon », « Permissions », « Copier l’identifiant », « Supprimer le salon » |
+| un message | « Répondre », « Ajouter une réaction » (six emojis), « Modifier » (le vôtre), « Épingler » ou « Désépingler », « Enregistrer », « Copier le texte », « Copier le lien du message », « Sélectionner des messages », « Signaler », « Supprimer » |
+| un serveur (rail de gauche) | « Marquer comme lu » (tous les salons que vous voyez, en une fois), « Inviter sur le serveur », « Paramètres de notifications », « Paramètres du serveur », « Modifier le profil par serveur », « Copier l’identifiant », « Quitter le serveur » |
+
+Chaque menu ne montre que ce que vous avez le droit de faire. « Rendre muet localement » et le volume ne concernent que votre appareil ; « Expulser » et « Bannir » depuis le menu n’enregistrent pas de motif (la carte de profil permet d’en donner un).
+
+### Liens de messages (J19)
+
+« Copier le lien du message » copie une adresse de la forme `https://votre-serveur/channels/<serveur>/<salon>/<message>` (`/channels/@me/<conversation>/<message>` pour un message privé). Ouverte dans un navigateur ou collée dans un message puis cliquée, elle mène au bon serveur et au bon salon, charge les messages autour de celui qui est visé et le met en surbrillance ; il faut être connecté et avoir accès au salon, sinon un message d’erreur l’explique. On peut aussi coller un lien dans la palette (Ctrl+K) : « Aller au message lié ».
+
 ## 5. Rôles et permissions
 
 L’éditeur de rôles (section « Rôles » des paramètres du serveur depuis J16) liste les rôles, dont le rôle de base de tous les membres (badge « base »), dont seules les permissions se règlent. « + Nouveau rôle » : « Nom », « Couleur », « Position hiérarchique », « Afficher les membres de ce rôle séparément », puis les cases de « Permissions » et « Membres ayant ce rôle » pour l’attribuer. Il faut « Gérer le serveur ». On ne gère que les rôles et les membres placés sous son propre rôle le plus haut ; le propriétaire échappe à cette règle.
@@ -105,7 +136,9 @@ Permissions disponibles : « Administrateur », « Gérer le serveur », « Gér
 
 « Mentionner @everyone et @here » et « Partager son écran » ne sont pas données au rôle de base : sans un rôle ou un réglage de salon qui les accorde, seuls le propriétaire et les administrateurs du serveur peuvent mentionner tout le monde ou diffuser de la vidéo.
 
-Le bouton « Permissions » d’un salon (sous son icône « Modifier ») ouvre ses réglages propres : pour chaque rôle ou membre, chaque permission de salon vaut « Hériter », « Autoriser » ou « Refuser ». Les salons d’une catégorie n’héritent pas des réglages de la catégorie.
+Le bouton « Permissions » d’un salon (sous son icône « Modifier », ou par un clic droit sur le salon) ouvre ses réglages propres : pour chaque rôle ou membre, chaque permission de salon vaut « Hériter », « Autoriser » ou « Refuser ».
+
+Depuis J19, les salons d’une catégorie héritent des réglages de la catégorie : rendre une catégorie privée rend privés tous ses salons, sauf ceux qui s’en écartent par un réglage propre. Dans un salon, « Hériter » reprend donc le réglage de la catégorie, puis celui du serveur ; un réglage propre ne remplace que les permissions qu’il autorise ou refuse, pour le rôle ou le membre visé. En tête de l’éditeur, un bandeau indique « Synchronisé avec la catégorie … » quand le salon n’a aucun réglage propre, sinon « Non synchronisé avec la catégorie … » avec le bouton « Synchroniser », qui supprime les réglages propres du salon. Un rôle réglé seulement par la catégorie porte le badge « hérité ».
 
 ## 6. Messages
 
@@ -153,7 +186,7 @@ Supprimer un message supprime aussi ses fichiers.
 
 ### Non-lus
 
-Un point marque un salon non lu, un compteur rouge les mentions, sur les salons, les serveurs et les messages privés. Dans le salon, « Nouveaux messages » sépare ce que vous n’aviez pas lu. Le salon est acquitté quand vous arrivez en bas de la conversation, par « Marquer comme lu », ou par Échap quand aucune fenêtre n’est ouverte. « Charger les messages précédents » remonte l’historique. L’indicateur « … est en train d’écrire » s’affiche sous la conversation.
+Un point marque un salon non lu, un compteur rouge les mentions, sur les salons, les serveurs et les messages privés. Un clic droit sur un salon ou sur un serveur propose « Marquer comme lu » (J19). Dans le salon, « Nouveaux messages » sépare ce que vous n’aviez pas lu. Le salon est acquitté quand vous arrivez en bas de la conversation, par « Marquer comme lu », ou par Échap quand aucune fenêtre n’est ouverte. « Charger les messages précédents » remonte l’historique. L’indicateur « … est en train d’écrire » s’affiche sous la conversation.
 
 ### Recherche
 

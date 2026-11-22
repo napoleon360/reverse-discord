@@ -183,6 +183,9 @@ fn build(messages: u64) -> Corpus {
                 kind: ChannelType::Text,
                 parent_id: None,
                 position: position as i32,
+                topic: String::new(),
+                slowmode_secs: 0,
+                user_limit: 0,
             })
             .collect();
         let guild = Guild {

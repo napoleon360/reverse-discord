@@ -77,7 +77,10 @@ import { EMBEDS_KEY, EMBEDS_OFF, EMBEDS_ON, embedsWanted } from "./embedPrefs";
 import { compactCode, compareIds, displayName, formatBytes, latestId } from "./format";
 import { GatewayConnection } from "./gateway";
 import type { GatewayStatus } from "./gateway";
+import { lockedChannelIds } from "./channelAccess";
 import { PENDING_INVITE_KEY, inviteCodeFrom, invitePathCode, isInviteCode } from "./invites";
+import { messagePathTarget } from "./messageLinks";
+import { holdSlowmode } from "./slowmode";
 import { customToken, findCustom, usableEmojis } from "./emoji";
 import { plainExcerpt, readableText, tokenizeEmojis, tokenizeMentions } from "./markdown";
 import type {
@@ -134,13 +137,14 @@ import {
   BAN_MEMBERS,
   DEAFEN_MEMBERS,
   KICK_MEMBERS,
+  MANAGE_CHANNELS,
+  MANAGE_MESSAGES,
   MENTION_EVERYONE,
   MODERATE_MEMBERS,
   MODERATION_PERMISSIONS,
   MOVE_MEMBERS,
   MUTE_MEMBERS,
   STREAM,
-  VIEW_CHANNEL,
   grants,
   grantsAny,
   roleColor,
@@ -563,6 +567,7 @@ const STATUS_MESSAGES: Readonly<Record<number, string>> = {
   429: "Trop de requêtes, réessayez dans un instant",
 };
 export const VOLUME_PERCENT_MAX = 200;
+const VOICE_FULL_CODE = 40032;
 
 function idleVoice(): VoiceState {
   return {
@@ -925,6 +930,12 @@ const DEVICE_FAILURES: Readonly<Record<string, string>> = {
 };
 
 function describe(failure: unknown): string {
+  if (failure instanceof api.ApiError && failure.retryAfter !== null) {
+    return `Mode lent : réessayez dans ${failure.retryAfter} s`;
+  }
+  if (failure instanceof api.ApiError && failure.code === VOICE_FULL_CODE) {
+    return "Ce salon vocal est plein";
+  }
   if (failure instanceof api.ApiError && failure.status >= 400 && failure.status !== api.UPLOAD_ABORTED) {
     return (
       SERVER_FAILURES[failure.status] ??
@@ -1526,7 +1537,17 @@ function readChannel(payload: Record<string, unknown>): Channel | null {
     return null;
   }
   const position = typeof payload.position === "number" ? payload.position : 0;
-  return { id, guild_id: guildId, name, kind, parent_id: text(payload.parent_id), position };
+  return {
+    id,
+    guild_id: guildId,
+    name,
+    kind,
+    parent_id: text(payload.parent_id),
+    position,
+    topic: text(payload.topic) ?? "",
+    slowmode_secs: count(payload.slowmode_secs),
+    user_limit: count(payload.user_limit),
+  };
 }
 
 function readGuild(entry: unknown): Guild | null {
@@ -3933,18 +3954,33 @@ function upsertOverwrite(state: AppState, overwrite: ChannelOverwrite): AppState
   return { ...state, overwriteEditor: { ...editor, overwrites } };
 }
 
-function lockChannel(state: AppState, guildId: Id, channelId: Id, locked: boolean): AppState {
-  if (state.activeGuildId !== guildId || state.lockedChannels.includes(channelId) === locked) {
-    return state;
-  }
-  const others = state.lockedChannels.filter((entry) => entry !== channelId);
-  return { ...state, lockedChannels: locked ? [...others, channelId] : others };
-}
+let accessTimer: ReturnType<typeof setTimeout> | null = null;
 
-function lockedChannelsOf(guildId: Id, overwrites: ChannelOverwrite[]): Id[] {
-  return overwrites
-    .filter((entry) => entry.target_id === guildId && grants(entry.deny, VIEW_CHANNEL))
-    .map((entry) => entry.channel_id);
+function scheduleAccessRefresh(): void {
+  if (accessTimer !== null) {
+    return;
+  }
+  accessTimer = setTimeout(() => {
+    accessTimer = null;
+    const guildId = get(app).activeGuildId;
+    if (guildId === null || get(app).token === null) {
+      return;
+    }
+    void Promise.all([api.listChannels(guildId), api.listGuildOverwrites(guildId)])
+      .then(([channels, overwrites]) => {
+        indexChannels(guildId, channels);
+        app.update((state) =>
+          state.activeGuildId === guildId
+            ? {
+                ...state,
+                channels: sortChannels(channels),
+                lockedChannels: lockedChannelIds(guildId, channels, overwrites),
+              }
+            : state,
+        );
+      })
+      .catch(() => undefined);
+  }, READ_STATE_REFRESH_MS);
 }
 
 function dropOverwrite(state: AppState, channelId: Id, targetId: Id): AppState {
@@ -4322,13 +4358,27 @@ function applyOverwriteChange(payload: Record<string, unknown>, removed: boolean
   } else if (removed && targetId !== null) {
     app.update((state) => dropOverwrite(state, channelId, targetId));
   }
-  if (targetId !== null && targetId === text(payload.guild_id)) {
-    const locked = overwrite !== null && grants(overwrite.deny, VIEW_CHANNEL);
-    app.update((state) => lockChannel(state, targetId, channelId, locked));
-  }
+  refreshAccess(channelId);
+}
+
+function refreshAccess(channelId: Id): void {
+  scheduleAccessRefresh();
   scheduleReadStateRefresh();
-  if (channelId === get(app).activeChannelId) {
+  const { activeChannelId, channels } = get(app);
+  const active = channels.find((entry) => entry.id === activeChannelId);
+  if (active !== undefined && (active.id === channelId || active.parent_id === channelId)) {
     refreshChannelPermissions();
+  }
+}
+
+function applyPermissionsSync(payload: Record<string, unknown>): void {
+  const channelId = text(payload.channel_id);
+  if (channelId === null) {
+    return;
+  }
+  refreshAccess(channelId);
+  if (get(app).overwriteEditor?.channelId === channelId) {
+    void openOverwriteEditor(channelId);
   }
 }
 
@@ -4390,6 +4440,8 @@ function applyDispatch(event: string, data: unknown): void {
     }
   } else if (event === "CHANNEL_OVERWRITE_UPDATE" || event === "CHANNEL_OVERWRITE_DELETE") {
     applyOverwriteChange(payload, event === "CHANNEL_OVERWRITE_DELETE");
+  } else if (event === "CHANNEL_PERMISSIONS_SYNC") {
+    applyPermissionsSync(payload);
   } else if (event === "USER_UPDATE") {
     const user = readUser(payload);
     if (user !== null) {
@@ -4616,7 +4668,7 @@ async function syncGuild(guildId: Id, preferredChannelId: Id | null): Promise<vo
   app.update((state) => ({
     ...state,
     channels: ordered,
-    lockedChannels: lockedChannelsOf(guildId, overwrites),
+    lockedChannels: lockedChannelIds(guildId, channels, overwrites),
     members: sortMembers(members),
     roles: sortRoles(roles),
     memberRoles: indexMemberRoles(memberRoles),
@@ -4803,8 +4855,17 @@ async function startSession(token: string, user: User): Promise<void> {
     if (get(inviteLanding)?.stage === "login") {
       await confirmInvite();
     }
+    const linked = linkedMessage;
+    if (linked !== null) {
+      linkedMessage = null;
+      window.history.replaceState(null, "", "/");
+      void import("./linkNav").then((loaded) => loaded.followMessageLink(linked));
+    }
   }
 }
+
+let linkedMessage =
+  typeof window === "undefined" ? null : messagePathTarget(window.location.pathname);
 
 function applyAccount(account: Account): void {
   app.update((state) => {
@@ -5849,6 +5910,7 @@ async function deliverOutboxItem(item: OutboxItem, claimed: Set<Id>): Promise<"d
         }
       }
       const sent = await api.sendMessage(channelId, item.body, item.replyId, item.attachmentIds);
+      holdSlowmode(channelId, slowmodeOf(get(app), channelId));
       claimed.add(sent.id);
       showChannelMessage(channelId, item.replyId, sent);
       return "delivered";
@@ -5996,13 +6058,24 @@ export async function postMessage(content: string, attachmentIds: Id[] = []): Pr
       retryOutboxSoon();
       return queued;
     }
-    if (!sessionExpired(failure)) {
+    if (failure instanceof api.ApiError && failure.retryAfter !== null) {
+      holdSlowmode(channelId, failure.retryAfter);
+    } else if (!sessionExpired(failure)) {
       app.update((current) => ({ ...current, error: describe(failure) }));
     }
     return false;
   }
+  holdSlowmode(channelId, slowmodeOf(state, channelId));
   showChannelMessage(channelId, replyId, message);
   return true;
+}
+
+export function slowmodeOf(state: AppState, channelId: Id): number {
+  const channel = state.channels.find((entry) => entry.id === channelId);
+  const exempt =
+    channelId !== state.activeChannelId ||
+    grantsAny(state.channelPermissions, MANAGE_CHANNELS | MANAGE_MESSAGES);
+  return channel === undefined || exempt ? 0 : (channel.slowmode_secs ?? 0);
 }
 
 function withEmojiTokens(state: AppState, text: string): string {

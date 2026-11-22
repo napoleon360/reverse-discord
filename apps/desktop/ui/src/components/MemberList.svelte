@@ -3,6 +3,7 @@
   import type { Role, User } from "../lib/api";
   import { accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { roleColor } from "../lib/permissions";
+  import { openContextMenu } from "../lib/contextMenu";
   import { app, isEveryoneRole, memberColor, openProfile, rolesOf, timeoutEnd } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
   import Icon from "./Icon.svelte";
@@ -80,7 +81,7 @@
         {@const silencedUntil = timeoutEnd($app, member.id)}
         {@const role = topRole(member)}
         {@const doing = activity(member)}
-        <li>
+        <li oncontextmenu={(event) => openContextMenu(event, { kind: "member", userId: member.id })}>
           <button
             type="button"
             class="member"

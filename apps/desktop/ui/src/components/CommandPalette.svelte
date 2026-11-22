@@ -1,6 +1,8 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { focusTrap } from "../lib/a11y";
+  import { getBaseUrl } from "../lib/api";
+  import { messageLinkTarget, messagePathTarget } from "../lib/messageLinks";
   import { app, dmTitle, goToChannel, selectDm, selectGuild, showSaved } from "../lib/store";
   import Icon from "./Icon.svelte";
 
@@ -93,7 +95,21 @@
   });
 
   const results = $derived.by((): Entry[] => {
-    const needle = fold(query.trim().replace(/^[#@]\s{0,8}/, ""));
+    const pasted = query.trim();
+    const linked = messageLinkTarget(pasted, getBaseUrl()) ?? messagePathTarget(pasted);
+    if (linked !== null) {
+      return [
+        {
+          key: "link:message",
+          kind: "view",
+          label: "Aller au message lié",
+          detail: linked.guildId === null ? "Lien vers un message privé" : "Lien vers un message de salon",
+          haystack: "",
+          go: () => void import("../lib/linkNav").then((loaded) => loaded.followMessageLink(linked)),
+        },
+      ];
+    }
+    const needle = fold(pasted.replace(/^[#@]\s{0,8}/, ""));
     const activeGuild = $app.activeGuildId;
     const scored: Array<{ entry: Entry; rank: number }> = [];
     for (const entry of entries) {

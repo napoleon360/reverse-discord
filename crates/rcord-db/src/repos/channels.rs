@@ -1,16 +1,27 @@
 use super::{attachments, begin_immediate};
-use rcord_proto::ids::{ChannelId, GuildId};
+use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::rest::{Channel, ChannelType};
 use sqlx::{Executor, Sqlite, SqlitePool};
 
-type ChannelRow = (i64, i64, String, String, Option<i64>, i32);
+type ChannelRow = (i64, i64, String, String, Option<i64>, i32, String, i64, i64);
+
+const CHANNEL_COLUMNS: &str =
+    "id, guild_id, name, kind, parent_id, position, topic, slowmode_secs, user_limit";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlowmodeClaim {
+    Granted { previous: Option<i64> },
+    Wait { remaining_ms: i64 },
+}
 
 pub(crate) async fn insert_with<'e, E>(executor: E, ch: &Channel) -> sqlx::Result<()>
 where
     E: Executor<'e, Database = Sqlite>,
 {
     sqlx::query(
-        "INSERT INTO channels (id, guild_id, name, kind, parent_id, position) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO channels
+             (id, guild_id, name, kind, parent_id, position, topic, slowmode_secs, user_limit)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(ch.id.as_u64() as i64)
     .bind(ch.guild_id.as_u64() as i64)
@@ -18,6 +29,9 @@ where
     .bind(ch.kind.as_str())
     .bind(ch.parent_id.map(|id| id.as_u64() as i64))
     .bind(ch.position)
+    .bind(&ch.topic)
+    .bind(i64::from(ch.slowmode_secs))
+    .bind(i64::from(ch.user_limit))
     .execute(executor)
     .await?;
     Ok(())
@@ -49,10 +63,9 @@ pub async fn guilds_of(
 }
 
 pub async fn list_guild(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Vec<Channel>> {
-    let rows = sqlx::query_as::<_, ChannelRow>(
-        "SELECT id, guild_id, name, kind, parent_id, position FROM channels
-         WHERE guild_id = ? ORDER BY position, id",
-    )
+    let rows = sqlx::query_as::<_, ChannelRow>(&format!(
+        "SELECT {CHANNEL_COLUMNS} FROM channels WHERE guild_id = ? ORDER BY position, id"
+    ))
     .bind(guild_id.as_u64() as i64)
     .fetch_all(pool)
     .await?;
@@ -60,9 +73,9 @@ pub async fn list_guild(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Ve
 }
 
 pub async fn get(pool: &SqlitePool, id: ChannelId) -> sqlx::Result<Option<Channel>> {
-    let row = sqlx::query_as::<_, ChannelRow>(
-        "SELECT id, guild_id, name, kind, parent_id, position FROM channels WHERE id = ?",
-    )
+    let row = sqlx::query_as::<_, ChannelRow>(&format!(
+        "SELECT {CHANNEL_COLUMNS} FROM channels WHERE id = ?"
+    ))
     .bind(id.as_u64() as i64)
     .fetch_optional(pool)
     .await?;
@@ -81,11 +94,16 @@ pub async fn next_position(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result
 
 pub async fn update(pool: &SqlitePool, ch: &Channel) -> sqlx::Result<bool> {
     let updated = sqlx::query(
-        "UPDATE channels SET name = ?, parent_id = ?, position = ? WHERE id = ? AND guild_id = ?",
+        "UPDATE channels
+         SET name = ?, parent_id = ?, position = ?, topic = ?, slowmode_secs = ?, user_limit = ?
+         WHERE id = ? AND guild_id = ?",
     )
     .bind(&ch.name)
     .bind(ch.parent_id.map(|id| id.as_u64() as i64))
     .bind(ch.position)
+    .bind(&ch.topic)
+    .bind(i64::from(ch.slowmode_secs))
+    .bind(i64::from(ch.user_limit))
     .bind(ch.id.as_u64() as i64)
     .bind(ch.guild_id.as_u64() as i64)
     .execute(pool)
@@ -140,8 +158,87 @@ pub async fn delete(pool: &SqlitePool, id: ChannelId) -> sqlx::Result<Option<Vec
     }
 }
 
+pub async fn claim_slowmode(
+    pool: &SqlitePool,
+    channel_id: ChannelId,
+    user_id: UserId,
+    now_ms: i64,
+    interval_ms: i64,
+) -> sqlx::Result<SlowmodeClaim> {
+    let mut tx = begin_immediate(pool).await?;
+    let previous = sqlx::query_as::<_, (i64,)>(
+        "SELECT last_sent_at FROM channel_slowmode WHERE channel_id = ? AND user_id = ?",
+    )
+    .bind(channel_id.as_u64() as i64)
+    .bind(user_id.as_u64() as i64)
+    .fetch_optional(&mut *tx)
+    .await?
+    .map(|(last_sent_at,)| last_sent_at);
+    let remaining_ms = slowmode_remaining(previous, now_ms, interval_ms);
+    if remaining_ms > 0 {
+        tx.rollback().await?;
+        return Ok(SlowmodeClaim::Wait { remaining_ms });
+    }
+    sqlx::query(
+        "INSERT INTO channel_slowmode (channel_id, user_id, last_sent_at) VALUES (?, ?, ?)
+         ON CONFLICT (channel_id, user_id) DO UPDATE SET last_sent_at = excluded.last_sent_at",
+    )
+    .bind(channel_id.as_u64() as i64)
+    .bind(user_id.as_u64() as i64)
+    .bind(now_ms)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(SlowmodeClaim::Granted { previous })
+}
+
+pub fn slowmode_remaining(previous: Option<i64>, now_ms: i64, interval_ms: i64) -> i64 {
+    match previous {
+        Some(last_sent_at) if last_sent_at <= now_ms => {
+            (last_sent_at.saturating_add(interval_ms) - now_ms).max(0)
+        }
+        _ => 0,
+    }
+}
+
+pub async fn restore_slowmode(
+    pool: &SqlitePool,
+    channel_id: ChannelId,
+    user_id: UserId,
+    previous: Option<i64>,
+) -> sqlx::Result<()> {
+    match previous {
+        Some(last_sent_at) => {
+            sqlx::query(
+                "UPDATE channel_slowmode SET last_sent_at = ? WHERE channel_id = ? AND user_id = ?",
+            )
+            .bind(last_sent_at)
+            .bind(channel_id.as_u64() as i64)
+            .bind(user_id.as_u64() as i64)
+            .execute(pool)
+            .await?;
+        }
+        None => {
+            sqlx::query("DELETE FROM channel_slowmode WHERE channel_id = ? AND user_id = ?")
+                .bind(channel_id.as_u64() as i64)
+                .bind(user_id.as_u64() as i64)
+                .execute(pool)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+pub async fn purge_slowmode(pool: &SqlitePool, sent_before_ms: i64) -> sqlx::Result<u64> {
+    let purged = sqlx::query("DELETE FROM channel_slowmode WHERE last_sent_at < ?")
+        .bind(sent_before_ms)
+        .execute(pool)
+        .await?;
+    Ok(purged.rows_affected())
+}
+
 fn map_channel(row: ChannelRow) -> Option<Channel> {
-    let (id, guild_id, name, kind, parent_id, position) = row;
+    let (id, guild_id, name, kind, parent_id, position, topic, slowmode_secs, user_limit) = row;
     Some(Channel {
         id: ChannelId::from_u64(id as u64),
         guild_id: GuildId::from_u64(guild_id as u64),
@@ -149,6 +246,9 @@ fn map_channel(row: ChannelRow) -> Option<Channel> {
         kind: ChannelType::parse(&kind)?,
         parent_id: parent_id.map(|p| ChannelId::from_u64(p as u64)),
         position,
+        topic,
+        slowmode_secs: u32::try_from(slowmode_secs).unwrap_or(0),
+        user_limit: u32::try_from(user_limit).unwrap_or(0),
     })
 }
 
@@ -157,7 +257,17 @@ mod tests {
     use super::*;
 
     fn row(kind: &str, parent_id: Option<i64>) -> ChannelRow {
-        (5, 1, "general".to_string(), kind.to_string(), parent_id, 3)
+        (
+            5,
+            1,
+            "general".to_string(),
+            kind.to_string(),
+            parent_id,
+            3,
+            "Annonces".to_string(),
+            30,
+            0,
+        )
     }
 
     #[test]
@@ -168,6 +278,8 @@ mod tests {
         assert_eq!(text.kind, ChannelType::Text);
         assert_eq!(text.parent_id, Some(ChannelId::from_u64(4)));
         assert_eq!(text.position, 3);
+        assert_eq!(text.topic, "Annonces");
+        assert_eq!((text.slowmode_secs, text.user_limit), (30, 0));
         assert_eq!(
             map_channel(row("voice", None)).map(|channel| channel.kind),
             Some(ChannelType::Voice)
@@ -177,5 +289,23 @@ mod tests {
             Some(ChannelType::Category)
         );
         assert!(map_channel(row("stage", None)).is_none());
+    }
+
+    #[test]
+    fn slowmode_waits_only_for_the_rest_of_the_interval() {
+        assert_eq!(slowmode_remaining(None, 10_000, 5_000), 0);
+        assert_eq!(slowmode_remaining(Some(8_000), 10_000, 5_000), 3_000);
+        assert_eq!(slowmode_remaining(Some(5_000), 10_000, 5_000), 0);
+        assert_eq!(slowmode_remaining(Some(1_000), 10_000, 5_000), 0);
+        assert_eq!(
+            slowmode_remaining(Some(12_000), 10_000, 5_000),
+            0,
+            "a mark from the future never locks the member out"
+        );
+        assert_eq!(
+            slowmode_remaining(Some(i64::MAX - 1), i64::MAX - 1, i64::MAX),
+            1,
+            "the deadline saturates instead of overflowing"
+        );
     }
 }

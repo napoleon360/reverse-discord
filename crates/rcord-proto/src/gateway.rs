@@ -27,6 +27,7 @@ pub const CHANNEL_UPDATE: &str = "CHANNEL_UPDATE";
 pub const CHANNEL_DELETE: &str = "CHANNEL_DELETE";
 pub const CHANNEL_OVERWRITE_UPDATE: &str = "CHANNEL_OVERWRITE_UPDATE";
 pub const CHANNEL_OVERWRITE_DELETE: &str = "CHANNEL_OVERWRITE_DELETE";
+pub const CHANNEL_PERMISSIONS_SYNC: &str = "CHANNEL_PERMISSIONS_SYNC";
 pub const USER_UPDATE: &str = "USER_UPDATE";
 pub const VOICE_STATE_UPDATE: &str = "VOICE_STATE_UPDATE";
 pub const VOICE_MODE_UPDATE: &str = "VOICE_MODE_UPDATE";
@@ -489,6 +490,12 @@ pub struct ChannelOverwriteDeleteEvent {
     pub guild_id: GuildId,
     pub channel_id: ChannelId,
     pub target_id: Snowflake,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelPermissionsSyncEvent {
+    pub guild_id: GuildId,
+    pub channel_id: ChannelId,
 }
 
 #[cfg(test)]

@@ -39,6 +39,8 @@ mod j15_tests;
 #[cfg(test)]
 mod j18_tests;
 #[cfg(test)]
+mod j19_tests;
+#[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]
 mod preferences_tests;

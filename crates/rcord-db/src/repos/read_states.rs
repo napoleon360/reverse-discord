@@ -165,6 +165,51 @@ pub async fn ack_channel(
     tx.commit().await
 }
 
+pub async fn ack_channels(
+    pool: &SqlitePool,
+    user_id: UserId,
+    channel_ids: &[ChannelId],
+) -> sqlx::Result<Vec<ChannelId>> {
+    if channel_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut tx = begin_immediate(pool).await?;
+    let listed = id_list(channel_ids);
+    let rows = sqlx::query_as::<_, (i64,)>(
+        "SELECT c.id
+         FROM channels c
+         LEFT JOIN channel_read_states r ON r.channel_id = c.id AND r.user_id = ?1
+         WHERE c.kind = 'text' AND c.id IN (SELECT value FROM json_each(?2))
+           AND (COALESCE(r.mention_count, 0) <> 0
+                OR COALESCE(r.last_read_message_id, 0) < COALESCE(
+                    (SELECT MAX(m.id) FROM messages m WHERE m.channel_id = c.id), 0))
+         ORDER BY c.id",
+    )
+    .bind(user_id.as_u64() as i64)
+    .bind(&listed)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO channel_read_states (user_id, channel_id, last_read_message_id, mention_count)
+         SELECT ?1, c.id,
+                COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.channel_id = c.id), 0), 0
+         FROM channels c
+         WHERE c.kind = 'text' AND c.id IN (SELECT value FROM json_each(?2))
+         ON CONFLICT (user_id, channel_id) DO UPDATE SET
+             last_read_message_id = excluded.last_read_message_id,
+             mention_count = 0",
+    )
+    .bind(user_id.as_u64() as i64)
+    .bind(&listed)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id,)| ChannelId::from_u64(id as u64))
+        .collect())
+}
+
 pub async fn ack_dm(
     pool: &SqlitePool,
     user_id: UserId,

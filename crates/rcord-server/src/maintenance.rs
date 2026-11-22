@@ -6,8 +6,8 @@ use crate::storage::local_fs;
 use anyhow::Context;
 use rcord_db::repos::retention::ExpiredMessages;
 use rcord_db::repos::{
-    attachments, devices, dms, emojis, instance, link_previews, retention, sessions, sounds,
-    throttle,
+    attachments, channels, devices, dms, emojis, instance, link_previews, retention, sessions,
+    sounds, throttle,
 };
 use rcord_db::Db;
 use rcord_proto::admin::{BackupReport, PurgeReport};
@@ -15,6 +15,7 @@ use rcord_proto::ids::UserId;
 use rcord_proto::moderation::{
     DmMessageDeleteBulkEvent, MessageDeleteBulkEvent, MESSAGE_DELETE_BULK,
 };
+use rcord_proto::rest::CHANNEL_SLOWMODE_MAX_SECS;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use std::fs::File;
@@ -430,6 +431,10 @@ pub async fn sweep(pool: &SqlitePool, config: &Config) -> anyhow::Result<Sweep> 
     stray_files +=
         local_fs::purge_suffixed(&emoji_directory, UPLOAD_SUFFIX, STRAY_MIN_AGE).await as u64;
     stray_files += remove_strays(&emoji_directory, &kept_emojis, STRAY_MIN_AGE).await;
+    let slowmode_horizon_ms = now
+        .saturating_sub(i64::from(CHANNEL_SLOWMODE_MAX_SECS))
+        .saturating_mul(1000);
+    channels::purge_slowmode(pool, slowmode_horizon_ms).await?;
     let embed_directory = embed_thumb_dir(config);
     let expired_previews =
         link_previews::take_fetched_before(pool, now.saturating_sub(EMBED_RETENTION_SECS)).await?;

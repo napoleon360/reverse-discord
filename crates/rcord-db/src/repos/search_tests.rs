@@ -48,6 +48,9 @@ fn text_channel(id: ChannelId, guild_id: GuildId, position: i32) -> Channel {
         kind: ChannelType::Text,
         parent_id: None,
         position,
+        topic: String::new(),
+        slowmode_secs: 0,
+        user_limit: 0,
     }
 }
 

@@ -6,7 +6,7 @@ use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::voice_state;
 use crate::state::AppState;
 use axum::extract::{Path, State};
-use axum::routing::{get, patch, put};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use rcord_db::repos::{channels, guilds, moderation, roles};
 use rcord_proto::gateway::{
@@ -272,6 +272,10 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/channels/{channel_id}/permissions", get(permissions))
         .route("/channels/{channel_id}/overwrites", get(overwrites))
+        .route(
+            "/channels/{channel_id}/sync-permissions",
+            post(sync_permissions),
+        )
         .route(
             "/channels/{channel_id}/overwrites/{target_id}",
             put(put_overwrite).delete(delete_overwrite),
@@ -611,6 +615,32 @@ pub async fn delete_overwrite(
     Ok("ok")
 }
 
+pub async fn sync_permissions(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(channel_id): Path<u64>,
+) -> AppResult<Json<Vec<ChannelOverwrite>>> {
+    let channel = managed_channel(&state, channel_id, user.id).await?;
+    let parent_id = channel.parent_id.ok_or_else(|| {
+        AppError::BadRequest("only a channel placed in a category can be synced".into())
+    })?;
+    let removed = roles::clear_overwrites(&state.db.pool, channel.id).await?;
+    if !removed.is_empty() {
+        super::channels::announce_permissions_sync(&state, &channel);
+        voice_state::reconcile(&state, channel.guild_id).await;
+        Audit::new(channel.guild_id, user.id, AuditActionType::OverwriteDelete)
+            .target(channel.id)
+            .changes(serde_json::json!({
+                "channel_id": channel.id,
+                "synced_with": parent_id,
+                "removed": removed,
+            }))
+            .record(&state)
+            .await;
+    }
+    Ok(Json(roles::overwrites(&state.db.pool, parent_id).await?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -874,6 +904,9 @@ mod tests {
                 kind: rcord_proto::rest::ChannelType::Text,
                 parent_id: None,
                 position: 0,
+                topic: String::new(),
+                slowmode_secs: 0,
+                user_limit: 0,
             },
             granted: Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
         };

@@ -1,0 +1,612 @@
+import { get } from "svelte/store";
+import * as api from "./api";
+import type { DmMessage, Id, Message } from "./api";
+import { uiIntent } from "./contextMenu";
+import type { MenuAction, MenuItem, MenuTarget, MenuView, UiIntent } from "./contextMenu";
+import type { IconName } from "./icons";
+import { messageLink } from "./messageLinks";
+import {
+  ADD_REACTIONS,
+  MANAGE_CHANNELS,
+  MANAGE_MESSAGES,
+  SEND_MESSAGES,
+  grants,
+} from "./permissions";
+import { MUTE_CHOICES } from "./preferences";
+import { beginSelection } from "./selection";
+import {
+  VOLUME_PERCENT_MAX,
+  app,
+  banMember,
+  channelMentions,
+  channelUnread,
+  editableContent,
+  guildBadge,
+  guildPermissions,
+  joinDmCall,
+  kickMember,
+  leaveGuild,
+  markChannelRead,
+  memberModerationRights,
+  moderateVoice,
+  muteNotifications,
+  openDirectMessage,
+  openOverwriteEditor,
+  openProfile,
+  openReport,
+  refreshGuilds,
+  removeChannel,
+  removeDirectMessage,
+  removeMessage,
+  run,
+  savedKey,
+  scopeMuted,
+  selectGuild,
+  setDmReplyTarget,
+  setReplyTarget,
+  setUserVolume,
+  timeoutEnd,
+  timeoutMember,
+  toggleDmPin,
+  toggleDmReaction,
+  togglePin,
+  toggleReaction,
+  unmuteNotifications,
+  voiceModerationRights,
+} from "./store";
+
+type ActionOptions = { danger?: boolean; confirm?: boolean; disabled?: boolean };
+
+type TimeoutChoice = { id: string; label: string; seconds: number };
+
+const HELD_VOLUMES_KEY = "rcord.mutedVolumes";
+const QUICK_REACTIONS: readonly string[] = ["👍", "❤️", "😂", "🎉", "😮", "😢"];
+const TIMEOUT_CHOICES: readonly TimeoutChoice[] = [
+  { id: "60s", label: "60 secondes", seconds: 60 },
+  { id: "5m", label: "5 minutes", seconds: 5 * 60 },
+  { id: "10m", label: "10 minutes", seconds: 10 * 60 },
+  { id: "1h", label: "1 heure", seconds: 60 * 60 },
+  { id: "1d", label: "1 jour", seconds: 24 * 60 * 60 },
+  { id: "1w", label: "1 semaine", seconds: 7 * 24 * 60 * 60 },
+];
+const LABELS: Readonly<Record<MenuTarget["kind"], string>> = {
+  member: "Actions sur le membre",
+  channel: "Actions sur le salon",
+  message: "Actions sur le message",
+  guild: "Actions sur le serveur",
+};
+
+function action(
+  id: string,
+  label: string,
+  icon: IconName | undefined,
+  perform: () => void,
+  options: ActionOptions = {},
+): MenuAction {
+  return { kind: "action", id, label, icon, run: perform, ...options };
+}
+
+function separator(id: string): MenuItem {
+  return { kind: "separator", id: `separator-${id}` };
+}
+
+function tidy(items: MenuItem[]): MenuItem[] {
+  const kept: MenuItem[] = [];
+  for (const item of items) {
+    const previous = kept[kept.length - 1];
+    if (item.kind === "separator" && (previous === undefined || previous.kind === "separator")) {
+      continue;
+    }
+    kept.push(item.kind === "submenu" ? { ...item, items: tidy(item.items) } : item);
+  }
+  while (kept[kept.length - 1]?.kind === "separator") {
+    kept.pop();
+  }
+  return kept;
+}
+
+function fail(message: string): void {
+  app.update((state) => ({ ...state, error: message }));
+}
+
+function copy(value: string): void {
+  navigator.clipboard.writeText(value).catch(() => fail("Copie refusée par le navigateur"));
+}
+
+function settle(outcome: Promise<{ ok: true } | { ok: false; error: string }>): void {
+  void outcome.then((result) => {
+    if (!result.ok) {
+      fail(result.error);
+    }
+  });
+}
+
+function intend(intent: UiIntent): void {
+  uiIntent.set(intent);
+}
+
+async function within(guildId: Id, intent: UiIntent): Promise<void> {
+  await selectGuild(guildId);
+  const state = get(app);
+  if (state.mode === "guild" && state.activeGuildId === guildId) {
+    intend(intent);
+  }
+}
+
+function heldVolumes(): Record<Id, number> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(HELD_VOLUMES_KEY) ?? "{}");
+    if (parsed === null || typeof parsed !== "object") {
+      return {};
+    }
+    const held: Record<Id, number> = {};
+    for (const [userId, percent] of Object.entries(parsed)) {
+      if (typeof percent === "number" && percent > 0 && percent <= VOLUME_PERCENT_MAX) {
+        held[userId] = percent;
+      }
+    }
+    return held;
+  } catch {
+    return {};
+  }
+}
+
+function setLocalMute(userId: Id, muted: boolean): void {
+  const held = heldVolumes();
+  if (muted) {
+    held[userId] = get(app).userVolumes[userId] ?? 100;
+    setUserVolume(userId, 0);
+  } else {
+    const previous = held[userId] ?? 100;
+    delete held[userId];
+    setUserVolume(userId, previous > 0 ? previous : 100);
+  }
+  try {
+    localStorage.setItem(HELD_VOLUMES_KEY, JSON.stringify(held));
+  } catch {
+    return;
+  }
+}
+
+async function call(userId: Id): Promise<void> {
+  if (!(await openDirectMessage(userId))) {
+    return;
+  }
+  const dmId = get(app).activeDmId;
+  if (dmId !== null) {
+    await joinDmCall(dmId, false);
+  }
+}
+
+function memberItems(userId: Id, x: number, y: number): MenuItem[] {
+  const state = get(app);
+  if (state.user === null) {
+    return [];
+  }
+  const self = state.user.id === userId;
+  const inGuild = state.mode === "guild" && state.activeGuildId !== null;
+  const items: MenuItem[] = [action("profile", "Profil", "user", () => openProfile(userId, x, y))];
+  if (!self) {
+    const volume = state.userVolumes[userId] ?? 100;
+    items.push(
+      action("message", "Envoyer un message", "message", () => void openDirectMessage(userId)),
+      action("call", "Appeler", "phone", () => void call(userId)),
+      separator("audio"),
+      {
+        kind: "slider",
+        id: "volume",
+        label: "Volume de l'utilisateur",
+        min: 0,
+        max: VOLUME_PERCENT_MAX,
+        step: 5,
+        value: volume,
+        unit: "%",
+        run: (value) => setUserVolume(userId, value),
+      },
+      {
+        kind: "check",
+        id: "local-mute",
+        label: "Rendre muet localement",
+        checked: volume === 0,
+        run: (checked) => setLocalMute(userId, checked),
+      },
+    );
+  } else if (inGuild) {
+    items.push(
+      action("nickname", "Changer le pseudo", "pencil", () =>
+        intend({ kind: "guild-settings", section: "profile" }),
+      ),
+    );
+  }
+  if (inGuild) {
+    const presence = state.voiceStates[userId];
+    const voice = voiceModerationRights(state, userId);
+    if (presence !== undefined && presence.guildId === state.activeGuildId) {
+      items.push(separator("voice"));
+      if (voice.mute) {
+        items.push({
+          kind: "check",
+          id: "server-mute",
+          label: "Muet serveur",
+          checked: presence.serverMuted,
+          danger: true,
+          run: (checked) => void moderateVoice(userId, { server_mute: checked }),
+        });
+      }
+      if (voice.deafen) {
+        items.push({
+          kind: "check",
+          id: "server-deaf",
+          label: "Sourdine serveur",
+          checked: presence.serverDeafened,
+          danger: true,
+          run: (checked) => void moderateVoice(userId, { server_deaf: checked }),
+        });
+      }
+      if (voice.move) {
+        items.push(
+          action(
+            "disconnect",
+            "Déconnecter",
+            "phone-off",
+            () => void moderateVoice(userId, { disconnect: true }),
+            { danger: true },
+          ),
+        );
+      }
+    }
+    const rights = memberModerationRights(state, userId);
+    items.push(separator("moderation"));
+    if (timeoutEnd(state, userId) !== null) {
+      if (rights.untimeout) {
+        items.push(
+          action("untimeout", "Lever l'exclusion", "clock", () =>
+            settle(timeoutMember(userId, null, "")),
+          ),
+        );
+      }
+    } else if (rights.timeout) {
+      items.push({
+        kind: "submenu",
+        id: "timeout",
+        label: "Exclure",
+        icon: "clock",
+        items: TIMEOUT_CHOICES.map((choice) =>
+          action(`timeout-${choice.id}`, choice.label, undefined, () =>
+            settle(timeoutMember(userId, choice.seconds, "")),
+          ),
+        ),
+      });
+    }
+    if (rights.kick) {
+      items.push(
+        action("kick", "Expulser", "logout", () => settle(kickMember(userId, "")), {
+          danger: true,
+          confirm: true,
+        }),
+      );
+    }
+    if (rights.ban) {
+      items.push(
+        action("ban", "Bannir", "ban", () => settle(banMember(userId, "", 0)), {
+          danger: true,
+          confirm: true,
+        }),
+      );
+    }
+  }
+  items.push(
+    separator("identifier"),
+    action("copy-id", "Copier l'identifiant", "copy", () => copy(userId)),
+  );
+  return items;
+}
+
+function markRead(channelId: Id): void {
+  if (get(app).activeChannelId === channelId) {
+    void markChannelRead();
+    return;
+  }
+  void run(() => api.ackChannel(channelId));
+}
+
+function channelItems(channelId: Id): MenuItem[] {
+  const state = get(app);
+  const channel = state.channels.find((entry) => entry.id === channelId);
+  if (channel === undefined) {
+    return [];
+  }
+  const manage = grants(guildPermissions(state), MANAGE_CHANNELS);
+  const items: MenuItem[] = [];
+  if (channel.kind === "text") {
+    const pending = channelUnread(state, channelId) || channelMentions(state, channelId) > 0;
+    items.push(
+      action("mark-read", "Marquer comme lu", "check", () => markRead(channelId), {
+        disabled: !pending,
+      }),
+    );
+  }
+  if (channel.kind !== "category") {
+    items.push(
+      action("invite", "Inviter des gens", "user-plus", () => intend({ kind: "invite" })),
+    );
+  }
+  if (channel.kind === "text") {
+    if (scopeMuted(state, "channel", channelId)) {
+      items.push(
+        action("unmute", "Réactiver les notifications", "bell", () =>
+          unmuteNotifications("channel", channelId),
+        ),
+      );
+    } else {
+      items.push({
+        kind: "submenu",
+        id: "mute",
+        label: "Mettre en sourdine",
+        icon: "bell-off",
+        items: MUTE_CHOICES.map((choice) =>
+          action(`mute-${choice.id}`, choice.label, undefined, () =>
+            muteNotifications("channel", channelId, choice.id),
+          ),
+        ),
+      });
+    }
+  }
+  if (manage) {
+    items.push(
+      separator("manage"),
+      action(
+        "edit",
+        channel.kind === "category" ? "Modifier la catégorie" : "Modifier le salon",
+        "settings",
+        () => intend({ kind: "channel-edit", channelId }),
+      ),
+      action("permissions", "Permissions", "shield", () => void openOverwriteEditor(channelId)),
+    );
+  }
+  items.push(
+    separator("identifier"),
+    action("copy-id", "Copier l'identifiant", "copy", () => copy(channelId)),
+  );
+  if (manage) {
+    items.push(
+      action(
+        "delete",
+        channel.kind === "category" ? "Supprimer la catégorie" : "Supprimer le salon",
+        "trash",
+        () => void removeChannel(channelId),
+        { danger: true, confirm: true },
+      ),
+    );
+  }
+  return items;
+}
+
+function requestEdit(messageId: Id): void {
+  app.update((state) => ({ ...state, editRequest: { messageId, nonce: Date.now() } }));
+}
+
+function reactions(messageId: Id, react: (messageId: Id, emoji: string) => unknown): MenuItem {
+  return {
+    kind: "submenu",
+    id: "react",
+    label: "Ajouter une réaction",
+    icon: "smile",
+    items: QUICK_REACTIONS.map((emoji, index) =>
+      action(`react-${index}`, emoji, undefined, () => void react(messageId, emoji)),
+    ),
+  };
+}
+
+function shared(
+  message: Message | DmMessage,
+  link: string,
+  place: { channelId: Id } | { dmId: Id },
+): MenuItem[] {
+  const state = get(app);
+  const saved = savedKey(state, message.id, null) !== null;
+  return [
+    action(
+      "save",
+      saved ? "Retirer des messages enregistrés" : "Enregistrer",
+      "bookmark",
+      () =>
+        void import("./collections").then((loaded) =>
+          loaded.toggleSaved(place, message.id, null),
+        ),
+    ),
+    separator("copy"),
+    action("copy-text", "Copier le texte", "copy", () => copy(editableContent(state, message)), {
+      disabled: message.content === "",
+    }),
+    action("copy-link", "Copier le lien du message", "link", () => copy(link)),
+  ];
+}
+
+function guildMessageItems(messageId: Id): MenuItem[] {
+  const state = get(app);
+  const message = state.messages.find((entry) => entry.id === messageId);
+  const guildId = state.activeGuildId;
+  if (message === undefined || state.user === null || guildId === null) {
+    return [];
+  }
+  const own = state.user.id === message.author_id;
+  const active = message.channel_id === state.activeChannelId;
+  const silenced = timeoutEnd(state, state.user.id) !== null;
+  const granted = active && !silenced ? state.channelPermissions : 0;
+  const moderate = active && grants(state.channelPermissions, MANAGE_MESSAGES);
+  const items: MenuItem[] = [];
+  if (grants(granted, SEND_MESSAGES)) {
+    items.push(action("reply", "Répondre", "reply", () => setReplyTarget(message)));
+  }
+  if (grants(granted, ADD_REACTIONS)) {
+    items.push(reactions(messageId, toggleReaction));
+  }
+  if (own) {
+    items.push(action("edit", "Modifier", "pencil", () => requestEdit(messageId)));
+  }
+  if (moderate) {
+    items.push(
+      action("pin", message.pinned === true ? "Désépingler" : "Épingler", "pin", () =>
+        void togglePin(messageId),
+      ),
+    );
+  }
+  items.push(
+    ...shared(
+      message,
+      messageLink(api.getBaseUrl(), guildId, message.channel_id, messageId),
+      { channelId: message.channel_id },
+    ),
+  );
+  if (moderate) {
+    items.push(
+      action("select", "Sélectionner des messages", "check-square", () =>
+        beginSelection(message.channel_id, messageId),
+      ),
+    );
+  }
+  items.push(separator("danger"));
+  if (!own) {
+    items.push(
+      action(
+        "report",
+        "Signaler",
+        "flag",
+        () =>
+          openReport({
+            kind: "message",
+            guildId,
+            channelId: message.channel_id,
+            messageId,
+            authorId: message.author_id,
+          }),
+        { danger: true },
+      ),
+    );
+  }
+  if (own || moderate) {
+    items.push(
+      action("delete", "Supprimer", "trash", () => void removeMessage(messageId), {
+        danger: true,
+        confirm: true,
+      }),
+    );
+  }
+  return items;
+}
+
+function directMessageItems(messageId: Id): MenuItem[] {
+  const state = get(app);
+  const message = state.dmMessages.find((entry) => entry.id === messageId);
+  if (message === undefined || state.user === null) {
+    return [];
+  }
+  const own = state.user.id === message.author_id;
+  const items: MenuItem[] = [
+    action("reply", "Répondre", "reply", () => setDmReplyTarget(message)),
+    reactions(messageId, toggleDmReaction),
+  ];
+  if (own) {
+    items.push(action("edit", "Modifier", "pencil", () => requestEdit(messageId)));
+  }
+  items.push(
+    action("pin", message.pinned === true ? "Désépingler" : "Épingler", "pin", () =>
+      void toggleDmPin(messageId),
+    ),
+    ...shared(message, messageLink(api.getBaseUrl(), null, message.dm_id, messageId), {
+      dmId: message.dm_id,
+    }),
+  );
+  if (own) {
+    items.push(
+      separator("danger"),
+      action("delete", "Supprimer", "trash", () => void removeDirectMessage(messageId), {
+        danger: true,
+        confirm: true,
+      }),
+    );
+  }
+  return items;
+}
+
+function acknowledgeGuild(guildId: Id): void {
+  const state = get(app);
+  if (state.mode === "guild" && state.activeGuildId === guildId) {
+    app.update((current) => ({ ...current, unreadMarkerId: null }));
+  }
+  void run(() => api.request<unknown>("POST", `/guilds/${encodeURIComponent(guildId)}/ack`, {}));
+}
+
+async function leave(guildId: Id): Promise<void> {
+  if (get(app).activeGuildId === guildId) {
+    await leaveGuild();
+    return;
+  }
+  await run(async () => {
+    await api.leaveGuild(guildId);
+    await refreshGuilds();
+  });
+}
+
+function guildItems(guildId: Id): MenuItem[] {
+  const state = get(app);
+  const guild = state.guilds.find((entry) => entry.id === guildId);
+  if (guild === undefined || state.user === null) {
+    return [];
+  }
+  const badge = guildBadge(state, guildId);
+  const items: MenuItem[] = [
+    action("mark-read", "Marquer comme lu", "check", () => acknowledgeGuild(guildId), {
+      disabled: !badge.unread && badge.mentions === 0,
+    }),
+    separator("invite"),
+    action("invite", "Inviter sur le serveur", "user-plus", () =>
+      void within(guildId, { kind: "invite" }),
+    ),
+    separator("settings"),
+    action("notifications", "Paramètres de notifications", "bell", () =>
+      void within(guildId, { kind: "notifications", scope: "guild", id: guildId }),
+    ),
+    action("settings", "Paramètres du serveur", "settings", () =>
+      void within(guildId, { kind: "guild-settings", section: "overview" }),
+    ),
+    action("profile", "Modifier le profil par serveur", "pencil", () =>
+      void within(guildId, { kind: "guild-settings", section: "profile" }),
+    ),
+    separator("identifier"),
+    action("copy-id", "Copier l'identifiant", "copy", () => copy(guildId)),
+  ];
+  if (guild.owner_id !== state.user.id) {
+    items.push(
+      action("leave", "Quitter le serveur", "logout", () => void leave(guildId), {
+        danger: true,
+        confirm: true,
+      }),
+    );
+  }
+  return items;
+}
+
+export function menuItems(target: MenuTarget, x: number, y: number): MenuItem[] {
+  if (target.kind === "member") {
+    return tidy(memberItems(target.userId, x, y));
+  }
+  if (target.kind === "channel") {
+    return tidy(channelItems(target.channelId));
+  }
+  if (target.kind === "guild") {
+    return tidy(guildItems(target.guildId));
+  }
+  return tidy(target.dm ? directMessageItems(target.messageId) : guildMessageItems(target.messageId));
+}
+
+export function buildMenu(target: MenuTarget, x: number, y: number): MenuView {
+  return {
+    x,
+    y,
+    label: LABELS[target.kind],
+    scope: target.kind,
+    build: () => menuItems(target, x, y),
+  };
+}
