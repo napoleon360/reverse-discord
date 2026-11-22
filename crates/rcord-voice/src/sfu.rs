@@ -404,6 +404,7 @@ mod tests {
                 deaf: false,
                 stream: false,
                 video: false,
+                whisper_targets: Vec::new(),
             },
             Duration::from_secs(5),
         )

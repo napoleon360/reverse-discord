@@ -183,20 +183,25 @@ impl Publication {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MediaFlags {
     pub mute: bool,
     pub deaf: bool,
     pub stream: bool,
     pub video: bool,
+    pub whisper_targets: Vec<UserId>,
 }
 
 impl MediaFlags {
-    fn allows(self, source: VideoSource) -> bool {
+    fn allows(&self, source: VideoSource) -> bool {
         match source {
             VideoSource::Screen => self.stream,
             VideoSource::Camera => self.video,
         }
+    }
+
+    fn reaches(&self, listener: UserId) -> bool {
+        self.whisper_targets.is_empty() || self.whisper_targets.contains(&listener)
     }
 }
 
@@ -629,6 +634,7 @@ impl Engine {
                 deaf,
                 stream,
                 video,
+                whisper_targets,
             } => self.offer(
                 OfferArgs {
                     user_id,
@@ -643,6 +649,7 @@ impl Engine {
                         deaf,
                         stream,
                         video,
+                        whisper_targets,
                     },
                 },
                 now,
@@ -676,6 +683,7 @@ impl Engine {
                 deaf,
                 stream,
                 video,
+                whisper_targets,
             } => SfuReply::Done {
                 applied: self.set_state(
                     user_id,
@@ -685,6 +693,7 @@ impl Engine {
                         deaf,
                         stream,
                         video,
+                        whisper_targets,
                     },
                 ),
             },
@@ -795,7 +804,7 @@ impl Engine {
             route_key: claims.ssrc,
             session: session.clone(),
             rtc,
-            flags: args.flags,
+            flags: args.flags.clone(),
             outbound: Vec::new(),
             timelines: Vec::new(),
             publications: Vec::new(),
@@ -858,7 +867,7 @@ impl Engine {
         };
         participant.subscribe(&args.subscriptions);
         participant.publish(&args.publications);
-        participant.flags = args.flags;
+        participant.flags = args.flags.clone();
         let reply = SfuReply::Answer {
             session: participant.session.as_str().to_owned(),
             sdp: answer.to_sdp_string(),
@@ -954,7 +963,7 @@ impl Engine {
             .participants
             .iter()
             .filter(|(_, participant)| participant.channel_id == channel_id)
-            .map(|(slot, participant)| (*slot, participant.route_key, participant.flags))
+            .map(|(slot, participant)| (*slot, participant.route_key, participant.flags.clone()))
             .collect();
         for (slot, key, flags) in &members {
             if flags.mute {
@@ -964,6 +973,11 @@ impl Engine {
             let mut recipients: Vec<Slot> = members
                 .iter()
                 .filter(|(other, _, other_flags)| other != slot && !other_flags.deaf)
+                .filter(|(other, _, _)| {
+                    self.participants
+                        .get(other)
+                        .is_some_and(|listener| flags.reaches(listener.user_id))
+                })
                 .map(|(other, _, _)| *other)
                 .collect();
             recipients.sort_unstable();
@@ -1735,12 +1749,14 @@ mod tests {
         deaf: false,
         stream: true,
         video: false,
+        whisper_targets: Vec::new(),
     };
     const FILMING: MediaFlags = MediaFlags {
         mute: false,
         deaf: false,
         stream: false,
         video: true,
+        whisper_targets: Vec::new(),
     };
 
     fn user(id: u64) -> UserId {
@@ -1779,7 +1795,15 @@ mod tests {
             deaf,
             stream: false,
             video: false,
+            whisper_targets: Vec::new(),
         })
+    }
+
+    fn whispering(targets: &[u64]) -> MediaFlags {
+        MediaFlags {
+            whisper_targets: targets.iter().copied().map(user).collect(),
+            ..MediaFlags::default()
+        }
     }
 
     fn keyframe(tag: u8) -> Vec<u8> {
@@ -1889,12 +1913,64 @@ mod tests {
             deaf: true,
             stream: false,
             video: false,
+            whisper_targets: Vec::new(),
         });
         assert_eq!(other_channel, SfuReply::Done { applied: false });
         assert_eq!(
             state(&mut harness, 9, true, true),
             SfuReply::Done { applied: false }
         );
+    }
+
+    #[test]
+    fn a_whisper_reaches_only_its_targets_across_renegotiations_and_departures() {
+        let mut harness = room(3);
+        assert!(harness.speak(0, &FRAME));
+        assert_eq!(received(&harness, 1), [0, 1, 1]);
+
+        assert_eq!(
+            harness.set_flags(0, whispering(&[2])),
+            SfuReply::Done { applied: true }
+        );
+        for _ in 0..5 {
+            assert!(harness.speak(0, &FRAME));
+        }
+        assert_eq!(received(&harness, 1), [0, 6, 1]);
+        assert!(harness.speak(2, &FRAME));
+        assert_eq!(received(&harness, 3), [1, 1, 0]);
+
+        harness
+            .renegotiate(0)
+            .expect("renegotiates while whispering");
+        for _ in 0..3 {
+            assert!(harness.speak(0, &FRAME));
+        }
+        assert_eq!(received(&harness, 1), [0, 9, 1]);
+
+        assert_eq!(
+            harness.set_flags(0, whispering(&[2, 3])),
+            SfuReply::Done { applied: true }
+        );
+        assert!(harness.speak(0, &FRAME));
+        assert_eq!(received(&harness, 1), [0, 10, 2]);
+
+        harness.set_flags(0, whispering(&[2]));
+        let dropped = harness.execute(SfuCommand::Disconnect {
+            user_id: user(2),
+            channel_id: Some(LOBBY),
+        });
+        assert_eq!(dropped, SfuReply::Done { applied: true });
+        for _ in 0..4 {
+            harness.speak(0, &FRAME);
+        }
+        assert_eq!(received(&harness, 1)[2], 2);
+
+        assert_eq!(
+            harness.set_flags(0, MediaFlags::default()),
+            SfuReply::Done { applied: true }
+        );
+        assert!(harness.speak(0, &FRAME));
+        assert_eq!(received(&harness, 1)[2], 3);
     }
 
     #[test]
@@ -1990,6 +2066,7 @@ mod tests {
             deaf: false,
             stream: false,
             video: false,
+            whisper_targets: Vec::new(),
         });
         assert_eq!(invalid_sdp, error("invalid_sdp"));
         let crowded = harness.execute(SfuCommand::Offer {
@@ -2007,6 +2084,7 @@ mod tests {
             deaf: false,
             stream: true,
             video: true,
+            whisper_targets: Vec::new(),
         });
         assert_eq!(crowded, error("too_many_publications"));
         let unknown = harness.execute(SfuCommand::Offer {
@@ -2021,6 +2099,7 @@ mod tests {
             deaf: false,
             stream: false,
             video: false,
+            whisper_targets: Vec::new(),
         });
         assert!(matches!(unknown, SfuReply::Error { .. }));
         assert_eq!(harness.engine.participant_count(), 1);

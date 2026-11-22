@@ -764,7 +764,6 @@ impl Harness {
     }
 
     pub fn set_flags(&mut self, index: usize, flags: MediaFlags) -> SfuReply {
-        self.members[index].flags = flags;
         let member = &self.members[index];
         let command = SfuCommand::State {
             user_id: member.client.user_id,
@@ -773,7 +772,9 @@ impl Harness {
             deaf: flags.deaf,
             stream: flags.stream,
             video: flags.video,
+            whisper_targets: flags.whisper_targets.clone(),
         };
+        self.members[index].flags = flags;
         self.execute(command)
     }
 
@@ -786,7 +787,7 @@ impl Harness {
     ) -> SfuReply {
         let channel_id = self.members[index].channel_id;
         let user_id = self.members[index].client.user_id;
-        let flags = self.members[index].flags;
+        let flags = self.members[index].flags.clone();
         let Some((sdp, subscriptions)) = self.members[index].client.offer(sources) else {
             return SfuReply::Error {
                 reason: "no_offer".into(),
@@ -805,6 +806,7 @@ impl Harness {
             deaf: flags.deaf,
             stream: flags.stream,
             video: flags.video,
+            whisper_targets: flags.whisper_targets,
         });
         if let SfuReply::Answer { session, sdp } = &reply {
             if self.members[index].client.accept(sdp) {

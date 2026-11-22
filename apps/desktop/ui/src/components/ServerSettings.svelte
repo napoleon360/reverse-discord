@@ -5,6 +5,7 @@
   import { DESKTOP, DESKTOP_MUTE_SHORTCUT } from "../lib/platform";
   import { keyLabel } from "../lib/pushToTalk";
   import { app, switchServer, voiceInput } from "../lib/store";
+  import type { OverlayPrefs } from "../lib/desktopBridge";
 
   type Props = { part: "server" | "desktop" };
 
@@ -16,6 +17,9 @@
   let autostart = $state<boolean | null>(null);
   let autostartBusy = $state(false);
   let autostartError = $state<string | null>(null);
+  let overlay = $state<OverlayPrefs | null>(null);
+  let overlayBusy = $state(false);
+  let overlayError = $state<string | null>(null);
 
   const draftIssue = $derived(draft.trim() === "" ? null : serverAddressIssue(draft));
   const pttKey = $derived($app.settings.ui.ptt_key);
@@ -25,8 +29,31 @@
     draft = $app.baseUrl;
     if (DESKTOP) {
       void readAutostart();
+      void readOverlay();
     }
   });
+
+  async function readOverlay(): Promise<void> {
+    try {
+      const bridge = await import("../lib/desktopBridge");
+      overlay = await bridge.overlaySettings();
+    } catch {
+      overlayError = "Les réglages du mini-overlay vocal n'ont pas pu être lus.";
+    }
+  }
+
+  async function changeOverlay(setting: "enabled" | "locked", event: Event): Promise<void> {
+    const wanted = (event.currentTarget as HTMLInputElement).checked;
+    overlayBusy = true;
+    overlayError = null;
+    try {
+      const bridge = await import("../lib/desktopBridge");
+      overlay = setting === "enabled" ? await bridge.setOverlayEnabled(wanted) : await bridge.setOverlayLocked(wanted);
+    } catch {
+      overlayError = "Le mini-overlay vocal n'a pas pu être modifié.";
+    }
+    overlayBusy = false;
+  }
 
   async function readAutostart(): Promise<void> {
     try {
@@ -138,4 +165,37 @@
       <p class="ui-alert warning" role="status">{$desktopShortcuts.toggleMute}</p>
     {/if}
   </fieldset>
+  <fieldset class="ui-section" data-testid="overlay-settings">
+    <legend>Mini-overlay vocal</legend>
+    <label class="ui-choice check">
+      <input
+        type="checkbox"
+        checked={overlay?.enabled === true}
+        disabled={overlay === null || overlayBusy}
+        data-testid="overlay-enabled"
+        onchange={(event) => void changeOverlay("enabled", event)}
+      />
+      Pendant un appel, afficher les participants dans une petite fenêtre en haut à gauche, au-dessus des jeux
+    </label>
+    <label class="ui-choice check">
+      <input
+        type="checkbox"
+        checked={overlay?.locked !== false}
+        disabled={overlay === null || overlayBusy || !overlay.enabled}
+        data-testid="overlay-locked"
+        onchange={(event) => void changeOverlay("locked", event)}
+      />
+      Verrouiller l'overlay : les clics le traversent vers le jeu (décochez pour le déplacer à la souris)
+    </label>
+    <p class="ui-hint">
+      L'overlay est une fenêtre Windows séparée, toujours au premier plan, qui ne prend jamais le focus une
+      fois verrouillée. Rien n'est injecté dans le jeu (ni DirectX ni Vulkan) : il reste compatible avec les
+      anticheats comme Vanguard, Easy Anti-Cheat ou BattlEye. Il ne passe pas au-dessus d'un jeu en plein écran
+      exclusif : choisissez dans le jeu le mode « fenêtré sans bordure ».
+    </p>
+    {#if overlayError}
+      <p class="ui-alert danger" role="alert">{overlayError}</p>
+    {/if}
+  </fieldset>
+
 {/if}

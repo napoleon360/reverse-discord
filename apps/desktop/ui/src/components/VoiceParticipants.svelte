@@ -3,7 +3,15 @@
   import { animatedAvatarUrl } from "../lib/api";
   import { openContextMenu } from "../lib/contextMenu";
   import { accentColor, avatarSource, displayName, initials } from "../lib/format";
-  import { app, findUser, moderateVoice, openProfile, voiceModerationRights } from "../lib/store";
+  import {
+    app,
+    findUser,
+    moderateVoice,
+    openProfile,
+    setWhisper,
+    toggleWhisper,
+    voiceModerationRights,
+  } from "../lib/store";
   import type { VoiceModerationRights } from "../lib/store";
   import { showStream } from "../lib/voiceDock";
   import type { PeerStatus } from "../lib/webrtc";
@@ -23,11 +31,15 @@
     streaming: boolean;
     video: boolean;
     speaking: boolean;
+    whispering: boolean;
+    whispered: boolean;
     link: PeerStatus | null;
     relayed: boolean;
     watchable: boolean;
     rights: VoiceModerationRights;
   };
+
+  const WHISPER_HOLD_MS = 350;
 
   const LINK_LABELS: Record<PeerStatus, string> = {
     connecting: "connexion…",
@@ -39,6 +51,9 @@
 
   let expandedId = $state<Id | null>(null);
   let moveTargets = $state<Record<Id, Id>>({});
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  let holding = false;
+  let heldUntil = 0;
 
   const joined = $derived($app.voice.connected && $app.voice.channelId === channelId);
   const destinations = $derived(
@@ -66,6 +81,8 @@
         streaming: presence.streaming,
         video: presence.video,
         speaking: $app.speaking[userId] === true && !presence.muted && !presence.serverMuted,
+        whispering: $app.whisper.from.includes(userId),
+        whispered: $app.whisper.targets.includes(userId),
         link: peer ?? null,
         relayed: joined && !self && $app.voice.relayPeers.includes(userId),
         watchable: joined && !self && $app.voice.videoReady,
@@ -107,6 +124,33 @@
       parts.push("caméra allumée");
     }
     return parts.map((part) => `, ${part}`).join("");
+  }
+
+  function pressWhisper(userId: Id): void {
+    holding = false;
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      holding = true;
+      void setWhisper([userId]);
+    }, WHISPER_HOLD_MS);
+  }
+
+  function releaseWhisper(): void {
+    if (holdTimer !== null) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+    if (holding) {
+      holding = false;
+      heldUntil = performance.now();
+      void setWhisper([]);
+    }
+  }
+
+  function clickWhisper(userId: Id): void {
+    if (performance.now() - heldUntil > WHISPER_HOLD_MS) {
+      toggleWhisper(userId);
+    }
   }
 
   function moveTarget(participant: Participant): Id | null {
@@ -153,6 +197,7 @@
               <span
                 class="avatar"
                 class:speaking={participant.speaking}
+                class:whispering={participant.whispering}
                 aria-hidden="true"
                 style:background={participant.picture === null ? accentColor(participant.id) : undefined}
               >
@@ -176,6 +221,9 @@
               {/if}
             </span>
             <span class="name">{participant.name}{participant.self ? " (vous)" : ""}</span>
+            {#if participant.whispering}
+              <span class="whisper-badge" data-testid="badge-whisper">Chuchote</span>
+            {/if}
             {#if badge !== null}
               <span class="sr-only">joue {badge.name}</span>
             {/if}
@@ -253,6 +301,26 @@
               {/if}
             {/if}
           </span>
+          {#if joined && !participant.self}
+            <button
+              type="button"
+              class="icon-button whisper"
+              class:on={participant.whispered}
+              aria-pressed={participant.whispered}
+              aria-label={participant.whispered
+                ? `Arrêter de chuchoter à ${participant.name}`
+                : `Chuchoter à ${participant.name}`}
+              title={`Chuchoter à ${participant.name} (clic : bascule, appui long : maintien)`}
+              data-testid="whisper-toggle"
+              onpointerdown={() => pressWhisper(participant.id)}
+              onpointerup={releaseWhisper}
+              onpointerleave={releaseWhisper}
+              onpointercancel={releaseWhisper}
+              onclick={() => clickWhisper(participant.id)}
+            >
+              <Icon name="radio" size={14} />
+            </button>
+          {/if}
           {#if moderated(participant) || live(participant)}
             <button
               type="button"
@@ -463,7 +531,30 @@
       0 0 0 4px var(--emerald);
     animation: speak 1.4s var(--ease) infinite;
   }
+  .avatar.whispering {
+    box-shadow:
+      0 0 0 2px var(--surface-sidebar),
+      0 0 0 4px var(--brand-end);
+  }
+  .whisper-badge {
+    flex: none;
+    padding: 0 6px;
+    border-radius: var(--radius-pill);
+    background-color: var(--brand-end);
+    color: #fff;
+    font-size: 0.625rem;
+    font-weight: 700;
+    line-height: 1rem;
+  }
+  .whisper {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+  .whisper.on {
+    color: var(--amber);
+  }
   .avatar img {
+
     width: 100%;
     height: 100%;
     border-radius: 50%;

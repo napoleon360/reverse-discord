@@ -39,7 +39,6 @@
     showInviteCard,
   } from "./lib/store";
   import { voiceJoining } from "./lib/voiceDock";
-  import CallBanner from "./components/CallBanner.svelte";
   import ChannelList from "./components/ChannelList.svelte";
   import ConnectionBanner from "./components/ConnectionBanner.svelte";
   import GuildMessage from "./components/GuildMessage.svelte";
@@ -74,6 +73,7 @@
   const loadPermissions = () => import("./components/ChannelPermissions.svelte");
   const loadAdmin = () => import("./components/AdminPanel.svelte");
   const loadHome = () => import("./components/DmView.svelte");
+  const loadCallBanner = () => import("./components/CallBanner.svelte");
 
   let privacy = $state<PrivacyView | null>(null);
   let settingsOpen = $state(false);
@@ -989,10 +989,14 @@
 {/if}
 
 {#if incomingCall !== null && $app.user !== null}
-  {#key incomingCall.dmId}
-    <CallBanner call={incomingCall} title={incomingTitle} floating />
-  {/key}
+  {#await loadCallBanner() then loaded}
+    {@const CallBanner = loaded.default}
+    {#key incomingCall.dmId}
+      <CallBanner call={incomingCall} title={incomingTitle} floating />
+    {/key}
+  {/await}
 {/if}
+
 
 <ConnectionBanner />
 <Shortcuts />

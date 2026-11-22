@@ -15,7 +15,8 @@ export type SoundEvent =
   | "call_incoming"
   | "message_in"
   | "vip_alert"
-  | "reminder";
+  | "reminder"
+  | "whisper";
 
 export type LoopEvent = "call_outgoing" | "call_incoming";
 
@@ -109,6 +110,7 @@ export const SOUND_EVENTS: readonly SoundEvent[] = [
   "message_in",
   "vip_alert",
   "reminder",
+  "whisper",
 ];
 
 export const SOUND_PROFILES: readonly SoundProfile[] = ["crystal", "soft", "minimal"];
@@ -137,6 +139,7 @@ export const SOUND_LABELS: Readonly<Record<SoundEvent, string>> = {
   message_in: "Message ou mention",
   vip_alert: "Ami proche en « Ne pas déranger »",
   reminder: "Rappel d'un message arrivé à échéance",
+  whisper: "Quelqu'un me chuchote",
 };
 
 export const LOOP_EVENTS: readonly LoopEvent[] = ["call_outgoing", "call_incoming"];
@@ -262,7 +265,15 @@ const MOTIFS: Readonly<Record<SoundEvent, Motif>> = {
       { frequency: 987.77, start: 0.36, duration: 0.45 },
     ],
   },
+  whisper: {
+    peak: 0.03,
+    tones: [
+      { frequency: 1244.51, start: 0, duration: 0.09 },
+      { frequency: 1108.73, start: 0.08, duration: 0.16 },
+    ],
+  },
 };
+
 
 const SHAPES: Readonly<Record<SoundProfile, Shape>> = {
   crystal: { wave: "sine", pitch: 1, stretch: 1, level: 1, attack: 0.006, partial: 0.18 },

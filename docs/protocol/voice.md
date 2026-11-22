@@ -260,6 +260,34 @@ Commandes Tauri (code dans `apps/desktop/src-tauri/src/desktop/capture.rs`) :
 - Arrêt : `stop_native_capture`, la fermeture de la fenêtre de l’application (qui passe dans la zone de notification ; l’appel continue), la fermeture du socket par la page, la disparition de la fenêtre capturée ou une erreur d’écriture arrêtent tous les fils (vidéo, son, socket) et ferment le port ; `start_native_capture` arrête d’abord une capture en cours.
 - Côté page (`apps/desktop/ui/src/lib/desktopCapture.ts`, chargé à la demande) : `MediaStreamTrackGenerator` et `VideoFrame` (repli sur `<canvas>.captureStream`), `AudioWorklet` vers `MediaStreamAudioDestinationNode` avec un retard plafonné à 200 ms. La CSP de la fenêtre admet déjà `ws://127.0.0.1:*`.
 
+## Chuchotement ciblé (J24)
+
+Un participant peut ne parler qu’à certains membres de son salon vocal ou de son appel privé, à la manière de TeamSpeak. L’état est tenu par le serveur, appliqué par le SFU et par le relais, et respecté par le client en pair-à-pair.
+
+- **Demande** : `PATCH /api/v1/voice/state` avec `{ "whisper_targets": ["<user_id>", …] }`, ou l’opcode 4 avec le même champ facultatif. Absent : rien ne change ; liste vide : retour à la parole vers tout le salon. Le serveur trie et dédoublonne la liste, refuse (400) soi-même, plus de 10 cibles (`WHISPER_TARGETS_MAX`) et toute cible absente du salon de l’émetteur ; sur l’opcode 4, un refus est ignoré.
+- **Registre** (`gateway/voice_state.rs`) : la liste vit à côté de l’état vocal (`VoiceRegistry::set_whisper`, `whisper_of`, `with_whisper`, `whispers_towards`). Elle s’efface quand l’émetteur rejoint de nouveau un salon (même le sien), est déplacé, quitte le salon ou en est exclu, ou quand l’appel se termine ; chaque effacement est annoncé (`settle_whispers`). Une cible qui part reste dans la liste : l’émetteur ne parle alors à personne d’autre, jamais à tout le salon ; revenue, elle l’entend de nouveau et reçoit l’indicateur (`greet_whispers`).
+- **SFU** : `STATE` et `OFFER` du canal de contrôle portent `whisper_targets` (absent du JSON quand la liste est vide). `MediaFlags.whisper_targets` restreint la route audio de l’émetteur (`Engine::recompute`) aux seules cibles présentes, sourdine comprise ; vidéo et son de l’écran ne changent pas. Le serveur attend la réponse du SFU (`request`) avant de répondre 200 : quand la route HTTP répond, la route du SFU est déjà resserrée ; si le SFU ne répond pas (injoignable, délai de 5 s, refus), la liste précédente est rétablie, rien n’est annoncé et `PATCH /voice/state` répond 503 (l’opcode 4 ignore l’échec) ; un retour à la parole vers tous n’est jamais refusé ; chaque `STATE` envoyé ensuite (micro, sourdine, vidéo) et chaque renégociation portent la liste courante.
+- **Relais** (`gateway/relay.rs`) : la liste est relue dans le registre à chaque trame (`with_whisper`) ; `RelayHub::route` ne transmet le micro qu’aux cibles, et la demande `audio` envoyée à l’émetteur ne compte que les cibles qui ont besoin du relais.
+- **Pair-à-pair** : le client remplace par `null` la piste de micro des connexions vers les pairs hors cible (`setWhisperTargets`, `whisperReaches`), y compris pour un pair qui arrive ou après un changement de micro.
+- **Indicateur** : `VOICE_WHISPER_UPDATE` (voir `gateway.md`) ne part qu’à l’émetteur (liste complète) et à chaque cible (`targets: [elle-même]`) ; une cible retirée reçoit `targets: []`. Pendant un chuchotement, `VOICE_SPEAKING` de l’émetteur ne part qu’à ses cibles présentes dans le salon ; au début et à chaque changement, un `VOICE_SPEAKING` `speaking: false` part vers tout le salon pour éteindre un anneau resté allumé.
+
+## Mini-overlay vocal de l’application de bureau (J24)
+
+Fenêtre Tauri séparée `voice-overlay` (déclarée dans `tauri.conf.json` avec `create: false`, page `overlay.html` du paquet de l’interface), sans aucune injection dans un jeu (ni DirectX ni Vulkan) : `decorations: false`, `transparent: true`, `alwaysOnTop: true`, `skipTaskbar: true`, `resizable: false`, `focus: false`, `shadow: false`. Verrouillée, elle porte `WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE` (les clics la traversent, elle ne prend jamais le premier plan) ; déverrouillée, ces trois bits sont retirés pour la déplacer (zone `data-tauri-drag-region`). Toujours `WS_EX_TOOLWINDOW` (hors d’Alt+Tab) et affichée par `SetWindowPos(HWND_TOPMOST, SWP_NOACTIVATE | SWP_SHOWWINDOW)`. Code dans `apps/desktop/src-tauri/src/desktop/overlay.rs`.
+
+| Commande | Arguments | Réponse |
+| --- | --- | --- |
+| `overlay_settings` | aucun | `{ enabled, locked, position }` |
+| `set_overlay_enabled` | `enabled` | réglages enregistrés |
+| `set_overlay_locked` | `locked` | réglages enregistrés |
+| `update_overlay_state` | `participants: [{ id, name, avatar, speaking, muted, deafened, whispering }]` | rien |
+| `overlay_snapshot` | aucun (appelée par la page de l’overlay) | `{ locked, participants }` |
+
+- Réglages dans `%APPDATA%pp.rcord.desktopoice-overlay.json` (désactivé et verrouillé par défaut, fichier illisible ⇒ défauts) ; position mémorisée au déplacement et gardée seulement si elle tombe sur un écran branché, sinon 16 px du coin haut gauche de l’écran principal.
+- Participants nettoyés par le processus de bureau : 12 au plus, identifiants décimaux sans doublon, noms rognés à 32 caractères sans caractère de contrôle, avatar gardé seulement en `https://` ou sur `localhost` et `127.0.0.1`, `speaking` faux pour un micro coupé.
+- Visible seulement si l’option est active et la liste non vide (l’interface envoie une liste vide hors appel) ; désactiver l’option détruit la fenêtre. Événement `rcord:overlay` (`{ locked, participants }`) vers la seule fenêtre `voice-overlay`, qui a sa propre capacité (`capabilities/overlay.json` : écoute d’événements et déplacement).
+- Ne passe pas au-dessus d’un jeu en plein écran exclusif (mode « fenêtré sans bordure » requis).
+
 ## Changements de protocole du jalon J3
 
 1. Le SFU parle WebRTC (ICE-lite, DTLS-SRTP). Le protocole UDP en clair (paquets `JOIN`, `LEAVE`, `MUTE`, `PING`, RTP non chiffré, feedback TWCC lu par le SFU) est supprimé.
@@ -297,3 +325,11 @@ Commandes Tauri (code dans `apps/desktop/src-tauri/src/desktop/capture.rs`) :
 1. Aucun changement du protocole entre clients, serveur et SFU.
 2. Application de bureau : commandes Tauri `list_capture_sources`, `start_native_capture`, `configure_native_capture`, `stop_native_capture` et flux local décrits dans « Capture native de l’application de bureau (J21) ».
 3. Interface : 1440p à 30 i/s est publié sous le profil `1440p60` (mêmes débits plafonds), la capture étant cadencée à 30 i/s.
+
+## Changements de protocole du jalon J24
+
+1. `PATCH /voice/state` et l’opcode 4 acceptent `whisper_targets` ; `PATCH /voice/state` n’exige plus `self_stream` ni `self_video` quand `whisper_targets` est présent.
+2. Nouvel événement `VOICE_WHISPER_UPDATE` ; `VOICE_SPEAKING` d’un émetteur qui chuchote ne part qu’à ses cibles.
+3. Canal de contrôle : `OFFER` et `STATE` gagnent `whisper_targets` (facultatif, omis quand vide).
+4. Relais : le micro d’un émetteur qui chuchote n’est relayé qu’à ses cibles.
+5. Application de bureau : commandes Tauri `overlay_settings`, `set_overlay_enabled`, `set_overlay_locked`, `update_overlay_state`, `overlay_snapshot`, événement `rcord:overlay`, fenêtre `voice-overlay`.

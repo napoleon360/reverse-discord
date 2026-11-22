@@ -293,7 +293,7 @@ Paramètres utilisateur, « Voix & Vidéo » (depuis J16) :
 - « Voix » : « Micro » et « Haut-parleur », « Volume du micro » et « Volume du haut-parleur » de 0 à 200 % (au-delà de 100 %, jamais vérifié à l’oreille), « Test du micro » avec une jauge à barres et « M’entendre pendant le test » (utilisez un casque), puis le « Profil d’entrée audio » : « Isolement de la voix » (annulation d’écho, suppression de bruit, gain automatique et détection de la voix : le comportement d’avant J16), « Studio » (aucun traitement, micro ouvert tant qu’il n’est pas coupé) ou « Personnalisés » (détection automatique de la sensibilité, sensibilité manuelle avec sa jauge en direct, appuyer-pour-parler et sa touche, délai de relâchement, suppression de bruit, annulation d’écho, contrôle automatique du gain) ;
 - « Caméra » : choix de la caméra et « Tester la vidéo » pour un aperçu local ;
 - « Streaming » : qualité de partage par défaut et « Partager le son du système par défaut » ;
-- « Sons » : volume du soundboard (celui de vos propres sons), profil sonore (« Cristal » par défaut, « Doux », « Minimal »), « Volume global des effets sonores » de 0 à 100 %, et pour chacun des dix-sept effets (le rappel compris, depuis J23) un interrupteur et un bouton « Écouter » (qui joue toujours, même en « Ne pas déranger »). Ces réglages restent sur l’appareil.
+- « Sons » : volume du soundboard (celui de vos propres sons), profil sonore (« Cristal » par défaut, « Doux », « Minimal »), « Volume global des effets sonores » de 0 à 100 %, et pour chacun des dix-huit effets (le rappel compris, depuis J23, et le chuchotement, depuis J24) un interrupteur et un bouton « Écouter » (qui joue toujours, même en « Ne pas déranger »). Ces réglages restent sur l’appareil.
 
 Le profil, les volumes, la caméra, les réglages de streaming et les sons d’interface sont gardés dans le navigateur de ce poste ; la touche et le seuil de l’appuyer-pour-parler suivent le compte, comme avant.
 
@@ -314,6 +314,15 @@ Quand aucun de ces chemins ne passe (tunnel HTTP, pare-feu ou réseau qui bloque
 - La suppression de bruit, l’annulation d’écho et le gain automatique sont ceux du navigateur.
 - Icônes d’un participant : « Micro coupé », « Sourdine », « Rendu muet par un modérateur », « Mis en sourdine par un modérateur », le badge rouge « EN DIRECT » (« Partage son écran ») et l’icône de caméra (« Caméra allumée »).
 - Le bouton « Actions » d’un participant (trois points) propose « Profil et volume » et, à un modérateur, « Rendre muet (serveur) », « Sourdine (serveur) », « Déplacer » vers un autre salon et « Déconnecter ».
+
+### Chuchoter à quelqu’un (J24)
+
+Dans un salon vocal ou un appel, vous pouvez ne parler qu’à une ou plusieurs personnes, sans que les autres entendent quoi que ce soit, à la manière de TeamSpeak.
+
+- Clic droit sur un participant, « Chuchoter à <Nom> » ; ou le bouton à ondes à droite de son nom, sous le salon. Un clic bascule le chuchotement vers cette personne (recommencez sur d’autres participants pour chuchoter à plusieurs, dix au plus) ; un appui long chuchote seulement tant que vous maintenez le bouton.
+- Un bandeau violet et ambre s’affiche au-dessus du dock vocal : « Chuchotement vers <Nom(s)> — Cliquer pour revenir à tous ». Un clic dessus vous fait de nouveau parler à tout le salon.
+- La personne qui reçoit le chuchotement entend un son discret (effet « Quelqu’un me chuchote », réglable dans « Sons ») et voit votre avatar entouré d’un anneau violet avec le badge « Chuchote ». Les autres participants ne voient ni le badge, ni l’anneau de parole, et ne reçoivent aucun son : le serveur ne leur transmet rien.
+- Le chuchotement s’arrête quand vous quittez le salon, changez de salon ou êtes déplacé. Si la personne visée quitte le salon, vous ne parlez plus à personne (jamais à tout le salon) jusqu’à son retour ou jusqu’à ce que vous reveniez à tous.
 
 ### Appuyer pour parler
 
@@ -443,6 +452,12 @@ Ces touches sont alors réservées à rcord : les autres applications ne les re�
 ### Notifications de Windows
 
 Les notifications de rcord deviennent celles de Windows, avec les mêmes règles (niveaux par serveur et par salon, sourdine, « Ne pas déranger »). Un clic sur la notification tant qu’elle est affichée ramène rcord au premier plan et ouvre le salon ou la conversation. Depuis le Centre de notifications, le clic n’ouvre pas le salon concerné.
+
+### Mini-overlay vocal (J24)
+
+Paramètres utilisateur, section « Bureau Windows », « Mini-overlay vocal » : cochez « Pendant un appel, afficher les participants dans une petite fenêtre en haut à gauche, au-dessus des jeux ». Pendant un appel seulement, une liste compacte affiche chaque participant avec son avatar rond, un anneau vert quand il parle, les pastilles « micro coupé » et « sourdine », et le badge violet « Chuchote ». L’overlay est une simple fenêtre Windows toujours au premier plan : rien n’est injecté dans le jeu (ni DirectX ni Vulkan), il reste compatible avec les anticheats comme Vanguard, Easy Anti-Cheat ou BattlEye. Il n’apparaît pas au-dessus d’un jeu en plein écran exclusif : choisissez dans le jeu le mode « fenêtré sans bordure ».
+
+« Verrouiller l’overlay » (coché par défaut) : les clics le traversent vers le jeu et il ne prend jamais le focus. Décochez pour le déplacer à la souris (un cadre pointillé ambre apparaît), puis recochez : sa position est retenue sur ce poste.
 
 ### Démarrage avec Windows
 

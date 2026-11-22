@@ -10,6 +10,8 @@ import type { Processing } from "./audioPrefs";
 import type { RelaySession } from "./relay/session";
 import { OutgoingAudio } from "./outgoing";
 import { withOpusParams } from "./sdp";
+import { whisperReaches } from "./whisper";
+
 
 export type VoiceMode = "sfu" | "p2p";
 
@@ -210,6 +212,7 @@ export type VoiceConnection = {
   relay: RelaySession | null;
   relayOff: (() => void) | null;
   relayTimer: ReturnType<typeof setInterval> | null;
+  whisper: Id[];
   joinedAt: number;
   lostAt: number | null;
   direct: boolean;
@@ -574,6 +577,9 @@ function createPeer(voice: VoiceConnection, userId: Id, initiator: boolean): Voi
   if (outgoing !== null) {
     for (const track of tracks) {
       connection.addTrack(track, outgoing);
+    }
+    if (!whisperReaches(voice.whisper, userId)) {
+      aim(peer, null);
     }
   }
   if (initiator && tracks.length === 0) {
@@ -1452,6 +1458,7 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
     relay: options.relay,
     relayOff: null,
     relayTimer: null,
+    whisper: [],
     joinedAt: performance.now(),
     lostAt: null,
     direct: options.relay?.direct ?? true,
@@ -1668,15 +1675,6 @@ export function setPeerSilenced(connection: VoiceConnection, userId: Id, silence
   connection.relay?.setSilenced(userId, silenced);
 }
 
-function senders(connection: VoiceConnection): RTCRtpSender[] {
-  if (connection.sfu !== null) {
-    return [connection.sfu.sender];
-  }
-  return [...connection.peers.values()].flatMap((peer) =>
-    peer.connection.getSenders().filter((sender) => sender.track === null || sender.track.kind === "audio"),
-  );
-}
-
 export async function replaceMicrophone(
   connection: VoiceConnection,
   deviceId: string | null,
@@ -1699,15 +1697,39 @@ export async function replaceMicrophone(
   return next;
 }
 
+function aim(peer: VoicePeer, track: MediaStreamTrack | null): void {
+  for (const sender of peer.connection.getSenders()) {
+    if (sender.track === null || sender.track.kind === "audio") {
+      void sender.replaceTrack(track).catch(() => undefined);
+    }
+  }
+}
+
+function aimPeers(voice: VoiceConnection, track: MediaStreamTrack | null): void {
+  for (const [userId, peer] of voice.peers) {
+    aim(peer, whisperReaches(voice.whisper, userId) ? track : null);
+  }
+}
+
 function swapOutgoing(voice: VoiceConnection, track: MediaStreamTrack | null, stream: MediaStream | null): void {
   if (voice.closed) {
     return;
   }
-  for (const sender of senders(voice)) {
-    void sender.replaceTrack(track).catch(() => undefined);
+  if (voice.sfu !== null) {
+    void voice.sfu.sender.replaceTrack(track).catch(() => undefined);
+  } else {
+    aimPeers(voice, track);
   }
   voice.relay?.bindMicrophone(stream);
 }
+
+export function setWhisperTargets(connection: VoiceConnection, targets: Id[]): void {
+  connection.whisper = [...targets];
+  if (connection.sfu === null && !connection.closed) {
+    aimPeers(connection, connection.outgoing.track);
+  }
+}
+
 
 export function playOutgoingSound(
   connection: VoiceConnection,

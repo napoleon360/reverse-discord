@@ -1,0 +1,148 @@
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.overlay {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 232px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+}
+
+.unlocked .overlay {
+  border-radius: 20px;
+  outline: 1px dashed rgba(245, 158, 11, 0.85);
+  outline-offset: -2px;
+  cursor: move;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 32px;
+  min-width: 0;
+  padding: 0 10px 0 4px;
+  border: 1px solid #2a3040;
+  border-radius: 16px;
+  background: #111318;
+  color: #e5e7eb;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.avatar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  transition: box-shadow 120ms ease;
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.row.speaking .avatar {
+  box-shadow:
+    0 0 0 2px #111318,
+    0 0 0 4px #10b981;
+}
+
+.row.whispering .avatar {
+  box-shadow:
+    0 0 0 2px #111318,
+    0 0 0 4px #8b5cf6;
+}
+
+.row.speaking.whispering .avatar {
+  box-shadow:
+    0 0 0 2px #8b5cf6,
+    0 0 0 4px #10b981;
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge.whisper {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #8b5cf6;
+  color: #ffffff;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: #f87171;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tone-0 {
+  background: hsl(239 55% 45%);
+}
+
+.tone-1 {
+  background: hsl(262 55% 45%);
+}
+
+.tone-2 {
+  background: hsl(330 55% 42%);
+}
+
+.tone-3 {
+  background: hsl(350 55% 45%);
+}
+
+.tone-4 {
+  background: hsl(24 60% 40%);
+}
+
+.tone-5 {
+  background: hsl(160 55% 32%);
+}
+
+.tone-6 {
+  background: hsl(190 60% 35%);
+}
+
+.tone-7 {
+  background: hsl(210 50% 40%);
+}

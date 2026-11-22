@@ -1,6 +1,7 @@
 mod capture;
 mod keymap;
 mod links;
+mod overlay;
 #[cfg(test)]
 mod release_tests;
 mod shortcuts;
@@ -126,9 +127,15 @@ pub fn run() {
             capture::list_capture_sources,
             capture::start_native_capture,
             capture::configure_native_capture,
-            capture::stop_native_capture
+            capture::stop_native_capture,
+            overlay::overlay_settings,
+            overlay::overlay_snapshot,
+            overlay::set_overlay_enabled,
+            overlay::set_overlay_locked,
+            overlay::update_overlay_state
         ])
         .setup(move |app| {
+            app.manage(overlay::Overlay::load(app.handle()));
             let config = app
                 .config()
                 .app
@@ -162,6 +169,10 @@ pub fn run() {
             WindowEvent::Focused(focused) if window.label() == MAIN_WINDOW => {
                 shortcuts::focus_changed(window.app_handle(), *focused);
             }
+            WindowEvent::Moved(position) if window.label() == overlay::OVERLAY_WINDOW => {
+                overlay::moved(window.app_handle(), *position);
+            }
+
             _ => {}
         })
         .build(context);

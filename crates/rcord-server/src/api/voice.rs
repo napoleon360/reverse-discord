@@ -38,6 +38,8 @@ const MODERATION_LIMIT: u32 = 30;
 const MODERATION_WINDOW: Duration = Duration::from_secs(60);
 const STREAM_LIMIT: u32 = 30;
 const STREAM_WINDOW: Duration = Duration::from_secs(60);
+const WHISPER_LIMIT: u32 = 120;
+const WHISPER_WINDOW: Duration = Duration::from_secs(60);
 const PROBE_LIMIT: u32 = 6;
 const PROBE_WINDOW: Duration = Duration::from_secs(60);
 
@@ -117,6 +119,7 @@ pub async fn join(
     }
     if let Some(current) = state.voice.get(user.id) {
         voice_state::announce_state(&state, user.id, &current);
+        voice_state::greet_whispers(&state, user.id);
     }
     if let VoiceTarget::Dm(dm_id) = target {
         match joined.ring {
@@ -205,33 +208,48 @@ pub async fn stream(
     user: AuthUser,
     Json(body): Json<VoiceStreamRequest>,
 ) -> AppResult<Json<VoiceStateEvent>> {
-    if body.self_stream.is_none() && body.self_video.is_none() {
+    if !body.changes_video() && body.whisper_targets.is_none() {
         return Err(AppError::BadRequest(
-            "self_stream or self_video is required".into(),
+            "self_stream, self_video or whisper_targets is required".into(),
         ));
     }
-    let current = state
-        .voice
-        .get(user.id)
-        .ok_or_else(|| AppError::BadRequest("join a voice channel before sharing video".into()))?;
+    let current = state.voice.get(user.id).ok_or_else(|| {
+        AppError::BadRequest("join a voice channel before changing the voice state".into())
+    })?;
     require_call_access(&state, &current, user.id).await?;
-    let flags = voice_state::VoiceFlags {
-        self_stream: body.self_stream.unwrap_or(current.self_stream),
-        self_video: body.self_video.unwrap_or(current.self_video),
-        ..current.flags()
-    };
-    if body.enables_video()
-        && flags.enables_video_over(&current.flags())
-        && !voice_state::may_stream(&state, current.guild_id, current.channel_id, user.id).await?
-    {
-        return Err(AppError::Forbidden);
+    if let Some(targets) = body.whisper_targets.as_deref() {
+        state.throttle(
+            &format!("voice-whisper:{}", user.id),
+            WHISPER_LIMIT,
+            WHISPER_WINDOW,
+        )?;
+        voice_state::apply_whisper(&state, user.id, current.channel_id, targets)
+            .await
+            .map_err(|refusal| match refusal {
+                voice_state::WhisperRefusal::Unavailable => AppError::Unavailable,
+                other => AppError::BadRequest(other.reason()),
+            })?;
     }
-    state.throttle(
-        &format!("voice-stream:{}", user.id),
-        STREAM_LIMIT,
-        STREAM_WINDOW,
-    )?;
-    voice_state::apply_flags(&state, user.id, current.channel_id, flags);
+    if body.changes_video() {
+        let flags = voice_state::VoiceFlags {
+            self_stream: body.self_stream.unwrap_or(current.self_stream),
+            self_video: body.self_video.unwrap_or(current.self_video),
+            ..current.flags()
+        };
+        if body.enables_video()
+            && flags.enables_video_over(&current.flags())
+            && !voice_state::may_stream(&state, current.guild_id, current.channel_id, user.id)
+                .await?
+        {
+            return Err(AppError::Forbidden);
+        }
+        state.throttle(
+            &format!("voice-stream:{}", user.id),
+            STREAM_LIMIT,
+            STREAM_WINDOW,
+        )?;
+        voice_state::apply_flags(&state, user.id, current.channel_id, flags);
+    }
     let latest = state.voice.get(user.id).unwrap_or(current);
     Ok(Json(latest.event(user.id)))
 }
@@ -366,6 +384,7 @@ pub async fn sfu_offer(
             deaf: current.deafened(),
             stream: current.self_stream,
             video: current.self_video,
+            whisper_targets: state.voice.whisper_of(user.id).to_vec(),
         },
         (None, Some(session)) => SfuCommand::Subscribe {
             user_id: user.id,
@@ -603,6 +622,7 @@ pub async fn moderate(
             if before.channel_id != after.channel_id {
                 voice_state::drop_sfu_session(&state, target, before.channel_id);
                 voice_state::announce_state(&state, target, &after);
+                voice_state::greet_whispers(&state, target);
             } else if !announced {
                 voice_state::announce_state(&state, target, &after);
                 voice_state::sync_sfu(&state, target, &after);

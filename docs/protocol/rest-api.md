@@ -96,7 +96,7 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | GET/PATCH | `/guilds/{id}/members/@me` | oui | membre |
 | POST/DELETE | `/guilds/{id}/members/@me/avatar` | oui | membre |
 | POST/DELETE | `/users/@me/banner` | oui | soi |
-| PATCH | `/voice/state` | oui | être dans un salon vocal ; `STREAM` dans ce salon pour activer l’écran ou la caméra |
+| PATCH | `/voice/state` | oui | être dans un salon vocal ; `STREAM` dans ce salon pour activer l’écran ou la caméra ; cibles de chuchotement présentes dans ce salon (J24) |
 | GET (WebSocket) | `/voice/relay` | jeton dans le premier message | être dans un salon vocal ; repli média décrit dans `voice.md` |
 | PATCH | `/guilds/{id}/voice-states/{user_id}` | oui | `MUTE_MEMBERS`, `DEAFEN_MEMBERS` ou `MOVE_MEMBERS` selon l’action, et un rôle plus haut que la cible |
 | DELETE | `/guilds/{id}/members/{user_id}` | oui | `KICK_MEMBERS`, hiérarchie |
@@ -185,6 +185,7 @@ Les identifiants sont des snowflakes de 64 bits (`rcord-proto::ids`). Dans tout 
 - `POST /voice/token` (J11) : `{ channel_id, token, ssrc }`, un jeton vocal neuf pour le salon de l’appelant, à usage unique, présenté ensuite à `POST /voice/sfu` par la sonde UDP d’un client relayé (`voice.md`, « Sonde UDP »). 400 hors d’un salon vocal ou dans un salon en `p2p` ; 403 pour un appel privé bloqué ; 503 sans `RCORD_VOICE_TOKEN_SECRET` ; 6 par minute.
 - `POST /voice/soundboard` (J11) : `{ "sound_id" }` (son de la guilde du salon vocal) ou `{ "builtin" }` (`airhorn`, `applause`, `drumroll`, `chime`, `tada`, `sad-trombone`), l’un ou l’autre (400 sinon). 400 hors d’un salon vocal ou pour un `sound_id` dans un appel privé ; 403 si l’appelant est muet ou en sourdine (lui-même ou par un modérateur) ; 404 pour un son inconnu de la guilde. Réponse et diffusion à l’audience vocale : `VOICE_SOUNDBOARD`. 8 par 20 secondes.
 - `PATCH /voice/state` : `{ "self_stream"?: bool, "self_video"?: bool }`, au moins un champ (400 sinon), active ou coupe le partage d’écran et la caméra. 400 si l’appelant n’est dans aucun salon vocal ; 403 s’il active l’un des deux sans `STREAM` (avec `VIEW_CHANNEL` et `CONNECT`) dans ce salon ; couper est toujours permis. Dans un appel privé, tout destinataire a d’office le droit de diffuser, mais un membre d’un message privé 1 à 1 bloqué reçoit 403 (le contrôle vaut aussi pour `POST /voice/sfu`). Réponse : l’état vocal complet (forme de `VOICE_STATE_UPDATE`), diffusé à la guilde quand il change, et transmis au SFU qui ne relaie la vidéo d’une source qu’autorisée. `POST /voice/join` remettant ces deux drapeaux à `false`, un client qui diffusait les redemande par cette route après chaque entrée dans un salon. 30 changements par minute. Voir `voice.md`, section « Vidéo ».
+- Chuchotement ciblé (J24) : `PATCH /voice/state` accepte aussi `{ "whisper_targets": ["<user_id>", …] }`, seul ou avec les drapeaux vidéo. Liste vide : retour à la parole vers tout le salon. 400 si l’appelant n’est dans aucun salon vocal, s’il se nomme lui-même, au-delà de 10 cibles (après dédoublonnage) ou si une cible n’est pas dans son salon. La réponse (forme de `VOICE_STATE_UPDATE`, inchangée) n’arrive qu’une fois la route du SFU resserrée ; 503 si le SFU ne confirme pas (la liste précédente est alors rétablie et rien n’est annoncé) ; l’émetteur et les cibles reçoivent `VOICE_WHISPER_UPDATE`, les autres participants rien. Seau à part de 120 changements par minute (`voice-whisper`), pour le mode « maintien » de l’interface. Voir `voice.md`, « Chuchotement ciblé (J24) ».
 - `POST /guilds`, `POST /invites/{code}` et `POST /guilds/{id}/channels` émettent aussi `GUILD_CREATE` (pour l’appelant) ou `CHANNEL_CREATE` (pour la guilde) sur le gateway. `POST /invites/{code}` émet en plus `GUILD_MEMBER_ADD` vers la guilde quand l’appelant n’en était pas déjà membre.
 
 ## Serveurs
@@ -582,7 +583,7 @@ Les actions ci-dessous ont en plus un compteur par fenêtre fixe, en mémoire :
 | `POST /dms/{id}/call/ring` | 10 par minute | utilisateur |
 | `POST /dms/{id}/call/decline` | 30 par minute | utilisateur |
 | `POST /voice/sfu` | 60 par minute | utilisateur |
-| `PATCH /voice/state` | 30 par minute | utilisateur |
+| `PATCH /voice/state` | 30 par minute pour les drapeaux vidéo, 120 par minute pour `whisper_targets` (J24) | utilisateur |
 | `POST /voice/token` | 6 par minute | utilisateur |
 | `POST /voice/soundboard` | 8 par 20 secondes | utilisateur |
 | `POST /guilds/{id}/sounds`, `DELETE /guilds/{id}/sounds/{sound_id}` | 10 par 10 minutes, compteur commun | utilisateur |

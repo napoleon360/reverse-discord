@@ -24,6 +24,7 @@ const QUIET: Duration = Duration::from_millis(400);
 const OP_DISPATCH: u64 = 0;
 const OP_IDENTIFY: u64 = 2;
 const OP_VOICE_STATE_UPDATE: u64 = 4;
+const OP_VOICE_SPEAKING: u64 = 13;
 const OP_HELLO: u64 = 10;
 
 static NEXT_WORKER: AtomicU8 = AtomicU8::new(40);
@@ -338,6 +339,36 @@ async fn next_dispatch(socket: &mut Socket, event: &str) -> Value {
         let frame = next_frame(socket).await;
         if frame["op"] == OP_DISPATCH && frame["t"] == event {
             return frame;
+        }
+    }
+}
+
+async fn absent_dispatch(socket: &mut Socket, event: &str, period: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + period;
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        match tokio::time::timeout(left, socket.next()).await {
+            Err(_) => return true,
+            Ok(Some(Ok(Message::Text(text)))) => {
+                let frame: Value = serde_json::from_str(&text).expect("gateway json");
+                if frame["op"] == OP_DISPATCH && frame["t"] == event {
+                    return false;
+                }
+            }
+            Ok(Some(Ok(_))) => {}
+            Ok(_) => return true,
+        }
+    }
+}
+
+async fn whisper_update(socket: &mut Socket, from: Snowflake) -> Value {
+    loop {
+        let frame = next_dispatch(socket, "VOICE_WHISPER_UPDATE").await;
+        if frame["d"]["user_id"].snowflake() == Some(from) {
+            return frame["d"]["targets"].clone();
         }
     }
 }
@@ -1076,4 +1107,198 @@ async fn members_losing_view_or_connect_are_evicted_from_voice() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_whisper_reaches_its_target_only_through_the_sfu() {
+    let control = spawn_sfu().await;
+    let server = spawn_server(Some(control)).await;
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    let carol = server.register("carol").await;
+    let erin = server.register("erin").await;
+    let guild_id = server.create_guild(&alice, &[&bob, &carol, &erin]).await;
+    let lobby = server.voice_channel(&alice, guild_id).await;
+    let (mut alice_ws, _) = connect_as(&server, &alice).await;
+    let (mut bob_ws, _) = connect_as(&server, &bob).await;
+    let (mut carol_ws, _) = connect_as(&server, &carol).await;
+
+    let mut a = Speaker::bind(alice.id).await;
+    let mut b = Speaker::bind(bob.id).await;
+    let mut c = Speaker::bind(carol.id).await;
+    enter(&server, &alice, &mut a, guild_id, lobby, &[]).await;
+    enter(&server, &bob, &mut b, guild_id, lobby, &[alice.id]).await;
+    enter(
+        &server,
+        &carol,
+        &mut c,
+        guild_id,
+        lobby,
+        &[alice.id, bob.id],
+    )
+    .await;
+    let (status, answer) = negotiate(&server, &alice, &mut a, None, &[bob.id, carol.id]).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(
+        settle(&mut [&mut a, &mut b, &mut c], |speakers| speakers
+            .iter()
+            .all(|speaker| speaker.client.connected()))
+        .await
+    );
+    assert!(a.speak(b"to everyone"));
+    assert!(hears(&mut b, &mut [&mut a, &mut c], alice.id, 0).await);
+    assert!(hears(&mut c, &mut [&mut a, &mut b], alice.id, 0).await);
+
+    let crowd: Vec<String> = (1_000..1_011).map(|id| id.to_string()).collect();
+    for (label, body) in [
+        ("empty", json!({})),
+        ("self", json!({ "whisper_targets": [alice.id] })),
+        ("absent", json!({ "whisper_targets": [erin.id] })),
+        ("crowd", json!({ "whisper_targets": crowd })),
+    ] {
+        let (status, refused) = server.patch("/voice/state", &alice, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{label}: {refused}");
+    }
+    let (status, refused) = server
+        .patch(
+            "/voice/state",
+            &erin,
+            json!({ "whisper_targets": [bob.id] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+
+    let (status, body) = server
+        .patch(
+            "/voice/state",
+            &alice,
+            json!({ "whisper_targets": [bob.id] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        whisper_update(&mut alice_ws, alice.id).await,
+        json!([bob.id])
+    );
+    assert_eq!(whisper_update(&mut bob_ws, alice.id).await, json!([bob.id]));
+    let quieted = next_dispatch(&mut carol_ws, "VOICE_SPEAKING").await;
+    assert_eq!(quieted["d"]["user_id"].snowflake(), Some(alice.id));
+    assert_eq!(quieted["d"]["speaking"], false);
+    assert!(absent_dispatch(&mut carol_ws, "VOICE_WHISPER_UPDATE", QUIET).await);
+
+    idle(&mut [&mut a, &mut b, &mut c], QUIET).await;
+    let carol_heard = c.client.frames_from(alice.id);
+    let bob_heard = b.client.frames_from(alice.id);
+    for _ in 0..5 {
+        a.speak(b"only for bob");
+    }
+    assert!(hears(&mut b, &mut [&mut a, &mut c], alice.id, bob_heard).await);
+    idle(&mut [&mut a, &mut b, &mut c], QUIET).await;
+    assert_eq!(c.client.frames_from(alice.id), carol_heard);
+    assert_eq!(
+        b.client.last_payload_from(alice.id),
+        Some(b"only for bob".as_slice())
+    );
+
+    let (status, answer) = negotiate(&server, &alice, &mut a, None, &[bob.id]).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    idle(&mut [&mut a, &mut b, &mut c], QUIET).await;
+    let bob_heard = b.client.frames_from(alice.id);
+    for _ in 0..5 {
+        a.speak(b"still only for bob");
+    }
+    assert!(hears(&mut b, &mut [&mut a, &mut c], alice.id, bob_heard).await);
+    idle(&mut [&mut a, &mut b, &mut c], QUIET).await;
+    assert_eq!(c.client.frames_from(alice.id), carol_heard);
+
+    send_op(
+        &mut alice_ws,
+        OP_VOICE_SPEAKING,
+        json!({ "speaking": true }),
+    )
+    .await;
+    loop {
+        let frame = next_dispatch(&mut bob_ws, "VOICE_SPEAKING").await;
+        if frame["d"]["speaking"] == true {
+            assert_eq!(frame["d"]["user_id"].snowflake(), Some(alice.id));
+            break;
+        }
+    }
+    assert!(absent_dispatch(&mut carol_ws, "VOICE_SPEAKING", QUIET).await);
+
+    send_op(
+        &mut alice_ws,
+        OP_VOICE_STATE_UPDATE,
+        json!({ "guild_id": guild_id, "channel_id": lobby, "whisper_targets": [] }),
+    )
+    .await;
+    assert_eq!(whisper_update(&mut bob_ws, alice.id).await, json!([]));
+    assert_eq!(whisper_update(&mut alice_ws, alice.id).await, json!([]));
+    idle(&mut [&mut a, &mut b, &mut c], QUIET).await;
+    a.speak(b"back to everyone");
+    assert!(hears(&mut c, &mut [&mut a, &mut b], alice.id, carol_heard).await);
+    assert_eq!(
+        c.client.last_payload_from(alice.id),
+        Some(b"back to everyone".as_slice())
+    );
+
+    send_op(
+        &mut alice_ws,
+        OP_VOICE_STATE_UPDATE,
+        json!({ "guild_id": guild_id, "channel_id": lobby, "whisper_targets": [bob.id] }),
+    )
+    .await;
+    assert_eq!(whisper_update(&mut bob_ws, alice.id).await, json!([bob.id]));
+    let (status, _) = server.post("/voice/leave", &alice, json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(whisper_update(&mut bob_ws, alice.id).await, json!([]));
+    assert_eq!(
+        whisper_update(&mut alice_ws, alice.id).await,
+        json!([bob.id])
+    );
+    assert_eq!(whisper_update(&mut alice_ws, alice.id).await, json!([]));
+}
+
+#[tokio::test]
+async fn a_whisper_the_sfu_cannot_apply_is_refused_and_never_announced() {
+    let (control, sfu) = spawn_sfu_task().await;
+    let server = spawn_server(Some(control)).await;
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    let guild_id = server.create_guild(&alice, &[&bob]).await;
+    let lobby = server.voice_channel(&alice, guild_id).await;
+    let (_alice_ws, _) = connect_as(&server, &alice).await;
+    let (mut bob_ws, _) = connect_as(&server, &bob).await;
+    let mut a = Speaker::bind(alice.id).await;
+    enter(&server, &alice, &mut a, guild_id, lobby, &[]).await;
+    assert_eq!(
+        server.join_voice(&bob, guild_id, lobby).await["mode"],
+        "sfu"
+    );
+
+    sfu.abort();
+    let _ = sfu.await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let (status, body) = server
+        .patch(
+            "/voice/state",
+            &alice,
+            json!({ "whisper_targets": [bob.id] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(absent_dispatch(&mut bob_ws, "VOICE_WHISPER_UPDATE", QUIET).await);
+    let (status, body) = server
+        .patch(
+            "/voice/state",
+            &alice,
+            json!({ "whisper_targets": [bob.id] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    let (status, body) = server
+        .patch("/voice/state", &alice, json!({ "whisper_targets": [] }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(absent_dispatch(&mut bob_ws, "VOICE_WHISPER_UPDATE", QUIET).await);
 }

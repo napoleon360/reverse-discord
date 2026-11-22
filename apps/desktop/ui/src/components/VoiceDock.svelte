@@ -211,7 +211,14 @@
   aria-label={call === null ? "Salon vocal en cours" : "Appel en cours"}
   data-testid={compact ? "call-controls" : "voice-dock"}
 >
+  {#if connected && $app.whisper.targets.length > 0}
+    {#await import("./WhisperBanner.svelte") then loaded}
+      {@const WhisperBanner = loaded.default}
+      <WhisperBanner />
+    {/await}
+  {/if}
   {#if compact}
+
     <div class="controls">
       <button
         type="button"

@@ -150,6 +150,18 @@ Capture native de J21 :
 - Tests de capture : `cargo test -p rcord-desktop --features desktop-gui -- --test-threads=1` (écran principal et son réels).
 - Scénario du mode simulé : `__TAURI_INTERNALS__` factice (`invoke`, `transformCallback`, `unregisterCallback`) et `__TAURI_EVENT_PLUGIN_INTERNALS__` injectés par `evaluateOnNewDocument`, faux serveur WebSocket dans Node, `setBypassCSP` sur cette seule page. Vrai `rcord.exe` : `WEBVIEW2_USER_DATA_FOLDER` vers un dossier du `target\` (vérifier le profil vierge avant toute écriture), `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9333 …"`, `taskkill /T /F /PID` dans le `finally`.
 
+Chuchotement et overlay de J24 :
+
+- Tout chemin qui retire ou déplace un état vocal passe par `Table::lapse` (registre) : la liste de chuchotement s’efface et `settle_whispers` l’annonce au prochain `announce_state`, `announce_departure` ou `depart`.
+- Toute commande `STATE` ou `OFFER` vers le SFU se construit avec la liste courante (`sfu_state`, `whisper_of`) : une commande sans elle rendrait la voix à tout le salon. Un resserrement que le SFU ne confirme pas est défait (`restore_whisper`) et refusé en 503 : ne jamais annoncer un chuchotement que le SFU n’applique pas.
+- Le client remet son état de chuchotement à zéro à chaque jonction (`enterVoice`) et à `READY`, comme le serveur à chaque `join` ; il adopte la liste demandée quand le `PATCH` réussit.
+- Une liste vide veut dire « parole vers tous » : ne jamais vider la liste d’un émetteur parce que ses cibles sont parties.
+- `RelayHub::route` prend un `Sender` (utilisateur, connexion, drapeaux, cibles) relu à chaque trame par `with_whisper`.
+- La page `overlay.html` n’importe aucun module de l’application : un module partagé avec le démarrage sortirait de `index-*.js` dans un morceau commun.
+- Fenêtre d’overlay : styles et affichage en Win32 direct (`restyle`), jamais par un setter de tao après la création (tao récrit `GWL_EXSTYLE` et masque la fenêtre qu’il croit invisible à chaque changement de ses drapeaux) ; la vue WebView2 garde 800 × 600, la page impose donc sa largeur (232 px) ; seuls les pixels opaques ressortent, d’où des pastilles opaques.
+- Vrai `rcord.exe` : `FindWindowW` depuis PowerShell exige `[NullString]::Value` pour la classe (`$null` devient une chaîne vide) ; sauvegarder et restaurer `%APPDATA%\app.rcord.desktop\voice-overlay.json` autour d’un essai.
+- Scénario : `rcord-voice status` (même environnement, `RUST_LOG=off`) donne `frames_out` par participant ; Bob et Carol micro coupé, fenêtre de 3,5 s avant, pendant et après le chuchotement ; son reconnu par `AudioParam.prototype.setValueAtTime` (1 244,51 Hz en « Cristal ») ; un contexte en bureau simulé relit les appels `update_overlay_state`.
+
 Messages silencieux, éphémères, rappels et boîte de réception de J23 :
 
 - Toute nouvelle façon de supprimer un message doit appeler `reminders::discard` à côté de `bookmarks::discard` (la base ne relie pas `message_id` par une clé étrangère).

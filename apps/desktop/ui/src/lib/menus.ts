@@ -17,6 +17,8 @@ import {
 } from "./permissions";
 import { MUTE_CHOICES } from "./preferences";
 import { beginSelection } from "./selection";
+import { whisperMenuLabel } from "./whisperView";
+import { displayName } from "./format";
 import {
   VOLUME_PERCENT_MAX,
   app,
@@ -24,6 +26,7 @@ import {
   channelMentions,
   channelUnread,
   editableContent,
+  findUser,
   guildBadge,
   guildPermissions,
   isCloseFriend,
@@ -53,6 +56,7 @@ import {
   timeoutEnd,
   timeoutMember,
   toggleDmPin,
+  toggleWhisper,
   toggleDmReaction,
   togglePin,
   toggleReaction,
@@ -216,6 +220,23 @@ function memberItems(userId: Id, x: number, y: number): MenuItem[] {
         run: (checked) => setLocalMute(userId, checked),
       },
     );
+    const sameVoice =
+      state.voice.connected &&
+      state.voice.channelId !== null &&
+      state.voiceStates[userId]?.channelId === state.voice.channelId;
+    if (sameVoice) {
+      const whispering = state.whisper.targets.includes(userId);
+      const name = state.memberProfiles[userId]?.nick ?? displayName(findUser(state, userId), userId);
+      items.push({
+        kind: "check",
+        id: "whisper",
+        label: whisperMenuLabel(name, whispering),
+        icon: "radio",
+        checked: whispering,
+        run: () => toggleWhisper(userId),
+      });
+    }
+
     const friendship = state.relationships.find((entry) => entry.user.id === userId);
     if (friendship?.kind === "friend") {
       items.push(separator("friendship"), {

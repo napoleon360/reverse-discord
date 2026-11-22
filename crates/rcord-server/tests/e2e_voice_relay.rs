@@ -484,6 +484,63 @@ async fn audio_is_bridged_for_members_without_a_media_path() {
 }
 
 #[tokio::test]
+async fn whispered_audio_is_bridged_to_the_target_only() {
+    let (server, files) = spawn_server("whisper", None).await;
+    let alice = server.register("alice_whisper").await;
+    let bob = server.register("bob_whisper").await;
+    let carol = server.register("carol_whisper").await;
+    let (guild_id, channel_id) = server.voice_room(&alice, &[&bob, &carol]).await;
+    for account in [&alice, &bob, &carol] {
+        server.join_voice(account, guild_id, channel_id).await;
+    }
+    let mut alice_relay = Relay::open(&server, &alice).await;
+    let mut bob_relay = Relay::open(&server, &bob).await;
+    let mut carol_relay = Relay::open(&server, &carol).await;
+    for relay in [&mut bob_relay, &mut carol_relay] {
+        relay.say(json!({ "op": "status", "webrtc": false })).await;
+    }
+    assert_eq!(alice_relay.latest("demand").await["audio"], true);
+
+    alice_relay.push(RelayKind::Audio, 0, 1_000, &[1]).await;
+    assert_eq!(bob_relay.media().await.2, alice.id);
+    assert_eq!(carol_relay.media().await.2, alice.id);
+
+    let (status, body) = server
+        .patch(
+            "/voice/state",
+            &alice,
+            json!({ "whisper_targets": [bob.id] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "whisper: {body}");
+    for stamp in 2..6 {
+        alice_relay
+            .push(RelayKind::Audio, 0, stamp * 1_000, &[2])
+            .await;
+    }
+    for _ in 2..6 {
+        let (kind, _, sender, _, payload) = bob_relay.media().await;
+        assert_eq!(
+            (kind, sender, payload),
+            (RelayKind::Audio, alice.id, vec![2])
+        );
+    }
+    assert!(carol_relay.silent().await);
+    carol_relay.push(RelayKind::Audio, 0, 6_000, &[6]).await;
+    assert_eq!(alice_relay.media().await.2, carol.id);
+    assert_eq!(bob_relay.media().await.2, carol.id);
+
+    let (status, body) = server
+        .patch("/voice/state", &alice, json!({ "whisper_targets": [] }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "everyone again: {body}");
+    alice_relay.push(RelayKind::Audio, 0, 7_000, &[7]).await;
+    assert_eq!(carol_relay.media().await.2, alice.id);
+    assert_eq!(bob_relay.media().await.2, alice.id);
+    let _ = std::fs::remove_dir_all(files);
+}
+
+#[tokio::test]
 async fn video_reaches_watchers_only_and_starts_on_a_keyframe() {
     let (server, files) = spawn_server("video", None).await;
     let alice = server.register("alice_stream").await;

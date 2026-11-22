@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { ShortcutReport } from "./desktopState";
+import type { OverlayParticipant } from "./overlayModel";
+
 
 export type ShortcutName = "push-to-talk" | "toggle-mute";
 
@@ -11,6 +13,8 @@ export type ShortcutPlan = { pushToTalk: string | null; toggleMute: boolean };
 export type TrayState = { inVoice: boolean; muted: boolean; deafened: boolean };
 
 export type TrayAction = "toggle-mute" | "toggle-deafen";
+
+export type OverlayPrefs = { enabled: boolean; locked: boolean };
 
 type Unlisten = () => void;
 
@@ -24,6 +28,22 @@ export function planShortcuts(plan: ShortcutPlan): Promise<ShortcutReport> {
 
 export function showTrayState(state: TrayState): Promise<void> {
   return invoke("tray_state", { state });
+}
+
+export function overlaySettings(): Promise<OverlayPrefs> {
+  return invoke("overlay_settings");
+}
+
+export function setOverlayEnabled(enabled: boolean): Promise<OverlayPrefs> {
+  return invoke("set_overlay_enabled", { enabled });
+}
+
+export function setOverlayLocked(locked: boolean): Promise<OverlayPrefs> {
+  return invoke("set_overlay_locked", { locked });
+}
+
+export function updateOverlayState(participants: OverlayParticipant[]): Promise<void> {
+  return invoke("update_overlay_state", { participants });
 }
 
 export function autostartEnabled(): Promise<boolean> {

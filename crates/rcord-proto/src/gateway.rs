@@ -32,6 +32,7 @@ pub const CHANNEL_PERMISSIONS_SYNC: &str = "CHANNEL_PERMISSIONS_SYNC";
 pub const USER_UPDATE: &str = "USER_UPDATE";
 pub const VOICE_STATE_UPDATE: &str = "VOICE_STATE_UPDATE";
 pub const VOICE_MODE_UPDATE: &str = "VOICE_MODE_UPDATE";
+pub const VOICE_WHISPER_UPDATE: &str = "VOICE_WHISPER_UPDATE";
 
 pub const CLOSE_HEARTBEAT_TIMEOUT: u16 = 4009;
 pub const CLOSE_SESSION_LAGGED: u16 = 4010;
@@ -153,6 +154,8 @@ pub struct VoiceStateUpdate {
     pub self_stream: bool,
     #[serde(default)]
     pub self_video: bool,
+    #[serde(default)]
+    pub whisper_targets: Option<Vec<UserId>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -259,6 +262,18 @@ pub struct VoiceModeEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dm_id: Option<ChannelId>,
     pub mode: crate::voice::VoiceMode,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceWhisperEvent {
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+    pub channel_id: ChannelId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_id: Option<ChannelId>,
+    pub user_id: UserId,
+    #[serde(default)]
+    pub targets: Vec<UserId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -775,6 +790,28 @@ mod tests {
         assert_eq!(private.guild_id, None);
         assert_eq!(private.channel_id, None);
         assert_eq!(private.dm_id, Some(ChannelId::from_u64(8)));
+        assert_eq!(private.whisper_targets, None);
+        let whisper: VoiceStateUpdate = serde_json::from_value(json!({
+            "guild_id": "1",
+            "channel_id": "3",
+            "whisper_targets": ["9", 10]
+        }))
+        .expect("voice state update with whisper targets");
+        assert_eq!(
+            whisper.whisper_targets,
+            Some(vec![UserId::from_u64(9), UserId::from_u64(10)])
+        );
+        let whispered = VoiceWhisperEvent {
+            guild_id: Some(GuildId::from_u64(1)),
+            channel_id: ChannelId::from_u64(3),
+            dm_id: None,
+            user_id: UserId::from_u64(7),
+            targets: vec![UserId::from_u64(9)],
+        };
+        assert_eq!(
+            serde_json::to_value(&whispered).expect("whisper json"),
+            json!({ "guild_id": "1", "channel_id": "3", "user_id": "7", "targets": ["9"] })
+        );
 
         let mode = VoiceModeEvent {
             guild_id: Some(GuildId::from_u64(1)),

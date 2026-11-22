@@ -9,6 +9,7 @@ pub const SFU_SDP_MAX_BYTES: usize = 96 * 1024;
 pub const SFU_SUBSCRIPTIONS_MAX: usize = 64;
 pub const SFU_MID_MAX_BYTES: usize = 32;
 pub const SFU_PUBLICATIONS_MAX: usize = 3;
+pub const WHISPER_TARGETS_MAX: usize = 10;
 const SFU_REQUEST_CONTEXT: &[u8] = b"rcord.voice.control.request.v1";
 const SFU_REPLY_CONTEXT: &[u8] = b"rcord.voice.control.reply.v1";
 
@@ -418,17 +419,23 @@ pub struct SfuOfferRequest {
     pub publications: Vec<SfuPublication>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceStreamRequest {
     #[serde(default)]
     pub self_stream: Option<bool>,
     #[serde(default)]
     pub self_video: Option<bool>,
+    #[serde(default)]
+    pub whisper_targets: Option<Vec<UserId>>,
 }
 
 impl VoiceStreamRequest {
     pub fn enables_video(&self) -> bool {
         self.self_stream == Some(true) || self.self_video == Some(true)
+    }
+
+    pub fn changes_video(&self) -> bool {
+        self.self_stream.is_some() || self.self_video.is_some()
     }
 }
 
@@ -488,6 +495,8 @@ pub enum SfuCommand {
         stream: bool,
         #[serde(default)]
         video: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        whisper_targets: Vec<UserId>,
     },
     Subscribe {
         user_id: UserId,
@@ -504,6 +513,8 @@ pub enum SfuCommand {
         stream: bool,
         #[serde(default)]
         video: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        whisper_targets: Vec<UserId>,
     },
     Disconnect {
         user_id: UserId,
@@ -997,6 +1008,7 @@ mod tests {
             deaf: false,
             stream: false,
             video: false,
+            whisper_targets: vec![UserId::from_u64(8)],
         };
         let request = SfuEnvelope::seal_request(secret, 1_000, &command);
         assert_eq!(request.mac.len(), SHA256_DIGEST_LEN * 2);
@@ -1132,12 +1144,29 @@ mod tests {
         }))
         .expect("state without stream flags");
         assert!(matches!(
-            legacy,
+            &legacy,
             SfuCommand::State {
                 stream: false,
                 video: false,
+                whisper_targets,
                 ..
-            }
+            } if whisper_targets.is_empty()
+        ));
+        let quiet = serde_json::to_value(&legacy).expect("state json");
+        assert!(quiet.get("whisper_targets").is_none());
+        let whispering: SfuCommand = serde_json::from_value(serde_json::json!({
+            "op": "STATE",
+            "user_id": "7",
+            "channel_id": "9",
+            "mute": false,
+            "deaf": false,
+            "whisper_targets": ["8", 12]
+        }))
+        .expect("state with whisper targets");
+        assert!(matches!(
+            &whispering,
+            SfuCommand::State { whisper_targets, .. }
+                if whisper_targets == &[UserId::from_u64(8), UserId::from_u64(12)]
         ));
 
         assert_eq!(SimulcastLayer::from_rid(Some("low")), SimulcastLayer::Low);
@@ -1152,9 +1181,21 @@ mod tests {
         let stream = VoiceStreamRequest {
             self_stream: Some(false),
             self_video: Some(true),
+            whisper_targets: None,
         };
         assert!(stream.enables_video());
+        assert!(stream.changes_video());
         assert!(!VoiceStreamRequest::default().enables_video());
+        assert!(!VoiceStreamRequest::default().changes_video());
+        let whisper: VoiceStreamRequest =
+            serde_json::from_value(serde_json::json!({ "whisper_targets": ["5"] }))
+                .expect("whisper request");
+        assert_eq!(whisper.whisper_targets, Some(vec![UserId::from_u64(5)]));
+        assert!(!whisper.changes_video());
+        let back: VoiceStreamRequest =
+            serde_json::from_value(serde_json::json!({ "whisper_targets": [] }))
+                .expect("whisper reset");
+        assert_eq!(back.whisper_targets, Some(Vec::new()));
     }
 
     #[test]

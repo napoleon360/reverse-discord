@@ -20,6 +20,25 @@
         "minHeight": 560,
         "center": true,
         "visible": false
+      },
+      {
+        "label": "voice-overlay",
+        "create": false,
+        "url": "overlay.html",
+        "title": "rcord, overlay vocal",
+        "width": 232,
+        "height": 44,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "closable": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "shadow": false,
+        "visible": false
       }
     ],
     "security": {

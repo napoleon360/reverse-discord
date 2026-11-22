@@ -7,10 +7,12 @@ use rcord_db::repos::roles;
 use rcord_db::repos::voice::Moderation;
 use rcord_proto::calls::{CallParticipant, DmCall};
 use rcord_proto::gateway::{
-    VoiceModeEvent, VoiceStateEvent, VOICE_MODE_UPDATE, VOICE_STATE_UPDATE,
+    VoiceModeEvent, VoiceStateEvent, VoiceWhisperEvent, VOICE_MODE_UPDATE, VOICE_STATE_UPDATE,
+    VOICE_WHISPER_UPDATE,
 };
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
-use rcord_proto::voice::{SfuCommand, VoiceMode, VoiceTarget};
+use rcord_proto::social::{VoiceSpeakingEvent, VOICE_SPEAKING};
+use rcord_proto::voice::{SfuCommand, VoiceMode, VoiceTarget, WHISPER_TARGETS_MAX};
 use rcord_proto::Permissions;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -156,6 +158,45 @@ pub struct Joined {
 
 pub type Evicted = Vec<(UserId, VoiceState)>;
 
+pub struct LapsedWhisper {
+    pub user_id: UserId,
+    pub scope: VoiceState,
+    pub targets: Arc<[UserId]>,
+}
+
+pub struct WhisperChange {
+    pub scope: VoiceState,
+    pub previous: Arc<[UserId]>,
+    pub current: Arc<[UserId]>,
+}
+
+impl WhisperChange {
+    pub fn changed(&self) -> bool {
+        self.previous != self.current
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum WhisperRefusal {
+    NotInChannel,
+    ToSelf,
+    TooMany,
+    Absent(UserId),
+    Unavailable,
+}
+
+impl WhisperRefusal {
+    pub fn reason(&self) -> String {
+        match self {
+            Self::NotInChannel => "join this voice channel before whispering".into(),
+            Self::ToSelf => "whisper_targets cannot name yourself".into(),
+            Self::TooMany => format!("at most {WHISPER_TARGETS_MAX} whisper targets are accepted"),
+            Self::Absent(user_id) => format!("{user_id} is not in this voice channel"),
+            Self::Unavailable => "the SFU could not narrow the voice route".into(),
+        }
+    }
+}
+
 pub enum Declined {
     Idle,
     Updated(DmCall),
@@ -186,6 +227,8 @@ struct Table {
     modes: HashMap<ChannelId, VoiceMode>,
     calls: HashMap<ChannelId, Call>,
     rooms: HashMap<ChannelId, Room>,
+    whispers: HashMap<UserId, Arc<[UserId]>>,
+    lapsed: Vec<LapsedWhisper>,
     epochs: u64,
 }
 
@@ -216,6 +259,16 @@ impl Table {
             .map(|state| state.occupied_since)
             .min()
             .unwrap_or(now)
+    }
+
+    fn lapse(&mut self, user_id: UserId, scope: VoiceState) {
+        if let Some(targets) = self.whispers.remove(&user_id) {
+            self.lapsed.push(LapsedWhisper {
+                user_id,
+                scope,
+                targets,
+            });
+        }
     }
 
     fn forget_if_empty(&mut self, channel_id: ChannelId) {
@@ -261,8 +314,9 @@ impl Table {
 
     fn end_call(&mut self, dm_id: ChannelId) -> Evicted {
         let evicted = self.members(dm_id);
-        for (user_id, _) in &evicted {
+        for (user_id, state) in &evicted {
             self.states.remove(user_id);
+            self.lapse(*user_id, *state);
         }
         self.modes.remove(&dm_id);
         self.calls.remove(&dm_id);
@@ -365,8 +419,11 @@ impl VoiceRegistry {
                 occupied_since,
             },
         );
-        if let Some(previous) = previous.filter(|previous| previous.channel_id != channel_id) {
-            table.forget_if_empty(previous.channel_id);
+        if let Some(previous) = previous {
+            table.lapse(user_id, previous);
+            if previous.channel_id != channel_id {
+                table.forget_if_empty(previous.channel_id);
+            }
         }
         let ring = match (target, seat) {
             (VoiceTarget::Dm(dm_id), Some(seat)) => table.seat(dm_id, user_id, seat),
@@ -422,6 +479,7 @@ impl VoiceRegistry {
     pub fn leave(&self, user_id: UserId) -> Option<VoiceState> {
         let mut table = self.table();
         let previous = table.states.remove(&user_id)?;
+        table.lapse(user_id, previous);
         table.forget_if_empty(previous.channel_id);
         Some(previous)
     }
@@ -437,6 +495,7 @@ impl VoiceRegistry {
         evicted.sort_unstable_by_key(|(user_id, _)| *user_id);
         for (user_id, state) in &evicted {
             table.states.remove(user_id);
+            table.lapse(*user_id, *state);
             table.forget_if_empty(state.channel_id);
         }
         evicted
@@ -512,8 +571,112 @@ impl VoiceRegistry {
         state.self_stream = false;
         state.self_video = false;
         let current = *state;
+        table.lapse(user_id, previous);
         table.forget_if_empty(previous.channel_id);
         Some((previous, current))
+    }
+
+    pub fn set_whisper(
+        &self,
+        user_id: UserId,
+        channel_id: ChannelId,
+        targets: &[UserId],
+    ) -> Result<WhisperChange, WhisperRefusal> {
+        let mut table = self.table();
+        let scope = table
+            .states
+            .get(&user_id)
+            .copied()
+            .filter(|state| state.channel_id == channel_id)
+            .ok_or(WhisperRefusal::NotInChannel)?;
+        let mut wanted: Vec<UserId> = targets.to_vec();
+        wanted.sort_unstable();
+        wanted.dedup();
+        if wanted.contains(&user_id) {
+            return Err(WhisperRefusal::ToSelf);
+        }
+        if wanted.len() > WHISPER_TARGETS_MAX {
+            return Err(WhisperRefusal::TooMany);
+        }
+        if let Some(absent) = wanted.iter().copied().find(|target| {
+            table
+                .states
+                .get(target)
+                .is_none_or(|state| state.channel_id != channel_id)
+        }) {
+            return Err(WhisperRefusal::Absent(absent));
+        }
+        let current: Arc<[UserId]> = wanted.into();
+        let previous = if current.is_empty() {
+            table.whispers.remove(&user_id)
+        } else {
+            table.whispers.insert(user_id, current.clone())
+        };
+        Ok(WhisperChange {
+            scope,
+            previous: previous.unwrap_or_else(|| Arc::from(Vec::new())),
+            current,
+        })
+    }
+
+    pub fn restore_whisper(&self, user_id: UserId, channel_id: ChannelId, targets: Arc<[UserId]>) {
+        let mut table = self.table();
+        let seated = table
+            .states
+            .get(&user_id)
+            .is_some_and(|state| state.channel_id == channel_id);
+        if !seated {
+            return;
+        }
+        if targets.is_empty() {
+            table.whispers.remove(&user_id);
+        } else {
+            table.whispers.insert(user_id, targets);
+        }
+    }
+
+    pub fn whisper_of(&self, user_id: UserId) -> Arc<[UserId]> {
+        self.table()
+            .whispers
+            .get(&user_id)
+            .cloned()
+            .unwrap_or_else(|| Arc::from(Vec::new()))
+    }
+
+    pub fn with_whisper(&self, user_id: UserId) -> Option<(VoiceState, Arc<[UserId]>)> {
+        let table = self.table();
+        let state = *table.states.get(&user_id)?;
+        let targets = table
+            .whispers
+            .get(&user_id)
+            .cloned()
+            .unwrap_or_else(|| Arc::from(Vec::new()));
+        Some((state, targets))
+    }
+
+    pub fn whispers_towards(&self, user_id: UserId) -> Vec<(UserId, VoiceState)> {
+        let table = self.table();
+        let Some(channel_id) = table.states.get(&user_id).map(|state| state.channel_id) else {
+            return Vec::new();
+        };
+        let mut listed: Vec<(UserId, VoiceState)> = table
+            .whispers
+            .iter()
+            .filter(|(_, targets)| targets.contains(&user_id))
+            .filter_map(|(whisperer, _)| {
+                table
+                    .states
+                    .get(whisperer)
+                    .filter(|state| state.channel_id == channel_id)
+                    .map(|state| (*whisperer, *state))
+            })
+            .collect();
+        listed.sort_unstable_by_key(|(whisperer, _)| *whisperer);
+        listed
+    }
+
+    pub fn take_lapsed(&self) -> Vec<LapsedWhisper> {
+        std::mem::take(&mut self.table().lapsed)
     }
 
     pub fn get(&self, user_id: UserId) -> Option<VoiceState> {
@@ -704,7 +867,114 @@ pub fn publish(state: &AppState, scope: &VoiceState, name: &str, payload: serde_
     }
 }
 
+pub fn whisper_event(
+    scope: &VoiceState,
+    user_id: UserId,
+    targets: Vec<UserId>,
+) -> VoiceWhisperEvent {
+    VoiceWhisperEvent {
+        guild_id: scope.guild_id,
+        channel_id: scope.channel_id,
+        dm_id: scope.dm_id(),
+        user_id,
+        targets,
+    }
+}
+
+fn tell_whisper(state: &AppState, recipient: UserId, event: &VoiceWhisperEvent) {
+    let _ = state.events.send(GatewayEvent::user(
+        recipient,
+        VOICE_WHISPER_UPDATE,
+        GatewayEvent::payload(event),
+    ));
+}
+
+pub fn announce_whisper(
+    state: &AppState,
+    user_id: UserId,
+    scope: &VoiceState,
+    previous: &[UserId],
+    current: &[UserId],
+) {
+    tell_whisper(
+        state,
+        user_id,
+        &whisper_event(scope, user_id, current.to_vec()),
+    );
+    for target in current {
+        tell_whisper(
+            state,
+            *target,
+            &whisper_event(scope, user_id, vec![*target]),
+        );
+    }
+    for target in previous.iter().filter(|target| !current.contains(target)) {
+        tell_whisper(state, *target, &whisper_event(scope, user_id, Vec::new()));
+    }
+}
+
+pub fn settle_whispers(state: &AppState) {
+    for lapsed in state.voice.take_lapsed() {
+        announce_whisper(state, lapsed.user_id, &lapsed.scope, &lapsed.targets, &[]);
+    }
+}
+
+pub fn greet_whispers(state: &AppState, user_id: UserId) {
+    for (whisperer, scope) in state.voice.whispers_towards(user_id) {
+        tell_whisper(
+            state,
+            user_id,
+            &whisper_event(&scope, whisperer, vec![user_id]),
+        );
+    }
+}
+
+pub fn quiet_speaker(state: &AppState, user_id: UserId, scope: &VoiceState) {
+    let event = VoiceSpeakingEvent {
+        guild_id: scope.guild_id,
+        channel_id: scope.channel_id,
+        dm_id: scope.dm_id(),
+        user_id,
+        speaking: false,
+    };
+    publish(state, scope, VOICE_SPEAKING, GatewayEvent::payload(&event));
+}
+
+pub async fn apply_whisper(
+    state: &AppState,
+    user_id: UserId,
+    channel_id: ChannelId,
+    targets: &[UserId],
+) -> Result<WhisperChange, WhisperRefusal> {
+    let change = state.voice.set_whisper(user_id, channel_id, targets)?;
+    if !change.changed() {
+        return Ok(change);
+    }
+    settle_whispers(state);
+    if state.voice.mode_of(channel_id) == Some(VoiceMode::Sfu) {
+        if let Some(latest) = state.voice.get(user_id) {
+            let narrowed = state.sfu.request(&sfu_state(state, user_id, &latest)).await;
+            if narrowed.is_err() && !change.current.is_empty() {
+                state
+                    .voice
+                    .restore_whisper(user_id, channel_id, change.previous.clone());
+                return Err(WhisperRefusal::Unavailable);
+            }
+        }
+    }
+    quiet_speaker(state, user_id, &change.scope);
+    announce_whisper(
+        state,
+        user_id,
+        &change.scope,
+        &change.previous,
+        &change.current,
+    );
+    Ok(change)
+}
+
 pub fn announce_state(state: &AppState, user_id: UserId, current: &VoiceState) {
+    settle_whispers(state);
     publish(
         state,
         current,
@@ -721,6 +991,7 @@ pub fn announce(state: &AppState, user_id: UserId, current: &VoiceState) {
 }
 
 pub fn announce_departure(state: &AppState, user_id: UserId, previous: &VoiceState) {
+    settle_whispers(state);
     publish(
         state,
         previous,
@@ -751,16 +1022,21 @@ pub fn moved(state: &AppState, user_id: UserId, previous: &VoiceState, target: V
     }
 }
 
+fn sfu_state(state: &AppState, user_id: UserId, current: &VoiceState) -> SfuCommand {
+    SfuCommand::State {
+        user_id,
+        channel_id: current.channel_id,
+        mute: current.muted(),
+        deaf: current.deafened(),
+        stream: current.self_stream,
+        video: current.self_video,
+        whisper_targets: state.voice.whisper_of(user_id).to_vec(),
+    }
+}
+
 pub fn sync_sfu(state: &AppState, user_id: UserId, current: &VoiceState) {
     if state.voice.mode_of(current.channel_id) == Some(VoiceMode::Sfu) {
-        state.sfu.notify(SfuCommand::State {
-            user_id,
-            channel_id: current.channel_id,
-            mute: current.muted(),
-            deaf: current.deafened(),
-            stream: current.self_stream,
-            video: current.self_video,
-        });
+        state.sfu.notify(sfu_state(state, user_id, current));
     }
 }
 
@@ -796,7 +1072,10 @@ pub fn drop_sfu_session(state: &AppState, user_id: UserId, channel_id: ChannelId
 fn depart(state: &AppState, user_id: UserId, previous: &VoiceState, announce: bool) {
     if announce {
         announce_departure(state, user_id, previous);
+    } else {
+        settle_whispers(state);
     }
+
     drop_sfu_session(state, user_id, previous.channel_id);
     if let Some(dm_id) = previous.dm_id() {
         calls::settle(state, dm_id);
@@ -1189,6 +1468,98 @@ mod tests {
         );
         assert!(registry.leave(user(1)).is_none());
         assert!(registry.get(user(1)).is_none());
+    }
+
+    #[test]
+    fn whispers_name_present_members_and_lapse_with_their_author() {
+        let registry = VoiceRegistry::default();
+        for id in 1..=3 {
+            join(&registry, id, LOBBY);
+        }
+        join(&registry, 4, STAGE);
+        assert_eq!(
+            registry.set_whisper(user(9), LOBBY, &[user(2)]).err(),
+            Some(WhisperRefusal::NotInChannel)
+        );
+        assert_eq!(
+            registry.set_whisper(user(1), STAGE, &[user(2)]).err(),
+            Some(WhisperRefusal::NotInChannel)
+        );
+        assert_eq!(
+            registry.set_whisper(user(1), LOBBY, &[user(1)]).err(),
+            Some(WhisperRefusal::ToSelf)
+        );
+        assert_eq!(
+            registry.set_whisper(user(1), LOBBY, &[user(4)]).err(),
+            Some(WhisperRefusal::Absent(user(4)))
+        );
+        let crowd: Vec<UserId> = (10..=20).map(user).collect();
+        assert_eq!(
+            registry.set_whisper(user(1), LOBBY, &crowd).err(),
+            Some(WhisperRefusal::TooMany)
+        );
+        assert!(registry.whisper_of(user(1)).is_empty());
+
+        let change = registry
+            .set_whisper(user(1), LOBBY, &[user(3), user(2), user(3)])
+            .expect("whisper to present members");
+        assert!(change.changed());
+        assert!(change.previous.is_empty());
+        assert_eq!(&*change.current, &[user(2), user(3)]);
+        assert_eq!(&*registry.whisper_of(user(1)), &[user(2), user(3)]);
+        let again = registry
+            .set_whisper(user(1), LOBBY, &[user(2), user(3)])
+            .expect("same whisper");
+        assert!(!again.changed());
+        assert_eq!(
+            registry
+                .with_whisper(user(1))
+                .map(|(state, targets)| (state.channel_id, targets.len())),
+            Some((LOBBY, 2))
+        );
+        assert_eq!(
+            registry
+                .whispers_towards(user(2))
+                .into_iter()
+                .map(|(whisperer, _)| whisperer)
+                .collect::<Vec<_>>(),
+            [user(1)]
+        );
+        assert!(registry.whispers_towards(user(4)).is_empty());
+
+        assert!(registry.leave(user(2)).is_some());
+        assert!(registry.take_lapsed().is_empty());
+        assert_eq!(&*registry.whisper_of(user(1)), &[user(2), user(3)]);
+        join(&registry, 2, LOBBY);
+        assert_eq!(registry.whispers_towards(user(2)).len(), 1);
+
+        assert!(registry.move_to(user(1), STAGE).is_some());
+        assert!(registry.whisper_of(user(1)).is_empty());
+        let lapsed = registry.take_lapsed();
+        assert_eq!(lapsed.len(), 1);
+        assert_eq!(lapsed[0].user_id, user(1));
+        assert_eq!(lapsed[0].scope.channel_id, LOBBY);
+        assert_eq!(&*lapsed[0].targets, &[user(2), user(3)]);
+        assert!(registry.take_lapsed().is_empty());
+
+        registry
+            .set_whisper(user(1), STAGE, &[user(4)])
+            .expect("whisper in the new channel");
+        join(&registry, 1, STAGE);
+        assert_eq!(registry.take_lapsed().len(), 1);
+        registry
+            .set_whisper(user(1), STAGE, &[user(4)])
+            .expect("whisper after rejoining");
+        let cleared = registry
+            .set_whisper(user(1), STAGE, &[])
+            .expect("back to everyone");
+        assert!(cleared.changed() && cleared.current.is_empty());
+        assert!(registry.take_lapsed().is_empty());
+        registry
+            .set_whisper(user(1), STAGE, &[user(4)])
+            .expect("whisper once more");
+        assert_eq!(registry.leave_channel(STAGE).len(), 2);
+        assert_eq!(registry.take_lapsed().len(), 1);
     }
 
     #[test]

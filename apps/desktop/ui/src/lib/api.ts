@@ -411,7 +411,7 @@ export type SfuNegotiation = {
   publications?: SfuPublication[];
 };
 
-export type VoiceStreamPatch = { self_stream?: boolean; self_video?: boolean };
+export type VoiceStreamPatch = { self_stream?: boolean; self_video?: boolean; whisper_targets?: Id[] };
 
 export type VoiceModeration = {
   server_mute?: boolean;

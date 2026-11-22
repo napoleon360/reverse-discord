@@ -16,7 +16,7 @@ use rcord_proto::relay::{
 use rcord_proto::voice::VideoSource;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tracing::debug;
@@ -58,6 +58,14 @@ impl MemberFlags {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Sender<'a> {
+    pub user_id: UserId,
+    pub connection: u64,
+    pub flags: MemberFlags,
+    pub whisper: &'a [UserId],
+}
+
 struct Member {
     connection: u64,
     outbound: mpsc::Sender<Outbound>,
@@ -65,6 +73,7 @@ struct Member {
     unreachable: HashSet<UserId>,
     watching: HashSet<RelayStream>,
     flags: MemberFlags,
+    whisper: Arc<[UserId]>,
     demand: RelayDemand,
     stalled: HashSet<RelayStream>,
     keyframes: HashMap<VideoSource, Instant>,
@@ -73,6 +82,16 @@ struct Member {
 impl Member {
     fn send(&self, message: RelayServerMessage) {
         let _ = self.outbound.try_send(Outbound::Control(message));
+    }
+
+    fn reaches(&self, listener: UserId) -> bool {
+        self.whisper.is_empty() || self.whisper.contains(&listener)
+    }
+
+    fn whisper_to(&mut self, targets: &[UserId]) {
+        if *self.whisper != *targets {
+            self.whisper = Arc::from(targets);
+        }
     }
 }
 
@@ -92,10 +111,11 @@ fn needs_relay(sender: UserId, from: &Member, receiver: UserId, to: &Member) -> 
 
 impl Room {
     fn flows_of(&self, sender: UserId, from: &Member) -> RelayDemand {
-        let audio = self
-            .members
-            .iter()
-            .any(|(receiver, to)| *receiver != sender && needs_relay(sender, from, *receiver, to));
+        let audio = self.members.iter().any(|(receiver, to)| {
+            *receiver != sender
+                && from.reaches(*receiver)
+                && needs_relay(sender, from, *receiver, to)
+        });
         let watched = |source: VideoSource| {
             from.flags.publishes(source)
                 && self.members.iter().any(|(receiver, to)| {
@@ -201,6 +221,7 @@ impl RelayHub {
         user_id: UserId,
         outbound: mpsc::Sender<Outbound>,
         flags: MemberFlags,
+        whisper: Arc<[UserId]>,
     ) -> u64 {
         let connection = self.connections.fetch_add(1, Ordering::Relaxed) + 1;
         let mut rooms = self.rooms();
@@ -214,6 +235,7 @@ impl RelayHub {
                 unreachable: HashSet::new(),
                 watching: HashSet::new(),
                 flags,
+                whisper,
                 demand: RelayDemand::default(),
                 stalled: HashSet::new(),
                 keyframes: HashMap::new(),
@@ -321,9 +343,11 @@ impl RelayHub {
         user_id: UserId,
         connection: u64,
         flags: MemberFlags,
+        whisper: &[UserId],
     ) -> bool {
         self.with_member(channel_id, user_id, connection, |member| {
             member.flags = flags;
+            member.whisper_to(whisper);
         })
     }
 
@@ -347,12 +371,16 @@ impl RelayHub {
     pub fn route(
         &self,
         channel_id: ChannelId,
-        sender: UserId,
-        connection: u64,
-        flags: MemberFlags,
+        from: Sender<'_>,
         frame: &RelayUplink<'_>,
         deafened: impl Fn(UserId) -> bool,
     ) -> usize {
+        let Sender {
+            user_id: sender,
+            connection,
+            flags,
+            whisper,
+        } = from;
         let mut rooms = self.rooms();
         let Some(room) = rooms.get_mut(&channel_id) else {
             return 0;
@@ -360,6 +388,7 @@ impl RelayHub {
         let (webrtc, unreachable) = match room.members.get_mut(&sender) {
             Some(member) if member.connection == connection => {
                 member.flags = flags;
+                member.whisper_to(whisper);
                 (member.webrtc, member.unreachable.clone())
             }
             _ => return 0,
@@ -398,7 +427,8 @@ impl RelayHub {
                     || !member.webrtc
                     || unreachable.contains(receiver)
                     || member.unreachable.contains(&sender);
-                if *receiver == sender || !needed || deafened(*receiver) {
+                let whispered_out = !whisper.is_empty() && !whisper.contains(receiver);
+                if *receiver == sender || !needed || whispered_out || deafened(*receiver) {
                     continue;
                 }
                 if member
@@ -606,9 +636,13 @@ async fn handle(mut socket: WebSocket, state: AppState) {
     }
     let channel_id = current.channel_id;
     let (outbound, mut queue) = mpsc::channel(OUTBOUND_QUEUE);
-    let connection = state
-        .relay
-        .join(channel_id, user_id, outbound, MemberFlags::of(&current));
+    let connection = state.relay.join(
+        channel_id,
+        user_id,
+        outbound,
+        MemberFlags::of(&current),
+        state.voice.whisper_of(user_id),
+    );
     if !greeting.webrtc || !greeting.unreachable.is_empty() {
         state.relay.set_status(
             channel_id,
@@ -651,7 +685,7 @@ async fn handle(mut socket: WebSocket, state: AppState) {
             received = stream.next() => {
                 match received {
                     Some(Ok(Message::Binary(bytes))) => {
-                        let Some(now) = state.voice.get(user_id).filter(|now| now.channel_id == channel_id) else {
+                        let Some((now, whisper)) = state.voice.with_whisper(user_id).filter(|(now, _)| now.channel_id == channel_id) else {
                             break;
                         };
                         if !budget.admit(bytes.len()) {
@@ -660,9 +694,12 @@ async fn handle(mut socket: WebSocket, state: AppState) {
                         if let Some(frame) = RelayUplink::parse(&bytes) {
                             state.relay.route(
                                 channel_id,
-                                user_id,
-                                connection,
-                                MemberFlags::of(&now),
+                                Sender {
+                                    user_id,
+                                    connection,
+                                    flags: MemberFlags::of(&now),
+                                    whisper: &whisper,
+                                },
                                 &frame,
                                 |listener| state.voice.get(listener).is_some_and(|heard| heard.deafened()),
                             );
@@ -678,9 +715,9 @@ async fn handle(mut socket: WebSocket, state: AppState) {
                 }
             }
             _ = refresh.tick() => {
-                match state.voice.get(user_id) {
-                    Some(now) if now.channel_id == channel_id => {
-                        if !state.relay.refresh(channel_id, user_id, connection, MemberFlags::of(&now)) {
+                match state.voice.with_whisper(user_id) {
+                    Some((now, whisper)) if now.channel_id == channel_id => {
+                        if !state.relay.refresh(channel_id, user_id, connection, MemberFlags::of(&now), &whisper) {
                             break;
                         }
                     }
@@ -715,7 +752,7 @@ mod tests {
 
     fn seat(hub: &RelayHub, user: UserId, flags: MemberFlags) -> Seat {
         let (outbound, queue) = mpsc::channel(8);
-        let connection = hub.join(ROOM, user, outbound, flags);
+        let connection = hub.join(ROOM, user, outbound, flags, Arc::from(Vec::new()));
         Seat { connection, queue }
     }
 
@@ -770,8 +807,25 @@ mod tests {
     }
 
     fn send(hub: &RelayHub, user: UserId, seat: &Seat, flags: MemberFlags, bytes: &[u8]) -> usize {
+        whisper(hub, user, seat, flags, &[], bytes)
+    }
+
+    fn whisper(
+        hub: &RelayHub,
+        user: UserId,
+        seat: &Seat,
+        flags: MemberFlags,
+        targets: &[UserId],
+        bytes: &[u8],
+    ) -> usize {
         let frame = RelayUplink::parse(bytes).expect("frame");
-        hub.route(ROOM, user, seat.connection, flags, &frame, |_| false)
+        let from = Sender {
+            user_id: user,
+            connection: seat.connection,
+            flags,
+            whisper: targets,
+        };
+        hub.route(ROOM, from, &frame, |_| false)
     }
 
     #[test]
@@ -830,6 +884,50 @@ mod tests {
     }
 
     #[test]
+    fn whispered_audio_is_relayed_to_the_targets_only() {
+        let hub = RelayHub::default();
+        let quiet = MemberFlags::default();
+        let mut alice = seat(&hub, ALICE, quiet);
+        let mut bob = seat(&hub, BOB, quiet);
+        let mut carol = seat(&hub, CAROL, quiet);
+        assert!(hub.set_status(ROOM, BOB, bob.connection, false, Vec::new()));
+        assert!(hub.set_status(ROOM, CAROL, carol.connection, false, Vec::new()));
+        drain(&mut bob);
+        drain(&mut carol);
+        assert_eq!(send(&hub, ALICE, &alice, quiet, &audio(1)), 2);
+        assert_eq!(drain(&mut bob).1.len(), 1);
+        assert_eq!(drain(&mut carol).1.len(), 1);
+
+        for stamp in 2..6 {
+            assert_eq!(
+                whisper(&hub, ALICE, &alice, quiet, &[BOB], &audio(stamp)),
+                1
+            );
+        }
+        assert_eq!(drain(&mut bob).1.len(), 4);
+        assert!(drain(&mut carol).1.is_empty());
+
+        assert!(hub.set_status(ROOM, BOB, bob.connection, true, Vec::new()));
+        let (controls, _) = drain(&mut alice);
+        assert_eq!(
+            last_demand(&controls).map(|demand| demand.audio),
+            Some(false)
+        );
+        assert!(hub.refresh(ROOM, ALICE, alice.connection, quiet, &[BOB]));
+        assert_eq!(whisper(&hub, ALICE, &alice, quiet, &[BOB], &audio(7)), 0);
+        assert!(drain(&mut carol).1.is_empty());
+
+        assert!(hub.refresh(ROOM, ALICE, alice.connection, quiet, &[]));
+        let (controls, _) = drain(&mut alice);
+        assert_eq!(
+            last_demand(&controls).map(|demand| demand.audio),
+            Some(true)
+        );
+        assert_eq!(send(&hub, ALICE, &alice, quiet, &audio(8)), 1);
+        assert_eq!(drain(&mut carol).1.len(), 1);
+    }
+
+    #[test]
     fn unreachable_pairs_are_bridged_in_both_directions() {
         let hub = RelayHub::default();
         let quiet = MemberFlags::default();
@@ -854,9 +952,13 @@ mod tests {
         assert!(hub.set_status(ROOM, ALICE, alice.connection, false, Vec::new()));
         let first = audio(1);
         let frame = RelayUplink::parse(&first).expect("frame");
-        let delivered = hub.route(ROOM, ALICE, alice.connection, quiet, &frame, |listener| {
-            listener == CAROL
-        });
+        let from = Sender {
+            user_id: ALICE,
+            connection: alice.connection,
+            flags: quiet,
+            whisper: &[],
+        };
+        let delivered = hub.route(ROOM, from, &frame, |listener| listener == CAROL);
         assert_eq!(delivered, 1);
         assert_eq!(drain(&mut bob).1.len(), 1);
         assert!(drain(&mut carol).1.is_empty());
@@ -1130,11 +1232,14 @@ mod tests {
         assert_eq!(
             hub.route(
                 ROOM,
-                ALICE,
-                alice.connection,
-                sharing,
+                Sender {
+                    user_id: ALICE,
+                    connection: alice.connection,
+                    flags: sharing,
+                    whisper: &[],
+                },
                 &parsed,
-                |listener| { listener == BOB }
+                |listener| listener == BOB
             ),
             0
         );

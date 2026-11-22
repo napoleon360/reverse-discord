@@ -379,6 +379,12 @@ async fn update_voice_state(state: &AppState, user_id: UserId, data: Option<serd
         }
     }
     voice_state::apply_flags(state, user_id, channel_id, flags);
+    if let Some(targets) = request.whisper_targets.as_deref() {
+        if let Err(refusal) = voice_state::apply_whisper(state, user_id, channel_id, targets).await
+        {
+            debug!(%user_id, reason = refusal.reason(), "whisper refused");
+        }
+    }
 }
 
 fn signal_within_limits(signal: &VoiceSignal) -> bool {
@@ -439,7 +445,7 @@ fn relay_voice_speaking(state: &AppState, user_id: UserId, data: Option<serde_js
         warn!("invalid voice speaking update");
         return;
     };
-    let Some(own) = state.voice.get(user_id) else {
+    let Some((own, whisper)) = state.voice.with_whisper(user_id) else {
         return;
     };
     if request.speaking && own.muted() {
@@ -459,12 +465,24 @@ fn relay_voice_speaking(state: &AppState, user_id: UserId, data: Option<serde_js
         user_id,
         speaking: request.speaking,
     };
-    voice_state::publish(
-        state,
-        &own,
-        VOICE_SPEAKING,
-        serde_json::to_value(event).unwrap_or_default(),
-    );
+    let payload = serde_json::to_value(event).unwrap_or_default();
+    if whisper.is_empty() {
+        voice_state::publish(state, &own, VOICE_SPEAKING, payload);
+        return;
+    }
+    let present: Vec<UserId> = whisper
+        .iter()
+        .copied()
+        .filter(|target| {
+            state
+                .voice
+                .get(*target)
+                .is_some_and(|heard| heard.channel_id == own.channel_id)
+        })
+        .collect();
+    for delivery in GatewayEvent::users(&present, VOICE_SPEAKING, &payload) {
+        let _ = state.events.send(delivery);
+    }
 }
 
 async fn on_frame(

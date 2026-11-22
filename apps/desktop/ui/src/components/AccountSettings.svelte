@@ -153,7 +153,8 @@
       id: "desktop",
       label: "Bureau Windows",
       icon: "layout",
-      options: [{ label: "Démarrage avec Windows" }, { label: "Raccourcis globaux" }],
+      options: [{ label: "Démarrage avec Windows" }, { label: "Raccourcis globaux" }, { label: "Mini-overlay vocal" }],
+
     },
     server: {
       id: "server",

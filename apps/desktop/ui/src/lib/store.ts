@@ -180,7 +180,9 @@ import {
   setPlaybackEnabled,
   setStreamVolume,
   setVoiceActivation,
+  setWhisperTargets,
   startMicrophoneTest,
+
   stopStream,
   supportsVideo,
   unwatchVideo,
@@ -212,6 +214,8 @@ import type { NativeShare } from "./desktopCapture";
 import { assembleShareProfile, pickerDefaults } from "./screenPicker";
 import type { ShareChoice, SourceRef } from "./screenPicker";
 import { holdDecision, STREAM_HOLD_MS } from "./streamHold";
+import { NO_WHISPER, toggledTarget, whisperAfter } from "./whisper";
+import type { Whisper } from "./whisper";
 import { SOUND_MAX_SECONDS, builtinBuffer, builtinSound, forgetSound, soundBuffer } from "./soundboard";
 import {
   SOUNDFX_KEY,
@@ -522,6 +526,7 @@ export type AppState = {
   calls: Record<Id, DmCallState>;
   callNotice: CallNotice | null;
   speaking: Record<Id, boolean>;
+  whisper: Whisper;
   userVolumes: Record<Id, number>;
   streamVolumes: Record<Id, number>;
   soundboard: SoundboardState;
@@ -856,6 +861,7 @@ function initialState(): AppState {
     calls: {},
     callNotice: null,
     speaking: {},
+    whisper: NO_WHISPER,
     userVolumes: recallVolumes(),
     streamVolumes: recallVolumes(STREAM_VOLUMES_KEY, STREAM_VOLUME_MAX),
     soundboard: { sounds: {}, loading: {}, badges: {} },
@@ -961,6 +967,8 @@ const streamHolds = new Map<string, { since: number; timer: ReturnType<typeof se
 const badgeTimers = new Map<Id, ReturnType<typeof setTimeout>>();
 let cameraCapture: MediaStream | null = null;
 let rejoining = false;
+let whisperWanted: Id[] | null = null;
+let whisperQueue: Promise<unknown> = Promise.resolve();
 let deviceWatch: (() => void) | null = null;
 let searchEpoch = 0;
 let attention: Attention | null = null;
@@ -1443,6 +1451,8 @@ function relayFor(module: RelayModule | null, channelId: Id): RelaySession | nul
 
 function resetVoice(): void {
   voiceEpoch += 1;
+  whisperWanted = null;
+
   voiceTarget = null;
   voiceStale = false;
   pendingSignals = null;
@@ -1463,6 +1473,7 @@ function resetVoice(): void {
     localVideo: { screen: null, camera: null },
     watching: [],
     focusedStream: null,
+    whisper: NO_WHISPER,
   }));
 }
 
@@ -2958,6 +2969,7 @@ function applyReady(payload: Record<string, unknown>): void {
       voiceStates,
       calls,
       speaking: {},
+      whisper: NO_WHISPER,
       typing: {},
       isInstanceAdmin,
       selfStatus: chosen,
@@ -3206,6 +3218,39 @@ function applyVoiceSignal(payload: Record<string, unknown>): void {
   }
 }
 
+function applyWhisper(payload: Record<string, unknown>): void {
+  const before = get(app).whisper;
+  const next = whisperAfter(before, payload, get(app).user?.id ?? null);
+  app.update((state) => ({ ...state, whisper: next }));
+  if (voiceConnection !== null) {
+    setWhisperTargets(voiceConnection, next.targets);
+  }
+  if (next.from.length > before.from.length) {
+    playFx("whisper");
+  }
+}
+
+export async function setWhisper(targets: Id[]): Promise<void> {
+  whisperWanted = targets;
+  const epoch = voiceEpoch;
+  const sent = whisperQueue.then(() => run(() => api.setVoiceStream({ whisper_targets: targets })));
+  whisperQueue = sent;
+  const confirmed = await sent;
+  if (confirmed !== undefined && epoch === voiceEpoch) {
+    app.update((state) => ({ ...state, whisper: { ...state.whisper, targets } }));
+    if (voiceConnection !== null) {
+      setWhisperTargets(voiceConnection, targets);
+    }
+  }
+  if (whisperWanted === targets) {
+    whisperWanted = null;
+  }
+}
+
+export function toggleWhisper(userId: Id): void {
+  void setWhisper(toggledTarget(whisperWanted ?? get(app).whisper.targets, userId));
+}
+
 function applyVoiceSpeaking(payload: Record<string, unknown>): void {
   const userId = text(payload.user_id);
   if (userId === null || userId === get(app).user?.id) {
@@ -3403,6 +3448,8 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
   const restoring = flags.restoring === true;
   voiceEpoch += 1;
   const epoch = voiceEpoch;
+  whisperWanted = null;
+  app.update((state) => ({ ...state, whisper: NO_WHISPER }));
   const previousTarget = voiceTarget;
   const previousSignals = pendingSignals;
   voiceTarget = { guildId, channelId };
@@ -4827,6 +4874,8 @@ function applyDispatch(event: string, data: unknown): void {
     applyVoiceSignal(payload);
   } else if (event === "VOICE_SPEAKING") {
     applyVoiceSpeaking(payload);
+  } else if (event === "VOICE_WHISPER_UPDATE") {
+    applyWhisper(payload);
   } else if (event === "VOICE_SOUNDBOARD") {
     applySoundboard(payload);
   } else if (event === "CALL_RINGING" || event === "CALL_UPDATE") {
