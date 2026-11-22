@@ -154,6 +154,7 @@ pub async fn delete_account(
             let _ = state.events.send(event);
         }
     }
+    super::close_friends::announce_all(&state, &deleted.close_friend_owners).await;
     local_fs::remove_all(&state.config.attachment_dir, &deleted.stored).await;
     profile_media::discard_all(&state, &deleted.media_paths).await;
     Ok("ok")

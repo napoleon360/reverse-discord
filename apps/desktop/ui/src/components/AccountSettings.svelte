@@ -99,6 +99,8 @@
         { label: "Niveau de notification" },
         { label: "Mettre en sourdine" },
         { label: "Mentions de tout le monde" },
+        { label: "Exceptions Ne pas déranger (Amis proches)" },
+        { label: "Amis proches" },
       ],
     },
     voice: {
@@ -125,7 +127,9 @@
         { label: "Qualité de partage d'écran", anchor: "streaming" },
         { label: "Son du système partagé", anchor: "streaming" },
         { label: "Volume du soundboard", anchor: "sounds" },
-        { label: "Sons d'interface", anchor: "sounds" },
+        { label: "Profil sonore", anchor: "sounds" },
+        { label: "Volume global des effets sonores", anchor: "sounds" },
+        { label: "Effets sonores", anchor: "sounds" },
       ],
     },
     appearance: {
@@ -178,6 +182,7 @@
   const ANCHOR_ATTEMPTS = 40;
 
   const loadVoice = () => import("./VoiceSettings.svelte");
+  const loadCloseFriends = () => import("./CloseFriendsSettings.svelte");
   const loadShortcuts = () => import("./ShortcutHelp.svelte");
 
   let { onclose, initialTab = "account", onprivacy, onadmin }: Props = $props();
@@ -716,6 +721,14 @@
         aux messages privés (seuls « Rien » et la sourdine les concernent).
       </p>
       <NotificationControls scope="global" scopeId={null} />
+      {#await loadCloseFriends()}
+        <p class="ui-hint">Chargement…</p>
+      {:then loaded}
+        {@const CloseFriendsSettings = loaded.default}
+        <CloseFriendsSettings />
+      {:catch}
+        <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
+      {/await}
     </div>
   {:else if shown === "voice"}
     <div class="pane" data-testid="voice-settings">

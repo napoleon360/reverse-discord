@@ -180,6 +180,7 @@ pub async fn remove(
         let me = known_user(&state, user.id).await?;
         notify(&state, target.id, &me, None);
     }
+    super::close_friends::announce_all(&state, &removal.severed).await;
     Ok("ok")
 }
 
@@ -193,10 +194,11 @@ pub async fn block(
     if target.id == user.id {
         return Err(AppError::BadRequest("you cannot block yourself".into()));
     }
-    let mirrored = friends::block(&state.db.pool, user.id, target.id).await?;
+    let blocking = friends::block(&state.db.pool, user.id, target.id).await?;
     calls::sever(&state, user.id, target.id);
     notify(&state, user.id, &target, Some(RelationshipKind::Blocked));
-    if mirrored {
+    super::close_friends::announce_all(&state, &blocking.severed).await;
+    if blocking.mirrored {
         let me = known_user(&state, user.id).await?;
         notify(&state, target.id, &me, None);
     }

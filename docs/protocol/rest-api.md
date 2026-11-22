@@ -466,6 +466,7 @@ TOTP selon la RFC 6238 : HMAC-SHA1, 6 chiffres, pas de 30 secondes, une période
 - `guilds` : `[{ id, name, owner, nick, joined_at }]` des serveurs dont il est membre ; `relationships` : `[{ user_id, username, kind }]` (`friend`, `pending_in`, `pending_out`, `blocked`).
 - `messages` : messages de salon qu’il a écrits et non supprimés, `[{ id, guild_id, channel_id, channel_name, content, reply_to, edited, pinned, created_at }]` ; `dm_messages` : ses messages privés non supprimés, `[{ id, dm_id, content, reply_to, edited, pinned, created_at }]`. Les messages des autres n’y figurent pas.
 - `attachments` : ses envois, `[{ id, message_id, dm_message_id, filename, content_type, size_bytes, created_at }]` (métadonnées seulement, les fichiers se téléchargent par leurs liens) ; `sessions` : comme `GET /auth/sessions`.
+- Depuis J22 : `close_friends: [{ user_id, username, created_at }]`, la liste des amis proches de l’appelant (sans changer `version`).
 - Jamais exportés : l’empreinte du mot de passe, le secret TOTP, les empreintes des codes de secours et des jetons.
 - 5 exports par 10 minutes.
 - Depuis la finalisation de J15, l’archive est écrite en flux (`Transfer-Encoding: chunked`, sans `Content-Length`) et en JSON compact : les messages, messages privés et envois sont lus par pages de 500 et envoyés par morceaux de 64 Kio, un client lent freinant la lecture. Une erreur en cours d’écriture coupe la réponse : l’archive reçue est alors du JSON incomplet, jamais une archive valide tronquée.
@@ -486,7 +487,7 @@ Préférences d’interface et réglages de notifications de l’utilisateur (mi
   - Réponse : l’état complet, comme `GET`. Émet `USER_SETTINGS_UPDATE` (même charge) vers toutes les connexions gateway de l’utilisateur, et à lui seul. 30 modifications par minute.
 - `READY` porte les mêmes réglages (`settings`) et le statut de présence de l’utilisateur (`user.status`), pour que le client les applique dès sa connexion.
 - Les notifications sont produites par le client : le serveur n’envoie pas de notification système. Règle appliquée par l’interface web, dans l’ordre :
-  1. statut `dnd` (« Ne pas déranger ») : ni son ni notification système, quel que soit le réglage (les badges de non-lus et de mentions restent) ;
+  1. statut `dnd` (« Ne pas déranger ») : ni son ni notification système, quel que soit le réglage (les badges de non-lus et de mentions restent), sauf, depuis J22, les messages privés, mentions directes et appels d’un ami proche quand `ui.dnd_allow_close_friends` est vrai (voir « Amis proches et effets sonores (J22) ») ;
   2. sourdine : un `muted_until` futur sur le salon, sur son serveur ou en global coupe le son et la notification système ;
   3. niveau : celui du salon s’il a un réglage, sinon celui du serveur, sinon le réglage global, sinon `mentions` ; `suppress_everyone` est pris au même endroit, `false` par défaut ;
   4. message privé : notifié sauf statut `dnd`, sourdine globale ou niveau global `nothing`.
@@ -765,3 +766,18 @@ Un événement est `{ id, guild_id, channel_id, creator_id, name, description, s
 - `PUT` et `DELETE /guilds/{id}/events/{event_id}/interested` : tout membre ; réponse : l’événement.
 - Événements gateway : `GUILD_EVENT_CREATE`, `GUILD_EVENT_UPDATE`, `GUILD_EVENT_DELETE`, `GUILD_EVENT_USER_ADD`, `GUILD_EVENT_USER_REMOVE`.
 - Un membre qui quitte le serveur perd ses marques d’intérêt ; la purge périodique supprime les événements finis depuis plus de 30 jours ; la suppression d’un salon vocal laisse l’événement sans salon.
+
+## Amis proches et effets sonores (J22)
+
+Migration `0023_j22_close_friends.sql` : table `user_close_friends (user_id, friend_id, created_at)`, clé `(user_id, friend_id)`, et colonne `dnd_allow_close_friends` (1 par défaut) de `user_ui_preferences`.
+
+- `GET /users/@me/close-friends` : tableau des identifiants (chaînes) des amis proches de l’appelant, du plus ancien ajout au plus récent.
+- `PUT /users/@me/close-friends/{user_id}` : ajoute un ami **accepté** (amitié dans les deux sens). 404 si l’utilisateur n’existe pas ; 400 pour soi-même, pour un compte qui n’est pas un ami accepté (inconnu, demande en attente, bloqué) et au-delà de 50 amis proches (`CLOSE_FRIENDS_MAX`). Rejouée, la requête répond 200 sans rien changer. Réponse : la liste complète.
+- `DELETE /users/@me/close-friends/{user_id}` : retire l’ami de la liste ; 404 si l’utilisateur n’existe pas, 200 sinon, même s’il n’était pas dans la liste. Réponse : la liste complète.
+- 60 changements par minute et par compte (429 au-delà).
+- Chaque changement réel émet `CLOSE_FRIENDS_UPDATE` (`{ close_friends: [ids] }`, la liste complète) vers toutes les connexions de l’utilisateur concerné, et à lui seul : la liste est privée, l’ami proche n’en sait rien.
+- Cohérence : retirer un ami (`DELETE /friends/{id}`) ou bloquer (`PUT /friends/{id}/block`), dans un sens ou dans l’autre, retire chacun de la liste de l’autre dans la même transaction et émet `CLOSE_FRIENDS_UPDATE` aux deux comptes dont la liste a changé. La suppression d’un compte efface sa liste et le retire de celle des autres, qui reçoivent `CLOSE_FRIENDS_UPDATE`.
+- `READY` porte `close_friends` ; l’export (`GET /users/@me/export`) porte `close_friends: [{ user_id, username, created_at }]`.
+- `ui.dnd_allow_close_friends` (booléen, vrai par défaut, absent des préférences d’avant J22 ⇒ vrai) se lit et s’écrit par `GET` et `PATCH /users/@me/settings` ; une valeur non booléenne répond 422.
+- Règle de notification de l’interface (le serveur n’envoie toujours aucune notification système) : en statut `dnd`, tout reste muet, sauf, quand `dnd_allow_close_friends` est vrai, un message privé (à deux ou de groupe : c’est l’auteur qui compte), une mention directe sur un serveur (`<@id>` de l’utilisateur, ni rôle ni `@everyone`) et un appel entrant dont l’auteur est un ami proche. Les sourdines, le niveau `nothing` et les interrupteurs locaux « Son » et « Notifications du bureau » s’appliquent toujours. Un tel message joue l’alerte `vip_alert` et affiche la notification système ; un tel appel joue `vip_alert`, puis la sonnerie, et affiche la notification d’appel.
+- Effets sonores : synthétisés par Web Audio dans l’interface (`lib/soundfx.ts`), aucun fichier ni requête. Seize événements (`voice_join`, `voice_leave`, `peer_join`, `peer_leave`, `mute`, `unmute`, `deafen`, `undeafen`, `ptt_on`, `ptt_off`, `stream_start`, `stream_stop`, `call_outgoing`, `call_incoming`, `message_in`, `vip_alert`), trois profils (`crystal` par défaut, `soft`, `minimal`), un volume global de 0 à 100 % et un interrupteur par événement, gardés par appareil dans `localStorage` (`rcord.soundfx`), pas dans les réglages du compte.

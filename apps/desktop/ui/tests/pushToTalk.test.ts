@@ -99,3 +99,24 @@ test("window keys keep their original behaviour", async () => {
   assert.deepEqual(harness.changes, [true, false]);
   machine.uninstall();
 });
+
+test("pressing and releasing play the push-to-talk cues, but leaving the channel stays silent", async () => {
+  const cues: string[] = [];
+  const machine = installPushToTalk({
+    enabled: () => true,
+    key: () => "Backquote",
+    releaseMs: () => 30,
+    onChange: () => undefined,
+    sound: (cue) => cues.push(cue),
+  });
+  key("keydown");
+  key("keydown", true);
+  assert.deepEqual(cues, ["ptt_on"]);
+  key("keyup");
+  assert.deepEqual(cues, ["ptt_on"]);
+  await pause(50);
+  assert.deepEqual(cues, ["ptt_on", "ptt_off"]);
+  machine.press();
+  machine.uninstall();
+  assert.deepEqual(cues, ["ptt_on", "ptt_off", "ptt_on"]);
+});

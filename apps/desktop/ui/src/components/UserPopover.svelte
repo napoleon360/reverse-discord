@@ -17,6 +17,7 @@
     changeAvatar,
     changeBanner,
     findUser,
+    isCloseFriend,
     kickMember,
     memberModerationRights,
     openDirectMessage,
@@ -29,6 +30,7 @@
     setUserVolume,
     timeoutEnd,
     timeoutMember,
+    toggleCloseFriend,
   } from "../lib/store";
   import type { Attempt, PresenceStatus } from "../lib/store";
   import Icon from "./Icon.svelte";
@@ -129,6 +131,7 @@
   const relation = $derived(
     $app.relationships.find((entry) => entry.user.id === userId)?.kind ?? null,
   );
+  const closeFriend = $derived(relation === "friend" && isCloseFriend($app, userId));
   const volume = $derived($app.userVolumes[userId] ?? 100);
   let cardHeight = $state(CARD_HEIGHT);
 
@@ -362,6 +365,12 @@
     </div>
     <div class="names">
       <strong id="user-popover-name" data-testid="user-popover-name">{name}</strong>
+      {#if closeFriend}
+        <span class="close-badge" data-testid="user-popover-close-badge">
+          <Icon name="star" size={12} />
+          Ami proche
+        </span>
+      {/if}
       {#if profile?.nick}
         <span class="username">{globalName}</span>
       {/if}
@@ -581,6 +590,18 @@
           {:else if relation === "pending_out"}
             <button type="button" class="button-quiet" disabled>Demande envoyée</button>
           {:else if relation === "friend"}
+            <button
+              type="button"
+              class="button-quiet"
+              disabled={busy}
+              aria-pressed={closeFriend}
+              title="Ami proche (contourne NPD)"
+              data-testid="user-popover-close-friend"
+              onclick={() => void act(() => toggleCloseFriend(userId))}
+            >
+              <Icon name="star" size={14} />
+              {closeFriend ? "Retirer des amis proches" : "Ami proche (contourne NPD)"}
+            </button>
             <button
               type="button"
               class="button-quiet"
@@ -870,6 +891,14 @@
     font-size: 1.0625rem;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .close-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--warning);
+    font-size: 0.75rem;
+    font-weight: 600;
   }
   .username,
   .presence {

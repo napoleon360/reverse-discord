@@ -1,6 +1,7 @@
 pub mod attachments;
 pub mod bookmarks;
 pub mod channels;
+pub mod close_friends;
 pub mod devices;
 pub mod dms;
 pub mod emojis;
@@ -45,6 +46,8 @@ mod j18_tests;
 mod j19_tests;
 #[cfg(test)]
 mod j20_tests;
+#[cfg(test)]
+mod j22_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

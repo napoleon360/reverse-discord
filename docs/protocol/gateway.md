@@ -127,10 +127,12 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `GUILD_EVENT_USER_ADD`, `GUILD_EVENT_USER_REMOVE` (J20) | guilde | `guild_id`, `event_id`, `user_id`, `interested_count` |
 | `DM_UPDATE` (J20) | chaque destinataire du groupe, nouveau membre compris | la conversation complète : `id`, `is_group`, `name`, `recipients`, `owner_id`, `icon_url` |
 | `DM_DELETE` (J20) | le membre retiré du groupe ou qui vient de le quitter | `id` |
+| `CLOSE_FRIENDS_UPDATE` (J22) | les connexions de l’utilisateur dont la liste a changé, et lui seul | `close_friends` : la liste complète des identifiants de ses amis proches (après un ajout, un retrait, un ami retiré ou bloqué, ou la suppression du compte d’un ami proche) |
 | `VOICE_SIGNAL` | le pair visé | `guild_id` (`null` pour un appel privé), `channel_id`, `dm_id` (appel privé), `user_id` (émetteur), `kind`, puis `sdp` ou `candidate`, `sdp_mid`, `sdp_mline_index` |
 
 Précisions :
 
+- Depuis J22, `READY` porte `close_friends` (identifiants des amis proches de l’utilisateur, du plus ancien ajout au plus récent) et `settings.ui.dnd_allow_close_friends` ; `CLOSE_FRIENDS_UPDATE` remplace la liste entière : l’appliquer deux fois est sans effet. L’interface ne joue aucun effet sonore pendant 1,5 s après `READY`, pour qu’une reconnexion ou un rechargement ne rejoue pas les arrivées des participants déjà présents.
 - Depuis J20, `MESSAGE_CREATE` porte `thread_id` pour un message de fil : un client ne l’ajoute pas à l’historique du salon et ne compte ni non-lu ni mention. `DM_MESSAGE_CREATE` porte `owner_id` et `icon_url` dans `channel`. `READY` porte `dm_privacy` et `friend_request_privacy` dans `settings.ui`.
 - Les marques d’intérêt et le statut d’un événement de serveur qui change avec l’heure (début, fin) ne donnent lieu à aucun envoi : le client recalcule le statut à partir de `starts_at` et `ends_at`.
 - Un réordonnancement (`PATCH /guilds/{id}/channels`) émet un `CHANNEL_UPDATE` par salon réellement déplacé, dans l’ordre de la requête.

@@ -4,6 +4,7 @@ pub mod audit;
 pub mod auth;
 pub mod bookmarks;
 pub mod channels;
+pub mod close_friends;
 pub mod dms;
 pub mod embeds;
 pub mod emojis;

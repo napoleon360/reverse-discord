@@ -23,6 +23,7 @@ export type MenuCheck = {
   kind: "check";
   id: string;
   label: string;
+  icon?: IconName;
   checked: boolean;
   danger?: boolean;
   run: (checked: boolean) => void;

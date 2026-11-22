@@ -22,6 +22,8 @@ pub const USER_NOTE_MAX_CHARS: usize = 256;
 pub const SELF_RECIPIENT: &str = "@me";
 pub const SEARCH_BOUND_ID_FLOOR: u64 = 100_000_000_000_000;
 pub const FRIEND_UPDATE: &str = "FRIEND_UPDATE";
+pub const CLOSE_FRIENDS_UPDATE: &str = "CLOSE_FRIENDS_UPDATE";
+pub const CLOSE_FRIENDS_MAX: usize = 50;
 pub const VOICE_SPEAKING: &str = "VOICE_SPEAKING";
 pub const CHANNEL_PINS_UPDATE: &str = "CHANNEL_PINS_UPDATE";
 pub const REACTION_USERS_MAX: usize = 100;
@@ -86,6 +88,11 @@ pub struct FriendRequest {
     pub username: Option<String>,
     #[serde(default)]
     pub user_id: Option<UserId>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloseFriendsUpdateEvent {
+    pub close_friends: Vec<UserId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

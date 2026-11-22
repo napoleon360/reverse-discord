@@ -1,8 +1,11 @@
+export type PushToTalkCue = "ptt_on" | "ptt_off";
+
 export type PushToTalkSource = {
   enabled: () => boolean;
   key: () => string;
   releaseMs: () => number;
   onChange: (held: boolean) => void;
+  sound?: (cue: PushToTalkCue) => void;
 };
 
 export type PushToTalk = {
@@ -113,12 +116,15 @@ export function installPushToTalk(source: PushToTalkSource): PushToTalk {
     }
   };
 
-  const release = (): void => {
+  const release = (audible = true): void => {
     clearTimer();
     origin = null;
     if (held) {
       held = false;
       source.onChange(false);
+      if (audible) {
+        source.sound?.("ptt_off");
+      }
     }
   };
 
@@ -130,6 +136,7 @@ export function installPushToTalk(source: PushToTalkSource): PushToTalk {
     held = true;
     origin = from;
     source.onChange(true);
+    source.sound?.("ptt_on");
   };
 
   const scheduleRelease = (): void => {
@@ -189,7 +196,7 @@ export function installPushToTalk(source: PushToTalkSource): PushToTalk {
   document.addEventListener("visibilitychange", onVisibility);
 
   return {
-    release,
+    release: () => release(),
     press: () => {
       if (!suspended && source.enabled()) {
         hold("global");
@@ -201,7 +208,7 @@ export function installPushToTalk(source: PushToTalkSource): PushToTalk {
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("blur", releaseWindowHold);
       document.removeEventListener("visibilitychange", onVisibility);
-      release();
+      release(false);
     },
   };
 }

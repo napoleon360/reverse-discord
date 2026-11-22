@@ -24,6 +24,7 @@ import {
   editableContent,
   guildBadge,
   guildPermissions,
+  isCloseFriend,
   joinDmCall,
   kickMember,
   leaveGuild,
@@ -43,6 +44,7 @@ import {
   savedKey,
   scopeMuted,
   selectGuild,
+  setCloseFriend,
   setDmReplyTarget,
   setReplyTarget,
   setUserVolume,
@@ -212,6 +214,17 @@ function memberItems(userId: Id, x: number, y: number): MenuItem[] {
         run: (checked) => setLocalMute(userId, checked),
       },
     );
+    const friendship = state.relationships.find((entry) => entry.user.id === userId);
+    if (friendship?.kind === "friend") {
+      items.push(separator("friendship"), {
+        kind: "check",
+        id: "close-friend",
+        label: "Ami proche (contourne NPD)",
+        icon: "star",
+        checked: isCloseFriend(state, userId),
+        run: (checked) => void setCloseFriend(userId, checked),
+      });
+    }
   } else if (inGuild) {
     items.push(
       action("nickname", "Changer le pseudo", "pencil", () =>

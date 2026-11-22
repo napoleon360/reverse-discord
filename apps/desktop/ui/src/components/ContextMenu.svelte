@@ -213,6 +213,11 @@
       onclick={() => item.run(!item.checked)}
     >
       <span class="label">{item.label}</span>
+      {#if item.icon !== undefined}
+        <span class="check-icon" class:lit={item.checked} aria-hidden="true">
+          <Icon name={item.icon} size={14} />
+        </span>
+      {/if}
       <span class="box" class:checked={item.checked} aria-hidden="true">
         {#if item.checked}
           <Icon name="check" size={12} />
@@ -391,6 +396,14 @@
   }
   .item.glyph .label {
     flex: none;
+  }
+  .check-icon {
+    display: flex;
+    flex: none;
+    color: var(--text-faint);
+  }
+  .check-icon.lit {
+    color: var(--warning);
   }
   .box {
     display: flex;

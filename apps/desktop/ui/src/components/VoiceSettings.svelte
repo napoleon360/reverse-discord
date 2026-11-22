@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { SOUNDBOARD_VOLUME_MAX, chosenProfile, gainOf } from "../lib/audioPrefs";
-  import type { InputProfile, UiSoundGroup } from "../lib/audioPrefs";
+  import type { InputProfile } from "../lib/audioPrefs";
   import {
     PTT_RELEASE_MAX,
     PTT_RELEASE_STEP,
@@ -10,16 +10,18 @@
     isPttKey,
   } from "../lib/preferences";
   import { keyLabel, suspendPushToTalk } from "../lib/pushToTalk";
+  import { PROFILE_LABELS, SOUNDFX_VOLUME_MAX, SOUND_EVENTS, SOUND_LABELS, SOUND_PROFILES } from "../lib/soundfx";
+  import type { SoundEvent, SoundProfile } from "../lib/soundfx";
   import {
     app,
     changeShareProfile,
-    playUi,
+    previewSoundFx,
     setAudioPrefs,
+    setSoundFx,
     testMicrophone,
     updateSettings,
     voiceInput,
   } from "../lib/store";
-  import type { UiSound } from "../lib/uiSounds";
   import { SHARE_PROFILES, captureCamera, listCameras, profileFrameRate, stopStream } from "../lib/webrtc";
   import type { AudioDevice, MicrophoneTest, ShareProfile } from "../lib/webrtc";
   import AudioDevices from "./AudioDevices.svelte";
@@ -27,8 +29,6 @@
   import LevelMeter from "./LevelMeter.svelte";
 
   type ProfileChoice = { id: InputProfile; label: string; hint: string };
-
-  type SoundSwitch = { group: UiSoundGroup; label: string; preview: UiSound };
 
   const PROFILES: readonly ProfileChoice[] = [
     {
@@ -46,11 +46,6 @@
       label: "Personnalisés",
       hint: "Réglez vous-même la sensibilité, l'appuyer-pour-parler et chaque traitement.",
     },
-  ];
-  const SOUND_SWITCHES: readonly SoundSwitch[] = [
-    { group: "voice", label: "Rejoindre et quitter un salon vocal", preview: "join" },
-    { group: "mute", label: "Couper et rétablir le micro", preview: "unmute" },
-    { group: "deafen", label: "Activer et désactiver la sourdine", preview: "undeafen" },
   ];
 
   let capturing = $state(false);
@@ -72,6 +67,7 @@
 
   const ui = $derived($app.settings.ui);
   const audio = $derived($app.audio);
+  const soundfx = $derived($app.soundfx);
   const profile = $derived(chosenProfile(audio, ui));
   const input = $derived(voiceInput($app));
   const release = $derived(releaseDraft ?? ui.ptt_release_ms);
@@ -240,12 +236,13 @@
     return (event.currentTarget as HTMLInputElement).checked;
   }
 
-  function toggleSound(entry: SoundSwitch, event: Event): void {
-    const enabled = checked(event);
-    setAudioPrefs({ sounds: { ...audio.sounds, [entry.group]: enabled } });
-    if (enabled) {
-      playUi(entry.preview);
-    }
+  function toggleSound(event: SoundEvent, change: Event): void {
+    setSoundFx({ enabled: { [event]: checked(change) } });
+  }
+
+  function pickSoundProfile(chosen: SoundProfile): void {
+    setSoundFx({ profile: chosen });
+    void previewSoundFx("voice_join");
   }
 
   function pickCamera(event: Event): void {
@@ -533,11 +530,68 @@
       oninput={(event) => setAudioPrefs({ soundboardVolume: Number((event.currentTarget as HTMLInputElement).value) })}
     />
   </label>
-  <p class="group-title">Sons d'interface</p>
-  {#each SOUND_SWITCHES as entry (entry.group)}
-    {@render toggle(entry.label, audio.sounds[entry.group], `ui-sound-${entry.group}`, (event) => toggleSound(entry, event), false)}
-  {/each}
-  <p class="ui-hint">Ces sons restent muets en « Ne pas déranger ».</p>
+  <fieldset class="profiles" data-testid="soundfx-profiles">
+    <legend>Profil sonore</legend>
+    {#each SOUND_PROFILES as entry (entry)}
+      <label class="profile" class:chosen={soundfx.profile === entry}>
+        <input
+          type="radio"
+          name="soundfx-profile"
+          value={entry}
+          checked={soundfx.profile === entry}
+          data-testid={`soundfx-profile-${entry}`}
+          onchange={() => pickSoundProfile(entry)}
+        />
+        <span class="profile-text">
+          <strong>{PROFILE_LABELS[entry].label}</strong>
+          <span>{PROFILE_LABELS[entry].help}</span>
+        </span>
+      </label>
+    {/each}
+  </fieldset>
+  <label class="range" data-setting="Volume global des effets sonores">
+    <span>Volume global des effets sonores : <output data-testid="soundfx-volume-value">{soundfx.volume} %</output></span>
+    <input
+      type="range"
+      min="0"
+      max={SOUNDFX_VOLUME_MAX}
+      step="1"
+      value={soundfx.volume}
+      data-testid="soundfx-volume"
+      oninput={(event) => setSoundFx({ volume: Number((event.currentTarget as HTMLInputElement).value) })}
+    />
+  </label>
+  <p class="group-title">Effets sonores</p>
+  <ul class="sounds" data-testid="soundfx-list">
+    {#each SOUND_EVENTS as event (event)}
+      <li class="sound" data-sound={event}>
+        <label class="switch" data-setting={SOUND_LABELS[event]}>
+          <span>{SOUND_LABELS[event]}</span>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={soundfx.enabled[event]}
+            data-testid={`soundfx-toggle-${event}`}
+            onchange={(change) => toggleSound(event, change)}
+          />
+        </label>
+        <button
+          type="button"
+          class="button-quiet ui-compact"
+          aria-label={`Écouter : ${SOUND_LABELS[event]}`}
+          data-testid={`soundfx-preview-${event}`}
+          onclick={() => void previewSoundFx(event)}
+        >
+          <Icon name="volume" size={14} />
+          Écouter
+        </button>
+      </li>
+    {/each}
+  </ul>
+  <p class="ui-hint">
+    En « Ne pas déranger », tous ces sons se taisent, sauf l'alerte et la sonnerie d'un ami proche
+    quand l'exception est active (Paramètres utilisateur → Notifications). « Écouter » joue toujours.
+  </p>
 </section>
 
 <style>
@@ -610,6 +664,29 @@
   .switch input:disabled {
     opacity: 0.45;
     cursor: default;
+  }
+  .sounds {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .sound {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .sound .switch {
+    flex: 1;
+    min-width: 0;
+  }
+  .sound button {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
   .profiles {
     display: flex;

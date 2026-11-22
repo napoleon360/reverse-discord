@@ -21,7 +21,7 @@
     call.participants.some((member) => member.userId === call.callerId && member.video),
   );
   const count = $derived(call.participants.length);
-  const audible = $derived(ringtoneAudible($app));
+  const audible = $derived(ringtoneAudible($app, call.dmId));
   const busy = $derived($voiceJoining !== null);
   const headingId = $derived(`call-heading-${call.dmId}`);
   const noteId = $derived(`call-note-${call.dmId}`);

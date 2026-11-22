@@ -1,3 +1,4 @@
+use super::close_friends;
 use super::users::map_user;
 use super::{begin_immediate, id_list};
 use rcord_proto::ids::UserId;
@@ -29,10 +30,17 @@ pub enum RequestOutcome {
     LimitReached,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Removal {
     pub previous: RelationshipKind,
     pub mirrored: bool,
+    pub severed: Vec<UserId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Blocking {
+    pub mirrored: bool,
+    pub severed: Vec<UserId>,
 }
 
 pub fn resolve_request(
@@ -181,16 +189,26 @@ pub async fn remove(
     } else {
         delete_unblocked_mirror(&mut tx, user_id, target_id).await?
     };
+    let severed = close_friends::sever(&mut tx, user_id, target_id).await?;
     tx.commit().await?;
-    Ok(Some(Removal { previous, mirrored }))
+    Ok(Some(Removal {
+        previous,
+        mirrored,
+        severed,
+    }))
 }
 
-pub async fn block(pool: &SqlitePool, user_id: UserId, target_id: UserId) -> sqlx::Result<bool> {
+pub async fn block(
+    pool: &SqlitePool,
+    user_id: UserId,
+    target_id: UserId,
+) -> sqlx::Result<Blocking> {
     let mut tx = begin_immediate(pool).await?;
     upsert(&mut tx, user_id, target_id, RelationshipKind::Blocked).await?;
     let mirrored = delete_unblocked_mirror(&mut tx, user_id, target_id).await?;
+    let severed = close_friends::sever(&mut tx, user_id, target_id).await?;
     tx.commit().await?;
-    Ok(mirrored)
+    Ok(Blocking { mirrored, severed })
 }
 
 pub async fn list(

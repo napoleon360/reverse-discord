@@ -1,8 +1,15 @@
 import { DESKTOP } from "./platform";
+import { alertSound } from "./notifyRule";
+import type { NotifyDecision } from "./notifyRule";
+import type { SoundEvent } from "./soundfx";
 
 export type NotificationPermissionState = "unsupported" | "default" | "granted" | "denied";
 
 export type NotificationPreferences = { desktop: boolean; sound: boolean };
+
+export type AlertChannels = { sound: boolean; desktop: boolean };
+
+export type AlertOutcome = { sound: SoundEvent | null; shown: boolean };
 
 export type SystemNotification = {
   title: string;
@@ -11,34 +18,11 @@ export type SystemNotification = {
   onActivate?: () => void;
 };
 
-export type ChimeNote = { frequency: number; start: number; duration: number };
-
 const PREFERENCES_KEY = "rcord.notifications";
-const CHIME_NOTES: readonly ChimeNote[] = [
-  { frequency: 880, start: 0, duration: 0.14 },
-  { frequency: 1174.66, start: 0.12, duration: 0.22 },
-];
-const CHIME_PEAK = 0.07;
-const CHIME_ATTACK = 0.012;
-const CHIME_FLOOR = 0.0001;
-const CHIME_MIN_GAP_MS = 1500;
-const RING_NOTES: readonly ChimeNote[] = [
-  { frequency: 659.25, start: 0, duration: 0.36 },
-  { frequency: 783.99, start: 0.42, duration: 0.36 },
-  { frequency: 659.25, start: 0.84, duration: 0.6 },
-];
-const RING_PEAK = 0.045;
-const RING_ATTACK = 0.04;
-const RING_PERIOD_MS = 3200;
 const BODY_MAX_CHARS = 180;
-const UNLOCK_EVENTS: readonly string[] = ["pointerdown", "keydown"];
 const DESKTOP_PENDING_MAX = 50;
 
 const desktopPending = new Map<string, () => void>();
-let audio: AudioContext | null = null;
-let unlockInstalled = false;
-let lastChime = 0;
-let ringTimer: ReturnType<typeof setInterval> | null = null;
 
 function notificationApi(): typeof Notification | null {
   return typeof Notification === "undefined" ? null : Notification;
@@ -106,145 +90,6 @@ export function windowIsActive(): boolean {
   return document.visibilityState === "visible" && document.hasFocus();
 }
 
-function audioContext(): AudioContext | null {
-  if (audio !== null) {
-    return audio;
-  }
-  if (typeof AudioContext === "undefined") {
-    return null;
-  }
-  try {
-    audio = new AudioContext();
-  } catch {
-    audio = null;
-  }
-  return audio;
-}
-
-export function primeAudio(): void {
-  const context = audioContext();
-  if (context !== null && context.state === "suspended") {
-    void context.resume().catch(() => undefined);
-  }
-}
-
-export function installAudioUnlock(): void {
-  if (unlockInstalled || typeof window === "undefined") {
-    return;
-  }
-  unlockInstalled = true;
-  const unlock = (): void => {
-    primeAudio();
-    if (audio !== null && audio.state === "running") {
-      for (const name of UNLOCK_EVENTS) {
-        window.removeEventListener(name, unlock);
-      }
-    }
-  };
-  for (const name of UNLOCK_EVENTS) {
-    window.addEventListener(name, unlock, { passive: true });
-  }
-}
-
-export function playChime(): boolean {
-  const context = audioContext();
-  const now = Date.now();
-  if (context === null || context.state !== "running" || now - lastChime < CHIME_MIN_GAP_MS) {
-    return false;
-  }
-  lastChime = now;
-  playNotes(context, CHIME_NOTES, CHIME_PEAK, CHIME_ATTACK);
-  return true;
-}
-
-function playNotes(
-  context: AudioContext,
-  notes: readonly ChimeNote[],
-  peak: number,
-  attack: number,
-): void {
-  const origin = context.currentTime + 0.01;
-  for (const note of notes) {
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
-    const start = origin + note.start;
-    const end = start + note.duration;
-    oscillator.type = "sine";
-    oscillator.frequency.setValueAtTime(note.frequency, start);
-    gain.gain.setValueAtTime(CHIME_FLOOR, start);
-    gain.gain.linearRampToValueAtTime(peak, start + attack);
-    gain.gain.exponentialRampToValueAtTime(CHIME_FLOOR, end);
-    oscillator.connect(gain);
-    gain.connect(context.destination);
-    oscillator.start(start);
-    oscillator.stop(end + 0.02);
-  }
-}
-
-export function playCue(notes: readonly ChimeNote[], peak: number): boolean {
-  const context = audioContext();
-  if (context === null) {
-    return false;
-  }
-  if (context.state === "running") {
-    playNotes(context, notes, peak, CHIME_ATTACK);
-    return true;
-  }
-  void context
-    .resume()
-    .then(() => {
-      if (context.state === "running") {
-        playNotes(context, notes, peak, CHIME_ATTACK);
-      }
-    })
-    .catch(() => undefined);
-  return false;
-}
-
-function ringOnce(): void {
-  const context = audioContext();
-  if (context === null) {
-    return;
-  }
-  if (context.state === "suspended") {
-    void context.resume().catch(() => undefined);
-  }
-  if (context.state === "running") {
-    playNotes(context, RING_NOTES, RING_PEAK, RING_ATTACK);
-  }
-}
-
-export function startRingtone(): void {
-  if (ringTimer !== null) {
-    return;
-  }
-  ringOnce();
-  ringTimer = setInterval(ringOnce, RING_PERIOD_MS);
-}
-
-export function stopRingtone(): void {
-  if (ringTimer !== null) {
-    clearInterval(ringTimer);
-    ringTimer = null;
-  }
-}
-
-export async function previewChime(): Promise<boolean> {
-  const context = audioContext();
-  if (context === null) {
-    return false;
-  }
-  if (context.state === "suspended") {
-    try {
-      await context.resume();
-    } catch {
-      return false;
-    }
-  }
-  lastChime = 0;
-  return playChime();
-}
-
 function clipped(text: string): string {
   const characters = Array.from(text);
   return characters.length > BODY_MAX_CHARS
@@ -296,4 +141,19 @@ export function showSystemNotification(notification: SystemNotification): boolea
   } catch {
     return false;
   }
+}
+
+export function deliverAlert(
+  decision: NotifyDecision,
+  channels: AlertChannels,
+  play: (event: SoundEvent) => void,
+  notification: SystemNotification,
+): AlertOutcome {
+  const sound = channels.sound ? alertSound(decision) : null;
+  if (sound !== null) {
+    play(sound);
+  }
+  const shown =
+    decision !== "silent" && channels.desktop && !windowIsActive() && showSystemNotification(notification);
+  return { sound, shown };
 }

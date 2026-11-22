@@ -208,6 +208,8 @@ pub struct ReadyEvent {
     pub emojis: Vec<CustomEmoji>,
     #[serde(default)]
     pub bookmarks: Vec<BookmarkKey>,
+    #[serde(default)]
+    pub close_friends: Vec<UserId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

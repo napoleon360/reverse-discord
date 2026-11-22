@@ -37,7 +37,6 @@ test("stored audio preferences are bounded and unknown values fall back to the d
       outputVolume: -4,
       autoSensitivity: true,
       noiseSuppression: "yes",
-      sounds: { voice: false, mute: 1 },
       soundboardVolume: 180,
       cameraId: "",
       shareProfile: "4320p120",
@@ -49,7 +48,6 @@ test("stored audio preferences are bounded and unknown values fall back to the d
   assert.equal(read.outputVolume, 0);
   assert.equal(read.autoSensitivity, true);
   assert.equal(read.noiseSuppression, true);
-  assert.deepEqual(read.sounds, { voice: false, mute: true, deafen: true });
   assert.equal(read.soundboardVolume, 100);
   assert.equal(read.cameraId, null);
   assert.equal(read.shareProfile, null);
@@ -58,11 +56,11 @@ test("stored audio preferences are bounded and unknown values fall back to the d
   assert.equal(normalizeAudioPrefs({ shareProfile: "1440p60" }).shareProfile, "1440p60");
 });
 
-test("a patch keeps the other preferences and merges the interface sounds", () => {
-  const patched = patchAudioPrefs(DEFAULT_AUDIO_PREFS, { inputVolume: 150, sounds: { mute: false } });
+test("a patch keeps the other preferences", () => {
+  const patched = patchAudioPrefs(DEFAULT_AUDIO_PREFS, { inputVolume: 150, shareAudio: false });
   assert.equal(patched.inputVolume, 150);
   assert.equal(patched.outputVolume, 100);
-  assert.deepEqual(patched.sounds, { voice: true, mute: false, deafen: true });
+  assert.equal(patched.shareAudio, false);
   const again = patchAudioPrefs(patched, { outputVolume: 37.6, inputProfile: "custom" });
   assert.equal(again.inputVolume, 150);
   assert.equal(again.outputVolume, 38);

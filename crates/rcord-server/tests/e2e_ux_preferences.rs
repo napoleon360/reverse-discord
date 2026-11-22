@@ -333,6 +333,7 @@ fn default_settings() -> Value {
             "accent_color": null,
             "dm_privacy": "guild_members",
             "friend_request_privacy": "everyone",
+            "dnd_allow_close_friends": true,
             "updated_at": null
         },
         "notifications": []

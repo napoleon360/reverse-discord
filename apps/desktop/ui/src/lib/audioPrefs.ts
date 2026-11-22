@@ -6,10 +6,6 @@ export type Processing = {
   autoGainControl: boolean;
 };
 
-export type UiSoundGroup = "voice" | "mute" | "deafen";
-
-export type UiSoundPrefs = Record<UiSoundGroup, boolean>;
-
 export type AudioPrefs = {
   inputProfile: InputProfile | null;
   inputVolume: number;
@@ -18,14 +14,13 @@ export type AudioPrefs = {
   noiseSuppression: boolean;
   echoCancellation: boolean;
   autoGainControl: boolean;
-  sounds: UiSoundPrefs;
   soundboardVolume: number;
   cameraId: string | null;
   shareProfile: string | null;
   shareAudio: boolean;
 };
 
-export type AudioPrefsPatch = Partial<Omit<AudioPrefs, "sounds">> & { sounds?: Partial<UiSoundPrefs> };
+export type AudioPrefsPatch = Partial<AudioPrefs>;
 
 export type VoiceTuning = { ptt_enabled: boolean; vad_threshold: number };
 
@@ -43,7 +38,6 @@ export const AUDIO_VOLUME_MAX = 200;
 export const SOUNDBOARD_VOLUME_MAX = 100;
 export const STANDARD_VAD_THRESHOLD = 0.02;
 export const INPUT_PROFILES: readonly InputProfile[] = ["isolation", "studio", "custom"];
-export const UI_SOUND_GROUPS: readonly UiSoundGroup[] = ["voice", "mute", "deafen"];
 
 export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
   inputProfile: null,
@@ -53,7 +47,6 @@ export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
   noiseSuppression: true,
   echoCancellation: true,
   autoGainControl: true,
-  sounds: { voice: true, mute: true, deafen: true },
   soundboardVolume: 100,
   cameraId: null,
   shareProfile: null,
@@ -101,10 +94,6 @@ export function normalizeAudioPrefs(value: unknown): AudioPrefs {
     return DEFAULT_AUDIO_PREFS;
   }
   const raw = value as Record<string, unknown>;
-  const sounds =
-    typeof raw.sounds === "object" && raw.sounds !== null
-      ? (raw.sounds as Record<string, unknown>)
-      : {};
   const base = DEFAULT_AUDIO_PREFS;
   return {
     inputProfile: profile(raw.inputProfile),
@@ -114,11 +103,6 @@ export function normalizeAudioPrefs(value: unknown): AudioPrefs {
     noiseSuppression: flag(raw.noiseSuppression, base.noiseSuppression),
     echoCancellation: flag(raw.echoCancellation, base.echoCancellation),
     autoGainControl: flag(raw.autoGainControl, base.autoGainControl),
-    sounds: {
-      voice: flag(sounds.voice, base.sounds.voice),
-      mute: flag(sounds.mute, base.sounds.mute),
-      deafen: flag(sounds.deafen, base.sounds.deafen),
-    },
     soundboardVolume: percent(raw.soundboardVolume, base.soundboardVolume, SOUNDBOARD_VOLUME_MAX),
     cameraId: deviceId(raw.cameraId),
     shareProfile: shareProfile(raw.shareProfile),
@@ -138,7 +122,7 @@ export function readAudioPrefs(stored: string | null): AudioPrefs {
 }
 
 export function patchAudioPrefs(prefs: AudioPrefs, patch: AudioPrefsPatch): AudioPrefs {
-  return normalizeAudioPrefs({ ...prefs, ...patch, sounds: { ...prefs.sounds, ...patch.sounds } });
+  return normalizeAudioPrefs({ ...prefs, ...patch });
 }
 
 export function defaultProfile(tuning: VoiceTuning): InputProfile {

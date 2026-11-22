@@ -190,8 +190,14 @@ pub struct UiPreferences {
     pub dm_privacy: DmPrivacy,
     #[serde(default)]
     pub friend_request_privacy: FriendRequestPrivacy,
+    #[serde(default = "allowed_by_default")]
+    pub dnd_allow_close_friends: bool,
     #[serde(default)]
     pub updated_at: Option<i64>,
+}
+
+const fn allowed_by_default() -> bool {
+    true
 }
 
 impl Default for UiPreferences {
@@ -206,6 +212,7 @@ impl Default for UiPreferences {
             accent_color: None,
             dm_privacy: DmPrivacy::default(),
             friend_request_privacy: FriendRequestPrivacy::default(),
+            dnd_allow_close_friends: true,
             updated_at: None,
         }
     }
@@ -235,6 +242,8 @@ pub struct UiPreferencesPatch {
     pub dm_privacy: Option<DmPrivacy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub friend_request_privacy: Option<FriendRequestPrivacy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dnd_allow_close_friends: Option<bool>,
 }
 
 impl UiPreferencesPatch {
@@ -248,6 +257,7 @@ impl UiPreferencesPatch {
             && self.accent_color.is_none()
             && self.dm_privacy.is_none()
             && self.friend_request_privacy.is_none()
+            && self.dnd_allow_close_friends.is_none()
     }
 
     pub fn apply_to(&self, current: &UiPreferences) -> UiPreferences {
@@ -266,6 +276,9 @@ impl UiPreferencesPatch {
             friend_request_privacy: self
                 .friend_request_privacy
                 .unwrap_or(current.friend_request_privacy),
+            dnd_allow_close_friends: self
+                .dnd_allow_close_friends
+                .unwrap_or(current.dnd_allow_close_friends),
             updated_at: current.updated_at,
         }
     }
@@ -352,6 +365,7 @@ mod tests {
                     "accent_color": null,
                     "dm_privacy": "guild_members",
                     "friend_request_privacy": "everyone",
+                    "dnd_allow_close_friends": true,
                     "updated_at": null
                 },
                 "notifications": []
@@ -401,6 +415,37 @@ mod tests {
         assert_eq!(merged.theme, Theme::Dark);
         assert!(serde_json::from_value::<UiPreferencesPatch>(json!({
             "dm_privacy": "nobody"
+        }))
+        .is_err());
+    }
+
+    #[test]
+    fn close_friends_exception_defaults_on_and_patches_independently() {
+        let legacy: UiPreferences = serde_json::from_value(json!({
+            "theme": "dark",
+            "font_scale": 100,
+            "ptt_enabled": false,
+            "ptt_key": "Backquote",
+            "ptt_release_ms": 200,
+            "vad_threshold": 0.02
+        }))
+        .expect("preferences without the exception");
+        assert!(legacy.dnd_allow_close_friends);
+        assert!(UiPreferences::default().dnd_allow_close_friends);
+        let patch: UiPreferencesPatch =
+            serde_json::from_value(json!({ "dnd_allow_close_friends": false })).expect("patch");
+        assert!(!patch.is_empty());
+        let merged = patch.apply_to(&UiPreferences::default());
+        assert!(!merged.dnd_allow_close_friends);
+        assert_eq!(merged.theme, Theme::Dark);
+        let kept = UiPreferencesPatch {
+            theme: Some(Theme::Light),
+            ..UiPreferencesPatch::default()
+        }
+        .apply_to(&merged);
+        assert!(!kept.dnd_allow_close_friends);
+        assert!(serde_json::from_value::<UiPreferencesPatch>(json!({
+            "dnd_allow_close_friends": "yes"
         }))
         .is_err());
     }

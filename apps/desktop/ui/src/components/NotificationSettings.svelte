@@ -45,7 +45,8 @@
     <div class="ui-dialog-body">
       <NotificationControls {scope} {scopeId} />
       <p class="ui-hint">
-        Le statut « Ne pas déranger » coupe aussi tous les sons et notifications ; les pastilles de
+        Le statut « Ne pas déranger » coupe aussi tous les sons et notifications, sauf ceux de vos amis
+        proches si l'exception est active (Paramètres utilisateur → Notifications) ; les pastilles de
         non-lus restent affichées.
       </p>
     </div>

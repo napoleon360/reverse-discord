@@ -101,6 +101,7 @@ pub struct DeletedAccount {
     pub contacts: Vec<UserId>,
     pub stored: Vec<String>,
     pub media_paths: Vec<String>,
+    pub close_friend_owners: Vec<UserId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -660,6 +661,7 @@ pub async fn delete_account(
     .collect();
     media_paths.extend(avatar_path);
     media_paths.extend(banner_path);
+    let close_friend_owners = super::close_friends::forget_user(&mut tx, user_id).await?;
     for statement in [
         "DELETE FROM sessions WHERE user_id = ?1",
         "DELETE FROM user_backup_codes WHERE user_id = ?1",
@@ -720,6 +722,7 @@ pub async fn delete_account(
         contacts,
         stored: flatten_names(pending),
         media_paths,
+        close_friend_owners,
     }))
 }
 

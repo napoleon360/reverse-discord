@@ -163,6 +163,13 @@ pub struct ExportedNote {
     pub updated_at: i64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedCloseFriend {
+    pub user_id: UserId,
+    pub username: String,
+    pub created_at: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DataExport {
     pub format: String,
@@ -184,6 +191,8 @@ pub struct DataExport {
     pub poll_votes: Vec<ExportedPollVote>,
     #[serde(default)]
     pub notes: Vec<ExportedNote>,
+    #[serde(default)]
+    pub close_friends: Vec<ExportedCloseFriend>,
 }
 
 #[cfg(test)]

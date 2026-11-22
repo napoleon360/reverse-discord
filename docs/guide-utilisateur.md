@@ -43,7 +43,7 @@ Depuis J16, la barre utilisateur forme, avec le dock vocal quand vous êtes en a
 | --- | --- |
 | En ligne | Visible des membres de vos serveurs et de vos amis. |
 | Absent | Affiché tel quel aux autres. |
-| Ne pas déranger | Coupe tous les sons et toutes les notifications ; les pastilles de non-lus restent. Le statut choisi est enregistré sur le serveur : il survit à un rechargement, à une reconnexion et à un redémarrage du serveur, comme « Absent » et « Invisible ». |
+| Ne pas déranger | Coupe tous les sons et toutes les notifications ; les pastilles de non-lus restent. Depuis J22, vos amis proches passent encore (messages privés, mentions directes, appels), si l’exception est active (section 9). Le statut choisi est enregistré sur le serveur : il survit à un rechargement, à une reconnexion et à un redémarrage du serveur, comme « Absent » et « Invisible ». |
 | Invisible | Vous apparaissez hors ligne aux autres tout en restant connecté. |
 
 ## 2. Profil
@@ -257,7 +257,9 @@ Trois portées, de la plus précise à la plus générale :
 
 « Mise en sourdine » : « 15 minutes », « 1 heure », « 8 heures », « 24 heures » ou « Jusqu’à réactivation » ; « Réactiver les notifications » l’annule. Un serveur ou un salon en sourdine porte une cloche barrée (« En sourdine »). « Ignorer @everyone et @here » rend ces mentions muettes.
 
-Les réglages sont enregistrés sur le serveur et suivent votre compte sur tous vos navigateurs. Il n’existe pas de réglage pour un salon vocal, une catégorie ou un message privé particulier. Le statut « Ne pas déranger » l’emporte sur tout.
+Les réglages sont enregistrés sur le serveur et suivent votre compte sur tous vos navigateurs. Il n’existe pas de réglage pour un salon vocal, une catégorie ou un message privé particulier. Le statut « Ne pas déranger » l’emporte sur tout, sauf pour vos amis proches.
+
+Amis proches (J22) : dans « Paramètres utilisateur », « Notifications », la section « Exceptions Ne pas déranger (Amis proches) » porte l’interrupteur « Laisser mes amis proches passer en « Ne pas déranger » » (actif par défaut), la liste de vos amis proches (50 au plus, bouton « Retirer ») et un champ « Filtrer vos amis » pour en ajouter un d’un clic. L’étoile de la liste d’amis (accueil), le bouton « Ami proche (contourne NPD) » de la carte de profil et l’entrée du même nom du clic droit sur un ami font la même chose ; une petite étoile marque vos amis proches. En « Ne pas déranger », le message privé, la mention directe (`@vous`, pas un rôle ni `@everyone`) ou l’appel d’un ami proche joue un carillon distinct et affiche la notification ; tout le reste reste muet. Une sourdine, le niveau « Rien » ou vos interrupteurs « Son » et « Notifications du bureau » l’emportent toujours. Retirer un ami ou le bloquer le retire aussi de vos amis proches ; la liste ne se voit que de vous.
 
 ## 10. Voix
 
@@ -268,7 +270,7 @@ Depuis J16, le dock vocal est la partie haute de la carte flottante, au-dessus d
 - première ligne : un badge de signal, « Voix connectée » en vert (ou « Connexion… », « Liaison interrompue ») et, dessous, « salon / serveur » ; un clic sur ce texte ouvre la scène (section 11). À droite, le bouton en forme d’onde ouvre l’état de la connexion et le profil d’entrée, puis « Quitter le salon vocal » ;
 - seconde ligne : quatre boutons égaux, « Activer la caméra », « Partager l’écran », « Ouvrir la scène » et « Soundboard » ; un bouton actif passe au vert.
 
-Le micro et le casque se pilotent dans la barre utilisateur. Le bouton du micro coupe ou rétablit le micro ; son chevron ouvre le choix du « Micro », le « Profil d’entrée audio » et le « Volume d’entrée ». Le bouton du casque active ou lève la sourdine ; son chevron ouvre le choix du « Haut-parleur » (désactivé si le navigateur ne permet pas de le choisir) et le « Volume de sortie », appliqué à toutes les voix. Hors d’un appel, ces deux boutons sont grisés, mais leurs chevrons restent utilisables. Un lien « Paramètres vocaux » mène à « Voix & Vidéo ». De courts sons signalent l’entrée et la sortie d’un salon vocal (la vôtre et celle des autres participants de votre salon), le micro coupé ou rétabli et la sourdine ; ils se désactivent par famille dans « Voix & Vidéo », « Sons », et se taisent en « Ne pas déranger ».
+Le micro et le casque se pilotent dans la barre utilisateur. Le bouton du micro coupe ou rétablit le micro ; son chevron ouvre le choix du « Micro », le « Profil d’entrée audio » et le « Volume d’entrée ». Le bouton du casque active ou lève la sourdine ; son chevron ouvre le choix du « Haut-parleur » (désactivé si le navigateur ne permet pas de le choisir) et le « Volume de sortie », appliqué à toutes les voix. Hors d’un appel, ces deux boutons sont grisés, mais leurs chevrons restent utilisables. Un lien « Paramètres vocaux » mène à « Voix & Vidéo ». De courts sons, synthétisés sur place, signalent votre entrée et votre sortie d’un salon vocal ou d’un appel, l’arrivée et le départ des autres participants, le micro coupé ou rétabli, la sourdine, l’appui et le relâchement de l’appuyer-pour-parler, un partage d’écran lancé ou arrêté dans votre salon, un appel sortant qui sonne encore, un appel entrant, un message ou une mention, et l’alerte d’un ami proche ; ils se règlent un par un dans « Voix & Vidéo », « Sons », et se taisent en « Ne pas déranger », sauf l’alerte et la sonnerie d’un ami proche.
 
 Le bouton en forme d’onde ouvre les détails : « Transport », « Acheminement » (« liaison directe », « relais du serveur » ou « recherche d’un chemin… », et le nombre de participants entendus par le serveur), « Réseau bonne », « moyenne » ou « mauvaise » avec le ping, la perte et la gigue relus toutes les deux secondes, « Profil d’entrée : … » (ouvre « Voix & Vidéo » dans les paramètres utilisateur) et la « Qualité d’envoi » des vidéos.
 
@@ -277,7 +279,7 @@ Paramètres utilisateur, « Voix & Vidéo » (depuis J16) :
 - « Voix » : « Micro » et « Haut-parleur », « Volume du micro » et « Volume du haut-parleur » de 0 à 200 % (au-delà de 100 %, jamais vérifié à l’oreille), « Test du micro » avec une jauge à barres et « M’entendre pendant le test » (utilisez un casque), puis le « Profil d’entrée audio » : « Isolement de la voix » (annulation d’écho, suppression de bruit, gain automatique et détection de la voix : le comportement d’avant J16), « Studio » (aucun traitement, micro ouvert tant qu’il n’est pas coupé) ou « Personnalisés » (détection automatique de la sensibilité, sensibilité manuelle avec sa jauge en direct, appuyer-pour-parler et sa touche, délai de relâchement, suppression de bruit, annulation d’écho, contrôle automatique du gain) ;
 - « Caméra » : choix de la caméra et « Tester la vidéo » pour un aperçu local ;
 - « Streaming » : qualité de partage par défaut et « Partager le son du système par défaut » ;
-- « Sons » : volume du soundboard (celui de vos propres sons) et interrupteurs des sons d’interface.
+- « Sons » : volume du soundboard (celui de vos propres sons), profil sonore (« Cristal » par défaut, « Doux », « Minimal »), « Volume global des effets sonores » de 0 à 100 %, et pour chacun des seize effets un interrupteur et un bouton « Écouter » (qui joue toujours, même en « Ne pas déranger »). Ces réglages restent sur l’appareil.
 
 Le profil, les volumes, la caméra, les réglages de streaming et les sons d’interface sont gardés dans le navigateur de ce poste ; la touche et le seuil de l’appuyer-pour-parler suivent le compte, comme avant.
 

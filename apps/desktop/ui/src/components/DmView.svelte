@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { DmChannel, Id, Relationship, User } from "../lib/api";
+  import { openContextMenu } from "../lib/contextMenu";
   import { accentColor, avatarSource, displayName, initials } from "../lib/format";
   import {
     acceptFriendRequest,
@@ -7,6 +8,7 @@
     blockFriend,
     createGroupDm,
     dmUnreadCount,
+    isCloseFriend,
     openDirectMessage,
     openProfile,
     removeFriend,
@@ -14,6 +16,7 @@
     sendFriendRequest,
     showFriends,
     showSaved,
+    toggleCloseFriend,
   } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
   import DmConversation from "./DmConversation.svelte";
@@ -177,7 +180,15 @@
   >
     {@render avatar(entry.user, entry.kind === "friend")}
     <span class="person-text">
-      <strong>{displayName(entry.user)}</strong>
+      <strong>
+        {displayName(entry.user)}
+        {#if entry.kind === "friend" && isCloseFriend($app, entry.user.id)}
+          <span class="close-badge" title="Ami proche" data-testid="close-friend-badge">
+            <Icon name="star" size={12} />
+            <span class="sr-only">Ami proche</span>
+          </span>
+        {/if}
+      </strong>
       <span class="muted">
         {#if entry.kind === "friend"}
           {entry.user.custom_status ?? PRESENCE_LABELS[presenceOf(entry.user.id)]}
@@ -194,9 +205,29 @@
 {/snippet}
 
 {#snippet friendRow(entry: Relationship)}
-  <li>
+  {@const starred = isCloseFriend($app, entry.user.id)}
+  <li
+    data-testid="friend-row"
+    data-user-id={entry.user.id}
+    oncontextmenu={(event) => openContextMenu(event, { kind: "member", userId: entry.user.id })}
+  >
     {@render person(entry)}
     <span class="row-actions">
+      <button
+        type="button"
+        class="star"
+        class:on={starred}
+        disabled={busy}
+        aria-pressed={starred}
+        aria-label={starred
+          ? `Retirer ${displayName(entry.user)} des amis proches`
+          : `Ajouter ${displayName(entry.user)} aux amis proches (contourne Ne pas déranger)`}
+        title="Ami proche (contourne NPD)"
+        data-testid="close-friend-toggle"
+        onclick={() => void act(() => toggleCloseFriend(entry.user.id))}
+      >
+        <Icon name="star" size={14} />
+      </button>
       <button
         type="button"
         disabled={busy}
@@ -972,6 +1003,32 @@
   .row-actions button.danger {
     background-color: var(--danger);
     background-image: none;
+  }
+  .row-actions button.star {
+    display: inline-flex;
+    align-items: center;
+    border-color: var(--border-muted);
+    background-color: var(--bg-hover);
+    background-image: none;
+    color: var(--text-muted);
+  }
+  .row-actions button.star.on {
+    border-color: var(--warning);
+    color: var(--warning);
+  }
+  .close-badge {
+    display: inline-flex;
+    margin-left: 4px;
+    color: var(--warning);
+    vertical-align: -1px;
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   @media (max-width: 767px) {
     .row-actions button,

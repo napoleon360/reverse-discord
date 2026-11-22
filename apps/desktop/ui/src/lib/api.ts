@@ -630,6 +630,7 @@ export type UiSettings = {
   accent_color?: number | null;
   dm_privacy?: DmPrivacy;
   friend_request_privacy?: FriendRequestPrivacy;
+  dnd_allow_close_friends?: boolean;
   updated_at: number | null;
 };
 
@@ -1385,6 +1386,14 @@ export function removeRelationship(userId: Id): Promise<void> {
 
 export function blockUser(userId: Id): Promise<Relationship> {
   return request<Relationship>("PUT", `/friends/${idSegment(userId)}/block`);
+}
+
+export function addCloseFriend(userId: Id): Promise<unknown> {
+  return request<unknown>("PUT", `/users/@me/close-friends/${idSegment(userId)}`);
+}
+
+export function removeCloseFriend(userId: Id): Promise<unknown> {
+  return request<unknown>("DELETE", `/users/@me/close-friends/${idSegment(userId)}`);
 }
 
 export function listDms(): Promise<DmChannel[]> {

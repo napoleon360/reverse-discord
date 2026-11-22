@@ -175,9 +175,9 @@ async fn migration_0013_replays_on_a_populated_0012_database() {
     let pool = &db.pool;
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        22
+        23
     );
-    assert_eq!(crate::pool::latest_migration(), 22);
+    assert_eq!(crate::pool::latest_migration(), 23);
     assert_eq!(
         count(pool, "SELECT COUNT(*) FROM user_notification_settings").await,
         0
@@ -289,7 +289,7 @@ async fn migration_0013_replays_on_a_populated_0012_database() {
     let name = backups[0]
         .file_name()
         .map(|n| n.to_string_lossy().into_owned());
-    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0012-to-0022-")));
+    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0012-to-0023-")));
     let saved = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(SqliteConnectOptions::from_str(&url_of(&backups[0])).expect("backup options"))
@@ -348,6 +348,7 @@ async fn settings_are_upserted_reset_filtered_bounded_exported_and_erased() {
         accent_color: Some(0x7C3AED),
         dm_privacy: rcord_proto::preferences::DmPrivacy::FriendsOnly,
         friend_request_privacy: rcord_proto::preferences::FriendRequestPrivacy::GuildMembers,
+        dnd_allow_close_friends: false,
         updated_at: None,
     };
     let first = [

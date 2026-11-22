@@ -149,3 +149,12 @@ Capture native de J21 :
 - Un `PROPVARIANT` qui pointe vers une mémoire qui n’est pas à lui s’enveloppe dans `ManuallyDrop` (sa destruction appelle `PropVariantClear`).
 - Tests de capture : `cargo test -p rcord-desktop --features desktop-gui -- --test-threads=1` (écran principal et son réels).
 - Scénario du mode simulé : `__TAURI_INTERNALS__` factice (`invoke`, `transformCallback`, `unregisterCallback`) et `__TAURI_EVENT_PLUGIN_INTERNALS__` injectés par `evaluateOnNewDocument`, faux serveur WebSocket dans Node, `setBypassCSP` sur cette seule page. Vrai `rcord.exe` : `WEBVIEW2_USER_DATA_FOLDER` vers un dossier du `target\` (vérifier le profil vierge avant toute écriture), `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9333 …"`, `taskkill /T /F /PID` dans le `finally`.
+
+Effets sonores et amis proches de J22 :
+
+- Un son nouveau s’ajoute dans `SoundEvent`, `SOUND_EVENTS`, `SOUND_LABELS` et `MOTIFS` de `lib/soundfx.ts` ; sa première fréquence doit rester unique (test `j22.test.ts`), c’est ce qui permet au scénario de le reconnaître.
+- Un son ponctuel ne part que de `playFx` (`store.ts`), sur une transition d’un événement en direct ; une boucle se dérive de l’état dans `syncSoundLoops` (comme `call_incoming` et `call_outgoing`), jamais d’un événement.
+- Toute décision de notification passe par `notificationDecision` (`lib/notifyRule.ts`) avec l’auteur ou l’appelant : ne jamais tester `selfStatus === "dnd"` ailleurs.
+- `lib/soundfx.ts` et `lib/notifyRule.ts` n’importent aucune valeur d’un autre module (seulement des types) : ils restent chargeables par `node --test`.
+- Un chemin qui rompt une amitié doit appeler `close_friends::sever` dans sa transaction et annoncer les propriétaires rendus par `api::close_friends::announce_all`.
+- Scénario : sons reconnus en enveloppant `AudioContext.prototype.createOscillator` (première fréquence de chaque groupe d’oscillateurs créés dans la même tâche), notifications en enveloppant `Notification`, page en arrière-plan par `document.hasFocus = () => false`, lancement de Chrome avec `--autoplay-policy=no-user-gesture-required` ; la bannière d’appel flottante porte `data-testid="incoming-call"`.

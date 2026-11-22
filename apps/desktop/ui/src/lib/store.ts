@@ -93,16 +93,12 @@ import type {
   TokenLabels,
 } from "./markdown";
 import {
-  installAudioUnlock,
+  deliverAlert,
   loadPreferences,
   notificationPermission,
-  playChime,
-  previewChime,
   requestNotificationPermission,
   savePreferences,
   showSystemNotification,
-  startRingtone,
-  stopRingtone,
   windowIsActive,
 } from "./notify";
 import type { NotificationPermissionState } from "./notify";
@@ -127,10 +123,10 @@ import {
   muteEnd,
   nextMuteExpiry,
   readSettings,
+  notificationDecision,
   sameSettings,
-  shouldNotify,
 } from "./preferences";
-import type { Inherited, NotifyContext } from "./preferences";
+import type { Inherited, NotifyContext, NotifyDecision } from "./preferences";
 import { installPushToTalk } from "./pushToTalk";
 import type { PushToTalk } from "./pushToTalk";
 import {
@@ -215,8 +211,17 @@ import { assembleShareProfile, pickerDefaults } from "./screenPicker";
 import type { ShareChoice, SourceRef } from "./screenPicker";
 import { holdDecision, STREAM_HOLD_MS } from "./streamHold";
 import { SOUND_MAX_SECONDS, builtinBuffer, builtinSound, forgetSound, soundBuffer } from "./soundboard";
-import { playUiSound } from "./uiSounds";
-import type { UiSound } from "./uiSounds";
+import {
+  SOUNDFX_KEY,
+  installAudioUnlock,
+  patchSoundFx,
+  playSound as playEffect,
+  previewSound,
+  readSoundFx,
+  startLoop,
+  stopLoop,
+} from "./soundfx";
+import type { LoopEvent, SoundEvent, SoundFxPatch, SoundFxPrefs } from "./soundfx";
 
 export type PresenceStatus = "online" | "idle" | "dnd" | "offline";
 
@@ -395,7 +400,7 @@ export type ReportQueue = {
 
 export type Attempt<T> = { ok: true; value: T } | { ok: false; error: string };
 
-type VoiceFlags = { muted: boolean; deafened: boolean };
+type VoiceFlags = { muted: boolean; deafened: boolean; restoring?: boolean };
 
 type Attention = { kind: ConversationKind; id: Id };
 
@@ -503,6 +508,7 @@ export type AppState = {
   dmPins: DmMessage[];
   dmSearch: DmSearchState;
   bookmarkKeys: BookmarkKey[];
+  closeFriends: Id[];
   homeView: HomeView;
   readStates: Record<Id, ReadMark>;
   typing: Record<Id, Record<Id, number>>;
@@ -519,6 +525,7 @@ export type AppState = {
   audioInputId: string | null;
   audioOutputId: string | null;
   audio: AudioPrefs;
+  soundfx: SoundFxPrefs;
   showEmbeds: boolean;
   screenSharing: boolean;
   screenAudio: boolean;
@@ -780,6 +787,15 @@ function initialShareProfile(audio: AudioPrefs): ShareProfile {
   return SHARE_PROFILES.find((profile) => profile === audio.shareProfile) ?? "720p30";
 }
 
+function initialSoundFx(): SoundFxPrefs {
+  const stored = recall(SOUNDFX_KEY);
+  const prefs = readSoundFx(stored, recall(AUDIO_PREFS_KEY));
+  if (stored === null) {
+    remember(SOUNDFX_KEY, JSON.stringify(prefs));
+  }
+  return prefs;
+}
+
 function initialState(): AppState {
   const audio = readAudioPrefs(recall(AUDIO_PREFS_KEY));
   return {
@@ -824,6 +840,7 @@ function initialState(): AppState {
     ...emptyDmConversation(null),
     dmSearch: closedDmSearch(),
     bookmarkKeys: [],
+    closeFriends: [],
     homeView: "friends",
     readStates: {},
     typing: {},
@@ -840,6 +857,7 @@ function initialState(): AppState {
     audioInputId: recall(AUDIO_INPUT_KEY),
     audioOutputId: recall(AUDIO_OUTPUT_KEY),
     audio,
+    soundfx: initialSoundFx(),
     showEmbeds: embedsWanted(recall(EMBEDS_KEY)),
     screenSharing: false,
     screenAudio: false,
@@ -864,20 +882,61 @@ function initialState(): AppState {
 
 export const app = writable<AppState>(initialState());
 
-let ringtoneOn = false;
+const READY_QUIET_MS = 1500;
+let soundsQuietUntil = 0;
+let quietTimer: ReturnType<typeof setTimeout> | null = null;
+const loopsOn: Record<LoopEvent, boolean> = { call_outgoing: false, call_incoming: false };
 
-app.subscribe((state) => {
-  const wanted = ringingCalls(state).length > 0 && ringtoneAudible(state);
-  if (wanted === ringtoneOn) {
+function soundsSettled(): boolean {
+  return Date.now() >= soundsQuietUntil;
+}
+
+function silenceUntilSettled(): void {
+  soundsQuietUntil = Date.now() + READY_QUIET_MS;
+  if (quietTimer !== null) {
+    clearTimeout(quietTimer);
+  }
+  quietTimer = setTimeout(() => {
+    quietTimer = null;
+    syncSoundLoops(get(app));
+  }, READY_QUIET_MS + 50);
+}
+
+function soundQuiet(state: AppState, event: SoundEvent): boolean {
+  return state.selfStatus === "dnd" && event !== "vip_alert";
+}
+
+function setLoop(event: LoopEvent, wanted: boolean): void {
+  if (loopsOn[event] === wanted) {
     return;
   }
-  ringtoneOn = wanted;
+  loopsOn[event] = wanted;
   if (wanted) {
-    startRingtone();
+    startLoop(event, () => get(app).soundfx);
   } else {
-    stopRingtone();
+    stopLoop(event);
   }
-});
+}
+
+function syncSoundLoops(state: AppState): void {
+  const settled = soundsSettled();
+  const ringing = audibleRingingCalls(state);
+  const wasRinging = loopsOn.call_incoming;
+  const ring = settled && ringing.length > 0 && state.soundfx.enabled.call_incoming;
+  if (ring && !wasRinging && ringing.some((call) => call.alert === "vip")) {
+    playEffect("vip_alert", state.soundfx);
+  }
+  setLoop("call_incoming", ring);
+  setLoop(
+    "call_outgoing",
+    settled &&
+      outgoingCalls(state).length > 0 &&
+      !soundQuiet(state, "call_outgoing") &&
+      state.soundfx.enabled.call_outgoing,
+  );
+}
+
+app.subscribe(syncSoundLoops);
 
 let gateway: GatewayConnection | null = null;
 let voiceConnection: VoiceConnection | null = null;
@@ -2077,25 +2136,31 @@ export function timeoutEnd(state: AppState, userId: Id): number | null {
   return until !== undefined && until * 1000 > Date.now() ? until : null;
 }
 
-function notificationAllowed(context: NotifyContext): boolean {
-  const { settings, selfStatus } = get(app);
-  return shouldNotify(settings, selfStatus, context, nowSeconds());
+export function isCloseFriend(state: AppState, userId: Id): boolean {
+  return state.closeFriends.includes(userId);
+}
+
+function notificationAlert(context: NotifyContext, authorId: Id): NotifyDecision {
+  const state = get(app);
+  return notificationDecision(
+    state.settings,
+    state.selfStatus,
+    context,
+    nowSeconds(),
+    isCloseFriend(state, authorId),
+  );
 }
 
 function announce(
   attentive: boolean,
+  decision: NotifyDecision,
   notification: { title: string; body: string; tag: string; onActivate: () => void },
 ): void {
-  if (attentive) {
+  if (attentive || decision === "silent") {
     return;
   }
   const { notifications } = get(app);
-  if (notifications.sound) {
-    playChime();
-  }
-  if (notifications.desktop && !windowIsActive()) {
-    showSystemNotification(notification);
-  }
+  deliverAlert(decision, notifications, playFx, notification);
 }
 
 function markRead(state: AppState, conversationId: Id): AppState {
@@ -2242,9 +2307,22 @@ function transmitting(state: AppState): boolean {
   );
 }
 
-export function playUi(sound: UiSound): void {
+export function playFx(event: SoundEvent): void {
   const state = get(app);
-  playUiSound(sound, state.audio, state.selfStatus === "dnd");
+  if (!soundsSettled() || soundQuiet(state, event)) {
+    return;
+  }
+  playEffect(event, state.soundfx);
+}
+
+export function setSoundFx(patch: SoundFxPatch): void {
+  const soundfx = patchSoundFx(get(app).soundfx, patch);
+  remember(SOUNDFX_KEY, JSON.stringify(soundfx));
+  app.update((state) => ({ ...state, soundfx }));
+}
+
+export function previewSoundFx(event: SoundEvent): Promise<boolean> {
+  return previewSound(event, get(app).soundfx);
 }
 
 function applyLocalAudio(): void {
@@ -2345,6 +2423,7 @@ function ensurePushToTalk(): void {
     key: () => get(app).settings.ui.ptt_key,
     releaseMs: () => get(app).settings.ui.ptt_release_ms,
     onChange: setPushToTalkHeld,
+    sound: playFx,
   });
 }
 
@@ -2684,6 +2763,8 @@ function applyReady(payload: Record<string, unknown>): void {
     const key = readBookmarkKey(entry);
     return key === null ? [] : [key];
   });
+  const closeFriends = readCloseFriends(payload.close_friends);
+  silenceUntilSettled();
   app.update((state) => {
     const merged = { ...presences };
     for (const relation of state.relationships) {
@@ -2707,6 +2788,7 @@ function applyReady(payload: Record<string, unknown>): void {
       channelIndex,
       emojis,
       bookmarkKeys,
+      closeFriends,
     };
   });
   if (pendingPresence !== null && gateway?.sendPresence(pendingPresence)) {
@@ -2734,6 +2816,17 @@ function applyReady(payload: Record<string, unknown>): void {
   }
   ackTargets.clear();
   app.update((state) => ({ ...state, readStates: indexReadStates(listed) }));
+}
+
+function announceStream(previous: VoicePresence | undefined, presence: VoicePresence | null): void {
+  if (previous === undefined || presence === null || previous.channelId !== presence.channelId) {
+    return;
+  }
+  if (!previous.streaming && presence.streaming) {
+    playFx("stream_start");
+  } else if (previous.streaming && !presence.streaming) {
+    playFx("stream_stop");
+  }
 }
 
 function applyVoiceState(payload: Record<string, unknown>): void {
@@ -2790,12 +2883,14 @@ function applyVoiceState(payload: Record<string, unknown>): void {
       }
       applyLocalAudio();
       if (arrived) {
-        playUi("join");
+        playFx("peer_join");
+      } else {
+        announceStream(previous, presence);
       }
     } else {
       removeVoicePeer(voiceConnection, userId);
       if (previous?.channelId === voiceTarget.channelId) {
-        playUi("leave");
+        playFx("peer_leave");
       }
     }
     return;
@@ -2809,7 +2904,7 @@ function applyVoiceState(payload: Record<string, unknown>): void {
     }
     resetVoice();
     app.update((state) => ({ ...state, voice: idleVoice() }));
-    playUi("leave");
+    playFx("voice_leave");
     return;
   }
   if (!here) {
@@ -2828,6 +2923,9 @@ function applyVoiceState(payload: Record<string, unknown>): void {
   applyLocalAudio();
   if (presence.serverMuted) {
     reportOwnSpeech(false);
+  }
+  if (!rejoining) {
+    announceStream(previous, presence);
   }
 }
 
@@ -2954,7 +3052,7 @@ function applyCall(payload: Record<string, unknown>, fresh: boolean): void {
   if (!fresh || self === undefined || !call.ringing.includes(self)) {
     return;
   }
-  if (!callAlertsAllowed(state) || !state.notifications.desktop || windowIsActive()) {
+  if (callAlert(state, call.callerId) === "silent" || !state.notifications.desktop || windowIsActive()) {
     return;
   }
   const caller = displayName(findUser(state, call.callerId), call.callerId);
@@ -3007,8 +3105,37 @@ function applyCallEnded(payload: Record<string, unknown>): void {
   });
 }
 
-function callAlertsAllowed(state: AppState): boolean {
-  return shouldNotify(state.settings, state.selfStatus, { kind: "dm" }, Date.now());
+function callAlert(state: AppState, callerId: Id): NotifyDecision {
+  return notificationDecision(
+    state.settings,
+    state.selfStatus,
+    { kind: "dm" },
+    nowSeconds(),
+    isCloseFriend(state, callerId),
+  );
+}
+
+export function audibleRingingCalls(state: AppState): Array<DmCallState & { alert: NotifyDecision }> {
+  if (!state.notifications.sound) {
+    return [];
+  }
+  return ringingCalls(state).flatMap((call) => {
+    const alert = callAlert(state, call.callerId);
+    return alert === "silent" ? [] : [{ ...call, alert }];
+  });
+}
+
+export function outgoingCalls(state: AppState): DmCallState[] {
+  const self = state.user?.id;
+  if (self === undefined || state.gatewayStatus !== "online") {
+    return [];
+  }
+  return Object.values(state.calls).filter(
+    (call) =>
+      inDmCall(state, call.dmId) &&
+      call.ringing.length > 0 &&
+      !call.participants.some((member) => member.userId !== self),
+  );
 }
 
 export function inDmCall(state: AppState, dmId: Id): boolean {
@@ -3025,8 +3152,12 @@ export function ringingCalls(state: AppState): DmCallState[] {
   );
 }
 
-export function ringtoneAudible(state: AppState): boolean {
-  return state.notifications.sound && callAlertsAllowed(state);
+export function ringtoneAudible(state: AppState, dmId: Id): boolean {
+  return (
+    state.soundfx.enabled.call_incoming &&
+    state.soundfx.volume > 0 &&
+    audibleRingingCalls(state).some((call) => call.dmId === dmId)
+  );
 }
 
 export async function joinDmCall(dmId: Id, video: boolean): Promise<boolean> {
@@ -3079,7 +3210,7 @@ function restoreVoice(): void {
     return;
   }
   voiceStale = false;
-  void run(() => enterVoice(guildId, channelId, { muted, deafened }));
+  void run(() => enterVoice(guildId, channelId, { muted, deafened, restoring: true }));
 }
 
 function volumeGains(volumes: Record<Id, number>): Record<Id, number> {
@@ -3091,6 +3222,7 @@ function volumeGains(volumes: Record<Id, number>): Record<Id, number> {
 }
 
 async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags): Promise<void> {
+  const restoring = flags.restoring === true;
   voiceEpoch += 1;
   const epoch = voiceEpoch;
   const previousTarget = voiceTarget;
@@ -3198,8 +3330,8 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
   if (server.mode === "p2p") {
     voiceRecoveries = 0;
   }
-  if (previousTarget?.channelId !== channelId) {
-    playUi("join");
+  if (previousTarget?.channelId !== channelId && !restoring) {
+    playFx("voice_join");
   }
   const microphone = hasMicrophone(connection);
   const muted = flags.muted || !microphone;
@@ -3712,12 +3844,13 @@ function applyDmMessage(payload: Record<string, unknown>): void {
     requestAck("dm", channel.id);
     return;
   }
-  if (!notificationAllowed({ kind: "dm" })) {
+  const decision = notificationAlert({ kind: "dm" }, message.author_id);
+  if (decision === "silent") {
     return;
   }
   const state = get(app);
   const author = displayName(findUser(state, message.author_id), message.author_id);
-  announce(false, {
+  announce(false, decision, {
     title: channel.is_group ? `${author} — ${dmTitle(state, channel)}` : author,
     body: messageExcerpt(state, message, NOTIFICATION_EXCERPT),
     tag: `rcord-dm-${channel.id}`,
@@ -3879,7 +4012,8 @@ function applyMessageCreate(payload: Record<string, unknown>): void {
     guildId === before.activeGuildId &&
     roles.some((roleId) => held.includes(roleId));
   const context: NotifyContext = { kind: "channel", guildId, channelId, personal, role, everyone };
-  if (!notificationAllowed(context)) {
+  const decision = notificationAlert(context, message.author_id);
+  if (decision === "silent") {
     return;
   }
   const state = get(app);
@@ -3887,7 +4021,7 @@ function applyMessageCreate(payload: Record<string, unknown>): void {
   const channel =
     state.channels.find((entry) => entry.id === channelId) ??
     state.channelIndex.find((entry) => entry.id === channelId);
-  announce(false, {
+  announce(false, decision, {
     title:
       channel !== undefined
         ? `${author} dans #${channel.name}`
@@ -4515,6 +4649,9 @@ function applyDispatch(event: string, data: unknown): void {
     applyPinsUpdate(payload);
   } else if (event === "FRIEND_UPDATE") {
     applyFriendUpdate(payload);
+  } else if (event === "CLOSE_FRIENDS_UPDATE") {
+    const closeFriends = readCloseFriends(payload.close_friends);
+    app.update((state) => ({ ...state, closeFriends }));
   } else if (event === "DM_MESSAGE_CREATE") {
     applyDmMessage(payload);
   } else if (event === "DM_MESSAGE_UPDATE") {
@@ -6864,7 +7001,36 @@ export function setNotificationPreference(key: "desktop" | "sound", enabled: boo
 }
 
 export function testNotificationSound(): Promise<boolean> {
-  return previewChime();
+  return previewSoundFx("message_in");
+}
+
+function readCloseFriends(value: unknown): Id[] {
+  return Array.from(new Set(entries(value).filter(api.isId)));
+}
+
+function adoptCloseFriends(value: unknown): void {
+  if (!Array.isArray(value)) {
+    return;
+  }
+  const closeFriends = readCloseFriends(value);
+  app.update((state) => ({ ...state, closeFriends }));
+}
+
+export async function setCloseFriend(userId: Id, close: boolean): Promise<boolean> {
+  const outcome = await run(async () => {
+    const listed = close ? await api.addCloseFriend(userId) : await api.removeCloseFriend(userId);
+    adoptCloseFriends(listed);
+    return true;
+  });
+  return outcome === true;
+}
+
+export function toggleCloseFriend(userId: Id): Promise<boolean> {
+  return setCloseFriend(userId, !isCloseFriend(get(app), userId));
+}
+
+export function setDndAllowCloseFriends(allowed: boolean): void {
+  updateSettings({ ui: { dnd_allow_close_friends: allowed } });
 }
 
 export async function saveRole(roleId: Id | null, spec: RoleSpec): Promise<Role | null> {
@@ -7549,7 +7715,7 @@ export function disconnectVoice(): void {
     return { ...state, speaking, voice: idleVoice() };
   });
   if (joined) {
-    playUi("leave");
+    playFx("voice_leave");
     void api.leaveVoice().catch(() => undefined);
   }
 }
@@ -7563,7 +7729,7 @@ export function toggleMute(): void {
   app.update((state) => ({ ...state, voice: { ...state.voice, muted } }));
   applyLocalAudio();
   syncVoiceFlags();
-  playUi(muted ? "mute" : "unmute");
+  playFx(muted ? "mute" : "unmute");
   if (muted) {
     reportOwnSpeech(false);
   }
@@ -7578,7 +7744,7 @@ export function toggleDeafen(): void {
   app.update((state) => ({ ...state, voice: { ...state.voice, deafened } }));
   applyLocalAudio();
   syncVoiceFlags();
-  playUi(deafened ? "deafen" : "undeafen");
+  playFx(deafened ? "deafen" : "undeafen");
   if (deafened) {
     reportOwnSpeech(false);
   }

@@ -10,22 +10,15 @@ import type {
   UserSettingsPatch,
 } from "./api";
 
-export type PresenceChoice = "online" | "idle" | "dnd" | "offline";
+import { DEFAULT_LEVEL, findSetting, sameTarget } from "./notifyRule";
+import type { PresenceChoice } from "./notifyRule";
+
+export { DEFAULT_LEVEL, findSetting, isMuted, notificationDecision, sameTarget } from "./notifyRule";
+export type { NotifyContext, NotifyDecision, PresenceChoice } from "./notifyRule";
 
 export type LevelChoice = NotificationLevel | "default";
 
 export type MuteChoice = { id: string; label: string; seconds: number | null };
-
-export type NotifyContext =
-  | { kind: "dm" }
-  | {
-      kind: "channel";
-      guildId: Id | null;
-      channelId: Id;
-      personal: boolean;
-      role: boolean;
-      everyone: boolean;
-    };
 
 export type Inherited = {
   level: NotificationLevel;
@@ -41,7 +34,6 @@ import { isAccent } from "./accent";
 import { isTheme } from "./appearance";
 
 export const VAD_THRESHOLD_STEP = 0.005;
-export const DEFAULT_LEVEL: NotificationLevel = "mentions";
 
 export const DEFAULT_UI: UiSettings = {
   theme: "dark",
@@ -53,6 +45,7 @@ export const DEFAULT_UI: UiSettings = {
   accent_color: null,
   dm_privacy: "guild_members",
   friend_request_privacy: "everyone",
+  dnd_allow_close_friends: true,
   updated_at: null,
 };
 
@@ -138,6 +131,7 @@ function readUi(value: unknown): UiSettings {
       payload.friend_request_privacy === "guild_members" || payload.friend_request_privacy === "none"
         ? payload.friend_request_privacy
         : "everyone",
+    dnd_allow_close_friends: payload.dnd_allow_close_friends !== false,
     updated_at: updated,
   };
 }
@@ -196,23 +190,6 @@ export function readSettings(value: unknown): UserSettings | null {
   return { ui: readUi(payload.ui), notifications: notifications.sort(compareSettings) };
 }
 
-export function sameTarget(left: NotificationTarget, right: NotificationTarget): boolean {
-  return left.scope === right.scope && (left.scope_id ?? null) === (right.scope_id ?? null);
-}
-
-export function findSetting(
-  settings: UserSettings,
-  scope: NotificationScope,
-  scopeId: Id | null,
-): NotificationSetting | null {
-  const target: NotificationTarget = { scope, scope_id: scope === "global" ? null : scopeId };
-  return settings.notifications.find((entry) => sameTarget(entry, target)) ?? null;
-}
-
-export function isMuted(setting: NotificationSetting | null, now: number): boolean {
-  return setting !== null && setting.muted_until !== null && setting.muted_until > now;
-}
-
 export function inheritedLevel(
   settings: UserSettings,
   scope: NotificationScope,
@@ -242,39 +219,6 @@ export function nextMuteExpiry(settings: UserSettings, now: number): number | nu
     }
   }
   return next;
-}
-
-export function shouldNotify(
-  settings: UserSettings,
-  status: PresenceChoice,
-  context: NotifyContext,
-  now: number,
-): boolean {
-  if (status === "dnd") {
-    return false;
-  }
-  const global = findSetting(settings, "global", null);
-  if (isMuted(global, now)) {
-    return false;
-  }
-  if (context.kind === "dm") {
-    return global === null || global.level !== "nothing";
-  }
-  const guild = context.guildId === null ? null : findSetting(settings, "guild", context.guildId);
-  const channel = findSetting(settings, "channel", context.channelId);
-  if (isMuted(guild, now) || isMuted(channel, now)) {
-    return false;
-  }
-  const decisive = channel ?? guild ?? global;
-  const level = decisive?.level ?? DEFAULT_LEVEL;
-  const suppress = decisive?.suppress_everyone ?? false;
-  if (level === "nothing") {
-    return false;
-  }
-  if (level === "all") {
-    return true;
-  }
-  return context.personal || context.role || (context.everyone && !suppress);
 }
 
 export function applyPatch(settings: UserSettings, patch: UserSettingsPatch): UserSettings {
@@ -323,6 +267,7 @@ export function sameSettings(left: UserSettings, right: UserSettings): boolean {
       value.accent_color ?? null,
       value.dm_privacy,
       value.friend_request_privacy,
+      value.dnd_allow_close_friends !== false,
     ]);
   return (
     ui(left.ui) === ui(right.ui) &&
