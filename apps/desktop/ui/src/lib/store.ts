@@ -210,6 +210,9 @@ import type {
   VoiceTransport,
 } from "./webrtc";
 import type { RelaySession } from "./relay/session";
+import type { NativeShare } from "./desktopCapture";
+import { assembleShareProfile, pickerDefaults } from "./screenPicker";
+import type { ShareChoice, SourceRef } from "./screenPicker";
 import { holdDecision, STREAM_HOLD_MS } from "./streamHold";
 import { SOUND_MAX_SECONDS, builtinBuffer, builtinSound, forgetSound, soundBuffer } from "./soundboard";
 import { playUiSound } from "./uiSounds";
@@ -888,6 +891,7 @@ let speakingMonitor: SpeakingMonitor | null = null;
 let qualityTimer: ReturnType<typeof setInterval> | null = null;
 let voiceRecoveries = 0;
 let screenCapture: MediaStream | null = null;
+let nativeShare: NativeShare | null = null;
 const streamHolds = new Map<string, { since: number; timer: ReturnType<typeof setTimeout> }>();
 const badgeTimers = new Map<Id, ReturnType<typeof setTimeout>>();
 let cameraCapture: MediaStream | null = null;
@@ -1381,6 +1385,7 @@ function resetVoice(): void {
   closeRelay();
   stopStream(screenCapture);
   stopStream(cameraCapture);
+  releaseNativeShare();
   screenCapture = null;
   cameraCapture = null;
   rejoining = false;
@@ -7151,13 +7156,33 @@ async function beginBroadcast(
   return stream;
 }
 
-export async function startScreenShare(profile: ShareProfile): Promise<boolean> {
+export type ScreenShareOptions = { fps?: number; audio?: boolean };
+
+function releaseNativeShare(): void {
+  const share = nativeShare;
+  nativeShare = null;
+  if (share !== null) {
+    void share.stop();
+  }
+}
+
+function rememberShareChoice(profile: ShareProfile, audio: boolean): void {
+  const { audio: prefs } = get(app);
+  if (prefs.shareProfile !== profile || prefs.shareAudio !== audio) {
+    setAudioPrefs({ shareProfile: profile, shareAudio: audio });
+  }
+}
+
+export async function startScreenShare(profile: ShareProfile, options: ScreenShareOptions = {}): Promise<boolean> {
   if (get(app).screenSharing) {
     return true;
   }
   app.update((state) => ({ ...state, shareProfile: profile }));
-  const withAudio = get(app).audio.shareAudio;
-  const stream = await beginBroadcast("screen", () => captureScreen(profile, withAudio), profile);
+  const withAudio = options.audio ?? get(app).audio.shareAudio;
+  if (options.audio !== undefined) {
+    rememberShareChoice(profile, withAudio);
+  }
+  const stream = await beginBroadcast("screen", () => captureScreen(profile, withAudio, options.fps), profile);
   if (stream === null) {
     return false;
   }
@@ -7165,6 +7190,38 @@ export async function startScreenShare(profile: ShareProfile): Promise<boolean> 
   for (const track of stream.getVideoTracks()) {
     track.addEventListener("ended", () => void endScreenShare(true), { once: true });
   }
+  await adoptScreenStream(stream);
+  return true;
+}
+
+export async function startNativeScreenShare(choice: ShareChoice, source: SourceRef): Promise<boolean> {
+  if (get(app).screenSharing) {
+    return true;
+  }
+  app.update((state) => ({ ...state, shareProfile: choice.profile }));
+  rememberShareChoice(choice.profile, choice.audio);
+  const opened: { share: NativeShare | null } = { share: null };
+  const stream = await beginBroadcast(
+    "screen",
+    async () => {
+      const module = await import("./desktopCapture");
+      const share = await module.startNativeShare(choice, source, () => void endScreenShare(true));
+      opened.share = share;
+      return share.stream;
+    },
+    choice.profile,
+  );
+  if (stream === null) {
+    await opened.share?.stop();
+    return false;
+  }
+  nativeShare = opened.share;
+  screenCapture = stream;
+  await adoptScreenStream(stream);
+  return true;
+}
+
+async function adoptScreenStream(stream: MediaStream): Promise<void> {
   const sound = stream.getAudioTracks()[0] ?? null;
   if (sound !== null && voiceConnection !== null) {
     await publishScreenAudio(voiceConnection, sound).catch(() => false);
@@ -7175,12 +7232,13 @@ export async function startScreenShare(profile: ShareProfile): Promise<boolean> 
     screenAudio: sound !== null,
     localVideo: { ...state.localVideo, screen: stream },
   }));
-  return true;
 }
 
 export async function endScreenShare(notify: boolean): Promise<void> {
   const stream = screenCapture;
   screenCapture = null;
+  const share = nativeShare;
+  nativeShare = null;
   const wasSharing = get(app).screenSharing;
   app.update((state) => ({
     ...state,
@@ -7193,6 +7251,9 @@ export async function endScreenShare(notify: boolean): Promise<void> {
     await publishVideo(voiceConnection, "screen", null, get(app).shareProfile).catch(() => false);
   }
   stopStream(stream);
+  if (share !== null) {
+    await share.stop();
+  }
   if (notify && wasSharing && get(app).voice.connected) {
     await api.setVoiceStream({ self_stream: false }).catch(() => undefined);
   }
@@ -7204,7 +7265,12 @@ export async function changeShareProfile(profile: ShareProfile): Promise<void> {
   if (track === null) {
     return;
   }
-  await track.applyConstraints(captureConstraints(profile)).catch(() => undefined);
+  if (nativeShare !== null) {
+    const { resolution, fps } = pickerDefaults(profile);
+    await nativeShare.retarget(assembleShareProfile(resolution, fps, get(app).screenAudio));
+  } else {
+    await track.applyConstraints(captureConstraints(profile)).catch(() => undefined);
+  }
   if (voiceConnection !== null) {
     await publishVideo(voiceConnection, "screen", track, profile).catch(() => false);
   }

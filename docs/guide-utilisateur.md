@@ -136,7 +136,7 @@ Chaque menu ne montre que ce que vous avez le droit de faire. « Rendre muet loc
 
 ## 5. Rôles et permissions
 
-L’éditeur de rôles (section « Rôles » des paramètres du serveur depuis J16) liste les rôles, dont le rôle de base de tous les membres (badge « base »), dont seules les permissions se règlent. « + Nouveau rôle » : « Nom », « Couleur », « Position hiérarchique », « Afficher les membres de ce rôle séparément », puis les cases de « Permissions » et « Membres ayant ce rôle » pour l’attribuer. Il faut « Gérer le serveur ». On ne gère que les rôles et les membres placés sous son propre rôle le plus haut ; le propriétaire échappe à cette règle.
+L’éditeur de rôles (section « Rôles » des paramètres du serveur depuis J16) liste les rôles, dont le rôle de base de tous les membres (badge « base »), dont seules les permissions se règlent. « + Nouveau rôle » : « Nom », « Couleur » (vingt pastilles, la pastille grise « Couleur par défaut », qui laisse le pseudo sans couleur, et le sélecteur de couleur personnalisée ; depuis J21, la couleur choisie est bien enregistrée, le noir compris), « Position hiérarchique », « Afficher les membres de ce rôle séparément », puis les cases de « Permissions » et « Membres ayant ce rôle » pour l’attribuer. Il faut « Gérer le serveur ». On ne gère que les rôles et les membres placés sous son propre rôle le plus haut ; le propriétaire échappe à cette règle.
 
 Permissions disponibles : « Administrateur », « Gérer le serveur », « Gérer les salons », « Gérer les messages », « Expulser des membres », « Bannir des membres », « Exclure temporairement », « Voir le journal d’audit », « Voir les salons », « Envoyer des messages », « Joindre des fichiers », « Ajouter des réactions », « Mentionner @everyone et @here », « Se connecter en vocal », « Parler », « Partager son écran », « Rendre muet », « Mettre en sourdine », « Déplacer des membres ».
 
@@ -307,11 +307,13 @@ Paramètres utilisateur, « Voix & Vidéo », profil « Personnalisés » : l’
 
 ### Diffuser
 
-Dans un salon vocal, le dock porte « Partager l’écran » (le navigateur demande quel écran ou quelle fenêtre) et « Activer la caméra » ; « Arrêter le partage » et « Couper la caméra » les arrêtent. Un aperçu de ce que vous diffusez s’affiche dans le dock (« Votre écran », « Votre caméra ») ; vous ne vous voyez jamais dans la scène.
+Dans un salon vocal, le dock porte « Partager l’écran » et « Activer la caméra » ; « Arrêter le partage » et « Couper la caméra » les arrêtent. Un aperçu de ce que vous diffusez s’affiche dans le dock (« Votre écran », « Votre caméra ») ; vous ne vous voyez jamais dans la scène.
 
 La « Qualité d’envoi », dans les détails de la connexion du dock, vaut « 720p · 30 i/s » ou « 1080p · 30 i/s (jusqu’à 6 Mbit/s) ». Par le relais SFU, l’image part en plusieurs couches de qualité. Quand votre vidéo passe par le relais WebSocket du serveur (salon en pair-à-pair, ou vous-même en « Relais serveur »), une seule qualité est envoyée, en VP8, environ 15 images par seconde, 1280 × 720 au plus pour l’écran et 640 × 480 pour la caméra : les choix deviennent « Capture en 720p » et « Capture en 1080p », et une note le rappelle.
 
 Il faut la permission « Partager son écran » ; sans elle : « Vous n’avez pas la permission de diffuser de la vidéo dans ce salon. » Tant qu’aucune voie vidéo n’est prête : « La vidéo n’est pas disponible sur cette connexion pour l’instant. » Le son de l’ordinateur n’est pas partagé, et le 1080p à 60 i/s n’existe pas.
+
+**Fenêtre de partage (J21).** « Partager l’écran » ouvre la fenêtre « Partage d’écran ». En bas, « Résolution » (720p, 1080p, 1440p), « Fluidité » (30 FPS, 60 FPS), l’interrupteur « Partager l’audio » (activé par défaut) et « Passer en direct » ; vos derniers choix sont retenus. Dans un navigateur, « Passer en direct » ouvre ensuite le sélecteur du navigateur (onglet, fenêtre ou écran). Dans l’application de bureau Windows, la fenêtre liste elle-même les onglets « Applications » et « Écrans » avec leurs aperçus (« Actualiser les aperçus » les reprend) : cliquez sur une vignette (bordure colorée), puis « Passer en direct », ou double-cliquez. Le son partagé est celui de l’application choisie, ou, pour un écran, tout le son de l’ordinateur sauf celui de rcord. « Utiliser le sélecteur système » reprend le sélecteur de WebView2 en secours. Fermer la fenêtre de l’application arrête le partage ; l’appel continue depuis la zone de notification.
 
 ### Regarder : la scène
 
@@ -349,6 +351,8 @@ Les actions s’affichent selon vos permissions et la hiérarchie des rôles ; l
 - Réglages du serveur : « Bannissements » (liste et levée), « Journal d’audit » (qui a fait quoi, filtrable par action et par auteur, mis à jour en direct), « Signalements » (statut des signalements reçus ; aucun avertissement en direct, l’onglet se relit).
 
 ## 14. Apparence et accessibilité
+
+Dans un salon, l’icône « Masquer la liste des membres », à droite de « Messages épinglés », replie la colonne des membres ; « Afficher la liste des membres » la rouvre. Le choix est retenu sur cet appareil (sauf sur un téléphone, où la liste reste un tiroir).
 
 Paramètres utilisateur, section « Apparence » : thème « Sombre » ou « Clair », « Taille du texte » 90, 100, 110 ou 125 %. Le choix s’applique aussitôt et suit le compte sur toutes ses sessions. Les deux thèmes visent un contraste d’au moins 4,5:1 ; toutes les fenêtres se ferment par Échap et gardent le focus au clavier ; les nouveaux messages sont annoncés aux lecteurs d’écran. L’interface a été mesurée dans Chrome sans interface, jamais avec un vrai lecteur d’écran.
 
@@ -397,7 +401,7 @@ L’installateur embarque l’amorceur de WebView2, le moteur web de Microsoft. 
 
 Pour désinstaller : « Paramètres », « Applications installées », rcord, « Désinstaller » (ou `%LOCALAPPDATA%\rcord\uninstall.exe`). La désinstallation retire les raccourcis et le démarrage avec Windows ; la case « Supprimer les données de l’application » efface aussi la session et les réglages gardés sur le poste.
 
-Au premier appel, WebView2 peut demander l’autorisation d’utiliser le micro (puis la caméra) : acceptez. « Partager l’écran » ouvre le sélecteur d’écran ou de fenêtre de WebView2. Un lien dans un message s’ouvre dans votre navigateur habituel ; la fenêtre de rcord ne le suit jamais.
+Au premier appel, WebView2 peut demander l’autorisation d’utiliser le micro (puis la caméra) : acceptez. « Partager l’écran » ouvre la fenêtre de partage de rcord (section 11), qui capture elle-même l’écran ou la fenêtre choisis, sans rien injecter dans les autres programmes (jeux et anticheats compris) ; « Utiliser le sélecteur système » y reprend le sélecteur de WebView2. Un lien dans un message s’ouvre dans votre navigateur habituel ; la fenêtre de rcord ne le suit jamais.
 
 `rcord.exe` seul marche aussi sans installation (WebView2 requis). Windows n’affiche les notifications de rcord de façon fiable qu’une fois l’application installée, car elles s’appuient sur le raccourci du menu Démarrer.
 

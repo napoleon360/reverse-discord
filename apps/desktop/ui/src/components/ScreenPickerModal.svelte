@@ -1,0 +1,493 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { focusTrap } from "../lib/a11y";
+  import {
+    PICKER_FPS,
+    PICKER_RESOLUTIONS,
+    PICKER_TABS,
+    assembleShareProfile,
+    fpsLabel,
+    initialTab,
+    keptSelection,
+    pickerCards,
+    pickerDefaults,
+    sameSource,
+  } from "../lib/screenPicker";
+  import type { CaptureSources, PickerFps, PickerResolution, PickerTab, SourceRef } from "../lib/screenPicker";
+  import { app, startNativeScreenShare, startScreenShare } from "../lib/store";
+  import Icon from "./Icon.svelte";
+
+  type Props = { mode: "native" | "web"; onclose: () => void };
+
+  let { mode, onclose }: Props = $props();
+
+  const defaults = pickerDefaults($app.shareProfile);
+
+  let resolution = $state<PickerResolution>(defaults.resolution);
+  let fps = $state<PickerFps>(defaults.fps);
+  let audio = $state($app.audio.shareAudio);
+  let tab = $state<PickerTab>("applications");
+  let sources = $state<CaptureSources>({ screens: [], windows: [] });
+  let selection = $state<SourceRef | null>(null);
+  let loading = $state(false);
+  let failure = $state<string | null>(null);
+  let starting = $state(false);
+  let primaryButton = $state<HTMLButtonElement | null>(null);
+
+  const native = $derived(mode === "native");
+  const cards = $derived(pickerCards(sources, tab));
+  const choice = $derived(assembleShareProfile(resolution, fps, audio));
+  const counts = $derived({ applications: sources.windows.length, screens: sources.screens.length });
+  const canStart = $derived(!starting && (!native || selection !== null));
+
+  async function refresh(first: boolean): Promise<void> {
+    if (!native || loading) {
+      return;
+    }
+    loading = true;
+    failure = null;
+    try {
+      const module = await import("../lib/desktopCapture");
+      const listed = await module.listCaptureSources();
+      sources = listed;
+      if (first) {
+        tab = initialTab(listed);
+      }
+      selection = keptSelection(listed, tab, selection);
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    } finally {
+      loading = false;
+    }
+  }
+
+  function pickTab(next: PickerTab): void {
+    tab = next;
+    if (selection === null || (selection.kind === "screen") !== (next === "screens")) {
+      selection = keptSelection(sources, next, null);
+    }
+  }
+
+  function pick(source: SourceRef): void {
+    selection = source;
+  }
+
+  async function goLive(): Promise<void> {
+    if (!canStart) {
+      return;
+    }
+    starting = true;
+    failure = null;
+    const started =
+      native && selection !== null
+        ? await startNativeScreenShare(choice, selection)
+        : await startScreenShare(choice.profile, { fps: choice.fps, audio: choice.audio });
+    starting = false;
+    if (started) {
+      onclose();
+    } else {
+      failure = $app.error ?? "Le partage n'a pas pu démarrer.";
+    }
+  }
+
+  async function systemPicker(): Promise<void> {
+    if (starting) {
+      return;
+    }
+    starting = true;
+    const started = await startScreenShare(choice.profile, { fps: choice.fps, audio: choice.audio });
+    starting = false;
+    if (started) {
+      onclose();
+    }
+  }
+
+  function onKey(event: KeyboardEvent): void {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      onclose();
+    }
+  }
+
+  onMount(() => {
+    void refresh(true);
+  });
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+<div class="ui-overlay">
+  <button type="button" class="ui-backdrop" tabindex="-1" aria-label="Fermer le partage d'écran" onclick={onclose}></button>
+  <div
+    class="ui-dialog picker"
+    class:native
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="screen-picker-title"
+    data-testid="screen-picker"
+    data-mode={mode}
+    use:focusTrap={{ initial: () => primaryButton }}
+  >
+    <header class="ui-dialog-head">
+      <span class="ui-dialog-mark" aria-hidden="true"><Icon name="screen-share" size={20} /></span>
+      <div class="ui-dialog-titles">
+        <h2 class="ui-dialog-title" id="screen-picker-title">Partage d'écran</h2>
+        <p class="ui-dialog-subtitle">
+          {native ? "Choisissez une application ou un écran à diffuser" : "Réglez la qualité, puis choisissez quoi partager"}
+        </p>
+      </div>
+      <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" data-testid="screen-picker-close" onclick={onclose}>
+        <Icon name="close" size={18} />
+      </button>
+    </header>
+
+    {#if native}
+      <div class="bar">
+        <div class="ui-tabs tabs" role="tablist" aria-label="Sources de partage">
+          {#each PICKER_TABS as entry (entry.id)}
+            <button
+              type="button"
+              class="ui-tab"
+              role="tab"
+              aria-selected={tab === entry.id}
+              data-testid={`screen-picker-tab-${entry.id}`}
+              onclick={() => pickTab(entry.id)}
+            >
+              <Icon name={entry.id === "screens" ? "screen" : "layout"} size={15} />
+              {entry.label}
+              <span class="count">{counts[entry.id]}</span>
+            </button>
+          {/each}
+        </div>
+        <button
+          type="button"
+          class="button-quiet refresh"
+          disabled={loading}
+          data-testid="screen-picker-refresh"
+          onclick={() => void refresh(false)}
+        >
+          <Icon name="refresh" size={15} />
+          Actualiser les aperçus
+        </button>
+      </div>
+      <div class="grid" role="listbox" aria-label={tab === "screens" ? "Écrans" : "Applications"} aria-busy={loading} data-testid="screen-picker-grid">
+        {#each cards as card (`${card.kind}:${card.id}`)}
+          {@const chosen = sameSource(selection, { kind: card.kind, id: card.id })}
+          <button
+            type="button"
+            class="card"
+            class:chosen
+            role="option"
+            aria-selected={chosen}
+            data-testid="screen-picker-card"
+            data-source-kind={card.kind}
+            data-source-id={card.id}
+            onclick={() => pick({ kind: card.kind, id: card.id })}
+            ondblclick={() => {
+              pick({ kind: card.kind, id: card.id });
+              void goLive();
+            }}
+          >
+            <span class="thumb">
+              {#if card.thumbnail}
+                <img src={card.thumbnail} alt="" draggable="false" />
+              {:else}
+                <Icon name={card.kind === "screen" ? "screen" : "layout"} size={32} />
+              {/if}
+            </span>
+            <span class="title" title={card.title}>{card.title}</span>
+            <span class="detail">{card.detail}</span>
+          </button>
+        {:else}
+          <p class="ui-empty empty">
+            {loading
+              ? "Recherche des sources…"
+              : tab === "screens"
+                ? "Aucun écran détecté."
+                : "Aucune application à partager pour l'instant."}
+          </p>
+        {/each}
+      </div>
+    {:else}
+      <div class="ui-dialog-body web">
+        <p>
+          Après « Passer en direct », votre navigateur vous demandera quel onglet, quelle fenêtre ou quel écran
+          partager.
+        </p>
+      </div>
+    {/if}
+
+    {#if failure}
+      <p class="ui-alert danger alert" role="alert" data-testid="screen-picker-error">{failure}</p>
+    {/if}
+
+    <footer class="ui-dialog-foot settings">
+      <div class="group" role="radiogroup" aria-label="Résolution">
+        <span class="label">Résolution</span>
+        <div class="segments">
+          {#each PICKER_RESOLUTIONS as entry (entry)}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={resolution === entry}
+              data-testid={`screen-picker-resolution-${entry}`}
+              onclick={() => (resolution = entry)}
+            >
+              {entry}
+            </button>
+          {/each}
+        </div>
+      </div>
+      <div class="group" role="radiogroup" aria-label="Fluidité">
+        <span class="label">Fluidité</span>
+        <div class="segments">
+          {#each PICKER_FPS as entry (entry)}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={fps === entry}
+              data-testid={`screen-picker-fps-${entry}`}
+              onclick={() => (fps = entry)}
+            >
+              {fpsLabel(entry)}
+            </button>
+          {/each}
+        </div>
+      </div>
+      <label class="switch">
+        <input type="checkbox" role="switch" bind:checked={audio} data-testid="screen-picker-audio" />
+        <span>Partager l'audio</span>
+      </label>
+      <span class="spacer"></span>
+      {#if native}
+        <button type="button" class="button-quiet" disabled={starting} data-testid="screen-picker-system" onclick={() => void systemPicker()}>
+          Utiliser le sélecteur système
+        </button>
+      {/if}
+      <button
+        type="button"
+        class="button-primary"
+        disabled={!canStart}
+        data-testid="screen-picker-go-live"
+        bind:this={primaryButton}
+        onclick={() => void goLive()}
+      >
+        <Icon name="radio" size={16} />
+        {starting ? "Démarrage…" : "Passer en direct"}
+      </button>
+    </footer>
+  </div>
+</div>
+
+<style>
+  .picker {
+    width: min(560px, 100%);
+  }
+  .picker.native {
+    width: min(920px, 100%);
+    height: min(720px, 100%);
+  }
+  .bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-right: 14px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .tabs {
+    border-bottom: 0;
+  }
+  .count {
+    min-width: 1.25rem;
+    padding: 0 6px;
+    border-radius: var(--radius-pill);
+    background-color: var(--bg-selected);
+    color: var(--text-muted);
+    font-size: 0.6875rem;
+    line-height: 1.25rem;
+  }
+  .refresh {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .grid {
+    display: grid;
+    flex: 1;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    grid-auto-rows: min-content;
+    align-content: start;
+    gap: 14px;
+    min-height: 0;
+    padding: 16px 18px;
+    overflow-y: auto;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    padding: 8px;
+    border: 2px solid transparent;
+    border-radius: var(--radius-lg);
+    background-color: var(--bg-hover);
+    color: var(--text-normal);
+    text-align: left;
+    cursor: pointer;
+    transition:
+      border-color var(--transition),
+      background-color var(--transition);
+  }
+  .card:hover {
+    background-color: var(--bg-selected);
+  }
+  .card.chosen {
+    border-color: var(--accent);
+    background-color: var(--bg-accent-soft);
+  }
+  .thumb {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+    background-color: var(--surface-inset);
+    color: var(--text-muted);
+  }
+  .thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .title {
+    overflow: hidden;
+    color: var(--text-strong);
+    font-size: 0.875rem;
+    font-weight: 600;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .detail {
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .empty {
+    grid-column: 1 / -1;
+  }
+  .web p {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+  .alert {
+    margin: 0 18px 12px;
+  }
+  .settings {
+    justify-content: flex-start;
+    gap: 14px;
+  }
+  .group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .label {
+    color: var(--text-muted);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .segments {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-hover);
+  }
+  .segments button {
+    padding: 5px 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background-color: transparent;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .segments button[aria-checked="true"] {
+    background-color: var(--accent);
+    color: var(--text-on-accent);
+  }
+  .switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    align-self: flex-end;
+    padding-bottom: 4px;
+    color: var(--text-normal);
+    font-size: 0.875rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .switch input {
+    position: relative;
+    flex: none;
+    width: 2.5rem;
+    height: 1.375rem;
+    margin: 0;
+    border-radius: var(--radius-pill);
+    background-color: var(--bg-selected-strong);
+    appearance: none;
+    cursor: pointer;
+    transition: background-color var(--transition);
+  }
+  .switch input::after {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 1rem;
+    height: 1rem;
+    border-radius: 50%;
+    background-color: var(--text-strong);
+    content: "";
+    transition: transform var(--transition);
+  }
+  .switch input:checked {
+    background-color: var(--emerald);
+  }
+  .switch input:checked::after {
+    transform: translateX(1.125rem);
+  }
+  .spacer {
+    flex: 1;
+  }
+  .settings .button-primary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    align-self: flex-end;
+  }
+  .settings .button-quiet {
+    align-self: flex-end;
+  }
+  @media (max-width: 767px) {
+    .bar {
+      flex-direction: column;
+      align-items: stretch;
+      padding: 0 0 8px;
+    }
+    .refresh {
+      margin: 0 14px;
+    }
+    .grid {
+      grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    }
+  }
+</style>

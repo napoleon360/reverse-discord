@@ -15,6 +15,10 @@ export const eventsModal = writable<EventsView | null>(null);
 
 export const groupModal = writable<Id | null>(null);
 
+export type ScreenPickerMode = "native" | "web";
+
+export const screenPicker = writable<ScreenPickerMode | null>(null);
+
 export const eventCounts = writable<Record<Id, number>>({});
 
 export function onDispatch(listener: Listener): () => void {

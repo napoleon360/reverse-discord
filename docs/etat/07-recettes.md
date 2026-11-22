@@ -140,3 +140,12 @@ Groupes, recherche, fils et événements de J20 :
 - Un filtre de recherche s’ajoute dans `SearchFilters` (`rcord-proto`), `Narrowing` (`repos/search.rs` : clause et valeur liée dans le même ordre) et `searchTokens.ts` (jeton, suggestions, `filtersOf`), avec son cas dans `j20_tests.rs` et `tests/j20.test.ts`.
 - Le statut d’un événement de serveur se calcule (`GuildEventStatus::at`, `eventStatus` côté interface) : ne jamais se fier au statut stocké seul.
 - Un test qui rejoue une ancienne migration et lit ensuite par les requêtes du dépôt doit ajouter les colonnes apparues depuis (`LATER_COLUMNS` dans `database_tests.rs`) ; chaque nouvelle migration décale les attentes de version et les noms `pre-migration-…-to-00NN-` des tests de migration.
+
+Capture native de J21 :
+
+- Tout le code de capture vit sous `cfg(all(windows, feature = "desktop-gui"))` dans `desktop/capture` ; une fonctionnalité de `windows` nouvelle se cherche dans les sources de la crate (`~/.cargo/registry/src/*/windows-0.62.2`), jamais au jugé ; toute dépendance ajoutée doit déjà figurer dans `Cargo.lock`.
+- Les commandes Tauri de capture sont `async` et passent par `spawn_blocking` : aucun appel GDI, WASAPI ni `join` sur le fil principal.
+- Chaque attente bloquante (accept, lecture du guetteur, WASAPI, sommeil de la boucle vidéo) a un délai ou passe par `Link::sleep`, qui se réveille à l’arrêt : `Session::stop` doit rendre la main en moins de 3 s, les tests le vérifient.
+- Un `PROPVARIANT` qui pointe vers une mémoire qui n’est pas à lui s’enveloppe dans `ManuallyDrop` (sa destruction appelle `PropVariantClear`).
+- Tests de capture : `cargo test -p rcord-desktop --features desktop-gui -- --test-threads=1` (écran principal et son réels).
+- Scénario du mode simulé : `__TAURI_INTERNALS__` factice (`invoke`, `transformCallback`, `unregisterCallback`) et `__TAURI_EVENT_PLUGIN_INTERNALS__` injectés par `evaluateOnNewDocument`, faux serveur WebSocket dans Node, `setBypassCSP` sur cette seule page. Vrai `rcord.exe` : `WEBVIEW2_USER_DATA_FOLDER` vers un dossier du `target\` (vérifier le profil vierge avant toute écriture), `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9333 …"`, `taskkill /T /F /PID` dans le `finally`.

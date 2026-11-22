@@ -762,6 +762,44 @@ mod tests {
     }
 
     #[test]
+    fn a_colour_change_is_kept_cleared_and_announced_with_the_role() {
+        let created = merged_role(
+            RoleId::from_u64(7),
+            GUILD,
+            None,
+            RoleSpec {
+                name: Some("Vert".into()),
+                color: Some(0x0022_CC55),
+                ..RoleSpec::default()
+            },
+        )
+        .expect("coloured role");
+        assert_eq!(created.color, 0x0022_CC55);
+        let darkest = RoleSpec {
+            color: Some(1),
+            ..RoleSpec::default()
+        };
+        let recoloured =
+            merged_role(created.id, GUILD, Some(&created), darkest).expect("near black");
+        assert_eq!(recoloured.color, 1);
+        assert_eq!(recoloured.name, "Vert");
+        let cleared = merged_role(
+            created.id,
+            GUILD,
+            Some(&recoloured),
+            RoleSpec {
+                color: Some(0),
+                ..RoleSpec::default()
+            },
+        )
+        .expect("default colour");
+        assert_eq!(cleared.color, 0);
+        let announced = GatewayEvent::payload(&recoloured);
+        assert_eq!(announced["color"], 1);
+        assert_eq!(announced["name"], "Vert");
+    }
+
+    #[test]
     fn managers_only_touch_roles_below_their_own_and_grant_what_they_hold() {
         let authority = manager(5);
         assert!(authority

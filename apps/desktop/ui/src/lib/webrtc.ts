@@ -488,12 +488,13 @@ function preferVideo(transceiver: RTCRtpTransceiver): void {
   }
 }
 
-export function captureConstraints(profile: ShareProfile): MediaTrackConstraints {
-  const { width, height, fps } = PROFILES[profile];
+export function captureConstraints(profile: ShareProfile, fps: number = PROFILES[profile].fps): MediaTrackConstraints {
+  const { width, height } = PROFILES[profile];
+  const rate = Math.min(Math.max(Math.round(fps), 1), PROFILES[profile].fps);
   return {
     width: { ideal: width },
     height: { ideal: height },
-    frameRate: { ideal: fps, max: fps },
+    frameRate: { ideal: rate, max: rate },
   };
 }
 
@@ -2016,17 +2017,21 @@ export function leaveVoice(connection: VoiceConnection): void {
   }
 }
 
-export async function captureScreen(profile: ShareProfile, withAudio: boolean = true): Promise<MediaStream> {
+export async function captureScreen(
+  profile: ShareProfile,
+  withAudio: boolean = true,
+  fps: number = profileFrameRate(profile),
+): Promise<MediaStream> {
   const devices = mediaDevices();
   if (devices === null || typeof devices.getDisplayMedia !== "function") {
     throw new Error("Le partage d'écran n'est pas disponible dans cet environnement");
   }
   const stream = await devices.getDisplayMedia({
-    video: captureConstraints(profile),
+    video: captureConstraints(profile, fps),
     audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
   });
   for (const track of stream.getVideoTracks()) {
-    track.contentHint = profileFrameRate(profile) > 30 ? "motion" : "detail";
+    track.contentHint = fps > 30 ? "motion" : "detail";
   }
   for (const track of stream.getAudioTracks()) {
     track.contentHint = "music";

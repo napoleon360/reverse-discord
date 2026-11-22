@@ -5,10 +5,12 @@
   import {
     MANAGE_GUILD,
     PERMISSION_FLAGS,
+    ROLE_SWATCHES,
     colorToHex,
     grants,
-    hexToColor,
+    pickedRoleColor,
     roleColor,
+    roleColorHex,
     withFlag,
   } from "../lib/permissions";
   import {
@@ -25,7 +27,7 @@
 
   type Draft = {
     name: string;
-    colorHex: string;
+    color: number;
     hoist: boolean;
     mentionable: boolean;
     position: number;
@@ -33,7 +35,6 @@
   };
 
   const NEW_ROLE = "new";
-  const DEFAULT_COLOR = "#99aab5";
   const POSITION_MAX = 1000;
   const EVERYONE_LABEL = "Tout le monde";
 
@@ -44,6 +45,7 @@
   let busy = $state(false);
   let confirmingDelete = $state(false);
   let notice = $state<string | null>(null);
+  let colorField = $state<HTMLInputElement | null>(null);
 
   const canManage = $derived(grants(guildPermissions($app), MANAGE_GUILD));
   const guild = $derived($app.guilds.find((entry) => entry.id === $app.activeGuildId) ?? null);
@@ -64,7 +66,7 @@
   function emptyDraft(): Draft {
     return {
       name: "",
-      colorHex: DEFAULT_COLOR,
+      color: 0,
       hoist: false,
       mentionable: true,
       position: 0,
@@ -80,7 +82,7 @@
     selectedId = role.id;
     draft = {
       name: role.name,
-      colorHex: role.color > 0 ? colorToHex(role.color) : DEFAULT_COLOR,
+      color: role.color > 0 ? role.color : 0,
       hoist: role.hoist,
       mentionable: role.mentionable !== false,
       position: role.position,
@@ -102,6 +104,18 @@
     draft.permissions = withFlag(draft.permissions, bit, input.checked);
   }
 
+  function pickColor(event: Event): void {
+    draft.color = pickedRoleColor((event.currentTarget as HTMLInputElement).value);
+  }
+
+  function settledColor(): number {
+    const shown = colorField?.value ?? null;
+    if (shown !== null && shown.toLowerCase() !== roleColorHex(draft.color)) {
+      draft.color = pickedRoleColor(shown);
+    }
+    return draft.color;
+  }
+
   function boundedPosition(): number {
     const position = Number.isFinite(draft.position) ? Math.trunc(draft.position) : 0;
     return Math.min(Math.max(position, 0), POSITION_MAX);
@@ -117,7 +131,7 @@
       ? { permissions: draft.permissions }
       : {
           name,
-          color: hexToColor(draft.colorHex),
+          color: settledColor(),
           hoist: draft.hoist,
           mentionable: draft.mentionable,
           position: boundedPosition(),
@@ -225,13 +239,44 @@
               <input class="ui-field" type="text" bind:value={draft.name} maxlength="64" required />
             </label>
             <div class="inline">
-              <label class="ui-form-label">
-                Couleur
+              <div class="ui-form-label colors">
+                <span id="role-color-label">Couleur</span>
+                <div class="palette" role="group" aria-labelledby="role-color-label">
+                  <button
+                    type="button"
+                    class="swatch-button default"
+                    class:picked={draft.color === 0}
+                    aria-pressed={draft.color === 0}
+                    title="Couleur par défaut"
+                    data-testid="role-color-default"
+                    onclick={() => (draft.color = 0)}
+                  ></button>
+                  {#each ROLE_SWATCHES as swatch (swatch)}
+                    <button
+                      type="button"
+                      class="swatch-button"
+                      class:picked={draft.color === swatch}
+                      style:background={colorToHex(swatch)}
+                      aria-pressed={draft.color === swatch}
+                      title={colorToHex(swatch).toUpperCase()}
+                      data-testid="role-color-swatch"
+                      onclick={() => (draft.color = swatch)}
+                    ></button>
+                  {/each}
+                </div>
                 <span class="color">
-                  <input type="color" bind:value={draft.colorHex} aria-label="Couleur du rôle" />
-                  <code>{draft.colorHex.toUpperCase()}</code>
+                  <input
+                    type="color"
+                    value={roleColorHex(draft.color)}
+                    aria-label="Couleur personnalisée du rôle"
+                    data-testid="role-color-input"
+                    bind:this={colorField}
+                    oninput={pickColor}
+                    onchange={pickColor}
+                  />
+                  <code data-testid="role-color-code">{draft.color === 0 ? "Par défaut" : colorToHex(draft.color).toUpperCase()}</code>
                 </span>
-              </label>
+              </div>
               <label class="ui-form-label">
                 Position hiérarchique
                 <input class="ui-field" type="number" bind:value={draft.position} min="0" max={POSITION_MAX} />
@@ -255,7 +300,7 @@
             </label>
             <p class="preview">
               Aperçu :
-              <strong style:color={draft.colorHex}>{draft.name.trim() || "Nom du rôle"}</strong>
+              <strong style:color={roleColor(draft.color) ?? undefined}>{draft.name.trim() || "Nom du rôle"}</strong>
             </p>
           </fieldset>
 
@@ -451,6 +496,31 @@
     border-radius: 6px;
     background: var(--bg-tertiary);
     color: var(--text-strong);
+  }
+  .colors {
+    grid-column: 1 / -1;
+  }
+  .palette {
+    display: grid;
+    grid-template-columns: repeat(11, 28px);
+    gap: 6px;
+  }
+  .swatch-button {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 2px solid transparent;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+  }
+  .swatch-button.default {
+    grid-row: span 2;
+    height: 62px;
+    background-color: #99aab5;
+  }
+  .swatch-button.picked {
+    border-color: var(--text-strong);
+    box-shadow: 0 0 0 2px var(--surface-main);
   }
   .color {
     display: flex;

@@ -1,3 +1,4 @@
+mod capture;
 mod keymap;
 mod links;
 #[cfg(test)]
@@ -113,6 +114,7 @@ pub fn run() {
                 .build(),
         )
         .manage(shortcuts::Shortcuts::default())
+        .manage(capture::NativeCapture::default())
         .manage(PendingInvite(Mutex::new(launch_invite)))
         .invoke_handler(tauri::generate_handler![
             notify,
@@ -120,7 +122,11 @@ pub fn run() {
             autostart_enabled,
             set_autostart,
             shortcuts::plan_shortcuts,
-            tray::tray_state
+            tray::tray_state,
+            capture::list_capture_sources,
+            capture::start_native_capture,
+            capture::configure_native_capture,
+            capture::stop_native_capture
         ])
         .setup(move |app| {
             let config = app
@@ -150,6 +156,7 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } if window.label() == MAIN_WINDOW => {
                 api.prevent_close();
+                capture::stop_on_close(window.app_handle());
                 window::conceal(window.app_handle());
             }
             WindowEvent::Focused(focused) if window.label() == MAIN_WINDOW => {

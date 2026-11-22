@@ -1,5 +1,7 @@
 <script lang="ts">
   import { dismissable } from "../lib/dismiss";
+  import { screenPicker } from "../lib/panels";
+  import { DESKTOP } from "../lib/platform";
   import { keyLabel } from "../lib/pushToTalk";
   import {
     app,
@@ -8,7 +10,6 @@
     endCamera,
     endScreenShare,
     startCamera,
-    startScreenShare,
     toggleDeafen,
     toggleMute,
     voiceInput,
@@ -36,7 +37,6 @@
 
   let panelOpen = $state(false);
   let soundsOpen = $state(false);
-  let starting = $state(false);
   let switching = $state(false);
   let screenVideo = $state<HTMLVideoElement | undefined>(undefined);
   let cameraVideo = $state<HTMLVideoElement | undefined>(undefined);
@@ -99,13 +99,8 @@
       : "Détails de la voix",
   );
 
-  async function share(): Promise<void> {
-    if (starting) {
-      return;
-    }
-    starting = true;
-    await startScreenShare($app.shareProfile);
-    starting = false;
+  function share(): void {
+    screenPicker.set(DESKTOP ? "native" : "web");
   }
 
   async function toggleCamera(): Promise<void> {
@@ -159,8 +154,8 @@
       aria-pressed={pill ? false : undefined}
       title={streamBlocker ?? "Partager l'écran"}
       data-testid="share-start"
-      disabled={!connected || !allowed || !videoReady || starting}
-      onclick={() => void share()}
+      disabled={!connected || !allowed || !videoReady || $screenPicker !== null}
+      onclick={share}
     >
       <Icon name="screen-share" size={18} />
       <span class="sr-only">Partager l'écran</span>

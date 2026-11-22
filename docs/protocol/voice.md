@@ -237,6 +237,29 @@ Quand un client en mode `sfu` passe par le relais WebSocket, `RelaySession` lanc
 
 Un son se joue depuis le dock : le client prévient le serveur (`POST /voice/soundboard`), qui vérifie l’appel, le micro (403 si muet ou en sourdine) et le son, puis diffuse `VOICE_SOUNDBOARD` à l’audience vocale (badge animé sur l’avatar) ; le son est mélangé dans la piste émise (WebRTC et relais), joué localement et borné à 5 secondes. Les six sons intégrés (`airhorn`, `applause`, `drumroll`, `chime`, `tada`, `sad-trombone`) sont synthétisés par le client ; dans un appel privé seuls eux sont jouables. Sons des serveurs : `rest-api.md`, « Soundboard ».
 
+## Capture native de l’application de bureau (J21)
+
+Dans `rcord.exe` (feature `desktop-gui`, Windows seulement), « Partager l’écran » ne passe plus par `getDisplayMedia` : l’interface ouvre sa propre fenêtre de sélection et la capture est faite par le processus de bureau, sans aucune injection dans un autre processus. Rien ne change pour le serveur ni pour le SFU : la piste obtenue est publiée exactement comme une piste de `getDisplayMedia` (profil `ShareProfile`, son de l’écran en piste `audio`).
+
+Commandes Tauri (code dans `apps/desktop/src-tauri/src/desktop/capture.rs`) :
+
+| Commande | Arguments | Réponse |
+| --- | --- | --- |
+| `list_capture_sources` | aucun | `{ screens: [{ id, name, width, height, primary, thumbnail_data_url }], windows: [{ id, title, app_name, width, height, minimized, thumbnail_data_url }] }` |
+| `start_native_capture` | `sourceKind` (`screen` ou `window`), `sourceId`, `width`, `height`, `fps` (1 à 60), `captureAudio` | `{ port, token, path, source_kind, source_id, width, height, fps, audio }`, `audio` valant `null` ou `{ sample_rate, channels, mode }` |
+| `configure_native_capture` | `width`, `height`, `fps` | `true` si une capture tourne |
+| `stop_native_capture` | aucun | `true` si une capture a été arrêtée |
+
+- Écrans : `id` est le nom du périphérique (`\\.\DISPLAY1`), `name` vaut « Écran N (L×H) », l’écran principal en premier. Fenêtres : `id` est le `HWND` en décimal ; sont écartées les fenêtres invisibles, masquées par DWM (`DWMWA_CLOAKED`), sans titre, de taille nulle, outils, possédées ou non activables (sauf `WS_EX_APPWINDOW`), celles du bureau et de la barre des tâches, et toutes celles du processus de rcord. Vignettes JPEG d’au plus 320×180 en URL `data:` ; une fenêtre réduite ou qui ne répond plus est représentée par son icône.
+- Vidéo : GDI cadencé (`BitBlt` ou `StretchBlt` en `HALFTONE` depuis l’écran, `PrintWindow` avec `PW_RENDERFULLCONTENT` pour une fenêtre, découpée à `DWMWA_EXTENDED_FRAME_BOUNDS`), curseur dessiné, image réduite pour tenir dans `width`×`height` sans jamais l’agrandir, côtés pairs.
+- Son : WASAPI en bouclage à 48 kHz stéréo. Fenêtre : capture par processus (arbre du processus de la fenêtre, Windows 10 build 20348 et suivants), `mode` = `application`. Écran : tout le son du système sauf l’arbre du processus de rcord (le son de l’appel n’est pas renvoyé aux spectateurs), `mode` = `system_without_rcord`. Repli sur le bouclage du périphérique de sortie par défaut, `mode` = `system` (le son de l’appel y est inclus).
+- Transport vers la page : WebSocket sur `127.0.0.1`, port éphémère, chemin `path` (`/capture`) et paramètre `token` (256 bits aléatoires de `BCryptGenRandom`, comparés en temps constant). Une seule connexion admise : le port se ferme dès la première poignée de main valide ; 403 sinon, et la capture s’arrête après 16 refus ou 20 s sans client. Messages binaires du serveur seulement, en-tête de 16 octets, entiers en petit-boutiste :
+  - octet 0 = 1 (vidéo), octet 1 = 1 (I420), largeur et hauteur en `u16` aux octets 2 et 4, horodatage en microsecondes en `u64` à l’octet 8, puis les plans Y, U et V (BT.709, plage limitée) ;
+  - octet 0 = 2 (son), octet 1 = nombre de canaux (2), fréquence en `u32` à l’octet 4, horodatage en `u64` à l’octet 8, puis les échantillons `f32` entrelacés.
+- Une seule image en attente (la plus récente remplace celle qui n’est pas partie) et au plus 48 paquets de son en file : rien ne s’accumule si la page ne suit pas. Un ping toutes les 500 ms sans image ; écriture limitée à 3 s.
+- Arrêt : `stop_native_capture`, la fermeture de la fenêtre de l’application (qui passe dans la zone de notification ; l’appel continue), la fermeture du socket par la page, la disparition de la fenêtre capturée ou une erreur d’écriture arrêtent tous les fils (vidéo, son, socket) et ferment le port ; `start_native_capture` arrête d’abord une capture en cours.
+- Côté page (`apps/desktop/ui/src/lib/desktopCapture.ts`, chargé à la demande) : `MediaStreamTrackGenerator` et `VideoFrame` (repli sur `<canvas>.captureStream`), `AudioWorklet` vers `MediaStreamAudioDestinationNode` avec un retard plafonné à 200 ms. La CSP de la fenêtre admet déjà `ws://127.0.0.1:*`.
+
 ## Changements de protocole du jalon J3
 
 1. Le SFU parle WebRTC (ICE-lite, DTLS-SRTP). Le protocole UDP en clair (paquets `JOIN`, `LEAVE`, `MUTE`, `PING`, RTP non chiffré, feedback TWCC lu par le SFU) est supprimé.
@@ -268,3 +291,9 @@ Un son se joue depuis le dock : le client prévient le serveur (`POST /voice/sou
 3. Relais : trame de type 4 (son de l’écran) ; les demandes `watch` survivent au départ de l’émetteur.
 4. Nouvelles routes `POST /voice/token` et `POST /voice/soundboard`, routes des sons de serveur ; nouvel événement `VOICE_SOUNDBOARD` ; nouveaux types d’audit `sound_create` et `sound_delete`.
 5. Canal de contrôle : `STATUS` gagne `screen_audio_frames_in`, `screen_audio_frames_out`, et `track` et `profile` dans `publishing` et `watching`.
+
+## Changements de protocole du jalon J21
+
+1. Aucun changement du protocole entre clients, serveur et SFU.
+2. Application de bureau : commandes Tauri `list_capture_sources`, `start_native_capture`, `configure_native_capture`, `stop_native_capture` et flux local décrits dans « Capture native de l’application de bureau (J21) ».
+3. Interface : 1440p à 30 i/s est publié sous le profil `1440p60` (mêmes débits plafonds), la capture étant cadencée à 30 i/s.

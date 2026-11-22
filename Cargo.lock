@@ -4604,7 +4604,9 @@ dependencies = [
 name = "rcord-desktop"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "global-hotkey",
+ "image",
  "rcord-client-core",
  "rcord-proto",
  "serde",
@@ -4617,6 +4619,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tokio",
  "tracing",
+ "tungstenite 0.26.2",
  "webview2-com",
  "windows",
  "windows-core",

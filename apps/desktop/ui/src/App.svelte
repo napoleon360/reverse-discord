@@ -5,7 +5,8 @@
   import type { ChannelKind, Id, Message, SearchSort } from "./lib/api";
   import { closeContextMenu, contextMenu, uiIntent } from "./lib/contextMenu";
   import { closeLightbox, lightbox } from "./lib/lightbox";
-  import { closePanels, eventsModal, groupModal, threadPanel } from "./lib/panels";
+  import { closePanels, eventsModal, groupModal, screenPicker, threadPanel } from "./lib/panels";
+  import { readMemberListHidden, storeMemberListHidden } from "./lib/layoutPrefs";
   import {
     app,
     clearError,
@@ -81,6 +82,7 @@
   let mobile = $state(window.matchMedia(MOBILE_QUERY).matches);
   let navOpen = $state(false);
   let membersOpen = $state(false);
+  let membersHidden = $state(readMemberListHidden(window.localStorage));
   let navToggle = $state<HTMLButtonElement | null>(null);
   let membersToggle = $state<HTMLButtonElement | null>(null);
   let dockHeight = $state(0);
@@ -348,6 +350,11 @@
     void openChannelLink(message.channel_id).then(() => threadPanel.set(target));
   }
 
+  function toggleMemberList(): void {
+    membersHidden = !membersHidden;
+    storeMemberListHidden(window.localStorage, membersHidden);
+  }
+
   function togglePins(): void {
     if ($app.pinsOpen) {
       closePins();
@@ -554,6 +561,18 @@
             </button>
             <button
               type="button"
+              class="icon-button header-button member-toggle"
+              title={membersHidden ? "Afficher la liste des membres" : "Masquer la liste des membres"}
+              aria-label={membersHidden ? "Afficher la liste des membres" : "Masquer la liste des membres"}
+              aria-pressed={!membersHidden}
+              aria-controls="members-drawer"
+              data-testid="toggle-member-list"
+              onclick={toggleMemberList}
+            >
+              <Icon name="users" size={18} />
+            </button>
+            <button
+              type="button"
               class="icon-button header-button"
               class:muted={channelMuted}
               title="Notifications du salon"
@@ -702,6 +721,8 @@
     <aside
       class="side"
       class:open={membersOpen}
+      class:collapsed={membersHidden && !mobile && !homeMode}
+      data-hidden={membersHidden && !mobile && !homeMode ? "true" : "false"}
       id="members-drawer"
       data-testid="members-drawer"
       aria-label={homeMode ? "Panneau du compte" : mobile ? "Membres et compte" : "Membres"}
@@ -895,6 +916,17 @@
     {/if}
   {:catch}
     {@render loadFailure(() => eventsModal.set(null))}
+  {/await}
+{/if}
+
+{#if $screenPicker !== null}
+  {#await import("./components/ScreenPickerModal.svelte") then loaded}
+    {@const ScreenPickerModal = loaded.default}
+    {#if $screenPicker !== null}
+      <ScreenPickerModal mode={$screenPicker} onclose={() => screenPicker.set(null)} />
+    {/if}
+  {:catch}
+    {@render loadFailure(() => screenPicker.set(null))}
   {/await}
 {/if}
 
@@ -1350,6 +1382,9 @@
   .shell.home .side {
     display: none;
   }
+  .side.collapsed {
+    display: none;
+  }
   .roster {
     flex: 1;
     min-height: 0;
@@ -1484,6 +1519,9 @@
       min-height: 0;
       margin: 6px 8px 0;
       padding: 4px 6px;
+    }
+    .member-toggle {
+      display: none;
     }
     .chat-header h2 {
       position: absolute;
