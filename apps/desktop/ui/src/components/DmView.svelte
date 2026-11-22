@@ -20,6 +20,7 @@
   } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
   import DmConversation from "./DmConversation.svelte";
+  import InboxButton from "./InboxButton.svelte";
   import Icon from "./Icon.svelte";
 
   type Tab = "online" | "all" | "pending" | "add";
@@ -426,6 +427,7 @@
             </button>
           {/each}
         </div>
+        <InboxButton />
       </header>
 
       {#if globalSearch}

@@ -14,7 +14,7 @@ use crate::storage::local_fs;
 use crate::storage::signed_url::UrlScope;
 use axum::extract::{Path, Query, State};
 use axum::Json;
-use rcord_common::time::unix_now_ms;
+use rcord_common::time::{unix_now_ms, unix_now_secs};
 use rcord_db::repos::channels::SlowmodeClaim;
 use rcord_db::repos::messages::NewMessage;
 use rcord_db::repos::{
@@ -27,8 +27,8 @@ use rcord_proto::gateway::{
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, ThreadId, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{
-    AroundMessagesQuery, Channel, CreateMessageRequest, EditMessageRequest, HistoryWindow, Message,
-    MAX_ATTACHMENTS_PER_MESSAGE,
+    ephemeral_expiry, is_ephemeral_ttl, strip_silent_prefix, AroundMessagesQuery, Channel,
+    CreateMessageRequest, EditMessageRequest, HistoryWindow, Message, MAX_ATTACHMENTS_PER_MESSAGE,
 };
 use rcord_proto::Permissions;
 use std::collections::HashMap;
@@ -42,6 +42,39 @@ pub(super) const TYPING_WINDOW: Duration = Duration::from_secs(10);
 pub(super) const FOREIGN_ATTACHMENT: &str =
     "attachment_ids must name uploads of yours that are not attached to a message yet";
 pub(super) const EMPTY_EDIT: &str = "content or suppress_embeds is required";
+const EPHEMERAL_TTL: &str = "ttl_secs must be 300, 3600 or 86400";
+const THREAD_EPHEMERAL: &str = "disappearing messages are not available in threads";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Delivery {
+    pub content: String,
+    pub silent: bool,
+    pub expires_at: Option<i64>,
+}
+
+pub(super) fn delivery(
+    raw: &str,
+    silent: bool,
+    ttl_secs: Option<u64>,
+    now_secs: i64,
+) -> AppResult<Delivery> {
+    if ttl_secs.is_some_and(|ttl| !is_ephemeral_ttl(ttl)) {
+        return Err(AppError::BadRequest(EPHEMERAL_TTL.into()));
+    }
+    let (content, prefixed) = match strip_silent_prefix(raw) {
+        Some(rest) => (rest, true),
+        None => (raw, false),
+    };
+    Ok(Delivery {
+        content: content.to_string(),
+        silent: silent || prefixed,
+        expires_at: ephemeral_expiry(now_secs, ttl_secs),
+    })
+}
+
+pub fn now_secs() -> i64 {
+    i64::try_from(unix_now_secs()).unwrap_or(i64::MAX)
+}
 
 pub(super) fn validated_content(raw: &str, attachments: usize) -> AppResult<String> {
     let content = raw.trim();
@@ -239,8 +272,12 @@ pub(super) async fn post(
         access.require(Permissions::ATTACH_FILES)?;
     }
     let poll = body.poll.as_ref().map(validated_poll).transpose()?;
+    if thread_id.is_some() && body.ttl_secs.is_some() {
+        return Err(AppError::BadRequest(THREAD_EPHEMERAL.into()));
+    }
+    let sending = delivery(&body.content, body.silent, body.ttl_secs, now_secs())?;
     let content = validated_content(
-        &canonical_content(state, user_id, &body.content).await?,
+        &canonical_content(state, user_id, &sending.content).await?,
         attachment_ids.len() + usize::from(poll.is_some()),
     )?;
     let ChannelAccess { channel, granted } = access;
@@ -266,6 +303,8 @@ pub(super) async fn post(
         mention_roles: found.role_ids,
         poll,
         thread_id,
+        silent: sending.silent,
+        expires_at: sending.expires_at,
         ..Message::plain(state.next_id().await, channel.id, user_id, found.content)
     };
     let draft = NewMessage {
@@ -467,6 +506,24 @@ mod tests {
             &"é".repeat(CONTENT_MAX_CHARS + 1),
             2
         )));
+    }
+
+    #[test]
+    fn deliveries_strip_the_silent_prefix_and_bound_their_lifetime() {
+        let quiet = delivery("@silent  chut", false, None, 1_000).unwrap();
+        assert_eq!(quiet.content, "chut");
+        assert!(quiet.silent);
+        assert_eq!(quiet.expires_at, None);
+        let flagged = delivery("bonjour", true, Some(3_600), 1_000).unwrap();
+        assert_eq!(flagged.content, "bonjour");
+        assert!(flagged.silent);
+        assert_eq!(flagged.expires_at, Some(4_600));
+        let loud = delivery("salut @silent", false, Some(86_400), 10).unwrap();
+        assert_eq!(loud.content, "salut @silent");
+        assert!(!loud.silent);
+        assert_eq!(loud.expires_at, Some(86_410));
+        assert!(rejected(delivery("x", false, Some(60), 0)));
+        assert!(rejected(delivery("x", false, Some(0), 0)));
     }
 
     #[test]

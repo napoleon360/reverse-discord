@@ -1,5 +1,5 @@
 use super::reactions::Board;
-use super::{attachments, begin_immediate, bookmarks, id_list, polls, read_states};
+use super::{attachments, begin_immediate, bookmarks, id_list, polls, read_states, reminders};
 use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, RoleId, ThreadId, UserId};
 use rcord_proto::rest::{HistoryWindow, Message};
 use sqlx::{Executor, Sqlite, SqlitePool, Transaction};
@@ -15,10 +15,12 @@ pub(crate) type MessageRow = (
     i32,
     i32,
     Option<i64>,
+    i32,
+    Option<i64>,
 );
 
 pub(crate) const MESSAGE_COLUMNS: &str =
-    "id, channel_id, author_id, content, edited, reply_to, pinned, mention_everyone, embeds_suppressed, thread_id";
+    "id, channel_id, author_id, content, edited, reply_to, pinned, mention_everyone, embeds_suppressed, thread_id, silent, expires_at";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lane {
@@ -52,8 +54,8 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     sqlx::query(
-        "INSERT INTO messages (id, channel_id, author_id, content, reply_to, edited, mention_everyone, thread_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO messages (id, channel_id, author_id, content, reply_to, edited, mention_everyone, thread_id, silent, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(msg.id.as_u64() as i64)
     .bind(msg.channel_id.as_u64() as i64)
@@ -63,6 +65,8 @@ where
     .bind(msg.edited as i32)
     .bind(msg.mention_everyone as i32)
     .bind(msg.thread_id.map(|id| id.as_u64() as i64))
+    .bind(msg.silent as i32)
+    .bind(msg.expires_at)
     .execute(executor)
     .await?;
     Ok(())
@@ -285,6 +289,7 @@ pub async fn soft_delete(pool: &SqlitePool, msg: &Message) -> sqlx::Result<Vec<S
     read_states::forget_mentions(&mut tx, msg.channel_id, msg.id).await?;
     polls::discard(&mut tx, msg.id).await?;
     bookmarks::discard(&mut tx, msg.id).await?;
+    reminders::discard(&mut tx, msg.id).await?;
     let stored = attachments::detach_from_message(&mut tx, "message_id", msg.id).await?;
     tx.commit().await?;
     Ok(stored)
@@ -317,6 +322,7 @@ async fn erase(
         read_states::forget_mentions(tx, channel_id, message_id).await?;
         polls::discard(tx, message_id).await?;
         bookmarks::discard(tx, message_id).await?;
+        reminders::discard(tx, message_id).await?;
         purged
             .stored
             .extend(attachments::detach_from_message(tx, "message_id", message_id).await?);
@@ -387,6 +393,8 @@ pub(crate) fn map_message(row: MessageRow) -> Message {
         mention_everyone,
         embeds_suppressed,
         thread_id,
+        silent,
+        expires_at,
     ) = row;
     Message {
         edited: edited != 0,
@@ -395,6 +403,8 @@ pub(crate) fn map_message(row: MessageRow) -> Message {
         mention_everyone: mention_everyone != 0,
         embeds_suppressed: embeds_suppressed != 0,
         thread_id: thread_id.map(|id| ThreadId::from_u64(id as u64)),
+        silent: silent != 0,
+        expires_at,
         ..Message::plain(
             MessageId::from_u64(id as u64),
             ChannelId::from_u64(channel_id as u64),
@@ -420,13 +430,30 @@ mod tests {
 
     #[test]
     fn rows_map_to_messages_without_their_related_lists() {
-        let message = map_message((5, 2, 7, "salut".into(), 1, Some(4), 1, 1, 1, Some(9)));
+        let message = map_message((
+            5,
+            2,
+            7,
+            "salut".into(),
+            1,
+            Some(4),
+            1,
+            1,
+            1,
+            Some(9),
+            1,
+            Some(1_700_000_300),
+        ));
         assert!(message.embeds_suppressed);
+        assert!(message.silent);
+        assert_eq!(message.expires_at, Some(1_700_000_300));
         assert!(message.embeds.is_empty());
         assert_eq!(message.thread_id, Some(ThreadId::from_u64(9)));
         assert_eq!(message.thread, None);
-        let plain = map_message((5, 2, 7, "salut".into(), 0, None, 0, 0, 0, None));
+        let plain = map_message((5, 2, 7, "salut".into(), 0, None, 0, 0, 0, None, 0, None));
         assert!(!plain.embeds_suppressed);
+        assert!(!plain.silent);
+        assert_eq!(plain.expires_at, None);
         assert_eq!(plain.thread_id, None);
         assert_eq!(
             Lane::Channel(ChannelId::from_u64(2)).clause(),

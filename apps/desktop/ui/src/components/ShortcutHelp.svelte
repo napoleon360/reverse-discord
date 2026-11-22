@@ -18,6 +18,7 @@
       items: [
         { keys: ["Ctrl", "K"], action: "Ouvrir la palette : aller à un salon, un serveur ou un message privé" },
         { keys: ["Ctrl", "F"], action: "Rechercher dans les messages du serveur ouvert" },
+        { keys: ["Ctrl", "I"], action: "Ouvrir ou fermer la boîte de réception (non-lus, mentions, rappels)" },
         { keys: ["?"], action: "Afficher cette aide (hors d'un champ de saisie)" },
         { keys: ["Ctrl", "/"], action: "Afficher cette aide, même depuis un champ de saisie" },
         { keys: ["Échap"], action: "Fermer la fenêtre ouverte ; sinon marquer le salon ou la conversation comme lu" },

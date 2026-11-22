@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { PollDraft, UploadTarget } from "../lib/api";
+  import type { PollDraft, SendOptions, UploadTarget } from "../lib/api";
   import { displayName, formatDate } from "../lib/format";
   import { ATTACH_FILES, SEND_MESSAGES, grants } from "../lib/permissions";
   import { slowmodeHeld } from "../lib/slowmode";
@@ -76,8 +76,8 @@
     directory={mentionDirectory($app)}
     {uploadTarget}
     canAttach={grants($app.channelPermissions, ATTACH_FILES)}
-    onsend={(content: string, attachmentIds?: string[]) =>
-      slowmodeHeld(channel?.id ?? null) ? Promise.resolve(false) : postMessage(content, attachmentIds)}
+    onsend={(content: string, attachmentIds?: string[], options?: SendOptions) =>
+      slowmodeHeld(channel?.id ?? null) ? Promise.resolve(false) : postMessage(content, attachmentIds, options)}
     onpoll={(draft: PollDraft) =>
       channel === null ? Promise.resolve(false) : postPoll({ kind: "channel", channelId: channel.id }, draft)}
     ontyping={notifyTyping}

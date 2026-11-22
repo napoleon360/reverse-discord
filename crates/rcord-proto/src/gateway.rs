@@ -6,6 +6,7 @@ use crate::ids::{ChannelId, GuildId, MessageId, RoleId, Snowflake, ThreadId, Use
 use crate::permissions::Permissions;
 use crate::poll::Poll;
 use crate::preferences::UserSettings;
+use crate::reminder::Reminder;
 use crate::rest::{Attachment, Channel, Guild, Message, User};
 use crate::social::{ChannelOverwrite, OverwriteTarget, ReadState};
 use serde::{Deserialize, Serialize};
@@ -210,6 +211,8 @@ pub struct ReadyEvent {
     pub bookmarks: Vec<BookmarkKey>,
     #[serde(default)]
     pub close_friends: Vec<UserId>,
+    #[serde(default)]
+    pub reminders: Vec<Reminder>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -328,6 +331,10 @@ pub struct MessageCreate {
     pub embeds: Vec<Embed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub silent: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
 }
 
 impl MessageCreate {
@@ -346,6 +353,8 @@ impl MessageCreate {
             poll: message.poll.clone(),
             embeds: message.embeds.clone(),
             thread_id: message.thread_id,
+            silent: message.silent,
+            expires_at: message.expires_at,
         }
     }
 
@@ -368,6 +377,8 @@ impl MessageCreate {
             embeds_suppressed: false,
             thread_id: self.thread_id,
             thread: None,
+            silent: self.silent,
+            expires_at: self.expires_at,
         }
     }
 }
@@ -792,6 +803,37 @@ mod tests {
         }))
         .expect("ready without calls");
         assert!(ready.calls.is_empty());
+    }
+
+    #[test]
+    fn message_events_carry_silence_and_expiry() {
+        let message = Message {
+            silent: true,
+            expires_at: Some(9_000),
+            ..Message::plain(
+                MessageId::from_u64(5),
+                ChannelId::from_u64(2),
+                UserId::from_u64(7),
+                "chut",
+            )
+        };
+        let created = MessageCreate::new(GuildId::from_u64(1), &message);
+        let wire = serde_json::to_value(&created).expect("message create json");
+        assert_eq!(wire["silent"], true);
+        assert_eq!(wire["expires_at"], 9_000);
+        assert_eq!(created.into_message(), message);
+        let loud = MessageCreate::new(
+            GuildId::from_u64(1),
+            &Message::plain(
+                MessageId::from_u64(6),
+                ChannelId::from_u64(2),
+                UserId::from_u64(7),
+                "salut",
+            ),
+        );
+        let wire = serde_json::to_value(&loud).expect("loud json");
+        assert!(wire.get("silent").is_none());
+        assert!(wire.get("expires_at").is_none());
     }
 
     #[test]

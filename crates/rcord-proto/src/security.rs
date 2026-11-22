@@ -3,6 +3,7 @@ use crate::gateway::PresenceStatus;
 use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, SessionId, UserId};
 use crate::poll::AnswerId;
 use crate::preferences::UserSettings;
+use crate::reminder::ReminderId;
 use crate::rest::User;
 use serde::{Deserialize, Serialize};
 
@@ -170,6 +171,23 @@ pub struct ExportedCloseFriend {
     pub created_at: i64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedReminder {
+    pub id: ReminderId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+    #[serde(default)]
+    pub channel_id: Option<ChannelId>,
+    #[serde(default)]
+    pub dm_id: Option<ChannelId>,
+    pub message_id: MessageId,
+    #[serde(default)]
+    pub note: Option<String>,
+    pub remind_at: i64,
+    pub fired: bool,
+    pub created_at: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DataExport {
     pub format: String,
@@ -193,6 +211,8 @@ pub struct DataExport {
     pub notes: Vec<ExportedNote>,
     #[serde(default)]
     pub close_friends: Vec<ExportedCloseFriend>,
+    #[serde(default)]
+    pub reminders: Vec<ExportedReminder>,
 }
 
 #[cfg(test)]

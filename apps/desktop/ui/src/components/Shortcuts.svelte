@@ -1,5 +1,7 @@
 <script lang="ts">
   import { trapDepth } from "../lib/a11y";
+  import { get } from "svelte/store";
+  import { inboxPanel, toggleInbox } from "../lib/panels";
   import { app, markOpenConversationRead } from "../lib/store";
 
   const OVERLAYS = '[aria-modal="true"], #server-panel';
@@ -62,6 +64,15 @@
         paletteOpen = false;
       } else if (!overlayAtCapture || helpOpen) {
         openPalette();
+      }
+      return;
+    }
+    if (command && !event.shiftKey && key === "i") {
+      event.preventDefault();
+      if (get(inboxPanel) !== null) {
+        inboxPanel.set(null);
+      } else if (!overlayAtCapture && !paletteOpen && !helpOpen) {
+        toggleInbox();
       }
       return;
     }

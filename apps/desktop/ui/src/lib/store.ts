@@ -83,6 +83,8 @@ import { lockedChannelIds } from "./channelAccess";
 import { PENDING_INVITE_KEY, inviteCodeFrom, invitePathCode, isInviteCode } from "./invites";
 import { messagePathTarget } from "./messageLinks";
 import { relayDispatch } from "./panels";
+import { INBOX_SEEN_KEY, inboxCount, stripSilentPrefix } from "./signature";
+import { reminderDecision } from "./notifyRule";
 import { holdSlowmode } from "./slowmode";
 import { customToken, findCustom, usableEmojis } from "./emoji";
 import { plainExcerpt, readableText, tokenizeEmojis, tokenizeMentions } from "./markdown";
@@ -509,6 +511,8 @@ export type AppState = {
   dmSearch: DmSearchState;
   bookmarkKeys: BookmarkKey[];
   closeFriends: Id[];
+  reminders: api.Reminder[];
+  remindersSeenAt: number;
   homeView: HomeView;
   readStates: Record<Id, ReadMark>;
   typing: Record<Id, Record<Id, number>>;
@@ -841,6 +845,8 @@ function initialState(): AppState {
     dmSearch: closedDmSearch(),
     bookmarkKeys: [],
     closeFriends: [],
+    reminders: [],
+    remindersSeenAt: 0,
     homeView: "friends",
     readStates: {},
     typing: {},
@@ -1887,6 +1893,8 @@ function readMessage(payload: Record<string, unknown>): Message | null {
     embeds_suppressed: payload.embeds_suppressed === true,
     thread_id: text(payload.thread_id) ?? undefined,
     thread: (record(payload.thread) as ThreadInfo | null) ?? undefined,
+    silent: payload.silent === true,
+    expires_at: typeof payload.expires_at === "number" ? payload.expires_at : undefined,
   };
 }
 
@@ -1914,7 +1922,173 @@ function readDmMessage(entry: unknown): DmMessage | null {
     poll: readPoll(payload.poll),
     embeds: embedsOf(payload.embeds),
     embeds_suppressed: payload.embeds_suppressed === true,
+    silent: payload.silent === true,
+    expires_at: typeof payload.expires_at === "number" ? payload.expires_at : undefined,
   };
+}
+
+function readReminder(entry: unknown): api.Reminder | null {
+  const payload = record(entry);
+  const id = text(payload?.id);
+  const messageId = text(payload?.message_id);
+  if (payload === null || id === null || messageId === null || typeof payload.remind_at !== "number") {
+    return null;
+  }
+  const channelId = text(payload.channel_id);
+  const dmId = text(payload.dm_id);
+  if ((channelId === null) === (dmId === null)) {
+    return null;
+  }
+  const preview = record(payload.preview);
+  const author = text(preview?.author_id);
+  return {
+    id,
+    guild_id: text(payload.guild_id) ?? undefined,
+    channel_id: channelId ?? undefined,
+    dm_id: dmId ?? undefined,
+    message_id: messageId,
+    note: text(payload.note) ?? undefined,
+    remind_at: payload.remind_at,
+    fired: payload.fired === true,
+    created_at: typeof payload.created_at === "number" ? payload.created_at : 0,
+    preview:
+      author === null || typeof preview?.excerpt !== "string"
+        ? undefined
+        : { author_id: author, excerpt: preview.excerpt },
+  };
+}
+
+function readReminders(value: unknown): api.Reminder[] {
+  return entries(value).flatMap((entry) => {
+    const reminder = readReminder(entry);
+    return reminder === null ? [] : [reminder];
+  });
+}
+
+function seenKey(userId: Id): string {
+  return `${INBOX_SEEN_KEY}:${userId}`;
+}
+
+function recallSeen(userId: Id | undefined): number {
+  const stored = userId === undefined ? null : recall(seenKey(userId));
+  const parsed = stored === null ? Number.NaN : Number(stored);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function adoptReminder(reminder: api.Reminder): void {
+  app.update((state) => {
+    const known = state.reminders.find((entry) => entry.id === reminder.id);
+    const merged: api.Reminder = {
+      ...reminder,
+      preview: reminder.preview ?? known?.preview,
+      fired: reminder.fired || known?.fired === true,
+    };
+    return {
+      ...state,
+      reminders: [...state.reminders.filter((entry) => entry.id !== reminder.id), merged],
+    };
+  });
+}
+
+export function forgetReminder(reminderId: Id): void {
+  if (get(app).reminders.some((entry) => entry.id === reminderId)) {
+    app.update((state) => ({
+      ...state,
+      reminders: state.reminders.filter((entry) => entry.id !== reminderId),
+    }));
+  }
+}
+
+export function pendingReminder(state: AppState, messageId: Id): number | null {
+  let soonest: number | null = null;
+  for (const reminder of state.reminders) {
+    if (!reminder.fired && reminder.message_id === messageId) {
+      soonest = soonest === null ? reminder.remind_at : Math.min(soonest, reminder.remind_at);
+    }
+  }
+  return soonest;
+}
+
+export function markRemindersSeen(): void {
+  const state = get(app);
+  const now = nowSeconds();
+  if (state.user !== null) {
+    remember(seenKey(state.user.id), String(now));
+  }
+  app.update((current) => ({ ...current, remindersSeenAt: now }));
+}
+
+export function inboxBadge(state: AppState): number {
+  return inboxCount(
+    state.readStates,
+    new Set(state.dms.map((channel) => channel.id)),
+    state.reminders,
+    state.remindersSeenAt,
+  );
+}
+
+export async function jumpToReminder(reminder: api.Reminder): Promise<void> {
+  if (reminder.channel_id !== undefined) {
+    await revealMessage(reminder.guild_id ?? null, reminder.channel_id, reminder.message_id);
+  } else if (reminder.dm_id !== undefined) {
+    await revealDmMessage(reminder.dm_id, reminder.message_id);
+  }
+}
+
+export function reminderSummary(state: AppState, reminder: api.Reminder): string {
+  const preview = reminder.preview;
+  const excerpt =
+    preview === undefined
+      ? "Message supprimé ou inaccessible"
+      : `${displayName(findUser(state, preview.author_id), preview.author_id)} : ${
+          messageExcerpt(
+            state,
+            {
+              id: reminder.message_id,
+              dm_id: reminder.dm_id ?? reminder.channel_id ?? reminder.message_id,
+              author_id: preview.author_id,
+              content: preview.excerpt,
+              edited: false,
+            },
+            NOTIFICATION_EXCERPT,
+          ) || "pièce jointe"
+        }`;
+  return reminder.note === undefined ? excerpt : `${reminder.note} — ${excerpt}`;
+}
+
+function applyReminderTriggered(payload: Record<string, unknown>): void {
+  const fired = readReminder(payload);
+  if (fired === null) {
+    return;
+  }
+  adoptReminder({ ...fired, fired: true });
+  const state = get(app);
+  const reminder = state.reminders.find((entry) => entry.id === fired.id) ?? fired;
+  if (reminderDecision(state.settings, state.selfStatus, nowSeconds()) === "silent") {
+    return;
+  }
+  if (state.notifications.sound) {
+    playFx("reminder");
+  }
+  if (state.notifications.desktop) {
+    showSystemNotification({
+      title: "Rappel",
+      body: reminderSummary(state, reminder),
+      tag: `rcord-reminder-${reminder.id}`,
+      onActivate: () => void jumpToReminder(reminder),
+    });
+  }
+}
+
+export async function markConversationRead(kind: ConversationKind, conversationId: Id): Promise<void> {
+  app.update((state) => ({
+    ...markRead(state, conversationId),
+    unreadMarkerId:
+      kind === "channel" && state.activeChannelId === conversationId ? null : state.unreadMarkerId,
+    dmUnreadMarkerId:
+      kind === "dm" && state.activeDmId === conversationId ? null : state.dmUnreadMarkerId,
+  }));
+  await sendAck(kind, conversationId);
 }
 
 function embedsOf(value: unknown): Embed[] {
@@ -2764,6 +2938,8 @@ function applyReady(payload: Record<string, unknown>): void {
     return key === null ? [] : [key];
   });
   const closeFriends = readCloseFriends(payload.close_friends);
+  const reminders = readReminders(payload.reminders);
+  const remindersSeenAt = recallSeen(get(app).user?.id);
   silenceUntilSettled();
   app.update((state) => {
     const merged = { ...presences };
@@ -2789,6 +2965,8 @@ function applyReady(payload: Record<string, unknown>): void {
       emojis,
       bookmarkKeys,
       closeFriends,
+      reminders,
+      remindersSeenAt,
     };
   });
   if (pendingPresence !== null && gateway?.sendPresence(pendingPresence)) {
@@ -3764,6 +3942,12 @@ function forgetSaved(messageId: Id | null): void {
       bookmarkKeys: state.bookmarkKeys.filter((key) => key.message_id !== messageId),
     }));
   }
+  if (messageId !== null && get(app).reminders.some((entry) => entry.message_id === messageId)) {
+    app.update((state) => ({
+      ...state,
+      reminders: state.reminders.filter((entry) => entry.message_id !== messageId),
+    }));
+  }
 }
 
 export function savedKey(state: AppState, messageId: Id, attachmentId: Id | null): BookmarkKey | null {
@@ -3844,7 +4028,7 @@ function applyDmMessage(payload: Record<string, unknown>): void {
     requestAck("dm", channel.id);
     return;
   }
-  const decision = notificationAlert({ kind: "dm" }, message.author_id);
+  const decision = notificationAlert({ kind: "dm", silent: message.silent === true }, message.author_id);
   if (decision === "silent") {
     return;
   }
@@ -4011,7 +4195,15 @@ function applyMessageCreate(payload: Record<string, unknown>): void {
     guildId !== null &&
     guildId === before.activeGuildId &&
     roles.some((roleId) => held.includes(roleId));
-  const context: NotifyContext = { kind: "channel", guildId, channelId, personal, role, everyone };
+  const context: NotifyContext = {
+    kind: "channel",
+    guildId,
+    channelId,
+    personal,
+    role,
+    everyone,
+    silent: message.silent === true,
+  };
   const decision = notificationAlert(context, message.author_id);
   if (decision === "silent") {
     return;
@@ -4652,6 +4844,17 @@ function applyDispatch(event: string, data: unknown): void {
   } else if (event === "CLOSE_FRIENDS_UPDATE") {
     const closeFriends = readCloseFriends(payload.close_friends);
     app.update((state) => ({ ...state, closeFriends }));
+  } else if (event === "REMINDER_CREATE") {
+    const reminder = readReminder(payload);
+    if (reminder !== null) {
+      adoptReminder(reminder);
+    }
+  } else if (event === "REMINDER_DELETE") {
+    if (id !== null) {
+      forgetReminder(id);
+    }
+  } else if (event === "REMINDER_TRIGGERED") {
+    applyReminderTriggered(payload);
   } else if (event === "DM_MESSAGE_CREATE") {
     applyDmMessage(payload);
   } else if (event === "DM_MESSAGE_UPDATE") {
@@ -6039,6 +6242,7 @@ function queueMessage(
   attachmentIds: Id[],
   uncertain: boolean,
   anchor: Id | null,
+  options: api.SendOptions,
 ): boolean {
   const state = get(app);
   if (outboxFull(state.outbox)) {
@@ -6055,6 +6259,8 @@ function queueMessage(
     text,
     replyId,
     attachmentIds,
+    silent: options.silent === true,
+    ttlSecs: options.ttlSecs ?? null,
     anchor,
     uncertain,
     status: "waiting",
@@ -6089,7 +6295,10 @@ async function deliverOutboxItem(item: OutboxItem, claimed: Set<Id>): Promise<"d
           return "delivered";
         }
       }
-      const sent = await api.sendMessage(channelId, item.body, item.replyId, item.attachmentIds);
+      const sent = await api.sendMessage(channelId, item.body, item.replyId, item.attachmentIds, {
+        silent: item.silent,
+        ttlSecs: item.ttlSecs,
+      });
       holdSlowmode(channelId, slowmodeOf(get(app), channelId));
       claimed.add(sent.id);
       showChannelMessage(channelId, item.replyId, sent);
@@ -6104,7 +6313,10 @@ async function deliverOutboxItem(item: OutboxItem, claimed: Set<Id>): Promise<"d
         return "delivered";
       }
     }
-    const sent = await api.sendDmMessage(dmId, item.body, item.replyId, item.attachmentIds);
+    const sent = await api.sendDmMessage(dmId, item.body, item.replyId, item.attachmentIds, {
+      silent: item.silent,
+      ttlSecs: item.ttlSecs,
+    });
     claimed.add(sent.id);
     showDirectMessage(dmId, item.replyId, sent);
     return "delivered";
@@ -6211,10 +6423,19 @@ export function cancelOutboxItem(key: string): void {
   }
 }
 
-export async function postMessage(content: string, attachmentIds: Id[] = []): Promise<boolean> {
+export async function postMessage(
+  content: string,
+  attachmentIds: Id[] = [],
+  options: api.SendOptions = {},
+): Promise<boolean> {
   const state = get(app);
   const { activeChannelId: channelId, replyTo } = state;
-  const text = content.trim();
+  const flagged = stripSilentPrefix(content.trim());
+  const text = flagged.text;
+  const sending: api.SendOptions = {
+    silent: options.silent === true || flagged.silent,
+    ttlSecs: options.ttlSecs ?? null,
+  };
   const body = tokenizeMentions(text, mentionDirectory(state));
   if (channelId === null || (body === "" && attachmentIds.length === 0)) {
     return false;
@@ -6223,7 +6444,7 @@ export async function postMessage(content: string, attachmentIds: Id[] = []): Pr
   const target: OutboxTarget = { kind: "channel", id: channelId, guildId: state.activeGuildId };
   const anchor = conversationAnchor(state, target);
   if (state.gatewayStatus !== "online" || outboxPending(state)) {
-    const queued = queueMessage(target, body, text, replyId, attachmentIds, false, anchor);
+    const queued = queueMessage(target, body, text, replyId, attachmentIds, false, anchor, sending);
     if (queued && state.gatewayStatus === "online") {
       void flushOutbox();
     }
@@ -6231,10 +6452,10 @@ export async function postMessage(content: string, attachmentIds: Id[] = []): Pr
   }
   let message: Message;
   try {
-    message = await api.sendMessage(channelId, body, replyId, attachmentIds);
+    message = await api.sendMessage(channelId, body, replyId, attachmentIds, sending);
   } catch (failure) {
     if (failure instanceof api.UnreachableError) {
-      const queued = queueMessage(target, body, text, replyId, attachmentIds, true, anchor);
+      const queued = queueMessage(target, body, text, replyId, attachmentIds, true, anchor, sending);
       retryOutboxSoon();
       return queued;
     }
@@ -6640,10 +6861,16 @@ export function setDmReplyTarget(message: DmMessage | null): void {
 export async function postDirectMessage(
   content: string,
   attachmentIds: Id[] = [],
+  options: api.SendOptions = {},
 ): Promise<boolean> {
   const state = get(app);
   const { activeDmId: dmId, dmReplyTo } = state;
-  const text = content.trim();
+  const flagged = stripSilentPrefix(content.trim());
+  const text = flagged.text;
+  const sending: api.SendOptions = {
+    silent: options.silent === true || flagged.silent,
+    ttlSecs: options.ttlSecs ?? null,
+  };
   const body = tokenizeMentions(text, dmMentionDirectory(state));
   if (dmId === null || (body === "" && attachmentIds.length === 0)) {
     return false;
@@ -6652,7 +6879,7 @@ export async function postDirectMessage(
   const target: OutboxTarget = { kind: "dm", id: dmId };
   const anchor = conversationAnchor(state, target);
   if (state.gatewayStatus !== "online" || outboxPending(state)) {
-    const queued = queueMessage(target, body, text, replyId, attachmentIds, false, anchor);
+    const queued = queueMessage(target, body, text, replyId, attachmentIds, false, anchor, sending);
     if (queued && state.gatewayStatus === "online") {
       void flushOutbox();
     }
@@ -6660,10 +6887,10 @@ export async function postDirectMessage(
   }
   let message: DmMessage;
   try {
-    message = await api.sendDmMessage(dmId, body, replyId, attachmentIds);
+    message = await api.sendDmMessage(dmId, body, replyId, attachmentIds, sending);
   } catch (failure) {
     if (failure instanceof api.UnreachableError) {
-      const queued = queueMessage(target, body, text, replyId, attachmentIds, true, anchor);
+      const queued = queueMessage(target, body, text, replyId, attachmentIds, true, anchor, sending);
       retryOutboxSoon();
       return queued;
     }

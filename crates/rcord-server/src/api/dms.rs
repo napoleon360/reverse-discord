@@ -3,8 +3,8 @@ use super::emojis::{canonical_content, stored_reaction, usable_reaction};
 use super::guilds::validated_name;
 use super::mentions;
 use super::messages::{
-    history_window, validated_attachments, validated_content, EMPTY_EDIT, FOREIGN_ATTACHMENT,
-    SEND_LIMIT, SEND_WINDOW, TYPING_LIMIT, TYPING_WINDOW,
+    delivery, history_window, now_secs, validated_attachments, validated_content, EMPTY_EDIT,
+    FOREIGN_ATTACHMENT, SEND_LIMIT, SEND_WINDOW, TYPING_LIMIT, TYPING_WINDOW,
 };
 use super::polls::{cast, throttle_votes, validated_poll, Ballot};
 use super::profile_media::{self, ProfileImage};
@@ -664,8 +664,9 @@ pub async fn send(
     let channel = recipient_channel(&state, dm_id, user.id).await?;
     let attachment_ids = validated_attachments(&body.attachment_ids)?;
     let poll = body.poll.as_ref().map(validated_poll).transpose()?;
+    let sending = delivery(&body.content, body.silent, body.ttl_secs, now_secs())?;
     let content = validated_content(
-        &canonical_content(&state, user.id, &body.content).await?,
+        &canonical_content(&state, user.id, &sending.content).await?,
         attachment_ids.len() + usize::from(poll.is_some()),
     )?;
     refuse_blocked(&state, &channel, user.id).await?;
@@ -683,6 +684,8 @@ pub async fn send(
         mention_everyone: found.mention_everyone(),
         mentions: found.users,
         poll,
+        silent: sending.silent,
+        expires_at: sending.expires_at,
         ..DmMessage::plain(state.next_id().await, channel.id, user.id, found.content)
     };
     let draft = NewDmMessage {

@@ -5,10 +5,12 @@ pub mod close_friends;
 pub mod devices;
 pub mod dms;
 pub mod emojis;
+pub mod ephemeral;
 pub mod export;
 pub mod friends;
 pub mod guild_events;
 pub mod guilds;
+pub mod inbox;
 pub mod instance;
 pub mod invites;
 pub mod link_previews;
@@ -21,6 +23,7 @@ pub mod preferences;
 pub mod profiles;
 pub mod reactions;
 pub mod read_states;
+pub mod reminders;
 pub mod retention;
 pub mod roles;
 pub mod search;
@@ -48,6 +51,8 @@ mod j19_tests;
 mod j20_tests;
 #[cfg(test)]
 mod j22_tests;
+#[cfg(test)]
+mod j23_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

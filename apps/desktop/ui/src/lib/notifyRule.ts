@@ -11,7 +11,7 @@ import type { SoundEvent } from "./soundfx";
 export type PresenceChoice = "online" | "idle" | "dnd" | "offline";
 
 export type NotifyContext =
-  | { kind: "dm" }
+  | { kind: "dm"; silent?: boolean }
   | {
       kind: "channel";
       guildId: Id | null;
@@ -19,6 +19,7 @@ export type NotifyContext =
       personal: boolean;
       role: boolean;
       everyone: boolean;
+      silent?: boolean;
     };
 
 export type NotifyDecision = "silent" | "normal" | "vip";
@@ -82,6 +83,9 @@ export function notificationDecision(
   now: number,
   closeFriend: boolean,
 ): NotifyDecision {
+  if (context.silent === true) {
+    return "silent";
+  }
   if (status === "dnd") {
     if (!closeFriend || !closeFriendsBypass(settings) || !directlyAddressed(context)) {
       return "silent";
@@ -89,6 +93,17 @@ export function notificationDecision(
     return passesSettings(settings, context, now) ? "vip" : "silent";
   }
   return passesSettings(settings, context, now) ? "normal" : "silent";
+}
+
+export function reminderDecision(
+  settings: UserSettings,
+  status: PresenceChoice,
+  now: number,
+): NotifyDecision {
+  if (status === "dnd" || isMuted(findSetting(settings, "global", null), now)) {
+    return "silent";
+  }
+  return "normal";
 }
 
 export function alertSound(decision: NotifyDecision): SoundEvent | null {

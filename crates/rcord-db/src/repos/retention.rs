@@ -64,10 +64,12 @@ async fn drain_listed(
             .map(|(id, _, _, _)| Snowflake::from_u64(*id as u64))
             .collect();
         if !ids.is_empty() {
-            sqlx::query(delete)
-                .bind(id_list(&ids))
+            let listed = id_list(&ids);
+            sqlx::query("DELETE FROM message_reminders WHERE message_id IN (SELECT value FROM json_each(?))")
+                .bind(&listed)
                 .execute(&mut *tx)
                 .await?;
+            sqlx::query(delete).bind(&listed).execute(&mut *tx).await?;
         }
         tx.commit().await?;
         removed += rows.len() as u64;

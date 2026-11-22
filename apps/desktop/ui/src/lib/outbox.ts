@@ -11,6 +11,8 @@ export type OutboxItem = {
   text: string;
   replyId: Id | null;
   attachmentIds: Id[];
+  silent: boolean;
+  ttlSecs: number | null;
   anchor: Id | null;
   uncertain: boolean;
   status: OutboxStatus;
@@ -90,6 +92,8 @@ function readItem(value: unknown): OutboxItem | null {
     text: payload.text,
     replyId: id(payload.replyId),
     attachmentIds: attachments,
+    silent: payload.silent === true,
+    ttlSecs: typeof payload.ttlSecs === "number" && payload.ttlSecs > 0 ? payload.ttlSecs : null,
     anchor: id(payload.anchor),
     uncertain: payload.uncertain === true || payload.status === "sending",
     status: failed ? "failed" : "waiting",

@@ -206,6 +206,20 @@ Le champ « Rechercher dans le serveur », dans l’en-tête du salon (Ctrl+F y 
 
 Un fil regroupe les réponses à un message sans encombrer le salon. Clic droit sur un message, « Créer un fil » : le panneau de droite propose un nom (repris du message), puis « Créer le fil ». Le message porte ensuite un bouton avec le nom du fil et « N réponses », qui rouvre le panneau ; le bouton « Fils de discussion » de l’en-tête du salon liste tous les fils, actifs puis archivés. Dans le panneau, on lit les réponses, on écrit (Entrée envoie, Maj+Entrée va à la ligne) et on supprime ses propres réponses. Le créateur du fil et les membres qui ont « Gérer les salons » peuvent le renommer et l’archiver ; un fil archivé se lit encore mais n’accepte plus de réponse tant qu’il n’est pas rouvert. Les réponses d’un fil n’apparaissent pas dans le salon, ne le marquent pas comme non lu et ne s’épinglent pas ; la recherche les trouve et propose « Ouvrir le fil ». Le panneau n’offre ni réactions, ni pièces jointes, ni indicateur d’écriture.
 
+### Messages silencieux et éphémères (J23)
+
+Un message **silencieux** arrive comme les autres (non-lus, mentions, boîte de réception) mais ne fait ni son ni notification chez ses destinataires, même chez un ami proche en « Ne pas déranger ». Pour l’envoyer, activez la cloche barrée de la zone de saisie (elle se désactive après l’envoi) ou commencez le message par `@silent ` : le mot disparaît du message envoyé. Un petit libellé « Silencieux » le signale dans la conversation.
+
+Un message **éphémère** disparaît tout seul : choisissez « 5 minutes », « 1 heure » ou « 24 heures » avec le sablier de la zone de saisie (le choix reste actif pour cette conversation, « Permanent » l’annule). Le message porte un sablier et le temps restant ; à l’échéance, il disparaît chez tout le monde dans les quinze secondes, avec ses pièces jointes. Pas de message éphémère dans un fil.
+
+### Rappels (J23)
+
+Clic droit sur un message, « Me rappeler » : « Dans 15 minutes », « Dans 1 heure », « Dans 3 heures », « Demain à 9 h » ou « Personnalisé… » (date, heure et note). Le bouton à horloge de la barre d’actions du message ouvre la même fenêtre. Une petite horloge marque le message tant que le rappel attend. À l’heure dite, rcord joue un carillon doux et affiche une notification « Rappel » qui ouvre le message ; en « Ne pas déranger » ou pendant une sourdine générale, le rappel reste silencieux mais apparaît dans la boîte de réception. 100 rappels en attente au plus.
+
+### Boîte de réception (J23)
+
+Le bouton « Boîte de réception », en haut à droite de l’en-tête (ou Ctrl + I), porte le nombre de vos mentions, de vos messages privés non lus et de vos rappels déclenchés depuis votre dernière visite. Trois onglets : « Non-lus » (salons et conversations non lus, avec leurs derniers messages, « Marquer lu » et un clic pour y aller), « Mentions » (toutes les mentions reçues : `@vous`, vos rôles, `@everyone`, et les messages privés de vos amis proches ; « Charger plus » remonte le temps) et « Rappels » (déclenchés puis à venir, « Aller au message » et « Supprimer »).
+
 ## 7. Pièces jointes
 
 Joignez des fichiers par le bouton « Joindre un fichier », par glisser-déposer sur la conversation (« Déposez les fichiers pour les joindre au message ») ou par collage. Chaque envoi affiche sa progression et peut être retiré avant l’envoi du message.
@@ -279,7 +293,7 @@ Paramètres utilisateur, « Voix & Vidéo » (depuis J16) :
 - « Voix » : « Micro » et « Haut-parleur », « Volume du micro » et « Volume du haut-parleur » de 0 à 200 % (au-delà de 100 %, jamais vérifié à l’oreille), « Test du micro » avec une jauge à barres et « M’entendre pendant le test » (utilisez un casque), puis le « Profil d’entrée audio » : « Isolement de la voix » (annulation d’écho, suppression de bruit, gain automatique et détection de la voix : le comportement d’avant J16), « Studio » (aucun traitement, micro ouvert tant qu’il n’est pas coupé) ou « Personnalisés » (détection automatique de la sensibilité, sensibilité manuelle avec sa jauge en direct, appuyer-pour-parler et sa touche, délai de relâchement, suppression de bruit, annulation d’écho, contrôle automatique du gain) ;
 - « Caméra » : choix de la caméra et « Tester la vidéo » pour un aperçu local ;
 - « Streaming » : qualité de partage par défaut et « Partager le son du système par défaut » ;
-- « Sons » : volume du soundboard (celui de vos propres sons), profil sonore (« Cristal » par défaut, « Doux », « Minimal »), « Volume global des effets sonores » de 0 à 100 %, et pour chacun des seize effets un interrupteur et un bouton « Écouter » (qui joue toujours, même en « Ne pas déranger »). Ces réglages restent sur l’appareil.
+- « Sons » : volume du soundboard (celui de vos propres sons), profil sonore (« Cristal » par défaut, « Doux », « Minimal »), « Volume global des effets sonores » de 0 à 100 %, et pour chacun des dix-sept effets (le rappel compris, depuis J23) un interrupteur et un bouton « Écouter » (qui joue toujours, même en « Ne pas déranger »). Ces réglages restent sur l’appareil.
 
 Le profil, les volumes, la caméra, les réglages de streaming et les sons d’interface sont gardés dans le navigateur de ce poste ; la touche et le seuil de l’appuyer-pour-parler suivent le compte, comme avant.
 
@@ -333,6 +347,7 @@ Rien n’est reçu tant que vous ne cliquez pas. Quand quelqu’un diffuse dans 
 | --- | --- |
 | Ctrl+K | Palette : aller à un salon, un serveur ou un message privé (Flèches, Entrée, Échap) |
 | Ctrl+F | Rechercher dans les messages du serveur ouvert |
+| Ctrl+I | Ouvrir ou fermer la boîte de réception |
 | `?` | Aide des raccourcis, hors d’un champ de saisie |
 | Ctrl+`/` | Aide des raccourcis, même depuis un champ |
 | Échap | Fermer la fenêtre ouverte ; sinon marquer le salon ou la conversation comme lu |

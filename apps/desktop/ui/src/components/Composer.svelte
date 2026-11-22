@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from "svelte";
   import { ATTACHMENTS_PER_MESSAGE, MESSAGE_MAX_CHARS, emojiUrl } from "../lib/api";
-  import type { Id, PollDraft, UploadTarget, VoiceNote } from "../lib/api";
+  import type { Id, PollDraft, SendOptions, UploadTarget, VoiceNote } from "../lib/api";
+  import { dismissable } from "../lib/dismiss";
+  import { EPHEMERAL_CHOICES } from "../lib/signature";
   import { loadDraft, saveDraft } from "../lib/drafts";
   import { customToken, emojiQuery, findCustom, searchCustom, usableEmojis } from "../lib/emoji";
   import type { EmojiQuery } from "../lib/emoji";
@@ -20,7 +22,7 @@
     directory?: MentionDirectory;
     uploadTarget?: UploadTarget | null;
     canAttach?: boolean;
-    onsend: (content: string, attachmentIds: Id[]) => Promise<boolean>;
+    onsend: (content: string, attachmentIds: Id[], options?: SendOptions) => Promise<boolean>;
     onpoll?: (draft: PollDraft) => Promise<boolean>;
     ontyping?: () => void;
     onedit?: () => boolean;
@@ -74,6 +76,11 @@
   }: Props = $props();
 
   let pollOpen = $state(false);
+  let silent = $state(false);
+  let ttlSecs = $state<number | null>(null);
+  let ttlMenu = $state(false);
+  let ttlToggle = $state<HTMLButtonElement | null>(null);
+  const ttlChoice = $derived(EPHEMERAL_CHOICES.find((choice) => choice.secs === ttlSecs) ?? null);
   let content = $state("");
   let sending = $state(false);
   let dragging = $state(false);
@@ -404,9 +411,10 @@
     const attachmentIds = ready.flatMap((upload) =>
       upload.attachmentId === null ? [] : [upload.attachmentId],
     );
-    const sent = await onsend(prepared(content), attachmentIds);
+    const sent = await onsend(prepared(content), attachmentIds, { silent, ttlSecs });
     sending = false;
     if (sent) {
+      silent = false;
       content = "";
       query = null;
       emojiSearch = null;
@@ -543,7 +551,7 @@
       }
       const attachmentId = await settled(key);
       if (attachmentId !== null) {
-        const sent = await onsend("", [attachmentId]);
+        const sent = await onsend("", [attachmentId], { silent, ttlSecs });
         if (sent) {
           uploads = uploads.filter((entry) => entry.key !== key);
         }
@@ -817,6 +825,54 @@
         <Icon name="poll" size={20} />
       </button>
     {/if}
+    <button
+      type="button"
+      class="icon-button attach"
+      class:active={silent}
+      title={silent ? "Message silencieux : aucun son ni notification" : "Envoyer en silencieux"}
+      aria-label="Message silencieux"
+      aria-pressed={silent}
+      disabled={disabled}
+      data-testid="silent-toggle"
+      onclick={() => (silent = !silent)}
+    >
+      <Icon name="bell-off" size={20} />
+    </button>
+    <div
+      class="ttl"
+      use:dismissable={{ active: ttlMenu, onclose: () => (ttlMenu = false), outside: true, anchors: () => [ttlToggle] }}
+    >
+      <button
+        type="button"
+        class="icon-button attach"
+        class:active={ttlChoice !== null}
+        bind:this={ttlToggle}
+        title={ttlChoice === null ? "Message éphémère" : `Disparaît après ${ttlChoice.label}`}
+        aria-label="Message éphémère"
+        aria-haspopup="menu"
+        aria-expanded={ttlMenu}
+        disabled={disabled}
+        data-testid="ttl-toggle"
+        onclick={() => (ttlMenu = !ttlMenu)}
+      >
+        <Icon name="hourglass" size={20} />
+        {#if ttlChoice !== null}
+          <span class="ttl-tag" data-testid="ttl-tag">{ttlChoice.short}</span>
+        {/if}
+      </button>
+      {#if ttlMenu}
+        {#await import("./TtlMenu.svelte") then loaded}
+          {@const TtlMenu = loaded.default}
+          <TtlMenu
+            value={ttlSecs}
+            onchoose={(secs: number | null) => {
+              ttlSecs = secs;
+              ttlMenu = false;
+            }}
+          />
+        {/await}
+      {/if}
+    </div>
     <button type="submit" class="send" title="Envoyer" disabled={!sendable}>
       <Icon name="send" size={18} />
       <span class="sr-only">Envoyer</span>
@@ -900,6 +956,25 @@
   .attach.active {
     background-color: var(--bg-accent-soft);
     color: var(--text-accent);
+  }
+  .ttl {
+    position: relative;
+    display: flex;
+  }
+  .ttl .attach {
+    position: relative;
+  }
+  .ttl-tag {
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    padding: 0 3px;
+    border-radius: 6px;
+    background-color: var(--accent);
+    color: var(--text-on-accent);
+    font-size: 0.5625rem;
+    font-weight: 700;
+    line-height: 1.4;
   }
   .counter {
     align-self: center;

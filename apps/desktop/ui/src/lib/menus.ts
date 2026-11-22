@@ -5,7 +5,9 @@ import { uiIntent } from "./contextMenu";
 import type { MenuAction, MenuItem, MenuTarget, MenuView, UiIntent } from "./contextMenu";
 import type { IconName } from "./icons";
 import { messageLink } from "./messageLinks";
-import { threadPanel } from "./panels";
+import { reminderModal, threadPanel } from "./panels";
+import type { ReminderTarget } from "./panels";
+import { reminderPresets } from "./reminderTimes";
 import {
   ADD_REACTIONS,
   MANAGE_CHANNELS,
@@ -412,10 +414,29 @@ function reactions(messageId: Id, react: (messageId: Id, emoji: string) => unkno
   };
 }
 
+function remind(target: ReminderTarget): MenuItem {
+  return {
+    kind: "submenu",
+    id: "remind",
+    label: "Me rappeler",
+    icon: "clock",
+    items: [
+      ...reminderPresets(Date.now()).map((preset) =>
+        action(`remind-${preset.key}`, preset.label, undefined, () =>
+          void import("./reminders").then((loaded) => loaded.remindLater(target, preset.key)),
+        ),
+      ),
+      separator("remind"),
+      action("remind-custom", "Personnalisé…", "pencil", () => reminderModal.set(target)),
+    ],
+  };
+}
+
 function shared(
   message: Message | DmMessage,
   link: string,
   place: { channelId: Id } | { dmId: Id },
+  target: ReminderTarget,
 ): MenuItem[] {
   const state = get(app);
   const saved = savedKey(state, message.id, null) !== null;
@@ -429,6 +450,7 @@ function shared(
           loaded.toggleSaved(place, message.id, null),
         ),
     ),
+    remind(target),
     separator("copy"),
     action("copy-text", "Copier le texte", "copy", () => copy(editableContent(state, message)), {
       disabled: message.content === "",
@@ -485,6 +507,7 @@ function guildMessageItems(messageId: Id): MenuItem[] {
       message,
       messageLink(api.getBaseUrl(), guildId, message.channel_id, messageId),
       { channelId: message.channel_id },
+      { kind: "channel", guildId, channelId: message.channel_id, messageId },
     ),
   );
   if (moderate) {
@@ -542,9 +565,12 @@ function directMessageItems(messageId: Id): MenuItem[] {
     action("pin", message.pinned === true ? "Désépingler" : "Épingler", "pin", () =>
       void toggleDmPin(messageId),
     ),
-    ...shared(message, messageLink(api.getBaseUrl(), null, message.dm_id, messageId), {
-      dmId: message.dm_id,
-    }),
+    ...shared(
+      message,
+      messageLink(api.getBaseUrl(), null, message.dm_id, messageId),
+      { dmId: message.dm_id },
+      { kind: "dm", dmId: message.dm_id, messageId },
+    ),
   );
   if (own) {
     items.push(

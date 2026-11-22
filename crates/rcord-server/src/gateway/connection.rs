@@ -246,6 +246,9 @@ async fn identify(
     let close_friends = rcord_db::repos::close_friends::list(&state.db.pool, user_id)
         .await
         .unwrap_or_default();
+    let reminders = crate::api::reminders::visible(state, user_id)
+        .await
+        .unwrap_or_default();
     let ready = ReadyEvent {
         session_id: session_id.clone(),
         resume_gateway_url: "/gateway".into(),
@@ -265,6 +268,7 @@ async fn identify(
         emojis,
         bookmarks,
         close_friends,
+        reminders,
     };
     resume::record(
         &session_id,

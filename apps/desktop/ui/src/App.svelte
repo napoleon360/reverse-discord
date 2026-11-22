@@ -5,7 +5,16 @@
   import type { ChannelKind, Id, Message, SearchSort } from "./lib/api";
   import { closeContextMenu, contextMenu, uiIntent } from "./lib/contextMenu";
   import { closeLightbox, lightbox } from "./lib/lightbox";
-  import { closePanels, eventsModal, groupModal, screenPicker, threadPanel } from "./lib/panels";
+  import {
+    closePanels,
+    eventsModal,
+    groupModal,
+    inboxPanel,
+    reminderModal,
+    screenPicker,
+    threadPanel,
+  } from "./lib/panels";
+  import InboxButton from "./components/InboxButton.svelte";
   import { readMemberListHidden, storeMemberListHidden } from "./lib/layoutPrefs";
   import {
     app,
@@ -585,6 +594,7 @@
             >
               <Icon name={channelMuted ? "bell-off" : "bell"} size={18} />
             </button>
+            <InboxButton />
           </header>
 
           <StreamViewer />
@@ -927,6 +937,30 @@
     {/if}
   {:catch}
     {@render loadFailure(() => screenPicker.set(null))}
+  {/await}
+{/if}
+
+{#if $inboxPanel !== null}
+  {#await import("./components/InboxPanel.svelte") then loaded}
+    {@const InboxPanel = loaded.default}
+    {#if $inboxPanel !== null}
+      <InboxPanel tab={$inboxPanel} />
+    {/if}
+  {:catch}
+    {@render loadFailure(() => inboxPanel.set(null))}
+  {/await}
+{/if}
+
+{#if $reminderModal !== null}
+  {#await import("./components/ReminderModal.svelte") then loaded}
+    {@const ReminderModal = loaded.default}
+    {#if $reminderModal !== null}
+      {#key $reminderModal}
+        <ReminderModal target={$reminderModal} onclose={() => reminderModal.set(null)} />
+      {/key}
+    {/if}
+  {:catch}
+    {@render loadFailure(() => reminderModal.set(null))}
   {/await}
 {/if}
 

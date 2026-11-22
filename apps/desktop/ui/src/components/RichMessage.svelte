@@ -12,6 +12,7 @@
   import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../lib/markdown";
   import type { InlineNode, MarkdownContext } from "../lib/markdown";
   import { openInviteLanding } from "../lib/store";
+  import EphemeralTag from "./EphemeralTag.svelte";
   import Icon from "./Icon.svelte";
 
   type ReplyPreview = { author: string; content: string };
@@ -77,6 +78,10 @@
     embedsSuppressed?: boolean;
     linkPreviews?: boolean;
     onsuppress?: () => void;
+    silent?: boolean;
+    expiresAt?: number | null;
+    reminderAt?: number | null;
+    onremind?: () => void;
   };
 
   type CustomReaction = { id: Id; name: string; animated: boolean };
@@ -186,6 +191,10 @@
     embedsSuppressed = false,
     linkPreviews = true,
     onsuppress,
+    silent = false,
+    expiresAt = null,
+    reminderAt = null,
+    onremind,
   }: Props = $props();
 
   let hovering = $state(false);
@@ -234,6 +243,7 @@
       canEdit ||
       canDelete ||
       onsave !== undefined ||
+      onremind !== undefined ||
       (canReport && onreport !== undefined) ||
       (canSelect && onselectstart !== undefined),
   );
@@ -703,6 +713,30 @@
         {#if edited}
           <span class="edited">(modifié)</span>
         {/if}
+        {#if silent}
+          <span
+            class="quiet"
+            title="Message silencieux : envoyé sans son ni notification"
+            data-testid="silent-badge"
+          >
+            <Icon name="bell-off" size={11} />Silencieux
+          </span>
+        {/if}
+        {#if expiresAt !== null && expiresAt !== undefined}
+          <EphemeralTag {expiresAt} />
+        {/if}
+        {#if reminderAt !== null && reminderAt !== undefined}
+          <span
+            class="quiet"
+            title={`Rappel prévu le ${new Date(reminderAt * 1000).toLocaleString("fr-FR")}`}
+            data-testid="reminder-badge"
+          >
+            <Icon name="clock" size={11} />{new Date(reminderAt * 1000).toLocaleTimeString("fr-FR", {
+              hour: "2-digit",
+              minute: "2-digit",
+            })}
+          </span>
+        {/if}
       </header>
 
       {#if editing}
@@ -987,6 +1021,17 @@
           onclick={() => onsave?.(null)}
         >
           <Icon name="bookmark" size={18} filled={saved} />
+        </button>
+      {/if}
+      {#if onremind}
+        <button
+          type="button"
+          title="Me rappeler"
+          aria-label="Me rappeler ce message"
+          data-testid="remind-message"
+          onclick={() => onremind?.()}
+        >
+          <Icon name="clock" size={18} />
         </button>
       {/if}
       {#if canSelect && onselectstart}
@@ -1279,6 +1324,14 @@
     background-color: var(--bg-accent-soft);
     color: var(--text-accent);
     font-weight: 600;
+  }
+  .quiet {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
+    font-weight: 500;
   }
   .content {
     font-size: 0.9375rem;

@@ -14,7 +14,8 @@ export type SoundEvent =
   | "call_outgoing"
   | "call_incoming"
   | "message_in"
-  | "vip_alert";
+  | "vip_alert"
+  | "reminder";
 
 export type LoopEvent = "call_outgoing" | "call_incoming";
 
@@ -107,6 +108,7 @@ export const SOUND_EVENTS: readonly SoundEvent[] = [
   "call_incoming",
   "message_in",
   "vip_alert",
+  "reminder",
 ];
 
 export const SOUND_PROFILES: readonly SoundProfile[] = ["crystal", "soft", "minimal"];
@@ -134,6 +136,7 @@ export const SOUND_LABELS: Readonly<Record<SoundEvent, string>> = {
   call_incoming: "Sonnerie d'appel entrant",
   message_in: "Message ou mention",
   vip_alert: "Ami proche en « Ne pas déranger »",
+  reminder: "Rappel d'un message arrivé à échéance",
 };
 
 export const LOOP_EVENTS: readonly LoopEvent[] = ["call_outgoing", "call_incoming"];
@@ -251,6 +254,14 @@ const MOTIFS: Readonly<Record<SoundEvent, Motif>> = {
       { frequency: 2093, start: 0.52, duration: 0.36 },
     ],
   },
+  reminder: {
+    peak: 0.05,
+    tones: [
+      { frequency: 493.88, start: 0, duration: 0.2 },
+      { frequency: 739.99, start: 0.18, duration: 0.2 },
+      { frequency: 987.77, start: 0.36, duration: 0.45 },
+    ],
+  },
 };
 
 const SHAPES: Readonly<Record<SoundProfile, Shape>> = {
@@ -262,6 +273,7 @@ const SHAPES: Readonly<Record<SoundProfile, Shape>> = {
 const MIN_GAP_MS: Readonly<Partial<Record<SoundEvent, number>>> = {
   message_in: 1500,
   vip_alert: 1500,
+  reminder: 1500,
 };
 const DEFAULT_GAP_MS = 60;
 const RESUME_PATIENCE_MS = 500;

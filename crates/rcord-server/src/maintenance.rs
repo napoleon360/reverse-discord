@@ -6,8 +6,8 @@ use crate::storage::local_fs;
 use anyhow::Context;
 use rcord_db::repos::retention::ExpiredMessages;
 use rcord_db::repos::{
-    attachments, channels, devices, dms, emojis, guild_events, instance, link_previews, retention,
-    sessions, sounds, throttle,
+    attachments, channels, devices, dms, emojis, guild_events, instance, link_previews, reminders,
+    retention, sessions, sounds, throttle,
 };
 use rcord_db::Db;
 use rcord_proto::admin::{BackupReport, PurgeReport};
@@ -15,6 +15,7 @@ use rcord_proto::ids::UserId;
 use rcord_proto::moderation::{
     DmMessageDeleteBulkEvent, MessageDeleteBulkEvent, MESSAGE_DELETE_BULK,
 };
+use rcord_proto::reminder::FIRED_REMINDER_KEEP_SECS;
 use rcord_proto::rest::CHANNEL_SLOWMODE_MAX_SECS;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -436,6 +437,7 @@ pub async fn sweep(pool: &SqlitePool, config: &Config) -> anyhow::Result<Sweep> 
         .saturating_mul(1000);
     channels::purge_slowmode(pool, slowmode_horizon_ms).await?;
     guild_events::purge(pool, now).await?;
+    reminders::purge_fired(pool, now.saturating_sub(FIRED_REMINDER_KEEP_SECS)).await?;
     let embed_directory = embed_thumb_dir(config);
     let expired_previews =
         link_previews::take_fetched_before(pool, now.saturating_sub(EMBED_RETENTION_SECS)).await?;

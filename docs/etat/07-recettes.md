@@ -150,6 +150,14 @@ Capture native de J21 :
 - Tests de capture : `cargo test -p rcord-desktop --features desktop-gui -- --test-threads=1` (écran principal et son réels).
 - Scénario du mode simulé : `__TAURI_INTERNALS__` factice (`invoke`, `transformCallback`, `unregisterCallback`) et `__TAURI_EVENT_PLUGIN_INTERNALS__` injectés par `evaluateOnNewDocument`, faux serveur WebSocket dans Node, `setBypassCSP` sur cette seule page. Vrai `rcord.exe` : `WEBVIEW2_USER_DATA_FOLDER` vers un dossier du `target\` (vérifier le profil vierge avant toute écriture), `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9333 …"`, `taskkill /T /F /PID` dans le `finally`.
 
+Messages silencieux, éphémères, rappels et boîte de réception de J23 :
+
+- Toute nouvelle façon de supprimer un message doit appeler `reminders::discard` à côté de `bookmarks::discard` (la base ne relie pas `message_id` par une clé étrangère).
+- Une boucle de fond du serveur vit dans `timers.rs` et expose une fonction qui prend `now` ou un `run_every` à délai réglable : les tests d’intégration ne lancent que `router`, ils démarrent la boucle eux-mêmes avec un délai court et avancent l’échéance en base.
+- Le silence se décide dans `notificationDecision` (`context.silent`), avant l’exception des amis proches ; ne jamais le tester ailleurs. Le préfixe `@silent` est retiré par le client avant `tokenizeMentions` (la file hors ligne compare le contenu envoyé) et par le serveur avant les mentions.
+- Le paquet de démarrage est à 496 kB : ce qui ne sert qu’à une vue chargée à la demande va dans un module importé seulement par elle (`reminderTimes.ts`, `reminders.ts`, `TtlMenu.svelte`), sinon Rollup le garde au démarrage.
+- Scénario : échéances avancées par `node:sqlite` sur la base WAL du serveur en marche (`UPDATE … SET expires_at = unixepoch() - 1`), son du rappel reconnu par sa première fréquence (493,88 Hz en « Cristal »), erreurs de page relevées par `pageerror` et `console`.
+
 Effets sonores et amis proches de J22 :
 
 - Un son nouveau s’ajoute dans `SoundEvent`, `SOUND_EVENTS`, `SOUND_LABELS` et `MOTIFS` de `lib/soundfx.ts` ; sa première fréquence doit rester unique (test `j22.test.ts`), c’est ce qui permet au scénario de le reconnaître.

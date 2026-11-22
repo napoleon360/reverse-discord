@@ -22,6 +22,8 @@ pub const HISTORY_MAX_LIMIT: u32 = 100;
 pub const MAX_ATTACHMENTS_PER_MESSAGE: usize = 10;
 pub const VOICE_MESSAGE_MAX_DURATION_MS: u32 = 20 * 60 * 1000;
 pub const VOICE_WAVEFORM_MAX_BYTES: usize = 256;
+pub const SILENT_PREFIX: &str = "@silent";
+pub const EPHEMERAL_TTL_CHOICES: [u64; 3] = [300, 3_600, 86_400];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RegisterRequest {
@@ -274,6 +276,35 @@ pub struct CreateMessageRequest {
     pub attachment_ids: Vec<AttachmentId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<CreatePollRequest>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub silent: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_secs: Option<u64>,
+}
+
+pub fn strip_silent_prefix(content: &str) -> Option<&str> {
+    let trimmed = content.trim_start();
+    let head = trimmed.get(..SILENT_PREFIX.len())?;
+    if !head.eq_ignore_ascii_case(SILENT_PREFIX) {
+        return None;
+    }
+    let rest = &trimmed[SILENT_PREFIX.len()..];
+    match rest.chars().next() {
+        None => Some(rest),
+        Some(next) if next.is_whitespace() => Some(rest.trim_start()),
+        Some(_) => None,
+    }
+}
+
+pub fn is_ephemeral_ttl(ttl_secs: u64) -> bool {
+    EPHEMERAL_TTL_CHOICES.contains(&ttl_secs)
+}
+
+pub fn ephemeral_expiry(now_secs: i64, ttl_secs: Option<u64>) -> Option<i64> {
+    ttl_secs
+        .filter(|ttl| is_ephemeral_ttl(*ttl))
+        .and_then(|ttl| i64::try_from(ttl).ok())
+        .map(|ttl| now_secs.saturating_add(ttl))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,6 +352,10 @@ pub struct Message {
     pub thread_id: Option<ThreadId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<Thread>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub silent: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
 }
 
 impl Message {
@@ -348,6 +383,8 @@ impl Message {
             embeds_suppressed: false,
             thread_id: None,
             thread: None,
+            silent: false,
+            expires_at: None,
         }
     }
 }
@@ -756,5 +793,57 @@ mod tests {
             serde_json::to_value(&everyone).expect("role json")["id"],
             json!("77")
         );
+    }
+
+    #[test]
+    fn silent_prefixes_and_disappearing_delays_are_recognised() {
+        assert_eq!(strip_silent_prefix("@silent chut"), Some("chut"));
+        assert_eq!(strip_silent_prefix("  @SILENT   chut  "), Some("chut  "));
+        assert_eq!(strip_silent_prefix("@silent"), Some(""));
+        assert_eq!(strip_silent_prefix("@silent\nligne"), Some("ligne"));
+        assert_eq!(strip_silent_prefix("@silently"), None);
+        assert_eq!(strip_silent_prefix("bonjour @silent"), None);
+        assert_eq!(strip_silent_prefix("@sil"), None);
+        assert_eq!(strip_silent_prefix("@siléncieux"), None);
+        assert!(EPHEMERAL_TTL_CHOICES
+            .iter()
+            .all(|ttl| is_ephemeral_ttl(*ttl)));
+        assert!(!is_ephemeral_ttl(0));
+        assert!(!is_ephemeral_ttl(60));
+        assert_eq!(ephemeral_expiry(1_000, Some(300)), Some(1_300));
+        assert_eq!(ephemeral_expiry(1_000, Some(86_400)), Some(87_400));
+        assert_eq!(ephemeral_expiry(1_000, Some(42)), None);
+        assert_eq!(ephemeral_expiry(1_000, None), None);
+        let request: CreateMessageRequest =
+            serde_json::from_value(json!({ "content": "x", "silent": true, "ttl_secs": 3600 }))
+                .expect("request");
+        assert!(request.silent);
+        assert_eq!(request.ttl_secs, Some(3_600));
+        let plain: CreateMessageRequest =
+            serde_json::from_value(json!({ "content": "x" })).expect("plain");
+        assert!(!plain.silent);
+        assert_eq!(plain.ttl_secs, None);
+        let quiet = Message {
+            silent: true,
+            expires_at: Some(1_300),
+            ..Message::plain(
+                MessageId::from_u64(5),
+                ChannelId::from_u64(2),
+                UserId::from_u64(7),
+                "chut",
+            )
+        };
+        let wire = serde_json::to_value(&quiet).expect("message");
+        assert_eq!(wire["silent"], json!(true));
+        assert_eq!(wire["expires_at"], json!(1_300));
+        let loud = serde_json::to_value(Message::plain(
+            MessageId::from_u64(5),
+            ChannelId::from_u64(2),
+            UserId::from_u64(7),
+            "salut",
+        ))
+        .expect("loud");
+        assert!(loud.get("silent").is_none());
+        assert!(loud.get("expires_at").is_none());
     }
 }

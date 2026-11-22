@@ -201,6 +201,10 @@ pub struct DmMessage {
     pub embeds: Vec<Embed>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub embeds_suppressed: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub silent: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
 }
 
 impl DmMessage {
@@ -226,6 +230,8 @@ impl DmMessage {
             poll: None,
             embeds: Vec::new(),
             embeds_suppressed: false,
+            silent: false,
+            expires_at: None,
         }
     }
 }
@@ -240,6 +246,10 @@ pub struct CreateDmMessageRequest {
     pub attachment_ids: Vec<AttachmentId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<CreatePollRequest>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub silent: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_secs: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

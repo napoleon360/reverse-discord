@@ -5,7 +5,7 @@
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, compareIds, displayName } from "../lib/format";
   import { windowIsActive } from "../lib/notify";
-  import { groupModal } from "../lib/panels";
+  import { groupModal, reminderModal } from "../lib/panels";
   import {
     acknowledgeDm,
     app,
@@ -29,6 +29,7 @@
     openChannelLink,
     openDmPins,
     openProfile,
+    pendingReminder,
     postDirectMessage,
     postPoll,
     refreshDmAttachments,
@@ -51,6 +52,7 @@
   import CallBanner from "./CallBanner.svelte";
   import Composer from "./Composer.svelte";
   import PendingMessages from "./PendingMessages.svelte";
+  import InboxButton from "./InboxButton.svelte";
   import RichMessage from "./RichMessage.svelte";
   import StreamViewer from "./StreamViewer.svelte";
   import TypingBar from "./TypingBar.svelte";
@@ -362,6 +364,12 @@
           )
       : undefined}
     oneditstart={settleEditRequest}
+    silent={message.silent === true}
+    expiresAt={message.expires_at ?? null}
+    reminderAt={pendingReminder($app, message.id)}
+    onremind={interactive
+      ? () => reminderModal.set({ kind: "dm", dmId: message.dm_id, messageId: message.id })
+      : undefined}
   />
 {/snippet}
 
@@ -447,6 +455,7 @@
   >
     <Icon name="pin" size={18} />
   </button>
+  <InboxButton />
 </header>
 
 {#if inCall}

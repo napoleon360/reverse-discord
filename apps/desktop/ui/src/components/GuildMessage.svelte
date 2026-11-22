@@ -4,7 +4,7 @@
   import { openContextMenu } from "../lib/contextMenu";
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, displayName } from "../lib/format";
-  import { threadPanel } from "../lib/panels";
+  import { reminderModal, threadPanel } from "../lib/panels";
   import { ADD_REACTIONS, MANAGE_MESSAGES, SEND_MESSAGES, grants } from "../lib/permissions";
   import { beginSelection, selection, toggleSelected } from "../lib/selection";
   import {
@@ -20,6 +20,7 @@
     messageExcerpt,
     openChannelLink,
     openProfile,
+    pendingReminder,
     openReport,
     refreshAttachments,
     removeMessage,
@@ -164,6 +165,18 @@
         void import("../lib/collections").then((loaded) =>
           loaded.toggleSaved({ channelId: message.channel_id }, message.id, attachmentId),
         )
+    : undefined}
+  silent={message.silent === true}
+  expiresAt={message.expires_at ?? null}
+  reminderAt={pendingReminder($app, message.id)}
+  onremind={interactive && message.thread_id === undefined
+    ? () =>
+        reminderModal.set({
+          kind: "channel",
+          guildId: $app.activeGuildId,
+          channelId: message.channel_id,
+          messageId: message.id,
+        })
     : undefined}
 />
 {#if interactive && message.thread !== undefined}

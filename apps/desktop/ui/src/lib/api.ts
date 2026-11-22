@@ -138,6 +138,8 @@ export type DmMessage = {
   poll?: Poll;
   embeds?: Embed[];
   embeds_suppressed?: boolean;
+  silent?: boolean;
+  expires_at?: number;
 };
 
 export type PollAnswer = { answer_id: number; text: string; votes: number; me_voted: boolean };
@@ -293,7 +295,37 @@ export type Message = {
   embeds_suppressed?: boolean;
   thread_id?: Id;
   thread?: ThreadInfo;
+  silent?: boolean;
+  expires_at?: number;
 };
+
+export type SendOptions = { silent?: boolean; ttlSecs?: number | null };
+
+export type ReminderPreview = { author_id: Id; excerpt: string };
+
+export type Reminder = {
+  id: Id;
+  guild_id?: Id;
+  channel_id?: Id;
+  dm_id?: Id;
+  message_id: Id;
+  note?: string;
+  remind_at: number;
+  fired: boolean;
+  created_at: number;
+  preview?: ReminderPreview;
+};
+
+function sendFlags(options: SendOptions): Record<string, unknown> {
+  const flags: Record<string, unknown> = {};
+  if (options.silent === true) {
+    flags.silent = true;
+  }
+  if (typeof options.ttlSecs === "number" && options.ttlSecs > 0) {
+    flags.ttl_secs = options.ttlSecs;
+  }
+  return flags;
+}
 
 export type Invite = { code: string; guild_id: Id };
 
@@ -1013,11 +1045,13 @@ export function sendMessage(
   content: string,
   replyTo: Id | null = null,
   attachmentIds: Id[] = [],
+  options: SendOptions = {},
 ): Promise<Message> {
   return request<Message>("POST", `/channels/${idSegment(channelId)}/messages`, {
     content,
     reply_to: replyTo,
     attachment_ids: attachmentIds.map(idSegment),
+    ...sendFlags(options),
   });
 }
 
@@ -1490,11 +1524,13 @@ export function sendDmMessage(
   content: string,
   replyTo: Id | null = null,
   attachmentIds: Id[] = [],
+  options: SendOptions = {},
 ): Promise<DmMessage> {
   return request<DmMessage>("POST", `/dms/${idSegment(dmId)}/messages`, {
     content,
     reply_to: replyTo,
     attachment_ids: attachmentIds.map(idSegment),
+    ...sendFlags(options),
   });
 }
 

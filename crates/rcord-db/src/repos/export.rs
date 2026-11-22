@@ -1,4 +1,4 @@
-use super::{bookmarks, close_friends, notes, polls, preferences, sessions, users};
+use super::{bookmarks, close_friends, notes, polls, preferences, reminders, sessions, users};
 use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, SessionId, UserId};
 use rcord_proto::security::{
@@ -347,5 +347,6 @@ pub async fn head(
             .collect(),
         notes: notes::exported(pool, user_id).await?,
         close_friends: close_friends::exported(pool, user_id).await?,
+        reminders: reminders::exported(pool, user_id).await?,
     }))
 }

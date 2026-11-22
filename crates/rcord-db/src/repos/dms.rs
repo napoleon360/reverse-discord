@@ -1,7 +1,7 @@
 use super::reactions::Board;
 use super::reactions::MAX_PINS;
 use super::users::map_user;
-use super::{attachments, begin_immediate, bookmarks, id_list, polls, read_states};
+use super::{attachments, begin_immediate, bookmarks, id_list, polls, read_states, reminders};
 use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, UserId};
 use rcord_proto::rest::{HistoryWindow, User};
 use rcord_proto::social::{DmChannel, DmMessage};
@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 const LIST_LIMIT: i64 = 200;
 const MESSAGE_COLUMNS: &str =
-    "id, dm_id, author_id, content, edited, reply_to_id, pinned, mention_everyone, embeds_suppressed";
+    "id, dm_id, author_id, content, edited, reply_to_id, pinned, mention_everyone, embeds_suppressed, silent, expires_at";
 
 type DmRow = (i64, i32, Option<String>, Option<i64>, Option<String>);
 
@@ -43,7 +43,19 @@ fn map_channel(row: DmRow, recipients: Vec<User>) -> DmChannel {
         icon_url,
     }
 }
-pub(crate) type DmMessageRow = (i64, i64, i64, String, i32, Option<i64>, i32, i32, i32);
+pub(crate) type DmMessageRow = (
+    i64,
+    i64,
+    i64,
+    String,
+    i32,
+    Option<i64>,
+    i32,
+    i32,
+    i32,
+    i32,
+    Option<i64>,
+);
 
 pub struct NewDmMessage<'a> {
     pub message: &'a DmMessage,
@@ -85,6 +97,8 @@ pub(crate) fn map_message(row: DmMessageRow) -> DmMessage {
         pinned,
         mention_everyone,
         embeds_suppressed,
+        silent,
+        expires_at,
     ) = row;
     DmMessage {
         edited: edited != 0,
@@ -92,6 +106,8 @@ pub(crate) fn map_message(row: DmMessageRow) -> DmMessage {
         pinned: pinned != 0,
         mention_everyone: mention_everyone != 0,
         embeds_suppressed: embeds_suppressed != 0,
+        silent: silent != 0,
+        expires_at,
         ..DmMessage::plain(
             MessageId::from_u64(id as u64),
             ChannelId::from_u64(dm_id as u64),
@@ -446,8 +462,8 @@ pub async fn create_message(pool: &SqlitePool, draft: &NewDmMessage<'_>) -> sqlx
     let message = draft.message;
     let mut tx = begin_immediate(pool).await?;
     sqlx::query(
-        "INSERT INTO dm_messages (id, dm_id, author_id, content, reply_to_id, mention_everyone)
-         VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO dm_messages (id, dm_id, author_id, content, reply_to_id, mention_everyone, silent, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(message.id.as_u64() as i64)
     .bind(message.dm_id.as_u64() as i64)
@@ -455,6 +471,8 @@ pub async fn create_message(pool: &SqlitePool, draft: &NewDmMessage<'_>) -> sqlx
     .bind(&message.content)
     .bind(message.reply_to.map(|id| id.as_u64() as i64))
     .bind(message.mention_everyone as i32)
+    .bind(message.silent as i32)
+    .bind(message.expires_at)
     .execute(&mut *tx)
     .await?;
     replace_mentions(&mut tx, message).await?;
@@ -603,6 +621,7 @@ pub async fn soft_delete_message(
         .await?;
     polls::discard(&mut tx, message.id).await?;
     bookmarks::discard(&mut tx, message.id).await?;
+    reminders::discard(&mut tx, message.id).await?;
     let stored = attachments::detach_from_message(&mut tx, "dm_message_id", message.id).await?;
     read_states::recount_dm(&mut tx, message.dm_id).await?;
     tx.commit().await?;

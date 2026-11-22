@@ -24,16 +24,31 @@ type HitRow = (
     i32,
     i32,
     Option<i64>,
+    i32,
+    Option<i64>,
     f64,
 );
-type DmHitRow = (i64, i64, i64, String, i32, Option<i64>, i32, i32, i32, f64);
+type DmHitRow = (
+    i64,
+    i64,
+    i64,
+    String,
+    i32,
+    Option<i64>,
+    i32,
+    i32,
+    i32,
+    i32,
+    Option<i64>,
+    f64,
+);
 
 const MESSAGE_FIELDS: &str =
     "m.id, m.channel_id, m.author_id, m.content, m.edited, m.reply_to, m.pinned,
-            m.mention_everyone, m.embeds_suppressed, m.thread_id";
+            m.mention_everyone, m.embeds_suppressed, m.thread_id, m.silent, m.expires_at";
 const DM_MESSAGE_FIELDS: &str =
     "m.id, m.dm_id, m.author_id, m.content, m.edited, m.reply_to_id, m.pinned,
-            m.mention_everyone, m.embeds_suppressed";
+            m.mention_everyone, m.embeds_suppressed, m.silent, m.expires_at";
 const INDEXED_MESSAGES: &str = "FROM messages_fts
      JOIN messages m ON m.id = messages_fts.rowid
      WHERE messages_fts MATCH ?
@@ -263,11 +278,13 @@ pub async fn filtered_messages(
                 everyone,
                 suppressed,
                 thread_id,
+                silent,
+                expires_at,
                 relevance,
             )| {
                 let message = map_message((
                     id, channel_id, author_id, content, edited, reply_to, pinned, everyone,
-                    suppressed, thread_id,
+                    suppressed, thread_id, silent, expires_at,
                 ));
                 (message, score(relevance))
             },
@@ -416,10 +433,13 @@ pub async fn filtered_dm_messages(
                 pinned,
                 everyone,
                 suppressed,
+                silent,
+                expires_at,
                 relevance,
             )| {
                 let message = dms::map_message((
                     id, dm_id, author_id, content, edited, reply_to, pinned, everyone, suppressed,
+                    silent, expires_at,
                 ));
                 (message, score(relevance))
             },

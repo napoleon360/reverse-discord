@@ -21,6 +21,20 @@ export const screenPicker = writable<ScreenPickerMode | null>(null);
 
 export const eventCounts = writable<Record<Id, number>>({});
 
+export type ReminderTarget =
+  | { kind: "channel"; guildId: Id | null; channelId: Id; messageId: Id }
+  | { kind: "dm"; dmId: Id; messageId: Id };
+
+export const reminderModal = writable<ReminderTarget | null>(null);
+
+export type InboxTab = "unread" | "mentions" | "reminders";
+
+export const inboxPanel = writable<InboxTab | null>(null);
+
+export function toggleInbox(tab: InboxTab = "unread"): void {
+  inboxPanel.update((open) => (open === null ? tab : null));
+}
+
 export function onDispatch(listener: Listener): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -36,4 +50,6 @@ export function closePanels(): void {
   threadPanel.set(null);
   eventsModal.set(null);
   groupModal.set(null);
+  reminderModal.set(null);
+  inboxPanel.set(null);
 }
