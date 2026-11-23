@@ -28,6 +28,7 @@ pub mod roles;
 pub mod search;
 pub mod security;
 pub mod sounds;
+pub mod status;
 pub mod threads;
 pub mod uploads;
 pub mod users;
@@ -45,6 +46,7 @@ pub fn router() -> Router<AppState> {
         .route("/auth/logout", post(auth::logout))
         .route("/users/me", get(users::me).patch(users::update_me))
         .route("/users/{user_id}", get(users::get))
+        .route("/users/{user_id}/profile", get(users::get))
         .route("/users/{user_id}/note", put(users::set_note))
         .route("/users/{user_id}/mutuals", get(users::mutuals))
         .route("/guilds", get(guilds::list).post(guilds::create))

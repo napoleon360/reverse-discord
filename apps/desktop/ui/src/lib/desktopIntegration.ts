@@ -100,6 +100,7 @@ export async function startDesktop(): Promise<void> {
     syncPlan(planOf(state.voice.connected, voiceInput(state).pushToTalk, state.settings.ui.ptt_key, binds));
   });
   watchStreamingApps();
+  void import("./gameActivity").then((module) => module.startGameActivity()).catch(() => undefined);
   let lastTray = "";
   let lastOverlay = "";
   app.subscribe((state) => {

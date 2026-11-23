@@ -46,6 +46,8 @@ Compte supprimé (J5) : la ligne `users` reste (les messages, la propriété des
 
 Pièces jointes : une ligne sans `message_id` ni `dm_message_id` est un envoi en attente, propriété de `uploader_id`. `content_type` est toujours le type déduit par le serveur ; la migration `0009` l’a remis à `NULL` pour les lignes antérieures, dont le type venait du client. `stored_name` est l’identifiant de la pièce jointe, `thumb_path` vaut `<id>_tj` (JPEG) ou `<id>_tp` (PNG). Un état de lecture à 0 signifie « rien lu ».
 
+J26 : migration `0025_j26_presence.sql` : colonnes `custom_status_text` (1 à 128 caractères), `custom_status_emoji` (1 à 32), `custom_status_expires_at` (secondes Unix, positive) de `users`, texte repris de `custom_status` (rogné, vide ignoré), index partiel `idx_users_custom_status_expiry`. L’ancien `custom_status` reste le texte servi dans `User` et est tenu en phase par `set_custom_status`, `update_profile`, `expire_custom_statuses` et la suppression d’un compte. Les activités ne sont jamais écrites en base ; les préférences d’activité et la Session de jeu restent locales (`rcord.activity`, `rcord.gameSession`).
+
 J25 : aucune migration ; tout est local au poste : `localStorage` (`rcord.display`, `rcord.streamer`, `rcord.keybinds`, `rcord.activity`, `rcord.customCss.*`), IndexedDB `rcord-studio` (sources des thèmes, image de fond) et `%APPDATA%\app.rcord.desktop\desktop.json` (fermeture vers la zone de notification).
 
 J24 : aucune migration ; la liste de chuchotement vit en mémoire dans le registre vocal, les réglages de l’overlay dans `%APPDATA%\app.rcord.desktop\voice-overlay.json` sur le poste.

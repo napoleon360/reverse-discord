@@ -298,14 +298,24 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
     group: "activity",
     icon: "activity",
     label: { fr: "Confidentialité de l'activité", en: "Activity privacy" },
-    options: [{ label: "Partager mon activité" }, { label: "Activité sur les serveurs" }],
+    options: [
+      { label: "Partager mon activité" },
+      { label: "Activité sur les serveurs" },
+      { label: "Détecter les jeux" },
+      { label: "Musique et Spotify" },
+    ],
   },
   {
     id: "games",
     group: "activity",
-    icon: "play",
+    icon: "gamepad",
     label: { fr: "Jeux enregistrés", en: "Registered games" },
-    options: [{ label: "Ajouter un jeu" }, { label: "Applications en cours" }],
+    options: [
+      { label: "Ajouter un jeu" },
+      { label: "Jeux courants" },
+      { label: "Applications en cours" },
+      { label: "Session de jeu" },
+    ],
   },
   {
     id: "game-overlay",

@@ -4,6 +4,7 @@ use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, Snowflake,
 use crate::patch::nullable;
 use crate::permissions::Permissions;
 use crate::poll::{CreatePollRequest, Poll};
+use crate::presence::PresenceView;
 use crate::rest::{Attachment, Message, User};
 use serde::{Deserialize, Serialize};
 
@@ -136,6 +137,8 @@ pub struct UserProfile {
     pub user: User,
     #[serde(default)]
     pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presence: Option<PresenceView>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -835,8 +838,10 @@ mod tests {
         let profile = UserProfile {
             user: User::named(UserId::from_u64(8), "bob"),
             note: Some("collègue".into()),
+            presence: None,
         };
         let wire = serde_json::to_value(&profile).expect("profile json");
+        assert!(wire.get("presence").is_none());
         assert_eq!(wire["id"], "8");
         assert_eq!(wire["username"], "bob");
         assert_eq!(wire["note"], "collègue");

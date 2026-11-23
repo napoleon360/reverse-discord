@@ -1,5 +1,6 @@
 import { DESKTOP } from "./platform";
 import { normalizeServerAddress, sameServer, serverAddressIssue, socketAddress } from "./serverAddress";
+import type { CustomStatus } from "./richPresence";
 
 export { serverAddressIssue };
 
@@ -1392,6 +1393,12 @@ export function moderateVoice(guildId: Id, userId: Id, patch: VoiceModeration): 
 
 export function updateProfile(patch: ProfilePatch): Promise<User> {
   return request<User>("PATCH", "/users/me", patch);
+}
+
+export type StatusUpdate = { status?: PresenceValue; custom_status?: CustomStatus | null };
+
+export function updateStatus(update: StatusUpdate): Promise<Record<string, unknown>> {
+  return request<Record<string, unknown>>("PUT", "/users/@me/status", update);
 }
 
 export function getUser(userId: Id): Promise<User> {

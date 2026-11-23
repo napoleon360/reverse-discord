@@ -4,6 +4,7 @@
   import { accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { roleColor } from "../lib/permissions";
   import { openContextMenu } from "../lib/contextMenu";
+  import { activeStatus, activityLabel } from "../lib/richPresence";
   import { app, isEveryoneRole, memberColor, openProfile, rolesOf, timeoutEnd } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
   import Icon from "./Icon.svelte";
@@ -132,8 +133,18 @@
                     <span class="ui-badge live">LIVE</span>
                   {/if}
                 </span>
-              {:else if member.custom_status}
-                <span class="activity">{member.custom_status}</span>
+              {:else if $app.rich[member.id]?.activities[0]}
+                {@const playing = $app.rich[member.id].activities[0]}
+                <span class="activity" data-testid={`member-activity-${member.id}`}>
+                  <Icon name={playing.kind === "playing" ? "gamepad" : playing.kind === "listening" ? "music" : "play"} size={12} />
+                  <span class="activity-text">{activityLabel(playing)}</span>
+                </span>
+              {:else if activeStatus($app.rich[member.id]?.customStatus, Date.now() / 1000)}
+                {@const custom = $app.rich[member.id].customStatus}
+                <span class="activity" data-testid={`member-status-${member.id}`}>
+                  {#if custom?.emoji}<span class="emoji" aria-hidden="true">{custom.emoji}</span>{/if}
+                  <span class="activity-text">{custom?.text ?? ""}</span>
+                </span>
               {/if}
             </span>
             {#if silencedUntil !== null}

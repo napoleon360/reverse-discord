@@ -2,6 +2,7 @@
   import { dismissable } from "../lib/dismiss";
   import { accentColor, avatarSource, displayName, initials } from "../lib/format";
   import { PRESENCE_LABELS, isPresenceChoice } from "../lib/preferences";
+  import { presenceLine } from "../lib/richPresence";
   import {
     app,
     clearError,
@@ -28,6 +29,7 @@
   const REALTIME_PREFIX = "Temps réel : ";
 
   const loadDevices = () => import("./AudioDevices.svelte");
+  const loadStatusEditor = () => import("./StatusEditor.svelte");
 
   let { onaccount, onvoicesettings }: Props = $props();
 
@@ -56,7 +58,8 @@
     if (connected) {
       return speaking ? "Parle en vocal" : "En vocal";
     }
-    return PRESENCE_LABELS[$app.selfStatus];
+    const rich = user === null ? undefined : $app.rich[user.id];
+    return presenceLine(rich, Date.now() / 1000) ?? PRESENCE_LABELS[$app.selfStatus];
   });
   const permission = $derived($app.notifications.permission);
   const permissionLabel = $derived(
@@ -157,6 +160,12 @@
         onchange={pickPresence}
       />
     </label>
+    {#if panelOpen}
+      {#await loadStatusEditor() then loaded}
+        {@const StatusEditor = loaded.default}
+        <StatusEditor />
+      {/await}
+    {/if}
     <fieldset class="notifications">
       <legend>Notifications</legend>
       <p class="note">Notifications du système : {permissionLabel}</p>
@@ -239,7 +248,7 @@
           class:live={connected && $app.gatewayStatus === "online"}
           title={`${REALTIME_PREFIX}${realtime}`}
         >
-          <span class="sr-only">{REALTIME_PREFIX}{realtime}, </span><span class="status-text">{activity}</span>
+          <span class="sr-only">{REALTIME_PREFIX}{realtime}, </span><span class="status-text" data-testid="self-status-line">{activity}</span>
         </span>
       </span>
       <span class="sr-only">, statut et préférences</span>

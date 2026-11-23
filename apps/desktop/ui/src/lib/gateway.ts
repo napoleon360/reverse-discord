@@ -118,7 +118,11 @@ export class GatewayConnection {
   }
 
   sendPresence(status: "online" | "idle" | "dnd" | "offline"): boolean {
-    return this.sendWhenReady({ op: OP_PRESENCE_UPDATE, d: { status } });
+    return this.sendPresenceUpdate({ status });
+  }
+
+  sendPresenceUpdate(update: Record<string, unknown>): boolean {
+    return this.sendWhenReady({ op: OP_PRESENCE_UPDATE, d: update });
   }
 
   sendVoiceSignal(userId: Id, signal: VoiceSignal): boolean {

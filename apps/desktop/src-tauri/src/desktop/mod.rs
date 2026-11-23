@@ -1,3 +1,4 @@
+mod activity;
 mod capture;
 mod closing;
 mod keymap;
@@ -118,6 +119,7 @@ pub fn run() {
         )
         .manage(shortcuts::Shortcuts::default())
         .manage(capture::NativeCapture::default())
+        .manage(activity::ActivityWatcher::default())
         .manage(PendingInvite(Mutex::new(launch_invite)))
         .invoke_handler(tauri::generate_handler![
             notify,
@@ -126,6 +128,9 @@ pub fn run() {
             set_autostart,
             shortcuts::plan_shortcuts,
             streaming::streaming_app_running,
+            activity::list_running_apps,
+            activity::set_activity_watcher_config,
+            activity::activity_report,
             closing::desktop_prefs,
             closing::set_close_to_tray,
             tray::tray_state,

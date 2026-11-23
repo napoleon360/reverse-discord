@@ -150,6 +150,13 @@ Capture native de J21 :
 - Tests de capture : `cargo test -p rcord-desktop --features desktop-gui -- --test-threads=1` (écran principal et son réels).
 - Scénario du mode simulé : `__TAURI_INTERNALS__` factice (`invoke`, `transformCallback`, `unregisterCallback`) et `__TAURI_EVENT_PLUGIN_INTERNALS__` injectés par `evaluateOnNewDocument`, faux serveur WebSocket dans Node, `setBypassCSP` sur cette seule page. Vrai `rcord.exe` : `WEBVIEW2_USER_DATA_FOLDER` vers un dossier du `target\` (vérifier le profil vierge avant toute écriture), `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9333 …"`, `taskkill /T /F /PID` dans le `finally`.
 
+Statuts et activités de J26 :
+
+- Toute émission de présence passe par `gateway/presence.rs` : `view` (vue d’un propriétaire, d’un ami ou d’un membre), `snapshot` et `friend_snapshot` pour `READY` et `GUILD_CREATE`, `broadcast` après un changement (trames de guilde, puis d’amis, puis du propriétaire), `broadcast_arrival` à une première connexion. Ne jamais construire un `PresenceUpdateEvent` à la main.
+- REST et gateway partagent `api/status.rs::apply` (validation par `rcord_proto::presence`, persistance, registre, annonces) ; un nouveau champ de présence s’ajoute à `StatusUpdateRequest` et à `PresenceView`.
+- Côté interface, `store.ts` ne garde que `rich` et l’envoi regroupé (`shareActivities`) ; la logique de la Session de jeu vit dans `gameSessionPlan.ts` (pure, testée) et `gameActivity.ts` (chargé par `desktopIntegration.ts`).
+- Scénario : bureau simulé dont `invoke` répond à `set_activity_watcher_config`, `activity_report`, `overlay_settings`, `set_overlay_enabled`, `list_running_apps` ; les événements `rcord:activity` et `rcord:game-session` s’émettent en appelant les rappels enregistrés par `plugin:event|listen` avec `{ event, id, payload }`.
+
 Design system, paramètres et studio CSS de J25 :
 
 - Une couleur, un rayon ou une ombre nouveaux se déclarent comme jeton `--rcord-*` dans le bloc `:where(…)` de chaque thème ; l’ancien nom ne s’ajoute qu’en alias dans le bloc `:root` unique. Un composant nouveau lit les jetons `--rcord-*`.

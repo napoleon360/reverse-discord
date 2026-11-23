@@ -170,10 +170,15 @@ pub(super) async fn announce_membership(
         .into_iter()
         .map(|member| (guild.id, member.id))
         .collect();
+    let friend_set: std::collections::HashSet<UserId> =
+        rcord_db::repos::friends::friend_ids(&state.db.pool, user_id)
+            .await?
+            .into_iter()
+            .collect();
     let payload = GuildCreateEvent {
         guild: guild.clone(),
         channels: super::channels::visible_to(state, guild.id, user_id, channels).await?,
-        presences: presence::snapshot(&members),
+        presences: presence::snapshot(user_id, &members, &friend_set, presence::now_secs()),
         voice_states: state.voice.snapshot(&[guild.id]),
         emojis: emojis::list_for_guild(&state.db.pool, guild.id).await?,
     };
@@ -187,9 +192,10 @@ pub(super) async fn announce_membership(
 }
 
 pub(super) fn announce_arrival(state: &AppState, guild_id: GuildId, user: User) {
+    let user_id = user.id;
     let payload = GuildMemberAddEvent {
         guild_id,
-        status: presence::visible(user.id),
+        status: presence::visible(user_id),
         user,
     };
     let _ = state.events.send(GatewayEvent::guild(
@@ -197,6 +203,13 @@ pub(super) fn announce_arrival(state: &AppState, guild_id: GuildId, user: User) 
         GUILD_MEMBER_ADD,
         GatewayEvent::payload(&payload),
     ));
+    let view = presence::view(user_id, presence::Viewer::Member, presence::now_secs());
+    if view.custom_status.is_some() || !view.activities.is_empty() {
+        let _ = state.events.send(GatewayEvent {
+            scope: crate::gateway::dispatcher::Scope::Guild(guild_id),
+            frame: presence::update_frame(user_id, Some(guild_id), view),
+        });
+    }
 }
 
 pub async fn get(

@@ -11,7 +11,8 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | DELETE | `/auth/sessions/{session_id}` | oui | session de l’appelant |
 | POST | `/auth/totp/setup`, `/auth/totp/enable`, `/auth/totp/disable`, `/auth/totp/backup-codes` | oui | mot de passe (`setup`, `disable`, `backup-codes`), code (`enable`, `disable`, `backup-codes`) |
 | GET/PATCH | `/users/me` | oui | |
-| GET | `/users/{id}` | oui | |
+| GET | `/users/{id}`, `/users/{id}/profile` (J26) | oui | soi, ami ou membre d’un serveur commun (profil d’auteur réduit sinon, voir « Profils ») |
+| PUT | `/users/@me/status` | oui | J26 : statut, statut personnalisé et activités de la session de l’appelant |
 | GET/POST | `/friends` | oui | |
 | PUT/DELETE | `/friends/{user_id}` | oui | |
 | PUT | `/friends/{user_id}/block` | oui | |
@@ -283,6 +284,12 @@ Depuis la finalisation de J15, `GET /users/{id}` ne renvoie le profil qu’à so
 `PATCH /users/me` ne modifie que les champs présents dans le corps ; `null` ou une chaîne vide efface le champ. `display_name` : 32 caractères au plus. `bio` : 190 caractères au plus, retours à la ligne admis. `custom_status` : 128 caractères au plus, sur une ligne. `avatar_url` et `banner_url` : depuis J15, seulement `null` ou une chaîne vide (retrait) ; toute URL répond 400, les images s’envoyant en fichiers (`POST /users/@me/avatar`, `POST /users/@me/banner`). La migration `0018` efface les URL externes (`http://`, `https://`, `//`) déjà enregistrées pour les avatars, bannières et icônes. Une valeur hors limites répond 400. Chaque modification émet `USER_UPDATE` vers l’utilisateur, les membres de ses guildes et ses amis.
 
 `avatar_url` peut aussi être un chemin relatif au serveur, `/api/v1/avatars/{name}`, posé uniquement par `POST /users/@me/avatar` (voir « Compte ») ; le client le préfixe par l’adresse du serveur. Un compte supprimé garde son identifiant, s’appelle `deleted:{id}` et a pour `display_name` « Utilisateur supprimé », les autres champs à `null`.
+
+### Statut personnalisé et activités (J26)
+
+`GET /users/{id}/profile` est un alias de `GET /users/{id}`. Depuis J26, la réponse porte `presence` quand l’appelant voit la présence de ce compte : `{ status, custom_status, activities }`, avec `custom_status` `{ text, emoji, expires_at }` ou `null`, et `activities` (forme de l’opcode 3 du gateway). `presence` manque pour un compte hors ligne ou Invisible, pour un profil d’auteur réduit, et ne porte les activités d’un non-ami que s’il les partage sur les serveurs. À soi-même, `presence` est toujours présent et complet, même Invisible.
+
+`PUT /users/@me/status` : corps `{ "status"?, "custom_status"?, "activities"?, "activities_in_guilds"? }`, au moins un des trois premiers (400 sinon), mêmes règles et mêmes bornes que l’opcode 3 du gateway (`docs/protocol/gateway.md`, « Présence ») ; `"custom_status": null` efface le statut, un statut sans texte ni emoji aussi. 400 pour un texte de plus de 128 caractères, un emoji de plus de 32 ou avec une espace, une échéance passée ou à plus de sept jours, plus de deux activités, un `app_icon_hint` qui n’est pas une étiquette, des heures hors bornes ; 400 aussi pour des activités envoyées par une session sans connexion gateway ouverte. Débit : 10 changements par minute (statut et statut personnalisé), 12 par 10 s pour un corps qui ne porte que des activités ; au-delà, 429. Réponse : la vue complète de l’appelant `{ status, custom_status, activities }`. Un changement de statut personnalisé émet `PRESENCE_UPDATE` et, si le texte change, `USER_UPDATE` (le texte reste recopié dans `User.custom_status`). `PATCH /users/me` avec `custom_status` règle le texte du statut personnalisé sans échéance, garde l’emoji et émet aussi `PRESENCE_UPDATE`.
 
 ## Amis
 

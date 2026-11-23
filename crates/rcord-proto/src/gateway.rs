@@ -6,6 +6,7 @@ use crate::ids::{ChannelId, GuildId, MessageId, RoleId, Snowflake, ThreadId, Use
 use crate::permissions::Permissions;
 use crate::poll::Poll;
 use crate::preferences::UserSettings;
+use crate::presence::{CustomStatus, UserActivity};
 use crate::reminder::Reminder;
 use crate::rest::{Attachment, Channel, Guild, Message, User};
 use crate::social::{ChannelOverwrite, OverwriteTarget, ReadState};
@@ -321,6 +322,10 @@ pub struct ReadyUser {
     pub is_instance_admin: bool,
     #[serde(default)]
     pub status: PresenceStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_status: Option<CustomStatus>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub activities: Vec<UserActivity>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -449,6 +454,10 @@ pub struct PresenceUpdateEvent {
     pub user_id: UserId,
     pub guild_id: Option<GuildId>,
     pub status: PresenceStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_status: Option<CustomStatus>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub activities: Vec<UserActivity>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

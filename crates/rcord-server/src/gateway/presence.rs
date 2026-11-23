@@ -1,11 +1,47 @@
+use crate::gateway::dispatcher::{GatewayEvent, Scope};
+use crate::state::AppState;
+use rcord_common::time::unix_now_secs;
+use rcord_db::repos::{friends, guilds};
 use rcord_proto::gateway::{GatewayFrame, PresenceStatus, PresenceUpdateEvent};
-use rcord_proto::ids::{GuildId, UserId};
-use std::collections::HashMap;
+use rcord_proto::ids::{GuildId, SessionId, UserId};
+use rcord_proto::presence::{CustomStatus, PresenceView, UserActivity, ACTIVITIES_SHOWN_MAX};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+
+#[derive(Default)]
+struct Seat {
+    connections: u32,
+    activities: Vec<UserActivity>,
+    in_guilds: bool,
+}
 
 struct Presence {
     status: PresenceStatus,
     connections: u32,
+    custom: Option<CustomStatus>,
+    seats: BTreeMap<SessionId, Seat>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Viewer {
+    Owner,
+    Friend,
+    Member,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Departure {
+    Offline,
+    Changed,
+    Quiet,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivityOutcome {
+    Changed,
+    Unchanged,
+    Hidden,
+    Absent,
 }
 
 static PRESENCES: OnceLock<Mutex<HashMap<UserId, Presence>>> = OnceLock::new();
@@ -17,33 +53,65 @@ fn presences() -> MutexGuard<'static, HashMap<UserId, Presence>> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
-pub fn connect(user_id: UserId, chosen: PresenceStatus) -> Option<PresenceStatus> {
+pub fn now_secs() -> i64 {
+    i64::try_from(unix_now_secs()).unwrap_or(i64::MAX)
+}
+
+pub fn connect(
+    user_id: UserId,
+    seat: SessionId,
+    chosen: PresenceStatus,
+    custom: Option<CustomStatus>,
+) -> Option<PresenceStatus> {
     let mut table = presences();
     let presence = table.entry(user_id).or_insert(Presence {
         status: chosen,
         connections: 0,
+        custom: None,
+        seats: BTreeMap::new(),
     });
     if presence.connections == 0 {
         presence.status = chosen;
+        presence.custom = custom;
+        presence.seats.clear();
     }
     presence.connections += 1;
+    presence.seats.entry(seat).or_default().connections += 1;
     let first = presence.connections == 1;
     (first && presence.status != PresenceStatus::Offline).then_some(presence.status)
 }
 
-pub fn disconnect(user_id: UserId) -> Option<PresenceStatus> {
+pub fn disconnect(user_id: UserId, seat: SessionId) -> Departure {
     let mut table = presences();
-    let presence = table.get_mut(&user_id)?;
+    let Some(presence) = table.get_mut(&user_id) else {
+        return Departure::Quiet;
+    };
     if presence.connections == 0 {
-        return None;
+        return Departure::Quiet;
     }
     presence.connections -= 1;
+    let mut dropped = false;
+    if let Some(entry) = presence.seats.get_mut(&seat) {
+        entry.connections = entry.connections.saturating_sub(1);
+        if entry.connections == 0 {
+            dropped = !entry.activities.is_empty();
+            presence.seats.remove(&seat);
+        }
+    }
     if presence.connections > 0 {
-        return None;
+        return if dropped && presence.status != PresenceStatus::Offline {
+            Departure::Changed
+        } else {
+            Departure::Quiet
+        };
     }
     let chosen = presence.status;
     table.remove(&user_id);
-    (chosen != PresenceStatus::Offline).then_some(PresenceStatus::Offline)
+    if chosen == PresenceStatus::Offline {
+        Departure::Quiet
+    } else {
+        Departure::Offline
+    }
 }
 
 pub fn set_status(user_id: UserId, status: PresenceStatus) -> bool {
@@ -51,16 +119,120 @@ pub fn set_status(user_id: UserId, status: PresenceStatus) -> bool {
     match table.get_mut(&user_id) {
         Some(presence) if presence.connections > 0 && presence.status != status => {
             presence.status = status;
+            if status == PresenceStatus::Offline {
+                for seat in presence.seats.values_mut() {
+                    seat.activities.clear();
+                }
+            }
             true
         }
         _ => false,
     }
 }
 
+pub fn set_custom(user_id: UserId, custom: Option<CustomStatus>) -> bool {
+    let mut table = presences();
+    match table.get_mut(&user_id) {
+        Some(presence) if presence.connections > 0 && presence.custom != custom => {
+            presence.custom = custom;
+            presence.status != PresenceStatus::Offline
+        }
+        _ => false,
+    }
+}
+
+pub fn set_activities(
+    user_id: UserId,
+    seat: SessionId,
+    activities: Vec<UserActivity>,
+    in_guilds: bool,
+) -> ActivityOutcome {
+    let mut table = presences();
+    let Some(presence) = table
+        .get_mut(&user_id)
+        .filter(|presence| presence.connections > 0)
+    else {
+        return ActivityOutcome::Absent;
+    };
+    let hidden = presence.status == PresenceStatus::Offline;
+    let Some(entry) = presence.seats.get_mut(&seat) else {
+        return ActivityOutcome::Absent;
+    };
+    if hidden {
+        entry.activities.clear();
+        return ActivityOutcome::Hidden;
+    }
+    if entry.activities == activities && entry.in_guilds == in_guilds {
+        return ActivityOutcome::Unchanged;
+    }
+    entry.activities = activities;
+    entry.in_guilds = in_guilds;
+    ActivityOutcome::Changed
+}
+
+pub fn expire_custom(user_ids: &[UserId]) -> Vec<UserId> {
+    let mut table = presences();
+    user_ids
+        .iter()
+        .filter_map(|user_id| {
+            let presence = table.get_mut(user_id)?;
+            if presence.connections == 0 || presence.custom.take().is_none() {
+                return None;
+            }
+            (presence.status != PresenceStatus::Offline).then_some(*user_id)
+        })
+        .collect()
+}
+
+fn view_of(presence: &Presence, viewer: Viewer, now: i64) -> PresenceView {
+    if presence.connections == 0
+        || (presence.status == PresenceStatus::Offline && viewer != Viewer::Owner)
+    {
+        return PresenceView::offline();
+    }
+    let mut activities: Vec<UserActivity> = Vec::new();
+    if presence.status != PresenceStatus::Offline {
+        let shared = presence
+            .seats
+            .values()
+            .filter(|seat| viewer != Viewer::Member || seat.in_guilds)
+            .flat_map(|seat| seat.activities.iter());
+        for activity in shared {
+            if activities.len() == ACTIVITIES_SHOWN_MAX {
+                break;
+            }
+            if !activities.iter().any(|known| known.same_slot(activity)) {
+                activities.push(activity.clone());
+            }
+        }
+    }
+    PresenceView {
+        status: presence.status,
+        custom_status: CustomStatus::shown_at(presence.custom.as_ref(), now),
+        activities,
+    }
+}
+
+pub fn view(user_id: UserId, viewer: Viewer, now: i64) -> PresenceView {
+    presences()
+        .get(&user_id)
+        .map(|presence| view_of(presence, viewer, now))
+        .unwrap_or_else(PresenceView::offline)
+}
+
 pub fn is_connected(user_id: UserId) -> bool {
     presences()
         .get(&user_id)
         .is_some_and(|presence| presence.connections > 0)
+}
+
+pub fn seat_connected(user_id: UserId, seat: SessionId) -> bool {
+    presences().get(&user_id).is_some_and(|presence| {
+        presence
+            .seats
+            .get(&seat)
+            .is_some_and(|entry| entry.connections > 0)
+    })
 }
 
 pub fn connected_count() -> usize {
@@ -89,60 +261,153 @@ pub fn visible(user_id: UserId) -> PresenceStatus {
     }
 }
 
-pub fn snapshot(members: &[(GuildId, UserId)]) -> Vec<PresenceUpdateEvent> {
+fn viewer_of(viewer: UserId, user_id: UserId, friends: &HashSet<UserId>) -> Viewer {
+    if viewer == user_id {
+        Viewer::Owner
+    } else if friends.contains(&user_id) {
+        Viewer::Friend
+    } else {
+        Viewer::Member
+    }
+}
+
+pub fn snapshot(
+    viewer: UserId,
+    members: &[(GuildId, UserId)],
+    friends: &HashSet<UserId>,
+    now: i64,
+) -> Vec<PresenceUpdateEvent> {
     let table = presences();
     members
         .iter()
         .filter_map(|&(guild_id, user_id)| {
             let presence = table.get(&user_id)?;
             let shown = presence.connections > 0 && presence.status != PresenceStatus::Offline;
-            shown.then_some(PresenceUpdateEvent {
-                user_id,
-                guild_id: Some(guild_id),
-                status: presence.status,
+            shown.then(|| {
+                update_event(
+                    user_id,
+                    Some(guild_id),
+                    view_of(presence, viewer_of(viewer, user_id, friends), now),
+                )
             })
         })
         .collect()
 }
 
+pub fn friend_snapshot(friends: &[UserId], now: i64) -> Vec<PresenceUpdateEvent> {
+    let table = presences();
+    friends
+        .iter()
+        .filter_map(|&user_id| {
+            let presence = table.get(&user_id)?;
+            let shown = presence.connections > 0 && presence.status != PresenceStatus::Offline;
+            shown.then(|| update_event(user_id, None, view_of(presence, Viewer::Friend, now)))
+        })
+        .collect()
+}
+
+pub fn update_event(
+    user_id: UserId,
+    guild_id: Option<GuildId>,
+    view: PresenceView,
+) -> PresenceUpdateEvent {
+    PresenceUpdateEvent {
+        user_id,
+        guild_id,
+        status: view.status,
+        custom_status: view.custom_status,
+        activities: view.activities,
+    }
+}
+
 pub fn update_frame(
     user_id: UserId,
     guild_id: Option<GuildId>,
-    status: PresenceStatus,
+    view: PresenceView,
 ) -> GatewayFrame {
     GatewayFrame::dispatch(
         0,
         "PRESENCE_UPDATE",
-        serde_json::to_value(PresenceUpdateEvent {
-            user_id,
-            guild_id,
-            status,
-        })
-        .unwrap_or_default(),
+        serde_json::to_value(update_event(user_id, guild_id, view)).unwrap_or_default(),
     )
+}
+
+pub async fn broadcast(state: &AppState, user_id: UserId) {
+    fan_out(state, user_id, true).await;
+}
+
+pub async fn broadcast_arrival(state: &AppState, user_id: UserId) {
+    fan_out(state, user_id, false).await;
+}
+
+async fn fan_out(state: &AppState, user_id: UserId, to_owner: bool) {
+    let now = now_secs();
+    let member_view = view(user_id, Viewer::Member, now);
+    let friend_view = view(user_id, Viewer::Friend, now);
+    if let Ok(list) = guilds::list_for_user(&state.db.pool, user_id).await {
+        for guild in list {
+            let _ = state.events.send(GatewayEvent {
+                scope: Scope::Guild(guild.id),
+                frame: update_frame(user_id, Some(guild.id), member_view.clone()),
+            });
+        }
+    }
+    if let Ok(friend_ids) = friends::friend_ids(&state.db.pool, user_id).await {
+        for friend_id in friend_ids {
+            let _ = state.events.send(GatewayEvent {
+                scope: Scope::User(friend_id),
+                frame: update_frame(user_id, None, friend_view.clone()),
+            });
+        }
+    }
+    if to_owner && is_connected(user_id) {
+        let _ = state.events.send(GatewayEvent {
+            scope: Scope::User(user_id),
+            frame: update_frame(user_id, None, view(user_id, Viewer::Owner, now)),
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rcord_proto::presence::ActivityKind;
+
+    const NOW: i64 = 1_800_000_000;
+
+    fn seat(id: u64) -> SessionId {
+        SessionId::from_u64(id)
+    }
+
+    fn game(name: &str) -> UserActivity {
+        UserActivity::named(ActivityKind::Playing, name)
+    }
+
+    fn raid(expires_at: Option<i64>) -> CustomStatus {
+        CustomStatus {
+            text: Some("En raid".into()),
+            emoji: Some("🎮".into()),
+            expires_at,
+        }
+    }
 
     #[test]
     fn tracks_connections_and_status_changes() {
         let user = UserId::from_u64(42_001);
         assert!(!is_connected(user));
         assert_eq!(
-            connect(user, PresenceStatus::Online),
+            connect(user, seat(1), PresenceStatus::Online, None),
             Some(PresenceStatus::Online)
         );
-        assert_eq!(connect(user, PresenceStatus::Online), None);
+        assert_eq!(connect(user, seat(1), PresenceStatus::Online, None), None);
         assert!(is_connected(user));
         assert!(set_status(user, PresenceStatus::Dnd));
         assert!(!set_status(user, PresenceStatus::Dnd));
         assert!(set_status(user, PresenceStatus::Idle));
         assert_eq!(visible(user), PresenceStatus::Idle);
-        assert_eq!(disconnect(user), None);
-        assert_eq!(disconnect(user), Some(PresenceStatus::Offline));
-        assert_eq!(disconnect(user), None);
+        assert_eq!(disconnect(user, seat(1)), Departure::Quiet);
+        assert_eq!(disconnect(user, seat(1)), Departure::Offline);
+        assert_eq!(disconnect(user, seat(1)), Departure::Quiet);
         assert!(!is_connected(user));
         assert_eq!(visible(user), PresenceStatus::Offline);
         assert!(!set_status(user, PresenceStatus::Online));
@@ -152,66 +417,67 @@ mod tests {
     fn a_reconnection_takes_the_stored_status() {
         let user = UserId::from_u64(42_003);
         assert_eq!(
-            connect(user, PresenceStatus::Online),
+            connect(user, seat(1), PresenceStatus::Online, None),
             Some(PresenceStatus::Online)
         );
         assert!(set_status(user, PresenceStatus::Dnd));
-        assert_eq!(disconnect(user), Some(PresenceStatus::Offline));
+        assert_eq!(disconnect(user, seat(1)), Departure::Offline);
         assert_eq!(visible(user), PresenceStatus::Offline);
         assert_eq!(
-            connect(user, PresenceStatus::Dnd),
+            connect(user, seat(1), PresenceStatus::Dnd, None),
             Some(PresenceStatus::Dnd)
         );
         assert_eq!(visible(user), PresenceStatus::Dnd);
-        assert_eq!(connect(user, PresenceStatus::Online), None);
+        assert_eq!(connect(user, seat(2), PresenceStatus::Online, None), None);
         assert_eq!(visible(user), PresenceStatus::Dnd);
         assert!(set_status(user, PresenceStatus::Online));
-        assert_eq!(disconnect(user), None);
-        assert_eq!(disconnect(user), Some(PresenceStatus::Offline));
+        assert_eq!(disconnect(user, seat(1)), Departure::Quiet);
+        assert_eq!(disconnect(user, seat(2)), Departure::Offline);
         assert_eq!(
-            connect(user, PresenceStatus::Idle),
+            connect(user, seat(3), PresenceStatus::Idle, None),
             Some(PresenceStatus::Idle)
         );
-        assert_eq!(disconnect(user), Some(PresenceStatus::Offline));
+        assert_eq!(disconnect(user, seat(3)), Departure::Offline);
     }
 
     #[test]
     fn invisible_user_leaves_and_returns_silently() {
         let user = UserId::from_u64(42_002);
         assert_eq!(
-            connect(user, PresenceStatus::Online),
+            connect(user, seat(1), PresenceStatus::Online, None),
             Some(PresenceStatus::Online)
         );
         assert!(set_status(user, PresenceStatus::Offline));
-        assert_eq!(disconnect(user), None);
-        assert_eq!(connect(user, PresenceStatus::Offline), None);
+        assert_eq!(disconnect(user, seat(1)), Departure::Quiet);
+        assert_eq!(connect(user, seat(1), PresenceStatus::Offline, None), None);
         assert!(is_connected(user));
         assert_eq!(visible(user), PresenceStatus::Offline);
         assert!(set_status(user, PresenceStatus::Online));
-        assert_eq!(disconnect(user), Some(PresenceStatus::Offline));
+        assert_eq!(disconnect(user, seat(1)), Departure::Offline);
     }
 
     #[test]
     fn snapshot_lists_only_connected_visible_members() {
         let guild = GuildId::from_u64(42_100);
+        let viewer = UserId::from_u64(42_099);
         let online = UserId::from_u64(42_004);
         let away = UserId::from_u64(42_005);
         let hidden = UserId::from_u64(42_006);
         let absent = UserId::from_u64(42_007);
         let gone = UserId::from_u64(42_008);
         for user in [online, away, hidden, gone] {
-            connect(user, PresenceStatus::Online);
+            connect(user, seat(1), PresenceStatus::Online, None);
         }
         assert!(set_status(away, PresenceStatus::Idle));
         assert!(set_status(hidden, PresenceStatus::Offline));
         assert!(set_status(gone, PresenceStatus::Dnd));
-        disconnect(gone);
+        disconnect(gone, seat(1));
 
         let members: Vec<(GuildId, UserId)> = [online, away, hidden, absent, gone]
             .into_iter()
             .map(|user| (guild, user))
             .collect();
-        let listed: Vec<(u64, PresenceStatus)> = snapshot(&members)
+        let listed: Vec<(u64, PresenceStatus)> = snapshot(viewer, &members, &HashSet::new(), NOW)
             .into_iter()
             .map(|entry| (entry.user_id.as_u64(), entry.status))
             .collect();
@@ -222,12 +488,115 @@ mod tests {
                 (away.as_u64(), PresenceStatus::Idle),
             ]
         );
+        let friends: Vec<(u64, PresenceStatus)> = friend_snapshot(&[online, hidden, absent], NOW)
+            .into_iter()
+            .map(|entry| (entry.user_id.as_u64(), entry.status))
+            .collect();
+        assert_eq!(friends, [(online.as_u64(), PresenceStatus::Online)]);
         assert_eq!(online_count(&[online, away, hidden, absent, gone]), 2);
         assert_eq!(online_count(&[hidden, absent]), 0);
         assert_eq!(online_count(&[]), 0);
         for user in [online, away, hidden] {
-            disconnect(user);
+            disconnect(user, seat(1));
         }
+    }
+
+    #[test]
+    fn activities_belong_to_a_session_and_follow_the_audience() {
+        let user = UserId::from_u64(42_010);
+        connect(user, seat(7), PresenceStatus::Online, Some(raid(None)));
+        connect(user, seat(8), PresenceStatus::Online, None);
+        assert_eq!(
+            set_activities(user, seat(9), vec![game("Elden Ring")], true),
+            ActivityOutcome::Absent
+        );
+        assert_eq!(
+            set_activities(user, seat(7), vec![game("Elden Ring")], false),
+            ActivityOutcome::Changed
+        );
+        assert_eq!(
+            set_activities(user, seat(7), vec![game("Elden Ring")], false),
+            ActivityOutcome::Unchanged
+        );
+        assert_eq!(
+            view(user, Viewer::Friend, NOW).activities,
+            vec![game("Elden Ring")]
+        );
+        assert!(view(user, Viewer::Member, NOW).activities.is_empty());
+        assert_eq!(
+            view(user, Viewer::Member, NOW).custom_status,
+            Some(raid(None))
+        );
+        assert_eq!(
+            set_activities(user, seat(8), vec![game("elden ring"), game("Hades")], true),
+            ActivityOutcome::Changed
+        );
+        assert_eq!(
+            view(user, Viewer::Member, NOW).activities,
+            vec![game("elden ring"), game("Hades")]
+        );
+        assert_eq!(
+            view(user, Viewer::Friend, NOW).activities,
+            vec![game("Elden Ring"), game("Hades")]
+        );
+        assert!(seat_connected(user, seat(8)));
+        assert_eq!(disconnect(user, seat(8)), Departure::Changed);
+        assert!(!seat_connected(user, seat(8)));
+        assert!(view(user, Viewer::Member, NOW).activities.is_empty());
+        assert_eq!(view(user, Viewer::Friend, NOW).activities.len(), 1);
+        assert_eq!(disconnect(user, seat(7)), Departure::Offline);
+        assert_eq!(view(user, Viewer::Friend, NOW), PresenceView::offline());
+    }
+
+    #[test]
+    fn going_invisible_clears_and_hides_activities() {
+        let user = UserId::from_u64(42_011);
+        connect(user, seat(1), PresenceStatus::Online, Some(raid(None)));
+        set_activities(user, seat(1), vec![game("Hades")], true);
+        assert!(set_status(user, PresenceStatus::Offline));
+        assert_eq!(view(user, Viewer::Friend, NOW), PresenceView::offline());
+        assert_eq!(view(user, Viewer::Member, NOW), PresenceView::offline());
+        let own = view(user, Viewer::Owner, NOW);
+        assert_eq!(own.status, PresenceStatus::Offline);
+        assert_eq!(own.custom_status, Some(raid(None)));
+        assert!(own.activities.is_empty());
+        assert_eq!(
+            set_activities(user, seat(1), vec![game("Hades")], true),
+            ActivityOutcome::Hidden
+        );
+        assert!(!set_custom(user, None));
+        assert!(set_status(user, PresenceStatus::Online));
+        let back = view(user, Viewer::Friend, NOW);
+        assert_eq!(back.status, PresenceStatus::Online);
+        assert!(back.activities.is_empty());
+        assert_eq!(back.custom_status, None);
+        assert_eq!(disconnect(user, seat(1)), Departure::Offline);
+    }
+
+    #[test]
+    fn custom_statuses_expire_on_read_and_on_sweep() {
+        let user = UserId::from_u64(42_012);
+        let quiet = UserId::from_u64(42_013);
+        connect(
+            user,
+            seat(1),
+            PresenceStatus::Online,
+            Some(raid(Some(NOW + 60))),
+        );
+        connect(quiet, seat(1), PresenceStatus::Online, None);
+        assert!(view(user, Viewer::Member, NOW).custom_status.is_some());
+        assert_eq!(view(user, Viewer::Member, NOW + 60).custom_status, None);
+        assert_eq!(
+            expire_custom(&[user, quiet, UserId::from_u64(42_014)]),
+            vec![user]
+        );
+        assert_eq!(view(user, Viewer::Member, NOW).custom_status, None);
+        assert!(set_custom(user, Some(raid(None))));
+        assert!(!set_custom(user, Some(raid(None))));
+        for gone in [user, quiet] {
+            disconnect(gone, seat(1));
+        }
+        assert!(!set_custom(user, None));
     }
 
     #[test]
@@ -235,12 +604,31 @@ mod tests {
         let frame = update_frame(
             UserId::from_u64(7),
             Some(GuildId::from_u64(3)),
-            PresenceStatus::Idle,
+            PresenceView {
+                status: PresenceStatus::Idle,
+                custom_status: None,
+                activities: Vec::new(),
+            },
         );
         assert_eq!(frame.t.as_deref(), Some("PRESENCE_UPDATE"));
         let data = frame.d.unwrap_or_default();
         assert_eq!(data["user_id"], "7");
         assert_eq!(data["guild_id"], "3");
         assert_eq!(data["status"], "idle");
+        assert!(data.get("custom_status").is_none());
+        assert!(data.get("activities").is_none());
+        let rich = update_frame(
+            UserId::from_u64(7),
+            None,
+            PresenceView {
+                status: PresenceStatus::Online,
+                custom_status: Some(raid(None)),
+                activities: vec![game("Hades")],
+            },
+        );
+        let data = rich.d.unwrap_or_default();
+        assert_eq!(data["custom_status"]["emoji"], "🎮");
+        assert_eq!(data["activities"][0]["kind"], "playing");
+        assert_eq!(data["activities"][0]["name"], "Hades");
     }
 }

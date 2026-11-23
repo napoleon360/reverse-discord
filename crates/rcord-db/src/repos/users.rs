@@ -1,5 +1,6 @@
 use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
+use rcord_proto::presence::CustomStatus;
 use rcord_proto::rest::User;
 use rcord_proto::social::{MutualGuild, UpdateProfileRequest};
 use sqlx::SqlitePool;
@@ -142,6 +143,62 @@ pub async fn set_presence_status(
     Ok(updated.rows_affected() == 1)
 }
 
+pub async fn custom_status(pool: &SqlitePool, id: UserId) -> sqlx::Result<Option<CustomStatus>> {
+    let row = sqlx::query_as::<_, (Option<String>, Option<String>, Option<i64>)>(
+        "SELECT custom_status_text, custom_status_emoji, custom_status_expires_at
+         FROM users WHERE id = ? AND deleted_at IS NULL",
+    )
+    .bind(id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.and_then(|(text, emoji, expires_at)| {
+        let status = CustomStatus {
+            text,
+            emoji,
+            expires_at,
+        };
+        (!status.is_empty()).then_some(status)
+    }))
+}
+
+pub async fn set_custom_status(
+    pool: &SqlitePool,
+    id: UserId,
+    status: Option<&CustomStatus>,
+) -> sqlx::Result<bool> {
+    let text = status.and_then(|kept| kept.text.clone());
+    let emoji = status.and_then(|kept| kept.emoji.clone());
+    let expires_at = status.and_then(|kept| kept.expires_at);
+    let updated = sqlx::query(
+        "UPDATE users SET custom_status = ?1, custom_status_text = ?1,
+             custom_status_emoji = ?2, custom_status_expires_at = ?3
+         WHERE id = ?4 AND deleted_at IS NULL",
+    )
+    .bind(text)
+    .bind(emoji)
+    .bind(expires_at)
+    .bind(id.as_u64() as i64)
+    .execute(pool)
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+pub async fn expire_custom_statuses(pool: &SqlitePool, now: i64) -> sqlx::Result<Vec<UserId>> {
+    let rows = sqlx::query_as::<_, (i64,)>(
+        "UPDATE users SET custom_status = NULL, custom_status_text = NULL,
+             custom_status_emoji = NULL, custom_status_expires_at = NULL
+         WHERE custom_status_expires_at IS NOT NULL AND custom_status_expires_at <= ?
+         RETURNING id",
+    )
+    .bind(now)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id,)| UserId::from_u64(id as u64))
+        .collect())
+}
+
 pub async fn avatar_path(pool: &SqlitePool, id: UserId) -> sqlx::Result<Option<String>> {
     let row = sqlx::query_as::<_, (Option<String>,)>("SELECT avatar_path FROM users WHERE id = ?")
         .bind(id.as_u64() as i64)
@@ -169,8 +226,10 @@ pub async fn update_profile(
              avatar_path = CASE WHEN ? THEN ? ELSE avatar_path END,
              banner_path = CASE WHEN ? THEN ? ELSE banner_path END,
              bio = CASE WHEN ? THEN ? ELSE bio END,
-             custom_status = CASE WHEN ? THEN ? ELSE custom_status END
-         WHERE id = ?
+             custom_status = CASE WHEN ?9 THEN ?10 ELSE custom_status END,
+             custom_status_text = CASE WHEN ?9 THEN ?10 ELSE custom_status_text END,
+             custom_status_expires_at = CASE WHEN ?9 THEN NULL ELSE custom_status_expires_at END
+         WHERE id = ?11
          RETURNING id, username, display_name, avatar_path, banner_path, bio, custom_status",
     )
     .bind(update.display_name.is_some())

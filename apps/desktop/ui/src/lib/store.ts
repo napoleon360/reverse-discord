@@ -1,4 +1,6 @@
 import { get, writable } from "svelte/store";
+import { NO_RICH, readRich } from "./richPresence";
+import type { CustomStatus, RichPresence, UserActivity } from "./richPresence";
 import * as api from "./api";
 import type {
   Account,
@@ -523,6 +525,7 @@ export type AppState = {
   typing: Record<Id, Record<Id, number>>;
   notifications: NotificationSettings;
   presences: Record<Id, PresenceStatus>;
+  rich: Record<Id, RichPresence>;
   voiceStates: Record<Id, VoicePresence>;
   calls: Record<Id, DmCallState>;
   callNotice: CallNotice | null;
@@ -867,6 +870,7 @@ function initialState(): AppState {
     typing: {},
     notifications: initialNotifications(),
     presences: {},
+    rich: {},
     voiceStates: {},
     calls: {},
     callNotice: null,
@@ -998,6 +1002,9 @@ let settingsClockTimer: ReturnType<typeof setTimeout> | null = null;
 let pushToTalk: PushToTalk | null = null;
 let microphoneQueue: Promise<void> = Promise.resolve();
 let pendingPresence: PresenceStatus | null = null;
+let sharedActivities: { list: UserActivity[]; inGuilds: boolean; sent: string } = { list: [], inGuilds: false, sent: "[]|false" };
+let activityTimer: ReturnType<typeof setTimeout> | null = null;
+const ACTIVITY_SETTLE_MS = 1_500;
 let outboxKey: string | null = null;
 let outboxFlushing = false;
 let outboxAgain = false;
@@ -2939,10 +2946,12 @@ export function setPresenceStatus(status: PresenceStatus): void {
 
 function applyReady(payload: Record<string, unknown>): void {
   const presences: Record<Id, PresenceStatus> = {};
+  const rich: Record<Id, RichPresence> = {};
   for (const entry of entries(payload.presences)) {
     const parsed = readPresence(entry);
     if (parsed !== null) {
       presences[parsed[0]] = parsed[1];
+      rich[parsed[0]] = readRich(record(entry));
     }
   }
   const voiceStates = readVoiceStates(payload.voice_states);
@@ -2974,10 +2983,12 @@ function applyReady(payload: Record<string, unknown>): void {
     }
     if (state.user !== null) {
       merged[state.user.id] = chosen;
+      rich[state.user.id] = readRich(self === null ? null : { ...self, status: "online" });
     }
     return {
       ...state,
       presences: merged,
+      rich,
       voiceStates,
       calls,
       speaking: {},
@@ -2996,6 +3007,7 @@ function applyReady(payload: Record<string, unknown>): void {
   if (pendingPresence !== null && gateway?.sendPresence(pendingPresence)) {
     pendingPresence = null;
   }
+  resendActivities();
   const settings = readSettings(payload.settings);
   if (settings === null) {
     void api
@@ -3703,6 +3715,11 @@ function dropSession(error: string | null): void {
   settingsInFlight = false;
   settingsQueued = null;
   pendingPresence = null;
+  sharedActivities = { list: [], inGuilds: false, sent: "[]|false" };
+  if (activityTimer !== null) {
+    clearTimeout(activityTimer);
+    activityTimer = null;
+  }
   outboxKey = null;
   if (outboxRetryTimer !== null) {
     clearTimeout(outboxRetryTimer);
@@ -4878,6 +4895,7 @@ function applyDispatch(event: string, data: unknown): void {
   } else if (event === "RESUMED") {
     restoreVoice();
     scheduleOutboxFlush();
+    resendActivities();
   } else if (event === "VOICE_STATE_UPDATE") {
     applyVoiceState(payload);
   } else if (event === "VOICE_MODE_UPDATE") {
@@ -4990,10 +5008,13 @@ function applyDispatch(event: string, data: unknown): void {
     }
     const [userId, status] = parsed;
     app.update((state) => {
-      const own = state.user?.id === userId && pendingPresence === null;
+      const self = state.user?.id === userId;
+      const own = self && pendingPresence === null;
+      const shown = readRich(self ? { ...payload, status: "online" } : payload);
       return {
         ...state,
         presences: { ...state.presences, [userId]: status },
+        rich: { ...state.rich, [userId]: shown },
         selfStatus: own ? status : state.selfStatus,
       };
     });
@@ -7315,6 +7336,55 @@ export async function setCloseFriend(userId: Id, close: boolean): Promise<boolea
 
 export function toggleCloseFriend(userId: Id): Promise<boolean> {
   return setCloseFriend(userId, !isCloseFriend(get(app), userId));
+}
+
+export async function setCustomStatus(status: CustomStatus | null): Promise<boolean> {
+  const outcome = await run(async () => {
+    const view = await api.updateStatus({ custom_status: status });
+    const userId = get(app).user?.id;
+    if (userId !== undefined) {
+      app.update((state) => ({
+        ...state,
+        rich: { ...state.rich, [userId]: readRich({ ...view, status: "online" }) },
+      }));
+    }
+    return true;
+  });
+  return outcome === true;
+}
+
+function flushActivities(): void {
+  activityTimer = null;
+  const payload = JSON.stringify(sharedActivities.list);
+  const key = `${payload}|${sharedActivities.inGuilds}`;
+  if (key === sharedActivities.sent) {
+    return;
+  }
+  const sent = gateway?.sendPresenceUpdate({
+    activities: sharedActivities.list,
+    activities_in_guilds: sharedActivities.inGuilds,
+  });
+  if (sent === true) {
+    sharedActivities = { ...sharedActivities, sent: key };
+  }
+}
+
+function resendActivities(): void {
+  sharedActivities = { ...sharedActivities, sent: sharedActivities.list.length === 0 ? `[]|${sharedActivities.inGuilds}` : "" };
+  if (sharedActivities.list.length > 0) {
+    flushActivities();
+  }
+}
+
+export function shareActivities(list: UserActivity[], inGuilds: boolean): void {
+  sharedActivities = { ...sharedActivities, list: list.slice(0, 2), inGuilds };
+  if (activityTimer === null) {
+    activityTimer = setTimeout(flushActivities, ACTIVITY_SETTLE_MS);
+  }
+}
+
+export function richOf(state: AppState, userId: Id): RichPresence {
+  return state.rich[userId] ?? NO_RICH;
 }
 
 export function setDndAllowCloseFriends(allowed: boolean): void {

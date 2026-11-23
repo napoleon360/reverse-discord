@@ -1,9 +1,10 @@
 use crate::api::messages::now_secs;
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::presence;
 use crate::maintenance::announce_expired;
 use crate::state::AppState;
 use crate::storage::local_fs;
-use rcord_db::repos::{ephemeral, reminders};
+use rcord_db::repos::{ephemeral, reminders, users};
 use rcord_proto::reminder::REMINDER_TRIGGERED;
 use std::time::Duration;
 use tokio::time::MissedTickBehavior;
@@ -21,6 +22,22 @@ pub async fn sweep_ephemeral(state: &AppState, now: i64) -> anyhow::Result<u64> 
     local_fs::remove_all(&state.config.attachment_dir, &vanished.stored).await;
     announce_expired(state, &vanished.expired).await;
     Ok(vanished.expired.removed)
+}
+
+pub async fn expire_custom_statuses(state: &AppState, now: i64) -> anyhow::Result<usize> {
+    let expired = users::expire_custom_statuses(&state.db.pool, now).await?;
+    if expired.is_empty() {
+        return Ok(0);
+    }
+    for user_id in &expired {
+        if let Some(user) = users::find_by_id(&state.db.pool, *user_id).await? {
+            crate::api::users::announce_profile(state, &user).await?;
+        }
+    }
+    for user_id in presence::expire_custom(&expired) {
+        presence::broadcast(state, user_id).await;
+    }
+    Ok(expired.len())
 }
 
 pub async fn fire_reminders(state: &AppState, now: i64) -> anyhow::Result<usize> {
@@ -52,11 +69,18 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
     remind.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         tokio::select! {
-            _ = sweep.tick() => match sweep_ephemeral(&state, now_secs()).await {
-                Ok(0) => {}
-                Ok(removed) => debug!(removed, "disappearing messages removed"),
-                Err(error) => warn!(%error, "disappearing messages could not be removed"),
-            },
+            _ = sweep.tick() => {
+                match sweep_ephemeral(&state, now_secs()).await {
+                    Ok(0) => {}
+                    Ok(removed) => debug!(removed, "disappearing messages removed"),
+                    Err(error) => warn!(%error, "disappearing messages could not be removed"),
+                }
+                match expire_custom_statuses(&state, now_secs()).await {
+                    Ok(0) => {}
+                    Ok(expired) => debug!(expired, "custom statuses expired"),
+                    Err(error) => warn!(%error, "custom statuses could not be expired"),
+                }
+            }
             _ = remind.tick() => match fire_reminders(&state, now_secs()).await {
                 Ok(0) => {}
                 Ok(fired) => debug!(fired, "reminders fired"),

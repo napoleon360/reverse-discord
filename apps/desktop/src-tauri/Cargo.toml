@@ -47,6 +47,10 @@ tauri-plugin-single-instance = { version = "2", optional = true }
 tungstenite = { version = "0.26", optional = true, default-features = false, features = ["handshake"] }
 webview2-com = { version = "0.39", optional = true }
 windows = { version = "0.62", optional = true, features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Media",
+    "Media_Control",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",

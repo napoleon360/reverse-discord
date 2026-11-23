@@ -13,6 +13,7 @@ mod patch;
 pub mod permissions;
 pub mod poll;
 pub mod preferences;
+pub mod presence;
 pub mod profile;
 pub mod relay;
 pub mod reminder;

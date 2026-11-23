@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { ShortcutReport } from "./desktopState";
+import type { ActivityReport, ShortcutReport } from "./desktopState";
+import type { MediaFilter, WatchedGame } from "./activityPrefs";
 import type { OverlayParticipant } from "./overlayModel";
 
 
@@ -90,4 +91,38 @@ export function takePendingInvite(): Promise<string | null> {
 
 export function onInvite(handler: () => void): Promise<Unlisten> {
   return listen("rcord:invite", () => handler());
+}
+
+export type RunningApp = { name: string; executable: string; path: string | null };
+
+export type SessionSignal = { phase: "start" | "end"; game: string | null };
+
+export type WatcherConfig = {
+  enabledGames: boolean;
+  enabledMedia: boolean;
+  registeredGames: WatchedGame[];
+  mediaFilter: MediaFilter;
+  gameSession: boolean;
+  shareActivity: boolean;
+  invisible: boolean;
+};
+
+export function listRunningApps(): Promise<RunningApp[]> {
+  return invoke("list_running_apps");
+}
+
+export function setActivityWatcherConfig(config: WatcherConfig): Promise<ActivityReport> {
+  return invoke("set_activity_watcher_config", config);
+}
+
+export function activityReport(): Promise<ActivityReport> {
+  return invoke("activity_report");
+}
+
+export function onActivity(handler: (report: ActivityReport) => void): Promise<Unlisten> {
+  return listen<ActivityReport>("rcord:activity", (event) => handler(event.payload));
+}
+
+export function onGameSession(handler: (signal: SessionSignal) => void): Promise<Unlisten> {
+  return listen<SessionSignal>("rcord:game-session", (event) => handler(event.payload));
 }

@@ -37,6 +37,16 @@ fn notify(state: &AppState, recipient: UserId, other: &User, kind: Option<Relati
         FRIEND_UPDATE,
         serde_json::to_value(&payload).unwrap_or_default(),
     ));
+    if kind != Some(RelationshipKind::Friend) {
+        return;
+    }
+    let view = presence::view(other.id, presence::Viewer::Friend, presence::now_secs());
+    if view.custom_status.is_some() || !view.activities.is_empty() {
+        let _ = state.events.send(GatewayEvent {
+            scope: crate::gateway::dispatcher::Scope::User(recipient),
+            frame: presence::update_frame(other.id, None, view),
+        });
+    }
 }
 
 fn relationship(user: User, kind: RelationshipKind) -> Relationship {

@@ -1,6 +1,7 @@
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::presence::{self, Viewer};
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::Json;
@@ -9,8 +10,8 @@ use rcord_proto::gateway::USER_UPDATE;
 use rcord_proto::ids::UserId;
 use rcord_proto::rest::User;
 use rcord_proto::social::{
-    Mutuals, UpdateNoteRequest, UpdateProfileRequest, UserNote, UserProfile, BIO_MAX_CHARS,
-    CUSTOM_STATUS_MAX_CHARS, DISPLAY_NAME_MAX_CHARS, USER_NOTE_MAX_CHARS,
+    Mutuals, RelationshipKind, UpdateNoteRequest, UpdateProfileRequest, UserNote, UserProfile,
+    BIO_MAX_CHARS, CUSTOM_STATUS_MAX_CHARS, DISPLAY_NAME_MAX_CHARS, USER_NOTE_MAX_CHARS,
 };
 use rcord_proto::Permissions;
 use std::time::Duration;
@@ -100,10 +101,16 @@ pub async fn update_me(
     if !update.is_empty() {
         announce_profile(&state, &updated).await?;
     }
+    if update.custom_status.is_some() {
+        let stored = users::custom_status(&state.db.pool, user.id).await?;
+        if presence::set_custom(user.id, stored) {
+            presence::broadcast(&state, user.id).await;
+        }
+    }
     Ok(Json(updated))
 }
 
-pub(super) async fn announce_profile(state: &AppState, user: &User) -> AppResult<()> {
+pub(crate) async fn announce_profile(state: &AppState, user: &User) -> AppResult<()> {
     let payload = GatewayEvent::payload(user);
     let _ = state
         .events
@@ -138,9 +145,28 @@ pub async fn get(
     Path(user_id): Path<u64>,
 ) -> AppResult<Json<UserProfile>> {
     let target = UserId::from_u64(user_id);
+    let pool = &state.db.pool;
     let user = visible_profile(&state, viewer.id, target).await?;
-    let note = notes::get(&state.db.pool, viewer.id, target).await?;
-    Ok(Json(UserProfile { user, note }))
+    let note = notes::get(pool, viewer.id, target).await?;
+    let presence = if target == viewer.id {
+        Some(presence::view(target, Viewer::Owner, presence::now_secs()))
+    } else if users::profile_visible(pool, viewer.id, target).await? {
+        let relation =
+            if friends::kind(pool, viewer.id, target).await? == Some(RelationshipKind::Friend) {
+                Viewer::Friend
+            } else {
+                Viewer::Member
+            };
+        Some(presence::view(target, relation, presence::now_secs()))
+            .filter(|view| *view != rcord_proto::presence::PresenceView::offline())
+    } else {
+        None
+    };
+    Ok(Json(UserProfile {
+        user,
+        note,
+        presence,
+    }))
 }
 
 fn validated_note(raw: Option<&str>) -> AppResult<Option<String>> {

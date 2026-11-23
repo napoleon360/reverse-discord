@@ -2,32 +2,61 @@
   import {
     CLIP_DURATIONS,
     CLIP_QUALITIES,
+    MEDIA_FILTERS,
     REPLAY_SECONDS,
     addGame,
     loadActivity,
+    presetChoices,
     removeGame,
     storeActivity,
   } from "../../lib/activityPrefs";
-  import type { ActivityPrefs, ClipDuration, ClipQuality, ReplaySeconds } from "../../lib/activityPrefs";
+  import type {
+    ActivityPrefs,
+    ClipDuration,
+    ClipQuality,
+    MediaFilter,
+    ReplaySeconds,
+    SessionPrefs,
+  } from "../../lib/activityPrefs";
+  import { activityLabel } from "../../lib/richPresence";
+  import { detectedActivity, gameSessionState } from "../../lib/desktopState";
   import { DESKTOP } from "../../lib/platform";
+  import { app } from "../../lib/store";
   import ServerSettings from "../ServerSettings.svelte";
   import RcordSelect from "../RcordSelect.svelte";
+  import RcordSlider from "../RcordSlider.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
 
   type Props = { part: "privacy" | "games" | "overlay" | "clips" };
 
-  type Running = { name: string; executable: string };
+  type Running = { name: string; executable: string; path: string | null };
+
+  const FILTER_LABELS: Record<MediaFilter, string> = {
+    spotify: "Spotify uniquement",
+    all: "Tous les lecteurs médias",
+  };
 
   let { part }: Props = $props();
 
   let prefs = $state<ActivityPrefs>(loadActivity());
   let gameName = $state("");
+  let gameExecutable = $state("");
   let gameError = $state<string | null>(null);
+  let preset = $state("");
   let running = $state<Running[] | null>(null);
   let scanning = $state(false);
 
+  const presets = $derived(presetChoices(prefs));
+  const sent = $derived(
+    !prefs.shareActivity || $app.selfStatus === "offline" ? [] : $detectedActivity.activities.map(activityLabel),
+  );
+
   function update(next: ActivityPrefs): void {
     prefs = storeActivity(next);
+  }
+
+  function session(patch: Partial<SessionPrefs>): void {
+    update({ ...prefs, session: { ...prefs.session, ...patch } });
   }
 
   function gameId(): string {
@@ -36,35 +65,42 @@
     return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
 
-  function register(name: string, executable: string | null): void {
+  function register(name: string, executable: string | null): boolean {
     const outcome = addGame(prefs, name, executable, gameId(), Date.now());
     if (outcome.ok) {
       update(outcome.prefs);
       gameError = null;
-      gameName = "";
-    } else {
-      gameError = outcome.error;
+      return true;
     }
+    gameError = outcome.error;
+    return false;
   }
 
   function submitGame(event: SubmitEvent): void {
     event.preventDefault();
-    register(gameName, null);
+    const executable = gameExecutable.trim();
+    if (executable !== "" && !/^[\p{L}\p{N} ._()-]{1,80}\.exe$/iu.test(executable)) {
+      gameError = "L'exécutable doit finir par .exe (par exemple eldenring.exe).";
+      return;
+    }
+    if (register(gameName, executable === "" ? null : executable)) {
+      gameName = "";
+      gameExecutable = "";
+    }
+  }
+
+  function addPreset(): void {
+    const chosen = presets.find((entry) => entry.executable === preset);
+    if (chosen !== undefined && register(chosen.name, chosen.executable)) {
+      preset = "";
+    }
   }
 
   async function scan(): Promise<void> {
     scanning = true;
     try {
-      const capture = await import("../../lib/desktopCapture");
-      const sources = await capture.listCaptureSources();
-      const seen = new Map<string, Running>();
-      for (const source of sources.windows) {
-        const executable = source.app_name.toLowerCase();
-        if (executable.endsWith(".exe") && !seen.has(executable)) {
-          seen.set(executable, { name: source.title === "" ? source.app_name : source.title, executable });
-        }
-      }
-      running = [...seen.values()];
+      const bridge = await import("../../lib/desktopBridge");
+      running = await bridge.listRunningApps();
     } catch {
       running = [];
     }
@@ -78,7 +114,7 @@
       <legend>Confidentialité de l'activité</legend>
       <RcordSwitch
         label="Partager mon activité en cours"
-        hint="Le jeu ou l'application détectée pourra apparaître dans votre statut. Désactivé, rien n'est jamais envoyé au serveur."
+        hint="Le jeu ou la musique détectés apparaissent dans votre statut. Désactivé, rien n'est jamais envoyé au serveur."
         checked={prefs.shareActivity}
         testid="activity-share"
         onchange={(on) => update({ ...prefs, shareActivity: on })}
@@ -91,10 +127,59 @@
         testid="activity-share-guilds"
         onchange={(on) => update({ ...prefs, shareInGuilds: on })}
       />
-      <p class="ui-hint" data-testid="activity-status">
-        rcord ne détecte encore aucune activité : ce choix est enregistré sur cet appareil et sera respecté dès que la
-        détection d'activité arrivera.
+      <p class="ui-hint">
+        En mode Invisible, aucune activité n'est envoyée et le serveur efface celles qu'il connaissait.
       </p>
+    </fieldset>
+    <fieldset class="ui-section">
+      <legend>Détection sur cet appareil</legend>
+      {#if DESKTOP}
+        <RcordSwitch
+          label="Détecter les jeux enregistrés"
+          hint="Toutes les 5 secondes, rcord compare la liste des processus Windows à vos jeux enregistrés, sans injection ni lecture de leur mémoire."
+          checked={prefs.detectGames}
+          testid="activity-detect-games"
+          onchange={(on) => update({ ...prefs, detectGames: on })}
+        />
+        <RcordSwitch
+          label="Détecter la musique et les vidéos en cours"
+          hint="Spotify, YouTube Music, Apple Music, VLC ou le navigateur, par les contrôles multimédias de Windows ; aucun compte ni clé tierce."
+          checked={prefs.detectMedia}
+          testid="activity-detect-media"
+          onchange={(on) => update({ ...prefs, detectMedia: on })}
+        />
+        <label class="ui-form-label">
+          Lecteurs pris en compte
+          <RcordSelect
+            testid="activity-media-filter"
+            disabled={!prefs.detectMedia}
+            value={prefs.mediaFilter}
+            options={MEDIA_FILTERS.map((filter) => ({ value: filter, label: FILTER_LABELS[filter] }))}
+            onchange={(value) => update({ ...prefs, mediaFilter: value })}
+          />
+        </label>
+        <div class="preview" data-testid="activity-preview">
+          <span class="ui-hint">Détecté maintenant</span>
+          <strong>
+            {[
+              $detectedActivity.game === null ? null : `Jeu : ${$detectedActivity.game.name}`,
+              $detectedActivity.media === null
+                ? null
+                : `${$detectedActivity.media.playing ? "Lecture" : "En pause"} : ${$detectedActivity.media.title}${$detectedActivity.media.artist ? ` — ${$detectedActivity.media.artist}` : ""} (${$detectedActivity.media.app})`,
+            ]
+              .filter((entry) => entry !== null)
+              .join(" · ") || "Rien pour l'instant"}
+          </strong>
+          <span class="ui-hint" data-testid="activity-sent">
+            {sent.length === 0 ? "Rien n'est envoyé au serveur." : `Envoyé : ${sent.join(", ")}`}
+          </span>
+        </div>
+      {:else}
+        <p class="ui-hint" data-testid="activity-status">
+          La détection des jeux et de la musique n'existe que dans l'application de bureau Windows. Votre statut
+          personnalisé, lui, se règle partout depuis votre avatar en bas à gauche.
+        </p>
+      {/if}
     </fieldset>
   </div>
 {:else if part === "games"}
@@ -109,7 +194,7 @@
             <li class="ui-row" data-testid="game-item">
               <span class="grow">
                 <strong>{game.name}</strong>
-                <span class="ui-hint">{game.executable ?? "ajouté à la main"}</span>
+                <span class="ui-hint">{game.executable ?? "sans exécutable : jamais détecté"}</span>
               </span>
               <button type="button" class="button-ghost ui-compact" onclick={() => update(removeGame(prefs, game.id))}>
                 Retirer
@@ -123,13 +208,38 @@
           class="ui-field"
           type="text"
           maxlength="64"
-          placeholder="Nom du jeu"
+          placeholder="Nom affiché"
           aria-label="Nom du jeu à ajouter"
           bind:value={gameName}
           data-testid="game-name"
         />
+        <input
+          class="ui-field"
+          type="text"
+          maxlength="84"
+          placeholder="jeu.exe"
+          aria-label="Exécutable du jeu"
+          bind:value={gameExecutable}
+          data-testid="game-executable"
+        />
         <button type="submit" class="button-primary" data-testid="game-add">Ajouter</button>
       </form>
+      {#if presets.length > 0}
+        <div class="add">
+          <RcordSelect
+            testid="game-preset"
+            value={preset}
+            options={[
+              { value: "", label: "Jeux courants…" },
+              ...presets.map((entry) => ({ value: entry.executable, label: entry.name })),
+            ]}
+            onchange={(value) => (preset = value)}
+          />
+          <button type="button" class="button-secondary" disabled={preset === ""} onclick={addPreset} data-testid="game-preset-add">
+            Ajouter
+          </button>
+        </div>
+      {/if}
       {#if gameError}
         <p class="ui-alert warning" role="status">{gameError}</p>
       {/if}
@@ -138,24 +248,28 @@
       <fieldset class="ui-section">
         <legend>Applications en cours</legend>
         <div class="ui-actions">
-          <button type="button" class="button-secondary" disabled={scanning} onclick={() => void scan()}>
-            {scanning ? "Recherche…" : "Lister les fenêtres ouvertes"}
+          <button type="button" class="button-secondary" disabled={scanning} onclick={() => void scan()} data-testid="games-scan">
+            {scanning ? "Recherche…" : "Lister les applications ouvertes"}
           </button>
         </div>
         {#if running !== null}
           {#if running.length === 0}
             <p class="ui-empty">Aucune application à fenêtre trouvée.</p>
           {:else}
-            <ul class="list">
+            <ul class="list" data-testid="running-apps">
               {#each running as entry (entry.executable)}
                 <li class="ui-row">
                   <span class="grow">
                     <strong>{entry.name}</strong>
-                    <span class="ui-hint">{entry.executable}</span>
+                    <span class="ui-hint" title={entry.path ?? undefined}>{entry.executable}</span>
                   </span>
-                  <button type="button" class="button-ghost ui-compact" onclick={() => register(entry.name, entry.executable)}>
-                    Enregistrer
-                  </button>
+                  {#if prefs.games.some((game) => game.executable === entry.executable)}
+                    <span class="ui-hint">Déjà enregistré</span>
+                  {:else}
+                    <button type="button" class="button-ghost ui-compact" onclick={() => register(entry.name, entry.executable)}>
+                      Enregistrer
+                    </button>
+                  {/if}
                 </li>
               {/each}
             </ul>
@@ -163,6 +277,68 @@
         {/if}
       </fieldset>
     {/if}
+    <fieldset class="ui-section" data-testid="game-session-settings">
+      <legend>Session de jeu</legend>
+      <RcordSwitch
+        label="Activer la Session de jeu automatique"
+        hint={DESKTOP
+          ? "Quand un jeu enregistré démarre, rcord applique les réglages ci-dessous, puis rétablit exactement les précédents à sa fermeture."
+          : "Disponible dans l'application de bureau Windows, qui détecte le lancement de vos jeux."}
+        checked={prefs.session.enabled}
+        testid="game-session-enabled"
+        onchange={(on) => session({ enabled: on })}
+      />
+      <RcordSwitch
+        label="Passer en Ne pas déranger"
+        hint="Vos amis proches peuvent toujours vous joindre. Rien ne change si vous êtes Invisible."
+        checked={prefs.session.dnd}
+        disabled={!prefs.session.enabled}
+        testid="game-session-dnd"
+        onchange={(on) => session({ dnd: on })}
+      />
+      <RcordSwitch
+        label="Afficher le mini-overlay vocal pendant un appel"
+        hint="Fenêtre séparée au premier plan, sans aucune injection dans le jeu."
+        checked={prefs.session.overlay}
+        disabled={!prefs.session.enabled}
+        testid="game-session-overlay"
+        onchange={(on) => session({ overlay: on })}
+      />
+      <RcordSwitch
+        label="Baisser les effets sonores"
+        checked={prefs.session.lowerSounds}
+        disabled={!prefs.session.enabled}
+        testid="game-session-sounds"
+        onchange={(on) => session({ lowerSounds: on })}
+      />
+      <RcordSlider
+        label="Volume des effets pendant la session"
+        min={0}
+        max={100}
+        step={5}
+        value={prefs.session.soundVolume}
+        disabled={!prefs.session.enabled || !prefs.session.lowerSounds}
+        testid="game-session-volume"
+        format={(value) => `${value} %`}
+        onchange={(value) => session({ soundVolume: value })}
+      />
+      <RcordSwitch
+        label="Basculer en appuyer-pour-parler"
+        checked={prefs.session.pushToTalk}
+        disabled={!prefs.session.enabled}
+        testid="game-session-ptt"
+        onchange={(on) => session({ pushToTalk: on })}
+      />
+      <p class="ui-hint" data-testid="game-session-state">
+        {#if $gameSessionState}
+          Session en cours : {$gameSessionState.game}{$gameSessionState.summary.length > 0
+            ? ` — ${$gameSessionState.summary.join(" · ")}`
+            : ""}
+        {:else}
+          Aucune session en cours.
+        {/if}
+      </p>
+    </fieldset>
   </div>
 {:else if part === "overlay"}
   <div class="pane" data-testid="settings-panel-game-overlay">
@@ -268,6 +444,22 @@
   }
   .add {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
+  }
+  .add > :global(*) {
+    flex: 1 1 140px;
+  }
+  .add > button {
+    flex: 0 0 auto;
+  }
+  .preview {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px;
+    border: 1px solid var(--rcord-border-subtle);
+    border-radius: 8px;
+    color: var(--rcord-text-strong);
   }
 </style>

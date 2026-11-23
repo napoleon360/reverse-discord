@@ -1,4 +1,4 @@
-use crate::gateway::dispatcher::{Audience, GatewayEvent, Scope};
+use crate::gateway::dispatcher::{Audience, GatewayEvent};
 use crate::gateway::{presence, resume, voice_state};
 use crate::state::AppState;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
@@ -10,11 +10,12 @@ use rcord_proto::gateway::{
     VoiceSignalEvent, VoiceSignalRequest, VoiceStateUpdate, CLOSE_HEARTBEAT_TIMEOUT,
     CLOSE_SESSION_LAGGED, HEARTBEAT_TOLERANCE,
 };
-use rcord_proto::ids::{GuildId, UserId};
+use rcord_proto::ids::{GuildId, SessionId, UserId};
 use rcord_proto::moderation::SESSIONS_REVOKED;
+use rcord_proto::presence::{CustomStatus, StatusUpdateRequest};
 use rcord_proto::rest::{Channel, Guild};
 use rcord_proto::social::{VoiceSpeakingEvent, VoiceSpeakingRequest, VOICE_SPEAKING};
-use serde::Deserialize;
+use std::collections::HashSet;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, mpsc};
@@ -29,6 +30,8 @@ const HEARTBEAT_TIMEOUT_REASON: &str = "heartbeat timeout";
 const STREAM_INTERRUPTED_REASON: &str = "event stream interrupted, resume or identify again";
 const PRESENCE_LIMIT: u32 = 5;
 const PRESENCE_WINDOW: Duration = Duration::from_secs(10);
+const ACTIVITY_LIMIT: u32 = crate::api::status::ACTIVITY_LIMIT;
+const ACTIVITY_WINDOW: Duration = crate::api::status::ACTIVITY_WINDOW;
 const VOICE_STATE_LIMIT: u32 = 30;
 const VOICE_STATE_WINDOW: Duration = Duration::from_secs(10);
 const SIGNAL_LIMIT: u32 = 600;
@@ -45,6 +48,7 @@ struct Session {
     id: String,
     token: String,
     user_id: UserId,
+    seat: SessionId,
     epoch: u64,
     inbox: mpsc::Receiver<GatewayFrame>,
 }
@@ -53,11 +57,6 @@ struct Snapshot {
     guilds: Vec<Guild>,
     channels: Vec<Channel>,
     members: Vec<(GuildId, UserId)>,
-}
-
-#[derive(Deserialize)]
-struct PresenceRequest {
-    status: PresenceStatus,
 }
 
 enum ResumeError {
@@ -117,29 +116,14 @@ async fn deliver(sink: &mut Sink, message: Message) -> bool {
     )
 }
 
-async fn authenticate(state: &AppState, token: &str) -> Option<UserId> {
+async fn seat_of(state: &AppState, token: &str) -> Option<(UserId, SessionId)> {
     let session = sessions::authenticate(&state.db.pool, token).await.ok()??;
     crate::auth::record_activity(state, session.session_id, session.last_seen_at).await;
-    Some(session.user_id)
+    Some((session.user_id, session.session_id))
 }
 
-async fn broadcast_presence(state: &AppState, user_id: UserId, status: PresenceStatus) {
-    if let Ok(list) = guilds::list_for_user(&state.db.pool, user_id).await {
-        for guild in list {
-            let _ = state.events.send(GatewayEvent {
-                scope: Scope::Guild(guild.id),
-                frame: presence::update_frame(user_id, Some(guild.id), status),
-            });
-        }
-    }
-    if let Ok(friend_ids) = friends::friend_ids(&state.db.pool, user_id).await {
-        for friend_id in friend_ids {
-            let _ = state.events.send(GatewayEvent {
-                scope: Scope::User(friend_id),
-                frame: presence::update_frame(user_id, None, status),
-            });
-        }
-    }
+async fn authenticate(state: &AppState, token: &str) -> Option<UserId> {
+    seat_of(state, token).await.map(|(user_id, _)| user_id)
 }
 
 async fn chosen_status(state: &AppState, user_id: UserId) -> PresenceStatus {
@@ -148,10 +132,18 @@ async fn chosen_status(state: &AppState, user_id: UserId) -> PresenceStatus {
         .unwrap_or_default()
 }
 
-async fn announce(state: &AppState, user_id: UserId) {
+async fn stored_custom(state: &AppState, user_id: UserId) -> Option<CustomStatus> {
+    users::custom_status(&state.db.pool, user_id)
+        .await
+        .ok()
+        .flatten()
+}
+
+async fn announce(state: &AppState, user_id: UserId, seat: SessionId) {
     let chosen = chosen_status(state, user_id).await;
-    if let Some(status) = presence::connect(user_id, chosen) {
-        broadcast_presence(state, user_id, status).await;
+    let custom = stored_custom(state, user_id).await;
+    if presence::connect(user_id, seat, chosen, custom).is_some() {
+        presence::broadcast_arrival(state, user_id).await;
     }
 }
 
@@ -217,7 +209,7 @@ async fn identify(
     data: Option<serde_json::Value>,
 ) -> Option<(Session, Option<PresenceStatus>)> {
     let identify = serde_json::from_value::<Identify>(data?).ok()?;
-    let user_id = authenticate(state, &identify.token).await?;
+    let (user_id, seat) = seat_of(state, &identify.token).await?;
     let user = users::find_by_id(&state.db.pool, user_id).await.ok()??;
     let snapshot = load_snapshot(state, user_id).await?;
     let guild_ids: Vec<GuildId> = snapshot.guilds.iter().map(|guild| guild.id).collect();
@@ -225,7 +217,16 @@ async fn identify(
     let events = state.events.subscribe();
     let link = resume::open(&session_id, user_id);
     let chosen = chosen_status(state, user_id).await;
-    let announced = presence::connect(user_id, chosen);
+    let custom = stored_custom(state, user_id).await;
+    let announced = presence::connect(user_id, seat, chosen, custom);
+    let friend_ids = friends::friend_ids(&state.db.pool, user_id)
+        .await
+        .unwrap_or_default();
+    let friend_set: HashSet<UserId> = friend_ids.iter().copied().collect();
+    let now = presence::now_secs();
+    let own = presence::view(user_id, presence::Viewer::Owner, now);
+    let mut presences = presence::snapshot(user_id, &snapshot.members, &friend_set, now);
+    presences.extend(presence::friend_snapshot(&friend_ids, now));
     let read_states = crate::api::read_states::snapshot(state, user_id)
         .await
         .unwrap_or_default();
@@ -257,8 +258,10 @@ async fn identify(
             username: user.username,
             is_instance_admin,
             status: presence::visible(user_id),
+            custom_status: own.custom_status,
+            activities: own.activities,
         },
-        presences: presence::snapshot(&snapshot.members),
+        presences,
         voice_states: state.voice.visible_to(&guild_ids, Some(user_id)),
         guilds: snapshot.guilds,
         channels: snapshot.channels,
@@ -284,6 +287,7 @@ async fn identify(
         id: session_id,
         token: identify.token,
         user_id,
+        seat,
         epoch: link.epoch,
         inbox: link.inbox,
     };
@@ -297,7 +301,7 @@ async fn resume_session(
     let request = data
         .and_then(|value| serde_json::from_value::<Resume>(value).ok())
         .ok_or(ResumeError::Unauthorized)?;
-    let user_id = authenticate(state, &request.token)
+    let (user_id, seat) = seat_of(state, &request.token)
         .await
         .ok_or(ResumeError::Unauthorized)?;
     let link =
@@ -306,31 +310,48 @@ async fn resume_session(
         id: request.session_id,
         token: request.token,
         user_id,
+        seat,
         epoch: link.epoch,
         inbox: link.inbox,
     };
     Ok((session, link.missed))
 }
 
-async fn update_presence(state: &AppState, user_id: UserId, data: Option<serde_json::Value>) {
-    let Some(request) =
-        data.and_then(|value| serde_json::from_value::<PresenceRequest>(value).ok())
+fn presence_bucket(user_id: UserId, request: &StatusUpdateRequest) -> (String, u32, Duration) {
+    if request.only_activities() {
+        (
+            format!("activity:{user_id}"),
+            ACTIVITY_LIMIT,
+            ACTIVITY_WINDOW,
+        )
+    } else {
+        (
+            format!("presence:{user_id}"),
+            PRESENCE_LIMIT,
+            PRESENCE_WINDOW,
+        )
+    }
+}
+
+async fn update_presence(
+    state: &AppState,
+    user_id: UserId,
+    seat: SessionId,
+    data: Option<serde_json::Value>,
+) {
+    let Some(request) = data
+        .and_then(|value| serde_json::from_value::<StatusUpdateRequest>(value).ok())
+        .filter(|request| !request.is_empty())
     else {
         warn!("invalid presence update");
         return;
     };
-    let key = format!("presence:{user_id}");
-    if state
-        .throttle(&key, PRESENCE_LIMIT, PRESENCE_WINDOW)
-        .is_err()
-    {
+    let (key, limit, window) = presence_bucket(user_id, &request);
+    if state.throttle(&key, limit, window).is_err() {
         return;
     }
-    if let Err(error) = users::set_presence_status(&state.db.pool, user_id, request.status).await {
-        warn!(%error, "presence status could not be stored");
-    }
-    if presence::set_status(user_id, request.status) {
-        broadcast_presence(state, user_id, request.status).await;
+    if let Err(error) = crate::api::status::apply(state, user_id, seat, request).await {
+        warn!(%error, "presence update refused");
     }
 }
 
@@ -502,8 +523,8 @@ async fn on_frame(
         }
         (Opcode::IDENTIFY, None) => match identify(state, frame.d).await {
             Some((identified, announced)) => {
-                if let Some(status) = announced {
-                    broadcast_presence(state, identified.user_id, status).await;
+                if announced.is_some() {
+                    presence::broadcast_arrival(state, identified.user_id).await;
                 }
                 *session = Some(identified);
                 Flow::Authenticated
@@ -513,7 +534,7 @@ async fn on_frame(
         (Opcode::RESUME, None) => match resume_session(state, frame.d).await {
             Ok((resumed, missed)) => {
                 let session_id = resumed.id.clone();
-                announce(state, resumed.user_id).await;
+                announce(state, resumed.user_id, resumed.seat).await;
                 *session = Some(resumed);
                 for replayed in &missed {
                     if replayed.t.as_deref() == Some(SESSIONS_REVOKED) {
@@ -540,7 +561,10 @@ async fn on_frame(
             Err(ResumeError::Unauthorized) => Flow::Reject,
         },
         (Opcode::PRESENCE_UPDATE, Some(user_id)) => {
-            update_presence(state, user_id, frame.d).await;
+            let seat = session.as_ref().map(|active| active.seat);
+            if let Some(seat) = seat {
+                update_presence(state, user_id, seat, frame.d).await;
+            }
             Flow::Continue
         }
         (Opcode::VOICE_STATE_UPDATE, Some(user_id)) => {
@@ -653,8 +677,8 @@ pub async fn handle(socket: WebSocket, state: AppState) {
 
     if let Some(active) = session {
         resume::detach(&active.id, active.epoch);
-        if let Some(status) = presence::disconnect(active.user_id) {
-            broadcast_presence(&state, active.user_id, status).await;
+        if presence::disconnect(active.user_id, active.seat) != presence::Departure::Quiet {
+            presence::broadcast(&state, active.user_id).await;
         }
         if !presence::is_connected(active.user_id) {
             voice_state::leave(&state, active.user_id);

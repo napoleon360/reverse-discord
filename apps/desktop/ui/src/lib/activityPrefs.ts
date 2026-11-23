@@ -4,9 +4,26 @@ export type ClipDuration = 15 | 30 | 60 | 120;
 export type ClipQuality = "720p30" | "1080p30" | "1080p60";
 export type ReplaySeconds = 30 | 60 | 120;
 
+export type MediaFilter = "spotify" | "all";
+
+export type SessionPrefs = {
+  enabled: boolean;
+  dnd: boolean;
+  overlay: boolean;
+  lowerSounds: boolean;
+  soundVolume: number;
+  pushToTalk: boolean;
+};
+
+export type WatchedGame = { name: string; executable: string };
+
 export type ActivityPrefs = {
   shareActivity: boolean;
   shareInGuilds: boolean;
+  detectGames: boolean;
+  detectMedia: boolean;
+  mediaFilter: MediaFilter;
+  session: SessionPrefs;
   games: RegisteredGame[];
   clips: { enabled: boolean; duration: ClipDuration; quality: ClipQuality; includeVoice: boolean };
   replay: { enabled: boolean; seconds: ReplaySeconds; includeOthers: boolean };
@@ -18,10 +35,45 @@ export const GAME_NAME_MAX = 64;
 export const CLIP_DURATIONS: readonly ClipDuration[] = [15, 30, 60, 120];
 export const CLIP_QUALITIES: readonly ClipQuality[] = ["720p30", "1080p30", "1080p60"];
 export const REPLAY_SECONDS: readonly ReplaySeconds[] = [30, 60, 120];
+export const MEDIA_FILTERS: readonly MediaFilter[] = ["spotify", "all"];
+export const SESSION_VOLUME_DEFAULT = 40;
+
+export const GAME_PRESETS: readonly WatchedGame[] = [
+  { name: "Apex Legends", executable: "r5apex.exe" },
+  { name: "Baldur's Gate 3", executable: "bg3.exe" },
+  { name: "Counter-Strike 2", executable: "cs2.exe" },
+  { name: "Cyberpunk 2077", executable: "cyberpunk2077.exe" },
+  { name: "Dota 2", executable: "dota2.exe" },
+  { name: "Elden Ring", executable: "eldenring.exe" },
+  { name: "Fortnite", executable: "fortniteclient-win64-shipping.exe" },
+  { name: "Genshin Impact", executable: "genshinimpact.exe" },
+  { name: "Grand Theft Auto V", executable: "gta5.exe" },
+  { name: "Helldivers 2", executable: "helldivers2.exe" },
+  { name: "League of Legends", executable: "league of legends.exe" },
+  { name: "Minecraft", executable: "minecraft.windows.exe" },
+  { name: "Overwatch 2", executable: "overwatch.exe" },
+  { name: "Rocket League", executable: "rocketleague.exe" },
+  { name: "Stardew Valley", executable: "stardew valley.exe" },
+  { name: "The Witcher 3", executable: "witcher3.exe" },
+  { name: "VALORANT", executable: "valorant-win64-shipping.exe" },
+];
+
+export const DEFAULT_SESSION: SessionPrefs = {
+  enabled: false,
+  dnd: true,
+  overlay: true,
+  lowerSounds: true,
+  soundVolume: SESSION_VOLUME_DEFAULT,
+  pushToTalk: false,
+};
 
 export const DEFAULT_ACTIVITY: ActivityPrefs = {
   shareActivity: false,
   shareInGuilds: false,
+  detectGames: false,
+  detectMedia: false,
+  mediaFilter: "spotify",
+  session: DEFAULT_SESSION,
   games: [],
   clips: { enabled: false, duration: 30, quality: "1080p30", includeVoice: true },
   replay: { enabled: false, seconds: 60, includeOthers: false },
@@ -67,6 +119,22 @@ function pick<T>(value: unknown, allowed: readonly T[], fallback: T): T {
   return allowed.includes(value as T) ? (value as T) : fallback;
 }
 
+function normalizeSession(value: unknown): SessionPrefs {
+  const raw = record(value);
+  const volume =
+    typeof raw.soundVolume === "number" && Number.isFinite(raw.soundVolume)
+      ? Math.min(100, Math.max(0, Math.round(raw.soundVolume)))
+      : SESSION_VOLUME_DEFAULT;
+  return {
+    enabled: raw.enabled === true,
+    dnd: raw.dnd !== false,
+    overlay: raw.overlay !== false,
+    lowerSounds: raw.lowerSounds !== false,
+    soundVolume: volume,
+    pushToTalk: raw.pushToTalk === true,
+  };
+}
+
 export function normalizeActivity(value: unknown): ActivityPrefs {
   const raw = record(value);
   const clips = record(raw.clips);
@@ -81,6 +149,10 @@ export function normalizeActivity(value: unknown): ActivityPrefs {
   return {
     shareActivity: raw.shareActivity === true,
     shareInGuilds: raw.shareInGuilds === true,
+    detectGames: raw.detectGames === true,
+    detectMedia: raw.detectMedia === true,
+    mediaFilter: pick(raw.mediaFilter, MEDIA_FILTERS, DEFAULT_ACTIVITY.mediaFilter),
+    session: normalizeSession(raw.session),
     games,
     clips: {
       enabled: clips.enabled === true,
@@ -137,6 +209,14 @@ export function addGame(
   return { ok: true, prefs: { ...prefs, games: [...prefs.games, game] } };
 }
 
+export function watchedGames(prefs: ActivityPrefs): WatchedGame[] {
+  return prefs.games.flatMap((game) => (game.executable === null ? [] : [{ name: game.name, executable: game.executable }]));
+}
+
+export function presetChoices(prefs: ActivityPrefs): WatchedGame[] {
+  return GAME_PRESETS.filter((preset) => !prefs.games.some((game) => game.executable === preset.executable));
+}
+
 export function removeGame(prefs: ActivityPrefs, id: string): ActivityPrefs {
   return { ...prefs, games: prefs.games.filter((game) => game.id !== id) };
 }
@@ -149,12 +229,21 @@ export function loadActivity(): ActivityPrefs {
   }
 }
 
+const listeners = new Set<(prefs: ActivityPrefs) => void>();
+
+export function onActivityPrefs(listener: (prefs: ActivityPrefs) => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
 export function storeActivity(prefs: ActivityPrefs): ActivityPrefs {
   const normalized = normalizeActivity(prefs);
   try {
     localStorage.setItem(ACTIVITY_KEY, JSON.stringify(normalized));
   } catch {
+    listeners.forEach((listener) => listener(normalized));
     return normalized;
   }
+  listeners.forEach((listener) => listener(normalized));
   return normalized;
 }

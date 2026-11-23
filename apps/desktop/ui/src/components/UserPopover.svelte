@@ -8,6 +8,8 @@
   import { loadProfileExtras, saveNote } from "../lib/profileExtras";
   import type { Mutuals } from "../lib/profileExtras";
   import { NOTE_MAX, mutualTabLabel } from "../lib/socialView";
+  import { activeStatus } from "../lib/richPresence";
+  import ActivityCard from "./ActivityCard.svelte";
   import {
     VOLUME_PERCENT_MAX,
     acceptFriendRequest,
@@ -24,6 +26,7 @@
     openProfile,
     openReport,
     removeFriend,
+    richOf,
     rolesOf,
     saveProfile,
     selectGuild,
@@ -113,6 +116,8 @@
   const globalName = $derived(displayName(user, userId));
   const name = $derived(profile?.nick ?? globalName);
   const presence = $derived<PresenceStatus>($app.presences[userId] ?? "offline");
+  const rich = $derived(richOf($app, userId));
+  const customStatus = $derived(activeStatus(rich.customStatus, Date.now() / 1000));
   const roles = $derived($app.mode === "guild" ? rolesOf($app, userId) : []);
   const accent = $derived(
     (profile?.accent_color == null ? null : hexOf(profile.accent_color)) ??
@@ -502,9 +507,19 @@
       </ul>
     {:else}
     <div class="details">
-      {#if user?.custom_status}
-        <p class="status"><Icon name="message" size={14} /><span>{user.custom_status}</span></p>
+      {#if customStatus}
+        <p class="status" data-testid="user-popover-status">
+          {#if customStatus.emoji}
+            <span class="status-emoji" aria-hidden="true">{customStatus.emoji}</span>
+          {:else}
+            <Icon name="message" size={14} />
+          {/if}
+          <span>{customStatus.text ?? ""}</span>
+        </p>
       {/if}
+      {#each rich.activities as activity (`${activity.kind}:${activity.name}`)}
+        <ActivityCard {activity} />
+      {/each}
       {#if profile?.bio}
         <h4>Sur ce serveur</h4>
         <p class="bio" data-testid="user-popover-guild-bio">{profile.bio}</p>
@@ -1040,6 +1055,9 @@
     align-items: center;
     gap: 6px;
     color: var(--text-normal);
+  }
+  .status-emoji {
+    font-size: 1rem;
   }
   h4 {
     margin: 4px 0 0;

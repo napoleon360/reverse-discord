@@ -288,6 +288,24 @@ Fenêtre Tauri séparée `voice-overlay` (déclarée dans `tauri.conf.json` avec
 - Visible seulement si l’option est active et la liste non vide (l’interface envoie une liste vide hors appel) ; désactiver l’option détruit la fenêtre. Événement `rcord:overlay` (`{ locked, participants }`) vers la seule fenêtre `voice-overlay`, qui a sa propre capacité (`capabilities/overlay.json` : écoute d’événements et déplacement).
 - Ne passe pas au-dessus d’un jeu en plein écran exclusif (mode « fenêtré sans bordure » requis).
 
+## Activité et Session de jeu de l’application de bureau (J26)
+
+Détection 100 % locale et facultative, dans un fil `rcord-activity` du processus de bureau, sans injection ni lecture de la mémoire d’un autre processus. Toutes les 5 s, et seulement si l’utilisateur l’a demandé :
+
+- jeux : instantané Toolhelp (`CreateToolhelp32Snapshot`) des noms d’exécutables, comparé (sans tenir compte de la casse) à la liste des « Jeux enregistrés » ; aucun handle n’est ouvert sur un jeu. `QueryFullProcessImageNameW` (`PROCESS_QUERY_LIMITED_INFORMATION`) ne sert qu’à `list_running_apps`, au clic de l’utilisateur ;
+- musique et vidéo : `GlobalSystemMediaTransportControlsSessionManager` de Windows (GSMTC, crate `windows`, appartement COM multithread), session courante d’abord, filtre « Spotify uniquement » (identifiant d’application qui contient `spotify`) ou « Tous les lecteurs médias » ; titre, artiste, album, lecture ou pause, type (vidéo ⇒ `watching`), et la frise : `started_at = LastUpdatedTime − Position`, `ends_at = started_at + (EndTime − StartTime)` ; sans frise exploitable, aucune heure. Une piste en pause ne produit pas d’activité.
+
+| Commande | Arguments | Réponse |
+| --- | --- | --- |
+| `set_activity_watcher_config` | `enabledGames`, `enabledMedia`, `registeredGames: [{ name, executable }]` (50 au plus, exécutables `*.exe` sans chemin), `mediaFilter` (`spotify` ou `all`), `gameSession`, `shareActivity`, `invisible` | le dernier rapport connu |
+| `activity_report` | aucun | `{ game, media, session, activities }` |
+| `list_running_apps` | aucun | `[{ name, executable, path }]` : applications à fenêtre visible, sans les processus de l’interpréteur de commandes ni rcord |
+
+- Événement `rcord:activity` : le rapport `{ game: { name, executable, startedAt } | null, media: { app, icon, title, artist, album, playing, video, startedAt, endsAt } | null, session: string | null, activities }`, émis seulement quand il change (une dérive de la frise de moins de 2,5 s n’est pas un changement). `activities` est déjà la liste publiable : vide si le partage est coupé ou si l’utilisateur est Invisible, jeu seulement si la détection des jeux est active, et chaque activité passée par la validation du serveur (heures retirées plutôt qu’une activité refusée).
+- Événement `rcord:game-session` : `{ phase: "start" | "end", game }`. La session commence quand un jeu enregistré apparaît et que l’option est active, se poursuit si l’on passe d’un jeu enregistré à un autre, finit au premier passage sans jeu enregistré ou quand l’option est coupée.
+- L’interface fait le reste : à `start`, elle mémorise (`rcord.gameSession`, lié au compte) les réglages qu’elle va changer et leur valeur d’avant, puis passe en « Ne pas déranger » (sauf si l’utilisateur est Invisible) avec les amis proches autorisés, active le mini-overlay vocal, baisse les effets sonores au volume choisi (40 % par défaut) et, si demandé, passe en appuyer-pour-parler ; à `end`, elle rétablit chaque réglage que l’utilisateur n’a pas retouché entre-temps. Au démarrage, une session mémorisée sans jeu en cours est rétablie.
+- Envoi au serveur : `PRESENCE_UPDATE` (opcode 3, `activities`, `activities_in_guilds`), regroupé sur 1,5 s, renvoyé après `READY` et `RESUMED`. Rien ne part si « Partager mon activité » est coupé.
+
 ## Changements de protocole du jalon J3
 
 1. Le SFU parle WebRTC (ICE-lite, DTLS-SRTP). Le protocole UDP en clair (paquets `JOIN`, `LEAVE`, `MUTE`, `PING`, RTP non chiffré, feedback TWCC lu par le SFU) est supprimé.
@@ -341,3 +359,7 @@ Aucun changement entre clients, serveur et SFU. Application de bureau seulement 
 1. `plan_shortcuts` reçoit `{ pushToTalk, toggleMute, toggleDeafen }` : `toggleMute` et `toggleDeafen` ne sont plus des booléens mais des combinaisons (`Ctrl+Shift+M` : une lettre ou un chiffre se résout par caractère dans la disposition active ; `Ctrl+Alt+F9`, `KeyM` : les autres touches par position) ou `null` ; la réponse rend `{ pushToTalk, toggleMute, toggleDeafen }` (message d’erreur ou `null`) ; `rcord:shortcut` porte aussi `toggle-deafen`. L’interface envoie `Ctrl+Shift+M` par défaut pour le micro, comme l’ancien raccourci fixe.
 2. `streaming_app_running` (booléen : OBS, Streamlabs, XSplit, Twitch Studio ou PRISM en cours, par un instantané des processus), appelée toutes les 15 s quand la détection du mode streamer est active.
 3. `desktop_prefs` et `set_close_to_tray` (`{ closeToTray }`, fichier `desktop.json` du dossier de configuration) : coupé, fermer la fenêtre principale quitte l’application.
+
+## Changements du jalon J26
+
+Aucun changement entre clients et SFU. Gateway et API : opcode 3 étendu (`custom_status`, `activities`, `activities_in_guilds`), `PRESENCE_UPDATE` enrichi, `PUT /users/@me/status`, `GET /users/{id}/profile` (voir `gateway.md` et `rest-api.md`). Application de bureau : commandes `set_activity_watcher_config`, `activity_report`, `list_running_apps`, événements `rcord:activity` et `rcord:game-session` (section « Activité et Session de jeu de l’application de bureau »), features `Foundation`, `Foundation_Collections`, `Media` et `Media_Control` du crate `windows`.

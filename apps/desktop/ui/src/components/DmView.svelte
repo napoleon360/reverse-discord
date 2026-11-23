@@ -2,6 +2,7 @@
   import type { DmChannel, Id, Relationship, User } from "../lib/api";
   import { openContextMenu } from "../lib/contextMenu";
   import { accentColor, avatarSource, displayName, initials } from "../lib/format";
+  import { presenceLine } from "../lib/richPresence";
   import {
     acceptFriendRequest,
     app,
@@ -99,7 +100,7 @@
     if (other === undefined) {
       return "";
     }
-    return other.custom_status ?? PRESENCE_LABELS[presenceOf(other.id)];
+    return presenceLine($app.rich[other.id], Date.now() / 1000) ?? PRESENCE_LABELS[presenceOf(other.id)];
   }
 
   function showProfile(event: MouseEvent, userId: Id): void {
@@ -192,7 +193,7 @@
       </strong>
       <span class="muted">
         {#if entry.kind === "friend"}
-          {entry.user.custom_status ?? PRESENCE_LABELS[presenceOf(entry.user.id)]}
+          {presenceLine($app.rich[entry.user.id], Date.now() / 1000) ?? PRESENCE_LABELS[presenceOf(entry.user.id)]}
         {:else if entry.kind === "pending_in"}
           Demande d'ami reçue
         {:else if entry.kind === "pending_out"}
