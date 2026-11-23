@@ -38,6 +38,7 @@
     updateAdminUser,
   } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import RcordSelect from "./RcordSelect.svelte";
 
   type Props = { onclose: () => void };
 
@@ -651,8 +652,7 @@
     }
   }
 
-  function chooseReportStatus(event: Event): void {
-    const value = (event.currentTarget as HTMLSelectElement).value;
+  function chooseReportStatus(value: string): void {
     reportStatus = REPORT_STATUSES.find((status) => status === value) ?? null;
     void refreshReports();
   }
@@ -811,11 +811,11 @@
           <form class="grid" onsubmit={saveSettings}>
             <label class="ui-form-label">
               Inscriptions
-              <select class="ui-field" data-testid="admin-registration-mode" bind:value={draftMode}>
-                {#each MODES as mode (mode)}
-                  <option value={mode}>{MODE_LABELS[mode]}</option>
-                {/each}
-              </select>
+              <RcordSelect
+                testid="admin-registration-mode"
+                bind:value={draftMode}
+                options={MODES.map((mode) => ({ value: mode, label: MODE_LABELS[mode] }))}
+              />
             </label>
             <label class="ui-form-label">
               Quota par défaut (octets, vide = illimité)
@@ -967,18 +967,18 @@
           </label>
           <label class="ui-form-label">
             Expiration
-            <select class="ui-field" bind:value={inviteTtl} data-testid="admin-invite-ttl">
-              {#each INVITE_LIFETIMES as lifetime (lifetime.seconds)}
-                <option value={lifetime.seconds}>{lifetime.label}</option>
-              {/each}
-            </select>
+            <RcordSelect
+              testid="admin-invite-ttl"
+              bind:value={inviteTtl}
+              options={INVITE_LIFETIMES.map((lifetime) => ({ value: lifetime.seconds, label: lifetime.label }))}
+            />
           </label>
           <button class="button-primary" type="submit" data-testid="admin-invite-create" disabled={inviteBusy}>
             Créer une invitation
           </button>
         </form>
         {#if createdCode}
-          <p class="ui-alert success" role="status">Nouveau code : <code>{createdCode}</code></p>
+          <p class="ui-alert success" role="status">Nouveau code : <code data-rcord-sensitive="invite">{createdCode}</code></p>
         {/if}
         {#if inviteError}
           <p class="ui-alert danger" role="alert">{inviteError}</p>
@@ -987,7 +987,7 @@
           {#each invites as invite (invite.code)}
             <li data-testid={`admin-invite-${invite.code}`}>
               <span class="text">
-                <code>{invite.code}</code>
+                <code data-rcord-sensitive="invite">{invite.code}</code>
                 <small>
                   {inviteUsage(invite)} · créée le {formatDate(invite.created_at)}{invite.created_by === null
                     ? ""
@@ -1229,12 +1229,15 @@
         <h3 id="admin-reports-title">Signalements de l'instance</h3>
         <label class="ui-form-label filter">
           Statut
-          <select class="ui-field" data-testid="admin-report-filter" value={reportStatus ?? ""} onchange={chooseReportStatus}>
-            {#each REPORT_STATUSES as status (status)}
-              <option value={status}>{STATUS_LABELS[status]}</option>
-            {/each}
-            <option value="">Tous</option>
-          </select>
+          <RcordSelect
+            testid="admin-report-filter"
+            value={(reportStatus ?? "") as string}
+            options={[
+              ...REPORT_STATUSES.map((status) => ({ value: status as string, label: STATUS_LABELS[status] })),
+              { value: "", label: "Tous" },
+            ]}
+            onchange={chooseReportStatus}
+          />
         </label>
         {#if reportsError}
           <p class="ui-alert danger" role="alert">{reportsError}</p>

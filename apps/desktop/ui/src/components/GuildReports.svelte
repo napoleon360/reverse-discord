@@ -5,6 +5,7 @@
   import { displayName, formatDate } from "../lib/format";
   import { app, findUser, loadGuildReports, setGuildReportStatus } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import RcordSelect from "./RcordSelect.svelte";
 
   const STATUS_LABELS: Record<ReportStatus, string> = {
     open: "Ouvert",
@@ -27,8 +28,7 @@
     void loadGuildReports("open");
   });
 
-  function chooseStatus(event: Event): void {
-    const value = (event.currentTarget as HTMLSelectElement).value;
+  function chooseStatus(value: string): void {
     void loadGuildReports(REPORT_STATUSES.find((status) => status === value) ?? null);
   }
 
@@ -65,12 +65,15 @@
   <div class="toolbar">
     <label class="ui-form-label">
       Statut
-      <select class="ui-field" data-testid="report-filter-status" value={statusFilter} onchange={chooseStatus}>
-        {#each REPORT_STATUSES as status (status)}
-          <option value={status}>{FILTER_LABELS[status]}</option>
-        {/each}
-        <option value="">Tous</option>
-      </select>
+      <RcordSelect
+        testid="report-filter-status"
+        value={statusFilter as string}
+        options={[
+          ...REPORT_STATUSES.map((status) => ({ value: status as string, label: FILTER_LABELS[status] })),
+          { value: "", label: "Tous" },
+        ]}
+        onchange={chooseStatus}
+      />
     </label>
     <button
       type="button"

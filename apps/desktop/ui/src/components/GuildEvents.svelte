@@ -29,6 +29,7 @@
   import { app, guildPermissions } from "../lib/store";
   import { joinVoiceChannel } from "../lib/voiceDock";
   import Icon from "./Icon.svelte";
+  import RcordSelect from "./RcordSelect.svelte";
 
   type Props = { view: EventsView; onclose: () => void };
 
@@ -160,17 +161,15 @@
             bind:value={description}
           ></textarea>
           <label class="ui-label" for="event-channel">Salon vocal</label>
-          <select
+          <RcordSelect
             id="event-channel"
-            class="ui-field"
-            data-testid="guild-event-channel"
+            testid="guild-event-channel"
             bind:value={channelId}
-          >
-            <option value="">Aucun salon</option>
-            {#each voiceChannels as channel (channel.id)}
-              <option value={channel.id}>{channel.name}</option>
-            {/each}
-          </select>
+            options={[
+              { value: "", label: "Aucun salon" },
+              ...voiceChannels.map((channel) => ({ value: channel.id as string, label: channel.name })),
+            ]}
+          />
           <div class="dates">
             <div>
               <label class="ui-label" for="event-start">Début</label>

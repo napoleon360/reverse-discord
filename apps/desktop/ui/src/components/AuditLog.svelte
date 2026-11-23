@@ -5,6 +5,7 @@
   import { displayName, formatDate } from "../lib/format";
   import { app, auditActors, auditUser, loadAuditLog, loadOlderAudit } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import RcordSelect from "./RcordSelect.svelte";
 
   const ACTION_LABELS: Record<AuditActionType, string> = {
     guild_update: "Serveur modifié",
@@ -43,13 +44,11 @@
     return AUDIT_ACTION_TYPES.find((known) => known === value) ?? null;
   }
 
-  function chooseAction(event: Event): void {
-    const value = (event.currentTarget as HTMLSelectElement).value;
+  function chooseAction(value: string): void {
     void loadAuditLog(readAction(value), audit?.actorId ?? null);
   }
 
-  function chooseActor(event: Event): void {
-    const value = (event.currentTarget as HTMLSelectElement).value;
+  function chooseActor(value: string): void {
     void loadAuditLog(audit?.actionType ?? null, value === "" ? null : value);
   }
 
@@ -117,21 +116,27 @@
   <div class="filters">
     <label class="ui-form-label">
       Action
-      <select class="ui-field" data-testid="audit-filter-action" value={actionFilter} onchange={chooseAction}>
-        <option value="">Toutes les actions</option>
-        {#each AUDIT_ACTION_TYPES as kind (kind)}
-          <option value={kind}>{ACTION_LABELS[kind]}</option>
-        {/each}
-      </select>
+      <RcordSelect
+        testid="audit-filter-action"
+        value={String(actionFilter)}
+        options={[
+          { value: "", label: "Toutes les actions" },
+          ...AUDIT_ACTION_TYPES.map((kind) => ({ value: String(kind), label: ACTION_LABELS[kind] })),
+        ]}
+        onchange={chooseAction}
+      />
     </label>
     <label class="ui-form-label">
       Modérateur
-      <select class="ui-field" data-testid="audit-filter-actor" value={actorFilter} onchange={chooseActor}>
-        <option value="">Tous les modérateurs</option>
-        {#each actors as actorId (actorId)}
-          <option value={actorId}>{personName(actorId)}</option>
-        {/each}
-      </select>
+      <RcordSelect
+        testid="audit-filter-actor"
+        value={actorFilter as string}
+        options={[
+          { value: "", label: "Tous les modérateurs" },
+          ...actors.map((actorId) => ({ value: actorId as string, label: personName(actorId) })),
+        ]}
+        onchange={chooseActor}
+      />
     </label>
   </div>
   {#if audit?.error}

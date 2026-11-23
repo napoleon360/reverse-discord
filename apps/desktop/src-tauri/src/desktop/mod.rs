@@ -1,10 +1,12 @@
 mod capture;
+mod closing;
 mod keymap;
 mod links;
 mod overlay;
 #[cfg(test)]
 mod release_tests;
 mod shortcuts;
+mod streaming;
 mod tray;
 mod window;
 
@@ -123,6 +125,9 @@ pub fn run() {
             autostart_enabled,
             set_autostart,
             shortcuts::plan_shortcuts,
+            streaming::streaming_app_running,
+            closing::desktop_prefs,
+            closing::set_close_to_tray,
             tray::tray_state,
             capture::list_capture_sources,
             capture::start_native_capture,
@@ -136,6 +141,7 @@ pub fn run() {
         ])
         .setup(move |app| {
             app.manage(overlay::Overlay::load(app.handle()));
+            app.manage(closing::Closing::load(app.handle()));
             let config = app
                 .config()
                 .app
@@ -164,7 +170,11 @@ pub fn run() {
             WindowEvent::CloseRequested { api, .. } if window.label() == MAIN_WINDOW => {
                 api.prevent_close();
                 capture::stop_on_close(window.app_handle());
-                window::conceal(window.app_handle());
+                if window.app_handle().state::<closing::Closing>().to_tray() {
+                    window::conceal(window.app_handle());
+                } else {
+                    window.app_handle().exit(0);
+                }
             }
             WindowEvent::Focused(focused) if window.label() == MAIN_WINDOW => {
                 shortcuts::focus_changed(window.app_handle(), *focused);

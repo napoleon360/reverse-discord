@@ -79,7 +79,7 @@ function applyAccent(root: HTMLElement, accent: number | null): void {
     return;
   }
   const surface =
-    parseColor(getComputedStyle(root).getPropertyValue("--surface-main")) ?? FALLBACK_SURFACE;
+    parseColor(getComputedStyle(root).getPropertyValue("--rcord-surface-main")) ?? FALLBACK_SURFACE;
   for (const [name, value] of Object.entries(accentTokens(accent, surface))) {
     root.style.setProperty(name, value);
   }

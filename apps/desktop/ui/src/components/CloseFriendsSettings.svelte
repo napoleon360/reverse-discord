@@ -3,6 +3,7 @@
   import { accentColor, avatarSource, displayName, initials } from "../lib/format";
   import { app, setCloseFriend, setDndAllowCloseFriends } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import RcordSwitch from "./RcordSwitch.svelte";
 
   const CLOSE_FRIENDS_MAX = 50;
 
@@ -53,22 +54,15 @@
 
 <fieldset class="ui-section close-friends" id="settings-anchor-close-friends" data-testid="close-friends-settings">
   <legend>Exceptions Ne pas déranger (Amis proches)</legend>
-  <label class="switch" data-setting="Exceptions Ne pas déranger (Amis proches)">
-    <span>
-      <span class="label">Laisser mes amis proches passer en « Ne pas déranger »</span>
-      <span class="help">
-        Leurs messages privés, leurs mentions directes et leurs appels sonnent et s'affichent ; tout
-        le reste reste muet. Les sourdines et le niveau « Rien » s'appliquent toujours.
-      </span>
-    </span>
-    <input
-      type="checkbox"
-      role="switch"
+  <div data-setting="Exceptions Ne pas déranger (Amis proches)">
+    <RcordSwitch
+      label="Laisser mes amis proches passer en « Ne pas déranger »"
+      hint="Leurs messages privés, leurs mentions directes et leurs appels sonnent et s'affichent ; tout le reste reste muet. Les sourdines et le niveau « Rien » s'appliquent toujours."
       checked={allowed}
-      data-testid="dnd-allow-close-friends"
-      onchange={(event) => setDndAllowCloseFriends((event.currentTarget as HTMLInputElement).checked)}
+      testid="dnd-allow-close-friends"
+      onchange={(on) => setDndAllowCloseFriends(on)}
     />
-  </label>
+  </div>
 
   <p class="group-title">
     <Icon name="star" size={12} />
@@ -134,56 +128,6 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-  }
-  .switch {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
-    cursor: pointer;
-  }
-  .switch > span {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .label {
-    color: var(--text-strong);
-    font-size: 0.875rem;
-    font-weight: 600;
-  }
-  .help {
-    color: var(--text-muted);
-    font-size: 0.8125rem;
-  }
-  .switch input {
-    position: relative;
-    flex: none;
-    width: 2.5rem;
-    height: 1.375rem;
-    margin: 0;
-    border-radius: var(--radius-pill);
-    background-color: var(--bg-selected-strong);
-    appearance: none;
-    cursor: pointer;
-    transition: background-color var(--transition);
-  }
-  .switch input::after {
-    position: absolute;
-    top: 3px;
-    left: 3px;
-    width: 1rem;
-    height: 1rem;
-    border-radius: 50%;
-    background-color: var(--text-strong);
-    content: "";
-    transition: transform var(--transition);
-  }
-  .switch input:checked {
-    background-color: var(--emerald);
-  }
-  .switch input:checked::after {
-    transform: translateX(1.125rem);
   }
   .group-title {
     display: flex;

@@ -3,6 +3,7 @@
   import { fade, fly } from "svelte/transition";
   import { focusTrap } from "./lib/a11y";
   import type { ChannelKind, Id, Message, SearchSort } from "./lib/api";
+  import type { UserSection } from "./lib/settingsTree";
   import { closeContextMenu, contextMenu, uiIntent } from "./lib/contextMenu";
   import { closeLightbox, lightbox } from "./lib/lightbox";
   import {
@@ -38,7 +39,7 @@
     searchMore,
     showInviteCard,
   } from "./lib/store";
-  import { voiceJoining } from "./lib/voiceDock";
+  import { stageOffers, voiceJoining } from "./lib/voiceDock";
   import ChannelList from "./components/ChannelList.svelte";
   import ConnectionBanner from "./components/ConnectionBanner.svelte";
   import GuildMessage from "./components/GuildMessage.svelte";
@@ -46,16 +47,14 @@
   import MemberList from "./components/MemberList.svelte";
   import MessageInput from "./components/MessageInput.svelte";
   import MessageList from "./components/MessageList.svelte";
-  import StreamViewer from "./components/StreamViewer.svelte";
   import ServerList from "./components/ServerList.svelte";
   import Shortcuts from "./components/Shortcuts.svelte";
   import TypingBar from "./components/TypingBar.svelte";
   import UserBar from "./components/UserBar.svelte";
-  import VoiceDock from "./components/VoiceDock.svelte";
 
   type NotificationTarget = { scope: "guild" | "channel"; id: Id };
 
-  type AccountTab = "account" | "security" | "privacy" | "appearance" | "notifications" | "voice";
+  type AccountTab = UserSection;
 
   type GuildSection = "overview" | "profile";
 
@@ -74,6 +73,8 @@
   const loadAdmin = () => import("./components/AdminPanel.svelte");
   const loadHome = () => import("./components/DmView.svelte");
   const loadCallBanner = () => import("./components/CallBanner.svelte");
+  const loadStage = () => import("./components/StreamViewer.svelte");
+  const loadDock = () => import("./components/VoiceDock.svelte");
 
   let privacy = $state<PrivacyView | null>(null);
   let settingsOpen = $state(false);
@@ -193,6 +194,9 @@
   const channel = $derived(
     $app.channels.find((entry) => entry.id === $app.activeChannelId) ?? null,
   );
+  const stageWanted = $derived(
+    $app.voice.connected || $app.watching.length > 0 || stageOffers($app).length > 0,
+  );
   const activeGuild = $derived(
     homeMode ? null : ($app.guilds.find((entry) => entry.id === $app.activeGuildId) ?? null),
   );
@@ -228,7 +232,7 @@
 
   function openAccountPrivacy(): void {
     accountOpen = false;
-    privacy = { serverUrl: $app.baseUrl, returnTab: "security" };
+    privacy = { serverUrl: $app.baseUrl, returnTab: "data" };
   }
 
   function closePrivacy(): void {
@@ -403,7 +407,10 @@
 
 {#snippet dock()}
   {#if voiceActive}
-    <VoiceDock roster={!voiceListed} onvoicesettings={() => openAccount("voice")} />
+    {#await loadDock() then loaded}
+      {@const VoiceDock = loaded.default}
+      <VoiceDock roster={!voiceListed} onvoicesettings={() => openAccount("voice")} />
+    {/await}
   {/if}
   <UserBar onaccount={() => openAccount("account")} onvoicesettings={() => openAccount("voice")} />
 {/snippet}
@@ -597,7 +604,12 @@
             <InboxButton />
           </header>
 
-          <StreamViewer />
+          {#if stageWanted}
+            {#await loadStage() then loaded}
+              {@const StreamViewer = loaded.default}
+              <StreamViewer />
+            {/await}
+          {/if}
 
           <div class="chat-body">
             <div class="conversation">
@@ -869,7 +881,7 @@
         serverUrl={privacy.serverUrl}
         signedIn={$app.user !== null}
         onclose={closePrivacy}
-        onexport={() => leavePrivacyFor("security")}
+        onexport={() => leavePrivacyFor("data")}
         ondelete={() => leavePrivacyFor("account")}
       />
     {/if}

@@ -18,6 +18,7 @@
   import { inviteLink } from "../lib/invites";
   import { app } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import RcordSelect from "./RcordSelect.svelte";
 
   type Props = { guildId: Id; guildName: string; onclose: () => void };
 
@@ -171,19 +172,19 @@
       <form class="ui-dialog-body" onsubmit={regenerate} data-testid="invite-settings">
         <label class="ui-form-label">
           Expire après
-          <select class="ui-field" bind:value={draft.ttlSecs} data-testid="invite-expiry">
-            {#each EXPIRY_CHOICES as choice (choice.value)}
-              <option value={choice.value}>{choice.label}</option>
-            {/each}
-          </select>
+          <RcordSelect
+            testid="invite-expiry"
+            bind:value={draft.ttlSecs}
+            options={EXPIRY_CHOICES.map((choice) => ({ value: choice.value, label: choice.label }))}
+          />
         </label>
         <label class="ui-form-label">
           Nombre maximum d'utilisations
-          <select class="ui-field" bind:value={draft.maxUses} data-testid="invite-max-uses">
-            {#each USE_CHOICES as choice (choice.value)}
-              <option value={choice.value}>{choice.label}</option>
-            {/each}
-          </select>
+          <RcordSelect
+            testid="invite-max-uses"
+            bind:value={draft.maxUses}
+            options={USE_CHOICES.map((choice) => ({ value: choice.value, label: choice.label }))}
+          />
         </label>
         {#if failure}
           <p class="ui-alert danger" role="alert">{failure}</p>
@@ -261,6 +262,7 @@
             value={issuing && issued === null ? "Création du lien…" : link}
             aria-labelledby="invite-link-label"
             data-testid="invite-link"
+            data-rcord-sensitive="invite"
             bind:this={linkField}
             onfocus={(event) => event.currentTarget.select()}
           />

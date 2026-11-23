@@ -150,6 +150,16 @@ Capture native de J21 :
 - Tests de capture : `cargo test -p rcord-desktop --features desktop-gui -- --test-threads=1` (écran principal et son réels).
 - Scénario du mode simulé : `__TAURI_INTERNALS__` factice (`invoke`, `transformCallback`, `unregisterCallback`) et `__TAURI_EVENT_PLUGIN_INTERNALS__` injectés par `evaluateOnNewDocument`, faux serveur WebSocket dans Node, `setBypassCSP` sur cette seule page. Vrai `rcord.exe` : `WEBVIEW2_USER_DATA_FOLDER` vers un dossier du `target\` (vérifier le profil vierge avant toute écriture), `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9333 …"`, `taskkill /T /F /PID` dans le `finally`.
 
+Design system, paramètres et studio CSS de J25 :
+
+- Une couleur, un rayon ou une ombre nouveaux se déclarent comme jeton `--rcord-*` dans le bloc `:where(…)` de chaque thème ; l’ancien nom ne s’ajoute qu’en alias dans le bloc `:root` unique. Un composant nouveau lit les jetons `--rcord-*`.
+- Une liste se fait avec `RcordSelect` (jamais `<select>`), un réglage booléen avec `RcordSwitch`, un curseur de réglage avec `RcordSlider` ; un `title` sur un élément nommé devient seul une info-bulle rcord.
+- Une section de paramètres nouvelle s’ajoute dans `settingsTree.ts` (groupe, icône, libellés FR et EN, options pour la recherche) et dans `AccountSettings.svelte` par un `import()` à la demande ; tout ce qui ne sert qu’à elle reste dans son module, sinon Rollup le garde au démarrage (488,94 kB, limite 500).
+- Une préférence locale d’affichage passe par `displayPrefs.ts` (normalisation pure, attribut sur la racine, CSS global dans `theme.css`) ; `customTheme.ts`, `displayPrefs.ts`, `streamerMode.ts`, `keybinds.ts`, `selectModel.ts`, `settingsTree.ts` et `activityPrefs.ts` n’importent aucune valeur d’un autre module : ils restent chargeables par `node --test`.
+- Le CSS d’un utilisateur n’entre dans la page que par `applyCompiledCss` (`adoptedStyleSheets`, seconde barrière `verifySheet`) après `sanitizeUserCss` ; ne jamais créer de `<style>` ni d’attribut `style` (la CSP `style-src 'self'` les refuse, et le contrôle serait contourné). Toute nouvelle règle @ admise passe par `ALLOWED_AT_RULES` et un test de contournement.
+- Un élément à masquer en mode streamer porte `data-rcord-sensitive="invite"` ou `"personal"`.
+- Scénario : bureau simulé avec `rcord.baseUrl` posé dans `localStorage` (sinon l’application demande l’adresse du serveur) ; bouton de secours cliqué par `page.mouse.click` aux coordonnées de l’hôte `rcord-safe-guard` (Shadow DOM fermé) ; requêtes du thème piégé comptées par `setRequestInterception`.
+
 Chuchotement et overlay de J24 :
 
 - Tout chemin qui retire ou déplace un état vocal passe par `Table::lapse` (registre) : la liste de chuchotement s’efface et `settle_whispers` l’annonce au prochain `announce_state`, `announce_departure` ou `depart`.

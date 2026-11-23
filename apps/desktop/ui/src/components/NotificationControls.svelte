@@ -14,6 +14,7 @@
     unmuteNotifications,
   } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import RcordSwitch from "./RcordSwitch.svelte";
 
   type Props = { scope: NotificationScope; scopeId: Id | null };
 
@@ -47,8 +48,8 @@
     setNotificationLevel(scope, scopeId, level);
   }
 
-  function toggleSuppress(event: Event): void {
-    setSuppressEveryone(scope, scopeId, (event.currentTarget as HTMLInputElement).checked);
+  function toggleSuppress(on: boolean): void {
+    setSuppressEveryone(scope, scopeId, on);
   }
 </script>
 
@@ -126,15 +127,7 @@
 
   <fieldset class="ui-section">
     <legend>Mentions de groupe</legend>
-    <label class="ui-choice check">
-      <input
-        type="checkbox"
-        checked={suppress}
-        data-testid="notif-suppress-everyone"
-        onchange={toggleSuppress}
-      />
-      Ignorer @everyone et @here
-    </label>
+    <RcordSwitch label="Ignorer @everyone et @here" checked={suppress} testid="notif-suppress-everyone" onchange={toggleSuppress} />
   </fieldset>
 </div>
 
@@ -198,9 +191,6 @@
   }
   .state.muted {
     color: var(--text-warning);
-  }
-  .check {
-    align-self: flex-start;
   }
   @media (max-width: 767px) {
     .choice {

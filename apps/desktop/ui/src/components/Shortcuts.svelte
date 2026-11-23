@@ -1,8 +1,9 @@
 <script lang="ts">
   import { trapDepth } from "../lib/a11y";
   import { get } from "svelte/store";
+  import { keybinds, matchesCombo } from "../lib/keybinds";
   import { inboxPanel, toggleInbox } from "../lib/panels";
-  import { app, markOpenConversationRead } from "../lib/store";
+  import { app, markOpenConversationRead, toggleDeafen, toggleMute } from "../lib/store";
 
   const OVERLAYS = '[aria-modal="true"], #server-panel';
 
@@ -27,7 +28,7 @@
     if (!(target instanceof HTMLElement)) {
       return false;
     }
-    if (target.isContentEditable || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
+    if (target.isContentEditable || target instanceof HTMLTextAreaElement || target.getAttribute("role") === "combobox") {
       return true;
     }
     if (target instanceof HTMLInputElement) {
@@ -56,9 +57,9 @@
     if (!signedIn || event.isComposing) {
       return;
     }
+    const binds = $keybinds.local;
     const command = (event.ctrlKey || event.metaKey) && !event.altKey;
-    const key = event.key.toLowerCase();
-    if (command && !event.shiftKey && key === "k") {
+    if (matchesCombo(event, binds.palette)) {
       event.preventDefault();
       if (paletteOpen) {
         paletteOpen = false;
@@ -67,7 +68,7 @@
       }
       return;
     }
-    if (command && !event.shiftKey && key === "i") {
+    if (matchesCombo(event, binds.inbox)) {
       event.preventDefault();
       if (get(inboxPanel) !== null) {
         inboxPanel.set(null);
@@ -76,7 +77,7 @@
       }
       return;
     }
-    if (command && !event.shiftKey && key === "f") {
+    if (matchesCombo(event, binds.search)) {
       const field = Array.from(
         document.querySelectorAll<HTMLInputElement>('form.search input[type="search"]'),
       ).find((candidate) => !candidate.disabled && candidate.checkVisibility());
@@ -87,13 +88,23 @@
       }
       return;
     }
-    if (command && (event.key === "/" || event.code === "Slash" || event.code === "NumpadDivide")) {
+    if (matchesCombo(event, binds.help)) {
       event.preventDefault();
       if (helpOpen) {
         helpOpen = false;
       } else if (!overlayAtCapture || paletteOpen) {
         openHelp();
       }
+      return;
+    }
+    if ($app.voice.connected && matchesCombo(event, binds["toggle-mute"])) {
+      event.preventDefault();
+      toggleMute();
+      return;
+    }
+    if ($app.voice.connected && matchesCombo(event, binds["toggle-deafen"])) {
+      event.preventDefault();
+      toggleDeafen();
       return;
     }
     if (

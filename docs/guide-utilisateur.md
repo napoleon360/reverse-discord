@@ -366,8 +366,10 @@ Rien n’est reçu tant que vous ne cliquez pas. Quand quelqu’un diffuse dans 
 | Flèche haut | Composeur vide : modifier votre dernier message du salon |
 | `@`, `#` | Mentionner un membre ou un rôle, citer un salon |
 | Touche d’appuyer-pour-parler | Maintenir pour parler, en mode « Appuyer pour parler » |
+| Ctrl+Maj+M, Ctrl+Maj+D | Pendant un appel : couper le micro, activer la sourdine |
+| Ctrl+Maj+F12 | Mode sans échec : désactiver tout le CSS personnalisé (fixe) |
 
-Seule la touche d’appuyer-pour-parler se règle ; les autres raccourcis sont fixes.
+Depuis J25, Paramètres utilisateur → « Raccourcis clavier » est un éditeur complet : « Modifier » puis la combinaison voulue pour la palette, la boîte de réception, la recherche, l’aide, le micro et la sourdine (raccourcis locaux) et pour le micro et la sourdine dans tout Windows (raccourcis globaux de l’application de bureau). Échap annule l’enregistrement, « Effacer » retire un raccourci, deux actions sur la même combinaison sont signalées et « Rétablir les raccourcis par défaut » revient au tableau ci-dessus. Échap, Tab, Entrée, Espace et Ctrl+Maj+F12 sont réservés ; une lettre seule demande Ctrl, Alt ou Win. Les choix restent sur cet appareil.
 
 ## 13. Modération
 
@@ -380,7 +382,25 @@ Les actions s’affichent selon vos permissions et la hiérarchie des rôles ; l
 
 Dans un salon, l’icône « Masquer la liste des membres », à droite de « Messages épinglés », replie la colonne des membres ; « Afficher la liste des membres » la rouvre. Le choix est retenu sur cet appareil (sauf sur un téléphone, où la liste reste un tiroir).
 
-Paramètres utilisateur, section « Apparence » : thème « Sombre » ou « Clair », « Taille du texte » 90, 100, 110 ou 125 %. Le choix s’applique aussitôt et suit le compte sur toutes ses sessions. Les deux thèmes visent un contraste d’au moins 4,5:1 ; toutes les fenêtres se ferment par Échap et gardent le focus au clavier ; les nouveaux messages sont annoncés aux lecteurs d’écran. L’interface a été mesurée dans Chrome sans interface, jamais avec un vrai lecteur d’écran.
+Paramètres utilisateur, section « Apparence & Thèmes » : six thèmes et la couleur d’accentuation, enregistrés sur le serveur pour toutes vos sessions. Depuis J25, la section « Accessibilité » règle sur cet appareil le contraste élevé, la réduction des animations, la taille de police de 12 à 20 px (sinon celle du compte s’applique), la saturation des couleurs et la lecture vocale des nouveaux messages du salon ou de la conversation ouverte (voix du système, jamais vos messages ni les messages silencieux). La section « Chat » choisit l’affichage Confort ou Compact, l’heure toujours visible ou au survol, en 24 ou 12 heures, la révélation des spoilers (au clic, au survol, toujours), les aperçus de liens, l’agrandissement des emojis seuls, les réactions et le retour à la ligne dans les blocs de code. La section « Langue » prépare l’anglais : il traduit déjà le menu des paramètres, les dates et la lecture vocale. Les deux thèmes visent un contraste d’au moins 4,5:1 ; toutes les fenêtres se ferment par Échap et gardent le focus au clavier ; les nouveaux messages sont annoncés aux lecteurs d’écran. L’interface a été mesurée dans Chrome sans interface, jamais avec un vrai lecteur d’écran.
+
+### Paramètres façon Discord (J25)
+
+Les paramètres utilisateur sont rangés en quatre groupes, avec une recherche instantanée en haut à gauche : « Paramètres utilisateur » (Mon compte : mot de passe, double authentification, stockage, suppression ; Profils : nom d’affichage, statut, biographie, avatar, bannière et profil par serveur ; Confidentialité & Messagerie ; Appareils : sessions actives et déconnexion à distance ; Connexions & Applications autorisées : serveur connecté, appareils mémorisés, autorisations ; Données & Confidentialité : export), « Paramètres de l’application » (Apparence & Thèmes, Personnalisation CSS & Modding local, Accessibilité, Voix & Vidéo, Chat, Notifications, Raccourcis clavier, Langue, Mode Streamer, Bureau Windows, Avancé), « Jeux & Applications » (confidentialité de l’activité, jeux enregistrés, overlay de jeu, clips et replay vocal : réglages enregistrés dès maintenant pour les prochains jalons) et « Développeurs » (points d’entrée de l’API). Les paramètres du serveur suivent le même modèle : Serveur, Modération (Sécurité & AutoMod, Journal d’audit, Bannissements, Signalements), Membres & Accès, Intégrations, Outils (Export d’archives d’un salon en JSON).
+
+Toutes les listes déroulantes sont propres à rcord : Flèches, Début, Fin, Page préc./suiv., Entrée ou Espace pour choisir, Échap pour refermer sans quitter la fenêtre, et les premières lettres d’une option pour y sauter.
+
+« Avancé » active le mode développeur, qui ajoute « Copier l’identifiant » au clic droit des membres, salons, messages et serveurs (il est masqué par défaut depuis J25), affiche un diagnostic du client et vide le cache local.
+
+### Mode Streamer (J25)
+
+Paramètres → « Mode Streamer » : activé à la main, ou automatiquement pendant un partage d’écran et, dans l’application de bureau, dès qu’OBS, Streamlabs, XSplit, Twitch Studio ou PRISM est ouvert (vérification toutes les 15 secondes). Il floute les liens et codes d’invitation et les informations personnelles (adresses des sessions, adresse du serveur, secret et codes de double authentification), coupe les notifications et les sons ; chaque effet se désactive séparément.
+
+### Personnalisation CSS & Modding local (J25)
+
+Tout ce qui se règle ici reste sur cet appareil : rien n’est envoyé au serveur ni vu par les autres, et aucun JavaScript n’est jamais exécuté. La personnalisation guidée choisit la couleur d’accentuation, les fonds principal, latéral et des panneaux, une police installée, le rayon des coins (0 à 20 px), la densité, l’opacité et le flou des cartes, et une image de fond PNG, JPEG ou WebP de 5 Mo au plus. Le gestionnaire de thèmes importe des fichiers .css, les active, les ordonne, les exporte et les édite en direct ; un thème peut redéfinir les jetons --rcord-* (par exemple --rcord-bg-primary ou --rcord-brand). Sont refusés et signalés ligne par ligne : @import, les url() autres que des images intégrées (data:image/…) et des fragments, javascript: et vbscript:, expression(), behavior, -moz-binding, les @font-face externes et les sélecteurs visant des mots de passe, jetons ou codes. Plafond : 256 Ko pour tous les thèmes réunis.
+
+Si un thème rend l’écran illisible : Ctrl+Maj+F12, ou le petit bouclier en bas à gauche (« Mode sans échec »), coupe aussitôt tout le CSS personnalisé, y compris après un rechargement. Le thème fautif se corrige ou se supprime dans la même section, puis « Réactiver le CSS personnalisé ».
 
 ## 15. Sur un téléphone
 
@@ -441,11 +461,11 @@ Au premier lancement, saisissez dans « Serveur » l’adresse HTTPS de votre se
 
 ### Zone de notification
 
-Fermer la fenêtre ne quitte pas rcord : il se range dans la zone de notification, à côté de l’horloge, et reste connecté (messages, notifications, appel en cours). Un clic sur son icône rouvre la fenêtre ; le clic droit ouvre le menu « Ouvrir rcord », « Couper le micro », « Mettre en sourdine » (pendant un appel) et « Quitter rcord ». Relancer rcord depuis le menu Démarrer ramène la fenêtre déjà ouverte. Si Windows refuse de la mettre devant, son bouton clignote dans la barre des tâches. Hors appel, rcord réduit fortement sa mémoire tant qu’il est caché.
+Fermer la fenêtre ne quitte pas rcord (réglage « Réduire dans la zone de notification à la fermeture » de la section « Bureau Windows », actif par défaut ; coupé, fermer la fenêtre quitte rcord) : il se range dans la zone de notification, à côté de l’horloge, et reste connecté (messages, notifications, appel en cours). Un clic sur son icône rouvre la fenêtre ; le clic droit ouvre le menu « Ouvrir rcord », « Couper le micro », « Mettre en sourdine » (pendant un appel) et « Quitter rcord ». Relancer rcord depuis le menu Démarrer ramène la fenêtre déjà ouverte. Si Windows refuse de la mettre devant, son bouton clignote dans la barre des tâches. Hors appel, rcord réduit fortement sa mémoire tant qu’il est caché.
 
 ### Raccourcis dans tout Windows
 
-Pendant un appel, quand la fenêtre de rcord n’est pas au premier plan, la touche d’appuyer-pour-parler (onglet « Voix ») et Ctrl+Maj+M (couper ou rétablir le micro) marchent depuis n’importe quelle application, un jeu compris. rcord passe par l’enregistrement de raccourcis standard de Windows, sans crochet clavier ni pilote. Le délai de relâchement réglé s’applique.
+Pendant un appel, quand la fenêtre de rcord n’est pas au premier plan, la touche d’appuyer-pour-parler (onglet « Voix »), Ctrl+Maj+M (couper ou rétablir le micro) et, si vous lui en donnez un, le raccourci de sourdine marchent depuis n’importe quelle application ; les deux derniers se changent dans « Raccourcis clavier », un jeu compris. rcord passe par l’enregistrement de raccourcis standard de Windows, sans crochet clavier ni pilote. Le délai de relâchement réglé s’applique.
 
 Ces touches sont alors réservées à rcord : les autres applications ne les reçoivent plus pendant l’appel. Choisissez donc une touche que vous ne tapez pas, comme F13 à F24 (souvent attribuables à un bouton de souris), Pause ou une touche du pavé numérique. Ctrl, Maj, Alt ou Windows seuls, la touche Menu et la touche « < » ne peuvent pas servir de raccourci global ; un avertissement l’indique alors dans les paramètres utilisateur, section « Bureau Windows », et la touche ne marche que fenêtre au premier plan. Fenêtre au premier plan, la touche se comporte comme dans le navigateur.
 
@@ -466,7 +486,9 @@ Paramètres utilisateur, section « Bureau Windows », « Lancer rcord au démar
 ## 19. Ce qui n’existe pas
 
 - Application de bureau pour Linux ou macOS : seule l’application Windows existe.
-- Choix de la langue : l’interface est en français seulement.
+- Interface entièrement en anglais : seuls le menu des paramètres, les dates et la lecture vocale suivent le choix « English ».
+- Webhooks, robots, filtre AutoMod et automatisations personnalisées : les pages existent dans les paramètres du serveur mais décrivent ce que le serveur fait déjà, sans règle à créer.
+- Dossier de thèmes %APPDATA%\rcord\themes : les thèmes restent dans le navigateur ou la vue WebView2 (IndexedDB et stockage local).
 - Filtre de recherche « contient une mention » ; rappels et notifications des événements de serveur.
 - Surnom propre à un serveur, sujet de salon, mode lent, limite de participants d’un salon vocal, emojis personnalisés (tous ajoutés depuis) : seuls manquent les fils dans les messages privés, et les réactions, pièces jointes et indicateur d’écriture dans le panneau d’un fil.
 - Relais TURN : si votre réseau bloque l’UDP, la voix et la vidéo passent par le relais WebSocket du serveur rcord (section 10), avec une seule qualité vidéo et sans chiffrement de bout en bout.

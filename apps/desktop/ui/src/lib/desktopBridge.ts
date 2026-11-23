@@ -4,11 +4,11 @@ import type { ShortcutReport } from "./desktopState";
 import type { OverlayParticipant } from "./overlayModel";
 
 
-export type ShortcutName = "push-to-talk" | "toggle-mute";
+export type ShortcutName = "push-to-talk" | "toggle-mute" | "toggle-deafen";
 
 export type ShortcutSignal = { name: ShortcutName; pressed: boolean };
 
-export type ShortcutPlan = { pushToTalk: string | null; toggleMute: boolean };
+export type ShortcutPlan = { pushToTalk: string | null; toggleMute: string | null; toggleDeafen: string | null };
 
 export type TrayState = { inVoice: boolean; muted: boolean; deafened: boolean };
 
@@ -24,6 +24,20 @@ export function notify(title: string, body: string, tag: string): Promise<void> 
 
 export function planShortcuts(plan: ShortcutPlan): Promise<ShortcutReport> {
   return invoke("plan_shortcuts", { plan });
+}
+
+export type DesktopPrefs = { closeToTray: boolean };
+
+export function desktopPrefs(): Promise<DesktopPrefs> {
+  return invoke("desktop_prefs");
+}
+
+export function setCloseToTray(enabled: boolean): Promise<DesktopPrefs> {
+  return invoke("set_close_to_tray", { enabled });
+}
+
+export function streamingAppRunning(): Promise<boolean> {
+  return invoke("streaming_app_running");
 }
 
 export function showTrayState(state: TrayState): Promise<void> {

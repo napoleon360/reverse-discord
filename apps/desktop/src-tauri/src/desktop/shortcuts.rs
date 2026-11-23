@@ -4,20 +4,21 @@ use serde::{Deserialize, Serialize};
 use std::sync::mpsc;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_global_shortcut::{
-    Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutEvent, ShortcutState,
-};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
 
 const PUSH_TO_TALK: &str = "push-to-talk";
 const TOGGLE_MUTE: &str = "toggle-mute";
+const TOGGLE_DEAFEN: &str = "toggle-deafen";
 const PUSH_TO_TALK_TAKEN: &str = "La touche d'appuyer-pour-parler est déjà réservée par une autre application : elle ne marche que fenêtre au premier plan.";
-const TOGGLE_MUTE_TAKEN: &str = "Ctrl+Maj+M est déjà réservé par une autre application : le raccourci pour couper le micro ne marche pas hors de rcord.";
+const TOGGLE_TAKEN: &str = "Ce raccourci global est déjà réservé par une autre application : il ne marche pas hors de rcord. Choisissez-en un autre dans Paramètres → Raccourcis clavier.";
+const TOGGLE_INVALID: &str = "Ce raccourci ne peut pas servir dans tout Windows avec la disposition de clavier active : choisissez une autre combinaison dans Paramètres → Raccourcis clavier.";
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     push_to_talk: Option<String>,
-    toggle_mute: bool,
+    toggle_mute: Option<String>,
+    toggle_deafen: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
@@ -25,6 +26,7 @@ pub struct Plan {
 pub struct Report {
     push_to_talk: Option<String>,
     toggle_mute: Option<String>,
+    toggle_deafen: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -38,17 +40,24 @@ struct Registry {
     plan: Plan,
     focused: bool,
     push_to_talk: Option<Shortcut>,
-    toggle_mute: Option<Shortcut>,
+    toggle_mute: Toggle,
+    toggle_deafen: Toggle,
     push_to_talk_held: bool,
     push_to_talk_problem: Option<String>,
-    toggle_mute_problem: Option<String>,
+}
+
+#[derive(Default)]
+struct Toggle {
+    shortcut: Option<Shortcut>,
+    problem: Option<String>,
 }
 
 impl Registry {
     fn report(&self) -> Report {
         Report {
             push_to_talk: self.push_to_talk_problem.clone(),
-            toggle_mute: self.toggle_mute_problem.clone(),
+            toggle_mute: self.toggle_mute.problem.clone(),
+            toggle_deafen: self.toggle_deafen.problem.clone(),
         }
     }
 }
@@ -56,10 +65,6 @@ impl Registry {
 #[derive(Default)]
 pub struct Shortcuts {
     registry: Mutex<Registry>,
-}
-
-pub fn toggle_mute_shortcut() -> Shortcut {
-    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyM)
 }
 
 fn swap(
@@ -81,16 +86,29 @@ fn swap(
     Ok(())
 }
 
-fn reconcile(app: &AppHandle, registry: &mut Registry, probe: bool) {
-    let wanted_mute = registry.plan.toggle_mute.then(toggle_mute_shortcut);
-    let mute_changed = registry.toggle_mute != wanted_mute;
-    let mut mute = registry.toggle_mute;
-    if swap(app, &mut mute, wanted_mute).is_err() {
-        registry.toggle_mute_problem = Some(TOGGLE_MUTE_TAKEN.to_owned());
-    } else if mute_changed {
-        registry.toggle_mute_problem = None;
+fn settle_toggle(app: &AppHandle, toggle: &mut Toggle, spec: Option<&str>) {
+    let (wanted, invalid) = match spec.map(keymap::resolve_combo) {
+        Some(Ok(shortcut)) => (Some(shortcut), false),
+        Some(Err(_)) => (None, true),
+        None => (None, false),
+    };
+    let changed = toggle.shortcut != wanted;
+    let mut current = toggle.shortcut;
+    if swap(app, &mut current, wanted).is_err() {
+        toggle.problem = Some(TOGGLE_TAKEN.to_owned());
+    } else if invalid {
+        toggle.problem = Some(TOGGLE_INVALID.to_owned());
+    } else if changed || wanted.is_none() {
+        toggle.problem = None;
     }
-    registry.toggle_mute = mute;
+    toggle.shortcut = current;
+}
+
+fn reconcile(app: &AppHandle, registry: &mut Registry, probe: bool) {
+    let mute = registry.plan.toggle_mute.clone();
+    settle_toggle(app, &mut registry.toggle_mute, mute.as_deref());
+    let deafen = registry.plan.toggle_deafen.clone();
+    settle_toggle(app, &mut registry.toggle_deafen, deafen.as_deref());
 
     let resolved: Option<Result<Shortcut, KeyProblem>> =
         registry.plan.push_to_talk.as_deref().map(keymap::resolve);
@@ -185,8 +203,10 @@ pub fn dispatch(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
         if Some(*shortcut) == registry.push_to_talk {
             registry.push_to_talk_held = pressed;
             PUSH_TO_TALK
-        } else if Some(*shortcut) == registry.toggle_mute {
+        } else if Some(*shortcut) == registry.toggle_mute.shortcut {
             TOGGLE_MUTE
+        } else if Some(*shortcut) == registry.toggle_deafen.shortcut {
+            TOGGLE_DEAFEN
         } else {
             return;
         }

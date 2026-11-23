@@ -19,6 +19,8 @@ import { MUTE_CHOICES } from "./preferences";
 import { beginSelection } from "./selection";
 import { whisperMenuLabel } from "./whisperView";
 import { displayName } from "./format";
+import { developerIdentifier, displayNow } from "./displayPrefs";
+import type { IdentifierTarget } from "./displayPrefs";
 import {
   VOLUME_PERCENT_MAX,
   app,
@@ -120,6 +122,14 @@ function fail(message: string): void {
 
 function copy(value: string): void {
   navigator.clipboard.writeText(value).catch(() => fail("Copie refusée par le navigateur"));
+}
+
+function identifierItems(target: IdentifierTarget): MenuItem[] {
+  const identifier = developerIdentifier(displayNow().developer, target);
+  if (identifier === null) {
+    return [];
+  }
+  return [separator("identifier"), action("copy-id", "Copier l'identifiant", "copy", () => copy(identifier))];
 }
 
 function settle(outcome: Promise<{ ok: true } | { ok: false; error: string }>): void {
@@ -332,10 +342,7 @@ function memberItems(userId: Id, x: number, y: number): MenuItem[] {
       );
     }
   }
-  items.push(
-    separator("identifier"),
-    action("copy-id", "Copier l'identifiant", "copy", () => copy(userId)),
-  );
+  items.push(...identifierItems({ kind: "member", userId }));
   return items;
 }
 
@@ -401,10 +408,7 @@ function channelItems(channelId: Id): MenuItem[] {
       action("permissions", "Permissions", "shield", () => void openOverwriteEditor(channelId)),
     );
   }
-  items.push(
-    separator("identifier"),
-    action("copy-id", "Copier l'identifiant", "copy", () => copy(channelId)),
-  );
+  items.push(...identifierItems({ kind: "channel", channelId }));
   if (manage) {
     items.push(
       action(
@@ -477,6 +481,7 @@ function shared(
       disabled: message.content === "",
     }),
     action("copy-link", "Copier le lien du message", "link", () => copy(link)),
+    ...identifierItems({ kind: "message", messageId: message.id }),
   ];
 }
 
@@ -649,8 +654,7 @@ function guildItems(guildId: Id): MenuItem[] {
     action("profile", "Modifier le profil par serveur", "pencil", () =>
       void within(guildId, { kind: "guild-settings", section: "profile" }),
     ),
-    separator("identifier"),
-    action("copy-id", "Copier l'identifiant", "copy", () => copy(guildId)),
+    ...identifierItems({ kind: "guild", guildId }),
   ];
   if (guild.owner_id !== state.user.id) {
     items.push(

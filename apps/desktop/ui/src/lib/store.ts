@@ -214,6 +214,7 @@ import type { NativeShare } from "./desktopCapture";
 import { assembleShareProfile, pickerDefaults } from "./screenPicker";
 import type { ShareChoice, SourceRef } from "./screenPicker";
 import { holdDecision, STREAM_HOLD_MS } from "./streamHold";
+import { setStreamerSignal, streamer, streamerQuiet } from "./streamerMode";
 import { NO_WHISPER, toggledTarget, whisperAfter } from "./whisper";
 import type { Whisper } from "./whisper";
 import { SOUND_MAX_SECONDS, builtinBuffer, builtinSound, forgetSound, soundBuffer } from "./soundboard";
@@ -766,6 +767,15 @@ function rememberDevice(baseUrl: string, username: string, deviceToken: string |
   remember(DEVICES_KEY, JSON.stringify(Object.fromEntries(devices.slice(-DEVICES_MAX))));
 }
 
+export function rememberedDevices(): string[] {
+  return Object.keys(recallDevices());
+}
+
+export function forgetRememberedDevice(slot: string): void {
+  const devices = Object.entries(recallDevices()).filter(([key]) => key !== slot);
+  remember(DEVICES_KEY, JSON.stringify(Object.fromEntries(devices)));
+}
+
 function clampPercent(value: number): number {
   return Math.min(Math.max(Math.round(value), 0), VOLUME_PERCENT_MAX);
 }
@@ -931,7 +941,7 @@ function setLoop(event: LoopEvent, wanted: boolean): void {
 }
 
 function syncSoundLoops(state: AppState): void {
-  const settled = soundsSettled();
+  const settled = soundsSettled() && !streamerQuiet("sounds");
   const ringing = audibleRingingCalls(state);
   const wasRinging = loopsOn.call_incoming;
   const ring = settled && ringing.length > 0 && state.soundfx.enabled.call_incoming;
@@ -949,6 +959,8 @@ function syncSoundLoops(state: AppState): void {
 }
 
 app.subscribe(syncSoundLoops);
+app.subscribe((state) => setStreamerSignal("screenSharing", state.screenSharing));
+streamer.subscribe(() => syncSoundLoops(get(app)));
 
 let gateway: GatewayConnection | null = null;
 let voiceConnection: VoiceConnection | null = null;
@@ -2494,7 +2506,7 @@ function transmitting(state: AppState): boolean {
 
 export function playFx(event: SoundEvent): void {
   const state = get(app);
-  if (!soundsSettled() || soundQuiet(state, event)) {
+  if (!soundsSettled() || soundQuiet(state, event) || streamerQuiet("sounds")) {
     return;
   }
   playEffect(event, state.soundfx);

@@ -5,6 +5,7 @@
   import { accentColor, avatarSource, displayName, initials } from "../lib/format";
   import { app, changeGuildAvatar, fetchGuildProfile, saveGuildProfile } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import RcordSwitch from "./RcordSwitch.svelte";
 
   type Props = { guildId: Id };
 
@@ -138,10 +139,7 @@
       Biographie sur ce serveur ({Array.from(bio).length} / {BIO_MAX})
       <textarea class="ui-field" bind:value={bio} maxlength={BIO_MAX} rows="3" data-testid="guild-bio"></textarea>
     </label>
-    <label class="ui-choice">
-      <input type="checkbox" bind:checked={accentEnabled} data-testid="guild-accent-enabled" />
-      Couleur d'accentuation du profil
-    </label>
+    <RcordSwitch label="Couleur d'accentuation du profil" bind:checked={accentEnabled} testid="guild-accent-enabled" />
     {#if accentEnabled}
       <input class="color" type="color" bind:value={accent} aria-label="Couleur d'accentuation" data-testid="guild-accent" />
     {/if}

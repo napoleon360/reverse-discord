@@ -4,6 +4,8 @@
   import { avatarSource, displayName } from "../lib/format";
   import type { IconName } from "../lib/icons";
   import { BAN_MEMBERS, MANAGE_GUILD, VIEW_AUDIT_LOG, grants } from "../lib/permissions";
+  import { guildGroups } from "../lib/settingsTree";
+  import type { GuildNavGroup, GuildSection } from "../lib/settingsTree";
   import {
     app,
     canModerateGuild,
@@ -26,26 +28,15 @@
   import GuildReports from "./GuildReports.svelte";
   import Icon from "./Icon.svelte";
   import SettingsShell from "./SettingsShell.svelte";
+  import RcordSelect from "./RcordSelect.svelte";
 
-  type Section =
-    | "overview"
-    | "roles"
-    | "emojis"
-    | "soundboard"
-    | "invites"
-    | "bans"
-    | "audit"
-    | "reports"
-    | "profile"
-    | "delete";
+  type Section = GuildSection;
 
   type Props = { onclose: () => void; initialSection?: Section };
 
   type Lifetime = { label: string; seconds: number };
 
   type NavEntry = { id: Section; label: string; icon: IconName; danger?: boolean };
-
-  type NavGroup = { title: string; entries: NavEntry[] };
 
   const IMAGE_TYPES = "image/png,image/jpeg,image/gif,image/webp";
   const NEVER = 0;
@@ -61,6 +52,10 @@
   const loadRoles = () => import("./RoleManager.svelte");
   const loadEmojis = () => import("./GuildEmojis.svelte");
   const loadSounds = () => import("./Soundboard.svelte");
+  const loadSafety = () => import("./guild/GuildSafety.svelte");
+  const loadMembers = () => import("./guild/GuildMembers.svelte");
+  const loadIntegrations = () => import("./guild/GuildIntegrations.svelte");
+  const loadExport = () => import("./guild/GuildExport.svelte");
 
   let { onclose, initialSection = "overview" }: Props = $props();
 
@@ -84,38 +79,14 @@
   const guild = $derived($app.guilds.find((entry) => entry.id === openedFor) ?? null);
   const canManage = $derived(grants(guildPermissions($app), MANAGE_GUILD));
   const owner = $derived(isGuildOwner($app));
-  const groups = $derived.by((): NavGroup[] => {
+  const groups = $derived.by((): GuildNavGroup[] => {
     const granted = guildPermissions($app);
-    const moderation: NavEntry[] = [];
-    if (grants(granted, BAN_MEMBERS)) {
-      moderation.push({ id: "bans", label: "Bannissements", icon: "ban" });
-    }
-    if (grants(granted, VIEW_AUDIT_LOG)) {
-      moderation.push({ id: "audit", label: "Journal d'audit", icon: "clock" });
-    }
-    if (canModerateGuild($app)) {
-      moderation.push({ id: "reports", label: "Signalements", icon: "flag" });
-    }
-    const listed: NavGroup[] = [
-      {
-        title: guild?.name ?? "Serveur",
-        entries: [
-          { id: "overview", label: "Vue d'ensemble", icon: "settings" },
-          { id: "roles", label: "Rôles", icon: "shield" },
-          { id: "emojis", label: "Emojis", icon: "smile" },
-          { id: "soundboard", label: "Soundboard", icon: "music" },
-        ],
-      },
-      { title: "Personnes", entries: [{ id: "invites", label: "Invitations", icon: "user-plus" }] },
-    ];
-    if (moderation.length > 0) {
-      listed.push({ title: "Modération", entries: moderation });
-    }
-    listed.push({
-      title: "Vous",
-      entries: [{ id: "profile", label: "Mon profil de serveur", icon: "user" }],
+    return guildGroups(guild?.name ?? "", {
+      manage: grants(granted, MANAGE_GUILD),
+      ban: grants(granted, BAN_MEMBERS),
+      audit: grants(granted, VIEW_AUDIT_LOG),
+      moderate: canModerateGuild($app),
     });
-    return listed;
   });
   const closing = $derived<NavEntry>(
     owner
@@ -375,24 +346,24 @@
         </label>
         <label class="ui-form-label">
           Expiration
-          <select class="ui-field" bind:value={lifetime}>
-            {#each LIFETIMES as option (option.seconds)}
-              <option value={option.seconds}>{option.label}</option>
-            {/each}
-          </select>
+          <RcordSelect
+            testid="guild-invite-lifetime"
+            bind:value={lifetime}
+            options={LIFETIMES.map((option) => ({ value: option.seconds, label: option.label }))}
+          />
         </label>
         <button class="button-primary" type="submit" disabled={busy}>Créer une invitation</button>
       </form>
       {#if createdCode}
         <p class="ui-alert success code" role="status">
-          <Icon name="link" size={16} /><span>Nouveau code : <code>{createdCode}</code></span>
+          <Icon name="link" size={16} /><span>Nouveau code : <code data-rcord-sensitive="invite">{createdCode}</code></span>
         </p>
       {/if}
       <ul class="invites">
         {#each invites as invite (invite.code)}
           <li>
             <span class="invite-text">
-              <code>{invite.code}</code>
+              <code data-rcord-sensitive="invite">{invite.code}</code>
               <small>
                 par {inviterName(invite.inviter_id)} · {usage(invite)} · {expiry(invite)}
               </small>
@@ -419,6 +390,40 @@
         <p class="ui-hint">Seules vos propres invitations sont listées.</p>
       {/if}
     </fieldset>
+  {:else if shown === "safety" && guild}
+    {#await loadSafety()}
+      <p class="ui-hint">Chargement…</p>
+    {:then loaded}
+      <loaded.default guildId={guild.id} onsection={(next: Section) => (section = next)} />
+    {:catch}
+      <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
+    {/await}
+  {:else if shown === "members" && guild}
+    {#await loadMembers()}
+      <p class="ui-hint">Chargement…</p>
+    {:then loaded}
+      <loaded.default />
+    {:catch}
+      <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
+    {/await}
+  {:else if (shown === "integrations" || shown === "automations") && guild}
+    {#await loadIntegrations()}
+      <p class="ui-hint">Chargement…</p>
+    {:then loaded}
+      {#key shown}
+        <loaded.default guildId={guild.id} part={shown === "automations" ? "automations" : "integrations"} />
+      {/key}
+    {:catch}
+      <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
+    {/await}
+  {:else if shown === "export" && guild}
+    {#await loadExport()}
+      <p class="ui-hint">Chargement…</p>
+    {:then loaded}
+      <loaded.default guildId={guild.id} />
+    {:catch}
+      <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
+    {/await}
   {:else if shown === "bans"}
     <GuildBans />
   {:else if shown === "audit"}
@@ -550,12 +555,18 @@
         <legend>Propriété</legend>
         <label class="ui-form-label">
           Nouveau propriétaire
-          <select class="ui-field" bind:value={successorId} onchange={() => (confirmingTransfer = false)}>
-            <option value="">Choisir un membre</option>
-            {#each candidates as member (member.id)}
-              <option value={member.id}>{displayName(member)} (@{member.username})</option>
-            {/each}
-          </select>
+          <RcordSelect
+            testid="guild-transfer-successor"
+            bind:value={successorId}
+            options={[
+              { value: "", label: "Choisir un membre" },
+              ...candidates.map((member) => ({
+                value: member.id as string,
+                label: `${displayName(member)} (@${member.username})`,
+              })),
+            ]}
+            onchange={() => (confirmingTransfer = false)}
+          />
         </label>
         {#if confirmingTransfer}
           <p class="ui-alert warning" role="alert">

@@ -21,9 +21,11 @@
 
   type Scope = "sessions" | "totp" | "export";
 
-  type Props = { onprivacy?: () => void };
+  type Part = "all" | "sessions" | "totp" | "export";
 
-  let { onprivacy }: Props = $props();
+  type Props = { onprivacy?: () => void; part?: Part };
+
+  let { onprivacy, part = "all" }: Props = $props();
 
   const TOTP_DIGITS = 6;
   const BACKUP_COUNT = 8;
@@ -73,7 +75,9 @@
   );
 
   onMount(() => {
-    void refreshSessions();
+    if (part === "all" || part === "sessions") {
+      void refreshSessions();
+    }
   });
 
   function groupSecret(secret: string): string[] {
@@ -285,6 +289,7 @@
 </script>
 
 <div class="security" data-testid="security-settings">
+  {#if part === "all" || part === "sessions"}
   <fieldset class="ui-section">
     <legend>Sessions actives</legend>
     <p class="ui-hint">
@@ -307,7 +312,7 @@
                 <span class="badge" data-testid="session-current">Cette session</span>
               {/if}
             </p>
-            <p class="meta">Adresse approximative : {session.ip_addr ?? "inconnue"}</p>
+            <p class="meta" data-rcord-sensitive="personal">Adresse approximative : {session.ip_addr ?? "inconnue"}</p>
             <p class="meta">Connectée le {formatDate(session.created_at)}</p>
             <p class="meta">Dernière activité le {formatDate(session.last_seen_at)}</p>
           </div>
@@ -355,7 +360,9 @@
       <p class="ui-alert danger" role="alert" data-testid="security-error">{failure.message}</p>
     {/if}
   </fieldset>
+  {/if}
 
+  {#if part === "all" || part === "totp"}
   <fieldset class="ui-section" disabled={totpBusy}>
     <legend>Double authentification</legend>
     {#if account === null}
@@ -386,7 +393,7 @@
           Notez ou téléchargez ces codes de secours maintenant : ils ne seront plus affichés. Chacun
           permet une seule connexion si vous perdez l'accès à votre application d'authentification.
         </p>
-        <ol class="codes" data-testid="totp-backup-codes">
+        <ol class="codes" data-testid="totp-backup-codes" data-rcord-sensitive="personal">
           {#each backupCodes as code}
             <li data-testid="totp-backup-code">{code}</li>
           {/each}
@@ -434,6 +441,7 @@
             {#if qr}
               <svg
                 class="qr"
+                data-rcord-sensitive="personal"
                 data-testid="totp-qr"
                 role="img"
                 aria-label="QR code de configuration de la double authentification"
@@ -449,7 +457,7 @@
             {/if}
             <div class="manual">
               <span class="caption">Clé de configuration</span>
-              <code class="secret" data-testid="totp-secret" data-secret={pending.secret}>{#each secretGroups as group, index (index)}<span>{group}</span>{/each}</code>
+              <code class="secret" data-rcord-sensitive="personal" data-testid="totp-secret" data-secret={pending.secret}>{#each secretGroups as group, index (index)}<span>{group}</span>{/each}</code>
             </div>
           </div>
           <label class="ui-form-label">
@@ -564,7 +572,9 @@
       <p class="ui-alert danger" role="alert" data-testid="security-error">{failure.message}</p>
     {/if}
   </fieldset>
+  {/if}
 
+  {#if part === "all" || part === "export"}
   <fieldset class="ui-section">
     <legend>Confidentialité</legend>
     <p class="ui-hint">
@@ -599,6 +609,7 @@
       <p class="ui-alert danger" role="alert" data-testid="security-error">{failure.message}</p>
     {/if}
   </fieldset>
+  {/if}
 </div>
 
 <style>

@@ -3,6 +3,7 @@
   import { relayedBroadcast } from "../lib/voiceDock";
   import { SHARE_PROFILES, profileCeilingKbps, profileFrameRate } from "../lib/webrtc";
   import type { LayerStats, PeerStatus, QualityLevel, ShareProfile, VoiceTransport } from "../lib/webrtc";
+  import RcordSelect from "./RcordSelect.svelte";
 
   type Props = { onvoicesettings?: () => void };
 
@@ -66,8 +67,7 @@
     return `Capture en ${profile.slice(0, profile.indexOf("p"))}p · ${profileFrameRate(profile)} i/s`;
   }
 
-  function pickProfile(event: Event): void {
-    const value = (event.currentTarget as HTMLSelectElement).value as ShareProfile;
+  function pickProfile(value: ShareProfile): void {
     void changeShareProfile(SHARE_PROFILES.includes(value) ? value : "720p30");
   }
 
@@ -130,11 +130,15 @@
   {/if}
   <label class="profile">
     Qualité d'envoi
-    <select class="ui-field" data-testid="share-profile" value={$app.shareProfile} onchange={pickProfile}>
-      {#each SHARE_PROFILES as profile (profile)}
-        <option value={profile}>{singleLayer ? captureLabel(profile) : profileLabel(profile)}</option>
-      {/each}
-    </select>
+    <RcordSelect
+      testid="share-profile"
+      value={$app.shareProfile}
+      options={SHARE_PROFILES.map((profile) => ({
+        value: profile,
+        label: singleLayer ? captureLabel(profile) : profileLabel(profile),
+      }))}
+      onchange={pickProfile}
+    />
   </label>
   {#if layers.length > 0}
     <ul class="layers" data-testid="share-layers">

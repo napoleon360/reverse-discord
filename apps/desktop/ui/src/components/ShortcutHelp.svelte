@@ -1,5 +1,6 @@
 <script lang="ts">
   import { focusTrap } from "../lib/a11y";
+  import { comboLabel, keybinds } from "../lib/keybinds";
   import { keyLabel } from "../lib/pushToTalk";
   import { app } from "../lib/store";
   import Icon from "./Icon.svelte";
@@ -11,16 +12,18 @@
   let { onclose, embedded = false }: Props = $props();
 
   const pushToTalk = $derived(keyLabel($app.settings.ui.ptt_key));
+  const bound = (binding: string | null): string[] => comboLabel(binding, (key) => key).split(" + ");
 
   const groups = $derived<ReadonlyArray<{ title: string; items: Shortcut[] }>>([
     {
       title: "Partout",
       items: [
-        { keys: ["Ctrl", "K"], action: "Ouvrir la palette : aller à un salon, un serveur ou un message privé" },
-        { keys: ["Ctrl", "F"], action: "Rechercher dans les messages du serveur ouvert" },
-        { keys: ["Ctrl", "I"], action: "Ouvrir ou fermer la boîte de réception (non-lus, mentions, rappels)" },
+        { keys: bound($keybinds.local.palette), action: "Ouvrir la palette : aller à un salon, un serveur ou un message privé" },
+        { keys: bound($keybinds.local.search), action: "Rechercher dans les messages du serveur ouvert" },
+        { keys: bound($keybinds.local.inbox), action: "Ouvrir ou fermer la boîte de réception (non-lus, mentions, rappels)" },
         { keys: ["?"], action: "Afficher cette aide (hors d'un champ de saisie)" },
-        { keys: ["Ctrl", "/"], action: "Afficher cette aide, même depuis un champ de saisie" },
+        { keys: bound($keybinds.local.help), action: "Afficher cette aide, même depuis un champ de saisie" },
+        { keys: ["Ctrl", "Maj", "F12"], action: "Mode sans échec : désactiver tout le CSS personnalisé" },
         { keys: ["Échap"], action: "Fermer la fenêtre ouverte ; sinon marquer le salon ou la conversation comme lu" },
         { keys: ["Tab"], action: "Passer à l'élément suivant (Maj+Tab : au précédent)" },
       ],
@@ -59,6 +62,8 @@
             ? "Maintenir pour parler (mode « Appuyer pour parler »)"
             : "Maintenir pour parler, une fois l'appuyer-pour-parler activé dans Paramètres utilisateur, Voix & Vidéo, profil « Personnalisés »",
         },
+        { keys: bound($keybinds.local["toggle-mute"]), action: "Couper ou rétablir le micro" },
+        { keys: bound($keybinds.local["toggle-deafen"]), action: "Activer ou couper la sourdine" },
       ],
     },
   ]);

@@ -34,6 +34,7 @@
   } from "../lib/store";
   import type { Attempt, PresenceStatus } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import RcordSelect from "./RcordSelect.svelte";
 
   type Props = {
     userId: Id;
@@ -699,20 +700,20 @@
             {#if action === "timeout"}
               <label class="ui-form-label">
                 Durée
-                <select class="ui-field" data-testid="timeout-duration" bind:value={duration}>
-                  {#each TIMEOUT_CHOICES as choice (choice.seconds)}
-                    <option value={choice.seconds}>{choice.label}</option>
-                  {/each}
-                </select>
+                <RcordSelect
+                  testid="timeout-duration"
+                  bind:value={duration}
+                  options={TIMEOUT_CHOICES.map((choice) => ({ value: choice.seconds, label: choice.label }))}
+                />
               </label>
             {:else if action === "ban"}
               <label class="ui-form-label">
                 Supprimer ses messages envoyés
-                <select class="ui-field" data-testid="ban-purge" bind:value={purge}>
-                  {#each PURGE_CHOICES as choice (choice.seconds)}
-                    <option value={choice.seconds}>{choice.label}</option>
-                  {/each}
-                </select>
+                <RcordSelect
+                  testid="ban-purge"
+                  bind:value={purge}
+                  options={PURGE_CHOICES.map((choice) => ({ value: choice.seconds, label: choice.label }))}
+                />
               </label>
             {/if}
             <label class="ui-form-label">

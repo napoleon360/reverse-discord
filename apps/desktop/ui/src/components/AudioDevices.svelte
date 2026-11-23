@@ -11,6 +11,7 @@
     setAudioPrefs,
   } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import RcordSelect from "./RcordSelect.svelte";
 
   type Variant = "input" | "output" | "settings";
 
@@ -29,13 +30,11 @@
   const profile = $derived(chosenProfile($app.audio, $app.settings.ui));
   const canRoute = outputSelectable();
 
-  function pickInput(event: Event): void {
-    const value = (event.currentTarget as HTMLSelectElement).value;
+  function pickInput(value: string): void {
     void chooseAudioInput(value === "" ? null : value);
   }
 
-  function pickOutput(event: Event): void {
-    const value = (event.currentTarget as HTMLSelectElement).value;
+  function pickOutput(value: string): void {
     void chooseAudioOutput(value === "" ? null : value);
   }
 
@@ -69,29 +68,30 @@
     {#if showInput}
       <label>
         Micro
-        <select class="ui-field" data-testid="audio-input" value={$app.audioInputId ?? ""} onchange={pickInput}>
-          <option value="">Micro par défaut</option>
-          {#each $app.audioDevices.inputs as device (device.id)}
-            <option value={device.id}>{device.label}</option>
-          {/each}
-        </select>
+        <RcordSelect
+          testid="audio-input"
+          value={$app.audioInputId ?? ""}
+          options={[
+            { value: "", label: "Micro par défaut" },
+            ...$app.audioDevices.inputs.map((device) => ({ value: device.id, label: device.label })),
+          ]}
+          onchange={pickInput}
+        />
       </label>
     {/if}
     {#if showOutput}
       <label>
         Haut-parleur
-        <select
-          class="ui-field"
-          data-testid="audio-output"
+        <RcordSelect
+          testid="audio-output"
           value={$app.audioOutputId ?? ""}
           disabled={!canRoute}
+          options={[
+            { value: "", label: "Sortie par défaut" },
+            ...$app.audioDevices.outputs.map((device) => ({ value: device.id, label: device.label })),
+          ]}
           onchange={pickOutput}
-        >
-          <option value="">Sortie par défaut</option>
-          {#each $app.audioDevices.outputs as device (device.id)}
-            <option value={device.id}>{device.label}</option>
-          {/each}
-        </select>
+        />
       </label>
     {/if}
   </div>
@@ -170,10 +170,6 @@
   }
   .devices.settings label {
     font-size: 0.8125rem;
-  }
-  select {
-    min-width: 0;
-    background-color: var(--bg-input);
   }
   .range output {
     color: var(--text-strong);

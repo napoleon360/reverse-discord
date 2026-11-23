@@ -15,6 +15,7 @@
   } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import RcordSelect from "./RcordSelect.svelte";
 
   type Props = {
     onaccount?: () => void;
@@ -106,8 +107,7 @@
     }
   }
 
-  function pickPresence(event: Event): void {
-    const value = (event.currentTarget as HTMLSelectElement).value;
+  function pickPresence(value: string): void {
     if (isPresenceChoice(value)) {
       setPresenceStatus(value);
     }
@@ -150,11 +150,12 @@
     <p class="who">Connecté en tant que <strong>{user?.username ?? ""}</strong></p>
     <label class="presence">
       <span class="presence-label">Statut</span>
-      <select class="ui-field" data-testid="status-select" value={$app.selfStatus} onchange={pickPresence}>
-        {#each PRESENCE_ORDER as status (status)}
-          <option value={status} data-testid={`status-${status}`}>{PRESENCE_LABELS[status]}</option>
-        {/each}
-      </select>
+      <RcordSelect
+        testid="status-select"
+        value={$app.selfStatus as string}
+        options={PRESENCE_ORDER.map((status) => ({ value: status as string, label: PRESENCE_LABELS[status] }))}
+        onchange={pickPresence}
+      />
     </label>
     <fieldset class="notifications">
       <legend>Notifications</legend>

@@ -5,6 +5,7 @@
   import type { IconName } from "../lib/icons";
   import { addChannel, app, sortChannels } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import RcordSelect from "./RcordSelect.svelte";
 
   type Props = { parentId: Id | null; initialKind?: ChannelKind; onclose: () => void };
 
@@ -114,12 +115,14 @@
       {#if kind !== "category" && categories.length > 0}
         <label class="entry">
           Catégorie
-          <select class="ui-field" bind:value={chosenParent}>
-            <option value={NO_CATEGORY}>Aucune</option>
-            {#each categories as category (category.id)}
-              <option value={category.id}>{category.name}</option>
-            {/each}
-          </select>
+          <RcordSelect
+            testid="channel-create-parent"
+            bind:value={chosenParent}
+            options={[
+              { value: NO_CATEGORY, label: "Aucune" },
+              ...categories.map((category) => ({ value: category.id as string, label: category.name })),
+            ]}
+          />
         </label>
       {/if}
 

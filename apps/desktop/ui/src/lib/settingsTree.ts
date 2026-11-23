@@ -1,0 +1,436 @@
+import type { IconName } from "./icons";
+
+export type SettingsLocale = "fr" | "en";
+
+export type UserSection =
+  | "account"
+  | "profiles"
+  | "privacy"
+  | "devices"
+  | "connections"
+  | "data"
+  | "appearance"
+  | "custom-css"
+  | "accessibility"
+  | "voice"
+  | "chat"
+  | "notifications"
+  | "keybinds"
+  | "language"
+  | "streamer"
+  | "desktop"
+  | "server"
+  | "advanced"
+  | "activity-privacy"
+  | "games"
+  | "game-overlay"
+  | "clips"
+  | "developer";
+
+export type GroupId = "user" | "app" | "activity" | "developers";
+
+export type TreeOption = { label: string; anchor?: string };
+
+export type TreeEntry = {
+  id: UserSection;
+  group: GroupId;
+  icon: IconName;
+  label: Readonly<Record<SettingsLocale, string>>;
+  options: readonly TreeOption[];
+  requires?: "desktop" | "custom-server";
+};
+
+export type TreeContext = { desktop: boolean; customServer: boolean };
+
+export const GROUP_TITLES: Readonly<Record<GroupId, Readonly<Record<SettingsLocale, string>>>> = {
+  user: { fr: "Paramètres utilisateur", en: "User settings" },
+  app: { fr: "Paramètres de l'application", en: "App settings" },
+  activity: { fr: "Jeux & Applications", en: "Activity settings" },
+  developers: { fr: "Développeurs", en: "Developers" },
+};
+
+export const SHELL_LABELS: Readonly<Record<SettingsLocale, Record<string, string>>> = {
+  fr: {
+    search: "Rechercher",
+    searchLabel: "Rechercher dans les paramètres",
+    empty: "Aucun paramètre ne correspond.",
+    admin: "Administration",
+    openAdmin: "Administration de l'instance",
+    logout: "Déconnexion",
+    editProfile: "Modifier les profils",
+    title: "Paramètres utilisateur",
+    loading: "Chargement…",
+    failed: "Cette section n'a pas pu être chargée.",
+  },
+  en: {
+    search: "Search",
+    searchLabel: "Search settings",
+    empty: "No setting matches.",
+    admin: "Administration",
+    openAdmin: "Instance administration",
+    logout: "Log out",
+    editProfile: "Edit profiles",
+    title: "User settings",
+    loading: "Loading…",
+    failed: "This section could not be loaded.",
+  },
+};
+
+export const SETTINGS_TREE: readonly TreeEntry[] = [
+  {
+    id: "account",
+    group: "user",
+    icon: "user",
+    label: { fr: "Mon compte", en: "My account" },
+    options: [
+      { label: "Mot de passe", anchor: "password" },
+      { label: "Double authentification (TOTP)", anchor: "totp" },
+      { label: "Codes de secours", anchor: "totp" },
+      { label: "Stockage et taille des fichiers", anchor: "storage" },
+      { label: "Supprimer le compte", anchor: "delete" },
+    ],
+  },
+  {
+    id: "profiles",
+    group: "user",
+    icon: "pencil",
+    label: { fr: "Profils", en: "Profiles" },
+    options: [
+      { label: "Nom d'affichage", anchor: "profile-global" },
+      { label: "Biographie et statut personnalisé", anchor: "profile-global" },
+      { label: "Avatar", anchor: "avatar" },
+      { label: "Bannière", anchor: "banner" },
+      { label: "Profil par serveur", anchor: "profile-guild" },
+    ],
+  },
+  {
+    id: "privacy",
+    group: "user",
+    icon: "lock",
+    label: { fr: "Confidentialité & Messagerie", en: "Privacy & messaging" },
+    options: [
+      { label: "Qui peut m'envoyer un message privé" },
+      { label: "Qui peut m'envoyer une demande d'ami" },
+    ],
+  },
+  {
+    id: "devices",
+    group: "user",
+    icon: "screen",
+    label: { fr: "Appareils", en: "Devices" },
+    options: [{ label: "Sessions actives" }, { label: "Déconnecter un appareil à distance" }],
+  },
+  {
+    id: "connections",
+    group: "user",
+    icon: "link",
+    label: { fr: "Connexions & Applications autorisées", en: "Connections & authorised apps" },
+    options: [
+      { label: "Serveur rcord connecté" },
+      { label: "Appareils mémorisés" },
+      { label: "Autorisations du navigateur" },
+      { label: "Applications autorisées" },
+    ],
+  },
+  {
+    id: "data",
+    group: "user",
+    icon: "shield-check",
+    label: { fr: "Données & Confidentialité", en: "Data & privacy" },
+    options: [
+      { label: "Export de mes données" },
+      { label: "Politique de confidentialité" },
+      { label: "Données gardées sur cet appareil" },
+    ],
+  },
+  {
+    id: "appearance",
+    group: "app",
+    icon: "sparkle",
+    label: { fr: "Apparence & Thèmes", en: "Appearance & themes" },
+    options: [
+      { label: "Thème", anchor: "theme" },
+      { label: "Couleur d'accentuation", anchor: "accent" },
+    ],
+  },
+  {
+    id: "custom-css",
+    group: "app",
+    icon: "layout",
+    label: { fr: "Personnalisation CSS & Modding local", en: "Custom CSS & local modding" },
+    options: [
+      { label: "Couleurs de fond", anchor: "guided" },
+      { label: "Police locale", anchor: "guided" },
+      { label: "Rayon des coins", anchor: "guided" },
+      { label: "Densité de l'interface", anchor: "guided" },
+      { label: "Opacité et flou des cartes", anchor: "guided" },
+      { label: "Image de fond", anchor: "wallpaper" },
+      { label: "Importer un thème CSS", anchor: "themes" },
+      { label: "Éditeur CSS", anchor: "themes" },
+      { label: "Mode sans échec", anchor: "safe-mode" },
+    ],
+  },
+  {
+    id: "accessibility",
+    group: "app",
+    icon: "eye",
+    label: { fr: "Accessibilité", en: "Accessibility" },
+    options: [
+      { label: "Contraste élevé" },
+      { label: "Réduire les animations" },
+      { label: "Taille de police" },
+      { label: "Saturation des couleurs" },
+      { label: "Lecture vocale des messages" },
+    ],
+  },
+  {
+    id: "voice",
+    group: "app",
+    icon: "mic",
+    label: { fr: "Voix & Vidéo", en: "Voice & video" },
+    options: [
+      { label: "Micro", anchor: "voice" },
+      { label: "Haut-parleur", anchor: "voice" },
+      { label: "Volume du micro", anchor: "voice" },
+      { label: "Test du micro", anchor: "voice" },
+      { label: "Profil d'entrée audio", anchor: "voice" },
+      { label: "Appuyer-pour-parler", anchor: "voice" },
+      { label: "Suppression de bruit", anchor: "voice" },
+      { label: "Annulation d'écho", anchor: "voice" },
+      { label: "Caméra et aperçu vidéo", anchor: "camera" },
+      { label: "Qualité de partage d'écran", anchor: "streaming" },
+      { label: "Profil sonore", anchor: "sounds" },
+      { label: "Effets sonores", anchor: "sounds" },
+    ],
+  },
+  {
+    id: "chat",
+    group: "app",
+    icon: "message",
+    label: { fr: "Chat", en: "Chat" },
+    options: [
+      { label: "Mode d'affichage Confort ou Compact" },
+      { label: "Horodatage" },
+      { label: "Spoilers" },
+      { label: "Aperçus de liens et lecteurs intégrés" },
+      { label: "Emojis et réactions" },
+      { label: "Blocs de code" },
+    ],
+  },
+  {
+    id: "notifications",
+    group: "app",
+    icon: "bell",
+    label: { fr: "Notifications", en: "Notifications" },
+    options: [
+      { label: "Niveau de notification" },
+      { label: "Mettre en sourdine" },
+      { label: "Mentions de tout le monde" },
+      { label: "Amis proches (Ne pas déranger)" },
+    ],
+  },
+  {
+    id: "keybinds",
+    group: "app",
+    icon: "keyboard",
+    label: { fr: "Raccourcis clavier", en: "Keybinds" },
+    options: [
+      { label: "Raccourcis locaux" },
+      { label: "Raccourcis globaux" },
+      { label: "Mode sans échec Ctrl+Maj+F12" },
+    ],
+  },
+  {
+    id: "language",
+    group: "app",
+    icon: "message",
+    label: { fr: "Langue", en: "Language" },
+    options: [{ label: "Français" }, { label: "English" }],
+  },
+  {
+    id: "streamer",
+    group: "app",
+    icon: "radio",
+    label: { fr: "Mode Streamer", en: "Streamer mode" },
+    options: [
+      { label: "Activer le mode streamer" },
+      { label: "Détection d'OBS et du partage d'écran" },
+      { label: "Masquer les invitations" },
+      { label: "Masquer les informations personnelles" },
+      { label: "Couper notifications et sons" },
+    ],
+  },
+  {
+    id: "desktop",
+    group: "app",
+    icon: "server",
+    requires: "desktop",
+    label: { fr: "Bureau Windows", en: "Windows desktop" },
+    options: [
+      { label: "Démarrage avec Windows" },
+      { label: "Zone de notification" },
+      { label: "Raccourcis globaux" },
+      { label: "Mini-overlay vocal" },
+    ],
+  },
+  {
+    id: "server",
+    group: "app",
+    icon: "server",
+    requires: "custom-server",
+    label: { fr: "Serveur", en: "Server" },
+    options: [{ label: "Adresse du serveur" }, { label: "Changer de serveur" }],
+  },
+  {
+    id: "advanced",
+    group: "app",
+    icon: "settings",
+    label: { fr: "Avancé", en: "Advanced" },
+    options: [
+      { label: "Mode développeur" },
+      { label: "Copier l'identifiant" },
+      { label: "Diagnostic du client" },
+      { label: "Réinitialiser le cache local" },
+    ],
+  },
+  {
+    id: "activity-privacy",
+    group: "activity",
+    icon: "activity",
+    label: { fr: "Confidentialité de l'activité", en: "Activity privacy" },
+    options: [{ label: "Partager mon activité" }, { label: "Activité sur les serveurs" }],
+  },
+  {
+    id: "games",
+    group: "activity",
+    icon: "play",
+    label: { fr: "Jeux enregistrés", en: "Registered games" },
+    options: [{ label: "Ajouter un jeu" }, { label: "Applications en cours" }],
+  },
+  {
+    id: "game-overlay",
+    group: "activity",
+    icon: "screen",
+    label: { fr: "Overlay de jeu", en: "Game overlay" },
+    options: [{ label: "Mini-overlay vocal" }, { label: "Position et verrouillage" }],
+  },
+  {
+    id: "clips",
+    group: "activity",
+    icon: "waveform",
+    label: { fr: "Clips & Replay vocal", en: "Clips & voice replay" },
+    options: [{ label: "Durée des clips" }, { label: "Qualité" }, { label: "Replay vocal" }],
+  },
+  {
+    id: "developer",
+    group: "developers",
+    icon: "external",
+    label: { fr: "Portail Développeur", en: "Developer portal" },
+    options: [{ label: "Points d'accès de l'API" }, { label: "Documentation du protocole" }],
+  },
+];
+
+export const GROUP_ORDER: readonly GroupId[] = ["user", "app", "activity", "developers"];
+
+export function visibleEntries(context: TreeContext): TreeEntry[] {
+  return SETTINGS_TREE.filter(
+    (entry) =>
+      entry.requires === undefined ||
+      (entry.requires === "desktop" && context.desktop) ||
+      (entry.requires === "custom-server" && context.customServer),
+  );
+}
+
+export function groupedEntries(context: TreeContext): Array<{ id: GroupId; entries: TreeEntry[] }> {
+  const visible = visibleEntries(context);
+  return GROUP_ORDER.map((id) => ({ id, entries: visible.filter((entry) => entry.group === id) })).filter(
+    (group) => group.entries.length > 0,
+  );
+}
+
+export function entryOf(id: string): TreeEntry | undefined {
+  return SETTINGS_TREE.find((entry) => entry.id === id);
+}
+
+export const LEGACY_SECTIONS: Readonly<Record<string, UserSection>> = {
+  security: "account",
+  shortcuts: "keybinds",
+};
+
+export function sectionFor(value: string, context: TreeContext): UserSection {
+  const mapped = LEGACY_SECTIONS[value] ?? value;
+  const visible = visibleEntries(context);
+  return visible.some((entry) => entry.id === mapped) ? (mapped as UserSection) : "account";
+}
+
+export type GuildSection =
+  | "overview"
+  | "roles"
+  | "emojis"
+  | "soundboard"
+  | "safety"
+  | "audit"
+  | "bans"
+  | "reports"
+  | "members"
+  | "invites"
+  | "integrations"
+  | "automations"
+  | "export"
+  | "profile"
+  | "delete";
+
+export type GuildGrants = { manage: boolean; ban: boolean; audit: boolean; moderate: boolean };
+
+export type GuildNavEntry = { id: GuildSection; label: string; icon: IconName };
+
+export type GuildNavGroup = { title: string; entries: GuildNavEntry[] };
+
+export function guildGroups(guildName: string, grants: GuildGrants): GuildNavGroup[] {
+  const moderation: GuildNavEntry[] = [];
+  if (grants.manage || grants.moderate) {
+    moderation.push({ id: "safety", label: "Sécurité & AutoMod", icon: "shield-check" });
+  }
+  if (grants.audit) {
+    moderation.push({ id: "audit", label: "Journal d'audit", icon: "clock" });
+  }
+  if (grants.ban) {
+    moderation.push({ id: "bans", label: "Bannissements", icon: "ban" });
+  }
+  if (grants.moderate) {
+    moderation.push({ id: "reports", label: "Signalements", icon: "flag" });
+  }
+  const groups: GuildNavGroup[] = [
+    {
+      title: guildName === "" ? "Serveur" : guildName,
+      entries: [
+        { id: "overview", label: "Vue d'ensemble", icon: "settings" },
+        { id: "roles", label: "Rôles", icon: "shield" },
+        { id: "emojis", label: "Emojis", icon: "smile" },
+        { id: "soundboard", label: "Soundboard", icon: "music" },
+      ],
+    },
+  ];
+  if (moderation.length > 0) {
+    groups.push({ title: "Modération", entries: moderation });
+  }
+  groups.push(
+    {
+      title: "Membres & Accès",
+      entries: [
+        { id: "members", label: "Membres", icon: "users" },
+        { id: "invites", label: "Invitations", icon: "user-plus" },
+      ],
+    },
+    {
+      title: "Intégrations",
+      entries: [
+        { id: "integrations", label: "Webhooks & Bots", icon: "link" },
+        { id: "automations", label: "Automatisations", icon: "refresh" },
+      ],
+    },
+    { title: "Outils", entries: [{ id: "export", label: "Export d'archives", icon: "download" }] },
+    { title: "Vous", entries: [{ id: "profile", label: "Mon profil de serveur", icon: "user" }] },
+  );
+  return groups;
+}

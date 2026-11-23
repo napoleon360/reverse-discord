@@ -2,6 +2,7 @@
   import type { Snippet } from "svelte";
   import { focusTrap } from "../lib/a11y";
   import Icon from "./Icon.svelte";
+  import RcordTooltip from "./RcordTooltip.svelte";
 
   type Props = {
     title: string;
@@ -53,17 +54,18 @@
       <div class="topbar-inner">
         <h2 data-testid="settings-title">{title}</h2>
         <div class="closer">
-          <button
-            type="button"
-            class="close"
-            title="Fermer"
-            aria-label="Fermer les paramètres"
-            aria-keyshortcuts="Escape"
-            data-testid="settings-close"
-            onclick={onclose}
-          >
-            <Icon name="close" size={18} />
-          </button>
+          <RcordTooltip text="Fermer (Échap)">
+            <button
+              type="button"
+              class="close"
+              aria-label="Fermer les paramètres"
+              aria-keyshortcuts="Escape"
+              data-testid="settings-close"
+              onclick={onclose}
+            >
+              <Icon name="close" size={18} />
+            </button>
+          </RcordTooltip>
           <span class="esc" aria-hidden="true" data-testid="settings-esc">ÉCHAP</span>
         </div>
       </div>
@@ -83,7 +85,7 @@
     z-index: 30;
     display: grid;
     grid-template-columns: minmax(240px, calc(50% + 108px - var(--column) / 2)) minmax(0, 1fr);
-    background-color: var(--bg-primary);
+    background-color: var(--rcord-bg-primary);
     color: var(--text-normal);
   }
   .sidebar {
@@ -91,7 +93,7 @@
     justify-content: flex-end;
     min-height: 0;
     overflow-y: auto;
-    background-color: var(--surface-sidebar);
+    background-color: var(--rcord-surface-sidebar);
   }
   .sidebar-inner {
     display: flex;
@@ -111,7 +113,7 @@
     flex: none;
     padding: 0 24px;
     border-bottom: 1px solid var(--border-subtle);
-    background-color: var(--bg-primary);
+    background-color: var(--rcord-bg-primary);
   }
   .topbar-inner {
     display: flex;

@@ -24,6 +24,7 @@
     saveOverwrite,
   } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import RcordSelect from "./RcordSelect.svelte";
 
   type Props = { onclose: () => void };
 
@@ -361,17 +362,16 @@
         {/each}
         <label class="add-member">
           Ajouter un membre
-          <select
-            class="ui-field"
+          <RcordSelect
+            testid="permissions-add-member"
             bind:value={memberToAdd}
             disabled={!canManage || addable.length === 0}
+            options={[
+              { value: NO_MEMBER, label: "Choisir…" },
+              ...addable.map((member) => ({ value: member.id as string, label: displayName(member) })),
+            ]}
             onchange={addMember}
-          >
-            <option value={NO_MEMBER}>Choisir…</option>
-            {#each addable as member (member.id)}
-              <option value={member.id}>{displayName(member)}</option>
-            {/each}
-          </select>
+          />
         </label>
       </nav>
 

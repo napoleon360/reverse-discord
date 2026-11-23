@@ -16,6 +16,7 @@
   import { showStream } from "../lib/voiceDock";
   import type { PeerStatus } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
+  import RcordSelect from "./RcordSelect.svelte";
 
   type Props = { channelId: Id };
 
@@ -161,8 +162,7 @@
     return destinations[0]?.id ?? null;
   }
 
-  function chooseMoveTarget(participant: Participant, event: Event): void {
-    const value = (event.currentTarget as HTMLSelectElement).value;
+  function chooseMoveTarget(participant: Participant, value: Id): void {
     moveTargets = { ...moveTargets, [participant.id]: value };
   }
 
@@ -404,16 +404,15 @@
             {/if}
             {#if participant.rights.move && destinations.length > 0}
               <span class="move">
-                <select
-                  data-testid="moderate-move-target"
-                  aria-label={`Salon de destination pour ${participant.name}`}
+                <RcordSelect
+                  testid="moderate-move-target"
+                  label={`Salon de destination pour ${participant.name}`}
+                  compact
+                  block={false}
                   value={moveTarget(participant) ?? ""}
-                  onchange={(event) => chooseMoveTarget(participant, event)}
-                >
-                  {#each destinations as target (target.id)}
-                    <option value={target.id}>{target.name}</option>
-                  {/each}
-                </select>
+                  options={destinations.map((target) => ({ value: target.id, label: target.name }))}
+                  onchange={(value) => chooseMoveTarget(participant, value)}
+                />
                 <button type="button" class="chip" data-testid="moderate-move" onclick={() => move(participant)}>
                   <Icon name="arrow-right" size={14} />
                   <span>Déplacer</span>
@@ -667,15 +666,8 @@
     gap: 4px;
     min-width: 0;
   }
-  select {
-    min-width: 0;
+  .move :global(.rcord-select) {
     max-width: 7.5rem;
-    padding: 3px 6px;
-    border: 1px solid var(--border-muted);
-    border-radius: var(--radius-sm);
-    background-color: var(--surface-inset);
-    color: var(--text-strong);
-    font-size: 0.6875rem;
   }
   @keyframes speak {
     0%,

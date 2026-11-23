@@ -31,6 +31,7 @@
   .icon {
     display: block;
     flex: none;
+    stroke-width: var(--rcord-icon-stroke, 1.75);
     pointer-events: none;
   }
 </style>

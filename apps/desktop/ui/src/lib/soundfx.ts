@@ -276,9 +276,9 @@ const MOTIFS: Readonly<Record<SoundEvent, Motif>> = {
 
 
 const SHAPES: Readonly<Record<SoundProfile, Shape>> = {
-  crystal: { wave: "sine", pitch: 1, stretch: 1, level: 1, attack: 0.006, partial: 0.18 },
-  soft: { wave: "triangle", pitch: 0.75, stretch: 1.35, level: 0.85, attack: 0.03, partial: 0 },
-  minimal: { wave: "sine", pitch: 1, stretch: 0.6, level: 0.6, attack: 0.005, partial: 0 },
+  crystal: { wave: "sine", pitch: 1, stretch: 1, level: 0.8, attack: 0.006, partial: 0.18 },
+  soft: { wave: "triangle", pitch: 0.75, stretch: 1.35, level: 1, attack: 0.03, partial: 0 },
+  minimal: { wave: "sine", pitch: 1, stretch: 0.6, level: 0.81, attack: 0.005, partial: 0 },
 };
 
 const MIN_GAP_MS: Readonly<Partial<Record<SoundEvent, number>>> = {

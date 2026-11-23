@@ -12,6 +12,7 @@
   } from "../lib/channelSettings";
   import { app, editChannel } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import RcordSelect from "./RcordSelect.svelte";
 
   type Props = { channelId: Id; onclose: () => void };
 
@@ -146,11 +147,11 @@
         </label>
         <label class="entry">
           Mode lent
-          <select class="ui-field" bind:value={slowmode} data-testid="channel-edit-slowmode">
-            {#each slowmodeChoices as choice (choice.seconds)}
-              <option value={choice.seconds}>{choice.label}</option>
-            {/each}
-          </select>
+          <RcordSelect
+            testid="channel-edit-slowmode"
+            bind:value={slowmode}
+            options={slowmodeChoices.map((choice) => ({ value: choice.seconds, label: choice.label }))}
+          />
         </label>
         <p class="ui-hint">
           Délai minimal entre deux messages d'un même membre. Les membres qui peuvent gérer les

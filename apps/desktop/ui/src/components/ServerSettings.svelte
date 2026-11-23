@@ -1,13 +1,15 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { serverAddressIssue } from "../lib/api";
+  import type { OverlayPrefs } from "../lib/desktopBridge";
   import { desktopShortcuts } from "../lib/desktopState";
-  import { DESKTOP, DESKTOP_MUTE_SHORTCUT } from "../lib/platform";
+  import { comboLabel, keybinds } from "../lib/keybinds";
+  import { DESKTOP } from "../lib/platform";
   import { keyLabel } from "../lib/pushToTalk";
   import { app, switchServer, voiceInput } from "../lib/store";
-  import type { OverlayPrefs } from "../lib/desktopBridge";
+  import RcordSwitch from "./RcordSwitch.svelte";
 
-  type Props = { part: "server" | "desktop" };
+  type Props = { part: "server" | "desktop" | "overlay" };
 
   let { part }: Props = $props();
 
@@ -17,6 +19,8 @@
   let autostart = $state<boolean | null>(null);
   let autostartBusy = $state(false);
   let autostartError = $state<string | null>(null);
+  let closeToTray = $state<boolean | null>(null);
+  let trayError = $state<string | null>(null);
   let overlay = $state<OverlayPrefs | null>(null);
   let overlayBusy = $state(false);
   let overlayError = $state<string | null>(null);
@@ -24,11 +28,16 @@
   const draftIssue = $derived(draft.trim() === "" ? null : serverAddressIssue(draft));
   const pttKey = $derived($app.settings.ui.ptt_key);
   const pttEnabled = $derived(voiceInput($app).pushToTalk);
+  const muteLabel = $derived(comboLabel($keybinds.global["toggle-mute"], keyLabel));
+  const deafenLabel = $derived(comboLabel($keybinds.global["toggle-deafen"], keyLabel));
 
   onMount(() => {
     draft = $app.baseUrl;
-    if (DESKTOP) {
+    if (DESKTOP && part === "desktop") {
       void readAutostart();
+      void readTray();
+    }
+    if (DESKTOP && part !== "server") {
       void readOverlay();
     }
   });
@@ -42,8 +51,7 @@
     }
   }
 
-  async function changeOverlay(setting: "enabled" | "locked", event: Event): Promise<void> {
-    const wanted = (event.currentTarget as HTMLInputElement).checked;
+  async function changeOverlay(setting: "enabled" | "locked", wanted: boolean): Promise<void> {
     overlayBusy = true;
     overlayError = null;
     try {
@@ -64,8 +72,7 @@
     }
   }
 
-  async function toggleAutostart(event: Event): Promise<void> {
-    const wanted = (event.currentTarget as HTMLInputElement).checked;
+  async function toggleAutostart(wanted: boolean): Promise<void> {
     autostartBusy = true;
     autostartError = null;
     try {
@@ -76,6 +83,26 @@
       autostart = !wanted;
     }
     autostartBusy = false;
+  }
+
+  async function readTray(): Promise<void> {
+    try {
+      const bridge = await import("../lib/desktopBridge");
+      closeToTray = (await bridge.desktopPrefs()).closeToTray;
+    } catch {
+      trayError = "Le réglage de la zone de notification n'a pas pu être lu.";
+    }
+  }
+
+  async function toggleTray(wanted: boolean): Promise<void> {
+    trayError = null;
+    try {
+      const bridge = await import("../lib/desktopBridge");
+      closeToTray = (await bridge.setCloseToTray(wanted)).closeToTray;
+    } catch {
+      trayError = "Le réglage de la zone de notification n'a pas pu être enregistré.";
+      closeToTray = !wanted;
+    }
   }
 
   async function submit(event: SubmitEvent): Promise<void> {
@@ -135,58 +162,25 @@
 </form>
 {/if}
 
-{#if DESKTOP && part === "desktop"}
-  <fieldset class="ui-section" data-testid="desktop-settings">
-    <legend>Application de bureau</legend>
-    <label class="ui-choice check">
-      <input
-        type="checkbox"
-        checked={autostart === true}
-        disabled={autostart === null || autostartBusy}
-        data-testid="desktop-autostart"
-        onchange={(event) => void toggleAutostart(event)}
-      />
-      Lancer rcord au démarrage de Windows, réduit dans la zone de notification
-    </label>
-    {#if autostartError}
-      <p class="ui-alert danger" role="alert">{autostartError}</p>
-    {/if}
-    <p class="ui-hint">
-      Pendant un appel, quand rcord n'est pas au premier plan, l'appuyer-pour-parler
-      {pttEnabled ? `(${keyLabel(pttKey)})` : "(désactivé)"} et {DESKTOP_MUTE_SHORTCUT} (couper ou rétablir le
-      micro) marchent dans tout Windows. Ces touches sont alors réservées à rcord : les autres
-      applications ne les reçoivent plus. Préférez une touche que vous ne tapez pas, comme F13 à F24,
-      Pause ou une touche du pavé numérique.
-    </p>
-    {#if $desktopShortcuts.pushToTalk}
-      <p class="ui-alert warning" role="status" data-testid="desktop-ptt-error">{$desktopShortcuts.pushToTalk}</p>
-    {/if}
-    {#if $desktopShortcuts.toggleMute}
-      <p class="ui-alert warning" role="status">{$desktopShortcuts.toggleMute}</p>
-    {/if}
-  </fieldset>
-  <fieldset class="ui-section" data-testid="overlay-settings">
+{#snippet overlaySection(first: boolean)}
+  <fieldset class="ui-section" class:first data-testid="overlay-settings">
     <legend>Mini-overlay vocal</legend>
-    <label class="ui-choice check">
-      <input
-        type="checkbox"
-        checked={overlay?.enabled === true}
-        disabled={overlay === null || overlayBusy}
-        data-testid="overlay-enabled"
-        onchange={(event) => void changeOverlay("enabled", event)}
-      />
-      Pendant un appel, afficher les participants dans une petite fenêtre en haut à gauche, au-dessus des jeux
-    </label>
-    <label class="ui-choice check">
-      <input
-        type="checkbox"
-        checked={overlay?.locked !== false}
-        disabled={overlay === null || overlayBusy || !overlay.enabled}
-        data-testid="overlay-locked"
-        onchange={(event) => void changeOverlay("locked", event)}
-      />
-      Verrouiller l'overlay : les clics le traversent vers le jeu (décochez pour le déplacer à la souris)
-    </label>
+    <RcordSwitch
+      label="Afficher le mini-overlay pendant un appel"
+      hint="Les participants s'affichent dans une petite fenêtre en haut à gauche, au-dessus des jeux."
+      checked={overlay?.enabled === true}
+      disabled={overlay === null || overlayBusy}
+      testid="overlay-enabled"
+      onchange={(wanted) => void changeOverlay("enabled", wanted)}
+    />
+    <RcordSwitch
+      label="Verrouiller l'overlay"
+      hint="Les clics le traversent vers le jeu ; déverrouillez-le pour le déplacer à la souris."
+      checked={overlay?.locked !== false}
+      disabled={overlay === null || overlayBusy || !overlay.enabled}
+      testid="overlay-locked"
+      onchange={(wanted) => void changeOverlay("locked", wanted)}
+    />
     <p class="ui-hint">
       L'overlay est une fenêtre Windows séparée, toujours au premier plan, qui ne prend jamais le focus une
       fois verrouillée. Rien n'est injecté dans le jeu (ni DirectX ni Vulkan) : il reste compatible avec les
@@ -197,5 +191,64 @@
       <p class="ui-alert danger" role="alert">{overlayError}</p>
     {/if}
   </fieldset>
+{/snippet}
 
+{#if DESKTOP && part === "desktop"}
+  <fieldset class="ui-section first" data-testid="desktop-settings">
+    <legend>Application de bureau</legend>
+    <RcordSwitch
+      label="Lancer rcord au démarrage de Windows"
+      hint="L'application démarre réduite dans la zone de notification."
+      checked={autostart === true}
+      disabled={autostart === null || autostartBusy}
+      testid="desktop-autostart"
+      onchange={(wanted) => void toggleAutostart(wanted)}
+    />
+    {#if autostartError}
+      <p class="ui-alert danger" role="alert">{autostartError}</p>
+    {/if}
+  </fieldset>
+  <fieldset class="ui-section" data-testid="desktop-tray">
+    <legend>Zone de notification</legend>
+    <RcordSwitch
+      label="Réduire dans la zone de notification à la fermeture"
+      hint="Désactivé, fermer la fenêtre quitte rcord et met fin à l'appel en cours."
+      checked={closeToTray !== false}
+      disabled={closeToTray === null}
+      testid="desktop-close-to-tray"
+      onchange={(wanted) => void toggleTray(wanted)}
+    />
+    {#if trayError}
+      <p class="ui-alert danger" role="alert">{trayError}</p>
+    {/if}
+  </fieldset>
+  <fieldset class="ui-section" data-testid="desktop-shortcuts">
+    <legend>Raccourcis globaux</legend>
+    <p class="ui-hint">
+      Pendant un appel, quand rcord n'est pas au premier plan, l'appuyer-pour-parler
+      {pttEnabled ? `(${keyLabel(pttKey)})` : "(désactivé)"}, {muteLabel} (couper ou rétablir le micro) et
+      {deafenLabel} (sourdine) marchent dans tout Windows. Ces touches sont alors réservées à rcord : changez-les
+      dans Paramètres, Raccourcis clavier.
+    </p>
+    {#if $desktopShortcuts.pushToTalk}
+      <p class="ui-alert warning" role="status" data-testid="desktop-ptt-error">{$desktopShortcuts.pushToTalk}</p>
+    {/if}
+    {#if $desktopShortcuts.toggleMute}
+      <p class="ui-alert warning" role="status">{$desktopShortcuts.toggleMute}</p>
+    {/if}
+    {#if $desktopShortcuts.toggleDeafen}
+      <p class="ui-alert warning" role="status">{$desktopShortcuts.toggleDeafen}</p>
+    {/if}
+  </fieldset>
+  {@render overlaySection(false)}
+{:else if DESKTOP && part === "overlay"}
+  {@render overlaySection(true)}
+{:else if part === "overlay"}
+  <fieldset class="ui-section first" data-testid="overlay-settings">
+    <legend>Mini-overlay vocal</legend>
+    <p class="ui-hint" data-testid="overlay-desktop-only">
+      Le mini-overlay vocal est une fenêtre de l'application de bureau Windows : installez rcord pour Windows
+      pour afficher vos participants au-dessus de vos jeux. Rien n'est injecté dans le jeu.
+    </p>
+  </fieldset>
 {/if}

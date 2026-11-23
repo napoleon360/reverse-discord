@@ -2,6 +2,7 @@ import { DESKTOP } from "./platform";
 import { alertSound } from "./notifyRule";
 import type { NotifyDecision } from "./notifyRule";
 import type { SoundEvent } from "./soundfx";
+import { streamerQuiet } from "./streamerMode";
 
 export type NotificationPermissionState = "unsupported" | "default" | "granted" | "denied";
 
@@ -122,6 +123,9 @@ export function activateNotification(tag: string): void {
 }
 
 export function showSystemNotification(notification: SystemNotification): boolean {
+  if (streamerQuiet("notifications")) {
+    return false;
+  }
   if (DESKTOP) {
     return showDesktopNotification(notification);
   }

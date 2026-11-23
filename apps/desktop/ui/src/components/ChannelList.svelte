@@ -38,6 +38,7 @@
   import { joinVoiceChannel, voiceJoining } from "../lib/voiceDock";
   import Icon from "./Icon.svelte";
   import VoiceParticipants from "./VoiceParticipants.svelte";
+  import RcordSelect from "./RcordSelect.svelte";
 
   type Props = {
     onsettings?: (section: "overview" | "profile") => void;
@@ -487,12 +488,14 @@
     {#if channel.kind !== "category"}
       <label>
         Catégorie
-        <select class="ui-field" bind:value={draft.parentId}>
-          <option value={NO_CATEGORY}>Aucune</option>
-          {#each categories as category (category.id)}
-            <option value={category.id}>{category.name}</option>
-          {/each}
-        </select>
+        <RcordSelect
+          testid="channel-draft-parent"
+          bind:value={draft.parentId}
+          options={[
+            { value: NO_CATEGORY, label: "Aucune" },
+            ...categories.map((category) => ({ value: category.id as string, label: category.name })),
+          ]}
+        />
       </label>
     {/if}
     <div class="editor-actions">

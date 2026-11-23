@@ -29,6 +29,7 @@
   import type { VideoStats } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
   import VoiceDock from "./VoiceDock.svelte";
+  import RcordSelect from "./RcordSelect.svelte";
 
   type Props = { call?: Id | null };
 
@@ -209,8 +210,7 @@
     return `${stat.width}×${stat.height} · ${fps} · ${kbps}`;
   }
 
-  function pickQuality(entry: WatchedStream, event: Event): void {
-    const value = (event.currentTarget as HTMLSelectElement).value as StreamQuality;
+  function pickQuality(entry: WatchedStream, value: StreamQuality): void {
     setStreamQuality(entry.userId, entry.source, QUALITIES.includes(value) ? value : "auto");
   }
 
@@ -484,19 +484,18 @@
                   />
                 </label>
               {/if}
-              <select
-                class="quality"
-                data-testid="stream-quality"
-                aria-label="Qualité de réception"
-                title={relayed ? RELAY_NOTE : "Qualité de réception"}
-                disabled={relayed}
-                value={entry.quality}
-                onchange={(event) => pickQuality(entry, event)}
-              >
-                {#each QUALITIES as quality (quality)}
-                  <option value={quality}>{QUALITY_LABELS[quality]}</option>
-                {/each}
-              </select>
+              <span class="quality" title={relayed ? RELAY_NOTE : "Qualité de réception"}>
+                <RcordSelect
+                  testid="stream-quality"
+                  label="Qualité de réception"
+                  compact
+                  block={false}
+                  disabled={relayed}
+                  value={entry.quality}
+                  options={QUALITIES.map((quality) => ({ value: quality, label: QUALITY_LABELS[quality] }))}
+                  onchange={(value) => pickQuality(entry, value)}
+                />
+              </span>
               <button
                 type="button"
                 class="stage-button"
@@ -775,7 +774,7 @@
     pointer-events: none;
     transition: opacity var(--transition);
   }
-  .bar > select,
+  .bar > .quality,
   .bar > button {
     pointer-events: auto;
   }
@@ -807,19 +806,9 @@
     clip-path: none;
   }
   .quality {
+    display: inline-flex;
     flex: none;
-    height: 1.75rem;
-    padding: 0 6px;
-    border: 1px solid var(--stage-border);
-    border-radius: var(--radius-sm);
-    background-color: var(--stage-control-solid);
-    color: var(--stage-text);
-    font-size: 0.75rem;
-    cursor: pointer;
-  }
-  .quality:disabled {
-    opacity: 0.6;
-    cursor: default;
+    max-width: 9rem;
   }
   .offers {
     display: flex;
@@ -1106,7 +1095,7 @@
     .tile[data-idle="true"] .bar {
       opacity: 0;
     }
-    .tile[data-idle="true"] .bar > select,
+    .tile[data-idle="true"] .bar > .quality,
     .tile[data-idle="true"] .bar > button {
       pointer-events: none;
     }

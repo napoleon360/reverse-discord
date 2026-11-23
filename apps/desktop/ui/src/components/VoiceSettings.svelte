@@ -27,6 +27,9 @@
   import AudioDevices from "./AudioDevices.svelte";
   import Icon from "./Icon.svelte";
   import LevelMeter from "./LevelMeter.svelte";
+  import RcordSelect from "./RcordSelect.svelte";
+  import RcordSlider from "./RcordSlider.svelte";
+  import RcordSwitch from "./RcordSwitch.svelte";
 
   type ProfileChoice = { id: InputProfile; label: string; hint: string };
 
@@ -150,8 +153,7 @@
     }
   }
 
-  function togglePushToTalk(event: Event): void {
-    const enabled = (event.currentTarget as HTMLInputElement).checked;
+  function togglePushToTalk(enabled: boolean): void {
     if (enabled !== ui.ptt_enabled) {
       updateSettings({ ui: { ptt_enabled: enabled } });
     }
@@ -232,12 +234,8 @@
     }
   }
 
-  function checked(event: Event): boolean {
-    return (event.currentTarget as HTMLInputElement).checked;
-  }
-
-  function toggleSound(event: SoundEvent, change: Event): void {
-    setSoundFx({ enabled: { [event]: checked(change) } });
+  function toggleSound(event: SoundEvent, enabled: boolean): void {
+    setSoundFx({ enabled: { [event]: enabled } });
   }
 
   function pickSoundProfile(chosen: SoundProfile): void {
@@ -245,8 +243,7 @@
     void previewSoundFx("voice_join");
   }
 
-  function pickCamera(event: Event): void {
-    const value = (event.currentTarget as HTMLSelectElement).value;
+  function pickCamera(value: string): void {
     setAudioPrefs({ cameraId: value === "" ? null : value });
     if (preview !== null) {
       void startPreview();
@@ -274,8 +271,7 @@
     previewBusy = false;
   }
 
-  function pickShareProfile(event: Event): void {
-    const value = (event.currentTarget as HTMLSelectElement).value;
+  function pickShareProfile(value: string): void {
     const chosen = SHARE_PROFILES.find((entry) => entry === value);
     if (chosen !== undefined) {
       setAudioPrefs({ shareProfile: chosen });
@@ -298,11 +294,10 @@
   });
 </script>
 
-{#snippet toggle(label: string, value: boolean, testid: string, onchange: (event: Event) => void, disabled: boolean)}
-  <label class="switch" data-setting={label}>
-    <span>{label}</span>
-    <input type="checkbox" role="switch" checked={value} {disabled} data-testid={testid} {onchange} />
-  </label>
+{#snippet toggle(label: string, value: boolean, testid: string, onchange: (enabled: boolean) => void, disabled: boolean)}
+  <div class="switch" data-setting={label}>
+    <RcordSwitch {label} checked={value} {disabled} {testid} {onchange} />
+  </div>
 {/snippet}
 
 <section class="block" id="settings-anchor-voice" aria-labelledby="voice-heading-voice" data-testid="voice-section-voice">
@@ -322,16 +317,9 @@
     </button>
     <LevelMeter value={testing ? level : 0} label="Niveau du microphone" testid="mic-level" />
   </div>
-  <label class="switch">
-    <span>M'entendre pendant le test</span>
-    <input
-      type="checkbox"
-      role="switch"
-      checked={loopback}
-      data-testid="mic-loopback"
-      onchange={(event) => (loopback = checked(event))}
-    />
-  </label>
+  <div class="switch">
+    <RcordSwitch label="M'entendre pendant le test" checked={loopback} testid="mic-loopback" onchange={(on) => (loopback = on)} />
+  </div>
 
   <fieldset class="profiles">
     <legend>Profil d'entrée audio</legend>
@@ -359,7 +347,7 @@
         "Détection automatique de la sensibilité",
         audio.autoSensitivity,
         "auto-sensitivity",
-        (event) => setAudioPrefs({ autoSensitivity: checked(event) }),
+        (on) => setAudioPrefs({ autoSensitivity: on }),
         ui.ptt_enabled,
       )}
       <label class="range" class:idle={!manual}>
@@ -419,21 +407,21 @@
         "Suppression de bruit",
         audio.noiseSuppression,
         "noise-suppression",
-        (event) => setAudioPrefs({ noiseSuppression: checked(event) }),
+        (on) => setAudioPrefs({ noiseSuppression: on }),
         false,
       )}
       {@render toggle(
         "Annulation d'écho",
         audio.echoCancellation,
         "echo-cancellation",
-        (event) => setAudioPrefs({ echoCancellation: checked(event) }),
+        (on) => setAudioPrefs({ echoCancellation: on }),
         false,
       )}
       {@render toggle(
         "Contrôle automatique du gain",
         audio.autoGainControl,
         "auto-gain",
-        (event) => setAudioPrefs({ autoGainControl: checked(event) }),
+        (on) => setAudioPrefs({ autoGainControl: on }),
         false,
       )}
       <p class="ui-hint">
@@ -457,12 +445,15 @@
     <div class="camera-side">
       <label class="ui-form-label">
         Caméra
-        <select class="ui-field" data-testid="camera-select" value={audio.cameraId ?? ""} onchange={pickCamera}>
-          <option value="">Caméra par défaut</option>
-          {#each cameras as device (device.id)}
-            <option value={device.id}>{device.label}</option>
-          {/each}
-        </select>
+        <RcordSelect
+          testid="camera-select"
+          value={audio.cameraId ?? ""}
+          options={[
+            { value: "", label: "Caméra par défaut" },
+            ...cameras.map((device) => ({ value: device.id, label: device.label })),
+          ]}
+          onchange={pickCamera}
+        />
       </label>
       <div class="ui-actions">
         {#if preview === null}
@@ -497,17 +488,18 @@
   <h3 id="voice-heading-streaming">Streaming</h3>
   <label class="ui-form-label">
     Qualité de partage par défaut
-    <select class="ui-field" data-testid="stream-profile-default" value={$app.shareProfile} onchange={pickShareProfile}>
-      {#each SHARE_PROFILES as entry (entry)}
-        <option value={entry}>{shareLabel(entry)}</option>
-      {/each}
-    </select>
+    <RcordSelect
+      testid="stream-profile-default"
+      value={$app.shareProfile as string}
+      options={SHARE_PROFILES.map((entry) => ({ value: entry as string, label: shareLabel(entry) }))}
+      onchange={pickShareProfile}
+    />
   </label>
   {@render toggle(
     "Partager le son du système par défaut",
     audio.shareAudio,
     "stream-audio-default",
-    (event) => setAudioPrefs({ shareAudio: checked(event) }),
+    (on) => setAudioPrefs({ shareAudio: on }),
     false,
   )}
   <p class="ui-hint">
@@ -518,18 +510,15 @@
 
 <section class="block" id="settings-anchor-sounds" aria-labelledby="voice-heading-sounds" data-testid="voice-section-sounds">
   <h3 id="voice-heading-sounds">Sons</h3>
-  <label class="range">
-    <span>Volume du soundboard : <output data-testid="soundboard-volume-value">{audio.soundboardVolume} %</output></span>
-    <input
-      type="range"
-      min="0"
-      max={SOUNDBOARD_VOLUME_MAX}
-      step="1"
-      value={audio.soundboardVolume}
-      data-testid="soundboard-volume"
-      oninput={(event) => setAudioPrefs({ soundboardVolume: Number((event.currentTarget as HTMLInputElement).value) })}
-    />
-  </label>
+  <RcordSlider
+    label="Volume du soundboard"
+    testid="soundboard-volume"
+    min={0}
+    max={SOUNDBOARD_VOLUME_MAX}
+    value={audio.soundboardVolume}
+    format={(value) => `${value} %`}
+    oninput={(value) => setAudioPrefs({ soundboardVolume: value })}
+  />
   <fieldset class="profiles" data-testid="soundfx-profiles">
     <legend>Profil sonore</legend>
     {#each SOUND_PROFILES as entry (entry)}
@@ -549,32 +538,29 @@
       </label>
     {/each}
   </fieldset>
-  <label class="range" data-setting="Volume global des effets sonores">
-    <span>Volume global des effets sonores : <output data-testid="soundfx-volume-value">{soundfx.volume} %</output></span>
-    <input
-      type="range"
-      min="0"
+  <div data-setting="Volume global des effets sonores">
+    <RcordSlider
+      label="Volume global des effets sonores"
+      testid="soundfx-volume"
+      min={0}
       max={SOUNDFX_VOLUME_MAX}
-      step="1"
       value={soundfx.volume}
-      data-testid="soundfx-volume"
-      oninput={(event) => setSoundFx({ volume: Number((event.currentTarget as HTMLInputElement).value) })}
+      format={(value) => `${value} %`}
+      oninput={(value) => setSoundFx({ volume: value })}
     />
-  </label>
+  </div>
   <p class="group-title">Effets sonores</p>
   <ul class="sounds" data-testid="soundfx-list">
     {#each SOUND_EVENTS as event (event)}
       <li class="sound" data-sound={event}>
-        <label class="switch" data-setting={SOUND_LABELS[event]}>
-          <span>{SOUND_LABELS[event]}</span>
-          <input
-            type="checkbox"
-            role="switch"
+        <div class="switch" data-setting={SOUND_LABELS[event]}>
+          <RcordSwitch
+            label={SOUND_LABELS[event]}
             checked={soundfx.enabled[event]}
-            data-testid={`soundfx-toggle-${event}`}
-            onchange={(change) => toggleSound(event, change)}
+            testid={`soundfx-toggle-${event}`}
+            onchange={(on) => toggleSound(event, on)}
           />
-        </label>
+        </div>
         <button
           type="button"
           class="button-quiet ui-compact"
@@ -623,47 +609,7 @@
     flex: none;
   }
   .switch {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    color: var(--text-normal);
-    font-size: 0.875rem;
-    font-weight: 500;
-    cursor: pointer;
-  }
-  .switch input {
-    position: relative;
-    flex: none;
-    width: 2.5rem;
-    height: 1.375rem;
-    margin: 0;
-    border-radius: var(--radius-pill);
-    background-color: var(--bg-selected-strong);
-    appearance: none;
-    cursor: pointer;
-    transition: background-color var(--transition);
-  }
-  .switch input::after {
-    position: absolute;
-    top: 3px;
-    left: 3px;
-    width: 1rem;
-    height: 1rem;
-    border-radius: 50%;
-    background-color: var(--text-strong);
-    content: "";
-    transition: transform var(--transition);
-  }
-  .switch input:checked {
-    background-color: var(--emerald);
-  }
-  .switch input:checked::after {
-    transform: translateX(1.125rem);
-  }
-  .switch input:disabled {
-    opacity: 0.45;
-    cursor: default;
+    min-width: 0;
   }
   .sounds {
     display: flex;

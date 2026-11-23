@@ -1,0 +1,626 @@
+<script lang="ts">
+  import { onDestroy, onMount } from "svelte";
+  import {
+    CSS_BUDGET_BYTES,
+    DEFAULT_GUIDED,
+    RADIUS_MAX,
+    RADIUS_MIN,
+    WALLPAPER_MAX_BYTES,
+    addTheme,
+    cssBytes,
+    guidedActive,
+    moveTheme,
+    removeTheme,
+    renameTheme,
+    replaceThemeCss,
+    sanitizeUserCss,
+    themeFileName,
+    themeName,
+    toggleTheme,
+    totalBytes,
+  } from "../../lib/customTheme";
+  import type { CssIssue, Density, GuidedTheme, UserTheme } from "../../lib/customTheme";
+  import { SAFE_MODE_EVENT, enterSafeMode } from "../../lib/safeMode";
+  import {
+    dropWallpaper,
+    exportTheme,
+    loadStudio,
+    markSafeMode,
+    newThemeId,
+    resumeCustomCss,
+    saveGuided,
+    saveThemes,
+    storeWallpaper,
+    studio,
+  } from "../../lib/themeStudio";
+  import RcordSelect from "../RcordSelect.svelte";
+  import RcordSlider from "../RcordSlider.svelte";
+  import RcordSwitch from "../RcordSwitch.svelte";
+
+  type ColorKey = "accent" | "backgroundMain" | "backgroundSidebar" | "backgroundPanels";
+
+  const COLORS: ReadonlyArray<{ key: ColorKey; label: string; fallback: string }> = [
+    { key: "accent", label: "Couleur d'accentuation", fallback: "#6366f1" },
+    { key: "backgroundMain", label: "Fond principal", fallback: "#1d212a" },
+    { key: "backgroundSidebar", label: "Barre latérale", fallback: "#171a21" },
+    { key: "backgroundPanels", label: "Panneaux et cartes", fallback: "#252a36" },
+  ];
+  const FONTS: readonly string[] = [
+    "Segoe UI",
+    "Segoe UI Variable Text",
+    "Inter",
+    "Arial",
+    "Calibri",
+    "Verdana",
+    "Tahoma",
+    "Trebuchet MS",
+    "Georgia",
+    "Cascadia Code",
+    "Consolas",
+  ];
+  const DENSITIES: ReadonlyArray<{ value: Density; label: string }> = [
+    { value: "compact", label: "Compacte" },
+    { value: "default", label: "Standard" },
+    { value: "spacious", label: "Aérée" },
+  ];
+  const EDIT_APPLY_MS = 200;
+
+  let editingId = $state<string | null>(null);
+  let editorText = $state("");
+  let editorError = $state<string | null>(null);
+  let importNotice = $state<string | null>(null);
+  let importError = $state<string | null>(null);
+  let wallpaperError = $state<string | null>(null);
+  let wallpaperBusy = $state(false);
+  let applyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const themes = $derived($studio.themes);
+  const guided = $derived($studio.guided);
+  const used = $derived(totalBytes(themes));
+  const usedPercent = $derived(Math.min(100, Math.round((used / CSS_BUDGET_BYTES) * 100)));
+  const editing = $derived(themes.find((theme) => theme.id === editingId) ?? null);
+  const editorIssues = $derived<CssIssue[]>(editingId === null ? [] : sanitizeUserCss(editorText).issues);
+
+  function onSafeMode(event: Event): void {
+    const detail = (event as CustomEvent<{ on: boolean }>).detail;
+    markSafeMode(detail.on);
+  }
+
+  onMount(() => {
+    void loadStudio();
+    window.addEventListener(SAFE_MODE_EVENT, onSafeMode);
+  });
+
+  onDestroy(() => {
+    window.removeEventListener(SAFE_MODE_EVENT, onSafeMode);
+    if (applyTimer !== null) {
+      clearTimeout(applyTimer);
+      flushEditor();
+    }
+  });
+
+  function patchGuided(patch: Partial<GuidedTheme>): void {
+    saveGuided({ ...guided, ...patch });
+  }
+
+  function colorValue(key: ColorKey, fallback: string): string {
+    return guided[key] ?? fallback;
+  }
+
+  async function importFiles(event: Event): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement;
+    const files = Array.from(input.files ?? []);
+    input.value = "";
+    importError = null;
+    importNotice = null;
+    let next = [...themes];
+    let blocked = 0;
+    for (const file of files) {
+      if (!/\.css$/i.test(file.name)) {
+        importError = `${file.name} : seuls les fichiers .css sont acceptés.`;
+        continue;
+      }
+      if (file.size > CSS_BUDGET_BYTES) {
+        importError = `${file.name} dépasse le plafond de 256 Ko.`;
+        continue;
+      }
+      const css = await file.text();
+      const outcome = addTheme(next, { id: newThemeId(), name: themeName(file.name), enabled: true, css, updatedAt: Date.now() });
+      if (!outcome.ok) {
+        importError = `${file.name} : ${outcome.error}`;
+        continue;
+      }
+      blocked += sanitizeUserCss(css).issues.length;
+      next = outcome.themes;
+    }
+    const added = next.length - themes.length;
+    if (added > 0) {
+      await saveThemes(next);
+      importNotice = `${added} thème${added > 1 ? "s" : ""} importé${added > 1 ? "s" : ""}${
+        blocked > 0 ? ` : ${blocked} règle${blocked > 1 ? "s" : ""} bloquée${blocked > 1 ? "s" : ""} par la sécurité` : ""
+      }.`;
+    }
+  }
+
+  async function createTheme(): Promise<void> {
+    const outcome = addTheme(themes, {
+      id: newThemeId(),
+      name: `Mon thème ${themes.length + 1}`,
+      enabled: true,
+      css: ":root {\n  --rcord-brand: #8b5cf6;\n}\n",
+      updatedAt: Date.now(),
+    });
+    if (!outcome.ok) {
+      importError = outcome.error;
+      return;
+    }
+    await saveThemes(outcome.themes);
+    const created = outcome.themes[outcome.themes.length - 1];
+    openEditor(created);
+  }
+
+  function openEditor(theme: UserTheme): void {
+    flushEditor();
+    editingId = theme.id;
+    editorText = theme.css;
+    editorError = null;
+  }
+
+  function flushEditor(): void {
+    if (applyTimer !== null) {
+      clearTimeout(applyTimer);
+      applyTimer = null;
+    }
+    if (editingId === null) {
+      return;
+    }
+    const current = themes.find((theme) => theme.id === editingId);
+    if (current === undefined || current.css === editorText) {
+      return;
+    }
+    const outcome = replaceThemeCss(themes, editingId, editorText, Date.now());
+    if (outcome.ok) {
+      editorError = null;
+      void saveThemes(outcome.themes);
+    } else {
+      editorError = outcome.error;
+    }
+  }
+
+  function onEdit(): void {
+    if (applyTimer !== null) {
+      clearTimeout(applyTimer);
+    }
+    applyTimer = setTimeout(flushEditor, EDIT_APPLY_MS);
+  }
+
+  function closeEditor(): void {
+    flushEditor();
+    editingId = null;
+  }
+
+  function remove(theme: UserTheme): void {
+    if (editingId === theme.id) {
+      editingId = null;
+    }
+    void saveThemes(removeTheme(themes, theme.id));
+  }
+
+  async function pickWallpaper(event: Event): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0] ?? null;
+    input.value = "";
+    if (file === null) {
+      return;
+    }
+    wallpaperBusy = true;
+    wallpaperError = await storeWallpaper(file);
+    wallpaperBusy = false;
+  }
+</script>
+
+<div class="pane" data-testid="settings-panel-custom-css">
+  <section class="safety" class:on={$studio.safeMode} id="settings-anchor-safe-mode" data-testid="css-safety">
+    <div class="grow">
+      <strong>{$studio.safeMode ? "Mode sans échec actif" : "Personnalisation 100 % locale"}</strong>
+      <span>
+        {#if $studio.safeMode}
+          Tout le CSS personnalisé, la personnalisation guidée et l'image de fond sont désactivés. Vous pouvez corriger
+          ou supprimer un thème ci-dessous sans qu'il s'applique, puis réactiver.
+        {:else}
+          Rien de ce qui est réglé ici n'est envoyé au serveur ni visible par les autres. Aucun JavaScript n'est jamais
+          exécuté. En cas d'écran illisible : Ctrl+Maj+F12 ou le bouton « Mode sans échec » en bas à gauche.
+        {/if}
+      </span>
+    </div>
+    {#if $studio.safeMode}
+      <button type="button" class="button-primary" data-testid="safe-mode-resume" onclick={() => void resumeCustomCss()}>
+        Réactiver le CSS personnalisé
+      </button>
+    {:else}
+      <button type="button" class="button-secondary" data-testid="safe-mode-enter" onclick={() => enterSafeMode("settings")}>
+        Mode sans échec
+      </button>
+    {/if}
+  </section>
+  {#if $studio.loaded && !$studio.safeMode && !$studio.applied && (themes.some((theme) => theme.enabled) || guidedActive(guided))}
+    <p class="ui-alert danger" role="alert" data-testid="css-rejected">
+      Le navigateur a refusé le CSS compilé lors de la vérification finale : il n'est pas appliqué. Retirez la dernière
+      modification ou désactivez un thème.
+    </p>
+  {/if}
+
+  <fieldset class="ui-section" id="settings-anchor-guided">
+    <legend>Personnalisation guidée</legend>
+    <div class="colors">
+      {#each COLORS as color (color.key)}
+        <div class="color">
+          <label class="color-pick">
+            <input
+              type="color"
+              value={colorValue(color.key, color.fallback)}
+              data-testid={`guided-${color.key}`}
+              onchange={(event) => patchGuided({ [color.key]: (event.currentTarget as HTMLInputElement).value })}
+            />
+            <span>{color.label}</span>
+          </label>
+          <button
+            type="button"
+            class="button-ghost ui-compact"
+            disabled={guided[color.key] === null}
+            onclick={() => patchGuided({ [color.key]: null })}
+          >
+            Thème
+          </button>
+        </div>
+      {/each}
+    </div>
+    <label class="ui-form-label">
+      Police locale
+      <RcordSelect
+        testid="guided-font"
+        value={guided.font ?? ""}
+        options={[{ value: "", label: "Police du thème" }, ...FONTS.map((font) => ({ value: font, label: font }))]}
+        onchange={(value) => patchGuided({ font: value === "" ? null : value })}
+      />
+    </label>
+    <RcordSlider
+      label="Rayon des coins"
+      testid="guided-radius"
+      min={RADIUS_MIN}
+      max={RADIUS_MAX}
+      value={guided.radius ?? 8}
+      marks={[0, 4, 8, 12, 16, 20]}
+      format={(value) => `${value} px`}
+      onchange={(value) => patchGuided({ radius: value })}
+    />
+    <label class="ui-form-label">
+      Densité de l'interface
+      <RcordSelect
+        testid="guided-density"
+        value={guided.density}
+        options={DENSITIES}
+        onchange={(value) => patchGuided({ density: value })}
+      />
+    </label>
+    <RcordSlider
+      label="Opacité des cartes"
+      testid="guided-opacity"
+      min={40}
+      max={100}
+      step={5}
+      value={guided.cardOpacity}
+      format={(value) => `${value} %`}
+      onchange={(value) => patchGuided({ cardOpacity: value })}
+    />
+    <RcordSlider
+      label="Flou derrière les cartes"
+      testid="guided-blur"
+      min={0}
+      max={24}
+      value={guided.cardBlur}
+      format={(value) => `${value} px`}
+      onchange={(value) => patchGuided({ cardBlur: value })}
+    />
+    <div class="ui-actions">
+      <button type="button" class="button-ghost" data-testid="guided-reset" onclick={() => saveGuided({ ...DEFAULT_GUIDED, wallpaper: guided.wallpaper })}>
+        Réinitialiser la personnalisation guidée
+      </button>
+    </div>
+  </fieldset>
+
+  <fieldset class="ui-section" id="settings-anchor-wallpaper" disabled={wallpaperBusy}>
+    <legend>Image de fond</legend>
+    <div class="ui-actions">
+      <label class="button-primary file">
+        {wallpaperBusy ? "Enregistrement…" : "Choisir une image"}
+        <input type="file" accept="image/png,image/jpeg,image/webp" data-testid="wallpaper-input" onchange={(event) => void pickWallpaper(event)} />
+      </label>
+      {#if $studio.wallpaperName !== null}
+        <span class="ui-hint" data-testid="wallpaper-name">{$studio.wallpaperName}</span>
+        <button type="button" class="button-ghost" data-testid="wallpaper-remove" onclick={() => void dropWallpaper()}>Retirer</button>
+      {/if}
+    </div>
+    <p class="ui-hint">
+      PNG, JPEG ou WebP de {Math.round(WALLPAPER_MAX_BYTES / 1024 / 1024)} Mo au plus, gardée dans la base locale du
+      navigateur (IndexedDB). L'opacité des cartes règle aussi la transparence des fonds au-dessus de l'image.
+    </p>
+    {#if wallpaperError}
+      <p class="ui-alert warning" role="status" data-testid="wallpaper-error">{wallpaperError}</p>
+    {/if}
+  </fieldset>
+
+  <fieldset class="ui-section" id="settings-anchor-themes">
+    <legend>Thèmes CSS</legend>
+    <div class="budget">
+      <div class="ui-meter" role="progressbar" aria-label="Plafond du CSS personnalisé" aria-valuemin="0" aria-valuemax="100" aria-valuenow={usedPercent}>
+        <span style:width={`${usedPercent}%`}></span>
+      </div>
+      <span class="ui-hint" data-testid="css-budget">{Math.ceil(used / 1024)} Ko sur 256 Ko</span>
+    </div>
+    <div class="ui-actions">
+      <label class="button-primary file">
+        Importer des fichiers .css
+        <input type="file" accept=".css,text/css" multiple data-testid="css-import-input" onchange={(event) => void importFiles(event)} />
+      </label>
+      <button type="button" class="button-secondary" data-testid="css-new-theme" onclick={() => void createTheme()}>
+        Nouveau thème
+      </button>
+    </div>
+    {#if importNotice}
+      <p class="ui-alert success" role="status" data-testid="css-import-notice">{importNotice}</p>
+    {/if}
+    {#if importError}
+      <p class="ui-alert warning" role="status" data-testid="css-import-error">{importError}</p>
+    {/if}
+    {#if themes.length === 0}
+      <p class="ui-empty">Aucun thème importé.</p>
+    {:else}
+      <ul class="themes" data-testid="css-theme-list">
+        {#each themes as theme, index (theme.id)}
+          <li class="ui-row theme" class:editing={theme.id === editingId} data-testid="css-theme-item" data-theme-name={theme.name}>
+            <RcordSwitch
+              bare
+              label={`Activer ${theme.name}`}
+              checked={theme.enabled}
+              testid="css-theme-toggle"
+              onchange={(on) => void saveThemes(toggleTheme(themes, theme.id, on))}
+            />
+            <span class="grow">
+              <input
+                class="name"
+                type="text"
+                value={theme.name}
+                maxlength="64"
+                aria-label="Nom du thème"
+                onchange={(event) => void saveThemes(renameTheme(themes, theme.id, (event.currentTarget as HTMLInputElement).value))}
+              />
+              <span class="ui-hint">{Math.ceil(cssBytes(theme.css) / 1024)} Ko</span>
+            </span>
+            <button type="button" class="icon-text" aria-label="Monter" disabled={index === 0} onclick={() => void saveThemes(moveTheme(themes, theme.id, -1))}>↑</button>
+            <button type="button" class="icon-text" aria-label="Descendre" disabled={index === themes.length - 1} onclick={() => void saveThemes(moveTheme(themes, theme.id, 1))}>↓</button>
+            <button type="button" class="button-ghost ui-compact" data-testid="css-theme-edit" onclick={() => (theme.id === editingId ? closeEditor() : openEditor(theme))}>
+              {theme.id === editingId ? "Fermer" : "Éditer"}
+            </button>
+            <button type="button" class="button-ghost ui-compact" onclick={() => exportTheme(theme, themeFileName(theme.name))}>Exporter</button>
+            <button type="button" class="button-ghost ui-compact danger" onclick={() => remove(theme)}>Supprimer</button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    {#if editing !== null}
+      <div class="editor">
+        <label class="ui-form-label">
+          Édition en direct : {editing.name}
+          <textarea
+            class="code"
+            spellcheck="false"
+            autocapitalize="off"
+            rows="14"
+            bind:value={editorText}
+            oninput={onEdit}
+            data-testid="css-theme-editor"
+          ></textarea>
+        </label>
+        {#if editorError}
+          <p class="ui-alert danger" role="alert">{editorError}</p>
+        {/if}
+        {#if editorIssues.length > 0}
+          <ul class="issues" data-testid="css-issues" aria-live="polite">
+            {#each editorIssues.slice(0, 12) as issue, index (index)}
+              <li data-kind={issue.kind}>
+                <strong>Ligne {issue.line}</strong> — {issue.message}
+                {#if issue.excerpt !== ""}
+                  <code>{issue.excerpt}</code>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="ui-hint" data-testid="css-issues-none">Aucune règle bloquée : tout ce CSS s'applique.</p>
+        {/if}
+      </div>
+    {/if}
+    <p class="ui-hint">
+      Les thèmes surchargent les jetons --rcord-* (par exemple --rcord-bg-primary, --rcord-brand, --rcord-radius-md)
+      ou n'importe quel sélecteur. Sont bloqués : @import, url() hors images intégrées data: et fragments #, les
+      schémas javascript: et vbscript:, expression(), behavior, -moz-binding, les @font-face externes et les sélecteurs
+      visant des mots de passe, jetons ou codes. Plafond : 256 Ko pour tous les thèmes réunis.
+    </p>
+  </fieldset>
+</div>
+
+<style>
+  .pane {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    min-width: 0;
+  }
+  .safety {
+    display: flex;
+    align-items: center;
+    gap: var(--rcord-space-3);
+    padding: var(--rcord-space-3);
+    border: 1px solid var(--rcord-border-muted);
+    border-radius: var(--rcord-radius-lg);
+    background-color: var(--rcord-surface-inset);
+  }
+  .safety.on {
+    border-color: var(--rcord-warning);
+    background-color: var(--rcord-bg-warning-soft);
+  }
+  .grow {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-sm);
+  }
+  .grow strong {
+    color: var(--rcord-text-strong);
+    font-size: var(--rcord-font-size-base);
+  }
+  fieldset:disabled {
+    opacity: 0.6;
+  }
+  .colors {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: var(--rcord-space-2);
+  }
+  .color {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--rcord-space-2);
+    padding: 6px 8px;
+    border: 1px solid var(--rcord-border-subtle);
+    border-radius: var(--rcord-radius-md);
+    background-color: var(--rcord-surface-inset);
+  }
+  .color-pick {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--rcord-text-strong);
+    font-size: var(--rcord-font-size-md);
+    font-weight: var(--rcord-font-weight-medium);
+  }
+  .color-pick input {
+    width: 2rem;
+    height: 1.75rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .file {
+    position: relative;
+    overflow: hidden;
+  }
+  .file input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .file:focus-within {
+    outline: 2px solid var(--rcord-focus-ring);
+    outline-offset: 2px;
+  }
+  .budget {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .themes {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .theme.editing {
+    border-color: var(--rcord-brand);
+  }
+  .name {
+    min-width: 0;
+    padding: 2px 4px;
+    border: 1px solid transparent;
+    border-radius: var(--rcord-radius-sm);
+    background: transparent;
+    color: var(--rcord-text-strong);
+    font-size: var(--rcord-font-size-base);
+    font-weight: var(--rcord-font-weight-semibold);
+  }
+  .name:hover,
+  .name:focus-visible {
+    border-color: var(--rcord-border-muted);
+  }
+  .icon-text {
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border: 1px solid var(--rcord-border-muted);
+    border-radius: var(--rcord-radius-sm);
+    background-color: transparent;
+    color: var(--rcord-text-muted);
+    cursor: pointer;
+  }
+  .icon-text:disabled {
+    opacity: var(--rcord-state-disabled-opacity);
+    cursor: default;
+  }
+  .danger {
+    color: var(--rcord-text-danger);
+  }
+  .editor {
+    display: flex;
+    flex-direction: column;
+    gap: var(--rcord-space-2);
+  }
+  .code {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 14rem;
+    padding: 10px 12px;
+    border: 1px solid var(--rcord-border-muted);
+    border-radius: var(--rcord-radius-md);
+    background-color: var(--rcord-surface-inset);
+    color: var(--rcord-text-strong);
+    font-family: var(--rcord-font-mono);
+    font-size: var(--rcord-font-size-md);
+    line-height: 1.5;
+    resize: vertical;
+    tab-size: 2;
+  }
+  .code:focus-visible {
+    border-color: var(--rcord-brand);
+    outline: none;
+  }
+  .issues {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 8px 12px;
+    border: 1px solid var(--rcord-warning);
+    border-radius: var(--rcord-radius-md);
+    background-color: var(--rcord-bg-warning-soft);
+    color: var(--rcord-text-strong);
+    font-size: var(--rcord-font-size-sm);
+    list-style: none;
+  }
+  .issues code {
+    display: block;
+    margin-top: 2px;
+    color: var(--rcord-text-muted);
+    font-family: var(--rcord-font-mono);
+    overflow-wrap: anywhere;
+  }
+</style>

@@ -41,9 +41,9 @@ test("custom accent colours always keep readable text and buttons", () => {
     for (const surface of SURFACES) {
       const tokens = accentTokens(value, surface);
       assert.deepEqual(Object.keys(tokens), ACCENT_PROPERTIES);
-      assert.ok(contrast(rgb(tokens["--text-accent"]), surface) >= READABLE_CONTRAST, `${hexOf(value)} text`);
+      assert.ok(contrast(rgb(tokens["--rcord-text-accent"]), surface) >= READABLE_CONTRAST, `${hexOf(value)} text`);
       assert.ok(
-        contrast(rgb(tokens["--text-on-accent"]), rgb(tokens["--accent"])) >= READABLE_CONTRAST,
+        contrast(rgb(tokens["--rcord-text-on-accent"]), rgb(tokens["--rcord-accent"])) >= READABLE_CONTRAST,
         `${hexOf(value)} button`,
       );
     }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { display } from "../lib/displayPrefs";
   import { tick, untrack } from "svelte";
   import { absoluteUrl, animatedAvatarUrl, emojiUrl, getBaseUrl } from "../lib/api";
   import type { Attachment, Embed, Id, Poll, ReactionSummary } from "../lib/api";
@@ -602,6 +603,7 @@
       >{:else if node.kind === "code"}<code class="inline-code">{node.text}</code
       >{:else if node.kind === "link"}<a
         href={node.url}
+        data-rcord-sensitive={inviteCodeOf(node.url, null) === null ? undefined : "invite"}
         target="_blank"
         rel="noopener noreferrer nofollow"
         onclick={(event) => followLink(event, node.url)}>{node.text}</a
@@ -706,7 +708,7 @@
         >
           {authorName}
         </button>
-        <time>{formatTime(id)}</time>
+        <time>{formatTime(id, $display.chat.clock, $display.locale)}</time>
         {#if pinned}
           <span class="tag" title="Message épinglé"><Icon name="pin" size={12} />épinglé</span>
         {/if}

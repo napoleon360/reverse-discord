@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { GuildMenuAction } from "../lib/channelFilter";
+  import { display } from "../lib/displayPrefs";
   import type { IconName } from "../lib/icons";
   import Icon from "./Icon.svelte";
 
@@ -34,9 +35,9 @@
     if (canEvents) {
       first.push({ id: "create-event", label: "Créer un événement", icon: "clock" });
     }
-    const last: Entry[] = [
-      { id: "copy-id", label: copied ? "Identifiant copié" : "Copier l'identifiant du serveur", icon: "copy" },
-    ];
+    const last: Entry[] = $display.developer
+      ? [{ id: "copy-id", label: copied ? "Identifiant copié" : "Copier l'identifiant du serveur", icon: "copy" }]
+      : [];
     if (!owner) {
       last.push({
         id: "leave",

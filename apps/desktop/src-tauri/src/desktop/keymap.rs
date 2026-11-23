@@ -1,7 +1,7 @@
 use std::str::FromStr;
-use tauri_plugin_global_shortcut::{Code, Shortcut};
+use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyboardLayout, MapVirtualKeyExW, MAPVK_VSC_TO_VK,
+    GetKeyboardLayout, MapVirtualKeyExW, VkKeyScanExW, MAPVK_VSC_TO_VK,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
@@ -210,6 +210,56 @@ pub fn resolve_with(name: &str, translate: impl Fn(u32) -> u16) -> Result<Shortc
     Ok(Shortcut::new(None, code))
 }
 
+pub fn resolve_combo_with(
+    spec: &str,
+    translate: impl Fn(u32) -> u16,
+    character: impl Fn(char) -> u16,
+) -> Result<Shortcut, KeyProblem> {
+    let mut parts: Vec<&str> = spec.split('+').collect();
+    let key = parts
+        .pop()
+        .filter(|key| !key.is_empty())
+        .ok_or(KeyProblem::Unknown)?;
+    let mut modifiers = Modifiers::empty();
+    for part in parts {
+        modifiers |= match part {
+            "Ctrl" => Modifiers::CONTROL,
+            "Alt" => Modifiers::ALT,
+            "Shift" => Modifiers::SHIFT,
+            "Meta" => Modifiers::SUPER,
+            _ => return Err(KeyProblem::Unknown),
+        };
+    }
+    let mut letters = key.chars();
+    let code = match (letters.next(), letters.next()) {
+        (Some(single), None) if single.is_ascii_alphanumeric() => {
+            code_of_virtual_key(character(single.to_ascii_lowercase())).ok_or(KeyProblem::Layout)?
+        }
+        _ => resolve_with(key, translate)?.key,
+    };
+    Ok(Shortcut::new(
+        (!modifiers.is_empty()).then_some(modifiers),
+        code,
+    ))
+}
+
+fn layout_character_key(single: char) -> u16 {
+    let Ok(unit) = u16::try_from(u32::from(single)) else {
+        return 0;
+    };
+    unsafe {
+        let thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        let scanned = VkKeyScanExW(unit, GetKeyboardLayout(thread));
+        u16::try_from(scanned)
+            .map(|value| value & 0xFF)
+            .unwrap_or(0)
+    }
+}
+
+pub fn resolve_combo(spec: &str) -> Result<Shortcut, KeyProblem> {
+    resolve_combo_with(spec, layout_virtual_key, layout_character_key)
+}
+
 fn layout_virtual_key(scan: u32) -> u16 {
     unsafe {
         let thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
@@ -256,6 +306,64 @@ mod tests {
 
     fn key(code: Code) -> Result<Shortcut, KeyProblem> {
         Ok(Shortcut::new(None, code))
+    }
+
+    #[test]
+    fn combos_carry_their_modifiers_and_follow_the_layout() {
+        let us = |scan: u32| if scan == 0x32 { 0x4D } else { qwerty(scan) };
+        let letters = |single: char| u16::from(single.to_ascii_uppercase() as u8);
+        let french = |single: char| match single {
+            'a' => 0x41,
+            'm' => 0x4D,
+            '1' => 0x31,
+            _ => 0,
+        };
+        let shifted = Some(Modifiers::CONTROL | Modifiers::SHIFT);
+        assert_eq!(
+            resolve_combo_with("Ctrl+Shift+M", us, letters),
+            Ok(Shortcut::new(shifted, Code::KeyM))
+        );
+        assert_eq!(
+            resolve_combo_with("Ctrl+Shift+M", azerty, french),
+            Ok(Shortcut::new(shifted, Code::KeyM))
+        );
+        assert_eq!(
+            resolve_combo_with("Ctrl+Shift+KeyM", us, letters),
+            Ok(Shortcut::new(shifted, Code::KeyM))
+        );
+        assert_eq!(
+            resolve_combo_with("Ctrl+Shift+Semicolon", azerty, french),
+            Ok(Shortcut::new(shifted, Code::KeyM))
+        );
+        assert_eq!(
+            resolve_combo_with("Ctrl+1", azerty, french),
+            Ok(Shortcut::new(Some(Modifiers::CONTROL), Code::Digit1))
+        );
+        assert_eq!(
+            resolve_combo_with("Alt+F9", qwerty, letters),
+            Ok(Shortcut::new(Some(Modifiers::ALT), Code::F9))
+        );
+        assert_eq!(resolve_combo_with("F13", qwerty, letters), key(Code::F13));
+        assert_eq!(
+            resolve_combo_with("Ctrl+Q", azerty, french),
+            Err(KeyProblem::Layout)
+        );
+        assert_eq!(
+            resolve_combo_with("Hyper+KeyM", qwerty, letters),
+            Err(KeyProblem::Unknown)
+        );
+        assert_eq!(
+            resolve_combo_with("Ctrl+", qwerty, letters),
+            Err(KeyProblem::Unknown)
+        );
+        assert_eq!(
+            resolve_combo_with("Ctrl+Bogus", qwerty, letters),
+            Err(KeyProblem::Unknown)
+        );
+        assert_eq!(
+            resolve_combo_with("Ctrl+ContextMenu", qwerty, letters),
+            Err(KeyProblem::Unsupported)
+        );
     }
 
     #[test]

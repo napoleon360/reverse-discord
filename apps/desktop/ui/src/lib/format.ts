@@ -1,6 +1,8 @@
 import { absoluteUrl } from "./api";
 import type { Id, User } from "./api";
 import { safeHttpUrl } from "./markdown";
+import { displayNow } from "./displayPrefs";
+import type { ClockFormat, Locale } from "./displayPrefs";
 
 const RCORD_EPOCH_MS = 1_767_225_600_000n;
 const CODE_SEPARATORS = /[\s\u2010-\u2014\u2212-]+/g;
@@ -27,7 +29,15 @@ export function snowflakeDate(id: Id): Date | null {
   return new Date(Number(milliseconds));
 }
 
-export function formatTime(id: Id): string {
+export function localeTag(locale: Locale = displayNow().locale): string {
+  return locale === "en" ? "en-GB" : "fr-FR";
+}
+
+export function formatTime(
+  id: Id,
+  clock: ClockFormat = displayNow().chat.clock,
+  locale: Locale = displayNow().locale,
+): string {
   const date = snowflakeDate(id);
   if (date === null) {
     return "";
@@ -37,8 +47,9 @@ export function formatTime(id: Id): string {
     date.getFullYear() === today.getFullYear() &&
     date.getMonth() === today.getMonth() &&
     date.getDate() === today.getDate();
-  const time = date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-  return sameDay ? time : `${date.toLocaleDateString("fr-FR")} ${time}`;
+  const tag = localeTag(locale);
+  const time = date.toLocaleTimeString(tag, { hour: "2-digit", minute: "2-digit", hour12: clock === "12h" });
+  return sameDay ? time : `${date.toLocaleDateString(tag)} ${time}`;
 }
 
 export function displayName(user: User | null | undefined, fallbackId: Id | null = null): string {
@@ -110,7 +121,7 @@ export function formatDate(seconds: number | null | undefined): string {
   if (typeof seconds !== "number" || !Number.isFinite(seconds)) {
     return "";
   }
-  return new Date(seconds * 1000).toLocaleString("fr-FR");
+  return new Date(seconds * 1000).toLocaleString(localeTag());
 }
 
 export function formatDuration(totalSeconds: number): string {

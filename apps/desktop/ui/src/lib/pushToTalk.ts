@@ -93,7 +93,7 @@ function editable(target: EventTarget | null): boolean {
   if (target.isContentEditable) {
     return true;
   }
-  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
+  if (target instanceof HTMLTextAreaElement || target.getAttribute("role") === "combobox") {
     return true;
   }
   if (target instanceof HTMLInputElement) {
