@@ -333,3 +333,11 @@ Fenêtre Tauri séparée `voice-overlay` (déclarée dans `tauri.conf.json` avec
 3. Canal de contrôle : `OFFER` et `STATE` gagnent `whisper_targets` (facultatif, omis quand vide).
 4. Relais : le micro d’un émetteur qui chuchote n’est relayé qu’à ses cibles.
 5. Application de bureau : commandes Tauri `overlay_settings`, `set_overlay_enabled`, `set_overlay_locked`, `update_overlay_state`, `overlay_snapshot`, événement `rcord:overlay`, fenêtre `voice-overlay`.
+
+## Changements du jalon J25
+
+Aucun changement entre clients, serveur et SFU. Application de bureau seulement :
+
+1. `plan_shortcuts` reçoit `{ pushToTalk, toggleMute, toggleDeafen }` : `toggleMute` et `toggleDeafen` ne sont plus des booléens mais des combinaisons (`Ctrl+Shift+M` : une lettre ou un chiffre se résout par caractère dans la disposition active ; `Ctrl+Alt+F9`, `KeyM` : les autres touches par position) ou `null` ; la réponse rend `{ pushToTalk, toggleMute, toggleDeafen }` (message d’erreur ou `null`) ; `rcord:shortcut` porte aussi `toggle-deafen`. L’interface envoie `Ctrl+Shift+M` par défaut pour le micro, comme l’ancien raccourci fixe.
+2. `streaming_app_running` (booléen : OBS, Streamlabs, XSplit, Twitch Studio ou PRISM en cours, par un instantané des processus), appelée toutes les 15 s quand la détection du mode streamer est active.
+3. `desktop_prefs` et `set_close_to_tray` (`{ closeToTray }`, fichier `desktop.json` du dossier de configuration) : coupé, fermer la fenêtre principale quitte l’application.

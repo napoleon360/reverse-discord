@@ -50,7 +50,7 @@ Depuis J16, la barre utilisateur forme, avec le dock vocal quand vous êtes en a
 
 Cliquez sur votre nom dans la liste des membres pour ouvrir votre carte, puis « Modifier mon profil » : « Nom affiché » (32 caractères), « Statut personnalisé », « Bio », « Adresse de l’avatar », « Adresse de la bannière ». La bannière n’est qu’une adresse d’image saisie.
 
-L’avatar peut aussi être envoyé comme fichier : Paramètres utilisateur, section « Compte », « Choisir une image ». PNG, JPEG, GIF ou WebP de 8 Mio au plus, recadré au carré et réduit à 256 × 256 pixels ; « Retirer l’avatar » le supprime.
+L’avatar peut aussi être envoyé comme fichier : Paramètres utilisateur, section « Profils », « Choisir une image ». PNG, JPEG, GIF ou WebP de 8 Mio au plus, recadré au carré et réduit à 256 × 256 pixels ; « Retirer l’avatar » le supprime.
 
 **Carte d’un autre membre (J20).** La carte a trois onglets : « Profil », « Serveurs en commun » et « Amis en commun » (un clic sur un serveur l’ouvre, un clic sur un ami ouvre sa carte). Sous « Profil », le champ « Note » garde un mémo de 256 caractères au plus, visible de vous seul ; il s’enregistre quand vous quittez le champ et figure dans l’export de vos données.
 
@@ -64,9 +64,9 @@ Le rail de gauche liste vos serveurs ; une pilule à gauche de l’icône marque
 Depuis J16, l’en-tête de la colonne des salons est le nom du serveur suivi d’une flèche, avec à droite l’icône « Inviter sur le serveur ». Un clic sur le nom ouvre le menu du serveur, la flèche se retourne :
 
 - « Inviter sur le serveur », « Paramètres du serveur », et, avec « Gérer les salons », « Créer un salon » et « Créer une catégorie » ;
-- « Paramètres de notifications » (notifications du serveur, section 9) et « Paramètres de confidentialité » (section « Sécurité & Confidentialité » des paramètres utilisateur) ;
+- « Paramètres de notifications » (notifications du serveur, section 9) et « Paramètres de confidentialité » (section « Confidentialité & Messagerie » des paramètres utilisateur) ;
 - « Modifier le profil par serveur » et la case « Masquer les salons muets » : cochée, elle cache les salons texte mis en sourdine de ce serveur, sauf celui qui est ouvert et ceux qui portent une mention non lue ; le choix est gardé dans le navigateur, serveur par serveur ;
-- « Copier l’identifiant du serveur » et, en rouge, « Quitter le serveur » (un second clic confirme ; absent pour le propriétaire).
+- « Copier l’identifiant du serveur » (en mode développeur seulement, depuis J25) et, en rouge, « Quitter le serveur » (un second clic confirme ; absent pour le propriétaire).
 
 Les paramètres du serveur s’ouvrent en plein écran : à gauche les sections (« Vue d’ensemble », « Rôles », « Emojis », « Soundboard », « Invitations », « Bannissements », « Journal d’audit », « Signalements », « Mon profil de serveur », puis en rouge « Supprimer le serveur » ou, pour un membre, « Quitter le serveur »), à droite la section choisie, sous une barre qui porte son titre et un bouton rond de fermeture (Échap ferme aussi).
 
@@ -123,10 +123,10 @@ Un clic droit (ou un appui long sur un écran tactile, ou la touche Menu) ouvre 
 
 | Sur | Entrées |
 | --- | --- |
-| un membre (liste des membres, auteur d’un message, participant vocal) | « Profil », « Envoyer un message », « Appeler », le curseur « Volume de l’utilisateur » (0 à 200 %), « Rendre muet localement », « Changer le pseudo » (sur soi), puis selon vos droits « Muet serveur », « Sourdine serveur », « Déconnecter », « Exclure » (de 60 secondes à 1 semaine) ou « Lever l’exclusion », « Expulser », « Bannir », enfin « Copier l’identifiant » |
-| un salon ou une catégorie | « Marquer comme lu », « Inviter des gens », « Mettre en sourdine » (15 minutes à « Jusqu’à réactivation ») ou « Réactiver les notifications », « Modifier le salon », « Permissions », « Copier l’identifiant », « Supprimer le salon » |
-| un message | « Répondre », « Ajouter une réaction » (six emojis), « Modifier » (le vôtre), « Épingler » ou « Désépingler », « Enregistrer », « Copier le texte », « Copier le lien du message », « Sélectionner des messages », « Signaler », « Supprimer » |
-| un serveur (rail de gauche) | « Marquer comme lu » (tous les salons que vous voyez, en une fois), « Inviter sur le serveur », « Paramètres de notifications », « Paramètres du serveur », « Modifier le profil par serveur », « Copier l’identifiant », « Quitter le serveur » |
+| un membre (liste des membres, auteur d’un message, participant vocal) | « Profil », « Envoyer un message », « Appeler », le curseur « Volume de l’utilisateur » (0 à 200 %), « Rendre muet localement », « Changer le pseudo » (sur soi), puis selon vos droits « Muet serveur », « Sourdine serveur », « Déconnecter », « Exclure » (de 60 secondes à 1 semaine) ou « Lever l’exclusion », « Expulser », « Bannir », enfin « Copier l’identifiant » (mode développeur) |
+| un salon ou une catégorie | « Marquer comme lu », « Inviter des gens », « Mettre en sourdine » (15 minutes à « Jusqu’à réactivation ») ou « Réactiver les notifications », « Modifier le salon », « Permissions », « Copier l’identifiant » (mode développeur), « Supprimer le salon » |
+| un message | « Répondre », « Ajouter une réaction » (six emojis), « Modifier » (le vôtre), « Épingler » ou « Désépingler », « Enregistrer », « Copier le texte », « Copier le lien du message », « Copier l’identifiant » (mode développeur), « Sélectionner des messages », « Signaler », « Supprimer » |
+| un serveur (rail de gauche) | « Marquer comme lu » (tous les salons que vous voyez, en une fois), « Inviter sur le serveur », « Paramètres de notifications », « Paramètres du serveur », « Modifier le profil par serveur », « Copier l’identifiant » (mode développeur), « Quitter le serveur » |
 
 Chaque menu ne montre que ce que vous avez le droit de faire. « Rendre muet localement » et le volume ne concernent que votre appareil ; « Expulser » et « Bannir » depuis le menu n’enregistrent pas de motif (la carte de profil permet d’en donner un).
 
@@ -224,7 +224,7 @@ Le bouton « Boîte de réception », en haut à droite de l’en-tête (ou Ctrl
 
 Joignez des fichiers par le bouton « Joindre un fichier », par glisser-déposer sur la conversation (« Déposez les fichiers pour les joindre au message ») ou par collage. Chaque envoi affiche sa progression et peut être retiré avant l’envoi du message.
 
-- Taille : 10 Mio par fichier par défaut ; l’administrateur peut la régler de 1 Kio à 500 Mio, et fixer un quota d’espace par compte. La section « Compte » des paramètres utilisateur affiche l’espace utilisé et la taille maximale d’un fichier.
+- Taille : 10 Mio par fichier par défaut ; l’administrateur peut la régler de 1 Kio à 500 Mio, et fixer un quota d’espace par compte. La section « Mon compte » des paramètres utilisateur affiche l’espace utilisé et la taille maximale d’un fichier.
 - 10 fichiers au plus par message, 20 envois au plus en attente d’un message ; un envoi jamais rattaché à un message est supprimé au bout de 24 heures par défaut.
 - Le serveur reconnaît le type au contenu du fichier. Les images PNG, JPEG, WebP et GIF sont ré-encodées sans leurs métadonnées (orientation appliquée) et reçoivent une miniature cliquable ; un WebP animé perd son animation, un GIF la garde. Les fichiers audio et vidéo se lisent dans la conversation ; tout autre fichier, HEIC et AVIF compris, s’affiche comme une carte de téléchargement.
 - Les liens de fichiers sont signés et expirent (une à deux heures par défaut) ; l’interface en redemande un quand il a expiré.
@@ -237,7 +237,7 @@ Sous un message qui contient un lien `https://`, une carte affiche le nom du sit
 - **YouTube** : la carte porte la miniature de la vidéo et, au centre, deux boutons : « Lecture » remplace la miniature par le lecteur, sur place ; « Ouvrir dans un nouvel onglet » ouvre la vidéo sur YouTube. Tant que vous n’avez pas cliqué sur « Lecture », rien n’est demandé à YouTube ; après le clic, le lecteur vient de `youtube-nocookie.com`, qui voit alors votre adresse IP et l’adresse du serveur rcord (pas le salon ni le message).
 - **Miniature** : un clic l’ouvre dans la visionneuse ; « Ouvrir l’original » y mène à la page d’origine.
 - **Masquer** : au survol de la carte, le bouton « × » retire tous les aperçus du message, pour tout le monde. Il est proposé à l’auteur du message et, dans un serveur, à qui a la permission « Gérer les messages ».
-- **Ne plus les voir** : paramètres utilisateur, « Apparence », « Afficher les aperçus de liens et lecteurs intégrés ». Décochée, l’option retire toutes les cartes et tous les lecteurs sur cet appareil (le choix n’est pas partagé avec vos autres appareils).
+- **Ne plus les voir** : paramètres utilisateur, « Chat », « Afficher les aperçus de liens et lecteurs intégrés ». Décochée, l’option retire toutes les cartes et tous les lecteurs sur cet appareil (le choix n’est pas partagé avec vos autres appareils).
 - Un aperçu disparaît de lui-même quand son lien n’a plus été publié depuis 7 jours ; l’administrateur peut désactiver les aperçus pour toute l’instance.
 
 ## 8. Amis et messages privés
@@ -412,18 +412,18 @@ Quand la connexion au serveur se perd, une bannière l’annonce (« Connexion a
 
 ## 17. Sécurité et confidentialité
 
-Paramètres utilisateur, section « Sécurité & Confidentialité » :
+Paramètres utilisateur, sections « Appareils » (sessions actives), « Mon compte » (double authentification) et « Données & Confidentialité » (export) :
 
 - **Sessions actives** : appareil, « Adresse approximative » (réseau en `/24` ou `/48`, jamais l’adresse complète), date de connexion et dernière activité ; « Révoquer » une session, ou « Déconnecter toutes les autres sessions ». Le navigateur révoqué revient aussitôt à l’écran de connexion.
 - **Double authentification** : « Mot de passe actuel » puis « Configurer », scannez le QR code (dessiné dans la page, sans service extérieur) ou saisissez la « Clé de configuration » dans une application d’authentification TOTP, puis le « Code à 6 chiffres » et « Activer ». Les autres sessions sont fermées. Huit codes de secours s’affichent une seule fois : « Télécharger les codes ». Chacun sert une fois ; il n’existe pas de commande pour en régénérer : désactivez puis réactivez. « Désactiver » demande le mot de passe et un code. Si vous perdez à la fois l’application et les codes, l’administrateur peut réinitialiser votre mot de passe, ce qui désactive aussi la double authentification.
 - **Confidentialité** : « Exporter mes données (JSON) » télécharge `rcord-export-<identifiant>.json` : profil, compte, serveurs, relations, messages écrits non supprimés, liste des fichiers envoyés (sans les fichiers eux-mêmes), sessions et préférences. Aucun mot de passe, jeton ni secret n’y figure. Le bouton « Confidentialité & Données » du même encadré ouvre la page de confidentialité de l’instance : le texte écrit par son administrateur (ou, s’il n’en a pas écrit, un texte par défaut qui décrit ce que le serveur enregistre), les durées de conservation des messages, des fichiers et du journal d’audit (« illimitée » ou un nombre de jours), et des renvois vers l’export et la suppression du compte. La même page s’ouvre sans compte par le lien « Confidentialité & Données » de l’écran de connexion. Quand une durée de conservation est réglée, les messages ou fichiers plus anciens sont supprimés définitivement par le serveur, sans avertissement dans l’interface : ils ne sont plus là au prochain chargement.
 
-Paramètres utilisateur, section « Données et confidentialité » (J20) :
+Paramètres utilisateur, section « Confidentialité & Messagerie » (J20, renommée en J25) :
 
 - **Qui peut m’envoyer un message privé** : « Tout le monde », « Membres de mes serveurs et amis » (réglage d’origine) ou « Amis seulement ». Le réglage vaut pour les nouvelles conversations ; celles déjà ouvertes restent dans votre liste.
 - **Qui peut m’envoyer une demande d’ami** : « Tout le monde » (réglage d’origine), « Membres de mes serveurs » ou « Personne ». Avec « Personne », les demandes que vous envoyez restent acceptables.
 
-Section « Compte » :
+Section « Mon compte » :
 
 - **Mot de passe** : « Mot de passe actuel », « Nouveau mot de passe (8 à 128 caractères) », « Changer le mot de passe » ; vos autres sessions sont déconnectées.
 - **Supprimer le compte** : mot de passe, « Supprimer mon compte », puis « Oui, supprimer mon compte ». Votre profil est anonymisé, vos messages restent signés « Utilisateur supprimé », vos sessions, relations, appartenances aux serveurs, préférences, envois en attente et avatar sont effacés, vous quittez vos groupes privés (les conversations à deux restent), et votre nom est libéré. La suppression est refusée tant que vous possédez un serveur : transférez-le ou supprimez-le d’abord.
