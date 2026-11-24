@@ -21,6 +21,9 @@ type LinkedChannel = { kind: "channel" | "dm"; id: Id };
 
 const WORKLET_NAME = "rcord-replay-tap";
 const RESYNC_MS = 1000;
+const CONFIRM_GRACE_MS = 400;
+const RETRY_FLOOR_MS = 500;
+const RETRY_MAX_MS = 30_000;
 const SHARE_TEXT = "Replay vocal des 30 dernières secondes";
 
 class Recorder {
@@ -125,7 +128,10 @@ class Recorder {
 
 let recorder: Recorder | null = null;
 let opening: Promise<Recorder | null> | null = null;
-let asked: { channelId: Id; allowed: boolean } | null = null;
+let asking = false;
+let quietUntil = 0;
+let failures = 0;
+let recheck: ReturnType<typeof setTimeout> | null = null;
 let resync: ReturnType<typeof setInterval> | null = null;
 let lastConnection: VoiceConnection | null = null;
 
@@ -150,14 +156,42 @@ function stopRecording(): void {
   opening = null;
 }
 
-function askServer(channelId: Id, allowed: boolean): void {
-  if (asked !== null && asked.channelId === channelId && asked.allowed === allowed) {
+function later(delay: number): void {
+  if (recheck !== null) {
+    clearTimeout(recheck);
+  }
+  recheck = setTimeout(() => {
+    recheck = null;
+    syncReplay(lastConnection, get(app));
+  }, delay);
+}
+
+function askServer(allowed: boolean): void {
+  if (asking) {
     return;
   }
-  asked = { channelId, allowed };
-  void api.setVoiceStream({ allow_voice_replay: allowed }).catch(() => {
-    asked = null;
-  });
+  const wait = quietUntil - performance.now();
+  if (wait > 0) {
+    later(wait);
+    return;
+  }
+  asking = true;
+  void api
+    .setVoiceStream({ allow_voice_replay: allowed })
+    .then(
+      () => {
+        failures = 0;
+        quietUntil = performance.now() + CONFIRM_GRACE_MS;
+      },
+      () => {
+        failures += 1;
+        quietUntil = performance.now() + Math.min(RETRY_MAX_MS, RETRY_FLOOR_MS * 2 ** failures);
+      },
+    )
+    .finally(() => {
+      asking = false;
+      later(Math.max(0, quietUntil - performance.now()));
+    });
 }
 
 function hushedVoices(state: AppState, selfId: Id): Set<Id> {
@@ -184,7 +218,8 @@ export function syncReplay(connection: VoiceConnection | null, state: AppState):
   const voice = state.voice;
   const channelId = voice.connected ? voice.channelId : null;
   if (channelId === null || selfId === null) {
-    asked = null;
+    failures = 0;
+    quietUntil = 0;
     stopRecording();
     return;
   }
@@ -192,9 +227,7 @@ export function syncReplay(connection: VoiceConnection | null, state: AppState):
   const own = state.voiceStates[selfId];
   const granted = own?.channelId === channelId && own.allowReplay === true;
   if (wanted !== granted) {
-    askServer(channelId, wanted);
-  } else {
-    asked = { channelId, allowed: granted };
+    askServer(wanted);
   }
   const live = wanted && granted && connection !== null && state.gatewayStatus === "online";
   if (!live || connection === null) {
