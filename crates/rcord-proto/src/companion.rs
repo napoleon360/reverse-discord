@@ -1,7 +1,6 @@
 use crate::patch::nullable;
 use serde::{Deserialize, Serialize};
 
-pub const ECHO_NAME: &str = "Echo";
 pub const ASK_QUESTION_MAX_CHARS: usize = 1000;
 pub const ASK_ANSWER_MAX_CHARS: usize = 2000;
 pub const ASK_PER_MINUTE: u32 = 5;
@@ -9,7 +8,6 @@ pub const ASK_TIMEOUT_SECS: u64 = 15;
 pub const ASK_RESPONSE_MAX_BYTES: usize = 64 * 1024;
 pub const COMPANION_MODEL_MAX_CHARS: usize = 64;
 pub const COMPANION_ENDPOINT_MAX_CHARS: usize = 300;
-pub const ASK_UPSTREAM_FAILED: &str = "the local AI engine did not answer";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompanionStatus {

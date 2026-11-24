@@ -17,7 +17,7 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
-const NOTICE_LIMIT: u32 = 20;
+const LOGIN_NOTICE_LIMIT: u32 = 20;
 const NOTICE_WINDOW: Duration = Duration::from_secs(3_600);
 const INLINE_MAX_CHARS: usize = 160;
 
@@ -243,11 +243,13 @@ async fn deliver_notice(state: &AppState, user_id: UserId, notice: Notice) -> Ap
     if user_id == system_id {
         return Ok(());
     }
-    if !state.rate_limiter.allow(
-        &format!("system-notice:{user_id}"),
-        NOTICE_LIMIT,
-        NOTICE_WINDOW,
-    ) {
+    let throttled = matches!(notice, Notice::NewLogin { .. })
+        && !state.rate_limiter.allow(
+            &format!("system-login-notice:{user_id}"),
+            LOGIN_NOTICE_LIMIT,
+            NOTICE_WINDOW,
+        );
+    if throttled {
         return Ok(());
     }
     let kind = notice.kind();

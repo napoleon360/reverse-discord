@@ -7027,12 +7027,32 @@ async function openDm(channel: DmChannel): Promise<void> {
 }
 
 export async function openDirectMessage(userId: Id): Promise<boolean> {
-  const outcome = await run(async () => {
+  try {
     const channel = await api.openDm([userId]);
     await openDm(channel);
     return true;
-  });
-  return outcome === true;
+  } catch (failure) {
+    if (sessionExpired(failure)) {
+      return false;
+    }
+    const state = get(app);
+    const place =
+      state.mode === "guild"
+        ? state.activeChannelId === null
+          ? null
+          : { kind: "channel" as const, id: state.activeChannelId }
+        : state.activeDmId === null
+          ? null
+          : { kind: "dm" as const, id: state.activeDmId };
+    if (place !== null && failure instanceof api.ApiError && failure.status === 403) {
+      void import("./echoRun")
+        .then((echo) => echo.explainDmRefusal(place.kind, place.id, userId, failure))
+        .catch(() => app.update((current) => ({ ...current, error: describe(failure) })));
+    } else {
+      app.update((current) => ({ ...current, error: describe(failure) }));
+    }
+    return false;
+  }
 }
 
 export async function createGroupDm(userIds: Id[], name: string): Promise<boolean> {

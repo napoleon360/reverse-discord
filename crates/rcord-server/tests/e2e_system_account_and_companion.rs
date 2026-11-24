@@ -530,6 +530,34 @@ async fn security_alerts_reach_a_read_only_official_conversation() {
     assert!(content.contains("Nouvelle connexion"), "{content}");
     assert!(content.contains("J33Browser/1.0"), "{content}");
     assert!(!content.contains("<b>"), "{content}");
+    for _ in 0..21 {
+        let (status, _) = server.login("bob_j33", PASSWORD, "j33-cli").await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (_, notices) = server.official_dm(&bob, "security", 20).await;
+    let logins = notices
+        .iter()
+        .filter(|notice| {
+            notice["content"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Nouvelle connexion")
+        })
+        .count();
+    assert_eq!(logins, 20, "login notices are capped at 20 per hour");
+    let (status, changed) = server
+        .post(
+            "/auth/password",
+            &bob,
+            json!({ "current_password": PASSWORD, "new_password": "j33 bob brand new password" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    let (_, notices) = server.official_dm(&bob, "security", 21).await;
+    assert!(notices.iter().any(|notice| notice["content"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("Mot de passe modifié")));
 
     let (status, refused) = server
         .post(

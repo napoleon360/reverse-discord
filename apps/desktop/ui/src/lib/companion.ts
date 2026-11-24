@@ -1,11 +1,6 @@
 export type EchoTone = "info" | "warning" | "security" | "diagnostic" | "success";
 
-export type EchoActionKind =
-  | "open-privacy"
-  | "open-sessions"
-  | "open-notifications"
-  | "open-blocked"
-  | "copy-report";
+export type EchoActionKind = "open-privacy" | "open-sessions" | "open-blocked" | "copy-report";
 
 export type EchoAction = { kind: EchoActionKind; label: string };
 

@@ -91,8 +91,6 @@ export function runAction(kind: string): void {
     uiIntent.set({ kind: "account", section: "privacy" });
   } else if (kind === "open-sessions") {
     uiIntent.set({ kind: "account", section: "devices" });
-  } else if (kind === "open-notifications") {
-    uiIntent.set({ kind: "account", section: "notifications" });
   }
 }
 
@@ -344,6 +342,10 @@ export async function runEcho(context: EchoContext, content: string): Promise<Ec
   const ready = (await serverStatus())?.ask_enabled === true;
   const parsed = parseEchoCommand(content, ready);
   if (parsed === null) {
+    if (!ready && parseEchoCommand(content, true)?.name === "ask") {
+      pushEcho(context.key, draft("info", "IA locale non activée", "L'administration de cette instance n'a pas branché d'IA locale : /ask n'est pas disponible et votre question n'a été envoyée nulle part.", { command: "ask" }));
+      return { kind: "handled" };
+    }
     return { kind: "none" };
   }
   const { name, args } = parsed;
@@ -393,6 +395,23 @@ export async function runEcho(context: EchoContext, content: string): Promise<Ec
       return text.ok ? { kind: "send", content: text.content } : { kind: "error", message: text.error };
     }
   }
+}
+
+export function explainDmRefusal(kind: "channel" | "dm", id: Id, userId: Id, failure: unknown): void {
+  const state = get(app);
+  const error = failure instanceof ApiError ? failure : null;
+  const peer = findUser(state, userId);
+  pushEcho(echoKey(kind, id), failureCard({
+    status: error?.status ?? 403,
+    code: error?.code ?? null,
+    message: error?.message ?? "",
+    retryAfter: null,
+    place: "dm",
+    blockedByMe: state.relationships.some((entry) => entry.user.id === userId && entry.kind === "blocked"),
+    peerName: displayName(peer, userId),
+    maxFileBytes: null,
+    now: Date.now(),
+  }));
 }
 
 export function explainFailure(kind: "channel" | "dm", id: Id, failure: unknown): void {
