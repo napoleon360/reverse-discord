@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { nativeRequest, readSources } from "./screenPicker";
+import { LEGACY_CAPTURE_KEY, nativeRequest, readLegacyCapture, readSources } from "./screenPicker";
 import type { CaptureSources, ShareChoice, SourceRef } from "./screenPicker";
 
 export type NativeAudioMode = "application" | "system_without_rcord" | "system";
@@ -13,20 +13,53 @@ export type CaptureTicket = {
   width: number;
   height: number;
   fps: number;
+  credits: number;
+  sharedSlots: number;
   audio: NativeAudio | null;
 };
+
+export type StageReport = { count: number; mean_ms: number; max_ms: number };
+
+export type NativeCaptureReport = {
+  backend: string;
+  width: number;
+  height: number;
+  fps: number;
+  elapsed_ms: number;
+  fresh: number;
+  repeated: number;
+  sent: number;
+  superseded: number;
+  sent_fps: number;
+  acquire: StageReport;
+  convert: StageReport;
+  send: StageReport;
+  interval: StageReport;
+};
+
+export type PageCaptureStats = {
+  received: number;
+  written: number;
+  skipped: number;
+  decode: StageReport;
+  arrival: StageReport;
+  receivedFps: number;
+};
+
+export type NativeShareStats = { native: NativeCaptureReport | null; page: PageCaptureStats };
 
 export type NativeShare = {
   stream: MediaStream;
   ticket: CaptureTicket;
   retarget: (choice: ShareChoice) => Promise<boolean>;
+  stats: () => Promise<NativeShareStats>;
   stop: () => Promise<void>;
 };
 
 type VideoSink = {
   track: MediaStreamTrack;
   ready: () => boolean;
-  push: (frame: VideoFrame) => void;
+  push: (frame: VideoFrame, settled: () => void) => void;
   close: () => void;
 };
 
@@ -36,16 +69,39 @@ type AudioSink = {
   close: () => void;
 };
 
+type SharedBufferEvent = Event & { getBuffer: () => ArrayBuffer; additionalData: unknown };
+
+type WebViewBridge = {
+  addEventListener: (type: "sharedbufferreceived", listener: (event: SharedBufferEvent) => void) => void;
+  releaseBuffer?: (buffer: ArrayBuffer) => void;
+};
+
 type TrackGenerator = MediaStreamTrack & { writable: WritableStream<VideoFrame> };
 
 type TrackGeneratorConstructor = new (init: { kind: "video" }) => TrackGenerator;
 
+type Meter = { count: number; total: number; max: number };
+
+type PageMeters = {
+  received: number;
+  written: number;
+  skipped: number;
+  decode: Meter;
+  arrival: Meter;
+  first: number | null;
+  last: number | null;
+};
+
 const HEADER_BYTES = 16;
 const VIDEO_KIND = 1;
 const AUDIO_KIND = 2;
+const SHARED_VIDEO_KIND = 3;
 const I420_FORMAT = 1;
 const FIRST_FRAME_MS = 8000;
 const WRITE_BACKLOG = 2;
+const CREDIT = "1";
+const sharedSlots = new Map<number, Map<number, ArrayBuffer>>();
+let listening = false;
 const WORKLET_NAME = "rcord-native-capture";
 const COLOR_SPACE: VideoColorSpaceInit = { primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false };
 
@@ -55,6 +111,80 @@ export async function listCaptureSources(): Promise<CaptureSources> {
 
 export function stopNativeCapture(): Promise<boolean> {
   return invoke<boolean>("stop_native_capture").catch(() => false);
+}
+
+export function legacyCaptureEnabled(): boolean {
+  try {
+    return readLegacyCapture(localStorage.getItem(LEGACY_CAPTURE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+function webviewBridge(): WebViewBridge | null {
+  const bridge = (globalThis as { chrome?: { webview?: WebViewBridge } }).chrome?.webview;
+  return bridge !== undefined && typeof bridge.addEventListener === "function" ? bridge : null;
+}
+
+function listenForSharedSlots(): void {
+  const bridge = webviewBridge();
+  if (bridge === null || listening) {
+    return;
+  }
+  listening = true;
+  bridge.addEventListener("sharedbufferreceived", (event) => {
+    const note = typeof event.additionalData === "object" && event.additionalData !== null ? (event.additionalData as Record<string, unknown>) : {};
+    const tag = note.rcord_capture;
+    const slot = note.slot;
+    if (typeof tag !== "number" || typeof slot !== "number") {
+      return;
+    }
+    const slots = sharedSlots.get(tag) ?? new Map<number, ArrayBuffer>();
+    slots.set(slot, event.getBuffer());
+    sharedSlots.set(tag, slots);
+  });
+}
+
+function releaseSharedSlots(tag: number): void {
+  const slots = sharedSlots.get(tag);
+  sharedSlots.delete(tag);
+  const bridge = webviewBridge();
+  if (slots === undefined || bridge === null || typeof bridge.releaseBuffer !== "function") {
+    return;
+  }
+  for (const buffer of slots.values()) {
+    try {
+      bridge.releaseBuffer(buffer);
+    } catch {
+      continue;
+    }
+  }
+}
+
+function meter(): Meter {
+  return { count: 0, total: 0, max: 0 };
+}
+
+function record(target: Meter, value: number): void {
+  target.count += 1;
+  target.total += value;
+  target.max = Math.max(target.max, value);
+}
+
+function reportOf(source: Meter): StageReport {
+  return { count: source.count, mean_ms: source.count === 0 ? 0 : source.total / source.count, max_ms: source.max };
+}
+
+function pageStats(meters: PageMeters): PageCaptureStats {
+  const span = meters.first === null || meters.last === null ? 0 : meters.last - meters.first;
+  return {
+    received: meters.received,
+    written: meters.written,
+    skipped: meters.skipped,
+    decode: reportOf(meters.decode),
+    arrival: reportOf(meters.arrival),
+    receivedFps: span > 0 ? ((meters.received - 1) * 1000) / span : 0,
+  };
 }
 
 function readTicket(value: unknown): CaptureTicket {
@@ -69,6 +199,8 @@ function readTicket(value: unknown): CaptureTicket {
     width: count(record.width),
     height: count(record.height),
     fps: count(record.fps),
+    credits: Math.max(1, count(record.credits)),
+    sharedSlots: count(record.shared_slots),
     audio:
       audio === null || count(audio.sample_rate) <= 0
         ? null
@@ -95,15 +227,17 @@ function generatorSink(): VideoSink | null {
   return {
     track: generator,
     ready: () => pending < WRITE_BACKLOG,
-    push: (frame) => {
+    push: (frame, settled) => {
       pending += 1;
       writer.write(frame).then(
         () => {
           pending -= 1;
+          settled();
         },
         () => {
           pending -= 1;
           frame.close();
+          settled();
         },
       );
     },
@@ -126,13 +260,14 @@ function canvasSink(fps: number): VideoSink {
   return {
     track,
     ready: () => true,
-    push: (frame) => {
+    push: (frame, settled) => {
       if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
         canvas.width = frame.displayWidth;
         canvas.height = frame.displayHeight;
       }
       context.drawImage(frame, 0, 0);
       frame.close();
+      settled();
     },
     close: () => track.stop(),
   };
@@ -175,41 +310,93 @@ async function audioSink(format: NativeAudio): Promise<AudioSink | null> {
   }
 }
 
-function route(data: ArrayBuffer, video: VideoSink, audio: AudioSink | null): boolean {
+function i420Frame(data: ArrayBuffer, width: number, height: number, timestamp: number, transfer: boolean): VideoFrame {
+  const luma = width * height;
+  const init: VideoFrameBufferInit & { transfer?: ArrayBuffer[] } = {
+    format: "I420",
+    codedWidth: width,
+    codedHeight: height,
+    timestamp,
+    colorSpace: COLOR_SPACE,
+    layout: [
+      { offset: HEADER_BYTES, stride: width },
+      { offset: HEADER_BYTES + luma, stride: width / 2 },
+      { offset: HEADER_BYTES + luma + luma / 4, stride: width / 2 },
+    ],
+  };
+  if (transfer) {
+    init.transfer = [data];
+  }
+  return new VideoFrame(data, init);
+}
+
+type Receiver = {
+  video: VideoSink;
+  audio: AudioSink | null;
+  meters: PageMeters;
+  slots: () => Map<number, ArrayBuffer> | undefined;
+  credit: (token?: string) => void;
+};
+
+function route(data: ArrayBuffer, receiver: Receiver): boolean {
   if (data.byteLength < HEADER_BYTES) {
     return false;
   }
   const view = new DataView(data);
   const kind = view.getUint8(0);
   if (kind === AUDIO_KIND) {
-    if (audio !== null && (data.byteLength - HEADER_BYTES) % 8 === 0) {
-      audio.push(data);
+    if (receiver.audio !== null && (data.byteLength - HEADER_BYTES) % 8 === 0) {
+      receiver.audio.push(data);
     }
     return false;
   }
-  if (kind !== VIDEO_KIND || view.getUint8(1) !== I420_FORMAT) {
+  if (kind !== VIDEO_KIND && kind !== SHARED_VIDEO_KIND) {
     return false;
   }
+  const { meters } = receiver;
   const width = view.getUint16(2, true);
   const height = view.getUint16(4, true);
-  if (width === 0 || height === 0 || data.byteLength !== HEADER_BYTES + (width * height * 3) / 2) {
+  const needed = HEADER_BYTES + (width * height * 3) / 2;
+  const shared = kind === SHARED_VIDEO_KIND;
+  const slot = view.getUint16(6, true);
+  const token = shared ? `s${slot}` : CREDIT;
+  const source = shared ? receiver.slots()?.get(slot) : data;
+  const valid =
+    view.getUint8(1) === I420_FORMAT &&
+    width > 0 &&
+    height > 0 &&
+    source !== undefined &&
+    (shared ? source.byteLength >= needed && data.byteLength === HEADER_BYTES : data.byteLength === needed);
+  if (!valid || source === undefined) {
+    receiver.credit(token);
     return false;
   }
-  if (!video.ready()) {
+  const now = performance.now();
+  if (meters.last !== null) {
+    record(meters.arrival, now - meters.last);
+  }
+  meters.first ??= now;
+  meters.last = now;
+  meters.received += 1;
+  if (!receiver.video.ready()) {
+    meters.skipped += 1;
+    receiver.credit(token);
     return true;
   }
-  const frame = new VideoFrame(new Uint8Array(data, HEADER_BYTES), {
-    format: "I420",
-    codedWidth: width,
-    codedHeight: height,
-    timestamp: Number(view.getBigUint64(8, true)),
-    colorSpace: COLOR_SPACE,
-  });
-  video.push(frame);
+  const timestamp = Number(view.getBigUint64(8, true));
+  const frame = i420Frame(source, width, height, timestamp, !shared);
+  record(meters.decode, performance.now() - now);
+  meters.written += 1;
+  if (shared) {
+    receiver.credit(token);
+    receiver.video.push(frame, () => undefined);
+  } else {
+    receiver.video.push(frame, () => receiver.credit(token));
+  }
   return true;
 }
 
-function firstFrame(socket: WebSocket, video: VideoSink, audio: AudioSink | null): Promise<void> {
+function firstFrame(socket: WebSocket, receiver: Receiver): Promise<void> {
   return new Promise((resolve, reject) => {
     const timer = window.setTimeout(() => reject(new Error("Aucune image reçue de la capture native")), FIRST_FRAME_MS);
     const fail = () => {
@@ -219,9 +406,9 @@ function firstFrame(socket: WebSocket, video: VideoSink, audio: AudioSink | null
     socket.onerror = fail;
     socket.onclose = fail;
     socket.onmessage = (event: MessageEvent<ArrayBuffer>) => {
-      if (route(event.data, video, audio)) {
+      if (route(event.data, receiver)) {
         window.clearTimeout(timer);
-        socket.onmessage = (next: MessageEvent<ArrayBuffer>) => void route(next.data, video, audio);
+        socket.onmessage = (next: MessageEvent<ArrayBuffer>) => void route(next.data, receiver);
         resolve();
       }
     };
@@ -233,11 +420,21 @@ export async function startNativeShare(
   source: SourceRef,
   onended: () => void,
 ): Promise<NativeShare> {
-  const ticket = readTicket(await invoke("start_native_capture", nativeRequest(choice, source)));
+  listenForSharedSlots();
+  const ticket = readTicket(await invoke("start_native_capture", nativeRequest(choice, source, legacyCaptureEnabled())));
   let socket: WebSocket | null = null;
   let video: VideoSink | null = null;
   let audio: AudioSink | null = null;
   let finished = false;
+  const meters: PageMeters = {
+    received: 0,
+    written: 0,
+    skipped: 0,
+    decode: meter(),
+    arrival: meter(),
+    first: null,
+    last: null,
+  };
   const finish = async (remote: boolean): Promise<void> => {
     if (finished) {
       return;
@@ -252,6 +449,7 @@ export async function startNativeShare(
     video?.close();
     audio?.close();
     await stopNativeCapture();
+    releaseSharedSlots(ticket.port);
     if (remote) {
       onended();
     }
@@ -264,7 +462,12 @@ export async function startNativeShare(
     const opened = new WebSocket(`ws://127.0.0.1:${ticket.port}${ticket.path}?token=${encodeURIComponent(ticket.token)}`);
     opened.binaryType = "arraybuffer";
     socket = opened;
-    await firstFrame(opened, video, audio);
+    const credit = (token: string = CREDIT): void => {
+      if (opened.readyState === WebSocket.OPEN) {
+        opened.send(token);
+      }
+    };
+    await firstFrame(opened, { video, audio, meters, credit, slots: () => sharedSlots.get(ticket.port) });
     opened.onerror = null;
     opened.onclose = () => void finish(true);
   } catch (failure) {
@@ -284,6 +487,10 @@ export async function startNativeShare(
       invoke<boolean>("configure_native_capture", { width: next.width, height: next.height, fps: next.fps }).catch(
         () => false,
       ),
+    stats: async () => ({
+      native: await invoke<NativeCaptureReport | null>("native_capture_stats").catch(() => null),
+      page: pageStats(meters),
+    }),
     stop: () => finish(false),
   };
 }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Id, StreamQuality, VideoSource } from "../lib/api";
+  import type { Id, VideoSource } from "../lib/api";
   import { accentColor, avatarSource, compareIds, displayName, initials } from "../lib/format";
   import {
     app,
@@ -7,29 +7,16 @@
     endCamera,
     endScreenShare,
     findUser,
-    focusStream,
     inDmCall,
     ringDmCall,
-    setStreamQuality,
-    setStreamVolumeOf,
-    stopWatching,
     streamKey,
-    streamStats,
   } from "../lib/store";
-  import type { VoicePresence, WatchedStream } from "../lib/store";
-  import {
-    relayedVideo,
-    showStream,
-    stageLayout,
-    stageOffers,
-    stageOpen,
-    toggleStage,
-  } from "../lib/voiceDock";
+  import type { VoicePresence } from "../lib/store";
+  import { showStream, stageLayout, stageOffers, stageOpen, toggleStage } from "../lib/voiceDock";
   import type { StageOffer } from "../lib/voiceDock";
-  import type { VideoStats } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
   import VoiceDock from "./VoiceDock.svelte";
-  import RcordSelect from "./RcordSelect.svelte";
+  import VoiceStage from "./VoiceStage.svelte";
 
   type Props = { call?: Id | null };
 
@@ -37,35 +24,11 @@
 
   let { call = null }: Props = $props();
 
-  const QUALITIES: StreamQuality[] = ["auto", "720p60", "1440p60"];
-  const QUALITY_LABELS: Record<StreamQuality, string> = {
-    auto: "Auto",
-    "720p30": "720p",
-    "720p60": "720p",
-    "1080p30": "Pleine qualité",
-    "1080p60": "Pleine qualité",
-    "1440p60": "Pleine qualité",
-  };
-  const SOURCE_LABELS: Record<VideoSource, string> = { screen: "écran", camera: "caméra" };
-  const RELAY_NOTE = "Ce flux passe par le serveur : une seule qualité est disponible";
-  const CONTROLS_IDLE_MS = 3000;
-  const TOUCH_QUERY = "(hover: none)";
-
-  let stats = $state<Record<string, VideoStats | null>>({});
-  let idleTiles = $state<Record<string, boolean>>({});
-
   const inCall = $derived(call !== null && inDmCall($app, call));
   const shown = $derived(
     inCall || (call === null && !($app.voice.connected && $app.voice.guildId === null)),
   );
   const watchedCount = $derived(shown ? $app.watching.length : 0);
-  const focusedKey = $derived.by((): string | null => {
-    const keys = $app.watching.map((entry) => streamKey(entry.userId, entry.source));
-    if ($app.focusedStream !== null && keys.includes($app.focusedStream)) {
-      return $app.focusedStream;
-    }
-    return keys[0] ?? null;
-  });
   const offers = $derived(shown ? stageOffers($app) : []);
   const pending = $derived(offers.filter((offer) => !offer.watched));
   const broadcasting = $derived(
@@ -136,120 +99,6 @@
     return offer.source === "screen" ? "partage son écran" : "a allumé sa caméra";
   }
 
-  function play(node: HTMLVideoElement, stream: MediaStream | null) {
-    const attach = (next: MediaStream | null): void => {
-      if (node.srcObject !== next) {
-        node.srcObject = next;
-      }
-      if (next !== null) {
-        void node.play().catch(() => undefined);
-      }
-    };
-    const enlarge = (): void => {
-      void node.requestFullscreen().catch(() => undefined);
-    };
-    attach(stream);
-    node.addEventListener("dblclick", enlarge);
-    return {
-      update: attach,
-      destroy: () => {
-        node.removeEventListener("dblclick", enlarge);
-        node.srcObject = null;
-      },
-    };
-  }
-
-  function markIdle(key: string, value: boolean): void {
-    if ((idleTiles[key] ?? false) !== value) {
-      idleTiles = { ...idleTiles, [key]: value };
-    }
-  }
-
-  function idleControls(node: HTMLElement, key: string) {
-    const touch = window.matchMedia(TOUCH_QUERY);
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const halt = (): void => {
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-    };
-    const wake = (): void => {
-      halt();
-      markIdle(key, false);
-      if (touch.matches) {
-        timer = setTimeout(() => {
-          timer = null;
-          markIdle(key, true);
-        }, CONTROLS_IDLE_MS);
-      }
-    };
-    const events = ["pointerdown", "focusin", "keydown"] as const;
-    for (const name of events) {
-      node.addEventListener(name, wake);
-    }
-    touch.addEventListener("change", wake);
-    wake();
-    return {
-      destroy: () => {
-        halt();
-        for (const name of events) {
-          node.removeEventListener(name, wake);
-        }
-        touch.removeEventListener("change", wake);
-      },
-    };
-  }
-
-  function describe(stat: VideoStats | null): string {
-    if (stat === null || stat.width === null || stat.height === null) {
-      return "Connexion au flux…";
-    }
-    const fps = stat.fps === null ? "—" : `${Math.round(stat.fps)} i/s`;
-    const kbps = stat.kbps === null ? "—" : `${stat.kbps} kbit/s`;
-    return `${stat.width}×${stat.height} · ${fps} · ${kbps}`;
-  }
-
-  function pickQuality(entry: WatchedStream, value: StreamQuality): void {
-    setStreamQuality(entry.userId, entry.source, QUALITIES.includes(value) ? value : "auto");
-  }
-
-  function streamVolume(userId: Id): number {
-    return $app.streamVolumes[userId] ?? 100;
-  }
-
-  function pickVolume(entry: WatchedStream, event: Event): void {
-    setStreamVolumeOf(entry.userId, Number((event.currentTarget as HTMLInputElement).value));
-  }
-
-  function enlarge(entry: WatchedStream): void {
-    focusStream(entry.userId, entry.source);
-    stageLayout.set("focus");
-  }
-
-  async function fullscreen(event: MouseEvent): Promise<void> {
-    const tile = (event.currentTarget as HTMLElement).closest(".tile");
-    const target = tile?.querySelector("video") ?? null;
-    if (target !== null && typeof target.requestFullscreen === "function") {
-      await target.requestFullscreen().catch(() => undefined);
-    }
-  }
-
-  $effect(() => {
-    if (watchedCount === 0 || !$stageOpen) {
-      stats = {};
-      return;
-    }
-    const timer = setInterval(() => {
-      for (const entry of $app.watching) {
-        const key = streamKey(entry.userId, entry.source);
-        void streamStats(entry.userId, entry.source).then((value) => {
-          stats = { ...stats, [key]: value };
-        });
-      }
-    }, 1000);
-    return () => clearInterval(timer);
-  });
 </script>
 
 {#snippet face(userId: Id)}
@@ -429,97 +278,7 @@
     {/if}
 
     {#if watchedCount > 0}
-      <div class="tiles" class:solo={watchedCount === 1}>
-        {#each $app.watching as entry (streamKey(entry.userId, entry.source))}
-          {@const key = streamKey(entry.userId, entry.source)}
-          {@const main = key === focusedKey}
-          {@const relayed = relayedVideo($app.voice, entry.userId)}
-          <article
-            class="tile"
-            class:main
-            use:idleControls={key}
-            data-idle={idleTiles[key] === true ? "true" : undefined}
-            data-testid="stream-tile"
-            data-user-id={entry.userId}
-            data-source={entry.source}
-            data-focused={main}
-            data-route={relayed ? "relay" : "direct"}
-            data-held={entry.held ? "true" : "false"}
-          >
-            <div class="frame">
-              <video use:play={entry.stream} autoplay muted playsinline data-testid="stream-video"></video>
-              {#if entry.held}
-                <p class="held" role="status" data-testid="stream-held">
-                  <Icon name="refresh" size={16} />
-                  <span>Connexion de {name(entry.userId)} perdue, le flux reprend tout seul…</span>
-                </p>
-              {/if}
-              {#if !main}
-                <button type="button" class="expand" data-testid="stream-focus" onclick={() => enlarge(entry)}>
-                  <span class="sr-only">Afficher en grand</span>
-                </button>
-              {/if}
-              <header class="caption">
-                <span class="ui-badge live">LIVE</span>
-                <span class="who">{name(entry.userId)} · {SOURCE_LABELS[entry.source]}</span>
-                {#if relayed}
-                  <span class="ui-badge relay" title={RELAY_NOTE} data-testid="stream-relayed">Relais</span>
-                {/if}
-              </header>
-            </div>
-            <div class="bar">
-              <p class="stats" data-testid="stream-stats">{describe(stats[key] ?? null)}</p>
-              {#if entry.source === "screen"}
-                <label class="volume" title={`Volume du son de l'écran : ${streamVolume(entry.userId)} %`}>
-                  <Icon name={streamVolume(entry.userId) === 0 ? "volume-off" : "volume"} size={14} />
-                  <span class="sr-only">Volume du son de l'écran de {name(entry.userId)}</span>
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    step="5"
-                    value={streamVolume(entry.userId)}
-                    data-testid="stream-volume"
-                    oninput={(event) => pickVolume(entry, event)}
-                  />
-                </label>
-              {/if}
-              <span class="quality" title={relayed ? RELAY_NOTE : "Qualité de réception"}>
-                <RcordSelect
-                  testid="stream-quality"
-                  label="Qualité de réception"
-                  compact
-                  block={false}
-                  disabled={relayed}
-                  value={entry.quality}
-                  options={QUALITIES.map((quality) => ({ value: quality, label: QUALITY_LABELS[quality] }))}
-                  onchange={(value) => pickQuality(entry, value)}
-                />
-              </span>
-              <button
-                type="button"
-                class="stage-button"
-                aria-label="Plein écran"
-                title="Plein écran"
-                data-testid="stream-fullscreen"
-                onclick={(event) => void fullscreen(event)}
-              >
-                <Icon name="fullscreen" size={16} />
-              </button>
-              <button
-                type="button"
-                class="stage-button stop"
-                aria-label="Arrêter de regarder"
-                title="Arrêter de regarder"
-                data-testid="stream-stop"
-                onclick={() => stopWatching(entry.userId, entry.source)}
-              >
-                <Icon name="close" size={16} />
-              </button>
-            </div>
-          </article>
-        {/each}
-      </div>
+      <VoiceStage />
     {/if}
 
     {#if pending.length > 0 || broadcasting}
@@ -660,156 +419,6 @@
     background-color: var(--stage-control-hover);
     color: var(--stage-text);
   }
-  .stage-button.stop:hover {
-    background-color: var(--danger);
-  }
-  .tiles {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(132px, 168px));
-    justify-content: center;
-    gap: 8px;
-    min-height: 0;
-    padding: 0 12px 12px;
-    overflow-y: auto;
-  }
-  .tile {
-    position: relative;
-    min-width: 0;
-    overflow: hidden;
-    border: 1px solid var(--stage-border);
-    border-radius: 10px;
-    background-color: var(--surface-stage);
-    transition:
-      border-color var(--transition),
-      box-shadow var(--transition);
-  }
-  .frame {
-    position: relative;
-    aspect-ratio: 16 / 9;
-  }
-  .tile.main {
-    grid-row: 1;
-    grid-column: 1 / -1;
-    justify-self: center;
-    width: min(100%, calc(var(--stage-cap) * 16 / 9));
-    box-shadow: var(--stage-shadow);
-  }
-  .tile:not(.main):hover {
-    border-color: var(--brand);
-  }
-  .viewer.grid .tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .viewer.grid .tile.main {
-    grid-row: auto;
-    grid-column: auto;
-    justify-self: stretch;
-    width: auto;
-    border-color: var(--brand);
-    box-shadow: none;
-  }
-  video {
-    display: block;
-    width: 100%;
-    height: 100%;
-    background-color: var(--media-bg);
-    object-fit: contain;
-  }
-  .expand {
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    width: 100%;
-    height: 100%;
-    padding: 0;
-    border: 0;
-    border-radius: inherit;
-    background-color: transparent;
-    cursor: zoom-in;
-  }
-  .expand:focus-visible {
-    outline-offset: -3px;
-  }
-  .caption {
-    position: absolute;
-    top: 8px;
-    left: 8px;
-    z-index: 2;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    max-width: calc(100% - 16px);
-    padding: 3px 8px 3px 3px;
-    border-radius: var(--radius-pill);
-    background-color: var(--stage-scrim);
-    pointer-events: none;
-  }
-  .who {
-    min-width: 0;
-    overflow: hidden;
-    color: var(--stage-text);
-    font-size: 0.75rem;
-    font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .ui-badge.relay {
-    background-color: var(--stage-control-hover);
-    color: var(--stage-text);
-  }
-  .bar {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 2;
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 6px;
-    padding: 22px 10px 8px;
-    background-color: transparent;
-    background-image: var(--stage-bar-gradient);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--transition);
-  }
-  .bar > .quality,
-  .bar > button {
-    pointer-events: auto;
-  }
-  .tile:hover .bar,
-  .tile:focus-within .bar {
-    opacity: 1;
-  }
-  .stats {
-    flex: 1;
-    min-width: 0;
-    margin: 0;
-    overflow: hidden;
-    color: var(--stage-text);
-    font-family: var(--font-mono);
-    font-size: 0.6875rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .tile:not(.main) .stats {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    clip-path: inset(50%);
-  }
-  .viewer.grid .tile:not(.main) .stats {
-    position: static;
-    width: auto;
-    height: auto;
-    clip-path: none;
-  }
-  .quality {
-    display: inline-flex;
-    flex: none;
-    max-width: 9rem;
-  }
   .offers {
     display: flex;
     flex: none;
@@ -939,32 +548,6 @@
     font-size: 0.875rem;
     animation: sound-pop 0.9s var(--ease) infinite alternate;
   }
-  .held {
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    margin: 0;
-    padding: 12px;
-    background-color: var(--stage-scrim);
-    color: var(--stage-text);
-    font-size: 0.8125rem;
-    font-weight: 600;
-    text-align: center;
-  }
-  .volume {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    color: var(--stage-text);
-  }
-  .volume input {
-    width: 5rem;
-    accent-color: var(--emerald);
-  }
   @keyframes sound-pop {
     from {
       transform: scale(1);
@@ -1083,44 +666,13 @@
   .stage-strip:hover {
     background-color: var(--stage-surface);
   }
-  @media (hover: none) {
-    .bar {
-      opacity: 1;
-    }
-    .tile:not(.main) .bar {
-      position: static;
-      padding: 4px;
-      background-image: none;
-    }
-    .tile[data-idle="true"] .bar {
-      opacity: 0;
-    }
-    .tile[data-idle="true"] .bar > .quality,
-    .tile[data-idle="true"] .bar > button {
-      pointer-events: none;
-    }
-  }
   @media (max-width: 767px) {
     .viewer {
       --stage-cap: 46vh;
     }
-    .stage-button,
-    .quality {
+    .stage-button {
       width: 44px;
       height: 44px;
-    }
-    .quality {
-      width: auto;
-    }
-    .tiles,
-    .viewer.grid .tiles {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .viewer.grid .tile.main {
-      grid-column: 1 / -1;
-    }
-    .bar {
-      gap: 4px;
     }
     .offer {
       flex-wrap: wrap;

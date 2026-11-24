@@ -212,10 +212,13 @@ import type {
   VoiceTransport,
 } from "./webrtc";
 import type { RelaySession } from "./relay/session";
-import type { NativeShare } from "./desktopCapture";
-import { assembleShareProfile, pickerDefaults } from "./screenPicker";
-import type { ShareChoice, SourceRef } from "./screenPicker";
+import type { NativeShare, NativeShareStats } from "./desktopCapture";
+import { assembleShareProfile, pickerDefaults } from "./shareProfile";
+import type { ShareChoice } from "./shareProfile";
+import type { SourceRef } from "./screenPicker";
 import { holdDecision, STREAM_HOLD_MS } from "./streamHold";
+import { evictedForWatch } from "./stageGrid";
+import { VOLUME_SYNC_DELAY_MS, changedVolumeUsers, readUserVolumes, sameVolumes, volumesAtReady } from "./volumeSync";
 import { setStreamerSignal, streamer, streamerQuiet } from "./streamerMode";
 import { NO_WHISPER, toggledTarget, whisperAfter } from "./whisper";
 import type { Whisper } from "./whisper";
@@ -282,6 +285,7 @@ export type VoicePresence = {
   video: boolean;
   since: number | null;
   priority?: boolean;
+  allowReplay?: boolean;
 };
 
 export type WatchedStream = {
@@ -568,6 +572,7 @@ const DEVICES_MAX = 20;
 const DEVICE_TOKEN = /^[0-9a-f]{64}$/i;
 const VOLUMES_KEY = "rcord.userVolumes";
 const STREAM_VOLUMES_KEY = "rcord.streamVolumes";
+const VOLUMES_OWNER_KEY = "rcord.userVolumes.owner";
 export const STREAM_VOLUME_MAX = 100;
 const AUDIO_INPUT_KEY = "rcord.audioInput";
 const AUDIO_OUTPUT_KEY = "rcord.audioOutput";
@@ -1571,6 +1576,7 @@ function readVoiceState(entry: unknown): { userId: Id; presence: VoicePresence |
     video: payload.self_video === true,
     since: typeof since === "number" && Number.isFinite(since) && since > 0 ? since : null,
     priority: payload.priority_speaking === true,
+    allowReplay: payload.allow_voice_replay === true,
   };
   return { userId, presence };
 }
@@ -2740,11 +2746,48 @@ function scheduleSettingsClock(settings: UserSettings): void {
   }, wait);
 }
 
+let volumesDirty = false;
+let volumeTimer: ReturnType<typeof setTimeout> | null = null;
+
+function adoptVolumes(remote: Record<Id, number> | undefined): void {
+  if (volumesDirty || remote === undefined) {
+    return;
+  }
+  const next = readUserVolumes(remote);
+  const current = get(app).userVolumes;
+  if (sameVolumes(current, next)) {
+    return;
+  }
+  remember(VOLUMES_KEY, JSON.stringify(next));
+  app.update((state) => ({ ...state, userVolumes: next }));
+  if (voiceConnection !== null) {
+    for (const userId of changedVolumeUsers(current, next)) {
+      setPeerVolume(voiceConnection, userId, (next[userId] ?? 100) / 100);
+    }
+  }
+}
+
+function scheduleVolumeSync(): void {
+  volumesDirty = true;
+  remember(VOLUMES_OWNER_KEY, get(app).user?.id ?? "");
+  if (volumeTimer !== null) {
+    clearTimeout(volumeTimer);
+  }
+  volumeTimer = setTimeout(() => {
+    volumeTimer = null;
+    volumesDirty = false;
+    if (get(app).user !== null) {
+      updateSettings({ ui: { user_volumes: get(app).userVolumes } });
+    }
+  }, VOLUME_SYNC_DELAY_MS);
+}
+
 function showSettings(settings: UserSettings): void {
   if (get(app).user === null) {
     return;
   }
   const before = get(app).settings;
+  adoptVolumes(settings.ui.user_volumes);
   app.update((state) => ({ ...state, settings, settingsClock: nowSeconds() }));
   const scale = settings.ui.font_scale;
   setAppearance({
@@ -2767,6 +2810,20 @@ function receiveSettings(settings: UserSettings | null, fromReady: boolean): voi
   if (settingsInFlight || settingsQueued !== null) {
     return;
   }
+  const owner = get(app).user?.id ?? "";
+  const syncedKey = `${VOLUMES_KEY}.synced:${owner}`;
+  const merged = fromReady
+    ? volumesAtReady(get(app).userVolumes, settings.ui.user_volumes ?? {}, {
+        userId: owner,
+        synced: recall(syncedKey) === "1",
+        owner: recall(VOLUMES_OWNER_KEY),
+      })
+    : null;
+  if (fromReady) {
+    remember(syncedKey, "1");
+    remember(VOLUMES_OWNER_KEY, owner);
+  }
+  const uploaded = merged?.upload === true ? { user_volumes: merged.volumes } : {};
   if (fromReady && settings.ui.updated_at === null) {
     const local = get(appearance);
     if (
@@ -2776,10 +2833,15 @@ function receiveSettings(settings: UserSettings | null, fromReady: boolean): voi
     ) {
       app.update((state) => ({ ...state, settings }));
       updateSettings({
-        ui: { theme: local.theme, font_scale: local.fontScale, accent_color: local.accent },
+        ui: { theme: local.theme, font_scale: local.fontScale, accent_color: local.accent, ...uploaded },
       });
       return;
     }
+  }
+  if (merged?.upload === true) {
+    app.update((state) => ({ ...state, settings }));
+    updateSettings({ ui: uploaded });
+    return;
   }
   if (!sameSettings(settings, get(app).settings) || fromReady) {
     showSettings(settings);
@@ -3605,6 +3667,7 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
     return;
   }
   voiceConnection = connection;
+  void import("./voiceAddons").then((addons) => addons.attachVoice(connection));
   if (server.mode === "p2p") {
     voiceRecoveries = 0;
   }
@@ -7527,6 +7590,7 @@ export function setUserVolume(userId: Id, percent: number): void {
   if (voiceConnection !== null) {
     setPeerVolume(voiceConnection, userId, bounded / 100);
   }
+  scheduleVolumeSync();
 }
 
 function streamPresence(presence: VoicePresence | null, source: api.VideoSource) {
@@ -7875,7 +7939,17 @@ export function watchStream(userId: Id, source: api.VideoSource): boolean {
   if (connection === null) {
     return false;
   }
-  const existing = get(app).watching.find((entry) => entry.userId === userId && entry.source === source);
+  const current = get(app);
+  const existing = current.watching.find((entry) => entry.userId === userId && entry.source === source);
+  const evicted = evictedForWatch(
+    current.watching.map((entry) => streamKey(entry.userId, entry.source)),
+    current.focusedStream,
+    streamKey(userId, source),
+  );
+  const dropped = current.watching.find((entry) => streamKey(entry.userId, entry.source) === evicted);
+  if (dropped !== undefined) {
+    stopWatching(dropped.userId, dropped.source);
+  }
   const quality = existing?.quality ?? "auto";
   const stream = watchVideo(connection, userId, source, quality);
   if (stream === null) {
@@ -8074,6 +8148,10 @@ export function focusStream(userId: Id, source: api.VideoSource): void {
 
 export async function streamStats(userId: Id, source: api.VideoSource): Promise<VideoStats | null> {
   return voiceConnection === null ? null : readVideoStats(voiceConnection, userId, source);
+}
+
+export function nativeCaptureStats(): Promise<NativeShareStats | null> {
+  return nativeShare === null ? Promise.resolve(null) : nativeShare.stats();
 }
 
 export async function broadcastStats(source: api.VideoSource): Promise<LayerStats[]> {

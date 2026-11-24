@@ -434,6 +434,7 @@ export type VoiceStreamPatch = {
   self_video?: boolean;
   whisper_targets?: Id[];
   priority_speaking?: boolean;
+  allow_voice_replay?: boolean;
 };
 
 export type VoiceModeration = {
@@ -698,6 +699,7 @@ export type UiSettings = {
   friend_request_privacy?: FriendRequestPrivacy;
   dnd_allow_close_friends?: boolean;
   guild_folders?: GuildFolder[];
+  user_volumes?: Record<Id, number>;
   updated_at: number | null;
 };
 

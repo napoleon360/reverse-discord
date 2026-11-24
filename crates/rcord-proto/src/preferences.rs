@@ -1,6 +1,6 @@
-use crate::ids::{GuildId, Snowflake};
+use crate::ids::{GuildId, Snowflake, UserId};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 pub const USER_SETTINGS_UPDATE: &str = "USER_SETTINGS_UPDATE";
 pub const FONT_SCALES: [u16; 4] = [90, 100, 110, 125];
@@ -16,6 +16,9 @@ pub const MAX_MUTED_UNTIL: i64 = 32_503_680_000;
 pub const GUILD_FOLDERS_MAX: usize = 250;
 pub const GUILD_FOLDER_GUILDS_MAX: usize = 500;
 pub const GUILD_FOLDER_NAME_MAX_CHARS: usize = 32;
+pub const USER_VOLUMES_MAX: usize = 500;
+pub const USER_VOLUME_MAX_PERCENT: u16 = 200;
+pub const USER_VOLUME_DEFAULT_PERCENT: u16 = 100;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -198,8 +201,47 @@ pub struct UiPreferences {
     pub dnd_allow_close_friends: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub guild_folders: Vec<GuildFolder>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub user_volumes: BTreeMap<UserId, u16>,
     #[serde(default)]
     pub updated_at: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VolumeIssue {
+    TooManyEntries,
+    OutOfRange,
+}
+
+impl VolumeIssue {
+    pub fn reason(self) -> String {
+        match self {
+            Self::TooManyEntries => format!("user_volumes holds at most {USER_VOLUMES_MAX} users"),
+            Self::OutOfRange => {
+                format!("each user volume is a percentage between 0 and {USER_VOLUME_MAX_PERCENT}")
+            }
+        }
+    }
+}
+
+pub fn validated_user_volumes(
+    volumes: &BTreeMap<UserId, u16>,
+) -> Result<BTreeMap<UserId, u16>, VolumeIssue> {
+    if volumes
+        .values()
+        .any(|percent| *percent > USER_VOLUME_MAX_PERCENT)
+    {
+        return Err(VolumeIssue::OutOfRange);
+    }
+    let kept: BTreeMap<UserId, u16> = volumes
+        .iter()
+        .filter(|(_, percent)| **percent != USER_VOLUME_DEFAULT_PERCENT)
+        .map(|(user, percent)| (*user, *percent))
+        .collect();
+    if kept.len() > USER_VOLUMES_MAX {
+        return Err(VolumeIssue::TooManyEntries);
+    }
+    Ok(kept)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -333,6 +375,7 @@ impl Default for UiPreferences {
             friend_request_privacy: FriendRequestPrivacy::default(),
             dnd_allow_close_friends: true,
             guild_folders: Vec::new(),
+            user_volumes: BTreeMap::new(),
             updated_at: None,
         }
     }
@@ -366,6 +409,8 @@ pub struct UiPreferencesPatch {
     pub dnd_allow_close_friends: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guild_folders: Option<Vec<GuildFolder>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_volumes: Option<BTreeMap<UserId, u16>>,
 }
 
 impl UiPreferencesPatch {
@@ -381,6 +426,7 @@ impl UiPreferencesPatch {
             && self.friend_request_privacy.is_none()
             && self.dnd_allow_close_friends.is_none()
             && self.guild_folders.is_none()
+            && self.user_volumes.is_none()
     }
 
     pub fn apply_to(&self, current: &UiPreferences) -> UiPreferences {
@@ -406,6 +452,10 @@ impl UiPreferencesPatch {
                 .guild_folders
                 .clone()
                 .unwrap_or_else(|| current.guild_folders.clone()),
+            user_volumes: self
+                .user_volumes
+                .clone()
+                .unwrap_or_else(|| current.user_volumes.clone()),
             updated_at: current.updated_at,
         }
     }
@@ -575,6 +625,48 @@ mod tests {
             "dnd_allow_close_friends": "yes"
         }))
         .is_err());
+    }
+
+    #[test]
+    fn user_volumes_are_keyed_by_string_ids_bounded_and_left_out_when_empty() {
+        let fresh = serde_json::to_value(UiPreferences::default()).expect("defaults");
+        assert!(fresh.get("user_volumes").is_none());
+        let patch: UiPreferencesPatch = serde_json::from_value(serde_json::json!({
+            "user_volumes": { "9007199254740993": 150, "42": 100, "7": 0 }
+        }))
+        .expect("volumes patch");
+        let given = patch.user_volumes.clone().expect("volumes");
+        let kept = validated_user_volumes(&given).expect("valid volumes");
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept.get(&UserId::from_u64(7)), Some(&0));
+        let merged = UiPreferencesPatch {
+            user_volumes: Some(kept.clone()),
+            ..Default::default()
+        }
+        .apply_to(&UiPreferences::default());
+        let wire = serde_json::to_value(&merged).expect("merged");
+        assert_eq!(wire["user_volumes"]["9007199254740993"], 150);
+        assert_eq!(wire["user_volumes"]["7"], 0);
+        let untouched = UiPreferencesPatch {
+            theme: Some(Theme::Light),
+            ..Default::default()
+        }
+        .apply_to(&merged);
+        assert_eq!(untouched.user_volumes, kept);
+        let loud = BTreeMap::from([(UserId::from_u64(1), USER_VOLUME_MAX_PERCENT + 1)]);
+        assert_eq!(validated_user_volumes(&loud), Err(VolumeIssue::OutOfRange));
+        let crowd: BTreeMap<UserId, u16> = (0..=USER_VOLUMES_MAX as u64)
+            .map(|index| (UserId::from_u64(index + 1), 50))
+            .collect();
+        assert_eq!(
+            validated_user_volumes(&crowd),
+            Err(VolumeIssue::TooManyEntries)
+        );
+        assert!(!UiPreferencesPatch {
+            user_volumes: Some(BTreeMap::new()),
+            ..Default::default()
+        }
+        .is_empty());
     }
 
     #[test]

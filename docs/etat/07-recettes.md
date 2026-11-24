@@ -213,3 +213,11 @@ Spoilers, bloc-notes, fils et événements v2, archives de J28 :
 - Un rappel d’événement n’est pas une ligne de `message_reminders` : il se déduit de `guild_event_rsvps.reminded_for` comparé à `starts_at` ; toute nouvelle façon de changer l’heure ou le statut d’un événement n’a rien à synchroniser.
 - Un générateur testé par `node --test` (`highlight.ts`, `archiveExport.ts`, `notesForward.ts`, `socialView.ts`) n’importe que des types ; le colorateur rend des jetons affichés par `{#each}`, jamais par `{@html}`.
 - Paquet de démarrage : 495,92 kB après J28 (498,45 en J27), grâce à la sortie du rendu des pièces jointes et du bloc de code vers des morceaux chargés à la demande ; garder les nouvelles fonctions derrière `import()`.
+
+Capture 60 i/s, flux multiples, incrustation, audio intelligent, Replay vocal de J29 :
+
+- Capture native : mesurer avant de changer (`native_capture_stats`, panneau « Détails ») ; tout fil qui touche WGC passe par `wgc::Apartment::enter` (qui garde l’appartement multithread vivant) ; une image ne passe dans le WebSocket que si aucun emplacement partagé ne la contient ; un nouvel accusé de la page doit nommer son emplacement.
+- Toute fenêtre ouverte par la page principale de `rcord.exe` passe par une adresse exacte reconnue dans `on_new_window` ; le reste part vers le navigateur par défaut.
+- Toute piste enregistrée par le Replay doit être attribuée (`remoteVoices`) et revérifiée à chaque bloc ; une voix sans accord n’entre jamais dans `ReplayBuffer` ; tout départ ou retrait purge.
+- Le câblage audio optionnel (normaliseur, Replay) se charge à la connexion vocale par `voiceAddons.ts` ; `store.ts` et `webrtc.ts` ne portent que des crochets minces.
+- Paquet de démarrage : 498,23 kB après J29.

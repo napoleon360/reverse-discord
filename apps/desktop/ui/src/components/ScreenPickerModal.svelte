@@ -5,14 +5,13 @@
     PICKER_FPS,
     PICKER_RESOLUTIONS,
     PICKER_TABS,
-    assembleShareProfile,
     fpsLabel,
     initialTab,
     keptSelection,
     pickerCards,
-    pickerDefaults,
     sameSource,
   } from "../lib/screenPicker";
+  import { assembleShareProfile, pickerDefaults } from "../lib/shareProfile";
   import type { CaptureSources, PickerFps, PickerResolution, PickerTab, SourceRef } from "../lib/screenPicker";
   import { app, startNativeScreenShare, startScreenShare } from "../lib/store";
   import Icon from "./Icon.svelte";

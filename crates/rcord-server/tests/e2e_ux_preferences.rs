@@ -1020,3 +1020,64 @@ async fn cli_commands_drive_preferences_moderation_accounts_and_the_instance() {
     server.state.db.pool.close().await;
     remove_tree(&server.files).await;
 }
+
+#[tokio::test]
+async fn per_user_volumes_follow_the_account_to_every_session_and_stay_bounded() {
+    let server = spawn_server(false).await;
+    let alice = server.register("alice_j29").await;
+    let bob = server.register("bob_j29").await;
+    let (_, first_ready) = connect_as(&server, &alice).await;
+    assert!(first_ready["settings"]["ui"].get("user_volumes").is_none());
+    let (mut other_ws, _) = connect_as(&server, &alice).await;
+    let (status, saved) = server
+        .patch_settings(
+            &alice,
+            json!({ "ui": { "user_volumes": { (bob.id.to_string()): 160, "424242": 100, "777": 0 } } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(
+        saved["ui"]["user_volumes"],
+        json!({ (bob.id.to_string()): 160, "777": 0 })
+    );
+    assert_eq!(
+        next_dispatch(&mut other_ws, "USER_SETTINGS_UPDATE").await["ui"]["user_volumes"],
+        saved["ui"]["user_volumes"]
+    );
+    let (_, later_ready) = connect_as(&server, &alice).await;
+    assert_eq!(
+        later_ready["settings"]["ui"]["user_volumes"],
+        saved["ui"]["user_volumes"]
+    );
+    let (status, themed) = server
+        .patch_settings(&alice, json!({ "ui": { "theme": "light" } }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{themed}");
+    assert_eq!(themed["ui"]["user_volumes"], saved["ui"]["user_volumes"]);
+    let (status, refused) = server
+        .patch_settings(&alice, json!({ "ui": { "user_volumes": { "9": 201 } } }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    let crowd: serde_json::Map<String, Value> = (1..=501u64)
+        .map(|index| (index.to_string(), json!(50)))
+        .collect();
+    let (status, refused) = server
+        .patch_settings(&alice, json!({ "ui": { "user_volumes": crowd } }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    let (status, refused) = server
+        .patch_settings(
+            &alice,
+            json!({ "ui": { "user_volumes": { "pas-un-id": 50 } } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    let (status, cleared) = server
+        .patch_settings(&alice, json!({ "ui": { "user_volumes": {} } }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert!(cleared["ui"].get("user_volumes").is_none());
+    let (status, bob_view) = server.get("/users/@me/settings", &bob).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(bob_view["ui"].get("user_volumes").is_none());
+}

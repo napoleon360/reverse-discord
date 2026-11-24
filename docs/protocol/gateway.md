@@ -90,6 +90,8 @@ Le gateway porte l’état vocal de chaque membre et, en mode pair-à-pair seule
 
 11. Voix prioritaire (J27) : `PATCH /api/v1/voice/state` avec `priority_speaking` (permission `PRIORITY_SPEAKER` dans le salon, salon de serveur, pas de mute serveur) ; `VOICE_STATE_UPDATE` porte alors `priority_speaking: true` (absent sinon). Le drapeau retombe au déplacement, au mute serveur et à la perte de la permission. Quand un participant prioritaire parle (`VOICE_SPEAKING`), chaque client baisse à 25 % les autres participants du salon, en 250 ms, et les rétablit quand il se tait ; l’intervenant prioritaire n’atténue rien chez lui. Le serveur ne touche pas au son. Un membre `server_mute` n’envoie aucune trame au SFU ni au relais, un membre `server_deaf` n’en reçoit aucune ; en pair-à-pair, ce sont les clients qui coupent leur micro et rendent muet le pair concerné.
 
+12. Replay vocal (J29) : `PATCH /api/v1/voice/state` avec `allow_voice_replay` ; `VOICE_STATE_UPDATE`, les `voice_states` de `READY` et de `GUILD_CREATE` et les participants de `CALL_UPDATE` portent alors `allow_voice_replay: true` (absent sinon). L’opcode 4 ne le lit pas : couper son micro ne retire pas son accord. Le drapeau retombe à la sortie, à une nouvelle jonction et au déplacement. Chaque client purge aussitôt de son tampon local la voix d’un participant dont le drapeau tombe.
+
 Le maillage pair-à-pair convient aux petits salons : chaque participant ouvre une connexion vers chacun des autres.
 
 ## Événements dispatch

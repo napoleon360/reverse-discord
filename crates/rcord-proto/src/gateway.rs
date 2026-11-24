@@ -260,6 +260,8 @@ pub struct VoiceStateEvent {
     pub occupied_since: Option<u64>,
     #[serde(default, skip_serializing_if = "crate::embed::is_false")]
     pub priority_speaking: bool,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub allow_voice_replay: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -802,6 +804,25 @@ mod tests {
             serde_json::to_value(&priority).expect("priority json")["priority_speaking"],
             true
         );
+        assert!(serde_json::to_value(&priority)
+            .expect("priority json")
+            .get("allow_voice_replay")
+            .is_none());
+        let consenting = VoiceStateEvent {
+            allow_voice_replay: true,
+            ..priority.clone()
+        };
+        assert_eq!(
+            serde_json::to_value(&consenting).expect("replay json")["allow_voice_replay"],
+            true
+        );
+        let legacy_consent: VoiceStateEvent = serde_json::from_value(json!({
+            "guild_id": "1",
+            "channel_id": "3",
+            "user_id": "7"
+        }))
+        .expect("voice state without replay consent");
+        assert!(!legacy_consent.allow_voice_replay);
         let update: VoiceStateUpdate = serde_json::from_value(json!({
             "guild_id": "1",
             "channel_id": "3",

@@ -33,6 +33,7 @@ export const VAD_THRESHOLD_MAX = 0.2;
 import { isAccent } from "./accent";
 import { isTheme } from "./appearance";
 import { readFolders } from "./guildFolders";
+import { readUserVolumes } from "./volumeSync";
 
 export const VAD_THRESHOLD_STEP = 0.005;
 
@@ -134,6 +135,7 @@ function readUi(value: unknown): UiSettings {
         : "everyone",
     dnd_allow_close_friends: payload.dnd_allow_close_friends !== false,
     guild_folders: readFolders(payload.guild_folders),
+    user_volumes: readUserVolumes(payload.user_volumes),
     updated_at: updated,
   };
 }
@@ -271,6 +273,7 @@ export function sameSettings(left: UserSettings, right: UserSettings): boolean {
       value.friend_request_privacy,
       value.dnd_allow_close_friends !== false,
       value.guild_folders ?? [],
+      Object.entries(value.user_volumes ?? {}).sort(([left], [right]) => left.localeCompare(right)),
     ]);
   return (
     ui(left.ui) === ui(right.ui) &&

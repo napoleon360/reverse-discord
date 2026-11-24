@@ -3,7 +3,6 @@
     CLIP_DURATIONS,
     CLIP_QUALITIES,
     MEDIA_FILTERS,
-    REPLAY_SECONDS,
     addGame,
     loadActivity,
     presetChoices,
@@ -15,12 +14,12 @@
     ClipDuration,
     ClipQuality,
     MediaFilter,
-    ReplaySeconds,
     SessionPrefs,
   } from "../../lib/activityPrefs";
   import { activityLabel } from "../../lib/richPresence";
   import { detectedActivity, gameSessionState } from "../../lib/desktopState";
   import { DESKTOP } from "../../lib/platform";
+  import { replayPrefs, setReplayPrefs } from "../../lib/voiceExtras";
   import { app } from "../../lib/store";
   import ServerSettings from "../ServerSettings.svelte";
   import RcordSelect from "../RcordSelect.svelte";
@@ -386,35 +385,33 @@
       />
     </fieldset>
     <fieldset class="ui-section">
-      <legend>Replay vocal</legend>
+      <legend>Replay vocal (30 secondes)</legend>
       <RcordSwitch
-        label="Préparer le replay vocal"
-        hint="Garder en mémoire les dernières secondes d'un appel, sur cet appareil seulement."
-        checked={prefs.replay.enabled}
+        label="Activer le Replay vocal dans les salons"
+        hint="Désactivé par défaut. Une fois activé, vos paroles peuvent être gardées 30 secondes dans la mémoire des participants qui l'ont aussi activé, et vous gardez les leurs. Rien ne part vers le serveur tant que personne ne sauvegarde."
+        checked={$replayPrefs.enabled}
         testid="replay-enabled"
-        onchange={(on) => update({ ...prefs, replay: { ...prefs.replay, enabled: on } })}
+        onchange={(on) => setReplayPrefs({ enabled: on })}
       />
-      <label class="ui-form-label">
-        Durée gardée
-        <RcordSelect
-          testid="replay-seconds"
-          disabled={!prefs.replay.enabled}
-          value={prefs.replay.seconds}
-          options={REPLAY_SECONDS.map((seconds) => ({ value: seconds as ReplaySeconds, label: `${seconds} secondes` }))}
-          onchange={(value) => update({ ...prefs, replay: { ...prefs.replay, seconds: value } })}
-        />
-      </label>
-      <RcordSwitch
-        label="Inclure les autres participants"
-        checked={prefs.replay.includeOthers}
-        disabled={!prefs.replay.enabled}
-        testid="replay-others"
-        onchange={(on) => update({ ...prefs, replay: { ...prefs.replay, includeOthers: on } })}
-      />
+      {#if Object.keys($replayPrefs.channels).length > 0}
+        <ul class="list" data-testid="replay-channel-overrides">
+          {#each Object.entries($replayPrefs.channels) as [channelId, wanted] (channelId)}
+            <li class="override">
+              <span class="grow">
+                <strong>{$app.channelIndex.find((entry) => entry.id === channelId)?.name ?? $app.dms.find((entry) => entry.id === channelId)?.name ?? "Salon"}</strong>
+                <span class="ui-hint">{wanted ? "Replay toujours actif ici" : "Replay jamais actif ici"}</span>
+              </span>
+              <button type="button" class="button-quiet" onclick={() => setReplayPrefs({ channel: { id: channelId, wanted: null } })}>
+                Suivre le réglage général
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
     </fieldset>
     <p class="ui-hint" data-testid="clips-status">
-      Ces choix sont enregistrés sur cet appareil ; l'enregistrement des clips et du replay vocal arrive avec les
-      prochains jalons et les respectera sans réglage supplémentaire.
+      Le badge « Replay actif » du dock vocal prévient tout le monde dès qu'un participant garde un tampon ; retirer son
+      accord efface aussitôt sa voix de tous les tampons. Les clips vidéo arrivent avec un prochain jalon.
     </p>
   </div>
 {/if}
@@ -433,6 +430,11 @@
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+  .override {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
   .grow {
     display: flex;

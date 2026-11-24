@@ -23,7 +23,7 @@ export const voiceJoining = writable<Id | null>(null);
 
 export const stageOpen = writable(true);
 
-export const stageLayout = writable<StageLayout>("focus");
+export const stageLayout = writable<StageLayout>("grid");
 
 export function toggleStage(): void {
   stageOpen.update((open) => !open);

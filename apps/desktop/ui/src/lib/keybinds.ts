@@ -7,7 +7,8 @@ export type LocalAction =
   | "help"
   | "toggle-mute"
   | "toggle-deafen"
-  | "toggle-priority";
+  | "toggle-priority"
+  | "save-replay";
 export type GlobalAction = "toggle-mute" | "toggle-deafen";
 
 export type Combo = { ctrl: boolean; alt: boolean; shift: boolean; meta: boolean; key: string };
@@ -39,6 +40,7 @@ export const LOCAL_ACTIONS: readonly LocalAction[] = [
   "toggle-mute",
   "toggle-deafen",
   "toggle-priority",
+  "save-replay",
 ];
 export const GLOBAL_ACTIONS: readonly GlobalAction[] = ["toggle-mute", "toggle-deafen"];
 
@@ -50,6 +52,7 @@ export const LOCAL_LABELS: Readonly<Record<LocalAction, string>> = {
   "toggle-mute": "Couper ou rétablir le micro",
   "toggle-deafen": "Activer ou couper la sourdine",
   "toggle-priority": "Activer ou couper la voix prioritaire",
+  "save-replay": "Sauvegarder les 30 dernières secondes du Replay vocal",
 };
 
 export const GLOBAL_LABELS: Readonly<Record<GlobalAction, string>> = {
@@ -66,6 +69,7 @@ export const DEFAULT_KEYBINDS: Keybinds = {
     "toggle-mute": "Ctrl+Shift+M",
     "toggle-deafen": "Ctrl+Shift+D",
     "toggle-priority": "Ctrl+Shift+P",
+    "save-replay": "Ctrl+Alt+R",
   },
   global: { "toggle-mute": "Ctrl+Shift+M", "toggle-deafen": null },
 };

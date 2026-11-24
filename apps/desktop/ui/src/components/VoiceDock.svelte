@@ -33,11 +33,13 @@
 
   const loadDetails = () => import("./VoiceDetails.svelte");
   const loadSounds = () => import("./Soundboard.svelte");
+  const loadReplay = () => import("./ReplayPanel.svelte");
 
   let { onvoicesettings, roster = false, compact = false }: Props = $props();
 
   let panelOpen = $state(false);
   let soundsOpen = $state(false);
+  let replayOpen = $state(false);
   let switching = $state(false);
   let screenVideo = $state<HTMLVideoElement | undefined>(undefined);
   let cameraVideo = $state<HTMLVideoElement | undefined>(undefined);
@@ -58,6 +60,13 @@
   const screenStream = $derived($app.localVideo.screen);
   const cameraStream = $derived($app.localVideo.camera);
   const staged = $derived(onStage($app) && $stageOpen);
+  const replayHolders = $derived(
+    connected
+      ? Object.values($app.voiceStates).filter(
+          (presence) => presence.channelId === $app.voice.channelId && presence.allowReplay === true,
+        ).length
+      : 0,
+  );
   const shownChannelId = $derived(
     connected ? $app.voice.channelId : ($voiceJoining ?? $app.voiceChannelId),
   );
@@ -348,6 +357,19 @@
         <span>Relais serveur</span>
       </p>
     {/if}
+    {#if replayHolders > 0}
+      <button
+        type="button"
+        class="note replay"
+        title="Au moins un participant garde les 30 dernières secondes de la voix de ceux qui l'ont accepté, sur son appareil"
+        data-testid="replay-badge"
+        data-holders={replayHolders}
+        onclick={() => (replayOpen = true)}
+      >
+        <Icon name="replay" size={14} />
+        <span>Replay actif</span>
+      </button>
+    {/if}
     {#if connected && !$app.voice.microphone}
       <p class="hint">Aucun microphone disponible : écoute seule.</p>
     {/if}
@@ -409,7 +431,26 @@
         <span class="sr-only">{staged ? "Replier la scène" : "Ouvrir la scène"}</span>
       </button>
       {@render soundButton(true)}
+      <button
+        type="button"
+        class="pill"
+        class:live={replayOpen}
+        aria-pressed={replayOpen}
+        title="Replay vocal des 30 dernières secondes"
+        data-testid="replay-toggle"
+        disabled={!connected}
+        onclick={() => (replayOpen = !replayOpen)}
+      >
+        <Icon name="replay" size={18} />
+        <span class="sr-only">Replay vocal</span>
+      </button>
     </div>
+    {#if replayOpen && connected && $app.voice.channelId !== null}
+      {#await loadReplay() then loaded}
+        {@const ReplayPanel = loaded.default}
+        <ReplayPanel channelId={$app.voice.channelId} onclose={() => (replayOpen = false)} />
+      {/await}
+    {/if}
 
     {#if soundsOpen && connected}
       {@render sounds()}
@@ -571,6 +612,12 @@
   .note.relay {
     background-color: var(--bg-warning-soft);
     color: var(--text-warning);
+  }
+  .note.replay {
+    border: 0;
+    background-color: var(--bg-danger-soft);
+    color: var(--text-strong);
+    cursor: pointer;
   }
   .note.alert {
     background-color: var(--bg-danger-soft);

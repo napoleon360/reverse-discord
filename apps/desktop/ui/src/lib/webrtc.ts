@@ -1,3 +1,4 @@
+import type { Normalizer } from "./normalizer";
 import type {
   Id,
   SfuAnswer,
@@ -114,9 +115,10 @@ export type VoiceOptions = {
   onSfuFailure: (failure: unknown) => void;
 };
 
-type VolumeBoost = {
+export type VolumeBoost = {
   source: MediaStreamAudioSourceNode;
   gain: GainNode;
+  normal: Normalizer | null;
 };
 
 type Playback = {
@@ -205,6 +207,8 @@ export type VoiceConnection = {
   ducks: Map<Id, number>;
   duckGoal: Map<Id, number>;
   duckTimer: ReturnType<typeof setInterval> | null;
+  normalizeAll: boolean;
+  normalized: Set<Id>;
   context: AudioContext | null;
   outputDeviceId: string | null;
   configuration: RTCConfiguration;
@@ -366,10 +370,61 @@ export function canChooseOutput(): boolean {
 
 function releaseBoost(playback: Playback): void {
   if (playback.boost !== null) {
+    playback.boost.normal?.stop();
     playback.boost.source.disconnect();
     playback.boost.gain.disconnect();
     playback.boost = null;
   }
+}
+
+let normalizerModule: typeof import("./normalizer") | null = null;
+let normalizerLoading: Promise<void> | null = null;
+
+function routeNormal(voice: VoiceConnection, context: AudioContext, boost: VolumeBoost, wanted: boolean): void {
+  if (normalizerModule !== null) {
+    normalizerModule.routeNormal(context, boost, wanted);
+    return;
+  }
+  if (!wanted) {
+    return;
+  }
+  normalizerLoading ??= import("./normalizer").then(
+    (module) => {
+      normalizerModule = module;
+    },
+    () => {
+      normalizerLoading = null;
+    },
+  );
+  void normalizerLoading.then(() => {
+    if (!voice.closed) {
+      setNormalization(voice, voice.normalizeAll, voice.normalized);
+    }
+  });
+}
+
+export function setNormalization(connection: VoiceConnection, all: boolean, users: Iterable<Id>): void {
+  connection.normalizeAll = all;
+  connection.normalized = new Set(users);
+  for (const [owner, playback] of playbacks(connection)) {
+    if (owner !== null) {
+      applyVolume(connection, owner, playback);
+    }
+  }
+}
+
+export function remoteVoices(connection: VoiceConnection): Map<Id, MediaStream> {
+  const voices = new Map<Id, MediaStream>();
+  for (const [owner, playback] of playbacks(connection)) {
+    if (owner !== null && playback.stream !== null && playback.stream.getAudioTracks().length > 0) {
+      voices.set(owner, playback.stream);
+    }
+  }
+  const sent = connection.outgoing.stream;
+  if (sent !== null && sent.getAudioTracks().length > 0) {
+    voices.set(connection.selfId, sent);
+  }
+  return voices;
 }
 
 function boostContext(voice: VoiceConnection): AudioContext | null {
@@ -396,7 +451,8 @@ function applyVolume(voice: VoiceConnection, userId: Id, playback: Playback): vo
   const volume = voice.silenced.has(userId)
     ? 0
     : clampVolume(voice.volumes.get(userId) ?? 1) * voice.master * (voice.ducks.get(userId) ?? 1);
-  const context = volume > 1 && playback.stream !== null ? boostContext(voice) : null;
+  const normal = voice.normalizeAll || voice.normalized.has(userId);
+  const context = (volume > 1 || normal) && playback.stream !== null ? boostContext(voice) : null;
   if (context === null || playback.stream === null) {
     releaseBoost(playback);
     playback.audio.volume = Math.min(volume, 1);
@@ -408,8 +464,9 @@ function applyVolume(voice: VoiceConnection, userId: Id, playback: Playback): vo
     const gain = context.createGain();
     source.connect(gain);
     gain.connect(context.destination);
-    playback.boost = { source, gain };
+    playback.boost = { source, gain, normal: null };
   }
+  routeNormal(voice, context, playback.boost, normal);
   playback.boost.gain.gain.value = voice.playback ? volume : 0;
   playback.audio.volume = 1;
   playback.audio.muted = true;
@@ -1453,6 +1510,8 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
     ducks: new Map(),
     duckGoal: new Map(),
     duckTimer: null,
+    normalizeAll: false,
+    normalized: new Set(),
     context: null,
     outputDeviceId: options.outputDeviceId,
     configuration: {

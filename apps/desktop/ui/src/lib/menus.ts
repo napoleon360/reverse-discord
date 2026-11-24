@@ -18,6 +18,8 @@ import {
 import { MUTE_CHOICES } from "./preferences";
 import { beginSelection } from "./selection";
 import { whisperMenuLabel } from "./whisperView";
+import { normalizedFor } from "./normalizePrefs";
+import { normalizePrefs, toggleUserNormalized } from "./voiceExtras";
 import { displayName } from "./format";
 import { developerIdentifier, displayNow } from "./displayPrefs";
 import type { IdentifierTarget } from "./displayPrefs";
@@ -231,6 +233,13 @@ function memberItems(userId: Id, x: number, y: number): MenuItem[] {
         label: "Rendre muet localement",
         checked: volume === 0,
         run: (checked) => setLocalMute(userId, checked),
+      },
+      {
+        kind: "check",
+        id: "normalize",
+        label: `Normaliser le volume de ${state.memberProfiles[userId]?.nick ?? displayName(findUser(state, userId), userId)}${get(normalizePrefs).all ? " (actif pour tous)" : ""}`,
+        checked: normalizedFor(get(normalizePrefs), userId),
+        run: () => toggleUserNormalized(userId),
       },
     );
     const sameVoice =

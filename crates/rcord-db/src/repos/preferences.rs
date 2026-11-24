@@ -6,7 +6,7 @@ use rcord_proto::preferences::{
     DEFAULT_FONT_SCALE, DEFAULT_PTT_RELEASE_MS, MAX_NOTIFICATION_SETTINGS,
 };
 use sqlx::{SqliteConnection, SqlitePool};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 type UiRow = (
     String,
@@ -19,6 +19,7 @@ type UiRow = (
     String,
     String,
     i64,
+    String,
     String,
     i64,
 );
@@ -61,6 +62,7 @@ fn map_ui(row: UiRow) -> UiPreferences {
         friend_request_privacy,
         dnd_allow_close_friends,
         guild_folders,
+        user_volumes,
         updated_at,
     ) = row;
     UiPreferences {
@@ -76,6 +78,8 @@ fn map_ui(row: UiRow) -> UiPreferences {
             .unwrap_or_default(),
         dnd_allow_close_friends: dnd_allow_close_friends != 0,
         guild_folders: serde_json::from_str::<Vec<GuildFolder>>(&guild_folders).unwrap_or_default(),
+        user_volumes: serde_json::from_str::<BTreeMap<UserId, u16>>(&user_volumes)
+            .unwrap_or_default(),
         updated_at: Some(updated_at),
     }
 }
@@ -120,7 +124,7 @@ pub async fn ui(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<UiPreference
     let row = sqlx::query_as::<_, UiRow>(
         "SELECT theme, font_scale, ptt_enabled, ptt_key, ptt_release_ms, vad_threshold, accent_color,
                 dm_privacy, friend_request_privacy, dnd_allow_close_friends, guild_folders_json,
-                updated_at
+                user_volumes_json, updated_at
          FROM user_ui_preferences WHERE user_id = ?",
     )
     .bind(user_id.as_u64() as i64)
@@ -190,8 +194,8 @@ pub async fn update(
             "INSERT INTO user_ui_preferences
                  (user_id, theme, font_scale, ptt_enabled, ptt_key, ptt_release_ms, vad_threshold, accent_color,
                   dm_privacy, friend_request_privacy, dnd_allow_close_friends, guild_folders_json,
-                  updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  user_volumes_json, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (user_id) DO UPDATE SET
                  theme = excluded.theme,
                  font_scale = excluded.font_scale,
@@ -204,6 +208,7 @@ pub async fn update(
                  friend_request_privacy = excluded.friend_request_privacy,
                  dnd_allow_close_friends = excluded.dnd_allow_close_friends,
                  guild_folders_json = excluded.guild_folders_json,
+                 user_volumes_json = excluded.user_volumes_json,
                  updated_at = excluded.updated_at",
         )
         .bind(id)
@@ -218,6 +223,7 @@ pub async fn update(
         .bind(ui.friend_request_privacy.as_str())
         .bind(i64::from(ui.dnd_allow_close_friends))
         .bind(serde_json::to_string(&ui.guild_folders).unwrap_or_else(|_| "[]".into()))
+        .bind(serde_json::to_string(&ui.user_volumes).unwrap_or_else(|_| "{}".into()))
         .bind(update.now)
         .execute(&mut *tx)
         .await?;

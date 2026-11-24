@@ -3,17 +3,16 @@ import { test } from "node:test";
 import {
   PICKER_FPS,
   PICKER_RESOLUTIONS,
-  assembleShareProfile,
   fpsLabel,
   initialTab,
   keptSelection,
   nativeRequest,
   pickerCards,
-  pickerDefaults,
   readSources,
   sameSource,
   sourceExists,
 } from "../src/lib/screenPicker.ts";
+import { assembleShareProfile, pickerDefaults } from "../src/lib/shareProfile.ts";
 import type { CaptureSources } from "../src/lib/screenPicker.ts";
 import { MEMBER_LIST_KEY, readMemberListHidden, storeMemberListHidden } from "../src/lib/layoutPrefs.ts";
 import { ROLE_COLOR_DEFAULT, ROLE_SWATCHES, pickedRoleColor, roleColorHex } from "../src/lib/permissions.ts";
@@ -72,7 +71,9 @@ test("a choice becomes the arguments of start_native_capture", () => {
     height: 1440,
     fps: 30,
     captureAudio: true,
+    legacyCapture: false,
   });
+  assert.equal(nativeRequest(choice, { kind: "screen", id: "DISPLAY1" }, true).legacyCapture, true);
 });
 
 test("cards describe applications and screens", () => {

@@ -17,6 +17,8 @@ pub struct CallParticipant {
     pub self_stream: bool,
     #[serde(default)]
     pub self_video: bool,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub allow_voice_replay: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +63,7 @@ mod tests {
                 self_deaf: false,
                 self_stream: true,
                 self_video: true,
+                allow_voice_replay: false,
             }],
         };
         assert_eq!(

@@ -30,6 +30,7 @@
   import RcordSelect from "./RcordSelect.svelte";
   import RcordSlider from "./RcordSlider.svelte";
   import RcordSwitch from "./RcordSwitch.svelte";
+  import { normalizePrefs, setNormalizeAll } from "../lib/voiceExtras";
 
   type ProfileChoice = { id: InputProfile; label: string; hint: string };
 
@@ -319,6 +320,15 @@
   </div>
   <div class="switch">
     <RcordSwitch label="M'entendre pendant le test" checked={loopback} testid="mic-loopback" onchange={(on) => (loopback = on)} />
+  </div>
+  <div class="switch" data-setting="Normaliser automatiquement le volume des participants">
+    <RcordSwitch
+      label="Normaliser automatiquement le volume des participants"
+      hint="Remonte doucement les micros trop faibles et retient ceux qui saturent, avec un limiteur léger, sans délai audible. Se règle aussi par personne au clic droit."
+      checked={$normalizePrefs.all}
+      testid="normalize-all"
+      onchange={setNormalizeAll}
+    />
   </div>
 
   <fieldset class="profiles">

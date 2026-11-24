@@ -1,9 +1,18 @@
-use super::frame::{encode_video, fit, i420_len, Size, HEADER_LEN, I420_FORMAT, VIDEO_KIND};
-use super::link::{Link, Outgoing, AUDIO_BACKLOG};
-use super::server::{self, admits, presented_token, random_token, same_secret};
+use super::frame::{
+    encode_video, fit, i420_len, Converter, Picture, Size, HEADER_LEN, I420_FORMAT, VIDEO_KIND,
+};
+use super::link::{
+    Link, Outgoing, SlotMemory, AUDIO_BACKLOG, CREDIT_WINDOW, SHARED_SLOTS, SPARES_KEPT,
+};
+use super::server::{
+    self, admits, client_frames, frame_header, presented_token, random_token, same_secret,
+    ClientFrame,
+};
 use super::sources::{self, shareable, WindowFacts};
-use super::{CaptureRequest, Session, Target};
+use super::timing::Pacer;
+use super::{Backend, CaptureRequest, Provision, Session, SharedPlan, Target};
 use std::net::{SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tungstenite::{Message, WebSocket};
@@ -49,6 +58,44 @@ fn next_binary(socket: &mut WebSocket<TcpStream>) -> Option<Vec<u8>> {
         }
     }
     None
+}
+
+fn acknowledge(socket: &mut WebSocket<TcpStream>) {
+    socket
+        .send(Message::text("1"))
+        .expect("acknowledgement sent");
+}
+
+fn silent_for(socket: &mut WebSocket<TcpStream>, quiet: Duration) -> bool {
+    socket
+        .get_ref()
+        .set_read_timeout(Some(quiet))
+        .expect("short read timeout");
+    let silent = loop {
+        match socket.read() {
+            Ok(Message::Binary(_)) => break false,
+            Ok(_) => continue,
+            Err(_) => break true,
+        }
+    };
+    socket
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("read timeout restored");
+    silent
+}
+
+fn masked(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mask = [0x37u8, 0xfa, 0x21, 0x3d];
+    let mut frame = vec![0x80 | opcode, 0x80 | payload.len() as u8];
+    frame.extend_from_slice(&mask);
+    frame.extend(
+        payload
+            .iter()
+            .enumerate()
+            .map(|(index, byte)| byte ^ mask[index % 4]),
+    );
+    frame
 }
 
 fn closed_soon(socket: &mut WebSocket<TcpStream>) -> bool {
@@ -111,6 +158,294 @@ fn bgra_pixels_become_bt709_limited_i420() {
     assert_eq!(&planes[..8], &[63, 63, 235, 235, 63, 63, 235, 235]);
     assert_eq!(&planes[8..10], &[102, 128]);
     assert_eq!(&planes[10..12], &[240, 128]);
+}
+
+#[test]
+fn the_fused_conversion_matches_the_reference_formulas_on_every_pixel() {
+    let size = size(6, 4);
+    let mut pixels = Vec::new();
+    for index in 0..(6 * 4) {
+        let value = (index * 37 % 256) as u8;
+        pixels.extend_from_slice(&[value, 255 - value, (value / 2) + 40, 255]);
+    }
+    let mut out = Vec::new();
+    encode_video(&pixels, size, 24, 5, &mut out);
+    let planes = &out[HEADER_LEN..];
+    let reference = |b: i32, g: i32, r: i32| {
+        (((47 * r + 157 * g + 16 * b + 128) >> 8) + 16).clamp(16, 235) as u8
+    };
+    for row in 0..4 {
+        for column in 0..6 {
+            let at = (row * 6 + column) * 4;
+            let expected = reference(
+                i32::from(pixels[at]),
+                i32::from(pixels[at + 1]),
+                i32::from(pixels[at + 2]),
+            );
+            assert_eq!(planes[row * 6 + column], expected, "luma {row} {column}");
+        }
+    }
+    let first_blue = planes[24];
+    let average = |offsets: [usize; 4], channel: usize| {
+        (offsets
+            .iter()
+            .map(|offset| i32::from(pixels[offset * 4 + channel]))
+            .sum::<i32>()
+            + 2)
+            >> 2
+    };
+    let block = [0, 1, 6, 7];
+    let (blue, green, red) = (average(block, 0), average(block, 1), average(block, 2));
+    assert_eq!(
+        first_blue,
+        (((-26 * red - 86 * green + 112 * blue + 128) >> 8) + 128).clamp(16, 240) as u8
+    );
+    assert_eq!(
+        planes[24 + 6],
+        (((112 * red - 102 * green - 10 * blue + 128) >> 8) + 128).clamp(16, 240) as u8
+    );
+    let reused = out.as_ptr();
+    encode_video(&pixels, size, 24, 6, &mut out);
+    assert_eq!(out.as_ptr(), reused);
+    assert_eq!(u64::from_le_bytes(out[8..16].try_into().unwrap()), 6);
+}
+
+#[test]
+fn the_converter_keeps_same_size_frames_and_halves_by_box_averaging() {
+    let quadrants = |width: usize, height: usize| {
+        let mut pixels = Vec::new();
+        for row in 0..height {
+            for column in 0..width {
+                let colour: [u8; 4] = match (row < height / 2, column < width / 2) {
+                    (true, true) => [0, 0, 255, 255],
+                    (true, false) => [0, 255, 0, 255],
+                    (false, true) => [255, 0, 0, 255],
+                    (false, false) => [255, 255, 255, 255],
+                };
+                pixels.extend_from_slice(&colour);
+            }
+        }
+        pixels
+    };
+    let mut converter = Converter::default();
+    let small = quadrants(4, 4);
+    let mut direct = Vec::new();
+    encode_video(&small, size(4, 4), 16, 3, &mut direct);
+    let mut same = Vec::new();
+    converter.encode(
+        Picture {
+            pixels: &small,
+            size: size(4, 4),
+            stride: 16,
+        },
+        size(4, 4),
+        3,
+        &mut same,
+    );
+    assert_eq!(same, direct);
+    let large = quadrants(8, 8);
+    let mut halved = Vec::new();
+    converter.encode(
+        Picture {
+            pixels: &large,
+            size: size(8, 8),
+            stride: 32,
+        },
+        size(4, 4),
+        3,
+        &mut halved,
+    );
+    assert_eq!(video_header(&halved), Some(size(4, 4)));
+    assert_eq!(halved, direct);
+    let mut uniform = vec![0u8; 10 * 6 * 4];
+    for pixel in uniform.as_chunks_mut::<4>().0 {
+        pixel.copy_from_slice(&[40, 120, 200, 255]);
+    }
+    let mut scaled = Vec::new();
+    converter.encode(
+        Picture {
+            pixels: &uniform,
+            size: size(10, 6),
+            stride: 40,
+        },
+        size(6, 4),
+        0,
+        &mut scaled,
+    );
+    let mut reference = Vec::new();
+    encode_video(&uniform[..6 * 4 * 4], size(6, 4), 24, 0, &mut reference);
+    assert_eq!(scaled, reference);
+}
+
+#[test]
+fn the_pacer_caps_a_fast_screen_to_the_target_and_keeps_a_slow_one_whole() {
+    let start = Instant::now();
+    let mut pacer = Pacer::new(60);
+    let mut emitted = 0;
+    for tick in 0..239u32 {
+        let now = start + Duration::from_secs_f64(f64::from(tick) / 239.0);
+        if pacer.ready(now) {
+            pacer.emitted(now);
+            emitted += 1;
+        }
+    }
+    assert!(
+        (59..=61).contains(&emitted),
+        "{emitted} frames from a 239 Hz screen"
+    );
+    let mut pacer = Pacer::new(60);
+    let mut kept = 0;
+    for tick in 0..60u32 {
+        let jitter = if tick % 2 == 0 { 0.0015 } else { -0.0015 };
+        let now = start + Duration::from_secs_f64(f64::from(tick) / 60.0 + jitter);
+        if pacer.ready(now) {
+            pacer.emitted(now);
+            kept += 1;
+        }
+    }
+    assert_eq!(kept, 60);
+    let mut pacer = Pacer::new(30);
+    pacer.emitted(start);
+    assert!(!pacer.ready(start + Duration::from_millis(10)));
+    assert!(pacer.wait(start).as_millis() >= 20);
+    let late = start + Duration::from_secs(2);
+    assert!(pacer.ready(late));
+    pacer.emitted(late);
+    assert!(!pacer.ready(late + Duration::from_millis(5)));
+    pacer.retime(60);
+    assert!(pacer.ready(late + Duration::from_millis(5)));
+}
+
+#[test]
+fn the_credit_window_holds_video_until_the_client_acknowledges_and_recycles_buffers() {
+    let link = Link::default();
+    for index in 0..CREDIT_WINDOW {
+        link.offer_video(vec![index as u8; 4]);
+        assert_eq!(
+            link.next(Duration::ZERO),
+            Outgoing::Video(vec![index as u8; 4])
+        );
+    }
+    link.offer_video(vec![7; 4]);
+    link.offer_video(vec![8; 4]);
+    assert_eq!(link.next(Duration::from_millis(20)), Outgoing::Idle);
+    link.acknowledge(None);
+    assert_eq!(link.next(Duration::ZERO), Outgoing::Video(vec![8; 4]));
+    assert_eq!(link.take_spare(), vec![7; 4]);
+    for _ in 0..(SPARES_KEPT + 2) {
+        link.recycle(Vec::with_capacity(64));
+    }
+    let mut kept = 0;
+    while link.take_spare().capacity() == 64 {
+        kept += 1;
+    }
+    assert_eq!(kept, SPARES_KEPT);
+    assert_eq!(link.dropped(), (1, 0));
+}
+
+#[test]
+fn client_frames_are_read_as_credits_and_closes_and_headers_follow_rfc_6455() {
+    let mut stream = masked(0x1, b"1");
+    stream.extend(masked(0x2, &[1]));
+    stream.extend(masked(0xA, b""));
+    stream.extend(masked(0x8, &[0x03, 0xE8]));
+    let partial = masked(0x1, b"1");
+    stream.extend_from_slice(&partial[..3]);
+    let (frames, consumed) = client_frames(&stream);
+    assert_eq!(
+        frames,
+        vec![
+            ClientFrame::Credit(None),
+            ClientFrame::Credit(None),
+            ClientFrame::Control,
+            ClientFrame::Close
+        ]
+    );
+    assert_eq!(consumed, stream.len() - 3);
+    let (slots, _) =
+        client_frames(&[masked(0x1, b"s2"), masked(0x1, b"s"), masked(0x1, b"sx1")].concat());
+    assert_eq!(
+        slots,
+        vec![
+            ClientFrame::Credit(Some(2)),
+            ClientFrame::Credit(None),
+            ClientFrame::Credit(None)
+        ]
+    );
+    assert_eq!(
+        client_frames(&[0x81, 0x01, b'1']).0,
+        vec![ClientFrame::Invalid]
+    );
+    assert_eq!(
+        client_frames(&[0x82, 0xFE, 0x01, 0x00]).0,
+        vec![ClientFrame::Invalid]
+    );
+    assert_eq!(frame_header(0x2, 5).0[..2], [0x82, 5]);
+    let (medium, used) = frame_header(0x2, 300);
+    assert_eq!(&medium[..used], &[0x82, 126, 0x01, 0x2c]);
+    let (large, used) = frame_header(0x2, 3_110_400);
+    assert_eq!(
+        &large[..used],
+        &[0x82, 127, 0, 0, 0, 0, 0, 0x2f, 0x76, 0x00]
+    );
+}
+
+fn memory_of(arena: &mut [Vec<u8>]) -> Vec<SlotMemory> {
+    arena
+        .iter_mut()
+        .map(|slot| SlotMemory {
+            address: slot.as_mut_ptr() as usize,
+            length: slot.len(),
+        })
+        .collect()
+}
+
+#[test]
+fn shared_slots_are_announced_by_header_freed_by_their_acknowledgement_and_bypassed_when_too_small()
+{
+    let mut arena: Vec<Vec<u8>> = (0..SHARED_SLOTS).map(|_| vec![0u8; 64]).collect();
+    let link = Link::with_slots(memory_of(&mut arena));
+    let header = super::frame::video_header(size(4, 2), 9);
+    let announce = |link: &Link, fill: u8| {
+        let mut claim = link.claim_slot(28).expect("a free slot");
+        claim.bytes(28).fill(fill);
+        let slot = claim.slot;
+        link.offer_slot(claim, header);
+        slot
+    };
+    let first = announce(&link, 1);
+    let Outgoing::Shared(sent) = link.next(Duration::ZERO) else {
+        panic!("a shared header");
+    };
+    assert_eq!(sent[0], super::frame::SHARED_VIDEO_KIND);
+    assert_eq!(usize::from(u16::from_le_bytes([sent[6], sent[7]])), first);
+    assert_eq!(&sent[1..6], &header[1..6]);
+    assert_eq!(&sent[8..], &header[8..]);
+    let second = announce(&link, 2);
+    assert!(matches!(link.next(Duration::ZERO), Outgoing::Shared(_)));
+    let third = announce(&link, 3);
+    assert_ne!(third, first);
+    assert_ne!(third, second);
+    assert_eq!(link.next(Duration::from_millis(20)), Outgoing::Idle);
+    let stolen = announce(&link, 4);
+    assert_eq!(stolen, third);
+    assert_eq!(link.dropped().0, 1);
+    link.acknowledge(Some(first));
+    let Outgoing::Shared(resent) = link.next(Duration::ZERO) else {
+        panic!("the pending slot once a credit came back");
+    };
+    assert_eq!(
+        usize::from(u16::from_le_bytes([resent[6], resent[7]])),
+        third
+    );
+    assert_eq!(arena[third][0], 4);
+    assert_eq!(arena[first][0], 1);
+    assert!(link.claim_slot(65).is_none());
+    link.offer_video(vec![7; 65]);
+    assert_eq!(link.next(Duration::from_millis(20)), Outgoing::Idle);
+    link.acknowledge(Some(second));
+    assert_eq!(link.next(Duration::ZERO), Outgoing::Video(vec![7; 65]));
+    assert_eq!(link.claim_slot(28).map(|claim| claim.slot), Some(first));
 }
 
 #[test]
@@ -277,6 +612,16 @@ fn the_capture_socket_refuses_a_wrong_token_and_admits_the_right_one_once() {
     link.offer_video(vec![9, 8, 7]);
     assert_eq!(next_binary(&mut client), Some(vec![9, 8, 7]));
     assert!(refused(port));
+    link.offer_video(vec![6; 200]);
+    assert_eq!(next_binary(&mut client), Some(vec![6; 200]));
+    link.offer_video(vec![5; 70_000]);
+    assert!(silent_for(&mut client, Duration::from_millis(300)));
+    acknowledge(&mut client);
+    assert_eq!(next_binary(&mut client), Some(vec![5; 70_000]));
+    acknowledge(&mut client);
+    acknowledge(&mut client);
+    link.offer_video(vec![4]);
+    assert_eq!(next_binary(&mut client), Some(vec![4]));
     link.halt();
     let started = Instant::now();
     worker.join().expect("socket thread joined");
@@ -284,36 +629,131 @@ fn the_capture_socket_refuses_a_wrong_token_and_admits_the_right_one_once() {
     assert!(closed_soon(&mut client));
 }
 
-fn start(capture_audio: bool) -> Session {
-    Session::start(CaptureRequest {
-        source_kind: "screen".into(),
-        source_id: primary_screen(),
-        target: Target::new(320, 180, 10),
-        capture_audio,
-    })
+fn start_with(capture_audio: bool, backend: Backend) -> Session {
+    Session::start(
+        CaptureRequest {
+            source_kind: "screen".into(),
+            source_id: primary_screen(),
+            target: Target::new(320, 180, 10),
+            capture_audio,
+            backend,
+        },
+        None,
+    )
     .expect("native capture session")
 }
 
-#[test]
-fn a_native_capture_streams_frames_and_stops_cleanly() {
-    let session = start(false);
+fn start(capture_audio: bool) -> Session {
+    start_with(capture_audio, Backend::Automatic)
+}
+
+fn streams_frames_and_stops(backend: Backend, expected: &str) {
+    let session = start_with(false, backend);
     let ticket = session.ticket().clone();
     assert_eq!(ticket.source_kind, "screen");
+    assert_eq!(ticket.credits, CREDIT_WINDOW);
     assert!(ticket.width <= 320 && ticket.height <= 180);
     assert_eq!(ticket.audio, None);
     let mut client = connect(ticket.port, &format!("?token={}", ticket.token)).expect("admitted");
     let mut frames = 0;
-    while frames < 3 {
+    while frames < 4 {
         let message = next_binary(&mut client).expect("a video frame");
         let found = video_header(&message).expect("an I420 frame");
         assert!(found.width <= 320 && found.height <= 180 && found.width.is_multiple_of(2));
+        acknowledge(&mut client);
         frames += 1;
     }
+    let live = session.report();
+    assert_eq!(live.backend, expected);
+    assert!(live.sent >= 4);
+    assert!(live.width <= 320 && live.height <= 180);
+    assert!(live.acquire.count >= 1 && live.convert.count >= 4);
     let started = Instant::now();
-    session.stop();
+    let report = session.stop();
     assert!(started.elapsed() < STOP_BUDGET);
+    assert!(report.sent >= live.sent);
+    assert!(report.sent_fps > 0.0);
     assert!(closed_soon(&mut client));
     assert!(refused(ticket.port));
+}
+
+#[test]
+fn a_native_capture_streams_frames_through_windows_graphics_capture_and_stops_cleanly() {
+    streams_frames_and_stops(Backend::Automatic, "wgc");
+}
+
+#[test]
+fn the_gdi_fallback_still_streams_frames_and_stops_cleanly() {
+    streams_frames_and_stops(Backend::Gdi, "gdi");
+}
+
+#[test]
+fn a_session_with_shared_slots_sends_headers_and_writes_frames_into_the_slots() {
+    let mut arena: Vec<Vec<u8>> = (0..SHARED_SLOTS).map(|_| vec![0u8; 200_000]).collect();
+    let memory = memory_of(&mut arena);
+    let released = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&released);
+    let asked = Arc::new(std::sync::Mutex::new(None));
+    let noted = Arc::clone(&asked);
+    let provision: Provision = Box::new(move |length, tag| {
+        *noted.lock().expect("noted") = Some((length, tag));
+        Some(SharedPlan {
+            slots: memory,
+            release: Box::new(move || flag.store(true, Ordering::SeqCst)),
+        })
+    });
+    let session = Session::start(
+        CaptureRequest {
+            source_kind: "screen".into(),
+            source_id: primary_screen(),
+            target: Target::new(320, 180, 10),
+            capture_audio: false,
+            backend: Backend::Automatic,
+        },
+        Some(provision),
+    )
+    .expect("native capture session");
+    let ticket = session.ticket().clone();
+    assert_eq!(ticket.shared_slots, SHARED_SLOTS as u32);
+    let (length, tag) = asked.lock().expect("asked").expect("provision called");
+    assert_eq!(tag, ticket.port);
+    assert!(length >= HEADER_LEN + i420_len(size(ticket.width, ticket.height)));
+    let mut client = connect(ticket.port, &format!("?token={}", ticket.token)).expect("admitted");
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..5 {
+        let message = next_binary(&mut client).expect("a shared header");
+        assert_eq!(message.len(), HEADER_LEN);
+        assert_eq!(message[0], super::frame::SHARED_VIDEO_KIND);
+        let slot = usize::from(u16::from_le_bytes([message[6], message[7]]));
+        assert!(slot < SHARED_SLOTS);
+        let stored = &arena[slot];
+        let mut expected = message.clone();
+        expected[0] = VIDEO_KIND;
+        expected[6] = 0;
+        expected[7] = 0;
+        assert_eq!(&stored[..HEADER_LEN], &expected[..]);
+        let found = video_header(
+            &stored[..HEADER_LEN
+                + i420_len(size(
+                    u32::from(u16::from_le_bytes([stored[2], stored[3]])),
+                    u32::from(u16::from_le_bytes([stored[4], stored[5]])),
+                ))],
+        )
+        .expect("an I420 frame in the slot");
+        assert!(found.width <= 320 && found.height <= 180);
+        let luma = &stored[HEADER_LEN..HEADER_LEN + (found.width * found.height) as usize];
+        assert!(luma.iter().all(|value| (16..=235).contains(value)));
+        seen.insert(slot);
+        client
+            .send(Message::text(format!("s{slot}")))
+            .expect("slot acknowledged");
+    }
+    assert!(seen.contains(&0), "{seen:?}");
+    assert!(!released.load(Ordering::SeqCst));
+    let report = session.stop();
+    assert!(report.sent >= 5);
+    assert!(released.load(Ordering::SeqCst));
+    assert!(closed_soon(&mut client));
 }
 
 #[test]

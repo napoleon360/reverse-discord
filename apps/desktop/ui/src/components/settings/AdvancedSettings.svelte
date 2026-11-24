@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { display, setDisplay } from "../../lib/displayPrefs";
   import { DESKTOP } from "../../lib/platform";
+  import { LEGACY_CAPTURE_KEY, readLegacyCapture } from "../../lib/screenPicker";
   import { app } from "../../lib/store";
   import { describeDevice } from "../../lib/useragent";
   import RcordSwitch from "../RcordSwitch.svelte";
@@ -22,6 +23,7 @@
     "rcord.streamVolumes",
     "rcord.mutedVolumes",
     "rcord.notifications",
+    LEGACY_CAPTURE_KEY,
   ];
 
   let storageBytes = $state(0);
@@ -30,6 +32,7 @@
   let notice = $state<string | null>(null);
   let confirmReset = $state(false);
   let copied = $state(false);
+  let legacyCapture = $state(readLegacyCapture(readStored(LEGACY_CAPTURE_KEY)));
 
   const rows = $derived.by((): Row[] => [
     { label: "Application", value: DESKTOP ? "rcord pour Windows (WebView2)" : "rcord dans le navigateur" },
@@ -48,6 +51,27 @@
   onMount(() => {
     void measure();
   });
+
+  function readStored(key: string): string | null {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+
+  function pickLegacyCapture(on: boolean): void {
+    legacyCapture = on;
+    try {
+      if (on) {
+        localStorage.setItem(LEGACY_CAPTURE_KEY, "1");
+      } else {
+        localStorage.removeItem(LEGACY_CAPTURE_KEY);
+      }
+    } catch {
+      return;
+    }
+  }
 
   function localBytes(): number {
     let total = 0;
@@ -123,6 +147,18 @@
       onchange={(on) => setDisplay({ developer: on })}
     />
   </fieldset>
+  {#if DESKTOP}
+    <fieldset class="ui-section">
+      <legend>Partage d'écran</legend>
+      <RcordSwitch
+        label="Capture de compatibilité (GDI)"
+        hint="Remplace Windows Graphics Capture par l'ancienne copie GDI, plus lente (vers 40 i/s en 1080p) : à n'activer que si un partage reste noir ou figé."
+        checked={legacyCapture}
+        testid="legacy-capture"
+        onchange={pickLegacyCapture}
+      />
+    </fieldset>
+  {/if}
   <fieldset class="ui-section">
     <legend>Diagnostic du client</legend>
     <dl class="diagnostic" data-testid="client-diagnostic">

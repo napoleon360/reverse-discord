@@ -126,6 +126,8 @@ export const ICONS = {
   upload: ["M12 15.5v-11", "M7.5 9L12 4.5 16.5 9", "M4.5 19.5h15"],
   fullscreen: ["M4 9V4h5", "M20 9V4h-5", "M4 15v5h5", "M20 15v5h-5"],
   "fullscreen-exit": ["M9 4v5H4", "M15 4v5h5", "M9 20v-5H4", "M15 20v-5h5"],
+  pip: ["M3.5 5.5h17v13h-17z", "M12.5 12h6v5h-6z"],
+  replay: ["M4 12a8 8 0 1 0 2.4-5.7", "M4 4v4.5h4.5", "M12 8.5v4l2.5 1.5"],
   grid: ["M4.5 4.5h6v6h-6z", "M13.5 4.5h6v6h-6z", "M4.5 13.5h6v6h-6z", "M13.5 13.5h6v6h-6z"],
   eye: EYE,
   "eye-off": [...EYE, SLASH],

@@ -231,7 +231,8 @@ pub async fn stream(
 ) -> AppResult<Json<VoiceStateEvent>> {
     if body.is_empty() {
         return Err(AppError::BadRequest(
-            "self_stream, self_video, whisper_targets or priority_speaking is required".into(),
+            "self_stream, self_video, whisper_targets, priority_speaking or allow_voice_replay is required"
+                .into(),
         ));
     }
     let current = state.voice.get(user.id).ok_or_else(|| {
@@ -248,6 +249,14 @@ pub async fn stream(
             WHISPER_WINDOW,
         )?;
         voice_state::apply_priority(&state, user.id, current.channel_id, speaking);
+    }
+    if let Some(allowed) = body.allow_voice_replay {
+        state.throttle(
+            &format!("voice-replay:{}", user.id),
+            WHISPER_LIMIT,
+            WHISPER_WINDOW,
+        )?;
+        voice_state::apply_replay(&state, user.id, current.channel_id, allowed);
     }
     if let Some(targets) = body.whisper_targets.as_deref() {
         state.throttle(
@@ -543,6 +552,7 @@ fn described(
             server_deaf: moderation.server_deaf,
             occupied_since: None,
             priority_speaking: false,
+            allow_voice_replay: false,
         },
     }
 }

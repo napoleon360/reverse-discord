@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { app, broadcastStats, changeShareProfile, voiceInput } from "../lib/store";
+  import { app, broadcastStats, changeShareProfile, nativeCaptureStats, voiceInput } from "../lib/store";
+  import type { NativeShareStats } from "../lib/desktopCapture";
   import { relayedBroadcast } from "../lib/voiceDock";
   import { SHARE_PROFILES, profileCeilingKbps, profileFrameRate } from "../lib/webrtc";
   import type { LayerStats, PeerStatus, QualityLevel, ShareProfile, VoiceTransport } from "../lib/webrtc";
@@ -33,6 +34,7 @@
   let { onvoicesettings }: Props = $props();
 
   let layers = $state<LayerStats[]>([]);
+  let capture = $state<NativeShareStats | null>(null);
 
   const transport = $derived($app.voice.transport);
   const allowed = $derived($app.voice.canStream);
@@ -78,13 +80,32 @@
     return `${layer.rid ?? "flux unique"} : ${size} · ${fps} · ${kbps}`;
   }
 
+  function describeCapture(stats: NativeShareStats): string {
+    const native = stats.native;
+    const page = `copie ${stats.page.decode.mean_ms.toFixed(2)} ms`;
+    if (native === null) {
+      return `${Math.round(stats.page.receivedFps)} i/s reçues · ${page}`;
+    }
+    const ms = (value: number): string => `${value.toFixed(2)} ms`;
+    return [
+      `${native.backend.toUpperCase()} ${native.width}×${native.height}`,
+      `${Math.round(stats.page.receivedFps)} i/s`,
+      `acquisition ${ms(native.acquire.mean_ms)}`,
+      `conversion ${ms(native.convert.mean_ms)}`,
+      `envoi ${ms(native.send.mean_ms)}`,
+      page,
+    ].join(" · ");
+  }
+
   $effect(() => {
     if (!sampling) {
       layers = [];
+      capture = null;
       return;
     }
     const timer = setInterval(() => {
       void broadcastStats("screen").then((value) => (layers = value));
+      void nativeCaptureStats().then((value) => (capture = value));
     }, 1000);
     return () => clearInterval(timer);
   });
@@ -140,6 +161,27 @@
       onchange={pickProfile}
     />
   </label>
+  {#if capture !== null}
+    <p class="row">
+      <span class="key">Capture native</span>
+      <span
+        class="value"
+        data-testid="native-capture-stats"
+        data-backend={capture.native?.backend ?? ""}
+        data-fps={capture.page.receivedFps.toFixed(1)}
+        data-written={capture.page.written}
+        data-skipped={capture.page.skipped}
+        data-sent={capture.native?.sent ?? 0}
+        data-acquire-ms={capture.native?.acquire.mean_ms.toFixed(3) ?? ""}
+        data-convert-ms={capture.native?.convert.mean_ms.toFixed(3) ?? ""}
+        data-send-ms={capture.native?.send.mean_ms.toFixed(3) ?? ""}
+        data-copy-ms={capture.page.decode.mean_ms.toFixed(3)}
+        data-interval-ms={capture.native?.interval.mean_ms.toFixed(3) ?? ""}
+      >
+        {describeCapture(capture)}
+      </span>
+    </p>
+  {/if}
   {#if layers.length > 0}
     <ul class="layers" data-testid="share-layers">
       {#each layers as layer (layer.rid ?? "unique")}

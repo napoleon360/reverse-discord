@@ -1,0 +1,299 @@
+import { get } from "svelte/store";
+import * as api from "./api";
+import type { Id } from "./api";
+import { app } from "./store";
+import type { AppState } from "./store";
+import { replayPrefs } from "./voiceExtras";
+import { replayWanted } from "./replayPrefs";
+import { REPLAY_SAMPLE_RATE, ReplayBuffer, encodeWav, replayFileName } from "./voiceReplay";
+import { remoteVoices } from "./webrtc";
+import type { VoiceConnection } from "./webrtc";
+
+export type ReplayTarget = "download" | "share";
+
+export type ReplayOutcome = { fileName: string; seconds: number; sources: number; sharedIn: Id | null };
+
+type Tap = { stream: MediaStream; source: MediaStreamAudioSourceNode; node: AudioWorkletNode };
+
+type Owners = (userId: Id) => MediaStream | undefined;
+
+type LinkedChannel = { kind: "channel" | "dm"; id: Id };
+
+const WORKLET_NAME = "rcord-replay-tap";
+const RESYNC_MS = 1000;
+const SHARE_TEXT = "Replay vocal des 30 dernières secondes";
+
+class Recorder {
+  readonly buffer: ReplayBuffer;
+  private readonly context: AudioContext;
+  private readonly sink: GainNode;
+  private readonly taps = new Map<Id, Tap>();
+  private owners: Owners = () => undefined;
+  private hushed = new Set<Id>();
+  private closed = false;
+
+  private constructor(context: AudioContext, sink: GainNode) {
+    this.context = context;
+    this.sink = sink;
+    this.buffer = new ReplayBuffer(context.sampleRate);
+  }
+
+  static async open(): Promise<Recorder> {
+    const context = new AudioContext({ sampleRate: REPLAY_SAMPLE_RATE, latencyHint: "playback" });
+    try {
+      await context.audioWorklet.addModule(new URL("./replay-worklet.js?no-inline", import.meta.url));
+    } catch (failure) {
+      void context.close().catch(() => undefined);
+      throw failure;
+    }
+    const sink = context.createGain();
+    sink.gain.value = 0;
+    sink.connect(context.destination);
+    void context.resume().catch(() => undefined);
+    return new Recorder(context, sink);
+  }
+
+  sync(wanted: Map<Id, MediaStream>, owners: Owners, hushed: Set<Id>): void {
+    if (this.closed) {
+      return;
+    }
+    this.owners = owners;
+    this.hushed = hushed;
+    for (const [userId, tap] of [...this.taps]) {
+      const next = wanted.get(userId);
+      if (next === undefined) {
+        this.drop(userId);
+      } else if (next !== tap.stream) {
+        this.untap(userId);
+      }
+    }
+    for (const [userId, stream] of wanted) {
+      if (!this.taps.has(userId)) {
+        this.tap(userId, stream);
+      }
+    }
+    void this.context.resume().catch(() => undefined);
+  }
+
+  private tap(userId: Id, stream: MediaStream): void {
+    const source = this.context.createMediaStreamSource(stream);
+    const node = new AudioWorkletNode(this.context, WORKLET_NAME, {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+    });
+    const epoch = this.buffer.epoch(userId);
+    node.port.onmessage = (event: MessageEvent<{ frame: number; samples: Float32Array }>) => {
+      if (this.hushed.has(userId) || this.owners(userId) !== stream) {
+        return;
+      }
+      this.buffer.write(userId, epoch, event.data.frame, event.data.samples);
+    };
+    source.connect(node);
+    node.connect(this.sink);
+    this.taps.set(userId, { stream, source, node });
+  }
+
+  private untap(userId: Id): void {
+    const tap = this.taps.get(userId);
+    if (tap !== undefined) {
+      tap.node.port.onmessage = null;
+      tap.source.disconnect();
+      tap.node.disconnect();
+      this.taps.delete(userId);
+    }
+  }
+
+  drop(userId: Id): void {
+    this.untap(userId);
+    this.buffer.purge(userId);
+  }
+
+  close(): void {
+    if (this.closed) {
+      return;
+    }
+    this.closed = true;
+    for (const userId of [...this.taps.keys()]) {
+      this.drop(userId);
+    }
+    this.buffer.clear();
+    this.sink.disconnect();
+    void this.context.close().catch(() => undefined);
+  }
+}
+
+let recorder: Recorder | null = null;
+let opening: Promise<Recorder | null> | null = null;
+let asked: { channelId: Id; allowed: boolean } | null = null;
+let resync: ReturnType<typeof setInterval> | null = null;
+let lastConnection: VoiceConnection | null = null;
+
+function consenting(state: AppState, channelId: Id, selfId: Id): Set<Id> {
+  const allowed = new Set<Id>();
+  for (const [userId, presence] of Object.entries(state.voiceStates)) {
+    if (presence.channelId === channelId && presence.allowReplay === true) {
+      allowed.add(userId);
+    }
+  }
+  allowed.add(selfId);
+  return allowed;
+}
+
+function stopRecording(): void {
+  if (resync !== null) {
+    clearInterval(resync);
+    resync = null;
+  }
+  recorder?.close();
+  recorder = null;
+  opening = null;
+}
+
+function askServer(channelId: Id, allowed: boolean): void {
+  if (asked !== null && asked.channelId === channelId && asked.allowed === allowed) {
+    return;
+  }
+  asked = { channelId, allowed };
+  void api.setVoiceStream({ allow_voice_replay: allowed }).catch(() => {
+    asked = null;
+  });
+}
+
+function hushedVoices(state: AppState, selfId: Id): Set<Id> {
+  const hushed = new Set(state.whisper.from);
+  if (state.whisper.targets.length > 0) {
+    hushed.add(selfId);
+  }
+  return hushed;
+}
+
+function feed(connection: VoiceConnection, state: AppState, channelId: Id, selfId: Id): void {
+  if (recorder === null) {
+    return;
+  }
+  const allowed = consenting(state, channelId, selfId);
+  const streams = new Map([...remoteVoices(connection)].filter(([userId]) => allowed.has(userId)));
+  const owners: Owners = (userId) => (allowed.has(userId) ? remoteVoices(connection).get(userId) : undefined);
+  recorder.sync(streams, owners, hushedVoices(state, selfId));
+}
+
+export function syncReplay(connection: VoiceConnection | null, state: AppState): void {
+  lastConnection = connection;
+  const selfId = state.user?.id ?? null;
+  const voice = state.voice;
+  const channelId = voice.connected ? voice.channelId : null;
+  if (channelId === null || selfId === null) {
+    asked = null;
+    stopRecording();
+    return;
+  }
+  const wanted = replayWanted(get(replayPrefs), channelId);
+  const own = state.voiceStates[selfId];
+  const granted = own?.channelId === channelId && own.allowReplay === true;
+  if (wanted !== granted) {
+    askServer(channelId, wanted);
+  } else {
+    asked = { channelId, allowed: granted };
+  }
+  const live = wanted && granted && connection !== null && state.gatewayStatus === "online";
+  if (!live || connection === null) {
+    stopRecording();
+    return;
+  }
+  if (recorder !== null) {
+    feed(connection, state, channelId, selfId);
+    return;
+  }
+  if (opening !== null) {
+    return;
+  }
+  const attempt: Promise<Recorder | null> = Recorder.open().then(
+    (opened) => {
+      if (opening !== attempt) {
+        opened.close();
+        return null;
+      }
+      recorder = opened;
+      resync ??= setInterval(() => {
+        if (lastConnection !== null) {
+          syncReplay(lastConnection, get(app));
+        }
+      }, RESYNC_MS);
+      syncReplay(lastConnection, get(app));
+      return opened;
+    },
+    () => {
+      if (opening === attempt) {
+        opening = null;
+      }
+      return null;
+    },
+  );
+  opening = attempt;
+}
+
+function linkedChannel(state: AppState): LinkedChannel | null {
+  const { voice } = state;
+  if (!voice.connected || voice.channelId === null) {
+    return null;
+  }
+  if (voice.guildId === null) {
+    return { kind: "dm", id: voice.channelId };
+  }
+  const texts = state.channels
+    .filter((channel) => channel.guild_id === voice.guildId && channel.kind === "text")
+    .sort((left, right) => left.position - right.position);
+  const active = texts.find((channel) => channel.id === state.activeChannelId);
+  const chosen = active ?? texts[0];
+  return chosen === undefined ? null : { kind: "channel", id: chosen.id };
+}
+
+function download(file: File): void {
+  const url = URL.createObjectURL(file);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = file.name;
+  anchor.rel = "noopener";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+async function share(file: File, target: LinkedChannel): Promise<void> {
+  const handle = api.uploadFile(target.kind === "dm" ? { dmId: target.id } : { channelId: target.id }, file, () => undefined);
+  const attachment = await handle.done;
+  if (target.kind === "dm") {
+    await api.sendDmMessage(target.id, SHARE_TEXT, null, [attachment.id]);
+  } else {
+    await api.sendMessage(target.id, SHARE_TEXT, null, [attachment.id]);
+  }
+}
+
+export async function saveReplay(target: ReplayTarget): Promise<ReplayOutcome | null> {
+  if (recorder === null) {
+    return null;
+  }
+  const mix = recorder.buffer.mix();
+  if (mix.samples.length === 0) {
+    return null;
+  }
+  const fileName = replayFileName(new Date());
+  const file = new File([encodeWav(mix.samples, mix.sampleRate)], fileName, { type: "audio/wav" });
+  const linked = target === "share" ? linkedChannel(get(app)) : null;
+  if (target === "share" && linked === null) {
+    return null;
+  }
+  if (linked !== null) {
+    await share(file, linked);
+  } else {
+    download(file);
+  }
+  return {
+    fileName,
+    seconds: mix.samples.length / mix.sampleRate,
+    sources: mix.sources.length,
+    sharedIn: linked?.id ?? null,
+  };
+}

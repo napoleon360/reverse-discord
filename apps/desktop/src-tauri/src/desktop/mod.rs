@@ -4,6 +4,7 @@ mod closing;
 mod keymap;
 mod links;
 mod overlay;
+mod pip;
 #[cfg(test)]
 mod release_tests;
 mod shortcuts;
@@ -137,12 +138,16 @@ pub fn run() {
             capture::list_capture_sources,
             capture::start_native_capture,
             capture::configure_native_capture,
+            capture::native_capture_stats,
             capture::stop_native_capture,
             overlay::overlay_settings,
             overlay::overlay_snapshot,
             overlay::set_overlay_enabled,
             overlay::set_overlay_locked,
-            overlay::update_overlay_state
+            overlay::update_overlay_state,
+            pip::close_stream_pip,
+            pip::return_from_pip,
+            pip::drag_stream_pip
         ])
         .setup(move |app| {
             app.manage(overlay::Overlay::load(app.handle()));
@@ -155,9 +160,13 @@ pub fn run() {
                 .find(|window| window.label == MAIN_WINDOW)
                 .cloned()
                 .ok_or("the main window is missing from tauri.conf.json")?;
+            let opener = app.handle().clone();
             WebviewWindowBuilder::from_config(app.handle(), &config)?
                 .on_navigation(links::navigation)
-                .on_new_window(|url, _| {
+                .on_new_window(move |url, features| {
+                    if pip::requested(&url) {
+                        return pip::open(&opener, url, features);
+                    }
                     links::open_external(&url);
                     NewWindowResponse::Deny
                 })

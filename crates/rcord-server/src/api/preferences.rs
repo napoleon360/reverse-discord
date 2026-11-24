@@ -11,9 +11,9 @@ use rcord_db::repos::preferences::{self, SettingsUpdate, UpdateOutcome};
 use rcord_proto::ids::UserId;
 use rcord_proto::preferences::{
     is_accent_color, is_font_scale, is_ptt_key, is_vad_threshold, validated_guild_folders,
-    NotificationScope, NotificationSetting, NotificationTarget, UiPreferencesPatch, UserSettings,
-    UserSettingsPatch, MAX_MUTED_UNTIL, MAX_NOTIFICATION_CHANGES, MAX_PTT_RELEASE_MS,
-    USER_SETTINGS_UPDATE,
+    validated_user_volumes, NotificationScope, NotificationSetting, NotificationTarget,
+    UiPreferencesPatch, UserSettings, UserSettingsPatch, MAX_MUTED_UNTIL, MAX_NOTIFICATION_CHANGES,
+    MAX_PTT_RELEASE_MS, USER_SETTINGS_UPDATE,
 };
 use rcord_proto::rest::ChannelType;
 use std::collections::HashSet;
@@ -36,6 +36,10 @@ fn validated_ui(patch: &mut UiPreferencesPatch) -> AppResult<()> {
     if let Some(folders) = patch.guild_folders.as_deref() {
         let kept = validated_guild_folders(folders).map_err(|issue| invalid(&issue.reason()))?;
         patch.guild_folders = Some(kept);
+    }
+    if let Some(volumes) = patch.user_volumes.as_ref() {
+        let kept = validated_user_volumes(volumes).map_err(|issue| invalid(&issue.reason()))?;
+        patch.user_volumes = Some(kept);
     }
     if patch.font_scale.is_some_and(|scale| !is_font_scale(scale)) {
         return Err(invalid("font_scale must be 90, 100, 110 or 125"));

@@ -2,7 +2,6 @@ export type RegisteredGame = { id: string; name: string; executable: string | nu
 
 export type ClipDuration = 15 | 30 | 60 | 120;
 export type ClipQuality = "720p30" | "1080p30" | "1080p60";
-export type ReplaySeconds = 30 | 60 | 120;
 
 export type MediaFilter = "spotify" | "all";
 
@@ -26,7 +25,6 @@ export type ActivityPrefs = {
   session: SessionPrefs;
   games: RegisteredGame[];
   clips: { enabled: boolean; duration: ClipDuration; quality: ClipQuality; includeVoice: boolean };
-  replay: { enabled: boolean; seconds: ReplaySeconds; includeOthers: boolean };
 };
 
 export const ACTIVITY_KEY = "rcord.activity";
@@ -34,7 +32,6 @@ export const GAMES_MAX = 50;
 export const GAME_NAME_MAX = 64;
 export const CLIP_DURATIONS: readonly ClipDuration[] = [15, 30, 60, 120];
 export const CLIP_QUALITIES: readonly ClipQuality[] = ["720p30", "1080p30", "1080p60"];
-export const REPLAY_SECONDS: readonly ReplaySeconds[] = [30, 60, 120];
 export const MEDIA_FILTERS: readonly MediaFilter[] = ["spotify", "all"];
 export const SESSION_VOLUME_DEFAULT = 40;
 
@@ -76,7 +73,6 @@ export const DEFAULT_ACTIVITY: ActivityPrefs = {
   session: DEFAULT_SESSION,
   games: [],
   clips: { enabled: false, duration: 30, quality: "1080p30", includeVoice: true },
-  replay: { enabled: false, seconds: 60, includeOthers: false },
 };
 
 function record(value: unknown): Record<string, unknown> {
@@ -138,7 +134,6 @@ function normalizeSession(value: unknown): SessionPrefs {
 export function normalizeActivity(value: unknown): ActivityPrefs {
   const raw = record(value);
   const clips = record(raw.clips);
-  const replay = record(raw.replay);
   const games: RegisteredGame[] = [];
   for (const entry of Array.isArray(raw.games) ? raw.games : []) {
     const game = readGame(entry);
@@ -159,11 +154,6 @@ export function normalizeActivity(value: unknown): ActivityPrefs {
       duration: pick(clips.duration, CLIP_DURATIONS, DEFAULT_ACTIVITY.clips.duration),
       quality: pick(clips.quality, CLIP_QUALITIES, DEFAULT_ACTIVITY.clips.quality),
       includeVoice: clips.includeVoice !== false,
-    },
-    replay: {
-      enabled: replay.enabled === true,
-      seconds: pick(replay.seconds, REPLAY_SECONDS, DEFAULT_ACTIVITY.replay.seconds),
-      includeOthers: replay.includeOthers === true,
     },
   };
 }

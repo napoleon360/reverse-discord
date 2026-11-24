@@ -34,6 +34,7 @@ pub struct VoiceState {
     pub joined_at: Instant,
     pub occupied_since: u64,
     pub priority_speaking: bool,
+    pub allow_voice_replay: bool,
 }
 
 impl VoiceState {
@@ -93,6 +94,7 @@ impl VoiceState {
             server_deaf: self.server_deaf,
             occupied_since: Some(self.occupied_since),
             priority_speaking: self.priority_speaking,
+            allow_voice_replay: self.allow_voice_replay,
         }
     }
 
@@ -110,6 +112,7 @@ impl VoiceState {
             server_deaf: false,
             occupied_since: None,
             priority_speaking: false,
+            allow_voice_replay: false,
         }
     }
 
@@ -120,6 +123,7 @@ impl VoiceState {
             self_deaf: self.self_deaf,
             self_stream: self.self_stream,
             self_video: self.self_video,
+            allow_voice_replay: self.allow_voice_replay,
         }
     }
 }
@@ -421,6 +425,7 @@ impl VoiceRegistry {
                 joined_at: Instant::now(),
                 occupied_since,
                 priority_speaking: false,
+                allow_voice_replay: false,
             },
         );
         if let Some(previous) = previous {
@@ -554,6 +559,21 @@ impl VoiceRegistry {
         Some((*state, changed))
     }
 
+    pub fn set_replay(
+        &self,
+        user_id: UserId,
+        channel_id: ChannelId,
+        allowed: bool,
+    ) -> Option<VoiceState> {
+        let mut table = self.table();
+        let state = table.states.get_mut(&user_id)?;
+        if state.channel_id != channel_id || state.allow_voice_replay == allowed {
+            return None;
+        }
+        state.allow_voice_replay = allowed;
+        Some(*state)
+    }
+
     pub fn set_priority(
         &self,
         user_id: UserId,
@@ -595,6 +615,7 @@ impl VoiceRegistry {
         state.self_stream = false;
         state.self_video = false;
         state.priority_speaking = false;
+        state.allow_voice_replay = false;
         let current = *state;
         table.lapse(user_id, previous);
         table.forget_if_empty(previous.channel_id);
@@ -1202,6 +1223,12 @@ pub async fn reconcile(state: &AppState, guild_id: GuildId) -> usize {
         }
     }
     evicted
+}
+
+pub fn apply_replay(state: &AppState, user_id: UserId, channel_id: ChannelId, allowed: bool) {
+    if let Some(updated) = state.voice.set_replay(user_id, channel_id, allowed) {
+        announce(state, user_id, &updated);
+    }
 }
 
 pub fn apply_priority(state: &AppState, user_id: UserId, channel_id: ChannelId, speaking: bool) {
@@ -1845,6 +1872,7 @@ mod tests {
             joined_at: Instant::now(),
             occupied_since: 1_700_000_000_000,
             priority_speaking: false,
+            allow_voice_replay: false,
         };
         let joined = deliveries(
             &[],

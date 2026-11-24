@@ -429,11 +429,16 @@ pub struct VoiceStreamRequest {
     pub whisper_targets: Option<Vec<UserId>>,
     #[serde(default)]
     pub priority_speaking: Option<bool>,
+    #[serde(default)]
+    pub allow_voice_replay: Option<bool>,
 }
 
 impl VoiceStreamRequest {
     pub fn is_empty(&self) -> bool {
-        !self.changes_video() && self.whisper_targets.is_none() && self.priority_speaking.is_none()
+        !self.changes_video()
+            && self.whisper_targets.is_none()
+            && self.priority_speaking.is_none()
+            && self.allow_voice_replay.is_none()
     }
 
     pub fn enables_video(&self) -> bool {
@@ -1189,8 +1194,14 @@ mod tests {
             self_video: Some(true),
             whisper_targets: None,
             priority_speaking: None,
+            allow_voice_replay: None,
         };
         assert!(stream.enables_video());
+        let consent: VoiceStreamRequest =
+            serde_json::from_value(serde_json::json!({ "allow_voice_replay": false }))
+                .expect("replay consent request");
+        assert_eq!(consent.allow_voice_replay, Some(false));
+        assert!(!consent.is_empty() && !consent.changes_video());
         assert!(VoiceStreamRequest::default().is_empty() && !stream.is_empty());
         let priority: VoiceStreamRequest =
             serde_json::from_value(serde_json::json!({ "priority_speaking": true }))

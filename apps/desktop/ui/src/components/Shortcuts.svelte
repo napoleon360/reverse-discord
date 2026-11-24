@@ -112,6 +112,11 @@
       void import("../lib/voicePriority").then((loaded) => loaded.togglePrioritySpeaking());
       return;
     }
+    if ($app.voice.connected && matchesCombo(event, binds["save-replay"])) {
+      event.preventDefault();
+      void import("../lib/replayControl").then((loaded) => loaded.saveReplay("download"));
+      return;
+    }
     if (
       event.key === "?" &&
       !command &&
