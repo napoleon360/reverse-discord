@@ -19,7 +19,11 @@ cd mon-robot && npm install chemin/vers/rcord/sdk/ts
 `examples/starter-bot.ts` répond à `/ping` par un embed (latence, demandeur, essai) et deux boutons : « Relancer » met le message à jour, « Merci » répond en éphémère.
 
 ```bash
-RCORD_URL=https://pi.local RCORD_BOT_TOKEN=<jeton> node examples/starter-bot.ts
+RCORD_URL="https://pi.local" RCORD_BOT_TOKEN="votre-jeton" node examples/starter-bot.ts
+```
+
+```powershell
+$env:RCORD_URL = "https://pi.local"; $env:RCORD_BOT_TOKEN = "votre-jeton"; node examples/starter-bot.ts
 ```
 
 ```ts

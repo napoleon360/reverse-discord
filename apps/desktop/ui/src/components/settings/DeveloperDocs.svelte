@@ -3,10 +3,12 @@
   import {
     CLOSE_CODES,
     COMPONENT_FIELDS,
+    DOC_SHELLS,
     EMBED_FIELDS,
     GATEWAY_OPCODES,
     QUICKSTART_STEPS,
     REST_ROUTES,
+    TOKEN_PLACEHOLDER,
     installCommand,
     instanceOrigin,
     quickstart,
@@ -65,7 +67,13 @@
       <CodeBlock language={chosen?.code ?? "ts"} text={snippet} />
     </div>
     <p class="ui-label">3. Le lancer</p>
-    <CodeBlock language="bash" text={runCommand(language, base)} />
+    {#each DOC_SHELLS as shell (shell.id)}
+      <p class="ui-hint">{shell.hint}</p>
+      <div data-testid={`docs-run-${shell.id}`}>
+        <CodeBlock language={shell.language} text={runCommand(language, base, shell.id)} />
+      </div>
+    {/each}
+    <p class="ui-hint">Remplacez {TOKEN_PLACEHOLDER} par le jeton copié, entre les guillemets.</p>
     <p class="ui-hint">
       L'exemple complet du dépôt (sdk/ts/examples/starter-bot.ts, sdk/python/examples/starter_bot.py) ajoute la latence, un second
       bouton et la mise à jour du message au clic. Les SDK gèrent seuls le battement, la reprise de session et la reconnexion

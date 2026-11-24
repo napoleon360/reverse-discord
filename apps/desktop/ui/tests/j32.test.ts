@@ -23,9 +23,11 @@ import {
 import type { Automation } from "../src/lib/automationRules.ts";
 import {
   CLOSE_CODES,
+  DOC_SHELLS,
   GATEWAY_OPCODES,
   QUICKSTART_STEPS,
   REST_ROUTES,
+  TOKEN_PLACEHOLDER,
   installCommand,
   instanceOrigin,
   quickstart,
@@ -168,7 +170,21 @@ test("the developer docs carry the real instance address and the protocol tables
   assert.match(python, /reply_ephemeral/);
   assert.match(installCommand("ts"), /npm run build/);
   assert.match(installCommand("python"), /pip install/);
-  assert.equal(runCommand("python", "https://pi.local/"), "RCORD_URL=https://pi.local RCORD_BOT_TOKEN=<votre jeton> python bot.py");
+  assert.equal(
+    runCommand("python", "https://pi.local/", "bash"),
+    'RCORD_URL="https://pi.local" RCORD_BOT_TOKEN="votre-jeton" python bot.py',
+  );
+  assert.equal(
+    runCommand("ts", "https://pi.local/api/v1", "powershell"),
+    '$env:RCORD_URL = "https://pi.local"; $env:RCORD_BOT_TOKEN = "votre-jeton"; node bot.ts',
+  );
+  for (const language of ["ts", "python"] as const) {
+    for (const shell of DOC_SHELLS) {
+      const command = runCommand(language, "http://192.168.1.20:8080", shell.id);
+      assert.doesNotMatch(command, /[<>|&]/);
+      assert.match(command, new RegExp(`RCORD_BOT_TOKEN( = |=)"${TOKEN_PLACEHOLDER}"`));
+    }
+  }
   assert.equal(QUICKSTART_STEPS.length, 5);
   assert.ok(REST_ROUTES.some((route) => route.path === "/interactions/{id}/{token}/callback"));
   assert.deepEqual(

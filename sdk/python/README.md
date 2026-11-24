@@ -13,7 +13,11 @@ pip install chemin/vers/rcord/sdk/python
 `examples/starter_bot.py` répond à `/ping` par un embed (latence, demandeur, essai) et deux boutons : « Relancer » met le message à jour, « Merci » répond en éphémère.
 
 ```bash
-RCORD_URL=https://pi.local RCORD_BOT_TOKEN=<jeton> python examples/starter_bot.py
+RCORD_URL="https://pi.local" RCORD_BOT_TOKEN="votre-jeton" python examples/starter_bot.py
+```
+
+```powershell
+$env:RCORD_URL = "https://pi.local"; $env:RCORD_BOT_TOKEN = "votre-jeton"; python examples/starter_bot.py
 ```
 
 ```python

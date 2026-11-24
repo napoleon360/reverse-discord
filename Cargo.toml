@@ -31,7 +31,6 @@ anyhow = "1"
 argon2 = "0.5"
 axum = { version = "0.8", features = ["ws", "multipart", "macros"] }
 bitflags = { version = "2", features = ["serde"] }
-bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
 futures-util = "0.3"
 gif = "0.14"
@@ -39,8 +38,6 @@ hex = "0.4"
 hkdf = "0.12"
 hmac = "0.12"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
-metrics = "0.24"
-metrics-exporter-prometheus = "0.16"
 rand = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

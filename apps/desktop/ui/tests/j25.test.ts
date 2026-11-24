@@ -495,6 +495,9 @@ test("the settings tree has every requested section, grouped like Discord", () =
   ]);
   const member = guildGroups("Pi", { manage: false, ban: false, audit: false, moderate: false });
   assert.ok(!member.some((group) => group.title === "Modération"));
+  assert.deepEqual(member.find((group) => group.title === "Intégrations")?.entries.map((entry) => entry.id), ["integrations"]);
+  const moderator = guildGroups("Pi", { manage: false, ban: true, audit: true, moderate: true });
+  assert.ok(!moderator.flatMap((group) => group.entries).some((entry) => entry.id === "automations"));
 });
 
 test("registered games are deduplicated and bounded", () => {

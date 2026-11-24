@@ -22,11 +22,21 @@ export function installCommand(language: DocLanguage): string {
     : "pip install chemin/vers/rcord/sdk/python\n# Python 3.11 ou plus, bibliothèque standard uniquement";
 }
 
-export function runCommand(language: DocLanguage, origin: string): string {
+export type DocShell = "bash" | "powershell";
+
+export const DOC_SHELLS: ReadonlyArray<{ id: DocShell; language: string; hint: string }> = [
+  { id: "bash", language: "bash", hint: "Linux, macOS ou Git Bash" },
+  { id: "powershell", language: "PowerShell", hint: "Windows, PowerShell 5.1 ou 7" },
+];
+
+export const TOKEN_PLACEHOLDER = "votre-jeton";
+
+export function runCommand(language: DocLanguage, origin: string, shell: DocShell): string {
   const url = instanceOrigin(origin);
-  return language === "ts"
-    ? `RCORD_URL=${url} RCORD_BOT_TOKEN=<votre jeton> node bot.ts`
-    : `RCORD_URL=${url} RCORD_BOT_TOKEN=<votre jeton> python bot.py`;
+  const program = language === "ts" ? "node bot.ts" : "python bot.py";
+  return shell === "bash"
+    ? `RCORD_URL="${url}" RCORD_BOT_TOKEN="${TOKEN_PLACEHOLDER}" ${program}`
+    : `$env:RCORD_URL = "${url}"; $env:RCORD_BOT_TOKEN = "${TOKEN_PLACEHOLDER}"; ${program}`;
 }
 
 export function quickstart(language: DocLanguage, origin: string): string {

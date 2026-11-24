@@ -431,6 +431,10 @@ export function guildGroups(guildName: string, grants: GuildGrants): GuildNavGro
   if (moderation.length > 0) {
     groups.push({ title: "Modération", entries: moderation });
   }
+  const integrations: GuildNavEntry[] = [{ id: "integrations", label: "Webhooks & Bots", icon: "link" }];
+  if (grants.manage) {
+    integrations.push({ id: "automations", label: "Automatisations", icon: "refresh" });
+  }
   groups.push(
     {
       title: "Membres & Accès",
@@ -439,13 +443,7 @@ export function guildGroups(guildName: string, grants: GuildGrants): GuildNavGro
         { id: "invites", label: "Invitations", icon: "user-plus" },
       ],
     },
-    {
-      title: "Intégrations",
-      entries: [
-        { id: "integrations", label: "Webhooks & Bots", icon: "link" },
-        { id: "automations", label: "Automatisations", icon: "refresh" },
-      ],
-    },
+    { title: "Intégrations", entries: integrations },
     { title: "Outils", entries: [{ id: "export", label: "Export d'archives", icon: "download" }] },
     { title: "Vous", entries: [{ id: "profile", label: "Mon profil de serveur", icon: "user" }] },
   );
