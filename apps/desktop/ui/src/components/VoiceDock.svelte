@@ -15,6 +15,7 @@
     voiceInput,
   } from "../lib/store";
   import { onStage, openStage, stageOpen, voiceJoining } from "../lib/voiceDock";
+  import { canPrioritySpeak, togglePrioritySpeaking } from "../lib/voicePriority";
   import type { QualityLevel } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
   import VoiceParticipants from "./VoiceParticipants.svelte";
@@ -52,6 +53,8 @@
   const pttHeld = $derived($app.voice.pttHeld);
   const sending = $derived($app.voice.sending);
   const pttBlocked = $derived($app.voice.muted || $app.voice.deafened || $app.voice.serverMuted);
+  const prioritized = $derived($app.user !== null && $app.voiceStates[$app.user.id]?.priority === true);
+  const mayPrioritize = $derived(prioritized || canPrioritySpeak($app));
   const screenStream = $derived($app.localVideo.screen);
   const cameraStream = $derived($app.localVideo.camera);
   const staged = $derived(onStage($app) && $stageOpen);
@@ -224,26 +227,45 @@
         type="button"
         class="icon-button tonal"
         class:warn={$app.voice.muted}
+        class:server-cut={$app.voice.serverMuted}
+        data-testid="dock-mic"
         aria-pressed={$app.voice.muted}
         title={$app.voice.muted ? "Réactiver le micro" : "Couper le micro"}
         disabled={!connected || !$app.voice.microphone || $app.voice.serverMuted}
         onclick={toggleMute}
       >
-        <Icon name={$app.voice.muted ? "mic-off" : "mic"} size={18} />
+        <Icon name={$app.voice.muted || $app.voice.serverMuted ? "mic-off" : "mic"} size={18} />
         <span class="sr-only">{$app.voice.muted ? "Réactiver le micro" : "Couper le micro"}</span>
       </button>
       <button
         type="button"
         class="icon-button tonal"
         class:warn={$app.voice.deafened}
+        class:server-cut={$app.voice.serverDeafened}
+        data-testid="dock-deafen"
         aria-pressed={$app.voice.deafened}
         title={$app.voice.deafened ? "Réactiver le son" : "Sourdine"}
         disabled={!connected}
         onclick={toggleDeafen}
       >
-        <Icon name={$app.voice.deafened ? "headphones-off" : "headphones"} size={18} />
+        <Icon name={$app.voice.deafened || $app.voice.serverDeafened ? "headphones-off" : "headphones"} size={18} />
         <span class="sr-only">{$app.voice.deafened ? "Réactiver le son" : "Sourdine"}</span>
       </button>
+      {#if mayPrioritize}
+        <button
+          type="button"
+          class="icon-button tonal"
+          class:priority={prioritized}
+          aria-pressed={prioritized}
+          title={prioritized ? "Couper la voix prioritaire" : "Voix prioritaire : baisser les autres quand vous parlez"}
+          data-testid="dock-priority-compact"
+          disabled={!connected}
+          onclick={() => void togglePrioritySpeaking()}
+        >
+          <Icon name="megaphone" size={18} />
+          <span class="sr-only">Voix prioritaire</span>
+        </button>
+      {/if}
       {@render shareButton(false)}
       {@render cameraButton(false)}
       {@render soundButton(false)}
@@ -279,6 +301,21 @@
           {place.channel ?? (call === null ? "Salon vocal" : "Appel")}{place.guild ? ` / ${place.guild}` : ""}
         </span>
       </button>
+      {#if mayPrioritize}
+        <button
+          type="button"
+          class="icon-button"
+          class:priority={prioritized}
+          aria-pressed={prioritized}
+          title={prioritized ? "Couper la voix prioritaire" : "Voix prioritaire : baisser les autres quand vous parlez"}
+          data-testid="dock-priority"
+          disabled={!connected}
+          onclick={() => void togglePrioritySpeaking()}
+        >
+          <Icon name="megaphone" size={18} />
+          <span class="sr-only">Voix prioritaire</span>
+        </button>
+      {/if}
       <button
         type="button"
         class="icon-button details {quality?.level ?? 'unknown'}"
@@ -538,6 +575,14 @@
   .note.alert {
     background-color: var(--bg-danger-soft);
     color: var(--text-strong);
+  }
+  .icon-button.server-cut {
+    background-color: var(--bg-danger-soft);
+    color: var(--danger);
+  }
+  .icon-button.priority {
+    background-color: var(--accent);
+    color: var(--text-on-accent);
   }
   .hint {
     margin: 0;

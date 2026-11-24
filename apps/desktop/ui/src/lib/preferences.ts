@@ -32,6 +32,7 @@ export const PTT_RELEASE_STEP = 10;
 export const VAD_THRESHOLD_MAX = 0.2;
 import { isAccent } from "./accent";
 import { isTheme } from "./appearance";
+import { readFolders } from "./guildFolders";
 
 export const VAD_THRESHOLD_STEP = 0.005;
 
@@ -132,6 +133,7 @@ function readUi(value: unknown): UiSettings {
         ? payload.friend_request_privacy
         : "everyone",
     dnd_allow_close_friends: payload.dnd_allow_close_friends !== false,
+    guild_folders: readFolders(payload.guild_folders),
     updated_at: updated,
   };
 }
@@ -268,6 +270,7 @@ export function sameSettings(left: UserSettings, right: UserSettings): boolean {
       value.dm_privacy,
       value.friend_request_privacy,
       value.dnd_allow_close_friends !== false,
+      value.guild_folders ?? [],
     ]);
   return (
     ui(left.ui) === ui(right.ui) &&

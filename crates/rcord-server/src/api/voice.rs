@@ -17,7 +17,7 @@ use rand::RngCore;
 use rcord_common::time::unix_now_secs;
 use rcord_db::repos::voice::Moderation;
 use rcord_db::repos::{channels, guilds, roles, voice};
-use rcord_proto::gateway::VoiceStateEvent;
+use rcord_proto::gateway::{VoiceStateEvent, PRIORITY_SPEAKER_REFUSED};
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::ChannelType;
@@ -150,6 +150,27 @@ pub async fn join(
     }))
 }
 
+async fn require_priority(
+    state: &AppState,
+    current: &VoiceState,
+    user_id: UserId,
+) -> AppResult<()> {
+    let Some(guild_id) = current.guild_id else {
+        return Err(AppError::BadRequest(PRIORITY_SPEAKER_REFUSED.into()));
+    };
+    if current.server_mute {
+        return Err(AppError::BadRequest(PRIORITY_SPEAKER_REFUSED.into()));
+    }
+    let granted = roles::channel_permissions(&state.db.pool, guild_id, current.channel_id, user_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if granted.grants(Permissions::PRIORITY_SPEAKER) {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
 pub(crate) async fn require_call_access(
     state: &AppState,
     current: &VoiceState,
@@ -208,15 +229,26 @@ pub async fn stream(
     user: AuthUser,
     Json(body): Json<VoiceStreamRequest>,
 ) -> AppResult<Json<VoiceStateEvent>> {
-    if !body.changes_video() && body.whisper_targets.is_none() {
+    if body.is_empty() {
         return Err(AppError::BadRequest(
-            "self_stream, self_video or whisper_targets is required".into(),
+            "self_stream, self_video, whisper_targets or priority_speaking is required".into(),
         ));
     }
     let current = state.voice.get(user.id).ok_or_else(|| {
         AppError::BadRequest("join a voice channel before changing the voice state".into())
     })?;
     require_call_access(&state, &current, user.id).await?;
+    if let Some(speaking) = body.priority_speaking {
+        if speaking {
+            require_priority(&state, &current, user.id).await?;
+        }
+        state.throttle(
+            &format!("voice-priority:{}", user.id),
+            WHISPER_LIMIT,
+            WHISPER_WINDOW,
+        )?;
+        voice_state::apply_priority(&state, user.id, current.channel_id, speaking);
+    }
     if let Some(targets) = body.whisper_targets.as_deref() {
         state.throttle(
             &format!("voice-whisper:{}", user.id),
@@ -510,6 +542,7 @@ fn described(
             server_mute: moderation.server_mute,
             server_deaf: moderation.server_deaf,
             occupied_since: None,
+            priority_speaking: false,
         },
     }
 }
@@ -633,16 +666,43 @@ pub async fn moderate(
         .voice
         .get(target)
         .filter(|latest| latest.in_guild(guild_id));
-    Audit::new(guild_id, actor.id, AuditActionType::MemberVoiceModerate)
-        .target(target)
-        .changes(serde_json::json!({
-            "server_mute": body.server_mute,
-            "server_deaf": body.server_deaf,
-            "channel_id": destination,
-            "disconnect": disconnect,
-        }))
-        .record(&state)
-        .await;
+    let mut entries: Vec<(AuditActionType, serde_json::Value)> = Vec::new();
+    if let Some(muted) = body.server_mute {
+        entries.push((
+            AuditActionType::MemberServerMute,
+            serde_json::json!({ "server_mute": { "old": persisted.server_mute, "new": muted } }),
+        ));
+    }
+    if let Some(deafened) = body.server_deaf {
+        entries.push((
+            AuditActionType::MemberServerDeafen,
+            serde_json::json!({ "server_deaf": { "old": persisted.server_deaf, "new": deafened } }),
+        ));
+    }
+    if let Some(channel_id) = destination {
+        entries.push((
+            AuditActionType::MemberMove,
+            serde_json::json!({
+                "channel_id": {
+                    "old": current.map(|state| state.channel_id),
+                    "new": channel_id,
+                }
+            }),
+        ));
+    }
+    if disconnect {
+        entries.push((
+            AuditActionType::MemberDisconnect,
+            serde_json::json!({ "channel_id": current.map(|state| state.channel_id) }),
+        ));
+    }
+    for (action, changes) in entries {
+        Audit::new(guild_id, actor.id, action)
+            .target(target)
+            .changes(changes)
+            .record(&state)
+            .await;
+    }
     Ok(Json(described(target, guild_id, latest, moderation)))
 }
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { PollDraft, SendOptions, UploadTarget } from "../lib/api";
-  import { displayName, formatDate } from "../lib/format";
+  import { displayName } from "../lib/format";
   import { ATTACH_FILES, SEND_MESSAGES, grants } from "../lib/permissions";
   import { slowmodeHeld } from "../lib/slowmode";
   import {
@@ -44,13 +44,9 @@
 
 <div class="input">
   {#if silencedUntil !== null}
-    <p class="timeout" role="status" data-testid="timeout-notice">
-      <Icon name="clock" size={16} />
-      <span>
-        Vous êtes exclu temporairement de ce serveur jusqu'au {formatDate(silencedUntil)} : vous ne
-        pouvez ni écrire, ni réagir, ni rejoindre un salon vocal.
-      </span>
-    </p>
+    {#await import("./TimeoutBanner.svelte") then loaded}
+      <loaded.default until={silencedUntil} />
+    {/await}
   {/if}
   {#if replyTo}
     <div class="replying" role="status">
@@ -100,19 +96,6 @@
     display: flex;
     flex-direction: column;
   }
-  .timeout {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    margin: 0 16px 8px;
-    padding: 10px 12px;
-    border: 1px solid var(--danger-line);
-    border-radius: var(--radius-lg);
-    background-color: var(--bg-danger-soft);
-    color: var(--text-strong);
-    font-size: 0.8125rem;
-    line-height: 1.4;
-  }
   .replying {
     display: flex;
     align-items: center;
@@ -149,7 +132,6 @@
     border-radius: 50%;
   }
   @media (max-width: 767px) {
-    .timeout,
     .replying {
       margin-right: 8px;
       margin-left: 8px;

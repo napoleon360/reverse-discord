@@ -369,6 +369,7 @@ pub async fn purge_author(
          JOIN channels c ON c.id = m.channel_id
          WHERE c.guild_id = ? AND m.author_id = ? AND m.deleted = 0
            AND m.created_at >= datetime('now', ?)
+           AND NOT EXISTS (SELECT 1 FROM automod_alerts a WHERE a.message_id = m.id)
          ORDER BY m.channel_id, m.id",
     )
     .bind(guild_id.as_u64() as i64)

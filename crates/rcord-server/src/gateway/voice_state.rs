@@ -33,6 +33,7 @@ pub struct VoiceState {
     pub server_deaf: bool,
     pub joined_at: Instant,
     pub occupied_since: u64,
+    pub priority_speaking: bool,
 }
 
 impl VoiceState {
@@ -91,6 +92,7 @@ impl VoiceState {
             server_mute: self.server_mute,
             server_deaf: self.server_deaf,
             occupied_since: Some(self.occupied_since),
+            priority_speaking: self.priority_speaking,
         }
     }
 
@@ -107,6 +109,7 @@ impl VoiceState {
             server_mute: false,
             server_deaf: false,
             occupied_since: None,
+            priority_speaking: false,
         }
     }
 
@@ -417,6 +420,7 @@ impl VoiceRegistry {
                 server_deaf: moderation.server_deaf,
                 joined_at: Instant::now(),
                 occupied_since,
+                priority_speaking: false,
             },
         );
         if let Some(previous) = previous {
@@ -538,11 +542,31 @@ impl VoiceRegistry {
             .states
             .get_mut(&user_id)
             .filter(|state| state.in_guild(guild_id))?;
+        let silenced = moderation.server_mute && state.priority_speaking;
         let changed = state.server_mute != moderation.server_mute
-            || state.server_deaf != moderation.server_deaf;
+            || state.server_deaf != moderation.server_deaf
+            || silenced;
         state.server_mute = moderation.server_mute;
         state.server_deaf = moderation.server_deaf;
+        if silenced {
+            state.priority_speaking = false;
+        }
         Some((*state, changed))
+    }
+
+    pub fn set_priority(
+        &self,
+        user_id: UserId,
+        channel_id: ChannelId,
+        speaking: bool,
+    ) -> Option<VoiceState> {
+        let mut table = self.table();
+        let state = table.states.get_mut(&user_id)?;
+        if state.channel_id != channel_id || state.priority_speaking == speaking {
+            return None;
+        }
+        state.priority_speaking = speaking;
+        Some(*state)
     }
 
     pub fn move_to(
@@ -570,6 +594,7 @@ impl VoiceRegistry {
         state.occupied_since = occupied_since;
         state.self_stream = false;
         state.self_video = false;
+        state.priority_speaking = false;
         let current = *state;
         table.lapse(user_id, previous);
         table.forget_if_empty(previous.channel_id);
@@ -1142,13 +1167,14 @@ pub async fn reconcile(state: &AppState, guild_id: GuildId) -> usize {
     for (user_id, current) in state.voice.in_guild(guild_id) {
         let granted =
             roles::channel_permissions(&state.db.pool, guild_id, current.channel_id, user_id).await;
-        let (allowed, streams) = match granted {
+        let (allowed, streams, prioritized) = match granted {
             Ok(Some(granted)) => (
                 granted.contains(required),
                 granted.contains(Permissions::STREAM),
+                granted.grants(Permissions::PRIORITY_SPEAKER),
             ),
-            Ok(None) => (false, false),
-            Err(_) => (true, true),
+            Ok(None) => (false, false, false),
+            Err(_) => (true, true, true),
         };
         let latest = state
             .voice
@@ -1161,7 +1187,9 @@ pub async fn reconcile(state: &AppState, guild_id: GuildId) -> usize {
             if leave(state, user_id) {
                 evicted += 1;
             }
-        } else if !streams && latest.broadcasting() {
+            continue;
+        }
+        if !streams && latest.broadcasting() {
             apply_flags(
                 state,
                 user_id,
@@ -1169,8 +1197,17 @@ pub async fn reconcile(state: &AppState, guild_id: GuildId) -> usize {
                 latest.flags().without_video(),
             );
         }
+        if !prioritized && latest.priority_speaking {
+            apply_priority(state, user_id, latest.channel_id, false);
+        }
     }
     evicted
+}
+
+pub fn apply_priority(state: &AppState, user_id: UserId, channel_id: ChannelId, speaking: bool) {
+    if let Some(updated) = state.voice.set_priority(user_id, channel_id, speaking) {
+        announce(state, user_id, &updated);
+    }
 }
 
 pub async fn sweep_orphans(state: AppState) {
@@ -1807,6 +1844,7 @@ mod tests {
             server_deaf: true,
             joined_at: Instant::now(),
             occupied_since: 1_700_000_000_000,
+            priority_speaking: false,
         };
         let joined = deliveries(
             &[],

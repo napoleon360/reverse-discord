@@ -202,6 +202,9 @@ export type VoiceConnection = {
   volumes: Map<Id, number>;
   master: number;
   silenced: Set<Id>;
+  ducks: Map<Id, number>;
+  duckGoal: Map<Id, number>;
+  duckTimer: ReturnType<typeof setInterval> | null;
   context: AudioContext | null;
   outputDeviceId: string | null;
   configuration: RTCConfiguration;
@@ -390,7 +393,9 @@ function clampVolume(volume: number): number {
 }
 
 function applyVolume(voice: VoiceConnection, userId: Id, playback: Playback): void {
-  const volume = voice.silenced.has(userId) ? 0 : clampVolume(voice.volumes.get(userId) ?? 1) * voice.master;
+  const volume = voice.silenced.has(userId)
+    ? 0
+    : clampVolume(voice.volumes.get(userId) ?? 1) * voice.master * (voice.ducks.get(userId) ?? 1);
   const context = volume > 1 && playback.stream !== null ? boostContext(voice) : null;
   if (context === null || playback.stream === null) {
     releaseBoost(playback);
@@ -1445,6 +1450,9 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
     volumes: new Map(Object.entries(options.volumes)),
     master: clampVolume(options.outputGain),
     silenced: new Set(),
+    ducks: new Map(),
+    duckGoal: new Map(),
+    duckTimer: null,
     context: null,
     outputDeviceId: options.outputDeviceId,
     configuration: {
@@ -1650,13 +1658,21 @@ export function setStreamVolume(connection: VoiceConnection, userId: Id, volume:
 export function setPeerVolume(connection: VoiceConnection, userId: Id, volume: number): void {
   const bounded = clampVolume(volume);
   connection.volumes.set(userId, bounded);
+  refreshPeer(connection, userId);
+}
+
+export function refreshPeer(connection: VoiceConnection, userId: Id): void {
   for (const [owner, playback] of playbacks(connection)) {
     if (owner === userId) {
       applyVolume(connection, userId, playback);
     }
   }
-  connection.relay?.setVolume(userId, bounded);
+  connection.relay?.setVolume(
+    userId,
+    clampVolume(connection.volumes.get(userId) ?? 1) * (connection.ducks.get(userId) ?? 1),
+  );
 }
+
 
 export function setPeerSilenced(connection: VoiceConnection, userId: Id, silenced: boolean): void {
   if (connection.silenced.has(userId) === silenced) {
@@ -2019,6 +2035,10 @@ export function stopStream(stream: MediaStream | null): void {
 
 export function leaveVoice(connection: VoiceConnection): void {
   connection.closed = true;
+  if (connection.duckTimer !== null) {
+    clearInterval(connection.duckTimer);
+    connection.duckTimer = null;
+  }
   for (const timer of connection.watchdogs.values()) {
     clearTimeout(timer);
   }

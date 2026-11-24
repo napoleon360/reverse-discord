@@ -253,7 +253,7 @@
       </span>
       <span class="sr-only">, statut et préférences</span>
     </button>
-    <div class="split" class:warn={$app.voice.muted}>
+    <div class="split" class:warn={$app.voice.muted} class:server-cut={$app.voice.serverMuted}>
       <button
         type="button"
         class="icon-button main"
@@ -263,7 +263,7 @@
         disabled={!connected || !$app.voice.microphone || $app.voice.serverMuted}
         onclick={toggleMute}
       >
-        <Icon name={$app.voice.muted ? "mic-off" : "mic"} size={18} />
+        <Icon name={$app.voice.muted || $app.voice.serverMuted ? "mic-off" : "mic"} size={18} />
         <span class="sr-only">{muteLabel}</span>
       </button>
       <button
@@ -280,7 +280,7 @@
         <Icon name={quick === "input" ? "chevron-down" : "chevron-up"} size={12} />
       </button>
     </div>
-    <div class="split" class:warn={$app.voice.deafened}>
+    <div class="split" class:warn={$app.voice.deafened} class:server-cut={$app.voice.serverDeafened}>
       <button
         type="button"
         class="icon-button main"
@@ -290,7 +290,7 @@
         disabled={!connected}
         onclick={toggleDeafen}
       >
-        <Icon name={$app.voice.deafened ? "headphones-off" : "headphones"} size={18} />
+        <Icon name={$app.voice.deafened || $app.voice.serverDeafened ? "headphones-off" : "headphones"} size={18} />
         <span class="sr-only">{deafenLabel}</span>
       </button>
       <button
@@ -459,6 +459,12 @@
   }
   .split.warn .main {
     color: var(--text-danger);
+  }
+  .split.server-cut {
+    background-color: var(--danger);
+  }
+  .split.server-cut .main {
+    color: var(--text-on-accent);
   }
   .gear {
     flex: none;

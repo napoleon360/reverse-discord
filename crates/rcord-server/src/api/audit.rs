@@ -32,7 +32,7 @@ pub(super) fn validated_reason(raw: Option<String>) -> AppResult<Option<String>>
 
 pub(super) struct Audit {
     guild_id: GuildId,
-    actor_id: UserId,
+    actor_id: Option<UserId>,
     action: AuditActionType,
     target_id: Option<Snowflake>,
     changes: Option<serde_json::Value>,
@@ -43,7 +43,18 @@ impl Audit {
     pub fn new(guild_id: GuildId, actor_id: UserId, action: AuditActionType) -> Self {
         Self {
             guild_id,
-            actor_id,
+            actor_id: Some(actor_id),
+            action,
+            target_id: None,
+            changes: None,
+            reason: None,
+        }
+    }
+
+    pub fn system(guild_id: GuildId, action: AuditActionType) -> Self {
+        Self {
+            guild_id,
+            actor_id: None,
             action,
             target_id: None,
             changes: None,
@@ -70,7 +81,7 @@ impl Audit {
         let draft = AuditLogEntry {
             id: state.next_id().await,
             guild_id: self.guild_id,
-            actor_id: Some(self.actor_id),
+            actor_id: self.actor_id,
             target_id: self.target_id,
             action_type: self.action,
             changes: self.changes,

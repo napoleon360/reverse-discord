@@ -121,10 +121,10 @@ async fn migration_0025_moves_the_old_status_text_into_the_structured_columns() 
     let directory = scratch("migration");
     let db = migrated_from_0024(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 25);
+    assert_eq!(crate::pool::latest_migration(), 26);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        25
+        26
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -137,7 +137,7 @@ async fn migration_0025_moves_the_old_status_text_into_the_structured_columns() 
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0024-to-0025-")),
+            .any(|name| name.starts_with("pre-migration-0024-to-0026-")),
         "{copies:?}"
     );
     assert_eq!(

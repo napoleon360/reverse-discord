@@ -1,4 +1,5 @@
 pub mod attachments;
+pub mod automod;
 pub mod bookmarks;
 pub mod channels;
 pub mod close_friends;
@@ -7,6 +8,7 @@ pub mod dms;
 pub mod emojis;
 pub mod ephemeral;
 pub mod export;
+pub mod forums;
 pub mod friends;
 pub mod guild_events;
 pub mod guilds;
@@ -55,6 +57,8 @@ mod j22_tests;
 mod j23_tests;
 #[cfg(test)]
 mod j26_tests;
+#[cfg(test)]
+mod j27_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

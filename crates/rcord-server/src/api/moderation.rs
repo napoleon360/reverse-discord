@@ -20,7 +20,7 @@ use rcord_proto::gateway::GuildMemberUpdateEvent;
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, Snowflake, UserId};
 use rcord_proto::moderation::{
     AuditActionType, BanRequest, BulkDeleteRequest, CreateReportRequest, GuildBan, GuildBanEvent,
-    MemberTimeout, MessageDeleteBulkEvent, ModerationReason, Report, ReportQuery,
+    MemberTimeout, MessageDeleteBulkEvent, ModerationReason, Report, ReportQuery, TimeoutRequest,
     UpdateMemberRequest, UpdateReportRequest, BAN_DELETE_SECONDS_MAX, BULK_DELETE_MAX,
     BULK_DELETE_MIN, GUILD_BAN_ADD, GUILD_BAN_REMOVE, MESSAGE_DELETE_BULK, REASON_MAX_CHARS,
     TIMEOUT_MAX_SECS,
@@ -42,6 +42,14 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/guilds/{guild_id}/members/{user_id}",
             delete(kick).patch(update_member),
+        )
+        .route(
+            "/guilds/{guild_id}/members/{user_id}/timeout",
+            patch(timeout),
+        )
+        .route(
+            "/guilds/{guild_id}/members/{user_id}/voice",
+            patch(super::voice::moderate),
         )
         .route("/guilds/{guild_id}/bans", get(bans))
         .route("/guilds/{guild_id}/bans/{user_id}", put(ban).delete(unban))
@@ -77,10 +85,9 @@ pub(super) async fn require_not_timed_out(
     let until = moderation::timeout_of(&state.db.pool, guild_id, user_id)
         .await?
         .flatten();
-    if until.is_some_and(|until| until > now()) {
-        Err(AppError::Forbidden)
-    } else {
-        Ok(())
+    match until {
+        Some(until) if until > now() => Err(AppError::TimedOut(until)),
+        _ => Ok(()),
     }
 }
 
@@ -323,16 +330,59 @@ pub async fn update_member(
     let requested = body
         .communication_disabled_until
         .ok_or_else(|| AppError::BadRequest("communication_disabled_until is required".into()))?;
-    let now = now();
-    let until = validated_until(requested, now)?;
+    let until = validated_until(requested, now())?;
     let reason = validated_reason(body.reason)?;
-    let guild = moderated_guild(&state, guild_id, actor.id, Permissions::MODERATE_MEMBERS).await?;
-    refuse_self(actor.id, target, "time out")?;
+    Ok(Json(
+        moderate_timeout(&state, guild_id, actor.id, target, until, reason).await?,
+    ))
+}
+
+pub async fn timeout(
+    State(state): State<AppState>,
+    actor: AuthUser,
+    Path((guild_id, user_id)): Path<(u64, u64)>,
+    Json(body): Json<TimeoutRequest>,
+) -> AppResult<Json<GuildMemberUpdateEvent>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    let target = UserId::from_u64(user_id);
+    let until = body.until(now()).map_err(AppError::BadRequest)?;
+    let reason = validated_reason(body.reason)?;
+    Ok(Json(
+        moderate_timeout(&state, guild_id, actor.id, target, until, reason).await?,
+    ))
+}
+
+async fn moderate_timeout(
+    state: &AppState,
+    guild_id: GuildId,
+    actor: UserId,
+    target: UserId,
+    until: Option<i64>,
+    reason: Option<String>,
+) -> AppResult<GuildMemberUpdateEvent> {
+    let guild = moderated_guild(state, guild_id, actor, Permissions::MODERATE_MEMBERS).await?;
+    refuse_self(actor, target, "time out")?;
+    if !guilds::is_member(&state.db.pool, guild_id, target).await? {
+        return Err(AppError::NotFound);
+    }
+    require_outranking(state, &guild, actor, target).await?;
+    throttle(state, actor)?;
+    apply_timeout(state, guild_id, Some(actor), target, until, reason).await
+}
+
+pub(super) async fn apply_timeout(
+    state: &AppState,
+    guild_id: GuildId,
+    actor: Option<UserId>,
+    target: UserId,
+    until: Option<i64>,
+    reason: Option<String>,
+) -> AppResult<GuildMemberUpdateEvent> {
+    let now = now();
     let previous = moderation::timeout_of(&state.db.pool, guild_id, target)
         .await?
         .ok_or(AppError::NotFound)?
         .filter(|previous| *previous > now);
-    require_outranking(&state, &guild, actor.id, target).await?;
     if until.is_some()
         && guilds::member_permissions(&state.db.pool, guild_id, target)
             .await?
@@ -340,23 +390,26 @@ pub async fn update_member(
     {
         return Err(AppError::Forbidden);
     }
-    throttle(&state, actor.id)?;
     if !moderation::set_timeout(&state.db.pool, guild_id, target, until).await? {
         return Err(AppError::NotFound);
     }
     if until.is_some() {
-        voice_state::leave_guild_member(&state, guild_id, target);
+        voice_state::leave_guild_member(state, guild_id, target);
     }
-    let current = announce_member_state(&state, guild_id, target).await?;
-    Audit::new(guild_id, actor.id, AuditActionType::MemberTimeout)
+    let current = announce_member_state(state, guild_id, target).await?;
+    let audit = match actor {
+        Some(actor) => Audit::new(guild_id, actor, AuditActionType::MemberTimeout),
+        None => Audit::system(guild_id, AuditActionType::MemberTimeout),
+    };
+    audit
         .target(target)
         .changes(serde_json::json!({
             "communication_disabled_until": { "old": previous, "new": until },
         }))
         .reason(reason)
-        .record(&state)
+        .record(state)
         .await;
-    Ok(Json(current))
+    Ok(current)
 }
 
 pub async fn timeouts(

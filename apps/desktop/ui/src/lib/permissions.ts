@@ -24,8 +24,9 @@ export const MENTION_EVERYONE = 1 << 15;
 export const DEAFEN_MEMBERS = 1 << 16;
 export const MODERATE_MEMBERS = 1 << 17;
 export const VIEW_AUDIT_LOG = 1 << 18;
+export const PRIORITY_SPEAKER = 1 << 19;
 
-export const ALL_PERMISSIONS = (1 << 19) - 1;
+export const ALL_PERMISSIONS = (1 << 20) - 1;
 
 export const MODERATION_PERMISSIONS =
   MANAGE_MESSAGES | KICK_MEMBERS | BAN_MEMBERS | MODERATE_MEMBERS | ADMINISTRATOR;
@@ -54,7 +55,8 @@ export const CHANNEL_PERMISSIONS =
   ATTACH_FILES |
   ADD_REACTIONS |
   STREAM |
-  MENTION_EVERYONE;
+  MENTION_EVERYONE |
+  PRIORITY_SPEAKER;
 
 export type OverwriteChoice = "inherit" | "allow" | "deny";
 
@@ -172,6 +174,12 @@ export const PERMISSION_FLAGS: readonly PermissionFlag[] = [
     key: "MOVE_MEMBERS",
     label: "Déplacer des membres",
     hint: "Changer un membre de salon vocal ou le déconnecter.",
+  },
+  {
+    bit: PRIORITY_SPEAKER,
+    key: "PRIORITY_SPEAKER",
+    label: "Voix prioritaire",
+    hint: "Baisser le volume des autres participants pendant sa prise de parole.",
   },
 ];
 

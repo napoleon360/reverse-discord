@@ -84,6 +84,7 @@
   let adminOpen = $state(false);
   let notificationTarget = $state<NotificationTarget | null>(null);
   let editedChannelId = $state<Id | null>(null);
+  let editedFolderId = $state<number | null>(null);
   let topicChannelId = $state<Id | null>(null);
   let query = $state("");
   let sort = $state<SearchSort>("relevance");
@@ -158,6 +159,8 @@
       openGuildSettings(intent.section);
     } else if (intent.kind === "notifications") {
       notificationTarget = { scope: intent.scope, id: intent.id };
+    } else if (intent.kind === "folder-settings") {
+      editedFolderId = intent.folderId;
     } else {
       editedChannelId = intent.channelId;
     }
@@ -613,9 +616,20 @@
 
           <div class="chat-body">
             <div class="conversation">
-              <MessageList />
-              <TypingBar conversationId={$app.activeChannelId} />
-              <MessageInput />
+              {#if channel?.kind === "forum"}
+                {#await import("./components/ForumView.svelte") then loaded}
+                  {@const ForumView = loaded.default}
+                  {#key channel.id}
+                    <ForumView channelId={channel.id} />
+                  {/key}
+                {:catch}
+                  <p class="ui-alert danger" role="alert">Le forum n'a pas pu être chargé.</p>
+                {/await}
+              {:else}
+                <MessageList />
+                <TypingBar conversationId={$app.activeChannelId} />
+                <MessageInput />
+              {/if}
             </div>
 
             {#if $threadPanel !== null}
@@ -901,6 +915,17 @@
     {/if}
   {:catch}
     {@render loadFailure(() => (notificationTarget = null))}
+  {/await}
+{/if}
+
+{#if editedFolderId !== null}
+  {#await import("./components/FolderSettings.svelte") then loaded}
+    {@const FolderSettings = loaded.default}
+    {#if editedFolderId !== null}
+      <FolderSettings folderId={editedFolderId} onclose={() => (editedFolderId = null)} />
+    {/if}
+  {:catch}
+    {@render loadFailure(() => (editedFolderId = null))}
   {/await}
 {/if}
 

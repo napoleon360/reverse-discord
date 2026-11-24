@@ -4,8 +4,9 @@
   import type { Id, MemberTimeout } from "../../lib/api";
   import { formatCountdown, formatSlowmode } from "../../lib/channelSettings";
   import { displayName } from "../../lib/format";
+  import { MANAGE_GUILD, grants } from "../../lib/permissions";
   import type { GuildSection } from "../../lib/settingsTree";
-  import { app, canModerateGuild, findUser } from "../../lib/store";
+  import { app, canModerateGuild, findUser, guildPermissions } from "../../lib/store";
 
   type Props = { guildId: Id; onsection: (section: GuildSection) => void };
 
@@ -78,11 +79,20 @@
   </fieldset>
   <fieldset class="ui-section">
     <legend>AutoMod</legend>
-    <p class="ui-hint" data-testid="safety-automod">
-      rcord ne filtre pas encore automatiquement le contenu des messages. Les protections actives sont celles du
-      serveur : limites de débit par compte et par adresse, mode lent, limite de participants des salons vocaux,
-      exclusions temporaires, bannissements et signalements des membres.
-    </p>
+    {#if grants(guildPermissions($app), MANAGE_GUILD)}
+      {#await import("./GuildAutoMod.svelte")}
+        <p class="ui-hint">Chargement…</p>
+      {:then loaded}
+        <loaded.default {guildId} />
+      {:catch}
+        <p class="ui-alert danger" role="alert">Les règles AutoMod n'ont pas pu être chargées.</p>
+      {/await}
+    {:else}
+      <p class="ui-hint" data-testid="safety-automod">
+        Le serveur filtre les messages selon les règles AutoMod définies par les gestionnaires : mots interdits,
+        liens externes, invitations vers d'autres serveurs et mentions en masse.
+      </p>
+    {/if}
     {#if canModerateGuild($app)}
       <div class="ui-actions">
         <button type="button" class="button-secondary" onclick={() => onsection("reports")}>Voir les signalements</button>

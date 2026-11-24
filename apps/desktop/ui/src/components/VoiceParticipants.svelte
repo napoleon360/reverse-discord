@@ -6,7 +6,6 @@
   import {
     app,
     findUser,
-    moderateVoice,
     openProfile,
     setWhisper,
     toggleWhisper,
@@ -16,7 +15,6 @@
   import { showStream } from "../lib/voiceDock";
   import type { PeerStatus } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
-  import RcordSelect from "./RcordSelect.svelte";
 
   type Props = { channelId: Id };
 
@@ -38,7 +36,20 @@
     relayed: boolean;
     watchable: boolean;
     rights: VoiceModerationRights;
+    priority: boolean;
   };
+
+  const MEMBER_DRAG = "application/x-rcord-voice-member";
+
+  function dragMember(event: DragEvent, participant: Participant): void {
+    event.stopPropagation();
+    if (!participant.rights.move || event.dataTransfer === null) {
+      event.preventDefault();
+      return;
+    }
+    event.dataTransfer.setData(MEMBER_DRAG, participant.id);
+    event.dataTransfer.effectAllowed = "move";
+  }
 
   const WHISPER_HOLD_MS = 350;
 
@@ -51,7 +62,6 @@
   let { channelId }: Props = $props();
 
   let expandedId = $state<Id | null>(null);
-  let moveTargets = $state<Record<Id, Id>>({});
   let holdTimer: ReturnType<typeof setTimeout> | null = null;
   let holding = false;
   let heldUntil = 0;
@@ -88,6 +98,7 @@
         relayed: joined && !self && $app.voice.relayPeers.includes(userId),
         watchable: joined && !self && $app.voice.videoReady,
         rights: voiceModerationRights($app, userId),
+        priority: presence.priority === true,
       });
     }
     return listed.sort((left, right) => left.name.localeCompare(right.name));
@@ -154,24 +165,6 @@
     }
   }
 
-  function moveTarget(participant: Participant): Id | null {
-    const chosen = moveTargets[participant.id];
-    if (chosen !== undefined && destinations.some((entry) => entry.id === chosen)) {
-      return chosen;
-    }
-    return destinations[0]?.id ?? null;
-  }
-
-  function chooseMoveTarget(participant: Participant, value: Id): void {
-    moveTargets = { ...moveTargets, [participant.id]: value };
-  }
-
-  function move(participant: Participant): void {
-    const target = moveTarget(participant);
-    if (target !== null) {
-      void moderateVoice(participant.id, { channel_id: target });
-    }
-  }
 </script>
 
 {#if participants.length > 0}
@@ -183,6 +176,9 @@
         class="participant"
         data-testid="voice-participant"
         data-user-id={participant.id}
+        data-voice-member={participant.id}
+        draggable={participant.rights.move ? "true" : undefined}
+        ondragstart={(event) => dragMember(event, participant)}
         oncontextmenu={(event) => openContextMenu(event, { kind: "member", userId: participant.id })}
       >
         <div class="line">
@@ -241,6 +237,12 @@
               <span class="flag relayed" title="Son relayé par le serveur" data-testid="badge-relay">
                 <Icon name="server" size={14} />
                 <span class="sr-only">son relayé par le serveur</span>
+              </span>
+            {/if}
+            {#if participant.priority}
+              <span class="flag priority" title="Voix prioritaire" data-testid="badge-priority">
+                <Icon name="megaphone" size={14} />
+                <span class="sr-only">voix prioritaire</span>
               </span>
             {/if}
             {#if participant.serverMuted}
@@ -368,69 +370,10 @@
             {/if}
           </div>
         {/if}
-        {#if moderated(participant) || live(participant)}
-          <div class="actions" hidden={!open}>
-            <button
-              type="button"
-              class="chip"
-              onclick={(event) => openProfile(participant.id, event.clientX, event.clientY)}
-            >
-              <Icon name="user" size={14} />
-              <span>Profil et volume</span>
-            </button>
-            {#if participant.rights.mute}
-              <button
-                type="button"
-                class="chip"
-                data-testid="moderate-mute"
-                aria-pressed={participant.serverMuted}
-                onclick={() => void moderateVoice(participant.id, { server_mute: !participant.serverMuted })}
-              >
-                <Icon name={participant.serverMuted ? "mic" : "mic-off"} size={14} />
-                <span>{participant.serverMuted ? "Rendre la parole" : "Rendre muet (serveur)"}</span>
-              </button>
-            {/if}
-            {#if participant.rights.deafen}
-              <button
-                type="button"
-                class="chip"
-                data-testid="moderate-deaf"
-                aria-pressed={participant.serverDeafened}
-                onclick={() => void moderateVoice(participant.id, { server_deaf: !participant.serverDeafened })}
-              >
-                <Icon name={participant.serverDeafened ? "headphones" : "headphones-off"} size={14} />
-                <span>{participant.serverDeafened ? "Rendre le son" : "Sourdine (serveur)"}</span>
-              </button>
-            {/if}
-            {#if participant.rights.move && destinations.length > 0}
-              <span class="move">
-                <RcordSelect
-                  testid="moderate-move-target"
-                  label={`Salon de destination pour ${participant.name}`}
-                  compact
-                  block={false}
-                  value={moveTarget(participant) ?? ""}
-                  options={destinations.map((target) => ({ value: target.id, label: target.name }))}
-                  onchange={(value) => chooseMoveTarget(participant, value)}
-                />
-                <button type="button" class="chip" data-testid="moderate-move" onclick={() => move(participant)}>
-                  <Icon name="arrow-right" size={14} />
-                  <span>Déplacer</span>
-                </button>
-              </span>
-            {/if}
-            {#if participant.rights.move}
-              <button
-                type="button"
-                class="chip danger"
-                data-testid="moderate-disconnect"
-                onclick={() => void moderateVoice(participant.id, { disconnect: true })}
-              >
-                <Icon name="phone-off" size={14} />
-                <span>Déconnecter</span>
-              </button>
-            {/if}
-          </div>
+        {#if open && (moderated(participant) || live(participant))}
+          {#await import("./VoiceMemberActions.svelte") then loaded}
+            <loaded.default {participant} {destinations} />
+          {/await}
         {/if}
       </li>
     {/each}
@@ -580,6 +523,9 @@
   .flag.server {
     color: var(--text-danger);
   }
+  .flag.priority {
+    color: var(--text-success);
+  }
   .flag.relayed {
     color: var(--text-warning);
   }
@@ -618,15 +564,11 @@
     width: 1.5rem;
     height: 1.5rem;
   }
-  .watch,
-  .actions {
+  .watch {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
     padding: 2px 0 4px 38px;
-  }
-  .actions[hidden] {
-    display: none;
   }
   .chip {
     position: relative;
@@ -656,19 +598,6 @@
     background-color: var(--bg-accent-soft);
     color: var(--text-strong);
   }
-  .chip.danger {
-    border-color: transparent;
-    background-color: var(--bg-danger-soft);
-    color: var(--text-danger);
-  }
-  .move {
-    display: inline-flex;
-    gap: 4px;
-    min-width: 0;
-  }
-  .move :global(.rcord-select) {
-    max-width: 7.5rem;
-  }
   @keyframes speak {
     0%,
     100% {
@@ -697,8 +626,7 @@
     .participants {
       padding-left: 12px;
     }
-    .watch,
-    .actions {
+    .watch {
       padding-left: 12px;
     }
   }

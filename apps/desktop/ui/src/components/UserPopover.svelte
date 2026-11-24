@@ -73,12 +73,10 @@
     untimeout: "Lever l'exclusion temporaire",
   };
   const TIMEOUT_CHOICES: readonly Choice[] = [
-    { label: "60 secondes", seconds: 60 },
-    { label: "5 minutes", seconds: 300 },
+    { label: "1 minute", seconds: 60 },
     { label: "10 minutes", seconds: 600 },
     { label: "1 heure", seconds: 3_600 },
-    { label: "1 jour", seconds: 86_400 },
-    { label: "1 semaine", seconds: 604_800 },
+    { label: "24 heures", seconds: 86_400 },
   ];
   const PURGE_CHOICES: readonly Choice[] = [
     { label: "Ne rien supprimer", seconds: 0 },

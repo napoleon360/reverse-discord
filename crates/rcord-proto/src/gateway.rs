@@ -159,6 +159,9 @@ pub struct VoiceStateUpdate {
     pub whisper_targets: Option<Vec<UserId>>,
 }
 
+pub const PRIORITY_SPEAKER_REFUSED: &str =
+    "priority speaking needs the PRIORITY_SPEAKER permission in a guild voice channel and no server mute";
+
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PresenceStatus {
@@ -253,6 +256,8 @@ pub struct VoiceStateEvent {
     pub server_deaf: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occupied_since: Option<u64>,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub priority_speaking: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -355,6 +360,8 @@ pub struct MessageCreate {
     pub silent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automod: Option<Box<crate::automod::AutomodAlert>>,
 }
 
 impl MessageCreate {
@@ -375,6 +382,7 @@ impl MessageCreate {
             thread_id: message.thread_id,
             silent: message.silent,
             expires_at: message.expires_at,
+            automod: message.automod.clone(),
         }
     }
 
@@ -399,6 +407,7 @@ impl MessageCreate {
             thread: None,
             silent: self.silent,
             expires_at: self.expires_at,
+            automod: self.automod,
         }
     }
 }
@@ -782,6 +791,15 @@ mod tests {
         };
         let wire = serde_json::to_value(&timed).expect("timed voice state json");
         assert_eq!(wire["occupied_since"], 1_700_000_000_000_u64);
+        assert!(wire.get("priority_speaking").is_none());
+        let priority = VoiceStateEvent {
+            priority_speaking: true,
+            ..timed.clone()
+        };
+        assert_eq!(
+            serde_json::to_value(&priority).expect("priority json")["priority_speaking"],
+            true
+        );
         let update: VoiceStateUpdate = serde_json::from_value(json!({
             "guild_id": "1",
             "channel_id": "3",

@@ -23,6 +23,7 @@ bitflags! {
         const DEAFEN_MEMBERS    = 1 << 16;
         const MODERATE_MEMBERS  = 1 << 17;
         const VIEW_AUDIT_LOG    = 1 << 18;
+        const PRIORITY_SPEAKER  = 1 << 19;
     }
 }
 
@@ -57,6 +58,7 @@ impl Permissions {
             | Self::ADD_REACTIONS
             | Self::STREAM
             | Self::MENTION_EVERYONE
+            | Self::PRIORITY_SPEAKER
     }
 
     pub fn with_overwrite(self, allow: Self, deny: Self) -> Self {
@@ -138,5 +140,13 @@ mod tests {
                 | Permissions::MODERATE_MEMBERS
                 | Permissions::VIEW_AUDIT_LOG
         ));
+    }
+
+    #[test]
+    fn priority_speaker_is_a_channel_scoped_right_outside_the_defaults() {
+        assert_eq!(Permissions::PRIORITY_SPEAKER.bits(), 524_288);
+        assert!(Permissions::channel_scoped().contains(Permissions::PRIORITY_SPEAKER));
+        assert!(!Permissions::everyone_default().contains(Permissions::PRIORITY_SPEAKER));
+        assert!(!Permissions::PRIORITY_SPEAKER.moderates());
     }
 }

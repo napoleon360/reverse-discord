@@ -38,6 +38,7 @@
       : ($app.messages.find((entry) => entry.id === view.starterId) ?? null),
   );
   const thread = $derived($threadState.thread);
+  const forum = $derived($app.channels.find((entry) => entry.id === view.channelId)?.kind === "forum");
   const creating = $derived(view.threadId === null && view.starterId !== null);
   const listing = $derived(view.threadId === null && view.starterId === null);
   const canSend = $derived(grants($app.channelPermissions, SEND_MESSAGES));
@@ -273,6 +274,11 @@
         {replyLabel($threadState.messages.length)}{thread.archived ? " · archivé" : ""}
       </p>
     {/if}
+    {#if forum && starter !== null && thread !== null}
+      <div class="starter" data-testid="forum-post-starter">
+        <GuildMessage message={starter} interactive={false} />
+      </div>
+    {/if}
     <div class="scroll" bind:this={scroller}>
       {#if $threadState.loading && $threadState.messages.length === 0}
         <p class="empty">Chargement…</p>
@@ -302,7 +308,7 @@
       {/if}
     </div>
     {#if thread !== null}
-      {#if thread.archived}
+      {#if thread.archived && !forum}
         <p class="closed" data-testid="thread-archived">
           Ce fil est archivé : rouvrez-le pour y répondre.
         </p>
@@ -415,6 +421,10 @@
     font-size: 0.8125rem;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .starter {
+    margin: 0 8px;
+    border-bottom: 1px solid var(--border-muted);
   }
   .count,
   .closed {

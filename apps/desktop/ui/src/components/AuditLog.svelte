@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { AUDIT_ACTION_TYPES } from "../lib/api";
   import type { AuditActionType, AuditLogEntry, Id } from "../lib/api";
   import { displayName, formatDate } from "../lib/format";
   import { app, auditActors, auditUser, loadAuditLog, loadOlderAudit } from "../lib/store";
@@ -27,7 +26,22 @@
     message_bulk_delete: "Messages supprimés en masse",
     sound_create: "Son ajouté au soundboard",
     sound_delete: "Son retiré du soundboard",
+    emoji_create: "Emoji ajouté",
+    emoji_delete: "Emoji supprimé",
+    automod_rule_create: "Règle AutoMod créée",
+    automod_rule_update: "Règle AutoMod modifiée",
+    automod_rule_delete: "Règle AutoMod supprimée",
+    automod_block_message: "Message bloqué par AutoMod",
+    member_move: "Membre déplacé en vocal",
+    member_server_mute: "Micro coupé par le serveur",
+    member_server_deafen: "Casque coupé par le serveur",
+    member_disconnect: "Membre déconnecté du vocal",
+    forum_tag_create: "Tag de forum créé",
+    forum_tag_update: "Tag de forum modifié",
+    forum_tag_delete: "Tag de forum supprimé",
+    forum_post_update: "Post de forum modéré",
   };
+  const AUDIT_ACTION_TYPES = Object.keys(ACTION_LABELS) as AuditActionType[];
   const CHANGE_LIMIT = 8;
   const VALUE_LIMIT = 60;
 
@@ -148,11 +162,15 @@
       {@const changes = describeChanges(entry.changes)}
       <li data-testid="audit-entry" data-action={entry.action_type} data-entry-id={entry.id}>
         <span class="headline">
-          <strong>{ACTION_LABELS[entry.action_type]}</strong>
+          <strong>{ACTION_LABELS[entry.action_type] ?? entry.action_type}</strong>
           <time>{formatDate(entry.created_at)}</time>
         </span>
         <span class="detail">
-          par {entry.actor_id === null ? "le système" : personName(entry.actor_id)}{target === null
+          par {entry.actor_id !== null
+            ? personName(entry.actor_id)
+            : entry.action_type === "automod_block_message" || entry.reason?.startsWith("AutoMod")
+              ? "AutoMod"
+              : "le système"}{target === null
             ? ""
             : ` · cible : ${target}`}
         </span>

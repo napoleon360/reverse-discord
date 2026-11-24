@@ -1,6 +1,13 @@
 import { writable, type Readable } from "svelte/store";
 
-export type LocalAction = "palette" | "inbox" | "search" | "help" | "toggle-mute" | "toggle-deafen";
+export type LocalAction =
+  | "palette"
+  | "inbox"
+  | "search"
+  | "help"
+  | "toggle-mute"
+  | "toggle-deafen"
+  | "toggle-priority";
 export type GlobalAction = "toggle-mute" | "toggle-deafen";
 
 export type Combo = { ctrl: boolean; alt: boolean; shift: boolean; meta: boolean; key: string };
@@ -31,6 +38,7 @@ export const LOCAL_ACTIONS: readonly LocalAction[] = [
   "help",
   "toggle-mute",
   "toggle-deafen",
+  "toggle-priority",
 ];
 export const GLOBAL_ACTIONS: readonly GlobalAction[] = ["toggle-mute", "toggle-deafen"];
 
@@ -41,6 +49,7 @@ export const LOCAL_LABELS: Readonly<Record<LocalAction, string>> = {
   help: "Afficher l'aide des raccourcis",
   "toggle-mute": "Couper ou rétablir le micro",
   "toggle-deafen": "Activer ou couper la sourdine",
+  "toggle-priority": "Activer ou couper la voix prioritaire",
 };
 
 export const GLOBAL_LABELS: Readonly<Record<GlobalAction, string>> = {
@@ -56,6 +65,7 @@ export const DEFAULT_KEYBINDS: Keybinds = {
     help: "Ctrl+/",
     "toggle-mute": "Ctrl+Shift+M",
     "toggle-deafen": "Ctrl+Shift+D",
+    "toggle-priority": "Ctrl+Shift+P",
   },
   global: { "toggle-mute": "Ctrl+Shift+M", "toggle-deafen": null },
 };

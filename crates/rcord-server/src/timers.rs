@@ -80,6 +80,11 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
                     Ok(expired) => debug!(expired, "custom statuses expired"),
                     Err(error) => warn!(%error, "custom statuses could not be expired"),
                 }
+                match crate::api::forums::archive_idle_posts(&state, now_secs()).await {
+                    Ok(0) => {}
+                    Ok(archived) => debug!(archived, "idle forum posts archived"),
+                    Err(error) => warn!(%error, "idle forum posts could not be archived"),
+                }
             }
             _ = remind.tick() => match fire_reminders(&state, now_secs()).await {
                 Ok(0) => {}

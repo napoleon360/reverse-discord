@@ -97,6 +97,15 @@
   }
 </script>
 
+{#if message.automod !== undefined}
+  {#await import("./AutomodAlertCard.svelte") then loaded}
+    <loaded.default
+      alert={message.automod}
+      content={message.content}
+      authorName={profile?.nick ?? displayName(author, message.author_id)}
+    />
+  {/await}
+{:else}
 <RichMessage
   id={message.id}
   content={message.content}
@@ -179,6 +188,7 @@
         })
     : undefined}
 />
+{/if}
 {#if interactive && message.thread !== undefined}
   {@const thread = message.thread}
   <button

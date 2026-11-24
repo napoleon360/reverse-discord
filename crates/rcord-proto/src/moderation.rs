@@ -17,6 +17,9 @@ pub const AUDIT_LOG_MAX_LIMIT: u32 = 100;
 pub const BULK_DELETE_MIN: usize = 2;
 pub const BULK_DELETE_MAX: usize = 100;
 pub const REPORT_LIST_MAX: i64 = 200;
+pub const TIMEOUT_DURATIONS: [u32; 4] = [60, 600, 3_600, 86_400];
+pub const TIMED_OUT_CODE: i32 = 40035;
+pub const TIMED_OUT: &str = "communication is disabled by a timeout";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModerationReason {
@@ -59,6 +62,28 @@ pub struct UpdateMemberRequest {
     pub reason: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimeoutRequest {
+    #[serde(default)]
+    pub duration_secs: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl TimeoutRequest {
+    pub fn until(&self, now: i64) -> Result<Option<i64>, String> {
+        match self.duration_secs {
+            None => Ok(None),
+            Some(duration) if TIMEOUT_DURATIONS.contains(&duration) => {
+                Ok(Some(now.saturating_add(i64::from(duration))))
+            }
+            Some(_) => Err(format!(
+                "duration_secs must be one of {TIMEOUT_DURATIONS:?}, or null to lift the timeout"
+            )),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemberTimeout {
     pub user_id: UserId,
@@ -89,10 +114,22 @@ pub enum AuditActionType {
     SoundDelete,
     EmojiCreate,
     EmojiDelete,
+    AutomodRuleCreate,
+    AutomodRuleUpdate,
+    AutomodRuleDelete,
+    AutomodBlockMessage,
+    MemberMove,
+    MemberServerMute,
+    MemberServerDeafen,
+    MemberDisconnect,
+    ForumTagCreate,
+    ForumTagUpdate,
+    ForumTagDelete,
+    ForumPostUpdate,
 }
 
 impl AuditActionType {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 33] = [
         Self::GuildUpdate,
         Self::ChannelCreate,
         Self::ChannelUpdate,
@@ -114,6 +151,18 @@ impl AuditActionType {
         Self::SoundDelete,
         Self::EmojiCreate,
         Self::EmojiDelete,
+        Self::AutomodRuleCreate,
+        Self::AutomodRuleUpdate,
+        Self::AutomodRuleDelete,
+        Self::AutomodBlockMessage,
+        Self::MemberMove,
+        Self::MemberServerMute,
+        Self::MemberServerDeafen,
+        Self::MemberDisconnect,
+        Self::ForumTagCreate,
+        Self::ForumTagUpdate,
+        Self::ForumTagDelete,
+        Self::ForumPostUpdate,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -139,6 +188,18 @@ impl AuditActionType {
             Self::SoundDelete => "sound_delete",
             Self::EmojiCreate => "emoji_create",
             Self::EmojiDelete => "emoji_delete",
+            Self::AutomodRuleCreate => "automod_rule_create",
+            Self::AutomodRuleUpdate => "automod_rule_update",
+            Self::AutomodRuleDelete => "automod_rule_delete",
+            Self::AutomodBlockMessage => "automod_block_message",
+            Self::MemberMove => "member_move",
+            Self::MemberServerMute => "member_server_mute",
+            Self::MemberServerDeafen => "member_server_deafen",
+            Self::MemberDisconnect => "member_disconnect",
+            Self::ForumTagCreate => "forum_tag_create",
+            Self::ForumTagUpdate => "forum_tag_update",
+            Self::ForumTagDelete => "forum_tag_delete",
+            Self::ForumPostUpdate => "forum_post_update",
         }
     }
 
@@ -312,6 +373,37 @@ mod tests {
             serde_json::from_value(json!({ "communication_disabled_until": 1_900_000_000 }))
                 .expect("set");
         assert_eq!(set.communication_disabled_until, Some(Some(1_900_000_000)));
+    }
+
+    #[test]
+    fn timeout_requests_offer_four_durations_or_a_lift() {
+        let lift: TimeoutRequest = serde_json::from_value(json!({})).expect("lift");
+        assert_eq!(lift.until(1_000), Ok(None));
+        for duration in TIMEOUT_DURATIONS {
+            let request = TimeoutRequest {
+                duration_secs: Some(duration),
+                reason: None,
+            };
+            assert_eq!(request.until(1_000), Ok(Some(1_000 + i64::from(duration))));
+        }
+        let odd = TimeoutRequest {
+            duration_secs: Some(300),
+            reason: Some("trop long".into()),
+        };
+        assert!(odd.until(1_000).is_err());
+        assert_eq!(
+            serde_json::to_value(&odd).expect("timeout json"),
+            json!({ "duration_secs": 300, "reason": "trop long" })
+        );
+        assert_eq!(AuditActionType::ALL.len(), 33);
+        assert_eq!(
+            AuditActionType::parse("automod_block_message"),
+            Some(AuditActionType::AutomodBlockMessage)
+        );
+        assert_eq!(
+            AuditActionType::parse("member_voice_moderate"),
+            Some(AuditActionType::MemberVoiceModerate)
+        );
     }
 
     #[test]

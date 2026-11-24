@@ -9,7 +9,8 @@ use axum::extract::{Path, Query, State};
 use axum::routing::{get, post as post_route};
 use axum::{Json, Router};
 use rcord_db::repos::threads::CreateOutcome;
-use rcord_db::repos::{messages, threads};
+use rcord_db::repos::{forums, messages, threads};
+use rcord_proto::forum::{UpdateForumPostRequest, FORUM_POST_LOCKED, FORUM_POST_LOCKED_CODE};
 use rcord_proto::ids::{ThreadId, UserId};
 use rcord_proto::rest::{
     AroundMessagesQuery, ChannelType, CreateMessageRequest, HistoryWindow, Message,
@@ -37,7 +38,7 @@ pub fn routes() -> Router<AppState> {
         .route("/threads/{thread_id}/messages", get(history).post(send))
 }
 
-fn validated_name(raw: &str) -> AppResult<String> {
+pub(super) fn validated_name(raw: &str) -> AppResult<String> {
     let name = raw.trim();
     let printable = name.chars().all(|c| !c.is_control());
     if (1..=THREAD_NAME_MAX_CHARS).contains(&name.chars().count()) && printable {
@@ -49,7 +50,7 @@ fn validated_name(raw: &str) -> AppResult<String> {
     }
 }
 
-fn announce(state: &AppState, event: &str, thread: &Thread) {
+pub(super) fn announce(state: &AppState, event: &str, thread: &Thread) {
     let _ = state.events.send(GatewayEvent::channel(
         thread.guild_id,
         thread.parent_channel_id,
@@ -59,6 +60,9 @@ fn announce(state: &AppState, event: &str, thread: &Thread) {
 }
 
 pub(super) async fn announce_change(state: &AppState, thread_id: ThreadId) -> AppResult<()> {
+    if forums::post(&state.db.pool, thread_id).await?.is_some() {
+        return super::forums::announce_post_change(state, thread_id).await;
+    }
     if let Some(thread) = threads::get(&state.db.pool, thread_id).await? {
         announce(state, THREAD_UPDATE, &thread);
     }
@@ -165,6 +169,16 @@ pub async fn update(
         return Err(AppError::BadRequest("name or archived is required".into()));
     }
     let (thread, access) = thread_access(&state, thread_id, user.id).await?;
+    if let Some(post) = forums::post(&state.db.pool, thread.id).await? {
+        let request = UpdateForumPostRequest {
+            title: body.name,
+            archived: body.archived,
+            ..UpdateForumPostRequest::default()
+        };
+        let updated =
+            super::forums::apply_post_update(&state, user.id, &access, post, request).await?;
+        return Ok(Json(updated.thread));
+    }
     if !may_manage(&thread, &access, user.id) {
         return Err(AppError::Forbidden);
     }
@@ -219,13 +233,28 @@ pub async fn send(
 ) -> AppResult<Json<Message>> {
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
     let (thread, access) = thread_access(&state, thread_id, user.id).await?;
-    if thread.archived {
-        return Err(AppError::Proto(ProtoError::new(
-            THREAD_ARCHIVED_CODE,
-            THREAD_ARCHIVED,
-        )));
+    let forum_post = forums::post(&state.db.pool, thread.id).await?;
+    match &forum_post {
+        Some(post) if post.locked && !access.granted.grants(Permissions::MANAGE_MESSAGES) => {
+            return Err(AppError::Proto(ProtoError::new(
+                FORUM_POST_LOCKED_CODE,
+                FORUM_POST_LOCKED,
+            )));
+        }
+        Some(_) => {}
+        None if thread.archived => {
+            return Err(AppError::Proto(ProtoError::new(
+                THREAD_ARCHIVED_CODE,
+                THREAD_ARCHIVED,
+            )));
+        }
+        None => {}
     }
-    let message = post(&state, user.id, access, body, Some(thread.id)).await?;
+    let message = post(&state, user.id, access, body, Some(thread.id), None).await?;
+    if forum_post.is_some() {
+        let stamp = i64::try_from(AppState::now_secs()).unwrap_or(i64::MAX);
+        forums::touch(&state.db.pool, thread.id, stamp).await?;
+    }
     announce_change(&state, thread.id).await?;
     Ok(Json(message))
 }

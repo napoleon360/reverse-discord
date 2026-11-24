@@ -2,6 +2,7 @@ use axum::http::header::RETRY_AFTER;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use rcord_proto::moderation::{TIMED_OUT, TIMED_OUT_CODE};
 use rcord_proto::rest::{SlowmodeNotice, VOICE_CHANNEL_FULL, VOICE_CHANNEL_FULL_CODE};
 use rcord_proto::security::{MFA_INVALID, MFA_INVALID_CODE, MFA_REQUIRED, MFA_REQUIRED_CODE};
 use rcord_proto::ProtoError;
@@ -32,6 +33,8 @@ pub enum AppError {
     Slowmode(u64),
     #[error("voice channel is full")]
     VoiceChannelFull,
+    #[error("timed out until {0}")]
+    TimedOut(i64),
     #[error("service unavailable")]
     Unavailable,
     #[error(transparent)]
@@ -65,6 +68,10 @@ impl IntoResponse for AppError {
             AppError::VoiceChannelFull => (
                 StatusCode::FORBIDDEN,
                 ProtoError::new(VOICE_CHANNEL_FULL_CODE, VOICE_CHANNEL_FULL),
+            ),
+            AppError::TimedOut(until) => (
+                StatusCode::FORBIDDEN,
+                ProtoError::new(TIMED_OUT_CODE, format!("{TIMED_OUT} until {until}")),
             ),
             AppError::NotFound => (StatusCode::NOT_FOUND, ProtoError::not_found()),
             AppError::PayloadTooLarge => (
@@ -130,5 +137,17 @@ mod tests {
             .expect("body");
         let error: ProtoError = serde_json::from_slice(&body).expect("error");
         assert_eq!(error.code, VOICE_CHANNEL_FULL_CODE);
+    }
+
+    #[tokio::test]
+    async fn a_timed_out_member_gets_a_403_naming_the_end_of_the_timeout() {
+        let response = AppError::TimedOut(1_900_000_000).into_response();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .expect("body");
+        let error: ProtoError = serde_json::from_slice(&body).expect("error");
+        assert_eq!(error.code, TIMED_OUT_CODE);
+        assert!(error.message.ends_with("1900000000"));
     }
 }

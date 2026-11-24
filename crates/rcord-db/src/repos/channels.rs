@@ -5,8 +5,17 @@ use sqlx::{Executor, Sqlite, SqlitePool};
 
 type ChannelRow = (i64, i64, String, String, Option<i64>, i32, String, i64, i64);
 
-const CHANNEL_COLUMNS: &str =
-    "id, guild_id, name, kind, parent_id, position, topic, slowmode_secs, user_limit";
+const CHANNEL_COLUMNS: &str = "id, guild_id, name,
+     CASE WHEN EXISTS (SELECT 1 FROM forum_channels f WHERE f.channel_id = channels.id)
+          THEN 'forum' ELSE kind END,
+     parent_id, position, topic, slowmode_secs, user_limit";
+
+fn stored_kind(kind: ChannelType) -> &'static str {
+    match kind {
+        ChannelType::Forum => ChannelType::Text.as_str(),
+        other => other.as_str(),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlowmodeClaim {
@@ -26,7 +35,7 @@ where
     .bind(ch.id.as_u64() as i64)
     .bind(ch.guild_id.as_u64() as i64)
     .bind(&ch.name)
-    .bind(ch.kind.as_str())
+    .bind(stored_kind(ch.kind))
     .bind(ch.parent_id.map(|id| id.as_u64() as i64))
     .bind(ch.position)
     .bind(&ch.topic)
@@ -38,7 +47,16 @@ where
 }
 
 pub async fn insert(pool: &SqlitePool, ch: &Channel) -> sqlx::Result<()> {
-    insert_with(pool, ch).await
+    if ch.kind != ChannelType::Forum {
+        return insert_with(pool, ch).await;
+    }
+    let mut tx = begin_immediate(pool).await?;
+    insert_with(&mut *tx, ch).await?;
+    sqlx::query("INSERT INTO forum_channels (channel_id) VALUES (?)")
+        .bind(ch.id.as_u64() as i64)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
 }
 
 pub async fn guilds_of(
@@ -289,6 +307,12 @@ mod tests {
             Some(ChannelType::Category)
         );
         assert!(map_channel(row("stage", None)).is_none());
+        assert_eq!(
+            map_channel(row("forum", None)).map(|channel| channel.kind),
+            Some(ChannelType::Forum)
+        );
+        assert_eq!(stored_kind(ChannelType::Forum), "text");
+        assert_eq!(stored_kind(ChannelType::Voice), "voice");
     }
 
     #[test]

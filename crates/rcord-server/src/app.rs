@@ -146,6 +146,8 @@ fn api_routes() -> Router<AppState> {
         .merge(api::embeds::routes())
         .merge(api::threads::routes())
         .merge(api::guild_events::routes())
+        .merge(api::forums::routes())
+        .merge(api::automod::routes())
         .route(RELAY_PATH, get(gateway::relay::ws_handler))
 }
 

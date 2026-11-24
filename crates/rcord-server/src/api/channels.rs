@@ -65,7 +65,7 @@ fn validated_topic(kind: ChannelType, raw: &str) -> AppResult<String> {
             "topic must contain at most {CHANNEL_TOPIC_MAX_CHARS} characters"
         )));
     }
-    if !topic.is_empty() && kind != ChannelType::Text {
+    if !topic.is_empty() && !kind.holds_messages() {
         return Err(AppError::BadRequest(
             "only text channels have a topic".into(),
         ));
@@ -79,7 +79,7 @@ fn validated_slowmode(kind: ChannelType, seconds: u32) -> AppResult<u32> {
             "slowmode_secs must be between 0 and {CHANNEL_SLOWMODE_MAX_SECS}"
         )));
     }
-    if seconds != 0 && kind != ChannelType::Text {
+    if seconds != 0 && !kind.holds_messages() {
         return Err(AppError::BadRequest(
             "only text channels have a slowmode".into(),
         ));

@@ -1,10 +1,12 @@
 pub mod admin;
+pub mod automod;
 pub mod bookmark;
 pub mod calls;
 pub mod embed;
 pub mod emoji;
 pub mod error;
 pub mod event;
+pub mod forum;
 pub mod gateway;
 pub mod ids;
 pub mod inbox;

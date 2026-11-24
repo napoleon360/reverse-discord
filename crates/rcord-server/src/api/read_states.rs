@@ -10,7 +10,7 @@ use axum::{Json, Router};
 use rcord_db::repos::{guilds, read_states, roles};
 use rcord_proto::gateway::MESSAGE_ACK;
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
-use rcord_proto::rest::{ChannelType, GuildAck};
+use rcord_proto::rest::GuildAck;
 use rcord_proto::social::{AckRequest, ReadState};
 use std::time::Duration;
 
@@ -64,7 +64,7 @@ pub async fn ack_channel(
     body: Option<Json<AckRequest>>,
 ) -> AppResult<Json<ReadState>> {
     let access = channel_access(&state, channel_id, user.id).await?;
-    if access.channel.kind != ChannelType::Text {
+    if !access.channel.kind.holds_messages() {
         return Err(AppError::BadRequest(
             "only text channels keep a read state".into(),
         ));

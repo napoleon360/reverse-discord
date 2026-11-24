@@ -132,6 +132,7 @@ pub enum ChannelType {
     Text,
     Voice,
     Category,
+    Forum,
 }
 
 impl ChannelType {
@@ -140,6 +141,7 @@ impl ChannelType {
             Self::Text => "text",
             Self::Voice => "voice",
             Self::Category => "category",
+            Self::Forum => "forum",
         }
     }
 
@@ -148,8 +150,13 @@ impl ChannelType {
             "text" => Some(Self::Text),
             "voice" => Some(Self::Voice),
             "category" => Some(Self::Category),
+            "forum" => Some(Self::Forum),
             _ => None,
         }
+    }
+
+    pub const fn holds_messages(self) -> bool {
+        matches!(self, Self::Text | Self::Forum)
     }
 }
 
@@ -356,6 +363,8 @@ pub struct Message {
     pub silent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automod: Option<Box<crate::automod::AutomodAlert>>,
 }
 
 impl Message {
@@ -385,6 +394,7 @@ impl Message {
             thread: None,
             silent: false,
             expires_at: None,
+            automod: None,
         }
     }
 }
@@ -603,10 +613,17 @@ mod tests {
             serde_json::to_value(&notice).expect("slowmode json"),
             json!({ "code": SLOWMODE_CODE, "message": SLOWMODE_MESSAGE, "retry_after": 12 })
         );
-        for kind in [ChannelType::Text, ChannelType::Voice, ChannelType::Category] {
+        for kind in [
+            ChannelType::Text,
+            ChannelType::Voice,
+            ChannelType::Category,
+            ChannelType::Forum,
+        ] {
             assert_eq!(ChannelType::parse(kind.as_str()), Some(kind));
         }
         assert_eq!(ChannelType::parse("stage"), None);
+        assert!(ChannelType::Forum.holds_messages() && ChannelType::Text.holds_messages());
+        assert!(!ChannelType::Voice.holds_messages() && !ChannelType::Category.holds_messages());
     }
 
     #[test]

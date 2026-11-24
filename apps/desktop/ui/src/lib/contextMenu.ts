@@ -6,7 +6,8 @@ export type MenuTarget =
   | { kind: "member"; userId: Id }
   | { kind: "channel"; channelId: Id }
   | { kind: "message"; messageId: Id; dm: boolean }
-  | { kind: "guild"; guildId: Id };
+  | { kind: "guild"; guildId: Id }
+  | { kind: "folder"; folderId: number };
 
 export type MenuAction = {
   kind: "action";
@@ -59,7 +60,8 @@ export type UiIntent =
   | { kind: "invite" }
   | { kind: "guild-settings"; section: "overview" | "profile" }
   | { kind: "notifications"; scope: "guild" | "channel"; id: Id }
-  | { kind: "channel-edit"; channelId: Id };
+  | { kind: "channel-edit"; channelId: Id }
+  | { kind: "folder-settings"; folderId: number };
 
 const NATIVE = "a[href],input,textarea,select,[contenteditable]";
 const MEDIA = "img,video,audio";

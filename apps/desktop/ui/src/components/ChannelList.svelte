@@ -29,6 +29,7 @@
     guildPermissions,
     isGuildOwner,
     leaveGuild,
+    moderateVoice,
     moveChannel,
     removeChannel,
     scopeMuted,
@@ -344,6 +345,34 @@
     const element = event.currentTarget as HTMLElement;
     const box = (element.querySelector(":scope > .row") ?? element).getBoundingClientRect();
     return event.clientY > box.top + box.height / 2;
+  }
+
+  const MEMBER_DRAG = "application/x-rcord-voice-member";
+  let memberMark = $state<Id | null>(null);
+
+  function memberOver(event: DragEvent, channel: Channel): boolean {
+    if (!event.dataTransfer?.types.includes(MEMBER_DRAG)) {
+      return false;
+    }
+    if (channel.kind === "voice") {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      memberMark = channel.id;
+    }
+    return true;
+  }
+
+  function memberDrop(event: DragEvent, channel: Channel): boolean {
+    const userId = event.dataTransfer?.getData(MEMBER_DRAG) ?? "";
+    memberMark = null;
+    if (userId === "") {
+      return false;
+    }
+    event.preventDefault();
+    if (channel.kind === "voice" && $app.voiceStates[userId]?.channelId !== channel.id) {
+      void moderateVoice(userId, { channel_id: channel.id });
+    }
+    return true;
   }
 
   function dragStart(event: DragEvent, channel: Channel): void {
@@ -766,9 +795,9 @@
         {/if}
         <ul>
           {#each section.channels as channel (channel.id)}
-            {@const unread = channel.kind === "text" && channelUnread($app, channel.id)}
-            {@const mentions = channel.kind === "text" ? channelMentions($app, channel.id) : 0}
-            {@const muted = channel.kind === "text" && scopeMuted($app, "channel", channel.id)}
+            {@const unread = channel.kind !== "voice" && channelUnread($app, channel.id)}
+            {@const mentions = channel.kind !== "voice" ? channelMentions($app, channel.id) : 0}
+            {@const muted = channel.kind !== "voice" && scopeMuted($app, "channel", channel.id)}
             {@const joining = channel.kind === "voice" && $voiceJoining === channel.id}
             {@const parentId = section.category?.id ?? null}
             {@const locked = $app.lockedChannels.includes(channel.id)}
@@ -782,13 +811,15 @@
             {#if channelShown({ kind: channel.kind, muted, mentions, active: isActive(channel), hideMuted })}
             <li
               ondragstart={(event) => dragStart(event, channel)}
-              ondragover={(event) => dragOver(event, channel, parentId)}
-              ondrop={(event) => void dropOn(event, channel, parentId)}
+              ondragover={(event) => memberOver(event, channel) || dragOver(event, channel, parentId)}
+              ondragleave={() => (memberMark = memberMark === channel.id ? null : memberMark)}
+              ondrop={(event) => memberDrop(event, channel) || void dropOn(event, channel, parentId)}
               ondragend={endDrag}
               oncontextmenu={(event) => openContextMenu(event, { kind: "channel", channelId: channel.id })}
             >
               <div
                 class="row"
+                class:member-target={memberMark === channel.id}
                 class:grabbed={grabbed === channel.id}
                 class:dragging={dragId === channel.id}
                 class:drop-before={mark?.id === channel.id && !mark.after && dragId !== channel.id}
@@ -805,7 +836,7 @@
                   class:unread
                   class:vocal={channel.kind === "voice"}
                   class:joining
-                  aria-current={channel.kind === "text" && isActive(channel) ? "page" : undefined}
+                  aria-current={channel.kind !== "voice" && isActive(channel) ? "page" : undefined}
                   aria-pressed={channel.kind === "voice" ? isActive(channel) : undefined}
                   aria-label={channel.kind === "voice"
                     ? `Salon vocal ${locked ? "privé " : ""}${channel.name}${timer === null ? "" : ", occupé"}${occupancy === null ? "" : `, ${occupancy} places${full ? ", complet" : ""}`}`
@@ -816,7 +847,7 @@
                     <span class="unread-dot" aria-hidden="true"></span>
                   {/if}
                   <span class="glyph" aria-hidden="true">
-                    <Icon name={channel.kind === "voice" ? "volume" : "hash"} size={16} />
+                    <Icon name={channel.kind === "voice" ? "volume" : channel.kind === "forum" ? "forum" : "hash"} size={16} />
                     {#if locked}
                       <span class="lock" data-testid="channel-lock" title="Salon privé">
                         <Icon name="lock" size={9} />
@@ -1069,6 +1100,10 @@
   }
   .row.drop-after {
     box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  .row.member-target {
+    border-radius: var(--radius-sm);
+    box-shadow: inset 0 0 0 2px var(--accent);
   }
   .row.drop-into {
     border-radius: var(--radius-sm);

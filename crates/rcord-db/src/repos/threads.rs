@@ -4,7 +4,7 @@ use rcord_proto::rest::Message;
 use rcord_proto::thread::{Thread, THREADS_PER_CHANNEL_MAX, THREAD_LIST_MAX};
 use sqlx::SqlitePool;
 
-type ThreadRow = (
+pub(crate) type ThreadRow = (
     i64,
     i64,
     i64,
@@ -17,7 +17,7 @@ type ThreadRow = (
     Option<i64>,
 );
 
-const THREAD_FIELDS: &str =
+pub(crate) const THREAD_FIELDS: &str =
     "t.id, t.guild_id, t.parent_channel_id, t.starter_message_id, t.creator_id, t.name,
             t.archived, t.created_at,
             (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id AND m.deleted = 0),
@@ -31,7 +31,7 @@ pub enum CreateOutcome {
     LimitReached,
 }
 
-fn map_thread(row: ThreadRow) -> Thread {
+pub(crate) fn map_thread(row: ThreadRow) -> Thread {
     let (
         id,
         guild_id,

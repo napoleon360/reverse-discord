@@ -1,4 +1,5 @@
 use super::audit::Audit;
+use super::automod;
 use super::embeds::{self, EmbedTarget, LinkRef};
 use super::emojis::canonical_content;
 use super::mentions;
@@ -18,8 +19,10 @@ use rcord_common::time::{unix_now_ms, unix_now_secs};
 use rcord_db::repos::channels::SlowmodeClaim;
 use rcord_db::repos::messages::NewMessage;
 use rcord_db::repos::{
-    attachments, channels, mentions as mention_rows, messages, polls, reactions, threads,
+    attachments, automod as automod_alerts, channels, mentions as mention_rows, messages, polls,
+    reactions, threads,
 };
+use rcord_proto::forum::FORUM_DIRECT_MESSAGE;
 use rcord_proto::gateway::{
     MessageCreate, MessageDelete, MessageUpdate, TypingStartEvent, MESSAGE_CREATE, MESSAGE_DELETE,
     MESSAGE_UPDATE, TYPING_START,
@@ -28,7 +31,8 @@ use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, ThreadId, Us
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{
     ephemeral_expiry, is_ephemeral_ttl, strip_silent_prefix, AroundMessagesQuery, Channel,
-    CreateMessageRequest, EditMessageRequest, HistoryWindow, Message, MAX_ATTACHMENTS_PER_MESSAGE,
+    ChannelType, CreateMessageRequest, EditMessageRequest, HistoryWindow, Message,
+    MAX_ATTACHMENTS_PER_MESSAGE,
 };
 use rcord_proto::Permissions;
 use std::collections::HashMap;
@@ -170,6 +174,7 @@ async fn hydrate_links(
     mention_rows::attach(pool, listed).await?;
     polls::attach(pool, listed, viewer).await?;
     threads::attach(pool, listed).await?;
+    automod_alerts::attach(pool, listed).await?;
     let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
     let channel_ids: Vec<ChannelId> = listed.iter().map(|message| message.channel_id).collect();
     let guilds = channels::guilds_of(pool, &channel_ids).await?;
@@ -255,7 +260,10 @@ pub async fn create(
 ) -> AppResult<Json<Message>> {
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
     let access = channel_access(&state, channel_id, user.id).await?;
-    Ok(Json(post(&state, user.id, access, body, None).await?))
+    if access.channel.kind == ChannelType::Forum {
+        return Err(AppError::BadRequest(FORUM_DIRECT_MESSAGE.into()));
+    }
+    Ok(Json(post(&state, user.id, access, body, None, None).await?))
 }
 
 pub(super) async fn post(
@@ -264,6 +272,7 @@ pub(super) async fn post(
     access: ChannelAccess,
     body: CreateMessageRequest,
     thread_id: Option<ThreadId>,
+    screened: Option<&str>,
 ) -> AppResult<Message> {
     access.require(Permissions::SEND_MESSAGES)?;
     require_not_timed_out(state, access.channel.guild_id, user_id).await?;
@@ -292,6 +301,19 @@ pub(super) async fn post(
         }
     }
     let found = mentions::in_channel(state, &channel, granted, &content).await?;
+    automod::screen(
+        state,
+        automod::Screening {
+            channel: &channel,
+            author: user_id,
+            granted,
+            content: screened.unwrap_or(&content),
+            mentions: found.users.len()
+                + found.role_ids.len()
+                + usize::from(found.mention_everyone()),
+        },
+    )
+    .await?;
     let notified = match thread_id {
         Some(_) => Vec::new(),
         None => mentions::notified(state, &channel, user_id, &found).await?,
@@ -357,7 +379,8 @@ pub async fn edit(
     }
     let access = channel_access(&state, channel_id, user.id).await?;
     let msg = channel_message(&state, &access.channel, message_id).await?;
-    let own = msg.author_id == user.id;
+    let alert = automod_alerts::is_alert(&state.db.pool, msg.id).await?;
+    let own = msg.author_id == user.id && !alert;
     if body.content.is_some() && !own {
         return Err(AppError::Forbidden);
     }
@@ -377,6 +400,19 @@ pub async fn edit(
         let content = validated_content(&canonical_content(&state, user.id, raw).await?, attached)?;
         state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
         let found = mentions::in_channel(&state, &channel, granted, &content).await?;
+        automod::screen(
+            &state,
+            automod::Screening {
+                channel: &channel,
+                author: user.id,
+                granted,
+                content: &content,
+                mentions: found.users.len()
+                    + found.role_ids.len()
+                    + usize::from(found.mention_everyone()),
+            },
+        )
+        .await?;
         next = Message {
             edited: true,
             mention_everyone: found.mention_everyone(),
@@ -429,7 +465,8 @@ pub async fn delete(
 ) -> AppResult<&'static str> {
     let access = channel_access(&state, channel_id, user.id).await?;
     let msg = channel_message(&state, &access.channel, message_id).await?;
-    let moderated = msg.author_id != user.id;
+    let moderated =
+        msg.author_id != user.id || automod_alerts::is_alert(&state.db.pool, msg.id).await?;
     if moderated {
         access.require(Permissions::MANAGE_MESSAGES)?;
     }

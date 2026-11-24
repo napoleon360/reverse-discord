@@ -1,17 +1,68 @@
 <script lang="ts">
-  import { openContextMenu } from "../lib/contextMenu";
-  import { avatarSource, initials } from "../lib/format";
-  import {
-    acceptInvite,
-    addGuild,
-    app,
-    guildBadge,
-    scopeMuted,
-    selectGuild,
-    showHome,
-    totalDmUnread,
-  } from "../lib/store";
+  import type { Id } from "../lib/api";
+  import { railEntries } from "../lib/guildFolders";
+  import { acceptInvite, addGuild, app, showHome, totalDmUnread, updateSettings } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import RailGuild from "./RailGuild.svelte";
+
+  type Item = { kind: "guild"; id: Id } | { kind: "folder"; id: number };
+  type Zone = "before" | "after" | "merge";
+
+  let dragged: Item | null = null;
+  let hint = $state<{ key: string; zone: Zone } | null>(null);
+
+  const folders = $derived($app.settings.ui.guild_folders ?? []);
+  const entries = $derived(railEntries($app.guilds.map((guild) => guild.id), folders));
+  const byId = $derived(new Map($app.guilds.map((guild) => [guild.id, guild])));
+  const loadFolder = () => import("./RailFolder.svelte");
+
+  function zoneOf(key: string): Zone | null {
+    return hint?.key === key ? hint.zone : null;
+  }
+
+  function startDrag(event: DragEvent, item: Item): void {
+    dragged = item;
+    event.dataTransfer?.setData("text/plain", `rcord-${item.kind}`);
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+    }
+  }
+
+  function over(event: DragEvent, key: string): void {
+    if (dragged === null) {
+      return;
+    }
+    event.preventDefault();
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const ratio = box.height > 0 ? (event.clientY - box.top) / box.height : 0.5;
+    hint = { key, zone: ratio < 0.3 ? "before" : ratio > 0.7 ? "after" : "merge" };
+  }
+
+  function leave(key: string): void {
+    if (hint?.key === key) {
+      hint = null;
+    }
+  }
+
+  async function drop(event: DragEvent, target: Item): Promise<void> {
+    event.preventDefault();
+    const item = dragged;
+    const zone = hint?.zone ?? "merge";
+    endDrag();
+    if (item === null) {
+      return;
+    }
+    const { dropped } = await import("../lib/guildFolderOps");
+    const next = dropped($app.guilds.map((guild) => guild.id), folders, item, target, zone);
+    if (JSON.stringify(next) !== JSON.stringify(folders)) {
+      updateSettings({ ui: { guild_folders: next } });
+    }
+  }
+
+  function endDrag(): void {
+    dragged = null;
+    hint = null;
+  }
 
   let panelOpen = $state(false);
   let guildName = $state("");
@@ -90,41 +141,36 @@
   </span>
   <span class="separator" aria-hidden="true"></span>
 
-  <div class="guilds">
-    {#each $app.guilds as guild (guild.id)}
-      {@const icon = avatarSource(guild.icon_url)}
-      {@const badge = guildBadge($app, guild.id)}
-      {@const muted = scopeMuted($app, "guild", guild.id)}
-      {@const active = !homeActive && guild.id === $app.activeGuildId}
-      <span class="guild-slot" class:active class:unread={badge.unread}>
-        <span class="pill" aria-hidden="true"></span>
-        <button
-          type="button"
-          class="guild"
-          class:active
-          class:pictured={icon !== null}
-          title={guild.name}
-          aria-label={`${guild.name}${badge.unread ? ", messages non lus" : ""}${badge.mentions > 0 ? `, ${badge.mentions} mention${badge.mentions > 1 ? "s" : ""}` : ""}${muted ? ", en sourdine" : ""}`}
-          aria-pressed={active}
-          data-testid={`guild-${guild.id}`}
-          onclick={() => void selectGuild(guild.id)}
-          oncontextmenu={(event) => openContextMenu(event, { kind: "guild", guildId: guild.id })}
-        >
-          {#if icon}
-            <img src={icon} alt="" loading="lazy" referrerpolicy="no-referrer" />
-          {:else}
-            <span class="initials" aria-hidden="true" data-initials={initials(guild.name)}></span>
-          {/if}
-        </button>
-        {#if badge.mentions > 0}
-          <span class="count" aria-hidden="true">{badge.mentions > 99 ? "99+" : badge.mentions}</span>
+  <div class="guilds" role="list">
+    {#each entries as entry (entry.kind === "guild" ? entry.guildId : `folder-${entry.folder.id}`)}
+      {#if entry.kind === "guild"}
+        {@const guild = byId.get(entry.guildId)}
+        {#if guild}
+          <RailGuild
+            {guild}
+            zone={zoneOf(`guild-${guild.id}`)}
+            onover={(event) => over(event, `guild-${guild.id}`)}
+            onleave={() => leave(`guild-${guild.id}`)}
+            ondrop={(event) => void drop(event, { kind: "guild", id: guild.id })}
+            ondragstart={(event) => startDrag(event, { kind: "guild", id: guild.id })}
+            ondragend={endDrag}
+          />
         {/if}
-        {#if muted}
-          <span class="muted-flag" aria-hidden="true" title="En sourdine" data-testid="guild-muted">
-            <Icon name="bell-off" size={11} />
-          </span>
-        {/if}
-      </span>
+      {:else}
+        {#await loadFolder() then loaded}
+          <loaded.default
+            folder={entry.folder}
+            guildIds={entry.guildIds}
+            guilds={byId}
+            {zoneOf}
+            onover={over}
+            onleave={leave}
+            ondrop={(event: DragEvent, target: Item) => void drop(event, target)}
+            ondragstart={startDrag}
+            ondragend={endDrag}
+          />
+        {/await}
+      {/if}
     {/each}
 
     <span class="guild-slot">
@@ -205,14 +251,14 @@
     overflow-y: auto;
     scrollbar-width: none;
   }
-  .guild-slot {
+  .servers :global(.guild-slot) {
     position: relative;
     display: flex;
     flex: none;
     justify-content: center;
     width: 100%;
   }
-  .pill {
+  .servers :global(.pill) {
     position: absolute;
     top: 50%;
     left: 0;
@@ -226,20 +272,20 @@
       height var(--transition),
       opacity var(--transition);
   }
-  .guild-slot.unread .pill {
+  .servers :global(.guild-slot.unread .pill) {
     height: 8px;
     opacity: 1;
   }
-  .guild-slot:hover .pill {
+  .servers :global(.guild-slot:hover .pill) {
     height: 20px;
     opacity: 1;
   }
-  .guild-slot.active .pill {
+  .servers :global(.guild-slot.active .pill) {
     height: 34px;
     background-image: var(--brand-gradient);
     opacity: 1;
   }
-  .guild {
+  .servers :global(.guild) {
     position: relative;
     display: flex;
     flex: none;
@@ -262,15 +308,15 @@
       box-shadow var(--transition),
       transform var(--transition);
   }
-  .guild:hover {
+  .servers :global(.guild:hover) {
     border-radius: 15px;
     background-color: var(--accent);
     color: var(--text-on-accent);
   }
-  .guild:active {
+  .servers :global(.guild:active) {
     transform: translateY(1px);
   }
-  .guild.active {
+  .servers :global(.guild.active) {
     border-radius: 15px;
     background-color: var(--accent);
     background-image: var(--brand-gradient);
@@ -280,32 +326,32 @@
       0 0 0 4px var(--brand),
       0 6px 16px var(--glow-brand);
   }
-  .guild.pictured {
+  .servers :global(.guild.pictured) {
     overflow: hidden;
     background-image: none;
   }
-  .guild img {
+  .servers :global(.guild img) {
     display: block;
     width: 100%;
     height: 100%;
     object-fit: cover;
   }
-  .initials::before {
+  .servers :global(.initials::before) {
     content: attr(data-initials);
   }
-  .guild.add {
+  .servers :global(.guild.add) {
     border: 1px dashed var(--border-strong);
     background-color: transparent;
     color: var(--text-success);
   }
-  .guild.add:hover,
-  .guild.add[aria-expanded="true"] {
+  .servers :global(.guild.add:hover),
+  .servers :global(.guild.add[aria-expanded="true"]) {
     border-color: transparent;
     border-radius: 15px;
     background-color: var(--success);
     color: var(--text-on-accent);
   }
-  .count {
+  .servers :global(.count) {
     position: absolute;
     right: 8px;
     bottom: -3px;
@@ -322,7 +368,7 @@
     box-sizing: border-box;
     pointer-events: none;
   }
-  .muted-flag {
+  .servers :global(.muted-flag) {
     position: absolute;
     top: -3px;
     right: 8px;
@@ -337,6 +383,72 @@
     color: var(--text-muted);
     box-sizing: border-box;
     pointer-events: none;
+  }
+  .servers :global(.guild-slot[data-zone="before"]::before),
+  .servers :global(.guild-slot[data-zone="after"]::after) {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    height: 3px;
+    border-radius: 2px;
+    background-color: var(--brand);
+    content: "";
+  }
+  .servers :global(.guild-slot[data-zone="before"]::before) {
+    top: -6px;
+  }
+  .servers :global(.guild-slot[data-zone="after"]::after) {
+    bottom: -6px;
+  }
+  .servers :global(.guild-slot[data-zone="merge"] .guild) {
+    border-radius: 15px;
+    box-shadow: 0 0 0 3px var(--brand);
+  }
+  .servers :global(.folder) {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+  .servers :global(.folder.open) {
+    width: 54px;
+    padding-bottom: 6px;
+    border-radius: 16px;
+    background-color: color-mix(in srgb, var(--folder-color) 22%, transparent);
+  }
+  .servers :global(.folder.open .guild-slot .pill) {
+    left: -4px;
+  }
+  .servers :global(.guild.folder-button) {
+    background-color: color-mix(in srgb, var(--folder-color) 30%, var(--surface-raised));
+    color: var(--folder-color);
+  }
+  .servers :global(.folder.open .guild.folder-button) {
+    background-color: transparent;
+  }
+  .servers :global(.mosaic) {
+    display: grid;
+    grid-template-columns: repeat(2, 16px);
+    grid-auto-rows: 16px;
+    gap: 3px;
+  }
+  .servers :global(.mosaic img),
+  .servers :global(.mosaic .tile) {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    object-fit: cover;
+    background-color: var(--surface-rail);
+  }
+  .servers :global(.mosaic .tile::before) {
+    display: block;
+    color: var(--text-normal);
+    font-size: 0.4375rem;
+    line-height: 16px;
+    text-align: center;
+    content: attr(data-initials);
   }
   .separator {
     flex: none;

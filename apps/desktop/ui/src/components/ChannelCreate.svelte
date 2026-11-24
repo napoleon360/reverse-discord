@@ -15,6 +15,7 @@
   const KINDS: readonly KindChoice[] = [
     { id: "text", label: "Textuel", hint: "Messages, fichiers et réactions", icon: "hash" },
     { id: "voice", label: "Vocal", hint: "Voix, caméra et partage d'écran", icon: "volume" },
+    { id: "forum", label: "Forum", hint: "Posts avec titre, tags et réponses", icon: "forum" },
     { id: "category", label: "Catégorie", hint: "Regroupe plusieurs salons", icon: "folder" },
   ];
 

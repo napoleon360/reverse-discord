@@ -363,3 +363,17 @@ Aucun changement entre clients, serveur et SFU. Application de bureau seulement 
 ## Changements du jalon J26
 
 Aucun changement entre clients et SFU. Gateway et API : opcode 3 étendu (`custom_status`, `activities`, `activities_in_guilds`), `PRESENCE_UPDATE` enrichi, `PUT /users/@me/status`, `GET /users/{id}/profile` (voir `gateway.md` et `rest-api.md`). Application de bureau : commandes `set_activity_watcher_config`, `activity_report`, `list_running_apps`, événements `rcord:activity` et `rcord:game-session` (section « Activité et Session de jeu de l’application de bureau »), features `Foundation`, `Foundation_Collections`, `Media` et `Media_Control` du crate `windows`.
+
+## Outils vocaux d’administration et voix prioritaire (J27)
+
+- `PATCH /api/v1/guilds/{guild_id}/members/{user_id}/voice` est un alias de `PATCH /api/v1/guilds/{guild_id}/voice-states/{user_id}` (mêmes champs, mêmes permissions `MOVE_MEMBERS`, `MUTE_MEMBERS`, `DEAFEN_MEMBERS`, même hiérarchie). Chaque changement est inscrit au journal d’audit sous son propre type : `member_server_mute`, `member_server_deafen`, `member_move`, `member_disconnect`.
+- L’application ne change pas dans le SFU : `STATE` porte toujours `mute` (`self_mute` ou `server_mute`) et `deaf` (`self_deaf` ou `server_deaf`), et `OFFER` les mêmes drapeaux. Un membre déplacé alors qu’il est muet par le serveur le reste dans le salon d’arrivée : le drapeau vit sur l’état vocal et sur le membre (`guild_members.server_mute`), et la nouvelle offre au SFU le reprend. Le relais par WebSocket applique les mêmes règles.
+- Voix prioritaire : drapeau `priority_speaking` de l’état vocal, posé par `PATCH /api/v1/voice/state` (`{ "priority_speaking": true }`), réservé aux salons vocaux de serveur et à la permission `PRIORITY_SPEAKER` (`1 << 19`), refusé (400) pendant un mute serveur. Il retombe au déplacement, au départ, au mute serveur et quand la permission est retirée (contrôle des états vocaux à chaque changement de rôles ou de réglages de salon). Le SFU ne le connaît pas.
+- Atténuation (ducking) côté client : quand un autre participant du salon a `priority_speaking` et parle (`VOICE_SPEAKING`), l’interface multiplie le volume de lecture de tous les autres participants par 0,25, par paliers de 25 ms sur 250 ms, puis remonte de la même façon quand il se tait. Le facteur s’applique aux trois chemins de lecture : élément audio (pair-à-pair et SFU), amplification Web Audio au-delà de 100 % et relais. Les intervenants prioritaires qui parlent ne sont jamais atténués, et l’intervenant lui-même n’atténue personne chez lui. Raccourci local `Ctrl+Maj+P` (modifiable) et bouton à mégaphone du dock.
+
+## Changements du jalon J27
+
+1. `VoiceStreamRequest` gagne `priority_speaking` ; `VoiceStateEvent` gagne `priority_speaking` (omis quand faux).
+2. `Permissions::PRIORITY_SPEAKER` (`1 << 19`) rejoint les permissions réglables par salon.
+3. Nouvelle route `PATCH /api/v1/guilds/{guild_id}/members/{user_id}/voice` (alias) ; le type d’audit `member_voice_moderate` n’est plus écrit, remplacé par quatre types précis.
+4. Aucun changement du protocole de contrôle du SFU ni du relais.

@@ -243,7 +243,21 @@ export type Guild = {
 
 export type GuildPatch = { name?: string; icon_url?: string | null };
 
-export type ChannelKind = "text" | "voice" | "category";
+export type ChannelKind = "text" | "voice" | "category" | "forum";
+
+export type GuildFolder = { id: number | null; name?: string; color?: number; guild_ids: Id[] };
+
+export type AutomodTrigger = "keyword" | "link" | "invite" | "mention_spam";
+
+export type AutomodAlert = {
+  rule_id: Id;
+  rule_name: string;
+  trigger_type: AutomodTrigger;
+  channel_id: Id;
+  matched?: string;
+  blocked: boolean;
+  timeout_secs?: number;
+};
 
 export type ChannelPatch = {
   name?: string;
@@ -298,6 +312,7 @@ export type Message = {
   thread?: ThreadInfo;
   silent?: boolean;
   expires_at?: number;
+  automod?: AutomodAlert;
 };
 
 export type SendOptions = { silent?: boolean; ttlSecs?: number | null };
@@ -412,7 +427,12 @@ export type SfuNegotiation = {
   publications?: SfuPublication[];
 };
 
-export type VoiceStreamPatch = { self_stream?: boolean; self_video?: boolean; whisper_targets?: Id[] };
+export type VoiceStreamPatch = {
+  self_stream?: boolean;
+  self_video?: boolean;
+  whisper_targets?: Id[];
+  priority_speaking?: boolean;
+};
 
 export type VoiceModeration = {
   server_mute?: boolean;
@@ -475,29 +495,40 @@ export type MemberUpdate = {
   communication_disabled_until?: number | null;
 };
 
-export const AUDIT_ACTION_TYPES = [
-  "guild_update",
-  "channel_create",
-  "channel_update",
-  "channel_delete",
-  "overwrite_update",
-  "overwrite_delete",
-  "role_create",
-  "role_update",
-  "role_delete",
-  "member_kick",
-  "member_ban_add",
-  "member_ban_remove",
-  "member_timeout",
-  "member_role_update",
-  "member_voice_moderate",
-  "message_delete",
-  "message_bulk_delete",
-  "sound_create",
-  "sound_delete",
-] as const;
-
-export type AuditActionType = (typeof AUDIT_ACTION_TYPES)[number];
+export type AuditActionType =
+  | "guild_update"
+  | "channel_create"
+  | "channel_update"
+  | "channel_delete"
+  | "overwrite_update"
+  | "overwrite_delete"
+  | "role_create"
+  | "role_update"
+  | "role_delete"
+  | "member_kick"
+  | "member_ban_add"
+  | "member_ban_remove"
+  | "member_timeout"
+  | "member_role_update"
+  | "member_voice_moderate"
+  | "message_delete"
+  | "message_bulk_delete"
+  | "sound_create"
+  | "sound_delete"
+  | "emoji_create"
+  | "emoji_delete"
+  | "automod_rule_create"
+  | "automod_rule_update"
+  | "automod_rule_delete"
+  | "automod_block_message"
+  | "member_move"
+  | "member_server_mute"
+  | "member_server_deafen"
+  | "member_disconnect"
+  | "forum_tag_create"
+  | "forum_tag_update"
+  | "forum_tag_delete"
+  | "forum_post_update";
 
 export type AuditLogEntry = {
   id: Id;
@@ -664,6 +695,7 @@ export type UiSettings = {
   dm_privacy?: DmPrivacy;
   friend_request_privacy?: FriendRequestPrivacy;
   dnd_allow_close_friends?: boolean;
+  guild_folders?: GuildFolder[];
   updated_at: number | null;
 };
 
@@ -1384,11 +1416,7 @@ export function moderateVoice(guildId: Id, userId: Id, patch: VoiceModeration): 
   if (patch.channel_id !== undefined) {
     body.channel_id = idSegment(patch.channel_id);
   }
-  return request<unknown>(
-    "PATCH",
-    `/guilds/${idSegment(guildId)}/voice-states/${idSegment(userId)}`,
-    body,
-  );
+  return request<unknown>("PATCH", `${memberPath(guildId, userId)}/voice`, body);
 }
 
 export function updateProfile(patch: ProfilePatch): Promise<User> {
@@ -1726,11 +1754,11 @@ export function listBans(guildId: Id): Promise<GuildBan[]> {
 export function setMemberTimeout(
   guildId: Id,
   userId: Id,
-  until: number | null,
+  durationSecs: number | null,
   reason: string | null,
 ): Promise<MemberUpdate> {
-  return request<MemberUpdate>("PATCH", memberPath(guildId, userId), {
-    communication_disabled_until: until,
+  return request<MemberUpdate>("PATCH", `${memberPath(guildId, userId)}/timeout`, {
+    duration_secs: durationSecs,
     ...reasonBody(reason),
   });
 }

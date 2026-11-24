@@ -1,0 +1,462 @@
+use super::audit::Audit;
+use super::guilds::require_permission;
+use super::moderation::apply_timeout;
+use crate::auth::AuthUser;
+use crate::error::{AppError, AppResult};
+use crate::gateway::dispatcher::GatewayEvent;
+use crate::state::AppState;
+use axum::extract::{Path, State};
+use axum::routing::get;
+use axum::{Json, Router};
+use rcord_db::repos::automod::{self as rules, InsertOutcome};
+use rcord_db::repos::messages::NewMessage;
+use rcord_db::repos::{channels, guilds, invites, messages, roles};
+use rcord_proto::automod::{
+    alert_excerpt, blocked_message, invite_links, keyword_hit, link_hit, mention_spam, rule_name,
+    validated_actions, validated_metadata, AutomodAction, AutomodAlert, AutomodRule, AutomodRuleId,
+    AutomodTrigger, CreateAutomodRuleRequest, UpdateAutomodRuleRequest, AUTOMOD_BLOCKED_CODE,
+    AUTOMOD_EXEMPT_MAX, AUTOMOD_RULES_MAX,
+};
+use rcord_proto::gateway::{MessageCreate, MESSAGE_CREATE};
+use rcord_proto::ids::{ChannelId, GuildId, RoleId, UserId};
+use rcord_proto::moderation::{AuditActionType, TIMEOUT_DURATIONS};
+use rcord_proto::rest::{Channel, ChannelType, Message};
+use rcord_proto::{Permissions, ProtoError};
+use std::time::Duration;
+
+const CHANGE_LIMIT: u32 = 30;
+const CHANGE_WINDOW: Duration = Duration::from_secs(60);
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/guilds/{guild_id}/automod/rules", get(list).post(create))
+        .route(
+            "/guilds/{guild_id}/automod/rules/{rule_id}",
+            get(show).patch(update).delete(remove),
+        )
+}
+
+fn now() -> i64 {
+    i64::try_from(AppState::now_secs()).unwrap_or(i64::MAX)
+}
+
+async fn validated_exemptions(
+    state: &AppState,
+    guild_id: GuildId,
+    role_ids: &[RoleId],
+    channel_ids: &[ChannelId],
+) -> AppResult<(Vec<RoleId>, Vec<ChannelId>)> {
+    if role_ids.len() > AUTOMOD_EXEMPT_MAX || channel_ids.len() > AUTOMOD_EXEMPT_MAX {
+        return Err(AppError::BadRequest(format!(
+            "a rule exempts at most {AUTOMOD_EXEMPT_MAX} roles and {AUTOMOD_EXEMPT_MAX} channels"
+        )));
+    }
+    let known_roles: Vec<RoleId> = roles::list(&state.db.pool, guild_id)
+        .await?
+        .into_iter()
+        .map(|role| role.id)
+        .collect();
+    let known_channels: Vec<ChannelId> = channels::list_guild(&state.db.pool, guild_id)
+        .await?
+        .into_iter()
+        .map(|channel| channel.id)
+        .collect();
+    let mut roles_kept: Vec<RoleId> = Vec::new();
+    for role in role_ids {
+        if !known_roles.contains(role) {
+            return Err(AppError::BadRequest(
+                "exempt_role_ids must name roles of this guild".into(),
+            ));
+        }
+        if !roles_kept.contains(role) {
+            roles_kept.push(*role);
+        }
+    }
+    let mut channels_kept: Vec<ChannelId> = Vec::new();
+    for channel in channel_ids {
+        if !known_channels.contains(channel) {
+            return Err(AppError::BadRequest(
+                "exempt_channel_ids must name channels of this guild".into(),
+            ));
+        }
+        if !channels_kept.contains(channel) {
+            channels_kept.push(*channel);
+        }
+    }
+    Ok((roles_kept, channels_kept))
+}
+
+async fn checked_actions(
+    state: &AppState,
+    guild_id: GuildId,
+    actions: &[AutomodAction],
+) -> AppResult<Vec<AutomodAction>> {
+    let kept = validated_actions(actions, &TIMEOUT_DURATIONS).map_err(AppError::BadRequest)?;
+    for action in &kept {
+        if let AutomodAction::SendAlert { channel_id } = action {
+            let channel = channels::get(&state.db.pool, *channel_id)
+                .await?
+                .filter(|channel| channel.guild_id == guild_id);
+            if !channel.is_some_and(|channel| channel.kind == ChannelType::Text) {
+                return Err(AppError::BadRequest(
+                    "an alert goes to a text channel of this guild".into(),
+                ));
+            }
+        }
+    }
+    Ok(kept)
+}
+
+fn throttle(state: &AppState, actor: UserId) -> AppResult<()> {
+    state.throttle(&format!("automod:{actor}"), CHANGE_LIMIT, CHANGE_WINDOW)
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+) -> AppResult<Json<Vec<AutomodRule>>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
+    Ok(Json(rules::list(&state.db.pool, guild_id).await?))
+}
+
+pub async fn show(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((guild_id, rule_id)): Path<(u64, u64)>,
+) -> AppResult<Json<AutomodRule>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
+    rules::get(&state.db.pool, guild_id, AutomodRuleId::from_u64(rule_id))
+        .await?
+        .map(Json)
+        .ok_or(AppError::NotFound)
+}
+
+pub async fn create(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+    Json(body): Json<CreateAutomodRuleRequest>,
+) -> AppResult<Json<AutomodRule>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
+    let name = rule_name(&body.name).ok_or_else(|| {
+        AppError::BadRequest("name must contain between 1 and 100 printable characters".into())
+    })?;
+    let metadata = validated_metadata(body.trigger_type, &body.trigger_metadata)
+        .map_err(AppError::BadRequest)?;
+    let actions = checked_actions(&state, guild_id, &body.actions).await?;
+    let (exempt_role_ids, exempt_channel_ids) = validated_exemptions(
+        &state,
+        guild_id,
+        &body.exempt_role_ids,
+        &body.exempt_channel_ids,
+    )
+    .await?;
+    throttle(&state, user.id)?;
+    let stamp = now();
+    let rule = AutomodRule {
+        id: state.next_id().await,
+        guild_id,
+        name,
+        enabled: body.enabled,
+        trigger_type: body.trigger_type,
+        trigger_metadata: metadata,
+        actions,
+        exempt_role_ids,
+        exempt_channel_ids,
+        creator_id: Some(user.id),
+        created_at: stamp,
+        updated_at: stamp,
+    };
+    if rules::insert(&state.db.pool, &rule).await? == InsertOutcome::LimitReached {
+        return Err(AppError::BadRequest(format!(
+            "a guild holds at most {AUTOMOD_RULES_MAX} AutoMod rules"
+        )));
+    }
+    Audit::new(guild_id, user.id, AuditActionType::AutomodRuleCreate)
+        .target(rule.id)
+        .changes(serde_json::json!({
+            "name": rule.name,
+            "trigger_type": rule.trigger_type,
+            "enabled": rule.enabled,
+        }))
+        .record(&state)
+        .await;
+    Ok(Json(rule))
+}
+
+pub async fn update(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((guild_id, rule_id)): Path<(u64, u64)>,
+    Json(body): Json<UpdateAutomodRuleRequest>,
+) -> AppResult<Json<AutomodRule>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
+    if body.is_empty() {
+        return Err(AppError::BadRequest("nothing to change".into()));
+    }
+    let current = rules::get(&state.db.pool, guild_id, AutomodRuleId::from_u64(rule_id))
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let mut next = current.clone();
+    if let Some(raw) = &body.name {
+        next.name = rule_name(raw).ok_or_else(|| {
+            AppError::BadRequest("name must contain between 1 and 100 printable characters".into())
+        })?;
+    }
+    if let Some(enabled) = body.enabled {
+        next.enabled = enabled;
+    }
+    if let Some(metadata) = &body.trigger_metadata {
+        next.trigger_metadata =
+            validated_metadata(next.trigger_type, metadata).map_err(AppError::BadRequest)?;
+    }
+    if let Some(actions) = &body.actions {
+        next.actions = checked_actions(&state, guild_id, actions).await?;
+    }
+    let (exempt_role_ids, exempt_channel_ids) = validated_exemptions(
+        &state,
+        guild_id,
+        body.exempt_role_ids
+            .as_deref()
+            .unwrap_or(&current.exempt_role_ids),
+        body.exempt_channel_ids
+            .as_deref()
+            .unwrap_or(&current.exempt_channel_ids),
+    )
+    .await?;
+    next.exempt_role_ids = exempt_role_ids;
+    next.exempt_channel_ids = exempt_channel_ids;
+    throttle(&state, user.id)?;
+    next.updated_at = now();
+    if !rules::update(&state.db.pool, &next).await? {
+        return Err(AppError::NotFound);
+    }
+    Audit::new(guild_id, user.id, AuditActionType::AutomodRuleUpdate)
+        .target(next.id)
+        .changes(serde_json::json!({
+            "name": { "old": current.name, "new": next.name },
+            "enabled": { "old": current.enabled, "new": next.enabled },
+        }))
+        .record(&state)
+        .await;
+    Ok(Json(next))
+}
+
+pub async fn remove(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((guild_id, rule_id)): Path<(u64, u64)>,
+) -> AppResult<&'static str> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
+    throttle(&state, user.id)?;
+    let removed = rules::delete(&state.db.pool, guild_id, AutomodRuleId::from_u64(rule_id))
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Audit::new(guild_id, user.id, AuditActionType::AutomodRuleDelete)
+        .target(removed.id)
+        .changes(serde_json::json!({ "name": removed.name }))
+        .record(&state)
+        .await;
+    Ok("ok")
+}
+
+pub(super) struct Screening<'a> {
+    pub channel: &'a Channel,
+    pub author: UserId,
+    pub granted: Permissions,
+    pub content: &'a str,
+    pub mentions: usize,
+}
+
+struct Triggered {
+    rule: AutomodRule,
+    matched: Option<String>,
+}
+
+fn instance_hosts(state: &AppState) -> Vec<String> {
+    let mut hosts = state.http.allowed_origins.hosts();
+    hosts.push(state.config.public_host.to_ascii_lowercase());
+    hosts
+}
+
+async fn foreign_invite(
+    state: &AppState,
+    guild_id: GuildId,
+    content: &str,
+) -> AppResult<Option<String>> {
+    let instance = instance_hosts(state);
+    for link in invite_links(content) {
+        let local = link
+            .host
+            .as_deref()
+            .is_none_or(|host| instance.iter().any(|known| known == host));
+        if !local {
+            return Ok(Some(link.code));
+        }
+        let found = invites::find_usable(&state.db.pool, &link.code).await?;
+        if found.is_some_and(|invite| invite.guild_id != guild_id) {
+            return Ok(Some(link.code));
+        }
+    }
+    Ok(None)
+}
+
+async fn hit(
+    state: &AppState,
+    rule: &AutomodRule,
+    screening: &Screening<'_>,
+) -> AppResult<Option<Option<String>>> {
+    let metadata = &rule.trigger_metadata;
+    Ok(match rule.trigger_type {
+        AutomodTrigger::Keyword => keyword_hit(&metadata.keywords, screening.content).map(Some),
+        AutomodTrigger::Link => {
+            let mut allowed = metadata.allow_list.clone();
+            allowed.extend(instance_hosts(state));
+            link_hit(screening.content, &allowed).map(Some)
+        }
+        AutomodTrigger::Invite => {
+            foreign_invite(state, screening.channel.guild_id, screening.content)
+                .await?
+                .map(Some)
+        }
+        AutomodTrigger::MentionSpam => {
+            mention_spam(metadata.mention_limit, screening.mentions).then_some(None)
+        }
+    })
+}
+
+pub(super) async fn screen(state: &AppState, screening: Screening<'_>) -> AppResult<()> {
+    if screening.granted.grants(Permissions::MANAGE_GUILD) {
+        return Ok(());
+    }
+    let guild_id = screening.channel.guild_id;
+    let pool = &state.db.pool;
+    let enabled = rules::enabled(pool, guild_id).await?;
+    if enabled.is_empty() {
+        return Ok(());
+    }
+    if guilds::get(pool, guild_id)
+        .await?
+        .is_some_and(|guild| guild.owner_id == screening.author)
+    {
+        return Ok(());
+    }
+    let member_roles = roles::member_role_ids(pool, guild_id, screening.author).await?;
+    let mut triggered: Vec<Triggered> = Vec::new();
+    for rule in enabled {
+        if rule.exempts(screening.channel.id, screening.channel.parent_id)
+            || rule.exempts_roles(&member_roles)
+        {
+            continue;
+        }
+        if let Some(matched) = hit(state, &rule, &screening).await? {
+            triggered.push(Triggered { rule, matched });
+        }
+    }
+    if triggered.is_empty() {
+        return Ok(());
+    }
+    let blocking = triggered
+        .iter()
+        .find(|entry| entry.rule.blocks())
+        .map(|entry| (entry.rule.name.clone(), entry.matched.clone()));
+    for entry in &triggered {
+        enforce(state, &screening, entry, blocking.is_some()).await;
+    }
+    match blocking {
+        Some((name, matched)) => Err(AppError::Proto(ProtoError::new(
+            AUTOMOD_BLOCKED_CODE,
+            blocked_message(&name, matched.as_deref()),
+        ))),
+        None => Ok(()),
+    }
+}
+
+async fn enforce(state: &AppState, screening: &Screening<'_>, entry: &Triggered, blocked: bool) {
+    let guild_id = screening.channel.guild_id;
+    let rule = &entry.rule;
+    let timeout_secs = rule.timeout_secs();
+    let alert = AutomodAlert {
+        rule_id: rule.id,
+        rule_name: rule.name.clone(),
+        trigger_type: rule.trigger_type,
+        channel_id: screening.channel.id,
+        matched: entry.matched.clone(),
+        blocked,
+        timeout_secs,
+    };
+    if let Some(log_channel) = rule.alert_channel() {
+        if let Err(error) = send_alert(state, log_channel, screening, &alert).await {
+            tracing::warn!(%error, rule = %rule.id, "automod alert could not be posted");
+        }
+    }
+    if blocked && rule.blocks() {
+        Audit::system(guild_id, AuditActionType::AutomodBlockMessage)
+            .target(screening.author)
+            .changes(serde_json::json!({
+                "rule_id": rule.id,
+                "rule_name": rule.name,
+                "trigger_type": rule.trigger_type,
+                "channel_id": screening.channel.id,
+                "matched": entry.matched,
+            }))
+            .record(state)
+            .await;
+    }
+    if let Some(secs) = timeout_secs {
+        let until = now().saturating_add(i64::from(secs));
+        let reason = Some(format!("AutoMod: {}", rule.name));
+        if let Err(error) =
+            apply_timeout(state, guild_id, None, screening.author, Some(until), reason).await
+        {
+            tracing::warn!(%error, rule = %rule.id, "automod timeout could not be applied");
+        }
+    }
+}
+
+async fn send_alert(
+    state: &AppState,
+    log_channel: ChannelId,
+    screening: &Screening<'_>,
+    alert: &AutomodAlert,
+) -> AppResult<()> {
+    let pool = &state.db.pool;
+    let Some(channel) = channels::get(pool, log_channel)
+        .await?
+        .filter(|channel| channel.guild_id == screening.channel.guild_id)
+        .filter(|channel| channel.kind == ChannelType::Text)
+    else {
+        return Ok(());
+    };
+    let message = Message {
+        automod: Some(Box::new(alert.clone())),
+        ..Message::plain(
+            state.next_id().await,
+            channel.id,
+            screening.author,
+            alert_excerpt(screening.content),
+        )
+    };
+    let draft = NewMessage {
+        message: &message,
+        attachment_ids: &[],
+        notified: &[],
+    };
+    if !messages::create(pool, &draft).await? {
+        return Ok(());
+    }
+    rules::record_alert(pool, message.id, alert).await?;
+    let _ = state.events.send(GatewayEvent::channel(
+        channel.guild_id,
+        channel.id,
+        MESSAGE_CREATE,
+        GatewayEvent::payload(&MessageCreate::new(channel.guild_id, &message)),
+    ));
+    Ok(())
+}

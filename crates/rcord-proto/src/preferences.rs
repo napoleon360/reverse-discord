@@ -1,5 +1,6 @@
-use crate::ids::Snowflake;
+use crate::ids::{GuildId, Snowflake};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 pub const USER_SETTINGS_UPDATE: &str = "USER_SETTINGS_UPDATE";
 pub const FONT_SCALES: [u16; 4] = [90, 100, 110, 125];
@@ -12,6 +13,9 @@ pub const MAX_PTT_KEY_CHARS: usize = 32;
 pub const MAX_NOTIFICATION_CHANGES: usize = 100;
 pub const MAX_NOTIFICATION_SETTINGS: i64 = 500;
 pub const MAX_MUTED_UNTIL: i64 = 32_503_680_000;
+pub const GUILD_FOLDERS_MAX: usize = 250;
+pub const GUILD_FOLDER_GUILDS_MAX: usize = 500;
+pub const GUILD_FOLDER_NAME_MAX_CHARS: usize = 32;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -192,8 +196,123 @@ pub struct UiPreferences {
     pub friend_request_privacy: FriendRequestPrivacy,
     #[serde(default = "allowed_by_default")]
     pub dnd_allow_close_friends: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guild_folders: Vec<GuildFolder>,
     #[serde(default)]
     pub updated_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildFolder {
+    #[serde(default)]
+    pub id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u32>,
+    pub guild_ids: Vec<GuildId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderIssue {
+    TooManyEntries,
+    TooManyGuilds,
+    LooseEntry,
+    EmptyFolder,
+    DuplicateFolder,
+    DuplicateGuild,
+    Name,
+    Color,
+}
+
+impl FolderIssue {
+    pub fn reason(self) -> String {
+        match self {
+            Self::TooManyEntries => {
+                format!("guild_folders holds at most {GUILD_FOLDERS_MAX} entries")
+            }
+            Self::TooManyGuilds => {
+                format!("guild_folders names at most {GUILD_FOLDER_GUILDS_MAX} guilds")
+            }
+            Self::LooseEntry => "an entry without id holds exactly one guild".into(),
+            Self::EmptyFolder => "a folder holds at least one guild".into(),
+            Self::DuplicateFolder => "folder ids must be unique".into(),
+            Self::DuplicateGuild => "a guild belongs to one entry only".into(),
+            Self::Name => format!(
+                "a folder name holds at most {GUILD_FOLDER_NAME_MAX_CHARS} printable characters"
+            ),
+            Self::Color => "a folder color is a 24-bit rgb value".into(),
+        }
+    }
+}
+
+pub fn validated_guild_folders(folders: &[GuildFolder]) -> Result<Vec<GuildFolder>, FolderIssue> {
+    if folders.len() > GUILD_FOLDERS_MAX {
+        return Err(FolderIssue::TooManyEntries);
+    }
+    let total: usize = folders.iter().map(|folder| folder.guild_ids.len()).sum();
+    if total > GUILD_FOLDER_GUILDS_MAX {
+        return Err(FolderIssue::TooManyGuilds);
+    }
+    let mut seen_guilds = HashSet::new();
+    let mut seen_folders = HashSet::new();
+    let mut kept = Vec::with_capacity(folders.len());
+    for folder in folders {
+        if !folder.guild_ids.iter().all(|id| seen_guilds.insert(*id)) {
+            return Err(FolderIssue::DuplicateGuild);
+        }
+        let Some(id) = folder.id else {
+            if folder.guild_ids.len() != 1 {
+                return Err(FolderIssue::LooseEntry);
+            }
+            kept.push(GuildFolder {
+                id: None,
+                name: None,
+                color: None,
+                guild_ids: folder.guild_ids.clone(),
+            });
+            continue;
+        };
+        if folder.guild_ids.is_empty() {
+            return Err(FolderIssue::EmptyFolder);
+        }
+        if !seen_folders.insert(id) {
+            return Err(FolderIssue::DuplicateFolder);
+        }
+        if folder.color.is_some_and(|color| !is_accent_color(color)) {
+            return Err(FolderIssue::Color);
+        }
+        let name = match folder.name.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(name)
+                if name.chars().count() <= GUILD_FOLDER_NAME_MAX_CHARS
+                    && name.chars().all(|c| !c.is_control()) =>
+            {
+                Some(name.to_string())
+            }
+            Some(_) => return Err(FolderIssue::Name),
+        };
+        kept.push(GuildFolder {
+            id: Some(id),
+            name,
+            color: folder.color,
+            guild_ids: folder.guild_ids.clone(),
+        });
+    }
+    Ok(kept)
+}
+
+pub fn pruned_guild_folders(
+    folders: Vec<GuildFolder>,
+    member_of: impl Fn(GuildId) -> bool,
+) -> Vec<GuildFolder> {
+    folders
+        .into_iter()
+        .filter_map(|mut folder| {
+            folder.guild_ids.retain(|id| member_of(*id));
+            (!folder.guild_ids.is_empty()).then_some(folder)
+        })
+        .collect()
 }
 
 const fn allowed_by_default() -> bool {
@@ -213,6 +332,7 @@ impl Default for UiPreferences {
             dm_privacy: DmPrivacy::default(),
             friend_request_privacy: FriendRequestPrivacy::default(),
             dnd_allow_close_friends: true,
+            guild_folders: Vec::new(),
             updated_at: None,
         }
     }
@@ -244,6 +364,8 @@ pub struct UiPreferencesPatch {
     pub friend_request_privacy: Option<FriendRequestPrivacy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dnd_allow_close_friends: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guild_folders: Option<Vec<GuildFolder>>,
 }
 
 impl UiPreferencesPatch {
@@ -258,6 +380,7 @@ impl UiPreferencesPatch {
             && self.dm_privacy.is_none()
             && self.friend_request_privacy.is_none()
             && self.dnd_allow_close_friends.is_none()
+            && self.guild_folders.is_none()
     }
 
     pub fn apply_to(&self, current: &UiPreferences) -> UiPreferences {
@@ -279,6 +402,10 @@ impl UiPreferencesPatch {
             dnd_allow_close_friends: self
                 .dnd_allow_close_friends
                 .unwrap_or(current.dnd_allow_close_friends),
+            guild_folders: self
+                .guild_folders
+                .clone()
+                .unwrap_or_else(|| current.guild_folders.clone()),
             updated_at: current.updated_at,
         }
     }
@@ -448,6 +575,89 @@ mod tests {
             "dnd_allow_close_friends": "yes"
         }))
         .is_err());
+    }
+
+    #[test]
+    fn guild_folders_are_validated_pruned_and_left_out_when_empty() {
+        let folder = |id: Option<u32>, name: Option<&str>, guilds: &[u64]| GuildFolder {
+            id,
+            name: name.map(str::to_string),
+            color: None,
+            guild_ids: guilds.iter().map(|id| GuildId::from_u64(*id)).collect(),
+        };
+        assert!(serde_json::to_value(UiPreferences::default())
+            .expect("defaults")
+            .get("guild_folders")
+            .is_none());
+        let patch: UiPreferencesPatch = serde_json::from_value(json!({
+            "guild_folders": [
+                { "id": 7, "name": "  Jeux  ", "color": 5_793_266, "guild_ids": ["1", "2"] },
+                { "id": null, "guild_ids": ["3"] }
+            ]
+        }))
+        .expect("folders patch");
+        assert!(!patch.is_empty());
+        let given = patch.guild_folders.clone().expect("folders");
+        let kept = validated_guild_folders(&given).expect("valid folders");
+        assert_eq!(kept[0].name.as_deref(), Some("Jeux"));
+        assert_eq!(kept[0].color, Some(5_793_266));
+        assert_eq!(kept[1], folder(None, None, &[3]));
+        let merged = UiPreferencesPatch {
+            guild_folders: Some(kept.clone()),
+            ..UiPreferencesPatch::default()
+        }
+        .apply_to(&UiPreferences::default());
+        assert_eq!(merged.guild_folders, kept);
+        assert_eq!(
+            serde_json::to_value(&merged).expect("merged")["guild_folders"][0]["guild_ids"],
+            json!(["1", "2"])
+        );
+        let untouched = UiPreferencesPatch {
+            theme: Some(Theme::Light),
+            ..UiPreferencesPatch::default()
+        }
+        .apply_to(&merged);
+        assert_eq!(untouched.guild_folders, kept);
+        for (refused, issue) in [
+            (vec![folder(None, None, &[1, 2])], FolderIssue::LooseEntry),
+            (vec![folder(Some(1), None, &[])], FolderIssue::EmptyFolder),
+            (
+                vec![folder(Some(1), None, &[1]), folder(Some(1), None, &[2])],
+                FolderIssue::DuplicateFolder,
+            ),
+            (
+                vec![folder(Some(1), None, &[1]), folder(None, None, &[1])],
+                FolderIssue::DuplicateGuild,
+            ),
+            (
+                vec![folder(Some(1), Some(&"x".repeat(33)), &[1])],
+                FolderIssue::Name,
+            ),
+            (
+                vec![GuildFolder {
+                    color: Some(0x0100_0000),
+                    ..folder(Some(1), None, &[1])
+                }],
+                FolderIssue::Color,
+            ),
+            (
+                (0..=GUILD_FOLDERS_MAX as u64)
+                    .map(|id| folder(None, None, &[id + 1]))
+                    .collect(),
+                FolderIssue::TooManyEntries,
+            ),
+        ] {
+            assert_eq!(validated_guild_folders(&refused), Err(issue));
+            assert!(!issue.reason().is_empty());
+        }
+        let pruned = pruned_guild_folders(
+            vec![
+                folder(Some(4), Some("A"), &[1, 9]),
+                folder(None, None, &[9]),
+            ],
+            |id| id != GuildId::from_u64(9),
+        );
+        assert_eq!(pruned, vec![folder(Some(4), Some("A"), &[1])]);
     }
 
     #[test]

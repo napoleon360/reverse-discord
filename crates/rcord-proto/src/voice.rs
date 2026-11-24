@@ -427,9 +427,15 @@ pub struct VoiceStreamRequest {
     pub self_video: Option<bool>,
     #[serde(default)]
     pub whisper_targets: Option<Vec<UserId>>,
+    #[serde(default)]
+    pub priority_speaking: Option<bool>,
 }
 
 impl VoiceStreamRequest {
+    pub fn is_empty(&self) -> bool {
+        !self.changes_video() && self.whisper_targets.is_none() && self.priority_speaking.is_none()
+    }
+
     pub fn enables_video(&self) -> bool {
         self.self_stream == Some(true) || self.self_video == Some(true)
     }
@@ -1182,8 +1188,15 @@ mod tests {
             self_stream: Some(false),
             self_video: Some(true),
             whisper_targets: None,
+            priority_speaking: None,
         };
         assert!(stream.enables_video());
+        assert!(VoiceStreamRequest::default().is_empty() && !stream.is_empty());
+        let priority: VoiceStreamRequest =
+            serde_json::from_value(serde_json::json!({ "priority_speaking": true }))
+                .expect("priority request");
+        assert_eq!(priority.priority_speaking, Some(true));
+        assert!(!priority.is_empty() && !priority.changes_video());
         assert!(stream.changes_video());
         assert!(!VoiceStreamRequest::default().enables_video());
         assert!(!VoiceStreamRequest::default().changes_video());

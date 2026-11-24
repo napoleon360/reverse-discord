@@ -79,6 +79,17 @@ fn loopback_origin(origin: &str) -> bool {
 }
 
 impl AllowedOrigins {
+    pub fn hosts(&self) -> Vec<String> {
+        match self {
+            Self::Loopback => Vec::new(),
+            Self::Listed(origins) => origins
+                .iter()
+                .filter_map(|origin| split_origin(origin))
+                .map(|(_, host, _)| host.trim_matches(['[', ']']).to_ascii_lowercase())
+                .collect(),
+        }
+    }
+
     pub fn parse(raw: &str) -> anyhow::Result<Self> {
         let mut listed = Vec::new();
         for entry in raw
@@ -286,6 +297,13 @@ mod tests {
         assert_eq!(
             AllowedOrigins::parse(" , ").expect("empty"),
             AllowedOrigins::Loopback
+        );
+        assert!(AllowedOrigins::Loopback.hosts().is_empty());
+        assert_eq!(
+            AllowedOrigins::parse("https://Chat.Example.org, https://[::1]:5173")
+                .expect("listed")
+                .hosts(),
+            vec!["chat.example.org".to_string(), "::1".to_string()]
         );
         for invalid in [
             "chat.example.org",

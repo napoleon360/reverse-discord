@@ -281,6 +281,7 @@ export type VoicePresence = {
   streaming: boolean;
   video: boolean;
   since: number | null;
+  priority?: boolean;
 };
 
 export type WatchedStream = {
@@ -596,6 +597,8 @@ const STATUS_MESSAGES: Readonly<Record<number, string>> = {
 };
 export const VOLUME_PERCENT_MAX = 200;
 const VOICE_FULL_CODE = 40032;
+const AUTOMOD_CODE = 40034;
+const TIMED_OUT_CODE = 40035;
 
 function idleVoice(): VoiceState {
   return {
@@ -968,6 +971,22 @@ streamer.subscribe(() => syncSoundLoops(get(app)));
 
 let gateway: GatewayConnection | null = null;
 let voiceConnection: VoiceConnection | null = null;
+let priorityModule: Promise<typeof import("./voicePriority")> | null = null;
+
+function syncDucking(state: AppState): void {
+  const connection = voiceConnection;
+  if (connection === null) {
+    return;
+  }
+  if (priorityModule === null && !Object.values(state.voiceStates).some((presence) => presence.priority === true)) {
+    return;
+  }
+  priorityModule ??= import("./voicePriority");
+  void priorityModule.then((loaded) => loaded.syncDucking(connection, get(app)));
+}
+
+app.subscribe(syncDucking);
+
 let voiceRelay: { channelId: Id; session: RelaySession } | null = null;
 let relayModule: Promise<RelayModule | null> | null = null;
 let voiceTarget: { guildId: Id | null; channelId: Id } | null = null;
@@ -1036,6 +1055,13 @@ function describe(failure: unknown): string {
   }
   if (failure instanceof api.ApiError && failure.code === VOICE_FULL_CODE) {
     return "Ce salon vocal est plein";
+  }
+  if (failure instanceof api.ApiError && failure.code === AUTOMOD_CODE) {
+    const rule = /"([^"]+)"/.exec(failure.message)?.[1];
+    return rule === undefined ? "Message bloqué par AutoMod" : `Message bloqué par AutoMod (règle « ${rule} »)`;
+  }
+  if (failure instanceof api.ApiError && failure.code === TIMED_OUT_CODE) {
+    return "Vous êtes exclu temporairement de ce serveur";
   }
   if (failure instanceof api.ApiError && failure.status >= 400 && failure.status !== api.UPLOAD_ABORTED) {
     return (
@@ -1544,6 +1570,7 @@ function readVoiceState(entry: unknown): { userId: Id; presence: VoicePresence |
     streaming: payload.self_stream === true,
     video: payload.self_video === true,
     since: typeof since === "number" && Number.isFinite(since) && since > 0 ? since : null,
+    priority: payload.priority_speaking === true,
   };
   return { userId, presence };
 }
@@ -4679,16 +4706,12 @@ function readAuditEntry(entry: unknown): AuditLogEntry | null {
   if (payload === null || id === null || guildId === null || action === null) {
     return null;
   }
-  const actionType = api.AUDIT_ACTION_TYPES.find((known) => known === action);
-  if (actionType === undefined) {
-    return null;
-  }
   return {
     id,
     guild_id: guildId,
     actor_id: text(payload.actor_id),
     target_id: text(payload.target_id),
-    action_type: actionType,
+    action_type: action as AuditActionType,
     changes: payload.changes ?? null,
     reason: text(payload.reason),
     created_at: count(payload.created_at),
@@ -8281,9 +8304,8 @@ export async function timeoutMember(
   if (guildId === null) {
     return noGuild();
   }
-  const until = durationSeconds === null ? null : nowSeconds() + durationSeconds;
   return attempt(async () => {
-    const updated = await api.setMemberTimeout(guildId, userId, until, reason);
+    const updated = await api.setMemberTimeout(guildId, userId, durationSeconds, reason);
     applyMemberUpdate(updated);
   }, MODERATION_ERRORS);
 }

@@ -63,6 +63,7 @@ import {
   togglePin,
   toggleReaction,
   unmuteNotifications,
+  updateSettings,
   voiceModerationRights,
 } from "./store";
 
@@ -73,18 +74,17 @@ type TimeoutChoice = { id: string; label: string; seconds: number };
 const HELD_VOLUMES_KEY = "rcord.mutedVolumes";
 const QUICK_REACTIONS: readonly string[] = ["👍", "❤️", "😂", "🎉", "😮", "😢"];
 const TIMEOUT_CHOICES: readonly TimeoutChoice[] = [
-  { id: "60s", label: "60 secondes", seconds: 60 },
-  { id: "5m", label: "5 minutes", seconds: 5 * 60 },
+  { id: "1m", label: "1 minute", seconds: 60 },
   { id: "10m", label: "10 minutes", seconds: 10 * 60 },
   { id: "1h", label: "1 heure", seconds: 60 * 60 },
-  { id: "1d", label: "1 jour", seconds: 24 * 60 * 60 },
-  { id: "1w", label: "1 semaine", seconds: 7 * 24 * 60 * 60 },
+  { id: "24h", label: "24 heures", seconds: 24 * 60 * 60 },
 ];
 const LABELS: Readonly<Record<MenuTarget["kind"], string>> = {
   member: "Actions sur le membre",
   channel: "Actions sur le salon",
   message: "Actions sur le message",
   guild: "Actions sur le serveur",
+  folder: "Actions sur le dossier",
 };
 
 function action(
@@ -274,7 +274,7 @@ function memberItems(userId: Id, x: number, y: number): MenuItem[] {
         items.push({
           kind: "check",
           id: "server-mute",
-          label: "Muet serveur",
+          label: "Couper le micro (serveur)",
           checked: presence.serverMuted,
           danger: true,
           run: (checked) => void moderateVoice(userId, { server_mute: checked }),
@@ -284,10 +284,29 @@ function memberItems(userId: Id, x: number, y: number): MenuItem[] {
         items.push({
           kind: "check",
           id: "server-deaf",
-          label: "Sourdine serveur",
+          label: "Couper le casque (serveur)",
           checked: presence.serverDeafened,
           danger: true,
           run: (checked) => void moderateVoice(userId, { server_deaf: checked }),
+        });
+      }
+      const destinations = state.channels.filter(
+        (channel) =>
+          channel.guild_id === presence.guildId &&
+          channel.kind === "voice" &&
+          channel.id !== presence.channelId,
+      );
+      if (voice.move && destinations.length > 0) {
+        items.push({
+          kind: "submenu",
+          id: "voice-move",
+          label: "Déplacer vers…",
+          icon: "volume",
+          items: destinations.map((channel) =>
+            action(`voice-move-${channel.id}`, channel.name, undefined, () =>
+              void moderateVoice(userId, { channel_id: channel.id }),
+            ),
+          ),
         });
       }
       if (voice.move) {
@@ -316,7 +335,7 @@ function memberItems(userId: Id, x: number, y: number): MenuItem[] {
       items.push({
         kind: "submenu",
         id: "timeout",
-        label: "Exclure",
+        label: "Exclure temporairement",
         icon: "clock",
         items: TIMEOUT_CHOICES.map((choice) =>
           action(`timeout-${choice.id}`, choice.label, undefined, () =>
@@ -677,7 +696,45 @@ export function menuItems(target: MenuTarget, x: number, y: number): MenuItem[] 
   if (target.kind === "guild") {
     return tidy(guildItems(target.guildId));
   }
+  if (target.kind === "folder") {
+    return folderItems(target.folderId);
+  }
   return tidy(target.dm ? directMessageItems(target.messageId) : guildMessageItems(target.messageId));
+}
+
+function folderItems(folderId: number): MenuItem[] {
+  const folders = get(app).settings.ui.guild_folders ?? [];
+  const folder = folders.find((entry) => entry.id === folderId);
+  if (folder === undefined) {
+    return [];
+  }
+  const read = folder.guild_ids.filter((id) => guildBadge(get(app), id).unread);
+  return [
+    action("folder-settings", "Paramètres du dossier", "settings", () =>
+      intend({ kind: "folder-settings", folderId }),
+    ),
+    action(
+      "folder-read",
+      "Marquer comme lu",
+      "check",
+      () => {
+        for (const guildId of read) {
+          acknowledgeGuild(guildId);
+        }
+      },
+      { disabled: read.length === 0 },
+    ),
+    separator("folder"),
+    action(
+      "folder-dissolve",
+      "Dissoudre le dossier",
+      "folder",
+      () => void import("./guildFolderOps").then(({ dissolveFolder }) =>
+        updateSettings({ ui: { guild_folders: dissolveFolder(folders, folderId) } }),
+      ),
+      { danger: true },
+    ),
+  ];
 }
 
 export function buildMenu(target: MenuTarget, x: number, y: number): MenuView {

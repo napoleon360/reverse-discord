@@ -10,9 +10,10 @@ use axum::{Json, Router};
 use rcord_db::repos::preferences::{self, SettingsUpdate, UpdateOutcome};
 use rcord_proto::ids::UserId;
 use rcord_proto::preferences::{
-    is_accent_color, is_font_scale, is_ptt_key, is_vad_threshold, NotificationScope,
-    NotificationSetting, NotificationTarget, UiPreferencesPatch, UserSettings, UserSettingsPatch,
-    MAX_MUTED_UNTIL, MAX_NOTIFICATION_CHANGES, MAX_PTT_RELEASE_MS, USER_SETTINGS_UPDATE,
+    is_accent_color, is_font_scale, is_ptt_key, is_vad_threshold, validated_guild_folders,
+    NotificationScope, NotificationSetting, NotificationTarget, UiPreferencesPatch, UserSettings,
+    UserSettingsPatch, MAX_MUTED_UNTIL, MAX_NOTIFICATION_CHANGES, MAX_PTT_RELEASE_MS,
+    USER_SETTINGS_UPDATE,
 };
 use rcord_proto::rest::ChannelType;
 use std::collections::HashSet;
@@ -22,14 +23,20 @@ const SETTINGS_LIMIT: u32 = 30;
 const SETTINGS_WINDOW: Duration = Duration::from_secs(60);
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/users/@me/settings", get(show).patch(update))
+    Router::new()
+        .route("/users/@me/settings", get(show).patch(update))
+        .route("/users/@me/preferences", get(show).patch(update))
 }
 
 fn invalid(reason: &str) -> AppError {
     AppError::BadRequest(reason.into())
 }
 
-fn validated_ui(patch: &UiPreferencesPatch) -> AppResult<()> {
+fn validated_ui(patch: &mut UiPreferencesPatch) -> AppResult<()> {
+    if let Some(folders) = patch.guild_folders.as_deref() {
+        let kept = validated_guild_folders(folders).map_err(|issue| invalid(&issue.reason()))?;
+        patch.guild_folders = Some(kept);
+    }
     if patch.font_scale.is_some_and(|scale| !is_font_scale(scale)) {
         return Err(invalid("font_scale must be 90, 100, 110 or 125"));
     }
@@ -102,9 +109,9 @@ fn validated_setting(setting: &NotificationSetting) -> AppResult<()> {
 async fn validated_patch(
     state: &AppState,
     user_id: UserId,
-    patch: &UserSettingsPatch,
+    patch: &mut UserSettingsPatch,
 ) -> AppResult<()> {
-    if let Some(ui) = &patch.ui {
+    if let Some(ui) = patch.ui.as_mut() {
         validated_ui(ui)?;
     }
     if patch.notifications.len() > MAX_NOTIFICATION_CHANGES
@@ -147,9 +154,9 @@ pub async fn show(State(state): State<AppState>, user: AuthUser) -> AppResult<Js
 pub async fn update(
     State(state): State<AppState>,
     user: AuthUser,
-    Json(patch): Json<UserSettingsPatch>,
+    Json(mut patch): Json<UserSettingsPatch>,
 ) -> AppResult<Json<UserSettings>> {
-    validated_patch(&state, user.id, &patch).await?;
+    validated_patch(&state, user.id, &mut patch).await?;
     state.throttle(
         &format!("settings:{}", user.id),
         SETTINGS_LIMIT,
