@@ -21,6 +21,10 @@ pub type AttachmentId = Snowflake;
 pub type SessionId = Snowflake;
 pub type ThreadId = Snowflake;
 pub type GuildEventId = Snowflake;
+pub type ApplicationId = Snowflake;
+pub type WebhookId = Snowflake;
+pub type CommandId = Snowflake;
+pub type InteractionId = Snowflake;
 
 impl Snowflake {
     pub const fn from_u64(value: u64) -> Self {

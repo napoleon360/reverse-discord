@@ -1,7 +1,9 @@
 use crate::api::embeds::EmbedService;
+use crate::api::interactions::InteractionHub;
 use crate::auth::vault::TotpVault;
 use crate::config::{Config, HttpPolicy};
 use crate::error::{AppError, AppResult};
+use crate::gateway::bots::BotRegistry;
 use crate::gateway::dispatcher::{self, GatewayEvent, Scope};
 use crate::gateway::relay::RelayHub;
 use crate::gateway::voice_state::VoiceRegistry;
@@ -80,6 +82,8 @@ pub struct AppState {
     pub image_jobs: Arc<Semaphore>,
     pub embeds: Arc<EmbedService>,
     pub whiteboards: Arc<WhiteboardHub>,
+    pub bots: Arc<BotRegistry>,
+    pub interactions: Arc<InteractionHub>,
     pub call_ring_timeout: Duration,
     pub started_at: Instant,
 }
@@ -112,6 +116,8 @@ impl AppState {
             image_jobs: Arc::new(Semaphore::new(IMAGE_JOB_SLOTS)),
             embeds: Arc::new(EmbedService::new(Network::Public)),
             whiteboards: Arc::new(WhiteboardHub::default()),
+            bots: Arc::new(BotRegistry::default()),
+            interactions: Arc::new(InteractionHub::default()),
             call_ring_timeout: Duration::from_secs(CALL_RING_TIMEOUT_SECS),
             started_at: Instant::now(),
         }

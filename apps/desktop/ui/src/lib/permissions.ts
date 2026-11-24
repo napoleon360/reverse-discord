@@ -25,8 +25,9 @@ export const DEAFEN_MEMBERS = 1 << 16;
 export const MODERATE_MEMBERS = 1 << 17;
 export const VIEW_AUDIT_LOG = 1 << 18;
 export const PRIORITY_SPEAKER = 1 << 19;
+export const MANAGE_WEBHOOKS = 1 << 20;
 
-export const ALL_PERMISSIONS = (1 << 20) - 1;
+export const ALL_PERMISSIONS = (1 << 21) - 1;
 
 export const MODERATION_PERMISSIONS =
   MANAGE_MESSAGES | KICK_MEMBERS | BAN_MEMBERS | MODERATE_MEMBERS | ADMINISTRATOR;
@@ -180,6 +181,12 @@ export const PERMISSION_FLAGS: readonly PermissionFlag[] = [
     key: "PRIORITY_SPEAKER",
     label: "Voix prioritaire",
     hint: "Baisser le volume des autres participants pendant sa prise de parole.",
+  },
+  {
+    bit: MANAGE_WEBHOOKS,
+    key: "MANAGE_WEBHOOKS",
+    label: "Gérer les webhooks",
+    hint: "Créer et supprimer les webhooks entrants du serveur.",
   },
 ];
 

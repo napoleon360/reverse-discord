@@ -52,10 +52,17 @@
   const profile = $derived($app.memberProfiles[message.author_id] ?? null);
   const reactionEmojis = $derived(usableEmojis($app.emojis, $app.guilds, $app.activeGuildId));
   $effect(() => {
-    if (author === null) {
+    if (author === null && message.app?.webhook_id === undefined) {
       lookupUser(message.author_id);
     }
   });
+  const badge = $derived(
+    message.app?.webhook_id !== undefined
+      ? "WEBHOOK"
+      : message.author_bot === true || author?.bot === true
+        ? "BOT"
+        : null,
+  );
   const own = $derived($app.user?.id === message.author_id);
   const silenced = $derived($app.user !== null && timeoutEnd($app, $app.user.id) !== null);
   const granted = $derived(
@@ -77,7 +84,7 @@
     replyTarget === null
       ? null
       : {
-          author: displayName(findUser($app, replyTarget.author_id), replyTarget.author_id),
+          author: replyTarget.app?.author_name ?? displayName(findUser($app, replyTarget.author_id), replyTarget.author_id),
           content: messageExcerpt($app, replyTarget),
         },
   );
@@ -102,6 +109,12 @@
   }
 </script>
 
+{#snippet appParts()}
+  {#await import("./AppMessageParts.svelte") then loaded}
+    <loaded.default {message} />
+  {/await}
+{/snippet}
+
 {#if message.automod !== undefined}
   {#await import("./AutomodAlertCard.svelte") then loaded}
     <loaded.default
@@ -118,9 +131,11 @@
   pinned={message.pinned === true}
   reactions={message.reactions ?? []}
   attachments={message.attachments ?? []}
-  authorName={profile?.nick ?? displayName(author, message.author_id)}
+  authorName={message.app?.author_name ?? profile?.nick ?? displayName(author, message.author_id)}
   authorColor={memberColor($app, message.author_id)}
-  avatarUrl={profile?.avatar_url ?? author?.avatar_url ?? null}
+  avatarUrl={message.app?.author_avatar_url ?? profile?.avatar_url ?? author?.avatar_url ?? null}
+  {badge}
+  extra={message.app === undefined ? undefined : appParts}
   {reactionEmojis}
   accent={accentColor(message.author_id)}
   context={mentionContext($app, message)}

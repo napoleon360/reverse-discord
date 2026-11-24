@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod application;
 pub mod automod;
 pub mod bookmark;
 pub mod calls;
@@ -11,6 +12,7 @@ pub mod forum;
 pub mod gateway;
 pub mod ids;
 pub mod inbox;
+pub mod interaction;
 pub mod moderation;
 mod patch;
 pub mod permissions;
@@ -28,6 +30,7 @@ pub mod thread;
 pub mod transport;
 pub mod voice;
 pub mod watch;
+pub mod webhook;
 pub mod whiteboard;
 
 pub use error::ProtoError;

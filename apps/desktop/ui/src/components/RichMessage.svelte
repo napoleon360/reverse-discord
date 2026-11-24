@@ -1,6 +1,7 @@
 <script lang="ts">
   import { display } from "../lib/displayPrefs";
   import { tick, untrack } from "svelte";
+  import type { Snippet } from "svelte";
   import { animatedAvatarUrl, emojiUrl, getBaseUrl } from "../lib/api";
   import type { Attachment, Embed, Id, Poll, ReactionSummary } from "../lib/api";
   import { customToken } from "../lib/emoji";
@@ -78,6 +79,8 @@
     expiresAt?: number | null;
     reminderAt?: number | null;
     onremind?: () => void;
+    badge?: string | null;
+    extra?: Snippet;
   };
 
   type CustomReaction = { id: Id; name: string; animated: boolean };
@@ -176,6 +179,8 @@
     expiresAt = null,
     reminderAt = null,
     onremind,
+    badge = null,
+    extra,
   }: Props = $props();
 
   let hovering = $state(false);
@@ -589,6 +594,9 @@
         >
           {authorName}
         </button>
+        {#if badge !== null}
+          <span class="app-badge" data-testid="author-badge">{badge}</span>
+        {/if}
         <time>{formatTime(id, $display.chat.clock, $display.locale)}</time>
         {#if pinned}
           <span class="tag" title="Message épinglé"><Icon name="pin" size={12} />épinglé</span>
@@ -659,6 +667,10 @@
             {/if}
           {/each}
         </div>
+
+        {#if extra}
+          {@render extra()}
+        {/if}
 
         {#if showCards}
           {#await import("./EmbedList.svelte") then loaded}
@@ -1072,6 +1084,17 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: 8px;
+  }
+  .app-badge {
+    align-self: center;
+    padding: 0 5px;
+    border-radius: 4px;
+    background-color: var(--rcord-accent, var(--accent));
+    color: var(--text-on-accent, #fff);
+    font-size: 0.625rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1.6;
   }
   .author {
     padding: 0;

@@ -1,6 +1,6 @@
 use super::reactions::Board;
 use super::reactions::MAX_PINS;
-use super::users::map_user;
+use super::users::map_columns;
 use super::{attachments, begin_immediate, bookmarks, id_list, polls, read_states, reminders};
 use rcord_proto::e2ee::EncryptedPayload;
 use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, UserId};
@@ -89,7 +89,7 @@ type RecipientRow = (
 
 fn map_recipient(row: RecipientRow) -> (i64, User) {
     let (dm_id, id, username, display_name, avatar, banner, bio, custom_status) = row;
-    let user = map_user((
+    let user = map_columns((
         id,
         username,
         display_name,

@@ -1,3 +1,4 @@
+pub mod bots;
 pub mod calls;
 pub mod connection;
 pub mod dispatcher;

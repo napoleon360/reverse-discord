@@ -24,6 +24,7 @@ bitflags! {
         const MODERATE_MEMBERS  = 1 << 17;
         const VIEW_AUDIT_LOG    = 1 << 18;
         const PRIORITY_SPEAKER  = 1 << 19;
+        const MANAGE_WEBHOOKS   = 1 << 20;
     }
 }
 
@@ -120,6 +121,7 @@ mod tests {
             Permissions::BAN_MEMBERS,
             Permissions::MODERATE_MEMBERS,
             Permissions::VIEW_AUDIT_LOG,
+            Permissions::MANAGE_WEBHOOKS,
         ] {
             assert!(!scoped.intersects(guild_wide));
         }
@@ -148,5 +150,13 @@ mod tests {
         assert!(Permissions::channel_scoped().contains(Permissions::PRIORITY_SPEAKER));
         assert!(!Permissions::everyone_default().contains(Permissions::PRIORITY_SPEAKER));
         assert!(!Permissions::PRIORITY_SPEAKER.moderates());
+    }
+
+    #[test]
+    fn manage_webhooks_is_a_guild_wide_right_outside_the_defaults() {
+        assert_eq!(Permissions::MANAGE_WEBHOOKS.bits(), 1_048_576);
+        assert!(!Permissions::everyone_default().contains(Permissions::MANAGE_WEBHOOKS));
+        assert!(!Permissions::channel_scoped().contains(Permissions::MANAGE_WEBHOOKS));
+        assert!(Permissions::ADMINISTRATOR.grants(Permissions::MANAGE_WEBHOOKS));
     }
 }

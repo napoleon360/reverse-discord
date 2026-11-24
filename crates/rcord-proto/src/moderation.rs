@@ -126,10 +126,13 @@ pub enum AuditActionType {
     ForumTagUpdate,
     ForumTagDelete,
     ForumPostUpdate,
+    BotAdd,
+    WebhookCreate,
+    WebhookDelete,
 }
 
 impl AuditActionType {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 36] = [
         Self::GuildUpdate,
         Self::ChannelCreate,
         Self::ChannelUpdate,
@@ -163,6 +166,9 @@ impl AuditActionType {
         Self::ForumTagUpdate,
         Self::ForumTagDelete,
         Self::ForumPostUpdate,
+        Self::BotAdd,
+        Self::WebhookCreate,
+        Self::WebhookDelete,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -200,6 +206,9 @@ impl AuditActionType {
             Self::ForumTagUpdate => "forum_tag_update",
             Self::ForumTagDelete => "forum_tag_delete",
             Self::ForumPostUpdate => "forum_post_update",
+            Self::BotAdd => "bot_add",
+            Self::WebhookCreate => "webhook_create",
+            Self::WebhookDelete => "webhook_delete",
         }
     }
 
@@ -395,7 +404,7 @@ mod tests {
             serde_json::to_value(&odd).expect("timeout json"),
             json!({ "duration_secs": 300, "reason": "trop long" })
         );
-        assert_eq!(AuditActionType::ALL.len(), 33);
+        assert_eq!(AuditActionType::ALL.len(), 36);
         assert_eq!(
             AuditActionType::parse("automod_block_message"),
             Some(AuditActionType::AutomodBlockMessage)

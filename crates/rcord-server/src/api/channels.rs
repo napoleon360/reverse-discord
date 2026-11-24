@@ -1,7 +1,7 @@
 use super::audit::Audit;
 use super::guilds::{require_member, require_permission, validated_name};
 use super::roles::{managed_channel, throttle_changes};
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::voice_state;
@@ -242,7 +242,7 @@ pub(crate) async fn visible_to(
 
 pub async fn list(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(guild_id): Path<u64>,
 ) -> AppResult<Json<Vec<Channel>>> {
     let guild_id = GuildId::from_u64(guild_id);

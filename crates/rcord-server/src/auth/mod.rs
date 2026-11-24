@@ -7,8 +7,10 @@ use crate::error::AppError;
 use crate::state::AppState;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use rcord_db::repos::sessions;
-use rcord_proto::ids::{SessionId, UserId};
+use rcord_db::repos::{applications, sessions};
+use rcord_proto::application::{bot_token_of, BOT_REST_LIMIT, BOT_REST_WINDOW_SECS};
+use rcord_proto::ids::{ApplicationId, SessionId, UserId};
+use std::time::Duration;
 
 pub const ACTIVITY_INTERVAL_SECS: i64 = 60;
 
@@ -40,6 +42,67 @@ impl FromRequestParts<AppState> for AuthUser {
         Ok(AuthUser {
             id: session.user_id,
             session_id: session.session_id,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caller {
+    pub id: UserId,
+    pub application_id: Option<ApplicationId>,
+}
+
+impl Caller {
+    pub const fn is_bot(&self) -> bool {
+        self.application_id.is_some()
+    }
+}
+
+pub fn bot_rest_key(bot_user_id: UserId) -> String {
+    format!("bot-rest:{bot_user_id}")
+}
+
+pub fn throttle_bot(state: &AppState, bot_user_id: UserId) -> Result<(), AppError> {
+    state.throttle(
+        &bot_rest_key(bot_user_id),
+        BOT_REST_LIMIT,
+        Duration::from_secs(BOT_REST_WINDOW_SECS),
+    )
+}
+
+pub async fn authenticate_bot(
+    state: &AppState,
+    token: &str,
+) -> Result<Option<applications::BotAuth>, AppError> {
+    Ok(applications::authenticate(&state.db.pool, &sessions::token_hash(token)).await?)
+}
+
+impl FromRequestParts<AppState> for Caller {
+    type Rejection = AppError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let header = parts
+            .headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .ok_or(AppError::Unauthorized)?;
+        if let Some(token) = bot_token_of(header) {
+            let bot = authenticate_bot(state, token)
+                .await?
+                .ok_or(AppError::Unauthorized)?;
+            throttle_bot(state, bot.bot_user_id)?;
+            return Ok(Caller {
+                id: bot.bot_user_id,
+                application_id: Some(bot.application_id),
+            });
+        }
+        let human = AuthUser::from_request_parts(parts, state).await?;
+        Ok(Caller {
+            id: human.id,
+            application_id: None,
         })
     }
 }

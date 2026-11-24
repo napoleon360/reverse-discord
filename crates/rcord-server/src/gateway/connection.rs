@@ -1,16 +1,23 @@
+use crate::gateway::bots::{self, Admission, SessionSlot};
 use crate::gateway::dispatcher::{Audience, GatewayEvent};
 use crate::gateway::{presence, resume, voice_state, whiteboard};
 use crate::state::AppState;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
+use rcord_db::repos::applications::BotAuth;
 use rcord_db::repos::{channels, friends, guilds, instance, preferences, sessions, users};
-use rcord_proto::gateway::{
-    GatewayFrame, Identify, Opcode, PresenceStatus, ReadyEvent, ReadyUser, Resume, VoiceSignal,
-    VoiceSignalEvent, VoiceSignalRequest, VoiceStateUpdate, CLOSE_HEARTBEAT_TIMEOUT,
-    CLOSE_SESSION_LAGGED, HEARTBEAT_TOLERANCE,
+use rcord_proto::application::{
+    bot_token_of, Intents, BOT_GATEWAY_FRAME_LIMIT, BOT_GATEWAY_FRAME_WINDOW_SECS,
+    BOT_STABLE_SESSION_SECS,
 };
-use rcord_proto::ids::{GuildId, SessionId, UserId};
+use rcord_proto::gateway::{
+    GatewayFrame, Identify, Opcode, PresenceStatus, ReadyApplication, ReadyEvent, ReadyUser,
+    Resume, VoiceSignal, VoiceSignalEvent, VoiceSignalRequest, VoiceStateUpdate,
+    CLOSE_HEARTBEAT_TIMEOUT, CLOSE_RATE_LIMITED, CLOSE_RECONNECT_BACKOFF, CLOSE_SESSION_LAGGED,
+    CLOSE_TOO_MANY_SESSIONS, HEARTBEAT_TOLERANCE,
+};
+use rcord_proto::ids::{ApplicationId, GuildId, SessionId, UserId};
 use rcord_proto::moderation::SESSIONS_REVOKED;
 use rcord_proto::presence::{CustomStatus, StatusUpdateRequest};
 use rcord_proto::rest::{Channel, Guild};
@@ -42,7 +49,23 @@ const MAX_SDP_BYTES: usize = 32 * 1024;
 const MAX_CANDIDATE_BYTES: usize = 2 * 1024;
 const MAX_MID_BYTES: usize = 64;
 
+const BOT_FLOOD_REASON: &str = "too many gateway frames for a bot session";
+const BOT_CROWDED_REASON: &str = "this bot already holds its maximum number of gateway sessions";
+
 type Sink = SplitSink<WebSocket, Message>;
+
+struct BotSession {
+    application_id: ApplicationId,
+    since: std::time::Instant,
+    _slot: SessionSlot,
+}
+
+#[derive(Clone, Copy)]
+struct BotFilter {
+    application_id: ApplicationId,
+    bot_user_id: UserId,
+    requested: Intents,
+}
 
 struct Session {
     id: String,
@@ -51,6 +74,19 @@ struct Session {
     seat: SessionId,
     epoch: u64,
     inbox: mpsc::Receiver<GatewayFrame>,
+    bot: Option<BotSession>,
+}
+
+struct Principal {
+    user_id: UserId,
+    seat: SessionId,
+    bot: Option<BotAuth>,
+}
+
+enum Refusal {
+    Unauthorized,
+    Backoff(Duration),
+    Crowded,
 }
 
 struct Snapshot {
@@ -62,6 +98,7 @@ struct Snapshot {
 enum ResumeError {
     Unauthorized,
     Expired,
+    Crowded,
 }
 
 enum Flow {
@@ -69,25 +106,35 @@ enum Flow {
     Authenticated,
     Reject,
     Disconnect,
+    Close(u16, String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Closing {
     Peer,
     Rejected,
     HeartbeatTimeout,
     StreamInterrupted,
+    Refused(u16, String),
 }
 
 fn text(frame: &GatewayFrame) -> Message {
     Message::Text(serde_json::to_string(frame).unwrap_or_default().into())
 }
 
-fn close_message(code: u16, reason: &'static str) -> Message {
+fn close_message(code: u16, reason: &str) -> Message {
     Message::Close(Some(CloseFrame {
         code,
-        reason: reason.into(),
+        reason: reason.to_string().into(),
     }))
+}
+
+fn backoff_reason(wait: Duration) -> String {
+    format!(
+        "reconnecting too fast, retry_after={}",
+        wait.as_secs()
+            .saturating_add(u64::from(wait.subsec_nanos() > 0))
+    )
 }
 
 fn heartbeat_window(interval_ms: u64) -> Duration {
@@ -96,6 +143,7 @@ fn heartbeat_window(interval_ms: u64) -> Duration {
 
 fn farewell(closing: Closing) -> Vec<Message> {
     match closing {
+        Closing::Refused(code, reason) => vec![close_message(code, &reason)],
         Closing::Peer => Vec::new(),
         Closing::Rejected => vec![text(&GatewayFrame::invalid_session(false))],
         Closing::HeartbeatTimeout => vec![close_message(
@@ -116,14 +164,37 @@ async fn deliver(sink: &mut Sink, message: Message) -> bool {
     )
 }
 
-async fn seat_of(state: &AppState, token: &str) -> Option<(UserId, SessionId)> {
+async fn resolve(state: &AppState, token: &str) -> Option<Principal> {
+    if let Some(secret) = bot_token_of(token) {
+        let bot = crate::auth::authenticate_bot(state, secret).await.ok()??;
+        return Some(Principal {
+            user_id: bot.bot_user_id,
+            seat: state.next_id().await,
+            bot: Some(bot),
+        });
+    }
     let session = sessions::authenticate(&state.db.pool, token).await.ok()??;
     crate::auth::record_activity(state, session.session_id, session.last_seen_at).await;
-    Some((session.user_id, session.session_id))
+    Some(Principal {
+        user_id: session.user_id,
+        seat: session.session_id,
+        bot: None,
+    })
 }
 
 async fn authenticate(state: &AppState, token: &str) -> Option<UserId> {
-    seat_of(state, token).await.map(|(user_id, _)| user_id)
+    if let Some(secret) = bot_token_of(token) {
+        return crate::auth::authenticate_bot(state, secret)
+            .await
+            .ok()
+            .flatten()
+            .map(|bot| bot.bot_user_id);
+    }
+    sessions::authenticate(&state.db.pool, token)
+        .await
+        .ok()
+        .flatten()
+        .map(|session| session.user_id)
 }
 
 async fn chosen_status(state: &AppState, user_id: UserId) -> PresenceStatus {
@@ -152,6 +223,7 @@ async fn pump(
     session_id: String,
     mut audience: Audience,
     mut events: broadcast::Receiver<GatewayEvent>,
+    filter: Option<BotFilter>,
 ) {
     let mut sweep = tokio::time::interval(SWEEP_INTERVAL);
     loop {
@@ -174,7 +246,14 @@ async fn pump(
                 if !audience.accepts(&state.db.pool, &event).await {
                     continue;
                 }
-                if resume::record(&session_id, event.frame).is_none() {
+                let mut frame = event.frame;
+                if let Some(filter) = filter {
+                    let intents = state.bots.intents(filter.application_id) & filter.requested;
+                    if !bots::deliverable(&mut frame, intents, filter.bot_user_id) {
+                        continue;
+                    }
+                }
+                if resume::record(&session_id, frame).is_none() {
                     break;
                 }
             }
@@ -207,11 +286,40 @@ async fn load_snapshot(state: &AppState, user_id: UserId) -> Option<Snapshot> {
 async fn identify(
     state: &AppState,
     data: Option<serde_json::Value>,
-) -> Option<(Session, Option<PresenceStatus>)> {
-    let identify = serde_json::from_value::<Identify>(data?).ok()?;
-    let (user_id, seat) = seat_of(state, &identify.token).await?;
-    let user = users::find_by_id(&state.db.pool, user_id).await.ok()??;
-    let snapshot = load_snapshot(state, user_id).await?;
+) -> Result<(Session, Option<PresenceStatus>), Refusal> {
+    let identify = data
+        .and_then(|value| serde_json::from_value::<Identify>(value).ok())
+        .ok_or(Refusal::Unauthorized)?;
+    let principal = resolve(state, &identify.token)
+        .await
+        .ok_or(Refusal::Unauthorized)?;
+    let (user_id, seat) = (principal.user_id, principal.seat);
+    let requested = identify.intents.unwrap_or_else(Intents::all);
+    let bot = match principal.bot {
+        Some(auth) => {
+            match state
+                .bots
+                .admit(auth.application_id, auth.intents, std::time::Instant::now())
+            {
+                Admission::Admitted(slot) => Some(BotSession {
+                    application_id: auth.application_id,
+                    since: std::time::Instant::now(),
+                    _slot: slot,
+                }),
+                Admission::Backoff(wait) => return Err(Refusal::Backoff(wait)),
+                Admission::Crowded => return Err(Refusal::Crowded),
+            }
+        }
+        None => None,
+    };
+    let user = users::find_by_id(&state.db.pool, user_id)
+        .await
+        .ok()
+        .flatten()
+        .ok_or(Refusal::Unauthorized)?;
+    let snapshot = load_snapshot(state, user_id)
+        .await
+        .ok_or(Refusal::Unauthorized)?;
     let guild_ids: Vec<GuildId> = snapshot.guilds.iter().map(|guild| guild.id).collect();
     let session_id = uuid::Uuid::new_v4().to_string();
     let events = state.events.subscribe();
@@ -264,6 +372,7 @@ async fn identify(
             status: presence::visible(user_id),
             custom_status: own.custom_status,
             activities: own.activities,
+            bot: bot.is_some(),
         },
         presences,
         voice_states: state.voice.visible_to(&guild_ids, Some(user_id)),
@@ -277,16 +386,26 @@ async fn identify(
         close_friends,
         reminders,
         saved_channel_id,
+        application: bot.as_ref().map(|active| ReadyApplication {
+            id: active.application_id,
+            intents: state.bots.intents(active.application_id) & requested,
+        }),
     };
     resume::record(
         &session_id,
         GatewayFrame::dispatch(0, "READY", serde_json::to_value(ready).unwrap_or_default()),
     );
+    let filter = bot.as_ref().map(|active| BotFilter {
+        application_id: active.application_id,
+        bot_user_id: user_id,
+        requested,
+    });
     tokio::spawn(pump(
         state.clone(),
         session_id.clone(),
         Audience::new(user_id, guild_ids),
         events,
+        filter,
     ));
     let session = Session {
         id: session_id,
@@ -295,8 +414,9 @@ async fn identify(
         seat,
         epoch: link.epoch,
         inbox: link.inbox,
+        bot,
     };
-    Some((session, announced))
+    Ok((session, announced))
 }
 
 async fn resume_session(
@@ -306,9 +426,24 @@ async fn resume_session(
     let request = data
         .and_then(|value| serde_json::from_value::<Resume>(value).ok())
         .ok_or(ResumeError::Unauthorized)?;
-    let (user_id, seat) = seat_of(state, &request.token)
+    let principal = resolve(state, &request.token)
         .await
         .ok_or(ResumeError::Unauthorized)?;
+    let (user_id, seat) = (principal.user_id, principal.seat);
+    let bot = match principal.bot {
+        Some(auth) => {
+            let slot = state
+                .bots
+                .occupy(auth.application_id)
+                .ok_or(ResumeError::Crowded)?;
+            Some(BotSession {
+                application_id: auth.application_id,
+                since: std::time::Instant::now(),
+                _slot: slot,
+            })
+        }
+        None => None,
+    };
     let link =
         resume::attach(&request.session_id, user_id, request.seq).ok_or(ResumeError::Expired)?;
     let session = Session {
@@ -318,6 +453,7 @@ async fn resume_session(
         seat,
         epoch: link.epoch,
         inbox: link.inbox,
+        bot,
     };
     Ok((session, link.missed))
 }
@@ -518,6 +654,16 @@ async fn on_frame(
     frame: GatewayFrame,
 ) -> Flow {
     let authenticated = session.as_ref().map(|active| active.user_id);
+    let bot = session.as_ref().is_some_and(|active| active.bot.is_some());
+    let human_only = [
+        Opcode::VOICE_STATE_UPDATE,
+        Opcode::VOICE_SIGNAL,
+        Opcode::VOICE_SPEAKING,
+        Opcode::WHITEBOARD_OP,
+    ];
+    if bot && human_only.contains(&frame.op) {
+        return Flow::Continue;
+    }
     match (frame.op, authenticated) {
         (Opcode::HEARTBEAT, _) => {
             if deliver(sink, text(&GatewayFrame::heartbeat_ack())).await {
@@ -527,14 +673,20 @@ async fn on_frame(
             }
         }
         (Opcode::IDENTIFY, None) => match identify(state, frame.d).await {
-            Some((identified, announced)) => {
+            Ok((identified, announced)) => {
                 if announced.is_some() {
                     presence::broadcast_arrival(state, identified.user_id).await;
                 }
                 *session = Some(identified);
                 Flow::Authenticated
             }
-            None => Flow::Reject,
+            Err(Refusal::Unauthorized) => Flow::Reject,
+            Err(Refusal::Backoff(wait)) => {
+                Flow::Close(CLOSE_RECONNECT_BACKOFF, backoff_reason(wait))
+            }
+            Err(Refusal::Crowded) => {
+                Flow::Close(CLOSE_TOO_MANY_SESSIONS, BOT_CROWDED_REASON.into())
+            }
         },
         (Opcode::RESUME, None) => match resume_session(state, frame.d).await {
             Ok((resumed, missed)) => {
@@ -564,6 +716,9 @@ async fn on_frame(
                 }
             }
             Err(ResumeError::Unauthorized) => Flow::Reject,
+            Err(ResumeError::Crowded) => {
+                Flow::Close(CLOSE_TOO_MANY_SESSIONS, BOT_CROWDED_REASON.into())
+            }
         },
         (Opcode::PRESENCE_UPDATE, Some(user_id)) => {
             let seat = session.as_ref().map(|active| active.seat);
@@ -641,6 +796,17 @@ pub async fn handle(socket: WebSocket, state: AppState) {
                 if frame.op == Opcode::HEARTBEAT {
                     pulse.as_mut().reset(Instant::now() + silence);
                 }
+                let flooded = session.as_ref().is_some_and(|active| {
+                    active.bot.is_some()
+                        && !state.rate_limiter.allow(
+                            &format!("bot-gateway:{}", active.id),
+                            BOT_GATEWAY_FRAME_LIMIT,
+                            Duration::from_secs(BOT_GATEWAY_FRAME_WINDOW_SECS),
+                        )
+                });
+                if flooded {
+                    break Closing::Refused(CLOSE_RATE_LIMITED, BOT_FLOOD_REASON.into());
+                }
                 match on_frame(&state, &mut sink, &mut session, frame).await {
                     Flow::Continue => {}
                     Flow::Authenticated => {
@@ -648,6 +814,7 @@ pub async fn handle(socket: WebSocket, state: AppState) {
                     }
                     Flow::Reject => break Closing::Rejected,
                     Flow::Disconnect => break Closing::Peer,
+                    Flow::Close(code, reason) => break Closing::Refused(code, reason),
                 }
             }
             outbound = next_outbound(&mut session) => {
@@ -685,6 +852,11 @@ pub async fn handle(socket: WebSocket, state: AppState) {
     }
 
     if let Some(active) = session {
+        if let Some(bot) = &active.bot {
+            if bot.since.elapsed() >= Duration::from_secs(BOT_STABLE_SESSION_SECS) {
+                state.bots.settle(bot.application_id);
+            }
+        }
         resume::detach(&active.id, active.epoch);
         if presence::disconnect(active.user_id, active.seat) != presence::Departure::Quiet {
             presence::broadcast(&state, active.user_id).await;
@@ -735,6 +907,22 @@ mod tests {
         let silent = farewell(Closing::HeartbeatTimeout);
         assert_eq!(silent.len(), 1);
         assert_eq!(close_code(&silent[0]), Some(CLOSE_HEARTBEAT_TIMEOUT));
+
+        let refused = farewell(Closing::Refused(
+            CLOSE_RECONNECT_BACKOFF,
+            backoff_reason(Duration::from_millis(1_500)),
+        ));
+        assert_eq!(refused.len(), 1);
+        assert_eq!(close_code(&refused[0]), Some(CLOSE_RECONNECT_BACKOFF));
+        match &refused[0] {
+            Message::Close(Some(frame)) => {
+                assert_eq!(
+                    frame.reason.as_str(),
+                    "reconnecting too fast, retry_after=2"
+                );
+            }
+            other => panic!("expected a close frame, got {other:?}"),
+        }
 
         let lagged = farewell(Closing::StreamInterrupted);
         assert_eq!(lagged.len(), 2);

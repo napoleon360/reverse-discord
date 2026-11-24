@@ -120,7 +120,7 @@ impl Directory {
             let bounded = !after[candidate.len()..]
                 .chars()
                 .next()
-                .is_some_and(is_word_char);
+                .is_some_and(|next| is_word_char(next) || next == '~');
             (bounded && candidate.to_lowercase() == *name).then_some((*id, candidate.len()))
         })
     }
@@ -155,7 +155,7 @@ fn is_word_char(c: char) -> bool {
 }
 
 fn is_username_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '-' | '.')
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '~')
 }
 
 fn username_run(after: &str) -> &str {
@@ -169,7 +169,7 @@ fn username_run(after: &str) -> &str {
 }
 
 fn trimmed(name: &str) -> Option<&str> {
-    name.strip_suffix(['.', '-'])
+    name.strip_suffix(['.', '-', '~'])
         .filter(|shorter| !shorter.is_empty())
 }
 
@@ -464,6 +464,26 @@ mod tests {
         let shorter = resolve("@Chefs seulement, @chefs de rien", &directory(false));
         assert_eq!(shorter.content, "<@&22> seulement, <@&22> de rien");
         assert_eq!(shorter.role_ids, [CHEFS]);
+    }
+
+    #[test]
+    fn bot_names_with_their_mark_are_mentioned_whole() {
+        let bot = UserId::from_u64(13);
+        let members = [
+            User::named(ALICE, "Alice"),
+            User::named(bot, "EchoBot~123456"),
+        ];
+        let named = Directory::new(
+            &members,
+            &[role(MODERATORS, "EchoBot"), Role::everyone(GUILD)],
+            false,
+        );
+        let resolved = resolve("merci @EchoBot~123456 et @Alice~", &named);
+        assert_eq!(resolved.content, "merci <@13> et <@10>~");
+        assert_eq!(resolved.user_ids, [bot, ALICE]);
+        assert_eq!(username_run("EchoBot~123456 !"), "EchoBot~123456");
+        let dedicated = resolve("@EchoBot, et @EchoBot~123456", &named);
+        assert_eq!(dedicated.content, "<@&20>, et <@13>");
     }
 
     #[test]

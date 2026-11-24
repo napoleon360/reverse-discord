@@ -336,7 +336,14 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
     group: "developers",
     icon: "external",
     label: { fr: "Portail Développeur", en: "Developer portal" },
-    options: [{ label: "Points d'accès de l'API" }, { label: "Documentation du protocole" }],
+    options: [
+      { label: "Points d'accès de l'API" },
+      { label: "Documentation du protocole" },
+      { label: "Applications et robots" },
+      { label: "Jeton du robot" },
+      { label: "Intents" },
+      { label: "Lien d'installation" },
+    ],
   },
 ];
 

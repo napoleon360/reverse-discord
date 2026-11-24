@@ -1,3 +1,4 @@
+pub mod applications;
 pub mod attachments;
 pub mod automod;
 pub mod bookmarks;
@@ -18,6 +19,7 @@ pub mod instance;
 pub mod invites;
 pub mod link_previews;
 pub mod mentions;
+pub mod message_apps;
 pub mod messages;
 pub mod moderation;
 pub mod notes;
@@ -37,6 +39,7 @@ pub mod threads;
 pub mod throttle;
 pub mod users;
 pub mod voice;
+pub mod webhooks;
 
 #[cfg(test)]
 mod cosmetics_tests;
@@ -66,6 +69,8 @@ mod j28_tests;
 mod j29_tests;
 #[cfg(test)]
 mod j30_tests;
+#[cfg(test)]
+mod j31_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

@@ -152,6 +152,10 @@ fn api_routes() -> Router<AppState> {
         .merge(api::e2ee::routes())
         .merge(api::watch::routes())
         .merge(api::whiteboard::routes())
+        .merge(api::app_media::routes())
+        .merge(api::applications::routes())
+        .merge(api::interactions::routes())
+        .merge(api::webhooks::routes())
         .route(RELAY_PATH, get(gateway::relay::ws_handler))
 }
 

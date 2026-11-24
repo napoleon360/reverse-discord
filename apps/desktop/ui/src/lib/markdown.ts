@@ -109,8 +109,8 @@ const PICTOGRAPHS = /^[\s\p{Extended_Pictographic}\u200d\ufe0f\u20e3\u{1F3FB}-\u
 const PICTOGRAPH = /\p{Extended_Pictographic}|[\u{1F1E6}-\u{1F1FF}]{2}/gu;
 const JUMBO_LIMIT = 27;
 const BROADCAST = /@(everyone|here)(?![\p{L}\p{N}_])/uy;
-const USERNAME_RUN = /[\p{L}\p{N}_.-]{2,32}/uy;
-const QUERY_PATTERN = /^[\p{L}\p{N}_.-]{0,32}$/u;
+const USERNAME_RUN = /[\p{L}\p{N}_.~-]{2,32}/uy;
+const QUERY_PATTERN = /^[\p{L}\p{N}_.~-]{0,32}$/u;
 const WORD_CHARACTER = /[\p{L}\p{N}_]/u;
 const TRAILING_PUNCTUATION = /[.,;:!?'")\]]+$/;
 const BROADCAST_NAMES: readonly string[] = ["everyone", "here"];
@@ -513,7 +513,8 @@ function startsWithName(rest: string, name: string): boolean {
     return false;
   }
   const head = rest.slice(0, name.length);
-  return head.toLowerCase() === name.toLowerCase() && !isWordCharacter(rest[name.length]);
+  const next = rest[name.length];
+  return head.toLowerCase() === name.toLowerCase() && !isWordCharacter(next) && next !== "~";
 }
 
 function byLongestName<T extends { name: string }>(entries: T[]): T[] {
@@ -547,7 +548,7 @@ function namedMention(
       return { token: `<@${id}>`, end: index + 1 + name.length };
     }
     const last = name[name.length - 1];
-    if (last !== "." && last !== "-" && last !== "_") {
+    if (last !== "." && last !== "-" && last !== "_" && last !== "~") {
       return null;
     }
     name = name.slice(0, -1);

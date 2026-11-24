@@ -255,9 +255,12 @@ pub(super) async fn admit_direct(
     user_id: UserId,
     target_id: UserId,
 ) -> AppResult<()> {
-    users::find_by_id(&state.db.pool, target_id)
+    let target = users::find_by_id(&state.db.pool, target_id)
         .await?
         .ok_or(AppError::NotFound)?;
+    if target.bot {
+        return Err(super::applications::bot_peer_refused());
+    }
     if friends::blocked_between(&state.db.pool, user_id, target_id).await? {
         return Err(AppError::Forbidden);
     }

@@ -28,7 +28,11 @@
     onedit?: () => boolean;
     draftKey?: string;
     ephemeral?: boolean;
+    commandGuild?: Id | null;
+    commandChannel?: Id | null;
   };
+
+  type SlashKit = typeof import("../lib/slashCommands");
 
   type PendingUpload = {
     key: number;
@@ -80,7 +84,12 @@
     onedit,
     draftKey,
     ephemeral = true,
+    commandGuild = null,
+    commandChannel = null,
   }: Props = $props();
+
+  let slash = $state<SlashKit | null>(null);
+  let slashMenu = $state<{ handleKey: (event: KeyboardEvent) => boolean } | null>(null);
 
   let pollOpen = $state(false);
   let silent = $state(false);
@@ -420,6 +429,22 @@
     if (!sendable) {
       return;
     }
+    if (commandGuild !== null && commandChannel !== null && content.startsWith("/")) {
+      sending = true;
+      const kit = slash ?? (await import("../lib/slashCommands"));
+      slash = kit;
+      const outcome = await kit.runSlash(commandGuild, commandChannel, content.trim());
+      sending = false;
+      if (outcome.kind !== "none") {
+        notice = outcome.kind === "error" ? outcome.message : null;
+        if (outcome.kind === "sent") {
+          content = "";
+          storeDraft();
+        }
+        field?.focus();
+        return;
+      }
+    }
     sending = true;
     const flagged = ready.filter((upload) => upload.spoiler !== upload.serverSpoiler);
     try {
@@ -457,6 +482,9 @@
   }
 
   function onInput(): void {
+    if (slash === null && commandGuild !== null && content.startsWith("/")) {
+      void import("../lib/slashCommands").then((kit) => (slash = kit));
+    }
     refreshQuery();
     scheduleDraft();
     const now = Date.now();
@@ -467,6 +495,9 @@
   }
 
   function onKey(event: KeyboardEvent): void {
+    if (slashMenu?.handleKey(event) === true) {
+      return;
+    }
     if (suggestions.length > 0) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
@@ -773,6 +804,20 @@
   {/if}
 
   <div class="row">
+    {#if slash !== null && commandGuild !== null}
+      {#await import("./SlashMenu.svelte") then loaded}
+        <loaded.default
+          bind:this={slashMenu}
+          guildId={commandGuild}
+          channelId={commandChannel}
+          {content}
+          onpick={(text: string) => {
+            content = text;
+            void placeCaret(text.length);
+          }}
+        />
+      {/await}
+    {/if}
     {#if suggestions.length > 0}
       <ul class="suggestions" role="listbox" aria-label="Suggestions">
         {#each suggestions as suggestion, index (suggestion.key)}

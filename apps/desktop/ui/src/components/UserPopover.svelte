@@ -369,6 +369,9 @@
     </div>
     <div class="names">
       <strong id="user-popover-name" data-testid="user-popover-name">{name}</strong>
+      {#if user?.bot === true}
+        <span class="ui-badge" data-testid="user-popover-bot">BOT</span>
+      {/if}
       {#if closeFriend}
         <span class="close-badge" data-testid="user-popover-close-badge">
           <Icon name="star" size={12} />

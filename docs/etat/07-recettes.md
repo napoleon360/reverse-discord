@@ -231,3 +231,13 @@ Watch Together, tableau blanc et conversations secrètes de J30 :
 - Le client ne compare jamais son horloge à un `updated_at_ms` du serveur : il passe par `ServerClock` (aller-retour REST le plus court).
 - Un panneau `position: fixed` rendu sous un conteneur à `backdrop-filter` (`.ui-glass`) est rogné : le déplacer dans `document.body` par l’action `portal`.
 - Paquet de démarrage : 499,48 kB après J30 ; ne pas charger à la demande ce qui doit s’afficher hors ligne (`PendingMessages`, `ConnectionBanner`) ni une région `aria-live` (`TypingBar`).
+
+Webhooks, robots, commandes et interactions de J31 :
+
+- Une route ouverte aux robots prend `Caller` (personne ou `Bot`) au lieu d’`AuthUser`, sans toucher à son corps : les contrôles de membre, de rôles et d’héritage restent ceux d’une personne ; toute autre route garde `AuthUser` et répond 401 à un robot.
+- Tout nouvel événement gateway est classé dans `rcord_proto::application::event_gate` (toujours, par intent, jamais) ; un événement non classé n’est jamais envoyé à un robot, et le test `every_known_event_is_classified_and_unknown_ones_are_refused` liste les noms connus.
+- Un message d’application passe par `post()` (robot, `embeds`/`components` réservés aux robots, `interaction` posé par le serveur seulement) ou `post_as_webhook()` ; sa mise à jour par `revise_from_app()` (`SEND_MESSAGES`, exclusion, AutoMod) ; AutoMod lit le texte des embeds par `screened_text`.
+- Une image venue d’un tiers (avatar, miniature) passe par `app_media::resolve` : chemin local de ce serveur ou `https://` public téléchargé par le client borné de J18, jamais une adresse servie telle quelle à l’interface (CSP `img-src 'self' data: blob:`).
+- Le robot visé par une interaction se déduit de la base (commande ou auteur du message et `custom_id` enregistré), jamais du corps ; le registre reste borné, sans tâche par interaction.
+- Côté interface, tout J31 se charge à la demande ; `botKit.ts` reste pur (types seulement) pour `node --test` ; une commande slash ne doit jamais partir en texte faute de module ou de liste chargés.
+- Paquet de démarrage : 492,74 kB après J31 (`VoiceParticipants` chargé quand un salon vocal a un occupant).

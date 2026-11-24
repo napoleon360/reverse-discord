@@ -98,6 +98,7 @@ impl GatewayClient {
                     serde_json::to_value(Identify {
                         token: self.token.clone(),
                         compress: false,
+                        intents: None,
                     })?,
                 ),
                 false,

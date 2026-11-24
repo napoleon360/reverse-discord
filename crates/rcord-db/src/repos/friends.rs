@@ -1,5 +1,5 @@
 use super::close_friends;
-use super::users::map_user;
+use super::users::map_columns;
 use super::{begin_immediate, id_list};
 use rcord_proto::ids::UserId;
 use rcord_proto::rest::User;
@@ -229,7 +229,7 @@ pub async fn list(
         .into_iter()
         .filter_map(
             |(id, username, display_name, avatar, banner, bio, custom_status, kind)| {
-                let user = map_user((
+                let user = map_columns((
                     id,
                     username,
                     display_name,

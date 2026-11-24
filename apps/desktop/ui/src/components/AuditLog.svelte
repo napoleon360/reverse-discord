@@ -40,6 +40,9 @@
     forum_tag_update: "Tag de forum modifié",
     forum_tag_delete: "Tag de forum supprimé",
     forum_post_update: "Post de forum modéré",
+    bot_add: "Robot ajouté",
+    webhook_create: "Webhook créé",
+    webhook_delete: "Webhook supprimé",
   };
   const AUDIT_ACTION_TYPES = Object.keys(ACTION_LABELS) as AuditActionType[];
   const CHANGE_LIMIT = 8;

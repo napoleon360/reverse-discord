@@ -128,7 +128,7 @@ async fn migration_0020_keeps_messages_and_adds_the_embed_tables() {
     let directory = scratch("migration");
     let db = migrated_from_0019(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 29);
+    assert_eq!(crate::pool::latest_migration(), 30);
     assert_eq!(count(pool, "SELECT COUNT(*) FROM messages").await, 2);
     assert_eq!(count(pool, "SELECT COUNT(*) FROM dm_messages").await, 1);
     assert_eq!(count(pool, "SELECT COUNT(*) FROM link_previews").await, 0);

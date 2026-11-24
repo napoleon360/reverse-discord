@@ -115,6 +115,9 @@ pub async fn request(
         REQUEST_WINDOW,
     )?;
     let target = requested_user(&state, &body).await?;
+    if rcord_db::repos::applications::is_bot(&state.db.pool, target.id).await? {
+        return Err(super::applications::bot_peer_refused());
+    }
     if target.id == user.id {
         return Err(AppError::BadRequest(
             "you cannot send a friend request to yourself".into(),

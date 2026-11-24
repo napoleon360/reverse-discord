@@ -1,0 +1,122 @@
+use super::id_list;
+use rcord_proto::ids::{MessageId, Snowflake, UserId};
+use rcord_proto::interaction::{ActionRow, AppMessage, MessageInteraction, RichEmbed};
+use rcord_proto::rest::Message;
+use sqlx::SqlitePool;
+use std::collections::{HashMap, HashSet};
+
+type AppRow = (
+    i64,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+    Option<String>,
+);
+
+fn snowflake(raw: i64) -> Snowflake {
+    Snowflake::from_u64(raw as u64)
+}
+
+fn map_app(row: AppRow) -> (MessageId, AppMessage) {
+    let (
+        message_id,
+        application_id,
+        webhook_id,
+        author_name,
+        author_avatar,
+        embeds,
+        components,
+        interaction,
+    ) = row;
+    (
+        snowflake(message_id),
+        AppMessage {
+            application_id: application_id.map(snowflake),
+            webhook_id: webhook_id.map(snowflake),
+            author_name,
+            author_avatar_url: author_avatar,
+            embeds: serde_json::from_str::<Vec<RichEmbed>>(&embeds).unwrap_or_default(),
+            components: serde_json::from_str::<Vec<ActionRow>>(&components).unwrap_or_default(),
+            interaction: interaction
+                .and_then(|raw| serde_json::from_str::<MessageInteraction>(&raw).ok()),
+            ephemeral: false,
+        },
+    )
+}
+
+fn json_of(value: serde_json::Result<String>) -> String {
+    value.unwrap_or_else(|_| "[]".into())
+}
+
+pub async fn insert(
+    pool: &SqlitePool,
+    message_id: MessageId,
+    app: &AppMessage,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO message_app_data
+             (message_id, application_id, webhook_id, author_name, author_avatar,
+              embeds_json, components_json, interaction_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (message_id) DO UPDATE SET
+             embeds_json = excluded.embeds_json,
+             components_json = excluded.components_json",
+    )
+    .bind(message_id.as_u64() as i64)
+    .bind(app.application_id.map(|id| id.as_u64() as i64))
+    .bind(app.webhook_id.map(|id| id.as_u64() as i64))
+    .bind(app.author_name.as_deref())
+    .bind(app.author_avatar_url.as_deref())
+    .bind(json_of(serde_json::to_string(&app.embeds)))
+    .bind(json_of(serde_json::to_string(&app.components)))
+    .bind(
+        app.interaction
+            .as_ref()
+            .map(|interaction| json_of(serde_json::to_string(interaction))),
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn get(pool: &SqlitePool, message_id: MessageId) -> sqlx::Result<Option<AppMessage>> {
+    let row = sqlx::query_as::<_, AppRow>(
+        "SELECT message_id, application_id, webhook_id, author_name, author_avatar,
+                embeds_json, components_json, interaction_json
+         FROM message_app_data WHERE message_id = ?",
+    )
+    .bind(message_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| map_app(row).1))
+}
+
+pub async fn attach(pool: &SqlitePool, listed: &mut [Message]) -> sqlx::Result<()> {
+    if listed.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
+    let rows = sqlx::query_as::<_, AppRow>(
+        "SELECT message_id, application_id, webhook_id, author_name, author_avatar,
+                embeds_json, components_json, interaction_json
+         FROM message_app_data WHERE message_id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(id_list(&ids))
+    .fetch_all(pool)
+    .await?;
+    let mut apps: HashMap<MessageId, AppMessage> = rows.into_iter().map(map_app).collect();
+    let mut authors: Vec<UserId> = listed.iter().map(|message| message.author_id).collect();
+    authors.sort_unstable();
+    authors.dedup();
+    let bots: HashSet<UserId> = super::applications::bots_among(pool, &authors).await?;
+    for message in listed.iter_mut() {
+        message.author_bot = bots.contains(&message.author_id);
+        if let Some(app) = apps.remove(&message.id) {
+            message.app = Some(Box::new(app));
+        }
+    }
+    Ok(())
+}

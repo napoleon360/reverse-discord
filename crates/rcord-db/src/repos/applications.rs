@@ -1,0 +1,623 @@
+use super::{begin_immediate, id_list};
+use rcord_proto::application::{
+    ApplicationCommand, AvailableCommand, CommandOption, CommandSpec, Intents,
+};
+use rcord_proto::ids::{ApplicationId, CommandId, GuildId, RoleId, Snowflake, UserId};
+use sqlx::{Sqlite, SqlitePool, Transaction};
+use std::collections::HashSet;
+
+pub const UNUSABLE_PASSWORD_HASH: &str = "!";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApplicationRecord {
+    pub id: ApplicationId,
+    pub owner_id: UserId,
+    pub name: String,
+    pub description: String,
+    pub icon_hash: Option<String>,
+    pub bot_user_id: UserId,
+    pub intents: Intents,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BotAuth {
+    pub application_id: ApplicationId,
+    pub bot_user_id: UserId,
+    pub intents: Intents,
+}
+
+#[derive(Clone, Debug)]
+pub struct NewApplication<'a> {
+    pub id: ApplicationId,
+    pub owner_id: UserId,
+    pub name: &'a str,
+    pub description: &'a str,
+    pub bot_user_id: UserId,
+    pub bot_username: &'a str,
+    pub token_hash: &'a str,
+    pub intents: Intents,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstallRecord {
+    pub guild_id: GuildId,
+    pub application_id: ApplicationId,
+    pub role_id: Option<RoleId>,
+    pub installed_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Removal {
+    pub bot_user_id: UserId,
+    pub guilds: Vec<GuildId>,
+    pub roles: Vec<(GuildId, RoleId)>,
+}
+
+type ApplicationRow = (i64, i64, String, String, Option<String>, i64, i64, i64);
+type CommandRow = (i64, i64, Option<i64>, String, String, String);
+
+const APPLICATION_COLUMNS: &str =
+    "a.id, a.owner_id, a.name, a.description, a.icon_hash, a.bot_user_id, a.intents, a.created_at";
+
+fn snowflake(raw: i64) -> Snowflake {
+    Snowflake::from_u64(raw as u64)
+}
+
+fn map_application(row: ApplicationRow) -> ApplicationRecord {
+    let (id, owner_id, name, description, icon_hash, bot_user_id, intents, created_at) = row;
+    ApplicationRecord {
+        id: snowflake(id),
+        owner_id: snowflake(owner_id),
+        name,
+        description,
+        icon_hash,
+        bot_user_id: snowflake(bot_user_id),
+        intents: Intents::from_bits_truncate(intents as u64),
+        created_at,
+    }
+}
+
+fn map_command(row: CommandRow) -> ApplicationCommand {
+    let (id, application_id, guild_id, name, description, options_json) = row;
+    ApplicationCommand {
+        id: snowflake(id),
+        application_id: snowflake(application_id),
+        guild_id: guild_id.map(snowflake),
+        name,
+        description,
+        options: serde_json::from_str::<Vec<CommandOption>>(&options_json).unwrap_or_default(),
+    }
+}
+
+pub(crate) async fn insert_bot_user(
+    tx: &mut Transaction<'static, Sqlite>,
+    id: UserId,
+    username: &str,
+    display_name: &str,
+    avatar_path: Option<&str>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO users (id, username, password_hash, display_name, avatar_path, is_bot)
+         VALUES (?, ?, ?, ?, ?, 1)",
+    )
+    .bind(id.as_u64() as i64)
+    .bind(username)
+    .bind(UNUSABLE_PASSWORD_HASH)
+    .bind(display_name)
+    .bind(avatar_path)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+pub async fn create(pool: &SqlitePool, draft: &NewApplication<'_>) -> sqlx::Result<()> {
+    let mut tx = begin_immediate(pool).await?;
+    insert_bot_user(
+        &mut tx,
+        draft.bot_user_id,
+        draft.bot_username,
+        draft.name,
+        None,
+    )
+    .await?;
+    sqlx::query(
+        "INSERT INTO applications
+             (id, owner_id, name, description, bot_user_id, bot_token_hash, intents, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(draft.id.as_u64() as i64)
+    .bind(draft.owner_id.as_u64() as i64)
+    .bind(draft.name)
+    .bind(draft.description)
+    .bind(draft.bot_user_id.as_u64() as i64)
+    .bind(draft.token_hash)
+    .bind(draft.intents.bits() as i64)
+    .bind(draft.created_at)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
+pub async fn count_for_owner(pool: &SqlitePool, owner_id: UserId) -> sqlx::Result<i64> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM applications WHERE owner_id = ?")
+        .bind(owner_id.as_u64() as i64)
+        .fetch_one(pool)
+        .await
+}
+
+pub async fn list_for_owner(
+    pool: &SqlitePool,
+    owner_id: UserId,
+) -> sqlx::Result<Vec<ApplicationRecord>> {
+    let rows = sqlx::query_as::<_, ApplicationRow>(&format!(
+        "SELECT {APPLICATION_COLUMNS} FROM applications a WHERE a.owner_id = ? ORDER BY a.id"
+    ))
+    .bind(owner_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(map_application).collect())
+}
+
+pub async fn get(pool: &SqlitePool, id: ApplicationId) -> sqlx::Result<Option<ApplicationRecord>> {
+    let row = sqlx::query_as::<_, ApplicationRow>(&format!(
+        "SELECT {APPLICATION_COLUMNS} FROM applications a WHERE a.id = ?"
+    ))
+    .bind(id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(map_application))
+}
+
+pub async fn by_bot_user(
+    pool: &SqlitePool,
+    bot_user_id: UserId,
+) -> sqlx::Result<Option<ApplicationRecord>> {
+    let row = sqlx::query_as::<_, ApplicationRow>(&format!(
+        "SELECT {APPLICATION_COLUMNS} FROM applications a WHERE a.bot_user_id = ?"
+    ))
+    .bind(bot_user_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(map_application))
+}
+
+pub async fn authenticate(pool: &SqlitePool, token_hash: &str) -> sqlx::Result<Option<BotAuth>> {
+    let row = sqlx::query_as::<_, (i64, i64, i64)>(
+        "SELECT a.id, a.bot_user_id, a.intents FROM applications a
+         JOIN users u ON u.id = a.bot_user_id
+         WHERE a.bot_token_hash = ? AND u.is_bot = 1 AND u.is_disabled = 0 AND u.deleted_at IS NULL",
+    )
+    .bind(token_hash)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(id, bot_user_id, intents)| BotAuth {
+        application_id: snowflake(id),
+        bot_user_id: snowflake(bot_user_id),
+        intents: Intents::from_bits_truncate(intents as u64),
+    }))
+}
+
+pub async fn update_profile(
+    pool: &SqlitePool,
+    id: ApplicationId,
+    name: Option<&str>,
+    description: Option<&str>,
+) -> sqlx::Result<bool> {
+    let mut tx = begin_immediate(pool).await?;
+    let updated = sqlx::query(
+        "UPDATE applications SET
+             name = COALESCE(?, name),
+             description = COALESCE(?, description)
+         WHERE id = ?",
+    )
+    .bind(name)
+    .bind(description)
+    .bind(id.as_u64() as i64)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        == 1;
+    if updated && name.is_some() {
+        sqlx::query(
+            "UPDATE users SET display_name = ?
+             WHERE id = (SELECT bot_user_id FROM applications WHERE id = ?)",
+        )
+        .bind(name)
+        .bind(id.as_u64() as i64)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(updated)
+}
+
+pub async fn set_icon(
+    pool: &SqlitePool,
+    id: ApplicationId,
+    icon_hash: Option<&str>,
+) -> sqlx::Result<bool> {
+    let updated = sqlx::query("UPDATE applications SET icon_hash = ? WHERE id = ?")
+        .bind(icon_hash)
+        .bind(id.as_u64() as i64)
+        .execute(pool)
+        .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+pub async fn set_intents(
+    pool: &SqlitePool,
+    id: ApplicationId,
+    intents: Intents,
+) -> sqlx::Result<bool> {
+    let updated = sqlx::query("UPDATE applications SET intents = ? WHERE id = ?")
+        .bind(intents.bits() as i64)
+        .bind(id.as_u64() as i64)
+        .execute(pool)
+        .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+pub async fn replace_token(
+    pool: &SqlitePool,
+    id: ApplicationId,
+    token_hash: &str,
+) -> sqlx::Result<bool> {
+    let updated = sqlx::query("UPDATE applications SET bot_token_hash = ? WHERE id = ?")
+        .bind(token_hash)
+        .bind(id.as_u64() as i64)
+        .execute(pool)
+        .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+pub async fn delete(
+    pool: &SqlitePool,
+    id: ApplicationId,
+    now: i64,
+) -> sqlx::Result<Option<Removal>> {
+    let mut tx = begin_immediate(pool).await?;
+    let Some(bot_user_id) =
+        sqlx::query_scalar::<_, i64>("SELECT bot_user_id FROM applications WHERE id = ?")
+            .bind(id.as_u64() as i64)
+            .fetch_optional(&mut *tx)
+            .await?
+    else {
+        tx.rollback().await?;
+        return Ok(None);
+    };
+    let guilds: Vec<i64> = sqlx::query_scalar(
+        "SELECT guild_id FROM guild_members WHERE user_id = ? ORDER BY guild_id",
+    )
+    .bind(bot_user_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let roles: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT guild_id, role_id FROM application_installs
+         WHERE application_id = ? AND role_id IS NOT NULL",
+    )
+    .bind(id.as_u64() as i64)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM guild_members WHERE user_id = ?")
+        .bind(bot_user_id)
+        .execute(&mut *tx)
+        .await?;
+    for (_, role_id) in &roles {
+        sqlx::query("DELETE FROM roles WHERE id = ?")
+            .bind(role_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("DELETE FROM applications WHERE id = ?")
+        .bind(id.as_u64() as i64)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE users SET deleted_at = ?, is_disabled = 1 WHERE id = ? AND is_bot = 1")
+        .bind(now)
+        .bind(bot_user_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Some(Removal {
+        bot_user_id: snowflake(bot_user_id),
+        guilds: guilds.into_iter().map(snowflake).collect(),
+        roles: roles
+            .into_iter()
+            .map(|(guild_id, role_id)| (snowflake(guild_id), snowflake(role_id)))
+            .collect(),
+    }))
+}
+
+pub async fn guild_count(pool: &SqlitePool, bot_user_id: UserId) -> sqlx::Result<i64> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM guild_members WHERE user_id = ?")
+        .bind(bot_user_id.as_u64() as i64)
+        .fetch_one(pool)
+        .await
+}
+
+pub async fn command_count(pool: &SqlitePool, id: ApplicationId) -> sqlx::Result<i64> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM application_commands WHERE application_id = ?")
+        .bind(id.as_u64() as i64)
+        .fetch_one(pool)
+        .await
+}
+
+pub async fn is_bot(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<bool> {
+    let flag: Option<i64> = sqlx::query_scalar("SELECT is_bot FROM users WHERE id = ?")
+        .bind(user_id.as_u64() as i64)
+        .fetch_optional(pool)
+        .await?;
+    Ok(flag.is_some_and(|flag| flag != 0))
+}
+
+pub async fn bots_among(pool: &SqlitePool, user_ids: &[UserId]) -> sqlx::Result<HashSet<UserId>> {
+    if user_ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let rows: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM users WHERE is_bot = 1 AND id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(id_list(user_ids))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(snowflake).collect())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandReplacement {
+    Replaced,
+    TooMany,
+}
+
+pub async fn replace_commands(
+    pool: &SqlitePool,
+    application_id: ApplicationId,
+    guild_id: Option<GuildId>,
+    commands: &[(CommandId, CommandSpec)],
+    limit: usize,
+) -> sqlx::Result<CommandReplacement> {
+    let mut tx = begin_immediate(pool).await?;
+    let scope = guild_id.map(|guild_id| guild_id.as_u64() as i64);
+    let others: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM application_commands
+         WHERE application_id = ? AND IFNULL(guild_id, 0) <> IFNULL(?, 0)",
+    )
+    .bind(application_id.as_u64() as i64)
+    .bind(scope)
+    .fetch_one(&mut *tx)
+    .await?;
+    if usize::try_from(others).unwrap_or(usize::MAX) + commands.len() > limit {
+        tx.rollback().await?;
+        return Ok(CommandReplacement::TooMany);
+    }
+    sqlx::query(
+        "DELETE FROM application_commands
+         WHERE application_id = ? AND IFNULL(guild_id, 0) = IFNULL(?, 0)",
+    )
+    .bind(application_id.as_u64() as i64)
+    .bind(scope)
+    .execute(&mut *tx)
+    .await?;
+    for (id, spec) in commands {
+        sqlx::query(
+            "INSERT INTO application_commands
+                 (id, application_id, guild_id, name, description, options_json)
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(id.as_u64() as i64)
+        .bind(application_id.as_u64() as i64)
+        .bind(scope)
+        .bind(&spec.name)
+        .bind(spec.description.trim())
+        .bind(serde_json::to_string(&spec.options).unwrap_or_else(|_| "[]".into()))
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(CommandReplacement::Replaced)
+}
+
+pub async fn commands(
+    pool: &SqlitePool,
+    application_id: ApplicationId,
+    guild_id: Option<GuildId>,
+) -> sqlx::Result<Vec<ApplicationCommand>> {
+    let rows = sqlx::query_as::<_, CommandRow>(
+        "SELECT id, application_id, guild_id, name, description, options_json
+         FROM application_commands
+         WHERE application_id = ? AND (? IS NULL OR guild_id = ?)
+         ORDER BY IFNULL(guild_id, 0), name",
+    )
+    .bind(application_id.as_u64() as i64)
+    .bind(guild_id.map(|guild_id| guild_id.as_u64() as i64))
+    .bind(guild_id.map(|guild_id| guild_id.as_u64() as i64))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(map_command).collect())
+}
+
+pub async fn command(pool: &SqlitePool, id: CommandId) -> sqlx::Result<Option<ApplicationCommand>> {
+    let row = sqlx::query_as::<_, CommandRow>(
+        "SELECT id, application_id, guild_id, name, description, options_json
+         FROM application_commands WHERE id = ?",
+    )
+    .bind(id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(map_command))
+}
+
+pub async fn guild_commands(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+) -> sqlx::Result<Vec<AvailableCommand>> {
+    let rows = sqlx::query_as::<
+        _,
+        (
+            i64,
+            i64,
+            Option<i64>,
+            String,
+            String,
+            String,
+            String,
+            Option<String>,
+        ),
+    >(
+        "SELECT c.id, c.application_id, c.guild_id, c.name, c.description, c.options_json,
+                a.name, u.avatar_path
+         FROM application_commands c
+         JOIN applications a ON a.id = c.application_id
+         JOIN users u ON u.id = a.bot_user_id
+         JOIN guild_members m ON m.user_id = a.bot_user_id AND m.guild_id = ?
+         WHERE (c.guild_id IS NULL OR c.guild_id = ?) AND u.deleted_at IS NULL
+         ORDER BY c.name, a.name",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .bind(guild_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, application_id, guild, name, description, options, app_name, avatar)| {
+                AvailableCommand {
+                    command: map_command((id, application_id, guild, name, description, options)),
+                    application_name: app_name,
+                    application_icon_url: avatar,
+                }
+            },
+        )
+        .collect())
+}
+
+pub async fn record_install(
+    pool: &SqlitePool,
+    install: &InstallRecord,
+    installed_by: UserId,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO application_installs (guild_id, application_id, role_id, installed_by, installed_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (guild_id, application_id) DO UPDATE SET
+             role_id = excluded.role_id,
+             installed_by = excluded.installed_by,
+             installed_at = excluded.installed_at",
+    )
+    .bind(install.guild_id.as_u64() as i64)
+    .bind(install.application_id.as_u64() as i64)
+    .bind(install.role_id.map(|role_id| role_id.as_u64() as i64))
+    .bind(installed_by.as_u64() as i64)
+    .bind(install.installed_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn install(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    application_id: ApplicationId,
+) -> sqlx::Result<Option<InstallRecord>> {
+    let row = sqlx::query_as::<_, (Option<i64>, i64)>(
+        "SELECT role_id, installed_at FROM application_installs
+         WHERE guild_id = ? AND application_id = ?",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .bind(application_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(role_id, installed_at)| InstallRecord {
+        guild_id,
+        application_id,
+        role_id: role_id.map(snowflake),
+        installed_at,
+    }))
+}
+
+pub async fn forget_install(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    application_id: ApplicationId,
+) -> sqlx::Result<Option<RoleId>> {
+    let role: Option<Option<i64>> = sqlx::query_scalar(
+        "DELETE FROM application_installs WHERE guild_id = ? AND application_id = ?
+         RETURNING role_id",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .bind(application_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(role.flatten().map(snowflake))
+}
+
+pub async fn guild_applications(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+) -> sqlx::Result<Vec<(ApplicationRecord, Option<RoleId>)>> {
+    let rows = sqlx::query_as::<
+        _,
+        (
+            i64,
+            i64,
+            String,
+            String,
+            Option<String>,
+            i64,
+            i64,
+            i64,
+            Option<i64>,
+        ),
+    >(&format!(
+        "SELECT {APPLICATION_COLUMNS}, i.role_id
+         FROM applications a
+         JOIN guild_members m ON m.user_id = a.bot_user_id AND m.guild_id = ?
+         LEFT JOIN application_installs i ON i.application_id = a.id AND i.guild_id = m.guild_id
+         ORDER BY a.name"
+    ))
+    .bind(guild_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(
+                id,
+                owner_id,
+                name,
+                description,
+                icon_hash,
+                bot_user_id,
+                intents,
+                created_at,
+                role_id,
+            )| {
+                (
+                    map_application((
+                        id,
+                        owner_id,
+                        name,
+                        description,
+                        icon_hash,
+                        bot_user_id,
+                        intents,
+                        created_at,
+                    )),
+                    role_id.map(snowflake),
+                )
+            },
+        )
+        .collect())
+}
+
+pub async fn member_guilds(pool: &SqlitePool, bot_user_id: UserId) -> sqlx::Result<Vec<GuildId>> {
+    let rows: Vec<i64> = sqlx::query_scalar(
+        "SELECT guild_id FROM guild_members WHERE user_id = ? ORDER BY guild_id",
+    )
+    .bind(bot_user_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(snowflake).collect())
+}

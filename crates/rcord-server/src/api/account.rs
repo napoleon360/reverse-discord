@@ -142,6 +142,7 @@ pub async fn delete_account(
     };
     voice_state::leave(&state, user.id);
     announce_revocation(&state, user.id);
+    super::applications::remove_owned(&state, user.id).await;
     if let Some(anonymous) = users::find_by_id(&state.db.pool, user.id).await? {
         let payload = GatewayEvent::payload(&anonymous);
         for guild_id in &deleted.guild_ids {
@@ -195,7 +196,7 @@ pub async fn instance_info(State(state): State<AppState>) -> AppResult<Json<Inst
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum UserMedia {
+pub(super) enum UserMedia {
     Avatar,
     Banner,
 }
@@ -209,7 +210,7 @@ impl UserMedia {
     }
 }
 
-async fn replace_media(
+pub(super) async fn replace_media(
     state: &AppState,
     user_id: UserId,
     media: UserMedia,
@@ -239,7 +240,7 @@ async fn replace_media(
     Ok(updated)
 }
 
-async fn upload_media(
+pub(super) async fn upload_media(
     state: &AppState,
     user_id: UserId,
     media: UserMedia,

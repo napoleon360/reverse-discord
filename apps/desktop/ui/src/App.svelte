@@ -93,6 +93,7 @@
   let sort = $state<SearchSort>("relevance");
   let channelDraft = $state<ChannelDraft | null>(null);
   let inviteOpen = $state(false);
+  let botInvite = $state(window.location.pathname.startsWith("/bot-invite/"));
   let mobile = $state(window.matchMedia(MOBILE_QUERY).matches);
   let navOpen = $state(false);
   let membersOpen = $state(false);
@@ -876,6 +877,12 @@
     <ImageLightbox />
   {:catch}
     {@render loadFailure(closeLightbox)}
+  {/await}
+{/if}
+
+{#if botInvite && !signedOut}
+  {#await import("./components/BotInvite.svelte") then loaded}
+    <loaded.default onclose={() => (botInvite = false)} />
   {/await}
 {/if}
 

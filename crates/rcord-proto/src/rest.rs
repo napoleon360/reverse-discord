@@ -63,6 +63,8 @@ pub struct User {
     pub bio: Option<String>,
     #[serde(default)]
     pub custom_status: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bot: bool,
 }
 
 impl User {
@@ -75,6 +77,7 @@ impl User {
             banner_url: None,
             bio: None,
             custom_status: None,
+            bot: false,
         }
     }
 }
@@ -287,6 +290,18 @@ pub struct CreateMessageRequest {
     pub silent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ttl_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<crate::interaction::RichEmbed>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<crate::interaction::ActionRow>,
+    #[serde(skip)]
+    pub interaction: Option<crate::interaction::MessageInteraction>,
+}
+
+impl CreateMessageRequest {
+    pub fn carries_app_parts(&self) -> bool {
+        !self.embeds.is_empty() || !self.components.is_empty()
+    }
 }
 
 pub fn strip_silent_prefix(content: &str) -> Option<&str> {
@@ -365,6 +380,10 @@ pub struct Message {
     pub expires_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automod: Option<Box<crate::automod::AutomodAlert>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub author_bot: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<Box<crate::interaction::AppMessage>>,
 }
 
 impl Message {
@@ -395,6 +414,8 @@ impl Message {
             silent: false,
             expires_at: None,
             automod: None,
+            author_bot: false,
+            app: None,
         }
     }
 }

@@ -1,5 +1,7 @@
 pub mod account;
 pub mod admin;
+pub mod app_media;
+pub mod applications;
 pub mod audit;
 pub mod auth;
 pub mod automod;
@@ -16,6 +18,7 @@ pub mod friends;
 pub mod guild_events;
 pub mod guilds;
 pub mod inbox;
+pub mod interactions;
 pub mod invites;
 mod mentions;
 pub mod messages;
@@ -38,6 +41,7 @@ pub mod uploads;
 pub mod users;
 pub mod voice;
 pub mod watch;
+pub mod webhooks;
 pub mod whiteboard;
 
 use crate::state::AppState;

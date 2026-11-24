@@ -1,0 +1,130 @@
+import type { Id, User } from "./api";
+
+export type EmbedField = { name: string; value: string; inline?: boolean };
+
+export type RichEmbed = {
+  title?: string;
+  description?: string;
+  url?: string;
+  color?: number;
+  fields?: EmbedField[];
+  footer?: { text: string };
+  thumbnail?: { url: string };
+};
+
+export type ButtonStyle = "primary" | "secondary" | "success" | "danger" | "link";
+
+export type ButtonComponent = {
+  type: "button";
+  style: ButtonStyle;
+  label?: string;
+  emoji?: string;
+  custom_id?: string;
+  url?: string;
+  disabled?: boolean;
+};
+
+export type SelectChoice = { label: string; value: string; description?: string; default?: boolean };
+
+export type SelectComponent = {
+  type: "select";
+  custom_id: string;
+  placeholder?: string;
+  options: SelectChoice[];
+  min_values?: number;
+  max_values?: number;
+  disabled?: boolean;
+};
+
+export type AppComponent = ButtonComponent | SelectComponent;
+
+export type ActionRow = { components: AppComponent[] };
+
+export type MessageInteraction = { id: Id; name: string; user_id: Id };
+
+export type AppMessage = {
+  application_id?: Id;
+  webhook_id?: Id;
+  author_name?: string;
+  author_avatar_url?: string;
+  embeds?: RichEmbed[];
+  components?: ActionRow[];
+  interaction?: MessageInteraction;
+  ephemeral?: boolean;
+};
+
+export type CommandOptionType = "string" | "integer" | "boolean" | "user" | "channel";
+
+export type CommandOption = {
+  name: string;
+  description: string;
+  type: CommandOptionType;
+  required?: boolean;
+};
+
+export type ApplicationCommand = {
+  id: Id;
+  application_id: Id;
+  guild_id?: Id | null;
+  name: string;
+  description: string;
+  options?: CommandOption[];
+};
+
+export type AvailableCommand = ApplicationCommand & {
+  application_name: string;
+  application_icon_url?: string | null;
+};
+
+export type Application = {
+  id: Id;
+  owner_id: Id;
+  name: string;
+  description: string;
+  icon_url?: string | null;
+  bot: User;
+  intents: number;
+  created_at: number;
+  command_count?: number;
+  guild_count?: number;
+};
+
+export type CreatedApplication = { application: Application; token: string };
+
+export type InstallableGuild = { id: Id; name: string; icon_url?: string | null; installed?: boolean };
+
+export type InstallPreview = {
+  id: Id;
+  name: string;
+  description: string;
+  icon_url?: string | null;
+  bot: User;
+  guilds: InstallableGuild[];
+};
+
+export type ApplicationInstall = {
+  guild_id: Id;
+  application_id: Id;
+  role_id?: Id | null;
+  permissions: number;
+  installed: boolean;
+  bot: User;
+  name: string;
+  icon_url?: string | null;
+};
+
+export type Webhook = {
+  id: Id;
+  guild_id: Id;
+  channel_id: Id;
+  name: string;
+  avatar_url?: string | null;
+  created_by?: Id | null;
+  created_at: number;
+  token?: string;
+  url?: string;
+};
+
+export type OptionValue = { name: string; value: string | number | boolean };
+
+export type InteractionAccepted = { id: Id; application_id: Id; deadline_ms: number };

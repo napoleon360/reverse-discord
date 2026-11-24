@@ -78,6 +78,8 @@
       channel === null ? Promise.resolve(false) : postPoll({ kind: "channel", channelId: channel.id }, draft)}
     ontyping={notifyTyping}
     onedit={() => editLastMessage("channel")}
+    commandGuild={channel?.guild_id ?? null}
+    commandChannel={channel?.id ?? null}
   />
   {#if channel !== null && slowmode > 0 && allowed}
     {#await import("./SlowmodeNotice.svelte") then loaded}

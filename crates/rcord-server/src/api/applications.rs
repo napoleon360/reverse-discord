@@ -1,0 +1,652 @@
+use super::account::{self, announce_revocation, UserMedia};
+use super::audit::Audit;
+use super::guilds::{announce_arrival, announce_departure, announce_membership, require_member};
+use super::roles::{announce_member_state, create_application_role, drop_application_role};
+use crate::auth::{generate_token, AuthUser, Caller};
+use crate::error::{AppError, AppResult};
+use crate::gateway::dispatcher::GatewayEvent;
+use crate::state::AppState;
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use rcord_db::repos::applications::{
+    self, ApplicationRecord, CommandReplacement, InstallRecord, NewApplication,
+};
+use rcord_db::repos::{channels, guilds, moderation, sessions, users};
+use rcord_proto::application::{
+    bot_username, command_problem, valid_application_name, Application, ApplicationCommand,
+    ApplicationInstall, AvailableCommand, BotTokenReset, CommandScope, CommandSpec,
+    CommandsUpdateEvent, CreateApplicationRequest, CreatedApplication, InstallPreview,
+    InstallRequest, InstallableGuild, Intents, UpdateApplicationRequest, UpdateIntentsRequest,
+    APPLICATION_COMMANDS_UPDATE, APPLICATION_DESCRIPTION_MAX_CHARS, APPLICATION_LIMIT,
+    APPLICATION_LIMIT_CODE, BOT_PEER_REFUSED, BOT_PEER_REFUSED_CODE, COMMAND_LIMIT,
+    COMMAND_LIMIT_CODE, MAX_APPLICATIONS_PER_USER, MAX_COMMANDS_PER_APPLICATION,
+};
+use rcord_proto::ids::{ApplicationId, CommandId, GuildId, UserId};
+use rcord_proto::moderation::AuditActionType;
+use rcord_proto::rest::User;
+use rcord_proto::{Permissions, ProtoError};
+use std::time::Duration;
+
+const CHANGE_LIMIT: u32 = 30;
+const CHANGE_WINDOW: Duration = Duration::from_secs(60);
+const INSTALL_LIMIT: u32 = 10;
+const INSTALL_WINDOW: Duration = Duration::from_secs(60);
+const NAME_RULE: &str = "application names hold 2 to 32 printable characters";
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/applications", get(list).post(create))
+        .route(
+            "/applications/{application_id}",
+            get(show).patch(update).delete(remove),
+        )
+        .route(
+            "/applications/{application_id}/avatar",
+            post(upload_avatar)
+                .delete(remove_avatar)
+                .layer(DefaultBodyLimit::max(
+                    super::profile_media::ProfileImage::Avatar.body_limit(),
+                )),
+        )
+        .route(
+            "/applications/{application_id}/bot/reset-token",
+            post(reset_token),
+        )
+        .route(
+            "/applications/{application_id}/intents",
+            put(set_intents).patch(set_intents),
+        )
+        .route(
+            "/applications/{application_id}/commands",
+            get(list_commands).put(replace_commands),
+        )
+        .route(
+            "/applications/{application_id}/install",
+            get(install_preview).post(install),
+        )
+        .route("/guilds/{guild_id}/commands", get(guild_commands))
+        .route("/guilds/{guild_id}/applications", get(guild_applications))
+}
+
+pub fn bot_peer_refused() -> AppError {
+    AppError::Proto(ProtoError::new(BOT_PEER_REFUSED_CODE, BOT_PEER_REFUSED))
+}
+
+fn now() -> i64 {
+    i64::try_from(AppState::now_secs()).unwrap_or(i64::MAX)
+}
+
+fn throttle_changes(state: &AppState, user_id: UserId) -> AppResult<()> {
+    state.throttle(
+        &format!("application-change:{user_id}"),
+        CHANGE_LIMIT,
+        CHANGE_WINDOW,
+    )
+}
+
+fn validated_description(raw: &str) -> AppResult<String> {
+    let description = raw.trim();
+    if description.chars().count() > APPLICATION_DESCRIPTION_MAX_CHARS {
+        return Err(AppError::BadRequest(format!(
+            "descriptions hold at most {APPLICATION_DESCRIPTION_MAX_CHARS} characters"
+        )));
+    }
+    Ok(description.to_string())
+}
+
+async fn bot_user(state: &AppState, record: &ApplicationRecord) -> AppResult<User> {
+    users::find_by_id(&state.db.pool, record.bot_user_id)
+        .await?
+        .ok_or(AppError::NotFound)
+}
+
+async fn present(state: &AppState, record: &ApplicationRecord) -> AppResult<Application> {
+    let pool = &state.db.pool;
+    let bot = bot_user(state, record).await?;
+    Ok(Application {
+        id: record.id,
+        owner_id: record.owner_id,
+        name: record.name.clone(),
+        description: record.description.clone(),
+        icon_url: bot.avatar_url.clone(),
+        bot,
+        intents: record.intents,
+        created_at: record.created_at,
+        command_count: u32::try_from(applications::command_count(pool, record.id).await?)
+            .unwrap_or(u32::MAX),
+        guild_count: u32::try_from(applications::guild_count(pool, record.bot_user_id).await?)
+            .unwrap_or(u32::MAX),
+    })
+}
+
+async fn owned(
+    state: &AppState,
+    application_id: u64,
+    owner: UserId,
+) -> AppResult<ApplicationRecord> {
+    applications::get(&state.db.pool, ApplicationId::from_u64(application_id))
+        .await?
+        .filter(|record| record.owner_id == owner)
+        .ok_or(AppError::NotFound)
+}
+
+async fn commanding(
+    state: &AppState,
+    application_id: u64,
+    caller: Caller,
+) -> AppResult<ApplicationRecord> {
+    let record = applications::get(&state.db.pool, ApplicationId::from_u64(application_id))
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let allowed = match caller.application_id {
+        Some(own) => own == record.id,
+        None => record.owner_id == caller.id,
+    };
+    if allowed {
+        Ok(record)
+    } else {
+        Err(AppError::NotFound)
+    }
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<Vec<Application>>> {
+    let records = applications::list_for_owner(&state.db.pool, user.id).await?;
+    let mut listed = Vec::with_capacity(records.len());
+    for record in &records {
+        listed.push(present(&state, record).await?);
+    }
+    Ok(Json(listed))
+}
+
+pub async fn create(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<CreateApplicationRequest>,
+) -> AppResult<Json<CreatedApplication>> {
+    throttle_changes(&state, user.id)?;
+    let name =
+        valid_application_name(&body.name).ok_or_else(|| AppError::BadRequest(NAME_RULE.into()))?;
+    let description = validated_description(&body.description)?;
+    let owned = applications::count_for_owner(&state.db.pool, user.id).await?;
+    if usize::try_from(owned).unwrap_or(usize::MAX) >= MAX_APPLICATIONS_PER_USER {
+        return Err(AppError::Proto(ProtoError::new(
+            APPLICATION_LIMIT_CODE,
+            APPLICATION_LIMIT,
+        )));
+    }
+    let id: ApplicationId = state.next_id().await;
+    let bot_user_id: UserId = state.next_id().await;
+    let token = generate_token();
+    let token_hash = sessions::token_hash(&token);
+    let mut username = bot_username(&name, bot_user_id.as_u64());
+    if users::find_by_username(&state.db.pool, &username)
+        .await?
+        .is_some()
+    {
+        username = format!("bot~{bot_user_id}");
+    }
+    applications::create(
+        &state.db.pool,
+        &NewApplication {
+            id,
+            owner_id: user.id,
+            name: &name,
+            description: &description,
+            bot_user_id,
+            bot_username: &username,
+            token_hash: &token_hash,
+            intents: Intents::default(),
+            created_at: now(),
+        },
+    )
+    .await?;
+    let record = applications::get(&state.db.pool, id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(Json(CreatedApplication {
+        application: present(&state, &record).await?,
+        token,
+    }))
+}
+
+pub async fn show(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(application_id): Path<u64>,
+) -> AppResult<Json<Application>> {
+    let record = owned(&state, application_id, user.id).await?;
+    Ok(Json(present(&state, &record).await?))
+}
+
+pub async fn update(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(application_id): Path<u64>,
+    Json(body): Json<UpdateApplicationRequest>,
+) -> AppResult<Json<Application>> {
+    if body.is_empty() {
+        return Err(AppError::BadRequest(
+            "name or description is required".into(),
+        ));
+    }
+    let record = owned(&state, application_id, user.id).await?;
+    throttle_changes(&state, user.id)?;
+    let name = match body.name.as_deref() {
+        Some(raw) => Some(
+            valid_application_name(raw).ok_or_else(|| AppError::BadRequest(NAME_RULE.into()))?,
+        ),
+        None => None,
+    };
+    let description = body
+        .description
+        .as_deref()
+        .map(validated_description)
+        .transpose()?;
+    applications::update_profile(
+        &state.db.pool,
+        record.id,
+        name.as_deref(),
+        description.as_deref(),
+    )
+    .await?;
+    let refreshed = applications::get(&state.db.pool, record.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(Json(present(&state, &refreshed).await?))
+}
+
+async fn retire(state: &AppState, record: &ApplicationRecord) -> AppResult<()> {
+    let Some(removal) = applications::delete(&state.db.pool, record.id, now()).await? else {
+        return Ok(());
+    };
+    for (guild_id, role_id) in &removal.roles {
+        let _ = state.events.send(GatewayEvent::guild(
+            *guild_id,
+            rcord_proto::gateway::GUILD_ROLE_DELETE,
+            GatewayEvent::payload(&rcord_proto::gateway::GuildRoleDeleteEvent {
+                guild_id: *guild_id,
+                role_id: *role_id,
+            }),
+        ));
+    }
+    for guild_id in &removal.guilds {
+        announce_departure(state, *guild_id, removal.bot_user_id);
+    }
+    state.bots.forget(record.id);
+    announce_revocation(state, removal.bot_user_id);
+    Ok(())
+}
+
+pub async fn remove(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(application_id): Path<u64>,
+) -> AppResult<&'static str> {
+    let record = owned(&state, application_id, user.id).await?;
+    throttle_changes(&state, user.id)?;
+    retire(&state, &record).await?;
+    Ok("ok")
+}
+
+pub async fn remove_owned(state: &AppState, owner: UserId) {
+    let records = match applications::list_for_owner(&state.db.pool, owner).await {
+        Ok(records) => records,
+        Err(error) => {
+            tracing::warn!(%error, "applications of a deleted account could not be listed");
+            return;
+        }
+    };
+    for record in &records {
+        if let Err(error) = retire(state, record).await {
+            tracing::warn!(%error, application = %record.id, "application of a deleted account could not be removed");
+        }
+    }
+}
+
+pub async fn upload_avatar(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(application_id): Path<u64>,
+    mut multipart: Multipart,
+) -> AppResult<Json<Application>> {
+    let record = owned(&state, application_id, user.id).await?;
+    let bot = account::upload_media(
+        &state,
+        record.bot_user_id,
+        UserMedia::Avatar,
+        &mut multipart,
+    )
+    .await?;
+    applications::set_icon(&state.db.pool, record.id, bot.avatar_url.as_deref()).await?;
+    Ok(Json(present(&state, &record).await?))
+}
+
+pub async fn remove_avatar(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(application_id): Path<u64>,
+) -> AppResult<Json<Application>> {
+    let record = owned(&state, application_id, user.id).await?;
+    throttle_changes(&state, user.id)?;
+    account::replace_media(&state, record.bot_user_id, UserMedia::Avatar, None).await?;
+    applications::set_icon(&state.db.pool, record.id, None).await?;
+    Ok(Json(present(&state, &record).await?))
+}
+
+pub async fn reset_token(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(application_id): Path<u64>,
+) -> AppResult<Json<BotTokenReset>> {
+    let record = owned(&state, application_id, user.id).await?;
+    throttle_changes(&state, user.id)?;
+    let token = generate_token();
+    applications::replace_token(&state.db.pool, record.id, &sessions::token_hash(&token)).await?;
+    announce_revocation(&state, record.bot_user_id);
+    Ok(Json(BotTokenReset {
+        application_id: record.id,
+        token,
+    }))
+}
+
+pub async fn set_intents(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(application_id): Path<u64>,
+    Json(body): Json<UpdateIntentsRequest>,
+) -> AppResult<Json<Application>> {
+    let record = owned(&state, application_id, user.id).await?;
+    throttle_changes(&state, user.id)?;
+    applications::set_intents(&state.db.pool, record.id, body.intents).await?;
+    state.bots.set_intents(record.id, body.intents);
+    let refreshed = applications::get(&state.db.pool, record.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(Json(present(&state, &refreshed).await?))
+}
+
+pub async fn list_commands(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(application_id): Path<u64>,
+    Query(scope): Query<CommandScope>,
+) -> AppResult<Json<Vec<ApplicationCommand>>> {
+    let record = commanding(&state, application_id, caller).await?;
+    Ok(Json(
+        applications::commands(&state.db.pool, record.id, scope.guild_id).await?,
+    ))
+}
+
+fn checked_specs(specs: &[CommandSpec]) -> AppResult<()> {
+    if specs.len() > MAX_COMMANDS_PER_APPLICATION {
+        return Err(AppError::Proto(ProtoError::new(
+            COMMAND_LIMIT_CODE,
+            COMMAND_LIMIT,
+        )));
+    }
+    for (index, spec) in specs.iter().enumerate() {
+        if let Some(problem) = command_problem(spec) {
+            return Err(AppError::BadRequest(problem));
+        }
+        if specs[..index]
+            .iter()
+            .any(|earlier| earlier.name == spec.name)
+        {
+            return Err(AppError::BadRequest(format!(
+                "command {} appears twice",
+                spec.name
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn announce_commands(state: &AppState, guild_ids: &[GuildId], application_id: ApplicationId) {
+    for guild_id in guild_ids {
+        let _ = state.events.send(GatewayEvent::guild(
+            *guild_id,
+            APPLICATION_COMMANDS_UPDATE,
+            GatewayEvent::payload(&CommandsUpdateEvent {
+                guild_id: *guild_id,
+                application_id,
+            }),
+        ));
+    }
+}
+
+pub async fn replace_commands(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(application_id): Path<u64>,
+    Query(scope): Query<CommandScope>,
+    Json(specs): Json<Vec<CommandSpec>>,
+) -> AppResult<Json<Vec<ApplicationCommand>>> {
+    let record = commanding(&state, application_id, caller).await?;
+    if !caller.is_bot() {
+        throttle_changes(&state, caller.id)?;
+    }
+    checked_specs(&specs)?;
+    let pool = &state.db.pool;
+    if let Some(guild_id) = scope.guild_id {
+        if !guilds::is_member(pool, guild_id, record.bot_user_id).await? {
+            return Err(AppError::NotFound);
+        }
+    }
+    let current = applications::commands(pool, record.id, scope.guild_id).await?;
+    let mut numbered: Vec<(CommandId, CommandSpec)> = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let kept = current
+            .iter()
+            .find(|known| known.name == spec.name && known.guild_id == scope.guild_id)
+            .map(|known| known.id);
+        let id = match kept {
+            Some(id) => id,
+            None => state.next_id().await,
+        };
+        let spec = CommandSpec {
+            description: spec.description.trim().to_string(),
+            ..spec
+        };
+        numbered.push((id, spec));
+    }
+    let replaced = applications::replace_commands(
+        pool,
+        record.id,
+        scope.guild_id,
+        &numbered,
+        MAX_COMMANDS_PER_APPLICATION,
+    )
+    .await?;
+    if replaced == CommandReplacement::TooMany {
+        return Err(AppError::Proto(ProtoError::new(
+            COMMAND_LIMIT_CODE,
+            COMMAND_LIMIT,
+        )));
+    }
+    let touched = match scope.guild_id {
+        Some(guild_id) => vec![guild_id],
+        None => applications::member_guilds(pool, record.bot_user_id).await?,
+    };
+    announce_commands(&state, &touched, record.id);
+    let listed = applications::commands(pool, record.id, None).await?;
+    Ok(Json(
+        listed
+            .into_iter()
+            .filter(|command| command.guild_id == scope.guild_id)
+            .collect(),
+    ))
+}
+
+pub async fn guild_commands(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+) -> AppResult<Json<Vec<AvailableCommand>>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_member(&state, guild_id, user.id).await?;
+    Ok(Json(
+        applications::guild_commands(&state.db.pool, guild_id).await?,
+    ))
+}
+
+async fn describe_install(
+    state: &AppState,
+    record: &ApplicationRecord,
+    guild_id: GuildId,
+    role_id: Option<rcord_proto::ids::RoleId>,
+) -> AppResult<ApplicationInstall> {
+    let permissions = match role_id {
+        Some(role_id) => rcord_db::repos::roles::get(&state.db.pool, guild_id, role_id)
+            .await?
+            .map(|role| role.permissions)
+            .unwrap_or_else(Permissions::empty),
+        None => Permissions::empty(),
+    };
+    let bot = bot_user(state, record).await?;
+    Ok(ApplicationInstall {
+        guild_id,
+        application_id: record.id,
+        role_id,
+        permissions,
+        installed: true,
+        name: record.name.clone(),
+        icon_url: bot.avatar_url.clone(),
+        bot,
+    })
+}
+
+pub async fn guild_applications(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+) -> AppResult<Json<Vec<ApplicationInstall>>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    super::guilds::require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
+    let installed = applications::guild_applications(&state.db.pool, guild_id).await?;
+    let mut listed = Vec::with_capacity(installed.len());
+    for (record, role_id) in &installed {
+        listed.push(describe_install(&state, record, guild_id, *role_id).await?);
+    }
+    Ok(Json(listed))
+}
+
+async fn installable(state: &AppState, application_id: u64) -> AppResult<ApplicationRecord> {
+    applications::get(&state.db.pool, ApplicationId::from_u64(application_id))
+        .await?
+        .ok_or(AppError::NotFound)
+}
+
+pub async fn install_preview(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(application_id): Path<u64>,
+) -> AppResult<Json<InstallPreview>> {
+    let record = installable(&state, application_id).await?;
+    let pool = &state.db.pool;
+    let bot = bot_user(&state, &record).await?;
+    let mut choices = Vec::new();
+    for guild in guilds::list_for_user(pool, user.id).await? {
+        let granted = guilds::member_permissions(pool, guild.id, user.id).await?;
+        if !granted.grants(Permissions::MANAGE_GUILD) {
+            continue;
+        }
+        choices.push(InstallableGuild {
+            installed: guilds::is_member(pool, guild.id, record.bot_user_id).await?,
+            id: guild.id,
+            name: guild.name,
+            icon_url: guild.icon_url,
+        });
+    }
+    Ok(Json(InstallPreview {
+        id: record.id,
+        name: record.name.clone(),
+        description: record.description.clone(),
+        icon_url: bot.avatar_url.clone(),
+        bot,
+        guilds: choices,
+    }))
+}
+
+pub async fn install(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(application_id): Path<u64>,
+    Json(body): Json<InstallRequest>,
+) -> AppResult<Json<ApplicationInstall>> {
+    state.throttle(
+        &format!("application-install:{}", user.id),
+        INSTALL_LIMIT,
+        INSTALL_WINDOW,
+    )?;
+    let record = installable(&state, application_id).await?;
+    let pool = &state.db.pool;
+    let guild_id = body.guild_id;
+    super::guilds::require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
+    if moderation::is_banned(pool, guild_id, record.bot_user_id).await? {
+        return Err(AppError::Forbidden);
+    }
+    if guilds::is_member(pool, guild_id, record.bot_user_id).await? {
+        let role_id = applications::install(pool, guild_id, record.id)
+            .await?
+            .and_then(|install| install.role_id);
+        return Ok(Json(
+            describe_install(&state, &record, guild_id, role_id).await?,
+        ));
+    }
+    let guild = guilds::get(pool, guild_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let role =
+        create_application_role(&state, guild_id, user.id, &record.name, body.permissions).await?;
+    guilds::add_member(pool, guild_id, record.bot_user_id).await?;
+    rcord_db::repos::roles::assign(pool, guild_id, record.bot_user_id, role.id).await?;
+    applications::record_install(
+        pool,
+        &InstallRecord {
+            guild_id,
+            application_id: record.id,
+            role_id: Some(role.id),
+            installed_at: now(),
+        },
+        user.id,
+    )
+    .await?;
+    let listed = channels::list_guild(pool, guild_id).await?;
+    announce_membership(&state, record.bot_user_id, &guild, listed).await?;
+    let bot = bot_user(&state, &record).await?;
+    announce_arrival(&state, guild_id, bot);
+    announce_member_state(&state, guild_id, record.bot_user_id).await?;
+    Audit::new(guild_id, user.id, AuditActionType::BotAdd)
+        .target(record.bot_user_id)
+        .changes(serde_json::json!({
+            "application_id": record.id,
+            "role_id": role.id,
+            "permissions": role.permissions,
+        }))
+        .record(&state)
+        .await;
+    Ok(Json(
+        describe_install(&state, &record, guild_id, Some(role.id)).await?,
+    ))
+}
+
+pub async fn after_departure(state: &AppState, guild_id: GuildId, user_id: UserId) {
+    let record = match applications::by_bot_user(&state.db.pool, user_id).await {
+        Ok(Some(record)) => record,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::warn!(%error, "departed application could not be looked up");
+            return;
+        }
+    };
+    match applications::forget_install(&state.db.pool, guild_id, record.id).await {
+        Ok(Some(role_id)) => drop_application_role(state, guild_id, role_id).await,
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "application install could not be forgotten"),
+    }
+    announce_commands(state, &[guild_id], record.id);
+}

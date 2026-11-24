@@ -1,5 +1,6 @@
 import { DESKTOP } from "./platform";
 import { normalizeServerAddress, sameServer, serverAddressIssue, socketAddress } from "./serverAddress";
+import type { AppMessage } from "./appTypes";
 import type { CustomStatus } from "./richPresence";
 
 export { serverAddressIssue };
@@ -14,6 +15,7 @@ export type User = {
   banner_url?: string | null;
   bio?: string | null;
   custom_status?: string | null;
+  bot?: boolean;
 };
 
 export type ProfilePatch = {
@@ -319,6 +321,8 @@ export type Message = {
   silent?: boolean;
   expires_at?: number;
   automod?: AutomodAlert;
+  author_bot?: boolean;
+  app?: AppMessage;
 };
 
 export type SendOptions = { silent?: boolean; ttlSecs?: number | null };
@@ -535,7 +539,10 @@ export type AuditActionType =
   | "forum_tag_create"
   | "forum_tag_update"
   | "forum_tag_delete"
-  | "forum_post_update";
+  | "forum_post_update"
+  | "bot_add"
+  | "webhook_create"
+  | "webhook_delete";
 
 export type AuditLogEntry = {
   id: Id;

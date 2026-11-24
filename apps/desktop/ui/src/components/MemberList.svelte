@@ -118,6 +118,9 @@
                 >
                   {profile?.nick ?? displayName(member)}
                 </span>
+                {#if member.bot === true}
+                  <span class="ui-badge" data-testid={`member-bot-${member.id}`}>BOT</span>
+                {/if}
                 {#if role}
                   <span class="role" style:--role-color={roleColor(role.color) ?? undefined} title={`Rôle : ${role.name}`}>
                     <span class="role-pip" aria-hidden="true"></span>

@@ -7,6 +7,16 @@ use sqlx::SqlitePool;
 
 pub const MUTUAL_FRIENDS_MAX: i64 = 100;
 
+pub(crate) type UserColumns = (
+    i64,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
 pub(crate) type UserRow = (
     i64,
     String,
@@ -15,6 +25,7 @@ pub(crate) type UserRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    i64,
 );
 
 type CredentialRow = (
@@ -28,7 +39,7 @@ type CredentialRow = (
     Option<String>,
 );
 
-pub(crate) fn map_user(row: UserRow) -> User {
+pub(crate) fn map_columns(row: UserColumns) -> User {
     let (id, username, display_name, avatar_url, banner_url, bio, custom_status) = row;
     User {
         id: UserId::from_u64(id as u64),
@@ -38,6 +49,23 @@ pub(crate) fn map_user(row: UserRow) -> User {
         banner_url,
         bio,
         custom_status,
+        bot: false,
+    }
+}
+
+pub(crate) fn map_user(row: UserRow) -> User {
+    let (id, username, display_name, avatar_url, banner_url, bio, custom_status, is_bot) = row;
+    User {
+        bot: is_bot != 0,
+        ..map_columns((
+            id,
+            username,
+            display_name,
+            avatar_url,
+            banner_url,
+            bio,
+            custom_status,
+        ))
     }
 }
 
@@ -70,7 +98,7 @@ pub async fn find_by_username(
 
     Ok(row.map(
         |(id, username, hash, display_name, avatar_url, banner_url, bio, custom_status)| {
-            let user = map_user((
+            let user = map_columns((
                 id,
                 username,
                 display_name,
@@ -86,7 +114,7 @@ pub async fn find_by_username(
 
 pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> sqlx::Result<Option<User>> {
     let row = sqlx::query_as::<_, UserRow>(
-        "SELECT id, username, display_name, avatar_path, banner_path, bio, custom_status
+        "SELECT id, username, display_name, avatar_path, banner_path, bio, custom_status, is_bot
          FROM users WHERE id = ?",
     )
     .bind(id.as_u64() as i64)
@@ -230,7 +258,7 @@ pub async fn update_profile(
              custom_status_text = CASE WHEN ?9 THEN ?10 ELSE custom_status_text END,
              custom_status_expires_at = CASE WHEN ?9 THEN NULL ELSE custom_status_expires_at END
          WHERE id = ?11
-         RETURNING id, username, display_name, avatar_path, banner_path, bio, custom_status",
+         RETURNING id, username, display_name, avatar_path, banner_path, bio, custom_status, is_bot",
     )
     .bind(update.display_name.is_some())
     .bind(update.display_name.clone().flatten())
@@ -304,7 +332,7 @@ pub async fn mutual_friends(
     target: UserId,
 ) -> sqlx::Result<Vec<User>> {
     let rows = sqlx::query_as::<_, UserRow>(
-        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status
+        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot
          FROM relationships mine
          JOIN relationships theirs
            ON theirs.target_id = mine.target_id AND theirs.user_id = ? AND theirs.kind = 'friend'
@@ -353,7 +381,7 @@ pub async fn authored_channels(
 
 pub async fn created_within(pool: &SqlitePool, seconds: i64) -> sqlx::Result<i64> {
     let (count,) = sqlx::query_as::<_, (i64,)>(
-        "SELECT COUNT(*) FROM users WHERE created_at > datetime('now', ?)",
+        "SELECT COUNT(*) FROM users WHERE is_bot = 0 AND created_at > datetime('now', ?)",
     )
     .bind(format!("-{} seconds", seconds.max(0)))
     .fetch_one(pool)

@@ -204,6 +204,9 @@ pub async fn login(
             AppError::Unauthorized
         });
     };
+    if rcord_db::repos::applications::is_bot(pool, user.id).await? {
+        return Err(AppError::Unauthorized);
+    }
     super::security::require_second_factor(&state, user.id, body.totp_code.as_deref()).await?;
     let usable = instance::account(pool, user.id)
         .await?

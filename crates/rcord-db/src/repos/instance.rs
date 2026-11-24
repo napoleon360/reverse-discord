@@ -1,6 +1,6 @@
 use super::attachments::flatten_names;
 use super::begin_immediate;
-use super::users::map_user;
+use super::users::map_columns;
 use rcord_proto::admin::{
     AdminGuild, AdminUser, AdminUserPatch, InstanceInvite, InstanceSettings, PrivacyNotice,
     RegistrationMode,
@@ -130,7 +130,7 @@ fn map_admin_user(row: AdminUserRow) -> AdminUser {
         created_at,
     ) = row;
     AdminUser {
-        user: map_user((id, username, display_name, avatar, banner, bio, status)),
+        user: map_columns((id, username, display_name, avatar, banner, bio, status)),
         is_instance_admin: is_admin != 0,
         is_disabled: is_disabled != 0,
         deleted: deleted_at.is_some(),
@@ -558,7 +558,7 @@ pub async fn admin_guilds(pool: &SqlitePool) -> sqlx::Result<Vec<AdminGuild>> {
                 messages,
             )| {
                 let owner = username.map(|username| {
-                    map_user((
+                    map_columns((
                         owner_id,
                         username,
                         display_name,

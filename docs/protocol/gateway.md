@@ -45,6 +45,9 @@ Limites : une trame ou un message de plus de 64 Kio ferme la connexion ; `RCORD_
 | Session en retard sur le flux d’événements du serveur | `Reconnect` (opcode 7), puis fermeture avec le code `4010` | rouvrir une connexion et envoyer `Resume` ; il est refusé par `Invalid Session`, le client refait `Identify` et recharge son état |
 | Session reprise par une autre connexion | `Reconnect`, puis fermeture avec le code `4010` | rien de plus : l’autre connexion a pris le relais |
 | Jeton refusé | `Invalid Session` (`d: false`), puis fermeture | se reconnecter par `POST /auth/login` |
+| Robot : trop de trames (J31) | fermeture `4008` | ralentir ; 120 trames par minute et par session |
+| Robot : `Identify` trop rapprochés (J31) | fermeture `4013`, raison `reconnecting too fast, retry_after=<s>` | attendre le délai indiqué avant de se reconnecter |
+| Robot : déjà deux sessions ouvertes (J31) | fermeture `4014` | fermer une session avant d’en ouvrir une autre |
 
 Le flux d’événements du serveur est un tampon partagé de `RCORD_GATEWAY_EVENT_BUFFER` événements (1024 par défaut). Une session qui prend plus de retard que cela a perdu des événements : le serveur la détruit au lieu de continuer avec un trou, ce qui force le rechargement complet décrit plus haut. Aucun événement n’est donc perdu en silence. `GET /metrics` compte ces cas dans `gateway_sessions_lagged_total`, et les fermetures pour silence dans `gateway_heartbeat_timeouts_total`.
 
@@ -106,6 +109,17 @@ L’opcode 14 porte `{ "channel_id", "op", "seq"? }` ; `op` est un objet à `kin
 - `cursor` (`x`, `y`) : relayé, jamais gardé.
 
 Le serveur valide chaque opération, l’applique au tableau en mémoire et la relaie en `WHITEBOARD_OP` aux autres participants. Débit par utilisateur : 240 opérations de dessin par 10 secondes et 120 curseurs par 10 secondes ; un curseur de trop est perdu sans réponse, une opération de dessin de trop est refusée par `WHITEBOARD_REJECTED` (`rate_limited`). L’interface groupe les points d’un trait toutes les 50 ms et n’envoie qu’un curseur par 100 ms.
+
+
+## Robots et intents (J31)
+
+- `Identify` d’un robot : `{ "token": "Bot <jeton>", "intents"?: <masque> }`. Intents effectifs : ceux de l’application (`PUT /applications/{id}/intents`) ∩ ceux demandés (tous si absent), relus à chaque événement. `READY` porte `user.bot: true` et `application: { id, intents }` (intents effectifs).
+- Intents : `GUILDS` (`1 << 0` : `GUILD_CREATE`, `GUILD_UPDATE`, `GUILD_DELETE`, rôles, salons, permissions de salon, épingles, fils, forums, emojis), `GUILD_MEMBERS` (`1 << 1` : `GUILD_MEMBER_*`, `GUILD_BAN_*`), `GUILD_VOICE_STATES` (`1 << 7` : `VOICE_STATE_UPDATE`), `GUILD_MESSAGES` (`1 << 9` : `MESSAGE_*`, `TYPING_START`, `POLL_VOTE_UPDATE`), `GUILD_REACTIONS` (`1 << 10` : `REACTION_*`), `DIRECT_MESSAGES` (`1 << 12` : `DM_*`), `MESSAGE_CONTENT` (`1 << 15`). Défaut d’une nouvelle application : 513.
+- Liste blanche : `READY`, `RESUMED`, `INTERACTION_CREATE` passent toujours ; tout autre événement n’est envoyé que si son intent est accordé, et un événement non classé ne l’est jamais (présence, réglages, amis, rappels, appels, voix, tableau blanc, `APPLICATION_COMMANDS_UPDATE` exclus). Sans `MESSAGE_CONTENT`, `content`, `attachments`, `embeds` et `app.embeds` de `MESSAGE_CREATE`/`MESSAGE_UPDATE` (et `DM_MESSAGE_*`) sont vidés, sauf message écrit par le robot ou qui le mentionne. Le filtrage précède la mise en file : un `Resume` ne rejoue que ce qui avait été admis.
+- Protections : deux sessions au plus par robot (fermeture `4014`) ; 120 trames entrantes par minute et par session (fermeture `4008`) ; trois `Identify` par 30 secondes, puis attente doublée à chaque excès (1, 2, 4… jusqu’à 300 s), fermeture `4013` avec `retry_after=<s>` dans la raison, remise à zéro après une session tenue 60 secondes. Les opcodes 4, 12, 13 et 14 sont ignorés pour un robot. La réinitialisation du jeton émet `SESSIONS_REVOKED` : les sessions du robot reçoivent `Invalid Session`.
+- `INTERACTION_CREATE` (au robot seulement) : `id`, `token`, `application_id`, `guild_id`, `channel_id`, `user` (déclencheur), `data` (`{ type: "command", command_id, name, options: [{ name, type, value }] }` ou `{ type: "component", custom_id, component_type: "button" | "select", values }`), `message` (message cliqué, pour un composant).
+- `APPLICATION_COMMANDS_UPDATE` (guilde, jamais aux robots) : `{ guild_id, application_id }`, après un `PUT` des commandes ou le départ d’un robot ; l’interface relit `GET /guilds/{id}/commands`.
+- `MESSAGE_CREATE` et `MESSAGE_UPDATE` portent `author_bot` et `app` (embeds riches, composants, interaction, webhook, `ephemeral`) ; un message éphémère n’arrive qu’au déclencheur.
 
 ## Événements dispatch
 

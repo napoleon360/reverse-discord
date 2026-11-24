@@ -18,10 +18,11 @@ const REQUEST_BURST: f64 = 120.0;
 const REQUEST_REFILL_PER_SEC: f64 = 20.0;
 const EXEMPT_PATHS: [&str; 1] = ["/health"];
 const API_PREFIX: &str = "/api/v1/";
-const PUBLIC_MEDIA_PREFIXES: [&str; 3] = [
+const PUBLIC_MEDIA_PREFIXES: [&str; 4] = [
     "/api/v1/avatars/",
     "/api/v1/emojis/",
     rcord_proto::embed::EMBED_THUMB_ROUTE,
+    crate::api::app_media::APP_MEDIA_ROUTE,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -257,6 +258,9 @@ pub fn tier_of(method: &Method, path: &str) -> Option<Tier> {
         ["auth", "login"] | ["auth", "totp", _] => Some(LOGIN_TIER),
         ["auth", "register"] => Some(REGISTER_TIER),
         ["channels", _, "messages"] | ["dms", _, "messages"] => Some(SEND_TIER),
+        ["webhooks", _, _] | ["interactions"] | ["interactions", _, _, "callback"] => {
+            Some(SEND_TIER)
+        }
         ["uploads"] | ["users", "@me", "avatar" | "banner"] => Some(UPLOAD_TIER),
         ["guilds", _, "icon" | "banner" | "emojis"] => Some(UPLOAD_TIER),
         ["guilds", _, "members", "@me", "avatar"] => Some(UPLOAD_TIER),

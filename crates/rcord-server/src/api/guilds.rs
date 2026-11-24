@@ -1,6 +1,6 @@
 use super::audit::Audit;
 use super::users::removal_only;
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::{presence, voice_state};
@@ -106,7 +106,7 @@ pub(super) fn announce_update(state: &AppState, guild: &Guild) {
     ));
 }
 
-pub async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<Guild>>> {
+pub async fn list(State(state): State<AppState>, user: Caller) -> AppResult<Json<Vec<Guild>>> {
     Ok(Json(guilds::list_for_user(&state.db.pool, user.id).await?))
 }
 
@@ -214,7 +214,7 @@ pub(super) fn announce_arrival(state: &AppState, guild_id: GuildId, user: User) 
 
 pub async fn get(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(guild_id): Path<u64>,
 ) -> AppResult<Json<Guild>> {
     let guild_id = GuildId::from_u64(guild_id);
@@ -318,6 +318,9 @@ pub async fn transfer(
             "user_id must name another member of the guild".into(),
         ));
     }
+    if rcord_db::repos::applications::is_bot(&state.db.pool, body.user_id).await? {
+        return Err(super::applications::bot_peer_refused());
+    }
     throttle_changes(&state, user.id)?;
     let transferred = guilds::transfer_ownership(&state.db.pool, guild.id, user.id, body.user_id)
         .await?
@@ -329,7 +332,7 @@ pub async fn transfer(
 
 pub async fn leave(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(guild_id): Path<u64>,
 ) -> AppResult<&'static str> {
     let guild_id = GuildId::from_u64(guild_id);
@@ -347,12 +350,13 @@ pub async fn leave(
         return Err(AppError::NotFound);
     }
     announce_departure(&state, guild_id, user.id);
+    super::applications::after_departure(&state, guild_id, user.id).await;
     Ok("ok")
 }
 
 pub async fn members(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(guild_id): Path<u64>,
 ) -> AppResult<Json<Vec<User>>> {
     let guild_id = GuildId::from_u64(guild_id);

@@ -190,6 +190,7 @@ pub async fn kick(
         return Err(AppError::NotFound);
     }
     announce_departure(&state, guild_id, target);
+    super::applications::after_departure(&state, guild_id, target).await;
     Audit::new(guild_id, actor.id, AuditActionType::MemberKick)
         .target(target)
         .reason(reason)
@@ -235,6 +236,7 @@ pub async fn ban(
     .ok_or(AppError::NotFound)?;
     if member && guilds::remove_member(&state.db.pool, guild_id, target).await? {
         announce_departure(&state, guild_id, target);
+        super::applications::after_departure(&state, guild_id, target).await;
     }
     let purged = messages::purge_author(
         &state.db.pool,

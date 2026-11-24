@@ -37,6 +37,9 @@ pub const VOICE_WHISPER_UPDATE: &str = "VOICE_WHISPER_UPDATE";
 
 pub const CLOSE_HEARTBEAT_TIMEOUT: u16 = 4009;
 pub const CLOSE_SESSION_LAGGED: u16 = 4010;
+pub const CLOSE_RATE_LIMITED: u16 = 4008;
+pub const CLOSE_RECONNECT_BACKOFF: u16 = 4013;
+pub const CLOSE_TOO_MANY_SESSIONS: u16 = 4014;
 pub const HEARTBEAT_TOLERANCE: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +134,8 @@ pub struct Identify {
     pub token: String,
     #[serde(default)]
     pub compress: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intents: Option<crate::application::Intents>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -223,6 +228,14 @@ pub struct ReadyEvent {
     pub reminders: Vec<Reminder>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_channel_id: Option<ChannelId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application: Option<ReadyApplication>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadyApplication {
+    pub id: crate::ids::ApplicationId,
+    pub intents: crate::application::Intents,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -336,6 +349,8 @@ pub struct ReadyUser {
     pub custom_status: Option<CustomStatus>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub activities: Vec<UserActivity>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bot: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -367,6 +382,10 @@ pub struct MessageCreate {
     pub expires_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automod: Option<Box<crate::automod::AutomodAlert>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub author_bot: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<Box<crate::interaction::AppMessage>>,
 }
 
 impl MessageCreate {
@@ -388,6 +407,8 @@ impl MessageCreate {
             silent: message.silent,
             expires_at: message.expires_at,
             automod: message.automod.clone(),
+            author_bot: message.author_bot,
+            app: message.app.clone(),
         }
     }
 
@@ -413,6 +434,8 @@ impl MessageCreate {
             silent: self.silent,
             expires_at: self.expires_at,
             automod: self.automod,
+            author_bot: self.author_bot,
+            app: self.app,
         }
     }
 }
@@ -435,6 +458,8 @@ pub struct MessageUpdate {
     pub embeds: Vec<Embed>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub embeds_suppressed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<Box<crate::interaction::AppMessage>>,
 }
 
 impl MessageUpdate {
@@ -450,6 +475,7 @@ impl MessageUpdate {
             edited: message.edited,
             embeds: message.embeds.clone(),
             embeds_suppressed: message.embeds_suppressed,
+            app: message.app.clone(),
         }
     }
 }

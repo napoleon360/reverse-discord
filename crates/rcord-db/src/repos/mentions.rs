@@ -1,5 +1,5 @@
 use super::id_list;
-use super::users::{map_user, UserRow};
+use super::users::{map_columns, map_user, UserRow};
 use rcord_proto::ids::{GuildId, MessageId, RoleId, UserId};
 use rcord_proto::rest::{Message, User};
 use rcord_proto::social::DmMessage;
@@ -19,7 +19,7 @@ type MentionRow = (
 
 fn map_mention(row: MentionRow) -> (MessageId, User) {
     let (message_id, id, username, display_name, avatar, banner, bio, custom_status) = row;
-    let user = map_user((
+    let user = map_columns((
         id,
         username,
         display_name,
@@ -103,7 +103,7 @@ pub async fn members_named(
     }
     let listed = serde_json::to_string(names).unwrap_or_else(|_| "[]".to_string());
     let rows = sqlx::query_as::<_, UserRow>(
-        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status
+        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot
          FROM guild_members m
          JOIN users u ON u.id = m.user_id
          WHERE m.guild_id = ?
@@ -126,7 +126,7 @@ pub async fn members_among(
         return Ok(Vec::new());
     }
     let rows = sqlx::query_as::<_, UserRow>(
-        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status
+        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot
          FROM guild_members m
          JOIN users u ON u.id = m.user_id
          WHERE m.guild_id = ? AND u.id IN (SELECT value FROM json_each(?))

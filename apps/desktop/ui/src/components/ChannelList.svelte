@@ -38,7 +38,6 @@
   } from "../lib/store";
   import { joinVoiceChannel, voiceJoining } from "../lib/voiceDock";
   import Icon from "./Icon.svelte";
-  import VoiceParticipants from "./VoiceParticipants.svelte";
   import RcordSelect from "./RcordSelect.svelte";
 
   type Props = {
@@ -885,7 +884,11 @@
                 {#if refusedVoiceId === channel.id}
                   <p class="notice" role="status">{SILENCED_NOTICE}</p>
                 {/if}
-                <VoiceParticipants channelId={channel.id} />
+                {#if Object.values($app.voiceStates).some((entry) => entry.channelId === channel.id)}
+                  {#await import("./VoiceParticipants.svelte") then loaded}
+                    <loaded.default channelId={channel.id} />
+                  {/await}
+                {/if}
               {/if}
             </li>
             {/if}

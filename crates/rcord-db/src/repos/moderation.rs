@@ -1,5 +1,5 @@
 use super::begin_immediate;
-use super::users::{map_user, UserRow};
+use super::users::{map_columns, map_user, UserRow};
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, Snowflake, UserId};
 use rcord_proto::moderation::{
     AuditActionType, AuditLogEntry, AuditLogQuery, GuildBan, MemberTimeout, Report, ReportStatus,
@@ -75,7 +75,7 @@ fn map_ban(row: BanRow) -> GuildBan {
     ) = row;
     GuildBan {
         guild_id: snowflake(guild_id),
-        user: map_user((id, username, display_name, avatar, banner, bio, status)),
+        user: map_columns((id, username, display_name, avatar, banner, bio, status)),
         moderator_id: moderator_id.map(snowflake),
         reason,
         created_at,
@@ -308,7 +308,7 @@ pub async fn users_named(pool: &SqlitePool, ids: &[Snowflake]) -> sqlx::Result<V
         return Ok(Vec::new());
     }
     let rows = sqlx::query_as::<_, UserRow>(
-        "SELECT id, username, display_name, avatar_path, banner_path, bio, custom_status
+        "SELECT id, username, display_name, avatar_path, banner_path, bio, custom_status, is_bot
          FROM users WHERE id IN (SELECT value FROM json_each(?))
          ORDER BY id",
     )

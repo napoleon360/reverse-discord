@@ -252,6 +252,7 @@ async fn one_client(
                             d: Some(serde_json::to_value(Identify {
                                 token: token.to_string(),
                                 compress: false,
+                                intents: None,
                             })?),
                             s: None,
                             t: None,

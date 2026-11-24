@@ -1805,6 +1805,7 @@ function readUser(entry: unknown): User | null {
     banner_url: text(payload.banner_url),
     bio: text(payload.bio),
     custom_status: text(payload.custom_status),
+    ...(payload.bot === true ? { bot: true } : {}),
   };
 }
 
@@ -1974,6 +1975,8 @@ function readMessage(payload: Record<string, unknown>): Message | null {
     thread: (record(payload.thread) as ThreadInfo | null) ?? undefined,
     silent: payload.silent === true,
     expires_at: typeof payload.expires_at === "number" ? payload.expires_at : undefined,
+    author_bot: payload.author_bot === true || undefined,
+    app: (record(payload.app) as Message["app"] | null) ?? undefined,
   };
 }
 
@@ -4320,6 +4323,14 @@ function applyMessageCreate(payload: Record<string, unknown>): void {
   }
   const guildId = text(payload.guild_id);
   const channelId = message.channel_id;
+  if (message.app?.ephemeral === true) {
+    app.update((state) =>
+      state.activeChannelId === channelId && !state.messages.some((known) => known.id === message.id)
+        ? { ...state, messages: [...state.messages, message] }
+        : state,
+    );
+    return;
+  }
   const before = get(app);
   const mine = message.author_id === before.user?.id;
   const active = before.activeChannelId === channelId;
@@ -4395,7 +4406,7 @@ function applyMessageCreate(payload: Record<string, unknown>): void {
     return;
   }
   const state = get(app);
-  const author = displayName(findUser(state, message.author_id), message.author_id);
+  const author = message.app?.author_name ?? displayName(findUser(state, message.author_id), message.author_id);
   const channel =
     state.channels.find((entry) => entry.id === channelId) ??
     state.channelIndex.find((entry) => entry.id === channelId);
@@ -4434,6 +4445,7 @@ function applyMessageUpdate(payload: Record<string, unknown>): void {
           ? payload.mention_everyone
           : message.mention_everyone,
       ...embedChanges(payload),
+      app: (record(payload.app) as Message["app"] | null) ?? message.app,
     })),
   );
 }

@@ -1,4 +1,4 @@
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence::{self, Viewer};
@@ -81,7 +81,7 @@ fn validated_profile(body: UpdateProfileRequest) -> AppResult<UpdateProfileReque
     })
 }
 
-pub async fn me(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<User>> {
+pub async fn me(State(state): State<AppState>, user: Caller) -> AppResult<Json<User>> {
     let user = users::find_by_id(&state.db.pool, user.id)
         .await?
         .ok_or(AppError::NotFound)?;

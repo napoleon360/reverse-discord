@@ -124,6 +124,10 @@ impl EmbedService {
         }
     }
 
+    pub fn unfurler(&self) -> &Unfurler {
+        &self.unfurler
+    }
+
     pub fn queued(&self) -> usize {
         self.queued.load(Ordering::SeqCst)
     }

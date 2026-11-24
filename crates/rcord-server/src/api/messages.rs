@@ -1,3 +1,4 @@
+use super::app_media;
 use super::audit::Audit;
 use super::automod;
 use super::embeds::{self, EmbedTarget, LinkRef};
@@ -7,7 +8,7 @@ use super::moderation::require_not_timed_out;
 use super::polls::validated_poll;
 use super::roles::{channel_access, ChannelAccess};
 use super::uploads::present_grouped;
-use crate::auth::AuthUser;
+use crate::auth::Caller;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
@@ -19,8 +20,8 @@ use rcord_common::time::{unix_now_ms, unix_now_secs};
 use rcord_db::repos::channels::SlowmodeClaim;
 use rcord_db::repos::messages::NewMessage;
 use rcord_db::repos::{
-    attachments, automod as automod_alerts, channels, mentions as mention_rows, messages, polls,
-    reactions, threads,
+    applications, attachments, automod as automod_alerts, channels, mentions as mention_rows,
+    message_apps, messages, polls, reactions, threads,
 };
 use rcord_proto::forum::FORUM_DIRECT_MESSAGE;
 use rcord_proto::gateway::{
@@ -28,13 +29,16 @@ use rcord_proto::gateway::{
     MESSAGE_UPDATE, TYPING_START,
 };
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, ThreadId, UserId};
+use rcord_proto::interaction::{
+    components_problem, embeds_problem, AppMessage, APP_ONLY, APP_ONLY_CODE,
+};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{
     ephemeral_expiry, is_ephemeral_ttl, strip_silent_prefix, AroundMessagesQuery, Channel,
     ChannelType, CreateMessageRequest, EditMessageRequest, HistoryWindow, Message,
     MAX_ATTACHMENTS_PER_MESSAGE,
 };
-use rcord_proto::Permissions;
+use rcord_proto::{Permissions, ProtoError};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -175,6 +179,7 @@ async fn hydrate_links(
     polls::attach(pool, listed, viewer).await?;
     threads::attach(pool, listed).await?;
     automod_alerts::attach(pool, listed).await?;
+    message_apps::attach(pool, listed).await?;
     let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
     let channel_ids: Vec<ChannelId> = listed.iter().map(|message| message.channel_id).collect();
     let guilds = channels::guilds_of(pool, &channel_ids).await?;
@@ -234,7 +239,7 @@ pub(super) async fn announce_embeds(
 
 pub async fn list(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(channel_id): Path<u64>,
     Query(query): Query<AroundMessagesQuery>,
 ) -> AppResult<Json<Vec<Message>>> {
@@ -254,7 +259,7 @@ pub async fn list(
 
 pub async fn create(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(channel_id): Path<u64>,
     Json(body): Json<CreateMessageRequest>,
 ) -> AppResult<Json<Message>> {
@@ -276,6 +281,7 @@ pub(super) async fn post(
 ) -> AppResult<Message> {
     access.require(Permissions::SEND_MESSAGES)?;
     require_not_timed_out(state, access.channel.guild_id, user_id).await?;
+    let app = app_parts(state, user_id, &body).await?;
     let attachment_ids = validated_attachments(&body.attachment_ids)?;
     if !attachment_ids.is_empty() {
         access.require(Permissions::ATTACH_FILES)?;
@@ -287,7 +293,9 @@ pub(super) async fn post(
     let sending = delivery(&body.content, body.silent, body.ttl_secs, now_secs())?;
     let content = validated_content(
         &canonical_content(state, user_id, &sending.content).await?,
-        attachment_ids.len() + usize::from(poll.is_some()),
+        attachment_ids.len()
+            + usize::from(poll.is_some())
+            + usize::from(carries_parts(app.as_ref())),
     )?;
     let ChannelAccess { channel, granted } = access;
     if let Some(reply_to) = body.reply_to {
@@ -307,7 +315,7 @@ pub(super) async fn post(
             channel: &channel,
             author: user_id,
             granted,
-            content: screened.unwrap_or(&content),
+            content: &screened_text(screened.unwrap_or(&content), app.as_ref()),
             mentions: found.users.len()
                 + found.role_ids.len()
                 + usize::from(found.mention_everyone()),
@@ -318,6 +326,7 @@ pub(super) async fn post(
         Some(_) => Vec::new(),
         None => mentions::notified(state, &channel, user_id, &found).await?,
     };
+    let author_bot = app.is_some() || applications::is_bot(&state.db.pool, user_id).await?;
     let mut msg = Message {
         reply_to: body.reply_to,
         mention_everyone: found.mention_everyone(),
@@ -327,6 +336,8 @@ pub(super) async fn post(
         thread_id,
         silent: sending.silent,
         expires_at: sending.expires_at,
+        author_bot,
+        app: app.clone().map(Box::new),
         ..Message::plain(state.next_id().await, channel.id, user_id, found.content)
     };
     let draft = NewMessage {
@@ -343,6 +354,9 @@ pub(super) async fn post(
     }
     if !created? {
         return Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into()));
+    }
+    if let Some(app) = &app {
+        message_apps::insert(&state.db.pool, msg.id, app).await?;
     }
     let stored = attachments::for_messages(&state.db.pool, &[msg.id]).await?;
     msg.attachments = present_grouped(state, stored, |_| UrlScope::Guild(channel.guild_id))
@@ -368,9 +382,170 @@ pub(super) async fn post(
     Ok(msg)
 }
 
+fn carries_parts(app: Option<&AppMessage>) -> bool {
+    app.is_some_and(|app| !app.embeds.is_empty() || !app.components.is_empty())
+}
+
+fn screened_text(content: &str, app: Option<&AppMessage>) -> String {
+    let mut text = content.to_string();
+    for embed in app.map(|app| app.embeds.as_slice()).unwrap_or_default() {
+        let parts = [
+            embed.title.as_deref(),
+            embed.description.as_deref(),
+            embed.footer.as_ref().map(|footer| footer.text.as_str()),
+        ];
+        let fields = embed
+            .fields
+            .iter()
+            .flat_map(|field| [field.name.as_str(), field.value.as_str()]);
+        for part in parts.into_iter().flatten().chain(fields) {
+            text.push('\n');
+            text.push_str(part);
+        }
+    }
+    text
+}
+
+fn app_only() -> AppError {
+    AppError::Proto(ProtoError::new(APP_ONLY_CODE, APP_ONLY))
+}
+
+pub(super) async fn app_parts(
+    state: &AppState,
+    author: UserId,
+    body: &CreateMessageRequest,
+) -> AppResult<Option<AppMessage>> {
+    if !body.carries_app_parts() && body.interaction.is_none() {
+        return Ok(None);
+    }
+    let application = applications::by_bot_user(&state.db.pool, author)
+        .await?
+        .ok_or_else(app_only)?;
+    if let Some(problem) =
+        embeds_problem(&body.embeds).or_else(|| components_problem(&body.components))
+    {
+        return Err(AppError::BadRequest(problem));
+    }
+    let mut embeds = body.embeds.clone();
+    app_media::resolve_embeds(state, &mut embeds).await?;
+    Ok(Some(AppMessage {
+        application_id: Some(application.id),
+        embeds,
+        components: body.components.clone(),
+        interaction: body.interaction.clone(),
+        ..AppMessage::default()
+    }))
+}
+
+pub(super) async fn post_as_webhook(
+    state: &AppState,
+    channel: &Channel,
+    author: UserId,
+    raw: &str,
+    app: AppMessage,
+) -> AppResult<Message> {
+    let content = validated_content(raw, usize::from(carries_parts(Some(&app))))?;
+    let found = mentions::in_channel(state, channel, Permissions::empty(), &content).await?;
+    automod::screen(
+        state,
+        automod::Screening {
+            channel,
+            author,
+            granted: Permissions::empty(),
+            content: &screened_text(&content, Some(&app)),
+            mentions: found.users.len() + found.role_ids.len(),
+        },
+    )
+    .await?;
+    let notified = mentions::notified(state, channel, author, &found).await?;
+    let mut msg = Message {
+        mention_everyone: found.mention_everyone(),
+        mentions: found.users,
+        mention_roles: found.role_ids,
+        author_bot: true,
+        app: Some(Box::new(app.clone())),
+        ..Message::plain(state.next_id().await, channel.id, author, found.content)
+    };
+    let draft = NewMessage {
+        message: &msg,
+        attachment_ids: &[],
+        notified: &notified,
+    };
+    if !messages::create(&state.db.pool, &draft).await? {
+        return Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into()));
+    }
+    message_apps::insert(&state.db.pool, msg.id, &app).await?;
+    let missing = embeds::attach(state, std::slice::from_mut(&mut msg)).await?;
+    announce(
+        state,
+        channel,
+        MESSAGE_CREATE,
+        &MessageCreate::new(channel.guild_id, &msg),
+    );
+    embeds::schedule(
+        state,
+        EmbedTarget::Channel {
+            guild_id: channel.guild_id,
+            channel_id: channel.id,
+            message_id: msg.id,
+        },
+        author,
+        missing,
+    );
+    Ok(msg)
+}
+
+pub(super) async fn revise_from_app(
+    state: &AppState,
+    access: &ChannelAccess,
+    current: Message,
+    raw: &str,
+    app: AppMessage,
+) -> AppResult<Message> {
+    let channel = &access.channel;
+    access.require(Permissions::SEND_MESSAGES)?;
+    require_not_timed_out(state, channel.guild_id, current.author_id).await?;
+    let content = validated_content(raw, usize::from(carries_parts(Some(&app))))?;
+    let found = mentions::in_channel(state, channel, access.granted, &content).await?;
+    automod::screen(
+        state,
+        automod::Screening {
+            channel,
+            author: current.author_id,
+            granted: access.granted,
+            content: &screened_text(&content, Some(&app)),
+            mentions: found.users.len()
+                + found.role_ids.len()
+                + usize::from(found.mention_everyone()),
+        },
+    )
+    .await?;
+    let next = Message {
+        edited: true,
+        mention_everyone: found.mention_everyone(),
+        mentions: found.users,
+        mention_roles: found.role_ids,
+        content: found.content,
+        ..current
+    };
+    messages::edit(&state.db.pool, &next).await?;
+    message_apps::insert(&state.db.pool, next.id, &app).await?;
+    let viewer = next.author_id;
+    let mut edited = vec![next];
+    hydrate(state, &mut edited, viewer).await?;
+    let updated = edited.remove(0);
+    announce(
+        state,
+        channel,
+        MESSAGE_UPDATE,
+        &MessageUpdate::new(channel.guild_id, &updated),
+    );
+    Ok(updated)
+}
+
 pub async fn edit(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path((channel_id, message_id)): Path<(u64, u64)>,
     Json(body): Json<EditMessageRequest>,
 ) -> AppResult<Json<Message>> {
@@ -460,7 +635,7 @@ pub async fn edit(
 
 pub async fn delete(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path((channel_id, message_id)): Path<(u64, u64)>,
 ) -> AppResult<&'static str> {
     let access = channel_access(&state, channel_id, user.id).await?;
@@ -502,7 +677,7 @@ pub async fn delete(
 
 pub async fn typing(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(channel_id): Path<u64>,
 ) -> AppResult<&'static str> {
     let access = channel_access(&state, channel_id, user.id).await?;

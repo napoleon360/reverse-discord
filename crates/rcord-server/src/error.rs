@@ -23,6 +23,8 @@ pub enum AppError {
     MfaInvalid,
     #[error("forbidden")]
     Forbidden,
+    #[error(transparent)]
+    Refused(ProtoError),
     #[error("not found")]
     NotFound,
     #[error("payload too large")]
@@ -65,6 +67,7 @@ impl IntoResponse for AppError {
                 ProtoError::new(MFA_INVALID_CODE, MFA_INVALID),
             ),
             AppError::Forbidden => (StatusCode::FORBIDDEN, ProtoError::forbidden()),
+            AppError::Refused(e) => (StatusCode::FORBIDDEN, e.clone()),
             AppError::VoiceChannelFull => (
                 StatusCode::FORBIDDEN,
                 ProtoError::new(VOICE_CHANNEL_FULL_CODE, VOICE_CHANNEL_FULL),

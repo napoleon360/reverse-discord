@@ -30,8 +30,8 @@
     <legend>Portail Développeur</legend>
     <p class="ui-hint">
       Accès rapide aux points d'entrée de votre serveur rcord. Le protocole est propre à rcord : il est décrit
-      dans le dépôt du projet (docs/protocol : rest-api.md, gateway.md, voice.md). Les applications, robots et
-      webhooks s'y ajouteront avec le Portail Développeur.
+      dans le dépôt du projet (docs/protocol : rest-api.md, gateway.md, voice.md). Créez ci-dessous vos
+      applications, leurs robots et leurs commandes.
     </p>
     <ul class="list">
       {#each endpoints as endpoint (endpoint.label)}
@@ -46,6 +46,16 @@
         </li>
       {/each}
     </ul>
+  </fieldset>
+  <fieldset class="ui-section">
+    <legend>Applications et robots</legend>
+    {#await import("./DeveloperPortal.svelte")}
+      <p class="ui-hint">Chargement du Portail Développeur…</p>
+    {:then loaded}
+      <loaded.default />
+    {:catch}
+      <p class="ui-alert danger" role="alert">Le Portail Développeur n'a pas pu être chargé.</p>
+    {/await}
   </fieldset>
   <fieldset class="ui-section">
     <legend>Outils</legend>

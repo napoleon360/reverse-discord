@@ -1,6 +1,6 @@
 use super::audit::Audit;
 use super::guilds::{require_member, require_permission, validated_name};
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::voice_state;
@@ -203,6 +203,55 @@ fn refuse_everyone(role: &Role, action: &str) -> AppResult<()> {
     }
 }
 
+pub(super) async fn create_application_role(
+    state: &AppState,
+    guild_id: GuildId,
+    installer: UserId,
+    name: &str,
+    requested: Permissions,
+) -> AppResult<Role> {
+    let authority = authority(state, guild_id, installer).await?;
+    let granted = if authority.owner || authority.permissions.contains(Permissions::ADMINISTRATOR) {
+        requested
+    } else {
+        requested & authority.permissions
+    };
+    if roles::count(&state.db.pool, guild_id).await? >= roles::MAX_ROLES_PER_GUILD {
+        return Err(AppError::BadRequest(format!(
+            "a guild cannot have more than {} roles",
+            roles::MAX_ROLES_PER_GUILD
+        )));
+    }
+    let role = Role {
+        id: state.next_id().await,
+        guild_id,
+        name: validated_name(name)?,
+        permissions: granted,
+        position: 1,
+        color: 0,
+        hoist: false,
+        mentionable: false,
+    };
+    authority.authorize(None, &role)?;
+    roles::insert(&state.db.pool, &role).await?;
+    announce_role(state, GUILD_ROLE_CREATE, &role);
+    Ok(role)
+}
+
+pub(super) async fn drop_application_role(state: &AppState, guild_id: GuildId, role_id: RoleId) {
+    match roles::delete(&state.db.pool, guild_id, role_id).await {
+        Ok(true) => {
+            let _ = state.events.send(GatewayEvent::guild(
+                guild_id,
+                GUILD_ROLE_DELETE,
+                GatewayEvent::payload(&GuildRoleDeleteEvent { guild_id, role_id }),
+            ));
+        }
+        Ok(false) => {}
+        Err(error) => tracing::warn!(%error, "application role could not be removed"),
+    }
+}
+
 fn announce_role(state: &AppState, event: &str, role: &Role) {
     let _ = state.events.send(GatewayEvent::guild(
         role.guild_id,
@@ -291,7 +340,7 @@ pub fn routes() -> Router<AppState> {
 
 pub async fn list(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(guild_id): Path<u64>,
 ) -> AppResult<Json<Vec<Role>>> {
     let guild_id = GuildId::from_u64(guild_id);
