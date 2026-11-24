@@ -43,6 +43,10 @@
     bot_add: "Robot ajouté",
     webhook_create: "Webhook créé",
     webhook_delete: "Webhook supprimé",
+    automation_create: "Automatisation créée",
+    automation_update: "Automatisation modifiée",
+    automation_delete: "Automatisation supprimée",
+    automation_run: "Automatisation exécutée",
   };
   const AUDIT_ACTION_TYPES = Object.keys(ACTION_LABELS) as AuditActionType[];
   const CHANGE_LIMIT = 8;

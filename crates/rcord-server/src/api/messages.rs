@@ -379,6 +379,9 @@ pub(super) async fn post(
         user_id,
         missing,
     );
+    if thread_id.is_none() {
+        super::automation_engine::message_posted(state, &channel, &msg);
+    }
     Ok(msg)
 }
 

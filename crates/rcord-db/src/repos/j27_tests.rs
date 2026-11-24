@@ -194,10 +194,10 @@ async fn migration_0026_adds_forums_automod_and_folders_without_touching_history
     let directory = scratch("migration");
     let db = migrated_from_0025(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 30);
+    assert_eq!(crate::pool::latest_migration(), 31);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        30
+        31
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -210,7 +210,7 @@ async fn migration_0026_adds_forums_automod_and_folders_without_touching_history
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0025-to-0030-")),
+            .any(|name| name.starts_with("pre-migration-0025-to-0031-")),
         "{copies:?}"
     );
     for (sql, expected) in [

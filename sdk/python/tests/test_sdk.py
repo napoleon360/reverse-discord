@@ -1,0 +1,262 @@
+import asyncio
+import json
+import unittest
+
+from rcord_bot import (
+    ActionRow,
+    Button,
+    Embed,
+    GatewayConnection,
+    GatewayFatalError,
+    Intents,
+    Opcode,
+    RcordApiError,
+    RestClient,
+    SelectMenu,
+    WebSocket,
+    WebSocketClosed,
+    backoff_delay,
+    close_decision,
+    gateway_url_of,
+    is_cleartext_remote,
+    message_body,
+    normalize_base_url,
+    parse_color,
+    retry_delay,
+    snowflake_time,
+)
+from rcord_bot.websocket import OP_PING, OP_PONG, OP_TEXT, accept_key, apply_mask, encode_frame, read_frame
+
+
+class BuildersTest(unittest.TestCase):
+    def test_embeds_and_buttons_have_the_wire_shape_of_rcord(self) -> None:
+        embed = Embed(title="Pong !", description="12 ms", color="#5865F2").add_field("Essai", "1", inline=True).set_footer("starter")
+        self.assertEqual(
+            embed.to_dict(),
+            {
+                "title": "Pong !",
+                "description": "12 ms",
+                "color": 0x5865F2,
+                "fields": [{"name": "Essai", "value": "1", "inline": True}],
+                "footer": {"text": "starter"},
+            },
+        )
+        row = ActionRow(Button.primary("ping:again", "Relancer"), Button.link("https://example.org", "Docs")).to_dict()
+        self.assertEqual(row["components"][0], {"type": "button", "style": "primary", "label": "Relancer", "custom_id": "ping:again"})
+        self.assertEqual(row["components"][1]["url"], "https://example.org")
+        with self.assertRaises(ValueError):
+            Embed(title="")
+        with self.assertRaises(ValueError):
+            parse_color(0x1000000)
+        with self.assertRaises(ValueError):
+            Button("primary", label="Sans identifiant").to_dict()
+        with self.assertRaises(ValueError):
+            Button.link("http://example.org", "Docs")
+        menu = SelectMenu("couleur").add_option("Vert", "green")
+        with self.assertRaises(ValueError):
+            ActionRow(menu, Button.primary("a", "A")).to_dict()
+        with self.assertRaises(ValueError):
+            ActionRow(*[Button.secondary(f"b{index}", "B") for index in range(6)]).to_dict()
+        body = message_body("salut", [embed], [row])
+        self.assertEqual(body["content"], "salut")
+        self.assertEqual(body["embeds"][0]["title"], "Pong !")
+
+    def test_addresses_snowflakes_and_intents_follow_the_protocol(self) -> None:
+        self.assertEqual(normalize_base_url("https://pi.local/"), "https://pi.local")
+        self.assertEqual(normalize_base_url("http://127.0.0.1:8080/api/v1"), "http://127.0.0.1:8080")
+        with self.assertRaises(ValueError):
+            normalize_base_url("ftp://pi.local")
+        self.assertEqual(gateway_url_of("https://pi.local"), "wss://pi.local/gateway")
+        self.assertEqual(gateway_url_of("http://127.0.0.1:8080/"), "ws://127.0.0.1:8080/gateway")
+        self.assertTrue(is_cleartext_remote("http://192.168.1.20:8080"))
+        self.assertFalse(is_cleartext_remote("http://127.0.0.1:8080"))
+        self.assertFalse(is_cleartext_remote("https://pi.local"))
+        self.assertEqual(snowflake_time(str((5000 << 22) | 7)), 1_767_225_605_000)
+        self.assertEqual(Intents.GUILDS | Intents.GUILD_MESSAGES, 513)
+        self.assertEqual(RestClient("http://h:1", "t").url("/guilds", {"guild_id": "9", "skip": None}), "http://h:1/api/v1/guilds?guild_id=9")
+
+    def test_reconnection_waits_grow_and_fatal_codes_stop(self) -> None:
+        self.assertEqual(backoff_delay(0, rng=lambda: 0.0), 0.5)
+        self.assertEqual(backoff_delay(3, rng=lambda: 1.0), 8.0)
+        self.assertEqual(backoff_delay(20, ceiling=60.0, rng=lambda: 1.0), 60.0)
+        self.assertEqual(close_decision(4014, "").kind, "fatal")
+        self.assertEqual(close_decision(4013, "reconnecting too fast, retry_after=8").wait, 8.0)
+        self.assertEqual(close_decision(4009, "").kind, "resume")
+        self.assertEqual(retry_delay(0, {"retry_after": 7}, None), 7.0)
+        self.assertEqual(retry_delay(0, {"code": 40029}, "3"), 3.0)
+        self.assertEqual(retry_delay(2, {}, None), 2.0)
+        self.assertEqual(retry_delay(0, {}, "999"), 30.0)
+
+
+class FramesTest(unittest.IsolatedAsyncioTestCase):
+    async def test_frames_round_trip_with_masks_and_extended_lengths(self) -> None:
+        for size in (0, 5, 125, 126, 70_000):
+            payload = bytes(index % 251 for index in range(size))
+            reader = asyncio.StreamReader()
+            reader.feed_data(encode_frame(OP_TEXT, payload, b"\x01\x02\x03\x04"))
+            reader.feed_eof()
+            fin, opcode, decoded = await read_frame(reader)
+            self.assertTrue(fin)
+            self.assertEqual(opcode, OP_TEXT)
+            self.assertEqual(decoded, payload)
+        self.assertEqual(apply_mask(apply_mask(b"rcord", b"abcd"), b"abcd"), b"rcord")
+        self.assertEqual(accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+
+    async def test_the_client_handshakes_answers_pings_and_reports_the_close_code(self) -> None:
+        seen: dict[str, object] = {}
+
+        async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            head = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1")
+            key = next(line.split(":", 1)[1].strip() for line in head.split("\r\n") if line.lower().startswith("sec-websocket-key"))
+            seen["path"] = head.split(" ")[1]
+            writer.write(
+                (
+                    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    f"Sec-WebSocket-Accept: {accept_key(key)}\r\n\r\n"
+                ).encode("ascii")
+            )
+            await writer.drain()
+            _, _, hello = await read_frame(reader)
+            seen["hello"] = hello.decode()
+            writer.write(encode_frame(OP_PING, b"beat"))
+            writer.write(encode_frame(OP_TEXT, b'{"op":10}', fin=False))
+            writer.write(encode_frame(0x0, b""))
+            await writer.drain()
+            _, opcode, pong = await read_frame(reader)
+            seen["pong"] = (opcode, pong)
+            writer.write(encode_frame(0x8, (4009).to_bytes(2, "big") + b"silence"))
+            await writer.drain()
+            await asyncio.sleep(0.1)
+            writer.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        async with server:
+            socket = await WebSocket.connect(f"ws://127.0.0.1:{port}/gateway?v=1")
+            await socket.send_text("bonjour")
+            self.assertEqual(json.loads(await socket.recv()), {"op": 10})
+            with self.assertRaises(WebSocketClosed) as closed:
+                await socket.recv()
+            self.assertEqual(closed.exception.code, 4009)
+            self.assertEqual(closed.exception.reason, "silence")
+        self.assertEqual(seen["path"], "/gateway?v=1")
+        self.assertEqual(seen["hello"], "bonjour")
+        self.assertEqual(seen["pong"], (OP_PONG, b"beat"))
+
+
+class FakeSocket:
+    def __init__(self) -> None:
+        self.incoming: asyncio.Queue[object] = asyncio.Queue()
+        self.sent: list[dict] = []
+        self.aborted = False
+
+    def frame(self, value: dict) -> None:
+        self.incoming.put_nowait(json.dumps(value))
+
+    def drop(self, code: int, reason: str = "") -> None:
+        self.incoming.put_nowait(WebSocketClosed(code, reason))
+
+    async def send_text(self, text: str) -> None:
+        self.sent.append(json.loads(text))
+
+    async def recv(self) -> str:
+        item = await self.incoming.get()
+        if isinstance(item, WebSocketClosed):
+            raise item
+        return str(item)
+
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        self.abort()
+
+    def abort(self) -> None:
+        self.aborted = True
+        self.incoming.put_nowait(WebSocketClosed(1006, "aborted"))
+
+
+class GatewayTest(unittest.IsolatedAsyncioTestCase):
+    async def test_the_gateway_identifies_resumes_and_stops_on_fatal_codes(self) -> None:
+        sockets: list[FakeSocket] = []
+        events: list[str] = []
+
+        async def connect(url: str) -> FakeSocket:
+            socket = FakeSocket()
+            sockets.append(socket)
+            return socket
+
+        gateway = GatewayConnection("ws://pi.local/gateway", "secret", 513, lambda event, data: events.append(event), connect=connect, backoff_base=0.001, backoff_ceiling=0.002)
+        running = asyncio.create_task(gateway.run())
+        await asyncio.sleep(0.01)
+        first = sockets[0]
+        first.frame({"op": Opcode.HELLO, "d": {"heartbeat_interval": 60_000}})
+        await asyncio.sleep(0.01)
+        self.assertEqual(first.sent[0], {"op": Opcode.IDENTIFY, "d": {"token": "Bot secret", "intents": 513}})
+        first.frame({"op": 0, "t": "READY", "s": 1, "d": {"session_id": "abc", "user": {"id": "1", "username": "bot"}}})
+        first.frame({"op": 0, "t": "MESSAGE_CREATE", "s": 2, "d": {}})
+        first.drop(4009)
+        await asyncio.sleep(0.05)
+        second = sockets[1]
+        second.frame({"op": Opcode.HELLO, "d": {"heartbeat_interval": 60_000}})
+        await asyncio.sleep(0.01)
+        self.assertEqual(second.sent[0], {"op": Opcode.RESUME, "d": {"token": "Bot secret", "session_id": "abc", "seq": 2}})
+        second.frame({"op": 0, "t": "RESUMED", "s": 3, "d": {}})
+        second.frame({"op": Opcode.HEARTBEAT})
+        await asyncio.sleep(0.01)
+        self.assertEqual(second.sent[1], {"op": Opcode.HEARTBEAT, "d": 3})
+        second.drop(4014)
+        with self.assertRaises(GatewayFatalError):
+            await asyncio.wait_for(running, 1)
+        self.assertEqual(events, ["READY", "MESSAGE_CREATE", "RESUMED"])
+        refused = GatewayConnection("ws://pi.local/gateway", "bad", 513, lambda event, data: None, connect=connect)
+        attempt = asyncio.create_task(refused.run())
+        await asyncio.sleep(0.01)
+        third = sockets[2]
+        third.frame({"op": Opcode.HELLO, "d": {"heartbeat_interval": 60_000}})
+        await asyncio.sleep(0.01)
+        third.frame({"op": Opcode.INVALID_SESSION, "d": False})
+        with self.assertRaises(GatewayFatalError):
+            await asyncio.wait_for(attempt, 1)
+        self.assertTrue(third.aborted)
+
+    async def test_a_refused_upgrade_stops_the_gateway(self) -> None:
+        async def refuse(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(refuse, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        async with server:
+            gateway = GatewayConnection(f"ws://127.0.0.1:{port}/gateway", "secret", 513, lambda event, data: None)
+            with self.assertRaises(GatewayFatalError) as raised:
+                await asyncio.wait_for(gateway.run(), 5)
+        self.assertIn("403", str(raised.exception))
+
+
+class RestTest(unittest.IsolatedAsyncioTestCase):
+    async def test_the_rest_client_retries_a_429_and_raises_api_errors(self) -> None:
+        calls: list[tuple[str, str, dict]] = []
+        answers = [
+            (429, {"content-type": "application/json"}, json.dumps({"code": 40029, "message": "rate limited", "retry_after": 0})),
+            (200, {"content-type": "application/json"}, json.dumps([{"id": "1", "name": "ping"}])),
+            (400, {"content-type": "application/json"}, json.dumps({"code": 40047, "message": "too many commands"})),
+        ]
+
+        def transport(method: str, url: str, data: bytes | None, headers: dict, timeout: float) -> tuple:
+            calls.append((method, url, dict(headers)))
+            return answers.pop(0)
+
+        rest = RestClient("http://pi.local", "secret", transport=transport)
+        listed = await rest.put("/applications/5/commands", [{"name": "ping", "description": "Pong"}])
+        self.assertEqual(listed[0]["name"], "ping")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][2]["Authorization"], "Bot secret")
+        with self.assertRaises(RcordApiError) as raised:
+            await rest.get("/x", auth=False)
+        self.assertEqual(raised.exception.status, 400)
+        self.assertEqual(raised.exception.code, 40047)
+        self.assertNotIn("Authorization", calls[2][2])
+
+
+if __name__ == "__main__":
+    unittest.main()

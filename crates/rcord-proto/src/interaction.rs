@@ -1,6 +1,7 @@
 use crate::embed::is_false;
 use crate::ids::{
-    ApplicationId, ChannelId, CommandId, GuildId, InteractionId, MessageId, UserId, WebhookId,
+    ApplicationId, AutomationId, ChannelId, CommandId, GuildId, InteractionId, MessageId, UserId,
+    WebhookId,
 };
 use crate::rest::{Message, User};
 use serde::{Deserialize, Serialize};
@@ -202,6 +203,8 @@ pub struct AppMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webhook_id: Option<WebhookId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation_id: Option<AutomationId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_avatar_url: Option<String>,
@@ -244,6 +247,10 @@ pub struct InteractionAccepted {
     pub id: InteractionId,
     pub application_id: ApplicationId,
     pub deadline_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation_id: Option<AutomationId>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub completed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

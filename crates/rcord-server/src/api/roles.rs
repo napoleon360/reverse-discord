@@ -124,6 +124,43 @@ async fn authority(state: &AppState, guild_id: GuildId, user_id: UserId) -> AppR
     })
 }
 
+pub(super) async fn may_delegate_role(
+    state: &AppState,
+    guild_id: GuildId,
+    actor: UserId,
+    role: &Role,
+) -> AppResult<bool> {
+    if role.is_everyone() || role.guild_id != guild_id {
+        return Ok(false);
+    }
+    match authority(state, guild_id, actor).await {
+        Ok(authority) => {
+            Ok(authority.outranks(role.position) && authority.can_grant(role.permissions))
+        }
+        Err(AppError::Forbidden | AppError::NotFound) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) async fn set_member_role(
+    state: &AppState,
+    guild_id: GuildId,
+    member_id: UserId,
+    role_id: RoleId,
+    granted: bool,
+) -> AppResult<bool> {
+    let changed = if granted {
+        roles::assign(&state.db.pool, guild_id, member_id, role_id).await?
+    } else {
+        roles::unassign(&state.db.pool, guild_id, member_id, role_id).await?
+    };
+    if changed {
+        announce_member_state(state, guild_id, member_id).await?;
+        voice_state::reconcile(state, guild_id).await;
+    }
+    Ok(changed)
+}
+
 fn merged_role(
     id: RoleId,
     guild_id: GuildId,

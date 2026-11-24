@@ -1,0 +1,35 @@
+{
+  "name": "rcord-bot",
+  "version": "0.1.0",
+  "description": "Official lightweight SDK for rcord bots: REST, gateway, slash commands, embeds and buttons.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "examples",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "tsc -p tsconfig.json",
+    "test": "node --test tests/unit.test.ts",
+    "test:live": "node --test --test-concurrency=1 tests/live.test.ts",
+    "starter": "node examples/starter-bot.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
+  }
+}

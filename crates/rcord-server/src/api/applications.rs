@@ -488,9 +488,9 @@ pub async fn guild_commands(
 ) -> AppResult<Json<Vec<AvailableCommand>>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_member(&state, guild_id, user.id).await?;
-    Ok(Json(
-        applications::guild_commands(&state.db.pool, guild_id).await?,
-    ))
+    let mut listed = super::automation_engine::slash_commands(&state, guild_id).await?;
+    listed.extend(applications::guild_commands(&state.db.pool, guild_id).await?);
+    Ok(Json(listed))
 }
 
 async fn describe_install(

@@ -4,6 +4,8 @@ pub mod app_media;
 pub mod applications;
 pub mod audit;
 pub mod auth;
+mod automation_engine;
+pub mod automations;
 pub mod automod;
 pub mod bookmarks;
 pub mod channels;

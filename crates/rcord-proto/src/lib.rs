@@ -1,5 +1,6 @@
 pub mod admin;
 pub mod application;
+pub mod automation;
 pub mod automod;
 pub mod bookmark;
 pub mod calls;

@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rcord-bot"
+version = "0.1.0"
+description = "Official lightweight SDK for rcord bots: REST, gateway, slash commands, embeds and buttons."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = []
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Framework :: AsyncIO",
+]
+
+[tool.setuptools]
+packages = ["rcord_bot"]

@@ -129,6 +129,14 @@ pub async fn add(
                 REACTION_ADD,
                 GatewayEvent::payload(&payload),
             ));
+            super::automation_engine::reaction_changed(
+                &state,
+                &access.channel,
+                message.id,
+                user.id,
+                &payload.emoji,
+                true,
+            );
         }
         AddOutcome::AlreadyPresent => {}
         AddOutcome::TooManyEmojis => return Err(too_many_emojis()),
@@ -161,6 +169,14 @@ pub async fn remove(
         REACTION_REMOVE,
         GatewayEvent::payload(&payload),
     ));
+    super::automation_engine::reaction_changed(
+        &state,
+        &access.channel,
+        message.id,
+        user.id,
+        &payload.emoji,
+        false,
+    );
     summary(&state, Board::Channel, message.id, user.id).await
 }
 

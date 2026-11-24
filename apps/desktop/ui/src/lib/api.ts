@@ -542,7 +542,11 @@ export type AuditActionType =
   | "forum_post_update"
   | "bot_add"
   | "webhook_create"
-  | "webhook_delete";
+  | "webhook_delete"
+  | "automation_create"
+  | "automation_update"
+  | "automation_delete"
+  | "automation_run";
 
 export type AuditLogEntry = {
   id: Id;

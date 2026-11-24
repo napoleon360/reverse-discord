@@ -55,6 +55,7 @@
   const loadSafety = () => import("./guild/GuildSafety.svelte");
   const loadMembers = () => import("./guild/GuildMembers.svelte");
   const loadIntegrations = () => import("./guild/GuildIntegrations.svelte");
+  const loadAutomations = () => import("./guild/GuildAutomations.svelte");
   const loadExport = () => import("./guild/GuildExport.svelte");
 
   let { onclose, initialSection = "overview" }: Props = $props();
@@ -406,13 +407,19 @@
     {:catch}
       <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
     {/await}
-  {:else if (shown === "integrations" || shown === "automations") && guild}
+  {:else if shown === "integrations" && guild}
     {#await loadIntegrations()}
       <p class="ui-hint">Chargement…</p>
     {:then loaded}
-      {#key shown}
-        <loaded.default guildId={guild.id} part={shown === "automations" ? "automations" : "integrations"} />
-      {/key}
+      <loaded.default guildId={guild.id} />
+    {:catch}
+      <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
+    {/await}
+  {:else if shown === "automations" && guild}
+    {#await loadAutomations()}
+      <p class="ui-hint">Chargement des automatisations…</p>
+    {:then loaded}
+      <loaded.default guildId={guild.id} />
     {:catch}
       <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
     {/await}

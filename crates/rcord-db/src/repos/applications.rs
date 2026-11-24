@@ -487,6 +487,7 @@ pub async fn guild_commands(
                     command: map_command((id, application_id, guild, name, description, options)),
                     application_name: app_name,
                     application_icon_url: avatar,
+                    automation_id: None,
                 }
             },
         )

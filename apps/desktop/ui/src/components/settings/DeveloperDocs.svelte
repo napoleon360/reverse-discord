@@ -1,0 +1,222 @@
+<script lang="ts">
+  import { INTENT_FLAGS } from "../../lib/botKit";
+  import {
+    CLOSE_CODES,
+    COMPONENT_FIELDS,
+    EMBED_FIELDS,
+    GATEWAY_OPCODES,
+    QUICKSTART_STEPS,
+    REST_ROUTES,
+    installCommand,
+    instanceOrigin,
+    quickstart,
+    runCommand,
+  } from "../../lib/devDocs";
+  import type { DocLanguage } from "../../lib/devDocs";
+  import CodeBlock from "../CodeBlock.svelte";
+
+  type Props = { origin: string; gateway: string };
+
+  let { origin, gateway }: Props = $props();
+
+  const LANGUAGES: ReadonlyArray<{ id: DocLanguage; label: string; code: string; shell: string }> = [
+    { id: "ts", label: "TypeScript", code: "ts", shell: "bash" },
+    { id: "python", label: "Python", code: "python", shell: "bash" },
+  ];
+
+  let language = $state<DocLanguage>("ts");
+
+  const chosen = $derived(LANGUAGES.find((entry) => entry.id === language) ?? LANGUAGES[0]);
+  const base = $derived(instanceOrigin(origin));
+  const snippet = $derived(quickstart(language, base));
+</script>
+
+<div class="docs" data-testid="developer-docs">
+  <section class="block">
+    <h3>Créer son premier bot en 5 minutes</h3>
+    <p class="ui-hint">
+      Instance : <code data-testid="docs-instance-url">{base}</code> · API REST <code>{base}/api/v1</code> · gateway
+      <code>{gateway}</code>
+    </p>
+    <ol class="steps">
+      {#each QUICKSTART_STEPS as step, index (index)}
+        <li>{step}</li>
+      {/each}
+    </ol>
+    <div class="languages" role="tablist" aria-label="Langage du SDK">
+      {#each LANGUAGES as entry (entry.id)}
+        <button
+          type="button"
+          role="tab"
+          class="language"
+          class:active={language === entry.id}
+          aria-selected={language === entry.id}
+          data-testid={`docs-lang-${entry.id}`}
+          onclick={() => (language = entry.id)}
+        >
+          {entry.label}
+        </button>
+      {/each}
+    </div>
+    <p class="ui-label">1. Installer le SDK</p>
+    <CodeBlock language={chosen?.shell ?? "bash"} text={installCommand(language)} />
+    <p class="ui-label">2. Le robot complet ({language === "ts" ? "bot.ts" : "bot.py"})</p>
+    <div data-testid="docs-snippet" data-language={language}>
+      <CodeBlock language={chosen?.code ?? "ts"} text={snippet} />
+    </div>
+    <p class="ui-label">3. Le lancer</p>
+    <CodeBlock language="bash" text={runCommand(language, base)} />
+    <p class="ui-hint">
+      L'exemple complet du dépôt (sdk/ts/examples/starter-bot.ts, sdk/python/examples/starter_bot.py) ajoute la latence, un second
+      bouton et la mise à jour du message au clic. Les SDK gèrent seuls le battement, la reprise de session et la reconnexion
+      exponentielle.
+    </p>
+  </section>
+
+  <section class="block">
+    <h3>Intents</h3>
+    <table data-testid="docs-intents">
+      <thead><tr><th>Intent</th><th>Bit</th><th>Valeur</th><th>Événements</th></tr></thead>
+      <tbody>
+        {#each INTENT_FLAGS as flag (flag.key)}
+          <tr>
+            <td><code>{flag.key}</code></td>
+            <td><code>1 &lt;&lt; {Math.log2(flag.bit)}</code></td>
+            <td>{flag.bit}</td>
+            <td>{flag.hint}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+    <p class="ui-hint">Par défaut, une application reçoit 513 (GUILDS + GUILD_MESSAGES). READY, RESUMED et INTERACTION_CREATE arrivent toujours.</p>
+  </section>
+
+  <section class="block">
+    <h3>Routes REST</h3>
+    <p class="ui-hint">En-tête <code>Authorization: Bot &lt;jeton&gt;</code>, corps JSON, identifiants en chaînes décimales. 20 requêtes par 10 secondes et par robot (429 <code>40029</code>).</p>
+    <table data-testid="docs-routes">
+      <thead><tr><th>Méthode</th><th>Route</th><th>Accès</th><th>Rôle</th></tr></thead>
+      <tbody>
+        {#each REST_ROUTES as route (route.method + route.path)}
+          <tr>
+            <td><code>{route.method}</code></td>
+            <td><code>/api/v1{route.path}</code></td>
+            <td>{route.who}</td>
+            <td>{route.summary}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="block">
+    <h3>Gateway</h3>
+    <p class="ui-hint">Trames JSON <code>{"{ op, d, s, t }"}</code> sur <code>{gateway}</code>.</p>
+    <table data-testid="docs-opcodes">
+      <thead><tr><th>Opcode</th><th>Usage</th></tr></thead>
+      <tbody>
+        {#each GATEWAY_OPCODES as row (row.name)}
+          <tr><td><code>{row.name}</code></td><td>{row.detail}</td></tr>
+        {/each}
+      </tbody>
+    </table>
+    <table>
+      <thead><tr><th>Fermeture</th><th>Que faire</th></tr></thead>
+      <tbody>
+        {#each CLOSE_CODES as row (row.name)}
+          <tr><td><code>{row.name}</code></td><td>{row.detail}</td></tr>
+        {/each}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="block">
+    <h3>Embeds</h3>
+    <table data-testid="docs-embeds">
+      <thead><tr><th>Champ</th><th>Règle</th></tr></thead>
+      <tbody>
+        {#each EMBED_FIELDS as row (row.name)}
+          <tr><td><code>{row.name}</code></td><td>{row.detail}</td></tr>
+        {/each}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="block">
+    <h3>Boutons et menus</h3>
+    <table data-testid="docs-components">
+      <thead><tr><th>Élément</th><th>Structure</th></tr></thead>
+      <tbody>
+        {#each COMPONENT_FIELDS as row (row.name)}
+          <tr><td>{row.name}</td><td><code>{row.detail}</code></td></tr>
+        {/each}
+      </tbody>
+    </table>
+  </section>
+</div>
+
+<style>
+  .docs {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    min-width: 0;
+  }
+  .block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  h3 {
+    margin: 0;
+    color: var(--rcord-text-strong);
+    font-size: var(--rcord-font-size-md, 1rem);
+  }
+  .steps {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding-left: 20px;
+    color: var(--rcord-text);
+  }
+  .languages {
+    display: flex;
+    gap: 6px;
+  }
+  .language {
+    padding: 6px 12px;
+    border: 1px solid var(--border-muted);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--rcord-text);
+    cursor: pointer;
+  }
+  .language.active {
+    border-color: var(--rcord-accent, var(--accent));
+    color: var(--rcord-text-strong);
+    font-weight: 600;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--rcord-font-size-sm);
+  }
+  th,
+  td {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border-muted);
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    color: var(--rcord-text-muted);
+    font-weight: 600;
+  }
+  code {
+    color: var(--rcord-text-strong);
+    font-family: var(--rcord-font-mono, monospace);
+    overflow-wrap: anywhere;
+  }
+</style>

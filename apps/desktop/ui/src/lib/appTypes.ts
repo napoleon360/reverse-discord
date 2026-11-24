@@ -45,6 +45,7 @@ export type MessageInteraction = { id: Id; name: string; user_id: Id };
 export type AppMessage = {
   application_id?: Id;
   webhook_id?: Id;
+  automation_id?: Id;
   author_name?: string;
   author_avatar_url?: string;
   embeds?: RichEmbed[];
@@ -74,6 +75,7 @@ export type ApplicationCommand = {
 export type AvailableCommand = ApplicationCommand & {
   application_name: string;
   application_icon_url?: string | null;
+  automation_id?: Id;
 };
 
 export type Application = {
@@ -127,4 +129,10 @@ export type Webhook = {
 
 export type OptionValue = { name: string; value: string | number | boolean };
 
-export type InteractionAccepted = { id: Id; application_id: Id; deadline_ms: number };
+export type InteractionAccepted = {
+  id: Id;
+  application_id: Id;
+  deadline_ms: number;
+  automation_id?: Id;
+  completed?: boolean;
+};

@@ -52,14 +52,16 @@
   const profile = $derived($app.memberProfiles[message.author_id] ?? null);
   const reactionEmojis = $derived(usableEmojis($app.emojis, $app.guilds, $app.activeGuildId));
   $effect(() => {
-    if (author === null && message.app?.webhook_id === undefined) {
+    if (author === null && message.app?.webhook_id === undefined && message.app?.automation_id === undefined) {
       lookupUser(message.author_id);
     }
   });
   const badge = $derived(
     message.app?.webhook_id !== undefined
       ? "WEBHOOK"
-      : message.author_bot === true || author?.bot === true
+      : message.app?.automation_id !== undefined
+        ? "AUTO"
+        : message.author_bot === true || author?.bot === true
         ? "BOT"
         : null,
   );

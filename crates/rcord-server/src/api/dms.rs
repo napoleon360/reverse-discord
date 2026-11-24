@@ -399,6 +399,41 @@ async fn open_group(
     Ok(id)
 }
 
+pub(super) async fn deliver_from_automation(
+    state: &AppState,
+    author: UserId,
+    member: UserId,
+    content: String,
+) -> AppResult<bool> {
+    let pool = &state.db.pool;
+    if friends::blocked_between(pool, author, member).await? {
+        return Ok(false);
+    }
+    let (admitted, _) = preferences::privacy(pool, member).await?;
+    if !admitted.admits(false, true) {
+        return Ok(false);
+    }
+    let new_id = state.next_id().await;
+    let dm_id = dms::open_direct(pool, new_id, author, member).await?;
+    let message = DmMessage::plain(state.next_id().await, dm_id, author, content);
+    let draft = NewDmMessage {
+        message: &message,
+        attachment_ids: &[],
+    };
+    if !dms::create_message(pool, &draft).await? {
+        return Ok(false);
+    }
+    let channel = dms::get(pool, dm_id).await?.ok_or(AppError::NotFound)?;
+    let recipients = recipient_ids(&channel);
+    announce(
+        state,
+        &recipients,
+        DM_MESSAGE_CREATE,
+        &DmMessageCreateEvent { channel, message },
+    );
+    Ok(true)
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/dms", get(list).post(open))
@@ -786,6 +821,13 @@ pub async fn send(
 ) -> AppResult<Json<DmMessage>> {
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
     let channel = recipient_channel(&state, dm_id, user.id).await?;
+    if !channel.is_group {
+        for other in other_recipients(&channel, user.id) {
+            if rcord_db::repos::applications::is_bot(&state.db.pool, other).await? {
+                return Err(super::applications::bot_peer_refused());
+            }
+        }
+    }
     if channel.is_encrypted {
         return send_sealed(&state, user.id, channel, body).await;
     }

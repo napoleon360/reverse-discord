@@ -33,6 +33,9 @@ function failure(error: unknown): string {
     if (error.code === 40045) {
       return "L'application ne voit pas ce salon.";
     }
+    if (error.code === 40053) {
+      return "Cette commande vient d'être utilisée, réessayez dans quelques secondes.";
+    }
     return error.message;
   }
   return "L'interaction n'a pas pu être envoyée.";
@@ -104,6 +107,9 @@ export async function runSlash(guildId: Id, channelId: Id, content: string): Pro
   }
   try {
     const accepted = await runCommand(channelId, command.id, parsed.options);
+    if (accepted.completed === true) {
+      return { kind: "sent" };
+    }
     track({
       id: accepted.id,
       label: command.application_name,
@@ -134,7 +140,7 @@ export async function press(
 }
 
 onDispatch((event, payload) => {
-  if (event === "APPLICATION_COMMANDS_UPDATE") {
+  if (event === "APPLICATION_COMMANDS_UPDATE" || event === "GUILD_AUTOMATIONS_UPDATE") {
     const guildId = typeof payload.guild_id === "string" ? payload.guild_id : null;
     if (guildId !== null) {
       fetchedAt.delete(guildId);

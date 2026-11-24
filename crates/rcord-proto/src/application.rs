@@ -1,4 +1,4 @@
-use crate::ids::{ApplicationId, CommandId, GuildId, RoleId};
+use crate::ids::{ApplicationId, AutomationId, CommandId, GuildId, RoleId};
 use crate::permissions::Permissions;
 use crate::rest::User;
 use bitflags::bitflags;
@@ -145,7 +145,8 @@ pub fn event_gate(event: &str) -> EventGate {
         | "WHITEBOARD_PRESENCE"
         | "WHITEBOARD_REJECTED"
         | "E2EE_KEY_UPDATE"
-        | "APPLICATION_COMMANDS_UPDATE" => EventGate::Never,
+        | "APPLICATION_COMMANDS_UPDATE"
+        | "GUILD_AUTOMATIONS_UPDATE" => EventGate::Never,
         _ => EventGate::Unclassified,
     }
 }
@@ -340,6 +341,8 @@ pub struct AvailableCommand {
     pub application_name: String,
     #[serde(default)]
     pub application_icon_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation_id: Option<AutomationId>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -498,6 +501,7 @@ mod tests {
         "WHITEBOARD_REJECTED",
         "E2EE_KEY_UPDATE",
         "APPLICATION_COMMANDS_UPDATE",
+        "GUILD_AUTOMATIONS_UPDATE",
     ];
 
     #[test]
@@ -531,6 +535,7 @@ mod tests {
             crate::e2ee::E2EE_KEY_UPDATE,
             crate::interaction::INTERACTION_CREATE,
             APPLICATION_COMMANDS_UPDATE,
+            crate::automation::GUILD_AUTOMATIONS_UPDATE,
         ] {
             assert_ne!(event_gate(constant), EventGate::Unclassified, "{constant}");
         }

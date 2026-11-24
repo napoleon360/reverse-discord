@@ -1,5 +1,6 @@
 pub mod applications;
 pub mod attachments;
+pub mod automations;
 pub mod automod;
 pub mod bookmarks;
 pub mod channels;
@@ -71,6 +72,8 @@ mod j29_tests;
 mod j30_tests;
 #[cfg(test)]
 mod j31_tests;
+#[cfg(test)]
+mod j32_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

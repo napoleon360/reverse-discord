@@ -466,7 +466,18 @@ pub async fn create(
             command_id,
             options,
             ..
-        } => command_target(&state, &access, user.id, command_id, &options).await?,
+        } => {
+            let guild_id = access.channel.guild_id;
+            if let Some(rule) =
+                super::automation_engine::slash_rule(&state, guild_id, command_id).await?
+            {
+                let accepted =
+                    super::automation_engine::run_slash(&state, &access, user.id, rule, &options)
+                        .await?;
+                return Ok((axum::http::StatusCode::ACCEPTED, Json(accepted)));
+            }
+            command_target(&state, &access, user.id, command_id, &options).await?
+        }
         InteractionRequest::Component {
             message_id,
             custom_id,
@@ -520,6 +531,8 @@ pub async fn create(
             id,
             application_id: target.application_id,
             deadline_ms: INTERACTION_DEADLINE_MS,
+            automation_id: None,
+            completed: false,
         }),
     ))
 }

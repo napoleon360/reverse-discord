@@ -241,3 +241,11 @@ Webhooks, robots, commandes et interactions de J31 :
 - Le robot visé par une interaction se déduit de la base (commande ou auteur du message et `custom_id` enregistré), jamais du corps ; le registre reste borné, sans tâche par interaction.
 - Côté interface, tout J31 se charge à la demande ; `botKit.ts` reste pur (types seulement) pour `node --test` ; une commande slash ne doit jamais partir en texte faute de module ou de liste chargés.
 - Paquet de démarrage : 492,74 kB après J31 (`VoiceParticipants` chargé quand un salon vocal a un occupant).
+
+Automatisations, SDK et documentation de J32 :
+
+- Toute exécution d’automatisation passe par `automation_engine::execute` : rôles par `may_delegate_role` (revérifié contre l’auteur) puis `set_member_role`, messages par `post_as_webhook` avec `app.automation_id`, jamais par `post()` ; un nouveau point d’entrée (déclencheur) se branche après l’annonce de l’événement d’origine et se détache (`spawn_logged`), sans jamais faire échouer la requête d’origine.
+- `message_posted` n’est appelé que depuis `messages::post` pour un message d’une personne hors fil : l’anti-boucle tient à ce seul point d’appel, à garder.
+- Un `PATCH` qui ne touche ni déclencheur ni actions ne revérifie pas les rôles et ne change pas l’auteur.
+- Les SDK (`sdk/ts`, `sdk/python`) n’ont aucune dépendance d’exécution ; toute nouvelle route ou tout nouvel opcode ouvert aux robots s’ajoute aux deux, à `lib/devDocs.ts` et au test réel `sdk/ts/tests/live.test.ts` (qui exécute aussi les extraits de la documentation).
+- Paquet de démarrage : 492,89 kB après J32 (`GuildAutomations` et `DeveloperDocs` chargés à la demande).

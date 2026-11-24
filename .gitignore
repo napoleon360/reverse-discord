@@ -15,3 +15,7 @@ Thumbs.db
 *.key
 .idea/
 .vscode/
+__pycache__/
+*.pyc
+sdk/python/build/
+*.egg-info/

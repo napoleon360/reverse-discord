@@ -25,6 +25,7 @@ pub type ApplicationId = Snowflake;
 pub type WebhookId = Snowflake;
 pub type CommandId = Snowflake;
 pub type InteractionId = Snowflake;
+pub type AutomationId = Snowflake;
 
 impl Snowflake {
     pub const fn from_u64(value: u64) -> Self {

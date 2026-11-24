@@ -204,6 +204,7 @@ pub async fn join(
     if joined {
         let member = known_user(&state, user.id).await?;
         announce_arrival(&state, guild.id, member);
+        super::automation_engine::member_joined(&state, guild.id, user.id);
     }
     Ok(Json(InviteAcceptance {
         code: invite.code,
