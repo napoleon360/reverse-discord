@@ -179,3 +179,18 @@ pub async fn purge_expired(pool: &SqlitePool) -> sqlx::Result<u64> {
     .await?;
     Ok(purged.rows_affected())
 }
+
+pub async fn known_address(
+    pool: &SqlitePool,
+    user_id: UserId,
+    ip_addr: &str,
+) -> sqlx::Result<bool> {
+    let found = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM sessions WHERE user_id = ? AND ip_addr = ?",
+    )
+    .bind(user_id.as_u64() as i64)
+    .bind(ip_addr)
+    .fetch_one(pool)
+    .await?;
+    Ok(found > 0)
+}

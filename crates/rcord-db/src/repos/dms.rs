@@ -1,17 +1,18 @@
 use super::reactions::Board;
 use super::reactions::MAX_PINS;
-use super::users::map_columns;
+use super::users::map_user;
 use super::{attachments, begin_immediate, bookmarks, id_list, polls, read_states, reminders};
 use rcord_proto::e2ee::EncryptedPayload;
 use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, UserId};
 use rcord_proto::rest::{HistoryWindow, User};
 use rcord_proto::social::{DmChannel, DmMessage};
+use rcord_proto::system::SystemNoticeKind;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::HashMap;
 
 const LIST_LIMIT: i64 = 200;
 const MESSAGE_COLUMNS: &str =
-    "id, dm_id, author_id, content, edited, reply_to_id, pinned, mention_everyone, embeds_suppressed, silent, expires_at, ciphertext, nonce, sender_key_id";
+    "id, dm_id, author_id, content, edited, reply_to_id, pinned, mention_everyone, embeds_suppressed, silent, expires_at, ciphertext, nonce, sender_key_id, system_notice_kind";
 
 type DmRow = (
     i64,
@@ -44,6 +45,7 @@ pub struct Departure {
 
 fn map_channel(row: DmRow, recipients: Vec<User>) -> DmChannel {
     let (id, is_group, name, owner_id, icon_url, saved_notes, is_encrypted) = row;
+    let is_system_dm = is_group == 0 && recipients.iter().any(|member| member.system);
     DmChannel {
         id: ChannelId::from_u64(id as u64),
         is_group: is_group != 0,
@@ -53,6 +55,7 @@ fn map_channel(row: DmRow, recipients: Vec<User>) -> DmChannel {
         icon_url,
         saved_notes: saved_notes != 0,
         is_encrypted: is_encrypted != 0,
+        is_system_dm,
     }
 }
 pub(crate) type DmMessageRow = (
@@ -67,6 +70,7 @@ pub(crate) type DmMessageRow = (
     i32,
     i32,
     Option<i64>,
+    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -85,11 +89,13 @@ type RecipientRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    i64,
+    i64,
 );
 
 fn map_recipient(row: RecipientRow) -> (i64, User) {
-    let (dm_id, id, username, display_name, avatar, banner, bio, custom_status) = row;
-    let user = map_columns((
+    let (dm_id, id, username, display_name, avatar, banner, bio, custom_status, bot, system) = row;
+    let user = map_user((
         id,
         username,
         display_name,
@@ -97,6 +103,8 @@ fn map_recipient(row: RecipientRow) -> (i64, User) {
         banner,
         bio,
         custom_status,
+        bot,
+        system,
     ));
     (dm_id, user)
 }
@@ -117,6 +125,7 @@ pub(crate) fn map_message(row: DmMessageRow) -> DmMessage {
         ciphertext,
         nonce,
         sender_key_id,
+        system_notice_kind,
     ) = row;
     let encrypted = match (ciphertext, nonce, sender_key_id) {
         (Some(ciphertext), Some(nonce), Some(sender_key_id)) => Some(Box::new(EncryptedPayload {
@@ -135,6 +144,9 @@ pub(crate) fn map_message(row: DmMessageRow) -> DmMessage {
         silent: silent != 0,
         expires_at,
         encrypted,
+        system_notice_kind: system_notice_kind
+            .as_deref()
+            .and_then(SystemNoticeKind::parse),
         ..DmMessage::plain(
             MessageId::from_u64(id as u64),
             ChannelId::from_u64(dm_id as u64),
@@ -322,7 +334,7 @@ pub async fn get(pool: &SqlitePool, dm_id: ChannelId) -> sqlx::Result<Option<DmC
     };
     let id = row.0;
     let recipients = sqlx::query_as::<_, RecipientRow>(
-        "SELECT r.dm_id, u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status
+        "SELECT r.dm_id, u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot, u.is_system
          FROM dm_recipients r
          JOIN users u ON u.id = r.user_id
          WHERE r.dm_id = ?
@@ -355,7 +367,7 @@ pub async fn list_for_user(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<V
     .fetch_all(pool)
     .await?;
     let recipients = sqlx::query_as::<_, RecipientRow>(
-        "SELECT r.dm_id, u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status
+        "SELECT r.dm_id, u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot, u.is_system
          FROM dm_recipients mine
          JOIN dm_recipients r ON r.dm_id = mine.dm_id
          JOIN users u ON u.id = r.user_id
@@ -557,8 +569,8 @@ pub async fn create_message(pool: &SqlitePool, draft: &NewDmMessage<'_>) -> sqlx
     let message = draft.message;
     let mut tx = begin_immediate(pool).await?;
     sqlx::query(
-        "INSERT INTO dm_messages (id, dm_id, author_id, content, reply_to_id, mention_everyone, silent, expires_at, ciphertext, nonce, sender_key_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO dm_messages (id, dm_id, author_id, content, reply_to_id, mention_everyone, silent, expires_at, ciphertext, nonce, sender_key_id, system_notice_kind)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(message.id.as_u64() as i64)
     .bind(message.dm_id.as_u64() as i64)
@@ -571,6 +583,7 @@ pub async fn create_message(pool: &SqlitePool, draft: &NewDmMessage<'_>) -> sqlx
     .bind(message.encrypted.as_ref().map(|sealed| sealed.ciphertext.as_str()))
     .bind(message.encrypted.as_ref().map(|sealed| sealed.nonce.as_str()))
     .bind(message.encrypted.as_ref().map(|sealed| sealed.sender_key_id.as_str()))
+    .bind(message.system_notice_kind.map(SystemNoticeKind::as_str))
     .execute(&mut *tx)
     .await?;
     replace_mentions(&mut tx, message).await?;

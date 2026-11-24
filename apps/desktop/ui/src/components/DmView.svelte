@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import type { DmChannel, Id, Relationship, User } from "../lib/api";
   import { openContextMenu } from "../lib/contextMenu";
-  import { accentColor, avatarSource, displayName, initials } from "../lib/format";
+  import { OFFICIAL_AVATAR, accentColor, avatarSource, displayName, initials } from "../lib/format";
   import { presenceLine } from "../lib/richPresence";
   import {
     acceptFriendRequest,
@@ -24,6 +24,7 @@
   import DmConversation from "./DmConversation.svelte";
   import InboxButton from "./InboxButton.svelte";
   import Icon from "./Icon.svelte";
+  import OfficialBadge from "./OfficialBadge.svelte";
 
   type Tab = "online" | "all" | "pending" | "add";
 
@@ -106,6 +107,9 @@
     if (channel.is_group) {
       return `${channel.recipients.length} membres`;
     }
+    if (channel.is_system_dm === true) {
+      return "Compte officiel de l'instance";
+    }
     const other = others(channel)[0];
     if (other === undefined) {
       return "";
@@ -174,7 +178,7 @@
 </script>
 
 {#snippet avatar(user: User, withPresence: boolean)}
-  {@const picture = avatarSource(user.avatar_url)}
+  {@const picture = user.system === true ? OFFICIAL_AVATAR : avatarSource(user.avatar_url)}
   <span class="avatar" style:background={picture === null ? accentColor(user.id) : undefined}>
     {#if picture}
       <img src={picture} alt="" loading="lazy" referrerpolicy="no-referrer" />
@@ -419,6 +423,9 @@
               <strong>{title(channel)}</strong>
               <span class="muted">{subtitle(channel)}</span>
             </span>
+            {#if channel.is_system_dm === true}
+              <OfficialBadge compact />
+            {/if}
             {#if channel.is_encrypted}
               <span class="call-mark" title="Conversation secrète" data-testid="dm-secret-mark">
                 <Icon name="lock" size={14} />

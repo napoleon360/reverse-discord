@@ -14,13 +14,15 @@ use crate::storage::signed_url::AccessEpochs;
 use crate::storage::unfurl::Network;
 use rcord_db::Db;
 use rcord_proto::calls::CALL_RING_TIMEOUT_SECS;
-use rcord_proto::ids::{GuildId, SnowflakeGenerator};
-use std::sync::Arc;
+use rcord_proto::companion::ASK_TIMEOUT_SECS;
+use rcord_proto::ids::{GuildId, SnowflakeGenerator, UserId};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast::error::SendError;
 use tokio::sync::{broadcast, Mutex, Semaphore};
 
 const IMAGE_JOB_SLOTS: usize = 2;
+const ANNOUNCEMENT_PACE: Duration = Duration::from_millis(200);
 
 #[derive(Clone)]
 pub struct EventBus {
@@ -86,6 +88,9 @@ pub struct AppState {
     pub interactions: Arc<InteractionHub>,
     pub call_ring_timeout: Duration,
     pub started_at: Instant,
+    pub system_account: Arc<OnceLock<UserId>>,
+    pub companion_timeout: Duration,
+    pub announcement_pace: Duration,
 }
 
 impl AppState {
@@ -120,6 +125,9 @@ impl AppState {
             interactions: Arc::new(InteractionHub::default()),
             call_ring_timeout: Duration::from_secs(CALL_RING_TIMEOUT_SECS),
             started_at: Instant::now(),
+            system_account: Arc::new(OnceLock::new()),
+            companion_timeout: Duration::from_secs(ASK_TIMEOUT_SECS),
+            announcement_pace: ANNOUNCEMENT_PACE,
         }
     }
 

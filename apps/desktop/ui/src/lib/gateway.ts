@@ -50,6 +50,7 @@ export class GatewayConnection {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private acknowledged = true;
+  private pings: Array<() => void> = [];
   private sessionId: string | null = null;
   private lastSeq = 0;
   private ready = false;
@@ -190,6 +191,25 @@ export class GatewayConnection {
     });
   }
 
+  ping(timeoutMs = 5_000): Promise<number | null> {
+    if (this.socket === null || this.socket.readyState !== WebSocket.OPEN) {
+      return Promise.resolve(null);
+    }
+    return new Promise((resolve) => {
+      const started = performance.now();
+      const settle = (): void => {
+        clearTimeout(timer);
+        resolve(performance.now() - started);
+      };
+      const timer = setTimeout(() => {
+        this.pings = this.pings.filter((entry) => entry !== settle);
+        resolve(null);
+      }, timeoutMs);
+      this.pings.push(settle);
+      this.sendHeartbeat();
+    });
+  }
+
   private startHeartbeat(hello: unknown): void {
     const requested = field(hello, "heartbeat_interval");
     const interval = typeof requested === "number" ? requested : DEFAULT_HEARTBEAT_MS;
@@ -229,9 +249,15 @@ export class GatewayConnection {
       case OP_HEARTBEAT:
         this.sendHeartbeat();
         break;
-      case OP_HEARTBEAT_ACK:
+      case OP_HEARTBEAT_ACK: {
         this.acknowledged = true;
+        const waiting = this.pings;
+        this.pings = [];
+        for (const settle of waiting) {
+          settle();
+        }
         break;
+      }
       case OP_DISPATCH:
         this.dispatch(frame);
         break;

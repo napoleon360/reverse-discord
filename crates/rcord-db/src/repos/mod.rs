@@ -36,6 +36,7 @@ pub mod search;
 pub mod security;
 pub mod sessions;
 pub mod sounds;
+pub mod system;
 pub mod threads;
 pub mod throttle;
 pub mod users;
@@ -74,6 +75,8 @@ mod j30_tests;
 mod j31_tests;
 #[cfg(test)]
 mod j32_tests;
+#[cfg(test)]
+mod j33_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

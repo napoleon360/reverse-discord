@@ -1,0 +1,564 @@
+use crate::error::{AppError, AppResult};
+use crate::gateway::dispatcher::GatewayEvent;
+use crate::state::AppState;
+use rcord_db::repos::system::{self as repo, NewAnnouncement, Placed, Slot};
+use rcord_proto::ids::{SnowflakeGenerator, UserId};
+use rcord_proto::rest::User;
+use rcord_proto::social::{DmChannel, DmMessage, DmMessageCreateEvent, DM_MESSAGE_CREATE};
+use rcord_proto::system::{
+    announcement_content, announcement_problem, is_reserved_name, CreateSystemAnnouncementRequest,
+    SystemAnnouncement, SystemNoticeKind, ANNOUNCEMENT_BATCH, GLOBAL_ANNOUNCEMENT_INTERVAL_SECS,
+    RESERVED_NAME, RESERVED_NAME_CODE, SYSTEM_ACCOUNT_LOCKED, SYSTEM_ACCOUNT_LOCKED_CODE,
+    SYSTEM_DM_READ_ONLY, SYSTEM_DM_READ_ONLY_CODE, SYSTEM_USERNAME, WARNING_REASON_MAX_CHARS,
+};
+use rcord_proto::ProtoError;
+use sqlx::SqlitePool;
+use std::time::Duration;
+use tokio::sync::Mutex;
+use tracing::{info, warn};
+
+const NOTICE_LIMIT: u32 = 20;
+const NOTICE_WINDOW: Duration = Duration::from_secs(3_600);
+const INLINE_MAX_CHARS: usize = 160;
+
+pub fn locked() -> AppError {
+    AppError::Refused(ProtoError::new(
+        SYSTEM_ACCOUNT_LOCKED_CODE,
+        SYSTEM_ACCOUNT_LOCKED,
+    ))
+}
+
+pub fn read_only() -> AppError {
+    AppError::Refused(ProtoError::new(
+        SYSTEM_DM_READ_ONLY_CODE,
+        SYSTEM_DM_READ_ONLY,
+    ))
+}
+
+pub fn refuse_reserved(name: &str) -> AppResult<()> {
+    if is_reserved_name(name) {
+        Err(AppError::Proto(ProtoError::new(
+            RESERVED_NAME_CODE,
+            RESERVED_NAME,
+        )))
+    } else {
+        Ok(())
+    }
+}
+
+pub async fn ensure(state: &AppState) -> AppResult<UserId> {
+    let new_id = state.next_id().await;
+    let seeded = repo::ensure_account(&state.db.pool, new_id).await?;
+    if seeded.created {
+        info!(user_id = %seeded.id, username = %seeded.username, "official rcord account created");
+    }
+    if seeded.username != SYSTEM_USERNAME {
+        warn!(
+            username = %seeded.username,
+            "a human account already owns the name rcord: the official account uses a reserved fallback name"
+        );
+    }
+    let _ = state.system_account.set(seeded.id);
+    Ok(seeded.id)
+}
+
+pub async fn account_id(state: &AppState) -> AppResult<Option<UserId>> {
+    if let Some(id) = state.system_account.get() {
+        return Ok(Some(*id));
+    }
+    let found = repo::account_id(&state.db.pool).await?;
+    if let Some(id) = found {
+        let _ = state.system_account.set(id);
+    }
+    Ok(found)
+}
+
+pub async fn is_system(state: &AppState, user_id: UserId) -> AppResult<bool> {
+    match state.system_account.get() {
+        Some(id) => Ok(*id == user_id),
+        None => Ok(repo::is_system(&state.db.pool, user_id).await?),
+    }
+}
+
+pub async fn refuse_system(state: &AppState, user_id: UserId) -> AppResult<()> {
+    if is_system(state, user_id).await? {
+        Err(locked())
+    } else {
+        Ok(())
+    }
+}
+
+pub async fn refuse_any_system(state: &AppState, user_ids: &[UserId]) -> AppResult<()> {
+    if repo::includes_system(&state.db.pool, user_ids).await? {
+        Err(locked())
+    } else {
+        Ok(())
+    }
+}
+
+pub fn refuse_system_dm(channel: &DmChannel) -> AppResult<()> {
+    if channel.is_system_dm {
+        Err(read_only())
+    } else {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+    NewLogin {
+        address: Option<String>,
+        agent: Option<String>,
+        new_device: bool,
+    },
+    PasswordChanged {
+        revoked_sessions: u64,
+    },
+    TotpEnabled,
+    TotpDisabled,
+    BackupCodesRegenerated,
+    ExportReady,
+    Warned {
+        reason: String,
+    },
+    Suspended,
+    Restored,
+    PasswordReset,
+    QuotaChanged {
+        quota_bytes: Option<i64>,
+    },
+}
+
+pub fn inline(value: Option<&str>) -> String {
+    let cleaned: String = value
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '`' | '<' | '>' | '[' | ']' | '*' | '_' | '|'))
+        .take(INLINE_MAX_CHARS)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "inconnu".into()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn quoted_reason(reason: &str) -> String {
+    reason
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .take(WARNING_REASON_MAX_CHARS)
+        .collect::<String>()
+        .lines()
+        .map(|line| format!("> {line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn readable_bytes(bytes: i64) -> String {
+    const MIB: i64 = 1024 * 1024;
+    const GIB: i64 = 1024 * MIB;
+    if bytes >= GIB {
+        format!("{:.1} Gio", bytes as f64 / GIB as f64)
+    } else {
+        format!("{} Mio", bytes / MIB)
+    }
+}
+
+impl Notice {
+    pub const fn kind(&self) -> SystemNoticeKind {
+        match self {
+            Self::NewLogin { .. }
+            | Self::PasswordChanged { .. }
+            | Self::TotpEnabled
+            | Self::TotpDisabled
+            | Self::BackupCodesRegenerated => SystemNoticeKind::Security,
+            Self::ExportReady => SystemNoticeKind::Export,
+            Self::Warned { .. }
+            | Self::Suspended
+            | Self::Restored
+            | Self::PasswordReset
+            | Self::QuotaChanged { .. } => SystemNoticeKind::Moderation,
+        }
+    }
+
+    pub fn content(&self) -> String {
+        match self {
+            Self::NewLogin {
+                address,
+                agent,
+                new_device,
+            } => format!(
+                "**Nouvelle connexion à votre compte**\n\nUne connexion vient d’avoir lieu depuis {}.\n\n- Adresse : `{}`\n- Appareil : `{}`\n\nSi c’était vous, il n’y a rien à faire. Sinon, changez votre mot de passe et fermez les sessions inconnues dans **Appareils et sessions**.",
+                if *new_device {
+                    "un appareil que rcord ne connaissait pas encore"
+                } else {
+                    "une adresse que rcord ne connaissait pas encore"
+                },
+                inline(address.as_deref()),
+                inline(agent.as_deref())
+            ),
+            Self::PasswordChanged { revoked_sessions } => format!(
+                "**Mot de passe modifié**\n\nLe mot de passe de votre compte vient d’être changé. {} autre(s) session(s) ont été fermées.\n\nSi vous n’êtes pas à l’origine de ce changement, réinitialisez votre mot de passe et vérifiez vos **Appareils et sessions**.",
+                revoked_sessions
+            ),
+            Self::TotpEnabled => "**Double authentification activée**\n\nVotre compte demande désormais un code de votre application d’authentification à chaque connexion. Gardez vos codes de secours en lieu sûr.".into(),
+            Self::TotpDisabled => "**Double authentification désactivée**\n\nVotre compte ne demande plus de code à la connexion. Si ce n’était pas vous, changez votre mot de passe et réactivez la double authentification dans **Appareils et sessions**.".into(),
+            Self::BackupCodesRegenerated => "**Codes de secours régénérés**\n\nDe nouveaux codes de secours ont été créés : les anciens ne fonctionnent plus.".into(),
+            Self::ExportReady => "**Votre export de données est prêt**\n\nL’export RGPD de votre compte a été généré et son téléchargement a commencé. Il contient vos messages, vos réglages et la liste de vos fichiers.".into(),
+            Self::Warned { reason } => format!(
+                "**Avertissement de l’administration de l’instance**\n\nUn administrateur de cette instance vous adresse l’avertissement suivant :\n\n{}\n\nCe message est consigné. Merci d’en tenir compte.",
+                quoted_reason(reason)
+            ),
+            Self::Suspended => "**Compte suspendu**\n\nUn administrateur de l’instance a suspendu votre compte : toutes vos sessions ont été fermées.".into(),
+            Self::Restored => "**Compte réactivé**\n\nUn administrateur de l’instance a levé la suspension de votre compte.".into(),
+            Self::PasswordReset => "**Mot de passe réinitialisé par l’administration**\n\nUn administrateur de l’instance a réinitialisé votre mot de passe et fermé vos sessions. La double authentification a été désactivée.".into(),
+            Self::QuotaChanged { quota_bytes } => match quota_bytes {
+                Some(bytes) => format!(
+                    "**Quota de stockage modifié**\n\nVotre quota de stockage est désormais de **{}**.",
+                    readable_bytes(*bytes)
+                ),
+                None => "**Quota de stockage modifié**\n\nVotre compte suit désormais le quota par défaut de l’instance.".into(),
+            },
+        }
+    }
+}
+
+pub fn notify(state: &AppState, user_id: UserId, notice: Notice) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        if let Err(error) = deliver_notice(&state, user_id, notice).await {
+            warn!(%error, %user_id, "official notice not delivered");
+        }
+    });
+}
+
+async fn deliver_notice(state: &AppState, user_id: UserId, notice: Notice) -> AppResult<()> {
+    let pool = &state.db.pool;
+    let Some(system_id) = account_id(state).await? else {
+        return Ok(());
+    };
+    if user_id == system_id {
+        return Ok(());
+    }
+    if !state.rate_limiter.allow(
+        &format!("system-notice:{user_id}"),
+        NOTICE_LIMIT,
+        NOTICE_WINDOW,
+    ) {
+        return Ok(());
+    }
+    let kind = notice.kind();
+    if !kind.always_delivered() && !repo::wants_announcements(pool, user_id).await? {
+        return Ok(());
+    }
+    let Some(user) = repo::reachable(pool, user_id).await? else {
+        return Ok(());
+    };
+    let Some(system) = repo::account(pool).await? else {
+        return Ok(());
+    };
+    let content = notice.content();
+    let slot = Slot {
+        user_id,
+        new_dm_id: state.next_id().await,
+        message_id: state.next_id().await,
+    };
+    for placed in repo::deliver(pool, system_id, &[slot], kind, &content).await? {
+        broadcast_one(state, &system, &user, placed, kind, &content);
+    }
+    Ok(())
+}
+
+fn broadcast_one(
+    state: &AppState,
+    system: &User,
+    user: &User,
+    placed: Placed,
+    kind: SystemNoticeKind,
+    content: &str,
+) {
+    let channel = DmChannel {
+        id: placed.dm_id,
+        is_group: false,
+        name: None,
+        recipients: vec![system.clone(), user.clone()],
+        owner_id: None,
+        icon_url: None,
+        saved_notes: false,
+        is_encrypted: false,
+        is_system_dm: true,
+    };
+    let message = DmMessage {
+        system_notice_kind: Some(kind),
+        ..DmMessage::plain(placed.message_id, placed.dm_id, system.id, content)
+    };
+    let payload = GatewayEvent::payload(&DmMessageCreateEvent { channel, message });
+    let _ = state
+        .events
+        .send(GatewayEvent::user(user.id, DM_MESSAGE_CREATE, payload));
+}
+
+#[derive(Debug)]
+pub enum AnnounceError {
+    Invalid(&'static str),
+    TooSoon,
+    UnknownTarget,
+    NoSystemAccount,
+    Database(sqlx::Error),
+}
+
+impl From<sqlx::Error> for AnnounceError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+impl From<AnnounceError> for AppError {
+    fn from(error: AnnounceError) -> Self {
+        match error {
+            AnnounceError::Invalid(message) => AppError::BadRequest(message.into()),
+            AnnounceError::TooSoon => AppError::TooManyRequests,
+            AnnounceError::UnknownTarget => AppError::NotFound,
+            AnnounceError::NoSystemAccount => AppError::Unavailable,
+            AnnounceError::Database(error) => AppError::Sqlx(error),
+        }
+    }
+}
+
+impl std::fmt::Display for AnnounceError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Invalid(message) => formatter.write_str(message),
+            Self::TooSoon => {
+                formatter.write_str("one instance-wide announcement per minute at most")
+            }
+            Self::UnknownTarget => formatter.write_str("no reachable account has this id"),
+            Self::NoSystemAccount => formatter.write_str("the official rcord account is missing"),
+            Self::Database(error) => write!(formatter, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for AnnounceError {}
+
+pub struct Delivery {
+    pub user: User,
+    pub placed: Placed,
+}
+
+pub async fn publish<F>(
+    pool: &SqlitePool,
+    ids: &Mutex<SnowflakeGenerator>,
+    author_id: Option<UserId>,
+    request: &CreateSystemAnnouncementRequest,
+    now: i64,
+    mut on_batch: F,
+) -> Result<SystemAnnouncement, AnnounceError>
+where
+    F: FnMut(Vec<Delivery>),
+{
+    if let Some(issue) = announcement_problem(&request.title, &request.body) {
+        return Err(AnnounceError::Invalid(issue.message()));
+    }
+    let system_id = repo::account_id(pool)
+        .await?
+        .ok_or(AnnounceError::NoSystemAccount)?;
+    if request.target_user_id.is_none() {
+        if let Some(last) = repo::last_global_at(pool).await? {
+            if now.saturating_sub(last) < GLOBAL_ANNOUNCEMENT_INTERVAL_SECS {
+                return Err(AnnounceError::TooSoon);
+            }
+        }
+    }
+    let target = match request.target_user_id {
+        Some(target_id) => Some(
+            repo::reachable(pool, target_id)
+                .await?
+                .ok_or(AnnounceError::UnknownTarget)?,
+        ),
+        None => None,
+    };
+    let id = ids.lock().await.generate();
+    let title = request.title.trim();
+    let body = request.body.trim();
+    repo::insert_announcement(
+        pool,
+        &NewAnnouncement {
+            id,
+            author_id,
+            severity: request.severity,
+            title,
+            body,
+            target_user_id: request.target_user_id,
+            created_at: now,
+        },
+    )
+    .await?;
+    let kind = request.severity.notice_kind();
+    let forced = kind.always_delivered();
+    let content = announcement_content(request.severity, title, body);
+    let mut delivered: i64 = 0;
+    match target {
+        Some(user) => {
+            if forced || repo::wants_announcements(pool, user.id).await? {
+                delivered += place(
+                    pool,
+                    ids,
+                    system_id,
+                    vec![user],
+                    kind,
+                    &content,
+                    &mut on_batch,
+                )
+                .await?;
+            }
+        }
+        None => {
+            let mut after = None;
+            loop {
+                let page = repo::audience_page(pool, forced, after, ANNOUNCEMENT_BATCH).await?;
+                let Some(last) = page.last().map(|user| user.id) else {
+                    break;
+                };
+                let full = page.len() == ANNOUNCEMENT_BATCH;
+                delivered +=
+                    place(pool, ids, system_id, page, kind, &content, &mut on_batch).await?;
+                after = Some(last);
+                tokio::task::yield_now().await;
+                if !full {
+                    break;
+                }
+            }
+        }
+    }
+    let stored = repo::set_recipient_count(pool, id, delivered)
+        .await?
+        .ok_or(AnnounceError::Database(sqlx::Error::RowNotFound))?;
+    Ok(stored)
+}
+
+async fn place<F>(
+    pool: &SqlitePool,
+    ids: &Mutex<SnowflakeGenerator>,
+    system_id: UserId,
+    users: Vec<User>,
+    kind: SystemNoticeKind,
+    content: &str,
+    on_batch: &mut F,
+) -> Result<i64, AnnounceError>
+where
+    F: FnMut(Vec<Delivery>),
+{
+    let slots = {
+        let mut generator = ids.lock().await;
+        users
+            .iter()
+            .map(|user| Slot {
+                user_id: user.id,
+                new_dm_id: generator.generate(),
+                message_id: generator.generate(),
+            })
+            .collect::<Vec<_>>()
+    };
+    let placed = repo::deliver(pool, system_id, &slots, kind, content).await?;
+    let count = placed.len() as i64;
+    let batch = users
+        .into_iter()
+        .zip(placed)
+        .map(|(user, placed)| Delivery { user, placed })
+        .collect();
+    on_batch(batch);
+    Ok(count)
+}
+
+pub async fn announce(
+    state: &AppState,
+    author_id: UserId,
+    request: &CreateSystemAnnouncementRequest,
+) -> AppResult<SystemAnnouncement> {
+    let mut batches: Vec<Vec<Delivery>> = Vec::new();
+    let now = AppState::now_secs() as i64;
+    let announcement = publish(
+        &state.db.pool,
+        &state.ids,
+        Some(author_id),
+        request,
+        now,
+        |batch| batches.push(batch),
+    )
+    .await?;
+    info!(
+        announcement_id = %announcement.id,
+        %author_id,
+        severity = announcement.severity.as_str(),
+        target = ?announcement.target_user_id,
+        recipients = announcement.recipient_count,
+        "official announcement published"
+    );
+    let Some(system) = repo::account(&state.db.pool).await? else {
+        return Ok(announcement);
+    };
+    let kind = announcement.severity.notice_kind();
+    let content = announcement_content(
+        announcement.severity,
+        &announcement.title,
+        &announcement.body,
+    );
+    let state = state.clone();
+    tokio::spawn(async move {
+        for (index, batch) in batches.into_iter().enumerate() {
+            if index > 0 {
+                tokio::time::sleep(state.announcement_pace).await;
+            }
+            for delivery in batch {
+                broadcast_one(
+                    &state,
+                    &system,
+                    &delivery.user,
+                    delivery.placed,
+                    kind,
+                    &content,
+                );
+            }
+        }
+    });
+    Ok(announcement)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notices_are_classified_and_never_echo_markup_from_the_request() {
+        let login = Notice::NewLogin {
+            address: Some("203.0.113.0".into()),
+            agent: Some("Mozilla `x` <script>**gras**</script>".into()),
+            new_device: true,
+        };
+        assert_eq!(login.kind(), SystemNoticeKind::Security);
+        let text = login.content();
+        assert!(text.contains("`203.0.113.0`"));
+        assert!(!text.contains("<script>"));
+        assert!(!text.contains("**gras**"));
+        assert!(text.contains("Appareils et sessions"));
+        assert_eq!(Notice::ExportReady.kind(), SystemNoticeKind::Export);
+        assert_eq!(Notice::Suspended.kind(), SystemNoticeKind::Moderation);
+        let warned = Notice::Warned {
+            reason: "Spam répété\ndans #général".into(),
+        };
+        assert!(warned.content().contains("> Spam répété\n> dans #général"));
+        assert_eq!(inline(None), "inconnu");
+        assert_eq!(inline(Some("  \u{7} ")), "inconnu");
+        assert!(Notice::QuotaChanged {
+            quota_bytes: Some(512 * 1024 * 1024)
+        }
+        .content()
+        .contains("512 Mio"));
+        assert!(refuse_reserved("Écho").is_err());
+        assert!(refuse_reserved("alice").is_ok());
+    }
+}

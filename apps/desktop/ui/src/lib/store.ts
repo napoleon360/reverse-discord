@@ -1,5 +1,6 @@
 import { get, writable } from "svelte/store";
 import { NO_RICH, readRich } from "./richPresence";
+import { clearAllEcho } from "./echoFeed";
 import type { CustomStatus, RichPresence, UserActivity } from "./richPresence";
 import * as api from "./api";
 import type {
@@ -1806,6 +1807,7 @@ function readUser(entry: unknown): User | null {
     bio: text(payload.bio),
     custom_status: text(payload.custom_status),
     ...(payload.bot === true ? { bot: true } : {}),
+    ...(payload.system === true ? { system: true } : {}),
   };
 }
 
@@ -1831,6 +1833,7 @@ function readDmChannel(entry: unknown): DmChannel | null {
     icon_url: text(payload.icon_url),
     saved_notes: payload.saved_notes === true,
     is_encrypted: payload.is_encrypted === true,
+    ...(payload.is_system_dm === true ? { is_system_dm: true } : {}),
   };
 }
 
@@ -1988,6 +1991,7 @@ function readDmMessage(entry: unknown): DmMessage | null {
   if (payload === null || id === null || dmId === null || authorId === null) {
     return null;
   }
+  const notice = readNoticeKind(payload.system_notice_kind);
   return {
     id,
     dm_id: dmId,
@@ -2007,7 +2011,14 @@ function readDmMessage(entry: unknown): DmMessage | null {
     silent: payload.silent === true,
     expires_at: typeof payload.expires_at === "number" ? payload.expires_at : undefined,
     encrypted: readSealed(payload.encrypted),
+    ...(notice === null ? {} : { system_notice_kind: notice }),
   };
+}
+
+function readNoticeKind(value: unknown): api.SystemNoticeKind | null {
+  return value === "security" || value === "announcement" || value === "moderation" || value === "export"
+    ? value
+    : null;
 }
 
 function readReminder(entry: unknown): api.Reminder | null {
@@ -3811,9 +3822,24 @@ function broadcasts(presence: VoicePresence, source: api.VideoSource): boolean {
   return source === "screen" ? presence.streaming : presence.video;
 }
 
+export function gatewayLatency(): Promise<number | null> {
+  return gateway === null ? Promise.resolve(null) : gateway.ping();
+}
+
+export function explainSlowmodeHold(channelId: Id, seconds: number): void {
+  explainWithEcho("channel", channelId, new api.ApiError(429, 40031, "slowmode is active in this channel", seconds));
+}
+
+function explainWithEcho(kind: "channel" | "dm", id: Id, failure: unknown): void {
+  void import("./echoRun")
+    .then((echo) => echo.explainFailure(kind, id, failure))
+    .catch(() => app.update((current) => ({ ...current, error: describe(failure) })));
+}
+
 function dropSession(error: string | null): void {
   gateway?.close();
   gateway = null;
+  clearAllEcho();
   stopTimers();
   resetVoice();
   removePushToTalk();
@@ -6283,6 +6309,11 @@ export function startUpload(
     return refused("Fichier vide");
   }
   if (file.size > uploadLimit()) {
+    explainWithEcho(
+      "channelId" in target ? "channel" : "dm",
+      "channelId" in target ? target.channelId : target.dmId,
+      new api.ApiError(413, null, "payload too large"),
+    );
     return refused(`Fichier trop volumineux (${formatBytes(uploadLimit())} au maximum)`);
   }
   let handle: api.UploadHandle;
@@ -6301,6 +6332,13 @@ export function startUpload(
     (failure: unknown): UploadOutcome => {
       if (failure instanceof api.ApiError && failure.status === 401 && get(app).token !== null) {
         dropSession("Session expirée, reconnectez-vous");
+      }
+      if (failure instanceof api.ApiError && failure.status === 413) {
+        explainWithEcho(
+          "channelId" in target ? "channel" : "dm",
+          "channelId" in target ? target.channelId : target.dmId,
+          failure,
+        );
       }
       return { attachment: null, error: uploadFailure(failure) };
     },
@@ -6664,6 +6702,9 @@ export async function postMessage(
     }
     if (failure instanceof api.ApiError && failure.retryAfter !== null) {
       holdSlowmode(channelId, failure.retryAfter);
+      explainWithEcho("channel", channelId, failure);
+    } else if (failure instanceof api.ApiError && failure.status !== 401) {
+      explainWithEcho("channel", channelId, failure);
     } else if (!sessionExpired(failure)) {
       app.update((current) => ({ ...current, error: describe(failure) }));
     }
@@ -7116,7 +7157,9 @@ export async function postDirectMessage(
       retryOutboxSoon();
       return queued;
     }
-    if (!sessionExpired(failure)) {
+    if (failure instanceof api.ApiError && failure.status !== 401) {
+      explainWithEcho("dm", dmId, failure);
+    } else if (!sessionExpired(failure)) {
       app.update((current) => ({ ...current, error: describe(failure) }));
     }
     return false;
@@ -7525,6 +7568,10 @@ export function shareActivities(list: UserActivity[], inGuilds: boolean): void {
 
 export function richOf(state: AppState, userId: Id): RichPresence {
   return state.rich[userId] ?? NO_RICH;
+}
+
+export function setReceiveSystemAnnouncements(allowed: boolean): void {
+  updateSettings({ ui: { receive_system_announcements: allowed } });
 }
 
 export function setDndAllowCloseFriends(allowed: boolean): void {

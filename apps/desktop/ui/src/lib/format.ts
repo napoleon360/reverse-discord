@@ -113,6 +113,9 @@ export function formatBytes(size: number): string {
   return `${value.toLocaleString("fr-FR", { maximumFractionDigits: digits })} ${units[unit]}`;
 }
 
+export const OFFICIAL_AVATAR = "/brand/rcord-official.svg";
+export const ECHO_AVATAR = "/brand/echo.svg";
+
 export function avatarSource(url: string | null | undefined): string | null {
   return safeHttpUrl(absoluteUrl(url));
 }

@@ -108,6 +108,11 @@ pub async fn change_password(
     }
     let revoked_sessions = sessions::revoke_others(&state.db.pool, user.id, &token).await?;
     announce_revocation(&state, user.id);
+    crate::system::notify(
+        &state,
+        user.id,
+        crate::system::Notice::PasswordChanged { revoked_sessions },
+    );
     Ok(Json(RevokedSessions { revoked_sessions }))
 }
 

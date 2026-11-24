@@ -5,6 +5,7 @@ use rcord_proto::admin::{
     AdminGuild, AdminUser, AdminUserPatch, InstanceInvite, InstanceSettings, PrivacyNotice,
     RegistrationMode,
 };
+use rcord_proto::companion::CompanionAiSettings;
 use rcord_proto::ids::{GuildId, Snowflake, UserId};
 use rcord_proto::rest::Guild;
 use sqlx::SqlitePool;
@@ -23,6 +24,9 @@ const INSTANCE_STORAGE_QUOTA: &str = "instance_storage_quota_bytes";
 const LINK_PREVIEWS_ENABLED: &str = "link_previews_enabled";
 const PRIVACY_POLICY: &str = "privacy_policy";
 const PRIVACY_POLICY_UPDATED_AT: &str = "privacy_policy_updated_at";
+const COMPANION_AI_ENABLED: &str = "companion_ai_enabled";
+const COMPANION_AI_ENDPOINT: &str = "companion_ai_endpoint";
+const COMPANION_AI_MODEL: &str = "companion_ai_model";
 const INVITE_LIST_LIMIT: i64 = 500;
 const GUILD_LIST_LIMIT: i64 = 1_000;
 
@@ -292,6 +296,56 @@ pub async fn save_settings(pool: &SqlitePool, settings: &InstanceSettings) -> sq
     tx.commit().await
 }
 
+pub async fn companion_ai(pool: &SqlitePool) -> sqlx::Result<CompanionAiSettings> {
+    let rows = sqlx::query_as::<_, (String, String)>(
+        "SELECT key, value FROM instance_settings WHERE key IN (?, ?, ?)",
+    )
+    .bind(COMPANION_AI_ENABLED)
+    .bind(COMPANION_AI_ENDPOINT)
+    .bind(COMPANION_AI_MODEL)
+    .fetch_all(pool)
+    .await?;
+    let lookup = |key: &str| rows.iter().find(|(name, _)| name == key).map(|(_, v)| v);
+    Ok(CompanionAiSettings {
+        enabled: lookup(COMPANION_AI_ENABLED).is_some_and(|raw| raw == "true"),
+        endpoint: lookup(COMPANION_AI_ENDPOINT).cloned(),
+        model: lookup(COMPANION_AI_MODEL).cloned(),
+    })
+}
+
+pub async fn save_companion_ai(
+    pool: &SqlitePool,
+    settings: &CompanionAiSettings,
+) -> sqlx::Result<()> {
+    let entries: [(&str, Option<String>); 3] = [
+        (COMPANION_AI_ENABLED, Some(settings.enabled.to_string())),
+        (COMPANION_AI_ENDPOINT, settings.endpoint.clone()),
+        (COMPANION_AI_MODEL, settings.model.clone()),
+    ];
+    let mut tx = begin_immediate(pool).await?;
+    for (key, value) in entries {
+        match value {
+            Some(value) => {
+                sqlx::query(
+                    "INSERT INTO instance_settings (key, value) VALUES (?, ?)
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                )
+                .bind(key)
+                .bind(value)
+                .execute(&mut *tx)
+                .await?;
+            }
+            None => {
+                sqlx::query("DELETE FROM instance_settings WHERE key = ?")
+                    .bind(key)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+    }
+    tx.commit().await
+}
+
 pub async fn create_invite(
     pool: &SqlitePool,
     code: &str,
@@ -394,7 +448,7 @@ pub async fn set_admin_by_username(
 ) -> sqlx::Result<Option<UserId>> {
     let row = sqlx::query_as::<_, (i64,)>(
         "UPDATE users SET is_instance_admin = ?
-         WHERE username = ? COLLATE NOCASE AND deleted_at IS NULL
+         WHERE username = ? COLLATE NOCASE AND deleted_at IS NULL AND is_system = 0
          RETURNING id",
     )
     .bind(admin)
@@ -411,7 +465,7 @@ pub async fn counts(pool: &SqlitePool) -> sqlx::Result<InstanceCounts> {
                  COUNT(*) FILTER (WHERE deleted_at IS NULL AND is_disabled = 1),
                  COUNT(*) FILTER (WHERE deleted_at IS NOT NULL),
                  COUNT(*) FILTER (WHERE deleted_at IS NULL AND is_instance_admin = 1)
-             FROM users",
+             FROM users WHERE is_system = 0",
     )
     .fetch_one(pool)
     .await?;
@@ -473,7 +527,8 @@ pub async fn admin_users(
         .map(like_pattern);
     let rows = sqlx::query_as::<_, AdminUserRow>(&format!(
         "SELECT {ADMIN_USER_COLUMNS} FROM users u
-         WHERE (? IS NULL OR u.username LIKE ? ESCAPE '\\' OR u.display_name LIKE ? ESCAPE '\\')
+         WHERE u.is_system = 0
+           AND (? IS NULL OR u.username LIKE ? ESCAPE '\\' OR u.display_name LIKE ? ESCAPE '\\')
          ORDER BY u.deleted_at IS NOT NULL, u.username COLLATE NOCASE
          LIMIT ? OFFSET ?"
     ))
@@ -604,7 +659,7 @@ pub async fn delete_account(
     let id = user_id.as_u64() as i64;
     let mut tx = begin_immediate(pool).await?;
     let current = sqlx::query_as::<_, (Option<String>, Option<String>)>(
-        "SELECT avatar_path, banner_path FROM users WHERE id = ? AND deleted_at IS NULL",
+        "SELECT avatar_path, banner_path FROM users WHERE id = ? AND deleted_at IS NULL AND is_system = 0",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
@@ -675,6 +730,17 @@ pub async fn delete_account(
     .fetch_all(&mut *tx)
     .await?;
     for statement in [
+        "DELETE FROM dm_messages
+         WHERE dm_id IN (SELECT r.dm_id FROM dm_recipients r
+                         JOIN dm_recipients s ON s.dm_id = r.dm_id
+                         JOIN users u ON u.id = s.user_id AND u.is_system = 1
+                         WHERE r.user_id = ?1)",
+        "DELETE FROM dm_channels
+         WHERE is_group = 0
+           AND id IN (SELECT r.dm_id FROM dm_recipients r
+                      JOIN dm_recipients s ON s.dm_id = r.dm_id
+                      JOIN users u ON u.id = s.user_id AND u.is_system = 1
+                      WHERE r.user_id = ?1)",
         "DELETE FROM dm_messages
          WHERE dm_id IN (SELECT id FROM dm_channels WHERE saved_notes = 1 AND owner_id = ?1)",
         "DELETE FROM dm_channels WHERE saved_notes = 1 AND owner_id = ?1",

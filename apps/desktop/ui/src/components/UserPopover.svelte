@@ -3,7 +3,7 @@
   import { animatedAvatarUrl } from "../lib/api";
   import type { Id, ProfilePatch } from "../lib/api";
   import { hexOf } from "../lib/accent";
-  import { accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
+  import { OFFICIAL_AVATAR, accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { roleColor } from "../lib/permissions";
   import { loadProfileExtras, saveNote } from "../lib/profileExtras";
   import type { Mutuals } from "../lib/profileExtras";
@@ -37,6 +37,7 @@
   } from "../lib/store";
   import type { Attempt, PresenceStatus } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import OfficialBadge from "./OfficialBadge.svelte";
   import RcordSelect from "./RcordSelect.svelte";
 
   type Props = {
@@ -109,6 +110,7 @@
 
   const user = $derived(findUser($app, userId));
   const self = $derived($app.user?.id === userId);
+  const official = $derived(user?.system === true);
   const inGuild = $derived($app.mode === "guild" && $app.activeGuildId !== null);
   const profile = $derived(inGuild ? ($app.memberProfiles[userId] ?? null) : null);
   const globalName = $derived(displayName(user, userId));
@@ -122,7 +124,9 @@
       roles.map((role) => roleColor(role.color)).find((color) => color !== null) ??
       accentColor(userId),
   );
-  const stillAvatar = $derived(avatarSource(profile?.avatar_url ?? user?.avatar_url));
+  const stillAvatar = $derived(
+    user?.system === true ? OFFICIAL_AVATAR : avatarSource(profile?.avatar_url ?? user?.avatar_url),
+  );
   const avatar = $derived(STILL_MOTION ? stillAvatar : (animatedAvatarUrl(stillAvatar) ?? stillAvatar));
   const stillBanner = $derived(avatarSource(user?.banner_url));
   const banner = $derived(STILL_MOTION ? stillBanner : (animatedAvatarUrl(stillBanner) ?? stillBanner));
@@ -369,7 +373,9 @@
     </div>
     <div class="names">
       <strong id="user-popover-name" data-testid="user-popover-name">{name}</strong>
-      {#if user?.bot === true}
+      {#if official}
+        <OfficialBadge />
+      {:else if user?.bot === true}
         <span class="ui-badge" data-testid="user-popover-bot">BOT</span>
       {/if}
       {#if closeFriend}
@@ -582,6 +588,11 @@
           />
           <span class="scale"><span>0 %</span><span>100 %</span><span>200 %</span></span>
         </label>
+        {#if official}
+          <p class="hint" data-testid="user-popover-official">
+            Compte officiel de l'instance : il publie les alertes de sécurité et les annonces, et ne reçoit aucun message.
+          </p>
+        {:else}
         <div class="ui-actions">
           <button class="button-quiet" type="button" disabled={busy || relation === "blocked"} onclick={() => void message()}>
             Envoyer un message
@@ -638,6 +649,7 @@
             </button>
           {/if}
         </div>
+        {/if}
       {/if}
 
       {#if silencedUntil !== null}

@@ -107,6 +107,16 @@ pub(super) async fn recipient_channel(
         .ok_or(AppError::NotFound)
 }
 
+pub(super) async fn writable_channel(
+    state: &AppState,
+    dm_id: u64,
+    user_id: UserId,
+) -> AppResult<DmChannel> {
+    let channel = recipient_channel(state, dm_id, user_id).await?;
+    crate::system::refuse_system_dm(&channel)?;
+    Ok(channel)
+}
+
 pub(super) async fn dm_message(
     state: &AppState,
     channel: &DmChannel,
@@ -212,6 +222,7 @@ pub(crate) async fn call_channel(
     user_id: UserId,
 ) -> AppResult<DmChannel> {
     let channel = recipient_channel(state, dm_id.as_u64(), user_id).await?;
+    crate::system::refuse_system_dm(&channel)?;
     if channel.saved_notes {
         return Err(AppError::BadRequest(SAVED_NOTES_NO_CALLS.into()));
     }
@@ -258,6 +269,9 @@ pub(super) async fn admit_direct(
     let target = users::find_by_id(&state.db.pool, target_id)
         .await?
         .ok_or(AppError::NotFound)?;
+    if target.system {
+        return Err(crate::system::locked());
+    }
     if target.bot {
         return Err(super::applications::bot_peer_refused());
     }
@@ -387,6 +401,7 @@ async fn open_group(
         Some(name) => Some(validated_name(name)?),
         None => None,
     };
+    crate::system::refuse_any_system(state, recipients).await?;
     let confirmed = friends::count_friends_among(&state.db.pool, user_id, recipients).await?;
     if confirmed != recipients.len() as i64 {
         return Err(AppError::Forbidden);
@@ -471,7 +486,7 @@ pub fn routes() -> Router<AppState> {
 }
 
 async fn group_channel(state: &AppState, dm_id: u64, user_id: UserId) -> AppResult<DmChannel> {
-    let channel = recipient_channel(state, dm_id, user_id).await?;
+    let channel = writable_channel(state, dm_id, user_id).await?;
     if channel.is_group {
         Ok(channel)
     } else {
@@ -587,9 +602,12 @@ pub async fn add_recipient(
     let channel = group_channel(&state, dm_id, user.id).await?;
     let target_id = UserId::from_u64(target_id);
     throttle_group(&state, user.id)?;
-    users::find_by_id(&state.db.pool, target_id)
+    let target = users::find_by_id(&state.db.pool, target_id)
         .await?
         .ok_or(AppError::NotFound)?;
+    if target.system {
+        return Err(crate::system::locked());
+    }
     let friend =
         friends::kind(&state.db.pool, user.id, target_id).await? == Some(RelationshipKind::Friend);
     if !friend {
@@ -796,7 +814,7 @@ pub async fn vote_poll(
     Json(body): Json<PollVoteRequest>,
 ) -> AppResult<Json<Poll>> {
     throttle_votes(&state, user.id)?;
-    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    let channel = writable_channel(&state, dm_id, user.id).await?;
     refuse_secret(&channel)?;
     refuse_blocked(&state, &channel, user.id).await?;
     let message = dm_message(&state, &channel, message_id).await?;
@@ -820,7 +838,7 @@ pub async fn send(
     Json(body): Json<CreateDmMessageRequest>,
 ) -> AppResult<Json<DmMessage>> {
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
-    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    let channel = writable_channel(&state, dm_id, user.id).await?;
     if !channel.is_group {
         for other in other_recipients(&channel, user.id) {
             if rcord_db::repos::applications::is_bot(&state.db.pool, other).await? {
@@ -892,7 +910,7 @@ pub async fn edit(
     if body.is_empty() {
         return Err(AppError::BadRequest(EMPTY_EDIT.into()));
     }
-    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    let channel = writable_channel(&state, dm_id, user.id).await?;
     refuse_secret(&channel)?;
     let mut next = own_message(&state, &channel, message_id, user.id).await?;
     let mut changed = false;
@@ -953,7 +971,7 @@ pub async fn remove(
     user: AuthUser,
     Path((dm_id, message_id)): Path<(u64, u64)>,
 ) -> AppResult<&'static str> {
-    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    let channel = writable_channel(&state, dm_id, user.id).await?;
     let message = own_message(&state, &channel, message_id, user.id).await?;
     let stored = dms::soft_delete_message(&state.db.pool, &message).await?;
     announce(
@@ -993,7 +1011,7 @@ pub async fn react(
 ) -> AppResult<Json<Vec<ReactionSummary>>> {
     stored_reaction(&emoji)?;
     throttle_reactions(&state, user.id)?;
-    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    let channel = writable_channel(&state, dm_id, user.id).await?;
     let message = dm_message(&state, &channel, message_id).await?;
     let emoji = usable_reaction(&state, user.id, &emoji).await?;
     match reactions::add(&state.db.pool, Board::Dm, message.id, user.id, &emoji).await? {
@@ -1021,7 +1039,7 @@ pub async fn unreact(
 ) -> AppResult<Json<Vec<ReactionSummary>>> {
     let emoji = stored_reaction(&emoji).map_err(|_| AppError::NotFound)?;
     throttle_reactions(&state, user.id)?;
-    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    let channel = writable_channel(&state, dm_id, user.id).await?;
     let message = dm_message(&state, &channel, message_id).await?;
     if !reactions::remove(&state.db.pool, Board::Dm, message.id, user.id, &emoji).await? {
         return Err(AppError::NotFound);
@@ -1059,7 +1077,7 @@ async fn set_pinned(
     message_id: u64,
     pinned: bool,
 ) -> AppResult<&'static str> {
-    let channel = recipient_channel(state, dm_id, user_id).await?;
+    let channel = writable_channel(state, dm_id, user_id).await?;
     throttle_pins(state, user_id)?;
     let message_id = MessageId::from_u64(message_id);
     let outcome =
@@ -1116,7 +1134,7 @@ pub async fn typing(
     user: AuthUser,
     Path(dm_id): Path<u64>,
 ) -> AppResult<&'static str> {
-    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    let channel = writable_channel(&state, dm_id, user.id).await?;
     refuse_blocked(&state, &channel, user.id).await?;
     state.throttle(&format!("typing:{}", user.id), TYPING_LIMIT, TYPING_WINDOW)?;
     announce(
@@ -1169,6 +1187,7 @@ mod tests {
             icon_url: None,
             saved_notes: false,
             is_encrypted: false,
+            is_system_dm: false,
         };
         assert_eq!(
             departing(SELF_RECIPIENT, UserId::from_u64(2)).unwrap(),

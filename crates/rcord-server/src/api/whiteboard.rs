@@ -60,7 +60,7 @@ async fn channel_place(state: &AppState, channel_id: u64, user_id: UserId) -> Ap
 }
 
 async fn dm_place(state: &AppState, dm_id: u64, user_id: UserId) -> AppResult<Place> {
-    let channel = super::dms::recipient_channel(state, dm_id, user_id).await?;
+    let channel = super::dms::writable_channel(state, dm_id, user_id).await?;
     if channel.is_encrypted {
         return Err(AppError::BadRequest(SECRET_HAS_NO_BOARD.into()));
     }

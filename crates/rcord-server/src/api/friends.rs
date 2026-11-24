@@ -115,6 +115,9 @@ pub async fn request(
         REQUEST_WINDOW,
     )?;
     let target = requested_user(&state, &body).await?;
+    if target.system {
+        return Err(crate::system::locked());
+    }
     if rcord_db::repos::applications::is_bot(&state.db.pool, target.id).await? {
         return Err(super::applications::bot_peer_refused());
     }
@@ -204,6 +207,9 @@ pub async fn block(
 ) -> AppResult<Json<Relationship>> {
     throttle_changes(&state, user.id)?;
     let target = known_user(&state, UserId::from_u64(target_id)).await?;
+    if target.system {
+        return Err(crate::system::locked());
+    }
     if target.id == user.id {
         return Err(AppError::BadRequest("you cannot block yourself".into()));
     }

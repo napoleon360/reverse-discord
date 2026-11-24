@@ -8,6 +8,7 @@
   import { app, isEveryoneRole, memberColor, openProfile, rolesOf, timeoutEnd } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import OfficialBadge from "./OfficialBadge.svelte";
 
   type Group = { key: string; title: string; color: string | null; members: User[] };
 
@@ -118,7 +119,9 @@
                 >
                   {profile?.nick ?? displayName(member)}
                 </span>
-                {#if member.bot === true}
+                {#if member.system === true}
+                  <OfficialBadge compact />
+                {:else if member.bot === true}
                   <span class="ui-badge" data-testid={`member-bot-${member.id}`}>BOT</span>
                 {/if}
                 {#if role}

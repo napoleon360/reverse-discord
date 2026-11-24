@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import type { DmChannel, DmMessage, Id, PollDraft, SendOptions, UploadTarget } from "../lib/api";
-  import { openContextMenu } from "../lib/contextMenu";
+  import { openContextMenu, uiIntent } from "../lib/contextMenu";
+  import { echoFeed } from "../lib/echoFeed";
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, compareIds, displayName } from "../lib/format";
   import { windowIsActive } from "../lib/notify";
@@ -57,6 +58,7 @@
   import StreamViewer from "./StreamViewer.svelte";
   import TypingBar from "./TypingBar.svelte";
   import Icon from "./Icon.svelte";
+  import OfficialBadge from "./OfficialBadge.svelte";
 
   type Props = { channel: DmChannel; title: string; subtitle: string };
 
@@ -76,6 +78,11 @@
   let plaintexts = $state<Record<Id, string | null>>({});
   let secretStarting = $state(false);
   const secret = $derived(channel.is_encrypted === true);
+  const official = $derived(channel.is_system_dm === true);
+  const NOTICE_ACTIONS: Readonly<Record<string, { label: string; section: "devices" | "data" }>> = {
+    security: { label: "Appareils et sessions", section: "devices" },
+    export: { label: "Confidentialité et données", section: "data" },
+  };
   const directPeer = $derived(
     channel.is_group || channel.saved_notes === true
       ? null
@@ -228,6 +235,17 @@
     measure();
   }
 
+  const echoCount = $derived(($echoFeed[`dm:${channel.id}`] ?? []).length);
+  let echoSeen = 0;
+
+  $effect(() => {
+    const count = echoCount;
+    if (count > echoSeen) {
+      void tick().then(() => setTimeout(scrollToBottom, 0));
+    }
+    echoSeen = count;
+  });
+
   async function loadOlder(): Promise<void> {
     if (loadingOlder || viewport === undefined) {
       return;
@@ -373,6 +391,20 @@
   {@const author = findUser($app, message.author_id)}
   {@const own = message.author_id === selfId}
   {@const reply = replyPreview(message)}
+  {@const fromSystem = author?.system === true || (official && !own)}
+  {@const noticeAction = message.system_notice_kind === undefined ? undefined : NOTICE_ACTIONS[message.system_notice_kind]}
+  {#snippet noticeButton()}
+    {#if noticeAction !== undefined}
+      <button
+        type="button"
+        class="notice-action"
+        data-testid="system-notice-action"
+        onclick={() => uiIntent.set({ kind: "account", section: noticeAction.section })}
+      >
+        <Icon name="shield-check" size={14} />{noticeAction.label}
+      </button>
+    {/if}
+  {/snippet}
   <RichMessage
     id={message.id}
     content={shownContent(message)}
@@ -388,11 +420,13 @@
     {reply}
     replyMissing={repliesTo(message) && reply === null}
     highlighted={interactive && message.id === $app.dmHighlightedMessageId}
-    canReact
-    canReply={interactive}
-    canPin
-    canEdit={interactive && own && !secret}
-    canDelete={interactive && own}
+    canReact={!official}
+    canReply={interactive && !official}
+    canPin={!official}
+    canEdit={interactive && own && !secret && !official}
+    canDelete={interactive && own && !official}
+    official={fromSystem}
+    extra={noticeAction === undefined ? undefined : noticeButton}
     onreact={(emoji) => void toggleDmReaction(message.id, emoji)}
     onreply={() => setDmReplyTarget(message)}
     onpin={() => void toggleDmPin(message.id)}
@@ -449,6 +483,9 @@
 <header class="conversation-header ui-glass">
   <span class="sigil" class:secret aria-hidden="true"><Icon name={secret ? "lock" : channel.saved_notes ? "notebook" : channel.is_group ? "users" : "at"} size={20} /></span>
   <h2>{title}</h2>
+  {#if official}
+    <OfficialBadge />
+  {/if}
   {#if secret}
     <span class="secret-tag" data-testid="dm-secret-tag"><Icon name="lock" size={12} />Secrète</span>
   {/if}
@@ -482,7 +519,7 @@
       <Icon name="settings" size={18} />
     </button>
   {/if}
-  {#if directPeer !== null && !secret}
+  {#if directPeer !== null && !secret && !official}
     <button
       type="button"
       class="icon-button header-button"
@@ -496,7 +533,7 @@
       <Icon name="lock" size={18} />
     </button>
   {/if}
-  {#if !secret}
+  {#if !secret && !official}
     <button
       type="button"
       class="icon-button header-button"
@@ -510,6 +547,8 @@
   {/if}
   {#if channel.saved_notes}
     <span class="notes-hint" data-testid="saved-notes-hint">Visible uniquement par vous, sur tous vos appareils</span>
+  {:else if official}
+    <span class="notes-hint" data-testid="system-dm-hint">Fil officiel de l'instance, en lecture seule</span>
   {:else if secret}
     <span class="notes-hint">Sans appel ni fichier : seul le texte chiffré transite</span>
   {:else if inCall}
@@ -537,7 +576,7 @@
       <Icon name="phone" size={18} />
     </button>
   {/if}
-  {#if !channel.saved_notes && !secret}
+  {#if !channel.saved_notes && !secret && !official}
   <button
     type="button"
     class="icon-button header-button"
@@ -661,6 +700,11 @@
         </div>
       {/if}
       <PendingMessages kind="dm" conversationId={channel.id} />
+      {#if echoCount > 0}
+        {#await import("./EchoFeed.svelte") then loaded}
+          <loaded.default conversationKey={`dm:${channel.id}`} />
+        {/await}
+      {/if}
     </div>
 
     <TypingBar conversationId={channel.id} />
@@ -684,8 +728,15 @@
         </button>
       </div>
     {/if}
+    {#if official}
+      <p class="official-readonly" role="note" data-testid="system-dm-readonly">
+        <Icon name="shield-check" size={16} />
+        Fil officiel de l'instance : vous ne pouvez pas y répondre. Les alertes de sécurité y arrivent toujours.
+      </p>
+    {/if}
     <Composer
-      placeholder={`Envoyer un message à ${title}`}
+      disabled={official}
+      placeholder={official ? "Fil officiel en lecture seule" : `Envoyer un message à ${title}`}
       label="Message privé"
       directory={dmMentionDirectory($app)}
       {uploadTarget}
@@ -803,6 +854,31 @@
   }
   .header-button.pending {
     color: var(--text-accent);
+  }
+  .official-readonly {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 16px 6px;
+    padding: 8px 12px;
+    border: 1px solid color-mix(in srgb, var(--rcord-brand, #6366f1) 45%, transparent);
+    border-radius: var(--rcord-radius-md, 8px);
+    background-color: var(--rcord-bg-accent-faint, rgba(99, 102, 241, 0.08));
+    color: var(--rcord-text-muted, var(--text-muted));
+    font-size: 0.8125rem;
+  }
+  .notice-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    padding: 5px 12px;
+    border: 0;
+    border-radius: var(--rcord-radius-sm, 6px);
+    background-image: var(--rcord-brand-gradient, linear-gradient(135deg, #4f46e5, #7c3aed));
+    color: #fff;
+    font-weight: 600;
+    cursor: pointer;
   }
   .notes-hint {
     color: var(--text-faint);

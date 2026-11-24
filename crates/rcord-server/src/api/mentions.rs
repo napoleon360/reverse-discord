@@ -598,6 +598,7 @@ mod tests {
             icon_url: None,
             saved_notes: false,
             is_encrypted: false,
+            is_system_dm: false,
         };
         let found = in_dm(&channel, "@alice @jean-luc.p @everyone <@11> <@12>");
         assert_eq!(found.content, "<@10> @jean-luc.p @everyone <@11> <@12>");

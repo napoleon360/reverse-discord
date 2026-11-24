@@ -958,6 +958,20 @@
         {/if}
       </section>
 
+      <section aria-labelledby="admin-announcements-title">
+        <h3 id="admin-announcements-title">Annonces officielles rcord</h3>
+        {#await import("./admin/SystemAnnouncements.svelte") then loaded}
+          <loaded.default />
+        {/await}
+      </section>
+
+      <section aria-labelledby="admin-companion-title">
+        <h3 id="admin-companion-title">Compagnon Echo : IA locale</h3>
+        {#await import("./admin/CompanionAiSettings.svelte") then loaded}
+          <loaded.default />
+        {/await}
+      </section>
+
       <section aria-labelledby="admin-invites-title">
         <h3 id="admin-invites-title">Invitations d'inscription</h3>
         <form class="inline" onsubmit={createInvite}>

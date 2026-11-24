@@ -76,7 +76,7 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/purge", post(purge))
 }
 
-fn throttle(state: &AppState, admin: &InstanceAdmin) -> AppResult<()> {
+pub(super) fn throttle(state: &AppState, admin: &InstanceAdmin) -> AppResult<()> {
     state.throttle(&format!("admin:{}", admin.id), ADMIN_LIMIT, ADMIN_WINDOW)
 }
 
@@ -342,6 +342,7 @@ pub async fn update_user(
             "is_disabled, is_instance_admin or storage_quota_bytes is required".into(),
         ));
     }
+    crate::system::refuse_system(&state, target).await?;
     let locks_out = patch.is_disabled == Some(true) || patch.is_instance_admin == Some(false);
     if target == admin.id && locks_out {
         return Err(AppError::BadRequest(
@@ -358,13 +359,37 @@ pub async fn update_user(
         ));
     }
     throttle(&state, &admin)?;
+    let before = instance::admin_user(&state.db.pool, target).await?;
     let updated = instance::update_admin_user(&state.db.pool, target, &patch)
         .await?
         .ok_or(AppError::NotFound)?;
     if patch.is_disabled == Some(true) {
         cut_off(&state, target).await?;
     }
+    for notice in moderation_notices(before.as_ref(), &updated) {
+        crate::system::notify(&state, target, notice);
+    }
     Ok(Json(updated))
+}
+
+fn moderation_notices(before: Option<&AdminUser>, after: &AdminUser) -> Vec<crate::system::Notice> {
+    let mut notices = Vec::new();
+    let Some(before) = before else {
+        return notices;
+    };
+    if before.is_disabled != after.is_disabled {
+        notices.push(if after.is_disabled {
+            crate::system::Notice::Suspended
+        } else {
+            crate::system::Notice::Restored
+        });
+    }
+    if before.storage_quota_bytes != after.storage_quota_bytes {
+        notices.push(crate::system::Notice::QuotaChanged {
+            quota_bytes: after.storage_quota_bytes,
+        });
+    }
+    notices
 }
 
 pub async fn revoke_sessions(
@@ -373,6 +398,7 @@ pub async fn revoke_sessions(
     Path(user_id): Path<u64>,
 ) -> AppResult<Json<RevokedSessions>> {
     let target = UserId::from_u64(user_id);
+    crate::system::refuse_system(&state, target).await?;
     throttle(&state, &admin)?;
     users::find_by_id(&state.db.pool, target)
         .await?
@@ -388,6 +414,7 @@ pub async fn reset_password(
     Json(body): Json<AdminPasswordReset>,
 ) -> AppResult<Json<RevokedSessions>> {
     let target = UserId::from_u64(user_id);
+    crate::system::refuse_system(&state, target).await?;
     password_rules(&body.new_password)?;
     throttle(&state, &admin)?;
     let hash = hash_blocking(body.new_password).await?;
@@ -397,6 +424,7 @@ pub async fn reset_password(
     security::disable(&state.db.pool, target).await?;
     devices::forget_user(&state.db.pool, target).await?;
     let revoked_sessions = cut_off(&state, target).await?;
+    crate::system::notify(&state, target, crate::system::Notice::PasswordReset);
     Ok(Json(RevokedSessions { revoked_sessions }))
 }
 

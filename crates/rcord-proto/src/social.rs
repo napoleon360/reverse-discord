@@ -7,6 +7,7 @@ use crate::permissions::Permissions;
 use crate::poll::{CreatePollRequest, Poll};
 use crate::presence::PresenceView;
 use crate::rest::{Attachment, Message, User};
+use crate::system::SystemNoticeKind;
 use serde::{Deserialize, Serialize};
 
 pub const REACTION_ADD: &str = "REACTION_ADD";
@@ -119,6 +120,8 @@ pub struct DmChannel {
     pub saved_notes: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_encrypted: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_system_dm: bool,
 }
 
 pub const SAVED_NOTES_NO_CALLS: &str = "the saved messages channel has no calls";
@@ -217,6 +220,8 @@ pub struct DmMessage {
     pub expires_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encrypted: Option<Box<EncryptedPayload>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_notice_kind: Option<SystemNoticeKind>,
 }
 
 impl DmMessage {
@@ -245,6 +250,7 @@ impl DmMessage {
             silent: false,
             expires_at: None,
             encrypted: None,
+            system_notice_kind: None,
         }
     }
 }

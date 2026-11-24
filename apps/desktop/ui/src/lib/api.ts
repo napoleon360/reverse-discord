@@ -16,6 +16,7 @@ export type User = {
   bio?: string | null;
   custom_status?: string | null;
   bot?: boolean;
+  system?: boolean;
 };
 
 export type ProfilePatch = {
@@ -45,6 +46,7 @@ export type DmChannel = {
   icon_url?: string | null;
   saved_notes?: boolean;
   is_encrypted?: boolean;
+  is_system_dm?: boolean;
 };
 
 export type SealedPayload = { ciphertext: string; nonce: string; sender_key_id: string };
@@ -149,7 +151,10 @@ export type DmMessage = {
   silent?: boolean;
   expires_at?: number;
   encrypted?: SealedPayload | null;
+  system_notice_kind?: SystemNoticeKind;
 };
+
+export type SystemNoticeKind = "security" | "announcement" | "moderation" | "export";
 
 export type PollAnswer = { answer_id: number; text: string; votes: number; me_voted: boolean };
 
@@ -713,6 +718,7 @@ export type UiSettings = {
   dm_privacy?: DmPrivacy;
   friend_request_privacy?: FriendRequestPrivacy;
   dnd_allow_close_friends?: boolean;
+  receive_system_announcements?: boolean;
   guild_folders?: GuildFolder[];
   user_volumes?: Record<Id, number>;
   updated_at: number | null;

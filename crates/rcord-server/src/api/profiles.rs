@@ -69,8 +69,12 @@ fn validated_changes(body: UpdateGuildProfileRequest) -> AppResult<UpdateGuildPr
             ));
         }
     }
+    let nick = bounded_text("nick", body.nick, GUILD_NICK_MAX_CHARS, false)?;
+    if let Some(Some(name)) = &nick {
+        crate::system::refuse_reserved(name)?;
+    }
     Ok(UpdateGuildProfileRequest {
-        nick: bounded_text("nick", body.nick, GUILD_NICK_MAX_CHARS, false)?,
+        nick,
         bio: bounded_text("bio", body.bio, GUILD_BIO_MAX_CHARS, true)?,
         accent_color: body.accent_color,
     })

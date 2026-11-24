@@ -242,6 +242,13 @@ Webhooks, robots, commandes et interactions de J31 :
 - Côté interface, tout J31 se charge à la demande ; `botKit.ts` reste pur (types seulement) pour `node --test` ; une commande slash ne doit jamais partir en texte faute de module ou de liste chargés.
 - Paquet de démarrage : 492,74 kB après J31 (`VoiceParticipants` chargé quand un salon vocal a un occupant).
 
+Compte système, annonces et Echo de J33 :
+
+- Une alerte passe par `system::notify` (tâche détachée : une erreur ne remonte jamais) ; une annonce par `system::publish` (lots de 100, partagé avec le CLI) puis la diffusion cadencée de `system::announce`.
+- Toute route qui écrit dans une conversation privée passe par `dms::writable_channel` (refus `40055` du fil officiel) ; tout nouveau champ de nom par `system::refuse_reserved`.
+- Une commande native d’Echo s’ajoute à `NATIVE_COMMANDS` (`companion.ts`), à `runEcho` (`echoRun.ts`) et à `tests/j33.test.ts` ; une commande du serveur homonyme l’emporte.
+- Paquet de démarrage : 496,88 kB après J33 (`echoRun`, `EchoFeed`, `SlashMenu` et les panneaux d’administration chargés à la demande ; seuls `echoFeed.ts` et `OfficialBadge.svelte` restent au démarrage).
+
 Automatisations, SDK et documentation de J32 :
 
 - Toute exécution d’automatisation passe par `automation_engine::execute` : rôles par `may_delegate_role` (revérifié contre l’auteur) puis `set_member_role`, messages par `post_as_webhook` avec `app.automation_id`, jamais par `post()` ; un nouveau point d’entrée (déclencheur) se branche après l’annonce de l’événement d’origine et se détache (`spawn_logged`), sans jamais faire échouer la requête d’origine.

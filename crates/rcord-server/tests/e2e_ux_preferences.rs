@@ -334,6 +334,7 @@ fn default_settings() -> Value {
             "dm_privacy": "guild_members",
             "friend_request_privacy": "everyone",
             "dnd_allow_close_friends": true,
+            "receive_system_announcements": true,
             "updated_at": null
         },
         "notifications": []

@@ -5,14 +5,19 @@ use rcord_client_core::state::ClientState;
 use rcord_db::repos::instance;
 use rcord_db::Db;
 use rcord_proto::admin::{InstanceSettingsPatch, RegistrationMode};
-use rcord_proto::ids::{ChannelId, GuildId, MessageId, SessionId, Snowflake, UserId};
+use rcord_proto::companion::CompanionAiPatch;
+use rcord_proto::ids::{
+    ChannelId, GuildId, MessageId, SessionId, Snowflake, SnowflakeGenerator, UserId,
+};
 use rcord_proto::moderation::{AuditActionType, AuditLogQuery, BanRequest};
 use rcord_proto::preferences::{
     NotificationLevel, NotificationScope, NotificationSetting, NotificationTarget, Theme,
     UiPreferencesPatch, UserSettingsPatch,
 };
 use rcord_proto::rest::ChannelType;
+use rcord_proto::system::{AnnouncementSeverity, CreateSystemAnnouncementRequest};
 use rcord_server::api::admin::merged_settings;
+use rcord_server::api::companion::merged_companion_ai;
 use rcord_server::config::Config;
 use rcord_server::maintenance;
 use std::io::Write;
@@ -22,6 +27,7 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 
 const RECONNECT_DELAY: Duration = Duration::from_secs(2);
+const CLI_SNOWFLAKE_WORKER: u8 = 250;
 
 #[derive(Parser)]
 #[command(name = "rcord", about = "rcord test CLI")]
@@ -126,6 +132,23 @@ pub enum RegistrationArg {
     Closed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum SeverityArg {
+    Info,
+    Maintenance,
+    Security,
+}
+
+impl From<SeverityArg> for AnnouncementSeverity {
+    fn from(value: SeverityArg) -> Self {
+        match value {
+            SeverityArg::Info => Self::Info,
+            SeverityArg::Maintenance => Self::Maintenance,
+            SeverityArg::Security => Self::Security,
+        }
+    }
+}
+
 impl From<RegistrationArg> for RegistrationMode {
     fn from(value: RegistrationArg) -> Self {
         match value {
@@ -198,6 +221,24 @@ pub enum AdminCommand {
         instance_quota_bytes: Option<Limit>,
         #[arg(long)]
         link_previews: Option<bool>,
+    },
+    Announce {
+        #[arg(long)]
+        title: String,
+        #[arg(long)]
+        body: String,
+        #[arg(long, value_enum, default_value_t = SeverityArg::Info)]
+        severity: SeverityArg,
+        #[arg(long)]
+        user: Option<u64>,
+    },
+    CompanionAi {
+        #[arg(long)]
+        enabled: Option<bool>,
+        #[arg(long)]
+        endpoint: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
     },
 }
 
@@ -496,6 +537,49 @@ async fn administer(
                 instance::save_settings(&db.pool, &next).await?;
             }
             json_line(out, &instance::settings(&db.pool).await?)
+        }
+        AdminCommand::Announce {
+            title,
+            body,
+            severity,
+            user,
+        } => {
+            let db = Db::connect(&config.database_url).await?;
+            let ids = Mutex::new(SnowflakeGenerator::new(CLI_SNOWFLAKE_WORKER));
+            let seed = ids.lock().await.generate();
+            rcord_db::repos::system::ensure_account(&db.pool, seed).await?;
+            let request = CreateSystemAnnouncementRequest {
+                title,
+                body,
+                severity: severity.into(),
+                target_user_id: user.map(UserId::from_u64),
+            };
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_secs() as i64)
+                .unwrap_or_default();
+            let announcement =
+                rcord_server::system::publish(&db.pool, &ids, None, &request, now, |_| {}).await?;
+            json_line(out, &announcement)
+        }
+        AdminCommand::CompanionAi {
+            enabled,
+            endpoint,
+            model,
+        } => {
+            let db = Db::connect(&config.database_url).await?;
+            let patch = CompanionAiPatch {
+                enabled,
+                endpoint: endpoint.map(Some),
+                model: model.map(Some),
+            };
+            let current = instance::companion_ai(&db.pool).await?;
+            if !patch.is_empty() {
+                let next = merged_companion_ai(&current, &patch)
+                    .map_err(|error| anyhow::anyhow!("{error}"))?;
+                instance::save_companion_ai(&db.pool, &next).await?;
+            }
+            json_line(out, &instance::companion_ai(&db.pool).await?)
         }
     }
 }

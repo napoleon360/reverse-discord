@@ -117,10 +117,10 @@ async fn migration_0029_keeps_plain_history_searchable_and_adds_the_secret_colum
     let directory = scratch("migration");
     let db = migrated_from_0028(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 31);
+    assert_eq!(crate::pool::latest_migration(), 32);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        31
+        32
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -133,7 +133,7 @@ async fn migration_0029_keeps_plain_history_searchable_and_adds_the_secret_colum
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0028-to-0031-")),
+            .any(|name| name.starts_with("pre-migration-0028-to-0032-")),
         "{copies:?}"
     );
     assert_eq!(

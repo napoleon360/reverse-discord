@@ -165,6 +165,8 @@
       notificationTarget = { scope: intent.scope, id: intent.id };
     } else if (intent.kind === "folder-settings") {
       editedFolderId = intent.folderId;
+    } else if (intent.kind === "account") {
+      openAccount(intent.section);
     } else {
       editedChannelId = intent.channelId;
     }

@@ -88,6 +88,7 @@ pub async fn create(
     )?;
     let name =
         valid_webhook_name(&body.name).ok_or_else(|| AppError::BadRequest(NAME_RULE.into()))?;
+    crate::system::refuse_reserved(&name)?;
     let channel = channels::get(&state.db.pool, body.channel_id)
         .await?
         .filter(|channel| channel.guild_id == guild_id)
@@ -197,7 +198,10 @@ pub async fn execute(
     }
     let author_name = match body.username.as_deref() {
         Some(raw) => {
-            valid_webhook_name(raw).ok_or_else(|| AppError::BadRequest(NAME_RULE.into()))?
+            let name =
+                valid_webhook_name(raw).ok_or_else(|| AppError::BadRequest(NAME_RULE.into()))?;
+            crate::system::refuse_reserved(&name)?;
+            name
         }
         None => record.name.clone(),
     };

@@ -1,6 +1,7 @@
 import { writable } from "svelte/store";
 import type { Id } from "./api";
 import type { IconName } from "./icons";
+import type { UserSection } from "./settingsTree";
 
 export type MenuTarget =
   | { kind: "member"; userId: Id }
@@ -63,7 +64,8 @@ export type UiIntent =
   | { kind: "guild-settings"; section: "overview" | "profile" }
   | { kind: "notifications"; scope: "guild" | "channel"; id: Id }
   | { kind: "channel-edit"; channelId: Id }
-  | { kind: "folder-settings"; folderId: number };
+  | { kind: "folder-settings"; folderId: number }
+  | { kind: "account"; section: UserSection };
 
 const NATIVE = "a[href],input,textarea,select,[contenteditable]";
 const MEDIA = "img,video,audio";

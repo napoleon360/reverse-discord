@@ -288,7 +288,7 @@ pub async fn member_permissions(
 
 pub async fn list_members(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Vec<User>> {
     let rows = sqlx::query_as::<_, UserRow>(
-        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot
+        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot, u.is_system
          FROM guild_members m
          JOIN users u ON u.id = m.user_id
          WHERE m.guild_id = ?
@@ -298,6 +298,21 @@ pub async fn list_members(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(map_user).collect())
+}
+
+pub async fn joined_at(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(strftime('%s', joined_at) AS INTEGER) FROM guild_members
+         WHERE guild_id = ? AND user_id = ?",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .bind(user_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await
 }
 
 pub async fn member_ids(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Vec<UserId>> {

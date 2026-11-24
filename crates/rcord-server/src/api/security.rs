@@ -266,6 +266,7 @@ pub async fn enable_totp(
     if revoked_sessions > 0 {
         announce_revocation(&state, user.id);
     }
+    crate::system::notify(&state, user.id, crate::system::Notice::TotpEnabled);
     Ok(Json(TotpEnabled {
         backup_codes,
         revoked_sessions,
@@ -294,6 +295,7 @@ pub async fn disable_totp(
         return Err(AppError::Forbidden);
     }
     security::disable(&state.db.pool, user.id).await?;
+    crate::system::notify(&state, user.id, crate::system::Notice::TotpDisabled);
     Ok(Json(TotpStatus {
         totp_enabled: false,
     }))
@@ -329,6 +331,11 @@ pub async fn regenerate_backup_codes(
     if !security::replace_backup_codes(&state.db.pool, user.id, &normalized).await? {
         return Err(not_enabled());
     }
+    crate::system::notify(
+        &state,
+        user.id,
+        crate::system::Notice::BackupCodesRegenerated,
+    );
     Ok(Json(TotpBackupCodes { backup_codes }))
 }
 
@@ -355,5 +362,6 @@ pub async fn export_data(State(state): State<AppState>, user: AuthUser) -> AppRe
         HeaderValue::from_str(&disposition).map_err(anyhow::Error::from)?,
     );
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    crate::system::notify(&state, user.id, crate::system::Notice::ExportReady);
     Ok(response)
 }

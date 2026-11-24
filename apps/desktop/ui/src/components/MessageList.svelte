@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { trapDepth } from "../lib/a11y";
   import { BULK_DELETE_MAX, BULK_DELETE_MIN } from "../lib/api";
+  import { echoFeed } from "../lib/echoFeed";
   import { compareIds } from "../lib/format";
   import { windowIsActive } from "../lib/notify";
   import { LATEST, WINDOW_LEAD, WINDOW_MAX, around, earlier, frozen, later, spanOf } from "../lib/messageWindow";
@@ -150,6 +151,17 @@
     }
     measure();
   }
+
+  const echoCount = $derived(channel === null ? 0 : ($echoFeed[`channel:${channel.id}`] ?? []).length);
+  let echoSeen = 0;
+
+  $effect(() => {
+    const count = echoCount;
+    if (count > echoSeen) {
+      void tick().then(() => setTimeout(scrollToBottom, 0));
+    }
+    echoSeen = count;
+  });
 
   function pivotMessage(container: HTMLElement): HTMLElement | null {
     const top = container.getBoundingClientRect().top;
@@ -438,6 +450,11 @@
       {/if}
       {#if atEnd}
         <PendingMessages kind="channel" conversationId={channel.id} />
+        {#if echoCount > 0}
+          {#await import("./EchoFeed.svelte") then loaded}
+            <loaded.default conversationKey={`channel:${channel.id}`} />
+          {/await}
+        {/if}
       {/if}
     {:else}
       <p class="empty">Sélectionnez un salon textuel.</p>

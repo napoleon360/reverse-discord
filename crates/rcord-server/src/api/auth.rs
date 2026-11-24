@@ -95,6 +95,7 @@ pub async fn register(
                 .into(),
         ));
     }
+    crate::system::refuse_reserved(&body.username)?;
     let settings = instance::settings(&state.db.pool).await?;
     let invite_code = match settings.registration_mode {
         RegistrationMode::Open => {
@@ -181,6 +182,9 @@ pub async fn login(
     let pool = &state.db.pool;
     let now = AppState::now_secs() as i64;
     let found = users::find_by_username(pool, &body.username).await?;
+    if found.as_ref().is_some_and(|(user, _)| user.system) {
+        return Err(crate::system::locked());
+    }
     let device = presented_device(body.device_token.as_deref());
     let trusted = match (device, &found) {
         (Some(token), Some((user, _))) => devices::owner(pool, token, now).await? == Some(user.id),
@@ -218,8 +222,25 @@ pub async fn login(
         Some(token) => token.to_string(),
         None => generate_token(),
     };
+    let known_address = match context.ip_addr.as_deref() {
+        Some(address) => sessions::known_address(pool, user.id, address).await?,
+        None => true,
+    };
     devices::remember(pool, user.id, &device_token, now).await?;
-    issue_session(&state, user, &context, Some(device_token)).await
+    let user_id = user.id;
+    let issued = issue_session(&state, user, &context, Some(device_token)).await?;
+    if !trusted || !known_address {
+        crate::system::notify(
+            &state,
+            user_id,
+            crate::system::Notice::NewLogin {
+                address: context.ip_addr.clone(),
+                agent: context.user_agent.clone(),
+                new_device: !trusted,
+            },
+        );
+    }
+    Ok(issued)
 }
 
 pub async fn logout(

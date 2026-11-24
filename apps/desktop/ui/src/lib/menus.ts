@@ -211,6 +211,9 @@ function memberItems(userId: Id, x: number, y: number): MenuItem[] {
   const self = state.user.id === userId;
   const inGuild = state.mode === "guild" && state.activeGuildId !== null;
   const items: MenuItem[] = [action("profile", "Profil", "user", () => openProfile(userId, x, y))];
+  if (findUser(state, userId)?.system === true) {
+    return items;
+  }
   if (!self) {
     const volume = state.userVolumes[userId] ?? 100;
     items.push(
@@ -629,6 +632,14 @@ function directMessageItems(messageId: Id): MenuItem[] {
   }
   const own = state.user.id === message.author_id;
   const sealed = secretDm(state, message.dm_id);
+  if (state.dms.some((entry) => entry.id === message.dm_id && entry.is_system_dm === true)) {
+    return shared(
+      message,
+      messageLink(api.getBaseUrl(), null, message.dm_id, messageId),
+      { dmId: message.dm_id },
+      { kind: "dm", dmId: message.dm_id, messageId },
+    );
+  }
   const items: MenuItem[] = [
     action("reply", "Répondre", "reply", () => setDmReplyTarget(message)),
     reactions(messageId, toggleDmReaction),

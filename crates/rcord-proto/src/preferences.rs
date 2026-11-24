@@ -199,6 +199,8 @@ pub struct UiPreferences {
     pub friend_request_privacy: FriendRequestPrivacy,
     #[serde(default = "allowed_by_default")]
     pub dnd_allow_close_friends: bool,
+    #[serde(default = "allowed_by_default")]
+    pub receive_system_announcements: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub guild_folders: Vec<GuildFolder>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -374,6 +376,7 @@ impl Default for UiPreferences {
             dm_privacy: DmPrivacy::default(),
             friend_request_privacy: FriendRequestPrivacy::default(),
             dnd_allow_close_friends: true,
+            receive_system_announcements: true,
             guild_folders: Vec::new(),
             user_volumes: BTreeMap::new(),
             updated_at: None,
@@ -408,6 +411,8 @@ pub struct UiPreferencesPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dnd_allow_close_friends: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receive_system_announcements: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guild_folders: Option<Vec<GuildFolder>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_volumes: Option<BTreeMap<UserId, u16>>,
@@ -425,6 +430,7 @@ impl UiPreferencesPatch {
             && self.dm_privacy.is_none()
             && self.friend_request_privacy.is_none()
             && self.dnd_allow_close_friends.is_none()
+            && self.receive_system_announcements.is_none()
             && self.guild_folders.is_none()
             && self.user_volumes.is_none()
     }
@@ -448,6 +454,9 @@ impl UiPreferencesPatch {
             dnd_allow_close_friends: self
                 .dnd_allow_close_friends
                 .unwrap_or(current.dnd_allow_close_friends),
+            receive_system_announcements: self
+                .receive_system_announcements
+                .unwrap_or(current.receive_system_announcements),
             guild_folders: self
                 .guild_folders
                 .clone()
@@ -543,6 +552,7 @@ mod tests {
                     "dm_privacy": "guild_members",
                     "friend_request_privacy": "everyone",
                     "dnd_allow_close_friends": true,
+                    "receive_system_announcements": true,
                     "updated_at": null
                 },
                 "notifications": []

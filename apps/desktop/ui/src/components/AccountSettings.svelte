@@ -8,13 +8,14 @@
   import type { SettingsEntry } from "../lib/settingsCatalog";
   import { GROUP_TITLES, SHELL_LABELS, entryOf, groupedEntries, sectionFor } from "../lib/settingsTree";
   import type { TreeEntry, UserSection } from "../lib/settingsTree";
-  import { app, changePassword, deleteOwnAccount, loadAccount, signOut } from "../lib/store";
+  import { app, changePassword, deleteOwnAccount, loadAccount, setReceiveSystemAnnouncements, signOut } from "../lib/store";
   import Icon from "./Icon.svelte";
   import NotificationControls from "./NotificationControls.svelte";
   import PrivacySettings from "./PrivacySettings.svelte";
   import SecuritySettings from "./SecuritySettings.svelte";
   import ServerSettings from "./ServerSettings.svelte";
   import SettingsShell from "./SettingsShell.svelte";
+  import RcordSwitch from "./RcordSwitch.svelte";
 
   type Props = {
     onclose: () => void;
@@ -491,6 +492,18 @@
         privés (seuls « Rien » et la sourdine les concernent).
       </p>
       <NotificationControls scope="global" scopeId={null} />
+      <fieldset class="ui-section" data-testid="system-announcements-setting">
+        <legend>Annonces de l'instance</legend>
+        <div data-setting="Recevoir les annonces générales de l'instance">
+          <RcordSwitch
+            label="Recevoir les annonces générales de l'instance"
+            hint="Les annonces d'information et de maintenance publiées par le compte officiel rcord. Les alertes de sécurité (nouvelle connexion, mot de passe, double authentification, export) restent toujours actives."
+            checked={$app.settings.ui.receive_system_announcements !== false}
+            testid="receive-system-announcements"
+            onchange={(on) => setReceiveSystemAnnouncements(on)}
+          />
+        </div>
+      </fieldset>
       {#await loadCloseFriends()}
         {@render loading()}
       {:then loaded}

@@ -30,9 +30,11 @@
     ephemeral?: boolean;
     commandGuild?: Id | null;
     commandChannel?: Id | null;
+    companion?: boolean;
   };
 
   type SlashKit = typeof import("../lib/slashCommands");
+  type EchoKit = typeof import("../lib/echoRun");
 
   type PendingUpload = {
     key: number;
@@ -86,9 +88,11 @@
     ephemeral = true,
     commandGuild = null,
     commandChannel = null,
+    companion = true,
   }: Props = $props();
 
   let slash = $state<SlashKit | null>(null);
+  let echo = $state<EchoKit | null>(null);
   let slashMenu = $state<{ handleKey: (event: KeyboardEvent) => boolean } | null>(null);
 
   let pollOpen = $state(false);
@@ -425,24 +429,66 @@
     draftTimer = setTimeout(storeDraft, DRAFT_SAVE_MS);
   }
 
+  function echoContext(): { key: string; guildId: Id | null; channelId: Id | null; dmId: Id | null } {
+    return {
+      key: targetKey,
+      guildId: commandGuild,
+      channelId: commandChannel ?? (uploadTarget !== null && "channelId" in uploadTarget ? uploadTarget.channelId : null),
+      dmId: uploadTarget !== null && "dmId" in uploadTarget ? uploadTarget.dmId : null,
+    };
+  }
+
   async function send(): Promise<void> {
     if (!sendable) {
       return;
     }
-    if (commandGuild !== null && commandChannel !== null && content.startsWith("/")) {
+    let outgoingText = content;
+    if (content.startsWith("/") && companion && uploadTarget !== null) {
       sending = true;
-      const kit = slash ?? (await import("../lib/slashCommands"));
-      slash = kit;
-      const outcome = await kit.runSlash(commandGuild, commandChannel, content.trim());
-      sending = false;
-      if (outcome.kind !== "none") {
-        notice = outcome.kind === "error" ? outcome.message : null;
+      let serverError: string | null = null;
+      if (commandGuild !== null && commandChannel !== null) {
+        const kit = slash ?? (await import("../lib/slashCommands"));
+        slash = kit;
+        const outcome = await kit.runSlash(commandGuild, commandChannel, content.trim());
         if (outcome.kind === "sent") {
+          sending = false;
+          notice = null;
           content = "";
           storeDraft();
+          field?.focus();
+          return;
         }
+        if (outcome.kind === "error") {
+          sending = false;
+          notice = outcome.message;
+          field?.focus();
+          return;
+        }
+        serverError = outcome.kind === "unloaded" ? outcome.message : null;
+      }
+      const kit = echo ?? (await import("../lib/echoRun"));
+      echo = kit;
+      const ran = await kit.runEcho(echoContext(), content.trim());
+      sending = false;
+      if (ran.kind === "none" && serverError !== null) {
+        notice = serverError;
         field?.focus();
         return;
+      }
+      if (ran.kind === "handled") {
+        notice = null;
+        content = "";
+        storeDraft();
+        field?.focus();
+        return;
+      }
+      if (ran.kind === "error") {
+        notice = ran.message;
+        field?.focus();
+        return;
+      }
+      if (ran.kind === "send") {
+        outgoingText = ran.content;
       }
     }
     sending = true;
@@ -461,7 +507,7 @@
     const attachmentIds = ready.flatMap((upload) =>
       upload.attachmentId === null ? [] : [upload.attachmentId],
     );
-    const sent = await onsend(prepared(content), attachmentIds, { silent, ttlSecs });
+    const sent = await onsend(prepared(outgoingText), attachmentIds, { silent, ttlSecs });
     sending = false;
     if (sent) {
       silent = false;
@@ -484,6 +530,12 @@
   function onInput(): void {
     if (slash === null && commandGuild !== null && content.startsWith("/")) {
       void import("../lib/slashCommands").then((kit) => (slash = kit));
+    }
+    if (echo === null && companion && content.startsWith("/")) {
+      void import("../lib/echoRun").then((kit) => {
+        echo = kit;
+        void kit.serverStatus();
+      });
     }
     refreshQuery();
     scheduleDraft();
@@ -804,11 +856,12 @@
   {/if}
 
   <div class="row">
-    {#if slash !== null && commandGuild !== null}
+    {#if echo !== null || (slash !== null && commandGuild !== null)}
       {#await import("./SlashMenu.svelte") then loaded}
         <loaded.default
           bind:this={slashMenu}
           guildId={commandGuild}
+          natives={companion}
           channelId={commandChannel}
           {content}
           onpick={(text: string) => {

@@ -94,6 +94,9 @@ pub async fn update_me(
     Json(body): Json<UpdateProfileRequest>,
 ) -> AppResult<Json<User>> {
     let update = validated_profile(body)?;
+    if let Some(Some(name)) = &update.display_name {
+        crate::system::refuse_reserved(name)?;
+    }
     state.throttle(&format!("profile:{}", user.id), UPDATE_LIMIT, UPDATE_WINDOW)?;
     let updated = users::update_profile(&state.db.pool, user.id, &update)
         .await?

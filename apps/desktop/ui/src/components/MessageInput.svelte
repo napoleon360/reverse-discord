@@ -2,10 +2,11 @@
   import type { PollDraft, SendOptions, UploadTarget } from "../lib/api";
   import { displayName } from "../lib/format";
   import { ATTACH_FILES, SEND_MESSAGES, grants } from "../lib/permissions";
-  import { slowmodeHeld } from "../lib/slowmode";
+  import { slowmodeHeld, slowmodeLeft } from "../lib/slowmode";
   import {
     app,
     editLastMessage,
+    explainSlowmodeHold,
     findUser,
     mentionDirectory,
     messageExcerpt,
@@ -72,8 +73,13 @@
     directory={mentionDirectory($app)}
     {uploadTarget}
     canAttach={grants($app.channelPermissions, ATTACH_FILES)}
-    onsend={(content: string, attachmentIds?: string[], options?: SendOptions) =>
-      slowmodeHeld(channel?.id ?? null) ? Promise.resolve(false) : postMessage(content, attachmentIds, options)}
+    onsend={(content: string, attachmentIds?: string[], options?: SendOptions) => {
+      if (channel !== null && slowmodeHeld(channel.id)) {
+        explainSlowmodeHold(channel.id, slowmodeLeft(channel.id));
+        return Promise.resolve(false);
+      }
+      return postMessage(content, attachmentIds, options);
+    }}
     onpoll={(draft: PollDraft) =>
       channel === null ? Promise.resolve(false) : postPoll({ kind: "channel", channelId: channel.id }, draft)}
     ontyping={notifyTyping}

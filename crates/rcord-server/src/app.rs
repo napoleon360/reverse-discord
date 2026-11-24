@@ -55,6 +55,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     let mut state = AppState::new(db, config.clone());
     state.http = http;
     state.totp_vault = vault;
+    crate::system::ensure(&state).await?;
     tokio::spawn(gateway::voice_state::sweep_orphans(state.clone()));
     tokio::spawn(maintenance::run_periodic(state.clone()));
     tokio::spawn(crate::timers::run(state.clone()));
@@ -157,6 +158,8 @@ fn api_routes() -> Router<AppState> {
         .merge(api::applications::routes())
         .merge(api::interactions::routes())
         .merge(api::webhooks::routes())
+        .merge(api::companion::routes())
+        .merge(api::system_announcements::routes())
         .route(RELAY_PATH, get(gateway::relay::ws_handler))
 }
 

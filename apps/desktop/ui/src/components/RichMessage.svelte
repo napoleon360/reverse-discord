@@ -6,13 +6,14 @@
   import type { Attachment, Embed, Id, Poll, ReactionSummary } from "../lib/api";
   import { customToken } from "../lib/emoji";
   import type { GuildEmojis } from "../lib/emoji";
-  import { avatarSource, formatTime, initials } from "../lib/format";
+  import { OFFICIAL_AVATAR, avatarSource, formatTime, initials } from "../lib/format";
   import { inviteCodeOf, inviteCodesIn } from "../lib/invites";
   import { messageLinkTarget } from "../lib/messageLinks";
   import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../lib/markdown";
   import type { InlineNode, MarkdownContext } from "../lib/markdown";
   import { openInviteLanding } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import OfficialBadge from "./OfficialBadge.svelte";
 
   type ReplyPreview = { author: string; content: string };
 
@@ -80,6 +81,7 @@
     reminderAt?: number | null;
     onremind?: () => void;
     badge?: string | null;
+    official?: boolean;
     extra?: Snippet;
   };
 
@@ -180,6 +182,7 @@
     reminderAt = null,
     onremind,
     badge = null,
+    official = false,
     extra,
   }: Props = $props();
 
@@ -200,7 +203,7 @@
   let hoverTimer: ReturnType<typeof setTimeout> | null = null;
 
   const parsed = $derived(parseMessage(content, context));
-  const avatar = $derived(avatarSource(avatarUrl));
+  const avatar = $derived(official ? OFFICIAL_AVATAR : avatarSource(avatarUrl));
   const movingAvatar = $derived(STILL_MOTION ? null : animatedAvatarUrl(avatar));
   const shownAvatar = $derived(hovering && movingAvatar !== null ? movingAvatar : avatar);
 
@@ -594,7 +597,9 @@
         >
           {authorName}
         </button>
-        {#if badge !== null}
+        {#if official}
+          <OfficialBadge />
+        {:else if badge !== null}
           <span class="app-badge" data-testid="author-badge">{badge}</span>
         {/if}
         <time>{formatTime(id, $display.chat.clock, $display.locale)}</time>

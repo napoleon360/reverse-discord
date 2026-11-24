@@ -15,7 +15,11 @@ export type PendingInteraction = {
   customId: string | null;
 };
 
-export type SlashOutcome = { kind: "none" } | { kind: "sent" } | { kind: "error"; message: string };
+export type SlashOutcome =
+  | { kind: "none" }
+  | { kind: "sent" }
+  | { kind: "error"; message: string }
+  | { kind: "unloaded"; message: string };
 
 const CACHE_MS = 60_000;
 const fetchedAt = new Map<Id, number>();
@@ -94,7 +98,7 @@ function track(entry: PendingInteraction): void {
 export async function runSlash(guildId: Id, channelId: Id, content: string): Promise<SlashOutcome> {
   const commands = await commandsFor(guildId);
   if (commands === null) {
-    return { kind: "error", message: "Les commandes du serveur n'ont pas pu être chargées, réessayez." };
+    return { kind: "unloaded", message: "Les commandes du serveur n'ont pas pu être chargées, réessayez." };
   }
   const command = findCommand(commands, content);
   if (command === null) {

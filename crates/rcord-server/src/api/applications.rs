@@ -170,6 +170,7 @@ pub async fn create(
     throttle_changes(&state, user.id)?;
     let name =
         valid_application_name(&body.name).ok_or_else(|| AppError::BadRequest(NAME_RULE.into()))?;
+    crate::system::refuse_reserved(&name)?;
     let description = validated_description(&body.description)?;
     let owned = applications::count_for_owner(&state.db.pool, user.id).await?;
     if usize::try_from(owned).unwrap_or(usize::MAX) >= MAX_APPLICATIONS_PER_USER {
@@ -241,6 +242,9 @@ pub async fn update(
         ),
         None => None,
     };
+    if let Some(name) = &name {
+        crate::system::refuse_reserved(name)?;
+    }
     let description = body
         .description
         .as_deref()

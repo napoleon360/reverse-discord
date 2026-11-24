@@ -203,7 +203,7 @@ pub async fn users(
     .fetch_one(pool)
     .await?;
     let rows = sqlx::query_as::<_, UserRow>(&format!(
-        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot
+        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot, u.is_system
          FROM {table} r
          JOIN users u ON u.id = r.user_id
          WHERE r.message_id = ? AND r.emoji = ?
