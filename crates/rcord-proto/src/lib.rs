@@ -2,6 +2,7 @@ pub mod admin;
 pub mod automod;
 pub mod bookmark;
 pub mod calls;
+pub mod e2ee;
 pub mod embed;
 pub mod emoji;
 pub mod error;
@@ -26,6 +27,8 @@ pub mod soundboard;
 pub mod thread;
 pub mod transport;
 pub mod voice;
+pub mod watch;
+pub mod whiteboard;
 
 pub use error::ProtoError;
 pub use ids::Snowflake;

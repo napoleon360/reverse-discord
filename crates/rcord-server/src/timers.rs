@@ -122,6 +122,10 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
                     Ok(archived) => debug!(archived, "idle forum posts archived"),
                     Err(error) => warn!(%error, "idle forum posts could not be archived"),
                 }
+                let closed = crate::gateway::whiteboard::sweep(&state);
+                if closed > 0 {
+                    debug!(closed, "idle whiteboards settled");
+                }
             }
             _ = remind.tick() => {
                 match fire_reminders(&state, now_secs()).await {

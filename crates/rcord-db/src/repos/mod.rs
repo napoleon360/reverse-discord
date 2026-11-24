@@ -5,6 +5,7 @@ pub mod channels;
 pub mod close_friends;
 pub mod devices;
 pub mod dms;
+pub mod e2ee_keys;
 pub mod emojis;
 pub mod ephemeral;
 pub mod export;
@@ -63,6 +64,8 @@ mod j27_tests;
 mod j28_tests;
 #[cfg(test)]
 mod j29_tests;
+#[cfg(test)]
+mod j30_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

@@ -31,6 +31,10 @@ use rcord_db::repos::{
     attachments, dms, friends, guilds, mentions as mention_rows, polls, preferences, search, users,
 };
 use rcord_proto::calls::DmCall;
+use rcord_proto::e2ee::{
+    validated_payload, EncryptedPayload, E2EE_CIPHERTEXT_OUTSIDE, E2EE_KEY_CODE, E2EE_KEY_MISSING,
+    E2EE_NO_CALLS, E2EE_PLAINTEXT_REFUSED, E2EE_PLAINTEXT_REFUSED_CODE, E2EE_STALE_KEY,
+};
 use rcord_proto::gateway::{TypingStartEvent, TYPING_START};
 use rcord_proto::ids::{ChannelId, MessageId, UserId};
 use rcord_proto::poll::{Poll, PollVoteRequest, PollVoteUpdateEvent, POLL_VOTE_UPDATE};
@@ -43,7 +47,7 @@ use rcord_proto::social::{
     DM_MESSAGE_UPDATE, DM_PINS_UPDATE, DM_REACTION_ADD, DM_REACTION_REMOVE, DM_UPDATE,
     GROUP_DM_MAX_MEMBERS, SAVED_NOTES_NO_CALLS, SEARCH_MAX_LIMIT, SELF_RECIPIENT,
 };
-use rcord_proto::Snowflake;
+use rcord_proto::{ProtoError, Snowflake};
 use std::time::Duration;
 
 const GROUP_MAX_RECIPIENTS: usize = GROUP_DM_MAX_MEMBERS - 1;
@@ -186,7 +190,11 @@ pub(super) async fn announce_embeds(
     Ok(())
 }
 
-async fn refuse_blocked(state: &AppState, channel: &DmChannel, user_id: UserId) -> AppResult<()> {
+pub(super) async fn refuse_blocked(
+    state: &AppState,
+    channel: &DmChannel,
+    user_id: UserId,
+) -> AppResult<()> {
     if channel.is_group {
         return Ok(());
     }
@@ -206,6 +214,9 @@ pub(crate) async fn call_channel(
     let channel = recipient_channel(state, dm_id.as_u64(), user_id).await?;
     if channel.saved_notes {
         return Err(AppError::BadRequest(SAVED_NOTES_NO_CALLS.into()));
+    }
+    if channel.is_encrypted {
+        return Err(AppError::BadRequest(E2EE_NO_CALLS.into()));
     }
     refuse_blocked(state, &channel, user_id).await?;
     Ok(channel)
@@ -239,7 +250,11 @@ pub(crate) async fn call_seat(
     })
 }
 
-async fn open_direct(state: &AppState, user_id: UserId, target_id: UserId) -> AppResult<ChannelId> {
+pub(super) async fn admit_direct(
+    state: &AppState,
+    user_id: UserId,
+    target_id: UserId,
+) -> AppResult<()> {
     users::find_by_id(&state.db.pool, target_id)
         .await?
         .ok_or(AppError::NotFound)?;
@@ -253,8 +268,110 @@ async fn open_direct(state: &AppState, user_id: UserId, target_id: UserId) -> Ap
     if !admitted.admits(friend, shares_guild) {
         return Err(AppError::Forbidden);
     }
+    Ok(())
+}
+
+async fn open_direct(state: &AppState, user_id: UserId, target_id: UserId) -> AppResult<ChannelId> {
+    admit_direct(state, user_id, target_id).await?;
     let new_id = state.next_id().await;
     Ok(dms::open_direct(&state.db.pool, new_id, user_id, target_id).await?)
+}
+
+fn plaintext_refused() -> AppError {
+    AppError::Proto(ProtoError::new(
+        E2EE_PLAINTEXT_REFUSED_CODE,
+        E2EE_PLAINTEXT_REFUSED,
+    ))
+}
+
+fn ciphertext_outside() -> AppError {
+    AppError::Proto(ProtoError::new(
+        E2EE_PLAINTEXT_REFUSED_CODE,
+        E2EE_CIPHERTEXT_OUTSIDE,
+    ))
+}
+
+pub(super) fn refuse_secret(channel: &DmChannel) -> AppResult<()> {
+    if channel.is_encrypted {
+        Err(plaintext_refused())
+    } else {
+        Ok(())
+    }
+}
+
+async fn sealed_by(
+    state: &AppState,
+    user_id: UserId,
+    body: &CreateDmMessageRequest,
+) -> AppResult<EncryptedPayload> {
+    let sealed = body.encrypted.clone().ok_or_else(plaintext_refused)?;
+    if !body.content.is_empty() || !body.attachment_ids.is_empty() || body.poll.is_some() {
+        return Err(plaintext_refused());
+    }
+    validated_payload(&sealed).map_err(|issue| AppError::BadRequest(issue.message().into()))?;
+    let key = super::e2ee::current_key(state, user_id)
+        .await?
+        .ok_or_else(|| AppError::Proto(ProtoError::new(E2EE_KEY_CODE, E2EE_KEY_MISSING)))?;
+    if key.key_id != sealed.sender_key_id {
+        return Err(AppError::Proto(ProtoError::new(
+            E2EE_KEY_CODE,
+            E2EE_STALE_KEY,
+        )));
+    }
+    Ok(sealed)
+}
+
+async fn check_reply(
+    state: &AppState,
+    channel: &DmChannel,
+    reply_to: Option<MessageId>,
+) -> AppResult<()> {
+    if let Some(reply_to) = reply_to {
+        let target = dms::get_message(&state.db.pool, reply_to).await?;
+        if !target.is_some_and(|target| target.dm_id == channel.id) {
+            return Err(AppError::BadRequest(
+                "reply_to must reference a message of the same conversation".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn send_sealed(
+    state: &AppState,
+    user_id: UserId,
+    channel: DmChannel,
+    body: CreateDmMessageRequest,
+) -> AppResult<Json<DmMessage>> {
+    let sealed = sealed_by(state, user_id, &body).await?;
+    let sending = delivery("", body.silent, body.ttl_secs, now_secs())?;
+    refuse_blocked(state, &channel, user_id).await?;
+    check_reply(state, &channel, body.reply_to).await?;
+    let message = DmMessage {
+        reply_to: body.reply_to,
+        silent: sending.silent,
+        expires_at: sending.expires_at,
+        encrypted: Some(Box::new(sealed)),
+        ..DmMessage::plain(state.next_id().await, channel.id, user_id, "")
+    };
+    let draft = NewDmMessage {
+        message: &message,
+        attachment_ids: &[],
+    };
+    if !dms::create_message(&state.db.pool, &draft).await? {
+        return Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into()));
+    }
+    let recipients = recipient_ids(&channel);
+    announce(
+        state,
+        &recipients,
+        DM_MESSAGE_CREATE,
+        &DmMessageCreateEvent {
+            channel,
+            message: message.clone(),
+        },
+    );
+    Ok(Json(message))
 }
 
 async fn open_group(
@@ -642,6 +759,7 @@ pub async fn vote_poll(
 ) -> AppResult<Json<Poll>> {
     throttle_votes(&state, user.id)?;
     let channel = recipient_channel(&state, dm_id, user.id).await?;
+    refuse_secret(&channel)?;
     refuse_blocked(&state, &channel, user.id).await?;
     let message = dm_message(&state, &channel, message_id).await?;
     let Ballot { poll, event } = cast(&state, message.id, user.id, &body).await?;
@@ -665,6 +783,12 @@ pub async fn send(
 ) -> AppResult<Json<DmMessage>> {
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
     let channel = recipient_channel(&state, dm_id, user.id).await?;
+    if channel.is_encrypted {
+        return send_sealed(&state, user.id, channel, body).await;
+    }
+    if body.encrypted.is_some() {
+        return Err(ciphertext_outside());
+    }
     let attachment_ids = validated_attachments(&body.attachment_ids)?;
     let poll = body.poll.as_ref().map(validated_poll).transpose()?;
     let sending = delivery(&body.content, body.silent, body.ttl_secs, now_secs())?;
@@ -673,14 +797,7 @@ pub async fn send(
         attachment_ids.len() + usize::from(poll.is_some()),
     )?;
     refuse_blocked(&state, &channel, user.id).await?;
-    if let Some(reply_to) = body.reply_to {
-        let target = dms::get_message(&state.db.pool, reply_to).await?;
-        if !target.is_some_and(|target| target.dm_id == channel.id) {
-            return Err(AppError::BadRequest(
-                "reply_to must reference a message of the same conversation".into(),
-            ));
-        }
-    }
+    check_reply(&state, &channel, body.reply_to).await?;
     let found = mentions::in_dm(&channel, &content);
     let mut message = DmMessage {
         reply_to: body.reply_to,
@@ -731,6 +848,7 @@ pub async fn edit(
         return Err(AppError::BadRequest(EMPTY_EDIT.into()));
     }
     let channel = recipient_channel(&state, dm_id, user.id).await?;
+    refuse_secret(&channel)?;
     let mut next = own_message(&state, &channel, message_id, user.id).await?;
     let mut changed = false;
     if let Some(raw) = &body.content {
@@ -1005,6 +1123,7 @@ mod tests {
             owner_id: Some(UserId::from_u64(1)),
             icon_url: None,
             saved_notes: false,
+            is_encrypted: false,
         };
         assert_eq!(
             departing(SELF_RECIPIENT, UserId::from_u64(2)).unwrap(),

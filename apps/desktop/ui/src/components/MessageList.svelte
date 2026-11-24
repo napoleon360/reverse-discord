@@ -18,7 +18,6 @@
     setAttention,
     showLatestMessages,
   } from "../lib/store";
-  import BulkDeleteDialog from "./BulkDeleteDialog.svelte";
   import GuildMessage from "./GuildMessage.svelte";
   import Icon from "./Icon.svelte";
   import PendingMessages from "./PendingMessages.svelte";
@@ -447,13 +446,15 @@
 </div>
 
 {#if confirming && selecting && channel}
-  <BulkDeleteDialog
-    channelId={channel.id}
-    channelName={channel.name}
-    messageIds={chosen}
-    ondone={leaveSelection}
-    oncancel={() => (confirming = false)}
-  />
+  {#await import("./BulkDeleteDialog.svelte") then loaded}
+    <loaded.default
+      channelId={channel.id}
+      channelName={channel.name}
+      messageIds={chosen}
+      ondone={leaveSelection}
+      oncancel={() => (confirming = false)}
+    />
+  {/await}
 {/if}
 
 <style>

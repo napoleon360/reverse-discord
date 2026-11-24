@@ -1,3 +1,4 @@
+use crate::e2ee::EncryptedPayload;
 use crate::embed::{edited_by_default, is_false, Embed};
 use crate::gateway::PresenceStatus;
 use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
@@ -116,6 +117,8 @@ pub struct DmChannel {
     pub icon_url: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub saved_notes: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_encrypted: bool,
 }
 
 pub const SAVED_NOTES_NO_CALLS: &str = "the saved messages channel has no calls";
@@ -212,6 +215,8 @@ pub struct DmMessage {
     pub silent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted: Option<Box<EncryptedPayload>>,
 }
 
 impl DmMessage {
@@ -239,6 +244,7 @@ impl DmMessage {
             embeds_suppressed: false,
             silent: false,
             expires_at: None,
+            encrypted: None,
         }
     }
 }
@@ -257,6 +263,8 @@ pub struct CreateDmMessageRequest {
     pub silent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ttl_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted: Option<EncryptedPayload>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

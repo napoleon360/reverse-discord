@@ -5,6 +5,8 @@ pub mod presence;
 pub mod relay;
 pub mod resume;
 pub mod voice_state;
+pub mod watch;
+pub mod whiteboard;
 
 use crate::middleware::security_headers::websocket_origin_allowed;
 use crate::state::AppState;

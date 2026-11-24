@@ -56,6 +56,7 @@ impl Opcode {
     pub const HEARTBEAT_ACK: Self = Self(11);
     pub const VOICE_SIGNAL: Self = Self(12);
     pub const VOICE_SPEAKING: Self = Self(13);
+    pub const WHITEBOARD_OP: Self = Self(14);
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

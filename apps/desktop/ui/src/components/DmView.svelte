@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import type { DmChannel, Id, Relationship, User } from "../lib/api";
   import { openContextMenu } from "../lib/contextMenu";
   import { accentColor, avatarSource, displayName, initials } from "../lib/format";
@@ -166,6 +167,10 @@
       }
     });
   }
+
+  onMount(() => {
+    void import("../lib/secretDm").then((loaded) => loaded.provisionIdentity());
+  });
 </script>
 
 {#snippet avatar(user: User, withPresence: boolean)}
@@ -245,6 +250,17 @@
         onclick={() => void act(() => openDirectMessage(entry.user.id))}
       >
         Message
+      </button>
+      <button
+        type="button"
+        class="secondary"
+        disabled={busy}
+        title="Conversation secrète chiffrée de bout en bout"
+        aria-label={`Conversation secrète avec ${displayName(entry.user)}`}
+        data-testid="friend-secret-dm"
+        onclick={() => void act(() => import("../lib/secretDm").then((loaded) => loaded.startSecretConversation(entry.user.id)))}
+      >
+        <Icon name="lock" size={14} />
       </button>
       <button
         type="button"
@@ -403,6 +419,12 @@
               <strong>{title(channel)}</strong>
               <span class="muted">{subtitle(channel)}</span>
             </span>
+            {#if channel.is_encrypted}
+              <span class="call-mark" title="Conversation secrète" data-testid="dm-secret-mark">
+                <Icon name="lock" size={14} />
+                <span class="sr-only">Conversation secrète</span>
+              </span>
+            {/if}
             {#if $app.calls[channel.id]}
               <span class="call-mark" title="Appel en cours" data-testid="dm-call-indicator">
                 <Icon name="phone" size={14} />

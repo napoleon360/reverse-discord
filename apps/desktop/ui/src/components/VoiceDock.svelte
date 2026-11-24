@@ -1,6 +1,7 @@
 <script lang="ts">
   import { dismissable } from "../lib/dismiss";
-  import { screenPicker } from "../lib/panels";
+  import { screenPicker, whiteboardPanel } from "../lib/panels";
+  import { openWatch, watchEvent, watchPanelOpen } from "../lib/watchTogether";
   import { DESKTOP } from "../lib/platform";
   import { keyLabel } from "../lib/pushToTalk";
   import {
@@ -34,6 +35,7 @@
   const loadDetails = () => import("./VoiceDetails.svelte");
   const loadSounds = () => import("./Soundboard.svelte");
   const loadReplay = () => import("./ReplayPanel.svelte");
+  const loadWatch = () => import("./WatchTogether.svelte");
 
   let { onvoicesettings, roster = false, compact = false }: Props = $props();
 
@@ -71,6 +73,28 @@
     connected ? $app.voice.channelId : ($voiceJoining ?? $app.voiceChannelId),
   );
   const call = $derived($app.dms.find((entry) => entry.id === shownChannelId) ?? null);
+  const watching = $derived(connected && $watchEvent?.state != null);
+
+  function toggleWatch(): void {
+    if ($watchPanelOpen) {
+      watchPanelOpen.set(false);
+    } else {
+      openWatch();
+    }
+  }
+
+  function openBoard(): void {
+    const channelId = $app.voice.channelId;
+    if (!connected || channelId === null) {
+      return;
+    }
+    whiteboardPanel.set({
+      channelId,
+      dmId: call === null ? null : channelId,
+      guildId: call === null ? $app.voice.guildId : null,
+      title: place.channel ?? "Tableau blanc",
+    });
+  }
   const place = $derived.by((): { channel: string | null; guild: string | null } => {
     const id = shownChannelId;
     if (call !== null) {
@@ -280,6 +304,19 @@
       {@render soundButton(false)}
       <button
         type="button"
+        class="icon-button tonal"
+        class:priority={$watchPanelOpen}
+        aria-pressed={$watchPanelOpen}
+        title="Watch Together"
+        data-testid="watch-toggle-compact"
+        disabled={!connected}
+        onclick={toggleWatch}
+      >
+        <Icon name="play" size={18} />
+        <span class="sr-only">Watch Together</span>
+      </button>
+      <button
+        type="button"
         class="icon-button danger"
         title={call === null ? "Quitter le salon vocal" : "Quitter l'appel"}
         data-testid="call-hangup"
@@ -370,6 +407,18 @@
         <span>Replay actif</span>
       </button>
     {/if}
+    {#if watching}
+      <button
+        type="button"
+        class="note replay"
+        title="Une vidéo YouTube est regardée ensemble dans ce salon"
+        data-testid="watch-badge"
+        onclick={openWatch}
+      >
+        <Icon name="play" size={14} />
+        <span>Watch Together en cours</span>
+      </button>
+    {/if}
     {#if connected && !$app.voice.microphone}
       <p class="hint">Aucun microphone disponible : écoute seule.</p>
     {/if}
@@ -444,7 +493,37 @@
         <Icon name="replay" size={18} />
         <span class="sr-only">Replay vocal</span>
       </button>
+      <button
+        type="button"
+        class="pill"
+        class:live={$watchPanelOpen}
+        aria-pressed={$watchPanelOpen}
+        title="Watch Together : regarder YouTube ensemble"
+        data-testid="watch-toggle"
+        disabled={!connected}
+        onclick={toggleWatch}
+      >
+        <Icon name="play" size={18} />
+        <span class="sr-only">Watch Together</span>
+      </button>
+      <button
+        type="button"
+        class="pill"
+        title="Tableau blanc collaboratif du salon"
+        data-testid="dock-whiteboard"
+        disabled={!connected}
+        onclick={openBoard}
+      >
+        <Icon name="pencil" size={18} />
+        <span class="sr-only">Tableau blanc</span>
+      </button>
     </div>
+    {#if $watchPanelOpen}
+      {#await loadWatch() then loaded}
+        {@const WatchTogether = loaded.default}
+        <WatchTogether />
+      {/await}
+    {/if}
     {#if replayOpen && connected && $app.voice.channelId !== null}
       {#await loadReplay() then loaded}
         {@const ReplayPanel = loaded.default}

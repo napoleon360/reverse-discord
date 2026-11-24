@@ -282,11 +282,8 @@ async fn authorize(state: &AppState, user_id: UserId, target: Target) -> AppResu
             require_not_timed_out(state, access.channel.guild_id, user_id).await
         }
         Target::Dm(dm_id) => {
-            if dms::is_recipient(&state.db.pool, dm_id, user_id).await? {
-                Ok(())
-            } else {
-                Err(AppError::NotFound)
-            }
+            let channel = super::dms::recipient_channel(state, dm_id.as_u64(), user_id).await?;
+            super::dms::refuse_secret(&channel)
         }
     }
 }

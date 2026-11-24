@@ -2,6 +2,7 @@ use super::reactions::Board;
 use super::reactions::MAX_PINS;
 use super::users::map_user;
 use super::{attachments, begin_immediate, bookmarks, id_list, polls, read_states, reminders};
+use rcord_proto::e2ee::EncryptedPayload;
 use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, UserId};
 use rcord_proto::rest::{HistoryWindow, User};
 use rcord_proto::social::{DmChannel, DmMessage};
@@ -10,11 +11,20 @@ use std::collections::HashMap;
 
 const LIST_LIMIT: i64 = 200;
 const MESSAGE_COLUMNS: &str =
-    "id, dm_id, author_id, content, edited, reply_to_id, pinned, mention_everyone, embeds_suppressed, silent, expires_at";
+    "id, dm_id, author_id, content, edited, reply_to_id, pinned, mention_everyone, embeds_suppressed, silent, expires_at, ciphertext, nonce, sender_key_id";
 
-type DmRow = (i64, i32, Option<String>, Option<i64>, Option<String>, i32);
+type DmRow = (
+    i64,
+    i32,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+    i32,
+    i32,
+);
 
-const DM_COLUMNS: &str = "d.id, d.is_group, d.name, d.owner_id, d.icon_path, d.saved_notes";
+const DM_COLUMNS: &str =
+    "d.id, d.is_group, d.name, d.owner_id, d.icon_path, d.saved_notes, d.is_encrypted";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddOutcome {
@@ -33,7 +43,7 @@ pub struct Departure {
 }
 
 fn map_channel(row: DmRow, recipients: Vec<User>) -> DmChannel {
-    let (id, is_group, name, owner_id, icon_url, saved_notes) = row;
+    let (id, is_group, name, owner_id, icon_url, saved_notes, is_encrypted) = row;
     DmChannel {
         id: ChannelId::from_u64(id as u64),
         is_group: is_group != 0,
@@ -42,6 +52,7 @@ fn map_channel(row: DmRow, recipients: Vec<User>) -> DmChannel {
         owner_id: owner_id.map(|owner| UserId::from_u64(owner as u64)),
         icon_url,
         saved_notes: saved_notes != 0,
+        is_encrypted: is_encrypted != 0,
     }
 }
 pub(crate) type DmMessageRow = (
@@ -56,6 +67,9 @@ pub(crate) type DmMessageRow = (
     i32,
     i32,
     Option<i64>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
 pub struct NewDmMessage<'a> {
@@ -100,7 +114,18 @@ pub(crate) fn map_message(row: DmMessageRow) -> DmMessage {
         embeds_suppressed,
         silent,
         expires_at,
+        ciphertext,
+        nonce,
+        sender_key_id,
     ) = row;
+    let encrypted = match (ciphertext, nonce, sender_key_id) {
+        (Some(ciphertext), Some(nonce), Some(sender_key_id)) => Some(Box::new(EncryptedPayload {
+            ciphertext,
+            nonce,
+            sender_key_id,
+        })),
+        _ => None,
+    };
     DmMessage {
         edited: edited != 0,
         reply_to: reply_to.map(|id| MessageId::from_u64(id as u64)),
@@ -109,6 +134,7 @@ pub(crate) fn map_message(row: DmMessageRow) -> DmMessage {
         embeds_suppressed: embeds_suppressed != 0,
         silent: silent != 0,
         expires_at,
+        encrypted,
         ..DmMessage::plain(
             MessageId::from_u64(id as u64),
             ChannelId::from_u64(dm_id as u64),
@@ -141,31 +167,34 @@ async fn replace_mentions(
     Ok(())
 }
 
-pub async fn open_direct(
+async fn open_pair(
     pool: &SqlitePool,
     new_id: ChannelId,
     user_id: UserId,
     target_id: UserId,
-) -> sqlx::Result<ChannelId> {
+    encrypted: bool,
+) -> sqlx::Result<(ChannelId, bool)> {
     let mut tx = begin_immediate(pool).await?;
     let existing = sqlx::query_as::<_, (i64,)>(
         "SELECT d.id
          FROM dm_channels d
          JOIN dm_recipients a ON a.dm_id = d.id AND a.user_id = ?
          JOIN dm_recipients b ON b.dm_id = d.id AND b.user_id = ?
-         WHERE d.is_group = 0 AND d.saved_notes = 0
+         WHERE d.is_group = 0 AND d.saved_notes = 0 AND d.is_encrypted = ?
          LIMIT 1",
     )
     .bind(user_id.as_u64() as i64)
     .bind(target_id.as_u64() as i64)
+    .bind(i32::from(encrypted))
     .fetch_optional(&mut *tx)
     .await?;
     if let Some((id,)) = existing {
         tx.rollback().await?;
-        return Ok(ChannelId::from_u64(id as u64));
+        return Ok((ChannelId::from_u64(id as u64), false));
     }
-    sqlx::query("INSERT INTO dm_channels (id, is_group) VALUES (?, 0)")
+    sqlx::query("INSERT INTO dm_channels (id, is_group, is_encrypted) VALUES (?, 0, ?)")
         .bind(new_id.as_u64() as i64)
+        .bind(i32::from(encrypted))
         .execute(&mut *tx)
         .await?;
     for member in [user_id, target_id] {
@@ -176,7 +205,25 @@ pub async fn open_direct(
             .await?;
     }
     tx.commit().await?;
-    Ok(new_id)
+    Ok((new_id, true))
+}
+
+pub async fn open_direct(
+    pool: &SqlitePool,
+    new_id: ChannelId,
+    user_id: UserId,
+    target_id: UserId,
+) -> sqlx::Result<ChannelId> {
+    Ok(open_pair(pool, new_id, user_id, target_id, false).await?.0)
+}
+
+pub async fn open_secret(
+    pool: &SqlitePool,
+    new_id: ChannelId,
+    user_id: UserId,
+    target_id: UserId,
+) -> sqlx::Result<(ChannelId, bool)> {
+    open_pair(pool, new_id, user_id, target_id, true).await
 }
 
 pub async fn saved_channel_id(
@@ -510,8 +557,8 @@ pub async fn create_message(pool: &SqlitePool, draft: &NewDmMessage<'_>) -> sqlx
     let message = draft.message;
     let mut tx = begin_immediate(pool).await?;
     sqlx::query(
-        "INSERT INTO dm_messages (id, dm_id, author_id, content, reply_to_id, mention_everyone, silent, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO dm_messages (id, dm_id, author_id, content, reply_to_id, mention_everyone, silent, expires_at, ciphertext, nonce, sender_key_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(message.id.as_u64() as i64)
     .bind(message.dm_id.as_u64() as i64)
@@ -521,6 +568,9 @@ pub async fn create_message(pool: &SqlitePool, draft: &NewDmMessage<'_>) -> sqlx
     .bind(message.mention_everyone as i32)
     .bind(message.silent as i32)
     .bind(message.expires_at)
+    .bind(message.encrypted.as_ref().map(|sealed| sealed.ciphertext.as_str()))
+    .bind(message.encrypted.as_ref().map(|sealed| sealed.nonce.as_str()))
+    .bind(message.encrypted.as_ref().map(|sealed| sealed.sender_key_id.as_str()))
     .execute(&mut *tx)
     .await?;
     replace_mentions(&mut tx, message).await?;
@@ -663,7 +713,10 @@ pub async fn soft_delete_message(
     message: &DmMessage,
 ) -> sqlx::Result<Vec<String>> {
     let mut tx = begin_immediate(pool).await?;
-    sqlx::query("UPDATE dm_messages SET deleted = 1, pinned = 0 WHERE id = ?")
+    sqlx::query(
+        "UPDATE dm_messages SET deleted = 1, pinned = 0, ciphertext = NULL, nonce = NULL, sender_key_id = NULL
+         WHERE id = ?",
+    )
         .bind(message.id.as_u64() as i64)
         .execute(&mut *tx)
         .await?;

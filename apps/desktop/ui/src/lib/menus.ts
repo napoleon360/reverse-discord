@@ -55,6 +55,7 @@ import {
   scopeMuted,
   selectGuild,
   setCloseFriend,
+  secretDm,
   setDmReplyTarget,
   setReplyTarget,
   setUserVolume,
@@ -627,11 +628,12 @@ function directMessageItems(messageId: Id): MenuItem[] {
     return [];
   }
   const own = state.user.id === message.author_id;
+  const sealed = secretDm(state, message.dm_id);
   const items: MenuItem[] = [
     action("reply", "Répondre", "reply", () => setDmReplyTarget(message)),
     reactions(messageId, toggleDmReaction),
   ];
-  if (own) {
+  if (own && !sealed) {
     items.push(action("edit", "Modifier", "pencil", () => requestEdit(messageId)));
   }
   items.push(
@@ -643,7 +645,7 @@ function directMessageItems(messageId: Id): MenuItem[] {
       messageLink(api.getBaseUrl(), null, message.dm_id, messageId),
       { dmId: message.dm_id },
       { kind: "dm", dmId: message.dm_id, messageId },
-    ),
+    ).filter((item) => !sealed || item.kind !== "action" || (item.id !== "forward-notes" && item.id !== "copy-text")),
   );
   if (own) {
     items.push(

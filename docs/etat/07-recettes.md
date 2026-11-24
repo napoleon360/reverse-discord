@@ -221,3 +221,13 @@ Capture 60 i/s, flux multiples, incrustation, audio intelligent, Replay vocal de
 - Toute piste enregistrée par le Replay doit être attribuée (`remoteVoices`) et revérifiée à chaque bloc ; une voix sans accord n’entre jamais dans `ReplayBuffer` ; tout départ ou retrait purge.
 - Le câblage audio optionnel (normaliseur, Replay) se charge à la connexion vocale par `voiceAddons.ts` ; `store.ts` et `webrtc.ts` ne portent que des crochets minces.
 - Paquet de démarrage : 498,23 kB après J29.
+
+Watch Together, tableau blanc et conversations secrètes de J30 :
+
+- Tout envoi ou toute modification d’un message privé vérifie `secretDm(state, dmId)` : une conversation secrète n’accepte que `sendSecretMessage` de `secretDm.ts` (ciphertext seul) ; un nouveau chemin d’envoi vers une conversation (partage, invitation, export) doit l’écarter, et le serveur répond `40037` de toute façon.
+- `lib/e2ee.ts`, `watchSync.ts` et `whiteboardModel.ts` restent purs (imports de types seulement) pour `node --test` ; IndexedDB, store et requêtes vivent dans `e2eeVault.ts`, `secretDm.ts`, `watchTogether.ts` et les composants.
+- Un état temps réel lié à un salon vocal se range dans la table du registre vocal, à côté de `modes` : `forget_if_empty` l’efface, `lapse` gère le départ, les annonces différées passent par `settle` après `settle_whispers`.
+- Une opération relayée par le gateway est typée et validée dans `rcord-proto`, limitée en débit par utilisateur, et ses refus remontent à l’émetteur (au plus une notice par 2 s, le bus d’événements est partagé).
+- Le client ne compare jamais son horloge à un `updated_at_ms` du serveur : il passe par `ServerClock` (aller-retour REST le plus court).
+- Un panneau `position: fixed` rendu sous un conteneur à `backdrop-filter` (`.ui-glass`) est rogné : le déplacer dans `document.body` par l’action `portal`.
+- Paquet de démarrage : 499,48 kB après J30 ; ne pas charger à la demande ce qui doit s’afficher hors ligne (`PendingMessages`, `ConnectionBanner`) ni une région `aria-live` (`TypingBar`).

@@ -32,6 +32,7 @@
 
   type PendingUpload = {
     key: number;
+    file: File;
     name: string;
     size: number;
     preview: string | null;
@@ -100,6 +101,7 @@
   let catalog = $state<Catalog | null>(null);
   let pickerOpen = $state(false);
   let recording = $state(false);
+  let annotating = $state<{ key: number | null; file: File | null } | null>(null);
   let voiceBusy = $state(false);
   let nextKey = 1;
   let lastTyping = 0;
@@ -299,6 +301,7 @@
       added.push(key);
       uploads.push({
         key,
+        file,
         name: file.name === "" ? "fichier" : file.name,
         size: file.size,
         preview: file.type.startsWith("image/") ? URL.createObjectURL(file) : null,
@@ -583,6 +586,22 @@
     }
   }
 
+  async function sendAnnotation(file: File): Promise<boolean> {
+    const replacing = annotating?.key ?? null;
+    if (replacing !== null) {
+      removeUpload(replacing);
+    }
+    const [key] = addFiles([file]);
+    if (key === undefined) {
+      return false;
+    }
+    if ((await settled(key)) === null) {
+      return false;
+    }
+    await send();
+    return true;
+  }
+
   async function settled(key: number): Promise<Id | null> {
     for (;;) {
       const upload = uploads.find((entry) => entry.key === key);
@@ -668,6 +687,18 @@
               ></progress>
             {/if}
           </span>
+          {#if upload.preview && upload.status !== "error"}
+            <button
+              type="button"
+              class="icon-button"
+              title="Annoter"
+              aria-label={`Annoter ${upload.name}`}
+              data-testid="upload-annotate"
+              onclick={() => (annotating = { key: upload.key, file: upload.file })}
+            >
+              <Icon name="pencil" size={14} />
+            </button>
+          {/if}
           <label class="spoiler-toggle" title="Marquer comme spoiler">
             <input
               type="checkbox"
@@ -720,6 +751,12 @@
           field?.focus();
         }}
       />
+    {/await}
+  {/if}
+
+  {#if annotating !== null}
+    {#await import("./WhiteboardModal.svelte") then loaded}
+      <loaded.default image={annotating.file} author={owner ?? "moi"} onsend={sendAnnotation} onclose={() => (annotating = null)} />
     {/await}
   {/if}
 
@@ -840,6 +877,17 @@
       onclick={startRecording}
     >
       <Icon name="mic" size={20} />
+    </button>
+    <button
+      type="button"
+      class="icon-button attach"
+      title="Dessiner / Annoter"
+      aria-label="Dessiner ou annoter puis envoyer"
+      disabled={!attachable || uploads.length >= ATTACHMENTS_PER_MESSAGE}
+      data-testid="draw-button"
+      onclick={() => (annotating = { key: null, file: null })}
+    >
+      <Icon name="pencil" size={20} />
     </button>
     {#if onpoll}
       <button

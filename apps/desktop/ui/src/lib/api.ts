@@ -42,7 +42,10 @@ export type DmChannel = {
   owner_id?: Id | null;
   icon_url?: string | null;
   saved_notes?: boolean;
+  is_encrypted?: boolean;
 };
+
+export type SealedPayload = { ciphertext: string; nonce: string; sender_key_id: string };
 
 export type ThreadInfo = {
   id: Id;
@@ -143,6 +146,7 @@ export type DmMessage = {
   embeds_suppressed?: boolean;
   silent?: boolean;
   expires_at?: number;
+  encrypted?: SealedPayload | null;
 };
 
 export type PollAnswer = { answer_id: number; text: string; votes: number; me_voted: boolean };

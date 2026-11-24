@@ -7,6 +7,7 @@ pub mod bookmarks;
 pub mod channels;
 pub mod close_friends;
 pub mod dms;
+pub mod e2ee;
 pub mod embeds;
 pub mod emojis;
 pub mod export_stream;
@@ -36,6 +37,8 @@ pub mod threads;
 pub mod uploads;
 pub mod users;
 pub mod voice;
+pub mod watch;
+pub mod whiteboard;
 
 use crate::state::AppState;
 use axum::extract::DefaultBodyLimit;

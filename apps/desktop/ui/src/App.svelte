@@ -16,6 +16,7 @@
     screenPicker,
     threadPanel,
     toasts,
+    whiteboardPanel,
   } from "./lib/panels";
   import InboxButton from "./components/InboxButton.svelte";
   import { readMemberListHidden, storeMemberListHidden } from "./lib/layoutPrefs";
@@ -582,6 +583,19 @@
             </button>
             <button
               type="button"
+              class="icon-button header-button"
+              title="Tableau blanc"
+              aria-label="Tableau blanc collaboratif"
+              data-testid="open-whiteboard"
+              disabled={channel === null}
+              onclick={() =>
+                channel !== null &&
+                whiteboardPanel.set({ channelId: channel.id, dmId: null, guildId: channel.guild_id, title: `#${channel.name}` })}
+            >
+              <Icon name="pencil" size={18} />
+            </button>
+            <button
+              type="button"
               class="icon-button header-button member-toggle"
               title={membersHidden ? "Afficher la liste des membres" : "Masquer la liste des membres"}
               aria-label={membersHidden ? "Afficher la liste des membres" : "Masquer la liste des membres"}
@@ -1012,6 +1026,18 @@
     {/if}
   {:catch}
     {@render loadFailure(() => exportModal.set(null))}
+  {/await}
+{/if}
+
+{#if $whiteboardPanel !== null}
+  {#await import("./components/WhiteboardRoom.svelte") then loaded}
+    {#if $whiteboardPanel !== null}
+      {#key $whiteboardPanel.channelId}
+        <loaded.default target={$whiteboardPanel} />
+      {/key}
+    {/if}
+  {:catch}
+    {@render loadFailure(() => whiteboardPanel.set(null))}
   {/await}
 {/if}
 

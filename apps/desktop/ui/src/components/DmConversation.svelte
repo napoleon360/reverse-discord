@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import type { DmChannel, DmMessage, PollDraft, UploadTarget } from "../lib/api";
+  import type { DmChannel, DmMessage, Id, PollDraft, SendOptions, UploadTarget } from "../lib/api";
   import { openContextMenu } from "../lib/contextMenu";
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, compareIds, displayName } from "../lib/format";
   import { windowIsActive } from "../lib/notify";
-  import { groupModal, reminderModal } from "../lib/panels";
+  import { groupModal, reminderModal, whiteboardPanel } from "../lib/panels";
   import {
     acknowledgeDm,
     app,
@@ -69,6 +69,79 @@
   };
 
   let { channel, title, subtitle }: Props = $props();
+
+  type SecretModule = typeof import("../lib/secretDm");
+
+  let secretModule = $state<SecretModule | null>(null);
+  let plaintexts = $state<Record<Id, string | null>>({});
+  let secretStarting = $state(false);
+  const secret = $derived(channel.is_encrypted === true);
+  const directPeer = $derived(
+    channel.is_group || channel.saved_notes === true
+      ? null
+      : (channel.recipients.find((user) => user.id !== $app.user?.id)?.id ?? null),
+  );
+
+  function shownContent(message: DmMessage): string {
+    if (!secret || !message.encrypted) {
+      return message.content;
+    }
+    const opened = plaintexts[message.id];
+    if (opened === undefined) {
+      return secretModule?.DECRYPTING ?? "🔒 Déchiffrement…";
+    }
+    return opened ?? secretModule?.UNREADABLE ?? "🔒 Message illisible.";
+  }
+
+  async function sendSecret(content: string, _attachmentIds: Id[], options?: SendOptions): Promise<boolean> {
+    const loaded = secretModule ?? (await import("../lib/secretDm"));
+    return loaded.sendSecretMessage(channel, content, options);
+  }
+
+  async function startSecret(): Promise<void> {
+    if (directPeer === null || secretStarting) {
+      return;
+    }
+    secretStarting = true;
+    try {
+      const loaded = await import("../lib/secretDm");
+      await loaded.startSecretConversation(directPeer);
+    } finally {
+      secretStarting = false;
+    }
+  }
+
+  function openBoard(): void {
+    whiteboardPanel.set({ channelId: channel.id, dmId: channel.id, guildId: null, title });
+  }
+
+  $effect(() => {
+    if (!secret || secretModule !== null) {
+      return;
+    }
+    void import("../lib/secretDm").then((loaded) => {
+      secretModule = loaded;
+    });
+  });
+
+  $effect(() => {
+    const loaded = secretModule;
+    if (loaded === null) {
+      return;
+    }
+    return loaded.plaintexts.subscribe((value) => {
+      plaintexts = value;
+    });
+  });
+
+  $effect(() => {
+    const loaded = secretModule;
+    const listed = [...$app.dmMessages, ...$app.dmPins];
+    if (loaded === null || !secret) {
+      return;
+    }
+    void loaded.decryptMessages(channel, listed);
+  });
 
   let viewport = $state<HTMLDivElement | undefined>(undefined);
   let loadingOlder = $state(false);
@@ -302,7 +375,7 @@
   {@const reply = replyPreview(message)}
   <RichMessage
     id={message.id}
-    content={message.content}
+    content={shownContent(message)}
     edited={message.edited}
     pinned={message.pinned === true}
     reactions={message.reactions ?? []}
@@ -318,7 +391,7 @@
     canReact
     canReply={interactive}
     canPin
-    canEdit={interactive && own}
+    canEdit={interactive && own && !secret}
     canDelete={interactive && own}
     onreact={(emoji) => void toggleDmReaction(message.id, emoji)}
     onreply={() => setDmReplyTarget(message)}
@@ -374,9 +447,13 @@
 {/snippet}
 
 <header class="conversation-header ui-glass">
-  <span class="sigil" aria-hidden="true"><Icon name={channel.saved_notes ? "notebook" : channel.is_group ? "users" : "at"} size={20} /></span>
+  <span class="sigil" class:secret aria-hidden="true"><Icon name={secret ? "lock" : channel.saved_notes ? "notebook" : channel.is_group ? "users" : "at"} size={20} /></span>
   <h2>{title}</h2>
+  {#if secret}
+    <span class="secret-tag" data-testid="dm-secret-tag"><Icon name="lock" size={12} />Secrète</span>
+  {/if}
   <span class="muted">{subtitle}</span>
+  {#if !secret}
   <form class="search search-box" role="search" onsubmit={submitSearch}>
     <input
       type="search"
@@ -392,6 +469,7 @@
       <span class="sr-only">Rechercher</span>
     </button>
   </form>
+  {/if}
   {#if channel.is_group}
     <button
       type="button"
@@ -404,8 +482,36 @@
       <Icon name="settings" size={18} />
     </button>
   {/if}
+  {#if directPeer !== null && !secret}
+    <button
+      type="button"
+      class="icon-button header-button"
+      class:pending={secretStarting}
+      title="Conversation secrète chiffrée de bout en bout"
+      aria-label={`Démarrer une conversation secrète avec ${title}`}
+      data-testid="dm-start-secret"
+      disabled={secretStarting}
+      onclick={() => void startSecret()}
+    >
+      <Icon name="lock" size={18} />
+    </button>
+  {/if}
+  {#if !secret}
+    <button
+      type="button"
+      class="icon-button header-button"
+      title="Tableau blanc collaboratif"
+      aria-label={`Ouvrir le tableau blanc avec ${title}`}
+      data-testid="dm-whiteboard"
+      onclick={openBoard}
+    >
+      <Icon name="pencil" size={18} />
+    </button>
+  {/if}
   {#if channel.saved_notes}
     <span class="notes-hint" data-testid="saved-notes-hint">Visible uniquement par vous, sur tous vos appareils</span>
+  {:else if secret}
+    <span class="notes-hint">Sans appel ni fichier : seul le texte chiffré transite</span>
   {:else if inCall}
     <button
       type="button"
@@ -431,7 +537,7 @@
       <Icon name="phone" size={18} />
     </button>
   {/if}
-  {#if !channel.saved_notes}
+  {#if !channel.saved_notes && !secret}
   <button
     type="button"
     class="icon-button header-button"
@@ -482,6 +588,13 @@
   </p>
 {/if}
 
+{#if secret}
+  {#await import("./SecretPanel.svelte") then loaded}
+    {@const Panel = loaded.default}
+    <Panel {channel} {title} />
+  {/await}
+{/if}
+
 <div class="body">
   <div class="conversation">
     {#if unread || firstNewId !== null}
@@ -530,6 +643,8 @@
           <p class="start-title">{title}</p>
           {#if channel.saved_notes}
             <p class="start-note">Votre bloc-notes privé : textes, liens, blocs de code et fichiers, synchronisés sur tous vos appareils et cherchables.</p>
+          {:else if secret}
+            <p class="start-note">Conversation secrète avec {title} : chaque message est chiffré sur votre appareil avant l'envoi ; le serveur ne conserve que du texte illisible, absent de la recherche.</p>
           {:else}
             <p class="start-note">C'est le début de votre conversation avec {title}.</p>
           {/if}
@@ -574,11 +689,12 @@
       label="Message privé"
       directory={dmMentionDirectory($app)}
       {uploadTarget}
-      canAttach
-      onsend={postDirectMessage}
-      onpoll={(draft: PollDraft) => postPoll({ kind: "dm", dmId: channel.id }, draft)}
+      canAttach={!secret}
+      onsend={secret ? sendSecret : postDirectMessage}
+      onpoll={secret ? undefined : (draft: PollDraft) => postPoll({ kind: "dm", dmId: channel.id }, draft)}
       ontyping={notifyDmTyping}
-      onedit={() => editLastMessage("dm")}
+      onedit={secret ? undefined : () => editLastMessage("dm")}
+      draftKey={secret ? "" : undefined}
     />
   </div>
 
@@ -642,6 +758,21 @@
     display: inline-flex;
     flex: none;
     color: var(--text-faint);
+  }
+  .sigil.secret {
+    color: var(--rcord-success, #22c55e);
+  }
+  .secret-tag {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    color: var(--rcord-success, #22c55e);
+    background: color-mix(in srgb, var(--rcord-success, #22c55e) 14%, transparent);
+    font-size: 0.75rem;
+    font-weight: 700;
   }
   h2 {
     min-width: 0;

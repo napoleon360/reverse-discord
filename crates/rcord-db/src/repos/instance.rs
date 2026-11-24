@@ -662,6 +662,7 @@ pub async fn delete_account(
     media_paths.extend(avatar_path);
     media_paths.extend(banner_path);
     let close_friend_owners = super::close_friends::forget_user(&mut tx, user_id).await?;
+    super::e2ee_keys::forget(&mut tx, user_id).await?;
     let notes = sqlx::query_as::<_, (String, Option<String>)>(
         "DELETE FROM attachments
          WHERE dm_message_id IN (

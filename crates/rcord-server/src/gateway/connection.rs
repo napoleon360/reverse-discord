@@ -1,5 +1,5 @@
 use crate::gateway::dispatcher::{Audience, GatewayEvent};
-use crate::gateway::{presence, resume, voice_state};
+use crate::gateway::{presence, resume, voice_state, whiteboard};
 use crate::state::AppState;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures_util::stream::SplitSink;
@@ -584,6 +584,10 @@ async fn on_frame(
             relay_voice_speaking(state, user_id, frame.d);
             Flow::Continue
         }
+        (Opcode::WHITEBOARD_OP, Some(user_id)) => {
+            whiteboard::relay(state, user_id, frame.d);
+            Flow::Continue
+        }
         _ => Flow::Continue,
     }
 }
@@ -687,6 +691,7 @@ pub async fn handle(socket: WebSocket, state: AppState) {
         }
         if !presence::is_connected(active.user_id) {
             voice_state::leave(&state, active.user_id);
+            whiteboard::forget(&state, active.user_id);
         }
     }
     debug!("gateway connection closed");

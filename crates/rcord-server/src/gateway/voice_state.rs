@@ -1,6 +1,7 @@
 use crate::gateway::calls;
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
+use crate::gateway::watch::{self, Change, WatchRefusal, WatchSession};
 use crate::state::AppState;
 use rcord_common::time::unix_now_ms;
 use rcord_db::repos::roles;
@@ -13,6 +14,7 @@ use rcord_proto::gateway::{
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::social::{VoiceSpeakingEvent, VOICE_SPEAKING};
 use rcord_proto::voice::{SfuCommand, VoiceMode, VoiceTarget, WHISPER_TARGETS_MAX};
+use rcord_proto::watch::{WatchCommand, WatchState};
 use rcord_proto::Permissions;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -236,7 +238,16 @@ struct Table {
     rooms: HashMap<ChannelId, Room>,
     whispers: HashMap<UserId, Arc<[UserId]>>,
     lapsed: Vec<LapsedWhisper>,
+    watches: HashMap<ChannelId, WatchSession>,
+    watch_changes: Vec<(ChannelId, Option<GuildId>)>,
     epochs: u64,
+}
+
+pub struct WatchOutcome {
+    pub scope: VoiceState,
+    pub changed: bool,
+    pub state: Option<WatchState>,
+    pub members: Vec<UserId>,
 }
 
 impl Table {
@@ -276,12 +287,43 @@ impl Table {
                 targets,
             });
         }
+        self.pass_watch(user_id, scope);
+    }
+
+    fn pass_watch(&mut self, user_id: UserId, scope: VoiceState) {
+        let channel_id = scope.channel_id;
+        let hosting = self
+            .watches
+            .get(&channel_id)
+            .is_some_and(|session| session.state.host_id == user_id);
+        let still_here = self
+            .states
+            .get(&user_id)
+            .is_some_and(|state| state.channel_id == channel_id);
+        if !hosting || still_here {
+            return;
+        }
+        let heir = self
+            .states
+            .iter()
+            .filter(|(_, state)| state.channel_id == channel_id)
+            .min_by_key(|(member, state)| (state.joined_at, **member))
+            .map(|(member, _)| *member);
+        let Some(heir) = heir else {
+            return;
+        };
+        if let Some(session) = self.watches.get_mut(&channel_id) {
+            if session.reassign(heir, unix_now_ms()) == Change::Updated {
+                self.watch_changes.push((channel_id, scope.guild_id));
+            }
+        }
     }
 
     fn forget_if_empty(&mut self, channel_id: ChannelId) {
         if !self.occupied(channel_id) {
             self.modes.remove(&channel_id);
             self.calls.remove(&channel_id);
+            self.watches.remove(&channel_id);
         }
     }
 
@@ -327,6 +369,7 @@ impl Table {
         }
         self.modes.remove(&dm_id);
         self.calls.remove(&dm_id);
+        self.watches.remove(&dm_id);
         evicted
     }
 
@@ -729,6 +772,78 @@ impl VoiceRegistry {
         self.table().states.get(&user_id).copied()
     }
 
+    pub fn members_of(&self, channel_id: ChannelId) -> Vec<UserId> {
+        self.table()
+            .members(channel_id)
+            .into_iter()
+            .map(|(member, _)| member)
+            .collect()
+    }
+
+    pub fn watch_of(&self, channel_id: ChannelId) -> Option<WatchState> {
+        self.table()
+            .watches
+            .get(&channel_id)
+            .map(|session| session.state.clone())
+    }
+
+    pub fn take_watch_changes(&self) -> Vec<(ChannelId, Option<GuildId>)> {
+        std::mem::take(&mut self.table().watch_changes)
+    }
+
+    pub fn command_watch(
+        &self,
+        user_id: UserId,
+        command: &WatchCommand,
+        now_ms: u64,
+    ) -> Result<WatchOutcome, WatchRefusal> {
+        let mut table = self.table();
+        let scope = *table.states.get(&user_id).ok_or(WatchRefusal::NotInVoice)?;
+        let channel_id = scope.channel_id;
+        let members: Vec<UserId> = table
+            .members(channel_id)
+            .into_iter()
+            .map(|(member, _)| member)
+            .collect();
+        let created = !table.watches.contains_key(&channel_id);
+        if created {
+            let WatchCommand::Start { shared_control, .. } = command else {
+                return Err(WatchRefusal::NoSession);
+            };
+            table.watches.insert(
+                channel_id,
+                WatchSession::new(channel_id, scope.guild_id, user_id, *shared_control, now_ms),
+            );
+        }
+        let applied = match table.watches.get_mut(&channel_id) {
+            Some(session) => session
+                .apply(user_id, command, now_ms, &members)
+                .map(|change| (change, session.state.clone())),
+            None => Err(WatchRefusal::NoSession),
+        };
+        let (change, state) = match applied {
+            Ok(applied) => applied,
+            Err(refusal) => {
+                if created {
+                    table.watches.remove(&channel_id);
+                }
+                return Err(refusal);
+            }
+        };
+        let state = if change == Change::Stopped {
+            table.watches.remove(&channel_id);
+            None
+        } else {
+            Some(state)
+        };
+        Ok(WatchOutcome {
+            scope,
+            changed: created || change != Change::Unchanged,
+            state,
+            members,
+        })
+    }
+
     pub fn session_count(&self) -> usize {
         self.table().states.len()
     }
@@ -1021,6 +1136,7 @@ pub async fn apply_whisper(
 
 pub fn announce_state(state: &AppState, user_id: UserId, current: &VoiceState) {
     settle_whispers(state);
+    watch::settle(state);
     publish(
         state,
         current,
@@ -1038,6 +1154,7 @@ pub fn announce(state: &AppState, user_id: UserId, current: &VoiceState) {
 
 pub fn announce_departure(state: &AppState, user_id: UserId, previous: &VoiceState) {
     settle_whispers(state);
+    watch::settle(state);
     publish(
         state,
         previous,
@@ -1120,6 +1237,7 @@ fn depart(state: &AppState, user_id: UserId, previous: &VoiceState, announce: bo
         announce_departure(state, user_id, previous);
     } else {
         settle_whispers(state);
+        watch::settle(state);
     }
 
     drop_sfu_session(state, user_id, previous.channel_id);

@@ -397,6 +397,19 @@ Aucun changement entre clients et SFU. Gateway et API : opcode 3 étendu (`custo
 - Purge immédiate de la voix d’un participant qui retire son accord, quitte le salon ou dont la piste change de propriétaire ; purge totale à son propre retrait, à la sortie du salon et à la perte du gateway. Les blocs en vol d’une voix purgée sont rejetés (époque par voix).
 - Badge « Replay actif » dans le dock dès qu’un participant du salon a le drapeau. « Sauvegarder les 30 dernières secondes » (`Ctrl+Alt+R` par défaut, modifiable) produit un WAV PCM 16 bits mono à 48 kHz (`replay-AAAA-MM-JJ-HHMMSS.wav`), téléchargé ; « Partager dans le salon texte » l’envoie avec le texte « Replay vocal des 30 dernières secondes » dans la conversation de l’appel privé, ou dans le salon texte ouvert du serveur vocal, à défaut le premier salon texte de ce serveur. Les voix relayées par le serveur ne sont pas enregistrées.
 
+## Watch Together (J30)
+
+- Dans tout salon vocal ou appel privé, un participant ouvre « Watch Together » depuis le dock vocal (bouton à triangle) et colle un lien YouTube : `POST /api/v1/voice/watch` `{ action: "start", url }` (voir `rest-api.md`). Les autres participants reçoivent `WATCH_STATE_UPDATE` et voient le badge « Watch Together en cours » ; un participant qui rejoint ou rouvre le panneau relit `GET /api/v1/voice/watch`.
+- Chaque client lit la vidéo dans son propre lecteur `https://www.youtube-nocookie.com/embed/<id>?enablejsapi=1&origin=<page>&controls=0&autoplay=1&start=<s>` (attributs `allow`, `sandbox` et `referrerpolicy` de J18), piloté par `postMessage` : poignée de main `{"event":"listening"}` répétée jusqu’à `onReady` ou `initialDelivery`, puis `infoDelivery` (`currentTime`, `playerState`, `duration`, `videoData.title`) et les commandes `playVideo`, `pauseVideo`, `seekTo [s, true]`, `setVolume [v]`, `mute`, `unMute`. Aucun script tiers n’est chargé et la CSP n’a pas changé. Un voile transparent couvre le lecteur : la lecture ne se commande que par le panneau.
+- Synchronisation : toutes les 500 ms, le client compare la position de son lecteur à `position_secs + (now - updated_at_ms)` où `now` est l’horloge du serveur estimée par l’aller-retour REST le plus court (jamais l’horloge locale) ; au-delà de 1,5 s d’écart, `seekTo` sur la position réelle, puis 1,2 s de répit. Rien n’est recalé pendant la mise en mémoire tampon. Un lecteur qui reste à l’arrêt 4 s pendant la lecture du salon est coupé (lecture muette permise par les navigateurs) et un bouton propose de rétablir le son.
+- Volume local de 0 à 100 % par appareil (`localStorage` `rcord.watch.volume`), jamais transmis. Le contrôleur signale la durée et le titre à la première lecture, et tout participant la fin de la vidéo (`ended`), comptée une seule fois.
+
+## Changements du jalon J30
+
+1. `POST /api/v1/voice/watch` et `GET /api/v1/voice/watch`, événement `WATCH_STATE_UPDATE` ; état Watch Together gardé dans le registre vocal et oublié avec le salon.
+2. Une conversation secrète n’a pas d’appel : `POST /voice/join` avec son `dm_id` et `POST /dms/{id}/call/ring` répondent 400.
+3. Aucun changement du protocole de contrôle du SFU ni du relais.
+
 ## Changements du jalon J29
 
 1. `VoiceStreamRequest` gagne `allow_voice_replay` (`is_empty` en tient compte) ; `VoiceStateEvent` et `CallParticipant` gagnent `allow_voice_replay` (omis quand faux).

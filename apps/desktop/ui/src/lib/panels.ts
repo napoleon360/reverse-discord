@@ -38,6 +38,10 @@ export type ExportTarget =
 
 export const exportModal = writable<ExportTarget | null>(null);
 
+export type BoardTarget = { channelId: Id; dmId: Id | null; guildId: Id | null; title: string };
+
+export const whiteboardPanel = writable<BoardTarget | null>(null);
+
 export type ToastAction = { label: string; testid: string; run: () => void };
 
 export type Toast = {

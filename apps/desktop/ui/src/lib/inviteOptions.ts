@@ -102,6 +102,9 @@ export function inviteTargets(
     }
   };
   for (const channel of dms) {
+    if (channel.is_encrypted === true) {
+      continue;
+    }
     const others = channel.recipients.filter((user) => user.id !== selfId);
     if (channel.is_group) {
       add({

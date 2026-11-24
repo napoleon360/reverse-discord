@@ -1293,6 +1293,9 @@ export function messageExcerpt(
   message: Message | DmMessage,
   limit = 120,
 ): string {
+  if ("encrypted" in message && message.encrypted) {
+    return "🔒 Message chiffré";
+  }
   const excerpt = plainExcerpt(message.content, limit, tokenLabels(state, message));
   const files = message.attachments ?? [];
   if (excerpt !== "") {
@@ -1826,7 +1829,18 @@ function readDmChannel(entry: unknown): DmChannel | null {
     owner_id: text(payload.owner_id),
     icon_url: text(payload.icon_url),
     saved_notes: payload.saved_notes === true,
+    is_encrypted: payload.is_encrypted === true,
   };
+}
+
+function readSealed(entry: unknown): api.SealedPayload | null {
+  const sealed = record(entry);
+  const ciphertext = text(sealed?.ciphertext);
+  const nonce = text(sealed?.nonce);
+  const keyId = text(sealed?.sender_key_id);
+  return ciphertext === null || nonce === null || keyId === null
+    ? null
+    : { ciphertext, nonce, sender_key_id: keyId };
 }
 
 function count(value: unknown): number {
@@ -1989,6 +2003,7 @@ function readDmMessage(entry: unknown): DmMessage | null {
     embeds_suppressed: payload.embeds_suppressed === true,
     silent: payload.silent === true,
     expires_at: typeof payload.expires_at === "number" ? payload.expires_at : undefined,
+    encrypted: readSealed(payload.encrypted),
   };
 }
 
@@ -6979,6 +6994,25 @@ export async function createGroupDm(userIds: Id[], name: string): Promise<boolea
   return outcome === true;
 }
 
+export async function showDmChannel(channel: DmChannel): Promise<boolean> {
+  return (await run(async () => {
+    await openDm(channel);
+    return true;
+  })) === true;
+}
+
+export function secretDm(state: AppState, dmId: Id): boolean {
+  return state.dms.some((entry) => entry.id === dmId && entry.is_encrypted === true);
+}
+
+export function adoptDirectMessage(message: DmMessage): void {
+  showDirectMessage(message.dm_id, message.reply_to ?? null, message);
+}
+
+export function sendGatewayOp(op: number, data: unknown): boolean {
+  return gateway?.sendOp(op, data) === true;
+}
+
 export async function selectDm(dmId: Id): Promise<void> {
   const channel = get(app).dms.find((entry) => entry.id === dmId);
   if (channel === undefined) {
@@ -7048,7 +7082,7 @@ export async function postDirectMessage(
     ttlSecs: options.ttlSecs ?? null,
   };
   const body = tokenizeMentions(text, dmMentionDirectory(state));
-  if (dmId === null || (body === "" && attachmentIds.length === 0)) {
+  if (dmId === null || (body === "" && attachmentIds.length === 0) || secretDm(state, dmId)) {
     return false;
   }
   const replyId = dmReplyTo !== null && dmReplyTo.dm_id === dmId ? dmReplyTo.id : null;
@@ -7085,7 +7119,7 @@ export async function reviseDirectMessage(messageId: Id, content: string): Promi
     withEmojiTokens(get(app), content.trim()),
     dmMentionDirectory(get(app)),
   );
-  if (target === null || (body === "" && (target.attachments ?? []).length === 0)) {
+  if (target === null || (body === "" && (target.attachments ?? []).length === 0) || secretDm(get(app), target.dm_id)) {
     return false;
   }
   const outcome = await run(async () => {

@@ -16,6 +16,7 @@ URL : `GET /gateway` (WSS derrière Caddy).
 | 11 | Heartbeat ACK | S → C |
 | 12 | Voice Signal | C → S (`user_id`, `kind`, puis `sdp` ou `candidate`) |
 | 13 | Voice Speaking | C → S (`speaking`) |
+| 14 | Whiteboard Op (J30) | C → S (`channel_id`, `op`, `seq` facultatif) : opération de tableau blanc, voir « Tableau blanc » |
 
 Trame JSON : `{ "op", "d", "s", "t" }`. `s` est le numéro de séquence de la session : chaque `Dispatch` envoyé au client porte le suivant, à partir de 1 pour `READY`.
 
@@ -94,6 +95,18 @@ Le gateway porte l’état vocal de chaque membre et, en mode pair-à-pair seule
 
 Le maillage pair-à-pair convient aux petits salons : chaque participant ouvre une connexion vers chacun des autres.
 
+## Tableau blanc (J30)
+
+L’opcode 14 porte `{ "channel_id", "op", "seq"? }` ; `op` est un objet à `kind` :
+
+- `stroke` : `id` (1 à 32 caractères `A-Za-z0-9_-`), `tool` (`pen`, `highlighter`, `eraser`), `color` (`#rrggbb`), `width` (1 à 48), `points` (1 à 256 points `[x, y]` entiers, 0 à 1600 et 0 à 900), `done` ; un même `id` du même auteur prolonge le trait jusqu’à `done: true` (4 096 points au plus) ;
+- `shape` : `id`, `shape` (`line`, `arrow`, `rect`, `ellipse`), `color`, `width`, `from`, `to` ; un même `id` du même auteur remplace la forme (glisser en direct) ;
+- `text` : `id`, `color`, `size` (8 à 96), `at`, `text` (1 à 200 caractères, sans caractère de contrôle) ;
+- `remove` (`id`) : l’auteur, le créateur du tableau ou un modérateur ; `clear` : le créateur ou un modérateur ;
+- `cursor` (`x`, `y`) : relayé, jamais gardé.
+
+Le serveur valide chaque opération, l’applique au tableau en mémoire et la relaie en `WHITEBOARD_OP` aux autres participants. Débit par utilisateur : 240 opérations de dessin par 10 secondes et 120 curseurs par 10 secondes ; un curseur de trop est perdu sans réponse, une opération de dessin de trop est refusée par `WHITEBOARD_REJECTED` (`rate_limited`). L’interface groupe les points d’un trait toutes les 50 ms et n’envoie qu’un curseur par 100 ms.
+
 ## Événements dispatch
 
 Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l’utilisateur est membre de cette guilde (appartenance mise en cache 30 secondes par connexion). Un événement de salon — `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE`, `MESSAGE_DELETE_BULK`, `TYPING_START` (dans un salon), `REACTION_ADD`, `REACTION_REMOVE`, `CHANNEL_PINS_UPDATE`, `POLL_VOTE_UPDATE` (J13) — n’est en plus envoyé qu’aux membres qui ont `VIEW_CHANNEL` dans ce salon, calculé comme pour l’API REST. Le résultat est gardé par connexion et oublié à chaque `GUILD_UPDATE`, `GUILD_MEMBER_UPDATE`, `GUILD_ROLE_UPDATE`, `GUILD_ROLE_DELETE`, `CHANNEL_DELETE`, `CHANNEL_OVERWRITE_UPDATE`, `CHANNEL_OVERWRITE_DELETE` ou, depuis J19, `CHANNEL_PERMISSIONS_SYNC`, et au plus tard après 30 secondes : un changement de permission vaut pour les événements qui le suivent. `GUILD_CREATE`, `VOICE_SIGNAL`, `FRIEND_UPDATE`, `MESSAGE_ACK`, `GUILD_BAN_ADD`, `GUILD_BAN_REMOVE`, `AUDIT_LOG_ENTRY_CREATE` et tous les événements `DM_*` ne sont envoyés qu’aux connexions de leurs destinataires, calculés par le serveur au moment de l’envoi (pour les trois de modération : les membres qui détiennent alors la permission). Un membre qui quitte une guilde cesse d’en recevoir les événements dès son `GUILD_DELETE`, sans attendre l’expiration du cache.
@@ -161,10 +174,16 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `REMINDER_TRIGGERED` (J23) | les connexions du propriétaire du rappel | le rappel échu, `fired: true`, sans `preview` (l’accès au message a pu changer depuis la création) |
 | `FORUM_UPDATE` (J27) | les membres qui voient le forum | `{ channel_id, auto_archive_secs, tags }` après un changement de tag ou de délai d’archivage |
 | `FORUM_POST_UPDATE` (J27) | les membres qui voient le forum | `{ channel_id, post }` : le post complet (`thread`, `tag_ids`, `pinned`, `locked`, `last_activity_at`, `preview`, `attachment_count`) à sa création, à chaque réponse, modification ou archivage |
+| `WATCH_STATE_UPDATE` (J30) | les participants présents du salon vocal ou de l’appel | `{ channel_id, guild_id?, dm_id?, state, server_time_ms }` comme `GET /voice/watch` ; `state: null` à l’arrêt de la session |
+| `WHITEBOARD_OP` (J30) | les autres participants du tableau | `{ channel_id, user_id, op }` : une opération acceptée (`op` comme l’opcode 14) |
+| `WHITEBOARD_PRESENCE` (J30) | les participants du tableau | `{ channel_id, viewers }` après une jonction, un départ, une déconnexion ou la fermeture d’un tableau inactif (`viewers` vide) |
+| `WHITEBOARD_REJECTED` (J30) | l’auteur de l’opération refusée, une fois par 2 secondes au plus | `{ channel_id, seq?, reason }` : `rate_limited`, `read_only`, `not_joined`, `forbidden`, `foreign_item`, `board_full`, `invalid_*`, `out_of_bounds` ; le client relit alors l’instantané |
+| `E2EE_KEY_UPDATE` (J30) | les connexions de l’utilisateur et de ses correspondants de conversations secrètes | `{ user_id, key_id, dm_ids }` après la publication d’une nouvelle clé publique |
 | `VOICE_SIGNAL` | le pair visé | `guild_id` (`null` pour un appel privé), `channel_id`, `dm_id` (appel privé), `user_id` (émetteur), `kind`, puis `sdp` ou `candidate`, `sdp_mid`, `sdp_mline_index` |
 
 Précisions :
 
+- Depuis J30, `DM_MESSAGE_CREATE` d’une conversation secrète porte `channel.is_encrypted: true` et, dans `message`, `content: ""` et `encrypted` (`ciphertext`, `nonce`, `sender_key_id`) ; le client déchiffre localement et n’affiche dans une notification que « Message chiffré ». Watch Together n’est pas dans `READY` : un client qui rejoint un salon vocal ou se reconnecte relit `GET /voice/watch` ; un tableau blanc se relit par son `GET` après `WHITEBOARD_REJECTED` et se rejoint de nouveau après `READY` ou `RESUMED`.
 - Depuis J28, `READY` porte `saved_channel_id` (salon « Messages enregistrés » de l’utilisateur, absent tant qu’il n’existe pas) ; ce salon arrive dans `DM_UPDATE` et `DM_MESSAGE_CREATE` avec `channel.saved_notes: true` vers toutes les sessions de son propriétaire, seul destinataire. Les pièces jointes marquées portent `spoiler: true`. Les réponses d’un fil gardent leurs `REACTION_ADD` et `REACTION_REMOVE` (avec le `channel_id` du salon parent) : un client les applique aussi à son panneau de fil.
 - Depuis J27, `READY.settings.ui` et `USER_SETTINGS_UPDATE` portent `guild_folders` (absent quand la liste est vide), déjà débarrassé des serveurs quittés. `MESSAGE_CREATE` d’une alerte AutoMod porte `automod` (`rule_id`, `rule_name`, `trigger_type`, `channel_id`, `matched`, `blocked`, `timeout_secs`) ; son `author_id` est l’auteur du message filtré. Un salon forum arrive dans `GUILD_CREATE` et `CHANNEL_CREATE` avec `kind: "forum"` ; son premier message de post arrive en `MESSAGE_CREATE` du forum avant `THREAD_CREATE`. Une exclusion temporaire (manuelle ou par AutoMod) part en `GUILD_MEMBER_UPDATE` avec `communication_disabled_until` ; sa levée, sans ce champ.
 - Depuis J26, `READY.user` porte aussi `custom_status` et `activities` de l’utilisateur (sa vue complète, même Invisible). Quand un ami accepte une demande, il reçoit après `FRIEND_UPDATE` un `PRESENCE_UPDATE` de son nouvel ami si celui-ci a un statut personnalisé ou une activité ; un nouveau membre d’une guilde est suivi de même d’un `PRESENCE_UPDATE` vers la guilde.

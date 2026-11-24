@@ -125,6 +125,10 @@ export class GatewayConnection {
     return this.sendWhenReady({ op: OP_PRESENCE_UPDATE, d: update });
   }
 
+  sendOp(op: number, d: unknown): boolean {
+    return this.sendWhenReady({ op, d });
+  }
+
   sendVoiceSignal(userId: Id, signal: VoiceSignal): boolean {
     return this.sendWhenReady({ op: OP_VOICE_SIGNAL, d: { user_id: userId, ...signal } });
   }
