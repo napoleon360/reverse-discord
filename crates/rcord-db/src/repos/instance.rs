@@ -662,6 +662,24 @@ pub async fn delete_account(
     media_paths.extend(avatar_path);
     media_paths.extend(banner_path);
     let close_friend_owners = super::close_friends::forget_user(&mut tx, user_id).await?;
+    let notes = sqlx::query_as::<_, (String, Option<String>)>(
+        "DELETE FROM attachments
+         WHERE dm_message_id IN (
+             SELECT m.id FROM dm_messages m
+             JOIN dm_channels d ON d.id = m.dm_id
+             WHERE d.saved_notes = 1 AND d.owner_id = ?)
+         RETURNING stored_name, thumb_path",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    for statement in [
+        "DELETE FROM dm_messages
+         WHERE dm_id IN (SELECT id FROM dm_channels WHERE saved_notes = 1 AND owner_id = ?1)",
+        "DELETE FROM dm_channels WHERE saved_notes = 1 AND owner_id = ?1",
+    ] {
+        sqlx::query(statement).bind(id).execute(&mut *tx).await?;
+    }
     for statement in [
         "DELETE FROM sessions WHERE user_id = ?1",
         "DELETE FROM user_backup_codes WHERE user_id = ?1",
@@ -721,10 +739,12 @@ pub async fn delete_account(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    let mut stored = flatten_names(pending);
+    stored.extend(flatten_names(notes));
     Ok(AccountDeletion::Deleted(DeletedAccount {
         guild_ids,
         contacts,
-        stored: flatten_names(pending),
+        stored,
         media_paths,
         close_friend_owners,
     }))

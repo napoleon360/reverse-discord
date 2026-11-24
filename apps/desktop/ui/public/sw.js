@@ -26,6 +26,22 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+self.addEventListener("notificationclick", (event) => {
+  const tag = event.notification.tag;
+  const action = event.action;
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+      const target = windows.find((client) => "focus" in client);
+      if (target === undefined) {
+        return self.clients.openWindow("/");
+      }
+      target.postMessage({ type: "rcord-notification", tag, action });
+      return target.focus();
+    }),
+  );
+});
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET" || request.mode !== "navigate") {

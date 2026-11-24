@@ -41,7 +41,7 @@ use rcord_proto::social::{
     DmSearchQuery, DmSearchResults, OpenDmRequest, ReactionSummary, ReactionUsers,
     RelationshipKind, UpdateDmRequest, DM_DELETE, DM_MESSAGE_CREATE, DM_MESSAGE_DELETE,
     DM_MESSAGE_UPDATE, DM_PINS_UPDATE, DM_REACTION_ADD, DM_REACTION_REMOVE, DM_UPDATE,
-    GROUP_DM_MAX_MEMBERS, SEARCH_MAX_LIMIT, SELF_RECIPIENT,
+    GROUP_DM_MAX_MEMBERS, SAVED_NOTES_NO_CALLS, SEARCH_MAX_LIMIT, SELF_RECIPIENT,
 };
 use rcord_proto::Snowflake;
 use std::time::Duration;
@@ -204,6 +204,9 @@ pub(crate) async fn call_channel(
     user_id: UserId,
 ) -> AppResult<DmChannel> {
     let channel = recipient_channel(state, dm_id.as_u64(), user_id).await?;
+    if channel.saved_notes {
+        return Err(AppError::BadRequest(SAVED_NOTES_NO_CALLS.into()));
+    }
     refuse_blocked(state, &channel, user_id).await?;
     Ok(channel)
 }
@@ -1001,6 +1004,7 @@ mod tests {
             ],
             owner_id: Some(UserId::from_u64(1)),
             icon_url: None,
+            saved_notes: false,
         };
         assert_eq!(
             departing(SELF_RECIPIENT, UserId::from_u64(2)).unwrap(),

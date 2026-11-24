@@ -60,6 +60,8 @@ mod j26_tests;
 #[cfg(test)]
 mod j27_tests;
 #[cfg(test)]
+mod j28_tests;
+#[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]
 mod preferences_tests;

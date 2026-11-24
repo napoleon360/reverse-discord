@@ -35,13 +35,18 @@
   import Icon from "./Icon.svelte";
   import RichMessage from "./RichMessage.svelte";
 
+  type Reactors = { count: number; names: string[] };
+
   type Props = {
     message: Message;
     interactive?: boolean;
     highlighted?: boolean;
+    onreact?: (emoji: string) => void;
+    onreactors?: (emoji: string) => Promise<Reactors | null>;
+    onrefresh?: () => Promise<boolean>;
   };
 
-  let { message, interactive = true, highlighted = false }: Props = $props();
+  let { message, interactive = true, highlighted = false, onreact, onreactors, onrefresh }: Props = $props();
 
   const author = $derived(findUser($app, message.author_id));
   const profile = $derived($app.memberProfiles[message.author_id] ?? null);
@@ -135,7 +140,7 @@
   onselectstart={() => beginSelection(message.channel_id, message.id)}
   onselecttoggle={() => toggleSelected(message.id)}
   onreport={report}
-  onreact={(emoji) => void toggleReaction(message.id, emoji)}
+  onreact={onreact ?? ((emoji) => void toggleReaction(message.id, emoji))}
   onreply={() => setReplyTarget(message)}
   onpin={() => void togglePin(message.id)}
   onedit={(content) => reviseMessage(message.id, content)}
@@ -149,8 +154,8 @@
     ? (event) => openContextMenu(event, { kind: "member", userId: message.author_id })
     : undefined}
   onjumpreply={jumpToReply}
-  onreactors={(emoji) => fetchReactors(message.id, emoji)}
-  onrefresh={() => refreshAttachments(message.id)}
+  onreactors={onreactors ?? ((emoji) => fetchReactors(message.id, emoji))}
+  onrefresh={onrefresh ?? (() => refreshAttachments(message.id))}
   onchannel={(channelId) => void openChannelLink(channelId)}
   onmention={(userId, event) => openProfile(userId, event.clientX, event.clientY)}
   editSignal={interactive && $app.editRequest?.messageId === message.id ? $app.editRequest.nonce : 0}

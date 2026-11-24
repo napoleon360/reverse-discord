@@ -333,7 +333,7 @@ Le message renvoyé, `MESSAGE_CREATE`, `DM_MESSAGE_CREATE`, l’historique, les 
 - `PUT /channels/{id}/messages/{message_id}/poll/votes` et `PUT /dms/{id}/messages/{message_id}/poll/votes` avec `{ "answer_ids": [...] }` : remplace le vote de l’appelant ; une liste vide le retire. 400 si une réponse n’existe pas ou si plusieurs réponses sont données à un sondage à choix unique ; 404 si le message n’a pas de sondage. Réponse : le sondage vu par l’appelant. Émet `POLL_VOTE_UPDATE`. Contrôles : `VIEW_CHANNEL` et pas d’exclusion temporaire dans un salon, destinataire et pas de blocage en 1 à 1 dans un message privé ; 20 votes par 10 secondes et par utilisateur.
 - Supprimer le message supprime son sondage et ses votes ; supprimer le compte supprime ses votes (sans événement) ; l’export (`GET /users/@me/export`) les contient dans `poll_votes: [{ message_id, answer_ids }]`.
 
-## Messages enregistrés (J13)
+## Signets (J13, appelés « Messages enregistrés » jusqu’à J28)
 
 Signets personnels, gardés par le serveur et donc retrouvés sur tous les appareils.
 
@@ -863,3 +863,34 @@ Migration `0026_j27_moderation_forums.sql` : colonne `guild_folders_json` (`'[]'
 
 - `PATCH /guilds/{id}/members/{user_id}/voice` est un alias de `PATCH /guilds/{id}/voice-states/{user_id}` : `channel_id` (`MOVE_MEMBERS`), `server_mute` (`MUTE_MEMBERS`), `server_deaf` (`DEAFEN_MEMBERS`), `disconnect`. Le SFU et le relais n’acheminent aucune trame d’un membre `server_mute` et n’en envoient aucune à un membre `server_deaf` ; l’état suit le membre déplacé.
 - Voix prioritaire : permission `PRIORITY_SPEAKER` (`1 << 19`, réglable par salon). `PATCH /voice/state` avec `{ "priority_speaking": true|false }` dans un salon vocal de serveur : 403 sans la permission, 400 dans un appel privé ou pendant un mute serveur. Le drapeau part dans `VOICE_STATE_UPDATE` (`priority_speaking: true`, absent sinon) ; il retombe au déplacement, au départ, au mute serveur et à la perte de la permission. L’atténuation des autres participants (25 %, rampe de 250 ms) est faite par chaque client pendant que l’intervenant prioritaire parle.
+
+## Spoilers, bloc-notes privé, fils et événements v2, archives (J28)
+
+Migration `0027_j28_notes_spoilers_event_reminders.sql` : colonne `spoiler` (0 ou 1) de `attachments`, mise à 1 pour les fichiers déjà nommés `SPOILER_…` ; colonne `saved_notes` (0 ou 1) de `dm_channels` avec un index unique partiel `(owner_id) WHERE saved_notes = 1` ; colonne `reminded_for` de `guild_event_rsvps` (heure de début pour laquelle le rappel est parti, ou déjà passée au moment de l’intérêt) ; index partiel des événements `scheduled` par `starts_at`.
+
+### Pièces jointes marquées spoiler
+
+- `POST /uploads` accepte un champ `spoiler` (`true` ou `1`, `false`, `0` ou vide ; autre valeur : 400). Un fichier dont le nom commence par `SPOILER_` (casse ignorée) est aussi marqué. Le nom du fichier n’est jamais modifié.
+- `PATCH /uploads/{attachment_id}` avec `{ "spoiler": true|false }` change le drapeau d’un téléversement **en attente** de son auteur (30 changements par 10 minutes) ; 404 pour un fichier d’autrui ou déjà rattaché à un message. Réponse : la pièce jointe.
+- Toute pièce jointe (`Attachment`, dans les messages de salon, de fil, de post et privés, `MESSAGE_CREATE`, `DM_MESSAGE_CREATE`) porte `spoiler: true` quand elle est marquée ; le champ est absent sinon. Le serveur ne floute rien : c’est le client qui voile l’aperçu.
+
+### Messages enregistrés (bloc-notes privé)
+
+- `POST /users/@me/saved-channel` (30 par minute) renvoie le salon privé personnel de l’appelant et le crée à la première demande : une conversation `is_group: false`, `saved_notes: true`, `owner_id` égal à l’appelant et un seul destinataire, lui. Deux appels simultanés renvoient le même salon. À la création, `DM_UPDATE` part vers toutes les sessions de l’utilisateur.
+- `READY` porte `saved_channel_id` quand le salon existe. `GET /dms` le liste en premier. Il passe par toutes les routes de `/dms/{id}/…` (messages, pièces jointes jusqu’à la limite normale, réactions, épingles, sondages, modification, aperçus de liens) et par la recherche `GET /dms/search` (index FTS5 `dm_messages_fts`) ; personne d’autre n’y accède (404). Les appels y sont refusés (400 `the saved messages channel has no calls` sur `…/call/ring` et `POST /voice/join` avec `dm_id`), comme l’ajout de destinataires (400). `POST /dms` vers soi-même reste refusé (400) et `open_direct` ne le renvoie jamais.
+- La suppression du compte efface le salon, ses messages et leurs fichiers.
+- « Transférer vers Messages enregistrés » est fait par le client : il lit le message avec ses droits, recopie les pièces jointes (25 Mo par fichier, 50 Mo et 10 fichiers par transfert, voix et drapeau spoiler conservés) par `POST /uploads` vers le salon, puis poste `> ↪ Transféré de **auteur** · lieu · lien du message` suivi du texte.
+
+### Fils enrichis
+
+- Les réponses d’un fil prennent des pièces jointes par `attachment_ids` de `POST /threads/{id}/messages`, téléversées vers le salon parent (`POST /uploads` avec `channel_id` du parent, `ATTACH_FILES`). Les réactions d’une réponse passent par `PUT`, `DELETE` et `GET /channels/{parent}/messages/{id}/reactions/{emoji}` avec la vérification d’accès du salon parent ; `REACTION_ADD` et `REACTION_REMOVE` partent vers les membres qui voient le parent. Aucune nouvelle route.
+
+### Rappels d’événements
+
+- `PUT /guilds/{id}/events/{event_id}/interested` sur un événement `scheduled` arme un rappel système 15 minutes avant `starts_at` (`GUILD_EVENT_REMINDER_LEAD_SECS`, 900 s). Si l’événement commence dans moins de 15 minutes, aucun rappel n’est armé. La réponse et `GET /guilds/{id}/events` portent `reminder_at` (secondes Unix) tant que le rappel est armé pour l’appelant ; le champ est absent des diffusions `GUILD_EVENT_*`.
+- `DELETE …/interested`, l’annulation (`status: "canceled"`), le passage à `active` et la suppression de l’événement désarment le rappel ; un changement de `starts_at` le réarme pour la nouvelle heure, même s’il était déjà parti.
+- Toutes les 5 s, la boucle des rappels de J23 (`timers.rs`) déclenche en un `UPDATE … RETURNING` les rappels dus des événements `scheduled` pas encore commencés, une seule fois par heure de début, et envoie `GUILD_EVENT_REMINDER` à chaque membre intéressé qui est encore membre du serveur.
+
+### Archives Markdown et HTML
+
+- Aucune route nouvelle : l’interface exporte un salon, un fil ou une conversation privée en paginant `GET /channels/{id}/messages`, `GET /threads/{id}/messages` ou `GET /dms/{id}/messages` (100 par page, 500, 2 000 ou 10 000 messages au plus) avec les droits de l’utilisateur. Les pièces jointes y figurent par leur adresse stable `…/api/v1/attachments/{id}` (authentifiée), jamais par une URL signée ; l’HTML peut embarquer les images en data-URI (4 Mo par image, 40 Mo au total), sous une CSP `default-src 'none'; img-src data:; style-src 'unsafe-inline'`, sans script.

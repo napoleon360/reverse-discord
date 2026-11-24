@@ -4,7 +4,7 @@ export type Contrast = "normal" | "high";
 export type ChatDensity = "cozy" | "compact";
 export type TimestampMode = "always" | "hover";
 export type ClockFormat = "24h" | "12h";
-export type SpoilerMode = "click" | "hover" | "always";
+export type SpoilerMode = "click" | "hover" | "never" | "always";
 export type Locale = "fr" | "en";
 export type TtsMode = "off" | "active";
 
@@ -111,7 +111,7 @@ export function normalizeChat(value: unknown): ChatPrefs {
     density: oneOf(raw.density, ["cozy", "compact"], base.density),
     timestamps: oneOf(raw.timestamps, ["always", "hover"], base.timestamps),
     clock: oneOf(raw.clock, ["24h", "12h"], base.clock),
-    spoilers: oneOf(raw.spoilers, ["click", "hover", "always"], base.spoilers),
+    spoilers: oneOf(raw.spoilers, ["click", "hover", "never", "always"], base.spoilers),
     codeWrap: flag(raw.codeWrap, base.codeWrap),
     reactions: flag(raw.reactions, base.reactions),
     jumboEmoji: flag(raw.jumboEmoji, base.jumboEmoji),

@@ -250,6 +250,10 @@ async fn identify(
     let reminders = crate::api::reminders::visible(state, user_id)
         .await
         .unwrap_or_default();
+    let saved_channel_id = rcord_db::repos::dms::saved_channel_id(&state.db.pool, user_id)
+        .await
+        .ok()
+        .flatten();
     let ready = ReadyEvent {
         session_id: session_id.clone(),
         resume_gateway_url: "/gateway".into(),
@@ -272,6 +276,7 @@ async fn identify(
         bookmarks,
         close_friends,
         reminders,
+        saved_channel_id,
     };
     resume::record(
         &session_id,

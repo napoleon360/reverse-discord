@@ -105,6 +105,8 @@ Dans un salon ou une conversation privée, un message qui contient un lien d’i
 
 ### Événements du serveur (J20)
 
+Depuis J28, « Intéressé » sur un événement qui commence dans plus de 15 minutes programme un rappel 15 minutes avant le début (« Rappel 15 min avant le début » sur la carte) : une notification « Événement bientôt » avec « Rejoindre le vocal » s’affiche dans rcord, doublée d’une notification système quand la fenêtre n’a pas le focus. Retirer son intérêt ou annuler l’événement supprime le rappel ; un changement d’heure le déplace.
+
 Avec la permission « Gérer le serveur », le menu du serveur propose « Créer un événement » : nom, description, salon vocal facultatif, début et fin facultative. Tant qu’un événement est prévu ou en cours, un bandeau « N événement(s) » s’affiche en haut de la colonne des salons ; il ouvre la liste. Chacun peut y cocher « Intéressé » (le nombre d’intéressés est visible de tous). Un événement passe « En cours » à l’heure dite, ou quand un gestionnaire clique sur « Démarrer » ; s’il a un salon vocal, « Rejoindre le vocal » y fait entrer d’un clic. Il se termine à sa fin prévue, par « Terminer », ou 24 heures après son début s’il n’a pas de fin. « Annuler l’événement » et « Supprimer » sont réservés aux gestionnaires. Il n’y a ni rappel, ni notification au démarrage.
 
 ## 4. Salons et catégories
@@ -214,6 +216,8 @@ Le champ « Rechercher dans le serveur », dans l’en-tête du salon (Ctrl+F y 
 
 ### Fils de discussion (J20)
 
+Depuis J28, le panneau du fil a la zone de saisie complète (mentions, emojis, pièces jointes avec la case « Spoiler ») et les réponses y prennent des réactions, comme dans le salon.
+
 Un fil regroupe les réponses à un message sans encombrer le salon. Clic droit sur un message, « Créer un fil » : le panneau de droite propose un nom (repris du message), puis « Créer le fil ». Le message porte ensuite un bouton avec le nom du fil et « N réponses », qui rouvre le panneau ; le bouton « Fils de discussion » de l’en-tête du salon liste tous les fils, actifs puis archivés. Dans le panneau, on lit les réponses, on écrit (Entrée envoie, Maj+Entrée va à la ligne) et on supprime ses propres réponses. Le créateur du fil et les membres qui ont « Gérer les salons » peuvent le renommer et l’archiver ; un fil archivé se lit encore mais n’accepte plus de réponse tant qu’il n’est pas rouvert. Les réponses d’un fil n’apparaissent pas dans le salon, ne le marquent pas comme non lu et ne s’épinglent pas ; la recherche les trouve et propose « Ouvrir le fil ». Le panneau n’offre ni réactions, ni pièces jointes, ni indicateur d’écriture.
 
 ### Messages silencieux et éphémères (J23)
@@ -230,6 +234,16 @@ Clic droit sur un message, « Me rappeler » : « Dans 15 minutes », « Dans 1 
 
 Le bouton « Boîte de réception », en haut à droite de l’en-tête (ou Ctrl + I), porte le nombre de vos mentions, de vos messages privés non lus et de vos rappels déclenchés depuis votre dernière visite. Trois onglets : « Non-lus » (salons et conversations non lus, avec leurs derniers messages, « Marquer lu » et un clic pour y aller), « Mentions » (toutes les mentions reçues : `@vous`, vos rôles, `@everyone`, et les messages privés de vos amis proches ; « Charger plus » remonte le temps) et « Rappels » (déclenchés puis à venir, « Aller au message » et « Supprimer »).
 
+### Spoilers et blocs de code (J28)
+
+Entourez un passage de deux barres verticales (`||fin du film||`) pour le masquer sous un bloc opaque : un clic le révèle chez celui qui lit. Paramètres utilisateur → « Chat » → « Afficher les spoilers » : « Au clic » (par défaut), « Au survol », « Jamais » (tout reste masqué, même au clic) ou « Toujours ». Le même réglage vaut pour les images et fichiers marqués comme spoiler.
+
+Un bloc de code entre trois accents graves suivis du langage (```` ```rust ````, `ts`, `js`, `python`, `html`, `css`, `json`, `sql`, `bash`, `c`, `cpp`, `markdown` et leurs alias courants comme `rs`, `py`, `sh`, `md`) est coloré ; son en-tête donne le langage et un bouton « Copier » qui affiche « Copié ! ». Le colorateur se charge seulement à l’affichage du premier bloc de code.
+
+### Exporter une archive (J28)
+
+Clic droit sur un salon texte, sur un fil (ou son bouton de téléchargement dans le panneau du fil) ou sur une conversation privée, « Exporter l’archive » ; dans les paramètres du serveur, « Export d’archives » propose aussi le JSON d’avant. Deux formats : **HTML autonome** (page aux couleurs de rcord, lisible hors ligne, sans script ni ressource externe ; « Embarquer les images » y copie les images jusqu’à 4 Mo chacune et 40 Mo au total, avec une barre de progression) et **Markdown** (`.md` : en-tête de métadonnées, horodatages, auteurs, réponses, liens des pièces jointes). L’archive est fabriquée sur votre appareil avec vos droits de lecture : elle ne contient que ce que vous pouvez lire.
+
 ## 7. Pièces jointes
 
 Joignez des fichiers par le bouton « Joindre un fichier », par glisser-déposer sur la conversation (« Déposez les fichiers pour les joindre au message ») ou par collage. Chaque envoi affiche sa progression et peut être retiré avant l’envoi du message.
@@ -239,6 +253,8 @@ Joignez des fichiers par le bouton « Joindre un fichier », par glisser-dépose
 - Le serveur reconnaît le type au contenu du fichier. Les images PNG, JPEG, WebP et GIF sont ré-encodées sans leurs métadonnées (orientation appliquée) et reçoivent une miniature cliquable ; un WebP animé perd son animation, un GIF la garde. Les fichiers audio et vidéo se lisent dans la conversation ; tout autre fichier, HEIC et AVIF compris, s’affiche comme une carte de téléchargement.
 - Les liens de fichiers sont signés et expirent (une à deux heures par défaut) ; l’interface en redemande un quand il a expiré.
 - **Visionneuse (J18).** Un clic sur une image jointe l’ouvre en plein écran sur fond assombri, dans sa taille d’origine. Flèche gauche et Flèche droite passent d’une image à l’autre quand le message en porte plusieurs ; un clic sur l’image, la molette, « + », « − » et « 0 » règlent le zoom (de 100 à 400 %), et l’image zoomée se déplace en la faisant glisser. « Ouvrir l’original » l’ouvre dans un nouvel onglet, « Télécharger » l’enregistre ; Échap, le bouton de fermeture ou un clic sur le fond referment. Ctrl, Maj ou Cmd avec le clic gardent le comportement d’un lien.
+
+**Marquer comme spoiler (J28).** Chaque fichier en attente d’envoi porte une case « Spoiler » (un fichier nommé `SPOILER_…` la coche d’office). Une image marquée arrive floutée avec la pastille « SPOILER » et se dévoile au clic, selon le réglage « Afficher les spoilers » ; un autre fichier marqué s’affiche « Fichier masqué ». Une image masquée n’entre pas dans la visionneuse tant qu’elle n’est pas dévoilée.
 
 ### Aperçus de liens et vidéos (J18)
 
@@ -257,6 +273,10 @@ L’accueil (premier bouton de la colonne de gauche) ouvre « Amis », avec les 
 Un message privé à deux s’ouvre avec un ami ou avec un membre d’un serveur commun (« Message » dans la liste d’amis, « Envoyer un message » sur sa carte). « Créer un groupe » réunit vos amis, dix personnes au plus, avec un nom facultatif. Les messages privés ont les mêmes fonctions qu’un salon : réponses, modification, suppression, réactions, épingles, fichiers, mentions, indicateur d’écriture et non-lus.
 
 **Gérer un groupe (J20).** L’engrenage de l’en-tête d’un groupe ouvre sa fenêtre de gestion : « Nom du groupe » et « Renommer », « Changer l’icône » (PNG, JPEG, GIF ou WebP) et « Retirer l’icône », la liste des membres (une couronne marque le créateur), « Ajouter des amis » tant que le groupe compte moins de 10 membres, et « Quitter le groupe » (à confirmer). Tout membre peut renommer le groupe, changer son icône et y ajouter l’un de ses amis ; seul le créateur peut « Retirer » un membre. Quand le créateur part, le groupe passe à un autre membre ; quand le dernier membre part, la conversation et ses messages sont supprimés. Un membre retiré pendant un appel du groupe en sort aussitôt. Un groupe créé avant J20 n’a pas de créateur : personne ne peut y retirer quelqu’un.
+
+### Messages enregistrés (J28)
+
+En tête de la liste des messages privés, « Messages enregistrés » est votre bloc-notes privé : il se crée à la première ouverture, vous seul le voyez, et il suit votre compte sur tous vos appareils en temps réel. Il prend du texte, des spoilers, des blocs de code, des liens avec aperçus et des pièces jointes jusqu’à la limite habituelle, et la recherche des messages privés le parcourt. On n’y passe pas d’appel. Clic droit sur n’importe quel message (salon, fil ou message privé), « Transférer vers Messages enregistrés » y range une copie avec l’auteur, le lieu et le lien du message d’origine, et ses fichiers (25 Mo par fichier, 50 Mo par transfert ; au-delà, le nom du fichier est noté). L’ancien « Messages enregistrés » de J13, les messages et fichiers marqués d’un signet, s’appelle désormais « Signets ».
 
 ## 9. Notifications
 

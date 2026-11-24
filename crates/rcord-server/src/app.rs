@@ -141,6 +141,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::polls::routes())
         .merge(api::bookmarks::routes())
         .merge(api::reminders::routes())
+        .merge(api::saved_notes::routes())
         .merge(api::inbox::routes())
         .merge(api::status::routes())
         .merge(api::embeds::routes())

@@ -59,6 +59,9 @@
   const outgoing = $derived($app.relationships.filter((entry) => entry.kind === "pending_out"));
   const blocked = $derived($app.relationships.filter((entry) => entry.kind === "blocked"));
   const activeDm = $derived($app.dms.find((entry) => entry.id === $app.activeDmId) ?? null);
+  const notesChannel = $derived($app.dms.find((entry) => entry.saved_notes === true) ?? null);
+  const conversations = $derived($app.dms.filter((entry) => entry.saved_notes !== true));
+  const notesActive = $derived(activeDm !== null && activeDm.saved_notes === true);
   const savedView = $derived(activeDm === null && $app.homeView === "saved");
   const globalSearch = $derived($app.dmSearch.open && $app.dmSearch.dmId === null);
 
@@ -84,6 +87,9 @@
   }
 
   function title(channel: DmChannel): string {
+    if (channel.saved_notes === true) {
+      return "Messages enregistrés";
+    }
     if (channel.is_group && channel.name) {
       return channel.name;
     }
@@ -93,6 +99,9 @@
   }
 
   function subtitle(channel: DmChannel): string {
+    if (channel.saved_notes === true) {
+      return "Bloc-notes privé";
+    }
     if (channel.is_group) {
       return `${channel.recipients.length} membres`;
     }
@@ -289,7 +298,7 @@
       }}
     >
       <span class="glyph" aria-hidden="true"><Icon name="bookmark" size={18} /></span>
-      <span class="entry-text"><strong>Messages enregistrés</strong></span>
+      <span class="entry-text"><strong>Signets</strong></span>
     </button>
 
     <div class="section-title">
@@ -332,7 +341,35 @@
     {/if}
 
     <ul class="conversations">
-      {#each $app.dms as channel (channel.id)}
+      <li>
+        <button
+          type="button"
+          class="entry notes-entry"
+          class:active={notesActive}
+          aria-current={notesActive ? "page" : undefined}
+          data-testid="saved-notes-entry"
+          data-dm-id={notesChannel?.id}
+          oncontextmenu={(event) => {
+            if (notesChannel !== null) {
+              openContextMenu(event, { kind: "dm", dmId: notesChannel.id });
+            }
+          }}
+          onclick={() => {
+            void import("../lib/savedNotes").then((loaded) => loaded.openSavedNotes());
+            onnavigate?.();
+          }}
+        >
+          <span class="glyph notes" aria-hidden="true"><Icon name="notebook" size={18} /></span>
+          <span class="entry-text">
+            <strong>Messages enregistrés</strong>
+            <span class="muted">Bloc-notes privé</span>
+          </span>
+          {#if notesChannel !== null && dmUnreadCount($app, notesChannel.id) > 0}
+            <span class="badge">{dmUnreadCount($app, notesChannel.id)}</span>
+          {/if}
+        </button>
+      </li>
+      {#each conversations as channel (channel.id)}
         {@const unread = dmUnreadCount($app, channel.id)}
         {@const first = others(channel)[0]}
         <li>
@@ -342,6 +379,9 @@
             class:active={channel.id === $app.activeDmId}
             class:unread={unread > 0}
             aria-current={channel.id === $app.activeDmId ? "page" : undefined}
+            data-testid="dm-entry"
+            data-dm-id={channel.id}
+            oncontextmenu={(event) => openContextMenu(event, { kind: "dm", dmId: channel.id })}
             onclick={() => {
               void selectDm(channel.id);
               onnavigate?.();
@@ -908,6 +948,10 @@
   .glyph {
     background-color: var(--bg-selected);
     color: var(--text-strong);
+  }
+  .glyph.notes {
+    background-color: var(--bg-accent-soft);
+    color: var(--text-accent);
   }
   .entry.active .glyph {
     background-color: var(--accent);

@@ -31,6 +31,25 @@ export type InboxTab = "unread" | "mentions" | "reminders";
 
 export const inboxPanel = writable<InboxTab | null>(null);
 
+export type ExportTarget =
+  | { kind: "channel"; guildId: Id; channelId: Id }
+  | { kind: "thread"; guildId: Id; channelId: Id; threadId: Id }
+  | { kind: "dm"; dmId: Id };
+
+export const exportModal = writable<ExportTarget | null>(null);
+
+export type ToastAction = { label: string; testid: string; run: () => void };
+
+export type Toast = {
+  id: number;
+  title: string;
+  body: string;
+  tone: "info" | "event";
+  action: ToastAction | null;
+};
+
+export const toasts = writable<Toast[]>([]);
+
 export function toggleInbox(tab: InboxTab = "unread"): void {
   inboxPanel.update((open) => (open === null ? tab : null));
 }
@@ -52,4 +71,5 @@ export function closePanels(): void {
   groupModal.set(null);
   reminderModal.set(null);
   inboxPanel.set(null);
+  exportModal.set(null);
 }

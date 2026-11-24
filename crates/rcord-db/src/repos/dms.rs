@@ -12,9 +12,9 @@ const LIST_LIMIT: i64 = 200;
 const MESSAGE_COLUMNS: &str =
     "id, dm_id, author_id, content, edited, reply_to_id, pinned, mention_everyone, embeds_suppressed, silent, expires_at";
 
-type DmRow = (i64, i32, Option<String>, Option<i64>, Option<String>);
+type DmRow = (i64, i32, Option<String>, Option<i64>, Option<String>, i32);
 
-const DM_COLUMNS: &str = "d.id, d.is_group, d.name, d.owner_id, d.icon_path";
+const DM_COLUMNS: &str = "d.id, d.is_group, d.name, d.owner_id, d.icon_path, d.saved_notes";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddOutcome {
@@ -33,7 +33,7 @@ pub struct Departure {
 }
 
 fn map_channel(row: DmRow, recipients: Vec<User>) -> DmChannel {
-    let (id, is_group, name, owner_id, icon_url) = row;
+    let (id, is_group, name, owner_id, icon_url, saved_notes) = row;
     DmChannel {
         id: ChannelId::from_u64(id as u64),
         is_group: is_group != 0,
@@ -41,6 +41,7 @@ fn map_channel(row: DmRow, recipients: Vec<User>) -> DmChannel {
         recipients,
         owner_id: owner_id.map(|owner| UserId::from_u64(owner as u64)),
         icon_url,
+        saved_notes: saved_notes != 0,
     }
 }
 pub(crate) type DmMessageRow = (
@@ -152,7 +153,7 @@ pub async fn open_direct(
          FROM dm_channels d
          JOIN dm_recipients a ON a.dm_id = d.id AND a.user_id = ?
          JOIN dm_recipients b ON b.dm_id = d.id AND b.user_id = ?
-         WHERE d.is_group = 0
+         WHERE d.is_group = 0 AND d.saved_notes = 0
          LIMIT 1",
     )
     .bind(user_id.as_u64() as i64)
@@ -176,6 +177,52 @@ pub async fn open_direct(
     }
     tx.commit().await?;
     Ok(new_id)
+}
+
+pub async fn saved_channel_id(
+    pool: &SqlitePool,
+    user_id: UserId,
+) -> sqlx::Result<Option<ChannelId>> {
+    let row = sqlx::query_as::<_, (i64,)>(
+        "SELECT id FROM dm_channels WHERE saved_notes = 1 AND owner_id = ?",
+    )
+    .bind(user_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(id,)| ChannelId::from_u64(id as u64)))
+}
+
+pub async fn ensure_saved_channel(
+    pool: &SqlitePool,
+    new_id: ChannelId,
+    user_id: UserId,
+) -> sqlx::Result<(ChannelId, bool)> {
+    let owner = user_id.as_u64() as i64;
+    let mut tx = begin_immediate(pool).await?;
+    let existing = sqlx::query_as::<_, (i64,)>(
+        "SELECT id FROM dm_channels WHERE saved_notes = 1 AND owner_id = ?",
+    )
+    .bind(owner)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((id,)) = existing {
+        tx.rollback().await?;
+        return Ok((ChannelId::from_u64(id as u64), false));
+    }
+    sqlx::query(
+        "INSERT INTO dm_channels (id, is_group, owner_id, saved_notes) VALUES (?, 0, ?, 1)",
+    )
+    .bind(new_id.as_u64() as i64)
+    .bind(owner)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO dm_recipients (dm_id, user_id) VALUES (?, ?)")
+        .bind(new_id.as_u64() as i64)
+        .bind(owner)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok((new_id, true))
 }
 
 pub async fn create_group(
@@ -252,7 +299,8 @@ pub async fn list_for_user(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<V
          FROM dm_channels d
          JOIN dm_recipients r ON r.dm_id = d.id
          WHERE r.user_id = ?
-         ORDER BY COALESCE((SELECT MAX(m.id) FROM dm_messages m WHERE m.dm_id = d.id), d.id) DESC
+         ORDER BY d.saved_notes DESC,
+                  COALESCE((SELECT MAX(m.id) FROM dm_messages m WHERE m.dm_id = d.id), d.id) DESC
          LIMIT ?"
     ))
     .bind(user_id.as_u64() as i64)

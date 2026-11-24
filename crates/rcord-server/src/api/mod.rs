@@ -27,6 +27,7 @@ pub mod reactions;
 pub mod read_states;
 pub mod reminders;
 pub mod roles;
+pub mod saved_notes;
 pub mod search;
 pub mod security;
 pub mod sounds;
@@ -95,7 +96,10 @@ pub fn router() -> Router<AppState> {
             "/uploads",
             post(uploads::upload).layer(DefaultBodyLimit::max(uploads::MAX_REQUEST_BYTES)),
         )
-        .route("/uploads/{attachment_id}", delete(uploads::cancel))
+        .route(
+            "/uploads/{attachment_id}",
+            delete(uploads::cancel).patch(uploads::update),
+        )
         .route(
             "/attachments/{attachment_id}",
             get(uploads::download_authenticated),

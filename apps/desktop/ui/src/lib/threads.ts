@@ -1,9 +1,10 @@
 import { get, writable } from "svelte/store";
-import { idSegment, request } from "./api";
-import type { Id, Message, ThreadInfo } from "./api";
+import { addReaction, idSegment, listAttachments, listReactionUsers, removeReaction, request } from "./api";
+import type { Attachment, Id, Message, ReactionSummary, SendOptions, ThreadInfo } from "./api";
 import { onDispatch, threadPanel } from "./panels";
 import { sortThreads } from "./socialView";
-import { run } from "./store";
+import { displayName } from "./format";
+import { app, findUser, run } from "./store";
 
 export type ThreadState = {
   channelId: Id | null;
@@ -30,6 +31,46 @@ function asMessage(payload: Record<string, unknown>): Message {
     reactions: [],
     ...(payload as Partial<Message>),
   } as Message;
+}
+
+export function withThreadReaction(
+  reactions: readonly ReactionSummary[] | undefined,
+  emoji: string,
+  added: boolean,
+  mine: boolean,
+): ReactionSummary[] {
+  const list = reactions ?? [];
+  const existing = list.find((entry) => entry.emoji === emoji);
+  if (added) {
+    if (existing === undefined) {
+      return [...list, { emoji, count: 1, me: mine }];
+    }
+    if (mine && existing.me) {
+      return [...list];
+    }
+    return list.map((entry) =>
+      entry.emoji === emoji ? { ...entry, count: entry.count + 1, me: entry.me || mine } : entry,
+    );
+  }
+  if (existing === undefined || (mine && !existing.me)) {
+    return [...list];
+  }
+  return list
+    .map((entry) =>
+      entry.emoji === emoji ? { ...entry, count: entry.count - 1, me: mine ? false : entry.me } : entry,
+    )
+    .filter((entry) => entry.count > 0);
+}
+
+function patchThreadMessage(messageId: Id, change: (message: Message) => Message): void {
+  threadState.update((current) =>
+    current.messages.some((entry) => entry.id === messageId)
+      ? {
+          ...current,
+          messages: current.messages.map((entry) => (entry.id === messageId ? change(entry) : entry)),
+        }
+      : current,
+  );
 }
 
 function receive(event: string, payload: Record<string, unknown>): void {
@@ -66,9 +107,21 @@ function receive(event: string, payload: Record<string, unknown>): void {
               ...entry,
               content: typeof payload.content === "string" ? payload.content : entry.content,
               edited: payload.edited !== false,
+              embeds: Array.isArray(payload.embeds) ? (payload.embeds as Message["embeds"]) : entry.embeds,
             }
           : entry,
       ),
+    }));
+  } else if (event === "REACTION_ADD" || event === "REACTION_REMOVE") {
+    const messageId = typeof payload.message_id === "string" ? payload.message_id : null;
+    const emoji = typeof payload.emoji === "string" ? payload.emoji : null;
+    if (messageId === null || emoji === null) {
+      return;
+    }
+    const mine = payload.user_id === get(app).user?.id;
+    patchThreadMessage(messageId, (message) => ({
+      ...message,
+      reactions: withThreadReaction(message.reactions, emoji, event === "REACTION_ADD", mine),
     }));
   } else if (event === "MESSAGE_DELETE" || event === "MESSAGE_DELETE_BULK") {
     const gone = Array.isArray(payload.ids) ? payload.ids : [payload.id];
@@ -136,10 +189,20 @@ export async function createThread(channelId: Id, starterId: Id, name: string): 
   return true;
 }
 
-export async function sendThreadMessage(threadId: Id, content: string): Promise<boolean> {
-  const sent = await run(() =>
-    request<Message>("POST", `/threads/${idSegment(threadId)}/messages`, { content }),
-  );
+export async function sendThreadMessage(
+  threadId: Id,
+  content: string,
+  attachmentIds: readonly Id[] = [],
+  options: SendOptions = {},
+): Promise<boolean> {
+  const body: Record<string, unknown> = { content };
+  if (attachmentIds.length > 0) {
+    body.attachment_ids = attachmentIds;
+  }
+  if (options.silent === true) {
+    body.silent = true;
+  }
+  const sent = await run(() => request<Message>("POST", `/threads/${idSegment(threadId)}/messages`, body));
   if (sent === undefined) {
     return false;
   }
@@ -167,6 +230,44 @@ export async function updateThread(
     thread: state.thread?.id === updated.id ? updated : state.thread,
   }));
   return true;
+}
+
+export async function toggleThreadReaction(message: Message, emoji: string): Promise<void> {
+  const active = (message.reactions ?? []).some((entry) => entry.emoji === emoji && entry.me);
+  const reactions = await run(() =>
+    active
+      ? removeReaction(message.channel_id, message.id, emoji)
+      : addReaction(message.channel_id, message.id, emoji),
+  );
+  if (reactions !== undefined) {
+    patchThreadMessage(message.id, (entry) => ({ ...entry, reactions }));
+  }
+}
+
+export async function threadReactors(
+  message: Message,
+  emoji: string,
+): Promise<{ count: number; names: string[] } | null> {
+  try {
+    const listed = await listReactionUsers(message.channel_id, message.id, emoji);
+    const state = get(app);
+    return {
+      count: listed.count,
+      names: listed.users.map((user) => displayName(findUser(state, user.id) ?? user, user.id)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function refreshThreadAttachments(message: Message): Promise<boolean> {
+  try {
+    const listed: Attachment[] = await listAttachments(message.channel_id, message.id);
+    patchThreadMessage(message.id, (entry) => ({ ...entry, attachments: listed }));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function deleteThreadMessage(message: Message): Promise<void> {

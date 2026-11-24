@@ -4,18 +4,24 @@
   import type { Message, ThreadInfo } from "../lib/api";
   import { threadPanel } from "../lib/panels";
   import type { ThreadView } from "../lib/panels";
-  import { MANAGE_CHANNELS, MANAGE_MESSAGES, SEND_MESSAGES, grants } from "../lib/permissions";
+  import { openContextMenu } from "../lib/contextMenu";
+  import { ATTACH_FILES, MANAGE_CHANNELS, MANAGE_MESSAGES, SEND_MESSAGES, grants } from "../lib/permissions";
   import { THREAD_NAME_MAX, defaultThreadName, replyLabel } from "../lib/socialView";
-  import { app, messageExcerpt } from "../lib/store";
+  import { app, mentionDirectory, messageExcerpt } from "../lib/store";
   import {
     closeThreads,
     createThread,
     deleteThreadMessage,
+    refreshThreadAttachments,
     sendThreadMessage,
     showThreads,
+    threadReactors,
     threadState,
+    toggleThreadReaction,
     updateThread,
   } from "../lib/threads";
+  import { exportModal } from "../lib/panels";
+  import Composer from "./Composer.svelte";
   import GuildMessage from "./GuildMessage.svelte";
   import Icon from "./Icon.svelte";
 
@@ -23,10 +29,7 @@
 
   let { view }: Props = $props();
 
-  const CONTENT_MAX = 4000;
-
   let name = $state("");
-  let draft = $state("");
   let busy = $state(false);
   let renaming = $state(false);
   let renamed = $state("");
@@ -42,6 +45,7 @@
   const creating = $derived(view.threadId === null && view.starterId !== null);
   const listing = $derived(view.threadId === null && view.starterId === null);
   const canSend = $derived(grants($app.channelPermissions, SEND_MESSAGES));
+  const canAttach = $derived(grants($app.channelPermissions, ATTACH_FILES));
   const canManage = $derived(
     thread !== null &&
       (thread.creator_id === $app.user?.id || grants($app.channelPermissions, MANAGE_CHANNELS)),
@@ -86,22 +90,10 @@
     busy = false;
   }
 
-  async function send(): Promise<void> {
-    const content = draft.trim();
-    if (thread === null || content === "" || busy) {
-      return;
-    }
-    busy = true;
-    if (await sendThreadMessage(thread.id, content)) {
-      draft = "";
-    }
-    busy = false;
-  }
-
-  function onDraftKey(event: KeyboardEvent): void {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      void send();
+  function exportThread(): void {
+    const channel = $app.channels.find((entry) => entry.id === view.channelId);
+    if (thread !== null && channel !== undefined) {
+      exportModal.set({ kind: "thread", guildId: channel.guild_id, channelId: channel.id, threadId: thread.id });
     }
   }
 
@@ -127,7 +119,13 @@
 
 {#snippet row(entry: ThreadInfo)}
   <li>
-    <button type="button" class="thread-row" data-testid="thread-row" onclick={() => open(entry)}>
+    <button
+      type="button"
+      class="thread-row"
+      data-testid="thread-row"
+      onclick={() => open(entry)}
+      oncontextmenu={(event) => openContextMenu(event, { kind: "thread", channelId: view.channelId, threadId: entry.id })}
+    >
       <span class="row-name">{entry.name}</span>
       <span class="row-meta">{replyLabel(entry.message_count)}</span>
     </button>
@@ -185,6 +183,18 @@
         onclick={() => void updateThread(thread.id, { archived: !thread.archived })}
       >
         <Icon name={thread.archived ? "refresh" : "folder"} size={15} />
+      </button>
+    {/if}
+    {#if thread !== null && !listing && !creating}
+      <button
+        type="button"
+        class="icon-button small"
+        title="Exporter l'archive du fil"
+        aria-label="Exporter l'archive du fil"
+        data-testid="thread-export"
+        onclick={exportThread}
+      >
+        <Icon name="download" size={15} />
       </button>
     {/if}
     <button
@@ -288,7 +298,13 @@
         <ul class="replies">
           {#each $threadState.messages as message (message.id)}
             <li data-testid="thread-message">
-              <GuildMessage {message} interactive={false} />
+              <GuildMessage
+                {message}
+                interactive={false}
+                onreact={(emoji) => void toggleThreadReaction(message, emoji)}
+                onreactors={(emoji) => threadReactors(message, emoji)}
+                onrefresh={() => refreshThreadAttachments(message)}
+              />
               {#if mayDelete(message)}
                 <button
                   type="button"
@@ -313,34 +329,19 @@
           Ce fil est archivé : rouvrez-le pour y répondre.
         </p>
       {:else if canSend}
-        <form
-          class="composer"
-          onsubmit={(event) => {
-            event.preventDefault();
-            void send();
-          }}
-        >
-          <textarea
-            class="ui-field"
-            rows="2"
-            maxlength={CONTENT_MAX}
+        <div class="composer" data-testid="thread-composer">
+          <Composer
             placeholder={`Répondre dans ${thread.name}`}
-            aria-label="Message du fil"
-            data-testid="thread-input"
-            bind:value={draft}
-            onkeydown={onDraftKey}
-          ></textarea>
-          <button
-            type="submit"
-            class="icon-button"
-            title="Envoyer"
-            aria-label="Envoyer dans le fil"
-            data-testid="thread-send"
-            disabled={busy || draft.trim() === ""}
-          >
-            <Icon name="send" size={18} />
-          </button>
-        </form>
+            label="Message du fil"
+            directory={mentionDirectory($app)}
+            uploadTarget={{ channelId: thread.parent_channel_id }}
+            canAttach={canAttach}
+            draftKey={`thread:${thread.id}`}
+            ephemeral={false}
+            onsend={(content, attachmentIds, options) =>
+              sendThreadMessage(thread.id, content, attachmentIds, options)}
+          />
+        </div>
       {/if}
     {/if}
   {/if}
@@ -503,17 +504,11 @@
     text-align: center;
   }
   .composer {
-    display: flex;
     flex: none;
-    align-items: flex-end;
-    gap: 6px;
-    padding: 0 12px;
-  }
-  .composer textarea {
-    flex: 1;
     min-width: 0;
-    resize: none;
-    font: inherit;
+  }
+  .composer :global(.composer) {
+    padding: 0 8px 4px;
   }
   @media (max-width: 767px) {
     .panel {

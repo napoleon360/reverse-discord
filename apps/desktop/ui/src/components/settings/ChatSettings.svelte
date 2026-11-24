@@ -67,18 +67,23 @@
   <fieldset class="ui-section">
     <legend>Spoilers</legend>
     <label class="ui-form-label">
-      Révéler le contenu masqué
+      Afficher les spoilers
       <RcordSelect
         testid="chat-spoilers"
         value={chat.spoilers}
         options={[
           { value: "click" as SpoilerMode, label: "Au clic" },
           { value: "hover" as SpoilerMode, label: "Au survol" },
+          { value: "never" as SpoilerMode, label: "Jamais" },
           { value: "always" as SpoilerMode, label: "Toujours" },
         ]}
         onchange={(value) => setDisplay({ chat: { spoilers: value } })}
       />
     </label>
+    <p class="ui-hint">
+      S'applique au texte entre <code>||barres||</code> et aux images ou fichiers marqués comme spoiler. « Jamais »
+      garde tout masqué, même au clic.
+    </p>
   </fieldset>
   <fieldset class="ui-section" id="settings-anchor-embeds">
     <legend>Aperçus</legend>

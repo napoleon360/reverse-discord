@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from "svelte";
-  import { ATTACHMENTS_PER_MESSAGE, MESSAGE_MAX_CHARS, emojiUrl } from "../lib/api";
+  import { ATTACHMENTS_PER_MESSAGE, MESSAGE_MAX_CHARS, emojiUrl, setUploadSpoiler } from "../lib/api";
   import type { Id, PollDraft, SendOptions, UploadTarget, VoiceNote } from "../lib/api";
   import { dismissable } from "../lib/dismiss";
   import { EPHEMERAL_CHOICES } from "../lib/signature";
@@ -26,6 +26,8 @@
     onpoll?: (draft: PollDraft) => Promise<boolean>;
     ontyping?: () => void;
     onedit?: () => boolean;
+    draftKey?: string;
+    ephemeral?: boolean;
   };
 
   type PendingUpload = {
@@ -37,6 +39,8 @@
     status: "uploading" | "done" | "error";
     error: string | null;
     attachmentId: Id | null;
+    spoiler: boolean;
+    serverSpoiler: boolean;
   };
 
   type Suggestion = {
@@ -73,6 +77,8 @@
     onpoll,
     ontyping,
     onedit,
+    draftKey,
+    ephemeral = true,
   }: Props = $props();
 
   let pollOpen = $state(false);
@@ -108,6 +114,7 @@
         ? `channel:${uploadTarget.channelId}`
         : `dm:${uploadTarget.dmId}`,
   );
+  const storageKey = $derived(draftKey ?? targetKey);
   const owner = $derived($app.user?.id ?? null);
   const emojiGroups = $derived(usableEmojis($app.emojis, $app.guilds, $app.activeGuildId));
   const attachable = $derived(canAttach && !disabled && uploadTarget !== null);
@@ -299,6 +306,8 @@
         status: "uploading",
         error: null,
         attachmentId: null,
+        spoiler: /^spoiler_/i.test(file.name),
+        serverSpoiler: false,
       });
       const task = startUpload(
         uploadTarget,
@@ -325,6 +334,7 @@
           pending.status = "done";
           pending.progress = 1;
           pending.attachmentId = outcome.attachment.id;
+          pending.serverSpoiler = outcome.attachment.spoiler === true;
         } else {
           pending.status = "error";
           pending.error = outcome.error ?? "Envoi impossible";
@@ -391,8 +401,8 @@
       clearTimeout(draftTimer);
       draftTimer = null;
     }
-    if (owner !== null && targetKey !== "") {
-      saveDraft(owner, targetKey, content);
+    if (owner !== null && storageKey !== "") {
+      saveDraft(owner, storageKey, content);
     }
   }
 
@@ -408,6 +418,18 @@
       return;
     }
     sending = true;
+    const flagged = ready.filter((upload) => upload.spoiler !== upload.serverSpoiler);
+    try {
+      for (const upload of flagged) {
+        if (upload.attachmentId !== null) {
+          upload.serverSpoiler = (await setUploadSpoiler(upload.attachmentId, upload.spoiler)).spoiler === true;
+        }
+      }
+    } catch {
+      sending = false;
+      notice = "Le marquage spoiler n'a pas pu être enregistré.";
+      return;
+    }
     const attachmentIds = ready.flatMap((upload) =>
       upload.attachmentId === null ? [] : [upload.attachmentId],
     );
@@ -585,7 +607,7 @@
   });
 
   $effect(() => {
-    const key = targetKey;
+    const key = storageKey;
     const user = owner;
     if (key === "" || user === null) {
       return;
@@ -621,7 +643,7 @@
   {#if uploads.length > 0}
     <ul class="uploads" aria-label="Pièces jointes à envoyer">
       {#each uploads as upload (upload.key)}
-        <li class="upload" class:failed={upload.status === "error"}>
+        <li class="upload" class:failed={upload.status === "error"} class:veiled={upload.spoiler}>
           {#if upload.preview}
             <img src={upload.preview} alt={`Aperçu de ${upload.name}`} />
           {:else}
@@ -646,6 +668,15 @@
               ></progress>
             {/if}
           </span>
+          <label class="spoiler-toggle" title="Marquer comme spoiler">
+            <input
+              type="checkbox"
+              bind:checked={upload.spoiler}
+              aria-label={`Marquer ${upload.name} comme spoiler`}
+              data-testid="upload-spoiler"
+            />
+            <span>Spoiler</span>
+          </label>
           <button
             type="button"
             class="icon-button remove"
@@ -838,6 +869,7 @@
     >
       <Icon name="bell-off" size={20} />
     </button>
+    {#if ephemeral}
     <div
       class="ttl"
       use:dismissable={{ active: ttlMenu, onclose: () => (ttlMenu = false), outside: true, anchors: () => [ttlToggle] }}
@@ -873,6 +905,7 @@
         {/await}
       {/if}
     </div>
+    {/if}
     <button type="submit" class="send" title="Envoyer" disabled={!sendable}>
       <Icon name="send" size={18} />
       <span class="sr-only">Envoyer</span>
@@ -1064,6 +1097,22 @@
   }
   .upload img {
     object-fit: cover;
+  }
+  .upload.veiled img {
+    filter: blur(6px);
+  }
+  .spoiler-toggle {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 3px;
+    color: var(--text-muted);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .upload.veiled .spoiler-toggle {
+    color: var(--text-accent);
   }
   .file-icon {
     display: flex;

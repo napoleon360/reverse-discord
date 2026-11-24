@@ -9,11 +9,13 @@
   import {
     closePanels,
     eventsModal,
+    exportModal,
     groupModal,
     inboxPanel,
     reminderModal,
     screenPicker,
     threadPanel,
+    toasts,
   } from "./lib/panels";
   import InboxButton from "./components/InboxButton.svelte";
   import { readMemberListHidden, storeMemberListHidden } from "./lib/layoutPrefs";
@@ -998,6 +1000,24 @@
     {/if}
   {:catch}
     {@render loadFailure(() => reminderModal.set(null))}
+  {/await}
+{/if}
+
+{#if $exportModal !== null}
+  {#await import("./components/ExportModal.svelte") then loaded}
+    {#if $exportModal !== null}
+      {#key $exportModal}
+        <loaded.default target={$exportModal} onclose={() => exportModal.set(null)} />
+      {/key}
+    {/if}
+  {:catch}
+    {@render loadFailure(() => exportModal.set(null))}
+  {/await}
+{/if}
+
+{#if $toasts.length > 0}
+  {#await import("./components/ToastStack.svelte") then loaded}
+    <loaded.default />
   {/await}
 {/if}
 

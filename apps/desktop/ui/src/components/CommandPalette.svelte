@@ -86,10 +86,18 @@
     listed.push({
       key: "view:saved",
       kind: "view",
-      label: "Messages enregistrés",
-      detail: "Signets personnels",
-      haystack: fold("messages enregistres signets favoris"),
+      label: "Signets",
+      detail: "Messages et fichiers marqués",
+      haystack: fold("signets favoris marques"),
       go: showSaved,
+    });
+    listed.push({
+      key: "view:notes",
+      kind: "view",
+      label: "Messages enregistrés",
+      detail: "Bloc-notes privé",
+      haystack: fold("messages enregistres bloc-notes notes privees"),
+      go: () => void import("../lib/savedNotes").then((loaded) => loaded.openSavedNotes()),
     });
     return listed;
   });

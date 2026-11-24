@@ -1819,6 +1819,7 @@ function readDmChannel(entry: unknown): DmChannel | null {
     recipients,
     owner_id: text(payload.owner_id),
     icon_url: text(payload.icon_url),
+    saved_notes: payload.saved_notes === true,
   };
 }
 
@@ -1849,6 +1850,7 @@ function readAttachment(entry: unknown): Attachment | null {
     thumb_url: text(payload.thumb_url),
     duration_ms: dimension(payload.duration_ms),
     waveform: text(payload.waveform),
+    spoiler: payload.spoiler === true,
   };
 }
 
@@ -4070,6 +4072,9 @@ function findDmMessage(state: AppState, messageId: Id): DmMessage | null {
 }
 
 export function dmTitle(state: AppState, channel: DmChannel): string {
+  if (channel.saved_notes === true) {
+    return "Messages enregistrés";
+  }
   if (channel.is_group && channel.name) {
     return channel.name;
   }
@@ -4842,6 +4847,8 @@ function applyDispatch(event: string, data: unknown): void {
         patchMessage(state, starter, (message) => ({ ...message, thread: payload as ThreadInfo })),
       );
     }
+  } else if (event === "GUILD_EVENT_REMINDER") {
+    void import("./eventReminders").then((loaded) => loaded.remindEvent(payload));
   } else if (event === "DM_UPDATE") {
     const channel = readDmChannel(payload);
     if (channel !== null) {
@@ -6176,6 +6183,7 @@ export function startUpload(
   file: File,
   onProgress: (fraction: number) => void,
   voice: VoiceNote | null = null,
+  spoiler = false,
 ): UploadTask {
   const refused = (error: string): UploadTask => ({
     done: Promise.resolve({ attachment: null, error }),
@@ -6189,7 +6197,7 @@ export function startUpload(
   }
   let handle: api.UploadHandle;
   try {
-    handle = api.uploadFile(target, file, onProgress, voice);
+    handle = api.uploadFile(target, file, onProgress, voice, spoiler);
   } catch (failure) {
     return refused(describe(failure));
   }

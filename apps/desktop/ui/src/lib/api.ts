@@ -41,6 +41,7 @@ export type DmChannel = {
   recipients: User[];
   owner_id?: Id | null;
   icon_url?: string | null;
+  saved_notes?: boolean;
 };
 
 export type ThreadInfo = {
@@ -76,6 +77,7 @@ export type Attachment = {
   thumb_url: string | null;
   duration_ms?: number | null;
   waveform?: string | null;
+  spoiler?: boolean;
 };
 
 export type CustomEmoji = {
@@ -1127,8 +1129,12 @@ export function uploadFile(
   file: File,
   onProgress: (fraction: number) => void,
   voice: VoiceNote | null = null,
+  spoiler = false,
 ): UploadHandle {
   const form = new FormData();
+  if (spoiler) {
+    form.append("spoiler", "true");
+  }
   if ("channelId" in target) {
     form.append("channel_id", idSegment(target.channelId));
   } else {
@@ -1170,6 +1176,10 @@ export function uploadFile(
     transfer.send(form);
   });
   return { done, abort: () => transfer.abort() };
+}
+
+export function setUploadSpoiler(attachmentId: Id, spoiler: boolean): Promise<Attachment> {
+  return request<Attachment>("PATCH", `/uploads/${idSegment(attachmentId)}`, { spoiler });
 }
 
 export function deleteUpload(attachmentId: Id): Promise<void> {

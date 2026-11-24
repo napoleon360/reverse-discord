@@ -142,6 +142,16 @@
   {#if failure}
     <p class="ui-alert warning" role="status">{failure}</p>
   {/if}
+  {#if channelId !== ""}
+    <section class="archive" aria-labelledby="archive-formats-title">
+      <h3 class="ui-label" id="archive-formats-title">Archive lisible : Markdown ou HTML autonome</h3>
+      {#key channelId}
+        {#await import("../ExportModal.svelte") then loaded}
+          <loaded.default target={{ kind: "channel", guildId, channelId }} inline />
+        {/await}
+      {/key}
+    </section>
+  {/if}
 </div>
 
 <style>
@@ -150,5 +160,12 @@
     flex-direction: column;
     gap: 16px;
     min-width: 0;
+  }
+  .archive {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-subtle);
   }
 </style>

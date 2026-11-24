@@ -4,7 +4,8 @@ use crate::gateway::presence;
 use crate::maintenance::announce_expired;
 use crate::state::AppState;
 use crate::storage::local_fs;
-use rcord_db::repos::{ephemeral, reminders, users};
+use rcord_db::repos::{ephemeral, guild_events, guilds, reminders, users};
+use rcord_proto::event::{GuildEventReminderEvent, GUILD_EVENT_REMINDER};
 use rcord_proto::reminder::REMINDER_TRIGGERED;
 use std::time::Duration;
 use tokio::time::MissedTickBehavior;
@@ -58,6 +59,42 @@ pub async fn fire_reminders(state: &AppState, now: i64) -> anyhow::Result<usize>
     }
 }
 
+pub async fn fire_event_reminders(state: &AppState, now: i64) -> anyhow::Result<usize> {
+    let mut total = 0;
+    loop {
+        let due = guild_events::fire_due_reminders(&state.db.pool, now, REMINDER_BATCH).await?;
+        for reminder in &due {
+            if !guilds::is_member(&state.db.pool, reminder.guild_id, reminder.user_id).await? {
+                continue;
+            }
+            let Some(event) = guild_events::get(
+                &state.db.pool,
+                reminder.guild_id,
+                reminder.event_id,
+                reminder.user_id,
+                now,
+            )
+            .await?
+            else {
+                continue;
+            };
+            let _ = state.events.send(GatewayEvent::user(
+                reminder.user_id,
+                GUILD_EVENT_REMINDER,
+                GatewayEvent::payload(&GuildEventReminderEvent {
+                    guild_id: reminder.guild_id,
+                    starts_in_secs: event.starts_at.saturating_sub(now).max(0),
+                    event,
+                }),
+            ));
+            total += 1;
+        }
+        if (due.len() as i64) < REMINDER_BATCH {
+            return Ok(total);
+        }
+    }
+}
+
 pub async fn run(state: AppState) {
     run_every(state, EPHEMERAL_SWEEP_EVERY, REMINDER_CHECK_EVERY).await;
 }
@@ -86,11 +123,18 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
                     Err(error) => warn!(%error, "idle forum posts could not be archived"),
                 }
             }
-            _ = remind.tick() => match fire_reminders(&state, now_secs()).await {
-                Ok(0) => {}
-                Ok(fired) => debug!(fired, "reminders fired"),
-                Err(error) => warn!(%error, "reminders could not be fired"),
-            },
+            _ = remind.tick() => {
+                match fire_reminders(&state, now_secs()).await {
+                    Ok(0) => {}
+                    Ok(fired) => debug!(fired, "reminders fired"),
+                    Err(error) => warn!(%error, "reminders could not be fired"),
+                }
+                match fire_event_reminders(&state, now_secs()).await {
+                    Ok(0) => {}
+                    Ok(fired) => debug!(fired, "event reminders fired"),
+                    Err(error) => warn!(%error, "event reminders could not be fired"),
+                }
+            }
         }
     }
 }

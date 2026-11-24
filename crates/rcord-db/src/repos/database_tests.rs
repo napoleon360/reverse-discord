@@ -125,6 +125,7 @@ fn upload(id: u64, uploader: UserId, thumb: Option<&str>) -> StoredAttachment {
         thumb_path: thumb.map(str::to_string),
         duration_ms: None,
         waveform: None,
+        spoiler: false,
     }
 }
 

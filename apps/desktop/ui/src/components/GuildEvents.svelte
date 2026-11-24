@@ -231,6 +231,13 @@
               <p class="interest" data-testid="guild-event-interest">
                 {interestLabel(event.interested_count)}
               </p>
+              {#if event.reminder_at !== null && event.reminder_at !== undefined && event.reminder_at > $eventClock}
+                <p class="reminder" data-testid="guild-event-reminder">
+                  <Icon name="bell" size={12} />Rappel 15 min avant le début, à {new Date(
+                    event.reminder_at * 1000,
+                  ).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
+                </p>
+              {/if}
               <div class="actions">
                 {#if status === "active" && voice !== null}
                   <button
@@ -398,6 +405,14 @@
   .interest {
     margin: 0;
     color: var(--text-faint);
+    font-size: 0.75rem;
+  }
+  .reminder {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0;
+    color: var(--text-accent);
     font-size: 0.75rem;
   }
   .chosen {

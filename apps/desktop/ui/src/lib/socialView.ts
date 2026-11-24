@@ -14,7 +14,12 @@ export type GuildEvent = {
   status: EventStatus;
   interested_count: number;
   interested: boolean;
+  reminder_at?: number | null;
 };
+
+export type EventReminder = { guildId: Id; startsInSecs: number; event: GuildEvent };
+
+export const EVENT_REMINDER_LEAD_SECS = 15 * 60;
 
 export const THREAD_NAME_MAX = 100;
 export const GROUP_MAX_MEMBERS = 10;
@@ -181,4 +186,57 @@ export function noteIssue(note: string): string | null {
   return Array.from(note.trim()).length > NOTE_MAX
     ? `La note ne peut pas dépasser ${NOTE_MAX} caractères.`
     : null;
+}
+
+export function eventReminderAt(event: GuildEvent, nowSecs: number): number | null {
+  const moment = event.starts_at - EVENT_REMINDER_LEAD_SECS;
+  return event.interested && event.status === "scheduled" && moment > nowSecs ? moment : null;
+}
+
+export function readEventReminder(payload: Record<string, unknown>): EventReminder | null {
+  const event = payload.event as Partial<GuildEvent> | null | undefined;
+  const guildId = typeof payload.guild_id === "string" ? payload.guild_id : null;
+  if (
+    guildId === null ||
+    event === null ||
+    typeof event !== "object" ||
+    typeof event.id !== "string" ||
+    typeof event.name !== "string" ||
+    typeof event.starts_at !== "number"
+  ) {
+    return null;
+  }
+  const startsIn = typeof payload.starts_in_secs === "number" ? payload.starts_in_secs : 0;
+  return {
+    guildId,
+    startsInSecs: Math.max(Math.round(startsIn), 0),
+    event: {
+      id: event.id,
+      guild_id: guildId,
+      channel_id: typeof event.channel_id === "string" ? event.channel_id : null,
+      creator_id: typeof event.creator_id === "string" ? event.creator_id : "0",
+      name: event.name,
+      description: typeof event.description === "string" ? event.description : "",
+      starts_at: event.starts_at,
+      ends_at: typeof event.ends_at === "number" ? event.ends_at : null,
+      status: event.status ?? "scheduled",
+      interested_count: typeof event.interested_count === "number" ? event.interested_count : 0,
+      interested: true,
+      reminder_at: null,
+    },
+  };
+}
+
+export function startsInLabel(secs: number): string {
+  const minutes = Math.round(Math.max(secs, 0) / 60);
+  if (minutes <= 0) {
+    return "maintenant";
+  }
+  return `dans ${minutes} minute${minutes > 1 ? "s" : ""}`;
+}
+
+export function reminderHeadline(reminder: EventReminder, guildName: string | null): string {
+  return `« ${reminder.event.name} » commence ${startsInLabel(reminder.startsInSecs)}${
+    guildName === null ? "" : ` sur ${guildName}`
+  }.`;
 }

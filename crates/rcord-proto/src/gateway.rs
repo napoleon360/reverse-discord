@@ -220,6 +220,8 @@ pub struct ReadyEvent {
     pub close_friends: Vec<UserId>,
     #[serde(default)]
     pub reminders: Vec<Reminder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_channel_id: Option<ChannelId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -418,6 +418,21 @@ pub struct Attachment {
     pub duration_ms: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waveform: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub spoiler: bool,
+}
+
+pub const SPOILER_PREFIX: &str = "SPOILER_";
+
+pub fn spoiler_filename(filename: &str) -> bool {
+    filename
+        .get(..SPOILER_PREFIX.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(SPOILER_PREFIX))
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateUploadRequest {
+    pub spoiler: bool,
 }
 
 fn default_history_limit() -> u32 {
@@ -707,7 +722,25 @@ mod tests {
             thumb_url: Some("/api/v1/attachments/9/download?thumb=1&exp=10&sig=cd".into()),
             duration_ms: None,
             waveform: None,
+            spoiler: false,
         };
+        assert!(spoiler_filename("SPOILER_photo.png"));
+        assert!(spoiler_filename("spoiler_photo.png"));
+        assert!(!spoiler_filename("photo_SPOILER.png"));
+        assert!(!spoiler_filename("SPOIL"));
+        assert!(!spoiler_filename("é"));
+        let veiled = Attachment {
+            spoiler: true,
+            ..attachment.clone()
+        };
+        assert_eq!(
+            serde_json::to_value(&veiled).expect("veiled")["spoiler"],
+            true
+        );
+        assert!(serde_json::to_value(&attachment)
+            .expect("plain")
+            .get("spoiler")
+            .is_none());
         let rich = Message {
             attachments: vec![attachment],
             mentions: vec![User::named(UserId::from_u64(8), "bob")],

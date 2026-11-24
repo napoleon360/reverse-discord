@@ -1793,6 +1793,125 @@ input[type="range"] {
   visibility: visible;
 }
 
+:root {
+  --code-keyword: #c792ea;
+  --code-string: #c3e88d;
+  --code-number: #f78c6c;
+  --code-comment: #8b95a8;
+  --code-function: #82aaff;
+  --code-type: #ffcb6b;
+  --code-operator: #89ddff;
+  --code-tag: #f07178;
+  --code-attr: #ffcb6b;
+  --code-property: #82aaff;
+  --code-builtin: #f78c6c;
+  --code-meta: #b2ccd6;
+  --code-variable: #f07178;
+  --code-heading: #82aaff;
+}
+
+:root[data-theme="light"] {
+  --code-keyword: #6d28d9;
+  --code-string: #166534;
+  --code-number: #b45309;
+  --code-comment: #5b6472;
+  --code-function: #1d4ed8;
+  --code-type: #92400e;
+  --code-operator: #0e7490;
+  --code-tag: #be123c;
+  --code-attr: #92400e;
+  --code-property: #1d4ed8;
+  --code-builtin: #b45309;
+  --code-meta: #475569;
+  --code-variable: #be123c;
+  --code-heading: #1d4ed8;
+}
+
+.message .codeblock {
+  position: relative;
+  margin: 6px 0;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-inset);
+}
+
+.message .codeblock .code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 4px 0 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--bg-secondary);
+}
+
+.message .codeblock .code-language {
+  overflow: hidden;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message .codeblock .code-copy {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.message .codeblock .code-copy:hover,
+.message .codeblock .code-copy:focus-visible {
+  background-color: var(--bg-hover);
+  color: var(--text-strong);
+}
+
+.message .codeblock .code-copy.done {
+  color: var(--text-success);
+}
+
+.message .codeblock .code-copy.failed {
+  color: var(--text-danger);
+}
+
+.message .codeblock pre {
+  margin: 0;
+  padding: 10px 14px 12px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.tok-keyword { color: var(--code-keyword); }
+.tok-string { color: var(--code-string); }
+.tok-number { color: var(--code-number); }
+.tok-comment { color: var(--code-comment); font-style: italic; }
+.tok-function { color: var(--code-function); }
+.tok-type { color: var(--code-type); }
+.tok-operator { color: var(--code-operator); }
+.tok-punctuation { color: var(--text-muted); }
+.tok-tag { color: var(--code-tag); }
+.tok-attr { color: var(--code-attr); }
+.tok-property { color: var(--code-property); }
+.tok-builtin { color: var(--code-builtin); }
+.tok-meta { color: var(--code-meta); }
+.tok-variable { color: var(--code-variable); }
+.tok-heading { color: var(--code-heading); font-weight: 700; }
+
 :root[data-rcord-code-wrap="on"] .message .codeblock pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

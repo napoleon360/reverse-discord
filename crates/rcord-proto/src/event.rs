@@ -7,6 +7,8 @@ pub const GUILD_EVENT_UPDATE: &str = "GUILD_EVENT_UPDATE";
 pub const GUILD_EVENT_DELETE: &str = "GUILD_EVENT_DELETE";
 pub const GUILD_EVENT_USER_ADD: &str = "GUILD_EVENT_USER_ADD";
 pub const GUILD_EVENT_USER_REMOVE: &str = "GUILD_EVENT_USER_REMOVE";
+pub const GUILD_EVENT_REMINDER: &str = "GUILD_EVENT_REMINDER";
+pub const GUILD_EVENT_REMINDER_LEAD_SECS: i64 = 15 * 60;
 pub const GUILD_EVENT_NAME_MAX_CHARS: usize = 100;
 pub const GUILD_EVENT_DESCRIPTION_MAX_CHARS: usize = 1000;
 pub const GUILD_EVENTS_MAX: i64 = 100;
@@ -92,6 +94,26 @@ pub struct GuildEvent {
     pub interested_count: u32,
     #[serde(default)]
     pub interested: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder_at: Option<i64>,
+}
+
+impl GuildEvent {
+    pub fn reminder_moment(&self) -> i64 {
+        self.starts_at
+            .saturating_sub(GUILD_EVENT_REMINDER_LEAD_SECS)
+    }
+
+    pub fn armed_reminder(&self, armed: bool) -> Option<i64> {
+        (armed && self.status == GuildEventStatus::Scheduled).then(|| self.reminder_moment())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildEventReminderEvent {
+    pub guild_id: GuildId,
+    pub event: GuildEvent,
+    pub starts_in_secs: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,7 +253,27 @@ mod tests {
             status: GuildEventStatus::Scheduled,
             interested_count: 2,
             interested: true,
+            reminder_at: None,
         };
+        assert_eq!(
+            event.reminder_moment(),
+            1_800_000_000 - GUILD_EVENT_REMINDER_LEAD_SECS
+        );
+        assert_eq!(event.armed_reminder(true), Some(1_799_999_100));
+        assert_eq!(event.armed_reminder(false), None);
+        let canceled = GuildEvent {
+            status: GuildEventStatus::Canceled,
+            ..event.clone()
+        };
+        assert_eq!(canceled.armed_reminder(true), None);
+        let armed = GuildEvent {
+            reminder_at: event.armed_reminder(true),
+            ..event.clone()
+        };
+        assert_eq!(
+            serde_json::to_value(&armed).expect("armed json")["reminder_at"],
+            1_799_999_100
+        );
         assert_eq!(
             serde_json::to_value(&event).expect("event json"),
             json!({

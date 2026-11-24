@@ -576,6 +576,7 @@ mod tests {
             recipients: vec![User::named(ALICE, "Alice"), User::named(BOB, "bob")],
             owner_id: Some(ALICE),
             icon_url: None,
+            saved_notes: false,
         };
         let found = in_dm(&channel, "@alice @jean-luc.p @everyone <@11> <@12>");
         assert_eq!(found.content, "<@10> @jean-luc.p @everyone <@11> <@12>");

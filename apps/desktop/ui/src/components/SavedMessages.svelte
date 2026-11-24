@@ -103,7 +103,7 @@
 </script>
 
 <header class="saved-header ui-glass">
-  <h2><Icon name="bookmark" size={20} /><span>Messages enregistrés</span></h2>
+  <h2><Icon name="bookmark" size={20} /><span>Signets</span></h2>
   <span class="count">{$app.bookmarkKeys.length} / 1000</span>
 </header>
 
@@ -131,7 +131,7 @@
             type="button"
             class="icon-button forget"
             title="Retirer"
-            aria-label={`Retirer ${file?.filename ?? "ce message"} des messages enregistrés`}
+            aria-label={`Retirer ${file?.filename ?? "ce message"} des signets`}
             data-testid="saved-remove"
             onclick={() => void forget(item)}
           >

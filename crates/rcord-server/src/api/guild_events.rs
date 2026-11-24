@@ -104,6 +104,7 @@ async fn validated_channel(
 fn broadcast(event: &GuildEvent) -> GuildEvent {
     GuildEvent {
         interested: false,
+        reminder_at: None,
         ..event.clone()
     }
 }
@@ -179,6 +180,7 @@ pub async fn create(
         status: GuildEventStatus::Scheduled.at(body.starts_at, body.ends_at, current),
         interested_count: 0,
         interested: false,
+        reminder_at: None,
     };
     if !guild_events::insert(&state.db.pool, &event, current).await? {
         return Err(invalid(format!(
@@ -320,10 +322,11 @@ async fn set_interest(
             }),
         ));
     }
+    let seen = known_event(state, guild_id, event.id.as_u64(), user_id).await?;
     Ok(GuildEvent {
         interested: wanted,
         interested_count: interest.count,
-        ..event
+        ..seen
     })
 }
 
@@ -366,6 +369,7 @@ mod tests {
             status,
             interested_count: 4,
             interested: true,
+            reminder_at: None,
         }
     }
 

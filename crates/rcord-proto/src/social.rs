@@ -114,7 +114,11 @@ pub struct DmChannel {
     pub owner_id: Option<UserId>,
     #[serde(default)]
     pub icon_url: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub saved_notes: bool,
 }
+
+pub const SAVED_NOTES_NO_CALLS: &str = "the saved messages channel has no calls";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateDmRequest {

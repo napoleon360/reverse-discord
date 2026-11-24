@@ -21,7 +21,10 @@ use rcord_db::repos::attachments::{self, AttachmentScope, StoredAttachment};
 use rcord_db::repos::{dms, instance};
 use rcord_proto::admin::MAX_FILE_BYTES_CEILING;
 use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, UserId};
-use rcord_proto::rest::{Attachment, VOICE_MESSAGE_MAX_DURATION_MS, VOICE_WAVEFORM_MAX_BYTES};
+use rcord_proto::rest::{
+    spoiler_filename, Attachment, UpdateUploadRequest, VOICE_MESSAGE_MAX_DURATION_MS,
+    VOICE_WAVEFORM_MAX_BYTES,
+};
 use rcord_proto::{Permissions, Snowflake};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -55,6 +58,7 @@ struct Staged {
     head: Vec<u8>,
     size: u64,
     voice: Option<VoiceNote>,
+    spoiler: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,6 +241,7 @@ pub(super) fn present(state: &AppState, scope: UrlScope, stored: &StoredAttachme
             .map(|_| signed_url::path(secret, stored.id, Variant::Thumbnail, exp, &stamp)),
         duration_ms: stored.duration_ms,
         waveform: stored.waveform.clone(),
+        spoiler: stored.spoiler,
     }
 }
 
@@ -341,6 +346,7 @@ async fn stage(mut field: Field<'_>, temp_path: &FilePath, limit: u64) -> AppRes
         head,
         size,
         voice: None,
+        spoiler: false,
     })
 }
 
@@ -355,6 +361,7 @@ async fn receive(
     let mut staged: Option<Staged> = None;
     let mut duration: Option<String> = None;
     let mut waveform: Option<String> = None;
+    let mut spoiler: Option<String> = None;
     while let Some(field) = multipart.next_field().await.map_err(invalid_multipart)? {
         let name = field.name().map(str::to_owned);
         match name.as_deref() {
@@ -386,6 +393,7 @@ async fn receive(
             }
             Some("duration_ms") => duration = Some(short_text(field, "duration_ms").await?),
             Some("waveform") => waveform = Some(short_text(field, "waveform").await?),
+            Some("spoiler") => spoiler = Some(short_text(field, "spoiler").await?),
             _ => {}
         }
     }
@@ -399,7 +407,16 @@ async fn receive(
         return Err(AppError::BadRequest("file must not be empty".into()));
     }
     staged.voice = voice_note(duration, waveform)?;
+    staged.spoiler = spoiler_field(spoiler.as_deref())? || spoiler_filename(&staged.filename);
     Ok(staged)
+}
+
+fn spoiler_field(raw: Option<&str>) -> AppResult<bool> {
+    match raw.map(str::trim) {
+        None | Some("" | "0" | "false") => Ok(false),
+        Some("1" | "true") => Ok(true),
+        Some(_) => Err(AppError::BadRequest("spoiler must be true or false".into())),
+    }
 }
 
 async fn process_image(
@@ -462,6 +479,7 @@ async fn store(
         thumb_path: None,
         duration_ms: voice.as_ref().map(|note| note.duration_ms),
         waveform: voice.map(|note| note.waveform),
+        spoiler: staged.spoiler,
     };
     match detected {
         Detected::Image(kind) => {
@@ -517,6 +535,28 @@ pub async fn upload(
         discard(&state, id).await;
     }
     stored.map(Json)
+}
+
+pub async fn update(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(attachment_id): Path<u64>,
+    Json(body): Json<UpdateUploadRequest>,
+) -> AppResult<Json<Attachment>> {
+    state.throttle(
+        &format!("upload-edit:{}", user.id),
+        UPLOAD_LIMIT,
+        UPLOAD_WINDOW,
+    )?;
+    let stored = attachments::set_pending_spoiler(
+        &state.db.pool,
+        AttachmentId::from_u64(attachment_id),
+        user.id,
+        body.spoiler,
+    )
+    .await?
+    .ok_or(AppError::NotFound)?;
+    Ok(Json(present(&state, UrlScope::Private, &stored)))
 }
 
 pub async fn cancel(
@@ -683,6 +723,17 @@ mod tests {
         );
         assert_eq!(allowance(10_000, [None, Some((50_000, 60_000))]), -10_000);
         assert_eq!(allowance(10_000, [Some((0, 0)), None]), 0);
+    }
+
+    #[test]
+    fn the_spoiler_field_accepts_only_booleans() {
+        assert_eq!(spoiler_field(None).ok(), Some(false));
+        assert_eq!(spoiler_field(Some("")).ok(), Some(false));
+        assert_eq!(spoiler_field(Some(" false ")).ok(), Some(false));
+        assert_eq!(spoiler_field(Some("0")).ok(), Some(false));
+        assert_eq!(spoiler_field(Some("true")).ok(), Some(true));
+        assert_eq!(spoiler_field(Some("1")).ok(), Some(true));
+        assert!(spoiler_field(Some("oui")).is_err());
     }
 
     #[test]

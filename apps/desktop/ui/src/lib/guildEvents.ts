@@ -2,7 +2,7 @@ import { get, writable } from "svelte/store";
 import { idSegment, request } from "./api";
 import type { Id } from "./api";
 import { eventCounts, onDispatch } from "./panels";
-import { upcomingEvents } from "./socialView";
+import { eventReminderAt, upcomingEvents } from "./socialView";
 import type { EventStatus, GuildEvent } from "./socialView";
 import { app, run } from "./store";
 
@@ -43,7 +43,16 @@ function upsert(event: GuildEvent, keepInterest: boolean): void {
   store(event.guild_id, (events) => {
     const known = events.find((entry) => entry.id === event.id);
     const next =
-      keepInterest && known !== undefined ? { ...event, interested: known.interested } : event;
+      keepInterest && known !== undefined
+        ? {
+            ...event,
+            interested: known.interested,
+            reminder_at:
+              known.starts_at === event.starts_at && known.status === event.status
+                ? known.reminder_at
+                : eventReminderAt({ ...event, interested: known.interested }, nowSecs()),
+          }
+        : event;
     return [...events.filter((entry) => entry.id !== event.id), next];
   });
 }
@@ -78,6 +87,9 @@ function receive(event: string, payload: Record<string, unknown>): void {
                   ? payload.interested_count
                   : entry.interested_count,
               interested: mine ? interested : entry.interested,
+              reminder_at: mine
+                ? eventReminderAt({ ...entry, interested }, nowSecs())
+                : entry.reminder_at,
             }
           : entry,
       ),

@@ -1,19 +1,16 @@
 <script lang="ts">
   import { display } from "../lib/displayPrefs";
   import { tick, untrack } from "svelte";
-  import { absoluteUrl, animatedAvatarUrl, emojiUrl, getBaseUrl } from "../lib/api";
+  import { animatedAvatarUrl, emojiUrl, getBaseUrl } from "../lib/api";
   import type { Attachment, Embed, Id, Poll, ReactionSummary } from "../lib/api";
   import { customToken } from "../lib/emoji";
   import type { GuildEmojis } from "../lib/emoji";
-  import { avatarSource, formatBytes, formatTime, initials } from "../lib/format";
+  import { avatarSource, formatTime, initials } from "../lib/format";
   import { inviteCodeOf, inviteCodesIn } from "../lib/invites";
   import { messageLinkTarget } from "../lib/messageLinks";
-  import { openLightbox } from "../lib/lightbox";
-  import type { LightboxItem } from "../lib/lightbox";
   import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../lib/markdown";
   import type { InlineNode, MarkdownContext } from "../lib/markdown";
   import { openInviteLanding } from "../lib/store";
-  import EphemeralTag from "./EphemeralTag.svelte";
   import Icon from "./Icon.svelte";
 
   type ReplyPreview = { author: string; content: string };
@@ -21,8 +18,6 @@
   type ReactorList = { count: number; names: string[] };
 
   type KnownReactors = { stamp: string; count: number; names: string[] | null };
-
-  type MediaKind = "image" | "audio" | "video" | "file";
 
   type Props = {
     id: string;
@@ -113,23 +108,8 @@
     "⭐",
     "☕",
   ];
-  const IMAGE_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-  const AUDIO_TYPES: readonly string[] = [
-    "audio/mpeg",
-    "audio/ogg",
-    "audio/wav",
-    "audio/flac",
-    "audio/mp4",
-    "audio/aac",
-    "audio/webm",
-  ];
-  const VIDEO_TYPES: readonly string[] = ["video/mp4", "video/webm", "video/ogg"];
   const NO_ATTACHMENTS: Attachment[] = [];
   const NO_EMBEDS: readonly Embed[] = [];
-  const THUMB_MAX_WIDTH = 400;
-  const THUMB_MAX_HEIGHT = 300;
-  const REFRESH_GAP_MS = 30_000;
-  const EXPIRY_MARGIN_MS = 5_000;
   const HOVER_DELAY_MS = 300;
   const CUSTOM_TOKEN = /^<(a?):([A-Za-z0-9_]{2,32}):(\d{1,20})>$/;
   const NO_EMOJI_GROUPS: GuildEmojis[] = [];
@@ -209,12 +189,10 @@
   let original = "";
   let confirmingDelete = $state(false);
   let reveal = $state<{ source: string; ids: Record<number, boolean> }>({ source: "", ids: {} });
-  let failedMedia = $state<Record<string, string>>({});
   let reactors = $state<Record<string, KnownReactors>>({});
   let hovered = $state<string | null>(null);
   let detailsOpen = $state(false);
   let hoverTimer: ReturnType<typeof setTimeout> | null = null;
-  let lastRefresh = 0;
 
   const parsed = $derived(parseMessage(content, context));
   const avatar = $derived(avatarSource(avatarUrl));
@@ -298,114 +276,6 @@
     }
   }
 
-  function mediaKind(attachment: Attachment): MediaKind {
-    const type = attachment.content_type ?? "";
-    if (failedMedia[attachment.id] === attachment.url) {
-      return "file";
-    }
-    if (IMAGE_TYPES.includes(type)) {
-      return "image";
-    }
-    if (AUDIO_TYPES.includes(type)) {
-      return "audio";
-    }
-    return VIDEO_TYPES.includes(type) ? "video" : "file";
-  }
-
-  function thumbSize(attachment: Attachment): { width: number; height: number } | null {
-    const { width, height } = attachment;
-    if (width === null || height === null || width <= 0 || height <= 0) {
-      return null;
-    }
-    const scale = Math.min(THUMB_MAX_WIDTH / width, THUMB_MAX_HEIGHT / height, 1);
-    return {
-      width: Math.max(Math.round(width * scale), 1),
-      height: Math.max(Math.round(height * scale), 1),
-    };
-  }
-
-  async function mediaFailed(attachment: Attachment): Promise<void> {
-    const failedUrl = attachment.url;
-    if (failedMedia[attachment.id] === failedUrl) {
-      return;
-    }
-    const now = Date.now();
-    if (onrefresh !== undefined && now - lastRefresh > REFRESH_GAP_MS) {
-      lastRefresh = now;
-      const refreshed = await onrefresh();
-      const current = attachments.find((entry) => entry.id === attachment.id);
-      if (refreshed && current !== undefined && current.url !== failedUrl) {
-        return;
-      }
-    }
-    failedMedia = { ...failedMedia, [attachment.id]: failedUrl };
-  }
-
-  function linkExpired(url: string): boolean {
-    try {
-      const expiry = Number(new URL(url).searchParams.get("exp"));
-      return (
-        Number.isFinite(expiry) && expiry > 0 && expiry * 1000 <= Date.now() + EXPIRY_MARGIN_MS
-      );
-    } catch {
-      return false;
-    }
-  }
-
-  async function openAttachment(event: MouseEvent, attachment: Attachment): Promise<void> {
-    const url = absoluteUrl(attachment.url);
-    if (url === null || onrefresh === undefined || !linkExpired(url)) {
-      return;
-    }
-    event.preventDefault();
-    const tab = window.open("about:blank", "_blank");
-    lastRefresh = Date.now();
-    const refreshed = await onrefresh();
-    const current = attachments.find((entry) => entry.id === attachment.id);
-    const next = refreshed && current !== undefined ? absoluteUrl(current.url) : null;
-    if (tab === null) {
-      return;
-    }
-    if (next === null) {
-      tab.close();
-      return;
-    }
-    tab.opener = null;
-    tab.location.replace(next);
-  }
-
-  function gallery(): LightboxItem[] {
-    const items: LightboxItem[] = [];
-    for (const attachment of attachments) {
-      const url = absoluteUrl(attachment.url);
-      if (url !== null && mediaKind(attachment) === "image") {
-        items.push({
-          key: attachment.id,
-          src: url,
-          fallback: absoluteUrl(attachment.thumb_url),
-          original: url,
-          name: attachment.filename,
-          download: true,
-        });
-      }
-    }
-    return items;
-  }
-
-  async function zoomAttachment(event: MouseEvent, attachment: Attachment): Promise<void> {
-    if (event.ctrlKey || event.metaKey || event.shiftKey) {
-      await openAttachment(event, attachment);
-      return;
-    }
-    event.preventDefault();
-    const url = absoluteUrl(attachment.url);
-    if (url !== null && onrefresh !== undefined && linkExpired(url)) {
-      lastRefresh = Date.now();
-      await onrefresh();
-    }
-    openLightbox(gallery(), attachment.id);
-  }
-
   function reactionStamp(reaction: ReactionSummary): string {
     return `${reaction.count}:${reaction.me}`;
   }
@@ -484,11 +354,22 @@
     }
   });
 
+  function slotHeight(attachment: Attachment): number {
+    const { width, height } = attachment;
+    if (width === null || height === null || width <= 0 || height <= 0) {
+      return 62;
+    }
+    return Math.max(Math.round(height * Math.min(400 / width, 300 / height, 1)), 1) + 2;
+  }
+
   function isRevealed(spoilerId: number): boolean {
     return reveal.source === content && reveal.ids[spoilerId] === true;
   }
 
   function revealSpoiler(spoilerId: number): void {
+    if ($display.chat.spoilers === "never") {
+      return;
+    }
     const known = reveal.source === content ? reveal.ids : {};
     reveal = { source: content, ids: { ...known, [spoilerId]: true } };
   }
@@ -633,7 +514,7 @@
           class="spoiler"
           role="button"
           tabindex="0"
-          aria-label="Afficher le contenu masqué"
+          aria-label={$display.chat.spoilers === "never" ? "Contenu masqué par vos réglages" : "Afficher le contenu masqué"}
           onclick={() => revealSpoiler(node.id)}
           onkeydown={(event) => revealOnKey(event, node.id)}
           ><span class="veil" aria-hidden="true">{@render inline(node.children)}</span></span
@@ -725,7 +606,9 @@
           </span>
         {/if}
         {#if expiresAt !== null && expiresAt !== undefined}
-          <EphemeralTag {expiresAt} />
+          {#await import("./EphemeralTag.svelte") then loaded}
+            <loaded.default expiresAt={expiresAt ?? 0} />
+          {/await}
         {/if}
         {#if reminderAt !== null && reminderAt !== undefined}
           <span
@@ -761,12 +644,14 @@
         <div class="content" class:jumbo={parsed.emojiOnly}>
           {#each parsed.blocks as block}
             {#if block.kind === "codeblock"}
-              <div class="codeblock">
-                {#if block.language}
-                  <span class="language">{block.language}</span>
-                {/if}
-                <pre><code>{block.text}</code></pre>
-              </div>
+              {#await import("./CodeBlock.svelte")}
+                <div class="codeblock">
+                  <div class="code-head"><span class="code-language">{block.language ?? "texte"}</span></div>
+                  <pre><code>{block.text}</code></pre>
+                </div>
+              {:then loaded}
+                <loaded.default language={block.language} text={block.text} />
+              {/await}
             {:else if block.kind === "quote"}
               <blockquote>{@render inline(block.children)}</blockquote>
             {:else}
@@ -804,119 +689,15 @@
         {/if}
 
         {#if attachments.length > 0}
-          <div class="attachments">
-            {#each attachments as attachment (attachment.id)}
-              {@const url = absoluteUrl(attachment.url)}
-              {@const kind = mediaKind(attachment)}
-              {@const size = thumbSize(attachment)}
-              {@const fileSaved = savedFiles.includes(attachment.id)}
-              <div class="attachment-row">
-              {#if url === null}
-                <span class="file-card">
-                  <span class="file-icon" aria-hidden="true"><Icon name="file" size={22} /></span>
-                  <span class="file-text">
-                    <span class="file-name">{attachment.filename}</span>
-                    <span class="file-meta">Fichier indisponible</span>
-                  </span>
-                </span>
-              {:else if kind === "image"}
-                <a
-                  class="image-attachment"
-                  href={url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={attachment.filename}
-                  aria-label={`Agrandir l'image ${attachment.filename}`}
-                  data-testid="image-attachment"
-                  onclick={(event) => void zoomAttachment(event, attachment)}
-                >
-                  <img
-                    src={absoluteUrl(attachment.thumb_url) ?? url}
-                    alt={attachment.filename}
-                    width={size?.width}
-                    height={size?.height}
-                    loading="lazy"
-                    onerror={() => void mediaFailed(attachment)}
-                  />
-                </a>
-              {:else if kind === "audio" && attachment.duration_ms}
-                {#await import("./VoiceNotePlayer.svelte") then player}
-                  {@const VoiceNotePlayer = player.default}
-                  <VoiceNotePlayer
-                    {url}
-                    durationMs={attachment.duration_ms}
-                    waveform={attachment.waveform ?? null}
-                    onerror={() => void mediaFailed(attachment)}
-                  />
-                {/await}
-              {:else if kind === "audio"}
-                <figure class="media">
-                  <figcaption>
-                    <span class="file-name">{attachment.filename}</span>
-                    <span class="file-meta">{formatBytes(attachment.size_bytes)}</span>
-                  </figcaption>
-                  <audio
-                    controls
-                    preload="none"
-                    src={url}
-                    aria-label={`Lecture audio de ${attachment.filename}`}
-                    onerror={() => void mediaFailed(attachment)}
-                  ></audio>
-                </figure>
-              {:else if kind === "video"}
-                <figure class="media">
-                  <video
-                    controls
-                    preload="metadata"
-                    src={url}
-                    aria-label={`Lecture vidéo de ${attachment.filename}`}
-                    onerror={() => void mediaFailed(attachment)}
-                  >
-                    <track kind="captions" />
-                  </video>
-                  <figcaption>
-                    <span class="file-name">{attachment.filename}</span>
-                    <span class="file-meta">{formatBytes(attachment.size_bytes)}</span>
-                  </figcaption>
-                </figure>
-              {:else}
-                <a
-                  class="file-card"
-                  href={url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  download={attachment.filename}
-                  aria-label={`Télécharger ${attachment.filename}`}
-                  onclick={(event) => void openAttachment(event, attachment)}
-                >
-                  <span class="file-icon" aria-hidden="true"><Icon name="file" size={22} /></span>
-                  <span class="file-text">
-                    <span class="file-name">{attachment.filename}</span>
-                    <span class="file-meta">
-                      {formatBytes(attachment.size_bytes)} · Télécharger
-                    </span>
-                  </span>
-                </a>
-              {/if}
-              {#if onsave}
-                <button
-                  type="button"
-                  class="icon-button save-file"
-                  class:active={fileSaved}
-                  title={fileSaved ? "Retirer des fichiers enregistrés" : "Enregistrer le fichier"}
-                  aria-label={fileSaved
-                    ? `Retirer ${attachment.filename} des fichiers enregistrés`
-                    : `Enregistrer le fichier ${attachment.filename}`}
-                  aria-pressed={fileSaved}
-                  data-testid="save-file"
-                  onclick={() => onsave?.(attachment.id)}
-                >
-                  <Icon name="bookmark" size={14} filled={fileSaved} />
-                </button>
-              {/if}
-              </div>
-            {/each}
-          </div>
+          {#await import("./MessageAttachments.svelte")}
+            <div class="attachment-slots" aria-hidden="true">
+              {#each attachments as attachment (attachment.id)}
+                <span class="attachment-slot" style:height={`${slotHeight(attachment)}px`}></span>
+              {/each}
+            </div>
+          {:then loaded}
+            <loaded.default {attachments} {savedFiles} {onsave} {onrefresh} />
+          {/await}
         {/if}
 
         {#if reactions.length > 0}
@@ -1015,8 +796,8 @@
       {#if onsave}
         <button
           type="button"
-          title={saved ? "Retirer des messages enregistrés" : "Enregistrer le message"}
-          aria-label={saved ? "Retirer des messages enregistrés" : "Enregistrer le message"}
+          title={saved ? "Retirer des signets" : "Ajouter aux signets"}
+          aria-label={saved ? "Retirer des signets" : "Ajouter aux signets"}
           aria-pressed={saved}
           class:active={saved}
           data-testid="save-message"
@@ -1369,30 +1150,6 @@
     font-family: var(--font-mono);
     font-size: 0.875em;
   }
-  .codeblock {
-    position: relative;
-    margin: 6px 0;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background-color: var(--surface-inset);
-  }
-  .codeblock .language {
-    position: absolute;
-    top: 6px;
-    right: 10px;
-    color: var(--text-faint);
-    font-family: var(--font-mono);
-    font-size: 0.6875rem;
-  }
-  .codeblock pre {
-    margin: 0;
-    padding: 12px 14px;
-    overflow-x: auto;
-    font-family: var(--font-mono);
-    font-size: 0.8125rem;
-    line-height: 1.5;
-    white-space: pre;
-  }
   .mention {
     padding: 0 4px;
     border: 0;
@@ -1413,136 +1170,17 @@
     background-color: var(--bg-mention-self);
     color: var(--text-warning);
   }
-  .attachments {
+  .attachment-slots {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
     gap: 6px;
     margin-top: 6px;
   }
-
-  .attachment-row {
-    display: flex;
-    gap: 4px;
-    align-items: flex-start;
-    box-sizing: border-box;
-    width: 100%;
-    min-width: 0;
-  }
-
-  .attachment-row > :global(*) {
-    min-width: 0;
-  }
-
-  .save-file {
-    flex: none;
-    width: 28px;
-    height: 28px;
-    opacity: 0.55;
-  }
-
-  .attachment-row:hover .save-file,
-  .save-file:focus-visible,
-  .save-file.active {
-    opacity: 1;
-  }
-
-  .save-file.active {
-    color: var(--text-accent);
-  }
-  .image-attachment {
+  .attachment-slot {
     display: block;
-    border-radius: var(--radius-lg);
-    cursor: zoom-in;
-  }
-  .image-attachment img {
-    display: block;
-    max-width: min(420px, 100%);
-    max-height: 320px;
-    height: auto;
-    border: 1px solid var(--border-subtle);
+    width: min(400px, 100%);
     border-radius: var(--radius-lg);
     background-color: var(--surface-inset);
-    transition: box-shadow var(--transition);
-  }
-  .image-attachment:hover img {
-    box-shadow: var(--shadow-md);
-  }
-  .media {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    max-width: min(440px, 100%);
-    margin: 0;
-    padding: 10px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-lg);
-    background-color: var(--bg-secondary);
-  }
-  .media figcaption {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    min-width: 0;
-  }
-  .media audio {
-    width: min(400px, 100%);
-  }
-  .media video {
-    display: block;
-    max-width: 100%;
-    max-height: 320px;
-    border-radius: var(--radius-md);
-    background-color: var(--media-bg);
-  }
-  .file-card {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    max-width: min(440px, 100%);
-    padding: 10px 14px 10px 10px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-lg);
-    background-color: var(--bg-secondary);
-    color: inherit;
-    text-decoration: none;
-    transition:
-      border-color var(--transition),
-      background-color var(--transition);
-  }
-  a.file-card:hover {
-    border-color: var(--brand);
-    background-color: var(--bg-hover);
-  }
-  .file-icon {
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 2.5rem;
-    height: 2.5rem;
-    border-radius: var(--radius-md);
-    background-color: var(--bg-accent-soft);
-    color: var(--text-accent);
-  }
-  .file-text {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    min-width: 0;
-  }
-  .file-name {
-    overflow: hidden;
-    color: var(--text-link);
-    font-size: 0.875rem;
-    font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .file-meta {
-    flex: none;
-    color: var(--text-faint);
-    font-size: 0.6875rem;
   }
   .spoiler {
     border-radius: var(--radius-xs);

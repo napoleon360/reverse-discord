@@ -7,7 +7,9 @@ export type MenuTarget =
   | { kind: "channel"; channelId: Id }
   | { kind: "message"; messageId: Id; dm: boolean }
   | { kind: "guild"; guildId: Id }
-  | { kind: "folder"; folderId: number };
+  | { kind: "folder"; folderId: number }
+  | { kind: "thread"; channelId: Id; threadId: Id }
+  | { kind: "dm"; dmId: Id };
 
 export type MenuAction = {
   kind: "action";

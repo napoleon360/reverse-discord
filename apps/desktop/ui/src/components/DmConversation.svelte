@@ -374,7 +374,7 @@
 {/snippet}
 
 <header class="conversation-header ui-glass">
-  <span class="sigil" aria-hidden="true"><Icon name={channel.is_group ? "users" : "at"} size={20} /></span>
+  <span class="sigil" aria-hidden="true"><Icon name={channel.saved_notes ? "notebook" : channel.is_group ? "users" : "at"} size={20} /></span>
   <h2>{title}</h2>
   <span class="muted">{subtitle}</span>
   <form class="search search-box" role="search" onsubmit={submitSearch}>
@@ -404,7 +404,9 @@
       <Icon name="settings" size={18} />
     </button>
   {/if}
-  {#if inCall}
+  {#if channel.saved_notes}
+    <span class="notes-hint" data-testid="saved-notes-hint">Visible uniquement par vous, sur tous vos appareils</span>
+  {:else if inCall}
     <button
       type="button"
       class="icon-button header-button hangup"
@@ -429,6 +431,7 @@
       <Icon name="phone" size={18} />
     </button>
   {/if}
+  {#if !channel.saved_notes}
   <button
     type="button"
     class="icon-button header-button"
@@ -445,6 +448,7 @@
   >
     <Icon name="camera" size={18} />
   </button>
+  {/if}
   <button
     type="button"
     class="icon-button header-button"
@@ -522,9 +526,13 @@
         {@render row(message, true)}
       {:else}
         <div class="start">
-          <span class="start-mark" aria-hidden="true"><Icon name={channel.is_group ? "users" : "at"} size={28} /></span>
+          <span class="start-mark" aria-hidden="true"><Icon name={channel.saved_notes ? "notebook" : channel.is_group ? "users" : "at"} size={28} /></span>
           <p class="start-title">{title}</p>
-          <p class="start-note">C'est le début de votre conversation avec {title}.</p>
+          {#if channel.saved_notes}
+            <p class="start-note">Votre bloc-notes privé : textes, liens, blocs de code et fichiers, synchronisés sur tous vos appareils et cherchables.</p>
+          {:else}
+            <p class="start-note">C'est le début de votre conversation avec {title}.</p>
+          {/if}
         </div>
       {/each}
       {#if $app.dmNewerAvailable}
@@ -664,6 +672,11 @@
   }
   .header-button.pending {
     color: var(--text-accent);
+  }
+  .notes-hint {
+    color: var(--text-faint);
+    font-size: 0.75rem;
+    white-space: nowrap;
   }
   .call-notice {
     display: flex;

@@ -1,7 +1,7 @@
 use super::begin_immediate;
 use rcord_proto::event::{
     GuildEvent, GuildEventStatus, GUILD_EVENTS_MAX, GUILD_EVENT_KEPT_SECS,
-    GUILD_EVENT_OPEN_ENDED_SECS,
+    GUILD_EVENT_OPEN_ENDED_SECS, GUILD_EVENT_REMINDER_LEAD_SECS,
 };
 use rcord_proto::ids::{ChannelId, GuildEventId, GuildId, UserId};
 use sqlx::SqlitePool;
@@ -17,19 +17,27 @@ type EventRow = (
     Option<i64>,
     String,
     i64,
-    i64,
+    Option<i32>,
 );
 
 const EVENT_FIELDS: &str =
     "e.id, e.guild_id, e.channel_id, e.creator_id, e.name, e.description, e.starts_at, e.ends_at,
             e.status,
             (SELECT COUNT(*) FROM guild_event_rsvps r WHERE r.event_id = e.id),
-            EXISTS (SELECT 1 FROM guild_event_rsvps r WHERE r.event_id = e.id AND r.user_id = ?)";
+            (SELECT CASE WHEN r.reminded_for IS e.starts_at THEN 0 ELSE 1 END
+             FROM guild_event_rsvps r WHERE r.event_id = e.id AND r.user_id = ?)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Interest {
     pub changed: bool,
     pub count: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DueReminder {
+    pub event_id: GuildEventId,
+    pub guild_id: GuildId,
+    pub user_id: UserId,
 }
 
 fn map_event(row: EventRow, now: i64) -> GuildEvent {
@@ -44,9 +52,9 @@ fn map_event(row: EventRow, now: i64) -> GuildEvent {
         ends_at,
         status,
         interested_count,
-        interested,
+        armed,
     ) = row;
-    GuildEvent {
+    let event = GuildEvent {
         id: GuildEventId::from_u64(id as u64),
         guild_id: GuildId::from_u64(guild_id as u64),
         channel_id: channel_id.map(|id| ChannelId::from_u64(id as u64)),
@@ -59,7 +67,12 @@ fn map_event(row: EventRow, now: i64) -> GuildEvent {
             .unwrap_or_default()
             .at(starts_at, ends_at, now),
         interested_count: u32::try_from(interested_count.max(0)).unwrap_or(u32::MAX),
-        interested: interested != 0,
+        interested: armed.is_some(),
+        reminder_at: None,
+    };
+    GuildEvent {
+        reminder_at: event.armed_reminder(armed == Some(1)),
+        ..event
     }
 }
 
@@ -184,11 +197,16 @@ pub async fn set_interested(
     let mut tx = begin_immediate(pool).await?;
     let outcome = if interested {
         sqlx::query(
-            "INSERT OR IGNORE INTO guild_event_rsvps (event_id, user_id, created_at) VALUES (?, ?, ?)",
+            "INSERT OR IGNORE INTO guild_event_rsvps (event_id, user_id, created_at, reminded_for)
+             SELECT ?, ?, ?, CASE WHEN e.starts_at - ? <= ? THEN e.starts_at END
+             FROM guild_events e WHERE e.id = ?",
         )
         .bind(event)
         .bind(user)
         .bind(now)
+        .bind(GUILD_EVENT_REMINDER_LEAD_SECS)
+        .bind(now)
+        .bind(event)
         .execute(&mut *tx)
         .await?
     } else {
@@ -208,6 +226,44 @@ pub async fn set_interested(
         changed: outcome.rows_affected() == 1,
         count: u32::try_from(count.max(0)).unwrap_or(u32::MAX),
     })
+}
+
+pub async fn fire_due_reminders(
+    pool: &SqlitePool,
+    now: i64,
+    limit: i64,
+) -> sqlx::Result<Vec<DueReminder>> {
+    let mut tx = begin_immediate(pool).await?;
+    let rows = sqlx::query_as::<_, (i64, i64, i64)>(
+        "UPDATE guild_event_rsvps
+         SET reminded_for = (SELECT e.starts_at FROM guild_events e WHERE e.id = guild_event_rsvps.event_id)
+         WHERE (event_id, user_id) IN (
+             SELECT r.event_id, r.user_id FROM guild_event_rsvps r
+             JOIN guild_events e ON e.id = r.event_id
+             WHERE e.status = 'scheduled' AND e.starts_at > ? AND e.starts_at - ? <= ?
+               AND r.reminded_for IS NOT e.starts_at
+             ORDER BY e.starts_at, r.event_id, r.user_id
+             LIMIT ?)
+         RETURNING event_id, user_id,
+                   (SELECT e.guild_id FROM guild_events e WHERE e.id = guild_event_rsvps.event_id)",
+    )
+    .bind(now)
+    .bind(GUILD_EVENT_REMINDER_LEAD_SECS)
+    .bind(now)
+    .bind(limit.max(1))
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut due: Vec<DueReminder> = rows
+        .into_iter()
+        .map(|(event_id, user_id, guild_id)| DueReminder {
+            event_id: GuildEventId::from_u64(event_id as u64),
+            guild_id: GuildId::from_u64(guild_id as u64),
+            user_id: UserId::from_u64(user_id as u64),
+        })
+        .collect();
+    due.sort_by_key(|reminder| (reminder.event_id, reminder.user_id));
+    Ok(due)
 }
 
 pub async fn purge(pool: &SqlitePool, now: i64) -> sqlx::Result<u64> {
@@ -237,7 +293,7 @@ mod tests {
                 Some(200),
                 "scheduled".into(),
                 2,
-                1,
+                Some(1),
             )
         };
         let upcoming = map_event(row(), 50);
@@ -245,15 +301,26 @@ mod tests {
         assert_eq!(upcoming.channel_id, Some(ChannelId::from_u64(30)));
         assert_eq!(upcoming.interested_count, 2);
         assert!(upcoming.interested);
+        assert_eq!(
+            upcoming.reminder_at,
+            Some(100 - GUILD_EVENT_REMINDER_LEAD_SECS)
+        );
+        assert_eq!(map_event(row(), 150).reminder_at, None);
+        let mut reminded = row();
+        reminded.10 = Some(0);
+        let fired = map_event(reminded, 50);
+        assert!(fired.interested);
+        assert_eq!(fired.reminder_at, None);
         assert_eq!(map_event(row(), 150).status, GuildEventStatus::Active);
         assert_eq!(map_event(row(), 250).status, GuildEventStatus::Completed);
         let mut unknown = row();
         unknown.8 = "postponed".into();
         unknown.9 = -3;
-        unknown.10 = 0;
+        unknown.10 = None;
         let mapped = map_event(unknown, 50);
         assert_eq!(mapped.status, GuildEventStatus::Scheduled);
         assert_eq!(mapped.interested_count, 0);
         assert!(!mapped.interested);
+        assert_eq!(mapped.reminder_at, None);
     }
 }

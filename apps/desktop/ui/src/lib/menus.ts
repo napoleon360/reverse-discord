@@ -5,7 +5,7 @@ import { uiIntent } from "./contextMenu";
 import type { MenuAction, MenuItem, MenuTarget, MenuView, UiIntent } from "./contextMenu";
 import type { IconName } from "./icons";
 import { messageLink } from "./messageLinks";
-import { reminderModal, threadPanel } from "./panels";
+import { exportModal, reminderModal, threadPanel } from "./panels";
 import type { ReminderTarget } from "./panels";
 import { reminderPresets } from "./reminderTimes";
 import {
@@ -36,6 +36,7 @@ import {
   kickMember,
   leaveGuild,
   markChannelRead,
+  markConversationRead,
   memberModerationRights,
   moderateVoice,
   muteNotifications,
@@ -85,6 +86,8 @@ const LABELS: Readonly<Record<MenuTarget["kind"], string>> = {
   message: "Actions sur le message",
   guild: "Actions sur le serveur",
   folder: "Actions sur le dossier",
+  thread: "Actions sur le fil",
+  dm: "Actions sur la conversation",
 };
 
 function action(
@@ -415,6 +418,13 @@ function channelItems(channelId: Id): MenuItem[] {
       });
     }
   }
+  if (channel.kind === "text") {
+    items.push(
+      action("export", "Exporter l'archive", "download", () =>
+        exportModal.set({ kind: "channel", guildId: channel.guild_id, channelId }),
+      ),
+    );
+  }
   if (manage) {
     items.push(
       separator("manage"),
@@ -484,16 +494,25 @@ function shared(
 ): MenuItem[] {
   const state = get(app);
   const saved = savedKey(state, message.id, null) !== null;
+  const inNotes =
+    "dmId" in place && state.dms.some((entry) => entry.id === place.dmId && entry.saved_notes === true);
   return [
     action(
       "save",
-      saved ? "Retirer des messages enregistrés" : "Enregistrer",
+      saved ? "Retirer des signets" : "Ajouter aux signets",
       "bookmark",
       () =>
         void import("./collections").then((loaded) =>
           loaded.toggleSaved(place, message.id, null),
         ),
     ),
+    ...(inNotes
+      ? []
+      : [
+          action("forward-notes", "Transférer vers Messages enregistrés", "notebook", () =>
+            void import("./savedNotes").then((loaded) => loaded.forwardToSavedNotes(message)),
+          ),
+        ]),
     remind(target),
     separator("copy"),
     action("copy-text", "Copier le texte", "copy", () => copy(editableContent(state, message)), {
@@ -699,7 +718,44 @@ export function menuItems(target: MenuTarget, x: number, y: number): MenuItem[] 
   if (target.kind === "folder") {
     return folderItems(target.folderId);
   }
+  if (target.kind === "thread") {
+    return threadItems(target.channelId, target.threadId);
+  }
+  if (target.kind === "dm") {
+    return tidy(dmItems(target.dmId));
+  }
   return tidy(target.dm ? directMessageItems(target.messageId) : guildMessageItems(target.messageId));
+}
+
+function threadItems(channelId: Id, threadId: Id): MenuItem[] {
+  const channel = get(app).channels.find((entry) => entry.id === channelId);
+  if (channel === undefined) {
+    return [];
+  }
+  return [
+    action("thread-open", "Ouvrir le fil", "thread", () =>
+      threadPanel.set({ channelId, threadId, starterId: null }),
+    ),
+    action("thread-export", "Exporter l'archive", "download", () =>
+      exportModal.set({ kind: "thread", guildId: channel.guild_id, channelId, threadId }),
+    ),
+  ];
+}
+
+function dmItems(dmId: Id): MenuItem[] {
+  const state = get(app);
+  const channel = state.dms.find((entry) => entry.id === dmId);
+  if (channel === undefined) {
+    return [];
+  }
+  const unread = (state.readStates[dmId]?.unreadCount ?? 0) > 0;
+  return [
+    action("dm-read", "Marquer comme lu", "check", () => void markConversationRead("dm", dmId), {
+      disabled: !unread,
+    }),
+    action("dm-export", "Exporter l'archive", "download", () => exportModal.set({ kind: "dm", dmId })),
+    ...identifierItems({ kind: "channel", channelId: dmId }),
+  ];
 }
 
 function folderItems(folderId: number): MenuItem[] {
