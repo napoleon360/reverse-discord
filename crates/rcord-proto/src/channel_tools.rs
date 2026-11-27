@@ -118,16 +118,6 @@ pub struct RolePreview {
     pub channels: Vec<RoleChannelPreview>,
 }
 
-impl RolePreview {
-    pub fn visible_channel_ids(&self) -> Vec<ChannelId> {
-        self.channels
-            .iter()
-            .filter(|channel| channel.permissions.contains(Permissions::VIEW_CHANNEL))
-            .map(|channel| channel.channel_id)
-            .collect()
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FollowChannelRequest {
     pub target_channel_id: ChannelId,
@@ -216,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    fn previews_list_only_viewable_channels() {
+    fn previews_serialize_masks_as_numbers() {
         let preview = RolePreview {
             guild_id: GuildId::from_u64(1),
             role_id: RoleId::from_u64(1),
@@ -233,7 +223,6 @@ mod tests {
                 },
             ],
         };
-        assert_eq!(preview.visible_channel_ids(), vec![ChannelId::from_u64(2)]);
         let encoded = serde_json::to_value(&preview).expect("json");
         assert_eq!(encoded["channels"][0]["permissions"], 3);
     }

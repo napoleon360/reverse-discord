@@ -902,6 +902,37 @@ async fn announcement_channels_are_followed_and_published_across_servers() {
         .expect("original");
     assert_eq!(original["crossposted"], true);
 
+    let (status, rule) = server
+        .post(
+            &format!("/guilds/{}/automod/rules", target.guild),
+            &bob,
+            json!({
+                "name": "Filtre",
+                "trigger_type": "keyword",
+                "trigger_metadata": { "keywords": ["interdit"] },
+                "actions": [{ "type": "block_message" }]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{rule}");
+    let (status, banned) = server.say(&alice, news, "contenu interdit ici").await;
+    assert_eq!(status, StatusCode::OK, "{banned}");
+    let (status, filtered) = server
+        .post(
+            &format!(
+                "/channels/{news}/messages/{}/crosspost",
+                id_of(&banned["id"])
+            ),
+            &alice,
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{filtered}");
+    assert_eq!(
+        filtered["delivered"], 0,
+        "the target server AutoMod screens relayed announcements"
+    );
+
     let (status, removed) = server
         .delete(&format!("/channel-follows/{follow}"), &bob)
         .await;
@@ -920,6 +951,31 @@ async fn announcement_channels_are_followed_and_published_across_servers() {
         .await;
     assert_eq!(status, StatusCode::OK, "{quiet}");
     assert_eq!(quiet["delivered"], 0);
+    let (status, again) = server
+        .post(
+            &format!("/channels/{news}/followers"),
+            &bob,
+            json!({ "target_channel_id": target.general.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    let (status, _) = server
+        .patch(
+            &format!("/channels/{news}"),
+            &alice,
+            json!({ "is_announcement": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, dropped) = server
+        .get(&format!("/guilds/{}/follows", target.guild), &bob)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{dropped}");
+    assert_eq!(
+        listed_ids(&dropped),
+        Vec::<Snowflake>::new(),
+        "no follows survive the flag"
+    );
     server.cleanup().await;
 }
 

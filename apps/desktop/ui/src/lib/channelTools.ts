@@ -1,7 +1,7 @@
 import { get } from "svelte/store";
 import { idSegment, request } from "./api";
 import type { Id } from "./api";
-import { HIDE_MUTED_KEY, readHideMuted } from "./channelFilter";
+import { HIDE_MUTED_KEY, readHideMuted, withHideMuted } from "./channelFilter";
 import { crosspostLabel, pendingHiddenMuted } from "./channelTexts";
 import type { FollowOption, ScreeningDraft } from "./channelTexts";
 import { onDispatch } from "./panels";
@@ -74,14 +74,9 @@ export function saveVoiceStatus(channelId: Id, status: string): Promise<Attempt<
   });
 }
 
-function withHidden(state: { hiddenMutedGuilds: Id[] }, guildId: Id, hidden: boolean): Id[] {
-  const others = state.hiddenMutedGuilds.filter((entry) => entry !== guildId);
-  return hidden ? [...others, guildId] : others;
-}
-
 export async function setHideMuted(guildId: Id, hidden: boolean): Promise<boolean> {
   const before = get(app).hiddenMutedGuilds;
-  app.update((state) => ({ ...state, hiddenMutedGuilds: withHidden(state, guildId, hidden) }));
+  app.update((state) => ({ ...state, hiddenMutedGuilds: withHideMuted(state.hiddenMutedGuilds, guildId, hidden) }));
   const saved = await attempt(() =>
     request("PUT", `/users/@me/guilds/${idSegment(guildId)}/channel-prefs`, {
       hide_muted_channels: hidden,
@@ -118,10 +113,6 @@ export async function migrateHiddenMuted(): Promise<void> {
   } catch {
     return;
   }
-}
-
-export function openVoiceChat(channelId: Id): Promise<void> {
-  return selectChannel(channelId);
 }
 
 export function loadScreening(guildId: Id): Promise<Attempt<Screening>> {

@@ -337,6 +337,20 @@ async fn relay(
         return Ok(false);
     };
     let author = relay_author(state, target.guild_id).await?;
+    let screened = super::automod::screen(
+        state,
+        super::automod::Screening {
+            channel: &target,
+            author,
+            granted: Permissions::empty(),
+            content: &snapshot.content,
+            mentions: 0,
+        },
+    )
+    .await;
+    if screened.is_err() {
+        return Ok(false);
+    }
     let app = AppMessage {
         follow_id: Some(stored.id),
         author_name: Some(author_name.to_string()),

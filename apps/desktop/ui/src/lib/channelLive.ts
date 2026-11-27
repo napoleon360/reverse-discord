@@ -1,3 +1,4 @@
+import { withHideMuted } from "./channelFilter";
 import { onDispatch } from "./panels";
 import { app, setScreeningPending } from "./store";
 
@@ -29,13 +30,10 @@ export function attachChannelLive(): void {
     } else if (event === "USER_GUILD_SETTINGS_UPDATE") {
       const guildId = guildOf(payload);
       if (guildId !== null) {
-        app.update((state) => {
-          const others = state.hiddenMutedGuilds.filter((entry) => entry !== guildId);
-          return {
-            ...state,
-            hiddenMutedGuilds: payload.hide_muted_channels === true ? [...others, guildId] : others,
-          };
-        });
+        app.update((state) => ({
+          ...state,
+          hiddenMutedGuilds: withHideMuted(state.hiddenMutedGuilds, guildId, payload.hide_muted_channels === true),
+        }));
       }
     } else if (event === "MESSAGE_CROSSPOSTED") {
       app.update((state) => ({

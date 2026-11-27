@@ -172,7 +172,7 @@ async fn temporary_channels_copy_the_generator_rules_and_grant_their_owner() {
         1
     );
     channels::delete(pool, spawned.id).await.expect("delete");
-    assert!(temp_voice::get(pool, spawned.id)
+    assert!(temp_voice::owned_by(pool, ARENA, BOB)
         .await
         .expect("gone")
         .is_none());

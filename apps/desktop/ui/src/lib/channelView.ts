@@ -7,7 +7,7 @@ export type ChannelShape = {
   is_temp_voice_generator?: boolean;
 };
 
-export const VIEW_BIT = 1;
+const VIEW_BIT = 1;
 
 export function channelGlyph(channel: ChannelShape): IconName {
   if (channel.stage === true) {

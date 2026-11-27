@@ -72,17 +72,6 @@ pub async fn create(
     tx.commit().await
 }
 
-pub async fn get(pool: &SqlitePool, channel_id: ChannelId) -> sqlx::Result<Option<TempVoice>> {
-    let row = sqlx::query_as::<_, TempRow>(
-        "SELECT channel_id, guild_id, generator_id, owner_id, created_at
-         FROM temp_voice_channels WHERE channel_id = ?",
-    )
-    .bind(channel_id.as_u64() as i64)
-    .fetch_optional(pool)
-    .await?;
-    Ok(row.map(map_temp))
-}
-
 pub async fn owned_by(
     pool: &SqlitePool,
     guild_id: GuildId,
