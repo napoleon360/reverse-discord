@@ -1101,7 +1101,7 @@
     cursor: pointer;
   }
   .mutual:hover {
-    background-color: var(--bg-mod-hover, rgb(255 255 255 / 6%));
+    background-color: var(--bg-hover);
   }
   .mutual-mark {
     display: flex;

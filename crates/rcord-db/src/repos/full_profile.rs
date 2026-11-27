@@ -7,6 +7,8 @@ use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::presence::ActivityKind;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
+pub const ACTIVITY_MERGE_SECS: i64 = 60;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProfileBasics {
     pub pronouns: Option<String>,
@@ -311,6 +313,32 @@ pub async fn record_activities(
     let user = user_id.as_u64() as i64;
     let mut tx = begin_immediate(pool).await?;
     for (span, kind) in &kept {
+        let name: String = span.name.chars().take(128).collect();
+        let merged = sqlx::query(
+            "UPDATE user_activity_history SET
+                 started_at = MIN(started_at, ?1),
+                 ended_at = MAX(ended_at, ?2),
+                 details = COALESCE(?3, details),
+                 in_guilds = ?4
+             WHERE id = (SELECT id FROM user_activity_history
+                         WHERE user_id = ?5 AND kind = ?6 AND lower(name) = lower(?7)
+                         ORDER BY ended_at DESC, id DESC LIMIT 1)
+               AND ended_at + ?8 >= ?1",
+        )
+        .bind(span.started_at)
+        .bind(span.ended_at)
+        .bind(&span.details)
+        .bind(span.in_guilds)
+        .bind(user)
+        .bind(*kind)
+        .bind(&name)
+        .bind(ACTIVITY_MERGE_SECS)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if merged > 0 {
+            continue;
+        }
         sqlx::query(
             "INSERT INTO user_activity_history
                  (user_id, kind, name, details, started_at, ended_at, in_guilds)
@@ -318,7 +346,7 @@ pub async fn record_activities(
         )
         .bind(user)
         .bind(*kind)
-        .bind(span.name.chars().take(128).collect::<String>())
+        .bind(&name)
         .bind(&span.details)
         .bind(span.started_at)
         .bind(span.ended_at)

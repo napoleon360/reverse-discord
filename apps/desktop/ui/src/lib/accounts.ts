@@ -31,7 +31,11 @@ function load(): SavedAccount[] {
 
 function save(list: readonly SavedAccount[]): void {
   try {
-    localStorage.setItem(VAULT_KEY, JSON.stringify(list));
+    if (list.length === 0) {
+      localStorage.removeItem(VAULT_KEY);
+    } else {
+      localStorage.setItem(VAULT_KEY, JSON.stringify(list));
+    }
   } catch {
     return;
   }

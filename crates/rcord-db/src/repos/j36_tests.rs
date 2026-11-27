@@ -329,6 +329,54 @@ async fn activity_history_keeps_the_last_ten_and_filters_guild_viewers() {
 }
 
 #[tokio::test]
+async fn a_reconnection_extends_the_same_activity_instead_of_repeating_it() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    let first = ActivitySpan {
+        started_at: NOW,
+        ended_at: NOW + 100,
+        ..span("Hades", NOW + 100, true)
+    };
+    let resumed = ActivitySpan {
+        name: "hades".into(),
+        started_at: NOW,
+        ended_at: NOW + 400,
+        ..span("hades", NOW + 400, true)
+    };
+    let later = ActivitySpan {
+        started_at: NOW + 1_000,
+        ended_at: NOW + 1_200,
+        ..span("Hades", NOW + 1_200, true)
+    };
+    for entry in [first, resumed] {
+        full_profile::record_activities(pool, ALICE, &[entry])
+            .await
+            .expect("record");
+    }
+    let merged = full_profile::recent_activities(pool, ALICE, ActivityAudience::Everything)
+        .await
+        .expect("merged");
+    assert_eq!(
+        merged.len(),
+        1,
+        "a resumed session does not repeat the game"
+    );
+    assert_eq!((merged[0].started_at, merged[0].ended_at), (NOW, NOW + 400));
+    full_profile::record_activities(pool, ALICE, &[later])
+        .await
+        .expect("later");
+    let apart = full_profile::recent_activities(pool, ALICE, ActivityAudience::Everything)
+        .await
+        .expect("apart");
+    assert_eq!(
+        apart.len(),
+        2,
+        "a later session of the same game is its own entry"
+    );
+    assert_eq!(apart[0].started_at, NOW + 1_000);
+}
+
+#[tokio::test]
 async fn friend_nicknames_belong_to_the_friendship_and_vanish_with_it() {
     let db = seeded().await;
     let pool = &db.pool;

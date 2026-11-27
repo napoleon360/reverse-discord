@@ -195,8 +195,10 @@
   }
 
   function showFull(): void {
+    const target = userId;
+    const guildId = inGuild ? $app.activeGuildId : null;
+    openFullProfile(target, guildId);
     onclose();
-    openFullProfile(userId, inGuild ? $app.activeGuildId : null);
   }
 
   function onKey(event: KeyboardEvent): void {
@@ -912,6 +914,7 @@
   }
   button.avatar {
     padding: 0;
+    background-color: transparent;
     font-family: inherit;
     cursor: pointer;
   }
