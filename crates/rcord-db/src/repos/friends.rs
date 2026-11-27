@@ -89,7 +89,8 @@ async fn upsert(
 ) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO relationships (user_id, target_id, kind) VALUES (?, ?, ?)
-         ON CONFLICT (user_id, target_id) DO UPDATE SET kind = excluded.kind",
+         ON CONFLICT (user_id, target_id) DO UPDATE SET kind = excluded.kind,
+             friend_nickname = CASE WHEN excluded.kind = 'friend' THEN friend_nickname ELSE NULL END",
     )
     .bind(user_id.as_u64() as i64)
     .bind(target_id.as_u64() as i64)
@@ -257,6 +258,54 @@ pub async fn kind(
     .fetch_optional(pool)
     .await?;
     Ok(row.and_then(|(kind,)| RelationshipKind::parse(&kind)))
+}
+
+pub async fn set_nickname(
+    pool: &SqlitePool,
+    user_id: UserId,
+    target_id: UserId,
+    nickname: Option<&str>,
+) -> sqlx::Result<bool> {
+    let updated = sqlx::query(
+        "UPDATE relationships SET friend_nickname = ?
+         WHERE user_id = ? AND target_id = ? AND kind = 'friend'",
+    )
+    .bind(nickname)
+    .bind(user_id.as_u64() as i64)
+    .bind(target_id.as_u64() as i64)
+    .execute(pool)
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+pub async fn nickname(
+    pool: &SqlitePool,
+    user_id: UserId,
+    target_id: UserId,
+) -> sqlx::Result<Option<String>> {
+    let row = sqlx::query_as::<_, (Option<String>,)>(
+        "SELECT friend_nickname FROM relationships
+         WHERE user_id = ? AND target_id = ? AND kind = 'friend'",
+    )
+    .bind(user_id.as_u64() as i64)
+    .bind(target_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.and_then(|(nickname,)| nickname))
+}
+
+pub async fn nicknames(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<(UserId, String)>> {
+    let rows = sqlx::query_as::<_, (i64, String)>(
+        "SELECT target_id, friend_nickname FROM relationships
+         WHERE user_id = ? AND kind = 'friend' AND friend_nickname IS NOT NULL",
+    )
+    .bind(user_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(target, nickname)| (UserId::from_u64(target as u64), nickname))
+        .collect())
 }
 
 pub async fn friend_ids(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<UserId>> {

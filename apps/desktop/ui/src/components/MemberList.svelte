@@ -5,7 +5,9 @@
   import { roleColor } from "../lib/permissions";
   import { openContextMenu } from "../lib/contextMenu";
   import { activeStatus, activityLabel } from "../lib/richPresence";
-  import { app, isEveryoneRole, memberColor, openProfile, rolesOf, timeoutEnd } from "../lib/store";
+  import { animates, motion } from "../lib/avatarMotion";
+  import { openFullProfile } from "../lib/profileModal";
+  import { app, isEveryoneRole, memberColor, rolesOf, timeoutEnd } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
   import Icon from "./Icon.svelte";
   import OfficialBadge from "./OfficialBadge.svelte";
@@ -89,7 +91,7 @@
             class="member"
             class:offline={status === "offline"}
             data-testid={`member-${member.id}`}
-            onclick={(event) => openProfile(member.id, event.clientX, event.clientY)}
+            onclick={() => openFullProfile(member.id, $app.activeGuildId)}
             onmouseenter={() => (hovered = member.id)}
             onmouseleave={() => (hovered = null)}
           >
@@ -100,7 +102,7 @@
             >
               {#if picture}
                 <img
-                  src={moving !== null && (hovered === member.id || doing?.speaking === true) ? moving : picture}
+                  src={moving !== null && animates($motion, hovered === member.id || doing?.speaking === true) ? moving : picture}
                   alt=""
                   loading="lazy"
                   referrerpolicy="no-referrer"

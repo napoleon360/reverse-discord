@@ -2,6 +2,7 @@
   import { dismissable } from "../lib/dismiss";
   import { accentColor, avatarSource, displayName, initials } from "../lib/format";
   import { PRESENCE_LABELS, isPresenceChoice } from "../lib/preferences";
+  import { accountSwitcher } from "../lib/profileModal";
   import { presenceLine } from "../lib/richPresence";
   import {
     app,
@@ -189,6 +190,18 @@
         Jouer un son
       </label>
     </fieldset>
+    <button
+      type="button"
+      class="button-quiet compact leave"
+      data-testid="switch-account"
+      onclick={() => {
+        panelOpen = false;
+        accountSwitcher.set(true);
+      }}
+    >
+      <Icon name="users" size={14} />
+      <span>Changer de compte</span>
+    </button>
     <button type="button" class="button-quiet compact leave" onclick={() => void signOut()}>
       <Icon name="logout" size={14} />
       <span>Déconnexion</span>

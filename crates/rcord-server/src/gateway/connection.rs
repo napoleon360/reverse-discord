@@ -1,6 +1,6 @@
 use crate::gateway::bots::{self, Admission, SessionSlot};
 use crate::gateway::dispatcher::{Audience, GatewayEvent};
-use crate::gateway::{presence, resume, voice_state, whiteboard};
+use crate::gateway::{activity_log, presence, resume, voice_state, whiteboard};
 use crate::state::AppState;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures_util::stream::SplitSink;
@@ -866,6 +866,10 @@ pub async fn handle(socket: WebSocket, state: AppState) {
         resume::detach(&active.id, active.epoch);
         if presence::disconnect(active.user_id, active.seat) != presence::Departure::Quiet {
             presence::broadcast(&state, active.user_id).await;
+        }
+        if !presence::seat_connected(active.user_id, active.seat) {
+            let ended = activity_log::close_seat(active.user_id, active.seat, presence::now_secs());
+            activity_log::persist(&state, active.user_id, ended).await;
         }
         if !presence::is_connected(active.user_id) {
             voice_state::leave(&state, active.user_id);

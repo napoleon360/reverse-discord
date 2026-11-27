@@ -3,7 +3,10 @@
   import { BANNER_MAX_BYTES } from "../../lib/api";
   import { accentColor, avatarSource, displayName, formatBytes, initials } from "../../lib/format";
   import { AVATAR_MAX_BYTES, app, changeAvatar, changeBanner, clearAvatar, saveProfile } from "../../lib/store";
+  import { animatedAvatarUrl } from "../../lib/api";
+  import { animates, motion } from "../../lib/avatarMotion";
   import GuildProfileSettings from "../GuildProfileSettings.svelte";
+  import ProfileDetailsSettings from "./ProfileDetailsSettings.svelte";
   import Icon from "../Icon.svelte";
   import RcordSelect from "../RcordSelect.svelte";
 
@@ -24,8 +27,10 @@
 
   const user = $derived($app.user);
   const name = $derived(displayName(user));
-  const picture = $derived(avatarSource(user?.avatar_url));
-  const bannerPicture = $derived(avatarSource(user?.banner_url));
+  const stillPicture = $derived(avatarSource(user?.avatar_url));
+  const stillBanner = $derived(avatarSource(user?.banner_url));
+  const picture = $derived(animates($motion, true) ? (animatedAvatarUrl(stillPicture) ?? stillPicture) : stillPicture);
+  const bannerPicture = $derived(animates($motion, true) ? (animatedAvatarUrl(stillBanner) ?? stillBanner) : stillBanner);
   const dirty = $derived(
     displayDraft.trim() !== (user?.display_name ?? "") ||
       bioDraft.trim() !== (user?.bio ?? "") ||
@@ -196,6 +201,8 @@
       <p class="ui-alert danger" role="alert">{bannerError}</p>
     {/if}
   </fieldset>
+
+  <ProfileDetailsSettings />
 
   <fieldset class="ui-section" id="settings-anchor-profile-guild">
     <legend>Profil par serveur</legend>

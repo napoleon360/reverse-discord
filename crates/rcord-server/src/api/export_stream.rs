@@ -124,6 +124,7 @@ async fn write_all(
         notes,
         close_friends,
         reminders,
+        showcase,
     } = head;
     out.raw("{\"format\":");
     out.value(&format)?;
@@ -158,6 +159,7 @@ async fn write_all(
     out.field("notes", &notes)?;
     out.field("close_friends", &close_friends)?;
     out.field("reminders", &reminders)?;
+    out.field("showcase", &showcase)?;
     out.raw("}");
     out.flush().await
 }

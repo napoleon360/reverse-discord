@@ -6,6 +6,7 @@
   import type { UserSection } from "./lib/settingsTree";
   import { closeContextMenu, contextMenu, uiIntent } from "./lib/contextMenu";
   import { closeLightbox, lightbox } from "./lib/lightbox";
+  import { accountSwitcher, fullProfile } from "./lib/profileModal";
   import {
     closePanels,
     eventsModal,
@@ -864,6 +865,12 @@
     {/if}
   {/if}
 </main>
+
+{#if $fullProfile !== null || $accountSwitcher}
+  {#await import("./components/ProfileLayer.svelte") then layer}
+    <layer.default />
+  {/await}
+{/if}
 
 {#if $app.profileCard}
   {#key $app.profileCard.userId}

@@ -1,4 +1,6 @@
-use super::{bookmarks, close_friends, notes, polls, preferences, reminders, sessions, users};
+use super::{
+    bookmarks, close_friends, full_profile, notes, polls, preferences, reminders, sessions, users,
+};
 use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, SessionId, UserId};
 use rcord_proto::security::{
@@ -92,8 +94,8 @@ async fn guilds(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedGuild>> 
 }
 
 async fn relationships(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedRelationship>> {
-    let rows = sqlx::query_as::<_, (i64, String, String)>(
-        "SELECT r.target_id, u.username, r.kind
+    let rows = sqlx::query_as::<_, (i64, String, String, Option<String>)>(
+        "SELECT r.target_id, u.username, r.kind, r.friend_nickname
          FROM relationships r JOIN users u ON u.id = r.target_id
          WHERE r.user_id = ? ORDER BY r.target_id",
     )
@@ -102,10 +104,11 @@ async fn relationships(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedR
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(target, username, kind)| ExportedRelationship {
+        .map(|(target, username, kind, nickname)| ExportedRelationship {
             user_id: UserId::from_u64(target as u64),
             username,
             kind,
+            nickname,
         })
         .collect())
 }
@@ -348,5 +351,17 @@ pub async fn head(
         notes: notes::exported(pool, user_id).await?,
         close_friends: close_friends::exported(pool, user_id).await?,
         reminders: reminders::exported(pool, user_id).await?,
+        showcase: full_profile::details(
+            pool,
+            user_id,
+            full_profile::DetailsView {
+                hidden_connections: true,
+                activities: full_profile::ActivityAudience::Everything,
+                guild: None,
+                now: generated_at,
+            },
+        )
+        .await?
+        .unwrap_or_default(),
     }))
 }

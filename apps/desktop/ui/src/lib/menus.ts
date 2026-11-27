@@ -26,7 +26,6 @@ import type { IdentifierTarget } from "./displayPrefs";
 import {
   VOLUME_PERCENT_MAX,
   app,
-  banMember,
   channelMentions,
   channelUnread,
   editableContent,
@@ -35,7 +34,6 @@ import {
   guildPermissions,
   isCloseFriend,
   joinDmCall,
-  kickMember,
   leaveGuild,
   markChannelRead,
   markConversationRead,
@@ -60,7 +58,6 @@ import {
   setReplyTarget,
   setUserVolume,
   timeoutEnd,
-  timeoutMember,
   toggleDmPin,
   toggleWhisper,
   toggleDmReaction,
@@ -70,6 +67,7 @@ import {
   updateSettings,
   voiceModerationRights,
 } from "./store";
+import { banMember, kickMember, timeoutMember } from "./moderation";
 
 type ActionOptions = { danger?: boolean; confirm?: boolean; disabled?: boolean };
 

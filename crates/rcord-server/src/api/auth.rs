@@ -343,35 +343,55 @@ pub async fn logout(
         sessions::revoke(&state.db.pool, token).await?;
     }
     rcord_db::repos::push::forget_session(&state.db.pool, user.session_id).await?;
-    Ok((cleared_cookie(), "ok"))
+    Ok((cleared_cookies(true, Some(user.id)), "ok"))
 }
 
-fn refresh_cookie(token: &str, max_age: i64) -> HeaderMap {
-    let mut headers = HeaderMap::new();
+fn account_cookie(owner: UserId) -> String {
+    format!("{REFRESH_COOKIE}_{owner}")
+}
+
+fn append_cookie(headers: &mut HeaderMap, name: &str, token: &str, max_age: i64) {
     let cookie = format!(
-        "{REFRESH_COOKIE}={token}; Path={REFRESH_COOKIE_PATH}; HttpOnly; SameSite=Strict; Max-Age={}",
+        "{name}={token}; Path={REFRESH_COOKIE_PATH}; HttpOnly; SameSite=Strict; Max-Age={}",
         max_age.max(0)
     );
     if let Ok(value) = HeaderValue::from_str(&cookie) {
-        headers.insert(SET_COOKIE, value);
+        headers.append(SET_COOKIE, value);
+    }
+}
+
+fn refresh_cookie(token: &str, max_age: i64, owner: UserId) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    append_cookie(&mut headers, REFRESH_COOKIE, token, max_age);
+    append_cookie(&mut headers, &account_cookie(owner), token, max_age);
+    headers
+}
+
+fn cleared_cookies(general: bool, owner: Option<UserId>) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    if general {
+        append_cookie(&mut headers, REFRESH_COOKIE, "", 0);
+    }
+    if let Some(owner) = owner {
+        append_cookie(&mut headers, &account_cookie(owner), "", 0);
     }
     headers
 }
 
-fn cleared_cookie() -> HeaderMap {
-    refresh_cookie("", 0)
-}
-
-pub fn cookie_token(headers: &HeaderMap) -> Option<String> {
+fn named_cookie(headers: &HeaderMap, wanted: &str) -> Option<String> {
     headers
         .get_all(COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == REFRESH_COOKIE)
+        .find(|(name, _)| *name == wanted)
         .map(|(_, value)| value.trim().to_string())
         .filter(|value| !value.is_empty())
+}
+
+pub fn cookie_token(headers: &HeaderMap) -> Option<String> {
+    named_cookie(headers, REFRESH_COOKIE)
 }
 
 fn well_formed(token: &str) -> bool {
@@ -414,7 +434,7 @@ async fn issue_session(
     Ok((
         id,
         (
-            refresh_cookie(&refresh_token, expires_at - now),
+            refresh_cookie(&refresh_token, expires_at - now, user.id),
             Json(SessionResponse {
                 token,
                 user,
@@ -437,11 +457,14 @@ pub async fn refresh(
     headers: HeaderMap,
     Json(body): Json<RefreshRequest>,
 ) -> Response {
+    let requested = body.user_id;
     match renewed(&state, &context, &headers, body).await {
         Ok(renewed) => renewed.into_response(),
-        Err(AppError::Refused(refusal)) if refusal.code == REFRESH_REFUSED_CODE => {
-            (cleared_cookie(), AppError::Refused(refusal)).into_response()
-        }
+        Err(AppError::Refused(refusal)) if refusal.code == REFRESH_REFUSED_CODE => (
+            cleared_cookies(requested.is_none(), requested),
+            AppError::Refused(refusal),
+        )
+            .into_response(),
         Err(error) => error.into_response(),
     }
 }
@@ -452,14 +475,21 @@ async fn renewed(
     headers: &HeaderMap,
     body: RefreshRequest,
 ) -> AppResult<(HeaderMap, Json<SessionResponse>)> {
+    let requested = body.user_id;
     let presented = body
         .refresh_token
         .map(|token| token.trim().to_string())
         .filter(|token| !token.is_empty())
+        .or_else(|| requested.and_then(|owner| named_cookie(headers, &account_cookie(owner))))
         .or_else(|| cookie_token(headers));
     let Some(presented) = presented.filter(|token| well_formed(token)) else {
         return Err(refresh_refused());
     };
+    if let Some(owner) = requested {
+        if sessions::refresh_owner(&state.db.pool, &presented).await? != Some(owner) {
+            return Err(refresh_refused());
+        }
+    }
     let now = AppState::now_secs() as i64;
     let access_token = generate_token();
     let refresh_token = generate_token();
@@ -485,7 +515,7 @@ async fn renewed(
                 .await?
                 .ok_or_else(refresh_refused)?;
             Ok((
-                refresh_cookie(&refresh_token, refresh_expires_at - now),
+                refresh_cookie(&refresh_token, refresh_expires_at - now, user_id),
                 Json(SessionResponse {
                     token: access_token,
                     user,
@@ -610,27 +640,49 @@ mod tests {
 
     #[test]
     fn refresh_cookies_are_scoped_strict_and_http_only() {
-        let headers = refresh_cookie(&"a".repeat(64), 3_600);
-        let cookie = headers
+        let owner = UserId::from_u64(42);
+        let headers = refresh_cookie(&"a".repeat(64), 3_600, owner);
+        let cookies: Vec<&str> = headers
+            .get_all(SET_COOKIE)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .collect();
+        assert_eq!(cookies.len(), 2);
+        assert!(cookies[0].starts_with("rcord_refresh="));
+        assert!(cookies[1].starts_with("rcord_refresh_42="));
+        for cookie in &cookies {
+            assert!(cookie.contains("Path=/api/v1/auth"));
+            assert!(cookie.contains("HttpOnly"));
+            assert!(cookie.contains("SameSite=Strict"));
+            assert!(cookie.contains("Max-Age=3600"));
+        }
+        let cleared = cleared_cookies(true, Some(owner));
+        let cleared: Vec<&str> = cleared
+            .get_all(SET_COOKIE)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .collect();
+        assert_eq!(cleared.len(), 2);
+        assert!(cleared.iter().all(|value| value.contains("Max-Age=0")));
+        let only_slot = cleared_cookies(false, Some(owner));
+        assert_eq!(only_slot.get_all(SET_COOKIE).iter().count(), 1);
+        assert!(only_slot
             .get(SET_COOKIE)
             .and_then(|value| value.to_str().ok())
-            .expect("cookie");
-        assert!(cookie.starts_with("rcord_refresh="));
-        assert!(cookie.contains("Path=/api/v1/auth"));
-        assert!(cookie.contains("HttpOnly"));
-        assert!(cookie.contains("SameSite=Strict"));
-        assert!(cookie.contains("Max-Age=3600"));
-        let cleared = cleared_cookie();
-        assert!(cleared
-            .get(SET_COOKIE)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| value.contains("Max-Age=0")));
+            .is_some_and(|value| value.starts_with("rcord_refresh_42=;")));
         let mut sent = HeaderMap::new();
         sent.insert(
             COOKIE,
-            HeaderValue::from_static("theme=dark; rcord_refresh=abc ; other=1"),
+            HeaderValue::from_static(
+                "theme=dark; rcord_refresh=abc ; rcord_refresh_42=def; other=1",
+            ),
         );
         assert_eq!(cookie_token(&sent), Some("abc".into()));
+        assert_eq!(
+            named_cookie(&sent, &account_cookie(owner)),
+            Some("def".into())
+        );
+        assert_eq!(named_cookie(&sent, "rcord_refresh_7"), None);
         assert_eq!(cookie_token(&HeaderMap::new()), None);
         assert!(well_formed(&"0f".repeat(32)));
         assert!(!well_formed("abc"));

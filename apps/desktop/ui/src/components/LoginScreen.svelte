@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { SERVED_ORIGIN, serverAddressIssue } from "../lib/api";
+  import { VAULT_KEY, accountsOn, readVault } from "../lib/accountVault";
   import { DESKTOP } from "../lib/platform";
+  import { accountSwitcher } from "../lib/profileModal";
   import { app, clearError, dismissMfaChallenge, loadInstance, signIn } from "../lib/store";
   import Icon from "./Icon.svelte";
 
@@ -98,7 +100,20 @@
       submitter.value === "register";
     void submit(registering ? "register" : "login");
   }
+
+  function countSaved(): number {
+    try {
+      const server = $app.baseUrl === "" ? window.location.origin : $app.baseUrl;
+      return accountsOn(readVault(localStorage.getItem(VAULT_KEY)), server).length;
+    } catch {
+      return 0;
+    }
+  }
+
+  let savedCount = $state(countSaved());
 </script>
+
+<svelte:window onstorage={() => (savedCount = countSaved())} />
 
 <div class="auth" id="members-drawer" data-testid="members-drawer">
   <section class="settings ui-card" aria-labelledby="auth-title">
@@ -117,6 +132,18 @@
       </p>
     {:else if resuming}
       <p class="status resume" role="status">Reprise de votre session…</p>
+    {/if}
+
+    {#if savedCount > 0}
+      <button
+        type="button"
+        class="button-secondary saved-accounts"
+        data-testid="login-saved-accounts"
+        onclick={() => accountSwitcher.set(true)}
+      >
+        <Icon name="users" size={16} />
+        <span>Comptes enregistrés sur cet appareil ({savedCount})</span>
+      </button>
     {/if}
 
     <form onsubmit={onSubmit}>
@@ -267,6 +294,13 @@
 </div>
 
 <style>
+  .saved-accounts {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+  }
   .auth {
     display: flex;
     grid-column: 1 / -1;

@@ -13,6 +13,10 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | GET/PATCH | `/users/me` | oui | |
 | GET | `/users/{id}`, `/users/{id}/profile` (J26) | oui | soi, ami ou membre d’un serveur commun (profil d’auteur réduit sinon, voir « Profils ») |
 | PUT | `/users/@me/status` | oui | J26 : statut, statut personnalisé et activités de la session de l’appelant |
+| GET/PATCH | `/users/@me/profile` | oui | J36 : profil complet de l’appelant (pronoms, thème, décoration, jeux préférés) |
+| GET | `/users/@me/connections` | oui | J36 : comptes liés de l’appelant |
+| PUT/DELETE | `/users/@me/connections/{provider}` | oui | J36 : compte lié de l’appelant, `https://` seulement |
+| PUT | `/users/@me/relationships/{user_id}/nickname` | oui | J36 : surnom privé d’un ami de l’appelant |
 | GET/POST | `/friends` | oui | |
 | PUT/DELETE | `/friends/{user_id}` | oui | |
 | PUT | `/friends/{user_id}/block` | oui | |
@@ -1091,6 +1095,41 @@ Nouveaux codes : 40070 auditeur d’une conférence, 40071 modèle invalide, 400
 ### Préférences
 
 - `UiPreferences.data_saver_mode` (faux par défaut) : réglé par `PATCH /users/@me/settings` `{ ui: { data_saver_mode } }`, diffusé par `USER_SETTINGS_UPDATE`.
+
+## Profils complets, comptes liés, médias animés, surnoms d’amis et comptes multiples (J36)
+
+### Profil complet
+
+- `GET /users/{id}` (et `/users/{id}/profile`) accepte `?guild_id=` et ajoute, pour un profil visible en entier (soi, ami, membre d’un serveur commun, compte système), `details` : `{ pronouns, theme: { primary, accent } | null, avatar_decoration, showcase_games, connections, badges, created_at, guild_joined_at?, recent_activities, friend_nickname? }`. `details` manque dans une carte d’auteur réduite.
+- `created_at` : inscription du compte (secondes Unix) ; `guild_joined_at` : arrivée de la cible sur `guild_id`, donnée seulement si l’appelant et la cible en sont membres.
+- `badges` : `system` (compte officiel), `bot`, `active_developer` (au moins une application créée au Portail Développeur), `long_time_member` (compte de plus de 365 jours, ni robot ni compte système). Le badge « Compagnon » appartient à l’interface : Echo n’a pas de compte côté serveur et son pseudo-profil est local.
+- `connections` : comptes liés visibles seulement (tous pour soi) ; `recent_activities` : les 10 dernières activités terminées `{ kind: "playing" | "listening" | "watching" | "streaming", name, details?, started_at, ended_at }` (secondes), les plus récentes d’abord ; un ami et soi les voient toutes, un membre d’un serveur commun seulement celles partagées dans les serveurs (`activities_in_guilds`) ; `friend_nickname` : surnom donné par l’appelant, jamais celui d’un autre.
+- `GET /users/@me/profile` → `ProfileDetails` de l’appelant (comptes masqués compris) ; `PATCH /users/@me/profile` `{ pronouns?, theme?, avatar_decoration?, showcase_games? }` (`null` efface) → `ProfileDetails`. 400 sans aucun champ, pour des pronoms de plus de 40 caractères ou avec un caractère de contrôle, une couleur au-delà de `0xFFFFFF`, une décoration hors `aurora`, `ember`, `frost`, `neon`, `sakura`, `gold`, plus de 5 jeux (après retrait des vides et des doublons sans tenir compte de la casse) ou un jeu de plus de 64 caractères ; 20 changements par minute.
+- Notes privées : route inchangée (`PUT /users/{id}/note`, 256 caractères, une note par paire propriétaire et cible, jamais montrée à la cible ni à un tiers) ; l’interface l’enregistre seule 800 ms après la dernière frappe et à la sortie du champ.
+
+### Comptes liés
+
+- `GET /users/@me/connections` → `[LinkedAccount]` (`{ provider, display_name, url, visible }`, dans l’ordre des fournisseurs) ; `PUT /users/@me/connections/{provider}` `{ display_name, url?, visible? }` (`visible` vrai par défaut) → `LinkedAccount` ; `DELETE /users/@me/connections/{provider}` → 204 (404 sans compte lié). `provider` : `spotify`, `steam`, `github`, `twitch`, `playstation`, `xbox`, `youtube`, `riot` (404 sinon) ; 20 changements par minute.
+- `display_name` : 1 à 64 caractères sur une ligne. `url` facultative : `https://` seulement (casse du schéma ignorée, schéma et hôte remis en minuscules), 512 caractères au plus, sans espace ni `\`, `"`, `<`, `>`, sans identifiants, port numérique, hôte nommé dont le dernier libellé contient une lettre (ni `localhost` ni adresse IP) ; 400 sinon. La table `user_connections` refuse elle aussi toute adresse qui ne commence pas par `https://`.
+
+### Surnoms d’amis
+
+- `PUT /users/@me/relationships/{user_id}/nickname` `{ nickname }` (`null` ou vide efface) → `{ user_id, nickname }` ; 404 hors amitié, 400 au-delà de 32 caractères ou avec un caractère de contrôle ; 30 par minute. Le surnom est rangé sur la relation de l’appelant (`relationships.friend_nickname`), `GET /friends` le renvoie dans `nickname`, et il disparaît quand l’amitié cesse (blocage ou retrait). Émet `FRIEND_NICKNAME_UPDATE` vers les seules sessions de l’appelant.
+
+### Activité récente
+
+- Le serveur garde en mémoire le début de chaque activité (hors `custom`) par session et l’écrit dans `user_activity_history` quand elle est remplacée ou retirée (`PUT /users/@me/status`, opcode 3), quand la session se déconnecte ou quand le compte passe Invisible (y compris par `/afk`) ; un `started_at` fourni par le client sert de début. 10 lignes par compte au plus. Une activité encore en cours lors d’un arrêt du serveur est perdue.
+
+### Avatars et bannières animés
+
+- Un WebP animé (avatar global, avatar de serveur, bannière de profil ou de serveur, icône, emoji) garde désormais toutes ses images : elles sont recomposées et réécrites en GIF animé (`…_gif`), avec leurs délais et leur nombre de boucles ; l’image fixe reste la première. Avant J36, seul le GIF gardait son animation.
+- Chaque envoi crée une adresse neuve (`/api/v1/avatars/[a_]propriétaire_jeton`, servie `immutable`) et supprime l’ancien fichier : un changement se voit partout sans vider de cache. `USER_UPDATE` part aussi vers les correspondants de messages privés qui ne sont ni amis ni membres d’un serveur commun.
+
+### Comptes multiples sur un appareil
+
+- `POST /auth/refresh` accepte `user_id` : le jeton présenté (corps, sinon cookie `rcord_refresh_<user_id>`, sinon cookie `rcord_refresh`) doit appartenir à ce compte ; sinon 403 `40067` sans consommer le jeton, et seul le cookie du compte demandé est effacé (le cookie général reste).
+- Connexion, inscription et rafraîchissement posent deux cookies HttpOnly, SameSite=Strict, de chemin `/api/v1/auth` : `rcord_refresh` (compte courant) et `rcord_refresh_<user_id>` ; la déconnexion efface les deux. L’interface envoie toujours `user_id` du compte actif.
+- L’interface mémorise jusqu’à 5 comptes par serveur (`rcord.accounts` dans `localStorage`, sans jeton de rafraîchissement quand elle est servie par le serveur, avec dans l’application de bureau). Basculer rafraîchit d’abord le compte choisi (échec : on reste sur le compte actif), puis ferme la connexion gateway de l’ancien compte sans révoquer sa session et ouvre celle du nouveau ; les autres onglets se rechargent sur le compte choisi. Retirer un compte ferme sa session sur l’appareil.
 
 ## Echo v2, compte officiel v2 et horodatages dynamiques (J34 Echo v2)
 

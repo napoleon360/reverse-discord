@@ -16,6 +16,7 @@ pub mod export;
 pub mod feeds;
 pub mod forums;
 pub mod friends;
+pub mod full_profile;
 pub mod guild_events;
 pub mod guilds;
 pub mod inbox;
@@ -91,6 +92,8 @@ mod j34_echo_tests;
 mod j34_tests;
 #[cfg(test)]
 mod j35_tests;
+#[cfg(test)]
+mod j36_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

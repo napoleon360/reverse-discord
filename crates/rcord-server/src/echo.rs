@@ -139,6 +139,10 @@ async fn apply_status(state: &AppState, user_id: UserId, status: PresenceStatus)
     if presence::set_status(user_id, status) {
         presence::broadcast(state, user_id).await;
     }
+    if status == PresenceStatus::Offline {
+        let ended = crate::gateway::activity_log::close_user(user_id, presence::now_secs());
+        crate::gateway::activity_log::persist(state, user_id, ended).await;
+    }
     Ok(())
 }
 

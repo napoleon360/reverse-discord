@@ -1,6 +1,7 @@
 use crate::e2ee::EncryptedPayload;
 use crate::echo::SystemCard;
 use crate::embed::{edited_by_default, is_false, Embed};
+use crate::full_profile::ProfileDetails;
 use crate::gateway::PresenceStatus;
 use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
 use crate::patch::nullable;
@@ -84,6 +85,8 @@ pub struct Relationship {
     pub kind: RelationshipKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<PresenceStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nickname: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -150,6 +153,8 @@ pub struct UserProfile {
     pub note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub presence: Option<PresenceView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<ProfileDetails>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -861,9 +866,11 @@ mod tests {
             user: User::named(UserId::from_u64(8), "bob"),
             note: Some("collègue".into()),
             presence: None,
+            details: None,
         };
         let wire = serde_json::to_value(&profile).expect("profile json");
         assert!(wire.get("presence").is_none());
+        assert!(wire.get("details").is_none());
         assert_eq!(wire["id"], "8");
         assert_eq!(wire["username"], "bob");
         assert_eq!(wire["note"], "collègue");

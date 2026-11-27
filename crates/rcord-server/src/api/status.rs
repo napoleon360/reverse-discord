@@ -1,5 +1,6 @@
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
+use crate::gateway::activity_log;
 use crate::gateway::presence::{self, ActivityOutcome, Viewer};
 use crate::state::AppState;
 use axum::extract::State;
@@ -7,6 +8,7 @@ use axum::routing::put;
 use axum::{Json, Router};
 use rcord_common::time::unix_now_ms;
 use rcord_db::repos::users;
+use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::ids::{SessionId, UserId};
 use rcord_proto::presence::{
     validated_activities, validated_custom_status, PresenceIssue, PresenceView, StatusUpdateRequest,
@@ -81,6 +83,9 @@ pub async fn apply(
     if let Some(status) = request.status {
         users::set_presence_status(pool, user_id, status).await?;
         changed |= presence::set_status(user_id, status);
+        if status == PresenceStatus::Offline {
+            activity_log::persist(state, user_id, activity_log::close_user(user_id, now)).await;
+        }
     }
     if let Some(custom) = custom {
         let before = users::custom_status(pool, user_id).await?;
@@ -97,8 +102,19 @@ pub async fn apply(
         }
     }
     if let Some(list) = activities {
-        changed |= presence::set_activities(user_id, seat, list, request.activities_in_guilds)
-            == ActivityOutcome::Changed;
+        let outcome =
+            presence::set_activities(user_id, seat, list.clone(), request.activities_in_guilds);
+        changed |= outcome == ActivityOutcome::Changed;
+        if matches!(outcome, ActivityOutcome::Changed | ActivityOutcome::Hidden) {
+            let shown = if outcome == ActivityOutcome::Hidden {
+                &[][..]
+            } else {
+                &list[..]
+            };
+            let ended =
+                activity_log::observe(user_id, seat, shown, request.activities_in_guilds, now);
+            activity_log::persist(state, user_id, ended).await;
+        }
     }
     if changed {
         presence::broadcast(state, user_id).await;
@@ -124,7 +140,6 @@ pub async fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rcord_proto::gateway::PresenceStatus;
     use rcord_proto::presence::{ActivityKind, UserActivity};
 
     #[test]

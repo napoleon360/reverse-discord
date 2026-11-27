@@ -35,6 +35,7 @@ export type Relationship = {
   user: User;
   kind: RelationshipKind;
   status?: PresenceValue | null;
+  nickname?: string | null;
 };
 
 export type DmChannel = {
@@ -839,6 +840,7 @@ const DECIMAL_ID = /^\d{1,20}$/;
 let baseUrl = DEFAULT_BASE_URL;
 let token: string | null = null;
 let refreshToken: string | null = null;
+let accountId: string | null = null;
 let refreshing: Promise<RenewalOutcome> | null = null;
 export type Renewal = { token: string; refresh_token?: string | null; expires_at?: number | null };
 type Hooks = {
@@ -856,6 +858,7 @@ export function configure(options: {
   baseUrl?: string;
   token?: string | null;
   refresh?: string | null;
+  account?: string | null;
   hooks?: Hooks;
 }): void {
   if (options.baseUrl !== undefined) {
@@ -866,6 +869,9 @@ export function configure(options: {
   }
   if (options.refresh !== undefined) {
     refreshToken = options.refresh;
+  }
+  if (options.account !== undefined) {
+    accountId = options.account;
   }
   if (options.hooks !== undefined) {
     hooks = options.hooks;
@@ -891,7 +897,10 @@ async function rotate(before: string | null): Promise<RenewalOutcome> {
     const response = await fetch(`${baseUrl}/api/v1/auth/refresh`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(refreshToken === null ? {} : { refresh_token: refreshToken }),
+      body: JSON.stringify({
+        ...(refreshToken === null ? {} : { refresh_token: refreshToken }),
+        ...(accountId === null ? {} : { user_id: accountId }),
+      }),
     });
     if (!response.ok) {
       return response.status === 401 || response.status === 403 ? "refused" : "unavailable";

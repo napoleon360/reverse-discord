@@ -106,6 +106,8 @@ pub struct ExportedRelationship {
     pub user_id: UserId,
     pub username: String,
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nickname: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,6 +217,8 @@ pub struct DataExport {
     pub close_friends: Vec<ExportedCloseFriend>,
     #[serde(default)]
     pub reminders: Vec<ExportedReminder>,
+    #[serde(default)]
+    pub showcase: crate::full_profile::ProfileDetails,
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, displayName } from "../lib/format";
   import { reminderModal, threadPanel } from "../lib/panels";
+  import { openFullProfile } from "../lib/profileModal";
   import { ADD_REACTIONS, MANAGE_MESSAGES, SEND_MESSAGES, grants } from "../lib/permissions";
   import { beginSelection, selection, toggleSelected } from "../lib/selection";
   import {
@@ -165,7 +166,7 @@
   onedit={(content) => reviseMessage(message.id, content)}
   ondraft={() => editableContent($app, message)}
   ondelete={() => void removeMessage(message.id)}
-  onauthor={(event) => openProfile(message.author_id, event.clientX, event.clientY)}
+  onauthor={() => openFullProfile(message.author_id, $app.activeGuildId)}
   oncontext={interactive
     ? (event) => openContextMenu(event, { kind: "message", messageId: message.id, dm: false })
     : undefined}

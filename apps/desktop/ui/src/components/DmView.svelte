@@ -2,7 +2,10 @@
   import { onMount } from "svelte";
   import type { DmChannel, Id, Relationship, User } from "../lib/api";
   import { openContextMenu } from "../lib/contextMenu";
+  import { animatedAvatarUrl } from "../lib/api";
+  import { animates, motion } from "../lib/avatarMotion";
   import { OFFICIAL_AVATAR, accentColor, avatarSource, displayName, initials } from "../lib/format";
+  import { openFullProfile } from "../lib/profileModal";
   import { presenceLine } from "../lib/richPresence";
   import {
     acceptFriendRequest,
@@ -12,7 +15,6 @@
     dmUnreadCount,
     isCloseFriend,
     openDirectMessage,
-    openProfile,
     removeFriend,
     selectDm,
     sendFriendRequest,
@@ -96,8 +98,12 @@
       return channel.name;
     }
     return others(channel)
-      .map((user) => displayName(user))
+      .map((user) => (channel.is_group ? displayName(user) : (nicknameOf(user.id) ?? displayName(user))))
       .join(", ");
+  }
+
+  function nicknameOf(userId: Id): string | null {
+    return $app.relationships.find((entry) => entry.user.id === userId && entry.kind === "friend")?.nickname ?? null;
   }
 
   function subtitle(channel: DmChannel): string {
@@ -115,10 +121,6 @@
       return "";
     }
     return presenceLine($app.rich[other.id], Date.now() / 1000) ?? PRESENCE_LABELS[presenceOf(other.id)];
-  }
-
-  function showProfile(event: MouseEvent, userId: Id): void {
-    openProfile(userId, event.clientX, event.clientY);
   }
 
   async function act(task: () => Promise<unknown>): Promise<void> {
@@ -178,7 +180,8 @@
 </script>
 
 {#snippet avatar(user: User, withPresence: boolean)}
-  {@const picture = user.system === true ? OFFICIAL_AVATAR : avatarSource(user.avatar_url)}
+  {@const still = user.system === true ? OFFICIAL_AVATAR : avatarSource(user.avatar_url)}
+  {@const picture = still !== null && animates($motion, false) ? (animatedAvatarUrl(still) ?? still) : still}
   <span class="avatar" style:background={picture === null ? accentColor(user.id) : undefined}>
     {#if picture}
       <img src={picture} alt="" loading="lazy" referrerpolicy="no-referrer" />
@@ -196,12 +199,16 @@
     type="button"
     class="person"
     aria-label={`Profil de ${displayName(entry.user)}`}
-    onclick={(event) => showProfile(event, entry.user.id)}
+    data-testid="friend-person"
+    onclick={() => openFullProfile(entry.user.id)}
   >
     {@render avatar(entry.user, entry.kind === "friend")}
     <span class="person-text">
       <strong>
-        {displayName(entry.user)}
+        {entry.kind === "friend" ? (entry.nickname ?? displayName(entry.user)) : displayName(entry.user)}
+        {#if entry.kind === "friend" && entry.nickname}
+          <span class="real-name" data-testid="friend-real-name">{displayName(entry.user)}</span>
+        {/if}
         {#if entry.kind === "friend" && isCloseFriend($app, entry.user.id)}
           <span class="close-badge" title="Ami proche" data-testid="close-friend-badge">
             <Icon name="star" size={12} />
@@ -247,6 +254,16 @@
         onclick={() => void act(() => toggleCloseFriend(entry.user.id))}
       >
         <Icon name="star" size={14} />
+      </button>
+      <button
+        type="button"
+        class="secondary"
+        title="Surnom d'ami (visible de vous seul)"
+        aria-label={`Modifier le surnom d'ami de ${displayName(entry.user)}`}
+        data-testid="friend-nickname-edit"
+        onclick={() => openFullProfile(entry.user.id, null, "nickname")}
+      >
+        <Icon name="pencil" size={14} />
       </button>
       <button
         type="button"
@@ -420,7 +437,12 @@
               {@render avatar(first, true)}
             {/if}
             <span class="entry-text">
-              <strong>{title(channel)}</strong>
+              <strong>
+                {title(channel)}
+                {#if !channel.is_group && first !== undefined && nicknameOf(first.id) !== null}
+                  <span class="real-name">{displayName(first)}</span>
+                {/if}
+              </strong>
               <span class="muted">{subtitle(channel)}</span>
             </span>
             {#if channel.is_system_dm === true}
@@ -508,6 +530,7 @@
           {/await}
         </div>
       {:else}
+      <div class="friends-body">
       <div class="panel" role="tabpanel">
         {#if tab === "online"}
           <h3>En ligne — {onlineFriends.length}</h3>
@@ -615,6 +638,12 @@
             <p class="feedback" class:ok={feedback.ok} role="status">{feedback.text}</p>
           {/if}
         {/if}
+      </div>
+      <aside class="active-column" aria-label="Activité en cours">
+        {#await import("./ActiveNowPanel.svelte") then loaded}
+          <loaded.default />
+        {/await}
+      </aside>
       </div>
       {/if}
     {/if}
@@ -891,9 +920,33 @@
   }
   .panel {
     flex: 1;
+    min-width: 0;
     min-height: 0;
     padding: 16px;
     overflow-y: auto;
+  }
+  .friends-body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+  .active-column {
+    flex: none;
+    width: 340px;
+    min-height: 0;
+    overflow-y: auto;
+    border-left: 1px solid var(--border-subtle);
+  }
+  .real-name {
+    margin-left: 6px;
+    color: var(--text-faint);
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+  @media (max-width: 1099px) {
+    .active-column {
+      display: none;
+    }
   }
   .panel h3 {
     margin: 12px 0 8px;

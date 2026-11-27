@@ -7,6 +7,7 @@
   import { accentColor, compareIds, displayName } from "../lib/format";
   import { windowIsActive } from "../lib/notify";
   import { groupModal, reminderModal, whiteboardPanel } from "../lib/panels";
+  import { openFullProfile } from "../lib/profileModal";
   import {
     acknowledgeDm,
     app,
@@ -439,7 +440,7 @@
     onedit={(content) => reviseDirectMessage(message.id, content)}
     ondraft={() => editableContent($app, message)}
     ondelete={() => void removeDirectMessage(message.id)}
-    onauthor={(event) => openProfile(message.author_id, event.clientX, event.clientY)}
+    onauthor={() => openFullProfile(message.author_id)}
     oncontext={interactive
       ? (event) => openContextMenu(event, { kind: "message", messageId: message.id, dm: true })
       : undefined}
@@ -488,7 +489,22 @@
 
 <header class="conversation-header ui-glass">
   <span class="sigil" class:secret aria-hidden="true"><Icon name={secret ? "lock" : channel.saved_notes ? "notebook" : channel.is_group ? "users" : "at"} size={20} /></span>
-  <h2>{title}</h2>
+  {#if directPeer !== null && !official}
+    {@const peer = directPeer}
+    <h2>
+      <button
+        type="button"
+        class="peer-name"
+        title={`Voir le profil de ${title}`}
+        data-testid="dm-header-profile"
+        onclick={() => openFullProfile(peer)}
+      >
+        {title}
+      </button>
+    </h2>
+  {:else}
+    <h2>{title}</h2>
+  {/if}
   {#if official}
     <OfficialBadge />
   {/if}
@@ -890,6 +906,17 @@
     color: var(--text-faint);
     font-size: 0.75rem;
     white-space: nowrap;
+  }
+  .peer-name {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .peer-name:hover {
+    text-decoration: underline;
   }
   .call-notice {
     display: flex;

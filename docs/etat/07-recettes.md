@@ -242,6 +242,15 @@ Webhooks, robots, commandes et interactions de J31 :
 - Côté interface, tout J31 se charge à la demande ; `botKit.ts` reste pur (types seulement) pour `node --test` ; une commande slash ne doit jamais partir en texte faute de module ou de liste chargés.
 - Paquet de démarrage : 492,74 kB après J31 (`VoiceParticipants` chargé quand un salon vocal a un occupant).
 
+Profils complets, médias animés et comptes multiples (J36) :
+
+- Un champ de profil enrichi va dans `ProfileDetails` (`details` de `GET /users/{id}`), jamais dans `User` ; il se lit par `full_profile::details` avec un `DetailsView` (comptes masqués pour soi seulement, audience des activités).
+- Toute fin d’activité passe par `gateway/activity_log` (`observe` après `set_activities`, `close_seat` au départ d’une session, `close_user` au passage Invisible) puis `persist`.
+- Toute animation d’image (GIF ou WebP) passe par `write_frames` de `storage/media.rs` ; le nom stocké garde le schéma `a_…` et `_gif`.
+- Un rafraîchissement de session envoie toujours `user_id` (`api.configure({ account })`) ; un nouveau cookie de rafraîchissement passe par `refresh_cookie(token, max_age, owner)`.
+- Une nouvelle migration impose de relever, dans les tests de `rcord-db`, `latest_migration()`, `MAX(version)` et les noms de sauvegarde `pre-migration-…-to-00NN`.
+- Paquet de démarrage : 497,88 kB après J36 ; une fonction du store qui ne sert qu’à des vues chargées à la demande va dans un module à part (`lib/moderation.ts`), et plusieurs modales se montent par un seul hôte à la demande (`ProfileLayer.svelte`).
+
 Salons Conférence, modèles, flux et PWA (J35) :
 
 - Un nouveau type de salon : ligne `channels` d’un type existant plus une table annexe, `CASE` de `CHANNEL_COLUMNS` et `stored_kind` ; `channels::insert_kind_rows` écrit les deux dans la même transaction (aussi pour un modèle).

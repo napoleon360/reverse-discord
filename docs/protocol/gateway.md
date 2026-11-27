@@ -149,7 +149,7 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `CHANNEL_OVERWRITE_UPDATE` | guilde | `guild_id`, `channel_id`, `target_id`, `target_kind`, `allow`, `deny` |
 | `CHANNEL_OVERWRITE_DELETE` | guilde | `guild_id`, `channel_id`, `target_id` |
 | `CHANNEL_PERMISSIONS_SYNC` (J19) | guilde | `guild_id`, `channel_id` : les permissions du salon ont changé en bloc (réglages propres supprimés par `POST /channels/{id}/sync-permissions`, ou salon changé de catégorie) ; le client relit `GET /guilds/{id}/overwrites` et ses propres permissions |
-| `USER_UPDATE` | l’utilisateur, les membres de ses guildes, ses amis | profil complet : `id`, `username`, `display_name`, `avatar_url`, `banner_url`, `bio`, `custom_status` |
+| `USER_UPDATE` | l’utilisateur, les membres de ses guildes, ses amis et, depuis J36, ses correspondants de messages privés | profil complet : `id`, `username`, `display_name`, `avatar_url`, `banner_url`, `bio`, `custom_status` ; chaque nouvel avatar ou bannière a une adresse neuve |
 | `USER_SETTINGS_UPDATE` | toutes les connexions de l’utilisateur, et elles seules | état complet des réglages après un `PATCH /users/@me/settings` : `ui` et `notifications` (forme de `GET /users/@me/settings`) ; le client remplace ses réglages par cette charge |
 | `MESSAGE_CREATE` | membres qui voient le salon | le message complet : `id`, `channel_id`, `guild_id`, `author_id`, `content` (forme canonique), `reply_to`, `attachments` (avec leurs URL signées), `mentions` (utilisateurs), `mention_roles`, `mention_everyone`, `poll` (J13, seulement si le message porte un sondage), `embeds` (J18, seulement les aperçus de liens déjà en cache) |
 | `MESSAGE_UPDATE` | membres qui voient le salon | `id`, `channel_id`, `guild_id`, `content`, `mentions`, `mention_roles`, `mention_everyone` et, depuis J18, `edited`, `embeds` (liste complète, vide comprise), `embeds_suppressed` (seulement à `true`) |
@@ -169,6 +169,7 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `REACTION_ADD`, `REACTION_REMOVE` | membres qui voient le salon | `guild_id`, `channel_id`, `message_id`, `user_id`, `emoji` |
 | `CHANNEL_PINS_UPDATE` | membres qui voient le salon | `guild_id`, `channel_id`, `message_id`, `pinned` |
 | `FRIEND_UPDATE` | chaque utilisateur concerné | `user` (l’autre utilisateur), `kind` (`null` = relation supprimée), `status` pour un ami |
+| `FRIEND_NICKNAME_UPDATE` (J36) | les seules sessions de l’utilisateur qui a donné le surnom | `user_id` (l’ami), `nickname` (`null` = effacé) ; `GET /friends` renvoie le surnom dans `nickname` |
 | `DM_MESSAGE_CREATE` | chaque destinataire du salon privé | `channel` (`id`, `is_group`, `name`, `recipients`), `message` (le message privé complet : `id`, `dm_id`, `author_id`, `content`, `edited`, `reply_to`, `pinned`, `reactions`, `attachments`, `mentions`, `mention_roles`, `mention_everyone`, `poll` depuis J13) |
 | `DM_MESSAGE_UPDATE` | chaque destinataire | `id`, `dm_id`, `content`, `mentions`, `mention_everyone` et, depuis J18, `edited`, `embeds`, `embeds_suppressed` |
 | `DM_MESSAGE_DELETE` | chaque destinataire | `id`, `dm_id` |

@@ -3,7 +3,8 @@
   import { REPORT_STATUSES } from "../lib/api";
   import type { Id, Report, ReportStatus } from "../lib/api";
   import { displayName, formatDate } from "../lib/format";
-  import { app, findUser, loadGuildReports, setGuildReportStatus } from "../lib/store";
+  import { app, findUser } from "../lib/store";
+  import { loadGuildReports, setGuildReportStatus } from "../lib/moderation";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
 

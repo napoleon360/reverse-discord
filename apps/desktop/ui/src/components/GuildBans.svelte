@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import type { GuildBan, Id } from "../lib/api";
   import { displayName, formatDate } from "../lib/format";
-  import { app, findUser, loadBans, unbanMember } from "../lib/store";
+  import { app, findUser } from "../lib/store";
+  import { loadBans, unbanMember } from "../lib/moderation";
   import Icon from "./Icon.svelte";
 
   let filter = $state("");

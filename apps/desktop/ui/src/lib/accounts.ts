@@ -1,0 +1,173 @@
+import { get } from "svelte/store";
+import * as api from "./api";
+import type { Session, User } from "./api";
+import {
+  ACCOUNTS_MAX,
+  ADDING_KEY,
+  VAULT_KEY,
+  accountsOn,
+  canAdd,
+  isSame,
+  readVault,
+  removeAccount,
+  upsertAccount,
+} from "./accountVault";
+import type { SavedAccount } from "./accountVault";
+import { app, enterSession, leaveSession } from "./store";
+
+const REFRESH_KEY = "rcord.refresh";
+
+function server(): string {
+  return api.getBaseUrl() === "" ? window.location.origin : api.getBaseUrl();
+}
+
+function load(): SavedAccount[] {
+  try {
+    return readVault(localStorage.getItem(VAULT_KEY));
+  } catch {
+    return [];
+  }
+}
+
+function save(list: readonly SavedAccount[]): void {
+  try {
+    localStorage.setItem(VAULT_KEY, JSON.stringify(list));
+  } catch {
+    return;
+  }
+}
+
+function entryOf(user: User, refresh: string | null): SavedAccount {
+  return {
+    server: server(),
+    id: user.id,
+    username: user.username,
+    display_name: user.display_name,
+    avatar_url: user.avatar_url,
+    refresh: api.SERVED_ORIGIN === null ? refresh : null,
+    saved_at: Date.now(),
+  };
+}
+
+function keep(entry: SavedAccount): boolean {
+  const next = upsertAccount(load(), entry);
+  if (next === null) {
+    return false;
+  }
+  save(next);
+  return true;
+}
+
+export function savedAccounts(): SavedAccount[] {
+  return accountsOn(load(), server());
+}
+
+export function addingAccount(): boolean {
+  try {
+    return localStorage.getItem(ADDING_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function enroll(session: Session): void {
+  keep(entryOf(session.user, session.refresh_token ?? null));
+  try {
+    localStorage.removeItem(ADDING_KEY);
+  } catch {
+    return;
+  }
+}
+
+async function rememberCurrent(): Promise<boolean> {
+  const user = get(app).user;
+  if (user === null) {
+    return true;
+  }
+  if (api.SERVED_ORIGIN !== null) {
+    await api.refreshSession();
+  }
+  let refresh: string | null = null;
+  try {
+    refresh = localStorage.getItem(REFRESH_KEY);
+  } catch {
+    refresh = null;
+  }
+  return keep(entryOf(get(app).user ?? user, refresh));
+}
+
+async function renew(target: SavedAccount): Promise<Session> {
+  const body: Record<string, string> = { user_id: target.id };
+  if (target.refresh !== null) {
+    body.refresh_token = target.refresh;
+  }
+  return api.request<Session>("POST", "/auth/refresh", body, false);
+}
+
+function expired(target: SavedAccount): string {
+  keep({ ...target, refresh: null });
+  return `La session de ${target.display_name ?? target.username} a expiré sur cet appareil : reconnectez-vous à ce compte`;
+}
+
+export async function switchTo(target: SavedAccount): Promise<string | null> {
+  const current = get(app).user;
+  if (current !== null && isSame(target, server(), current.id)) {
+    return null;
+  }
+  if (!(await rememberCurrent())) {
+    return `${ACCOUNTS_MAX} comptes au plus peuvent être enregistrés sur cet appareil`;
+  }
+  let session: Session;
+  try {
+    session = await renew(target);
+  } catch (failure) {
+    if (failure instanceof api.ApiError && (failure.status === 401 || failure.status === 403)) {
+      return expired(target);
+    }
+    return "Serveur injoignable : le compte n'a pas été changé";
+  }
+  if (session.user.id !== target.id) {
+    return expired(target);
+  }
+  leaveSession();
+  keep(entryOf(session.user, session.refresh_token ?? null));
+  await enterSession(session);
+  return null;
+}
+
+export async function addAccount(): Promise<string | null> {
+  const current = get(app).user;
+  if (!canAdd(load(), server(), current?.id ?? null)) {
+    return `${ACCOUNTS_MAX} comptes au plus peuvent être enregistrés sur cet appareil`;
+  }
+  if (!(await rememberCurrent())) {
+    return `${ACCOUNTS_MAX} comptes au plus peuvent être enregistrés sur cet appareil`;
+  }
+  try {
+    localStorage.setItem(ADDING_KEY, "1");
+  } catch {
+    return "Le stockage de ce navigateur est indisponible";
+  }
+  leaveSession();
+  return null;
+}
+
+export async function forget(target: SavedAccount): Promise<void> {
+  save(removeAccount(load(), target.server, target.id));
+  if (target.server !== server()) {
+    return;
+  }
+  try {
+    const session = await renew(target);
+    await fetch(`${api.getBaseUrl()}/api/v1/auth/logout`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${session.token}` },
+    });
+  } catch {
+    return;
+  }
+}
+
+export function forgetSignedOut(userId: string): void {
+  save(removeAccount(load(), server(), userId));
+}

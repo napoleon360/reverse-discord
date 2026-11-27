@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { DESKTOP } from "../../lib/platform";
   import { app, forgetRememberedDevice, rememberedDevices } from "../../lib/store";
+  import LinkedAccountsSettings from "./LinkedAccountsSettings.svelte";
 
   type Permission = { name: string; label: string; state: string };
 
@@ -67,6 +68,7 @@
       </span>
     </div>
   </fieldset>
+  <LinkedAccountsSettings />
   <fieldset class="ui-section">
     <legend>Appareils mémorisés</legend>
     <p class="ui-hint">

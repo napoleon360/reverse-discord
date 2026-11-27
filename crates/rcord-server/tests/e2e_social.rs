@@ -367,7 +367,14 @@ async fn profiles_are_enriched_updated_and_validated() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(seen["note"], Value::Null);
     let mut profile = seen.clone();
-    profile.as_object_mut().expect("profile").remove("note");
+    let fields = profile.as_object_mut().expect("profile");
+    fields.remove("note");
+    assert!(
+        fields
+            .remove("details")
+            .is_some_and(|details| details.is_object()),
+        "a friend sees the full profile details"
+    );
     assert_eq!(profile, updated);
     let (status, _) = server.get(&format!("/users/{UNKNOWN_ID}"), &bob).await;
     assert_eq!(status, StatusCode::NOT_FOUND);

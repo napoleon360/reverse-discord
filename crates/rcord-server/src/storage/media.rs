@@ -1,7 +1,7 @@
 use image::codecs::gif::{GifDecoder, GifEncoder, Repeat};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
-use image::codecs::webp::WebPEncoder;
+use image::codecs::webp::{WebPDecoder, WebPEncoder};
 use image::metadata::{LoopCount, Orientation};
 use image::{
     AnimationDecoder, DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader, Limits,
@@ -815,6 +815,20 @@ fn composited_budget(width: u32, height: u32, frames: usize) -> Result<(), Media
     }
 }
 
+fn repeat_of(count: LoopCount) -> Repeat {
+    match count {
+        LoopCount::Infinite => Repeat::Infinite,
+        LoopCount::Finite(count) => Repeat::Finite(u16::try_from(count.get()).unwrap_or(u16::MAX)),
+    }
+}
+
+struct Canvas {
+    width: u32,
+    height: u32,
+    fit: Fit,
+    repeat: Repeat,
+}
+
 fn resize_animation(
     source: &Path,
     target: &Path,
@@ -826,25 +840,54 @@ fn resize_animation(
     let (width, height) = decoder.dimensions();
     within_budget(width, height)?;
     composited_budget(width, height, frames_expected)?;
-    let (left, top, cropped_width, cropped_height) = fit.crop(width, height);
-    let (target_width, target_height) = fit.target(cropped_width, cropped_height);
-    let repeat = match decoder.loop_count() {
-        LoopCount::Infinite => Repeat::Infinite,
-        LoopCount::Finite(count) => Repeat::Finite(u16::try_from(count.get()).unwrap_or(u16::MAX)),
+    let canvas = Canvas {
+        width,
+        height,
+        fit,
+        repeat: repeat_of(decoder.loop_count()),
     };
+    write_frames(decoder.into_frames(), target, &canvas).map(|_| ())
+}
+
+fn webp_animation(source: &Path, target: &Path, fit: Fit) -> Result<bool, MediaError> {
+    let mut decoder = WebPDecoder::new(BufReader::new(File::open(source)?))?;
+    if !decoder.has_animation() {
+        return Ok(false);
+    }
+    decoder.set_limits(limits())?;
+    let (width, height) = decoder.dimensions();
+    within_budget(width, height)?;
+    composited_budget(width, height, 1)?;
+    let canvas = Canvas {
+        width,
+        height,
+        fit,
+        repeat: repeat_of(decoder.loop_count()),
+    };
+    Ok(write_frames(decoder.into_frames(), target, &canvas)? > 1)
+}
+
+fn write_frames(
+    frames: image::Frames<'_>,
+    target: &Path,
+    canvas: &Canvas,
+) -> Result<usize, MediaError> {
+    let (width, height) = (canvas.width, canvas.height);
+    let (left, top, cropped_width, cropped_height) = canvas.fit.crop(width, height);
+    let (target_width, target_height) = canvas.fit.target(cropped_width, cropped_height);
     let mut written = Vec::new();
-    {
+    let count = {
         let mut encoder = GifEncoder::new_with_speed(&mut written, ANIMATION_SPEED);
-        encoder.set_repeat(repeat)?;
-        let mut frames = 0usize;
+        encoder.set_repeat(canvas.repeat)?;
+        let mut frames_seen = 0usize;
         let mut pixels = 0u64;
-        for frame in decoder.into_frames() {
-            frames += 1;
+        for frame in frames {
+            frames_seen += 1;
             pixels += u64::from(target_width) * u64::from(target_height);
-            if frames > GIF_MAX_FRAMES || pixels > ANIMATION_OUTPUT_PIXELS {
+            if frames_seen > GIF_MAX_FRAMES || pixels > ANIMATION_OUTPUT_PIXELS {
                 return Err(MediaError::TooLarge);
             }
-            composited_budget(width, height, frames)?;
+            composited_budget(width, height, frames_seen)?;
             let frame = frame?;
             let delay = frame.delay();
             let canvas = frame.into_buffer();
@@ -863,12 +906,13 @@ fn resize_animation(
             };
             encoder.encode_frame(image::Frame::from_parts(resized, 0, 0, delay))?;
         }
-        if frames == 0 {
+        if frames_seen == 0 {
             return Err(MediaError::Unreadable);
         }
-    }
+        frames_seen
+    };
     std::fs::write(target, written)?;
-    Ok(())
+    Ok(count)
 }
 
 pub fn render(
@@ -880,19 +924,23 @@ pub fn render(
     let decoded = decode(kind, source)?;
     let still = fitted(&decoded, options.fit);
     let format = write_still(&still, targets.still, options.jpeg_for_opaque)?;
-    let frames = if options.keep_animation && kind == ImageKind::Gif {
-        frame_count(source)?
-    } else {
-        1
-    };
-    let animated = frames > 1;
-    if animated {
-        if options.fit.keeps(decoded.width(), decoded.height()) {
-            copy_animation(source, targets.animation)?;
-        } else {
-            resize_animation(source, targets.animation, options.fit, frames)?;
+    let animated = match kind {
+        ImageKind::Gif if options.keep_animation => {
+            let frames = frame_count(source)?;
+            if frames > 1 {
+                if options.fit.keeps(decoded.width(), decoded.height()) {
+                    copy_animation(source, targets.animation)?;
+                } else {
+                    resize_animation(source, targets.animation, options.fit, frames)?;
+                }
+            }
+            frames > 1
         }
-    }
+        ImageKind::WebP if options.keep_animation => {
+            webp_animation(source, targets.animation, options.fit)?
+        }
+        _ => false,
+    };
     Ok(Rendered {
         width: still.width(),
         height: still.height(),
@@ -1283,6 +1331,125 @@ mod tests {
             render(ImageKind::Png, &source, targets, square),
             Err(MediaError::Unreadable)
         ));
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    fn webp_chunk(tag: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let mut chunk = tag.to_vec();
+        chunk.extend_from_slice(&u32::try_from(payload.len()).expect("size").to_le_bytes());
+        chunk.extend_from_slice(payload);
+        if payload.len() % 2 == 1 {
+            chunk.push(0);
+        }
+        chunk
+    }
+
+    fn u24(value: u32) -> [u8; 3] {
+        let bytes = value.to_le_bytes();
+        [bytes[0], bytes[1], bytes[2]]
+    }
+
+    fn animated_webp(width: u32, height: u32, shades: &[u8], delay_ms: u32) -> Vec<u8> {
+        let mut vp8x = vec![0x12, 0, 0, 0];
+        vp8x.extend_from_slice(&u24(width - 1));
+        vp8x.extend_from_slice(&u24(height - 1));
+        let mut body = b"WEBP".to_vec();
+        body.extend(webp_chunk(b"VP8X", &vp8x));
+        body.extend(webp_chunk(b"ANIM", &[0, 0, 0, 0, 0, 0]));
+        for shade in shades {
+            let frame = DynamicImage::ImageRgba8(RgbaImage::from_fn(width, height, |x, _| {
+                Rgba([*shade, (x % 256) as u8, 40, 255])
+            }));
+            let still = bytes_of(&frame, ImageFormat::WebP);
+            assert_eq!(&still[12..16], b"VP8L", "lossless still");
+            let mut anmf = Vec::new();
+            anmf.extend_from_slice(&u24(0));
+            anmf.extend_from_slice(&u24(0));
+            anmf.extend_from_slice(&u24(width - 1));
+            anmf.extend_from_slice(&u24(height - 1));
+            anmf.extend_from_slice(&u24(delay_ms));
+            anmf.push(0x02);
+            anmf.extend_from_slice(&still[12..]);
+            body.extend(webp_chunk(b"ANMF", &anmf));
+        }
+        let mut file = b"RIFF".to_vec();
+        file.extend_from_slice(&u32::try_from(body.len()).expect("riff").to_le_bytes());
+        file.extend(body);
+        file
+    }
+
+    fn gif_frames_of(path: &Path) -> Vec<(u16, u16, u16)> {
+        let mut options = gif::DecodeOptions::new();
+        options.set_color_output(gif::ColorOutput::Indexed);
+        let mut decoder = options
+            .read_info(BufReader::new(File::open(path).expect("animation")))
+            .expect("gif decoder");
+        let mut frames = Vec::new();
+        while let Some(frame) = decoder.read_next_frame().expect("frame") {
+            frames.push((frame.width, frame.height, frame.delay));
+        }
+        frames
+    }
+
+    #[test]
+    fn animated_webp_avatars_and_banners_keep_every_frame() {
+        let dir = workspace("animated-webp");
+        let source = dir.join("dance.webp");
+        std::fs::write(&source, animated_webp(320, 200, &[20, 120, 220], 120))
+            .expect("source file");
+        assert_eq!(
+            sniff(&std::fs::read(&source).expect("bytes"), None),
+            Detected::Image(ImageKind::WebP)
+        );
+        let still = dir.join("avatar");
+        let animation = dir.join("avatar_gif");
+        let targets = RenderTargets {
+            still: &still,
+            animation: &animation,
+        };
+        let avatar = RenderOptions {
+            fit: Fit::Square(256),
+            jpeg_for_opaque: false,
+            keep_animation: true,
+        };
+        let rendered = render(ImageKind::WebP, &source, targets, avatar).expect("avatar");
+        assert!(rendered.animated);
+        assert_eq!((rendered.width, rendered.height), (200, 200));
+        assert_eq!(gif_frames_of(&animation), vec![(200, 200, 12); 3]);
+        let banner = RenderOptions {
+            fit: Fit::Within(960, 540),
+            jpeg_for_opaque: true,
+            keep_animation: true,
+        };
+        std::fs::remove_file(&animation).expect("reset");
+        let rendered = render(ImageKind::WebP, &source, targets, banner).expect("banner");
+        assert!(rendered.animated);
+        assert_eq!((rendered.width, rendered.height), (320, 200));
+        assert_eq!(gif_frames_of(&animation), vec![(320, 200, 12); 3]);
+        std::fs::remove_file(&animation).expect("reset");
+        let lone = dir.join("lone.webp");
+        std::fs::write(&lone, animated_webp(64, 64, &[90], 100)).expect("lone file");
+        assert!(
+            !render(ImageKind::WebP, &lone, targets, avatar)
+                .expect("lone")
+                .animated
+        );
+        let flat = dir.join("flat.webp");
+        std::fs::write(&flat, bytes_of(&gradient(64, 64), ImageFormat::WebP)).expect("flat file");
+        assert!(
+            !render(ImageKind::WebP, &flat, targets, avatar)
+                .expect("flat")
+                .animated
+        );
+        let frozen = RenderOptions {
+            keep_animation: false,
+            ..avatar
+        };
+        assert!(
+            !render(ImageKind::WebP, &source, targets, frozen)
+                .expect("frozen")
+                .animated
+        );
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 

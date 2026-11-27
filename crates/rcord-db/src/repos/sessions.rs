@@ -105,6 +105,16 @@ pub async fn insert_refresh(
     Ok(())
 }
 
+pub async fn refresh_owner(pool: &SqlitePool, token: &str) -> sqlx::Result<Option<UserId>> {
+    let row = sqlx::query_as::<_, (i64,)>(
+        "SELECT user_id FROM session_refresh_tokens WHERE token_hash = ?",
+    )
+    .bind(token_hash(token))
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(user,)| UserId::from_u64(user as u64)))
+}
+
 pub async fn rotate(pool: &SqlitePool, rotation: &Rotation<'_>) -> sqlx::Result<RefreshOutcome> {
     let mut tx = super::begin_immediate(pool).await?;
     let presented = token_hash(rotation.presented);

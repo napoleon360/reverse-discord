@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import type { AuditActionType, AuditLogEntry, Id } from "../lib/api";
   import { displayName, formatDate } from "../lib/format";
-  import { app, auditActors, auditUser, loadAuditLog, loadOlderAudit } from "../lib/store";
+  import { app } from "../lib/store";
+  import { auditActors, auditUser, loadAuditLog, loadOlderAudit } from "../lib/moderation";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
 

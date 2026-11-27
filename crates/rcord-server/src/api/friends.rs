@@ -51,7 +51,12 @@ fn notify(state: &AppState, recipient: UserId, other: &User, kind: Option<Relati
 
 fn relationship(user: User, kind: RelationshipKind) -> Relationship {
     let status = visible_status(user.id, Some(kind));
-    Relationship { user, kind, status }
+    Relationship {
+        user,
+        kind,
+        status,
+        nickname: None,
+    }
 }
 
 async fn known_user(state: &AppState, user_id: UserId) -> AppResult<User> {
@@ -96,10 +101,21 @@ pub async fn list(
     user: AuthUser,
 ) -> AppResult<Json<Vec<Relationship>>> {
     let listed = friends::list(&state.db.pool, user.id).await?;
+    let nicknames: std::collections::HashMap<UserId, String> =
+        friends::nicknames(&state.db.pool, user.id)
+            .await?
+            .into_iter()
+            .collect();
     Ok(Json(
         listed
             .into_iter()
-            .map(|(other, kind)| relationship(other, kind))
+            .map(|(other, kind)| {
+                let nickname = nicknames.get(&other.id).cloned();
+                Relationship {
+                    nickname,
+                    ..relationship(other, kind)
+                }
+            })
             .collect(),
     ))
 }

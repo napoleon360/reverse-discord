@@ -1,6 +1,8 @@
 <script lang="ts">
   import { focusTrap } from "../lib/a11y";
   import { animatedAvatarUrl } from "../lib/api";
+  import { animates, motion } from "../lib/avatarMotion";
+  import { openFullProfile } from "../lib/profileModal";
   import type { Id, ProfilePatch } from "../lib/api";
   import { hexOf } from "../lib/accent";
   import { OFFICIAL_AVATAR, accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
@@ -14,13 +16,11 @@
     VOLUME_PERCENT_MAX,
     acceptFriendRequest,
     app,
-    banMember,
     befriend,
     changeAvatar,
     changeBanner,
     findUser,
     isCloseFriend,
-    kickMember,
     memberModerationRights,
     openDirectMessage,
     openProfile,
@@ -32,9 +32,9 @@
     selectGuild,
     setUserVolume,
     timeoutEnd,
-    timeoutMember,
     toggleCloseFriend,
   } from "../lib/store";
+  import { banMember, kickMember, timeoutMember } from "../lib/moderation";
   import type { Attempt, PresenceStatus } from "../lib/store";
   import Icon from "./Icon.svelte";
   import OfficialBadge from "./OfficialBadge.svelte";
@@ -48,8 +48,6 @@
   };
 
   const IMAGE_TYPES = "image/png,image/jpeg,image/gif,image/webp";
-  const STILL_MOTION =
-    typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const CARD_WIDTH = 320;
   const CARD_HEIGHT = 480;
   const BIO_MAX = 190;
@@ -107,6 +105,7 @@
   let savedNote = $state("");
   let noteState = $state<"idle" | "saved" | "failed">("idle");
   let mutuals = $state<Mutuals>({ guilds: [], friends: [] });
+  let loadedPronouns = $state<string | null>(null);
 
   const user = $derived(findUser($app, userId));
   const self = $derived($app.user?.id === userId);
@@ -127,9 +126,10 @@
   const stillAvatar = $derived(
     user?.system === true ? OFFICIAL_AVATAR : avatarSource(profile?.avatar_url ?? user?.avatar_url),
   );
-  const avatar = $derived(STILL_MOTION ? stillAvatar : (animatedAvatarUrl(stillAvatar) ?? stillAvatar));
+  const avatar = $derived(animates($motion, true) ? (animatedAvatarUrl(stillAvatar) ?? stillAvatar) : stillAvatar);
   const stillBanner = $derived(avatarSource(user?.banner_url));
-  const banner = $derived(STILL_MOTION ? stillBanner : (animatedAvatarUrl(stillBanner) ?? stillBanner));
+  const banner = $derived(animates($motion, true) ? (animatedAvatarUrl(stillBanner) ?? stillBanner) : stillBanner);
+  const pronouns = $derived(loadedPronouns);
   const rights = $derived(memberModerationRights($app, userId));
   const silencedUntil = $derived(inGuild ? timeoutEnd($app, userId) : null);
   const canReport = $derived(inGuild && !self);
@@ -162,6 +162,7 @@
         note = extras.note;
         savedNote = extras.note;
         mutuals = extras.mutuals;
+        loadedPronouns = extras.pronouns;
       }
     });
     return () => {
@@ -191,6 +192,11 @@
 
   function visitFriend(friendId: Id): void {
     openProfile(friendId, x, y);
+  }
+
+  function showFull(): void {
+    onclose();
+    openFullProfile(userId, inGuild ? $app.activeGuildId : null);
   }
 
   function onKey(event: KeyboardEvent): void {
@@ -363,14 +369,21 @@
     style:background-image={banner === null ? undefined : `url("${banner}")`}
   ></div>
   <div class="identity">
-    <div class="avatar" style:background={avatar === null ? accent : undefined}>
+    <button
+      type="button"
+      class="avatar"
+      style:background={avatar === null ? accent : undefined}
+      title="Voir le profil complet"
+      aria-label={`Voir le profil complet de ${name}`}
+      onclick={showFull}
+    >
       {#if avatar}
         <img src={avatar} alt="" referrerpolicy="no-referrer" />
       {:else}
         {initials(name)}
       {/if}
       <span class="dot {presence}" title={PRESENCE_LABELS[presence]}></span>
-    </div>
+    </button>
     <div class="names">
       <strong id="user-popover-name" data-testid="user-popover-name">{name}</strong>
       {#if official}
@@ -387,8 +400,11 @@
       {#if profile?.nick}
         <span class="username">{globalName}</span>
       {/if}
-      <span class="username">@{user?.username ?? userId}</span>
+      <span class="username">@{user?.username ?? userId}{#if pronouns} · <span data-testid="user-popover-pronouns">{pronouns}</span>{/if}</span>
       <span class="presence">{PRESENCE_LABELS[presence]}</span>
+      <button type="button" class="ui-link full-link" data-testid="user-popover-full-profile" onclick={showFull}>
+        Voir le profil
+      </button>
     </div>
   </div>
 
@@ -893,6 +909,15 @@
     color: var(--text-on-accent);
     font-size: 1.375rem;
     font-weight: 600;
+  }
+  button.avatar {
+    padding: 0;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .full-link {
+    align-self: flex-start;
+    font-size: 0.8125rem;
   }
   .avatar img {
     width: 100%;

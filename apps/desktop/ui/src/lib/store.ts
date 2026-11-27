@@ -138,7 +138,6 @@ import type { PushToTalk } from "./pushToTalk";
 import {
   ADMINISTRATOR,
   ALL_PERMISSIONS,
-  AUDITED_PERMISSIONS,
   BAN_MEMBERS,
   DEAFEN_MEMBERS,
   KICK_MEMBERS,
@@ -569,6 +568,18 @@ export type AppState = {
 
 const BASE_URL_KEY = "rcord.baseUrl";
 const TOKEN_KEY = "rcord.token";
+const ACTIVE_KEY = "rcord.activeAccount";
+const VAULT_KEY = "rcord.accounts";
+const ADDING_KEY = "rcord.addingAccount";
+
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    const current = get(app).user?.id;
+    if (event.key === ACTIVE_KEY && event.newValue !== null && current !== undefined && event.newValue !== current) {
+      window.location.reload();
+    }
+  });
+}
 const REFRESH_KEY = "rcord.refresh";
 const EXPIRY_KEY = "rcord.tokenExpiry";
 const GATEWAY_RENEW_GAP_MS = 60_000;
@@ -652,7 +663,6 @@ const TYPING_SWEEP_MS = 1_000;
 const READ_STATE_REFRESH_MS = 500;
 const NOTIFICATION_EXCERPT = 140;
 const NO_ROLE_IDS: ReadonlySet<Id> = new Set();
-const AUDIT_PAGE = 50;
 const TIMER_MAX_MS = 2_147_483_647;
 const TIMEOUT_GRACE_MS = 250;
 const SESSION_EXPIRED = "Session expirée, reconnectez-vous";
@@ -1603,7 +1613,7 @@ function releaseHolds(): void {
   streamHolds.clear();
 }
 
-function entries(value: unknown): unknown[] {
+export function entries(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
@@ -1856,7 +1866,7 @@ function readRole(payload: Record<string, unknown>): Role | null {
   };
 }
 
-function readUser(entry: unknown): User | null {
+export function readUser(entry: unknown): User | null {
   const payload = record(entry);
   const id = text(payload?.id);
   const username = text(payload?.username);
@@ -4144,7 +4154,8 @@ function upsertRelationship(
   if (kind === null) {
     return others;
   }
-  const next = [...others, { user, kind }];
+  const nickname = kind === "friend" ? (list.find((entry) => entry.user.id === user.id)?.nickname ?? null) : null;
+  const next = [...others, { user, kind, nickname }];
   return next.sort((left, right) => left.user.username.localeCompare(right.user.username));
 }
 
@@ -4823,7 +4834,7 @@ function applyMemberAdd(payload: Record<string, unknown>): void {
   });
 }
 
-function applyMemberRemove(payload: Record<string, unknown>): void {
+export function applyMemberRemove(payload: Record<string, unknown>): void {
   const guildId = text(payload.guild_id);
   const userId = text(payload.user_id);
   if (guildId === null || userId === null) {
@@ -4851,7 +4862,7 @@ function applyMemberRemove(payload: Record<string, unknown>): void {
   });
 }
 
-function applyMemberUpdate(payload: Record<string, unknown>): void {
+export function applyMemberUpdate(payload: Record<string, unknown>): void {
   const guildId = text(payload.guild_id);
   const userId = text(payload.user_id);
   if (guildId === null || userId === null) {
@@ -4883,7 +4894,7 @@ function applyMemberUpdate(payload: Record<string, unknown>): void {
   }
 }
 
-function upsertBan(state: AppState, ban: GuildBan, complete: boolean): AppState {
+export function upsertBan(state: AppState, ban: GuildBan, complete: boolean): AppState {
   const list = state.bans;
   if (list === null || list.guildId !== ban.guild_id) {
     return state;
@@ -4898,7 +4909,7 @@ function upsertBan(state: AppState, ban: GuildBan, complete: boolean): AppState 
   return { ...state, bans: { ...list, bans } };
 }
 
-function dropBan(state: AppState, guildId: Id, userId: Id): AppState {
+export function dropBan(state: AppState, guildId: Id, userId: Id): AppState {
   const list = state.bans;
   if (list === null || list.guildId !== guildId) {
     return state;
@@ -4929,7 +4940,7 @@ function applyBanChange(payload: Record<string, unknown>, added: boolean): void 
   }
 }
 
-function readAuditEntry(entry: unknown): AuditLogEntry | null {
+export function readAuditEntry(entry: unknown): AuditLogEntry | null {
   const payload = record(entry);
   const id = text(payload?.id);
   const guildId = text(payload?.guild_id);
@@ -4949,7 +4960,7 @@ function readAuditEntry(entry: unknown): AuditLogEntry | null {
   };
 }
 
-function withActors(known: Id[], entries: AuditLogEntry[]): Id[] {
+export function withActors(known: Id[], entries: AuditLogEntry[]): Id[] {
   const actors = [...known];
   for (const entry of entries) {
     if (entry.actor_id !== null && !actors.includes(entry.actor_id)) {
@@ -5176,6 +5187,13 @@ function applyDispatch(event: string, data: unknown): void {
     applyPinsUpdate(payload);
   } else if (event === "FRIEND_UPDATE") {
     applyFriendUpdate(payload);
+  } else if (event === "FRIEND_NICKNAME_UPDATE") {
+    const target = text(payload.user_id);
+    const nickname = text(payload.nickname);
+    app.update((state) => ({
+      ...state,
+      relationships: state.relationships.map((entry) => (entry.user.id === target ? { ...entry, nickname } : entry)),
+    }));
   } else if (event === "CLOSE_FRIENDS_UPDATE") {
     const closeFriends = readCloseFriends(payload.close_friends);
     app.update((state) => ({ ...state, closeFriends }));
@@ -5580,6 +5598,8 @@ async function loadOlder(channelId: Id): Promise<boolean> {
 
 async function startSession(token: string, user: User): Promise<void> {
   remember(TOKEN_KEY, token);
+  api.configure({ account: user.id });
+  remember(ACTIVE_KEY, user.id);
   installAudioUnlock();
   outboxKey = outboxStorageKey(api.getBaseUrl(), user.id);
   const outbox = loadOutbox(outboxKey);
@@ -5705,7 +5725,7 @@ export function restoreSession(): Promise<void> {
   if (storedToken === null || get(app).user !== null) {
     return Promise.resolve();
   }
-  api.configure({ token: storedToken, refresh: recall(REFRESH_KEY) });
+  api.configure({ token: storedToken, refresh: recall(REFRESH_KEY), account: recall(ACTIVE_KEY) });
   app.update((state) => ({ ...state, token: storedToken }));
   scheduleRefresh(storedExpiry() ?? 0);
   restoreAttempts = 0;
@@ -5778,6 +5798,9 @@ export async function signIn(
     rememberDevice(server, name, session.device_token);
     keepSession(session);
     await startSession(session.token, session.user);
+    if (recall(VAULT_KEY) !== null || recall(ADDING_KEY) !== null) {
+      void import("./accounts").then((accounts) => accounts.enroll(session));
+    }
     return true;
   });
   return outcome === true;
@@ -5789,6 +5812,19 @@ function mfaRequired(failure: unknown): boolean {
   );
 }
 
+export function leaveSession(): void {
+  dropSession(null);
+}
+
+export async function enterSession(session: api.Session): Promise<void> {
+  api.configure({
+    token: session.token,
+    refresh: api.SERVED_ORIGIN === null ? (session.refresh_token ?? null) : null,
+  });
+  keepSession(session);
+  await startSession(session.token, session.user);
+}
+
 export function dismissMfaChallenge(): void {
   if (get(app).mfaChallenge !== null) {
     app.update((state) => ({ ...state, mfaChallenge: null }));
@@ -5796,10 +5832,14 @@ export function dismissMfaChallenge(): void {
 }
 
 export async function signOut(): Promise<void> {
+  const leaving = get(app).user?.id;
   try {
     await api.logout();
   } catch {
     api.configure({ token: null });
+  }
+  if (leaving !== undefined && recall(VAULT_KEY) !== null) {
+    void import("./accounts").then((accounts) => accounts.forgetSignedOut(leaving));
   }
   dropSession(null);
 }
@@ -8550,7 +8590,7 @@ export async function moderateVoice(userId: Id, patch: api.VoiceModeration): Pro
   return outcome === true;
 }
 
-function memberPermissions(state: AppState, userId: Id): number {
+export function memberPermissions(state: AppState, userId: Id): number {
   const guild = state.guilds.find((entry) => entry.id === state.activeGuildId);
   if (guild === undefined) {
     return 0;
@@ -8594,272 +8634,8 @@ export function canModerateGuild(state: AppState): boolean {
   return grantsAny(guildPermissions(state), MODERATION_PERMISSIONS);
 }
 
-export function auditActors(state: AppState): Id[] {
-  const guild = state.guilds.find((entry) => entry.id === state.activeGuildId);
-  const listed: Id[] = guild === undefined ? [] : [guild.owner_id];
-  for (const member of state.members) {
-    const powers = memberPermissions(state, member.id);
-    if (!listed.includes(member.id) && grantsAny(powers, AUDITED_PERMISSIONS)) {
-      listed.push(member.id);
-    }
-  }
-  for (const actor of state.audit?.actors ?? []) {
-    if (!listed.includes(actor)) {
-      listed.push(actor);
-    }
-  }
-  return listed;
-}
-
-export function auditUser(state: AppState, userId: Id): User | null {
-  return state.audit?.users[userId] ?? findUser(state, userId);
-}
-
 function noGuild<T>(): Attempt<T> {
   return { ok: false, error: "Aucun serveur sélectionné" };
-}
-
-const MODERATION_ERRORS: Partial<Record<number, string>> = {
-  400: "Demande invalide : la raison doit faire au plus 512 caractères et vous ne pouvez pas vous viser vous-même",
-  403: "Action refusée : permission ou rang insuffisant",
-  404: "Membre introuvable sur ce serveur",
-  429: "Trop d'actions de modération, réessayez dans un instant",
-};
-
-export async function kickMember(userId: Id, reason: string): Promise<Attempt<void>> {
-  const guildId = get(app).activeGuildId;
-  if (guildId === null) {
-    return noGuild();
-  }
-  return attempt(async () => {
-    await api.kickMember(guildId, userId, reason);
-    applyMemberRemove({ guild_id: guildId, user_id: userId });
-  }, MODERATION_ERRORS);
-}
-
-export async function banMember(
-  userId: Id,
-  reason: string,
-  deleteMessageSeconds: number,
-): Promise<Attempt<void>> {
-  const guildId = get(app).activeGuildId;
-  if (guildId === null) {
-    return noGuild();
-  }
-  return attempt(async () => {
-    const ban = await api.banMember(guildId, userId, reason, deleteMessageSeconds);
-    applyMemberRemove({ guild_id: guildId, user_id: userId });
-    app.update((state) => upsertBan(state, ban, true));
-  }, MODERATION_ERRORS);
-}
-
-export async function unbanMember(userId: Id, reason = ""): Promise<Attempt<void>> {
-  const guildId = get(app).activeGuildId;
-  if (guildId === null) {
-    return noGuild();
-  }
-  return attempt(async () => {
-    await api.unbanMember(guildId, userId, reason);
-    app.update((state) => dropBan(state, guildId, userId));
-  }, { ...MODERATION_ERRORS, 404: "Cet utilisateur n'est pas banni" });
-}
-
-export async function timeoutMember(
-  userId: Id,
-  durationSeconds: number | null,
-  reason: string,
-): Promise<Attempt<void>> {
-  const guildId = get(app).activeGuildId;
-  if (guildId === null) {
-    return noGuild();
-  }
-  return attempt(async () => {
-    const updated = await api.setMemberTimeout(guildId, userId, durationSeconds, reason);
-    applyMemberUpdate(updated);
-  }, MODERATION_ERRORS);
-}
-
-export async function loadBans(): Promise<void> {
-  const guildId = get(app).activeGuildId;
-  if (guildId === null) {
-    return;
-  }
-  app.update((state) => ({
-    ...state,
-    bans: {
-      guildId,
-      loading: true,
-      error: null,
-      bans: state.bans?.guildId === guildId ? state.bans.bans : [],
-    },
-  }));
-  const outcome = await attempt(() => api.listBans(guildId));
-  app.update((state) => {
-    const list = state.bans;
-    if (list === null || list.guildId !== guildId) {
-      return state;
-    }
-    return outcome.ok
-      ? { ...state, bans: { guildId, loading: false, error: null, bans: outcome.value } }
-      : { ...state, bans: { ...list, loading: false, error: outcome.error } };
-  });
-}
-
-function mergeAudit(current: AuditLogEntry[], incoming: unknown[]): AuditLogEntry[] {
-  const merged = new Map<Id, AuditLogEntry>();
-  for (const entry of current) {
-    merged.set(entry.id, entry);
-  }
-  for (const raw of incoming) {
-    const entry = readAuditEntry(raw);
-    if (entry !== null) {
-      merged.set(entry.id, entry);
-    }
-  }
-  return [...merged.values()].sort((left, right) => compareIds(right.id, left.id));
-}
-
-function indexUsers(known: Record<Id, User>, listed: unknown[]): Record<Id, User> {
-  const users = { ...known };
-  for (const raw of listed) {
-    const user = readUser(raw);
-    if (user !== null) {
-      users[user.id] = user;
-    }
-  }
-  return users;
-}
-
-async function fetchAudit(
-  guildId: Id,
-  actionType: AuditActionType | null,
-  actorId: Id | null,
-  before: Id | null,
-): Promise<void> {
-  const outcome = await attempt(() =>
-    api.listAuditLog(guildId, { actionType, actorId, before, limit: AUDIT_PAGE }),
-  );
-  app.update((state) => {
-    const audit = state.audit;
-    if (
-      audit === null ||
-      audit.guildId !== guildId ||
-      audit.actionType !== actionType ||
-      audit.actorId !== actorId
-    ) {
-      return state;
-    }
-    if (!outcome.ok) {
-      return { ...state, audit: { ...audit, loading: false, error: outcome.error } };
-    }
-    const page = entries(outcome.value.entries);
-    const fresh = mergeAudit(audit.entries, page);
-    return {
-      ...state,
-      audit: {
-        ...audit,
-        entries: fresh,
-        users: indexUsers(audit.users, entries(outcome.value.users)),
-        actors: withActors(audit.actors, fresh),
-        loading: false,
-        complete: page.length < AUDIT_PAGE,
-        error: null,
-      },
-    };
-  });
-}
-
-export async function loadAuditLog(
-  actionType: AuditActionType | null,
-  actorId: Id | null,
-): Promise<void> {
-  const guildId = get(app).activeGuildId;
-  if (guildId === null) {
-    return;
-  }
-  app.update((state) => {
-    const previous = state.audit?.guildId === guildId ? state.audit : null;
-    return {
-      ...state,
-      audit: {
-        guildId,
-        actionType,
-        actorId,
-        entries: [],
-        users: previous?.users ?? {},
-        actors: previous?.actors ?? [],
-        loading: true,
-        complete: false,
-        error: null,
-      },
-    };
-  });
-  await fetchAudit(guildId, actionType, actorId, null);
-}
-
-export async function loadOlderAudit(): Promise<void> {
-  const audit = get(app).audit;
-  const last = audit?.entries[audit.entries.length - 1];
-  if (audit === null || audit.loading || audit.complete || last === undefined) {
-    return;
-  }
-  app.update((state) =>
-    state.audit === audit ? { ...state, audit: { ...audit, loading: true, error: null } } : state,
-  );
-  await fetchAudit(audit.guildId, audit.actionType, audit.actorId, last.id);
-}
-
-export async function loadGuildReports(status: ReportStatus | null): Promise<void> {
-  const guildId = get(app).activeGuildId;
-  if (guildId === null) {
-    return;
-  }
-  app.update((state) => ({
-    ...state,
-    reports: {
-      guildId,
-      status,
-      loading: true,
-      error: null,
-      reports: state.reports?.guildId === guildId && state.reports.status === status
-        ? state.reports.reports
-        : [],
-    },
-  }));
-  const outcome = await attempt(() => api.listReports(guildId, status));
-  app.update((state) => {
-    const queue = state.reports;
-    if (queue === null || queue.guildId !== guildId || queue.status !== status) {
-      return state;
-    }
-    return outcome.ok
-      ? { ...state, reports: { ...queue, loading: false, error: null, reports: outcome.value } }
-      : { ...state, reports: { ...queue, loading: false, error: outcome.error } };
-  });
-}
-
-export async function setGuildReportStatus(
-  reportId: Id,
-  status: ReportStatus,
-): Promise<Attempt<void>> {
-  const guildId = get(app).activeGuildId;
-  if (guildId === null) {
-    return noGuild();
-  }
-  return attempt(async () => {
-    const updated = await api.updateReport(guildId, reportId, status);
-    app.update((state) => {
-      const queue = state.reports;
-      if (queue === null || queue.guildId !== updated.guild_id) {
-        return state;
-      }
-      const reports =
-        queue.status !== null && queue.status !== updated.status
-          ? queue.reports.filter((report) => report.id !== updated.id)
-          : queue.reports.map((report) => (report.id === updated.id ? updated : report));
-      return { ...state, reports: { ...queue, reports } };
-    });
-  });
 }
 
 export function closeGuildModeration(): void {

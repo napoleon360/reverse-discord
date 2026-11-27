@@ -21,6 +21,7 @@ pub mod export_stream;
 pub mod feeds;
 pub mod forums;
 pub mod friends;
+pub mod full_profile;
 pub mod guild_events;
 pub mod guilds;
 pub mod inbox;

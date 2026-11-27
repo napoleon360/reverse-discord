@@ -3,9 +3,10 @@ use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence::{self, Viewer};
 use crate::state::AppState;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::Json;
-use rcord_db::repos::{friends, guilds, notes, roles, users};
+use rcord_db::repos::{dms, friends, guilds, notes, roles, users};
+use rcord_proto::full_profile::ProfileQuery;
 use rcord_proto::gateway::USER_UPDATE;
 use rcord_proto::ids::UserId;
 use rcord_proto::rest::User;
@@ -123,8 +124,11 @@ pub(crate) async fn announce_profile(state: &AppState, user: &User) -> AppResult
             .events
             .send(GatewayEvent::guild(guild.id, USER_UPDATE, payload.clone()));
     }
-    let friend_ids = friends::friend_ids(&state.db.pool, user.id).await?;
-    for event in GatewayEvent::users(&friend_ids, USER_UPDATE, &payload) {
+    let mut contacts = friends::friend_ids(&state.db.pool, user.id).await?;
+    contacts.extend(dms::partner_ids(&state.db.pool, user.id).await?);
+    contacts.sort_unstable();
+    contacts.dedup();
+    for event in GatewayEvent::users(&contacts, USER_UPDATE, &payload) {
         let _ = state.events.send(event);
     }
     Ok(())
@@ -146,22 +150,31 @@ pub async fn get(
     State(state): State<AppState>,
     viewer: AuthUser,
     Path(user_id): Path<u64>,
+    Query(query): Query<ProfileQuery>,
 ) -> AppResult<Json<UserProfile>> {
     let target = UserId::from_u64(user_id);
     let pool = &state.db.pool;
     let user = visible_profile(&state, viewer.id, target).await?;
     let note = notes::get(pool, viewer.id, target).await?;
+    let full = users::profile_visible(pool, viewer.id, target).await?;
+    let friend = full
+        && target != viewer.id
+        && friends::kind(pool, viewer.id, target).await? == Some(RelationshipKind::Friend);
     let presence = if target == viewer.id {
         Some(presence::view(target, Viewer::Owner, presence::now_secs()))
-    } else if users::profile_visible(pool, viewer.id, target).await? {
-        let relation =
-            if friends::kind(pool, viewer.id, target).await? == Some(RelationshipKind::Friend) {
-                Viewer::Friend
-            } else {
-                Viewer::Member
-            };
+    } else if full {
+        let relation = if friend {
+            Viewer::Friend
+        } else {
+            Viewer::Member
+        };
         Some(presence::view(target, relation, presence::now_secs()))
             .filter(|view| *view != rcord_proto::presence::PresenceView::offline())
+    } else {
+        None
+    };
+    let details = if full {
+        super::full_profile::details_for(&state, viewer.id, target, friend, query.guild_id).await?
     } else {
         None
     };
@@ -169,6 +182,7 @@ pub async fn get(
         user,
         note,
         presence,
+        details,
     }))
 }
 

@@ -14,6 +14,7 @@ pub mod error;
 pub mod event;
 pub mod feed;
 pub mod forum;
+pub mod full_profile;
 pub mod gateway;
 pub mod hardening;
 pub mod ids;

@@ -768,6 +768,22 @@ pub async fn conversation_ids(pool: &SqlitePool, user_id: UserId) -> sqlx::Resul
         .collect())
 }
 
+pub async fn partner_ids(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<UserId>> {
+    let rows = sqlx::query_as::<_, (i64,)>(
+        "SELECT DISTINCT r.user_id FROM dm_recipients r
+         WHERE r.user_id <> ?1
+           AND r.dm_id IN (SELECT dm_id FROM dm_recipients WHERE user_id = ?1)
+         ORDER BY r.user_id",
+    )
+    .bind(user_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id,)| UserId::from_u64(id as u64))
+        .collect())
+}
+
 pub async fn recipient_ids(pool: &SqlitePool, dm_id: ChannelId) -> sqlx::Result<Vec<UserId>> {
     let rows = sqlx::query_as::<_, (i64,)>(
         "SELECT user_id FROM dm_recipients WHERE dm_id = ? ORDER BY user_id",

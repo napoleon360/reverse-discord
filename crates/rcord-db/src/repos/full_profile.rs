@@ -1,0 +1,420 @@
+use super::begin_immediate;
+use rcord_proto::full_profile::{
+    ConnectionProvider, LinkedAccount, ProfileBadge, ProfileDetails, ProfileTheme, RecentActivity,
+    LONG_TIME_MEMBER_SECS, RECENT_ACTIVITIES_MAX,
+};
+use rcord_proto::ids::{GuildId, UserId};
+use rcord_proto::presence::ActivityKind;
+use sqlx::{Sqlite, SqlitePool, Transaction};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileBasics {
+    pub pronouns: Option<String>,
+    pub theme: Option<ProfileTheme>,
+    pub avatar_decoration: Option<String>,
+    pub created_at: i64,
+    pub bot: bool,
+    pub system: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivityAudience {
+    Everything,
+    SharedInGuilds,
+    Nothing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DetailsView {
+    pub hidden_connections: bool,
+    pub activities: ActivityAudience,
+    pub guild: Option<GuildId>,
+    pub now: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DetailsChanges<'a> {
+    pub pronouns: Option<Option<&'a str>>,
+    pub theme: Option<Option<ProfileTheme>>,
+    pub avatar_decoration: Option<Option<&'a str>>,
+    pub showcase_games: Option<&'a [String]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActivitySpan {
+    pub kind: ActivityKind,
+    pub name: String,
+    pub details: Option<String>,
+    pub started_at: i64,
+    pub ended_at: i64,
+    pub in_guilds: bool,
+}
+
+type BasicsRow = (
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+    i64,
+    i64,
+    i64,
+);
+
+const fn kind_name(kind: ActivityKind) -> Option<&'static str> {
+    match kind {
+        ActivityKind::Playing => Some("playing"),
+        ActivityKind::Listening => Some("listening"),
+        ActivityKind::Watching => Some("watching"),
+        ActivityKind::Streaming => Some("streaming"),
+        ActivityKind::Custom => None,
+    }
+}
+
+fn kind_of(raw: &str) -> Option<ActivityKind> {
+    match raw {
+        "playing" => Some(ActivityKind::Playing),
+        "listening" => Some(ActivityKind::Listening),
+        "watching" => Some(ActivityKind::Watching),
+        "streaming" => Some(ActivityKind::Streaming),
+        _ => None,
+    }
+}
+
+fn color(raw: Option<i64>) -> Option<u32> {
+    raw.and_then(|value| u32::try_from(value).ok())
+        .filter(|value| *value <= 0x00FF_FFFF)
+}
+
+pub async fn basics(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Option<ProfileBasics>> {
+    let row = sqlx::query_as::<_, BasicsRow>(
+        "SELECT pronouns, theme_primary, theme_accent, avatar_decoration,
+                COALESCE(CAST(strftime('%s', created_at) AS INTEGER), 0), is_bot, is_system
+         FROM users WHERE id = ?",
+    )
+    .bind(user_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(
+        |(pronouns, primary, accent, avatar_decoration, created_at, bot, system)| ProfileBasics {
+            pronouns,
+            theme: color(primary)
+                .zip(color(accent))
+                .map(|(primary, accent)| ProfileTheme { primary, accent }),
+            avatar_decoration,
+            created_at,
+            bot: bot != 0,
+            system: system != 0,
+        },
+    ))
+}
+
+pub fn badges(basics: &ProfileBasics, develops: bool, now: i64) -> Vec<ProfileBadge> {
+    let mut badges = Vec::new();
+    if basics.system {
+        badges.push(ProfileBadge::System);
+    }
+    if basics.bot {
+        badges.push(ProfileBadge::Bot);
+    }
+    if develops {
+        badges.push(ProfileBadge::ActiveDeveloper);
+    }
+    if !basics.system
+        && !basics.bot
+        && basics.created_at > 0
+        && now.saturating_sub(basics.created_at) >= LONG_TIME_MEMBER_SECS
+    {
+        badges.push(ProfileBadge::LongTimeMember);
+    }
+    badges
+}
+
+pub async fn develops(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<bool> {
+    let (owned,) = sqlx::query_as::<_, (i64,)>(
+        "SELECT EXISTS (SELECT 1 FROM applications WHERE owner_id = ?)",
+    )
+    .bind(user_id.as_u64() as i64)
+    .fetch_one(pool)
+    .await?;
+    Ok(owned != 0)
+}
+
+pub async fn joined_at(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> sqlx::Result<Option<i64>> {
+    let row = sqlx::query_as::<_, (Option<i64>,)>(
+        "SELECT CAST(strftime('%s', joined_at) AS INTEGER) FROM guild_members
+         WHERE guild_id = ? AND user_id = ?",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .bind(user_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.and_then(|(at,)| at))
+}
+
+pub async fn showcase_games(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<String>> {
+    let rows = sqlx::query_as::<_, (String,)>(
+        "SELECT name FROM user_showcase_games WHERE user_id = ? ORDER BY position",
+    )
+    .bind(user_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(name,)| name).collect())
+}
+
+async fn replace_games(
+    tx: &mut Transaction<'static, Sqlite>,
+    user_id: UserId,
+    games: &[String],
+) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM user_showcase_games WHERE user_id = ?")
+        .bind(user_id.as_u64() as i64)
+        .execute(&mut **tx)
+        .await?;
+    for (position, name) in games.iter().enumerate() {
+        sqlx::query("INSERT INTO user_showcase_games (user_id, position, name) VALUES (?, ?, ?)")
+            .bind(user_id.as_u64() as i64)
+            .bind(position as i64)
+            .bind(name)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
+}
+
+pub async fn update(
+    pool: &SqlitePool,
+    user_id: UserId,
+    changes: DetailsChanges<'_>,
+) -> sqlx::Result<bool> {
+    let mut tx = begin_immediate(pool).await?;
+    let theme = changes.theme.flatten();
+    let updated = sqlx::query(
+        "UPDATE users SET
+             pronouns = CASE WHEN ?1 THEN ?2 ELSE pronouns END,
+             theme_primary = CASE WHEN ?3 THEN ?4 ELSE theme_primary END,
+             theme_accent = CASE WHEN ?3 THEN ?5 ELSE theme_accent END,
+             avatar_decoration = CASE WHEN ?6 THEN ?7 ELSE avatar_decoration END
+         WHERE id = ?8 AND deleted_at IS NULL",
+    )
+    .bind(changes.pronouns.is_some())
+    .bind(changes.pronouns.flatten())
+    .bind(changes.theme.is_some())
+    .bind(theme.map(|theme| i64::from(theme.primary)))
+    .bind(theme.map(|theme| i64::from(theme.accent)))
+    .bind(changes.avatar_decoration.is_some())
+    .bind(changes.avatar_decoration.flatten())
+    .bind(user_id.as_u64() as i64)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if updated == 0 {
+        return Ok(false);
+    }
+    if let Some(games) = changes.showcase_games {
+        replace_games(&mut tx, user_id, games).await?;
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+fn provider_rank(provider: ConnectionProvider) -> usize {
+    ConnectionProvider::ALL
+        .iter()
+        .position(|known| *known == provider)
+        .unwrap_or(usize::MAX)
+}
+
+pub async fn connections(
+    pool: &SqlitePool,
+    user_id: UserId,
+    hidden_too: bool,
+) -> sqlx::Result<Vec<LinkedAccount>> {
+    let rows = sqlx::query_as::<_, (String, String, Option<String>, i64)>(
+        "SELECT provider, display_name, url, visible FROM user_connections
+         WHERE user_id = ? AND (? OR visible = 1)",
+    )
+    .bind(user_id.as_u64() as i64)
+    .bind(hidden_too)
+    .fetch_all(pool)
+    .await?;
+    let mut linked: Vec<LinkedAccount> = rows
+        .into_iter()
+        .filter_map(|(provider, display_name, url, visible)| {
+            ConnectionProvider::parse(&provider).map(|provider| LinkedAccount {
+                provider,
+                display_name,
+                url,
+                visible: visible != 0,
+            })
+        })
+        .collect();
+    linked.sort_by_key(|account| provider_rank(account.provider));
+    Ok(linked)
+}
+
+pub async fn upsert_connection(
+    pool: &SqlitePool,
+    user_id: UserId,
+    account: &LinkedAccount,
+    now: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO user_connections (user_id, provider, display_name, url, visible, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (user_id, provider) DO UPDATE SET
+             display_name = excluded.display_name,
+             url = excluded.url,
+             visible = excluded.visible,
+             updated_at = excluded.updated_at",
+    )
+    .bind(user_id.as_u64() as i64)
+    .bind(account.provider.as_str())
+    .bind(&account.display_name)
+    .bind(&account.url)
+    .bind(account.visible)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn remove_connection(
+    pool: &SqlitePool,
+    user_id: UserId,
+    provider: ConnectionProvider,
+) -> sqlx::Result<bool> {
+    let removed = sqlx::query("DELETE FROM user_connections WHERE user_id = ? AND provider = ?")
+        .bind(user_id.as_u64() as i64)
+        .bind(provider.as_str())
+        .execute(pool)
+        .await?;
+    Ok(removed.rows_affected() > 0)
+}
+
+pub async fn record_activities(
+    pool: &SqlitePool,
+    user_id: UserId,
+    spans: &[ActivitySpan],
+) -> sqlx::Result<usize> {
+    let kept: Vec<(&ActivitySpan, &'static str)> = spans
+        .iter()
+        .filter_map(|span| kind_name(span.kind).map(|kind| (span, kind)))
+        .filter(|(span, _)| !span.name.trim().is_empty() && span.ended_at >= span.started_at)
+        .collect();
+    if kept.is_empty() {
+        return Ok(0);
+    }
+    let user = user_id.as_u64() as i64;
+    let mut tx = begin_immediate(pool).await?;
+    for (span, kind) in &kept {
+        sqlx::query(
+            "INSERT INTO user_activity_history
+                 (user_id, kind, name, details, started_at, ended_at, in_guilds)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(user)
+        .bind(*kind)
+        .bind(span.name.chars().take(128).collect::<String>())
+        .bind(&span.details)
+        .bind(span.started_at)
+        .bind(span.ended_at)
+        .bind(span.in_guilds)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query(
+        "DELETE FROM user_activity_history
+         WHERE user_id = ?1 AND id NOT IN (
+             SELECT id FROM user_activity_history WHERE user_id = ?1
+             ORDER BY ended_at DESC, id DESC LIMIT ?2)",
+    )
+    .bind(user)
+    .bind(RECENT_ACTIVITIES_MAX as i64)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(kept.len())
+}
+
+pub async fn recent_activities(
+    pool: &SqlitePool,
+    user_id: UserId,
+    audience: ActivityAudience,
+) -> sqlx::Result<Vec<RecentActivity>> {
+    if audience == ActivityAudience::Nothing {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query_as::<_, (String, String, Option<String>, i64, i64)>(
+        "SELECT kind, name, details, started_at, ended_at FROM user_activity_history
+         WHERE user_id = ? AND (? OR in_guilds = 1)
+         ORDER BY ended_at DESC, id DESC LIMIT ?",
+    )
+    .bind(user_id.as_u64() as i64)
+    .bind(audience == ActivityAudience::Everything)
+    .bind(RECENT_ACTIVITIES_MAX as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(kind, name, details, started_at, ended_at)| {
+            kind_of(&kind).map(|kind| RecentActivity {
+                kind,
+                name,
+                details,
+                started_at,
+                ended_at,
+            })
+        })
+        .collect())
+}
+
+pub async fn details(
+    pool: &SqlitePool,
+    user_id: UserId,
+    view: DetailsView,
+) -> sqlx::Result<Option<ProfileDetails>> {
+    let Some(basics) = basics(pool, user_id).await? else {
+        return Ok(None);
+    };
+    let develops = develops(pool, user_id).await?;
+    let guild_joined_at = match view.guild {
+        Some(guild) => joined_at(pool, guild, user_id).await?,
+        None => None,
+    };
+    Ok(Some(ProfileDetails {
+        badges: badges(&basics, develops, view.now),
+        pronouns: basics.pronouns,
+        theme: basics.theme,
+        avatar_decoration: basics.avatar_decoration,
+        showcase_games: showcase_games(pool, user_id).await?,
+        connections: connections(pool, user_id, view.hidden_connections).await?,
+        created_at: basics.created_at,
+        guild_joined_at,
+        recent_activities: recent_activities(pool, user_id, view.activities).await?,
+        friend_nickname: None,
+    }))
+}
+
+pub(crate) async fn erase(
+    tx: &mut Transaction<'static, Sqlite>,
+    user_id: UserId,
+) -> sqlx::Result<()> {
+    for statement in [
+        "DELETE FROM user_showcase_games WHERE user_id = ?1",
+        "DELETE FROM user_connections WHERE user_id = ?1",
+        "DELETE FROM user_activity_history WHERE user_id = ?1",
+        "UPDATE users SET pronouns = NULL, theme_primary = NULL, theme_accent = NULL,
+             avatar_decoration = NULL
+         WHERE id = ?1",
+    ] {
+        sqlx::query(statement)
+            .bind(user_id.as_u64() as i64)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
+}

@@ -139,6 +139,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::preferences::routes())
         .merge(api::friends::routes())
         .merge(api::close_friends::routes())
+        .merge(api::full_profile::routes())
         .merge(api::dms::routes())
         .merge(api::reactions::routes())
         .merge(api::read_states::routes())

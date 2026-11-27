@@ -3,6 +3,7 @@
   import type { EchoMessage } from "../lib/companion";
   import { echoFeed } from "../lib/echoFeed";
   import { dismissEcho, runAction } from "../lib/echoRun";
+  import { openFullProfile } from "../lib/profileModal";
   import Icon from "./Icon.svelte";
 
   type Props = { conversationKey: string };
@@ -56,7 +57,7 @@
     <img class="avatar" src="/brand/echo.svg" alt="" width="40" height="40" />
     <div class="body">
       <header>
-        <span class="name">{ECHO_NAME}</span>
+        <button type="button" class="name" data-testid="echo-profile" onclick={() => openFullProfile("echo")}>{ECHO_NAME}</button>
         <span class="companion" data-testid="echo-badge">COMPAGNON</span>
         <time>{clock(message.createdAt)}</time>
         <button
@@ -150,8 +151,16 @@
     gap: 8px;
   }
   .name {
+    padding: 0;
+    border: 0;
+    background: transparent;
     color: var(--rcord-text-strong, var(--text-normal));
+    font: inherit;
     font-weight: var(--rcord-font-weight-semibold, 600);
+    cursor: pointer;
+  }
+  .name:hover {
+    text-decoration: underline;
   }
   .companion {
     padding: 0 6px;

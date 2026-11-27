@@ -1,5 +1,6 @@
 <script lang="ts">
   import { display } from "../lib/displayPrefs";
+  import { animates, motion } from "../lib/avatarMotion";
   import { tick, untrack } from "svelte";
   import type { Snippet } from "svelte";
   import { animatedAvatarUrl, emojiUrl, getBaseUrl } from "../lib/api";
@@ -207,8 +208,8 @@
 
   const parsed = $derived(parseMessage(content, context));
   const avatar = $derived(official ? OFFICIAL_AVATAR : avatarSource(avatarUrl));
-  const movingAvatar = $derived(STILL_MOTION ? null : animatedAvatarUrl(avatar));
-  const shownAvatar = $derived(hovering && movingAvatar !== null ? movingAvatar : avatar);
+  const movingAvatar = $derived(animatedAvatarUrl(avatar));
+  const shownAvatar = $derived(movingAvatar !== null && animates($motion, hovering) ? movingAvatar : avatar);
 
   function customReaction(emoji: string): CustomReaction | null {
     const found = CUSTOM_TOKEN.exec(emoji);
