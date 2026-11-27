@@ -1,31 +1,71 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { WAVEFORM_BARS, decodeWaveform, downsample, formatClock } from "../lib/voiceNote";
+  import { WAVEFORM_DECODE_MAX_BYTES, nextRate, rateLabel, waveformPeaks } from "../lib/chatV2";
   import Icon from "./Icon.svelte";
 
   type Props = {
     url: string;
     durationMs: number;
     waveform: string | null;
+    name?: string | null;
+    sizeBytes?: number;
     onerror?: () => void;
   };
 
   const SEEK_STEP = 0.05;
 
-  let { url, durationMs, waveform, onerror }: Props = $props();
+  let { url, durationMs, waveform, name = null, sizeBytes = 0, onerror }: Props = $props();
 
   let audio = $state<HTMLAudioElement | undefined>(undefined);
   let playing = $state(false);
   let position = $state(0);
   let frame: number | null = null;
+  let rate = $state(1);
+  let measured = $state(0);
+  let decoded = $state<number[] | null>(null);
+  let decoding = false;
 
   const bars = $derived.by((): number[] => {
-    const decoded = decodeWaveform(waveform);
-    return decoded.length === 0
-      ? Array.from({ length: WAVEFORM_BARS }, () => 0.3)
-      : downsample(decoded, WAVEFORM_BARS);
+    const stored = decodeWaveform(waveform);
+    if (stored.length > 0) {
+      return downsample(stored, WAVEFORM_BARS);
+    }
+    return decoded ?? Array.from({ length: WAVEFORM_BARS }, () => 0.3);
   });
-  const total = $derived(Math.max(durationMs, 1));
+  const total = $derived(Math.max(durationMs > 0 ? durationMs : measured, 1));
+
+  async function computeWave(): Promise<void> {
+    if (decoding || decoded !== null || waveform !== null || sizeBytes <= 0 || sizeBytes > WAVEFORM_DECODE_MAX_BYTES) {
+      return;
+    }
+    decoding = true;
+    try {
+      const response = await fetch(url, { credentials: "omit" });
+      const context = new AudioContext();
+      const buffer = await context.decodeAudioData(await response.arrayBuffer());
+      void context.close();
+      decoded = waveformPeaks(buffer.getChannelData(0), WAVEFORM_BARS);
+      if (durationMs <= 0) {
+        measured = buffer.duration * 1000;
+      }
+    } catch {
+      decoded = Array.from({ length: WAVEFORM_BARS }, () => 0.3);
+    }
+  }
+
+  $effect(() => {
+    if (name !== null) {
+      void computeWave();
+    }
+  });
+
+  function cycleRate(): void {
+    rate = nextRate(rate);
+    if (audio !== undefined) {
+      audio.playbackRate = rate;
+    }
+  }
   const progress = $derived(Math.min(Math.max(position / total, 0), 1));
   const width = $derived(bars.length * 4);
 
@@ -45,6 +85,7 @@
       return;
     }
     try {
+      audio.playbackRate = rate;
       await audio.play();
     } catch {
       onerror?.();
@@ -105,11 +146,14 @@
   });
 </script>
 
-<div class="voice-note" data-testid="voice-note">
+<div class="voice-note" class:named={name !== null} data-testid="voice-note">
+  {#if name !== null}
+    <span class="title" data-testid="audio-name">{name}</span>
+  {/if}
   <button
     type="button"
     class="toggle"
-    aria-label={playing ? "Mettre en pause le message vocal" : "Lire le message vocal"}
+    aria-label={playing ? `Mettre en pause ${name ?? "le message vocal"}` : `Lire ${name ?? "le message vocal"}`}
     onclick={() => void toggle()}
   >
     <Icon name={playing ? "pause" : "play"} size={16} />
@@ -142,10 +186,25 @@
     {/each}
   </svg>
   <span class="clock">{formatClock(playing || position > 0 ? position : total)}</span>
+  <button
+    type="button"
+    class="speed"
+    title="Vitesse de lecture"
+    aria-label={`Vitesse de lecture ${rateLabel(rate)}`}
+    data-testid="audio-speed"
+    onclick={cycleRate}
+  >
+    {rateLabel(rate)}
+  </button>
   <audio
     bind:this={audio}
-    preload="none"
+    preload={name === null ? "none" : "metadata"}
     src={url}
+    onloadedmetadata={() => {
+      if (durationMs <= 0 && audio !== undefined && Number.isFinite(audio.duration)) {
+        measured = audio.duration * 1000;
+      }
+    }}
     onplay={onPlay}
     onpause={onStop}
     onended={onEnded}
@@ -164,6 +223,35 @@
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-pill);
     background-color: var(--surface-glass-soft);
+  }
+  .voice-note.named {
+    flex-wrap: wrap;
+    border-radius: var(--radius-lg);
+  }
+  .title {
+    flex-basis: 100%;
+    overflow: hidden;
+    color: var(--text-strong);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .speed {
+    flex: none;
+    min-width: 2.25rem;
+    padding: 2px 6px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-pill);
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .speed:hover {
+    color: var(--text-strong);
   }
   .toggle {
     display: inline-flex;

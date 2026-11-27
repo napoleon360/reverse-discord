@@ -1,0 +1,461 @@
+<script lang="ts">
+  import { onDestroy, onMount, untrack } from "svelte";
+  import { absoluteUrl } from "../lib/api";
+  import type { Id } from "../lib/api";
+  import {
+    favoriteKey,
+    gifFavorites,
+    gifFile,
+    loadFavorites,
+    loadStickers,
+    myStickers,
+    searchGifs,
+    toggleFavorite,
+  } from "../lib/chatActions";
+  import type { GifResult, Sticker } from "../lib/chatActions";
+  import { app } from "../lib/store";
+  import Icon from "./Icon.svelte";
+
+  type Tab = "gifs" | "favorites" | "stickers";
+
+  type Tile = {
+    key: string;
+    title: string;
+    url: string;
+    preview: string;
+    width: number;
+    height: number;
+    attachment_id?: Id;
+    media?: string;
+  };
+
+  type Props = {
+    canAttach: boolean;
+    stickers: boolean;
+    onfile: (file: File) => void;
+    onsticker: (stickerId: Id) => void;
+    onclose: () => void;
+  };
+
+  const SEARCH_DELAY_MS = 300;
+
+  let { canAttach, stickers, onfile, onsticker, onclose }: Props = $props();
+
+  let tab = $state<Tab>(untrack(() => (canAttach ? "gifs" : "stickers")));
+  let query = $state("");
+  let results = $state<GifResult[] | null>(null);
+  let provider = $state<string | null>(null);
+  let searchError = $state<string | null>(null);
+  let notice = $state<string | null>(null);
+  let busy = $state(false);
+  let root = $state<HTMLDivElement | undefined>(undefined);
+  let input = $state<HTMLInputElement | undefined>(undefined);
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let searchSerial = 0;
+
+  const favorites = $derived($gifFavorites ?? []);
+  const favoriteTiles = $derived(
+    favorites
+      .filter((entry) => entry.available && entry.url !== null)
+      .map(
+        (entry): Tile => ({
+          key: entry.key,
+          title: entry.title,
+          url: entry.url ?? "",
+          preview: entry.url ?? "",
+          width: entry.width,
+          height: entry.height,
+          attachment_id: entry.attachment_id,
+          media: entry.media,
+        }),
+      ),
+  );
+  const gifTiles = $derived(
+    (results ?? []).map(
+      (entry): Tile => ({
+        key: entry.key,
+        title: entry.title,
+        url: entry.url,
+        preview: entry.preview_url,
+        width: entry.width,
+        height: entry.height,
+        attachment_id: entry.attachment_id,
+        media: entry.media,
+      }),
+    ),
+  );
+  const needle = $derived(query.trim().toLowerCase());
+  const stickerGroups = $derived.by(() => {
+    const groups = new Map<Id, Sticker[]>();
+    for (const sticker of $myStickers ?? []) {
+      const matches =
+        needle === "" || sticker.name.toLowerCase().includes(needle) || sticker.tags.toLowerCase().includes(needle);
+      if (matches) {
+        groups.set(sticker.guild_id, [...(groups.get(sticker.guild_id) ?? []), sticker]);
+      }
+    }
+    return [...groups.entries()].map(([guildId, listed]) => ({
+      guildId,
+      name: $app.guilds.find((guild) => guild.id === guildId)?.name ?? "Serveur",
+      stickers: listed,
+    }));
+  });
+
+  function runSearch(): void {
+    const serial = ++searchSerial;
+    searchError = null;
+    searchGifs(query)
+      .then((found) => {
+        if (serial === searchSerial) {
+          results = found.results;
+          provider = found.provider;
+        }
+      })
+      .catch(() => {
+        if (serial === searchSerial) {
+          results = [];
+          searchError = "La recherche de GIF a échoué.";
+        }
+      });
+  }
+
+  function onQuery(): void {
+    if (tab !== "gifs") {
+      return;
+    }
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+    timer = setTimeout(runSearch, SEARCH_DELAY_MS);
+  }
+
+  function choose(next: Tab): void {
+    tab = next;
+    notice = null;
+    if (next === "favorites") {
+      void loadFavorites().catch(() => (notice = "Les favoris n'ont pas pu être chargés."));
+    } else if (next === "stickers") {
+      void loadStickers().catch(() => (notice = "Les autocollants n'ont pas pu être chargés."));
+    } else if (results === null) {
+      runSearch();
+    }
+  }
+
+  async function send(tile: Tile): Promise<void> {
+    if (busy) {
+      return;
+    }
+    busy = true;
+    const file = await gifFile(tile.url, tile.title);
+    busy = false;
+    if (file === null) {
+      notice = "Ce GIF n'a pas pu être récupéré.";
+      return;
+    }
+    onfile(file);
+    onclose();
+  }
+
+  async function star(tile: Tile): Promise<void> {
+    const issue = await toggleFavorite(tile);
+    notice = issue;
+  }
+
+  function starred(tile: Tile): boolean {
+    return favoriteKey(tile.attachment_id ?? null, tile.media ?? null, favorites) !== null;
+  }
+
+  function onKey(event: KeyboardEvent): void {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onclose();
+    }
+  }
+
+  function onOutside(event: PointerEvent): void {
+    if (root !== undefined && event.target instanceof Node && !root.contains(event.target)) {
+      const opener = (event.target as HTMLElement).closest?.("[data-testid='gif-button']");
+      if (opener === null || opener === undefined) {
+        onclose();
+      }
+    }
+  }
+
+  onMount(() => {
+    input?.focus();
+    void loadFavorites().catch(() => undefined);
+    choose(tab);
+  });
+
+  onDestroy(() => {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+  });
+</script>
+
+<svelte:window onpointerdown={onOutside} />
+
+{#snippet grid(tiles: Tile[], empty: string)}
+  {#if tiles.length === 0}
+    <p class="empty">{empty}</p>
+  {:else}
+    <div class="tiles">
+      {#each tiles as tile (tile.key)}
+        <div class="tile">
+          <button
+            type="button"
+            class="gif"
+            title={tile.title}
+            aria-label={`Envoyer le GIF ${tile.title}`}
+            disabled={busy || !canAttach}
+            data-testid="gif-result"
+            onclick={() => void send(tile)}
+          >
+            <img src={absoluteUrl(tile.preview) ?? ""} alt={tile.title} loading="lazy" draggable="false" />
+          </button>
+          <button
+            type="button"
+            class="star"
+            class:on={starred(tile)}
+            aria-pressed={starred(tile)}
+            aria-label={starred(tile) ? `Retirer ${tile.title} des favoris` : `Ajouter ${tile.title} aux favoris`}
+            data-testid="gif-star"
+            onclick={() => void star(tile)}
+          >
+            <Icon name="star" size={14} filled={starred(tile)} />
+          </button>
+        </div>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+
+<div
+  class="gif-picker ui-glass"
+  role="dialog"
+  aria-label="GIF et autocollants"
+  tabindex="-1"
+  bind:this={root}
+  onkeydown={onKey}
+  data-testid="gif-picker"
+>
+  <div class="tabs" role="tablist" aria-label="Catégories">
+    <button type="button" role="tab" aria-selected={tab === "gifs"} class:active={tab === "gifs"} disabled={!canAttach} data-testid="gif-tab-gifs" onclick={() => choose("gifs")}>GIF</button>
+    <button type="button" role="tab" aria-selected={tab === "favorites"} class:active={tab === "favorites"} disabled={!canAttach} data-testid="gif-tab-favorites" onclick={() => choose("favorites")}>Favoris</button>
+    <button type="button" role="tab" aria-selected={tab === "stickers"} class:active={tab === "stickers"} disabled={!stickers} data-testid="gif-tab-stickers" onclick={() => choose("stickers")}>Autocollants</button>
+  </div>
+  <div class="search">
+    <Icon name="search" size={16} />
+    <input
+      bind:this={input}
+      bind:value={query}
+      type="search"
+      placeholder={tab === "stickers" ? "Chercher un autocollant" : tab === "favorites" ? "Vos GIF favoris" : "Chercher un GIF"}
+      aria-label="Rechercher"
+      data-testid="gif-search"
+      oninput={onQuery}
+    />
+  </div>
+  <div class="scroll">
+    {#if tab === "gifs"}
+      {#if results === null}
+        <p class="empty">Chargement…</p>
+      {:else}
+        {@render grid(gifTiles, needle === "" ? "Aucun GIF partagé sur ce serveur pour l'instant." : "Aucun GIF trouvé.")}
+      {/if}
+      {#if provider !== null}
+        <p class="credit">Résultats {provider === "giphy" ? "GIPHY" : provider} relayés par votre serveur : votre adresse IP n'est pas transmise.</p>
+      {:else if results !== null}
+        <p class="credit">Recherche dans les GIF partagés sur l'instance (aucun fournisseur externe configuré).</p>
+      {/if}
+      {#if searchError !== null}
+        <p class="error" role="alert">{searchError}</p>
+      {/if}
+    {:else if tab === "favorites"}
+      {@render grid(
+        favoriteTiles.filter((tile) => needle === "" || tile.title.toLowerCase().includes(needle)),
+        "Ajoutez des GIF à vos favoris avec l'étoile.",
+      )}
+    {:else}
+      {#if $myStickers === null}
+        <p class="empty">Chargement…</p>
+      {:else if stickerGroups.length === 0}
+        <p class="empty">Aucun autocollant : un serveur peut en ajouter dans Paramètres du serveur → Autocollants.</p>
+      {:else}
+        {#each stickerGroups as group (group.guildId)}
+          <p class="group">{group.name}</p>
+          <div class="stickers">
+            {#each group.stickers as sticker (sticker.id)}
+              <button
+                type="button"
+                class="sticker"
+                title={sticker.tags === "" ? sticker.name : `${sticker.name} — ${sticker.tags}`}
+                aria-label={`Envoyer l'autocollant ${sticker.name}`}
+                data-testid="sticker-choice"
+                onclick={() => onsticker(sticker.id)}
+              >
+                <img src={absoluteUrl(sticker.url) ?? ""} alt={sticker.name} loading="lazy" draggable="false" />
+              </button>
+            {/each}
+          </div>
+        {/each}
+      {/if}
+    {/if}
+    {#if notice !== null}
+      <p class="error" role="alert">{notice}</p>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .gif-picker {
+    position: absolute;
+    right: 16px;
+    bottom: calc(100% - 8px);
+    z-index: 6;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    box-sizing: border-box;
+    width: min(420px, calc(100vw - 32px));
+    height: min(440px, 64vh);
+    padding: 10px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-xl);
+    background-color: var(--surface-glass);
+    box-shadow: var(--shadow-lg);
+    backdrop-filter: blur(var(--blur));
+  }
+  .tabs {
+    display: flex;
+    gap: 4px;
+  }
+  .tabs button {
+    flex: 1;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .tabs button.active {
+    background-color: var(--bg-accent-soft);
+    color: var(--text-strong);
+  }
+  .tabs button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: var(--radius-md);
+    background-color: var(--surface-inset);
+    color: var(--text-faint);
+  }
+  .search input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: none;
+    color: var(--text-normal);
+    font: inherit;
+    outline: none;
+  }
+  .scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .tiles {
+    columns: 2;
+    column-gap: 6px;
+  }
+  .tile {
+    position: relative;
+    margin-bottom: 6px;
+    break-inside: avoid;
+  }
+  .gif {
+    display: block;
+    width: 100%;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    border-radius: var(--radius-md);
+    background-color: var(--surface-inset);
+    cursor: pointer;
+  }
+  .gif img {
+    display: block;
+    width: 100%;
+    min-height: 60px;
+    object-fit: cover;
+  }
+  .star {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background-color: rgba(10, 12, 18, 0.7);
+    color: #f3f4f6;
+    cursor: pointer;
+  }
+  .star.on {
+    color: #fbbf24;
+  }
+  .stickers {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+    gap: 6px;
+  }
+  .sticker {
+    aspect-ratio: 1;
+    padding: 4px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: none;
+    cursor: pointer;
+  }
+  .sticker:hover {
+    background-color: var(--bg-selected);
+  }
+  .sticker img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .group {
+    margin: 6px 0 4px;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .empty,
+  .credit {
+    margin: 8px 2px;
+    color: var(--text-faint);
+    font-size: 0.75rem;
+  }
+  .error {
+    margin: 8px 2px;
+    color: var(--text-danger);
+    font-size: 0.75rem;
+  }
+</style>

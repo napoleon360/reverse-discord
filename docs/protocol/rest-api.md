@@ -1096,6 +1096,48 @@ Nouveaux codes : 40070 auditeur d’une conférence, 40071 modèle invalide, 400
 
 - `UiPreferences.data_saver_mode` (faux par défaut) : réglé par `PATCH /users/@me/settings` `{ ui: { data_saver_mode } }`, diffusé par `USER_SETTINGS_UPDATE`.
 
+## Chat v2 : réponses, réactions, transfert, non-lu, autocollants et GIF (J37)
+
+Nouveaux codes : 40077 transfert refusé depuis ou vers une conversation secrète (E2EE), 40078 autocollant d’un serveur dont l’auteur n’est pas membre. Nouveaux types d’audit : `sticker_create`, `sticker_update`, `sticker_delete`, `message_reactions_clear`. Migration `0037` : tables `guild_stickers`, `message_stickers`, `message_forwards` (avec déclencheurs qui les vident à la suppression définitive d’un message) et `user_gif_favorites`.
+
+### Réponses avec ou sans mention
+
+- `POST /channels/{id}/messages` et `POST /dms/{id}/messages` acceptent `mention_replied_user` (faux par défaut, comme l’API de Discord ; l’interface l’envoie à vrai tant que le bouton `@ON` du bandeau « Réponse à … » est allumé). Vrai avec `reply_to` : l’auteur du message cité est ajouté à `mentions` (dans une guilde s’il est membre et voit le salon, dans un message privé s’il en est destinataire), compte comme mention pour les non-lus, les notifications et le push. Jamais pour soi-même. Une modification du texte garde la mention de la réponse si elle avait été faite. Ignoré dans une conversation secrète.
+
+### Réactions
+
+- `GET /channels/{id}/messages/{id}/reactions` et `GET /dms/{id}/messages/{id}/reactions` → liste de `{ emoji, count, users }` (100 utilisateurs au plus par emoji), dans l’ordre des réactions du message ; 404 hors du salon ou de la conversation.
+- `DELETE /channels/{id}/messages/{id}/reactions` (`MANAGE_MESSAGES`, 403 sinon ; refusé pendant une exclusion temporaire) retire toutes les réactions d’un message → `[]`, `MESSAGE_REACTION_REMOVE_ALL` aux membres qui voient le salon et une entrée `message_reactions_clear` au journal (cible : le message ; `changes` : `channel_id`, `reactions` retirées). Rien n’est émis si le message n’avait aucune réaction.
+- `GET /users/@me/reactions/frequent` → `{ emojis }` : les trois emojis que l’utilisateur a le plus posés (salons et messages privés confondus, réactions encore présentes), complétés par 👍, ❤️ et 😂.
+
+### Transfert
+
+- `POST /channels/{id}/messages/{id}/forward` et `POST /dms/{id}/messages/{id}/forward`, corps `{ channel_id }` ou `{ dm_id }` (exactement un, 400 sinon) et `attachment_ids` (10 au plus : copies que le client a téléversées vers la destination, même plafond que l’envoi). Le serveur relit le message source (accès en lecture exigé), refuse une source ou une destination chiffrée (400 `40077`), puis publie dans la destination par le chemin ordinaire de l’envoi (`SEND_MESSAGES`, `ATTACH_FILES` pour les fichiers, exclusion temporaire, mode lent, AutoMod, blocage, robots) un message au contenu vide qui porte `forwarded` : `kind` (`channel` ou `dm`), `guild_id`, `channel_id`, `message_id`, `author_id`, `author_name`, `content`, `attachment_count`. Le texte copié a ses jetons `<@id>`, `<@&id>` et `<#id>` remplacés par des noms lisibles : un transfert ne mentionne jamais personne. Transférer un transfert garde la source d’origine. Réponse `{ message }` (salon) ou `{ dm_message }` (message privé). 10 transferts par minute.
+- `GET /users/@me/forward-targets` → destinations où l’appelant peut écrire : ses conversations privées (Messages enregistrés en tête, `saved_notes: true` ; ni conversation secrète ni fil officiel) puis les salons texte où il a `VIEW_CHANNEL` et `SEND_MESSAGES` (`guild_id`, `guild_name`, `attach` si `ATTACH_FILES`), 500 au plus ; les serveurs où il est exclu temporairement sont omis.
+
+### Marquer comme non lu
+
+- `POST /channels/{id}/messages/{id}/unread` et `POST /dms/{id}/messages/{id}/unread` reculent le marqueur de lecture juste avant ce message (au message précédent du salon, hors fils ; 0 pour le premier) puis recomptent mentions et non-lus → l’état de lecture avec `manual: true`, aussi envoyé en `MESSAGE_ACK` à toutes les connexions de l’utilisateur. Un message de fil est refusé (400). Même seau que les acquittements.
+
+### Autocollants de serveur
+
+- `GET /guilds/{id}/stickers` (membre) et `GET /users/@me/stickers` (tous ceux des serveurs de l’appelant) → `Sticker` : `id`, `guild_id`, `name`, `tags`, `format` (`png`, `apng`, `webp`, `gif`), `width`, `height`, `size_bytes`, `creator_id`, `created_at`, `url`.
+- `POST /guilds/{id}/stickers` (`MANAGE_GUILD`, refusé pendant une exclusion temporaire), `multipart/form-data` : `name` (2 à 30 lettres, chiffres, espaces, `-` ou `_`, unique dans la guilde sans tenir compte de la casse), `tags` (liste séparée par des virgules, dédoublonnée, 200 caractères au plus) et `file` (512 Kio au plus, 413 au-delà ; format reconnu à ses octets, un PNG portant un bloc `acTL` est un APNG ; image lisible de 1024 × 1024 au plus ; JPEG refusé). Le fichier est gardé tel quel (animation intacte) dans `<RCORD_DATA_DIR>/emojis/sticker-<id>.<png|webp|gif>`, donc sauvegardé, restauré, compté et purgé avec les emojis. 60 autocollants par guilde. Réponse 201, `GUILD_STICKERS_UPDATE` et `sticker_create` au journal. 10 changements par 10 minutes.
+- `PATCH /guilds/{id}/stickers/{id}` (`MANAGE_GUILD`) `{ name?, tags? }` → l’autocollant, `GUILD_STICKERS_UPDATE`, `sticker_update`. `DELETE /guilds/{id}/stickers/{id}` (créateur ou `MANAGE_GUILD`) : fichier effacé, l’autocollant disparaît des messages qui le portaient, `GUILD_STICKERS_UPDATE`, `sticker_delete`.
+- `GET /stickers/{id}.{png|webp|gif}` : public comme les emojis (`nosniff`, CSP des médias, cache), 404 si l’extension ne correspond pas au format.
+- Envoi : `sticker_ids` (3 au plus, 400 au-delà) dans `POST /channels/{id}/messages` et `POST /dms/{id}/messages` ; même règle que les emojis personnalisés : l’auteur doit être membre du serveur de l’autocollant (400 `40078`). Un message peut ne contenir qu’un autocollant. Les messages portent `stickers` : `id`, `guild_id`, `name`, `format`, `url`.
+
+### GIF
+
+- `GET /gifs/search?q=` (64 caractères au plus ; 30 par minute) → `{ provider, results }`. Toujours : les GIF (`image/gif`, sans spoiler) partagés dans les salons que l’appelant voit et ses conversations privées, dont le nom de fichier contient `q` (les plus récents d’abord, doublons de nom et de taille écartés, 24 au plus) : `source: "instance"`, `attachment_id`, `url` signée. Si l’hôte a configuré un fournisseur (`RCORD_GIF_PROVIDER=giphy` et `RCORD_GIF_API_KEY` ; aucun par défaut), le serveur interroge GIPHY lui-même (`api.giphy.com/v1/gifs/search`, garde SSRF de `Outbound`, 1 Mio de réponse) et renvoie des résultats `source: "provider"` dont `url` et `preview_url` pointent vers `GET /gifs/media/{jeton}` : le navigateur ne contacte jamais le fournisseur, son adresse IP n’y est donc pas transmise. Sans fournisseur, rien ne sort de l’instance.
+- `GET /gifs/media/{jeton}` : jeton signé par le serveur (HMAC de l’adresse du média, hôtes `*.giphy.com` en `https` seulement) ; le serveur relaie le GIF (8 Mio au plus, en-tête GIF vérifié) avec `nosniff` et la CSP des médias ; 404 pour un jeton faux ou un fournisseur coupé.
+- `GET /users/@me/gif-favorites` → favoris (`key`, `title`, `url` fraîchement signée ou relayée, `width`, `height`, `source`, `attachment_id` ou `media`, `added_at`, `available` : faux si le GIF n’est plus lisible par l’utilisateur ou si le fournisseur est coupé). `PUT /users/@me/gif-favorites` `{ attachment_id }` (GIF que l’appelant peut lire, 404 sinon) ou `{ media, title?, width?, height? }` (jeton issu de ce serveur, 400 sinon) → 201 et la liste, ou 200 s’il y était déjà ; 100 favoris au plus (400). `DELETE /users/@me/gif-favorites/{key}` → la liste. Chaque changement envoie `GIF_FAVORITES_UPDATE` à toutes les sessions de l’utilisateur. Le favori garde une référence durable (pièce jointe ou adresse du média), jamais une URL signée. Les favoris sont exportés (`gif_favorites` de l’export) et effacés avec le compte.
+- Choisir un GIF : le client télécharge le GIF par son `url` puis le téléverse comme une pièce jointe ordinaire de la destination (quota et purge habituels) avant d’envoyer le message.
+
+### Aperçus de liens
+
+- Rappel (J18, inchangé) : un lien entouré de chevrons `<https://…>` n’est pas déroulé ; `PATCH …/messages/{id}` `{ suppress_embeds }` masque les aperçus d’un message, par son auteur ou par `MANAGE_MESSAGES`.
+
 ## Profils complets, comptes liés, médias animés, surnoms d’amis et comptes multiples (J36)
 
 ### Profil complet

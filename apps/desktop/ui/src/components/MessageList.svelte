@@ -62,7 +62,8 @@
       (message) => compareIds(message.id, marker) > 0 && message.author_id !== selfId,
     );
   });
-  const firstNewId = $derived(fresh[0]?.id ?? null);
+  const firstNewId = $derived($app.manualUnreadId ?? fresh[0]?.id ?? null);
+  let away = $state(false);
 
   let confirming = $state(false);
 
@@ -131,6 +132,16 @@
     }
     const remaining = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
     atBottom = remaining < BOTTOM_SLACK;
+    away = remaining > viewport.clientHeight;
+  }
+
+  async function backToPresent(): Promise<void> {
+    if ($app.newerAvailable) {
+      await showLatestMessages();
+    }
+    frame = LATEST;
+    await tick();
+    scrollToBottom();
   }
 
   function revealSeparator(separator: HTMLElement): void {
@@ -431,7 +442,7 @@
       {#each shown as message (message.id)}
         {#if message.id === firstNewId}
           <div class="separator" role="separator" aria-label="Nouveaux messages">
-            <span>Nouveaux messages</span>
+            <span>NOUVEAUX MESSAGES</span>
           </div>
         {/if}
         <GuildMessage {message} highlighted={message.id === $app.highlightedMessageId} />
@@ -460,6 +471,11 @@
       <p class="empty">Sélectionnez un salon textuel.</p>
     {/if}
   </div>
+  {#if channel && positioned && (away || $app.newerAvailable)}
+    <button type="button" class="present" data-testid="jump-present" onclick={() => void backToPresent()}>
+      Revenir au présent<Icon name="arrow-down" size={14} />
+    </button>
+  {/if}
 </div>
 
 {#if confirming && selecting && channel}
@@ -476,10 +492,34 @@
 
 <style>
   .list {
+    position: relative;
     display: flex;
     flex: 1;
     flex-direction: column;
     min-height: 0;
+  }
+  .present {
+    position: absolute;
+    bottom: 14px;
+    left: 50%;
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background-color: var(--brand);
+    color: var(--text-on-accent);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    box-shadow: var(--shadow-md);
+    transform: translateX(-50%);
+    cursor: pointer;
+  }
+  .present:hover {
+    filter: brightness(1.08);
   }
   .messages {
     flex: 1;

@@ -4,6 +4,7 @@ pub mod automations;
 pub mod automod;
 pub mod bookmarks;
 pub mod channels;
+pub mod chat;
 pub mod close_friends;
 pub mod devices;
 pub mod discovery;
@@ -94,6 +95,8 @@ mod j34_tests;
 mod j35_tests;
 #[cfg(test)]
 mod j36_tests;
+#[cfg(test)]
+mod j37_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

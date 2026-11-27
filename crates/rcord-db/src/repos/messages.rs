@@ -288,6 +288,7 @@ pub async fn soft_delete(pool: &SqlitePool, msg: &Message) -> sqlx::Result<Vec<S
         .await?;
     read_states::forget_mentions(&mut tx, msg.channel_id, msg.id).await?;
     polls::discard(&mut tx, msg.id).await?;
+    super::chat::discard(&mut tx, msg.id).await?;
     bookmarks::discard(&mut tx, msg.id).await?;
     reminders::discard(&mut tx, msg.id).await?;
     let stored = attachments::detach_from_message(&mut tx, "message_id", msg.id).await?;
@@ -321,6 +322,7 @@ async fn erase(
             .await?;
         read_states::forget_mentions(tx, channel_id, message_id).await?;
         polls::discard(tx, message_id).await?;
+        super::chat::discard(tx, message_id).await?;
         bookmarks::discard(tx, message_id).await?;
         reminders::discard(tx, message_id).await?;
         purged

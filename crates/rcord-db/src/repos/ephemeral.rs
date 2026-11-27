@@ -37,6 +37,7 @@ async fn vanish_channel_messages(
         read_states::forget_mentions(tx, ChannelId::from_u64(*channel_id as u64), message_id)
             .await?;
         polls::discard(tx, message_id).await?;
+        super::chat::discard(tx, message_id).await?;
         bookmarks::discard(tx, message_id).await?;
         reminders::discard(tx, message_id).await?;
         stored.extend(attachments::detach_from_message(tx, "message_id", message_id).await?);
@@ -71,6 +72,7 @@ async fn vanish_dm_messages(
             .execute(&mut **tx)
             .await?;
         polls::discard(tx, message_id).await?;
+        super::chat::discard(tx, message_id).await?;
         bookmarks::discard(tx, message_id).await?;
         reminders::discard(tx, message_id).await?;
         stored.extend(attachments::detach_from_message(tx, "dm_message_id", message_id).await?);

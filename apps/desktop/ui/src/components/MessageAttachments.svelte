@@ -6,6 +6,8 @@
   import { app } from "../lib/store";
   import { formatBytes } from "../lib/format";
   import { openLightbox } from "../lib/lightbox";
+  import { textPreviewLanguage } from "../lib/chatV2";
+  import { favoriteKey, gifFavorites, loadFavorites, toggleFavorite } from "../lib/chatActions";
   import type { LightboxItem } from "../lib/lightbox";
   import Icon from "./Icon.svelte";
 
@@ -46,6 +48,28 @@
     return fetched[attachment.id] !== true && heldBack(saver, kind, attachment.content_type ?? null, attachment.size_bytes);
   }
   let lastRefresh = 0;
+  let starNotice = $state<string | null>(null);
+
+  const hasGif = $derived(attachments.some((attachment) => attachment.content_type === "image/gif"));
+
+  $effect(() => {
+    if (hasGif) {
+      void loadFavorites().catch(() => undefined);
+    }
+  });
+
+  function gifStarred(attachment: Attachment): boolean {
+    return favoriteKey(attachment.id, null, $gifFavorites ?? []) !== null;
+  }
+
+  async function starGif(attachment: Attachment): Promise<void> {
+    starNotice = await toggleFavorite({
+      attachment_id: attachment.id,
+      title: attachment.filename.replace(/\.gif$/i, ""),
+      width: attachment.width ?? 0,
+      height: attachment.height ?? 0,
+    });
+  }
 
   const spoilerMode = $derived($display.chat.spoilers);
 
@@ -253,30 +277,32 @@
             onerror={() => void mediaFailed(attachment)}
           />
         </a>
-      {:else if kind === "audio" && attachment.duration_ms}
+        {#if attachment.content_type === "image/gif"}
+          <button
+            type="button"
+            class="icon-button gif-star"
+            class:active={gifStarred(attachment)}
+            title={gifStarred(attachment) ? "Retirer des GIF favoris" : "Ajouter aux GIF favoris"}
+            aria-label={gifStarred(attachment) ? `Retirer ${attachment.filename} des GIF favoris` : `Ajouter ${attachment.filename} aux GIF favoris`}
+            aria-pressed={gifStarred(attachment)}
+            data-testid="gif-favorite"
+            onclick={() => void starGif(attachment)}
+          >
+            <Icon name="star" size={14} filled={gifStarred(attachment)} />
+          </button>
+        {/if}
+      {:else if kind === "audio"}
         {#await import("./VoiceNotePlayer.svelte") then player}
           {@const VoiceNotePlayer = player.default}
           <VoiceNotePlayer
             {url}
-            durationMs={attachment.duration_ms}
+            durationMs={attachment.duration_ms ?? 0}
             waveform={attachment.waveform ?? null}
+            name={attachment.duration_ms ? null : attachment.filename}
+            sizeBytes={attachment.size_bytes}
             onerror={() => void mediaFailed(attachment)}
           />
         {/await}
-      {:else if kind === "audio"}
-        <figure class="media">
-          <figcaption>
-            <span class="file-name">{attachment.filename}</span>
-            <span class="file-meta">{formatBytes(attachment.size_bytes)}</span>
-          </figcaption>
-          <audio
-            controls
-            preload="none"
-            src={url}
-            aria-label={`Lecture audio de ${attachment.filename}`}
-            onerror={() => void mediaFailed(attachment)}
-          ></audio>
-        </figure>
       {:else if kind === "video"}
         <figure class="media">
           <video
@@ -311,6 +337,15 @@
             </span>
           </span>
         </a>
+        {#if textPreviewLanguage(attachment.filename, attachment.size_bytes) !== undefined}
+          {#await import("./TextPreview.svelte") then preview}
+            <preview.default
+              {url}
+              filename={attachment.filename}
+              language={textPreviewLanguage(attachment.filename, attachment.size_bytes) ?? null}
+            />
+          {/await}
+        {/if}
       {/if}
       {#if onsave}
         <button
@@ -330,9 +365,17 @@
       {/if}
     </div>
   {/each}
+  {#if starNotice !== null}
+    <p class="star-notice" role="alert">{starNotice}</p>
+  {/if}
 </div>
 
 <style>
+  .star-notice {
+    margin: 0;
+    color: var(--text-danger);
+    font-size: 0.75rem;
+  }
   .attachments {
     display: flex;
     flex-direction: column;
@@ -342,6 +385,7 @@
   }
   .attachment-row {
     display: flex;
+    flex-wrap: wrap;
     gap: 4px;
     align-items: flex-start;
     box-sizing: border-box;
@@ -350,6 +394,16 @@
   }
   .attachment-row > :global(*) {
     min-width: 0;
+  }
+  .gif-star {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    opacity: 0.7;
+  }
+  .gif-star.active {
+    color: #f5b301;
+    opacity: 1;
   }
   .save-file {
     flex: none;
@@ -461,9 +515,6 @@
     align-items: baseline;
     gap: 8px;
     min-width: 0;
-  }
-  .media audio {
-    width: min(400px, 100%);
   }
   .media video {
     display: block;

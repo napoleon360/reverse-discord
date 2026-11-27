@@ -242,6 +242,14 @@ Webhooks, robots, commandes et interactions de J31 :
 - Côté interface, tout J31 se charge à la demande ; `botKit.ts` reste pur (types seulement) pour `node --test` ; une commande slash ne doit jamais partir en texte faute de module ou de liste chargés.
 - Paquet de démarrage : 492,74 kB après J31 (`VoiceParticipants` chargé quand un salon vocal a un occupant).
 
+Chat v2, autocollants et GIF (J37) :
+
+- Une donnée par message nouvelle va dans une table annexe avec une étape `attach` dans les deux `hydrate_links` (salon et message privé), et est posée sur la structure dans `post()`/`dms::send` avant l’annonce ; son nettoyage passe par `chat::discard` (suppressions douces) et un déclencheur (suppression définitive). La liste des colonnes des messages privés n’a plus de place pour un tuple sqlx.
+- Un transfert ou un envoi interne passe par `post()` ou `dms::send` avec un champ `serde(skip)` (`forwarded`) pour garder AutoMod, mode lent, exclusion, blocage et permissions.
+- Toute sortie HTTP du serveur passe par `state.outbound` (`fetch` borné, garde SSRF) ; un test la remplace par `Network::pinned`. Aucune donnée ne s’ajoute à `Config` (les e2e la construisent en entier) : un réglage d’hôte nouveau va dans un champ d’`AppState` lu par `app::serve`.
+- Un fichier d’expression de serveur (autocollant) vit dans `emojis/` pour être sauvegardé, compté et purgé ; ajouter ses noms à la liste gardée de la purge et à `guilds::dissolve`.
+- Paquet de démarrage : 499,63 kB après J37 (505,92 kB au premier essai). Sortis du démarrage : la barre d’actions des messages (montée au survol ou au focus), l’éditeur de message, la liste des pièces jointes et la liste de suggestions du compositeur, le bandeau de réponse ; un module pur partagé avec le démarrage est réduit au strict nécessaire (`editable.ts`), le reste (`chatV2.ts`) n’est importé que par des morceaux à la demande. Il ne reste qu’environ 0,4 kB : tout ajout au démarrage doit être compensé.
+
 Profils complets, médias animés et comptes multiples (J36) :
 
 - Un champ de profil enrichi va dans `ProfileDetails` (`details` de `GET /users/{id}`), jamais dans `User` ; il se lit par `full_profile::details` avec un `DetailsView` (comptes masqués pour soi seulement, audience des activités).

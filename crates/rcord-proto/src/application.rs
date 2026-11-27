@@ -85,6 +85,7 @@ pub fn event_gate(event: &str) -> EventGate {
         | "GUILD_ROLE_UPDATE"
         | "GUILD_ROLE_DELETE"
         | "GUILD_EMOJIS_UPDATE"
+        | "GUILD_STICKERS_UPDATE"
         | "CHANNEL_CREATE"
         | "CHANNEL_UPDATE"
         | "CHANNEL_DELETE"
@@ -111,7 +112,9 @@ pub fn event_gate(event: &str) -> EventGate {
         | "MESSAGE_DELETE_BULK"
         | "TYPING_START"
         | "POLL_VOTE_UPDATE" => EventGate::Intent(Intents::GUILD_MESSAGES),
-        "REACTION_ADD" | "REACTION_REMOVE" => EventGate::Intent(Intents::GUILD_REACTIONS),
+        "REACTION_ADD" | "REACTION_REMOVE" | "MESSAGE_REACTION_REMOVE_ALL" => {
+            EventGate::Intent(Intents::GUILD_REACTIONS)
+        }
         "DM_MESSAGE_CREATE" | "DM_MESSAGE_UPDATE" | "DM_MESSAGE_DELETE" | "DM_PINS_UPDATE"
         | "DM_REACTION_ADD" | "DM_REACTION_REMOVE" | "DM_UPDATE" | "DM_DELETE" => {
             EventGate::Intent(Intents::DIRECT_MESSAGES)
@@ -150,7 +153,8 @@ pub fn event_gate(event: &str) -> EventGate {
         | "APPLICATION_COMMANDS_UPDATE"
         | "GUILD_AUTOMATIONS_UPDATE"
         | "AFK_NOTICE"
-        | "SYSTEM_CARD_UPDATE" => EventGate::Never,
+        | "SYSTEM_CARD_UPDATE"
+        | "GIF_FAVORITES_UPDATE" => EventGate::Never,
         _ => EventGate::Unclassified,
     }
 }
@@ -543,6 +547,9 @@ mod tests {
             crate::interaction::INTERACTION_CREATE,
             APPLICATION_COMMANDS_UPDATE,
             crate::automation::GUILD_AUTOMATIONS_UPDATE,
+            crate::chat::GUILD_STICKERS_UPDATE,
+            crate::chat::MESSAGE_REACTION_REMOVE_ALL,
+            crate::chat::GIF_FAVORITES_UPDATE,
         ] {
             assert_ne!(event_gate(constant), EventGate::Unclassified, "{constant}");
         }

@@ -379,6 +379,29 @@ pub(super) async fn in_channel(
     Ok(mentioned(resolve(content, &directory), known))
 }
 
+pub(super) async fn add_replied(
+    state: &AppState,
+    guild_id: rcord_proto::ids::GuildId,
+    found: &mut Mentions,
+    author: UserId,
+) -> AppResult<()> {
+    if found.users.iter().any(|user| user.id == author) {
+        return Ok(());
+    }
+    let members = mentions::members_among(&state.db.pool, guild_id, &[author]).await?;
+    found.users.extend(members);
+    Ok(())
+}
+
+pub(super) fn add_dm_replied(channel: &DmChannel, found: &mut Mentions, author: UserId) {
+    if found.users.iter().any(|user| user.id == author) {
+        return;
+    }
+    if let Some(recipient) = channel.recipients.iter().find(|user| user.id == author) {
+        found.users.push(recipient.clone());
+    }
+}
+
 pub(super) fn in_dm(channel: &DmChannel, content: &str) -> Mentions {
     if !candidates(content).possible {
         return Mentions::plain(content);

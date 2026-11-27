@@ -94,6 +94,15 @@
         },
   );
 
+  const pinged = $derived(
+    replyTarget !== null &&
+      replyTarget.author_id === $app.user?.id &&
+      (message.mentions ?? []).some((user) => user.id === $app.user?.id),
+  );
+  const replyPinged = $derived(
+    replyTarget !== null && (message.mentions ?? []).some((user) => user.id === replyTarget.author_id),
+  );
+
   function jumpToReply(): void {
     if (replyTarget !== null) {
       void jumpToMessage(replyTarget.channel_id, replyTarget.id);
@@ -147,6 +156,12 @@
   {reply}
   replyMissing={message.reply_to !== null && replyTarget === null}
   {highlighted}
+  {pinged}
+  {replyPinged}
+  stickers={message.stickers ?? []}
+  forwarded={message.forwarded ?? null}
+  place={interactive ? { channelId: message.channel_id } : null}
+  {canModerate}
   canReact={grants(granted, ADD_REACTIONS)}
   canReply={interactive && grants(granted, SEND_MESSAGES)}
   canPin={canModerate}

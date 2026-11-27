@@ -43,6 +43,7 @@
     inDmCall,
     setAttention,
     setDmReplyTarget,
+    setReplyPing,
     settleEditRequest,
     showLatestDmMessages,
     startCamera,
@@ -174,7 +175,8 @@
       (message) => compareIds(message.id, marker) > 0 && message.author_id !== selfId,
     );
   });
-  const firstNewId = $derived(fresh[0]?.id ?? null);
+  const firstNewId = $derived($app.dmManualUnreadId ?? fresh[0]?.id ?? null);
+  let away = $state(false);
   const activeCall = $derived($app.calls[channel.id] ?? null);
   const inCall = $derived(inDmCall($app, channel.id));
   const joining = $derived($voiceJoining === channel.id);
@@ -203,6 +205,15 @@
     cameraSwitching = false;
   }
 
+  function replyAuthor(message: DmMessage): string | null {
+    return $app.dmMessages.find((entry) => entry.id === message.reply_to)?.author_id ?? null;
+  }
+
+  function pingedReply(message: DmMessage): boolean {
+    const author = replyAuthor(message);
+    return author !== null && (message.mentions ?? []).some((user) => user.id === author);
+  }
+
   function replyPreview(message: DmMessage): { author: string; content: string } | null {
     const target =
       message.reply_to === null || message.reply_to === undefined
@@ -227,6 +238,15 @@
     }
     const remaining = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
     atBottom = remaining < BOTTOM_SLACK;
+    away = remaining > viewport.clientHeight;
+  }
+
+  async function backToPresent(): Promise<void> {
+    if ($app.dmNewerAvailable) {
+      await showLatestDmMessages();
+    }
+    await tick();
+    scrollToBottom();
   }
 
   function scrollToBottom(): void {
@@ -427,6 +447,11 @@
     {reply}
     replyMissing={repliesTo(message) && reply === null}
     highlighted={interactive && message.id === $app.dmHighlightedMessageId}
+    replyPinged={reply !== null && pingedReply(message)}
+    pinged={!own && reply !== null && pingedReply(message) && replyAuthor(message) === selfId}
+    stickers={message.stickers ?? []}
+    forwarded={message.forwarded ?? null}
+    place={interactive && !secret ? { dmId: message.dm_id } : null}
     canReact={!official}
     canReply={interactive && !official}
     canPin={!official}
@@ -694,7 +719,7 @@
       {#each $app.dmMessages as message (message.id)}
         {#if message.id === firstNewId}
           <div class="separator" role="separator" aria-label="Nouveaux messages">
-            <span>Nouveaux messages</span>
+            <span>NOUVEAUX MESSAGES</span>
           </div>
         {/if}
         {@render row(message, true)}
@@ -728,6 +753,11 @@
         {/await}
       {/if}
     </div>
+    {#if away || $app.dmNewerAvailable}
+      <button type="button" class="present" data-testid="jump-present" onclick={() => void backToPresent()}>
+        Revenir au présent<Icon name="arrow-down" size={14} />
+      </button>
+    {/if}
 
     <TypingBar conversationId={channel.id} />
 
@@ -739,6 +769,21 @@
           <strong>{displayName(findUser($app, replyTo.author_id), replyTo.author_id)}</strong>
           <span class="excerpt">{messageExcerpt($app, replyTo, 90)}</span>
         </span>
+        {#if replyTo.author_id !== $app.user?.id}
+          <button
+            type="button"
+            class="reply-ping"
+            class:on={$app.replyPing}
+            aria-pressed={$app.replyPing}
+            title={$app.replyPing
+              ? "Mention activée : l'auteur sera notifié. Cliquer pour la désactiver."
+              : "Mention désactivée : l'auteur ne sera pas notifié. Cliquer pour l'activer."}
+            data-testid="reply-ping"
+            onclick={() => setReplyPing(!$app.replyPing)}
+          >
+            @{$app.replyPing ? "ON" : "OFF"}
+          </button>
+        {/if}
         <button
           type="button"
           class="icon-button dismiss"
@@ -768,6 +813,18 @@
       ontyping={notifyDmTyping}
       onedit={secret ? undefined : () => editLastMessage("dm")}
       draftKey={secret ? "" : undefined}
+      dropTarget={!official}
+      dropPlace={title}
+      onsticker={secret || official
+        ? undefined
+        : (stickerId: string) =>
+            import("../lib/chatActions").then(async (kit) => {
+              const issue = await kit.sendSticker({ dmId: channel.id }, stickerId);
+              if (issue !== null) {
+                app.update((state) => ({ ...state, error: issue }));
+              }
+              return issue === null;
+            })}
     />
   </div>
 
@@ -941,11 +998,51 @@
     min-height: 0;
   }
   .conversation {
+    position: relative;
     display: flex;
     flex: 1;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
+  }
+  .present {
+    position: absolute;
+    bottom: 14px;
+    left: 50%;
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background-color: var(--brand);
+    color: var(--text-on-accent);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    box-shadow: var(--shadow-md);
+    transform: translateX(-50%);
+    cursor: pointer;
+  }
+  .present:hover {
+    filter: brightness(1.08);
+  }
+  .reply-ping {
+    flex: none;
+    padding: 2px 8px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-pill);
+    background-color: transparent;
+    color: var(--text-faint);
+    font: inherit;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .reply-ping.on {
+    border-color: var(--brand);
+    color: var(--text-accent);
   }
   .messages {
     flex: 1;

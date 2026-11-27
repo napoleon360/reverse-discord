@@ -1041,6 +1041,71 @@ impl Outbound {
             .map(|_| ())
     }
 
+    pub async fn fetch(
+        &self,
+        start: &Url,
+        accept: &str,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, Refusal> {
+        within(
+            OUTBOUND_TIMEOUT,
+            self.fetch_capped(start, accept, max_bytes),
+        )
+        .await
+    }
+
+    async fn fetch_capped(
+        &self,
+        start: &Url,
+        accept: &str,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, Refusal> {
+        let client = self.client.as_ref().ok_or(Refusal::Unavailable)?;
+        self.admits(start)?;
+        let mut current = start.clone();
+        for _ in 0..=MAX_REDIRECTS {
+            let route = self.network.route(&current)?;
+            let pinned = route.host.is_some();
+            let mut request = client.get(route.target).header(ACCEPT, accept);
+            if let Some(host) = route.host {
+                request = request.header(HOST, host);
+            }
+            let response = request.send().await.map_err(transport)?;
+            let peer_refused = !pinned
+                && response
+                    .remote_addr()
+                    .is_some_and(|peer| !is_public_address(peer.ip()));
+            if peer_refused {
+                return Err(Refusal::Forbidden);
+            }
+            let status = response.status();
+            if matches!(
+                status,
+                StatusCode::MOVED_PERMANENTLY
+                    | StatusCode::FOUND
+                    | StatusCode::SEE_OTHER
+                    | StatusCode::TEMPORARY_REDIRECT
+                    | StatusCode::PERMANENT_REDIRECT
+            ) {
+                let location = response
+                    .headers()
+                    .get(LOCATION)
+                    .and_then(|value| value.to_str().ok())
+                    .ok_or(Refusal::Location)?;
+                current = current.join(location).map_err(|_| Refusal::Location)?;
+                if current.scheme() != "https" {
+                    return Err(Refusal::Scheme);
+                }
+                continue;
+            }
+            if !status.is_success() {
+                return Err(Refusal::Status(status.as_u16()));
+            }
+            return read_capped(response, max_bytes, false).await;
+        }
+        Err(Refusal::Redirects)
+    }
+
     pub async fn get_feed(
         &self,
         start: &Url,

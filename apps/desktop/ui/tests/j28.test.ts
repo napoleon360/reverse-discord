@@ -26,13 +26,7 @@ import {
   utcStamp,
 } from "../src/lib/archiveExport.ts";
 import type { ArchiveMessage, ArchiveMeta } from "../src/lib/archiveExport.ts";
-import {
-  FORWARD_CONTENT_MAX,
-  FORWARD_FILES_MAX,
-  escapeMarkdown,
-  forwardContent,
-  planForward,
-} from "../src/lib/notesForward.ts";
+import { FORWARD_FILES_MAX, planForward } from "../src/lib/notesForward.ts";
 import {
   EVENT_REMINDER_LEAD_SECS,
   eventReminderAt,
@@ -359,37 +353,13 @@ function file(id: string, size: number): Attachment {
   };
 }
 
-test("forwarding to saved messages copies files within the caps and writes a bounded escaped header", () => {
+test("forwarding to saved messages copies files within the caps", () => {
   const plan = planForward([file("a", 10), file("b", 30), file("c", 25), file("d", 5)], 26, 40);
   assert.deepEqual(plan.copy.map((entry) => entry.id), ["a", "c", "d"]);
   assert.deepEqual(plan.skipped.map((entry) => entry.id), ["b"]);
   const many = planForward(Array.from({ length: FORWARD_FILES_MAX + 2 }, (_, index) => file(String(index), 1)));
   assert.equal(many.copy.length, FORWARD_FILES_MAX);
   assert.equal(many.skipped.length, 2);
-  assert.equal(escapeMarkdown("  *a*_b_\n#c "), "\\*a\\*\\_b\\_ \\#c");
-  const content = forwardContent(
-    {
-      author: "Bob *le* bricoleur",
-      place: "#général (Atelier)",
-      link: "https://rcord.example/channels/1/2/3",
-      content: "  le **plan** ||secret||  ",
-    },
-    ["gros.zip"],
-  );
-  assert.equal(
-    content,
-    "> ↪ Transféré de **Bob \\*le\\* bricoleur** · \\#général (Atelier) · https://rcord.example/channels/1/2/3\nle **plan** ||secret||\n📎 Non copié : gros.zip",
-  );
-  assert.equal(
-    forwardContent({ author: "", place: "", link: null, content: "" }),
-    "> ↪ Transféré de **?**",
-  );
-  const long = forwardContent(
-    { author: "a".repeat(5_000), place: "p", link: null, content: "x".repeat(10_000) },
-    Array.from({ length: 400 }, (_, index) => `fichier-${index}.txt`),
-  );
-  assert.ok(Array.from(long).length <= FORWARD_CONTENT_MAX, String(Array.from(long).length));
-  assert.ok(long.includes("x…"));
 });
 
 const EVENT: GuildEvent = {

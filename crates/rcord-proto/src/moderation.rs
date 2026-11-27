@@ -133,10 +133,14 @@ pub enum AuditActionType {
     AutomationUpdate,
     AutomationDelete,
     AutomationRun,
+    StickerCreate,
+    StickerUpdate,
+    StickerDelete,
+    MessageReactionsClear,
 }
 
 impl AuditActionType {
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 44] = [
         Self::GuildUpdate,
         Self::ChannelCreate,
         Self::ChannelUpdate,
@@ -177,6 +181,10 @@ impl AuditActionType {
         Self::AutomationUpdate,
         Self::AutomationDelete,
         Self::AutomationRun,
+        Self::StickerCreate,
+        Self::StickerUpdate,
+        Self::StickerDelete,
+        Self::MessageReactionsClear,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -221,6 +229,10 @@ impl AuditActionType {
             Self::AutomationUpdate => "automation_update",
             Self::AutomationDelete => "automation_delete",
             Self::AutomationRun => "automation_run",
+            Self::StickerCreate => "sticker_create",
+            Self::StickerUpdate => "sticker_update",
+            Self::StickerDelete => "sticker_delete",
+            Self::MessageReactionsClear => "message_reactions_clear",
         }
     }
 
@@ -416,7 +428,11 @@ mod tests {
             serde_json::to_value(&odd).expect("timeout json"),
             json!({ "duration_secs": 300, "reason": "trop long" })
         );
-        assert_eq!(AuditActionType::ALL.len(), 40);
+        assert_eq!(AuditActionType::ALL.len(), 44);
+        assert_eq!(
+            AuditActionType::parse("message_reactions_clear"),
+            Some(AuditActionType::MessageReactionsClear)
+        );
         assert_eq!(
             AuditActionType::parse("automod_block_message"),
             Some(AuditActionType::AutomodBlockMessage)

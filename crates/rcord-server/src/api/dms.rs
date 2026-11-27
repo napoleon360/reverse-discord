@@ -160,6 +160,7 @@ async fn hydrate_links(
     mention_rows::attach_dm(pool, listed).await?;
     polls::attach_dm(pool, listed, viewer).await?;
     rcord_db::repos::echo::attach_cards(pool, listed).await?;
+    rcord_db::repos::chat::attach_dm(pool, listed).await?;
     let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
     let mut files = present_grouped(
         state,
@@ -323,7 +324,12 @@ async fn sealed_by(
     body: &CreateDmMessageRequest,
 ) -> AppResult<EncryptedPayload> {
     let sealed = body.encrypted.clone().ok_or_else(plaintext_refused)?;
-    if !body.content.is_empty() || !body.attachment_ids.is_empty() || body.poll.is_some() {
+    if !body.content.is_empty()
+        || !body.attachment_ids.is_empty()
+        || body.poll.is_some()
+        || !body.sticker_ids.is_empty()
+        || body.forwarded.is_some()
+    {
         return Err(plaintext_refused());
     }
     validated_payload(&sealed).map_err(|issue| AppError::BadRequest(issue.message().into()))?;
@@ -343,16 +349,19 @@ async fn check_reply(
     state: &AppState,
     channel: &DmChannel,
     reply_to: Option<MessageId>,
-) -> AppResult<()> {
-    if let Some(reply_to) = reply_to {
-        let target = dms::get_message(&state.db.pool, reply_to).await?;
-        if !target.is_some_and(|target| target.dm_id == channel.id) {
-            return Err(AppError::BadRequest(
+) -> AppResult<Option<UserId>> {
+    let Some(reply_to) = reply_to else {
+        return Ok(None);
+    };
+    let target = dms::get_message(&state.db.pool, reply_to)
+        .await?
+        .filter(|target| target.dm_id == channel.id)
+        .ok_or_else(|| {
+            AppError::BadRequest(
                 "reply_to must reference a message of the same conversation".into(),
-            ));
-        }
-    }
-    Ok(())
+            )
+        })?;
+    Ok(Some(target.author_id))
 }
 
 async fn send_sealed(
@@ -885,14 +894,23 @@ pub async fn send(
     }
     let attachment_ids = validated_attachments(&body.attachment_ids)?;
     let poll = body.poll.as_ref().map(validated_poll).transpose()?;
+    let stickers = super::stickers::usable(&state, user.id, &body.sticker_ids).await?;
     let sending = delivery(&body.content, body.silent, body.ttl_secs, now_secs())?;
     let content = validated_content(
         &canonical_content(&state, user.id, &sending.content).await?,
-        attachment_ids.len() + usize::from(poll.is_some()),
+        attachment_ids.len()
+            + usize::from(poll.is_some())
+            + stickers.len()
+            + usize::from(body.forwarded.is_some()),
     )?;
     refuse_blocked(&state, &channel, user.id).await?;
-    check_reply(&state, &channel, body.reply_to).await?;
-    let found = mentions::in_dm(&channel, &content);
+    let replied = check_reply(&state, &channel, body.reply_to).await?;
+    let mut found = mentions::in_dm(&channel, &content);
+    if body.mention_replied_user {
+        if let Some(author) = replied.filter(|author| *author != user.id) {
+            mentions::add_dm_replied(&channel, &mut found, author);
+        }
+    }
     let mut message = DmMessage {
         reply_to: body.reply_to,
         mention_everyone: found.mention_everyone(),
@@ -908,6 +926,15 @@ pub async fn send(
     };
     if !dms::create_message(&state.db.pool, &draft).await? {
         return Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into()));
+    }
+    if !stickers.is_empty() {
+        let ids: Vec<_> = stickers.iter().map(|sticker| sticker.id).collect();
+        rcord_db::repos::chat::link_stickers(&state.db.pool, message.id, &ids).await?;
+        message.stickers = stickers.iter().map(|sticker| sticker.item()).collect();
+    }
+    if let Some(forwarded) = &body.forwarded {
+        rcord_db::repos::chat::insert_forward(&state.db.pool, message.id, forwarded).await?;
+        message.forwarded = Some(Box::new(forwarded.clone()));
     }
     let stored = attachments::for_dm_messages(&state.db.pool, &[message.id]).await?;
     message.attachments = present_grouped(&state, stored, |_| UrlScope::Private)

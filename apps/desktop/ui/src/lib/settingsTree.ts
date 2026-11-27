@@ -390,6 +390,7 @@ export type GuildSection =
   | "overview"
   | "roles"
   | "emojis"
+  | "stickers"
   | "soundboard"
   | "safety"
   | "audit"
@@ -430,6 +431,7 @@ export function guildGroups(guildName: string, grants: GuildGrants): GuildNavGro
         { id: "overview", label: "Vue d'ensemble", icon: "settings" },
         { id: "roles", label: "Rôles", icon: "shield" },
         { id: "emojis", label: "Emojis", icon: "smile" },
+        { id: "stickers", label: "Autocollants", icon: "sparkle" },
         { id: "soundboard", label: "Soundboard", icon: "music" },
       ],
     },

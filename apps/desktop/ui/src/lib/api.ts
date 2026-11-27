@@ -154,6 +154,23 @@ export type DmMessage = {
   encrypted?: SealedPayload | null;
   system_notice_kind?: SystemNoticeKind;
   system_card?: SystemCard;
+  stickers?: StickerItem[];
+  forwarded?: ForwardedMessage;
+};
+
+export type StickerFormat = "png" | "apng" | "webp" | "gif";
+
+export type StickerItem = { id: Id; guild_id: Id; name: string; format: StickerFormat; url: string };
+
+export type ForwardedMessage = {
+  kind: "channel" | "dm";
+  guild_id?: Id;
+  channel_id: Id;
+  message_id: Id;
+  author_id?: Id;
+  author_name: string;
+  content: string;
+  attachment_count: number;
 };
 
 export type SystemNoticeKind = "security" | "announcement" | "moderation" | "export";
@@ -213,6 +230,7 @@ export type ReadState = {
   last_message_id: Id | null;
   mention_count: number;
   unread_count: number;
+  manual?: boolean;
 };
 
 export type OverwriteTarget = "role" | "member";
@@ -363,9 +381,11 @@ export type Message = {
   automod?: AutomodAlert;
   author_bot?: boolean;
   app?: AppMessage;
+  stickers?: StickerItem[];
+  forwarded?: ForwardedMessage;
 };
 
-export type SendOptions = { silent?: boolean; ttlSecs?: number | null };
+export type SendOptions = { silent?: boolean; ttlSecs?: number | null; ping?: boolean };
 
 export type ReminderPreview = { author_id: Id; excerpt: string };
 
@@ -389,6 +409,9 @@ function sendFlags(options: SendOptions): Record<string, unknown> {
   }
   if (typeof options.ttlSecs === "number" && options.ttlSecs > 0) {
     flags.ttl_secs = options.ttlSecs;
+  }
+  if (options.ping === true) {
+    flags.mention_replied_user = true;
   }
   return flags;
 }
@@ -588,7 +611,11 @@ export type AuditActionType =
   | "automation_create"
   | "automation_update"
   | "automation_delete"
-  | "automation_run";
+  | "automation_run"
+  | "sticker_create"
+  | "sticker_update"
+  | "sticker_delete"
+  | "message_reactions_clear";
 
 export type AuditLogEntry = {
   id: Id;

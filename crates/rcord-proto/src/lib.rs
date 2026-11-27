@@ -4,6 +4,7 @@ pub mod automation;
 pub mod automod;
 pub mod bookmark;
 pub mod calls;
+pub mod chat;
 pub mod companion;
 pub mod discovery;
 pub mod e2ee;

@@ -10,7 +10,12 @@ use axum::extract::{Path, State};
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use rcord_db::repos::reactions::{self, AddOutcome, Board, PinOutcome};
+use rcord_proto::chat::{
+    frequent_reactions, FrequentReactions, ReactionsClearedEvent, FREQUENT_REACTIONS,
+    MESSAGE_REACTION_REMOVE_ALL,
+};
 use rcord_proto::ids::{MessageId, UserId};
+use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::Message;
 use rcord_proto::social::{
     ChannelPinsUpdateEvent, ReactionEvent, ReactionSummary, ReactionUsers, CHANNEL_PINS_UPDATE,
@@ -95,6 +100,15 @@ pub fn routes() -> Router<AppState> {
             "/channels/{channel_id}/messages/{message_id}/reactions/{emoji}",
             put(add).delete(remove).get(users),
         )
+        .route(
+            "/channels/{channel_id}/messages/{message_id}/reactions",
+            get(details).delete(clear),
+        )
+        .route(
+            "/dms/{dm_id}/messages/{message_id}/reactions",
+            get(dm_details),
+        )
+        .route("/users/@me/reactions/frequent", get(frequent))
         .route("/channels/{channel_id}/pins", get(pins))
         .route(
             "/channels/{channel_id}/pins/{message_id}",
@@ -178,6 +192,106 @@ pub async fn remove(
         false,
     );
     summary(&state, Board::Channel, message.id, user.id).await
+}
+
+async fn everyone(
+    state: &AppState,
+    board: Board,
+    message_id: MessageId,
+    viewer: UserId,
+) -> AppResult<Json<Vec<ReactionUsers>>> {
+    let mut grouped = reactions::summaries(&state.db.pool, board, &[message_id], viewer).await?;
+    let mut listed = Vec::new();
+    for summary in grouped.remove(&message_id).unwrap_or_default() {
+        let (count, users) = reactions::users(
+            &state.db.pool,
+            board,
+            message_id,
+            &summary.emoji,
+            REACTION_USERS_MAX as i64,
+        )
+        .await?;
+        listed.push(ReactionUsers {
+            emoji: summary.emoji,
+            count,
+            users,
+        });
+    }
+    Ok(Json(listed))
+}
+
+pub async fn details(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((channel_id, message_id)): Path<(u64, u64)>,
+) -> AppResult<Json<Vec<ReactionUsers>>> {
+    throttle_reactions(&state, user.id)?;
+    let access = channel_access(&state, channel_id, user.id).await?;
+    let message = channel_message(&state, &access.channel, message_id).await?;
+    everyone(&state, Board::Channel, message.id, user.id).await
+}
+
+pub async fn dm_details(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((dm_id, message_id)): Path<(u64, u64)>,
+) -> AppResult<Json<Vec<ReactionUsers>>> {
+    throttle_reactions(&state, user.id)?;
+    let channel = super::dms::recipient_channel(&state, dm_id, user.id).await?;
+    let message = super::dms::dm_message(&state, &channel, message_id).await?;
+    everyone(&state, Board::Dm, message.id, user.id).await
+}
+
+pub async fn clear(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((channel_id, message_id)): Path<(u64, u64)>,
+) -> AppResult<Json<Vec<ReactionSummary>>> {
+    let access = channel_access(&state, channel_id, user.id).await?;
+    access.require(Permissions::MANAGE_MESSAGES)?;
+    require_not_timed_out(&state, access.channel.guild_id, user.id).await?;
+    throttle_reactions(&state, user.id)?;
+    let message = channel_message(&state, &access.channel, message_id).await?;
+    let removed =
+        rcord_db::repos::chat::clear_reactions(&state.db.pool, Board::Channel, message.id).await?;
+    if removed > 0 {
+        let payload = ReactionsClearedEvent {
+            guild_id: access.channel.guild_id,
+            channel_id: access.channel.id,
+            message_id: message.id,
+        };
+        let _ = state.events.send(GatewayEvent::channel(
+            access.channel.guild_id,
+            access.channel.id,
+            MESSAGE_REACTION_REMOVE_ALL,
+            GatewayEvent::payload(&payload),
+        ));
+        super::audit::Audit::new(
+            access.channel.guild_id,
+            user.id,
+            AuditActionType::MessageReactionsClear,
+        )
+        .target(message.id)
+        .changes(serde_json::json!({ "channel_id": access.channel.id, "reactions": removed }))
+        .record(&state)
+        .await;
+    }
+    Ok(Json(Vec::new()))
+}
+
+pub async fn frequent(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<FrequentReactions>> {
+    let ranked = rcord_db::repos::chat::ranked_reactions(
+        &state.db.pool,
+        user.id,
+        FREQUENT_REACTIONS as i64 * 4,
+    )
+    .await?;
+    Ok(Json(FrequentReactions {
+        emojis: frequent_reactions(&ranked),
+    }))
 }
 
 pub async fn users(

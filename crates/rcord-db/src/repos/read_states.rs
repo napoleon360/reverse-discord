@@ -24,6 +24,7 @@ fn map_channel_state(row: ChannelStateRow) -> ReadState {
         last_message_id: marker(last_message),
         mention_count: counter(mention_count),
         unread_count: 0,
+        manual: false,
     }
 }
 
@@ -36,6 +37,7 @@ fn map_dm_state(row: DmStateRow) -> ReadState {
         last_message_id: marker(last_message),
         mention_count: 0,
         unread_count: counter(unread_count),
+        manual: false,
     }
 }
 

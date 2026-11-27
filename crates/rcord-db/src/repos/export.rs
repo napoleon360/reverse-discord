@@ -350,6 +350,17 @@ pub async fn head(
             .collect(),
         notes: notes::exported(pool, user_id).await?,
         close_friends: close_friends::exported(pool, user_id).await?,
+        gif_favorites: super::chat::gif_favorites(pool, user_id)
+            .await?
+            .into_iter()
+            .map(|favorite| rcord_proto::security::ExportedGifFavorite {
+                key: favorite.key,
+                attachment_id: favorite.attachment_id,
+                media_url: favorite.media_url,
+                title: favorite.title,
+                added_at: favorite.added_at,
+            })
+            .collect(),
         reminders: reminders::exported(pool, user_id).await?,
         showcase: full_profile::details(
             pool,

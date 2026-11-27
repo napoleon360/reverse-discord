@@ -176,6 +176,17 @@ pub struct ExportedCloseFriend {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedGifFavorite {
+    pub key: String,
+    #[serde(default)]
+    pub attachment_id: Option<crate::ids::AttachmentId>,
+    #[serde(default)]
+    pub media_url: Option<String>,
+    pub title: String,
+    pub added_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportedReminder {
     pub id: ReminderId,
     #[serde(default)]
@@ -215,6 +226,8 @@ pub struct DataExport {
     pub notes: Vec<ExportedNote>,
     #[serde(default)]
     pub close_friends: Vec<ExportedCloseFriend>,
+    #[serde(default)]
+    pub gif_favorites: Vec<ExportedGifFavorite>,
     #[serde(default)]
     pub reminders: Vec<ExportedReminder>,
     #[serde(default)]

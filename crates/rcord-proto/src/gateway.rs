@@ -390,6 +390,10 @@ pub struct MessageCreate {
     pub author_bot: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<Box<crate::interaction::AppMessage>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stickers: Vec<crate::chat::StickerItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forwarded: Option<Box<crate::chat::ForwardedMessage>>,
 }
 
 impl MessageCreate {
@@ -413,6 +417,8 @@ impl MessageCreate {
             automod: message.automod.clone(),
             author_bot: message.author_bot,
             app: message.app.clone(),
+            stickers: message.stickers.clone(),
+            forwarded: message.forwarded.clone(),
         }
     }
 
@@ -440,6 +446,8 @@ impl MessageCreate {
             automod: self.automod,
             author_bot: self.author_bot,
             app: self.app,
+            stickers: self.stickers,
+            forwarded: self.forwarded,
         }
     }
 }

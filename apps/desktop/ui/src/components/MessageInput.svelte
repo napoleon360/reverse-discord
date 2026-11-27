@@ -1,15 +1,12 @@
 <script lang="ts">
   import type { PollDraft, SendOptions, UploadTarget } from "../lib/api";
-  import { displayName } from "../lib/format";
   import { ATTACH_FILES, SEND_MESSAGES, grants } from "../lib/permissions";
   import { slowmodeHeld, slowmodeLeft } from "../lib/slowmode";
   import {
     app,
     editLastMessage,
     explainSlowmodeHold,
-    findUser,
     mentionDirectory,
-    messageExcerpt,
     notifyTyping,
     postMessage,
     postPoll,
@@ -18,7 +15,6 @@
     timeoutEnd,
   } from "../lib/store";
   import Composer from "./Composer.svelte";
-  import Icon from "./Icon.svelte";
 
   const channel = $derived(
     $app.channels.find((entry) => entry.id === $app.activeChannelId) ?? null,
@@ -50,22 +46,9 @@
     {/await}
   {/if}
   {#if replyTo}
-    <div class="replying" role="status">
-      <span class="reply-mark" aria-hidden="true"><Icon name="reply" size={14} /></span>
-      <span class="reply-text">
-        Réponse à <strong>{displayName(findUser($app, replyTo.author_id), replyTo.author_id)}</strong>
-        <span class="excerpt">{messageExcerpt($app, replyTo, 90)}</span>
-      </span>
-      <button
-        type="button"
-        class="icon-button dismiss"
-        title="Annuler la réponse"
-        aria-label="Annuler la réponse"
-        onclick={() => setReplyTarget(null)}
-      >
-        <Icon name="close" size={14} />
-      </button>
-    </div>
+    {#await import("./ReplyBanner.svelte") then banner}
+      <banner.default message={replyTo} ondismiss={() => setReplyTarget(null)} />
+    {/await}
   {/if}
   <Composer
     {placeholder}
@@ -84,6 +67,18 @@
       channel === null ? Promise.resolve(false) : postPoll({ kind: "channel", channelId: channel.id }, draft)}
     ontyping={notifyTyping}
     onedit={() => editLastMessage("channel")}
+    dropTarget
+    dropPlace={channel === null ? null : `#${channel.name}`}
+    onsticker={(stickerId: string) =>
+      channel === null
+        ? Promise.resolve(false)
+        : import("../lib/chatActions").then(async (kit) => {
+            const issue = await kit.sendSticker({ channelId: channel.id }, stickerId);
+            if (issue !== null) {
+              app.update((state) => ({ ...state, error: issue }));
+            }
+            return issue === null;
+          })}
     commandGuild={channel?.guild_id ?? null}
     commandChannel={channel?.id ?? null}
   />
@@ -103,50 +98,5 @@
   .input {
     display: flex;
     flex-direction: column;
-  }
-  .replying {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 0 16px 6px;
-    padding: 4px 6px 4px 10px;
-    border: 1px solid var(--border-subtle);
-    border-left: 3px solid var(--brand);
-    border-radius: var(--radius-md);
-    background-color: var(--bg-secondary);
-    color: var(--text-muted);
-    font-size: 0.75rem;
-  }
-  .reply-mark {
-    display: inline-flex;
-    flex: none;
-    color: var(--text-accent);
-  }
-  .reply-text {
-    display: flex;
-    flex: 1;
-    gap: 6px;
-    min-width: 0;
-  }
-  .excerpt {
-    overflow: hidden;
-    color: var(--text-faint);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .dismiss {
-    width: 1.625rem;
-    height: 1.625rem;
-    border-radius: 50%;
-  }
-  @media (max-width: 767px) {
-    .replying {
-      margin-right: 8px;
-      margin-left: 8px;
-    }
-    .dismiss {
-      width: 44px;
-      height: 44px;
-    }
   }
 </style>

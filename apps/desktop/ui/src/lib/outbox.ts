@@ -13,6 +13,7 @@ export type OutboxItem = {
   attachmentIds: Id[];
   silent: boolean;
   ttlSecs: number | null;
+  ping?: boolean;
   anchor: Id | null;
   uncertain: boolean;
   status: OutboxStatus;
@@ -93,6 +94,7 @@ function readItem(value: unknown): OutboxItem | null {
     replyId: id(payload.replyId),
     attachmentIds: attachments,
     silent: payload.silent === true,
+    ping: payload.ping === true,
     ttlSecs: typeof payload.ttlSecs === "number" && payload.ttlSecs > 0 ? payload.ttlSecs : null,
     anchor: id(payload.anchor),
     uncertain: payload.uncertain === true || payload.status === "sending",

@@ -7,9 +7,10 @@ use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use rcord_db::repos::{guilds, read_states, roles};
+use rcord_db::repos::reactions::Board;
+use rcord_db::repos::{chat, guilds, read_states, roles};
 use rcord_proto::gateway::MESSAGE_ACK;
-use rcord_proto::ids::{ChannelId, GuildId, UserId};
+use rcord_proto::ids::{ChannelId, GuildId, MessageId, UserId};
 use rcord_proto::rest::GuildAck;
 use rcord_proto::social::{AckRequest, ReadState};
 use std::time::Duration;
@@ -48,6 +49,11 @@ pub fn routes() -> Router<AppState> {
         .route("/channels/{channel_id}/ack", post(ack_channel))
         .route("/guilds/{guild_id}/ack", post(ack_guild))
         .route("/dms/{dm_id}/ack", post(ack_dm))
+        .route(
+            "/channels/{channel_id}/messages/{message_id}/unread",
+            post(unread_channel),
+        )
+        .route("/dms/{dm_id}/messages/{message_id}/unread", post(unread_dm))
 }
 
 pub async fn list(
@@ -103,6 +109,67 @@ pub async fn ack_guild(
         guild_id,
         read_states: acknowledged,
     }))
+}
+
+pub async fn unread_channel(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((channel_id, message_id)): Path<(u64, u64)>,
+) -> AppResult<Json<ReadState>> {
+    let access = channel_access(&state, channel_id, user.id).await?;
+    if !access.channel.kind.holds_messages() {
+        return Err(AppError::BadRequest(
+            "only text channels keep a read state".into(),
+        ));
+    }
+    let message = super::messages::channel_message(&state, &access.channel, message_id).await?;
+    if message.thread_id.is_some() {
+        return Err(AppError::BadRequest(
+            "messages of a thread cannot be marked unread".into(),
+        ));
+    }
+    throttle(&state, user.id)?;
+    let pool = &state.db.pool;
+    let previous =
+        chat::previous_message(pool, Board::Channel, access.channel.id, message.id).await?;
+    read_states::ack_channel(
+        pool,
+        user.id,
+        access.channel.id,
+        Some(MessageId::from_u64(previous as u64)),
+    )
+    .await?;
+    let mut rewound = read_states::channel(pool, user.id, access.channel.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    rewound.manual = true;
+    announce(&state, user.id, &rewound);
+    Ok(Json(rewound))
+}
+
+pub async fn unread_dm(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((dm_id, message_id)): Path<(u64, u64)>,
+) -> AppResult<Json<ReadState>> {
+    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    let message = super::dms::dm_message(&state, &channel, message_id).await?;
+    throttle(&state, user.id)?;
+    let pool = &state.db.pool;
+    let previous = chat::previous_message(pool, Board::Dm, channel.id, message.id).await?;
+    read_states::ack_dm(
+        pool,
+        user.id,
+        channel.id,
+        Some(MessageId::from_u64(previous as u64)),
+    )
+    .await?;
+    let mut rewound = read_states::dm(pool, user.id, channel.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    rewound.manual = true;
+    announce(&state, user.id, &rewound);
+    Ok(Json(rewound))
 }
 
 pub async fn ack_dm(

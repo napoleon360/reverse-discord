@@ -51,6 +51,7 @@
 
   const loadRoles = () => import("./RoleManager.svelte");
   const loadEmojis = () => import("./GuildEmojis.svelte");
+  const loadStickers = () => import("./GuildStickers.svelte");
   const loadSounds = () => import("./Soundboard.svelte");
   const loadSafety = () => import("./guild/GuildSafety.svelte");
   const loadMembers = () => import("./guild/GuildMembers.svelte");
@@ -336,6 +337,15 @@
     {:then loaded}
       {@const GuildEmojis = loaded.default}
       <GuildEmojis guildId={guild.id} {canManage} />
+    {:catch}
+      <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
+    {/await}
+  {:else if shown === "stickers" && guild}
+    {#await loadStickers()}
+      <p class="ui-hint">Chargement…</p>
+    {:then loaded}
+      {@const GuildStickers = loaded.default}
+      <GuildStickers guildId={guild.id} {canManage} />
     {:catch}
       <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
     {/await}

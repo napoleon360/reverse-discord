@@ -48,6 +48,10 @@
     automation_update: "Automatisation modifiée",
     automation_delete: "Automatisation supprimée",
     automation_run: "Automatisation exécutée",
+    sticker_create: "Autocollant ajouté",
+    sticker_update: "Autocollant modifié",
+    sticker_delete: "Autocollant supprimé",
+    message_reactions_clear: "Réactions retirées d'un message",
   };
   const AUDIT_ACTION_TYPES = Object.keys(ACTION_LABELS) as AuditActionType[];
   const CHANGE_LIMIT = 8;

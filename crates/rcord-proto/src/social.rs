@@ -230,6 +230,10 @@ pub struct DmMessage {
     pub system_notice_kind: Option<SystemNoticeKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_card: Option<Box<SystemCard>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stickers: Vec<crate::chat::StickerItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forwarded: Option<Box<crate::chat::ForwardedMessage>>,
 }
 
 impl DmMessage {
@@ -260,6 +264,8 @@ impl DmMessage {
             encrypted: None,
             system_notice_kind: None,
             system_card: None,
+            stickers: Vec::new(),
+            forwarded: None,
         }
     }
 }
@@ -280,6 +286,12 @@ pub struct CreateDmMessageRequest {
     pub ttl_secs: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encrypted: Option<EncryptedPayload>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mention_replied_user: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sticker_ids: Vec<crate::chat::StickerId>,
+    #[serde(skip)]
+    pub forwarded: Option<crate::chat::ForwardedMessage>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -354,6 +366,8 @@ pub struct ReadState {
     pub mention_count: u32,
     #[serde(default)]
     pub unread_count: u32,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub manual: bool,
 }
 
 impl ReadState {
@@ -935,6 +949,7 @@ mod tests {
             last_message_id: last.map(MessageId::from_u64),
             mention_count: 0,
             unread_count: 0,
+            manual: false,
         };
         assert!(!state(None, None).is_unread());
         assert!(!state(None, Some(4)).is_unread());

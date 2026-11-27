@@ -734,6 +734,7 @@ pub async fn soft_delete_message(
         .execute(&mut *tx)
         .await?;
     polls::discard(&mut tx, message.id).await?;
+    super::chat::discard(&mut tx, message.id).await?;
     bookmarks::discard(&mut tx, message.id).await?;
     reminders::discard(&mut tx, message.id).await?;
     let stored = attachments::detach_from_message(&mut tx, "dm_message_id", message.id).await?;

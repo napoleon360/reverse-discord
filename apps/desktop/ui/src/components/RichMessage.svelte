@@ -3,16 +3,17 @@
   import { animates, motion } from "../lib/avatarMotion";
   import { tick, untrack } from "svelte";
   import type { Snippet } from "svelte";
-  import { animatedAvatarUrl, emojiUrl, getBaseUrl } from "../lib/api";
-  import type { Attachment, Embed, Id, Poll, ReactionSummary } from "../lib/api";
-  import { customToken } from "../lib/emoji";
+  import { absoluteUrl, animatedAvatarUrl, emojiUrl, getBaseUrl } from "../lib/api";
+  import type { Attachment, Embed, ForwardedMessage, Id, Poll, ReactionSummary, StickerItem } from "../lib/api";
+  import { guardMaskedLink, openChatOverlay } from "../lib/chatOverlay";
+  import type { ChatPlace } from "../lib/chatOverlay";
   import type { GuildEmojis } from "../lib/emoji";
   import { minuteClock } from "../lib/clock";
   import { OFFICIAL_AVATAR, avatarSource, formatTime, initials, localeTag } from "../lib/format";
   import { inviteCodeOf, inviteCodesIn } from "../lib/invites";
   import { messageLinkTarget } from "../lib/messageLinks";
   import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../lib/markdown";
-  import type { InlineNode, MarkdownContext } from "../lib/markdown";
+  import type { BlockNode, InlineNode, MarkdownContext } from "../lib/markdown";
   import { openInviteLanding } from "../lib/store";
   import { formatTimestamp, fullTimestamp, isoTimestamp } from "../lib/timestamps";
   import Icon from "./Icon.svelte";
@@ -86,36 +87,16 @@
     badge?: string | null;
     official?: boolean;
     extra?: Snippet;
+    stickers?: readonly StickerItem[];
+    forwarded?: ForwardedMessage | null;
+    pinged?: boolean;
+    replyPinged?: boolean;
+    place?: ChatPlace | null;
+    canModerate?: boolean;
   };
 
   type CustomReaction = { id: Id; name: string; animated: boolean };
 
-  const QUICK_EMOJIS: readonly string[] = [
-    "👍",
-    "❤️",
-    "😂",
-    "🎉",
-    "😮",
-    "😢",
-    "🙏",
-    "🔥",
-    "👀",
-    "✅",
-    "❌",
-    "💯",
-    "🤔",
-    "😎",
-    "🚀",
-    "👏",
-    "😡",
-    "🥳",
-    "🙌",
-    "💀",
-    "😴",
-    "🤝",
-    "⭐",
-    "☕",
-  ];
   const stampOptions = $derived({ locale: localeTag($display.locale), hour12: $display.chat.clock === "12h" });
   const NO_ATTACHMENTS: Attachment[] = [];
   const NO_EMBEDS: readonly Embed[] = [];
@@ -123,6 +104,7 @@
   const CUSTOM_TOKEN = /^<(a?):([A-Za-z0-9_]{2,32}):(\d{1,20})>$/;
   const NO_EMOJI_GROUPS: GuildEmojis[] = [];
   const NO_IDS: readonly Id[] = [];
+  const NO_STICKERS: readonly StickerItem[] = [];
   const STILL_MOTION =
     typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -188,25 +170,28 @@
     badge = null,
     official = false,
     extra,
+    stickers = NO_STICKERS,
+    forwarded = null,
+    pinged = false,
+    replyPinged = false,
+    place = null,
+    canModerate = false,
   }: Props = $props();
 
   let hovering = $state(false);
 
-  let pickerOpen = $state(false);
   let editing = $state(false);
-  let editField = $state<HTMLTextAreaElement | undefined>(undefined);
   let returnFocus: HTMLElement | null = null;
-  let saving = $state(false);
-  let draft = $state("");
-  let original = "";
-  let confirmingDelete = $state(false);
+  let original = $state("");
   let reveal = $state<{ source: string; ids: Record<number, boolean> }>({ source: "", ids: {} });
   let reactors = $state<Record<string, KnownReactors>>({});
   let hovered = $state<string | null>(null);
-  let detailsOpen = $state(false);
   let hoverTimer: ReturnType<typeof setTimeout> | null = null;
 
   const parsed = $derived(parseMessage(content, context));
+  const forwardedBlocks = $derived(
+    forwarded === null || forwarded.content === "" ? [] : parseMessage(forwarded.content, PLAIN_CONTEXT).blocks,
+  );
   const avatar = $derived(official ? OFFICIAL_AVATAR : avatarSource(avatarUrl));
   const movingAvatar = $derived(animatedAvatarUrl(avatar));
   const shownAvatar = $derived(movingAvatar !== null && animates($motion, hovering) ? movingAvatar : avatar);
@@ -248,9 +233,22 @@
 
   function startSelection(): void {
     focusPick = true;
-    confirmingDelete = false;
-    pickerOpen = false;
     onselectstart?.();
+  }
+
+  function showReactions(emoji: string | null): void {
+    if (place !== null) {
+      openChatOverlay({ kind: "reactions", place, messageId: id, emoji, moderate: canModerate });
+    }
+  }
+
+  function reactionMenu(event: MouseEvent, emoji: string): void {
+    if (place === null) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    showReactions(emoji);
   }
 
   function onPick(event: Event): void {
@@ -271,7 +269,11 @@
     linkPreviews && !embedsSuppressed && embeds.length + cardLinks.length > 0,
   );
 
-  function followLink(event: MouseEvent, url: string): void {
+  function followLink(event: MouseEvent, url: string, label: string | null): void {
+    if (label !== null) {
+      guardMaskedLink(event, url, label);
+      return;
+    }
     if (event.ctrlKey || event.metaKey || event.shiftKey) {
       return;
     }
@@ -355,17 +357,6 @@
     }
   }
 
-  $effect(() => {
-    const listed = reactions;
-    if (detailsOpen) {
-      untrack(() => {
-        for (const reaction of listed) {
-          void loadReactors(reaction);
-        }
-      });
-    }
-  });
-
   function slotHeight(attachment: Attachment): number {
     const { width, height } = attachment;
     if (width === null || height === null || width <= 0 || height <= 0) {
@@ -394,15 +385,12 @@
   }
 
   function react(emoji: string): void {
-    pickerOpen = false;
     onreact?.(emoji);
   }
 
   function startEdit(): void {
     original = ondraft?.() ?? content;
-    draft = original;
     editing = true;
-    pickerOpen = false;
   }
 
   $effect(() => {
@@ -418,18 +406,10 @@
       }
       oneditstart?.(signal);
     });
-    void tick().then(() => {
-      if (editField !== undefined) {
-        editField.focus();
-        editField.setSelectionRange(editField.value.length, editField.value.length);
-        editField.scrollIntoView({ block: "nearest" });
-      }
-    });
   });
 
   function cancelEdit(): void {
     editing = false;
-    draft = "";
     const target = returnFocus;
     returnFocus = null;
     if (target !== null && target.isConnected) {
@@ -437,51 +417,26 @@
     }
   }
 
-  async function submitEdit(): Promise<void> {
-    const next = draft.trim();
-    if (saving || (next === "" && attachments.length === 0) || onedit === undefined) {
-      return;
+  async function saveEdit(next: string): Promise<boolean> {
+    if (onedit === undefined) {
+      return false;
     }
-    if (next === original.trim()) {
-      cancelEdit();
-      return;
-    }
-    saving = true;
     const saved = await onedit(next);
-    saving = false;
     if (saved) {
       cancelEdit();
     }
-  }
-
-  function onEditSubmit(event: SubmitEvent): void {
-    event.preventDefault();
-    void submitEdit();
-  }
-
-  function onEditKey(event: KeyboardEvent): void {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      cancelEdit();
-    } else if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      void submitEdit();
-    }
-  }
-
-  function requestDelete(): void {
-    if (confirmingDelete) {
-      confirmingDelete = false;
-      ondelete?.();
-    } else {
-      confirmingDelete = true;
-    }
+    return saved;
   }
 
   function leave(): void {
-    confirmingDelete = false;
-    pickerOpen = false;
     leaveReaction();
+  }
+
+  function focusLeft(event: FocusEvent): void {
+    const article = event.currentTarget as HTMLElement;
+    if (!(event.relatedTarget instanceof Node) || !article.contains(event.relatedTarget)) {
+      hovering = false;
+    }
   }
 
 </script>
@@ -499,7 +454,14 @@
         data-rcord-sensitive={inviteCodeOf(node.url, null) === null ? undefined : "invite"}
         target="_blank"
         rel="noopener noreferrer nofollow"
-        onclick={(event) => followLink(event, node.url)}>{node.text}</a
+        class:masked={node.masked === true}
+        title={node.masked === true ? node.url : undefined}
+        onclick={(event) => followLink(event, node.url, node.masked === true ? node.text : null)}
+        onauxclick={(event) => {
+          if (node.masked === true) {
+            followLink(event, node.url, node.text);
+          }
+        }}>{node.text}</a
       >{:else if node.kind === "mention"}{#if node.target === "user"}<button
           type="button"
           class="mention"
@@ -541,14 +503,45 @@
   {/each}
 {/snippet}
 
+{#snippet blockList(blocks: BlockNode[])}
+  {#each blocks as block}
+    {#if block.kind === "codeblock"}
+      {#await import("./CodeBlock.svelte")}
+        <div class="codeblock">
+          <div class="code-head"><span class="code-language">{block.language ?? "texte"}</span></div>
+          <pre><code>{block.text}</code></pre>
+        </div>
+      {:then loaded}
+        <loaded.default language={block.language} text={block.text} />
+      {/await}
+    {:else if block.kind === "quote"}
+      <blockquote>{@render inline(block.children)}</blockquote>
+    {:else if block.kind === "heading"}
+      {#if block.level === 1}
+        <h1 class="md-heading">{@render inline(block.children)}</h1>
+      {:else if block.level === 2}
+        <h2 class="md-heading">{@render inline(block.children)}</h2>
+      {:else}
+        <h3 class="md-heading">{@render inline(block.children)}</h3>
+      {/if}
+    {:else if block.kind === "subtext"}
+      <p class="md-subtext">{@render inline(block.children)}</p>
+    {:else}
+      <p>{@render inline(block.children)}</p>
+    {/if}
+  {/each}
+{/snippet}
+
 <article
   class="message"
-  class:mentioned={parsed.mentionsSelf}
+  class:mentioned={parsed.mentionsSelf || pinged}
   class:highlighted
   class:selecting
   class:selected={selecting && selected}
   id={`message-${id}`}
   onmouseenter={() => (hovering = true)}
+  onfocusin={() => (hovering = true)}
+  onfocusout={focusLeft}
   onmouseleave={() => {
     hovering = false;
     leave();
@@ -558,7 +551,7 @@
   {#if reply}
     <button type="button" class="reply-context" onclick={() => onjumpreply?.()}>
       <span class="reply-arrow" aria-hidden="true"><Icon name="thread" size={14} /></span>
-      <strong>{reply.author}</strong>
+      <strong>{replyPinged ? "@" : ""}{reply.author}</strong>
       <span class="reply-excerpt">{plainExcerpt(reply.content)}</span>
     </button>
   {:else if replyMissing}
@@ -649,40 +642,42 @@
       </header>
 
       {#if editing}
-        <form class="editor" onsubmit={onEditSubmit}>
-          <textarea
-            bind:this={editField}
-            bind:value={draft}
-            maxlength="4000"
-            rows="3"
-            aria-label="Modifier le message"
-            onkeydown={onEditKey}
-          ></textarea>
-          <div class="editor-actions">
-            <button type="submit" class="button-primary" disabled={saving || draft.trim() === ""}>Enregistrer</button>
-            <button type="button" class="button-quiet" onclick={cancelEdit}>Annuler</button>
-            <span class="hint">Entrée pour enregistrer, Échap pour annuler</span>
-          </div>
-        </form>
+        {#await import("./MessageEditor.svelte") then loaded}
+          <loaded.default initial={original} canBeEmpty={attachments.length > 0} onsave={saveEdit} oncancel={cancelEdit} />
+        {/await}
       {:else}
-        <div class="content" class:jumbo={parsed.emojiOnly}>
-          {#each parsed.blocks as block}
-            {#if block.kind === "codeblock"}
-              {#await import("./CodeBlock.svelte")}
-                <div class="codeblock">
-                  <div class="code-head"><span class="code-language">{block.language ?? "texte"}</span></div>
-                  <pre><code>{block.text}</code></pre>
-                </div>
-              {:then loaded}
-                <loaded.default language={block.language} text={block.text} />
-              {/await}
-            {:else if block.kind === "quote"}
-              <blockquote>{@render inline(block.children)}</blockquote>
-            {:else}
-              <p>{@render inline(block.children)}</p>
+        {#if forwarded}
+          <div class="forwarded" data-testid="forwarded-message">
+            <span class="forwarded-tag"><span class="forward-mark"><Icon name="reply" size={12} /></span>Transféré</span>
+            <span class="forwarded-author">{forwarded.author_name === "" ? "Utilisateur supprimé" : forwarded.author_name}</span>
+            {#if forwardedBlocks.length > 0}
+              <div class="content">{@render blockList(forwardedBlocks)}</div>
             {/if}
-          {/each}
-        </div>
+            {#if forwarded.attachment_count > attachments.length}
+              <span class="forwarded-files">{forwarded.attachment_count - attachments.length} fichier(s) non copié(s)</span>
+            {/if}
+          </div>
+        {/if}
+        {#if parsed.blocks.length > 0}
+          <div class="content" class:jumbo={parsed.emojiOnly}>{@render blockList(parsed.blocks)}</div>
+        {/if}
+        {#if stickers.length > 0}
+          <div class="stickers">
+            {#each stickers as sticker (sticker.id)}
+              <img
+                class="sticker"
+                src={absoluteUrl(sticker.url) ?? ""}
+                alt={sticker.name}
+                title={sticker.name}
+                width="160"
+                height="160"
+                loading="lazy"
+                draggable="false"
+                data-testid="message-sticker"
+              />
+            {/each}
+          </div>
+        {/if}
 
         {#if extra}
           {@render extra()}
@@ -745,6 +740,7 @@
                   onmouseleave={leaveReaction}
                   onfocus={() => hoverReaction(reaction)}
                   onblur={leaveReaction}
+                  oncontextmenu={(event) => reactionMenu(event, reaction.emoji)}
                 >
                   {#if custom}
                     <img
@@ -763,154 +759,49 @@
                 {/if}
               </span>
             {/each}
-            {#if onreactors}
+            {#if place !== null}
               <button
                 type="button"
                 class="reaction details"
-                title="Voir qui a réagi"
-                aria-label="Voir qui a réagi"
-                aria-expanded={detailsOpen}
-                onclick={() => (detailsOpen = !detailsOpen)}
+                title="Voir les réactions"
+                aria-label="Voir les réactions"
+                data-testid="reaction-details"
+                onclick={() => showReactions(null)}
               >
                 <Icon name="more" size={16} />
               </button>
             {/if}
           </div>
-          {#if detailsOpen && onreactors}
-            <ul class="reactors" aria-label="Personnes ayant réagi">
-              {#each reactions as reaction (reaction.emoji)}
-                <li>
-                  <span class="reactor-emoji" aria-hidden="true">{reactionLabel(reaction.emoji)}</span>
-                  <span class="reactor-names">{reactorsLabel(reaction)}</span>
-                </li>
-              {/each}
-            </ul>
-          {/if}
         {/if}
       {/if}
     </div>
   </div>
 
-  {#if hasToolbar && !editing && !selecting}
-    <div class="toolbar" class:open={pickerOpen || confirmingDelete} role="toolbar" aria-label="Actions du message">
-      {#if canReact}
-        <button
-          type="button"
-          title="Réagir"
-          aria-label="Réagir avec un emoji"
-          aria-expanded={pickerOpen}
-          onclick={() => (pickerOpen = !pickerOpen)}
-        >
-          <Icon name="smile" size={18} />
-        </button>
-      {/if}
-      {#if canReply}
-        <button type="button" title="Répondre" aria-label="Répondre" onclick={() => onreply?.()}>
-          <Icon name="reply" size={18} />
-        </button>
-      {/if}
-      {#if canPin}
-        <button
-          type="button"
-          title={pinned ? "Désépingler" : "Épingler"}
-          aria-label={pinned ? "Désépingler le message" : "Épingler le message"}
-          aria-pressed={pinned}
-          class:active={pinned}
-          onclick={() => onpin?.()}
-        >
-          <Icon name="pin" size={18} />
-        </button>
-      {/if}
-      {#if onsave}
-        <button
-          type="button"
-          title={saved ? "Retirer des signets" : "Ajouter aux signets"}
-          aria-label={saved ? "Retirer des signets" : "Ajouter aux signets"}
-          aria-pressed={saved}
-          class:active={saved}
-          data-testid="save-message"
-          onclick={() => onsave?.(null)}
-        >
-          <Icon name="bookmark" size={18} filled={saved} />
-        </button>
-      {/if}
-      {#if onremind}
-        <button
-          type="button"
-          title="Me rappeler"
-          aria-label="Me rappeler ce message"
-          data-testid="remind-message"
-          onclick={() => onremind?.()}
-        >
-          <Icon name="clock" size={18} />
-        </button>
-      {/if}
-      {#if canSelect && onselectstart}
-        <button
-          type="button"
-          title="Sélectionner des messages"
-          aria-label="Sélectionner des messages"
-          data-testid="select-messages"
-          onclick={startSelection}
-        >
-          <Icon name="check-square" size={18} />
-        </button>
-      {/if}
-      {#if canEdit}
-        <button type="button" title="Modifier" aria-label="Modifier le message" onclick={startEdit}>
-          <Icon name="pencil" size={18} />
-        </button>
-      {/if}
-      {#if canDelete}
-        <button
-          type="button"
-          class:danger={confirmingDelete}
-          title={confirmingDelete ? "Cliquer à nouveau pour confirmer" : "Supprimer"}
-          aria-label={confirmingDelete ? "Confirmer la suppression" : "Supprimer le message"}
-          onclick={requestDelete}
-        >
-          {#if confirmingDelete}
-            Confirmer ?
-          {:else}
-            <Icon name="trash" size={18} />
-          {/if}
-        </button>
-      {/if}
-      {#if canReport && onreport}
-        <button
-          type="button"
-          title="Signaler"
-          aria-label="Signaler le message"
-          data-testid="report-message"
-          onclick={() => onreport?.()}
-        >
-          <Icon name="flag" size={18} />
-        </button>
-      {/if}
-      {#if pickerOpen}
-        <div class="picker" role="menu" aria-label="Choisir un emoji">
-          {#each QUICK_EMOJIS as emoji (emoji)}
-            <button type="button" role="menuitem" aria-label={`Réagir avec ${emoji}`} onclick={() => react(emoji)}>
-              {emoji}
-            </button>
-          {/each}
-          {#each reactionEmojis as group (group.guild.id)}
-            {#each group.emojis as emoji (emoji.id)}
-              <button
-                type="button"
-                role="menuitem"
-                title={`:${emoji.name}: — ${group.guild.name}`}
-                aria-label={`Réagir avec :${emoji.name}:`}
-                data-testid={`react-${emoji.name}`}
-                onclick={() => react(customToken(emoji))}
-              >
-                <img class="picker-emoji" src={customImage(emoji.id, emoji.animated)} alt="" loading="lazy" />
-              </button>
-            {/each}
-          {/each}
-        </div>
-      {/if}
-    </div>
+  {#if hasToolbar && !editing && !selecting && hovering}
+    {#await import("./MessageToolbar.svelte") then loaded}
+      <loaded.default
+        {canReact}
+        {canReply}
+        {canPin}
+        {canEdit}
+        {canDelete}
+        {canReport}
+        {canSelect}
+        {pinned}
+        {saved}
+        {reactions}
+        {reactionEmojis}
+        onreact={(emoji: string) => onreact?.(emoji)}
+        onreply={onreply}
+        onpin={onpin}
+        onsave={onsave}
+        onremind={onremind}
+        onselect={canSelect && onselectstart ? startSelection : undefined}
+        onedit={startEdit}
+        ondelete={() => ondelete?.()}
+        onreport={onreport}
+      />
+    {/await}
   {/if}
 </article>
 
@@ -935,11 +826,6 @@
   .reaction-emoji {
     width: 1.125rem;
     height: 1.125rem;
-    object-fit: contain;
-  }
-  .picker-emoji {
-    width: 1.375rem;
-    height: 1.375rem;
     object-fit: contain;
   }
   .message {
@@ -1289,10 +1175,6 @@
     padding: 1px 6px;
     color: var(--text-faint);
   }
-  .reaction.details[aria-expanded="true"] {
-    border-color: var(--brand);
-    color: var(--text-strong);
-  }
   .reaction-wrap {
     position: relative;
     display: inline-flex;
@@ -1313,141 +1195,68 @@
     box-shadow: var(--shadow-md);
     pointer-events: none;
   }
-  .reactors {
+  .forwarded {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    max-width: min(440px, 100%);
-    margin: 6px 0 0;
-    padding: 8px 12px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background-color: var(--bg-secondary);
-    font-size: 0.8125rem;
-    list-style: none;
-  }
-  .reactors li {
-    display: flex;
-    gap: 8px;
-  }
-  .reactor-emoji {
-    flex: none;
-  }
-  .reactor-names {
-    color: var(--text-normal);
-    overflow-wrap: anywhere;
-  }
-  .toolbar {
-    position: absolute;
-    top: -16px;
-    right: 20px;
-    z-index: 2;
-    display: none;
     gap: 2px;
-    padding: 3px;
-    border: 1px solid var(--border-muted);
-    border-radius: 10px;
-    background-color: var(--surface-raised);
-    box-shadow: var(--shadow-md);
+    margin: 4px 0 2px;
+    padding: 6px 10px 6px 12px;
+    border-left: 3px solid var(--border-strong, var(--border-muted));
+    border-radius: 4px;
+    background-color: var(--bg-secondary);
   }
-  .message:hover .toolbar,
-  .message:focus-within .toolbar,
-  .toolbar.open {
-    display: flex;
-  }
-  .toolbar > button {
+  .forwarded-tag {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    min-width: 30px;
-    height: 30px;
-    padding: 0 6px;
-    border: 0;
-    border-radius: 7px;
-    background-color: transparent;
-    color: var(--text-muted);
+    gap: 4px;
+    color: var(--text-faint);
     font-size: 0.75rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition:
-      background-color var(--transition),
-      color var(--transition);
+    font-style: italic;
   }
-  .toolbar > button:hover {
-    background-color: var(--bg-selected);
+  .forward-mark {
+    display: inline-flex;
+    transform: scaleX(-1);
+  }
+  .forwarded-author {
     color: var(--text-strong);
+    font-size: 0.8125rem;
+    font-weight: 600;
   }
-  .toolbar > button.active,
-  .toolbar > button[aria-expanded="true"] {
-    background-color: var(--bg-accent-soft);
-    color: var(--text-accent);
+  .forwarded-files {
+    color: var(--text-faint);
+    font-size: 0.75rem;
   }
-  .toolbar > button.danger {
-    padding: 0 10px;
-    background-color: var(--danger);
-    color: var(--text-on-accent);
-  }
-  .picker {
-    position: absolute;
-    top: 40px;
-    right: 0;
-    display: grid;
-    grid-template-columns: repeat(6, 34px);
-    gap: 2px;
-    max-height: 260px;
-    padding: 6px;
-    overflow-y: auto;
-    border: 1px solid var(--border-muted);
-    border-radius: var(--radius-lg);
-    background-color: var(--surface-raised);
-    box-shadow: var(--shadow-lg);
-  }
-  .picker button {
-    width: 34px;
-    height: 34px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-md);
-    background-color: transparent;
-    font-size: 1.125rem;
-    cursor: pointer;
-    transition:
-      background-color var(--transition),
-      transform var(--transition);
-  }
-  .picker button:hover {
-    background-color: var(--bg-selected);
-    transform: scale(1.12);
-  }
-  .editor {
+  .stickers {
     display: flex;
-    flex-direction: column;
+    flex-wrap: wrap;
     gap: 8px;
     margin-top: 4px;
   }
-  .editor textarea {
-    padding: 10px 12px;
-    border: 1px solid var(--border-muted);
-    border-radius: var(--radius-md);
-    background-color: var(--surface-inset);
-    color: inherit;
-    font: inherit;
-    font-size: 0.9375rem;
-    line-height: 1.5;
-    resize: vertical;
+  .sticker {
+    width: 160px;
+    height: 160px;
+    object-fit: contain;
   }
-  .editor textarea:focus-visible {
-    border-color: var(--brand);
+  .content :global(.md-heading) {
+    margin: 6px 0 2px;
+    color: var(--text-strong);
+    line-height: 1.3;
   }
-  .editor-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
+  .content h1.md-heading {
+    font-size: 1.5rem;
   }
-  .hint {
+  .content h2.md-heading {
+    font-size: 1.25rem;
+  }
+  .content h3.md-heading {
+    font-size: 1.0625rem;
+  }
+  .content .md-subtext {
     color: var(--text-faint);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
+  }
+  .content a.masked {
+    text-decoration: underline dotted;
   }
   @media (max-width: 767px) {
     .message {
@@ -1470,9 +1279,6 @@
     .message.selecting .reply-context {
       max-width: calc(100% - 108px);
       margin-left: 108px;
-    }
-    .toolbar {
-      right: 12px;
     }
     .reaction {
       min-height: 44px;

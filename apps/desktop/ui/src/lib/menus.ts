@@ -1,6 +1,7 @@
 import { get } from "svelte/store";
 import * as api from "./api";
 import type { DmMessage, Id, Message } from "./api";
+import { openChatOverlay } from "./chatOverlay";
 import { uiIntent } from "./contextMenu";
 import type { MenuAction, MenuItem, MenuTarget, MenuView, UiIntent } from "./contextMenu";
 import type { IconName } from "./icons";
@@ -502,6 +503,7 @@ function shared(
   link: string,
   place: { channelId: Id } | { dmId: Id },
   target: ReminderTarget,
+  moderate = false,
 ): MenuItem[] {
   const state = get(app);
   const saved = savedKey(state, message.id, null) !== null;
@@ -522,6 +524,19 @@ function shared(
       : [
           action("forward-notes", "Transférer vers Messages enregistrés", "notebook", () =>
             void import("./savedNotes").then((loaded) => loaded.forwardToSavedNotes(message)),
+          ),
+        ]),
+    action("forward", "Transférer…", "reply", () =>
+      openChatOverlay({ kind: "forward", place, messageId: message.id }),
+    ),
+    action("mark-unread", "Marquer comme non lu", "eye-off", () =>
+      void import("./chatActions").then((loaded) => loaded.markUnread(place, message.id)),
+    ),
+    ...((message.reactions ?? []).length === 0
+      ? []
+      : [
+          action("reactions", "Voir les réactions", "smile", () =>
+            openChatOverlay({ kind: "reactions", place, messageId: message.id, emoji: null, moderate }),
           ),
         ]),
     remind(target),
@@ -583,6 +598,7 @@ function guildMessageItems(messageId: Id): MenuItem[] {
       messageLink(api.getBaseUrl(), guildId, message.channel_id, messageId),
       { channelId: message.channel_id },
       { kind: "channel", guildId, channelId: message.channel_id, messageId },
+      moderate,
     ),
   );
   if (moderate) {
@@ -654,7 +670,10 @@ function directMessageItems(messageId: Id): MenuItem[] {
       messageLink(api.getBaseUrl(), null, message.dm_id, messageId),
       { dmId: message.dm_id },
       { kind: "dm", dmId: message.dm_id, messageId },
-    ).filter((item) => !sealed || item.kind !== "action" || (item.id !== "forward-notes" && item.id !== "copy-text")),
+    ).filter(
+      (item) =>
+        !sealed || item.kind !== "action" || (item.id !== "forward-notes" && item.id !== "forward" && item.id !== "copy-text"),
+    ),
   );
   if (own) {
     items.push(

@@ -9,12 +9,12 @@
     lightbox,
     showLightboxItem,
   } from "../lib/lightbox";
+  import { galleryPosition, wheelZoom } from "../lib/chatV2";
   import Icon from "./Icon.svelte";
 
   type Drag = { pointer: number; x: number; y: number; left: number; top: number };
 
   const DRAG_THRESHOLD = 4;
-  const WHEEL_STEP = 0.25;
 
   let zoom = $state(ZOOM_MIN);
   let left = $state(0);
@@ -22,6 +22,8 @@
   let failed = $state<Record<string, boolean>>({});
   let closeButton = $state<HTMLButtonElement | undefined>(undefined);
   let drag: Drag | null = null;
+  let copyMenu = $state<{ x: number; y: number } | null>(null);
+  let copyNotice = $state<string | null>(null);
   let dragged = false;
   let shownKey = "";
 
@@ -59,7 +61,11 @@
     if (view === null) {
       return;
     }
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && copyMenu !== null) {
+      event.stopPropagation();
+      event.preventDefault();
+      copyMenu = null;
+    } else if (event.key === "Escape") {
       event.stopPropagation();
       event.preventDefault();
       closeLightbox();
@@ -82,7 +88,47 @@
   }
 
   function onWheel(event: WheelEvent): void {
-    setZoom(zoom + (event.deltaY < 0 ? WHEEL_STEP : -WHEEL_STEP));
+    setZoom(wheelZoom(zoom, event.deltaY, ZOOM_MIN, ZOOM_MAX));
+  }
+
+  function showAt(index: number): void {
+    lightbox.update((current) => (current === null ? null : { ...current, index }));
+  }
+
+  function openCopyMenu(event: MouseEvent): void {
+    event.preventDefault();
+    copyMenu = { x: event.clientX, y: event.clientY };
+  }
+
+  async function asPng(blob: Blob): Promise<Blob> {
+    if (blob.type === "image/png") {
+      return blob;
+    }
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    return new Promise((resolve, reject) =>
+      canvas.toBlob((png) => (png === null ? reject(new Error("png")) : resolve(png)), "image/png"),
+    );
+  }
+
+  async function copyImage(): Promise<void> {
+    copyMenu = null;
+    if (source === null) {
+      return;
+    }
+    try {
+      const response = await fetch(source, { credentials: "omit" });
+      const png = await asPng(await response.blob());
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+      copyNotice = "Image copiée dans le presse-papiers";
+    } catch {
+      copyNotice = "Ce navigateur refuse la copie d'images";
+    }
+    setTimeout(() => (copyNotice = null), 2500);
   }
 
   function onPointerDown(event: PointerEvent): void {
@@ -151,7 +197,7 @@
       <header class="bar">
         <span class="name" data-testid="lightbox-name">{item.name}</span>
         {#if many}
-          <span class="count" data-testid="lightbox-count">{view.index + 1} / {view.items.length}</span>
+          <span class="count" data-testid="lightbox-count">{galleryPosition(view.index, view.items.length)}</span>
         {/if}
         <span class="tools">
           <button
@@ -185,6 +231,9 @@
             onclick={() => setZoom(zoom + ZOOM_STEP)}
           >
             <Icon name="search" size={16} /><span aria-hidden="true">+</span>
+          </button>
+          <button type="button" class="tool" title="Copier l'image" data-testid="lightbox-copy" onclick={() => void copyImage()}>
+            <Icon name="copy" size={16} /><span>Copier</span>
           </button>
           <a
             class="tool"
@@ -233,6 +282,7 @@
           onpointermove={onPointerMove}
           onpointerup={onPointerUp}
           onpointercancel={() => (drag = null)}
+          oncontextmenu={openCopyMenu}
           onclick={toggleZoom}
         >
           {#key item.key}
@@ -269,6 +319,31 @@
         >
           <Icon name="chevron-right" size={26} />
         </button>
+        <div class="strip" role="group" aria-label="Images du message">
+          {#each view.items as entry, index (entry.key)}
+            <button
+              type="button"
+              class="thumb"
+              class:current={index === view.index}
+              aria-label={`Image ${index + 1} : ${entry.name}`}
+              aria-current={index === view.index}
+              data-testid="lightbox-thumb"
+              onclick={() => showAt(index)}
+            >
+              <img src={entry.fallback ?? entry.src} alt="" draggable="false" loading="lazy" />
+            </button>
+          {/each}
+        </div>
+      {/if}
+      {#if copyMenu !== null}
+        <div class="copy-menu" role="menu" style:left={`${copyMenu.x}px`} style:top={`${copyMenu.y}px`}>
+          <button type="button" role="menuitem" data-testid="lightbox-copy-menu" onclick={() => void copyImage()}>
+            <Icon name="copy" size={14} />Copier l'image
+          </button>
+        </div>
+      {/if}
+      {#if copyNotice !== null}
+        <p class="copy-notice" role="status" data-testid="lightbox-copy-notice">{copyNotice}</p>
       {/if}
     </div>
   </div>
@@ -416,6 +491,79 @@
   }
   .next {
     right: 12px;
+  }
+  .strip {
+    position: absolute;
+    bottom: 10px;
+    left: 50%;
+    display: flex;
+    gap: 6px;
+    max-width: calc(100vw - 32px);
+    padding: 4px;
+    overflow-x: auto;
+    border-radius: var(--radius-md);
+    background-color: rgba(20, 23, 30, 0.72);
+    transform: translateX(-50%);
+    pointer-events: auto;
+  }
+  .thumb {
+    flex: none;
+    width: 52px;
+    height: 52px;
+    padding: 0;
+    overflow: hidden;
+    border: 2px solid transparent;
+    border-radius: 6px;
+    background: none;
+    opacity: 0.65;
+    cursor: pointer;
+  }
+  .thumb.current {
+    border-color: var(--brand);
+    opacity: 1;
+  }
+  .thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .copy-menu {
+    position: fixed;
+    z-index: 3;
+    padding: 4px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-raised);
+    box-shadow: var(--shadow-lg);
+    pointer-events: auto;
+  }
+  .copy-menu button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--text-normal);
+    font: inherit;
+    font-size: 0.8125rem;
+    cursor: pointer;
+  }
+  .copy-menu button:hover {
+    background-color: var(--bg-selected);
+  }
+  .copy-notice {
+    position: absolute;
+    top: 64px;
+    left: 50%;
+    margin: 0;
+    padding: 6px 12px;
+    border-radius: var(--radius-pill);
+    background-color: rgba(20, 23, 30, 0.9);
+    color: #f3f4f6;
+    font-size: 0.8125rem;
+    transform: translateX(-50%);
   }
   @media (max-width: 767px) {
     .canvas {

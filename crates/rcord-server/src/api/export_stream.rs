@@ -123,6 +123,7 @@ async fn write_all(
         poll_votes,
         notes,
         close_friends,
+        gif_favorites,
         reminders,
         showcase,
     } = head;
@@ -158,6 +159,7 @@ async fn write_all(
     out.field("poll_votes", &poll_votes)?;
     out.field("notes", &notes)?;
     out.field("close_friends", &close_friends)?;
+    out.field("gif_favorites", &gif_favorites)?;
     out.field("reminders", &reminders)?;
     out.field("showcase", &showcase)?;
     out.raw("}");

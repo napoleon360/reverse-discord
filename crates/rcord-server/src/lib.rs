@@ -6,6 +6,7 @@ pub mod echo;
 pub mod error;
 pub mod feeds;
 pub mod gateway;
+pub mod gifs;
 pub mod hardening;
 pub mod health;
 pub mod maintenance;

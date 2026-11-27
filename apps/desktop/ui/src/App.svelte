@@ -6,6 +6,7 @@
   import type { UserSection } from "./lib/settingsTree";
   import { closeContextMenu, contextMenu, uiIntent } from "./lib/contextMenu";
   import { closeLightbox, lightbox } from "./lib/lightbox";
+  import { chatOverlay, closeChatLayer } from "./lib/chatOverlay";
   import { accountSwitcher, fullProfile } from "./lib/profileModal";
   import {
     closePanels,
@@ -936,12 +937,11 @@
   {/await}
 {/if}
 
-{#if $lightbox !== null}
-  {#await import("./components/ImageLightbox.svelte") then loaded}
-    {@const ImageLightbox = loaded.default}
-    <ImageLightbox />
+{#if $lightbox !== null || $chatOverlay !== null}
+  {#await import("./components/ChatLayer.svelte") then loaded}
+    <loaded.default />
   {:catch}
-    {@render loadFailure(closeLightbox)}
+    {@render loadFailure(closeChatLayer)}
   {/await}
 {/if}
 

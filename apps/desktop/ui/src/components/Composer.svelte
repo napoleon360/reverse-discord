@@ -8,7 +8,6 @@
   import { customToken, emojiQuery, findCustom, searchCustom, usableEmojis } from "../lib/emoji";
   import type { EmojiQuery } from "../lib/emoji";
   import type { StandardEmoji } from "../lib/emojiCatalog";
-  import { formatBytes } from "../lib/format";
   import { EMPTY_DIRECTORY, mentionQuery, tokenizeEmojis, tokenizeMentions } from "../lib/markdown";
   import type { MentionDirectory, MentionQuery } from "../lib/markdown";
   import { app, discardUpload, startUpload } from "../lib/store";
@@ -34,6 +33,9 @@
     commandGuild?: Id | null;
     commandChannel?: Id | null;
     companion?: boolean;
+    dropTarget?: boolean;
+    dropPlace?: string | null;
+    onsticker?: (stickerId: Id) => Promise<boolean>;
   };
 
   type SlashKit = typeof import("../lib/slashCommands");
@@ -92,6 +94,9 @@
     commandGuild = null,
     commandChannel = null,
     companion = true,
+    dropTarget = false,
+    dropPlace = null,
+    onsticker,
   }: Props = $props();
 
   let slash = $state<SlashKit | null>(null);
@@ -116,6 +121,10 @@
   let picker = $state<HTMLInputElement | undefined>(undefined);
   let catalog = $state<Catalog | null>(null);
   let pickerOpen = $state(false);
+  let gifOpen = $state(false);
+  let windowDrag = $state(false);
+  let dropNow = $state(false);
+  let windowDepth = 0;
   let recording = $state(false);
   let annotating = $state<{ key: number | null; file: File | null } | null>(null);
   let voiceBusy = $state(false);
@@ -631,7 +640,76 @@
     return Array.from(event.dataTransfer?.types ?? []).includes("Files");
   }
 
+  function windowDropAllowed(event: DragEvent): boolean {
+    return dropTarget && attachable && carriesFiles(event) && document.querySelector('[aria-modal="true"]') === null;
+  }
+
+  function onWindowDragEnter(event: DragEvent): void {
+    if (windowDropAllowed(event)) {
+      event.preventDefault();
+      windowDepth += 1;
+      windowDrag = true;
+    }
+  }
+
+  function onWindowDragOver(event: DragEvent): void {
+    if (windowDropAllowed(event)) {
+      event.preventDefault();
+      windowDrag = true;
+      dropNow = event.shiftKey;
+    }
+  }
+
+  function onWindowDragLeave(event: DragEvent): void {
+    if (!windowDrag) {
+      return;
+    }
+    windowDepth = Math.max(windowDepth - 1, 0);
+    if (windowDepth === 0 || event.relatedTarget === null) {
+      windowDrag = false;
+    }
+  }
+
+  function onWindowDrop(event: DragEvent): void {
+    const allowed = windowDropAllowed(event);
+    windowDrag = false;
+    windowDepth = 0;
+    if (!allowed) {
+      return;
+    }
+    event.preventDefault();
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (event.shiftKey) {
+      void sendFilesNow(files);
+    } else {
+      addFiles(files);
+    }
+  }
+
+  async function sendFilesNow(files: File[]): Promise<boolean> {
+    gifOpen = false;
+    const keys = addFiles(files);
+    const ids: Id[] = [];
+    for (const key of keys) {
+      const id = await settled(key);
+      if (id !== null) {
+        ids.push(id);
+      }
+    }
+    if (ids.length === 0) {
+      return false;
+    }
+    const sent = await onsend("", ids, { silent, ttlSecs });
+    if (sent) {
+      uploads = uploads.filter((entry) => !keys.includes(entry.key));
+    }
+    return sent;
+  }
+
   function onDragOver(event: DragEvent): void {
+    if (dropTarget) {
+      return;
+    }
     if (attachable && carriesFiles(event)) {
       event.preventDefault();
       dragging = true;
@@ -646,7 +724,7 @@
   }
 
   function onDrop(event: DragEvent): void {
-    if (!carriesFiles(event)) {
+    if (dropTarget || !carriesFiles(event)) {
       return;
     }
     event.preventDefault();
@@ -761,6 +839,19 @@
   });
 </script>
 
+<svelte:window
+  ondragenter={onWindowDragEnter}
+  ondragover={onWindowDragOver}
+  ondragleave={onWindowDragLeave}
+  ondrop={onWindowDrop}
+/>
+
+{#if windowDrag}
+  {#await import("./DropOverlay.svelte") then overlay}
+    <overlay.default place={dropPlace} immediate={dropNow} />
+  {/await}
+{/if}
+
 <form
   class="composer"
   class:dragging
@@ -775,66 +866,19 @@
   {/if}
 
   {#if uploads.length > 0}
-    <ul class="uploads" aria-label="Pièces jointes à envoyer">
-      {#each uploads as upload (upload.key)}
-        <li class="upload" class:failed={upload.status === "error"} class:veiled={upload.spoiler}>
-          {#if upload.preview}
-            <img src={upload.preview} alt={`Aperçu de ${upload.name}`} />
-          {:else}
-            <span class="file-icon" aria-hidden="true"><Icon name="file" size={22} /></span>
-          {/if}
-          <span class="upload-text">
-            <span class="upload-name">{upload.name}</span>
-            <span class="upload-meta">
-              {#if upload.status === "error"}
-                {upload.error}
-              {:else if upload.status === "uploading"}
-                Envoi… {Math.round(upload.progress * 100)} %
-              {:else}
-                {formatBytes(upload.size)} · prêt
-              {/if}
-            </span>
-            {#if upload.status === "uploading"}
-              <progress
-                max="1"
-                value={upload.progress}
-                aria-label={`Progression de l'envoi de ${upload.name}`}
-              ></progress>
-            {/if}
-          </span>
-          {#if upload.preview && upload.status !== "error"}
-            <button
-              type="button"
-              class="icon-button"
-              title="Annoter"
-              aria-label={`Annoter ${upload.name}`}
-              data-testid="upload-annotate"
-              onclick={() => (annotating = { key: upload.key, file: upload.file })}
-            >
-              <Icon name="pencil" size={14} />
-            </button>
-          {/if}
-          <label class="spoiler-toggle" title="Marquer comme spoiler">
-            <input
-              type="checkbox"
-              bind:checked={upload.spoiler}
-              aria-label={`Marquer ${upload.name} comme spoiler`}
-              data-testid="upload-spoiler"
-            />
-            <span>Spoiler</span>
-          </label>
-          <button
-            type="button"
-            class="icon-button remove"
-            title="Retirer"
-            aria-label={`Retirer ${upload.name}`}
-            onclick={() => removeUpload(upload.key)}
-          >
-            <Icon name="close" size={14} />
-          </button>
-        </li>
-      {/each}
-    </ul>
+    {#await import("./ComposerUploads.svelte") then listed}
+      <listed.default
+        {uploads}
+        onannotate={(key: number, file: File) => (annotating = { key, file })}
+        onspoiler={(key: number, spoiler: boolean) => {
+          const found = uploads.find((entry) => entry.key === key);
+          if (found !== undefined) {
+            found.spoiler = spoiler;
+          }
+        }}
+        onremove={removeUpload}
+      />
+    {/await}
   {/if}
 
   {#if notice}
@@ -855,6 +899,24 @@
         onpick={(text: string) => void insertEmoji(text)}
         onclose={() => {
           pickerOpen = false;
+          field?.focus();
+        }}
+      />
+    {/await}
+  {/if}
+
+  {#if gifOpen}
+    {#await import("./GifStickerPicker.svelte") then picked}
+      <picked.default
+        canAttach={attachable}
+        stickers={onsticker !== undefined}
+        onfile={(file: File) => void sendFilesNow([file])}
+        onsticker={(stickerId: Id) => {
+          gifOpen = false;
+          void onsticker?.(stickerId);
+        }}
+        onclose={() => {
+          gifOpen = false;
           field?.focus();
         }}
       />
@@ -909,33 +971,9 @@
       {/await}
     {/if}
     {#if suggestions.length > 0}
-      <ul class="suggestions" role="listbox" aria-label="Suggestions">
-        {#each suggestions as suggestion, index (suggestion.key)}
-          <li role="presentation">
-            <button
-              type="button"
-              role="option"
-              class="suggestion"
-              class:active={index === activeIndex}
-              aria-selected={index === activeIndex}
-              onmousedown={(event) => event.preventDefault()}
-              onclick={() => void choose(suggestion)}
-            >
-              {#if suggestion.image}
-                <img class="suggestion-emoji" src={suggestion.image} alt="" loading="lazy" />
-              {:else if suggestion.glyph}
-                <span class="suggestion-glyph" aria-hidden="true">{suggestion.glyph}</span>
-              {/if}
-              <span class="suggestion-label" style:color={suggestion.color ?? undefined}>
-                {suggestion.label}
-              </span>
-              {#if suggestion.detail}
-                <span class="suggestion-detail">{suggestion.detail}</span>
-              {/if}
-            </button>
-          </li>
-        {/each}
-      </ul>
+      {#await import("./SuggestionList.svelte") then listed}
+        <listed.default {suggestions} active={activeIndex} onchoose={(suggestion: Suggestion) => void choose(suggestion)} />
+      {/await}
     {/if}
 
     <input
@@ -1000,6 +1038,19 @@
       onclick={togglePicker}
     >
       <Icon name="smile" size={20} />
+    </button>
+    <button
+      type="button"
+      class="icon-button attach gif"
+      class:active={gifOpen}
+      title="GIF et autocollants"
+      aria-label="Choisir un GIF ou un autocollant"
+      aria-expanded={gifOpen}
+      disabled={disabled || (!attachable && onsticker === undefined)}
+      data-testid="gif-button"
+      onclick={() => (gifOpen = !gifOpen)}
+    >
+      GIF
     </button>
     <button
       type="button"
@@ -1107,6 +1158,12 @@
   .composer.dragging .row {
     border-style: dashed;
     border-color: var(--brand);
+  }
+  .gif {
+    min-width: 34px;
+    font-size: 0.6875rem;
+    font-weight: 800;
+    letter-spacing: 0.02em;
   }
   .drop-hint {
     margin: 0;
@@ -1247,96 +1304,6 @@
     opacity: 0;
     pointer-events: none;
   }
-  .uploads {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin: 0;
-    padding: 8px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 12px;
-    background-color: var(--bg-secondary);
-    list-style: none;
-  }
-  .upload {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    box-sizing: border-box;
-    width: min(280px, 100%);
-    padding: 6px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 10px;
-    background-color: var(--bg-primary);
-  }
-  .upload.failed {
-    border-color: var(--danger-line);
-  }
-  .upload img,
-  .file-icon {
-    flex: none;
-    width: 48px;
-    height: 48px;
-    border-radius: var(--radius-md);
-  }
-  .upload img {
-    object-fit: cover;
-  }
-  .upload.veiled img {
-    filter: blur(6px);
-  }
-  .spoiler-toggle {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: 3px;
-    color: var(--text-muted);
-    font-size: 0.6875rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .upload.veiled .spoiler-toggle {
-    color: var(--text-accent);
-  }
-  .file-icon {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background-color: var(--bg-accent-soft);
-    color: var(--text-accent);
-  }
-  .upload-text {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-  .upload-name {
-    overflow: hidden;
-    color: var(--text-strong);
-    font-size: 0.8125rem;
-    font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .upload-meta {
-    color: var(--text-faint);
-    font-size: 0.6875rem;
-  }
-  .upload.failed .upload-meta {
-    color: var(--text-danger);
-  }
-  progress {
-    width: 100%;
-    height: 4px;
-    accent-color: var(--brand);
-  }
-  .remove {
-    width: 1.625rem;
-    height: 1.625rem;
-    border-radius: 50%;
-  }
   .stamp-preview {
     display: flex;
     align-items: center;
@@ -1356,68 +1323,6 @@
     color: var(--text-warning);
     font-size: 0.75rem;
   }
-  .suggestions {
-    position: absolute;
-    right: 0;
-    bottom: calc(100% + 8px);
-    left: 0;
-    z-index: 4;
-    max-height: 260px;
-    margin: 0;
-    padding: 6px;
-    overflow-y: auto;
-    border: 1px solid var(--border-muted);
-    border-radius: 12px;
-    background-color: var(--surface-raised);
-    box-shadow: var(--shadow-lg);
-    list-style: none;
-  }
-  .suggestion {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    padding: 7px 10px;
-    border: 0;
-    border-radius: var(--radius-md);
-    background-color: transparent;
-    color: var(--text-normal);
-    text-align: left;
-    cursor: pointer;
-    transition: background-color var(--transition);
-  }
-  .suggestion.active,
-  .suggestion:hover {
-    background-color: var(--bg-selected);
-    color: var(--text-selected);
-  }
-  .suggestion.active .suggestion-detail,
-  .suggestion:hover .suggestion-detail {
-    color: var(--text-muted);
-  }
-  .suggestion-emoji {
-    flex: none;
-    width: 22px;
-    height: 22px;
-    object-fit: contain;
-  }
-  .suggestion-glyph {
-    flex: none;
-    width: 22px;
-    font-size: 1.125rem;
-    line-height: 1;
-    text-align: center;
-  }
-  .suggestion-label {
-    font-weight: 600;
-  }
-  .suggestion-detail {
-    overflow: hidden;
-    color: var(--text-faint);
-    font-size: 0.75rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   @media (max-width: 767px) {
     .composer {
       padding: 0 8px 8px;
@@ -1426,8 +1331,7 @@
       padding: 2px;
     }
     .attach,
-    .send,
-    .remove {
+    .send {
       width: 44px;
       height: 44px;
     }

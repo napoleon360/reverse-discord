@@ -313,7 +313,8 @@ pub async fn update(
 
 pub(super) async fn dissolve(state: &AppState, guild_id: GuildId) -> AppResult<()> {
     let clips = rcord_db::repos::sounds::stored_names_in_guild(&state.db.pool, guild_id).await?;
-    let emoji_files = emojis::guild_files(&state.db.pool, guild_id).await?;
+    let mut emoji_files = emojis::guild_files(&state.db.pool, guild_id).await?;
+    emoji_files.extend(rcord_db::repos::chat::guild_sticker_files(&state.db.pool, guild_id).await?);
     let artwork = guilds::get(&state.db.pool, guild_id).await?;
     let stored = guilds::delete(&state.db.pool, guild_id)
         .await?

@@ -1,6 +1,7 @@
 import { get, writable } from "svelte/store";
 import { NO_RICH, readRich } from "./richPresence";
 import { clearAllEcho } from "./echoFeed";
+import { lastEditable } from "./editable";
 import type { CustomStatus, RichPresence, UserActivity } from "./richPresence";
 import * as api from "./api";
 import type {
@@ -434,6 +435,7 @@ type GuildView = Pick<
   | "newerAvailable"
   | "highlightedMessageId"
   | "unreadMarkerId"
+  | "manualUnreadId"
   | "channelPermissions"
   | "replyTo"
   | "pinsOpen"
@@ -455,6 +457,7 @@ type ChannelView = Pick<
   | "newerAvailable"
   | "highlightedMessageId"
   | "unreadMarkerId"
+  | "manualUnreadId"
   | "channelPermissions"
   | "replyTo"
   | "pins"
@@ -468,6 +471,7 @@ type DmConversation = Pick<
   | "dmNewerAvailable"
   | "dmHighlightedMessageId"
   | "dmUnreadMarkerId"
+  | "dmManualUnreadId"
   | "dmReplyTo"
   | "dmPinsOpen"
   | "dmPins"
@@ -489,6 +493,8 @@ export type AppState = {
   newerAvailable: boolean;
   highlightedMessageId: Id | null;
   unreadMarkerId: Id | null;
+  manualUnreadId: Id | null;
+  replyPing: boolean;
   members: User[];
   roles: Role[];
   memberRoles: Record<Id, Id[]>;
@@ -518,6 +524,7 @@ export type AppState = {
   dmNewerAvailable: boolean;
   dmHighlightedMessageId: Id | null;
   dmUnreadMarkerId: Id | null;
+  dmManualUnreadId: Id | null;
   dmReplyTo: DmMessage | null;
   dmPinsOpen: boolean;
   dmPins: DmMessage[];
@@ -723,6 +730,7 @@ function emptyChannelView(channelId: Id | null): ChannelView {
     newerAvailable: false,
     highlightedMessageId: null,
     unreadMarkerId: null,
+    manualUnreadId: null,
     channelPermissions: 0,
     replyTo: null,
     pins: [],
@@ -758,6 +766,7 @@ function emptyDmConversation(dmId: Id | null): DmConversation {
     dmNewerAvailable: false,
     dmHighlightedMessageId: null,
     dmUnreadMarkerId: null,
+    dmManualUnreadId: null,
     dmReplyTo: null,
     dmPinsOpen: false,
     dmPins: [],
@@ -917,6 +926,7 @@ function initialState(): AppState {
     newerAvailable: false,
     highlightedMessageId: null,
     unreadMarkerId: null,
+    manualUnreadId: null,
     members: [],
     roles: [],
     memberRoles: {},
@@ -983,6 +993,7 @@ function initialState(): AppState {
     outbox: [],
     channelIndex: [],
     editRequest: null,
+    replyPing: true,
     error: null,
   };
 }
@@ -2055,6 +2066,24 @@ function readMessage(payload: Record<string, unknown>): Message | null {
     expires_at: typeof payload.expires_at === "number" ? payload.expires_at : undefined,
     author_bot: payload.author_bot === true || undefined,
     app: (record(payload.app) as Message["app"] | null) ?? undefined,
+    ...chatExtras(payload),
+  };
+}
+
+function chatExtras(payload: Record<string, unknown>): Pick<Message, "stickers" | "forwarded"> {
+  const stickers = entries(payload.stickers).filter(
+    (entry): entry is api.StickerItem =>
+      record(entry) !== null &&
+      api.isId((entry as api.StickerItem).id) &&
+      typeof (entry as api.StickerItem).url === "string" &&
+      (entry as api.StickerItem).url.startsWith("/api/v1/stickers/"),
+  );
+  const forwarded = record(payload.forwarded);
+  return {
+    ...(stickers.length === 0 ? {} : { stickers }),
+    ...(forwarded === null || typeof forwarded.content !== "string" || !api.isId(forwarded.message_id)
+      ? {}
+      : { forwarded: forwarded as api.ForwardedMessage }),
   };
 }
 
@@ -2089,6 +2118,7 @@ function readDmMessage(entry: unknown): DmMessage | null {
     encrypted: readSealed(payload.encrypted),
     ...(notice === null ? {} : { system_notice_kind: notice }),
     ...(card === null ? {} : { system_card: card }),
+    ...chatExtras(payload),
   };
 }
 
@@ -2327,6 +2357,7 @@ function readReadState(entry: unknown): ReadState | null {
     last_message_id: text(payload.last_message_id),
     mention_count: count(payload.mention_count),
     unread_count: count(payload.unread_count),
+    manual: payload.manual === true,
   };
 }
 
@@ -2547,6 +2578,25 @@ function announce(
   deliverAlert(decision, notifications, playFx, notification);
 }
 
+function rewound(state: AppState, conversationId: Id, mark: ReadMark): AppState {
+  const readStates = { ...state.readStates, [conversationId]: mark };
+  const after = (messages: ReadonlyArray<{ id: Id }>): Id | null =>
+    messages.find((message) => mark.lastReadId === null || compareIds(message.id, mark.lastReadId) > 0)?.id ?? null;
+  if (state.activeChannelId === conversationId) {
+    const first = after(state.messages);
+    return { ...state, readStates, manualUnreadId: first, unreadMarkerId: first === null ? state.unreadMarkerId : (mark.lastReadId ?? "0") };
+  }
+  if (state.activeDmId === conversationId) {
+    const first = after(state.dmMessages);
+    return { ...state, readStates, dmManualUnreadId: first, dmUnreadMarkerId: first === null ? state.dmUnreadMarkerId : (mark.lastReadId ?? "0") };
+  }
+  return { ...state, readStates };
+}
+
+export function setReplyPing(ping: boolean): void {
+  app.update((state) => ({ ...state, replyPing: ping }));
+}
+
 function markRead(state: AppState, conversationId: Id): AppState {
   const mark = state.readStates[conversationId];
   if (mark === undefined || (!isUnread(mark) && mark.mentionCount === 0 && mark.unreadCount === 0)) {
@@ -2573,11 +2623,31 @@ function readOrder(left: Id | null, right: Id | null): number {
   return compareIds(left, right);
 }
 
+export function receiveReadState(payload: unknown): void {
+  const acked = readReadState(payload);
+  if (acked !== null) {
+    mergeReadState(acked);
+  }
+}
+
 function mergeReadState(acked: ReadState): void {
+  if (acked.manual === true) {
+    ackTargets.delete(`channel:${acked.channel_id}`);
+    ackTargets.delete(`dm:${acked.channel_id}`);
+  }
   app.update((current) => {
     const local = current.readStates[acked.channel_id];
     let next = toMark(acked);
-    if (local !== undefined) {
+    const held =
+      current.manualUnreadId !== null && current.activeChannelId === acked.channel_id
+        ? true
+        : current.dmManualUnreadId !== null && current.activeDmId === acked.channel_id;
+    if (acked.manual === true) {
+      return rewound(current, acked.channel_id, next);
+    }
+    if (held && local !== undefined) {
+      next = { ...local, lastMessageId: latestId(next.lastMessageId, local.lastMessageId) };
+    } else if (local !== undefined) {
       const lastMessageId = latestId(next.lastMessageId, local.lastMessageId);
       const order = readOrder(next.lastReadId, local.lastReadId);
       if (order < 0) {
@@ -5276,6 +5346,13 @@ function applyDispatch(event: string, data: unknown): void {
     applyMessageCreate(payload);
   } else if (event === "MESSAGE_UPDATE") {
     applyMessageUpdate(payload);
+  } else if (event === "MESSAGE_REACTION_REMOVE_ALL") {
+    const cleared = text(payload.message_id);
+    if (cleared !== null) {
+      app.update((state) => patchMessage(state, cleared, (message) => ({ ...message, reactions: [] })));
+    }
+  } else if (event === "GUILD_STICKERS_UPDATE" || event === "GIF_FAVORITES_UPDATE") {
+    void import("./chatActions").then((kit) => kit.applyChatEvent(event, payload));
   } else if (event === "MESSAGE_DELETE") {
     applyMessageDelete(payload);
     forgetSaved(id);
@@ -6375,8 +6452,8 @@ export async function openChannelLink(channelId: Id): Promise<void> {
 }
 
 export function acknowledgeChannel(): void {
-  const { activeChannelId: channelId, readStates, newerAvailable, mode } = get(app);
-  if (channelId === null || mode !== "guild" || newerAvailable) {
+  const { activeChannelId: channelId, readStates, newerAvailable, mode, manualUnreadId } = get(app);
+  if (channelId === null || mode !== "guild" || newerAvailable || manualUnreadId !== null) {
     return;
   }
   const mark = readStates[channelId];
@@ -6392,7 +6469,7 @@ export async function markChannelRead(): Promise<void> {
   if (channelId === null) {
     return;
   }
-  app.update((state) => ({ ...markRead(state, channelId), unreadMarkerId: null }));
+  app.update((state) => ({ ...markRead(state, channelId), unreadMarkerId: null, manualUnreadId: null }));
   await sendAck("channel", channelId);
 }
 
@@ -6428,7 +6505,7 @@ export function editLastMessage(kind: ConversationKind): boolean {
   if (selfId === undefined) {
     return false;
   }
-  const listed: Array<{ id: Id; author_id: Id }> =
+  const listed: Array<Message | DmMessage> =
     kind === "channel"
       ? state.mode === "guild"
         ? state.messages.filter((message) => message.channel_id === state.activeChannelId)
@@ -6436,7 +6513,7 @@ export function editLastMessage(kind: ConversationKind): boolean {
       : state.mode === "home"
         ? state.dmMessages.filter((message) => message.dm_id === state.activeDmId)
         : [];
-  const own = [...listed].reverse().find((message) => message.author_id === selfId);
+  const own = lastEditable(listed, selfId) ?? undefined;
   if (own === undefined) {
     return false;
   }
@@ -6709,6 +6786,7 @@ function queueMessage(
     attachmentIds,
     silent: options.silent === true,
     ttlSecs: options.ttlSecs ?? null,
+    ping: options.ping === true,
     anchor,
     uncertain,
     status: "waiting",
@@ -6746,6 +6824,7 @@ async function deliverOutboxItem(item: OutboxItem, claimed: Set<Id>): Promise<"d
       const sent = await api.sendMessage(channelId, item.body, item.replyId, item.attachmentIds, {
         silent: item.silent,
         ttlSecs: item.ttlSecs,
+        ping: item.ping === true,
       });
       holdSlowmode(channelId, slowmodeOf(get(app), channelId));
       claimed.add(sent.id);
@@ -6764,6 +6843,7 @@ async function deliverOutboxItem(item: OutboxItem, claimed: Set<Id>): Promise<"d
     const sent = await api.sendDmMessage(dmId, item.body, item.replyId, item.attachmentIds, {
       silent: item.silent,
       ttlSecs: item.ttlSecs,
+      ping: item.ping === true,
     });
     claimed.add(sent.id);
     showDirectMessage(dmId, item.replyId, sent);
@@ -6889,6 +6969,7 @@ export async function postMessage(
     return false;
   }
   const replyId = replyTo !== null && replyTo.channel_id === channelId ? replyTo.id : null;
+  sending.ping = replyId !== null && state.replyPing;
   const target: OutboxTarget = { kind: "channel", id: channelId, guildId: state.activeGuildId };
   const anchor = conversationAnchor(state, target);
   if (state.gatewayStatus !== "online" || outboxPending(state)) {
@@ -7366,6 +7447,7 @@ export async function postDirectMessage(
     return false;
   }
   const replyId = dmReplyTo !== null && dmReplyTo.dm_id === dmId ? dmReplyTo.id : null;
+  sending.ping = replyId !== null && state.replyPing;
   const target: OutboxTarget = { kind: "dm", id: dmId };
   const anchor = conversationAnchor(state, target);
   if (state.gatewayStatus !== "online" || outboxPending(state)) {
@@ -7572,8 +7654,8 @@ export async function jumpToDmMessage(messageId: Id): Promise<void> {
 }
 
 export function acknowledgeDm(): void {
-  const { activeDmId: dmId, readStates, dmNewerAvailable, mode } = get(app);
-  if (dmId === null || mode !== "home" || dmNewerAvailable) {
+  const { activeDmId: dmId, readStates, dmNewerAvailable, mode, dmManualUnreadId } = get(app);
+  if (dmId === null || mode !== "home" || dmNewerAvailable || dmManualUnreadId !== null) {
     return;
   }
   const mark = readStates[dmId];
@@ -7592,7 +7674,7 @@ export async function markDmRead(): Promise<void> {
   if (dmId === null) {
     return;
   }
-  app.update((state) => ({ ...markRead(state, dmId), dmUnreadMarkerId: null }));
+  app.update((state) => ({ ...markRead(state, dmId), dmUnreadMarkerId: null, dmManualUnreadId: null }));
   await sendAck("dm", dmId);
 }
 

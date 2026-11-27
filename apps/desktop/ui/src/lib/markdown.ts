@@ -7,7 +7,7 @@ export type InlineNode =
   | { kind: "bold" | "italic" | "underline" | "strike"; children: InlineNode[] }
   | { kind: "spoiler"; id: number; children: InlineNode[] }
   | { kind: "code"; text: string }
-  | { kind: "link"; url: string; text: string }
+  | { kind: "link"; url: string; text: string; masked?: boolean }
   | {
       kind: "mention";
       target: MentionTarget;
@@ -25,6 +25,8 @@ export type StampStyle = "t" | "T" | "d" | "D" | "f" | "F" | "R";
 export type BlockNode =
   | { kind: "paragraph"; children: InlineNode[] }
   | { kind: "quote"; children: InlineNode[] }
+  | { kind: "heading"; level: 1 | 2 | 3; children: InlineNode[] }
+  | { kind: "subtext"; children: InlineNode[] }
   | { kind: "codeblock"; language: string | null; text: string };
 
 export type LinkPreview = {
@@ -97,7 +99,11 @@ const DELIMITERS: readonly Delimiter[] = [
   { mark: "_", kind: "italic" },
 ];
 
-const ESCAPABLE = "\\*_~|`>@<#";
+const ESCAPABLE = "\\*_~|`>@<#[]-";
+const MASKED_LINK = /\[([^[\]\n]{1,256})\]\((https:\/\/[^\s()<>]{1,2048})\)/y;
+const BRACKETED_URL = /<(https?:\/\/[^\s<>]{1,2048})>/y;
+const HEADING_LINE = /^(#{1,3}) (.*\S.*)$/;
+const SUBTEXT_LINE = /^-# (.*\S.*)$/;
 const FENCE = /```(?:([A-Za-z0-9_+#.-]{1,24})\n)?([\s\S]*?)```/g;
 const CODE_SPAN = /```[\s\S]*?```|`[^`\n]+`/g;
 const URL_PATTERN = /https?:\/\/[^\s<>"'`|]+/y;
@@ -210,6 +216,27 @@ function matchLink(source: string, index: number, state: ParseState): Match | nu
   return { node: { kind: "link", url: href, text }, end: index + text.length };
 }
 
+function matchMasked(source: string, index: number, state: ParseState): Match | null {
+  MASKED_LINK.lastIndex = index;
+  const found = MASKED_LINK.exec(source);
+  const href = found === null ? null : safeHttpUrl(found[2]);
+  if (found === null || href === null || found[1].trim() === "") {
+    return null;
+  }
+  registerLink(state, href);
+  return { node: { kind: "link", url: href, text: found[1].trim(), masked: true }, end: index + found[0].length };
+}
+
+function matchBracketed(source: string, index: number): Match | null {
+  BRACKETED_URL.lastIndex = index;
+  const found = BRACKETED_URL.exec(source);
+  const href = found === null ? null : safeHttpUrl(found[1]);
+  if (found === null || href === null) {
+    return null;
+  }
+  return { node: { kind: "link", url: href, text: found[1] }, end: index + found[0].length };
+}
+
 function matchStamp(source: string, index: number): Match | null {
   STAMP_TOKEN.lastIndex = index;
   const found = STAMP_TOKEN.exec(source);
@@ -230,6 +257,9 @@ function matchToken(source: string, index: number, state: ParseState): Match | n
   const { context } = state;
   if (source[index + 1] === "t") {
     return matchStamp(source, index);
+  }
+  if (source[index + 1] === "h") {
+    return matchBracketed(source, index);
   }
   EMOJI_TOKEN.lastIndex = index;
   const emoji = EMOJI_TOKEN.exec(source);
@@ -380,6 +410,9 @@ function matchAt(source: string, index: number, state: ParseState, depth: number
   if (character === "<") {
     return matchToken(source, index, state);
   }
+  if (character === "[") {
+    return matchMasked(source, index, state);
+  }
   if (character === "@") {
     return matchBroadcast(source, index, state);
   }
@@ -441,6 +474,22 @@ function pushTextBlocks(text: string, state: ParseState, blocks: BlockNode[]): v
     blocks.push(quote ? { kind: "quote", children } : { kind: "paragraph", children });
   };
   for (const line of lines) {
+    const heading = HEADING_LINE.exec(line);
+    const subtext = heading === null ? SUBTEXT_LINE.exec(line) : null;
+    if (heading !== null || subtext !== null) {
+      flush();
+      quote = false;
+      blocks.push(
+        heading !== null
+          ? {
+              kind: "heading",
+              level: heading[1].length as 1 | 2 | 3,
+              children: parseInline(heading[2], state, 0),
+            }
+          : { kind: "subtext", children: parseInline(subtext?.[1] ?? "", state, 0) },
+      );
+      continue;
+    }
     const quoted = quotedLine(line);
     const isQuote = quoted !== null;
     if (isQuote !== quote) {

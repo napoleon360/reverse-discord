@@ -20,7 +20,7 @@ use rcord_common::time::{unix_now_ms, unix_now_secs};
 use rcord_db::repos::channels::SlowmodeClaim;
 use rcord_db::repos::messages::NewMessage;
 use rcord_db::repos::{
-    applications, attachments, automod as automod_alerts, channels, mentions as mention_rows,
+    applications, attachments, automod as automod_alerts, channels, chat, mentions as mention_rows,
     message_apps, messages, polls, reactions, threads,
 };
 use rcord_proto::forum::FORUM_DIRECT_MESSAGE;
@@ -180,6 +180,7 @@ async fn hydrate_links(
     threads::attach(pool, listed).await?;
     automod_alerts::attach(pool, listed).await?;
     message_apps::attach(pool, listed).await?;
+    chat::attach(pool, listed).await?;
     let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
     let channel_ids: Vec<ChannelId> = listed.iter().map(|message| message.channel_id).collect();
     let guilds = channels::guilds_of(pool, &channel_ids).await?;
@@ -287,6 +288,7 @@ pub(super) async fn post(
         access.require(Permissions::ATTACH_FILES)?;
     }
     let poll = body.poll.as_ref().map(validated_poll).transpose()?;
+    let stickers = super::stickers::usable(state, user_id, &body.sticker_ids).await?;
     if thread_id.is_some() && body.ttl_secs.is_some() {
         return Err(AppError::BadRequest(THREAD_EPHEMERAL.into()));
     }
@@ -295,20 +297,27 @@ pub(super) async fn post(
         &canonical_content(state, user_id, &sending.content).await?,
         attachment_ids.len()
             + usize::from(poll.is_some())
-            + usize::from(carries_parts(app.as_ref())),
+            + usize::from(carries_parts(app.as_ref()))
+            + stickers.len()
+            + usize::from(body.forwarded.is_some()),
     )?;
     let ChannelAccess { channel, granted } = access;
+    let mut replied = None;
     if let Some(reply_to) = body.reply_to {
-        let target = messages::get(&state.db.pool, reply_to).await?;
-        if !target
-            .is_some_and(|target| target.channel_id == channel.id && target.thread_id == thread_id)
-        {
-            return Err(AppError::BadRequest(
-                "reply_to must reference a message of the same channel".into(),
-            ));
+        let target = messages::get(&state.db.pool, reply_to)
+            .await?
+            .filter(|target| target.channel_id == channel.id && target.thread_id == thread_id)
+            .ok_or_else(|| {
+                AppError::BadRequest("reply_to must reference a message of the same channel".into())
+            })?;
+        replied = Some(target.author_id);
+    }
+    let mut found = mentions::in_channel(state, &channel, granted, &content).await?;
+    if body.mention_replied_user {
+        if let Some(author) = replied.filter(|author| *author != user_id) {
+            mentions::add_replied(state, channel.guild_id, &mut found, author).await?;
         }
     }
-    let found = mentions::in_channel(state, &channel, granted, &content).await?;
     automod::screen(
         state,
         automod::Screening {
@@ -357,6 +366,15 @@ pub(super) async fn post(
     }
     if let Some(app) = &app {
         message_apps::insert(&state.db.pool, msg.id, app).await?;
+    }
+    if !stickers.is_empty() {
+        let ids: Vec<_> = stickers.iter().map(|sticker| sticker.id).collect();
+        chat::link_stickers(&state.db.pool, msg.id, &ids).await?;
+        msg.stickers = stickers.iter().map(|sticker| sticker.item()).collect();
+    }
+    if let Some(forwarded) = &body.forwarded {
+        chat::insert_forward(&state.db.pool, msg.id, forwarded).await?;
+        msg.forwarded = Some(Box::new(forwarded.clone()));
     }
     let stored = attachments::for_messages(&state.db.pool, &[msg.id]).await?;
     msg.attachments = present_grouped(state, stored, |_| UrlScope::Guild(channel.guild_id))
@@ -585,6 +603,18 @@ pub(super) async fn revise_from_app(
     Ok(updated)
 }
 
+async fn pinged_reply(state: &AppState, message: &Message) -> AppResult<Option<UserId>> {
+    let Some(reply_to) = message.reply_to else {
+        return Ok(None);
+    };
+    let Some(target) = messages::get(&state.db.pool, reply_to).await? else {
+        return Ok(None);
+    };
+    let pinged = target.author_id != message.author_id
+        && chat::mentions_user(&state.db.pool, message.id, target.author_id).await?;
+    Ok(pinged.then_some(target.author_id))
+}
+
 pub async fn edit(
     State(state): State<AppState>,
     user: Caller,
@@ -616,7 +646,10 @@ pub async fn edit(
         let attached = files.get(&next.id).map_or(0, Vec::len) + usize::from(polled);
         let content = validated_content(&canonical_content(&state, user.id, raw).await?, attached)?;
         state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
-        let found = mentions::in_channel(&state, &channel, granted, &content).await?;
+        let mut found = mentions::in_channel(&state, &channel, granted, &content).await?;
+        if let Some(author) = pinged_reply(&state, &next).await? {
+            mentions::add_replied(&state, channel.guild_id, &mut found, author).await?;
+        }
         automod::screen(
             &state,
             automod::Screening {

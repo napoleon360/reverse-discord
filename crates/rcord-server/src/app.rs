@@ -58,6 +58,13 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     let mut state = AppState::new(db, config.clone());
     state.http = http;
     state.security = security;
+    state.gifs = Arc::new(crate::gifs::GifProvider::from_env());
+    if let Some(provider) = state.gifs.name() {
+        info!(
+            provider,
+            "GIF search goes through the server to the configured provider"
+        );
+    }
     state.totp_vault = vault;
     crate::system::ensure(&state).await?;
     let away = crate::echo::load_afk(&state).await?;
@@ -176,6 +183,9 @@ fn api_routes() -> Router<AppState> {
         .merge(api::discovery::routes())
         .merge(api::system_announcements::routes())
         .merge(api::echo::routes())
+        .merge(api::stickers::routes())
+        .merge(api::forwards::routes())
+        .merge(api::gifs::routes())
         .route(RELAY_PATH, get(gateway::relay::ws_handler))
 }
 

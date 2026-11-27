@@ -317,6 +317,12 @@ pub struct CreateMessageRequest {
     pub components: Vec<crate::interaction::ActionRow>,
     #[serde(skip)]
     pub interaction: Option<crate::interaction::MessageInteraction>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mention_replied_user: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sticker_ids: Vec<crate::chat::StickerId>,
+    #[serde(skip)]
+    pub forwarded: Option<crate::chat::ForwardedMessage>,
 }
 
 impl CreateMessageRequest {
@@ -405,6 +411,10 @@ pub struct Message {
     pub author_bot: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<Box<crate::interaction::AppMessage>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stickers: Vec<crate::chat::StickerItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forwarded: Option<Box<crate::chat::ForwardedMessage>>,
 }
 
 impl Message {
@@ -437,6 +447,8 @@ impl Message {
             automod: None,
             author_bot: false,
             app: None,
+            stickers: Vec::new(),
+            forwarded: None,
         }
     }
 }
