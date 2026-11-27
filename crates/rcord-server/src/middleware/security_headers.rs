@@ -212,7 +212,11 @@ pub fn cors_layer(policy: &Arc<HttpPolicy>) -> CorsLayer {
             Method::DELETE,
         ])
         .allow_headers([AUTHORIZATION, CONTENT_TYPE])
-        .expose_headers([CONTENT_DISPOSITION, RETRY_AFTER])
+        .expose_headers([
+            CONTENT_DISPOSITION,
+            RETRY_AFTER,
+            HeaderName::from_static("x-rcord-captured-at"),
+        ])
         .max_age(PREFLIGHT_MAX_AGE)
 }
 

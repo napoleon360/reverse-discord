@@ -362,6 +362,7 @@ pub async fn head(
             })
             .collect(),
         reminders: reminders::exported(pool, user_id).await?,
+        keybinds: super::keybinds::get(pool, user_id).await?.keybinds,
         showcase: full_profile::details(
             pool,
             user_id,

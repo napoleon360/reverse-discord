@@ -128,6 +128,7 @@ pub fn run() {
             autostart_enabled,
             set_autostart,
             shortcuts::plan_shortcuts,
+            shortcuts::plan_custom_shortcuts,
             streaming::streaming_app_running,
             activity::list_running_apps,
             activity::set_activity_watcher_config,

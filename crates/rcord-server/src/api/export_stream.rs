@@ -125,6 +125,7 @@ async fn write_all(
         close_friends,
         gif_favorites,
         reminders,
+        keybinds,
         showcase,
     } = head;
     out.raw("{\"format\":");
@@ -161,6 +162,7 @@ async fn write_all(
     out.field("close_friends", &close_friends)?;
     out.field("gif_favorites", &gif_favorites)?;
     out.field("reminders", &reminders)?;
+    out.field("keybinds", &keybinds)?;
     out.field("showcase", &showcase)?;
     out.raw("}");
     out.flush().await

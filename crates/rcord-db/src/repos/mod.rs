@@ -25,6 +25,7 @@ pub mod guilds;
 pub mod inbox;
 pub mod instance;
 pub mod invites;
+pub mod keybinds;
 pub mod link_previews;
 pub mod lockouts;
 pub mod mentions;
@@ -103,6 +104,8 @@ mod j36_tests;
 mod j37_tests;
 #[cfg(test)]
 mod j38_tests;
+#[cfg(test)]
+mod j39_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

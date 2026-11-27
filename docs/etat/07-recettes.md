@@ -242,6 +242,14 @@ Webhooks, robots, commandes et interactions de J31 :
 - Côté interface, tout J31 se charge à la demande ; `botKit.ts` reste pur (types seulement) pour `node --test` ; une commande slash ne doit jamais partir en texte faute de module ou de liste chargés.
 - Paquet de démarrage : 492,74 kB après J31 (`VoiceParticipants` chargé quand un salon vocal a un occupant).
 
+Voix pro, aperçus et raccourcis (J39) :
+
+- Tout micro passe par `openMicrophone` de `webrtc.ts` : le filtre local (`noiseSuppression.ts`, `noise-worklet.js`) s’y branche à la demande et rend un flux qui remplace le micro partout ; un nouveau champ de `Processing` doit entrer dans `sameProcessing`, sinon le micro n’est pas rouvert au changement.
+- Un flux transformé (micro filtré, caméra à effet) enregistre sa libération par `holdRelease` ; `stopStream` l’appelle ; la fin de la piste d’origine est propagée par un événement `ended` sur la piste produite.
+- Une donnée vocale éphémère du serveur vit dans un magasin de `AppState` (`previews`), revalidée à la lecture contre `state.voice` et balayée par la boucle de 15 s de `timers.rs` ; rien en base ni sur disque.
+- Un module testé par `node --test` (`customKeybinds.ts`, `voiceStats.ts`, `voicePro.ts`, `cameraMask.ts`, `noiseSuppression.ts`, `noise-worklet.js`) n’importe que des types ; un `AudioWorklet` testable exporte sa classe et n’appelle `registerProcessor` que s’il existe.
+- Paquet de démarrage : 499,13 kB après J39 ; les gestionnaires d’événements nouveaux vont dans `voiceLive.ts` (chargé par `channelLive.ts`), les toasts sont montés par `mount` depuis le module qui les reçoit.
+
 Salons, voix enrichie, règlement et annonces (J38) :
 
 - Toute action refusée pendant une exclusion temporaire appelle `require_participation` (ex-`require_not_timed_out`), qui refuse aussi un membre en attente du règlement (403 `40079`) : une nouvelle action de participation n’a qu’un appel à ajouter.

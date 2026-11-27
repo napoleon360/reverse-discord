@@ -13,6 +13,7 @@ export function attachChannelLive(): void {
     return;
   }
   attached = true;
+  void import("./voiceLive").then((live) => live.attachVoiceLive());
   onDispatch((event, payload) => {
     if (event === "VOICE_CHANNEL_STATUS_UPDATE") {
       const status = typeof payload.status === "string" ? payload.status : "";

@@ -140,6 +140,10 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
                     Ok(removed) => debug!(removed, "empty temporary voice channels removed"),
                     Err(error) => warn!(%error, "temporary voice channels could not be swept"),
                 }
+                let stale = crate::api::stream_previews::sweep(&state);
+                if stale > 0 {
+                    debug!(stale, "stale stream previews dropped");
+                }
                 let closed = crate::gateway::whiteboard::sweep(&state);
                 if closed > 0 {
                     debug!(closed, "idle whiteboards settled");

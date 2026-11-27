@@ -25,6 +25,8 @@
 
   type Props = { onvoicesettings?: () => void; roster?: boolean; compact?: boolean };
 
+  const TONE_COLORS = { ok: "green", pending: "yellow", bad: "red" } as const;
+
   const QUALITY_LABELS: Record<QualityLevel, string> = {
     good: "bonne",
     fair: "moyenne",
@@ -112,7 +114,7 @@
   );
   const whispering = $derived(connected && $app.whisper.targets.length > 0);
   const broadcasting = $derived($app.screenSharing || $app.cameraOn);
-  const audioLit = $derived(input.processing.noiseSuppression || prioritized);
+  const audioLit = $derived(input.processing.noiseSuppression || input.processing.advancedNoise || prioritized);
   const audioAlert = $derived(
     $app.voice.serverMuted || $app.voice.serverDeafened || (connected && !$app.voice.microphone),
   );
@@ -437,6 +439,7 @@
           class="status {signal.tone}"
           data-testid="voice-connection-toggle"
           data-bars={signal.bars}
+          data-color={TONE_COLORS[signal.tone]}
           aria-haspopup="dialog"
           aria-expanded={active === "connection"}
           aria-controls={popoverId("connection")}

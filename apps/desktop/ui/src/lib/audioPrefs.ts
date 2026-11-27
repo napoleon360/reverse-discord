@@ -4,7 +4,12 @@ export type Processing = {
   echoCancellation: boolean;
   noiseSuppression: boolean;
   autoGainControl: boolean;
+  advancedNoise: boolean;
 };
+
+export type NoiseEngine = "standard" | "advanced";
+
+export type CameraEffect = "none" | "blur" | "color" | "image";
 
 export type AudioPrefs = {
   inputProfile: InputProfile | null;
@@ -12,10 +17,13 @@ export type AudioPrefs = {
   outputVolume: number;
   autoSensitivity: boolean;
   noiseSuppression: boolean;
+  noiseEngine: NoiseEngine;
   echoCancellation: boolean;
   autoGainControl: boolean;
   soundboardVolume: number;
   cameraId: string | null;
+  cameraEffect: CameraEffect;
+  cameraColor: string;
   shareProfile: string | null;
   shareAudio: boolean;
 };
@@ -38,6 +46,9 @@ export const AUDIO_VOLUME_MAX = 200;
 export const SOUNDBOARD_VOLUME_MAX = 100;
 export const STANDARD_VAD_THRESHOLD = 0.02;
 export const INPUT_PROFILES: readonly InputProfile[] = ["isolation", "studio", "custom"];
+export const NOISE_ENGINES: readonly NoiseEngine[] = ["standard", "advanced"];
+export const CAMERA_EFFECTS: readonly CameraEffect[] = ["none", "blur", "color", "image"];
+export const DEFAULT_CAMERA_COLOR = "#1e2a3a";
 
 export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
   inputProfile: null,
@@ -45,25 +56,25 @@ export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
   outputVolume: 100,
   autoSensitivity: false,
   noiseSuppression: true,
+  noiseEngine: "standard",
   echoCancellation: true,
   autoGainControl: true,
   soundboardVolume: 100,
   cameraId: null,
+  cameraEffect: "none",
+  cameraColor: DEFAULT_CAMERA_COLOR,
   shareProfile: null,
   shareAudio: true,
 };
 
-const FULL_PROCESSING: Processing = {
-  echoCancellation: true,
-  noiseSuppression: true,
-  autoGainControl: true,
-};
 const RAW_PROCESSING: Processing = {
   echoCancellation: false,
   noiseSuppression: false,
   autoGainControl: false,
+  advancedNoise: false,
 };
 const SHARE_PROFILE = /^(720|1080|1440)p(30|60)$/;
+const HEX_COLOR = /^#[0-9a-f]{6}$/;
 const DEVICE_ID_MAX = 512;
 
 function percent(value: unknown, fallback: number, ceiling: number): number {
@@ -89,6 +100,23 @@ function shareProfile(value: unknown): string | null {
   return typeof value === "string" && SHARE_PROFILE.test(value) ? value : null;
 }
 
+function noiseEngine(value: unknown): NoiseEngine {
+  return NOISE_ENGINES.find((entry) => entry === value) ?? "standard";
+}
+
+function cameraEffect(value: unknown): CameraEffect {
+  return CAMERA_EFFECTS.find((entry) => entry === value) ?? "none";
+}
+
+function cameraColor(value: unknown): string {
+  const lowered = typeof value === "string" ? value.toLowerCase() : "";
+  return HEX_COLOR.test(lowered) ? lowered : DEFAULT_CAMERA_COLOR;
+}
+
+export function noiseProcessing(enabled: boolean, engine: NoiseEngine): Pick<Processing, "noiseSuppression" | "advancedNoise"> {
+  return { noiseSuppression: enabled && engine === "standard", advancedNoise: enabled && engine === "advanced" };
+}
+
 export function normalizeAudioPrefs(value: unknown): AudioPrefs {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return DEFAULT_AUDIO_PREFS;
@@ -101,10 +129,13 @@ export function normalizeAudioPrefs(value: unknown): AudioPrefs {
     outputVolume: percent(raw.outputVolume, base.outputVolume, AUDIO_VOLUME_MAX),
     autoSensitivity: flag(raw.autoSensitivity, base.autoSensitivity),
     noiseSuppression: flag(raw.noiseSuppression, base.noiseSuppression),
+    noiseEngine: noiseEngine(raw.noiseEngine),
     echoCancellation: flag(raw.echoCancellation, base.echoCancellation),
     autoGainControl: flag(raw.autoGainControl, base.autoGainControl),
     soundboardVolume: percent(raw.soundboardVolume, base.soundboardVolume, SOUNDBOARD_VOLUME_MAX),
     cameraId: deviceId(raw.cameraId),
+    cameraEffect: cameraEffect(raw.cameraEffect),
+    cameraColor: cameraColor(raw.cameraColor),
     shareProfile: shareProfile(raw.shareProfile),
     shareAudio: flag(raw.shareAudio, base.shareAudio),
   };
@@ -152,7 +183,7 @@ export function inputMode(prefs: AudioPrefs, tuning: VoiceTuning): InputMode {
       gate: true,
       auto: false,
       threshold: STANDARD_VAD_THRESHOLD,
-      processing: FULL_PROCESSING,
+      processing: { echoCancellation: true, autoGainControl: true, ...noiseProcessing(true, prefs.noiseEngine) },
     };
   }
   return {
@@ -163,8 +194,8 @@ export function inputMode(prefs: AudioPrefs, tuning: VoiceTuning): InputMode {
     threshold: tuning.vad_threshold,
     processing: {
       echoCancellation: prefs.echoCancellation,
-      noiseSuppression: prefs.noiseSuppression,
       autoGainControl: prefs.autoGainControl,
+      ...noiseProcessing(prefs.noiseSuppression, prefs.noiseEngine),
     },
   };
 }
@@ -173,7 +204,8 @@ export function sameProcessing(left: Processing, right: Processing): boolean {
   return (
     left.echoCancellation === right.echoCancellation &&
     left.noiseSuppression === right.noiseSuppression &&
-    left.autoGainControl === right.autoGainControl
+    left.autoGainControl === right.autoGainControl &&
+    left.advancedNoise === right.advancedNoise
   );
 }
 

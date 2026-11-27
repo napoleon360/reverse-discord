@@ -9,6 +9,9 @@
 
   type Props = { history: number[]; status: VoiceStatus; place: string; rosterId: Id | null };
 
+  const loadStats = () => import("./VoiceStatsPopover.svelte");
+  const loadInvite = () => import("./VoiceInvitePicker.svelte");
+
   const GRAPH_HEIGHT = 56;
   const LINK_LABELS: Record<PeerStatus, string> = {
     connecting: "connexion…",
@@ -31,6 +34,7 @@
 
   let graphWidth = $state(256);
   let hovered = $state<number | null>(null);
+  let inviting = $state(false);
 
   const transport = $derived($app.voice.transport);
   const relayedCount = $derived($app.voice.relayPeers.length);
@@ -41,6 +45,9 @@
     chart.points.length === 0 ? null : (chart.points[hovered ?? chart.points.length - 1] ?? null),
   );
   const shownPing = $derived(hovered === null ? summary.last : (history[hovered] ?? null));
+  const inviteChannel = $derived(
+    $app.voice.connected && $app.voice.guildId !== null ? $app.voice.channelId : null,
+  );
   const modeLabel = $derived(
     $app.voice.mode === "sfu" ? "relais SFU chiffré (DTLS-SRTP)" : "pair-à-pair",
   );
@@ -139,11 +146,37 @@
   </p>
 </div>
 
+{#await loadStats() then loaded}
+  {@const VoiceStatsPopover = loaded.default}
+  <VoiceStatsPopover />
+{/await}
+
 {#if $app.voice.connected && transport === "relay"}
   <p class="note" title={RELAY_HINT} data-testid="voice-relay">
     <Icon name="server" size={14} />
     <span>Relais serveur : {RELAY_HINT.toLowerCase()}</span>
   </p>
+{/if}
+
+{#if inviteChannel !== null}
+  <div class="invite">
+    <button
+      type="button"
+      class="button-secondary ui-compact"
+      aria-expanded={inviting}
+      data-testid="voice-invite-open"
+      onclick={() => (inviting = !inviting)}
+    >
+      <Icon name="phone-incoming" size={14} />
+      <span>{inviting ? "Fermer" : "Inviter au vocal"}</span>
+    </button>
+    {#if inviting}
+      {#await loadInvite() then loaded}
+        {@const VoiceInvitePicker = loaded.default}
+        <VoiceInvitePicker channelId={inviteChannel} />
+      {/await}
+    {/if}
+  </div>
 {/if}
 
 {#if rosterId !== null}
@@ -314,6 +347,17 @@
     background-color: var(--rcord-bg-warning-soft);
     color: var(--rcord-text-warning);
     font-weight: 600;
+  }
+  .invite {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .invite > button {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
   .roster {
     display: flex;

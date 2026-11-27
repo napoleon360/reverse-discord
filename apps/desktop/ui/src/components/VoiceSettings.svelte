@@ -1,7 +1,18 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { SOUNDBOARD_VOLUME_MAX, chosenProfile, gainOf } from "../lib/audioPrefs";
-  import type { InputProfile } from "../lib/audioPrefs";
+  import { CAMERA_EFFECTS, SOUNDBOARD_VOLUME_MAX, chosenProfile, gainOf } from "../lib/audioPrefs";
+  import type { CameraEffect, InputProfile } from "../lib/audioPrefs";
+  import { EFFECT_LABELS } from "../lib/cameraMask";
+  import {
+    NOISE_FALLBACK,
+    NOISE_HINTS,
+    NOISE_LABELS,
+    NOISE_MODES,
+    noiseModeOf,
+    noiseModePatch,
+    workletSupported,
+  } from "../lib/noiseSuppression";
+  import type { NoiseMode } from "../lib/noiseSuppression";
   import {
     PTT_RELEASE_MAX,
     PTT_RELEASE_STEP,
@@ -67,13 +78,17 @@
   let previewBusy = $state(false);
   let previewError = $state<string | null>(null);
   let previewVideo = $state<HTMLVideoElement | undefined>(undefined);
+  let previewEffect = $state<CameraEffect>("none");
+  let backdropIssue = $state<string | null>(null);
   let meterEpoch = 0;
+  const localNoise = workletSupported();
 
   const ui = $derived($app.settings.ui);
   const audio = $derived($app.audio);
   const soundfx = $derived($app.soundfx);
   const profile = $derived(chosenProfile(audio, ui));
   const input = $derived(voiceInput($app));
+  const noiseMode = $derived(noiseModeOf(input.processing));
   const release = $derived(releaseDraft ?? ui.ptt_release_ms);
   const threshold = $derived(thresholdDraft ?? ui.vad_threshold);
   const thresholdPercent = $derived(
@@ -82,7 +97,7 @@
   const manual = $derived(profile === "custom" && !ui.ptt_enabled && !audio.autoSensitivity);
   const wantedKey = $derived(
     testing || manual
-      ? `${$app.audioInputId ?? ""}|${Number(input.processing.echoCancellation)}${Number(input.processing.noiseSuppression)}${Number(input.processing.autoGainControl)}`
+      ? `${$app.audioInputId ?? ""}|${Number(input.processing.echoCancellation)}${Number(input.processing.noiseSuppression)}${Number(input.processing.autoGainControl)}${Number(input.processing.advancedNoise)}`
       : null,
   );
 
@@ -151,6 +166,13 @@
   function pickProfile(next: InputProfile): void {
     if (next !== profile || audio.inputProfile === null) {
       setAudioPrefs({ inputProfile: next });
+    }
+  }
+
+  function pickNoise(mode: NoiseMode): void {
+    const patch = noiseModePatch(profile, input.processing.noiseSuppression || input.processing.advancedNoise, mode);
+    if (Object.keys(patch).length > 0) {
+      setAudioPrefs(patch);
     }
   }
 
@@ -251,6 +273,46 @@
     }
   }
 
+  function pickEffect(value: string): void {
+    const chosen = CAMERA_EFFECTS.find((entry) => entry === value);
+    if (chosen === undefined) {
+      return;
+    }
+    setAudioPrefs({ cameraEffect: chosen });
+    if (preview !== null) {
+      void startPreview();
+    }
+  }
+
+  function pickColor(event: Event): void {
+    setAudioPrefs({ cameraColor: (event.currentTarget as HTMLInputElement).value });
+    if (preview !== null && audio.cameraEffect === "color") {
+      void startPreview();
+    }
+  }
+
+  async function pickBackdrop(event: Event): Promise<void> {
+    const field = event.currentTarget as HTMLInputElement;
+    const file = field.files?.[0];
+    field.value = "";
+    if (file === undefined) {
+      return;
+    }
+    const effects = await import("../lib/cameraEffects");
+    const encoded = await effects.backdropFromFile(file);
+    if (encoded === null || !effects.saveBackdrop(encoded)) {
+      backdropIssue = "Cette image n'a pas pu être utilisée : choisissez un JPEG, PNG ou WebP plus léger.";
+      return;
+    }
+    backdropIssue = null;
+    if (audio.cameraEffect !== "image") {
+      setAudioPrefs({ cameraEffect: "image" });
+    }
+    if (preview !== null) {
+      void startPreview();
+    }
+  }
+
   function stopPreview(): void {
     stopStream(preview);
     preview = null;
@@ -264,7 +326,10 @@
     previewError = null;
     stopPreview();
     try {
-      preview = await captureCamera($app.audio.cameraId);
+      const raw = await captureCamera($app.audio.cameraId);
+      const wanted = $app.audio.cameraEffect;
+      preview = wanted === "none" ? raw : await (await import("../lib/cameraEffects")).decorate(raw, $app.audio);
+      previewEffect = wanted;
       cameras = await listCameras();
     } catch {
       previewError = "La caméra n'a pas pu être ouverte : vérifiez qu'elle est branchée et autorisée.";
@@ -351,6 +416,29 @@
     {/each}
   </fieldset>
 
+  <fieldset class="profiles" data-testid="noise-modes">
+    <legend>Suppression de bruit</legend>
+    {#each NOISE_MODES as entry (entry)}
+      <label class="profile" class:chosen={noiseMode === entry}>
+        <input
+          type="radio"
+          name="voice-noise-mode"
+          value={entry}
+          checked={noiseMode === entry}
+          data-testid={`noise-mode-${entry}`}
+          onchange={() => pickNoise(entry)}
+        />
+        <span class="profile-text">
+          <strong>{NOISE_LABELS[entry]}</strong>
+          <span>{NOISE_HINTS[entry]}</span>
+        </span>
+      </label>
+    {/each}
+  </fieldset>
+  {#if noiseMode === "advanced" && !localNoise}
+    <p class="ui-alert" role="status" data-testid="noise-fallback">{NOISE_FALLBACK}</p>
+  {/if}
+
   {#if profile === "custom"}
     <div class="custom" data-testid="input-custom">
       {@render toggle(
@@ -414,13 +502,6 @@
         />
       </label>
       {@render toggle(
-        "Suppression de bruit",
-        audio.noiseSuppression,
-        "noise-suppression",
-        (on) => setAudioPrefs({ noiseSuppression: on }),
-        false,
-      )}
-      {@render toggle(
         "Annulation d'écho",
         audio.echoCancellation,
         "echo-cancellation",
@@ -447,7 +528,14 @@
   <div class="camera">
     <span class="camera-frame" class:live={preview !== null}>
       {#if preview !== null}
-        <video bind:this={previewVideo} data-testid="camera-preview" autoplay muted playsinline></video>
+        <video
+          bind:this={previewVideo}
+          data-testid="camera-preview"
+          data-effect={previewEffect}
+          autoplay
+          muted
+          playsinline
+        ></video>
       {:else}
         <Icon name="camera-off" size={28} />
       {/if}
@@ -465,6 +553,41 @@
           onchange={pickCamera}
         />
       </label>
+      <label class="ui-form-label">
+        Arrière-plan
+        <RcordSelect
+          testid="camera-effect"
+          value={audio.cameraEffect}
+          options={CAMERA_EFFECTS.map((entry) => ({ value: entry, label: EFFECT_LABELS[entry] }))}
+          onchange={pickEffect}
+        />
+      </label>
+      {#if audio.cameraEffect === "color"}
+        <label class="ui-form-label color">
+          Couleur de fond
+          <input type="color" value={audio.cameraColor} data-testid="camera-color" onchange={pickColor} />
+        </label>
+      {:else if audio.cameraEffect === "image"}
+        <label class="button-secondary ui-compact backdrop">
+          Choisir une image
+          <input
+            type="file"
+            class="sr-only"
+            accept="image/jpeg,image/png,image/webp"
+            data-testid="camera-backdrop"
+            onchange={(event) => void pickBackdrop(event)}
+          />
+        </label>
+      {/if}
+      {#if backdropIssue}
+        <p class="ui-alert danger" role="alert">{backdropIssue}</p>
+      {/if}
+      {#if audio.cameraEffect !== "none"}
+        <p class="ui-hint" data-testid="camera-effect-hint">
+          Calculé sur cet appareil avant l'envoi : un masque centré sur le visage, élargi aux zones qui bougent. Sans
+          modèle de détection, un fond qui bouge peut rester net et une personne immobile hors du centre peut être floutée.
+        </p>
+      {/if}
       <div class="ui-actions">
         {#if preview === null}
           <button
@@ -799,6 +922,18 @@
     flex-direction: column;
     gap: 10px;
     min-width: 0;
+  }
+  .color input {
+    width: 64px;
+    height: 32px;
+    padding: 2px;
+    border: 1px solid var(--rcord-border-subtle);
+    border-radius: var(--rcord-radius-sm);
+    background-color: transparent;
+  }
+  .backdrop {
+    align-self: flex-start;
+    cursor: pointer;
   }
   @media (max-width: 767px) {
     .test {

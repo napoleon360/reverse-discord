@@ -14,6 +14,7 @@ use crate::middleware::rate_limit::RateLimiter;
 use crate::sfu_link::SfuLink;
 use crate::storage::signed_url::AccessEpochs;
 use crate::storage::unfurl::Network;
+use crate::stream_preview::StreamPreviews;
 use rcord_db::Db;
 use rcord_proto::calls::CALL_RING_TIMEOUT_SECS;
 use rcord_proto::companion::ASK_TIMEOUT_SECS;
@@ -101,6 +102,7 @@ pub struct AppState {
     pub server_version: Arc<str>,
     pub afk: Arc<AfkBook>,
     pub stats: Arc<StatsCache>,
+    pub previews: Arc<StreamPreviews>,
 }
 
 impl AppState {
@@ -146,6 +148,7 @@ impl AppState {
             server_version: Arc::from(env!("CARGO_PKG_VERSION")),
             afk: Arc::new(AfkBook::default()),
             stats: Arc::new(StatsCache::default()),
+            previews: Arc::new(StreamPreviews::default()),
         }
     }
 

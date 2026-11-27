@@ -31,7 +31,7 @@
   let { channelId, mayPrioritize, prioritized, onvoicesettings }: Props = $props();
 
   const input = $derived(voiceInput($app));
-  const noise = $derived(input.processing.noiseSuppression);
+  const noise = $derived(input.processing.noiseSuppression || input.processing.advancedNoise);
   const pttKey = $derived(keyLabel($app.settings.ui.ptt_key));
   const pttHeld = $derived($app.voice.pttHeld);
   const sending = $derived($app.voice.sending);
@@ -39,7 +39,9 @@
   const replay = $derived(replayWanted($replayPrefs, channelId));
   const noiseHint = $derived(
     input.profile === "custom"
-      ? "Filtre les bruits de fond de votre micro."
+      ? $app.audio.noiseEngine === "advanced"
+        ? "Filtre avancé exécuté sur cet appareil : souffle, ventilateur et clavier."
+        : "Filtre les bruits de fond de votre micro."
       : `Passe au profil Personnalisés (actuellement : ${PROFILE_LABELS[input.profile].toLowerCase()}).`,
   );
 

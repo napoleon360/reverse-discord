@@ -27,6 +27,18 @@ export function planShortcuts(plan: ShortcutPlan): Promise<ShortcutReport> {
   return invoke("plan_shortcuts", { plan });
 }
 
+export type CustomShortcut = { id: string; combo: string };
+
+export type CustomShortcutSignal = { id: string; pressed: boolean };
+
+export function planCustomShortcuts(binds: CustomShortcut[]): Promise<Record<string, string>> {
+  return invoke("plan_custom_shortcuts", { binds });
+}
+
+export function onCustomShortcut(handler: (signal: CustomShortcutSignal) => void): Promise<Unlisten> {
+  return listen<CustomShortcutSignal>("rcord:custom-shortcut", (event) => handler(event.payload));
+}
+
 export type DesktopPrefs = { closeToTray: boolean };
 
 export function desktopPrefs(): Promise<DesktopPrefs> {

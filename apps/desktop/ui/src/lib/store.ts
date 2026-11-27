@@ -173,6 +173,7 @@ import {
   saveVideoData,
   readPublishStats,
   readQuality,
+  statsLinks,
   readVideoStats,
   removeVoicePeer,
   replaceMicrophone,
@@ -1108,6 +1109,7 @@ let nativeShare: NativeShare | null = null;
 const streamHolds = new Map<string, { since: number; timer: ReturnType<typeof setTimeout> }>();
 const badgeTimers = new Map<Id, ReturnType<typeof setTimeout>>();
 let cameraCapture: MediaStream | null = null;
+let previewStop: (() => void) | null = null;
 let rejoining = false;
 let whisperWanted: Id[] | null = null;
 let whisperQueue: Promise<unknown> = Promise.resolve();
@@ -8343,6 +8345,31 @@ async function adoptScreenStream(stream: MediaStream): Promise<void> {
     screenAudio: sound !== null,
     localVideo: { ...state.localVideo, screen: stream },
   }));
+  previewStop?.();
+  previewStop = null;
+  if (get(app).voice.guildId !== null) {
+    void import("./streamPreview").then((preview) => {
+      if (get(app).localVideo.screen === stream && previewStop === null) {
+        previewStop = preview.startPreviewPublisher(stream);
+      }
+    });
+  }
+}
+
+export function voiceStatsLinks(): RTCPeerConnection[] {
+  return voiceConnection === null ? [] : statsLinks(voiceConnection);
+}
+
+async function decorateCamera(raw: MediaStream): Promise<MediaStream> {
+  const { audio } = get(app);
+  if (audio.cameraEffect === "none") {
+    return raw;
+  }
+  try {
+    return await (await import("./cameraEffects")).decorate(raw, audio);
+  } catch {
+    return raw;
+  }
 }
 
 export async function endScreenShare(notify: boolean): Promise<void> {
@@ -8350,6 +8377,8 @@ export async function endScreenShare(notify: boolean): Promise<void> {
   screenCapture = null;
   const share = nativeShare;
   nativeShare = null;
+  previewStop?.();
+  previewStop = null;
   const wasSharing = get(app).screenSharing;
   app.update((state) => ({
     ...state,
@@ -8392,7 +8421,7 @@ export async function startCamera(): Promise<boolean> {
     return true;
   }
   const cameraId = get(app).audio.cameraId;
-  const stream = await beginBroadcast("camera", () => captureCamera(cameraId), "720p30");
+  const stream = await beginBroadcast("camera", () => captureCamera(cameraId).then(decorateCamera), "720p30");
   if (stream === null) {
     return false;
   }

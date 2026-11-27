@@ -13,6 +13,8 @@ import { OutgoingAudio } from "./outgoing";
 import { withOpusParams } from "./sdp";
 import { whisperReaches } from "./whisper";
 import { scaledBitrate } from "./videoSaver";
+import { gradeQuality } from "./voiceQuality";
+import type { QualityGrade } from "./voiceQuality";
 
 
 export type VoiceMode = "sfu" | "p2p";
@@ -62,7 +64,7 @@ export type VoiceSignal =
 
 export type PeerStatus = "connecting" | "connected" | "failed";
 
-export type QualityLevel = "good" | "fair" | "poor";
+export type QualityLevel = QualityGrade;
 
 export type NetworkQuality = {
   rttMs: number | null;
@@ -244,12 +246,6 @@ const ANALYSER_SIZE = 512;
 const LEVEL_POLL_MS = 60;
 const LEVEL_GAIN = 4;
 const OPUS_MIME = "audio/opus";
-const GOOD_RTT_MS = 150;
-const POOR_RTT_MS = 400;
-const GOOD_LOSS_PERCENT = 2;
-const POOR_LOSS_PERCENT = 8;
-const GOOD_JITTER_MS = 30;
-const POOR_JITTER_MS = 80;
 const CALL_TIMEOUT_MS = 6_000;
 const CALL_ATTEMPTS = 5;
 const RELAY_GRACE_MS = 4_000;
@@ -332,7 +328,15 @@ function mediaDevices(): MediaDevices | null {
   return devices ?? null;
 }
 
-async function openMicrophone(deviceId: string | null, processing: Processing): Promise<MediaStream | null> {
+const releases = new WeakMap<MediaStream, () => void>();
+
+export function holdRelease(stream: MediaStream, release: () => void): void {
+  releases.set(stream, release);
+}
+
+type MicConstraints = { echoCancellation: boolean; noiseSuppression: boolean; autoGainControl: boolean };
+
+async function openRawMicrophone(deviceId: string | null, constraints: MicConstraints): Promise<MediaStream | null> {
   const devices = mediaDevices();
   if (devices === null || typeof devices.getUserMedia !== "function") {
     return null;
@@ -340,18 +344,43 @@ async function openMicrophone(deviceId: string | null, processing: Processing): 
   if (deviceId !== null) {
     try {
       return await devices.getUserMedia({
-        audio: { ...processing, deviceId: { exact: deviceId } },
+        audio: { ...constraints, deviceId: { exact: deviceId } },
         video: false,
       });
     } catch {
-      return openMicrophone(null, processing);
+      return openRawMicrophone(null, constraints);
     }
   }
   try {
-    return await devices.getUserMedia({ audio: { ...processing }, video: false });
+    return await devices.getUserMedia({ audio: { ...constraints }, video: false });
   } catch {
     return null;
   }
+}
+
+async function openMicrophone(deviceId: string | null, processing: Processing): Promise<MediaStream | null> {
+  const local = processing.advancedNoise && typeof AudioWorkletNode === "function";
+  const raw = await openRawMicrophone(deviceId, {
+    echoCancellation: processing.echoCancellation,
+    noiseSuppression: processing.noiseSuppression || (processing.advancedNoise && !local),
+    autoGainControl: processing.autoGainControl,
+  });
+  if (raw === null || !local) {
+    return raw;
+  }
+  try {
+    const { denoiseMicrophone } = await import("./noiseSuppression");
+    const denoised = await denoiseMicrophone(raw);
+    if (denoised !== null) {
+      releases.set(denoised.stream, denoised.release);
+      return denoised.stream;
+    }
+  } catch {
+    await raw.getAudioTracks()[0]?.applyConstraints({ noiseSuppression: true }).catch(() => undefined);
+    return raw;
+  }
+  await raw.getAudioTracks()[0]?.applyConstraints({ noiseSuppression: true }).catch(() => undefined);
+  return raw;
 }
 
 async function routeTo(target: SinkTarget, deviceId: string | null): Promise<void> {
@@ -1853,19 +1882,6 @@ function numeric(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function grade(rttMs: number | null, lossPercent: number | null, jitterMs: number | null): QualityLevel {
-  const rtt = rttMs ?? 0;
-  const loss = lossPercent ?? 0;
-  const jitter = jitterMs ?? 0;
-  if (rtt > POOR_RTT_MS || loss > POOR_LOSS_PERCENT || jitter > POOR_JITTER_MS) {
-    return "poor";
-  }
-  if (rtt > GOOD_RTT_MS || loss > GOOD_LOSS_PERCENT || jitter > GOOD_JITTER_MS) {
-    return "fair";
-  }
-  return "good";
-}
-
 function average(values: number[]): number | null {
   if (values.length === 0) {
     return null;
@@ -1873,12 +1889,19 @@ function average(values: number[]): number | null {
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
-export async function readQuality(connection: VoiceConnection): Promise<NetworkQuality | null> {
+export function statsLinks(connection: VoiceConnection): RTCPeerConnection[] {
+  if (connection.closed) {
+    return [];
+  }
   const links =
     connection.sfu !== null
       ? [connection.sfu.connection]
       : [...connection.peers.values()].map((peer) => peer.connection);
-  const live = links.filter((link) => link.connectionState === "connected");
+  return links.filter((link) => link.connectionState === "connected");
+}
+
+export async function readQuality(connection: VoiceConnection): Promise<NetworkQuality | null> {
+  const live = statsLinks(connection);
   if (connection.closed || live.length === 0) {
     return null;
   }
@@ -1918,7 +1941,7 @@ export async function readQuality(connection: VoiceConnection): Promise<NetworkQ
   const rttMs = average(pairRtts) ?? average(reportRtts);
   const lossPercent = expected > 0 ? (lostDelta * 100) / expected : null;
   const jitterMs = jitters.length > 0 ? Math.max(...jitters) : null;
-  return { rttMs, lossPercent, jitterMs, level: grade(rttMs, lossPercent, jitterMs) };
+  return { rttMs, lossPercent, jitterMs, level: gradeQuality(rttMs, lossPercent, jitterMs) };
 }
 
 export async function listAudioDevices(): Promise<AudioDevices> {
@@ -2100,6 +2123,11 @@ export function watchSpeaking(
 export function stopStream(stream: MediaStream | null): void {
   for (const track of stream?.getTracks() ?? []) {
     track.stop();
+  }
+  const release = stream === null ? undefined : releases.get(stream);
+  if (stream !== null && release !== undefined) {
+    releases.delete(stream);
+    release();
   }
 }
 

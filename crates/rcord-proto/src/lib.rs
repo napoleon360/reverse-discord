@@ -43,6 +43,7 @@ pub mod template;
 pub mod thread;
 pub mod transport;
 pub mod voice;
+pub mod voice_pro;
 pub mod watch;
 pub mod webhook;
 pub mod whiteboard;

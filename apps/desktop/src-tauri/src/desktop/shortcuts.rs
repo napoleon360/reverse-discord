@@ -1,6 +1,7 @@
 use super::keymap::{self, KeyProblem};
 use super::{lock, MAIN_WINDOW};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::sync::mpsc;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
@@ -9,6 +10,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, S
 const PUSH_TO_TALK: &str = "push-to-talk";
 const TOGGLE_MUTE: &str = "toggle-mute";
 const TOGGLE_DEAFEN: &str = "toggle-deafen";
+const CUSTOM_EVENT: &str = "rcord:custom-shortcut";
+const CUSTOM_LIMIT: usize = 50;
 const PUSH_TO_TALK_TAKEN: &str = "La touche d'appuyer-pour-parler est déjà réservée par une autre application : elle ne marche que fenêtre au premier plan.";
 const TOGGLE_TAKEN: &str = "Ce raccourci global est déjà réservé par une autre application : il ne marche pas hors de rcord. Choisissez-en un autre dans Paramètres → Raccourcis clavier.";
 const TOGGLE_INVALID: &str = "Ce raccourci ne peut pas servir dans tout Windows avec la disposition de clavier active : choisissez une autre combinaison dans Paramètres → Raccourcis clavier.";
@@ -35,6 +38,18 @@ struct Signal {
     pressed: bool,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct CustomEntry {
+    id: String,
+    combo: String,
+}
+
+#[derive(Clone, Serialize)]
+struct CustomSignal {
+    id: String,
+    pressed: bool,
+}
+
 #[derive(Default)]
 struct Registry {
     plan: Plan,
@@ -44,6 +59,7 @@ struct Registry {
     toggle_deafen: Toggle,
     push_to_talk_held: bool,
     push_to_talk_problem: Option<String>,
+    custom: Vec<(String, Shortcut)>,
 }
 
 #[derive(Default)]
@@ -162,6 +178,41 @@ fn on_main<T: Send + 'static>(
     receiver.recv().ok()
 }
 
+fn settle_custom(
+    app: &AppHandle,
+    registry: &mut Registry,
+    entries: Vec<CustomEntry>,
+) -> HashMap<String, String> {
+    let manager = app.global_shortcut();
+    for (_, shortcut) in registry.custom.drain(..) {
+        let _ = manager.unregister(shortcut);
+    }
+    let mut problems = HashMap::new();
+    for entry in entries.into_iter().take(CUSTOM_LIMIT) {
+        let Ok(shortcut) = keymap::resolve_combo(&entry.combo) else {
+            problems.insert(entry.id, TOGGLE_INVALID.to_owned());
+            continue;
+        };
+        let doubled = registry.custom.iter().any(|(_, taken)| *taken == shortcut);
+        if doubled || manager.register(shortcut).is_err() {
+            problems.insert(entry.id, TOGGLE_TAKEN.to_owned());
+        } else {
+            registry.custom.push((entry.id, shortcut));
+        }
+    }
+    problems
+}
+
+#[tauri::command]
+pub fn plan_custom_shortcuts(app: AppHandle, binds: Vec<CustomEntry>) -> HashMap<String, String> {
+    on_main(&app, move |app| {
+        let shortcuts = app.state::<Shortcuts>();
+        let mut registry = lock(&shortcuts.registry);
+        settle_custom(app, &mut registry, binds)
+    })
+    .unwrap_or_default()
+}
+
 #[tauri::command]
 pub fn plan_shortcuts(app: AppHandle, plan: Plan) -> Report {
     on_main(&app, move |app| {
@@ -197,19 +248,28 @@ pub fn focus_changed(app: &AppHandle, focused: bool) {
 
 pub fn dispatch(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
     let pressed = event.state == ShortcutState::Pressed;
-    let name = {
+    let (name, custom) = {
         let shortcuts = app.state::<Shortcuts>();
         let mut registry = lock(&shortcuts.registry);
         if Some(*shortcut) == registry.push_to_talk {
             registry.push_to_talk_held = pressed;
-            PUSH_TO_TALK
+            (Some(PUSH_TO_TALK), None)
         } else if Some(*shortcut) == registry.toggle_mute.shortcut {
-            TOGGLE_MUTE
+            (Some(TOGGLE_MUTE), None)
         } else if Some(*shortcut) == registry.toggle_deafen.shortcut {
-            TOGGLE_DEAFEN
+            (Some(TOGGLE_DEAFEN), None)
         } else {
-            return;
+            let id = registry
+                .custom
+                .iter()
+                .find(|(_, taken)| taken == shortcut)
+                .map(|(id, _)| id.clone());
+            (None, id)
         }
     };
-    let _ = app.emit("rcord:shortcut", Signal { name, pressed });
+    if let Some(name) = name {
+        let _ = app.emit("rcord:shortcut", Signal { name, pressed });
+    } else if let Some(id) = custom {
+        let _ = app.emit(CUSTOM_EVENT, CustomSignal { id, pressed });
+    }
 }

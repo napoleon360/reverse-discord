@@ -158,7 +158,9 @@ pub fn event_gate(event: &str) -> EventGate {
         | "SYSTEM_CARD_UPDATE"
         | "GIF_FAVORITES_UPDATE"
         | "MEMBER_SCREENING_UPDATE"
-        | "USER_GUILD_SETTINGS_UPDATE" => EventGate::Never,
+        | "USER_GUILD_SETTINGS_UPDATE"
+        | "USER_KEYBINDS_UPDATE"
+        | "VOICE_INVITE_CREATE" => EventGate::Never,
         _ => EventGate::Unclassified,
     }
 }
@@ -559,6 +561,8 @@ mod tests {
             crate::channel_tools::MESSAGE_CROSSPOSTED,
             crate::screening::GUILD_SCREENING_UPDATE,
             crate::screening::MEMBER_SCREENING_UPDATE,
+            crate::voice_pro::USER_KEYBINDS_UPDATE,
+            crate::voice_pro::VOICE_INVITE_CREATE,
         ] {
             assert_ne!(event_gate(constant), EventGate::Unclassified, "{constant}");
         }

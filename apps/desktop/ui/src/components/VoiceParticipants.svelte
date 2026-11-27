@@ -40,6 +40,9 @@
   };
 
   const MEMBER_DRAG = "application/x-rcord-voice-member";
+  const loadPreviewCard = () => import("./StreamPreviewCard.svelte");
+
+  type Previewing = { id: Id; name: string; anchor: HTMLElement };
 
   function dragMember(event: DragEvent, participant: Participant): void {
     event.stopPropagation();
@@ -62,6 +65,7 @@
   let { channelId }: Props = $props();
 
   let expandedId = $state<Id | null>(null);
+  let previewing = $state<Previewing | null>(null);
   let holdTimer: ReturnType<typeof setTimeout> | null = null;
   let holding = false;
   let heldUntil = 0;
@@ -156,6 +160,22 @@
       holding = false;
       heldUntil = performance.now();
       void setWhisper([]);
+    }
+  }
+
+  function showPreview(participant: Participant, event: Event): void {
+    previewing = { id: participant.id, name: participant.name, anchor: event.currentTarget as HTMLElement };
+  }
+
+  function hidePreview(): void {
+    previewing = null;
+  }
+
+  function togglePreview(participant: Participant, event: Event): void {
+    if (previewing?.id === participant.id) {
+      hidePreview();
+    } else {
+      showPreview(participant, event);
     }
   }
 
@@ -295,11 +315,29 @@
                   aria-label={`En direct : regarder en grand l'écran de ${participant.name}`}
                   data-testid="badge-live"
                   onclick={() => showStream(participant.id, "screen")}
+                  onpointerenter={(event) => showPreview(participant, event)}
+                  onpointerleave={hidePreview}
+                  onfocus={(event) => showPreview(participant, event)}
+                  onblur={hidePreview}
                 >
                   <span class="ui-badge live" aria-hidden="true">LIVE</span>
                 </button>
               {:else}
-                <span class="ui-badge live" title="Partage son écran en direct" data-testid="badge-live">LIVE</span>
+                <button
+                  type="button"
+                  class="tap"
+                  title="Partage son écran en direct : survolez pour l'aperçu"
+                  aria-label={`En direct : aperçu de l'écran de ${participant.name}`}
+                  aria-expanded={previewing?.id === participant.id}
+                  data-testid="badge-live"
+                  onclick={(event) => togglePreview(participant, event)}
+                  onpointerenter={(event) => showPreview(participant, event)}
+                  onpointerleave={hidePreview}
+                  onfocus={(event) => showPreview(participant, event)}
+                  onblur={hidePreview}
+                >
+                  <span class="ui-badge live" aria-hidden="true">LIVE</span>
+                </button>
               {/if}
             {/if}
           </span>
@@ -378,6 +416,15 @@
       </li>
     {/each}
   </ul>
+{/if}
+
+{#if previewing !== null && participants.some((entry) => entry.id === previewing?.id && entry.streaming)}
+  {#await loadPreviewCard() then loaded}
+    {@const StreamPreviewCard = loaded.default}
+    {#key previewing.id}
+      <StreamPreviewCard {channelId} userId={previewing.id} name={previewing.name} anchor={previewing.anchor} />
+    {/key}
+  {/await}
 {/if}
 
 <style>

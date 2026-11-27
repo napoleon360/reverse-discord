@@ -231,6 +231,8 @@ pub struct DataExport {
     #[serde(default)]
     pub reminders: Vec<ExportedReminder>,
     #[serde(default)]
+    pub keybinds: Vec<crate::voice_pro::Keybind>,
+    #[serde(default)]
     pub showcase: crate::full_profile::ProfileDetails,
 }
 

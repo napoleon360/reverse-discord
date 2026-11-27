@@ -1184,6 +1184,26 @@ Nouveaux codes : 40079 règlement du serveur non accepté (403), 40080 salon qui
 - `GET /guilds/{id}/follows` (`MANAGE_WEBHOOKS`) liste les suivis qui arrivent dans le serveur ; `DELETE /channel-follows/{id}` (`MANAGE_WEBHOOKS` du serveur cible) les retire.
 - `POST /channels/{id}/messages/{id}/crosspost` (auteur avec `SEND_MESSAGES`, ou `MANAGE_MESSAGES`) publie un message d’un salon d’annonces : chaque salon suiveur reçoit un message de l’identité d’automatisation de son serveur, nommé « <serveur> #<salon> » (`app.follow_id`, `app.author_name`), qui porte l’encadré `forwarded` du message d’origine (mentions neutralisées, sans les fichiers) ; l’AutoMod du serveur cible examine le texte relayé et un relais refusé est sauté (non compté dans `delivered`). Réponse `{ message_id, delivered }` ; `MESSAGE_CROSSPOSTED` `{ guild_id, channel_id, message_id }` au salon d’origine et `Message.crossposted` vrai ensuite. 400 `40081` pour un message déjà publié, 400 pour un message relayé (pas de boucle), un message de fil ou éphémère ; 10 par minute.
 
+## Suppression de bruit locale, qualité réseau, aperçu des directs, raccourcis personnalisés et invitations vocales (J39)
+
+Nouveaux codes : 40083 aperçu publié sans partage d’écran dans un salon vocal de serveur (400), 40084 membre qu’on ne peut pas inviter au vocal (403), 40085 deux raccourcis actifs sur la même combinaison (400). Migration `0039` : table `user_keybinds` (une liste JSON par utilisateur, 16 Kio au plus, effacée avec le compte et reprise dans l’export sous `keybinds`). Les aperçus de direct ne touchent ni la base ni le disque.
+
+### Aperçu miniature d’un partage d’écran
+
+- `POST /voice/stream-preview` : corps brut, une image JPEG ou WebP reconnue à ses premiers octets (400 sinon), 25 Kio au plus (413 code 40013 au-delà ; la couche HTTP coupe à 100 Kio). Réservé à qui partage son écran (`self_stream`) dans un salon vocal ou une conférence de serveur (400 `40083` sinon, y compris dans un appel privé) et y garde `CONNECT` et `STREAM` (403 sinon). Une image par période de 10 secondes et par salon (429 sinon, le client publie toutes les 15 secondes), 12 envois par minute. Réponse : `{ channel_id, user_id, bytes, captured_at, next_after_secs }`.
+- L’image est gardée en mémoire seulement (une par membre, 512 au plus, la plus ancienne cède sa place), oubliée 60 secondes après sa capture, dès qu’un lecteur constate que le membre ne partage plus son écran dans ce salon, et par la minuterie de 15 secondes du serveur ; un redémarrage les efface toutes.
+- `GET /channels/{id}/stream-previews/{user_id}` : l’image, avec `Content-Type` d’origine, `Cache-Control: private, no-store` et `x-rcord-captured-at` (secondes Unix, exposé en CORS). Il faut voir le salon et pouvoir s’y connecter (`VIEW_CHANNEL` et `CONNECT`, 403 sinon ; 404 pour un non-membre ou un salon qui n’est pas vocal) ; 404 quand le membre ne partage pas son écran dans ce salon ou n’a pas encore d’aperçu. 240 lectures par minute.
+
+### Invitation vocale
+
+- `POST /voice/invite` `{ user_id }` : l’appelant doit être assis dans un salon vocal (ou une conférence) de serveur (400 sinon), y garder `CONNECT`, ne pas être exclu temporairement ni en attente du règlement. La cible doit être une personne (ni soi, ni un robot, ni le compte système), sans blocage dans un sens ou dans l’autre, membre de ce serveur avec `VIEW_CHANNEL` et `CONNECT` sur le salon : sinon 403 `40084`, une seule réponse pour tous ces cas afin de ne rien révéler. 400 si elle est déjà dans le salon. 10 invitations par minute et une seule par destinataire toutes les 30 secondes (429).
+- Réponse : la charge envoyée, `{ id, from, guild_id, guild_name, channel_id, channel_name, created_at, expires_at }` (`from` est l’utilisateur public, `expires_at` deux minutes après), et l’événement `VOICE_INVITE_CREATE` part vers toutes les connexions de la cible. Rien n’est stocké : l’invitation n’existe que dans cet événement.
+
+### Raccourcis personnalisés
+
+- `GET /users/@me/keybinds` : `{ keybinds, updated_at }` (`updated_at` nul tant que rien n’a été enregistré).
+- `PUT /users/@me/keybinds` `{ keybinds }` remplace la liste entière (50 au plus). Un raccourci : `id` (1 à 32 lettres, chiffres, `-` ou `_`, unique), `action` (`toggle-mute`, `toggle-deafen`, `push-to-talk`, `toggle-priority`, `soundboard`, `toggle-camera` ; 422 pour une autre valeur), `combo`, `enabled` (vrai par défaut), `global` (faux par défaut), `sound` (obligatoire pour `soundboard` et interdit ailleurs : clé d’un son intégré ou identifiant décimal d’un son de serveur). `combo` s’écrit `Ctrl`, `Alt`, `Shift`, `Meta` (au plus une fois chacun) puis une touche : un caractère, un nom de touche `KeyboardEvent.code` (`F8`, `Numpad1`…) ou `Mouse3`, `Mouse4`, `Mouse5` ; le serveur le remet dans l’ordre canonique (`Shift+Ctrl+m` devient `Ctrl+Shift+M`). Un bouton de souris ne peut pas être `global` (400). Deux raccourcis actifs sur la même combinaison : 400 `40085`. 30 enregistrements par minute. Réponse : la liste enregistrée, aussi envoyée par `USER_KEYBINDS_UPDATE` à toutes les connexions de l’utilisateur ; `updated_at` avance toujours.
+
 ## Profils complets, comptes liés, médias animés, surnoms d’amis et comptes multiples (J36)
 
 ### Profil complet

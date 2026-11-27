@@ -143,10 +143,10 @@ async fn migration_0024_adds_silence_expiry_and_reminders_without_touching_old_m
     let directory = scratch("migration");
     let db = migrated_from_0023(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 38);
+    assert_eq!(crate::pool::latest_migration(), 39);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        38
+        39
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -159,7 +159,7 @@ async fn migration_0024_adds_silence_expiry_and_reminders_without_touching_old_m
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0023-to-0038-")),
+            .any(|name| name.starts_with("pre-migration-0023-to-0039-")),
         "{copies:?}"
     );
     let old = messages::get(pool, MessageId::from_u64(90))

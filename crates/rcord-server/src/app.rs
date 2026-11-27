@@ -191,6 +191,9 @@ fn api_routes() -> Router<AppState> {
         .merge(api::role_preview::routes())
         .merge(api::channel_prefs::routes())
         .merge(api::announcements::routes())
+        .merge(api::keybinds::routes())
+        .merge(api::stream_previews::routes())
+        .merge(api::voice_invites::routes())
         .route(RELAY_PATH, get(gateway::relay::ws_handler))
 }
 

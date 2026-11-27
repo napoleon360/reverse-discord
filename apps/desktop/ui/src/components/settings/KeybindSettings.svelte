@@ -20,6 +20,7 @@
   import { DESKTOP } from "../../lib/platform";
   import { keyLabel } from "../../lib/pushToTalk";
   import { app } from "../../lib/store";
+  import CustomKeybinds from "./CustomKeybinds.svelte";
 
   type Scope = "local" | "global";
   type Target = { scope: Scope; action: LocalAction | GlobalAction };
@@ -157,6 +158,7 @@
       </li>
     </ul>
   </fieldset>
+  <CustomKeybinds />
   <fieldset class="ui-section">
     <legend>Raccourcis fixes</legend>
     <ul class="list">

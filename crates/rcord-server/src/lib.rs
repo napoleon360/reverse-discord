@@ -16,5 +16,6 @@ pub mod push;
 pub mod sfu_link;
 pub mod state;
 pub mod storage;
+pub mod stream_preview;
 pub mod system;
 pub mod timers;

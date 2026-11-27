@@ -218,6 +218,16 @@ function memberItems(userId: Id, x: number, y: number): MenuItem[] {
     items.push(
       action("message", "Envoyer un message", "message", () => void openDirectMessage(userId)),
       action("call", "Appeler", "phone", () => void call(userId)),
+      ...(state.voice.connected &&
+      state.voice.guildId !== null &&
+      findUser(state, userId)?.bot !== true &&
+      state.voiceStates[userId]?.channelId !== state.voice.channelId
+        ? [
+            action("voice-invite", "Inviter au vocal", "phone-incoming", () =>
+              void import("./voiceInvites").then((invites) => invites.inviteFromMenu(userId)),
+            ),
+          ]
+        : []),
       separator("audio"),
       {
         kind: "slider",
