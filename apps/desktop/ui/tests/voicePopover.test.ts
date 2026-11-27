@@ -12,7 +12,6 @@ import {
   nearestPoint,
   nextPopover,
   noisePatch,
-  overlaps,
   pingCeiling,
   pingSummary,
   placeLabel,
@@ -22,10 +21,15 @@ import {
   sparkline,
   voiceStatus,
 } from "../src/lib/voicePopover.ts";
+import type { Box } from "../src/lib/voicePopover.ts";
 
 const DESKTOP = { width: 1280, height: 860 };
 const DOCK = { left: 80, top: 702, right: 320, bottom: 794 };
 const COLUMN_RIGHT = 328;
+
+function overlaps(first: Box, second: Box): boolean {
+  return first.left < second.right && second.left < first.right && first.top < second.bottom && second.top < first.bottom;
+}
 
 test("only one popover is open at a time and the same trigger closes it", () => {
   assert.equal(nextPopover("none", "soundboard"), "soundboard");

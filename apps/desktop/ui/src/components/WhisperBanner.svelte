@@ -35,6 +35,7 @@
     width: 100%;
     min-width: 0;
     height: 16px;
+    min-height: 0;
     padding: 0;
     border: 0;
     background-color: transparent;
@@ -53,5 +54,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  @media (max-width: 767px) {
+    .whisper-banner {
+      height: 22px;
+      line-height: 22px;
+    }
   }
 </style>

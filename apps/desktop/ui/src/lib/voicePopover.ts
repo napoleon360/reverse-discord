@@ -105,10 +105,6 @@ export function popoverFrame(
   };
 }
 
-export function overlaps(first: Box, second: Box): boolean {
-  return first.left < second.right && second.left < first.right && first.top < second.bottom && second.top < first.bottom;
-}
-
 export function voiceStatus(input: StatusInput): VoiceStatus {
   const waiting = input.reconnecting ? "Reconnexion…" : "Connexion…";
   if (!input.connected || input.transport === "pending") {

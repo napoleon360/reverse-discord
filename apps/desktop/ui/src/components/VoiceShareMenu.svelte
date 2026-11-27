@@ -287,12 +287,12 @@
     text-decoration: line-through;
   }
   .actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
   .actions button {
-    justify-content: center;
+    justify-content: flex-start;
     min-width: 0;
   }
   .actions span {
