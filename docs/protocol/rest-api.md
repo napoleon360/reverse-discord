@@ -1055,14 +1055,14 @@ Le modèle complet et le déploiement durci sont décrits dans `SECURITY.md` à 
 
 - `POST /auth/register` et `POST /auth/login` répondent `{ token, user, device_token, refresh_token, expires_at, refresh_expires_at }` et posent le cookie `rcord_refresh` (`HttpOnly; SameSite=Strict; Path=/api/v1/auth; Max-Age`, `Secure` en HTTPS). `token` est le jeton d’accès, valable `RCORD_ACCESS_TOKEN_TTL_SECS` (3600 par défaut) ; `expires_at` est son échéance Unix ; `refresh_expires_at` celle de la session.
 - `POST /auth/refresh` avec `{ "refresh_token": "…" }` ou `{}` et le cookie : 200 avec le même corps et un nouveau cookie ; 403 `code` 40067 et cookie effacé pour un jeton inconnu, expiré, mal formé ou d’une session close. Un jeton déjà consommé révoque toute la session (famille), émet `SESSIONS_REVOKED` et une alerte `security` dans le fil officiel, puis répond 40067.
-- `POST /auth/logout` efface aussi le cookie.
+- `POST /auth/logout` efface aussi le cookie. Le cookie n’est effacé par `/auth/refresh` que sur un refus `40067` (jamais sur une erreur passagère) ; la route a son propre seau par adresse (120, deux de plus par seconde).
 - Une connexion qui ferait dépasser 10 sessions actives révoque la plus ancienne. `POST /auth/totp/disable` révoque désormais les autres sessions, comme l’activation et le changement de mot de passe.
-- Un jeton d’accès expiré répond 401 `code` 40001 : l’interface appelle `/auth/refresh` une fois (verrou `navigator.locks` partagé entre onglets), puis rejoue la requête ; elle rafraîchit aussi deux minutes avant l’échéance et quand le gateway refuse la session.
+- Un jeton d’accès expiré répond 401 `code` 40001 : l’interface appelle `/auth/refresh` une fois (verrou `navigator.locks` partagé entre onglets), puis rejoue la requête ; elle rafraîchit aussi deux minutes avant l’échéance et quand le gateway refuse la session. Un rafraîchissement refusé (401 ou 403) ferme la session ; une erreur passagère la garde (requête signalée « serveur injoignable », nouvel essai). Le relais média relit le jeton courant à chaque reconnexion.
 
 ### Connexion, inscription et mots de passe
 
 - Connexion refusée : toujours 401 `{"code":40061,"message":"Identifiants invalides"}` (compte inconnu, mauvais mot de passe, compte robot), hachage factice pour un nom inconnu. Compte système : 403 `40054` inchangé ; compte désactivé : 403 après un mot de passe juste.
-- Verrouillage : après 5 échecs consécutifs du nom (ou de l’appareil connu), 429 `code` 40064 et `Retry-After` pendant 30 s, puis le double à chaque nouvel échec, 15 minutes au plus ; le bon mot de passe est lui aussi refusé pendant le délai. Ce comportement remplace celui de J15 (« le bon mot de passe n’est jamais refusé »). Alerte `security` au cinquième échec.
+- Verrouillage : après 5 échecs consécutifs du nom (ou de l’appareil connu), mot de passe faux ou, mot de passe juste, code de double authentification faux (`40012`), 429 `code` 40064 et `Retry-After` pendant 30 s, puis le double à chaque nouvel échec, 15 minutes au plus ; le bon mot de passe est lui aussi refusé pendant le délai. Ce comportement remplace celui de J15 (« le bon mot de passe n’est jamais refusé »). Alerte `security` au cinquième échec.
 - Mot de passe : 12 à 128 caractères, ni courant, ni répétitif, ni le nom d’utilisateur (400 `code` 40062, `message` précis). S’applique à l’inscription, à `POST /auth/password` et à `POST /admin/users/{id}/password`.
 - `RegisterRequest` refuse les champs inconnus (422).
 - Saturation d’Argon2 : 503 `code` 50004 et `Retry-After: 2`.

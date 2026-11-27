@@ -37,6 +37,11 @@ pub const LOGIN_TIER: Tier = Tier {
     burst: 30.0,
     refill_per_sec: 0.1,
 };
+pub const REFRESH_TIER: Tier = Tier {
+    name: "refresh",
+    burst: 120.0,
+    refill_per_sec: 2.0,
+};
 pub const REGISTER_TIER: Tier = Tier {
     name: "register",
     burst: 20.0,
@@ -255,7 +260,8 @@ pub fn tier_of(method: &Method, path: &str) -> Option<Tier> {
     }
     let route: Vec<&str> = path.strip_prefix(API_PREFIX)?.split('/').collect();
     match route.as_slice() {
-        ["auth", "login" | "refresh" | "sudo"] | ["auth", "totp", _] => Some(LOGIN_TIER),
+        ["auth", "login" | "sudo"] | ["auth", "totp", _] => Some(LOGIN_TIER),
+        ["auth", "refresh"] => Some(REFRESH_TIER),
         ["auth", "register"] => Some(REGISTER_TIER),
         ["channels", _, "messages"] | ["dms", _, "messages"] => Some(SEND_TIER),
         ["webhooks", _, _] | ["interactions"] | ["interactions", _, _, "callback"] => {

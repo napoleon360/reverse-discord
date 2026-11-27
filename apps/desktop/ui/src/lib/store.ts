@@ -571,6 +571,7 @@ const TOKEN_KEY = "rcord.token";
 const REFRESH_KEY = "rcord.refresh";
 const EXPIRY_KEY = "rcord.tokenExpiry";
 const GATEWAY_RENEW_GAP_MS = 60_000;
+const GATEWAY_RETRY_MS = 10_000;
 let gatewayRenewedAt = 0;
 const REFRESH_LEAD_MS = 120_000;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -595,7 +596,13 @@ function scheduleRefresh(expiresAt: number | null | undefined): void {
   }
   if (typeof expiresAt === "number") {
     const wait = Math.max(30_000, expiresAt * 1000 - Date.now() - REFRESH_LEAD_MS);
-    refreshTimer = setTimeout(() => void api.refreshSession(), wait);
+    refreshTimer = setTimeout(() => {
+      void api.refreshSession().then((outcome) => {
+        if (outcome === "unavailable" && get(app).token !== null) {
+          scheduleRefresh(0);
+        }
+      });
+    }, wait);
   }
 }
 
@@ -1556,7 +1563,7 @@ function relayFor(module: RelayModule | null, channelId: Id): RelaySession | nul
   if (module === null || token === null) {
     return null;
   }
-  voiceRelay = { channelId, session: new module.RelaySession(api.relayUrl(), token) };
+  voiceRelay = { channelId, session: new module.RelaySession(api.relayUrl(), () => api.getToken() ?? token) };
   return voiceRelay.session;
 }
 
@@ -5239,6 +5246,32 @@ function trackGateway(status: GatewayStatus): void {
   }));
 }
 
+async function renewGateway(reason: string): Promise<void> {
+  const now = Date.now();
+  if (now - gatewayRenewedAt < GATEWAY_RENEW_GAP_MS) {
+    dropSession(reason);
+    return;
+  }
+  gatewayRenewedAt = now;
+  const outcome = await api.refreshSession();
+  const fresh = api.getToken();
+  if (get(app).user === null) {
+    return;
+  }
+  if (outcome === "renewed" && fresh !== null) {
+    openGateway(fresh);
+  } else if (outcome === "unavailable") {
+    gatewayRenewedAt = 0;
+    setTimeout(() => {
+      if (get(app).user !== null) {
+        void renewGateway(reason);
+      }
+    }, GATEWAY_RETRY_MS);
+  } else {
+    dropSession(reason);
+  }
+}
+
 function openGateway(token: string): void {
   gateway?.close();
   gateway = new GatewayConnection(api.gatewayUrl(), token, {
@@ -5247,22 +5280,7 @@ function openGateway(token: string): void {
     onSessionReplaced: () => {
       pendingReload = run(reloadState);
     },
-    onFatal: (reason) => {
-      const now = Date.now();
-      if (now - gatewayRenewedAt < GATEWAY_RENEW_GAP_MS) {
-        dropSession(reason);
-        return;
-      }
-      gatewayRenewedAt = now;
-      void api.refreshSession().then((renewed) => {
-        const fresh = api.getToken();
-        if (renewed && fresh !== null && get(app).user !== null) {
-          openGateway(fresh);
-        } else {
-          dropSession(reason);
-        }
-      });
-    },
+    onFatal: (reason) => void renewGateway(reason),
   });
   gateway.connect();
 }

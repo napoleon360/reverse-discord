@@ -489,14 +489,6 @@
     grid-template-columns: 1fr 1fr;
     gap: 12px;
   }
-  input[type="text"],
-  input[type="number"] {
-    padding: 8px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--bg-tertiary);
-    color: var(--text-strong);
-  }
   .colors {
     grid-column: 1 / -1;
   }

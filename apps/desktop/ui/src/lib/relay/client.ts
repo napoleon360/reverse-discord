@@ -32,7 +32,7 @@ function sameIds(left: Id[], right: Id[]): boolean {
 
 export class RelayLink {
   private readonly url: string;
-  private readonly token: string;
+  private readonly token: () => string;
   private readonly handlers: RelayLinkHandlers;
   private socket: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -46,7 +46,7 @@ export class RelayLink {
   private streams: RelayStream[] = [];
   private limits: RelayLimits = { audioMaxBytes: AUDIO_MAX_BYTES, videoMaxBytes: VIDEO_MAX_BYTES };
 
-  constructor(url: string, token: string, handlers: RelayLinkHandlers) {
+  constructor(url: string, token: () => string, handlers: RelayLinkHandlers) {
     this.url = url;
     this.token = token;
     this.handlers = handlers;
@@ -82,7 +82,7 @@ export class RelayLink {
     }, HANDSHAKE_TIMEOUT_MS);
     socket.onopen = () => {
       if (this.socket === socket) {
-        socket.send(helloMessage(this.token, this.webrtc, this.unreachable));
+        socket.send(helloMessage(this.token(), this.webrtc, this.unreachable));
       }
     };
     socket.onmessage = (event: MessageEvent) => {

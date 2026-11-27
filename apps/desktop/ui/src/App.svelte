@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { fade, fly } from "svelte/transition";
   import { focusTrap } from "./lib/a11y";
   import type { ChannelKind, Id, Message, SearchSort } from "./lib/api";
@@ -211,8 +211,20 @@
     homeMode ? null : ($app.guilds.find((entry) => entry.id === $app.activeGuildId) ?? null),
   );
   const mobileTitle = $derived(
-    homeMode ? "Accueil" : channel ? `# ${channel.name}` : (activeGuild?.name ?? "rcord"),
+    homeMode
+      ? "Accueil"
+      : discoverMode
+        ? "Découvrir"
+        : channel
+          ? `# ${channel.name}`
+          : (activeGuild?.name ?? "rcord"),
   );
+
+  $effect(() => {
+    if (discoverMode && mobile) {
+      untrack(closeDrawers);
+    }
+  });
   const drawerOpen = $derived(mobile && (navOpen || membersOpen));
   const channelMuted = $derived(channel !== null && scopeMuted($app, "channel", channel.id));
   const notificationName = $derived.by((): string | null => {

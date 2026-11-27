@@ -261,26 +261,23 @@ pub async fn login(
     };
     let valid = verify_blocking(body.password, hash).await?;
     let Some(user) = user.filter(|_| valid) else {
-        let after = lockouts::fail(pool, &key, now, LOGIN_FAILURE_MEMORY_SECS).await?;
-        if after.failures == LOGIN_LOCK_THRESHOLD {
-            if let Some((known, _)) = users::find_by_username(pool, &body.username).await? {
-                crate::system::notify(
-                    &state,
-                    known.id,
-                    crate::system::Notice::LoginLocked {
-                        failures: after.failures,
-                        address: context.ip_addr.clone(),
-                        agent: context.user_agent.clone(),
-                    },
-                );
-            }
-        }
+        let known = users::find_by_username(pool, &body.username)
+            .await?
+            .map(|(known, _)| known.id);
+        count_failure(&state, &key, now, known, &context).await?;
         return Err(invalid_credentials());
     };
     if rcord_db::repos::applications::is_bot(pool, user.id).await? {
         return Err(invalid_credentials());
     }
-    super::security::require_second_factor(&state, user.id, body.totp_code.as_deref()).await?;
+    if let Err(refusal) =
+        super::security::require_second_factor(&state, user.id, body.totp_code.as_deref()).await
+    {
+        if matches!(refusal, AppError::MfaInvalid) {
+            count_failure(&state, &key, now, Some(user.id), &context).await?;
+        }
+        return Err(refusal);
+    }
     let usable = instance::account(pool, user.id)
         .await?
         .is_some_and(|flags| !flags.is_disabled && !flags.deleted);
@@ -311,6 +308,28 @@ pub async fn login(
         );
     }
     Ok(issued)
+}
+
+async fn count_failure(
+    state: &AppState,
+    key: &str,
+    now: i64,
+    owner: Option<UserId>,
+    context: &SessionContext,
+) -> AppResult<()> {
+    let after = lockouts::fail(&state.db.pool, key, now, LOGIN_FAILURE_MEMORY_SECS).await?;
+    if let Some(owner) = owner.filter(|_| after.failures == LOGIN_LOCK_THRESHOLD) {
+        crate::system::notify(
+            state,
+            owner,
+            crate::system::Notice::LoginLocked {
+                failures: after.failures,
+                address: context.ip_addr.clone(),
+                agent: context.user_agent.clone(),
+            },
+        );
+    }
+    Ok(())
 }
 
 pub async fn logout(
@@ -414,7 +433,10 @@ pub async fn refresh(
 ) -> Response {
     match renewed(&state, &context, &headers, body).await {
         Ok(renewed) => renewed.into_response(),
-        Err(error) => (cleared_cookie(), error).into_response(),
+        Err(AppError::Refused(refusal)) if refusal.code == REFRESH_REFUSED_CODE => {
+            (cleared_cookie(), AppError::Refused(refusal)).into_response()
+        }
+        Err(error) => error.into_response(),
     }
 }
 

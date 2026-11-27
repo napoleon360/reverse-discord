@@ -708,7 +708,7 @@ async fn second_factor_guesses_are_limited_per_account_and_need_the_password() {
             .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
-    for attempt in 0..SECOND_FACTOR_FAILURES {
+    for attempt in 0..LOGIN_FAILURES {
         let (status, body) = server
             .login(
                 "carol",
@@ -721,7 +721,7 @@ async fn second_factor_guesses_are_limited_per_account_and_need_the_password() {
         assert_eq!(status, StatusCode::UNAUTHORIZED, "attempt {attempt}");
         assert_eq!(body["code"], 40012);
     }
-    let (status, _) = server
+    let (status, locked) = server
         .login(
             "carol",
             PASSWORD,
@@ -730,7 +730,22 @@ async fn second_factor_guesses_are_limited_per_account_and_need_the_password() {
             "198.51.100.42",
         )
         .await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        (status, locked["code"].as_u64()),
+        (StatusCode::TOO_MANY_REQUESTS, Some(40064)),
+        "wrong second factors lock the login like wrong passwords"
+    );
+    for attempt in LOGIN_FAILURES..SECOND_FACTOR_FAILURES {
+        let (status, _) = server
+            .call(
+                Method::POST,
+                "/auth/totp/disable",
+                &carol,
+                Some(json!({ "password": PASSWORD, "code": wrong_code(&secret) })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "attempt {attempt}");
+    }
     let (status, _) = server
         .call(
             Method::POST,

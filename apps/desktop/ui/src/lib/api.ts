@@ -811,7 +811,7 @@ const DECIMAL_ID = /^\d{1,20}$/;
 let baseUrl = DEFAULT_BASE_URL;
 let token: string | null = null;
 let refreshToken: string | null = null;
-let refreshing: Promise<boolean> | null = null;
+let refreshing: Promise<RenewalOutcome> | null = null;
 export type Renewal = { token: string; refresh_token?: string | null; expires_at?: number | null };
 type Hooks = {
   refreshed?: (renewal: Renewal) => void;
@@ -849,13 +849,15 @@ function adopt(session: Renewal): void {
   refreshToken = SERVED_ORIGIN === null ? (session.refresh_token ?? null) : null;
 }
 
-async function rotate(before: string | null): Promise<boolean> {
+export type RenewalOutcome = "renewed" | "refused" | "unavailable";
+
+async function rotate(before: string | null): Promise<RenewalOutcome> {
   const kept = hooks.stored?.();
   if (kept?.token && kept.token !== before) {
     const renewal = { token: kept.token, refresh_token: kept.refresh, expires_at: kept.expires };
     adopt(renewal);
     hooks.refreshed?.(renewal);
-    return true;
+    return "renewed";
   }
   try {
     const response = await fetch(`${baseUrl}/api/v1/auth/refresh`, {
@@ -864,20 +866,20 @@ async function rotate(before: string | null): Promise<boolean> {
       body: JSON.stringify(refreshToken === null ? {} : { refresh_token: refreshToken }),
     });
     if (!response.ok) {
-      return false;
+      return response.status === 401 || response.status === 403 ? "refused" : "unavailable";
     }
     const session = (await response.json()) as Session;
     adopt(session);
     hooks.refreshed?.(session);
-    return true;
+    return "renewed";
   } catch {
-    return false;
+    return "unavailable";
   }
 }
 
-export function refreshSession(): Promise<boolean> {
+export function refreshSession(): Promise<RenewalOutcome> {
   const before = token;
-  const run = async (): Promise<boolean> =>
+  const run = async (): Promise<RenewalOutcome> =>
     typeof navigator !== "undefined" && navigator.locks
       ? await navigator.locks.request("rcord-refresh", () => rotate(before))
       : rotate(before);
@@ -960,14 +962,20 @@ export async function request<T>(
     return await send<T>(method, path, body, authenticated);
   } catch (failure) {
     const code = failure instanceof ApiError && authenticated && !retried ? failure.code : null;
-    const renewed =
-      code === 40001
-        ? token !== null && !path.startsWith("/auth/") && (await refreshSession())
-        : code === SUDO_CODE && (await hooks.sudo?.());
-    if (!renewed) {
-      throw failure;
+    if (code === 40001 && token !== null && path !== "/auth/logout") {
+      const outcome = await refreshSession();
+      if (outcome === "unavailable") {
+        throw new UnreachableError(null);
+      }
+      if (outcome === "refused") {
+        throw failure;
+      }
+      return request<T>(method, path, body, authenticated, true);
     }
-    return request<T>(method, path, body, authenticated, true);
+    if (code === SUDO_CODE && (await hooks.sudo?.())) {
+      return request<T>(method, path, body, authenticated, true);
+    }
+    throw failure;
   }
 }
 

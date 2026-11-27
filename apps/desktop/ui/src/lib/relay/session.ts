@@ -36,7 +36,7 @@ export class RelaySession {
   private prober: (() => Promise<boolean>) | null = null;
   private probing = false;
 
-  constructor(url: string, token: string) {
+  constructor(url: string, token: () => string) {
     this.videoCapable = knownRelaySupport()?.video ?? false;
     this.link = new RelayLink(url, token, {
       onReady: () => this.resumed(),
