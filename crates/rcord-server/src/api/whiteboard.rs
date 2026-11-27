@@ -46,7 +46,7 @@ async fn channel_place(state: &AppState, channel_id: u64, user_id: UserId) -> Ap
         }
     };
     let timed_out =
-        super::moderation::require_not_timed_out(state, access.channel.guild_id, user_id)
+        super::moderation::require_participation(state, access.channel.guild_id, user_id)
             .await
             .is_err();
     Ok(Place {

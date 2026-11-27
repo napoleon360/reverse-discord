@@ -135,6 +135,11 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
                     Ok(archived) => debug!(archived, "idle forum posts archived"),
                     Err(error) => warn!(%error, "idle forum posts could not be archived"),
                 }
+                match crate::api::voice_channels::sweep_temporary(&state, now_secs()).await {
+                    Ok(0) => {}
+                    Ok(removed) => debug!(removed, "empty temporary voice channels removed"),
+                    Err(error) => warn!(%error, "temporary voice channels could not be swept"),
+                }
                 let closed = crate::gateway::whiteboard::sweep(&state);
                 if closed > 0 {
                     debug!(closed, "idle whiteboards settled");

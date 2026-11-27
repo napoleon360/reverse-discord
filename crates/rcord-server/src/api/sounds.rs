@@ -1,6 +1,6 @@
 use super::audit::Audit;
 use super::guilds::{require_member, require_permission};
-use super::moderation::require_not_timed_out;
+use super::moderation::require_participation;
 use super::uploads::{invalid_multipart, io_failure};
 use super::voice::require_call_access;
 use crate::auth::AuthUser;
@@ -180,7 +180,7 @@ pub async fn upload(
 ) -> AppResult<(StatusCode, Json<GuildSound>)> {
     let guild_id = GuildId::from_u64(guild_id);
     require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
-    require_not_timed_out(&state, guild_id, user.id).await?;
+    require_participation(&state, guild_id, user.id).await?;
     state.throttle(
         &format!("sound-upload:{}", user.id),
         UPLOAD_LIMIT,

@@ -369,6 +369,13 @@ async fn identify(
         .await
         .ok()
         .flatten();
+    let hidden_muted_guilds =
+        rcord_db::repos::channel_prefs::hidden_guilds(&state.db.pool, user_id)
+            .await
+            .unwrap_or_default();
+    let screening_pending = rcord_db::repos::screening::pending_guilds(&state.db.pool, user_id)
+        .await
+        .unwrap_or_default();
     let ready = ReadyEvent {
         session_id: session_id.clone(),
         resume_gateway_url: "/gateway".into(),
@@ -397,6 +404,8 @@ async fn identify(
             id: active.application_id,
             intents: state.bots.intents(active.application_id) & requested,
         }),
+        hidden_muted_guilds,
+        screening_pending,
     };
     if bot.is_none() {
         crate::echo::spawn_changelog_check(state, user_id);

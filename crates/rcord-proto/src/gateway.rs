@@ -230,6 +230,10 @@ pub struct ReadyEvent {
     pub saved_channel_id: Option<ChannelId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application: Option<ReadyApplication>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_muted_guilds: Vec<GuildId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub screening_pending: Vec<GuildId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,6 +252,8 @@ pub struct GuildCreateEvent {
     pub voice_states: Vec<VoiceStateEvent>,
     #[serde(default)]
     pub emojis: Vec<CustomEmoji>,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub screening_pending: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -448,6 +454,7 @@ impl MessageCreate {
             app: self.app,
             stickers: self.stickers,
             forwarded: self.forwarded,
+            crossposted: false,
         }
     }
 }

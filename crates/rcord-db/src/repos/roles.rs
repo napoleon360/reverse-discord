@@ -571,6 +571,75 @@ pub async fn visible_channel_ids(
     Ok(Some(visible))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RolePreview {
+    pub role: Role,
+    pub base: Permissions,
+    pub channels: Vec<(ChannelId, Permissions)>,
+}
+
+pub async fn role_preview(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    role_id: RoleId,
+) -> sqlx::Result<Option<RolePreview>> {
+    let listed_roles = list(pool, guild_id).await?;
+    let Some(role) = listed_roles.iter().find(|role| role.id == role_id).cloned() else {
+        return Ok(None);
+    };
+    let everyone_id = Role::everyone_id(guild_id);
+    let everyone = listed_roles
+        .iter()
+        .find(|candidate| candidate.id == everyone_id)
+        .map(|candidate| candidate.permissions)
+        .unwrap_or_else(Permissions::empty);
+    let access = MemberAccess {
+        guild_id,
+        user_id: UserId::from_u64(0),
+        base: everyone | role.permissions,
+        role_ids: if role_id == everyone_id {
+            Vec::new()
+        } else {
+            vec![role_id]
+        },
+    };
+    let base = if access.base.contains(Permissions::ADMINISTRATOR) {
+        Permissions::all()
+    } else {
+        access.base
+    };
+    let placed = sqlx::query_as::<_, (i64, Option<i64>)>(
+        "SELECT id, parent_id FROM channels WHERE guild_id = ? ORDER BY position, id",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    let overwrites = guild_overwrites(pool, guild_id).await?;
+    let of = |channel_id: ChannelId| -> Vec<ChannelOverwrite> {
+        overwrites
+            .iter()
+            .filter(|overwrite| overwrite.channel_id == channel_id)
+            .copied()
+            .collect()
+    };
+    let channels = placed
+        .into_iter()
+        .map(|(id, parent_id)| {
+            let channel_id = ChannelId::from_u64(id as u64);
+            let inherited = parent_id
+                .map(|parent| of(ChannelId::from_u64(parent as u64)))
+                .unwrap_or_default();
+            let scoped = layered_overwrites(channel_id, &inherited, &of(channel_id));
+            (channel_id, effective_permissions(&access, &scoped))
+        })
+        .collect();
+    Ok(Some(RolePreview {
+        role,
+        base,
+        channels,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

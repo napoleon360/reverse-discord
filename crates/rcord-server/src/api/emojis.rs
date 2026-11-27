@@ -1,6 +1,6 @@
 use super::audit::Audit;
 use super::guilds::{require_member, require_permission};
-use super::moderation::require_not_timed_out;
+use super::moderation::require_participation;
 use super::profile_media::{render_blocking, serve_public, stage_field};
 use super::uploads::{invalid_multipart, io_failure};
 use crate::auth::AuthUser;
@@ -251,7 +251,7 @@ pub async fn upload(
 ) -> AppResult<(StatusCode, Json<CustomEmoji>)> {
     let guild_id = GuildId::from_u64(guild_id);
     require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
-    require_not_timed_out(&state, guild_id, user.id).await?;
+    require_participation(&state, guild_id, user.id).await?;
     throttle_changes(&state, user.id)?;
     let directory = emoji_dir(&state.config);
     local_fs::ensure(&directory).await.map_err(io_failure)?;

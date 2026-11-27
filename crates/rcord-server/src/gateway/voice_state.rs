@@ -270,6 +270,7 @@ struct Table {
     lapsed: Vec<LapsedWhisper>,
     watches: HashMap<ChannelId, WatchSession>,
     watch_changes: Vec<(ChannelId, Option<GuildId>)>,
+    vacated: Vec<(ChannelId, GuildId)>,
     epochs: u64,
 }
 
@@ -349,11 +350,14 @@ impl Table {
         }
     }
 
-    fn forget_if_empty(&mut self, channel_id: ChannelId) {
+    fn forget_if_empty(&mut self, channel_id: ChannelId, guild_id: Option<GuildId>) {
         if !self.occupied(channel_id) {
             self.modes.remove(&channel_id);
             self.calls.remove(&channel_id);
             self.watches.remove(&channel_id);
+            if let Some(guild_id) = guild_id {
+                self.vacated.push((channel_id, guild_id));
+            }
         }
     }
 
@@ -507,7 +511,7 @@ impl VoiceRegistry {
         if let Some(previous) = previous {
             table.lapse(user_id, previous);
             if previous.channel_id != channel_id {
-                table.forget_if_empty(previous.channel_id);
+                table.forget_if_empty(previous.channel_id, previous.guild_id);
             }
         }
         let ring = match (target, seat) {
@@ -565,7 +569,7 @@ impl VoiceRegistry {
         let mut table = self.table();
         let previous = table.states.remove(&user_id)?;
         table.lapse(user_id, previous);
-        table.forget_if_empty(previous.channel_id);
+        table.forget_if_empty(previous.channel_id, previous.guild_id);
         Some(previous)
     }
 
@@ -581,7 +585,7 @@ impl VoiceRegistry {
         for (user_id, state) in &evicted {
             table.states.remove(user_id);
             table.lapse(*user_id, *state);
-            table.forget_if_empty(state.channel_id);
+            table.forget_if_empty(state.channel_id, state.guild_id);
         }
         evicted
     }
@@ -753,7 +757,7 @@ impl VoiceRegistry {
         state.request_to_speak_at = None;
         let current = *state;
         table.lapse(user_id, previous);
-        table.forget_if_empty(previous.channel_id);
+        table.forget_if_empty(previous.channel_id, previous.guild_id);
         Some((previous, current))
     }
 
@@ -885,6 +889,10 @@ impl VoiceRegistry {
             .watches
             .get(&channel_id)
             .map(|session| session.state.clone())
+    }
+
+    pub fn take_vacated(&self) -> Vec<(ChannelId, GuildId)> {
+        std::mem::take(&mut self.table().vacated)
     }
 
     pub fn take_watch_changes(&self) -> Vec<(ChannelId, Option<GuildId>)> {
@@ -1234,9 +1242,14 @@ pub async fn apply_whisper(
     Ok(change)
 }
 
+fn settle_vacated(state: &AppState) {
+    crate::api::voice_channels::vacated(state, state.voice.take_vacated());
+}
+
 pub fn announce_state(state: &AppState, user_id: UserId, current: &VoiceState) {
     settle_whispers(state);
     watch::settle(state);
+    settle_vacated(state);
     publish(
         state,
         current,
@@ -1255,6 +1268,7 @@ pub fn announce(state: &AppState, user_id: UserId, current: &VoiceState) {
 pub fn announce_departure(state: &AppState, user_id: UserId, previous: &VoiceState) {
     settle_whispers(state);
     watch::settle(state);
+    settle_vacated(state);
     publish(
         state,
         previous,
@@ -1338,6 +1352,7 @@ fn depart(state: &AppState, user_id: UserId, previous: &VoiceState, announce: bo
     } else {
         settle_whispers(state);
         watch::settle(state);
+        settle_vacated(state);
     }
     if announce && previous.on_stage() {
         crate::api::stage::announce_later(state, previous.channel_id);

@@ -54,7 +54,7 @@
       ],
       [
         { id: "profile", label: "Modifier le profil par serveur", icon: "pencil" },
-        { id: "hide-muted", label: "Masquer les salons muets", icon: "bell-off" },
+        { id: "hide-muted", label: "Masquer les salons en sourdine", icon: "bell-off" },
       ],
       last,
     ];

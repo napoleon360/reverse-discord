@@ -176,6 +176,10 @@ fn channel_of(
         topic: String::new(),
         slowmode_secs: 0,
         user_limit: 0,
+        voice_status: String::new(),
+        is_temp_voice_generator: false,
+        temp_voice_owner_id: None,
+        is_announcement: false,
     }
 }
 
@@ -238,6 +242,12 @@ pub(super) async fn announce_membership(
         presences: presence::snapshot(user_id, &members, &friend_set, presence::now_secs()),
         voice_states: state.voice.snapshot(&[guild.id]),
         emojis: emojis::list_for_guild(&state.db.pool, guild.id).await?,
+        screening_pending: rcord_db::repos::screening::is_pending(
+            &state.db.pool,
+            guild.id,
+            user_id,
+        )
+        .await?,
     };
     let _ = state.events.send(GatewayEvent::joined(
         user_id,

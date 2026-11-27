@@ -1215,10 +1215,11 @@ async fn read_states_follow_messages_acks_and_other_sessions() {
     let (mut second_session, _) = connect_as(&server, &bob).await;
     let (mut alice_socket, _) = connect_as(&server, &alice).await;
     let states = ready["read_states"].as_array().expect("read states");
-    assert_eq!(states.len(), 1);
-    assert_eq!(states[0]["channel_id"].snowflake(), Some(general));
-    assert_eq!(states[0]["last_message_id"], Value::Null);
-    assert_eq!(states[0]["unread_count"], 0);
+    assert_eq!(states.len(), 2);
+    let initial = entry_for(&ready["read_states"], general).expect("general state");
+    assert_eq!(initial["last_message_id"], Value::Null);
+    assert_eq!(initial["unread_count"], 0);
+    assert!(entry_for(&ready["read_states"], lobby).is_some());
 
     let m1 = server
         .say(&alice, general, json!({ "content": "un" }))
@@ -1276,10 +1277,11 @@ async fn read_states_follow_messages_acks_and_other_sessions() {
     assert_eq!(seen["last_read_message_id"].snowflake(), Some(m2));
     assert_eq!(seen["mention_count"], 0);
 
-    let (status, _) = server
+    let (status, voice_read) = server
         .post_empty(&format!("/channels/{lobby}/ack"), &bob)
         .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::OK, "{voice_read}");
+    assert_eq!(voice_read["channel_id"].snowflake(), Some(lobby));
     assert_eq!(
         server.post_empty(&ack, &carol).await.0,
         StatusCode::NOT_FOUND

@@ -179,6 +179,16 @@
     }
   }
 
+  async function previewAs(roleId: Id): Promise<void> {
+    const guildId = $app.activeGuildId;
+    if (guildId === null) {
+      return;
+    }
+    const tools = await import("../lib/channelTools");
+    const started = await tools.startRolePreview(guildId, roleId);
+    notice = started.ok ? null : started.error;
+  }
+
   function onKey(event: KeyboardEvent): void {
     if (event.key === "Escape" && !embedded) {
       onclose?.();
@@ -337,6 +347,20 @@
                 onclick={() => void remove()}
               >
                 {confirmingDelete ? "Confirmer la suppression" : "Supprimer le rôle"}
+              </button>
+            {/if}
+            {#if selectedRole !== null && canManage}
+              {@const inspected = selectedRole}
+              <button
+                type="button"
+                class="button-quiet"
+                data-testid="role-preview-start"
+                title="Parcourir le serveur avec les permissions effectives de ce rôle"
+                disabled={busy}
+                onclick={() => void previewAs(inspected.id)}
+              >
+                <Icon name="eye" size={16} />
+                Voir le serveur en tant que rôle
               </button>
             {/if}
             {#if notice}

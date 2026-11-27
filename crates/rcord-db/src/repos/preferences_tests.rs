@@ -91,6 +91,10 @@ async fn seeded() -> SqlitePool {
         topic: String::new(),
         slowmode_secs: 0,
         user_limit: 0,
+        voice_status: String::new(),
+        is_temp_voice_generator: false,
+        temp_voice_owner_id: None,
+        is_announcement: false,
     };
     guilds::create(
         &pool,
@@ -175,9 +179,9 @@ async fn migration_0013_replays_on_a_populated_0012_database() {
     let pool = &db.pool;
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        37
+        38
     );
-    assert_eq!(crate::pool::latest_migration(), 37);
+    assert_eq!(crate::pool::latest_migration(), 38);
     assert_eq!(
         count(pool, "SELECT COUNT(*) FROM user_notification_settings").await,
         0
@@ -295,7 +299,7 @@ async fn migration_0013_replays_on_a_populated_0012_database() {
     let name = backups[0]
         .file_name()
         .map(|n| n.to_string_lossy().into_owned());
-    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0012-to-0037-")));
+    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0012-to-0038-")));
     let saved = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(SqliteConnectOptions::from_str(&url_of(&backups[0])).expect("backup options"))

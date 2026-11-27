@@ -4,7 +4,7 @@ use super::automod;
 use super::embeds::{self, EmbedTarget, LinkRef};
 use super::emojis::canonical_content;
 use super::mentions;
-use super::moderation::require_not_timed_out;
+use super::moderation::require_participation;
 use super::polls::validated_poll;
 use super::roles::{channel_access, ChannelAccess};
 use super::uploads::present_grouped;
@@ -281,7 +281,7 @@ pub(super) async fn post(
     screened: Option<&str>,
 ) -> AppResult<Message> {
     access.require(Permissions::SEND_MESSAGES)?;
-    require_not_timed_out(state, access.channel.guild_id, user_id).await?;
+    require_participation(state, access.channel.guild_id, user_id).await?;
     let app = app_parts(state, user_id, &body).await?;
     let attachment_ids = validated_attachments(&body.attachment_ids)?;
     if !attachment_ids.is_empty() {
@@ -564,7 +564,7 @@ pub(super) async fn revise_from_app(
 ) -> AppResult<Message> {
     let channel = &access.channel;
     access.require(Permissions::SEND_MESSAGES)?;
-    require_not_timed_out(state, channel.guild_id, current.author_id).await?;
+    require_participation(state, channel.guild_id, current.author_id).await?;
     let content = validated_content(raw, usize::from(carries_parts(Some(&app))))?;
     let found = mentions::in_channel(state, channel, access.granted, &content).await?;
     automod::screen(
@@ -635,7 +635,7 @@ pub async fn edit(
         access.require(Permissions::MANAGE_MESSAGES)?;
     }
     let ChannelAccess { channel, granted } = access;
-    require_not_timed_out(&state, channel.guild_id, user.id).await?;
+    require_participation(&state, channel.guild_id, user.id).await?;
     let mut next = msg;
     let mut changed = false;
     if let Some(raw) = &body.content {
@@ -757,7 +757,7 @@ pub async fn typing(
 ) -> AppResult<&'static str> {
     let access = channel_access(&state, channel_id, user.id).await?;
     access.require(Permissions::SEND_MESSAGES)?;
-    require_not_timed_out(&state, access.channel.guild_id, user.id).await?;
+    require_participation(&state, access.channel.guild_id, user.id).await?;
     state.throttle(&format!("typing:{}", user.id), TYPING_LIMIT, TYPING_WINDOW)?;
     announce(
         &state,

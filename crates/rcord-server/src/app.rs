@@ -186,6 +186,11 @@ fn api_routes() -> Router<AppState> {
         .merge(api::stickers::routes())
         .merge(api::forwards::routes())
         .merge(api::gifs::routes())
+        .merge(api::voice_channels::routes())
+        .merge(api::screening::routes())
+        .merge(api::role_preview::routes())
+        .merge(api::channel_prefs::routes())
+        .merge(api::announcements::routes())
         .route(RELAY_PATH, get(gateway::relay::ws_handler))
 }
 

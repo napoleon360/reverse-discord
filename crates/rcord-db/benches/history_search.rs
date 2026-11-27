@@ -186,6 +186,10 @@ fn build(messages: u64) -> Corpus {
                 topic: String::new(),
                 slowmode_secs: 0,
                 user_limit: 0,
+                voice_status: String::new(),
+                is_temp_voice_generator: false,
+                temp_voice_owner_id: None,
+                is_announcement: false,
             })
             .collect();
         let guild = Guild {

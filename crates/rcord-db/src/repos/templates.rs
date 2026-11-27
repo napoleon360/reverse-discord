@@ -33,7 +33,11 @@ pub async fn snapshot(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Opti
         .map(|settings| settings.description)
         .unwrap_or_default();
     let mut staged = Vec::new();
-    for channel in channels::list_guild(pool, guild_id).await? {
+    for channel in channels::list_guild(pool, guild_id)
+        .await?
+        .into_iter()
+        .filter(|channel| !channel.is_temporary())
+    {
         let stage_topic = if channel.kind == ChannelType::Stage {
             stage::topic(pool, channel.id).await?.unwrap_or_default()
         } else {

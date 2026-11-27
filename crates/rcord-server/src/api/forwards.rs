@@ -52,7 +52,7 @@ fn nested(content: &str, forwarded: Option<&ForwardedMessage>) -> Option<Forward
     forwarded.filter(|_| content.trim().is_empty()).cloned()
 }
 
-async fn channel_snapshot(
+pub(super) async fn channel_snapshot(
     state: &AppState,
     guild_id: GuildId,
     message: &Message,
@@ -270,7 +270,7 @@ pub async fn targets(
         if listed.len() >= FORWARD_TARGETS_MAX {
             break;
         }
-        if super::moderation::require_not_timed_out(&state, guild.id, user.id)
+        if super::moderation::require_participation(&state, guild.id, user.id)
             .await
             .is_err()
         {

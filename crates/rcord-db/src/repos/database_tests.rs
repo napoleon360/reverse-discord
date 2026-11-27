@@ -103,6 +103,10 @@ fn channel(id: ChannelId, kind: ChannelType, position: i32) -> Channel {
         topic: String::new(),
         slowmode_secs: 0,
         user_limit: 0,
+        voice_status: String::new(),
+        is_temp_voice_generator: false,
+        temp_voice_owner_id: None,
+        is_announcement: false,
     }
 }
 
@@ -919,10 +923,17 @@ async fn migration_0009_keeps_attachments_and_marks_existing_history_as_read() {
         1
     );
     for user_id in [OWNER, MEMBER] {
-        let states = read_states::channels(&pool, user_id, &[GENERAL, LOBBY])
+        let mut states = read_states::channels(&pool, user_id, &[GENERAL, LOBBY])
             .await
             .expect("channel states");
-        assert_eq!(states.len(), 1);
+        assert_eq!(
+            states.len(),
+            2,
+            "voice channels keep the read state of their chat"
+        );
+        let voice = states.remove(1);
+        assert_eq!(voice.channel_id, LOBBY);
+        assert_eq!(voice.last_message_id, None);
         assert_eq!(states[0].channel_id, GENERAL);
         assert_eq!(states[0].guild_id, Some(GUILD));
         assert_eq!(states[0].last_message_id, Some(MessageId::from_u64(501)));
@@ -1042,7 +1053,9 @@ async fn messages_carry_mentions_attachments_and_read_states() {
     let states = read_states::channels(&pool, MEMBER, &[GENERAL, LOBBY])
         .await
         .expect("states");
-    assert_eq!(states.len(), 1);
+    assert_eq!(states.len(), 2);
+    assert_eq!(states[1].channel_id, LOBBY);
+    assert_eq!(states[1].last_message_id, None);
     assert_eq!(states[0].last_message_id, Some(first.id));
     assert_eq!(states[0].last_read_message_id, None);
     assert_eq!(states[0].mention_count, 1);

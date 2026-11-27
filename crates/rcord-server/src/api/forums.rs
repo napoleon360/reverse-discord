@@ -1,7 +1,7 @@
 use super::audit::Audit;
 use super::automod::{screen, Screening};
 use super::messages::post;
-use super::moderation::require_not_timed_out;
+use super::moderation::require_participation;
 use super::roles::{channel_access, ChannelAccess};
 use super::threads::{announce, validated_name};
 use crate::auth::AuthUser;
@@ -390,7 +390,7 @@ pub async fn create_post(
 ) -> AppResult<Json<ForumPost>> {
     let access = forum_access(&state, channel_id, &user).await?;
     access.require(Permissions::SEND_MESSAGES)?;
-    require_not_timed_out(&state, access.channel.guild_id, user.id).await?;
+    require_participation(&state, access.channel.guild_id, user.id).await?;
     let title = validated_name(&body.title)?;
     let info = current_info(&state, &access).await?;
     let tags = validated_tags(&info, &body.tag_ids, &[], moderates(&access))?;

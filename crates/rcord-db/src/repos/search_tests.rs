@@ -51,6 +51,10 @@ fn text_channel(id: ChannelId, guild_id: GuildId, position: i32) -> Channel {
         topic: String::new(),
         slowmode_secs: 0,
         user_limit: 0,
+        voice_status: String::new(),
+        is_temp_voice_generator: false,
+        temp_voice_owner_id: None,
+        is_announcement: false,
     }
 }
 

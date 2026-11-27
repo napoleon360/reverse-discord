@@ -53,7 +53,12 @@
   const profile = $derived($app.memberProfiles[message.author_id] ?? null);
   const reactionEmojis = $derived(usableEmojis($app.emojis, $app.guilds, $app.activeGuildId));
   $effect(() => {
-    if (author === null && message.app?.webhook_id === undefined && message.app?.automation_id === undefined) {
+    if (
+      author === null &&
+      message.app?.webhook_id === undefined &&
+      message.app?.automation_id === undefined &&
+      message.app?.follow_id === undefined
+    ) {
       lookupUser(message.author_id);
     }
   });
@@ -64,6 +69,8 @@
         ? "AUTO"
         : message.app?.feed_id !== undefined
         ? "FLUX"
+        : message.app?.follow_id !== undefined
+        ? "SUIVI"
         : message.author_bot === true || author?.bot === true
         ? "BOT"
         : null,
@@ -76,6 +83,18 @@
   const canModerate = $derived(
     message.channel_id === $app.activeChannelId && grants($app.channelPermissions, MANAGE_MESSAGES),
   );
+  const publishable = $derived(
+    interactive &&
+      message.crossposted !== true &&
+      message.app === undefined &&
+      message.thread_id === undefined &&
+      (canModerate || (own && grants(granted, SEND_MESSAGES))) &&
+      $app.channels.some((entry) => entry.id === message.channel_id && entry.is_announcement === true),
+  );
+
+  function publish(): void {
+    void import("../lib/channelTools").then((tools) => tools.publishMessage(message.channel_id, message.id));
+  }
   const selecting = $derived(
     interactive && canModerate && $selection.channelId === message.channel_id,
   );
@@ -175,6 +194,7 @@
   onselectstart={() => beginSelection(message.channel_id, message.id)}
   onselecttoggle={() => toggleSelected(message.id)}
   onreport={report}
+  onpublish={publishable ? publish : undefined}
   onreact={onreact ?? ((emoji) => void toggleReaction(message.id, emoji))}
   onreply={() => setReplyTarget(message)}
   onpin={() => void togglePin(message.id)}

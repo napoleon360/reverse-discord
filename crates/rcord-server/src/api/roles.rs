@@ -619,13 +619,42 @@ pub(super) async fn managed_channel(
     Ok(channel)
 }
 
+pub(super) async fn managed_or_owned(
+    state: &AppState,
+    channel_id: u64,
+    user_id: UserId,
+) -> AppResult<(Channel, bool)> {
+    let channel = channels::get(&state.db.pool, ChannelId::from_u64(channel_id))
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let owned = channel.temp_voice_owner_id == Some(user_id);
+    match require_permission(
+        state,
+        channel.guild_id,
+        user_id,
+        Permissions::MANAGE_CHANNELS,
+    )
+    .await
+    {
+        Ok(()) => {
+            throttle_changes(state, user_id)?;
+            Ok((channel, false))
+        }
+        Err(AppError::Forbidden) if owned => {
+            throttle_changes(state, user_id)?;
+            Ok((channel, true))
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub async fn put_overwrite(
     State(state): State<AppState>,
     user: AuthUser,
     Path((channel_id, target_id)): Path<(u64, u64)>,
     Json(spec): Json<OverwriteSpec>,
 ) -> AppResult<Json<ChannelOverwrite>> {
-    let channel = managed_channel(&state, channel_id, user.id).await?;
+    let (channel, _) = managed_or_owned(&state, channel_id, user.id).await?;
     let granted = guilds::member_permissions(&state.db.pool, channel.guild_id, user.id).await?;
     validated_overwrite(&spec, granted)?;
     let target_id = Snowflake::from_u64(target_id);
@@ -693,7 +722,7 @@ pub async fn delete_overwrite(
     user: AuthUser,
     Path((channel_id, target_id)): Path<(u64, u64)>,
 ) -> AppResult<&'static str> {
-    let channel = managed_channel(&state, channel_id, user.id).await?;
+    let (channel, _) = managed_or_owned(&state, channel_id, user.id).await?;
     let target_id = Snowflake::from_u64(target_id);
     if !roles::delete_overwrite(&state.db.pool, channel.id, target_id).await? {
         return Err(AppError::NotFound);
@@ -1064,6 +1093,10 @@ mod tests {
                 topic: String::new(),
                 slowmode_secs: 0,
                 user_limit: 0,
+                voice_status: String::new(),
+                is_temp_voice_generator: false,
+                temp_voice_owner_id: None,
+                is_announcement: false,
             },
             granted: Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
         };

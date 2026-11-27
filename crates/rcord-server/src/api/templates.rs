@@ -299,6 +299,10 @@ async fn planned(state: &AppState, template: ServerTemplate, owner: Snowflake) -
                 topic: entry.topic.clone(),
                 slowmode_secs: entry.slowmode_secs,
                 user_limit: entry.user_limit,
+                voice_status: String::new(),
+                is_temp_voice_generator: false,
+                temp_voice_owner_id: None,
+                is_announcement: false,
             },
             stage_topic: entry.stage_topic.clone(),
         });

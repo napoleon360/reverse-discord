@@ -398,9 +398,11 @@ async fn extras(pool: &SqlitePool, ids: &[MessageId]) -> sqlx::Result<Extras> {
 pub async fn attach(pool: &SqlitePool, listed: &mut [Message]) -> sqlx::Result<()> {
     let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
     let mut found = extras(pool, &ids).await?;
+    let published = super::follows::published_among(pool, &ids).await?;
     for message in listed.iter_mut() {
         message.stickers = found.stickers.remove(&message.id).unwrap_or_default();
         message.forwarded = found.forwards.remove(&message.id).map(Box::new);
+        message.crossposted = published.contains(&message.id);
     }
     Ok(())
 }

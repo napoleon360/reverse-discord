@@ -1,6 +1,6 @@
 use super::app_media;
 use super::messages::{app_parts, hydrate, post, revise_from_app};
-use super::moderation::require_not_timed_out;
+use super::moderation::require_participation;
 use super::roles::{channel_access, ChannelAccess};
 use crate::auth::{generate_token, throttle_bot, AuthUser};
 use crate::error::{AppError, AppResult};
@@ -460,7 +460,7 @@ pub async fn create(
         ));
     }
     access.require(Permissions::SEND_MESSAGES)?;
-    require_not_timed_out(&state, access.channel.guild_id, user.id).await?;
+    require_participation(&state, access.channel.guild_id, user.id).await?;
     let target = match body {
         InteractionRequest::Command {
             command_id,

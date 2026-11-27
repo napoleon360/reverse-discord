@@ -1,5 +1,5 @@
 use super::messages::channel_message;
-use super::moderation::require_not_timed_out;
+use super::moderation::require_participation;
 use super::roles::channel_access;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
@@ -123,7 +123,7 @@ pub async fn vote(
 ) -> AppResult<Json<Poll>> {
     throttle_votes(&state, user.id)?;
     let access = channel_access(&state, channel_id, user.id).await?;
-    require_not_timed_out(&state, access.channel.guild_id, user.id).await?;
+    require_participation(&state, access.channel.guild_id, user.id).await?;
     let message = channel_message(&state, &access.channel, message_id).await?;
     let Ballot { poll, event } = cast(&state, message.id, user.id, &body).await?;
     let event = PollVoteUpdateEvent {

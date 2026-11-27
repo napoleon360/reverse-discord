@@ -77,7 +77,7 @@ fn now() -> i64 {
     AppState::now_secs() as i64
 }
 
-pub(super) async fn require_not_timed_out(
+pub(super) async fn require_participation(
     state: &AppState,
     guild_id: GuildId,
     user_id: UserId,
@@ -87,7 +87,7 @@ pub(super) async fn require_not_timed_out(
         .flatten();
     match until {
         Some(until) if until > now() => Err(AppError::TimedOut(until)),
-        _ => Ok(()),
+        _ => super::screening::require_screened(state, guild_id, user_id).await,
     }
 }
 

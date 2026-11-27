@@ -1,0 +1,50 @@
+import type { IconName } from "./icons";
+
+export type ChannelShape = {
+  kind: string;
+  stage?: boolean;
+  is_announcement?: boolean;
+  is_temp_voice_generator?: boolean;
+};
+
+export const VIEW_BIT = 1;
+
+export function channelGlyph(channel: ChannelShape): IconName {
+  if (channel.stage === true) {
+    return "radio";
+  }
+  if (channel.kind === "voice") {
+    return "volume";
+  }
+  if (channel.kind === "forum") {
+    return "forum";
+  }
+  return channel.is_announcement === true ? "megaphone" : "hash";
+}
+
+export function kindLabel(channel: ChannelShape): string {
+  if (channel.kind === "category") {
+    return "la catégorie";
+  }
+  if (channel.stage === true) {
+    return "la conférence";
+  }
+  if (channel.kind === "voice") {
+    return channel.is_temp_voice_generator === true ? "le salon « Rejoindre pour créer »" : "le salon vocal";
+  }
+  return channel.is_announcement === true ? "le salon d'annonces" : "le salon";
+}
+
+export function previewHides(channels: Record<string, number> | null, channelId: string): boolean {
+  return channels !== null && ((channels[channelId] ?? 0) & VIEW_BIT) === 0;
+}
+
+export function mayEditVoiceStatus(input: {
+  stage: boolean;
+  seated: boolean;
+  speaks: boolean;
+  manages: boolean;
+  owner: boolean;
+}): boolean {
+  return !input.stage && (input.manages || input.owner || (input.seated && input.speaks));
+}

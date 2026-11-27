@@ -889,7 +889,12 @@ async fn a_guild_ack_marks_every_visible_channel_read_in_one_request() {
     assert_eq!(status, StatusCode::OK, "{acked}");
     assert_eq!(acked["guild_id"], json!(guild_id.to_string()));
     let states = &acked["read_states"];
-    assert_eq!(states.as_array().expect("states").len(), 3, "{states}");
+    let lobby = server.channel_of_kind(&alice, guild_id, "voice").await;
+    assert_eq!(states.as_array().expect("states").len(), 4, "{states}");
+    assert!(
+        state_of(states, lobby).is_some(),
+        "voice channels keep the read state of their text chat"
+    );
     for (channel_id, last) in [(general, last_general), (news, last_news)] {
         let read = state_of(states, channel_id).expect("acknowledged channel");
         assert_eq!(

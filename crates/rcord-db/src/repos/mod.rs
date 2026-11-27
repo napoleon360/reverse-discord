@@ -3,6 +3,7 @@ pub mod attachments;
 pub mod automations;
 pub mod automod;
 pub mod bookmarks;
+pub mod channel_prefs;
 pub mod channels;
 pub mod chat;
 pub mod close_friends;
@@ -15,6 +16,7 @@ pub mod emojis;
 pub mod ephemeral;
 pub mod export;
 pub mod feeds;
+pub mod follows;
 pub mod forums;
 pub mod friends;
 pub mod full_profile;
@@ -39,6 +41,7 @@ pub mod read_states;
 pub mod reminders;
 pub mod retention;
 pub mod roles;
+pub mod screening;
 pub mod search;
 pub mod security;
 pub mod security_log;
@@ -46,6 +49,7 @@ pub mod sessions;
 pub mod sounds;
 pub mod stage;
 pub mod system;
+pub mod temp_voice;
 pub mod templates;
 pub mod threads;
 pub mod throttle;
@@ -97,6 +101,8 @@ mod j35_tests;
 mod j36_tests;
 #[cfg(test)]
 mod j37_tests;
+#[cfg(test)]
+mod j38_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

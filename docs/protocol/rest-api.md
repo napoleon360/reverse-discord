@@ -260,9 +260,9 @@ Une pièce jointe est `{ id, message_id, filename, content_type, size_bytes, wid
 Un état de lecture est `{ channel_id, guild_id, last_read_message_id, last_message_id, mention_count, unread_count }`. `guild_id` vaut `null` pour un message privé. Un salon est non lu quand `last_message_id` existe et dépasse `last_read_message_id` (ou que ce dernier vaut `null`). `mention_count` compte les mentions non lues d’un salon ; `unread_count` compte les messages non lus d’un message privé.
 
 - `GET /read-states` renvoie un état par salon textuel où l’appelant a `VIEW_CHANNEL` et un par message privé. Le même tableau est fourni dans `READY`.
-- `POST /channels/{id}/ack` avec `{ "message_id" }` (corps facultatif) marque le salon comme lu jusqu’à ce message, ou jusqu’au dernier message sans `message_id` ; un identifiant au-delà du dernier message est ramené à celui-ci. `mention_count` est recompté sur les messages qui restent après ce point (mention nominative, rôle détenu, `@everyone` ou `@here`) : il vaut donc 0 quand tout est lu, et un acquittement parti en retard n’efface pas une mention arrivée entre-temps. Renvoie l’état et émet `MESSAGE_ACK` vers toutes les sessions de l’appelant. 400 pour un salon qui n’est pas textuel.
+- `POST /channels/{id}/ack` avec `{ "message_id" }` (corps facultatif) marque le salon comme lu jusqu’à ce message, ou jusqu’au dernier message sans `message_id` ; un identifiant au-delà du dernier message est ramené à celui-ci. `mention_count` est recompté sur les messages qui restent après ce point (mention nominative, rôle détenu, `@everyone` ou `@here`) : il vaut donc 0 quand tout est lu, et un acquittement parti en retard n’efface pas une mention arrivée entre-temps. Renvoie l’état et émet `MESSAGE_ACK` vers toutes les sessions de l’appelant. Depuis J38, un salon vocal (ou une conférence) garde aussi l’état de lecture de son chat texte ; 400 pour une catégorie.
 - `POST /dms/{id}/ack` fait de même pour un message privé et recalcule `unread_count`.
-- `POST /guilds/{id}/ack` (J19, corps ignoré) marque comme lus, en une transaction, tous les salons textuels de la guilde où l’appelant a `VIEW_CHANNEL` (permissions héritées de la catégorie comprises) : `last_read_message_id` passe au dernier message et `mention_count` à 0. Renvoie `{ guild_id, read_states }`, un état par salon visible, et émet un `MESSAGE_ACK` par salon dont l’état a réellement changé (aucun pour un serveur déjà lu). Les salons cachés à l’appelant ne sont ni touchés ni cités. 404 pour qui n’est pas membre ; même compteur de débit que les deux routes précédentes.
+- `POST /guilds/{id}/ack` (J19, corps ignoré) marque comme lus, en une transaction, tous les salons textuels et, depuis J38, vocaux de la guilde où l’appelant a `VIEW_CHANNEL` (permissions héritées de la catégorie comprises) : `last_read_message_id` passe au dernier message et `mention_count` à 0. Renvoie `{ guild_id, read_states }`, un état par salon visible, et émet un `MESSAGE_ACK` par salon dont l’état a réellement changé (aucun pour un serveur déjà lu). Les salons cachés à l’appelant ne sont ni touchés ni cités. 404 pour qui n’est pas membre ; même compteur de débit que les deux routes précédentes.
 - Envoyer un message avance l’état de lecture de son auteur jusqu’à ce message. Dans un message privé, chaque autre destinataire voit `unread_count` augmenter de 1.
 - La migration `0009` marque comme lus tous les salons et messages privés existants. Quitter une guilde supprime les états de lecture de ses salons.
 
@@ -1137,6 +1137,52 @@ Nouveaux codes : 40077 transfert refusé depuis ou vers une conversation secrèt
 ### Aperçus de liens
 
 - Rappel (J18, inchangé) : un lien entouré de chevrons `<https://…>` n’est pas déroulé ; `PATCH …/messages/{id}` `{ suppress_embeds }` masque les aperçus d’un message, par son auteur ou par `MANAGE_MESSAGES`.
+
+## Salons façon Discord, salons vocaux enrichis, règlement, aperçu par rôle et annonces suivies (J38)
+
+Nouveaux codes : 40079 règlement du serveur non accepté (403), 40080 salon qui n’est pas un salon d’annonces (400), 40081 message déjà publié (400), 40082 trop de salons suivis (400). Migration `0038` : colonnes `channels.voice_status` (80 caractères au plus), `channels.is_temp_voice_generator`, `channels.is_announcement`, tables `temp_voice_channels`, `user_guild_channel_prefs`, `guild_screening`, `guild_screening_pending` (remplie par un déclencheur à l’arrivée d’un membre humain quand l’écran est actif), `channel_follows`, `announcement_publications`, colonne `message_app_data.follow_id`.
+
+### Champs de salon
+
+- `Channel` gagne `voice_status` (omis vide), `is_temp_voice_generator`, `temp_voice_owner_id` (salon temporaire) et `is_announcement` (omis à faux). Le statut vocal est retiré, comme le sujet, des `CHANNEL_UPDATE` et des listes vues par un membre qui ne voit pas le salon.
+- `PATCH /channels/{id}` accepte `is_temp_voice_generator` (salon vocal permanent seulement, 400 sinon) et `is_announcement` (salon texte seulement, 400 sinon). Désactiver `is_announcement` supprime les suivis du salon. Le propriétaire d’un salon temporaire, sans `MANAGE_CHANNELS`, peut en changer le nom et la limite (403 avec le message `TEMP_OWNER_FIELDS` pour tout autre champ), en supprimer le salon et en régler les permissions (`PUT`, `DELETE /channels/{id}/overwrites/{target}`).
+
+### Chat texte des salons vocaux
+
+- Les messages, l’historique, les réactions, les épingles et `POST /channels/{id}/ack` fonctionnent sur un salon vocal (ou une conférence) avec les permissions de ce salon : `VIEW_CHANNEL` pour lire, `SEND_MESSAGES` pour écrire. Les fils restent réservés aux salons texte. Les états de lecture de `READY`, de `GET /read-states` et de `POST /guilds/{id}/ack` comprennent désormais les salons vocaux.
+
+### Statut de salon vocal
+
+- `PUT /channels/{id}/voice-status` `{ status }` (salon vocal, pas une conférence) : texte rogné, une ligne, 80 caractères au plus (400 sinon). Réservé à un participant connecté qui a `SPEAK`, au propriétaire du salon temporaire ou à qui a `MANAGE_CHANNELS` (403 sinon) ; refusé pendant une exclusion temporaire ou avant l’acceptation du règlement ; 20 par minute. Réponse et événement `VOICE_CHANNEL_STATUS_UPDATE` `{ guild_id, channel_id, status, user_id }` aux membres qui voient le salon. Le statut s’efface tout seul (même événement, `status` vide, sans `user_id`) quand le dernier participant part.
+
+### Rejoindre pour créer
+
+- `POST /voice/join` vers un salon `is_temp_voice_generator` crée un salon vocal temporaire « Vocal de <nom> » (même catégorie, même position, même limite, permissions du générateur recopiées, plus une autorisation du membre avec `VIEW_CHANNEL`, `CONNECT`, `SPEAK`, `STREAM`, `MOVE_MEMBERS` et `PRIORITY_SPEAKER`), annonce `CHANNEL_CREATE` puis `CHANNEL_PERMISSIONS_SYNC`, et y place directement l’appelant : la réponse et le jeton vocal portent l’identifiant du salon temporaire. Un membre qui possède déjà un salon temporaire dans le serveur y retourne au lieu d’en créer un second. Six créations par minute ; refusé au-delà de 500 salons.
+- Le salon temporaire est supprimé (`CHANNEL_DELETE`, messages et fichiers compris) dès que le dernier participant le quitte, quelle que soit la cause (départ, déplacement, déconnexion, expulsion, déconnexion forcée). Une minuterie de 15 secondes supprime aussi, après 30 secondes de grâce, les salons temporaires vides laissés par un redémarrage. Un salon temporaire n’entre jamais dans un modèle de serveur exporté.
+- Dans son salon, le propriétaire peut déconnecter un membre qui n’a pas `MANAGE_CHANNELS` (`PATCH /guilds/{id}/voice-states/{user}` `{ disconnect: true }`) sans le rang de rôle habituel ; ni sourdine ni rendu muet (persistants à l’échelle du serveur).
+
+### Écran de règlement
+
+- `GET /guilds/{id}/screening` (membre) → `{ guild_id, enabled, description, rules, pending, updated_at? }`, `pending` indiquant si l’appelant doit encore accepter.
+- `PUT /guilds/{id}/screening` (`MANAGE_GUILD`) `{ enabled, description?, rules }` : règles rognées, vides retirées, 16 au plus de 300 caractères, description de 300 caractères, au moins une règle pour activer (400 sinon) ; 10 par minute. Émet `GUILD_SCREENING_UPDATE` (sans `pending`) au serveur. Désactiver l’écran libère tous les membres en attente (`MEMBER_SCREENING_UPDATE` `pending: false` à chacun).
+- Seuls les humains arrivés pendant que l’écran est actif sont en attente : ni le propriétaire, ni les membres déjà présents, ni les robots, ni le compte système, ni les identités d’automatisation. Un membre qui part puis revient repasse en attente.
+- `POST /guilds/{id}/screening/accept` (membre) lève l’attente et émet `MEMBER_SCREENING_UPDATE` `{ guild_id, user_id, pending: false }` aux sessions de l’appelant.
+- Tant qu’il est en attente, le membre reçoit 403 `40079` sur l’envoi de messages (salons, fils, forums, transferts), les réactions, l’entrée vocale et toutes les actions déjà refusées pendant une exclusion temporaire. `READY.screening_pending` liste ses serveurs en attente et `GUILD_CREATE.screening_pending` vaut vrai à l’arrivée.
+
+### Aperçu par rôle
+
+- `GET /guilds/{id}/roles/{role_id}/preview` (`MANAGE_GUILD`, 60 par minute) → `{ guild_id, role_id, role_name, permissions, channels: [{ channel_id, permissions }] }` : permissions effectives d’un membre fictif qui n’aurait que `@everyone` et ce rôle (`role_id` égal au serveur pour `@everyone` seul), réglages de catégorie et de salon appliqués, sans raccourci de propriétaire ni réglage de membre. Les vraies permissions ne changent pas ; 404 pour un rôle inconnu.
+
+### Masquer les salons en sourdine
+
+- `PUT /users/@me/guilds/{id}/channel-prefs` `{ hide_muted_channels }` (membre, 30 par minute) → `{ guild_id, hide_muted_channels }`, `USER_GUILD_SETTINGS_UPDATE` vers les sessions de l’appelant. `READY.hidden_muted_guilds` liste les serveurs concernés (membre seulement).
+
+### Salons d’annonces suivis
+
+- `GET /channels/{id}/follow-targets` (salon d’annonces visible) → salons texte, dans les serveurs où l’appelant a `MANAGE_WEBHOOKS` (les autres serveurs sont sautés), où il a aussi `VIEW_CHANNEL` (`{ guild_id, guild_name, channel_id, channel_name, followed }`, 100 au plus) ; 20 appels par minute.
+- `POST /channels/{id}/followers` `{ target_channel_id }` : l’appelant voit le salon d’annonces et a `MANAGE_WEBHOOKS` dans le salon cible → `ChannelFollow` `{ id, source_guild_id, source_guild_name, source_channel_id, source_channel_name, target_guild_id, target_channel_id, target_channel_name, created_by, created_at }` ; un suivi existant est rendu tel quel ; 50 suivis par salon et 25 par serveur cible (400 `40082`) ; 10 par minute.
+- `GET /guilds/{id}/follows` (`MANAGE_WEBHOOKS`) liste les suivis qui arrivent dans le serveur ; `DELETE /channel-follows/{id}` (`MANAGE_WEBHOOKS` du serveur cible) les retire.
+- `POST /channels/{id}/messages/{id}/crosspost` (auteur avec `SEND_MESSAGES`, ou `MANAGE_MESSAGES`) publie un message d’un salon d’annonces : chaque salon suiveur reçoit un message de l’identité d’automatisation de son serveur, nommé « <serveur> #<salon> » (`app.follow_id`, `app.author_name`), qui porte l’encadré `forwarded` du message d’origine (mentions neutralisées, sans les fichiers). Réponse `{ message_id, delivered }` ; `MESSAGE_CROSSPOSTED` `{ guild_id, channel_id, message_id }` au salon d’origine et `Message.crossposted` vrai ensuite. 400 `40081` pour un message déjà publié, 400 pour un message relayé (pas de boucle), un message de fil ou éphémère ; 10 par minute.
 
 ## Profils complets, comptes liés, médias animés, surnoms d’amis et comptes multiples (J36)
 

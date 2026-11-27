@@ -296,10 +296,10 @@
                   data-testid="badge-live"
                   onclick={() => showStream(participant.id, "screen")}
                 >
-                  <span class="ui-badge live">EN DIRECT</span>
+                  <span class="ui-badge live" aria-hidden="true">LIVE</span>
                 </button>
               {:else}
-                <span class="ui-badge live" title="Partage son écran" data-testid="badge-live">EN DIRECT</span>
+                <span class="ui-badge live" title="Partage son écran en direct" data-testid="badge-live">LIVE</span>
               {/if}
             {/if}
           </span>
@@ -384,9 +384,9 @@
   .participants {
     display: flex;
     flex-direction: column;
-    gap: 1px;
-    margin: 2px 0 6px;
-    padding: 0 0 0 22px;
+    gap: 2px;
+    margin: 2px 0 8px;
+    padding: 0 0 0 26px;
     list-style: none;
   }
   .participant {
@@ -557,6 +557,11 @@
     background-color: var(--status-dnd);
   }
   .ui-badge.live {
+    padding: 0 0.3125rem;
+    border-radius: var(--radius-xs);
+    font-size: 0.625rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
     box-shadow: 0 0 0 0 var(--glow-coral);
     animation: live 2s var(--ease) infinite;
   }

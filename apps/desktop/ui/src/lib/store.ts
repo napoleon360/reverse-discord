@@ -418,6 +418,14 @@ export type Attempt<T> = { ok: true; value: T } | { ok: false; error: string };
 
 type VoiceFlags = { muted: boolean; deafened: boolean; restoring?: boolean };
 
+export type RolePreviewState = {
+  guildId: Id;
+  roleId: Id;
+  roleName: string;
+  permissions: number;
+  channels: Record<Id, number>;
+};
+
 type Attention = { kind: ConversationKind; id: Id };
 
 type GuildView = Pick<
@@ -486,6 +494,9 @@ export type AppState = {
   activeGuildId: Id | null;
   channels: Channel[];
   lockedChannels: Id[];
+  hiddenMutedGuilds: Id[];
+  screeningPending: Id[];
+  rolePreview: RolePreviewState | null;
   activeChannelId: Id | null;
   voiceChannelId: Id | null;
   messages: Message[];
@@ -606,6 +617,9 @@ const CODE_FAILURES: Readonly<Record<number, string>> = {
   40064: "Compte verrouillé après trop d'essais : réessayez plus tard",
   40065: "Mode d'inscription fixé par l'hébergeur",
   40068: "Serveur non public",
+  40080: "Seul un salon d'annonces peut être suivi ou publié",
+  40081: "Ce message a déjà été publié",
+  40082: "Trop de salons d'annonces suivis",
 };
 
 function scheduleRefresh(expiresAt: number | null | undefined): void {
@@ -684,6 +698,7 @@ export const VOLUME_PERCENT_MAX = 200;
 const VOICE_FULL_CODE = 40032;
 const AUTOMOD_CODE = 40034;
 const TIMED_OUT_CODE = 40035;
+const SCREENING_CODE = 40079;
 
 function idleVoice(): VoiceState {
   return {
@@ -919,6 +934,9 @@ function initialState(): AppState {
     activeGuildId: null,
     channels: [],
     lockedChannels: [],
+    hiddenMutedGuilds: [],
+    screeningPending: [],
+    rolePreview: null,
     activeChannelId: null,
     voiceChannelId: null,
     messages: [],
@@ -1152,6 +1170,13 @@ function describe(failure: unknown): string {
   if (failure instanceof api.ApiError && failure.code === TIMED_OUT_CODE) {
     return "Vous êtes exclu temporairement de ce serveur";
   }
+  if (failure instanceof api.ApiError && failure.code === SCREENING_CODE) {
+    const guildId = get(app).activeGuildId;
+    if (guildId !== null) {
+      setScreeningPending(guildId, true);
+    }
+    return "Acceptez le règlement du serveur pour participer";
+  }
   if (failure instanceof api.ApiError && CODE_FAILURES[failure.code ?? 0] !== undefined) {
     return CODE_FAILURES[failure.code ?? 0];
   }
@@ -1219,11 +1244,33 @@ export function lookupUser(userId: Id): void {
     .finally(() => pendingLookups.delete(userId));
 }
 
+export function previewing(state: AppState): RolePreviewState | null {
+  return state.rolePreview !== null && state.rolePreview.guildId === state.activeGuildId
+    ? state.rolePreview
+    : null;
+}
+
+function previewed(state: AppState, channelId: Id, real: number): number {
+  const preview = previewing(state);
+  return preview === null ? real : (preview.channels[channelId] ?? 0);
+}
+
+export function setScreeningPending(guildId: Id, pending: boolean): void {
+  app.update((state) => {
+    const others = state.screeningPending.filter((entry) => entry !== guildId);
+    return { ...state, screeningPending: pending ? [...others, guildId] : others };
+  });
+}
+
 export function guildPermissions(state: AppState): number {
   const guild = state.guilds.find((entry) => entry.id === state.activeGuildId);
   const userId = state.user?.id;
   if (!guild || userId === undefined) {
     return 0;
+  }
+  const preview = previewing(state);
+  if (preview !== null) {
+    return preview.permissions;
   }
   if (guild.owner_id === userId) {
     return ALL_PERMISSIONS;
@@ -1236,7 +1283,9 @@ export function guildPermissions(state: AppState): number {
 
 export function isGuildOwner(state: AppState): boolean {
   const guild = state.guilds.find((entry) => entry.id === state.activeGuildId);
-  return guild !== undefined && state.user !== null && guild.owner_id === state.user.id;
+  return (
+    previewing(state) === null && guild !== undefined && state.user !== null && guild.owner_id === state.user.id
+  );
 }
 
 export function rolesOf(state: AppState, userId: Id): Role[] {
@@ -1775,6 +1824,10 @@ function readChannel(payload: Record<string, unknown>): Channel | null {
     topic: text(payload.topic) ?? "",
     slowmode_secs: count(payload.slowmode_secs),
     user_limit: count(payload.user_limit),
+    voice_status: text(payload.voice_status) ?? "",
+    is_temp_voice_generator: payload.is_temp_voice_generator === true,
+    temp_voice_owner_id: text(payload.temp_voice_owner_id) ?? undefined,
+    is_announcement: payload.is_announcement === true,
   });
 }
 
@@ -3308,11 +3361,14 @@ function applyReady(payload: Record<string, unknown>): void {
       closeFriends,
       reminders,
       remindersSeenAt,
+      hiddenMutedGuilds: readIds(payload.hidden_muted_guilds),
+      screeningPending: readIds(payload.screening_pending),
     };
   });
   if (pendingPresence !== null && gateway?.sendPresence(pendingPresence)) {
     pendingPresence = null;
   }
+  void import("./channelLive").then((live) => live.attachChannelLive());
   resendActivities();
   const settings = readSettings(payload.settings);
   if (settings === null) {
@@ -3427,7 +3483,9 @@ function applyVoiceState(payload: Record<string, unknown>): void {
     playFx("voice_leave");
     return;
   }
-  if (!here) {
+  if (!here && spawnedFor(presence.channelId, voiceTarget.channelId)) {
+    voiceTarget = { guildId: presence.guildId, channelId: presence.channelId };
+  } else if (!here) {
     const { muted, deafened } = get(app).voice;
     void run(() => enterVoice(presence.guildId, presence.channelId, { muted, deafened }));
     return;
@@ -3447,6 +3505,16 @@ function applyVoiceState(payload: Record<string, unknown>): void {
   if (!rejoining) {
     announceStream(previous, presence);
   }
+}
+
+function spawnedFor(channelId: Id, requested: Id): boolean {
+  const { channels, user } = get(app);
+  const spawned = channels.find((entry) => entry.id === channelId);
+  const generator = channels.find((entry) => entry.id === requested);
+  return (
+    generator?.is_temp_voice_generator === true &&
+    (spawned === undefined || spawned.temp_voice_owner_id === user?.id)
+  );
 }
 
 function applyVoiceMode(payload: Record<string, unknown>): void {
@@ -3800,6 +3868,7 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
   if (epoch !== voiceEpoch) {
     return;
   }
+  voiceTarget = { guildId, channelId: server.channel_id };
   const relayCode = await relayLoading;
   if (epoch !== voiceEpoch) {
     return;
@@ -5327,6 +5396,7 @@ function applyDispatch(event: string, data: unknown): void {
     if (Array.isArray(payload.emojis)) {
       applyGuildEmojis(guild.id, readEmojis(payload.emojis));
     }
+    setScreeningPending(guild.id, payload.screening_pending === true);
     app.update((state) => {
       const presences = { ...state.presences, ...joined };
       const voiceStates: Record<Id, VoicePresence> = {};
@@ -5561,9 +5631,24 @@ async function loadChannelPermissions(channelId: Id): Promise<void> {
   const access = await api.channelPermissions(channelId);
   app.update((state) =>
     state.activeChannelId === channelId
-      ? { ...state, channelPermissions: access.permissions }
+      ? { ...state, channelPermissions: previewed(state, channelId, access.permissions) }
       : state,
   );
+}
+
+export function adoptRolePreview(preview: RolePreviewState | null): void {
+  app.update((state) => ({
+    ...state,
+    rolePreview: preview,
+    channelPermissions:
+      preview !== null && state.activeChannelId !== null
+        ? (preview.channels[state.activeChannelId] ?? 0)
+        : state.channelPermissions,
+  }));
+  const channelId = get(app).activeChannelId;
+  if (preview === null && channelId !== null) {
+    void loadChannelPermissions(channelId).catch(() => undefined);
+  }
 }
 
 function unreadMarker(mark: ReadMark | undefined, unread: boolean): Id | null {
@@ -5612,7 +5697,7 @@ async function openChannel(channelId: Id): Promise<void> {
           messages,
           historyComplete: messages.length < HISTORY_PAGE,
           newerAvailable: false,
-          channelPermissions: access.permissions,
+          channelPermissions: previewed(state, channelId, access.permissions),
           readStates: withLatest(
             state,
             channelId,
@@ -6403,7 +6488,8 @@ export async function jumpToMessage(channelId: Id, messageId: Id): Promise<void>
           ...state,
           ...detachedWindow(state, channelId, around, messageId),
           messages: around,
-          channelPermissions: access === null ? state.channelPermissions : access.permissions,
+          channelPermissions:
+            access === null ? state.channelPermissions : previewed(state, channelId, access.permissions),
         };
       });
       if (switching && get(app).pinsOpen && get(app).activeChannelId === channelId) {
@@ -7803,6 +7889,10 @@ export function setNotificationPreference(key: "desktop" | "sound", enabled: boo
 
 export function testNotificationSound(): Promise<boolean> {
   return previewSoundFx("message_in");
+}
+
+function readIds(value: unknown): Id[] {
+  return Array.from(new Set(entries(value).filter(api.isId)));
 }
 
 function readCloseFriends(value: unknown): Id[] {

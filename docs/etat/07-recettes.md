@@ -242,6 +242,15 @@ Webhooks, robots, commandes et interactions de J31 :
 - Côté interface, tout J31 se charge à la demande ; `botKit.ts` reste pur (types seulement) pour `node --test` ; une commande slash ne doit jamais partir en texte faute de module ou de liste chargés.
 - Paquet de démarrage : 492,74 kB après J31 (`VoiceParticipants` chargé quand un salon vocal a un occupant).
 
+Salons, voix enrichie, règlement et annonces (J38) :
+
+- Toute action refusée pendant une exclusion temporaire appelle `require_participation` (ex-`require_not_timed_out`), qui refuse aussi un membre en attente du règlement (403 `40079`) : une nouvelle action de participation n’a qu’un appel à ajouter.
+- Un champ de salon ajouté va dans `Channel` avec `skip_serializing_if`, dans `CHANNEL_COLUMNS` et `ChannelRow`, dans `insert_with` et `update` s’il est réglé par `PATCH`, dans `merged_channel` et `UpdateChannelRequest::is_empty` ; un champ réservé aux membres qui voient le salon est retiré par `public_view` (comme `topic` et `voice_status`).
+- Tout traitement « le salon vient de se vider » passe par la file `vacated` du registre vocal (`forget_if_empty` avec la guilde), vidée par `settle_vacated` dans `announce_state`, `announce_departure` et `depart`, puis `voice_channels::vacated` (tâche détachée) ; ne pas appeler chaque chemin de départ à la main.
+- Une redirection de jonction vocale se fait dans `voice::join` avant le jeton (`target` remplacé) ; côté client, `enterVoice` suit `server.channel_id` et `spawnedFor` évite une seconde jonction à l’arrivée de son propre état.
+- Un aperçu par rôle passe par `previewing(state)` : `guildPermissions`, `previewed` (les trois affectations de `channelPermissions`) et `isGuildOwner` ; un composant qui lit `owner_id` directement n’en tient pas compte.
+- Paquet de démarrage : 496,78 kB après J38 (503,49 kB au premier essai). `channelLayout.ts` n’est importé que par `channelDrag.ts`, chargé quand l’utilisateur peut gérer les salons ; les gestionnaires d’événements nouveaux vivent dans `channelLive.ts` (chargé après `READY`, par `onDispatch`) ; toute nouvelle modale de salon passe par l’hôte unique `ChannelToolsLayer`.
+
 Chat v2, autocollants et GIF (J37) :
 
 - Une donnée par message nouvelle va dans une table annexe avec une étape `attach` dans les deux `hydrate_links` (salon et message privé), et est posée sur la structure dans `post()`/`dms::send` avant l’annonce ; son nettoyage passe par `chat::discard` (suppressions douces) et un déclencheur (suppression définitive). La liste des colonnes des messages privés n’a plus de place pour un tuple sqlx.

@@ -29,6 +29,7 @@
     onedit?: () => void;
     ondelete?: () => void;
     onreport?: () => void;
+    onpublish?: () => void;
   };
 
   let {
@@ -52,6 +53,7 @@
     onedit,
     ondelete,
     onreport,
+    onpublish,
   }: Props = $props();
 
   const MORE_EMOJIS: readonly string[] = [
@@ -154,6 +156,17 @@
   {#if canReply}
     <button type="button" title="Répondre" aria-label="Répondre" onclick={() => onreply?.()}>
       <Icon name="reply" size={18} />
+    </button>
+  {/if}
+  {#if onpublish !== undefined}
+    <button
+      type="button"
+      title="Publier vers les serveurs qui suivent ce salon"
+      aria-label="Publier le message"
+      data-testid="message-publish"
+      onclick={() => onpublish?.()}
+    >
+      <Icon name="megaphone" size={18} />
     </button>
   {/if}
   {#if canPin}

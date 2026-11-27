@@ -9,6 +9,7 @@
     findUser,
     inDmCall,
     ringDmCall,
+    selectChannel,
     streamKey,
   } from "../lib/store";
   import type { VoicePresence } from "../lib/store";
@@ -187,6 +188,20 @@
               <Icon name="grid" size={16} />
             </button>
           </div>
+        {/if}
+        {#if !inCall && $app.voice.connected && $app.voice.guildId !== null && $app.voice.channelId !== null}
+          {@const voiceChannelId = $app.voice.channelId}
+          <button
+            type="button"
+            class="stage-button"
+            aria-label="Ouvrir le chat du salon vocal"
+            aria-pressed={$app.activeChannelId === voiceChannelId}
+            title="Chat du salon vocal"
+            data-testid="stage-voice-chat"
+            onclick={() => void selectChannel(voiceChannelId)}
+          >
+            <Icon name="message" size={16} />
+          </button>
         {/if}
         <button
           type="button"

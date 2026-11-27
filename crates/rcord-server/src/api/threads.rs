@@ -1,5 +1,5 @@
 use super::messages::{channel_message, history_window, hydrate, post, SEND_LIMIT, SEND_WINDOW};
-use super::moderation::require_not_timed_out;
+use super::moderation::require_participation;
 use super::roles::{channel_access, ChannelAccess};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
@@ -98,7 +98,7 @@ pub async fn create(
             "threads can only be started in text channels".into(),
         ));
     }
-    require_not_timed_out(&state, access.channel.guild_id, user.id).await?;
+    require_participation(&state, access.channel.guild_id, user.id).await?;
     let name = validated_name(&body.name)?;
     let starter = channel_message(&state, &access.channel, message_id).await?;
     if starter.thread_id.is_some() {

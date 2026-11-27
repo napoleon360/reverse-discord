@@ -436,3 +436,17 @@ Aucun changement entre clients et SFU. Gateway et API : opcode 3 étendu (`custo
 - Une conférence (`kind: "stage"`) négocie toujours le SFU : `POST /voice/join` y rend `mode: "sfu"` même quand le SFU ne répond pas, et l’échec d’une offre n’y fait jamais basculer le salon en pair-à-pair ; sans SFU, la voix passe par le relais.
 - Chaque état vocal d’une conférence porte un rôle de scène. Un auditeur est traité comme muet par le serveur : `SfuCommand::State` part avec `mute: true` (le moteur du SFU ne route pas son audio, sans changement de `rcord-voice`), le relais l’écarte (`MemberFlags.muted`), ses annonces de parole sont ignorées et ses signaux pair-à-pair ne sont pas relayés. `server_mute` reste la sourdine de modération, distincte.
 - Une promotion ou une redescente change le rôle dans le registre, puis émet `VOICE_STATE_UPDATE`, l’état SFU et `STAGE_STATE_UPDATE` ; le relais relit les drapeaux à chaque trame.
+
+## Salons vocaux enrichis (J38)
+
+- « Rejoindre pour créer » : `POST /voice/join` vers un salon `is_temp_voice_generator` crée le salon temporaire du membre (ou reprend le sien) avant d’émettre le jeton vocal ; `channel_id` de la réponse, du jeton (`VoiceTokenClaims.channel_id`) et de `VOICE_STATE_UPDATE` désigne le salon temporaire, jamais le générateur. Le client suit la réponse et ne relance pas de jonction quand son propre état vocal arrive dans le salon créé pour lui. Si la jonction échoue après la création (débit, salon plein, erreur de base), le salon créé est supprimé aussitôt.
+- Le registre vocal note chaque salon de guilde qui se vide (départ, déplacement, nouvelle jonction ailleurs, expulsion, déconnexion forcée) ; ces salons sont traités après l’annonce du départ : un salon temporaire vide est supprimé (`CHANNEL_DELETE`), le statut vocal d’un salon permanent vide est effacé (`VOICE_CHANNEL_STATUS_UPDATE` à `status` vide). Les salons temporaires vides laissés par un redémarrage du serveur sont supprimés par la minuterie de 15 secondes après 30 secondes de grâce.
+- Le chat texte d’un salon vocal suit les permissions de ce salon et n’ajoute rien au canal de contrôle du SFU ni au relais.
+- L’entrée vocale d’un membre qui n’a pas accepté le règlement du serveur est refusée (403 `40079`), comme pendant une exclusion temporaire.
+
+## Changements du jalon J38
+
+1. `Channel` gagne `voice_status`, `is_temp_voice_generator`, `temp_voice_owner_id`, `is_announcement` (omis par défaut).
+2. Nouvelle route `PUT /api/v1/channels/{id}/voice-status` et nouvel événement `VOICE_CHANNEL_STATUS_UPDATE`.
+3. `temp_owner_grants` : le propriétaire d’un salon temporaire y a `VIEW_CHANNEL`, `CONNECT`, `SPEAK`, `STREAM`, `MOVE_MEMBERS` et `PRIORITY_SPEAKER` (jamais `MUTE_MEMBERS` ni `DEAFEN_MEMBERS`, persistants à l’échelle du serveur) et peut déconnecter un membre sans `MANAGE_CHANNELS` de son salon.
+4. Aucun changement du protocole de contrôle du SFU ni du relais.

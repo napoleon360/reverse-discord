@@ -70,7 +70,7 @@ pub async fn ack_channel(
     body: Option<Json<AckRequest>>,
 ) -> AppResult<Json<ReadState>> {
     let access = channel_access(&state, channel_id, user.id).await?;
-    if !access.channel.kind.holds_messages() {
+    if !access.channel.kind.has_text_chat() {
         return Err(AppError::BadRequest(
             "only text channels keep a read state".into(),
         ));
@@ -117,7 +117,7 @@ pub async fn unread_channel(
     Path((channel_id, message_id)): Path<(u64, u64)>,
 ) -> AppResult<Json<ReadState>> {
     let access = channel_access(&state, channel_id, user.id).await?;
-    if !access.channel.kind.holds_messages() {
+    if !access.channel.kind.has_text_chat() {
         return Err(AppError::BadRequest(
             "only text channels keep a read state".into(),
         ));

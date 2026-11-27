@@ -63,7 +63,7 @@ pub async fn channels(
                 r.last_read_message_id, r.mention_count
          FROM channels c
          LEFT JOIN channel_read_states r ON r.channel_id = c.id AND r.user_id = ?
-         WHERE c.kind = 'text' AND c.id IN (SELECT value FROM json_each(?))
+         WHERE c.kind IN ('text', 'voice') AND c.id IN (SELECT value FROM json_each(?))
          ORDER BY c.id",
     )
     .bind(user_id.as_u64() as i64)
@@ -182,7 +182,7 @@ pub async fn ack_channels(
         "SELECT c.id
          FROM channels c
          LEFT JOIN channel_read_states r ON r.channel_id = c.id AND r.user_id = ?1
-         WHERE c.kind = 'text' AND c.id IN (SELECT value FROM json_each(?2))
+         WHERE c.kind IN ('text', 'voice') AND c.id IN (SELECT value FROM json_each(?2))
            AND (COALESCE(r.mention_count, 0) <> 0
                 OR COALESCE(r.last_read_message_id, 0) < COALESCE(
                     (SELECT MAX(m.id) FROM messages m
@@ -199,7 +199,7 @@ pub async fn ack_channels(
                 COALESCE((SELECT MAX(m.id) FROM messages m
                           WHERE m.channel_id = c.id AND m.thread_id IS NULL), 0), 0
          FROM channels c
-         WHERE c.kind = 'text' AND c.id IN (SELECT value FROM json_each(?2))
+         WHERE c.kind IN ('text', 'voice') AND c.id IN (SELECT value FROM json_each(?2))
          ON CONFLICT (user_id, channel_id) DO UPDATE SET
              last_read_message_id = excluded.last_read_message_id,
              mention_count = 0",

@@ -180,6 +180,10 @@ impl ChannelType {
     pub const fn is_voice(self) -> bool {
         matches!(self, Self::Voice | Self::Stage)
     }
+
+    pub const fn has_text_chat(self) -> bool {
+        matches!(self, Self::Text | Self::Forum | Self::Voice | Self::Stage)
+    }
 }
 
 pub const GUILD_CHANNELS_MAX: usize = 500;
@@ -198,6 +202,14 @@ pub struct Channel {
     pub slowmode_secs: u32,
     #[serde(default)]
     pub user_limit: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub voice_status: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_temp_voice_generator: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temp_voice_owner_id: Option<UserId>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_announcement: bool,
 }
 
 impl Channel {
@@ -219,7 +231,15 @@ impl Channel {
             topic: String::new(),
             slowmode_secs: 0,
             user_limit: 0,
+            voice_status: String::new(),
+            is_temp_voice_generator: false,
+            temp_voice_owner_id: None,
+            is_announcement: false,
         }
+    }
+
+    pub fn is_temporary(&self) -> bool {
+        self.temp_voice_owner_id.is_some()
     }
 }
 
@@ -272,6 +292,10 @@ pub struct UpdateChannelRequest {
     pub slowmode_secs: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_temp_voice_generator: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_announcement: Option<bool>,
 }
 
 impl UpdateChannelRequest {
@@ -282,6 +306,17 @@ impl UpdateChannelRequest {
             && self.topic.is_none()
             && self.slowmode_secs.is_none()
             && self.user_limit.is_none()
+            && self.is_temp_voice_generator.is_none()
+            && self.is_announcement.is_none()
+    }
+
+    pub fn only_owner_fields(&self) -> bool {
+        self.position.is_none()
+            && self.parent_id.is_none()
+            && self.topic.is_none()
+            && self.slowmode_secs.is_none()
+            && self.is_temp_voice_generator.is_none()
+            && self.is_announcement.is_none()
     }
 }
 
@@ -415,6 +450,8 @@ pub struct Message {
     pub stickers: Vec<crate::chat::StickerItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forwarded: Option<Box<crate::chat::ForwardedMessage>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub crossposted: bool,
 }
 
 impl Message {
@@ -449,6 +486,7 @@ impl Message {
             app: None,
             stickers: Vec::new(),
             forwarded: None,
+            crossposted: false,
         }
     }
 }
@@ -695,6 +733,19 @@ mod tests {
         assert!(ChannelType::Forum.holds_messages() && ChannelType::Text.holds_messages());
         assert!(!ChannelType::Voice.holds_messages() && !ChannelType::Category.holds_messages());
         assert!(!ChannelType::Stage.holds_messages());
+        assert!(ChannelType::Voice.has_text_chat() && ChannelType::Stage.has_text_chat());
+        assert!(!ChannelType::Category.has_text_chat());
+        let plain = Channel::new(
+            ChannelId::from_u64(5),
+            GuildId::from_u64(1),
+            "vocal",
+            ChannelType::Voice,
+            None,
+            0,
+        );
+        let encoded = serde_json::to_value(&plain).expect("json");
+        assert!(encoded.get("voice_status").is_none() && encoded.get("is_announcement").is_none());
+        assert!(!plain.is_temporary());
         assert!(ChannelType::Stage.is_voice() && ChannelType::Voice.is_voice());
         assert!(!ChannelType::Text.is_voice() && !ChannelType::Forum.is_voice());
     }

@@ -96,14 +96,15 @@ pub fn event_gate(event: &str) -> EventGate {
         | "THREAD_CREATE"
         | "THREAD_UPDATE"
         | "FORUM_UPDATE"
-        | "FORUM_POST_UPDATE" => EventGate::Intent(Intents::GUILDS),
+        | "FORUM_POST_UPDATE"
+        | "GUILD_SCREENING_UPDATE" => EventGate::Intent(Intents::GUILDS),
         "GUILD_MEMBER_ADD"
         | "GUILD_MEMBER_UPDATE"
         | "GUILD_MEMBER_REMOVE"
         | "GUILD_MEMBER_PROFILE_UPDATE"
         | "GUILD_BAN_ADD"
         | "GUILD_BAN_REMOVE" => EventGate::Intent(Intents::GUILD_MEMBERS),
-        "VOICE_STATE_UPDATE" | "STAGE_STATE_UPDATE" => {
+        "VOICE_STATE_UPDATE" | "STAGE_STATE_UPDATE" | "VOICE_CHANNEL_STATUS_UPDATE" => {
             EventGate::Intent(Intents::GUILD_VOICE_STATES)
         }
         "MESSAGE_CREATE"
@@ -111,7 +112,8 @@ pub fn event_gate(event: &str) -> EventGate {
         | "MESSAGE_DELETE"
         | "MESSAGE_DELETE_BULK"
         | "TYPING_START"
-        | "POLL_VOTE_UPDATE" => EventGate::Intent(Intents::GUILD_MESSAGES),
+        | "POLL_VOTE_UPDATE"
+        | "MESSAGE_CROSSPOSTED" => EventGate::Intent(Intents::GUILD_MESSAGES),
         "REACTION_ADD" | "REACTION_REMOVE" | "MESSAGE_REACTION_REMOVE_ALL" => {
             EventGate::Intent(Intents::GUILD_REACTIONS)
         }
@@ -154,7 +156,9 @@ pub fn event_gate(event: &str) -> EventGate {
         | "GUILD_AUTOMATIONS_UPDATE"
         | "AFK_NOTICE"
         | "SYSTEM_CARD_UPDATE"
-        | "GIF_FAVORITES_UPDATE" => EventGate::Never,
+        | "GIF_FAVORITES_UPDATE"
+        | "MEMBER_SCREENING_UPDATE"
+        | "USER_GUILD_SETTINGS_UPDATE" => EventGate::Never,
         _ => EventGate::Unclassified,
     }
 }
@@ -550,6 +554,11 @@ mod tests {
             crate::chat::GUILD_STICKERS_UPDATE,
             crate::chat::MESSAGE_REACTION_REMOVE_ALL,
             crate::chat::GIF_FAVORITES_UPDATE,
+            crate::channel_tools::VOICE_CHANNEL_STATUS_UPDATE,
+            crate::channel_tools::USER_GUILD_SETTINGS_UPDATE,
+            crate::channel_tools::MESSAGE_CROSSPOSTED,
+            crate::screening::GUILD_SCREENING_UPDATE,
+            crate::screening::MEMBER_SCREENING_UPDATE,
         ] {
             assert_ne!(event_gate(constant), EventGate::Unclassified, "{constant}");
         }

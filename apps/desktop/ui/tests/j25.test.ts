@@ -488,7 +488,7 @@ test("the settings tree has every requested section, grouped like Discord", () =
   assert.deepEqual(guild.map((group) => group.entries.map((entry) => entry.id)), [
     ["overview", "roles", "emojis", "stickers", "soundboard"],
     ["safety", "audit", "bans", "reports"],
-    ["members", "invites"],
+    ["members", "invites", "rules"],
     ["integrations", "automations"],
     ["export"],
     ["profile"],

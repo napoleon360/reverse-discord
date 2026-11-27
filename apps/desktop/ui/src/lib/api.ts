@@ -327,6 +327,8 @@ export type ChannelPatch = {
   topic?: string;
   slowmode_secs?: number;
   user_limit?: number;
+  is_temp_voice_generator?: boolean;
+  is_announcement?: boolean;
 };
 
 export type ChannelPlacement = { id: Id; position: number; parent_id?: Id | null };
@@ -352,6 +354,10 @@ export type Channel = {
   slowmode_secs?: number;
   user_limit?: number;
   stage?: boolean;
+  voice_status?: string;
+  is_temp_voice_generator?: boolean;
+  temp_voice_owner_id?: Id;
+  is_announcement?: boolean;
 };
 
 export function shaped(channel: Channel): Channel {
@@ -383,6 +389,7 @@ export type Message = {
   app?: AppMessage;
   stickers?: StickerItem[];
   forwarded?: ForwardedMessage;
+  crossposted?: boolean;
 };
 
 export type SendOptions = { silent?: boolean; ttlSecs?: number | null; ping?: boolean };

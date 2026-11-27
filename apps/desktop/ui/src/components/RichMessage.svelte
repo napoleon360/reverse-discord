@@ -84,6 +84,7 @@
     expiresAt?: number | null;
     reminderAt?: number | null;
     onremind?: () => void;
+    onpublish?: () => void;
     badge?: string | null;
     official?: boolean;
     extra?: Snippet;
@@ -167,6 +168,7 @@
     expiresAt = null,
     reminderAt = null,
     onremind,
+    onpublish,
     badge = null,
     official = false,
     extra,
@@ -221,6 +223,7 @@
       canDelete ||
       onsave !== undefined ||
       onremind !== undefined ||
+      onpublish !== undefined ||
       (canReport && onreport !== undefined) ||
       (canSelect && onselectstart !== undefined),
   );
@@ -801,6 +804,7 @@
         onedit={startEdit}
         ondelete={() => ondelete?.()}
         onreport={onreport}
+        {onpublish}
       />
     {/await}
   {/if}

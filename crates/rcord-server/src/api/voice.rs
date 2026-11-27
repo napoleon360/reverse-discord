@@ -1,7 +1,7 @@
 use super::audit::Audit;
 use super::dms;
 use super::guilds::require_member;
-use super::moderation::require_not_timed_out;
+use super::moderation::require_participation;
 use super::roles::require_channel_permission;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
@@ -20,7 +20,7 @@ use rcord_db::repos::{channels, guilds, roles, voice};
 use rcord_proto::gateway::{VoiceStateEvent, PRIORITY_SPEAKER_REFUSED};
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::moderation::AuditActionType;
-use rcord_proto::rest::ChannelType;
+use rcord_proto::rest::{Channel, ChannelType};
 use rcord_proto::voice::{
     SfuCommand, SfuOfferRequest, SfuOfferResponse, SfuProbeToken, SfuPublication, SfuReply,
     TrackKind, VoiceJoinRequest, VoiceMode, VoiceModeration, VoiceServerUpdate, VoiceStreamRequest,
@@ -48,31 +48,41 @@ pub async fn join(
     user: AuthUser,
     Json(body): Json<VoiceJoinRequest>,
 ) -> AppResult<Json<VoiceServerUpdate>> {
-    let target = body.target().ok_or_else(|| {
+    let mut target = body.target().ok_or_else(|| {
         AppError::BadRequest("name guild_id and channel_id, or dm_id alone".into())
     })?;
     let mut capacity: Option<usize> = None;
     let mut stage_moderator: Option<bool> = None;
+    let mut spawned: Option<Channel> = None;
     let seat = match target {
         VoiceTarget::Guild {
             guild_id,
             channel_id,
         } => {
-            let channel = channels::get(&state.db.pool, channel_id)
+            let mut channel = channels::get(&state.db.pool, channel_id)
                 .await?
                 .filter(|channel| channel.guild_id == guild_id)
                 .ok_or(AppError::NotFound)?;
-            let granted =
+            let mut granted =
                 require_channel_permission(&state, &channel, user.id, Permissions::CONNECT).await?;
             if !channel.kind.is_voice() {
                 return Err(AppError::BadRequest(
                     "channel_id must reference a voice channel".into(),
                 ));
             }
+            require_participation(&state, guild_id, user.id).await?;
+            if channel.is_temp_voice_generator && channel.kind == ChannelType::Voice {
+                let created =
+                    super::voice_channels::spawn_temporary(&state, &channel, user.id).await?;
+                granted =
+                    require_channel_permission(&state, &created, user.id, Permissions::CONNECT)
+                        .await?;
+                channel = created.clone();
+                spawned = Some(created);
+            }
             if channel.kind == ChannelType::Stage {
                 stage_moderator = Some(super::stage::moderates_stage(granted));
             }
-            require_not_timed_out(&state, guild_id, user.id).await?;
             if channel.user_limit > 0 && !granted.grants(Permissions::MOVE_MEMBERS) {
                 capacity = usize::try_from(channel.user_limit).ok();
             }
@@ -80,8 +90,18 @@ pub async fn join(
         }
         VoiceTarget::Dm(dm_id) => Some(dms::call_seat(&state, dm_id, user.id).await?),
     };
-    state.throttle(&format!("voice:{}", user.id), JOIN_LIMIT, JOIN_WINDOW)?;
+    if let Some(created) = &spawned {
+        target = VoiceTarget::Guild {
+            guild_id: created.guild_id,
+            channel_id: created.id,
+        };
+    }
+    if let Err(error) = state.throttle(&format!("voice:{}", user.id), JOIN_LIMIT, JOIN_WINDOW) {
+        discard_spawned(&state, spawned.as_ref()).await;
+        return Err(error);
+    }
     if capacity.is_some_and(|limit| state.voice.is_full(user.id, target.channel_id(), limit)) {
+        discard_spawned(&state, spawned.as_ref()).await;
         return Err(AppError::VoiceChannelFull);
     }
     metrics::voice_join_total();
@@ -115,19 +135,26 @@ pub async fn join(
         None => None,
     };
     let moderation = match target.guild_id() {
-        Some(guild_id) => voice::moderation(&state.db.pool, guild_id, user.id)
-            .await?
-            .unwrap_or_default(),
+        Some(guild_id) => match voice::moderation(&state.db.pool, guild_id, user.id).await {
+            Ok(found) => found.unwrap_or_default(),
+            Err(error) => {
+                discard_spawned(&state, spawned.as_ref()).await;
+                return Err(error.into());
+            }
+        },
         None => Moderation::default(),
     };
     let admission = voice_state::Admission {
         moderation,
         stage_role,
     };
-    let joined = state
+    let Some(joined) = state
         .voice
         .join(user.id, target, admission, preferred, seat, capacity)
-        .ok_or(AppError::VoiceChannelFull)?;
+    else {
+        discard_spawned(&state, spawned.as_ref()).await;
+        return Err(AppError::VoiceChannelFull);
+    };
     if let Some(previous) = joined.previous {
         voice_state::moved(&state, user.id, &previous, target);
     }
@@ -165,6 +192,37 @@ pub async fn join(
         participants,
         ice_servers: state.config.stun_servers.clone(),
     }))
+}
+
+async fn hosts_room(
+    state: &AppState,
+    guild_owner: UserId,
+    guild_id: GuildId,
+    channel_id: ChannelId,
+    actor: UserId,
+    target: UserId,
+) -> AppResult<bool> {
+    if actor == target || target == guild_owner {
+        return Ok(false);
+    }
+    let owned = channels::get(&state.db.pool, channel_id)
+        .await?
+        .is_some_and(|channel| channel.temp_voice_owner_id == Some(actor));
+    if !owned {
+        return Ok(false);
+    }
+    let manager = rcord_db::repos::guilds::member_permissions(&state.db.pool, guild_id, target)
+        .await?
+        .grants(Permissions::MANAGE_CHANNELS);
+    Ok(!manager)
+}
+
+async fn discard_spawned(state: &AppState, spawned: Option<&Channel>) {
+    if let Some(channel) = spawned {
+        if let Err(error) = super::voice_channels::remove_temporary(state, channel).await {
+            tracing::warn!(%error, channel_id = %channel.id, "an unused temporary voice channel could not be removed");
+        }
+    }
 }
 
 async fn require_priority(
@@ -634,7 +692,21 @@ pub async fn moderate(
     if !granted.grants(required) {
         return Err(AppError::Forbidden);
     }
-    if actor.id != target {
+    let hosting = match current {
+        Some(seat) if disconnect && body.server_mute.is_none() && body.server_deaf.is_none() => {
+            hosts_room(
+                &state,
+                guild.owner_id,
+                guild_id,
+                seat.channel_id,
+                actor.id,
+                target,
+            )
+            .await?
+        }
+        _ => false,
+    };
+    if actor.id != target && !hosting {
         let mover = standing(&state, guild.owner_id, guild_id, actor.id).await?;
         let moved = standing(&state, guild.owner_id, guild_id, target).await?;
         if moved.owner || (!mover.owner && mover.top_position <= moved.top_position) {

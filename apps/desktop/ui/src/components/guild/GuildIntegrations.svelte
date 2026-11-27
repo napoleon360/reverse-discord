@@ -229,6 +229,9 @@
     {#await import("./FeedIntegrations.svelte") then feeds}
       <feeds.default {guildId} />
     {/await}
+    {#await import("./FollowedChannels.svelte") then followed}
+      <followed.default {guildId} />
+    {/await}
   </div>
 
 <style>

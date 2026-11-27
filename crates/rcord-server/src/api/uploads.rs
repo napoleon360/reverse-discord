@@ -1,5 +1,5 @@
 use super::messages::channel_message;
-use super::moderation::require_not_timed_out;
+use super::moderation::require_participation;
 use super::roles::channel_access;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
@@ -280,7 +280,7 @@ async fn authorize(state: &AppState, user_id: UserId, target: Target) -> AppResu
         Target::Channel(channel_id) => {
             let access = channel_access(state, channel_id.as_u64(), user_id).await?;
             access.require(Permissions::ATTACH_FILES)?;
-            require_not_timed_out(state, access.channel.guild_id, user_id).await
+            require_participation(state, access.channel.guild_id, user_id).await
         }
         Target::Dm(dm_id) => {
             let channel = super::dms::writable_channel(state, dm_id.as_u64(), user_id).await?;

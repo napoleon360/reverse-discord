@@ -47,6 +47,7 @@ export type AppMessage = {
   webhook_id?: Id;
   automation_id?: Id;
   feed_id?: Id;
+  follow_id?: Id;
   author_name?: string;
   author_avatar_url?: string;
   embeds?: RichEmbed[];

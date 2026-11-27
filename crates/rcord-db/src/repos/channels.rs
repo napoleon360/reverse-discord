@@ -3,14 +3,30 @@ use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::rest::{Channel, ChannelType};
 use sqlx::{Executor, Sqlite, SqlitePool};
 
-type ChannelRow = (i64, i64, String, String, Option<i64>, i32, String, i64, i64);
+type ChannelRow = (
+    i64,
+    i64,
+    String,
+    String,
+    Option<i64>,
+    i32,
+    String,
+    i64,
+    i64,
+    String,
+    i64,
+    Option<i64>,
+    i64,
+);
 
 const CHANNEL_COLUMNS: &str = "id, guild_id, name,
      CASE WHEN EXISTS (SELECT 1 FROM forum_channels f WHERE f.channel_id = channels.id)
           THEN 'forum'
           WHEN EXISTS (SELECT 1 FROM stage_channels s WHERE s.channel_id = channels.id)
           THEN 'stage' ELSE kind END,
-     parent_id, position, topic, slowmode_secs, user_limit";
+     parent_id, position, topic, slowmode_secs, user_limit, voice_status, is_temp_voice_generator,
+     (SELECT t.owner_id FROM temp_voice_channels t WHERE t.channel_id = channels.id),
+     is_announcement";
 
 fn stored_kind(kind: ChannelType) -> &'static str {
     match kind {
@@ -32,8 +48,9 @@ where
 {
     sqlx::query(
         "INSERT INTO channels
-             (id, guild_id, name, kind, parent_id, position, topic, slowmode_secs, user_limit)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (id, guild_id, name, kind, parent_id, position, topic, slowmode_secs, user_limit,
+              voice_status, is_temp_voice_generator, is_announcement)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(ch.id.as_u64() as i64)
     .bind(ch.guild_id.as_u64() as i64)
@@ -44,6 +61,9 @@ where
     .bind(&ch.topic)
     .bind(i64::from(ch.slowmode_secs))
     .bind(i64::from(ch.user_limit))
+    .bind(&ch.voice_status)
+    .bind(i64::from(ch.is_temp_voice_generator))
+    .bind(i64::from(ch.is_announcement))
     .execute(executor)
     .await?;
     Ok(())
@@ -145,7 +165,8 @@ pub async fn next_position(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result
 pub async fn update(pool: &SqlitePool, ch: &Channel) -> sqlx::Result<bool> {
     let updated = sqlx::query(
         "UPDATE channels
-         SET name = ?, parent_id = ?, position = ?, topic = ?, slowmode_secs = ?, user_limit = ?
+         SET name = ?, parent_id = ?, position = ?, topic = ?, slowmode_secs = ?, user_limit = ?,
+             is_temp_voice_generator = ?, is_announcement = ?
          WHERE id = ? AND guild_id = ?",
     )
     .bind(&ch.name)
@@ -154,6 +175,8 @@ pub async fn update(pool: &SqlitePool, ch: &Channel) -> sqlx::Result<bool> {
     .bind(&ch.topic)
     .bind(i64::from(ch.slowmode_secs))
     .bind(i64::from(ch.user_limit))
+    .bind(i64::from(ch.is_temp_voice_generator))
+    .bind(i64::from(ch.is_announcement))
     .bind(ch.id.as_u64() as i64)
     .bind(ch.guild_id.as_u64() as i64)
     .execute(pool)
@@ -287,8 +310,38 @@ pub async fn purge_slowmode(pool: &SqlitePool, sent_before_ms: i64) -> sqlx::Res
     Ok(purged.rows_affected())
 }
 
+pub async fn set_voice_status(
+    pool: &SqlitePool,
+    channel_id: ChannelId,
+    status: &str,
+) -> sqlx::Result<bool> {
+    let updated = sqlx::query(
+        "UPDATE channels SET voice_status = ? WHERE id = ? AND kind = 'voice' AND voice_status <> ?",
+    )
+    .bind(status)
+    .bind(channel_id.as_u64() as i64)
+    .bind(status)
+    .execute(pool)
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
 fn map_channel(row: ChannelRow) -> Option<Channel> {
-    let (id, guild_id, name, kind, parent_id, position, topic, slowmode_secs, user_limit) = row;
+    let (
+        id,
+        guild_id,
+        name,
+        kind,
+        parent_id,
+        position,
+        topic,
+        slowmode_secs,
+        user_limit,
+        voice_status,
+        generator,
+        temp_owner,
+        announcement,
+    ) = row;
     Some(Channel {
         id: ChannelId::from_u64(id as u64),
         guild_id: GuildId::from_u64(guild_id as u64),
@@ -299,6 +352,10 @@ fn map_channel(row: ChannelRow) -> Option<Channel> {
         topic,
         slowmode_secs: u32::try_from(slowmode_secs).unwrap_or(0),
         user_limit: u32::try_from(user_limit).unwrap_or(0),
+        voice_status,
+        is_temp_voice_generator: generator != 0,
+        temp_voice_owner_id: temp_owner.map(|owner| UserId::from_u64(owner as u64)),
+        is_announcement: announcement != 0,
     })
 }
 
@@ -316,6 +373,10 @@ mod tests {
             3,
             "Annonces".to_string(),
             30,
+            0,
+            String::new(),
+            0,
+            None,
             0,
         )
     }

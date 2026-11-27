@@ -1,6 +1,6 @@
 use super::audit::Audit;
 use super::guilds::{require_member, require_permission};
-use super::moderation::require_not_timed_out;
+use super::moderation::require_participation;
 use super::profile_media::serve_public;
 use super::uploads::{invalid_multipart, io_failure};
 use crate::auth::AuthUser;
@@ -198,7 +198,7 @@ pub async fn upload(
 ) -> AppResult<(StatusCode, Json<Sticker>)> {
     let guild_id = GuildId::from_u64(guild_id);
     require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
-    require_not_timed_out(&state, guild_id, user.id).await?;
+    require_participation(&state, guild_id, user.id).await?;
     throttle_changes(&state, user.id)?;
     let submission = read_submission(&mut multipart).await?;
     let name = clean_sticker_name(submission.name.as_deref().unwrap_or("")).ok_or_else(bad_name)?;
@@ -260,7 +260,7 @@ pub async fn edit(
 ) -> AppResult<Json<Sticker>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
-    require_not_timed_out(&state, guild_id, user.id).await?;
+    require_participation(&state, guild_id, user.id).await?;
     let name = body
         .name
         .as_deref()

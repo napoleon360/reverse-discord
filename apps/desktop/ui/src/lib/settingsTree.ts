@@ -398,6 +398,7 @@ export type GuildSection =
   | "reports"
   | "members"
   | "invites"
+  | "rules"
   | "integrations"
   | "automations"
   | "export"
@@ -443,14 +444,15 @@ export function guildGroups(guildName: string, grants: GuildGrants): GuildNavGro
   if (grants.manage) {
     integrations.push({ id: "automations", label: "Automatisations", icon: "refresh" });
   }
+  const access: GuildNavEntry[] = [
+    { id: "members", label: "Membres", icon: "users" },
+    { id: "invites", label: "Invitations", icon: "user-plus" },
+  ];
+  if (grants.manage) {
+    access.push({ id: "rules", label: "Règlement", icon: "shield-check" });
+  }
   groups.push(
-    {
-      title: "Membres & Accès",
-      entries: [
-        { id: "members", label: "Membres", icon: "users" },
-        { id: "invites", label: "Invitations", icon: "user-plus" },
-      ],
-    },
+    { title: "Membres & Accès", entries: access },
     { title: "Intégrations", entries: integrations },
     { title: "Outils", entries: [{ id: "export", label: "Export d'archives", icon: "download" }] },
     { title: "Vous", entries: [{ id: "profile", label: "Mon profil de serveur", icon: "user" }] },

@@ -1,6 +1,6 @@
 use super::audit::Audit;
 use super::guilds::{require_member, require_permission, validated_name};
-use super::roles::{managed_channel, throttle_changes};
+use super::roles::{managed_or_owned, throttle_changes};
 use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
@@ -10,6 +10,7 @@ use crate::storage::local_fs;
 use axum::extract::{Path, State};
 use axum::Json;
 use rcord_db::repos::{channels, roles};
+use rcord_proto::channel_tools::TEMP_OWNER_FIELDS;
 use rcord_proto::gateway::{
     ChannelDeleteEvent, ChannelPermissionsSyncEvent, CHANNEL_DELETE, CHANNEL_PERMISSIONS_SYNC,
     CHANNEL_UPDATE,
@@ -21,7 +22,7 @@ use rcord_proto::rest::{
     CHANNEL_POSITION_MAX, CHANNEL_REORDER_MAX, CHANNEL_SLOWMODE_MAX_SECS, CHANNEL_TOPIC_MAX_CHARS,
     CHANNEL_USER_LIMIT_MAX,
 };
-use rcord_proto::Permissions;
+use rcord_proto::{Permissions, ProtoError};
 
 fn validated_position(position: i32) -> AppResult<i32> {
     if (0..=CHANNEL_POSITION_MAX).contains(&position) {
@@ -101,6 +102,24 @@ fn validated_user_limit(kind: ChannelType, limit: u32) -> AppResult<u32> {
     Ok(limit)
 }
 
+fn validated_generator(current: &Channel, wanted: bool) -> AppResult<bool> {
+    if wanted && (current.kind != ChannelType::Voice || current.is_temporary()) {
+        return Err(AppError::BadRequest(
+            "only a permanent voice channel can create temporary ones".into(),
+        ));
+    }
+    Ok(wanted)
+}
+
+fn validated_announcement(kind: ChannelType, wanted: bool) -> AppResult<bool> {
+    if wanted && kind != ChannelType::Text {
+        return Err(AppError::BadRequest(
+            "only text channels can be announcement channels".into(),
+        ));
+    }
+    Ok(wanted)
+}
+
 fn merged_channel(
     current: &Channel,
     siblings: &[Channel],
@@ -108,7 +127,7 @@ fn merged_channel(
 ) -> AppResult<Channel> {
     if patch.is_empty() {
         return Err(AppError::BadRequest(
-            "name, position, parent_id, topic, slowmode_secs or user_limit is required".into(),
+            "name, position, parent_id, topic, slowmode_secs, user_limit, is_temp_voice_generator or is_announcement is required".into(),
         ));
     }
     let name = match patch.name {
@@ -135,6 +154,14 @@ fn merged_channel(
         Some(limit) => validated_user_limit(current.kind, limit)?,
         None => current.user_limit,
     };
+    let is_temp_voice_generator = match patch.is_temp_voice_generator {
+        Some(wanted) => validated_generator(current, wanted)?,
+        None => current.is_temp_voice_generator,
+    };
+    let is_announcement = match patch.is_announcement {
+        Some(wanted) => validated_announcement(current.kind, wanted)?,
+        None => current.is_announcement,
+    };
     Ok(Channel {
         name,
         position,
@@ -142,6 +169,8 @@ fn merged_channel(
         topic,
         slowmode_secs,
         user_limit,
+        is_temp_voice_generator,
+        is_announcement,
         ..current.clone()
     })
 }
@@ -182,9 +211,14 @@ fn planned_layout(current: &[Channel], placements: &[ChannelPlacement]) -> AppRe
     Ok(moved)
 }
 
-fn without_topic(channel: &Channel) -> Channel {
+fn has_private_fields(channel: &Channel) -> bool {
+    !channel.topic.is_empty() || !channel.voice_status.is_empty()
+}
+
+fn public_view(channel: &Channel) -> Channel {
     Channel {
         topic: String::new(),
+        voice_status: String::new(),
         ..channel.clone()
     }
 }
@@ -193,9 +227,9 @@ fn announce_update(state: &AppState, channel: &Channel) {
     let _ = state.events.send(GatewayEvent::guild(
         channel.guild_id,
         CHANNEL_UPDATE,
-        GatewayEvent::payload(&without_topic(channel)),
+        GatewayEvent::payload(&public_view(channel)),
     ));
-    if !channel.topic.is_empty() {
+    if has_private_fields(channel) {
         let _ = state.events.send(GatewayEvent::channel(
             channel.guild_id,
             channel.id,
@@ -222,7 +256,7 @@ pub(crate) async fn visible_to(
     user_id: UserId,
     listed: Vec<Channel>,
 ) -> AppResult<Vec<Channel>> {
-    if listed.iter().all(|channel| channel.topic.is_empty()) {
+    if !listed.iter().any(has_private_fields) {
         return Ok(listed);
     }
     let visible = roles::visible_channel_ids(&state.db.pool, guild_id, user_id)
@@ -234,7 +268,7 @@ pub(crate) async fn visible_to(
             if visible.contains(&channel.id) {
                 channel
             } else {
-                without_topic(&channel)
+                public_view(&channel)
             }
         })
         .collect())
@@ -299,7 +333,10 @@ pub async fn update(
     Path(channel_id): Path<u64>,
     Json(body): Json<UpdateChannelRequest>,
 ) -> AppResult<Json<Channel>> {
-    let current = managed_channel(&state, channel_id, user.id).await?;
+    let (current, owner_only) = managed_or_owned(&state, channel_id, user.id).await?;
+    if owner_only && !body.only_owner_fields() {
+        return Err(AppError::Refused(ProtoError::new(40003, TEMP_OWNER_FIELDS)));
+    }
     let siblings = channels::list_guild(&state.db.pool, current.guild_id).await?;
     let next = merged_channel(&current, &siblings, body)?;
     if next == current {
@@ -307,6 +344,9 @@ pub async fn update(
     }
     if !channels::update(&state.db.pool, &next).await? {
         return Err(AppError::NotFound);
+    }
+    if current.is_announcement && !next.is_announcement {
+        super::announcements::forget_source(&state, next.id).await?;
     }
     announce_update(&state, &next);
     if next.parent_id != current.parent_id {
@@ -356,7 +396,7 @@ pub async fn remove(
     user: AuthUser,
     Path(channel_id): Path<u64>,
 ) -> AppResult<&'static str> {
-    let channel = managed_channel(&state, channel_id, user.id).await?;
+    let (channel, _) = managed_or_owned(&state, channel_id, user.id).await?;
     let stored = channels::delete(&state.db.pool, channel.id)
         .await?
         .ok_or(AppError::NotFound)?;
@@ -404,6 +444,10 @@ mod tests {
             topic: String::new(),
             slowmode_secs: 0,
             user_limit: 0,
+            voice_status: String::new(),
+            is_temp_voice_generator: false,
+            temp_voice_owner_id: None,
+            is_announcement: false,
         }
     }
 
@@ -644,11 +688,63 @@ mod tests {
                     ..UpdateChannelRequest::default()
                 },
             ),
+            (
+                general,
+                UpdateChannelRequest {
+                    is_temp_voice_generator: Some(true),
+                    ..UpdateChannelRequest::default()
+                },
+            ),
+            (
+                lobby,
+                UpdateChannelRequest {
+                    is_announcement: Some(true),
+                    ..UpdateChannelRequest::default()
+                },
+            ),
         ] {
             assert!(bad_request(merged_channel(target, &listed, invalid)));
         }
-        assert_eq!(without_topic(&described).topic, "");
-        assert_eq!(without_topic(&described).slowmode_secs, 30);
+        let generator = merged_channel(
+            lobby,
+            &listed,
+            UpdateChannelRequest {
+                is_temp_voice_generator: Some(true),
+                ..UpdateChannelRequest::default()
+            },
+        )
+        .expect("generator");
+        assert!(generator.is_temp_voice_generator);
+        let temporary = Channel {
+            temp_voice_owner_id: Some(UserId::from_u64(9)),
+            ..lobby.clone()
+        };
+        assert!(bad_request(merged_channel(
+            &temporary,
+            &listed,
+            UpdateChannelRequest {
+                is_temp_voice_generator: Some(true),
+                ..UpdateChannelRequest::default()
+            },
+        )));
+        let announcement = merged_channel(
+            general,
+            &listed,
+            UpdateChannelRequest {
+                is_announcement: Some(true),
+                ..UpdateChannelRequest::default()
+            },
+        )
+        .expect("announcement");
+        assert!(announcement.is_announcement);
+        let statused = Channel {
+            voice_status: "En ranked".into(),
+            ..described.clone()
+        };
+        assert!(has_private_fields(&statused));
+        assert_eq!(public_view(&statused).voice_status, "");
+        assert_eq!(public_view(&described).topic, "");
+        assert_eq!(public_view(&described).slowmode_secs, 30);
     }
 
     #[test]

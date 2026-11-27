@@ -13,6 +13,7 @@
   import { app, editChannel } from "../lib/store";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
+  import RcordSwitch from "./RcordSwitch.svelte";
 
   type Props = { channelId: Id; onclose: () => void };
 
@@ -25,9 +26,12 @@
   let topic = $state(initial?.topic ?? "");
   let slowmode = $state(initial?.slowmode_secs ?? 0);
   let userLimit = $state(initial?.user_limit ?? 0);
+  let generator = $state(initial?.is_temp_voice_generator === true);
+  let announcement = $state(initial?.is_announcement === true);
   let busy = $state(false);
 
   const kind = $derived(channel?.kind ?? "text");
+  const temporary = $derived(channel?.temp_voice_owner_id !== undefined || channel?.stage === true);
   const title = $derived(
     kind === "category" ? "Modifier la catégorie" : kind === "voice" ? "Modifier le salon vocal" : "Modifier le salon",
   );
@@ -70,11 +74,17 @@
       if (seconds !== (channel.slowmode_secs ?? 0)) {
         patch.slowmode_secs = seconds;
       }
+      if (announcement !== (channel.is_announcement === true)) {
+        patch.is_announcement = announcement;
+      }
     }
     if (kind === "voice") {
       const limit = boundedSetting(userLimit, USER_LIMIT_MAX);
       if (limit !== (channel.user_limit ?? 0)) {
         patch.user_limit = limit;
+      }
+      if (temporary === false && generator !== (channel.is_temp_voice_generator === true)) {
+        patch.is_temp_voice_generator = generator;
       }
     }
     if (Object.keys(patch).length === 0) {
@@ -157,6 +167,12 @@
           Délai minimal entre deux messages d'un même membre. Les membres qui peuvent gérer les
           salons ou les messages n'y sont pas soumis.
         </p>
+        <RcordSwitch
+          bind:checked={announcement}
+          label="Salon d'annonces"
+          hint="Les autres serveurs peuvent suivre ce salon ; chaque message publié y est relayé."
+          testid="channel-edit-announcement"
+        />
       {/if}
       {#if kind === "voice"}
         <label class="entry">
@@ -179,6 +195,14 @@
           À 0, le salon n'a pas de limite. Les membres qui peuvent déplacer des membres entrent même
           dans un salon plein.
         </p>
+        {#if !temporary}
+          <RcordSwitch
+            bind:checked={generator}
+            label="Rejoindre pour créer"
+            hint="Chaque membre qui entre ici reçoit son propre salon vocal temporaire, supprimé quand il se vide."
+            testid="channel-edit-generator"
+          />
+        {/if}
       {/if}
     </div>
     <footer class="ui-dialog-foot">

@@ -1,6 +1,6 @@
 use super::emojis::{stored_reaction, usable_reaction};
 use super::messages::{channel_message, hydrate};
-use super::moderation::require_not_timed_out;
+use super::moderation::require_participation;
 use super::roles::channel_access;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
@@ -125,7 +125,7 @@ pub async fn add(
     throttle_reactions(&state, user.id)?;
     let access = channel_access(&state, channel_id, user.id).await?;
     access.require(Permissions::ADD_REACTIONS)?;
-    require_not_timed_out(&state, access.channel.guild_id, user.id).await?;
+    require_participation(&state, access.channel.guild_id, user.id).await?;
     let message = channel_message(&state, &access.channel, message_id).await?;
     let emoji = usable_reaction(&state, user.id, &emoji).await?;
     match reactions::add(&state.db.pool, Board::Channel, message.id, user.id, &emoji).await? {
@@ -249,7 +249,7 @@ pub async fn clear(
 ) -> AppResult<Json<Vec<ReactionSummary>>> {
     let access = channel_access(&state, channel_id, user.id).await?;
     access.require(Permissions::MANAGE_MESSAGES)?;
-    require_not_timed_out(&state, access.channel.guild_id, user.id).await?;
+    require_participation(&state, access.channel.guild_id, user.id).await?;
     throttle_reactions(&state, user.id)?;
     let message = channel_message(&state, &access.channel, message_id).await?;
     let removed =

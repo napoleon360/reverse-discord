@@ -130,7 +130,13 @@ export async function joinVoiceChannel(channelId: Id): Promise<JoinOutcome> {
     return "busy";
   }
   const state = get(app);
-  if (state.voice.connected && state.voice.channelId === channelId) {
+  const generator = state.channels.find((entry) => entry.id === channelId)?.is_temp_voice_generator === true;
+  const hosted =
+    generator &&
+    state.channels.some(
+      (entry) => entry.id === state.voice.channelId && entry.temp_voice_owner_id === state.user?.id,
+    );
+  if (state.voice.connected && (state.voice.channelId === channelId || hosted)) {
     toggleStage();
     return "toggled";
   }
