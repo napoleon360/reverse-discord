@@ -641,7 +641,13 @@
   }
 
   function windowDropAllowed(event: DragEvent): boolean {
-    return dropTarget && attachable && carriesFiles(event) && document.querySelector('[aria-modal="true"]') === null;
+    return (
+      dropTarget &&
+      !event.defaultPrevented &&
+      attachable &&
+      carriesFiles(event) &&
+      document.querySelector('[aria-modal="true"]') === null
+    );
   }
 
   function onWindowDragEnter(event: DragEvent): void {

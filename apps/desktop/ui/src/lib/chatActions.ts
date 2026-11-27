@@ -60,6 +60,7 @@ export const gifFavorites = writable<GifFavorite[] | null>(null);
 const used: Record<string, number> = {};
 let ranked: string[] = [];
 let quickLoaded: Promise<void> | null = null;
+let favoritesLoading: Promise<GifFavorite[]> | null = null;
 
 function placePath(place: ChatPlace): string {
   return "channelId" in place ? `/channels/${api.idSegment(place.channelId)}` : `/dms/${api.idSegment(place.dmId)}`;
@@ -281,10 +282,17 @@ export async function loadFavorites(): Promise<GifFavorite[]> {
   if (known !== null) {
     return known;
   }
-  const listed = await api.request<GifFavorite[]>("GET", "/users/@me/gif-favorites");
-  const favorites = Array.isArray(listed) ? listed : [];
-  gifFavorites.set(favorites);
-  return favorites;
+  favoritesLoading ??= api
+    .request<GifFavorite[]>("GET", "/users/@me/gif-favorites")
+    .then((listed) => {
+      const favorites = Array.isArray(listed) ? listed : [];
+      gifFavorites.set(favorites);
+      return favorites;
+    })
+    .finally(() => {
+      favoritesLoading = null;
+    });
+  return favoritesLoading;
 }
 
 export function favoriteKey(attachmentId: Id | null, media: string | null, favorites: readonly GifFavorite[]): string | null {

@@ -54,12 +54,6 @@
     }
   }
 
-  $effect(() => {
-    if (name !== null) {
-      void computeWave();
-    }
-  });
-
   function cycleRate(): void {
     rate = nextRate(rate);
     if (audio !== undefined) {
@@ -83,6 +77,9 @@
     if (playing) {
       audio.pause();
       return;
+    }
+    if (name !== null) {
+      void computeWave();
     }
     try {
       audio.playbackRate = rate;
@@ -146,7 +143,18 @@
   });
 </script>
 
-<div class="voice-note" class:named={name !== null} data-testid="voice-note">
+<div
+  class="voice-note"
+  class:named={name !== null}
+  data-testid="voice-note"
+  role="group"
+  aria-label={name ?? "Message vocal"}
+  onpointerenter={() => {
+    if (name !== null) {
+      void computeWave();
+    }
+  }}
+>
   {#if name !== null}
     <span class="title" data-testid="audio-name">{name}</span>
   {/if}

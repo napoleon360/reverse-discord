@@ -22,6 +22,9 @@ use std::time::Duration;
 const FORWARD_LIMIT: u32 = 10;
 const FORWARD_WINDOW: Duration = Duration::from_secs(60);
 const SAVED_NOTES_NAME: &str = "Messages enregistrés";
+const EPHEMERAL_SOURCE: &str = "disappearing messages cannot be forwarded";
+const TARGETS_LIMIT: u32 = 20;
+const TARGETS_WINDOW: Duration = Duration::from_secs(60);
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -107,6 +110,11 @@ async fn deliver(
     body: ForwardRequest,
     snapshot: ForwardedMessage,
 ) -> AppResult<Json<ForwardResult>> {
+    if body.attachment_ids.len() > snapshot.attachment_count as usize {
+        return Err(AppError::BadRequest(
+            "a forward copies at most the files of its source".into(),
+        ));
+    }
     if body.attachment_ids.len() > FORWARD_FILES_MAX {
         return Err(AppError::BadRequest(format!(
             "a forward copies at most {FORWARD_FILES_MAX} files"
@@ -170,6 +178,9 @@ pub async fn from_channel(
     throttle(&state, user.id)?;
     let access = channel_access(&state, channel_id, user.id).await?;
     let source = channel_message(&state, &access.channel, message_id).await?;
+    if source.expires_at.is_some() {
+        return Err(AppError::BadRequest(EPHEMERAL_SOURCE.into()));
+    }
     let mut listed = vec![source];
     hydrate(&state, &mut listed, user.id).await?;
     let snapshot = channel_snapshot(&state, access.channel.guild_id, &listed[0]).await?;
@@ -190,6 +201,9 @@ pub async fn from_dm(
     let source = dm_message(&state, &channel, message_id).await?;
     if source.encrypted.is_some() {
         return Err(sealed());
+    }
+    if source.expires_at.is_some() {
+        return Err(AppError::BadRequest(EPHEMERAL_SOURCE.into()));
     }
     let mut listed = vec![source];
     super::dms::hydrate(&state, &mut listed, user.id).await?;
@@ -230,6 +244,11 @@ pub async fn targets(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> AppResult<Json<Vec<ForwardTarget>>> {
+    state.throttle(
+        &format!("forward-targets:{}", user.id),
+        TARGETS_LIMIT,
+        TARGETS_WINDOW,
+    )?;
     let pool = &state.db.pool;
     let mut listed: Vec<ForwardTarget> = Vec::new();
     for channel in dms::list_for_user(pool, user.id).await? {

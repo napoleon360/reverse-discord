@@ -179,6 +179,7 @@
   }: Props = $props();
 
   let hovering = $state(false);
+  let focused = $state(false);
 
   let editing = $state(false);
   let returnFocus: HTMLElement | null = null;
@@ -435,7 +436,7 @@
   function focusLeft(event: FocusEvent): void {
     const article = event.currentTarget as HTMLElement;
     if (!(event.relatedTarget instanceof Node) || !article.contains(event.relatedTarget)) {
-      hovering = false;
+      focused = false;
     }
   }
 
@@ -458,7 +459,7 @@
         title={node.masked === true ? node.url : undefined}
         onclick={(event) => followLink(event, node.url, node.masked === true ? node.text : null)}
         onauxclick={(event) => {
-          if (node.masked === true) {
+          if (node.masked === true && event.button === 1) {
             followLink(event, node.url, node.text);
           }
         }}>{node.text}</a
@@ -540,7 +541,7 @@
   class:selected={selecting && selected}
   id={`message-${id}`}
   onmouseenter={() => (hovering = true)}
-  onfocusin={() => (hovering = true)}
+  onfocusin={() => (focused = true)}
   onfocusout={focusLeft}
   onmouseleave={() => {
     hovering = false;
@@ -777,7 +778,7 @@
     </div>
   </div>
 
-  {#if hasToolbar && !editing && !selecting && hovering}
+  {#if hasToolbar && !editing && !selecting && (hovering || focused)}
     {#await import("./MessageToolbar.svelte") then loaded}
       <loaded.default
         {canReact}

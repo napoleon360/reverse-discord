@@ -758,6 +758,33 @@ async fn forwards_reach_channels_and_dms_but_never_leave_or_enter_a_secret_conve
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{both}");
+    let (status, padded) = server
+        .post(
+            &format!("/channels/{}/messages/{source_id}/forward", room.general),
+            &bob,
+            json!({ "channel_id": other.to_string(), "attachment_ids": ["123456"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{padded}");
+    let fleeting = server
+        .say(
+            &alice,
+            room.general,
+            json!({ "content": "éphémère", "ttl_secs": 300 }),
+        )
+        .await;
+    let (status, vanishing) = server
+        .post(
+            &format!(
+                "/channels/{}/messages/{}/forward",
+                room.general,
+                id_of(&fleeting["id"])
+            ),
+            &bob,
+            json!({ "channel_id": other.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{vanishing}");
 
     for (account, seed) in [(&alice, 3u8), (&bob, 5u8)] {
         let (status, key) = server

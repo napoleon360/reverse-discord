@@ -690,7 +690,7 @@ function directMessageItems(messageId: Id): MenuItem[] {
 function acknowledgeGuild(guildId: Id): void {
   const state = get(app);
   if (state.mode === "guild" && state.activeGuildId === guildId) {
-    app.update((current) => ({ ...current, unreadMarkerId: null }));
+    app.update((current) => ({ ...current, unreadMarkerId: null, manualUnreadId: null }));
   }
   void run(() => api.request<unknown>("POST", `/guilds/${encodeURIComponent(guildId)}/ack`, {}));
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { emojiUrl } from "../lib/api";
+  import type { Id } from "../lib/api";
   import type { ReactionSummary } from "../lib/api";
   import { customToken } from "../lib/emoji";
   import type { GuildEmojis } from "../lib/emoji";
@@ -89,6 +90,13 @@
     void loadQuickReactions();
   });
 
+  const CUSTOM = /^<(a?):([A-Za-z0-9_]{2,32}):(\d{1,20})>$/;
+
+  function custom(emoji: string): { id: Id; name: string; animated: boolean } | null {
+    const found = CUSTOM.exec(emoji);
+    return found === null ? null : { id: found[3], name: found[2], animated: found[1] === "a" };
+  }
+
   function mine(emoji: string): boolean {
     return reactions.some((reaction) => reaction.emoji === emoji && reaction.me);
   }
@@ -114,17 +122,22 @@
 <div class="toolbar" class:open={pickerOpen || confirmingDelete} role="toolbar" aria-label="Actions du message">
   {#if canReact}
     {#each $quickReactions as emoji (emoji)}
+      {@const image = custom(emoji)}
       <button
         type="button"
         class="quick"
         class:active={mine(emoji)}
-        title={`Réagir avec ${emoji}`}
-        aria-label={`${mine(emoji) ? "Retirer" : "Ajouter"} la réaction ${emoji}`}
+        title={`Réagir avec ${image === null ? emoji : `:${image.name}:`}`}
+        aria-label={`${mine(emoji) ? "Retirer" : "Ajouter"} la réaction ${image === null ? emoji : `:${image.name}:`}`}
         aria-pressed={mine(emoji)}
         data-testid="quick-reaction"
         onclick={() => react(emoji)}
       >
-        {emoji}
+        {#if image === null}
+          {emoji}
+        {:else}
+          <img class="picker-emoji" src={emojiUrl(image.id, image.animated && !STILL_MOTION)} alt="" />
+        {/if}
       </button>
     {/each}
     <span class="divider" aria-hidden="true"></span>
