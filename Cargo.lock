@@ -4670,6 +4670,8 @@ dependencies = [
  "hmac 0.12.1",
  "image",
  "libc",
+ "p256",
+ "quick-xml",
  "rand 0.8.8",
  "rcord-cli",
  "rcord-client-core",

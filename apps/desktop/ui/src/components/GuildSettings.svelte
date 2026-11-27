@@ -64,6 +64,8 @@
 
   let name = $state("");
   let busy = $state(false);
+  let exporting = $state(false);
+  let exportNotice = $state<string | null>(null);
   let artworkError = $state<string | null>(null);
   let notice = $state<string | null>(null);
   let invites = $state<InviteInfo[]>([]);
@@ -79,6 +81,22 @@
 
   const guild = $derived($app.guilds.find((entry) => entry.id === openedFor) ?? null);
   const canManage = $derived(grants(guildPermissions($app), MANAGE_GUILD));
+
+  async function exportStructure(): Promise<void> {
+    if (guild === null) {
+      return;
+    }
+    exporting = true;
+    exportNotice = null;
+    try {
+      const tools = await import("../lib/serverTools");
+      exportNotice = `Modèle enregistré : ${await tools.downloadTemplate(guild.id, guild.name)}`;
+    } catch (error) {
+      exportNotice = error instanceof Error ? error.message : "L'export du modèle a échoué.";
+    } finally {
+      exporting = false;
+    }
+  }
   const owner = $derived(isGuildOwner($app));
   const groups = $derived.by((): GuildNavGroup[] => {
     const granted = guildPermissions($app);
@@ -556,6 +574,32 @@
         <p class="ui-alert danger" role="alert">{artworkError}</p>
       {/if}
     </fieldset>
+
+    {#if canManage && guild !== null}
+      <fieldset class="ui-section" data-testid="guild-template-export">
+        <legend>Modèle du serveur</legend>
+        <p class="ui-hint">
+          Exporte la structure du serveur (nom, description, catégories, salons, rôles et permissions, règles AutoMod
+          et automatisations) dans un fichier JSON réutilisable. Les messages, les membres, les bannissements, les
+          webhooks et les clés n'y figurent jamais.
+        </p>
+        <div class="ui-actions">
+          <button
+            type="button"
+            class="button-primary"
+            disabled={exporting}
+            data-testid="guild-template-download"
+            onclick={() => void exportStructure()}
+          >
+            <Icon name="download" size={16} />
+            Exporter le modèle JSON
+          </button>
+        </div>
+        {#if exportNotice !== null}
+          <p class="ui-hint" role="status" data-testid="guild-template-notice">{exportNotice}</p>
+        {/if}
+      </fieldset>
+    {/if}
 
     {#if canManage && openedFor !== null}
       {#await import("./guild/GuildDiscovery.svelte") then loaded}

@@ -50,6 +50,7 @@ export const DEFAULT_UI: UiSettings = {
   dnd_allow_close_friends: true,
   receive_system_announcements: true,
   onboarding_completed: true,
+  data_saver_mode: false,
   updated_at: null,
 };
 
@@ -138,6 +139,7 @@ function readUi(value: unknown): UiSettings {
     dnd_allow_close_friends: payload.dnd_allow_close_friends !== false,
     receive_system_announcements: payload.receive_system_announcements !== false,
     onboarding_completed: payload.onboarding_completed !== false,
+    data_saver_mode: payload.data_saver_mode === true,
     guild_folders: readFolders(payload.guild_folders),
     user_volumes: readUserVolumes(payload.user_volumes),
     updated_at: updated,
@@ -278,6 +280,7 @@ export function sameSettings(left: UserSettings, right: UserSettings): boolean {
       value.dnd_allow_close_friends !== false,
       value.receive_system_announcements !== false,
       value.onboarding_completed !== false,
+      value.data_saver_mode === true,
       value.guild_folders ?? [],
       Object.entries(value.user_volumes ?? {}).sort(([left], [right]) => left.localeCompare(right)),
     ]);

@@ -227,6 +227,11 @@
     }
   });
   const drawerOpen = $derived(mobile && (navOpen || membersOpen));
+  const conferenceId = $derived(
+    $app.channels.some((entry) => entry.stage === true && entry.id === $app.voice.channelId)
+      ? $app.voice.channelId
+      : null,
+  );
   const channelMuted = $derived(channel !== null && scopeMuted($app, "channel", channel.id));
   const notificationName = $derived.by((): string | null => {
     const target = notificationTarget;
@@ -297,6 +302,28 @@
     sync();
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
+  });
+
+  onMount(() => {
+    const arm = (): void => {
+      void import("./lib/touchGestures").then((gestures) =>
+        gestures.attachGestures({
+          drawerOpen: () => mobile && navOpen,
+          open: () => {
+            if (mobile && !navOpen) {
+              toggleNav();
+            }
+          },
+          close: () => {
+            if (mobile && navOpen) {
+              closeDrawers();
+            }
+          },
+        }),
+      );
+    };
+    window.addEventListener("touchstart", arm, { once: true, passive: true });
+    return () => window.removeEventListener("touchstart", arm);
   });
 
   function dmDrawer(): HTMLElement[] {
@@ -650,6 +677,15 @@
             {#await loadStage() then loaded}
               {@const StreamViewer = loaded.default}
               <StreamViewer />
+            {/await}
+          {/if}
+
+          {#if conferenceId !== null}
+            {#await import("./components/StageView.svelte") then loaded}
+              {@const StageView = loaded.default}
+              {#key conferenceId}
+                <StageView channelId={conferenceId} />
+              {/key}
             {/await}
           {/if}
 

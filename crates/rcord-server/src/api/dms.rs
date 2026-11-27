@@ -380,6 +380,21 @@ async fn send_sealed(
         return Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into()));
     }
     let recipients = recipient_ids(&channel);
+    crate::push::notify(
+        state,
+        crate::push::Delivery {
+            author_id: user_id,
+            message_id: message.id,
+            content: String::new(),
+            silent: message.silent,
+            origin: crate::push::Origin::Dm {
+                dm_id: channel.id,
+                recipients: recipients.clone(),
+                group: channel.is_group,
+                encrypted: true,
+            },
+        },
+    );
     announce(
         state,
         &recipients,
@@ -900,6 +915,21 @@ pub async fn send(
         .unwrap_or_default();
     let missing = embeds::attach(&state, std::slice::from_mut(&mut message)).await?;
     let recipients = recipient_ids(&channel);
+    crate::push::notify(
+        &state,
+        crate::push::Delivery {
+            author_id: user.id,
+            message_id: message.id,
+            content: message.content.clone(),
+            silent: message.silent,
+            origin: crate::push::Origin::Dm {
+                dm_id: channel.id,
+                recipients: recipients.clone(),
+                group: channel.is_group,
+                encrypted: false,
+            },
+        },
+    );
     let target = EmbedTarget::Dm {
         dm_id: channel.id,
         message_id: message.id,

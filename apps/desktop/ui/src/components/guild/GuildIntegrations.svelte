@@ -226,6 +226,9 @@
         </ul>
       {/if}
     </fieldset>
+    {#await import("./FeedIntegrations.svelte") then feeds}
+      <feeds.default {guildId} />
+    {/await}
   </div>
 
 <style>

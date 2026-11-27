@@ -170,6 +170,7 @@ import {
   playOutgoingSound,
   publishScreenAudio,
   publishVideo,
+  saveVideoData,
   readPublishStats,
   readQuality,
   readVideoStats,
@@ -1739,11 +1740,11 @@ function readChannel(payload: Record<string, unknown>): Channel | null {
   if (id === null || guildId === null || name === null) {
     return null;
   }
-  if (kind !== "text" && kind !== "voice" && kind !== "category") {
+  if (kind !== "text" && kind !== "voice" && kind !== "category" && kind !== "stage") {
     return null;
   }
   const position = typeof payload.position === "number" ? payload.position : 0;
-  return {
+  return api.shaped({
     id,
     guild_id: guildId,
     name,
@@ -1753,7 +1754,7 @@ function readChannel(payload: Record<string, unknown>): Channel | null {
     topic: text(payload.topic) ?? "",
     slowmode_secs: count(payload.slowmode_secs),
     user_limit: count(payload.user_limit),
-  };
+  });
 }
 
 function readGuild(entry: unknown): Guild | null {
@@ -9355,3 +9356,5 @@ export async function testMicrophone(
   void refreshAudioDevices();
   return test;
 }
+
+app.subscribe((state) => saveVideoData(state.settings.ui.data_saver_mode === true));

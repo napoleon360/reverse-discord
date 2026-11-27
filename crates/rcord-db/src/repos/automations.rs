@@ -143,6 +143,70 @@ async fn command_taken(
     Ok(clash.is_some())
 }
 
+pub(crate) async fn ensure_identity_with(
+    tx: &mut Transaction<'static, Sqlite>,
+    guild_id: GuildId,
+    identity: Identity<'_>,
+) -> sqlx::Result<UserId> {
+    let known: Option<i64> =
+        sqlx::query_scalar("SELECT user_id FROM automation_identities WHERE guild_id = ?")
+            .bind(guild_id.as_u64() as i64)
+            .fetch_optional(&mut **tx)
+            .await?;
+    if let Some(known) = known {
+        return Ok(snowflake(known));
+    }
+    insert_bot_user(
+        tx,
+        identity.user_id,
+        identity.username,
+        identity.display_name,
+        None,
+    )
+    .await?;
+    sqlx::query("INSERT INTO automation_identities (guild_id, user_id) VALUES (?, ?)")
+        .bind(guild_id.as_u64() as i64)
+        .bind(identity.user_id.as_u64() as i64)
+        .execute(&mut **tx)
+        .await?;
+    Ok(identity.user_id)
+}
+
+pub async fn ensure_identity(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    identity: Identity<'_>,
+) -> sqlx::Result<UserId> {
+    let mut tx = begin_immediate(pool).await?;
+    let user_id = ensure_identity_with(&mut tx, guild_id, identity).await?;
+    tx.commit().await?;
+    Ok(user_id)
+}
+
+pub(crate) async fn insert_row(
+    tx: &mut Transaction<'static, Sqlite>,
+    automation: &Automation,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO guild_automations
+             (id, guild_id, name, enabled, trigger_kind, trigger_config_json, actions_json,
+              created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(automation.id.as_u64() as i64)
+    .bind(automation.guild_id.as_u64() as i64)
+    .bind(&automation.name)
+    .bind(i64::from(automation.enabled))
+    .bind(automation.trigger.kind().as_str())
+    .bind(config_of(automation))
+    .bind(actions_of(automation))
+    .bind(automation.created_by.map(|id| id.as_u64() as i64))
+    .bind(automation.created_at)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 pub async fn insert(
     pool: &SqlitePool,
     automation: &Automation,
@@ -161,43 +225,8 @@ pub async fn insert(
         tx.rollback().await?;
         return Ok(WriteOutcome::CommandTaken);
     }
-    let known: Option<i64> =
-        sqlx::query_scalar("SELECT user_id FROM automation_identities WHERE guild_id = ?")
-            .bind(automation.guild_id.as_u64() as i64)
-            .fetch_optional(&mut *tx)
-            .await?;
-    if known.is_none() {
-        insert_bot_user(
-            &mut tx,
-            identity.user_id,
-            identity.username,
-            identity.display_name,
-            None,
-        )
-        .await?;
-        sqlx::query("INSERT INTO automation_identities (guild_id, user_id) VALUES (?, ?)")
-            .bind(automation.guild_id.as_u64() as i64)
-            .bind(identity.user_id.as_u64() as i64)
-            .execute(&mut *tx)
-            .await?;
-    }
-    sqlx::query(
-        "INSERT INTO guild_automations
-             (id, guild_id, name, enabled, trigger_kind, trigger_config_json, actions_json,
-              created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(automation.id.as_u64() as i64)
-    .bind(automation.guild_id.as_u64() as i64)
-    .bind(&automation.name)
-    .bind(i64::from(automation.enabled))
-    .bind(automation.trigger.kind().as_str())
-    .bind(config_of(automation))
-    .bind(actions_of(automation))
-    .bind(automation.created_by.map(|id| id.as_u64() as i64))
-    .bind(automation.created_at)
-    .execute(&mut *tx)
-    .await?;
+    ensure_identity_with(&mut tx, automation.guild_id, identity).await?;
+    insert_row(&mut tx, automation).await?;
     tx.commit().await?;
     Ok(WriteOutcome::Written)
 }

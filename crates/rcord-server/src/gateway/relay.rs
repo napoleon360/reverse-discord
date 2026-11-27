@@ -44,7 +44,7 @@ pub struct MemberFlags {
 impl MemberFlags {
     pub fn of(state: &VoiceState) -> Self {
         Self {
-            muted: state.server_mute,
+            muted: state.server_mute || state.stage_listener(),
             screen: state.self_stream,
             camera: state.self_video,
         }

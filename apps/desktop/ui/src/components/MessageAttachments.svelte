@@ -1,7 +1,9 @@
 <script lang="ts">
   import { absoluteUrl } from "../lib/api";
   import type { Attachment, Id } from "../lib/api";
+  import { heldBack, loadLabel } from "../lib/dataSaver";
   import { display } from "../lib/displayPrefs";
+  import { app } from "../lib/store";
   import { formatBytes } from "../lib/format";
   import { openLightbox } from "../lib/lightbox";
   import type { LightboxItem } from "../lib/lightbox";
@@ -36,6 +38,13 @@
 
   let failedMedia = $state<Record<string, string>>({});
   let revealed = $state<Record<string, boolean>>({});
+  let fetched = $state<Record<string, boolean>>({});
+
+  const saver = $derived($app.settings.ui.data_saver_mode === true);
+
+  function waiting(attachment: Attachment, kind: MediaKind): boolean {
+    return fetched[attachment.id] !== true && heldBack(saver, kind, attachment.content_type ?? null, attachment.size_bytes);
+  }
   let lastRefresh = 0;
 
   const spoilerMode = $derived($display.chat.spoilers);
@@ -210,6 +219,20 @@
             <span class="file-meta">Fichier indisponible</span>
           </span>
         </span>
+      {:else if waiting(attachment, kind)}
+        <button
+          type="button"
+          class="file-card saver-card"
+          aria-label={`Charger ${attachment.filename} (${loadLabel(attachment.size_bytes)})`}
+          data-testid="data-saver-card"
+          onclick={() => (fetched = { ...fetched, [attachment.id]: true })}
+        >
+          <span class="file-icon" aria-hidden="true"><Icon name={kind === "video" ? "play" : "image"} size={22} /></span>
+          <span class="file-text">
+            <span class="file-name">{attachment.filename}</span>
+            <span class="file-meta">{loadLabel(attachment.size_bytes)}</span>
+          </span>
+        </button>
       {:else if kind === "image"}
         <a
           class="image-attachment"
@@ -464,7 +487,13 @@
       border-color var(--transition),
       background-color var(--transition);
   }
-  a.file-card:hover {
+  .saver-card {
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  a.file-card:hover,
+  .saver-card:hover {
     border-color: var(--brand);
     background-color: var(--bg-hover);
   }

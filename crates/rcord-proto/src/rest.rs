@@ -148,6 +148,7 @@ pub enum ChannelType {
     Voice,
     Category,
     Forum,
+    Stage,
 }
 
 impl ChannelType {
@@ -157,6 +158,7 @@ impl ChannelType {
             Self::Voice => "voice",
             Self::Category => "category",
             Self::Forum => "forum",
+            Self::Stage => "stage",
         }
     }
 
@@ -166,6 +168,7 @@ impl ChannelType {
             "voice" => Some(Self::Voice),
             "category" => Some(Self::Category),
             "forum" => Some(Self::Forum),
+            "stage" => Some(Self::Stage),
             _ => None,
         }
     }
@@ -173,7 +176,13 @@ impl ChannelType {
     pub const fn holds_messages(self) -> bool {
         matches!(self, Self::Text | Self::Forum)
     }
+
+    pub const fn is_voice(self) -> bool {
+        matches!(self, Self::Voice | Self::Stage)
+    }
 }
+
+pub const GUILD_CHANNELS_MAX: usize = 500;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Channel {
@@ -666,12 +675,16 @@ mod tests {
             ChannelType::Voice,
             ChannelType::Category,
             ChannelType::Forum,
+            ChannelType::Stage,
         ] {
             assert_eq!(ChannelType::parse(kind.as_str()), Some(kind));
         }
-        assert_eq!(ChannelType::parse("stage"), None);
+        assert_eq!(ChannelType::parse("announcement"), None);
         assert!(ChannelType::Forum.holds_messages() && ChannelType::Text.holds_messages());
         assert!(!ChannelType::Voice.holds_messages() && !ChannelType::Category.holds_messages());
+        assert!(!ChannelType::Stage.holds_messages());
+        assert!(ChannelType::Stage.is_voice() && ChannelType::Voice.is_voice());
+        assert!(!ChannelType::Text.is_voice() && !ChannelType::Forum.is_voice());
     }
 
     #[test]

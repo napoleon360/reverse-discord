@@ -966,6 +966,194 @@ pub async fn render_thumbnail(
     outcome
 }
 
+pub const OUTBOUND_TIMEOUT: Duration = Duration::from_secs(8);
+pub const FEED_MAX_BYTES: usize = 512 * 1024;
+const FEED_ACCEPT: &str =
+    "application/atom+xml, application/rss+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.1";
+const OUTBOUND_USER_AGENT: &str = "rcord-outbound/1.0";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Conditional {
+    NotModified,
+    Fresh {
+        body: Vec<u8>,
+        etag: Option<String>,
+        last_modified: Option<String>,
+    },
+}
+
+pub struct Outbound {
+    client: Option<Client>,
+    network: Network,
+}
+
+fn header_text(response: &Response, name: reqwest::header::HeaderName) -> Option<String> {
+    response
+        .headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && value.len() <= 256)
+        .map(str::to_string)
+}
+
+impl Outbound {
+    pub fn new(network: Network) -> Self {
+        let client = Client::builder()
+            .dns_resolver(Arc::new(Guard))
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .referer(false)
+            .https_only(matches!(network, Network::Public))
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(OUTBOUND_TIMEOUT)
+            .pool_max_idle_per_host(0)
+            .user_agent(OUTBOUND_USER_AGENT)
+            .build();
+        let client = match client {
+            Ok(client) => Some(client),
+            Err(error) => {
+                tracing::warn!(%error, "feeds and push are disabled: the HTTP client could not be built");
+                None
+            }
+        };
+        Self { client, network }
+    }
+
+    pub fn admits(&self, url: &Url) -> Result<(), Refusal> {
+        if url.scheme() != "https" {
+            return Err(Refusal::Scheme);
+        }
+        self.network.route(url).map(|_| ())
+    }
+
+    pub async fn admits_resolved(&self, url: &Url) -> Result<(), Refusal> {
+        self.admits(url)?;
+        let host = url.host_str().ok_or(Refusal::Host)?;
+        if self.network.pin(host).is_some() {
+            return Ok(());
+        }
+        if literal_address(host).is_some() {
+            return Ok(());
+        }
+        within(CONNECT_TIMEOUT, public_addresses(host))
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn get_feed(
+        &self,
+        start: &Url,
+        etag: Option<&str>,
+        last_modified: Option<&str>,
+    ) -> Result<Conditional, Refusal> {
+        within(
+            OUTBOUND_TIMEOUT,
+            self.conditional(start, etag, last_modified),
+        )
+        .await
+    }
+
+    async fn conditional(
+        &self,
+        start: &Url,
+        etag: Option<&str>,
+        last_modified: Option<&str>,
+    ) -> Result<Conditional, Refusal> {
+        let client = self.client.as_ref().ok_or(Refusal::Unavailable)?;
+        self.admits(start)?;
+        let mut current = start.clone();
+        for _ in 0..=MAX_REDIRECTS {
+            let route = self.network.route(&current)?;
+            let pinned = route.host.is_some();
+            let mut request = client.get(route.target).header(ACCEPT, FEED_ACCEPT);
+            if let Some(host) = route.host {
+                request = request.header(HOST, host);
+            }
+            if let Some(etag) = etag {
+                request = request.header(reqwest::header::IF_NONE_MATCH, etag);
+            }
+            if let Some(last_modified) = last_modified {
+                request = request.header(reqwest::header::IF_MODIFIED_SINCE, last_modified);
+            }
+            let response = request.send().await.map_err(transport)?;
+            let peer_refused = !pinned
+                && response
+                    .remote_addr()
+                    .is_some_and(|peer| !is_public_address(peer.ip()));
+            if peer_refused {
+                return Err(Refusal::Forbidden);
+            }
+            let status = response.status();
+            if status == StatusCode::NOT_MODIFIED {
+                return Ok(Conditional::NotModified);
+            }
+            if matches!(
+                status,
+                StatusCode::MOVED_PERMANENTLY
+                    | StatusCode::FOUND
+                    | StatusCode::SEE_OTHER
+                    | StatusCode::TEMPORARY_REDIRECT
+                    | StatusCode::PERMANENT_REDIRECT
+            ) {
+                let location = response
+                    .headers()
+                    .get(LOCATION)
+                    .and_then(|value| value.to_str().ok())
+                    .ok_or(Refusal::Location)?;
+                current = current.join(location).map_err(|_| Refusal::Location)?;
+                if current.scheme() != "https" {
+                    return Err(Refusal::Scheme);
+                }
+                continue;
+            }
+            if !status.is_success() {
+                return Err(Refusal::Status(status.as_u16()));
+            }
+            let etag = header_text(&response, reqwest::header::ETAG);
+            let last_modified = header_text(&response, reqwest::header::LAST_MODIFIED);
+            let body = read_capped(response, FEED_MAX_BYTES, false).await?;
+            return Ok(Conditional::Fresh {
+                body,
+                etag,
+                last_modified,
+            });
+        }
+        Err(Refusal::Redirects)
+    }
+
+    pub async fn post(
+        &self,
+        url: &Url,
+        headers: &[(&'static str, String)],
+        body: Vec<u8>,
+    ) -> Result<u16, Refusal> {
+        let client = self.client.as_ref().ok_or(Refusal::Unavailable)?;
+        self.admits(url)?;
+        let route = self.network.route(url)?;
+        let pinned = route.host.is_some();
+        let mut request = client.post(route.target).body(body);
+        if let Some(host) = route.host {
+            request = request.header(HOST, host);
+        }
+        for (name, value) in headers {
+            request = request.header(*name, value.as_str());
+        }
+        let response = within(OUTBOUND_TIMEOUT, async {
+            request.send().await.map_err(transport)
+        })
+        .await?;
+        if !pinned
+            && response
+                .remote_addr()
+                .is_some_and(|peer| !is_public_address(peer.ip()))
+        {
+            return Err(Refusal::Forbidden);
+        }
+        Ok(response.status().as_u16())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

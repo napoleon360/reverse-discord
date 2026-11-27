@@ -262,6 +262,12 @@ pub async fn create(
     let name = validated_name(&body.name)?;
     let siblings = channels::list_guild(&state.db.pool, guild_id).await?;
     let parent_id = validated_parent(&siblings, body.kind, body.parent_id)?;
+    if siblings.len() >= rcord_proto::rest::GUILD_CHANNELS_MAX {
+        return Err(AppError::BadRequest(format!(
+            "a server holds at most {} channels",
+            rcord_proto::rest::GUILD_CHANNELS_MAX
+        )));
+    }
     throttle_changes(&state, user.id)?;
     let ch = Channel::new(
         state.next_id().await,

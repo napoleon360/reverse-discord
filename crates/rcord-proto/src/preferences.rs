@@ -203,6 +203,8 @@ pub struct UiPreferences {
     pub receive_system_announcements: bool,
     #[serde(default)]
     pub onboarding_completed: bool,
+    #[serde(default)]
+    pub data_saver_mode: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub guild_folders: Vec<GuildFolder>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -380,6 +382,7 @@ impl Default for UiPreferences {
             dnd_allow_close_friends: true,
             receive_system_announcements: true,
             onboarding_completed: false,
+            data_saver_mode: false,
             guild_folders: Vec::new(),
             user_volumes: BTreeMap::new(),
             updated_at: None,
@@ -418,6 +421,8 @@ pub struct UiPreferencesPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub onboarding_completed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_saver_mode: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guild_folders: Option<Vec<GuildFolder>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_volumes: Option<BTreeMap<UserId, u16>>,
@@ -437,6 +442,7 @@ impl UiPreferencesPatch {
             && self.dnd_allow_close_friends.is_none()
             && self.receive_system_announcements.is_none()
             && self.onboarding_completed.is_none()
+            && self.data_saver_mode.is_none()
             && self.guild_folders.is_none()
             && self.user_volumes.is_none()
     }
@@ -466,6 +472,7 @@ impl UiPreferencesPatch {
             onboarding_completed: self
                 .onboarding_completed
                 .unwrap_or(current.onboarding_completed),
+            data_saver_mode: self.data_saver_mode.unwrap_or(current.data_saver_mode),
             guild_folders: self
                 .guild_folders
                 .clone()
@@ -563,6 +570,7 @@ mod tests {
                     "dnd_allow_close_friends": true,
                     "receive_system_announcements": true,
                     "onboarding_completed": false,
+                    "data_saver_mode": false,
                     "updated_at": null
                 },
                 "notifications": []

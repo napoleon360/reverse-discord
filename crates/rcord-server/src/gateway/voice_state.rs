@@ -13,6 +13,7 @@ use rcord_proto::gateway::{
 };
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::social::{VoiceSpeakingEvent, VOICE_SPEAKING};
+use rcord_proto::stage::StageRole;
 use rcord_proto::voice::{SfuCommand, VoiceMode, VoiceTarget, WHISPER_TARGETS_MAX};
 use rcord_proto::watch::{WatchCommand, WatchState};
 use rcord_proto::Permissions;
@@ -37,11 +38,36 @@ pub struct VoiceState {
     pub occupied_since: u64,
     pub priority_speaking: bool,
     pub allow_voice_replay: bool,
+    pub stage_role: Option<StageRole>,
+    pub request_to_speak_at: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Admission {
+    pub moderation: Moderation,
+    pub stage_role: Option<StageRole>,
+}
+
+impl From<Moderation> for Admission {
+    fn from(moderation: Moderation) -> Self {
+        Self {
+            moderation,
+            stage_role: None,
+        }
+    }
 }
 
 impl VoiceState {
     pub fn muted(&self) -> bool {
-        self.self_mute || self.server_mute
+        self.self_mute || self.server_mute || self.stage_listener()
+    }
+
+    pub fn stage_listener(&self) -> bool {
+        self.stage_role.is_some_and(StageRole::is_listener)
+    }
+
+    pub fn on_stage(&self) -> bool {
+        self.stage_role.is_some()
     }
 
     pub fn deafened(&self) -> bool {
@@ -97,6 +123,8 @@ impl VoiceState {
             occupied_since: Some(self.occupied_since),
             priority_speaking: self.priority_speaking,
             allow_voice_replay: self.allow_voice_replay,
+            stage_role: self.stage_role,
+            request_to_speak_at: self.request_to_speak_at,
         }
     }
 
@@ -115,6 +143,8 @@ impl VoiceState {
             occupied_since: None,
             priority_speaking: false,
             allow_voice_replay: false,
+            stage_role: None,
+            request_to_speak_at: None,
         }
     }
 
@@ -432,11 +462,12 @@ impl VoiceRegistry {
         &self,
         user_id: UserId,
         target: VoiceTarget,
-        moderation: Moderation,
+        admission: Admission,
         preferred: VoiceMode,
         seat: Option<CallSeat>,
         capacity: Option<usize>,
     ) -> Option<Joined> {
+        let moderation = admission.moderation;
         let channel_id = target.channel_id();
         let mut table = self.table();
         if capacity.is_some_and(|limit| table.full_for(user_id, channel_id, limit)) {
@@ -469,6 +500,8 @@ impl VoiceRegistry {
                 occupied_since,
                 priority_speaking: false,
                 allow_voice_replay: false,
+                stage_role: admission.stage_role,
+                request_to_speak_at: None,
             },
         );
         if let Some(previous) = previous {
@@ -572,11 +605,67 @@ impl VoiceRegistry {
         if state.channel_id != channel_id || state.flags() == flags {
             return None;
         }
+        let listener = state.stage_listener();
         state.self_mute = flags.self_mute;
         state.self_deaf = flags.self_deaf;
-        state.self_stream = flags.self_stream;
-        state.self_video = flags.self_video;
+        state.self_stream = flags.self_stream && !listener;
+        state.self_video = flags.self_video && !listener;
         Some(*state)
+    }
+
+    pub fn set_stage_role(
+        &self,
+        user_id: UserId,
+        channel_id: ChannelId,
+        role: StageRole,
+    ) -> Option<VoiceState> {
+        let mut table = self.table();
+        let state = table.states.get_mut(&user_id)?;
+        if state.channel_id != channel_id || state.stage_role.is_none() {
+            return None;
+        }
+        if state.stage_role == Some(role) && state.request_to_speak_at.is_none() {
+            return None;
+        }
+        state.stage_role = Some(role);
+        state.request_to_speak_at = None;
+        if role.is_listener() {
+            state.self_stream = false;
+            state.self_video = false;
+            state.priority_speaking = false;
+        }
+        Some(*state)
+    }
+
+    pub fn raise_hand(
+        &self,
+        user_id: UserId,
+        channel_id: ChannelId,
+        at: Option<u64>,
+    ) -> Option<VoiceState> {
+        let mut table = self.table();
+        let state = table.states.get_mut(&user_id)?;
+        if state.channel_id != channel_id || !state.stage_listener() {
+            return None;
+        }
+        let next = at.map(|moment| state.request_to_speak_at.unwrap_or(moment));
+        if state.request_to_speak_at == next {
+            return None;
+        }
+        state.request_to_speak_at = next;
+        Some(*state)
+    }
+
+    pub fn stage_roster(&self, channel_id: ChannelId) -> Vec<(UserId, VoiceState)> {
+        let table = self.table();
+        let mut roster: Vec<(UserId, VoiceState)> = table
+            .states
+            .iter()
+            .filter(|(_, state)| state.channel_id == channel_id && state.on_stage())
+            .map(|(user_id, state)| (*user_id, *state))
+            .collect();
+        roster.sort_by_key(|(user_id, state)| (state.joined_at, *user_id));
+        roster
     }
 
     pub fn moderate(
@@ -590,7 +679,8 @@ impl VoiceRegistry {
             .states
             .get_mut(&user_id)
             .filter(|state| state.in_guild(guild_id))?;
-        let silenced = moderation.server_mute && state.priority_speaking;
+        let silenced =
+            (moderation.server_mute || state.stage_listener()) && state.priority_speaking;
         let changed = state.server_mute != moderation.server_mute
             || state.server_deaf != moderation.server_deaf
             || silenced;
@@ -659,6 +749,8 @@ impl VoiceRegistry {
         state.self_video = false;
         state.priority_speaking = false;
         state.allow_voice_replay = false;
+        state.stage_role = None;
+        state.request_to_speak_at = None;
         let current = *state;
         table.lapse(user_id, previous);
         table.forget_if_empty(previous.channel_id);
@@ -1247,6 +1339,9 @@ fn depart(state: &AppState, user_id: UserId, previous: &VoiceState, announce: bo
         settle_whispers(state);
         watch::settle(state);
     }
+    if announce && previous.on_stage() {
+        crate::api::stage::announce_later(state, previous.channel_id);
+    }
 
     drop_sfu_session(state, user_id, previous.channel_id);
     if let Some(dm_id) = previous.dm_id() {
@@ -1413,7 +1508,14 @@ mod tests {
 
     fn join(registry: &VoiceRegistry, id: u64, channel_id: ChannelId) -> Joined {
         registry
-            .join(user(id), room(channel_id), FREE, VoiceMode::Sfu, None, None)
+            .join(
+                user(id),
+                room(channel_id),
+                FREE.into(),
+                VoiceMode::Sfu,
+                None,
+                None,
+            )
             .expect("unlimited channel")
     }
 
@@ -1434,7 +1536,7 @@ mod tests {
             .join(
                 user(id),
                 VoiceTarget::Dm(dm_id),
-                FREE,
+                FREE.into(),
                 VoiceMode::Sfu,
                 Some(seat(members, id)),
                 None,
@@ -1525,7 +1627,14 @@ mod tests {
     fn a_limited_channel_refuses_newcomers_once_it_is_full() {
         let registry = VoiceRegistry::default();
         let limited = |id: u64, capacity: Option<usize>| {
-            registry.join(user(id), room(LOBBY), FREE, VoiceMode::Sfu, None, capacity)
+            registry.join(
+                user(id),
+                room(LOBBY),
+                FREE.into(),
+                VoiceMode::Sfu,
+                None,
+                capacity,
+            )
         };
         assert!(limited(1, Some(2)).is_some());
         assert!(limited(2, Some(2)).is_some());
@@ -1553,18 +1662,39 @@ mod tests {
     fn the_mode_of_a_channel_is_frozen_while_it_is_occupied() {
         let registry = VoiceRegistry::default();
         let first = registry
-            .join(user(1), room(LOBBY), FREE, VoiceMode::Sfu, None, None)
+            .join(
+                user(1),
+                room(LOBBY),
+                FREE.into(),
+                VoiceMode::Sfu,
+                None,
+                None,
+            )
             .expect("unlimited channel");
         assert_eq!(first.mode, VoiceMode::Sfu);
         let second = registry
-            .join(user(2), room(LOBBY), FREE, VoiceMode::P2p, None, None)
+            .join(
+                user(2),
+                room(LOBBY),
+                FREE.into(),
+                VoiceMode::P2p,
+                None,
+                None,
+            )
             .expect("unlimited channel");
         assert_eq!(second.mode, VoiceMode::Sfu);
         assert!(registry.set_mode(LOBBY, VoiceMode::P2p));
         assert!(!registry.set_mode(LOBBY, VoiceMode::P2p));
         assert!(!registry.set_mode(STAGE, VoiceMode::P2p));
         let third = registry
-            .join(user(3), room(LOBBY), FREE, VoiceMode::Sfu, None, None)
+            .join(
+                user(3),
+                room(LOBBY),
+                FREE.into(),
+                VoiceMode::Sfu,
+                None,
+                None,
+            )
             .expect("unlimited channel");
         assert_eq!(third.mode, VoiceMode::P2p);
         for id in 1..=3 {
@@ -1572,11 +1702,25 @@ mod tests {
         }
         assert_eq!(registry.mode_of(LOBBY), None);
         let fresh = registry
-            .join(user(4), room(LOBBY), FREE, VoiceMode::Sfu, None, None)
+            .join(
+                user(4),
+                room(LOBBY),
+                FREE.into(),
+                VoiceMode::Sfu,
+                None,
+                None,
+            )
             .expect("unlimited channel");
         assert_eq!(fresh.mode, VoiceMode::Sfu);
         let elsewhere = registry
-            .join(user(4), room(STAGE), FREE, VoiceMode::P2p, None, None)
+            .join(
+                user(4),
+                room(STAGE),
+                FREE.into(),
+                VoiceMode::P2p,
+                None,
+                None,
+            )
             .expect("unlimited channel");
         assert_eq!(elsewhere.mode, VoiceMode::P2p);
         assert_eq!(registry.mode_of(LOBBY), None);
@@ -1590,7 +1734,14 @@ mod tests {
             server_deaf: false,
         };
         let joined = registry
-            .join(user(1), room(LOBBY), muted, VoiceMode::Sfu, None, None)
+            .join(
+                user(1),
+                room(LOBBY),
+                muted.into(),
+                VoiceMode::Sfu,
+                None,
+                None,
+            )
             .expect("unlimited channel");
         assert!(joined.previous.is_none());
         let state = registry.get(user(1)).expect("state");
@@ -1799,7 +1950,7 @@ mod tests {
                     guild_id: other_guild,
                     channel_id: ChannelId::from_u64(20),
                 },
-                FREE,
+                FREE.into(),
                 VoiceMode::P2p,
                 None,
                 None,
@@ -1833,7 +1984,7 @@ mod tests {
                     guild_id: other_guild,
                     channel_id: ChannelId::from_u64(20),
                 },
-                FREE,
+                FREE.into(),
                 VoiceMode::P2p,
                 None,
                 None,
@@ -1999,6 +2150,8 @@ mod tests {
             occupied_since: 1_700_000_000_000,
             priority_speaking: false,
             allow_voice_replay: false,
+            stage_role: None,
+            request_to_speak_at: None,
         };
         let joined = deliveries(
             &[],
@@ -2052,5 +2205,62 @@ mod tests {
         assert!(!private.reaches_audience_of(room(LOBBY)));
         assert!(state.reaches_audience_of(room(STAGE)));
         assert!(!state.reaches_audience_of(VoiceTarget::Dm(DIRECT)));
+    }
+
+    #[test]
+    fn stage_listeners_are_silenced_until_promoted_and_lose_media_on_demotion() {
+        let registry = VoiceRegistry::default();
+        let listener = Admission {
+            moderation: FREE,
+            stage_role: Some(StageRole::Listener),
+        };
+        registry
+            .join(user(1), room(STAGE), listener, VoiceMode::Sfu, None, None)
+            .expect("listener seat");
+        let seated = registry.get(user(1)).expect("seated");
+        assert!(seated.stage_listener() && seated.muted() && seated.on_stage());
+        assert!(!seated.self_mute && !seated.server_mute);
+        assert!(crate::gateway::relay::MemberFlags::of(&seated).muted);
+        let streaming = registry
+            .update(user(1), STAGE, flags(false, false, true))
+            .expect("flags applied");
+        assert!(!streaming.self_stream, "a listener cannot stream");
+        assert!(registry.raise_hand(user(1), STAGE, Some(5)).is_some());
+        assert!(registry.raise_hand(user(1), STAGE, Some(9)).is_none());
+        assert_eq!(
+            registry
+                .get(user(1))
+                .and_then(|state| state.request_to_speak_at),
+            Some(5)
+        );
+        let event = serde_json::to_value(registry.get(user(1)).expect("state").event(user(1)))
+            .unwrap_or_default();
+        assert_eq!(event["stage_role"], "listener");
+        assert_eq!(event["request_to_speak_at"], 5);
+        let speaker = registry
+            .set_stage_role(user(1), STAGE, StageRole::Speaker)
+            .expect("promoted");
+        assert!(!speaker.muted() && speaker.request_to_speak_at.is_none());
+        assert!(registry.raise_hand(user(1), STAGE, Some(6)).is_none());
+        let live = registry
+            .update(user(1), STAGE, flags(false, false, true))
+            .expect("speaker streams");
+        assert!(live.self_stream);
+        let demoted = registry
+            .set_stage_role(user(1), STAGE, StageRole::Listener)
+            .expect("demoted");
+        assert!(demoted.muted() && !demoted.self_stream);
+        assert!(registry
+            .set_stage_role(user(1), STAGE, StageRole::Listener)
+            .is_none());
+        let roster = registry.stage_roster(STAGE);
+        assert_eq!(roster.len(), 1);
+        join(&registry, 2, LOBBY);
+        assert!(registry
+            .set_stage_role(user(2), LOBBY, StageRole::Speaker)
+            .is_none());
+        assert!(registry.stage_roster(LOBBY).is_empty());
+        let moved = registry.move_to(user(1), LOBBY).expect("moved").1;
+        assert!(!moved.on_stage() && !moved.muted());
     }
 }

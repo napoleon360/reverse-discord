@@ -44,6 +44,7 @@
   const loadVoice = () => import("./VoiceSettings.svelte");
   const loadChat = () => import("./settings/ChatSettings.svelte");
   const loadCloseFriends = () => import("./CloseFriendsSettings.svelte");
+  const loadPush = () => import("./settings/PushSettings.svelte");
   const loadKeybinds = () => import("./settings/KeybindSettings.svelte");
   const loadShortcuts = () => import("./ShortcutHelp.svelte");
   const loadLanguage = () => import("./settings/LanguageSettings.svelte");
@@ -504,6 +505,9 @@
           />
         </div>
       </fieldset>
+      {#await loadPush() then loaded}
+        <loaded.default />
+      {/await}
       {#await loadCloseFriends()}
         {@render loading()}
       {:then loaded}

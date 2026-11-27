@@ -14,7 +14,6 @@ use rcord_proto::event::{
     GUILD_EVENT_NAME_MAX_CHARS, GUILD_EVENT_UPDATE, GUILD_EVENT_USER_ADD, GUILD_EVENT_USER_REMOVE,
 };
 use rcord_proto::ids::{ChannelId, GuildEventId, GuildId, UserId};
-use rcord_proto::rest::ChannelType;
 use rcord_proto::Permissions;
 use std::time::Duration;
 
@@ -94,7 +93,7 @@ async fn validated_channel(
     };
     let found = channels::get(&state.db.pool, channel_id)
         .await?
-        .filter(|channel| channel.guild_id == guild_id && channel.kind == ChannelType::Voice);
+        .filter(|channel| channel.guild_id == guild_id && channel.kind.is_voice());
     match found {
         Some(channel) => Ok(Some(channel.id)),
         None => Err(invalid("channel_id must name a voice channel of the guild")),

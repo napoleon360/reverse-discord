@@ -937,6 +937,7 @@ fn kind_label(kind: ChannelType) -> &'static str {
         ChannelType::Voice => "voice",
         ChannelType::Category => "category",
         ChannelType::Forum => "forum",
+        ChannelType::Stage => "stage",
     }
 }
 

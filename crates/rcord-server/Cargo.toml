@@ -16,6 +16,8 @@ hex.workspace = true
 hkdf.workspace = true
 hmac.workspace = true
 image.workspace = true
+p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa", "std"] }
+quick-xml = { version = "0.42", default-features = false }
 rand.workspace = true
 rcord-common.workspace = true
 rcord-db.workspace = true

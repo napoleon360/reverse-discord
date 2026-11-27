@@ -13,6 +13,7 @@ pub mod echo;
 pub mod emojis;
 pub mod ephemeral;
 pub mod export;
+pub mod feeds;
 pub mod forums;
 pub mod friends;
 pub mod guild_events;
@@ -30,6 +31,7 @@ pub mod notes;
 pub mod polls;
 pub mod preferences;
 pub mod profiles;
+pub mod push;
 pub mod reactions;
 pub mod read_states;
 pub mod reminders;
@@ -40,7 +42,9 @@ pub mod security;
 pub mod security_log;
 pub mod sessions;
 pub mod sounds;
+pub mod stage;
 pub mod system;
+pub mod templates;
 pub mod threads;
 pub mod throttle;
 pub mod users;
@@ -85,6 +89,8 @@ mod j33_tests;
 mod j34_echo_tests;
 #[cfg(test)]
 mod j34_tests;
+#[cfg(test)]
+mod j35_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

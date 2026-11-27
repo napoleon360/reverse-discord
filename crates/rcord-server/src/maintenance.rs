@@ -471,6 +471,7 @@ pub async fn sweep(pool: &SqlitePool, config: &Config) -> anyhow::Result<Sweep> 
     )
     .await?;
     rcord_db::repos::security_log::purge(pool, now.saturating_sub(SECURITY_LOG_KEEP_SECS)).await?;
+    rcord_db::repos::push::purge_dead(pool, now).await?;
     let embed_directory = embed_thumb_dir(config);
     let expired_previews =
         link_previews::take_fetched_before(pool, now.saturating_sub(EMBED_RETENTION_SECS)).await?;

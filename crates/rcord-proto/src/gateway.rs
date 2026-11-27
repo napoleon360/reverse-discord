@@ -276,6 +276,10 @@ pub struct VoiceStateEvent {
     pub priority_speaking: bool,
     #[serde(default, skip_serializing_if = "crate::embed::is_false")]
     pub allow_voice_replay: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_role: Option<crate::stage::StageRole>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_to_speak_at: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -843,6 +847,18 @@ mod tests {
             serde_json::to_value(&consenting).expect("replay json")["allow_voice_replay"],
             true
         );
+        assert!(serde_json::to_value(&consenting)
+            .expect("replay json")
+            .get("stage_role")
+            .is_none());
+        let staged = VoiceStateEvent {
+            stage_role: Some(crate::stage::StageRole::Listener),
+            request_to_speak_at: Some(1_700_000_000_000),
+            ..consenting.clone()
+        };
+        let wire = serde_json::to_value(&staged).expect("stage json");
+        assert_eq!(wire["stage_role"], "listener");
+        assert_eq!(wire["request_to_speak_at"], 1_700_000_000_000_u64);
         let legacy_consent: VoiceStateEvent = serde_json::from_value(json!({
             "guild_id": "1",
             "channel_id": "3",

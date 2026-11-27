@@ -10,6 +10,7 @@ type AppRow = (
     Option<i64>,
     Option<i64>,
     Option<i64>,
+    Option<i64>,
     Option<String>,
     Option<String>,
     String,
@@ -27,6 +28,7 @@ fn map_app(row: AppRow) -> (MessageId, AppMessage) {
         application_id,
         webhook_id,
         automation_id,
+        feed_id,
         author_name,
         author_avatar,
         embeds,
@@ -39,6 +41,7 @@ fn map_app(row: AppRow) -> (MessageId, AppMessage) {
             application_id: application_id.map(snowflake),
             webhook_id: webhook_id.map(snowflake),
             automation_id: automation_id.map(snowflake),
+            feed_id: feed_id.map(snowflake),
             author_name,
             author_avatar_url: author_avatar,
             embeds: serde_json::from_str::<Vec<RichEmbed>>(&embeds).unwrap_or_default(),
@@ -61,9 +64,9 @@ pub async fn insert(
 ) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO message_app_data
-             (message_id, application_id, webhook_id, automation_id, author_name, author_avatar,
+             (message_id, application_id, webhook_id, automation_id, feed_id, author_name, author_avatar,
               embeds_json, components_json, interaction_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (message_id) DO UPDATE SET
              embeds_json = excluded.embeds_json,
              components_json = excluded.components_json",
@@ -72,6 +75,7 @@ pub async fn insert(
     .bind(app.application_id.map(|id| id.as_u64() as i64))
     .bind(app.webhook_id.map(|id| id.as_u64() as i64))
     .bind(app.automation_id.map(|id| id.as_u64() as i64))
+    .bind(app.feed_id.map(|id| id.as_u64() as i64))
     .bind(app.author_name.as_deref())
     .bind(app.author_avatar_url.as_deref())
     .bind(json_of(serde_json::to_string(&app.embeds)))
@@ -88,7 +92,7 @@ pub async fn insert(
 
 pub async fn get(pool: &SqlitePool, message_id: MessageId) -> sqlx::Result<Option<AppMessage>> {
     let row = sqlx::query_as::<_, AppRow>(
-        "SELECT message_id, application_id, webhook_id, automation_id, author_name, author_avatar,
+        "SELECT message_id, application_id, webhook_id, automation_id, feed_id, author_name, author_avatar,
                 embeds_json, components_json, interaction_json
          FROM message_app_data WHERE message_id = ?",
     )
@@ -104,7 +108,7 @@ pub async fn attach(pool: &SqlitePool, listed: &mut [Message]) -> sqlx::Result<(
     }
     let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
     let rows = sqlx::query_as::<_, AppRow>(
-        "SELECT message_id, application_id, webhook_id, automation_id, author_name, author_avatar,
+        "SELECT message_id, application_id, webhook_id, automation_id, feed_id, author_name, author_avatar,
                 embeds_json, components_json, interaction_json
          FROM message_app_data WHERE message_id IN (SELECT value FROM json_each(?))",
     )

@@ -7,12 +7,15 @@ type ChannelRow = (i64, i64, String, String, Option<i64>, i32, String, i64, i64)
 
 const CHANNEL_COLUMNS: &str = "id, guild_id, name,
      CASE WHEN EXISTS (SELECT 1 FROM forum_channels f WHERE f.channel_id = channels.id)
-          THEN 'forum' ELSE kind END,
+          THEN 'forum'
+          WHEN EXISTS (SELECT 1 FROM stage_channels s WHERE s.channel_id = channels.id)
+          THEN 'stage' ELSE kind END,
      parent_id, position, topic, slowmode_secs, user_limit";
 
 fn stored_kind(kind: ChannelType) -> &'static str {
     match kind {
         ChannelType::Forum => ChannelType::Text.as_str(),
+        ChannelType::Stage => ChannelType::Voice.as_str(),
         other => other.as_str(),
     }
 }
@@ -46,17 +49,46 @@ where
     Ok(())
 }
 
+pub(crate) async fn insert_kind_rows(
+    tx: &mut sqlx::Transaction<'static, Sqlite>,
+    ch: &Channel,
+    stage_topic: &str,
+) -> sqlx::Result<()> {
+    insert_with(&mut **tx, ch).await?;
+    match ch.kind {
+        ChannelType::Forum => {
+            sqlx::query("INSERT INTO forum_channels (channel_id) VALUES (?)")
+                .bind(ch.id.as_u64() as i64)
+                .execute(&mut **tx)
+                .await?;
+        }
+        ChannelType::Stage => {
+            sqlx::query("INSERT INTO stage_channels (channel_id, stage_topic) VALUES (?, ?)")
+                .bind(ch.id.as_u64() as i64)
+                .bind(stage_topic)
+                .execute(&mut **tx)
+                .await?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 pub async fn insert(pool: &SqlitePool, ch: &Channel) -> sqlx::Result<()> {
-    if ch.kind != ChannelType::Forum {
+    if !matches!(ch.kind, ChannelType::Forum | ChannelType::Stage) {
         return insert_with(pool, ch).await;
     }
     let mut tx = begin_immediate(pool).await?;
-    insert_with(&mut *tx, ch).await?;
-    sqlx::query("INSERT INTO forum_channels (channel_id) VALUES (?)")
-        .bind(ch.id.as_u64() as i64)
-        .execute(&mut *tx)
-        .await?;
+    insert_kind_rows(&mut tx, ch, "").await?;
     tx.commit().await
+}
+
+pub async fn count_in_guild(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<usize> {
+    let held: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM channels WHERE guild_id = ?")
+        .bind(guild_id.as_u64() as i64)
+        .fetch_one(pool)
+        .await?;
+    Ok(usize::try_from(held).unwrap_or(usize::MAX))
 }
 
 pub async fn guilds_of(
@@ -306,7 +338,12 @@ mod tests {
             map_channel(row("category", None)).map(|channel| channel.kind),
             Some(ChannelType::Category)
         );
-        assert!(map_channel(row("stage", None)).is_none());
+        assert!(map_channel(row("announcement", None)).is_none());
+        assert_eq!(
+            map_channel(row("stage", None)).map(|channel| channel.kind),
+            Some(ChannelType::Stage)
+        );
+        assert_eq!(stored_kind(ChannelType::Stage), "voice");
         assert_eq!(
             map_channel(row("forum", None)).map(|channel| channel.kind),
             Some(ChannelType::Forum)

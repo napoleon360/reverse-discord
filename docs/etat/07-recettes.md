@@ -242,6 +242,14 @@ Webhooks, robots, commandes et interactions de J31 :
 - Côté interface, tout J31 se charge à la demande ; `botKit.ts` reste pur (types seulement) pour `node --test` ; une commande slash ne doit jamais partir en texte faute de module ou de liste chargés.
 - Paquet de démarrage : 492,74 kB après J31 (`VoiceParticipants` chargé quand un salon vocal a un occupant).
 
+Salons Conférence, modèles, flux et PWA (J35) :
+
+- Un nouveau type de salon : ligne `channels` d’un type existant plus une table annexe, `CASE` de `CHANNEL_COLUMNS` et `stored_kind` ; `channels::insert_kind_rows` écrit les deux dans la même transaction (aussi pour un modèle).
+- Toute requête HTTP sortante (flux, push) passe par `state.outbound` (`storage::unfurl::Outbound`) : `admits_resolved` avant d’accepter une adresse, `get_feed` ou `post` ensuite ; un test e2e remplace `state.outbound` par `Outbound::new(Network::pinned([...]))`.
+- Une décision de notification côté serveur réutilise `rcord_proto::push::notification_decision`, copie de `notifyRule.ts` : changer l’une impose de changer l’autre et leurs deux tables de cas.
+- Une vue liée à un événement gateway peu fréquent s’abonne par `panels.ts::onDispatch` depuis un composant chargé à la demande, sans rien ajouter à `store.ts`.
+- Paquet de démarrage : 498,66 kB après J35 ; un module partagé entre le démarrage et une partie chargée à la demande part entier au démarrage (`videoSaver.ts` séparé de `dataSaver.ts` pour cette raison).
+
 Echo v2 et compte officiel v2 (J34 Echo v2) :
 
 - Une carte du fil officiel se pose avec son avis par `system_repo::deliver_with_card` (même transaction, ligne dans `system_notice_cards`) et arrive au client par `attach_cards` (hydratation des messages privés) ou `broadcast_one` ; un nouveau type de carte ajoute une variante à `SystemCard` et une valeur au `CHECK` de `system_notice_cards`, jamais à `system_notice_kind`.

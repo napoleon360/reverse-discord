@@ -21,6 +21,7 @@ type UiRow = (
     i64,
     i64,
     i64,
+    i64,
     String,
     String,
     i64,
@@ -65,6 +66,7 @@ fn map_ui(row: UiRow) -> UiPreferences {
         dnd_allow_close_friends,
         receive_system_announcements,
         onboarding_completed,
+        data_saver_mode,
         guild_folders,
         user_volumes,
         updated_at,
@@ -83,6 +85,7 @@ fn map_ui(row: UiRow) -> UiPreferences {
         dnd_allow_close_friends: dnd_allow_close_friends != 0,
         receive_system_announcements: receive_system_announcements != 0,
         onboarding_completed: onboarding_completed != 0,
+        data_saver_mode: data_saver_mode != 0,
         guild_folders: serde_json::from_str::<Vec<GuildFolder>>(&guild_folders).unwrap_or_default(),
         user_volumes: serde_json::from_str::<BTreeMap<UserId, u16>>(&user_volumes)
             .unwrap_or_default(),
@@ -130,7 +133,7 @@ pub async fn ui(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<UiPreference
     let row = sqlx::query_as::<_, UiRow>(
         "SELECT theme, font_scale, ptt_enabled, ptt_key, ptt_release_ms, vad_threshold, accent_color,
                 dm_privacy, friend_request_privacy, dnd_allow_close_friends,
-                receive_system_announcements, onboarding_completed, guild_folders_json,
+                receive_system_announcements, onboarding_completed, data_saver_mode, guild_folders_json,
                 user_volumes_json, updated_at
          FROM user_ui_preferences WHERE user_id = ?",
     )
@@ -201,9 +204,9 @@ pub async fn update(
             "INSERT INTO user_ui_preferences
                  (user_id, theme, font_scale, ptt_enabled, ptt_key, ptt_release_ms, vad_threshold, accent_color,
                   dm_privacy, friend_request_privacy, dnd_allow_close_friends,
-                  receive_system_announcements, onboarding_completed, guild_folders_json,
+                  receive_system_announcements, onboarding_completed, data_saver_mode, guild_folders_json,
                   user_volumes_json, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (user_id) DO UPDATE SET
                  theme = excluded.theme,
                  font_scale = excluded.font_scale,
@@ -217,6 +220,7 @@ pub async fn update(
                  dnd_allow_close_friends = excluded.dnd_allow_close_friends,
                  receive_system_announcements = excluded.receive_system_announcements,
                  onboarding_completed = excluded.onboarding_completed,
+                 data_saver_mode = excluded.data_saver_mode,
                  guild_folders_json = excluded.guild_folders_json,
                  user_volumes_json = excluded.user_volumes_json,
                  updated_at = excluded.updated_at",
@@ -234,6 +238,7 @@ pub async fn update(
         .bind(i64::from(ui.dnd_allow_close_friends))
         .bind(i64::from(ui.receive_system_announcements))
         .bind(i64::from(ui.onboarding_completed))
+        .bind(i64::from(ui.data_saver_mode))
         .bind(serde_json::to_string(&ui.guild_folders).unwrap_or_else(|_| "[]".into()))
         .bind(serde_json::to_string(&ui.user_volumes).unwrap_or_else(|_| "{}".into()))
         .bind(update.now)

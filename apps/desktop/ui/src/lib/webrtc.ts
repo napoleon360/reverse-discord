@@ -12,6 +12,7 @@ import type { RelaySession } from "./relay/session";
 import { OutgoingAudio } from "./outgoing";
 import { withOpusParams } from "./sdp";
 import { whisperReaches } from "./whisper";
+import { scaledBitrate } from "./videoSaver";
 
 
 export type VoiceMode = "sfu" | "p2p";
@@ -563,12 +564,22 @@ export function captureConstraints(profile: ShareProfile, fps: number = PROFILES
   };
 }
 
+let videoSaver = false;
+
+export function saveVideoData(on: boolean): void {
+  videoSaver = on;
+}
+
+function capped(bitrate: number): number {
+  return scaledBitrate(bitrate, videoSaver);
+}
+
 function simulcastEncodings(profile: ShareProfile): RTCRtpEncodingParameters[] {
   return PROFILES[profile].layers.map((layer, index) => ({
     rid: SIMULCAST_RIDS[index],
     active: layer.active,
     scaleResolutionDownBy: layer.scale,
-    maxBitrate: layer.maxBitrate,
+    maxBitrate: capped(layer.maxBitrate),
     maxFramerate: layer.fps,
   }));
 }
@@ -587,7 +598,7 @@ async function applyProfile(outlet: Outlet): Promise<void> {
     const layer = layers[Math.min(index, layers.length - 1)];
     encoding.active = outlet.live && (single || layer.active);
     encoding.scaleResolutionDownBy = single ? 1 : layer.scale;
-    encoding.maxBitrate = single ? ceiling : layer.maxBitrate;
+    encoding.maxBitrate = capped(single ? ceiling : layer.maxBitrate);
     encoding.maxFramerate = single ? plan.fps : layer.fps;
   });
   try {

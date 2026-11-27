@@ -52,6 +52,7 @@ pub async fn join(
         AppError::BadRequest("name guild_id and channel_id, or dm_id alone".into())
     })?;
     let mut capacity: Option<usize> = None;
+    let mut stage_moderator: Option<bool> = None;
     let seat = match target {
         VoiceTarget::Guild {
             guild_id,
@@ -63,10 +64,13 @@ pub async fn join(
                 .ok_or(AppError::NotFound)?;
             let granted =
                 require_channel_permission(&state, &channel, user.id, Permissions::CONNECT).await?;
-            if channel.kind != ChannelType::Voice {
+            if !channel.kind.is_voice() {
                 return Err(AppError::BadRequest(
                     "channel_id must reference a voice channel".into(),
                 ));
+            }
+            if channel.kind == ChannelType::Stage {
+                stage_moderator = Some(super::stage::moderates_stage(granted));
             }
             require_not_timed_out(&state, guild_id, user.id).await?;
             if channel.user_limit > 0 && !granted.grants(Permissions::MOVE_MEMBERS) {
@@ -99,10 +103,16 @@ pub async fn join(
         );
         (Some(endpoint), Some(claims.encode_signed(secret)))
     };
-    let preferred = if state.sfu.reachable().await {
+    let preferred = if stage_moderator.is_some() || state.sfu.reachable().await {
         VoiceMode::Sfu
     } else {
         VoiceMode::P2p
+    };
+    let stage_role = match stage_moderator {
+        Some(moderator) => Some(
+            super::stage::arriving_role(&state, target.channel_id(), user.id, moderator).await?,
+        ),
+        None => None,
     };
     let moderation = match target.guild_id() {
         Some(guild_id) => voice::moderation(&state.db.pool, guild_id, user.id)
@@ -110,9 +120,13 @@ pub async fn join(
             .unwrap_or_default(),
         None => Moderation::default(),
     };
+    let admission = voice_state::Admission {
+        moderation,
+        stage_role,
+    };
     let joined = state
         .voice
-        .join(user.id, target, moderation, preferred, seat, capacity)
+        .join(user.id, target, admission, preferred, seat, capacity)
         .ok_or(AppError::VoiceChannelFull)?;
     if let Some(previous) = joined.previous {
         voice_state::moved(&state, user.id, &previous, target);
@@ -120,6 +134,9 @@ pub async fn join(
     if let Some(current) = state.voice.get(user.id) {
         voice_state::announce_state(&state, user.id, &current);
         voice_state::greet_whispers(&state, user.id);
+        if current.on_stage() {
+            super::stage::announce_later(&state, current.channel_id);
+        }
     }
     if let VoiceTarget::Dm(dm_id) = target {
         match joined.ring {
@@ -239,6 +256,16 @@ pub async fn stream(
         AppError::BadRequest("join a voice channel before changing the voice state".into())
     })?;
     require_call_access(&state, &current, user.id).await?;
+    let publishes = body.priority_speaking == Some(true)
+        || body.self_stream == Some(true)
+        || body.self_video == Some(true)
+        || body
+            .whisper_targets
+            .as_deref()
+            .is_some_and(|targets| !targets.is_empty());
+    if current.stage_listener() && publishes {
+        return Err(super::stage::listener_refusal());
+    }
     if let Some(speaking) = body.priority_speaking {
         if speaking {
             require_priority(&state, &current, user.id).await?;
@@ -462,7 +489,9 @@ pub async fn sfu_offer(
             "the SFU refused the offer: {reason}"
         ))),
         Err(SfuError::Disabled | SfuError::Unreachable) => {
-            voice_state::fall_back_to_peers(&state, &current);
+            if !current.on_stage() {
+                voice_state::fall_back_to_peers(&state, &current);
+            }
             Err(AppError::Unavailable)
         }
     }
@@ -553,6 +582,8 @@ fn described(
             occupied_since: None,
             priority_speaking: false,
             allow_voice_replay: false,
+            stage_role: None,
+            request_to_speak_at: None,
         },
     }
 }

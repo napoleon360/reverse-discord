@@ -120,6 +120,15 @@ pub async fn insert(pool: &SqlitePool, rule: &AutomodRule) -> sqlx::Result<Inser
         tx.rollback().await?;
         return Ok(InsertOutcome::LimitReached);
     }
+    insert_row(&mut tx, rule).await?;
+    tx.commit().await?;
+    Ok(InsertOutcome::Created)
+}
+
+pub(crate) async fn insert_row(
+    tx: &mut sqlx::Transaction<'static, sqlx::Sqlite>,
+    rule: &AutomodRule,
+) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO automod_rules
              (id, guild_id, name, enabled, trigger_type, trigger_metadata_json, actions_json,
@@ -138,10 +147,9 @@ pub async fn insert(pool: &SqlitePool, rule: &AutomodRule) -> sqlx::Result<Inser
     .bind(rule.creator_id.map(|id| id.as_u64() as i64))
     .bind(rule.created_at)
     .bind(rule.updated_at)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    tx.commit().await?;
-    Ok(InsertOutcome::Created)
+    Ok(())
 }
 
 pub async fn update(pool: &SqlitePool, rule: &AutomodRule) -> sqlx::Result<bool> {

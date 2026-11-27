@@ -589,7 +589,7 @@ fn relay_voice_signal(state: &AppState, user_id: UserId, data: Option<serde_json
     else {
         return;
     };
-    if own.channel_id != peer.channel_id {
+    if own.channel_id != peer.channel_id || own.on_stage() {
         return;
     }
     let key = format!("signal:{user_id}");

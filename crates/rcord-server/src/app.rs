@@ -67,6 +67,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     tokio::spawn(gateway::voice_state::sweep_orphans(state.clone()));
     tokio::spawn(maintenance::run_periodic(state.clone()));
     tokio::spawn(crate::timers::run(state.clone()));
+    tokio::spawn(crate::feeds::run(state.clone()));
     let app = router(state);
 
     let listener = TcpListener::bind(config.http_bind).await?;
@@ -161,6 +162,10 @@ fn api_routes() -> Router<AppState> {
         .merge(api::automations::routes())
         .merge(api::e2ee::routes())
         .merge(api::watch::routes())
+        .merge(api::stage::routes())
+        .merge(api::templates::routes())
+        .merge(api::feeds::routes())
+        .merge(api::push::routes())
         .merge(api::whiteboard::routes())
         .merge(api::app_media::routes())
         .merge(api::applications::routes())

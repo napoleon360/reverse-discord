@@ -1,5 +1,7 @@
 <script lang="ts">
   import { absoluteUrl } from "../lib/api";
+  import { embedsHeld } from "../lib/dataSaver";
+  import { app } from "../lib/store";
   import { linkCards, readEmbeds } from "../lib/embeds";
   import type { LinkSource } from "../lib/embeds";
   import { openLightbox } from "../lib/lightbox";
@@ -15,6 +17,8 @@
   let { embeds, links, onsuppress }: Props = $props();
 
   const cards = $derived(linkCards(readEmbeds(embeds), links));
+  let revealed = $state(false);
+  const held = $derived(embedsHeld($app.settings.ui.data_saver_mode === true, revealed));
 
   function zoom(url: string): void {
     const items: LightboxItem[] = [];
@@ -35,7 +39,11 @@
   }
 </script>
 
-{#if cards.length > 0}
+{#if cards.length > 0 && held}
+  <button type="button" class="saver-preview" data-testid="data-saver-embeds" onclick={() => (revealed = true)}>
+    {cards.length} aperçu{cards.length > 1 ? "s" : ""} masqué{cards.length > 1 ? "s" : ""} · économie de données · Cliquer pour charger
+  </button>
+{:else if cards.length > 0}
   <div class="previews" data-testid="embed-list">
     {#each cards as card (card.url)}
       <EmbedCard
@@ -51,6 +59,21 @@
 {/if}
 
 <style>
+  .saver-preview {
+    margin-top: 6px;
+    padding: 6px 10px;
+    border: 1px dashed var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--bg-secondary);
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 0.8125rem;
+    cursor: pointer;
+  }
+  .saver-preview:hover {
+    color: var(--text-normal);
+    border-color: var(--brand);
+  }
   .previews {
     display: flex;
     flex-direction: column;

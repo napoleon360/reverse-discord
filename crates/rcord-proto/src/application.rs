@@ -102,7 +102,9 @@ pub fn event_gate(event: &str) -> EventGate {
         | "GUILD_MEMBER_PROFILE_UPDATE"
         | "GUILD_BAN_ADD"
         | "GUILD_BAN_REMOVE" => EventGate::Intent(Intents::GUILD_MEMBERS),
-        "VOICE_STATE_UPDATE" => EventGate::Intent(Intents::GUILD_VOICE_STATES),
+        "VOICE_STATE_UPDATE" | "STAGE_STATE_UPDATE" => {
+            EventGate::Intent(Intents::GUILD_VOICE_STATES)
+        }
         "MESSAGE_CREATE"
         | "MESSAGE_UPDATE"
         | "MESSAGE_DELETE"
@@ -455,6 +457,7 @@ mod tests {
         "GUILD_BAN_ADD",
         "GUILD_BAN_REMOVE",
         "VOICE_STATE_UPDATE",
+        crate::stage::STAGE_STATE_UPDATE,
         "MESSAGE_CREATE",
         "MESSAGE_UPDATE",
         "MESSAGE_DELETE",

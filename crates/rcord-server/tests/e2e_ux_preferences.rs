@@ -336,6 +336,7 @@ fn default_settings() -> Value {
             "dnd_allow_close_friends": true,
             "receive_system_announcements": true,
             "onboarding_completed": false,
+            "data_saver_mode": false,
             "updated_at": null
         },
         "notifications": []

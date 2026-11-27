@@ -215,7 +215,7 @@
     if (channel.kind === "category") {
       return "la catégorie";
     }
-    return channel.kind === "voice" ? "le salon vocal" : "le salon";
+    return channel.stage ? "la conférence" : channel.kind === "voice" ? "le salon vocal" : "le salon";
   }
 
   function isActive(channel: Channel): boolean {
@@ -839,7 +839,7 @@
                   aria-current={channel.kind !== "voice" && isActive(channel) ? "page" : undefined}
                   aria-pressed={channel.kind === "voice" ? isActive(channel) : undefined}
                   aria-label={channel.kind === "voice"
-                    ? `Salon vocal ${locked ? "privé " : ""}${channel.name}${timer === null ? "" : ", occupé"}${occupancy === null ? "" : `, ${occupancy} places${full ? ", complet" : ""}`}`
+                    ? `${channel.stage ? "Conférence" : "Salon vocal"} ${locked ? "privé " : ""}${channel.name}${timer === null ? "" : ", occupé"}${occupancy === null ? "" : `, ${occupancy} places${full ? ", complet" : ""}`}`
                     : `Salon ${locked ? "privé " : ""}${channel.name}${mentions > 0 ? `, ${mentions} mention${mentions > 1 ? "s" : ""}` : ""}${unread ? ", messages non lus" : ""}${muted ? ", en sourdine" : ""}`}
                   onclick={() => void open(channel)}
                 >
@@ -847,7 +847,7 @@
                     <span class="unread-dot" aria-hidden="true"></span>
                   {/if}
                   <span class="glyph" aria-hidden="true">
-                    <Icon name={channel.kind === "voice" ? "volume" : channel.kind === "forum" ? "forum" : "hash"} size={16} />
+                    <Icon name={channel.stage ? "radio" : channel.kind === "voice" ? "volume" : channel.kind === "forum" ? "forum" : "hash"} size={16} />
                     {#if locked}
                       <span class="lock" data-testid="channel-lock" title="Salon privé">
                         <Icon name="lock" size={9} />

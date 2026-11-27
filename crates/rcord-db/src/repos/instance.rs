@@ -783,6 +783,8 @@ pub async fn delete_account(
         "DELETE FROM user_afk WHERE user_id = ?1",
         "DELETE FROM user_voice_stats WHERE user_id = ?1",
         "DELETE FROM system_notice_cards WHERE user_id = ?1",
+        "DELETE FROM push_subscriptions WHERE user_id = ?1",
+        "DELETE FROM stage_speakers WHERE user_id = ?1",
     ] {
         sqlx::query(statement).bind(id).execute(&mut *tx).await?;
     }

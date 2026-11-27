@@ -1047,6 +1047,51 @@ Migration `0027_j28_notes_spoilers_event_reminders.sql` : colonne `spoiler` (0 o
 - IA locale facultative, désactivée par défaut : `GET` et `PATCH /admin/companion-ai` `{ enabled?, endpoint?, model? }` (administrateur ; `rcord-cli admin companion-ai --enabled … --endpoint … --model …`). Adresse `http://` ou `https://` sans identifiants, requête ni fragment, 300 caractères au plus, hôte sur le réseau privé (boucle locale, RFC 1918, lien local, `100.64/10`, `fc00::/7`, `fe80::/10`, `localhost`, nom sans point, `.local`, `.lan`, `.home.arpa`, `.internal`, `.localdomain`, `.intranet`) ; modèle de 1 à 64 caractères `A-Za-z0-9._-:/` ; activer exige les deux.
 - `POST /companion/ask` `{ question }` : 404 tant que l’IA est désactivée ; question de 1 à 1 000 caractères ; 5 questions par minute et par membre (429) ; appel `POST <adresse>/v1/chat/completions` (ou le chemin donné) au format OpenAI, sans redirection ni mandataire, nom d’hôte résolu puis épinglé s’il ne pointe que vers des adresses privées, délai total de 15 s, réponse lue par morceaux jusqu’à 64 Kio (sinon 503) ; seuls une consigne fixe et la question partent, aucun message d’aucun salon. Réponse `{ answer, model, truncated, local: true }`, `answer` limité à 2 000 caractères ; moteur injoignable ou trop lent : 503.
 
+## Salons Conférence, modèles JSON, flux GitHub/RSS et Web Push (J35)
+
+Nouveaux codes : 40070 auditeur d’une conférence, 40071 modèle invalide, 40072 adresse de flux refusée, 40073 plafond de flux, 40074 flux illisible, 40075 endpoint push refusé, 40076 clés push invalides. Nouveau plafond : 500 salons par serveur (`POST /guilds/{id}/channels` répond 400 au-delà).
+
+### Salons Conférence
+
+- `POST /guilds/{id}/channels` accepte `kind: "stage"`. Une conférence est stockée en salon vocal avec une ligne `stage_channels` et rendue `"stage"` partout ; elle n’a pas de limite d’utilisateurs.
+- `GET /channels/{id}/stage` (membre qui voit le salon) → `{ guild_id, channel_id, topic, speakers: [id], listeners: [id], requests: [{ user_id, requested_at }] }` (`requested_at` en millisecondes Unix, demandes triées de la plus ancienne à la plus récente, 100 au plus).
+- `PATCH /channels/{id}/stage` `{ topic }` : modérateur de scène (`MANAGE_CHANNELS` ou `MUTE_MEMBERS` sur le salon), 120 caractères au plus, blancs réduits ; renvoie l’état.
+- `POST /channels/{id}/stage/request-speak` lève la main d’un auditeur présent (400 pour un orateur) ; `DELETE` la baisse.
+- `POST /channels/{id}/stage/speakers/{user_id}` : un modérateur fait monter un membre présent (lui-même compris) ; la promotion est gardée dans `stage_speakers` tant que le salon n’a pas été vidé, et survit donc à une reconnexion.
+- `DELETE /channels/{id}/stage/speakers/{user_id}` : un modérateur renvoie un orateur dans le public, ou chacun redescend lui-même. `DELETE /channels/{id}/stage/requests/{user_id}` : un modérateur refuse une demande (404 sans demande).
+- 30 actions par minute et par compte ; 400 quand le membre visé n’est pas sur la scène, 403 sans le droit, 404 pour un salon qui n’est pas une conférence.
+- `POST /voice/join` vers une conférence rend toujours `mode: "sfu"` (jamais de pair-à-pair, même sans SFU joignable : les clients passent alors par le relais). Rôle à l’arrivée : orateur pour un modérateur de scène ou un membre déjà promu, auditeur sinon.
+- Un auditeur est muet côté serveur : son audio n’est routé ni par le SFU (`mute` de `SfuCommand::State`) ni par le relais ; `PATCH /voice/state` avec `self_stream`, `self_video`, `whisper_targets` ou `priority_speaking` lui répond 403 `40070` ; le soundboard lui répond 403 ; ses signaux pair-à-pair sont ignorés. Une redescente coupe aussi son partage d’écran, sa caméra et sa voix prioritaire. Déplacer un membre vers une conférence (`PATCH /guilds/{id}/voice-states/{user_id}` avec `channel_id`) est refusé (400).
+
+### Modèles de serveur
+
+- `GET /guilds/{id}/template` (`MANAGE_GUILD`, 10 par minute) → `{ format: "rcord_template_v1", exported_at, guild: { name, description?, everyone_permissions }, roles: [{ id, name, permissions, color, hoist, mentionable }], channels: [{ id, name, kind, parent_id?, position, topic?, slowmode_secs, user_limit, stage_topic?, overwrites?: [{ role_id, allow, deny }] }], automod_rules: [{ name, enabled, trigger_type, trigger_metadata, actions, exempt_role_ids?, exempt_channel_ids? }], automations: [{ name, enabled, trigger, actions, cooldown_secs }] }`.
+- Les `id` sont des références locales au fichier (1 pour « tout le monde », puis les rôles par position croissante, puis les salons) : aucun identifiant du serveur d’origine, ni message, membre, bannissement, webhook, jeton, icône ou bannière. Les réglages propres à un membre et les automatisations sur réaction (liées à un message) ne sont pas exportés.
+- `POST /guilds/from-template` (corps de 512 Kio au plus, sinon 413 ; 5 par 10 minutes) : le JSON est validé strictement (champ inconnu refusé, références de catégorie, de rôle et de salon résolues, catégories sans parent, alerte AutoMod vers un salon textuel, mêmes plafonds que le serveur : 500 salons, 249 rôles, 25 règles AutoMod, 25 automatisations, 50 exemptions par règle, réglages de salon limités aux permissions de salon, commandes slash uniques), sinon 400 `40071` avec la raison. Le serveur est créé en une transaction (nouveaux snowflakes, références remappées, identité des automatisations si besoin) pour l’appelant, qui en devient propriétaire, puis `GUILD_CREATE` ; `max_guilds_per_user` s’applique.
+
+### Flux GitHub et RSS/Atom
+
+- `GET /guilds/{id}/feeds`, `POST /guilds/{id}/feeds` `{ channel_id, url, github?: "releases" | "commits" }`, `PATCH /guilds/{id}/feeds/{feed_id}` `{ channel_id?, enabled? }`, `DELETE /guilds/{id}/feeds/{feed_id}`, `POST /guilds/{id}/feeds/{feed_id}/check` (6 par 5 minutes). Permission `MANAGE_WEBHOOKS` ou `MANAGE_GUILD` ; 20 changements par minute ; 10 flux par serveur (400 `40073`).
+- Une adresse `https://github.com/propriétaire/dépôt[/…]` devient `…/releases.atom` (par défaut) ou `…/commits.atom` ; toute autre adresse est un flux RSS ou Atom.
+- Garde SSRF (celle des aperçus de liens) : `https` seulement, sans identifiants, port 443, hôte public (boucle locale, RFC 1918, lien local dont `169.254.169.254`, IPv6 privée et adresses réservées refusées), résolution DNS vérifiée avant la connexion, adresse du pair revérifiée, trois redirections au plus, chacune revérifiée et en `https` (400 `40072` à la création, échec compté ensuite).
+- À la création, le flux est lu une fois (titre, dernier article mémorisé : aucun article déjà paru n’est publié ; un flux encore vide publiera ses premiers articles) ; un échec de lecture répond 400 `40074` avec la raison.
+- Relève : tâche de fond toutes les minutes, 5 flux dus par passage, chaque flux au plus toutes les 15 minutes ; requête conditionnelle (`If-None-Match`, `If-Modified-Since` : un 304 ne transfère aucun corps), délai de 8 secondes, réponse bornée à 512 Kio ; analyseur XML sans résolution d’entités (une DTD qui déclare des entités est refusée, une entité inconnue est ignorée), 50 articles lus, 3 publiés au plus par relève, du plus ancien au plus récent ; `last_item_id` avance après chaque article, un article refusé à la publication (AutoMod) est sauté sans être rejoué ; 10 échecs consécutifs désactivent le flux (`disabled: true`), `PATCH { enabled: true }` le réactive.
+- Publication : auteur = identité des automatisations du serveur, `app.feed_id`, `app.author_name` (titre du flux), contenu vide et un embed (`title`, `description` en texte brut de 600 caractères au plus, `url` seulement en `https`, `color`, `footer.text` « FLUX · source · auteur »).
+- `ChannelFeed` : `{ id, guild_id, channel_id, kind: "rss" | "github_releases" | "github_commits", source_url, normalized_url, title, last_checked_at, last_error, error_count, disabled, created_by, created_at }` ; `FeedCheck` : `{ posted, not_modified }`.
+
+### Web Push
+
+- `GET /push/vapid-public-key` → `{ public_key }` (base64url d’un point P-256 non compressé de 65 octets). La paire VAPID est créée au premier besoin et gardée dans `instance_vapid_keys`.
+- `POST /push/subscribe` avec le corps de `PushSubscription.toJSON()` (`endpoint`, `keys.p256dh`, `keys.auth` ; `expirationTime` ignoré) → `{ subscriptions }` ; 10 par minute. `endpoint` : `https` public de 1024 caractères au plus, même garde SSRF que les flux (400 `40075`) ; clés valides (400 `40076`) ; un endpoint n’appartient qu’à un compte (403) ; l’abonnement est lié à la session qui l’enregistre (déconnexion ou révocation : plus aucun envoi, ligne purgée) ; 10 appareils par compte, le plus ancien est remplacé.
+- `DELETE /push/subscribe` `{ endpoint }` → `{ subscriptions }` (404 inconnu) ; `POST /push/test` (3 par minute) → `{ subscriptions }` = nombre d’envois acceptés par les services push.
+- Envoi : uniquement vers un compte qui n’a aucune connexion gateway ; message privé (contenu remplacé par « Message chiffré de bout en bout » dans une conversation secrète) ou message de salon, selon la règle de notification de l’interface (niveau du salon, du serveur ou global, sourdines, `@everyone` supprimé, Ne pas déranger sauf ami proche qui écrit directement, message silencieux jamais, auteur bloqué jamais).
+- Charge utile chiffrée selon la RFC 8291 (`Content-Encoding: aes128gcm`, un enregistrement de 4096 octets), en-tête `Authorization: vapid t=<JWT ES256>, k=<clé publique>` (audience = origine de l’endpoint, validité 12 heures, `sub` = `https://RCORD_PUBLIC_HOST`), `TTL: 3600`, `Urgency: high` pour un ami proche en Ne pas déranger. Réponse 404 ou 410 : abonnement supprimé ; 5 échecs de suite : supprimé.
+- Contenu déchiffré : `{ title, body, url: "/channels/{guild_id|@me}/{channel_id}/{message_id}", tag, vip? }` ; le service worker l’affiche et ouvre `url` au clic.
+
+### Préférences
+
+- `UiPreferences.data_saver_mode` (faux par défaut) : réglé par `PATCH /users/@me/settings` `{ ui: { data_saver_mode } }`, diffusé par `USER_SETTINGS_UPDATE`.
+
 ## Echo v2, compte officiel v2 et horodatages dynamiques (J34 Echo v2)
 
 Deuxième jalon numéroté J34 par sa consigne (après le durcissement de la sécurité ci-dessous). Nouveau code : 40069 résumé refusé dans une conversation chiffrée de bout en bout.

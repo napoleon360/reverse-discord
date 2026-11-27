@@ -337,11 +337,12 @@ async fn count_failure(
 pub async fn logout(
     State(state): State<AppState>,
     headers: HeaderMap,
-    _user: AuthUser,
+    user: AuthUser,
 ) -> AppResult<(HeaderMap, &'static str)> {
     if let Some(token) = bearer(&headers) {
         sessions::revoke(&state.db.pool, token).await?;
     }
+    rcord_db::repos::push::forget_session(&state.db.pool, user.session_id).await?;
     Ok((cleared_cookie(), "ok"))
 }
 

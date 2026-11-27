@@ -382,6 +382,23 @@ pub(super) async fn post(
     if thread_id.is_none() {
         super::automation_engine::message_posted(state, &channel, &msg);
     }
+    crate::push::notify(
+        state,
+        crate::push::Delivery {
+            author_id: user_id,
+            message_id: msg.id,
+            content: msg.content.clone(),
+            silent: msg.silent,
+            origin: crate::push::Origin::Channel {
+                guild_id: channel.guild_id,
+                channel_id: channel.id,
+                channel_name: channel.name.clone(),
+                mentions: msg.mentions.iter().map(|user| user.id).collect(),
+                roles: msg.mention_roles.clone(),
+                everyone: msg.mention_everyone,
+            },
+        },
+    );
     if !msg.author_bot {
         let mentioned: Vec<UserId> = msg.mentions.iter().map(|user| user.id).collect();
         crate::echo::after_message(
@@ -451,6 +468,15 @@ pub(super) async fn app_parts(
         interaction: body.interaction.clone(),
         ..AppMessage::default()
     }))
+}
+
+pub(crate) async fn post_as_feed(
+    state: &AppState,
+    channel: &Channel,
+    author: UserId,
+    app: AppMessage,
+) -> AppResult<Message> {
+    post_as_webhook(state, channel, author, "", app).await
 }
 
 pub(super) async fn post_as_webhook(

@@ -205,6 +205,8 @@ pub struct AppMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automation_id: Option<AutomationId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feed_id: Option<crate::feed::FeedId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_avatar_url: Option<String>,

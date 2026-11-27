@@ -430,3 +430,9 @@ Aucun changement entre clients et SFU. Gateway et API : opcode 3 étendu (`custo
 2. `Permissions::PRIORITY_SPEAKER` (`1 << 19`) rejoint les permissions réglables par salon.
 3. Nouvelle route `PATCH /api/v1/guilds/{guild_id}/members/{user_id}/voice` (alias) ; le type d’audit `member_voice_moderate` n’est plus écrit, remplacé par quatre types précis.
 4. Aucun changement du protocole de contrôle du SFU ni du relais.
+
+## Salons Conférence (J35)
+
+- Une conférence (`kind: "stage"`) négocie toujours le SFU : `POST /voice/join` y rend `mode: "sfu"` même quand le SFU ne répond pas, et l’échec d’une offre n’y fait jamais basculer le salon en pair-à-pair ; sans SFU, la voix passe par le relais.
+- Chaque état vocal d’une conférence porte un rôle de scène. Un auditeur est traité comme muet par le serveur : `SfuCommand::State` part avec `mute: true` (le moteur du SFU ne route pas son audio, sans changement de `rcord-voice`), le relais l’écarte (`MemberFlags.muted`), ses annonces de parole sont ignorées et ses signaux pair-à-pair ne sont pas relayés. `server_mute` reste la sourdine de modération, distincte.
+- Une promotion ou une redescente change le rôle dans le registre, puis émet `VOICE_STATE_UPDATE`, l’état SFU et `STAGE_STATE_UPDATE` ; le relais relit les drapeaux à chaque trame.

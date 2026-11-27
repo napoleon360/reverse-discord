@@ -61,6 +61,8 @@
       ? "WEBHOOK"
       : message.app?.automation_id !== undefined
         ? "AUTO"
+        : message.app?.feed_id !== undefined
+        ? "FLUX"
         : message.author_bot === true || author?.bot === true
         ? "BOT"
         : null,

@@ -285,7 +285,7 @@ export type Guild = {
 
 export type GuildPatch = { name?: string; icon_url?: string | null };
 
-export type ChannelKind = "text" | "voice" | "category" | "forum";
+export type ChannelKind = "text" | "voice" | "category" | "forum" | "stage";
 
 export type GuildFolder = { id: number | null; name?: string; color?: number; guild_ids: Id[] };
 
@@ -332,7 +332,12 @@ export type Channel = {
   topic?: string;
   slowmode_secs?: number;
   user_limit?: number;
+  stage?: boolean;
 };
+
+export function shaped(channel: Channel): Channel {
+  return channel.kind === "stage" ? { ...channel, kind: "voice", stage: true } : channel;
+}
 
 export type Message = {
   id: Id;
@@ -750,6 +755,7 @@ export type UiSettings = {
   dnd_allow_close_friends?: boolean;
   receive_system_announcements?: boolean;
   onboarding_completed?: boolean;
+  data_saver_mode?: boolean;
   guild_folders?: GuildFolder[];
   user_volumes?: Record<Id, number>;
   updated_at: number | null;
@@ -1165,8 +1171,8 @@ export function listMembers(guildId: Id): Promise<User[]> {
   return request<User[]>("GET", `/guilds/${idSegment(guildId)}/members`);
 }
 
-export function listChannels(guildId: Id): Promise<Channel[]> {
-  return request<Channel[]>("GET", `/guilds/${idSegment(guildId)}/channels`);
+export async function listChannels(guildId: Id): Promise<Channel[]> {
+  return (await request<Channel[]>("GET", `/guilds/${idSegment(guildId)}/channels`)).map(shaped);
 }
 
 export function createChannel(
@@ -1179,19 +1185,19 @@ export function createChannel(
     name,
     kind,
     parent_id: parentId,
-  });
+  }).then(shaped);
 }
 
 export function updateChannel(channelId: Id, patch: ChannelPatch): Promise<Channel> {
-  return request<Channel>("PATCH", `/channels/${idSegment(channelId)}`, patch);
+  return request<Channel>("PATCH", `/channels/${idSegment(channelId)}`, patch).then(shaped);
 }
 
 export function deleteChannel(channelId: Id): Promise<void> {
   return request<void>("DELETE", `/channels/${idSegment(channelId)}`);
 }
 
-export function reorderChannels(guildId: Id, placements: ChannelPlacement[]): Promise<Channel[]> {
-  return request<Channel[]>("PATCH", `/guilds/${idSegment(guildId)}/channels`, placements);
+export async function reorderChannels(guildId: Id, placements: ChannelPlacement[]): Promise<Channel[]> {
+  return (await request<Channel[]>("PATCH", `/guilds/${idSegment(guildId)}/channels`, placements)).map(shaped);
 }
 
 export function createInvite(

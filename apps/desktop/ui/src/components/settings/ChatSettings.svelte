@@ -2,7 +2,7 @@
   import { display, setDisplay } from "../../lib/displayPrefs";
   import type { ChatDensity, ClockFormat, SpoilerMode, TimestampMode } from "../../lib/displayPrefs";
   import { formatTime } from "../../lib/format";
-  import { app, setShowEmbeds } from "../../lib/store";
+  import { app, setShowEmbeds, updateSettings } from "../../lib/store";
   import RcordSelect from "../RcordSelect.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
 
@@ -93,6 +93,16 @@
       checked={$app.showEmbeds}
       testid="embeds-toggle"
       onchange={(on) => setShowEmbeds(on)}
+    />
+  </fieldset>
+  <fieldset class="ui-section" id="settings-anchor-data-saver">
+    <legend>Données</legend>
+    <RcordSwitch
+      label="Mode économie de données"
+      hint="Les images lourdes, GIF, vidéos et aperçus de liens attendent un clic avant de se charger, et la vidéo envoyée en appel passe à un débit réduit. Réglage enregistré sur votre compte."
+      checked={$app.settings.ui.data_saver_mode === true}
+      testid="data-saver-toggle"
+      onchange={(on) => updateSettings({ ui: { data_saver_mode: on } })}
     />
   </fieldset>
   <fieldset class="ui-section">
