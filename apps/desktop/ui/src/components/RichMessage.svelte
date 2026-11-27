@@ -6,12 +6,14 @@
   import type { Attachment, Embed, Id, Poll, ReactionSummary } from "../lib/api";
   import { customToken } from "../lib/emoji";
   import type { GuildEmojis } from "../lib/emoji";
-  import { OFFICIAL_AVATAR, avatarSource, formatTime, initials } from "../lib/format";
+  import { minuteClock } from "../lib/clock";
+  import { OFFICIAL_AVATAR, avatarSource, formatTime, initials, localeTag } from "../lib/format";
   import { inviteCodeOf, inviteCodesIn } from "../lib/invites";
   import { messageLinkTarget } from "../lib/messageLinks";
   import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../lib/markdown";
   import type { InlineNode, MarkdownContext } from "../lib/markdown";
   import { openInviteLanding } from "../lib/store";
+  import { formatTimestamp, fullTimestamp, isoTimestamp } from "../lib/timestamps";
   import Icon from "./Icon.svelte";
   import OfficialBadge from "./OfficialBadge.svelte";
 
@@ -113,6 +115,7 @@
     "⭐",
     "☕",
   ];
+  const stampOptions = $derived({ locale: localeTag($display.locale), hour12: $display.chat.clock === "12h" });
   const NO_ATTACHMENTS: Attachment[] = [];
   const NO_EMBEDS: readonly Embed[] = [];
   const HOVER_DELAY_MS = 300;
@@ -516,7 +519,14 @@
         title={`:${node.name}:`}
         loading="lazy"
         draggable="false"
-      />{:else if node.kind === "spoiler"}{#if isRevealed(node.id)}<span class="spoiler revealed"
+      />{:else if node.kind === "timestamp"}<time
+        class="timestamp"
+        data-testid="timestamp"
+        data-style={node.style}
+        datetime={isoTimestamp(node.seconds)}
+        title={fullTimestamp(node.seconds, stampOptions)}
+        >{formatTimestamp(node.seconds, node.style, node.style === "R" ? $minuteClock : 0, stampOptions)}</time
+      >{:else if node.kind === "spoiler"}{#if isRevealed(node.id)}<span class="spoiler revealed"
           >{@render inline(node.children)}</span
         >{:else}<span
           class="spoiler"
@@ -1169,6 +1179,16 @@
   }
   .content a:hover {
     text-decoration-thickness: 2px;
+  }
+  .timestamp {
+    padding: 0 3px;
+    border-radius: var(--rcord-radius-xs, 4px);
+    background-color: var(--rcord-timestamp-bg);
+    color: var(--rcord-timestamp-text);
+    cursor: help;
+  }
+  .timestamp:hover {
+    background-color: var(--rcord-timestamp-bg-hover);
   }
   .inline-code {
     padding: 1px 5px;

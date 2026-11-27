@@ -152,9 +152,30 @@ export type DmMessage = {
   expires_at?: number;
   encrypted?: SealedPayload | null;
   system_notice_kind?: SystemNoticeKind;
+  system_card?: SystemCard;
 };
 
 export type SystemNoticeKind = "security" | "announcement" | "moderation" | "export";
+
+export type LoginAlertState = "pending" | "acknowledged" | "revoked";
+
+export type HealthReport = {
+  generated_at: number;
+  window_days: number;
+  since: number | null;
+  disk_free_bytes: number | null;
+  disk_total_bytes: number | null;
+  database_bytes: number;
+  media_bytes: number;
+  new_accounts: number;
+  active_sessions: number;
+  server_errors: number;
+};
+
+export type SystemCard =
+  | { kind: "login_alert"; session_id: Id; state: LoginAlertState }
+  | { kind: "health_report"; report: HealthReport }
+  | { kind: "changelog"; version: string; previous_version: string | null };
 
 export type PollAnswer = { answer_id: number; text: string; votes: number; me_voted: boolean };
 
@@ -728,6 +749,7 @@ export type UiSettings = {
   friend_request_privacy?: FriendRequestPrivacy;
   dnd_allow_close_friends?: boolean;
   receive_system_announcements?: boolean;
+  onboarding_completed?: boolean;
   guild_folders?: GuildFolder[];
   user_volumes?: Record<Id, number>;
   updated_at: number | null;

@@ -120,9 +120,9 @@ async fn migration_0016_keeps_nicknames_preferences_and_seeds_the_server_cap() {
     let pool = &db.pool;
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        33
+        34
     );
-    assert_eq!(crate::pool::latest_migration(), 33);
+    assert_eq!(crate::pool::latest_migration(), 34);
     let cheffe = profiles::get(pool, HQ, ALICE)
         .await
         .expect("profile")
@@ -153,7 +153,9 @@ async fn migration_0016_keeps_nicknames_preferences_and_seeds_the_server_cap() {
         assert!(sqlx::query(refused).execute(pool).await.is_err(), "{refused}");
     }
     sqlx::query(
-        "INSERT INTO user_ui_preferences (user_id, theme, accent_color, updated_at) VALUES (3, 'emerald_forest', 65280, 5)",
+        "INSERT INTO user_ui_preferences (user_id, theme, accent_color, updated_at) VALUES (3, 'emerald_forest', 65280, 5)
+         ON CONFLICT (user_id) DO UPDATE SET theme = excluded.theme, accent_color = excluded.accent_color,
+             updated_at = excluded.updated_at",
     )
     .execute(pool)
     .await

@@ -7,6 +7,7 @@ pub mod calls;
 pub mod companion;
 pub mod discovery;
 pub mod e2ee;
+pub mod echo;
 pub mod embed;
 pub mod emoji;
 pub mod error;

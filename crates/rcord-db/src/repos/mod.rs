@@ -9,6 +9,7 @@ pub mod devices;
 pub mod discovery;
 pub mod dms;
 pub mod e2ee_keys;
+pub mod echo;
 pub mod emojis;
 pub mod ephemeral;
 pub mod export;
@@ -80,6 +81,8 @@ mod j31_tests;
 mod j32_tests;
 #[cfg(test)]
 mod j33_tests;
+#[cfg(test)]
+mod j34_echo_tests;
 #[cfg(test)]
 mod j34_tests;
 #[cfg(test)]

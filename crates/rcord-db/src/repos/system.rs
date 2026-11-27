@@ -1,6 +1,7 @@
 use super::begin_immediate;
 use super::read_states;
 use super::users::{map_user, UserRow};
+use rcord_proto::echo::SystemCard;
 use rcord_proto::ids::{ChannelId, MessageId, Snowflake, UserId};
 use rcord_proto::rest::User;
 use rcord_proto::system::{
@@ -216,6 +217,18 @@ pub async fn deliver(
     kind: SystemNoticeKind,
     content: &str,
 ) -> sqlx::Result<Vec<Placed>> {
+    deliver_with_card(pool, system_id, slots, kind, content, None, 0).await
+}
+
+pub async fn deliver_with_card(
+    pool: &SqlitePool,
+    system_id: UserId,
+    slots: &[Slot],
+    kind: SystemNoticeKind,
+    content: &str,
+    card: Option<&SystemCard>,
+    now: i64,
+) -> sqlx::Result<Vec<Placed>> {
     let mut placed = Vec::with_capacity(slots.len());
     if slots.is_empty() {
         return Ok(placed);
@@ -264,6 +277,9 @@ pub async fn deliver(
         .bind(kind.as_str())
         .execute(&mut *tx)
         .await?;
+        if let Some(card) = card {
+            super::echo::insert_card(&mut tx, slot.message_id, slot.user_id, card, now).await?;
+        }
         read_states::advance_dm_author(&mut tx, dm_id, system_id, slot.message_id).await?;
         read_states::bump_dm_unread(&mut tx, dm_id, system_id).await?;
         placed.push(Placed {

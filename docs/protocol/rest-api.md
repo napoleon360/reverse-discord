@@ -1047,6 +1047,41 @@ Migration `0027_j28_notes_spoilers_event_reminders.sql` : colonne `spoiler` (0 o
 - IA locale facultative, désactivée par défaut : `GET` et `PATCH /admin/companion-ai` `{ enabled?, endpoint?, model? }` (administrateur ; `rcord-cli admin companion-ai --enabled … --endpoint … --model …`). Adresse `http://` ou `https://` sans identifiants, requête ni fragment, 300 caractères au plus, hôte sur le réseau privé (boucle locale, RFC 1918, lien local, `100.64/10`, `fc00::/7`, `fe80::/10`, `localhost`, nom sans point, `.local`, `.lan`, `.home.arpa`, `.internal`, `.localdomain`, `.intranet`) ; modèle de 1 à 64 caractères `A-Za-z0-9._-:/` ; activer exige les deux.
 - `POST /companion/ask` `{ question }` : 404 tant que l’IA est désactivée ; question de 1 à 1 000 caractères ; 5 questions par minute et par membre (429) ; appel `POST <adresse>/v1/chat/completions` (ou le chemin donné) au format OpenAI, sans redirection ni mandataire, nom d’hôte résolu puis épinglé s’il ne pointe que vers des adresses privées, délai total de 15 s, réponse lue par morceaux jusqu’à 64 Kio (sinon 503) ; seuls une consigne fixe et la question partent, aucun message d’aucun salon. Réponse `{ answer, model, truncated, local: true }`, `answer` limité à 2 000 caractères ; moteur injoignable ou trop lent : 503.
 
+## Echo v2, compte officiel v2 et horodatages dynamiques (J34 Echo v2)
+
+Deuxième jalon numéroté J34 par sa consigne (après le durcissement de la sécurité ci-dessous). Nouveau code : 40069 résumé refusé dans une conversation chiffrée de bout en bout.
+
+### Horodatages dynamiques
+
+- Un message peut contenir `<t:SECONDES>` ou `<t:SECONDES:STYLE>` (secondes Unix entières, ±8,64 × 10¹² au plus) avec `STYLE` parmi `t`, `T`, `d`, `D`, `f` (défaut), `F`, `R`. Le serveur le stocke et le diffuse tel quel ; seul le client le rend, dans la langue et le fuseau du lecteur (`R` : relatif rafraîchi chaque minute). Un jeton hors bornes ou d’un style inconnu reste du texte.
+
+### Absence (`/afk`)
+
+- `PUT /users/@me/afk` `{ reason? }` → `{ reason, since }` : raison aplatie (contrôles et blancs répétés réduits), 120 caractères au plus (400 au-delà) ; la présence passe à `idle` (`PRESENCE_UPDATE`) et la présence d’avant est gardée. Un second appel change la raison sans changer `since`. 10 appels par minute.
+- `GET /users/@me/afk` → `{ reason, since }` ou `null` ; `DELETE /users/@me/afk` → 204.
+- Tout message humain envoyé dans un salon, un fil ou un message privé (même chiffré) efface l’absence et rétablit la présence d’avant si elle est encore `idle`.
+- Un message qui mentionne un membre absent (mention directe, résolue par le serveur) envoie `AFK_NOTICE` à son seul auteur, une fois par minute et par paire (voir `gateway.md`).
+
+### Statistiques (`/stats`)
+
+- `GET /users/@me/stats` → `{ window_days: 7, messages_sent, voice_secs, top_channels: [{ channel_id, guild_id, channel_name, guild_name, messages }], generated_at }` : messages des salons et privés des 7 derniers jours (par plancher d’identifiant), temps vocal des 7 derniers jours UTC (échantillonné chaque minute), trois salons au plus parmi ceux que l’utilisateur voit encore. Réponse gardée 60 s par compte ; 20 appels par minute.
+
+### Résumé (`/recap`)
+
+- `POST /companion/recap` `{ channel_id | dm_id, count? }` (`count` : 20 par défaut, ou 50) : 404 tant que l’IA locale est désactivée (avant toute autre vérification) ; 400 pour un autre `count` ou si les deux cibles (ou aucune) sont données ; 404 sans accès au salon (`VIEW_CHANNEL`) ou hors destinataires ; 403 `code` 40069 dans une conversation chiffrée, avant tout appel au moteur. Même seau que `/ask` (5 par minute) et même délai (15 s). Transcription « auteur : texte » des derniers messages, 400 caractères par ligne et 12 000 au total, envoyée avec une consigne fixe qui la traite comme des données. Réponse `{ summary, model, truncated, message_count, local: true }` ; aucun message lisible : réponse immédiate sans moteur.
+
+### Cartes du fil officiel
+
+- Un message du compte `rcord` peut porter `system_card` (absent sinon) : `{ kind: "login_alert", session_id, state: "pending" | "acknowledged" | "revoked" }`, `{ kind: "health_report", report }` ou `{ kind: "changelog", version, previous_version }`. `system_notice_kind` reste dans ses quatre valeurs (`security` pour une alerte de connexion, `announcement` pour le rapport et les notes de version).
+- `POST /system/notices/{message_id}/acknowledge` : passe une alerte de connexion `pending` à `acknowledged` (sans effet sinon) ; `POST /system/notices/{message_id}/revoke-session` : révoque la session visée (si elle vit encore, avec `SESSIONS_REVOKED`) et passe l’alerte à `revoked`. Réponse `{ dm_id, message_id, card, signed_out }` (`signed_out` vrai si la session révoquée est celle de l’appel) et `SYSTEM_CARD_UPDATE` vers les sessions du titulaire. 404 pour un message sans alerte de connexion, 403 pour l’alerte d’un autre compte ; 20 actions par minute.
+- `GET /system/changelog?since=VERSION` → `{ current_version, entries: [{ version, date, highlights }] }` : entrées de `CHANGELOG_APP.json` postérieures à `since` et jusqu’à la version du serveur, de la plus récente à la plus ancienne.
+- Notes de version : à chaque `Identify` d’un compte humain, le serveur compare `CARGO_PKG_VERSION` à `last_seen_server_version` ; une montée de version dépose une seule carte `changelog` (préférence des annonces générales respectée), la première version vue et un retour arrière sont seulement enregistrés.
+
+### Rapport de santé
+
+- `GET /admin/health-report` → `{ enabled, interval_days, last_sent_at }` ; `PATCH /admin/health-report` `{ enabled?, interval_days? }` (1 à 30 jours, 7 par défaut ; activer démarre l’horloge) ; administrateur prêt, sans sudo.
+- `POST /admin/health-report/send` (3 par minute) → `{ recipients, report }` avec `report` = `{ generated_at, window_days, since, disk_free_bytes, disk_total_bytes, database_bytes, media_bytes, new_accounts, active_sessions, server_errors }` : espace du volume de `RCORD_DATA_DIR`, base et journal WAL, fichiers de médias, comptes créés en 7 jours, sessions actives, réponses 500 depuis le dernier rapport (compteur remis à zéro). Le rapport part dans le fil officiel de chaque administrateur actif et listé. `rcord-cli admin health-report` fait de même depuis la base ; la boucle de maintenance l’envoie quand la fréquence est échue.
+
 ## Durcissement de la sécurité, modale de création, Découvrir et champs unifiés (J34)
 
 Le modèle complet et le déploiement durci sont décrits dans `SECURITY.md` à la racine du dépôt. Nouveaux codes : 40057 `ADMIN_2FA_REQUIRED`, 40058 `SUDO_REQUIRED`, 40059 `ADMIN_NOT_ALLOWLISTED`, 40060 champ privilégié, 40061 identifiants invalides, 40062 mot de passe trop faible, 40063 quota de stockage, 40064 compte verrouillé, 40065 mode d’inscription fixé par l’hôte, 40066 origine refusée, 40067 jeton de rafraîchissement refusé, 40068 serveur absent de Découvrir, 50004 hachage saturé.

@@ -13,6 +13,7 @@ use tracing::{debug, warn};
 
 pub const EPHEMERAL_SWEEP_EVERY: Duration = Duration::from_secs(15);
 pub const REMINDER_CHECK_EVERY: Duration = Duration::from_secs(5);
+pub const VOICE_SAMPLE_EVERY: Duration = Duration::from_secs(60);
 const REMINDER_BATCH: i64 = 200;
 
 pub async fn sweep_ephemeral(state: &AppState, now: i64) -> anyhow::Result<u64> {
@@ -102,10 +103,22 @@ pub async fn run(state: AppState) {
 pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Duration) {
     let mut sweep = tokio::time::interval(sweep_every);
     let mut remind = tokio::time::interval(remind_every);
+    let mut voice = tokio::time::interval(VOICE_SAMPLE_EVERY);
     sweep.set_missed_tick_behavior(MissedTickBehavior::Delay);
     remind.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    voice.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut sampled = std::time::Instant::now();
     loop {
         tokio::select! {
+            _ = voice.tick() => {
+                let elapsed = sampled.elapsed();
+                sampled = std::time::Instant::now();
+                match crate::echo::sample_voice(&state, elapsed).await {
+                    Ok(0) => {}
+                    Ok(counted) => debug!(counted, "voice time recorded"),
+                    Err(error) => warn!(%error, "voice time could not be recorded"),
+                }
+            }
             _ = sweep.tick() => {
                 match sweep_ephemeral(&state, now_secs()).await {
                     Ok(0) => {}

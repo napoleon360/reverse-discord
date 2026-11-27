@@ -242,6 +242,16 @@ Webhooks, robots, commandes et interactions de J31 :
 - Côté interface, tout J31 se charge à la demande ; `botKit.ts` reste pur (types seulement) pour `node --test` ; une commande slash ne doit jamais partir en texte faute de module ou de liste chargés.
 - Paquet de démarrage : 492,74 kB après J31 (`VoiceParticipants` chargé quand un salon vocal a un occupant).
 
+Echo v2 et compte officiel v2 (J34 Echo v2) :
+
+- Une carte du fil officiel se pose avec son avis par `system_repo::deliver_with_card` (même transaction, ligne dans `system_notice_cards`) et arrive au client par `attach_cards` (hydratation des messages privés) ou `broadcast_one` ; un nouveau type de carte ajoute une variante à `SystemCard` et une valeur au `CHECK` de `system_notice_cards`, jamais à `system_notice_kind`.
+- Un changement d’état d’une carte se fait par compare-et-échange sur `state` (`set_login_state`) puis `SYSTEM_CARD_UPDATE` vers le titulaire ; la vérification d’appartenance (403) précède toute action.
+- Une commande Echo d’IA va dans le groupe `ai` de `NATIVE_COMMANDS` : cachée de l’autocomplétion et répondue « IA locale non activée » sans rien publier tant que `ask_enabled` est faux ; côté serveur, 404 avant toute autre vérification.
+- Un module qui formate des dates (`timestamps.ts`, `echoMath.ts`) prend la langue, le fuseau et l’instant en paramètres pour que `node --test` soit le même sous Windows et en CI ; comparer aux sorties d’`Intl` plutôt qu’à des chaînes figées quand ICU insère des espaces fines.
+- Une horloge d’interface partagée passe par un magasin `readable` qui démarre au premier abonné et s’arrête au dernier (`clock.ts`) ; jamais un `setInterval` par message.
+- Un appel du chemin d’envoi des messages ne lit pas la base pour l’absence : `AfkBook` en mémoire, rechargé par `load_afk` au démarrage.
+- Paquet de démarrage : 497,10 kB après J34 Echo v2 (`RcordSelect` sorti du démarrage ; visite, minuteurs, cartes et réglage du rapport chargés à la demande).
+
 Sécurité durcie de J34 :
 
 - Une route d’administration prend `InstanceAdmin` (drapeau, liste blanche, 2FA) et appelle `admin.require_sudo()` si elle détruit ou change l’instance ; une action critique du compte passe par `auth::confirm_fresh(state, user, password)`.

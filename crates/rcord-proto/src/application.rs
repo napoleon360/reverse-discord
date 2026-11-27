@@ -146,7 +146,9 @@ pub fn event_gate(event: &str) -> EventGate {
         | "WHITEBOARD_REJECTED"
         | "E2EE_KEY_UPDATE"
         | "APPLICATION_COMMANDS_UPDATE"
-        | "GUILD_AUTOMATIONS_UPDATE" => EventGate::Never,
+        | "GUILD_AUTOMATIONS_UPDATE"
+        | "AFK_NOTICE"
+        | "SYSTEM_CARD_UPDATE" => EventGate::Never,
         _ => EventGate::Unclassified,
     }
 }
@@ -502,6 +504,8 @@ mod tests {
         "E2EE_KEY_UPDATE",
         "APPLICATION_COMMANDS_UPDATE",
         "GUILD_AUTOMATIONS_UPDATE",
+        crate::echo::AFK_NOTICE,
+        crate::echo::SYSTEM_CARD_UPDATE,
     ];
 
     #[test]

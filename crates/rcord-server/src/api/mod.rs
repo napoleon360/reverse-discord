@@ -14,6 +14,7 @@ pub mod companion;
 pub mod discovery;
 pub mod dms;
 pub mod e2ee;
+pub mod echo;
 pub mod embeds;
 pub mod emojis;
 pub mod export_stream;

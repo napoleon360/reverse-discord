@@ -17,6 +17,7 @@ static MESSAGES_DISPATCHED_TOTAL: AtomicU64 = AtomicU64::new(0);
 static VOICE_JOIN_TOTAL: AtomicU64 = AtomicU64::new(0);
 static GATEWAY_SESSIONS_LAGGED_TOTAL: AtomicU64 = AtomicU64::new(0);
 static GATEWAY_HEARTBEAT_TIMEOUTS_TOTAL: AtomicU64 = AtomicU64::new(0);
+static SERVER_ERRORS_PENDING: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Snapshot {
@@ -45,6 +46,18 @@ pub fn ws_connection_opened() -> WsConnectionGuard {
 
 pub fn http_request() {
     HTTP_REQUESTS_TOTAL.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn server_error() {
+    SERVER_ERRORS_PENDING.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn take_server_errors() -> u64 {
+    SERVER_ERRORS_PENDING.swap(0, Ordering::Relaxed)
+}
+
+pub fn restore_server_errors(count: u64) {
+    SERVER_ERRORS_PENDING.fetch_add(count, Ordering::Relaxed);
 }
 
 pub fn message_dispatched() {
@@ -204,6 +217,16 @@ pub async fn track_requests(req: Request, next: Next) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn server_errors_are_taken_once_and_restored_on_failure() {
+        server_error();
+        server_error();
+        let taken = take_server_errors();
+        assert!(taken >= 2);
+        restore_server_errors(taken);
+        assert!(take_server_errors() >= taken);
+    }
 
     #[test]
     fn counters_only_grow() {

@@ -39,6 +39,7 @@ pub const MANIFEST_FILE: &str = "manifest.json";
 pub const UPLOAD_SUFFIX: &str = "_upload";
 pub const STRAY_MIN_AGE: Duration = Duration::from_secs(3_600);
 const PURGE_INTERVAL: Duration = Duration::from_secs(1_800);
+const VOICE_STATS_KEPT_DAYS: i64 = 35;
 pub const EXPIRED_EVENT_MAX_IDS: usize = 500;
 const BLOCK: usize = 512;
 const ATTACHMENT_PREFIX: &str = "attachments/";
@@ -542,6 +543,16 @@ pub async fn run_periodic(state: AppState) {
     let mut ticker = tokio::time::interval(PURGE_INTERVAL);
     loop {
         ticker.tick().await;
+        match crate::health::run_if_due(&state).await {
+            Ok(Some(sent)) => info!(recipients = sent.recipients, "weekly health report sent"),
+            Ok(None) => {}
+            Err(error) => warn!(%error, "health report could not be sent"),
+        }
+        let floor =
+            rcord_proto::echo::stats_day(AppState::now_secs() as i64) - VOICE_STATS_KEPT_DAYS;
+        if let Err(error) = rcord_db::repos::echo::purge_voice_stats(&state.db.pool, floor).await {
+            warn!(%error, "old voice statistics could not be purged");
+        }
         let outcome = purge_and_announce(&state).await;
         match state.db.shrink_memory().await {
             Ok(connections) => tracing::debug!(connections, "sqlite memory released"),

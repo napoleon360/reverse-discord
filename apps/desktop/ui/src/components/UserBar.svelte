@@ -16,7 +16,6 @@
   } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
   import Icon from "./Icon.svelte";
-  import RcordSelect from "./RcordSelect.svelte";
 
   type Props = {
     onaccount?: () => void;
@@ -153,12 +152,14 @@
     <p class="who">Connecté en tant que <strong>{user?.username ?? ""}</strong></p>
     <label class="presence">
       <span class="presence-label">Statut</span>
-      <RcordSelect
-        testid="status-select"
-        value={$app.selfStatus as string}
-        options={PRESENCE_ORDER.map((status) => ({ value: status as string, label: PRESENCE_LABELS[status] }))}
-        onchange={pickPresence}
-      />
+      {#await import("./RcordSelect.svelte") then picker}
+        <picker.default
+          testid="status-select"
+          value={$app.selfStatus as string}
+          options={PRESENCE_ORDER.map((status) => ({ value: status as string, label: PRESENCE_LABELS[status] }))}
+          onchange={pickPresence}
+        />
+      {/await}
     </label>
     {#if panelOpen}
       {#await loadStatusEditor() then loaded}

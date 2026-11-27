@@ -70,11 +70,11 @@ test("autocomplete lists natives by prefix, hides /ask while disabled and yields
   assert.ok(nativeSuggestions("/", true).some((command) => command.name === "ask"));
   assert.deepEqual(
     nativeSuggestions("/s", false).map((command) => command.name),
-    ["serverinfo", "shrug", "spoiler", "status"],
+    ["serverinfo", "shrug", "spoiler", "status", "stats"],
   );
   assert.deepEqual(
     nativeSuggestions("/p", false, new Set(["ping"])).map((command) => command.name),
-    [],
+    ["poll"],
   );
   assert.deepEqual(nativeSuggestions("/ping ", false), []);
   assert.deepEqual(nativeSuggestions("bonjour", false), []);

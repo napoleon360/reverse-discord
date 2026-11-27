@@ -40,6 +40,9 @@
 }
 
 :where(:root) {
+  --rcord-timestamp-bg: color-mix(in srgb, var(--rcord-text-normal, #e5e7eb) 9%, transparent);
+  --rcord-timestamp-bg-hover: color-mix(in srgb, var(--rcord-text-normal, #e5e7eb) 16%, transparent);
+  --rcord-timestamp-text: var(--rcord-text-normal, inherit);
   --rcord-state-hover: var(--rcord-bg-hover);
   --rcord-state-active: var(--rcord-bg-selected);
   --rcord-state-selected: var(--rcord-bg-selected-strong);

@@ -159,6 +159,7 @@ async fn hydrate_links(
     reactions::attach_dm(pool, listed, viewer).await?;
     mention_rows::attach_dm(pool, listed).await?;
     polls::attach_dm(pool, listed, viewer).await?;
+    rcord_db::repos::echo::attach_cards(pool, listed).await?;
     let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
     let mut files = present_grouped(
         state,
@@ -387,6 +388,15 @@ async fn send_sealed(
             channel,
             message: message.clone(),
         },
+    );
+    crate::echo::after_message(
+        state,
+        user_id,
+        &[],
+        crate::echo::Place::Dm {
+            dm_id: message.dm_id,
+        },
+        message.id,
     );
     Ok(Json(message))
 }
@@ -904,6 +914,16 @@ pub async fn send(
         },
     );
     embeds::schedule(&state, target, user.id, missing);
+    let mentioned: Vec<UserId> = message.mentions.iter().map(|user| user.id).collect();
+    crate::echo::after_message(
+        &state,
+        user.id,
+        &mentioned,
+        crate::echo::Place::Dm {
+            dm_id: message.dm_id,
+        },
+        message.id,
+    );
     Ok(Json(message))
 }
 

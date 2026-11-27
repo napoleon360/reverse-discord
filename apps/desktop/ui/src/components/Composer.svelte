@@ -12,6 +12,9 @@
   import { EMPTY_DIRECTORY, mentionQuery, tokenizeEmojis, tokenizeMentions } from "../lib/markdown";
   import type { MentionDirectory, MentionQuery } from "../lib/markdown";
   import { app, discardUpload, startUpload } from "../lib/store";
+  import { formatTimestamp, readTimestampToken } from "../lib/timestamps";
+  import { localeTag } from "../lib/format";
+  import { display } from "../lib/displayPrefs";
   import type { RecordedNote } from "../lib/voiceRecorder";
   import Icon from "./Icon.svelte";
 
@@ -138,6 +141,18 @@
   const outgoing = $derived(tokenizeMentions(prepared(content), directory));
   const length = $derived(Array.from(outgoing.trim()).length);
   const overLimit = $derived(length > MESSAGE_MAX_CHARS);
+  const stampPreview = $derived.by((): string[] => {
+    if (!content.includes("<t:")) {
+      return [];
+    }
+    const options = { locale: localeTag($display.locale), hour12: $display.chat.clock === "12h" };
+    return (content.match(/<t:-?\d{1,13}(?::[tTdDfFR])?>/g) ?? [])
+      .slice(0, 3)
+      .flatMap((token) => {
+        const stamp = readTimestampToken(token);
+        return stamp === null ? [] : [formatTimestamp(stamp.seconds, stamp.style, Date.now(), options)];
+      });
+  });
   const sendable = $derived(
     !disabled &&
       !sending &&
@@ -487,6 +502,23 @@
         field?.focus();
         return;
       }
+      if (ran.kind === "poll") {
+        if (onpoll === undefined) {
+          notice = "Les sondages ne sont pas disponibles dans cette conversation.";
+          field?.focus();
+          return;
+        }
+        sending = true;
+        const posted = await onpoll(ran.draft);
+        sending = false;
+        if (posted) {
+          notice = null;
+          content = "";
+          storeDraft();
+        }
+        field?.focus();
+        return;
+      }
       if (ran.kind === "send") {
         outgoingText = ran.content;
       }
@@ -807,6 +839,11 @@
 
   {#if notice}
     <p class="notice" role="alert">{notice}</p>
+  {/if}
+  {#if stampPreview.length > 0}
+    <p class="stamp-preview" data-testid="timestamp-preview">
+      <Icon name="clock" size={12} />Aperçu dans votre fuseau : {stampPreview.join(" · ")}
+    </p>
   {/if}
 
   {#if pickerOpen}
@@ -1299,6 +1336,17 @@
     width: 1.625rem;
     height: 1.625rem;
     border-radius: 50%;
+  }
+  .stamp-preview {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    padding: 4px 10px;
+    border-radius: var(--rcord-radius-md, 8px);
+    background-color: var(--rcord-timestamp-bg);
+    color: var(--rcord-text-muted, var(--text-muted));
+    font-size: 0.75rem;
   }
   .notice {
     margin: 0;

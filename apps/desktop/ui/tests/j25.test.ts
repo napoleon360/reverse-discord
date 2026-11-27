@@ -539,8 +539,8 @@ function worstOverlap(recipe: Recipe): number {
   return worst;
 }
 
-test("the eighteen sound effects are balanced across profiles and never saturate", () => {
-  assert.equal(SOUND_EVENTS.length, 18);
+test("the nineteen sound effects are balanced across profiles and never saturate", () => {
+  assert.equal(SOUND_EVENTS.length, 19);
   for (const event of SOUND_EVENTS) {
     const levels = SOUND_PROFILES.map((profile) => level(soundRecipe(profile, event)));
     const spread = Math.max(...levels) / Math.min(...levels);

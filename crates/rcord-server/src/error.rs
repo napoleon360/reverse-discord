@@ -139,6 +139,7 @@ impl IntoResponse for AppError {
                 (StatusCode::NOT_FOUND, ProtoError::not_found())
             }
             _ => {
+                crate::metrics::server_error();
                 tracing::error!(error = %self, "internal error");
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,

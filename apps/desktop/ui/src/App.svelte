@@ -43,6 +43,7 @@
     showInviteCard,
   } from "./lib/store";
   import { stageOffers, voiceJoining } from "./lib/voiceDock";
+  import { echoTimers } from "./lib/echoFeed";
   import ChannelList from "./components/ChannelList.svelte";
   import ConnectionBanner from "./components/ConnectionBanner.svelte";
   import GuildMessage from "./components/GuildMessage.svelte";
@@ -1111,6 +1112,18 @@
 
 <ConnectionBanner />
 <Shortcuts />
+
+{#if $app.user !== null && $app.settings.ui.onboarding_completed === false}
+  {#await import("./components/OnboardingTour.svelte") then tour}
+    <tour.default />
+  {/await}
+{/if}
+
+{#if $echoTimers.length > 0}
+  {#await import("./components/EchoTimers.svelte") then timers}
+    <timers.default />
+  {/await}
+{/if}
 
 {#if adminOpen && $app.user !== null && $app.isInstanceAdmin}
   {#await loadAdmin() then view}

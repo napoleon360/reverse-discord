@@ -2,6 +2,7 @@ use crate::api::embeds::EmbedService;
 use crate::api::interactions::InteractionHub;
 use crate::auth::vault::TotpVault;
 use crate::config::{Config, HttpPolicy};
+use crate::echo::{AfkBook, StatsCache};
 use crate::error::{AppError, AppResult};
 use crate::gateway::bots::BotRegistry;
 use crate::gateway::dispatcher::{self, GatewayEvent, Scope};
@@ -94,6 +95,9 @@ pub struct AppState {
     pub system_account: Arc<OnceLock<UserId>>,
     pub companion_timeout: Duration,
     pub announcement_pace: Duration,
+    pub server_version: Arc<str>,
+    pub afk: Arc<AfkBook>,
+    pub stats: Arc<StatsCache>,
 }
 
 impl AppState {
@@ -133,6 +137,9 @@ impl AppState {
             system_account: Arc::new(OnceLock::new()),
             companion_timeout: Duration::from_secs(ASK_TIMEOUT_SECS),
             announcement_pace: ANNOUNCEMENT_PACE,
+            server_version: Arc::from(env!("CARGO_PKG_VERSION")),
+            afk: Arc::new(AfkBook::default()),
+            stats: Arc::new(StatsCache::default()),
         }
     }
 

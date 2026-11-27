@@ -2056,6 +2056,7 @@ function readDmMessage(entry: unknown): DmMessage | null {
     return null;
   }
   const notice = readNoticeKind(payload.system_notice_kind);
+  const card = readSystemCard(payload.system_card);
   return {
     id,
     dm_id: dmId,
@@ -2076,7 +2077,47 @@ function readDmMessage(entry: unknown): DmMessage | null {
     expires_at: typeof payload.expires_at === "number" ? payload.expires_at : undefined,
     encrypted: readSealed(payload.encrypted),
     ...(notice === null ? {} : { system_notice_kind: notice }),
+    ...(card === null ? {} : { system_card: card }),
   };
+}
+
+function readSystemCard(value: unknown): api.SystemCard | null {
+  const card = record(value);
+  if (card === null) {
+    return null;
+  }
+  if (card.kind === "login_alert") {
+    const sessionId = text(card.session_id);
+    const state = card.state === "acknowledged" || card.state === "revoked" ? card.state : "pending";
+    return sessionId === null ? null : { kind: "login_alert", session_id: sessionId, state };
+  }
+  if (card.kind === "health_report" && record(card.report) !== null) {
+    return { kind: "health_report", report: card.report as api.HealthReport };
+  }
+  if (card.kind === "changelog" && typeof card.version === "string") {
+    return { kind: "changelog", version: card.version, previous_version: text(card.previous_version) };
+  }
+  return null;
+}
+
+function applySystemCard(payload: Record<string, unknown>): void {
+  const messageId = text(payload.message_id);
+  const card = readSystemCard(payload.card);
+  if (messageId === null || card === null) {
+    return;
+  }
+  app.update((state) => ({
+    ...state,
+    dmMessages: state.dmMessages.map((message) => (message.id === messageId ? { ...message, system_card: card } : message)),
+  }));
+}
+
+export function adoptSystemCard(messageId: Id, card: api.SystemCard): void {
+  applySystemCard({ message_id: messageId, card });
+}
+
+export function completeOnboarding(): void {
+  updateSettings({ ui: { onboarding_completed: true } });
 }
 
 function readNoticeKind(value: unknown): api.SystemNoticeKind | null {
@@ -5159,6 +5200,10 @@ function applyDispatch(event: string, data: unknown): void {
     applyPollVote(payload);
   } else if (event === "BOOKMARK_CREATE" || event === "BOOKMARK_DELETE") {
     applyBookmark(payload, event === "BOOKMARK_CREATE");
+  } else if (event === "SYSTEM_CARD_UPDATE") {
+    applySystemCard(payload);
+  } else if (event === "AFK_NOTICE") {
+    void import("./echoRun").then((kit) => kit.showAfkNotice(payload as unknown as import("./echoRun").AfkNotice));
   } else if (event === "DM_REACTION_ADD") {
     applyDmReaction(payload, true);
   } else if (event === "DM_REACTION_REMOVE") {

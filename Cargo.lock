@@ -4669,6 +4669,7 @@ dependencies = [
  "hkdf 0.12.4",
  "hmac 0.12.1",
  "image",
+ "libc",
  "rand 0.8.8",
  "rcord-cli",
  "rcord-client-core",
@@ -4691,6 +4692,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

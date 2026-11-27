@@ -60,6 +60,10 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     state.security = security;
     state.totp_vault = vault;
     crate::system::ensure(&state).await?;
+    let away = crate::echo::load_afk(&state).await?;
+    if away > 0 {
+        info!(away, "afk statuses restored");
+    }
     tokio::spawn(gateway::voice_state::sweep_orphans(state.clone()));
     tokio::spawn(maintenance::run_periodic(state.clone()));
     tokio::spawn(crate::timers::run(state.clone()));
@@ -165,6 +169,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::companion::routes())
         .merge(api::discovery::routes())
         .merge(api::system_announcements::routes())
+        .merge(api::echo::routes())
         .route(RELAY_PATH, get(gateway::relay::ws_handler))
 }
 

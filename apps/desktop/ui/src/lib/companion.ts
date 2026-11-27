@@ -1,6 +1,6 @@
 export type EchoTone = "info" | "warning" | "security" | "diagnostic" | "success";
 
-export type EchoActionKind = "open-privacy" | "open-sessions" | "open-blocked" | "copy-report";
+export type EchoActionKind = "open-privacy" | "open-sessions" | "open-blocked" | "copy-report" | "open-voice" | "open-appearance" | "open-keybinds";
 
 export type EchoAction = { kind: EchoActionKind; label: string };
 
@@ -20,7 +20,7 @@ export type EchoDraft = {
 
 export type EchoMessage = EchoDraft & { id: string; createdAt: number };
 
-export type NativeGroup = "info" | "chat" | "fun" | "ai";
+export type NativeGroup = "info" | "chat" | "fun" | "tools" | "ai";
 
 export type NativeCommand = {
   name: string;
@@ -78,6 +78,16 @@ export const DICE_MAX_MODIFIER = 1000;
 export const REMIND_MIN_SECS = 60;
 export const REMIND_MAX_SECS = 365 * 86_400;
 export const ASK_MAX_CHARS = 1000;
+export const POLL_QUESTION_MAX = 300;
+export const POLL_ANSWER_MAX = 55;
+export const POLL_MIN_ANSWERS = 2;
+export const POLL_MAX_ANSWERS = 10;
+export const TIMER_MIN_SECS = 5;
+export const TIMER_MAX_SECS = 86_400;
+export const TIMER_MAX_ACTIVE = 5;
+export const TIMER_LABEL_MAX = 80;
+export const AFK_REASON_MAX = 120;
+export const RECAP_COUNTS: readonly number[] = [20, 50];
 export const SHRUG = String.raw`¯\\\_(ツ)\_/¯`;
 export const TABLEFLIP = "(╯°□°)╯︵ ┻━┻";
 export const UNFLIP = "┬─┬ノ( º _ ºノ)";
@@ -127,8 +137,61 @@ export const NATIVE_COMMANDS: readonly NativeCommand[] = [
   { name: "coinflip", usage: "/coinflip", description: "Pile ou face", group: "fun", sends: false },
   { name: "remind", usage: "/remind <durée> <note>", description: "Rappel personnel (15m, 2h, 1d)", group: "fun", sends: false },
   { name: "status", usage: "/status [texte]", description: "Change ou efface votre statut personnalisé", group: "fun", sends: false },
+  { name: "afk", usage: "/afk [raison]", description: "Absent jusqu'à votre prochain message, Echo prévient qui vous mentionne", group: "info", sends: false },
+  { name: "stats", usage: "/stats", description: "Votre activité des 7 derniers jours", group: "info", sends: false },
+  { name: "poll", usage: '/poll "Question" "Choix A" "Choix B"', description: "Crée un sondage dans ce salon (2 à 10 choix)", group: "chat", sends: false },
+  { name: "timer", usage: "/timer <durée> [libellé]", description: "Minuteur local de 5 s à 24 h (1h30, 5m, 90s)", group: "tools", sends: false },
+  { name: "calc", usage: "/calc <expression>", description: "Calculatrice : + - * / ^ %, parenthèses, sqrt, abs, round", group: "tools", sends: false },
+  { name: "convert", usage: "/convert <valeur> <source> <cible>", description: "Unités (km, lb, °C, Go, km/h…) et fuseaux horaires", group: "tools", sends: false },
   { name: "ask", usage: "/ask <question>", description: "Question à l'IA locale de l'instance", group: "ai", sends: false },
+  { name: "recap", usage: "/recap [20|50]", description: "Résumé local des derniers messages de ce salon", group: "ai", sends: false },
 ];
+
+export type OnboardingStep = {
+  title: string;
+  body: string;
+  fields: EchoField[];
+  action: EchoAction;
+};
+
+export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
+  {
+    title: "Réglez votre micro et votre casque",
+    body: "Choisissez vos périphériques, testez votre voix et le mode de détection dans **Voix & Vidéo** avant votre premier appel.",
+    fields: [
+      { label: "Micro", value: "Périphérique d'entrée et volume" },
+      { label: "Casque", value: "Sortie audio et réduction du bruit" },
+    ],
+    action: { kind: "open-voice", label: "Ouvrir Voix & Vidéo" },
+  },
+  {
+    title: "Choisissez votre thème",
+    body: "Six thèmes, une couleur d'accent et le **Studio CSS** pour aller plus loin : tout se règle dans **Apparence**.",
+    fields: [
+      { label: "Thèmes", value: "Sombre, clair, Midnight Obsidian…" },
+      { label: "Studio CSS", value: "Vos propres styles, en toute sécurité" },
+    ],
+    action: { kind: "open-appearance", label: "Ouvrir Apparence" },
+  },
+  {
+    title: "Les raccourcis essentiels",
+    body: "Trois gestes suffisent pour circuler partout dans rcord.",
+    fields: [
+      { label: "Ctrl+K", value: "Palette de navigation" },
+      { label: "Ctrl+I", value: "Boîte de réception" },
+      { label: "/help", value: "Toutes les commandes d'Echo" },
+    ],
+    action: { kind: "open-keybinds", label: "Voir les raccourcis clavier" },
+  },
+];
+
+export function onboardingAfter(index: number, choice: "next" | "skip"): number | null {
+  if (choice === "skip") {
+    return null;
+  }
+  const next = index + 1;
+  return next < ONBOARDING_STEPS.length ? next : null;
+}
 
 export const SHORTCUTS: readonly EchoField[] = [
   { label: "Ctrl+K", value: "Palette de commandes" },
@@ -139,7 +202,163 @@ export const SHORTCUTS: readonly EchoField[] = [
 ];
 
 export function nativeCommands(askEnabled: boolean): NativeCommand[] {
-  return NATIVE_COMMANDS.filter((command) => askEnabled || command.name !== "ask");
+  return NATIVE_COMMANDS.filter((command) => askEnabled || command.group !== "ai");
+}
+
+export function isAiCommand(name: string): boolean {
+  return NATIVE_COMMANDS.some((command) => command.name === name && command.group === "ai");
+}
+
+const QUOTES: Readonly<Record<string, string>> = { '"': '"', "“": "”", "«": "»", "„": "“" };
+
+export function quotedArguments(args: string): { ok: true; parts: string[] } | { ok: false; error: string } {
+  const parts: string[] = [];
+  let index = 0;
+  while (index < args.length) {
+    const character = args[index];
+    if (/\s/.test(character)) {
+      index += 1;
+      continue;
+    }
+    const closing = QUOTES[character];
+    if (closing !== undefined) {
+      const end = args.indexOf(closing, index + 1);
+      if (end === -1) {
+        return { ok: false, error: "Un guillemet n'est pas refermé." };
+      }
+      parts.push(args.slice(index + 1, end).replace(/\s+/g, " ").trim());
+      index = end + 1;
+      continue;
+    }
+    let end = index;
+    while (end < args.length && !/\s/.test(args[end])) {
+      end += 1;
+    }
+    parts.push(args.slice(index, end));
+    index = end;
+  }
+  return { ok: true, parts };
+}
+
+export function parsePoll(args: string): { ok: true; question: string; answers: string[] } | { ok: false; error: string } {
+  const usage = 'Usage : /poll "Question" "Choix A" "Choix B", chaque élément entre guillemets.';
+  const split = quotedArguments(args.trim());
+  if (!split.ok) {
+    return { ok: false, error: `${split.error} ${usage}` };
+  }
+  const [question = "", ...answers] = split.parts;
+  if (question === "" || answers.length === 0) {
+    return { ok: false, error: usage };
+  }
+  if ([...question].length > POLL_QUESTION_MAX) {
+    return { ok: false, error: `La question tient en ${POLL_QUESTION_MAX} caractères au plus.` };
+  }
+  if (answers.length < POLL_MIN_ANSWERS || answers.length > POLL_MAX_ANSWERS) {
+    return { ok: false, error: `Un sondage propose de ${POLL_MIN_ANSWERS} à ${POLL_MAX_ANSWERS} choix (${answers.length} reçu${answers.length > 1 ? "s" : ""}).` };
+  }
+  if (answers.some((answer) => answer === "")) {
+    return { ok: false, error: "Un choix est vide." };
+  }
+  if (answers.some((answer) => [...answer].length > POLL_ANSWER_MAX)) {
+    return { ok: false, error: `Chaque choix tient en ${POLL_ANSWER_MAX} caractères au plus.` };
+  }
+  const folded = new Set(answers.map((answer) => answer.toLocaleLowerCase("fr")));
+  if (folded.size !== answers.length) {
+    return { ok: false, error: "Deux choix sont identiques." };
+  }
+  return { ok: true, question, answers };
+}
+
+export function parseTimerDuration(raw: string): number | null {
+  const text = raw.trim().toLowerCase();
+  if (/^\d{1,4}$/.test(text)) {
+    return Number(text) * 60;
+  }
+  const clock = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(text);
+  if (clock !== null) {
+    const [, first, second, third] = clock;
+    return third === undefined
+      ? Number(first) * 60 + Number(second)
+      : Number(first) * 3_600 + Number(second) * 60 + Number(third);
+  }
+  const hours = /^(\d{1,2})h(\d{1,2})$/.exec(text);
+  if (hours !== null) {
+    return Number(hours[1]) * 3_600 + Number(hours[2]) * 60;
+  }
+  const minutes = /^(\d{1,4})m(\d{1,2})$/.exec(text);
+  if (minutes !== null) {
+    return Number(minutes[1]) * 60 + Number(minutes[2]);
+  }
+  return parseDuration(text);
+}
+
+export function parseTimer(args: string): { ok: true; secs: number; label: string } | { ok: false; error: string } {
+  const words = args.trim().split(/\s+/).filter((word) => word !== "");
+  if (words.length === 0) {
+    return { ok: false, error: "Usage : /timer <durée> [libellé], par exemple /timer 5m Pause café ou /timer 1h30." };
+  }
+  const secs = parseTimerDuration(words[0]);
+  if (secs === null) {
+    return { ok: false, error: "Durée illisible : utilisez par exemple 90s, 5m, 1h30 ou 25:00." };
+  }
+  if (secs < TIMER_MIN_SECS || secs > TIMER_MAX_SECS) {
+    return { ok: false, error: "Un minuteur dure de 5 secondes à 24 heures." };
+  }
+  const label = words.slice(1).join(" ").slice(0, TIMER_LABEL_MAX);
+  return { ok: true, secs, label: label === "" ? "Minuteur" : label };
+}
+
+export function timerClock(remainingMs: number): string {
+  const total = Math.max(0, Math.ceil(remainingMs / 1000));
+  const hours = Math.floor(total / 3_600);
+  const minutes = Math.floor((total % 3_600) / 60);
+  const seconds = total % 60;
+  const pad = (value: number): string => String(value).padStart(2, "0");
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
+}
+
+export function parseRecapCount(args: string): number | null {
+  const text = args.trim();
+  if (text === "") {
+    return 20;
+  }
+  const value = Number(text);
+  return RECAP_COUNTS.includes(value) ? value : null;
+}
+
+export function plainEcho(text: string): string {
+  return text.replace(/[*`]/g, "").replace(/\s+/g, " ").trim();
+}
+
+export function afkNoticeDraft(name: string, reason: string, since: number, now: number): EchoDraft {
+  const away = durationLabel(Math.max(0, now / 1000 - since));
+  const cause = plainEcho(reason);
+  return draft("info", `${plainEcho(name)} est absent`, cause === ""
+    ? `**${plainEcho(name)}** est absent depuis ${away}.`
+    : `**${plainEcho(name)}** est absent depuis ${away} : ${cause}`, {
+    footer: "Votre message a bien été envoyé : il le lira à son retour.",
+    command: "afk",
+  });
+}
+
+export type StatsChannel = { channel_name: string; guild_name: string; messages: number };
+
+export type StatsInput = { window_days: number; messages_sent: number; voice_secs: number; top_channels: StatsChannel[] };
+
+export function statsDraft(stats: StatsInput): EchoDraft {
+  const top = stats.top_channels.slice(0, 3);
+  return draft("diagnostic", "Votre semaine sur rcord", `Activité des ${stats.window_days} derniers jours, calculée par votre instance.`, {
+    command: "stats",
+    fields: [
+      { label: "Messages envoyés", value: String(stats.messages_sent) },
+      { label: "Temps vocal", value: stats.voice_secs > 0 ? durationLabel(stats.voice_secs) : "aucun appel" },
+      ...top.map((channel, index) => ({
+        label: `Salon n° ${index + 1}`,
+        value: `#${channel.channel_name} (${channel.guild_name}) : ${channel.messages} message${channel.messages > 1 ? "s" : ""}`,
+      })),
+    ],
+    footer: top.length === 0 ? "Aucun salon de serveur cette semaine." : "Statistiques mises en cache une minute.",
+  });
 }
 
 export function nativeSuggestions(
@@ -522,7 +741,7 @@ export function helpDraft(topic: string, askEnabled: boolean, botCommands: reado
   for (const shortcut of SHORTCUTS) {
     fields.push({ label: shortcut.label, value: shortcut.value });
   }
-  return draft("info", "Commandes d'Echo", "Voici les commandes disponibles ici, celles des robots du serveur et les raccourcis principaux.", {
+  return draft("info", "Commandes d'Echo", "Voici les commandes disponibles ici, celles des robots du serveur et les raccourcis principaux. Les horodatages <t:UNIX:R> s'affichent dans le fuseau de chacun.", {
     fields,
     footer: "Les réponses d'Echo ne sont visibles que par vous et ne sont jamais enregistrées.",
     command: "help",

@@ -393,7 +393,13 @@
   {@const reply = replyPreview(message)}
   {@const fromSystem = author?.system === true || (official && !own)}
   {@const noticeAction = message.system_notice_kind === undefined ? undefined : NOTICE_ACTIONS[message.system_notice_kind]}
+  {@const card = official ? message.system_card : undefined}
   {#snippet noticeButton()}
+    {#if card !== undefined}
+      {#await import("./SystemNoticeCard.svelte") then loaded}
+        <loaded.default {card} messageId={message.id} />
+      {/await}
+    {/if}
     {#if noticeAction !== undefined}
       <button
         type="button"
@@ -426,7 +432,7 @@
     canEdit={interactive && own && !secret && !official}
     canDelete={interactive && own && !official}
     official={fromSystem}
-    extra={noticeAction === undefined ? undefined : noticeButton}
+    extra={noticeAction === undefined && card === undefined ? undefined : noticeButton}
     onreact={(emoji) => void toggleDmReaction(message.id, emoji)}
     onreply={() => setDmReplyTarget(message)}
     onpin={() => void toggleDmPin(message.id)}

@@ -1,18 +1,22 @@
 import { get, writable } from "svelte/store";
 import { ApiError, idSegment, request } from "./api";
-import type { Id } from "./api";
-import { ASK_MAX_CHARS, CLIENT_VERSION, RCORD_EPOCH_MS, appendCapped, chatText, coinFlip, diagnosticsFields, diagnosticsReport, draft, durationLabel, failureCard, helpDraft, latencyLabel, parseEchoCommand, rollDice, rollLabel, securityLevel, snowflakeDate, splitRemind } from "./companion";
+import type { Id, PollDraft } from "./api";
+import { AFK_REASON_MAX, ASK_MAX_CHARS, CLIENT_VERSION, RCORD_EPOCH_MS, TIMER_MAX_ACTIVE, afkNoticeDraft, appendCapped, chatText, coinFlip, diagnosticsFields, diagnosticsReport, draft, durationLabel, failureCard, helpDraft, isAiCommand, latencyLabel, parseEchoCommand, parsePoll, parseRecapCount, parseTimer, plainEcho, rollDice, rollLabel, securityLevel, snowflakeDate, splitRemind, statsDraft } from "./companion";
 import type { DiagnosticsInput, EchoDraft, EchoMessage } from "./companion";
 import { uiIntent } from "./contextMenu";
-import { echoFeed, echoKey } from "./echoFeed";
-import { displayName } from "./format";
+import { displayNow } from "./displayPrefs";
+import { echoFeed, echoKey, echoTimers } from "./echoFeed";
+import { calculate, convertUnits, convertZone, formatNumber, looksLikeClock } from "./echoMath";
+import { displayName, localeTag } from "./format";
+import { showSystemNotification } from "./notify";
 import type { ReminderTarget } from "./panels";
 import { ADMINISTRATOR, MANAGE_CHANNELS, MANAGE_GUILD, MANAGE_MESSAGES, MANAGE_WEBHOOKS, MENTION_EVERYONE } from "./permissions";
 import { DESKTOP } from "./platform";
 import { commandLists } from "./slashCommands";
-import { app, findUser, gatewayLatency, setCustomStatus } from "./store";
-import { askCompanion, companionStatus } from "./systemApi";
+import { app, findUser, gatewayLatency, playFx, setCustomStatus } from "./store";
+import { askCompanion, companionStatus, fetchStats, requestRecap, setAfk } from "./systemApi";
 import type { CompanionStatus } from "./systemApi";
+import { timestampToken } from "./timestamps";
 
 export type EchoContext = { key: string; guildId: Id | null; channelId: Id | null; dmId: Id | null };
 
@@ -20,16 +24,35 @@ export type EchoOutcome =
   | { kind: "none" }
   | { kind: "handled" }
   | { kind: "send"; content: string }
+  | { kind: "poll"; draft: PollDraft }
   | { kind: "error"; message: string };
+
+export type AfkNotice = {
+  guild_id?: Id;
+  channel_id?: Id;
+  dm_id?: Id;
+  message_id: Id;
+  users: { user_id: Id; reason: string; since: number }[];
+};
 
 const STATUS_TTL_MS = 60_000;
 const MANAGES = MANAGE_GUILD | MANAGE_CHANNELS | MANAGE_MESSAGES | MANAGE_WEBHOOKS;
 
 let sequence = 0;
+const timerHandles = new Map<string, ReturnType<typeof setTimeout>>();
 let cachedStatus: { value: CompanionStatus; at: number } | null = null;
 let cspViolations = 0;
 
 export const askEnabled = writable(false);
+
+echoTimers.subscribe((list) => {
+  for (const [id, handle] of timerHandles) {
+    if (!list.some((timer) => timer.id === id)) {
+      clearTimeout(handle);
+      timerHandles.delete(id);
+    }
+  }
+});
 
 if (typeof document !== "undefined") {
   document.addEventListener("securitypolicyviolation", () => {
@@ -91,6 +114,174 @@ export function runAction(kind: string): void {
     uiIntent.set({ kind: "account", section: "privacy" });
   } else if (kind === "open-sessions") {
     uiIntent.set({ kind: "account", section: "devices" });
+  } else if (kind === "open-voice") {
+    uiIntent.set({ kind: "account", section: "voice" });
+  } else if (kind === "open-appearance") {
+    uiIntent.set({ kind: "account", section: "appearance" });
+  } else if (kind === "open-keybinds") {
+    uiIntent.set({ kind: "account", section: "keybinds" });
+  }
+}
+
+function ringTimer(id: string): void {
+  timerHandles.delete(id);
+  const timer = get(echoTimers).find((entry) => entry.id === id);
+  if (timer === undefined) {
+    return;
+  }
+  echoTimers.update((list) => list.filter((entry) => entry.id !== id));
+  playFx("timer");
+  showSystemNotification({ title: "Minuteur terminé", body: timer.label, tag: `rcord-timer-${id}` });
+  pushEcho(timer.key, draft("success", "Minuteur terminé", `**${plainEcho(timer.label)}** est arrivé à échéance.`, { command: "timer" }));
+}
+
+export function startTimer(key: string, secs: number, label: string): EchoDraft {
+  if (get(echoTimers).length >= TIMER_MAX_ACTIVE) {
+    return draft("warning", "Trop de minuteurs", `${TIMER_MAX_ACTIVE} minuteurs au plus en même temps : arrêtez-en un avant d'en lancer un autre.`, { command: "timer" });
+  }
+  sequence += 1;
+  const id = `timer-${Date.now()}-${sequence}`;
+  const endsAt = Date.now() + secs * 1000;
+  echoTimers.update((list) => [...list, { id, label, endsAt, key }]);
+  timerHandles.set(id, setTimeout(() => ringTimer(id), secs * 1000));
+  return draft("success", "Minuteur lancé", `**${plainEcho(label)}** sonnera dans ${durationLabel(secs)}.`, {
+    command: "timer",
+    until: endsAt,
+    footer: "Minuteur local à cet appareil : il s'arrête si vous fermez rcord.",
+  });
+}
+
+export function cancelTimer(id: string): void {
+  echoTimers.update((list) => list.filter((entry) => entry.id !== id));
+}
+
+function readerLocale(): string {
+  return localeTag(displayNow().locale);
+}
+
+function calcDraft(args: string): EchoDraft {
+  const result = calculate(args);
+  if (!result.ok) {
+    return draft("warning", "Calcul impossible", result.error, { command: "calc" });
+  }
+  const shown = args.trim().replace(/`/g, "");
+  return draft("success", "Calcul", `\`${shown}\` = **${formatNumber(result.value, readerLocale())}**`, {
+    command: "calc",
+    footer: "Calcul local, sans évaluation de code.",
+  });
+}
+
+function convertDraft(args: string): EchoDraft {
+  const words = args.trim().split(/\s+/).filter((word) => word !== "");
+  if (words.length !== 3) {
+    return draft("warning", "Conversion impossible", "Usage : /convert <valeur> <source> <cible>, par exemple /convert 12 km mi, /convert 20 c f ou /convert 18:30 Europe/Paris America/New_York.", { command: "convert" });
+  }
+  const [value, from, to] = words;
+  const locale = readerLocale();
+  if (looksLikeClock(value)) {
+    const zone = convertZone(value, from, to, Date.now(), locale, Intl.DateTimeFormat().resolvedOptions().timeZone);
+    if (!zone.ok) {
+      return draft("warning", "Conversion impossible", zone.error, { command: "convert" });
+    }
+    const full = timestampToken(zone.seconds, "F");
+    const relative = timestampToken(zone.seconds, "R");
+    return draft("success", "Fuseaux horaires", `${zone.source} (${zone.fromZone}) correspond à **${zone.shown}** (${zone.toZone}).`, {
+      command: "convert",
+      fields: [
+        { label: "Date complète", value: full },
+        { label: "Relatif", value: relative },
+      ],
+      report: `${full} ${relative}`,
+      action: { kind: "copy-report", label: "Copier les horodatages" },
+      footer: "Collés dans un message, ils s'affichent dans le fuseau et la langue de chaque lecteur.",
+    });
+  }
+  const unit = convertUnits(value, from, to);
+  if (!unit.ok) {
+    return draft("warning", "Conversion impossible", unit.error, { command: "convert" });
+  }
+  return draft("success", "Conversion", `${formatNumber(unit.value, locale)} ${unit.from} = **${formatNumber(unit.result, locale)} ${unit.to}**`, {
+    command: "convert",
+    footer: "Conversion locale.",
+  });
+}
+
+async function afk(args: string): Promise<EchoDraft> {
+  const reason = args.trim().replace(/\s+/g, " ");
+  if ([...reason].length > AFK_REASON_MAX) {
+    return draft("warning", "Raison trop longue", `La raison tient en ${AFK_REASON_MAX} caractères au plus.`, { command: "afk" });
+  }
+  try {
+    const status = await setAfk(reason);
+    return draft("success", "Vous êtes absent", status.reason === ""
+      ? "Echo préviendra quiconque vous mentionne dans un salon partagé."
+      : `Echo préviendra quiconque vous mentionne : ${plainEcho(status.reason)}`, {
+      command: "afk",
+      footer: "Votre statut passe à Absent et s'efface dès votre prochain message.",
+    });
+  } catch (failure) {
+    return draft("warning", "Statut inchangé", failure instanceof Error ? failure.message : "Le serveur a refusé le statut absent.", { command: "afk" });
+  }
+}
+
+async function stats(): Promise<EchoDraft> {
+  try {
+    return statsDraft(await fetchStats());
+  } catch (failure) {
+    return draft("warning", "Statistiques indisponibles", failure instanceof ApiError && failure.status === 429
+      ? "Trop de demandes : réessayez dans une minute."
+      : "Le serveur n'a pas pu calculer vos statistiques.", { command: "stats" });
+  }
+}
+
+async function recap(context: EchoContext, args: string): Promise<void> {
+  const count = parseRecapCount(args);
+  if (count === null) {
+    pushEcho(context.key, draft("warning", "Nombre de messages", "Usage : /recap, /recap 20 ou /recap 50.", { command: "recap" }));
+    return;
+  }
+  const state = get(app);
+  if (context.dmId !== null && state.dms.find((channel) => channel.id === context.dmId)?.is_encrypted === true) {
+    pushEcho(context.key, draft("security", "Conversation secrète", "Echo ne résume jamais une conversation chiffrée de bout en bout : le serveur ne peut pas la lire.", { command: "recap" }));
+    return;
+  }
+  const target = context.dmId !== null ? { dm_id: context.dmId } : context.channelId !== null ? { channel_id: context.channelId } : null;
+  if (target === null) {
+    pushEcho(context.key, draft("warning", "Rien à résumer", "/recap s'utilise dans un salon ou une conversation.", { command: "recap" }));
+    return;
+  }
+  const thinking = pushEcho(context.key, draft("info", "Echo résume…", `Lecture des ${count} derniers messages.`, { command: "recap" }));
+  try {
+    const answer = await requestRecap(target, count);
+    replaceEcho(context.key, thinking.id, draft("info", "Résumé de la conversation", answer.summary, {
+      command: "recap",
+      footer: `Résumé généré localement par ${answer.model} à partir de ${answer.message_count} message${answer.message_count > 1 ? "s" : ""}${answer.truncated ? " (tronqué)" : ""}.`,
+    }));
+  } catch (failure) {
+    const error = failure instanceof ApiError ? failure : null;
+    const message = error?.status === 404
+      ? "L'IA locale n'est pas activée sur cette instance."
+      : error?.code === 40069
+        ? "Echo ne résume jamais une conversation chiffrée de bout en bout."
+        : error?.status === 429
+          ? "Limite atteinte : 5 demandes par minute. Réessayez dans un instant."
+          : "Le moteur d'IA local de l'instance ne répond pas pour le moment.";
+    replaceEcho(context.key, thinking.id, draft("warning", "Pas de résumé", message, { command: "recap" }));
+  }
+}
+
+export function showAfkNotice(notice: AfkNotice): void {
+  const key = notice.dm_id !== undefined
+    ? echoKey("dm", notice.dm_id)
+    : notice.channel_id !== undefined
+      ? echoKey("channel", notice.channel_id)
+      : null;
+  if (key === null) {
+    return;
+  }
+  const state = get(app);
+  for (const entry of notice.users) {
+    pushEcho(key, afkNoticeDraft(displayName(findUser(state, entry.user_id), entry.user_id), entry.reason, entry.since, Date.now()));
   }
 }
 
@@ -342,8 +533,9 @@ export async function runEcho(context: EchoContext, content: string): Promise<Ec
   const ready = (await serverStatus())?.ask_enabled === true;
   const parsed = parseEchoCommand(content, ready);
   if (parsed === null) {
-    if (!ready && parseEchoCommand(content, true)?.name === "ask") {
-      pushEcho(context.key, draft("info", "IA locale non activée", "L'administration de cette instance n'a pas branché d'IA locale : /ask n'est pas disponible et votre question n'a été envoyée nulle part.", { command: "ask" }));
+    const wanted = parseEchoCommand(content, true)?.name ?? "";
+    if (!ready && isAiCommand(wanted)) {
+      pushEcho(context.key, draft("info", "IA locale non activée", `L'administration de cette instance n'a pas branché d'IA locale : /${wanted} n'est pas disponible et rien n'a été envoyé.`, { command: wanted }));
       return { kind: "handled" };
     }
     return { kind: "none" };
@@ -390,6 +582,36 @@ export async function runEcho(context: EchoContext, content: string): Promise<Ec
     case "ask":
       void ask(context, args);
       return { kind: "handled" };
+    case "recap":
+      void recap(context, args);
+      return { kind: "handled" };
+    case "stats":
+      pushEcho(context.key, await stats());
+      return { kind: "handled" };
+    case "afk":
+      pushEcho(context.key, await afk(args));
+      return { kind: "handled" };
+    case "calc":
+      pushEcho(context.key, calcDraft(args));
+      return { kind: "handled" };
+    case "convert":
+      pushEcho(context.key, convertDraft(args));
+      return { kind: "handled" };
+    case "timer": {
+      const parsedTimer = parseTimer(args);
+      pushEcho(context.key, parsedTimer.ok
+        ? startTimer(context.key, parsedTimer.secs, parsedTimer.label)
+        : draft("warning", "Minuteur non lancé", parsedTimer.error, { command: "timer" }));
+      return { kind: "handled" };
+    }
+    case "poll": {
+      const poll = parsePoll(args);
+      if (!poll.ok) {
+        pushEcho(context.key, draft("warning", "Sondage non créé", poll.error, { command: "poll" }));
+        return { kind: "handled" };
+      }
+      return { kind: "poll", draft: { question: poll.question, answers: poll.answers, allow_multiselect: false } };
+    }
     default: {
       const text = chatText(name, args);
       return text.ok ? { kind: "send", content: text.content } : { kind: "error", message: text.error };

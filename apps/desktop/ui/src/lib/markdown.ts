@@ -17,7 +17,10 @@ export type InlineNode =
       self: boolean;
     }
   | { kind: "channel"; id: Id; name: string }
-  | { kind: "emoji"; id: Id; name: string; animated: boolean };
+  | { kind: "emoji"; id: Id; name: string; animated: boolean }
+  | { kind: "timestamp"; seconds: number; style: StampStyle };
+
+export type StampStyle = "t" | "T" | "d" | "D" | "f" | "F" | "R";
 
 export type BlockNode =
   | { kind: "paragraph"; children: InlineNode[] }
@@ -103,6 +106,9 @@ const ROLE_TOKEN = /<@&(\d{1,20})>/y;
 const CHANNEL_TOKEN = /<#(\d{1,20})>/y;
 const ANY_TOKEN = /<(@&|@|#)(\d{1,20})>/g;
 const EMOJI_TOKEN = /<(a?):([A-Za-z0-9_]{2,32}):(\d{1,20})>/y;
+const STAMP_TOKEN = /<t:(-?\d{1,13})(?::([tTdDfFR]))?>/y;
+const ANY_STAMP = /<t:(-?\d{1,13})(?::([tTdDfFR]))?>/g;
+const STAMP_LIMIT = 8_640_000_000_000;
 const ANY_EMOJI = /<a?:([A-Za-z0-9_]{2,32}):\d{1,20}>/g;
 const SHORTCODE = /<a?:[A-Za-z0-9_]{2,32}:\d{1,20}>|:([A-Za-z0-9_+-]{2,32}):/g;
 const PICTOGRAPHS = /^[\s\p{Extended_Pictographic}\u200d\ufe0f\u20e3\u{1F3FB}-\u{1F3FF}\u{1F1E6}-\u{1F1FF}]+$/u;
@@ -204,8 +210,27 @@ function matchLink(source: string, index: number, state: ParseState): Match | nu
   return { node: { kind: "link", url: href, text }, end: index + text.length };
 }
 
+function matchStamp(source: string, index: number): Match | null {
+  STAMP_TOKEN.lastIndex = index;
+  const found = STAMP_TOKEN.exec(source);
+  if (found === null) {
+    return null;
+  }
+  const seconds = Number(found[1]);
+  if (!Number.isSafeInteger(seconds) || Math.abs(seconds) > STAMP_LIMIT) {
+    return null;
+  }
+  return {
+    node: { kind: "timestamp", seconds, style: (found[2] as StampStyle | undefined) ?? "f" },
+    end: index + found[0].length,
+  };
+}
+
 function matchToken(source: string, index: number, state: ParseState): Match | null {
   const { context } = state;
+  if (source[index + 1] === "t") {
+    return matchStamp(source, index);
+  }
   EMOJI_TOKEN.lastIndex = index;
   const emoji = EMOJI_TOKEN.exec(source);
   if (emoji !== null) {
@@ -481,8 +506,25 @@ function mapOutsideCode(content: string, transform: (segment: string) => string)
   return result + transform(content.slice(cursor));
 }
 
+export function stampText(seconds: number, style: StampStyle): string {
+  if (!Number.isSafeInteger(seconds) || Math.abs(seconds) > STAMP_LIMIT) {
+    return `<t:${seconds}>`;
+  }
+  const date = new Date(seconds * 1000);
+  if (style === "t" || style === "T") {
+    return date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  }
+  if (style === "d" || style === "D") {
+    return date.toLocaleDateString();
+  }
+  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
 function readableSegment(segment: string, labels: TokenLabels): string {
-  const named = segment.replace(ANY_EMOJI, (_token: string, name: string) => `:${name}:`);
+  const dated = segment.replace(ANY_STAMP, (_token: string, seconds: string, style: string | undefined) =>
+    stampText(Number(seconds), (style as StampStyle | undefined) ?? "f"),
+  );
+  const named = dated.replace(ANY_EMOJI, (_token: string, name: string) => `:${name}:`);
   return named.replace(ANY_TOKEN, (token: string, sigil: string, id: string) => {
     if (sigil === "#") {
       const channel = labels.channel(id);

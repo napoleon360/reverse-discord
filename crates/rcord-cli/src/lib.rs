@@ -258,6 +258,7 @@ pub enum AdminCommand {
         #[arg(long)]
         model: Option<String>,
     },
+    HealthReport,
 }
 
 #[derive(Subcommand)]
@@ -658,6 +659,18 @@ async fn administer(
                 instance::save_companion_ai(&db.pool, &next).await?;
             }
             json_line(out, &instance::companion_ai(&db.pool).await?)
+        }
+        AdminCommand::HealthReport => {
+            let db = Db::connect(&config.database_url).await?;
+            let ids = Mutex::new(SnowflakeGenerator::new(CLI_SNOWFLAKE_WORKER));
+            let policy = rcord_server::hardening::SecurityPolicy::from_env()?;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_secs() as i64)
+                .unwrap_or_default();
+            let (sent, _) =
+                rcord_server::health::send_report(&db.pool, &ids, &config, &policy, now).await?;
+            json_line(out, &sent)
         }
     }
 }

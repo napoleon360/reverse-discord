@@ -2,7 +2,8 @@ use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
 use rcord_db::repos::system::{self as repo, NewAnnouncement, Placed, Slot};
-use rcord_proto::ids::{SnowflakeGenerator, UserId};
+use rcord_proto::echo::{changelog_content, LoginAlertState, SystemCard};
+use rcord_proto::ids::{SessionId, SnowflakeGenerator, UserId};
 use rcord_proto::rest::User;
 use rcord_proto::social::{DmChannel, DmMessage, DmMessageCreateEvent, DM_MESSAGE_CREATE};
 use rcord_proto::system::{
@@ -110,6 +111,7 @@ pub enum Notice {
         address: Option<String>,
         agent: Option<String>,
         new_device: bool,
+        session_id: Option<SessionId>,
     },
     PasswordChanged {
         revoked_sessions: u64,
@@ -135,6 +137,11 @@ pub enum Notice {
     RefreshReplayed {
         address: Option<String>,
         agent: Option<String>,
+    },
+    Changelog {
+        version: String,
+        previous: String,
+        highlights: Vec<String>,
     },
 }
 
@@ -192,6 +199,26 @@ impl Notice {
             | Self::Restored
             | Self::PasswordReset
             | Self::QuotaChanged { .. } => SystemNoticeKind::Moderation,
+            Self::Changelog { .. } => SystemNoticeKind::Announcement,
+        }
+    }
+
+    pub fn card(&self) -> Option<SystemCard> {
+        match self {
+            Self::NewLogin {
+                session_id: Some(session_id),
+                ..
+            } => Some(SystemCard::LoginAlert {
+                session_id: *session_id,
+                state: LoginAlertState::Pending,
+            }),
+            Self::Changelog {
+                version, previous, ..
+            } => Some(SystemCard::Changelog {
+                version: version.clone(),
+                previous_version: Some(previous.clone()),
+            }),
+            _ => None,
         }
     }
 
@@ -201,6 +228,7 @@ impl Notice {
                 address,
                 agent,
                 new_device,
+                ..
             } => format!(
                 "**Nouvelle connexion à votre compte**\n\nUne connexion vient d’avoir lieu depuis {}.\n\n- Adresse : `{}`\n- Appareil : `{}`\n\nSi c’était vous, il n’y a rien à faire. Sinon, changez votre mot de passe et fermez les sessions inconnues dans **Appareils et sessions**.",
                 if *new_device {
@@ -247,6 +275,11 @@ impl Notice {
                 inline(address.as_deref()),
                 inline(agent.as_deref())
             ),
+            Self::Changelog {
+                version,
+                highlights,
+                ..
+            } => changelog_content(version, highlights),
         }
     }
 }
@@ -254,19 +287,19 @@ impl Notice {
 pub fn notify(state: &AppState, user_id: UserId, notice: Notice) {
     let state = state.clone();
     tokio::spawn(async move {
-        if let Err(error) = deliver_notice(&state, user_id, notice).await {
+        if let Err(error) = deliver_now(&state, user_id, notice).await {
             warn!(%error, %user_id, "official notice not delivered");
         }
     });
 }
 
-async fn deliver_notice(state: &AppState, user_id: UserId, notice: Notice) -> AppResult<()> {
+pub async fn deliver_now(state: &AppState, user_id: UserId, notice: Notice) -> AppResult<bool> {
     let pool = &state.db.pool;
     let Some(system_id) = account_id(state).await? else {
-        return Ok(());
+        return Ok(false);
     };
     if user_id == system_id {
-        return Ok(());
+        return Ok(false);
     }
     let throttled = matches!(notice, Notice::NewLogin { .. })
         && !state.rate_limiter.allow(
@@ -275,37 +308,50 @@ async fn deliver_notice(state: &AppState, user_id: UserId, notice: Notice) -> Ap
             NOTICE_WINDOW,
         );
     if throttled {
-        return Ok(());
+        return Ok(false);
     }
     let kind = notice.kind();
     if !kind.always_delivered() && !repo::wants_announcements(pool, user_id).await? {
-        return Ok(());
+        return Ok(false);
     }
     let Some(user) = repo::reachable(pool, user_id).await? else {
-        return Ok(());
+        return Ok(false);
     };
     let Some(system) = repo::account(pool).await? else {
-        return Ok(());
+        return Ok(false);
     };
     let content = notice.content();
+    let card = notice.card();
     let slot = Slot {
         user_id,
         new_dm_id: state.next_id().await,
         message_id: state.next_id().await,
     };
-    for placed in repo::deliver(pool, system_id, &[slot], kind, &content).await? {
-        broadcast_one(state, &system, &user, placed, kind, &content);
+    let placed = repo::deliver_with_card(
+        pool,
+        system_id,
+        &[slot],
+        kind,
+        &content,
+        card.as_ref(),
+        AppState::now_secs() as i64,
+    )
+    .await?;
+    let delivered = !placed.is_empty();
+    for placed in placed {
+        broadcast_one(state, &system, &user, placed, kind, &content, card.as_ref());
     }
-    Ok(())
+    Ok(delivered)
 }
 
-fn broadcast_one(
+pub(crate) fn broadcast_one(
     state: &AppState,
     system: &User,
     user: &User,
     placed: Placed,
     kind: SystemNoticeKind,
     content: &str,
+    card: Option<&SystemCard>,
 ) {
     let channel = DmChannel {
         id: placed.dm_id,
@@ -320,6 +366,7 @@ fn broadcast_one(
     };
     let message = DmMessage {
         system_notice_kind: Some(kind),
+        system_card: card.cloned().map(Box::new),
         ..DmMessage::plain(placed.message_id, placed.dm_id, system.id, content)
     };
     let payload = GatewayEvent::payload(&DmMessageCreateEvent { channel, message });
@@ -548,6 +595,7 @@ pub async fn announce(
                     delivery.placed,
                     kind,
                     &content,
+                    None,
                 );
             }
         }
@@ -565,8 +613,24 @@ mod tests {
             address: Some("203.0.113.0".into()),
             agent: Some("Mozilla `x` <script>**gras**</script>".into()),
             new_device: true,
+            session_id: Some(SessionId::from_u64(9)),
         };
         assert_eq!(login.kind(), SystemNoticeKind::Security);
+        assert_eq!(
+            login.card(),
+            Some(SystemCard::LoginAlert {
+                session_id: SessionId::from_u64(9),
+                state: LoginAlertState::Pending,
+            })
+        );
+        assert_eq!(Notice::TotpEnabled.card(), None);
+        let changelog = Notice::Changelog {
+            version: "0.2.0".into(),
+            previous: "0.1.0".into(),
+            highlights: vec!["Horodatages".into()],
+        };
+        assert_eq!(changelog.kind(), SystemNoticeKind::Announcement);
+        assert!(changelog.content().contains("v0.2.0"));
         let text = login.content();
         assert!(text.contains("`203.0.113.0`"));
         assert!(!text.contains("<script>"));

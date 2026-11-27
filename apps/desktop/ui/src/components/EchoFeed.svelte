@@ -97,7 +97,7 @@
         {#if message.action !== null}
           <button type="button" class="action" data-testid="echo-action" onclick={() => void act(message)}>
             <Icon name={message.action.kind === "copy-report" ? "copy" : "external"} size={14} />
-            {copied === message.id ? "Rapport copié" : message.action.label}
+            {copied === message.id ? (message.command === "diagnostics" ? "Rapport copié" : "Copié") : message.action.label}
           </button>
         {/if}
       </div>

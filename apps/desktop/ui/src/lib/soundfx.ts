@@ -16,7 +16,8 @@ export type SoundEvent =
   | "message_in"
   | "vip_alert"
   | "reminder"
-  | "whisper";
+  | "whisper"
+  | "timer";
 
 export type LoopEvent = "call_outgoing" | "call_incoming";
 
@@ -111,6 +112,7 @@ export const SOUND_EVENTS: readonly SoundEvent[] = [
   "vip_alert",
   "reminder",
   "whisper",
+  "timer",
 ];
 
 export const SOUND_PROFILES: readonly SoundProfile[] = ["crystal", "soft", "minimal"];
@@ -140,6 +142,7 @@ export const SOUND_LABELS: Readonly<Record<SoundEvent, string>> = {
   vip_alert: "Ami proche en « Ne pas déranger »",
   reminder: "Rappel d'un message arrivé à échéance",
   whisper: "Quelqu'un me chuchote",
+  timer: "Un minuteur d'Echo arrive à échéance",
 };
 
 export const LOOP_EVENTS: readonly LoopEvent[] = ["call_outgoing", "call_incoming"];
@@ -272,6 +275,14 @@ const MOTIFS: Readonly<Record<SoundEvent, Motif>> = {
       { frequency: 1108.73, start: 0.08, duration: 0.16 },
     ],
   },
+  timer: {
+    peak: 0.04,
+    tones: [
+      { frequency: 1174.66, start: 0, duration: 0.22 },
+      { frequency: 880, start: 0.2, duration: 0.24 },
+      { frequency: 1174.66, start: 0.48, duration: 0.5 },
+    ],
+  },
 };
 
 
@@ -285,6 +296,7 @@ const MIN_GAP_MS: Readonly<Partial<Record<SoundEvent, number>>> = {
   message_in: 1500,
   vip_alert: 1500,
   reminder: 1500,
+  timer: 1500,
 };
 const DEFAULT_GAP_MS = 60;
 const RESUME_PATIENCE_MS = 500;

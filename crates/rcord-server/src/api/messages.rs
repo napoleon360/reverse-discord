@@ -382,6 +382,19 @@ pub(super) async fn post(
     if thread_id.is_none() {
         super::automation_engine::message_posted(state, &channel, &msg);
     }
+    if !msg.author_bot {
+        let mentioned: Vec<UserId> = msg.mentions.iter().map(|user| user.id).collect();
+        crate::echo::after_message(
+            state,
+            user_id,
+            &mentioned,
+            crate::echo::Place::Channel {
+                guild_id: channel.guild_id,
+                channel_id: channel.id,
+            },
+            msg.id,
+        );
+    }
     Ok(msg)
 }
 

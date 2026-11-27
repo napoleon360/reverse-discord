@@ -335,6 +335,7 @@ fn default_settings() -> Value {
             "friend_request_privacy": "everyone",
             "dnd_allow_close_friends": true,
             "receive_system_announcements": true,
+            "onboarding_completed": false,
             "updated_at": null
         },
         "notifications": []

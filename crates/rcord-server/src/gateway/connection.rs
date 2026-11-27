@@ -398,6 +398,9 @@ async fn identify(
             intents: state.bots.intents(active.application_id) & requested,
         }),
     };
+    if bot.is_none() {
+        crate::echo::spawn_changelog_check(state, user_id);
+    }
     resume::record(
         &session_id,
         GatewayFrame::dispatch(0, "READY", serde_json::to_value(ready).unwrap_or_default()),

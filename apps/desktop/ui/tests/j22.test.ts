@@ -103,8 +103,8 @@ test("explicit mutes and the nothing level still apply to close friends", () => 
 });
 
 test("every sound event has a label, a recipe in each profile and a unique signature", () => {
-  assert.equal(SOUND_EVENTS.length, 18);
-  assert.equal(new Set(SOUND_EVENTS).size, 18);
+  assert.equal(SOUND_EVENTS.length, 19);
+  assert.equal(new Set(SOUND_EVENTS).size, 19);
   for (const event of SOUND_EVENTS) {
     assert.ok(SOUND_LABELS[event].length > 0, event);
   }

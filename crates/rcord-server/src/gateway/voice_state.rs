@@ -768,6 +768,14 @@ impl VoiceRegistry {
         std::mem::take(&mut self.table().lapsed)
     }
 
+    pub fn participants(&self) -> Vec<(UserId, Instant)> {
+        self.table()
+            .states
+            .iter()
+            .map(|(user_id, state)| (*user_id, state.joined_at))
+            .collect()
+    }
+
     pub fn get(&self, user_id: UserId) -> Option<VoiceState> {
         self.table().states.get(&user_id).copied()
     }

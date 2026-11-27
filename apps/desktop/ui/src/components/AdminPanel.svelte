@@ -1010,6 +1010,13 @@
         {/await}
       </section>
 
+      <section aria-labelledby="admin-health-title">
+        <h3 id="admin-health-title">Rapport de santé hebdomadaire</h3>
+        {#await import("./admin/HealthReportSettings.svelte") then loaded}
+          <loaded.default />
+        {/await}
+      </section>
+
       <section aria-labelledby="admin-invites-title">
         <h3 id="admin-invites-title">Invitations d'inscription</h3>
         <form class="inline" onsubmit={createInvite}>

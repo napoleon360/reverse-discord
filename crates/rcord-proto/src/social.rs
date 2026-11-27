@@ -1,4 +1,5 @@
 use crate::e2ee::EncryptedPayload;
+use crate::echo::SystemCard;
 use crate::embed::{edited_by_default, is_false, Embed};
 use crate::gateway::PresenceStatus;
 use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
@@ -222,6 +223,8 @@ pub struct DmMessage {
     pub encrypted: Option<Box<EncryptedPayload>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_notice_kind: Option<SystemNoticeKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_card: Option<Box<SystemCard>>,
 }
 
 impl DmMessage {
@@ -251,6 +254,7 @@ impl DmMessage {
             expires_at: None,
             encrypted: None,
             system_notice_kind: None,
+            system_card: None,
         }
     }
 }

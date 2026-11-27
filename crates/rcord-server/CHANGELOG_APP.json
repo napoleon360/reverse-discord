@@ -1,0 +1,13 @@
+[
+  {
+    "version": "0.1.0",
+    "date": "2026-11-27",
+    "highlights": [
+      "Horodatages dynamiques <t:…> convertis dans votre fuseau et votre langue",
+      "Echo v2 : visite guidée, /poll, /timer, /calc, /convert, /afk, /stats et /recap",
+      "Alertes de connexion avec « C’était moi » et « Révoquer cette session »",
+      "Rapport de santé hebdomadaire pour les administrateurs de l’instance",
+      "Notes de mise à jour affichées une seule fois par le compte officiel rcord"
+    ]
+  }
+]

@@ -16,7 +16,7 @@ use rcord_proto::hardening::{
     REFRESH_COOKIE, REFRESH_COOKIE_PATH, REFRESH_REFUSED, REFRESH_REFUSED_CODE, SUDO_WINDOW_SECS,
     WEAK_PASSWORD_CODE,
 };
-use rcord_proto::ids::UserId;
+use rcord_proto::ids::{SessionId, UserId};
 use rcord_proto::rest::{LoginRequest, RegisterRequest, SessionResponse, User};
 use rcord_proto::ProtoError;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -212,6 +212,7 @@ pub async fn register(
         Some(device_token),
     )
     .await
+    .map(|(_, issued)| issued)
 }
 
 fn presented_device(raw: Option<&str>) -> Option<&str> {
@@ -295,7 +296,7 @@ pub async fn login(
     };
     devices::remember(pool, user.id, &device_token, now).await?;
     let user_id = user.id;
-    let issued = issue_session(&state, user, &context, Some(device_token)).await?;
+    let (session_id, issued) = issue_session(&state, user, &context, Some(device_token)).await?;
     if !trusted || !known_address {
         crate::system::notify(
             &state,
@@ -304,6 +305,7 @@ pub async fn login(
                 address: context.ip_addr.clone(),
                 agent: context.user_agent.clone(),
                 new_device: !trusted,
+                session_id: Some(session_id),
             },
         );
     }
@@ -380,7 +382,7 @@ async fn issue_session(
     user: User,
     context: &SessionContext,
     device_token: Option<String>,
-) -> AppResult<(HeaderMap, Json<SessionResponse>)> {
+) -> AppResult<(SessionId, (HeaderMap, Json<SessionResponse>))> {
     let token = generate_token();
     let refresh_token = generate_token();
     let now = AppState::now_secs() as i64;
@@ -409,15 +411,18 @@ async fn issue_session(
         super::account::announce_revocation(state, user.id);
     }
     Ok((
-        refresh_cookie(&refresh_token, expires_at - now),
-        Json(SessionResponse {
-            token,
-            user,
-            device_token,
-            refresh_token: Some(refresh_token),
-            expires_at: Some(access_expires_at),
-            refresh_expires_at: Some(expires_at),
-        }),
+        id,
+        (
+            refresh_cookie(&refresh_token, expires_at - now),
+            Json(SessionResponse {
+                token,
+                user,
+                device_token,
+                refresh_token: Some(refresh_token),
+                expires_at: Some(access_expires_at),
+                refresh_expires_at: Some(expires_at),
+            }),
+        ),
     ))
 }
 
