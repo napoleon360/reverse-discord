@@ -1,3 +1,5 @@
+mod support;
+
 use axum::extract::{Path as RoutePath, Query, State};
 use axum::http::header::{CONTENT_TYPE as REMOTE_TYPE, HOST, LOCATION};
 use axum::http::{HeaderMap as RemoteHeaders, StatusCode as RemoteStatus};
@@ -12,6 +14,7 @@ use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
 use rcord_server::api::embeds::{
     thumb_signature, EmbedService, FAILURE_TTL_SECS, PREVIEW_TTL_SECS, THUMB_CACHE,
 };
+use rcord_server::auth::vault::TotpVault;
 use rcord_server::config::Config;
 use rcord_server::maintenance::{self, embed_thumb_dir, EMBED_RETENTION_SECS};
 use rcord_server::state::AppState;
@@ -39,6 +42,7 @@ const OP_DISPATCH: u64 = 0;
 const OP_IDENTIFY: u64 = 2;
 const OP_HELLO: u64 = 10;
 const PASSWORD: &str = "j18 correct horse battery";
+const TOTP_KEY: &str = "j34 embeds administrator totp sealing key 0123456789abcdef";
 const VIDEO_ID: &str = "dQw4w9WgXcQ";
 const VIDEO_KEY: &str = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
 const VIDEO_TITLE: &str = "Rick Astley - Never Gonna Give You Up (Official Video)";
@@ -264,6 +268,7 @@ async fn spawn_server(label: &str) -> TestServer {
         .expect("in-memory database");
     let (remote, address) = spawn_remote().await;
     let mut state = AppState::new(db, config);
+    state.totp_vault = Arc::new(TotpVault::from_sources(&[TOTP_KEY]));
     state.embeds = Arc::new(EmbedService::new(Network::pinned([
         ("www.youtube.com", address),
         ("i.ytimg.com", address),
@@ -878,6 +883,13 @@ async fn authors_and_moderators_hide_embeds_and_the_instance_can_turn_them_off()
     rcord_db::repos::instance::set_admin_by_username(&server.state.db.pool, "alice_j18", true)
         .await
         .expect("administrator");
+    support::arm_admin(
+        &server.client,
+        &format!("{}/api/v1", server.http),
+        &alice.token,
+        PASSWORD,
+    )
+    .await;
     let (status, settings) = server.get("/admin/settings", &alice).await;
     assert_eq!(status, StatusCode::OK, "{settings}");
     assert_eq!(settings["link_previews_enabled"], true);
@@ -1060,6 +1072,13 @@ async fn previews_and_their_thumbnails_are_purged_after_seven_days() {
         rcord_db::repos::instance::set_admin_by_username(&server.state.db.pool, "alice_j18", true)
             .await
             .expect("administrator");
+        support::arm_admin(
+            &server.client,
+            &format!("{}/api/v1", server.http),
+            &alice.token,
+            PASSWORD,
+        )
+        .await;
         server.post("/admin/purge", &alice, json!({})).await
     };
     assert_eq!(status, StatusCode::OK, "{purged}");

@@ -262,9 +262,11 @@
     flex: 1;
     min-width: 72px;
     height: 100%;
+    min-height: 0;
     padding: 0;
     border: 0;
     outline: none;
+    box-shadow: none;
     background-color: transparent;
     color: var(--text-strong);
   }

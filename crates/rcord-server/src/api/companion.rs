@@ -306,6 +306,7 @@ pub async fn update_admin_settings(
     admin: InstanceAdmin,
     Json(patch): Json<CompanionAiPatch>,
 ) -> AppResult<Json<CompanionAiSettings>> {
+    admin.require_sudo()?;
     throttle(&state, &admin)?;
     let current = instance::companion_ai(&state.db.pool).await?;
     let next = merged_companion_ai(&current, &patch)?;

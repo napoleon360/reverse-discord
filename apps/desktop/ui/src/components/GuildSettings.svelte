@@ -557,6 +557,12 @@
       {/if}
     </fieldset>
 
+    {#if canManage && openedFor !== null}
+      {#await import("./guild/GuildDiscovery.svelte") then loaded}
+        <loaded.default guildId={openedFor} disabled={busy} />
+      {/await}
+    {/if}
+
     {#if owner}
       <fieldset class="ui-section" disabled={busy}>
         <legend>Propriété</legend>

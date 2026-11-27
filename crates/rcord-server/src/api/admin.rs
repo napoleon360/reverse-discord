@@ -11,7 +11,7 @@ use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
-use rcord_db::repos::{devices, instance, moderation, security, sessions, users};
+use rcord_db::repos::{devices, instance, moderation, security, security_log, sessions, users};
 use rcord_proto::admin::{
     AdminGuild, AdminOverview, AdminPasswordReset, AdminUser, AdminUserPatch, AdminUserQuery,
     BackupReport, CreateInstanceInviteRequest, InstanceInvite, InstanceSettings,
@@ -19,8 +19,12 @@ use rcord_proto::admin::{
     GUILDS_PER_USER_CEILING, MAX_FILE_BYTES_CEILING, MAX_FILE_BYTES_FLOOR,
     PENDING_UPLOAD_RETENTION_MAX_HOURS, PRIVACY_POLICY_MAX_CHARS, RETENTION_MAX_DAYS,
 };
+use rcord_proto::hardening::{
+    SecurityLogEntry, REGISTRATION_LOCKED, REGISTRATION_LOCKED_CODE, SECURITY_LOG_LISTED,
+};
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::moderation::{Report, ReportQuery};
+use rcord_proto::ProtoError;
 use std::time::Duration;
 
 const INVITE_CODE_CHARS: usize = 20;
@@ -33,6 +37,13 @@ const MAINTENANCE_WINDOW: Duration = Duration::from_secs(60);
 
 pub struct InstanceAdmin {
     pub id: UserId,
+    pub session: AuthUser,
+}
+
+impl InstanceAdmin {
+    pub fn require_sudo(&self) -> AppResult<()> {
+        crate::hardening::require_sudo(&self.session)
+    }
 }
 
 impl FromRequestParts<AppState> for InstanceAdmin {
@@ -43,13 +54,13 @@ impl FromRequestParts<AppState> for InstanceAdmin {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let user = AuthUser::from_request_parts(parts, state).await?;
-        let flags = instance::account(&state.db.pool, user.id)
-            .await?
-            .ok_or(AppError::Unauthorized)?;
-        if flags.is_instance_admin {
-            Ok(Self { id: user.id })
-        } else {
-            Err(AppError::Forbidden)
+        let standing = crate::hardening::admin_standing(state, user.id).await?;
+        match standing.refusal() {
+            None => Ok(Self {
+                id: user.id,
+                session: user,
+            }),
+            Some(refusal) => Err(refusal),
         }
     }
 }
@@ -74,6 +85,30 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/reports", get(reports))
         .route("/admin/backup", post(backup))
         .route("/admin/purge", post(purge))
+        .route("/admin/security-log", get(security_log_entries))
+}
+
+pub async fn security_log_entries(
+    State(state): State<AppState>,
+    _admin: InstanceAdmin,
+) -> AppResult<Json<Vec<SecurityLogEntry>>> {
+    Ok(Json(
+        security_log::recent(&state.db.pool, SECURITY_LOG_LISTED).await?,
+    ))
+}
+
+fn registration_locked() -> AppError {
+    AppError::Refused(ProtoError::new(
+        REGISTRATION_LOCKED_CODE,
+        REGISTRATION_LOCKED,
+    ))
+}
+
+pub fn effective_settings(state: &AppState, mut settings: InstanceSettings) -> InstanceSettings {
+    settings.registration_mode = state
+        .security
+        .effective_registration(settings.registration_mode);
+    settings
 }
 
 pub(super) fn throttle(state: &AppState, admin: &InstanceAdmin) -> AppResult<()> {
@@ -111,8 +146,12 @@ pub async fn overview(
         online_users: presence::connected_count(),
         voice_sessions: state.voice.session_count(),
         open_reports: moderation::open_reports(&state.db.pool).await?,
-        registration_mode: settings.registration_mode,
+        registration_mode: state
+            .security
+            .effective_registration(settings.registration_mode),
         version: env!("CARGO_PKG_VERSION").to_string(),
+        registration_locked: state.security.registration_mode.is_some(),
+        admin_allowlist: state.security.admin_allowlist.is_some(),
     }))
 }
 
@@ -120,7 +159,10 @@ pub async fn settings(
     State(state): State<AppState>,
     _admin: InstanceAdmin,
 ) -> AppResult<Json<InstanceSettings>> {
-    Ok(Json(instance::settings(&state.db.pool).await?))
+    Ok(Json(effective_settings(
+        &state,
+        instance::settings(&state.db.pool).await?,
+    )))
 }
 
 pub fn merged_settings(
@@ -217,6 +259,7 @@ pub async fn update_privacy(
     admin: InstanceAdmin,
     Json(update): Json<PrivacyPolicyUpdate>,
 ) -> AppResult<Json<PrivacyNotice>> {
+    admin.require_sudo()?;
     throttle(&state, &admin)?;
     let policy = update.policy.trim();
     if policy.chars().count() > PRIVACY_POLICY_MAX_CHARS {
@@ -234,11 +277,18 @@ pub async fn update_settings(
     admin: InstanceAdmin,
     Json(patch): Json<InstanceSettingsPatch>,
 ) -> AppResult<Json<InstanceSettings>> {
+    admin.require_sudo()?;
+    if patch.registration_mode.is_some() && state.security.registration_mode.is_some() {
+        return Err(registration_locked());
+    }
     throttle(&state, &admin)?;
     let current = instance::settings(&state.db.pool).await?;
     let next = merged_settings(current, patch)?;
     instance::save_settings(&state.db.pool, &next).await?;
-    Ok(Json(instance::settings(&state.db.pool).await?))
+    Ok(Json(effective_settings(
+        &state,
+        instance::settings(&state.db.pool).await?,
+    )))
 }
 
 pub async fn invites(
@@ -285,7 +335,7 @@ pub async fn create_invite(
         instance::create_invite(
             &state.db.pool,
             &code,
-            admin.id,
+            Some(admin.id),
             options.max_uses,
             expires_at,
         )
@@ -339,14 +389,14 @@ pub async fn update_user(
     let target = UserId::from_u64(user_id);
     if patch.is_empty() {
         return Err(AppError::BadRequest(
-            "is_disabled, is_instance_admin or storage_quota_bytes is required".into(),
+            "is_disabled or storage_quota_bytes is required".into(),
         ));
     }
+    admin.require_sudo()?;
     crate::system::refuse_system(&state, target).await?;
-    let locks_out = patch.is_disabled == Some(true) || patch.is_instance_admin == Some(false);
-    if target == admin.id && locks_out {
+    if target == admin.id && patch.is_disabled == Some(true) {
         return Err(AppError::BadRequest(
-            "an administrator cannot disable or demote their own account".into(),
+            "an administrator cannot disable their own account".into(),
         ));
     }
     if patch
@@ -398,6 +448,7 @@ pub async fn revoke_sessions(
     Path(user_id): Path<u64>,
 ) -> AppResult<Json<RevokedSessions>> {
     let target = UserId::from_u64(user_id);
+    admin.require_sudo()?;
     crate::system::refuse_system(&state, target).await?;
     throttle(&state, &admin)?;
     users::find_by_id(&state.db.pool, target)
@@ -414,8 +465,12 @@ pub async fn reset_password(
     Json(body): Json<AdminPasswordReset>,
 ) -> AppResult<Json<RevokedSessions>> {
     let target = UserId::from_u64(user_id);
+    admin.require_sudo()?;
     crate::system::refuse_system(&state, target).await?;
-    password_rules(&body.new_password)?;
+    let profile = users::find_by_id(&state.db.pool, target)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    password_rules(&body.new_password, &profile.username)?;
     throttle(&state, &admin)?;
     let hash = hash_blocking(body.new_password).await?;
     if !users::set_password_hash(&state.db.pool, target, &hash).await? {
@@ -440,6 +495,7 @@ pub async fn delete_guild(
     admin: InstanceAdmin,
     Path(guild_id): Path<u64>,
 ) -> AppResult<&'static str> {
+    admin.require_sudo()?;
     throttle(&state, &admin)?;
     dissolve(&state, GuildId::from_u64(guild_id)).await?;
     Ok("ok")
@@ -469,6 +525,7 @@ pub async fn purge(
     State(state): State<AppState>,
     admin: InstanceAdmin,
 ) -> AppResult<Json<PurgeReport>> {
+    admin.require_sudo()?;
     throttle_maintenance(&state, &admin)?;
     Ok(Json(maintenance::purge_and_announce(&state).await?))
 }

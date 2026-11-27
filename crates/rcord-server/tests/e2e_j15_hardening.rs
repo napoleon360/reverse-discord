@@ -1,3 +1,5 @@
+mod support;
+
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 use rcord_db::repos::export::{self, EXPORT_PAGE_ROWS};
 use rcord_db::repos::{instance, security, users};
@@ -315,6 +317,16 @@ impl TestServer {
             .status()
     }
 
+    async fn arm(&self, account: &Account) {
+        support::arm_admin(
+            &self.client,
+            &format!("{}/api/v1", self.http),
+            &account.token,
+            PASSWORD,
+        )
+        .await;
+    }
+
     async fn enable_totp(&self, account: &Account) -> String {
         let (status, setup) = self
             .call(
@@ -396,7 +408,7 @@ impl TestServer {
 }
 
 #[tokio::test]
-async fn a_stranger_never_locks_out_the_holder_even_on_a_new_device() {
+async fn a_stranger_locks_unknown_devices_while_known_devices_keep_working() {
     let server = spawn("device").await;
     let alice = server.register("alice").await;
     let bob = server.register("bob").await;
@@ -427,16 +439,15 @@ async fn a_stranger_never_locks_out_the_holder_even_on_a_new_device() {
         StatusCode::TOO_MANY_REQUESTS,
         "wrong guesses from unknown devices are refused"
     );
-    let (status, newcomer) = server
+    let (status, locked) = server
         .login("alice", PASSWORD, None, None, "203.0.113.99")
         .await;
     assert_eq!(
         status,
-        StatusCode::OK,
-        "the holder on a new device still gets in: {newcomer}"
+        StatusCode::TOO_MANY_REQUESTS,
+        "a locked account refuses even the right password from an unknown device: {locked}"
     );
-    let newcomer_device = newcomer["device_token"].as_str().expect("device token");
-    assert!(newcomer_device != alice.device && newcomer_device != second_device);
+    assert_eq!(locked["code"], 40064);
     let (status, _) = server
         .login(
             "ALICE",
@@ -446,11 +457,19 @@ async fn a_stranger_never_locks_out_the_holder_even_on_a_new_device() {
             "198.51.100.21",
         )
         .await;
-    assert_eq!(status, StatusCode::OK, "a malformed token is ignored");
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "a malformed token is ignored"
+    );
     let (status, _) = server
         .login("alice", PASSWORD, None, Some(&bob.device), "198.51.100.22")
         .await;
-    assert_eq!(status, StatusCode::OK, "bob's device is ignored for alice");
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "bob's device is ignored for alice"
+    );
     let (status, _) = server
         .login(
             "alice",
@@ -521,8 +540,8 @@ async fn a_stranger_never_locks_out_the_holder_even_on_a_new_device() {
         .await;
     assert_eq!(
         status,
-        StatusCode::OK,
-        "the right password passes the limit"
+        StatusCode::TOO_MANY_REQUESTS,
+        "a locked device refuses even the right password until the delay ends"
     );
     let (status, _) = server
         .login("bob", "typo", None, None, "198.51.100.27")
@@ -570,6 +589,7 @@ async fn a_stranger_never_locks_out_the_holder_even_on_a_new_device() {
         .execute(&server.state.db.pool)
         .await
         .expect("promotion");
+    server.arm(&admin).await;
     let (status, _) = server
         .call(
             Method::POST,
@@ -593,6 +613,10 @@ async fn a_stranger_never_locks_out_the_holder_even_on_a_new_device() {
         StatusCode::TOO_MANY_REQUESTS,
         "an administrator reset forgets the devices, which may be an intruder's"
     );
+    sqlx::query("DELETE FROM login_lockouts")
+        .execute(&server.state.db.pool)
+        .await
+        .expect("lock delay elapsed");
     let (status, _) = server
         .login(
             "alice",
@@ -635,7 +659,11 @@ async fn the_authentication_counters_survive_a_restart() {
     let (status, _) = second
         .login("alice", PASSWORD, None, None, "203.0.113.91")
         .await;
-    assert_eq!(status, StatusCode::OK, "the holder is never locked out");
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "the lock outlives the process, even for the right password"
+    );
     let (status, _) = second
         .login(
             "alice",
@@ -668,7 +696,7 @@ async fn second_factor_guesses_are_limited_per_account_and_need_the_password() {
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         assert_eq!(body["code"], 40011, "asking for the code is not a failure");
     }
-    for _ in 0..SECOND_FACTOR_FAILURES {
+    for _ in 0..LOGIN_FAILURES {
         let (status, _) = server
             .login(
                 "carol",
@@ -762,7 +790,7 @@ async fn open_registrations_are_capped_for_the_whole_instance() {
     instance::create_invite(
         pool,
         "J15InviteCode0001",
-        UserId::from_u64(9_000),
+        Some(UserId::from_u64(9_000)),
         Some(1),
         None,
     )
@@ -902,6 +930,7 @@ async fn losing_access_to_a_guild_revokes_its_signed_links_only() {
         .execute(&server.state.db.pool)
         .await
         .expect("promotion");
+    server.arm(&alice).await;
     let (status, _) = server
         .call(
             Method::PATCH,
@@ -960,6 +989,7 @@ async fn the_instance_quota_caps_uploads_for_everyone() {
         .execute(&server.state.db.pool)
         .await
         .expect("promotion");
+    server.arm(&admin).await;
     let general = server.shared_channel(&admin, &member).await;
     let target = ("channel_id", general);
     let (status, settings) = server

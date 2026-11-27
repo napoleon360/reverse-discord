@@ -184,6 +184,9 @@
           onfocus={() => (intent = "login")}
         />
       </label>
+      <p class="ui-hint" data-testid="password-policy">
+        Nouveau compte : 12 caractères au moins, ni mot de passe courant, ni suite, ni ton nom d'utilisateur.
+      </p>
       {#if mfaChallenge !== null}
         <label>
           Code 2FA ou code de secours

@@ -242,6 +242,14 @@ Webhooks, robots, commandes et interactions de J31 :
 - Côté interface, tout J31 se charge à la demande ; `botKit.ts` reste pur (types seulement) pour `node --test` ; une commande slash ne doit jamais partir en texte faute de module ou de liste chargés.
 - Paquet de démarrage : 492,74 kB après J31 (`VoiceParticipants` chargé quand un salon vocal a un occupant).
 
+Sécurité durcie de J34 :
+
+- Une route d’administration prend `InstanceAdmin` (drapeau, liste blanche, 2FA) et appelle `admin.require_sudo()` si elle détruit ou change l’instance ; une action critique du compte passe par `auth::confirm_fresh(state, user, password)`.
+- Un test e2e qui administre arme le compte par `tests/support::arm_admin` (setup et activation TOTP, puis sudo par mot de passe) après la promotion ; jamais de dérogation dans le code.
+- Toute image stockée passe par `profile_media::receive(…, payeur)` ; toute image distante d’application par `app_media::resolve` (quota de l’instance) ; une nouvelle référence d’image d’application doit rester visible de `message_apps::media_texts`, sinon la purge la supprime.
+- Un nouveau secret critique s’ajoute à `hardening::check_startup` ; une nouvelle variable de l’hôte à `SecurityPolicy::from_env` (jamais `set_var` dans un test : `state.security` se remplace).
+- Côté interface : toute requête passe par `api.request` (rafraîchissement sur 401 `40001`, invite sudo sur 403 `40058`) ; un code d’erreur nouveau se traduit dans `CODE_FAILURES` ; tout champ texte hérite de la règle commune de `theme.css`, un champ intégré à un conteneur déjà stylé pose `box-shadow: none` ; le paquet de démarrage est à 497,39 kB après J34.
+
 Compte système, annonces et Echo de J33 :
 
 - Une alerte passe par `system::notify` (tâche détachée : une erreur ne remonte jamais) ; une annonce par `system::publish` (lots de 100, partagé avec le CLI) puis la diffusion cadencée de `system::announce`.

@@ -1,3 +1,5 @@
+mod support;
+
 use futures_util::{SinkExt, StreamExt};
 use rcord_db::Db;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
@@ -194,12 +196,13 @@ impl TestServer {
             .await
     }
 
-    async fn promote(&self, username: &str) {
+    async fn promote(&self, username: &str, account: &Account) {
         let promoted =
             rcord_db::repos::instance::set_admin_by_username(&self.state.db.pool, username, true)
                 .await
                 .expect("promotion");
         assert!(promoted.is_some(), "{username} promoted");
+        support::arm_admin(&self.client, &self.url(""), &account.token, PASSWORD).await;
     }
 
     async fn stored_secret(&self, user: Snowflake) -> Option<String> {
@@ -542,10 +545,10 @@ async fn metrics_need_a_dedicated_token_or_an_instance_administrator_even_from_t
         metrics_token: MetricsToken::parse(METRICS_TOKEN).expect("token"),
         ..HttpPolicy::default()
     };
-    let server = spawn_server("metrics", "", policy).await;
+    let server = spawn_server("metrics", SEALING_SECRET, policy).await;
     let member = server.register("membre").await;
     let admin = server.register("gerant").await;
-    server.promote("gerant").await;
+    server.promote("gerant", &admin).await;
 
     let (status, headers) = server.metrics(None, None).await;
     assert_eq!(
@@ -679,11 +682,11 @@ async fn the_served_interface_ships_its_manifest_worker_and_icons() {
 
 #[tokio::test]
 async fn the_retention_purge_removes_expired_messages_from_connected_clients() {
-    let server = spawn_server("retention", "", HttpPolicy::default()).await;
+    let server = spawn_server("retention", SEALING_SECRET, HttpPolicy::default()).await;
     let alice = server.register("alice_j9").await;
     let bob = server.register("bob_j9").await;
     let carol = server.register("carol_j9").await;
-    server.promote("alice_j9").await;
+    server.promote("alice_j9", &alice).await;
     let (status, guild) = server
         .post("/guilds", &alice, json!({ "name": "Archives" }))
         .await;

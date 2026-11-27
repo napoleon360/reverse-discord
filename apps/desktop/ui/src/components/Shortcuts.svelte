@@ -5,7 +5,7 @@
   import { inboxPanel, toggleInbox } from "../lib/panels";
   import { app, markOpenConversationRead, toggleDeafen, toggleMute } from "../lib/store";
 
-  const OVERLAYS = '[aria-modal="true"], #server-panel';
+  const OVERLAYS = '[aria-modal="true"]';
 
   let paletteOpen = $state(false);
   let helpOpen = $state(false);

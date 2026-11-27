@@ -124,3 +124,17 @@ pub async fn attach(pool: &SqlitePool, listed: &mut [Message]) -> sqlx::Result<(
     }
     Ok(())
 }
+
+pub async fn media_texts(pool: &SqlitePool, marker: &str) -> sqlx::Result<Vec<String>> {
+    let pattern = format!("%{marker}%");
+    let rows = sqlx::query_as::<_, (String,)>(
+        "SELECT author_avatar FROM message_app_data WHERE author_avatar LIKE ?1
+         UNION ALL SELECT embeds_json FROM message_app_data WHERE embeds_json LIKE ?1
+         UNION ALL SELECT avatar_hash FROM webhooks WHERE avatar_hash LIKE ?1
+         UNION ALL SELECT icon_hash FROM applications WHERE icon_hash LIKE ?1",
+    )
+    .bind(pattern)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(text,)| text).collect())
+}

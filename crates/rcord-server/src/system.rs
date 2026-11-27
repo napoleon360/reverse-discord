@@ -127,6 +127,15 @@ pub enum Notice {
     QuotaChanged {
         quota_bytes: Option<i64>,
     },
+    LoginLocked {
+        failures: u32,
+        address: Option<String>,
+        agent: Option<String>,
+    },
+    RefreshReplayed {
+        address: Option<String>,
+        agent: Option<String>,
+    },
 }
 
 pub fn inline(value: Option<&str>) -> String {
@@ -174,7 +183,9 @@ impl Notice {
             | Self::PasswordChanged { .. }
             | Self::TotpEnabled
             | Self::TotpDisabled
-            | Self::BackupCodesRegenerated => SystemNoticeKind::Security,
+            | Self::BackupCodesRegenerated
+            | Self::LoginLocked { .. }
+            | Self::RefreshReplayed { .. } => SystemNoticeKind::Security,
             Self::ExportReady => SystemNoticeKind::Export,
             Self::Warned { .. }
             | Self::Suspended
@@ -222,6 +233,20 @@ impl Notice {
                 ),
                 None => "**Quota de stockage modifié**\n\nVotre compte suit désormais le quota par défaut de l’instance.".into(),
             },
+            Self::LoginLocked {
+                failures,
+                address,
+                agent,
+            } => format!(
+                "**Tentatives de connexion bloquées**\n\n{failures} essais de mot de passe faux d’affilée viennent d’être faits sur votre compte : les connexions depuis un appareil inconnu sont suspendues quelques minutes.\n\n- Dernière adresse : `{}`\n- Appareil : `{}`\n\nSi ce n’était pas vous, choisissez un mot de passe plus long et activez la double authentification dans **Appareils et sessions**.",
+                inline(address.as_deref()),
+                inline(agent.as_deref())
+            ),
+            Self::RefreshReplayed { address, agent } => format!(
+                "**Session fermée : jeton volé détecté**\n\nUn ancien jeton de rafraîchissement de votre session vient d’être présenté une seconde fois, signe qu’il a été copié. rcord a fermé cette session sur tous les appareils qui la partageaient.\n\n- Adresse : `{}`\n- Appareil : `{}`\n\nReconnectez-vous, changez votre mot de passe et vérifiez vos **Appareils et sessions**.",
+                inline(address.as_deref()),
+                inline(agent.as_deref())
+            ),
         }
     }
 }

@@ -8,6 +8,7 @@ use crate::gateway::dispatcher::{self, GatewayEvent, Scope};
 use crate::gateway::relay::RelayHub;
 use crate::gateway::voice_state::VoiceRegistry;
 use crate::gateway::whiteboard::WhiteboardHub;
+use crate::hardening::{DiskUsage, SecurityPolicy};
 use crate::middleware::rate_limit::RateLimiter;
 use crate::sfu_link::SfuLink;
 use crate::storage::signed_url::AccessEpochs;
@@ -71,6 +72,8 @@ pub struct AppState {
     pub db: Db,
     pub config: Config,
     pub http: Arc<HttpPolicy>,
+    pub security: Arc<SecurityPolicy>,
+    pub disk: Arc<DiskUsage>,
     pub totp_vault: Arc<TotpVault>,
     pub ids: Arc<Mutex<SnowflakeGenerator>>,
     pub events: EventBus,
@@ -108,6 +111,8 @@ impl AppState {
             db,
             config,
             http: Arc::new(HttpPolicy::default()),
+            security: Arc::new(SecurityPolicy::default()),
+            disk: Arc::new(DiskUsage::default()),
             totp_vault,
             ids: Arc::new(Mutex::new(SnowflakeGenerator::new(1))),
             events,

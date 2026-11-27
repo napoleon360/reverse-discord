@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Id } from "../lib/api";
   import { railEntries } from "../lib/guildFolders";
-  import { acceptInvite, addGuild, app, showHome, totalDmUnread, updateSettings } from "../lib/store";
+  import { app, showDiscover, showHome, totalDmUnread, updateSettings } from "../lib/store";
   import Icon from "./Icon.svelte";
   import RailGuild from "./RailGuild.svelte";
 
@@ -64,60 +64,22 @@
     hint = null;
   }
 
-  let panelOpen = $state(false);
-  let guildName = $state("");
-  let inviteCode = $state("");
-  let busy = $state(false);
+  let creating = $state(false);
   let addButton = $state<HTMLButtonElement | null>(null);
+  const loadCreate = () => import("./CreateGuildModal.svelte");
 
-  function onKey(event: KeyboardEvent): void {
-    if (event.key !== "Escape" || !panelOpen) {
-      return;
-    }
-    const inside = document.activeElement?.closest(".servers") !== null;
-    panelOpen = false;
-    if (inside) {
-      addButton?.focus();
-    }
+  function closeCreate(): void {
+    creating = false;
+    addButton?.focus();
   }
 
   const homeActive = $derived($app.mode === "home");
+  const discoverActive = $derived($app.mode === "discover");
   const notifications = $derived(
     totalDmUnread($app) + $app.relationships.filter((entry) => entry.kind === "pending_in").length,
   );
 
-  async function create(event: SubmitEvent): Promise<void> {
-    event.preventDefault();
-    const name = guildName.trim();
-    if (name === "" || busy) {
-      return;
-    }
-    busy = true;
-    const created = await addGuild(name);
-    busy = false;
-    if (created) {
-      guildName = "";
-      panelOpen = false;
-    }
-  }
-
-  async function join(event: SubmitEvent): Promise<void> {
-    event.preventDefault();
-    const code = inviteCode.trim();
-    if (code === "" || busy) {
-      return;
-    }
-    busy = true;
-    const joined = await acceptInvite(code);
-    busy = false;
-    if (joined) {
-      inviteCode = "";
-      panelOpen = false;
-    }
-  }
 </script>
-
-<svelte:window onkeydown={onKey} />
 
 <aside class="servers" aria-label="Serveurs">
   <span class="guild-slot" class:active={homeActive}>
@@ -177,52 +139,40 @@
       <button
         type="button"
         class="guild add"
-        title="Créer ou rejoindre un serveur"
-        aria-label="Créer ou rejoindre un serveur"
-        aria-expanded={panelOpen}
-        aria-controls={panelOpen ? "server-panel" : undefined}
+        title="Ajouter un serveur"
+        aria-label="Ajouter un serveur"
+        aria-haspopup="dialog"
+        aria-expanded={creating}
+        data-testid="add-guild"
         bind:this={addButton}
-        onclick={() => (panelOpen = !panelOpen)}
+        onclick={() => (creating = true)}
       >
         <Icon name="plus" size={22} />
       </button>
     </span>
+    <span class="guild-slot" class:active={discoverActive}>
+      <span class="pill" aria-hidden="true"></span>
+      <button
+        type="button"
+        class="guild add discover"
+        class:active={discoverActive}
+        title="Découvrir"
+        aria-label="Découvrir des serveurs publics"
+        aria-pressed={discoverActive}
+        data-testid="discover-button"
+        onclick={showDiscover}
+      >
+        <Icon name="compass" size={22} />
+      </button>
+    </span>
   </div>
-
-  {#if panelOpen}
-    <div class="panel ui-glass" id="server-panel">
-      <form onsubmit={create}>
-        <label>
-          Nouveau serveur
-          <input class="ui-field" type="text" bind:value={guildName} placeholder="Nom du serveur" maxlength="64" />
-        </label>
-        <button type="submit" class="button-primary" disabled={busy || guildName.trim() === ""}>Créer</button>
-      </form>
-      <span class="or" aria-hidden="true"></span>
-      <form onsubmit={join}>
-        <label>
-          Rejoindre un serveur
-          <input
-            class="ui-field"
-            type="text"
-            bind:value={inviteCode}
-            placeholder="Lien d'invitation ou code"
-            autocomplete="off"
-            data-testid="join-invite-input"
-          />
-        </label>
-        <button
-          type="submit"
-          class="button-quiet"
-          disabled={busy || inviteCode.trim() === ""}
-          data-testid="join-invite-submit"
-        >
-          Rejoindre
-        </button>
-      </form>
-    </div>
-  {/if}
 </aside>
+
+{#if creating}
+  {#await loadCreate() then loaded}
+    <loaded.default onclose={closeCreate} />
+  {/await}
+{/if}
 
 <style>
   .servers {
@@ -345,11 +295,14 @@
     color: var(--text-success);
   }
   .servers :global(.guild.add:hover),
-  .servers :global(.guild.add[aria-expanded="true"]) {
+  .servers :global(.guild.add[aria-expanded="true"]),
+  .servers :global(.guild.discover.active) {
     border-color: transparent;
     border-radius: 15px;
     background-color: var(--success);
+    background-image: none;
     color: var(--text-on-accent);
+    box-shadow: none;
   }
   .servers :global(.count) {
     position: absolute;
@@ -456,41 +409,5 @@
     height: 2px;
     border-radius: 1px;
     background-image: linear-gradient(90deg, transparent, var(--border-strong), transparent);
-  }
-  .panel {
-    position: absolute;
-    top: 8px;
-    left: calc(var(--rail-width) + 4px);
-    z-index: 10;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    box-sizing: border-box;
-    width: 236px;
-    padding: 14px;
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-lg);
-  }
-  form {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-    font-weight: 600;
-  }
-  .or {
-    height: 1px;
-    background-color: var(--border-muted);
-  }
-  @media (max-width: 767px) {
-    .panel {
-      width: min(236px, calc(100vw - var(--rail-width) - 60px));
-    }
   }
 </style>

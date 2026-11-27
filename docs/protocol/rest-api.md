@@ -155,8 +155,8 @@ Les identifiants sont des snowflakes de 64 bits (`rcord-proto::ids`). Dans tout 
 | 401 | session absente, révoquée ou expirée ; compte désactivé ou supprimé (pour un jeton) ; identifiants de connexion incorrects ; second facteur manquant (`code` 40011, `message` `mfa_required`) ou faux (`code` 40012, `message` `mfa_invalid`) |
 | 403 | requête en HTTP clair venue d’une autre machine (`code` 40030, J15, voir « Transport ») ; ouverture d’un WebSocket depuis une origine étrangère (J15) ; membre de la guilde sans la permission requise ou de rang insuffisant ; relation bloquée ; message privé vers un inconnu ; URL de fichier mal signée ou expirée ; membre exclu temporairement ; utilisateur banni qui suit une invitation ; inscription fermée ou code d’invitation d’instance invalide ; connexion à un compte désactivé ; mot de passe actuel incorrect ; code TOTP ou de secours faux hors de la connexion ; route d’administration sans être administrateur |
 | 404 | ressource inconnue, ou guilde dont l’appelant n’est pas membre |
-| 413 | fichier ou corps de requête trop volumineux |
-| 429 | limite de débit atteinte ; depuis J15 aussi : mot de passe faux après trop d’échecs du compte (appareils inconnus) ou de l’appareil connu (le bon mot de passe n’est jamais refusé par ces compteurs), échecs du second facteur d’un compte, plafond horaire des inscriptions ouvertes |
+| 413 | fichier ou corps de requête trop volumineux ; quota de stockage du compte ou de l’instance atteint (`code` 40063, J34) |
+| 429 | limite de débit atteinte ; depuis J15 aussi : échecs du second facteur d’un compte, plafond horaire des inscriptions ouvertes ; depuis J34 : compte ou appareil verrouillé après 5 échecs de mot de passe (`code` 40064, `Retry-After`, le bon mot de passe aussi refusé pendant le délai), voir « Durcissement de la sécurité (J34) » |
 | 503 | service momentanément indisponible (hachage saturé, SFU injoignable) ; `POST /auth/totp/setup` sur un serveur sans clé de chiffrement des secrets TOTP (J15) |
 
 ## Entrées
@@ -505,7 +505,7 @@ En ligne de commande : `rcord-cli account settings <jeton> [--theme dark|light] 
 
 ## Administration de l’instance
 
-Un administrateur d’instance a `users.is_instance_admin = 1`. Le premier se nomme hors de l’API : `rcord-cli admin promote <nom>` (voir « Maintenance ») ou la variable `RCORD_INITIAL_ADMIN=<nom>` lue au démarrage de `rcord-server`, qui promeut ce compte s’il existe déjà (sinon un avertissement est journalisé). Toutes les routes `/admin/…` répondent 403 à un autre utilisateur. `READY.user.is_instance_admin` indique le statut au client.
+Un administrateur d’instance a `users.is_instance_admin = 1`. Depuis J34, il ne se nomme que sur l’hôte : `rcord-cli admin promote <nom> --yes` (voir « Maintenance » et `SECURITY.md`) ; `RCORD_INITIAL_ADMIN` est ignorée et aucune route HTTP ne change ce drapeau. Toutes les routes `/admin/…` répondent 403 à un autre utilisateur, 403 `40059` à un administrateur absent de `RCORD_ADMIN_ALLOWLIST` et 403 `40057` (`ADMIN_2FA_REQUIRED`) à un administrateur sans double authentification. `READY.user.is_instance_admin` indique le statut au client.
 
 - `GET /admin/overview` : `{ users, disabled_users, deleted_users, admins, guilds, channels, messages, attachments, attachment_bytes, database_bytes, files_on_disk_bytes, memory_rss_bytes, uptime_secs, online_users, voice_sessions, open_reports, registration_mode, version }`. `database_bytes` vient de `PRAGMA page_count` × `page_size` ; `files_on_disk_bytes` additionne les fichiers des dossiers de pièces jointes et d’avatars ; `memory_rss_bytes` est lu dans `/proc/self/status` (`null` hors Linux).
 - `GET /admin/settings` et `PATCH /admin/settings` : `{ registration_mode, default_storage_quota_bytes, max_file_bytes, max_guilds_per_user, pending_upload_retention_hours, message_retention_days, attachment_retention_days, audit_log_retention_days, instance_storage_quota_bytes, link_previews_enabled }` (`link_previews_enabled`, J18 : booléen, `true` par défaut et absent de la base tant qu’il n’a pas été enregistré ; à `false`, le serveur ne va plus chercher aucun aperçu et n’en joint plus aux messages qu’il renvoie, ceux du cache compris ; `instance_storage_quota_bytes`, J15 : plafond en octets de toutes les pièces jointes de l’instance, positif ou `null` pour illimité, absent de la base par défaut). Le `PATCH` est partiel (au moins un champ, 400 sinon) ; `null` efface un quota ou une limite. Bornes : `registration_mode` parmi `open`, `invite_only`, `closed` (422 sinon) ; `max_file_bytes` de 1024 à 104857600 ; quota par défaut positif ; `max_guilds_per_user` de 0 à 10000 ; `pending_upload_retention_hours` de 1 à 720 ; chacune des trois durées de conservation (N-CONF-02) de 1 à 3650 jours, ou `null` pour une conservation illimitée. Valeurs de départ (migration `0011`) : `open`, 10 Mio, pas de quota, pas de limite de serveurs, 24 heures ; les trois durées de conservation sont absentes de la base, donc illimitées, tant que l’administrateur ne les règle pas : une instance mise à jour ne perd rien.
@@ -1020,7 +1020,7 @@ Migration `0027_j28_notes_spoilers_event_reminders.sql` : colonne `spoiler` (0 o
 - Migration `0032` : `users.is_system` (0 ou 1, index unique partiel : un seul compte système), `dm_messages.system_notice_kind` (`security`, `announcement`, `moderation`, `export` ou `NULL`), `user_ui_preferences.receive_system_announcements` (1 par défaut), table `system_announcements (id, author_id, severity, title, body, target_user_id, recipient_count, created_at)`.
 - `rcord-server` sème le compte au démarrage, de façon idempotente (`username = "rcord"`, `display_name = "rcord"`, hachage inutilisable `!system`, ni administrateur, ni désactivé, ni robot, sessions effacées) ; si un humain possède déjà `rcord`, le compte officiel prend `rcord~official`, nom impossible à inscrire. Son avatar vectoriel est intégré à l’interface (`/brand/rcord-official.svg`) : `avatar_url` reste nul.
 - `User.system: true` (omis sinon) sur les profils, les membres, les destinataires de messages privés et les mentions ; `DmChannel.is_system_dm: true` pour le fil 1 à 1 entre `rcord` et un utilisateur ; `DmMessage.system_notice_kind` sur chaque message de ce fil.
-- Refus explicites, 403 `40054` (« the official rcord account cannot sign in, be contacted or be changed ») : `POST /auth/login` (avant tout calcul Argon2, sans compteur d’échecs), demande d’ami (par nom ou par identifiant), `PUT /friends/{id}/block`, `POST /dms` (direct, groupe, conversation secrète), `PUT /dms/{id}/recipients/{id}`, `POST /admin/users/{id}/password`, `PATCH /admin/users/{id}`, `POST /admin/users/{id}/revoke-sessions`, `POST /admin/users/{id}/warnings`. `rcord-cli admin promote rcord` et `RCORD_INITIAL_ADMIN=rcord` ne trouvent aucun compte ; la suppression du compte système est impossible, et le compte n’apparaît ni dans `GET /admin/users` ni dans le compte des utilisateurs de `GET /admin/overview`.
+- Refus explicites, 403 `40054` (« the official rcord account cannot sign in, be contacted or be changed ») : `POST /auth/login` (avant tout calcul Argon2, sans compteur d’échecs), demande d’ami (par nom ou par identifiant), `PUT /friends/{id}/block`, `POST /dms` (direct, groupe, conversation secrète), `PUT /dms/{id}/recipients/{id}`, `POST /admin/users/{id}/password`, `PATCH /admin/users/{id}`, `POST /admin/users/{id}/revoke-sessions`, `POST /admin/users/{id}/warnings`. `rcord-cli admin promote rcord --yes` ne trouve aucun compte ; la suppression du compte système est impossible, et le compte n’apparaît ni dans `GET /admin/users` ni dans le compte des utilisateurs de `GET /admin/overview`.
 - Fil officiel en lecture seule, 403 `40055` : `POST`, `PATCH`, `DELETE` d’un message, réactions, épinglage, frappe, vote, envoi de fichier, renommage, départ (`DELETE /dms/{id}/recipients/@me`), appel, tableau blanc. Lecture, recherche, signets, rappels et `POST /dms/{id}/ack` restent permis. Le fil d’un compte supprimé est effacé avec lui.
 - Noms réservés, 400 `40056` : `rcord`, `echo`, `system`, `système`, `officiel`, `official`, `admin`, `moderator`, `clyde`, et `rcord` accolé à `team`, `staff`, `support`, `bot`, `security`, etc. Comparaison exacte après pliage : minuscules, accents retirés, pleine chasse ramenée à l’ASCII, quelques homoglyphes cyrilliques et grecs, `0 1 3 4 5 7 @ $ !` lus comme des lettres, et tout caractère non alphanumérique retiré (espaces, séparateurs, caractères invisibles et de largeur nulle, diacritiques combinants). Contrôlés : inscription, `display_name`, pseudo de serveur, nom d’application, nom de webhook et nom d’auteur d’un webhook.
 
@@ -1046,3 +1046,65 @@ Migration `0027_j28_notes_spoilers_event_reminders.sql` : colonne `spoiler` (0 o
 - `GET /guilds/{id}/members/{user_id}/joined` → `{ joined_at }` (secondes Unix) : réservé aux membres du serveur, 404 sinon (`/userinfo`).
 - IA locale facultative, désactivée par défaut : `GET` et `PATCH /admin/companion-ai` `{ enabled?, endpoint?, model? }` (administrateur ; `rcord-cli admin companion-ai --enabled … --endpoint … --model …`). Adresse `http://` ou `https://` sans identifiants, requête ni fragment, 300 caractères au plus, hôte sur le réseau privé (boucle locale, RFC 1918, lien local, `100.64/10`, `fc00::/7`, `fe80::/10`, `localhost`, nom sans point, `.local`, `.lan`, `.home.arpa`, `.internal`, `.localdomain`, `.intranet`) ; modèle de 1 à 64 caractères `A-Za-z0-9._-:/` ; activer exige les deux.
 - `POST /companion/ask` `{ question }` : 404 tant que l’IA est désactivée ; question de 1 à 1 000 caractères ; 5 questions par minute et par membre (429) ; appel `POST <adresse>/v1/chat/completions` (ou le chemin donné) au format OpenAI, sans redirection ni mandataire, nom d’hôte résolu puis épinglé s’il ne pointe que vers des adresses privées, délai total de 15 s, réponse lue par morceaux jusqu’à 64 Kio (sinon 503) ; seuls une consigne fixe et la question partent, aucun message d’aucun salon. Réponse `{ answer, model, truncated, local: true }`, `answer` limité à 2 000 caractères ; moteur injoignable ou trop lent : 503.
+
+## Durcissement de la sécurité, modale de création, Découvrir et champs unifiés (J34)
+
+Le modèle complet et le déploiement durci sont décrits dans `SECURITY.md` à la racine du dépôt. Nouveaux codes : 40057 `ADMIN_2FA_REQUIRED`, 40058 `SUDO_REQUIRED`, 40059 `ADMIN_NOT_ALLOWLISTED`, 40060 champ privilégié, 40061 identifiants invalides, 40062 mot de passe trop faible, 40063 quota de stockage, 40064 compte verrouillé, 40065 mode d’inscription fixé par l’hôte, 40066 origine refusée, 40067 jeton de rafraîchissement refusé, 40068 serveur absent de Découvrir, 50004 hachage saturé.
+
+### Sessions : accès et rafraîchissement
+
+- `POST /auth/register` et `POST /auth/login` répondent `{ token, user, device_token, refresh_token, expires_at, refresh_expires_at }` et posent le cookie `rcord_refresh` (`HttpOnly; SameSite=Strict; Path=/api/v1/auth; Max-Age`, `Secure` en HTTPS). `token` est le jeton d’accès, valable `RCORD_ACCESS_TOKEN_TTL_SECS` (3600 par défaut) ; `expires_at` est son échéance Unix ; `refresh_expires_at` celle de la session.
+- `POST /auth/refresh` avec `{ "refresh_token": "…" }` ou `{}` et le cookie : 200 avec le même corps et un nouveau cookie ; 403 `code` 40067 et cookie effacé pour un jeton inconnu, expiré, mal formé ou d’une session close. Un jeton déjà consommé révoque toute la session (famille), émet `SESSIONS_REVOKED` et une alerte `security` dans le fil officiel, puis répond 40067.
+- `POST /auth/logout` efface aussi le cookie.
+- Une connexion qui ferait dépasser 10 sessions actives révoque la plus ancienne. `POST /auth/totp/disable` révoque désormais les autres sessions, comme l’activation et le changement de mot de passe.
+- Un jeton d’accès expiré répond 401 `code` 40001 : l’interface appelle `/auth/refresh` une fois (verrou `navigator.locks` partagé entre onglets), puis rejoue la requête ; elle rafraîchit aussi deux minutes avant l’échéance et quand le gateway refuse la session.
+
+### Connexion, inscription et mots de passe
+
+- Connexion refusée : toujours 401 `{"code":40061,"message":"Identifiants invalides"}` (compte inconnu, mauvais mot de passe, compte robot), hachage factice pour un nom inconnu. Compte système : 403 `40054` inchangé ; compte désactivé : 403 après un mot de passe juste.
+- Verrouillage : après 5 échecs consécutifs du nom (ou de l’appareil connu), 429 `code` 40064 et `Retry-After` pendant 30 s, puis le double à chaque nouvel échec, 15 minutes au plus ; le bon mot de passe est lui aussi refusé pendant le délai. Ce comportement remplace celui de J15 (« le bon mot de passe n’est jamais refusé »). Alerte `security` au cinquième échec.
+- Mot de passe : 12 à 128 caractères, ni courant, ni répétitif, ni le nom d’utilisateur (400 `code` 40062, `message` précis). S’applique à l’inscription, à `POST /auth/password` et à `POST /admin/users/{id}/password`.
+- `RegisterRequest` refuse les champs inconnus (422).
+- Saturation d’Argon2 : 503 `code` 50004 et `Retry-After: 2`.
+
+### Mode sudo
+
+- `POST /auth/sudo` avec `{ "password": "…" }` ou `{ "totp_code": "123456" }` (code TOTP ou de secours) : 200 `{ "sudo_until": <unix> }`, valable 600 s sur la session courante ; 403 `code` 40061 pour une preuve fausse (jamais 401, pour ne pas fermer la session côté client), 429 `40064` après 5 échecs. `GET /auth/sudo` : `{ "sudo_until": <unix> | null }`.
+- Exigent une fenêtre sudo (sinon 403 `40058`) : `PATCH /admin/settings`, `PUT /admin/privacy`, `PATCH /admin/users/{id}`, `POST /admin/users/{id}/password`, `POST /admin/users/{id}/revoke-sessions`, `DELETE /admin/guilds/{id}`, `POST /admin/purge`, `PATCH /admin/companion-ai`, `POST /admin/system-announcements` sans `target_user_id`.
+- Acceptent la fenêtre sudo à la place du mot de passe dans le corps (champ vide ou absent) : `POST /auth/password` (`current_password`), `DELETE /users/@me` (`password`), `POST /auth/totp/disable` et `POST /auth/totp/backup-codes` (`password`, le code TOTP restant obligatoire).
+
+### Administration
+
+- Toutes les routes `/admin/…` exigent un administrateur prêt : compte marqué en base, présent dans `RCORD_ADMIN_ALLOWLIST` si elle est posée (sinon 403 `40059`), double authentification activée (sinon 403 `40057`, `message` commençant par `ADMIN_2FA_REQUIRED`).
+- `AdminUserPatch` n’a plus `is_instance_admin` et refuse les champs inconnus ; un corps qui contient `is_admin`, `is_instance_admin`, `is_system` ou `system` au premier niveau est refusé en 403 `40060` sur toute route `/api/v1`.
+- `GET /admin/overview` ajoute `registration_locked` et `admin_allowlist` ; `registration_mode` y est le mode effectif. `GET /admin/settings` renvoie le mode effectif ; `PATCH /admin/settings` avec `registration_mode` répond 403 `40065` quand `RCORD_REGISTRATION_MODE` est posé.
+- `GET /admin/security-log` : les 200 dernières entrées `{ id, created_at, user_id, ip_addr, user_agent, method, route, status, outcome, detail }`, `outcome` valant `allowed`, `denied` ou `host`.
+- `READY.user.is_instance_admin` et `GET /users/@me/account` → `is_instance_admin` tiennent compte de la liste blanche (pas de la 2FA, pour que l’interface puisse afficher l’écran d’activation).
+
+### Instance et inscriptions
+
+- `GET /instance` ajoute `registration_locked` (mode fixé par `RCORD_REGISTRATION_MODE`) et `password_min_chars` (12) ; `registration_mode` y est le mode effectif.
+- Variables lues au démarrage hors de `Config` : `RCORD_ENV` (`production` ou `development`), `RCORD_ADMIN_ALLOWLIST`, `RCORD_REGISTRATION_MODE`, `RCORD_ACCESS_TOKEN_TTL_SECS`. Une valeur mal écrite, ou un secret faible hors de la boucle locale ou en production, empêche le démarrage.
+
+### Quotas
+
+- Les envois d’avatar, de bannière, d’avatar par serveur, d’icône ou de bannière de serveur, d’icône de groupe et d’avatar d’application comptent dans le quota du compte payeur (le propriétaire pour un serveur, une application ou un groupe) et dans le quota de l’instance ; dépassement : 413 `code` 40063. Une image distante d’application ou de webhook n’est plus téléchargée quand le quota de l’instance est atteint (413 `40063`).
+
+### Création de serveur par modèle
+
+- `POST /guilds` accepte `template` : `gaming`, `friends`, `study_group` ou `school_club` (valeur inconnue : 422). Le serveur crée dans la même transaction les catégories et salons du modèle (par exemple, pour `gaming` : « Informations » avec `bienvenue` et `annonces`, « Discussions » avec `général`, `clips-et-captures` et `recherche-de-joueurs`, « Vocal » avec « Salon de jeu » et « Stream ») à la place de `general` et `General`.
+
+### Découvrir
+
+- `GET /guilds/{id}/discovery` et `PATCH /guilds/{id}/discovery` (`MANAGE_GUILD`, 404 pour un non-membre) : `{ is_discoverable, category, description }`, désactivé par défaut. `category` vaut `gaming`, `music`, `entertainment`, `science_tech`, `education` ou `null` ; `description` 300 caractères au plus. Rendre public sans catégorie : 400. Champs inconnus : 422.
+- `GET /guilds/discover?category=&q=` (session requise, 60 requêtes par minute) : 48 serveurs publics au plus, triés par nombre de membres, `[{ id, name, description, category, icon_url, banner_url, member_count, online_count, joined }]`. `category` vide ou `home` : toutes ; autre valeur : 400. `q` (100 caractères) cherche dans le nom et la description. Les serveurs dont l’appelant est banni n’y figurent pas.
+- `POST /guilds/{id}/discover-join` : rejoint un serveur public sans invitation, par le même chemin qu’une invitation (bannissement vérifié, `GUILD_CREATE`, `GUILD_MEMBER_ADD`, automatisations `member_join`) ; répond comme `POST /invites/{code}` avec `code` vide ; 403 `40068` pour un serveur non public.
+
+### Noms réservés
+
+- Le pliage des noms réservés (400 `40056`) couvre en plus les lettres mathématiques, cerclées, entre parenthèses, encadrées, les indicateurs régionaux, les petites capitales, les exposants et indices, les lettres de type « letterlike », les chiffres romains, les majuscules grecques et cyrilliques qui ressemblent à H, B, M, T, K, les lettres cherokee et lisu proches, et les confusions `rn`/`m`, `vv`/`w`, `cl`/`d`, `1`/`i`/`l`.
+
+### En-têtes
+
+- Toutes les réponses portent en plus `Permissions-Policy` et `Cross-Origin-Opener-Policy: same-origin` ; derrière HTTPS, chaque `Set-Cookie` reçoit `Secure`.
+- Les requêtes mutantes avec un en-tête `Origin` étranger sont refusées en 403 `40066` (même règle que l’ouverture d’un WebSocket).

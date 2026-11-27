@@ -11,6 +11,7 @@ pub mod bookmarks;
 pub mod channels;
 pub mod close_friends;
 pub mod companion;
+pub mod discovery;
 pub mod dms;
 pub mod e2ee;
 pub mod embeds;
@@ -58,6 +59,8 @@ pub fn router() -> Router<AppState> {
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
+        .route("/auth/refresh", post(auth::refresh))
+        .route("/auth/sudo", get(auth::sudo_status).post(auth::sudo))
         .route("/users/me", get(users::me).patch(users::update_me))
         .route("/users/{user_id}", get(users::get))
         .route("/users/{user_id}/profile", get(users::get))

@@ -33,7 +33,6 @@ pub const EMOJI_DIR: &str = "emojis";
 pub const EMBED_THUMB_DIR: &str = "embed_thumbs";
 pub const EMBED_RETENTION_SECS: i64 = 7 * 86_400;
 pub const AVATAR_ROUTE: &str = "/api/v1/avatars/";
-pub const INITIAL_ADMIN_VAR: &str = "RCORD_INITIAL_ADMIN";
 pub const DATABASE_FILE: &str = "rcord.db";
 pub const ARCHIVE_FILE: &str = "files.tar";
 pub const MANIFEST_FILE: &str = "manifest.json";
@@ -389,6 +388,27 @@ async fn remove_strays(
 }
 
 pub const THROTTLE_KEEP_SECS: i64 = 3_600;
+pub const SECURITY_LOG_KEEP_SECS: i64 = 90 * 86_400;
+
+pub fn app_media_names(texts: &[String]) -> std::collections::HashSet<String> {
+    let route = crate::api::app_media::APP_MEDIA_ROUTE;
+    let mut names = std::collections::HashSet::new();
+    for text in texts {
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find(route) {
+            let tail = &rest[at + route.len()..];
+            let name: String = tail
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                .collect();
+            if !name.is_empty() {
+                names.insert(name);
+            }
+            rest = tail;
+        }
+    }
+    names
+}
 
 pub async fn sweep(pool: &SqlitePool, config: &Config) -> anyhow::Result<Sweep> {
     let expired_sessions = sessions::purge_expired(pool).await?;
@@ -438,6 +458,18 @@ pub async fn sweep(pool: &SqlitePool, config: &Config) -> anyhow::Result<Sweep> 
     channels::purge_slowmode(pool, slowmode_horizon_ms).await?;
     guild_events::purge(pool, now).await?;
     reminders::purge_fired(pool, now.saturating_sub(FIRED_REMINDER_KEEP_SECS)).await?;
+    let app_directory = config.data_dir.join(crate::api::app_media::APP_MEDIA_DIR);
+    let kept_app_media = app_media_names(
+        &rcord_db::repos::message_apps::media_texts(pool, crate::api::app_media::APP_MEDIA_ROUTE)
+            .await?,
+    );
+    stray_files += remove_strays(&app_directory, &kept_app_media, STRAY_MIN_AGE).await;
+    rcord_db::repos::lockouts::purge(
+        pool,
+        now.saturating_sub(rcord_proto::hardening::LOGIN_FAILURE_MEMORY_SECS),
+    )
+    .await?;
+    rcord_db::repos::security_log::purge(pool, now.saturating_sub(SECURITY_LOG_KEEP_SECS)).await?;
     let embed_directory = embed_thumb_dir(config);
     let expired_previews =
         link_previews::take_fetched_before(pool, now.saturating_sub(EMBED_RETENTION_SECS)).await?;
@@ -501,6 +533,7 @@ pub async fn announce_expired(state: &AppState, expired: &ExpiredMessages) {
 
 pub async fn purge_and_announce(state: &AppState) -> anyhow::Result<PurgeReport> {
     let swept = sweep(&state.db.pool, &state.config).await?;
+    state.disk.forget();
     announce_expired(state, &swept.expired).await;
     Ok(swept.report)
 }
@@ -531,22 +564,50 @@ pub async fn run_periodic(state: AppState) {
     }
 }
 
-pub async fn promote_initial_admin(
+pub const HOST_PROMOTE_ROUTE: &str = "rcord-cli admin promote";
+pub const HOST_DEMOTE_ROUTE: &str = "rcord-cli admin demote";
+
+pub async fn set_instance_admin(
     pool: &SqlitePool,
-    username: Option<&str>,
+    username: &str,
+    granted: bool,
 ) -> anyhow::Result<Option<UserId>> {
-    let Some(username) = username.map(str::trim).filter(|name| !name.is_empty()) else {
+    let username = username.trim();
+    if username.is_empty() {
         return Ok(None);
-    };
-    let promoted = instance::set_admin_by_username(pool, username, true).await?;
-    match promoted {
-        Some(user_id) => info!(%user_id, username, "instance administrator granted"),
-        None => warn!(
-            username,
-            "{INITIAL_ADMIN_VAR} names no existing account; register it, then restart or run rcord-cli admin promote"
-        ),
     }
-    Ok(promoted)
+    let changed = instance::set_admin_by_username(pool, username, granted).await?;
+    let route = if granted {
+        HOST_PROMOTE_ROUTE
+    } else {
+        HOST_DEMOTE_ROUTE
+    };
+    let detail = format!("username={username}");
+    rcord_db::repos::security_log::record(
+        pool,
+        &rcord_db::repos::security_log::NewEntry {
+            created_at: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs() as i64),
+            user_id: changed,
+            ip_addr: None,
+            user_agent: Some("rcord-cli"),
+            method: "HOST",
+            route,
+            status: if changed.is_some() { 200 } else { 404 },
+            outcome: rcord_proto::hardening::SecurityLogOutcome::Host,
+            detail: Some(&detail),
+        },
+    )
+    .await?;
+    match changed {
+        Some(user_id) if granted => {
+            info!(%user_id, username, "instance administrator granted from the host")
+        }
+        Some(user_id) => info!(%user_id, username, "instance administrator revoked from the host"),
+        None => warn!(username, "no account matches this username"),
+    }
+    Ok(changed)
 }
 
 pub fn process_memory() -> Option<u64> {
@@ -569,6 +630,7 @@ pub async fn files_on_disk(config: &Config) -> u64 {
         sound_dir(config),
         emoji_dir(config),
         embed_thumb_dir(config),
+        config.data_dir.join(crate::api::app_media::APP_MEDIA_DIR),
     ];
     tokio::task::spawn_blocking(move || {
         directories

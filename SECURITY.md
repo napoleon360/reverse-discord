@@ -1,0 +1,92 @@
+# Sécurité de rcord
+
+rcord est une plateforme de discussion auto-hébergée, pensée pour un Raspberry Pi 4 tenu par une seule personne (l’hébergeur). Ce document décrit le modèle de sécurité réellement codé, la façon de déployer une instance durcie et la manière de signaler une vulnérabilité.
+
+## Modèle de menace
+
+- L’hébergeur a un accès physique ou SSH à la machine et au fichier SQLite. Lui seul décide qui administre l’instance.
+- Les membres et les inconnus parlent au serveur uniquement par l’API HTTP et le gateway WebSocket, à travers un proxy HTTPS (Caddy) hors de la boucle locale.
+- Un compte peut être visé par une attaque en ligne (devinette de mot de passe, vol de jeton, XSS ou CSRF depuis un autre site) ; un Pi 4 peut être visé par une attaque par épuisement (hachage Argon2, disque).
+- Hors périmètre : une compromission de la machine hôte elle-même, du compte système qui fait tourner `rcord-server`, ou du proxy TLS.
+
+## Administration de l’instance : l’hôte seulement
+
+- Aucun compte ne devient administrateur tout seul : le premier inscrit est un membre comme les autres. La variable `RCORD_INITIAL_ADMIN` des versions antérieures est ignorée (le serveur journalise un avertissement si elle est encore posée).
+- Aucune route HTTP n’accorde ni ne retire `is_instance_admin`. Tout corps JSON qui contient au premier niveau `is_admin`, `is_instance_admin`, `is_system` ou `system` est refusé en 403 (`code` 40060) avant d’atteindre la route ; les corps sensibles (`RegisterRequest`, `AdminUserPatch`, `SudoRequest`, `RefreshRequest`, réglages Découvrir) refusent en plus tout champ inconnu (422).
+- Promotion et révocation : uniquement par `rcord-cli admin promote <nom> --yes` et `rcord-cli admin demote <nom> --yes`, lancés sur l’hôte avec l’environnement du serveur (accès disque à la base). Sans `--yes`, la commande demande de retaper le nom dans un terminal et refuse hors terminal. Chaque appel laisse une entrée `host` dans le journal de sécurité.
+- Double verrou facultatif : `RCORD_ADMIN_ALLOWLIST=<id>,<id>` (identifiants numériques des comptes). S’il est posé, un compte marqué administrateur en base mais absent de la liste est refusé en 403 (`code` 40059, `ADMIN_NOT_ALLOWLISTED`) et n’apparaît plus comme administrateur dans `READY` ni dans `GET /users/@me/account`.
+- Double authentification obligatoire : toute route `/api/v1/admin/*` (et `/metrics` par jeton de session) répond 403 `code` 40057, message `ADMIN_2FA_REQUIRED: …`, tant que le compte n’a pas activé TOTP. L’interface affiche un écran qui propose de l’activer. Il n’existe aucune dérogation, pas même pour les tests : les tests de bout en bout activent TOTP par les routes normales.
+- Mode sudo : `POST /api/v1/auth/sudo` avec `{ "password" }` ou `{ "totp_code" }` ouvre une fenêtre de 10 minutes sur la session courante. Sans elle, les actions destructrices d’administration (désactivation d’un compte, réinitialisation de mot de passe, fermeture des sessions d’un compte, suppression d’un serveur, purge, réglages de l’instance, confidentialité, réglages de l’IA du compagnon, annonce générale) répondent 403 `code` 40058 (`SUDO_REQUIRED`) ; l’interface ouvre alors une invite et rejoue l’action. Les actions critiques du compte (changement de mot de passe, désactivation de la 2FA, régénération des codes de secours, suppression du compte) acceptent soit le mot de passe actuel dans le corps, soit une fenêtre sudo ouverte. Les échecs de `/auth/sudo` partagent le verrouillage progressif et le compteur des codes TOTP.
+- Journal de sécurité : table `admin_security_log`. Il reçoit chaque action d’administration réussie (méthodes autres que `GET`), chaque refus 401 ou 403 sur `/api/v1/admin/*` (30 refus par minute et par adresse au plus) et chaque promotion ou révocation par l’hôte, avec l’heure, l’adresse IP complète, le user-agent, le compte et la route (code d’invitation masqué). Il est borné à 20 000 entrées et purgé après 90 jours. Lecture : `GET /api/v1/admin/security-log`, `rcord-cli admin security-log`, section « Journal de sécurité » du Panneau Admin.
+
+## Authentification
+
+- Mots de passe : 12 à 128 caractères ; refus des mots de passe courants (liste intégrée, variantes à chiffres en tête ou en queue et en leetspeak comprises), répétitifs ou prévisibles (moins de 5 caractères distincts, motif répété, suite de caractères, rangée de clavier) et de ceux qui reprennent le nom d’utilisateur (400 `code` 40062). Les comptes existants gardent leur mot de passe jusqu’au prochain changement.
+- Argon2id : deux vérifications au plus en parallèle et une file de six requêtes au plus, attendue 3 secondes ; au-delà, refus immédiat 503 `code` 50004 avec `Retry-After: 2`. Une vague de connexions ne peut pas saturer le Pi.
+- Anti-énumération : une connexion refusée répond toujours 401 `{"code":40061,"message":"Identifiants invalides"}`, que le compte existe ou non ; pour un nom inconnu, le serveur calcule un hachage factice. Il n’existe pas de route de demande de réinitialisation de mot de passe (aucun courriel n’est géré) : la réinitialisation passe par un administrateur.
+- Verrouillage progressif : par compte (nom saisi, existant ou non) et, à part, par appareil connu (jeton d’appareil de J15). Après 5 échecs consécutifs, toute tentative est refusée avant Argon2 (429 `code` 40064, `Retry-After`) pendant 30 s, puis 60, 120… jusqu’à 15 minutes ; un succès remet le compteur à zéro, l’oubli intervient après 24 h sans échec. Au cinquième échec, le titulaire reçoit une alerte « Tentatives de connexion bloquées » dans son fil officiel `rcord`. Un appareil déjà connu du titulaire a son propre compteur : un inconnu qui s’acharne ne bloque pas le titulaire sur ses appareils habituels.
+- Limites par adresse : `POST /auth/login`, `/auth/register`, `/auth/refresh`, `/auth/sudo` et `/auth/totp/*` partagent un seau de 30 requêtes par adresse (une de plus toutes les 10 s) ; `/auth/register` a son propre seau et cinq essais par nom et par 10 minutes.
+- Secrets TOTP chiffrés en AES-256-GCM (clé `RCORD_TOTP_SECRET`), codes rejoués refusés, codes de secours hachés.
+
+## Sessions et jetons
+
+- Jetons opaques de 256 bits ; seule leur empreinte SHA-256 est stockée.
+- Jeton d’accès : 1 heure par défaut (`RCORD_ACCESS_TOKEN_TTL_SECS`, 300 s à 7 jours, jamais plus que la session). Jeton de rafraîchissement : durée de la session (`RCORD_SESSION_TTL_SECS`, 14 jours par défaut), prolongée à chaque rotation.
+- Rotation stricte : `POST /api/v1/auth/refresh` consomme le jeton de rafraîchissement présenté et en émet un nouveau, avec un nouveau jeton d’accès, dans la même session (la famille). Rejouer un jeton déjà consommé révoque aussitôt toute la famille, ferme ses sockets et envoie l’alerte « Session fermée : jeton volé détecté » dans le fil officiel.
+- Transport du jeton de rafraîchissement : cookie `rcord_refresh` `HttpOnly; SameSite=Strict; Path=/api/v1/auth; Max-Age=<session>` et `Secure` dès que la requête arrive en HTTPS (`X-Forwarded-Proto: https` d’un proxy de confiance). L’interface servie par le serveur ne garde pas ce jeton en JavaScript ; l’application de bureau et les outils qui parlent à une autre origine reçoivent aussi le jeton dans le corps, car un cookie `SameSite=Strict` ne leur serait jamais renvoyé.
+- Dix sessions actives au plus par compte : au-delà, la plus ancienne est révoquée.
+- Un changement de mot de passe, l’activation ou la désactivation de la double authentification révoquent toutes les autres sessions.
+- Anti-CSRF : toute requête mutante (`POST`, `PUT`, `PATCH`, `DELETE`) sur `/api/v1` qui porte un en-tête `Origin` doit venir d’une origine de `RCORD_ALLOWED_ORIGINS`, de l’application de bureau ou du même hôte, sinon 403 `code` 40066. Une requête sans `Origin` (CLI, SDK, robots) n’est pas concernée : elle ne peut pas venir d’un navigateur trompé.
+
+## Démarrage et réseau
+
+- Fail-closed : si l’écoute HTTP n’est pas sur la boucle locale, ou si `RCORD_ENV=production`, `rcord-server` refuse de démarrer quand `RCORD_TOTP_SECRET` ou `RCORD_VOICE_TOKEN_SECRET` (clé de signature des jetons vocaux) est absent, vide, plus court que 32 octets, garde une valeur d’exemple ou paraît prévisible (moins de 12 caractères distincts ou moins de 160 bits d’entropie estimée) ; `RCORD_ATTACHMENT_URL_SECRET`, s’il est posé, suit la même règle. Générer chaque secret par `openssl rand -hex 32` (c’est ce que font `deploy/install-pi.sh` et `tools/scripts/run-local.ps1`).
+- En-têtes sur toutes les réponses : `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy` (caméra, micro et capture d’écran pour la page elle-même seulement ; géolocalisation, paiement, USB, série, HID, MIDI, capteurs, Topics refusés), `Cross-Origin-Opener-Policy: same-origin`, CSP stricte, et `Strict-Transport-Security: max-age=31536000` en HTTPS. Le `Caddyfile` envoie les mêmes.
+- HTTP en clair refusé hors de la boucle locale (J15), origines `https://` seulement, proxys de confiance authentifiés par `RCORD_PROXY_SECRET`.
+
+## Inscriptions
+
+- `RCORD_REGISTRATION_MODE=open|invite_only|closed` fixe le mode depuis la configuration de l’hôte ; il l’emporte sur le réglage de la base, `GET /instance` renvoie le mode effectif et `registration_locked: true`, et `PATCH /admin/settings` refuse tout changement de mode (403 `code` 40065).
+- Codes d’invitation d’instance : nombre d’utilisations et date d’expiration, créés par le Panneau Admin ou sur l’hôte par `rcord-cli admin invite --max-uses <n> --ttl-secs <s>`.
+- Noms réservés (`rcord`, `echo`, `system`, `système`, `officiel`, `official`, `admin`, `moderator`, `clyde` et les variantes de marque) refusés en 400 `code` 40056 à l’inscription, pour le nom affiché, le pseudo par serveur, les applications et robots, et les webhooks (nom et nom d’auteur par message), malgré la casse, les accents, les séparateurs, les caractères invisibles, la pleine chasse, les lettres mathématiques, cerclées, en petites capitales ou en exposant, les lettres grecques, cyrilliques, cherokee et lisu qui leur ressemblent, et les confusions `rn`/`m`, `cl`/`d`, `1`/`l`/`I`.
+
+## Stockage
+
+- Quota par compte (`storage_quota_bytes` du compte, sinon `default_storage_quota_bytes`) : pièces jointes, plus avatars, bannières et avatars par serveur du compte, icônes et bannières des serveurs qu’il possède, avatars des robots de ses applications et icônes de ses groupes. Quota global (`instance_storage_quota_bytes`) : tous les fichiers stockés, images des applications et vignettes comprises, mesurés sur le disque (mesure gardée 5 minutes et tenue à jour à chaque écriture). Refus 413 `code` 40063.
+- Nettoyage : la purge périodique retire les fichiers orphelins des pièces jointes, avatars, sons, emojis, vignettes et, depuis J34, images des applications qui ne sont plus référencées (une heure après leur dernière écriture).
+
+## Déploiement durci
+
+Dans `/etc/rcord/rcord.env` (systemd) ou `.env` (Docker), fichiers lisibles par root seulement :
+
+```sh
+RCORD_ENV=production
+RCORD_HTTP_BIND=127.0.0.1:8080
+RCORD_PUBLIC_HOST=chat.example.org
+RCORD_ALLOWED_ORIGINS=https://chat.example.org
+RCORD_TRUSTED_PROXIES=127.0.0.1
+RCORD_PROXY_SECRET=<openssl rand -hex 32>
+RCORD_TOTP_SECRET=<openssl rand -hex 32>
+RCORD_VOICE_TOKEN_SECRET=<openssl rand -hex 32>
+RCORD_ATTACHMENT_URL_SECRET=<openssl rand -hex 32>
+RCORD_REGISTRATION_MODE=invite_only
+RCORD_ADMIN_ALLOWLIST=<identifiant de votre compte>
+```
+
+1. Servir l’instance en HTTPS par Caddy (`deploy/caddy/Caddyfile`, TLS 1.3, redirection HTTP vers HTTPS, HSTS).
+2. S’inscrire avec un code d’invitation (`rcord-cli admin invite --max-uses 1 --ttl-secs 3600`), puis activer la double authentification dans Paramètres → Mon compte.
+3. Se promouvoir sur l’hôte : `sudo bash -c 'set -a; . /etc/rcord/rcord.env; set +a; runuser -u rcord -- /opt/rcord/rcord-cli admin promote <nom> --yes'`, puis poser son identifiant dans `RCORD_ADMIN_ALLOWLIST` et redémarrer `rcord-server`.
+4. Relire régulièrement le journal de sécurité (`rcord-cli admin security-log --limit 50`).
+
+## Limites connues
+
+- Si la réponse d’un rafraîchissement se perd (coupure réseau au mauvais moment), le client présente de nouveau l’ancien jeton : le serveur y voit un vol, ferme la session et envoie une alerte. L’utilisateur se reconnecte ; c’est le prix d’une détection sans délai de grâce.
+- Les jetons d’accès imprimés par `rcord-cli login` ou utilisés par `rcord-client-core` durent 1 heure et ne sont pas rafraîchis par ces outils ; les robots utilisent leurs jetons d’application, non concernés.
+- Le verrouillage par compte peut être déclenché par un tiers qui connaît un nom d’utilisateur ; il ne touche pas les appareils déjà connus du titulaire et dure 15 minutes au plus.
+- Le journal de sécurité garde l’adresse IP complète pendant 90 jours (les sessions, elles, ne gardent qu’une adresse approximative).
+
+## Signaler une vulnérabilité
+
+- Signalez-la en privé par l’onglet **Security → Report a vulnerability** du dépôt GitHub (avis de sécurité privé), jamais par une issue publique.
+- Décrivez la version (commit), la configuration utile, les étapes de reproduction et l’impact. N’essayez pas une preuve de concept sur une instance qui n’est pas la vôtre.
+- Accusé de réception visé sous 72 heures ; correctif ou mesure d’atténuation visé sous 30 jours pour une faille grave, avec un avis publié une fois le correctif disponible et une mention de la personne qui a signalé si elle le souhaite.

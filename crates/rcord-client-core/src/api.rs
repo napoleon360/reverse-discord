@@ -185,7 +185,10 @@ impl RestClient {
     pub async fn create_guild(&self, name: &str) -> anyhow::Result<Guild> {
         let request = self
             .request(Method::POST, "/guilds")
-            .json(&CreateGuildRequest { name: name.into() });
+            .json(&CreateGuildRequest {
+                name: name.into(),
+                template: None,
+            });
         fetch(request, "create_guild").await
     }
 

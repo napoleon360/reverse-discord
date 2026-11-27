@@ -20,7 +20,7 @@
   const icon = $derived(avatarSource(guild.icon_url));
   const badge = $derived(guildBadge($app, guild.id));
   const muted = $derived(scopeMuted($app, "guild", guild.id));
-  const active = $derived($app.mode !== "home" && guild.id === $app.activeGuildId);
+  const active = $derived($app.mode === "guild" && guild.id === $app.activeGuildId);
 </script>
 
 <span

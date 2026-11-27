@@ -6,6 +6,7 @@ pub mod bookmarks;
 pub mod channels;
 pub mod close_friends;
 pub mod devices;
+pub mod discovery;
 pub mod dms;
 pub mod e2ee_keys;
 pub mod emojis;
@@ -19,6 +20,7 @@ pub mod inbox;
 pub mod instance;
 pub mod invites;
 pub mod link_previews;
+pub mod lockouts;
 pub mod mentions;
 pub mod message_apps;
 pub mod messages;
@@ -34,6 +36,7 @@ pub mod retention;
 pub mod roles;
 pub mod search;
 pub mod security;
+pub mod security_log;
 pub mod sessions;
 pub mod sounds;
 pub mod system;
@@ -77,6 +80,8 @@ mod j31_tests;
 mod j32_tests;
 #[cfg(test)]
 mod j33_tests;
+#[cfg(test)]
+mod j34_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

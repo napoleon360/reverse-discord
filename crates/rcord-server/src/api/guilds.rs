@@ -9,6 +9,7 @@ use crate::storage::local_fs;
 use axum::extract::{Path, State};
 use axum::Json;
 use rcord_db::repos::{emojis, guilds, instance, users};
+use rcord_proto::discovery::{GuildTemplate, TemplateChannel};
 use rcord_proto::gateway::{
     GuildCreateEvent, GuildDeleteEvent, GuildMemberAddEvent, GuildMemberRemoveEvent, GUILD_DELETE,
     GUILD_MEMBER_ADD, GUILD_MEMBER_REMOVE, GUILD_UPDATE,
@@ -131,32 +132,88 @@ pub async fn create(
         icon_url: None,
         banner_url: None,
     };
-    let general = Channel {
-        id: state.next_id().await,
-        guild_id: guild.id,
-        name: "general".into(),
-        kind: ChannelType::Text,
-        parent_id: None,
-        position: 0,
-        topic: String::new(),
-        slowmode_secs: 0,
-        user_limit: 0,
+    let defaults = match body.template {
+        Some(template) => templated_channels(&state, guild.id, template).await,
+        None => vec![
+            channel_of(
+                state.next_id().await,
+                guild.id,
+                "general",
+                ChannelType::Text,
+                None,
+                0,
+            ),
+            channel_of(
+                state.next_id().await,
+                guild.id,
+                "General",
+                ChannelType::Voice,
+                None,
+                1,
+            ),
+        ],
     };
-    let voice = Channel {
-        id: state.next_id().await,
-        guild_id: guild.id,
-        name: "General".into(),
-        kind: ChannelType::Voice,
-        parent_id: None,
-        position: 1,
-        topic: String::new(),
-        slowmode_secs: 0,
-        user_limit: 0,
-    };
-    let defaults = vec![general, voice];
     guilds::create(&state.db.pool, &guild, &defaults).await?;
     announce_membership(&state, user.id, &guild, defaults).await?;
     Ok(Json(guild))
+}
+
+fn channel_of(
+    id: rcord_proto::ids::ChannelId,
+    guild_id: GuildId,
+    name: &str,
+    kind: ChannelType,
+    parent_id: Option<rcord_proto::ids::ChannelId>,
+    position: i32,
+) -> Channel {
+    Channel {
+        id,
+        guild_id,
+        name: name.into(),
+        kind,
+        parent_id,
+        position,
+        topic: String::new(),
+        slowmode_secs: 0,
+        user_limit: 0,
+    }
+}
+
+async fn templated_channels(
+    state: &AppState,
+    guild_id: GuildId,
+    template: GuildTemplate,
+) -> Vec<Channel> {
+    let mut channels = Vec::new();
+    let mut position = 0;
+    for (category, entries) in template.layout() {
+        let category_id = state.next_id().await;
+        channels.push(channel_of(
+            category_id,
+            guild_id,
+            category,
+            ChannelType::Category,
+            None,
+            position,
+        ));
+        position += 1;
+        for entry in *entries {
+            let (name, kind) = match entry {
+                TemplateChannel::Text(name) => (*name, ChannelType::Text),
+                TemplateChannel::Voice(name) => (*name, ChannelType::Voice),
+            };
+            channels.push(channel_of(
+                state.next_id().await,
+                guild_id,
+                name,
+                kind,
+                Some(category_id),
+                position,
+            ));
+            position += 1;
+        }
+    }
+    channels
 }
 
 pub(super) async fn announce_membership(

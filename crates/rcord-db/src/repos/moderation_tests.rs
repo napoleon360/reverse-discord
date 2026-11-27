@@ -85,6 +85,7 @@ async fn open_session(pool: &SqlitePool, id: u64, token: &str, user_id: UserId, 
             ip_addr: None,
             created_at: LONG_AGO,
             expires_at,
+            access_expires_at: None,
         },
     )
     .await
@@ -240,8 +241,8 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
         .fetch_one(pool)
         .await
         .expect("applied version");
-    assert_eq!(version, 32);
-    assert_eq!(crate::pool::latest_migration(), 32);
+    assert_eq!(version, 33);
+    assert_eq!(crate::pool::latest_migration(), 33);
     assert_eq!(used_storage(pool, MEMBER).await, 1_750);
     assert_eq!(used_storage(pool, OWNER).await, 0);
     let flags = instance::account(pool, MEMBER)
@@ -294,7 +295,7 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
     let name = backups[0]
         .file_name()
         .map(|n| n.to_string_lossy().into_owned());
-    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0010-to-0032-")));
+    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0010-to-0033-")));
     let saved = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(SqliteConnectOptions::from_str(&url_of(&backups[0])).expect("backup options"))
@@ -724,7 +725,7 @@ async fn settings_invites_and_admin_flags_round_trip() {
         .expect("clear");
     assert_eq!(instance::settings(&pool).await.expect("reload"), cleared);
 
-    instance::create_invite(&pool, "code-1", OWNER, Some(1), None)
+    instance::create_invite(&pool, "code-1", Some(OWNER), Some(1), None)
         .await
         .expect("instance invite");
     assert!(instance::register_with_invite(
@@ -747,7 +748,7 @@ async fn settings_invites_and_admin_flags_round_trip() {
     )
     .await
     .expect("exhausted invite"));
-    instance::create_invite(&pool, "code-2", OWNER, None, Some(500))
+    instance::create_invite(&pool, "code-2", Some(OWNER), None, Some(500))
         .await
         .expect("expiring invite");
     assert!(!instance::register_with_invite(

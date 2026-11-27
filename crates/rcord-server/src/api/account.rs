@@ -1,4 +1,4 @@
-use super::auth::{hash_blocking, password_rules, verify_blocking};
+use super::auth::{confirm_fresh, hash_blocking, password_rules, verify_blocking};
 use super::profile_media::{self, ProfileImage};
 use super::users::announce_profile;
 use crate::auth::AuthUser;
@@ -94,14 +94,17 @@ pub async fn change_password(
     user: AuthUser,
     Json(body): Json<ChangePasswordRequest>,
 ) -> AppResult<Json<RevokedSessions>> {
-    password_rules(&body.new_password)?;
+    let profile = users::find_by_id(&state.db.pool, user.id)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+    password_rules(&body.new_password, &profile.username)?;
     state.throttle(
         &format!("password:{}", user.id),
         PASSWORD_LIMIT,
         PASSWORD_WINDOW,
     )?;
     let token = bearer(&headers)?.to_string();
-    require_password(&state, user.id, body.current_password).await?;
+    confirm_fresh(&state, &user, &body.current_password).await?;
     let hash = hash_blocking(body.new_password).await?;
     if !users::set_password_hash(&state.db.pool, user.id, &hash).await? {
         return Err(AppError::NotFound);
@@ -126,7 +129,7 @@ pub async fn delete_account(
         DELETE_LIMIT,
         DELETE_WINDOW,
     )?;
-    require_password(&state, user.id, body.password).await?;
+    confirm_fresh(&state, &user, &body.password).await?;
     let tombstone = format!("deleted:{}", user.id);
     let outcome = instance::delete_account(
         &state.db.pool,
@@ -181,7 +184,7 @@ pub async fn account(State(state): State<AppState>, user: AuthUser) -> AppResult
         totp_enabled && security::has_outdated_backup_codes(&state.db.pool, user.id).await?;
     Ok(Json(Account {
         user: profile,
-        is_instance_admin: flags.is_instance_admin,
+        is_instance_admin: flags.is_instance_admin && state.security.admits_admin(user.id),
         storage_used_bytes: flags.storage_used_bytes,
         storage_quota_bytes: flags
             .storage_quota_bytes
@@ -195,8 +198,12 @@ pub async fn account(State(state): State<AppState>, user: AuthUser) -> AppResult
 pub async fn instance_info(State(state): State<AppState>) -> AppResult<Json<InstanceInfo>> {
     let settings = instance::settings(&state.db.pool).await?;
     Ok(Json(InstanceInfo {
-        registration_mode: settings.registration_mode,
+        registration_mode: state
+            .security
+            .effective_registration(settings.registration_mode),
         max_file_bytes: settings.max_file_bytes,
+        registration_locked: state.security.registration_mode.is_some(),
+        password_min_chars: rcord_proto::hardening::PASSWORD_MIN_CHARS,
     }))
 }
 
@@ -248,11 +255,12 @@ pub(super) async fn replace_media(
 pub(super) async fn upload_media(
     state: &AppState,
     user_id: UserId,
+    payer: UserId,
     media: UserMedia,
     multipart: &mut Multipart,
 ) -> AppResult<User> {
     state.throttle(&format!("avatar:{user_id}"), AVATAR_LIMIT, AVATAR_WINDOW)?;
-    let path = profile_media::receive(state, multipart, media.image(), user_id).await?;
+    let path = profile_media::receive(state, multipart, media.image(), user_id, payer).await?;
     match replace_media(state, user_id, media, Some(path.clone())).await {
         Ok(updated) => Ok(updated),
         Err(error) => {
@@ -273,7 +281,7 @@ pub async fn upload_avatar(
     mut multipart: Multipart,
 ) -> AppResult<Json<User>> {
     Ok(Json(
-        upload_media(&state, user.id, UserMedia::Avatar, &mut multipart).await?,
+        upload_media(&state, user.id, user.id, UserMedia::Avatar, &mut multipart).await?,
     ))
 }
 
@@ -289,7 +297,7 @@ pub async fn upload_banner(
     mut multipart: Multipart,
 ) -> AppResult<Json<User>> {
     Ok(Json(
-        upload_media(&state, user.id, UserMedia::Banner, &mut multipart).await?,
+        upload_media(&state, user.id, user.id, UserMedia::Banner, &mut multipart).await?,
     ))
 }
 

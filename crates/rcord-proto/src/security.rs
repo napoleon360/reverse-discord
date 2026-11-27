@@ -53,6 +53,7 @@ pub struct TotpEnabled {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TotpDisableRequest {
+    #[serde(default)]
     pub password: String,
     pub code: String,
 }
@@ -64,6 +65,7 @@ pub struct TotpStatus {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TotpBackupCodesRequest {
+    #[serde(default)]
     pub password: String,
     pub code: String,
 }

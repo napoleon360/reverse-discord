@@ -20,6 +20,7 @@ use axum::Json;
 use rcord_db::repos::attachments::{self, AttachmentScope, StoredAttachment};
 use rcord_db::repos::{dms, instance};
 use rcord_proto::admin::MAX_FILE_BYTES_CEILING;
+use rcord_proto::hardening::{INSTANCE_STORAGE_FULL, USER_STORAGE_FULL};
 use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, UserId};
 use rcord_proto::rest::{
     spoiler_filename, Attachment, UpdateUploadRequest, VOICE_MESSAGE_MAX_DURATION_MS,
@@ -296,6 +297,72 @@ fn allowance(per_file: i64, quotas: [Option<(i64, i64)>; 2]) -> i64 {
         .fold(per_file, i64::min)
 }
 
+pub async fn media_footprint(state: &AppState, user_id: UserId) -> AppResult<u64> {
+    let owners = instance::media_owners(&state.db.pool, user_id).await?;
+    let prefixes: Vec<String> = owners
+        .into_iter()
+        .map(|owner| format!("{owner}_"))
+        .collect();
+    let directory = crate::maintenance::avatar_dir(&state.config);
+    Ok(tokio::task::spawn_blocking(move || {
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            return 0;
+        };
+        entries
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                prefixes
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix.as_str()))
+            })
+            .filter_map(|entry| entry.metadata().ok())
+            .filter(|metadata| metadata.is_file())
+            .map(|metadata| metadata.len())
+            .sum()
+    })
+    .await
+    .unwrap_or_default())
+}
+
+pub async fn storage_admission(state: &AppState, payer: UserId, incoming: u64) -> AppResult<()> {
+    let settings = instance::settings(&state.db.pool).await?;
+    let account = instance::account(&state.db.pool, payer)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+    let incoming = i64::try_from(incoming).unwrap_or(i64::MAX);
+    if let Some(quota) = account
+        .storage_quota_bytes
+        .or(settings.default_storage_quota_bytes)
+    {
+        let media = i64::try_from(media_footprint(state, payer).await?).unwrap_or(i64::MAX);
+        let used = account.storage_used_bytes.saturating_add(media);
+        if used.saturating_add(incoming) > quota {
+            return Err(AppError::StorageFull(USER_STORAGE_FULL));
+        }
+    }
+    if let Some(quota) = settings.instance_storage_quota_bytes {
+        let on_disk = i64::try_from(state.disk.usage(&state.config).await).unwrap_or(i64::MAX);
+        let used = on_disk.max(instance::attachment_bytes(&state.db.pool).await?);
+        if used.saturating_add(incoming) > quota {
+            return Err(AppError::StorageFull(INSTANCE_STORAGE_FULL));
+        }
+    }
+    Ok(())
+}
+
+pub async fn instance_room(state: &AppState) -> AppResult<()> {
+    let settings = instance::settings(&state.db.pool).await?;
+    if let Some(quota) = settings.instance_storage_quota_bytes {
+        let on_disk = i64::try_from(state.disk.usage(&state.config).await).unwrap_or(i64::MAX);
+        if on_disk >= quota {
+            return Err(AppError::StorageFull(INSTANCE_STORAGE_FULL));
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn upload_allowance(state: &AppState, user_id: UserId) -> AppResult<u64> {
     let settings = instance::settings(&state.db.pool).await?;
     let account = instance::account(&state.db.pool, user_id)
@@ -306,10 +373,29 @@ pub(super) async fn upload_allowance(state: &AppState, user_id: UserId) -> AppRe
         .storage_quota_bytes
         .or(settings.default_storage_quota_bytes)
         .map(|quota| (quota, account.storage_used_bytes));
-    let shared = match settings.instance_storage_quota_bytes {
-        Some(quota) => Some((quota, instance::attachment_bytes(&state.db.pool).await?)),
+    let personal = match personal {
+        Some((quota, used)) => {
+            let media = i64::try_from(media_footprint(state, user_id).await?).unwrap_or(i64::MAX);
+            Some((quota, used.saturating_add(media)))
+        }
         None => None,
     };
+    let shared = match settings.instance_storage_quota_bytes {
+        Some(quota) => {
+            let on_disk = i64::try_from(state.disk.usage(&state.config).await).unwrap_or(i64::MAX);
+            Some((
+                quota,
+                on_disk.max(instance::attachment_bytes(&state.db.pool).await?),
+            ))
+        }
+        None => None,
+    };
+    if personal.is_some_and(|(quota, used)| used >= quota) {
+        return Err(AppError::StorageFull(USER_STORAGE_FULL));
+    }
+    if shared.is_some_and(|(quota, used)| used >= quota) {
+        return Err(AppError::StorageFull(INSTANCE_STORAGE_FULL));
+    }
     let allowance = allowance(per_file, [personal, shared]);
     if allowance <= 0 {
         return Err(AppError::PayloadTooLarge);
@@ -528,8 +614,11 @@ pub async fn upload(
         Ok(staged) => store(&state, user.id, id, staged, &temp_path).await,
         Err(error) => Err(error),
     };
-    if stored.is_err() {
-        discard(&state, id).await;
+    match &stored {
+        Ok(attachment) => state
+            .disk
+            .add(u64::try_from(attachment.size_bytes).unwrap_or_default()),
+        Err(_) => discard(&state, id).await,
     }
     stored.map(Json)
 }

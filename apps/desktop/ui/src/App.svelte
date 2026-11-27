@@ -106,6 +106,7 @@
   void restoreSession();
 
   const homeMode = $derived($app.mode === "home");
+  const discoverMode = $derived($app.mode === "discover");
   const signedOut = $derived($app.user === null);
   const serverUrl = $derived($app.baseUrl);
   const voiceActive = $derived(
@@ -497,7 +498,7 @@
       use:focusTrap={{ active: mobile && navOpen, restore: () => navToggle, extra: dmDrawer }}
     >
       <ServerList />
-      {#if !homeMode}
+      {#if !homeMode && !discoverMode}
         <ChannelList
           onsettings={openGuildSettings}
           onpermissions={(channelId) => void openOverwriteEditor(channelId)}
@@ -522,6 +523,12 @@
           <view.default drawerId={DM_DRAWER_ID} drawerOpen={mobile && navOpen} onnavigate={onNavigate} />
         {:catch}
           {@render loadFailure(() => window.location.reload())}
+        {/await}
+      </div>
+    {:else if discoverMode}
+      <div class="stage discover-stage" in:fade={{ duration: 150 }}>
+        {#await import("./components/DiscoverView.svelte") then view}
+          <view.default />
         {/await}
       </div>
     {:else}
@@ -1095,7 +1102,13 @@
 
 {#if adminOpen && $app.user !== null && $app.isInstanceAdmin}
   {#await loadAdmin() then view}
-    <view.default onclose={() => (adminOpen = false)} />
+    <view.default
+      onclose={() => (adminOpen = false)}
+      onsecurity={() => {
+        adminOpen = false;
+        openAccount("account");
+      }}
+    />
   {:catch}
     {@render loadFailure(() => (adminOpen = false))}
   {/await}
@@ -1194,6 +1207,10 @@
   .stage.guild {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
+  }
+  .stage.discover-stage {
+    display: flex;
+    border-left: 1px solid var(--border-subtle);
   }
   .chat {
     position: relative;

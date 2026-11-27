@@ -1,4 +1,5 @@
 use super::account::{announce_revocation, bearer, require_password};
+use super::auth::confirm_fresh;
 use crate::auth::totp;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
@@ -141,6 +142,27 @@ async fn second_factor_failed(state: &AppState, user_id: UserId, now: i64) -> Ap
     Ok(())
 }
 
+pub(super) async fn confirm_second_factor(
+    state: &AppState,
+    user_id: UserId,
+    code: &str,
+) -> AppResult<bool> {
+    let Some(totp_state) = security::totp_state(&state.db.pool, user_id).await? else {
+        return Ok(false);
+    };
+    if !totp_state.enabled {
+        return Ok(false);
+    }
+    let now = AppState::now_secs() as i64;
+    second_factor_open(state, user_id, now).await?;
+    if accept_second_factor(state, user_id, &totp_state, code).await? {
+        Ok(true)
+    } else {
+        second_factor_failed(state, user_id, now).await?;
+        Ok(false)
+    }
+}
+
 pub(super) async fn require_second_factor(
     state: &AppState,
     user_id: UserId,
@@ -275,6 +297,7 @@ pub async fn enable_totp(
 
 pub async fn disable_totp(
     State(state): State<AppState>,
+    headers: HeaderMap,
     user: AuthUser,
     Json(body): Json<TotpDisableRequest>,
 ) -> AppResult<Json<TotpStatus>> {
@@ -287,7 +310,7 @@ pub async fn disable_totp(
     if !current.enabled {
         return Err(not_enabled());
     }
-    require_password(&state, user.id, body.password).await?;
+    confirm_fresh(&state, &user, &body.password).await?;
     let now = AppState::now_secs() as i64;
     second_factor_open(&state, user.id, now).await?;
     if !accept_second_factor(&state, user.id, &current, &body.code).await? {
@@ -295,6 +318,10 @@ pub async fn disable_totp(
         return Err(AppError::Forbidden);
     }
     security::disable(&state.db.pool, user.id).await?;
+    let token = bearer(&headers)?;
+    if sessions::revoke_others(&state.db.pool, user.id, token).await? > 0 {
+        announce_revocation(&state, user.id);
+    }
     crate::system::notify(&state, user.id, crate::system::Notice::TotpDisabled);
     Ok(Json(TotpStatus {
         totp_enabled: false,
@@ -320,7 +347,7 @@ pub async fn regenerate_backup_codes(
             "code: the 6 digits shown by the authenticator app".into(),
         ));
     }
-    require_password(&state, user.id, body.password).await?;
+    confirm_fresh(&state, &user, &body.password).await?;
     let now = AppState::now_secs() as i64;
     second_factor_open(&state, user.id, now).await?;
     if !accept_totp_code(&state, user.id, &current, &body.code).await? {

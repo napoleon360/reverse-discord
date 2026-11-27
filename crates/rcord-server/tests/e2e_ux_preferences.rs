@@ -913,7 +913,9 @@ async fn cli_commands_drive_preferences_moderation_accounts_and_the_instance() {
         .await
         .is_err());
 
-    let promoted = server.cli_ok(&["admin", "promote", "bob_cli"]).await;
+    let promoted = server
+        .cli_ok(&["admin", "promote", "bob_cli", "--yes"])
+        .await;
     assert_eq!(promoted.trim(), format!("{} admin", bob.id));
     let (_, account) = server.get("/users/@me/account", &bob).await;
     assert_eq!(account["is_instance_admin"], true);
@@ -998,7 +1000,9 @@ async fn cli_commands_drive_preferences_moderation_accounts_and_the_instance() {
     let directory = PathBuf::from(backup.split_whitespace().next().expect("backup directory"));
     assert!(directory.join("rcord.db").is_file());
     assert!(directory.join("manifest.json").is_file());
-    let demoted = server.cli_ok(&["admin", "demote", "bob_cli"]).await;
+    let demoted = server
+        .cli_ok(&["admin", "demote", "bob_cli", "--yes"])
+        .await;
     assert_eq!(demoted.trim(), format!("{} member", bob.id));
 
     let deleted = server

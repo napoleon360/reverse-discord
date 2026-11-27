@@ -84,6 +84,7 @@ pub async fn resolve(state: &AppState, raw: &str) -> AppResult<String> {
     if let Some(name) = cached(state, stem) {
         return Ok(media_path(&state.config.attachment_url_secret, &name));
     }
+    super::uploads::instance_room(state).await?;
     let bytes = state
         .embeds
         .unfurler()
@@ -104,6 +105,9 @@ pub async fn resolve(state: &AppState, raw: &str) -> AppResult<String> {
         tracing::debug!(%refusal, "application image could not be rendered");
         refused()
     })?;
+    if let Ok(metadata) = tokio::fs::metadata(app_media_dir(state).join(&rendered.name)).await {
+        state.disk.add(metadata.len());
+    }
     Ok(media_path(
         &state.config.attachment_url_secret,
         &rendered.name,

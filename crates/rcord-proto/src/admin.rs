@@ -153,6 +153,10 @@ impl InstanceSettingsPatch {
 pub struct InstanceInfo {
     pub registration_mode: RegistrationMode,
     pub max_file_bytes: i64,
+    #[serde(default)]
+    pub registration_locked: bool,
+    #[serde(default)]
+    pub password_min_chars: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +212,10 @@ pub struct AdminOverview {
     pub open_reports: i64,
     pub registration_mode: RegistrationMode,
     pub version: String,
+    #[serde(default)]
+    pub registration_locked: bool,
+    #[serde(default)]
+    pub admin_allowlist: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,11 +256,10 @@ impl AdminUserQuery {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AdminUserPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_disabled: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub is_instance_admin: Option<bool>,
     #[serde(
         default,
         deserialize_with = "nullable",
@@ -263,9 +270,7 @@ pub struct AdminUserPatch {
 
 impl AdminUserPatch {
     pub fn is_empty(&self) -> bool {
-        self.is_disabled.is_none()
-            && self.is_instance_admin.is_none()
-            && self.storage_quota_bytes.is_none()
+        self.is_disabled.is_none() && self.storage_quota_bytes.is_none()
     }
 }
 
@@ -327,12 +332,14 @@ pub struct Account {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangePasswordRequest {
+    #[serde(default)]
     pub current_password: String,
     pub new_password: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeleteAccountRequest {
+    #[serde(default)]
     pub password: String,
 }
 

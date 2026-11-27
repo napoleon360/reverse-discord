@@ -1,3 +1,5 @@
+mod support;
+
 use axum::routing::post;
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
@@ -5,6 +7,7 @@ use rcord_db::repos::{instance, users};
 use rcord_db::Db;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
 use rcord_server::auth::totp::{base32_decode, code_for_step, step_of};
+use rcord_server::auth::vault::TotpVault;
 use rcord_server::config::{Config, DEFAULT_GATEWAY_EVENT_BUFFER, DEFAULT_GATEWAY_HEARTBEAT_MS};
 use rcord_server::state::AppState;
 use reqwest::{Client, Method, StatusCode};
@@ -21,6 +24,7 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const SECRET: &str = "0123456789abcdef0123456789abcdef";
 const PASSWORD: &str = "j33 correct horse battery";
+const TOTP_KEY: &str = "j34 system account administrator totp key 0123456789abcdef";
 const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 const OP_DISPATCH: u64 = 0;
 const OP_IDENTIFY: u64 = 2;
@@ -83,6 +87,7 @@ async fn spawn_server(companion_timeout: Duration) -> TestServer {
         .await
         .expect("in-memory database");
     let mut state = AppState::new(db.clone(), config);
+    state.totp_vault = Arc::new(TotpVault::from_sources(&[TOTP_KEY]));
     state.companion_timeout = companion_timeout;
     state.announcement_pace = Duration::from_millis(10);
     let worker = NEXT_WORKER.fetch_add(1, Ordering::Relaxed);
@@ -193,6 +198,13 @@ impl TestServer {
             .execute(&self.db.pool)
             .await
             .expect("promote");
+        support::arm_admin(
+            &self.client,
+            &format!("{}/api/v1", self.http),
+            account.authorization.trim_start_matches("Bearer "),
+            PASSWORD,
+        )
+        .await;
     }
 
     async fn official_dm(
@@ -424,12 +436,24 @@ async fn the_official_account_is_seeded_once_reserved_and_locked_everywhere() {
         .patch(
             &format!("/admin/users/{system_id}"),
             &alice,
-            json!({ "is_instance_admin": true }),
+            json!({ "is_disabled": true }),
         )
         .await;
     assert_eq!(
         (status, code_of(&refused)),
         (StatusCode::FORBIDDEN, LOCKED),
+        "{refused}"
+    );
+    let (status, refused) = server
+        .patch(
+            &format!("/admin/users/{system_id}"),
+            &alice,
+            json!({ "is_instance_admin": true }),
+        )
+        .await;
+    assert_eq!(
+        (status, code_of(&refused)),
+        (StatusCode::FORBIDDEN, 40060),
         "{refused}"
     );
     let (status, refused) = server
@@ -530,10 +554,17 @@ async fn security_alerts_reach_a_read_only_official_conversation() {
     assert!(content.contains("Nouvelle connexion"), "{content}");
     assert!(content.contains("J33Browser/1.0"), "{content}");
     assert!(!content.contains("<b>"), "{content}");
+    let mut latest = None;
     for _ in 0..21 {
-        let (status, _) = server.login("bob_j33", PASSWORD, "j33-cli").await;
+        let (status, session) = server.login("bob_j33", PASSWORD, "j33-cli").await;
         assert_eq!(status, StatusCode::OK);
+        latest = Some(session);
     }
+    let session = latest.expect("last login");
+    let bob = Account {
+        authorization: format!("Bearer {}", session["token"].as_str().expect("token")),
+        id: bob.id,
+    };
     let (_, notices) = server.official_dm(&bob, "security", 20).await;
     let logins = notices
         .iter()

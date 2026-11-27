@@ -321,6 +321,7 @@ pub async fn upload_avatar(
     let bot = account::upload_media(
         &state,
         record.bot_user_id,
+        user.id,
         UserMedia::Avatar,
         &mut multipart,
     )

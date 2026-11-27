@@ -6,7 +6,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use rcord_db::repos::applications::BotAuth;
-use rcord_db::repos::{channels, friends, guilds, instance, preferences, sessions, users};
+use rcord_db::repos::{channels, friends, guilds, preferences, sessions, users};
 use rcord_proto::application::{
     bot_token_of, Intents, BOT_GATEWAY_FRAME_LIMIT, BOT_GATEWAY_FRAME_WINDOW_SECS,
     BOT_STABLE_SESSION_SECS,
@@ -197,6 +197,15 @@ async fn authenticate(state: &AppState, token: &str) -> Option<UserId> {
         .map(|session| session.user_id)
 }
 
+async fn still_valid(state: &AppState, active: &Session) -> bool {
+    if active.bot.is_some() {
+        return authenticate(state, &active.token).await == Some(active.user_id);
+    }
+    sessions::alive(&state.db.pool, active.seat, active.user_id)
+        .await
+        .unwrap_or(false)
+}
+
 async fn chosen_status(state: &AppState, user_id: UserId) -> PresenceStatus {
     users::presence_status(&state.db.pool, user_id)
         .await
@@ -338,11 +347,9 @@ async fn identify(
     let read_states = crate::api::read_states::snapshot(state, user_id)
         .await
         .unwrap_or_default();
-    let is_instance_admin = instance::account(&state.db.pool, user_id)
+    let is_instance_admin = crate::hardening::listed_admin(state, user_id)
         .await
-        .ok()
-        .flatten()
-        .is_some_and(|flags| flags.is_instance_admin);
+        .unwrap_or(false);
     let settings = preferences::settings(&state.db.pool, user_id)
         .await
         .unwrap_or_default();
@@ -772,9 +779,7 @@ pub async fn handle(socket: WebSocket, state: AppState) {
         tokio::select! {
             _ = &mut deadline => {
                 let valid = match &session {
-                    Some(active) => {
-                        authenticate(&state, &active.token).await == Some(active.user_id)
-                    }
+                    Some(active) => still_valid(&state, active).await,
                     None => false,
                 };
                 if !valid {
@@ -820,13 +825,11 @@ pub async fn handle(socket: WebSocket, state: AppState) {
             outbound = next_outbound(&mut session) => {
                 let Some(frame) = outbound else { break Closing::StreamInterrupted };
                 if frame.t.as_deref() == Some(SESSIONS_REVOKED) {
-                    let still_valid = match &session {
-                        Some(active) => {
-                            authenticate(&state, &active.token).await == Some(active.user_id)
-                        }
+                    let valid = match &session {
+                        Some(active) => still_valid(&state, active).await,
                         None => false,
                     };
-                    if !still_valid {
+                    if !valid {
                         if let Some(active) = &session {
                             resume::close(&active.id);
                         }

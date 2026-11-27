@@ -133,6 +133,7 @@ import {
 } from "./preferences";
 import type { Inherited, NotifyContext, NotifyDecision } from "./preferences";
 import { installPushToTalk } from "./pushToTalk";
+import { askSudo } from "./sudoGate";
 import type { PushToTalk } from "./pushToTalk";
 import {
   ADMINISTRATOR,
@@ -223,7 +224,6 @@ import { VOLUME_SYNC_DELAY_MS, changedVolumeUsers, readUserVolumes, sameVolumes,
 import { setStreamerSignal, streamer, streamerQuiet } from "./streamerMode";
 import { NO_WHISPER, toggledTarget, whisperAfter } from "./whisper";
 import type { Whisper } from "./whisper";
-import { SOUND_MAX_SECONDS, builtinBuffer, builtinSound, forgetSound, soundBuffer } from "./soundboard";
 import {
   SOUNDFX_KEY,
   installAudioUnlock,
@@ -238,7 +238,7 @@ import type { LoopEvent, SoundEvent, SoundFxPatch, SoundFxPrefs } from "./soundf
 
 export type PresenceStatus = "online" | "idle" | "dnd" | "offline";
 
-export type AppMode = "guild" | "home";
+export type AppMode = "guild" | "home" | "discover";
 
 export type VoiceState = {
   connected: boolean;
@@ -568,6 +568,60 @@ export type AppState = {
 
 const BASE_URL_KEY = "rcord.baseUrl";
 const TOKEN_KEY = "rcord.token";
+const REFRESH_KEY = "rcord.refresh";
+const EXPIRY_KEY = "rcord.tokenExpiry";
+const GATEWAY_RENEW_GAP_MS = 60_000;
+let gatewayRenewedAt = 0;
+const REFRESH_LEAD_MS = 120_000;
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+const CODE_FAILURES: Readonly<Record<number, string>> = {
+  40056: "Nom réservé à rcord : choisissez-en un autre",
+  40057: "Le Panneau Admin exige la double authentification",
+  40058: "Confirmation par mot de passe ou code requise",
+  40059: "Compte non autorisé à administrer l'instance",
+  40060: "Champ privilégié refusé",
+  40061: "Identifiants invalides",
+  40062: "Mot de passe trop faible : 12 caractères, ni courant, ni répétitif, ni votre nom",
+  40063: "Quota de stockage atteint",
+  40064: "Compte verrouillé après trop d'essais : réessayez plus tard",
+  40065: "Mode d'inscription fixé par l'hébergeur",
+  40068: "Serveur non public",
+};
+
+function scheduleRefresh(expiresAt: number | null | undefined): void {
+  if (refreshTimer !== null) {
+    clearTimeout(refreshTimer);
+    refreshTimer = null;
+  }
+  if (typeof expiresAt === "number") {
+    const wait = Math.max(30_000, expiresAt * 1000 - Date.now() - REFRESH_LEAD_MS);
+    refreshTimer = setTimeout(() => void api.refreshSession(), wait);
+  }
+}
+
+function keepSession(session: api.Renewal): void {
+  remember(TOKEN_KEY, session.token);
+  remember(REFRESH_KEY, api.SERVED_ORIGIN === null ? (session.refresh_token ?? null) : null);
+  remember(EXPIRY_KEY, typeof session.expires_at === "number" ? String(session.expires_at) : null);
+  scheduleRefresh(session.expires_at);
+}
+
+function storedExpiry(): number | null {
+  const raw = Number(recall(EXPIRY_KEY));
+  return Number.isFinite(raw) && raw > 0 ? raw : null;
+}
+
+api.configure({
+  hooks: {
+    refreshed: (session) => {
+      keepSession(session);
+      gateway?.renew(session.token);
+      app.update((state) => (state.token === null ? state : { ...state, token: session.token }));
+    },
+    stored: () => ({ token: recall(TOKEN_KEY), refresh: recall(REFRESH_KEY), expires: storedExpiry() }),
+    sudo: askSudo,
+  },
+});
 const DEVICES_KEY = "rcord.devices";
 const DEVICES_MAX = 20;
 const DEVICE_TOKEN = /^[0-9a-f]{64}$/i;
@@ -1068,6 +1122,9 @@ function describe(failure: unknown): string {
   }
   if (failure instanceof api.ApiError && failure.code === TIMED_OUT_CODE) {
     return "Vous êtes exclu temporairement de ce serveur";
+  }
+  if (failure instanceof api.ApiError && CODE_FAILURES[failure.code ?? 0] !== undefined) {
+    return CODE_FAILURES[failure.code ?? 0];
   }
   if (failure instanceof api.ApiError && failure.status >= 400 && failure.status !== api.UPLOAD_ABORTED) {
     return (
@@ -3861,8 +3918,11 @@ function dropSession(error: string | null): void {
     clearTimeout(outboxRetryTimer);
     outboxRetryTimer = null;
   }
-  api.configure({ token: null });
+  api.configure({ token: null, refresh: null });
   remember(TOKEN_KEY, null);
+  remember(REFRESH_KEY, null);
+  remember(EXPIRY_KEY, null);
+  scheduleRefresh(null);
   app.update((state) => ({
     ...initialState(),
     baseUrl: state.baseUrl,
@@ -3881,7 +3941,8 @@ function sessionExpired(failure: unknown): boolean {
 
 function explain(failure: unknown, overrides: Partial<Record<number, string>>): string {
   if (failure instanceof api.ApiError) {
-    const specific = overrides[failure.status] ?? STATUS_MESSAGES[failure.status];
+    const specific =
+      CODE_FAILURES[failure.code ?? 0] ?? overrides[failure.status] ?? STATUS_MESSAGES[failure.status];
     if (specific !== undefined) {
       return specific;
     }
@@ -5186,7 +5247,22 @@ function openGateway(token: string): void {
     onSessionReplaced: () => {
       pendingReload = run(reloadState);
     },
-    onFatal: (reason) => dropSession(reason),
+    onFatal: (reason) => {
+      const now = Date.now();
+      if (now - gatewayRenewedAt < GATEWAY_RENEW_GAP_MS) {
+        dropSession(reason);
+        return;
+      }
+      gatewayRenewedAt = now;
+      void api.refreshSession().then((renewed) => {
+        const fresh = api.getToken();
+        if (renewed && fresh !== null && get(app).user !== null) {
+          openGateway(fresh);
+        } else {
+          dropSession(reason);
+        }
+      });
+    },
   });
   gateway.connect();
 }
@@ -5495,13 +5571,16 @@ function authFailure(mode: "login" | "register", failure: unknown, withCode = fa
   if (!(failure instanceof api.ApiError)) {
     return describe(failure);
   }
+  if (CODE_FAILURES[failure.code ?? 0] !== undefined) {
+    return CODE_FAILURES[failure.code ?? 0];
+  }
   if (failure.status === 429) {
     if (mode === "register") {
       return "Trop d'inscriptions récentes sur ce serveur, réessayez plus tard";
     }
     return withCode
       ? "Trop d'essais faux sur ce compte (mot de passe ou code) : vérifiez-les, ou réessayez dans 15 minutes au plus ; si ce n'est pas vous, changez votre mot de passe"
-      : "Mot de passe refusé, et trop d'essais faux récents : vérifiez-le (le bon mot de passe passe toujours), ou attendez quelques minutes si ce poste a fait trop de demandes";
+      : "Trop de demandes de connexion depuis ce poste : attendez quelques minutes avant de réessayer";
   }
   if (failure.status === 403 && failure.code === api.HTTPS_REQUIRED_CODE) {
     return "Ce serveur ne répond qu'en HTTPS : utilisez son adresse https://";
@@ -5523,7 +5602,7 @@ function authFailure(mode: "login" | "register", failure: unknown, withCode = fa
   if (failure.status === 400) {
     return /taken/i.test(failure.message)
       ? "Ce nom d'utilisateur est déjà pris"
-      : "Nom d'utilisateur : 2 à 32 lettres, chiffres, « _ », « - » ou « . » ; mot de passe : 8 à 128 caractères";
+      : "Nom d'utilisateur : 2 à 32 lettres, chiffres, « _ », « - » ou « . » ; mot de passe : 12 à 128 caractères";
   }
   return describe(failure);
 }
@@ -5562,8 +5641,9 @@ export function restoreSession(): Promise<void> {
   if (storedToken === null || get(app).user !== null) {
     return Promise.resolve();
   }
-  api.configure({ token: storedToken });
+  api.configure({ token: storedToken, refresh: recall(REFRESH_KEY) });
   app.update((state) => ({ ...state, token: storedToken }));
+  scheduleRefresh(storedExpiry() ?? 0);
   restoreAttempts = 0;
   return resumeStoredSession(storedToken, api.getBaseUrl());
 }
@@ -5581,7 +5661,7 @@ async function resumeStoredSession(storedToken: string, baseUrl: string): Promis
   try {
     const user = await api.me();
     restoreAttempts = 0;
-    await startSession(storedToken, user);
+    await startSession(api.getToken() ?? storedToken, user);
   } catch (failure) {
     if (failure instanceof api.UnreachableError && stillRestoring(storedToken, baseUrl)) {
       const wait = RESTORE_RETRY_MS[Math.min(restoreAttempts, RESTORE_RETRY_MS.length - 1)];
@@ -5632,6 +5712,7 @@ export async function signIn(
       throw new Error(authFailure(mode, failure, code !== ""));
     }
     rememberDevice(server, name, session.device_token);
+    keepSession(session);
     await startSession(session.token, session.user);
     return true;
   });
@@ -5700,19 +5781,41 @@ export async function refreshGuilds(): Promise<void> {
   await run(loadGuilds);
 }
 
-export async function addGuild(name: string): Promise<boolean> {
-  const outcome = await run(async () => {
-    const guild = await api.createGuild(name);
-    app.update((state) => {
-      if (state.guilds.some((existing) => existing.id === guild.id)) {
-        return state;
-      }
-      return { ...state, guilds: [...state.guilds, guild] };
-    });
-    await openGuild(guild.id);
-    return true;
+export function failureText(failure: unknown): string {
+  return describe(failure);
+}
+
+export function codeFailure(failure: unknown): string | null {
+  return failure instanceof api.ApiError ? (CODE_FAILURES[failure.code ?? 0] ?? null) : null;
+}
+
+export function showDiscover(): void {
+  app.update((state) => ({ ...state, mode: "discover", profileCard: null }));
+}
+
+export function adoptGuild(guild: Guild): void {
+  app.update((state) => {
+    if (state.guilds.some((existing) => existing.id === guild.id)) {
+      return state;
+    }
+    return { ...state, guilds: [...state.guilds, guild] };
   });
-  return outcome === true;
+}
+
+export async function addGuild(
+  name: string,
+  template: api.GuildTemplate | null = null,
+  icon: File | null = null,
+): Promise<Attempt<Guild>> {
+  return attempt(async () => {
+    let guild = await api.createGuild(name, template);
+    if (icon !== null) {
+      guild = await api.uploadGuildArtwork(guild.id, "icon", icon).catch(() => guild);
+    }
+    adoptGuild(guild);
+    await openGuild(guild.id);
+    return guild;
+  });
 }
 
 function pendingInvite(): InviteLanding | null {
@@ -8141,8 +8244,10 @@ function setSoundboard(update: (soundboard: SoundboardState) => SoundboardState)
   app.update((state) => ({ ...state, soundboard: update(state.soundboard) }));
 }
 
+const BADGE_MAX_MS = 5_000;
+
 function showBadge(userId: Id, name: string, emoji: string | null, durationMs: number): void {
-  const lasting = Math.min(Math.max(durationMs, 1_200), SOUND_MAX_SECONDS * 1000);
+  const lasting = Math.min(Math.max(durationMs, 1_200), BADGE_MAX_MS);
   const previous = badgeTimers.get(userId);
   if (previous !== undefined) {
     clearTimeout(previous);
@@ -8195,11 +8300,12 @@ export async function playSound(choice: SoundChoice): Promise<boolean> {
     }));
     return false;
   }
-  const known = "builtin" in choice ? builtinSound(choice.builtin) !== null : true;
+  const board = await import("./soundboard");
+  const known = "builtin" in choice ? board.builtinSound(choice.builtin) !== null : true;
   const buffer =
     "builtin" in choice
-      ? await builtinBuffer(choice.builtin)
-      : await soundBuffer(`sound:${choice.sound.id}`, () => api.soundAudio(choice.sound.guild_id, choice.sound.id));
+      ? await board.builtinBuffer(choice.builtin)
+      : await board.soundBuffer(`sound:${choice.sound.id}`, () => api.soundAudio(choice.sound.guild_id, choice.sound.id));
   if (buffer === null || !known) {
     app.update((state) => ({ ...state, error: "Ce son n'a pas pu être lu" }));
     return false;
@@ -8212,7 +8318,7 @@ export async function playSound(choice: SoundChoice): Promise<boolean> {
   }
   showBadge(event.user_id, event.name, event.emoji, event.duration_ms);
   const volume = ("sound" in choice ? choice.sound.volume : 1) * (get(app).audio.soundboardVolume / 100);
-  return playOutgoingSound(connection, buffer, volume, SOUND_MAX_SECONDS);
+  return playOutgoingSound(connection, buffer, volume, board.SOUND_MAX_SECONDS);
 }
 
 export async function addSound(
@@ -8244,7 +8350,7 @@ export async function removeSound(guildId: Id, soundId: Id): Promise<boolean> {
   if (removed !== true) {
     return false;
   }
-  forgetSound(`sound:${soundId}`);
+  (await import("./soundboard")).forgetSound(`sound:${soundId}`);
   setSoundboard((soundboard) => ({
     ...soundboard,
     sounds: {
@@ -9048,12 +9154,9 @@ export function fetchAdminUsers(query: string, offset: number, limit: number): P
 
 export function updateAdminUser(userId: Id, patch: AdminUserPatch): Promise<Attempt<AdminUser>> {
   const self = get(app).user?.id === userId;
-  const locksOut = patch.is_disabled === true || patch.is_instance_admin === false;
   return attempt(
     () => api.updateAdminUser(userId, patch),
-    self && locksOut
-      ? { 400: "Vous ne pouvez ni désactiver votre propre compte ni retirer vos propres droits d'administration" }
-      : {},
+    self && patch.is_disabled === true ? { 400: "Vous ne pouvez pas désactiver votre propre compte" } : {},
   );
 }
 

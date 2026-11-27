@@ -1,8 +1,11 @@
+mod support;
+
 use futures_util::{SinkExt, StreamExt};
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 use rcord_db::Db;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
 use rcord_proto::Permissions;
+use rcord_server::auth::vault::TotpVault;
 use rcord_server::config::Config;
 use rcord_server::maintenance;
 use rcord_server::state::AppState;
@@ -12,6 +15,7 @@ use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
@@ -25,6 +29,7 @@ const OP_IDENTIFY: u64 = 2;
 const OP_INVALID_SESSION: u64 = 9;
 const OP_HELLO: u64 = 10;
 const PASSWORD: &str = "correct horse battery";
+const TOTP_KEY: &str = "j34 moderation admin totp sealing key 0123456789abcdef";
 const BOUNDARY: &str = "rcord-j5-boundary-41c7";
 const THUMBS_UP: &str = "👍";
 
@@ -125,7 +130,8 @@ async fn spawn_server_on(file_database: bool) -> TestServer {
     let db = Db::connect(&config.database_url)
         .await
         .expect("in-memory database");
-    let state = AppState::new(db, config);
+    let mut state = AppState::new(db, config);
+    state.totp_vault = Arc::new(TotpVault::from_sources(&[TOTP_KEY]));
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
     let app = rcord_server::app::router(state.clone());
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -422,11 +428,12 @@ impl TestServer {
         page
     }
 
-    async fn promote(&self, username: &str) {
-        let promoted = maintenance::promote_initial_admin(&self.state.db.pool, Some(username))
+    async fn promote(&self, username: &str, account: &Account) {
+        let promoted = maintenance::set_instance_admin(&self.state.db.pool, username, true)
             .await
             .expect("promotion");
         assert!(promoted.is_some(), "{username} promoted");
+        support::arm_admin(&self.client, &self.url(""), &account.token, PASSWORD).await;
     }
 
     fn cleanup(&self) {
@@ -1212,7 +1219,7 @@ async fn reports_reach_the_moderators_of_the_guild_and_the_administrator() {
         server.get("/admin/reports", &alice).await.0,
         StatusCode::FORBIDDEN
     );
-    server.promote("alice").await;
+    server.promote("alice", &alice).await;
     let (status, everywhere) = server.get("/admin/reports?status=open", &alice).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(everywhere.as_array().map(Vec::len), Some(1));
@@ -1488,18 +1495,18 @@ async fn registration_modes_quotas_and_account_administration() {
         StatusCode::FORBIDDEN
     );
     assert_eq!(
-        maintenance::promote_initial_admin(&server.state.db.pool, None)
+        maintenance::set_instance_admin(&server.state.db.pool, "  ", true)
             .await
             .expect("no admin named"),
         None
     );
     assert_eq!(
-        maintenance::promote_initial_admin(&server.state.db.pool, Some("personne"))
+        maintenance::set_instance_admin(&server.state.db.pool, "personne", true)
             .await
             .expect("unknown admin"),
         None
     );
-    server.promote("ALICE").await;
+    server.promote("ALICE", &alice).await;
     let (_, ready) = connect_as(&server, &alice).await;
     assert_eq!(ready["user"]["is_instance_admin"], true);
     let (mut bob_socket, bob_ready) = connect_as(&server, &bob).await;
@@ -1790,7 +1797,7 @@ async fn registration_modes_quotas_and_account_administration() {
 async fn purges_and_backups_keep_only_what_the_database_references() {
     let volatile = spawn_server().await;
     let root = volatile.register("root").await;
-    volatile.promote("root").await;
+    volatile.promote("root", &root).await;
     assert_eq!(
         volatile.post_empty("/admin/backup", &root).await.0,
         StatusCode::INTERNAL_SERVER_ERROR
@@ -1798,7 +1805,7 @@ async fn purges_and_backups_keep_only_what_the_database_references() {
     volatile.cleanup();
     let server = spawn_server_on(true).await;
     let alice = server.register("alice").await;
-    server.promote("alice").await;
+    server.promote("alice", &alice).await;
     let (guild_id, _) = server.create_guild(&alice, "Archives").await;
     let general = server.channel_of_kind(&alice, guild_id, "text").await;
     let (status, kept) = server.upload(&alice, general, b"conserve").await;

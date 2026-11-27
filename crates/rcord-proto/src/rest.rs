@@ -26,6 +26,7 @@ pub const SILENT_PREFIX: &str = "@silent";
 pub const EPHEMERAL_TTL_CHOICES: [u64; 3] = [300, 3_600, 86_400];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RegisterRequest {
     pub username: String,
     pub password: String,
@@ -49,6 +50,12 @@ pub struct SessionResponse {
     pub user: User,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_expires_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +95,8 @@ impl User {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CreateGuildRequest {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<crate::discovery::GuildTemplate>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

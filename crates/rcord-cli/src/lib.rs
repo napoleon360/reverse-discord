@@ -22,6 +22,10 @@ use rcord_server::config::Config;
 use rcord_server::maintenance;
 use std::io::Write;
 use std::path::PathBuf;
+
+const HOST_INVITE_CODE_CHARS: usize = 20;
+const HOST_INVITE_MAX_USES: i64 = 10_000;
+const HOST_INVITE_MAX_TTL_SECS: i64 = 90 * 24 * 3600;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -189,9 +193,13 @@ pub struct Accent(pub Option<u32>);
 pub enum AdminCommand {
     Promote {
         username: String,
+        #[arg(long)]
+        yes: bool,
     },
     Demote {
         username: String,
+        #[arg(long)]
+        yes: bool,
     },
     Backup,
     Restore {
@@ -231,6 +239,16 @@ pub enum AdminCommand {
         severity: SeverityArg,
         #[arg(long)]
         user: Option<u64>,
+    },
+    Invite {
+        #[arg(long)]
+        max_uses: Option<i64>,
+        #[arg(long)]
+        ttl_secs: Option<i64>,
+    },
+    SecurityLog {
+        #[arg(long, default_value_t = 50)]
+        limit: i64,
     },
     CompanionAi {
         #[arg(long)]
@@ -439,14 +457,41 @@ fn json_line(out: &mut dyn Write, value: &impl serde::Serialize) -> anyhow::Resu
     Ok(())
 }
 
+fn confirmed(username: &str, granted: bool, yes: bool, out: &mut dyn Write) -> anyhow::Result<()> {
+    if yes {
+        return Ok(());
+    }
+    use std::io::IsTerminal;
+    let stdin = std::io::stdin();
+    anyhow::ensure!(
+        stdin.is_terminal(),
+        "changing instance administrators needs an explicit confirmation: rerun with --yes on the host"
+    );
+    writeln!(
+        out,
+        "{} instance administration for {username}: type the username again to confirm",
+        if granted { "Grant" } else { "Revoke" }
+    )?;
+    out.flush()?;
+    let mut answer = String::new();
+    stdin.read_line(&mut answer)?;
+    anyhow::ensure!(
+        answer.trim().eq_ignore_ascii_case(username.trim()),
+        "confirmation did not match: nothing changed"
+    );
+    Ok(())
+}
+
 async fn set_admin(
     config: &Config,
     username: &str,
     granted: bool,
+    yes: bool,
     out: &mut dyn Write,
 ) -> anyhow::Result<()> {
+    confirmed(username, granted, yes, out)?;
     let db = Db::connect(&config.database_url).await?;
-    let user_id = instance::set_admin_by_username(&db.pool, username, granted)
+    let user_id = maintenance::set_instance_admin(&db.pool, username, granted)
         .await?
         .ok_or_else(|| anyhow::anyhow!("no account is named {username}"))?;
     writeln!(
@@ -463,8 +508,12 @@ async fn administer(
     out: &mut dyn Write,
 ) -> anyhow::Result<()> {
     match action {
-        AdminCommand::Promote { username } => set_admin(&config, &username, true, out).await,
-        AdminCommand::Demote { username } => set_admin(&config, &username, false, out).await,
+        AdminCommand::Promote { username, yes } => {
+            set_admin(&config, &username, true, yes, out).await
+        }
+        AdminCommand::Demote { username, yes } => {
+            set_admin(&config, &username, false, yes, out).await
+        }
         AdminCommand::Backup => {
             let db = Db::connect(&config.database_url).await?;
             let report = maintenance::backup(&db.pool, &config).await?;
@@ -561,6 +610,35 @@ async fn administer(
             let announcement =
                 rcord_server::system::publish(&db.pool, &ids, None, &request, now, |_| {}).await?;
             json_line(out, &announcement)
+        }
+        AdminCommand::Invite { max_uses, ttl_secs } => {
+            anyhow::ensure!(
+                max_uses.is_none_or(|uses| (1..=HOST_INVITE_MAX_USES).contains(&uses))
+                    && ttl_secs.is_none_or(|ttl| (1..=HOST_INVITE_MAX_TTL_SECS).contains(&ttl)),
+                "--max-uses must be 1 to {HOST_INVITE_MAX_USES} and --ttl-secs 1 to {HOST_INVITE_MAX_TTL_SECS}"
+            );
+            let db = Db::connect(&config.database_url).await?;
+            let code = rcord_server::auth::generate_token()[..HOST_INVITE_CODE_CHARS].to_string();
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_secs() as i64)
+                .unwrap_or_default();
+            let invite = instance::create_invite(
+                &db.pool,
+                &code,
+                None,
+                max_uses,
+                ttl_secs.map(|ttl| now + ttl),
+            )
+            .await?;
+            json_line(out, &invite)
+        }
+        AdminCommand::SecurityLog { limit } => {
+            let db = Db::connect(&config.database_url).await?;
+            for entry in rcord_db::repos::security_log::recent(&db.pool, limit).await? {
+                json_line(out, &entry)?;
+            }
+            Ok(())
         }
         AdminCommand::CompanionAi {
             enabled,
@@ -1123,8 +1201,15 @@ mod tests {
         assert!(matches!(
             parsed,
             Ok(Commands::Admin {
-                action: AdminCommand::Promote { ref username }
+                action: AdminCommand::Promote { ref username, yes: false }
             }) if username == "alice"
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["rcord", "admin", "promote", "alice", "--yes"])
+                .map(|cli| cli.command),
+            Ok(Commands::Admin {
+                action: AdminCommand::Promote { yes: true, .. }
+            })
         ));
         let parsed = Cli::try_parse_from(["rcord", "admin", "restore", "data/backups/x", "--yes"])
             .map(|cli| cli.command);

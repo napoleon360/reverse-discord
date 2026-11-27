@@ -25,7 +25,7 @@
   };
 
   const CONTEXT = { desktop: DESKTOP, customServer: SERVED_ORIGIN === null };
-  const PASSWORD_MIN = 8;
+  const PASSWORD_MIN = 12;
   const PASSWORD_MAX = 128;
   const ANCHOR_ATTEMPTS = 40;
   const VOICE_ANCHORS = [

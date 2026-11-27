@@ -244,7 +244,15 @@ export type SearchResults = {
   hits: SearchHit[];
 };
 
-export type Session = { token: string; user: User; device_token?: string | null };
+export type Session = {
+  token: string;
+  user: User;
+  device_token?: string | null;
+  refresh_token?: string | null;
+  expires_at?: number | null;
+};
+
+export type GuildTemplate = "gaming" | "friends" | "study_group" | "school_club";
 
 export type Guild = {
   id: Id;
@@ -493,6 +501,8 @@ export type TotpBackupCodes = { backup_codes: string[] };
 
 export const MFA_REQUIRED_CODE = 40011;
 export const MFA_INVALID_CODE = 40012;
+export const ADMIN_2FA_CODE = 40057;
+export const SUDO_CODE = 40058;
 
 export type GuildBan = {
   guild_id: Id;
@@ -669,7 +679,6 @@ export type AdminUser = {
 
 export type AdminUserPatch = {
   is_disabled?: boolean;
-  is_instance_admin?: boolean;
   storage_quota_bytes?: number | null;
 };
 
@@ -801,18 +810,84 @@ const DECIMAL_ID = /^\d{1,20}$/;
 
 let baseUrl = DEFAULT_BASE_URL;
 let token: string | null = null;
+let refreshToken: string | null = null;
+let refreshing: Promise<boolean> | null = null;
+export type Renewal = { token: string; refresh_token?: string | null; expires_at?: number | null };
+type Hooks = {
+  refreshed?: (renewal: Renewal) => void;
+  stored?: () => { token: string | null; refresh: string | null; expires: number | null };
+  sudo?: () => Promise<boolean>;
+};
+let hooks: Hooks = {};
 
 export function normalizeBaseUrl(raw: string): string {
   return normalizeServerAddress(raw);
 }
 
-export function configure(options: { baseUrl?: string; token?: string | null }): void {
+export function configure(options: {
+  baseUrl?: string;
+  token?: string | null;
+  refresh?: string | null;
+  hooks?: Hooks;
+}): void {
   if (options.baseUrl !== undefined) {
     baseUrl = normalizeBaseUrl(options.baseUrl);
   }
   if (options.token !== undefined) {
     token = options.token;
   }
+  if (options.refresh !== undefined) {
+    refreshToken = options.refresh;
+  }
+  if (options.hooks !== undefined) {
+    hooks = options.hooks;
+  }
+}
+
+function adopt(session: Renewal): void {
+  token = session.token;
+  refreshToken = SERVED_ORIGIN === null ? (session.refresh_token ?? null) : null;
+}
+
+async function rotate(before: string | null): Promise<boolean> {
+  const kept = hooks.stored?.();
+  if (kept?.token && kept.token !== before) {
+    const renewal = { token: kept.token, refresh_token: kept.refresh, expires_at: kept.expires };
+    adopt(renewal);
+    hooks.refreshed?.(renewal);
+    return true;
+  }
+  try {
+    const response = await fetch(`${baseUrl}/api/v1/auth/refresh`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(refreshToken === null ? {} : { refresh_token: refreshToken }),
+    });
+    if (!response.ok) {
+      return false;
+    }
+    const session = (await response.json()) as Session;
+    adopt(session);
+    hooks.refreshed?.(session);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function refreshSession(): Promise<boolean> {
+  const before = token;
+  const run = async (): Promise<boolean> =>
+    typeof navigator !== "undefined" && navigator.locks
+      ? await navigator.locks.request("rcord-refresh", () => rotate(before))
+      : rotate(before);
+  const flight =
+    refreshing ??
+    run().finally(() => {
+      refreshing = null;
+    });
+  refreshing = flight;
+  return flight;
 }
 
 export function getBaseUrl(): string {
@@ -879,7 +954,24 @@ export async function request<T>(
   path: string,
   body?: unknown,
   authenticated = true,
+  retried = false,
 ): Promise<T> {
+  try {
+    return await send<T>(method, path, body, authenticated);
+  } catch (failure) {
+    const code = failure instanceof ApiError && authenticated && !retried ? failure.code : null;
+    const renewed =
+      code === 40001
+        ? token !== null && !path.startsWith("/auth/") && (await refreshSession())
+        : code === SUDO_CODE && (await hooks.sudo?.());
+    if (!renewed) {
+      throw failure;
+    }
+    return request<T>(method, path, body, authenticated, true);
+  }
+}
+
+async function send<T>(method: string, path: string, body: unknown, authenticated: boolean): Promise<T> {
   const headers: Record<string, string> = {};
   if (body !== undefined) {
     headers["content-type"] = "application/json";
@@ -919,7 +1011,7 @@ export async function register(
     body.invite_code = inviteCode.trim();
   }
   const session = await request<Session>("POST", "/auth/register", body, false);
-  token = session.token;
+  adopt(session);
   return session;
 }
 
@@ -987,7 +1079,7 @@ export async function login(
     body.device_token = deviceToken;
   }
   const session = await request<Session>("POST", "/auth/login", body, false);
-  token = session.token;
+  adopt(session);
   return session;
 }
 
@@ -996,6 +1088,7 @@ export async function logout(): Promise<void> {
     await request<void>("POST", "/auth/logout");
   } finally {
     token = null;
+    refreshToken = null;
   }
 }
 
@@ -1007,8 +1100,8 @@ export function listGuilds(): Promise<Guild[]> {
   return request<Guild[]>("GET", "/guilds");
 }
 
-export function createGuild(name: string): Promise<Guild> {
-  return request<Guild>("POST", "/guilds", { name });
+export function createGuild(name: string, template: GuildTemplate | null = null): Promise<Guild> {
+  return request<Guild>("POST", "/guilds", template === null ? { name } : { name, template });
 }
 
 export function updateGuild(guildId: Id, patch: GuildPatch): Promise<Guild> {

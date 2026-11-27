@@ -219,8 +219,11 @@
   .search input {
     flex: 1;
     min-width: 0;
+    min-height: 0;
+    padding: 0;
     border: 0;
     outline: none;
+    box-shadow: none;
     background: transparent;
     color: var(--text-strong);
     font: inherit;

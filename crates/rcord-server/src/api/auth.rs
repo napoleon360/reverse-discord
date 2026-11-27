@@ -4,31 +4,44 @@ use crate::auth::{generate_token, AuthUser};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use axum::extract::State;
-use axum::http::header::AUTHORIZATION;
-use axum::http::HeaderMap;
+use axum::http::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
+use axum::http::{HeaderMap, HeaderValue};
+use axum::response::{IntoResponse, Response};
 use axum::Json;
-use rcord_db::repos::{devices, instance, sessions, throttle, users};
+use rcord_db::repos::{devices, instance, lockouts, sessions, users};
 use rcord_proto::admin::RegistrationMode;
+use rcord_proto::hardening::{
+    password_problem, RefreshRequest, SudoGrant, SudoRequest, INVALID_CREDENTIALS,
+    INVALID_CREDENTIALS_CODE, LOGIN_FAILURE_MEMORY_SECS, LOGIN_LOCK_THRESHOLD, MAX_ACTIVE_SESSIONS,
+    REFRESH_COOKIE, REFRESH_COOKIE_PATH, REFRESH_REFUSED, REFRESH_REFUSED_CODE, SUDO_WINDOW_SECS,
+    WEAK_PASSWORD_CODE,
+};
+use rcord_proto::ids::UserId;
 use rcord_proto::rest::{LoginRequest, RegisterRequest, SessionResponse, User};
+use rcord_proto::ProtoError;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
 const USERNAME_MIN_CHARS: usize = 2;
 const USERNAME_MAX_CHARS: usize = 32;
-const PASSWORD_MIN_CHARS: usize = 8;
-const PASSWORD_MAX_CHARS: usize = 128;
-pub const LOGIN_FAILURES: u32 = 10;
-pub const LOGIN_WINDOW_SECS: i64 = 300;
+pub const LOGIN_FAILURES: u32 = LOGIN_LOCK_THRESHOLD;
 pub const OPEN_REGISTRATIONS_PER_HOUR: i64 = 30;
 const REGISTRATION_WINDOW_SECS: i64 = 3_600;
+const REGISTER_NAME_LIMIT: u32 = 5;
+const REGISTER_NAME_WINDOW: Duration = Duration::from_secs(600);
 const DEVICE_TOKEN_CHARS: usize = 64;
-const HASH_CONCURRENCY: usize = 2;
-const HASH_QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
+const TOKEN_CHARS: usize = 64;
+pub const HASH_CONCURRENCY: usize = 2;
+pub const HASH_QUEUE_MAX: usize = 6;
+const HASH_QUEUE_TIMEOUT: Duration = Duration::from_secs(3);
 const INVITE_CODE_MAX_CHARS: usize = 64;
+const SUDO_CODE_MAX_CHARS: usize = 64;
 
 static DUMMY_HASH: OnceLock<String> = OnceLock::new();
 static HASH_SLOTS: Semaphore = Semaphore::const_new(HASH_CONCURRENCY);
+static HASH_WAITING: AtomicUsize = AtomicUsize::new(0);
 
 fn valid_username(username: &str) -> bool {
     (USERNAME_MIN_CHARS..=USERNAME_MAX_CHARS).contains(&username.chars().count())
@@ -37,15 +50,43 @@ fn valid_username(username: &str) -> bool {
             .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
-fn valid_password(password: &str) -> bool {
-    (PASSWORD_MIN_CHARS..=PASSWORD_MAX_CHARS).contains(&password.chars().count())
+pub(super) fn password_rules(password: &str, username: &str) -> AppResult<()> {
+    match password_problem(password, username) {
+        None => Ok(()),
+        Some(issue) => Err(AppError::Proto(ProtoError::new(
+            WEAK_PASSWORD_CODE,
+            issue.message(),
+        ))),
+    }
 }
 
-pub(super) fn password_rules(password: &str) -> AppResult<()> {
-    if valid_password(password) {
-        Ok(())
-    } else {
-        Err(AppError::BadRequest("password: 8 to 128 characters".into()))
+pub fn invalid_credentials() -> AppError {
+    AppError::InvalidCredentials
+}
+
+fn refused_credentials() -> AppError {
+    AppError::Refused(ProtoError::new(
+        INVALID_CREDENTIALS_CODE,
+        INVALID_CREDENTIALS,
+    ))
+}
+
+struct Waiting;
+
+impl Waiting {
+    fn enter() -> Option<Self> {
+        if HASH_WAITING.fetch_add(1, Ordering::AcqRel) < HASH_QUEUE_MAX {
+            Some(Self)
+        } else {
+            HASH_WAITING.fetch_sub(1, Ordering::AcqRel);
+            None
+        }
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        HASH_WAITING.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -54,11 +95,19 @@ where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
 {
-    let permit = tokio::time::timeout(HASH_QUEUE_TIMEOUT, HASH_SLOTS.acquire())
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .ok_or(AppError::Unavailable)?;
+    let permit = match HASH_SLOTS.try_acquire() {
+        Ok(permit) => permit,
+        Err(_) => {
+            let waiting = Waiting::enter().ok_or(AppError::Busy)?;
+            let permit = tokio::time::timeout(HASH_QUEUE_TIMEOUT, HASH_SLOTS.acquire())
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .ok_or(AppError::Busy)?;
+            drop(waiting);
+            permit
+        }
+    };
     let output = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         job()
@@ -88,16 +137,24 @@ pub async fn register(
     State(state): State<AppState>,
     context: SessionContext,
     Json(body): Json<RegisterRequest>,
-) -> AppResult<Json<SessionResponse>> {
-    if !valid_username(&body.username) || !valid_password(&body.password) {
+) -> AppResult<(HeaderMap, Json<SessionResponse>)> {
+    if !valid_username(&body.username) {
         return Err(AppError::BadRequest(
-            "username: 2 to 32 letters, digits, '_', '-' or '.'; password: 8 to 128 characters"
-                .into(),
+            "username: 2 to 32 letters, digits, '_', '-' or '.'".into(),
         ));
     }
     crate::system::refuse_reserved(&body.username)?;
+    password_rules(&body.password, &body.username)?;
+    state.throttle(
+        &format!("register:{}", body.username.to_lowercase()),
+        REGISTER_NAME_LIMIT,
+        REGISTER_NAME_WINDOW,
+    )?;
     let settings = instance::settings(&state.db.pool).await?;
-    let invite_code = match settings.registration_mode {
+    let mode = state
+        .security
+        .effective_registration(settings.registration_mode);
+    let invite_code = match mode {
         RegistrationMode::Open => {
             let recent = users::created_within(&state.db.pool, REGISTRATION_WINDOW_SECS).await?;
             if recent >= OPEN_REGISTRATIONS_PER_HOUR {
@@ -175,9 +232,9 @@ pub async fn login(
     State(state): State<AppState>,
     context: SessionContext,
     Json(body): Json<LoginRequest>,
-) -> AppResult<Json<SessionResponse>> {
+) -> AppResult<(HeaderMap, Json<SessionResponse>)> {
     if !valid_username(&body.username) {
-        return Err(AppError::Unauthorized);
+        return Err(invalid_credentials());
     }
     let pool = &state.db.pool;
     let now = AppState::now_secs() as i64;
@@ -194,22 +251,34 @@ pub async fn login(
         Some(token) => device_login_key(token),
         None => untrusted_login_key(&body.username),
     };
-    let locked = throttle::hits(pool, &key, now, LOGIN_WINDOW_SECS).await? >= LOGIN_FAILURES;
+    let lock = lockouts::status(pool, &key, now, LOGIN_FAILURE_MEMORY_SECS).await?;
+    if let Some(wait) = lock.retry_after(now) {
+        return Err(AppError::Locked(wait));
+    }
     let (user, hash) = match found {
         Some((user, hash)) => (Some(user), hash),
         None => (None, dummy_hash().await?),
     };
     let valid = verify_blocking(body.password, hash).await?;
     let Some(user) = user.filter(|_| valid) else {
-        throttle::record(pool, &key, now, LOGIN_WINDOW_SECS).await?;
-        return Err(if locked {
-            AppError::TooManyRequests
-        } else {
-            AppError::Unauthorized
-        });
+        let after = lockouts::fail(pool, &key, now, LOGIN_FAILURE_MEMORY_SECS).await?;
+        if after.failures == LOGIN_LOCK_THRESHOLD {
+            if let Some((known, _)) = users::find_by_username(pool, &body.username).await? {
+                crate::system::notify(
+                    &state,
+                    known.id,
+                    crate::system::Notice::LoginLocked {
+                        failures: after.failures,
+                        address: context.ip_addr.clone(),
+                        agent: context.user_agent.clone(),
+                    },
+                );
+            }
+        }
+        return Err(invalid_credentials());
     };
     if rcord_db::repos::applications::is_bot(pool, user.id).await? {
-        return Err(AppError::Unauthorized);
+        return Err(invalid_credentials());
     }
     super::security::require_second_factor(&state, user.id, body.totp_code.as_deref()).await?;
     let usable = instance::account(pool, user.id)
@@ -218,6 +287,7 @@ pub async fn login(
     if !usable {
         return Err(AppError::Forbidden);
     }
+    lockouts::clear(pool, &key).await?;
     let device_token = match device.filter(|_| trusted) {
         Some(token) => token.to_string(),
         None => generate_token(),
@@ -247,11 +317,43 @@ pub async fn logout(
     State(state): State<AppState>,
     headers: HeaderMap,
     _user: AuthUser,
-) -> AppResult<&'static str> {
+) -> AppResult<(HeaderMap, &'static str)> {
     if let Some(token) = bearer(&headers) {
         sessions::revoke(&state.db.pool, token).await?;
     }
-    Ok("ok")
+    Ok((cleared_cookie(), "ok"))
+}
+
+fn refresh_cookie(token: &str, max_age: i64) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    let cookie = format!(
+        "{REFRESH_COOKIE}={token}; Path={REFRESH_COOKIE_PATH}; HttpOnly; SameSite=Strict; Max-Age={}",
+        max_age.max(0)
+    );
+    if let Ok(value) = HeaderValue::from_str(&cookie) {
+        headers.insert(SET_COOKIE, value);
+    }
+    headers
+}
+
+fn cleared_cookie() -> HeaderMap {
+    refresh_cookie("", 0)
+}
+
+pub fn cookie_token(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(name, _)| *name == REFRESH_COOKIE)
+        .map(|(_, value)| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn well_formed(token: &str) -> bool {
+    token.len() == TOKEN_CHARS && token.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 async fn issue_session(
@@ -259,10 +361,15 @@ async fn issue_session(
     user: User,
     context: &SessionContext,
     device_token: Option<String>,
-) -> AppResult<Json<SessionResponse>> {
+) -> AppResult<(HeaderMap, Json<SessionResponse>)> {
     let token = generate_token();
+    let refresh_token = generate_token();
     let now = AppState::now_secs() as i64;
     let id = state.next_id().await;
+    let expires_at = now.saturating_add(state.config.session_ttl_secs);
+    let access_expires_at = state
+        .security
+        .access_expiry(now, state.config.session_ttl_secs);
     sessions::insert(
         &state.db.pool,
         &sessions::NewSession {
@@ -272,15 +379,194 @@ async fn issue_session(
             user_agent: context.user_agent.as_deref(),
             ip_addr: context.ip_addr.as_deref(),
             created_at: now,
-            expires_at: now.saturating_add(state.config.session_ttl_secs),
+            expires_at,
+            access_expires_at: Some(access_expires_at),
         },
     )
     .await?;
-    Ok(Json(SessionResponse {
-        token,
-        user,
-        device_token,
+    sessions::insert_refresh(&state.db.pool, &refresh_token, id, user.id, now, expires_at).await?;
+    let capped = sessions::enforce_cap(&state.db.pool, user.id, MAX_ACTIVE_SESSIONS, now).await?;
+    if capped > 0 {
+        super::account::announce_revocation(state, user.id);
+    }
+    Ok((
+        refresh_cookie(&refresh_token, expires_at - now),
+        Json(SessionResponse {
+            token,
+            user,
+            device_token,
+            refresh_token: Some(refresh_token),
+            expires_at: Some(access_expires_at),
+            refresh_expires_at: Some(expires_at),
+        }),
+    ))
+}
+
+fn refresh_refused() -> AppError {
+    AppError::Refused(ProtoError::new(REFRESH_REFUSED_CODE, REFRESH_REFUSED))
+}
+
+pub async fn refresh(
+    State(state): State<AppState>,
+    context: SessionContext,
+    headers: HeaderMap,
+    Json(body): Json<RefreshRequest>,
+) -> Response {
+    match renewed(&state, &context, &headers, body).await {
+        Ok(renewed) => renewed.into_response(),
+        Err(error) => (cleared_cookie(), error).into_response(),
+    }
+}
+
+async fn renewed(
+    state: &AppState,
+    context: &SessionContext,
+    headers: &HeaderMap,
+    body: RefreshRequest,
+) -> AppResult<(HeaderMap, Json<SessionResponse>)> {
+    let presented = body
+        .refresh_token
+        .map(|token| token.trim().to_string())
+        .filter(|token| !token.is_empty())
+        .or_else(|| cookie_token(headers));
+    let Some(presented) = presented.filter(|token| well_formed(token)) else {
+        return Err(refresh_refused());
+    };
+    let now = AppState::now_secs() as i64;
+    let access_token = generate_token();
+    let refresh_token = generate_token();
+    let refresh_expires_at = now.saturating_add(state.config.session_ttl_secs);
+    let access_expires_at = state
+        .security
+        .access_expiry(now, state.config.session_ttl_secs);
+    let outcome = sessions::rotate(
+        &state.db.pool,
+        &sessions::Rotation {
+            presented: &presented,
+            access_token: &access_token,
+            refresh_token: &refresh_token,
+            now,
+            access_expires_at,
+            refresh_expires_at,
+        },
+    )
+    .await?;
+    match outcome {
+        sessions::RefreshOutcome::Rotated { user_id, .. } => {
+            let user = users::find_by_id(&state.db.pool, user_id)
+                .await?
+                .ok_or_else(refresh_refused)?;
+            Ok((
+                refresh_cookie(&refresh_token, refresh_expires_at - now),
+                Json(SessionResponse {
+                    token: access_token,
+                    user,
+                    device_token: None,
+                    refresh_token: Some(refresh_token),
+                    expires_at: Some(access_expires_at),
+                    refresh_expires_at: Some(refresh_expires_at),
+                }),
+            ))
+        }
+        sessions::RefreshOutcome::Replayed {
+            user_id, revoked, ..
+        } => {
+            if revoked {
+                theft_detected(state, user_id, context);
+            }
+            Err(refresh_refused())
+        }
+        sessions::RefreshOutcome::Refused => Err(refresh_refused()),
+    }
+}
+
+fn theft_detected(state: &AppState, user_id: UserId, context: &SessionContext) {
+    tracing::warn!(%user_id, "a consumed refresh token was replayed: the session family is revoked");
+    crate::gateway::voice_state::leave(state, user_id);
+    super::account::announce_revocation(state, user_id);
+    crate::system::notify(
+        state,
+        user_id,
+        crate::system::Notice::RefreshReplayed {
+            address: context.ip_addr.clone(),
+            agent: context.user_agent.clone(),
+        },
+    );
+}
+
+pub fn sudo_key(user_id: UserId) -> String {
+    format!("sudo:{user_id}")
+}
+
+pub async fn sudo_status(user: AuthUser) -> Json<SudoGrant> {
+    Json(SudoGrant {
+        sudo_until: crate::hardening::sudo_active(&user)
+            .then_some(user.sudo_until)
+            .flatten(),
+    })
+}
+
+pub async fn sudo(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<SudoRequest>,
+) -> AppResult<Json<SudoGrant>> {
+    let pool = &state.db.pool;
+    let now = AppState::now_secs() as i64;
+    let key = sudo_key(user.id);
+    let lock = lockouts::status(pool, &key, now, LOGIN_FAILURE_MEMORY_SECS).await?;
+    if let Some(wait) = lock.retry_after(now) {
+        return Err(AppError::Locked(wait));
+    }
+    let password = body.password.filter(|password| !password.is_empty());
+    let code = body
+        .totp_code
+        .map(|code| code.trim().to_string())
+        .filter(|code| !code.is_empty() && code.chars().count() <= SUDO_CODE_MAX_CHARS);
+    let confirmed = match (password, code) {
+        (Some(password), _) => {
+            let hash = users::password_hash(pool, user.id)
+                .await?
+                .ok_or(AppError::Unauthorized)?;
+            verify_blocking(password, hash).await?
+        }
+        (None, Some(code)) => {
+            super::security::confirm_second_factor(&state, user.id, &code).await?
+        }
+        (None, None) => {
+            return Err(AppError::BadRequest(
+                "password or totp_code is required".into(),
+            ))
+        }
+    };
+    if !confirmed {
+        lockouts::fail(pool, &key, now, LOGIN_FAILURE_MEMORY_SECS).await?;
+        return Err(refused_credentials());
+    }
+    lockouts::clear(pool, &key).await?;
+    let until = now.saturating_add(SUDO_WINDOW_SECS);
+    sessions::grant_sudo(pool, user.session_id, until).await?;
+    Ok(Json(SudoGrant {
+        sudo_until: Some(until),
     }))
+}
+
+pub(super) async fn confirm_fresh(
+    state: &AppState,
+    user: &AuthUser,
+    password: &str,
+) -> AppResult<()> {
+    if password.is_empty() {
+        return crate::hardening::require_sudo(user);
+    }
+    let hash = users::password_hash(&state.db.pool, user.id)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+    if verify_blocking(password.to_string(), hash).await? {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
@@ -288,4 +574,47 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .get(AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refresh_cookies_are_scoped_strict_and_http_only() {
+        let headers = refresh_cookie(&"a".repeat(64), 3_600);
+        let cookie = headers
+            .get(SET_COOKIE)
+            .and_then(|value| value.to_str().ok())
+            .expect("cookie");
+        assert!(cookie.starts_with("rcord_refresh="));
+        assert!(cookie.contains("Path=/api/v1/auth"));
+        assert!(cookie.contains("HttpOnly"));
+        assert!(cookie.contains("SameSite=Strict"));
+        assert!(cookie.contains("Max-Age=3600"));
+        let cleared = cleared_cookie();
+        assert!(cleared
+            .get(SET_COOKIE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.contains("Max-Age=0")));
+        let mut sent = HeaderMap::new();
+        sent.insert(
+            COOKIE,
+            HeaderValue::from_static("theme=dark; rcord_refresh=abc ; other=1"),
+        );
+        assert_eq!(cookie_token(&sent), Some("abc".into()));
+        assert_eq!(cookie_token(&HeaderMap::new()), None);
+        assert!(well_formed(&"0f".repeat(32)));
+        assert!(!well_formed("abc"));
+    }
+
+    #[test]
+    fn passwords_follow_the_shared_policy() {
+        assert!(password_rules("correct horse battery", "alice").is_ok());
+        assert!(matches!(
+            password_rules("trop court", "alice"),
+            Err(AppError::Proto(error)) if error.code == WEAK_PASSWORD_CODE
+        ));
+        assert!(password_rules("alicealicealice", "aliceALICEalice").is_err());
+    }
 }

@@ -172,8 +172,14 @@ pub async fn upload_avatar(
     let guild_id = GuildId::from_u64(guild_id);
     require_member(&state, guild_id, user.id).await?;
     throttle_media(&state, user.id)?;
-    let path =
-        profile_media::receive(&state, &mut multipart, ProfileImage::MemberAvatar, user.id).await?;
+    let path = profile_media::receive(
+        &state,
+        &mut multipart,
+        ProfileImage::MemberAvatar,
+        user.id,
+        user.id,
+    )
+    .await?;
     match replace_member_avatar(&state, guild_id, user.id, Some(path.clone())).await {
         Ok(profile) => Ok(Json(profile)),
         Err(error) => {
@@ -240,7 +246,12 @@ async fn upload_guild_media(
 ) -> AppResult<Guild> {
     require_permission(state, guild_id, user_id, Permissions::MANAGE_GUILD).await?;
     throttle_media(state, user_id)?;
-    let path = profile_media::receive(state, multipart, guild_image(media), guild_id).await?;
+    let owner = rcord_db::repos::guilds::get(&state.db.pool, guild_id)
+        .await?
+        .ok_or(AppError::NotFound)?
+        .owner_id;
+    let path =
+        profile_media::receive(state, multipart, guild_image(media), guild_id, owner).await?;
     match replace_guild_media(state, guild_id, user_id, media, Some(path.clone())).await {
         Ok(guild) => Ok(guild),
         Err(error) => {

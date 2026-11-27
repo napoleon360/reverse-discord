@@ -570,8 +570,14 @@ pub async fn upload_icon(
         GROUP_ICON_LIMIT,
         GROUP_ICON_WINDOW,
     )?;
-    let path =
-        profile_media::receive(&state, &mut multipart, ProfileImage::GuildIcon, channel.id).await?;
+    let path = profile_media::receive(
+        &state,
+        &mut multipart,
+        ProfileImage::GuildIcon,
+        channel.id,
+        user.id,
+    )
+    .await?;
     match replace_icon(&state, channel.id, Some(&path)).await {
         Ok(updated) => Ok(Json(updated)),
         Err(error) => {

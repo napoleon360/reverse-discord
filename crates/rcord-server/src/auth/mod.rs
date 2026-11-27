@@ -18,6 +18,7 @@ pub const ACTIVITY_INTERVAL_SECS: i64 = 60;
 pub struct AuthUser {
     pub id: UserId,
     pub session_id: SessionId,
+    pub sudo_until: Option<i64>,
 }
 
 impl FromRequestParts<AppState> for AuthUser {
@@ -42,6 +43,7 @@ impl FromRequestParts<AppState> for AuthUser {
         Ok(AuthUser {
             id: session.user_id,
             session_id: session.session_id,
+            sudo_until: session.sudo_until,
         })
     }
 }

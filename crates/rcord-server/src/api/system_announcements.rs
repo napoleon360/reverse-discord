@@ -40,6 +40,9 @@ pub async fn create(
     admin: InstanceAdmin,
     Json(body): Json<CreateSystemAnnouncementRequest>,
 ) -> AppResult<Json<SystemAnnouncement>> {
+    if body.target_user_id.is_none() {
+        admin.require_sudo()?;
+    }
     throttle(&state, &admin)?;
     if let Some(issue) = announcement_problem(&body.title, &body.body) {
         return Err(AppError::BadRequest(issue.message().into()));

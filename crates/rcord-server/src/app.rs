@@ -25,6 +25,11 @@ use tower_http::trace::TraceLayer;
 use tracing::{info, warn};
 
 pub async fn serve(config: Config) -> anyhow::Result<()> {
+    let security = Arc::new(crate::hardening::SecurityPolicy::from_env()?);
+    crate::hardening::check_startup(config.http_bind, security.production)?;
+    if std::env::var_os("RCORD_INITIAL_ADMIN").is_some() {
+        warn!("RCORD_INITIAL_ADMIN is ignored: grant administration on the host with rcord-cli admin promote <username>");
+    }
     crate::storage::local_fs::ensure(&config.data_dir).await?;
     crate::storage::local_fs::ensure(&config.attachment_dir).await?;
 
@@ -50,10 +55,9 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
             "two-factor secrets cannot be decrypted with the configured keys: those accounts sign in with a backup code or after an administrator reset"
         );
     }
-    let initial_admin = std::env::var(maintenance::INITIAL_ADMIN_VAR).ok();
-    maintenance::promote_initial_admin(&db.pool, initial_admin.as_deref()).await?;
     let mut state = AppState::new(db, config.clone());
     state.http = http;
+    state.security = security;
     state.totp_vault = vault;
     crate::system::ensure(&state).await?;
     tokio::spawn(gateway::voice_state::sweep_orphans(state.clone()));
@@ -159,6 +163,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::interactions::routes())
         .merge(api::webhooks::routes())
         .merge(api::companion::routes())
+        .merge(api::discovery::routes())
         .merge(api::system_announcements::routes())
         .route(RELAY_PATH, get(gateway::relay::ws_handler))
 }
@@ -334,7 +339,21 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/metrics", get(metrics::handler))
         .route("/gateway", get(gateway::ws_handler))
-        .nest("/api/v1", api_routes())
+        .nest(
+            "/api/v1",
+            api_routes()
+                .layer(axum::middleware::from_fn(
+                    middleware::hardening::refuse_privileged_fields,
+                ))
+                .layer(axum::middleware::from_fn_with_state(
+                    Arc::clone(&http),
+                    middleware::hardening::require_allowed_origin,
+                ))
+                .layer(axum::middleware::from_fn_with_state(
+                    state.clone(),
+                    middleware::hardening::audit_admin_routes,
+                )),
+        )
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             middleware::rate_limit::limit_requests,
@@ -451,6 +470,11 @@ mod tests {
         assert_eq!(directive("default-src"), ["'self'"]);
         let caddyfile = include_str!("../../../deploy/caddy/Caddyfile");
         assert!(caddyfile.contains(&format!("Content-Security-Policy \"{UI_CONTENT_POLICY}\"")));
+        assert!(caddyfile.contains(&format!(
+            "Permissions-Policy \"{}\"",
+            crate::middleware::security_headers::PERMISSIONS_POLICY
+        )));
+        assert!(caddyfile.contains("Cross-Origin-Opener-Policy \"same-origin\""));
         assert!(caddyfile.contains("protocols tls1.3"));
         assert!(caddyfile.contains("Strict-Transport-Security \"max-age=31536000\""));
         assert!(caddyfile.contains("redir https://{host}{uri} 308"));

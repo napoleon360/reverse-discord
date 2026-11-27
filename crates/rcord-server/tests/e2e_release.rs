@@ -1,7 +1,10 @@
+mod support;
+
 use clap::Parser;
 use futures_util::{SinkExt, StreamExt};
 use rcord_db::Db;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
+use rcord_server::auth::vault::TotpVault;
 use rcord_server::config::Config;
 use rcord_server::state::AppState;
 use reqwest::{Client, Method, StatusCode};
@@ -9,6 +12,7 @@ use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
@@ -23,6 +27,7 @@ const OP_IDENTIFY: u64 = 2;
 const OP_PRESENCE: u64 = 3;
 const OP_HELLO: u64 = 10;
 const PASSWORD: &str = "correct horse battery";
+const TOTP_KEY: &str = "j34 release administrator totp sealing key 0123456789abcdef";
 const LONG_AGO: &str = "2019-03-01 10:00:00";
 
 trait JsonId {
@@ -119,7 +124,8 @@ async fn serve(files: PathBuf, database_url: String) -> TestServer {
     let worker = NEXT_WORKER.fetch_add(1, Ordering::Relaxed);
     let config = config_in(&files, &database_url);
     let db = Db::connect(&config.database_url).await.expect("database");
-    let state = AppState::new(db, config);
+    let mut state = AppState::new(db, config);
+    state.totp_vault = Arc::new(TotpVault::from_sources(&[TOTP_KEY]));
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
     let app = rcord_server::app::router(state.clone());
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -211,12 +217,19 @@ impl TestServer {
         }
     }
 
-    async fn promote(&self, username: &str) {
+    async fn promote(&self, username: &str, account: &Account) {
         let promoted =
             rcord_db::repos::instance::set_admin_by_username(&self.state.db.pool, username, true)
                 .await
                 .expect("promotion");
         assert!(promoted.is_some(), "{username} promoted");
+        support::arm_admin(
+            &self.client,
+            &format!("{}/api/v1", self.http),
+            &account.token,
+            PASSWORD,
+        )
+        .await;
     }
 
     async fn guild_with(&self, owner: &Account, name: &str, members: &[&Account]) -> Snowflake {
@@ -482,7 +495,7 @@ async fn retention_purges_only_what_the_instance_settings_cover() {
     let server = spawn_server("retention").await;
     let admin = server.register("gerante_retention").await;
     let member = server.register("membre_retention").await;
-    server.promote("gerante_retention").await;
+    server.promote("gerante_retention", &admin).await;
     let guild_id = server.guild_with(&admin, "Archives", &[&member]).await;
     let channel_id = server.text_channel(&admin, guild_id).await;
 
@@ -711,7 +724,7 @@ async fn the_privacy_notice_is_public_and_edited_by_instance_admins_only() {
     let server = spawn_server("privacy").await;
     let admin = server.register("gerante_privacy").await;
     let member = server.register("membre_privacy").await;
-    server.promote("gerante_privacy").await;
+    server.promote("gerante_privacy", &admin).await;
 
     let (status, empty) = server
         .send(Method::GET, "/instance/privacy", None, None)

@@ -5,7 +5,7 @@ use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, WWW_AUTHENT
 use axum::http::{HeaderMap, HeaderValue};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use rcord_db::repos::{instance, sessions};
+use rcord_db::repos::sessions;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const PROMETHEUS_TEXT: &str = "text/plain; version=0.0.4; charset=utf-8";
@@ -160,9 +160,9 @@ pub async fn authorize(state: &AppState, bearer: Option<&str>) -> AppResult<Metr
     let Some(session) = sessions::authenticate(&state.db.pool, token).await? else {
         return Ok(MetricsAccess::Unauthorized);
     };
-    let administrator = instance::account(&state.db.pool, session.user_id)
+    let administrator = crate::hardening::admin_standing(state, session.user_id)
         .await?
-        .is_some_and(|flags| flags.is_instance_admin);
+        .is_ready();
     Ok(if administrator {
         MetricsAccess::Granted
     } else {

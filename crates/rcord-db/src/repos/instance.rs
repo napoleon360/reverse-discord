@@ -83,6 +83,7 @@ pub struct AccountFlags {
     pub deleted: bool,
     pub storage_used_bytes: i64,
     pub storage_quota_bytes: Option<i64>,
+    pub totp_enabled: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -184,6 +185,19 @@ pub async fn settings(pool: &SqlitePool) -> sqlx::Result<InstanceSettings> {
         link_previews_enabled: parsed(lookup(LINK_PREVIEWS_ENABLED))
             .unwrap_or(defaults.link_previews_enabled),
     })
+}
+
+pub async fn media_owners(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<u64>> {
+    let rows = sqlx::query_as::<_, (i64,)>(
+        "SELECT ?1
+         UNION SELECT id FROM guilds WHERE owner_id = ?1
+         UNION SELECT bot_user_id FROM applications WHERE owner_id = ?1
+         UNION SELECT id FROM dm_channels WHERE owner_id = ?1",
+    )
+    .bind(user_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(id,)| id as u64).collect())
 }
 
 pub async fn attachment_bytes(pool: &SqlitePool) -> sqlx::Result<i64> {
@@ -349,7 +363,7 @@ pub async fn save_companion_ai(
 pub async fn create_invite(
     pool: &SqlitePool,
     code: &str,
-    created_by: UserId,
+    created_by: Option<UserId>,
     max_uses: Option<i64>,
     expires_at: Option<i64>,
 ) -> sqlx::Result<InstanceInvite> {
@@ -359,7 +373,7 @@ pub async fn create_invite(
          RETURNING code, created_by, max_uses, uses, expires_at, created_at",
     )
     .bind(code)
-    .bind(created_by.as_u64() as i64)
+    .bind(created_by.map(|id| id.as_u64() as i64))
     .bind(max_uses)
     .bind(expires_at)
     .fetch_one(pool)
@@ -423,22 +437,24 @@ pub async fn register_with_invite(
 }
 
 pub async fn account(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Option<AccountFlags>> {
-    let row = sqlx::query_as::<_, (i64, i64, Option<i64>, i64, Option<i64>)>(
-        "SELECT is_instance_admin, is_disabled, deleted_at, storage_used_bytes, storage_quota_bytes
+    let row = sqlx::query_as::<_, (i64, i64, Option<i64>, i64, Option<i64>, i64)>(
+        "SELECT is_instance_admin, is_disabled, deleted_at, storage_used_bytes, storage_quota_bytes,
+                totp_enabled
          FROM users WHERE id = ?",
     )
     .bind(user_id.as_u64() as i64)
     .fetch_optional(pool)
     .await?;
-    Ok(
-        row.map(|(admin, disabled, deleted_at, used, quota)| AccountFlags {
+    Ok(row.map(
+        |(admin, disabled, deleted_at, used, quota, totp)| AccountFlags {
             is_instance_admin: admin != 0,
             is_disabled: disabled != 0,
             deleted: deleted_at.is_some(),
             storage_used_bytes: used,
             storage_quota_bytes: quota,
-        }),
-    )
+            totp_enabled: totp != 0,
+        },
+    ))
 }
 
 pub async fn set_admin_by_username(
@@ -560,12 +576,10 @@ pub async fn update_admin_user(
     let updated = sqlx::query(
         "UPDATE users SET
              is_disabled = COALESCE(?, is_disabled),
-             is_instance_admin = COALESCE(?, is_instance_admin),
              storage_quota_bytes = CASE WHEN ? THEN ? ELSE storage_quota_bytes END
          WHERE id = ? AND deleted_at IS NULL",
     )
     .bind(patch.is_disabled)
-    .bind(patch.is_instance_admin)
     .bind(patch.storage_quota_bytes.is_some())
     .bind(patch.storage_quota_bytes.flatten())
     .bind(user_id.as_u64() as i64)

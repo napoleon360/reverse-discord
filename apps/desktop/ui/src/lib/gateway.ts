@@ -44,7 +44,7 @@ function field(data: unknown, key: string): unknown {
 
 export class GatewayConnection {
   private readonly url: string;
-  private readonly token: string;
+  private token: string;
   private readonly handlers: GatewayHandlers;
   private socket: WebSocket | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -63,6 +63,10 @@ export class GatewayConnection {
     this.url = url;
     this.token = token;
     this.handlers = handlers;
+  }
+
+  renew(token: string): void {
+    this.token = token;
   }
 
   connect(): void {

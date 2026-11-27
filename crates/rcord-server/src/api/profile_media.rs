@@ -268,6 +268,7 @@ pub async fn receive(
     multipart: &mut Multipart,
     image: ProfileImage,
     owner: Snowflake,
+    payer: rcord_proto::ids::UserId,
 ) -> AppResult<String> {
     let directory = avatar_dir(&state.config);
     local_fs::ensure(&directory).await.map_err(io_failure)?;
@@ -280,7 +281,21 @@ pub async fn receive(
         token,
     };
     let outcome = match stage_file(multipart, &paths.upload, image.max_bytes()).await {
-        Ok(head) => convert(state, image, owner, &head, &paths).await,
+        Ok(head) => {
+            let staged = tokio::fs::metadata(&paths.upload)
+                .await
+                .map_or(head.len() as u64, |metadata| metadata.len());
+            match super::uploads::storage_admission(state, payer, staged).await {
+                Ok(()) => {
+                    let converted = convert(state, image, owner, &head, &paths).await;
+                    if converted.is_ok() {
+                        state.disk.add(staged);
+                    }
+                    converted
+                }
+                Err(error) => Err(error),
+            }
+        }
         Err(error) => Err(error),
     };
     for leftover in [&paths.upload, &paths.still, &paths.animation] {

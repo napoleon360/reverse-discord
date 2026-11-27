@@ -82,7 +82,10 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_PROXY_SECRET` | vide (tiré au hasard par `install-pi.sh` depuis la finalisation de J15) | 32 à 512 caractères ASCII imprimables. Le proxy doit l’envoyer dans `X-Rcord-Proxy-Secret` (le `Caddyfile` fourni le fait par `header_up`) ; sans lui, les en-têtes transmis sont ignorés, même depuis la boucle locale, pour qu’un redirecteur TCP local ne laisse pas le client choisir son adresse. Vide : aucun en-tête transmis n’est lu ; derrière un proxy de la même machine, tous ses clients partagent son adresse (une seule limite de débit pour tous) ; derrière un proxy d’une autre adresse (passerelle du pont Docker), toutes les requêtes reçoivent 403 `40030`. Le serveur l’annonce au démarrage |
 | `RCORD_TLS_MODE` | `acme` | lu par `install-pi.sh` seulement (J15) : `acme` (Caddy et un nom de domaine public) ou `tailscale` (certificat de `tailscale cert`), section 6.3 |
 | `RCORD_UFW_INTERFACE` | vide | lu par `ufw-rules.sh` seulement (J15) : interface sur laquelle ouvrir 443 et le port média (`tailscale0` pour une instance joignable seulement par le tailnet) ; vide, toutes |
-| `RCORD_INITIAL_ADMIN` | vide | nom d’un compte **existant** promu administrateur au démarrage (section 7) |
+| `RCORD_ENV` | vide | `production` (ou `prod`) : refus de démarrer sans secrets forts, même sur la boucle locale ; `development`, `dev`, `local`, `test` ou vide : règle par défaut (refus seulement hors de la boucle locale). Autre valeur : refus de démarrer (J34) |
+| `RCORD_ADMIN_ALLOWLIST` | vide | identifiants numériques des comptes autorisés à administrer, séparés par des virgules (64 au plus). Posée, un compte marqué administrateur mais absent de la liste reçoit 403 `40059` sur `/admin/…` et n’est plus vu comme administrateur par l’interface (J34, `SECURITY.md`) |
+| `RCORD_REGISTRATION_MODE` | vide | `open`, `invite_only` ou `closed` : fixe le mode d’inscription depuis l’hôte, au-dessus du réglage du Panneau Admin, qui ne peut plus le changer (403 `40065`) ; vide : réglage de la base (J34) |
+| `RCORD_ACCESS_TOKEN_TTL_SECS` | `3600` | durée du jeton d’accès (300 à 604 800 s, jamais plus que `RCORD_SESSION_TTL_SECS`) ; la session elle-même dure `RCORD_SESSION_TTL_SECS` et se prolonge par `POST /auth/refresh` (J34) |
 | `RUST_LOG` | `info` | filtre des journaux (`tracing`) |
 
 ### `rcord-voice`
@@ -248,15 +251,15 @@ Caddy reste à installer sur l’hôte. Depuis J15, le serveur du conteneur voit
 
 ## 7. Premier administrateur
 
-Inscrivez-vous d’abord par l’interface, puis promouvez le compte :
+Depuis J34, seul l’hôte nomme un administrateur, et le premier compte inscrit n’a aucun droit particulier. Inscrivez-vous d’abord par l’interface (avec un code créé par `rcord-cli admin invite --max-uses 1 --ttl-secs 3600` si `RCORD_REGISTRATION_MODE=invite_only`), activez la double authentification dans Paramètres → Mon compte (sans elle, le Panneau Admin reste fermé : 403 `40057`), puis promouvez le compte sur le Pi :
 
 ```bash
-sudo bash -c 'set -a; . /etc/rcord/rcord.env; set +a; runuser -u rcord -- /opt/rcord/rcord-cli admin promote <nom>'
+sudo bash -c 'set -a; . /etc/rcord/rcord.env; set +a; runuser -u rcord -- /opt/rcord/rcord-cli admin promote <nom> --yes'
 ```
 
-La commande ouvre directement la base (le serveur peut tourner) et affiche `<identifiant> admin`. `rcord-cli admin demote <nom>` retire le droit.
+La commande ouvre directement la base (le serveur peut tourner), affiche `<identifiant> admin` et laisse une entrée `host` dans le journal de sécurité (`rcord-cli admin security-log`). Sans `--yes`, elle demande de retaper le nom dans un terminal. `rcord-cli admin demote <nom> --yes` retire le droit. Posez ensuite l’identifiant affiché dans `RCORD_ADMIN_ALLOWLIST` et redémarrez `rcord-server` : un drapeau d’administrateur posé par erreur en base ne suffira plus.
 
-Autre voie : `RCORD_INITIAL_ADMIN=<nom>` dans l’environnement, puis redémarrage du serveur. Elle ne promeut qu’un compte **qui existe déjà** au démarrage, jamais un compte au moment de son inscription (sinon le premier venu qui prendrait ce nom deviendrait administrateur) ; un nom inconnu est seulement journalisé.
+`RCORD_INITIAL_ADMIN` n’existe plus : le serveur l’ignore et l’annonce dans son journal. Aucune route HTTP ne donne ni ne retire le droit d’administration. Les actions destructrices du Panneau Admin demandent de confirmer le mot de passe ou un code TOTP, valable 10 minutes (mode sudo).
 
 Un administrateur voit le bouton « Administration » dans le panneau de son compte. Le statut est lu à la connexion : rechargez la page après une promotion.
 

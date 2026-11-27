@@ -260,6 +260,7 @@ export const ICONS = {
     "M4 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0z",
     "M14 16a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0z",
   ],
+  compass: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M15.5 8.5l-2 5-5 2 2-5z"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type IconName = keyof typeof ICONS;

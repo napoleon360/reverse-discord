@@ -1,3 +1,5 @@
+mod support;
+
 use futures_util::{SinkExt, StreamExt};
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 use rcord_db::repos::sessions::token_hash;
@@ -703,7 +705,7 @@ async fn two_factor_authentication_guards_login_until_it_is_disabled() {
         )
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(refused["code"], 40001);
+    assert_eq!(refused["code"], 40061);
     let wrong = code_outside_the_window(&secret);
     let (status, refused) = server
         .login_with("carol", PASSWORD, Some(&wrong), &[])
@@ -1307,6 +1309,13 @@ async fn an_administrator_reset_recovers_an_account_locked_by_its_second_factor(
         .await
         .expect("promotion")
         .expect("administrator");
+    support::arm_admin(
+        &server.client,
+        &format!("{}/api/v1", server.http),
+        &admin.token,
+        PASSWORD,
+    )
+    .await;
     let (_, setup) = server
         .post("/auth/totp/setup", &lost, json!({ "password": PASSWORD }))
         .await;

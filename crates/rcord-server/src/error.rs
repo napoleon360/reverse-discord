@@ -2,10 +2,16 @@ use axum::http::header::RETRY_AFTER;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use rcord_proto::hardening::{
+    HASHING_BUSY, HASHING_BUSY_CODE, INVALID_CREDENTIALS, INVALID_CREDENTIALS_CODE, LOGIN_LOCKED,
+    LOGIN_LOCKED_CODE, STORAGE_QUOTA_CODE,
+};
 use rcord_proto::moderation::{TIMED_OUT, TIMED_OUT_CODE};
 use rcord_proto::rest::{SlowmodeNotice, VOICE_CHANNEL_FULL, VOICE_CHANNEL_FULL_CODE};
 use rcord_proto::security::{MFA_INVALID, MFA_INVALID_CODE, MFA_REQUIRED, MFA_REQUIRED_CODE};
 use rcord_proto::ProtoError;
+
+const BUSY_RETRY_SECS: u64 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -39,12 +45,43 @@ pub enum AppError {
     TimedOut(i64),
     #[error("service unavailable")]
     Unavailable,
+    #[error("authentication busy")]
+    Busy,
+    #[error("invalid credentials")]
+    InvalidCredentials,
+    #[error("locked for {0} s")]
+    Locked(i64),
+    #[error("{0}")]
+    StorageFull(&'static str),
     #[error(transparent)]
     Anyhow(#[from] anyhow::Error),
 }
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
+        if let AppError::Locked(retry_after) = self {
+            let wait = u64::try_from(retry_after.max(1)).unwrap_or(1);
+            let mut response = (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(ProtoError::new(LOGIN_LOCKED_CODE, LOGIN_LOCKED)),
+            )
+                .into_response();
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from(wait));
+            return response;
+        }
+        if let AppError::Busy = self {
+            let mut response = (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(ProtoError::new(HASHING_BUSY_CODE, HASHING_BUSY)),
+            )
+                .into_response();
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from(BUSY_RETRY_SECS));
+            return response;
+        }
         if let AppError::Slowmode(retry_after) = self {
             let mut response = (
                 StatusCode::TOO_MANY_REQUESTS,
@@ -84,6 +121,14 @@ impl IntoResponse for AppError {
             AppError::TooManyRequests => {
                 (StatusCode::TOO_MANY_REQUESTS, ProtoError::rate_limited())
             }
+            AppError::InvalidCredentials => (
+                StatusCode::UNAUTHORIZED,
+                ProtoError::new(INVALID_CREDENTIALS_CODE, INVALID_CREDENTIALS),
+            ),
+            AppError::StorageFull(message) => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                ProtoError::new(STORAGE_QUOTA_CODE, *message),
+            ),
             AppError::Unavailable => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 ProtoError::new(50003, "service unavailable"),

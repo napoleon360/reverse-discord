@@ -26,7 +26,7 @@
   const BOTTOM_SLACK = 48;
   const SEPARATOR_GAP = 12;
   const WINDOW_EDGE = 600;
-  const OVERLAYS = '[aria-modal="true"], #server-panel';
+  const OVERLAYS = '[aria-modal="true"]';
 
   let viewport = $state<HTMLDivElement | undefined>(undefined);
   let loadingOlder = $state(false);

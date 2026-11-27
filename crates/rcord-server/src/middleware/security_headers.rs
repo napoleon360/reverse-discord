@@ -2,10 +2,10 @@ use crate::config::HttpPolicy;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::header::{
     AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST, ORIGIN,
-    REFERRER_POLICY, RETRY_AFTER, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS,
+    REFERRER_POLICY, RETRY_AFTER, SET_COOKIE, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS,
     X_FRAME_OPTIONS,
 };
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -22,6 +22,10 @@ static IGNORED_FORWARDING_REPORTED: AtomicBool = AtomicBool::new(false);
 
 pub const CONTENT_POLICY: &str = "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 pub const TRANSPORT_POLICY: &str = "max-age=31536000";
+pub const PERMISSIONS_POLICY: &str = "accelerometer=(), browsing-topics=(), camera=(self), display-capture=(self), geolocation=(), gyroscope=(), hid=(), idle-detection=(), magnetometer=(), microphone=(self), midi=(), payment=(), serial=(), usb=(), xr-spatial-tracking=()";
+pub const OPENER_POLICY: &str = "same-origin";
+pub static PERMISSIONS_POLICY_HEADER: HeaderName = HeaderName::from_static("permissions-policy");
+pub static OPENER_POLICY_HEADER: HeaderName = HeaderName::from_static("cross-origin-opener-policy");
 pub const HTTPS_REQUIRED_CODE: i32 = 40030;
 pub const HTTPS_REQUIRED: &str =
     "this server only answers over HTTPS, or to clients on its own machine";
@@ -138,6 +142,10 @@ fn authority_of(origin: &str) -> Option<&str> {
     (!rest.is_empty() && !rest.contains(['/', '?', '#', '@'])).then_some(rest)
 }
 
+pub fn origin_admitted(policy: &HttpPolicy, headers: &HeaderMap) -> bool {
+    websocket_origin_allowed(policy, headers)
+}
+
 pub fn websocket_origin_allowed(policy: &HttpPolicy, headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(ORIGIN) else {
         return true;
@@ -224,18 +232,81 @@ pub async fn apply(State(policy): State<Arc<HttpPolicy>>, req: Request, next: Ne
     headers
         .entry(X_FRAME_OPTIONS)
         .or_insert(HeaderValue::from_static("DENY"));
+    headers
+        .entry(PERMISSIONS_POLICY_HEADER.clone())
+        .or_insert(HeaderValue::from_static(PERMISSIONS_POLICY));
+    headers
+        .entry(OPENER_POLICY_HEADER.clone())
+        .or_insert(HeaderValue::from_static(OPENER_POLICY));
     if https {
         headers.insert(
             STRICT_TRANSPORT_SECURITY,
             HeaderValue::from_static(TRANSPORT_POLICY),
         );
+        secure_cookies(headers);
     }
     response
+}
+
+pub fn secure_cookies(headers: &mut HeaderMap) {
+    let cookies: Vec<HeaderValue> = headers.get_all(SET_COOKIE).iter().cloned().collect();
+    if cookies.is_empty() {
+        return;
+    }
+    headers.remove(SET_COOKIE);
+    for cookie in cookies {
+        let hardened = match cookie.to_str() {
+            Ok(text) if !text.to_ascii_lowercase().contains("; secure") => {
+                HeaderValue::from_str(&format!("{text}; Secure")).unwrap_or(cookie)
+            }
+            _ => cookie,
+        };
+        headers.append(SET_COOKIE, hardened);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cookies_become_secure_behind_https_and_the_policies_stay_restrictive() {
+        let mut headers = HeaderMap::new();
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static(
+                "rcord_refresh=abc; Path=/api/v1/auth; HttpOnly; SameSite=Strict",
+            ),
+        );
+        headers.append(SET_COOKIE, HeaderValue::from_static("other=1; Secure"));
+        secure_cookies(&mut headers);
+        let cookies: Vec<&str> = headers
+            .get_all(SET_COOKIE)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .collect();
+        assert_eq!(cookies.len(), 2);
+        assert!(cookies[0].ends_with("; Secure"));
+        assert_eq!(cookies[1], "other=1; Secure");
+        for denied in [
+            "geolocation=()",
+            "payment=()",
+            "usb=()",
+            "browsing-topics=()",
+        ] {
+            assert!(PERMISSIONS_POLICY.contains(denied), "{denied}");
+        }
+        for kept in [
+            "microphone=(self)",
+            "camera=(self)",
+            "display-capture=(self)",
+        ] {
+            assert!(PERMISSIONS_POLICY.contains(kept), "{kept}");
+        }
+        assert!(!PERMISSIONS_POLICY.contains("autoplay"));
+        assert!(!PERMISSIONS_POLICY.contains("fullscreen"));
+        assert_eq!(OPENER_POLICY, "same-origin");
+    }
 
     #[test]
     fn the_default_admits_only_local_and_desktop_origins() {

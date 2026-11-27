@@ -219,9 +219,209 @@ fn fullwidth(c: char) -> char {
     }
 }
 
+fn alphabet(offset: u32) -> char {
+    char::from_u32(u32::from(b'a') + offset % 26).unwrap_or('a')
+}
+
+const SMALL_FORMS: [(char, char); 76] = [
+    ('ᴀ', 'a'),
+    ('ʙ', 'b'),
+    ('ᴄ', 'c'),
+    ('ᴅ', 'd'),
+    ('ᴇ', 'e'),
+    ('ꜰ', 'f'),
+    ('ɢ', 'g'),
+    ('ʜ', 'h'),
+    ('ɪ', 'i'),
+    ('ᴊ', 'j'),
+    ('ᴋ', 'k'),
+    ('ʟ', 'l'),
+    ('ᴍ', 'm'),
+    ('ɴ', 'n'),
+    ('ᴏ', 'o'),
+    ('ᴘ', 'p'),
+    ('ʀ', 'r'),
+    ('ꜱ', 's'),
+    ('ᴛ', 't'),
+    ('ᴜ', 'u'),
+    ('ᴠ', 'v'),
+    ('ᴡ', 'w'),
+    ('ʏ', 'y'),
+    ('ᴢ', 'z'),
+    ('ᵃ', 'a'),
+    ('ᵇ', 'b'),
+    ('ᶜ', 'c'),
+    ('ᵈ', 'd'),
+    ('ᵉ', 'e'),
+    ('ᶠ', 'f'),
+    ('ᵍ', 'g'),
+    ('ʰ', 'h'),
+    ('ⁱ', 'i'),
+    ('ʲ', 'j'),
+    ('ᵏ', 'k'),
+    ('ˡ', 'l'),
+    ('ᵐ', 'm'),
+    ('ⁿ', 'n'),
+    ('ᵒ', 'o'),
+    ('ᵖ', 'p'),
+    ('ʳ', 'r'),
+    ('ˢ', 's'),
+    ('ᵗ', 't'),
+    ('ᵘ', 'u'),
+    ('ᵛ', 'v'),
+    ('ʷ', 'w'),
+    ('ˣ', 'x'),
+    ('ʸ', 'y'),
+    ('ᶻ', 'z'),
+    ('ₐ', 'a'),
+    ('ₑ', 'e'),
+    ('ₒ', 'o'),
+    ('ₓ', 'x'),
+    ('ₕ', 'h'),
+    ('ₖ', 'k'),
+    ('ₗ', 'l'),
+    ('ₘ', 'm'),
+    ('ₙ', 'n'),
+    ('ₚ', 'p'),
+    ('ₛ', 's'),
+    ('ₜ', 't'),
+    ('ᵣ', 'r'),
+    ('ᵤ', 'u'),
+    ('ᵥ', 'v'),
+    ('ᵢ', 'i'),
+    ('ⱼ', 'j'),
+    ('ɑ', 'a'),
+    ('ɡ', 'g'),
+    ('ɩ', 'i'),
+    ('ɵ', 'o'),
+    ('ꮯ', 'c'),
+    ('ꭱ', 'r'),
+    ('ꮃ', 'w'),
+    ('ꮪ', 's'),
+    ('ꮻ', 'o'),
+    ('ꮄ', 'e'),
+];
+
+const LETTERLIKE: [(char, char); 42] = [
+    ('ℂ', 'c'),
+    ('ℊ', 'g'),
+    ('ℋ', 'h'),
+    ('ℌ', 'h'),
+    ('ℍ', 'h'),
+    ('ℎ', 'h'),
+    ('ℐ', 'i'),
+    ('ℑ', 'i'),
+    ('ℒ', 'l'),
+    ('ℓ', 'l'),
+    ('ℕ', 'n'),
+    ('ℙ', 'p'),
+    ('ℚ', 'q'),
+    ('ℛ', 'r'),
+    ('ℜ', 'r'),
+    ('ℝ', 'r'),
+    ('ℤ', 'z'),
+    ('ℬ', 'b'),
+    ('ℭ', 'c'),
+    ('ℯ', 'e'),
+    ('ℰ', 'e'),
+    ('ℱ', 'f'),
+    ('ℳ', 'm'),
+    ('ℴ', 'o'),
+    ('ℹ', 'i'),
+    ('ⅅ', 'd'),
+    ('ⅆ', 'd'),
+    ('ⅇ', 'e'),
+    ('ⅈ', 'i'),
+    ('ⅉ', 'j'),
+    ('Ⅰ', 'i'),
+    ('Ⅼ', 'l'),
+    ('Ⅽ', 'c'),
+    ('Ⅾ', 'd'),
+    ('Ⅿ', 'm'),
+    ('ⅰ', 'i'),
+    ('ⅼ', 'l'),
+    ('ⅽ', 'c'),
+    ('ⅾ', 'd'),
+    ('ⅿ', 'm'),
+    ('ǀ', 'l'),
+    ('|', 'l'),
+];
+
+const LOOKALIKES: [(char, char); 26] = [
+    ('Η', 'h'),
+    ('Н', 'h'),
+    ('н', 'h'),
+    ('В', 'b'),
+    ('в', 'b'),
+    ('М', 'm'),
+    ('м', 'm'),
+    ('Т', 't'),
+    ('т', 't'),
+    ('К', 'k'),
+    ('к', 'k'),
+    ('Ꭰ', 'd'),
+    ('Ꮢ', 'r'),
+    ('Ꮯ', 'c'),
+    ('Ꮎ', 'o'),
+    ('Ꭼ', 'e'),
+    ('Ꮋ', 'h'),
+    ('ꓣ', 'r'),
+    ('ꓚ', 'c'),
+    ('ꓳ', 'o'),
+    ('ꓓ', 'd'),
+    ('ꓰ', 'e'),
+    ('ꓧ', 'h'),
+    ('ꓡ', 'l'),
+    ('ꓬ', 'y'),
+    ('ꓢ', 's'),
+];
+
+fn canonical(c: char) -> char {
+    let code = u32::from(c);
+    let mapped = match code {
+        0x1D400..=0x1D6A3 => Some(alphabet((code - 0x1D400) % 52)),
+        0x1D7CE..=0x1D7FF => char::from_u32(u32::from(b'0') + (code - 0x1D7CE) % 10),
+        0x24B6..=0x24CF => Some(alphabet(code - 0x24B6)),
+        0x24D0..=0x24E9 => Some(alphabet(code - 0x24D0)),
+        0x249C..=0x24B5 => Some(alphabet(code - 0x249C)),
+        0x1F130..=0x1F149 => Some(alphabet(code - 0x1F130)),
+        0x1F150..=0x1F169 => Some(alphabet(code - 0x1F150)),
+        0x1F170..=0x1F189 => Some(alphabet(code - 0x1F170)),
+        0x1F1E6..=0x1F1FF => Some(alphabet(code - 0x1F1E6)),
+        0x2460..=0x2468 => char::from_u32(u32::from(b'1') + (code - 0x2460)),
+        _ => None,
+    };
+    mapped
+        .or_else(|| {
+            SMALL_FORMS
+                .iter()
+                .chain(LETTERLIKE.iter())
+                .chain(LOOKALIKES.iter())
+                .find(|(form, _)| *form == c)
+                .map(|(_, letter)| *letter)
+        })
+        .unwrap_or(c)
+}
+
+fn skeleton(folded: &str) -> String {
+    let unified: String = folded
+        .chars()
+        .map(|c| if c == 'i' { 'l' } else { c })
+        .collect();
+    unified
+        .replace("rn", "m")
+        .replace("vv", "w")
+        .replace("cl", "d")
+}
+
 pub fn folded_name(raw: &str) -> String {
     let mut folded = String::with_capacity(raw.len());
-    for c in raw.chars().map(fullwidth).flat_map(char::to_lowercase) {
+    for c in raw
+        .chars()
+        .map(fullwidth)
+        .map(canonical)
+        .flat_map(char::to_lowercase)
+    {
         let mapped = fold_char(c);
         if !mapped.is_empty() {
             folded.push_str(mapped);
@@ -237,14 +437,22 @@ pub fn is_reserved_name(raw: &str) -> bool {
     if folded.is_empty() {
         return false;
     }
-    if RESERVED_NAMES.contains(&folded.as_str()) {
+    let shape = skeleton(&folded);
+    if RESERVED_NAMES
+        .iter()
+        .any(|reserved| skeleton(reserved) == shape)
+    {
         return true;
     }
-    let brand = SYSTEM_USERNAME;
-    let around = folded
-        .strip_prefix(brand)
-        .or_else(|| folded.strip_suffix(brand));
-    around.is_some_and(|rest| BRAND_COMPANIONS.contains(&rest))
+    let brand = skeleton(SYSTEM_USERNAME);
+    let around = shape
+        .strip_prefix(brand.as_str())
+        .or_else(|| shape.strip_suffix(brand.as_str()));
+    around.is_some_and(|rest| {
+        BRAND_COMPANIONS
+            .iter()
+            .any(|companion| skeleton(companion) == rest)
+    })
 }
 
 fn compact_lowercase(text: &str) -> String {
@@ -357,6 +565,20 @@ mod tests {
             "rcord_official",
             "rcord.team",
             "support-rcord",
+            "\u{1D42B}\u{1D41C}\u{1D428}\u{1D42B}\u{1D41D}",
+            "\u{24E1}\u{24D2}\u{24DE}\u{24E1}\u{24D3}",
+            "\u{0280}\u{1D04}\u{1D0F}\u{0280}\u{1D05}",
+            "\u{1D49}\u{1D9C}\u{02B0}\u{1D52}",
+            "\u{1F1F7}\u{1F1E8}\u{1F1F4}\u{1F1F7}\u{1F1E9}",
+            "\u{212F}cho",
+            "\u{217D}lyde",
+            "c1yde",
+            "cIyde",
+            "rcorcl",
+            "rnoderator",
+            "R C O R D",
+            "e-c-h-o",
+            "\u{0395}\u{0421}\u{0397}\u{039F}",
         ] {
             assert!(is_reserved_name(name), "{name:?} must be reserved");
         }

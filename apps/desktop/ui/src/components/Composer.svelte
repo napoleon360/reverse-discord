@@ -1117,6 +1117,7 @@
     padding: 8px 6px;
     border: 0;
     outline: none;
+    box-shadow: none;
     background-color: transparent;
     color: var(--text-strong);
     font: inherit;

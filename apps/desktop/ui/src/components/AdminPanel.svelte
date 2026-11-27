@@ -1,7 +1,7 @@
 <script lang="ts">
   import { focusTrap } from "../lib/a11y";
   import { onDestroy, onMount } from "svelte";
-  import { PRIVACY_POLICY_MAX, REPORT_STATUSES, RETENTION_DAYS_MAX } from "../lib/api";
+  import { PRIVACY_POLICY_MAX, REPORT_STATUSES, RETENTION_DAYS_MAX, request } from "../lib/api";
   import type {
     AdminGuild,
     AdminOverview,
@@ -40,7 +40,19 @@
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
 
-  type Props = { onclose: () => void };
+  type Props = { onclose: () => void; onsecurity: () => void };
+
+  type SecurityEntry = {
+    id: number;
+    created_at: number;
+    user_id: Id | null;
+    ip_addr: string | null;
+    user_agent: string | null;
+    method: string;
+    route: string;
+    status: number;
+    outcome: "allowed" | "denied" | "host";
+  };
 
   type Parsed = { ok: true; value: number | null } | { ok: false };
 
@@ -57,7 +69,13 @@
 
   const USER_PAGE = 50;
   const SEARCH_DELAY_MS = 250;
-  const PASSWORD_MIN = 8;
+  const PASSWORD_MIN = 12;
+  const SECURITY_SHOWN = 20;
+  const OUTCOME_LABELS: Record<SecurityEntry["outcome"], string> = {
+    allowed: "Action",
+    denied: "Refus",
+    host: "Hôte",
+  };
   const PASSWORD_MAX = 128;
   const MODES: readonly RegistrationMode[] = ["open", "invite_only", "closed"];
   const MODE_LABELS: Record<RegistrationMode, string> = {
@@ -89,7 +107,7 @@
   const RETENTION_INVALID = `Durées de conservation : un nombre entier de 1 à ${RETENTION_DAYS_MAX} jours, ou « Illimitée ».`;
   const POLICY_LIMIT = PRIVACY_POLICY_MAX.toLocaleString("fr-FR");
 
-  let { onclose }: Props = $props();
+  let { onclose, onsecurity }: Props = $props();
 
   let overview = $state<AdminOverview | null>(null);
   let settings = $state<InstanceSettings | null>(null);
@@ -155,8 +173,23 @@
   const privacyLength = $derived(Array.from(privacyDraft).length);
   const privacyOver = $derived(privacyLength > PRIVACY_POLICY_MAX);
 
+  const gated = $derived($app.account !== null && $app.account.totp_enabled !== true);
+  let securityLog = $state<SecurityEntry[]>([]);
+
+  async function refreshSecurityLog(): Promise<string | null> {
+    try {
+      const entries = await request<SecurityEntry[]>("GET", "/admin/security-log");
+      securityLog = entries.slice(0, SECURITY_SHOWN);
+      return null;
+    } catch {
+      return "Journal de sécurité indisponible.";
+    }
+  }
+
   onMount(() => {
-    void refreshAll();
+    if (!gated) {
+      void refreshAll();
+    }
   });
 
   onDestroy(() => {
@@ -347,6 +380,7 @@
       loadUsers(true),
       refreshGuilds(),
       refreshReports(),
+      refreshSecurityLog(),
     ]);
     refreshing = false;
     panelError = failures.find((failure) => failure !== null) ?? null;
@@ -538,15 +572,6 @@
       entry,
       { is_disabled: disabling },
       disabling ? "Compte désactivé." : "Compte réactivé.",
-    );
-  }
-
-  function toggleAdmin(entry: AdminUser): void {
-    const promoting = !entry.is_instance_admin;
-    void patchUser(
-      entry,
-      { is_instance_admin: promoting },
-      promoting ? "Droits d'administration accordés." : "Droits d'administration retirés.",
     );
   }
 
@@ -743,6 +768,19 @@
     </header>
 
     <div class="ui-dialog-body">
+      {#if gated}
+        <section class="gate" aria-labelledby="admin-gate-title" data-testid="admin-2fa-gate">
+          <span class="gate-mark" aria-hidden="true"><Icon name="shield-check" size={32} /></span>
+          <h3 id="admin-gate-title">Double authentification obligatoire</h3>
+          <p>
+            Le Panneau Admin donne accès à tous les comptes de l'instance. Active d'abord la double authentification
+            (TOTP) sur ce compte : le serveur refuse toute route d'administration sans elle.
+          </p>
+          <button type="button" class="button-primary" data-testid="admin-2fa-enable" onclick={onsecurity}>
+            Activer la double authentification
+          </button>
+        </section>
+      {:else}
       {#if panelError}
         <p class="ui-alert danger" role="alert" data-testid="admin-error">{panelError}</p>
       {/if}
@@ -1087,15 +1125,6 @@
                   <button
                     type="button"
                     class="button-quiet"
-                    data-testid={`admin-user-admin-${userId}`}
-                    disabled={userBusyId !== null}
-                    onclick={() => toggleAdmin(entry)}
-                  >
-                    {entry.is_instance_admin ? "Retirer l'administration" : "Nommer administrateur"}
-                  </button>
-                  <button
-                    type="button"
-                    class="button-quiet"
                     data-testid={`admin-user-revoke-${userId}`}
                     disabled={userBusyId !== null}
                     onclick={() => void revokeSessions(entry)}
@@ -1312,11 +1341,88 @@
           <p class="ui-alert danger" role="alert" data-testid="admin-maintenance-error">{maintenanceError}</p>
         {/if}
       </section>
+
+      <section aria-labelledby="admin-security-title">
+        <h3 id="admin-security-title">Journal de sécurité</h3>
+        <p class="ui-hint">
+          Actions d'administration réussies et refus 401 ou 403 sur les routes d'administration. Les droits
+          d'administration ne se donnent que sur l'hôte : <code>rcord-cli admin promote &lt;nom&gt;</code>.
+        </p>
+        {#if securityLog.length === 0}
+          <p class="ui-hint">Aucune entrée pour l'instant.</p>
+        {:else}
+          <ul class="security-log" data-testid="admin-security-log">
+            {#each securityLog as entry (entry.id)}
+              <li class:denied={entry.outcome === "denied"}>
+                <span class="outcome">{OUTCOME_LABELS[entry.outcome]} {entry.status}</span>
+                <span class="route">{entry.method} {entry.route}</span>
+                <span class="meta">{formatDate(entry.created_at)} · {entry.ip_addr ?? "adresse inconnue"}{entry.user_id ? ` · compte ${entry.user_id}` : ""}</span>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+      {/if}
     </div>
   </div>
 </div>
 
 <style>
+  .gate {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    max-width: 460px;
+    margin: 24px auto;
+    text-align: center;
+  }
+  .gate-mark {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    background-color: var(--bg-accent-soft);
+    color: var(--text-accent);
+  }
+  .gate p {
+    margin: 0;
+    color: var(--text-muted);
+    line-height: 1.4;
+  }
+  .security-log {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .security-log li {
+    display: grid;
+    grid-template-columns: 7rem minmax(0, 1fr);
+    gap: 2px 10px;
+    padding: 6px 8px;
+    border-radius: var(--radius-md);
+    background-color: var(--surface-inset);
+    font-size: 0.8125rem;
+  }
+  .security-log li.denied .outcome {
+    color: var(--text-danger, var(--danger));
+  }
+  .security-log .outcome {
+    font-weight: 700;
+  }
+  .security-log .route {
+    overflow-wrap: anywhere;
+    font-family: var(--font-code, monospace);
+  }
+  .security-log .meta {
+    grid-column: 2;
+    color: var(--text-faint);
+  }
   .panel {
     width: min(980px, 100%);
   }

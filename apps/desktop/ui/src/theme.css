@@ -666,6 +666,103 @@ textarea {
   outline-offset: 2px;
 }
 
+:where(
+    input:not([type]),
+    input[type="text"],
+    input[type="search"],
+    input[type="email"],
+    input[type="password"],
+    input[type="url"],
+    input[type="number"],
+    input[type="tel"],
+    textarea
+  ) {
+  box-sizing: border-box;
+  min-height: var(--rcord-control-height);
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--rcord-border-muted, var(--border-muted));
+  border-radius: var(--rcord-radius-md, var(--radius-md));
+  background-color: var(--rcord-surface-inset, var(--surface-inset));
+  color: var(--rcord-text-strong, var(--text-strong));
+  font: inherit;
+  font-size: 0.8333333rem;
+  line-height: 1.35;
+  -webkit-appearance: none;
+  appearance: none;
+  transition:
+    border-color var(--transition),
+    box-shadow var(--transition),
+    background-color var(--transition);
+}
+
+:where(
+    input:not([type]),
+    input[type="text"],
+    input[type="search"],
+    input[type="email"],
+    input[type="password"],
+    input[type="url"],
+    input[type="number"],
+    input[type="tel"],
+    textarea
+  ):hover {
+  border-color: var(--rcord-border-strong, var(--border-strong));
+}
+
+:where(
+    input:not([type]),
+    input[type="text"],
+    input[type="search"],
+    input[type="email"],
+    input[type="password"],
+    input[type="url"],
+    input[type="number"],
+    input[type="tel"],
+    textarea
+  ):focus-visible {
+  border-color: var(--rcord-brand, var(--brand));
+  outline: none;
+  box-shadow: 0 0 0 3px var(--glow-brand);
+}
+
+:where(
+    input:not([type]),
+    input[type="text"],
+    input[type="search"],
+    input[type="email"],
+    input[type="password"],
+    input[type="url"],
+    input[type="number"],
+    input[type="tel"],
+    textarea
+  ):disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+:where(textarea) {
+  resize: vertical;
+}
+
+:where(input[type="search"])::-webkit-search-decoration {
+  -webkit-appearance: none;
+}
+
+:root[data-rcord-contrast="high"] :where(
+    input:not([type]),
+    input[type="text"],
+    input[type="search"],
+    input[type="email"],
+    input[type="password"],
+    input[type="url"],
+    input[type="number"],
+    input[type="tel"],
+    textarea
+  ):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
 :root[data-theme-switch] *,
 :root[data-theme-switch] *::before,
 :root[data-theme-switch] *::after {
@@ -1448,9 +1545,11 @@ textarea {
   flex: 1;
   min-width: 0;
   height: 100%;
+  min-height: 0;
   padding: 0;
   border: 0;
   outline: none;
+  box-shadow: none;
   background-color: transparent;
   color: var(--text-strong);
 }
@@ -1572,9 +1671,11 @@ textarea {
   flex: 1;
   min-width: 0;
   height: 100%;
+  min-height: 0;
   padding: 0;
   border: 0;
   outline: none;
+  box-shadow: none;
   background-color: transparent;
   color: var(--text-strong);
   font-size: 0.8125rem;

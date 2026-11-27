@@ -6,7 +6,7 @@
   import { createWebhook, deleteWebhook, guildApplications, listWebhooks } from "../../lib/botsApi";
   import { formatDate } from "../../lib/format";
   import { PERMISSION_FLAGS } from "../../lib/permissions";
-  import { app } from "../../lib/store";
+  import { app, codeFailure } from "../../lib/store";
   import RcordSelect from "../RcordSelect.svelte";
 
   type Props = { guildId: Id };
@@ -30,7 +30,7 @@
   const origin = $derived(getBaseUrl() === "" ? window.location.origin : getBaseUrl());
 
   function reason(error: unknown): string {
-    return error instanceof ApiError ? error.message : "La requête n'a pas abouti.";
+    return error instanceof ApiError ? (codeFailure(error) ?? error.message) : "La requête n'a pas abouti.";
   }
 
   function channelName(channelId: Id): string {

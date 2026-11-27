@@ -255,7 +255,7 @@ pub fn tier_of(method: &Method, path: &str) -> Option<Tier> {
     }
     let route: Vec<&str> = path.strip_prefix(API_PREFIX)?.split('/').collect();
     match route.as_slice() {
-        ["auth", "login"] | ["auth", "totp", _] => Some(LOGIN_TIER),
+        ["auth", "login" | "refresh" | "sudo"] | ["auth", "totp", _] => Some(LOGIN_TIER),
         ["auth", "register"] => Some(REGISTER_TIER),
         ["channels", _, "messages"] | ["dms", _, "messages"] => Some(SEND_TIER),
         ["webhooks", _, _] | ["interactions"] | ["interactions", _, _, "callback"] => {
