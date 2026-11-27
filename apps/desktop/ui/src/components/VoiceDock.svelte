@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { dismissable } from "../lib/dismiss";
-  import { screenPicker, whiteboardPanel } from "../lib/panels";
+  import { onMount, untrack } from "svelte";
+  import type { Id } from "../lib/api";
+  import { onDispatch, screenPicker } from "../lib/panels";
   import { openWatch, watchEvent, watchPanelOpen } from "../lib/watchTogether";
   import { DESKTOP } from "../lib/platform";
-  import { keyLabel } from "../lib/pushToTalk";
   import {
     app,
     disconnectVoice,
@@ -16,51 +16,53 @@
     voiceInput,
   } from "../lib/store";
   import { onStage, openStage, stageOpen, voiceJoining } from "../lib/voiceDock";
+  import { nextPopover, placeLabel, pushSample, signalOf, voiceStatus } from "../lib/voicePopover";
+  import type { OpenPopover, VoicePopover as PopoverState } from "../lib/voicePopover";
   import { canPrioritySpeak, togglePrioritySpeaking } from "../lib/voicePriority";
   import type { QualityLevel } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
-  import VoiceParticipants from "./VoiceParticipants.svelte";
+  import VoicePopover from "./VoicePopover.svelte";
 
   type Props = { onvoicesettings?: () => void; roster?: boolean; compact?: boolean };
-
-  type Tone = "ok" | "pending" | "bad";
 
   const QUALITY_LABELS: Record<QualityLevel, string> = {
     good: "bonne",
     fair: "moyenne",
     poor: "mauvaise",
   };
-  const RELAY_HINT = "La connexion directe a échoué : le son passe par le serveur";
 
   const loadDetails = () => import("./VoiceDetails.svelte");
+  const loadAudio = () => import("./VoiceAudioMenu.svelte");
+  const loadShare = () => import("./VoiceShareMenu.svelte");
+  const loadActivities = () => import("./VoiceActivities.svelte");
   const loadSounds = () => import("./Soundboard.svelte");
-  const loadReplay = () => import("./ReplayPanel.svelte");
   const loadWatch = () => import("./WatchTogether.svelte");
+  const loadWhisper = () => import("./WhisperBanner.svelte");
 
   let { onvoicesettings, roster = false, compact = false }: Props = $props();
 
-  let panelOpen = $state(false);
+  let active = $state<PopoverState>("none");
   let soundsOpen = $state(false);
-  let replayOpen = $state(false);
   let switching = $state(false);
-  let screenVideo = $state<HTMLVideoElement | undefined>(undefined);
-  let cameraVideo = $state<HTMLVideoElement | undefined>(undefined);
-  let panelToggle = $state<HTMLButtonElement | null>(null);
+  let everReady = $state(false);
+  let history = $state<number[]>([]);
+  let historyFor: Id | null = null;
+  let dock = $state<HTMLElement | null>(null);
+  let connectionTrigger = $state<HTMLButtonElement | null>(null);
+  let audioTrigger = $state<HTMLButtonElement | null>(null);
+  let screenTrigger = $state<HTMLButtonElement | null>(null);
+  let activitiesTrigger = $state<HTMLButtonElement | null>(null);
+  let soundboardTrigger = $state<HTMLButtonElement | null>(null);
 
   const connected = $derived($app.voice.connected);
   const transport = $derived($app.voice.transport);
   const allowed = $derived($app.voice.canStream);
   const videoReady = $derived(connected && $app.voice.videoReady);
   const quality = $derived($app.voice.quality);
+  const voiceChannelId = $derived($app.voice.channelId);
   const input = $derived(voiceInput($app));
-  const pttKey = $derived(keyLabel($app.settings.ui.ptt_key));
-  const pttHeld = $derived($app.voice.pttHeld);
-  const sending = $derived($app.voice.sending);
-  const pttBlocked = $derived($app.voice.muted || $app.voice.deafened || $app.voice.serverMuted);
   const prioritized = $derived($app.user !== null && $app.voiceStates[$app.user.id]?.priority === true);
   const mayPrioritize = $derived(prioritized || canPrioritySpeak($app));
-  const screenStream = $derived($app.localVideo.screen);
-  const cameraStream = $derived($app.localVideo.camera);
   const staged = $derived(onStage($app) && $stageOpen);
   const replayHolders = $derived(
     connected
@@ -74,31 +76,10 @@
   );
   const call = $derived($app.dms.find((entry) => entry.id === shownChannelId) ?? null);
   const watching = $derived(connected && $watchEvent?.state != null);
-
-  function toggleWatch(): void {
-    if ($watchPanelOpen) {
-      watchPanelOpen.set(false);
-    } else {
-      openWatch();
-    }
-  }
-
-  function openBoard(): void {
-    const channelId = $app.voice.channelId;
-    if (!connected || channelId === null) {
-      return;
-    }
-    whiteboardPanel.set({
-      channelId,
-      dmId: call === null ? null : channelId,
-      guildId: call === null ? $app.voice.guildId : null,
-      title: place.channel ?? "Tableau blanc",
-    });
-  }
   const place = $derived.by((): { channel: string | null; guild: string | null } => {
     const id = shownChannelId;
     if (call !== null) {
-      return { channel: dmTitle($app, call), guild: "Appel privé" };
+      return { channel: dmTitle($app, call), guild: null };
     }
     const local = $app.channels.find((entry) => entry.id === id);
     const indexed = $app.channelIndex.find((entry) => entry.id === id);
@@ -108,20 +89,17 @@
       guild: $app.guilds.find((entry) => entry.id === guildId)?.name ?? null,
     };
   });
-  const status = $derived.by((): { label: string; tone: Tone } => {
-    if (!connected || transport === "pending") {
-      return { label: "Connexion…", tone: "pending" };
-    }
-    if (transport !== "relay" && $app.voice.mode === "sfu") {
-      if ($app.voice.link === "failed") {
-        return { label: "Liaison interrompue", tone: "bad" };
-      }
-      if ($app.voice.link === "connecting") {
-        return { label: "Connexion…", tone: "pending" };
-      }
-    }
-    return { label: "Voix connectée", tone: "ok" };
-  });
+  const placeText = $derived(placeLabel(place.channel, place.guild, call !== null));
+  const status = $derived(
+    voiceStatus({
+      connected,
+      reconnecting: everReady,
+      transport,
+      mode: $app.voice.mode,
+      link: $app.voice.link,
+    }),
+  );
+  const signal = $derived(signalOf(status.tone, quality?.level ?? null));
   const streamBlocker = $derived(
     !allowed
       ? "Vous n'avez pas la permission de diffuser de la vidéo dans ce salon."
@@ -129,14 +107,109 @@
         ? "La vidéo n'est pas disponible sur cette connexion pour l'instant."
         : null,
   );
-  const detailsLabel = $derived(
-    quality
-      ? `Détails de la voix, réseau ${QUALITY_LABELS[quality.level]}${quality.rttMs === null ? "" : `, ping ${Math.round(quality.rttMs)} ms`}`
-      : "Détails de la voix",
+  const connectionLabel = $derived(
+    `${status.label}${quality ? `, réseau ${QUALITY_LABELS[quality.level]}` : ""}${quality?.rttMs == null ? "" : `, ping ${Math.round(quality.rttMs)} ms`} : détails de la connexion`,
+  );
+  const whispering = $derived(connected && $app.whisper.targets.length > 0);
+  const broadcasting = $derived($app.screenSharing || $app.cameraOn);
+  const audioLit = $derived(input.processing.noiseSuppression || prioritized);
+  const audioAlert = $derived(
+    $app.voice.serverMuted || $app.voice.serverDeafened || (connected && !$app.voice.microphone),
+  );
+  const activitiesLit = $derived(watching || replayHolders > 0 || $watchPanelOpen);
+  const rosterId = $derived(roster && connected ? voiceChannelId : null);
+  const shown = $derived<OpenPopover | null>(
+    active === "none" || (active !== "connection" && !connected) ? null : active,
+  );
+  const shareTitle = $derived(
+    $app.screenSharing
+      ? "Options du partage d'écran"
+      : $app.cameraOn
+        ? "Vos diffusions : aperçu de la caméra et partage d'écran"
+        : (streamBlocker ?? "Partager l'écran"),
   );
 
-  function share(): void {
+  function popoverId(kind: OpenPopover): string {
+    return `voice-popover-${kind}`;
+  }
+
+  function triggerOf(kind: OpenPopover | null): HTMLButtonElement | null {
+    switch (kind) {
+      case "connection":
+        return connectionTrigger;
+      case "audio":
+        return audioTrigger;
+      case "screen":
+        return screenTrigger;
+      case "activities":
+        return activitiesTrigger;
+      case "soundboard":
+        return soundboardTrigger;
+      default:
+        return null;
+    }
+  }
+
+  function titleOf(kind: OpenPopover): string {
+    switch (kind) {
+      case "connection":
+        return "Connexion vocale";
+      case "audio":
+        return "Audio et voix";
+      case "screen":
+        return $app.screenSharing ? "Partage d'écran" : "Vos diffusions";
+      case "activities":
+        return "Activités";
+      case "soundboard":
+        return "Soundboard";
+    }
+  }
+
+  function toggle(kind: OpenPopover): void {
+    active = nextPopover(active, kind);
+  }
+
+  function close(): void {
+    const open = active;
+    if (open === "none") {
+      return;
+    }
+    const node = document.getElementById(popoverId(open));
+    const focused = document.activeElement;
+    active = "none";
+    if (node !== null && focused instanceof Node && node.contains(focused)) {
+      triggerOf(open)?.focus();
+    }
+  }
+
+  function hangup(): void {
+    active = "none";
+    disconnectVoice();
+  }
+
+  function pressScreen(): void {
+    if (broadcasting) {
+      toggle("screen");
+      return;
+    }
+    active = "none";
     screenPicker.set(DESKTOP ? "native" : "web");
+  }
+
+  function showCall(): void {
+    if (onStage($app)) {
+      stageOpen.set(true);
+    } else {
+      openStage();
+    }
+  }
+
+  function toggleWatch(): void {
+    if ($watchPanelOpen) {
+      watchPanelOpen.set(false);
+    } else {
+      openWatch();
+    }
   }
 
   async function toggleCamera(): Promise<void> {
@@ -152,30 +225,69 @@
     switching = false;
   }
 
-  function closePanel(): void {
-    panelOpen = false;
-    panelToggle?.focus();
-  }
-
   $effect(() => {
-    if (screenVideo && screenVideo.srcObject !== screenStream) {
-      screenVideo.srcObject = screenStream;
+    if ($voiceJoining !== null) {
+      everReady = false;
+    } else if (status.tone === "ok") {
+      everReady = true;
     }
   });
 
   $effect(() => {
-    if (cameraVideo && cameraVideo.srcObject !== cameraStream) {
-      cameraVideo.srcObject = cameraStream;
-    }
+    const sample = quality;
+    const channelId = voiceChannelId;
+    untrack(() => {
+      if (channelId !== null && channelId !== historyFor) {
+        historyFor = channelId;
+        history = [];
+      }
+      if (sample !== null) {
+        history = pushSample(history, sample.rttMs);
+      }
+    });
   });
+
+  onMount(() =>
+    onDispatch((event, payload) => {
+      if (event === "VOICE_STATE_UPDATE" && payload.user_id === $app.user?.id && payload.channel_id == null) {
+        active = "none";
+      }
+    }),
+  );
 </script>
 
-{#snippet shareButton(pill: boolean)}
+{#snippet bars()}
+  <svg class="bars" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+    <rect x="1.5" y="9.5" width="3" height="5" rx="1" class:lit={signal.bars >= 1} />
+    <rect x="6.5" y="5.5" width="3" height="9" rx="1" class:lit={signal.bars >= 2} />
+    <rect x="11.5" y="1.5" width="3" height="13" rx="1" class:lit={signal.bars >= 3} />
+  </svg>
+{/snippet}
+
+{#snippet glyph(paths: string[])}
+  <svg
+    viewBox="0 0 24 24"
+    width="18"
+    height="18"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.75"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+    focusable="false"
+  >
+    {#each paths as outline, index (index)}
+      <path d={outline} />
+    {/each}
+  </svg>
+{/snippet}
+
+{#snippet shareButton()}
   {#if $app.screenSharing}
     <button
       type="button"
-      class={pill ? "pill live" : "icon-button live"}
-      aria-pressed={pill ? true : undefined}
+      class="icon-button live"
       title="Arrêter le partage"
       data-testid="share-stop"
       onclick={() => void endScreenShare(true)}
@@ -186,12 +298,11 @@
   {:else}
     <button
       type="button"
-      class={pill ? "pill" : "icon-button tonal"}
-      aria-pressed={pill ? false : undefined}
+      class="icon-button tonal"
       title={streamBlocker ?? "Partager l'écran"}
       data-testid="share-start"
       disabled={!connected || !allowed || !videoReady || $screenPicker !== null}
-      onclick={share}
+      onclick={() => screenPicker.set(DESKTOP ? "native" : "web")}
     >
       <Icon name="screen-share" size={18} />
       <span class="sr-only">Partager l'écran</span>
@@ -199,62 +310,14 @@
   {/if}
 {/snippet}
 
-{#snippet cameraButton(pill: boolean)}
-  <button
-    type="button"
-    class={pill ? "pill" : "icon-button"}
-    class:tonal={!pill && !$app.cameraOn}
-    class:live={$app.cameraOn}
-    title={$app.cameraOn ? "Couper la caméra" : (streamBlocker ?? "Activer la caméra")}
-    data-testid="camera-toggle"
-    aria-pressed={$app.cameraOn}
-    disabled={!connected || ((!allowed || !videoReady) && !$app.cameraOn) || switching}
-    onclick={() => void toggleCamera()}
-  >
-    <Icon name="camera" size={18} />
-    <span class="sr-only">{$app.cameraOn ? "Couper la caméra" : "Activer la caméra"}</span>
-  </button>
-{/snippet}
-
-{#snippet soundButton(pill: boolean)}
-  <button
-    type="button"
-    class={pill ? "pill" : "icon-button"}
-    class:tonal={!pill && !soundsOpen}
-    class:live={soundsOpen}
-    title="Soundboard"
-    data-testid="soundboard-toggle"
-    aria-pressed={pill ? soundsOpen : undefined}
-    aria-expanded={soundsOpen}
-    disabled={!connected}
-    onclick={() => (soundsOpen = !soundsOpen)}
-  >
-    <Icon name="music" size={18} />
-    <span class="sr-only">{soundsOpen ? "Fermer le soundboard" : "Soundboard"}</span>
-  </button>
-{/snippet}
-
-{#snippet sounds()}
-  {#await loadSounds() then loaded}
-    {@const Soundboard = loaded.default}
-    <Soundboard guildId={$app.voice.guildId} />
-  {/await}
-{/snippet}
-
-<section
-  class="voice"
-  class:compact
-  aria-label={call === null ? "Salon vocal en cours" : "Appel en cours"}
-  data-testid={compact ? "call-controls" : "voice-dock"}
->
-  {#if connected && $app.whisper.targets.length > 0}
-    {#await import("./WhisperBanner.svelte") then loaded}
-      {@const WhisperBanner = loaded.default}
-      <WhisperBanner />
-    {/await}
-  {/if}
-  {#if compact}
-
+{#if compact}
+  <section class="voice compact" aria-label={call === null ? "Salon vocal en cours" : "Appel en cours"} data-testid="call-controls">
+    {#if whispering}
+      {#await loadWhisper() then loaded}
+        {@const WhisperBanner = loaded.default}
+        <WhisperBanner />
+      {/await}
+    {/if}
     <div class="controls">
       <button
         type="button"
@@ -299,9 +362,35 @@
           <span class="sr-only">Voix prioritaire</span>
         </button>
       {/if}
-      {@render shareButton(false)}
-      {@render cameraButton(false)}
-      {@render soundButton(false)}
+      {@render shareButton()}
+      <button
+        type="button"
+        class="icon-button"
+        class:tonal={!$app.cameraOn}
+        class:live={$app.cameraOn}
+        title={$app.cameraOn ? "Couper la caméra" : (streamBlocker ?? "Activer la caméra")}
+        data-testid="camera-toggle"
+        aria-pressed={$app.cameraOn}
+        disabled={!connected || ((!allowed || !videoReady) && !$app.cameraOn) || switching}
+        onclick={() => void toggleCamera()}
+      >
+        <Icon name="camera" size={18} />
+        <span class="sr-only">{$app.cameraOn ? "Couper la caméra" : "Activer la caméra"}</span>
+      </button>
+      <button
+        type="button"
+        class="icon-button"
+        class:tonal={!soundsOpen}
+        class:live={soundsOpen}
+        title="Soundboard"
+        data-testid="soundboard-toggle"
+        aria-expanded={soundsOpen}
+        disabled={!connected}
+        onclick={() => (soundsOpen = !soundsOpen)}
+      >
+        <Icon name="music" size={18} />
+        <span class="sr-only">{soundsOpen ? "Fermer le soundboard" : "Soundboard"}</span>
+      </button>
       <button
         type="button"
         class="icon-button tonal"
@@ -327,424 +416,421 @@
       </button>
     </div>
     {#if soundsOpen && connected}
-      {@render sounds()}
+      {#await loadSounds() then loaded}
+        {@const Soundboard = loaded.default}
+        <Soundboard guildId={$app.voice.guildId} />
+      {/await}
     {/if}
-  {:else}
-    <div class="summary">
-      <span class="beacon {status.tone}" aria-hidden="true">
-        <Icon name="signal" size={16} />
-      </span>
-      <button
-        type="button"
-        class="where"
-        title="Ouvrir la scène"
-        data-testid="voice-place"
-        disabled={!connected}
-        onclick={openStage}
-      >
-        <span class="state {status.tone}" data-testid="voice-status">{status.label}</span>
-        <span class="place">
-          {place.channel ?? (call === null ? "Salon vocal" : "Appel")}{place.guild ? ` / ${place.guild}` : ""}
-        </span>
-      </button>
-      {#if mayPrioritize}
+  </section>
+{:else}
+  <section
+    class="voice"
+    aria-label={call === null ? "Salon vocal en cours" : "Appel en cours"}
+    data-testid="voice-dock"
+    data-status={status.tone}
+    bind:this={dock}
+  >
+    <div class="head">
+      <div class="where">
         <button
           type="button"
-          class="icon-button"
-          class:priority={prioritized}
-          aria-pressed={prioritized}
-          title={prioritized ? "Couper la voix prioritaire" : "Voix prioritaire : baisser les autres quand vous parlez"}
-          data-testid="dock-priority"
-          disabled={!connected}
-          onclick={() => void togglePrioritySpeaking()}
+          class="status {signal.tone}"
+          data-testid="voice-connection-toggle"
+          data-bars={signal.bars}
+          aria-haspopup="dialog"
+          aria-expanded={active === "connection"}
+          aria-controls={popoverId("connection")}
+          aria-label={connectionLabel}
+          title="Détails de la connexion vocale"
+          bind:this={connectionTrigger}
+          onclick={() => toggle("connection")}
         >
-          <Icon name="megaphone" size={18} />
-          <span class="sr-only">Voix prioritaire</span>
+          {@render bars()}
+          <span class="state" data-testid="voice-status">{status.label}</span>
         </button>
-      {/if}
-      <button
-        type="button"
-        class="icon-button details {quality?.level ?? 'unknown'}"
-        aria-expanded={panelOpen && connected}
-        aria-controls="voice-panel"
-        aria-label={detailsLabel}
-        title="Isolation vocale et détails de la connexion"
-        data-testid="voice-details-toggle"
-        disabled={!connected}
-        bind:this={panelToggle}
-        onclick={() => (panelOpen = !panelOpen)}
-      >
-        <Icon name="waveform" size={18} />
-      </button>
-      <button
-        type="button"
-        class="icon-button danger hangup"
-        title={call === null ? "Quitter le salon vocal" : "Quitter l'appel"}
-        data-testid="voice-hangup"
-        onclick={disconnectVoice}
-      >
-        <Icon name="phone-off" size={18} />
-        <span class="sr-only">{call === null ? "Quitter le salon vocal" : "Quitter l'appel"}</span>
-      </button>
-    </div>
-
-    {#if connected && transport === "relay"}
-      <p class="note relay" title={RELAY_HINT} data-testid="voice-relay">
-        <Icon name="server" size={14} />
-        <span>Relais serveur</span>
-      </p>
-    {/if}
-    {#if replayHolders > 0}
-      <button
-        type="button"
-        class="note replay"
-        title="Au moins un participant garde les 30 dernières secondes de la voix de ceux qui l'ont accepté, sur son appareil"
-        data-testid="replay-badge"
-        data-holders={replayHolders}
-        onclick={() => (replayOpen = true)}
-      >
-        <Icon name="replay" size={14} />
-        <span>Replay actif</span>
-      </button>
-    {/if}
-    {#if watching}
-      <button
-        type="button"
-        class="note replay"
-        title="Une vidéo YouTube est regardée ensemble dans ce salon"
-        data-testid="watch-badge"
-        onclick={openWatch}
-      >
-        <Icon name="play" size={14} />
-        <span>Watch Together en cours</span>
-      </button>
-    {/if}
-    {#if connected && !$app.voice.microphone}
-      <p class="hint">Aucun microphone disponible : écoute seule.</p>
-    {/if}
-    {#if $app.voice.serverMuted}
-      <p class="note alert" data-testid="self-server-mute">Rendu muet par un modérateur</p>
-    {/if}
-    {#if $app.voice.serverDeafened}
-      <p class="note alert" data-testid="self-server-deaf">Mis en sourdine par un modérateur</p>
-    {/if}
-    {#if connected && input.pushToTalk && $app.voice.microphone}
-      <div class="ptt" class:held={pttHeld && !pttBlocked} data-testid="ptt-indicator" data-held={pttHeld}>
-        <span class="ptt-dot" aria-hidden="true"></span>
-        <span>
-          {#if pttBlocked}
-            Appuyer pour parler : micro coupé
-          {:else if pttHeld}
-            Micro ouvert : vous pouvez parler
-          {:else}
-            Appuyez sur {pttKey} pour parler
-          {/if}
-        </span>
-      </div>
-    {/if}
-    {#if connected && input.gate && $app.voice.microphone}
-      <div
-        class="ptt"
-        class:held={sending && !pttBlocked}
-        data-testid="vad-indicator"
-        data-sending={sending}
-        title="Détection de la voix : le micro n'émet que lorsque vous parlez"
-      >
-        <span class="ptt-dot" aria-hidden="true"></span>
-        <span>
-          {#if pttBlocked}
-            Détection de la voix : micro coupé
-          {:else if sending}
-            Voix détectée : émission en cours
-          {:else}
-            Détection de la voix : en attente
-          {/if}
-        </span>
-      </div>
-    {/if}
-
-    <div class="pills" role="group" aria-label="Actions de l'appel" data-testid="voice-pills">
-      {@render cameraButton(true)}
-      {@render shareButton(true)}
-      <button
-        type="button"
-        class="pill"
-        class:live={staged}
-        aria-pressed={staged}
-        title={staged ? "Replier la scène" : "Ouvrir la scène"}
-        data-testid="stage-toggle"
-        disabled={!connected}
-        onclick={openStage}
-      >
-        <Icon name="layout" size={18} />
-        <span class="sr-only">{staged ? "Replier la scène" : "Ouvrir la scène"}</span>
-      </button>
-      {@render soundButton(true)}
-      <button
-        type="button"
-        class="pill"
-        class:live={replayOpen}
-        aria-pressed={replayOpen}
-        title="Replay vocal des 30 dernières secondes"
-        data-testid="replay-toggle"
-        disabled={!connected}
-        onclick={() => (replayOpen = !replayOpen)}
-      >
-        <Icon name="replay" size={18} />
-        <span class="sr-only">Replay vocal</span>
-      </button>
-      <button
-        type="button"
-        class="pill"
-        class:live={$watchPanelOpen}
-        aria-pressed={$watchPanelOpen}
-        title="Watch Together : regarder YouTube ensemble"
-        data-testid="watch-toggle"
-        disabled={!connected}
-        onclick={toggleWatch}
-      >
-        <Icon name="play" size={18} />
-        <span class="sr-only">Watch Together</span>
-      </button>
-      <button
-        type="button"
-        class="pill"
-        title="Tableau blanc collaboratif du salon"
-        data-testid="dock-whiteboard"
-        disabled={!connected}
-        onclick={openBoard}
-      >
-        <Icon name="pencil" size={18} />
-        <span class="sr-only">Tableau blanc</span>
-      </button>
-    </div>
-    {#if $watchPanelOpen}
-      {#await loadWatch() then loaded}
-        {@const WatchTogether = loaded.default}
-        <WatchTogether />
-      {/await}
-    {/if}
-    {#if replayOpen && connected && $app.voice.channelId !== null}
-      {#await loadReplay() then loaded}
-        {@const ReplayPanel = loaded.default}
-        <ReplayPanel channelId={$app.voice.channelId} onclose={() => (replayOpen = false)} />
-      {/await}
-    {/if}
-
-    {#if soundsOpen && connected}
-      {@render sounds()}
-    {/if}
-
-    {#if $app.screenSharing || $app.cameraOn}
-      <div class="previews">
-        {#if $app.screenSharing}
-          <figure class="preview">
-            <span class="frame">
-              <video bind:this={screenVideo} data-testid="local-screen" autoplay muted playsinline></video>
-              <span class="ui-badge live">EN DIRECT</span>
-            </span>
-            <figcaption data-testid="local-screen-audio" data-audio={$app.screenAudio}>
-              Votre écran{$app.screenAudio ? " · avec le son" : ""}
-            </figcaption>
-          </figure>
-        {/if}
-        {#if $app.cameraOn}
-          <figure class="preview">
-            <span class="frame">
-              <video bind:this={cameraVideo} data-testid="local-camera" autoplay muted playsinline></video>
-            </span>
-            <figcaption>Votre caméra</figcaption>
-          </figure>
+        {#if whispering}
+          {#await loadWhisper() then loaded}
+            {@const WhisperBanner = loaded.default}
+            <WhisperBanner />
+          {/await}
+        {:else}
+          <button
+            type="button"
+            class="place"
+            title={placeText}
+            data-testid="voice-place"
+            disabled={!connected}
+            onclick={showCall}
+          >
+            {placeText}
+          </button>
         {/if}
       </div>
-    {/if}
-
-    {#if roster && connected && $app.voice.channelId !== null}
-      <div class="roster">
-        <p class="ui-label">Dans le salon</p>
-        <VoiceParticipants channelId={$app.voice.channelId} />
+      <div class="tools">
+        <button
+          type="button"
+          class="square"
+          class:open={active === "audio"}
+          data-testid="voice-audio-toggle"
+          data-lit={audioLit}
+          aria-haspopup="dialog"
+          aria-expanded={active === "audio"}
+          aria-controls={popoverId("audio")}
+          title="Options audio et suppression du bruit"
+          disabled={!connected}
+          bind:this={audioTrigger}
+          onclick={() => toggle("audio")}
+        >
+          <Icon name="waveform" size={18} />
+          {#if audioAlert}
+            <span class="badge alert" aria-hidden="true"></span>
+          {:else if audioLit}
+            <span class="badge" aria-hidden="true"></span>
+          {/if}
+          <span class="sr-only">Options audio{audioAlert ? " : attention requise" : ""}</span>
+        </button>
+        <button
+          type="button"
+          class="square hangup"
+          title="Se déconnecter"
+          data-testid="voice-hangup"
+          onclick={hangup}
+        >
+          <Icon name="phone-off" size={18} />
+          <span class="sr-only">Se déconnecter</span>
+        </button>
       </div>
-    {/if}
+    </div>
 
-    <div
-      class="panel"
-      id="voice-panel"
-      hidden={!panelOpen || !connected}
-      use:dismissable={{ active: panelOpen && connected, onclose: closePanel, anchors: () => [panelToggle] }}
+    <div class="grid" role="group" aria-label="Actions de l'appel" data-testid="voice-pills">
+      <button
+        type="button"
+        class="tile"
+        class:on={$app.cameraOn}
+        title={$app.cameraOn ? "Couper la caméra" : (streamBlocker ?? "Activer la caméra")}
+        data-testid="camera-toggle"
+        aria-pressed={$app.cameraOn}
+        disabled={!connected || ((!allowed || !videoReady) && !$app.cameraOn) || switching}
+        onclick={() => void toggleCamera()}
+      >
+        <Icon name="camera" size={18} />
+        <span class="sr-only">{$app.cameraOn ? "Couper la caméra" : "Activer la caméra"}</span>
+      </button>
+      <button
+        type="button"
+        class="tile"
+        class:on={$app.screenSharing}
+        class:open={active === "screen"}
+        title={shareTitle}
+        data-testid={$app.screenSharing ? "share-menu-toggle" : "share-start"}
+        aria-haspopup="dialog"
+        aria-expanded={broadcasting ? active === "screen" : $screenPicker !== null}
+        aria-controls={broadcasting ? popoverId("screen") : undefined}
+        disabled={!connected || (!broadcasting && (!allowed || !videoReady || $screenPicker !== null))}
+        bind:this={screenTrigger}
+        onclick={pressScreen}
+      >
+        <Icon name="screen-share" size={18} />
+        <span class="sr-only">{$app.screenSharing ? "Options du partage d'écran" : "Partager l'écran"}</span>
+      </button>
+      <button
+        type="button"
+        class="tile"
+        class:open={active === "activities"}
+        title="Activités : Watch Together, tableau blanc, replay"
+        data-testid="voice-activities-toggle"
+        data-lit={activitiesLit}
+        aria-haspopup="dialog"
+        aria-expanded={active === "activities"}
+        aria-controls={popoverId("activities")}
+        disabled={!connected}
+        bind:this={activitiesTrigger}
+        onclick={() => toggle("activities")}
+      >
+        {@render glyph([
+          "M12 2.5c2.9 2.1 4.4 5.2 4.4 8.8V15H7.6v-3.7c0-3.6 1.5-6.7 4.4-8.8z",
+          "M12 7.6a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2z",
+          "M7.6 12.2 5 14.6v3.2l2.6-1.6",
+          "M16.4 12.2l2.6 2.4v3.2l-2.6-1.6",
+          "M10.2 18c.3 1.5.9 2.6 1.8 3.4.9-.8 1.5-1.9 1.8-3.4",
+        ])}
+        {#if activitiesLit}
+          <span class="badge" aria-hidden="true"></span>
+        {/if}
+        <span class="sr-only">Activités</span>
+      </button>
+      <button
+        type="button"
+        class="tile"
+        class:open={active === "soundboard"}
+        title="Soundboard"
+        data-testid="soundboard-toggle"
+        aria-haspopup="dialog"
+        aria-expanded={active === "soundboard"}
+        aria-controls={popoverId("soundboard")}
+        disabled={!connected}
+        bind:this={soundboardTrigger}
+        onclick={() => toggle("soundboard")}
+      >
+        {@render glyph([
+          "M3.5 9.5h3l4-3.5v12l-4-3.5h-3z",
+          "M14.5 9.6a3.4 3.4 0 0 1 0 4.8",
+          "M18.4 3.2l.7 1.7 1.7.7-1.7.7-.7 1.7-.7-1.7-1.7-.7 1.7-.7z",
+          "M18 12.5l.5 1.2 1.2.5-1.2.5-.5 1.2-.5-1.2-1.2-.5 1.2-.5z",
+          "M15.2 19.2h.01",
+        ])}
+        <span class="sr-only">Soundboard</span>
+      </button>
+    </div>
+  </section>
+
+  {#if shown !== null}
+    <VoicePopover
+      kind={shown}
+      id={popoverId(shown)}
+      title={titleOf(shown)}
+      anchor={() => dock}
+      trigger={() => triggerOf(shown)}
+      onclose={close}
     >
-      {#if panelOpen && connected}
+      {#if shown === "connection"}
         {#await loadDetails() then loaded}
           {@const VoiceDetails = loaded.default}
-          <VoiceDetails {onvoicesettings} />
+          <VoiceDetails {history} {status} place={placeText} {rosterId} />
         {/await}
+      {:else if shown === "audio"}
+        {#await loadAudio() then loaded}
+          {@const VoiceAudioMenu = loaded.default}
+          <VoiceAudioMenu
+            channelId={voiceChannelId}
+            {mayPrioritize}
+            {prioritized}
+            onvoicesettings={() => {
+              active = "none";
+              onvoicesettings?.();
+            }}
+          />
+        {/await}
+      {:else if shown === "screen"}
+        {#await loadShare() then loaded}
+          {@const VoiceShareMenu = loaded.default}
+          <VoiceShareMenu blocker={streamBlocker} onlaunch={() => (active = "none")} />
+        {/await}
+      {:else if shown === "activities" && voiceChannelId !== null}
+        {#await loadActivities() then loaded}
+          {@const VoiceActivities = loaded.default}
+          <VoiceActivities
+            channelId={voiceChannelId}
+            guildId={call === null ? $app.voice.guildId : null}
+            boardTitle={place.channel ?? "Tableau blanc"}
+            {staged}
+            {replayHolders}
+            {watching}
+            onlaunch={() => (active = "none")}
+          />
+        {/await}
+      {:else if shown === "soundboard"}
+        <div class="sounds">
+          {#await loadSounds() then loaded}
+            {@const Soundboard = loaded.default}
+            <Soundboard guildId={$app.voice.guildId} />
+          {/await}
+        </div>
       {/if}
-    </div>
+    </VoicePopover>
   {/if}
-</section>
+
+  {#if $watchPanelOpen}
+    {#await loadWatch() then loaded}
+      {@const WatchTogether = loaded.default}
+      <WatchTogether />
+    {/await}
+  {/if}
+{/if}
 
 <style>
   .voice {
     display: flex;
+    flex: none;
     flex-direction: column;
     gap: 8px;
+    box-sizing: content-box;
     min-width: 0;
-    padding: 10px;
+    height: 76px;
+    padding: 8px 10px;
+    overflow: hidden;
   }
   .voice.compact {
+    height: auto;
     padding: 0;
+    overflow: visible;
   }
-  .summary {
+  .head {
     display: flex;
     align-items: center;
     gap: 8px;
+    height: 36px;
     min-width: 0;
-  }
-  .beacon {
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 30px;
-    height: 30px;
-    border-radius: var(--radius-md);
-    background-color: var(--bg-success-soft);
-    color: var(--text-success);
-  }
-  .beacon.ok {
-    animation: beacon 2.4s var(--ease) infinite;
-  }
-  .beacon.pending {
-    background-color: var(--bg-warning-soft);
-    color: var(--text-warning);
-  }
-  .beacon.bad {
-    background-color: var(--bg-danger-soft);
-    color: var(--text-danger);
   }
   .where {
     display: flex;
     flex: 1;
     flex-direction: column;
+    justify-content: center;
     min-width: 0;
-    padding: 2px 4px;
+  }
+  .status,
+  .place {
+    display: flex;
+    align-items: center;
+    align-self: flex-start;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
     border: 0;
-    border-radius: var(--radius-sm);
     background-color: transparent;
     text-align: left;
     cursor: pointer;
-    transition: background-color var(--transition);
   }
-  .where:hover:not(:disabled) {
-    background-color: var(--bg-hover);
+  .status {
+    gap: 6px;
+    height: 20px;
+    color: var(--rcord-text-success);
   }
-  .where:disabled {
-    cursor: default;
+  .status.pending {
+    color: var(--rcord-text-warning);
   }
-  .state,
-  .place {
+  .status.bad {
+    color: var(--rcord-text-danger);
+  }
+  .status:hover .state,
+  .status[aria-expanded="true"] .state {
+    text-decoration: underline;
+  }
+  .state {
     overflow: hidden;
+    font-size: var(--rcord-font-size-md);
+    font-weight: 700;
+    line-height: 20px;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .state {
-    color: var(--text-success);
-    font-size: 0.8125rem;
-    font-weight: 700;
-    line-height: 1.3;
+  .bars {
+    display: block;
+    flex: none;
   }
-  .state.pending {
-    color: var(--text-warning);
+  .bars rect {
+    fill: currentColor;
+    opacity: 0.28;
+    transition: opacity var(--rcord-transition);
   }
-  .state.bad {
-    color: var(--text-danger);
+  .bars rect.lit {
+    opacity: 1;
   }
   .place {
-    color: var(--text-faint);
-    font-size: 0.6875rem;
-    line-height: 1.35;
+    display: block;
+    height: 16px;
+    overflow: hidden;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-sm);
+    line-height: 16px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .details,
-  .hangup {
-    flex: none;
-    width: 30px;
-    height: 30px;
+  .place:hover:not(:disabled) {
+    color: var(--rcord-text-strong);
+    text-decoration: underline;
   }
-  .details.good {
-    color: var(--text-success);
+  .place:disabled {
+    cursor: default;
   }
-  .details.fair {
-    color: var(--text-warning);
+  .tools {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 4px;
   }
-  .details.poor {
-    color: var(--text-danger);
-  }
-  .note {
+  .square,
+  .tile {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 6px;
-    margin: 0;
-    padding: 4px 8px;
-    border-radius: var(--radius-sm);
-    font-size: 0.75rem;
-    font-weight: 600;
-  }
-  .note.relay {
-    background-color: var(--bg-warning-soft);
-    color: var(--text-warning);
-  }
-  .note.replay {
+    justify-content: center;
+    box-sizing: border-box;
+    min-width: 0;
+    height: 32px;
+    padding: 0;
     border: 0;
-    background-color: var(--bg-danger-soft);
-    color: var(--text-strong);
+    border-radius: var(--rcord-radius-sm);
     cursor: pointer;
+    transition:
+      background-color var(--rcord-transition),
+      color var(--rcord-transition);
   }
-  .note.alert {
-    background-color: var(--bg-danger-soft);
-    color: var(--text-strong);
+  .square {
+    width: 32px;
+    background-color: transparent;
+    color: var(--rcord-text-muted);
   }
-  .icon-button.server-cut {
-    background-color: var(--bg-danger-soft);
-    color: var(--danger);
+  .square:hover:not(:disabled),
+  .square.open {
+    background-color: var(--rcord-state-hover);
+    color: var(--rcord-text-strong);
   }
-  .icon-button.priority {
-    background-color: var(--accent);
-    color: var(--text-on-accent);
+  .square.hangup:hover:not(:disabled) {
+    background-color: var(--rcord-bg-danger-tint);
+    color: var(--rcord-text-danger);
   }
-  .hint {
-    margin: 0;
-    color: var(--text-faint);
-    font-size: 0.75rem;
-  }
-  .ptt {
-    display: flex;
-    align-items: center;
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 6px;
-    padding: 4px 8px;
-    border: 1px solid var(--border-muted);
-    border-radius: var(--radius-sm);
-    color: var(--text-muted);
-    font-size: 0.75rem;
-    transition:
-      border-color var(--transition),
-      color var(--transition);
   }
-  .ptt.held {
-    border-color: var(--emerald);
-    color: var(--text-strong);
+  .tile {
+    width: 100%;
+    background-color: var(--rcord-state-hover);
+    color: var(--rcord-text-normal);
   }
-  .ptt-dot {
-    flex: none;
-    width: 0.5rem;
-    height: 0.5rem;
+  .tile:hover:not(:disabled),
+  .tile.open {
+    background-color: var(--rcord-state-active);
+    color: var(--rcord-text-strong);
+  }
+  .tile.on,
+  .tile.on:hover:not(:disabled) {
+    background-color: var(--rcord-success);
+    color: var(--rcord-text-on-accent);
+  }
+  .square:disabled,
+  .tile:disabled {
+    opacity: var(--rcord-state-disabled-opacity);
+    cursor: default;
+  }
+  .square:focus-visible,
+  .tile:focus-visible,
+  .status:focus-visible,
+  .place:focus-visible {
+    outline: 2px solid var(--rcord-focus-ring);
+    outline-offset: 1px;
+  }
+  .badge {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
-    background-color: var(--status-offline);
-    transition:
-      background-color var(--transition),
-      box-shadow var(--transition);
+    background-color: var(--rcord-status-online);
+    box-shadow: 0 0 0 2px var(--rcord-surface-raised);
+    pointer-events: none;
   }
-  .ptt.held .ptt-dot {
-    background-color: var(--emerald);
-    box-shadow: 0 0 0 3px var(--glow-emerald);
+  .badge.alert {
+    background-color: var(--rcord-status-dnd);
+  }
+  .sounds :global(.soundboard) {
+    padding-top: 0;
+    border-top: 0;
   }
   .controls {
     display: flex;
@@ -755,112 +841,38 @@
     flex: 1;
     height: 2.125rem;
   }
-  .pills {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 6px;
+  .icon-button.server-cut {
+    background-color: var(--bg-danger-soft);
+    color: var(--danger);
   }
-  .pill {
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    height: 2.125rem;
-    padding: 0;
-    border: 1px solid transparent;
-    border-radius: var(--radius-pill);
-    background-color: var(--bg-hover);
-    color: var(--text-normal);
-    cursor: pointer;
-    transition:
-      background-color var(--transition),
-      border-color var(--transition),
-      color var(--transition);
-  }
-  .pill:hover:not(:disabled) {
-    background-color: var(--bg-selected);
-    color: var(--text-strong);
-  }
-  .pill.live {
-    border-color: var(--emerald);
-    background-color: var(--bg-success-soft);
-    color: var(--text-success);
-  }
-  .pill:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  .previews {
-    display: flex;
-    gap: 6px;
-  }
-  .preview {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-    margin: 0;
-  }
-  .frame {
-    position: relative;
-    display: block;
-    overflow: hidden;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background-color: var(--media-bg);
-    aspect-ratio: 16 / 9;
-  }
-  .frame video {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-  }
-  .frame .ui-badge {
-    position: absolute;
-    top: 4px;
-    left: 4px;
-  }
-  figcaption {
-    color: var(--text-faint);
-    font-size: 0.6875rem;
-  }
-  .roster {
-    max-height: 9rem;
-    overflow-y: auto;
-  }
-  .roster :global(.participants) {
-    padding-left: 0;
-  }
-  .panel {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding-top: 8px;
-    border-top: 1px solid var(--border-subtle);
-    font-size: 0.75rem;
-  }
-  .panel[hidden] {
-    display: none;
-  }
-  @keyframes beacon {
-    0% {
-      box-shadow: 0 0 0 0 var(--glow-emerald);
-    }
-    70%,
-    100% {
-      box-shadow: 0 0 0 6px transparent;
-    }
+  .icon-button.priority {
+    background-color: var(--accent);
+    color: var(--text-on-accent);
   }
   @media (max-width: 767px) {
-    .pill,
-    .details,
-    .hangup {
+    .voice {
+      height: 96px;
+    }
+    .head {
       height: 44px;
     }
-    .details,
-    .hangup {
+    .status,
+    .place {
+      min-width: 0;
+      min-height: 0;
+    }
+    .status {
+      height: 22px;
+    }
+    .place {
+      height: 22px;
+      line-height: 22px;
+    }
+    .square,
+    .tile {
+      height: 44px;
+    }
+    .square {
       width: 44px;
     }
   }

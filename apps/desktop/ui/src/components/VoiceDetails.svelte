@@ -1,13 +1,15 @@
 <script lang="ts">
-  import { app, broadcastStats, changeShareProfile, nativeCaptureStats, voiceInput } from "../lib/store";
-  import type { NativeShareStats } from "../lib/desktopCapture";
-  import { relayedBroadcast } from "../lib/voiceDock";
-  import { SHARE_PROFILES, profileCeilingKbps, profileFrameRate } from "../lib/webrtc";
-  import type { LayerStats, PeerStatus, QualityLevel, ShareProfile, VoiceTransport } from "../lib/webrtc";
-  import RcordSelect from "./RcordSelect.svelte";
+  import type { Id } from "../lib/api";
+  import { app } from "../lib/store";
+  import { nearestPoint, pingSummary, sparkline } from "../lib/voicePopover";
+  import type { VoiceStatus } from "../lib/voicePopover";
+  import type { PeerStatus, QualityLevel, VoiceTransport } from "../lib/webrtc";
+  import Icon from "./Icon.svelte";
+  import VoiceParticipants from "./VoiceParticipants.svelte";
 
-  type Props = { onvoicesettings?: () => void };
+  type Props = { history: number[]; status: VoiceStatus; place: string; rosterId: Id | null };
 
+  const GRAPH_HEIGHT = 56;
   const LINK_LABELS: Record<PeerStatus, string> = {
     connecting: "connexion…",
     connected: "connecté",
@@ -23,32 +25,24 @@
     direct: "liaison directe",
     relay: "relais du serveur",
   };
-  const PROFILE_LABELS = {
-    isolation: "isolement de la voix",
-    studio: "studio",
-    custom: "personnalisé",
-  } as const;
-  const SINGLE_LAYER_HINT =
-    "Votre vidéo passe par le serveur : une seule qualité est envoyée (720p au plus pour l'écran, 15 i/s).";
+  const RELAY_HINT = "La connexion directe a échoué : le son passe par le serveur";
 
-  let { onvoicesettings }: Props = $props();
+  let { history, status, place, rosterId }: Props = $props();
 
-  let layers = $state<LayerStats[]>([]);
-  let capture = $state<NativeShareStats | null>(null);
+  let graphWidth = $state(256);
+  let hovered = $state<number | null>(null);
 
   const transport = $derived($app.voice.transport);
-  const allowed = $derived($app.voice.canStream);
-  const videoReady = $derived($app.voice.videoReady);
-  const singleLayer = $derived(relayedBroadcast($app.voice));
   const relayedCount = $derived($app.voice.relayPeers.length);
-  const sampling = $derived($app.screenSharing && videoReady);
   const quality = $derived($app.voice.quality);
-  const input = $derived(voiceInput($app));
+  const summary = $derived(pingSummary(history));
+  const chart = $derived(sparkline(history, graphWidth, GRAPH_HEIGHT));
+  const marked = $derived(
+    chart.points.length === 0 ? null : (chart.points[hovered ?? chart.points.length - 1] ?? null),
+  );
+  const shownPing = $derived(hovered === null ? summary.last : (history[hovered] ?? null));
   const modeLabel = $derived(
     $app.voice.mode === "sfu" ? "relais SFU chiffré (DTLS-SRTP)" : "pair-à-pair",
-  );
-  const inputLabel = $derived(
-    `${PROFILE_LABELS[input.profile]} · ${input.pushToTalk ? "appuyer pour parler" : input.gate ? "détection de la voix" : "micro ouvert"}`,
   );
 
   function formatMs(value: number | null): string {
@@ -59,215 +53,276 @@
     return value === null ? "—" : `${value.toFixed(1)} %`;
   }
 
-  function profileLabel(profile: ShareProfile): string {
-    const height = profile.slice(0, profile.indexOf("p"));
-    const mbps = profileCeilingKbps(profile) / 1000;
-    return `${height}p · ${profileFrameRate(profile)} i/s (jusqu'à ${mbps.toLocaleString("fr-FR")} Mbit/s)`;
+  function track(event: PointerEvent): void {
+    const box = (event.currentTarget as SVGSVGElement).getBoundingClientRect();
+    hovered = box.width === 0 ? null : nearestPoint(chart.points, ((event.clientX - box.left) / box.width) * graphWidth);
   }
-
-  function captureLabel(profile: ShareProfile): string {
-    return `Capture en ${profile.slice(0, profile.indexOf("p"))}p · ${profileFrameRate(profile)} i/s`;
-  }
-
-  function pickProfile(value: ShareProfile): void {
-    void changeShareProfile(SHARE_PROFILES.includes(value) ? value : "720p30");
-  }
-
-  function describeLayer(layer: LayerStats): string {
-    const size = layer.width !== null && layer.height !== null ? `${layer.width}×${layer.height}` : "—";
-    const fps = layer.fps === null ? "—" : `${Math.round(layer.fps)} i/s`;
-    const kbps = layer.kbps === null ? "—" : `${layer.kbps} kbit/s`;
-    return `${layer.rid ?? "flux unique"} : ${size} · ${fps} · ${kbps}`;
-  }
-
-  function describeCapture(stats: NativeShareStats): string {
-    const native = stats.native;
-    const page = `copie ${stats.page.decode.mean_ms.toFixed(2)} ms`;
-    if (native === null) {
-      return `${Math.round(stats.page.receivedFps)} i/s reçues · ${page}`;
-    }
-    const ms = (value: number): string => `${value.toFixed(2)} ms`;
-    return [
-      `${native.backend.toUpperCase()} ${native.width}×${native.height}`,
-      `${Math.round(stats.page.receivedFps)} i/s`,
-      `acquisition ${ms(native.acquire.mean_ms)}`,
-      `conversion ${ms(native.convert.mean_ms)}`,
-      `envoi ${ms(native.send.mean_ms)}`,
-      page,
-    ].join(" · ");
-  }
-
-  $effect(() => {
-    if (!sampling) {
-      layers = [];
-      capture = null;
-      return;
-    }
-    const timer = setInterval(() => {
-      void broadcastStats("screen").then((value) => (layers = value));
-      void nativeCaptureStats().then((value) => (capture = value));
-    }, 1000);
-    return () => clearInterval(timer);
-  });
 </script>
 
-<p class="row">
-  <span class="key">Transport</span>
-  <span class="value" data-testid="voice-mode">
-    {modeLabel}{$app.voice.mode === "sfu" && $app.voice.link ? ` · ${LINK_LABELS[$app.voice.link]}` : ""}
-  </span>
-</p>
-<p class="row">
-  <span class="key">Acheminement</span>
-  <span class="value" data-testid="voice-transport" data-transport={transport}>
-    {ROUTE_LABELS[transport]}{relayedCount > 0 && transport !== "relay"
-      ? ` · ${relayedCount} participant${relayedCount > 1 ? "s" : ""} entendu${relayedCount > 1 ? "s" : ""} par le serveur`
-      : ""}
-  </span>
-</p>
-<div class="quality" data-testid="voice-quality" data-level={quality?.level ?? "unknown"}>
-  <span class="ui-pip {quality?.level ?? 'unknown'}" aria-hidden="true"></span>
-  {#if quality}
-    <span>Réseau {QUALITY_LABELS[quality.level]}</span>
-    <span class="metrics">
-      ping {formatMs(quality.rttMs)} · perte {formatPercent(quality.lossPercent)} · gigue {formatMs(quality.jitterMs)}
-    </span>
-  {:else}
-    <span class="metrics">Mesure du réseau…</span>
-  {/if}
-</div>
-<button type="button" class="link-button" data-testid="open-voice-settings" onclick={() => onvoicesettings?.()}>
-  Profil d'entrée : {inputLabel}
-</button>
-<div class="share" data-testid="share-panel">
-  {#if !allowed}
-    <p class="hint" data-testid="share-forbidden">
-      Vous n'avez pas la permission de diffuser de la vidéo dans ce salon.
-    </p>
-  {:else if !videoReady}
-    <p class="hint">La vidéo n'est pas disponible sur cette connexion pour l'instant.</p>
-  {:else if singleLayer}
-    <p class="hint" data-testid="share-single-layer">{SINGLE_LAYER_HINT}</p>
-  {/if}
-  <label class="profile">
-    Qualité d'envoi
-    <RcordSelect
-      testid="share-profile"
-      value={$app.shareProfile}
-      options={SHARE_PROFILES.map((profile) => ({
-        value: profile,
-        label: singleLayer ? captureLabel(profile) : profileLabel(profile),
-      }))}
-      onchange={pickProfile}
-    />
-  </label>
-  {#if capture !== null}
-    <p class="row">
-      <span class="key">Capture native</span>
-      <span
-        class="value"
-        data-testid="native-capture-stats"
-        data-backend={capture.native?.backend ?? ""}
-        data-fps={capture.page.receivedFps.toFixed(1)}
-        data-written={capture.page.written}
-        data-skipped={capture.page.skipped}
-        data-sent={capture.native?.sent ?? 0}
-        data-acquire-ms={capture.native?.acquire.mean_ms.toFixed(3) ?? ""}
-        data-convert-ms={capture.native?.convert.mean_ms.toFixed(3) ?? ""}
-        data-send-ms={capture.native?.send.mean_ms.toFixed(3) ?? ""}
-        data-copy-ms={capture.page.decode.mean_ms.toFixed(3)}
-        data-interval-ms={capture.native?.interval.mean_ms.toFixed(3) ?? ""}
-      >
-        {describeCapture(capture)}
-      </span>
-    </p>
-  {/if}
-  {#if layers.length > 0}
-    <ul class="layers" data-testid="share-layers">
-      {#each layers as layer (layer.rid ?? "unique")}
-        <li data-rid={layer.rid ?? ""} class:idle={!layer.active}>{describeLayer(layer)}</li>
-      {/each}
-    </ul>
-  {/if}
+<div class="summary">
+  <span class="state {status.tone}">{status.label}</span>
+  <span class="place" title={place}>{place}</span>
 </div>
 
+<figure class="graph" data-testid="voice-ping-graph" data-samples={history.length}>
+  <figcaption>
+    <span>Ping</span>
+    <strong data-testid="voice-ping-value">{formatMs(shownPing)}</strong>
+  </figcaption>
+  <div class="plot" bind:clientWidth={graphWidth}>
+    {#if history.length === 0}
+      <p class="empty">Mesure du réseau…</p>
+    {:else}
+      <svg
+        viewBox={`0 0 ${graphWidth} ${GRAPH_HEIGHT}`}
+        width={graphWidth}
+        height={GRAPH_HEIGHT}
+        role="img"
+        aria-label={`Ping des ${history.length} dernières mesures : moyen ${formatMs(summary.average)}, au plus ${formatMs(summary.peak)}`}
+        onpointermove={track}
+        onpointerleave={() => (hovered = null)}
+      >
+        <line class="rule" x1="0" x2={graphWidth} y1="2" y2="2" />
+        <line class="rule base" x1="0" x2={graphWidth} y1={GRAPH_HEIGHT - 0.5} y2={GRAPH_HEIGHT - 0.5} />
+        <path class="area" d={chart.area} />
+        <path class="line" d={chart.line} />
+        {#if marked !== null}
+          {#if hovered !== null}
+            <line class="cross" x1={marked.x} x2={marked.x} y1="0" y2={GRAPH_HEIGHT} />
+          {/if}
+          <circle class="mark" cx={marked.x} cy={marked.y} r="4" />
+        {/if}
+      </svg>
+      <span class="ceiling" aria-hidden="true">{chart.ceiling} ms</span>
+    {/if}
+  </div>
+</figure>
+
+<dl class="metrics">
+  <div>
+    <dt>Ping moyen</dt>
+    <dd data-testid="voice-ping-average">{formatMs(summary.average)}</dd>
+  </div>
+  <div>
+    <dt>Dernier ping</dt>
+    <dd>{formatMs(summary.last)}</dd>
+  </div>
+  <div>
+    <dt>Perte de paquets</dt>
+    <dd>{formatPercent(quality?.lossPercent ?? null)}</dd>
+  </div>
+  <div>
+    <dt>Gigue</dt>
+    <dd>{formatMs(quality?.jitterMs ?? null)}</dd>
+  </div>
+</dl>
+
+<p class="quality" data-testid="voice-quality" data-level={quality?.level ?? "unknown"}>
+  <span class="ui-pip {quality?.level ?? 'unknown'}" aria-hidden="true"></span>
+  <span>{quality ? `Réseau ${QUALITY_LABELS[quality.level]}` : "Mesure du réseau…"}</span>
+</p>
+
+<div class="rows">
+  <p class="row">
+    <span class="key">Transport</span>
+    <span class="value" data-testid="voice-mode">
+      {modeLabel}{$app.voice.mode === "sfu" && $app.voice.link ? ` · ${LINK_LABELS[$app.voice.link]}` : ""}
+    </span>
+  </p>
+  <p class="row">
+    <span class="key">Acheminement</span>
+    <span class="value" data-testid="voice-transport" data-transport={transport}>
+      {ROUTE_LABELS[transport]}{relayedCount > 0 && transport !== "relay"
+        ? ` · ${relayedCount} participant${relayedCount > 1 ? "s" : ""} entendu${relayedCount > 1 ? "s" : ""} par le serveur`
+        : ""}
+    </span>
+  </p>
+</div>
+
+{#if $app.voice.connected && transport === "relay"}
+  <p class="note" title={RELAY_HINT} data-testid="voice-relay">
+    <Icon name="server" size={14} />
+    <span>Relais serveur : {RELAY_HINT.toLowerCase()}</span>
+  </p>
+{/if}
+
+{#if rosterId !== null}
+  <div class="roster">
+    <p class="key">Dans le salon</p>
+    <VoiceParticipants channelId={rosterId} />
+  </div>
+{/if}
+
 <style>
-  .row {
+  .summary {
     display: flex;
     flex-direction: column;
     gap: 1px;
+    min-width: 0;
+  }
+  .state {
+    color: var(--rcord-text-success);
+    font-size: var(--rcord-font-size-md);
+    font-weight: 700;
+  }
+  .state.pending {
+    color: var(--rcord-text-warning);
+  }
+  .state.bad {
+    color: var(--rcord-text-danger);
+  }
+  .place {
+    overflow: hidden;
+    color: var(--rcord-text-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .graph {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 8px;
+    border: 1px solid var(--rcord-border-subtle);
+    border-radius: var(--rcord-radius-sm);
+    background-color: var(--rcord-surface-inset);
+  }
+  figcaption {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-xs);
+  }
+  figcaption strong {
+    color: var(--rcord-text-strong);
+    font-size: var(--rcord-font-size-md);
+    font-variant-numeric: tabular-nums;
+  }
+  .plot {
+    position: relative;
+    min-height: 56px;
+  }
+  .plot svg {
+    display: block;
+    overflow: visible;
+    touch-action: none;
+  }
+  .empty {
+    margin: 0;
+    padding-top: 18px;
+    color: var(--rcord-text-faint);
+    text-align: center;
+  }
+  .rule {
+    stroke: var(--rcord-border-muted);
+    stroke-width: 1;
+    stroke-dasharray: 2 3;
+  }
+  .rule.base {
+    stroke-dasharray: none;
+  }
+  .area {
+    fill: color-mix(in srgb, var(--rcord-text-accent) 16%, transparent);
+    stroke: none;
+  }
+  .line {
+    fill: none;
+    stroke: var(--rcord-text-accent);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .cross {
+    stroke: var(--rcord-text-faint);
+    stroke-width: 1;
+  }
+  .mark {
+    fill: var(--rcord-text-accent);
+    stroke: var(--rcord-surface-inset);
+    stroke-width: 2;
+  }
+  .ceiling {
+    position: absolute;
+    top: -2px;
+    left: 2px;
+    color: var(--rcord-text-faint);
+    font-size: var(--rcord-font-size-2xs);
+    pointer-events: none;
+  }
+  .metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 10px;
     margin: 0;
   }
-  .key {
-    color: var(--text-faint);
-    font-size: 0.6875rem;
+  .metrics div {
+    min-width: 0;
   }
-  .value {
-    color: var(--text-normal);
+  dt,
+  .key {
+    margin: 0;
+    color: var(--rcord-text-faint);
+    font-size: var(--rcord-font-size-xs);
+  }
+  dd {
+    margin: 0;
+    color: var(--rcord-text-normal);
+    font-variant-numeric: tabular-nums;
   }
   .quality {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 4px 6px;
-    color: var(--text-normal);
-  }
-  .metrics {
-    color: var(--text-faint);
-    font-size: 0.6875rem;
+    gap: 6px;
+    margin: 0;
+    color: var(--rcord-text-normal);
   }
   .ui-pip {
     width: 0.5rem;
     height: 0.5rem;
   }
   .ui-pip.good {
-    background-color: var(--status-online);
+    background-color: var(--rcord-status-online);
   }
   .ui-pip.fair {
-    background-color: var(--status-idle);
+    background-color: var(--rcord-status-idle);
   }
   .ui-pip.poor {
-    background-color: var(--status-dnd);
+    background-color: var(--rcord-status-dnd);
   }
-  .link-button {
-    align-self: flex-start;
-    padding: 0;
-    border: 0;
-    background-color: transparent;
-    color: var(--text-link);
-    font-size: 0.75rem;
-    text-align: left;
-    cursor: pointer;
-  }
-  .link-button:hover {
-    text-decoration: underline;
-  }
-  .hint {
-    margin: 0;
-    color: var(--text-faint);
-    font-size: 0.75rem;
-  }
-  .share {
+  .rows {
     display: flex;
     flex-direction: column;
     gap: 6px;
   }
-  .profile {
+  .row {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin: 0;
+  }
+  .value {
+    color: var(--rcord-text-normal);
+  }
+  .note {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 0;
+    padding: 6px 8px;
+    border-radius: var(--rcord-radius-sm);
+    background-color: var(--rcord-bg-warning-soft);
+    color: var(--rcord-text-warning);
+    font-weight: 600;
+  }
+  .roster {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    color: var(--text-muted);
-    font-weight: 600;
+    padding-top: 8px;
+    border-top: 1px solid var(--rcord-border-subtle);
   }
-  .layers {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    color: var(--text-faint);
-    font-family: var(--font-mono);
-    font-size: 0.625rem;
-  }
-  .layers .idle {
-    text-decoration: line-through;
+  .roster :global(.participants) {
+    padding-left: 0;
   }
 </style>

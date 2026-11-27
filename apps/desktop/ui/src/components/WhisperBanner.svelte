@@ -7,46 +7,51 @@
   const names = $derived(
     $app.whisper.targets.map((id) => $app.memberProfiles[id]?.nick ?? displayName(findUser($app, id), id)),
   );
+  const headline = $derived(whisperHeadline(names));
 </script>
 
-<div class="whisper-banner" role="status">
-  <button type="button" data-testid="whisper-banner" onclick={() => void setWhisper([])}>
-    <Icon name="radio" size={14} />
-    <span class="headline">{whisperHeadline(names)}</span>
-    <span class="back">— {WHISPER_BACK_LABEL}</span>
+<div class="whisper" role="status">
+  <button
+    type="button"
+    class="whisper-banner"
+    title={`${headline} — ${WHISPER_BACK_LABEL}`}
+    data-testid="whisper-banner"
+    onclick={() => void setWhisper([])}
+  >
+    <Icon name="radio" size={12} />
+    <span class="headline">{headline}</span>
+    <span class="sr-only">— {WHISPER_BACK_LABEL}</span>
   </button>
 </div>
 
 <style>
-  .whisper-banner {
+  .whisper {
     min-width: 0;
   }
-  button {
+  .whisper-banner {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 4px 6px;
+    gap: 4px;
     width: 100%;
-    padding: 6px 10px;
-    border: 1px solid var(--amber);
-    border-radius: var(--radius-sm);
-    background: linear-gradient(135deg, rgba(139, 92, 246, 0.28) 0%, rgba(245, 158, 11, 0.2) 100%);
-    color: var(--text-strong);
+    min-width: 0;
+    height: 16px;
+    padding: 0;
+    border: 0;
+    background-color: transparent;
+    color: var(--rcord-text-warning);
     font-size: 0.75rem;
     font-weight: 600;
+    line-height: 16px;
     text-align: left;
     cursor: pointer;
-    transition: border-color var(--transition);
   }
-  button:hover {
-    border-color: var(--brand-end);
+  .whisper-banner:hover .headline {
+    text-decoration: underline;
   }
   .headline {
     min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .back {
-    color: var(--text-muted);
-    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>
