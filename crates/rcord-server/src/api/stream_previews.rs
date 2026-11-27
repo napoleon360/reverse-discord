@@ -132,7 +132,7 @@ pub async fn show(
     require_channel_permission(&state, &channel, user.id, Permissions::CONNECT).await?;
     let streamer = UserId::from_u64(streamer_id);
     if !streams_in(&state, streamer, channel.id) {
-        state.previews.forget(streamer);
+        state.previews.forget_in(streamer, channel.id);
         return Err(AppError::NotFound);
     }
     let preview = state

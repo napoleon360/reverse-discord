@@ -95,8 +95,16 @@ impl StreamPreviews {
         Some(entry.clone())
     }
 
-    pub fn forget(&self, user_id: UserId) -> bool {
-        self.entries().remove(&user_id).is_some()
+    pub fn forget_in(&self, user_id: UserId, channel_id: ChannelId) -> bool {
+        let mut entries = self.entries();
+        if entries
+            .get(&user_id)
+            .is_some_and(|entry| entry.channel_id == channel_id)
+        {
+            entries.remove(&user_id);
+            return true;
+        }
+        false
     }
 
     pub fn sweep(&self, now: Instant, alive: impl Fn(UserId, ChannelId) -> bool) -> usize {
@@ -154,6 +162,11 @@ mod tests {
             "moving to another channel publishes at once"
         );
         assert!(previews.get(ALICE, LOBBY, start).is_none());
+        assert!(
+            !previews.forget_in(ALICE, LOBBY),
+            "a preview held for another channel stays"
+        );
+        assert_eq!(previews.len(), 1);
         assert!(previews
             .get(ALICE, ARENA, start + Duration::from_secs(4))
             .is_some());

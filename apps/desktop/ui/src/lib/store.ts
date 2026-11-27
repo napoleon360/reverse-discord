@@ -1652,6 +1652,8 @@ function resetVoice(): void {
   stopStream(screenCapture);
   stopStream(cameraCapture);
   releaseNativeShare();
+  previewStop?.();
+  previewStop = null;
   screenCapture = null;
   cameraCapture = null;
   rejoining = false;

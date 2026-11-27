@@ -44,17 +44,21 @@ export async function snapshot(video: HTMLVideoElement): Promise<Blob | null> {
   return null;
 }
 
-async function upload(blob: Blob): Promise<boolean> {
+async function upload(blob: Blob): Promise<number> {
   try {
     const response = await fetch(`${getBaseUrl()}/api/v1/voice/stream-preview`, {
       method: "POST",
       headers: headers({ "content-type": blob.type }),
       body: blob,
     });
-    return response.ok;
+    return response.status;
   } catch {
-    return false;
+    return 0;
   }
+}
+
+function refused(status: number): boolean {
+  return status === 400 || status === 403 || status === 404;
 }
 
 export function startPreviewPublisher(stream: MediaStream): () => void {
@@ -65,20 +69,7 @@ export function startPreviewPublisher(stream: MediaStream): () => void {
   void video.play().catch(() => undefined);
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const tick = async (): Promise<void> => {
-    if (stopped) {
-      return;
-    }
-    const blob = await snapshot(video).catch(() => null);
-    if (blob !== null && !stopped) {
-      await upload(blob);
-    }
-    if (!stopped) {
-      timer = setTimeout(() => void tick(), PREVIEW_PERIOD_MS);
-    }
-  };
-  timer = setTimeout(() => void tick(), PREVIEW_FIRST_DELAY_MS);
-  return () => {
+  const stop = (): void => {
     stopped = true;
     if (timer !== null) {
       clearTimeout(timer);
@@ -86,6 +77,25 @@ export function startPreviewPublisher(stream: MediaStream): () => void {
     video.pause();
     video.srcObject = null;
   };
+  const tick = async (): Promise<void> => {
+    if (stopped) {
+      return;
+    }
+    if (stream.getVideoTracks()[0]?.readyState !== "live") {
+      stop();
+      return;
+    }
+    const blob = await snapshot(video).catch(() => null);
+    if (blob !== null && !stopped && refused(await upload(blob))) {
+      stop();
+      return;
+    }
+    if (!stopped) {
+      timer = setTimeout(() => void tick(), PREVIEW_PERIOD_MS);
+    }
+  };
+  timer = setTimeout(() => void tick(), PREVIEW_FIRST_DELAY_MS);
+  return stop;
 }
 
 export async function loadStreamPreview(channelId: Id, userId: Id): Promise<LoadedPreview | null> {

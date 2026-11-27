@@ -202,6 +202,24 @@ async function call(userId: Id): Promise<void> {
   }
 }
 
+function voiceInviteItems(userId: Id): MenuItem[] {
+  const state = get(app);
+  const reachable =
+    state.voice.connected &&
+    state.voice.guildId !== null &&
+    userId !== state.user?.id &&
+    findUser(state, userId)?.bot !== true &&
+    findUser(state, userId)?.system !== true &&
+    state.voiceStates[userId]?.channelId !== state.voice.channelId;
+  return reachable
+    ? [
+        action("voice-invite", "Inviter au vocal", "phone-incoming", () =>
+          void import("./voiceInvites").then((invites) => invites.inviteFromMenu(userId)),
+        ),
+      ]
+    : [];
+}
+
 function memberItems(userId: Id, x: number, y: number): MenuItem[] {
   const state = get(app);
   if (state.user === null) {
@@ -218,16 +236,7 @@ function memberItems(userId: Id, x: number, y: number): MenuItem[] {
     items.push(
       action("message", "Envoyer un message", "message", () => void openDirectMessage(userId)),
       action("call", "Appeler", "phone", () => void call(userId)),
-      ...(state.voice.connected &&
-      state.voice.guildId !== null &&
-      findUser(state, userId)?.bot !== true &&
-      state.voiceStates[userId]?.channelId !== state.voice.channelId
-        ? [
-            action("voice-invite", "Inviter au vocal", "phone-incoming", () =>
-              void import("./voiceInvites").then((invites) => invites.inviteFromMenu(userId)),
-            ),
-          ]
-        : []),
+      ...voiceInviteItems(userId),
       separator("audio"),
       {
         kind: "slider",
@@ -798,10 +807,12 @@ function dmItems(dmId: Id): MenuItem[] {
     return [];
   }
   const unread = (state.readStates[dmId]?.unreadCount ?? 0) > 0;
+  const partner = channel.is_group ? null : (channel.recipients.find((user) => user.id !== state.user?.id) ?? null);
   return [
     action("dm-read", "Marquer comme lu", "check", () => void markConversationRead("dm", dmId), {
       disabled: !unread,
     }),
+    ...(partner === null ? [] : voiceInviteItems(partner.id)),
     action("dm-export", "Exporter l'archive", "download", () => exportModal.set({ kind: "dm", dmId })),
     ...identifierItems({ kind: "channel", channelId: dmId }),
   ];

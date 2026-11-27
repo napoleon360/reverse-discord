@@ -412,6 +412,32 @@ async fn stream_previews_stay_in_memory_bounded_and_behind_voice_permissions() {
     assert_eq!(cache.as_deref(), Some("private, no-store"));
     assert_eq!(body, shot);
 
+    let (status, arena) = server
+        .post(
+            &format!("/guilds/{}/channels", room.guild),
+            &alice,
+            json!({ "name": "Arène", "kind": "voice" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{arena}");
+    let arena = id_of(&arena["id"]);
+    for _ in 0..3 {
+        let (status, ..) = server.preview(&bob, arena, &alice).await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "alice streams in the lobby, not here"
+        );
+    }
+    assert_eq!(
+        server.state.previews.len(),
+        1,
+        "asking another channel never erases the live preview"
+    );
+    let (status, .., again) = server.preview(&bob, room.lobby, &alice).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again, shot);
+
     let (status, ..) = server.preview(&dave, room.lobby, &alice).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "outsiders learn nothing");
     server.deny(&alice, room.lobby, &carol, CONNECT).await;
