@@ -1,7 +1,7 @@
 import { writable } from "svelte/store";
 import type { Id } from "./api";
 
-export type FullProfileTarget = { userId: Id; guildId: Id | null; focus: "nickname" | null };
+export type FullProfileTarget = { userId: Id; guildId: Id | null; focus: "nickname" | "note" | null };
 
 export const fullProfile = writable<FullProfileTarget | null>(null);
 

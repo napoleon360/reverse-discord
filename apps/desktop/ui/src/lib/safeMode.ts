@@ -1,6 +1,6 @@
-export const COMPILED_CSS_KEY = "rcord.customCss.compiled";
-export const SAFE_MODE_KEY = "rcord.customCss.safe";
-export const WALLPAPER_FLAG_KEY = "rcord.customCss.wallpaper";
+import { COMPILED_CSS_KEY, SAFE_MODE_KEY, WALLPAPER_FLAG_KEY } from "./cssBoot";
+
+export { COMPILED_CSS_KEY, SAFE_MODE_KEY, WALLPAPER_FLAG_KEY };
 export const SAFE_MODE_EVENT = "rcord:safe-mode";
 export const GUARD_TAG = "rcord-safe-guard";
 
@@ -63,7 +63,6 @@ let guard: HTMLElement | null = null;
 let guardButton: HTMLButtonElement | null = null;
 let guardNotice: HTMLParagraphElement | null = null;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
-let listening = false;
 
 function read(key: string): string | null {
   try {
@@ -305,27 +304,3 @@ export function refreshGuard(): void {
   syncGuard();
 }
 
-function onKey(event: KeyboardEvent): void {
-  if (event.ctrlKey && event.shiftKey && !event.altKey && (event.key === "F12" || event.code === "F12")) {
-    event.preventDefault();
-    event.stopPropagation();
-    enterSafeMode("shortcut");
-  }
-}
-
-export function bootCustomCss(): void {
-  if (!listening) {
-    listening = true;
-    window.addEventListener("keydown", onKey, true);
-  }
-  if (safeModeOn()) {
-    return;
-  }
-  const compiled = read(COMPILED_CSS_KEY);
-  if (compiled !== null) {
-    applyCompiledCss(compiled);
-  }
-  if (read(WALLPAPER_FLAG_KEY) === "1") {
-    void import("./themeStudio").then((studio) => studio.restoreWallpaper()).catch(() => undefined);
-  }
-}

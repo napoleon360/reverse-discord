@@ -66,6 +66,7 @@ export const SCOPE_LABELS: Readonly<Record<NotificationScope, string>> = {
   global: "réglage global",
   guild: "réglage du serveur",
   channel: "réglage du salon",
+  dm: "réglage de la conversation",
 };
 
 export const MUTE_CHOICES: readonly MuteChoice[] = [
@@ -84,8 +85,8 @@ export const PRESENCE_LABELS: Readonly<Record<PresenceChoice, string>> = {
 };
 
 const LEVELS: readonly string[] = ["all", "mentions", "nothing"];
-const SCOPES: readonly string[] = ["global", "guild", "channel"];
-const SCOPE_ORDER: Readonly<Record<NotificationScope, number>> = { global: 0, guild: 1, channel: 2 };
+const SCOPES: readonly string[] = ["global", "guild", "channel", "dm"];
+const SCOPE_ORDER: Readonly<Record<NotificationScope, number>> = { global: 0, guild: 1, channel: 2, dm: 3 };
 const PTT_KEY = /^[A-Za-z0-9]{1,32}$/;
 const DECIMAL_ID = /^\d{1,20}$/;
 const FONT_SCALES: readonly number[] = [90, 100, 110, 125];

@@ -4,6 +4,7 @@
   import { hexOf, parseHex } from "../lib/accent";
   import { accentColor, avatarSource, displayName, initials } from "../lib/format";
   import { app, changeGuildAvatar, fetchGuildProfile, saveGuildProfile } from "../lib/store";
+  import { pushToast } from "../lib/toasts";
   import Icon from "./Icon.svelte";
   import RcordSwitch from "./RcordSwitch.svelte";
 
@@ -63,6 +64,7 @@
     busy = false;
     if (outcome.ok) {
       notice = "Profil de serveur enregistré.";
+      pushToast({ title: "Profil de serveur enregistré", body: "", tone: "info", action: null }, 2_500);
     } else {
       error = outcome.error;
     }

@@ -5,6 +5,7 @@
   import { AVATAR_MAX_BYTES, app, changeAvatar, changeBanner, clearAvatar, saveProfile } from "../../lib/store";
   import { animatedAvatarUrl } from "../../lib/api";
   import { animates, motion } from "../../lib/avatarMotion";
+  import { pushToast } from "../../lib/toasts";
   import GuildProfileSettings from "../GuildProfileSettings.svelte";
   import ProfileDetailsSettings from "./ProfileDetailsSettings.svelte";
   import Icon from "../Icon.svelte";
@@ -51,6 +52,9 @@
     });
     profileBusy = false;
     profileNotice = saved ? "Profil enregistré" : null;
+    if (saved) {
+      pushToast({ title: "Profil enregistré", body: "Vos amis voient déjà les changements.", tone: "info", action: null }, 2_500);
+    }
   }
 
   async function pickAvatar(event: Event): Promise<void> {

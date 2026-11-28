@@ -77,6 +77,7 @@
   const userId = untrack(() => target.userId);
   const guildId = untrack(() => target.guildId);
   const wantsNickname = untrack(() => target.focus === "nickname");
+  const wantsNote = untrack(() => target.focus === "note");
   const echo = userId === ECHO_ID;
   let closed = false;
 
@@ -93,6 +94,7 @@
   let nicknameOpen = $state(false);
   let nicknameError = $state<string | null>(null);
   let nicknameInput = $state<HTMLInputElement | null>(null);
+  let noteInput = $state<HTMLTextAreaElement | null>(null);
   let noteTimer: ReturnType<typeof setTimeout> | null = null;
   let now = $state(Date.now() / 1000);
   const ticker = setInterval(() => (now = Date.now() / 1000), 30_000);
@@ -160,6 +162,10 @@
       openNickname();
       await tick();
       nicknameInput?.focus();
+    }
+    if (!closed && wantsNote) {
+      await tick();
+      noteInput?.focus();
     }
   });
 
@@ -619,6 +625,7 @@
                   maxlength={NOTE_MAX}
                   placeholder="Ajouter une note…"
                   data-testid="full-profile-note"
+                  bind:this={noteInput}
                   bind:value={note}
                   oninput={scheduleNote}
                   onblur={flushNote}

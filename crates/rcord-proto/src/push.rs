@@ -54,6 +54,7 @@ pub struct PushPayload {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotifyContext {
     Dm {
+        dm_id: ChannelId,
         silent: bool,
     },
     Channel {
@@ -69,7 +70,7 @@ pub enum NotifyContext {
 impl NotifyContext {
     const fn silent(&self) -> bool {
         match self {
-            Self::Dm { silent } | Self::Channel { silent, .. } => *silent,
+            Self::Dm { silent, .. } | Self::Channel { silent, .. } => *silent,
         }
     }
 
@@ -128,6 +129,14 @@ fn passes_settings(settings: &UserSettings, context: &NotifyContext, now: i64) -
         ..
     } = *context
     else {
+        if let NotifyContext::Dm { dm_id, .. } = *context {
+            if is_muted(
+                find_setting(settings, NotificationScope::Dm, Some(dm_id)),
+                now,
+            ) {
+                return false;
+            }
+        }
         return global.is_none_or(|global| global.level != NotificationLevel::Nothing);
     };
     let guild = guild_id.and_then(|id| find_setting(settings, NotificationScope::Guild, Some(id)));
@@ -188,6 +197,7 @@ mod tests {
 
     const GUILD: GuildId = Snowflake::from_u64(10);
     const CHANNEL: ChannelId = Snowflake::from_u64(20);
+    const DM: ChannelId = Snowflake::from_u64(30);
 
     fn setting(
         scope: NotificationScope,
@@ -219,7 +229,10 @@ mod tests {
     fn the_rule_mirrors_the_interface_case_table() {
         let defaults = UserSettings::default();
         let online = PresenceStatus::Online;
-        let dm = NotifyContext::Dm { silent: false };
+        let dm = NotifyContext::Dm {
+            dm_id: DM,
+            silent: false,
+        };
         assert_eq!(
             notification_decision(&defaults, online, &dm, 100, false),
             NotifyDecision::Normal
@@ -228,7 +241,10 @@ mod tests {
             notification_decision(
                 &defaults,
                 online,
-                &NotifyContext::Dm { silent: true },
+                &NotifyContext::Dm {
+                    dm_id: DM,
+                    silent: true
+                },
                 100,
                 false
             ),
@@ -313,11 +329,41 @@ mod tests {
             notification_decision(
                 &quiet,
                 online,
-                &NotifyContext::Dm { silent: false },
+                &NotifyContext::Dm {
+                    dm_id: DM,
+                    silent: false
+                },
                 100,
                 false
             ),
             NotifyDecision::Silent
+        );
+        let mut hushed = UserSettings::default();
+        hushed.notifications.push(setting(
+            NotificationScope::Dm,
+            Some(DM),
+            NotificationLevel::All,
+            Some(200),
+        ));
+        let direct = NotifyContext::Dm {
+            dm_id: DM,
+            silent: false,
+        };
+        assert_eq!(
+            notification_decision(&hushed, online, &direct, 100, false),
+            NotifyDecision::Silent
+        );
+        assert_eq!(
+            notification_decision(&hushed, online, &direct, 300, false),
+            NotifyDecision::Normal
+        );
+        let other = NotifyContext::Dm {
+            dm_id: ChannelId::from_u64(99),
+            silent: false,
+        };
+        assert_eq!(
+            notification_decision(&hushed, online, &other, 100, false),
+            NotifyDecision::Normal
         );
         let mut held = UserSettings::default();
         held.ui.dnd_allow_close_friends = false;
@@ -325,7 +371,10 @@ mod tests {
             notification_decision(
                 &held,
                 PresenceStatus::Dnd,
-                &NotifyContext::Dm { silent: false },
+                &NotifyContext::Dm {
+                    dm_id: DM,
+                    silent: false
+                },
                 100,
                 true
             ),

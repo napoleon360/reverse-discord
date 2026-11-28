@@ -16,6 +16,7 @@
     isCloseFriend,
     openDirectMessage,
     removeFriend,
+    scopeMuted,
     selectDm,
     sendFriendRequest,
     showFriends,
@@ -447,6 +448,12 @@
             </span>
             {#if channel.is_system_dm === true}
               <OfficialBadge compact />
+            {/if}
+            {#if scopeMuted($app, "dm", channel.id)}
+              <span class="call-mark" title="Son coupé" data-testid="dm-muted-mark">
+                <Icon name="bell-off" size={14} />
+                <span class="sr-only">Son coupé</span>
+              </span>
             {/if}
             {#if channel.is_encrypted}
               <span class="call-mark" title="Conversation secrète" data-testid="dm-secret-mark">

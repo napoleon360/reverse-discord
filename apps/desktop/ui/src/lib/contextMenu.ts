@@ -49,7 +49,9 @@ export type MenuBranch = { kind: "submenu"; id: string; label: string; icon?: Ic
 
 export type MenuSeparator = { kind: "separator"; id: string };
 
-export type MenuItem = MenuAction | MenuCheck | MenuSlider | MenuBranch | MenuSeparator;
+export type MenuNote = { kind: "note"; id: string; label: string; icon?: IconName };
+
+export type MenuItem = MenuAction | MenuCheck | MenuSlider | MenuBranch | MenuSeparator | MenuNote;
 
 export type MenuView = {
   x: number;

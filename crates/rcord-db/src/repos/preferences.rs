@@ -46,7 +46,7 @@ pub struct SettingsUpdate<'a> {
 fn scope_key(target: NotificationTarget) -> i64 {
     match target.scope {
         NotificationScope::Global => 0,
-        NotificationScope::Guild | NotificationScope::Channel => {
+        NotificationScope::Guild | NotificationScope::Channel | NotificationScope::Dm => {
             target.scope_id.map_or(0, |id| id.as_u64() as i64)
         }
     }
@@ -116,7 +116,7 @@ fn map_notification(row: NotificationRow) -> Option<NotificationSetting> {
     let scope = NotificationScope::parse(&scope)?;
     let scope_id = match scope {
         NotificationScope::Global => None,
-        NotificationScope::Guild | NotificationScope::Channel => {
+        NotificationScope::Guild | NotificationScope::Channel | NotificationScope::Dm => {
             Some(Snowflake::from_u64(scope_id as u64))
         }
     };
@@ -175,8 +175,12 @@ pub async fn notifications(
                    JOIN guild_members m ON m.guild_id = c.guild_id
                    WHERE c.id = s.scope_id AND m.user_id = s.user_id
                ))
+               OR (s.scope_type = 'dm' AND EXISTS (
+                   SELECT 1 FROM dm_recipients r
+                   WHERE r.dm_id = s.scope_id AND r.user_id = s.user_id
+               ))
            )
-         ORDER BY CASE s.scope_type WHEN 'global' THEN 0 WHEN 'guild' THEN 1 ELSE 2 END,
+         ORDER BY CASE s.scope_type WHEN 'global' THEN 0 WHEN 'guild' THEN 1 WHEN 'channel' THEN 2 ELSE 3 END,
                   s.scope_id",
     )
     .bind(user_id.as_u64() as i64)
@@ -287,6 +291,43 @@ pub async fn update(
     }
     tx.commit().await?;
     Ok(UpdateOutcome::Applied)
+}
+
+pub async fn expire_mutes(pool: &SqlitePool, now: i64) -> sqlx::Result<Vec<UserId>> {
+    let rows = sqlx::query_as::<_, (i64,)>(
+        "UPDATE user_notification_settings SET muted_until = NULL
+         WHERE muted_until IS NOT NULL AND muted_until <= ?
+         RETURNING user_id",
+    )
+    .bind(now)
+    .fetch_all(pool)
+    .await?;
+    let mut users: Vec<UserId> = rows
+        .into_iter()
+        .map(|(id,)| UserId::from_u64(id as u64))
+        .collect();
+    users.sort_unstable();
+    users.dedup();
+    Ok(users)
+}
+
+pub async fn muted_scopes(
+    pool: &SqlitePool,
+    user_id: UserId,
+    now: i64,
+) -> sqlx::Result<HashSet<(NotificationScope, i64)>> {
+    let rows = sqlx::query_as::<_, (String, i64)>(
+        "SELECT scope_type, scope_id FROM user_notification_settings
+         WHERE user_id = ? AND muted_until IS NOT NULL AND muted_until > ?",
+    )
+    .bind(user_id.as_u64() as i64)
+    .bind(now)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(scope, id)| NotificationScope::parse(&scope).map(|scope| (scope, id)))
+        .collect())
 }
 
 pub async fn erase(connection: &mut SqliteConnection, user_id: UserId) -> sqlx::Result<()> {

@@ -4,8 +4,9 @@ use crate::gateway::presence;
 use crate::maintenance::announce_expired;
 use crate::state::AppState;
 use crate::storage::local_fs;
-use rcord_db::repos::{ephemeral, guild_events, guilds, reminders, users};
+use rcord_db::repos::{ephemeral, guild_events, guilds, preferences, reminders, users};
 use rcord_proto::event::{GuildEventReminderEvent, GUILD_EVENT_REMINDER};
+use rcord_proto::preferences::USER_SETTINGS_UPDATE;
 use rcord_proto::reminder::REMINDER_TRIGGERED;
 use std::time::Duration;
 use tokio::time::MissedTickBehavior;
@@ -40,6 +41,19 @@ pub async fn expire_custom_statuses(state: &AppState, now: i64) -> anyhow::Resul
         presence::broadcast(state, user_id).await;
     }
     Ok(expired.len())
+}
+
+pub async fn expire_mutes(state: &AppState, now: i64) -> anyhow::Result<usize> {
+    let woken = preferences::expire_mutes(&state.db.pool, now).await?;
+    for user_id in &woken {
+        let settings = preferences::settings(&state.db.pool, *user_id).await?;
+        let _ = state.events.send(GatewayEvent::user(
+            *user_id,
+            USER_SETTINGS_UPDATE,
+            GatewayEvent::payload(&settings),
+        ));
+    }
+    Ok(woken.len())
 }
 
 pub async fn fire_reminders(state: &AppState, now: i64) -> anyhow::Result<usize> {
@@ -150,6 +164,11 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
                 }
             }
             _ = remind.tick() => {
+                match expire_mutes(&state, now_secs()).await {
+                    Ok(0) => {}
+                    Ok(expired) => debug!(expired, "temporary mutes expired"),
+                    Err(error) => warn!(%error, "temporary mutes could not be expired"),
+                }
                 match fire_reminders(&state, now_secs()).await {
                     Ok(0) => {}
                     Ok(fired) => debug!(fired, "reminders fired"),

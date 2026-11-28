@@ -490,7 +490,7 @@ Préférences d’interface et réglages de notifications de l’utilisateur (mi
 - `GET /users/@me/settings` : `{ ui, notifications }`.
   - `ui` : `{ theme, font_scale, ptt_enabled, ptt_key, ptt_release_ms, vad_threshold, updated_at }`. `theme` vaut `dark` ou `light` ; `font_scale` 90, 100, 110 ou 125 (pour cent) ; `ptt_enabled` choisit « Appuyer pour parler » au lieu de la détection d’activité vocale ; `ptt_key` est un `KeyboardEvent.code` (1 à 32 lettres ou chiffres, par exemple `Backquote`, `KeyV`, `ControlLeft`, `F13`) ; `ptt_release_ms` est le délai de relâchement, de 0 à 500 ms ; `vad_threshold` est le seuil de détection de parole, de 0 à 1 ; `updated_at` est la date du dernier enregistrement en secondes Unix, `null` tant que l’utilisateur n’a rien enregistré.
   - Sans enregistrement, les valeurs par défaut reproduisent le comportement d’avant J7 : `{ theme: "dark", font_scale: 100, ptt_enabled: false, ptt_key: "Backquote", ptt_release_ms: 200, vad_threshold: 0.02, updated_at: null }` et `notifications: []`.
-  - `notifications` : `[{ scope, scope_id, level, muted_until, suppress_everyone }]`, triés `global`, puis `guild`, puis `channel`, puis par identifiant. `scope` vaut `global` (`scope_id` nul), `guild` ou `channel` (`scope_id` : identifiant du serveur ou du salon, en chaîne). `level` vaut `all` (tout message), `mentions` (mentions de l’utilisateur, de ses rôles, et `@everyone`/`@here`) ou `nothing`. `muted_until` est la fin d’une mise en sourdine temporaire en secondes Unix (`null` : pas de sourdine ; une date passée ne coupe plus rien). `suppress_everyone` retire `@everyone` et `@here` des mentions qui notifient. Ne figurent que les réglages des serveurs dont l’utilisateur est membre et des salons qui existent dans ces serveurs : un réglage reste en base quand on quitte un serveur et réapparaît si l’on y revient.
+  - `notifications` : `[{ scope, scope_id, level, muted_until, suppress_everyone }]`, triés `global`, puis `guild`, puis `channel`, puis par identifiant. `scope` vaut `global` (`scope_id` nul), `guild`, `channel` ou, depuis J40, `dm` (`scope_id` : identifiant du serveur, du salon ou de la conversation privée, en chaîne). `level` vaut `all` (tout message), `mentions` (mentions de l’utilisateur, de ses rôles, et `@everyone`/`@here`) ou `nothing`. `muted_until` est la fin d’une mise en sourdine temporaire en secondes Unix (`null` : pas de sourdine ; une date passée ne coupe plus rien). `suppress_everyone` retire `@everyone` et `@here` des mentions qui notifient. Ne figurent que les réglages des serveurs dont l’utilisateur est membre et des salons qui existent dans ces serveurs : un réglage reste en base quand on quitte un serveur et réapparaît si l’on y revient.
 - `PATCH /users/@me/settings` avec `{ "ui"?: {…}, "notifications"?: [ … ], "reset"?: [{ "scope", "scope_id"? }] }`, tout facultatif :
   - `ui` : champs partiels, fusionnés avec les préférences enregistrées ; `updated_at` est posé par le serveur ;
   - `notifications` : réglages complets, chacun créé ou remplacé pour sa portée ;
@@ -1335,3 +1335,27 @@ Le modèle complet et le déploiement durci sont décrits dans `SECURITY.md` à 
 
 - Toutes les réponses portent en plus `Permissions-Policy` et `Cross-Origin-Opener-Policy: same-origin` ; derrière HTTPS, chaque `Set-Cookie` reçoit `Secure`.
 - Les requêtes mutantes avec un en-tête `Origin` étranger sont refusées en 403 `40066` (même règle que l’ouverture d’un WebSocket).
+
+## Boîte de réception unifiée, sourdines temporaires et conversations fermées (J40)
+
+### Sourdines temporaires
+
+- Les réglages de notification (`PATCH /users/@me/settings`) acceptent la portée `dm` en plus de `global`, `guild` et `channel` : `{ "scope": "dm", "scope_id": "<conversation>", "level": …, "muted_until": …, "suppress_everyone": … }`. L’appelant doit être destinataire de la conversation (404 sinon, comme pour `GET /dms/{id}`). Seul `muted_until` compte pour une conversation : son `level` ne décide de rien, le réglage global garde le dernier mot. `GET /users/@me/settings` ne rend que les réglages `dm` des conversations dont l’utilisateur est encore destinataire ; ils sont triés après les salons.
+- `muted_until` (secondes Unix, `null` : pas de sourdine ; 32 503 680 000 : « jusqu’à réactivation ») vaut pour un serveur, un salon ou une conversation. L’interface propose 15 minutes, 1 heure, 8 heures, 24 heures et « Jusqu’à réactivation ».
+- Expiration côté serveur : toutes les 5 s, le serveur remet à `null` chaque `muted_until` échu (la ligne et son niveau restent) et envoie `USER_SETTINGS_UPDATE` à chaque utilisateur concerné. Une sourdine échue ne coupe déjà plus rien entre deux balayages (`muted_until` passé). Les notifications push respectent la sourdine d’une conversation (`dm`), comme celles d’un serveur ou d’un salon.
+
+### Non-lus
+
+- `GET /users/@me/inbox/unread?guild_id=` (30 lectures par minute, partagées avec les mentions) : `{ entries, total }`. Chaque entrée reprend un état de lecture (`channel_id`, `guild_id`, `last_read_message_id`, `last_message_id`, `mention_count`, `unread_count`) avec `kind` (`channel` ou `dm`) et `muted: true` quand le salon, son serveur, la conversation ou le réglage global est en sourdine à cet instant (absent sinon). Ne figurent que les salons à discussion (texte et vocal) que l’appelant voit (`VIEW_CHANNEL`) et les conversations dont il est destinataire, qui ont quelque chose à lire (dernier message après le dernier lu, mention ou compteur non nul) ; du plus récent au plus ancien, 100 au plus, `total` comptant tout. `guild_id` limite la liste à un serveur, sans les conversations privées (404 pour un serveur dont l’appelant n’est pas membre).
+
+### Mentions
+
+- `GET /users/@me/mentions` accepte `guild_id` : seules les mentions des salons de ce serveur, sans messages privés, filtrées dans la requête SQL (la pagination par `next_before` reste exacte) ; 404 pour un serveur dont l’appelant n’est pas membre. La visibilité des salons est revérifiée à chaque lecture : une mention dans un salon devenu invisible disparaît.
+
+### Marquer comme lu
+
+- `POST /users/@me/inbox/ack` (20 par minute) avec `{ "channel_ids"?: [...], "dm_ids"?: [...] }` ou `{ "all": true }` : marque lus jusqu’au dernier message les salons et conversations nommés, ou tout ce qui a quelque chose à lire. 100 identifiants au plus ; doublons ignorés. Réponse `{ read_states }` (états après coup) ; `MESSAGE_ACK` part pour chaque état qui a changé. Erreurs : 400 pour une requête vide, `all` mêlé à des identifiants ou plus de 100 identifiants ; 404, sans rien écrire, dès qu’un identifiant désigne un salon invisible ou d’un autre serveur, une conversation dont l’appelant n’est pas destinataire, ou une conversation passée dans `channel_ids` (et inversement).
+
+### Conversations fermées
+
+- `POST /dms/{dm_id}/close` (30 par 10 minutes, avec l’ouverture) : retire une conversation à deux de la liste de l’appelant (`GET /dms`) sans toucher à l’autre destinataire, à l’historique ni aux droits ; `DM_DELETE` part vers toutes ses connexions. 400 pour un groupe (le quitter) ou le bloc-notes, 404 pour une conversation dont l’appelant n’est pas destinataire. La conversation revient d’elle-même au message suivant (de l’un ou l’autre) et quand l’appelant la rouvre par `POST /dms`.

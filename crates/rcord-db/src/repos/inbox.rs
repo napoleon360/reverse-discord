@@ -42,6 +42,7 @@ const CHANNEL_FIELDS: &str = "m.id, m.channel_id, m.author_id, m.content, m.edit
      m.mention_everyone, m.embeds_suppressed, m.thread_id, m.silent, m.expires_at, c.guild_id AS guild_id";
 const CHANNEL_LIVE: &str =
     "m.deleted = 0 AND m.thread_id IS NULL AND m.author_id <> ?1 AND m.id < ?2
+     AND (?4 IS NULL OR c.guild_id = ?4)
      AND EXISTS (SELECT 1 FROM guild_members g WHERE g.guild_id = c.guild_id AND g.user_id = ?1)";
 const DM_FIELDS: &str = "m.id, m.dm_id, m.author_id, m.content, m.edited, m.reply_to_id, m.pinned,
      m.mention_everyone, m.embeds_suppressed, m.silent, m.expires_at";
@@ -68,6 +69,16 @@ fn cursor(before: Option<MessageId>) -> i64 {
 pub async fn channel_mentions(
     pool: &SqlitePool,
     user_id: UserId,
+    before: Option<MessageId>,
+    limit: i64,
+) -> sqlx::Result<Vec<ChannelMention>> {
+    channel_mentions_in(pool, user_id, None, before, limit).await
+}
+
+pub async fn channel_mentions_in(
+    pool: &SqlitePool,
+    user_id: UserId,
+    guild_id: Option<GuildId>,
     before: Option<MessageId>,
     limit: i64,
 ) -> sqlx::Result<Vec<ChannelMention>> {
@@ -110,6 +121,7 @@ pub async fn channel_mentions(
     .bind(user_id.as_u64() as i64)
     .bind(cursor(before))
     .bind(limit.max(1))
+    .bind(guild_id.map(|id| id.as_u64() as i64))
     .fetch_all(pool)
     .await?;
     Ok(rows

@@ -96,6 +96,7 @@ pub enum NotificationScope {
     Global,
     Guild,
     Channel,
+    Dm,
 }
 
 impl NotificationScope {
@@ -104,6 +105,7 @@ impl NotificationScope {
             Self::Global => "global",
             Self::Guild => "guild",
             Self::Channel => "channel",
+            Self::Dm => "dm",
         }
     }
 
@@ -112,6 +114,7 @@ impl NotificationScope {
             "global" => Some(Self::Global),
             "guild" => Some(Self::Guild),
             "channel" => Some(Self::Channel),
+            "dm" => Some(Self::Dm),
             _ => None,
         }
     }

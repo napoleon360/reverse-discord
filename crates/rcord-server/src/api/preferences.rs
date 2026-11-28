@@ -1,3 +1,4 @@
+use super::dms::recipient_channel;
 use super::guilds::require_member;
 use super::roles::channel_access;
 use crate::auth::AuthUser;
@@ -81,9 +82,14 @@ async fn validated_target(
         (NotificationScope::Global, Some(_)) => {
             Err(invalid("a global notification setting has no scope_id"))
         }
-        (NotificationScope::Guild | NotificationScope::Channel, None) => Err(invalid(
-            "a guild or channel notification setting needs a scope_id",
-        )),
+        (NotificationScope::Guild | NotificationScope::Channel | NotificationScope::Dm, None) => {
+            Err(invalid(
+                "a guild, channel or dm notification setting needs a scope_id",
+            ))
+        }
+        (NotificationScope::Dm, Some(dm_id)) => recipient_channel(state, dm_id.as_u64(), user_id)
+            .await
+            .map(|_| ()),
         (NotificationScope::Guild, Some(guild_id)) => {
             require_member(state, guild_id, user_id).await
         }
@@ -144,7 +150,7 @@ async fn validated_patch(
         }
         if target.scope != NotificationScope::Global && target.scope_id.is_none() {
             return Err(invalid(
-                "a guild or channel notification setting needs a scope_id",
+                "a guild, channel or dm notification setting needs a scope_id",
             ));
         }
     }

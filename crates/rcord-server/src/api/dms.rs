@@ -488,6 +488,7 @@ pub fn routes() -> Router<AppState> {
         .route("/dms", get(list).post(open))
         .route("/dms/search", get(search))
         .route("/dms/{dm_id}", get(show).patch(rename))
+        .route("/dms/{dm_id}/close", post(close))
         .route(
             "/dms/{dm_id}/icon",
             post(upload_icon)
@@ -738,7 +739,31 @@ pub async fn list(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> AppResult<Json<Vec<DmChannel>>> {
-    Ok(Json(dms::list_for_user(&state.db.pool, user.id).await?))
+    Ok(Json(
+        dms::list_open_for_user(&state.db.pool, user.id).await?,
+    ))
+}
+
+pub async fn close(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(dm_id): Path<u64>,
+) -> AppResult<&'static str> {
+    let channel = recipient_channel(&state, dm_id, user.id).await?;
+    if channel.is_group || channel.saved_notes {
+        return Err(AppError::BadRequest(
+            "only a one-to-one conversation can be closed".into(),
+        ));
+    }
+    state.throttle(&format!("dm-close:{}", user.id), OPEN_LIMIT, OPEN_WINDOW)?;
+    dms::close(&state.db.pool, user.id, channel.id).await?;
+    announce(
+        &state,
+        &[user.id],
+        DM_DELETE,
+        &DmDeleteEvent { id: channel.id },
+    );
+    Ok("")
 }
 
 pub async fn open(
@@ -757,6 +782,7 @@ pub async fn open(
         [target_id] => open_direct(&state, user.id, *target_id).await?,
         _ => open_group(&state, user.id, &recipients, body.name.as_deref()).await?,
     };
+    dms::reopen(&state.db.pool, user.id, dm_id).await?;
     let channel = dms::get(&state.db.pool, dm_id)
         .await?
         .ok_or(AppError::NotFound)?;

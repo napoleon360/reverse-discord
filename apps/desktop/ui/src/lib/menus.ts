@@ -1,22 +1,26 @@
 import { get } from "svelte/store";
 import * as api from "./api";
-import type { DmMessage, Id, Message } from "./api";
+import type { DmChannel, DmMessage, Id, Message, NotificationLevel } from "./api";
 import { openChatOverlay } from "./chatOverlay";
 import { uiIntent } from "./contextMenu";
 import type { MenuAction, MenuItem, MenuTarget, MenuView, UiIntent } from "./contextMenu";
 import type { IconName } from "./icons";
 import { messageLink } from "./messageLinks";
+import { MUTE_FOREVER_AT, muteEndText, muteUntilLabel } from "./muteTimes";
+import { openFullProfile } from "./profileModal";
+import { pushToast } from "./toasts";
 import { exportModal, reminderModal, threadPanel } from "./panels";
 import type { ReminderTarget } from "./panels";
 import { reminderPresets } from "./reminderTimes";
 import {
   ADD_REACTIONS,
   MANAGE_CHANNELS,
+  MANAGE_GUILD,
   MANAGE_MESSAGES,
   SEND_MESSAGES,
   grants,
 } from "./permissions";
-import { MUTE_CHOICES } from "./preferences";
+import { LEVEL_LABELS, MUTE_CHOICES } from "./preferences";
 import { beginSelection } from "./selection";
 import { whisperMenuLabel } from "./whisperView";
 import { normalizedFor } from "./normalizePrefs";
@@ -27,12 +31,15 @@ import type { IdentifierTarget } from "./displayPrefs";
 import {
   VOLUME_PERCENT_MAX,
   app,
+  attempt,
+  blockFriend,
   channelMentions,
   channelUnread,
   editableContent,
   findUser,
   guildBadge,
   guildPermissions,
+  inheritedNotificationLevel,
   isCloseFriend,
   joinDmCall,
   leaveGuild,
@@ -41,19 +48,22 @@ import {
   memberModerationRights,
   moderateVoice,
   muteNotifications,
+  notificationSetting,
   openDirectMessage,
   openOverwriteEditor,
-  openProfile,
   openReport,
   refreshGuilds,
   removeChannel,
   removeDirectMessage,
+  removeFriend,
   removeMessage,
   run,
   savedKey,
   scopeMuted,
   selectGuild,
   setCloseFriend,
+  setNotificationLevel,
+  setSuppressEveryone,
   secretDm,
   setDmReplyTarget,
   setReplyTarget,
@@ -71,6 +81,11 @@ import {
 import { banMember, kickMember, timeoutMember } from "./moderation";
 
 type ActionOptions = { danger?: boolean; confirm?: boolean; disabled?: boolean };
+
+type MuteScope = "guild" | "channel" | "dm";
+
+const CONFIRM_MS = 2_500;
+const LEVELS: readonly NotificationLevel[] = ["all", "mentions", "nothing"];
 
 type TimeoutChoice = { id: string; label: string; seconds: number };
 
@@ -125,8 +140,15 @@ function fail(message: string): void {
   app.update((state) => ({ ...state, error: message }));
 }
 
-function copy(value: string): void {
-  navigator.clipboard.writeText(value).catch(() => fail("Copie refusée par le navigateur"));
+function confirmed(title: string, body = ""): void {
+  pushToast({ title, body, tone: "info", action: null }, CONFIRM_MS);
+}
+
+function copy(value: string, done: string): void {
+  navigator.clipboard
+    .writeText(value)
+    .then(() => confirmed(done))
+    .catch(() => fail("Copie refusée par le navigateur"));
 }
 
 function identifierItems(target: IdentifierTarget): MenuItem[] {
@@ -134,7 +156,111 @@ function identifierItems(target: IdentifierTarget): MenuItem[] {
   if (identifier === null) {
     return [];
   }
-  return [separator("identifier"), action("copy-id", "Copier l'identifiant", "copy", () => copy(identifier))];
+  return [
+    separator("identifier"),
+    action("copy-id", "Copier l'identifiant", "copy", () => copy(identifier, "Identifiant copié")),
+  ];
+}
+
+function nowUnix(): number {
+  return Math.floor(Date.now() / 1000);
+}
+
+function muteBranch(scope: MuteScope, scopeId: Id, label: string, subject: string): MenuItem {
+  const state = get(app);
+  const now = nowUnix();
+  const until = scopeMuted(state, scope, scopeId)
+    ? (notificationSetting(state, scope, scopeId)?.muted_until ?? null)
+    : null;
+  const note = muteUntilLabel(until, now);
+  const items: MenuItem[] = note === null ? [] : [{ kind: "note", id: "mute-until", label: note, icon: "clock" }];
+  items.push(
+    ...MUTE_CHOICES.map((choice) =>
+      action(`mute-${choice.id}`, choice.label, undefined, () => {
+        muteNotifications(scope, scopeId, choice.id);
+        const end = choice.seconds === null ? MUTE_FOREVER_AT : now + choice.seconds;
+        confirmed("Son coupé", `${subject} ${muteEndText(end, now)}`);
+      }),
+    ),
+  );
+  if (until !== null) {
+    items.push(
+      separator("unmute"),
+      action("unmute", "Réactiver le son", "bell", () => {
+        unmuteNotifications(scope, scopeId);
+        confirmed("Son réactivé", subject);
+      }),
+    );
+  }
+  return { kind: "submenu", id: "mute", label: until === null ? label : "Son coupé", icon: "bell-off", items };
+}
+
+function partnerDm(userId: Id): DmChannel | null {
+  return (
+    get(app).dms.find(
+      (channel) =>
+        !channel.is_group && channel.saved_notes !== true && channel.recipients.some((user) => user.id === userId),
+    ) ?? null
+  );
+}
+
+function nameOf(userId: Id): string {
+  const state = get(app);
+  return state.memberProfiles[userId]?.nick ?? displayName(findUser(state, userId), userId);
+}
+
+function blocks(userId: Id): boolean {
+  return get(app).relationships.some((entry) => entry.user.id === userId && entry.kind === "blocked");
+}
+
+function blockItem(userId: Id): MenuItem {
+  if (blocks(userId)) {
+    return action("unblock", "Débloquer", "ban", () =>
+      void removeFriend(userId).then(() => {
+        if (!blocks(userId)) {
+          confirmed("Utilisateur débloqué", nameOf(userId));
+        }
+      }),
+    );
+  }
+  return action(
+    "block",
+    "Bloquer",
+    "ban",
+    () =>
+      void blockFriend(userId).then(() => {
+        if (blocks(userId)) {
+          confirmed("Utilisateur bloqué", nameOf(userId));
+        }
+      }),
+    { danger: true, confirm: true },
+  );
+}
+
+function personalItems(userId: Id, guildId: Id | null): MenuItem[] {
+  const state = get(app);
+  const friend = state.relationships.some((entry) => entry.user.id === userId && entry.kind === "friend");
+  const items: MenuItem[] = [
+    action("note", "Ajouter une note", "pencil", () => openFullProfile(userId, guildId, "note")),
+  ];
+  if (friend) {
+    items.push(
+      action("friend-nickname", "Modifier le surnom d'ami", "user", () =>
+        openFullProfile(userId, guildId, "nickname"),
+      ),
+    );
+  }
+  return items;
+}
+
+async function closeDm(dmId: Id): Promise<void> {
+  const loaded = await import("./inboxApi");
+  const outcome = await attempt(() => loaded.closeDirectMessage(dmId));
+  if (outcome.ok) {
+    confirmed("Conversation fermée", "Elle reviendra au prochain message.");
+  } else {
+    fail(outcome.error);
+  }
 }
 
 function settle(outcome: Promise<{ ok: true } | { ok: false; error: string }>): void {
@@ -220,23 +346,30 @@ function voiceInviteItems(userId: Id): MenuItem[] {
     : [];
 }
 
-function memberItems(userId: Id, x: number, y: number): MenuItem[] {
+function memberItems(userId: Id): MenuItem[] {
   const state = get(app);
   if (state.user === null) {
     return [];
   }
   const self = state.user.id === userId;
   const inGuild = state.mode === "guild" && state.activeGuildId !== null;
-  const items: MenuItem[] = [action("profile", "Profil", "user", () => openProfile(userId, x, y))];
+  const guildId = inGuild ? state.activeGuildId : null;
+  const items: MenuItem[] = [
+    action("profile", "Profil", "user", () => openFullProfile(userId, guildId)),
+  ];
   if (findUser(state, userId)?.system === true) {
     return items;
   }
   if (!self) {
     const volume = state.userVolumes[userId] ?? 100;
+    const dm = partnerDm(userId);
     items.push(
-      action("message", "Envoyer un message", "message", () => void openDirectMessage(userId)),
+      action("message", "Message", "message", () => void openDirectMessage(userId)),
       action("call", "Appeler", "phone", () => void call(userId)),
       ...voiceInviteItems(userId),
+      separator("personal"),
+      ...personalItems(userId, guildId),
+      ...(dm === null ? [] : [muteBranch("dm", dm.id, "Couper le son", nameOf(userId))]),
       separator("audio"),
       {
         kind: "slider",
@@ -292,6 +425,7 @@ function memberItems(userId: Id, x: number, y: number): MenuItem[] {
         run: (checked) => void setCloseFriend(userId, checked),
       });
     }
+    items.push(separator("block"), blockItem(userId));
   } else if (inGuild) {
     items.push(
       action("nickname", "Changer le pseudo", "pencil", () =>
@@ -407,6 +541,10 @@ function markRead(channelId: Id): void {
   void run(() => api.ackChannel(channelId));
 }
 
+function channelLink(guildId: Id, channelId: Id): string {
+  return `${api.getBaseUrl().replace(/\/+$/, "")}/channels/${guildId}/${channelId}`;
+}
+
 function channelItems(channelId: Id): MenuItem[] {
   const state = get(app);
   const channel = state.channels.find((entry) => entry.id === channelId);
@@ -414,13 +552,21 @@ function channelItems(channelId: Id): MenuItem[] {
     return [];
   }
   const manage = grants(guildPermissions(state), MANAGE_CHANNELS);
+  const chat = channel.kind === "text" || channel.kind === "voice";
   const items: MenuItem[] = [];
-  if (channel.kind === "text") {
+  if (chat) {
     const pending = channelUnread(state, channelId) || channelMentions(state, channelId) > 0;
     items.push(
-      action("mark-read", "Marquer comme lu", "check", () => markRead(channelId), {
-        disabled: !pending,
-      }),
+      action(
+        "mark-read",
+        "Marquer comme lu",
+        "check",
+        () => {
+          markRead(channelId);
+          confirmed("Marqué comme lu", `#${channel.name}`);
+        },
+        { disabled: !pending },
+      ),
     );
   }
   if (channel.kind !== "category") {
@@ -428,26 +574,20 @@ function channelItems(channelId: Id): MenuItem[] {
       action("invite", "Inviter des gens", "user-plus", () => intend({ kind: "invite" })),
     );
   }
-  if (channel.kind === "text") {
-    if (scopeMuted(state, "channel", channelId)) {
-      items.push(
-        action("unmute", "Réactiver les notifications", "bell", () =>
-          unmuteNotifications("channel", channelId),
-        ),
-      );
-    } else {
-      items.push({
-        kind: "submenu",
-        id: "mute",
-        label: "Mettre en sourdine",
-        icon: "bell-off",
-        items: MUTE_CHOICES.map((choice) =>
-          action(`mute-${choice.id}`, choice.label, undefined, () =>
-            muteNotifications("channel", channelId, choice.id),
-          ),
-        ),
-      });
-    }
+  if (chat) {
+    items.push(
+      muteBranch("channel", channelId, "Couper le son", `#${channel.name}`),
+      action("notifications", "Paramètres de notification", "bell", () =>
+        intend({ kind: "notifications", scope: "channel", id: channelId }),
+      ),
+    );
+  }
+  if (channel.kind !== "category") {
+    items.push(
+      action("copy-link", "Copier le lien", "link", () =>
+        copy(channelLink(channel.guild_id, channelId), "Lien du salon copié"),
+      ),
+    );
   }
   if (channel.kind === "text") {
     items.push(
@@ -560,10 +700,10 @@ function shared(
         ]),
     remind(target),
     separator("copy"),
-    action("copy-text", "Copier le texte", "copy", () => copy(editableContent(state, message)), {
+    action("copy-text", "Copier le texte", "copy", () => copy(editableContent(state, message), "Texte copié"), {
       disabled: message.content === "",
     }),
-    action("copy-link", "Copier le lien du message", "link", () => copy(link)),
+    action("copy-link", "Copier le lien du message", "link", () => copy(link, "Lien du message copié")),
     ...identifierItems({ kind: "message", messageId: message.id }),
   ];
 }
@@ -714,6 +854,43 @@ function acknowledgeGuild(guildId: Id): void {
   void run(() => api.request<unknown>("POST", `/guilds/${encodeURIComponent(guildId)}/ack`, {}));
 }
 
+function notificationBranch(guildId: Id): MenuItem {
+  const state = get(app);
+  const own = notificationSetting(state, "guild", guildId);
+  const level = own?.level ?? inheritedNotificationLevel(state, "guild", guildId).level;
+  return {
+    kind: "submenu",
+    id: "notify-settings",
+    label: "Paramètres de notification",
+    icon: "bell",
+    items: [
+      ...LEVELS.map(
+        (choice): MenuItem => ({
+          kind: "check",
+          id: `level-${choice}`,
+          label: LEVEL_LABELS[choice],
+          checked: level === choice,
+          run: () => {
+            setNotificationLevel("guild", guildId, choice);
+            confirmed("Notifications du serveur", LEVEL_LABELS[choice]);
+          },
+        }),
+      ),
+      {
+        kind: "check",
+        id: "suppress-everyone",
+        label: "Ignorer @everyone et @here",
+        checked: own?.suppress_everyone === true,
+        run: (checked) => setSuppressEveryone("guild", guildId, checked),
+      },
+      separator("notify-more"),
+      action("notify-all", "Tous les réglages…", "settings", () =>
+        void within(guildId, { kind: "notifications", scope: "guild", id: guildId }),
+      ),
+    ],
+  };
+}
+
 async function leave(guildId: Id): Promise<void> {
   if (get(app).activeGuildId === guildId) {
     await leaveGuild();
@@ -732,27 +909,47 @@ function guildItems(guildId: Id): MenuItem[] {
     return [];
   }
   const badge = guildBadge(state, guildId);
+  const owner = guild.owner_id === state.user.id;
+  const known = state.mode === "guild" && state.activeGuildId === guildId;
+  const authorized = owner || (known && grants(guildPermissions(state), MANAGE_GUILD));
+  const hidden = state.hiddenMutedGuilds.includes(guildId);
   const items: MenuItem[] = [
-    action("mark-read", "Marquer comme lu", "check", () => acknowledgeGuild(guildId), {
-      disabled: !badge.unread && badge.mentions === 0,
-    }),
+    action(
+      "mark-read",
+      "Marquer comme lu",
+      "check",
+      () => {
+        acknowledgeGuild(guildId);
+        confirmed("Marqué comme lu", guild.name);
+      },
+      { disabled: !badge.unread && badge.mentions === 0 },
+    ),
     separator("invite"),
-    action("invite", "Inviter sur le serveur", "user-plus", () =>
-      void within(guildId, { kind: "invite" }),
-    ),
+    action("invite", "Inviter des gens", "user-plus", () => void within(guildId, { kind: "invite" })),
     separator("settings"),
-    action("notifications", "Paramètres de notifications", "bell", () =>
-      void within(guildId, { kind: "notifications", scope: "guild", id: guildId }),
-    ),
-    action("settings", "Paramètres du serveur", "settings", () =>
-      void within(guildId, { kind: "guild-settings", section: "overview" }),
-    ),
-    action("profile", "Modifier le profil par serveur", "pencil", () =>
+    muteBranch("guild", guildId, "Couper le son du serveur", guild.name),
+    notificationBranch(guildId),
+    {
+      kind: "check",
+      id: "hide-muted",
+      label: "Masquer les salons en sourdine",
+      checked: hidden,
+      run: (checked) => void import("./channelTools").then((tools) => tools.setHideMuted(guildId, checked)),
+    },
+    separator("profile"),
+    action("profile", "Modifier le profil de serveur", "pencil", () =>
       void within(guildId, { kind: "guild-settings", section: "profile" }),
     ),
+    ...(authorized
+      ? [
+          action("settings", "Paramètres du serveur", "settings", () =>
+            void within(guildId, { kind: "guild-settings", section: "overview" }),
+          ),
+        ]
+      : []),
     ...identifierItems({ kind: "guild", guildId }),
   ];
-  if (guild.owner_id !== state.user.id) {
+  if (!owner) {
     items.push(
       action("leave", "Quitter le serveur", "logout", () => void leave(guildId), {
         danger: true,
@@ -763,9 +960,9 @@ function guildItems(guildId: Id): MenuItem[] {
   return items;
 }
 
-export function menuItems(target: MenuTarget, x: number, y: number): MenuItem[] {
+export function menuItems(target: MenuTarget): MenuItem[] {
   if (target.kind === "member") {
-    return tidy(memberItems(target.userId, x, y));
+    return tidy(memberItems(target.userId));
   }
   if (target.kind === "channel") {
     return tidy(channelItems(target.channelId));
@@ -807,15 +1004,57 @@ function dmItems(dmId: Id): MenuItem[] {
     return [];
   }
   const unread = (state.readStates[dmId]?.unreadCount ?? 0) > 0;
-  const partner = channel.is_group ? null : (channel.recipients.find((user) => user.id !== state.user?.id) ?? null);
-  return [
-    action("dm-read", "Marquer comme lu", "check", () => void markConversationRead("dm", dmId), {
-      disabled: !unread,
-    }),
-    ...(partner === null ? [] : voiceInviteItems(partner.id)),
+  const notes = channel.saved_notes === true;
+  const official = channel.is_system_dm === true;
+  const partner =
+    channel.is_group || notes ? null : (channel.recipients.find((user) => user.id !== state.user?.id) ?? null);
+  const title = partner === null ? (channel.name ?? "Groupe") : nameOf(partner.id);
+  const items: MenuItem[] = [
+    action(
+      "dm-read",
+      "Marquer comme lu",
+      "check",
+      () => {
+        void markConversationRead("dm", dmId);
+        confirmed("Marqué comme lu", title);
+      },
+      { disabled: !unread },
+    ),
+  ];
+  if (partner !== null && !official) {
+    items.push(
+      action("profile", "Profil", "user", () => openFullProfile(partner.id)),
+      action("call", "Appeler", "phone", () => void call(partner.id)),
+      ...voiceInviteItems(partner.id),
+      separator("personal"),
+      ...personalItems(partner.id, null),
+    );
+  }
+  if (!notes) {
+    items.push(muteBranch("dm", dmId, "Couper le son", title));
+  }
+  items.push(separator("dm-close"));
+  if (partner !== null) {
+    items.push(action("dm-close", "Fermer la MP", "close", () => void closeDm(dmId)));
+    if (!official) {
+      items.push(blockItem(partner.id));
+    }
+  } else if (channel.is_group) {
+    items.push(
+      action(
+        "dm-leave",
+        "Quitter le groupe",
+        "logout",
+        () => void import("./groupDm").then((group) => group.leaveGroup(dmId)),
+        { danger: true, confirm: true },
+      ),
+    );
+  }
+  items.push(
     action("dm-export", "Exporter l'archive", "download", () => exportModal.set({ kind: "dm", dmId })),
     ...identifierItems({ kind: "channel", channelId: dmId }),
-  ];
+  );
+  return items;
 }
 
 function folderItems(folderId: number): MenuItem[] {
@@ -859,6 +1098,6 @@ export function buildMenu(target: MenuTarget, x: number, y: number): MenuView {
     y,
     label: LABELS[target.kind],
     scope: target.kind,
-    build: () => menuItems(target, x, y),
+    build: () => menuItems(target),
   };
 }

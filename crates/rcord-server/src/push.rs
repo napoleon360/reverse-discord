@@ -336,7 +336,8 @@ async fn decision_for(
                 silent: delivery.silent,
             }
         }
-        Origin::Dm { .. } => NotifyContext::Dm {
+        Origin::Dm { dm_id, .. } => NotifyContext::Dm {
+            dm_id: *dm_id,
             silent: delivery.silent,
         },
     };

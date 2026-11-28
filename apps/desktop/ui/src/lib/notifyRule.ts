@@ -11,7 +11,7 @@ import type { SoundEvent } from "./soundfx";
 export type PresenceChoice = "online" | "idle" | "dnd" | "offline";
 
 export type NotifyContext =
-  | { kind: "dm"; silent?: boolean }
+  | { kind: "dm"; dmId?: Id; silent?: boolean }
   | {
       kind: "channel";
       guildId: Id | null;
@@ -49,7 +49,10 @@ function passesSettings(settings: UserSettings, context: NotifyContext, now: num
     return false;
   }
   if (context.kind === "dm") {
-    return global === null || global.level !== "nothing";
+    return (
+      !isMuted(findSetting(settings, "dm", context.dmId ?? null), now) &&
+      (global === null || global.level !== "nothing")
+    );
   }
   const guild = context.guildId === null ? null : findSetting(settings, "guild", context.guildId);
   const channel = findSetting(settings, "channel", context.channelId);

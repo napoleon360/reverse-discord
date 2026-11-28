@@ -353,17 +353,68 @@ pub async fn get(pool: &SqlitePool, dm_id: ChannelId) -> sqlx::Result<Option<DmC
 }
 
 pub async fn list_for_user(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<DmChannel>> {
+    listed_for_user(pool, user_id, false).await
+}
+
+pub async fn list_open_for_user(
+    pool: &SqlitePool,
+    user_id: UserId,
+) -> sqlx::Result<Vec<DmChannel>> {
+    listed_for_user(pool, user_id, true).await
+}
+
+pub async fn close(pool: &SqlitePool, user_id: UserId, dm_id: ChannelId) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO dm_closures (user_id, dm_id, closed_through)
+         VALUES (?1, ?2, COALESCE((SELECT MAX(id) FROM dm_messages WHERE dm_id = ?2), 0))
+         ON CONFLICT (user_id, dm_id) DO UPDATE SET closed_through = excluded.closed_through",
+    )
+    .bind(user_id.as_u64() as i64)
+    .bind(dm_id.as_u64() as i64)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn reopen(pool: &SqlitePool, user_id: UserId, dm_id: ChannelId) -> sqlx::Result<bool> {
+    let removed = sqlx::query("DELETE FROM dm_closures WHERE user_id = ? AND dm_id = ?")
+        .bind(user_id.as_u64() as i64)
+        .bind(dm_id.as_u64() as i64)
+        .execute(pool)
+        .await?;
+    Ok(removed.rows_affected() > 0)
+}
+
+pub async fn reopen_for_everyone(pool: &SqlitePool, dm_id: ChannelId) -> sqlx::Result<u64> {
+    let removed = sqlx::query("DELETE FROM dm_closures WHERE dm_id = ?")
+        .bind(dm_id.as_u64() as i64)
+        .execute(pool)
+        .await?;
+    Ok(removed.rows_affected())
+}
+
+async fn listed_for_user(
+    pool: &SqlitePool,
+    user_id: UserId,
+    open_only: bool,
+) -> sqlx::Result<Vec<DmChannel>> {
     let channels = sqlx::query_as::<_, DmRow>(&format!(
         "SELECT {DM_COLUMNS}
          FROM dm_channels d
          JOIN dm_recipients r ON r.dm_id = d.id
-         WHERE r.user_id = ?
+         WHERE r.user_id = ?1
+           AND (?3 = 0 OR NOT EXISTS (
+               SELECT 1 FROM dm_closures k
+               WHERE k.user_id = ?1 AND k.dm_id = d.id
+                 AND k.closed_through >= COALESCE((SELECT MAX(m.id) FROM dm_messages m WHERE m.dm_id = d.id), 0)
+           ))
          ORDER BY d.saved_notes DESC,
                   COALESCE((SELECT MAX(m.id) FROM dm_messages m WHERE m.dm_id = d.id), d.id) DESC
-         LIMIT ?"
+         LIMIT ?2"
     ))
     .bind(user_id.as_u64() as i64)
     .bind(LIST_LIMIT)
+    .bind(i64::from(open_only))
     .fetch_all(pool)
     .await?;
     let recipients = sqlx::query_as::<_, RecipientRow>(

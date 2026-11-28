@@ -1,14 +1,18 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { focusTrap } from "../lib/a11y";
-  import type { DmMessage, Id, Message } from "../lib/api";
+  import type { Bookmark, DmMessage, Id, Message } from "../lib/api";
+  import { listBookmarks } from "../lib/api";
+  import { escapeLayer } from "../lib/escapeStack";
   import { compareIds, displayName, formatTime } from "../lib/format";
+  import { acknowledgeInbox, loadUnread } from "../lib/inboxApi";
   import { inboxPanel } from "../lib/panels";
   import type { InboxTab } from "../lib/panels";
   import { deleteReminder, listMentions, listRecent } from "../lib/reminders";
   import type { InboxMention, MentionReason } from "../lib/reminders";
   import { sortReminders, whenLabel } from "../lib/reminderTimes";
   import { badgeLabel, unseenReminders } from "../lib/signature";
+  import { pushToast } from "../lib/toasts";
   import {
     app,
     attempt,
@@ -17,12 +21,12 @@
     isUnread,
     jumpToReminder,
     lookupUser,
-    markConversationRead,
     markRemindersSeen,
     messageExcerpt,
     reminderSummary,
     revealDmMessage,
     revealMessage,
+    scopeMuted,
   } from "../lib/store";
   import type { AppState } from "../lib/store";
   import Icon from "./Icon.svelte";
@@ -40,18 +44,21 @@
     count: number;
     lastMessageId: Id | null;
     lastReadId: Id | null;
+    muted: boolean;
   };
 
   type Recent = Array<Message | DmMessage>;
 
   const TABS: ReadonlyArray<{ id: InboxTab; label: string }> = [
-    { id: "unread", label: "Non-lus" },
+    { id: "unread", label: "Non lus" },
     { id: "mentions", label: "Mentions" },
-    { id: "reminders", label: "Rappels" },
+    { id: "saved", label: "Signets" },
   ];
   const UNREAD_LIMIT = 30;
   const PREVIEW_LIMIT = 10;
   const PREVIEW_SHOWN = 3;
+  const BOOKMARK_PAGE = 30;
+  const CONFIRM_MS = 2_500;
   const REASONS: Readonly<Record<MentionReason, string>> = {
     user: "@vous",
     role: "@rôle",
@@ -67,8 +74,19 @@
   let mentionsLoaded = $state(false);
   let mentionsBusy = $state(false);
   let mentionsError = $state<string | null>(null);
+  let onlyHere = $state(false);
+  let mentionsScope = $state<Id | null>(null);
+  let serverMuted = $state<ReadonlySet<Id>>(new Set());
+  let unreadLoaded = $state(false);
+  let acking = $state(false);
+  let bookmarks = $state<Bookmark[]>([]);
+  let bookmarksLoaded = $state(false);
+  let bookmarksBusy = $state(false);
+  let bookmarksComplete = $state(false);
 
-  const unread = $derived(unreadEntries($app));
+  const hereGuildId = $derived($app.mode === "guild" ? $app.activeGuildId : null);
+  const hereName = $derived($app.guilds.find((guild) => guild.id === hereGuildId)?.name ?? null);
+  const unread = $derived(unreadEntries($app, serverMuted));
   const mentionTotal = $derived(
     Object.entries($app.readStates).reduce(
       (total, [id, mark]) => total + ($app.dms.some((dm) => dm.id === id) ? 0 : mark.mentionCount),
@@ -77,8 +95,9 @@
   );
   const reminders = $derived(sortReminders($app.reminders));
   const unseen = $derived(unseenReminders($app.reminders, $app.remindersSeenAt));
+  const bookmarkSignature = $derived($app.bookmarkKeys.map((key) => key.id).join(","));
 
-  function unreadEntries(state: AppState): UnreadEntry[] {
+  function unreadEntries(state: AppState, muted: ReadonlySet<Id>): UnreadEntry[] {
     const guildNames = new Map(state.guilds.map((guild) => [guild.id, guild.name]));
     const listed: UnreadEntry[] = [];
     for (const channel of state.channelIndex) {
@@ -93,6 +112,10 @@
           count: mark.mentionCount,
           lastMessageId: mark.lastMessageId,
           lastReadId: mark.lastReadId,
+          muted:
+            muted.has(channel.id) ||
+            scopeMuted(state, "channel", channel.id) ||
+            scopeMuted(state, "guild", channel.guild_id),
         });
       }
     }
@@ -108,6 +131,7 @@
           count: mark.unreadCount,
           lastMessageId: mark.lastMessageId,
           lastReadId: mark.lastReadId,
+          muted: muted.has(channel.id) || scopeMuted(state, "dm", channel.id),
         });
       }
     }
@@ -135,6 +159,53 @@
     inboxPanel.set(next);
   }
 
+  function confirmed(title: string, body: string): void {
+    pushToast({ title, body, tone: "info", action: null }, CONFIRM_MS);
+  }
+
+  async function loadServerUnread(): Promise<void> {
+    const outcome = await attempt(() => loadUnread());
+    unreadLoaded = true;
+    if (outcome.ok) {
+      serverMuted = new Set(
+        outcome.value.entries.filter((entry) => entry.muted === true).map((entry) => entry.channel_id),
+      );
+    }
+  }
+
+  function failed(error: string): void {
+    app.update((state) => ({ ...state, error }));
+  }
+
+  async function markOne(entry: UnreadEntry): Promise<void> {
+    if (acking) {
+      return;
+    }
+    acking = true;
+    const body = entry.kind === "channel" ? { channel_ids: [entry.id] } : { dm_ids: [entry.id] };
+    const outcome = await attempt(() => acknowledgeInbox(body));
+    acking = false;
+    if (outcome.ok) {
+      confirmed("Marqué comme lu", entry.title);
+    } else {
+      failed(outcome.error);
+    }
+  }
+
+  async function markAll(): Promise<void> {
+    if (acking || unread.length === 0) {
+      return;
+    }
+    acking = true;
+    const outcome = await attempt(() => acknowledgeInbox({ all: true }));
+    acking = false;
+    if (outcome.ok) {
+      confirmed("Tout est lu", outcome.value === 1 ? "1 conversation marquée comme lue" : `${outcome.value} conversations marquées comme lues`);
+    } else {
+      failed(outcome.error);
+    }
+  }
+
   async function loadPreviews(entries: UnreadEntry[]): Promise<void> {
     for (const entry of entries.slice(0, PREVIEW_LIMIT)) {
       if (previews[entry.id] !== undefined || pendingPreviews.has(entry.id)) {
@@ -151,11 +222,13 @@
     if (mentionsBusy) {
       return;
     }
+    const scope = onlyHere ? hereGuildId : null;
     mentionsBusy = true;
     mentionsError = null;
-    const outcome = await attempt(() => listMentions(more ? nextBefore : null));
+    const outcome = await attempt(() => listMentions(more ? nextBefore : null, scope));
     mentionsBusy = false;
     mentionsLoaded = true;
+    mentionsScope = scope;
     if (!outcome.ok) {
       mentionsError = outcome.error;
       return;
@@ -164,6 +237,24 @@
     const added = outcome.value.mentions.filter((entry) => !known.has(entry.message.id));
     mentions = more ? [...mentions, ...added] : added;
     nextBefore = outcome.value.next_before ?? null;
+  }
+
+  async function loadBookmarks(more: boolean): Promise<void> {
+    if (bookmarksBusy) {
+      return;
+    }
+    bookmarksBusy = true;
+    const before = more && bookmarks.length > 0 ? bookmarks[bookmarks.length - 1].id : null;
+    const outcome = await attempt(() => listBookmarks(before, BOOKMARK_PAGE));
+    bookmarksBusy = false;
+    bookmarksLoaded = true;
+    if (!outcome.ok) {
+      return;
+    }
+    bookmarksComplete = outcome.value.length < BOOKMARK_PAGE;
+    const known = new Set(more ? bookmarks.map((entry) => entry.id) : []);
+    const added = outcome.value.filter((entry) => !known.has(entry.id));
+    bookmarks = more ? [...bookmarks, ...added] : added;
   }
 
   const previewKey = $derived(
@@ -180,9 +271,21 @@
   });
 
   $effect(() => {
+    if (tab === "unread") {
+      untrack(() => {
+        if (!unreadLoaded) {
+          void loadServerUnread();
+        }
+      });
+    }
+  });
+
+  $effect(() => {
+    const wanted = onlyHere ? hereGuildId : null;
     if (tab === "mentions") {
       untrack(() => {
-        if (!mentionsLoaded) {
+        if (!mentionsLoaded || mentionsScope !== wanted) {
+          nextBefore = null;
           void loadMentions(false);
         }
       });
@@ -190,14 +293,33 @@
   });
 
   $effect(() => {
-    if (tab === "reminders" && unseen > 0) {
-      untrack(() => markRemindersSeen());
+    if (tab === "saved") {
+      untrack(() => {
+        if (!bookmarksLoaded) {
+          void loadBookmarks(false);
+        }
+        if (unseen > 0) {
+          markRemindersSeen();
+        }
+      });
     }
+  });
+
+  $effect(() => {
+    const ids = new Set(bookmarkSignature === "" ? [] : bookmarkSignature.split(","));
+    untrack(() => {
+      if (bookmarksLoaded && bookmarks.some((entry) => !ids.has(entry.id))) {
+        bookmarks = bookmarks.filter((entry) => ids.has(entry.id));
+      }
+    });
   });
 
   $effect(() => {
     const authors = new Set<Id>();
     for (const entry of mentions) {
+      authors.add(entry.message.author_id);
+    }
+    for (const entry of bookmarks) {
       authors.add(entry.message.author_id);
     }
     for (const reminder of $app.reminders) {
@@ -236,7 +358,23 @@
     }
   }
 
-  function mentionPlace(entry: InboxMention): string {
+  function openBookmark(entry: Bookmark): void {
+    close();
+    if (entry.kind === "channel") {
+      void revealMessage(entry.guild_id, entry.message.channel_id, entry.message.id);
+    } else {
+      void revealDmMessage(entry.message.dm_id, entry.message.id);
+    }
+  }
+
+  function dropBookmark(entry: Bookmark): void {
+    const place = entry.kind === "channel" ? { channelId: entry.message.channel_id } : { dmId: entry.message.dm_id };
+    void import("../lib/collections").then((loaded) =>
+      loaded.toggleSaved(place, entry.message.id, entry.attachment_id),
+    );
+  }
+
+  function placeOf(entry: InboxMention | Bookmark): string {
     if (entry.kind === "dm") {
       const channel = $app.dms.find((dm) => dm.id === entry.message.dm_id);
       return channel === undefined ? "Message privé" : dmTitle($app, channel);
@@ -254,16 +392,7 @@
     const channel = $app.channelIndex.find((item) => item.id === reminder.channel_id);
     return channel === undefined ? "#salon" : `#${channel.name}`;
   }
-
-  function onKey(event: KeyboardEvent): void {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      close();
-    }
-  }
 </script>
-
-<svelte:window onkeydown={onKey} />
 
 <button type="button" class="veil" aria-label="Fermer la boîte de réception" onclick={close}></button>
 <div
@@ -273,11 +402,12 @@
   aria-labelledby="inbox-title"
   data-testid="inbox-panel"
   use:focusTrap
+  use:escapeLayer={close}
 >
   <header>
     <span class="mark" aria-hidden="true"><Icon name="inbox" size={18} /></span>
     <h2 id="inbox-title">Boîte de réception</h2>
-    <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={close}>
+    <button type="button" class="icon-button" title="Fermer (Échap)" aria-label="Fermer" onclick={close}>
       <Icon name="close" size={16} />
     </button>
   </header>
@@ -302,18 +432,34 @@
 
   <div class="list" role="tabpanel" aria-label={TABS.find((entry) => entry.id === tab)?.label}>
     {#if tab === "unread"}
+      <div class="toolbar">
+        <span class="ui-hint">{unread.length === 0 ? "Rien à lire" : `${unread.length} conversation${unread.length > 1 ? "s" : ""}`}</span>
+        <button
+          type="button"
+          class="button-quiet small"
+          data-testid="inbox-mark-all"
+          disabled={unread.length === 0 || acking}
+          onclick={() => void markAll()}
+        >
+          <Icon name="check" size={14} />
+          {acking ? "Marquage…" : "Tout marquer comme lu"}
+        </button>
+      </div>
       {#if unread.length === 0}
         <p class="ui-empty" data-testid="inbox-empty">Vous êtes à jour : aucun message non lu.</p>
       {:else}
         <ul>
           {#each unread as entry (entry.id)}
             {@const recent = fresh(entry)}
-            <li class="item" data-testid="inbox-unread-item" data-conversation={entry.id}>
+            <li class="item" class:muted={entry.muted} data-testid="inbox-unread-item" data-conversation={entry.id}>
               <div class="row">
                 <button type="button" class="jump" onclick={() => openUnread(entry)}>
                   <Icon name={entry.kind === "dm" ? "at" : "hash"} size={14} />
                   <span class="title">{entry.title}</span>
                   <span class="place">{entry.place}</span>
+                  {#if entry.muted}
+                    <span class="quiet" title="Son coupé" data-testid="inbox-muted"><Icon name="bell-off" size={12} /></span>
+                  {/if}
                   {#if entry.count > 0}
                     <span class="ui-badge live">{badgeLabel(entry.count)}</span>
                   {/if}
@@ -322,9 +468,11 @@
                   type="button"
                   class="button-quiet small"
                   data-testid="inbox-mark-read"
-                  onclick={() => void markConversationRead(entry.kind, entry.id)}
+                  title="Marquer cette conversation comme lue"
+                  disabled={acking}
+                  onclick={() => void markOne(entry)}
                 >
-                  Marquer lu
+                  Marquer comme lu
                 </button>
               </div>
               {#each recent as message (message.id)}
@@ -339,10 +487,24 @@
         </ul>
       {/if}
     {:else if tab === "mentions"}
+      <div class="toolbar">
+        <label class="filter" class:disabled={hereGuildId === null} title={hereName === null ? "Ouvrez un serveur pour filtrer" : `Seulement ${hereName}`}>
+          <input
+            type="checkbox"
+            data-testid="inbox-only-here"
+            disabled={hereGuildId === null}
+            bind:checked={onlyHere}
+          />
+          Ce serveur uniquement
+        </label>
+        {#if mentionsBusy}
+          <span class="ui-hint" role="status">Chargement…</span>
+        {/if}
+      </div>
       {#if mentionsError !== null}
         <p class="ui-alert" role="alert">{mentionsError}</p>
       {/if}
-      {#if mentionsLoaded && mentions.length === 0 && mentionsError === null}
+      {#if mentionsLoaded && mentions.length === 0 && mentionsError === null && !mentionsBusy}
         <p class="ui-empty" data-testid="inbox-empty">Aucune mention pour le moment.</p>
       {/if}
       <ul>
@@ -368,9 +530,19 @@
                 {/if}
                 <time>{formatTime(entry.message.id)}</time>
               </span>
-              <span class="place">{mentionPlace(entry)}</span>
+              <span class="place">{placeOf(entry)}</span>
               <span class="what">{messageExcerpt($app, entry.message, 180)}</span>
             </button>
+            <div class="actions">
+              <button
+                type="button"
+                class="button-quiet small"
+                data-testid="inbox-mention-jump"
+                onclick={() => openMention(entry)}
+              >
+                Aller au message
+              </button>
+            </div>
           </li>
         {/each}
       </ul>
@@ -383,12 +555,66 @@
         >
           Charger plus
         </button>
-      {:else if mentionsBusy}
-        <p class="ui-hint">Chargement…</p>
       {/if}
     {:else}
-      {#if reminders.length === 0}
+      <h3 class="section">Signets</h3>
+      {#if bookmarksLoaded && bookmarks.length === 0}
         <p class="ui-empty" data-testid="inbox-empty">
+          Aucun signet. Faites un clic droit sur un message puis « Ajouter aux signets ».
+        </p>
+      {:else if !bookmarksLoaded}
+        <p class="ui-hint" role="status">Chargement…</p>
+      {/if}
+      <ul>
+        {#each bookmarks as entry (entry.id)}
+          <li class="item" data-testid="inbox-bookmark-item" data-message={entry.message.id}>
+            <button type="button" class="mention" onclick={() => openBookmark(entry)}>
+              <span class="meta">
+                <span class="who">{author(entry.message.author_id)}</span>
+                <time>{formatTime(entry.message.id)}</time>
+              </span>
+              <span class="place">{placeOf(entry)}</span>
+              <span class="what">{messageExcerpt($app, entry.message, 180)}</span>
+            </button>
+            <div class="actions">
+              <button
+                type="button"
+                class="button-quiet small"
+                data-testid="inbox-bookmark-jump"
+                onclick={() => openBookmark(entry)}
+              >
+                Aller au message
+              </button>
+              <button
+                type="button"
+                class="button-quiet small danger"
+                data-testid="inbox-bookmark-remove"
+                onclick={() => dropBookmark(entry)}
+              >
+                Retirer
+              </button>
+            </div>
+          </li>
+        {/each}
+      </ul>
+      {#if bookmarksLoaded && !bookmarksComplete}
+        <button
+          type="button"
+          class="button-quiet more"
+          disabled={bookmarksBusy}
+          onclick={() => void loadBookmarks(true)}
+        >
+          Charger plus
+        </button>
+      {/if}
+      <h3 class="section">
+        Rappels
+        {#if unseen > 0}
+          <span class="ui-badge accent">{badgeLabel(unseen)}</span>
+        {/if}
+      </h3>
+      {#if reminders.length === 0}
+        <p class="ui-empty" data-testid="inbox-reminders-empty">
           Aucun rappel. Faites un clic droit sur un message puis « Me rappeler ».
         </p>
       {:else}
@@ -592,5 +818,47 @@
   .more {
     width: 100%;
     margin-top: 8px;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 32px;
+    padding: 0 4px 6px;
+  }
+  .toolbar .small {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-normal);
+    font-size: 0.8125rem;
+    cursor: pointer;
+  }
+  .filter.disabled {
+    color: var(--text-faint);
+    cursor: default;
+  }
+  .section {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 10px 4px 6px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+  .section:first-child {
+    margin-top: 2px;
+  }
+  .item.muted .title {
+    color: var(--text-muted);
   }
 </style>

@@ -63,10 +63,13 @@ export async function deleteReminder(reminderId: Id): Promise<boolean> {
   return true;
 }
 
-export function listMentions(before: Id | null): Promise<MentionsPage> {
+export function listMentions(before: Id | null, guildId: Id | null = null): Promise<MentionsPage> {
   const query = new URLSearchParams({ limit: String(MENTIONS_PAGE) });
   if (before !== null) {
     query.set("before", idSegment(before));
+  }
+  if (guildId !== null) {
+    query.set("guild_id", idSegment(guildId));
   }
   return request<MentionsPage>("GET", `/users/@me/mentions?${query.toString()}`);
 }

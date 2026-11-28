@@ -1,6 +1,14 @@
 export type MessageLinkTarget = { guildId: string | null; channelId: string; messageId: string };
 
+export type ChannelLinkTarget = { guildId: string; channelId: string };
+
 const PATH = /^\/channels\/(@me|\d{1,20})\/(\d{1,20})\/(\d{1,20})\/?$/;
+const CHANNEL_PATH = /^\/channels\/(\d{1,20})\/(\d{1,20})\/?$/;
+
+export function channelPathTarget(pathname: string): ChannelLinkTarget | null {
+  const found = CHANNEL_PATH.exec(pathname);
+  return found === null ? null : { guildId: found[1], channelId: found[2] };
+}
 
 export function messagePathTarget(pathname: string): MessageLinkTarget | null {
   const found = PATH.exec(pathname);

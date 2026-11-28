@@ -800,7 +800,7 @@ export type UiSettingsPatch = Partial<Omit<UiSettings, "updated_at">>;
 
 export type NotificationLevel = "all" | "mentions" | "nothing";
 
-export type NotificationScope = "global" | "guild" | "channel";
+export type NotificationScope = "global" | "guild" | "channel" | "dm";
 
 export type NotificationTarget = { scope: NotificationScope; scope_id: Id | null };
 

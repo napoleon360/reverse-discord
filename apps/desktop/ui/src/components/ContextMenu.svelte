@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import { closeContextMenu } from "../lib/contextMenu";
   import type { MenuAction, MenuBranch, MenuItem, MenuView } from "../lib/contextMenu";
+  import { escapeLayer } from "../lib/escapeStack";
   import { placeMenu, placeSubmenu, stepIndex } from "../lib/menuLayout";
   import type { Placement } from "../lib/menuLayout";
   import { app } from "../lib/store";
@@ -13,6 +14,7 @@
 
   const HIDDEN: Placement = { left: -9999, top: -9999 };
   const FOCUSABLE = "[data-menu-item]:not([aria-disabled='true'])";
+  const BRANCH_GRACE_MS = 180;
 
   let layer = $state<HTMLDivElement | null>(null);
   let panel = $state<HTMLDivElement | null>(null);
@@ -22,6 +24,7 @@
   let branchId = $state<string | null>(null);
   let armed = $state<string | null>(null);
   let restore: HTMLElement | null = null;
+  let graceTimer: ReturnType<typeof setTimeout> | null = null;
 
   const items = $derived.by((): MenuItem[] => {
     void $app;
@@ -57,7 +60,53 @@
     }
   }
 
+  function escape(): void {
+    if (branchId !== null) {
+      closeBranch(true);
+    } else {
+      close();
+    }
+  }
+
+  function holdBranch(): void {
+    if (graceTimer !== null) {
+      clearTimeout(graceTimer);
+      graceTimer = null;
+    }
+  }
+
+  function afterGrace(step: () => void): void {
+    holdBranch();
+    if (branchId === null) {
+      step();
+      return;
+    }
+    graceTimer = setTimeout(() => {
+      graceTimer = null;
+      step();
+    }, BRANCH_GRACE_MS);
+  }
+
+  function leaveBranch(nested: boolean): void {
+    if (nested) {
+      holdBranch();
+    } else if (branchId !== null) {
+      afterGrace(() => closeBranch(false));
+    }
+  }
+
+  function placeAll(): void {
+    if (panel !== null) {
+      position = placeMenu({ x: view.x, y: view.y }, panel.getBoundingClientRect(), viewport());
+    }
+    const anchor = branchId === null ? null : trigger(branchId);
+    if (anchor !== null && branchPanel !== null) {
+      branchPosition = placeSubmenu(anchor.getBoundingClientRect(), branchPanel.getBoundingClientRect(), viewport());
+    }
+  }
+
   async function openBranch(id: string, focusFirst: boolean): Promise<void> {
+    holdBranch();
     armed = null;
     if (branchId !== id) {
       branchPosition = HIDDEN;
@@ -76,6 +125,7 @@
   }
 
   function closeBranch(refocus: boolean): void {
+    holdBranch();
     const id = branchId;
     branchId = null;
     if (refocus && id !== null) {
@@ -108,16 +158,6 @@
     const focused = document.activeElement;
     const inBranch = branchPanel !== null && focused instanceof Node && branchPanel.contains(focused);
     const slider = focused instanceof HTMLInputElement && focused.type === "range";
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      if (inBranch) {
-        closeBranch(true);
-      } else {
-        close();
-      }
-      return;
-    }
     if (event.key === "Tab") {
       event.preventDefault();
       close();
@@ -153,16 +193,30 @@
     }
   }
 
+  $effect(() => {
+    const watched = branchPanel;
+    if (watched === null) {
+      return;
+    }
+    const observer = new ResizeObserver(() => placeAll());
+    observer.observe(watched);
+    return () => observer.disconnect();
+  });
+
   onMount(() => {
     restore = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const observer = new ResizeObserver(() => placeAll());
     if (panel !== null) {
-      position = placeMenu({ x: view.x, y: view.y }, panel.getBoundingClientRect(), viewport());
+      placeAll();
       panel.focus({ preventScroll: true });
+      observer.observe(panel);
     }
     document.addEventListener("pointerdown", onPointer, true);
     window.addEventListener("resize", closeContextMenu);
     window.addEventListener("blur", closeContextMenu);
     return () => {
+      holdBranch();
+      observer.disconnect();
       document.removeEventListener("pointerdown", onPointer, true);
       window.removeEventListener("resize", closeContextMenu);
       window.removeEventListener("blur", closeContextMenu);
@@ -173,6 +227,13 @@
 {#snippet entry(item: MenuItem, nested: boolean)}
   {#if item.kind === "separator"}
     <hr />
+  {:else if item.kind === "note"}
+    <p class="note" data-testid={`menu-${item.id}`} onpointerenter={() => leaveBranch(nested)}>
+      {#if item.icon !== undefined}
+        <Icon name={item.icon} size={14} />
+      {/if}
+      <span>{item.label}</span>
+    </p>
   {:else if item.kind === "action"}
     <button
       type="button"
@@ -186,11 +247,7 @@
       data-menu-item
       data-menu-id={item.id}
       data-testid={`menu-${item.id}`}
-      onpointerenter={() => {
-        if (!nested) {
-          closeBranch(false);
-        }
-      }}
+      onpointerenter={() => leaveBranch(nested)}
       onclick={() => activate(item)}
     >
       <span class="label">{armed === item.id ? `Confirmer : ${item.label}` : item.label}</span>
@@ -209,7 +266,7 @@
       data-menu-item
       data-menu-id={item.id}
       data-testid={`menu-${item.id}`}
-      onpointerenter={() => closeBranch(false)}
+      onpointerenter={() => leaveBranch(nested)}
       onclick={() => item.run(!item.checked)}
     >
       <span class="label">{item.label}</span>
@@ -225,7 +282,7 @@
       </span>
     </button>
   {:else if item.kind === "slider"}
-    <label class="slider" onpointerenter={() => closeBranch(false)}>
+    <label class="slider" onpointerenter={() => leaveBranch(nested)}>
       <span class="slider-head">
         <span class="label">{item.label}</span>
         <output data-testid={`menu-${item.id}-value`}>{item.value} {item.unit}</output>
@@ -256,7 +313,13 @@
       data-menu-item
       data-menu-id={item.id}
       data-testid={`menu-${item.id}`}
-      onpointerenter={() => void openBranch(item.id, false)}
+      onpointerenter={() => {
+        if (branchId !== item.id) {
+          afterGrace(() => void openBranch(item.id, false));
+        } else {
+          holdBranch();
+        }
+      }}
       onclick={() => void openBranch(item.id, true)}
     >
       <span class="label">{item.label}</span>
@@ -265,7 +328,7 @@
   {/if}
 {/snippet}
 
-<div class="layer" bind:this={layer}>
+<div class="layer" bind:this={layer} use:escapeLayer={escape}>
   <div
     class="menu ui-glass"
     role="menu"
@@ -295,6 +358,7 @@
       style:top={`${branchPosition.top}px`}
       bind:this={branchPanel}
       onkeydown={onKey}
+      onpointerenter={holdBranch}
       oncontextmenu={(event) => event.preventDefault()}
     >
       {#each branch.items as item (item.id)}
@@ -334,6 +398,16 @@
   .menu.reactions {
     flex-direction: row;
     min-width: 0;
+  }
+  .note {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    padding: 4px 8px 6px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    font-weight: 600;
   }
   hr {
     width: calc(100% - 12px);

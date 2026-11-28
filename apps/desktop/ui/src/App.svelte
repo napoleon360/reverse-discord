@@ -931,10 +931,10 @@
 {/if}
 
 {#if $inboxPanel !== null}
-  {#await import("./components/InboxPanel.svelte") then loaded}
-    {@const InboxPanel = loaded.default}
+  {#await import("./components/InboxPopover.svelte") then loaded}
+    {@const InboxPopover = loaded.default}
     {#if $inboxPanel !== null}
-      <InboxPanel tab={$inboxPanel} />
+      <InboxPopover tab={$inboxPanel} />
     {/if}
   {:catch}
     {@render loadFailure(() => inboxPanel.set(null))}

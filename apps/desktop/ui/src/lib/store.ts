@@ -85,7 +85,7 @@ import { GatewayConnection } from "./gateway";
 import type { GatewayStatus } from "./gateway";
 import { lockedChannelIds } from "./channelAccess";
 import { PENDING_INVITE_KEY, inviteCodeFrom, invitePathCode, isInviteCode } from "./invites";
-import { messagePathTarget } from "./messageLinks";
+import { channelPathTarget, messagePathTarget } from "./messageLinks";
 import { relayDispatch } from "./panels";
 import { INBOX_SEEN_KEY, inboxCount, stripSilentPrefix } from "./signature";
 import { reminderDecision } from "./notifyRule";
@@ -4507,7 +4507,10 @@ function applyDmMessage(payload: Record<string, unknown>): void {
     requestAck("dm", channel.id);
     return;
   }
-  const decision = notificationAlert({ kind: "dm", silent: message.silent === true }, message.author_id);
+  const decision = notificationAlert(
+    { kind: "dm", dmId: channel.id, silent: message.silent === true },
+    message.author_id,
+  );
   if (decision === "silent") {
     return;
   }
@@ -5796,13 +5799,15 @@ async function startSession(token: string, user: User): Promise<void> {
     if (linked !== null) {
       linkedMessage = null;
       window.history.replaceState(null, "", "/");
-      void import("./linkNav").then((loaded) => loaded.followMessageLink(linked));
+      void import("./linkNav").then((loaded) => loaded.followLink(linked));
     }
   }
 }
 
 let linkedMessage =
-  typeof window === "undefined" ? null : messagePathTarget(window.location.pathname);
+  typeof window === "undefined"
+    ? null
+    : (messagePathTarget(window.location.pathname) ?? channelPathTarget(window.location.pathname));
 
 function applyAccount(account: Account): void {
   app.update((state) => {

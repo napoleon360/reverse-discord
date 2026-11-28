@@ -242,6 +242,13 @@ Webhooks, robots, commandes et interactions de J31 :
 - Côté interface, tout J31 se charge à la demande ; `botKit.ts` reste pur (types seulement) pour `node --test` ; une commande slash ne doit jamais partir en texte faute de module ou de liste chargés.
 - Paquet de démarrage : 492,74 kB après J31 (`VoiceParticipants` chargé quand un salon vocal a un occupant).
 
+Menus, sourdines et boîte de réception (J40) :
+
+- Un menu contextuel se construit dans `menus.ts` (chargé à la demande) ; toute sourdine passe par `muteBranch(scope, id, libellé, sujet)`, qui ajoute l’heure de fin et « Réactiver le son » ; une confirmation est un toast de 2,5 s, montré seulement quand l’action a réellement abouti.
+- Une couche qui doit se fermer à Échap avant tout le reste prend `use:escapeLayer={fermer}` (`escapeStack.ts`) ; `Shortcuts` ignore Échap tant qu’un `[data-escape-layer]`, un `[role="menu"]` ou une modale est ouvert.
+- Une nouvelle portée de réglage de notification se déclare dans `NotificationScope` (Rust et TypeScript), `scope_key` et `map_notification`, le filtre d’existence de `preferences::notifications`, `validated_target`, `SCOPES` et `SCOPE_ORDER` ; le `CHECK` de `scope_type` impose de reconstruire la table.
+- Paquet de démarrage : 493,85 kB après J40 ; `safeMode.ts` n’est chargé que si un CSS personnalisé est enregistré.
+
 Voix pro, aperçus et raccourcis (J39) :
 
 - Tout micro passe par `openMicrophone` de `webrtc.ts` : le filtre local (`noiseSuppression.ts`, `noise-worklet.js`) s’y branche à la demande et rend un flux qui remplace le micro partout ; un nouveau champ de `Processing` doit entrer dans `sameProcessing`, sinon le micro n’est pas rouvert au changement.

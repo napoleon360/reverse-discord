@@ -27,7 +27,7 @@ export type ReminderTarget =
 
 export const reminderModal = writable<ReminderTarget | null>(null);
 
-export type InboxTab = "unread" | "mentions" | "reminders";
+export type InboxTab = "unread" | "mentions" | "saved";
 
 export const inboxPanel = writable<InboxTab | null>(null);
 

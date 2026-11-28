@@ -35,7 +35,7 @@ fn throttle(state: &AppState, user_id: UserId) -> AppResult<()> {
     state.throttle(&format!("ack:{user_id}"), ACK_LIMIT, ACK_WINDOW)
 }
 
-fn announce(state: &AppState, user_id: UserId, acknowledged: &ReadState) {
+pub(crate) fn announce(state: &AppState, user_id: UserId, acknowledged: &ReadState) {
     let _ = state.events.send(GatewayEvent::user(
         user_id,
         MESSAGE_ACK,

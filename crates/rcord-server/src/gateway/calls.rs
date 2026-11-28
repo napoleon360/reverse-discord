@@ -43,6 +43,12 @@ pub fn finish(state: &AppState, dm_id: ChannelId, evicted: &Evicted, reason: Cal
 pub fn ring(state: &AppState, dm_id: ChannelId, epoch: u64) -> Option<DmCall> {
     let call = state.voice.call(dm_id)?;
     tell(state, dm_id, CALL_RINGING, GatewayEvent::payload(&call));
+    let pool = state.db.pool.clone();
+    tokio::spawn(async move {
+        if let Err(error) = rcord_db::repos::dms::reopen_for_everyone(&pool, dm_id).await {
+            tracing::warn!(%error, "a ringing conversation could not be reopened");
+        }
+    });
     let delay = state.call_ring_timeout;
     let state = state.clone();
     tokio::spawn(async move {
