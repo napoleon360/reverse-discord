@@ -894,19 +894,19 @@ async fn afk_answers_mentioners_and_clears_on_the_next_message() {
     loop {
         let (status, current) = server.get("/users/@me/afk", &alice).await;
         assert_eq!(status, StatusCode::OK);
-        if current.is_null() {
+        let presence = users::presence_status(&server.db.pool, alice_id)
+            .await
+            .expect("presence");
+        if current.is_null() && presence.as_str() == "online" {
             break;
         }
-        assert!(Instant::now() < deadline, "afk never cleared: {current}");
+        assert!(
+            Instant::now() < deadline,
+            "afk never cleared or status never restored: {current} {}",
+            presence.as_str()
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert_eq!(
-        users::presence_status(&server.db.pool, alice_id)
-            .await
-            .expect("presence")
-            .as_str(),
-        "online"
-    );
     let (status, _) = server
         .post(
             &format!("/channels/{channel_id}/messages"),
