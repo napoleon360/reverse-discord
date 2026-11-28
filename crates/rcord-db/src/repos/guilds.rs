@@ -1,5 +1,5 @@
 use super::users::{map_user, UserRow};
-use super::{attachments, begin_immediate, channels, roles};
+use super::{attachments, begin_immediate, channels, roles, screening};
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::rest::{Channel, Guild, Role, User};
 use rcord_proto::Permissions;
@@ -140,12 +140,19 @@ pub async fn replace_media(
     Ok(Some((previous, map_guild(row))))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Transferred {
+    pub guild: Guild,
+    pub released: bool,
+}
+
 pub async fn transfer_ownership(
     pool: &SqlitePool,
     id: GuildId,
     owner_id: UserId,
     successor_id: UserId,
-) -> sqlx::Result<Option<Guild>> {
+) -> sqlx::Result<Option<Transferred>> {
+    let mut tx = begin_immediate(pool).await?;
     let row = sqlx::query_as::<_, GuildRow>(
         "UPDATE guilds SET owner_id = ?
          WHERE id = ? AND owner_id = ?
@@ -158,9 +165,18 @@ pub async fn transfer_ownership(
     .bind(id.as_u64() as i64)
     .bind(owner_id.as_u64() as i64)
     .bind(successor_id.as_u64() as i64)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
-    Ok(row.map(map_guild))
+    let Some(row) = row else {
+        tx.rollback().await?;
+        return Ok(None);
+    };
+    let released = screening::release(&mut *tx, id, successor_id).await?;
+    tx.commit().await?;
+    Ok(Some(Transferred {
+        guild: map_guild(row),
+        released,
+    }))
 }
 
 pub async fn delete(pool: &SqlitePool, id: GuildId) -> sqlx::Result<Option<Vec<String>>> {

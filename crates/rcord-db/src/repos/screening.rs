@@ -1,7 +1,7 @@
 use super::begin_immediate;
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::screening::UpdateScreeningRequest;
-use sqlx::SqlitePool;
+use sqlx::{Executor, Sqlite, SqlitePool};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StoredScreening {
@@ -91,7 +91,9 @@ pub async fn is_pending(
     user_id: UserId,
 ) -> sqlx::Result<bool> {
     let found: Option<i64> = sqlx::query_scalar(
-        "SELECT 1 FROM guild_screening_pending WHERE guild_id = ? AND user_id = ?",
+        "SELECT 1 FROM guild_screening_pending p
+         JOIN guilds g ON g.id = p.guild_id
+         WHERE p.guild_id = ? AND p.user_id = ? AND g.owner_id <> p.user_id",
     )
     .bind(guild_id.as_u64() as i64)
     .bind(user_id.as_u64() as i64)
@@ -100,19 +102,33 @@ pub async fn is_pending(
     Ok(found.is_some())
 }
 
-pub async fn accept(pool: &SqlitePool, guild_id: GuildId, user_id: UserId) -> sqlx::Result<bool> {
+pub(crate) async fn release<'e, E>(
+    executor: E,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> sqlx::Result<bool>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
     let removed =
         sqlx::query("DELETE FROM guild_screening_pending WHERE guild_id = ? AND user_id = ?")
             .bind(guild_id.as_u64() as i64)
             .bind(user_id.as_u64() as i64)
-            .execute(pool)
+            .execute(executor)
             .await?;
     Ok(removed.rows_affected() == 1)
 }
 
+pub async fn accept(pool: &SqlitePool, guild_id: GuildId, user_id: UserId) -> sqlx::Result<bool> {
+    release(pool, guild_id, user_id).await
+}
+
 pub async fn pending_guilds(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<GuildId>> {
     let rows = sqlx::query_as::<_, (i64,)>(
-        "SELECT guild_id FROM guild_screening_pending WHERE user_id = ? ORDER BY guild_id",
+        "SELECT p.guild_id FROM guild_screening_pending p
+         JOIN guilds g ON g.id = p.guild_id
+         WHERE p.user_id = ? AND g.owner_id <> p.user_id
+         ORDER BY p.guild_id",
     )
     .bind(user_id.as_u64() as i64)
     .fetch_all(pool)

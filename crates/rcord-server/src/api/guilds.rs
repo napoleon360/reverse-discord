@@ -393,9 +393,12 @@ pub async fn transfer(
     let transferred = guilds::transfer_ownership(&state.db.pool, guild.id, user.id, body.user_id)
         .await?
         .ok_or(AppError::NotFound)?;
-    announce_update(&state, &transferred);
+    announce_update(&state, &transferred.guild);
+    if transferred.released {
+        super::screening::tell_member(&state, guild.id, body.user_id, false);
+    }
     voice_state::reconcile(&state, guild.id).await;
-    Ok(Json(transferred))
+    Ok(Json(transferred.guild))
 }
 
 pub async fn leave(

@@ -4,7 +4,7 @@ use super::users::announce_profile;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
-use crate::gateway::voice_state;
+use crate::gateway::{activity_log, voice_state};
 use crate::state::AppState;
 use crate::storage::local_fs;
 use axum::extract::{DefaultBodyLimit, Multipart, State};
@@ -149,6 +149,10 @@ pub async fn delete_account(
         AccountDeletion::Unknown => return Err(AppError::NotFound),
     };
     voice_state::leave(&state, user.id);
+    state.afk.remove(user.id);
+    state.stats.forget(user.id);
+    state.interactions.forget_user(user.id);
+    activity_log::forget_user(user.id);
     announce_revocation(&state, user.id);
     super::applications::remove_owned(&state, user.id).await;
     if let Some(anonymous) = users::find_by_id(&state.db.pool, user.id).await? {

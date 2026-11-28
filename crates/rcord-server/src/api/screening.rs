@@ -54,7 +54,7 @@ fn view(guild_id: GuildId, stored: screening::StoredScreening, pending: bool) ->
     }
 }
 
-fn tell_member(state: &AppState, guild_id: GuildId, user_id: UserId, pending: bool) {
+pub(super) fn tell_member(state: &AppState, guild_id: GuildId, user_id: UserId, pending: bool) {
     let _ = state.events.send(GatewayEvent::user(
         user_id,
         MEMBER_SCREENING_UPDATE,

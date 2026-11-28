@@ -139,7 +139,7 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `GIF_FAVORITES_UPDATE` (J37) | toutes les connexions de l’utilisateur | `favorites` (liste complète, comme `GET /users/@me/gif-favorites`) |
 | `VOICE_CHANNEL_STATUS_UPDATE` (J38) | membres qui voient le salon vocal | `guild_id`, `channel_id`, `status` (vide quand il s’efface), `user_id` de l’auteur (absent pour un effacement automatique) |
 | `GUILD_SCREENING_UPDATE` (J38) | membres de la guilde | `guild_id`, `enabled`, `description`, `rules`, `updated_at` ; jamais `pending` : un client ne lève l’attente locale que si `enabled` vaut faux |
-| `MEMBER_SCREENING_UPDATE` (J38) | toutes les connexions du membre | `guild_id`, `user_id`, `pending` : règlement accepté (ou écran désactivé), ou attente posée |
+| `MEMBER_SCREENING_UPDATE` (J38) | toutes les connexions du membre | `guild_id`, `user_id`, `pending` : règlement accepté (ou écran désactivé, ou propriété reçue alors que le membre était en attente), ou attente posée |
 | `USER_GUILD_SETTINGS_UPDATE` (J38) | toutes les connexions de l’utilisateur | `guild_id`, `hide_muted_channels` |
 | `MESSAGE_CROSSPOSTED` (J38) | membres qui voient le salon d’annonces | `guild_id`, `channel_id`, `message_id` : le message vient d’être publié vers les salons qui suivent celui-ci |
 | `VOICE_INVITE_CREATE` (J39) | toutes les connexions de la personne invitée | `id`, `from` (utilisateur public), `guild_id`, `guild_name`, `channel_id`, `channel_name`, `created_at`, `expires_at` : invitation à rejoindre le salon vocal de l’expéditeur, jamais stockée |

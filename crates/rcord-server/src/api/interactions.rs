@@ -128,6 +128,11 @@ impl InteractionHub {
         Ok(entry.clone())
     }
 
+    pub fn forget_user(&self, user_id: UserId) {
+        lock(&self.pending).retain(|_, entry| entry.user_id != user_id);
+        lock(&self.ephemerals).retain(|_, entry| entry.user_id != user_id);
+    }
+
     fn keep(&self, message: Message, user_id: UserId, guild_id: GuildId, now: Instant) {
         let mut table = lock(&self.ephemerals);
         let keep = Duration::from_secs(EPHEMERAL_KEEP_SECS);
@@ -799,5 +804,36 @@ mod tests {
                 start + Duration::from_secs(EPHEMERAL_KEEP_SECS + 1)
             )
             .is_none());
+    }
+
+    #[test]
+    fn forgetting_a_user_drops_only_its_interactions_and_ephemerals() {
+        let hub = InteractionHub::default();
+        let start = Instant::now();
+        let gone = UserId::from_u64(5);
+        let other = UserId::from_u64(6);
+        let mut kept = pending(start);
+        kept.user_id = other;
+        assert!(hub.open(InteractionId::from_u64(1), pending(start)));
+        assert!(hub.open(InteractionId::from_u64(2), kept));
+        for (index, owner) in [(10, gone), (11, other)] {
+            let message = Message::plain(
+                MessageId::from_u64(index),
+                ChannelId::from_u64(4),
+                UserId::from_u64(2),
+                "chut",
+            );
+            hub.keep(message, owner, GuildId::from_u64(3), start);
+        }
+        hub.forget_user(gone);
+        assert_eq!(
+            hub.peek(InteractionId::from_u64(1), "secret", start).err(),
+            Some(Claim::Unknown)
+        );
+        assert!(hub
+            .peek(InteractionId::from_u64(2), "secret", start)
+            .is_ok());
+        assert!(hub.ephemeral(MessageId::from_u64(10), start).is_none());
+        assert!(hub.ephemeral(MessageId::from_u64(11), start).is_some());
     }
 }

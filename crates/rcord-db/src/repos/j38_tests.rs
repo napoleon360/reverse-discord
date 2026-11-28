@@ -1,5 +1,5 @@
 use super::follows::{self, Bounds, InsertOutcome, StoredFollow};
-use super::{channel_prefs, channels, chat, messages, roles, screening, temp_voice};
+use super::{channel_prefs, channels, chat, guilds, messages, roles, screening, temp_voice};
 use crate::Db;
 use rcord_proto::channel_tools::{temp_owner_grants, FollowId};
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, RoleId, UserId};
@@ -238,6 +238,73 @@ async fn screening_marks_only_humans_who_join_after_it_is_enabled() {
     assert!(!screening::is_pending(pool, ARENA, CAROL)
         .await
         .expect("released"));
+}
+
+#[tokio::test]
+async fn ownership_releases_a_pending_successor_and_an_owner_is_never_pending() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    let enabled = UpdateScreeningRequest {
+        enabled: true,
+        description: String::new(),
+        rules: vec!["Soyez courtois".into()],
+    };
+    screening::save(pool, ARENA, &enabled, 10)
+        .await
+        .expect("save");
+    sqlx::query("INSERT INTO guild_members (guild_id, user_id) VALUES (100, 3)")
+        .execute(pool)
+        .await
+        .expect("join");
+    assert!(screening::is_pending(pool, ARENA, CAROL)
+        .await
+        .expect("pending"));
+    assert!(guilds::transfer_ownership(pool, ARENA, BOB, CAROL)
+        .await
+        .expect("refused transfer")
+        .is_none());
+    assert!(screening::is_pending(pool, ARENA, CAROL)
+        .await
+        .expect("still pending"));
+
+    let transferred = guilds::transfer_ownership(pool, ARENA, ALICE, CAROL)
+        .await
+        .expect("transfer")
+        .expect("new owner");
+    assert_eq!(transferred.guild.owner_id, CAROL);
+    assert!(transferred.released);
+    let (left,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM guild_screening_pending WHERE guild_id = 100")
+            .fetch_one(pool)
+            .await
+            .expect("pending rows");
+    assert_eq!(left, 0);
+    assert!(!screening::is_pending(pool, ARENA, CAROL)
+        .await
+        .expect("owner"));
+
+    let back = guilds::transfer_ownership(pool, ARENA, CAROL, ALICE)
+        .await
+        .expect("transfer back")
+        .expect("owner again");
+    assert!(!back.released);
+    assert!(!screening::is_pending(pool, ARENA, CAROL)
+        .await
+        .expect("former owner"));
+
+    sqlx::query(
+        "INSERT INTO guild_screening_pending (guild_id, user_id, joined_at) VALUES (100, 1, 0)",
+    )
+    .execute(pool)
+    .await
+    .expect("stray owner row");
+    assert!(!screening::is_pending(pool, ARENA, ALICE)
+        .await
+        .expect("owner guard"));
+    assert!(screening::pending_guilds(pool, ALICE)
+        .await
+        .expect("owner list")
+        .is_empty());
 }
 
 #[tokio::test]

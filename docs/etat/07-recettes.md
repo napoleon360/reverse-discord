@@ -248,6 +248,8 @@ Menus, sourdines et boîte de réception (J40) :
 - Une couche qui doit se fermer à Échap avant tout le reste prend `use:escapeLayer={fermer}` (`escapeStack.ts`) ; `Shortcuts` ignore Échap tant qu’un `[data-escape-layer]`, un `[role="menu"]` ou une modale est ouvert.
 - Une nouvelle portée de réglage de notification se déclare dans `NotificationScope` (Rust et TypeScript), `scope_key` et `map_notification`, le filtre d’existence de `preferences::notifications`, `validated_target`, `SCOPES` et `SCOPE_ORDER` ; le `CHECK` de `scope_type` impose de reconstruire la table.
 - Paquet de démarrage : 493,85 kB après J40 ; `safeMode.ts` n’est chargé que si un CSS personnalisé est enregistré.
+- Correctif de J40 (BUG-001) : tout changement de propriétaire passe par `guilds::transfer_ownership`, qui retire le successeur de `guild_screening_pending` dans sa transaction (`screening::release`) et le dit par `Transferred.released` ; l’appelant émet alors `MEMBER_SCREENING_UPDATE` (`screening::tell_member`). Une lecture de l’attente passe par `screening::is_pending` ou `pending_guilds`, qui n’y comptent jamais le propriétaire.
+- Correctif de J40 (BUG-002) : un registre en mémoire indexé par utilisateur que ni `voice_state::leave` ni la fermeture du gateway ne vident s’oublie dans `account::delete_account`, après la suppression en base et avant `announce_revocation` (aujourd’hui `afk`, `stats`, `interactions`, `activity_log::forget_user`) ; `activity_log` doit y être vidé sans `persist`, sinon la fermeture du gateway réécrit l’historique d’activités effacé.
 
 Voix pro, aperçus et raccourcis (J39) :
 

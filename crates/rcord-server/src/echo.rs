@@ -99,6 +99,10 @@ impl StatsCache {
         entries.insert(user_id, (Instant::now(), stats));
     }
 
+    pub fn forget(&self, user_id: UserId) {
+        self.entries().remove(&user_id);
+    }
+
     pub fn len(&self) -> usize {
         self.entries().len()
     }

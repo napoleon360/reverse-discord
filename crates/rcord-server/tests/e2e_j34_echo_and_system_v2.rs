@@ -5,7 +5,10 @@ use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use rcord_db::repos::{echo as echo_repo, users};
 use rcord_db::Db;
-use rcord_proto::ids::{Snowflake, SnowflakeGenerator, UserId};
+use rcord_proto::ids::{
+    ApplicationId, ChannelId, GuildId, InteractionId, Snowflake, SnowflakeGenerator, UserId,
+};
+use rcord_server::api::interactions::{Claim, Pending};
 use rcord_server::auth::vault::TotpVault;
 use rcord_server::config::{Config, DEFAULT_GATEWAY_EVENT_BUFFER, DEFAULT_GATEWAY_HEARTBEAT_MS};
 use rcord_server::state::AppState;
@@ -923,6 +926,108 @@ async fn afk_answers_mentioners_and_clears_on_the_next_message() {
     assert!(quiet.is_err(), "no notice once alice is back");
     let (status, _) = server.delete("/users/@me/afk", &alice).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+async fn closed(socket: &mut Socket) {
+    loop {
+        match tokio::time::timeout(FRAME_TIMEOUT, socket.next())
+            .await
+            .expect("gateway closed before timeout")
+        {
+            Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+            Some(Ok(_)) => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn deleting_an_account_clears_what_the_server_keeps_in_memory_for_it() {
+    let server = spawn_server("0.1.0").await;
+    let alice = server.register("alice_gone").await;
+    let bob = server.register("bob_owner").await;
+    let alice_id = UserId::from_u64(alice.id.as_u64());
+    let bob_id = UserId::from_u64(bob.id.as_u64());
+    let (guild_id, channel_id) = server.guild_with(&bob, &[&alice]).await;
+    let farewell = json!({ "password": PASSWORD });
+
+    let (status, afk) = server
+        .put("/users/@me/afk", &bob, json!({ "reason": "Réunion" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{afk}");
+    let (status, refused) = server
+        .call(Method::DELETE, "/users/@me", &bob, Some(farewell.clone()))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(
+        server.state.afk.contains(bob_id),
+        "a refused deletion keeps the afk status"
+    );
+
+    let (mut socket, _) = connect(&server, &alice).await;
+    let (status, afk) = server
+        .put("/users/@me/afk", &alice, json!({ "reason": "Partie" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{afk}");
+    let (status, stats) = server.get("/users/@me/stats", &alice).await;
+    assert_eq!(status, StatusCode::OK, "{stats}");
+    let (status, shared) = server
+        .put(
+            "/users/@me/status",
+            &alice,
+            json!({
+                "activities": [{ "kind": "playing", "name": "Hades" }],
+                "activities_in_guilds": true
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{shared}");
+    let interaction = InteractionId::from_u64(alice.id.as_u64());
+    assert!(server.state.interactions.open(
+        interaction,
+        Pending {
+            token: "jeton".into(),
+            application_id: ApplicationId::from_u64(1),
+            bot_user_id: bob_id,
+            guild_id: GuildId::from_u64(guild_id.parse().expect("guild id")),
+            channel_id: ChannelId::from_u64(channel_id.parse().expect("channel id")),
+            user_id: alice_id,
+            name: "ping".into(),
+            message_id: None,
+            opened: Instant::now(),
+            answered: false,
+        },
+    ));
+    let cache = Duration::from_secs(60);
+    assert!(server.state.afk.contains(alice_id));
+    assert!(server.state.stats.get(alice_id, cache).is_some());
+
+    let (status, deleted) = server
+        .call(Method::DELETE, "/users/@me", &alice, Some(farewell))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    closed(&mut socket).await;
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < deadline {
+        let (recorded,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM user_activity_history WHERE user_id = ?")
+                .bind(alice.id.as_u64() as i64)
+                .fetch_one(&server.db.pool)
+                .await
+                .expect("activity history");
+        assert_eq!(recorded, 0, "a deleted account keeps no activity history");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!server.state.afk.contains(alice_id));
+    assert!(server.state.stats.get(alice_id, cache).is_none());
+    assert_eq!(
+        server
+            .state
+            .interactions
+            .peek(interaction, "jeton", Instant::now())
+            .err(),
+        Some(Claim::Unknown)
+    );
+    assert!(server.state.afk.contains(bob_id));
 }
 
 #[derive(Clone, Default)]

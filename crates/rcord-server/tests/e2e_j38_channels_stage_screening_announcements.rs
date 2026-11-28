@@ -720,6 +720,100 @@ async fn membership_screening_refuses_participation_until_the_rules_are_accepted
 }
 
 #[tokio::test]
+async fn a_pending_member_who_receives_ownership_is_released_at_once() {
+    let server = spawn_server("screening-owner").await;
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    let carol = server.register("carol").await;
+    let room = server.room(&alice, "Relève", &[]).await;
+    let screening_path = format!("/guilds/{}/screening", room.guild);
+    let (status, saved) = server
+        .put(
+            &screening_path,
+            &alice,
+            json!({ "enabled": true, "rules": ["Soyez courtois"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+
+    let (mut bob_socket, _) = connect_as(&server, &bob).await;
+    server.join(&bob, &room.code).await;
+    let arrival = next_dispatch(&mut bob_socket, "GUILD_CREATE").await;
+    assert_eq!(arrival["screening_pending"], true);
+    server.join(&carol, &room.code).await;
+    let (status, blocked) = server.say(&bob, room.general, "bonjour").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{blocked}");
+    assert_eq!(blocked["code"], SCREENING_REQUIRED);
+    let (status, seen) = server.get(&screening_path, &bob).await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+    assert_eq!(seen["pending"], true);
+
+    let owner_path = format!("/guilds/{}/owner", room.guild);
+    let (status, transferred) = server
+        .put(
+            &owner_path,
+            &alice,
+            json!({ "user_id": bob.id.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{transferred}");
+    assert_eq!(id_of(&transferred["owner_id"]), bob.id);
+    let update = next_dispatch(&mut bob_socket, "MEMBER_SCREENING_UPDATE").await;
+    assert_eq!(id_of(&update["guild_id"]), room.guild);
+    assert_eq!(id_of(&update["user_id"]), bob.id);
+    assert_eq!(update["pending"], false);
+
+    let (status, seen) = server.get(&screening_path, &bob).await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+    assert_eq!(seen["pending"], false);
+    assert_eq!(seen["enabled"], true);
+    let (status, posted) = server
+        .say(&bob, room.general, "me voici aux commandes")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{posted}");
+    let (status, voice) = server.enter_voice(&bob, room.guild, room.lobby).await;
+    assert_eq!(status, StatusCode::OK, "{voice}");
+    let (_, ready) = connect_as(&server, &bob).await;
+    assert!(ready.get("screening_pending").is_none(), "{ready}");
+
+    let (status, posted) = server.say(&alice, room.general, "passation faite").await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the former owner is not screened: {posted}"
+    );
+    let (status, seen) = server.get(&screening_path, &alice).await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+    assert_eq!(seen["pending"], false);
+    let (status, blocked) = server.say(&carol, room.general, "et moi ?").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{blocked}");
+    assert_eq!(blocked["code"], SCREENING_REQUIRED);
+
+    let (status, returned) = server
+        .put(
+            &owner_path,
+            &bob,
+            json!({ "user_id": alice.id.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{returned}");
+    assert_eq!(id_of(&returned["owner_id"]), alice.id);
+    let (status, posted) = server.say(&bob, room.general, "toujours membre").await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the released member stays released once ownership moves on: {posted}"
+    );
+    let (status, seen) = server.get(&screening_path, &bob).await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+    assert_eq!(seen["pending"], false);
+    let (status, blocked) = server.say(&carol, room.general, "toujours là").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{blocked}");
+    assert_eq!(blocked["code"], SCREENING_REQUIRED);
+    server.cleanup().await;
+}
+
+#[tokio::test]
 async fn role_preview_reflects_the_effective_permissions_of_the_inspected_role() {
     let server = spawn_server("role-preview").await;
     let alice = server.register("alice").await;

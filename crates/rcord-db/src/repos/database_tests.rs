@@ -415,7 +415,8 @@ async fn guild_updates_ownership_transfers_and_departures_touch_the_right_rows()
         .await
         .expect("transfer")
         .expect("new owner");
-    assert_eq!(transferred.owner_id, MEMBER);
+    assert_eq!(transferred.guild.owner_id, MEMBER);
+    assert!(!transferred.released);
     assert_eq!(
         guilds::member_permissions(&pool, GUILD, MEMBER)
             .await

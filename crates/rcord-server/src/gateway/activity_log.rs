@@ -112,6 +112,10 @@ pub fn close_user(user_id: UserId, now: i64) -> Vec<ActivitySpan> {
         .collect()
 }
 
+pub fn forget_user(user_id: UserId) {
+    open().retain(|(owner, _), _| *owner != user_id);
+}
+
 pub async fn persist(state: &AppState, user_id: UserId, spans: Vec<ActivitySpan>) {
     if spans.is_empty() {
         return;
@@ -165,5 +169,19 @@ mod tests {
         );
         assert_eq!((ended[1].started_at, ended[1].name.as_str()), (90, "Hades"));
         assert!(close_user(user, 300).is_empty());
+    }
+
+    #[test]
+    fn forgetting_a_user_drops_its_open_activities_without_closing_them() {
+        let user = UserId::from_u64(4_444);
+        let other = UserId::from_u64(4_445);
+        let seat = SessionId::from_u64(1);
+        observe(user, seat, &[game("Hades")], true, 100);
+        observe(user, SessionId::from_u64(2), &[game("Celeste")], true, 100);
+        observe(other, seat, &[game("Tetris")], true, 100);
+        forget_user(user);
+        assert!(close_seat(user, seat, 200).is_empty());
+        assert!(close_user(user, 200).is_empty());
+        assert_eq!(close_user(other, 200).len(), 1);
     }
 }
