@@ -19,3 +19,32 @@ __pycache__/
 *.pyc
 sdk/python/build/
 *.egg-info/
+.claude
+
+# Environnements locaux
+.env.*
+!.env.example
+!deploy/rcord.env.example
+
+# SQLite alternatif
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Python (venv & caches)
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / Vite / TypeScript / Logs
+*.tsbuildinfo
+.vite/
+coverage/
+*.log
+
+# Windows & Claude local
+desktop.ini
+CLAUDE.local.md
