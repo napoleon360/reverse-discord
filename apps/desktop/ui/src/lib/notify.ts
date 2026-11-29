@@ -152,8 +152,9 @@ export function deliverAlert(
   channels: AlertChannels,
   play: (event: SoundEvent) => void,
   notification: SystemNotification,
+  mentioned = false,
 ): AlertOutcome {
-  const sound = channels.sound ? alertSound(decision) : null;
+  const sound = channels.sound ? alertSound(decision, mentioned) : null;
   if (sound !== null) {
     play(sound);
   }

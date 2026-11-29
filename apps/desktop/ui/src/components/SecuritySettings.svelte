@@ -297,7 +297,7 @@
     </p>
     <ul class="sessions" data-testid="sessions-list" aria-busy={sessionsBusy}>
       {#each sessions as session (session.id)}
-        {@const device = describeDevice(session.user_agent)}
+        {@const device = session.device ?? describeDevice(session.user_agent)}
         <li
           class="session"
           class:current={session.current}

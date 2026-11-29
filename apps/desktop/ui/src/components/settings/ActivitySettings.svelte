@@ -21,7 +21,6 @@
   import { DESKTOP } from "../../lib/platform";
   import { replayPrefs, setReplayPrefs } from "../../lib/voiceExtras";
   import { app } from "../../lib/store";
-  import ServerSettings from "../ServerSettings.svelte";
   import RcordSelect from "../RcordSelect.svelte";
   import RcordSlider from "../RcordSlider.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
@@ -341,7 +340,13 @@
   </div>
 {:else if part === "overlay"}
   <div class="pane" data-testid="settings-panel-game-overlay">
-    <ServerSettings part="overlay" />
+    {#await import("./OverlaySettings.svelte")}
+      <p class="ui-hint">Chargement des réglages de l'overlay…</p>
+    {:then loaded}
+      <loaded.default />
+    {:catch}
+      <p class="ui-alert danger" role="alert">Les réglages de l'overlay n'ont pas pu être chargés.</p>
+    {/await}
   </div>
 {:else}
   <div class="pane" data-testid="settings-panel-clips">

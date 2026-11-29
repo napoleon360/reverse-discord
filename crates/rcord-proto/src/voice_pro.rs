@@ -17,6 +17,12 @@ pub const VOICE_INVITE_REFUSED: &str = "this member cannot be invited to your vo
 pub const VOICE_INVITE_NOT_IN_VOICE: &str = "join a server voice channel before inviting someone";
 pub const VOICE_INVITE_TTL_SECS: i64 = 120;
 pub const VOICE_INVITE_CREATE: &str = "VOICE_INVITE_CREATE";
+pub const STREAM_REQUEST_REFUSED_CODE: i32 = 40086;
+pub const STREAM_REQUEST_REFUSED: &str = "this member cannot be asked to stream";
+pub const STREAM_REQUEST_NOT_IN_VOICE: &str =
+    "join the voice channel of this member before asking them to stream";
+pub const STREAM_REQUEST_ALREADY_LIVE: &str = "this member is already streaming";
+pub const VOICE_STREAM_REQUEST: &str = "VOICE_STREAM_REQUEST";
 pub const KEYBIND_CONFLICT_CODE: i32 = 40085;
 pub const KEYBIND_CONFLICT: &str = "two enabled keybinds use the same combination";
 pub const USER_KEYBINDS_UPDATE: &str = "USER_KEYBINDS_UPDATE";
@@ -77,6 +83,20 @@ pub struct VoiceInviteEvent {
     pub channel_name: String,
     pub created_at: i64,
     pub expires_at: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamRequestBody {
+    pub user_id: UserId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamRequestEvent {
+    pub id: Snowflake,
+    pub from: User,
+    pub guild_id: Option<GuildId>,
+    pub channel_id: ChannelId,
+    pub created_at: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

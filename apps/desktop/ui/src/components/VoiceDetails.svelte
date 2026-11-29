@@ -1,69 +1,112 @@
 <script lang="ts">
+  import { onDestroy, onMount } from "svelte";
   import type { Id } from "../lib/api";
+  import { currentEncryption, sampleLinks } from "../lib/voiceDiagnostics";
+  import type { LinkSample } from "../lib/voiceDiagnostics";
+  import type { PingSample, VoiceStatus } from "../lib/voicePopover";
+  import { outboundLoss, ratesBetween, readCounters } from "../lib/voiceStats";
+  import type { EncryptionStatus, StatsCounters, StatsRates } from "../lib/voiceStats";
   import { app } from "../lib/store";
-  import { nearestPoint, pingSummary, sparkline } from "../lib/voicePopover";
-  import type { VoiceStatus } from "../lib/voicePopover";
-  import type { PeerStatus, QualityLevel, VoiceTransport } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
+  import VoiceConnectionTab from "./VoiceConnectionTab.svelte";
+  import VoicePrivacyTab from "./VoicePrivacyTab.svelte";
   import VoiceParticipants from "./VoiceParticipants.svelte";
 
-  type Props = { history: number[]; status: VoiceStatus; place: string; rosterId: Id | null };
+  type Props = {
+    history: PingSample[];
+    status: VoiceStatus;
+    place: string;
+    rosterId: Id | null;
+    onvoicesettings: () => void;
+  };
 
-  const loadStats = () => import("./VoiceStatsPopover.svelte");
+  type Tab = "connection" | "privacy";
+
   const loadInvite = () => import("./VoiceInvitePicker.svelte");
 
-  const GRAPH_HEIGHT = 56;
-  const LINK_LABELS: Record<PeerStatus, string> = {
-    connecting: "connexion…",
-    connected: "connecté",
-    failed: "échec",
-  };
-  const QUALITY_LABELS: Record<QualityLevel, string> = {
-    good: "bonne",
-    fair: "moyenne",
-    poor: "mauvaise",
-  };
-  const ROUTE_LABELS: Record<VoiceTransport, string> = {
-    pending: "recherche d'un chemin…",
-    direct: "liaison directe",
-    relay: "relais du serveur",
-  };
-  const RELAY_HINT = "La connexion directe a échoué : le son passe par le serveur";
+  const SAMPLE_MS = 1_000;
+  const LOSS_WINDOW = 5;
 
-  let { history, status, place, rosterId }: Props = $props();
+  let { history, status, place, rosterId, onvoicesettings }: Props = $props();
 
-  let graphWidth = $state(256);
-  let hovered = $state<number | null>(null);
+  let tab = $state<Tab>("connection");
   let inviting = $state(false);
+  let samples = $state<LinkSample[]>([]);
+  let rates = $state<StatsRates | null>(null);
+  let lossOut = $state<number | null>(null);
+  let audioCodec = $state<string | null>(null);
+  let videoCodec = $state<string | null>(null);
+  let sampled = $state(false);
+  let now = $state(Date.now());
+  let recent: StatsCounters[] = [];
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let busy = false;
 
-  const transport = $derived($app.voice.transport);
-  const relayedCount = $derived($app.voice.relayPeers.length);
-  const quality = $derived($app.voice.quality);
-  const summary = $derived(pingSummary(history));
-  const chart = $derived(sparkline(history, graphWidth, GRAPH_HEIGHT));
-  const marked = $derived(
-    chart.points.length === 0 ? null : (chart.points[hovered ?? chart.points.length - 1] ?? null),
-  );
-  const shownPing = $derived(hovered === null ? summary.last : (history[hovered] ?? null));
+  const encryption = $derived.by((): EncryptionStatus => {
+    void $app.voice;
+    void $app.watching;
+    return currentEncryption(samples);
+  });
   const inviteChannel = $derived(
     $app.voice.connected && $app.voice.guildId !== null ? $app.voice.channelId : null,
   );
-  const modeLabel = $derived(
-    $app.voice.mode === "sfu" ? "relais SFU chiffré (DTLS-SRTP)" : "pair-à-pair",
-  );
 
-  function formatMs(value: number | null): string {
-    return value === null ? "—" : `${Math.round(value)} ms`;
+  async function sample(): Promise<void> {
+    now = Date.now();
+    if (busy) {
+      return;
+    }
+    busy = true;
+    try {
+      const read = await sampleLinks();
+      samples = read;
+      sampled = true;
+      if (read.length === 0) {
+        recent = [];
+        rates = null;
+        lossOut = null;
+        audioCodec = null;
+        videoCodec = null;
+        return;
+      }
+      const next = readCounters(
+        read.map((entry) => entry.stats),
+        performance.now(),
+      );
+      const previous = recent[recent.length - 1];
+      rates = previous === undefined ? rates : ratesBetween(previous, next);
+      recent = [...recent, next].slice(-(LOSS_WINDOW + 1));
+      lossOut = recent.length > 1 ? outboundLoss(recent[0], next) : null;
+      audioCodec = next.audioCodec;
+      videoCodec = next.videoCodec;
+    } finally {
+      busy = false;
+    }
   }
 
-  function formatPercent(value: number | null): string {
-    return value === null ? "—" : `${value.toFixed(1)} %`;
+  function select(next: Tab): void {
+    tab = next;
   }
 
-  function track(event: PointerEvent): void {
-    const box = (event.currentTarget as SVGSVGElement).getBoundingClientRect();
-    hovered = box.width === 0 ? null : nearestPoint(chart.points, ((event.clientX - box.left) / box.width) * graphWidth);
+  function onTabKey(event: KeyboardEvent): void {
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      const next: Tab = tab === "connection" ? "privacy" : "connection";
+      tab = next;
+      document.getElementById(`voice-tab-${next}`)?.focus();
+    }
   }
+
+  onMount(() => {
+    void sample();
+    timer = setInterval(() => void sample(), SAMPLE_MS);
+  });
+
+  onDestroy(() => {
+    if (timer !== null) {
+      clearInterval(timer);
+    }
+  });
 </script>
 
 <div class="summary">
@@ -71,120 +114,89 @@
   <span class="place" title={place}>{place}</span>
 </div>
 
-<figure class="graph" data-testid="voice-ping-graph" data-samples={history.length}>
-  <figcaption>
-    <span>Ping</span>
-    <strong data-testid="voice-ping-value">{formatMs(shownPing)}</strong>
-  </figcaption>
-  <div class="plot" bind:clientWidth={graphWidth}>
-    {#if history.length === 0}
-      <p class="empty">Mesure du réseau…</p>
-    {:else}
-      <svg
-        viewBox={`0 0 ${graphWidth} ${GRAPH_HEIGHT}`}
-        width={graphWidth}
-        height={GRAPH_HEIGHT}
-        role="img"
-        aria-label={`Ping des ${history.length} dernières mesures : moyen ${formatMs(summary.average)}, au plus ${formatMs(summary.peak)}`}
-        onpointermove={track}
-        onpointerleave={() => (hovered = null)}
-      >
-        <line class="rule" x1="0" x2={graphWidth} y1="2" y2="2" />
-        <line class="rule base" x1="0" x2={graphWidth} y1={GRAPH_HEIGHT - 0.5} y2={GRAPH_HEIGHT - 0.5} />
-        <path class="area" d={chart.area} />
-        <path class="line" d={chart.line} />
-        {#if marked !== null}
-          {#if hovered !== null}
-            <line class="cross" x1={marked.x} x2={marked.x} y1="0" y2={GRAPH_HEIGHT} />
-          {/if}
-          <circle class="mark" cx={marked.x} cy={marked.y} r="4" />
-        {/if}
-      </svg>
-      <span class="ceiling" aria-hidden="true">{chart.ceiling} ms</span>
-    {/if}
-  </div>
-</figure>
-
-<dl class="metrics">
-  <div>
-    <dt>Ping moyen</dt>
-    <dd data-testid="voice-ping-average">{formatMs(summary.average)}</dd>
-  </div>
-  <div>
-    <dt>Dernier ping</dt>
-    <dd>{formatMs(summary.last)}</dd>
-  </div>
-  <div>
-    <dt>Perte de paquets</dt>
-    <dd>{formatPercent(quality?.lossPercent ?? null)}</dd>
-  </div>
-  <div>
-    <dt>Gigue</dt>
-    <dd>{formatMs(quality?.jitterMs ?? null)}</dd>
-  </div>
-</dl>
-
-<p class="quality" data-testid="voice-quality" data-level={quality?.level ?? "unknown"}>
-  <span class="ui-pip {quality?.level ?? 'unknown'}" aria-hidden="true"></span>
-  <span>{quality ? `Réseau ${QUALITY_LABELS[quality.level]}` : "Mesure du réseau…"}</span>
-</p>
-
-<div class="rows">
-  <p class="row">
-    <span class="key">Transport</span>
-    <span class="value" data-testid="voice-mode">
-      {modeLabel}{$app.voice.mode === "sfu" && $app.voice.link ? ` · ${LINK_LABELS[$app.voice.link]}` : ""}
-    </span>
-  </p>
-  <p class="row">
-    <span class="key">Acheminement</span>
-    <span class="value" data-testid="voice-transport" data-transport={transport}>
-      {ROUTE_LABELS[transport]}{relayedCount > 0 && transport !== "relay"
-        ? ` · ${relayedCount} participant${relayedCount > 1 ? "s" : ""} entendu${relayedCount > 1 ? "s" : ""} par le serveur`
-        : ""}
-    </span>
-  </p>
+<div class="tabs" role="tablist" aria-label="Détails de la connexion vocale">
+  <button
+    type="button"
+    id="voice-tab-connection"
+    role="tab"
+    class="tab"
+    aria-selected={tab === "connection"}
+    aria-controls="voice-panel-connection"
+    tabindex={tab === "connection" ? 0 : -1}
+    data-testid="voice-tab-connection"
+    onclick={() => select("connection")}
+    onkeydown={onTabKey}
+  >
+    <Icon name="signal" size={14} />
+    <span>Connexion</span>
+  </button>
+  <button
+    type="button"
+    id="voice-tab-privacy"
+    role="tab"
+    class="tab"
+    aria-selected={tab === "privacy"}
+    aria-controls="voice-panel-privacy"
+    tabindex={tab === "privacy" ? 0 : -1}
+    data-testid="voice-tab-privacy"
+    onclick={() => select("privacy")}
+    onkeydown={onTabKey}
+  >
+    <Icon name="shield" size={14} />
+    <span>Confidentialité</span>
+  </button>
 </div>
 
-{#await loadStats() then loaded}
-  {@const VoiceStatsPopover = loaded.default}
-  <VoiceStatsPopover />
-{/await}
-
-{#if $app.voice.connected && transport === "relay"}
-  <p class="note" title={RELAY_HINT} data-testid="voice-relay">
-    <Icon name="server" size={14} />
-    <span>Relais serveur : {RELAY_HINT.toLowerCase()}</span>
-  </p>
-{/if}
-
-{#if inviteChannel !== null}
-  <div class="invite">
-    <button
-      type="button"
-      class="button-secondary ui-compact"
-      aria-expanded={inviting}
-      data-testid="voice-invite-open"
-      onclick={() => (inviting = !inviting)}
-    >
-      <Icon name="phone-incoming" size={14} />
-      <span>{inviting ? "Fermer" : "Inviter au vocal"}</span>
-    </button>
-    {#if inviting}
-      {#await loadInvite() then loaded}
-        {@const VoiceInvitePicker = loaded.default}
-        <VoiceInvitePicker channelId={inviteChannel} />
-      {/await}
+{#if tab === "connection"}
+  <div id="voice-panel-connection" role="tabpanel" aria-labelledby="voice-tab-connection" class="panel" data-testid="voice-panel-connection">
+    <VoiceConnectionTab
+      {history}
+      {now}
+      {samples}
+      {rates}
+      {lossOut}
+      {audioCodec}
+      {videoCodec}
+      {sampled}
+      {encryption}
+    />
+    {#if inviteChannel !== null}
+      <div class="invite">
+        <button
+          type="button"
+          class="button-secondary ui-compact"
+          aria-expanded={inviting}
+          data-testid="voice-invite-open"
+          onclick={() => (inviting = !inviting)}
+        >
+          <Icon name="phone-incoming" size={14} />
+          <span>{inviting ? "Fermer" : "Inviter au vocal"}</span>
+        </button>
+        {#if inviting}
+          {#await loadInvite() then loaded}
+            {@const VoiceInvitePicker = loaded.default}
+            <VoiceInvitePicker channelId={inviteChannel} />
+          {/await}
+        {/if}
+      </div>
+    {/if}
+    {#if rosterId !== null}
+      <div class="roster">
+        <p class="key">Dans le salon</p>
+        <VoiceParticipants channelId={rosterId} />
+      </div>
     {/if}
   </div>
-{/if}
-
-{#if rosterId !== null}
-  <div class="roster">
-    <p class="key">Dans le salon</p>
-    <VoiceParticipants channelId={rosterId} />
+{:else}
+  <div id="voice-panel-privacy" role="tabpanel" aria-labelledby="voice-tab-privacy" class="panel" data-testid="voice-panel-privacy">
+    <VoicePrivacyTab {samples} {encryption} {onvoicesettings} />
   </div>
 {/if}
+
+<footer class="lock {encryption.tone}" data-testid="voice-encryption" data-tone={encryption.tone} title={encryption.detail}>
+  <Icon name={encryption.tone === "ok" ? "lock" : encryption.tone === "pending" ? "hourglass" : "alert"} size={14} />
+  <span class="lock-label" data-testid="voice-encryption-label">{encryption.label}</span>
+</footer>
 
 <style>
   .summary {
@@ -210,143 +222,48 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .graph {
+  .tabs {
     display: flex;
-    flex-direction: column;
-    gap: 4px;
-    margin: 0;
-    padding: 8px;
-    border: 1px solid var(--rcord-border-subtle);
+    gap: 2px;
+    padding: 2px;
     border-radius: var(--rcord-radius-sm);
     background-color: var(--rcord-surface-inset);
   }
-  figcaption {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    color: var(--rcord-text-muted);
-    font-size: var(--rcord-font-size-xs);
-  }
-  figcaption strong {
-    color: var(--rcord-text-strong);
-    font-size: var(--rcord-font-size-md);
-    font-variant-numeric: tabular-nums;
-  }
-  .plot {
-    position: relative;
-    min-height: 56px;
-  }
-  .plot svg {
-    display: block;
-    overflow: visible;
-    touch-action: none;
-  }
-  .empty {
-    margin: 0;
-    padding-top: 18px;
-    color: var(--rcord-text-faint);
-    text-align: center;
-  }
-  .rule {
-    stroke: var(--rcord-border-muted);
-    stroke-width: 1;
-    stroke-dasharray: 2 3;
-  }
-  .rule.base {
-    stroke-dasharray: none;
-  }
-  .area {
-    fill: color-mix(in srgb, var(--rcord-text-accent) 16%, transparent);
-    stroke: none;
-  }
-  .line {
-    fill: none;
-    stroke: var(--rcord-text-accent);
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-  .cross {
-    stroke: var(--rcord-text-faint);
-    stroke-width: 1;
-  }
-  .mark {
-    fill: var(--rcord-text-accent);
-    stroke: var(--rcord-surface-inset);
-    stroke-width: 2;
-  }
-  .ceiling {
-    position: absolute;
-    top: -2px;
-    left: 2px;
-    color: var(--rcord-text-faint);
-    font-size: var(--rcord-font-size-2xs);
-    pointer-events: none;
-  }
-  .metrics {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px 10px;
-    margin: 0;
-  }
-  .metrics div {
-    min-width: 0;
-  }
-  dt,
-  .key {
-    margin: 0;
-    color: var(--rcord-text-faint);
-    font-size: var(--rcord-font-size-xs);
-  }
-  dd {
-    margin: 0;
-    color: var(--rcord-text-normal);
-    font-variant-numeric: tabular-nums;
-  }
-  .quality {
-    display: flex;
+  .tab {
+    display: inline-flex;
+    flex: 1;
     align-items: center;
+    justify-content: center;
     gap: 6px;
-    margin: 0;
-    color: var(--rcord-text-normal);
-  }
-  .ui-pip {
-    width: 0.5rem;
-    height: 0.5rem;
-  }
-  .ui-pip.good {
-    background-color: var(--rcord-status-online);
-  }
-  .ui-pip.fair {
-    background-color: var(--rcord-status-idle);
-  }
-  .ui-pip.poor {
-    background-color: var(--rcord-status-dnd);
-  }
-  .rows {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .row {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    margin: 0;
-  }
-  .value {
-    color: var(--rcord-text-normal);
-  }
-  .note {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    margin: 0;
-    padding: 6px 8px;
-    border-radius: var(--rcord-radius-sm);
-    background-color: var(--rcord-bg-warning-soft);
-    color: var(--rcord-text-warning);
+    min-height: 28px;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: var(--rcord-radius-xs);
+    background-color: transparent;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-sm);
     font-weight: 600;
+    cursor: pointer;
+    transition:
+      background-color var(--rcord-transition),
+      color var(--rcord-transition);
+  }
+  .tab:hover {
+    color: var(--rcord-text-strong);
+  }
+  .tab[aria-selected="true"] {
+    background-color: var(--rcord-bg-floating);
+    color: var(--rcord-text-strong);
+    box-shadow: var(--rcord-elevation-1);
+  }
+  .tab:focus-visible {
+    outline: 2px solid var(--rcord-focus-ring);
+    outline-offset: 1px;
+  }
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
   .invite {
     display: flex;
@@ -368,5 +285,40 @@
   }
   .roster :global(.participants) {
     padding-left: 0;
+  }
+  .key {
+    margin: 0;
+    color: var(--rcord-text-faint);
+    font-size: var(--rcord-font-size-xs);
+  }
+  .lock {
+    position: sticky;
+    bottom: -12px;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 -12px -12px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--rcord-border-subtle);
+    background-color: var(--rcord-bg-floating);
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-xs);
+    font-weight: 700;
+  }
+  .lock.ok {
+    background-color: color-mix(in srgb, var(--rcord-status-online) 14%, var(--rcord-bg-floating));
+    color: var(--rcord-text-success);
+  }
+  .lock.warn {
+    background-color: color-mix(in srgb, var(--rcord-status-idle) 14%, var(--rcord-bg-floating));
+    color: var(--rcord-text-warning);
+  }
+  .lock.bad {
+    background-color: color-mix(in srgb, var(--rcord-status-dnd) 14%, var(--rcord-bg-floating));
+    color: var(--rcord-text-danger);
+  }
+  .lock-label {
+    min-width: 0;
   }
 </style>

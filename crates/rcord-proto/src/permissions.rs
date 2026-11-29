@@ -25,6 +25,7 @@ bitflags! {
         const VIEW_AUDIT_LOG    = 1 << 18;
         const PRIORITY_SPEAKER  = 1 << 19;
         const MANAGE_WEBHOOKS   = 1 << 20;
+        const MANAGE_NICKNAMES  = 1 << 21;
     }
 }
 
@@ -158,5 +159,15 @@ mod tests {
         assert!(!Permissions::everyone_default().contains(Permissions::MANAGE_WEBHOOKS));
         assert!(!Permissions::channel_scoped().contains(Permissions::MANAGE_WEBHOOKS));
         assert!(Permissions::ADMINISTRATOR.grants(Permissions::MANAGE_WEBHOOKS));
+    }
+
+    #[test]
+    fn manage_nicknames_is_a_guild_wide_right_outside_the_defaults() {
+        assert_eq!(Permissions::MANAGE_NICKNAMES.bits(), 2_097_152);
+        assert!(!Permissions::everyone_default().contains(Permissions::MANAGE_NICKNAMES));
+        assert!(!Permissions::channel_scoped().contains(Permissions::MANAGE_NICKNAMES));
+        assert!(!Permissions::MANAGE_NICKNAMES.moderates());
+        assert!(Permissions::ADMINISTRATOR.grants(Permissions::MANAGE_NICKNAMES));
+        assert_eq!(Permissions::all().bits(), (1 << 22) - 1);
     }
 }

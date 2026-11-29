@@ -2,6 +2,7 @@
   import type { Snippet } from "svelte";
   import type { Id } from "../lib/api";
   import { streamTitle } from "../lib/cinema";
+  import { openContextMenu } from "../lib/contextMenu";
   import { displayName } from "../lib/format";
   import { app, findUser, focusStream, streamKey } from "../lib/store";
   import { gridColumns, mainKey, stageSlots } from "../lib/stageGrid";
@@ -24,6 +25,13 @@
 
   function name(userId: Id): string {
     return displayName(findUser($app, userId), userId);
+  }
+
+  function menu(event: MouseEvent, userId: Id): void {
+    const channelId = $app.voice.channelId;
+    if (channelId !== null) {
+      openContextMenu(event, { kind: "voice-member", userId, channelId });
+    }
   }
 
   function play(node: HTMLVideoElement, entry: { key: string; stream: MediaStream | null }) {
@@ -84,6 +92,7 @@
           data-pip={$pipKey === slot.key ? "true" : "false"}
           data-route={relayed ? "relay" : "direct"}
           data-held={entry.held ? "true" : "false"}
+          oncontextmenu={(event) => menu(event, entry.userId)}
         >
           <div class="frame">
             <video use:play={{ key: slot.key, stream: entry.stream }} autoplay muted playsinline data-testid="stream-video"></video>

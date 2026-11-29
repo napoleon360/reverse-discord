@@ -16,8 +16,9 @@
     voiceInput,
   } from "../lib/store";
   import { expandStage, onStage, openStage, stageOpen, voiceJoining } from "../lib/voiceDock";
-  import { nextPopover, placeLabel, pushSample, signalOf, voiceStatus } from "../lib/voicePopover";
-  import type { OpenPopover, VoicePopover as PopoverState } from "../lib/voicePopover";
+  import { nextPopover, pingTooltip, placeLabel, pushPing, signalOf, voiceStatus } from "../lib/voicePopover";
+  import type { OpenPopover, PingSample, VoicePopover as PopoverState } from "../lib/voicePopover";
+  import { tooltip } from "../lib/tooltip";
   import { canPrioritySpeak, togglePrioritySpeaking } from "../lib/prioritySpeaker";
   import type { QualityLevel } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
@@ -47,7 +48,7 @@
   let soundsOpen = $state(false);
   let switching = $state(false);
   let everReady = $state(false);
-  let history = $state<number[]>([]);
+  let history = $state<PingSample[]>([]);
   let historyFor: Id | null = null;
   let dock = $state<HTMLElement | null>(null);
   let connectionTrigger = $state<HTMLButtonElement | null>(null);
@@ -102,6 +103,7 @@
     }),
   );
   const signal = $derived(signalOf(status.tone, quality?.level ?? null));
+  const pingText = $derived(pingTooltip(status.tone !== "pending" && connected, transport === "relay", quality?.rttMs ?? null));
   const streamBlocker = $derived(
     !allowed
       ? "Vous n'avez pas la permission de diffuser de la vidéo dans ce salon."
@@ -246,7 +248,7 @@
         history = [];
       }
       if (sample !== null) {
-        history = pushSample(history, sample.rttMs);
+        history = pushPing(history, sample.rttMs, Date.now());
       }
     });
   });
@@ -446,11 +448,12 @@
           aria-expanded={active === "connection"}
           aria-controls={popoverId("connection")}
           aria-label={connectionLabel}
-          title="Détails de la connexion vocale"
           bind:this={connectionTrigger}
           onclick={() => toggle("connection")}
         >
-          {@render bars()}
+          <span class="signal" use:tooltip={pingText} data-testid="voice-ping-anchor" data-ping={pingText}>
+            {@render bars()}
+          </span>
           <span class="state" data-testid="voice-status">{status.label}</span>
         </button>
         {#if whispering}
@@ -601,7 +604,16 @@
       {#if shown === "connection"}
         {#await loadDetails() then loaded}
           {@const VoiceDetails = loaded.default}
-          <VoiceDetails {history} {status} place={placeText} {rosterId} />
+          <VoiceDetails
+            {history}
+            {status}
+            place={placeText}
+            {rosterId}
+            onvoicesettings={() => {
+              active = "none";
+              onvoicesettings?.();
+            }}
+          />
         {/await}
       {:else if shown === "audio"}
         {#await loadAudio() then loaded}
@@ -720,6 +732,19 @@
     line-height: 20px;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .signal {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    margin: 0 -2px;
+    border-radius: var(--rcord-radius-xs);
+  }
+  .status:hover .signal {
+    background-color: var(--rcord-state-hover);
   }
   .bars {
     display: block;

@@ -17,11 +17,67 @@ pub const TOTP_ISSUER: &str = "rcord";
 pub const BACKUP_CODE_COUNT: usize = 8;
 pub const EXPORT_FORMAT: &str = "rcord-export";
 pub const EXPORT_VERSION: u32 = 1;
+pub const DESKTOP_AGENT_MARKER: &str = "rcord-desktop";
+pub const DESKTOP_DEVICE_NAME: &str = "rcord Desktop";
+
+const BROWSERS: [(&str, &str); 12] = [
+    ("Edg/", "Edge"),
+    ("EdgA/", "Edge"),
+    ("EdgiOS/", "Edge"),
+    ("OPR/", "Opera"),
+    ("Opera", "Opera"),
+    ("Firefox/", "Firefox"),
+    ("FxiOS/", "Firefox"),
+    ("SamsungBrowser/", "Samsung Internet"),
+    ("Chromium/", "Chromium"),
+    ("CriOS/", "Chrome"),
+    ("Chrome/", "Chrome"),
+    ("Safari/", "Safari"),
+];
+
+const SYSTEMS: [(&str, &str); 9] = [
+    ("Windows", "Windows"),
+    ("iPhone", "iOS"),
+    ("iPod", "iOS"),
+    ("iPad", "iPadOS"),
+    ("Android", "Android"),
+    ("CrOS", "ChromeOS"),
+    ("Macintosh", "macOS"),
+    ("Mac OS X", "macOS"),
+    ("Linux", "Linux"),
+];
+
+fn first_match(agent: &str, table: &[(&str, &'static str)]) -> Option<&'static str> {
+    table
+        .iter()
+        .find(|(marker, _)| agent.contains(marker))
+        .map(|(_, name)| *name)
+}
+
+pub fn describe_device(user_agent: Option<&str>) -> Option<String> {
+    let agent = user_agent
+        .map(str::trim)
+        .filter(|agent| !agent.is_empty())?;
+    let client = if agent.contains(DESKTOP_AGENT_MARKER) {
+        Some(DESKTOP_DEVICE_NAME)
+    } else if agent.starts_with("rcord-cli") {
+        Some("rcord CLI")
+    } else {
+        first_match(agent, &BROWSERS)
+    };
+    let parts: Vec<&str> = [client, first_match(agent, &SYSTEMS)]
+        .into_iter()
+        .flatten()
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionInfo {
     pub id: SessionId,
     pub user_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
     pub ip_addr: Option<String>,
     pub created_at: i64,
     pub last_seen_at: i64,
@@ -242,10 +298,43 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn devices_name_the_desktop_app_before_its_embedded_edge_engine() {
+        let desktop = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0 rcord-desktop/1.0.0";
+        assert_eq!(
+            describe_device(Some(desktop)).as_deref(),
+            Some("rcord Desktop · Windows")
+        );
+        let edge = desktop.trim_end_matches(" rcord-desktop/1.0.0");
+        assert_eq!(
+            describe_device(Some(edge)).as_deref(),
+            Some("Edge · Windows")
+        );
+        assert_eq!(
+            describe_device(Some(
+                "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0"
+            ))
+            .as_deref(),
+            Some("Firefox · Linux")
+        );
+        assert_eq!(
+            describe_device(Some("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1")).as_deref(),
+            Some("Safari · iOS")
+        );
+        assert_eq!(
+            describe_device(Some("rcord-cli/1.0")).as_deref(),
+            Some("rcord CLI")
+        );
+        assert_eq!(describe_device(Some("   ")), None);
+        assert_eq!(describe_device(Some("curl/8.4")), None);
+        assert_eq!(describe_device(None), None);
+    }
+
+    #[test]
     fn session_and_totp_bodies_have_stable_json_shapes() {
         let session = SessionInfo {
             id: SessionId::from_u64(42),
             user_agent: Some("Mozilla/5.0".into()),
+            device: None,
             ip_addr: Some("203.0.113.0/24".into()),
             created_at: 10,
             last_seen_at: 20,

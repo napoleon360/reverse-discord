@@ -107,6 +107,8 @@ test("the overlay roster lists the call members, self first, with speaking, mute
     muted: false,
     deafened: true,
     whispering: true,
+    streaming: false,
+    video: false,
   });
   assert.equal(listed[2].speaking, false);
   assert.equal(listed[2].muted, true);
@@ -121,7 +123,11 @@ test("the overlay roster lists the call members, self first, with speaking, mute
 });
 
 test("the overlay page reads its snapshot defensively and labels each row", () => {
-  assert.deepEqual(readSnapshot(null), { locked: true, participants: [] });
+  const empty = readSnapshot(null);
+  assert.equal(empty.locked, true);
+  assert.deepEqual(empty.participants, []);
+  assert.equal(empty.channel, null);
+  assert.equal(empty.widgets.voice, true);
   const snapshot = readSnapshot({
     locked: false,
     participants: [
@@ -142,7 +148,7 @@ test("the overlay page reads its snapshot defensively and labels each row", () =
   assert.equal(toneOf(BOB), tone);
 });
 
-test("the whisper chime is an eighteenth, subtle sound with its own signature", () => {
+test("the whisper chime is a subtle sound with its own signature", () => {
   assert.ok(SOUND_EVENTS.includes("whisper"));
   assert.equal(SOUND_LABELS.whisper, "Quelqu'un me chuchote");
   for (const profile of ["crystal", "soft", "minimal"] as const) {

@@ -26,8 +26,9 @@ export const MODERATE_MEMBERS = 1 << 17;
 export const VIEW_AUDIT_LOG = 1 << 18;
 export const PRIORITY_SPEAKER = 1 << 19;
 export const MANAGE_WEBHOOKS = 1 << 20;
+export const MANAGE_NICKNAMES = 1 << 21;
 
-export const ALL_PERMISSIONS = (1 << 21) - 1;
+export const ALL_PERMISSIONS = (1 << 22) - 1;
 
 export const MODERATION_PERMISSIONS =
   MANAGE_MESSAGES | KICK_MEMBERS | BAN_MEMBERS | MODERATE_MEMBERS | ADMINISTRATOR;
@@ -42,6 +43,7 @@ export const AUDITED_PERMISSIONS =
   MUTE_MEMBERS |
   DEAFEN_MEMBERS |
   MOVE_MEMBERS |
+  MANAGE_NICKNAMES |
   ADMINISTRATOR;
 
 export const CHANNEL_PERMISSIONS =
@@ -187,6 +189,12 @@ export const PERMISSION_FLAGS: readonly PermissionFlag[] = [
     key: "MANAGE_WEBHOOKS",
     label: "Gérer les webhooks",
     hint: "Créer et supprimer les webhooks entrants du serveur.",
+  },
+  {
+    bit: MANAGE_NICKNAMES,
+    key: "MANAGE_NICKNAMES",
+    label: "Gérer les pseudos",
+    hint: "Changer le pseudo de serveur des membres situés sous son rôle le plus haut.",
   },
 ];
 

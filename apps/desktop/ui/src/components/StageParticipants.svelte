@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { Id } from "../lib/api";
   import { STRIP_STORAGE_KEY, readStripOpen, writeStripOpen } from "../lib/cinema";
+  import { openContextMenu } from "../lib/contextMenu";
   import { accentColor, avatarSource, compareIds, displayName, initials } from "../lib/format";
-  import { app, findUser } from "../lib/store";
+  import { app, findUser, inLocalSet } from "../lib/store";
   import type { VoicePresence } from "../lib/store";
   import { showStream } from "../lib/voiceDock";
   import Icon from "./Icon.svelte";
@@ -20,6 +21,12 @@
   let { channelId }: Props = $props();
 
   let open = $state(readStripOpen(() => window.localStorage.getItem(STRIP_STORAGE_KEY)));
+
+  function menu(event: MouseEvent, userId: Id): void {
+    if (channelId !== null) {
+      openContextMenu(event, { kind: "voice-member", userId, channelId });
+    }
+  }
 
   const selfId = $derived($app.user?.id ?? null);
   const seats = $derived.by((): Seat[] => {
@@ -93,6 +100,7 @@
           data-user-id={seat.userId}
           data-speaking={seat.speaking ? "true" : "false"}
           data-camera={seat.camera !== null ? "true" : "false"}
+          oncontextmenu={(event) => menu(event, seat.userId)}
         >
           <div class="vignette">
             {#if seat.camera !== null}
@@ -143,7 +151,7 @@
                   <Icon name="screen" size={12} />
                 </button>
               {/if}
-              {#if seat.presence.video && seat.camera === null}
+              {#if seat.presence.video && seat.camera === null && !inLocalSet($app, "videoBlocked", seat.userId)}
                 <button
                   type="button"
                   class="watch"

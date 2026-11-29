@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { closeContextMenu } from "../lib/contextMenu";
+  import { closeContextMenu, menuRefresh } from "../lib/contextMenu";
   import type { MenuAction, MenuBranch, MenuItem, MenuView } from "../lib/contextMenu";
   import { escapeLayer } from "../lib/escapeStack";
   import { placeMenu, placeSubmenu, stepIndex } from "../lib/menuLayout";
@@ -28,6 +28,7 @@
 
   const items = $derived.by((): MenuItem[] => {
     void $app;
+    void $menuRefresh;
     return view.build();
   });
   const branch = $derived.by((): MenuBranch | null => {
@@ -250,7 +251,12 @@
       onpointerenter={() => leaveBranch(nested)}
       onclick={() => activate(item)}
     >
-      <span class="label">{armed === item.id ? `Confirmer : ${item.label}` : item.label}</span>
+      <span class="label">
+        <span>{armed === item.id ? `Confirmer : ${item.label}` : item.label}</span>
+        {#if item.hint !== undefined}
+          <span class="hint" data-testid={`menu-${item.id}-hint`}>{item.hint}</span>
+        {/if}
+      </span>
       {#if item.icon !== undefined}
         <Icon name={item.icon} size={16} />
       {/if}
@@ -269,7 +275,12 @@
       onpointerenter={() => leaveBranch(nested)}
       onclick={() => item.run(!item.checked)}
     >
-      <span class="label">{item.label}</span>
+      <span class="label">
+        <span>{item.label}</span>
+        {#if item.hint !== undefined}
+          <span class="hint" data-testid={`menu-${item.id}-hint`}>{item.hint}</span>
+        {/if}
+      </span>
       {#if item.icon !== undefined}
         <span class="check-icon" class:lit={item.checked} aria-hidden="true">
           <Icon name={item.icon} size={14} />
@@ -465,8 +476,20 @@
     font-size: 1.125rem;
   }
   .label {
+    display: flex;
     flex: 1;
+    flex-direction: column;
     min-width: 0;
+  }
+  .hint {
+    color: var(--text-faint);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    line-height: 1.3;
+  }
+  .item.danger .hint {
+    color: inherit;
+    opacity: 0.8;
   }
   .item.glyph .label {
     flex: none;

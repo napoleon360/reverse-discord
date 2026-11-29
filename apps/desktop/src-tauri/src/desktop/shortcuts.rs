@@ -1,5 +1,5 @@
 use super::keymap::{self, KeyProblem};
-use super::{lock, MAIN_WINDOW};
+use super::{lock, overlay, MAIN_WINDOW};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -57,6 +57,7 @@ struct Registry {
     push_to_talk: Option<Shortcut>,
     toggle_mute: Toggle,
     toggle_deafen: Toggle,
+    overlay_lock: Toggle,
     push_to_talk_held: bool,
     push_to_talk_problem: Option<String>,
     custom: Vec<(String, Shortcut)>,
@@ -203,6 +204,17 @@ fn settle_custom(
     problems
 }
 
+pub fn overlay_lock_now(app: &AppHandle, spec: Option<&str>) -> Option<String> {
+    let shortcuts = app.state::<Shortcuts>();
+    let mut registry = lock(&shortcuts.registry);
+    settle_toggle(app, &mut registry.overlay_lock, spec);
+    registry.overlay_lock.problem.clone()
+}
+
+pub fn plan_overlay_lock(app: &AppHandle, spec: Option<String>) -> Option<String> {
+    on_main(app, move |app| overlay_lock_now(app, spec.as_deref())).flatten()
+}
+
 #[tauri::command]
 pub fn plan_custom_shortcuts(app: AppHandle, binds: Vec<CustomEntry>) -> HashMap<String, String> {
     on_main(&app, move |app| {
@@ -248,6 +260,17 @@ pub fn focus_changed(app: &AppHandle, focused: bool) {
 
 pub fn dispatch(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
     let pressed = event.state == ShortcutState::Pressed;
+    let overlay_lock = {
+        let shortcuts = app.state::<Shortcuts>();
+        let registry = lock(&shortcuts.registry);
+        Some(*shortcut) == registry.overlay_lock.shortcut
+    };
+    if overlay_lock {
+        if pressed {
+            overlay::toggle_lock(app);
+        }
+        return;
+    }
     let (name, custom) = {
         let shortcuts = app.state::<Shortcuts>();
         let mut registry = lock(&shortcuts.registry);

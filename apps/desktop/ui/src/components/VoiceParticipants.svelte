@@ -6,6 +6,7 @@
   import {
     app,
     findUser,
+    inLocalSet,
     openProfile,
     setWhisper,
     toggleWhisper,
@@ -199,7 +200,7 @@
         data-voice-member={participant.id}
         draggable={participant.rights.move ? "true" : undefined}
         ondragstart={(event) => dragMember(event, participant)}
-        oncontextmenu={(event) => openContextMenu(event, { kind: "member", userId: participant.id })}
+        oncontextmenu={(event) => openContextMenu(event, { kind: "voice-member", userId: participant.id, channelId })}
       >
         <div class="line">
           <button
@@ -287,7 +288,12 @@
                 <span class="sr-only">sourdine</span>
               </span>
             {/if}
-            {#if participant.video}
+            {#if participant.video && inLocalSet($app, "videoBlocked", participant.id)}
+              <span class="ui-badge" title="Vidéo désactivée pour vous" data-testid="badge-camera-off">
+                <Icon name="camera-off" size={12} />
+                <span class="sr-only">vidéo désactivée pour vous</span>
+              </span>
+            {:else if participant.video}
               {#if participant.watchable}
                 <button
                   type="button"
@@ -391,7 +397,7 @@
                 <span>Écran</span>
               </button>
             {/if}
-            {#if participant.video}
+            {#if participant.video && !inLocalSet($app, "videoBlocked", participant.id)}
               <button
                 type="button"
                 class="chip"

@@ -13,6 +13,10 @@ export const TRUSTED_HOSTS_KEY = "rcord.trustedHosts";
 
 export const chatOverlay = writable<ChatOverlay | null>(null);
 
+export type ComposerInsert = { key: string; text: string; nonce: number };
+
+export const composerInsert = writable<ComposerInsert | null>(null);
+
 export function openChatOverlay(overlay: ChatOverlay): void {
   chatOverlay.set(overlay);
 }

@@ -32,11 +32,20 @@ function detect(userAgent: string, table: readonly (readonly [string, string])[]
   return match === undefined ? null : match[1];
 }
 
+export const DESKTOP_AGENT_MARKER = "rcord-desktop";
+
+function clientOf(userAgent: string): string | null {
+  if (userAgent.includes(DESKTOP_AGENT_MARKER)) {
+    return "rcord Desktop";
+  }
+  return userAgent.startsWith("rcord-cli") ? "rcord CLI" : detect(userAgent, BROWSERS);
+}
+
 export function describeDevice(userAgent: string | null | undefined): string {
   if (typeof userAgent !== "string" || userAgent.trim() === "") {
     return UNKNOWN_DEVICE;
   }
-  const parts = [detect(userAgent, BROWSERS), detect(userAgent, SYSTEMS)].filter(
+  const parts = [clientOf(userAgent), detect(userAgent, SYSTEMS)].filter(
     (part): part is string => part !== null,
   );
   return parts.length === 0 ? UNKNOWN_DEVICE : parts.join(" · ");

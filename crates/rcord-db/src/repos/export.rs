@@ -4,9 +4,9 @@ use super::{
 use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, SessionId, UserId};
 use rcord_proto::security::{
-    DataExport, ExportedAccount, ExportedAttachment, ExportedBookmark, ExportedDmMessage,
-    ExportedGuild, ExportedMessage, ExportedPollVote, ExportedRelationship, SessionInfo,
-    EXPORT_FORMAT, EXPORT_VERSION,
+    describe_device, DataExport, ExportedAccount, ExportedAttachment, ExportedBookmark,
+    ExportedDmMessage, ExportedGuild, ExportedMessage, ExportedPollVote, ExportedRelationship,
+    SessionInfo, EXPORT_FORMAT, EXPORT_VERSION,
 };
 use sqlx::SqlitePool;
 use std::future::Future;
@@ -235,6 +235,7 @@ pub async fn session_infos(
         .map(|session| SessionInfo {
             current: session.id == current,
             id: session.id,
+            device: describe_device(session.user_agent.as_deref()),
             user_agent: session.user_agent,
             ip_addr: session.ip_addr,
             created_at: session.created_at,

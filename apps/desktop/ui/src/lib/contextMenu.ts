@@ -5,6 +5,7 @@ import type { UserSection } from "./settingsTree";
 
 export type MenuTarget =
   | { kind: "member"; userId: Id }
+  | { kind: "voice-member"; userId: Id; channelId: Id }
   | { kind: "channel"; channelId: Id }
   | { kind: "message"; messageId: Id; dm: boolean }
   | { kind: "guild"; guildId: Id }
@@ -20,6 +21,7 @@ export type MenuAction = {
   danger?: boolean;
   confirm?: boolean;
   disabled?: boolean;
+  hint?: string;
   run: () => void;
 };
 
@@ -30,6 +32,7 @@ export type MenuCheck = {
   icon?: IconName;
   checked: boolean;
   danger?: boolean;
+  hint?: string;
   run: (checked: boolean) => void;
 };
 
@@ -75,6 +78,8 @@ const MEDIA = "img,video,audio";
 export const contextMenu = writable<MenuView | null>(null);
 
 export const uiIntent = writable<UiIntent | null>(null);
+
+export const menuRefresh = writable(0);
 
 export function closeContextMenu(): void {
   contextMenu.set(null);

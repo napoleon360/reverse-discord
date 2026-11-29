@@ -3,6 +3,8 @@
     windows_subsystem = "windows"
 )]
 
+#[cfg(any(test, all(windows, feature = "desktop-gui")))]
+mod agent;
 #[cfg(not(all(windows, feature = "desktop-gui")))]
 mod commands;
 #[cfg(test)]

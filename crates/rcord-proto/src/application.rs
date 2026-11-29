@@ -160,7 +160,8 @@ pub fn event_gate(event: &str) -> EventGate {
         | "MEMBER_SCREENING_UPDATE"
         | "USER_GUILD_SETTINGS_UPDATE"
         | "USER_KEYBINDS_UPDATE"
-        | "VOICE_INVITE_CREATE" => EventGate::Never,
+        | "VOICE_INVITE_CREATE"
+        | "VOICE_STREAM_REQUEST" => EventGate::Never,
         _ => EventGate::Unclassified,
     }
 }
@@ -563,6 +564,7 @@ mod tests {
             crate::screening::MEMBER_SCREENING_UPDATE,
             crate::voice_pro::USER_KEYBINDS_UPDATE,
             crate::voice_pro::VOICE_INVITE_CREATE,
+            crate::voice_pro::VOICE_STREAM_REQUEST,
         ] {
             assert_ne!(event_gate(constant), EventGate::Unclassified, "{constant}");
         }

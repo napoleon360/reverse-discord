@@ -63,6 +63,18 @@ pub struct UpdateMemberRequest {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateMemberNickRequest {
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub nick: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimeoutRequest {
     #[serde(default)]
     pub duration_secs: Option<u32>,
@@ -137,10 +149,11 @@ pub enum AuditActionType {
     StickerUpdate,
     StickerDelete,
     MessageReactionsClear,
+    MemberNickUpdate,
 }
 
 impl AuditActionType {
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 45] = [
         Self::GuildUpdate,
         Self::ChannelCreate,
         Self::ChannelUpdate,
@@ -185,6 +198,7 @@ impl AuditActionType {
         Self::StickerUpdate,
         Self::StickerDelete,
         Self::MessageReactionsClear,
+        Self::MemberNickUpdate,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -233,6 +247,7 @@ impl AuditActionType {
             Self::StickerUpdate => "sticker_update",
             Self::StickerDelete => "sticker_delete",
             Self::MessageReactionsClear => "message_reactions_clear",
+            Self::MemberNickUpdate => "member_nick_update",
         }
     }
 
@@ -259,6 +274,8 @@ pub struct AuditLogQuery {
     pub action_type: Option<AuditActionType>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor_id: Option<UserId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<Snowflake>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<Snowflake>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -428,7 +445,7 @@ mod tests {
             serde_json::to_value(&odd).expect("timeout json"),
             json!({ "duration_secs": 300, "reason": "trop long" })
         );
-        assert_eq!(AuditActionType::ALL.len(), 44);
+        assert_eq!(AuditActionType::ALL.len(), 45);
         assert_eq!(
             AuditActionType::parse("message_reactions_clear"),
             Some(AuditActionType::MessageReactionsClear)

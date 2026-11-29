@@ -2,6 +2,7 @@
   import { onDestroy, tick, untrack } from "svelte";
   import { ATTACHMENTS_PER_MESSAGE, MESSAGE_MAX_CHARS, emojiUrl, setUploadSpoiler } from "../lib/api";
   import type { Id, PollDraft, SendOptions, UploadTarget, VoiceNote } from "../lib/api";
+  import { composerInsert } from "../lib/chatOverlay";
   import { dismissable } from "../lib/dismiss";
   import { EPHEMERAL_CHOICES } from "../lib/signature";
   import { loadDraft, saveDraft } from "../lib/drafts";
@@ -838,6 +839,23 @@
       }
       saveDraft(user, key, untrack(() => content));
     };
+  });
+
+  $effect(() => {
+    const request = $composerInsert;
+    const key = storageKey;
+    if (request === null || key === "" || request.key !== key || disabled) {
+      return;
+    }
+    untrack(() => {
+      composerInsert.set(null);
+      const spaced = content === "" || /\s$/.test(content) ? content : `${content} `;
+      content = `${spaced}${request.text}`;
+      void tick().then(() => {
+        field?.focus();
+        field?.setSelectionRange(content.length, content.length);
+      });
+    });
   });
 
   onDestroy(() => {

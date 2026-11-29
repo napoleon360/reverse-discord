@@ -15,16 +15,18 @@ use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use rcord_db::repos::messages::Purged;
 use rcord_db::repos::moderation::NewReport;
+use rcord_db::repos::profiles::{self, ProfileChanges};
 use rcord_db::repos::{channels, guilds, messages, moderation};
 use rcord_proto::gateway::GuildMemberUpdateEvent;
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, Snowflake, UserId};
 use rcord_proto::moderation::{
     AuditActionType, BanRequest, BulkDeleteRequest, CreateReportRequest, GuildBan, GuildBanEvent,
     MemberTimeout, MessageDeleteBulkEvent, ModerationReason, Report, ReportQuery, TimeoutRequest,
-    UpdateMemberRequest, UpdateReportRequest, BAN_DELETE_SECONDS_MAX, BULK_DELETE_MAX,
-    BULK_DELETE_MIN, GUILD_BAN_ADD, GUILD_BAN_REMOVE, MESSAGE_DELETE_BULK, REASON_MAX_CHARS,
-    TIMEOUT_MAX_SECS,
+    UpdateMemberNickRequest, UpdateMemberRequest, UpdateReportRequest, BAN_DELETE_SECONDS_MAX,
+    BULK_DELETE_MAX, BULK_DELETE_MIN, GUILD_BAN_ADD, GUILD_BAN_REMOVE, MESSAGE_DELETE_BULK,
+    REASON_MAX_CHARS, TIMEOUT_MAX_SECS,
 };
+use rcord_proto::profile::GuildMemberProfile;
 use rcord_proto::rest::Guild;
 use rcord_proto::Permissions;
 use serde::de::DeserializeOwned;
@@ -46,6 +48,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/guilds/{guild_id}/members/{user_id}/timeout",
             patch(timeout),
+        )
+        .route(
+            "/guilds/{guild_id}/members/{user_id}/nick",
+            patch(update_nick),
         )
         .route(
             "/guilds/{guild_id}/members/{user_id}/voice",
@@ -197,6 +203,51 @@ pub async fn kick(
         .record(&state)
         .await;
     Ok("ok")
+}
+
+pub async fn update_nick(
+    State(state): State<AppState>,
+    actor: AuthUser,
+    Path((guild_id, user_id)): Path<(u64, u64)>,
+    Json(body): Json<UpdateMemberNickRequest>,
+) -> AppResult<Json<GuildMemberProfile>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    let target = UserId::from_u64(user_id);
+    if body.nick.is_none() {
+        return Err(AppError::BadRequest("nick is required".into()));
+    }
+    let nick = super::profiles::validated_nick(body.nick)?.flatten();
+    let reason = validated_reason(body.reason)?;
+    let guild = moderated_guild(&state, guild_id, actor.id, Permissions::MANAGE_NICKNAMES).await?;
+    refuse_self(actor.id, target, "rename")?;
+    let previous = profiles::get(&state.db.pool, guild_id, target)
+        .await?
+        .ok_or(AppError::NotFound)?
+        .nick;
+    require_outranking(&state, &guild, actor.id, target).await?;
+    throttle(&state, actor.id)?;
+    let profile = profiles::update(
+        &state.db.pool,
+        guild_id,
+        target,
+        ProfileChanges {
+            nick: Some(nick.as_deref()),
+            bio: None,
+            accent_color: None,
+        },
+    )
+    .await?
+    .ok_or(AppError::NotFound)?;
+    super::profiles::announce(&state, &profile);
+    if previous != profile.nick {
+        Audit::new(guild_id, actor.id, AuditActionType::MemberNickUpdate)
+            .target(target)
+            .changes(serde_json::json!({ "nick": { "old": previous, "new": profile.nick } }))
+            .reason(reason)
+            .record(&state)
+            .await;
+    }
+    Ok(Json(profile))
 }
 
 pub async fn ban(

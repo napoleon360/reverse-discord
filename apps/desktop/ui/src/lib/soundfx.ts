@@ -14,6 +14,7 @@ export type SoundEvent =
   | "call_outgoing"
   | "call_incoming"
   | "message_in"
+  | "mention"
   | "vip_alert"
   | "reminder"
   | "whisper"
@@ -43,9 +44,14 @@ export type Voice = {
   end: number;
   peak: number;
   attack: number;
+  decay: number;
+  sustain: number;
+  warmth: number;
 };
 
-export type Recipe = { voices: Voice[]; length: number; period: number | null };
+export type Recipe = { voices: Voice[]; length: number; period: number | null; cutoff: number };
+
+export type RecipeOptions = { calm?: boolean };
 
 export type ToneParam = {
   setValueAtTime: (value: number, time: number) => unknown;
@@ -66,14 +72,17 @@ export type ToneOscillator = ToneNode & {
 
 export type ToneGain = ToneNode & { gain: ToneParam & { value: number } };
 
+export type ToneFilter = ToneNode & { type: BiquadFilterType; frequency: ToneParam; Q: ToneParam };
+
 export type ToneContext = {
   currentTime: number;
   destination: unknown;
   createOscillator: () => ToneOscillator;
   createGain: () => ToneGain;
+  createBiquadFilter: () => ToneFilter;
 };
 
-export type ScheduledPlay = { master: ToneGain; oscillators: ToneOscillator[]; end: number };
+export type ScheduledPlay = { master: ToneGain; filter: ToneFilter; oscillators: ToneOscillator[]; end: number };
 
 type Tone = { frequency: number; start: number; duration: number; glide?: number };
 
@@ -86,12 +95,24 @@ type Shape = {
   level: number;
   attack: number;
   partial: number;
+  brightness: number;
 };
 
 export const SOUNDFX_KEY = "rcord.soundfx";
 export const SOUNDFX_VOLUME_MAX = 100;
 export const ENVELOPE_RELEASE = 0.02;
+export const ENVELOPE_FLOOR = 0.0001;
 export const SCHEDULE_LEAD = 0.02;
+export const WARMTH = 0.22;
+export const WARM_RATIO = 0.5;
+export const WARM_DETUNE = 1.0023;
+export const SUSTAIN_LEVEL = 0.55;
+export const DECAY_SHARE = 0.35;
+export const DECAY_MAX = 0.08;
+export const CALM_ATTACK = 0.015;
+export const CUTOFF_MIN = 1_200;
+export const CUTOFF_MAX = 12_000;
+export const FILTER_Q = 0.5;
 
 export const SOUND_EVENTS: readonly SoundEvent[] = [
   "voice_join",
@@ -109,10 +130,19 @@ export const SOUND_EVENTS: readonly SoundEvent[] = [
   "call_outgoing",
   "call_incoming",
   "message_in",
+  "mention",
   "vip_alert",
   "reminder",
   "whisper",
   "timer",
+];
+
+export const ROOM_EVENTS: readonly SoundEvent[] = [
+  "peer_join",
+  "peer_leave",
+  "stream_start",
+  "stream_stop",
+  "whisper",
 ];
 
 export const SOUND_PROFILES: readonly SoundProfile[] = ["crystal", "soft", "minimal"];
@@ -138,7 +168,8 @@ export const SOUND_LABELS: Readonly<Record<SoundEvent, string>> = {
   stream_stop: "Partage d'écran arrêté dans mon salon",
   call_outgoing: "Appel sortant, tant que personne n'a décroché",
   call_incoming: "Sonnerie d'appel entrant",
-  message_in: "Message ou mention",
+  message_in: "Nouveau message",
+  mention: "Mention de mon nom, d'un de mes rôles ou de @everyone",
   vip_alert: "Ami proche en « Ne pas déranger »",
   reminder: "Rappel d'un message arrivé à échéance",
   whisper: "Quelqu'un me chuchote",
@@ -250,6 +281,14 @@ const MOTIFS: Readonly<Record<SoundEvent, Motif>> = {
       { frequency: 1174.66, start: 0.12, duration: 0.24 },
     ],
   },
+  mention: {
+    peak: 0.06,
+    tones: [
+      { frequency: 987.77, start: 0, duration: 0.1 },
+      { frequency: 1318.51, start: 0.08, duration: 0.12 },
+      { frequency: 1567.98, start: 0.17, duration: 0.26 },
+    ],
+  },
   vip_alert: {
     peak: 0.07,
     tones: [
@@ -285,15 +324,15 @@ const MOTIFS: Readonly<Record<SoundEvent, Motif>> = {
   },
 };
 
-
 const SHAPES: Readonly<Record<SoundProfile, Shape>> = {
-  crystal: { wave: "sine", pitch: 1, stretch: 1, level: 0.8, attack: 0.006, partial: 0.18 },
-  soft: { wave: "triangle", pitch: 0.75, stretch: 1.35, level: 1, attack: 0.03, partial: 0 },
-  minimal: { wave: "sine", pitch: 1, stretch: 0.6, level: 0.81, attack: 0.005, partial: 0 },
+  crystal: { wave: "sine", pitch: 1, stretch: 1, level: 0.8, attack: 0.006, partial: 0.18, brightness: 4 },
+  soft: { wave: "triangle", pitch: 0.75, stretch: 1.35, level: 1, attack: 0.03, partial: 0, brightness: 1.8 },
+  minimal: { wave: "sine", pitch: 1, stretch: 0.6, level: 0.81, attack: 0.005, partial: 0, brightness: 3 },
 };
 
 const MIN_GAP_MS: Readonly<Partial<Record<SoundEvent, number>>> = {
   message_in: 1500,
+  mention: 1500,
   vip_alert: 1500,
   reminder: 1500,
   timer: 1500,
@@ -344,6 +383,9 @@ export function normalizeSoundFx(value: unknown): SoundFxPrefs {
     if (typeof flag === "boolean") {
       enabled[event] = flag;
     }
+  }
+  if (typeof flags.mention !== "boolean" && typeof flags.message_in === "boolean") {
+    enabled.mention = flags.message_in;
   }
   return {
     profile: isSoundProfile(raw.profile) ? raw.profile : DEFAULT_SOUNDFX.profile,
@@ -396,39 +438,81 @@ export function volumeGain(volume: number): number {
   return ratio * ratio;
 }
 
-export function soundRecipe(profile: SoundProfile, event: SoundEvent): Recipe {
+function cutoffFor(voices: readonly Voice[], brightness: number): number {
+  const highest = voices.reduce((top, voice) => Math.max(top, voice.frequency, voice.glideTo ?? 0), 0);
+  return Math.round(Math.min(Math.max(highest * brightness, CUTOFF_MIN), CUTOFF_MAX));
+}
+
+export function soundRecipe(profile: SoundProfile, event: SoundEvent, options: RecipeOptions = {}): Recipe {
   const motif = MOTIFS[event];
   const shape = SHAPES[profile];
+  const calm = options.calm === true;
   const voices: Voice[] = [];
   let length = 0;
   for (const tone of motif.tones) {
     const start = tone.start * shape.stretch;
     const end = start + tone.duration * shape.stretch;
+    const span = end - start;
     const frequency = tone.frequency * shape.pitch;
     const peak = motif.peak * shape.level;
-    const attack = Math.min(shape.attack, (end - start) / 3);
-    const glideTo = tone.glide === undefined ? null : frequency * tone.glide;
-    voices.push({ frequency, glideTo, wave: shape.wave, start, end, peak, attack });
+    const attack = Math.min(calm ? Math.max(shape.attack, CALM_ATTACK) : shape.attack, span / 3);
+    const decay = Math.min(DECAY_MAX, (span - attack) * DECAY_SHARE);
+    const glideTo = tone.glide === undefined || calm ? null : frequency * tone.glide;
+    voices.push({
+      frequency,
+      glideTo,
+      wave: shape.wave,
+      start,
+      end,
+      peak,
+      attack,
+      decay,
+      sustain: SUSTAIN_LEVEL,
+      warmth: WARMTH,
+    });
     if (shape.partial > 0) {
+      const partialEnd = start + span * 0.6;
       voices.push({
         frequency: frequency * 2,
         glideTo: glideTo === null ? null : glideTo * 2,
         wave: "sine",
         start,
-        end: start + (end - start) * 0.6,
+        end: partialEnd,
         peak: peak * shape.partial,
         attack,
+        decay: Math.min(DECAY_MAX, (partialEnd - start - attack) * DECAY_SHARE),
+        sustain: SUSTAIN_LEVEL,
+        warmth: 0,
       });
     }
     length = Math.max(length, end + ENVELOPE_RELEASE);
   }
   const period = motif.period === undefined ? null : Math.max(motif.period, length + 0.2);
-  return { voices, length, period };
+  return { voices, length, period, cutoff: cutoffFor(voices, shape.brightness) };
 }
 
 export function soundSignature(profile: SoundProfile, event: SoundEvent): number {
   const first = soundRecipe(profile, event).voices[0];
   return Math.round((first?.frequency ?? 0) * 100) / 100;
+}
+
+function shapeEnvelope(param: ToneParam, voice: Voice, level: number, start: number, stop: number): void {
+  const top = Math.max(level, ENVELOPE_FLOOR * 2);
+  const held = Math.max(top * voice.sustain, ENVELOPE_FLOOR * 2);
+  const crest = start + voice.attack;
+  const knee = Math.min(crest + voice.decay, stop - 0.001);
+  param.setValueAtTime(ENVELOPE_FLOOR, start);
+  param.linearRampToValueAtTime(top, crest);
+  param.exponentialRampToValueAtTime(held, knee);
+  param.exponentialRampToValueAtTime(ENVELOPE_FLOOR, stop);
+  param.linearRampToValueAtTime(0, stop + ENVELOPE_RELEASE);
+}
+
+function shapePitch(param: ToneParam, from: number, to: number | null, start: number, stop: number): void {
+  param.setValueAtTime(from, start);
+  if (to !== null) {
+    param.exponentialRampToValueAtTime(to, stop);
+  }
 }
 
 export function scheduleRecipe(
@@ -440,36 +524,57 @@ export function scheduleRecipe(
   const master = context.createGain();
   master.gain.setValueAtTime(gain, at);
   master.connect(context.destination as never);
+  const filter = context.createBiquadFilter();
+  filter.type = "lowpass";
+  filter.frequency.setValueAtTime(recipe.cutoff, at);
+  filter.Q.setValueAtTime(FILTER_Q, at);
+  filter.connect(master as never);
   const oscillators: ToneOscillator[] = [];
   let end = at;
   let latest: ToneOscillator | null = null;
   for (const voice of recipe.voices) {
-    const oscillator = context.createOscillator();
-    const envelope = context.createGain();
     const start = at + voice.start;
     const stop = at + voice.end;
-    oscillator.type = voice.wave;
-    oscillator.frequency.setValueAtTime(voice.frequency, start);
-    if (voice.glideTo !== null) {
-      oscillator.frequency.exponentialRampToValueAtTime(voice.glideTo, stop);
-    }
-    envelope.gain.setValueAtTime(0, start);
-    envelope.gain.linearRampToValueAtTime(voice.peak, start + voice.attack);
-    envelope.gain.exponentialRampToValueAtTime(voice.peak * 0.001, stop);
-    envelope.gain.linearRampToValueAtTime(0, stop + ENVELOPE_RELEASE);
-    oscillator.connect(envelope as never);
-    envelope.connect(master as never);
-    oscillator.start(start);
-    oscillator.stop(stop + ENVELOPE_RELEASE + 0.01);
-    oscillator.onended = () => {
-      oscillator.disconnect();
+    const finish = stop + ENVELOPE_RELEASE + 0.01;
+    const envelope = context.createGain();
+    shapeEnvelope(envelope.gain, voice, voice.peak / (1 + voice.warmth), start, stop);
+    envelope.connect(filter as never);
+    const main = context.createOscillator();
+    main.type = voice.wave;
+    shapePitch(main.frequency, voice.frequency, voice.glideTo, start, stop);
+    main.connect(envelope as never);
+    main.start(start);
+    main.stop(finish);
+    main.onended = () => {
+      main.disconnect();
       envelope.disconnect();
     };
-    oscillators.push(oscillator);
-    const finish = stop + ENVELOPE_RELEASE + 0.01;
+    oscillators.push(main);
+    if (voice.warmth > 0) {
+      const body = context.createOscillator();
+      const blend = context.createGain();
+      body.type = "sine";
+      shapePitch(
+        body.frequency,
+        voice.frequency * WARM_RATIO * WARM_DETUNE,
+        voice.glideTo === null ? null : voice.glideTo * WARM_RATIO * WARM_DETUNE,
+        start,
+        stop,
+      );
+      blend.gain.setValueAtTime(voice.warmth, start);
+      body.connect(blend as never);
+      blend.connect(envelope as never);
+      body.start(start);
+      body.stop(finish);
+      body.onended = () => {
+        body.disconnect();
+        blend.disconnect();
+      };
+      oscillators.push(body);
+    }
     if (finish >= end) {
       end = finish;
-      latest = oscillator;
+      latest = main;
     }
   }
   if (latest !== null) {
@@ -477,10 +582,11 @@ export function scheduleRecipe(
     const release = last.onended;
     last.onended = () => {
       release?.();
+      filter.disconnect();
       master.disconnect();
     };
   }
-  return { master, oscillators, end };
+  return { master, filter, oscillators, end };
 }
 
 export function fadeOut(context: ToneContext, play: ScheduledPlay): void {
@@ -502,8 +608,13 @@ export function fadeOut(context: ToneContext, play: ScheduledPlay): void {
 
 let shared: AudioContext | null = null;
 let unlockInstalled = false;
+let calmSounds = false;
 const lastPlayed = new Map<SoundEvent, number>();
 const loops = new Map<LoopEvent, { timer: ReturnType<typeof setInterval>; play: ScheduledPlay | null }>();
+
+export function setCalmSounds(calm: boolean): void {
+  calmSounds = calm;
+}
 
 function audioContext(): AudioContext | null {
   if (shared !== null) {
@@ -553,7 +664,7 @@ function render(event: SoundEvent, prefs: SoundFxPrefs): ScheduledPlay | null {
   const tones = context as unknown as ToneContext;
   return scheduleRecipe(
     tones,
-    soundRecipe(prefs.profile, event),
+    soundRecipe(prefs.profile, event, { calm: calmSounds }),
     volumeGain(prefs.volume),
     context.currentTime + SCHEDULE_LEAD,
   );

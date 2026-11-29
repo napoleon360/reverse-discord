@@ -499,6 +499,18 @@ async fn audit_entries_are_filtered_and_paged_newest_first() {
     .await
     .expect("member actions");
     assert_eq!(by_member.len(), 1);
+    let aimed = |target: UserId| AuditLogQuery {
+        target_id: Some(target),
+        ..AuditLogQuery::default()
+    };
+    let at_stranger = moderation::audit_log(&pool, GUILD, &aimed(STRANGER))
+        .await
+        .expect("entries about the stranger");
+    assert_eq!(at_stranger.len(), 4);
+    let at_owner = moderation::audit_log(&pool, GUILD, &aimed(OWNER))
+        .await
+        .expect("entries about the owner");
+    assert!(at_owner.is_empty());
     let page = moderation::audit_log(
         &pool,
         GUILD,

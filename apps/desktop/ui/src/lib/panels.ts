@@ -42,6 +42,14 @@ export type BoardTarget = { channelId: Id; dmId: Id | null; guildId: Id | null; 
 
 export const whiteboardPanel = writable<BoardTarget | null>(null);
 
+export type VoiceToolsView =
+  | { kind: "debug" }
+  | { kind: "moderator"; guildId: Id; userId: Id }
+  | { kind: "verify"; userId: Id }
+  | { kind: "nick"; guildId: Id; userId: Id };
+
+export const voiceTools = writable<VoiceToolsView | null>(null);
+
 export type ToastAction = { label: string; testid: string; run: () => void };
 
 export type Toast = {

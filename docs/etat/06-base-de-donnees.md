@@ -48,6 +48,8 @@ Pièces jointes : une ligne sans `message_id` ni `dm_message_id` est un envoi en
 
 J29 : migration `0028_j29_user_volumes` : `user_ui_preferences.user_volumes_json` (texte JSON, `'{}'` par défaut), lu comme vide s’il est illisible ; aucune table reconstruite. Le drapeau `allow_voice_replay` vit seulement dans l’état vocal en mémoire.
 
+J43 : aucune migration ; `audit_log` filtre aussi sur `target_id` (index existant `(guild_id, id DESC)`), `session_infos` calcule `device`. Les listes locales (ignorés, soundboard coupé, vidéo désactivée) restent dans le `localStorage` du poste (`rcord.localSets`).
+
 J42 : migration `0041_j42_discover_hub` : `guilds.discover_topic` (`CHECK` à six valeurs, dont `student_hubs`) reçoit les catégories de `discover_category`, vidée ensuite (le `CHECK` d’une colonne ne s’altère pas et reconstruire `guilds` viderait tout en cascade) ; `guilds.discover_verified` (0 ou 1) ; table `application_discovery` (`application_id` clé primaire en cascade, `is_discoverable`, `category` à cinq valeurs, `tags_json` tableau JSON, `verified`, `updated_at`) et index partiel `idx_application_discovery_listed` ; `instance::delete_account` efface les lignes des applications du compte.
 
 J40 : migration `0040_j40_inbox_mutes` : `user_notification_settings` reconstruite (portée `dm` ajoutée au `CHECK`, lignes recopiées, aucune table ne la référence), index partiel `idx_user_notification_settings_muted` sur `muted_until`, table `dm_closures` (`user_id`, `dm_id`, `closed_through`, clé primaire double, `ON DELETE CASCADE` des deux côtés) ; les tests de `rcord-db` attendent la version 40.

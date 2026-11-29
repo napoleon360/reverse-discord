@@ -93,7 +93,7 @@ Interface de J16 :
 
 - Une préférence propre au poste (périphérique, volume, profil d’entrée, sons d’interface) va dans `lib/audioPrefs.ts` (type `AudioPrefs`, valeur par défaut, `normalizeAudioPrefs`) et se change par `setAudioPrefs` du store, qui l’écrit dans `localStorage` et l’applique à l’appel en cours ; une préférence qui suit le compte reste dans `UiPreferences` (serveur). Le mode d’entrée effectif (traitement, porte, appuyer-pour-parler) se lit toujours par `voiceInput(state)`, jamais dans `settings.ui.ptt_enabled` seul.
 - Une nouvelle section de paramètres : une entrée dans `ENTRIES` de `AccountSettings.svelte` (libellé, icône, options de recherche avec leur ancre `settings-anchor-…`), un bloc dans la colonne de droite, chargé par `import()` si le composant est nouveau ; la vue plein écran est `SettingsShell.svelte`.
-- Un son d’interface : une entrée dans `CUES` de `lib/uiSounds.ts` et un appel à `playUi` du store ; dans un scénario Chrome, les sons se constatent en enveloppant `AudioContext.prototype.createOscillator` avant le chargement de la page.
+- Un son d’interface : depuis J22, tout passe par `lib/soundfx.ts` (`uiSounds.ts` et `playUi` n’existent plus) ; voir « Effets sonores et amis proches de J22 » et « J43 » ; dans un scénario Chrome, les sons se constatent en enveloppant `AudioContext.prototype.createOscillator` avant le chargement de la page.
 - Scénario Chrome : `overridePermissions` de Puppeteer rejette toute permission non listée ; pour le presse-papiers, lister `clipboard-read`, `clipboard-write` et `clipboard-sanitized-write`. Une jauge qui ne s’allume que le temps d’un bip du micro factice s’observe par `MutationObserver`, pas par un sondage toutes les 100 ms.
 
 Invitations de J17 :
@@ -251,6 +251,18 @@ Socle technique de J41 (pile WebRTC à la demande, CI) :
 - Un `{#await}` d’`App.svelte` qui peut s’ouvrir hors ligne prend un `{:catch}` (celui du dock vocal en avait besoin : préchargement du CSS de `VoiceDock` refusé hors ligne).
 - CI : le job `rust` commence par libérer le disque du runner (`/usr/share/dotnet`, `/usr/local/lib/android`, `/opt/ghc`, `/usr/local/.ghcup`, `/opt/hostedtoolcache/CodeQL`, `/usr/share/swift`, `/usr/local/share/boost`, images Docker), entre deux `df -h /` ; ne jamais y retirer Rust, Cargo, Node, Chrome, les outils C ni tout `/opt/hostedtoolcache`.
 - Paquet de démarrage : 454,68 kB après J41 (493,85 avant), 45 kB de marge sous 500 kB. Prochain levier repéré si besoin : environ 23 kB de fonctions de `store.ts` exportées mais appelées seulement par des vues chargées à la demande (conversations privées, réglages du serveur, sécurité, Panneau Admin).
+
+Popover Connexion, menu vocal, sons, overlay et agent du bureau (J43) :
+
+- Une donnée de diagnostic vocal se lit dans `voiceStats.ts` (pur, `node --test`) à partir des rapports `getStats` ; l’échantillonnage par participant passe par `voiceDiagnostics.ts::sampleLinks` (`store.voiceStatsPeers`). Toute étiquette de chiffrement passe par `encryptionStatus`, qui se fonde sur `transport.dtlsState` et `srtpCipher`, jamais sur `voice.mode` seul ; ne jamais écrire « de bout en bout » pour la voix.
+- Un champ nouveau de l’export de diagnostic s’ajoute à la liste blanche `EXPORTED_FIELDS` (jamais d’adresse, d’identifiant, de fragment ICE, de certificat ni d’empreinte) avec son cas dans `tests/j43.test.ts`.
+- Une fenêtre vocale nouvelle (au-dessus d’un popover qui se ferme au clic dehors) se monte par `VoiceToolsLayer` : variante de `VoiceToolsView` dans `panels.ts`, puis `voiceTools.set(…)`.
+- Une entrée du menu vocal va dans `voiceMemberItems` de `menus.ts`, dans son groupe ; un état local à afficher dans une case doit vivre dans `app` (`localSets`, `userVolumes`) ou faire avancer `menuRefresh`, sinon la case ne suit pas (le menu ne se recalcule que sur `$app` et `$menuRefresh`).
+- Couper un participant localement sans toucher son volume enregistré : `rtc.setPeerHushed` (ensemble `hushed`, distinct de `silenced` du mute serveur).
+- Un son nouveau : entrée dans `SoundEvent`, `SOUND_EVENTS`, `SOUND_LABELS` et `MOTIFS`, première fréquence unique ajoutée à `CRYSTAL_SIGNATURES` de `tests/j22.test.ts` ; un son de la salle (qui doit se taire en sourdine) va aussi dans `ROOM_EVENTS`. Le premier oscillateur créé porte la signature ; le corps (sous-octave) et le passe-bas sont ajoutés par `scheduleRecipe`, jamais dans `Recipe.voices`.
+- Une préférence de l’overlay s’ajoute à `OverlayPrefs` (Rust, `#[serde(default)]` pour relire les anciens fichiers), à `OverlayPrefsPatch`, à `readSnapshot`/`read*` de `overlay/view.ts` et à `OverlaySettings` ; la page `overlay.html` n’importe toujours que `view.ts` et `@tauri-apps/api`. Tout texte envoyé à l’overlay est borné en Rust (`sanitize_state`, `sanitize_notice`) ; une notification passe par `notice_allowed`, et côté interface par `overlayFeed.ts::notify` (mode streamer).
+- Scénario Chrome : le contenu des popovers et des menus arrive par `import()`, attendre son sélecteur avant de le lire ; déclencher une série de clics dans une liste qui défile par `element.click()` ; `STREAM` n’est pas dans les permissions de départ, donner un rôle qui l’accorde pour tester une demande de stream ; le bureau simulé enregistre chaque `invoke` et émet les événements par les rappels de `plugin:event|listen`.
+- Paquet de démarrage : 462,88 kB après J43.
 
 Découvrir et vue cinéma (J42) :
 

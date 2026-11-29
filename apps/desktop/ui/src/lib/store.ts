@@ -143,7 +143,9 @@ import {
   DEAFEN_MEMBERS,
   KICK_MEMBERS,
   MANAGE_CHANNELS,
+  MANAGE_GUILD,
   MANAGE_MESSAGES,
+  MANAGE_NICKNAMES,
   MENTION_EVERYONE,
   MODERATE_MEMBERS,
   MODERATION_PERMISSIONS,
@@ -179,15 +181,19 @@ import { holdDecision, STREAM_HOLD_MS } from "./streamHold";
 import { evictedForWatch } from "./stageGrid";
 import { VOLUME_SYNC_DELAY_MS, changedVolumeUsers, readUserVolumes, sameVolumes, volumesAtReady } from "./volumeSync";
 import { setStreamerSignal, streamer, streamerQuiet } from "./streamerMode";
+import { motion } from "./avatarMotion";
+import { display } from "./displayPrefs";
 import { NO_WHISPER, toggledTarget, whisperAfter } from "./whisper";
 import type { Whisper } from "./whisper";
 import {
+  ROOM_EVENTS,
   SOUNDFX_KEY,
   installAudioUnlock,
   patchSoundFx,
   playSound as playEffect,
   previewSound,
   readSoundFx,
+  setCalmSounds,
   startLoop,
   stopLoop,
 } from "./soundfx";
@@ -271,6 +277,10 @@ export type DmCallState = { dmId: Id; callerId: Id; ringing: Id[]; participants:
 export type CallNotice = { dmId: Id; reason: CallEndReason };
 
 export type VoiceModerationRights = { mute: boolean; deafen: boolean; move: boolean };
+
+export type LocalSet = "ignored" | "soundboardMuted" | "videoBlocked";
+
+export type LocalSets = Record<LocalSet, Id[]>;
 
 type RelayModule = typeof import("./relay/session");
 
@@ -515,6 +525,7 @@ export type AppState = {
   whisper: Whisper;
   userVolumes: Record<Id, number>;
   streamVolumes: Record<Id, number>;
+  localSets: LocalSets;
   soundboard: SoundboardState;
   audioDevices: AudioDevices;
   audioInputId: string | null;
@@ -624,6 +635,10 @@ const DEVICES_KEY = "rcord.devices";
 const DEVICES_MAX = 20;
 const DEVICE_TOKEN = /^[0-9a-f]{64}$/i;
 const VOLUMES_KEY = "rcord.userVolumes";
+const LOCAL_SETS_KEY = "rcord.localSets";
+const LOCAL_SET_NAMES: readonly LocalSet[] = ["ignored", "soundboardMuted", "videoBlocked"];
+const LOCAL_SET_MAX = 500;
+const CLIP_TAIL_MS = 400;
 const STREAM_VOLUMES_KEY = "rcord.streamVolumes";
 const VOLUMES_OWNER_KEY = "rcord.userVolumes.owner";
 export const STREAM_VOLUME_MAX = 100;
@@ -846,6 +861,44 @@ function clampPercent(value: number): number {
   return Math.min(Math.max(Math.round(value), 0), VOLUME_PERCENT_MAX);
 }
 
+function recallLocalSets(): LocalSets {
+  const sets: LocalSets = { ignored: [], soundboardMuted: [], videoBlocked: [] };
+  try {
+    const parsed: unknown = JSON.parse(recall(LOCAL_SETS_KEY) ?? "{}");
+    const raw = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
+    for (const name of LOCAL_SET_NAMES) {
+      const listed = raw[name];
+      if (Array.isArray(listed)) {
+        sets[name] = [...new Set(listed.filter((id): id is Id => typeof id === "string" && /^\d+$/.test(id)))].slice(0, LOCAL_SET_MAX);
+      }
+    }
+  } catch {
+    return sets;
+  }
+  return sets;
+}
+
+export function inLocalSet(state: AppState, set: LocalSet, userId: Id): boolean {
+  return state.localSets[set].includes(userId);
+}
+
+export function setLocalSet(set: LocalSet, userId: Id, on: boolean): void {
+  const current = get(app).localSets;
+  if (current[set].includes(userId) === on) {
+    return;
+  }
+  const listed = on ? [...current[set], userId].slice(-LOCAL_SET_MAX) : current[set].filter((id) => id !== userId);
+  const localSets = { ...current, [set]: listed };
+  remember(LOCAL_SETS_KEY, JSON.stringify(localSets));
+  app.update((state) => ({ ...state, localSets }));
+  if (set === "videoBlocked" && on && get(app).watching.some((entry) => entry.userId === userId && entry.source === "camera")) {
+    stopWatching(userId, "camera");
+  }
+  if (set === "soundboardMuted" && !on) {
+    releaseHush(userId);
+  }
+}
+
 function recallVolumes(key: string = VOLUMES_KEY, ceiling: number = VOLUME_PERCENT_MAX): Record<Id, number> {
   const stored = recall(key);
   if (stored === null) {
@@ -945,6 +998,7 @@ function initialState(): AppState {
     whisper: NO_WHISPER,
     userVolumes: recallVolumes(),
     streamVolumes: recallVolumes(STREAM_VOLUMES_KEY, STREAM_VOLUME_MAX),
+    localSets: recallLocalSets(),
     soundboard: { sounds: {}, loading: {}, badges: {} },
     audioDevices: { inputs: [], outputs: [] },
     audioInputId: recall(AUDIO_INPUT_KEY),
@@ -997,7 +1051,10 @@ function silenceUntilSettled(): void {
 }
 
 function soundQuiet(state: AppState, event: SoundEvent): boolean {
-  return state.selfStatus === "dnd" && event !== "vip_alert";
+  if (state.selfStatus === "dnd" && event !== "vip_alert") {
+    return true;
+  }
+  return (state.voice.deafened || state.voice.serverDeafened) && ROOM_EVENTS.includes(event);
 }
 
 function setLoop(event: LoopEvent, wanted: boolean): void {
@@ -1032,6 +1089,16 @@ function syncSoundLoops(state: AppState): void {
 
 app.subscribe(syncSoundLoops);
 app.subscribe((state) => setStreamerSignal("screenSharing", state.screenSharing));
+let calmBySystem = false;
+let calmByChoice = false;
+motion.subscribe((state) => {
+  calmBySystem = state.reduced;
+  setCalmSounds(calmBySystem || calmByChoice);
+});
+display.subscribe((prefs) => {
+  calmByChoice = prefs.accessibility.reducedMotion;
+  setCalmSounds(calmBySystem || calmByChoice);
+});
 streamer.subscribe(() => syncSoundLoops(get(app)));
 
 let gateway: GatewayConnection | null = null;
@@ -2588,6 +2655,9 @@ export function isCloseFriend(state: AppState, userId: Id): boolean {
 
 function notificationAlert(context: NotifyContext, authorId: Id): NotifyDecision {
   const state = get(app);
+  if (inLocalSet(state, "ignored", authorId)) {
+    return "silent";
+  }
   return notificationDecision(
     state.settings,
     state.selfStatus,
@@ -2597,16 +2667,24 @@ function notificationAlert(context: NotifyContext, authorId: Id): NotifyDecision
   );
 }
 
+let alertWatcher: ((alert: { title: string; body: string }) => void) | null = null;
+
+export function watchAlerts(watcher: (alert: { title: string; body: string }) => void): void {
+  alertWatcher = watcher;
+}
+
 function announce(
   attentive: boolean,
   decision: NotifyDecision,
   notification: { title: string; body: string; tag: string; onActivate: () => void },
+  mentioned = false,
 ): void {
   if (attentive || decision === "silent") {
     return;
   }
   const { notifications } = get(app);
-  deliverAlert(decision, notifications, playFx, notification);
+  deliverAlert(decision, notifications, playFx, notification, mentioned);
+  alertWatcher?.({ title: notification.title, body: notification.body });
 }
 
 function rewound(state: AppState, conversationId: Id, mark: ReadMark): AppState {
@@ -4696,7 +4774,7 @@ function applyMessageCreate(payload: Record<string, unknown>): void {
     body: messageExcerpt(state, message, NOTIFICATION_EXCERPT),
     tag: `rcord-mention-${channelId}`,
     onActivate: () => void revealMessage(guildId, channelId, message.id),
-  });
+  }, personal || role || everyone);
 }
 
 function applyMessageUpdate(payload: Record<string, unknown>): void {
@@ -8353,8 +8431,8 @@ async function adoptScreenStream(stream: MediaStream): Promise<void> {
   }
 }
 
-export function voiceStatsLinks(): RTCPeerConnection[] {
-  return voiceConnection === null || rtc === null ? [] : rtc.statsLinks(voiceConnection);
+export function voiceStatsPeers(): Array<{ userId: Id | null; link: RTCPeerConnection }> {
+  return voiceConnection === null || rtc === null ? [] : rtc.statsPeers(voiceConnection);
 }
 
 async function decorateCamera(raw: MediaStream): Promise<MediaStream> {
@@ -8463,6 +8541,9 @@ export function watchStream(userId: Id, source: api.VideoSource): boolean {
     return false;
   }
   const current = get(app);
+  if (source === "camera" && inLocalSet(current, "videoBlocked", userId)) {
+    return false;
+  }
   const existing = current.watching.find((entry) => entry.userId === userId && entry.source === source);
   const evicted = evictedForWatch(
     current.watching.map((entry) => streamKey(entry.userId, entry.source)),
@@ -8576,11 +8657,49 @@ function showBadge(userId: Id, name: string, emoji: string | null, durationMs: n
   }));
 }
 
+const hushTimers = new Map<Id, ReturnType<typeof setTimeout>>();
+
+function releaseHush(userId: Id): void {
+  const timer = hushTimers.get(userId);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    hushTimers.delete(userId);
+  }
+  if (voiceConnection !== null && rtc !== null) {
+    rtc.setPeerHushed(voiceConnection, userId, false);
+  }
+}
+
+function hushClip(userId: Id, durationMs: number): void {
+  const connection = voiceConnection;
+  if (connection === null || rtc === null) {
+    return;
+  }
+  rtc.setPeerHushed(connection, userId, true);
+  const previous = hushTimers.get(userId);
+  if (previous !== undefined) {
+    clearTimeout(previous);
+  }
+  hushTimers.set(
+    userId,
+    setTimeout(() => {
+      hushTimers.delete(userId);
+      if (voiceConnection === connection && rtc !== null) {
+        rtc.setPeerHushed(connection, userId, false);
+      }
+    }, Math.min(Math.max(durationMs, 0), BADGE_MAX_MS) + CLIP_TAIL_MS),
+  );
+}
+
 function applySoundboard(payload: Record<string, unknown>): void {
   const userId = text(payload.user_id);
   const name = typeof payload.name === "string" ? payload.name : null;
   const duration = typeof payload.duration_ms === "number" ? payload.duration_ms : null;
   if (userId === null || name === null || duration === null) {
+    return;
+  }
+  if (inLocalSet(get(app), "soundboardMuted", userId)) {
+    hushClip(userId, duration);
     return;
   }
   showBadge(userId, name, typeof payload.emoji === "string" ? payload.emoji : null, duration);
@@ -8753,6 +8872,33 @@ function topRolePosition(state: AppState, userId: Id): number {
     .filter((role) => !isEveryoneRole(role))
     .map((role) => role.position);
   return positions.length === 0 ? Number.NEGATIVE_INFINITY : Math.max(...positions);
+}
+
+export function delegableRoles(state: AppState): Role[] {
+  const self = state.user?.id;
+  const guild = state.guilds.find((entry) => entry.id === state.activeGuildId);
+  if (self === undefined || guild === undefined || !grants(guildPermissions(state), MANAGE_GUILD)) {
+    return [];
+  }
+  const top = topRolePosition(state, self);
+  return state.roles
+    .filter((role) => !isEveryoneRole(role) && role.position < top)
+    .sort((left, right) => right.position - left.position);
+}
+
+export function mayRename(state: AppState, userId: Id): boolean {
+  const self = state.user?.id;
+  const guild = state.guilds.find((entry) => entry.id === state.activeGuildId);
+  if (self === undefined || guild === undefined || state.mode !== "guild") {
+    return false;
+  }
+  if (userId === self) {
+    return true;
+  }
+  if (guild.owner_id === userId || !grants(guildPermissions(state), MANAGE_NICKNAMES)) {
+    return false;
+  }
+  return guild.owner_id === self || topRolePosition(state, self) > topRolePosition(state, userId);
 }
 
 export function voiceModerationRights(state: AppState, userId: Id): VoiceModerationRights {

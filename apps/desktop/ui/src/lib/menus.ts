@@ -1,15 +1,16 @@
 import { get } from "svelte/store";
 import * as api from "./api";
+import { ApiError, getBaseUrl, request } from "./api";
 import type { DmChannel, DmMessage, Id, Message, NotificationLevel } from "./api";
-import { openChatOverlay } from "./chatOverlay";
-import { uiIntent } from "./contextMenu";
+import { composerInsert, openChatOverlay } from "./chatOverlay";
+import { menuRefresh, uiIntent } from "./contextMenu";
 import type { MenuAction, MenuItem, MenuTarget, MenuView, UiIntent } from "./contextMenu";
 import type { IconName } from "./icons";
 import { messageLink } from "./messageLinks";
 import { MUTE_FOREVER_AT, muteEndText, muteUntilLabel } from "./muteTimes";
 import { openFullProfile } from "./profileModal";
 import { pushToast } from "./toasts";
-import { exportModal, reminderModal, threadPanel } from "./panels";
+import { exportModal, reminderModal, threadPanel, voiceTools } from "./panels";
 import type { ReminderTarget } from "./panels";
 import { reminderPresets } from "./reminderTimes";
 import {
@@ -18,6 +19,7 @@ import {
   MANAGE_GUILD,
   MANAGE_MESSAGES,
   SEND_MESSAGES,
+  VIEW_AUDIT_LOG,
   grants,
 } from "./permissions";
 import { LEVEL_LABELS, MUTE_CHOICES } from "./preferences";
@@ -33,18 +35,21 @@ import {
   app,
   attempt,
   blockFriend,
+  delegableRoles,
   channelMentions,
   channelUnread,
   editableContent,
   findUser,
   guildBadge,
   guildPermissions,
+  inLocalSet,
   inheritedNotificationLevel,
   isCloseFriend,
   joinDmCall,
   leaveGuild,
   markChannelRead,
   markConversationRead,
+  mayRename,
   memberModerationRights,
   moderateVoice,
   muteNotifications,
@@ -60,8 +65,11 @@ import {
   run,
   savedKey,
   scopeMuted,
+  selectChannel,
   selectGuild,
   setCloseFriend,
+  setLocalSet,
+  setMemberRole,
   setNotificationLevel,
   setSuppressEveryone,
   secretDm,
@@ -79,8 +87,15 @@ import {
   voiceModerationRights,
 } from "./store";
 import { banMember, kickMember, timeoutMember } from "./moderation";
+import type { AppState } from "./store";
+import { runCommand } from "./botsApi";
+import { commandLists, commandsFor } from "./slashCommands";
+import { issueInvite, sendInvite } from "./inviteActions";
+import { DEFAULT_INVITE } from "./inviteOptions";
+import { inviteLink } from "./invites";
+import { openWatch, watchEvent } from "./watchTogether";
 
-type ActionOptions = { danger?: boolean; confirm?: boolean; disabled?: boolean };
+type ActionOptions = { danger?: boolean; confirm?: boolean; disabled?: boolean; hint?: string };
 
 type MuteScope = "guild" | "channel" | "dm";
 
@@ -90,6 +105,7 @@ const LEVELS: readonly NotificationLevel[] = ["all", "mentions", "nothing"];
 type TimeoutChoice = { id: string; label: string; seconds: number };
 
 const HELD_VOLUMES_KEY = "rcord.mutedVolumes";
+const STREAM_REQUEST_REFUSED_CODE = 40086;
 const QUICK_REACTIONS: readonly string[] = ["👍", "❤️", "😂", "🎉", "😮", "😢"];
 const TIMEOUT_CHOICES: readonly TimeoutChoice[] = [
   { id: "1m", label: "1 minute", seconds: 60 },
@@ -99,6 +115,7 @@ const TIMEOUT_CHOICES: readonly TimeoutChoice[] = [
 ];
 const LABELS: Readonly<Record<MenuTarget["kind"], string>> = {
   member: "Actions sur le membre",
+  "voice-member": "Actions sur le participant",
   channel: "Actions sur le salon",
   message: "Actions sur le message",
   guild: "Actions sur le serveur",
@@ -960,9 +977,399 @@ function guildItems(guildId: Id): MenuItem[] {
   return items;
 }
 
+const STREAM_ASK_MS = 60_000;
+const askedAt = new Map<Id, number>();
+let commandsAsked: Id | null = null;
+
+function voiceGuildOf(state: AppState, channelId: Id): Id | null {
+  return (
+    state.channels.find((entry) => entry.id === channelId)?.guild_id ??
+    state.channelIndex.find((entry) => entry.id === channelId)?.guild_id ??
+    null
+  );
+}
+
+function usernameOf(userId: Id): string | null {
+  const user = findUser(get(app), userId);
+  return user === null ? null : user.username;
+}
+
+function mentionIn(userId: Id, voiceChannelId: Id, guildId: Id | null): void {
+  const username = usernameOf(userId);
+  if (username === null) {
+    fail("Ce membre n'a pas pu être retrouvé");
+    return;
+  }
+  const state = get(app);
+  const active = state.mode === "guild" && state.activeGuildId === guildId ? state.activeChannelId : null;
+  const target = guildId === null ? null : (active ?? voiceChannelId);
+  if (target === null) {
+    fail("Ouvrez un salon textuel pour mentionner ce membre");
+    return;
+  }
+  composerInsert.set({ key: `channel:${target}`, text: `@${username} `, nonce: Date.now() });
+  if (state.activeChannelId !== target) {
+    void selectChannel(target);
+  }
+}
+
+async function askToStream(userId: Id): Promise<void> {
+  try {
+    await request("POST", "/voice/stream-request", { user_id: userId });
+    askedAt.set(userId, Date.now());
+    menuRefresh.update((tick) => tick + 1);
+    confirmed("Demande envoyée", `${nameOf(userId)} est invité à partager son écran.`);
+  } catch (failure) {
+    if (failure instanceof ApiError && failure.status === 429) {
+      askedAt.set(userId, Date.now());
+      menuRefresh.update((tick) => tick + 1);
+      fail("Vous avez déjà demandé il y a moins d'une minute");
+    } else if (failure instanceof ApiError && failure.code === STREAM_REQUEST_REFUSED_CODE) {
+      fail("Ce membre ne peut pas recevoir de demande de stream");
+    } else {
+      fail(failure instanceof ApiError ? failure.message : "La demande n'a pas pu être envoyée");
+    }
+  }
+}
+
+function askedRecently(userId: Id): boolean {
+  return Date.now() - (askedAt.get(userId) ?? 0) < STREAM_ASK_MS;
+}
+
+function applicationItems(userId: Id, guildId: Id, channelId: Id): MenuItem[] {
+  const listed = get(commandLists)[guildId];
+  if (listed === undefined) {
+    if (commandsAsked !== guildId) {
+      commandsAsked = guildId;
+      void commandsFor(guildId).then(() => menuRefresh.update((tick) => tick + 1));
+    }
+    return [];
+  }
+  const fitting = listed.flatMap((command) => {
+    const options = command.options ?? [];
+    const first = options[0];
+    const lone = options.filter((option) => option.required === true).every((option) => option === first);
+    return first?.type === "user" && lone ? [{ command, option: first.name }] : [];
+  });
+  if (fitting.length === 0) {
+    return [];
+  }
+  const state = get(app);
+  const active = state.mode === "guild" && state.activeGuildId === guildId ? state.activeChannelId : null;
+  const where = active ?? channelId;
+  return [
+    {
+      kind: "submenu",
+      id: "applications",
+      label: "Applications",
+      icon: "bot",
+      items: fitting.slice(0, 12).map(({ command, option }) =>
+        action(`app-${command.id}`, `/${command.name}`, undefined, () =>
+          void runCommand(where, command.id, [{ name: option, value: userId }])
+            .then(() => confirmed(`/${command.name} envoyée`, command.application_name))
+            .catch((failure: unknown) =>
+              fail(failure instanceof ApiError ? failure.message : "La commande n'a pas pu être envoyée"),
+            ),
+        ),
+      ),
+    },
+  ];
+}
+
+async function inviteTo(userId: Id, guildId: Id): Promise<void> {
+  const issued = await issueInvite(guildId, DEFAULT_INVITE, false);
+  if (!issued.ok) {
+    fail(issued.error);
+    return;
+  }
+  const sent = await sendInvite(
+    { key: `user:${userId}`, dmId: partnerDm(userId)?.id ?? null, userId, title: nameOf(userId), subtitle: "", avatarUrl: null, group: false },
+    inviteLink(getBaseUrl(), issued.value.code),
+  );
+  if (sent.ok) {
+    confirmed("Invitation envoyée", `${nameOf(userId)} a reçu le lien en message privé.`);
+  } else {
+    fail(sent.error);
+  }
+}
+
+function serverInviteItems(userId: Id, voiceGuild: Id | null): MenuItem[] {
+  const state = get(app);
+  const guilds = state.guilds.filter((guild) => guild.id !== voiceGuild);
+  if (guilds.length === 0 || findUser(state, userId)?.bot === true) {
+    return [];
+  }
+  return [
+    {
+      kind: "submenu",
+      id: "server-invite",
+      label: "Inviter sur le serveur",
+      icon: "user-plus",
+      items: guilds.slice(0, 25).map((guild) =>
+        action(`server-invite-${guild.id}`, guild.name, undefined, () => void inviteTo(userId, guild.id)),
+      ),
+    },
+  ];
+}
+
+function roleItems(userId: Id): MenuItem[] {
+  const state = get(app);
+  const roles = delegableRoles(state);
+  if (roles.length === 0 || !state.members.some((member) => member.id === userId)) {
+    return [];
+  }
+  const held = state.memberRoles[userId] ?? [];
+  return [
+    {
+      kind: "submenu",
+      id: "roles",
+      label: "Rôles",
+      icon: "shield",
+      items: roles.map((role) => ({
+        kind: "check" as const,
+        id: `role-${role.id}`,
+        label: role.name,
+        checked: held.includes(role.id),
+        run: (checked: boolean) => void setMemberRole(userId, role.id, checked),
+      })),
+    },
+  ];
+}
+
+function verifiable(state: AppState, userId: Id): boolean {
+  const secret = state.dms.some(
+    (channel) =>
+      channel.is_encrypted === true && !channel.is_group && channel.recipients.some((user) => user.id === userId),
+  );
+  return secret || (state.voice.mode === "p2p" && state.voice.peers[userId] === "connected");
+}
+
+function watchItems(userId: Id, sameVoice: boolean): MenuItem[] {
+  if (!sameVoice) {
+    return voiceInviteItems(userId).map((item) =>
+      item.kind === "action" ? { ...item, label: "Inviter à rejoindre le vocal" } : item,
+    );
+  }
+  const running = get(watchEvent)?.state != null;
+  return [
+    action("watch-together", running ? "Regarder ensemble (Watch Together en cours)" : "Inviter à regarder ensemble", "play", () =>
+      openWatch(),
+    ),
+  ];
+}
+
+function voiceMemberItems(userId: Id, channelId: Id): MenuItem[] {
+  const state = get(app);
+  if (state.user === null) {
+    return [];
+  }
+  const self = state.user.id === userId;
+  const presence = state.voiceStates[userId];
+  const guildId = presence?.guildId ?? voiceGuildOf(state, channelId);
+  const inGuild = guildId !== null && state.mode === "guild" && state.activeGuildId === guildId;
+  const sameVoice =
+    state.voice.connected && state.voice.channelId !== null && presence?.channelId === state.voice.channelId;
+  const user = findUser(state, userId);
+  const items: MenuItem[] = [];
+  if (!self && sameVoice && presence !== undefined && !presence.streaming && user?.bot !== true) {
+    const waiting = askedRecently(userId);
+    items.push(
+      action("ask-stream", "Lui demander de streamer", "screen-share", () => void askToStream(userId), {
+        disabled: waiting,
+        hint: waiting ? "Demande envoyée, réessayez dans une minute" : undefined,
+      }),
+      separator("ask"),
+    );
+  }
+  items.push(
+    action("profile", "Profil", "user", () => openFullProfile(userId, guildId)),
+    action("mention", "Mentionner", "at", () => mentionIn(userId, channelId, guildId), {
+      disabled: guildId === null,
+    }),
+  );
+  if (user?.system === true) {
+    return items;
+  }
+  const friendship = state.relationships.find((entry) => entry.user.id === userId);
+  if (!self) {
+    items.push(
+      action("message", "Envoyer un message", "message", () => void openDirectMessage(userId)),
+      action("call", "Commencer un appel", "phone", () => void call(userId)),
+      action("note", "Ajouter une note", "pencil", () => openFullProfile(userId, guildId, "note"), {
+        hint: "Seulement visible par toi",
+      }),
+    );
+    if (friendship?.kind === "friend") {
+      items.push(
+        action(
+          "friend-nickname",
+          friendship.nickname ? "Modifier le pseudo d'ami" : "Ajouter un pseudo d'ami",
+          "user",
+          () => openFullProfile(userId, guildId, "nickname"),
+        ),
+      );
+    }
+    const volume = state.userVolumes[userId] ?? 100;
+    items.push(
+      separator("audio"),
+      {
+        kind: "slider",
+        id: "volume",
+        label: "Volume de l'utilisateur",
+        min: 0,
+        max: VOLUME_PERCENT_MAX,
+        step: 5,
+        value: volume,
+        unit: "%",
+        run: (value) => setUserVolume(userId, value),
+      },
+      {
+        kind: "check",
+        id: "normalize",
+        label: `Normaliser le volume${get(normalizePrefs).all ? " (actif pour tous)" : ""}`,
+        checked: normalizedFor(get(normalizePrefs), userId),
+        run: () => toggleUserNormalized(userId),
+      },
+      separator("activity"),
+      ...watchItems(userId, sameVoice),
+      separator("local"),
+      {
+        kind: "check",
+        id: "local-mute",
+        label: "Rendre muet",
+        checked: volume === 0,
+        run: (checked) => setLocalMute(userId, checked),
+      },
+      {
+        kind: "check",
+        id: "soundboard-mute",
+        label: "Rendre le Soundboard muet",
+        hint: "Coupe sa voix le temps de ses sons",
+        checked: inLocalSet(state, "soundboardMuted", userId),
+        run: (checked) => setLocalSet("soundboardMuted", userId, checked),
+      },
+      {
+        kind: "check",
+        id: "video-off",
+        label: "Désactiver la vidéo",
+        checked: inLocalSet(state, "videoBlocked", userId),
+        run: (checked) => setLocalSet("videoBlocked", userId, checked),
+      },
+    );
+  }
+  items.push(separator("secondary"));
+  if (!self && verifiable(state, userId)) {
+    items.push(
+      action("verify", "Voir le code de vérification", "shield-check", () => voiceTools.set({ kind: "verify", userId })),
+    );
+  }
+  if (inGuild && guildId !== null && mayRename(state, userId)) {
+    items.push(
+      action("nickname", "Changer le pseudo", "pencil", () => voiceTools.set({ kind: "nick", guildId, userId })),
+    );
+  }
+  if (!self) {
+    if (inGuild && guildId !== null) {
+      items.push(...applicationItems(userId, guildId, channelId));
+    }
+    items.push(...serverInviteItems(userId, guildId));
+    if (friendship?.kind === "friend") {
+      items.push(
+        action(
+          "remove-friend",
+          "Retirer l'ami",
+          "user",
+          () =>
+            void removeFriend(userId).then(() => {
+              if (!get(app).relationships.some((entry) => entry.user.id === userId && entry.kind === "friend")) {
+                confirmed("Ami retiré", nameOf(userId));
+              }
+            }),
+          { danger: true, confirm: true },
+        ),
+      );
+    }
+    items.push(
+      {
+        kind: "check",
+        id: "ignore",
+        label: "Ignorer",
+        hint: "Masque ses messages et ses mentions, sans le bloquer",
+        checked: inLocalSet(state, "ignored", userId),
+        run: (checked) => {
+          setLocalSet("ignored", userId, checked);
+          confirmed(checked ? "Membre ignoré" : "Membre de nouveau visible", nameOf(userId));
+        },
+      },
+      blockItem(userId),
+    );
+  }
+  if (inGuild && guildId !== null && presence !== undefined) {
+    const rights = voiceModerationRights(state, userId);
+    const moderation = memberModerationRights(state, userId);
+    const auditor = grants(guildPermissions(state), VIEW_AUDIT_LOG);
+    items.push(separator("moderation"), ...roleItems(userId));
+    if (!self && (auditor || moderation.kick || moderation.ban || moderation.timeout || rights.mute)) {
+      items.push(
+        action("moderator-view", "Ouvrir en vue du modérateur", "shield", () =>
+          voiceTools.set({ kind: "moderator", guildId, userId }),
+        ),
+      );
+    }
+    if (rights.mute) {
+      items.push({
+        kind: "check",
+        id: "server-mute",
+        label: "Rendre muet sur le serveur",
+        checked: presence.serverMuted,
+        danger: true,
+        run: (checked) => void moderateVoice(userId, { server_mute: checked }),
+      });
+    }
+    if (rights.deafen) {
+      items.push({
+        kind: "check",
+        id: "server-deaf",
+        label: "Mettre en sourdine sur le serveur",
+        checked: presence.serverDeafened,
+        danger: true,
+        run: (checked) => void moderateVoice(userId, { server_deaf: checked }),
+      });
+    }
+    const destinations = state.channels.filter(
+      (channel) => channel.guild_id === presence.guildId && channel.kind === "voice" && channel.id !== presence.channelId,
+    );
+    if (rights.move && destinations.length > 0) {
+      items.push({
+        kind: "submenu",
+        id: "voice-move",
+        label: "Déplacer vers",
+        icon: "volume",
+        items: destinations.map((channel) =>
+          action(`voice-move-${channel.id}`, channel.name, undefined, () =>
+            void moderateVoice(userId, { channel_id: channel.id }),
+          ),
+        ),
+      });
+    }
+    if (rights.move) {
+      items.push(
+        action("disconnect", "Déconnecter du vocal", "phone-off", () => void moderateVoice(userId, { disconnect: true }), {
+          danger: true,
+        }),
+      );
+    }
+  }
+  items.push(...identifierItems({ kind: "member", userId }));
+  return items;
+}
+
 export function menuItems(target: MenuTarget): MenuItem[] {
   if (target.kind === "member") {
     return tidy(memberItems(target.userId));
+  }
+  if (target.kind === "voice-member") {
+    return tidy(voiceMemberItems(target.userId, target.channelId));
   }
   if (target.kind === "channel") {
     return tidy(channelItems(target.channelId));

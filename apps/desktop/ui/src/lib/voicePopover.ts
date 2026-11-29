@@ -33,7 +33,20 @@ export type StatusInput = {
 
 export type PingSummary = { last: number | null; average: number | null; peak: number | null };
 
-export type Sparkline = { line: string; area: string; points: { x: number; y: number }[]; ceiling: number };
+export type PingSample = { at: number; ms: number };
+
+export type ChartPoint = { x: number; y: number; at: number; ms: number };
+
+export type ChartTick = { position: number; label: string };
+
+export type LatencyChart = {
+  line: string;
+  area: string;
+  points: ChartPoint[];
+  ceiling: number;
+  yTicks: ChartTick[];
+  xTicks: ChartTick[];
+};
 
 export const POPOVER_GAP = 8;
 export const POPOVER_MARGIN = 8;
@@ -42,18 +55,20 @@ export const COMPACT_MAX_HEIGHT = 300;
 export const COMPACT_VIEWPORT_SHARE = 0.45;
 export const LARGE_MAX_HEIGHT = 560;
 export const PING_HISTORY = 30;
+export const PING_WINDOW_MS = 60_000;
+export const PING_AXIS_STEP_MS = 15_000;
 export const PING_FLOOR_MS = 50;
 export const PING_STEP_MS = 25;
 
 export const POPOVER_WIDTHS: Readonly<Record<OpenPopover, number>> = {
-  connection: 280,
+  connection: 340,
   audio: 288,
   screen: 340,
   activities: 320,
   soundboard: 384,
 };
 
-export const COMPACT_POPOVERS: readonly OpenPopover[] = ["connection", "audio"];
+export const COMPACT_POPOVERS: readonly OpenPopover[] = ["audio"];
 
 export function nextPopover(current: VoicePopover, wanted: VoicePopover): VoicePopover {
   return wanted === current ? "none" : wanted;
@@ -137,11 +152,54 @@ export function signalOf(status: SignalTone, level: QualityLevel | null): Signal
   return { bars: 3, tone: "ok" };
 }
 
-export function pushSample(history: readonly number[], value: number | null, limit = PING_HISTORY): number[] {
-  if (value === null || !Number.isFinite(value) || value < 0) {
+export function pushPing(
+  history: readonly PingSample[],
+  value: number | null,
+  at: number,
+  limit = PING_HISTORY,
+): PingSample[] {
+  if (value === null || !Number.isFinite(value) || value < 0 || !Number.isFinite(at)) {
     return [...history];
   }
-  return [...history, value].slice(-limit);
+  return [...history.filter((sample) => sample.at < at && at - sample.at <= PING_WINDOW_MS), { at, ms: value }].slice(-limit);
+}
+
+export function pingTooltip(connected: boolean, relayed: boolean, rttMs: number | null): string {
+  if (!connected) {
+    return "Connexion en cours";
+  }
+  if (rttMs !== null && Number.isFinite(rttMs)) {
+    return `${Math.round(rttMs)} ms`;
+  }
+  return relayed ? "Latence indisponible par le relais" : "Latence en cours de mesure";
+}
+
+function hostOf(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).host;
+  } catch {
+    return baseUrl;
+  }
+}
+
+export function voiceNode(
+  mode: VoiceMode | null,
+  transport: VoiceTransport,
+  endpoint: string | null,
+  baseUrl: string,
+): { kind: "sfu" | "p2p" | "relais" | null; host: string; label: string } {
+  const server = hostOf(baseUrl);
+  if (transport === "relay") {
+    return { kind: "relais", host: server, label: `relais · ${server}` };
+  }
+  if (mode === "sfu") {
+    const host = endpoint ?? server;
+    return { kind: "sfu", host, label: `sfu · ${host}` };
+  }
+  if (mode === "p2p") {
+    return { kind: "p2p", host: server, label: `p2p · signalisation par ${server}` };
+  }
+  return { kind: null, host: server, label: server };
 }
 
 export function pingSummary(history: readonly number[]): PingSummary {
@@ -167,23 +225,38 @@ function rounded(value: number): string {
   return String(Math.round(value * 10) / 10);
 }
 
-export function sparkline(history: readonly number[], width: number, height: number, inset = 2): Sparkline {
-  const ceiling = pingCeiling(pingSummary(history).peak);
-  if (history.length === 0) {
-    return { line: "", area: "", points: [], ceiling };
+function secondsAgo(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  return seconds === 0 ? "maintenant" : `-${seconds} s`;
+}
+
+export function latencyChart(
+  samples: readonly PingSample[],
+  now: number,
+  width: number,
+  height: number,
+  inset = 2,
+): LatencyChart {
+  const kept = samples.filter((sample) => now - sample.at <= PING_WINDOW_MS && sample.at <= now);
+  const ceiling = pingCeiling(pingSummary(kept.map((sample) => sample.ms)).peak);
+  const usable = Math.max(height - 2 * inset, 1);
+  const yOf = (ms: number): number => Math.round((inset + usable - (Math.min(ms, ceiling) / ceiling) * usable) * 10) / 10;
+  const xOf = (at: number): number =>
+    Math.round(Math.min(Math.max(1 - (now - at) / PING_WINDOW_MS, 0), 1) * width * 10) / 10;
+  const yTicks = [ceiling, ceiling / 2, 0].map((ms) => ({ position: yOf(ms), label: `${Math.round(ms)} ms` }));
+  const xTicks: ChartTick[] = [];
+  for (let ago = PING_WINDOW_MS; ago >= 0; ago -= PING_AXIS_STEP_MS) {
+    xTicks.push({ position: xOf(now - ago), label: secondsAgo(ago) });
   }
-  const span = Math.max(1, PING_HISTORY - 1);
-  const start = PING_HISTORY - history.length;
-  const usable = height - 2 * inset;
-  const points = history.map((value, index) => ({
-    x: Math.round(((start + index) / span) * width * 10) / 10,
-    y: Math.round((inset + usable - (Math.min(value, ceiling) / ceiling) * usable) * 10) / 10,
-  }));
+  if (kept.length === 0) {
+    return { line: "", area: "", points: [], ceiling, yTicks, xTicks };
+  }
+  const points = kept.map((sample) => ({ x: xOf(sample.at), y: yOf(sample.ms), at: sample.at, ms: sample.ms }));
   const line = points.map((point, index) => `${index === 0 ? "M" : "L"}${rounded(point.x)} ${rounded(point.y)}`).join(" ");
   const first = points[0];
   const last = points[points.length - 1];
   const area = `${line} L${rounded(last.x)} ${rounded(height)} L${rounded(first.x)} ${rounded(height)} Z`;
-  return { line, area, points, ceiling };
+  return { line, area, points, ceiling, yTicks, xTicks };
 }
 
 export function nearestPoint(points: readonly { x: number }[], x: number): number | null {

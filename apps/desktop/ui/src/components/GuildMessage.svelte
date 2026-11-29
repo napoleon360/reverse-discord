@@ -14,6 +14,7 @@
     fetchReactors,
     findUser,
     hideEmbeds,
+    inLocalSet,
     jumpToMessage,
     lookupUser,
     memberColor,
@@ -50,6 +51,8 @@
   let { message, interactive = true, highlighted = false, onreact, onreactors, onrefresh }: Props = $props();
 
   const author = $derived(findUser($app, message.author_id));
+  const ignored = $derived(interactive && inLocalSet($app, "ignored", message.author_id));
+  let revealed = $state(false);
   const profile = $derived($app.memberProfiles[message.author_id] ?? null);
   const reactionEmojis = $derived(usableEmojis($app.emojis, $app.guilds, $app.activeGuildId));
   $effect(() => {
@@ -156,6 +159,12 @@
       authorName={profile?.nick ?? displayName(author, message.author_id)}
     />
   {/await}
+{:else if ignored && !revealed}
+  <button type="button" class="ignored" data-testid="ignored-message" onclick={() => (revealed = true)}>
+    <Icon name="eye-off" size={14} />
+    <span>Message d'un membre ignoré</span>
+    <span class="reveal">Afficher</span>
+  </button>
 {:else}
 <RichMessage
   id={message.id}
@@ -267,6 +276,26 @@
 {/if}
 
 <style>
+  .ignored {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 2px 20px 2px 72px;
+    padding: 4px 10px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background-color: transparent;
+    color: var(--text-faint);
+    font-size: 0.75rem;
+    cursor: pointer;
+  }
+  .ignored:hover .reveal {
+    text-decoration: underline;
+  }
+  .reveal {
+    color: var(--text-accent);
+    font-weight: 600;
+  }
   .thread {
     display: flex;
     align-items: center;

@@ -1,11 +1,20 @@
 use super::{tray, MAIN_WINDOW};
 use tauri::{AppHandle, Manager, WebviewWindow};
+use webview2_com::take_pwstr;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
-    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+    GetAvailableCoreWebView2BrowserVersionString, ICoreWebView2_19,
+    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
 };
+use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 use windows_core::Interface;
+
+pub fn engine_version() -> Option<String> {
+    let mut version = PWSTR::null();
+    unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version) }.ok()?;
+    (!version.is_null()).then(|| take_pwstr(version))
+}
 
 fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(MAIN_WINDOW)

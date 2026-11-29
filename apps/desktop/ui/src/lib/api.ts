@@ -541,6 +541,7 @@ export type RevokedSessions = { revoked_sessions: number };
 export type SessionInfo = {
   id: Id;
   user_agent: string | null;
+  device?: string | null;
   ip_addr: string | null;
   created_at: number;
   last_seen_at: number;
@@ -622,7 +623,8 @@ export type AuditActionType =
   | "sticker_create"
   | "sticker_update"
   | "sticker_delete"
-  | "message_reactions_clear";
+  | "message_reactions_clear"
+  | "member_nick_update";
 
 export type AuditLogEntry = {
   id: Id;
@@ -640,6 +642,7 @@ export type AuditLogPage = { entries: AuditLogEntry[]; users: User[] };
 export type AuditLogQuery = {
   actionType?: AuditActionType | null;
   actorId?: Id | null;
+  targetId?: Id | null;
   before?: Id | null;
   limit?: number;
 };
@@ -1979,6 +1982,9 @@ export function listAuditLog(guildId: Id, options: AuditLogQuery = {}): Promise<
   }
   if (options.actorId) {
     query.set("actor_id", idSegment(options.actorId));
+  }
+  if (options.targetId) {
+    query.set("target_id", idSegment(options.targetId));
   }
   if (options.before) {
     query.set("before", idSegment(options.before));

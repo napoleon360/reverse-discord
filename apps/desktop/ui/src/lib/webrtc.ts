@@ -205,6 +205,7 @@ export type VoiceConnection = {
   volumes: Map<Id, number>;
   master: number;
   silenced: Set<Id>;
+  hushed: Set<Id>;
   ducks: Map<Id, number>;
   duckGoal: Map<Id, number>;
   duckTimer: ReturnType<typeof setInterval> | null;
@@ -476,7 +477,7 @@ function clampVolume(volume: number): number {
 }
 
 function applyVolume(voice: VoiceConnection, userId: Id, playback: Playback): void {
-  const volume = voice.silenced.has(userId)
+  const volume = voice.silenced.has(userId) || voice.hushed.has(userId)
     ? 0
     : clampVolume(voice.volumes.get(userId) ?? 1) * voice.master * (voice.ducks.get(userId) ?? 1);
   const normal = voice.normalizeAll || voice.normalized.has(userId);
@@ -1545,6 +1546,7 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
     volumes: new Map(Object.entries(options.volumes)),
     master: clampVolume(options.outputGain),
     silenced: new Set(),
+    hushed: new Set(),
     ducks: new Map(),
     duckGoal: new Map(),
     duckTimer: null,
@@ -1771,6 +1773,15 @@ export function refreshPeer(connection: VoiceConnection, userId: Id): void {
 }
 
 
+function refreshSilence(connection: VoiceConnection, userId: Id): void {
+  for (const [owner, playback] of playbacks(connection)) {
+    if (owner === userId) {
+      applyVolume(connection, userId, playback);
+    }
+  }
+  connection.relay?.setSilenced(userId, connection.silenced.has(userId) || connection.hushed.has(userId));
+}
+
 export function setPeerSilenced(connection: VoiceConnection, userId: Id, silenced: boolean): void {
   if (connection.silenced.has(userId) === silenced) {
     return;
@@ -1780,12 +1791,19 @@ export function setPeerSilenced(connection: VoiceConnection, userId: Id, silence
   } else {
     connection.silenced.delete(userId);
   }
-  for (const [owner, playback] of playbacks(connection)) {
-    if (owner === userId) {
-      applyVolume(connection, userId, playback);
-    }
+  refreshSilence(connection, userId);
+}
+
+export function setPeerHushed(connection: VoiceConnection, userId: Id, hushed: boolean): void {
+  if (connection.closed || connection.hushed.has(userId) === hushed) {
+    return;
   }
-  connection.relay?.setSilenced(userId, silenced);
+  if (hushed) {
+    connection.hushed.add(userId);
+  } else {
+    connection.hushed.delete(userId);
+  }
+  refreshSilence(connection, userId);
 }
 
 export async function replaceMicrophone(
@@ -1896,6 +1914,17 @@ export function statsLinks(connection: VoiceConnection): RTCPeerConnection[] {
       ? [connection.sfu.connection]
       : [...connection.peers.values()].map((peer) => peer.connection);
   return links.filter((link) => link.connectionState === "connected");
+}
+
+export function statsPeers(connection: VoiceConnection): Array<{ userId: Id | null; link: RTCPeerConnection }> {
+  if (connection.closed) {
+    return [];
+  }
+  const links =
+    connection.sfu !== null
+      ? [{ userId: null, link: connection.sfu.connection }]
+      : [...connection.peers.entries()].map(([userId, peer]) => ({ userId, link: peer.connection }));
+  return links.filter((entry) => entry.link.connectionState === "connected");
 }
 
 export async function readQuality(connection: VoiceConnection): Promise<NetworkQuality | null> {

@@ -19,6 +19,7 @@
     threadPanel,
     toasts,
     whiteboardPanel,
+    voiceTools,
   } from "./lib/panels";
   import { readMemberListHidden, storeMemberListHidden } from "./lib/layoutPrefs";
   import {
@@ -982,6 +983,16 @@
     {/if}
   {:catch}
     {@render loadFailure(() => exportModal.set(null))}
+  {/await}
+{/if}
+
+{#if $voiceTools !== null}
+  {#await import("./components/VoiceToolsLayer.svelte") then loaded}
+    {#if $voiceTools !== null}
+      <loaded.default view={$voiceTools} onclose={() => voiceTools.set(null)} />
+    {/if}
+  {:catch}
+    {@render loadFailure(() => voiceTools.set(null))}
   {/await}
 {/if}
 

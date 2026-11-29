@@ -327,8 +327,16 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
     id: "game-overlay",
     group: "activity",
     icon: "screen",
-    label: { fr: "Overlay de jeu", en: "Game overlay" },
-    options: [{ label: "Mini-overlay vocal" }, { label: "Position et verrouillage" }],
+    label: { fr: "Overlay en jeu", en: "In-game overlay" },
+    options: [
+      { label: "Mini-overlay vocal" },
+      { label: "Position et verrouillage" },
+      { label: "Raccourci de verrouillage" },
+      { label: "Zones cliquables" },
+      { label: "Widgets de l'overlay" },
+      { label: "Widget vocal" },
+      { label: "Notifications de l'overlay" },
+    ],
   },
   {
     id: "clips",

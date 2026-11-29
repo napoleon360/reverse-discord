@@ -1,6 +1,6 @@
 import type { Id } from "./api";
 
-export const OVERLAY_LIMIT = 12;
+export const OVERLAY_LIMIT = 25;
 
 export type OverlayParticipant = {
   id: Id;
@@ -10,6 +10,8 @@ export type OverlayParticipant = {
   muted: boolean;
   deafened: boolean;
   whispering: boolean;
+  streaming: boolean;
+  video: boolean;
 };
 
 export type OverlayPresence = {
@@ -18,6 +20,8 @@ export type OverlayPresence = {
   deafened: boolean;
   serverMuted: boolean;
   serverDeafened: boolean;
+  streaming?: boolean;
+  video?: boolean;
 };
 
 export type OverlayLabel = { name: string; avatar: string | null };
@@ -65,6 +69,8 @@ export function overlayRoster(input: OverlayInput): OverlayParticipant[] {
       deafened: presence.deafened || presence.serverDeafened,
       whispering:
         input.whisperFrom.includes(id) || (id === input.selfId && input.whisperTargets.length > 0),
+      streaming: presence.streaming === true,
+      video: presence.video === true,
     });
   }
   return listed.sort(ranked(input.selfId)).slice(0, OVERLAY_LIMIT);

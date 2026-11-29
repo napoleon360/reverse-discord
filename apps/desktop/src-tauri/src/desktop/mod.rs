@@ -146,6 +146,12 @@ pub fn run() {
             overlay::set_overlay_enabled,
             overlay::set_overlay_locked,
             overlay::update_overlay_state,
+            overlay::set_overlay_prefs,
+            overlay::reset_overlay_layout,
+            overlay::overlay_notify,
+            overlay::overlay_fit,
+            overlay::overlay_hit_zones,
+            overlay::overlay_action,
             pip::close_stream_pip,
             pip::return_from_pip,
             pip::drag_stream_pip
@@ -162,7 +168,13 @@ pub fn run() {
                 .cloned()
                 .ok_or("the main window is missing from tauri.conf.json")?;
             let opener = app.handle().clone();
-            WebviewWindowBuilder::from_config(app.handle(), &config)?
+            let mut builder = WebviewWindowBuilder::from_config(app.handle(), &config)?;
+            if let Some(agent) = window::engine_version().and_then(|engine| {
+                crate::agent::desktop_user_agent(&engine, env!("CARGO_PKG_VERSION"))
+            }) {
+                builder = builder.user_agent(&agent);
+            }
+            builder
                 .on_navigation(links::navigation)
                 .on_new_window(move |url, features| {
                     if pip::requested(&url) {
@@ -172,6 +184,7 @@ pub fn run() {
                     NewWindowResponse::Deny
                 })
                 .build()?;
+            overlay::start(app.handle());
             tray::install(app.handle())?;
             listen_to_notifications(app.handle())?;
             if started_hidden {

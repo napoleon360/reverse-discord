@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { ActivityReport, ShortcutReport } from "./desktopState";
 import type { MediaFilter, WatchedGame } from "./activityPrefs";
 import type { OverlayParticipant } from "./overlayModel";
+import type { NoticeKind, OverlayNotifications, OverlayWidgets, VoiceWidget } from "../overlay/view";
 
 
 export type ShortcutName = "push-to-talk" | "toggle-mute" | "toggle-deafen";
@@ -15,7 +16,34 @@ export type TrayState = { inVoice: boolean; muted: boolean; deafened: boolean };
 
 export type TrayAction = "toggle-mute" | "toggle-deafen";
 
-export type OverlayPrefs = { enabled: boolean; locked: boolean };
+export type OverlayPrefs = {
+  enabled: boolean;
+  locked: boolean;
+  lock_shortcut?: string | null;
+  clickable_when_locked?: boolean;
+  widgets?: OverlayWidgets;
+  voice?: VoiceWidget;
+  notifications?: OverlayNotifications;
+  shortcut_problem?: string | null;
+};
+
+export type OverlayPrefsPatch = {
+  lock_shortcut?: string;
+  clickable_when_locked?: boolean;
+  widgets?: OverlayWidgets;
+  voice?: VoiceWidget;
+  notifications?: OverlayNotifications;
+};
+
+export type OverlayState = {
+  participants: OverlayParticipant[];
+  channel: string | null;
+  self_muted: boolean;
+  self_deafened: boolean;
+  activity: string | null;
+};
+
+export type OverlayNoticeInput = { kind: NoticeKind; title: string; body: string; avatar: string | null };
 
 type Unlisten = () => void;
 
@@ -69,8 +97,24 @@ export function setOverlayLocked(locked: boolean): Promise<OverlayPrefs> {
   return invoke("set_overlay_locked", { locked });
 }
 
-export function updateOverlayState(participants: OverlayParticipant[]): Promise<void> {
-  return invoke("update_overlay_state", { participants });
+export function setOverlayPrefs(patch: OverlayPrefsPatch): Promise<OverlayPrefs> {
+  return invoke("set_overlay_prefs", { patch });
+}
+
+export function resetOverlayLayout(): Promise<OverlayPrefs> {
+  return invoke("reset_overlay_layout");
+}
+
+export function updateOverlayState(state: OverlayState): Promise<void> {
+  return invoke("update_overlay_state", { state });
+}
+
+export function overlayNotify(notice: OverlayNoticeInput): Promise<boolean> {
+  return invoke("overlay_notify", { notice });
+}
+
+export function onOverlayAction(handler: (action: TrayAction) => void): Promise<Unlisten> {
+  return listen<TrayAction>("rcord:overlay-action", (event) => handler(event.payload));
 }
 
 export function autostartEnabled(): Promise<boolean> {

@@ -109,9 +109,12 @@ export function reminderDecision(
   return "normal";
 }
 
-export function alertSound(decision: NotifyDecision): SoundEvent | null {
+export function alertSound(decision: NotifyDecision, mentioned = false): SoundEvent | null {
   if (decision === "vip") {
     return "vip_alert";
   }
-  return decision === "normal" ? "message_in" : null;
+  if (decision !== "normal") {
+    return null;
+  }
+  return mentioned ? "mention" : "message_in";
 }

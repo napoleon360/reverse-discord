@@ -88,6 +88,7 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | POST | `/voice/sfu` | oui | être dans un salon vocal en mode `sfu` |
 | POST | `/voice/token` | oui | être dans un salon vocal en mode `sfu` (sonde UDP, J11) |
 | POST | `/voice/soundboard` | oui | être dans un salon vocal ou un appel, ni muet ni en sourdine |
+| POST | `/voice/stream-request` | oui | être dans le salon vocal de la cible, qui peut streamer (J43) |
 | GET | `/guilds/{id}/sounds` | oui | membre |
 | POST | `/guilds/{id}/sounds` | oui | `MANAGE_GUILD` |
 | DELETE | `/guilds/{id}/sounds/{sound_id}` | oui | auteur du son ou `MANAGE_GUILD` |
@@ -106,6 +107,7 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | PATCH | `/guilds/{id}/voice-states/{user_id}` | oui | `MUTE_MEMBERS`, `DEAFEN_MEMBERS` ou `MOVE_MEMBERS` selon l’action, et un rôle plus haut que la cible |
 | DELETE | `/guilds/{id}/members/{user_id}` | oui | `KICK_MEMBERS`, hiérarchie |
 | PATCH | `/guilds/{id}/members/{user_id}` | oui | `MODERATE_MEMBERS`, hiérarchie |
+| PATCH | `/guilds/{id}/members/{user_id}/nick` | oui | `MANAGE_NICKNAMES`, hiérarchie (J43) |
 | GET | `/guilds/{id}/timeouts` | oui | membre |
 | GET | `/guilds/{id}/bans` | oui | `BAN_MEMBERS` |
 | PUT/DELETE | `/guilds/{id}/bans/{user_id}` | oui | `BAN_MEMBERS`, hiérarchie pour un membre |
@@ -411,7 +413,7 @@ Hiérarchie, la même que pour la modération vocale : le propriétaire n’est 
 
 ## Journal d’audit
 
-`GET /guilds/{id}/audit-logs?action_type=&actor_id=&before=&limit=` (`VIEW_AUDIT_LOG`) renvoie `{ entries, users }` : `entries` du plus récent au plus ancien, `limit` de 1 à 100 (50 par défaut), `before` un identifiant d’entrée pour la page suivante ; `users` donne les utilisateurs cités comme auteur ou cible, y compris ceux qui ont quitté la guilde. Une entrée est `{ id, guild_id, actor_id, target_id, action_type, changes, reason, created_at }`, `changes` étant un objet JSON propre à l’action (ou `null`) et `created_at` en secondes Unix.
+`GET /guilds/{id}/audit-logs?action_type=&actor_id=&target_id=&before=&limit=` (`VIEW_AUDIT_LOG` ; `target_id` depuis J43) renvoie `{ entries, users }` : `entries` du plus récent au plus ancien, `limit` de 1 à 100 (50 par défaut), `before` un identifiant d’entrée pour la page suivante ; `users` donne les utilisateurs cités comme auteur ou cible, y compris ceux qui ont quitté la guilde. Une entrée est `{ id, guild_id, actor_id, target_id, action_type, changes, reason, created_at }`, `changes` étant un objet JSON propre à l’action (ou `null`) et `created_at` en secondes Unix.
 
 | `action_type` | Écrit par | `target_id` | `changes` |
 | --- | --- | --- | --- |
@@ -420,6 +422,7 @@ Hiérarchie, la même que pour la modération vocale : le propriétaire n’est 
 | `overwrite_update`, `overwrite_delete` | réglages de salon | salon | `channel_id`, `target_id`, et pour une mise à jour `target_kind`, `allow`, `deny` |
 | `role_create`, `role_update`, `role_delete` | routes des rôles | rôle | `{ old, new }` |
 | `member_role_update` | attribution ou retrait d’un rôle | membre | `added` ou `removed` (liste d’identifiants), `role_name` |
+| `member_nick_update` | pseudo d’un membre changé par un modérateur (J43) | membre | `nick` : `{ old, new }` |
 | `member_kick` | expulsion | membre | — |
 | `member_ban_add` | bannissement | utilisateur | `delete_message_seconds`, `deleted_messages` |
 | `member_ban_remove` | levée | utilisateur | — |
@@ -451,7 +454,7 @@ Chaque entrée écrite est envoyée aux détenteurs de `VIEW_AUDIT_LOG` par `AUD
 
 ## Sessions
 
-- `GET /auth/sessions` : sessions actives de l’appelant, de la plus récemment active à la plus ancienne : `[{ id, user_agent, ip_addr, created_at, last_seen_at, expires_at, current }]`, dates en secondes Unix, `current` vrai pour la session qui fait la requête. `ip_addr` est approximative : réseau `/24` en IPv4 (`203.0.113.0/24`), `/48` en IPv6 ; c’est l’adresse réelle du client derrière un proxy de confiance (voir « Limites de débit »). `last_seen_at` est mis à jour au plus une fois par minute, par les requêtes REST authentifiées et par les vérifications du gateway.
+- `GET /auth/sessions` : sessions actives de l’appelant, de la plus récemment active à la plus ancienne : `[{ id, user_agent, device?, ip_addr, created_at, last_seen_at, expires_at, current }]` (`device` depuis J43, voir plus bas), dates en secondes Unix, `current` vrai pour la session qui fait la requête. `ip_addr` est approximative : réseau `/24` en IPv4 (`203.0.113.0/24`), `/48` en IPv6 ; c’est l’adresse réelle du client derrière un proxy de confiance (voir « Limites de débit »). `last_seen_at` est mis à jour au plus une fois par minute, par les requêtes REST authentifiées et par les vérifications du gateway.
 - `DELETE /auth/sessions/{session_id}` : révoque une session de l’appelant (404 si elle n’existe pas, n’est pas à lui, est expirée ou déjà révoquée) et renvoie `{ revoked_sessions: 1 }`. Les connexions gateway de cette session reçoivent aussitôt `Invalid Session` et sont fermées ; les autres continuent. Révoquer la session courante équivaut à `POST /auth/logout`.
 - `DELETE /auth/sessions` : révoque toutes les autres sessions de l’appelant, renvoie `{ revoked_sessions }` et ferme leurs connexions gateway.
 - 30 révocations par minute.
@@ -597,6 +600,7 @@ Les actions ci-dessous ont en plus un compteur par fenêtre fixe, en mémoire :
 | `PATCH /voice/state` | 30 par minute pour les drapeaux vidéo, 120 par minute pour `whisper_targets` (J24) | utilisateur |
 | `POST /voice/token` | 6 par minute | utilisateur |
 | `POST /voice/soundboard` | 8 par 20 secondes | utilisateur |
+| `POST /voice/stream-request` | 6 par minute, et 1 par minute pour un même destinataire (J43) | utilisateur |
 | `POST /guilds/{id}/sounds`, `DELETE /guilds/{id}/sounds/{sound_id}` | 10 par 10 minutes, compteur commun | utilisateur |
 | `PATCH /guilds/{id}/voice-states/{user_id}` | 30 par minute | modérateur |
 | `POST /channels/{id}/messages`, modification d’un message | 20 par 10 secondes | utilisateur |
@@ -1363,3 +1367,26 @@ Le modèle complet et le déploiement durci sont décrits dans `SECURITY.md` à 
 ### Conversations fermées
 
 - `POST /dms/{dm_id}/close` (30 par 10 minutes, avec l’ouverture) : retire une conversation à deux de la liste de l’appelant (`GET /dms`) sans toucher à l’autre destinataire, à l’historique ni aux droits ; `DM_DELETE` part vers toutes ses connexions. 400 pour un groupe (le quitter) ou le bloc-notes, 404 pour une conversation dont l’appelant n’est pas destinataire. La conversation revient d’elle-même au message suivant (de l’un ou l’autre) et quand l’appelant la rouvre par `POST /dms`.
+
+## Popover Connexion, menu vocal complet, sons et overlay (J43)
+
+### Demande de stream
+
+- `POST /voice/stream-request` `{ user_id }` : invite doucement un participant du même salon vocal (ou du même appel privé) à partager son écran. 400 si l’appelant n’est pas assis dans un salon vocal, si la cible n’est pas assise dans le même, si elle est l’appelant lui-même ou si elle diffuse déjà (`this member is already streaming`). 403 `40086` (une seule réponse pour ne rien révéler) si la cible est un robot ou le compte système, si un blocage existe dans un sens ou dans l’autre, si elle n’a pas `VIEW_CHANNEL`, `CONNECT` et `STREAM` sur le salon (`voice_state::may_stream`) ou si elle écoute une conférence. Dans un serveur, l’appelant ne doit être ni exclu temporairement ni en attente du règlement. Limites, comptées après la validation : 6 demandes par minute et par expéditeur, une seule par minute et par destinataire (429).
+- Réponse : la charge envoyée, `{ id, from, guild_id, channel_id, created_at }` (`guild_id` vaut `null` pour un appel privé), et l’événement `VOICE_STREAM_REQUEST` part vers toutes les connexions de la cible. Rien n’est stocké. L’interface affiche une notification avec « Partager l’écran » ; elle l’ignore si la cible a quitté le salon, partage déjà son écran ou ignore l’expéditeur.
+
+### Pseudo d’un autre membre
+
+- Nouvelle permission `MANAGE_NICKNAMES` (`1 << 21`, propre au serveur, absente des permissions de départ ; `ADMINISTRATOR` et le propriétaire l’ont). `ALL` vaut désormais `(1 << 22) - 1`.
+- `PATCH /guilds/{id}/members/{user_id}/nick` `{ nick, reason? }` : `nick` obligatoire (400 s’il manque), chaîne de 32 caractères imprimables au plus ou `null` (une chaîne vide vaut `null`), noms réservés refusés comme pour `@me`. `MANAGE_NICKNAMES` (403), pas soi-même (400 : son propre pseudo passe par `PATCH /guilds/{id}/members/@me`), membre existant (404), hiérarchie des rôles (`require_outranking`, 403 ; le propriétaire n’est jamais renommé). Compte dans les 30 actions de modération par minute. Réponse : le profil de membre ; diffusion `GUILD_MEMBER_PROFILE_UPDATE` à la guilde et entrée d’audit `member_nick_update` (cible : le membre ; `changes` : `{ nick: { old, new } }` ; `reason`) seulement si le pseudo change.
+
+### Journal d’audit
+
+- `GET /guilds/{id}/audit-logs` accepte `target_id` : seules les entrées qui visent cet identifiant (membre, salon, rôle…), combinable avec `action_type`, `actor_id`, `before` et `limit`. C’est ce que lit la « vue du modérateur » du menu vocal.
+- Nouveau type : `member_nick_update` (45 types).
+
+### Appareils
+
+- `GET /auth/sessions` (et `sessions` de l’export) ajoute `device` quand le serveur reconnaît l’agent : `rcord Desktop · Windows` pour un agent qui contient `rcord-desktop` (l’application de bureau ajoute `rcord-desktop/<version>` à l’agent de son moteur WebView2, avant le jeton `Edg/`), `rcord CLI`, sinon le navigateur et le système (`Edge · Windows`, `Firefox · Linux`…). Champ absent si rien n’est reconnu ; l’interface retombe alors sur sa propre lecture de `user_agent`. Rien n’en dépend côté droits : c’est un libellé.
+
+Nouveau code : 40086 participant qu’on ne peut pas inviter à streamer (403). Aucune migration.

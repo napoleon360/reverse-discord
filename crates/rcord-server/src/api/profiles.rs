@@ -69,18 +69,22 @@ fn validated_changes(body: UpdateGuildProfileRequest) -> AppResult<UpdateGuildPr
             ));
         }
     }
-    let nick = bounded_text("nick", body.nick, GUILD_NICK_MAX_CHARS, false)?;
-    if let Some(Some(name)) = &nick {
-        crate::system::refuse_reserved(name)?;
-    }
     Ok(UpdateGuildProfileRequest {
-        nick,
+        nick: validated_nick(body.nick)?,
         bio: bounded_text("bio", body.bio, GUILD_BIO_MAX_CHARS, true)?,
         accent_color: body.accent_color,
     })
 }
 
-fn announce(state: &AppState, profile: &GuildMemberProfile) {
+pub(super) fn validated_nick(raw: Option<Option<String>>) -> AppResult<Option<Option<String>>> {
+    let nick = bounded_text("nick", raw, GUILD_NICK_MAX_CHARS, false)?;
+    if let Some(Some(name)) = &nick {
+        crate::system::refuse_reserved(name)?;
+    }
+    Ok(nick)
+}
+
+pub(super) fn announce(state: &AppState, profile: &GuildMemberProfile) {
     let _ = state.events.send(GatewayEvent::guild(
         profile.guild_id,
         GUILD_MEMBER_PROFILE_UPDATE,

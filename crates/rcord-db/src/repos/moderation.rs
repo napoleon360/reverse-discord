@@ -280,12 +280,14 @@ pub async fn audit_log(
 ) -> sqlx::Result<Vec<AuditLogEntry>> {
     let action = query.action_type.map(AuditActionType::as_str);
     let actor = query.actor_id.map(|id| id.as_u64() as i64);
+    let target = query.target_id.map(|id| id.as_u64() as i64);
     let before = query.before.map(|id| id.as_u64() as i64);
     let rows = sqlx::query_as::<_, AuditRow>(&format!(
         "SELECT {AUDIT_COLUMNS} FROM audit_logs
          WHERE guild_id = ?
            AND (? IS NULL OR action_type = ?)
            AND (? IS NULL OR actor_id = ?)
+           AND (? IS NULL OR target_id = ?)
            AND (? IS NULL OR id < ?)
          ORDER BY id DESC
          LIMIT ?"
@@ -295,6 +297,8 @@ pub async fn audit_log(
     .bind(action)
     .bind(actor)
     .bind(actor)
+    .bind(target)
+    .bind(target)
     .bind(before)
     .bind(before)
     .bind(query.bounded_limit())
