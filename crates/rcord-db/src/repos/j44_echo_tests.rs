@@ -420,9 +420,26 @@ async fn the_export_lists_the_absence_its_mentions_and_voice_days() {
     let db = seeded().await;
     let pool = &db.pool;
     away(pool, ALICE, 7).await;
-    echo::record_mention(pool, &mention(ALICE, 10, 7, 1_100), AFK_MENTIONS_MAX)
+    post(pool, 10, GENERAL, BOB).await;
+    post(pool, 12, SECRET, BOB).await;
+    sqlx::query("UPDATE messages SET deleted = 1 WHERE id = 12")
+        .execute(pool)
         .await
-        .expect("mention");
+        .expect("deleted");
+    for message in [10, 11, 12] {
+        echo::record_mention(pool, &mention(ALICE, message, 7, 1_100), AFK_MENTIONS_MAX)
+            .await
+            .expect("mention");
+    }
+    assert_eq!(echo::mentions_of(pool, ALICE).await.expect("kept").len(), 3);
+    let visible = echo::visible_mentions(pool, ALICE).await.expect("visible");
+    assert_eq!(
+        visible
+            .iter()
+            .map(|mention| (mention.row.message_id.as_u64(), mention.encrypted))
+            .collect::<Vec<_>>(),
+        [(10, false)]
+    );
     echo::add_voice_seconds(pool, &[(ALICE, 20_000, 120), (ALICE, 20_001, 30)])
         .await
         .expect("voice");

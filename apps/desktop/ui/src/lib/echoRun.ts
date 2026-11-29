@@ -385,6 +385,21 @@ async function applyCustomStatus(status: CustomStatus | null): Promise<string | 
   }
 }
 
+function pomodoroOwnsStatus(): boolean {
+  const userId = storedOwner();
+  if (userId === null) {
+    return false;
+  }
+  const current = richOf(get(app), userId).customStatus;
+  return current === null || current.text === null || current.text === "" || /^(🍅 Concentration|☕ Pause|⏸ Pomodoro)/u.test(current.text);
+}
+
+async function pomodoroStatus(status: CustomStatus | null): Promise<void> {
+  if (pomodoroOwnsStatus()) {
+    await applyCustomStatus(status);
+  }
+}
+
 function restoredStatus(previous: CustomStatus | null): CustomStatus | null {
   if (previous === null || previous.text === null || previous.text === "") {
     return null;
@@ -406,7 +421,7 @@ function ringTimer(id: string, now: number): void {
   echoTimers.update((list) => (next === null ? list.filter((entry) => entry.id !== id) : list.map((entry) => (entry.id === id ? next : entry))));
   playFx("timer");
   if (timer.kind === "pomodoro") {
-    void applyCustomStatus(next === null ? restoredStatus(timer.previousStatus) : focusStatus(next));
+    void pomodoroStatus(next === null ? restoredStatus(timer.previousStatus) : focusStatus(next));
     const title = next === null ? "Pomodoro terminé" : next.phase === "focus" ? "Au travail !" : "C'est la pause";
     const body = next === null ? `${timer.rounds} cycle${timer.rounds > 1 ? "s" : ""} terminé${timer.rounds > 1 ? "s" : ""}, bravo.` : `${next.label} pendant ${durationLabel(next.totalMs / 1000)}.`;
     showSystemNotification({ title, body, tag: `rcord-pomodoro-${id}` });
@@ -441,7 +456,7 @@ export function restoreTimers(): void {
   for (const timer of overdue) {
     const at = new Date(timer.endsAt).toLocaleTimeString(readerLocale(), { hour: "2-digit", minute: "2-digit" });
     if (timer.kind === "pomodoro") {
-      void applyCustomStatus(restoredStatus(timer.previousStatus));
+      void pomodoroStatus(restoredStatus(timer.previousStatus));
       pushEcho(timer.key, draft("info", "Pomodoro interrompu", `Le cycle **${plainEcho(timer.label)}** devait changer de phase à ${at}, pendant que rcord était fermé : il s'arrête là et votre statut est rétabli.`, { command: "pomodoro", buttons: [rerunButton("/pomodoro", "Recommencer")] }));
     } else {
       pushEcho(timer.key, draft("info", "Minuteur terminé pendant votre absence", `**${plainEcho(timer.label)}** a sonné à ${at}, alors que rcord était fermé.`, { command: "timer" }));
@@ -493,7 +508,7 @@ export function cancelTimer(id: string): void {
   const timer = get(echoTimers).find((entry) => entry.id === id);
   echoTimers.update((list) => list.filter((entry) => entry.id !== id));
   if (timer?.kind === "pomodoro") {
-    void applyCustomStatus(restoredStatus(timer.previousStatus));
+    void pomodoroStatus(restoredStatus(timer.previousStatus));
   }
 }
 
@@ -508,7 +523,7 @@ function changeTimer(id: string, change: (timer: EchoTimer, now: number) => Echo
   if (updated.kind !== "pomodoro" || updated === current) {
     return;
   }
-  void applyCustomStatus(
+  void pomodoroStatus(
     isPaused(updated)
       ? { text: "⏸ Pomodoro en pause", emoji: null, expires_at: Math.ceil(now / 1000) + PAUSED_STATUS_SECS }
       : focusStatus(updated),
@@ -903,12 +918,20 @@ export async function showAfkReturn(event: AfkReturn): Promise<void> {
     label: `Aller à la mention ${index + 1}`,
     payload: jumpPayload(mention.guild_id, mention.channel_id, mention.dm_id, mention.message_id),
   }));
-  const more = Math.max(0, recap.mentions.length - listed.length) + event.missed;
-  const total = recap.mentions.length + event.missed;
+  const shown = recap.mentions.length;
+  const hidden = Math.max(0, event.mentions - shown);
+  const more = Math.max(0, shown - listed.length) + event.missed;
+  const total = Math.max(shown, event.mentions) + event.missed;
   pushEcho(key, draft("success", "Bon retour !", `Vous étiez absent depuis ${away}${event.reason === "" ? "" : ` (${plainEcho(event.reason)})`}. ${total === 0 ? "Personne ne vous a mentionné." : `${total} mention${total > 1 ? "s" : ""} reçue${total > 1 ? "s" : ""} pendant votre absence.`}`, {
     command: "afk",
     fields,
-    footer: more > 0 ? `Et ${more} autre${more > 1 ? "s" : ""} : seules les 50 premières sont gardées.` : total > 0 ? "Seules les mentions encore visibles pour vous sont affichées." : null,
+    footer: hidden > 0
+      ? `${hidden} mention${hidden > 1 ? "s" : ""} sans détail ici : déjà consultée${hidden > 1 ? "s" : ""} sur un autre appareil ou impossible${hidden > 1 ? "s" : ""} à relire pour le moment.`
+      : more > 0
+        ? `Et ${more} autre${more > 1 ? "s" : ""} : seules les 50 premières sont gardées.`
+        : total > 0
+          ? "Seules les mentions encore visibles pour vous sont affichées."
+          : null,
     buttons,
   }));
   if (recap.mentions.length > 0) {

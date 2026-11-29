@@ -3,7 +3,7 @@ use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
 use crate::state::AppState;
 use rcord_db::repos::echo::{AfkMentionRow, NewAfk};
-use rcord_db::repos::{dms, echo as repo, messages, roles, system as system_repo, users};
+use rcord_db::repos::{echo as repo, roles, system as system_repo, users};
 use rcord_proto::echo::{
     afk_excerpt, afk_until, entries_between, snowflake_floor, stats_day, validated_afk_reason,
     AfkMention, AfkNoticeEvent, AfkNoticeUser, AfkRecap, AfkRequest, AfkReturnEvent, AfkStatus,
@@ -409,81 +409,22 @@ pub async fn after_message(
 }
 
 pub async fn afk_recap(state: &AppState, user_id: UserId) -> AppResult<AfkRecap> {
-    let pool = &state.db.pool;
-    let rows = repo::mentions_of(pool, user_id).await?;
     let absence = state.afk.get(user_id);
-    if rows.is_empty() {
-        return Ok(AfkRecap {
-            absence,
-            mentions: Vec::new(),
-        });
-    }
-    let conversations: HashSet<ChannelId> = dms::conversation_ids(pool, user_id)
+    let mentions = repo::visible_mentions(&state.db.pool, user_id)
         .await?
         .into_iter()
-        .collect();
-    let mut visible: HashMap<GuildId, HashSet<ChannelId>> = HashMap::new();
-    let mut in_channels: Vec<MessageId> = Vec::new();
-    let mut in_dms: Vec<MessageId> = Vec::new();
-    let mut kept: Vec<&AfkMentionRow> = Vec::new();
-    for row in &rows {
-        let open = match (row.guild_id, row.channel_id, row.dm_id) {
-            (Some(guild_id), Some(channel_id), None) => {
-                let seen = match visible.entry(guild_id) {
-                    Entry::Occupied(known) => known.into_mut(),
-                    Entry::Vacant(slot) => slot.insert(
-                        roles::visible_channel_ids(pool, guild_id, user_id)
-                            .await?
-                            .unwrap_or_default()
-                            .into_iter()
-                            .collect(),
-                    ),
-                };
-                let open = seen.contains(&channel_id);
-                if open {
-                    in_channels.push(row.message_id);
-                }
-                open
-            }
-            (None, None, Some(dm_id)) => {
-                let open = conversations.contains(&dm_id);
-                if open {
-                    in_dms.push(row.message_id);
-                }
-                open
-            }
-            _ => false,
-        };
-        if open {
-            kept.push(row);
-        }
-    }
-    let mut excerpts: HashMap<MessageId, String> = HashMap::new();
-    for message in messages::by_ids(pool, &in_channels).await? {
-        if message.thread_id.is_none() {
-            excerpts.insert(message.id, afk_excerpt(&message.content));
-        }
-    }
-    for message in dms::messages_by_ids(pool, &in_dms).await? {
-        let excerpt = if message.encrypted.is_some() {
-            AFK_ENCRYPTED_EXCERPT.to_string()
-        } else {
-            afk_excerpt(&message.content)
-        };
-        excerpts.insert(message.id, excerpt);
-    }
-    let mentions = kept
-        .into_iter()
-        .filter_map(|row| {
-            excerpts.remove(&row.message_id).map(|excerpt| AfkMention {
-                message_id: row.message_id,
-                guild_id: row.guild_id,
-                channel_id: row.channel_id,
-                dm_id: row.dm_id,
-                author_id: row.author_id,
-                created_at: row.created_at,
-                excerpt,
-            })
+        .map(|mention| AfkMention {
+            message_id: mention.row.message_id,
+            guild_id: mention.row.guild_id,
+            channel_id: mention.row.channel_id,
+            dm_id: mention.row.dm_id,
+            author_id: mention.row.author_id,
+            created_at: mention.row.created_at,
+            excerpt: if mention.encrypted {
+                AFK_ENCRYPTED_EXCERPT.to_string()
+            } else {
+                afk_excerpt(&mention.content)
+            },
         })
         .collect();
     Ok(AfkRecap { absence, mentions })

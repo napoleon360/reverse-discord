@@ -8,7 +8,8 @@ use rcord_proto::ids::{ChannelId, GuildId, MessageId, SessionId, UserId};
 use rcord_proto::rest::User;
 use rcord_proto::social::DmMessage;
 use sqlx::{SqliteConnection, SqlitePool};
-use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 const HEALTH_ENABLED: &str = "health_report_enabled";
 const HEALTH_INTERVAL: &str = "health_report_interval_days";
@@ -47,6 +48,13 @@ pub struct AfkMentionRow {
     pub dm_id: Option<ChannelId>,
     pub author_id: UserId,
     pub created_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VisibleMention {
+    pub row: AfkMentionRow,
+    pub content: String,
+    pub encrypted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -282,6 +290,67 @@ pub async fn mentions_of(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(map_mention).collect())
+}
+
+pub async fn visible_mentions(
+    pool: &SqlitePool,
+    user_id: UserId,
+) -> sqlx::Result<Vec<VisibleMention>> {
+    let rows = mentions_of(pool, user_id).await?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let conversations: HashSet<ChannelId> = super::dms::conversation_ids(pool, user_id)
+        .await?
+        .into_iter()
+        .collect();
+    let mut visible: HashMap<GuildId, HashSet<ChannelId>> = HashMap::new();
+    let mut in_channels: Vec<MessageId> = Vec::new();
+    let mut in_dms: Vec<MessageId> = Vec::new();
+    for row in &rows {
+        match (row.guild_id, row.channel_id, row.dm_id) {
+            (Some(guild_id), Some(channel_id), None) => {
+                let seen = match visible.entry(guild_id) {
+                    Entry::Occupied(known) => known.into_mut(),
+                    Entry::Vacant(slot) => slot.insert(
+                        super::roles::visible_channel_ids(pool, guild_id, user_id)
+                            .await?
+                            .unwrap_or_default()
+                            .into_iter()
+                            .collect(),
+                    ),
+                };
+                if seen.contains(&channel_id) {
+                    in_channels.push(row.message_id);
+                }
+            }
+            (None, None, Some(dm_id)) if conversations.contains(&dm_id) => {
+                in_dms.push(row.message_id);
+            }
+            _ => {}
+        }
+    }
+    let mut found: HashMap<MessageId, (String, bool)> = HashMap::new();
+    for message in super::messages::by_ids(pool, &in_channels).await? {
+        if message.thread_id.is_none() {
+            found.insert(message.id, (message.content, false));
+        }
+    }
+    for message in super::dms::messages_by_ids(pool, &in_dms).await? {
+        found.insert(message.id, (message.content, message.encrypted.is_some()));
+    }
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            found
+                .remove(&row.message_id)
+                .map(|(content, encrypted)| VisibleMention {
+                    row,
+                    content,
+                    encrypted,
+                })
+        })
+        .collect())
 }
 
 pub async fn forget_mentions(

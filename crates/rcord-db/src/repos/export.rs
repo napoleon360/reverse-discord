@@ -390,9 +390,10 @@ async fn exported_echo(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Expor
             since: stored.since,
             until: stored.until,
         });
-    let afk_mentions = echo::mentions_of(pool, user_id)
+    let afk_mentions = echo::visible_mentions(pool, user_id)
         .await?
         .into_iter()
+        .map(|mention| mention.row)
         .map(|row| ExportedAfkMention {
             message_id: row.message_id,
             guild_id: row.guild_id,

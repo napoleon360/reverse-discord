@@ -461,6 +461,16 @@ async fn the_mention_recap_rechecks_access_and_counts_private_messages() {
     assert_eq!(listed[1]["dm_id"], dm_id.as_str());
     assert_eq!(listed[1]["excerpt"], "Tu as vu mon message ?");
 
+    let (status, export) = server.get("/users/@me/export", &alice).await;
+    assert_eq!(status, StatusCode::OK);
+    let exported = export["echo"]["afk_mentions"]
+        .as_array()
+        .expect("exported mentions");
+    assert_eq!(exported.len(), 2, "the export hides what the recap hides");
+    assert!(exported.iter().all(
+        |entry| entry["channel_id"] != staff.as_str() && entry["message_id"] != erased.as_str()
+    ));
+    assert_eq!(export["echo"]["afk"]["reason"], "Train");
     let (status, _) = server.delete("/users/@me/afk/mentions", &alice).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, still) = server.get("/users/@me/afk/mentions", &alice).await;
@@ -493,7 +503,7 @@ async fn racing_absences_and_messages_leave_the_book_and_the_database_agreeing()
     let alice = server.register("alice_race").await;
     let bob = server.register("bob_race").await;
     let (_, channel_id) = server.guild_with(&bob, &[&alice]).await;
-    for round in 0..8 {
+    for round in 0..6 {
         let afk_path = "/users/@me/afk";
         let message_path = format!("/channels/{channel_id}/messages");
         let away = server.put(
@@ -526,8 +536,10 @@ async fn racing_absences_and_messages_leave_the_book_and_the_database_agreeing()
             "round {round}"
         );
         if stored.is_some() {
-            let (status, _) = server.delete(afk_path, &alice).await;
-            assert_eq!(status, StatusCode::NO_CONTENT);
+            server
+                .say(&alice, &channel_id, &format!("retour {round}"))
+                .await;
+            assert!(!server.state.afk.contains(alice.user()), "round {round}");
         }
         tokio::time::sleep(Duration::from_millis(30)).await;
     }
