@@ -21,7 +21,7 @@ import {
   toggleDeafen,
   toggleMute,
 } from "./store";
-import { togglePrioritySpeaking } from "./voicePriority";
+import { togglePrioritySpeaking } from "./prioritySpeaker";
 
 export type SaveOutcome = { ok: true } | { ok: false; text: string };
 

@@ -4,7 +4,8 @@
   import { DESKTOP } from "../lib/platform";
   import { app, broadcastStats, changeShareProfile, endScreenShare, nativeCaptureStats } from "../lib/store";
   import { relayedBroadcast } from "../lib/voiceDock";
-  import { SHARE_PROFILES, profileCeilingKbps, profileFrameRate } from "../lib/webrtc";
+  import { SHARE_PROFILES } from "../lib/shareProfile";
+  import { profileCeilingKbps, profileFrameRate } from "../lib/webrtc";
   import type { LayerStats, ShareProfile } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";

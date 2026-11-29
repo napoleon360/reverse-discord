@@ -4,7 +4,7 @@ Ce document donne les mesures réellement faites au jalon J8, leur matériel, le
 
 **Aucune de ces mesures ne vaut pour le Raspberry Pi 4.** Elles ont toutes été faites sur le poste de développement Windows décrit ci-dessous, en boucle locale (client et serveur sur la même machine). Les cibles qui visent le Pi (charge processeur du Pi, réseau local réel, coupure de courant) restent **à mesurer sur le Pi** ; aucun chiffre n’en est déduit par règle de trois. La comparaison avec Discord est décrite (section 9) mais n’a pas été exécutée : il n’y a ici aucun chiffre de Discord.
 
-**Mise à jour du 12 novembre 2026, passe de finition.** La recherche a été corrigée après J8 et une troisième campagne (`m3`) a été faite sur les exécutables finaux. Les sections 3.2 (lignes de recherche), 5, 6, 7 (lignes de `rcord-db`) et 8 (tailles) gardent les valeurs de J8, relevées sur le commit `206a5ad` ; les valeurs à jour sont dans la colonne `m3` de la section 2.3 et dans la section 12, et le tableau de la section 9 est à jour.
+**Mise à jour du 12 novembre 2026, passe de finition.** La recherche a été corrigée après J8 et une troisième campagne (`m3`) a été faite sur les exécutables finaux. Les sections 3.2 (lignes de recherche), 5, 6, 7 (lignes de `rcord-db`) et 8 (tailles) gardent les valeurs de J8, relevées sur le commit `3b2c047` ; les valeurs à jour sont dans la colonne `m3` de la section 2.3 et dans la section 12, et le tableau de la section 9 est à jour.
 
 ## 1. Conditions
 
@@ -19,7 +19,7 @@ Ce document donne les mesures réellement faites au jalon J8, leur matériel, le
 | Interface | Node.js 24.12.0, Vite 6.4.6, Chrome 157.0.8103.40 sans interface (`puppeteer-core`, `headless: "new"`) |
 | Profil de compilation | `release` du `Cargo.toml` du workspace : `lto = "thin"`, `codegen-units = 1`, `strip = true` ; les bancs Criterion utilisent le profil `bench`, qui en hérite |
 | Réseau | boucle locale (`127.0.0.1`) pour le serveur, le SFU et les clients Rust ; l’IP du réseau local (`192.168.1.127`) comme candidat ICE du SFU pour Chrome dans le test de fumée |
-| Commit de départ | `31ed182` (jalon J7) plus l’arbre de travail de J8 (`tools/loadtest`, banc `crates/rcord-db/benches/history_search.rs`) ; `rcord-server` et `rcord-voice` n’ont pas changé depuis J7 |
+| Commit de départ | `a8ea33f` (jalon J7) plus l’arbre de travail de J8 (`tools/loadtest`, banc `crates/rcord-db/benches/history_search.rs`) ; `rcord-server` et `rcord-voice` n’ont pas changé depuis J7 |
 
 **Mémoire.** Sous Windows, il n’y a pas de « RSS » au sens de Linux. Deux grandeurs sont relevées pour chaque processus, par `Get-Process -Id <pid>` toutes les 500 ms :
 

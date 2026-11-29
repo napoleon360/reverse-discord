@@ -305,7 +305,7 @@ La commande (ou « Créer une sauvegarde » dans le panneau, ou `POST /api/v1/ad
 
 Sur le Pi (jamais exécuté) : `rcord-backup.timer` lance chaque jour `/opt/rcord/backup.sh`, qui appelle `rcord-cli admin backup`, vérifie le dossier produit, garde les `RCORD_BACKUP_KEEP` plus récents (7 dans l’unité) et peut copier le dossier dans `RCORD_BACKUP_COPY_TO`. À la main : `sudo systemctl start rcord-backup.service`. Les dossiers vont dans `/var/lib/rcord/backups/`. Copiez-les hors du Pi : une sauvegarde sur la même carte ou le même disque ne protège pas d’une panne.
 
-Le secret de la double authentification est enregistré en clair dans la base, donc aussi dans les sauvegardes : protégez-les comme la base.
+Les secrets de double authentification ne sont pas enregistrés en clair : la base, donc aussi chaque sauvegarde, ne contient que leur version chiffrée en AES-256-GCM par une clé dérivée de `RCORD_TOTP_SECRET` (ou de `RCORD_VOICE_TOKEN_SECRET` si `RCORD_TOTP_SECRET` est vide, voir section 4). Cette clé n’est jamais copiée dans les sauvegardes : gardez `RCORD_TOTP_SECRET` à part, hors du Pi (gestionnaire de mots de passe par exemple), séparément des dossiers de sauvegarde. Sans la même valeur, une base restaurée ne peut plus déchiffrer ces secrets et la double authentification de ses comptes ne fonctionne plus. Protégez quand même les sauvegardes comme la base : elles en contiennent tout le reste, pièces jointes comprises.
 
 ## 10. Restauration
 

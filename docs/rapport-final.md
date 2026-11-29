@@ -2,7 +2,7 @@
 
 Ce rapport clôt la file de travail des jalons J1 à J8 du cahier des charges 2.0 (`docs/cahier-des-charges.md`). Il dit ce qui existe, ce qui a été mesuré et vérifié, et ce qui reste à faire. Il distingue toujours ce qui a tourné sur le poste de développement Windows de ce qui reste à exécuter sur le Raspberry Pi 4, sur lequel **rien n’a encore été exécuté**. Les chiffres viennent de `docs/benchmarks.md`, où se trouvent le matériel, les commandes et les journaux bruts ; l’état détaillé du code se lit dans `ETAT_PROJET.md`.
 
-Date : 12 novembre 2026. Commit de départ de J8 : `31ed182` (jalon J7). Mis à jour le même jour par la passe de finition qui a suivi J8 (commit de départ `206a5ad`) : recherche corrigée, sélection multiple de messages, durées de conservation, page de confidentialité, présence enregistrée en base, CI et fichiers de déploiement corrigés.
+Date : 12 novembre 2026. Commit de départ de J8 : `a8ea33f` (jalon J7). Mis à jour le même jour par la passe de finition qui a suivi J8 (commit de départ `3b2c047`) : recherche corrigée, sélection multiple de messages, durées de conservation, page de confidentialité, présence enregistrée en base, CI et fichiers de déploiement corrigés.
 
 ## 1. En bref
 

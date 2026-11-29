@@ -7,7 +7,7 @@
   import { app, setAudioPrefs, voiceInput } from "../lib/store";
   import { replayPrefs, setReplayPrefs } from "../lib/voiceExtras";
   import { noisePatch } from "../lib/voicePopover";
-  import { togglePrioritySpeaking } from "../lib/voicePriority";
+  import { togglePrioritySpeaking } from "../lib/prioritySpeaker";
   import RcordSwitch from "./RcordSwitch.svelte";
 
   type Props = {

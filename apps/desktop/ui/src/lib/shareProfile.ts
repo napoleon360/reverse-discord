@@ -1,5 +1,7 @@
 import type { ShareProfile } from "./webrtc";
 
+export const SHARE_PROFILES: readonly ShareProfile[] = ["720p30", "1080p30", "720p60", "1080p60", "1440p60"];
+
 export type PickerResolution = "720p" | "1080p" | "1440p";
 
 export type PickerFps = 30 | 60;

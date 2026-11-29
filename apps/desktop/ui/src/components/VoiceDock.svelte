@@ -18,7 +18,7 @@
   import { onStage, openStage, stageOpen, voiceJoining } from "../lib/voiceDock";
   import { nextPopover, placeLabel, pushSample, signalOf, voiceStatus } from "../lib/voicePopover";
   import type { OpenPopover, VoicePopover as PopoverState } from "../lib/voicePopover";
-  import { canPrioritySpeak, togglePrioritySpeaking } from "../lib/voicePriority";
+  import { canPrioritySpeak, togglePrioritySpeaking } from "../lib/prioritySpeaker";
   import type { QualityLevel } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
   import VoicePopover from "./VoicePopover.svelte";

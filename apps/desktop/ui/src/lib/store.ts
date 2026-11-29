@@ -154,51 +154,6 @@ import {
   grantsAny,
   roleColor,
 } from "./permissions";
-import {
-  SHARE_PROFILES,
-  addVoiceParticipant,
-  canChooseOutput,
-  captureCamera,
-  captureConstraints,
-  captureScreen,
-  fallBackToRelay,
-  handleVoiceSignal,
-  hasMicrophone,
-  joinVoice,
-  leaveVoice,
-  listAudioDevices,
-  playOutgoingSound,
-  publishScreenAudio,
-  publishVideo,
-  saveVideoData,
-  readPublishStats,
-  readQuality,
-  statsLinks,
-  readVideoStats,
-  removeVoicePeer,
-  replaceMicrophone,
-  setInputGain,
-  setMicrophoneEnabled,
-  setOutputDevice,
-  setOutputGain,
-  setPeerSilenced,
-  setPeerVolume,
-  setPlaybackEnabled,
-  setStreamVolume,
-  setVoiceActivation,
-  setWhisperTargets,
-  startMicrophoneTest,
-
-  stopStream,
-  supportsVideo,
-  unwatchVideo,
-  voicePeerIds,
-  voiceSensitivity,
-  watchDevices,
-  watchSpeaking,
-  watchVideo,
-  watchedStream,
-} from "./webrtc";
 import type {
   AudioDevices,
   LayerStats,
@@ -217,7 +172,7 @@ import type {
 } from "./webrtc";
 import type { RelaySession } from "./relay/session";
 import type { NativeShare, NativeShareStats } from "./desktopCapture";
-import { assembleShareProfile, pickerDefaults } from "./shareProfile";
+import { SHARE_PROFILES, assembleShareProfile, pickerDefaults } from "./shareProfile";
 import type { ShareChoice } from "./shareProfile";
 import type { SourceRef } from "./screenPicker";
 import { holdDecision, STREAM_HOLD_MS } from "./streamHold";
@@ -318,6 +273,8 @@ export type CallNotice = { dmId: Id; reason: CallEndReason };
 export type VoiceModerationRights = { mute: boolean; deafen: boolean; move: boolean };
 
 type RelayModule = typeof import("./relay/session");
+
+type RtcModule = typeof import("./webrtc");
 
 export type SearchState = {
   open: boolean;
@@ -1079,6 +1036,8 @@ streamer.subscribe(() => syncSoundLoops(get(app)));
 
 let gateway: GatewayConnection | null = null;
 let voiceConnection: VoiceConnection | null = null;
+let rtc: RtcModule | null = null;
+let rtcLoading: Promise<RtcModule> | null = null;
 let priorityModule: Promise<typeof import("./voicePriority")> | null = null;
 
 function syncDucking(state: AppState): void {
@@ -1597,9 +1556,24 @@ function closeVoice(): void {
   stopSpeakingMonitor();
   stopQualityPolling();
   if (voiceConnection) {
-    leaveVoice(voiceConnection);
+    rtc?.leaveVoice(voiceConnection);
     voiceConnection = null;
   }
+}
+
+function loadRtc(): Promise<RtcModule> {
+  rtcLoading ??= import("./webrtc").then(
+    (module) => {
+      rtc = module;
+      module.saveVideoData(get(app).settings.ui.data_saver_mode === true);
+      return module;
+    },
+    (failure: unknown) => {
+      rtcLoading = null;
+      throw failure;
+    },
+  );
+  return rtcLoading;
 }
 
 function closeRelay(): void {
@@ -1649,8 +1623,8 @@ function resetVoice(): void {
   pendingSignals = null;
   closeVoice();
   closeRelay();
-  stopStream(screenCapture);
-  stopStream(cameraCapture);
+  rtc?.stopStream(screenCapture);
+  rtc?.stopStream(cameraCapture);
   releaseNativeShare();
   previewStop?.();
   previewStop = null;
@@ -2839,18 +2813,18 @@ export function previewSoundFx(event: SoundEvent): Promise<boolean> {
 function applyLocalAudio(): void {
   const state = get(app);
   const { voiceStates } = state;
-  if (voiceConnection === null) {
+  if (voiceConnection === null || rtc === null) {
     return;
   }
-  setMicrophoneEnabled(voiceConnection, transmitting(state));
-  setVoiceActivation(voiceConnection, activationOf(state));
+  rtc.setMicrophoneEnabled(voiceConnection, transmitting(state));
+  rtc.setVoiceActivation(voiceConnection, activationOf(state));
   const { voice } = state;
-  setPlaybackEnabled(voiceConnection, !voice.deafened && !voice.serverDeafened);
+  rtc.setPlaybackEnabled(voiceConnection, !voice.deafened && !voice.serverDeafened);
   if (voiceConnection.mode !== "p2p") {
     return;
   }
-  for (const userId of voicePeerIds(voiceConnection)) {
-    setPeerSilenced(voiceConnection, userId, voiceStates[userId]?.serverMuted === true);
+  for (const userId of rtc.voicePeerIds(voiceConnection)) {
+    rtc.setPeerSilenced(voiceConnection, userId, voiceStates[userId]?.serverMuted === true);
   }
 }
 
@@ -2907,7 +2881,8 @@ function reportOwnSpeech(speaking: boolean): void {
 function speechThreshold(): number {
   const state = get(app);
   const mode = voiceInput(state);
-  const wanted = voiceConnection !== null && mode.gate ? voiceSensitivity(voiceConnection) : mode.threshold;
+  const wanted =
+    voiceConnection !== null && rtc !== null && mode.gate ? rtc.voiceSensitivity(voiceConnection) : mode.threshold;
   return wanted / Math.max(gainOf(state.audio.inputVolume), 0.05);
 }
 
@@ -3032,9 +3007,9 @@ function adoptVolumes(remote: Record<Id, number> | undefined): void {
   }
   remember(VOLUMES_KEY, JSON.stringify(next));
   app.update((state) => ({ ...state, userVolumes: next }));
-  if (voiceConnection !== null) {
+  if (voiceConnection !== null && rtc !== null) {
     for (const userId of changedVolumeUsers(current, next)) {
-      setPeerVolume(voiceConnection, userId, (next[userId] ?? 100) / 100);
+      rtc.setPeerVolume(voiceConnection, userId, (next[userId] ?? 100) / 100);
     }
   }
 }
@@ -3451,7 +3426,7 @@ function applyVoiceState(payload: Record<string, unknown>): void {
       void endCamera(false);
     }
   }
-  if (voiceConnection === null || voiceTarget === null) {
+  if (voiceConnection === null || voiceTarget === null || rtc === null) {
     return;
   }
   const here = presence !== null && presence.channelId === voiceTarget.channelId;
@@ -3459,7 +3434,7 @@ function applyVoiceState(payload: Record<string, unknown>): void {
   if (userId !== user?.id) {
     if (here) {
       if (arrived || voiceConnection.mode === "sfu") {
-        addVoiceParticipant(voiceConnection, userId);
+        rtc.addVoiceParticipant(voiceConnection, userId);
       }
       applyLocalAudio();
       if (arrived) {
@@ -3468,7 +3443,7 @@ function applyVoiceState(payload: Record<string, unknown>): void {
         announceStream(previous, presence);
       }
     } else {
-      removeVoicePeer(voiceConnection, userId);
+      rtc.removeVoicePeer(voiceConnection, userId);
       if (previous?.channelId === voiceTarget.channelId) {
         playFx("peer_leave");
       }
@@ -3551,12 +3526,13 @@ function setTransport(epoch: number, report: TransportReport): void {
   }
   app.update((state) => ({ ...state, voice: { ...state.voice, ...report } }));
   const connection = voiceConnection;
-  if (connection === null) {
+  const media = rtc;
+  if (connection === null || media === null) {
     return;
   }
   const { watching } = get(app);
   const routed = watching.map((entry) => {
-    const stream = watchedStream(connection, entry.userId, entry.source);
+    const stream = media.watchedStream(connection, entry.userId, entry.source);
     return stream === entry.stream ? entry : { ...entry, stream };
   });
   if (routed.some((entry, index) => entry !== watching[index])) {
@@ -3569,7 +3545,7 @@ function recoverVoice(epoch: number, failure: unknown): void {
   if (epoch !== voiceEpoch || target === null) {
     return;
   }
-  if (voiceConnection !== null && fallBackToRelay(voiceConnection)) {
+  if (voiceConnection !== null && rtc !== null && rtc.fallBackToRelay(voiceConnection)) {
     voiceRecoveries = 0;
     return;
   }
@@ -3593,10 +3569,12 @@ function startQualityPolling(epoch: number): void {
   stopQualityPolling();
   qualityTimer = setInterval(() => {
     const connection = voiceConnection;
-    if (connection === null || epoch !== voiceEpoch) {
+    const media = rtc;
+    if (connection === null || media === null || epoch !== voiceEpoch) {
       return;
     }
-    void readQuality(connection)
+    void media
+      .readQuality(connection)
       .then((quality) => {
         if (epoch === voiceEpoch) {
           app.update((state) => ({ ...state, voice: { ...state.voice, quality } }));
@@ -3615,8 +3593,8 @@ function applyVoiceSignal(payload: Record<string, unknown>): void {
   }
   if (pendingSignals !== null) {
     pendingSignals.push([userId, signal]);
-  } else if (voiceConnection !== null) {
-    void handleVoiceSignal(voiceConnection, userId, signal);
+  } else if (voiceConnection !== null && rtc !== null) {
+    void rtc.handleVoiceSignal(voiceConnection, userId, signal);
   }
 }
 
@@ -3624,8 +3602,8 @@ function applyWhisper(payload: Record<string, unknown>): void {
   const before = get(app).whisper;
   const next = whisperAfter(before, payload, get(app).user?.id ?? null);
   app.update((state) => ({ ...state, whisper: next }));
-  if (voiceConnection !== null) {
-    setWhisperTargets(voiceConnection, next.targets);
+  if (voiceConnection !== null && rtc !== null) {
+    rtc.setWhisperTargets(voiceConnection, next.targets);
   }
   if (next.from.length > before.from.length) {
     playFx("whisper");
@@ -3640,8 +3618,8 @@ export async function setWhisper(targets: Id[]): Promise<void> {
   const confirmed = await sent;
   if (confirmed !== undefined && epoch === voiceEpoch) {
     app.update((state) => ({ ...state, whisper: { ...state.whisper, targets } }));
-    if (voiceConnection !== null) {
-      setWhisperTargets(voiceConnection, targets);
+    if (voiceConnection !== null && rtc !== null) {
+      rtc.setWhisperTargets(voiceConnection, targets);
     }
   }
   if (whisperWanted === targets) {
@@ -3858,8 +3836,13 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
   pendingSignals = previousTarget?.channelId === channelId ? (previousSignals ?? []) : [];
   rejoining = screenCapture !== null || cameraCapture !== null;
   const relayLoading = loadRelay();
+  let media: RtcModule;
   let server: api.VoiceServer;
   try {
+    media = await loadRtc();
+    if (epoch !== voiceEpoch) {
+      return;
+    }
     server = await api.joinVoice(guildId, channelId);
   } catch (failure) {
     if (epoch === voiceEpoch) {
@@ -3906,7 +3889,7 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
   const joiningMode = voiceInput(joiningState);
   let connection: VoiceConnection;
   try {
-    connection = await joinVoice({
+    connection = await media.joinVoice({
       mode: server.mode,
       selfId: user?.id ?? "0",
       token: server.token,
@@ -3951,7 +3934,7 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
     throw failure;
   }
   if (epoch !== voiceEpoch) {
-    leaveVoice(connection);
+    media.leaveVoice(connection);
     return;
   }
   voiceConnection = connection;
@@ -3962,7 +3945,7 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
   if (previousTarget?.channelId !== channelId && !restoring) {
     playFx("voice_join");
   }
-  const microphone = hasMicrophone(connection);
+  const microphone = media.hasMicrophone(connection);
   const muted = flags.muted || !microphone;
   const ownId = get(app).user?.id;
   const own = ownId === undefined ? undefined : get(app).voiceStates[ownId];
@@ -3992,29 +3975,29 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
     },
   }));
   void refreshStreamPermission();
-  speakingMonitor = watchSpeaking(connection.microphone, reportOwnSpeech, speechThreshold);
+  speakingMonitor = media.watchSpeaking(connection.microphone, reportOwnSpeech, speechThreshold);
   const queued = pendingSignals ?? [];
   pendingSignals = null;
   for (const [userId, signal] of queued) {
-    void handleVoiceSignal(connection, userId, signal);
+    void media.handleVoiceSignal(connection, userId, signal);
   }
   const { voiceStates, screenSharing } = get(app);
-  for (const userId of voicePeerIds(connection)) {
+  for (const userId of media.voicePeerIds(connection)) {
     if (voiceStates[userId]?.channelId !== server.channel_id) {
-      removeVoicePeer(connection, userId);
+      media.removeVoicePeer(connection, userId);
     }
   }
   if (connection.mode === "sfu") {
     for (const [userId, presence] of Object.entries(voiceStates)) {
       if (presence.channelId === server.channel_id && userId !== ownId) {
-        addVoiceParticipant(connection, userId);
+        media.addVoiceParticipant(connection, userId);
       }
     }
   } else {
-    const linked = new Set(voicePeerIds(connection));
+    const linked = new Set(media.voicePeerIds(connection));
     for (const [userId, presence] of Object.entries(voiceStates)) {
       if (presence.channelId === server.channel_id && userId !== ownId && !linked.has(userId)) {
-        addVoiceParticipant(connection, userId);
+        media.addVoiceParticipant(connection, userId);
       }
     }
   }
@@ -4024,13 +4007,13 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
   if (muted || flags.deafened || screenSharing || cameraOn) {
     syncVoiceFlags();
   }
-  await restoreVideo(connection, shareProfile);
+  await restoreVideo(media, connection, shareProfile);
 }
 
-async function restoreVideo(connection: VoiceConnection, profile: ShareProfile): Promise<void> {
+async function restoreVideo(media: RtcModule, connection: VoiceConnection, profile: ShareProfile): Promise<void> {
   const screenTrack = screenCapture?.getVideoTracks()[0] ?? null;
   const cameraTrack = cameraCapture?.getVideoTracks()[0] ?? null;
-  if (!supportsVideo(connection)) {
+  if (!media.supportsVideo(connection)) {
     rejoining = false;
     if (screenTrack !== null) {
       await endScreenShare(true);
@@ -4053,14 +4036,14 @@ async function restoreVideo(connection: VoiceConnection, profile: ShareProfile):
   }
   rejoining = false;
   if (screenCapture !== null && screenTrack !== null) {
-    await publishVideo(connection, "screen", screenTrack, profile);
+    await media.publishVideo(connection, "screen", screenTrack, profile);
     const sound = screenCapture.getAudioTracks()[0] ?? null;
     if (sound !== null) {
-      await publishScreenAudio(connection, sound).catch(() => false);
+      await media.publishScreenAudio(connection, sound).catch(() => false);
     }
   }
   if (cameraCapture !== null && cameraTrack !== null) {
-    await publishVideo(connection, "camera", cameraTrack, "720p30");
+    await media.publishVideo(connection, "camera", cameraTrack, "720p30");
   }
   const { watching, voiceStates } = get(app);
   if (watching.length === 0) {
@@ -4072,7 +4055,7 @@ async function restoreVideo(connection: VoiceConnection, profile: ShareProfile):
     if (presence === undefined || !broadcasts(presence, entry.source)) {
       continue;
     }
-    kept.push({ ...entry, stream: watchVideo(connection, entry.userId, entry.source, entry.quality) });
+    kept.push({ ...entry, stream: media.watchVideo(connection, entry.userId, entry.source, entry.quality) });
   }
   app.update((state) => ({ ...state, watching: kept }));
 }
@@ -8088,8 +8071,8 @@ export function setUserVolume(userId: Id, percent: number): void {
     remember(VOLUMES_KEY, JSON.stringify(userVolumes));
     return { ...state, userVolumes };
   });
-  if (voiceConnection !== null) {
-    setPeerVolume(voiceConnection, userId, bounded / 100);
+  if (voiceConnection !== null && rtc !== null) {
+    rtc.setPeerVolume(voiceConnection, userId, bounded / 100);
   }
   scheduleVolumeSync();
 }
@@ -8129,8 +8112,8 @@ function dropWatched(keys: string[]): void {
   const gone = get(app).watching.filter((entry) => keys.includes(streamKey(entry.userId, entry.source)));
   for (const entry of gone) {
     endHold(streamKey(entry.userId, entry.source));
-    if (voiceConnection !== null) {
-      unwatchVideo(voiceConnection, entry.userId, entry.source);
+    if (voiceConnection !== null && rtc !== null) {
+      rtc.unwatchVideo(voiceConnection, entry.userId, entry.source);
     }
   }
   app.update((state) => forgetWatched(state, state.watching.filter((entry) => gone.includes(entry))));
@@ -8140,7 +8123,9 @@ function resumeStream(entry: WatchedStream): void {
   const key = streamKey(entry.userId, entry.source);
   endHold(key);
   const stream =
-    voiceConnection === null ? null : watchVideo(voiceConnection, entry.userId, entry.source, entry.quality);
+    voiceConnection === null || rtc === null
+      ? null
+      : rtc.watchVideo(voiceConnection, entry.userId, entry.source, entry.quality);
   markHeld(key, false, stream);
 }
 
@@ -8247,16 +8232,17 @@ async function refreshStreamPermission(): Promise<void> {
 
 async function beginBroadcast(
   source: api.VideoSource,
-  capture: () => Promise<MediaStream>,
+  capture: (media: RtcModule) => Promise<MediaStream>,
   profile: ShareProfile,
 ): Promise<MediaStream | null> {
-  if (voiceConnection === null || !get(app).voice.connected) {
+  const media = rtc;
+  if (voiceConnection === null || media === null || !get(app).voice.connected) {
     app.update((state) => ({ ...state, error: "Rejoignez un salon vocal avant de diffuser" }));
     return null;
   }
   let stream: MediaStream;
   try {
-    stream = await capture();
+    stream = await capture(media);
   } catch (failure) {
     app.update((state) => ({ ...state, error: shareFailure(failure) }));
     return null;
@@ -8264,14 +8250,14 @@ async function beginBroadcast(
   try {
     await api.setVoiceStream(source === "screen" ? { self_stream: true } : { self_video: true });
   } catch (failure) {
-    stopStream(stream);
+    media.stopStream(stream);
     app.update((state) => ({ ...state, error: shareFailure(failure) }));
     return null;
   }
   const track = stream.getVideoTracks()[0] ?? null;
   const connection = voiceConnection;
   if (connection !== null && track !== null) {
-    await publishVideo(connection, source, track, profile).catch(() => false);
+    await media.publishVideo(connection, source, track, profile).catch(() => false);
   }
   return stream;
 }
@@ -8302,7 +8288,11 @@ export async function startScreenShare(profile: ShareProfile, options: ScreenSha
   if (options.audio !== undefined) {
     rememberShareChoice(profile, withAudio);
   }
-  const stream = await beginBroadcast("screen", () => captureScreen(profile, withAudio, options.fps), profile);
+  const stream = await beginBroadcast(
+    "screen",
+    (media) => media.captureScreen(profile, withAudio, options.fps),
+    profile,
+  );
   if (stream === null) {
     return false;
   }
@@ -8343,8 +8333,8 @@ export async function startNativeScreenShare(choice: ShareChoice, source: Source
 
 async function adoptScreenStream(stream: MediaStream): Promise<void> {
   const sound = stream.getAudioTracks()[0] ?? null;
-  if (sound !== null && voiceConnection !== null) {
-    await publishScreenAudio(voiceConnection, sound).catch(() => false);
+  if (sound !== null && voiceConnection !== null && rtc !== null) {
+    await rtc.publishScreenAudio(voiceConnection, sound).catch(() => false);
   }
   app.update((state) => ({
     ...state,
@@ -8364,7 +8354,7 @@ async function adoptScreenStream(stream: MediaStream): Promise<void> {
 }
 
 export function voiceStatsLinks(): RTCPeerConnection[] {
-  return voiceConnection === null ? [] : statsLinks(voiceConnection);
+  return voiceConnection === null || rtc === null ? [] : rtc.statsLinks(voiceConnection);
 }
 
 async function decorateCamera(raw: MediaStream): Promise<MediaStream> {
@@ -8393,11 +8383,11 @@ export async function endScreenShare(notify: boolean): Promise<void> {
     screenAudio: false,
     localVideo: { ...state.localVideo, screen: null },
   }));
-  if (voiceConnection !== null) {
-    await publishScreenAudio(voiceConnection, null).catch(() => false);
-    await publishVideo(voiceConnection, "screen", null, get(app).shareProfile).catch(() => false);
+  if (voiceConnection !== null && rtc !== null) {
+    await rtc.publishScreenAudio(voiceConnection, null).catch(() => false);
+    await rtc.publishVideo(voiceConnection, "screen", null, get(app).shareProfile).catch(() => false);
   }
-  stopStream(stream);
+  rtc?.stopStream(stream);
   if (share !== null) {
     await share.stop();
   }
@@ -8415,11 +8405,11 @@ export async function changeShareProfile(profile: ShareProfile): Promise<void> {
   if (nativeShare !== null) {
     const { resolution, fps } = pickerDefaults(profile);
     await nativeShare.retarget(assembleShareProfile(resolution, fps, get(app).screenAudio));
-  } else {
-    await track.applyConstraints(captureConstraints(profile)).catch(() => undefined);
+  } else if (rtc !== null) {
+    await track.applyConstraints(rtc.captureConstraints(profile)).catch(() => undefined);
   }
-  if (voiceConnection !== null) {
-    await publishVideo(voiceConnection, "screen", track, profile).catch(() => false);
+  if (voiceConnection !== null && rtc !== null) {
+    await rtc.publishVideo(voiceConnection, "screen", track, profile).catch(() => false);
   }
 }
 
@@ -8428,7 +8418,11 @@ export async function startCamera(): Promise<boolean> {
     return true;
   }
   const cameraId = get(app).audio.cameraId;
-  const stream = await beginBroadcast("camera", () => captureCamera(cameraId).then(decorateCamera), "720p30");
+  const stream = await beginBroadcast(
+    "camera",
+    (media) => media.captureCamera(cameraId).then(decorateCamera),
+    "720p30",
+  );
   if (stream === null) {
     return false;
   }
@@ -8453,10 +8447,10 @@ export async function endCamera(notify: boolean): Promise<void> {
     cameraOn: false,
     localVideo: { ...state.localVideo, camera: null },
   }));
-  if (voiceConnection !== null) {
-    await publishVideo(voiceConnection, "camera", null, "720p30").catch(() => false);
+  if (voiceConnection !== null && rtc !== null) {
+    await rtc.publishVideo(voiceConnection, "camera", null, "720p30").catch(() => false);
   }
-  stopStream(stream);
+  rtc?.stopStream(stream);
   if (notify && wasOn && get(app).voice.connected) {
     await api.setVoiceStream({ self_video: false }).catch(() => undefined);
   }
@@ -8464,7 +8458,8 @@ export async function endCamera(notify: boolean): Promise<void> {
 
 export function watchStream(userId: Id, source: api.VideoSource): boolean {
   const connection = voiceConnection;
-  if (connection === null) {
+  const media = rtc;
+  if (connection === null || media === null) {
     return false;
   }
   const current = get(app);
@@ -8479,7 +8474,7 @@ export function watchStream(userId: Id, source: api.VideoSource): boolean {
     stopWatching(dropped.userId, dropped.source);
   }
   const quality = existing?.quality ?? "auto";
-  const stream = watchVideo(connection, userId, source, quality);
+  const stream = media.watchVideo(connection, userId, source, quality);
   if (stream === null) {
     app.update((state) => ({
       ...state,
@@ -8501,8 +8496,8 @@ export function watchStream(userId: Id, source: api.VideoSource): boolean {
 
 export function stopWatching(userId: Id, source: api.VideoSource): void {
   endHold(streamKey(userId, source));
-  if (voiceConnection !== null) {
-    unwatchVideo(voiceConnection, userId, source);
+  if (voiceConnection !== null && rtc !== null) {
+    rtc.unwatchVideo(voiceConnection, userId, source);
   }
   app.update((state) =>
     forgetWatched(
@@ -8517,8 +8512,8 @@ export function setStreamQuality(
   source: api.VideoSource,
   quality: api.StreamQuality,
 ): void {
-  if (voiceConnection !== null) {
-    watchVideo(voiceConnection, userId, source, quality);
+  if (voiceConnection !== null && rtc !== null) {
+    rtc.watchVideo(voiceConnection, userId, source, quality);
   }
   app.update((state) => ({
     ...state,
@@ -8535,8 +8530,8 @@ export function setStreamVolumeOf(userId: Id, percent: number): void {
     remember(STREAM_VOLUMES_KEY, JSON.stringify(streamVolumes));
     return { ...state, streamVolumes };
   });
-  if (voiceConnection !== null) {
-    setStreamVolume(voiceConnection, userId, bounded / 100);
+  if (voiceConnection !== null && rtc !== null) {
+    rtc.setStreamVolume(voiceConnection, userId, bounded / 100);
   }
 }
 
@@ -8605,7 +8600,8 @@ export type SoundChoice = { builtin: string } | { sound: api.GuildSound };
 
 export async function playSound(choice: SoundChoice): Promise<boolean> {
   const connection = voiceConnection;
-  if (connection === null || !canPlaySounds(get(app))) {
+  const media = rtc;
+  if (connection === null || media === null || !canPlaySounds(get(app))) {
     app.update((state) => ({
       ...state,
       error: "Rejoignez un salon vocal, micro et son actifs, pour jouer un son",
@@ -8630,7 +8626,7 @@ export async function playSound(choice: SoundChoice): Promise<boolean> {
   }
   showBadge(event.user_id, event.name, event.emoji, event.duration_ms);
   const volume = ("sound" in choice ? choice.sound.volume : 1) * (get(app).audio.soundboardVolume / 100);
-  return playOutgoingSound(connection, buffer, volume, board.SOUND_MAX_SECONDS);
+  return media.playOutgoingSound(connection, buffer, volume, board.SOUND_MAX_SECONDS);
 }
 
 export async function addSound(
@@ -8678,7 +8674,7 @@ export function focusStream(userId: Id, source: api.VideoSource): void {
 }
 
 export async function streamStats(userId: Id, source: api.VideoSource): Promise<VideoStats | null> {
-  return voiceConnection === null ? null : readVideoStats(voiceConnection, userId, source);
+  return voiceConnection === null || rtc === null ? null : rtc.readVideoStats(voiceConnection, userId, source);
 }
 
 export function nativeCaptureStats(): Promise<NativeShareStats | null> {
@@ -8686,7 +8682,7 @@ export function nativeCaptureStats(): Promise<NativeShareStats | null> {
 }
 
 export async function broadcastStats(source: api.VideoSource): Promise<LayerStats[]> {
-  return voiceConnection === null ? [] : readPublishStats(voiceConnection, source);
+  return voiceConnection === null || rtc === null ? [] : rtc.readPublishStats(voiceConnection, source);
 }
 
 export async function connectVoice(): Promise<boolean> {
@@ -9244,30 +9240,28 @@ export function backupInstance(): Promise<Attempt<BackupReport>> {
 }
 
 export async function refreshAudioDevices(): Promise<AudioDevices> {
+  const media = await loadRtc();
   if (deviceWatch === null) {
-    deviceWatch = watchDevices(() => void refreshAudioDevices());
+    deviceWatch = media.watchDevices(() => void refreshAudioDevices());
   }
-  const devices = await listAudioDevices();
+  const devices = await media.listAudioDevices();
   app.update((state) => ({ ...state, audioDevices: devices }));
   return devices;
 }
 
-export function outputSelectable(): boolean {
-  return canChooseOutput();
-}
-
 async function reopenMicrophone(): Promise<void> {
   const connection = voiceConnection;
-  if (connection === null) {
+  const media = rtc;
+  if (connection === null || media === null) {
     return;
   }
   const state = get(app);
-  const stream = await replaceMicrophone(connection, state.audioInputId, voiceInput(state).processing);
+  const stream = await media.replaceMicrophone(connection, state.audioInputId, voiceInput(state).processing);
   if (stream === null || connection !== voiceConnection) {
     return;
   }
   stopSpeakingMonitor();
-  speakingMonitor = watchSpeaking(stream, reportOwnSpeech, speechThreshold);
+  speakingMonitor = media.watchSpeaking(stream, reportOwnSpeech, speechThreshold);
   app.update((current) => ({ ...current, voice: { ...current.voice, microphone: true } }));
   applyLocalAudio();
 }
@@ -9289,14 +9283,15 @@ export function setAudioPrefs(patch: AudioPrefsPatch): void {
   remember(AUDIO_PREFS_KEY, JSON.stringify(audio));
   app.update((state) => ({ ...state, audio }));
   const connection = voiceConnection;
-  if (connection === null) {
+  const media = rtc;
+  if (connection === null || media === null) {
     return;
   }
   if (audio.inputVolume !== before.audio.inputVolume) {
-    setInputGain(connection, gainOf(audio.inputVolume));
+    media.setInputGain(connection, gainOf(audio.inputVolume));
   }
   if (audio.outputVolume !== before.audio.outputVolume) {
-    setOutputGain(connection, gainOf(audio.outputVolume));
+    media.setOutputGain(connection, gainOf(audio.outputVolume));
   }
   const previous = voiceInput(before);
   const next = voiceInput(get(app));
@@ -9312,8 +9307,8 @@ export function setAudioPrefs(patch: AudioPrefsPatch): void {
 export async function chooseAudioOutput(deviceId: string | null): Promise<void> {
   remember(AUDIO_OUTPUT_KEY, deviceId);
   app.update((state) => ({ ...state, audioOutputId: deviceId }));
-  if (voiceConnection !== null) {
-    await setOutputDevice(voiceConnection, deviceId);
+  if (voiceConnection !== null && rtc !== null) {
+    await rtc.setOutputDevice(voiceConnection, deviceId);
   }
 }
 
@@ -9322,8 +9317,9 @@ export async function testMicrophone(
   loopback: boolean,
   quiet: boolean = false,
 ): Promise<MicrophoneTest | null> {
+  const media = await loadRtc();
   const state = get(app);
-  const test = await startMicrophoneTest({
+  const test = await media.startMicrophoneTest({
     deviceId: state.audioInputId,
     outputDeviceId: state.audioOutputId,
     loopback,
@@ -9341,4 +9337,4 @@ export async function testMicrophone(
   return test;
 }
 
-app.subscribe((state) => saveVideoData(state.settings.ui.data_saver_mode === true));
+app.subscribe((state) => rtc?.saveVideoData(state.settings.ui.data_saver_mode === true));

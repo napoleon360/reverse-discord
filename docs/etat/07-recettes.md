@@ -242,6 +242,16 @@ Webhooks, robots, commandes et interactions de J31 :
 - Côté interface, tout J31 se charge à la demande ; `botKit.ts` reste pur (types seulement) pour `node --test` ; une commande slash ne doit jamais partir en texte faute de module ou de liste chargés.
 - Paquet de démarrage : 492,74 kB après J31 (`VoiceParticipants` chargé quand un salon vocal a un occupant).
 
+Socle technique de J41 (pile WebRTC à la demande, CI) :
+
+- Aucun module du démarrage n’importe une valeur de `webrtc.ts` (les `import type` restent permis) : `store.ts` le charge par `loadRtc()` (promesse gardée, remise à nul sur échec pour qu’un nouvel essai refasse l’`import()`), attendue au début d’`enterVoice` avant `api.joinVoice`, dans le même `try`, puis l’époque est revérifiée. Hors ligne au premier vocal, l’échec remonte par `run()` (« Serveur injoignable… ») et rien ne reste en connexion.
+- Dans le store, un appel vers WebRTC sur une connexion ouverte passe par la variable `rtc` (toujours posée quand `voiceConnection` l’est) avec une garde `rtc !== null`, ou par `media`, le module rendu par `loadRtc()` ; un appel possible sans connexion (`refreshAudioDevices`, `testMicrophone`) attend `loadRtc()`. `saveVideoData` est appliqué au chargement du module puis par l’abonnement `rtc?.saveVideoData(…)`.
+- Ce qui sert au démarrage sans connexion vit hors de `webrtc.ts` : `SHARE_PROFILES` dans `shareProfile.ts`, l’orateur prioritaire (`canPrioritySpeak`, `togglePrioritySpeaking`) dans `prioritySpeaker.ts`, importé par `keybindRuntime.ts` que `voiceLive.ts` charge après `READY`. `voicePriority.ts` ne garde que l’atténuation (`refreshPeer`) et n’est chargé que pendant un vocal. Un composant chargé à la demande peut importer `webrtc.ts` directement (`AudioDevices` pour `canChooseOutput`).
+- Vérifier après tout changement de la voix : `vite build --sourcemap --outDir target/...`, aucune source `webrtc.ts`, `outgoing.ts`, `sdp.ts`, `videoSaver.ts` ni `voiceQuality.ts` dans la carte de `index-*.js`, et aucun morceau chargé avant le vocal qui importe `webrtc-*.js` (`grep -l webrtc- dist/assets/*.js`). Dans Chrome, aucune requête `webrtc-*.js` avant le premier vocal.
+- Un `{#await}` d’`App.svelte` qui peut s’ouvrir hors ligne prend un `{:catch}` (celui du dock vocal en avait besoin : préchargement du CSS de `VoiceDock` refusé hors ligne).
+- CI : le job `rust` commence par libérer le disque du runner (`/usr/share/dotnet`, `/usr/local/lib/android`, `/opt/ghc`, `/usr/local/.ghcup`, `/opt/hostedtoolcache/CodeQL`, `/usr/share/swift`, `/usr/local/share/boost`, images Docker), entre deux `df -h /` ; ne jamais y retirer Rust, Cargo, Node, Chrome, les outils C ni tout `/opt/hostedtoolcache`.
+- Paquet de démarrage : 454,68 kB après J41 (493,85 avant), 45 kB de marge sous 500 kB. Prochain levier repéré si besoin : environ 23 kB de fonctions de `store.ts` exportées mais appelées seulement par des vues chargées à la demande (conversations privées, réglages du serveur, sécurité, Panneau Admin).
+
 Menus, sourdines et boîte de réception (J40) :
 
 - Un menu contextuel se construit dans `menus.ts` (chargé à la demande) ; toute sourdine passe par `muteBranch(scope, id, libellé, sujet)`, qui ajoute l’heure de fin et « Réactiver le son » ; une confirmation est un toast de 2,5 s, montré seulement quand l’action a réellement abouti.

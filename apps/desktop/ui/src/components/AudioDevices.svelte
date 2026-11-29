@@ -6,10 +6,10 @@
     app,
     chooseAudioInput,
     chooseAudioOutput,
-    outputSelectable,
     refreshAudioDevices,
     setAudioPrefs,
   } from "../lib/store";
+  import { canChooseOutput } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
 
@@ -28,7 +28,7 @@
   const showInput = $derived(variant !== "output");
   const showOutput = $derived(variant !== "input");
   const profile = $derived(chosenProfile($app.audio, $app.settings.ui));
-  const canRoute = outputSelectable();
+  const canRoute = canChooseOutput();
 
   function pickInput(value: string): void {
     void chooseAudioInput(value === "" ? null : value);

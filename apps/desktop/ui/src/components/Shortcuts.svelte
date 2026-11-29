@@ -109,7 +109,7 @@
     }
     if ($app.voice.connected && matchesCombo(event, binds["toggle-priority"])) {
       event.preventDefault();
-      void import("../lib/voicePriority").then((loaded) => loaded.togglePrioritySpeaking());
+      void import("../lib/prioritySpeaker").then((loaded) => loaded.togglePrioritySpeaking());
       return;
     }
     if ($app.voice.connected && matchesCombo(event, binds["save-replay"])) {

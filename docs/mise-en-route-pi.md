@@ -103,13 +103,26 @@ Attendu :
 
 ## 8. Premier administrateur
 
-Ouvrez `https://pi.<votre-tailnet>.ts.net` depuis une machine du tailnet, inscrivez-vous, puis sur le Pi :
+Depuis J34, seul l’hôte nomme un administrateur : le premier compte inscrit n’a aucun droit particulier.
 
-```bash
-sudo bash -c 'set -a; . /etc/rcord/rcord.env; set +a; runuser -u rcord -- /opt/rcord/rcord-cli admin promote <votre nom>'
-```
+1. Ouvrez `https://pi.<votre-tailnet>.ts.net` depuis une machine du tailnet et inscrivez-vous.
+2. Activez la double authentification dans Paramètres → Mon compte. Elle est obligatoire : sans elle, le Panneau Admin reste fermé même après la promotion (403 `40057`).
+3. Sur le Pi, promouvez le compte :
 
-Rechargez la page : le bouton « Administration » apparaît dans le panneau du compte. Dans « Administration », passez les inscriptions en mode « sur invitation » si l’instance ne doit pas être ouverte à tout le tailnet.
+   ```bash
+   sudo bash -c 'set -a; . /etc/rcord/rcord.env; set +a; runuser -u rcord -- /opt/rcord/rcord-cli admin promote <votre nom> --yes'
+   ```
+
+   La commande ouvre directement la base (le serveur peut tourner) et affiche `<identifiant> admin`. Sans `--yes`, elle demande de retaper le nom dans un terminal interactif.
+4. Recopiez l’identifiant numérique affiché dans `RCORD_ADMIN_ALLOWLIST` (`sudo nano /etc/rcord/rcord.env`, par exemple `RCORD_ADMIN_ALLOWLIST=123456789012345678`, plusieurs identifiants séparés par des virgules), puis redémarrez le serveur :
+
+   ```bash
+   sudo systemctl restart rcord-server
+   ```
+
+   Une fois la liste posée, un compte marqué administrateur en base mais absent de la liste reçoit 403 `40059` sur `/admin/…`.
+
+Rechargez la page : le bouton « Administration » apparaît dans le panneau du compte. Les actions destructrices du Panneau Admin redemandent le mot de passe ou un code de double authentification (mode sudo, valable 10 minutes). Dans « Administration », passez les inscriptions en mode « sur invitation » si l’instance ne doit pas être ouverte à tout le tailnet.
 
 ## 9. Réinstaller l’application de bureau sur chaque PC
 

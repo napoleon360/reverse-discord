@@ -491,7 +491,7 @@
     {#await loadDock() then loaded}
       {@const VoiceDock = loaded.default}
       <VoiceDock roster={!voiceListed} onvoicesettings={() => openAccount("voice")} />
-    {/await}
+    {:catch}{/await}
   {/if}
   <UserBar onaccount={() => openAccount("account")} onvoicesettings={() => openAccount("voice")} />
 {/snippet}

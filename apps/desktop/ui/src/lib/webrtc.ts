@@ -29,8 +29,6 @@ export type TransportReport = {
 
 export type ShareProfile = "720p30" | "1080p30" | "720p60" | "1080p60" | "1440p60";
 
-export const SHARE_PROFILES: readonly ShareProfile[] = ["720p30", "1080p30", "720p60", "1080p60", "1440p60"];
-
 export type ProbeToken = { token: string };
 
 export type VoiceActivation = { enabled: boolean; threshold: number; automatic: boolean };

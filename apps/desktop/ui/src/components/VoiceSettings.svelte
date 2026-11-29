@@ -33,7 +33,8 @@
     updateSettings,
     voiceInput,
   } from "../lib/store";
-  import { SHARE_PROFILES, captureCamera, listCameras, profileFrameRate, stopStream } from "../lib/webrtc";
+  import { SHARE_PROFILES } from "../lib/shareProfile";
+  import { captureCamera, listCameras, profileFrameRate, stopStream } from "../lib/webrtc";
   import type { AudioDevice, MicrophoneTest, ShareProfile } from "../lib/webrtc";
   import AudioDevices from "./AudioDevices.svelte";
   import Icon from "./Icon.svelte";
