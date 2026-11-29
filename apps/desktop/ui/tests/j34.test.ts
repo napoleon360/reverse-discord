@@ -63,7 +63,7 @@ test("discover queries keep only a known category and a bounded search", () => {
   assert.equal(new URLSearchParams(discoverQuery("home", "x".repeat(300)).slice(1)).get("q")?.length, 100);
   assert.deepEqual(
     DISCOVER_TABS.map((tab) => tab.label),
-    ["Accueil", "Gaming", "Musique", "Divertissement", "Science et technologie", "Éducation"],
+    ["Accueil", "Gaming", "Musique", "Divertissement", "Science et technologie", "Éducation", "Pôles étudiants"],
   );
   for (const tab of DISCOVER_TABS) {
     assert.ok(tab.icon in ICONS, tab.icon);

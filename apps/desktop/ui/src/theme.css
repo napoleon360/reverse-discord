@@ -37,6 +37,30 @@
   --rcord-stage-scrim: rgba(11, 13, 18, 0.72);
   --rcord-stage-bar-gradient: linear-gradient(to top, rgba(11, 13, 18, 0.94) 0%, rgba(11, 13, 18, 0.6) 55%, rgba(11, 13, 18, 0) 100%);
   --rcord-stage-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --rcord-stage-pill: rgba(17, 19, 24, 0.88);
+  --rcord-stage-pill-border: rgba(255, 255, 255, 0.12);
+  --rcord-stage-live: #d22d3d;
+  --rcord-stage-live-text: #ffffff;
+  --rcord-stage-leave: #c93535;
+  --rcord-stage-leave-hover: #a82a2a;
+  --rcord-stage-leave-text: #ffffff;
+  --rcord-stage-speaking: #23a55a;
+  --rcord-stage-top-gradient: linear-gradient(to bottom, rgba(11, 13, 18, 0.88) 0%, rgba(11, 13, 18, 0.5) 60%, rgba(11, 13, 18, 0) 100%);
+  --rcord-discover-hero-start: #3b45c4;
+  --rcord-discover-hero-end: #6d2fc0;
+  --rcord-discover-hero-glow: rgba(255, 255, 255, 0.08);
+  --rcord-discover-hero-text: #ffffff;
+  --rcord-discover-hero-muted: #e4e2ff;
+  --rcord-discover-verified: #2b5fd9;
+  --rcord-discover-verified-text: #ffffff;
+  --rcord-discover-online: #23a55a;
+  --rcord-discover-offline: #80848e;
+  --rcord-discover-tone-0: linear-gradient(135deg, #4f5bd5 0%, #7b3fe4 100%);
+  --rcord-discover-tone-1: linear-gradient(135deg, #2b7fd9 0%, #3b45c4 100%);
+  --rcord-discover-tone-2: linear-gradient(135deg, #7b3fe4 0%, #c0399a 100%);
+  --rcord-discover-tone-3: linear-gradient(135deg, #1f9d8b 0%, #2b5fd9 100%);
+  --rcord-discover-tone-4: linear-gradient(135deg, #d9622b 0%, #c0399a 100%);
+  --rcord-discover-tone-5: linear-gradient(135deg, #3b45c4 0%, #1f9d8b 100%);
 }
 
 :where(:root) {

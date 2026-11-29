@@ -24,6 +24,7 @@
   let listed = $state(false);
   let category = $state<DiscoverCategory | "">("");
   let description = $state("");
+  let verified = $state(false);
   let loaded = $state(false);
   let busy = $state(false);
   let message = $state<{ text: string; error: boolean } | null>(null);
@@ -34,6 +35,7 @@
       listed = current.is_discoverable;
       category = current.category ?? "";
       description = current.description;
+      verified = current.verified === true;
     } catch (failure) {
       message = { text: failureText(failure), error: true };
     } finally {
@@ -102,6 +104,11 @@
       ></textarea>
     </label>
     <p class="ui-hint">{description.length} / {DISCOVER_DESCRIPTION_MAX}</p>
+    {#if verified}
+      <p class="ui-alert success" role="status" data-testid="guild-discovery-verified">
+        Serveur vérifié par l'administration de l'instance : il porte le badge de vérification dans Découvrir.
+      </p>
+    {/if}
     {#if message}
       <p class="ui-alert {message.error ? 'danger' : 'success'}" role={message.error ? "alert" : "status"}>{message.text}</p>
     {/if}

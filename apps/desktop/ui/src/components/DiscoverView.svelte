@@ -1,25 +1,59 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import type { Id } from "../lib/api";
-  import { DISCOVER_QUERY_MAX, DISCOVER_TABS, categoryLabel, countLabel, onlineLabel } from "../lib/discover";
-  import type { DiscoverTab, DiscoverableGuild } from "../lib/discover";
-  import { joinDiscoverable, listDiscoverable } from "../lib/discoverApi";
+  import {
+    APP_DISCOVER_TABS,
+    DISCOVER_HERO,
+    DISCOVER_QUERY_MAX,
+    DISCOVER_SECTIONS,
+    DISCOVER_TABS,
+    appCategoryLabel,
+    bannerTone,
+    categoryLabel,
+    countLabel,
+    filterApps,
+    filterGuilds,
+    onlineLabel,
+  } from "../lib/discover";
+  import type { AppDiscoverTab, DiscoverTab, DiscoverableApp, DiscoverableGuild } from "../lib/discover";
+  import { joinDiscoverable, listDiscoverable, listDiscoverableApps } from "../lib/discoverApi";
+  import { discoverSection } from "../lib/discoverSection";
   import { avatarSource, initials } from "../lib/format";
   import { adoptGuild, failureText, selectGuild } from "../lib/store";
   import Icon from "./Icon.svelte";
 
-  const SEARCH_DELAY_MS = 250;
+  type Details = { kind: "server"; guild: DiscoverableGuild } | { kind: "app"; app: DiscoverableApp };
 
-  let tab = $state<DiscoverTab>("home");
+  const SEARCH_DELAY_MS = 220;
+  const SKELETONS = [0, 1, 2, 3, 4, 5, 6, 7];
+
+  let serverTab = $state<DiscoverTab>("home");
+  let appTab = $state<AppDiscoverTab>("now");
   let search = $state("");
   let guilds = $state<DiscoverableGuild[]>([]);
+  let apps = $state<DiscoverableApp[]>([]);
   let loading = $state(true);
   let error = $state<string | null>(null);
   let joining = $state<Id | null>(null);
+  let details = $state<Details | null>(null);
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   let generation = 0;
 
-  const heading = $derived(tab === "home" ? "Communautés en vedette" : categoryLabel(tab));
+  const section = $derived($discoverSection);
+  const hero = $derived(DISCOVER_HERO[section]);
+  const shownGuilds = $derived(filterGuilds(guilds, serverTab, search));
+  const shownApps = $derived(filterApps(apps, appTab, search));
+  const shownCount = $derived(section === "servers" ? shownGuilds.length : shownApps.length);
+  const heading = $derived(
+    section === "servers"
+      ? serverTab === "home"
+        ? "Serveurs en vedette"
+        : categoryLabel(serverTab)
+      : appTab === "now"
+        ? "Populaires en ce moment"
+        : appCategoryLabel(appTab),
+  );
+  const searched = $derived(search.trim() !== "");
 
   async function load(): Promise<void> {
     generation += 1;
@@ -27,14 +61,20 @@
     loading = true;
     error = null;
     try {
-      const listed = await listDiscoverable(tab, search);
-      if (current === generation) {
-        guilds = listed;
+      if (section === "servers") {
+        const listed = await listDiscoverable(serverTab, search);
+        if (current === generation) {
+          guilds = listed;
+        }
+      } else {
+        const listed = await listDiscoverableApps(appTab, search);
+        if (current === generation) {
+          apps = listed;
+        }
       }
     } catch (failure) {
       if (current === generation) {
         error = failureText(failure);
-        guilds = [];
       }
     } finally {
       if (current === generation) {
@@ -43,9 +83,30 @@
     }
   }
 
-  function choose(next: DiscoverTab): void {
-    if (tab !== next) {
-      tab = next;
+  $effect(() => {
+    const current = $discoverSection;
+    untrack(() => {
+      details = null;
+      search = "";
+      if (current === "servers") {
+        guilds = [];
+      } else {
+        apps = [];
+      }
+      void load();
+    });
+  });
+
+  function chooseServerTab(next: DiscoverTab): void {
+    if (serverTab !== next) {
+      serverTab = next;
+      void load();
+    }
+  }
+
+  function chooseAppTab(next: AppDiscoverTab): void {
+    if (appTab !== next) {
+      appTab = next;
       void load();
     }
   }
@@ -54,7 +115,15 @@
     if (searchTimer !== null) {
       clearTimeout(searchTimer);
     }
-    searchTimer = setTimeout(() => void load(), SEARCH_DELAY_MS);
+    searchTimer = setTimeout(() => {
+      searchTimer = null;
+      void load();
+    }, SEARCH_DELAY_MS);
+  }
+
+  function clearSearch(): void {
+    search = "";
+    typed();
   }
 
   async function join(guild: DiscoverableGuild): Promise<void> {
@@ -68,7 +137,9 @@
       const accepted = await joinDiscoverable(guild.id);
       adoptGuild(accepted.guild);
       guilds = guilds.map((entry) =>
-        entry.id === guild.id ? { ...entry, joined: true, member_count: entry.member_count + (accepted.joined ? 1 : 0) } : entry,
+        entry.id === guild.id
+          ? { ...entry, joined: true, member_count: entry.member_count + (accepted.joined ? 1 : 0) }
+          : entry,
       );
       await selectGuild(accepted.guild_id);
     } catch (failure) {
@@ -78,9 +149,19 @@
     }
   }
 
-  onMount(() => {
-    void load();
-  });
+  function verifiedGuild(id: Id, verified: boolean): void {
+    guilds = guilds.map((entry) => (entry.id === id ? { ...entry, verified } : entry));
+  }
+
+  function verifiedApp(id: Id, verified: boolean): void {
+    apps = apps.map((entry) => (entry.id === id ? { ...entry, verified } : entry));
+  }
+
+  function installedApp(id: Id, stillInstallable: boolean): void {
+    apps = apps.map((entry) =>
+      entry.id === id ? { ...entry, guild_count: entry.guild_count + 1, can_install: stillInstallable } : entry,
+    );
+  }
 
   onDestroy(() => {
     if (searchTimer !== null) {
@@ -89,18 +170,167 @@
   });
 </script>
 
-<section class="discover" aria-labelledby="discover-title" data-testid="discover-view">
-  <header class="hero">
-    <div class="hero-text">
-      <h2 id="discover-title">Trouve ta communauté sur rcord</h2>
-      <p>Des jeux à la musique en passant par les études, il y a une place pour toi.</p>
+{#snippet verifiedBadge(kind: string)}
+  <span class="verified" title={`${kind} vérifié par l'administration de l'instance`} data-testid="discover-verified">
+    <Icon name="verified" size={16} />
+    <span class="sr-only">Vérifié</span>
+  </span>
+{/snippet}
+
+{#snippet banner(id: Id, image: string | null)}
+  <div
+    class={`banner tone-${bannerTone(id)}`}
+    style:background-image={image === null ? undefined : `url("${image}")`}
+    aria-hidden="true"
+  ></div>
+{/snippet}
+
+{#snippet emblem(name: string, image: string | null)}
+  <span class="emblem" data-initials={initials(name)} aria-hidden="true">
+    {#if image}
+      <img src={image} alt="" loading="lazy" />
+    {/if}
+  </span>
+{/snippet}
+
+{#snippet serverCard(guild: DiscoverableGuild)}
+  {@const icon = avatarSource(guild.icon_url)}
+  <li class="card" data-testid="discover-card" data-guild-id={guild.id} data-category={guild.category ?? ""}>
+    <button
+      type="button"
+      class="card-hit"
+      aria-label={`Aperçu du serveur ${guild.name}`}
+      data-testid="discover-card-open"
+      onclick={() => (details = { kind: "server", guild })}
+    ></button>
+    {@render banner(guild.id, avatarSource(guild.banner_url))}
+    {@render emblem(guild.name, icon)}
+    <div class="card-body">
+      <h4>
+        <span class="name">{guild.name}</span>
+        {#if guild.verified}
+          {@render verifiedBadge("Serveur")}
+        {/if}
+      </h4>
+      <p class="description">{guild.description || "Aucune description pour l'instant."}</p>
+      <footer class="card-foot">
+        <span class="stats">
+          <span class="stat" data-testid="discover-online"><span class="dot online" aria-hidden="true"></span>{onlineLabel(guild.online_count)}</span>
+          <span class="stat" data-testid="discover-members"><span class="dot" aria-hidden="true"></span>{countLabel(guild.member_count, "membre")}</span>
+        </span>
+        <button
+          type="button"
+          class={`card-action ${guild.joined ? "button-secondary" : "button-primary"}`}
+          disabled={joining !== null}
+          data-testid="discover-join"
+          onclick={() => void join(guild)}
+        >
+          {guild.joined ? "Ouvrir" : joining === guild.id ? "Connexion…" : "Rejoindre"}
+        </button>
+      </footer>
     </div>
-    <form class="search" role="search" onsubmit={(event) => { event.preventDefault(); void load(); }}>
-      <Icon name="search" size={18} />
+  </li>
+{/snippet}
+
+{#snippet appCard(entry: DiscoverableApp)}
+  <li class="card" data-testid="discover-app-card" data-app-id={entry.id} data-category={entry.category ?? ""}>
+    <button
+      type="button"
+      class="card-hit"
+      aria-label={`Détails de l'application ${entry.name}`}
+      data-testid="discover-app-open"
+      onclick={() => (details = { kind: "app", app: entry })}
+    ></button>
+    {@render banner(entry.id, avatarSource(entry.banner_url))}
+    {@render emblem(entry.name, avatarSource(entry.icon_url))}
+    <div class="card-body">
+      <h4>
+        <span class="name">{entry.name}</span>
+        {#if entry.verified}
+          {@render verifiedBadge("Application")}
+        {/if}
+      </h4>
+      <p class="description">{entry.description || "Aucune description pour l'instant."}</p>
+      <footer class="card-foot">
+        <ul class="tags" aria-label="Catégories">
+          <li class="tag primary">{appCategoryLabel(entry.category)}</li>
+          {#each entry.tags as tag (tag)}
+            <li class="tag">{tag}</li>
+          {/each}
+        </ul>
+        <button
+          type="button"
+          class={`card-action ${entry.can_install ? "button-primary" : "button-secondary"}`}
+          data-testid={entry.can_install ? "discover-app-add" : "discover-app-details"}
+          onclick={() => (details = { kind: "app", app: entry })}
+        >
+          {entry.can_install ? "Ajouter" : "Détails"}
+        </button>
+      </footer>
+    </div>
+  </li>
+{/snippet}
+
+<section class="discover" aria-labelledby="discover-hero-title" data-testid="discover-view" data-section={section}>
+  <header class="topbar">
+    <div class="mobile-sections" role="group" aria-label="Section de Découvrir">
+      {#each DISCOVER_SECTIONS as entry (entry.id)}
+        <button
+          type="button"
+          class="tab"
+          class:active={section === entry.id}
+          aria-pressed={section === entry.id}
+          onclick={() => discoverSection.set(entry.id)}
+        >
+          <Icon name={entry.icon} size={16} />
+          {entry.label}
+        </button>
+      {/each}
+    </div>
+    <nav class="tabs" aria-label="Catégories" data-testid="discover-tabs">
+      {#if section === "servers"}
+        {#each DISCOVER_TABS as entry (entry.id)}
+          <button
+            type="button"
+            class="tab"
+            class:active={serverTab === entry.id}
+            aria-pressed={serverTab === entry.id}
+            data-testid={`discover-tab-${entry.id}`}
+            onclick={() => chooseServerTab(entry.id)}
+          >
+            <Icon name={entry.icon} size={16} />
+            {entry.label}
+          </button>
+        {/each}
+      {:else}
+        {#each APP_DISCOVER_TABS as entry (entry.id)}
+          <button
+            type="button"
+            class="tab"
+            class:active={appTab === entry.id}
+            aria-pressed={appTab === entry.id}
+            data-testid={`discover-app-tab-${entry.id}`}
+            onclick={() => chooseAppTab(entry.id)}
+          >
+            <Icon name={entry.icon} size={16} />
+            {entry.label}
+          </button>
+        {/each}
+      {/if}
+    </nav>
+    <form
+      class="search"
+      role="search"
+      onsubmit={(event) => {
+        event.preventDefault();
+        void load();
+      }}
+    >
+      <Icon name="search" size={16} />
       <input
         type="search"
-        placeholder="Explorer les communautés"
-        aria-label="Rechercher une communauté"
+        placeholder="Rechercher"
+        aria-label={hero.search}
         maxlength={DISCOVER_QUERY_MAX}
         bind:value={search}
         oninput={typed}
@@ -109,71 +339,92 @@
     </form>
   </header>
 
-  <nav class="tabs" aria-label="Catégories">
-    {#each DISCOVER_TABS as entry (entry.id)}
-      <button
-        type="button"
-        class="tab"
-        class:active={tab === entry.id}
-        aria-pressed={tab === entry.id}
-        data-testid={`discover-tab-${entry.id}`}
-        onclick={() => choose(entry.id)}
-      >
-        <Icon name={entry.icon} size={16} />
-        {entry.label}
-      </button>
-    {/each}
-  </nav>
+  <div class="scroller">
+    <div class="hero" data-testid="discover-hero">
+      <span class="glow one" aria-hidden="true"></span>
+      <span class="glow two" aria-hidden="true"></span>
+      <h2 id="discover-hero-title">{hero.title}</h2>
+      <p>{hero.subtitle}</p>
+    </div>
 
-  <div class="results">
-    <h3>{heading}</h3>
-    {#if error}
-      <p class="ui-alert danger" role="alert" data-testid="discover-error">{error}</p>
-    {/if}
-    {#if loading && guilds.length === 0}
-      <p class="ui-hint" role="status">Chargement des communautés…</p>
-    {:else if guilds.length === 0}
-      <div class="empty" data-testid="discover-empty">
-        <Icon name="compass" size={36} />
-        <p>Aucun serveur public ne correspond pour l'instant.</p>
-        <p class="ui-hint">Les propriétaires choisissent de rendre leur serveur visible dans les paramètres du serveur.</p>
+    <div class="results" aria-busy={loading}>
+      <div class="results-head">
+        <h3>{heading}</h3>
+        {#if !loading && shownCount > 0}
+          <span class="results-count" data-testid="discover-count">{shownCount} résultat{shownCount > 1 ? "s" : ""}</span>
+        {/if}
       </div>
-    {:else}
-      <ul class="grid" data-testid="discover-grid">
-        {#each guilds as guild (guild.id)}
-          {@const banner = avatarSource(guild.banner_url)}
-          {@const icon = avatarSource(guild.icon_url)}
-          <li class="card" data-testid="discover-card">
-            <div class="banner" style:background-image={banner === null ? undefined : `url("${banner}")`}></div>
-            <span class="icon" data-initials={initials(guild.name)}>
-              {#if icon}
-                <img src={icon} alt="" loading="lazy" />
-              {/if}
-            </span>
-            <div class="card-body">
-              <h4>{guild.name}</h4>
-              <span class="category">{categoryLabel(guild.category)}</span>
-              <p class="description">{guild.description || "Aucune description."}</p>
-              <p class="counts">
-                <span class="dot online" aria-hidden="true"></span>{onlineLabel(guild.online_count)}
-                <span class="dot" aria-hidden="true"></span>{countLabel(guild.member_count, "membre")}
-              </p>
-              <button
-                type="button"
-                class={guild.joined ? "button-secondary" : "button-primary"}
-                disabled={joining !== null}
-                data-testid="discover-join"
-                onclick={() => void join(guild)}
-              >
-                {guild.joined ? "Ouvrir" : joining === guild.id ? "Connexion…" : "Rejoindre"}
-              </button>
-            </div>
-          </li>
-        {/each}
-      </ul>
-    {/if}
+      {#if error}
+        <div class="ui-alert danger failure" role="alert" data-testid="discover-error">
+          <span>{error}</span>
+          <button type="button" class="button-secondary ui-compact" onclick={() => void load()}>Réessayer</button>
+        </div>
+      {/if}
+      {#if loading && shownCount === 0}
+        <ul class="grid" aria-hidden="true">
+          {#each SKELETONS as index (index)}
+            <li class="card skeleton">
+              <div class="banner"></div>
+              <div class="card-body">
+                <span class="line wide"></span>
+                <span class="line"></span>
+                <span class="line short"></span>
+              </div>
+            </li>
+          {/each}
+        </ul>
+        <p class="sr-only" role="status">Chargement…</p>
+      {:else if shownCount === 0}
+        <div class="empty" data-testid="discover-empty" role="status">
+          <span class="empty-glyph" aria-hidden="true"><Icon name={searched ? "search" : "compass"} size={32} /></span>
+          {#if searched}
+            <p class="empty-title">Aucun résultat pour « {search.trim()} »</p>
+            <p class="ui-hint">Vérifie l'orthographe ou essaie un autre mot-clé.</p>
+            <button type="button" class="button-secondary" data-testid="discover-clear" onclick={clearSearch}>
+              Effacer la recherche
+            </button>
+          {:else if section === "servers"}
+            <p class="empty-title">Aucun serveur public dans cette catégorie pour l'instant.</p>
+            <p class="ui-hint">Les propriétaires rendent leur serveur visible depuis les paramètres du serveur.</p>
+          {:else}
+            <p class="empty-title">Aucune application publique dans cette catégorie pour l'instant.</p>
+            <p class="ui-hint">Les développeurs rendent leur application visible depuis le portail développeur.</p>
+          {/if}
+        </div>
+      {:else if section === "servers"}
+        <ul class="grid" data-testid="discover-grid">
+          {#each shownGuilds as guild (guild.id)}
+            {@render serverCard(guild)}
+          {/each}
+        </ul>
+      {:else}
+        <ul class="grid" data-testid="discover-app-grid">
+          {#each shownApps as entry (entry.id)}
+            {@render appCard(entry)}
+          {/each}
+        </ul>
+      {/if}
+    </div>
   </div>
 </section>
+
+{#if details !== null}
+  {#await import("./DiscoverDetails.svelte") then loaded}
+    {#if details !== null}
+      <loaded.default
+        target={details}
+        joining={details.kind === "server" && joining === details.guild.id}
+        onclose={() => (details = null)}
+        onjoin={(guild) => void join(guild)}
+        onverifiedguild={verifiedGuild}
+        onverifiedapp={verifiedApp}
+        oninstalled={installedApp}
+      />
+    {/if}
+  {:catch}
+    <p class="ui-alert danger floating" role="alert">Les détails n'ont pas pu être chargés.</p>
+  {/await}
+{/if}
 
 <style>
   .discover {
@@ -182,150 +433,291 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    overflow-y: auto;
-    background-color: var(--surface-base, var(--rcord-bg-primary));
+    background-color: var(--rcord-bg-primary);
   }
-  .hero {
+  .topbar {
     display: flex;
     flex: none;
-    flex-direction: column;
     align-items: center;
-    justify-content: center;
-    gap: 18px;
-    min-height: 220px;
-    margin: 16px;
-    padding: 32px 24px;
-    border-radius: var(--radius-xl);
-    background:
-      radial-gradient(circle at 20% 20%, color-mix(in srgb, var(--brand) 55%, transparent), transparent 60%),
-      radial-gradient(circle at 80% 80%, color-mix(in srgb, #eb459e 40%, transparent), transparent 55%),
-      var(--brand-gradient, var(--accent));
-    color: #fff;
-    text-align: center;
+    gap: 12px;
+    min-height: var(--rcord-header-height);
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--rcord-border-subtle);
+    background-color: var(--rcord-bg-primary);
   }
-  .hero h2 {
-    margin: 0;
-    font-size: 1.75rem;
-    font-weight: 800;
+  .mobile-sections {
+    display: none;
   }
-  .hero p {
-    margin: 6px 0 0;
-    font-size: 1rem;
-    opacity: 0.9;
+  .tabs {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tab {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    min-height: 2rem;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--rcord-radius-md);
+    background-color: transparent;
+    color: var(--rcord-text-muted);
+    font: inherit;
+    font-size: var(--rcord-font-size-base);
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color var(--rcord-transition),
+      color var(--rcord-transition);
+  }
+  .tab:hover {
+    background-color: var(--rcord-bg-hover);
+    color: var(--rcord-text-strong);
+  }
+  .tab.active {
+    background-color: var(--rcord-bg-selected-strong);
+    color: var(--rcord-text-strong);
   }
   .search {
     display: flex;
+    flex: none;
     align-items: center;
-    gap: 8px;
-    width: min(560px, 100%);
-    padding: 0 14px;
-    border-radius: var(--radius-lg);
-    background-color: color-mix(in srgb, #fff 94%, transparent);
-    color: #4e5058;
+    gap: 6px;
+    box-sizing: border-box;
+    width: 15rem;
+    height: 2.125rem;
+    margin-left: auto;
+    padding: 0 10px;
+    border: 1px solid var(--rcord-border-muted);
+    border-radius: var(--rcord-radius-md);
+    background-color: var(--rcord-surface-inset);
+    color: var(--rcord-text-muted);
+    transition:
+      border-color var(--rcord-transition),
+      box-shadow var(--rcord-transition);
+  }
+  .search:focus-within {
+    border-color: var(--rcord-brand);
+    box-shadow: 0 0 0 3px var(--rcord-glow-brand);
   }
   .search input {
     flex: 1;
-    min-height: 44px;
+    min-width: 0;
+    height: 100%;
     padding: 0;
     border: 0;
     background: transparent;
-    color: #1e1f22;
-    font-size: 1rem;
+    color: var(--rcord-text-strong);
+    font-size: var(--rcord-font-size-base);
     box-shadow: none;
   }
   .search input:focus-visible {
     outline: none;
     box-shadow: none;
   }
-  .search:focus-within {
-    box-shadow: 0 0 0 3px color-mix(in srgb, #fff 45%, transparent);
+  .scroller {
+    flex: 1;
+    min-height: 0;
+    padding: 16px 24px 32px;
+    overflow-y: auto;
   }
-  .tabs {
+  .hero {
+    position: relative;
     display: flex;
-    flex: none;
-    flex-wrap: wrap;
-    gap: 6px;
-    padding: 0 16px 8px;
-  }
-  .tab {
-    display: inline-flex;
+    flex-direction: column;
     align-items: center;
-    gap: 6px;
-    min-height: 32px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: var(--radius-pill);
-    background-color: var(--surface-inset);
-    color: var(--text-muted);
-    font: inherit;
-    font-weight: 600;
-    cursor: pointer;
+    justify-content: center;
+    gap: 10px;
+    min-height: 13rem;
+    padding: 32px 24px;
+    overflow: hidden;
+    border-radius: var(--rcord-radius-xl);
+    background-image: linear-gradient(120deg, var(--rcord-discover-hero-start) 0%, var(--rcord-discover-hero-end) 100%);
+    color: var(--rcord-discover-hero-text);
+    text-align: center;
   }
-  .tab:hover {
-    color: var(--text-strong);
+  .glow {
+    position: absolute;
+    border-radius: 50%;
+    background-color: var(--rcord-discover-hero-glow);
+    pointer-events: none;
   }
-  .tab.active {
-    background-color: var(--accent);
-    color: var(--text-on-accent);
+  .glow.one {
+    top: -5rem;
+    left: -3rem;
+    width: 16rem;
+    height: 16rem;
+  }
+  .glow.two {
+    right: -4rem;
+    bottom: -6rem;
+    width: 20rem;
+    height: 20rem;
+  }
+  .hero h2 {
+    position: relative;
+    max-width: 40rem;
+    margin: 0;
+    color: var(--rcord-discover-hero-text);
+    font-size: 1.875rem;
+    font-weight: 900;
+    line-height: 1.15;
+    letter-spacing: 0.01em;
+  }
+  .hero p {
+    position: relative;
+    max-width: 36rem;
+    margin: 0;
+    color: var(--rcord-discover-hero-muted);
+    font-size: var(--rcord-font-size-lg);
+    line-height: 1.45;
   }
   .results {
-    padding: 8px 16px 24px;
+    container-type: inline-size;
+    padding-top: 24px;
   }
-  .results h3 {
-    margin: 8px 0 12px;
-    color: var(--text-strong);
-    font-size: 1.125rem;
+  .results-head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .results-head h3 {
+    margin: 0;
+    color: var(--rcord-text-strong);
+    font-size: var(--rcord-font-size-xl);
+    font-weight: 800;
+  }
+  .results-count {
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-md);
+  }
+  .failure {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
   }
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    grid-template-columns: minmax(0, 1fr);
     gap: 16px;
     margin: 0;
     padding: 0;
     list-style: none;
   }
+  @container (min-width: 460px) {
+    .grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @container (min-width: 720px) {
+    .grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  @container (min-width: 960px) {
+    .grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
   .card {
     position: relative;
     display: flex;
     flex-direction: column;
+    min-width: 0;
     overflow: hidden;
-    border: 1px solid var(--border-muted);
-    border-radius: var(--radius-lg);
-    background-color: var(--surface-raised);
+    border-radius: var(--rcord-radius-lg);
+    background-color: var(--rcord-surface-raised);
+    box-shadow: var(--rcord-shadow-sm);
     transition:
-      transform var(--transition),
-      box-shadow var(--transition);
+      transform var(--rcord-transition),
+      box-shadow var(--rcord-transition),
+      background-color var(--rcord-transition);
   }
-  .card:hover {
-    box-shadow: var(--shadow-md);
+  .card:not(.skeleton):hover,
+  .card:focus-within {
+    background-color: var(--rcord-bg-hover);
+    box-shadow: var(--rcord-shadow-md);
     transform: translateY(-2px);
   }
+  .card-hit {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: inherit;
+    background-color: transparent;
+    cursor: pointer;
+  }
+  .card-hit:focus-visible {
+    outline: 2px solid var(--rcord-focus-ring);
+    outline-offset: -2px;
+  }
   .banner {
-    height: 96px;
-    background-color: color-mix(in srgb, var(--brand) 35%, var(--surface-inset));
+    flex: none;
+    height: 8.5rem;
+    background-color: var(--rcord-surface-inset);
     background-position: center;
     background-size: cover;
   }
-  .icon {
+  .banner.tone-0 {
+    background-image: var(--rcord-discover-tone-0);
+  }
+  .banner.tone-1 {
+    background-image: var(--rcord-discover-tone-1);
+  }
+  .banner.tone-2 {
+    background-image: var(--rcord-discover-tone-2);
+  }
+  .banner.tone-3 {
+    background-image: var(--rcord-discover-tone-3);
+  }
+  .banner.tone-4 {
+    background-image: var(--rcord-discover-tone-4);
+  }
+  .banner.tone-5 {
+    background-image: var(--rcord-discover-tone-5);
+  }
+  .emblem {
     position: absolute;
-    top: 64px;
+    top: calc(8.5rem - 1.75rem);
     left: 14px;
+    z-index: 2;
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 52px;
-    height: 52px;
+    box-sizing: border-box;
+    width: 3.5rem;
+    height: 3.5rem;
     overflow: hidden;
-    border: 4px solid var(--surface-raised);
-    border-radius: 16px;
-    background-color: var(--surface-inset);
-    color: var(--text-strong);
+    border: 4px solid var(--rcord-surface-raised);
+    border-radius: 1rem;
+    background-color: var(--rcord-surface-inset);
+    color: var(--rcord-text-strong);
     font-weight: 800;
+    pointer-events: none;
+    transition: border-color var(--rcord-transition);
   }
-  .icon:empty::before {
+  .card:hover .emblem,
+  .card:focus-within .emblem {
+    border-color: var(--rcord-bg-hover);
+  }
+  .emblem:empty::before {
     content: attr(data-initials);
   }
-  .icon img {
+  .emblem img {
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -335,67 +727,217 @@
     flex: 1;
     flex-direction: column;
     gap: 6px;
-    padding: 30px 14px 14px;
+    padding: 2.25rem 14px 14px;
   }
   h4 {
-    margin: 0;
-    color: var(--text-strong);
-    font-size: 1rem;
-  }
-  .category {
-    color: var(--text-accent);
-    font-size: 0.75rem;
-    font-weight: 700;
-    text-transform: uppercase;
-  }
-  .description {
-    flex: 1;
-    margin: 0;
-    color: var(--text-muted);
-    font-size: 0.875rem;
-    line-height: 1.35;
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  .counts {
     display: flex;
     align-items: center;
     gap: 6px;
+    min-width: 0;
     margin: 0;
-    color: var(--text-faint);
-    font-size: 0.8125rem;
+    color: var(--rcord-text-strong);
+    font-size: var(--rcord-font-size-lg);
+    font-weight: 700;
+  }
+  .name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .verified {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 50%;
+    background-color: var(--rcord-discover-verified);
+    color: var(--rcord-discover-verified-text);
+  }
+  .description {
+    display: -webkit-box;
+    flex: 1;
+    margin: 0;
+    overflow: hidden;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-base);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+  .card-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .stats {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    min-width: 0;
+  }
+  .stat {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-md);
+    white-space: nowrap;
   }
   .dot {
-    width: 8px;
-    height: 8px;
-    margin-left: 4px;
+    width: 0.5rem;
+    height: 0.5rem;
     border-radius: 50%;
-    background-color: var(--text-faint);
+    background-color: var(--rcord-discover-offline);
   }
   .dot.online {
-    margin-left: 0;
-    background-color: var(--success);
+    background-color: var(--rcord-discover-online);
+  }
+  .card-action {
+    position: relative;
+    z-index: 2;
+    flex: none;
+    min-height: 2rem;
+    padding: 0 14px;
+  }
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .tag {
+    padding: 2px 8px;
+    border-radius: var(--rcord-radius-pill);
+    background-color: var(--rcord-surface-inset);
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-sm);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .tag.primary {
+    background-color: var(--rcord-bg-accent-soft);
+    color: var(--rcord-text-strong);
+  }
+  .skeleton .banner {
+    background-image: none;
+  }
+  .line {
+    display: block;
+    width: 70%;
+    height: 0.75rem;
+    border-radius: var(--rcord-radius-pill);
+    background-color: var(--rcord-surface-inset);
+    animation: shimmer 1.4s ease-in-out infinite alternate;
+  }
+  .line.wide {
+    width: 85%;
+    height: 1rem;
+  }
+  .line.short {
+    width: 45%;
+  }
+  @keyframes shimmer {
+    from {
+      opacity: 0.55;
+    }
+    to {
+      opacity: 1;
+    }
   }
   .empty {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 6px;
-    padding: 48px 16px;
-    color: var(--text-muted);
+    gap: 8px;
+    padding: 56px 16px;
+    color: var(--rcord-text-muted);
     text-align: center;
   }
+  .empty-glyph {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 4rem;
+    height: 4rem;
+    border-radius: 50%;
+    background-color: var(--rcord-surface-inset);
+    color: var(--rcord-text-muted);
+  }
+  .empty-title {
+    margin: 0;
+    color: var(--rcord-text-strong);
+    font-size: var(--rcord-font-size-lg);
+    font-weight: 700;
+  }
+  .empty p {
+    margin: 0;
+  }
+  .floating {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 40;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .card,
+    .line {
+      transition: none;
+      animation: none;
+    }
+    .card:not(.skeleton):hover,
+    .card:focus-within {
+      transform: none;
+    }
+  }
   @media (max-width: 767px) {
+    .topbar {
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 8px;
+    }
+    .mobile-sections {
+      display: flex;
+      flex: 1 1 100%;
+      gap: 4px;
+    }
+    .mobile-sections .tab,
+    .tab {
+      min-height: 44px;
+    }
+    .tabs {
+      flex: 1 1 100%;
+      order: 3;
+    }
+    .search {
+      flex: 1 1 100%;
+      width: auto;
+      height: 44px;
+      margin-left: 0;
+    }
+    .scroller {
+      padding: 12px 8px 24px;
+    }
     .hero {
-      min-height: 180px;
-      margin: 8px;
+      min-height: 10rem;
       padding: 24px 14px;
     }
     .hero h2 {
       font-size: 1.375rem;
+    }
+    .card-action {
+      min-height: 44px;
     }
   }
 </style>

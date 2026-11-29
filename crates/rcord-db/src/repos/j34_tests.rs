@@ -57,7 +57,7 @@ async fn open(pool: &SqlitePool, id: u64, token: &str, refresh: &str, created_at
 async fn migration_0033_defaults_keep_guilds_private_and_sessions_without_sudo() {
     let db = seeded().await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 40);
+    assert_eq!(crate::pool::latest_migration(), 41);
     let settings = discovery::settings(pool, ARENA)
         .await
         .expect("settings")
@@ -71,6 +71,12 @@ async fn migration_0033_defaults_keep_guilds_private_and_sessions_without_sudo()
     assert_eq!(session.sudo_until, None);
     assert!(
         sqlx::query("UPDATE guilds SET discover_category = 'casino' WHERE id = 100")
+            .execute(pool)
+            .await
+            .is_err()
+    );
+    assert!(
+        sqlx::query("UPDATE guilds SET discover_topic = 'casino' WHERE id = 100")
             .execute(pool)
             .await
             .is_err()
@@ -299,6 +305,7 @@ async fn discovery_lists_opted_in_guilds_matching_category_and_search_only() {
             is_discoverable: true,
             category: Some(DiscoverCategory::Gaming),
             description: "Tournois 100% fun".into(),
+            verified: false,
         },
     )
     .await

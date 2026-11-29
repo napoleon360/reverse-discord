@@ -15,7 +15,7 @@
     toggleMute,
     voiceInput,
   } from "../lib/store";
-  import { onStage, openStage, stageOpen, voiceJoining } from "../lib/voiceDock";
+  import { expandStage, onStage, openStage, stageOpen, voiceJoining } from "../lib/voiceDock";
   import { nextPopover, placeLabel, pushSample, signalOf, voiceStatus } from "../lib/voicePopover";
   import type { OpenPopover, VoicePopover as PopoverState } from "../lib/voicePopover";
   import { canPrioritySpeak, togglePrioritySpeaking } from "../lib/prioritySpeaker";
@@ -199,7 +199,9 @@
   }
 
   function showCall(): void {
-    if (onStage($app)) {
+    if ($app.watching.length > 0) {
+      void expandStage();
+    } else if (onStage($app)) {
       stageOpen.set(true);
     } else {
       openStage();

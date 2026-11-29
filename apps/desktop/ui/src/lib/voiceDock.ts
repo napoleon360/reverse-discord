@@ -5,6 +5,7 @@ import {
   connectVoice,
   focusStream,
   joinDmCall,
+  selectChannel,
   selectDm,
   selectGuild,
   selectVoiceChannel,
@@ -19,11 +20,72 @@ export type StageLayout = "focus" | "grid";
 
 export type StageOffer = { userId: Id; source: VideoSource; watched: boolean };
 
+export type StageFocus = { anchor: string | null; minimizedAt: string | null };
+
+export type StageView = "full" | "mini" | "none";
+
 export const voiceJoining = writable<Id | null>(null);
 
 export const stageOpen = writable(true);
 
 export const stageLayout = writable<StageLayout>("grid");
+
+export const stageFocus = writable<StageFocus>({ anchor: null, minimizedAt: null });
+
+export function stageSpot(state: AppState): string {
+  return [state.mode, state.activeGuildId ?? "", state.activeChannelId ?? "", state.activeDmId ?? ""].join("|");
+}
+
+export function voiceHome(state: AppState): boolean {
+  const { voice } = state;
+  if (!voice.connected || voice.channelId === null) {
+    return false;
+  }
+  if (voice.guildId === null) {
+    return state.mode === "home" && state.activeDmId === voice.channelId;
+  }
+  return state.mode === "guild" && state.activeChannelId === voice.channelId;
+}
+
+function fullStageHere(state: AppState): boolean {
+  const { voice } = state;
+  if (voice.connected && voice.guildId === null) {
+    return state.mode === "home" && state.activeDmId === voice.channelId;
+  }
+  return state.mode === "guild";
+}
+
+export function stageView(state: AppState, focus: StageFocus): StageView {
+  if (state.watching.length === 0) {
+    return "none";
+  }
+  const spot = stageSpot(state);
+  const pinned = spot === focus.anchor || voiceHome(state);
+  return fullStageHere(state) && pinned && focus.minimizedAt !== spot ? "full" : "mini";
+}
+
+export function minimizeStage(): void {
+  const spot = stageSpot(get(app));
+  stageFocus.update((focus) => ({ ...focus, minimizedAt: spot }));
+}
+
+export async function expandStage(): Promise<void> {
+  stageOpen.set(true);
+  const state = get(app);
+  const { voice } = state;
+  if (fullStageHere(state) || voice.channelId === null) {
+    stageFocus.set({ anchor: stageSpot(state), minimizedAt: null });
+    return;
+  }
+  stageFocus.set({ anchor: null, minimizedAt: null });
+  if (voice.guildId === null) {
+    await selectDm(voice.channelId);
+    return;
+  }
+  const channelId = voice.channelId;
+  await selectGuild(voice.guildId);
+  await selectChannel(channelId);
+}
 
 export function toggleStage(): void {
   stageOpen.update((open) => !open);
@@ -44,6 +106,10 @@ export function openStage(): void {
   const state = get(app);
   const { voice } = state;
   if (!voice.connected || voice.channelId === null) {
+    return;
+  }
+  if (stageView(state, get(stageFocus)) === "mini") {
+    void expandStage();
     return;
   }
   if (onStage(state)) {
@@ -95,15 +161,20 @@ export function stageOffers(state: AppState): StageOffer[] {
   return offers;
 }
 
+function anchorHere(): void {
+  stageFocus.set({ anchor: stageSpot(get(app)), minimizedAt: null });
+  stageOpen.set(true);
+}
+
 export function showStream(userId: Id, source: VideoSource): boolean {
   const watched = get(app).watching.some((entry) => entry.userId === userId && entry.source === source);
   if (watched) {
     focusStream(userId, source);
-    stageOpen.set(true);
+    anchorHere();
     return true;
   }
   if (watchStream(userId, source)) {
-    stageOpen.set(true);
+    anchorHere();
     return true;
   }
   return false;
@@ -137,7 +208,14 @@ export async function joinVoiceChannel(channelId: Id): Promise<JoinOutcome> {
       (entry) => entry.id === state.voice.channelId && entry.temp_voice_owner_id === state.user?.id,
     );
   if (state.voice.connected && (state.voice.channelId === channelId || hosted)) {
-    toggleStage();
+    const view = stageView(state, get(stageFocus));
+    if (view === "mini") {
+      void expandStage();
+    } else if (view === "full") {
+      minimizeStage();
+    } else {
+      toggleStage();
+    }
     return "toggled";
   }
   if (state.user !== null && timeoutEnd(state, state.user.id) !== null) {

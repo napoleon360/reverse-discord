@@ -43,7 +43,7 @@
     searchMore,
     showInviteCard,
   } from "./lib/store";
-  import { stageOffers, voiceJoining } from "./lib/voiceDock";
+  import { stageFocus, stageOffers, stageView, voiceJoining } from "./lib/voiceDock";
   import { echoTimers } from "./lib/echoFeed";
   import ChannelHeader from "./components/ChannelHeader.svelte";
   import ChannelList from "./components/ChannelList.svelte";
@@ -81,6 +81,7 @@
   const loadCallBanner = () => import("./components/CallBanner.svelte");
   const loadStage = () => import("./components/StreamViewer.svelte");
   const loadDock = () => import("./components/VoiceDock.svelte");
+  const loadMini = () => import("./components/StreamMiniPlayer.svelte");
 
   let privacy = $state<PrivacyView | null>(null);
   let settingsOpen = $state(false);
@@ -129,6 +130,7 @@
       incomingCall === null ? undefined : $app.dms.find((entry) => entry.id === incomingCall.dmId);
     return conversation === undefined ? "Conversation privée" : dmTitle($app, conversation);
   });
+  const miniShown = $derived(stageView($app, $stageFocus) === "mini");
   const dockSpace = $derived(mobile || signedOut ? "0px" : `${dockHeight + DOCK_GAP}px`);
   const inviteLogin = $derived(signedOut && $inviteLanding?.stage === "login");
   const landingShown = $derived($inviteLanding !== null && !inviteLogin);
@@ -488,6 +490,11 @@
 
 {#snippet dock()}
   {#if voiceActive}
+    {#if miniShown}
+      {#await loadMini() then loaded}
+        <loaded.default />
+      {:catch}{/await}
+    {/if}
     {#await loadDock() then loaded}
       {@const VoiceDock = loaded.default}
       <VoiceDock roster={!voiceListed} onvoicesettings={() => openAccount("voice")} />
@@ -506,7 +513,7 @@
 
 <svelte:window onkeydown={onWindowKey} />
 
-<main class="shell" class:home={homeMode} class:signed-out={signedOut} style:--dock-space={dockSpace}>
+<main class="shell" class:home={homeMode} class:discover={discoverMode} class:signed-out={signedOut} style:--dock-space={dockSpace}>
   {#if signedOut}
     {#if inviteLogin}
       <p class="invite-notice ui-glass" role="status" data-testid="invite-login-notice">
@@ -579,6 +586,10 @@
           oncreate={(parentId, kind) => (channelDraft = { parentId, kind })}
           oninvite={() => (inviteOpen = true)}
         />
+      {:else if discoverMode}
+        {#await import("./components/DiscoverSidebar.svelte") then loaded}
+          <loaded.default onnavigate={onNavigate} />
+        {:catch}{/await}
       {/if}
     </div>
 
@@ -695,7 +706,7 @@
       aria-label={homeMode ? "Panneau du compte" : mobile ? "Membres et compte" : "Membres"}
       use:focusTrap={{ active: mobile && membersOpen, restore: () => membersToggle }}
     >
-      {#if !homeMode}
+      {#if !homeMode && !discoverMode}
         <div class="roster">
           <MemberList />
         </div>
@@ -1249,7 +1260,8 @@
     height: 100vh;
     background-color: var(--surface-sidebar);
   }
-  .shell.home .side {
+  .shell.home .side,
+  .shell.discover .side {
     display: none;
   }
   .side.collapsed {
@@ -1344,7 +1356,8 @@
       width: var(--rail-width);
     }
     .side,
-    .shell.home .side {
+    .shell.home .side,
+    .shell.discover .side {
       right: 0;
       display: flex;
       width: min(320px, calc(100vw - 48px));

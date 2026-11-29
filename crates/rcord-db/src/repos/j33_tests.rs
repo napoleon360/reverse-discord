@@ -105,10 +105,10 @@ async fn migration_0032_adds_the_system_columns_with_safe_defaults() {
     let directory = scratch("migration");
     let db = migrated_from_0031(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 40);
+    assert_eq!(crate::pool::latest_migration(), 41);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        40
+        41
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -121,7 +121,7 @@ async fn migration_0032_adds_the_system_columns_with_safe_defaults() {
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0031-to-0040-")),
+            .any(|name| name.starts_with("pre-migration-0031-to-0041-")),
         "{copies:?}"
     );
     assert_eq!(

@@ -252,6 +252,15 @@ Socle technique de J41 (pile WebRTC à la demande, CI) :
 - CI : le job `rust` commence par libérer le disque du runner (`/usr/share/dotnet`, `/usr/local/lib/android`, `/opt/ghc`, `/usr/local/.ghcup`, `/opt/hostedtoolcache/CodeQL`, `/usr/share/swift`, `/usr/local/share/boost`, images Docker), entre deux `df -h /` ; ne jamais y retirer Rust, Cargo, Node, Chrome, les outils C ni tout `/opt/hostedtoolcache`.
 - Paquet de démarrage : 454,68 kB après J41 (493,85 avant), 45 kB de marge sous 500 kB. Prochain levier repéré si besoin : environ 23 kB de fonctions de `store.ts` exportées mais appelées seulement par des vues chargées à la demande (conversations privées, réglages du serveur, sécurité, Panneau Admin).
 
+Découvrir et vue cinéma (J42) :
+
+- Une catégorie de Découvrir nouvelle : variante de `DiscoverCategory` ou `AppDiscoverCategory` (proto, `ALL`, `as_str`, `label`), valeur du `CHECK` par une nouvelle migration (colonne `discover_topic` ou table `application_discovery`), entrée de `DISCOVER_TABS` ou `APP_DISCOVER_TABS` (`discover.ts`, icône connue de `icons.ts`) ; `tests/j42.test.ts` compare les identifiants au proto et à la migration.
+- Un badge « vérifié » ne se pose que par les routes `/admin/discovery/…` (`InstanceAdmin`) ; `save` et `save_application` ne l’écrivent jamais, et `UpdateGuildDiscoveryRequest`/`UpdateApplicationDiscoveryRequest` le refusent (`deny_unknown_fields`).
+- Vue complète ou lecteur réduit : toujours par `stageView(state, $stageFocus)` de `voiceDock.ts` (dérivé de l’endroit, jamais d’un effet) ; on ancre la vue complète par `showStream` ou `expandStage`, on réduit par `minimizeStage`. Le lecteur réduit et la vue complète réutilisent le `MediaStream` de `app.watching` : ne jamais appeler `watchVideo` ni `unwatchVideo` pour changer de vue.
+- Une commande nouvelle de la vue cinéma va dans la pilule de `CinemaStage` (élément marqué par l’action `bar`, qui tient les barres visibles au survol) ; un menu déroulant ouvert dans une barre (`aria-expanded="true"` sous `[data-cinema-bar]`) empêche le masquage, rien d’autre dans le conteneur ne doit le faire.
+- Scénario : la vidéo en pair-à-pair passe par le relais du serveur, donc compter les images par `requestVideoFrameCallback` sur l’élément `<video>` et les abonnements par les messages `{"op":"watch"}` du WebSocket du relais, pas par `getStats` ; l’écran se simule en remplaçant `getDisplayMedia` par `getUserMedia` dans `evaluateOnNewDocument`.
+- Paquet de démarrage : 457,23 kB après J42 ; `cinema.ts`, les composants du cinéma et de Découvrir restent derrière `import()`.
+
 Menus, sourdines et boîte de réception (J40) :
 
 - Un menu contextuel se construit dans `menus.ts` (chargé à la demande) ; toute sourdine passe par `muteBranch(scope, id, libellé, sujet)`, qui ajoute l’heure de fin et « Réactiver le son » ; une confirmation est un toast de 2,5 s, montré seulement quand l’action a réellement abouti.

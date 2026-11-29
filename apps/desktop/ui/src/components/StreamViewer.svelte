@@ -13,11 +13,11 @@
     streamKey,
   } from "../lib/store";
   import type { VoicePresence } from "../lib/store";
-  import { showStream, stageLayout, stageOffers, stageOpen, toggleStage } from "../lib/voiceDock";
+  import { showStream, stageFocus, stageOffers, stageOpen, stageView, toggleStage } from "../lib/voiceDock";
   import type { StageOffer } from "../lib/voiceDock";
+  import CinemaStage from "./CinemaStage.svelte";
   import Icon from "./Icon.svelte";
   import VoiceDock from "./VoiceDock.svelte";
-  import VoiceStage from "./VoiceStage.svelte";
 
   type Props = { call?: Id | null };
 
@@ -36,7 +36,10 @@
     shown && $app.voice.connected && ($app.screenSharing || $app.cameraOn),
   );
   const visible = $derived(inCall || watchedCount > 0 || pending.length > 0 || broadcasting);
-  const grid = $derived($stageLayout === "grid" && watchedCount > 1);
+  const view = $derived(shown ? stageView($app, $stageFocus) : "none");
+  const cinema = $derived(watchedCount > 0 && view === "full");
+  const handedToMini = $derived(watchedCount > 0 && view === "mini");
+  const stageChannel = $derived(call ?? $app.voice.channelId);
   const seats = $derived.by((): Seat[] => {
     if (!inCall || call === null) {
       return [];
@@ -145,12 +148,24 @@
   </li>
 {/snippet}
 
-{#if visible && $stageOpen}
+{#if handedToMini}
+  <p class="sr-only" role="status" data-testid="stage-in-mini">Le stream continue dans le lecteur réduit.</p>
+{:else if cinema}
   <section
-    class="viewer"
-    class:grid
+    class="viewer cinema"
     class:call={inCall}
     data-testid={inCall ? "call-stage" : "stream-viewer"}
+    data-view="cinema"
+    aria-label={inCall ? "Appel en cours" : "Scène de diffusion"}
+  >
+    <CinemaStage channelId={stageChannel} call={inCall} />
+  </section>
+{:else if visible && $stageOpen}
+  <section
+    class="viewer"
+    class:call={inCall}
+    data-testid={inCall ? "call-stage" : "stream-viewer"}
+    data-view="stage"
     aria-label={inCall ? "Appel en cours" : "Scène de diffusion"}
   >
     <header class="stage-bar">
@@ -163,32 +178,6 @@
       </p>
       <p class="stage-count" data-testid="stage-count">{summary}</p>
       <div class="stage-tools">
-        {#if watchedCount > 1}
-          <div class="segment" role="group" aria-label="Disposition de la scène">
-            <button
-              type="button"
-              class="stage-button"
-              aria-pressed={!grid}
-              aria-label="Un flux en grand, les autres en vignettes"
-              title="Un flux en grand"
-              data-testid="stage-layout-focus"
-              onclick={() => stageLayout.set("focus")}
-            >
-              <Icon name="layout" size={16} />
-            </button>
-            <button
-              type="button"
-              class="stage-button"
-              aria-pressed={grid}
-              aria-label="Tous les flux en grille"
-              title="Grille"
-              data-testid="stage-layout-grid"
-              onclick={() => stageLayout.set("grid")}
-            >
-              <Icon name="grid" size={16} />
-            </button>
-          </div>
-        {/if}
         {#if !inCall && $app.voice.connected && $app.voice.guildId !== null && $app.voice.channelId !== null}
           {@const voiceChannelId = $app.voice.channelId}
           <button
@@ -292,12 +281,8 @@
       {/if}
     {/if}
 
-    {#if watchedCount > 0}
-      <VoiceStage />
-    {/if}
-
     {#if pending.length > 0 || broadcasting}
-      <ul class="offers" class:hero={watchedCount === 0} data-testid="stage-offers">
+      <ul class="offers hero" data-testid="stage-offers">
         {#each pending as offer (streamKey(offer.userId, offer.source))}
           {@render offerCard(offer)}
         {/each}
@@ -388,18 +373,16 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .stage-tools,
-  .segment {
+  .stage-tools {
     display: flex;
     flex: none;
     align-items: center;
     gap: 4px;
   }
-  .segment {
-    gap: 2px;
-    padding: 2px;
-    border-radius: var(--radius-md);
-    background-color: var(--stage-control);
+  .viewer.cinema {
+    max-height: none;
+    border-color: transparent;
+    background-color: var(--rcord-surface-stage);
   }
   .stage-button {
     display: inline-flex;
@@ -419,20 +402,12 @@
       color var(--transition),
       transform var(--transition);
   }
-  .segment .stage-button {
-    background-color: transparent;
-    color: var(--stage-text-muted);
-  }
   .stage-button:hover {
     background-color: var(--stage-control-hover);
     color: var(--stage-text);
   }
   .stage-button:active {
     transform: scale(0.94);
-  }
-  .segment .stage-button[aria-pressed="true"] {
-    background-color: var(--stage-control-hover);
-    color: var(--stage-text);
   }
   .offers {
     display: flex;
