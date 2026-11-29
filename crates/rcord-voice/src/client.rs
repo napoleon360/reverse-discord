@@ -668,6 +668,7 @@ pub struct Harness {
     next_ssrc: u32,
     engine_busy: Duration,
     dropping: Option<(SocketAddr, u32)>,
+    feeds: Vec<(ChannelId, UserId)>,
 }
 
 impl Harness {
@@ -683,7 +684,36 @@ impl Harness {
             next_ssrc: 1,
             engine_busy: Duration::ZERO,
             dropping: None,
+            feeds: Vec::new(),
         }
+    }
+
+    pub fn open_feed(
+        &mut self,
+        user_id: UserId,
+        channel_id: ChannelId,
+        mute: bool,
+    ) -> Result<u64, &'static str> {
+        let opened = self.engine.open_feed(user_id, channel_id, mute, self.now);
+        if opened.is_ok() {
+            self.feeds.retain(|(_, known)| *known != user_id);
+            self.feeds.push((channel_id, user_id));
+        }
+        opened
+    }
+
+    pub fn inject(&mut self, feed: u64, payload: &[u8]) -> bool {
+        let queue = &mut self.queue;
+        let candidate = self.engine.candidate();
+        let sent = self
+            .engine
+            .inject(feed, payload, self.now, &mut |destination, bytes| {
+                queue.push_back((candidate, destination, bytes.to_vec()))
+            });
+        for _ in 0..FRAME_STEPS {
+            self.advance(FRAME_DURATION / FRAME_STEPS);
+        }
+        sent
     }
 
     pub fn speak_measured(&mut self, index: usize, payload: &[u8]) -> Duration {
@@ -736,6 +766,12 @@ impl Harness {
             .iter()
             .filter(|member| member.channel_id == channel_id && member.client.user_id != except)
             .map(|member| member.client.user_id)
+            .chain(
+                self.feeds
+                    .iter()
+                    .filter(|(channel, user_id)| *channel == channel_id && *user_id != except)
+                    .map(|(_, user_id)| *user_id),
+            )
             .collect()
     }
 

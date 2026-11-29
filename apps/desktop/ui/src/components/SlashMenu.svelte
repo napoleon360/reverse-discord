@@ -1,12 +1,24 @@
 <script lang="ts">
   import type { Id } from "../lib/api";
-  import type { AvailableCommand } from "../lib/appTypes";
-  import { findCommand, optionLabel, slashSuggestions } from "../lib/botKit";
+  import type { AvailableCommand, CommandChoice, CommandOption } from "../lib/appTypes";
+  import {
+    branchInsert,
+    branchSuggestions,
+    choiceInsert,
+    choiceSuggestions,
+    commandBranch,
+    findCommand,
+    focusedOption,
+    optionHint,
+    optionLabel,
+    slashSuggestions,
+  } from "../lib/botKit";
+  import type { FocusedOption } from "../lib/botKit";
   import { findNative, nativeInsert, nativeSuggestions } from "../lib/companion";
   import type { NativeCommand } from "../lib/companion";
   import { askEnabled } from "../lib/echoRun";
   import { ECHO_AVATAR } from "../lib/format";
-  import { commandLists, commandsFor, pendingInteractions } from "../lib/slashCommands";
+  import { commandLists, commandsFor, pendingInteractions, suggestChoices } from "../lib/slashCommands";
 
   type Props = {
     guildId: Id | null;
@@ -18,14 +30,19 @@
 
   type Entry =
     | { kind: "app"; key: string; command: AvailableCommand }
-    | { kind: "native"; key: string; command: NativeCommand };
+    | { kind: "native"; key: string; command: NativeCommand }
+    | { kind: "branch"; key: string; command: AvailableCommand; option: CommandOption }
+    | { kind: "choice"; key: string; focused: FocusedOption; choice: CommandChoice };
 
   const MENU_LIMIT = 25;
+  const AUTOCOMPLETE_DELAY_MS = 250;
 
   let { guildId, channelId, content, natives = true, onpick }: Props = $props();
 
   let selected = $state(0);
   let dismissed = $state<string | null>(null);
+  let remote = $state<{ key: string; choices: CommandChoice[] } | null>(null);
+  let asked = 0;
 
   $effect(() => {
     if (guildId !== null && content.startsWith("/")) {
@@ -35,6 +52,32 @@
 
   const listed = $derived(guildId === null ? [] : ($commandLists[guildId] ?? []));
   const shadowed = $derived(new Set(listed.map((command) => command.name)));
+  const typed = $derived(findCommand(listed, content));
+  const focused = $derived.by((): FocusedOption | null => {
+    const found = typed === null ? null : focusedOption(typed, content);
+    return found === null || /\s$/.test(found.partial) ? null : found;
+  });
+  const focusKey = $derived(focused === null ? "" : `${typed?.id ?? ""}:${content}`);
+
+  $effect(() => {
+    const command = typed;
+    const target = focused;
+    const key = focusKey;
+    if (command === null || target === null || target.option.autocomplete !== true || channelId === null) {
+      return;
+    }
+    const channel = channelId;
+    const ticket = ++asked;
+    const timer = setTimeout(() => {
+      void suggestChoices(channel, command.id, target.options, target.option.name).then((choices) => {
+        if (ticket === asked) {
+          remote = { key, choices };
+        }
+      });
+    }, AUTOCOMPLETE_DELAY_MS);
+    return () => clearTimeout(timer);
+  });
+
   const shown = $derived.by((): Entry[] => {
     if (dismissed === content) {
       return [];
@@ -51,10 +94,43 @@
           command,
         }))
       : [];
-    return [...apps, ...own].slice(0, MENU_LIMIT);
+    const names = [...apps, ...own];
+    if (names.length > 0 || typed === null) {
+      return names.slice(0, MENU_LIMIT);
+    }
+    const command = typed;
+    const branches: Entry[] = branchSuggestions(command, content).map((option) => ({
+      kind: "branch",
+      key: `branch:${option.name}`,
+      command,
+      option,
+    }));
+    if (branches.length > 0 || focused === null) {
+      return branches;
+    }
+    const target = focused;
+    const choices =
+      target.option.autocomplete === true
+        ? remote !== null && remote.key === focusKey
+          ? remote.choices
+          : []
+        : choiceSuggestions(target.option, target.partial);
+    return choices.slice(0, MENU_LIMIT).map((choice, index) => ({
+      kind: "choice",
+      key: `choice:${index}:${String(choice.value)}`,
+      focused: target,
+      choice,
+    }));
   });
   const active = $derived(Math.min(selected, Math.max(shown.length - 1, 0)));
-  const current = $derived(shown.length === 0 ? findCommand(listed, content) : null);
+  const current = $derived(shown.length === 0 ? typed : null);
+  const hinted = $derived.by((): CommandOption[] => {
+    if (current === null) {
+      return [];
+    }
+    const branch = commandBranch(current, content.trim().slice(current.name.length + 1));
+    return branch.complete ? branch.leaves : [];
+  });
   const nativeHint = $derived.by((): NativeCommand | null => {
     if (!natives || shown.length > 0 || current !== null) {
       return null;
@@ -75,7 +151,15 @@
 
   function pick(entry: Entry): void {
     selected = 0;
-    onpick(entry.kind === "native" ? nativeInsert(content, entry.command.name) : `/${entry.command.name} `);
+    if (entry.kind === "native") {
+      onpick(nativeInsert(content, entry.command.name));
+    } else if (entry.kind === "branch") {
+      onpick(branchInsert(content, entry.option));
+    } else if (entry.kind === "choice") {
+      onpick(choiceInsert(content, entry.focused, entry.choice));
+    } else {
+      onpick(`/${entry.command.name} `);
+    }
   }
 
   export function handleKey(event: KeyboardEvent): boolean {
@@ -112,11 +196,37 @@
           class="command"
           class:active={index === active}
           aria-selected={index === active}
-          data-testid={entry.kind === "app" ? `slash-command-${entry.command.name}` : `slash-native-${entry.command.name}`}
+          data-testid={entry.kind === "app"
+            ? `slash-command-${entry.command.name}`
+            : entry.kind === "native"
+              ? `slash-native-${entry.command.name}`
+              : entry.kind === "branch"
+                ? `slash-branch-${entry.option.name}`
+                : `slash-choice-${String(entry.choice.value)}`}
           onmousedown={(event) => event.preventDefault()}
           onclick={() => pick(entry)}
         >
-          {#if entry.kind === "app"}
+          {#if entry.kind === "branch"}
+            <span class="icon" aria-hidden="true">↳</span>
+            <span class="main">
+              <span class="line">
+                <strong>/{entry.command.name} {entry.option.name}</strong>
+                {#each entry.option.type === "subcommand" ? (entry.option.options ?? []) : [] as option (option.name)}
+                  <span class="pill" class:required={option.required === true} title={option.description}>
+                    {option.name}<small>{optionLabel(option.type)}</small>
+                  </span>
+                {/each}
+              </span>
+              <span class="description">{entry.option.description}</span>
+            </span>
+            <span class="origin">{entry.command.application_name}</span>
+          {:else if entry.kind === "choice"}
+            <span class="icon" aria-hidden="true">•</span>
+            <span class="main">
+              <span class="line"><strong>{entry.choice.name}</strong></span>
+              <span class="description">{entry.focused.option.name} : {String(entry.choice.value)}</span>
+            </span>
+          {:else if entry.kind === "app"}
             <span class="icon" aria-hidden="true">
               {#if entry.command.application_icon_url}
                 <img src={entry.command.application_icon_url} alt="" loading="lazy" />
@@ -153,11 +263,11 @@
       </li>
     {/each}
   </ul>
-{:else if current !== null && (current.options ?? []).length > 0}
+{:else if current !== null && hinted.length > 0}
   <p class="hint" data-testid="slash-hint">
     <strong>/{current.name}</strong>
-    {#each current.options ?? [] as option (option.name)}
-      <span class="pill" class:required={option.required === true}>{option.name}:<small>{optionLabel(option.type)}</small></span>
+    {#each hinted as option (option.name)}
+      <span class="pill" class:required={option.required === true} title={optionHint(option)}>{option.name}:<small>{optionLabel(option.type)}</small></span>
     {/each}
   </p>
 {:else if nativeHint !== null}

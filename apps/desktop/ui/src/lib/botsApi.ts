@@ -7,7 +7,9 @@ import type {
   AvailableCommand,
   CreatedApplication,
   InstallPreview,
+  CommandChoice,
   InteractionAccepted,
+  ModalValue,
   OptionValue,
   Webhook,
 } from "./appTypes";
@@ -96,6 +98,30 @@ export function runCommand(channelId: Id, commandId: Id, options: OptionValue[])
     command_id: commandId,
     options,
   });
+}
+
+export function submitModal(modalId: Id, values: ModalValue[]): Promise<InteractionAccepted> {
+  return request<InteractionAccepted>("POST", "/interactions", {
+    type: "modal_submit",
+    modal_id: modalId,
+    values,
+  });
+}
+
+export async function autocompleteCommand(
+  channelId: Id,
+  commandId: Id,
+  options: OptionValue[],
+  focused: string,
+): Promise<CommandChoice[]> {
+  const answer = await request<{ choices?: CommandChoice[] }>("POST", "/interactions", {
+    type: "autocomplete",
+    channel_id: channelId,
+    command_id: commandId,
+    options,
+    focused,
+  });
+  return Array.isArray(answer.choices) ? answer.choices : [];
 }
 
 export function pressComponent(

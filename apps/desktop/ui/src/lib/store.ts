@@ -250,6 +250,7 @@ export type VoicePresence = {
   since: number | null;
   priority?: boolean;
   allowReplay?: boolean;
+  bot?: boolean;
 };
 
 export type WatchedStream = {
@@ -1761,6 +1762,7 @@ function readVoiceState(entry: unknown): { userId: Id; presence: VoicePresence |
     since: typeof since === "number" && Number.isFinite(since) && since > 0 ? since : null,
     priority: payload.priority_speaking === true,
     allowReplay: payload.allow_voice_replay === true,
+    bot: payload.bot === true,
   };
   return { userId, presence };
 }
@@ -3516,7 +3518,7 @@ function applyVoiceState(payload: Record<string, unknown>): void {
   if (userId !== user?.id) {
     if (here) {
       if (arrived || voiceConnection.mode === "sfu") {
-        rtc.addVoiceParticipant(voiceConnection, userId);
+        rtc.addVoiceParticipant(voiceConnection, userId, presence.bot === true);
       }
       applyLocalAudio();
       if (arrived) {
@@ -4072,14 +4074,14 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
   if (connection.mode === "sfu") {
     for (const [userId, presence] of Object.entries(voiceStates)) {
       if (presence.channelId === server.channel_id && userId !== ownId) {
-        media.addVoiceParticipant(connection, userId);
+        media.addVoiceParticipant(connection, userId, presence.bot === true);
       }
     }
   } else {
     const linked = new Set(media.voicePeerIds(connection));
     for (const [userId, presence] of Object.entries(voiceStates)) {
       if (presence.channelId === server.channel_id && userId !== ownId && !linked.has(userId)) {
-        media.addVoiceParticipant(connection, userId);
+        media.addVoiceParticipant(connection, userId, presence.bot === true);
       }
     }
   }

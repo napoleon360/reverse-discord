@@ -1,6 +1,6 @@
 use super::audit::Audit;
 use super::guilds::{require_member, require_permission, validated_name};
-use crate::auth::{AuthUser, Caller};
+use crate::auth::Caller;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::voice_state;
@@ -387,7 +387,7 @@ pub async fn list(
 
 pub async fn create(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(guild_id): Path<u64>,
     Json(spec): Json<RoleSpec>,
 ) -> AppResult<Json<Role>> {
@@ -418,7 +418,7 @@ pub async fn create(
 
 pub async fn update(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path((guild_id, role_id)): Path<(u64, u64)>,
     Json(spec): Json<RoleSpec>,
 ) -> AppResult<Json<Role>> {
@@ -451,7 +451,7 @@ pub async fn update(
 
 pub async fn delete(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path((guild_id, role_id)): Path<(u64, u64)>,
 ) -> AppResult<&'static str> {
     let guild_id = GuildId::from_u64(guild_id);
@@ -481,7 +481,7 @@ pub async fn delete(
 
 pub async fn member_roles(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(guild_id): Path<u64>,
 ) -> AppResult<Json<Vec<MemberRoles>>> {
     let guild_id = GuildId::from_u64(guild_id);
@@ -491,29 +491,32 @@ pub async fn member_roles(
 
 async fn assignable(
     state: &AppState,
-    actor: UserId,
+    actor: &Caller,
     guild_id: GuildId,
     member_id: u64,
     role_id: u64,
 ) -> AppResult<(UserId, Role)> {
-    let authority = authority(state, guild_id, actor).await?;
-    throttle_changes(state, actor)?;
+    let authority = authority(state, guild_id, actor.id).await?;
+    throttle_changes(state, actor.id)?;
     let member_id = UserId::from_u64(member_id);
     if !guilds::is_member(&state.db.pool, guild_id, member_id).await? {
         return Err(AppError::NotFound);
     }
     let role = managed_role(state, &authority, guild_id, role_id).await?;
     refuse_everyone(&role, "assigned or withdrawn, every member holds it")?;
+    if actor.is_bot() && !authority.can_grant(role.permissions) {
+        return Err(AppError::Forbidden);
+    }
     Ok((member_id, role))
 }
 
 pub async fn assign(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path((guild_id, member_id, role_id)): Path<(u64, u64, u64)>,
 ) -> AppResult<&'static str> {
     let guild_id = GuildId::from_u64(guild_id);
-    let (member_id, role) = assignable(&state, user.id, guild_id, member_id, role_id).await?;
+    let (member_id, role) = assignable(&state, &user, guild_id, member_id, role_id).await?;
     if roles::assign(&state.db.pool, guild_id, member_id, role.id).await? {
         announce_member_state(&state, guild_id, member_id).await?;
         voice_state::reconcile(&state, guild_id).await;
@@ -528,11 +531,11 @@ pub async fn assign(
 
 pub async fn unassign(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path((guild_id, member_id, role_id)): Path<(u64, u64, u64)>,
 ) -> AppResult<&'static str> {
     let guild_id = GuildId::from_u64(guild_id);
-    let (member_id, role) = assignable(&state, user.id, guild_id, member_id, role_id).await?;
+    let (member_id, role) = assignable(&state, &user, guild_id, member_id, role_id).await?;
     if roles::unassign(&state.db.pool, guild_id, member_id, role.id).await? {
         announce_member_state(&state, guild_id, member_id).await?;
         voice_state::reconcile(&state, guild_id).await;
@@ -547,7 +550,7 @@ pub async fn unassign(
 
 pub async fn permissions(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(channel_id): Path<u64>,
 ) -> AppResult<Json<ChannelPermissions>> {
     let channel = channels::get(&state.db.pool, ChannelId::from_u64(channel_id))
@@ -564,7 +567,7 @@ pub async fn permissions(
 
 pub async fn overwrites(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(channel_id): Path<u64>,
 ) -> AppResult<Json<Vec<ChannelOverwrite>>> {
     let channel = channels::get(&state.db.pool, ChannelId::from_u64(channel_id))
@@ -576,7 +579,7 @@ pub async fn overwrites(
 
 pub async fn guild_overwrites(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(guild_id): Path<u64>,
 ) -> AppResult<Json<Vec<ChannelOverwrite>>> {
     let guild_id = GuildId::from_u64(guild_id);
@@ -597,6 +600,25 @@ fn validated_overwrite(spec: &OverwriteSpec, granted: Permissions) -> AppResult<
         Ok(())
     } else {
         Err(AppError::Forbidden)
+    }
+}
+
+pub(super) async fn require_sight(
+    state: &AppState,
+    caller: &Caller,
+    channel: &Channel,
+) -> AppResult<()> {
+    if !caller.is_bot() {
+        return Ok(());
+    }
+    let visible =
+        roles::channel_permissions(&state.db.pool, channel.guild_id, channel.id, caller.id)
+            .await?
+            .is_some_and(|granted| granted.contains(Permissions::VIEW_CHANNEL));
+    if visible {
+        Ok(())
+    } else {
+        Err(AppError::NotFound)
     }
 }
 
@@ -650,11 +672,12 @@ pub(super) async fn managed_or_owned(
 
 pub async fn put_overwrite(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path((channel_id, target_id)): Path<(u64, u64)>,
     Json(spec): Json<OverwriteSpec>,
 ) -> AppResult<Json<ChannelOverwrite>> {
     let (channel, _) = managed_or_owned(&state, channel_id, user.id).await?;
+    require_sight(&state, &user, &channel).await?;
     let granted = guilds::member_permissions(&state.db.pool, channel.guild_id, user.id).await?;
     validated_overwrite(&spec, granted)?;
     let target_id = Snowflake::from_u64(target_id);
@@ -719,10 +742,11 @@ fn announce_overwrite_removal(state: &AppState, channel: &Channel, target_id: Sn
 
 pub async fn delete_overwrite(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path((channel_id, target_id)): Path<(u64, u64)>,
 ) -> AppResult<&'static str> {
     let (channel, _) = managed_or_owned(&state, channel_id, user.id).await?;
+    require_sight(&state, &user, &channel).await?;
     let target_id = Snowflake::from_u64(target_id);
     if !roles::delete_overwrite(&state.db.pool, channel.id, target_id).await? {
         return Err(AppError::NotFound);
@@ -739,10 +763,11 @@ pub async fn delete_overwrite(
 
 pub async fn sync_permissions(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(channel_id): Path<u64>,
 ) -> AppResult<Json<Vec<ChannelOverwrite>>> {
     let channel = managed_channel(&state, channel_id, user.id).await?;
+    require_sight(&state, &user, &channel).await?;
     let parent_id = channel.parent_id.ok_or_else(|| {
         AppError::BadRequest("only a channel placed in a category can be synced".into())
     })?;

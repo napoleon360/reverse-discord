@@ -1,5 +1,5 @@
 use super::guilds::{announce_arrival, announce_membership, known_user, require_member};
-use crate::auth::{generate_token, AuthUser};
+use crate::auth::{generate_token, AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::presence;
 use crate::state::AppState;
@@ -59,7 +59,7 @@ fn well_formed_code(code: &str) -> bool {
 
 pub async fn create(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(guild_id): Path<u64>,
     body: Bytes,
 ) -> AppResult<Json<Invite>> {
@@ -82,7 +82,7 @@ pub async fn create(
 
 pub async fn list(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(guild_id): Path<u64>,
 ) -> AppResult<Json<Vec<InviteInfo>>> {
     let guild_id = GuildId::from_u64(guild_id);
@@ -96,7 +96,7 @@ pub async fn list(
 
 pub async fn revoke(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path((guild_id, code)): Path<(u64, String)>,
 ) -> AppResult<&'static str> {
     let guild_id = GuildId::from_u64(guild_id);

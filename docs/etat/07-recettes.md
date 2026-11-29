@@ -252,6 +252,18 @@ Socle technique de J41 (pile WebRTC à la demande, CI) :
 - CI : le job `rust` commence par libérer le disque du runner (`/usr/share/dotnet`, `/usr/local/lib/android`, `/opt/ghc`, `/usr/local/.ghcup`, `/opt/hostedtoolcache/CodeQL`, `/usr/share/swift`, `/usr/local/share/boost`, images Docker), entre deux `df -h /` ; ne jamais y retirer Rust, Cargo, Node, Chrome, les outils C ni tout `/opt/hostedtoolcache`.
 - Paquet de démarrage : 454,68 kB après J41 (493,85 avant), 45 kB de marge sous 500 kB. Prochain levier repéré si besoin : environ 23 kB de fonctions de `store.ts` exportées mais appelées seulement par des vues chargées à la demande (conversations privées, réglages du serveur, sécurité, Panneau Admin).
 
+API des robots v2 et voix des robots (J45) :
+
+- Une réponse d’interaction nouvelle : variante d’`InteractionResponse` (proto), refus des combinaisons interdites dans `callback` avant `claim` (une autocomplétion ne répond que par des choix, une soumission de modale n’ouvre pas de modale), puis `set_original` si elle produit un message ; une route à jeton d’interaction passe par `resumed` (réponse déjà donnée, 15 minutes, plafond du robot, robot toujours membre).
+- Le registre d’interactions n’a pas de tâche par entrée : expiration par entrée (`Pending::alive`), plafonds par personne et par application dans `open`, purge par `forget_user`, `forget_application` et `forget_bot_in_guild` ; une attente (autocomplétion) se libère par le garde `Finish`, jamais à la main.
+- Une modale ne se prend (`take_modal`) qu’après `open` réussi et avant l’envoi d’`INTERACTION_CREATE` ; ses champs viennent de la modale gardée, jamais du corps.
+- Une route ouverte à un robot : `Caller` au lieu d’`AuthUser`, puis vérifier si une garde propre aux robots s’impose (`roles::require_sight` pour un salon, délégation complète pour un rôle) et si elle renvoie des messages (`messages::redact_for_bot`).
+- Tout événement émis se classe dans `event_gate` ; le script de contrôle de J45 (noms passés à `GatewayEvent::*` comparés à la liste) n’a trouvé que `FRIEND_NICKNAME_UPDATE`, classé `Never`.
+- Voix des robots : tout paquet passe par `gateway/bot_voice.rs` (`Pacer`, `admissible_bot_packet`, état vocal relu à chaque paquet, `muted()`), puis par `SfuFeed` en mode `sfu` ou par `RelayHub::join_speaker` ; un robot ne reçoit jamais de voix (`listens: false`, injecteur jamais destinataire). Côté SFU, un injecteur se change par `open_feed`, `inject`, `close_feed` et se recalcule dans `recompute` ; `STATE` et `DISCONNECT` le visent par l’utilisateur.
+- Côté interface, tout ce qui touche aux robots reste derrière `import()` (`slashCommands.ts`, `BotModalDialog`, `AppMessageParts`, `SlashMenu`) ; `botKit.ts` reste pur pour `node --test` ; une modale ou une réponse arrivée avant la réponse 202 est gardée 5 secondes (`earlyModals`, `earlyAnswers`).
+- Scénario Chrome : taper `/ticket ` avec une espace finale ; viser `[data-testid="bot-modal"] .count` (d’autres `.count` existent) ; compter l’audio d’un robot par CDP `Network.webSocketFrameReceived` (opcode 2) sur le WebSocket du relais, expéditeur aux octets 2 à 10 ; un robot Node se pilote avec `WebSocket` et `fetch` globaux.
+- Paquet de démarrage : 464,00 kB après J45.
+
 Echo v3 (J44) :
 
 - Une commande d’Echo s’ajoute à `NATIVE_COMMANDS` de `companion.ts` (nom en `[a-z]`, usage, description, groupe, alias, exemples, `secret: false` si elle envoie en clair du texte tapé), à `runEcho` de `echoRun.ts` et à `tests/j44_echo.test.ts` ; l’espace `/echo` et l’aide en découlent. Une commande homonyme d’un robot du serveur l’emporte ; aucune liste chargée bloque tout.

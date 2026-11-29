@@ -40,6 +40,48 @@ bot.onInteraction(async (interaction) => {
 await bot.start();
 ```
 
+## Modales, réponses différées et suivis
+
+```ts
+import { ModalBuilder, TextInputBuilder } from "rcord-bot";
+
+bot.onInteraction(async (interaction) => {
+  if (interaction.commandName === "ticket") {
+    await interaction.showModal(
+      new ModalBuilder("ticket:form", "Nouveau ticket")
+        .addInput(TextInputBuilder.short("subject", "Sujet").setLength(3, 60))
+        .addInput(TextInputBuilder.paragraph("details", "Détails").setRequired(false)),
+    );
+  } else if (interaction.isModalSubmit && interaction.customId === "ticket:form") {
+    await interaction.defer();
+    await interaction.editReply(`Ticket « ${interaction.field("subject")} » enregistré.`);
+    await interaction.followUp("Un modérateur arrive.", { ephemeral: true });
+  } else if (interaction.isAutocomplete) {
+    await interaction.autocomplete([{ name: "Help!", value: "help" }]);
+  }
+});
+```
+
+- `interaction.subcommand` donne le chemin des sous-commandes, `interaction.option(name)` lit une option au bout de ce chemin, `interaction.focused` l'option en cours de saisie d'une autocomplétion.
+- `defer({ ephemeral })` affiche « réfléchit… » ; `editReply`, `deleteReply`, `followUp`, `editFollowUp` et `deleteFollowUp` restent valables 15 minutes ; `deferUpdate()` accuse un clic sans changer le message.
+- `EntitySelectBuilder.users|roles|channels(customId)` crée un menu de membres, de rôles ou de salons ; `EmbedBuilder` gagne `setAuthor`, `setImage`, `setTimestamp` et une icône de pied de page.
+- Gestion du serveur : `member`, `addRole`, `removeRole`, `kick`, `ban`, `unban`, `timeout`, `createChannel`, `deleteChannel`, `setPermission`, `createThread`, `react`, `bulkDelete`.
+
+## Voix
+
+```ts
+import { OPUS_SILENCE } from "rcord-bot";
+
+const session = await bot.joinVoice(guildId, voiceChannelId);
+await session.play(packets);
+session.close();
+bot.leaveVoice(guildId);
+```
+
+- `joinVoice` envoie l'opcode 4, attend `VOICE_SERVER_UPDATE` (ou rejette sur `VOICE_STATE_REFUSED`) puis ouvre `/api/v1/voice/bot` avec le ticket.
+- Chaque paquet est un paquet Opus d'exactement 20 ms (1 276 octets au plus) déjà encodé ; `play` les cadence à 50 par seconde, `send` en pousse un seul, `isBotOpusPacket` vérifie la forme comme le serveur. `OPUS_SILENCE` est une trame de silence.
+- Le robot doit avoir `VIEW_CHANNEL`, `CONNECT` et `SPEAK` ; il n'entend jamais le salon.
+
 ## Comportement
 
 - Fermetures `4009`, `4010`, `4008`, coupure réseau : reprise de session après une attente exponentielle (0,5 à 60 s, avec gigue). `4013` : attente du `retry_after` annoncé puis `Identify`. `4014` ou jeton refusé (`Invalid Session` après `Identify`) : `onFatal`, sans nouvel essai.

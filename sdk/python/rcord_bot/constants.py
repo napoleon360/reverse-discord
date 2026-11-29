@@ -19,6 +19,7 @@ class Opcode:
     HEARTBEAT = 1
     IDENTIFY = 2
     PRESENCE_UPDATE = 3
+    VOICE_STATE_UPDATE = 4
     RESUME = 6
     RECONNECT = 7
     INVALID_SESSION = 9
@@ -78,4 +79,67 @@ def gateway_url_of(base_url: str) -> str:
     parts = urlsplit(normalize_base_url(base_url))
     scheme = "wss" if parts.scheme == "https" else "ws"
     path = parts.path.rstrip("/") + "/gateway"
+    return urlunsplit((scheme, parts.netloc, path, "", ""))
+
+
+class VoiceLimits:
+    FRAME_MS = 20
+    PACKET_MAX_BYTES = 1276
+    FRAMES_PER_SECOND = 50
+    BURST = 10
+
+
+OPUS_SILENCE = bytes([0xF8, 0xFF, 0xFE])
+
+
+def _frame_duration_us(config: int) -> int:
+    if config <= 11:
+        return (10_000, 20_000, 40_000, 60_000)[config % 4]
+    if config <= 15:
+        return (10_000, 20_000)[config % 2]
+    return (2_500, 5_000, 10_000, 20_000)[config % 4]
+
+
+def opus_packet_duration_us(packet: bytes) -> int | None:
+    if not packet:
+        return None
+    toc = packet[0]
+    frame = _frame_duration_us(toc >> 3)
+    code = toc & 0b11
+    frames = 1
+    if code == 1:
+        if len(packet) % 2 == 0:
+            return None
+        frames = 2
+    elif code == 2:
+        if len(packet) < 2:
+            return None
+        first = packet[1]
+        if first >= 252:
+            if len(packet) < 3:
+                return None
+            length, header = first + 4 * packet[2], 3
+        else:
+            length, header = first, 2
+        if length > 1275 or header + length > len(packet):
+            return None
+        frames = 2
+    elif code == 3:
+        if len(packet) < 2:
+            return None
+        frames = packet[1] & 0b0011_1111
+        if frames == 0:
+            return None
+    total = frame * frames
+    return total if total <= 120_000 else None
+
+
+def is_bot_opus_packet(packet: bytes) -> bool:
+    return 1 <= len(packet) <= VoiceLimits.PACKET_MAX_BYTES and opus_packet_duration_us(packet) == 20_000
+
+
+def voice_url_of(base_url: str, endpoint: str) -> str:
+    parts = urlsplit(normalize_base_url(base_url))
+    scheme = "wss" if parts.scheme == "https" else "ws"
+    path = endpoint if endpoint.startswith("/") else f"/{endpoint}"
     return urlunsplit((scheme, parts.netloc, path, "", ""))

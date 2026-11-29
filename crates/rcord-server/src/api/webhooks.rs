@@ -2,7 +2,7 @@ use super::app_media;
 use super::audit::Audit;
 use super::guilds::require_member;
 use super::messages::post_as_webhook;
-use crate::auth::{generate_token, AuthUser};
+use crate::auth::{generate_token, Caller};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use axum::extract::{Path, State};
@@ -64,7 +64,7 @@ fn now() -> i64 {
 
 pub async fn list(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(guild_id): Path<u64>,
 ) -> AppResult<Json<Vec<Webhook>>> {
     let guild_id = GuildId::from_u64(guild_id);
@@ -75,7 +75,7 @@ pub async fn list(
 
 pub async fn create(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(guild_id): Path<u64>,
     Json(body): Json<CreateWebhookRequest>,
 ) -> AppResult<Json<Webhook>> {
@@ -156,7 +156,7 @@ pub async fn create(
 
 pub async fn remove(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(webhook_id): Path<u64>,
 ) -> AppResult<&'static str> {
     let record = webhooks::get(&state.db.pool, WebhookId::from_u64(webhook_id))

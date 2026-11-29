@@ -6,13 +6,18 @@ export {
   ActionRowBuilder,
   ButtonBuilder,
   EmbedBuilder,
+  EntitySelectBuilder,
   Limits,
+  ModalBuilder,
   SelectMenuBuilder,
+  TextInputBuilder,
   embedLength,
   embeds,
   parseColor,
   rows,
 } from "./builders.ts";
+export { VoiceSession } from "./voice.ts";
+export type { VoiceSessionOptions, VoiceSocketFactory } from "./voice.ts";
 export { GatewayConnection, backoffDelay, closeDecision } from "./gateway.ts";
 export type { BackoffOptions, CloseDecision, GatewayOptions, SocketFactory } from "./gateway.ts";
 export { RestClient, retryDelayMs } from "./rest.ts";
@@ -23,12 +28,17 @@ export {
   CloseCode,
   DEFAULT_INTENTS,
   Intents,
+  OPUS_SILENCE,
   Opcode,
   Permissions,
   RCORD_EPOCH_MS,
+  VoiceLimits,
   gatewayUrlOf,
+  isBotOpusPacket,
   isCleartextRemote,
   normalizeBaseUrl,
+  opusPacketDurationUs,
   snowflakeTime,
+  voiceUrlOf,
 } from "./constants.ts";
 export type * from "./types.ts";

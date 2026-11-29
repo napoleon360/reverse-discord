@@ -8,6 +8,7 @@
     GATEWAY_OPCODES,
     QUICKSTART_STEPS,
     REST_ROUTES,
+    VOICE_STEPS,
     TOKEN_PLACEHOLDER,
     installCommand,
     instanceOrigin,
@@ -157,6 +158,18 @@
       <tbody>
         {#each COMPONENT_FIELDS as row (row.name)}
           <tr><td>{row.name}</td><td><code>{row.detail}</code></td></tr>
+        {/each}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="block">
+    <h3>Voix des robots</h3>
+    <table data-testid="docs-voice">
+      <thead><tr><th>Étape</th><th>Détail</th></tr></thead>
+      <tbody>
+        {#each VOICE_STEPS as row (row.name)}
+          <tr><td>{row.name}</td><td>{row.detail}</td></tr>
         {/each}
       </tbody>
     </table>

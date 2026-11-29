@@ -1,8 +1,15 @@
 <script lang="ts">
+  import { absoluteUrl } from "../lib/api";
   import type { Message } from "../lib/api";
-  import type { AppComponent, ButtonComponent, RichEmbed, SelectComponent } from "../lib/appTypes";
-  import { embedColor } from "../lib/botKit";
-  import { displayName } from "../lib/format";
+  import type {
+    AppComponent,
+    ButtonComponent,
+    EntitySelectComponent,
+    RichEmbed,
+    SelectComponent,
+  } from "../lib/appTypes";
+  import { deferredStale, embedColor, embedTimestamp } from "../lib/botKit";
+  import { displayName, snowflakeDate } from "../lib/format";
   import { pendingInteractions, press } from "../lib/slashCommands";
   import { app, findUser } from "../lib/store";
   import RcordSelect from "./RcordSelect.svelte";
@@ -29,8 +36,51 @@
     ),
   );
 
+  const deferred = $derived(parts.interaction?.deferred === true);
+  const stale = $derived(deferred && deferredStale(snowflakeDate(message.id)?.getTime() ?? null, Date.now()));
+
   function selectOf(component: AppComponent): SelectComponent | null {
     return component.type === "select" ? component : null;
+  }
+
+  function entityOf(component: AppComponent): EntitySelectComponent | null {
+    return component.type === "user_select" || component.type === "role_select" || component.type === "channel_select"
+      ? component
+      : null;
+  }
+
+  function entityChoices(select: EntitySelectComponent): { value: string; label: string; hint?: string }[] {
+    if (select.type === "user_select") {
+      return $app.members.map((member) => ({
+        value: member.id,
+        label: displayName(member, member.id),
+        hint: member.bot === true ? "Robot" : undefined,
+      }));
+    }
+    if (select.type === "role_select") {
+      return $app.roles
+        .filter((role) => role.id !== $app.activeGuildId)
+        .map((role) => ({ value: role.id, label: role.name }));
+    }
+    return $app.channels
+      .filter((channel) => channel.kind !== "category")
+      .map((channel) => ({ value: channel.id, label: `#${channel.name}` }));
+  }
+
+  function entityPlaceholder(select: EntitySelectComponent): string {
+    if (select.placeholder) {
+      return select.placeholder;
+    }
+    if (select.type === "user_select") {
+      return "Choisir un membre…";
+    }
+    return select.type === "role_select" ? "Choisir un rôle…" : "Choisir un salon…";
+  }
+
+  function toggleEntity(select: EntitySelectComponent, value: string, on: boolean): void {
+    const current = chosen[select.custom_id] ?? [];
+    const next = on ? [...current.filter((entry) => entry !== value), value] : current.filter((entry) => entry !== value);
+    chosen = { ...chosen, [select.custom_id]: next.slice(0, select.max_values ?? 1) };
   }
 
   function buttonOf(component: AppComponent): ButtonComponent | null {
@@ -59,7 +109,11 @@
   }
 
   function embedText(embed: RichEmbed): string {
-    return embed.title ?? embed.description ?? "";
+    return embed.title ?? embed.description ?? embed.author?.name ?? "";
+  }
+
+  function localMedia(url: string | undefined): string | null {
+    return absoluteUrl(url);
   }
 </script>
 
@@ -70,10 +124,33 @@
   </p>
 {/if}
 
+{#if deferred}
+  {#if stale}
+    <p class="thinking stale" data-testid="interaction-stale">{label} n'a pas répondu.</p>
+  {:else}
+    <p class="thinking" role="status" data-testid="interaction-thinking">
+      <span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>{label} réfléchit…
+    </p>
+  {/if}
+{/if}
+
 {#each embeds as embed, index (index)}
   {@const color = embedColor(embed)}
+  {@const authorIcon = localMedia(embed.author?.icon_url)}
+  {@const footerIcon = localMedia(embed.footer?.icon_url)}
+  {@const picture = localMedia(embed.image?.url)}
   <article class="embed" style:border-left-color={color ?? undefined} data-testid="rich-embed" aria-label={embedText(embed)}>
     <div class="embed-body">
+      {#if embed.author}
+        <p class="author" data-testid="embed-author">
+          {#if authorIcon !== null}<img class="author-icon" src={authorIcon} alt="" loading="lazy" />{/if}
+          {#if embed.author.url}
+            <a href={embed.author.url} target="_blank" rel="noopener noreferrer">{embed.author.name}</a>
+          {:else}
+            <span>{embed.author.name}</span>
+          {/if}
+        </p>
+      {/if}
       {#if embed.title}
         {#if embed.url}
           <a class="title" href={embed.url} target="_blank" rel="noopener noreferrer">{embed.title}</a>
@@ -94,12 +171,24 @@
           {/each}
         </div>
       {/if}
-      {#if embed.footer}
-        <p class="footer">{embed.footer.text}</p>
+      {#if picture !== null}
+        <img class="picture" src={picture} alt="" loading="lazy" data-testid="embed-image" />
+      {/if}
+      {#if embed.footer || typeof embed.timestamp === "number"}
+        <p class="footer" data-testid="embed-footer">
+          {#if footerIcon !== null}<img class="footer-icon" src={footerIcon} alt="" loading="lazy" />{/if}
+          {#if embed.footer}<span>{embed.footer.text}</span>{/if}
+          {#if embed.footer && typeof embed.timestamp === "number"}<span aria-hidden="true">·</span>{/if}
+          {#if typeof embed.timestamp === "number"}
+            <time datetime={new Date(embed.timestamp).toISOString()} data-testid="embed-timestamp">
+              {embedTimestamp(embed.timestamp, "fr-FR")}
+            </time>
+          {/if}
+        </p>
       {/if}
     </div>
-    {#if embed.thumbnail}
-      <img class="thumbnail" src={embed.thumbnail.url} alt="" loading="lazy" referrerpolicy="no-referrer" />
+    {#if localMedia(embed.thumbnail?.url) !== null}
+      <img class="thumbnail" src={localMedia(embed.thumbnail?.url)} alt="" loading="lazy" referrerpolicy="no-referrer" />
     {/if}
   </article>
 {/each}
@@ -109,6 +198,7 @@
     {#each row.components as component, componentIndex (componentIndex)}
       {@const button = buttonOf(component)}
       {@const select = selectOf(component)}
+      {@const entity = entityOf(component)}
       {#if button !== null}
         {#if button.style === "link" && button.url}
           <a
@@ -164,6 +254,43 @@
               class="button primary"
               disabled={(chosen[select.custom_id] ?? []).length < (select.min_values ?? 1)}
               onclick={() => void trigger(select.custom_id, chosen[select.custom_id] ?? [])}
+            >
+              Valider
+            </button>
+          </fieldset>
+        {/if}
+      {:else if entity !== null}
+        {#if (entity.max_values ?? 1) <= 1}
+          <div class="select">
+            <RcordSelect
+              value={""}
+              options={entityChoices(entity)}
+              placeholder={entityPlaceholder(entity)}
+              label={entityPlaceholder(entity)}
+              testid={`component-select-${entity.custom_id}`}
+              disabled={entity.disabled === true || busy.has(entity.custom_id)}
+              compact
+              onchange={(value: string) => void trigger(entity.custom_id, [value])}
+            />
+          </div>
+        {:else}
+          <fieldset class="multi entities" disabled={entity.disabled === true || busy.has(entity.custom_id)}>
+            <legend>{entityPlaceholder(entity)}</legend>
+            {#each entityChoices(entity) as option (option.value)}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={(chosen[entity.custom_id] ?? []).includes(option.value)}
+                  onchange={(event) => toggleEntity(entity, option.value, event.currentTarget.checked)}
+                />
+                {option.label}
+              </label>
+            {/each}
+            <button
+              type="button"
+              class="button primary"
+              disabled={(chosen[entity.custom_id] ?? []).length < (entity.min_values ?? 1)}
+              onclick={() => void trigger(entity.custom_id, chosen[entity.custom_id] ?? [])}
             >
               Valider
             </button>
@@ -253,9 +380,91 @@
     font-weight: 700;
   }
   .footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
     margin: 0;
     color: var(--text-muted);
     font-size: 0.75rem;
+  }
+  .author {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    color: var(--text-strong);
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+  .author a {
+    color: inherit;
+  }
+  .author-icon,
+  .footer-icon {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    object-fit: cover;
+  }
+  .footer-icon {
+    width: 16px;
+    height: 16px;
+  }
+  .picture {
+    max-width: 100%;
+    max-height: 300px;
+    border-radius: 6px;
+    object-fit: contain;
+  }
+  .thinking {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 2px 0 4px;
+    color: var(--text-muted);
+    font-size: 0.875rem;
+    font-style: italic;
+  }
+  .thinking.stale {
+    color: var(--rcord-danger, #da373c);
+    font-style: normal;
+  }
+  .dots {
+    display: inline-flex;
+    gap: 3px;
+  }
+  .dots span {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background-color: currentColor;
+    animation: blink 1.2s infinite ease-in-out;
+  }
+  .dots span:nth-child(2) {
+    animation-delay: 0.2s;
+  }
+  .dots span:nth-child(3) {
+    animation-delay: 0.4s;
+  }
+  @keyframes blink {
+    0%,
+    80%,
+    100% {
+      opacity: 0.25;
+    }
+    40% {
+      opacity: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dots span {
+      animation: none;
+    }
+  }
+  .entities {
+    max-height: 220px;
+    overflow-y: auto;
   }
   .thumbnail {
     flex: none;

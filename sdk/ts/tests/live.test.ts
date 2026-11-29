@@ -297,6 +297,74 @@ function steady(scene: Scene, flavour: string): void {
   }
 }
 
+async function command(scene: Scene, name: string, options: Json[] = []): Promise<Json> {
+  const commands = await scene.harness.api("GET", `/guilds/${scene.guildId}/commands`, scene.owner);
+  const found = (commands.body as Json[]).find((entry) => entry.name === name && entry.application_id === scene.starter.id);
+  assert.ok(found !== undefined, `/${name} registered: ${JSON.stringify(commands.body)}`);
+  const accepted = await scene.harness.api("POST", "/interactions", scene.owner, {
+    type: "command",
+    channel_id: scene.channelId,
+    command_id: found.id,
+    options,
+  });
+  assert.equal(accepted.status, 202, JSON.stringify(accepted.body));
+  return accepted.body as Json;
+}
+
+async function ticketFlow(scene: Scene): Promise<void> {
+  const { harness, watcher } = scene;
+  const opened = await command(scene, "ticket");
+  const modal = await watcher.next("INTERACTION_MODAL_CREATE", (data) => data.interaction_id === opened.id);
+  assert.equal(modal.title, "Nouveau ticket");
+  assert.equal(modal.components[0].custom_id, "subject");
+  const submitted = await harness.api("POST", "/interactions", scene.owner, {
+    type: "modal_submit",
+    modal_id: modal.id,
+    values: [{ custom_id: "subject", value: "Remboursement" }],
+  });
+  assert.equal(submitted.status, 202, JSON.stringify(submitted.body));
+  const thinking = await watcher.next("MESSAGE_CREATE", (message) => message.app?.interaction?.id === submitted.body.id);
+  assert.equal(thinking.app.interaction.deferred, true);
+  const filled = await watcher.next("MESSAGE_UPDATE", (message) => message.id === thinking.id);
+  assert.equal(filled.content, "Ticket « Remboursement » enregistré.");
+  const whisper = await watcher.next("MESSAGE_CREATE", (message) => message.app?.ephemeral === true && message.app?.interaction?.id === submitted.body.id);
+  assert.equal(whisper.content, "Merci sdk_owner, un modérateur arrive.");
+}
+
+async function radioFlow(scene: Scene): Promise<void> {
+  const { harness } = scene;
+  const channels = await harness.api("GET", `/guilds/${scene.guildId}/channels`, scene.owner);
+  const voice = (channels.body as Json[]).find((channel) => channel.kind === "voice")?.id as string;
+  const joined = await harness.api("POST", "/voice/join", scene.owner, { guild_id: scene.guildId, channel_id: voice });
+  assert.equal(joined.status, 200, JSON.stringify(joined.body));
+  const relay = new WebSocket(`${harness.base.replace(/^http/, "ws")}/api/v1/voice/relay`);
+  relay.binaryType = "arraybuffer";
+  const heard: Uint8Array[] = [];
+  relay.addEventListener("message", (event: MessageEvent) => {
+    if (event.data instanceof ArrayBuffer) {
+      heard.push(new Uint8Array(event.data));
+    }
+  });
+  await new Promise<void>((done, fail) => {
+    relay.addEventListener("open", () => done(), { once: true });
+    relay.addEventListener("error", () => fail(new Error("relay refused the connection")), { once: true });
+  });
+  relay.send(JSON.stringify({ op: "hello", token: scene.owner.replace(/^Bearer /, "") }));
+  try {
+    await command(scene, "radio", [{ name: "salon", value: voice }]);
+    await until("bot audio over the relay", async () => (heard.length >= 5 ? true : null), 20_000);
+    const frame = heard[0] as Uint8Array;
+    assert.equal(frame[0], 1);
+    assert.deepEqual([...frame.slice(18)], [0xf8, 0xff, 0xfe]);
+    const sender = new DataView(frame.buffer, frame.byteOffset + 2, 8).getBigUint64(0);
+    const bot = await harness.api("GET", `/applications/${scene.starter.id}`, scene.owner);
+    assert.equal(sender.toString(), bot.body.bot.id);
+  } finally {
+    relay.close();
+    await harness.api("POST", "/voice/leave", scene.owner, {});
+  }
+}
+
 async function exercise(scene: Scene, flavour: string, command: string, args: string[]): Promise<void> {
   const { harness, watcher } = scene;
   let bot: ChildProcess | null = null;
@@ -328,6 +396,8 @@ async function exercise(scene: Scene, flavour: string, command: string, args: st
     const whisper = await watcher.next("MESSAGE_CREATE", (message) => message.app?.interaction?.id === thanked.id);
     assert.equal(whisper.app.ephemeral, true);
     assert.equal(whisper.content, "Avec plaisir, sdk_owner !");
+    await ticketFlow(scene);
+    await radioFlow(scene);
     steady(scene, flavour);
   } catch (error) {
     console.error(harness.output.join(""));
@@ -378,6 +448,7 @@ test("the starter bots answer /ping with an embed and buttons against a real rco
       await exercise(scene, "TypeScript", process.execPath, [join(sdkRoot, "examples", "starter-bot.ts")]);
     });
     await context.test("Python starter bot", async () => {
+      await sleep(10_000);
       await exercise(scene, "Python", python, ["-B", join(repoRoot, "sdk", "python", "examples", "starter_bot.py")]);
     });
     await context.test("documented TypeScript quickstart, built package", async () => {

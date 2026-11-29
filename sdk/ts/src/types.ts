@@ -27,8 +27,11 @@ export interface RichEmbed {
   url?: string;
   color?: number;
   fields?: EmbedField[];
-  footer?: { text: string };
+  footer?: { text: string; icon_url?: string };
   thumbnail?: { url: string };
+  image?: { url: string };
+  author?: { name: string; url?: string; icon_url?: string };
+  timestamp?: number;
 }
 
 export type ButtonStyle = "primary" | "secondary" | "success" | "danger" | "link";
@@ -60,7 +63,42 @@ export interface SelectMenuComponent {
   disabled?: boolean;
 }
 
-export type Component = ButtonComponent | SelectMenuComponent;
+export type EntitySelectType = "user_select" | "role_select" | "channel_select";
+
+export interface EntitySelectComponent {
+  type: EntitySelectType;
+  custom_id: string;
+  placeholder?: string;
+  min_values?: number;
+  max_values?: number;
+  disabled?: boolean;
+}
+
+export type Component = ButtonComponent | SelectMenuComponent | EntitySelectComponent;
+
+export type TextInputStyle = "short" | "paragraph";
+
+export interface TextInput {
+  custom_id: string;
+  label: string;
+  style?: TextInputStyle;
+  placeholder?: string;
+  value?: string;
+  required?: boolean;
+  min_length?: number;
+  max_length?: number;
+}
+
+export interface ModalSpec {
+  custom_id: string;
+  title: string;
+  components: TextInput[];
+}
+
+export interface ModalValue {
+  custom_id: string;
+  value: string;
+}
 
 export interface ActionRow {
   components: Component[];
@@ -70,6 +108,7 @@ export interface MessageInteraction {
   id: Snowflake;
   name: string;
   user_id: Snowflake;
+  deferred?: boolean;
 }
 
 export interface AppMessage {
@@ -97,13 +136,35 @@ export interface Message {
   app?: AppMessage;
 }
 
-export type CommandOptionType = "string" | "integer" | "boolean" | "user" | "channel";
+export type CommandOptionType =
+  | "string"
+  | "integer"
+  | "boolean"
+  | "user"
+  | "channel"
+  | "role"
+  | "number"
+  | "mentionable"
+  | "subcommand"
+  | "subcommand_group";
+
+export interface CommandChoice {
+  name: string;
+  value: string | number;
+}
 
 export interface CommandOption {
   name: string;
   description: string;
   type: CommandOptionType;
   required?: boolean;
+  choices?: CommandChoice[];
+  options?: CommandOption[];
+  min_value?: number;
+  max_value?: number;
+  min_length?: number;
+  max_length?: number;
+  autocomplete?: boolean;
 }
 
 export interface CommandSpec {
@@ -121,12 +182,18 @@ export interface ApplicationCommand extends CommandSpec {
 export interface ResolvedOption {
   name: string;
   type: CommandOptionType;
-  value: string | number | boolean;
+  value: string | number | boolean | null;
+  options?: ResolvedOption[];
+  focused?: boolean;
 }
+
+export type ComponentType = "button" | "select" | EntitySelectType;
 
 export type InteractionData =
   | { type: "command"; command_id: Snowflake; name: string; options: ResolvedOption[] }
-  | { type: "component"; custom_id: string; component_type: "button" | "select"; values: string[] };
+  | { type: "component"; custom_id: string; component_type: ComponentType; values: string[] }
+  | { type: "modal_submit"; custom_id: string; fields: ModalValue[] }
+  | { type: "autocomplete"; command_id: Snowflake; name: string; options: ResolvedOption[] };
 
 export interface InteractionPayload {
   id: Snowflake;
@@ -137,6 +204,33 @@ export interface InteractionPayload {
   user: User;
   data: InteractionData;
   message?: Message;
+  app_permissions?: number;
+}
+
+export interface GuildMemberDetail {
+  user: User;
+  role_ids: Snowflake[];
+  nick?: string;
+  timed_out_until?: number;
+}
+
+export interface VoiceServerUpdate {
+  guild_id: Snowflake;
+  channel_id: Snowflake;
+  endpoint: string;
+  ticket: string;
+  expires_in_secs: number;
+  mode: "sfu" | "p2p";
+  frame_ms: number;
+  packet_max_bytes: number;
+  frames_per_second: number;
+}
+
+export interface VoiceStateRefused {
+  guild_id?: Snowflake | null;
+  channel_id?: Snowflake | null;
+  code: number;
+  message: string;
 }
 
 export interface ReadyPayload {

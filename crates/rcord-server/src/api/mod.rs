@@ -101,7 +101,9 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/channels/{channel_id}",
-            patch(channels::update).delete(channels::remove),
+            get(channels::show)
+                .patch(channels::update)
+                .delete(channels::remove),
         )
         .route(
             "/channels/{channel_id}/messages",
@@ -109,7 +111,9 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/channels/{channel_id}/messages/{message_id}",
-            patch(messages::edit).delete(messages::delete),
+            get(messages::show)
+                .patch(messages::edit)
+                .delete(messages::delete),
         )
         .route(
             "/channels/{channel_id}/messages/{message_id}/attachments",

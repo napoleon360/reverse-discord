@@ -680,6 +680,12 @@ async fn on_frame(
         Opcode::VOICE_SPEAKING,
         Opcode::WHITEBOARD_OP,
     ];
+    if bot && frame.op == Opcode::VOICE_STATE_UPDATE {
+        if let Some(user_id) = authenticated {
+            super::bot_voice::update(state, user_id, frame.d).await;
+        }
+        return Flow::Continue;
+    }
     if bot && human_only.contains(&frame.op) {
         return Flow::Continue;
     }

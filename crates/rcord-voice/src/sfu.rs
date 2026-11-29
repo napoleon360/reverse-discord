@@ -1,7 +1,8 @@
 use crate::engine::Engine;
 use rcord_common::config::env_or;
 use rcord_common::time::unix_now_ms;
-use rcord_proto::voice::{SfuCommand, SfuEnvelope, SfuReply, SFU_CONTROL_MAX_BYTES};
+use rcord_proto::bot_voice::BOT_VOICE_PACKET_MAX_BYTES;
+use rcord_proto::voice::{SfuCommand, SfuEnvelope, SfuFeedOpen, SfuReply, SFU_CONTROL_MAX_BYTES};
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket as StdUdpSocket};
 use std::sync::Arc;
@@ -18,10 +19,32 @@ const CONTROL_READ_TIMEOUT: Duration = Duration::from_secs(10);
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 const ROUTE_PROBE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 9);
 const LOAD_LOG_INTERVAL: Duration = Duration::from_secs(60);
+const FEED_QUEUE: usize = 512;
+pub const FEED_IDLE_READ: Duration = Duration::from_secs(30);
 
 pub struct Job {
     pub command: SfuCommand,
     pub reply: oneshot::Sender<SfuReply>,
+}
+
+pub enum FeedInput {
+    Open {
+        open: SfuFeedOpen,
+        reply: oneshot::Sender<Result<u64, &'static str>>,
+    },
+    Frame {
+        feed: u64,
+        payload: Vec<u8>,
+    },
+    End {
+        feed: u64,
+    },
+}
+
+#[derive(Clone)]
+struct Lanes {
+    jobs: mpsc::Sender<Job>,
+    feeds: mpsc::Sender<FeedInput>,
 }
 
 #[derive(Clone, Debug)]
@@ -131,10 +154,14 @@ pub async fn serve(
     secret: String,
 ) -> anyhow::Result<()> {
     let (jobs_tx, mut jobs) = mpsc::channel::<Job>(CONTROL_QUEUE);
+    let (feeds_tx, mut feeds) = mpsc::channel::<FeedInput>(FEED_QUEUE);
     let _control = AbortOnDrop(tokio::spawn(accept_control(
         listener,
         Arc::from(secret),
-        jobs_tx,
+        Lanes {
+            jobs: jobs_tx,
+            feeds: feeds_tx,
+        },
     )));
     let mut buf = vec![0u8; RECEIVE_BUFFER];
     let mut census = tokio::time::interval(LOAD_LOG_INTERVAL);
@@ -174,6 +201,22 @@ pub async fn serve(
                 });
                 let _ = job.reply.send(reply);
             }
+            Some(input) = feeds.recv() => {
+                match input {
+                    FeedInput::Open { open, reply } => {
+                        let opened = engine.open_feed(open.user_id, open.channel_id, open.mute, Instant::now());
+                        let _ = reply.send(opened);
+                    }
+                    FeedInput::Frame { feed, payload } => {
+                        engine.inject(feed, &payload, Instant::now(), &mut |destination, bytes| {
+                            let _ = socket.try_send_to(bytes, destination);
+                        });
+                    }
+                    FeedInput::End { feed } => {
+                        engine.close_feed(feed);
+                    }
+                }
+            }
             _ = tokio::time::sleep_until(deadline) => {
                 let removed = engine.tick(Instant::now(), &mut |destination, payload| {
                     let _ = socket.try_send_to(payload, destination);
@@ -186,11 +229,11 @@ pub async fn serve(
     }
 }
 
-async fn accept_control(listener: TcpListener, secret: Arc<str>, jobs: mpsc::Sender<Job>) {
+async fn accept_control(listener: TcpListener, secret: Arc<str>, lanes: Lanes) {
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
-                tokio::spawn(control_connection(stream, secret.clone(), jobs.clone()));
+                tokio::spawn(control_connection(stream, secret.clone(), lanes.clone()));
             }
             Err(failure) => {
                 warn!(%failure, "control listener accept failed");
@@ -214,7 +257,49 @@ async fn dispatch(jobs: &mpsc::Sender<Job>, command: SfuCommand) -> SfuReply {
     answer.await.unwrap_or_else(|_| refusal("unavailable"))
 }
 
-async fn control_connection(mut stream: TcpStream, secret: Arc<str>, jobs: mpsc::Sender<Job>) {
+async fn seal_and_send(
+    write: &mut tokio::net::tcp::WriteHalf<'_>,
+    secret: &str,
+    request: &SfuEnvelope,
+    reply: &SfuReply,
+) -> bool {
+    let sealed = SfuEnvelope::seal_reply(secret, request, unix_now_ms() / 1000, reply);
+    let mut encoded = serde_json::to_vec(&sealed).unwrap_or_default();
+    encoded.push(b'\n');
+    write.write_all(&encoded).await.is_ok()
+}
+
+async fn feed_frames<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut R,
+    feed: u64,
+    feeds: &mpsc::Sender<FeedInput>,
+) {
+    let mut header = [0u8; 2];
+    loop {
+        match tokio::time::timeout(FEED_IDLE_READ, reader.read_exact(&mut header)).await {
+            Ok(Ok(_)) => {}
+            _ => return,
+        }
+        let length = usize::from(u16::from_be_bytes(header));
+        if length == 0 {
+            continue;
+        }
+        if length > BOT_VOICE_PACKET_MAX_BYTES {
+            return;
+        }
+        let mut payload = vec![0u8; length];
+        match tokio::time::timeout(CONTROL_READ_TIMEOUT, reader.read_exact(&mut payload)).await {
+            Ok(Ok(_)) => {}
+            _ => return,
+        }
+        match feeds.try_send(FeedInput::Frame { feed, payload }) {
+            Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => {}
+            Err(mpsc::error::TrySendError::Closed(_)) => return,
+        }
+    }
+}
+
+async fn control_connection(mut stream: TcpStream, secret: Arc<str>, lanes: Lanes) {
     let (read, mut write) = stream.split();
     let mut reader = BufReader::new(read.take(SFU_CONTROL_MAX_BYTES as u64));
     let mut line = String::new();
@@ -226,15 +311,106 @@ async fn control_connection(mut stream: TcpStream, secret: Arc<str>, jobs: mpsc:
         return;
     };
     let now_secs = unix_now_ms() / 1000;
-    let reply = match request.open_request::<SfuCommand>(&secret, now_secs) {
-        Some(command) => dispatch(&jobs, command).await,
-        None => refusal("unauthorized"),
+    if let Some(command) = request.open_request::<SfuCommand>(&secret, now_secs) {
+        let reply = dispatch(&lanes.jobs, command).await;
+        seal_and_send(&mut write, &secret, &request, &reply).await;
+        let _ = write.shutdown().await;
+        return;
+    }
+    let Some(open) = request.open_feed(&secret, now_secs) else {
+        seal_and_send(&mut write, &secret, &request, &refusal("unauthorized")).await;
+        let _ = write.shutdown().await;
+        return;
     };
-    let sealed = SfuEnvelope::seal_reply(&secret, &request, unix_now_ms() / 1000, &reply);
-    let mut encoded = serde_json::to_vec(&sealed).unwrap_or_default();
-    encoded.push(b'\n');
-    let _ = write.write_all(&encoded).await;
+    let (answer, opened) = oneshot::channel();
+    if lanes
+        .feeds
+        .send(FeedInput::Open {
+            open,
+            reply: answer,
+        })
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let feed = match opened.await.unwrap_or(Err("unavailable")) {
+        Ok(feed) => feed,
+        Err(reason) => {
+            seal_and_send(&mut write, &secret, &request, &refusal(reason)).await;
+            let _ = write.shutdown().await;
+            return;
+        }
+    };
+    if seal_and_send(
+        &mut write,
+        &secret,
+        &request,
+        &SfuReply::Done { applied: true },
+    )
+    .await
+    {
+        reader.get_mut().set_limit(u64::MAX);
+        feed_frames(&mut reader, feed, &lanes.feeds).await;
+    }
+    let _ = lanes.feeds.send(FeedInput::End { feed }).await;
     let _ = write.shutdown().await;
+}
+
+pub struct FeedStream {
+    stream: TcpStream,
+}
+
+impl FeedStream {
+    pub async fn open(
+        addr: SocketAddr,
+        secret: &str,
+        open: &SfuFeedOpen,
+        timeout: Duration,
+    ) -> anyhow::Result<Self> {
+        let exchange = async {
+            let mut stream = TcpStream::connect(addr).await?;
+            stream.set_nodelay(true)?;
+            let envelope = SfuEnvelope::seal_feed(secret, unix_now_ms() / 1000, open);
+            let mut encoded = serde_json::to_vec(&envelope)?;
+            encoded.push(b'\n');
+            stream.write_all(&encoded).await?;
+            let mut line = Vec::new();
+            let mut byte = [0u8; 1];
+            while line.len() < SFU_CONTROL_MAX_BYTES {
+                stream.read_exact(&mut byte).await?;
+                if byte[0] == b'\n' {
+                    break;
+                }
+                line.push(byte[0]);
+            }
+            let sealed: SfuEnvelope = serde_json::from_slice(&line)?;
+            let reply = sealed
+                .open_reply::<SfuReply>(secret, &envelope, unix_now_ms() / 1000)
+                .ok_or_else(|| anyhow::anyhow!("unauthenticated feed reply"))?;
+            match reply {
+                SfuReply::Done { applied: true } => Ok(Self { stream }),
+                SfuReply::Error { reason } => Err(anyhow::anyhow!("feed refused: {reason}")),
+                other => Err(anyhow::anyhow!("unexpected feed reply: {other:?}")),
+            }
+        };
+        tokio::time::timeout(timeout, exchange).await?
+    }
+
+    pub async fn send(&mut self, payload: &[u8]) -> std::io::Result<()> {
+        let length = u16::try_from(payload.len())
+            .ok()
+            .filter(|length| usize::from(*length) <= BOT_VOICE_PACKET_MAX_BYTES)
+            .ok_or_else(|| std::io::Error::new(ErrorKind::InvalidInput, "frame too large"))?;
+        let mut framed = Vec::with_capacity(payload.len() + 2);
+        framed.extend_from_slice(&length.to_be_bytes());
+        framed.extend_from_slice(payload);
+        self.stream.write_all(&framed).await
+    }
+
+    pub async fn keepalive(&mut self) -> std::io::Result<()> {
+        self.stream.write_all(&[0, 0]).await
+    }
 }
 
 pub async fn request(
@@ -453,6 +629,102 @@ mod tests {
         .expect("disconnect");
         assert_eq!(dropped, SfuReply::Done { applied: true });
         assert!(!running.is_finished());
+        running.abort();
+    }
+
+    async fn injected(control_addr: SocketAddr) -> Vec<rcord_proto::voice::SfuParticipantStatus> {
+        let status = request(
+            control_addr,
+            SECRET,
+            &SfuCommand::Status,
+            Duration::from_secs(5),
+        )
+        .await
+        .expect("status");
+        let SfuReply::Status { participants, .. } = status else {
+            panic!("expected a status");
+        };
+        participants
+            .into_iter()
+            .filter(|participant| participant.injected)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_bot_feed_opens_only_under_its_own_context_and_closes_with_its_stream() {
+        let media = UdpSocket::bind("127.0.0.1:0").await.expect("media socket");
+        let candidate = media.local_addr().expect("media address");
+        let control = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("control socket");
+        let control_addr = control.local_addr().expect("control address");
+        let running = tokio::spawn(serve(
+            media,
+            control,
+            Engine::new(SECRET, candidate),
+            SECRET.to_owned(),
+        ));
+        let open = SfuFeedOpen {
+            user_id: UserId::from_u64(77),
+            channel_id: CHANNEL,
+            mute: false,
+        };
+        assert!(FeedStream::open(
+            control_addr,
+            "ffffffffffffffffffffffffffffffff",
+            &open,
+            Duration::from_secs(5)
+        )
+        .await
+        .is_err());
+        let mut forged = TcpStream::connect(control_addr).await.expect("connect");
+        let envelope = SfuEnvelope::seal_request(SECRET, unix_now_ms() / 1000, &open);
+        let mut encoded = serde_json::to_vec(&envelope).expect("json");
+        encoded.push(b'\n');
+        forged.write_all(&encoded).await.expect("write");
+        let mut answer = String::new();
+        BufReader::new(forged)
+            .read_line(&mut answer)
+            .await
+            .expect("reply");
+        let sealed: SfuEnvelope = serde_json::from_str(answer.trim_end()).expect("envelope");
+        assert_eq!(
+            sealed.open_reply::<SfuReply>(SECRET, &envelope, unix_now_ms() / 1000),
+            Some(SfuReply::Error {
+                reason: "unauthorized".into()
+            })
+        );
+        assert!(injected(control_addr).await.is_empty());
+        let mut stream = FeedStream::open(control_addr, SECRET, &open, Duration::from_secs(5))
+            .await
+            .expect("feed");
+        for _ in 0..3 {
+            stream.send(&[0xF8, 0x01, 0x02]).await.expect("frame");
+        }
+        stream.keepalive().await.expect("keepalive");
+        let mut listed = Vec::new();
+        for _ in 0..50 {
+            listed = injected(control_addr).await;
+            if listed.first().is_some_and(|entry| entry.frames_in == 3) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].user_id, open.user_id);
+        assert_eq!(listed[0].frames_in, 3);
+        assert!(stream
+            .send(&[0u8; BOT_VOICE_PACKET_MAX_BYTES + 1])
+            .await
+            .is_err());
+        drop(stream);
+        for _ in 0..50 {
+            if injected(control_addr).await.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(injected(control_addr).await.is_empty());
         running.abort();
     }
 }

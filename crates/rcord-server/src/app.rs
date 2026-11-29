@@ -195,6 +195,10 @@ fn api_routes() -> Router<AppState> {
         .merge(api::stream_previews::routes())
         .merge(api::voice_invites::routes())
         .route(RELAY_PATH, get(gateway::relay::ws_handler))
+        .route(
+            rcord_proto::bot_voice::BOT_VOICE_PATH,
+            get(gateway::bot_voice::ws_handler),
+        )
 }
 
 pub const UI_CONTENT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";

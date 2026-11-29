@@ -268,12 +268,12 @@ async fn commands_are_replaced_per_scope_and_capped_across_scopes() {
     let spec = |name: &str| CommandSpec {
         name: name.into(),
         description: "Répète le texte".into(),
-        options: vec![CommandOption {
-            name: "text".into(),
-            description: "Texte".into(),
-            kind: CommandOptionType::String,
-            required: true,
-        }],
+        options: vec![CommandOption::simple(
+            "text",
+            "Texte",
+            CommandOptionType::String,
+            true,
+        )],
     };
     let global = [(CommandId::from_u64(500), spec("echo"))];
     assert_eq!(
@@ -417,6 +417,7 @@ async fn webhooks_post_as_their_own_tombstoned_identity_with_app_data() {
             id: UserId::from_u64(9),
             name: "echo".into(),
             user_id: ALICE,
+            deferred: false,
         }),
         ..AppMessage::default()
     };

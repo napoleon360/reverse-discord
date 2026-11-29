@@ -1,5 +1,5 @@
 use super::guilds::require_permission;
-use crate::auth::AuthUser;
+use crate::auth::Caller;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
@@ -112,7 +112,7 @@ impl Audit {
 
 pub async fn list(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(guild_id): Path<u64>,
     Query(query): Query<AuditLogQuery>,
 ) -> AppResult<Json<AuditLogPage>> {

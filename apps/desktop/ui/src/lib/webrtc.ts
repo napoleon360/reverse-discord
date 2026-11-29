@@ -1614,14 +1614,14 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
   return voice;
 }
 
-export function addVoiceParticipant(voice: VoiceConnection, userId: Id): void {
+export function addVoiceParticipant(voice: VoiceConnection, userId: Id, bot = false): void {
   if (voice.closed || userId === voice.selfId) {
     return;
   }
   voice.members.add(userId);
   const link = voice.sfu;
   if (link === null) {
-    if (voice.mode !== "p2p") {
+    if (voice.mode !== "p2p" || bot) {
       return;
     }
     enroll(voice, userId);

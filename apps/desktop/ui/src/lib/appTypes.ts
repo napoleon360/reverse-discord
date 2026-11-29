@@ -8,8 +8,11 @@ export type RichEmbed = {
   url?: string;
   color?: number;
   fields?: EmbedField[];
-  footer?: { text: string };
+  footer?: { text: string; icon_url?: string };
   thumbnail?: { url: string };
+  image?: { url: string };
+  author?: { name: string; url?: string; icon_url?: string };
+  timestamp?: number;
 };
 
 export type ButtonStyle = "primary" | "secondary" | "success" | "danger" | "link";
@@ -36,11 +39,51 @@ export type SelectComponent = {
   disabled?: boolean;
 };
 
-export type AppComponent = ButtonComponent | SelectComponent;
+export type EntitySelectKind = "user_select" | "role_select" | "channel_select";
+
+export type EntitySelectComponent = {
+  type: EntitySelectKind;
+  custom_id: string;
+  placeholder?: string;
+  min_values?: number;
+  max_values?: number;
+  disabled?: boolean;
+};
+
+export type AppComponent = ButtonComponent | SelectComponent | EntitySelectComponent;
+
+export type TextInputStyle = "short" | "paragraph";
+
+export type TextInput = {
+  custom_id: string;
+  label: string;
+  style?: TextInputStyle;
+  placeholder?: string;
+  value?: string;
+  required?: boolean;
+  min_length?: number;
+  max_length?: number;
+};
+
+export type ModalCreate = {
+  id: Id;
+  interaction_id: Id;
+  application_id: Id;
+  application_name: string;
+  application_icon_url?: string | null;
+  guild_id: Id;
+  channel_id: Id;
+  custom_id: string;
+  title: string;
+  components: TextInput[];
+  expires_at_ms: number;
+};
+
+export type ModalValue = { custom_id: string; value: string };
 
 export type ActionRow = { components: AppComponent[] };
 
-export type MessageInteraction = { id: Id; name: string; user_id: Id };
+export type MessageInteraction = { id: Id; name: string; user_id: Id; deferred?: boolean };
 
 export type AppMessage = {
   application_id?: Id;
@@ -56,13 +99,32 @@ export type AppMessage = {
   ephemeral?: boolean;
 };
 
-export type CommandOptionType = "string" | "integer" | "boolean" | "user" | "channel";
+export type CommandOptionType =
+  | "string"
+  | "integer"
+  | "boolean"
+  | "user"
+  | "channel"
+  | "role"
+  | "number"
+  | "mentionable"
+  | "subcommand"
+  | "subcommand_group";
+
+export type CommandChoice = { name: string; value: string | number };
 
 export type CommandOption = {
   name: string;
   description: string;
   type: CommandOptionType;
   required?: boolean;
+  choices?: CommandChoice[];
+  options?: CommandOption[];
+  min_value?: number;
+  max_value?: number;
+  min_length?: number;
+  max_length?: number;
+  autocomplete?: boolean;
 };
 
 export type ApplicationCommand = {
@@ -129,7 +191,7 @@ export type Webhook = {
   url?: string;
 };
 
-export type OptionValue = { name: string; value: string | number | boolean };
+export type OptionValue = { name: string; value?: string | number | boolean; options?: OptionValue[] };
 
 export type InteractionAccepted = {
   id: Id;

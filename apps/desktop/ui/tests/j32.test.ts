@@ -189,7 +189,7 @@ test("the developer docs carry the real instance address and the protocol tables
   assert.ok(REST_ROUTES.some((route) => route.path === "/interactions/{id}/{token}/callback"));
   assert.deepEqual(
     GATEWAY_OPCODES.map((row) => Number(row.name.split(" ")[0])),
-    [0, 1, 2, 6, 7, 9, 10, 11],
+    [0, 1, 2, 4, 6, 7, 9, 10, 11],
   );
   assert.deepEqual(
     CLOSE_CODES.map((row) => row.name),

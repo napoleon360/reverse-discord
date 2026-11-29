@@ -135,6 +135,11 @@ class WebSocket:
             self._writer.write(encode_frame(opcode, payload, os.urandom(4)))
             await self._writer.drain()
 
+    async def send_bytes(self, data: bytes) -> None:
+        if self.closed is not None or self._close_sent:
+            raise WebSocketClosed(self.closed.code if self.closed else ABNORMAL_CLOSURE, "socket closing")
+        await self._write(OP_BINARY, bytes(data))
+
     async def send_text(self, text: str) -> None:
         if self.closed is not None or self._close_sent:
             raise WebSocketClosed(self.closed.code if self.closed else ABNORMAL_CLOSURE, "socket closing")

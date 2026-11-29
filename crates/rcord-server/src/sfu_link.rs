@@ -1,5 +1,6 @@
 use rcord_common::time::unix_now_secs;
-use rcord_proto::voice::{SfuCommand, SfuEnvelope, SfuReply, SFU_CONTROL_MAX_BYTES};
+use rcord_proto::bot_voice::BOT_VOICE_PACKET_MAX_BYTES;
+use rcord_proto::voice::{SfuCommand, SfuEnvelope, SfuFeedOpen, SfuReply, SFU_CONTROL_MAX_BYTES};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -11,6 +12,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(800);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const HEALTH_TTL: Duration = Duration::from_secs(5);
 const UNAVAILABLE: &str = "unavailable";
+const FEED_WRITE_TIMEOUT: Duration = Duration::from_millis(250);
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum SfuError {
@@ -115,6 +117,72 @@ impl SfuLink {
         if let Some(addr) = self.addr.as_deref() {
             let _ = self.sender(addr).send((command, None));
         }
+    }
+
+    pub async fn open_feed(&self, open: &SfuFeedOpen) -> Result<SfuFeed, SfuError> {
+        let addr = self.addr.as_deref().ok_or(SfuError::Disabled)?;
+        let mut stream = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(addr))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or(SfuError::Unreachable)?;
+        let _ = stream.set_nodelay(true);
+        let envelope = SfuEnvelope::seal_feed(&self.secret, unix_now_secs(), open);
+        let mut encoded = serde_json::to_vec(&envelope).map_err(|_| SfuError::Unreachable)?;
+        encoded.push(b'\n');
+        let secret = self.secret.clone();
+        let conversation = async {
+            stream.write_all(&encoded).await.ok()?;
+            let mut line = Vec::new();
+            let mut byte = [0u8; 1];
+            while line.len() < SFU_CONTROL_MAX_BYTES {
+                stream.read_exact(&mut byte).await.ok()?;
+                if byte[0] == b'\n' {
+                    break;
+                }
+                line.push(byte[0]);
+            }
+            let sealed: SfuEnvelope = serde_json::from_slice(&line).ok()?;
+            sealed.open_reply::<SfuReply>(&secret, &envelope, unix_now_secs())
+        };
+        match tokio::time::timeout(REQUEST_TIMEOUT, conversation).await {
+            Ok(Some(SfuReply::Done { applied: true })) => {
+                self.remember(true);
+                Ok(SfuFeed { stream })
+            }
+            Ok(Some(SfuReply::Error { reason })) => Err(SfuError::Refused(reason)),
+            _ => Err(SfuError::Unreachable),
+        }
+    }
+}
+
+pub struct SfuFeed {
+    stream: TcpStream,
+}
+
+impl SfuFeed {
+    async fn write(&mut self, bytes: &[u8]) -> bool {
+        matches!(
+            tokio::time::timeout(FEED_WRITE_TIMEOUT, self.stream.write_all(bytes)).await,
+            Ok(Ok(()))
+        )
+    }
+
+    pub async fn send(&mut self, payload: &[u8]) -> bool {
+        let Some(length) = u16::try_from(payload.len())
+            .ok()
+            .filter(|length| *length > 0 && usize::from(*length) <= BOT_VOICE_PACKET_MAX_BYTES)
+        else {
+            return false;
+        };
+        let mut framed = Vec::with_capacity(payload.len() + 2);
+        framed.extend_from_slice(&length.to_be_bytes());
+        framed.extend_from_slice(payload);
+        self.write(&framed).await
+    }
+
+    pub async fn keepalive(&mut self) -> bool {
+        self.write(&[0, 0]).await
     }
 }
 

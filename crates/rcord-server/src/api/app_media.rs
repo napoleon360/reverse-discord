@@ -116,8 +116,8 @@ pub async fn resolve(state: &AppState, raw: &str) -> AppResult<String> {
 
 pub async fn resolve_embeds(state: &AppState, embeds: &mut [RichEmbed]) -> AppResult<()> {
     for embed in embeds.iter_mut() {
-        if let Some(thumbnail) = embed.thumbnail.as_mut() {
-            thumbnail.url = resolve(state, &thumbnail.url).await?;
+        for url in embed.media_urls_mut() {
+            *url = resolve(state, url).await?;
         }
     }
     Ok(())

@@ -410,8 +410,9 @@ pub fn embed_of(feed: &ChannelFeed, item: &FeedItem) -> RichEmbed {
         fields: Vec::new(),
         footer: Some(EmbedFooter {
             text: footer.chars().take(200).collect(),
+            icon_url: None,
         }),
-        thumbnail: None,
+        ..RichEmbed::default()
     }
 }
 

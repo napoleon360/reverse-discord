@@ -2,7 +2,7 @@ use super::emojis::{stored_reaction, usable_reaction};
 use super::messages::{channel_message, hydrate};
 use super::moderation::require_participation;
 use super::roles::channel_access;
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
@@ -118,7 +118,7 @@ pub fn routes() -> Router<AppState> {
 
 pub async fn add(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path((channel_id, message_id, emoji)): Path<(u64, u64, String)>,
 ) -> AppResult<Json<Vec<ReactionSummary>>> {
     stored_reaction(&emoji)?;
@@ -160,7 +160,7 @@ pub async fn add(
 
 pub async fn remove(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path((channel_id, message_id, emoji)): Path<(u64, u64, String)>,
 ) -> AppResult<Json<Vec<ReactionSummary>>> {
     let emoji = stored_reaction(&emoji).map_err(|_| AppError::NotFound)?;
@@ -222,7 +222,7 @@ async fn everyone(
 
 pub async fn details(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path((channel_id, message_id)): Path<(u64, u64)>,
 ) -> AppResult<Json<Vec<ReactionUsers>>> {
     throttle_reactions(&state, user.id)?;
@@ -244,7 +244,7 @@ pub async fn dm_details(
 
 pub async fn clear(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path((channel_id, message_id)): Path<(u64, u64)>,
 ) -> AppResult<Json<Vec<ReactionSummary>>> {
     let access = channel_access(&state, channel_id, user.id).await?;
@@ -296,7 +296,7 @@ pub async fn frequent(
 
 pub async fn users(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path((channel_id, message_id, emoji)): Path<(u64, u64, String)>,
 ) -> AppResult<Json<ReactionUsers>> {
     let emoji = stored_reaction(&emoji).map_err(|_| AppError::NotFound)?;
@@ -349,7 +349,7 @@ async fn set_pinned(
 
 pub async fn pin(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path((channel_id, message_id)): Path<(u64, u64)>,
 ) -> AppResult<&'static str> {
     set_pinned(&state, user.id, channel_id, message_id, true).await
@@ -357,7 +357,7 @@ pub async fn pin(
 
 pub async fn unpin(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path((channel_id, message_id)): Path<(u64, u64)>,
 ) -> AppResult<&'static str> {
     set_pinned(&state, user.id, channel_id, message_id, false).await
@@ -365,12 +365,13 @@ pub async fn unpin(
 
 pub async fn pins(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(channel_id): Path<u64>,
 ) -> AppResult<Json<Vec<Message>>> {
     let access = channel_access(&state, channel_id, user.id).await?;
     let mut pinned = reactions::list_pinned(&state.db.pool, access.channel.id).await?;
     hydrate(&state, &mut pinned, user.id).await?;
+    super::messages::redact_for_bot(&state, &user, &mut pinned).await?;
     Ok(Json(pinned))
 }
 

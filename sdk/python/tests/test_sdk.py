@@ -6,7 +6,16 @@ from rcord_bot import (
     ActionRow,
     Button,
     Embed,
+    EntitySelect,
     GatewayConnection,
+    Interaction,
+    Modal,
+    OPUS_SILENCE,
+    TextInput,
+    VoiceLimits,
+    is_bot_opus_packet,
+    opus_packet_duration_us,
+    voice_url_of,
     GatewayFatalError,
     Intents,
     Opcode,
@@ -256,6 +265,101 @@ class RestTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.status, 400)
         self.assertEqual(raised.exception.code, 40047)
         self.assertNotIn("Authorization", calls[2][2])
+
+
+
+class J45Test(unittest.IsolatedAsyncioTestCase):
+    def test_modals_entity_menus_rich_embeds_and_opus_checks(self) -> None:
+        modal = Modal("ticket", "Nouveau ticket", TextInput("subject", "Sujet", min_length=3, max_length=40), TextInput("details", "Détails", paragraph=True, required=False))
+        built = modal.to_dict()
+        self.assertEqual(built["components"][0], {"custom_id": "subject", "label": "Sujet", "style": "short", "required": True, "min_length": 3, "max_length": 40})
+        self.assertEqual(built["components"][1]["style"], "paragraph")
+        with self.assertRaises(ValueError):
+            Modal("x", "X").to_dict()
+        with self.assertRaises(ValueError):
+            Modal("x", "y" * 46)
+        with self.assertRaises(ValueError):
+            Modal("x", "X", TextInput("a", "A"), TextInput("a", "B")).to_dict()
+        with self.assertRaises(ValueError):
+            TextInput("a", "A", min_length=9, max_length=3)
+        picker = EntitySelect.users("assignee", placeholder="Membre", max_values=3).to_dict()
+        self.assertEqual(picker["type"], "user_select")
+        with self.assertRaises(ValueError):
+            ActionRow(picker, Button.primary("a", "A")).to_dict()
+        embed = Embed(title="T").set_author("Modération", url="https://example.org").set_image("https://example.org/i.png").set_timestamp(1_795_000_000_000).set_footer("rcord").set_footer_icon("https://example.org/f.png").to_dict()
+        self.assertEqual(embed["author"], {"name": "Modération", "url": "https://example.org"})
+        self.assertEqual(embed["timestamp"], 1_795_000_000_000)
+        self.assertEqual(embed["footer"]["icon_url"], "https://example.org/f.png")
+        with self.assertRaises(ValueError):
+            Embed().set_author("a" + chr(10) + "b")
+        self.assertEqual(opus_packet_duration_us(OPUS_SILENCE), 20_000)
+        self.assertTrue(is_bot_opus_packet(OPUS_SILENCE))
+        self.assertFalse(is_bot_opus_packet(bytes([0x50, 1, 2])))
+        self.assertFalse(is_bot_opus_packet(bytes([0xF8]) + bytes(VoiceLimits.PACKET_MAX_BYTES)))
+        self.assertTrue(is_bot_opus_packet(bytes([(29 << 3) | 3, 4, 1])))
+        self.assertEqual(voice_url_of("https://chat.example.org/api/v1", "/api/v1/voice/bot"), "wss://chat.example.org/api/v1/voice/bot")
+
+    async def test_interactions_defer_open_modals_follow_up_and_answer_autocomplete(self) -> None:
+        calls: list[tuple[str, str, object, dict]] = []
+
+        def transport(method: str, url: str, data: bytes | None, headers: dict, timeout: float) -> tuple:
+            calls.append((method, url.replace("http://pi.local/api/v1", ""), None if data is None else json.loads(data), dict(headers)))
+            return (200, {"content-type": "application/json"}, json.dumps({"id": "9"}))
+
+        rest = RestClient("http://pi.local", "secret", transport=transport)
+        user = {"id": "5", "username": "bob"}
+        command = Interaction(
+            {
+                "id": "77",
+                "token": "tok/en",
+                "application_id": "1",
+                "guild_id": "2",
+                "channel_id": "3",
+                "user": user,
+                "app_permissions": 3,
+                "data": {"type": "command", "command_id": "4", "name": "ticket", "options": [{"name": "open", "type": "subcommand", "options": [{"name": "topic", "type": "string", "value": "aide"}]}]},
+            },
+            rest,
+        )
+        self.assertEqual(command.subcommand, ["open"])
+        self.assertEqual(command.option("topic"), "aide")
+        self.assertEqual(command.app_permissions, 3)
+        await command.show_modal(Modal("ticket", "Ticket", TextInput("subject", "Sujet")))
+        with self.assertRaises(RuntimeError):
+            await command.defer()
+        submitted = Interaction(
+            {"id": "78", "token": "t2", "application_id": "1", "guild_id": "2", "channel_id": "3", "user": user, "data": {"type": "modal_submit", "custom_id": "ticket", "fields": [{"custom_id": "subject", "value": "Aide"}]}},
+            rest,
+        )
+        self.assertEqual(submitted.fields, {"subject": "Aide"})
+        self.assertEqual(submitted.field("subject"), "Aide")
+        with self.assertRaises(RuntimeError):
+            await submitted.show_modal(Modal("x", "X", TextInput("a", "A")))
+        await submitted.defer(ephemeral=True)
+        await submitted.edit_reply("Ticket ouvert")
+        await submitted.follow_up("Seul toi vois ceci", ephemeral=True)
+        await submitted.delete_follow_up("90")
+        typing = Interaction(
+            {"id": "79", "token": "t3", "application_id": "1", "guild_id": "2", "channel_id": "3", "user": user, "data": {"type": "autocomplete", "command_id": "4", "name": "play", "options": [{"name": "song", "type": "string", "value": "bea", "focused": True}]}},
+            rest,
+        )
+        self.assertEqual(typing.focused, ("song", "bea"))
+        await typing.autocomplete([{"name": "Beatles", "value": "beatles"}])
+        self.assertEqual(
+            [(method, path, "Authorization" in headers) for method, path, _, headers in calls],
+            [
+                ("POST", "/interactions/77/tok%2Fen/callback", False),
+                ("POST", "/interactions/78/t2/callback", False),
+                ("PATCH", "/interactions/78/t2/messages/@original", False),
+                ("POST", "/interactions/78/t2/followups", False),
+                ("DELETE", "/interactions/78/t2/messages/90", False),
+                ("POST", "/interactions/79/t3/callback", False),
+            ],
+        )
+        self.assertEqual(calls[0][2]["type"], "modal")
+        self.assertEqual(calls[1][2], {"type": "deferred_channel_message", "data": {"ephemeral": True}})
+        self.assertEqual(calls[3][2]["ephemeral"], True)
+        self.assertEqual(calls[5][2], {"type": "autocomplete_result", "data": {"choices": [{"name": "Beatles", "value": "beatles"}]}})
 
 
 if __name__ == "__main__":

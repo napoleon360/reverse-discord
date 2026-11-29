@@ -69,6 +69,7 @@ pub struct Sender<'a> {
 struct Member {
     connection: u64,
     outbound: mpsc::Sender<Outbound>,
+    listens: bool,
     webrtc: bool,
     unreachable: HashSet<UserId>,
     watching: HashSet<RelayStream>,
@@ -113,6 +114,7 @@ impl Room {
     fn flows_of(&self, sender: UserId, from: &Member) -> RelayDemand {
         let audio = self.members.iter().any(|(receiver, to)| {
             *receiver != sender
+                && to.listens
                 && from.reaches(*receiver)
                 && needs_relay(sender, from, *receiver, to)
         });
@@ -223,6 +225,28 @@ impl RelayHub {
         flags: MemberFlags,
         whisper: Arc<[UserId]>,
     ) -> u64 {
+        self.seat(channel_id, user_id, outbound, flags, whisper, true)
+    }
+
+    pub fn join_speaker(
+        &self,
+        channel_id: ChannelId,
+        user_id: UserId,
+        outbound: mpsc::Sender<Outbound>,
+        flags: MemberFlags,
+    ) -> u64 {
+        self.seat(channel_id, user_id, outbound, flags, Arc::from([]), false)
+    }
+
+    fn seat(
+        &self,
+        channel_id: ChannelId,
+        user_id: UserId,
+        outbound: mpsc::Sender<Outbound>,
+        flags: MemberFlags,
+        whisper: Arc<[UserId]>,
+        listens: bool,
+    ) -> u64 {
         let connection = self.connections.fetch_add(1, Ordering::Relaxed) + 1;
         let mut rooms = self.rooms();
         let room = rooms.entry(channel_id).or_default();
@@ -231,7 +255,8 @@ impl RelayHub {
             Member {
                 connection,
                 outbound,
-                webrtc: true,
+                listens,
+                webrtc: listens,
                 unreachable: HashSet::new(),
                 watching: HashSet::new(),
                 flags,
@@ -404,7 +429,10 @@ impl RelayHub {
                 source: VideoSource::Screen,
             };
             for (receiver, member) in &room.members {
-                if *receiver == sender || !member.watching.contains(&stream) || deafened(*receiver)
+                if *receiver == sender
+                    || !member.listens
+                    || !member.watching.contains(&stream)
+                    || deafened(*receiver)
                 {
                     continue;
                 }
@@ -428,7 +456,12 @@ impl RelayHub {
                     || unreachable.contains(receiver)
                     || member.unreachable.contains(&sender);
                 let whispered_out = !whisper.is_empty() && !whisper.contains(receiver);
-                if *receiver == sender || !needed || whispered_out || deafened(*receiver) {
+                if *receiver == sender
+                    || !member.listens
+                    || !needed
+                    || whispered_out
+                    || deafened(*receiver)
+                {
                     continue;
                 }
                 if member
@@ -482,6 +515,22 @@ impl RelayHub {
         self.rooms()
             .get(&channel_id)
             .map_or(0, |room| room.members.len())
+    }
+
+    pub fn relayed_listeners(&self, channel_id: ChannelId, sender: UserId) -> usize {
+        let rooms = self.rooms();
+        let Some(room) = rooms.get(&channel_id) else {
+            return 0;
+        };
+        let Some(from) = room.members.get(&sender) else {
+            return 0;
+        };
+        room.members
+            .iter()
+            .filter(|(receiver, to)| {
+                **receiver != sender && to.listens && needs_relay(sender, from, **receiver, to)
+            })
+            .count()
     }
 }
 
@@ -826,6 +875,44 @@ mod tests {
             whisper: targets,
         };
         hub.route(ROOM, from, &frame, |_| false)
+    }
+
+    #[test]
+    fn a_speaker_seat_is_heard_by_everyone_and_never_hears_the_room() {
+        let hub = RelayHub::default();
+        let quiet = MemberFlags::default();
+        let mut alice = seat(&hub, ALICE, quiet);
+        let mut bob = seat(&hub, BOB, quiet);
+        let (outbound, queue) = mpsc::channel(8);
+        let connection = hub.join_speaker(ROOM, CAROL, outbound, quiet);
+        let mut bot = Seat { connection, queue };
+        let (controls, _) = drain(&mut alice);
+        assert_eq!(
+            last_peers(&controls),
+            Some((vec![ALICE, BOB, CAROL], vec![CAROL]))
+        );
+        assert_ne!(
+            last_demand(&controls).map(|demand| demand.audio),
+            Some(true)
+        );
+        assert_eq!(hub.relayed_listeners(ROOM, CAROL), 2);
+        assert_eq!(send(&hub, CAROL, &bot, quiet, &audio(5)), 2);
+        assert_eq!(drain(&mut alice).1.len(), 1);
+        assert_eq!(drain(&mut bob).1.len(), 1);
+        assert!(hub.set_status(ROOM, BOB, bob.connection, false, Vec::new()));
+        assert_eq!(send(&hub, BOB, &bob, quiet, &audio(6)), 1);
+        assert_eq!(drain(&mut alice).1.len(), 1);
+        assert!(drain(&mut bot).1.is_empty());
+        assert!(hub.set_status(ROOM, CAROL, bot.connection, true, Vec::new()));
+        assert_eq!(hub.relayed_listeners(ROOM, CAROL), 1);
+        assert_eq!(send(&hub, CAROL, &bot, quiet, &audio(7)), 1);
+        assert!(drain(&mut alice).1.is_empty());
+        assert_eq!(drain(&mut bob).1.len(), 1);
+        let muted = MemberFlags {
+            muted: true,
+            ..quiet
+        };
+        assert_eq!(send(&hub, CAROL, &bot, muted, &audio(8)), 0);
     }
 
     #[test]

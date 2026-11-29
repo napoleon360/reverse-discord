@@ -1,9 +1,10 @@
+import { mount, unmount } from "svelte";
 import { get, writable } from "svelte/store";
 import { ApiError } from "./api";
 import type { Id } from "./api";
-import type { AvailableCommand } from "./appTypes";
+import type { AvailableCommand, CommandChoice, ModalCreate, ModalValue, OptionValue } from "./appTypes";
 import { INTERACTION_WAIT_MS, commandOptions, findCommand } from "./botKit";
-import { guildCommands, pressComponent, runCommand } from "./botsApi";
+import { autocompleteCommand, guildCommands, pressComponent, runCommand, submitModal } from "./botsApi";
 import { onDispatch } from "./panels";
 import { pushToast } from "./toasts";
 
@@ -39,6 +40,9 @@ function failure(error: unknown): string {
     }
     if (error.code === 40053) {
       return "Cette commande vient d'être utilisée, réessayez dans quelques secondes.";
+    }
+    if (error.code === 40090) {
+      return error.message;
     }
     return error.message;
   }
@@ -76,7 +80,40 @@ function settle(id: Id): void {
   pendingInteractions.update((listed) => listed.filter((entry) => entry.id !== id));
 }
 
+const EARLY_KEEP_MS = 5_000;
+const EARLY_MAX = 16;
+const earlyModals = new Map<Id, { modal: ModalCreate; at: number }>();
+const earlyAnswers = new Map<Id, number>();
+
+function rememberEarly<T>(table: Map<Id, T>, id: Id, value: T, at: (value: T) => number): void {
+  const now = Date.now();
+  for (const [known, entry] of table) {
+    if (now - at(entry) > EARLY_KEEP_MS) {
+      table.delete(known);
+    }
+  }
+  while (table.size >= EARLY_MAX) {
+    const oldest = table.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    table.delete(oldest);
+  }
+  table.set(id, value);
+}
+
 function track(entry: PendingInteraction): void {
+  const answeredAt = earlyAnswers.get(entry.id);
+  earlyAnswers.delete(entry.id);
+  if (answeredAt !== undefined && Date.now() - answeredAt <= EARLY_KEEP_MS) {
+    return;
+  }
+  const early = earlyModals.get(entry.id);
+  earlyModals.delete(entry.id);
+  if (early !== undefined && Date.now() - early.at <= EARLY_KEEP_MS) {
+    void showModal(early.modal, entry.label);
+    return;
+  }
   pendingInteractions.update((listed) => [...listed.filter((known) => known.id !== entry.id), entry]);
   timers.set(
     entry.id,
@@ -127,6 +164,69 @@ export async function runSlash(guildId: Id, channelId: Id, content: string): Pro
   }
 }
 
+let openedModal: { id: Id; handle: ReturnType<typeof mount> } | null = null;
+
+function closeModal(): void {
+  if (openedModal !== null) {
+    void unmount(openedModal.handle);
+    openedModal = null;
+  }
+}
+
+async function showModal(modal: ModalCreate, label: string): Promise<void> {
+  const { default: BotModalDialog } = await import("../components/BotModalDialog.svelte");
+  closeModal();
+  const submit = async (values: ModalValue[]): Promise<string | null> => {
+    try {
+      const accepted = await submitModal(modal.id, values);
+      track({ id: accepted.id, label, channelId: modal.channel_id, messageId: null, customId: null });
+      return null;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        return "Ce formulaire n'est plus valable, relancez la commande.";
+      }
+      return failure(error);
+    }
+  };
+  const handle = mount(BotModalDialog, {
+    target: document.body,
+    props: {
+      modal,
+      submit,
+      settle: () => {
+        if (openedModal?.id === modal.id) {
+          closeModal();
+        }
+      },
+    },
+  });
+  openedModal = { id: modal.id, handle };
+}
+
+function readModal(payload: Record<string, unknown>): ModalCreate | null {
+  const ids = [payload.id, payload.interaction_id, payload.application_id, payload.guild_id, payload.channel_id];
+  if (!ids.every((value) => typeof value === "string") || !Array.isArray(payload.components)) {
+    return null;
+  }
+  if (typeof payload.title !== "string" || typeof payload.application_name !== "string") {
+    return null;
+  }
+  return payload as unknown as ModalCreate;
+}
+
+export async function suggestChoices(
+  channelId: Id,
+  commandId: Id,
+  options: OptionValue[],
+  focused: string,
+): Promise<CommandChoice[]> {
+  try {
+    return await autocompleteCommand(channelId, commandId, options, focused);
+  } catch {
+    return [];
+  }
+}
+
 export async function press(
   channelId: Id,
   messageId: Id,
@@ -144,6 +244,28 @@ export async function press(
 }
 
 onDispatch((event, payload) => {
+  if (event === "INTERACTION_MODAL_CREATE") {
+    const modal = readModal(payload);
+    if (modal === null) {
+      return;
+    }
+    const entry = get(pendingInteractions).find((known) => known.id === modal.interaction_id);
+    if (entry !== undefined) {
+      settle(entry.id);
+      void showModal(modal, entry.label);
+    } else {
+      rememberEarly(earlyModals, modal.interaction_id, { modal, at: Date.now() }, (kept) => kept.at);
+    }
+    return;
+  }
+  if (event === "INTERACTION_DEFERRED") {
+    const interactionId = typeof payload.interaction_id === "string" ? payload.interaction_id : null;
+    if (interactionId !== null) {
+      rememberEarly(earlyAnswers, interactionId, Date.now(), (at) => at);
+      settle(interactionId);
+    }
+    return;
+  }
   if (event === "APPLICATION_COMMANDS_UPDATE" || event === "GUILD_AUTOMATIONS_UPDATE") {
     const guildId = typeof payload.guild_id === "string" ? payload.guild_id : null;
     if (guildId !== null) {
@@ -162,6 +284,9 @@ onDispatch((event, payload) => {
       : null;
   const interactionId = typeof interaction?.id === "string" ? interaction.id : null;
   const messageId = typeof payload.id === "string" ? payload.id : null;
+  if (interactionId !== null) {
+    rememberEarly(earlyAnswers, interactionId, Date.now(), (at) => at);
+  }
   for (const entry of get(pendingInteractions)) {
     const answered = entry.id === interactionId || (event === "MESSAGE_UPDATE" && entry.messageId === messageId);
     if (answered) {

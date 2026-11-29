@@ -8,7 +8,7 @@ use rcord_db::Db;
 use rcord_proto::ids::{
     ApplicationId, ChannelId, GuildId, InteractionId, Snowflake, SnowflakeGenerator, UserId,
 };
-use rcord_server::api::interactions::{Claim, Pending};
+use rcord_server::api::interactions::{Claim, Opening, Pending, PendingKind};
 use rcord_server::auth::vault::TotpVault;
 use rcord_server::config::{Config, DEFAULT_GATEWAY_EVENT_BUFFER, DEFAULT_GATEWAY_HEARTBEAT_MS};
 use rcord_server::state::AppState;
@@ -982,21 +982,28 @@ async fn deleting_an_account_clears_what_the_server_keeps_in_memory_for_it() {
         .await;
     assert_eq!(status, StatusCode::OK, "{shared}");
     let interaction = InteractionId::from_u64(alice.id.as_u64());
-    assert!(server.state.interactions.open(
-        interaction,
-        Pending {
-            token: "jeton".into(),
-            application_id: ApplicationId::from_u64(1),
-            bot_user_id: bob_id,
-            guild_id: GuildId::from_u64(guild_id.parse().expect("guild id")),
-            channel_id: ChannelId::from_u64(channel_id.parse().expect("channel id")),
-            user_id: alice_id,
-            name: "ping".into(),
-            message_id: None,
-            opened: Instant::now(),
-            answered: false,
-        },
-    ));
+    assert_eq!(
+        server.state.interactions.open(
+            interaction,
+            Pending {
+                token: "jeton".into(),
+                application_id: ApplicationId::from_u64(1),
+                bot_user_id: bob_id,
+                guild_id: GuildId::from_u64(guild_id.parse().expect("guild id")),
+                channel_id: ChannelId::from_u64(channel_id.parse().expect("channel id")),
+                user_id: alice_id,
+                name: "ping".into(),
+                message_id: None,
+                kind: PendingKind::Command,
+                opened: Instant::now(),
+                answered: false,
+                original: None,
+                followups: Vec::new(),
+                reserved: 0,
+            },
+        ),
+        Opening::Opened
+    );
     let cache = Duration::from_secs(60);
     assert!(server.state.afk.contains(alice_id));
     assert!(server.state.stats.get(alice_id, cache).is_some());

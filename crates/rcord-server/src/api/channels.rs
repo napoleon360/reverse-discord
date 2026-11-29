@@ -287,7 +287,7 @@ pub async fn list(
 
 pub async fn create(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(guild_id): Path<u64>,
     Json(body): Json<CreateChannelRequest>,
 ) -> AppResult<Json<Channel>> {
@@ -327,13 +327,23 @@ pub async fn create(
     Ok(Json(ch))
 }
 
+pub async fn show(
+    State(state): State<AppState>,
+    user: Caller,
+    Path(channel_id): Path<u64>,
+) -> AppResult<Json<Channel>> {
+    let access = super::roles::channel_access(&state, channel_id, user.id).await?;
+    Ok(Json(access.channel))
+}
+
 pub async fn update(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(channel_id): Path<u64>,
     Json(body): Json<UpdateChannelRequest>,
 ) -> AppResult<Json<Channel>> {
     let (current, owner_only) = managed_or_owned(&state, channel_id, user.id).await?;
+    super::roles::require_sight(&state, &user, &current).await?;
     if owner_only && !body.only_owner_fields() {
         return Err(AppError::Refused(ProtoError::new(40003, TEMP_OWNER_FIELDS)));
     }
@@ -393,10 +403,11 @@ pub async fn reorder(
 
 pub async fn remove(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(channel_id): Path<u64>,
 ) -> AppResult<&'static str> {
     let (channel, _) = managed_or_owned(&state, channel_id, user.id).await?;
+    super::roles::require_sight(&state, &user, &channel).await?;
     let stored = channels::delete(&state.db.pool, channel.id)
         .await?
         .ok_or(AppError::NotFound)?;

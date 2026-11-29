@@ -281,6 +281,8 @@ async fn retire(state: &AppState, record: &ApplicationRecord) -> AppResult<()> {
         announce_departure(state, *guild_id, removal.bot_user_id);
     }
     state.bots.forget(record.id);
+    state.interactions.forget_application(record.id);
+    crate::gateway::voice_state::leave(state, removal.bot_user_id);
     announce_revocation(state, removal.bot_user_id);
     Ok(())
 }
@@ -351,6 +353,8 @@ pub async fn reset_token(
     throttle_changes(&state, user.id)?;
     let token = generate_token();
     applications::replace_token(&state.db.pool, record.id, &sessions::token_hash(&token)).await?;
+    state.interactions.forget_application(record.id);
+    state.bot_voice.revoke(record.bot_user_id);
     announce_revocation(&state, record.bot_user_id);
     Ok(Json(BotTokenReset {
         application_id: record.id,
@@ -648,6 +652,9 @@ pub async fn after_departure(state: &AppState, guild_id: GuildId, user_id: UserI
             return;
         }
     };
+    state
+        .interactions
+        .forget_bot_in_guild(record.bot_user_id, guild_id);
     match applications::forget_install(&state.db.pool, guild_id, record.id).await {
         Ok(Some(role_id)) => drop_application_role(state, guild_id, role_id).await,
         Ok(None) => {}

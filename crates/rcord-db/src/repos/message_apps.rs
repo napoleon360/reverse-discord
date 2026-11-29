@@ -72,7 +72,8 @@ pub async fn insert(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (message_id) DO UPDATE SET
              embeds_json = excluded.embeds_json,
-             components_json = excluded.components_json",
+             components_json = excluded.components_json,
+             interaction_json = excluded.interaction_json",
     )
     .bind(message_id.as_u64() as i64)
     .bind(app.application_id.map(|id| id.as_u64() as i64))

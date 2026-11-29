@@ -1,20 +1,25 @@
-import { DEFAULT_INTENTS, gatewayUrlOf, isCleartextRemote } from "./constants.ts";
-import { GatewayFatalError } from "./errors.ts";
+import { DEFAULT_INTENTS, Opcode, gatewayUrlOf, isCleartextRemote } from "./constants.ts";
+import { GatewayFatalError, RcordApiError } from "./errors.ts";
 import { GatewayConnection } from "./gateway.ts";
 import type { BackoffOptions, SocketFactory } from "./gateway.ts";
 import { Interaction, messageBody } from "./interaction.ts";
 import type { MessageInput } from "./interaction.ts";
 import { RestClient } from "./rest.ts";
 import type { FetchLike } from "./rest.ts";
+import { VoiceSession } from "./voice.ts";
+import type { VoiceSocketFactory } from "./voice.ts";
 import type {
   ApplicationCommand,
   CommandSpec,
+  GuildMemberDetail,
   InteractionPayload,
   Logger,
   Message,
   ReadyPayload,
   Snowflake,
   User,
+  VoiceServerUpdate,
+  VoiceStateRefused,
 } from "./types.ts";
 
 export interface RcordBotOptions {
@@ -26,7 +31,14 @@ export interface RcordBotOptions {
   fetch?: FetchLike;
   backoff?: BackoffOptions;
   logger?: Logger;
+  createVoiceSocket?: VoiceSocketFactory;
 }
+
+type VoiceWaiter = {
+  channelId: Snowflake;
+  resolve: (update: VoiceServerUpdate) => void;
+  reject: (error: Error) => void;
+};
 
 type Listener<T> = (value: T) => void | Promise<void>;
 
@@ -48,12 +60,17 @@ export class RcordBot {
   #raw = new Map<string, Array<Listener<unknown>>>();
   #fatal: Array<Listener<GatewayFatalError>> = [];
   #started: { resolve: () => void; reject: (error: Error) => void } | null = null;
+  #voiceWaiters: VoiceWaiter[] = [];
+  #createVoiceSocket: VoiceSocketFactory | undefined;
+  #token: string;
 
   constructor(options: RcordBotOptions) {
     if (options.token.trim() === "") {
       throw new TypeError("a bot token is required");
     }
     this.logger = options.logger ?? consoleLogger;
+    this.#token = options.token.trim();
+    this.#createVoiceSocket = options.createVoiceSocket;
     const restOptions = { baseUrl: options.baseUrl, token: options.token.trim() };
     this.rest = new RestClient(options.fetch === undefined ? restOptions : { ...restOptions, fetch: options.fetch });
     if (isCleartextRemote(this.rest.baseUrl)) {
@@ -141,6 +158,125 @@ export class RcordBot {
     return this.rest.patch<Message>(`/channels/${channelId}/messages/${messageId}`, { content });
   }
 
+  member(guildId: Snowflake, userId: Snowflake): Promise<GuildMemberDetail> {
+    return this.rest.get<GuildMemberDetail>(`/guilds/${guildId}/members/${userId}`);
+  }
+
+  addRole(guildId: Snowflake, userId: Snowflake, roleId: Snowflake): Promise<unknown> {
+    return this.rest.put(`/guilds/${guildId}/members/${userId}/roles/${roleId}`);
+  }
+
+  removeRole(guildId: Snowflake, userId: Snowflake, roleId: Snowflake): Promise<unknown> {
+    return this.rest.delete(`/guilds/${guildId}/members/${userId}/roles/${roleId}`);
+  }
+
+  kick(guildId: Snowflake, userId: Snowflake, reason?: string): Promise<unknown> {
+    return this.rest.request("DELETE", `/guilds/${guildId}/members/${userId}`, reason === undefined ? undefined : { reason });
+  }
+
+  ban(guildId: Snowflake, userId: Snowflake, options: { reason?: string; deleteMessageSeconds?: number } = {}): Promise<unknown> {
+    return this.rest.put(`/guilds/${guildId}/bans/${userId}`, {
+      ...(options.reason === undefined ? {} : { reason: options.reason }),
+      ...(options.deleteMessageSeconds === undefined ? {} : { delete_message_seconds: options.deleteMessageSeconds }),
+    });
+  }
+
+  unban(guildId: Snowflake, userId: Snowflake): Promise<unknown> {
+    return this.rest.delete(`/guilds/${guildId}/bans/${userId}`);
+  }
+
+  timeout(guildId: Snowflake, userId: Snowflake, durationSecs: number | null, reason?: string): Promise<unknown> {
+    return this.rest.patch(`/guilds/${guildId}/members/${userId}/timeout`, {
+      duration_secs: durationSecs,
+      ...(reason === undefined ? {} : { reason }),
+    });
+  }
+
+  createChannel(guildId: Snowflake, name: string, kind: "text" | "voice" | "category" = "text", parentId?: Snowflake): Promise<unknown> {
+    return this.rest.post(`/guilds/${guildId}/channels`, { name, kind, ...(parentId === undefined ? {} : { parent_id: parentId }) });
+  }
+
+  deleteChannel(channelId: Snowflake): Promise<unknown> {
+    return this.rest.delete(`/channels/${channelId}`);
+  }
+
+  setPermission(
+    channelId: Snowflake,
+    targetId: Snowflake,
+    targetKind: "role" | "member",
+    allow: number,
+    deny = 0,
+  ): Promise<unknown> {
+    return this.rest.put(`/channels/${channelId}/overwrites/${targetId}`, { target_kind: targetKind, allow, deny });
+  }
+
+  createThread(channelId: Snowflake, messageId: Snowflake, name: string): Promise<unknown> {
+    return this.rest.post(`/channels/${channelId}/messages/${messageId}/threads`, { name });
+  }
+
+  react(channelId: Snowflake, messageId: Snowflake, emoji: string): Promise<unknown> {
+    return this.rest.put(`/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}`);
+  }
+
+  bulkDelete(channelId: Snowflake, messageIds: Snowflake[]): Promise<unknown> {
+    return this.rest.post(`/channels/${channelId}/messages/bulk-delete`, { message_ids: messageIds });
+  }
+
+  joinVoice(
+    guildId: Snowflake,
+    channelId: Snowflake,
+    options: { selfMute?: boolean; selfDeaf?: boolean; timeoutMs?: number } = {},
+  ): Promise<VoiceSession> {
+    const waiting = new Promise<VoiceServerUpdate>((resolve, reject) => {
+      const waiter: VoiceWaiter = { channelId, resolve, reject };
+      this.#voiceWaiters.push(waiter);
+      setTimeout(() => {
+        if (this.#voiceWaiters.includes(waiter)) {
+          this.#voiceWaiters = this.#voiceWaiters.filter((entry) => entry !== waiter);
+          reject(new Error("the server did not answer the voice join in time"));
+        }
+      }, options.timeoutMs ?? 10_000);
+    });
+    const sent = this.#gateway.send(Opcode.VOICE_STATE_UPDATE, {
+      guild_id: guildId,
+      channel_id: channelId,
+      self_mute: options.selfMute === true,
+      self_deaf: options.selfDeaf === true,
+    });
+    if (!sent) {
+      this.#voiceWaiters = this.#voiceWaiters.filter((entry) => entry.channelId !== channelId);
+      return Promise.reject(new Error("the gateway is not connected"));
+    }
+    return waiting.then((update) =>
+      VoiceSession.open({
+        baseUrl: this.rest.baseUrl,
+        token: this.#token,
+        update,
+        logger: this.logger,
+        ...(this.#createVoiceSocket === undefined ? {} : { createSocket: this.#createVoiceSocket }),
+      }),
+    );
+  }
+
+  leaveVoice(guildId: Snowflake): boolean {
+    return this.#gateway.send(Opcode.VOICE_STATE_UPDATE, { guild_id: guildId, channel_id: null });
+  }
+
+  #settleVoice(event: string, data: unknown): void {
+    const payload = data as Partial<VoiceServerUpdate & VoiceStateRefused>;
+    const waiter = this.#voiceWaiters.find((entry) => entry.channelId === payload.channel_id) ?? this.#voiceWaiters[0];
+    if (waiter === undefined) {
+      return;
+    }
+    this.#voiceWaiters = this.#voiceWaiters.filter((entry) => entry !== waiter);
+    if (event === "VOICE_SERVER_UPDATE") {
+      waiter.resolve(data as VoiceServerUpdate);
+    } else {
+      const refusal = data as VoiceStateRefused;
+      waiter.reject(new RcordApiError(400, refusal.code, refusal.message, null));
+    }
+  }
+
   #run<T>(listeners: Array<Listener<T>>, value: T, label: string): void {
     for (const listener of listeners) {
       Promise.resolve()
@@ -162,6 +298,8 @@ export class RcordBot {
       this.#run(this.#messages, data as Message, "onMessage");
     } else if (event === "INTERACTION_CREATE") {
       this.#run(this.#interactions, new Interaction(data as InteractionPayload, this.rest), "onInteraction");
+    } else if (event === "VOICE_SERVER_UPDATE" || event === "VOICE_STATE_REFUSED") {
+      this.#settleVoice(event, data);
     }
     const raw = this.#raw.get(event);
     if (raw !== undefined) {

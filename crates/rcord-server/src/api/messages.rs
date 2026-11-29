@@ -23,6 +23,7 @@ use rcord_db::repos::{
     applications, attachments, automod as automod_alerts, channels, chat, mentions as mention_rows,
     message_apps, messages, polls, reactions, threads,
 };
+use rcord_proto::application::Intents;
 use rcord_proto::forum::FORUM_DIRECT_MESSAGE;
 use rcord_proto::gateway::{
     MessageCreate, MessageDelete, MessageUpdate, TypingStartEvent, MESSAGE_CREATE, MESSAGE_DELETE,
@@ -255,7 +256,54 @@ pub async fn list(
     let mut listed =
         messages::history(&state.db.pool, channel.id, window, query.bounded_limit()).await?;
     hydrate(&state, &mut listed, user.id).await?;
+    redact_for_bot(&state, &user, &mut listed).await?;
     Ok(Json(listed))
+}
+
+pub(super) async fn redact_for_bot(
+    state: &AppState,
+    caller: &Caller,
+    listed: &mut [Message],
+) -> AppResult<()> {
+    let Some(application_id) = caller.application_id else {
+        return Ok(());
+    };
+    let reads_content = applications::get(&state.db.pool, application_id)
+        .await?
+        .is_some_and(|record| record.intents.contains(Intents::MESSAGE_CONTENT));
+    if reads_content {
+        return Ok(());
+    }
+    for message in listed.iter_mut() {
+        let addressed = message.author_id == caller.id
+            || message
+                .mentions
+                .iter()
+                .any(|mentioned| mentioned.id == caller.id);
+        if addressed {
+            continue;
+        }
+        message.content.clear();
+        message.attachments.clear();
+        message.embeds.clear();
+        if let Some(app) = message.app.as_mut() {
+            app.embeds.clear();
+        }
+    }
+    Ok(())
+}
+
+pub async fn show(
+    State(state): State<AppState>,
+    user: Caller,
+    Path((channel_id, message_id)): Path<(u64, u64)>,
+) -> AppResult<Json<Message>> {
+    let access = channel_access(&state, channel_id, user.id).await?;
+    let found = channel_message(&state, &access.channel, message_id).await?;
+    let mut shown = vec![found];
+    hydrate(&state, &mut shown, user.id).await?;
+    redact_for_bot(&state, &user, &mut shown).await?;
+    Ok(Json(shown.remove(0)))
 }
 
 pub async fn create(
@@ -400,23 +448,30 @@ pub(super) async fn post(
     if thread_id.is_none() {
         super::automation_engine::message_posted(state, &channel, &msg);
     }
-    crate::push::notify(
-        state,
-        crate::push::Delivery {
-            author_id: user_id,
-            message_id: msg.id,
-            content: msg.content.clone(),
-            silent: msg.silent,
-            origin: crate::push::Origin::Channel {
-                guild_id: channel.guild_id,
-                channel_id: channel.id,
-                channel_name: channel.name.clone(),
-                mentions: msg.mentions.iter().map(|user| user.id).collect(),
-                roles: msg.mention_roles.clone(),
-                everyone: msg.mention_everyone,
+    let deferred = msg
+        .app
+        .as_ref()
+        .and_then(|app| app.interaction.as_ref())
+        .is_some_and(|interaction| interaction.deferred);
+    if !deferred {
+        crate::push::notify(
+            state,
+            crate::push::Delivery {
+                author_id: user_id,
+                message_id: msg.id,
+                content: msg.content.clone(),
+                silent: msg.silent,
+                origin: crate::push::Origin::Channel {
+                    guild_id: channel.guild_id,
+                    channel_id: channel.id,
+                    channel_name: channel.name.clone(),
+                    mentions: msg.mentions.iter().map(|user| user.id).collect(),
+                    roles: msg.mention_roles.clone(),
+                    everyone: msg.mention_everyone,
+                },
             },
-        },
-    );
+        );
+    }
     if !msg.author_bot {
         let mentioned: Vec<UserId> = msg.mentions.iter().map(|user| user.id).collect();
         crate::echo::after_message(
@@ -436,22 +491,20 @@ pub(super) async fn post(
 }
 
 fn carries_parts(app: Option<&AppMessage>) -> bool {
-    app.is_some_and(|app| !app.embeds.is_empty() || !app.components.is_empty())
+    app.is_some_and(|app| {
+        !app.embeds.is_empty()
+            || !app.components.is_empty()
+            || app
+                .interaction
+                .as_ref()
+                .is_some_and(|interaction| interaction.deferred)
+    })
 }
 
 fn screened_text(content: &str, app: Option<&AppMessage>) -> String {
     let mut text = content.to_string();
     for embed in app.map(|app| app.embeds.as_slice()).unwrap_or_default() {
-        let parts = [
-            embed.title.as_deref(),
-            embed.description.as_deref(),
-            embed.footer.as_ref().map(|footer| footer.text.as_str()),
-        ];
-        let fields = embed
-            .fields
-            .iter()
-            .flat_map(|field| [field.name.as_str(), field.value.as_str()]);
-        for part in parts.into_iter().flatten().chain(fields) {
+        for part in embed.texts() {
             text.push('\n');
             text.push_str(part);
         }
@@ -563,6 +616,7 @@ pub(super) async fn revise_from_app(
     current: Message,
     raw: &str,
     app: AppMessage,
+    edited: bool,
 ) -> AppResult<Message> {
     let channel = &access.channel;
     access.require(Permissions::SEND_MESSAGES)?;
@@ -583,7 +637,7 @@ pub(super) async fn revise_from_app(
     )
     .await?;
     let next = Message {
-        edited: true,
+        edited,
         mention_everyone: found.mention_everyone(),
         mentions: found.users,
         mention_roles: found.role_ids,
@@ -630,6 +684,39 @@ pub async fn edit(
     let msg = channel_message(&state, &access.channel, message_id).await?;
     let alert = automod_alerts::is_alert(&state.db.pool, msg.id).await?;
     let own = msg.author_id == user.id && !alert;
+    if body.touches_app_parts() {
+        if !user.is_bot() {
+            return Err(app_only());
+        }
+        if !own {
+            return Err(AppError::Forbidden);
+        }
+        state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
+        let kept = message_apps::get(&state.db.pool, msg.id)
+            .await?
+            .unwrap_or_default();
+        let request = CreateMessageRequest {
+            embeds: body.embeds.clone().unwrap_or_else(|| kept.embeds.clone()),
+            components: body
+                .components
+                .clone()
+                .unwrap_or_else(|| kept.components.clone()),
+            ..CreateMessageRequest::default()
+        };
+        let parts = app_parts(&state, user.id, &request)
+            .await?
+            .unwrap_or_default();
+        let content = body.content.clone().unwrap_or_else(|| msg.content.clone());
+        let app = AppMessage {
+            embeds: parts.embeds,
+            components: parts.components,
+            application_id: kept.application_id.or(parts.application_id),
+            ..kept
+        };
+        return Ok(Json(
+            revise_from_app(&state, &access, msg, &content, app, true).await?,
+        ));
+    }
     if body.content.is_some() && !own {
         return Err(AppError::Forbidden);
     }
@@ -723,22 +810,7 @@ pub async fn delete(
         access.require(Permissions::MANAGE_MESSAGES)?;
     }
     let channel = access.channel;
-    let stored = messages::soft_delete(&state.db.pool, &msg).await?;
-    announce(
-        &state,
-        &channel,
-        MESSAGE_DELETE,
-        &MessageDelete {
-            id: msg.id,
-            channel_id: channel.id,
-            guild_id: Some(channel.guild_id),
-            thread_id: msg.thread_id,
-        },
-    );
-    if let Some(thread_id) = msg.thread_id {
-        super::threads::announce_change(&state, thread_id).await?;
-    }
-    local_fs::remove_all(&state.config.attachment_dir, &stored).await;
+    erase(&state, &channel, &msg).await?;
     if moderated {
         Audit::new(channel.guild_id, user.id, AuditActionType::MessageDelete)
             .target(msg.author_id)
@@ -750,6 +822,26 @@ pub async fn delete(
             .await;
     }
     Ok("ok")
+}
+
+pub(super) async fn erase(state: &AppState, channel: &Channel, msg: &Message) -> AppResult<()> {
+    let stored = messages::soft_delete(&state.db.pool, msg).await?;
+    announce(
+        state,
+        channel,
+        MESSAGE_DELETE,
+        &MessageDelete {
+            id: msg.id,
+            channel_id: channel.id,
+            guild_id: Some(channel.guild_id),
+            thread_id: msg.thread_id,
+        },
+    );
+    if let Some(thread_id) = msg.thread_id {
+        super::threads::announce_change(state, thread_id).await?;
+    }
+    local_fs::remove_all(&state.config.attachment_dir, &stored).await;
+    Ok(())
 }
 
 pub async fn typing(

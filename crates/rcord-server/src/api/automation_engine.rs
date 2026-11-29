@@ -170,6 +170,7 @@ fn embed_of(
         color,
         footer: Some(EmbedFooter {
             text: AUTOMATION_AUTHOR_NAME.into(),
+            icon_url: None,
         }),
         ..RichEmbed::default()
     }
@@ -486,6 +487,7 @@ pub(super) async fn run_slash(
             id,
             name,
             user_id: invoker,
+            deferred: false,
         }),
     };
     let report = execute(state, &run, false).await;

@@ -3,7 +3,7 @@ use super::dms;
 use super::guilds::require_member;
 use super::moderation::require_participation;
 use super::roles::require_channel_permission;
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::calls;
 use crate::gateway::presence;
@@ -147,6 +147,7 @@ pub async fn join(
     let admission = voice_state::Admission {
         moderation,
         stage_role,
+        bot: false,
     };
     let Some(joined) = state
         .voice
@@ -177,6 +178,10 @@ pub async fn join(
         .participants
         .into_iter()
         .filter(|peer| presence::is_connected(*peer))
+        .filter(|peer| {
+            joined.mode == VoiceMode::Sfu
+                || !state.voice.get(*peer).is_some_and(|current| current.bot)
+        })
         .collect();
     Ok(Json(VoiceServerUpdate {
         guild_id: target.guild_id(),
@@ -642,13 +647,14 @@ fn described(
             allow_voice_replay: false,
             stage_role: None,
             request_to_speak_at: None,
+            bot: false,
         },
     }
 }
 
 pub async fn moderate(
     State(state): State<AppState>,
-    actor: AuthUser,
+    actor: Caller,
     Path((guild_id, user_id)): Path<(u64, u64)>,
     Json(body): Json<VoiceModeration>,
 ) -> AppResult<Json<VoiceStateEvent>> {

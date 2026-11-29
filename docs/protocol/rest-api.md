@@ -1394,3 +1394,59 @@ Le modèle complet et le déploiement durci sont décrits dans `SECURITY.md` à 
 - `GET /auth/sessions` (et `sessions` de l’export) ajoute `device` quand le serveur reconnaît l’agent : `rcord Desktop · Windows` pour un agent qui contient `rcord-desktop` (l’application de bureau ajoute `rcord-desktop/<version>` à l’agent de son moteur WebView2, avant le jeton `Edg/`), `rcord CLI`, sinon le navigateur et le système (`Edge · Windows`, `Firefox · Linux`…). Champ absent si rien n’est reconnu ; l’interface retombe alors sur sa propre lecture de `user_agent`. Rien n’en dépend côté droits : c’est un libellé.
 
 Nouveau code : 40086 participant qu’on ne peut pas inviter à streamer (403). Aucune migration.
+
+## API des robots v2 : modales, réponses différées, suivis, menus d’entités et voix (J45)
+
+### Routes ouvertes aux robots
+
+- En plus des routes de J31, un robot (`Authorization: Bot <jeton>`, plafond de 20 requêtes par 10 secondes) appelle désormais, avec exactement les contrôles d’une personne (membre, permissions de guilde et de salon, héritage de catégorie, hiérarchie `Standing::outranks`, exclusion temporaire, AutoMod, mode lent) :
+  - modération : `DELETE /guilds/{id}/members/{user_id}` (expulsion), `PATCH /guilds/{id}/members/{user_id}` et `…/nick`, `PATCH …/timeout`, `GET /guilds/{id}/timeouts`, `GET /guilds/{id}/bans`, `PUT`/`DELETE /guilds/{id}/bans/{user_id}`, `POST /channels/{id}/messages/bulk-delete`, `PATCH /guilds/{id}/voice-states/{user_id}` et `…/members/{user_id}/voice`, `GET /guilds/{id}/audit-logs` ;
+  - rôles : `POST`, `PATCH`, `DELETE /guilds/{id}/roles[/{role_id}]`, `GET /guilds/{id}/member-roles`, `PUT`/`DELETE /guilds/{id}/members/{user_id}/roles/{role_id}` ;
+  - salons : `POST /guilds/{id}/channels`, `PATCH /guilds/{id}/channels` (ordre), `GET`, `PATCH`, `DELETE /channels/{id}`, `GET /channels/{id}/permissions`, `GET /channels/{id}/overwrites`, `PUT`/`DELETE /channels/{id}/overwrites/{target_id}`, `POST /channels/{id}/sync-permissions`, `GET /guilds/{id}/overwrites` ;
+  - fils : `POST /channels/{id}/messages/{message_id}/threads`, `GET /channels/{id}/threads`, `GET`/`PATCH /threads/{id}`, `GET`/`POST /threads/{id}/messages` ;
+  - réactions et épingles : `PUT`/`DELETE`/`GET /channels/{id}/messages/{message_id}/reactions/{emoji}`, `GET`/`DELETE …/reactions`, `GET /channels/{id}/pins`, `PUT`/`DELETE /channels/{id}/pins/{message_id}` ;
+  - webhooks et invitations : `GET`/`POST /guilds/{id}/webhooks`, `DELETE /webhooks/{id}`, `GET`/`POST /guilds/{id}/invites`, `DELETE /guilds/{id}/invites/{code}`.
+- Nouvelles routes de lecture (personne ou robot) : `GET /channels/{id}` (le salon, 403 sans `VIEW_CHANNEL`), `GET /channels/{id}/messages/{message_id}` (un message hydraté), `GET /guilds/{id}/members/{user_id}` → `GuildMemberDetail` `{ user, role_ids, nick?, timed_out_until? }` (membre de la guilde, 404 sinon).
+- Gardes propres aux robots : un rôle ne s’attribue ou ne se retire que s’il est sous le rôle le plus haut du robot **et** que le robot détient toutes ses permissions (`ADMINISTRATOR` sauf pour un robot administrateur), sinon 403 ; un salon ne se modifie, ne se supprime et ne voit ses réglages changés (`overwrites`, `sync-permissions`) que si le robot le voit (404 sinon) ; un réglage de salon n’accorde que des permissions que le robot détient (règle commune).
+- Sans l’intent `MESSAGE_CONTENT`, `GET /channels/{id}/messages`, `GET /channels/{id}/messages/{message_id}` et `GET /threads/{id}/messages` vident pour un robot `content`, `attachments`, `embeds` et `app.embeds` des messages qu’il n’a ni écrits ni où il n’est mentionné, comme le gateway.
+- Restent fermées aux robots (401) : création et suppression de guilde, transfert de propriété, compte, réglages, amis, messages privés, administration, partage d’écran et caméra.
+
+### Commandes slash v2
+
+- `CommandOption.type` admet aussi `role`, `number`, `mentionable`, `subcommand` et `subcommand_group`. Champs facultatifs : `choices` (25 au plus, `{ name (1 à 100), value }`, valeur du type de l’option : texte de 1 à 100 caractères, entier ou nombre), `min_value`/`max_value` (entier ou nombre), `min_length`/`max_length` (texte, 0 à 1 000), `autocomplete` (texte, entier ou nombre ; exclusif de `choices`), `options` (sous-commandes).
+- Un niveau porte soit des options ordinaires, soit des sous-commandes et groupes (25 au plus) ; un groupe ne contient que des sous-commandes, sans groupe imbriqué ; une sous-commande ne prend ni `required`, ni choix, ni bornes. Options sérialisées de 16 384 octets au plus par commande (400 sinon).
+- `POST /interactions` `{ type: "command", … }` : pour une commande à sous-commandes, `options` vaut `[{ name: "<sous-commande>", options: [...] }]` (ou deux niveaux pour un groupe) ; le serveur exige exactement une branche, refuse une valeur sur une sous-commande, une valeur hors des `choices`, hors des bornes ou de la longueur, un rôle hors du serveur et une mention qui n’est ni membre ni rôle. `INTERACTION_CREATE` porte l’arbre résolu (`options[0].type: "subcommand"`, `options[0].options`).
+- `POST /interactions` `{ type: "autocomplete", channel_id, command_id, options, focused }` (30 par 10 secondes et par personne) : mêmes contrôles d’accès qu’une commande, l’option `focused` doit porter `autocomplete`. Le robot reçoit `INTERACTION_CREATE` `data: { type: "autocomplete", command_id, name, options }` (valeurs partielles bornées à 100 caractères, l’option saisie marquée `focused: true`) et répond `{ type: "autocomplete_result", data: { choices } }` (25 au plus). La requête HTTP de la personne attend 3 secondes au plus et rend `{ choices }` (vide si le robot ne répond pas).
+
+### Composants et embeds v2
+
+- Menus d’entités : `{ type: "user_select" | "role_select" | "channel_select", custom_id, placeholder?, min_values?, max_values? (1 à 25), disabled? }`, seuls dans leur rangée. Un clic n’est accepté que si chaque valeur est un identifiant décimal distinct d’un membre du serveur, d’un rôle du serveur ou d’un salon que la personne voit (400 sinon) ; `INTERACTION_CREATE` porte `component_type` et `values`.
+- `RichEmbed` admet `author` `{ name (256, une ligne), url? (https://), icon_url? }`, `image.url`, `footer.icon_url` et `timestamp` (millisecondes Unix, 0 à 253 402 300 799 999). Toutes les images (`thumbnail`, `image`, `author.icon_url`, `footer.icon_url`) passent par `app_media::resolve` : chemin d’un média de ce serveur ou `https://` public téléchargé, ré-encodé et servi sous `/api/v1/app-media/` (400 `40046` sinon), jamais une adresse tierce servie telle quelle (CSP `img-src 'self' data: blob:`). Le nom de l’auteur compte dans les 6 000 caractères et passe par AutoMod.
+- `INTERACTION_CREATE` porte `app_permissions` : les permissions du robot dans le salon de l’interaction.
+
+### Réponses différées, suivis et édition de la réponse
+
+- `POST /interactions/{id}/{token}/callback` admet en plus :
+  - `{ type: "deferred_channel_message", data?: { ephemeral? } }` : publie (ou montre au seul déclencheur) un message vide dont `app.interaction.deferred` vaut `true` ; l’interface affiche « <robot> réfléchit… » puis « n’a pas répondu » au-delà de 15 minutes ;
+  - `{ type: "deferred_update_message" }` (composant, ou modale ouverte depuis un message) : accusé sans changement ; le déclencheur reçoit `INTERACTION_DEFERRED` `{ interaction_id, message_id }` ;
+  - `{ type: "modal", data: ModalSpec }` (commande ou composant ; 400 pour une soumission de modale) ;
+  - `{ type: "autocomplete_result", data: { choices } }` (autocomplétion seulement ; toute autre réponse y est refusée).
+- Une interaction répondue reste valable 15 minutes (`INTERACTION_TOKEN_TTL_SECS`) pour :
+  - `PATCH /interactions/{id}/{token}/messages/@original` `InteractionMessage` : remplace le texte, les embeds et les composants de la réponse (ou du message cliqué pour `update_message`/`deferred_update_message`) ; une réponse différée complétée perd `deferred` sans être marquée modifiée ;
+  - `DELETE /interactions/{id}/{token}/messages/@original` ;
+  - `POST /interactions/{id}/{token}/followups` `InteractionMessage` (avec `ephemeral?`) : nouveau message public ou éphémère portant `app.interaction`, 10 au plus par interaction (400 `40089`) ;
+  - `PATCH`/`DELETE /interactions/{id}/{token}/messages/{message_id}` : l’original ou un suivi de cette interaction seulement (404 sinon).
+- Ces routes sont sans authentification (jeton en temps constant), comptées dans le plafond du robot, et revérifient à chaque appel que le robot est encore membre du serveur (404 sinon) ; avant la première réponse elles répondent 400. Une interaction close par une modale n’accepte plus de suivi. Le jeton (troisième segment après `/interactions/` et `/webhooks/`) est masqué dans les journaux.
+- Registre en mémoire borné : 4 096 interactions (expiration par entrée : 5 secondes sans réponse, 15 minutes après), 32 vivantes par personne (429) et 1 024 par application (503) ; il est purgé à la suppression d’une application, à la réinitialisation de son jeton, au départ du robot d’un serveur et à la suppression d’un compte.
+
+### Modales
+
+- `ModalSpec` : `custom_id` (1 à 100), `title` (1 à 45, une ligne), `components` : 1 à 5 `TextInput` `{ custom_id (distincts), label (1 à 45, une ligne), style: "short" | "paragraph", placeholder? (100), value? (pré-rempli, qui doit tenir dans le champ), required (vrai par défaut), min_length?, max_length? (1 à 4 000, min ≤ max) }`.
+- Le serveur garde la modale 10 minutes (`MODAL_TTL_SECS`), une seule ouverte par personne (la suivante remplace la précédente), 2 048 au plus, liée au robot, au serveur, au salon, à la personne et au message cliqué éventuel ; il envoie `INTERACTION_MODAL_CREATE` aux seules connexions de la personne (`ModalCreate` : `id`, `interaction_id`, `application_id`, `application_name`, `application_icon_url`, `guild_id`, `channel_id`, `custom_id`, `title`, `components`, `expires_at_ms`). Le rappel du robot rend la même charge.
+- `POST /interactions` `{ type: "modal_submit", modal_id, values: [{ custom_id, value }] }` : 404 pour une autre personne, une modale expirée ou déjà soumise ; 400 `40090` pour un champ inconnu ou répété, un champ obligatoire vide, une longueur hors bornes ou un retour à la ligne dans un champ court ; puis accès au salon, `SEND_MESSAGES`, exclusion et robot connecté sont revérifiés. Le robot reçoit `INTERACTION_CREATE` `data: { type: "modal_submit", custom_id, fields }` (tous les champs, dans l’ordre de la modale, vides compris) et répond comme à une commande (message, embed, mise à jour du message d’origine, éphémère ou différé).
+
+### Voix des robots
+
+- Voir `gateway.md` (opcode 4 des robots, `VOICE_SERVER_UPDATE`, `VOICE_STATE_REFUSED`) et `voice.md` (« Voix des robots »). `POST /voice/join` d’une personne n’annonce plus les robots dans `participants` en mode `p2p` (ils n’ont pas de pair-à-pair).
+
+Nouveaux codes : 40087 jonction vocale refusée à un robot, 40088 trop de robots dans le salon ou l’instance, 40089 trop de suivis, 40090 modale invalide. Aucune migration : l’état différé vit dans `interaction_json` (`message_app_data`), dont la mise à jour réécrit désormais aussi ce champ.

@@ -6,6 +6,7 @@ use crate::simulcast::{
 };
 use crate::stats::{RoomStats, StreamStats};
 use crate::twcc::Downlink;
+use rcord_proto::bot_voice::BOT_VOICE_PACKET_MAX_BYTES;
 use rcord_proto::ids::{ChannelId, UserId};
 use rcord_proto::voice::{
     SfuCommand, SfuParticipantStatus, SfuPublication, SfuPublishStatus, SfuReply, SfuRoomStatus,
@@ -14,9 +15,11 @@ use rcord_proto::voice::{
 };
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::SdpOffer;
+use str0m::format::{Codec, PayloadParams};
 use str0m::media::{
     Direction, Frequency, KeyframeRequestKind, MediaData, MediaKind, MediaTime, Mid, Rid,
 };
@@ -30,6 +33,8 @@ pub const CONNECT_DEADLINE: Duration = Duration::from_secs(30);
 pub const DISCONNECT_GRACE: Duration = Duration::from_secs(10);
 pub const FEED_TIMEOUT: Duration = Duration::from_secs(2);
 pub const KEYFRAME_INTERVAL: Duration = Duration::from_millis(500);
+pub const INJECTOR_IDLE: Duration = Duration::from_secs(60);
+pub const INJECTOR_FRAMES_PER_SECOND: u32 = 60;
 
 const OPUS_CLOCK_RATE: u32 = 48_000;
 const OPUS_FRAME_TICKS: u64 = 960;
@@ -37,6 +42,8 @@ const VIDEO_FRAME_TICKS: u64 = 3_000;
 const STATS_INTERVAL: Duration = Duration::from_secs(1);
 const IDLE_WAKE: Duration = Duration::from_millis(250);
 const SETTLE_ROUNDS: usize = 4;
+const INJECTOR_RESYNC: Duration = Duration::from_millis(60);
+const INJECTOR_WINDOW: Duration = Duration::from_secs(1);
 
 pub type Slot = u32;
 
@@ -287,6 +294,7 @@ impl Participant {
                 .collect(),
             screen_audio_frames_in: self.screen_audio_frames_in,
             screen_audio_frames_out: self.screen_audio_frames_out,
+            injected: false,
         }
     }
 
@@ -456,6 +464,81 @@ impl Participant {
     }
 }
 
+struct Injector {
+    slot: Slot,
+    user_id: UserId,
+    channel_id: ChannelId,
+    mute: bool,
+    recipients: Vec<Slot>,
+    ticks: u64,
+    last_frame: Option<Instant>,
+    window_start: Instant,
+    window_frames: u32,
+    frames_in: u64,
+    frames_out: u64,
+    frames_dropped: u64,
+    touched: Instant,
+}
+
+impl Injector {
+    fn admit(&mut self, now: Instant) -> bool {
+        if now.saturating_duration_since(self.window_start) >= INJECTOR_WINDOW {
+            self.window_start = now;
+            self.window_frames = 0;
+        }
+        if self.window_frames >= INJECTOR_FRAMES_PER_SECOND {
+            return false;
+        }
+        self.window_frames += 1;
+        true
+    }
+
+    fn stamp(&mut self, now: Instant) -> u64 {
+        let step = match self.last_frame {
+            Some(last) => {
+                let gap = now.saturating_duration_since(last);
+                if gap > INJECTOR_RESYNC {
+                    let frames = u64::try_from(gap.as_millis() / 20).unwrap_or(1).max(1);
+                    frames.saturating_mul(OPUS_FRAME_TICKS)
+                } else {
+                    OPUS_FRAME_TICKS
+                }
+            }
+            None => 0,
+        };
+        self.last_frame = Some(now);
+        self.ticks = self.ticks.wrapping_add(step);
+        self.ticks
+    }
+
+    fn status(&self) -> SfuParticipantStatus {
+        SfuParticipantStatus {
+            user_id: self.user_id,
+            channel_id: self.channel_id,
+            connected: true,
+            mute: self.mute,
+            deaf: true,
+            frames_in: self.frames_in,
+            frames_out: self.frames_out,
+            frames_dropped: self.frames_dropped,
+            downlink_kbps: 0,
+            rtt_ms: None,
+            twcc_kbps: None,
+            stream: false,
+            video: false,
+            video_frames_in: 0,
+            video_frames_out: 0,
+            keyframe_requests: 0,
+            nacks: 0,
+            publishing: Vec::new(),
+            watching: Vec::new(),
+            screen_audio_frames_in: 0,
+            screen_audio_frames_out: 0,
+            injected: true,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EngineLoad {
     pub participants: usize,
@@ -496,6 +579,9 @@ pub struct Engine {
     keyframe_relays: Vec<(Slot, Mid)>,
     scratch: Vec<Slot>,
     due: Vec<Slot>,
+    injectors: HashMap<u64, Injector>,
+    injector_of: HashMap<UserId, u64>,
+    next_feed: u64,
 }
 
 fn error(reason: &str) -> SfuReply {
@@ -529,6 +615,9 @@ impl Engine {
             keyframe_relays: Vec::new(),
             scratch: Vec::new(),
             due: Vec::new(),
+            injectors: HashMap::new(),
+            injector_of: HashMap::new(),
+            next_feed: 1,
         }
     }
 
@@ -545,6 +634,157 @@ impl Engine {
             .values()
             .filter(|participant| participant.channel_id == channel_id)
             .count()
+            + self.injectors_in(channel_id)
+    }
+
+    fn injectors_in(&self, channel_id: ChannelId) -> usize {
+        self.injectors
+            .values()
+            .filter(|injector| injector.channel_id == channel_id)
+            .count()
+    }
+
+    pub fn injector_count(&self) -> usize {
+        self.injectors.len()
+    }
+
+    pub fn open_feed(
+        &mut self,
+        user_id: UserId,
+        channel_id: ChannelId,
+        mute: bool,
+        now: Instant,
+    ) -> Result<u64, &'static str> {
+        self.advance_clock(now);
+        let previous = self.injector_of.get(&user_id).copied();
+        let staying = previous
+            .and_then(|feed| self.injectors.get(&feed))
+            .is_some_and(|injector| injector.channel_id == channel_id);
+        if self.room_size(channel_id) - usize::from(staying) >= MAX_PARTICIPANTS_PER_ROOM {
+            return Err("room_full");
+        }
+        if let Some(feed) = previous {
+            self.close_feed(feed);
+        }
+        if let Some(slot) = self.by_user.get(&user_id).copied() {
+            self.remove(slot);
+        }
+        let slot = self.next_slot;
+        self.next_slot = self.next_slot.wrapping_add(1).max(1);
+        let feed = self.next_feed;
+        self.next_feed = self.next_feed.wrapping_add(1).max(1);
+        self.injectors.insert(
+            feed,
+            Injector {
+                slot,
+                user_id,
+                channel_id,
+                mute,
+                recipients: Vec::new(),
+                ticks: 0,
+                last_frame: None,
+                window_start: now,
+                window_frames: 0,
+                frames_in: 0,
+                frames_out: 0,
+                frames_dropped: 0,
+                touched: now,
+            },
+        );
+        self.injector_of.insert(user_id, feed);
+        self.rooms.entry(channel_id).or_default();
+        self.recompute(channel_id);
+        info!(user = %user_id, channel = %channel_id, "bot audio feed opened");
+        Ok(feed)
+    }
+
+    pub fn close_feed(&mut self, feed: u64) -> bool {
+        let Some(injector) = self.injectors.remove(&feed) else {
+            return false;
+        };
+        if self.injector_of.get(&injector.user_id) == Some(&feed) {
+            self.injector_of.remove(&injector.user_id);
+        }
+        let channel_id = injector.channel_id;
+        if self.room_size(channel_id) == 0 {
+            self.rooms.remove(&channel_id);
+        }
+        debug!(user = %injector.user_id, channel = %channel_id, "bot audio feed closed");
+        true
+    }
+
+    pub fn inject(
+        &mut self,
+        feed: u64,
+        payload: &[u8],
+        now: Instant,
+        out: &mut dyn FnMut(SocketAddr, &[u8]),
+    ) -> bool {
+        self.advance_clock(now);
+        let Some(injector) = self.injectors.get_mut(&feed) else {
+            return false;
+        };
+        injector.touched = now;
+        if payload.is_empty() || payload.len() > BOT_VOICE_PACKET_MAX_BYTES || !injector.admit(now)
+        {
+            injector.frames_dropped += 1;
+            return false;
+        }
+        injector.frames_in += 1;
+        if injector.mute {
+            return false;
+        }
+        let ticks = injector.stamp(now);
+        let (slot, user_id, channel_id) = (injector.slot, injector.user_id, injector.channel_id);
+        self.scratch.clear();
+        self.scratch.extend_from_slice(&injector.recipients);
+        let data: Arc<[u8]> = Arc::from(payload);
+        let mut forwarded = 0u64;
+        for index in 0..self.scratch.len() {
+            let recipient = self.scratch[index];
+            let Some(participant) = self.participants.get_mut(&recipient) else {
+                continue;
+            };
+            if !participant.connected || participant.channel_id != channel_id {
+                continue;
+            }
+            let Some(outbound) = participant
+                .outbound
+                .iter_mut()
+                .find(|outbound| outbound.user_id == user_id && outbound.source.is_none())
+            else {
+                continue;
+            };
+            let mid = outbound.mid;
+            let time = MediaTime::new(
+                outbound.rebase((slot, 0), ticks, OPUS_FRAME_TICKS),
+                Frequency::FORTY_EIGHT_KHZ,
+            );
+            let Some(writer) = participant.rtc.writer(mid) else {
+                continue;
+            };
+            let Some(pt) = writer
+                .payload_params()
+                .find(|params| params.spec().codec == Codec::Opus)
+                .map(PayloadParams::pt)
+            else {
+                continue;
+            };
+            if writer.write(pt, now, time, data.clone()).is_err() {
+                continue;
+            }
+            participant.frames_out += 1;
+            forwarded += 1;
+            self.settle(recipient, now, out);
+        }
+        if let Some(injector) = self.injectors.get_mut(&feed) {
+            injector.frames_out += forwarded;
+        }
+        if let Some(room) = self.rooms.get_mut(&channel_id) {
+            room.packets_forwarded += forwarded;
+        }
+        self.flush(now, out);
+        forwarded > 0
     }
 
     pub fn room_stats(&self, channel_id: ChannelId) -> Option<&RoomStats> {
@@ -568,6 +808,7 @@ impl Engine {
             .participants
             .values()
             .map(|participant| participant.status(self.clock))
+            .chain(self.injectors.values().map(Injector::status))
             .collect();
         listed.sort_unstable_by_key(|status| status.user_id);
         listed
@@ -762,7 +1003,8 @@ impl Engine {
             .filter(|(slot, participant)| {
                 participant.channel_id == args.channel_id && Some(**slot) != previous
             })
-            .count();
+            .count()
+            + self.injectors_in(args.channel_id);
         if occupancy >= MAX_PARTICIPANTS_PER_ROOM {
             return error("room_full");
         }
@@ -906,6 +1148,17 @@ impl Engine {
     }
 
     pub fn set_state(&mut self, user_id: UserId, channel_id: ChannelId, flags: MediaFlags) -> bool {
+        if let Some(feed) = self.injector_of.get(&user_id).copied() {
+            let Some(injector) = self.injectors.get_mut(&feed) else {
+                return false;
+            };
+            if injector.channel_id != channel_id {
+                return false;
+            }
+            injector.mute = flags.mute;
+            self.recompute(channel_id);
+            return true;
+        }
         let Some(slot) = self.by_user.get(&user_id).copied() else {
             return false;
         };
@@ -921,6 +1174,12 @@ impl Engine {
     }
 
     pub fn disconnect(&mut self, user_id: UserId, channel_id: Option<ChannelId>) -> bool {
+        if let Some(feed) = self.injector_of.get(&user_id).copied() {
+            let matches = self.injectors.get(&feed).is_some_and(|injector| {
+                channel_id.is_none_or(|channel| injector.channel_id == channel)
+            });
+            return matches && self.close_feed(feed);
+        }
         let Some(slot) = self.by_user.get(&user_id).copied() else {
             return false;
         };
@@ -1059,6 +1318,23 @@ impl Engine {
                 self.screen_audio_routes.set_route(*key, *slot, recipients);
             }
         }
+        let mut listeners: Vec<Slot> = members
+            .iter()
+            .filter(|(_, _, flags)| !flags.deaf)
+            .map(|(slot, _, _)| *slot)
+            .collect();
+        listeners.sort_unstable();
+        for injector in self
+            .injectors
+            .values_mut()
+            .filter(|injector| injector.channel_id == channel_id)
+        {
+            injector.recipients = if injector.mute {
+                Vec::new()
+            } else {
+                listeners.clone()
+            };
+        }
         let plans: Vec<(UserId, VideoSource, LayerPlan)> = members
             .iter()
             .filter_map(|(slot, _, _)| self.participants.get(slot))
@@ -1191,6 +1467,15 @@ impl Engine {
         for index in 0..self.due.len() {
             let slot = self.due[index];
             removed += usize::from(self.remove(slot));
+        }
+        let idle: Vec<u64> = self
+            .injectors
+            .iter()
+            .filter(|(_, injector)| now.saturating_duration_since(injector.touched) > INJECTOR_IDLE)
+            .map(|(feed, _)| *feed)
+            .collect();
+        for feed in idle {
+            removed += usize::from(self.close_feed(feed));
         }
         removed
     }
@@ -1743,6 +2028,7 @@ mod tests {
     const LOBBY: ChannelId = ChannelId::from_u64(5);
     const STAGE: ChannelId = ChannelId::from_u64(6);
     const FRAME: [u8; 80] = [0x42; 80];
+    const STEP_SLACK: Duration = Duration::from_millis(5);
     const SIMULCAST: [&str; 3] = ["low", "mid", "high"];
     const SHARING: MediaFlags = MediaFlags {
         mute: false,
@@ -1850,6 +2136,110 @@ mod tests {
             .find(|status| status.user_id == user(viewer))
             .map(|status| status.watching)
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn an_injected_bot_feed_reaches_listeners_through_their_own_sessions() {
+        let mut harness = Harness::new(SECRET, Instant::now(), WALL_MS);
+        let bot = user(90);
+        let feed = harness.open_feed(bot, LOBBY, false).expect("feed");
+        for id in 1..=3 {
+            harness.join(user(id), LOBBY).expect("joins");
+        }
+        for index in 0..harness.len() {
+            harness.renegotiate(index).expect("subscribes to everyone");
+        }
+        assert!(harness.connect(Duration::from_secs(10)));
+        assert_eq!(harness.engine.room_size(LOBBY), 4);
+        let opus = [0xF8, 0xFF, 0xFE, 0x11, 0x22];
+        assert!(harness.inject(feed, &opus));
+        assert_eq!(received(&harness, 90), [1, 1, 1]);
+        for index in 0..3 {
+            assert_eq!(
+                harness.client(index).last_payload_from(bot),
+                Some(opus.as_slice())
+            );
+        }
+        assert!(harness.speak(0, &FRAME));
+        assert_eq!(received(&harness, 1), [0, 1, 1]);
+        assert!(matches!(
+            state(&mut harness, 2, false, true),
+            SfuReply::Done { applied: true }
+        ));
+        assert!(harness.inject(feed, &opus));
+        assert_eq!(received(&harness, 90), [2, 1, 2]);
+        assert!(matches!(
+            state(&mut harness, 90, true, false),
+            SfuReply::Done { applied: true }
+        ));
+        assert!(!harness.inject(feed, &opus));
+        assert_eq!(received(&harness, 90), [2, 1, 2]);
+        assert!(matches!(
+            state(&mut harness, 90, false, false),
+            SfuReply::Done { applied: true }
+        ));
+        harness.advance(Duration::from_secs(1));
+        assert!(harness.inject(feed, &opus));
+        let timeline = harness.client(0).timeline_of(bot);
+        let ticks: Vec<u64> = timeline.iter().map(|(_, time)| *time).collect();
+        assert_eq!(ticks.len(), 3);
+        assert_eq!(ticks[1].wrapping_sub(ticks[0]), OPUS_FRAME_TICKS);
+        assert!(ticks[2].wrapping_sub(ticks[1]) >= OPUS_FRAME_TICKS * 50);
+        assert!(!harness.inject(feed, &[0x42; BOT_VOICE_PACKET_MAX_BYTES + 1]));
+        let status = harness.engine.status();
+        let listed = status
+            .iter()
+            .find(|entry| entry.user_id == bot)
+            .expect("bot status");
+        assert!(listed.injected);
+        assert_eq!(listed.frames_in, 4);
+        assert_eq!(listed.frames_dropped, 1);
+        assert!(listed.frames_out >= 5);
+        assert!(matches!(
+            harness.execute(SfuCommand::Disconnect {
+                user_id: bot,
+                channel_id: Some(LOBBY),
+            }),
+            SfuReply::Done { applied: true }
+        ));
+        assert_eq!(harness.engine.injector_count(), 0);
+        assert!(!harness.inject(feed, &opus));
+        assert!(harness.engine.status().iter().all(|entry| !entry.injected));
+        assert_eq!(harness.engine.room_size(LOBBY), 3);
+    }
+
+    #[test]
+    fn bot_feeds_are_rate_limited_replaced_and_pruned_when_idle() {
+        let start = Instant::now();
+        let mut engine = Engine::new(SECRET, SocketAddr::from(([10, 0, 0, 254], 50_000)));
+        let bot = user(91);
+        let first = engine.open_feed(bot, LOBBY, false, start).expect("feed");
+        let mut sink = |_: SocketAddr, _: &[u8]| {};
+        for _ in 0..=INJECTOR_FRAMES_PER_SECOND {
+            engine.inject(first, &[0xF8, 1], start, &mut sink);
+        }
+        let status = engine.status();
+        assert_eq!(status[0].frames_in, u64::from(INJECTOR_FRAMES_PER_SECOND));
+        assert_eq!(status[0].frames_dropped, 1);
+        let second = engine.open_feed(bot, LOBBY, true, start).expect("feed");
+        assert_ne!(first, second);
+        assert_eq!(engine.injector_count(), 1);
+        assert!(!engine.close_feed(first));
+        assert!(!engine.set_state(bot, ChannelId::from_u64(6), MediaFlags::default()));
+        assert!(engine.set_state(bot, LOBBY, MediaFlags::default()));
+        assert_eq!(engine.prune(start + INJECTOR_IDLE / 2), 0);
+        assert_eq!(engine.prune(start + INJECTOR_IDLE + STEP_SLACK), 1);
+        assert_eq!(engine.injector_count(), 0);
+        assert!(engine.room_stats(LOBBY).is_none());
+        for index in 0..MAX_PARTICIPANTS_PER_ROOM as u64 {
+            engine
+                .open_feed(user(200 + index), LOBBY, false, start)
+                .expect("room has space");
+        }
+        assert_eq!(
+            engine.open_feed(user(999), LOBBY, false, start),
+            Err("room_full")
+        );
     }
 
     #[test]

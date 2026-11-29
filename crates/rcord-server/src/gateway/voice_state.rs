@@ -6,6 +6,7 @@ use crate::state::AppState;
 use rcord_common::time::unix_now_ms;
 use rcord_db::repos::roles;
 use rcord_db::repos::voice::Moderation;
+use rcord_proto::bot_voice::{BOT_VOICE_PER_CHANNEL, BOT_VOICE_PER_INSTANCE};
 use rcord_proto::calls::{CallParticipant, DmCall};
 use rcord_proto::gateway::{
     VoiceModeEvent, VoiceStateEvent, VoiceWhisperEvent, VOICE_MODE_UPDATE, VOICE_STATE_UPDATE,
@@ -40,12 +41,14 @@ pub struct VoiceState {
     pub allow_voice_replay: bool,
     pub stage_role: Option<StageRole>,
     pub request_to_speak_at: Option<u64>,
+    pub bot: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Admission {
     pub moderation: Moderation,
     pub stage_role: Option<StageRole>,
+    pub bot: bool,
 }
 
 impl From<Moderation> for Admission {
@@ -53,6 +56,7 @@ impl From<Moderation> for Admission {
         Self {
             moderation,
             stage_role: None,
+            bot: false,
         }
     }
 }
@@ -125,6 +129,7 @@ impl VoiceState {
             allow_voice_replay: self.allow_voice_replay,
             stage_role: self.stage_role,
             request_to_speak_at: self.request_to_speak_at,
+            bot: self.bot,
         }
     }
 
@@ -145,6 +150,7 @@ impl VoiceState {
             allow_voice_replay: false,
             stage_role: None,
             request_to_speak_at: None,
+            bot: self.bot,
         }
     }
 
@@ -299,6 +305,19 @@ impl Table {
             .filter(|state| state.channel_id == channel_id)
             .count();
         !seated && present >= limit
+    }
+
+    fn bots_crowd(&self, user_id: UserId, channel_id: ChannelId) -> bool {
+        let others = || {
+            self.states
+                .iter()
+                .filter(|(other, state)| **other != user_id && state.bot)
+        };
+        others()
+            .filter(|(_, state)| state.channel_id == channel_id)
+            .count()
+            >= BOT_VOICE_PER_CHANNEL
+            || others().count() >= BOT_VOICE_PER_INSTANCE
     }
 
     fn occupied_since(&self, channel_id: ChannelId, now: u64) -> u64 {
@@ -477,6 +496,9 @@ impl VoiceRegistry {
         if capacity.is_some_and(|limit| table.full_for(user_id, channel_id, limit)) {
             return None;
         }
+        if admission.bot && table.bots_crowd(user_id, channel_id) {
+            return None;
+        }
         let mut participants: Vec<UserId> = table
             .states
             .iter()
@@ -506,6 +528,7 @@ impl VoiceRegistry {
                 allow_voice_replay: false,
                 stage_role: admission.stage_role,
                 request_to_speak_at: None,
+                bot: admission.bot,
             },
         );
         if let Some(previous) = previous {
@@ -1419,9 +1442,13 @@ pub fn fall_back_to_peers(state: &AppState, current: &VoiceState) -> bool {
 }
 
 pub async fn reconcile(state: &AppState, guild_id: GuildId) -> usize {
-    let required = Permissions::VIEW_CHANNEL | Permissions::CONNECT;
     let mut evicted = 0;
     for (user_id, current) in state.voice.in_guild(guild_id) {
+        let required = if current.bot {
+            Permissions::VIEW_CHANNEL | Permissions::CONNECT | Permissions::SPEAK
+        } else {
+            Permissions::VIEW_CHANNEL | Permissions::CONNECT
+        };
         let granted =
             roles::channel_permissions(&state.db.pool, guild_id, current.channel_id, user_id).await;
         let (allowed, streams, prioritized) = match granted {
@@ -2167,6 +2194,7 @@ mod tests {
             allow_voice_replay: false,
             stage_role: None,
             request_to_speak_at: None,
+            bot: false,
         };
         let joined = deliveries(
             &[],
@@ -2228,6 +2256,7 @@ mod tests {
         let listener = Admission {
             moderation: FREE,
             stage_role: Some(StageRole::Listener),
+            bot: false,
         };
         registry
             .join(user(1), room(STAGE), listener, VoiceMode::Sfu, None, None)

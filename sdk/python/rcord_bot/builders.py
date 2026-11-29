@@ -76,6 +76,36 @@ class Embed:
         )
         return self
 
+    def set_author(self, name: str, *, url: str | None = None, icon_url: str | None = None) -> "Embed":
+        if "\n" in name or "\r" in name:
+            raise ValueError("an embed author fits on one line")
+        if url is not None and not url.startswith("https://"):
+            raise ValueError("embed links must use https://")
+        author: dict[str, Any] = {"name": _bounded("author", name, 256)}
+        if url is not None:
+            author["url"] = url
+        if icon_url is not None:
+            author["icon_url"] = icon_url
+        self._data["author"] = author
+        return self
+
+    def set_image(self, url: str) -> "Embed":
+        self._data["image"] = {"url": url}
+        return self
+
+    def set_timestamp(self, at_ms: int) -> "Embed":
+        if not isinstance(at_ms, int) or at_ms < 0:
+            raise ValueError("an embed timestamp is a positive number of Unix milliseconds")
+        self._data["timestamp"] = at_ms
+        return self
+
+    def set_footer_icon(self, icon_url: str) -> "Embed":
+        footer = self._data.get("footer")
+        if footer is None:
+            raise ValueError("set the footer text before its icon")
+        footer["icon_url"] = icon_url
+        return self
+
     def set_footer(self, text: str) -> "Embed":
         self._data["footer"] = {"text": _bounded("footer", text, EMBED_FOOTER_MAX)}
         return self
@@ -207,7 +237,7 @@ class ActionRow:
         built = [_component(component) for component in self.components]
         if not 1 <= len(built) <= ROW_COMPONENTS_MAX:
             raise ValueError(f"a row holds 1 to {ROW_COMPONENTS_MAX} components")
-        if any(component["type"] == "select" for component in built) and len(built) > 1:
+        if any(component["type"] != "button" for component in built) and len(built) > 1:
             raise ValueError("a menu sits alone in its row")
         return {"components": built}
 
@@ -221,3 +251,86 @@ def message_body(content: str = "", embeds: list[Any] | None = None, components:
         "embeds": [embed.to_dict() if hasattr(embed, "to_dict") else dict(embed) for embed in embeds or []],
         "components": rows,
     }
+
+
+class EntitySelect:
+    def __init__(self, kind: str, custom_id: str, *, placeholder: str | None = None, min_values: int = 1, max_values: int = 1):
+        if kind not in ("user_select", "role_select", "channel_select"):
+            raise ValueError("an entity menu is user_select, role_select or channel_select")
+        if not 0 <= min_values <= max_values <= 25 or max_values < 1:
+            raise ValueError("a menu picks between 0 and 25 values, min <= max")
+        self._data: dict[str, Any] = {"type": kind, "custom_id": _bounded("custom_id", custom_id, 100), "min_values": min_values, "max_values": max_values}
+        if placeholder is not None:
+            self._data["placeholder"] = _bounded("placeholder", placeholder, 150)
+
+    @classmethod
+    def users(cls, custom_id: str, **options: Any) -> "EntitySelect":
+        return cls("user_select", custom_id, **options)
+
+    @classmethod
+    def roles(cls, custom_id: str, **options: Any) -> "EntitySelect":
+        return cls("role_select", custom_id, **options)
+
+    @classmethod
+    def channels(cls, custom_id: str, **options: Any) -> "EntitySelect":
+        return cls("channel_select", custom_id, **options)
+
+    def to_dict(self) -> dict[str, Any]:
+        return dict(self._data)
+
+
+class TextInput:
+    def __init__(
+        self,
+        custom_id: str,
+        label: str,
+        *,
+        paragraph: bool = False,
+        placeholder: str | None = None,
+        value: str | None = None,
+        required: bool = True,
+        min_length: int | None = None,
+        max_length: int | None = None,
+    ):
+        self._data: dict[str, Any] = {
+            "custom_id": _bounded("custom_id", custom_id, 100),
+            "label": _bounded("label", label, 45),
+            "style": "paragraph" if paragraph else "short",
+            "required": required,
+        }
+        if placeholder is not None:
+            self._data["placeholder"] = _bounded("placeholder", placeholder, 100)
+        if value is not None:
+            if len(value) > 4000:
+                raise ValueError("a prefilled value holds at most 4000 characters")
+            self._data["value"] = value
+        if min_length is not None or max_length is not None:
+            low = min_length or 0
+            high = max_length if max_length is not None else 4000
+            if not 0 <= low <= high <= 4000 or high < 1:
+                raise ValueError("text input lengths need 0 <= min <= max <= 4000")
+            self._data["min_length"] = low
+            self._data["max_length"] = high
+
+    def to_dict(self) -> dict[str, Any]:
+        return dict(self._data)
+
+
+class Modal:
+    def __init__(self, custom_id: str, title: str, *inputs: Any):
+        self.custom_id = _bounded("custom_id", custom_id, 100)
+        self.title = _bounded("title", title, 45)
+        self.inputs: list[Any] = list(inputs)
+
+    def add(self, *inputs: Any) -> "Modal":
+        self.inputs.extend(inputs)
+        return self
+
+    def to_dict(self) -> dict[str, Any]:
+        built = [_component(entry) for entry in self.inputs]
+        if not 1 <= len(built) <= 5:
+            raise ValueError("a modal holds 1 to 5 text inputs")
+        names = [entry["custom_id"] for entry in built]
+        if len(set(names)) != len(names):
+            raise ValueError("text inputs need distinct custom_id values")
+        return {"custom_id": self.custom_id, "title": self.title, "components": built}

@@ -110,6 +110,13 @@ class GatewayConnection:
     async def _send(self, socket: Any, op: int, data: Any) -> None:
         await socket.send_text(json.dumps({"op": op, "d": data}))
 
+    async def send(self, op: int, data: Any) -> bool:
+        socket = self._socket
+        if socket is None:
+            return False
+        await self._send(socket, op, data)
+        return True
+
     async def _identify(self, socket: Any) -> None:
         self._last_auth = "identify"
         await self._send(socket, Opcode.IDENTIFY, {"token": f"Bot {self._token}", "intents": self._intents})

@@ -1150,14 +1150,14 @@ async fn bot_gateway_filters_intents_and_slash_command_interactions_round_trip()
     .await;
     assert_eq!(private_update["content"], "Merci !");
 
-    let (status, _) = server
+    let (status, picked) = server
         .post(
             "/interactions",
             &bob,
             json!({ "type": "component", "channel_id": channel_id, "message_id": message_id, "custom_id": "color", "values": ["vert"] }),
         )
         .await;
-    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(status, StatusCode::ACCEPTED, "{picked}");
     let chosen = dispatch_where(&mut bot, "INTERACTION_CREATE", |_| true).await;
     assert_eq!(chosen["data"]["component_type"], "select");
     assert_eq!(chosen["data"]["values"], json!(["vert"]));

@@ -1,17 +1,31 @@
+use crate::application::CommandChoice;
 use crate::embed::is_false;
 use crate::ids::{
-    ApplicationId, AutomationId, ChannelId, CommandId, GuildId, InteractionId, MessageId, UserId,
-    WebhookId,
+    ApplicationId, AutomationId, ChannelId, CommandId, GuildId, InteractionId, MessageId, ModalId,
+    UserId, WebhookId,
 };
 use crate::rest::{Message, User};
 use serde::{Deserialize, Serialize};
 
 pub const INTERACTION_CREATE: &str = "INTERACTION_CREATE";
+pub const INTERACTION_MODAL_CREATE: &str = "INTERACTION_MODAL_CREATE";
+pub const INTERACTION_DEFERRED: &str = "INTERACTION_DEFERRED";
 pub const INTERACTION_DEADLINE_MS: u64 = 5_000;
+pub const INTERACTION_TOKEN_TTL_SECS: u64 = 900;
 pub const INTERACTION_TOKEN_BYTES: usize = 32;
 pub const EPHEMERAL_KEEP_SECS: u64 = 900;
+pub const FOLLOWUPS_MAX: usize = 10;
+pub const MODAL_TTL_SECS: u64 = 600;
+pub const MODAL_TITLE_MAX_CHARS: usize = 45;
+pub const MODAL_FIELDS_MAX: usize = 5;
+pub const TEXT_INPUT_LABEL_MAX_CHARS: usize = 45;
+pub const TEXT_INPUT_PLACEHOLDER_MAX_CHARS: usize = 100;
+pub const TEXT_INPUT_VALUE_MAX_CHARS: usize = 4_000;
+pub const AUTOCOMPLETE_WAIT_MS: u64 = 3_000;
+pub const AUTOCOMPLETE_VALUE_MAX_CHARS: usize = 100;
 pub const MAX_RICH_EMBEDS: usize = 10;
 pub const RICH_TITLE_MAX_CHARS: usize = 256;
+pub const RICH_AUTHOR_MAX_CHARS: usize = 256;
 pub const RICH_DESCRIPTION_MAX_CHARS: usize = 4_096;
 pub const RICH_FIELDS_MAX: usize = 25;
 pub const RICH_FIELD_NAME_MAX_CHARS: usize = 256;
@@ -20,6 +34,7 @@ pub const RICH_FOOTER_MAX_CHARS: usize = 2_048;
 pub const RICH_TOTAL_MAX_CHARS: usize = 6_000;
 pub const RICH_URL_MAX_CHARS: usize = 2_000;
 pub const RICH_COLOR_MAX: u32 = 0x00FF_FFFF;
+pub const RICH_TIMESTAMP_MAX_MS: i64 = 253_402_300_799_999;
 pub const MAX_ACTION_ROWS: usize = 5;
 pub const MAX_ROW_COMPONENTS: usize = 5;
 pub const CUSTOM_ID_MAX_CHARS: usize = 100;
@@ -32,11 +47,14 @@ pub const APP_ONLY_CODE: i32 = 40044;
 pub const APP_CHANNEL_REFUSED_CODE: i32 = 40045;
 pub const MEDIA_URL_REFUSED_CODE: i32 = 40046;
 pub const INTERACTION_ANSWERED_CODE: i32 = 40049;
+pub const FOLLOWUP_LIMIT_CODE: i32 = 40089;
+pub const MODAL_INVALID_CODE: i32 = 40090;
 pub const APP_ONLY: &str = "only applications and webhooks can send embeds or components";
 pub const APP_CHANNEL_REFUSED: &str = "the application cannot see this channel";
 pub const MEDIA_URL_REFUSED: &str =
     "image URLs must be https on a public host or point to this server's own media";
 pub const INTERACTION_ANSWERED: &str = "this interaction has already been answered";
+pub const FOLLOWUP_LIMIT: &str = "an interaction accepts at most 10 follow-up messages";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EmbedFieldSpec {
@@ -49,6 +67,17 @@ pub struct EmbedFieldSpec {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EmbedFooter {
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmbedAuthor {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +101,12 @@ pub struct RichEmbed {
     pub footer: Option<EmbedFooter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thumbnail: Option<EmbedMedia>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<EmbedMedia>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<EmbedAuthor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<i64>,
 }
 
 impl RichEmbed {
@@ -84,6 +119,10 @@ impl RichEmbed {
                 .as_ref()
                 .map_or(0, |footer| footer.text.chars().count())
             + self
+                .author
+                .as_ref()
+                .map_or(0, |author| author.name.chars().count())
+            + self
                 .fields
                 .iter()
                 .map(|field| field.name.chars().count() + field.value.chars().count())
@@ -91,7 +130,49 @@ impl RichEmbed {
     }
 
     pub fn is_blank(&self) -> bool {
-        self.text_length() == 0 && self.thumbnail.is_none()
+        self.text_length() == 0 && self.thumbnail.is_none() && self.image.is_none()
+    }
+
+    pub fn texts(&self) -> Vec<&str> {
+        let mut texts: Vec<&str> = [
+            self.title.as_deref(),
+            self.description.as_deref(),
+            self.footer.as_ref().map(|footer| footer.text.as_str()),
+            self.author.as_ref().map(|author| author.name.as_str()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        for field in &self.fields {
+            texts.push(field.name.as_str());
+            texts.push(field.value.as_str());
+        }
+        texts
+    }
+
+    pub fn media_urls_mut(&mut self) -> Vec<&mut String> {
+        let mut urls = Vec::new();
+        if let Some(thumbnail) = self.thumbnail.as_mut() {
+            urls.push(&mut thumbnail.url);
+        }
+        if let Some(image) = self.image.as_mut() {
+            urls.push(&mut image.url);
+        }
+        if let Some(icon) = self
+            .author
+            .as_mut()
+            .and_then(|author| author.icon_url.as_mut())
+        {
+            urls.push(icon);
+        }
+        if let Some(icon) = self
+            .footer
+            .as_mut()
+            .and_then(|footer| footer.icon_url.as_mut())
+        {
+            urls.push(icon);
+        }
+        urls
     }
 }
 
@@ -134,6 +215,10 @@ const fn one() -> u8 {
     1
 }
 
+const fn yes() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelectMenu {
     pub custom_id: String,
@@ -149,10 +234,26 @@ pub struct SelectMenu {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntitySelect {
+    pub custom_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+    #[serde(default = "one")]
+    pub min_values: u8,
+    #[serde(default = "one")]
+    pub max_values: u8,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub disabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Component {
     Button(Button),
     Select(SelectMenu),
+    UserSelect(EntitySelect),
+    RoleSelect(EntitySelect),
+    ChannelSelect(EntitySelect),
 }
 
 impl Component {
@@ -160,6 +261,9 @@ impl Component {
         match self {
             Self::Button(button) => button.custom_id.as_deref(),
             Self::Select(select) => Some(select.custom_id.as_str()),
+            Self::UserSelect(select) | Self::RoleSelect(select) | Self::ChannelSelect(select) => {
+                Some(select.custom_id.as_str())
+            }
         }
     }
 
@@ -167,7 +271,14 @@ impl Component {
         match self {
             Self::Button(_) => ComponentKind::Button,
             Self::Select(_) => ComponentKind::Select,
+            Self::UserSelect(_) => ComponentKind::UserSelect,
+            Self::RoleSelect(_) => ComponentKind::RoleSelect,
+            Self::ChannelSelect(_) => ComponentKind::ChannelSelect,
         }
+    }
+
+    pub const fn is_menu(&self) -> bool {
+        !matches!(self, Self::Button(_))
     }
 }
 
@@ -176,6 +287,9 @@ impl Component {
 pub enum ComponentKind {
     Button,
     Select,
+    UserSelect,
+    RoleSelect,
+    ChannelSelect,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,11 +303,80 @@ pub fn find_component<'a>(rows: &'a [ActionRow], custom_id: &str) -> Option<&'a 
         .find(|component| component.custom_id() == Some(custom_id))
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextInputStyle {
+    #[default]
+    Short,
+    Paragraph,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextInput {
+    pub custom_id: String,
+    pub label: String,
+    #[serde(default)]
+    pub style: TextInputStyle,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    #[serde(default = "yes")]
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_length: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_length: Option<u16>,
+}
+
+impl TextInput {
+    pub fn bounds(&self) -> (usize, usize) {
+        let max = self
+            .max_length
+            .map_or(TEXT_INPUT_VALUE_MAX_CHARS, usize::from)
+            .min(TEXT_INPUT_VALUE_MAX_CHARS);
+        let min = self.min_length.map_or(0, usize::from).min(max);
+        (min, max)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModalSpec {
+    pub custom_id: String,
+    pub title: String,
+    pub components: Vec<TextInput>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModalValue {
+    pub custom_id: String,
+    #[serde(default)]
+    pub value: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModalCreate {
+    pub id: ModalId,
+    pub interaction_id: InteractionId,
+    pub application_id: ApplicationId,
+    pub application_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application_icon_url: Option<String>,
+    pub guild_id: GuildId,
+    pub channel_id: ChannelId,
+    pub custom_id: String,
+    pub title: String,
+    pub components: Vec<TextInput>,
+    pub expires_at_ms: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageInteraction {
     pub id: InteractionId,
     pub name: String,
     pub user_id: UserId,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub deferred: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -225,7 +408,10 @@ pub struct AppMessage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OptionValue {
     pub name: String,
+    #[serde(default)]
     pub value: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<OptionValue>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,6 +430,18 @@ pub enum InteractionRequest {
         #[serde(default)]
         values: Vec<String>,
     },
+    ModalSubmit {
+        modal_id: ModalId,
+        #[serde(default)]
+        values: Vec<ModalValue>,
+    },
+    Autocomplete {
+        channel_id: ChannelId,
+        command_id: CommandId,
+        #[serde(default)]
+        options: Vec<OptionValue>,
+        focused: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -257,12 +455,23 @@ pub struct InteractionAccepted {
     pub completed: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutocompleteChoices {
+    #[serde(default)]
+    pub choices: Vec<CommandChoice>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedOption {
     pub name: String,
     #[serde(rename = "type")]
     pub kind: crate::application::CommandOptionType,
+    #[serde(default)]
     pub value: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<ResolvedOption>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub focused: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -280,6 +489,17 @@ pub enum InteractionData {
         #[serde(default)]
         values: Vec<String>,
     },
+    ModalSubmit {
+        custom_id: String,
+        #[serde(default)]
+        fields: Vec<ModalValue>,
+    },
+    Autocomplete {
+        command_id: CommandId,
+        name: String,
+        #[serde(default)]
+        options: Vec<ResolvedOption>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -293,6 +513,8 @@ pub struct InteractionCreate {
     pub data: InteractionData,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<Box<Message>>,
+    #[serde(default = "crate::Permissions::empty")]
+    pub app_permissions: crate::Permissions,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,11 +529,33 @@ pub struct InteractionMessage {
     pub ephemeral: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeferredData {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ephemeral: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum InteractionResponse {
-    ChannelMessage { data: InteractionMessage },
-    UpdateMessage { data: InteractionMessage },
+    ChannelMessage {
+        data: InteractionMessage,
+    },
+    UpdateMessage {
+        data: InteractionMessage,
+    },
+    DeferredChannelMessage {
+        #[serde(default)]
+        data: DeferredData,
+    },
+    DeferredUpdateMessage,
+    Modal {
+        data: ModalSpec,
+    },
+    AutocompleteResult {
+        #[serde(default)]
+        data: AutocompleteChoices,
+    },
 }
 
 fn within(text: &str, max: usize) -> bool {
@@ -324,6 +568,10 @@ fn filled(text: &str, max: usize) -> bool {
 
 fn optional(text: &Option<String>, max: usize) -> bool {
     text.as_deref().is_none_or(|text| filled(text, max))
+}
+
+fn single_line(text: &str, max: usize) -> bool {
+    filled(text, max) && !text.contains('\n')
 }
 
 pub fn is_https_link(url: &str) -> bool {
@@ -342,7 +590,8 @@ pub fn embeds_problem(embeds: &[RichEmbed]) -> Option<String> {
     for embed in embeds {
         if embed.is_blank() {
             return Some(
-                "an embed needs a title, a description, a field, a footer or a thumbnail".into(),
+                "an embed needs a title, a description, a field, a footer, an author or an image"
+                    .into(),
             );
         }
         let shaped = optional(&embed.title, RICH_TITLE_MAX_CHARS)
@@ -351,15 +600,22 @@ pub fn embeds_problem(embeds: &[RichEmbed]) -> Option<String> {
                 .footer
                 .as_ref()
                 .is_none_or(|footer| filled(&footer.text, RICH_FOOTER_MAX_CHARS))
+            && embed.author.as_ref().is_none_or(|author| {
+                single_line(&author.name, RICH_AUTHOR_MAX_CHARS)
+                    && author.url.as_deref().is_none_or(is_https_link)
+            })
             && embed.fields.len() <= RICH_FIELDS_MAX
             && embed.fields.iter().all(|field| {
                 filled(&field.name, RICH_FIELD_NAME_MAX_CHARS)
                     && filled(&field.value, RICH_FIELD_VALUE_MAX_CHARS)
             })
             && embed.color.is_none_or(|color| color <= RICH_COLOR_MAX)
+            && embed
+                .timestamp
+                .is_none_or(|at| (0..=RICH_TIMESTAMP_MAX_MS).contains(&at))
             && embed.url.as_deref().is_none_or(is_https_link);
         if !shaped {
-            return Some("an embed exceeds its limits (title 256, description 4096, 25 fields of 256 and 1024, footer 2048, color 0 to 16777215, https url)".into());
+            return Some("an embed exceeds its limits (title 256, author 256 on one line, description 4096, 25 fields of 256 and 1024, footer 2048, color 0 to 16777215, timestamp in Unix milliseconds, https links)".into());
         }
         total += embed.text_length();
     }
@@ -414,6 +670,19 @@ fn select_problem(select: &SelectMenu) -> Option<&'static str> {
     (!bounded).then_some("select menus need 0 <= min_values <= max_values <= options")
 }
 
+fn entity_select_problem(select: &EntitySelect) -> Option<&'static str> {
+    if !custom_id_ok(&select.custom_id) {
+        return Some("a select menu needs a custom_id of 1 to 100 characters");
+    }
+    if !optional(&select.placeholder, SELECT_PLACEHOLDER_MAX_CHARS) {
+        return Some("a select placeholder holds at most 150 characters");
+    }
+    let bounded = select.min_values <= select.max_values
+        && select.max_values >= 1
+        && usize::from(select.max_values) <= SELECT_OPTIONS_MAX;
+    (!bounded).then_some("user, role and channel menus need 0 <= min_values <= max_values <= 25")
+}
+
 pub fn components_problem(rows: &[ActionRow]) -> Option<String> {
     if rows.len() > MAX_ACTION_ROWS {
         return Some(format!(
@@ -425,18 +694,21 @@ pub fn components_problem(rows: &[ActionRow]) -> Option<String> {
         if row.components.is_empty() || row.components.len() > MAX_ROW_COMPONENTS {
             return Some(format!("a row holds 1 to {MAX_ROW_COMPONENTS} components"));
         }
-        let selects = row
+        let menus = row
             .components
             .iter()
-            .filter(|component| matches!(component, Component::Select(_)))
+            .filter(|component| component.is_menu())
             .count();
-        if selects > 0 && row.components.len() > 1 {
+        if menus > 0 && row.components.len() > 1 {
             return Some("a select menu fills its row alone".into());
         }
         for component in &row.components {
             let problem = match component {
                 Component::Button(button) => button_problem(button),
                 Component::Select(select) => select_problem(select),
+                Component::UserSelect(select)
+                | Component::RoleSelect(select)
+                | Component::ChannelSelect(select) => entity_select_problem(select),
             };
             if let Some(problem) = problem {
                 return Some(problem.into());
@@ -462,6 +734,115 @@ pub fn select_values_problem(select: &SelectMenu, values: &[String]) -> Option<&
             && !values[..index].contains(value)
     });
     (!known).then_some("chosen values must be distinct options of the menu")
+}
+
+pub fn entity_values_problem(select: &EntitySelect, values: &[String]) -> Option<&'static str> {
+    let count = values.len();
+    if count < usize::from(select.min_values) || count > usize::from(select.max_values) {
+        return Some("the number of chosen values is outside the menu bounds");
+    }
+    let shaped = values.iter().enumerate().all(|(index, value)| {
+        crate::ids::Snowflake::parse_decimal(value).is_some() && !values[..index].contains(value)
+    });
+    (!shaped).then_some("chosen values must be distinct identifiers")
+}
+
+pub fn modal_problem(modal: &ModalSpec) -> Option<String> {
+    if !custom_id_ok(&modal.custom_id) {
+        return Some("a modal needs a custom_id of 1 to 100 characters".into());
+    }
+    if !single_line(&modal.title, MODAL_TITLE_MAX_CHARS) {
+        return Some("a modal needs a title of 1 to 45 characters on one line".into());
+    }
+    if modal.components.is_empty() || modal.components.len() > MODAL_FIELDS_MAX {
+        return Some(format!("a modal holds 1 to {MODAL_FIELDS_MAX} text inputs"));
+    }
+    for (index, input) in modal.components.iter().enumerate() {
+        if !custom_id_ok(&input.custom_id)
+            || modal.components[..index]
+                .iter()
+                .any(|earlier| earlier.custom_id == input.custom_id)
+        {
+            return Some(
+                "text inputs need distinct custom_id values of 1 to 100 characters".into(),
+            );
+        }
+        if !single_line(&input.label, TEXT_INPUT_LABEL_MAX_CHARS) {
+            return Some("a text input needs a label of 1 to 45 characters on one line".into());
+        }
+        if !optional(&input.placeholder, TEXT_INPUT_PLACEHOLDER_MAX_CHARS) {
+            return Some("a text input placeholder holds at most 100 characters".into());
+        }
+        let max = input
+            .max_length
+            .map_or(TEXT_INPUT_VALUE_MAX_CHARS, usize::from);
+        let min = input.min_length.map_or(0, usize::from);
+        if max == 0 || max > TEXT_INPUT_VALUE_MAX_CHARS || min > max {
+            return Some("text input lengths need 0 <= min_length <= max_length <= 4000".into());
+        }
+        if let Some(value) = input.value.as_deref() {
+            let length = value.chars().count();
+            let fits = within(value, max)
+                && (input.style == TextInputStyle::Paragraph || !value.contains('\n'));
+            if !fits || length > max {
+                return Some("a prefilled value must fit its text input".into());
+            }
+        }
+    }
+    None
+}
+
+pub fn modal_values_problem(modal: &[TextInput], values: &[ModalValue]) -> Option<String> {
+    for (index, value) in values.iter().enumerate() {
+        if !modal.iter().any(|input| input.custom_id == value.custom_id)
+            || values[..index]
+                .iter()
+                .any(|earlier| earlier.custom_id == value.custom_id)
+        {
+            return Some(format!("unknown or repeated field {}", value.custom_id));
+        }
+    }
+    for input in modal {
+        let given = values
+            .iter()
+            .find(|value| value.custom_id == input.custom_id)
+            .map_or("", |value| value.value.as_str());
+        let length = given.chars().count();
+        let (min, max) = input.bounds();
+        if given.trim().is_empty() {
+            if input.required {
+                return Some(format!("the field {} is required", input.label));
+            }
+            continue;
+        }
+        if length < min || length > max {
+            return Some(format!(
+                "the field {} holds {min} to {max} characters",
+                input.label
+            ));
+        }
+        let lines_allowed = input.style == TextInputStyle::Paragraph;
+        if given
+            .chars()
+            .any(|c| c.is_control() && (c != '\n' || !lines_allowed))
+        {
+            return Some(format!(
+                "the field {} holds characters it does not accept",
+                input.label
+            ));
+        }
+    }
+    None
+}
+
+pub fn autocomplete_problem(choices: &[CommandChoice]) -> Option<String> {
+    if choices.len() > crate::application::COMMAND_CHOICES_MAX {
+        return Some("an autocomplete answer holds at most 25 choices".into());
+    }
+    choices
+        .iter()
+        .find_map(crate::application::choice_problem)
+        .map(str::to_string)
 }
 
 #[cfg(test)]
@@ -499,6 +880,19 @@ mod tests {
         }
     }
 
+    fn input(custom_id: &str, style: TextInputStyle) -> TextInput {
+        TextInput {
+            custom_id: custom_id.into(),
+            label: "Sujet".into(),
+            style,
+            placeholder: None,
+            value: None,
+            required: true,
+            min_length: Some(3),
+            max_length: Some(20),
+        }
+    }
+
     #[test]
     fn rich_embeds_are_bounded_like_the_interface_draws_them() {
         let embed = RichEmbed {
@@ -513,8 +907,9 @@ mod tests {
             }],
             footer: Some(EmbedFooter {
                 text: "rcord".into(),
+                icon_url: None,
             }),
-            thumbnail: None,
+            ..RichEmbed::default()
         };
         assert_eq!(embeds_problem(std::slice::from_ref(&embed)), None);
         assert_eq!(embed.text_length(), 4 + 7 + 5 + 6 + 5);
@@ -547,13 +942,53 @@ mod tests {
             ..embed.clone()
         };
         assert!(embeds_problem(&[heavy.clone(), heavy]).is_some());
-        assert!(embeds_problem(&vec![embed; MAX_RICH_EMBEDS + 1]).is_some());
+        assert!(embeds_problem(&vec![embed.clone(); MAX_RICH_EMBEDS + 1]).is_some());
         let wire = serde_json::to_value(RichEmbed {
             title: Some("t".into()),
             ..RichEmbed::default()
         })
         .expect("json");
         assert_eq!(wire, json!({ "title": "t" }));
+        let authored = RichEmbed {
+            author: Some(EmbedAuthor {
+                name: "Modération".into(),
+                url: Some("https://example.org/m".into()),
+                icon_url: Some("https://example.org/i.png".into()),
+            }),
+            image: Some(EmbedMedia {
+                url: "https://example.org/big.png".into(),
+            }),
+            timestamp: Some(1_795_000_000_000),
+            ..RichEmbed::default()
+        };
+        assert_eq!(embeds_problem(std::slice::from_ref(&authored)), None);
+        assert_eq!(authored.text_length(), 10);
+        assert!(!RichEmbed {
+            image: authored.image.clone(),
+            ..RichEmbed::default()
+        }
+        .is_blank());
+        let mut resolvable = authored.clone();
+        resolvable.footer = Some(EmbedFooter {
+            text: "pied".into(),
+            icon_url: Some("https://example.org/f.png".into()),
+        });
+        assert_eq!(resolvable.media_urls_mut().len(), 3);
+        assert_eq!(resolvable.texts(), vec!["pied", "Modération"]);
+        let multiline = RichEmbed {
+            author: Some(EmbedAuthor {
+                name: "a\nb".into(),
+                url: None,
+                icon_url: None,
+            }),
+            ..RichEmbed::default()
+        };
+        assert!(embeds_problem(&[multiline]).is_some());
+        let late = RichEmbed {
+            timestamp: Some(RICH_TIMESTAMP_MAX_MS + 1),
+            ..authored
+        };
+        assert!(embeds_problem(&[late]).is_some());
     }
 
     #[test]
@@ -611,6 +1046,39 @@ mod tests {
             find_component(&[row, menu], "menu").map(Component::kind),
             Some(ComponentKind::Select)
         );
+        let people = EntitySelect {
+            custom_id: "who".into(),
+            placeholder: Some("Membre".into()),
+            min_values: 1,
+            max_values: 3,
+            disabled: false,
+        };
+        let rows = [ActionRow {
+            components: vec![Component::UserSelect(people.clone())],
+        }];
+        assert_eq!(components_problem(&rows), None);
+        assert_eq!(
+            serde_json::to_value(&rows[0]).expect("json")["components"][0]["type"],
+            "user_select"
+        );
+        assert!(components_problem(&[ActionRow {
+            components: vec![Component::RoleSelect(people.clone()), button("x")]
+        }])
+        .is_some());
+        assert!(components_problem(&[ActionRow {
+            components: vec![Component::ChannelSelect(EntitySelect {
+                max_values: 26,
+                ..people.clone()
+            })]
+        }])
+        .is_some());
+        assert_eq!(
+            entity_values_problem(&people, &["12".into(), "13".into()]),
+            None
+        );
+        assert!(entity_values_problem(&people, &["12".into(), "12".into()]).is_some());
+        assert!(entity_values_problem(&people, &["douze".into()]).is_some());
+        assert!(entity_values_problem(&people, &[]).is_some());
     }
 
     #[test]
@@ -632,6 +1100,104 @@ mod tests {
     }
 
     #[test]
+    fn modals_hold_five_bounded_text_inputs_and_submissions_respect_them() {
+        let modal = ModalSpec {
+            custom_id: "ticket".into(),
+            title: "Ouvrir un ticket".into(),
+            components: vec![
+                input("subject", TextInputStyle::Short),
+                TextInput {
+                    required: false,
+                    min_length: None,
+                    max_length: Some(200),
+                    ..input("details", TextInputStyle::Paragraph)
+                },
+            ],
+        };
+        assert_eq!(modal_problem(&modal), None);
+        assert!(modal_problem(&ModalSpec {
+            title: "x".repeat(MODAL_TITLE_MAX_CHARS + 1),
+            ..modal.clone()
+        })
+        .is_some());
+        assert!(modal_problem(&ModalSpec {
+            components: vec![input("a", TextInputStyle::Short); MODAL_FIELDS_MAX + 1],
+            ..modal.clone()
+        })
+        .is_some());
+        assert!(modal_problem(&ModalSpec {
+            components: vec![
+                input("a", TextInputStyle::Short),
+                input("a", TextInputStyle::Short)
+            ],
+            ..modal.clone()
+        })
+        .is_some());
+        assert!(modal_problem(&ModalSpec {
+            components: vec![TextInput {
+                min_length: Some(30),
+                ..input("a", TextInputStyle::Short)
+            }],
+            ..modal.clone()
+        })
+        .is_some());
+        assert!(modal_problem(&ModalSpec {
+            components: vec![TextInput {
+                value: Some("deux\nlignes".into()),
+                ..input("a", TextInputStyle::Short)
+            }],
+            ..modal.clone()
+        })
+        .is_some());
+        let value = |custom_id: &str, text: &str| ModalValue {
+            custom_id: custom_id.into(),
+            value: text.into(),
+        };
+        let fields = &modal.components;
+        assert_eq!(
+            modal_values_problem(fields, &[value("subject", "Remboursement")]),
+            None
+        );
+        assert_eq!(
+            modal_values_problem(
+                fields,
+                &[
+                    value("subject", "Aide"),
+                    value("details", "ligne 1\nligne 2")
+                ]
+            ),
+            None
+        );
+        assert!(modal_values_problem(fields, &[]).is_some());
+        assert!(modal_values_problem(fields, &[value("subject", "ab")]).is_some());
+        assert!(modal_values_problem(fields, &[value("subject", &"x".repeat(21))]).is_some());
+        assert!(modal_values_problem(fields, &[value("subject", "deux\nlignes")]).is_some());
+        assert!(modal_values_problem(
+            fields,
+            &[value("subject", "Aide"), value("subject", "Aide")]
+        )
+        .is_some());
+        assert!(
+            modal_values_problem(fields, &[value("subject", "Aide"), value("x", "y")]).is_some()
+        );
+        let wire: InteractionResponse = serde_json::from_value(json!({
+            "type": "modal",
+            "data": {
+                "custom_id": "ticket",
+                "title": "Ticket",
+                "components": [{ "custom_id": "subject", "label": "Sujet", "style": "paragraph" }]
+            }
+        }))
+        .expect("modal response");
+        let InteractionResponse::Modal { data } = wire else {
+            panic!("expected a modal");
+        };
+        assert!(data.components[0].required);
+        assert_eq!(data.components[0].style, TextInputStyle::Paragraph);
+        assert_eq!(data.components[0].bounds(), (0, TEXT_INPUT_VALUE_MAX_CHARS));
+    }
+
+    #[test]
     fn interaction_payloads_are_tagged_by_type() {
         let request: InteractionRequest = serde_json::from_value(json!({
             "type": "command",
@@ -641,6 +1207,18 @@ mod tests {
         }))
         .expect("command request");
         assert!(matches!(request, InteractionRequest::Command { .. }));
+        let nested: InteractionRequest = serde_json::from_value(json!({
+            "type": "command",
+            "channel_id": "5",
+            "command_id": "9",
+            "options": [{ "name": "ban", "options": [{ "name": "user", "value": "3" }] }]
+        }))
+        .expect("subcommand request");
+        let InteractionRequest::Command { options, .. } = nested else {
+            panic!("expected a command");
+        };
+        assert!(options[0].value.is_null());
+        assert_eq!(options[0].options[0].name, "user");
         let click: InteractionRequest = serde_json::from_value(json!({
             "type": "component",
             "channel_id": "5",
@@ -649,6 +1227,26 @@ mod tests {
         }))
         .expect("component request");
         assert!(matches!(click, InteractionRequest::Component { values, .. } if values.is_empty()));
+        let submit: InteractionRequest = serde_json::from_value(json!({
+            "type": "modal_submit",
+            "modal_id": "12",
+            "values": [{ "custom_id": "subject", "value": "Aide" }]
+        }))
+        .expect("modal submit");
+        assert!(
+            matches!(submit, InteractionRequest::ModalSubmit { values, .. } if values.len() == 1)
+        );
+        let typing: InteractionRequest = serde_json::from_value(json!({
+            "type": "autocomplete",
+            "channel_id": "5",
+            "command_id": "9",
+            "options": [{ "name": "song", "value": "bea" }],
+            "focused": "song"
+        }))
+        .expect("autocomplete");
+        assert!(
+            matches!(typing, InteractionRequest::Autocomplete { focused, .. } if focused == "song")
+        );
         let response: InteractionResponse = serde_json::from_value(json!({
             "type": "channel_message",
             "data": { "content": "chut", "ephemeral": true }
@@ -658,10 +1256,41 @@ mod tests {
             response,
             InteractionResponse::ChannelMessage { data } if data.ephemeral && data.content == "chut"
         ));
+        let deferred: InteractionResponse =
+            serde_json::from_value(json!({ "type": "deferred_channel_message" }))
+                .expect("deferred");
+        assert_eq!(
+            deferred,
+            InteractionResponse::DeferredChannelMessage {
+                data: DeferredData { ephemeral: false }
+            }
+        );
+        let quiet: InteractionResponse =
+            serde_json::from_value(json!({ "type": "deferred_update_message" })).expect("ack");
+        assert_eq!(quiet, InteractionResponse::DeferredUpdateMessage);
+        let suggestions: InteractionResponse = serde_json::from_value(json!({
+            "type": "autocomplete_result",
+            "data": { "choices": [{ "name": "Beatles", "value": "beatles" }] }
+        }))
+        .expect("autocomplete result");
+        let InteractionResponse::AutocompleteResult { data } = suggestions else {
+            panic!("expected choices");
+        };
+        assert_eq!(autocomplete_problem(&data.choices), None);
         assert!(serde_json::from_value::<InteractionResponse>(json!({ "type": "pong" })).is_err());
         assert!(is_https_link("https://example.org/a?b=c"));
         assert!(!is_https_link("https://user@example.org/"));
         assert!(!is_https_link("http://example.org/"));
         assert!(!is_https_link("https:///x"));
+        let interaction = MessageInteraction {
+            id: InteractionId::from_u64(1),
+            name: "ping".into(),
+            user_id: UserId::from_u64(2),
+            deferred: false,
+        };
+        assert!(serde_json::to_value(&interaction)
+            .expect("json")
+            .get("deferred")
+            .is_none());
     }
 }

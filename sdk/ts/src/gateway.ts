@@ -116,6 +116,14 @@ export class GatewayConnection {
     }
   }
 
+  send(op: number, data: unknown): boolean {
+    if (this.#socket === null || this.#socket.readyState !== 1) {
+      return false;
+    }
+    this.#send({ op, d: data });
+    return true;
+  }
+
   #clearTimers(): void {
     if (this.#beat !== null) {
       clearInterval(this.#beat);

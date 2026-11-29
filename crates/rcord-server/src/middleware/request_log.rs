@@ -6,18 +6,23 @@ use tracing::{info, Span};
 
 pub const REDACTED: &str = "[REDACTED]";
 const SECRET_AFTER: [&str; 2] = ["invites", "invite"];
+const SECRET_TWO_AFTER: [&str; 2] = ["interactions", "webhooks"];
 
 pub fn redacted_path(uri: &Uri) -> String {
     let mut previous = "";
+    let mut before = "";
     let segments: Vec<&str> = uri
         .path()
         .split('/')
         .map(|segment| {
-            let shown = if SECRET_AFTER.contains(&previous) && !segment.is_empty() {
+            let secret = SECRET_AFTER.contains(&previous)
+                || (SECRET_TWO_AFTER.contains(&before) && !previous.is_empty());
+            let shown = if secret && !segment.is_empty() {
                 REDACTED
             } else {
                 segment
             };
+            before = previous;
             previous = segment;
             shown
         })
@@ -73,6 +78,24 @@ mod tests {
             "/api/v1/guilds/12/invites"
         );
         assert_eq!(redact("/invite/k3yC0de"), "/invite/[REDACTED]");
+        assert_eq!(
+            redact("/api/v1/interactions/77/s3cr3t/callback"),
+            "/api/v1/interactions/77/[REDACTED]/callback"
+        );
+        assert_eq!(
+            redact("/api/v1/interactions/77/s3cr3t/messages/@original"),
+            "/api/v1/interactions/77/[REDACTED]/messages/@original"
+        );
+        assert_eq!(redact("/api/v1/interactions"), "/api/v1/interactions");
+        assert_eq!(
+            redact("/api/v1/webhooks/5/t0k3n"),
+            "/api/v1/webhooks/5/[REDACTED]"
+        );
+        assert_eq!(redact("/api/v1/webhooks/5"), "/api/v1/webhooks/5");
+        assert_eq!(
+            redact("/api/v1/guilds/12/webhooks"),
+            "/api/v1/guilds/12/webhooks"
+        );
         assert_eq!(redact("/invite/"), "/invite/");
         assert_eq!(
             redact("/api/v1/admin/invites/abcdef"),

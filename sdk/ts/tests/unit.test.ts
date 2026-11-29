@@ -10,7 +10,16 @@ import {
   RcordApiError,
   RestClient,
   SelectMenuBuilder,
+  EntitySelectBuilder,
+  Interaction,
+  ModalBuilder,
+  OPUS_SILENCE,
+  TextInputBuilder,
+  VoiceLimits,
   backoffDelay,
+  isBotOpusPacket,
+  opusPacketDurationUs,
+  voiceUrlOf,
   closeDecision,
   gatewayUrlOf,
   isCleartextRemote,
@@ -212,4 +221,145 @@ test("the gateway identifies, resumes after a drop and stops on a refused token"
   fourth.frame({ op: Opcode.INVALID_SESSION, d: false });
   assert.equal(fatal.length, 2);
   assert.equal(fourth.closedWith, 1000);
+});
+
+test("modals, text inputs, entity menus and rich embeds build the J45 wire shapes", () => {
+  const modal = new ModalBuilder("ticket", "Nouveau ticket")
+    .addInput(TextInputBuilder.short("subject", "Sujet").setLength(3, 40).setPlaceholder("Résumé"))
+    .addInput(TextInputBuilder.paragraph("details", "Détails").setRequired(false))
+    .toJSON();
+  assert.deepEqual(modal.components[0], {
+    custom_id: "subject",
+    label: "Sujet",
+    style: "short",
+    required: true,
+    min_length: 3,
+    max_length: 40,
+    placeholder: "Résumé",
+  });
+  assert.equal(modal.components[1]?.style, "paragraph");
+  assert.throws(() => new ModalBuilder("x", "y".repeat(46)), RangeError);
+  assert.throws(() => new ModalBuilder("x", "X").toJSON(), RangeError);
+  const crowded = new ModalBuilder("x", "X");
+  for (let index = 0; index < 5; index += 1) {
+    crowded.addInput(TextInputBuilder.short(`f${index}`, `F${index}`));
+  }
+  assert.throws(() => crowded.addInput(TextInputBuilder.short("f9", "F9")), RangeError);
+  assert.throws(() => TextInputBuilder.short("a", "A").setLength(5, 2), RangeError);
+  const picker = EntitySelectBuilder.users("assignee").setPlaceholder("Membre").setRange(1, 3).toJSON();
+  assert.deepEqual(picker, { type: "user_select", custom_id: "assignee", placeholder: "Membre", min_values: 1, max_values: 3 });
+  assert.throws(() => new ActionRowBuilder().addComponents(picker, ButtonBuilder.primary("a", "A")).toJSON(), RangeError);
+  const embed = new EmbedBuilder()
+    .setAuthor("Modération", { url: "https://example.org", iconUrl: "https://example.org/i.png" })
+    .setImage("https://example.org/big.png")
+    .setTimestamp(1_795_000_000_000)
+    .setFooter("rcord", "https://example.org/f.png")
+    .toJSON();
+  assert.equal(embed.author?.name, "Modération");
+  assert.equal(embed.timestamp, 1_795_000_000_000);
+  assert.equal(embed.footer?.icon_url, "https://example.org/f.png");
+  assert.throws(() => new EmbedBuilder().setAuthor("a\nb"), RangeError);
+});
+
+test("opus packets are checked like the server before they leave the bot", () => {
+  assert.equal(opusPacketDurationUs(OPUS_SILENCE), 20_000);
+  assert.equal(isBotOpusPacket(OPUS_SILENCE), true);
+  assert.equal(isBotOpusPacket(new Uint8Array([0x50, 1, 2])), false);
+  assert.equal(isBotOpusPacket(new Uint8Array([0xf8, ...new Array(VoiceLimits.PACKET_MAX_BYTES).fill(1)])), false);
+  assert.equal(isBotOpusPacket(new Uint8Array([(29 << 3) | 3, 4, 1])), true);
+  assert.equal(isBotOpusPacket(new Uint8Array([])), false);
+  assert.equal(voiceUrlOf("https://chat.example.org/api/v1", "/api/v1/voice/bot"), "wss://chat.example.org/api/v1/voice/bot");
+  assert.equal(voiceUrlOf("http://127.0.0.1:8080", "/api/v1/voice/bot"), "ws://127.0.0.1:8080/api/v1/voice/bot");
+});
+
+test("interactions defer, open modals, follow up and edit their reply through the token routes", async () => {
+  const calls: Array<{ method: string; url: string; body: unknown; auth: string | null }> = [];
+  const rest = new RestClient({
+    baseUrl: "http://127.0.0.1:9",
+    token: "secret",
+    fetch: async (input, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({
+        method: init?.method ?? "GET",
+        url: input,
+        body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+        auth: headers.Authorization ?? null,
+      });
+      return new Response(JSON.stringify({ id: "9", content: "" }), { status: 200, headers: { "content-type": "application/json" } });
+    },
+  });
+  const user = { id: "5", username: "bob" };
+  const command = new Interaction(
+    {
+      id: "77",
+      token: "tok/en",
+      application_id: "1",
+      guild_id: "2",
+      channel_id: "3",
+      user,
+      app_permissions: 3,
+      data: {
+        type: "command",
+        command_id: "4",
+        name: "ticket",
+        options: [{ name: "open", type: "subcommand", value: null, options: [{ name: "topic", type: "string", value: "aide" }] }],
+      },
+    },
+    rest,
+  );
+  assert.deepEqual(command.subcommand, ["open"]);
+  assert.equal(command.option("topic"), "aide");
+  assert.equal(command.appPermissions, 3);
+  await command.showModal(new ModalBuilder("ticket", "Ticket").addInput(TextInputBuilder.short("subject", "Sujet")));
+  await assert.rejects(command.defer(), /already been answered/);
+  const submitted = new Interaction(
+    {
+      id: "78",
+      token: "t2",
+      application_id: "1",
+      guild_id: "2",
+      channel_id: "3",
+      user,
+      data: { type: "modal_submit", custom_id: "ticket", fields: [{ custom_id: "subject", value: "Aide" }] },
+    },
+    rest,
+  );
+  assert.equal(submitted.field("subject"), "Aide");
+  assert.deepEqual(submitted.fields, { subject: "Aide" });
+  await assert.rejects(submitted.showModal(new ModalBuilder("x", "X").addInput(TextInputBuilder.short("a", "A"))));
+  await submitted.defer({ ephemeral: true });
+  await submitted.editReply("Ticket ouvert");
+  await submitted.followUp("Seul toi vois ceci", { ephemeral: true });
+  await submitted.deleteFollowUp("90");
+  await submitted.deleteReply();
+  const typing = new Interaction(
+    {
+      id: "79",
+      token: "t3",
+      application_id: "1",
+      guild_id: "2",
+      channel_id: "3",
+      user,
+      data: { type: "autocomplete", command_id: "4", name: "play", options: [{ name: "song", type: "string", value: "bea", focused: true }] },
+    },
+    rest,
+  );
+  assert.deepEqual(typing.focused, { name: "song", value: "bea" });
+  await typing.autocomplete([{ name: "Beatles", value: "beatles" }]);
+  assert.deepEqual(
+    calls.map((call) => [call.method, call.url.replace("http://127.0.0.1:9/api/v1", ""), call.auth]),
+    [
+      ["POST", "/interactions/77/tok%2Fen/callback", null],
+      ["POST", "/interactions/78/t2/callback", null],
+      ["PATCH", "/interactions/78/t2/messages/@original", null],
+      ["POST", "/interactions/78/t2/followups", null],
+      ["DELETE", "/interactions/78/t2/messages/90", null],
+      ["DELETE", "/interactions/78/t2/messages/@original", null],
+      ["POST", "/interactions/79/t3/callback", null],
+    ],
+  );
+  assert.equal((calls[0]?.body as { type: string }).type, "modal");
+  assert.deepEqual(calls[1]?.body, { type: "deferred_channel_message", data: { ephemeral: true } });
+  assert.deepEqual(calls[3]?.body, { content: "Seul toi vois ceci", embeds: [], components: [], ephemeral: true });
+  assert.deepEqual(calls[6]?.body, { type: "autocomplete_result", data: { choices: [{ name: "Beatles", value: "beatles" }] } });
 });

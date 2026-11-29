@@ -1,11 +1,13 @@
-import { ActionRowBuilder, EmbedBuilder, embeds, rows } from "./builders.ts";
+import { ActionRowBuilder, EmbedBuilder, ModalBuilder, embeds, rows } from "./builders.ts";
 import type { RestClient } from "./rest.ts";
 import type {
   ActionRow,
+  CommandChoice,
   InteractionData,
   InteractionMessage,
   InteractionPayload,
   Message,
+  ModalSpec,
   ResolvedOption,
   RichEmbed,
   Snowflake,
@@ -29,6 +31,13 @@ export function messageBody(input: string | MessageInput): { content: string; em
   };
 }
 
+type Callback =
+  | { type: "channel_message" | "update_message"; data: InteractionMessage }
+  | { type: "deferred_channel_message"; data: { ephemeral?: boolean } }
+  | { type: "deferred_update_message" }
+  | { type: "modal"; data: ModalSpec }
+  | { type: "autocomplete_result"; data: { choices: CommandChoice[] } };
+
 export class Interaction {
   readonly id: Snowflake;
   readonly token: string;
@@ -38,6 +47,7 @@ export class Interaction {
   readonly user: User;
   readonly data: InteractionData;
   readonly message: Message | null;
+  readonly appPermissions: number;
   #rest: RestClient;
   #answered = false;
 
@@ -50,6 +60,7 @@ export class Interaction {
     this.user = payload.user;
     this.data = payload.data;
     this.message = payload.message ?? null;
+    this.appPermissions = payload.app_permissions ?? 0;
     this.#rest = rest;
   }
 
@@ -61,12 +72,20 @@ export class Interaction {
     return this.data.type === "component";
   }
 
+  get isModalSubmit(): boolean {
+    return this.data.type === "modal_submit";
+  }
+
+  get isAutocomplete(): boolean {
+    return this.data.type === "autocomplete";
+  }
+
   get commandName(): string | null {
-    return this.data.type === "command" ? this.data.name : null;
+    return this.data.type === "command" || this.data.type === "autocomplete" ? this.data.name : null;
   }
 
   get customId(): string | null {
-    return this.data.type === "component" ? this.data.custom_id : null;
+    return this.data.type === "component" || this.data.type === "modal_submit" ? this.data.custom_id : null;
   }
 
   get values(): string[] {
@@ -77,37 +96,120 @@ export class Interaction {
     return this.#answered;
   }
 
-  option(name: string): ResolvedOption["value"] | undefined {
-    if (this.data.type !== "command") {
-      return undefined;
+  #leaves(): ResolvedOption[] {
+    if (this.data.type !== "command" && this.data.type !== "autocomplete") {
+      return [];
     }
-    return this.data.options.find((option) => option.name === name)?.value;
+    let options = this.data.options;
+    for (;;) {
+      const branch = options.length === 1 ? options[0] : undefined;
+      if (branch === undefined || (branch.type !== "subcommand" && branch.type !== "subcommand_group")) {
+        return options;
+      }
+      options = branch.options ?? [];
+    }
   }
 
-  async #respond(type: "channel_message" | "update_message", data: InteractionMessage): Promise<Message> {
+  get subcommand(): string[] {
+    if (this.data.type !== "command" && this.data.type !== "autocomplete") {
+      return [];
+    }
+    const path: string[] = [];
+    let options = this.data.options;
+    for (;;) {
+      const branch = options.length === 1 ? options[0] : undefined;
+      if (branch === undefined || (branch.type !== "subcommand" && branch.type !== "subcommand_group")) {
+        return path;
+      }
+      path.push(branch.name);
+      options = branch.options ?? [];
+    }
+  }
+
+  option(name: string): ResolvedOption["value"] | undefined {
+    return this.#leaves().find((option) => option.name === name)?.value;
+  }
+
+  get focused(): { name: string; value: string } | null {
+    const found = this.#leaves().find((option) => option.focused === true);
+    return found === undefined ? null : { name: found.name, value: String(found.value ?? "") };
+  }
+
+  field(customId: string): string | undefined {
+    return this.data.type === "modal_submit" ? this.data.fields.find((field) => field.custom_id === customId)?.value : undefined;
+  }
+
+  get fields(): Record<string, string> {
+    return this.data.type === "modal_submit" ? Object.fromEntries(this.data.fields.map((field) => [field.custom_id, field.value])) : {};
+  }
+
+  #path(rest: string): string {
+    return `/interactions/${this.id}/${encodeURIComponent(this.token)}/${rest}`;
+  }
+
+  async #callback<T>(body: Callback): Promise<T> {
     if (this.#answered) {
       throw new Error(`interaction ${this.id} has already been answered`);
     }
     this.#answered = true;
-    return this.#rest.post<Message>(
-      `/interactions/${this.id}/${encodeURIComponent(this.token)}/callback`,
-      { type, data },
-      { auth: false },
-    );
+    return this.#rest.post<T>(this.#path("callback"), body, { auth: false });
   }
 
   reply(input: string | MessageInput): Promise<Message> {
-    return this.#respond("channel_message", messageBody(input));
+    return this.#callback<Message>({ type: "channel_message", data: messageBody(input) });
   }
 
   replyEphemeral(input: string | MessageInput): Promise<Message> {
-    return this.#respond("channel_message", { ...messageBody(input), ephemeral: true });
+    return this.#callback<Message>({ type: "channel_message", data: { ...messageBody(input), ephemeral: true } });
   }
 
   update(input: string | MessageInput): Promise<Message> {
-    if (this.data.type !== "component") {
-      return Promise.reject(new Error("only a component interaction can update its message"));
+    if (this.message === null && this.data.type !== "modal_submit") {
+      return Promise.reject(new Error("only a component or a modal opened from a message can update it"));
     }
-    return this.#respond("update_message", messageBody(input));
+    return this.#callback<Message>({ type: "update_message", data: messageBody(input) });
+  }
+
+  defer(options: { ephemeral?: boolean } = {}): Promise<Message> {
+    return this.#callback<Message>({ type: "deferred_channel_message", data: options.ephemeral === true ? { ephemeral: true } : {} });
+  }
+
+  deferUpdate(): Promise<unknown> {
+    return this.#callback<unknown>({ type: "deferred_update_message" });
+  }
+
+  showModal(modal: ModalSpec | ModalBuilder): Promise<unknown> {
+    if (this.data.type === "modal_submit") {
+      return Promise.reject(new Error("a modal submission cannot open another modal"));
+    }
+    return this.#callback<unknown>({ type: "modal", data: modal instanceof ModalBuilder ? modal.toJSON() : modal });
+  }
+
+  autocomplete(choices: CommandChoice[]): Promise<unknown> {
+    if (this.data.type !== "autocomplete") {
+      return Promise.reject(new Error("only an autocomplete interaction answers with choices"));
+    }
+    return this.#callback<unknown>({ type: "autocomplete_result", data: { choices: choices.slice(0, 25) } });
+  }
+
+  editReply(input: string | MessageInput): Promise<Message> {
+    return this.#rest.patch<Message>(this.#path("messages/@original"), messageBody(input), { auth: false });
+  }
+
+  deleteReply(): Promise<unknown> {
+    return this.#rest.delete<unknown>(this.#path("messages/@original"), { auth: false });
+  }
+
+  followUp(input: string | MessageInput, options: { ephemeral?: boolean } = {}): Promise<Message> {
+    const body = { ...messageBody(input), ...(options.ephemeral === true ? { ephemeral: true } : {}) };
+    return this.#rest.post<Message>(this.#path("followups"), body, { auth: false });
+  }
+
+  editFollowUp(messageId: Snowflake, input: string | MessageInput): Promise<Message> {
+    return this.#rest.patch<Message>(this.#path(`messages/${messageId}`), messageBody(input), { auth: false });
+  }
+
+  deleteFollowUp(messageId: Snowflake): Promise<unknown> {
+    return this.#rest.delete<unknown>(this.#path(`messages/${messageId}`), { auth: false });
   }
 }

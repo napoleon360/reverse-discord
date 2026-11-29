@@ -3,7 +3,10 @@ import {
   ButtonBuilder,
   EmbedBuilder,
   Intents,
+  ModalBuilder,
+  OPUS_SILENCE,
   RcordBot,
+  TextInputBuilder,
   snowflakeTime,
 } from "../src/index.ts";
 import type { Interaction } from "../src/index.ts";
@@ -37,6 +40,12 @@ function pong(interaction: Interaction, round: number): { embeds: EmbedBuilder[]
 bot.onReady(async (ready) => {
   const registered = await bot.registerCommands([
     { name: "ping", description: "Mesure la latence du robot" },
+    { name: "ticket", description: "Ouvre un ticket par formulaire" },
+    {
+      name: "radio",
+      description: "Diffuse une seconde de silence Opus dans un salon vocal",
+      options: [{ name: "salon", description: "Salon vocal", type: "channel", required: true }],
+    },
   ]);
   console.log(`prêt : ${ready.user.username}, ${registered.length} commande(s) enregistrée(s)`);
 });
@@ -54,6 +63,29 @@ bot.onInteraction(async (interaction) => {
   }
   if (customId === "ping:thanks") {
     await interaction.replyEphemeral(`Avec plaisir, ${interaction.user.username} !`);
+    return;
+  }
+  if (interaction.isCommand && interaction.commandName === "ticket") {
+    await interaction.showModal(
+      new ModalBuilder("ticket:form", "Nouveau ticket")
+        .addInput(TextInputBuilder.short("subject", "Sujet").setLength(3, 60))
+        .addInput(TextInputBuilder.paragraph("details", "Détails").setRequired(false)),
+    );
+    return;
+  }
+  if (interaction.isModalSubmit && customId === "ticket:form") {
+    await interaction.defer();
+    await interaction.editReply(`Ticket « ${interaction.field("subject") ?? ""} » enregistré.`);
+    await interaction.followUp(`Merci ${interaction.user.username}, un modérateur arrive.`, { ephemeral: true });
+    return;
+  }
+  if (interaction.isCommand && interaction.commandName === "radio") {
+    const channelId = String(interaction.option("salon") ?? "");
+    await interaction.replyEphemeral("Connexion au salon vocal…");
+    const session = await bot.joinVoice(interaction.guildId, channelId);
+    await session.play(Array.from({ length: 50 }, () => OPUS_SILENCE));
+    session.close();
+    bot.leaveVoice(interaction.guildId);
   }
 });
 

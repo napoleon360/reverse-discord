@@ -397,11 +397,22 @@ pub struct EditMessageRequest {
     pub content: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suppress_embeds: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embeds: Option<Vec<crate::interaction::RichEmbed>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub components: Option<Vec<crate::interaction::ActionRow>>,
 }
 
 impl EditMessageRequest {
     pub fn is_empty(&self) -> bool {
-        self.content.is_none() && self.suppress_embeds.is_none()
+        self.content.is_none()
+            && self.suppress_embeds.is_none()
+            && self.embeds.is_none()
+            && self.components.is_none()
+    }
+
+    pub fn touches_app_parts(&self) -> bool {
+        self.embeds.is_some() || self.components.is_some()
     }
 }
 

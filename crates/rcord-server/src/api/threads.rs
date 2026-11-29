@@ -1,7 +1,7 @@
 use super::messages::{channel_message, history_window, hydrate, post, SEND_LIMIT, SEND_WINDOW};
 use super::moderation::require_participation;
 use super::roles::{channel_access, ChannelAccess};
-use crate::auth::AuthUser;
+use crate::auth::Caller;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
@@ -87,7 +87,7 @@ fn may_manage(thread: &Thread, access: &ChannelAccess, user_id: UserId) -> bool 
 
 pub async fn create(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path((channel_id, message_id)): Path<(u64, u64)>,
     Json(body): Json<CreateThreadRequest>,
 ) -> AppResult<Json<Thread>> {
@@ -140,7 +140,7 @@ pub async fn create(
 
 pub async fn list(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(channel_id): Path<u64>,
     Query(query): Query<ThreadsQuery>,
 ) -> AppResult<Json<Vec<Thread>>> {
@@ -152,7 +152,7 @@ pub async fn list(
 
 pub async fn show(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(thread_id): Path<u64>,
 ) -> AppResult<Json<Thread>> {
     let (thread, _) = thread_access(&state, thread_id, user.id).await?;
@@ -161,7 +161,7 @@ pub async fn show(
 
 pub async fn update(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(thread_id): Path<u64>,
     Json(body): Json<UpdateThreadRequest>,
 ) -> AppResult<Json<Thread>> {
@@ -207,7 +207,7 @@ pub async fn update(
 
 pub async fn history(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(thread_id): Path<u64>,
     Query(query): Query<AroundMessagesQuery>,
 ) -> AppResult<Json<Vec<Message>>> {
@@ -222,12 +222,13 @@ pub async fn history(
     let mut listed =
         messages::thread_history(&state.db.pool, thread.id, window, query.bounded_limit()).await?;
     hydrate(&state, &mut listed, user.id).await?;
+    super::messages::redact_for_bot(&state, &user, &mut listed).await?;
     Ok(Json(listed))
 }
 
 pub async fn send(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(thread_id): Path<u64>,
     Json(body): Json<CreateMessageRequest>,
 ) -> AppResult<Json<Message>> {

@@ -3,12 +3,15 @@ import inspect
 import logging
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import quote
 
 from .builders import message_body
-from .constants import DEFAULT_INTENTS, gateway_url_of, is_cleartext_remote
+from .constants import DEFAULT_INTENTS, Opcode, gateway_url_of, is_cleartext_remote
+from .errors import RcordApiError
 from .gateway import Connector, GatewayConnection
 from .interaction import Interaction
 from .rest import RestClient
+from .voice import VoiceSession
 
 Listener = Callable[[Any], Any]
 
@@ -34,6 +37,8 @@ class RcordBot:
         self.application_id: str | None = None
         self._listeners: dict[str, list[Listener]] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._token = token.strip()
+        self._voice_waiters: list[tuple[str, asyncio.Future[Any]]] = []
         self._gateway = GatewayConnection(
             gateway_url or gateway_url_of(base_url),
             token.strip(),
@@ -75,6 +80,84 @@ class RcordBot:
             payload["reply_to"] = reply_to
         return await self.rest.post(f"/channels/{channel_id}/messages", payload)
 
+    async def member(self, guild_id: str, user_id: str) -> dict[str, Any]:
+        return await self.rest.get(f"/guilds/{guild_id}/members/{user_id}")
+
+    async def add_role(self, guild_id: str, user_id: str, role_id: str) -> Any:
+        return await self.rest.put(f"/guilds/{guild_id}/members/{user_id}/roles/{role_id}", {})
+
+    async def remove_role(self, guild_id: str, user_id: str, role_id: str) -> Any:
+        return await self.rest.delete(f"/guilds/{guild_id}/members/{user_id}/roles/{role_id}")
+
+    async def kick(self, guild_id: str, user_id: str, reason: str | None = None) -> Any:
+        return await self.rest.request("DELETE", f"/guilds/{guild_id}/members/{user_id}", None if reason is None else {"reason": reason})
+
+    async def ban(self, guild_id: str, user_id: str, *, reason: str | None = None, delete_message_seconds: int | None = None) -> Any:
+        body: dict[str, Any] = {}
+        if reason is not None:
+            body["reason"] = reason
+        if delete_message_seconds is not None:
+            body["delete_message_seconds"] = delete_message_seconds
+        return await self.rest.put(f"/guilds/{guild_id}/bans/{user_id}", body)
+
+    async def unban(self, guild_id: str, user_id: str) -> Any:
+        return await self.rest.delete(f"/guilds/{guild_id}/bans/{user_id}")
+
+    async def timeout(self, guild_id: str, user_id: str, duration_secs: int | None, reason: str | None = None) -> Any:
+        body: dict[str, Any] = {"duration_secs": duration_secs}
+        if reason is not None:
+            body["reason"] = reason
+        return await self.rest.patch(f"/guilds/{guild_id}/members/{user_id}/timeout", body)
+
+    async def create_channel(self, guild_id: str, name: str, kind: str = "text", parent_id: str | None = None) -> dict[str, Any]:
+        body: dict[str, Any] = {"name": name, "kind": kind}
+        if parent_id is not None:
+            body["parent_id"] = parent_id
+        return await self.rest.post(f"/guilds/{guild_id}/channels", body)
+
+    async def delete_channel(self, channel_id: str) -> Any:
+        return await self.rest.delete(f"/channels/{channel_id}")
+
+    async def set_permission(self, channel_id: str, target_id: str, target_kind: str, allow: int, deny: int = 0) -> Any:
+        return await self.rest.put(f"/channels/{channel_id}/overwrites/{target_id}", {"target_kind": target_kind, "allow": allow, "deny": deny})
+
+    async def react(self, channel_id: str, message_id: str, emoji: str) -> Any:
+        return await self.rest.put(f"/channels/{channel_id}/messages/{message_id}/reactions/{quote(emoji, safe='')}", {})
+
+    async def join_voice(self, guild_id: str, channel_id: str, *, self_mute: bool = False, self_deaf: bool = False, timeout: float = 10.0) -> VoiceSession:
+        waiter: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        entry = (channel_id, waiter)
+        self._voice_waiters.append(entry)
+        sent = await self._gateway.send(
+            Opcode.VOICE_STATE_UPDATE,
+            {"guild_id": guild_id, "channel_id": channel_id, "self_mute": self_mute, "self_deaf": self_deaf},
+        )
+        if not sent:
+            self._voice_waiters.remove(entry)
+            raise ConnectionError("the gateway is not connected")
+        try:
+            update = await asyncio.wait_for(waiter, timeout)
+        finally:
+            if entry in self._voice_waiters:
+                self._voice_waiters.remove(entry)
+        return await VoiceSession.open(self.rest.base_url, self._token, update, logger=self.log)
+
+    async def leave_voice(self, guild_id: str) -> bool:
+        return await self._gateway.send(Opcode.VOICE_STATE_UPDATE, {"guild_id": guild_id, "channel_id": None})
+
+    def _settle_voice(self, event: str, data: dict[str, Any]) -> None:
+        match = next((entry for entry in self._voice_waiters if entry[0] == data.get("channel_id")), None)
+        entry = match or (self._voice_waiters[0] if self._voice_waiters else None)
+        if entry is None:
+            return
+        self._voice_waiters.remove(entry)
+        if entry[1].done():
+            return
+        if event == "VOICE_SERVER_UPDATE":
+            entry[1].set_result(data)
+        else:
+            entry[1].set_exception(RcordApiError(400, data.get("code"), data.get("message", "voice join refused"), None))
+
     def _spawn(self, listener: Listener, value: Any, event: str) -> None:
         async def guarded() -> None:
             try:
@@ -96,6 +179,8 @@ class RcordBot:
             self.log.info("connected as %s", (self.user or {}).get("username"))
         elif event == "INTERACTION_CREATE":
             value = Interaction(data, self.rest)
+        elif event in ("VOICE_SERVER_UPDATE", "VOICE_STATE_REFUSED"):
+            self._settle_voice(event, data)
         for listener in self._listeners.get(event, []):
             self._spawn(listener, value, event)
 

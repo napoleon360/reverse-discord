@@ -48,6 +48,8 @@ Pièces jointes : une ligne sans `message_id` ni `dm_message_id` est un envoi en
 
 J29 : migration `0028_j29_user_volumes` : `user_ui_preferences.user_volumes_json` (texte JSON, `'{}'` par défaut), lu comme vide s’il est illisible ; aucune table reconstruite. Le drapeau `allow_voice_replay` vit seulement dans l’état vocal en mémoire.
 
+J45 : aucune migration ; l’état « réfléchit… » d’une réponse différée vit dans `message_app_data.interaction_json` (`deferred`), dont la mise à jour (`ON CONFLICT`) réécrit désormais aussi `interaction_json` ; les options des commandes (sous-commandes, choix, bornes) restent dans `application_commands.options_json`.
+
 J44 : migration `0042_j44_echo_v3` : `user_afk.until` (retour estimé, facultatif), `user_afk.absence_id` (jeton d’absence, `since` pour les lignes existantes), `user_afk.missed` (mentions au-delà de 50) ; table `user_afk_mentions` (`user_id`, `message_id`, `absence_id`, `guild_id` et `channel_id` ou `dm_id` sous `CHECK`, `author_id`, `created_at`, `closed_at`), clé `(user_id, message_id)`, `WITHOUT ROWID`, index sur `created_at` ; effacée à la suppression du compte, exportée. Les attentes de migration des tests de `rcord-db` passent de 41 à 42.
 
 J43 : aucune migration ; `audit_log` filtre aussi sur `target_id` (index existant `(guild_id, id DESC)`), `session_infos` calcule `device`. Les listes locales (ignorés, soundboard coupé, vidéo désactivée) restent dans le `localStorage` du poste (`rcord.localSets`).

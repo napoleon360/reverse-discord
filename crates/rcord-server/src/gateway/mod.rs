@@ -1,4 +1,5 @@
 pub mod activity_log;
+pub mod bot_voice;
 pub mod bots;
 pub mod calls;
 pub mod connection;

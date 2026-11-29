@@ -38,6 +38,7 @@
     watchable: boolean;
     rights: VoiceModerationRights;
     priority: boolean;
+    bot: boolean;
   };
 
   const MEMBER_DRAG = "application/x-rcord-voice-member";
@@ -104,6 +105,7 @@
         watchable: joined && !self && $app.voice.videoReady,
         rights: voiceModerationRights($app, userId),
         priority: presence.priority === true,
+        bot: presence.bot === true || user?.bot === true,
       });
     }
     return listed.sort((left, right) => left.name.localeCompare(right.name));
@@ -238,6 +240,9 @@
               {/if}
             </span>
             <span class="name">{participant.name}{participant.self ? " (vous)" : ""}</span>
+            {#if participant.bot}
+              <span class="bot-badge" data-testid="badge-bot">BOT</span>
+            {/if}
             {#if participant.whispering}
               <span class="whisper-badge" data-testid="badge-whisper">Chuchote</span>
             {/if}
@@ -530,6 +535,16 @@
     box-shadow:
       0 0 0 2px var(--surface-sidebar),
       0 0 0 4px var(--brand-end);
+  }
+  .bot-badge {
+    flex: none;
+    padding: 0 5px;
+    border-radius: 4px;
+    background-color: var(--rcord-accent, var(--accent));
+    color: var(--text-on-accent, #fff);
+    font-size: 0.625rem;
+    font-weight: 700;
+    line-height: 1rem;
   }
   .whisper-badge {
     flex: none;

@@ -13,6 +13,10 @@ pub const APPLICATION_DESCRIPTION_MAX_CHARS: usize = 400;
 pub const MAX_APPLICATIONS_PER_USER: usize = 10;
 pub const MAX_COMMANDS_PER_APPLICATION: usize = 50;
 pub const MAX_COMMAND_OPTIONS: usize = 10;
+pub const MAX_SUBCOMMANDS: usize = 25;
+pub const COMMAND_CHOICES_MAX: usize = 25;
+pub const COMMAND_CHOICE_MAX_CHARS: usize = 100;
+pub const COMMAND_OPTIONS_JSON_MAX_BYTES: usize = 16_384;
 pub const COMMAND_NAME_MAX_CHARS: usize = 32;
 pub const COMMAND_DESCRIPTION_MAX_CHARS: usize = 100;
 pub const BOT_REST_LIMIT: u32 = 20;
@@ -77,7 +81,12 @@ pub enum EventGate {
 
 pub fn event_gate(event: &str) -> EventGate {
     match event {
-        "READY" | "RESUMED" | "INTERACTION_CREATE" | "SESSIONS_REVOKED" => EventGate::Always,
+        "READY"
+        | "RESUMED"
+        | "INTERACTION_CREATE"
+        | "SESSIONS_REVOKED"
+        | crate::bot_voice::VOICE_SERVER_UPDATE
+        | crate::bot_voice::VOICE_STATE_REFUSED => EventGate::Always,
         "GUILD_CREATE"
         | "GUILD_UPDATE"
         | "GUILD_DELETE"
@@ -162,7 +171,10 @@ pub fn event_gate(event: &str) -> EventGate {
         | "USER_GUILD_SETTINGS_UPDATE"
         | "USER_KEYBINDS_UPDATE"
         | "VOICE_INVITE_CREATE"
-        | "VOICE_STREAM_REQUEST" => EventGate::Never,
+        | "VOICE_STREAM_REQUEST"
+        | crate::interaction::INTERACTION_MODAL_CREATE
+        | crate::interaction::INTERACTION_DEFERRED
+        | crate::full_profile::FRIEND_NICKNAME_UPDATE => EventGate::Never,
         _ => EventGate::Unclassified,
     }
 }
@@ -290,6 +302,17 @@ pub struct InstallPreview {
     pub guilds: Vec<InstallableGuild>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildMemberDetail {
+    pub user: User,
+    #[serde(default)]
+    pub role_ids: Vec<RoleId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nick: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timed_out_until: Option<i64>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstallRequest {
     pub guild_id: GuildId,
@@ -318,6 +341,31 @@ pub enum CommandOptionType {
     Boolean,
     User,
     Channel,
+    Role,
+    Number,
+    Mentionable,
+    Subcommand,
+    SubcommandGroup,
+}
+
+impl CommandOptionType {
+    pub const fn is_subcommand(self) -> bool {
+        matches!(self, Self::Subcommand | Self::SubcommandGroup)
+    }
+
+    pub const fn takes_choices(self) -> bool {
+        matches!(self, Self::String | Self::Integer | Self::Number)
+    }
+
+    pub const fn is_numeric(self) -> bool {
+        matches!(self, Self::Integer | Self::Number)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandChoice {
+    pub name: String,
+    pub value: serde_json::Value,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -328,6 +376,38 @@ pub struct CommandOption {
     pub kind: CommandOptionType,
     #[serde(default)]
     pub required: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<CommandChoice>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<CommandOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_value: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_value: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_length: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_length: Option<u16>,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub autocomplete: bool,
+}
+
+impl CommandOption {
+    pub fn simple(name: &str, description: &str, kind: CommandOptionType, required: bool) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            kind,
+            required,
+            choices: Vec::new(),
+            options: Vec::new(),
+            min_value: None,
+            max_value: None,
+            min_length: None,
+            max_length: None,
+            autocomplete: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -387,6 +467,223 @@ pub fn valid_command_description(description: &str) -> bool {
         && !trimmed.chars().any(char::is_control)
 }
 
+pub fn choice_problem(choice: &CommandChoice) -> Option<&'static str> {
+    let named = !choice.name.trim().is_empty()
+        && choice.name.chars().count() <= COMMAND_CHOICE_MAX_CHARS
+        && !choice.name.chars().any(char::is_control);
+    if !named {
+        return Some("a choice needs a name of 1 to 100 characters");
+    }
+    let valued = match &choice.value {
+        serde_json::Value::String(text) => {
+            !text.is_empty() && text.chars().count() <= COMMAND_CHOICE_MAX_CHARS
+        }
+        serde_json::Value::Number(number) => number.as_f64().is_some_and(f64::is_finite),
+        _ => false,
+    };
+    (!valued).then_some("a choice value is a text of 1 to 100 characters or a number")
+}
+
+fn choice_fits(kind: CommandOptionType, value: &serde_json::Value) -> bool {
+    match kind {
+        CommandOptionType::String => value.is_string(),
+        CommandOptionType::Integer => value.is_i64(),
+        CommandOptionType::Number => value.is_number(),
+        _ => false,
+    }
+}
+
+fn number_of(value: &Option<serde_json::Number>) -> Option<f64> {
+    value.as_ref().and_then(serde_json::Number::as_f64)
+}
+
+fn leaf_problem(command: &str, option: &CommandOption) -> Option<String> {
+    let kind = option.kind;
+    if !option.options.is_empty() {
+        return Some(format!(
+            "option {} of {command} cannot hold options",
+            option.name
+        ));
+    }
+    if !option.choices.is_empty() {
+        if !kind.takes_choices() {
+            return Some(format!(
+                "option {} of {command} cannot offer choices",
+                option.name
+            ));
+        }
+        if option.autocomplete {
+            return Some(format!(
+                "option {} of {command} cannot offer both choices and autocomplete",
+                option.name
+            ));
+        }
+        if option.choices.len() > COMMAND_CHOICES_MAX {
+            return Some(format!(
+                "option {} of {command} offers at most {COMMAND_CHOICES_MAX} choices",
+                option.name
+            ));
+        }
+        for (index, choice) in option.choices.iter().enumerate() {
+            if let Some(problem) = choice_problem(choice) {
+                return Some(format!("option {} of {command}: {problem}", option.name));
+            }
+            if !choice_fits(kind, &choice.value) {
+                return Some(format!(
+                    "a choice of {} must match the option type",
+                    option.name
+                ));
+            }
+            if option.choices[..index]
+                .iter()
+                .any(|earlier| earlier.name == choice.name || earlier.value == choice.value)
+            {
+                return Some(format!("option {} repeats a choice", option.name));
+            }
+        }
+    }
+    if option.autocomplete && !kind.takes_choices() {
+        return Some(format!(
+            "option {} of {command} cannot use autocomplete",
+            option.name
+        ));
+    }
+    if option.min_value.is_some() || option.max_value.is_some() {
+        if !kind.is_numeric() {
+            return Some(format!(
+                "only numbers take min_value and max_value ({})",
+                option.name
+            ));
+        }
+        let integral = |value: &Option<serde_json::Number>| {
+            kind != CommandOptionType::Integer
+                || value.as_ref().is_none_or(serde_json::Number::is_i64)
+        };
+        let ordered = match (number_of(&option.min_value), number_of(&option.max_value)) {
+            (Some(min), Some(max)) => min <= max,
+            _ => true,
+        };
+        if !integral(&option.min_value) || !integral(&option.max_value) || !ordered {
+            return Some(format!(
+                "option {} needs min_value <= max_value of its type",
+                option.name
+            ));
+        }
+    }
+    if option.min_length.is_some() || option.max_length.is_some() {
+        if kind != CommandOptionType::String {
+            return Some(format!(
+                "only texts take min_length and max_length ({})",
+                option.name
+            ));
+        }
+        let max = option.max_length.map_or(1_000, usize::from);
+        let min = option.min_length.map_or(0, usize::from);
+        if max == 0 || max > 1_000 || min > max {
+            return Some(format!(
+                "option {} needs 0 <= min_length <= max_length <= 1000",
+                option.name
+            ));
+        }
+    }
+    None
+}
+
+fn named_problem(command: &str, options: &[CommandOption]) -> Option<String> {
+    for (index, option) in options.iter().enumerate() {
+        if !valid_command_name(&option.name) || !valid_command_description(&option.description) {
+            return Some(format!(
+                "option {:?} of {command} needs a valid name and a description",
+                option.name
+            ));
+        }
+        if options[..index]
+            .iter()
+            .any(|earlier| earlier.name == option.name)
+        {
+            return Some(format!("option {} appears twice in {command}", option.name));
+        }
+    }
+    None
+}
+
+fn leaves_problem(command: &str, options: &[CommandOption]) -> Option<String> {
+    if options.len() > MAX_COMMAND_OPTIONS {
+        return Some(format!(
+            "{command} cannot have more than {MAX_COMMAND_OPTIONS} options"
+        ));
+    }
+    if let Some(problem) = named_problem(command, options) {
+        return Some(problem);
+    }
+    let mut optional_seen = false;
+    for option in options {
+        if option.kind.is_subcommand() {
+            return Some(format!(
+                "{} cannot be nested at this depth in {command}",
+                option.name
+            ));
+        }
+        if let Some(problem) = leaf_problem(command, option) {
+            return Some(problem);
+        }
+        if option.required && optional_seen {
+            return Some(format!(
+                "required options of {command} must come before optional ones"
+            ));
+        }
+        optional_seen |= !option.required;
+    }
+    None
+}
+
+fn branches_problem(command: &str, options: &[CommandOption], depth: usize) -> Option<String> {
+    if options.len() > MAX_SUBCOMMANDS {
+        return Some(format!(
+            "{command} cannot have more than {MAX_SUBCOMMANDS} subcommands"
+        ));
+    }
+    if let Some(problem) = named_problem(command, options) {
+        return Some(problem);
+    }
+    for option in options {
+        if option.required
+            || !option.choices.is_empty()
+            || option.autocomplete
+            || option.min_value.is_some()
+            || option.max_value.is_some()
+            || option.min_length.is_some()
+            || option.max_length.is_some()
+        {
+            return Some(format!(
+                "subcommand {} of {command} takes only a name, a description and options",
+                option.name
+            ));
+        }
+        let path = format!("{command} {}", option.name);
+        let problem = match option.kind {
+            CommandOptionType::Subcommand => leaves_problem(&path, &option.options),
+            CommandOptionType::SubcommandGroup if depth == 0 => {
+                if option.options.is_empty()
+                    || option
+                        .options
+                        .iter()
+                        .any(|inner| inner.kind != CommandOptionType::Subcommand)
+                {
+                    Some(format!("group {path} holds subcommands only"))
+                } else {
+                    branches_problem(&path, &option.options, depth + 1)
+                }
+            }
+            _ => Some(format!("{path} mixes subcommands with ordinary options")),
+        };
+        if problem.is_some() {
+            return problem;
+        }
+    }
+    None
+}
+
 pub fn command_problem(spec: &CommandSpec) -> Option<String> {
     if !valid_command_name(&spec.name) {
         return Some(format!(
@@ -400,38 +697,26 @@ pub fn command_problem(spec: &CommandSpec) -> Option<String> {
             spec.name
         ));
     }
-    if spec.options.len() > MAX_COMMAND_OPTIONS {
+    let encoded = serde_json::to_string(&spec.options).map_or(usize::MAX, |json| json.len());
+    if encoded > COMMAND_OPTIONS_JSON_MAX_BYTES {
         return Some(format!(
-            "command {} cannot have more than {MAX_COMMAND_OPTIONS} options",
+            "the options of {} exceed {COMMAND_OPTIONS_JSON_MAX_BYTES} bytes",
             spec.name
         ));
     }
-    let mut optional_seen = false;
-    for (index, option) in spec.options.iter().enumerate() {
-        if !valid_command_name(&option.name) || !valid_command_description(&option.description) {
-            return Some(format!(
-                "option {:?} of {} needs a valid name and a description",
-                option.name, spec.name
-            ));
-        }
-        if spec.options[..index]
-            .iter()
-            .any(|earlier| earlier.name == option.name)
-        {
-            return Some(format!(
-                "option {} appears twice in {}",
-                option.name, spec.name
-            ));
-        }
-        if option.required && optional_seen {
-            return Some(format!(
-                "required options of {} must come before optional ones",
-                spec.name
-            ));
-        }
-        optional_seen |= !option.required;
+    let branching = spec
+        .options
+        .iter()
+        .any(|option| option.kind.is_subcommand());
+    if branching {
+        branches_problem(&spec.name, &spec.options, 0)
+    } else {
+        leaves_problem(&spec.name, &spec.options)
     }
-    None
+}
+
+pub fn find_option<'a>(options: &'a [CommandOption], name: &str) -> Option<&'a CommandOption> {
+    options.iter().find(|option| option.name == name)
 }
 
 #[cfg(test)]
@@ -567,6 +852,11 @@ mod tests {
             crate::voice_pro::USER_KEYBINDS_UPDATE,
             crate::voice_pro::VOICE_INVITE_CREATE,
             crate::voice_pro::VOICE_STREAM_REQUEST,
+            crate::bot_voice::VOICE_SERVER_UPDATE,
+            crate::bot_voice::VOICE_STATE_REFUSED,
+            crate::interaction::INTERACTION_MODAL_CREATE,
+            crate::interaction::INTERACTION_DEFERRED,
+            crate::full_profile::FRIEND_NICKNAME_UPDATE,
         ] {
             assert_ne!(event_gate(constant), EventGate::Unclassified, "{constant}");
         }
@@ -582,6 +872,9 @@ mod tests {
         assert!(admits("REACTION_ADD", Intents::GUILD_REACTIONS));
         assert!(admits("DM_MESSAGE_CREATE", Intents::DIRECT_MESSAGES));
         assert!(!admits("VOICE_STATE_UPDATE", Intents::GUILDS));
+        assert!(admits("VOICE_SERVER_UPDATE", Intents::empty()));
+        assert!(admits("VOICE_STATE_REFUSED", Intents::empty()));
+        assert!(!admits("INTERACTION_MODAL_CREATE", Intents::all()));
         assert!(carries_message_content("MESSAGE_UPDATE"));
         assert!(!carries_message_content("MESSAGE_DELETE"));
     }
@@ -621,11 +914,8 @@ mod tests {
 
     #[test]
     fn commands_are_validated_before_registration() {
-        let option = |name: &str, required: bool| CommandOption {
-            name: name.into(),
-            description: "un texte".into(),
-            kind: CommandOptionType::String,
-            required,
+        let option = |name: &str, required: bool| {
+            CommandOption::simple(name, "un texte", CommandOptionType::String, required)
         };
         let spec = |name: &str, options: Vec<CommandOption>| CommandSpec {
             name: name.into(),
@@ -659,8 +949,112 @@ mod tests {
         assert!(serde_json::from_value::<CommandSpec>(json!({
             "name": "echo",
             "description": "Répète",
-            "options": [{ "name": "n", "description": "N", "type": "number" }]
+            "options": [{ "name": "n", "description": "N", "type": "float" }]
         }))
         .is_err());
+    }
+
+    #[test]
+    fn subcommands_choices_bounds_and_autocomplete_are_validated() {
+        let parse = |value: serde_json::Value| -> CommandSpec {
+            serde_json::from_value(value).expect("spec")
+        };
+        let moderation = parse(json!({
+            "name": "mod",
+            "description": "Modération",
+            "options": [
+                { "name": "ban", "description": "Bannir", "type": "subcommand", "options": [
+                    { "name": "user", "description": "Membre", "type": "user", "required": true },
+                    { "name": "days", "description": "Jours", "type": "integer", "min_value": 0, "max_value": 7 }
+                ] },
+                { "name": "role", "description": "Rôles", "type": "subcommand_group", "options": [
+                    { "name": "add", "description": "Ajouter", "type": "subcommand", "options": [
+                        { "name": "role", "description": "Rôle", "type": "role", "required": true }
+                    ] }
+                ] }
+            ]
+        }));
+        assert_eq!(command_problem(&moderation), None);
+        let music = parse(json!({
+            "name": "play",
+            "description": "Musique",
+            "options": [
+                { "name": "song", "description": "Titre", "type": "string", "required": true, "autocomplete": true, "max_length": 100 },
+                { "name": "volume", "description": "Volume", "type": "number", "min_value": 0.0, "max_value": 1.5 },
+                { "name": "mode", "description": "Mode", "type": "string", "choices": [
+                    { "name": "Boucle", "value": "loop" }, { "name": "Aléatoire", "value": "shuffle" }
+                ] }
+            ]
+        }));
+        assert_eq!(command_problem(&music), None);
+        let broken = |options: serde_json::Value| {
+            command_problem(&parse(
+                json!({ "name": "x", "description": "X", "options": options }),
+            ))
+        };
+        assert!(broken(json!([
+            { "name": "a", "description": "A", "type": "subcommand" },
+            { "name": "b", "description": "B", "type": "string" }
+        ]))
+        .is_some());
+        assert!(broken(json!([
+            { "name": "g", "description": "G", "type": "subcommand_group", "options": [
+                { "name": "h", "description": "H", "type": "subcommand_group", "options": [] }
+            ] }
+        ]))
+        .is_some());
+        assert!(broken(json!([
+            { "name": "a", "description": "A", "type": "subcommand", "required": true }
+        ]))
+        .is_some());
+        assert!(broken(json!([
+            { "name": "c", "description": "C", "type": "boolean", "choices": [{ "name": "Oui", "value": "yes" }] }
+        ]))
+        .is_some());
+        assert!(broken(json!([
+            { "name": "c", "description": "C", "type": "integer", "choices": [{ "name": "Un", "value": "1" }] }
+        ]))
+        .is_some());
+        assert!(broken(json!([
+            { "name": "c", "description": "C", "type": "string", "autocomplete": true,
+              "choices": [{ "name": "Un", "value": "1" }] }
+        ]))
+        .is_some());
+        assert!(broken(json!([
+            { "name": "c", "description": "C", "type": "integer", "min_value": 5, "max_value": 2 }
+        ]))
+        .is_some());
+        assert!(broken(json!([
+            { "name": "c", "description": "C", "type": "integer", "min_value": 1.5 }
+        ]))
+        .is_some());
+        assert!(broken(json!([
+            { "name": "c", "description": "C", "type": "user", "max_length": 4 }
+        ]))
+        .is_some());
+        assert!(broken(json!([
+            { "name": "c", "description": "C", "type": "string", "min_length": 9, "max_length": 3 }
+        ]))
+        .is_some());
+        assert!(broken(json!([
+            { "name": "c", "description": "C", "type": "boolean", "autocomplete": true }
+        ]))
+        .is_some());
+        let many: Vec<serde_json::Value> = (0..=COMMAND_CHOICES_MAX)
+            .map(|index| json!({ "name": format!("n{index}"), "value": format!("v{index}") }))
+            .collect();
+        assert!(broken(json!([
+            { "name": "c", "description": "C", "type": "string", "choices": many }
+        ]))
+        .is_some());
+        assert!(choice_problem(&CommandChoice {
+            name: "ok".into(),
+            value: json!(true)
+        })
+        .is_some());
+        assert_eq!(
+            find_option(&music.options, "volume").map(|option| option.kind),
+            Some(CommandOptionType::Number)
+        );
     }
 }

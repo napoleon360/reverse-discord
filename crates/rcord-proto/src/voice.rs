@@ -12,6 +12,7 @@ pub const SFU_PUBLICATIONS_MAX: usize = 3;
 pub const WHISPER_TARGETS_MAX: usize = 10;
 const SFU_REQUEST_CONTEXT: &[u8] = b"rcord.voice.control.request.v1";
 const SFU_REPLY_CONTEXT: &[u8] = b"rcord.voice.control.reply.v1";
+const SFU_FEED_CONTEXT: &[u8] = b"rcord.voice.feed.open.v1";
 
 const TOKEN_VERSION: u8 = 1;
 const TOKEN_CONTEXT: &[u8] = b"rcord.voice.token.v1";
@@ -570,6 +571,15 @@ pub struct SfuParticipantStatus {
     pub screen_audio_frames_in: u64,
     #[serde(default)]
     pub screen_audio_frames_out: u64,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub injected: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SfuFeedOpen {
+    pub user_id: UserId,
+    pub channel_id: ChannelId,
+    pub mute: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -639,6 +649,14 @@ impl SfuEnvelope {
 
     pub fn open_request<T: DeserializeOwned>(&self, secret: &str, now_secs: u64) -> Option<T> {
         self.open(secret, SFU_REQUEST_CONTEXT, "", now_secs)
+    }
+
+    pub fn seal_feed(secret: &str, at: u64, open: &SfuFeedOpen) -> Self {
+        Self::seal(secret, SFU_FEED_CONTEXT, "", at, open)
+    }
+
+    pub fn open_feed(&self, secret: &str, now_secs: u64) -> Option<SfuFeedOpen> {
+        self.open(secret, SFU_FEED_CONTEXT, "", now_secs)
     }
 
     pub fn seal_reply<T: Serialize>(

@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from rcord_bot import ActionRow, Button, Embed, Intents, RcordBot, snowflake_time
+from rcord_bot import OPUS_SILENCE, ActionRow, Button, Embed, Intents, Modal, RcordBot, TextInput, snowflake_time
 
 TOKEN = os.environ.get("RCORD_BOT_TOKEN", "")
 BASE_URL = os.environ.get("RCORD_URL", "http://127.0.0.1:8080")
@@ -36,7 +36,17 @@ def pong(interaction, round_number: int) -> dict:
 
 @bot.on_ready
 async def ready(payload: dict) -> None:
-    registered = await bot.register_commands([{"name": "ping", "description": "Mesure la latence du robot"}])
+    registered = await bot.register_commands(
+        [
+            {"name": "ping", "description": "Mesure la latence du robot"},
+            {"name": "ticket", "description": "Ouvre un ticket par formulaire"},
+            {
+                "name": "radio",
+                "description": "Diffuse une seconde de silence Opus dans un salon vocal",
+                "options": [{"name": "salon", "description": "Salon vocal", "type": "channel", "required": True}],
+            },
+        ]
+    )
     print(f"prêt : {payload['user']['username']}, {len(registered)} commande(s) enregistrée(s)", flush=True)
 
 
@@ -52,6 +62,29 @@ async def interacted(interaction) -> None:
         return
     if custom_id == "ping:thanks":
         await interaction.reply_ephemeral(f"Avec plaisir, {interaction.user['username']} !")
+        return
+    if interaction.is_command and interaction.command_name == "ticket":
+        await interaction.show_modal(
+            Modal(
+                "ticket:form",
+                "Nouveau ticket",
+                TextInput("subject", "Sujet", min_length=3, max_length=60),
+                TextInput("details", "Détails", paragraph=True, required=False),
+            )
+        )
+        return
+    if interaction.is_modal_submit and custom_id == "ticket:form":
+        await interaction.defer()
+        await interaction.edit_reply(f"Ticket « {interaction.field('subject') or ''} » enregistré.")
+        await interaction.follow_up(f"Merci {interaction.user['username']}, un modérateur arrive.", ephemeral=True)
+        return
+    if interaction.is_command and interaction.command_name == "radio":
+        channel_id = str(interaction.option("salon") or "")
+        await interaction.reply_ephemeral("Connexion au salon vocal…")
+        session = await bot.join_voice(interaction.guild_id, channel_id)
+        await session.play([OPUS_SILENCE] * 50)
+        await session.close()
+        await bot.leave_voice(interaction.guild_id)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@ use super::guilds::{announce_departure, known_user, require_member, require_perm
 use super::messages::channel_message;
 use super::roles::{announce_member_state, channel_access};
 use super::voice::standing;
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::voice_state;
@@ -11,12 +11,13 @@ use crate::state::AppState;
 use crate::storage::local_fs;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::routing::{delete, get, patch, post, put};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use rcord_db::repos::messages::Purged;
 use rcord_db::repos::moderation::NewReport;
 use rcord_db::repos::profiles::{self, ProfileChanges};
 use rcord_db::repos::{channels, guilds, messages, moderation};
+use rcord_proto::application::GuildMemberDetail;
 use rcord_proto::gateway::GuildMemberUpdateEvent;
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, Snowflake, UserId};
 use rcord_proto::moderation::{
@@ -43,7 +44,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route(
             "/guilds/{guild_id}/members/{user_id}",
-            delete(kick).patch(update_member),
+            get(member).delete(kick).patch(update_member),
         )
         .route(
             "/guilds/{guild_id}/members/{user_id}/timeout",
@@ -83,7 +84,7 @@ fn now() -> i64 {
     AppState::now_secs() as i64
 }
 
-pub(super) async fn require_participation(
+pub(crate) async fn require_participation(
     state: &AppState,
     guild_id: GuildId,
     user_id: UserId,
@@ -175,9 +176,38 @@ pub(super) async fn announce_purge(state: &AppState, guild_id: GuildId, purged: 
     local_fs::remove_all(&state.config.attachment_dir, &purged.stored).await;
 }
 
+pub async fn member(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((guild_id, user_id)): Path<(u64, u64)>,
+) -> AppResult<Json<GuildMemberDetail>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    let target = UserId::from_u64(user_id);
+    require_member(&state, guild_id, caller.id).await?;
+    if !guilds::is_member(&state.db.pool, guild_id, target).await? {
+        return Err(AppError::NotFound);
+    }
+    let user = known_user(&state, target).await?;
+    let role_ids =
+        rcord_db::repos::roles::member_role_ids(&state.db.pool, guild_id, target).await?;
+    let nick = profiles::get(&state.db.pool, guild_id, target)
+        .await?
+        .and_then(|profile| profile.nick);
+    let timed_out_until = moderation::timeout_of(&state.db.pool, guild_id, target)
+        .await?
+        .flatten()
+        .filter(|until| *until > now());
+    Ok(Json(GuildMemberDetail {
+        user,
+        role_ids,
+        nick,
+        timed_out_until,
+    }))
+}
+
 pub async fn kick(
     State(state): State<AppState>,
-    actor: AuthUser,
+    actor: Caller,
     Path((guild_id, user_id)): Path<(u64, u64)>,
     body: Bytes,
 ) -> AppResult<&'static str> {
@@ -207,7 +237,7 @@ pub async fn kick(
 
 pub async fn update_nick(
     State(state): State<AppState>,
-    actor: AuthUser,
+    actor: Caller,
     Path((guild_id, user_id)): Path<(u64, u64)>,
     Json(body): Json<UpdateMemberNickRequest>,
 ) -> AppResult<Json<GuildMemberProfile>> {
@@ -252,7 +282,7 @@ pub async fn update_nick(
 
 pub async fn ban(
     State(state): State<AppState>,
-    actor: AuthUser,
+    actor: Caller,
     Path((guild_id, user_id)): Path<(u64, u64)>,
     body: Bytes,
 ) -> AppResult<Json<GuildBan>> {
@@ -320,7 +350,7 @@ pub async fn ban(
 
 pub async fn unban(
     State(state): State<AppState>,
-    actor: AuthUser,
+    actor: Caller,
     Path((guild_id, user_id)): Path<(u64, u64)>,
     body: Bytes,
 ) -> AppResult<&'static str> {
@@ -352,7 +382,7 @@ pub async fn unban(
 
 pub async fn bans(
     State(state): State<AppState>,
-    actor: AuthUser,
+    actor: Caller,
     Path(guild_id): Path<u64>,
 ) -> AppResult<Json<Vec<GuildBan>>> {
     let guild_id = GuildId::from_u64(guild_id);
@@ -374,7 +404,7 @@ fn validated_until(raw: Option<i64>, now: i64) -> AppResult<Option<i64>> {
 
 pub async fn update_member(
     State(state): State<AppState>,
-    actor: AuthUser,
+    actor: Caller,
     Path((guild_id, user_id)): Path<(u64, u64)>,
     Json(body): Json<UpdateMemberRequest>,
 ) -> AppResult<Json<GuildMemberUpdateEvent>> {
@@ -392,7 +422,7 @@ pub async fn update_member(
 
 pub async fn timeout(
     State(state): State<AppState>,
-    actor: AuthUser,
+    actor: Caller,
     Path((guild_id, user_id)): Path<(u64, u64)>,
     Json(body): Json<TimeoutRequest>,
 ) -> AppResult<Json<GuildMemberUpdateEvent>> {
@@ -467,7 +497,7 @@ pub(super) async fn apply_timeout(
 
 pub async fn timeouts(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(guild_id): Path<u64>,
 ) -> AppResult<Json<Vec<MemberTimeout>>> {
     let guild_id = GuildId::from_u64(guild_id);
@@ -642,7 +672,7 @@ fn validated_bulk(requested: &[MessageId]) -> AppResult<Vec<MessageId>> {
 
 pub async fn bulk_delete(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(channel_id): Path<u64>,
     Json(body): Json<BulkDeleteRequest>,
 ) -> AppResult<Json<MessageDeleteBulkEvent>> {

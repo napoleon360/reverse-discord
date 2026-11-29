@@ -3,6 +3,7 @@ pub mod application;
 pub mod automation;
 pub mod automod;
 pub mod bookmark;
+pub mod bot_voice;
 pub mod calls;
 pub mod channel_tools;
 pub mod chat;
