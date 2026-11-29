@@ -80,6 +80,23 @@ class RcordBot:
             payload["reply_to"] = reply_to
         return await self.rest.post(f"/channels/{channel_id}/messages", payload)
 
+    async def edit_message(self, channel_id: str, message_id: str, content: str | None = None, *, embeds: list[Any] | None = None, components: list[Any] | None = None) -> dict[str, Any]:
+        body = message_body(content or "", embeds, components)
+        payload: dict[str, Any] = {}
+        if content is not None:
+            payload["content"] = content
+        if embeds is not None:
+            payload["embeds"] = body["embeds"]
+        if components is not None:
+            payload["components"] = body["components"]
+        return await self.rest.patch(f"/channels/{channel_id}/messages/{message_id}", payload)
+
+    async def create_thread(self, channel_id: str, message_id: str, name: str) -> dict[str, Any]:
+        return await self.rest.post(f"/channels/{channel_id}/messages/{message_id}/threads", {"name": name})
+
+    async def bulk_delete(self, channel_id: str, message_ids: list[str]) -> Any:
+        return await self.rest.post(f"/channels/{channel_id}/messages/bulk-delete", {"messages": list(message_ids)})
+
     async def member(self, guild_id: str, user_id: str) -> dict[str, Any]:
         return await self.rest.get(f"/guilds/{guild_id}/members/{user_id}")
 

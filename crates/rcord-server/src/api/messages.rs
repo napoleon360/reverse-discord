@@ -775,6 +775,8 @@ pub async fn edit(
     }
     let mut edited = vec![next];
     let missing = hydrate_links(&state, &mut edited, user.id).await?;
+    let mut shown = edited.clone();
+    redact_for_bot(&state, &user, &mut shown).await?;
     let updated = edited.remove(0);
     if changed {
         announce(
@@ -794,7 +796,7 @@ pub async fn edit(
             missing,
         );
     }
-    Ok(Json(updated))
+    Ok(Json(shown.remove(0)))
 }
 
 pub async fn delete(

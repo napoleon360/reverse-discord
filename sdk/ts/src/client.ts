@@ -154,8 +154,15 @@ export class RcordBot {
     });
   }
 
-  editMessage(channelId: Snowflake, messageId: Snowflake, content: string): Promise<Message> {
-    return this.rest.patch<Message>(`/channels/${channelId}/messages/${messageId}`, { content });
+  editMessage(channelId: Snowflake, messageId: Snowflake, input: string | MessageInput): Promise<Message> {
+    if (typeof input === "string") {
+      return this.rest.patch<Message>(`/channels/${channelId}/messages/${messageId}`, { content: input });
+    }
+    return this.rest.patch<Message>(`/channels/${channelId}/messages/${messageId}`, {
+      ...(input.content === undefined ? {} : { content: input.content }),
+      ...(input.embeds === undefined ? {} : { embeds: messageBody({ embeds: input.embeds }).embeds }),
+      ...(input.components === undefined ? {} : { components: messageBody({ components: input.components }).components }),
+    });
   }
 
   member(guildId: Snowflake, userId: Snowflake): Promise<GuildMemberDetail> {
@@ -219,7 +226,7 @@ export class RcordBot {
   }
 
   bulkDelete(channelId: Snowflake, messageIds: Snowflake[]): Promise<unknown> {
-    return this.rest.post(`/channels/${channelId}/messages/bulk-delete`, { message_ids: messageIds });
+    return this.rest.post(`/channels/${channelId}/messages/bulk-delete`, { messages: messageIds });
   }
 
   joinVoice(

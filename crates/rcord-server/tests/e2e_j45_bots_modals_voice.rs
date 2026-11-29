@@ -1497,6 +1497,38 @@ async fn a_bot_joins_voice_streams_opus_through_the_sfu_and_is_cleaned_up() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(injected_again);
+    let (status, selfish) = server
+        .patch(
+            &format!("/guilds/{guild_id}/voice-states/{}", bot.account.id),
+            &bot.account,
+            json!({ "server_mute": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{selfish}");
+    let (status, kicked) = server
+        .patch(
+            &format!("/guilds/{guild_id}/voice-states/{}", bot.account.id),
+            &alice,
+            json!({ "disconnect": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{kicked}");
+    wait_voice(&mut bob_socket, bot.account.id, false).await;
+    assert!(closed(&mut media).await);
+    let mut cleared = false;
+    for _ in 0..100 {
+        if sfu_injected(control).await.is_empty() {
+            cleared = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(cleared);
+    let update = join_bot_voice(&mut gateway, guild_id, voice_channel).await;
+    let ticket = update["ticket"].as_str().expect("ticket").to_string();
+    let (mut media, ready) = bot_voice(&server, &bot.account.token, &ticket).await;
+    assert_eq!(ready["op"], "ready", "{ready}");
+    send_frames(&mut media, &OPUS_20MS, 3).await;
     drop(gateway);
     wait_voice(&mut bob_socket, bot.account.id, false).await;
     assert!(closed(&mut media).await);
@@ -1631,12 +1663,39 @@ async fn in_peer_to_peer_mode_bot_audio_reaches_listeners_over_the_relay_only() 
     let crowded = dispatch_where(&mut third, "VOICE_STATE_REFUSED", |_| true).await;
     assert_eq!(crowded["code"], 40088);
 
+    let (status, reset) = server
+        .post(
+            &format!("/applications/{}/bot/reset-token", bots[0].application_id),
+            &alice,
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reset}");
+    wait_voice(&mut bob_gateway, bots[0].account.id, false).await;
+    assert!(closed(&mut media).await);
+    let (_, stale) = bot_voice(&server, &bots[0].account.token, &ticket).await;
+    assert_eq!(stale["op"], "error");
+    let (status, removed) = server
+        .delete(&format!("/applications/{}", bots[1].application_id), &alice)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    wait_voice(&mut bob_gateway, bots[1].account.id, false).await;
     send_op(
-        &mut first,
+        &mut third,
+        OP_VOICE_STATE_UPDATE,
+        json!({ "guild_id": guild_id, "channel_id": voice_channel }),
+    )
+    .await;
+    let admitted = dispatch_where(&mut third, "VOICE_SERVER_UPDATE", |data| {
+        data["channel_id"].snowflake() == Some(voice_channel)
+    })
+    .await;
+    assert_eq!(admitted["mode"], "p2p");
+    send_op(
+        &mut third,
         OP_VOICE_STATE_UPDATE,
         json!({ "guild_id": guild_id, "channel_id": Value::Null }),
     )
     .await;
-    wait_voice(&mut bob_gateway, bots[0].account.id, false).await;
-    assert!(closed(&mut media).await);
+    wait_voice(&mut bob_gateway, bots[2].account.id, false).await;
 }

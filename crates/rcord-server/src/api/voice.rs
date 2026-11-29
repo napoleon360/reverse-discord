@@ -660,6 +660,9 @@ pub async fn moderate(
 ) -> AppResult<Json<VoiceStateEvent>> {
     let guild_id = GuildId::from_u64(guild_id);
     let target = UserId::from_u64(user_id);
+    if actor.is_bot() && actor.id == target {
+        return Err(AppError::Forbidden);
+    }
     require_member(&state, guild_id, actor.id).await?;
     let guild = guilds::get(&state.db.pool, guild_id)
         .await?
