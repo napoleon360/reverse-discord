@@ -240,14 +240,6 @@ export function encryptionStatus(input: EncryptionInput): EncryptionStatus {
     };
   }
   const cipher = input.links.find((link) => link?.srtpCipher)?.srtpCipher ?? "SRTP";
-  if (input.mode === "sfu") {
-    return {
-      tone: "ok",
-      label: "Chiffré DTLS-SRTP jusqu'au serveur vocal",
-      detail: `Liaison ${cipher} avec le SFU, qui déchiffre et réachemine les flux : ce n'est pas un chiffrement de bout en bout.`,
-      peerToPeer: false,
-    };
-  }
   if (input.relayedPeers > 0 || input.videoRelayed) {
     const parts: string[] = [];
     if (input.relayedPeers > 0) {
@@ -256,10 +248,22 @@ export function encryptionStatus(input: EncryptionInput): EncryptionStatus {
     if (input.videoRelayed) {
       parts.push("la vidéo");
     }
+    const secured =
+      input.mode === "sfu"
+        ? `La voix part chiffrée ${cipher} jusqu'au serveur vocal`
+        : `Les liaisons directes sont chiffrées ${cipher} de pair à pair`;
     return {
       tone: input.relaySecure ? "warn" : "bad",
       label: "Chiffrement mixte",
-      detail: `Les liaisons directes sont chiffrées ${cipher} de pair à pair, mais ${parts.join(" et ")} ${parts.length > 1 || input.relayedPeers > 1 ? "passent" : "passe"} par le relais du serveur, ${relayPath(input.relaySecure)}.`,
+      detail: `${secured}, mais ${parts.join(" et ")} ${parts.length > 1 || input.relayedPeers > 1 ? "passent" : "passe"} par le relais du serveur, ${relayPath(input.relaySecure)}.`,
+      peerToPeer: false,
+    };
+  }
+  if (input.mode === "sfu") {
+    return {
+      tone: "ok",
+      label: "Chiffré DTLS-SRTP jusqu'au serveur vocal",
+      detail: `Liaison ${cipher} avec le SFU, qui déchiffre et réachemine les flux : ce n'est pas un chiffrement de bout en bout.`,
       peerToPeer: false,
     };
   }

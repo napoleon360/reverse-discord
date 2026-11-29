@@ -882,7 +882,6 @@ pub async fn reset_overlay_layout(
         let mut inner = lock(&overlay.0);
         inner.prefs.reset_layout();
         inner.placed = false;
-        inner.fitted = None;
     }
     let saved = overlay.persist();
     apply(&app, &overlay)?;

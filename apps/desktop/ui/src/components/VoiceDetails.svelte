@@ -45,6 +45,8 @@
   const encryption = $derived.by((): EncryptionStatus => {
     void $app.voice;
     void $app.watching;
+    void $app.screenSharing;
+    void $app.cameraOn;
     return currentEncryption(samples);
   });
   const inviteChannel = $derived(

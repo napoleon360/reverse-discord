@@ -2,6 +2,7 @@ import { get } from "svelte/store";
 import type { Id } from "./api";
 import { saveBlob } from "./download";
 import { app, voiceStatsPeers } from "./store";
+import { relayedBroadcast, relayedVideo } from "./voiceDock";
 import { diagnosticsDocument, encryptionStatus, linkSecurity } from "./voiceStats";
 import type { EncryptionStatus, LinkSecurity } from "./voiceStats";
 import type { PingSample } from "./voicePopover";
@@ -32,8 +33,11 @@ export function relaySecure(): boolean {
 }
 
 export function videoRelayed(): boolean {
-  const state = get(app);
-  return state.voice.mode === "p2p" && (state.watching.length > 0 || state.screenSharing || state.cameraOn);
+  const { voice, watching, screenSharing, cameraOn } = get(app);
+  return (
+    watching.some((entry) => relayedVideo(voice, entry.userId)) ||
+    ((screenSharing || cameraOn) && relayedBroadcast(voice))
+  );
 }
 
 export function currentEncryption(samples: readonly LinkSample[]): EncryptionStatus {

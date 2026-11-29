@@ -66,6 +66,8 @@ test("the encryption badge never claims more than the real path gives", () => {
     [{ transport: "relay", relaySecure: false }, "bad", "Non chiffré : relais du serveur en clair"],
     [{ relayedPeers: 1 }, "warn", "Chiffrement mixte"],
     [{ videoRelayed: true, relaySecure: false }, "bad", "Chiffrement mixte"],
+    [{ mode: "sfu", videoRelayed: true }, "warn", "Chiffrement mixte"],
+    [{ mode: "sfu", relayedPeers: 1, relaySecure: false }, "bad", "Chiffrement mixte"],
     [{ links: [] }, "pending", "Chiffrement en cours de vérification"],
     [{ links: [{ ...SECURE, dtlsState: "connecting" }] }, "pending", "Chiffrement en cours de vérification"],
     [{ links: [{ ...SECURE, srtpCipher: null }] }, "pending", "Chiffrement en cours de vérification"],
@@ -81,6 +83,7 @@ test("the encryption badge never claims more than the real path gives", () => {
   }
   assert.match(encryptionStatus({ ...BASE, mode: "sfu" }).detail, /pas un chiffrement de bout en bout/);
   assert.match(encryptionStatus({ ...BASE, relayedPeers: 2, videoRelayed: true }).detail, /2 participants et la vidéo passent/);
+  assert.match(encryptionStatus({ ...BASE, mode: "sfu", videoRelayed: true }).detail, /^La voix part chiffrée .* jusqu'au serveur vocal, mais la vidéo passe par le relais du serveur/);
 });
 
 test("link security is read from the transport and both certificates", () => {
