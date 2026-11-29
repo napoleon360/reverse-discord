@@ -186,7 +186,9 @@ test("time zone conversions produce shareable timestamp tokens across DST", () =
   }
   const today = convertZone("09:15", "UTC", "Asia/Tokyo", NOW, "fr-FR", "UTC");
   assert.ok(today.ok && today.seconds === Date.UTC(2026, 6, 1, 9, 15) / 1000 && today.shown.includes("18:15"));
-  assert.equal(convertZone("18:30", "Paris", "UTC", NOW, "fr-FR", "UTC").ok, false);
+  const paris = convertZone("18:30", "Paris", "UTC", NOW, "fr-FR", "UTC");
+  assert.ok(paris.ok && paris.fromZone === "Europe/Paris");
+  assert.equal(convertZone("18:30", "Atlantide", "UTC", NOW, "fr-FR", "UTC").ok, false);
 });
 
 test("timers parse friendly durations, stay within 5 s and 24 h and print a clock", () => {
@@ -254,16 +256,17 @@ test("ai commands are hidden together and the new utilities are listed", () => {
   for (const name of ["poll", "timer", "calc", "convert", "afk", "stats"]) {
     assert.ok(off.includes(name), name);
   }
-  assert.ok(!off.includes("ask") && !off.includes("recap"));
-  assert.ok(nativeCommands(true).some((command) => command.name === "recap"));
-  assert.ok(isAiCommand("recap") && isAiCommand("ask") && !isAiCommand("stats"));
-  assert.equal(parseEchoCommand("/recap 20", false), null);
+  assert.ok(!off.includes("ask") && off.includes("recap"));
+  assert.ok(nativeCommands(true).some((command) => command.name === "ask"));
+  assert.ok(isAiCommand("ask") && !isAiCommand("recap") && !isAiCommand("stats"));
+  assert.deepEqual(parseEchoCommand("/recap 20", false), { name: "recap", args: "20" });
   assert.deepEqual(parseEchoCommand("/recap 50", true), { name: "recap", args: "50" });
-  assert.deepEqual(nativeSuggestions("/re", false).map((command) => command.name), ["remind"]);
+  assert.deepEqual(nativeSuggestions("/re", false).map((command) => command.name), ["remind", "recap"]);
   assert.deepEqual(nativeSuggestions("/re", true).map((command) => command.name), ["remind", "recap"]);
   assert.equal(parseRecapCount(""), 20);
   assert.equal(parseRecapCount("50"), 50);
   assert.equal(parseRecapCount("30"), null);
+  assert.equal(parseRecapCount("100"), 100);
   assert.equal(new Set(NATIVE_COMMANDS.map((command) => command.name)).size, NATIVE_COMMANDS.length);
 });
 

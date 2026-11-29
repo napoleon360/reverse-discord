@@ -252,6 +252,18 @@ Socle technique de J41 (pile WebRTC à la demande, CI) :
 - CI : le job `rust` commence par libérer le disque du runner (`/usr/share/dotnet`, `/usr/local/lib/android`, `/opt/ghc`, `/usr/local/.ghcup`, `/opt/hostedtoolcache/CodeQL`, `/usr/share/swift`, `/usr/local/share/boost`, images Docker), entre deux `df -h /` ; ne jamais y retirer Rust, Cargo, Node, Chrome, les outils C ni tout `/opt/hostedtoolcache`.
 - Paquet de démarrage : 454,68 kB après J41 (493,85 avant), 45 kB de marge sous 500 kB. Prochain levier repéré si besoin : environ 23 kB de fonctions de `store.ts` exportées mais appelées seulement par des vues chargées à la demande (conversations privées, réglages du serveur, sécurité, Panneau Admin).
 
+Echo v3 (J44) :
+
+- Une commande d’Echo s’ajoute à `NATIVE_COMMANDS` de `companion.ts` (nom en `[a-z]`, usage, description, groupe, alias, exemples, `secret: false` si elle envoie en clair du texte tapé), à `runEcho` de `echoRun.ts` et à `tests/j44_echo.test.ts` ; l’espace `/echo` et l’aide en découlent. Une commande homonyme d’un robot du serveur l’emporte ; aucune liste chargée bloque tout.
+- Tout ce qu’Echo dépose après un `await` passe par `pushIn` ou `replaceIn` avec la portée (`Scope`) prise au début : un résultat tardif d’une session close est jeté.
+- Un bouton de carte est une `EchoButton` traitée par `pressButton` ; un résultat à publier passe par `composerInsert` avec `submit` (compositeur principal seulement, vide, jamais désactivé), jamais par une route d’envoi propre à Echo.
+- Toute transition d’absence prend `state.afk.turn()` ; un chemin d’envoi nouveau appelle `echo::after_message(…).await` avec ses destinataires atteints et `returns` (faux pour Messages enregistrés) ; une mention n’est gardée que par identifiants et relue par `afk_recap`.
+- Une statistique nouvelle n’agrège que la liste rendue par `roles::visible_channel_ids` (hors fils et messages supprimés) et n’a pas de cache partagé entre lecteurs.
+- Un minuteur se change par le modèle pur `echoTimerModel.ts` puis `echoTimers` ; l’enregistrement par compte suit le magasin (`persistTimers`), l’onglet qui reçoit `storage` adopte l’état stocké.
+- Une devise n’entre dans `FIXED_PER_EUR` qu’avec une source primaire datée (section 8) ; une parité d’ancrage va aussi dans `PEGGED_TO_EURO`.
+- Scénario Chrome : axe s’injecte par `page.evaluate` du source (la CSP refuse `addScriptTag`) ; « @nom » ouvre les suggestions et Entrée les prend, terminer par une espace ; les statuts personnalisés se lisent dans les trames `PRESENCE_UPDATE` d’un autre compte (CDP `Network.webSocketFrameReceived`) ; un robot installé compte parmi les membres ; une conversation secrète s’ouvre par l’API après `PUT /users/@me/e2ee-key` des deux comptes.
+- Paquet de démarrage : 463,93 kB après J44.
+
 Popover Connexion, menu vocal, sons, overlay et agent du bureau (J43) :
 
 - Une donnée de diagnostic vocal se lit dans `voiceStats.ts` (pur, `node --test`) à partir des rapports `getStats` ; l’échantillonnage par participant passe par `voiceDiagnostics.ts::sampleLinks` (`store.voiceStatsPeers`). Toute étiquette de chiffrement passe par `encryptionStatus`, qui se fonde sur `transport.dtlsState` et `srtpCipher`, jamais sur `voice.mode` seul ; ne jamais écrire « de bout en bout » pour la voix.

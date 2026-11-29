@@ -132,6 +132,11 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
                     Ok(counted) => debug!(counted, "voice time recorded"),
                     Err(error) => warn!(%error, "voice time could not be recorded"),
                 }
+                match crate::echo::sweep_afk_mentions(&state, now_secs()).await {
+                    Ok(0) => {}
+                    Ok(removed) => debug!(removed, "stale afk mentions removed"),
+                    Err(error) => warn!(%error, "stale afk mentions could not be removed"),
+                }
             }
             _ = sweep.tick() => {
                 match sweep_ephemeral(&state, now_secs()).await {

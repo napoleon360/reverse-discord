@@ -1,13 +1,15 @@
 <script lang="ts">
   import { timerClock } from "../lib/companion";
   import { echoTimers } from "../lib/echoFeed";
-  import { cancelTimer } from "../lib/echoRun";
+  import { cancelTimer, extendEchoTimer, pauseEchoTimer, resumeEchoTimer } from "../lib/echoRun";
+  import { remainingMs } from "../lib/echoTimerModel";
   import Icon from "./Icon.svelte";
 
   let now = $state(Date.now());
+  const running = $derived($echoTimers.some((timer) => timer.pausedLeft === null));
 
   $effect(() => {
-    if ($echoTimers.length === 0) {
+    if (!running) {
       return;
     }
     const timer = setInterval(() => {
@@ -20,10 +22,40 @@
 {#if $echoTimers.length > 0}
   <ul class="timers" aria-label="Minuteurs d'Echo" data-testid="echo-timers">
     {#each $echoTimers as timer (timer.id)}
-      <li data-testid="echo-timer">
-        <Icon name="hourglass" size={14} />
+      <li data-testid="echo-timer" data-kind={timer.kind} class:paused={timer.pausedLeft !== null}>
+        <Icon name={timer.kind === "pomodoro" ? "clock" : "hourglass"} size={14} />
         <span class="label">{timer.label}</span>
-        <span class="clock" role="timer" data-testid="echo-timer-clock">{timerClock(timer.endsAt - now)}</span>
+        <span class="clock" role="timer" data-testid="echo-timer-clock">{timerClock(remainingMs(timer, now))}</span>
+        {#if timer.pausedLeft === null}
+          <button
+            type="button"
+            title={`Mettre ${timer.label} en pause`}
+            aria-label={`Mettre le minuteur ${timer.label} en pause`}
+            data-testid="echo-timer-pause"
+            onclick={() => pauseEchoTimer(timer.id)}
+          >
+            <Icon name="pause" size={12} />
+          </button>
+        {:else}
+          <button
+            type="button"
+            title={`Reprendre ${timer.label}`}
+            aria-label={`Reprendre le minuteur ${timer.label}`}
+            data-testid="echo-timer-resume"
+            onclick={() => resumeEchoTimer(timer.id)}
+          >
+            <Icon name="play" size={12} />
+          </button>
+        {/if}
+        <button
+          type="button"
+          title={`Ajouter 5 minutes à ${timer.label}`}
+          aria-label={`Ajouter 5 minutes au minuteur ${timer.label}`}
+          data-testid="echo-timer-extend"
+          onclick={() => extendEchoTimer(timer.id, 300_000)}
+        >
+          <Icon name="plus" size={12} />
+        </button>
         <button
           type="button"
           title={`Arrêter ${timer.label}`}
@@ -67,7 +99,7 @@
     pointer-events: auto;
   }
   .label {
-    max-width: 160px;
+    max-width: 180px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -76,6 +108,9 @@
     color: var(--rcord-text-link, #38bdf8);
     font-variant-numeric: tabular-nums;
     font-weight: 600;
+  }
+  .paused .clock {
+    color: var(--rcord-text-muted, var(--text-muted));
   }
   button {
     display: inline-flex;
@@ -93,6 +128,7 @@
   button:hover,
   button:focus-visible {
     background-color: var(--rcord-bg-hover, rgba(255, 255, 255, 0.06));
+    color: var(--rcord-text-normal, var(--text-normal));
   }
   @media (max-width: 767px) {
     .timers {

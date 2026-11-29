@@ -1,6 +1,6 @@
 import { get, writable } from "svelte/store";
 import { NO_RICH, readRich } from "./richPresence";
-import { clearAllEcho } from "./echoFeed";
+import { clearAllEcho, echoTimers, storedTimersFor } from "./echoFeed";
 import { lastEditable } from "./editable";
 import type { CustomStatus, RichPresence, UserActivity } from "./richPresence";
 import * as api from "./api";
@@ -3426,6 +3426,10 @@ function applyReady(payload: Record<string, unknown>): void {
     pendingPresence = null;
   }
   void import("./channelLive").then((live) => live.attachChannelLive());
+  const timerOwner = get(app).user?.id;
+  if (timerOwner !== undefined && get(echoTimers).length === 0 && storedTimersFor(timerOwner)) {
+    void import("./echoRun").then((kit) => kit.restoreTimers());
+  }
   resendActivities();
   const settings = readSettings(payload.settings);
   if (settings === null) {
@@ -5430,6 +5434,8 @@ function applyDispatch(event: string, data: unknown): void {
     applySystemCard(payload);
   } else if (event === "AFK_NOTICE") {
     void import("./echoRun").then((kit) => kit.showAfkNotice(payload as unknown as import("./echoRun").AfkNotice));
+  } else if (event === "AFK_RETURN") {
+    void import("./echoRun").then((kit) => kit.showAfkReturn(payload as unknown as import("./echoRun").AfkReturn));
   } else if (event === "DM_REACTION_ADD") {
     applyDmReaction(payload, true);
   } else if (event === "DM_REACTION_REMOVE") {

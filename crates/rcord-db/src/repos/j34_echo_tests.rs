@@ -125,10 +125,10 @@ async fn migration_0034_spares_existing_accounts_the_tour_and_keeps_their_sync_s
     let directory = scratch("migration");
     let db = migrated_from_0033(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 41);
+    assert_eq!(crate::pool::latest_migration(), 42);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        41
+        42
     );
     let alice = preferences::ui(pool, ALICE).await.expect("alice");
     assert!(alice.onboarding_completed);
@@ -197,15 +197,38 @@ async fn migration_0034_spares_existing_accounts_the_tour_and_keeps_their_sync_s
 async fn afk_keeps_its_first_moment_and_previous_status_until_cleared() {
     let db = seeded().await;
     let pool = &db.pool;
-    let first = echo::set_afk(pool, ALICE, "déjeuner", 1_000, Some("dnd"))
-        .await
-        .expect("afk");
+    let first = echo::set_afk(
+        pool,
+        &echo::NewAfk {
+            user_id: ALICE,
+            reason: "déjeuner",
+            since: 1_000,
+            until: Some(4_600),
+            previous_status: Some("dnd"),
+            absence_id: 11,
+        },
+    )
+    .await
+    .expect("afk");
     assert_eq!(first.since, 1_000);
-    let again = echo::set_afk(pool, ALICE, "réunion", 2_000, Some("idle"))
-        .await
-        .expect("afk again");
+    assert_eq!(first.until, Some(4_600));
+    let again = echo::set_afk(
+        pool,
+        &echo::NewAfk {
+            user_id: ALICE,
+            reason: "réunion",
+            since: 2_000,
+            until: None,
+            previous_status: Some("idle"),
+            absence_id: 12,
+        },
+    )
+    .await
+    .expect("afk again");
     assert_eq!(again.reason, "réunion");
     assert_eq!(again.since, 1_000);
+    assert_eq!(again.until, None);
+    assert_eq!(again.absence_id, 11);
     assert_eq!(again.previous_status.as_deref(), Some("dnd"));
     assert_eq!(echo::all_afk(pool).await.expect("all").len(), 1);
     assert_eq!(
@@ -215,12 +238,25 @@ async fn afk_keeps_its_first_moment_and_previous_status_until_cleared() {
             .map(|afk| afk.reason),
         Some("réunion".to_string())
     );
-    let cleared = echo::clear_afk(pool, ALICE).await.expect("clear");
     assert_eq!(
-        cleared.map(|afk| afk.previous_status),
-        Some(Some("dnd".into()))
+        echo::end_absence(pool, ALICE, Some(99), 3_000)
+            .await
+            .expect("other absence"),
+        None
     );
-    assert_eq!(echo::clear_afk(pool, ALICE).await.expect("clear"), None);
+    let cleared = echo::end_absence(pool, ALICE, Some(11), 3_000)
+        .await
+        .expect("clear");
+    assert_eq!(
+        cleared.map(|(afk, mentions)| (afk.previous_status, mentions)),
+        Some((Some("dnd".into()), 0))
+    );
+    assert_eq!(
+        echo::end_absence(pool, ALICE, None, 3_000)
+            .await
+            .expect("clear"),
+        None
+    );
 }
 
 #[tokio::test]

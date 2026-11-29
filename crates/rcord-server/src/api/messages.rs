@@ -428,7 +428,9 @@ pub(super) async fn post(
                 channel_id: channel.id,
             },
             msg.id,
-        );
+            true,
+        )
+        .await;
     }
     Ok(msg)
 }

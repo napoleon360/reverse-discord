@@ -77,6 +77,28 @@ fn recipient_ids(channel: &DmChannel) -> Vec<UserId> {
     channel.recipients.iter().map(|member| member.id).collect()
 }
 
+struct AfkReach {
+    users: Vec<UserId>,
+    returns: bool,
+}
+
+fn afk_reach(channel: &DmChannel, author: UserId, mentioned: &[UserId]) -> AfkReach {
+    if channel.saved_notes {
+        return AfkReach {
+            users: Vec::new(),
+            returns: false,
+        };
+    }
+    let mut users = mentioned.to_vec();
+    if !channel.is_group {
+        users.extend(other_recipients(channel, author));
+    }
+    AfkReach {
+        users,
+        returns: true,
+    }
+}
+
 fn other_recipients(channel: &DmChannel, user_id: UserId) -> Vec<UserId> {
     channel
         .recipients
@@ -389,6 +411,7 @@ async fn send_sealed(
         return Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into()));
     }
     let recipients = recipient_ids(&channel);
+    let reached = afk_reach(&channel, user_id, &[]);
     crate::push::notify(
         state,
         crate::push::Delivery {
@@ -416,12 +439,14 @@ async fn send_sealed(
     crate::echo::after_message(
         state,
         user_id,
-        &[],
+        &reached.users,
         crate::echo::Place::Dm {
             dm_id: message.dm_id,
         },
         message.id,
-    );
+        reached.returns,
+    )
+    .await;
     Ok(Json(message))
 }
 
@@ -968,6 +993,8 @@ pub async fn send(
         .unwrap_or_default();
     let missing = embeds::attach(&state, std::slice::from_mut(&mut message)).await?;
     let recipients = recipient_ids(&channel);
+    let mentioned: Vec<UserId> = message.mentions.iter().map(|user| user.id).collect();
+    let reached = afk_reach(&channel, user.id, &mentioned);
     crate::push::notify(
         &state,
         crate::push::Delivery {
@@ -997,16 +1024,17 @@ pub async fn send(
         },
     );
     embeds::schedule(&state, target, user.id, missing);
-    let mentioned: Vec<UserId> = message.mentions.iter().map(|user| user.id).collect();
     crate::echo::after_message(
         &state,
         user.id,
-        &mentioned,
+        &reached.users,
         crate::echo::Place::Dm {
             dm_id: message.dm_id,
         },
         message.id,
-    );
+        reached.returns,
+    )
+    .await;
     Ok(Json(message))
 }
 

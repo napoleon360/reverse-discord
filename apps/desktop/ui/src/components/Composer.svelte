@@ -468,13 +468,28 @@
       return;
     }
     let outgoingText = content;
-    if (content.startsWith("/") && companion && uploadTarget !== null) {
+    const command = content.startsWith("/")
+      ? content.trim().replace(/^\/([A-Za-z]{1,32})(?=\s|$)/, (_: string, name: string) => `/${name.toLowerCase()}`)
+      : "";
+    if (command !== "" && !companion) {
+      const kit = echo ?? (await import("../lib/echoRun"));
+      echo = kit;
+      const outcome = kit.threadOutcome(command);
+      if (outcome.kind === "error") {
+        notice = outcome.message;
+        field?.focus();
+        return;
+      }
+      if (outcome.kind === "send") {
+        outgoingText = outcome.content;
+      }
+    }
+    if (command !== "" && companion && uploadTarget !== null) {
       sending = true;
-      let serverError: string | null = null;
       if (commandGuild !== null && commandChannel !== null) {
         const kit = slash ?? (await import("../lib/slashCommands"));
         slash = kit;
-        const outcome = await kit.runSlash(commandGuild, commandChannel, content.trim());
+        const outcome = await kit.runSlash(commandGuild, commandChannel, command);
         if (outcome.kind === "sent") {
           sending = false;
           notice = null;
@@ -483,23 +498,17 @@
           field?.focus();
           return;
         }
-        if (outcome.kind === "error") {
+        if (outcome.kind === "error" || outcome.kind === "unloaded") {
           sending = false;
           notice = outcome.message;
           field?.focus();
           return;
         }
-        serverError = outcome.kind === "unloaded" ? outcome.message : null;
       }
       const kit = echo ?? (await import("../lib/echoRun"));
       echo = kit;
-      const ran = await kit.runEcho(echoContext(), content.trim());
+      const ran = await kit.runEcho(echoContext(), command);
       sending = false;
-      if (ran.kind === "none" && serverError !== null) {
-        notice = serverError;
-        field?.focus();
-        return;
-      }
       if (ran.kind === "handled") {
         notice = null;
         content = "";
@@ -844,11 +853,24 @@
   $effect(() => {
     const request = $composerInsert;
     const key = storageKey;
-    if (request === null || key === "" || request.key !== key || disabled) {
+    const target = targetKey;
+    if (request === null) {
+      return;
+    }
+    const matches = (key !== "" && request.key === key && request.submit !== true) || (request.submit === true && companion && target !== "" && request.key === target);
+    if (!matches) {
       return;
     }
     untrack(() => {
       composerInsert.set(null);
+      if (disabled) {
+        return;
+      }
+      if (request.submit === true && content.trim() === "" && uploads.length === 0 && !sending) {
+        content = request.text;
+        void send();
+        return;
+      }
       const spaced = content === "" || /\s$/.test(content) ? content : `${content} `;
       content = `${spaced}${request.text}`;
       void tick().then(() => {
@@ -906,7 +928,7 @@
   {/if}
 
   {#if notice}
-    <p class="notice" role="alert">{notice}</p>
+    <p class="notice" role="alert" data-testid="composer-notice">{notice}</p>
   {/if}
   {#if stampPreview.length > 0}
     <p class="stamp-preview" data-testid="timestamp-preview">

@@ -3,6 +3,17 @@ use serde::{Deserialize, Serialize};
 
 pub const AFK_REASON_MAX_CHARS: usize = 120;
 pub const AFK_NOTICE: &str = "AFK_NOTICE";
+pub const AFK_RETURN: &str = "AFK_RETURN";
+pub const AFK_MIN_DURATION_SECS: u32 = 60;
+pub const AFK_MAX_DURATION_SECS: u32 = 7 * 86_400;
+pub const AFK_MENTIONS_MAX: i64 = 50;
+pub const AFK_MENTION_KEEP_SECS: i64 = 30 * 86_400;
+pub const AFK_CLOSED_KEEP_SECS: i64 = 86_400;
+pub const AFK_EXCERPT_MAX_CHARS: usize = 140;
+pub const AFK_ENCRYPTED_EXCERPT: &str = "Message chiffré de bout en bout";
+pub const ECHO_STATS_WINDOW_DAYS: i64 = 30;
+pub const ECHO_STATS_WEEK_DAYS: i64 = 7;
+pub const ECHO_STATS_TOP: usize = 5;
 pub const SYSTEM_CARD_UPDATE: &str = "SYSTEM_CARD_UPDATE";
 pub const RECAP_COUNTS: [u16; 2] = [20, 50];
 pub const RECAP_DEFAULT_COUNT: u16 = 20;
@@ -22,25 +33,154 @@ pub const HEALTH_REPORT_WINDOW_DAYS: i64 = 7;
 pub struct AfkRequest {
     #[serde(default)]
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_secs: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AfkStatus {
     pub reason: String,
     pub since: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AfkIssue {
     TooLong,
+    Duration,
 }
 
 impl AfkIssue {
     pub fn message(self) -> String {
         match self {
             Self::TooLong => format!("reason: at most {AFK_REASON_MAX_CHARS} characters"),
+            Self::Duration => format!(
+                "duration_secs: from {AFK_MIN_DURATION_SECS} to {AFK_MAX_DURATION_SECS} seconds"
+            ),
         }
     }
+}
+
+pub fn afk_until(now: i64, duration_secs: Option<u32>) -> Result<Option<i64>, AfkIssue> {
+    match duration_secs {
+        None => Ok(None),
+        Some(secs) if (AFK_MIN_DURATION_SECS..=AFK_MAX_DURATION_SECS).contains(&secs) => {
+            Ok(Some(now.saturating_add(i64::from(secs))))
+        }
+        Some(_) => Err(AfkIssue::Duration),
+    }
+}
+
+pub fn afk_excerpt(content: &str) -> String {
+    let flat: String = content
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+    let count = flat.chars().count();
+    if count <= AFK_EXCERPT_MAX_CHARS {
+        return flat;
+    }
+    let mut clipped: String = flat.chars().take(AFK_EXCERPT_MAX_CHARS - 1).collect();
+    clipped.push('…');
+    clipped
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AfkMention {
+    pub message_id: MessageId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guild_id: Option<GuildId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<ChannelId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_id: Option<ChannelId>,
+    pub author_id: UserId,
+    pub created_at: i64,
+    pub excerpt: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AfkRecap {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub absence: Option<AfkStatus>,
+    pub mentions: Vec<AfkMention>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AfkReturnEvent {
+    pub reason: String,
+    pub since: i64,
+    pub returned_at: i64,
+    pub mentions: i64,
+    pub missed: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guild_id: Option<GuildId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<ChannelId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_id: Option<ChannelId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatsAuthor {
+    pub user_id: UserId,
+    pub name: String,
+    pub messages: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelEchoStats {
+    pub channel_id: ChannelId,
+    pub guild_id: GuildId,
+    pub window_days: i64,
+    pub messages: i64,
+    pub messages_week: i64,
+    pub authors: i64,
+    pub mine: i64,
+    pub pinned: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_message_at: Option<i64>,
+    pub top_authors: Vec<StatsAuthor>,
+    pub hours_utc: Vec<i64>,
+    pub generated_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildEchoStats {
+    pub guild_id: GuildId,
+    pub window_days: i64,
+    pub members: i64,
+    pub new_members_week: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined_at: Option<i64>,
+    pub visible_channels: i64,
+    pub messages: i64,
+    pub messages_week: i64,
+    pub authors: i64,
+    pub mine: i64,
+    pub top_channels: Vec<StatsChannel>,
+    pub top_authors: Vec<StatsAuthor>,
+    pub hours_utc: Vec<i64>,
+    pub generated_at: i64,
+}
+
+pub fn hour_buckets(rows: &[(i64, i64)]) -> Vec<i64> {
+    let mut buckets = vec![0i64; 24];
+    for (hour, count) in rows {
+        if let Some(slot) = usize::try_from(*hour)
+            .ok()
+            .and_then(|at| buckets.get_mut(at))
+        {
+            *slot = slot.saturating_add(*count);
+        }
+    }
+    buckets
+}
+
+pub fn snowflake_unix_secs(id: MessageId) -> i64 {
+    i64::try_from(id.timestamp_ms() / 1000).unwrap_or(i64::MAX)
 }
 
 pub fn validated_afk_reason(raw: Option<&str>) -> Result<String, AfkIssue> {
@@ -61,6 +201,8 @@ pub struct AfkNoticeUser {
     pub user_id: UserId,
     pub reason: String,
     pub since: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -443,6 +585,47 @@ mod tests {
             validated_afk_reason(Some(&"é".repeat(AFK_REASON_MAX_CHARS + 1))),
             Err(AfkIssue::TooLong)
         );
+    }
+
+    #[test]
+    fn afk_durations_excerpts_and_hours_are_bounded() {
+        assert_eq!(afk_until(1_000, None), Ok(None));
+        assert_eq!(afk_until(1_000, Some(60)), Ok(Some(1_060)));
+        assert_eq!(
+            afk_until(1_000, Some(AFK_MAX_DURATION_SECS)),
+            Ok(Some(1_000 + i64::from(AFK_MAX_DURATION_SECS)))
+        );
+        assert_eq!(afk_until(1_000, Some(59)), Err(AfkIssue::Duration));
+        assert_eq!(
+            afk_until(1_000, Some(AFK_MAX_DURATION_SECS + 1)),
+            Err(AfkIssue::Duration)
+        );
+        assert_eq!(afk_until(i64::MAX, Some(600)), Ok(Some(i64::MAX)));
+        assert_eq!(afk_excerpt("  salut\n\ttoi  "), "salut toi");
+        let long = afk_excerpt(&"é".repeat(500));
+        assert_eq!(long.chars().count(), AFK_EXCERPT_MAX_CHARS);
+        assert!(long.ends_with('…'));
+        assert_eq!(
+            afk_excerpt(&"a".repeat(AFK_EXCERPT_MAX_CHARS))
+                .chars()
+                .count(),
+            AFK_EXCERPT_MAX_CHARS
+        );
+        let buckets = hour_buckets(&[(0, 2), (23, 5), (23, 1), (24, 9), (-1, 9)]);
+        assert_eq!(buckets.len(), 24);
+        assert_eq!((buckets[0], buckets[23]), (2, 6));
+        assert_eq!(buckets.iter().sum::<i64>(), 8);
+        let plain = serde_json::to_value(AfkStatus {
+            reason: "café".into(),
+            since: 5,
+            until: None,
+        })
+        .expect("json");
+        assert!(plain.get("until").is_none());
+        let request: AfkRequest = serde_json::from_str(r#"{"reason":"x"}"#).expect("request");
+        assert_eq!(request.duration_secs, None);
+        let at = snowflake_floor(1_800_000_000);
+        assert_eq!(snowflake_unix_secs(at), 1_800_000_000);
     }
 
     #[test]

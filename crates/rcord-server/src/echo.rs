@@ -2,10 +2,13 @@ use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
 use crate::state::AppState;
-use rcord_db::repos::{echo as repo, roles, system as system_repo, users};
+use rcord_db::repos::echo::{AfkMentionRow, NewAfk};
+use rcord_db::repos::{dms, echo as repo, messages, roles, system as system_repo, users};
 use rcord_proto::echo::{
-    entries_between, snowflake_floor, stats_day, validated_afk_reason, AfkNoticeEvent,
-    AfkNoticeUser, AfkStatus, Changelog, ChangelogEntry, StatsChannel, UserStats, AFK_NOTICE,
+    afk_excerpt, afk_until, entries_between, snowflake_floor, stats_day, validated_afk_reason,
+    AfkMention, AfkNoticeEvent, AfkNoticeUser, AfkRecap, AfkRequest, AfkReturnEvent, AfkStatus,
+    Changelog, ChangelogEntry, StatsChannel, UserStats, AFK_CLOSED_KEEP_SECS,
+    AFK_ENCRYPTED_EXCERPT, AFK_MENTIONS_MAX, AFK_MENTION_KEEP_SECS, AFK_NOTICE, AFK_RETURN,
     STATS_CACHE_SECS, STATS_TOP_CHANNELS, STATS_WINDOW_DAYS,
 };
 use rcord_proto::gateway::PresenceStatus;
@@ -22,26 +25,47 @@ const STATS_CACHE_CAP: usize = 512;
 const STATS_CANDIDATES: usize = 12;
 const CHANGELOG_JSON: &str = include_str!("../CHANGELOG_APP.json");
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AfkEntry {
+    pub status: AfkStatus,
+    pub absence: i64,
+}
+
 #[derive(Default)]
 pub struct AfkBook {
-    entries: Mutex<HashMap<UserId, AfkStatus>>,
+    entries: Mutex<HashMap<UserId, AfkEntry>>,
+    transitions: tokio::sync::Mutex<()>,
 }
 
 impl AfkBook {
-    fn entries(&self) -> MutexGuard<'_, HashMap<UserId, AfkStatus>> {
+    fn entries(&self) -> MutexGuard<'_, HashMap<UserId, AfkEntry>> {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub async fn turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.transitions.lock().await
+    }
+
     pub fn get(&self, user_id: UserId) -> Option<AfkStatus> {
+        self.entries()
+            .get(&user_id)
+            .map(|entry| entry.status.clone())
+    }
+
+    pub fn entry(&self, user_id: UserId) -> Option<AfkEntry> {
         self.entries().get(&user_id).cloned()
     }
 
-    pub fn set(&self, user_id: UserId, status: AfkStatus) {
-        self.entries().insert(user_id, status);
+    pub fn set(&self, user_id: UserId, entry: AfkEntry) {
+        self.entries().insert(user_id, entry);
+    }
+
+    pub fn take(&self, user_id: UserId) -> Option<AfkEntry> {
+        self.entries().remove(&user_id)
     }
 
     pub fn remove(&self, user_id: UserId) -> bool {
-        self.entries().remove(&user_id).is_some()
+        self.take(user_id).is_some()
     }
 
     pub fn contains(&self, user_id: UserId) -> bool {
@@ -52,15 +76,15 @@ impl AfkBook {
         self.entries().is_empty()
     }
 
-    pub fn among(&self, user_ids: &[UserId]) -> Vec<(UserId, AfkStatus)> {
+    pub fn among(&self, user_ids: &[UserId]) -> Vec<(UserId, AfkEntry)> {
         let entries = self.entries();
         user_ids
             .iter()
-            .filter_map(|id| entries.get(id).map(|status| (*id, status.clone())))
+            .filter_map(|id| entries.get(id).map(|entry| (*id, entry.clone())))
             .collect()
     }
 
-    pub fn replace_all(&self, loaded: impl IntoIterator<Item = (UserId, AfkStatus)>) {
+    pub fn replace_all(&self, loaded: impl IntoIterator<Item = (UserId, AfkEntry)>) {
         let mut entries = self.entries();
         entries.clear();
         entries.extend(loaded);
@@ -123,19 +147,51 @@ pub enum Place {
     },
 }
 
+type PlaceParts = (Option<GuildId>, Option<ChannelId>, Option<ChannelId>);
+
+impl Place {
+    fn parts(self) -> PlaceParts {
+        match self {
+            Self::Channel {
+                guild_id,
+                channel_id,
+            } => (Some(guild_id), Some(channel_id), None),
+            Self::Dm { dm_id } => (None, None, Some(dm_id)),
+        }
+    }
+}
+
+fn status_of(stored: &repo::StoredAfk) -> AfkStatus {
+    AfkStatus {
+        reason: stored.reason.clone(),
+        since: stored.since,
+        until: stored.until,
+    }
+}
+
 pub async fn load_afk(state: &AppState) -> AppResult<usize> {
     let stored = repo::all_afk(&state.db.pool).await?;
     let count = stored.len();
-    state.afk.replace_all(stored.into_iter().map(|afk| {
+    state.afk.replace_all(stored.iter().map(|afk| {
         (
             afk.user_id,
-            AfkStatus {
-                reason: afk.reason,
-                since: afk.since,
+            AfkEntry {
+                status: status_of(afk),
+                absence: afk.absence_id,
             },
         )
     }));
+    sweep_afk_mentions(state, AppState::now_secs() as i64).await?;
     Ok(count)
+}
+
+pub async fn sweep_afk_mentions(state: &AppState, now: i64) -> AppResult<u64> {
+    Ok(repo::sweep_mentions(
+        &state.db.pool,
+        now.saturating_sub(AFK_MENTION_KEEP_SECS),
+        now.saturating_sub(AFK_CLOSED_KEEP_SECS),
+    )
+    .await?)
 }
 
 async fn apply_status(state: &AppState, user_id: UserId, status: PresenceStatus) -> AppResult<()> {
@@ -150,75 +206,176 @@ async fn apply_status(state: &AppState, user_id: UserId, status: PresenceStatus)
     Ok(())
 }
 
-pub async fn set_afk(state: &AppState, user_id: UserId, raw: Option<&str>) -> AppResult<AfkStatus> {
-    let reason =
-        validated_afk_reason(raw).map_err(|issue| AppError::BadRequest(issue.message()))?;
+pub fn imposed_status(previous: PresenceStatus) -> Option<PresenceStatus> {
+    (previous == PresenceStatus::Online).then_some(PresenceStatus::Idle)
+}
+
+pub async fn set_afk(
+    state: &AppState,
+    user_id: UserId,
+    request: &AfkRequest,
+) -> AppResult<AfkStatus> {
+    let reason = validated_afk_reason(request.reason.as_deref())
+        .map_err(|issue| AppError::BadRequest(issue.message()))?;
+    let now = AppState::now_secs() as i64;
+    let until = afk_until(now, request.duration_secs)
+        .map_err(|issue| AppError::BadRequest(issue.message()))?;
+    let _turn = state.afk.turn().await;
     let pool = &state.db.pool;
     let previous = users::presence_status(pool, user_id).await?;
+    let absence_id = state.next_id().await.as_u64() as i64;
     let stored = repo::set_afk(
         pool,
-        user_id,
-        &reason,
-        AppState::now_secs() as i64,
-        Some(previous.as_str()),
+        &NewAfk {
+            user_id,
+            reason: &reason,
+            since: now,
+            until,
+            previous_status: Some(previous.as_str()),
+            absence_id,
+        },
     )
     .await?;
-    let status = AfkStatus {
-        reason: stored.reason,
-        since: stored.since,
-    };
-    state.afk.set(user_id, status.clone());
-    if previous != PresenceStatus::Idle {
-        apply_status(state, user_id, PresenceStatus::Idle).await?;
+    let status = status_of(&stored);
+    state.afk.set(
+        user_id,
+        AfkEntry {
+            status: status.clone(),
+            absence: stored.absence_id,
+        },
+    );
+    if let Some(imposed) = imposed_status(previous) {
+        if let Err(error) = apply_status(state, user_id, imposed).await {
+            warn!(%error, %user_id, "afk presence not applied");
+        }
     }
     Ok(status)
 }
 
-pub async fn clear_afk(state: &AppState, user_id: UserId) -> AppResult<bool> {
-    state.afk.remove(user_id);
-    let Some(stored) = repo::clear_afk(&state.db.pool, user_id).await? else {
-        return Ok(false);
+pub async fn end_absence(
+    state: &AppState,
+    user_id: UserId,
+    place: Option<Place>,
+) -> AppResult<Option<AfkReturnEvent>> {
+    let _turn = state.afk.turn().await;
+    let entry = state.afk.take(user_id);
+    let pool = &state.db.pool;
+    let returned_at = AppState::now_secs() as i64;
+    let ended = match repo::end_absence(
+        pool,
+        user_id,
+        entry.as_ref().map(|entry| entry.absence),
+        returned_at,
+    )
+    .await
+    {
+        Ok(ended) => ended,
+        Err(error) => {
+            if let Some(entry) = entry {
+                state.afk.set(user_id, entry);
+            }
+            return Err(error.into());
+        }
     };
-    let current = users::presence_status(&state.db.pool, user_id).await?;
-    let restored = stored
-        .previous_status
-        .as_deref()
-        .and_then(PresenceStatus::parse)
-        .unwrap_or_default();
-    if current == PresenceStatus::Idle && restored != PresenceStatus::Idle {
-        apply_status(state, user_id, restored).await?;
+    let Some((stored, recorded)) = ended else {
+        return Ok(None);
+    };
+    match users::presence_status(pool, user_id).await {
+        Ok(current) => {
+            let restored = stored
+                .previous_status
+                .as_deref()
+                .and_then(PresenceStatus::parse)
+                .unwrap_or_default();
+            if current == PresenceStatus::Idle && restored != PresenceStatus::Idle {
+                if let Err(error) = apply_status(state, user_id, restored).await {
+                    warn!(%error, %user_id, "presence not restored after an absence");
+                }
+            }
+        }
+        Err(error) => warn!(%error, %user_id, "presence not read after an absence"),
     }
-    Ok(true)
+    let mentions = if recorded == 0 {
+        0
+    } else {
+        match afk_recap(state, user_id).await {
+            Ok(recap) => recap.mentions.len() as i64,
+            Err(error) => {
+                warn!(%error, %user_id, "afk recap not counted after an absence");
+                recorded
+            }
+        }
+    };
+    let (guild_id, channel_id, dm_id) = place.map(Place::parts).unwrap_or_default();
+    let event = AfkReturnEvent {
+        reason: stored.reason,
+        since: stored.since,
+        returned_at,
+        mentions,
+        missed: stored.missed,
+        guild_id,
+        channel_id,
+        dm_id,
+    };
+    let _ = state.events.send(GatewayEvent::user(
+        user_id,
+        AFK_RETURN,
+        GatewayEvent::payload(&event),
+    ));
+    Ok(Some(event))
 }
 
-pub fn after_message(
+pub async fn after_message(
     state: &AppState,
     author: UserId,
-    mentioned: &[UserId],
+    reached: &[UserId],
     place: Place,
     message_id: MessageId,
+    returns: bool,
 ) {
     if state.afk.is_empty() {
         return;
     }
-    if state.afk.contains(author) {
-        let state = state.clone();
-        tokio::spawn(async move {
-            if let Err(error) = clear_afk(&state, author).await {
-                warn!(%error, %author, "afk status not cleared after a message");
-            }
-        });
+    if returns && state.afk.contains(author) {
+        if let Err(error) = end_absence(state, author, Some(place)).await {
+            warn!(%error, %author, "afk status not cleared after a message");
+        }
     }
-    let others: Vec<UserId> = mentioned
+    let others: Vec<UserId> = reached
         .iter()
         .copied()
         .filter(|id| *id != author)
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let users: Vec<AfkNoticeUser> = state
-        .afk
-        .among(&others)
+    let away = state.afk.among(&others);
+    if away.is_empty() {
+        return;
+    }
+    let (guild_id, channel_id, dm_id) = place.parts();
+    let created_at = AppState::now_secs() as i64;
+    let rows: Vec<AfkMentionRow> = away
+        .iter()
+        .map(|(target, entry)| AfkMentionRow {
+            user_id: *target,
+            message_id,
+            absence_id: entry.absence,
+            guild_id,
+            channel_id,
+            dm_id,
+            author_id: author,
+            created_at,
+        })
+        .collect();
+    let pool = state.db.pool.clone();
+    tokio::spawn(async move {
+        for row in rows {
+            if let Err(error) = repo::record_mention(&pool, &row, AFK_MENTIONS_MAX).await {
+                warn!(%error, user_id = %row.user_id, "afk mention not recorded");
+            }
+        }
+    });
+    let users: Vec<AfkNoticeUser> = away
         .into_iter()
         .filter(|(target, _)| {
             state.rate_limiter.allow(
@@ -227,22 +384,16 @@ pub fn after_message(
                 AFK_NOTICE_WINDOW,
             )
         })
-        .map(|(user_id, status)| AfkNoticeUser {
+        .map(|(user_id, entry)| AfkNoticeUser {
             user_id,
-            reason: status.reason,
-            since: status.since,
+            reason: entry.status.reason,
+            since: entry.status.since,
+            until: entry.status.until,
         })
         .collect();
     if users.is_empty() {
         return;
     }
-    let (guild_id, channel_id, dm_id) = match place {
-        Place::Channel {
-            guild_id,
-            channel_id,
-        } => (Some(guild_id), Some(channel_id), None),
-        Place::Dm { dm_id } => (None, None, Some(dm_id)),
-    };
     let notice = AfkNoticeEvent {
         guild_id,
         channel_id,
@@ -255,6 +406,92 @@ pub fn after_message(
         AFK_NOTICE,
         GatewayEvent::payload(&notice),
     ));
+}
+
+pub async fn afk_recap(state: &AppState, user_id: UserId) -> AppResult<AfkRecap> {
+    let pool = &state.db.pool;
+    let rows = repo::mentions_of(pool, user_id).await?;
+    let absence = state.afk.get(user_id);
+    if rows.is_empty() {
+        return Ok(AfkRecap {
+            absence,
+            mentions: Vec::new(),
+        });
+    }
+    let conversations: HashSet<ChannelId> = dms::conversation_ids(pool, user_id)
+        .await?
+        .into_iter()
+        .collect();
+    let mut visible: HashMap<GuildId, HashSet<ChannelId>> = HashMap::new();
+    let mut in_channels: Vec<MessageId> = Vec::new();
+    let mut in_dms: Vec<MessageId> = Vec::new();
+    let mut kept: Vec<&AfkMentionRow> = Vec::new();
+    for row in &rows {
+        let open = match (row.guild_id, row.channel_id, row.dm_id) {
+            (Some(guild_id), Some(channel_id), None) => {
+                let seen = match visible.entry(guild_id) {
+                    Entry::Occupied(known) => known.into_mut(),
+                    Entry::Vacant(slot) => slot.insert(
+                        roles::visible_channel_ids(pool, guild_id, user_id)
+                            .await?
+                            .unwrap_or_default()
+                            .into_iter()
+                            .collect(),
+                    ),
+                };
+                let open = seen.contains(&channel_id);
+                if open {
+                    in_channels.push(row.message_id);
+                }
+                open
+            }
+            (None, None, Some(dm_id)) => {
+                let open = conversations.contains(&dm_id);
+                if open {
+                    in_dms.push(row.message_id);
+                }
+                open
+            }
+            _ => false,
+        };
+        if open {
+            kept.push(row);
+        }
+    }
+    let mut excerpts: HashMap<MessageId, String> = HashMap::new();
+    for message in messages::by_ids(pool, &in_channels).await? {
+        if message.thread_id.is_none() {
+            excerpts.insert(message.id, afk_excerpt(&message.content));
+        }
+    }
+    for message in dms::messages_by_ids(pool, &in_dms).await? {
+        let excerpt = if message.encrypted.is_some() {
+            AFK_ENCRYPTED_EXCERPT.to_string()
+        } else {
+            afk_excerpt(&message.content)
+        };
+        excerpts.insert(message.id, excerpt);
+    }
+    let mentions = kept
+        .into_iter()
+        .filter_map(|row| {
+            excerpts.remove(&row.message_id).map(|excerpt| AfkMention {
+                message_id: row.message_id,
+                guild_id: row.guild_id,
+                channel_id: row.channel_id,
+                dm_id: row.dm_id,
+                author_id: row.author_id,
+                created_at: row.created_at,
+                excerpt,
+            })
+        })
+        .collect();
+    Ok(AfkRecap { absence, mentions })
+}
+
+pub async fn forget_afk_recap(state: &AppState, user_id: UserId) -> AppResult<u64> {
+    let keep = state.afk.entry(user_id).map(|entry| entry.absence);
+    Ok(repo::forget_mentions(&state.db.pool, user_id, keep).await?)
 }
 
 pub async fn user_stats(state: &AppState, user_id: UserId) -> AppResult<UserStats> {
@@ -392,31 +629,64 @@ mod tests {
         }
     }
 
+    fn away(reason: &str, since: i64, absence: i64) -> AfkEntry {
+        AfkEntry {
+            status: AfkStatus {
+                reason: reason.into(),
+                since,
+                until: None,
+            },
+            absence,
+        }
+    }
+
     #[test]
     fn the_afk_book_answers_only_for_listed_users() {
         let book = AfkBook::default();
         assert!(book.is_empty());
         let alice = UserId::from_u64(1);
         let bob = UserId::from_u64(2);
-        book.set(
-            alice,
-            AfkStatus {
-                reason: "café".into(),
-                since: 10,
-            },
-        );
+        book.set(alice, away("café", 10, 7));
         assert!(book.contains(alice));
         assert_eq!(book.among(&[bob, alice]).len(), 1);
-        assert!(book.remove(alice));
+        assert_eq!(book.entry(alice).map(|entry| entry.absence), Some(7));
+        assert_eq!(book.take(alice).map(|entry| entry.status.since), Some(10));
         assert!(!book.remove(alice));
-        book.replace_all([(
-            bob,
-            AfkStatus {
-                reason: String::new(),
-                since: 1,
-            },
-        )]);
+        book.replace_all([(bob, away("", 1, 1))]);
         assert_eq!(book.get(bob).map(|status| status.since), Some(1));
+    }
+
+    #[test]
+    fn only_an_online_member_is_shown_idle_while_away() {
+        assert_eq!(
+            imposed_status(PresenceStatus::Online),
+            Some(PresenceStatus::Idle)
+        );
+        for kept in [
+            PresenceStatus::Idle,
+            PresenceStatus::Dnd,
+            PresenceStatus::Offline,
+        ] {
+            assert_eq!(imposed_status(kept), None, "{kept:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn absence_turns_are_taken_one_at_a_time() {
+        let book = std::sync::Arc::new(AfkBook::default());
+        let first = book.turn().await;
+        let waiting = {
+            let book = book.clone();
+            tokio::spawn(async move {
+                let _second = book.turn().await;
+                book.set(UserId::from_u64(3), away("après", 2, 2));
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(!book.contains(UserId::from_u64(3)));
+        drop(first);
+        waiting.await.expect("second turn");
+        assert!(book.contains(UserId::from_u64(3)));
     }
 
     #[test]

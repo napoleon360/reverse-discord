@@ -111,6 +111,8 @@ mod j40_tests;
 #[cfg(test)]
 mod j42_tests;
 #[cfg(test)]
+mod j44_echo_tests;
+#[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]
 mod preferences_tests;

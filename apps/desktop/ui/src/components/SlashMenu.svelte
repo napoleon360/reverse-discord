@@ -2,7 +2,7 @@
   import type { Id } from "../lib/api";
   import type { AvailableCommand } from "../lib/appTypes";
   import { findCommand, optionLabel, slashSuggestions } from "../lib/botKit";
-  import { findNative, nativeSuggestions } from "../lib/companion";
+  import { findNative, nativeInsert, nativeSuggestions } from "../lib/companion";
   import type { NativeCommand } from "../lib/companion";
   import { askEnabled } from "../lib/echoRun";
   import { ECHO_AVATAR } from "../lib/format";
@@ -59,6 +59,10 @@
     if (!natives || shown.length > 0 || current !== null) {
       return null;
     }
+    const spaced = /^\/echo\s+([a-z]{1,32})\s/.exec(content)?.[1];
+    if (spaced !== undefined) {
+      return findNative(spaced, $askEnabled);
+    }
     const typed = /^\/([a-z]{1,32})\s/.exec(content)?.[1];
     if (typed === undefined || shadowed.has(typed)) {
       return null;
@@ -71,7 +75,7 @@
 
   function pick(entry: Entry): void {
     selected = 0;
-    onpick(`/${entry.command.name} `);
+    onpick(entry.kind === "native" ? nativeInsert(content, entry.command.name) : `/${entry.command.name} `);
   }
 
   export function handleKey(event: KeyboardEvent): boolean {

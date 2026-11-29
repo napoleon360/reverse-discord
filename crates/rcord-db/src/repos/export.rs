@@ -1,12 +1,14 @@
 use super::{
-    bookmarks, close_friends, full_profile, notes, polls, preferences, reminders, sessions, users,
+    bookmarks, close_friends, echo, full_profile, notes, polls, preferences, reminders, sessions,
+    users,
 };
 use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, SessionId, UserId};
 use rcord_proto::security::{
-    describe_device, DataExport, ExportedAccount, ExportedAttachment, ExportedBookmark,
-    ExportedDmMessage, ExportedGuild, ExportedMessage, ExportedPollVote, ExportedRelationship,
-    SessionInfo, EXPORT_FORMAT, EXPORT_VERSION,
+    describe_device, DataExport, ExportedAccount, ExportedAfkMention, ExportedAttachment,
+    ExportedBookmark, ExportedDmMessage, ExportedEcho, ExportedGuild, ExportedMessage,
+    ExportedPollVote, ExportedRelationship, ExportedVoiceDay, SessionInfo, EXPORT_FORMAT,
+    EXPORT_VERSION,
 };
 use sqlx::SqlitePool;
 use std::future::Future;
@@ -376,5 +378,38 @@ pub async fn head(
         )
         .await?
         .unwrap_or_default(),
+        echo: exported_echo(pool, user_id).await?,
     }))
+}
+
+async fn exported_echo(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<ExportedEcho> {
+    let afk = echo::afk_of(pool, user_id)
+        .await?
+        .map(|stored| rcord_proto::echo::AfkStatus {
+            reason: stored.reason,
+            since: stored.since,
+            until: stored.until,
+        });
+    let afk_mentions = echo::mentions_of(pool, user_id)
+        .await?
+        .into_iter()
+        .map(|row| ExportedAfkMention {
+            message_id: row.message_id,
+            guild_id: row.guild_id,
+            channel_id: row.channel_id,
+            dm_id: row.dm_id,
+            author_id: row.author_id,
+            created_at: row.created_at,
+        })
+        .collect();
+    let voice_days = echo::exported_voice_days(pool, user_id)
+        .await?
+        .into_iter()
+        .map(|(day, seconds)| ExportedVoiceDay { day, seconds })
+        .collect();
+    Ok(ExportedEcho {
+        afk,
+        afk_mentions,
+        voice_days,
+    })
 }

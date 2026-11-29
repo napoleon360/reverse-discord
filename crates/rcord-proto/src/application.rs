@@ -155,6 +155,7 @@ pub fn event_gate(event: &str) -> EventGate {
         | "APPLICATION_COMMANDS_UPDATE"
         | "GUILD_AUTOMATIONS_UPDATE"
         | "AFK_NOTICE"
+        | "AFK_RETURN"
         | "SYSTEM_CARD_UPDATE"
         | "GIF_FAVORITES_UPDATE"
         | "MEMBER_SCREENING_UPDATE"
@@ -519,6 +520,7 @@ mod tests {
         "APPLICATION_COMMANDS_UPDATE",
         "GUILD_AUTOMATIONS_UPDATE",
         crate::echo::AFK_NOTICE,
+        crate::echo::AFK_RETURN,
         crate::echo::SYSTEM_CARD_UPDATE,
     ];
 
