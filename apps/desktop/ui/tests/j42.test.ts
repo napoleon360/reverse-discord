@@ -362,6 +362,56 @@ test("discover and cinema tokens exist for every theme with at least 4.5:1 for t
   assert.ok(contrast(parseColor(token(shared, "rcord-stage-text")), pill) >= 4.5);
 });
 
+test("every discover text pair reaches 4.5:1 in each of the six themes", () => {
+  const theme = source("../src/theme.css");
+  const blockOf = (selector: string): string => {
+    const start = theme.indexOf(selector);
+    assert.ok(start >= 0, selector);
+    return theme.slice(start, theme.indexOf("}", start));
+  };
+  const base = blockOf(':where(:root, :root[data-theme="dark"]) {');
+  const themes: Record<string, string> = { dark: "" };
+  for (const name of ["light", "midnight_obsidian", "abyssal_cyan", "crimson_eclipse", "emerald_forest"]) {
+    themes[name] = blockOf(`:where(:root[data-theme="${name}"]) {`);
+  }
+  const lookup = (block: string, name: string): string | null => {
+    const match = new RegExp(`--${name}:\\s*([^;]+);`).exec(block);
+    return match === null ? null : match[1].trim();
+  };
+  const resolve = (block: string, name: string, depth = 0): string => {
+    assert.ok(depth < 5, name);
+    const raw = lookup(block, name) ?? lookup(base, name);
+    assert.ok(raw !== null, name);
+    const alias = /^var\(--([a-z0-9-]+)\)$/.exec(raw);
+    return alias === null ? raw : resolve(block, alias[1], depth + 1);
+  };
+  const pairs: Array<[string, string, string?]> = [
+    ["rcord-text-muted", "rcord-bg-primary"],
+    ["rcord-text-strong", "rcord-bg-primary"],
+    ["rcord-text-strong", "rcord-bg-hover"],
+    ["rcord-text-strong", "rcord-bg-selected-strong"],
+    ["rcord-text-strong", "rcord-surface-raised"],
+    ["rcord-text-muted", "rcord-surface-raised"],
+    ["rcord-text-muted", "rcord-bg-hover"],
+    ["rcord-text-muted", "rcord-surface-inset"],
+    ["rcord-text-strong", "rcord-surface-inset"],
+    ["rcord-text-strong", "rcord-bg-accent-soft", "rcord-surface-raised"],
+    ["rcord-text-strong", "rcord-bg-accent-soft", "rcord-bg-hover"],
+    ["rcord-text-accent", "rcord-surface-raised"],
+    ["rcord-text-normal", "rcord-surface-raised"],
+    ["rcord-text-muted", "rcord-surface-sidebar"],
+    ["rcord-text-strong", "rcord-bg-selected"],
+  ];
+  for (const [name, block] of Object.entries(themes)) {
+    for (const [ink, ground, under] of pairs) {
+      const surface = parseColor(resolve(block, ground));
+      const backdrop = under === undefined ? surface : over(surface, parseColor(resolve(block, under)));
+      const ratio = contrast(parseColor(resolve(block, ink)), backdrop);
+      assert.ok(ratio >= 4.5, `${name}: ${ink} on ${ground}${under ? ` over ${under}` : ""} = ${ratio.toFixed(2)}`);
+    }
+  }
+});
+
 test("the new views stay out of the startup bundle and respect the CSP", () => {
   const app = source("../src/App.svelte");
   assert.ok(app.includes('import("./components/StreamMiniPlayer.svelte")'));

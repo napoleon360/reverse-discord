@@ -19,7 +19,7 @@
   import { mainKey, toggledVolume } from "../lib/stageGrid";
   import { closePip, openPip, pipKey, pipSupported, refreshPip } from "../lib/streamPip";
   import type { PipControls, PipTarget } from "../lib/streamPip";
-  import { minimizeStage, relayedVideo, stageLayout, stageOpen } from "../lib/voiceDock";
+  import { expandStage, minimizeStage, relayedVideo, stageLayout } from "../lib/voiceDock";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
   import StageParticipants from "./StageParticipants.svelte";
@@ -42,6 +42,7 @@
     "1440p60": "Pleine qualité",
   };
   const RELAY_NOTE = "Ce flux passe par le serveur : une seule qualité est disponible";
+  const POINTER_FOCUS_MS = 600;
 
   const videos = new Map<string, HTMLVideoElement>();
   const remembered = new Map<string, number>();
@@ -52,6 +53,7 @@
   let fullscreen = $state(false);
   let measure = $state<Measure | null>(null);
   let lastPoint: Point | null = null;
+  let lastPress = Number.NEGATIVE_INFINITY;
 
   const timer = new IdleTimer(
     CINEMA_IDLE_MS,
@@ -164,7 +166,7 @@
         return next === 0;
       },
       returnToApp: () => {
-        stageOpen.set(true);
+        void expandStage();
       },
     };
   }
@@ -192,13 +194,14 @@
   }
 
   function pressed(): void {
+    lastPress = performance.now();
     timer.hold("keyboard", false);
     timer.wake();
   }
 
   function focusedIn(event: FocusEvent): void {
     const target = event.target as Element | null;
-    if (target === null || !target.matches(":focus-visible")) {
+    if (target === null || performance.now() - lastPress < POINTER_FOCUS_MS || !target.matches(":focus-visible")) {
       return;
     }
     timer.wake();

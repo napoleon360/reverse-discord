@@ -259,7 +259,8 @@ Découvrir et vue cinéma (J42) :
 - Vue complète ou lecteur réduit : toujours par `stageView(state, $stageFocus)` de `voiceDock.ts` (dérivé de l’endroit, jamais d’un effet) ; on ancre la vue complète par `showStream` ou `expandStage`, on réduit par `minimizeStage`. Le lecteur réduit et la vue complète réutilisent le `MediaStream` de `app.watching` : ne jamais appeler `watchVideo` ni `unwatchVideo` pour changer de vue.
 - Une commande nouvelle de la vue cinéma va dans la pilule de `CinemaStage` (élément marqué par l’action `bar`, qui tient les barres visibles au survol) ; un menu déroulant ouvert dans une barre (`aria-expanded="true"` sous `[data-cinema-bar]`) empêche le masquage, rien d’autre dans le conteneur ne doit le faire.
 - Scénario : la vidéo en pair-à-pair passe par le relais du serveur, donc compter les images par `requestVideoFrameCallback` sur l’élément `<video>` et les abonnements par les messages `{"op":"watch"}` du WebSocket du relais, pas par `getStats` ; l’écran se simule en remplaçant `getDisplayMedia` par `getUserMedia` dans `evaluateOnNewDocument`.
-- Paquet de démarrage : 457,23 kB après J42 ; `cinema.ts`, les composants du cinéma et de Découvrir restent derrière `import()`.
+- Sur téléphone, le dock vit dans le tiroir du compte : tout ce qui doit rester visible pendant la navigation (le lecteur réduit) se rend hors des tiroirs (`mini-float` d’`App.svelte`), jamais seulement dans `dock()`.
+- Paquet de démarrage : 457,53 kB après J42 ; `cinema.ts`, les composants du cinéma et de Découvrir restent derrière `import()`.
 
 Menus, sourdines et boîte de réception (J40) :
 

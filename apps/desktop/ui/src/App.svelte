@@ -490,7 +490,7 @@
 
 {#snippet dock()}
   {#if voiceActive}
-    {#if miniShown}
+    {#if miniShown && !mobile}
       {#await loadMini() then loaded}
         <loaded.default />
       {:catch}{/await}
@@ -717,6 +717,14 @@
         </div>
       {/if}
     </aside>
+
+    {#if mobile && miniShown}
+      <div class="mini-float" data-testid="stream-mini-float">
+        {#await loadMini() then loaded}
+          <loaded.default />
+        {:catch}{/await}
+      </div>
+    {/if}
 
     {#if drawerOpen}
       <button
@@ -1409,6 +1417,13 @@
     .chat-body {
       position: relative;
       overflow: hidden;
+    }
+    .mini-float {
+      position: fixed;
+      top: 60px;
+      right: 8px;
+      z-index: 12;
+      width: min(15rem, 60vw);
     }
   }
 </style>
