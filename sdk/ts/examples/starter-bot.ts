@@ -4,9 +4,9 @@ import {
   EmbedBuilder,
   Intents,
   ModalBuilder,
-  OPUS_SILENCE,
   RcordBot,
   TextInputBuilder,
+  silence,
   snowflakeTime,
 } from "../src/index.ts";
 import type { Interaction } from "../src/index.ts";
@@ -82,10 +82,9 @@ bot.onInteraction(async (interaction) => {
   if (interaction.isCommand && interaction.commandName === "radio") {
     const channelId = String(interaction.option("salon") ?? "");
     await interaction.replyEphemeral("Connexion au salon vocal…");
-    const session = await bot.joinVoice(interaction.guildId, channelId);
-    await session.play(Array.from({ length: 50 }, () => OPUS_SILENCE));
-    session.close();
-    bot.leaveVoice(interaction.guildId);
+    const connection = await bot.joinVoice(interaction.guildId, channelId);
+    await connection.play(silence(50));
+    connection.disconnect();
   }
 });
 

@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import asyncio
 import json
 import unittest
+from typing import Any
 
 from rcord_bot import (
     ActionRow,
@@ -34,7 +37,12 @@ from rcord_bot import (
     retry_delay,
     snowflake_time,
 )
+from rcord_bot.models import User
 from rcord_bot.websocket import OP_PING, OP_PONG, OP_TEXT, accept_key, apply_mask, encode_frame, read_frame
+
+
+def ignore(event: str, data: Any) -> None:
+    return None
 
 
 class BuildersTest(unittest.TestCase):
@@ -112,7 +120,7 @@ class FramesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
 
     async def test_the_client_handshakes_answers_pings_and_reports_the_close_code(self) -> None:
-        seen: dict[str, object] = {}
+        seen: dict[str, Any] = {}
 
         async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
             head = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1")
@@ -139,7 +147,7 @@ class FramesTest(unittest.IsolatedAsyncioTestCase):
             writer.close()
 
         server = await asyncio.start_server(serve, "127.0.0.1", 0)
-        port = server.sockets[0].getsockname()[1]
+        port: int = server.sockets[0].getsockname()[1]
         async with server:
             socket = await WebSocket.connect(f"ws://127.0.0.1:{port}/gateway?v=1")
             await socket.send_text("bonjour")
@@ -156,10 +164,10 @@ class FramesTest(unittest.IsolatedAsyncioTestCase):
 class FakeSocket:
     def __init__(self) -> None:
         self.incoming: asyncio.Queue[object] = asyncio.Queue()
-        self.sent: list[dict] = []
+        self.sent: list[dict[str, Any]] = []
         self.aborted = False
 
-    def frame(self, value: dict) -> None:
+    def frame(self, value: dict[str, Any]) -> None:
         self.incoming.put_nowait(json.dumps(value))
 
     def drop(self, code: int, reason: str = "") -> None:
@@ -192,7 +200,10 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             sockets.append(socket)
             return socket
 
-        gateway = GatewayConnection("ws://pi.local/gateway", "secret", 513, lambda event, data: events.append(event), connect=connect, backoff_base=0.001, backoff_ceiling=0.002)
+        def record(event: str, data: Any) -> None:
+            events.append(event)
+
+        gateway = GatewayConnection("ws://pi.local/gateway", "secret", 513, record, connect=connect, backoff_base=0.001, backoff_ceiling=0.002)
         running = asyncio.create_task(gateway.run())
         await asyncio.sleep(0.01)
         first = sockets[0]
@@ -215,7 +226,7 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(GatewayFatalError):
             await asyncio.wait_for(running, 1)
         self.assertEqual(events, ["READY", "MESSAGE_CREATE", "RESUMED"])
-        refused = GatewayConnection("ws://pi.local/gateway", "bad", 513, lambda event, data: None, connect=connect)
+        refused = GatewayConnection("ws://pi.local/gateway", "bad", 513, ignore, connect=connect)
         attempt = asyncio.create_task(refused.run())
         await asyncio.sleep(0.01)
         third = sockets[2]
@@ -234,9 +245,9 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             writer.close()
 
         server = await asyncio.start_server(refuse, "127.0.0.1", 0)
-        port = server.sockets[0].getsockname()[1]
+        port: int = server.sockets[0].getsockname()[1]
         async with server:
-            gateway = GatewayConnection(f"ws://127.0.0.1:{port}/gateway", "secret", 513, lambda event, data: None)
+            gateway = GatewayConnection(f"ws://127.0.0.1:{port}/gateway", "secret", 513, ignore)
             with self.assertRaises(GatewayFatalError) as raised:
                 await asyncio.wait_for(gateway.run(), 5)
         self.assertIn("403", str(raised.exception))
@@ -244,19 +255,19 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
 
 class RestTest(unittest.IsolatedAsyncioTestCase):
     async def test_the_rest_client_retries_a_429_and_raises_api_errors(self) -> None:
-        calls: list[tuple[str, str, dict]] = []
+        calls: list[tuple[str, str, dict[str, str]]] = []
         answers = [
             (429, {"content-type": "application/json"}, json.dumps({"code": 40029, "message": "rate limited", "retry_after": 0})),
             (200, {"content-type": "application/json"}, json.dumps([{"id": "1", "name": "ping"}])),
             (400, {"content-type": "application/json"}, json.dumps({"code": 40047, "message": "too many commands"})),
         ]
 
-        def transport(method: str, url: str, data: bytes | None, headers: dict, timeout: float) -> tuple:
+        def transport(method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float) -> tuple[int, dict[str, str], str]:
             calls.append((method, url, dict(headers)))
             return answers.pop(0)
 
         rest = RestClient("http://pi.local", "secret", transport=transport)
-        listed = await rest.put("/applications/5/commands", [{"name": "ping", "description": "Pong"}])
+        listed: Any = await rest.put("/applications/5/commands", [{"name": "ping", "description": "Pong"}])
         self.assertEqual(listed[0]["name"], "ping")
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0][2]["Authorization"], "Bot secret")
@@ -273,7 +284,7 @@ class J45Test(unittest.IsolatedAsyncioTestCase):
         modal = Modal("ticket", "Nouveau ticket", TextInput("subject", "Sujet", min_length=3, max_length=40), TextInput("details", "Détails", paragraph=True, required=False))
         built = modal.to_dict()
         self.assertEqual(built["components"][0], {"custom_id": "subject", "label": "Sujet", "style": "short", "required": True, "min_length": 3, "max_length": 40})
-        self.assertEqual(built["components"][1]["style"], "paragraph")
+        self.assertEqual(built["components"][1].get("style"), "paragraph")
         with self.assertRaises(ValueError):
             Modal("x", "X").to_dict()
         with self.assertRaises(ValueError):
@@ -287,9 +298,9 @@ class J45Test(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             ActionRow(picker, Button.primary("a", "A")).to_dict()
         embed = Embed(title="T").set_author("Modération", url="https://example.org").set_image("https://example.org/i.png").set_timestamp(1_795_000_000_000).set_footer("rcord").set_footer_icon("https://example.org/f.png").to_dict()
-        self.assertEqual(embed["author"], {"name": "Modération", "url": "https://example.org"})
-        self.assertEqual(embed["timestamp"], 1_795_000_000_000)
-        self.assertEqual(embed["footer"]["icon_url"], "https://example.org/f.png")
+        self.assertEqual(embed.get("author"), {"name": "Modération", "url": "https://example.org"})
+        self.assertEqual(embed.get("timestamp"), 1_795_000_000_000)
+        self.assertEqual(embed.get("footer"), {"text": "rcord", "icon_url": "https://example.org/f.png"})
         with self.assertRaises(ValueError):
             Embed().set_author("a" + chr(10) + "b")
         self.assertEqual(opus_packet_duration_us(OPUS_SILENCE), 20_000)
@@ -300,14 +311,14 @@ class J45Test(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(voice_url_of("https://chat.example.org/api/v1", "/api/v1/voice/bot"), "wss://chat.example.org/api/v1/voice/bot")
 
     async def test_interactions_defer_open_modals_follow_up_and_answer_autocomplete(self) -> None:
-        calls: list[tuple[str, str, object, dict]] = []
+        calls: list[tuple[str, str, Any, dict[str, str]]] = []
 
-        def transport(method: str, url: str, data: bytes | None, headers: dict, timeout: float) -> tuple:
+        def transport(method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float) -> tuple[int, dict[str, str], str]:
             calls.append((method, url.replace("http://pi.local/api/v1", ""), None if data is None else json.loads(data), dict(headers)))
             return (200, {"content-type": "application/json"}, json.dumps({"id": "9"}))
 
         rest = RestClient("http://pi.local", "secret", transport=transport)
-        user = {"id": "5", "username": "bob"}
+        user: User = {"id": "5", "username": "bob"}
         command = Interaction(
             {
                 "id": "77",

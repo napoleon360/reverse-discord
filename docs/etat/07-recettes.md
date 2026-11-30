@@ -374,6 +374,19 @@ Compte système, annonces et Echo de J33 :
 - Une commande native d’Echo s’ajoute à `NATIVE_COMMANDS` (`companion.ts`), à `runEcho` (`echoRun.ts`) et à `tests/j33.test.ts` ; une commande du serveur homonyme l’emporte.
 - Paquet de démarrage : 496,88 kB après J33 (`echoRun`, `EchoFeed`, `SlashMenu` et les panneaux d’administration chargés à la demande ; seuls `echoFeed.ts` et `OfficialBadge.svelte` restent au démarrage).
 
+SDK complets de J46 :
+
+- Toute route ouverte aux robots : helper dans `sdk/ts/src/routes.ts` et `sdk/python/rcord_bot/routes.py`, entrée de `BOT_ROUTES` dans les deux, corps vérifié contre `rcord-proto` (pas de mémoire : `messages` et non `message_ids`), appel dans les balayages réels (`sweep` de `live.test.ts`, `test_every_route_with_the_cache_and_the_rest_gate` de `test_live.py`), qui échouent si un helper de `BOT_ROUTES` n’est pas appelé ; ligne dans `REST_ROUTES` de `devDocs.ts`.
+- Tout événement utile aux robots : type dans `GatewayEvents` (TypeScript) et modèle `TypedDict` (`models.py`) ; s’il touche un objet en cache, règle dans `cache.ts` et `cache.py`.
+- Toute règle de validation nouvelle côté serveur (commandes, composants, modales, embeds) se reprend dans les builders des deux SDK, avec un test unitaire de chaque côté.
+- Python : `npx --yes pyright@1.1.408` dans `sdk/python` reste à 0 erreur en strict, sans `# type: ignore` ni commentaire ; un test n’utilise aucun membre privé (points d’injection publics : `transport`, `connect`, `voice_connect`, `VoiceDriver`).
+- TypeScript : `npm run check` et `npx tsc -p tsconfig.build.json --noEmit` (le cœur n’importe aucun `node:`) ; l’effacement des types de Node interdit les propriétés de paramètre, les `enum` et les décorateurs ; une classe de base ne déclare pas de champ optionnel sans valeur (il masquerait les méthodes des sous-classes).
+- Une réponse d’interaction passe par `priority: true` (places réservées) ; un gestionnaire qui lit le REST avant de répondre commence par `defer()`.
+- Tests réels : une application par robot (3 `Identify` par 30 secondes), des comptes par scène (32 interactions vivantes par personne pendant 15 minutes, 10 par 10 secondes), `seek` plutôt que `next` pour un événement émis avant la réponse attendue, `RCORD_LIVE_ONLY` pour ne rejouer qu’un sous-test ; l’injecteur du SFU ne s’ouvre qu’au premier paquet : émettre pendant un relevé `rcord-voice status`.
+- CI `sdk` : Node 22 n’a pas de `CloseEvent` global (un faux socket envoie `Object.assign(new Event("close"), { code, reason })`) ; Python 3.11 ; essayer localement par `npx -y node@22` et `uv run --python 3.11 --no-project`.
+- Les extraits de `devDocs.ts` sont des programmes complets : le test réel TypeScript les exécute dans les deux langages, la suite Python les extrait par `node --input-type=module`.
+- Paquet de démarrage : 464,00 kB après J46 (documentation chargée à la demande).
+
 Automatisations, SDK et documentation de J32 :
 
 - Toute exécution d’automatisation passe par `automation_engine::execute` : rôles par `may_delegate_role` (revérifié contre l’auteur) puis `set_member_role`, messages par `post_as_webhook` avec `app.automation_id`, jamais par `post()` ; un nouveau point d’entrée (déclencheur) se branche après l’annonce de l’événement d’origine et se détache (`spawn_logged`), sans jamais faire échouer la requête d’origine.

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import logging
 import os
 import sys
@@ -6,7 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from rcord_bot import OPUS_SILENCE, ActionRow, Button, Embed, Intents, Modal, RcordBot, TextInput, snowflake_time
+from rcord_bot import ActionRow, Button, Embed, Intents, Interaction, Modal, RcordBot, TextInput, silence, snowflake_time
+from rcord_bot.models import ReadyPayload
 
 TOKEN = os.environ.get("RCORD_BOT_TOKEN", "")
 BASE_URL = os.environ.get("RCORD_URL", "http://127.0.0.1:8080")
@@ -19,7 +22,7 @@ logging.basicConfig(level=logging.INFO, format="[rcord-bot] %(message)s")
 bot = RcordBot(TOKEN, BASE_URL, intents=Intents.GUILDS | Intents.GUILD_MESSAGES)
 
 
-def pong(interaction, round_number: int) -> dict:
+def pong(interaction: Interaction, round_number: int) -> tuple[Embed, ActionRow]:
     latency = max(0, int(time.time() * 1000) - snowflake_time(interaction.id))
     embed = (
         Embed(title="Pong !", description=f"Latence de l'aller-retour : {latency} ms", color=0x5865F2)
@@ -31,11 +34,11 @@ def pong(interaction, round_number: int) -> dict:
         Button.primary(f"ping:again:{round_number + 1}", "Relancer"),
         Button.secondary("ping:thanks", "Merci"),
     )
-    return {"embeds": [embed], "components": [buttons]}
+    return embed, buttons
 
 
 @bot.on_ready
-async def ready(payload: dict) -> None:
+async def ready(payload: ReadyPayload) -> None:
     registered = await bot.register_commands(
         [
             {"name": "ping", "description": "Mesure la latence du robot"},
@@ -51,14 +54,16 @@ async def ready(payload: dict) -> None:
 
 
 @bot.on_interaction
-async def interacted(interaction) -> None:
+async def interacted(interaction: Interaction) -> None:
     if interaction.is_command and interaction.command_name == "ping":
-        await interaction.reply(**pong(interaction, 1))
+        embed, buttons = pong(interaction, 1)
+        await interaction.reply(embeds=[embed], components=[buttons])
         return
     custom_id = interaction.custom_id or ""
     if custom_id.startswith("ping:again:"):
         tail = custom_id.rsplit(":", 1)[-1]
-        await interaction.update(**pong(interaction, int(tail) if tail.isdigit() else 1))
+        embed, buttons = pong(interaction, int(tail) if tail.isdigit() else 1)
+        await interaction.update(embeds=[embed], components=[buttons])
         return
     if custom_id == "ping:thanks":
         await interaction.reply_ephemeral(f"Avec plaisir, {interaction.user['username']} !")
@@ -79,12 +84,11 @@ async def interacted(interaction) -> None:
         await interaction.follow_up(f"Merci {interaction.user['username']}, un modérateur arrive.", ephemeral=True)
         return
     if interaction.is_command and interaction.command_name == "radio":
-        channel_id = str(interaction.option("salon") or "")
+        channel_id = interaction.get_channel_id("salon") or ""
         await interaction.reply_ephemeral("Connexion au salon vocal…")
-        session = await bot.join_voice(interaction.guild_id, channel_id)
-        await session.play([OPUS_SILENCE] * 50)
-        await session.close()
-        await bot.leave_voice(interaction.guild_id)
+        connection = await bot.join_voice(interaction.guild_id, channel_id)
+        await connection.play(silence(50))
+        await connection.disconnect()
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ export interface GatewayOptions {
   backoff?: BackoffOptions;
   onDispatch: (event: string, data: unknown) => void;
   onFatal: (error: GatewayFatalError) => void;
+  onDisconnect?: (code: number, reason: string) => void;
 }
 
 export type CloseDecision =
@@ -58,6 +59,8 @@ export class GatewayConnection {
   #beat: ReturnType<typeof setInterval> | null = null;
   #firstBeat: ReturnType<typeof setTimeout> | null = null;
   #pending: ReturnType<typeof setTimeout> | null = null;
+  #beatSentAt: number | null = null;
+  #latencyMs: number | null = null;
 
   constructor(options: GatewayOptions) {
     this.#options = options;
@@ -73,6 +76,14 @@ export class GatewayConnection {
 
   get connected(): boolean {
     return this.#socket !== null && this.#socket.readyState === 1;
+  }
+
+  get latencyMs(): number | null {
+    return this.#latencyMs;
+  }
+
+  get stopped(): boolean {
+    return this.#stopped;
   }
 
   connect(): void {
@@ -145,6 +156,7 @@ export class GatewayConnection {
       return;
     }
     this.#acknowledged = false;
+    this.#beatSentAt = performance.now();
     this.#send({ op: Opcode.HEARTBEAT, d: this.#sequence });
   }
 
@@ -205,6 +217,10 @@ export class GatewayConnection {
         return;
       case Opcode.HEARTBEAT_ACK:
         this.#acknowledged = true;
+        if (this.#beatSentAt !== null) {
+          this.#latencyMs = Math.round(performance.now() - this.#beatSentAt);
+          this.#beatSentAt = null;
+        }
         return;
       case Opcode.RECONNECT:
         socket.close(CLIENT_RESTART, "server asked to reconnect");
@@ -259,6 +275,11 @@ export class GatewayConnection {
     this.#socket = null;
     if (this.#stopped) {
       return;
+    }
+    try {
+      this.#options.onDisconnect?.(code, reason);
+    } catch (error) {
+      this.#options.logger.error(`disconnect listener failed: ${String(error)}`);
     }
     const decision = closeDecision(code, reason);
     if (decision.kind === "fatal") {

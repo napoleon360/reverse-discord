@@ -5,7 +5,11 @@ export interface User {
   username: string;
   display_name?: string | null;
   avatar_url?: string | null;
+  banner_url?: string | null;
+  bio?: string | null;
+  custom_status?: string | null;
   bot?: boolean;
+  system?: boolean;
 }
 
 export interface Guild {
@@ -13,6 +17,36 @@ export interface Guild {
   name: string;
   owner_id: Snowflake;
   icon_url?: string | null;
+  banner_url?: string | null;
+}
+
+export type ChannelKind = "text" | "voice" | "category" | "forum" | "stage";
+
+export interface Channel {
+  id: Snowflake;
+  guild_id: Snowflake;
+  name: string;
+  kind: ChannelKind;
+  parent_id: Snowflake | null;
+  position: number;
+  topic?: string;
+  slowmode_secs?: number;
+  user_limit?: number;
+  voice_status?: string;
+  is_temp_voice_generator?: boolean;
+  temp_voice_owner_id?: Snowflake;
+  is_announcement?: boolean;
+}
+
+export interface Role {
+  id: Snowflake;
+  guild_id: Snowflake;
+  name: string;
+  permissions: number;
+  position: number;
+  color?: number;
+  hoist?: boolean;
+  mentionable?: boolean;
 }
 
 export interface EmbedField {
@@ -21,16 +55,31 @@ export interface EmbedField {
   inline?: boolean;
 }
 
+export interface EmbedFooter {
+  text: string;
+  icon_url?: string;
+}
+
+export interface EmbedAuthor {
+  name: string;
+  url?: string;
+  icon_url?: string;
+}
+
+export interface EmbedMedia {
+  url: string;
+}
+
 export interface RichEmbed {
   title?: string;
   description?: string;
   url?: string;
   color?: number;
   fields?: EmbedField[];
-  footer?: { text: string; icon_url?: string };
-  thumbnail?: { url: string };
-  image?: { url: string };
-  author?: { name: string; url?: string; icon_url?: string };
+  footer?: EmbedFooter;
+  thumbnail?: EmbedMedia;
+  image?: EmbedMedia;
+  author?: EmbedAuthor;
   timestamp?: number;
 }
 
@@ -123,6 +172,27 @@ export interface AppMessage {
   ephemeral?: boolean;
 }
 
+export interface ReactionSummary {
+  emoji: string;
+  count: number;
+  me?: boolean;
+}
+
+export interface ReactionUsers {
+  emoji: string;
+  count: number;
+  users: User[];
+}
+
+export interface Attachment {
+  id: Snowflake;
+  filename: string;
+  content_type?: string | null;
+  size?: number;
+  url?: string;
+  spoiler?: boolean;
+}
+
 export interface Message {
   id: Snowflake;
   channel_id: Snowflake;
@@ -130,9 +200,17 @@ export interface Message {
   author_id: Snowflake;
   content: string;
   edited?: boolean;
-  author_bot?: boolean;
-  mentions?: User[];
   reply_to?: Snowflake | null;
+  pinned?: boolean;
+  reactions?: ReactionSummary[];
+  attachments?: Attachment[];
+  mentions?: User[];
+  mention_roles?: Snowflake[];
+  mention_everyone?: boolean;
+  thread_id?: Snowflake;
+  silent?: boolean;
+  expires_at?: number;
+  author_bot?: boolean;
   app?: AppMessage;
 }
 
@@ -189,11 +267,18 @@ export interface ResolvedOption {
 
 export type ComponentType = "button" | "select" | EntitySelectType;
 
+export type CommandInteractionData = { type: "command"; command_id: Snowflake; name: string; options: ResolvedOption[] };
+export type ComponentInteractionData = { type: "component"; custom_id: string; component_type: ComponentType; values: string[] };
+export type ModalSubmitInteractionData = { type: "modal_submit"; custom_id: string; fields: ModalValue[] };
+export type AutocompleteInteractionData = { type: "autocomplete"; command_id: Snowflake; name: string; options: ResolvedOption[] };
+
 export type InteractionData =
-  | { type: "command"; command_id: Snowflake; name: string; options: ResolvedOption[] }
-  | { type: "component"; custom_id: string; component_type: ComponentType; values: string[] }
-  | { type: "modal_submit"; custom_id: string; fields: ModalValue[] }
-  | { type: "autocomplete"; command_id: Snowflake; name: string; options: ResolvedOption[] };
+  | CommandInteractionData
+  | ComponentInteractionData
+  | ModalSubmitInteractionData
+  | AutocompleteInteractionData;
+
+export type InteractionKind = InteractionData["type"];
 
 export interface InteractionPayload {
   id: Snowflake;
@@ -214,13 +299,188 @@ export interface GuildMemberDetail {
   timed_out_until?: number;
 }
 
+export interface GuildMemberProfile {
+  guild_id: Snowflake;
+  user_id: Snowflake;
+  nick?: string | null;
+  avatar_url?: string | null;
+  bio?: string | null;
+  accent_color?: number | null;
+}
+
+export interface MemberUpdate {
+  guild_id: Snowflake;
+  user_id: Snowflake;
+  role_ids: Snowflake[];
+  communication_disabled_until?: number;
+}
+
+export interface MemberRoles {
+  user_id: Snowflake;
+  role_ids: Snowflake[];
+}
+
+export interface MemberTimeout {
+  user_id: Snowflake;
+  communication_disabled_until: number;
+}
+
+export interface GuildBan {
+  guild_id: Snowflake;
+  user: User;
+  moderator_id: Snowflake | null;
+  reason: string | null;
+  created_at: number;
+}
+
+export type OverwriteTarget = "role" | "member";
+
+export interface ChannelOverwrite {
+  channel_id: Snowflake;
+  target_id: Snowflake;
+  target_kind: OverwriteTarget;
+  allow: number;
+  deny: number;
+}
+
+export interface ChannelPermissions {
+  channel_id: Snowflake;
+  permissions: number;
+}
+
+export interface Thread {
+  id: Snowflake;
+  guild_id: Snowflake;
+  parent_channel_id: Snowflake;
+  starter_message_id?: Snowflake | null;
+  creator_id: Snowflake;
+  name: string;
+  archived?: boolean;
+  message_count?: number;
+  last_message_id?: Snowflake | null;
+  created_at: number;
+}
+
+export interface Webhook {
+  id: Snowflake;
+  guild_id: Snowflake;
+  channel_id: Snowflake;
+  name: string;
+  avatar_url?: string | null;
+  created_by?: Snowflake | null;
+  created_at: number;
+  token?: string;
+  url?: string;
+}
+
+export interface Invite {
+  code: string;
+  guild_id: Snowflake;
+}
+
+export interface InviteInfo {
+  code: string;
+  guild_id: Snowflake;
+  inviter_id: Snowflake;
+  max_uses: number | null;
+  uses: number;
+  expires_at: number | null;
+  created_at: number;
+}
+
+export type AuditActionType =
+  | "guild_update"
+  | "channel_create"
+  | "channel_update"
+  | "channel_delete"
+  | "overwrite_update"
+  | "overwrite_delete"
+  | "role_create"
+  | "role_update"
+  | "role_delete"
+  | "member_kick"
+  | "member_ban_add"
+  | "member_ban_remove"
+  | "member_timeout"
+  | "member_role_update"
+  | "member_voice_moderate"
+  | "message_delete"
+  | "message_bulk_delete"
+  | "sound_create"
+  | "sound_delete"
+  | "emoji_create"
+  | "emoji_delete"
+  | "automod_rule_create"
+  | "automod_rule_update"
+  | "automod_rule_delete"
+  | "automod_block_message"
+  | "member_move"
+  | "member_server_mute"
+  | "member_server_deafen"
+  | "member_disconnect"
+  | "forum_tag_create"
+  | "forum_tag_update"
+  | "forum_tag_delete"
+  | "forum_post_update"
+  | "bot_add"
+  | "webhook_create"
+  | "webhook_delete"
+  | "automation_create"
+  | "automation_update"
+  | "automation_delete"
+  | "automation_run"
+  | "sticker_create"
+  | "sticker_update"
+  | "sticker_delete"
+  | "message_reactions_clear"
+  | "member_nick_update";
+
+export interface AuditLogEntry {
+  id: Snowflake;
+  guild_id: Snowflake;
+  actor_id: Snowflake | null;
+  target_id: Snowflake | null;
+  action_type: AuditActionType;
+  changes: unknown;
+  reason: string | null;
+  created_at: number;
+}
+
+export interface AuditLogPage {
+  entries: AuditLogEntry[];
+  users: User[];
+}
+
+export interface BulkDeleteResult {
+  ids: Snowflake[];
+  channel_id: Snowflake;
+  guild_id: Snowflake;
+}
+
+export interface VoiceState {
+  guild_id: Snowflake | null;
+  channel_id: Snowflake | null;
+  dm_id?: Snowflake;
+  user_id: Snowflake;
+  self_mute?: boolean;
+  self_deaf?: boolean;
+  self_stream?: boolean;
+  self_video?: boolean;
+  server_mute?: boolean;
+  server_deaf?: boolean;
+  occupied_since?: number;
+  bot?: boolean;
+}
+
+export type VoiceMode = "sfu" | "p2p";
+
 export interface VoiceServerUpdate {
   guild_id: Snowflake;
   channel_id: Snowflake;
   endpoint: string;
   ticket: string;
   expires_in_secs: number;
-  mode: "sfu" | "p2p";
+  mode: VoiceMode;
   frame_ms: number;
   packet_max_bytes: number;
   frames_per_second: number;
@@ -238,7 +498,15 @@ export interface ReadyPayload {
   resume_gateway_url?: string;
   user: User;
   guilds: Guild[];
+  channels?: Channel[];
+  voice_states?: VoiceState[];
   application?: { id: Snowflake; intents: number };
+}
+
+export interface GuildCreatePayload {
+  guild: Guild;
+  channels?: Channel[];
+  voice_states?: VoiceState[];
 }
 
 export interface InteractionMessage {
@@ -253,6 +521,105 @@ export interface CreateMessage {
   embeds?: RichEmbed[];
   components?: ActionRow[];
   reply_to?: Snowflake;
+  silent?: boolean;
+  ttl_secs?: number;
+  mention_replied_user?: boolean;
+}
+
+export interface EditMessage {
+  content?: string;
+  embeds?: RichEmbed[];
+  components?: ActionRow[];
+  suppress_embeds?: boolean;
+}
+
+export interface CreateChannel {
+  name: string;
+  kind: ChannelKind;
+  parent_id?: Snowflake | null;
+}
+
+export interface UpdateChannel {
+  name?: string;
+  position?: number;
+  parent_id?: Snowflake | null;
+  topic?: string;
+  slowmode_secs?: number;
+  user_limit?: number;
+  is_temp_voice_generator?: boolean;
+  is_announcement?: boolean;
+}
+
+export interface RoleSpec {
+  name?: string;
+  color?: number;
+  hoist?: boolean;
+  position?: number;
+  permissions?: number;
+  mentionable?: boolean;
+}
+
+export interface OverwriteSpec {
+  target_kind: OverwriteTarget;
+  allow?: number;
+  deny?: number;
+}
+
+export interface HistoryQuery {
+  around?: Snowflake;
+  before?: Snowflake;
+  after?: Snowflake;
+  limit?: number;
+}
+
+export interface AuditLogQuery {
+  action_type?: AuditActionType;
+  actor_id?: Snowflake;
+  target_id?: Snowflake;
+  before?: Snowflake;
+  limit?: number;
+}
+
+export interface VoiceModeration {
+  server_mute?: boolean;
+  server_deaf?: boolean;
+  channel_id?: Snowflake;
+  disconnect?: boolean;
+}
+
+export type PresenceStatus = "online" | "idle" | "dnd" | "offline";
+
+export type ActivityKind = "playing" | "listening" | "watching" | "streaming" | "custom";
+
+export interface Activity {
+  kind: ActivityKind;
+  name: string;
+  details?: string;
+  state?: string;
+  started_at?: number;
+  ends_at?: number;
+  app_icon_hint?: string;
+}
+
+export interface CustomStatus {
+  text?: string;
+  emoji?: string;
+  expires_at?: number;
+}
+
+export interface PresenceUpdate {
+  status?: PresenceStatus;
+  custom_status?: CustomStatus | null;
+  activities?: Activity[];
+  activities_in_guilds?: boolean;
+}
+
+export interface PresencePayload {
+  user_id: Snowflake;
+  status: PresenceStatus;
+  guild_id?: Snowflake | null;
+  custom_status?: CustomStatus | null;
+  activities?: Activity[];
 }
 
 export interface GatewayFrame {
@@ -261,6 +628,84 @@ export interface GatewayFrame {
   s?: number | null;
   t?: string | null;
 }
+
+export interface ChannelDeletePayload {
+  id: Snowflake;
+  guild_id: Snowflake;
+}
+
+export interface RoleDeletePayload {
+  guild_id: Snowflake;
+  role_id: Snowflake;
+}
+
+export interface MemberAddPayload {
+  guild_id: Snowflake;
+  user: User;
+  status?: string;
+}
+
+export interface MemberRemovePayload {
+  guild_id: Snowflake;
+  user_id: Snowflake;
+}
+
+export interface MessageDeletePayload {
+  id: Snowflake;
+  channel_id: Snowflake;
+  guild_id?: Snowflake;
+  thread_id?: Snowflake;
+}
+
+export interface ReactionPayload {
+  channel_id: Snowflake;
+  message_id: Snowflake;
+  user_id: Snowflake;
+  emoji: string;
+  guild_id?: Snowflake;
+}
+
+export interface TypingPayload {
+  channel_id: Snowflake;
+  user_id: Snowflake;
+  guild_id?: Snowflake;
+}
+
+export interface GatewayEvents {
+  READY: ReadyPayload;
+  RESUMED: unknown;
+  GUILD_CREATE: GuildCreatePayload;
+  GUILD_UPDATE: Guild;
+  GUILD_DELETE: { id: Snowflake };
+  GUILD_ROLE_CREATE: Role;
+  GUILD_ROLE_UPDATE: Role;
+  GUILD_ROLE_DELETE: RoleDeletePayload;
+  CHANNEL_CREATE: Channel;
+  CHANNEL_UPDATE: Channel;
+  CHANNEL_DELETE: ChannelDeletePayload;
+  GUILD_MEMBER_ADD: MemberAddPayload;
+  GUILD_MEMBER_UPDATE: MemberUpdate;
+  GUILD_MEMBER_REMOVE: MemberRemovePayload;
+  GUILD_MEMBER_PROFILE_UPDATE: GuildMemberProfile;
+  PRESENCE_UPDATE: PresencePayload;
+  GUILD_BAN_ADD: { guild_id: Snowflake; user: User };
+  GUILD_BAN_REMOVE: { guild_id: Snowflake; user: User };
+  THREAD_CREATE: Thread;
+  THREAD_UPDATE: Thread;
+  MESSAGE_CREATE: Message;
+  MESSAGE_UPDATE: Message;
+  MESSAGE_DELETE: MessageDeletePayload;
+  MESSAGE_DELETE_BULK: BulkDeleteResult;
+  TYPING_START: TypingPayload;
+  REACTION_ADD: ReactionPayload;
+  REACTION_REMOVE: ReactionPayload;
+  VOICE_STATE_UPDATE: VoiceState;
+  VOICE_SERVER_UPDATE: VoiceServerUpdate;
+  VOICE_STATE_REFUSED: VoiceStateRefused;
+  INTERACTION_CREATE: InteractionPayload;
+}
+
+export type GatewayEventName = keyof GatewayEvents;
 
 export interface Logger {
   info(message: string): void;

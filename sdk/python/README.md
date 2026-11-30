@@ -1,6 +1,6 @@
 # rcord-bot (Python)
 
-SDK officiel et léger pour écrire un robot rcord en Python 3.11 ou plus, en `asyncio`, avec la seule bibliothèque standard : client REST (`Authorization: Bot <jeton>`, nouvel essai sur 429 selon `retry_after`), client WebSocket RFC 6455 intégré, gateway avec battement automatique, reprise de session (`Resume`) et reconnexion exponentielle, commandes slash, embeds, boutons et menus, réponses publiques, éphémères et mises à jour de message.
+SDK officiel pour écrire un robot rcord en Python 3.11 ou plus, en `asyncio`, avec **la seule bibliothèque standard**, typé strictement (`py.typed`, zéro erreur `pyright --strict`, donc zéro erreur Pylance). Il couvre toute l'API des robots (J31, J32, J45) : REST complet, gateway robuste, client WebSocket RFC 6455 intégré, commandes slash et sous-commandes, boutons, menus, modales, réponses différées et suivis, cache local borné, routeur d'interactions et cogs à décorateurs, voix (paquets Opus de 20 ms, fichiers Ogg Opus, pont ffmpeg facultatif).
 
 ## Installation
 
@@ -8,77 +8,114 @@ SDK officiel et léger pour écrire un robot rcord en Python 3.11 ou plus, en `a
 pip install chemin/vers/rcord/sdk/python
 ```
 
-## Exemple
-
-`examples/starter_bot.py` répond à `/ping` par un embed (latence, demandeur, essai) et deux boutons : « Relancer » met le message à jour, « Merci » répond en éphémère.
-
-```bash
-RCORD_URL="https://pi.local" RCORD_BOT_TOKEN="votre-jeton" python examples/starter_bot.py
-```
-
-```powershell
-$env:RCORD_URL = "https://pi.local"; $env:RCORD_BOT_TOKEN = "votre-jeton"; python examples/starter_bot.py
-```
+## Démarrage
 
 ```python
-from rcord_bot import ActionRow, Button, Embed, Intents, RcordBot
+import os
 
-bot = RcordBot(token, "https://pi.local", intents=Intents.GUILDS | Intents.GUILD_MESSAGES)
+from rcord_bot import ActionRowBuilder, ButtonBuilder, EmbedBuilder, Interaction, RcordBot, SlashCommandBuilder
 
-@bot.on_ready
-async def ready(payload):
-    await bot.register_commands([{"name": "ping", "description": "Mesure la latence"}])
+bot = RcordBot(os.environ["RCORD_BOT_TOKEN"], "https://pi.local", sync_commands=True)
 
-@bot.on_interaction
-async def interacted(interaction):
-    if interaction.command_name == "ping":
-        await interaction.reply(embeds=[Embed(title="Pong !")], components=[ActionRow(Button.primary("again", "Relancer"))])
+
+@bot.slash(SlashCommandBuilder("ping", "Mesure la latence"))
+async def ping(interaction: Interaction) -> None:
+    embed = EmbedBuilder("Pong !", color=0x5865F2)
+    await interaction.reply(embeds=[embed], components=[ActionRowBuilder(ButtonBuilder.primary("ping:again", "Relancer"))])
+
+
+@bot.button("ping:again")
+async def again(interaction: Interaction) -> None:
+    await interaction.reply_ephemeral("Encore là !")
+
 
 bot.run()
 ```
 
-## Modales, réponses différées et suivis
+Les anciens noms (`Embed`, `Button`, `SelectMenu`, `EntitySelect`, `ActionRow`, `TextInput`, `Modal`) restent des alias des builders.
 
-```python
-from rcord_bot import Modal, TextInput
+## Exemples
 
-@bot.on_interaction
-async def interacted(interaction) -> None:
-    if interaction.command_name == "ticket":
-        await interaction.show_modal(Modal("ticket:form", "Nouveau ticket", TextInput("subject", "Sujet", min_length=3, max_length=60)))
-    elif interaction.is_modal_submit and interaction.custom_id == "ticket:form":
-        await interaction.defer()
-        await interaction.edit_reply(f"Ticket « {interaction.field('subject')} » enregistré.")
-        await interaction.follow_up("Un modérateur arrive.", ephemeral=True)
-    elif interaction.is_autocomplete:
-        await interaction.autocomplete([{"name": "Help!", "value": "help"}])
+- `examples/starter_bot.py` : `/ping`, `/ticket` (modale, réponse différée, suivi éphémère), `/radio`.
+- `examples/community_bot.py` : robot communautaire complet façon DraftBot, en six cogs (accueil, utilitaires, modération, tickets et candidatures, menu de rôles, radio), identique au robot TypeScript.
+
+```bash
+RCORD_URL="https://pi.local" RCORD_BOT_TOKEN="votre-jeton" python examples/community_bot.py
 ```
 
-- `interaction.subcommand`, `interaction.option(name)` et `interaction.focused` suivent les sous-commandes et l'autocomplétion ; `defer_update()` accuse un clic.
-- `EntitySelect.users|roles|channels(custom_id)` crée un menu d'entités ; `Embed` gagne `set_author`, `set_image`, `set_timestamp` et `set_footer_icon`.
-- Gestion du serveur : `member`, `add_role`, `remove_role`, `kick`, `ban`, `unban`, `timeout`, `create_channel`, `delete_channel`, `set_permission`, `react`.
+## Cogs
+
+```python
+from rcord_bot import Cog, Interaction, SlashCommandBuilder, SubcommandBuilder, button, listener, modal, select, slash, slash_group
+from rcord_bot.models import MemberAddPayload
+
+
+class ModerationCog(Cog):
+    name = "moderation"
+
+    mod = slash_group(
+        SlashCommandBuilder("mod", "Modération")
+        .add_subcommand(SubcommandBuilder("avertir", "Avertit").add_user_option("membre", "Membre", required=True))
+    )
+
+    @mod.subcommand("avertir")
+    async def warn(self, interaction: Interaction) -> None:
+        await interaction.reply(f"<@{interaction.get_user_id('membre')}> est averti.")
+
+    @slash(SlashCommandBuilder("regles", "Affiche le règlement"), cooldown=10.0)
+    async def rules(self, interaction: Interaction) -> None:
+        await interaction.reply_ephemeral("Soyez courtois.")
+
+    @button("ticket:close:")
+    async def close(self, interaction: Interaction) -> None:
+        await self.bot.api.delete_channel(interaction.custom_id_parts[2])
+
+    @listener("GUILD_MEMBER_ADD")
+    async def joined(self, member: MemberAddPayload) -> None:
+        self.bot.log.info("arrivée de %s", member["user"]["username"])
+
+
+await bot.add_cog(ModerationCog())
+```
+
+Les décorateurs (`slash`, `slash_group` avec `.subcommand(chemin)` et `.autocomplete(option)`, `button`, `select`, `modal`, `listener`) rendent des objets typés que `Cog` collecte à la création de la classe, héritage compris ; `remove_cog` retire commandes, routes et écouteurs, et un `add_cog` qui échoue ne laisse rien ; `bot.add_cog` les branche sur le routeur et `self.bot` donne accès au robot. Préfixes de `custom_id` (le plus long gagne), délais par membre (`cooldown`), message d'erreur éphémère automatique (`@bot.commands.on_error`). Sans cog : `@bot.slash(...)`, `@bot.button(...)`, `@bot.select(...)`, `@bot.modal(...)`. Une interaction non routée arrive à `@bot.on_interaction`.
+
+## Builders
+
+`EmbedBuilder`, `ButtonBuilder`, `SelectMenuBuilder`, `EntitySelectBuilder`, `ActionRowBuilder`, `ModalBuilder`, `TextInputBuilder`, `SlashCommandBuilder`, `SubcommandBuilder`, `SubcommandGroupBuilder` valident localement les règles du serveur et lèvent `BuilderError` (une `ValueError`) avant tout envoi : longueurs d'embed et 6 000 caractères, liens `https://`, rangées et `custom_id` uniques, menus, modales de 1 à 5 champs, noms de commande, options obligatoires d'abord, choix typés, `choices` exclusif de `autocomplete`, sous-commandes, 16 384 octets d'options (`command_problem`, `validate_commands`).
+
+## Interactions
+
+`reply`, `reply_ephemeral`, `update`, `defer(ephemeral=…)`, `defer_update`, `show_modal`, `autocomplete`, `edit_reply`, `delete_reply`, `follow_up`, `edit_follow_up`, `delete_follow_up` et `respond(...)` qui choisit seul. Lecture typée : `get_string`, `get_integer`, `get_number`, `get_boolean`, `get_user_id`, `get_channel_id`, `get_role_id`, `require_string`, `subcommand`, `focused`, `values`, `field`, `require_field`, `fields`. Répondez ou différez dans les 5 secondes.
+
+## API REST typée
+
+`bot.api` (`RcordApi`) expose les 64 routes ouvertes aux robots (`BOT_ROUTES`), avec des modèles `TypedDict` (`rcord_bot.models`). Débit tenu d'avance (20 requêtes par 10 secondes, 4 places réservées aux réponses d'interaction), pause globale sur 429 selon `retry_after` ou `Retry-After`, erreurs `RcordApiError` et `RcordNetworkError`, nouvel essai des lectures sur 502, 503, 504 et coupure. Options : `rate_limit=RateLimit(...)` ou `False`, `on_rate_limit=...`, `transport=...` (tests).
+
+## Présence
+
+`await bot.set_presence({"status": "dnd", "activities": [{"kind": "playing", "name": "rcord"}], "activities_in_guilds": True})` envoie l'opcode 3, renvoyé de lui-même après `READY` et `RESUMED`.
+
+## Cache
+
+`bot.cache` (`BotCache`) : guildes, salons, rôles et membres en LRU bornées, tenues par les événements du gateway, vidées à chaque `READY`, relues en REST si absentes (`guild`, `channel`, `guild_channels`, `guild_roles`, `role`, `member`, `member_permissions`) ; `cache=False` le coupe.
 
 ## Voix
 
 ```python
-session = await bot.join_voice(guild_id, voice_channel_id)
-await session.play(packets)
-await session.close()
-await bot.leave_voice(guild_id)
+connection = await bot.join_voice(guild_id, channel_id)
+connection.on("disconnect", lambda info: print(info.reason))
+result = await connection.play(ogg_opus_packets("musique.opus"))
+await connection.disconnect()
 ```
 
-- Paquets Opus de 20 ms déjà encodés (1 276 octets au plus, `is_bot_opus_packet`), cadencés à 50 par seconde par `play` ; `OPUS_SILENCE` est une trame de silence. Le robot doit avoir `VIEW_CHANNEL`, `CONNECT` et `SPEAK`.
+Cadence de 50 paquets par seconde, refus explicite d'un paquet qui ne fait pas 20 ms, `stop()`, `set_mute`, `set_deaf`, `move`. Reconnexion après coupure, déplacement par un modérateur ou reprise du gateway (3 essais par minute), arrêt sur refus définitif ou retrait par un modérateur. Sources : `ogg_opus_packets` (fichier, octets ou flux), `silence`, `encode_ogg_opus`, `sine_wave` (PCM 48 kHz), `ffmpeg_opus(source)` (fichier quelconque ou PCM, si ffmpeg est installé).
 
-## Comportement
-
-- `bot.on_ready`, `bot.on_message`, `bot.on_interaction` et `bot.on("EVENT")` enregistrent des fonctions (synchrones ou `async`), exécutées chacune dans sa tâche ; une exception est journalisée sans couper la connexion.
-- Fermetures `4009`, `4010`, `4008`, coupure réseau : reprise de session après une attente exponentielle (0,5 à 60 s, avec gigue). `4013` : attente du `retry_after` annoncé, puis `Identify`. `4014`, jeton refusé (`Invalid Session` après `Identify`) ou mise à niveau HTTP refusée en 4xx : `GatewayFatalError`, sans nouvel essai.
-- rcord n'accepte `ws://` qu'en boucle locale : depuis une autre machine, utilisez `https://` (le SDK prévient s'il voit `http://` vers une adresse distante).
-
-## Tests
+## Contrôles
 
 ```bash
-python -B -m unittest discover -s tests
+python -B -m unittest discover -s tests          # unitaires, et tests réels si target/debug/rcord-server et rcord-voice existent
+npx pyright@1.1.408                               # pyrightconfig.json : mode strict, Python 3.11
 ```
 
-Le test d'intégration réel (robot d'exemple contre un vrai `rcord-server`) est lancé par `sdk/ts/tests/live.test.ts`.
+Les tests réels (`tests/test_live.py`) démarrent un `rcord-server` éphémère (et `rcord-voice` pour le SFU) sous `target/` ; `RCORD_SERVER_BIN` et `RCORD_VOICE_BIN` choisissent les exécutables.

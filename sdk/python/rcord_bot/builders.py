@@ -1,185 +1,372 @@
-from typing import Any
+from __future__ import annotations
 
-EMBED_TITLE_MAX = 256
-EMBED_DESCRIPTION_MAX = 4_096
-EMBED_FIELDS_MAX = 25
-EMBED_FIELD_NAME_MAX = 256
-EMBED_FIELD_VALUE_MAX = 1_024
-EMBED_FOOTER_MAX = 2_048
-EMBED_TOTAL_MAX = 6_000
-ROW_COMPONENTS_MAX = 5
-MESSAGE_ROWS_MAX = 5
-CUSTOM_ID_MAX = 100
-BUTTON_LABEL_MAX = 80
-SELECT_OPTIONS_MAX = 25
-BUTTON_STYLES = ("primary", "secondary", "success", "danger", "link")
+import copy
+import json
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import datetime
+from typing import Any, Self, cast
+
+from .errors import BuilderError
+from .models import (
+    ButtonStyle,
+    CommandChoice,
+    CommandOption,
+    CommandOptionType,
+    CommandSpec,
+    EmbedField,
+    EntitySelectType,
+    JsonObject,
+    ModalSpec,
+    RichEmbed,
+    SelectOption,
+    TextInputSpec,
+)
+
+
+class Limits:
+    EMBED_TITLE = 256
+    EMBED_DESCRIPTION = 4_096
+    EMBED_FIELDS = 25
+    EMBED_FIELD_NAME = 256
+    EMBED_FIELD_VALUE = 1_024
+    EMBED_FOOTER = 2_048
+    EMBED_TOTAL = 6_000
+    EMBEDS_PER_MESSAGE = 10
+    EMBED_URL = 2_000
+    EMBED_TIMESTAMP_MAX = 253_402_300_799_999
+    EMBED_AUTHOR = 256
+    ROW_COMPONENTS = 5
+    MESSAGE_ROWS = 5
+    CUSTOM_ID = 100
+    BUTTON_LABEL = 80
+    BUTTON_EMOJI = 32
+    SELECT_OPTIONS = 25
+    SELECT_OPTION_TEXT = 100
+    SELECT_PLACEHOLDER = 150
+    MODAL_TITLE = 45
+    MODAL_FIELDS = 5
+    TEXT_INPUT_LABEL = 45
+    TEXT_INPUT_PLACEHOLDER = 100
+    TEXT_INPUT_VALUE = 4_000
+    COMMAND_NAME = 32
+    COMMAND_DESCRIPTION = 100
+    COMMAND_OPTIONS = 10
+    COMMAND_SUBCOMMANDS = 25
+    COMMAND_CHOICES = 25
+    COMMAND_CHOICE_TEXT = 100
+    COMMAND_OPTION_LENGTH = 1_000
+    COMMAND_OPTIONS_JSON_BYTES = 16_384
+    COMMANDS_PER_APPLICATION = 50
+
+
+EMBED_TITLE_MAX = Limits.EMBED_TITLE
+EMBED_DESCRIPTION_MAX = Limits.EMBED_DESCRIPTION
+EMBED_FIELDS_MAX = Limits.EMBED_FIELDS
+EMBED_FIELD_NAME_MAX = Limits.EMBED_FIELD_NAME
+EMBED_FIELD_VALUE_MAX = Limits.EMBED_FIELD_VALUE
+EMBED_FOOTER_MAX = Limits.EMBED_FOOTER
+EMBED_TOTAL_MAX = Limits.EMBED_TOTAL
+ROW_COMPONENTS_MAX = Limits.ROW_COMPONENTS
+MESSAGE_ROWS_MAX = Limits.MESSAGE_ROWS
+CUSTOM_ID_MAX = Limits.CUSTOM_ID
+BUTTON_LABEL_MAX = Limits.BUTTON_LABEL
+SELECT_OPTIONS_MAX = Limits.SELECT_OPTIONS
+BUTTON_STYLES: tuple[ButtonStyle, ...] = ("primary", "secondary", "success", "danger", "link")
+
+
+class Colors:
+    BLURPLE = 0x5865F2
+    GREEN = 0x57F287
+    YELLOW = 0xFEE75C
+    RED = 0xED4245
+    FUCHSIA = 0xEB459E
+    WHITE = 0xFFFFFF
+    GREY = 0x95A5A6
+    DARK_BUT_NOT_BLACK = 0x2C2F33
+
+
+def _control_free(text: str, allow_newline: bool) -> bool:
+    for char in text:
+        code = ord(char)
+        control = code < 0x20 or 0x7F <= code < 0xA0
+        if control and not (allow_newline and char == "\n"):
+            return False
+    return True
 
 
 def _bounded(label: str, text: str, limit: int) -> str:
-    if not text.strip() or len(text) > limit:
-        raise ValueError(f"{label} must hold 1 to {limit} characters")
+    if not text.strip() or len(text) > limit or not _control_free(text, True):
+        raise BuilderError(f"{label} must hold 1 to {limit} characters")
     return text
 
 
+def _single_line(label: str, text: str, limit: int) -> str:
+    if "\n" in text or "\r" in text:
+        raise BuilderError(f"{label} fits on one line")
+    return _bounded(label, text, limit)
+
+
+def is_https_link(url: str) -> bool:
+    if len(url) > Limits.EMBED_URL or not url.startswith("https://"):
+        return False
+    rest = url[len("https://") :]
+    host = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    return bool(host) and "@" not in host and not re.search(r"\s", rest)
+
+
+def _link(label: str, url: str) -> str:
+    if not is_https_link(url):
+        raise BuilderError(f"{label} must be an https:// link of at most {Limits.EMBED_URL} characters")
+    return url
+
+
+def _media(label: str, url: str) -> str:
+    if url.startswith("/api/v1/") and not re.search(r"\s", url) and len(url) <= Limits.EMBED_URL:
+        return url
+    return _link(label, url)
+
+
 def parse_color(color: int | str) -> int:
-    value = int(color.lstrip("#"), 16) if isinstance(color, str) else color
+    try:
+        value = int(color.lstrip("#"), 16) if isinstance(color, str) else color
+    except ValueError as error:
+        raise BuilderError(f"color must be an RGB value between 0 and 0xFFFFFF, got {color}") from error
     if not 0 <= value <= 0xFFFFFF:
-        raise ValueError(f"color must be an RGB value between 0 and 0xFFFFFF, got {color}")
+        raise BuilderError(f"color must be an RGB value between 0 and 0xFFFFFF, got {color}")
     return value
 
 
-def embed_length(embed: dict[str, Any]) -> int:
-    parts = [embed.get("title"), embed.get("description"), (embed.get("footer") or {}).get("text")]
-    for field in embed.get("fields", []):
-        parts.extend([field["name"], field["value"]])
-    return sum(len(part) for part in parts if part)
+def embed_length(embed: Mapping[str, Any]) -> int:
+    parts: list[object] = [embed.get("title"), embed.get("description")]
+    footer = embed.get("footer")
+    if isinstance(footer, Mapping):
+        parts.append(cast("Mapping[str, object]", footer).get("text"))
+    author = embed.get("author")
+    if isinstance(author, Mapping):
+        parts.append(cast("Mapping[str, object]", author).get("name"))
+    fields = embed.get("fields")
+    if isinstance(fields, list):
+        for field in cast("list[Mapping[str, object]]", fields):
+            parts.extend([field.get("name"), field.get("value")])
+    return sum(len(part) for part in parts if isinstance(part, str))
 
 
-class Embed:
-    def __init__(self, title: str | None = None, description: str | None = None, color: int | str | None = None):
-        self._data: dict[str, Any] = {}
+FieldInput = EmbedField | tuple[str, str] | tuple[str, str, bool]
+
+
+class EmbedBuilder:
+    def __init__(self, title: str | None = None, description: str | None = None, color: int | str | None = None, *, url: str | None = None) -> None:
+        self._data: RichEmbed = {}
         if title is not None:
             self.set_title(title)
         if description is not None:
             self.set_description(description)
         if color is not None:
             self.set_color(color)
+        if url is not None:
+            self.set_url(url)
 
-    def set_title(self, title: str) -> "Embed":
-        self._data["title"] = _bounded("title", title, EMBED_TITLE_MAX)
+    @classmethod
+    def from_dict(cls, embed: RichEmbed) -> EmbedBuilder:
+        built = cls()
+        built._data = copy.deepcopy(embed)
+        return built
+
+    @property
+    def length(self) -> int:
+        return embed_length(self._data)
+
+    @property
+    def fields(self) -> list[EmbedField]:
+        return copy.deepcopy(self._data.get("fields", []))
+
+    def set_title(self, title: str) -> EmbedBuilder:
+        self._data["title"] = _bounded("title", title, Limits.EMBED_TITLE)
         return self
 
-    def set_description(self, description: str) -> "Embed":
-        self._data["description"] = _bounded("description", description, EMBED_DESCRIPTION_MAX)
+    def set_description(self, description: str) -> EmbedBuilder:
+        self._data["description"] = _bounded("description", description, Limits.EMBED_DESCRIPTION)
         return self
 
-    def set_url(self, url: str) -> "Embed":
-        if not url.startswith("https://"):
-            raise ValueError("embed links must use https://")
-        self._data["url"] = url
+    def set_url(self, url: str) -> EmbedBuilder:
+        self._data["url"] = _link("embed url", url)
         return self
 
-    def set_color(self, color: int | str) -> "Embed":
+    def set_color(self, color: int | str) -> EmbedBuilder:
         self._data["color"] = parse_color(color)
         return self
 
-    def add_field(self, name: str, value: str, inline: bool = False) -> "Embed":
-        fields = self._data.setdefault("fields", [])
-        if len(fields) >= EMBED_FIELDS_MAX:
-            raise ValueError(f"an embed holds at most {EMBED_FIELDS_MAX} fields")
-        fields.append(
-            {
-                "name": _bounded("field name", name, EMBED_FIELD_NAME_MAX),
-                "value": _bounded("field value", value, EMBED_FIELD_VALUE_MAX),
-                "inline": inline,
-            }
-        )
+    def add_field(self, name: str, value: str, inline: bool = False) -> EmbedBuilder:
+        return self.add_fields((name, value, inline))
+
+    def add_fields(self, *fields: FieldInput) -> EmbedBuilder:
+        current = self._data.get("fields", [])
+        if len(current) + len(fields) > Limits.EMBED_FIELDS:
+            raise BuilderError(f"an embed holds at most {Limits.EMBED_FIELDS} fields")
+        for field in fields:
+            if isinstance(field, tuple):
+                name, value = field[0], field[1]
+                inline = field[2] if len(field) == 3 else False
+            else:
+                name, value, inline = field["name"], field["value"], field.get("inline", False)
+            current.append(
+                {
+                    "name": _bounded("field name", name, Limits.EMBED_FIELD_NAME),
+                    "value": _bounded("field value", value, Limits.EMBED_FIELD_VALUE),
+                    "inline": bool(inline),
+                }
+            )
+        self._data["fields"] = current
         return self
 
-    def set_author(self, name: str, *, url: str | None = None, icon_url: str | None = None) -> "Embed":
-        if "\n" in name or "\r" in name:
-            raise ValueError("an embed author fits on one line")
-        if url is not None and not url.startswith("https://"):
-            raise ValueError("embed links must use https://")
-        author: dict[str, Any] = {"name": _bounded("author", name, 256)}
-        if url is not None:
-            author["url"] = url
+    def set_fields(self, *fields: FieldInput) -> EmbedBuilder:
+        self._data["fields"] = []
+        return self.add_fields(*fields)
+
+    def splice_fields(self, index: int, delete_count: int, *fields: FieldInput) -> EmbedBuilder:
+        current = list(self._data.get("fields", []))
+        current[index : index + delete_count] = EmbedBuilder().add_fields(*fields).fields
+        if len(current) > Limits.EMBED_FIELDS:
+            raise BuilderError(f"an embed holds at most {Limits.EMBED_FIELDS} fields")
+        self._data["fields"] = current
+        return self
+
+    def set_footer(self, text: str, icon_url: str | None = None) -> EmbedBuilder:
+        footer: dict[str, str] = {"text": _bounded("footer", text, Limits.EMBED_FOOTER)}
         if icon_url is not None:
-            author["icon_url"] = icon_url
-        self._data["author"] = author
+            footer["icon_url"] = _media("footer icon", icon_url)
+        self._data["footer"] = cast("Any", footer)
         return self
 
-    def set_image(self, url: str) -> "Embed":
-        self._data["image"] = {"url": url}
-        return self
-
-    def set_timestamp(self, at_ms: int) -> "Embed":
-        if not isinstance(at_ms, int) or at_ms < 0:
-            raise ValueError("an embed timestamp is a positive number of Unix milliseconds")
-        self._data["timestamp"] = at_ms
-        return self
-
-    def set_footer_icon(self, icon_url: str) -> "Embed":
+    def set_footer_icon(self, icon_url: str) -> EmbedBuilder:
         footer = self._data.get("footer")
         if footer is None:
-            raise ValueError("set the footer text before its icon")
-        footer["icon_url"] = icon_url
+            raise BuilderError("set the footer text before its icon")
+        footer["icon_url"] = _media("footer icon", icon_url)
         return self
 
-    def set_footer(self, text: str) -> "Embed":
-        self._data["footer"] = {"text": _bounded("footer", text, EMBED_FOOTER_MAX)}
+    def set_author(self, name: str, *, url: str | None = None, icon_url: str | None = None) -> EmbedBuilder:
+        author: dict[str, str] = {"name": _single_line("an embed author", name, Limits.EMBED_AUTHOR)}
+        if url is not None:
+            author["url"] = _link("author url", url)
+        if icon_url is not None:
+            author["icon_url"] = _media("author icon", icon_url)
+        self._data["author"] = cast("Any", author)
         return self
 
-    def set_thumbnail(self, url: str) -> "Embed":
-        self._data["thumbnail"] = {"url": url}
+    def set_image(self, url: str) -> EmbedBuilder:
+        self._data["image"] = {"url": _media("image", url)}
         return self
 
-    def to_dict(self) -> dict[str, Any]:
-        if embed_length(self._data) > EMBED_TOTAL_MAX:
-            raise ValueError(f"an embed holds at most {EMBED_TOTAL_MAX} characters in total")
-        copied = dict(self._data)
-        if "fields" in copied:
-            copied["fields"] = [dict(field) for field in copied["fields"]]
-        return copied
+    def set_thumbnail(self, url: str) -> EmbedBuilder:
+        self._data["thumbnail"] = {"url": _media("thumbnail", url)}
+        return self
+
+    def set_timestamp(self, at: int | datetime | None = None) -> EmbedBuilder:
+        if at is None:
+            at = datetime.now()
+        milliseconds = int(at.timestamp() * 1000) if isinstance(at, datetime) else at
+        if isinstance(milliseconds, bool) or not 0 <= milliseconds <= Limits.EMBED_TIMESTAMP_MAX:
+            raise BuilderError("an embed timestamp is a positive number of Unix milliseconds")
+        self._data["timestamp"] = milliseconds
+        return self
+
+    def to_dict(self) -> RichEmbed:
+        length = embed_length(self._data)
+        if length > Limits.EMBED_TOTAL:
+            raise BuilderError(f"an embed holds at most {Limits.EMBED_TOTAL} characters in total")
+        if length == 0 and "image" not in self._data and "thumbnail" not in self._data:
+            raise BuilderError("an embed needs a title, a description, a field, a footer, an author or an image")
+        return copy.deepcopy(self._data)
 
 
-class Button:
+class ButtonBuilder:
     def __init__(
         self,
-        style: str = "secondary",
+        style: ButtonStyle = "secondary",
         *,
         label: str | None = None,
         custom_id: str | None = None,
         url: str | None = None,
         emoji: str | None = None,
         disabled: bool = False,
-    ):
+    ) -> None:
         if style not in BUTTON_STYLES:
-            raise ValueError(f"style must be one of {', '.join(BUTTON_STYLES)}")
-        if label is not None:
-            _bounded("label", label, BUTTON_LABEL_MAX)
-        if custom_id is not None:
-            _bounded("custom_id", custom_id, CUSTOM_ID_MAX)
-        if url is not None and not url.startswith("https://"):
-            raise ValueError("link buttons must use https://")
-        self.style = style
-        self.label = label
-        self.custom_id = custom_id
-        self.url = url
-        self.emoji = emoji
+            raise BuilderError(f"style must be one of {', '.join(BUTTON_STYLES)}")
+        self.style: ButtonStyle = style
+        self.label: str | None = None
+        self.custom_id: str | None = None
+        self.url: str | None = None
+        self.emoji: str | None = None
         self.disabled = disabled
+        if label is not None:
+            self.set_label(label)
+        if custom_id is not None:
+            self.set_custom_id(custom_id)
+        if url is not None:
+            self.set_url(url)
+        if emoji is not None:
+            self.set_emoji(emoji)
 
     @classmethod
-    def primary(cls, custom_id: str, label: str) -> "Button":
+    def primary(cls, custom_id: str, label: str) -> ButtonBuilder:
         return cls("primary", custom_id=custom_id, label=label)
 
     @classmethod
-    def secondary(cls, custom_id: str, label: str) -> "Button":
+    def secondary(cls, custom_id: str, label: str) -> ButtonBuilder:
         return cls("secondary", custom_id=custom_id, label=label)
 
     @classmethod
-    def success(cls, custom_id: str, label: str) -> "Button":
+    def success(cls, custom_id: str, label: str) -> ButtonBuilder:
         return cls("success", custom_id=custom_id, label=label)
 
     @classmethod
-    def danger(cls, custom_id: str, label: str) -> "Button":
+    def danger(cls, custom_id: str, label: str) -> ButtonBuilder:
         return cls("danger", custom_id=custom_id, label=label)
 
     @classmethod
-    def link(cls, url: str, label: str) -> "Button":
+    def link(cls, url: str, label: str) -> ButtonBuilder:
         return cls("link", url=url, label=label)
 
-    def to_dict(self) -> dict[str, Any]:
+    def set_style(self, style: ButtonStyle) -> ButtonBuilder:
+        if style not in BUTTON_STYLES:
+            raise BuilderError(f"style must be one of {', '.join(BUTTON_STYLES)}")
+        self.style = style
+        return self
+
+    def set_label(self, label: str) -> ButtonBuilder:
+        self.label = _bounded("label", label, Limits.BUTTON_LABEL)
+        return self
+
+    def set_emoji(self, emoji: str) -> ButtonBuilder:
+        self.emoji = _bounded("emoji", emoji, Limits.BUTTON_EMOJI)
+        return self
+
+    def set_custom_id(self, custom_id: str) -> ButtonBuilder:
+        self.custom_id = _bounded("custom_id", custom_id, Limits.CUSTOM_ID)
+        return self
+
+    def set_url(self, url: str) -> ButtonBuilder:
+        if not is_https_link(url):
+            raise BuilderError("link buttons must use https://")
+        self.url = url
+        return self
+
+    def set_disabled(self, disabled: bool = True) -> ButtonBuilder:
+        self.disabled = disabled
+        return self
+
+    def to_dict(self) -> JsonObject:
         linked = self.style == "link"
         if linked and (self.url is None or self.custom_id is not None):
-            raise ValueError("a link button needs a url and no custom_id")
-        if not linked and self.custom_id is None:
-            raise ValueError("a button needs a custom_id")
+            raise BuilderError("a link button needs a url and no custom_id")
+        if not linked and (self.custom_id is None or self.url is not None):
+            raise BuilderError("a button needs a custom_id and no url")
         if self.label is None and self.emoji is None:
-            raise ValueError("a button needs a label or an emoji")
-        data: dict[str, Any] = {"type": "button", "style": self.style}
-        for key in ("label", "emoji", "custom_id", "url"):
-            value = getattr(self, key)
+            raise BuilderError("a button needs a label or an emoji")
+        data: JsonObject = {"type": "button", "style": self.style}
+        for key, value in (("label", self.label), ("emoji", self.emoji), ("custom_id", self.custom_id), ("url", self.url)):
             if value is not None:
                 data[key] = value
         if self.disabled:
@@ -187,99 +374,198 @@ class Button:
         return data
 
 
-class SelectMenu:
-    def __init__(self, custom_id: str, *, placeholder: str | None = None, min_values: int = 1, max_values: int = 1):
-        self.custom_id = _bounded("custom_id", custom_id, CUSTOM_ID_MAX)
-        self.placeholder = placeholder
+def _range(min_values: int, max_values: int) -> None:
+    if not 0 <= min_values <= max_values <= Limits.SELECT_OPTIONS or max_values < 1:
+        raise BuilderError(f"a menu picks between 0 and {Limits.SELECT_OPTIONS} values, min <= max")
+
+
+class SelectMenuBuilder:
+    def __init__(self, custom_id: str, *, placeholder: str | None = None, min_values: int = 1, max_values: int = 1, disabled: bool = False) -> None:
+        self.custom_id = _bounded("custom_id", custom_id, Limits.CUSTOM_ID)
+        self.placeholder: str | None = None
+        _range(min_values, max_values)
         self.min_values = min_values
         self.max_values = max_values
-        self.options: list[dict[str, Any]] = []
+        self.disabled = disabled
+        self.options: list[SelectOption] = []
+        if placeholder is not None:
+            self.set_placeholder(placeholder)
 
-    def add_option(self, label: str, value: str, *, description: str | None = None, default: bool = False) -> "SelectMenu":
-        if len(self.options) >= SELECT_OPTIONS_MAX:
-            raise ValueError(f"a menu holds at most {SELECT_OPTIONS_MAX} options")
-        option: dict[str, Any] = {"label": label, "value": value}
+    def set_placeholder(self, placeholder: str) -> SelectMenuBuilder:
+        self.placeholder = _bounded("placeholder", placeholder, Limits.SELECT_PLACEHOLDER)
+        return self
+
+    def add_option(self, label: str, value: str, *, description: str | None = None, default: bool = False) -> SelectMenuBuilder:
+        if len(self.options) >= Limits.SELECT_OPTIONS:
+            raise BuilderError(f"a menu holds at most {Limits.SELECT_OPTIONS} options")
+        if any(known["value"] == value for known in self.options):
+            raise BuilderError(f"the menu value {value} appears twice")
+        option: SelectOption = {
+            "label": _bounded("option label", label, Limits.SELECT_OPTION_TEXT),
+            "value": _bounded("option value", value, Limits.SELECT_OPTION_TEXT),
+        }
         if description is not None:
-            option["description"] = description
+            option["description"] = _bounded("option description", description, Limits.SELECT_OPTION_TEXT)
         if default:
             option["default"] = True
         self.options.append(option)
         return self
 
-    def to_dict(self) -> dict[str, Any]:
+    def add_options(self, *options: SelectOption) -> SelectMenuBuilder:
+        for option in options:
+            self.add_option(option["label"], option["value"], description=option.get("description"), default=option.get("default", False))
+        return self
+
+    def set_range(self, min_values: int, max_values: int) -> SelectMenuBuilder:
+        _range(min_values, max_values)
+        self.min_values = min_values
+        self.max_values = max_values
+        return self
+
+    def set_disabled(self, disabled: bool = True) -> SelectMenuBuilder:
+        self.disabled = disabled
+        return self
+
+    def to_dict(self) -> JsonObject:
         if not self.options:
-            raise ValueError("a menu needs at least one option")
-        data: dict[str, Any] = {
+            raise BuilderError("a menu needs at least one option")
+        if self.max_values > len(self.options):
+            raise BuilderError("max_values cannot exceed the number of options")
+        data: JsonObject = {
             "type": "select",
             "custom_id": self.custom_id,
-            "options": [dict(option) for option in self.options],
+            "options": copy.deepcopy(self.options),
             "min_values": self.min_values,
             "max_values": self.max_values,
         }
         if self.placeholder is not None:
             data["placeholder"] = self.placeholder
+        if self.disabled:
+            data["disabled"] = True
         return data
 
 
-def _component(part: Any) -> dict[str, Any]:
-    return part.to_dict() if hasattr(part, "to_dict") else dict(part)
+class EntitySelectBuilder:
+    def __init__(
+        self,
+        kind: EntitySelectType,
+        custom_id: str,
+        *,
+        placeholder: str | None = None,
+        min_values: int = 1,
+        max_values: int = 1,
+        disabled: bool = False,
+    ) -> None:
+        if kind not in ("user_select", "role_select", "channel_select"):
+            raise BuilderError("an entity menu is user_select, role_select or channel_select")
+        _range(min_values, max_values)
+        self.kind: EntitySelectType = kind
+        self.custom_id = _bounded("custom_id", custom_id, Limits.CUSTOM_ID)
+        self.placeholder = None if placeholder is None else _bounded("placeholder", placeholder, Limits.SELECT_PLACEHOLDER)
+        self.min_values = min_values
+        self.max_values = max_values
+        self.disabled = disabled
+
+    @classmethod
+    def users(cls, custom_id: str, *, placeholder: str | None = None, min_values: int = 1, max_values: int = 1) -> EntitySelectBuilder:
+        return cls("user_select", custom_id, placeholder=placeholder, min_values=min_values, max_values=max_values)
+
+    @classmethod
+    def roles(cls, custom_id: str, *, placeholder: str | None = None, min_values: int = 1, max_values: int = 1) -> EntitySelectBuilder:
+        return cls("role_select", custom_id, placeholder=placeholder, min_values=min_values, max_values=max_values)
+
+    @classmethod
+    def channels(cls, custom_id: str, *, placeholder: str | None = None, min_values: int = 1, max_values: int = 1) -> EntitySelectBuilder:
+        return cls("channel_select", custom_id, placeholder=placeholder, min_values=min_values, max_values=max_values)
+
+    def set_placeholder(self, placeholder: str) -> EntitySelectBuilder:
+        self.placeholder = _bounded("placeholder", placeholder, Limits.SELECT_PLACEHOLDER)
+        return self
+
+    def set_range(self, min_values: int, max_values: int) -> EntitySelectBuilder:
+        _range(min_values, max_values)
+        self.min_values = min_values
+        self.max_values = max_values
+        return self
+
+    def set_disabled(self, disabled: bool = True) -> EntitySelectBuilder:
+        self.disabled = disabled
+        return self
+
+    def to_dict(self) -> JsonObject:
+        data: JsonObject = {"type": self.kind, "custom_id": self.custom_id, "min_values": self.min_values, "max_values": self.max_values}
+        if self.placeholder is not None:
+            data["placeholder"] = self.placeholder
+        if self.disabled:
+            data["disabled"] = True
+        return data
 
 
-class ActionRow:
-    def __init__(self, *components: Any):
-        self.components: list[Any] = list(components)
+ComponentInput = ButtonBuilder | SelectMenuBuilder | EntitySelectBuilder | Mapping[str, Any]
 
-    def add(self, *components: Any) -> "ActionRow":
+
+def _component(part: ComponentInput) -> JsonObject:
+    if isinstance(part, (ButtonBuilder, SelectMenuBuilder, EntitySelectBuilder)):
+        return part.to_dict()
+    return copy.deepcopy(dict(part))
+
+
+class ActionRowBuilder:
+    def __init__(self, *components: ComponentInput) -> None:
+        self.components: list[ComponentInput] = list(components)
+
+    def add(self, *components: ComponentInput) -> ActionRowBuilder:
         self.components.extend(components)
         return self
 
-    def to_dict(self) -> dict[str, Any]:
+    def add_components(self, *components: ComponentInput) -> ActionRowBuilder:
+        return self.add(*components)
+
+    def to_dict(self) -> JsonObject:
         built = [_component(component) for component in self.components]
-        if not 1 <= len(built) <= ROW_COMPONENTS_MAX:
-            raise ValueError(f"a row holds 1 to {ROW_COMPONENTS_MAX} components")
-        if any(component["type"] != "button" for component in built) and len(built) > 1:
-            raise ValueError("a menu sits alone in its row")
+        if not 1 <= len(built) <= Limits.ROW_COMPONENTS:
+            raise BuilderError(f"a row holds 1 to {Limits.ROW_COMPONENTS} components")
+        if any(component.get("type") != "button" for component in built) and len(built) > 1:
+            raise BuilderError("a menu sits alone in its row")
         return {"components": built}
 
 
-def message_body(content: str = "", embeds: list[Any] | None = None, components: list[Any] | None = None) -> dict[str, Any]:
-    rows = [row.to_dict() if hasattr(row, "to_dict") else dict(row) for row in components or []]
-    if len(rows) > MESSAGE_ROWS_MAX:
-        raise ValueError(f"a message holds at most {MESSAGE_ROWS_MAX} rows")
-    return {
-        "content": content,
-        "embeds": [embed.to_dict() if hasattr(embed, "to_dict") else dict(embed) for embed in embeds or []],
-        "components": rows,
-    }
+RowInput = ActionRowBuilder | Mapping[str, Any]
+EmbedInput = EmbedBuilder | RichEmbed | Mapping[str, Any]
 
 
-class EntitySelect:
-    def __init__(self, kind: str, custom_id: str, *, placeholder: str | None = None, min_values: int = 1, max_values: int = 1):
-        if kind not in ("user_select", "role_select", "channel_select"):
-            raise ValueError("an entity menu is user_select, role_select or channel_select")
-        if not 0 <= min_values <= max_values <= 25 or max_values < 1:
-            raise ValueError("a menu picks between 0 and 25 values, min <= max")
-        self._data: dict[str, Any] = {"type": kind, "custom_id": _bounded("custom_id", custom_id, 100), "min_values": min_values, "max_values": max_values}
-        if placeholder is not None:
-            self._data["placeholder"] = _bounded("placeholder", placeholder, 150)
-
-    @classmethod
-    def users(cls, custom_id: str, **options: Any) -> "EntitySelect":
-        return cls("user_select", custom_id, **options)
-
-    @classmethod
-    def roles(cls, custom_id: str, **options: Any) -> "EntitySelect":
-        return cls("role_select", custom_id, **options)
-
-    @classmethod
-    def channels(cls, custom_id: str, **options: Any) -> "EntitySelect":
-        return cls("channel_select", custom_id, **options)
-
-    def to_dict(self) -> dict[str, Any]:
-        return dict(self._data)
+def rows_of(components: Iterable[RowInput] | None) -> list[JsonObject]:
+    shaped = [row.to_dict() if isinstance(row, ActionRowBuilder) else copy.deepcopy(dict(row)) for row in components or []]
+    if len(shaped) > Limits.MESSAGE_ROWS:
+        raise BuilderError(f"a message holds at most {Limits.MESSAGE_ROWS} rows")
+    seen: set[str] = set()
+    for row in shaped:
+        for component in cast("list[JsonObject]", row.get("components", [])):
+            custom_id = component.get("custom_id")
+            if isinstance(custom_id, str):
+                if custom_id in seen:
+                    raise BuilderError(f"custom_id {custom_id} appears twice in the message")
+                seen.add(custom_id)
+    return shaped
 
 
-class TextInput:
+def embeds_of(parts: Iterable[EmbedInput] | None) -> list[JsonObject]:
+    shaped: list[JsonObject] = [
+        cast("JsonObject", part.to_dict()) if isinstance(part, EmbedBuilder) else copy.deepcopy(dict(cast("Mapping[str, Any]", part)))
+        for part in parts or []
+    ]
+    if len(shaped) > Limits.EMBEDS_PER_MESSAGE:
+        raise BuilderError(f"a message holds at most {Limits.EMBEDS_PER_MESSAGE} embeds")
+    if sum(embed_length(embed) for embed in shaped) > Limits.EMBED_TOTAL:
+        raise BuilderError(f"the embeds of a message hold at most {Limits.EMBED_TOTAL} characters")
+    return shaped
+
+
+def message_body(content: str = "", embeds: Iterable[EmbedInput] | None = None, components: Iterable[RowInput] | None = None) -> JsonObject:
+    return {"content": content, "embeds": embeds_of(embeds), "components": rows_of(components)}
+
+
+class TextInputBuilder:
     def __init__(
         self,
         custom_id: str,
@@ -291,46 +577,410 @@ class TextInput:
         required: bool = True,
         min_length: int | None = None,
         max_length: int | None = None,
-    ):
-        self._data: dict[str, Any] = {
-            "custom_id": _bounded("custom_id", custom_id, 100),
-            "label": _bounded("label", label, 45),
+    ) -> None:
+        self._data: TextInputSpec = {
+            "custom_id": _bounded("custom_id", custom_id, Limits.CUSTOM_ID),
+            "label": _single_line("a text input label", label, Limits.TEXT_INPUT_LABEL),
             "style": "paragraph" if paragraph else "short",
             "required": required,
         }
         if placeholder is not None:
-            self._data["placeholder"] = _bounded("placeholder", placeholder, 100)
+            self.set_placeholder(placeholder)
         if value is not None:
-            if len(value) > 4000:
-                raise ValueError("a prefilled value holds at most 4000 characters")
-            self._data["value"] = value
+            self.set_value(value)
         if min_length is not None or max_length is not None:
-            low = min_length or 0
-            high = max_length if max_length is not None else 4000
-            if not 0 <= low <= high <= 4000 or high < 1:
-                raise ValueError("text input lengths need 0 <= min <= max <= 4000")
-            self._data["min_length"] = low
-            self._data["max_length"] = high
+            self.set_length(min_length or 0, max_length if max_length is not None else Limits.TEXT_INPUT_VALUE)
 
-    def to_dict(self) -> dict[str, Any]:
-        return dict(self._data)
+    @classmethod
+    def short(cls, custom_id: str, label: str) -> TextInputBuilder:
+        return cls(custom_id, label)
+
+    @classmethod
+    def paragraph(cls, custom_id: str, label: str) -> TextInputBuilder:
+        return cls(custom_id, label, paragraph=True)
+
+    def set_placeholder(self, placeholder: str) -> TextInputBuilder:
+        self._data["placeholder"] = _bounded("placeholder", placeholder, Limits.TEXT_INPUT_PLACEHOLDER)
+        return self
+
+    def set_value(self, value: str) -> TextInputBuilder:
+        if len(value) > Limits.TEXT_INPUT_VALUE:
+            raise BuilderError(f"a prefilled value holds at most {Limits.TEXT_INPUT_VALUE} characters")
+        self._data["value"] = value
+        return self
+
+    def set_required(self, required: bool = True) -> TextInputBuilder:
+        self._data["required"] = required
+        return self
+
+    def set_length(self, min_length: int, max_length: int) -> TextInputBuilder:
+        if not 0 <= min_length <= max_length <= Limits.TEXT_INPUT_VALUE or max_length < 1:
+            raise BuilderError("text input lengths need 0 <= min <= max <= 4000")
+        self._data["min_length"] = min_length
+        self._data["max_length"] = max_length
+        return self
+
+    def to_dict(self) -> TextInputSpec:
+        value = self._data.get("value")
+        if value is not None:
+            limit = self._data.get("max_length", Limits.TEXT_INPUT_VALUE)
+            paragraph = self._data.get("style") == "paragraph"
+            if len(value) > limit or (not paragraph and "\n" in value) or not _control_free(value, True):
+                raise BuilderError("a prefilled value must fit its text input")
+        return copy.deepcopy(self._data)
 
 
-class Modal:
-    def __init__(self, custom_id: str, title: str, *inputs: Any):
-        self.custom_id = _bounded("custom_id", custom_id, 100)
-        self.title = _bounded("title", title, 45)
-        self.inputs: list[Any] = list(inputs)
+class ModalBuilder:
+    def __init__(self, custom_id: str, title: str, *inputs: TextInputBuilder | TextInputSpec) -> None:
+        self.custom_id = _bounded("custom_id", custom_id, Limits.CUSTOM_ID)
+        self.title = _single_line("a modal title", title, Limits.MODAL_TITLE)
+        self.inputs: list[TextInputBuilder | TextInputSpec] = list(inputs)
 
-    def add(self, *inputs: Any) -> "Modal":
+    def add(self, *inputs: TextInputBuilder | TextInputSpec) -> ModalBuilder:
         self.inputs.extend(inputs)
         return self
 
-    def to_dict(self) -> dict[str, Any]:
-        built = [_component(entry) for entry in self.inputs]
-        if not 1 <= len(built) <= 5:
-            raise ValueError("a modal holds 1 to 5 text inputs")
+    def add_inputs(self, *inputs: TextInputBuilder | TextInputSpec) -> ModalBuilder:
+        return self.add(*inputs)
+
+    def to_dict(self) -> ModalSpec:
+        built: list[TextInputSpec] = [entry.to_dict() if isinstance(entry, TextInputBuilder) else copy.deepcopy(entry) for entry in self.inputs]
+        if not 1 <= len(built) <= Limits.MODAL_FIELDS:
+            raise BuilderError(f"a modal holds 1 to {Limits.MODAL_FIELDS} text inputs")
         names = [entry["custom_id"] for entry in built]
         if len(set(names)) != len(names):
-            raise ValueError("text inputs need distinct custom_id values")
+            raise BuilderError("text inputs need distinct custom_id values")
         return {"custom_id": self.custom_id, "title": self.title, "components": built}
+
+
+NAME_PATTERN = re.compile(r"[a-z0-9_-]{1,32}")
+CHOICE_TYPES: frozenset[str] = frozenset({"string", "integer", "number"})
+
+
+def _command_name(name: str) -> str:
+    if not NAME_PATTERN.fullmatch(name):
+        raise BuilderError(f"command and option names hold 1 to 32 lowercase letters, digits, '-' or '_', got {name!r}")
+    return name
+
+
+def _described(description: str) -> bool:
+    trimmed = description.strip()
+    return bool(trimmed) and len(trimmed) <= Limits.COMMAND_DESCRIPTION and _control_free(trimmed, False)
+
+
+def _command_description(description: str) -> str:
+    if not _described(description):
+        raise BuilderError(f"a description holds 1 to {Limits.COMMAND_DESCRIPTION} characters")
+    return description
+
+
+def _choice_problem(kind: str, choice: CommandChoice) -> str | None:
+    name = choice["name"]
+    if not name.strip() or len(name) > Limits.COMMAND_CHOICE_TEXT or not _control_free(name, False):
+        return "a choice needs a name of 1 to 100 characters"
+    value = choice["value"]
+    if isinstance(value, str):
+        if not value or len(value) > Limits.COMMAND_CHOICE_TEXT:
+            return "a choice value is a text of 1 to 100 characters or a number"
+        return None if kind == "string" else "a choice must match the option type"
+    if isinstance(value, bool) or (isinstance(value, float) and value != value) or value in (float("inf"), float("-inf")):
+        return "a choice value is a text of 1 to 100 characters or a number"
+    if kind == "integer" and isinstance(value, int):
+        return None
+    return None if kind == "number" else "a choice must match the option type"
+
+
+def _leaf_problem(command: str, option: CommandOption) -> str | None:
+    kind = option["type"]
+    if option.get("options"):
+        return f"option {option['name']} of {command} cannot hold options"
+    choices = option.get("choices", [])
+    if choices:
+        if kind not in CHOICE_TYPES:
+            return f"option {option['name']} of {command} cannot offer choices"
+        if option.get("autocomplete", False):
+            return f"option {option['name']} of {command} cannot offer both choices and autocomplete"
+        if len(choices) > Limits.COMMAND_CHOICES:
+            return f"option {option['name']} of {command} offers at most {Limits.COMMAND_CHOICES} choices"
+        for index, choice in enumerate(choices):
+            problem = _choice_problem(kind, choice)
+            if problem is not None:
+                return f"option {option['name']} of {command}: {problem}"
+            if any(earlier["name"] == choice["name"] or earlier["value"] == choice["value"] for earlier in choices[:index]):
+                return f"option {option['name']} repeats a choice"
+    if option.get("autocomplete", False) and kind not in CHOICE_TYPES:
+        return f"option {option['name']} of {command} cannot use autocomplete"
+    minimum = option.get("min_value")
+    maximum = option.get("max_value")
+    if minimum is not None or maximum is not None:
+        if kind not in ("integer", "number"):
+            return f"only numbers take min_value and max_value ({option['name']})"
+        integral = all(value is None or kind != "integer" or isinstance(value, int) for value in (minimum, maximum))
+        ordered = minimum is None or maximum is None or minimum <= maximum
+        if not integral or not ordered:
+            return f"option {option['name']} needs min_value <= max_value of its type"
+    if "min_length" in option or "max_length" in option:
+        if kind != "string":
+            return f"only texts take min_length and max_length ({option['name']})"
+        top = option.get("max_length", Limits.COMMAND_OPTION_LENGTH)
+        bottom = option.get("min_length", 0)
+        if top == 0 or top > Limits.COMMAND_OPTION_LENGTH or bottom > top or bottom < 0:
+            return f"option {option['name']} needs 0 <= min_length <= max_length <= 1000"
+    return None
+
+
+def _named_problem(command: str, options: Sequence[CommandOption]) -> str | None:
+    for index, option in enumerate(options):
+        if not NAME_PATTERN.fullmatch(option["name"]) or not _described(option["description"]):
+            return f"option {option['name']!r} of {command} needs a valid name and a description"
+        if any(earlier["name"] == option["name"] for earlier in options[:index]):
+            return f"option {option['name']} appears twice in {command}"
+    return None
+
+
+def _branching(kind: str) -> bool:
+    return kind in ("subcommand", "subcommand_group")
+
+
+def _leaves_problem(command: str, options: Sequence[CommandOption]) -> str | None:
+    if len(options) > Limits.COMMAND_OPTIONS:
+        return f"{command} cannot have more than {Limits.COMMAND_OPTIONS} options"
+    named = _named_problem(command, options)
+    if named is not None:
+        return named
+    optional_seen = False
+    for option in options:
+        if _branching(option["type"]):
+            return f"{option['name']} cannot be nested at this depth in {command}"
+        problem = _leaf_problem(command, option)
+        if problem is not None:
+            return problem
+        required = option.get("required", False)
+        if required and optional_seen:
+            return f"required options of {command} must come before optional ones"
+        optional_seen = optional_seen or not required
+    return None
+
+
+def _branches_problem(command: str, options: Sequence[CommandOption], depth: int) -> str | None:
+    if len(options) > Limits.COMMAND_SUBCOMMANDS:
+        return f"{command} cannot have more than {Limits.COMMAND_SUBCOMMANDS} subcommands"
+    named = _named_problem(command, options)
+    if named is not None:
+        return named
+    for option in options:
+        decorated = any(key in option for key in ("min_value", "max_value", "min_length", "max_length"))
+        if option.get("required", False) or option.get("choices") or option.get("autocomplete", False) or decorated:
+            return f"subcommand {option['name']} of {command} takes only a name, a description and options"
+        path = f"{command} {option['name']}"
+        inner = option.get("options", [])
+        if option["type"] == "subcommand":
+            problem = _leaves_problem(path, inner)
+        elif option["type"] == "subcommand_group" and depth == 0:
+            if not inner or any(entry["type"] != "subcommand" for entry in inner):
+                problem = f"group {path} holds subcommands only"
+            else:
+                problem = _branches_problem(path, inner, depth + 1)
+        else:
+            problem = f"{path} mixes subcommands with ordinary options"
+        if problem is not None:
+            return problem
+    return None
+
+
+def command_problem(spec: CommandSpec) -> str | None:
+    if not NAME_PATTERN.fullmatch(spec["name"]):
+        return f"command name {spec['name']!r} must be 1 to 32 lowercase letters, digits, '-' or '_'"
+    if not _described(spec["description"]):
+        return f"command {spec['name']} needs a description of 1 to 100 characters"
+    options = spec.get("options", [])
+    if len(json.dumps(options, ensure_ascii=False).encode("utf-8")) > Limits.COMMAND_OPTIONS_JSON_BYTES:
+        return f"the options of {spec['name']} exceed {Limits.COMMAND_OPTIONS_JSON_BYTES} bytes"
+    if any(_branching(option["type"]) for option in options):
+        return _branches_problem(spec["name"], options, 0)
+    return _leaves_problem(spec["name"], options)
+
+
+def validate_commands(specs: Sequence[CommandSpec]) -> list[CommandSpec]:
+    if len(specs) > Limits.COMMANDS_PER_APPLICATION:
+        raise BuilderError(f"an application registers at most {Limits.COMMANDS_PER_APPLICATION} commands")
+    names: set[str] = set()
+    for spec in specs:
+        problem = command_problem(spec)
+        if problem is not None:
+            raise BuilderError(problem)
+        if spec["name"] in names:
+            raise BuilderError(f"the command {spec['name']} is declared twice")
+        names.add(spec["name"])
+    return copy.deepcopy(list(specs))
+
+
+ChoiceInput = CommandChoice | tuple[str, str | int | float]
+
+
+class _OptionHolder:
+    def __init__(self, name: str, description: str) -> None:
+        self.name = _command_name(name)
+        self.description = _command_description(description)
+        self.options: list[CommandOption] = []
+
+    def _add(
+        self,
+        kind: CommandOptionType,
+        name: str,
+        description: str,
+        *,
+        required: bool = False,
+        choices: Iterable[ChoiceInput] | None = None,
+        autocomplete: bool = False,
+        min_value: int | float | None = None,
+        max_value: int | float | None = None,
+        min_length: int | None = None,
+        max_length: int | None = None,
+    ) -> None:
+        option: CommandOption = {"name": _command_name(name), "description": _command_description(description), "type": kind}
+        if required:
+            option["required"] = True
+        listed: list[CommandChoice] = [
+            {"name": entry[0], "value": entry[1]} if isinstance(entry, tuple) else {"name": entry["name"], "value": entry["value"]} for entry in choices or []
+        ]
+        if listed:
+            option["choices"] = listed
+        if autocomplete:
+            option["autocomplete"] = True
+        if min_value is not None:
+            option["min_value"] = min_value
+        if max_value is not None:
+            option["max_value"] = max_value
+        if min_length is not None:
+            option["min_length"] = min_length
+        if max_length is not None:
+            option["max_length"] = max_length
+        problem = _leaf_problem(option["name"], option)
+        if problem is not None:
+            raise BuilderError(problem)
+        self.options.append(option)
+
+    def add_string_option(
+        self,
+        name: str,
+        description: str,
+        *,
+        required: bool = False,
+        choices: Iterable[ChoiceInput] | None = None,
+        autocomplete: bool = False,
+        min_length: int | None = None,
+        max_length: int | None = None,
+    ) -> Self:
+        self._add("string", name, description, required=required, choices=choices, autocomplete=autocomplete, min_length=min_length, max_length=max_length)
+        return self
+
+    def add_integer_option(
+        self,
+        name: str,
+        description: str,
+        *,
+        required: bool = False,
+        choices: Iterable[ChoiceInput] | None = None,
+        autocomplete: bool = False,
+        min_value: int | None = None,
+        max_value: int | None = None,
+    ) -> Self:
+        self._add("integer", name, description, required=required, choices=choices, autocomplete=autocomplete, min_value=min_value, max_value=max_value)
+        return self
+
+    def add_number_option(
+        self,
+        name: str,
+        description: str,
+        *,
+        required: bool = False,
+        choices: Iterable[ChoiceInput] | None = None,
+        autocomplete: bool = False,
+        min_value: float | None = None,
+        max_value: float | None = None,
+    ) -> Self:
+        self._add("number", name, description, required=required, choices=choices, autocomplete=autocomplete, min_value=min_value, max_value=max_value)
+        return self
+
+    def add_boolean_option(self, name: str, description: str, *, required: bool = False) -> Self:
+        self._add("boolean", name, description, required=required)
+        return self
+
+    def add_user_option(self, name: str, description: str, *, required: bool = False) -> Self:
+        self._add("user", name, description, required=required)
+        return self
+
+    def add_channel_option(self, name: str, description: str, *, required: bool = False) -> Self:
+        self._add("channel", name, description, required=required)
+        return self
+
+    def add_role_option(self, name: str, description: str, *, required: bool = False) -> Self:
+        self._add("role", name, description, required=required)
+        return self
+
+    def add_mentionable_option(self, name: str, description: str, *, required: bool = False) -> Self:
+        self._add("mentionable", name, description, required=required)
+        return self
+
+
+class SubcommandBuilder(_OptionHolder):
+    def to_dict(self) -> CommandOption:
+        problem = _leaves_problem(self.name, self.options)
+        if problem is not None:
+            raise BuilderError(problem)
+        option: CommandOption = {"name": self.name, "description": self.description, "type": "subcommand"}
+        if self.options:
+            option["options"] = copy.deepcopy(self.options)
+        return option
+
+
+class SubcommandGroupBuilder:
+    def __init__(self, name: str, description: str, *subcommands: SubcommandBuilder) -> None:
+        self.name = _command_name(name)
+        self.description = _command_description(description)
+        self.subcommands: list[SubcommandBuilder] = list(subcommands)
+
+    def add_subcommand(self, subcommand: SubcommandBuilder) -> SubcommandGroupBuilder:
+        self.subcommands.append(subcommand)
+        return self
+
+    def to_dict(self) -> CommandOption:
+        if not self.subcommands:
+            raise BuilderError(f"group {self.name} holds subcommands only")
+        return {"name": self.name, "description": self.description, "type": "subcommand_group", "options": [entry.to_dict() for entry in self.subcommands]}
+
+
+class SlashCommandBuilder(_OptionHolder):
+    def __init__(self, name: str, description: str) -> None:
+        super().__init__(name, description)
+        self.branches: list[SubcommandBuilder | SubcommandGroupBuilder] = []
+
+    def add_subcommand(self, subcommand: SubcommandBuilder) -> SlashCommandBuilder:
+        self.branches.append(subcommand)
+        return self
+
+    def add_subcommand_group(self, group: SubcommandGroupBuilder) -> SlashCommandBuilder:
+        self.branches.append(group)
+        return self
+
+    def to_dict(self) -> CommandSpec:
+        if self.branches and self.options:
+            raise BuilderError(f"{self.name} mixes subcommands with ordinary options")
+        options = [branch.to_dict() for branch in self.branches] if self.branches else copy.deepcopy(self.options)
+        spec: CommandSpec = {"name": self.name, "description": self.description}
+        if options:
+            spec["options"] = options
+        problem = command_problem(spec)
+        if problem is not None:
+            raise BuilderError(problem)
+        return spec
+
+
+Embed = EmbedBuilder
+Button = ButtonBuilder
+SelectMenu = SelectMenuBuilder
+EntitySelect = EntitySelectBuilder
+ActionRow = ActionRowBuilder
+TextInput = TextInputBuilder
+Modal = ModalBuilder

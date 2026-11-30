@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 
 
@@ -41,6 +44,8 @@ class Permissions:
     MANAGE_MESSAGES = 1 << 2
     CONNECT = 1 << 3
     SPEAK = 1 << 4
+    MUTE_MEMBERS = 1 << 5
+    MOVE_MEMBERS = 1 << 6
     MANAGE_CHANNELS = 1 << 7
     MANAGE_GUILD = 1 << 8
     KICK_MEMBERS = 1 << 9
@@ -48,8 +53,80 @@ class Permissions:
     ADMINISTRATOR = 1 << 11
     ATTACH_FILES = 1 << 12
     ADD_REACTIONS = 1 << 13
+    STREAM = 1 << 14
     MENTION_EVERYONE = 1 << 15
+    DEAFEN_MEMBERS = 1 << 16
+    MODERATE_MEMBERS = 1 << 17
+    VIEW_AUDIT_LOG = 1 << 18
+    PRIORITY_SPEAKER = 1 << 19
     MANAGE_WEBHOOKS = 1 << 20
+    MANAGE_NICKNAMES = 1 << 21
+
+
+TimeoutDuration = Literal[60, 600, 3600, 86400]
+TIMEOUT_DURATIONS: tuple[TimeoutDuration, ...] = (60, 600, 3600, 86400)
+
+
+def timeout_duration(seconds: int) -> TimeoutDuration | None:
+    for allowed in TIMEOUT_DURATIONS:
+        if allowed == seconds:
+            return allowed
+    return None
+
+
+ALL_PERMISSIONS = (1 << 22) - 1
+
+
+def has_permission(granted: int, wanted: int) -> bool:
+    if granted & Permissions.ADMINISTRATOR:
+        return True
+    return granted & wanted == wanted
+
+
+class RateLimits:
+    BOT_REST_REQUESTS = 20
+    BOT_REST_WINDOW = 10.0
+    GATEWAY_FRAMES_PER_MINUTE = 120
+    GATEWAY_SESSIONS_MAX = 2
+    IDENTIFY_BURST = 3
+    IDENTIFY_WINDOW = 30.0
+    INTERACTION_DEADLINE = 5.0
+    INTERACTION_TOKEN_TTL = 900.0
+    AUTOCOMPLETE_WAIT = 3.0
+    FOLLOWUPS_MAX = 10
+    MODAL_TTL = 600.0
+
+
+class ErrorCodes:
+    FORBIDDEN = 40003
+    NOT_FOUND = 40004
+    RATE_LIMITED = 40029
+    SLOWMODE = 40031
+    VOICE_CHANNEL_FULL = 40032
+    TIMED_OUT = 40035
+    APPLICATION_LIMIT = 40040
+    APPLICATION_OFFLINE = 40041
+    APP_ONLY = 40044
+    APP_CHANNEL_REFUSED = 40045
+    MEDIA_URL_REFUSED = 40046
+    COMMAND_LIMIT = 40047
+    BOT_PEER_REFUSED = 40048
+    INTERACTION_ANSWERED = 40049
+    BOT_VOICE_REFUSED = 40087
+    BOT_VOICE_CROWDED = 40088
+    FOLLOWUP_LIMIT = 40089
+    MODAL_INVALID = 40090
+
+
+TERMINAL_VOICE_CODES = frozenset(
+    {
+        ErrorCodes.BOT_VOICE_REFUSED,
+        ErrorCodes.BOT_VOICE_CROWDED,
+        ErrorCodes.VOICE_CHANNEL_FULL,
+        ErrorCodes.TIMED_OUT,
+        ErrorCodes.NOT_FOUND,
+    }
+)
 
 
 RCORD_EPOCH_MS = 1_767_225_600_000

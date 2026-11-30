@@ -164,7 +164,7 @@ class FakeSocket extends EventTarget {
 
   drop(code: number, reason = ""): void {
     this.readyState = 3;
-    this.dispatchEvent(new CloseEvent("close", { code, reason }));
+    this.dispatchEvent(Object.assign(new Event("close"), { code, reason }));
   }
 }
 

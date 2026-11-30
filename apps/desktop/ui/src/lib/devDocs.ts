@@ -98,6 +98,321 @@ bot.run()
 `;
 }
 
+export type SnippetTopic = "builders" | "modal" | "cogs" | "voice";
+
+export const SNIPPET_TOPICS: ReadonlyArray<{ id: SnippetTopic; title: string; hint: string; command: string }> = [
+  {
+    id: "builders",
+    title: "Builders : commande slash, embed, boutons et menu",
+    hint: "SlashCommandBuilder valide localement les noms, descriptions, choix et bornes comme le serveur ; EmbedBuilder, ButtonBuilder et SelectMenuBuilder refusent un champ trop long avant tout envoi.",
+    command: "/annonce",
+  },
+  {
+    id: "modal",
+    title: "Modales : formulaire popup et champs soumis",
+    hint: "showModal ouvre un formulaire de 1 à 5 champs ; la soumission revient par MODAL_SUBMIT, lue par field() ou requireField(), puis la réponse est différée et complétée.",
+    command: "/candidature",
+  },
+  {
+    id: "cogs",
+    title: "Cogs : découper un gros robot en modules",
+    hint: "Un cog regroupe commandes, boutons par préfixe de custom_id, menus, modales et événements ; syncCommands enregistre toutes les commandes de tous les cogs en un seul PUT.",
+    command: "/compteur",
+  },
+  {
+    id: "voice",
+    title: "Voix : jouer un fichier Ogg Opus dans un salon vocal",
+    hint: "joinVoice rend une connexion qui se reconnecte seule (coupure, déplacement par un modérateur, reprise du gateway) ; play cadence les paquets de 20 ms et refuse un paquet hors format.",
+    command: "/musique",
+  },
+];
+
+function header(language: DocLanguage, url: string, imports: string): string {
+  if (language === "ts") {
+    return `${imports}
+
+const bot = new RcordBot({
+  token: process.env.RCORD_BOT_TOKEN ?? "",
+  baseUrl: process.env.RCORD_URL ?? "${url}",
+  syncCommands: true,
+});
+`;
+  }
+  return `import os
+
+${imports}
+
+bot = RcordBot(os.environ["RCORD_BOT_TOKEN"], os.environ.get("RCORD_URL", "${url}"), sync_commands=True)
+`;
+}
+
+function buildersSnippet(language: DocLanguage, url: string): string {
+  if (language === "ts") {
+    return `${header(language, url, 'import { ActionRowBuilder, ButtonBuilder, Colors, EmbedBuilder, RcordBot, SelectMenuBuilder, SlashCommandBuilder } from "rcord-bot";')}
+bot.commands.command({
+  data: new SlashCommandBuilder()
+    .setName("annonce")
+    .setDescription("Publie une annonce")
+    .addStringOption((option) => option.setName("titre").setDescription("Titre").setRequired().setMaxLength(100))
+    .addStringOption((option) =>
+      option.setName("couleur").setDescription("Couleur").addChoices({ name: "Bleu", value: "bleu" }, { name: "Vert", value: "vert" }),
+    ),
+  run: async (interaction) => {
+    const embed = new EmbedBuilder()
+      .setTitle(interaction.requireString("titre"))
+      .setDescription("Inscrivez-vous avec les boutons ci-dessous.")
+      .setColor(interaction.getString("couleur") === "vert" ? Colors.Green : Colors.Blurple)
+      .addFields({ name: "Auteur", value: interaction.userName, inline: true })
+      .setTimestamp();
+    const buttons = new ActionRowBuilder(
+      ButtonBuilder.success("annonce:oui", "Je participe"),
+      ButtonBuilder.link("https://example.org/programme", "Programme"),
+    );
+    const menu = new ActionRowBuilder(
+      new SelectMenuBuilder("annonce:creneau").setPlaceholder("Créneau").addOptions({ label: "Matin", value: "matin" }, { label: "Soir", value: "soir" }),
+    );
+    await interaction.reply({ embeds: [embed], components: [buttons, menu] });
+  },
+});
+
+bot.commands.button("annonce:oui", (interaction) => interaction.replyEphemeral("Inscription notée !"));
+bot.commands.select("annonce:creneau", (interaction) => interaction.replyEphemeral(\`Créneau choisi : \${interaction.values[0]}\`));
+
+await bot.start();
+console.log("prêt : tapez /annonce");
+`;
+  }
+  return `${header(language, url, "from rcord_bot import ActionRowBuilder, ButtonBuilder, Colors, EmbedBuilder, Interaction, RcordBot, SelectMenuBuilder, SlashCommandBuilder")}
+
+@bot.slash(
+    SlashCommandBuilder("annonce", "Publie une annonce")
+    .add_string_option("titre", "Titre", required=True, max_length=100)
+    .add_string_option("couleur", "Couleur", choices=[("Bleu", "bleu"), ("Vert", "vert")])
+)
+async def annonce(interaction: Interaction) -> None:
+    embed = (
+        EmbedBuilder(interaction.require_string("titre"), "Inscrivez-vous avec les boutons ci-dessous.")
+        .set_color(Colors.GREEN if interaction.get_string("couleur") == "vert" else Colors.BLURPLE)
+        .add_field("Auteur", interaction.user_name, inline=True)
+        .set_timestamp()
+    )
+    buttons = ActionRowBuilder(ButtonBuilder.success("annonce:oui", "Je participe"), ButtonBuilder.link("https://example.org/programme", "Programme"))
+    menu = ActionRowBuilder(SelectMenuBuilder("annonce:creneau", placeholder="Créneau").add_option("Matin", "matin").add_option("Soir", "soir"))
+    await interaction.reply(embeds=[embed], components=[buttons, menu])
+
+
+@bot.button("annonce:oui")
+async def participe(interaction: Interaction) -> None:
+    await interaction.reply_ephemeral("Inscription notée !")
+
+
+@bot.select("annonce:creneau")
+async def creneau(interaction: Interaction) -> None:
+    await interaction.reply_ephemeral(f"Créneau choisi : {interaction.values[0]}")
+
+
+@bot.on_ready
+async def ready(payload: object) -> None:
+    print("prêt : tapez /annonce", flush=True)
+
+
+bot.run()
+`;
+}
+
+function modalSnippet(language: DocLanguage, url: string): string {
+  if (language === "ts") {
+    return `${header(language, url, 'import { EmbedBuilder, ModalBuilder, RcordBot, SlashCommandBuilder, TextInputBuilder } from "rcord-bot";')}
+bot.commands.command({
+  data: new SlashCommandBuilder().setName("candidature").setDescription("Ouvre le formulaire de candidature"),
+  run: (interaction) =>
+    interaction.showModal(
+      new ModalBuilder("candidature", "Candidature").addInputs(
+        TextInputBuilder.short("pseudo", "Pseudo").setLength(2, 32),
+        TextInputBuilder.paragraph("motivation", "Motivation").setLength(10, 500).setPlaceholder("Pourquoi nous rejoindre ?"),
+      ),
+    ),
+});
+
+bot.commands.modal("candidature", async (interaction) => {
+  await interaction.defer({ ephemeral: true });
+  const embed = new EmbedBuilder()
+    .setTitle(\`Candidature de \${interaction.requireField("pseudo")}\`)
+    .setDescription(interaction.requireField("motivation"));
+  await interaction.editReply({ content: "Merci, votre candidature est enregistrée.", embeds: [embed] });
+});
+
+await bot.start();
+console.log("prêt : tapez /candidature");
+`;
+  }
+  return `${header(language, url, "from rcord_bot import EmbedBuilder, Interaction, ModalBuilder, RcordBot, SlashCommandBuilder, TextInputBuilder")}
+
+@bot.slash(SlashCommandBuilder("candidature", "Ouvre le formulaire de candidature"))
+async def candidature(interaction: Interaction) -> None:
+    await interaction.show_modal(
+        ModalBuilder(
+            "candidature",
+            "Candidature",
+            TextInputBuilder("pseudo", "Pseudo", min_length=2, max_length=32),
+            TextInputBuilder("motivation", "Motivation", paragraph=True, min_length=10, max_length=500, placeholder="Pourquoi nous rejoindre ?"),
+        )
+    )
+
+
+@bot.modal("candidature")
+async def recue(interaction: Interaction) -> None:
+    await interaction.defer(ephemeral=True)
+    embed = EmbedBuilder(f"Candidature de {interaction.require_field('pseudo')}", interaction.require_field("motivation"))
+    await interaction.edit_reply("Merci, votre candidature est enregistrée.", embeds=[embed])
+
+
+@bot.on_ready
+async def ready(payload: object) -> None:
+    print("prêt : tapez /candidature", flush=True)
+
+
+bot.run()
+`;
+}
+
+function cogsSnippet(language: DocLanguage, url: string): string {
+  if (language === "ts") {
+    return `${header(language, url, 'import { ActionRowBuilder, ButtonBuilder, RcordBot, SlashCommandBuilder } from "rcord-bot";\nimport type { Cog, Interaction } from "rcord-bot";')}
+class CounterCog implements Cog<RcordBot> {
+  readonly name = "compteur";
+  #count = 0;
+
+  readonly commands = [
+    {
+      data: new SlashCommandBuilder().setName("compteur").setDescription("Affiche un compteur partagé"),
+      run: (interaction: Interaction) => interaction.reply(this.view()),
+      cooldownMs: 5_000,
+    },
+  ];
+
+  readonly buttons = [
+    {
+      prefix: "compteur:plus",
+      run: (interaction: Interaction) => {
+        this.#count += 1;
+        return interaction.update(this.view());
+      },
+    },
+  ];
+
+  view(): { content: string; components: ActionRowBuilder[] } {
+    return { content: \`Compteur : \${this.#count}\`, components: [new ActionRowBuilder(ButtonBuilder.primary("compteur:plus", "+1"))] };
+  }
+}
+
+await bot.addCog(new CounterCog());
+await bot.start();
+console.log("prêt : tapez /compteur");
+`;
+  }
+  return `${header(language, url, "from rcord_bot import ActionRowBuilder, ButtonBuilder, Cog, Interaction, RcordBot, SlashCommandBuilder, button, slash")}
+
+class CounterCog(Cog):
+    name = "compteur"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.count = 0
+
+    def row(self) -> ActionRowBuilder:
+        return ActionRowBuilder(ButtonBuilder.primary("compteur:plus", "+1"))
+
+    @slash(SlashCommandBuilder("compteur", "Affiche un compteur partagé"), cooldown=5.0)
+    async def show(self, interaction: Interaction) -> None:
+        await interaction.reply(f"Compteur : {self.count}", components=[self.row()])
+
+    @button("compteur:plus")
+    async def plus(self, interaction: Interaction) -> None:
+        self.count += 1
+        await interaction.update(f"Compteur : {self.count}", components=[self.row()])
+
+
+@bot.on_ready
+async def ready(payload: object) -> None:
+    print("prêt : tapez /compteur", flush=True)
+
+
+async def main() -> None:
+    await bot.add_cog(CounterCog())
+    await bot.start()
+
+
+asyncio.run(main())
+`.replace("import os\n", "import asyncio\nimport os\n");
+}
+
+function voiceSnippet(language: DocLanguage, url: string): string {
+  if (language === "ts") {
+    return `${header(language, url, 'import { createReadStream } from "node:fs";\nimport { RcordBot, SlashCommandBuilder, oggOpusPackets } from "rcord-bot";')}
+bot.commands.command({
+  data: new SlashCommandBuilder()
+    .setName("musique")
+    .setDescription("Joue musique.opus dans un salon vocal")
+    .addChannelOption((option) => option.setName("salon").setDescription("Salon vocal").setRequired()),
+  run: async (interaction) => {
+    await interaction.reply("Lecture en cours…");
+    const connection = await bot.joinVoice(interaction.guildId, interaction.getChannelId("salon") ?? "");
+    connection.on("disconnect", (info) => console.log(\`voix fermée : \${info.reason}\`));
+    const result = await connection.play(oggOpusPackets(createReadStream("musique.opus")));
+    await interaction.followUp(\`\${result.sent} trames envoyées.\`);
+    connection.disconnect();
+  },
+});
+
+await bot.start();
+console.log("prêt : tapez /musique");
+`;
+  }
+  return `${header(language, url, "from rcord_bot import Interaction, RcordBot, SlashCommandBuilder, ogg_opus_packets")}
+
+@bot.slash(SlashCommandBuilder("musique", "Joue musique.opus dans un salon vocal").add_channel_option("salon", "Salon vocal", required=True))
+async def musique(interaction: Interaction) -> None:
+    await interaction.reply("Lecture en cours…")
+    connection = await bot.join_voice(interaction.guild_id, interaction.get_channel_id("salon") or "")
+    connection.on("disconnect", lambda info: print(f"voix fermée : {info.reason}", flush=True))
+    result = await connection.play(ogg_opus_packets("musique.opus"))
+    await interaction.follow_up(f"{result.sent} trames envoyées.")
+    await connection.disconnect()
+
+
+@bot.on_ready
+async def ready(payload: object) -> None:
+    print("prêt : tapez /musique", flush=True)
+
+
+bot.run()
+`;
+}
+
+export function snippet(topic: SnippetTopic, language: DocLanguage, origin: string): string {
+  const url = instanceOrigin(origin);
+  switch (topic) {
+    case "builders":
+      return buildersSnippet(language, url);
+    case "modal":
+      return modalSnippet(language, url);
+    case "cogs":
+      return cogsSnippet(language, url);
+    case "voice":
+      return voiceSnippet(language, url);
+  }
+}
+
+export const SDK_FEATURES: readonly DocRow[] = [
+  { name: "Débit REST", detail: "20 requêtes par 10 secondes et par robot, tenues d'avance par une fenêtre glissante ; un 429 met toutes les requêtes en pause le temps annoncé (retry_after ou Retry-After), puis réessaie. Une réponse d'interaction passe en priorité." },
+  { name: "Erreurs", detail: "RcordApiError (statut, code rcord, retryAfter), RcordNetworkError (coupure ou délai dépassé, 15 s par défaut) ; lectures, PUT, PATCH et DELETE réessayés sur 502, 503, 504 et coupure, jamais un POST." },
+  { name: "Gateway", detail: "Battement au rythme de Hello, connexion zombie détectée, Resume après coupure, attente exponentielle de 0,5 à 60 s avec gigue, retry_after de 4013 respecté, arrêt net sur 4014 ou jeton refusé ; latence du battement exposée." },
+  { name: "Cache", detail: "Guildes, salons, rôles et membres en LRU bornés, tenus par les événements du gateway, vidés à chaque READY, relus en REST s'ils manquent ; désactivable (cache: false)." },
+  { name: "Cogs et routeur", detail: "Commandes slash et sous-commandes, autocomplétion, boutons et menus par préfixe de custom_id (le plus long gagne), modales, événements, délais par membre et message d'erreur éphémère automatique." },
+  { name: "Voix", detail: "Paquets Opus de 20 ms cadencés à 50 par seconde ; démultiplexeur Ogg Opus intégré, pont ffmpeg facultatif (fichier ou PCM) ; reconnexion après coupure, suivi d'un déplacement, arrêt sur refus définitif (40087, 40088, 40032, 40035)." },
+];
+
 export const REST_ROUTES: readonly DocRoute[] = [
   { method: "GET", path: "/users/me", who: "Robot", summary: "Le compte du robot." },
   { method: "GET", path: "/guilds", who: "Robot", summary: "Les serveurs où le robot est installé." },
@@ -118,6 +433,15 @@ export const REST_ROUTES: readonly DocRoute[] = [
   { method: "PUT · DELETE", path: "/channels/{id}/messages/{message_id}/reactions/{emoji}", who: "Robot", summary: "Réactions ; épingles par /channels/{id}/pins/{message_id}." },
   { method: "GET · POST · DELETE", path: "/guilds/{id}/webhooks · /webhooks/{id}", who: "Robot", summary: "Webhooks du serveur (MANAGE_WEBHOOKS)." },
   { method: "POST", path: "/channels/{id}/messages/bulk-delete", who: "Robot", summary: "Purge de 2 à 100 messages (MANAGE_MESSAGES)." },
+  { method: "POST · PATCH · DELETE", path: "/guilds/{id}/roles[/{role_id}]", who: "Robot", summary: "Créer, modifier ou supprimer un rôle placé sous le sien ; GET /guilds/{id}/member-roles donne les rôles de chaque membre." },
+  { method: "PATCH", path: "/guilds/{id}/members/{user_id} · …/nick", who: "Robot", summary: "Fin d'exclusion temporaire (communication_disabled_until) ou pseudo d'un membre." },
+  { method: "GET", path: "/guilds/{id}/bans · /guilds/{id}/timeouts", who: "Robot", summary: "Bannissements (BAN_MEMBERS) et exclusions en cours." },
+  { method: "PATCH", path: "/guilds/{id}/voice-states/{user_id}", who: "Robot", summary: "Rendre muet, sourd, déplacer ou déconnecter un membre en vocal (jamais le robot lui-même)." },
+  { method: "GET", path: "/guilds/{id}/audit-logs", who: "Robot", summary: "Journal d'audit filtrable (action_type, actor_id, target_id, before, limit) ; VIEW_AUDIT_LOG." },
+  { method: "GET · POST · DELETE", path: "/guilds/{id}/invites[/{code}]", who: "Robot", summary: "Invitations du serveur (max_uses, ttl_secs)." },
+  { method: "GET", path: "/channels/{id}/permissions · /channels/{id}/overwrites · /guilds/{id}/overwrites", who: "Robot", summary: "Permissions effectives du robot et réglages des salons ; POST /channels/{id}/sync-permissions réaligne sur la catégorie." },
+  { method: "GET · PATCH", path: "/channels/{id}/threads · /threads/{id}", who: "Robot", summary: "Lister, lire, renommer ou archiver un fil." },
+  { method: "GET · DELETE", path: "/channels/{id}/messages/{message_id}/reactions", who: "Robot", summary: "Qui a réagi, par emoji ; tout effacer (MANAGE_MESSAGES). GET /channels/{id}/pins liste les épingles." },
   { method: "GET · PUT", path: "/applications/{id}/commands[?guild_id=]", who: "Robot", summary: "Commandes slash globales ou d'un serveur (50 au plus)." },
   { method: "POST", path: "/interactions/{id}/{token}/callback", who: "Aucune", summary: "Réponse à une interaction dans les 5 secondes, une seule fois." },
   { method: "PATCH · DELETE", path: "/interactions/{id}/{token}/messages/@original", who: "Aucune", summary: "Compléter ou supprimer la réponse (« réfléchit… » compris), pendant 15 minutes." },

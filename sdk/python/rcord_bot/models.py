@@ -1,0 +1,483 @@
+from __future__ import annotations
+
+from typing import Any, Literal, NotRequired, TypedDict
+
+Snowflake = str
+JsonObject = dict[str, Any]
+
+ChannelKind = Literal["text", "voice", "category", "forum", "stage"]
+ButtonStyle = Literal["primary", "secondary", "success", "danger", "link"]
+EntitySelectType = Literal["user_select", "role_select", "channel_select"]
+TextInputStyle = Literal["short", "paragraph"]
+OverwriteTarget = Literal["role", "member"]
+VoiceMode = Literal["sfu", "p2p"]
+CommandOptionType = Literal[
+    "string",
+    "integer",
+    "boolean",
+    "user",
+    "channel",
+    "role",
+    "number",
+    "mentionable",
+    "subcommand",
+    "subcommand_group",
+]
+InteractionKind = Literal["command", "component", "modal_submit", "autocomplete"]
+
+
+class User(TypedDict):
+    id: Snowflake
+    username: str
+    display_name: NotRequired[str | None]
+    avatar_url: NotRequired[str | None]
+    banner_url: NotRequired[str | None]
+    bio: NotRequired[str | None]
+    custom_status: NotRequired[str | None]
+    bot: NotRequired[bool]
+    system: NotRequired[bool]
+
+
+class Guild(TypedDict):
+    id: Snowflake
+    name: str
+    owner_id: Snowflake
+    icon_url: NotRequired[str | None]
+    banner_url: NotRequired[str | None]
+
+
+class Channel(TypedDict):
+    id: Snowflake
+    guild_id: Snowflake
+    name: str
+    kind: ChannelKind
+    parent_id: Snowflake | None
+    position: int
+    topic: NotRequired[str]
+    slowmode_secs: NotRequired[int]
+    user_limit: NotRequired[int]
+    voice_status: NotRequired[str]
+    is_temp_voice_generator: NotRequired[bool]
+    is_announcement: NotRequired[bool]
+
+
+class Role(TypedDict):
+    id: Snowflake
+    guild_id: Snowflake
+    name: str
+    permissions: int
+    position: int
+    color: NotRequired[int]
+    hoist: NotRequired[bool]
+    mentionable: NotRequired[bool]
+
+
+class EmbedField(TypedDict):
+    name: str
+    value: str
+    inline: NotRequired[bool]
+
+
+class EmbedFooter(TypedDict):
+    text: str
+    icon_url: NotRequired[str]
+
+
+class EmbedAuthor(TypedDict):
+    name: str
+    url: NotRequired[str]
+    icon_url: NotRequired[str]
+
+
+class EmbedMedia(TypedDict):
+    url: str
+
+
+class RichEmbed(TypedDict, total=False):
+    title: str
+    description: str
+    url: str
+    color: int
+    fields: list[EmbedField]
+    footer: EmbedFooter
+    thumbnail: EmbedMedia
+    image: EmbedMedia
+    author: EmbedAuthor
+    timestamp: int
+
+
+class SelectOption(TypedDict):
+    label: str
+    value: str
+    description: NotRequired[str]
+    default: NotRequired[bool]
+
+
+class TextInputSpec(TypedDict):
+    custom_id: str
+    label: str
+    style: NotRequired[TextInputStyle]
+    placeholder: NotRequired[str]
+    value: NotRequired[str]
+    required: NotRequired[bool]
+    min_length: NotRequired[int]
+    max_length: NotRequired[int]
+
+
+class ModalSpec(TypedDict):
+    custom_id: str
+    title: str
+    components: list[TextInputSpec]
+
+
+class ModalValue(TypedDict):
+    custom_id: str
+    value: str
+
+
+class ActionRow(TypedDict):
+    components: list[JsonObject]
+
+
+class MessageInteraction(TypedDict):
+    id: Snowflake
+    name: str
+    user_id: Snowflake
+    deferred: NotRequired[bool]
+
+
+class AppMessage(TypedDict, total=False):
+    application_id: Snowflake
+    webhook_id: Snowflake
+    automation_id: Snowflake
+    author_name: str
+    author_avatar_url: str
+    embeds: list[RichEmbed]
+    components: list[ActionRow]
+    interaction: MessageInteraction
+    ephemeral: bool
+
+
+class ReactionSummary(TypedDict):
+    emoji: str
+    count: int
+    me: NotRequired[bool]
+
+
+class ReactionUsers(TypedDict):
+    emoji: str
+    count: int
+    users: list[User]
+
+
+class Message(TypedDict):
+    id: Snowflake
+    channel_id: Snowflake
+    author_id: Snowflake
+    content: str
+    guild_id: NotRequired[Snowflake]
+    edited: NotRequired[bool]
+    reply_to: NotRequired[Snowflake | None]
+    pinned: NotRequired[bool]
+    reactions: NotRequired[list[ReactionSummary]]
+    mentions: NotRequired[list[User]]
+    mention_roles: NotRequired[list[Snowflake]]
+    mention_everyone: NotRequired[bool]
+    thread_id: NotRequired[Snowflake]
+    silent: NotRequired[bool]
+    author_bot: NotRequired[bool]
+    app: NotRequired[AppMessage]
+
+
+class CommandChoice(TypedDict):
+    name: str
+    value: str | int | float
+
+
+class CommandOption(TypedDict):
+    name: str
+    description: str
+    type: CommandOptionType
+    required: NotRequired[bool]
+    choices: NotRequired[list[CommandChoice]]
+    options: NotRequired[list[CommandOption]]
+    min_value: NotRequired[int | float]
+    max_value: NotRequired[int | float]
+    min_length: NotRequired[int]
+    max_length: NotRequired[int]
+    autocomplete: NotRequired[bool]
+
+
+class CommandSpec(TypedDict):
+    name: str
+    description: str
+    options: NotRequired[list[CommandOption]]
+
+
+class ApplicationCommand(TypedDict):
+    id: Snowflake
+    application_id: Snowflake
+    name: str
+    description: str
+    options: NotRequired[list[CommandOption]]
+    guild_id: NotRequired[Snowflake | None]
+
+
+class ResolvedOption(TypedDict):
+    name: str
+    type: CommandOptionType
+    value: str | int | float | bool | None
+    options: NotRequired[list[ResolvedOption]]
+    focused: NotRequired[bool]
+
+
+class GuildMemberDetail(TypedDict):
+    user: User
+    role_ids: list[Snowflake]
+    nick: NotRequired[str]
+    timed_out_until: NotRequired[int]
+
+
+class GuildMemberProfile(TypedDict):
+    guild_id: Snowflake
+    user_id: Snowflake
+    nick: NotRequired[str | None]
+    avatar_url: NotRequired[str | None]
+    bio: NotRequired[str | None]
+    accent_color: NotRequired[int | None]
+
+
+class MemberUpdate(TypedDict):
+    guild_id: Snowflake
+    user_id: Snowflake
+    role_ids: list[Snowflake]
+    communication_disabled_until: NotRequired[int]
+
+
+class MemberRoles(TypedDict):
+    user_id: Snowflake
+    role_ids: list[Snowflake]
+
+
+class MemberTimeout(TypedDict):
+    user_id: Snowflake
+    communication_disabled_until: int
+
+
+class GuildBan(TypedDict):
+    guild_id: Snowflake
+    user: User
+    moderator_id: Snowflake | None
+    reason: str | None
+    created_at: int
+
+
+class ChannelOverwrite(TypedDict):
+    channel_id: Snowflake
+    target_id: Snowflake
+    target_kind: OverwriteTarget
+    allow: int
+    deny: int
+
+
+class ChannelPermissions(TypedDict):
+    channel_id: Snowflake
+    permissions: int
+
+
+class Thread(TypedDict):
+    id: Snowflake
+    guild_id: Snowflake
+    parent_channel_id: Snowflake
+    creator_id: Snowflake
+    name: str
+    created_at: int
+    starter_message_id: NotRequired[Snowflake | None]
+    archived: NotRequired[bool]
+    message_count: NotRequired[int]
+    last_message_id: NotRequired[Snowflake | None]
+
+
+class Webhook(TypedDict):
+    id: Snowflake
+    guild_id: Snowflake
+    channel_id: Snowflake
+    name: str
+    created_at: int
+    avatar_url: NotRequired[str | None]
+    created_by: NotRequired[Snowflake | None]
+    token: NotRequired[str]
+    url: NotRequired[str]
+
+
+class Invite(TypedDict):
+    code: str
+    guild_id: Snowflake
+
+
+class InviteInfo(TypedDict):
+    code: str
+    guild_id: Snowflake
+    inviter_id: Snowflake
+    max_uses: int | None
+    uses: int
+    expires_at: int | None
+    created_at: int
+
+
+class AuditLogEntry(TypedDict):
+    id: Snowflake
+    guild_id: Snowflake
+    actor_id: Snowflake | None
+    target_id: Snowflake | None
+    action_type: str
+    changes: Any
+    reason: str | None
+    created_at: int
+
+
+class AuditLogPage(TypedDict):
+    entries: list[AuditLogEntry]
+    users: list[User]
+
+
+class BulkDeleteResult(TypedDict):
+    ids: list[Snowflake]
+    channel_id: Snowflake
+    guild_id: Snowflake
+
+
+class VoiceState(TypedDict):
+    guild_id: Snowflake | None
+    channel_id: Snowflake | None
+    user_id: Snowflake
+    dm_id: NotRequired[Snowflake]
+    self_mute: NotRequired[bool]
+    self_deaf: NotRequired[bool]
+    server_mute: NotRequired[bool]
+    server_deaf: NotRequired[bool]
+    bot: NotRequired[bool]
+
+
+class VoiceServerUpdate(TypedDict):
+    guild_id: Snowflake
+    channel_id: Snowflake
+    endpoint: str
+    ticket: str
+    expires_in_secs: int
+    mode: VoiceMode
+    frame_ms: int
+    packet_max_bytes: int
+    frames_per_second: int
+
+
+class VoiceStateRefused(TypedDict):
+    code: int
+    message: str
+    guild_id: NotRequired[Snowflake | None]
+    channel_id: NotRequired[Snowflake | None]
+
+
+class ApplicationInfo(TypedDict):
+    id: Snowflake
+    intents: int
+
+
+class ReadyPayload(TypedDict):
+    session_id: str
+    user: User
+    guilds: list[Guild]
+    resume_gateway_url: NotRequired[str]
+    channels: NotRequired[list[Channel]]
+    voice_states: NotRequired[list[VoiceState]]
+    application: NotRequired[ApplicationInfo]
+
+
+class GuildCreatePayload(TypedDict):
+    guild: Guild
+    channels: NotRequired[list[Channel]]
+    voice_states: NotRequired[list[VoiceState]]
+
+
+class MemberAddPayload(TypedDict):
+    guild_id: Snowflake
+    user: User
+    status: NotRequired[str]
+
+
+class MemberRemovePayload(TypedDict):
+    guild_id: Snowflake
+    user_id: Snowflake
+
+
+class ChannelDeletePayload(TypedDict):
+    id: Snowflake
+    guild_id: Snowflake
+
+
+class RoleDeletePayload(TypedDict):
+    guild_id: Snowflake
+    role_id: Snowflake
+
+
+class CreateMessage(TypedDict, total=False):
+    content: str
+    embeds: list[JsonObject]
+    components: list[JsonObject]
+    reply_to: Snowflake
+    silent: bool
+    ttl_secs: int
+    mention_replied_user: bool
+
+
+class EditMessage(TypedDict, total=False):
+    content: str
+    embeds: list[JsonObject]
+    components: list[JsonObject]
+    suppress_embeds: bool
+
+
+class WebhookMessage(TypedDict, total=False):
+    content: str
+    username: str
+    avatar_url: str
+    embeds: list[JsonObject]
+
+
+PresenceStatus = Literal["online", "idle", "dnd", "offline"]
+ActivityKind = Literal["playing", "listening", "watching", "streaming", "custom"]
+
+
+class Activity(TypedDict):
+    kind: ActivityKind
+    name: str
+    details: NotRequired[str]
+    state: NotRequired[str]
+    started_at: NotRequired[int]
+    ends_at: NotRequired[int]
+    app_icon_hint: NotRequired[str]
+
+
+class CustomStatus(TypedDict, total=False):
+    text: str
+    emoji: str
+    expires_at: int
+
+
+class PresenceUpdate(TypedDict, total=False):
+    status: PresenceStatus
+    custom_status: CustomStatus | None
+    activities: list[Activity]
+    activities_in_guilds: bool
+
+
+class InteractionPayload(TypedDict):
+    id: Snowflake
+    token: str
+    application_id: Snowflake
+    guild_id: Snowflake
+    channel_id: Snowflake
+    user: User
+    data: JsonObject
+    message: NotRequired[Message]
+    app_permissions: NotRequired[int]

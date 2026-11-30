@@ -84,7 +84,7 @@ class WebSocket:
         self.closed: WebSocketClosed | None = None
 
     @classmethod
-    async def connect(cls, url: str, *, timeout: float = 10.0, max_size: int = DEFAULT_MAX_SIZE, user_agent: str = "rcord-bot-python/0.1") -> "WebSocket":
+    async def connect(cls, url: str, *, timeout: float = 10.0, max_size: int = DEFAULT_MAX_SIZE, user_agent: str = "rcord-bot-python/0.2") -> "WebSocket":
         parts = urlsplit(url)
         if parts.scheme not in ("ws", "wss") or not parts.hostname:
             raise ValueError(f"a gateway address starts with ws:// or wss://, got {url}")
@@ -116,7 +116,7 @@ class WebSocket:
             raise ConnectionError("the gateway closed during the handshake") from error
         lines = head.decode("latin-1").split("\r\n")
         status = lines[0].split(" ", 2)
-        headers = {}
+        headers: dict[str, str] = {}
         for line in lines[1:]:
             if ":" in line:
                 name, value = line.split(":", 1)
@@ -146,7 +146,12 @@ class WebSocket:
         await self._write(OP_TEXT, text.encode("utf-8"))
 
     async def recv(self) -> str:
+        message = await self.receive()
+        return message if isinstance(message, str) else message.decode("utf-8", errors="replace")
+
+    async def receive(self) -> str | bytes:
         fragments: list[bytes] = []
+        kind = OP_TEXT
         while True:
             try:
                 fin, opcode, payload = await read_frame(self._reader, self._max_size)
@@ -170,11 +175,14 @@ class WebSocket:
                         pass
                 self._writer.close()
                 raise self.closed
+            if opcode in (OP_TEXT, OP_BINARY):
+                kind = opcode
             fragments.append(payload)
             if sum(len(fragment) for fragment in fragments) > self._max_size:
                 raise WebSocketClosed(1009, "message too large")
             if fin:
-                return b"".join(fragments).decode("utf-8")
+                joined = b"".join(fragments)
+                return joined if kind == OP_BINARY else joined.decode("utf-8")
 
     async def close(self, code: int = 1000, reason: str = "") -> None:
         if not self._close_sent and self.closed is None:

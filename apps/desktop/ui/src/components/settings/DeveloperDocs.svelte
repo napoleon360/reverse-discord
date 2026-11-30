@@ -8,12 +8,15 @@
     GATEWAY_OPCODES,
     QUICKSTART_STEPS,
     REST_ROUTES,
+    SDK_FEATURES,
+    SNIPPET_TOPICS,
     VOICE_STEPS,
     TOKEN_PLACEHOLDER,
     installCommand,
     instanceOrigin,
     quickstart,
     runCommand,
+    snippet as topicSnippet,
   } from "../../lib/devDocs";
   import type { DocLanguage } from "../../lib/devDocs";
   import CodeBlock from "../CodeBlock.svelte";
@@ -80,6 +83,30 @@
       bouton et la mise à jour du message au clic. Les SDK gèrent seuls le battement, la reprise de session et la reconnexion
       exponentielle.
     </p>
+  </section>
+
+  <section class="block" data-testid="docs-sdk">
+    <h3>Aller plus loin avec le SDK</h3>
+    <p class="ui-hint">
+      Chaque extrait est un robot complet en {language === "ts" ? "TypeScript" : "Python"}, prêt à lancer comme le démarrage rapide. Le
+      robot communautaire du dépôt (sdk/ts/examples/community-bot.ts, sdk/python/examples/community_bot.py) assemble tout : accueil,
+      modération, tickets, candidatures, menu de rôles et radio.
+    </p>
+    {#each SNIPPET_TOPICS as topic (topic.id)}
+      <div class="topic" data-testid={`docs-topic-${topic.id}`}>
+        <h4>{topic.title}</h4>
+        <p class="ui-hint">{topic.hint} Essai : <code>{topic.command}</code>.</p>
+        <CodeBlock language={chosen?.code ?? "ts"} text={topicSnippet(topic.id, language, base)} />
+      </div>
+    {/each}
+    <table data-testid="docs-sdk-features">
+      <thead><tr><th>Domaine</th><th>Ce que le SDK fait pour vous</th></tr></thead>
+      <tbody>
+        {#each SDK_FEATURES as row (row.name)}
+          <tr><td>{row.name}</td><td>{row.detail}</td></tr>
+        {/each}
+      </tbody>
+    </table>
   </section>
 
   <section class="block">
@@ -193,6 +220,17 @@
     margin: 0;
     color: var(--rcord-text-strong);
     font-size: var(--rcord-font-size-md, 1rem);
+  }
+  h4 {
+    margin: 0;
+    color: var(--rcord-text-strong);
+    font-size: var(--rcord-font-size-sm, 0.875rem);
+  }
+  .topic {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
   }
   .steps {
     display: flex;

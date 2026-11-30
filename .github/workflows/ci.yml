@@ -31,6 +31,34 @@ jobs:
       - if: always()
         run: df -h /
 
+  sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: TypeScript SDK (strict types, build, unit tests)
+        working-directory: sdk/ts
+        run: |
+          npm ci
+          npm run check
+          npx tsc -p tsconfig.build.json --noEmit
+          npm test
+      - name: Python SDK (unit tests, pyright strict)
+        working-directory: sdk/python
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python -B -m unittest discover -s tests -v
+          npx --yes pyright@1.1.408
+      - name: Developer docs snippets
+        working-directory: apps/desktop/ui
+        run: node --test tests/j32.test.ts tests/j46.test.ts
+
   deny:
     runs-on: ubuntu-latest
     strategy:

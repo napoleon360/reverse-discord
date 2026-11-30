@@ -1,56 +1,209 @@
+from __future__ import annotations
+
 import asyncio
+import http.client
 import json
 import re
+import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
-from typing import Any
+from collections import deque
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any, cast
 from urllib.parse import urlencode
 
-from .constants import API_PREFIX, normalize_base_url
-from .errors import RcordApiError
+from .constants import API_PREFIX, ErrorCodes, RateLimits, normalize_base_url
+from .errors import RcordApiError, RcordNetworkError
 
 RETRY_FLOOR = 0.5
 RETRY_CEILING = 30.0
+IDEMPOTENT = frozenset({"GET", "PUT", "PATCH", "DELETE", "HEAD"})
+TRANSIENT = frozenset({502, 503, 504})
 
-
-def retry_delay(attempt: int, body: Any, header: str | None) -> float:
-    from_body = body.get("retry_after") if isinstance(body, dict) else None
-    from_header = float(header) if header is not None and re.fullmatch(r"\d+(\.\d+)?", header.strip()) else None
-    chosen = from_body if isinstance(from_body, (int, float)) else from_header
-    if chosen is None:
-        chosen = RETRY_FLOOR * 2**attempt
-    return min(RETRY_CEILING, max(RETRY_FLOOR, float(chosen)))
-
-
+QueryValue = str | int | float | bool | None
 Transport = Callable[[str, str, bytes | None, dict[str, str], float], tuple[int, dict[str, str], str]]
+
+
+def _seconds(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)) and value >= 0:
+        return float(value)
+    if isinstance(value, str) and re.fullmatch(r"\d+(\.\d+)?", value.strip()):
+        return float(value.strip())
+    return None
+
+
+def announced_wait(body: object, header: str | None) -> float | None:
+    from_body = _seconds(cast("dict[str, object]", body).get("retry_after")) if isinstance(body, dict) else None
+    return from_body if from_body is not None else _seconds(header)
+
+
+def retry_delay(attempt: int, body: object, header: str | None) -> float:
+    announced = announced_wait(body, header)
+    chosen = announced if announced is not None else RETRY_FLOOR * 2**attempt
+    return min(RETRY_CEILING, max(RETRY_FLOOR, chosen))
+
+
+@dataclass(frozen=True)
+class RateLimit:
+    requests: int = RateLimits.BOT_REST_REQUESTS
+    window: float = RateLimits.BOT_REST_WINDOW
+    margin: float = 0.25
+    reserved: int | None = None
+
+
+@dataclass(frozen=True)
+class RateLimitEvent:
+    method: str
+    path: str
+    wait: float
+    global_pause: bool
+    code: int | None
+
+
+class SlidingWindow:
+    def __init__(self, limit: int, window: float) -> None:
+        if limit < 1 or window <= 0:
+            raise ValueError("a rate limit needs at least one request per positive window")
+        self.limit = limit
+        self.window = window
+        self._stamps: deque[float] = deque()
+
+    def _prune(self, now: float) -> None:
+        while self._stamps and self._stamps[0] <= now - self.window:
+            self._stamps.popleft()
+
+    def delay_for(self, now: float, limit: int | None = None) -> float:
+        self._prune(now)
+        allowed = max(1, min(self.limit if limit is None else limit, self.limit))
+        if len(self._stamps) < allowed:
+            return 0.0
+        oldest = self._stamps[len(self._stamps) - allowed]
+        return max(0.0, oldest + self.window - now)
+
+    def record(self, now: float) -> None:
+        self._prune(now)
+        self._stamps.append(now)
+
+    @property
+    def used(self) -> int:
+        return len(self._stamps)
 
 
 def _urllib_transport(method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float) -> tuple[int, dict[str, str], str]:
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.status, {key.lower(): value for key, value in response.headers.items()}, response.read().decode("utf-8")
+            status: int = response.status
+            received = {key.lower(): value for key, value in response.headers.items()}
+            return status, received, response.read().decode("utf-8")
     except urllib.error.HTTPError as error:
-        return error.code, {key.lower(): value for key, value in error.headers.items()}, error.read().decode("utf-8")
+        refused = {key.lower(): value for key, value in error.headers.items()}
+        return error.code, refused, error.read().decode("utf-8")
+
+
+def _timed_out(error: BaseException) -> bool:
+    if isinstance(error, TimeoutError):
+        return True
+    if isinstance(error, urllib.error.URLError):
+        reason: object = error.reason
+        return isinstance(reason, TimeoutError)
+    return False
+
+
+def _detail(parsed: object) -> tuple[int | None, str | None]:
+    if not isinstance(parsed, dict):
+        return None, None
+    mapping = cast("dict[str, object]", parsed)
+    code = mapping.get("code")
+    message = mapping.get("message")
+    return (code if isinstance(code, int) else None), (message if isinstance(message, str) else None)
 
 
 class RestClient:
-    def __init__(self, base_url: str, token: str, *, max_retries: int = 3, timeout: float = 15.0, transport: Transport | None = None, user_agent: str = "rcord-bot-python/0.1"):
+    def __init__(
+        self,
+        base_url: str,
+        token: str,
+        *,
+        max_retries: int = 3,
+        timeout: float = 15.0,
+        transport: Transport | None = None,
+        user_agent: str = "rcord-bot-python/0.2",
+        rate_limit: RateLimit | bool = True,
+        max_retry_wait: float = 60.0,
+        on_rate_limit: Callable[[RateLimitEvent], None] | None = None,
+    ) -> None:
         self.base_url = normalize_base_url(base_url)
         self.api_base = f"{self.base_url}{API_PREFIX}"
         self._token = token.strip()
         self._max_retries = max_retries
         self._timeout = timeout
-        self._transport = transport or _urllib_transport
+        self._transport: Transport = transport or _urllib_transport
         self._user_agent = user_agent
+        self._max_retry_wait = max_retry_wait
+        self._on_rate_limit = on_rate_limit
+        limit = RateLimit() if rate_limit is True else rate_limit
+        self._window: SlidingWindow | None = None if limit is False else SlidingWindow(limit.requests, limit.window + limit.margin)
+        wanted = 0 if limit is False else (limit.requests // 5 if limit.reserved is None else limit.reserved)
+        self._reserved = 0 if limit is False else max(0, min(wanted, limit.requests - 1))
+        self._blocked_until = 0.0
+        self._lock: asyncio.Lock | None = None
 
-    def url(self, path: str, query: dict[str, str | None] | None = None) -> str:
+    @property
+    def blocked_for(self) -> float:
+        return max(0.0, self._blocked_until - time.monotonic())
+
+    @property
+    def used(self) -> int:
+        return 0 if self._window is None else self._window.used
+
+    def url(self, path: str, query: Mapping[str, QueryValue] | None = None) -> str:
         target = f"{self.api_base}{path if path.startswith('/') else '/' + path}"
-        kept = {key: value for key, value in (query or {}).items() if value is not None}
+        kept: dict[str, str] = {}
+        for key, value in (query or {}).items():
+            if value is None:
+                continue
+            kept[key] = ("true" if value else "false") if isinstance(value, bool) else str(value)
         return f"{target}?{urlencode(kept)}" if kept else target
 
-    async def request(self, method: str, path: str, body: Any = None, *, auth: bool = True, query: dict[str, str | None] | None = None) -> Any:
+    async def _wait_turn(self, priority: bool) -> None:
+        while True:
+            now = time.monotonic()
+            blocked = self._blocked_until - now
+            windowed = 0.0 if self._window is None else self._window.delay_for(now, self._window.limit if priority else self._window.limit - self._reserved)
+            wait = max(blocked, windowed)
+            if wait <= 0:
+                if self._window is not None:
+                    self._window.record(now)
+                return
+            await asyncio.sleep(wait)
+
+    async def _admit(self, priority: bool) -> None:
+        if priority:
+            await self._wait_turn(True)
+            return
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        async with self._lock:
+            await self._wait_turn(False)
+
+    def _block(self, wait: float) -> None:
+        self._blocked_until = max(self._blocked_until, time.monotonic() + wait)
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        body: object = None,
+        *,
+        auth: bool = True,
+        query: Mapping[str, QueryValue] | None = None,
+        priority: bool = False,
+        retries: int | None = None,
+    ) -> Any:
         headers = {"User-Agent": self._user_agent, "Accept": "application/json"}
         if auth:
             headers["Authorization"] = f"Bot {self._token}"
@@ -59,35 +212,61 @@ class RestClient:
             headers["Content-Type"] = "application/json"
             data = json.dumps(body).encode("utf-8")
         target = self.url(path, query)
+        allowed = self._max_retries if retries is None else retries
+        idempotent = method in IDEMPOTENT
         attempt = 0
         while True:
-            status, response_headers, text = await asyncio.to_thread(self._transport, method, target, data, headers, self._timeout)
+            await self._admit(priority)
+            try:
+                status, response_headers, text = await asyncio.to_thread(self._transport, method, target, data, headers, self._timeout)
+            except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
+                if idempotent and attempt < allowed:
+                    await asyncio.sleep(retry_delay(attempt, None, None))
+                    attempt += 1
+                    continue
+                raise RcordNetworkError(method, path, _timed_out(error), error) from error
             parsed: Any = text
             if text and "json" in response_headers.get("content-type", ""):
-                parsed = json.loads(text)
-            if status == 429 and attempt < self._max_retries:
+                try:
+                    parsed = json.loads(text)
+                except json.JSONDecodeError:
+                    parsed = text
+            if status == 429:
+                code, message = _detail(parsed)
+                announced = announced_wait(parsed, response_headers.get("retry-after"))
+                windowed = 0.0 if self._window is None else self._window.delay_for(time.monotonic())
+                wait = max(RETRY_FLOOR, announced if announced is not None else max(windowed, RETRY_FLOOR * 2**attempt))
+                global_pause = code != ErrorCodes.SLOWMODE
+                if global_pause:
+                    self._block(wait)
+                if self._on_rate_limit is not None:
+                    self._on_rate_limit(RateLimitEvent(method, path, wait, global_pause, code))
+                if attempt < allowed and wait <= self._max_retry_wait:
+                    if not global_pause:
+                        await asyncio.sleep(wait)
+                    attempt += 1
+                    continue
+                raise RcordApiError(429, code, message or "rate limited", wait, method=method, path=path, body=parsed)
+            if status in TRANSIENT and idempotent and attempt < allowed:
                 await asyncio.sleep(retry_delay(attempt, parsed, response_headers.get("retry-after")))
                 attempt += 1
                 continue
             if status >= 400:
-                detail = parsed if isinstance(parsed, dict) else {}
-                code = detail.get("code") if isinstance(detail.get("code"), int) else None
-                message = detail.get("message") if isinstance(detail.get("message"), str) else f"HTTP {status}"
-                wait = retry_delay(attempt, parsed, response_headers.get("retry-after")) if status == 429 else None
-                raise RcordApiError(status, code, message, wait)
+                code, message = _detail(parsed)
+                raise RcordApiError(status, code, message or f"HTTP {status}", None, method=method, path=path, body=parsed)
             return parsed
 
-    async def get(self, path: str, **options: Any) -> Any:
-        return await self.request("GET", path, **options)
+    async def get(self, path: str, *, query: Mapping[str, QueryValue] | None = None, auth: bool = True) -> Any:
+        return await self.request("GET", path, auth=auth, query=query)
 
-    async def post(self, path: str, body: Any = None, **options: Any) -> Any:
-        return await self.request("POST", path, {} if body is None else body, **options)
+    async def post(self, path: str, body: object = None, *, query: Mapping[str, QueryValue] | None = None, auth: bool = True, priority: bool = False, retries: int | None = None) -> Any:
+        return await self.request("POST", path, {} if body is None else body, auth=auth, query=query, priority=priority, retries=retries)
 
-    async def put(self, path: str, body: Any = None, **options: Any) -> Any:
-        return await self.request("PUT", path, {} if body is None else body, **options)
+    async def put(self, path: str, body: object = None, *, query: Mapping[str, QueryValue] | None = None, auth: bool = True) -> Any:
+        return await self.request("PUT", path, {} if body is None else body, auth=auth, query=query)
 
-    async def patch(self, path: str, body: Any = None, **options: Any) -> Any:
-        return await self.request("PATCH", path, {} if body is None else body, **options)
+    async def patch(self, path: str, body: object = None, *, query: Mapping[str, QueryValue] | None = None, auth: bool = True) -> Any:
+        return await self.request("PATCH", path, {} if body is None else body, auth=auth, query=query)
 
-    async def delete(self, path: str, **options: Any) -> Any:
-        return await self.request("DELETE", path, **options)
+    async def delete(self, path: str, *, query: Mapping[str, QueryValue] | None = None, auth: bool = True) -> Any:
+        return await self.request("DELETE", path, auth=auth, query=query)

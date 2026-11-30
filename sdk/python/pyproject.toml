@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rcord-bot"
-version = "0.1.0"
-description = "Official lightweight SDK for rcord bots: REST, gateway, slash commands, embeds and buttons."
+version = "0.2.0"
+description = "Official SDK for rcord bots: typed REST, resilient gateway, builders, cogs, modals, cache and Opus voice, standard library only."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
@@ -17,3 +17,6 @@ classifiers = [
 
 [tool.setuptools]
 packages = ["rcord_bot"]
+
+[tool.setuptools.package-data]
+rcord_bot = ["py.typed"]

@@ -1,11 +1,14 @@
+from __future__ import annotations
+
 import asyncio
 import json
 import logging
 import random
 import re
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from .constants import CloseCode, Opcode
 from .errors import GatewayFatalError, HandshakeRefused, WebSocketClosed
@@ -16,6 +19,7 @@ NORMAL_CLOSURE = 1000
 
 Connector = Callable[[str], Awaitable[Any]]
 DispatchHandler = Callable[[str, Any], None]
+DisconnectHandler = Callable[[int, str], None]
 
 
 @dataclass(frozen=True)
@@ -51,7 +55,8 @@ class GatewayConnection:
         logger: logging.Logger | None = None,
         backoff_base: float = 1.0,
         backoff_ceiling: float = 60.0,
-    ):
+        on_disconnect: DisconnectHandler | None = None,
+    ) -> None:
         self.url = url
         self._token = token
         self._intents = intents
@@ -67,6 +72,18 @@ class GatewayConnection:
         self._attempt = 0
         self._stopped = False
         self._socket: Any = None
+        self._on_disconnect = on_disconnect
+        self._beat_sent: float | None = None
+        self.latency: float | None = None
+        self.last_close: tuple[int, str] | None = None
+
+    @property
+    def connected(self) -> bool:
+        return self._socket is not None
+
+    @property
+    def stopped(self) -> bool:
+        return self._stopped
 
     def stop(self) -> None:
         self._stopped = True
@@ -97,6 +114,12 @@ class GatewayConnection:
             self._socket = None
             if self._stopped:
                 return
+            if self._on_disconnect is not None:
+                code, reason = self.last_close or (1006, "")
+                try:
+                    self._on_disconnect(code, reason)
+                except Exception:
+                    self._log.exception("disconnect listener failed")
             if decision.kind == "fatal":
                 raise GatewayFatalError(decision.reason, None)
             if decision.kind == "identify":
@@ -136,6 +159,7 @@ class GatewayConnection:
                 socket.abort()
                 return
             self._acknowledged = False
+            self._beat_sent = time.monotonic()
             await self._send(socket, Opcode.HEARTBEAT, self.sequence)
             await asyncio.sleep(interval)
 
@@ -146,7 +170,8 @@ class GatewayConnection:
                 frame = json.loads(await socket.recv())
                 op = frame.get("op")
                 if op == Opcode.HELLO:
-                    interval = (frame.get("d") or {}).get("heartbeat_interval", 45_000) / 1000
+                    hello = cast("dict[str, Any]", frame.get("d") or {})
+                    interval = float(hello.get("heartbeat_interval", 45_000)) / 1000
                     if beat is not None:
                         beat.cancel()
                     self._acknowledged = True
@@ -156,8 +181,12 @@ class GatewayConnection:
                     await self._send(socket, Opcode.HEARTBEAT, self.sequence)
                 elif op == Opcode.HEARTBEAT_ACK:
                     self._acknowledged = True
+                    if self._beat_sent is not None:
+                        self.latency = time.monotonic() - self._beat_sent
+                        self._beat_sent = None
                 elif op == Opcode.RECONNECT:
                     await socket.close(CLIENT_RESTART, "server asked to reconnect")
+                    self.last_close = (CLIENT_RESTART, "server asked to reconnect")
                     return CloseDecision("resume")
                 elif op == Opcode.INVALID_SESSION:
                     if self._last_auth != "resume":
@@ -170,6 +199,7 @@ class GatewayConnection:
                 elif op == Opcode.DISPATCH:
                     self._dispatch(frame)
         except WebSocketClosed as closed:
+            self.last_close = (closed.code, closed.reason)
             return close_decision(closed.code, closed.reason)
         finally:
             if beat is not None:
@@ -181,7 +211,8 @@ class GatewayConnection:
         event = frame.get("t") or ""
         data = frame.get("d")
         if event == "READY":
-            self.session_id = (data or {}).get("session_id")
+            ready = cast("dict[str, Any]", data or {})
+            self.session_id = ready.get("session_id")
             self._attempt = 0
         elif event == "RESUMED":
             self._attempt = 0

@@ -1,11 +1,11 @@
 {
   "name": "rcord-bot",
-  "version": "0.1.0",
-  "description": "Official lightweight SDK for rcord bots: REST, gateway, slash commands, embeds and buttons.",
+  "version": "0.2.0",
+  "description": "Official SDK for rcord bots: typed REST, resilient gateway, builders, cogs, modals, cache and Opus voice, with no runtime dependency.",
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=20.3"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -24,7 +24,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "check": "tsc -p tsconfig.json",
-    "test": "node --test tests/unit.test.ts",
+    "test": "node --test tests/unit.test.ts tests/sdk.test.ts",
     "test:live": "node --test --test-concurrency=1 tests/live.test.ts",
     "starter": "node examples/starter-bot.ts"
   },

@@ -1,7 +1,16 @@
-import { API_PREFIX, normalizeBaseUrl } from "./constants.ts";
-import { RcordApiError } from "./errors.ts";
+import { API_PREFIX, ErrorCodes, RateLimits, normalizeBaseUrl } from "./constants.ts";
+import { RcordApiError, RcordNetworkError } from "./errors.ts";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+export type QueryValue = string | number | boolean | undefined | null;
+
+export interface RateLimitOptions {
+  requests: number;
+  windowMs: number;
+  marginMs?: number;
+  reserved?: number;
+}
 
 export interface RestOptions {
   baseUrl: string;
@@ -9,28 +18,116 @@ export interface RestOptions {
   fetch?: FetchLike;
   maxRetries?: number;
   userAgent?: string;
+  timeoutMs?: number;
+  rateLimit?: RateLimitOptions | false;
+  maxRetryWaitMs?: number;
+  onRateLimit?: (event: RateLimitEvent) => void;
 }
 
 export interface RequestOptions {
   auth?: boolean;
-  query?: Record<string, string | undefined>;
+  query?: Record<string, QueryValue>;
+  priority?: boolean;
+  signal?: AbortSignal;
+  retries?: number;
+}
+
+export interface RateLimitEvent {
+  method: string;
+  path: string;
+  waitMs: number;
+  global: boolean;
+  code: number | null;
 }
 
 const RETRY_FLOOR_MS = 500;
 const RETRY_CEILING_MS = 30_000;
+const IDEMPOTENT = new Set(["GET", "PUT", "PATCH", "DELETE", "HEAD"]);
+const TRANSIENT = new Set([502, 503, 504]);
 
-export function retryDelayMs(attempt: number, body: unknown, header: string | null): number {
-  const fromBody =
-    typeof body === "object" && body !== null && typeof (body as { retry_after?: unknown }).retry_after === "number"
-      ? (body as { retry_after: number }).retry_after * 1000
-      : null;
-  const fromHeader = header !== null && /^\d+(\.\d+)?$/.test(header.trim()) ? Number(header) * 1000 : null;
-  const fallback = RETRY_FLOOR_MS * 2 ** attempt;
-  return Math.min(RETRY_CEILING_MS, Math.max(RETRY_FLOOR_MS, fromBody ?? fromHeader ?? fallback));
+function seconds(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return value * 1000;
+  }
+  if (typeof value === "string" && /^\d+(\.\d+)?$/.test(value.trim())) {
+    return Number(value.trim()) * 1000;
+  }
+  return null;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+export function announcedWaitMs(body: unknown, header: string | null): number | null {
+  const fromBody = typeof body === "object" && body !== null ? seconds((body as { retry_after?: unknown }).retry_after) : null;
+  return fromBody ?? seconds(header);
+}
+
+export function retryDelayMs(attempt: number, body: unknown, header: string | null): number {
+  const fallback = RETRY_FLOOR_MS * 2 ** attempt;
+  return Math.min(RETRY_CEILING_MS, Math.max(RETRY_FLOOR_MS, announcedWaitMs(body, header) ?? fallback));
+}
+
+export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted === true) {
+      reject(signal.reason);
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", aborted);
+      resolve();
+    }, Math.max(0, ms));
+    const aborted = (): void => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    signal?.addEventListener("abort", aborted, { once: true });
+  });
+}
+
+export class SlidingWindow {
+  readonly limit: number;
+  readonly windowMs: number;
+  #stamps: number[] = [];
+
+  constructor(limit: number, windowMs: number) {
+    if (!Number.isInteger(limit) || limit < 1 || !(windowMs > 0)) {
+      throw new RangeError("a rate limit needs at least one request per positive window");
+    }
+    this.limit = limit;
+    this.windowMs = windowMs;
+  }
+
+  #prune(now: number): void {
+    while (this.#stamps.length > 0 && (this.#stamps[0] as number) <= now - this.windowMs) {
+      this.#stamps.shift();
+    }
+  }
+
+  delayFor(now: number, limit = this.limit): number {
+    this.#prune(now);
+    const allowed = Math.max(1, Math.min(limit, this.limit));
+    if (this.#stamps.length < allowed) {
+      return 0;
+    }
+    const oldest = this.#stamps[this.#stamps.length - allowed] as number;
+    return Math.max(0, oldest + this.windowMs - now);
+  }
+
+  record(now: number): void {
+    this.#prune(now);
+    this.#stamps.push(now);
+  }
+
+  get used(): number {
+    return this.#stamps.length;
+  }
+}
+
+function joinQuery(target: URL, query: Record<string, QueryValue>): void {
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== null) {
+      target.searchParams.set(key, String(value));
+    }
+  }
 }
 
 export class RestClient {
@@ -40,6 +137,13 @@ export class RestClient {
   #fetch: FetchLike;
   #maxRetries: number;
   #userAgent: string;
+  #timeoutMs: number;
+  #maxRetryWaitMs: number;
+  #window: SlidingWindow | null;
+  #reserved: number;
+  #blockedUntil = 0;
+  #queue: Promise<void> = Promise.resolve();
+  #onRateLimit: ((event: RateLimitEvent) => void) | undefined;
 
   constructor(options: RestOptions) {
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
@@ -47,17 +151,53 @@ export class RestClient {
     this.#token = options.token;
     this.#fetch = options.fetch ?? ((input, init) => fetch(input, init));
     this.#maxRetries = options.maxRetries ?? 3;
-    this.#userAgent = options.userAgent ?? "rcord-bot-ts/0.1";
+    this.#userAgent = options.userAgent ?? "rcord-bot-ts/0.2";
+    this.#timeoutMs = options.timeoutMs ?? 15_000;
+    this.#maxRetryWaitMs = options.maxRetryWaitMs ?? 60_000;
+    this.#onRateLimit = options.onRateLimit;
+    const limit = options.rateLimit ?? { requests: RateLimits.BOT_REST_REQUESTS, windowMs: RateLimits.BOT_REST_WINDOW_MS, marginMs: 250 };
+    this.#window = limit === false ? null : new SlidingWindow(limit.requests, limit.windowMs + (limit.marginMs ?? 0));
+    this.#reserved = limit === false ? 0 : Math.max(0, Math.min(limit.reserved ?? Math.floor(limit.requests / 5), limit.requests - 1));
   }
 
-  url(path: string, query?: Record<string, string | undefined>): string {
+  get blockedForMs(): number {
+    return Math.max(0, this.#blockedUntil - performance.now());
+  }
+
+  get used(): number {
+    return this.#window?.used ?? 0;
+  }
+
+  url(path: string, query?: Record<string, QueryValue>): string {
     const target = new URL(`${this.apiBase}${path.startsWith("/") ? path : `/${path}`}`);
-    for (const [key, value] of Object.entries(query ?? {})) {
-      if (value !== undefined) {
-        target.searchParams.set(key, value);
-      }
-    }
+    joinQuery(target, query ?? {});
     return target.toString();
+  }
+
+  #admit(priority: boolean, signal?: AbortSignal): Promise<void> {
+    const run = async (): Promise<void> => {
+      for (;;) {
+        const now = performance.now();
+        const blocked = this.#blockedUntil - now;
+        const windowed = this.#window === null ? 0 : this.#window.delayFor(now, priority ? this.#window.limit : this.#window.limit - this.#reserved);
+        const wait = Math.max(blocked, windowed);
+        if (wait <= 0) {
+          this.#window?.record(now);
+          return;
+        }
+        await sleep(wait, signal);
+      }
+    };
+    if (priority) {
+      return run();
+    }
+    const turn = this.#queue.then(run);
+    this.#queue = turn.catch(() => undefined);
+    return turn;
+  }
+
+  #block(waitMs: number): void {
+    this.#blockedUntil = Math.max(this.#blockedUntil, performance.now() + waitMs);
   }
 
   async request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
@@ -69,27 +209,68 @@ export class RestClient {
       headers["Content-Type"] = "application/json";
     }
     const target = this.url(path, options.query);
+    const retries = options.retries ?? this.#maxRetries;
+    const idempotent = IDEMPOTENT.has(method);
+    const details = { method, path };
     for (let attempt = 0; ; attempt += 1) {
-      const init: RequestInit = { method, headers };
+      await this.#admit(options.priority === true, options.signal);
+      const timeout = AbortSignal.timeout(this.#timeoutMs);
+      const init: RequestInit = { method, headers, signal: options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout]) };
       if (body !== undefined) {
         init.body = JSON.stringify(body);
       }
-      const response = await this.#fetch(target, init);
-      const text = await response.text();
+      let response: Response;
+      let text: string;
+      try {
+        response = await this.#fetch(target, init);
+        text = await response.text();
+      } catch (error) {
+        if (options.signal?.aborted === true) {
+          throw options.signal.reason;
+        }
+        if (idempotent && attempt < retries) {
+          await sleep(retryDelayMs(attempt, null, null), options.signal);
+          continue;
+        }
+        throw new RcordNetworkError(method, path, timeout.aborted, error);
+      }
       let parsed: unknown = text;
       if (text !== "" && (response.headers.get("content-type") ?? "").includes("json")) {
-        parsed = JSON.parse(text);
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          parsed = text;
+        }
       }
-      if (response.status === 429 && attempt < this.#maxRetries) {
-        await sleep(retryDelayMs(attempt, parsed, response.headers.get("retry-after")));
+      if (response.status === 429) {
+        const detail = typeof parsed === "object" && parsed !== null ? (parsed as { code?: unknown }) : {};
+        const code = typeof detail.code === "number" ? detail.code : null;
+        const announced = announcedWaitMs(parsed, response.headers.get("retry-after"));
+        const windowed = this.#window === null ? 0 : this.#window.delayFor(performance.now());
+        const wait = Math.max(RETRY_FLOOR_MS, announced ?? Math.max(windowed, RETRY_FLOOR_MS * 2 ** attempt));
+        const global = code !== ErrorCodes.SLOWMODE;
+        if (global) {
+          this.#block(wait);
+        }
+        this.#onRateLimit?.({ method, path, waitMs: wait, global, code });
+        if (attempt < retries && wait <= this.#maxRetryWaitMs) {
+          if (!global) {
+            await sleep(wait, options.signal);
+          }
+          continue;
+        }
+        const message = typeof (parsed as { message?: unknown })?.message === "string" ? (parsed as { message: string }).message : "rate limited";
+        throw new RcordApiError(429, code, message, wait, { ...details, body: parsed });
+      }
+      if (TRANSIENT.has(response.status) && idempotent && attempt < retries) {
+        await sleep(retryDelayMs(attempt, parsed, response.headers.get("retry-after")), options.signal);
         continue;
       }
       if (!response.ok) {
         const detail = typeof parsed === "object" && parsed !== null ? (parsed as { code?: unknown; message?: unknown }) : {};
         const code = typeof detail.code === "number" ? detail.code : null;
         const message = typeof detail.message === "string" ? detail.message : `HTTP ${response.status}`;
-        const wait = response.status === 429 ? retryDelayMs(attempt, parsed, response.headers.get("retry-after")) : null;
-        throw new RcordApiError(response.status, code, message, wait);
+        throw new RcordApiError(response.status, code, message, null, { ...details, body: parsed });
       }
       return parsed as T;
     }

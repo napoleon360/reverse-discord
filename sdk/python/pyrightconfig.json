@@ -1,0 +1,5 @@
+{
+  "include": ["rcord_bot", "examples", "tests"],
+  "pythonVersion": "3.11",
+  "typeCheckingMode": "strict"
+}

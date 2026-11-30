@@ -56,6 +56,66 @@ export const Permissions = {
   MANAGE_NICKNAMES: 1 << 21,
 } as const;
 
+export const RateLimits = {
+  BOT_REST_REQUESTS: 20,
+  BOT_REST_WINDOW_MS: 10_000,
+  GATEWAY_FRAMES_PER_MINUTE: 120,
+  GATEWAY_SESSIONS_MAX: 2,
+  IDENTIFY_BURST: 3,
+  IDENTIFY_WINDOW_MS: 30_000,
+  INTERACTION_DEADLINE_MS: 5_000,
+  INTERACTION_TOKEN_TTL_MS: 900_000,
+  AUTOCOMPLETE_WAIT_MS: 3_000,
+  FOLLOWUPS_MAX: 10,
+  MODAL_TTL_MS: 600_000,
+} as const;
+
+export const ErrorCodes = {
+  FORBIDDEN: 40003,
+  NOT_FOUND: 40004,
+  RATE_LIMITED: 40029,
+  SLOWMODE: 40031,
+  VOICE_CHANNEL_FULL: 40032,
+  TIMED_OUT: 40035,
+  APPLICATION_LIMIT: 40040,
+  APPLICATION_OFFLINE: 40041,
+  APP_ONLY: 40044,
+  APP_CHANNEL_REFUSED: 40045,
+  MEDIA_URL_REFUSED: 40046,
+  COMMAND_LIMIT: 40047,
+  BOT_PEER_REFUSED: 40048,
+  INTERACTION_ANSWERED: 40049,
+  BOT_VOICE_REFUSED: 40087,
+  BOT_VOICE_CROWDED: 40088,
+  FOLLOWUP_LIMIT: 40089,
+  MODAL_INVALID: 40090,
+} as const;
+
+export const TERMINAL_VOICE_CODES: ReadonlySet<number> = new Set([
+  ErrorCodes.BOT_VOICE_REFUSED,
+  ErrorCodes.BOT_VOICE_CROWDED,
+  ErrorCodes.VOICE_CHANNEL_FULL,
+  ErrorCodes.TIMED_OUT,
+  ErrorCodes.NOT_FOUND,
+]);
+
+export const TIMEOUT_DURATIONS = [60, 600, 3_600, 86_400] as const;
+
+export type TimeoutDuration = (typeof TIMEOUT_DURATIONS)[number];
+
+export function isTimeoutDuration(seconds: number): seconds is TimeoutDuration {
+  return (TIMEOUT_DURATIONS as readonly number[]).includes(seconds);
+}
+
+export const ALL_PERMISSIONS: number = Object.values(Permissions).reduce((all, bit) => all | bit, 0);
+
+export function hasPermission(granted: number, wanted: number): boolean {
+  if ((granted & Permissions.ADMINISTRATOR) !== 0) {
+    return true;
+  }
+  return (granted & wanted) === wanted;
+}
+
 export const VoiceLimits = {
   FRAME_MS: 20,
   PACKET_MAX_BYTES: 1_276,
