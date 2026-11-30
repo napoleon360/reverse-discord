@@ -18,7 +18,6 @@
     bioSegments,
     durationLabel,
     hexColor,
-    providerInfo,
     readDetails,
     readableText,
     sinceLabel,
@@ -43,6 +42,7 @@
   import { joinCall } from "../lib/voiceDock";
   import ActivityCard from "./ActivityCard.svelte";
   import Icon from "./Icon.svelte";
+  import ProfileConnections from "./ProfileConnections.svelte";
   import type { IconName } from "../lib/icons";
 
   type Props = { target: FullProfileTarget; onclose: () => void };
@@ -274,6 +274,11 @@
   function editProfile(): void {
     onclose();
     uiIntent.set({ kind: "account", section: "profiles" });
+  }
+
+  function addConnection(): void {
+    onclose();
+    uiIntent.set({ kind: "account", section: "connections" });
   }
 
   function visitGuild(guildId: Id): void {
@@ -578,40 +583,12 @@
               </ul>
             </section>
           {/if}
-          {#if (details?.connections.length ?? 0) > 0}
-            <section>
-              <h3>Comptes liés</h3>
-              <ul class="connections">
-                {#each details?.connections ?? [] as account (account.provider)}
-                  {@const info = providerInfo(account.provider)}
-                  <li class="connection" data-testid="full-profile-connection" data-provider={account.provider}>
-                    <span class="provider" style:background-color={info.color} aria-hidden="true">
-                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                        <path d={info.glyph} />
-                      </svg>
-                    </span>
-                    <span class="connection-text">
-                      <strong>{account.display_name}</strong>
-                      <span class="muted">{info.label}{account.visible ? "" : " · masqué"}</span>
-                    </span>
-                    {#if account.url}
-                      <a
-                        class="icon-button"
-                        href={account.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title={`Ouvrir ${info.label}`}
-                        aria-label={`Ouvrir le compte ${info.label} de ${name}`}
-                        data-testid="full-profile-connection-link"
-                      >
-                        <Icon name="external" size={16} />
-                      </a>
-                    {/if}
-                  </li>
-                {/each}
-              </ul>
-            </section>
-          {/if}
+          <ProfileConnections
+            raw={details?.connections ?? []}
+            self={self}
+            onadd={self ? addConnection : undefined}
+            testid="full-profile-connections"
+          />
           {#if !self && !echo && !official}
             <section>
               <label class="note">
@@ -1017,7 +994,6 @@
     margin: 4px 0 0;
   }
   .games,
-  .connections,
   .recent,
   .mutuals {
     display: grid;
@@ -1026,12 +1002,10 @@
     padding: 0;
     list-style: none;
   }
-  .games,
-  .connections {
+  .games {
     grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   }
   .game,
-  .connection,
   .recent li {
     display: flex;
     align-items: center;
@@ -1041,8 +1015,7 @@
     border-radius: var(--radius-md);
     background-color: var(--bg-secondary, rgb(0 0 0 / 22%));
   }
-  .game-mark,
-  .provider {
+  .game-mark {
     display: flex;
     flex: none;
     align-items: center;
@@ -1053,14 +1026,12 @@
     background-color: color-mix(in srgb, var(--profile-accent) 35%, transparent);
     color: #fff;
   }
-  .connection-text,
   .recent-text {
     display: flex;
     flex: 1;
     flex-direction: column;
     min-width: 0;
   }
-  .connection-text strong,
   .recent-text strong {
     overflow: hidden;
     text-overflow: ellipsis;

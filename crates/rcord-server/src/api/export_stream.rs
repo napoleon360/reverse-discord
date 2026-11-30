@@ -127,6 +127,7 @@ async fn write_all(
         reminders,
         keybinds,
         showcase,
+        connections,
         echo,
     } = head;
     out.raw("{\"format\":");
@@ -165,6 +166,7 @@ async fn write_all(
     out.field("reminders", &reminders)?;
     out.field("keybinds", &keybinds)?;
     out.field("showcase", &showcase)?;
+    out.field("connections", &connections)?;
     out.field("echo", &echo)?;
     out.raw("}");
     out.flush().await

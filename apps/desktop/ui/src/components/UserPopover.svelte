@@ -7,7 +7,8 @@
   import { hexOf } from "../lib/accent";
   import { OFFICIAL_AVATAR, accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { roleColor } from "../lib/permissions";
-  import { loadProfileExtras, saveNote } from "../lib/profileExtras";
+  import { loadProfileConnections, loadProfileExtras, saveNote } from "../lib/profileExtras";
+  import { uiIntent } from "../lib/contextMenu";
   import type { Mutuals } from "../lib/profileExtras";
   import { NOTE_MAX, mutualTabLabel } from "../lib/socialView";
   import { activeStatus } from "../lib/richPresence";
@@ -38,6 +39,7 @@
   import type { Attempt, PresenceStatus } from "../lib/store";
   import Icon from "./Icon.svelte";
   import OfficialBadge from "./OfficialBadge.svelte";
+  import ProfileConnections from "./ProfileConnections.svelte";
   import RcordSelect from "./RcordSelect.svelte";
 
   type Props = {
@@ -106,6 +108,7 @@
   let noteState = $state<"idle" | "saved" | "failed">("idle");
   let mutuals = $state<Mutuals>({ guilds: [], friends: [] });
   let loadedPronouns = $state<string | null>(null);
+  let connectionsRaw = $state<unknown[]>([]);
 
   const user = $derived(findUser($app, userId));
   const self = $derived($app.user?.id === userId);
@@ -152,23 +155,39 @@
   );
   const maxHeight = $derived(Math.max(window.innerHeight - top - 8, 120));
 
+  const viewerId = $derived($app.user?.id ?? null);
+
   $effect(() => {
-    if ($app.user === null || $app.user.id === userId) {
+    if (viewerId === null) {
       return;
     }
     let stale = false;
-    void loadProfileExtras(userId).then((extras) => {
-      if (!stale) {
-        note = extras.note;
-        savedNote = extras.note;
-        mutuals = extras.mutuals;
-        loadedPronouns = extras.pronouns;
-      }
-    });
+    if (viewerId === userId) {
+      void loadProfileConnections(userId).then((raw) => {
+        if (!stale) {
+          connectionsRaw = raw;
+        }
+      });
+    } else {
+      void loadProfileExtras(userId).then((extras) => {
+        if (!stale) {
+          note = extras.note;
+          savedNote = extras.note;
+          mutuals = extras.mutuals;
+          loadedPronouns = extras.pronouns;
+          connectionsRaw = extras.connections;
+        }
+      });
+    }
     return () => {
       stale = true;
     };
   });
+
+  function addConnection(): void {
+    onclose();
+    uiIntent.set({ kind: "account", section: "connections" });
+  }
 
   async function keepNote(): Promise<void> {
     const wanted = note.trim();
@@ -567,6 +586,13 @@
           {/each}
         </ul>
       {/if}
+
+      <ProfileConnections
+        raw={connectionsRaw}
+        {self}
+        onadd={self ? addConnection : undefined}
+        testid="user-popover-connections"
+      />
 
       {#if self}
         <div class="ui-actions">

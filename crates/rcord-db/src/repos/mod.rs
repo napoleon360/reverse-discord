@@ -7,6 +7,7 @@ pub mod channel_prefs;
 pub mod channels;
 pub mod chat;
 pub mod close_friends;
+pub mod connections;
 pub mod devices;
 pub mod discovery;
 pub mod dms;
@@ -112,6 +113,8 @@ mod j40_tests;
 mod j42_tests;
 #[cfg(test)]
 mod j44_echo_tests;
+#[cfg(test)]
+mod j46b_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

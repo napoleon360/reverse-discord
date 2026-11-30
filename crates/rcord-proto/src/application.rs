@@ -174,7 +174,8 @@ pub fn event_gate(event: &str) -> EventGate {
         | "VOICE_STREAM_REQUEST"
         | crate::interaction::INTERACTION_MODAL_CREATE
         | crate::interaction::INTERACTION_DEFERRED
-        | crate::full_profile::FRIEND_NICKNAME_UPDATE => EventGate::Never,
+        | crate::full_profile::FRIEND_NICKNAME_UPDATE
+        | crate::connections::USER_CONNECTIONS_UPDATE => EventGate::Never,
         _ => EventGate::Unclassified,
     }
 }
@@ -857,6 +858,7 @@ mod tests {
             crate::interaction::INTERACTION_MODAL_CREATE,
             crate::interaction::INTERACTION_DEFERRED,
             crate::full_profile::FRIEND_NICKNAME_UPDATE,
+            crate::connections::USER_CONNECTIONS_UPDATE,
         ] {
             assert_ne!(event_gate(constant), EventGate::Unclassified, "{constant}");
         }
@@ -875,6 +877,7 @@ mod tests {
         assert!(admits("VOICE_SERVER_UPDATE", Intents::empty()));
         assert!(admits("VOICE_STATE_REFUSED", Intents::empty()));
         assert!(!admits("INTERACTION_MODAL_CREATE", Intents::all()));
+        assert!(!admits("USER_CONNECTIONS_UPDATE", Intents::all()));
         assert!(carries_message_content("MESSAGE_UPDATE"));
         assert!(!carries_message_content("MESSAGE_DELETE"));
     }

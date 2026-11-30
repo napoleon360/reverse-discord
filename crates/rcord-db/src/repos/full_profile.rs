@@ -1,7 +1,7 @@
 use super::begin_immediate;
 use rcord_proto::full_profile::{
-    ConnectionProvider, LinkedAccount, ProfileBadge, ProfileDetails, ProfileTheme, RecentActivity,
-    LONG_TIME_MEMBER_SECS, RECENT_ACTIVITIES_MAX,
+    ProfileBadge, ProfileDetails, ProfileTheme, RecentActivity, LONG_TIME_MEMBER_SECS,
+    RECENT_ACTIVITIES_MAX,
 };
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::presence::ActivityKind;
@@ -28,7 +28,6 @@ pub enum ActivityAudience {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DetailsView {
-    pub hidden_connections: bool,
     pub activities: ActivityAudience,
     pub guild: Option<GuildId>,
     pub now: i64,
@@ -223,80 +222,6 @@ pub async fn update(
     Ok(true)
 }
 
-fn provider_rank(provider: ConnectionProvider) -> usize {
-    ConnectionProvider::ALL
-        .iter()
-        .position(|known| *known == provider)
-        .unwrap_or(usize::MAX)
-}
-
-pub async fn connections(
-    pool: &SqlitePool,
-    user_id: UserId,
-    hidden_too: bool,
-) -> sqlx::Result<Vec<LinkedAccount>> {
-    let rows = sqlx::query_as::<_, (String, String, Option<String>, i64)>(
-        "SELECT provider, display_name, url, visible FROM user_connections
-         WHERE user_id = ? AND (? OR visible = 1)",
-    )
-    .bind(user_id.as_u64() as i64)
-    .bind(hidden_too)
-    .fetch_all(pool)
-    .await?;
-    let mut linked: Vec<LinkedAccount> = rows
-        .into_iter()
-        .filter_map(|(provider, display_name, url, visible)| {
-            ConnectionProvider::parse(&provider).map(|provider| LinkedAccount {
-                provider,
-                display_name,
-                url,
-                visible: visible != 0,
-            })
-        })
-        .collect();
-    linked.sort_by_key(|account| provider_rank(account.provider));
-    Ok(linked)
-}
-
-pub async fn upsert_connection(
-    pool: &SqlitePool,
-    user_id: UserId,
-    account: &LinkedAccount,
-    now: i64,
-) -> sqlx::Result<()> {
-    sqlx::query(
-        "INSERT INTO user_connections (user_id, provider, display_name, url, visible, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (user_id, provider) DO UPDATE SET
-             display_name = excluded.display_name,
-             url = excluded.url,
-             visible = excluded.visible,
-             updated_at = excluded.updated_at",
-    )
-    .bind(user_id.as_u64() as i64)
-    .bind(account.provider.as_str())
-    .bind(&account.display_name)
-    .bind(&account.url)
-    .bind(account.visible)
-    .bind(now)
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
-pub async fn remove_connection(
-    pool: &SqlitePool,
-    user_id: UserId,
-    provider: ConnectionProvider,
-) -> sqlx::Result<bool> {
-    let removed = sqlx::query("DELETE FROM user_connections WHERE user_id = ? AND provider = ?")
-        .bind(user_id.as_u64() as i64)
-        .bind(provider.as_str())
-        .execute(pool)
-        .await?;
-    Ok(removed.rows_affected() > 0)
-}
-
 pub async fn record_activities(
     pool: &SqlitePool,
     user_id: UserId,
@@ -419,7 +344,7 @@ pub async fn details(
         theme: basics.theme,
         avatar_decoration: basics.avatar_decoration,
         showcase_games: showcase_games(pool, user_id).await?,
-        connections: connections(pool, user_id, view.hidden_connections).await?,
+        connections: super::connections::public(pool, user_id).await?,
         created_at: basics.created_at,
         guild_joined_at,
         recent_activities: recent_activities(pool, user_id, view.activities).await?,
@@ -433,7 +358,6 @@ pub(crate) async fn erase(
 ) -> sqlx::Result<()> {
     for statement in [
         "DELETE FROM user_showcase_games WHERE user_id = ?1",
-        "DELETE FROM user_connections WHERE user_id = ?1",
         "DELETE FROM user_activity_history WHERE user_id = ?1",
         "UPDATE users SET pronouns = NULL, theme_primary = NULL, theme_accent = NULL,
              avatar_decoration = NULL
@@ -444,5 +368,5 @@ pub(crate) async fn erase(
             .execute(&mut **tx)
             .await?;
     }
-    Ok(())
+    super::connections::erase(tx, user_id).await
 }

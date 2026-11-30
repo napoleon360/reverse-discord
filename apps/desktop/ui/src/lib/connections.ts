@@ -1,0 +1,417 @@
+export type ConnectionProvider = "github" | "spotify" | "twitch" | "steam" | "domain";
+
+export type ProviderMethod = "oauth2" | "openid" | "domain";
+
+export type CreatorTier = "partner" | "affiliate";
+
+export type ConnectionMetadata = {
+  member_since: number | null;
+  followers: number | null;
+  repositories: number | null;
+  premium: boolean | null;
+  creator: CreatorTier | null;
+  verified_at: number | null;
+};
+
+export type UserConnection = {
+  id: string;
+  provider: ConnectionProvider;
+  external_id: string;
+  name: string;
+  profile_url: string | null;
+  verified: boolean;
+  metadata: ConnectionMetadata;
+  show_on_profile: boolean;
+  show_metadata: boolean;
+  show_activity: boolean;
+  refreshable: boolean;
+  created_at: number;
+  refreshed_at: number;
+};
+
+export type PublicConnection = {
+  id: string;
+  provider: ConnectionProvider;
+  name: string;
+  profile_url: string | null;
+  verified: boolean;
+  metadata: ConnectionMetadata | null;
+};
+
+export type ProviderAvailability = {
+  provider: ConnectionProvider;
+  method: ProviderMethod;
+  available: boolean;
+  refreshable: boolean;
+  activity: boolean;
+};
+
+export type DomainChallenge = {
+  domain: string;
+  token: string;
+  record_name: string;
+  record_value: string;
+  well_known_url: string;
+  expires_at: number;
+};
+
+export type ProviderInfo = {
+  id: ConnectionProvider;
+  label: string;
+  color: string;
+  paths: readonly string[];
+  hosts: readonly string[];
+};
+
+export type ConnectionSwitches = {
+  show_on_profile?: boolean;
+  show_metadata?: boolean;
+  show_activity?: boolean;
+};
+
+export const USER_CONNECTIONS_UPDATE = "USER_CONNECTIONS_UPDATE";
+export const CONNECTIONS_MAX = 20;
+export const DOMAIN_MAX = 253;
+
+const RING = "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z";
+
+export const PROVIDERS: readonly ProviderInfo[] = [
+  {
+    id: "github",
+    label: "GitHub",
+    color: "#24292f",
+    paths: [
+      "M9 19c-4 1.3-4-2-6-2.5",
+      "M15 21v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 0 0-6.2 0C6.6 2.8 5.6 3.1 5.6 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.2 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21",
+    ],
+    hosts: ["github.com"],
+  },
+  {
+    id: "spotify",
+    label: "Spotify",
+    color: "#1db954",
+    paths: [RING, "M7 9.6c3.6-1.1 7.4-.8 10.4.9", "M7.6 12.7c2.9-.8 6-.6 8.5.8", "M8.2 15.6c2.2-.6 4.5-.4 6.4.6"],
+    hosts: ["open.spotify.com"],
+  },
+  {
+    id: "twitch",
+    label: "Twitch",
+    color: "#9146ff",
+    paths: ["M5 3h15v10l-4 4h-4l-3 3v-3H5z", "M11 7v4", "M15 7v4"],
+    hosts: ["www.twitch.tv"],
+  },
+  {
+    id: "steam",
+    label: "Steam",
+    color: "#1b2838",
+    paths: [
+      RING,
+      "M15.5 6.8a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2z",
+      "M13.4 11.2l-3.1 3",
+      "M3.4 13.6l4.6 1.9",
+      "M8.6 17.6a2.1 2.1 0 1 0 1-3.9",
+    ],
+    hosts: ["steamcommunity.com"],
+  },
+  {
+    id: "domain",
+    label: "Domaine",
+    color: "#4e5d94",
+    paths: [RING, "M3 12h18", "M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9", "M12 3c-2.5 2.6-3.8 5.6-3.8 9s1.3 6.4 3.8 9"],
+    hosts: [],
+  },
+];
+
+export const CONNECTION_ERRORS: Readonly<Record<number, string>> = {
+  40091: "Votre compte a atteint le nombre maximal de connexions.",
+  40092: "Indiquez un nom de domaine public, par exemple exemple.fr (sans https:// ni chemin).",
+  40093: "Le jeton de vérification est introuvable sur ce domaine. Publiez-le puis réessayez (la propagation DNS peut prendre quelques minutes).",
+  40094: "Ce domaine ne pointe pas vers une adresse publique ou redirige hors de https : la vérification est refusée.",
+  40095: "Le service a refusé l'autorisation enregistrée. Déconnectez puis reconnectez ce compte.",
+  40096: "Demandez d'abord un jeton de vérification pour ce domaine.",
+};
+
+const PROVIDER_IDS = new Set<string>(PROVIDERS.map((provider) => provider.id));
+const METHODS = new Set<string>(["oauth2", "openid", "domain"]);
+const RESERVED_SUFFIXES = new Set<string>([
+  "localhost",
+  "local",
+  "internal",
+  "intranet",
+  "lan",
+  "home",
+  "corp",
+  "test",
+  "example",
+  "invalid",
+  "onion",
+  "arpa",
+]);
+
+export function providerInfo(id: ConnectionProvider): ProviderInfo {
+  return PROVIDERS.find((provider) => provider.id === id) ?? PROVIDERS[PROVIDERS.length - 1];
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function text(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+function count(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function flag(value: unknown): boolean | null {
+  return typeof value === "boolean" ? value : null;
+}
+
+function providerOf(value: unknown): ConnectionProvider | null {
+  const raw = text(value);
+  return raw !== null && PROVIDER_IDS.has(raw) ? (raw as ConnectionProvider) : null;
+}
+
+export function safeProfileUrl(raw: unknown, provider: ConnectionProvider): string | null {
+  const candidate = text(raw);
+  if (candidate === null) {
+    return null;
+  }
+  let url: URL;
+  try {
+    url = new URL(candidate);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.port !== "") {
+    return null;
+  }
+  const hosts = providerInfo(provider).hosts;
+  if (hosts.length > 0 && !hosts.includes(url.hostname)) {
+    return null;
+  }
+  return url.href;
+}
+
+export function readMetadata(raw: unknown): ConnectionMetadata {
+  const entry = record(raw) ?? {};
+  const creator = text(entry.creator);
+  return {
+    member_since: count(entry.member_since),
+    followers: count(entry.followers),
+    repositories: count(entry.repositories),
+    premium: flag(entry.premium),
+    creator: creator === "partner" || creator === "affiliate" ? creator : null,
+    verified_at: count(entry.verified_at),
+  };
+}
+
+export function hasMetadata(metadata: ConnectionMetadata | null): boolean {
+  return (
+    metadata !== null &&
+    (metadata.member_since !== null ||
+      metadata.followers !== null ||
+      metadata.repositories !== null ||
+      metadata.premium !== null ||
+      metadata.creator !== null ||
+      metadata.verified_at !== null)
+  );
+}
+
+export function readUserConnection(raw: unknown): UserConnection | null {
+  const entry = record(raw);
+  const id = text(entry?.id);
+  const provider = providerOf(entry?.provider);
+  const name = text(entry?.name);
+  if (entry === null || id === null || provider === null || name === null || entry.verified !== true) {
+    return null;
+  }
+  return {
+    id,
+    provider,
+    external_id: text(entry.external_id) ?? "",
+    name,
+    profile_url: safeProfileUrl(entry.profile_url, provider),
+    verified: true,
+    metadata: readMetadata(entry.metadata),
+    show_on_profile: entry.show_on_profile !== false,
+    show_metadata: entry.show_metadata !== false,
+    show_activity: entry.show_activity === true,
+    refreshable: entry.refreshable === true,
+    created_at: count(entry.created_at) ?? 0,
+    refreshed_at: count(entry.refreshed_at) ?? 0,
+  };
+}
+
+export function readPublicConnection(raw: unknown): PublicConnection | null {
+  const entry = record(raw);
+  const id = text(entry?.id);
+  const provider = providerOf(entry?.provider);
+  const name = text(entry?.name);
+  if (entry === null || id === null || provider === null || name === null || entry.verified !== true) {
+    return null;
+  }
+  const metadata = record(entry.metadata) === null ? null : readMetadata(entry.metadata);
+  return {
+    id,
+    provider,
+    name,
+    profile_url: safeProfileUrl(entry.profile_url, provider),
+    verified: true,
+    metadata: hasMetadata(metadata) ? metadata : null,
+  };
+}
+
+function listOf<T>(raw: unknown, read: (item: unknown) => T | null): T[] {
+  return Array.isArray(raw)
+    ? raw.flatMap((item) => {
+        const value = read(item);
+        return value === null ? [] : [value];
+      })
+    : [];
+}
+
+export function readConnections(raw: unknown): UserConnection[] {
+  return listOf(raw, readUserConnection);
+}
+
+export function readPublicConnections(raw: unknown): PublicConnection[] {
+  return listOf(raw, readPublicConnection);
+}
+
+export function readProviders(raw: unknown): ProviderAvailability[] {
+  return listOf(raw, (item) => {
+    const entry = record(item);
+    const provider = providerOf(entry?.provider);
+    const method = text(entry?.method);
+    if (entry === null || provider === null || method === null || !METHODS.has(method)) {
+      return null;
+    }
+    return {
+      provider,
+      method: method as ProviderMethod,
+      available: entry.available === true,
+      refreshable: entry.refreshable === true,
+      activity: entry.activity === true,
+    };
+  });
+}
+
+export function readChallenge(raw: unknown): DomainChallenge | null {
+  const entry = record(raw);
+  const domain = text(entry?.domain);
+  const token = text(entry?.token);
+  const name = text(entry?.record_name);
+  const value = text(entry?.record_value);
+  const wellKnown = text(entry?.well_known_url);
+  if (entry === null || domain === null || token === null || name === null || value === null || wellKnown === null) {
+    return null;
+  }
+  return {
+    domain,
+    token,
+    record_name: name,
+    record_value: value,
+    well_known_url: wellKnown,
+    expires_at: count(entry.expires_at) ?? 0,
+  };
+}
+
+export function readConnectionsUpdate(payload: Record<string, unknown>): UserConnection[] | null {
+  return Array.isArray(payload.connections) ? readConnections(payload.connections) : null;
+}
+
+export function normalizedDomain(raw: string): string | null {
+  const domain = raw.trim().replace(/\.+$/, "").toLowerCase();
+  if (domain === "" || domain.length > DOMAIN_MAX) {
+    return null;
+  }
+  const labels = domain.split(".");
+  if (labels.length < 2) {
+    return null;
+  }
+  const wellFormed = labels.every(
+    (label) => /^[a-z0-9-]{1,63}$/.test(label) && !label.startsWith("-") && !label.endsWith("-"),
+  );
+  const top = labels[labels.length - 1];
+  if (!wellFormed || /^[0-9]+$/.test(top) || top.length < 2 || RESERVED_SUFFIXES.has(top)) {
+    return null;
+  }
+  return domain;
+}
+
+function dateLabel(seconds: number, locale: string, timeZone: string | undefined): string {
+  return new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric", timeZone }).format(
+    new Date(seconds * 1000),
+  );
+}
+
+function amount(value: number, singular: string, plural: string, locale: string): string {
+  return `${new Intl.NumberFormat(locale).format(value)} ${value > 1 ? plural : singular}`;
+}
+
+export function metadataLine(
+  provider: ConnectionProvider,
+  metadata: ConnectionMetadata | null,
+  locale = "fr-FR",
+  timeZone?: string,
+): string | null {
+  if (metadata === null || !hasMetadata(metadata)) {
+    return null;
+  }
+  const parts: string[] = [];
+  if (metadata.creator !== null) {
+    parts.push(metadata.creator === "partner" ? "Partenaire Twitch" : "Affilié Twitch");
+  }
+  if (metadata.premium === true) {
+    parts.push("Spotify Premium");
+  }
+  if (metadata.member_since !== null) {
+    parts.push(`Membre depuis ${dateLabel(metadata.member_since, locale, timeZone)}`);
+  }
+  if (provider === "domain" && metadata.verified_at !== null) {
+    parts.push(`Vérifié le ${dateLabel(metadata.verified_at, locale, timeZone)}`);
+  }
+  if (metadata.followers !== null) {
+    parts.push(amount(metadata.followers, "abonné", "abonnés", locale));
+  }
+  if (metadata.repositories !== null) {
+    parts.push(amount(metadata.repositories, "dépôt public", "dépôts publics", locale));
+  }
+  return parts.length === 0 ? null : parts.join(" · ");
+}
+
+export function countLabel(total: number): string {
+  if (total === 0) {
+    return "Aucune connexion";
+  }
+  return `${total} connexion${total > 1 ? "s" : ""}`;
+}
+
+export function unavailableHint(provider: ConnectionProvider): string {
+  const label = providerInfo(provider).label;
+  return provider === "domain"
+    ? "La vérification de domaine n'est pas configurée sur ce serveur (aucun résolveur DNS)."
+    : `${label} n'est pas configuré sur ce serveur rcord : l'administrateur doit renseigner ses identifiants OAuth.`;
+}
+
+export function replaceConnection(list: readonly UserConnection[], updated: UserConnection): UserConnection[] {
+  const found = list.some((entry) => entry.id === updated.id);
+  return found ? list.map((entry) => (entry.id === updated.id ? updated : entry)) : [...list, updated];
+}
+
+export function connectionError(code: number | null, status: number): string {
+  if (code !== null && CONNECTION_ERRORS[code] !== undefined) {
+    return CONNECTION_ERRORS[code];
+  }
+  if (status === 429) {
+    return "Trop de tentatives : patientez une minute avant de recommencer.";
+  }
+  if (status === 503) {
+    return "Ce service n'est pas disponible sur ce serveur pour le moment.";
+  }
+  return "L'opération n'a pas abouti. Réessayez dans un instant.";
+}

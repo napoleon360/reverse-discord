@@ -12,7 +12,6 @@ import type { SavedAccount } from "../src/lib/accountVault.ts";
 import { activeNow, activityLine, voiceGroups } from "../src/lib/activeNow.ts";
 import {
   BADGE_LABELS,
-  PROVIDERS,
   bioSegments,
   cleanGames,
   colorValue,
@@ -31,7 +30,7 @@ function account(id: string, refresh: string | null = null, server = SERVER): Sa
   return { server, id, username: `user${id}`, display_name: null, avatar_url: null, refresh, saved_at: 1 };
 }
 
-test("linked account addresses must be https with a public host", () => {
+test("bio links must be https with a public host", () => {
   assert.equal(httpsUrl(" HTTPS://GitHub.com/rcord?tab=repos "), "https://github.com/rcord?tab=repos");
   assert.equal(httpsUrl("https://open.spotify.com:443/user/x"), "https://open.spotify.com:443/user/x");
   for (const refused of [
@@ -49,11 +48,6 @@ test("linked account addresses must be https with a public host", () => {
     assert.equal(httpsUrl(refused), null, refused);
   }
   assert.equal(httpsUrl(`https://github.com/${"a".repeat(600)}`), null);
-  assert.equal(PROVIDERS.length, 8);
-  assert.deepEqual(
-    PROVIDERS.map((provider) => provider.id),
-    ["spotify", "steam", "github", "twitch", "playstation", "xbox", "youtube", "riot"],
-  );
 });
 
 test("profile themes round-trip colors and pick readable text", () => {
@@ -94,11 +88,7 @@ test("profile details are read defensively from the server payload", () => {
     theme: { primary: 1, accent: 2 },
     avatar_decoration: "neon",
     showcase_games: ["Hades", 3],
-    connections: [
-      { provider: "github", display_name: "alice", url: "https://github.com/alice", visible: true },
-      { provider: "myspace", display_name: "x" },
-      { provider: "steam", display_name: "" },
-    ],
+    connections: [{ id: "1", provider: "github", name: "alice", verified: true }, "x"],
     badges: ["bot", "unknown", "long_time_member"],
     created_at: 1_700_000_000,
     guild_joined_at: 1_710_000_000,
@@ -112,7 +102,7 @@ test("profile details are read defensively from the server payload", () => {
   assert.equal(details.pronouns, "elle");
   assert.deepEqual(details.theme, { primary: 1, accent: 2 });
   assert.deepEqual(details.showcase_games, ["Hades"]);
-  assert.deepEqual(details.connections.map((linked) => linked.provider), ["github"]);
+  assert.equal(details.connections.length, 2, "connections are read later by connections.ts");
   assert.deepEqual(details.badges, ["bot", "long_time_member"]);
   assert.equal(details.recent_activities.length, 1);
   assert.equal(details.friend_nickname, "Bibou");

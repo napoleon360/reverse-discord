@@ -132,7 +132,8 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
     label: { fr: "Connexions & Applications autorisées", en: "Connections & authorised apps" },
     options: [
       { label: "Serveur rcord connecté" },
-      { label: "Comptes liés (Spotify, Steam, GitHub…)", anchor: "linked-accounts" },
+      { label: "Connexions vérifiées (GitHub, Spotify, Twitch, Steam)", anchor: "linked-accounts" },
+      { label: "Vérifier un domaine", anchor: "linked-accounts" },
       { label: "Appareils mémorisés" },
       { label: "Autorisations du navigateur" },
       { label: "Applications autorisées" },

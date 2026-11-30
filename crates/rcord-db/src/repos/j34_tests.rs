@@ -57,7 +57,7 @@ async fn open(pool: &SqlitePool, id: u64, token: &str, refresh: &str, created_at
 async fn migration_0033_defaults_keep_guilds_private_and_sessions_without_sudo() {
     let db = seeded().await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 42);
+    assert_eq!(crate::pool::latest_migration(), 43);
     let settings = discovery::settings(pool, ARENA)
         .await
         .expect("settings")

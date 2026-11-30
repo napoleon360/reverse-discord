@@ -149,7 +149,7 @@ pub fn is_public_address(address: IpAddr) -> bool {
     }
 }
 
-fn literal_address(host: &str) -> Option<IpAddr> {
+pub fn literal_address(host: &str) -> Option<IpAddr> {
     host.strip_prefix('[')
         .and_then(|inner| inner.strip_suffix(']'))
         .unwrap_or(host)
@@ -184,7 +184,7 @@ impl Network {
         ))
     }
 
-    fn pin(&self, host: &str) -> Option<SocketAddr> {
+    pub fn pin(&self, host: &str) -> Option<SocketAddr> {
         match self {
             Self::Public => None,
             Self::Pinned(hosts) => hosts.get(&host.to_ascii_lowercase()).copied(),
@@ -987,6 +987,18 @@ pub struct Outbound {
     network: Network,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+impl Answer {
+    pub fn ok(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+}
+
 fn header_text(response: &Response, name: reqwest::header::HeaderName) -> Option<String> {
     response
         .headers()
@@ -1185,6 +1197,44 @@ impl Outbound {
             });
         }
         Err(Refusal::Redirects)
+    }
+
+    pub async fn call(
+        &self,
+        method: reqwest::Method,
+        url: &Url,
+        headers: &[(&'static str, String)],
+        body: Option<(&'static str, Vec<u8>)>,
+        max_bytes: usize,
+    ) -> Result<Answer, Refusal> {
+        within(OUTBOUND_TIMEOUT, async {
+            let client = self.client.as_ref().ok_or(Refusal::Unavailable)?;
+            self.admits(url)?;
+            let route = self.network.route(url)?;
+            let pinned = route.host.is_some();
+            let mut request = client.request(method, route.target);
+            if let Some(host) = route.host {
+                request = request.header(HOST, host);
+            }
+            for (name, value) in headers {
+                request = request.header(*name, value.as_str());
+            }
+            if let Some((content_type, bytes)) = body {
+                request = request.header(CONTENT_TYPE, content_type).body(bytes);
+            }
+            let response = request.send().await.map_err(transport)?;
+            if !pinned
+                && response
+                    .remote_addr()
+                    .is_some_and(|peer| !is_public_address(peer.ip()))
+            {
+                return Err(Refusal::Forbidden);
+            }
+            let status = response.status().as_u16();
+            let body = read_capped(response, max_bytes, false).await?;
+            Ok(Answer { status, body })
+        })
+        .await
     }
 
     pub async fn post(

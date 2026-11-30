@@ -20,6 +20,7 @@ struct Presence {
     connections: u32,
     custom: Option<CustomStatus>,
     seats: BTreeMap<SessionId, Seat>,
+    linked: Option<UserActivity>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,11 +70,13 @@ pub fn connect(
         connections: 0,
         custom: None,
         seats: BTreeMap::new(),
+        linked: None,
     });
     if presence.connections == 0 {
         presence.status = chosen;
         presence.custom = custom;
         presence.seats.clear();
+        presence.linked = None;
     }
     presence.connections += 1;
     presence.seats.entry(seat).or_default().connections += 1;
@@ -170,6 +173,23 @@ pub fn set_activities(
     ActivityOutcome::Changed
 }
 
+pub fn set_linked(user_id: UserId, activity: Option<UserActivity>) -> bool {
+    let mut table = presences();
+    match table.get_mut(&user_id) {
+        Some(presence) if presence.connections > 0 && presence.linked != activity => {
+            presence.linked = activity;
+            presence.status != PresenceStatus::Offline
+        }
+        _ => false,
+    }
+}
+
+pub fn linked(user_id: UserId) -> Option<UserActivity> {
+    presences()
+        .get(&user_id)
+        .and_then(|presence| presence.linked.clone())
+}
+
 pub fn expire_custom(user_ids: &[UserId]) -> Vec<UserId> {
     let mut table = presences();
     user_ids
@@ -192,6 +212,7 @@ fn view_of(presence: &Presence, viewer: Viewer, now: i64) -> PresenceView {
     }
     let mut activities: Vec<UserActivity> = Vec::new();
     if presence.status != PresenceStatus::Offline {
+        activities.extend(presence.linked.iter().cloned());
         let shared = presence
             .seats
             .values()
@@ -438,6 +459,34 @@ mod tests {
             Some(PresenceStatus::Idle)
         );
         assert_eq!(disconnect(user, seat(3)), Departure::Offline);
+    }
+
+    #[test]
+    fn a_linked_activity_is_shown_to_every_viewer_until_the_user_leaves() {
+        let user = UserId::from_u64(42_050);
+        let spotify = UserActivity::named(ActivityKind::Listening, "Spotify");
+        assert!(
+            !set_linked(user, Some(spotify.clone())),
+            "nobody is connected"
+        );
+        connect(user, seat(1), PresenceStatus::Online, None);
+        assert!(set_linked(user, Some(spotify.clone())));
+        assert!(!set_linked(user, Some(spotify.clone())), "unchanged");
+        for viewer in [Viewer::Owner, Viewer::Friend, Viewer::Member] {
+            assert_eq!(view(user, viewer, NOW).activities, vec![spotify.clone()]);
+        }
+        assert!(set_status(user, PresenceStatus::Offline));
+        assert!(view(user, Viewer::Member, NOW).activities.is_empty());
+        assert!(
+            !set_linked(user, None),
+            "an invisible user changes nothing visible"
+        );
+        assert!(set_status(user, PresenceStatus::Online));
+        assert!(set_linked(user, Some(spotify.clone())));
+        assert_eq!(disconnect(user, seat(1)), Departure::Offline);
+        connect(user, seat(2), PresenceStatus::Online, None);
+        assert_eq!(linked(user), None, "a new session starts without it");
+        assert_eq!(disconnect(user, seat(2)), Departure::Offline);
     }
 
     #[test]

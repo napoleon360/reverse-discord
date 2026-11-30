@@ -496,85 +496,27 @@ async fn pronouns_games_theme_and_badges_shape_the_full_profile() {
 }
 
 #[tokio::test]
-async fn linked_accounts_refuse_plain_http_and_keep_hidden_ones_private() {
+async fn manual_linked_accounts_are_gone_in_favour_of_verified_connections() {
     let server = spawn_server("connections").await;
     let alice = server.register("alice_links").await;
     let bob = server.register("bob_links").await;
     server.guild_with(&alice, &[&bob]).await;
-    for url in [
-        "http://github.com/alice",
-        "javascript:alert(1)",
-        "https://user:secret@github.com/alice",
-        "https://localhost/alice",
-        "ftp://github.com/alice",
-    ] {
+    for provider in ["github", "steam", "spotify", "youtube"] {
         let (status, body) = server
             .put(
-                "/users/@me/connections/github",
+                &format!("/users/@me/connections/{provider}"),
                 &alice,
-                json!({ "display_name": "alice", "url": url }),
+                json!({ "display_name": "torvalds", "url": "https://github.com/torvalds" }),
             )
             .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{url}: {body}");
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{provider}: {body}");
     }
-    let (status, _) = server
-        .put(
-            "/users/@me/connections/myspace",
-            &alice,
-            json!({ "display_name": "alice" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, body) = server
-        .put(
-            "/users/@me/connections/github",
-            &alice,
-            json!({ "display_name": "  alice-dev ", "url": "https://GitHub.com/alice-dev" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["display_name"], "alice-dev");
-    assert_eq!(body["url"], "https://github.com/alice-dev");
-    assert_eq!(body["visible"], true);
-    let (status, _) = server
-        .put(
-            "/users/@me/connections/steam",
-            &alice,
-            json!({ "display_name": "alice_steam", "visible": false }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = server
-        .put(
-            "/users/@me/connections/spotify",
-            &alice,
-            json!({ "display_name": "alice en musique", "url": null }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let (_, mine) = server.get("/users/@me/connections", &alice).await;
-    let providers: Vec<&str> = mine
-        .as_array()
-        .expect("connections")
-        .iter()
-        .filter_map(|account| account["provider"].as_str())
-        .collect();
-    assert_eq!(providers, ["spotify", "steam", "github"]);
+    let (status, mine) = server.get("/users/@me/connections", &alice).await;
+    assert_eq!(status, StatusCode::OK, "{mine}");
+    assert_eq!(mine, json!([]));
     let (_, seen) = server.get(&format!("/users/{}", alice.id), &bob).await;
-    let shown: Vec<&str> = seen["details"]["connections"]
-        .as_array()
-        .expect("shown")
-        .iter()
-        .filter_map(|account| account["provider"].as_str())
-        .collect();
-    assert_eq!(
-        shown,
-        ["spotify", "github"],
-        "the hidden Steam account stays private"
-    );
-    assert!(!seen.to_string().contains("alice_steam"));
-    let (status, _) = server.delete("/users/@me/connections/github", &alice).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(seen["details"]["connections"], json!([]));
+    assert!(!seen.to_string().contains("torvalds"));
     let (status, _) = server.delete("/users/@me/connections/github", &alice).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     server.cleanup().await;

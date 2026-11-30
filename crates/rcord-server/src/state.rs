@@ -104,6 +104,7 @@ pub struct AppState {
     pub afk: Arc<AfkBook>,
     pub stats: Arc<StatsCache>,
     pub previews: Arc<StreamPreviews>,
+    pub connections: Arc<crate::connections::ConnectionService>,
 }
 
 impl AppState {
@@ -151,6 +152,7 @@ impl AppState {
             afk: Arc::new(AfkBook::default()),
             stats: Arc::new(StatsCache::default()),
             previews: Arc::new(StreamPreviews::default()),
+            connections: Arc::new(crate::connections::ConnectionService::default()),
         }
     }
 

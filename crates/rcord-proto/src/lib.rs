@@ -8,6 +8,7 @@ pub mod calls;
 pub mod channel_tools;
 pub mod chat;
 pub mod companion;
+pub mod connections;
 pub mod discovery;
 pub mod e2ee;
 pub mod echo;

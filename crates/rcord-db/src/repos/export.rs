@@ -370,7 +370,6 @@ pub async fn head(
             pool,
             user_id,
             full_profile::DetailsView {
-                hidden_connections: true,
                 activities: full_profile::ActivityAudience::Everything,
                 guild: None,
                 now: generated_at,
@@ -378,6 +377,7 @@ pub async fn head(
         )
         .await?
         .unwrap_or_default(),
+        connections: super::connections::own(pool, user_id).await?,
         echo: exported_echo(pool, user_id).await?,
     }))
 }

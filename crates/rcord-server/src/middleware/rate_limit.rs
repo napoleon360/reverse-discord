@@ -67,6 +67,11 @@ pub const INVITE_TIER: Tier = Tier {
     burst: 40.0,
     refill_per_sec: 0.5,
 };
+pub const CONNECTION_TIER: Tier = Tier {
+    name: "connection",
+    burst: 30.0,
+    refill_per_sec: 0.2,
+};
 
 pub fn is_public_media(method: &Method, path: &str) -> bool {
     (method == Method::GET || method == Method::HEAD)
@@ -247,6 +252,18 @@ pub fn invite_page_admitted(state: &AppState, req: &Request) -> bool {
             &format!("{}:{key}", INVITE_TIER.name),
             INVITE_TIER.burst,
             INVITE_TIER.refill_per_sec,
+        )
+        .is_ok()
+}
+
+pub fn connection_page_admitted(state: &AppState, req: &Request) -> bool {
+    let key = client_key(client_ip(req, &state.http.trusted_proxies));
+    state
+        .rate_limiter
+        .take(
+            &format!("{}:{key}", CONNECTION_TIER.name),
+            CONNECTION_TIER.burst,
+            CONNECTION_TIER.refill_per_sec,
         )
         .is_ok()
 }

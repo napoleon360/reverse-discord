@@ -13,6 +13,7 @@ pub mod channel_prefs;
 pub mod channels;
 pub mod close_friends;
 pub mod companion;
+pub mod connections;
 pub mod discovery;
 pub mod dms;
 pub mod e2ee;

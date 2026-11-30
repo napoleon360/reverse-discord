@@ -120,9 +120,9 @@ async fn migration_0016_keeps_nicknames_preferences_and_seeds_the_server_cap() {
     let pool = &db.pool;
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        42
+        43
     );
-    assert_eq!(crate::pool::latest_migration(), 42);
+    assert_eq!(crate::pool::latest_migration(), 43);
     let cheffe = profiles::get(pool, HQ, ALICE)
         .await
         .expect("profile")

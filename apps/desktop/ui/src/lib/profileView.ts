@@ -1,20 +1,3 @@
-export type ConnectionProvider =
-  | "spotify"
-  | "steam"
-  | "github"
-  | "twitch"
-  | "playstation"
-  | "xbox"
-  | "youtube"
-  | "riot";
-
-export type LinkedAccount = {
-  provider: ConnectionProvider;
-  display_name: string;
-  url: string | null;
-  visible: boolean;
-};
-
 export type ProfileTheme = { primary: number; accent: number };
 
 export type ProfileBadge = "system" | "companion" | "bot" | "active_developer" | "long_time_member";
@@ -34,15 +17,13 @@ export type ProfileDetails = {
   theme: ProfileTheme | null;
   avatar_decoration: string | null;
   showcase_games: string[];
-  connections: LinkedAccount[];
+  connections: unknown[];
   badges: ProfileBadge[];
   created_at: number;
   guild_joined_at: number | null;
   recent_activities: RecentActivity[];
   friend_nickname: string | null;
 };
-
-export type ProviderInfo = { id: ConnectionProvider; label: string; color: string; glyph: string };
 
 export type BioSegment =
   | { kind: "text" | "bold" | "italic" | "code" | "strike"; text: string }
@@ -52,21 +33,9 @@ export type BioSegment =
 export const PRONOUNS_MAX = 40;
 export const GAMES_MAX = 5;
 export const GAME_MAX = 64;
-export const CONNECTION_NAME_MAX = 64;
-export const CONNECTION_URL_MAX = 512;
+export const PROFILE_URL_MAX = 512;
 export const NICKNAME_MAX = 32;
 export const NOTE_SAVE_DELAY_MS = 800;
-
-export const PROVIDERS: readonly ProviderInfo[] = [
-  { id: "spotify", label: "Spotify", color: "#1db954", glyph: "M5 9c4-1.4 9-1 13 1.2M6 12.6c3.4-1 7.4-.7 10.6 1M7 16c2.6-.7 5.6-.5 8 .8" },
-  { id: "steam", label: "Steam", color: "#1b2838", glyph: "M4 13l5 2.2M15.5 6.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM9 15.2a2.4 2.4 0 1 0 4.4 1.6L12.5 13" },
-  { id: "github", label: "GitHub", color: "#24292f", glyph: "M9 19c-4 1.3-4-2-6-2.5M15 21v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 0 0-6.2 0C6.6 2.8 5.6 3.1 5.6 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.2 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21" },
-  { id: "twitch", label: "Twitch", color: "#9146ff", glyph: "M5 3h15v10l-4 4h-4l-3 3v-3H5zM11 7v4M15 7v4" },
-  { id: "playstation", label: "PlayStation", color: "#00439c", glyph: "M9 4v15l3 1V7c0-1 1-1.4 1.6-.9.7.6.7 2.2 0 3.2M4 16l5 1.8M14 13l6 1.8-6 2.2" },
-  { id: "xbox", label: "Xbox", color: "#107c10", glyph: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM6 6c3 1 5.5 4 6 6 .5-2 3-5 6-6M5 18c2-4 5-6.5 7-6.5s5 2.5 7 6.5" },
-  { id: "youtube", label: "YouTube", color: "#ff0000", glyph: "M3 8.5c0-2 1.5-3.5 3.5-3.5h11C19.5 5 21 6.5 21 8.5v7c0 2-1.5 3.5-3.5 3.5h-11C4.5 19 3 17.5 3 15.5zM10 9l5 3-5 3z" },
-  { id: "riot", label: "Riot Games", color: "#d13639", glyph: "M4 6l13-3 3 14-6 1-1-4-2 4-4 1-1-6-2 1z" },
-];
 
 export const DECORATIONS: readonly { id: string; label: string }[] = [
   { id: "aurora", label: "Aurore" },
@@ -92,13 +61,8 @@ export const RECENT_LABELS: Readonly<Record<RecentKind, string>> = {
   streaming: "A diffusé",
 };
 
-const PROVIDER_IDS = new Set<string>(PROVIDERS.map((provider) => provider.id));
 const BADGES = new Set<string>(Object.keys(BADGE_LABELS));
 const RECENT_KINDS = new Set<string>(Object.keys(RECENT_LABELS));
-
-export function providerInfo(id: ConnectionProvider): ProviderInfo {
-  return PROVIDERS.find((provider) => provider.id === id) ?? PROVIDERS[0];
-}
 
 export function hexColor(value: number): string {
   return `#${Math.min(Math.max(Math.trunc(value), 0), 0xffffff).toString(16).padStart(6, "0")}`;
@@ -144,7 +108,7 @@ function publicHost(host: string): boolean {
 
 export function httpsUrl(raw: string): string | null {
   const text = raw.trim();
-  if (text === "" || [...text].length > CONNECTION_URL_MAX || /[\s\\"<>\p{Cc}]/u.test(text)) {
+  if (text === "" || [...text].length > PROFILE_URL_MAX || /[\s\\"<>\p{Cc}]/u.test(text)) {
     return null;
   }
   if (text.slice(0, 8).toLowerCase() !== "https://") {
@@ -215,21 +179,6 @@ function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-export function readConnection(raw: unknown): LinkedAccount | null {
-  const entry = record(raw);
-  const provider = text(entry?.provider);
-  const name = text(entry?.display_name);
-  if (entry === null || provider === null || name === null || !PROVIDER_IDS.has(provider)) {
-    return null;
-  }
-  return {
-    provider: provider as ConnectionProvider,
-    display_name: name,
-    url: text(entry.url),
-    visible: entry.visible !== false,
-  };
-}
-
 export function readDetails(raw: unknown): ProfileDetails | null {
   const entry = record(raw);
   if (entry === null) {
@@ -243,10 +192,7 @@ export function readDetails(raw: unknown): ProfileDetails | null {
     theme: primary === null || accent === null ? null : { primary, accent },
     avatar_decoration: text(entry.avatar_decoration),
     showcase_games: list(entry.showcase_games).filter((game): game is string => typeof game === "string"),
-    connections: list(entry.connections).flatMap((item) => {
-      const linked = readConnection(item);
-      return linked === null ? [] : [linked];
-    }),
+    connections: list(entry.connections),
     badges: list(entry.badges).filter((badge): badge is ProfileBadge => typeof badge === "string" && BADGES.has(badge)),
     created_at: count(entry.created_at) ?? 0,
     guild_joined_at: count(entry.guild_joined_at),

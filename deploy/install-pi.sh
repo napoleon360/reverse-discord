@@ -44,7 +44,7 @@ install -d -o root -g root -m 0700 /etc/rcord
 
 if [[ ! -f "$ENV_FILE" ]]; then
   install -o root -g root -m 0600 "$SOURCE/rcord.env.example" "$ENV_FILE"
-  for name in RCORD_VOICE_TOKEN_SECRET RCORD_ATTACHMENT_URL_SECRET RCORD_TOTP_SECRET RCORD_METRICS_TOKEN RCORD_PROXY_SECRET; do
+  for name in RCORD_VOICE_TOKEN_SECRET RCORD_ATTACHMENT_URL_SECRET RCORD_TOTP_SECRET RCORD_METRICS_TOKEN RCORD_PROXY_SECRET RCORD_OAUTH_ENC_KEY; do
     fill_secret "$name"
   done
   echo "created $ENV_FILE with fresh secrets"
@@ -53,7 +53,7 @@ if [[ ! -f "$ENV_FILE" ]]; then
 fi
 chown root:root "$ENV_FILE"
 chmod 0600 "$ENV_FILE"
-for name in RCORD_TOTP_SECRET RCORD_METRICS_TOKEN RCORD_PROXY_SECRET; do
+for name in RCORD_TOTP_SECRET RCORD_METRICS_TOKEN RCORD_PROXY_SECRET RCORD_OAUTH_ENC_KEY; do
   fill_secret "$name"
 done
 

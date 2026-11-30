@@ -3,35 +3,26 @@ use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use rcord_db::repos::friends;
 use rcord_db::repos::full_profile::{self, ActivityAudience, DetailsChanges, DetailsView};
 use rcord_proto::full_profile::{
-    validated_connection_name, validated_connection_url, validated_decoration, validated_games,
-    validated_nickname, validated_pronouns, ConnectionProvider, FriendNickname,
-    FriendNicknameRequest, LinkedAccount, LinkedAccountRequest, ProfileDetails, ProfileIssue,
-    UpdateProfileDetailsRequest, FRIEND_NICKNAME_UPDATE,
+    validated_decoration, validated_games, validated_nickname, validated_pronouns, FriendNickname,
+    FriendNicknameRequest, ProfileDetails, ProfileIssue, UpdateProfileDetailsRequest,
+    FRIEND_NICKNAME_UPDATE,
 };
 use rcord_proto::ids::{GuildId, UserId};
 use std::time::Duration;
 
 const DETAILS_LIMIT: u32 = 20;
 const DETAILS_WINDOW: Duration = Duration::from_secs(60);
-const CONNECTION_LIMIT: u32 = 20;
-const CONNECTION_WINDOW: Duration = Duration::from_secs(60);
 const NICKNAME_LIMIT: u32 = 30;
 const NICKNAME_WINDOW: Duration = Duration::from_secs(60);
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/users/@me/profile", get(own).patch(update))
-        .route("/users/@me/connections", get(own_connections))
-        .route(
-            "/users/@me/connections/{provider}",
-            put(link).delete(unlink),
-        )
         .route(
             "/users/@me/relationships/{user_id}/nickname",
             put(set_nickname),
@@ -70,7 +61,6 @@ pub(crate) async fn details_for(
         pool,
         target,
         DetailsView {
-            hidden_connections: own,
             activities: audience,
             guild,
             now: now(),
@@ -146,59 +136,6 @@ pub async fn update(
         return Err(AppError::NotFound);
     }
     Ok(Json(own_details(&state, user.id).await?))
-}
-
-pub async fn own_connections(
-    State(state): State<AppState>,
-    user: AuthUser,
-) -> AppResult<Json<Vec<LinkedAccount>>> {
-    Ok(Json(
-        full_profile::connections(&state.db.pool, user.id, true).await?,
-    ))
-}
-
-fn provider_of(raw: &str) -> AppResult<ConnectionProvider> {
-    ConnectionProvider::parse(raw).ok_or(AppError::NotFound)
-}
-
-pub async fn link(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(provider): Path<String>,
-    Json(body): Json<LinkedAccountRequest>,
-) -> AppResult<Json<LinkedAccount>> {
-    let provider = provider_of(&provider)?;
-    let account = LinkedAccount {
-        provider,
-        display_name: validated_connection_name(&body.display_name).map_err(refused)?,
-        url: validated_connection_url(body.url.as_deref()).map_err(refused)?,
-        visible: body.visible,
-    };
-    state.throttle(
-        &format!("connections:{}", user.id),
-        CONNECTION_LIMIT,
-        CONNECTION_WINDOW,
-    )?;
-    full_profile::upsert_connection(&state.db.pool, user.id, &account, now()).await?;
-    Ok(Json(account))
-}
-
-pub async fn unlink(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(provider): Path<String>,
-) -> AppResult<StatusCode> {
-    let provider = provider_of(&provider)?;
-    state.throttle(
-        &format!("connections:{}", user.id),
-        CONNECTION_LIMIT,
-        CONNECTION_WINDOW,
-    )?;
-    if full_profile::remove_connection(&state.db.pool, user.id, provider).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(AppError::NotFound)
-    }
 }
 
 pub async fn set_nickname(

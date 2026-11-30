@@ -163,6 +163,11 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
                 if stale > 0 {
                     debug!(stale, "stale stream previews dropped");
                 }
+                match rcord_db::repos::connections::purge_expired(&state.db.pool, now_secs()).await {
+                    Ok(0) => {}
+                    Ok(removed) => debug!(removed, "expired connection flows and domain challenges removed"),
+                    Err(error) => warn!(%error, "connection flows could not be purged"),
+                }
                 let closed = crate::gateway::whiteboard::sweep(&state);
                 if closed > 0 {
                     debug!(closed, "idle whiteboards settled");

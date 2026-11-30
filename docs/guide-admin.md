@@ -86,6 +86,13 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_ADMIN_ALLOWLIST` | vide | identifiants numériques des comptes autorisés à administrer, séparés par des virgules (64 au plus). Posée, un compte marqué administrateur mais absent de la liste reçoit 403 `40059` sur `/admin/…` et n’est plus vu comme administrateur par l’interface (J34, `SECURITY.md`) |
 | `RCORD_REGISTRATION_MODE` | vide | `open`, `invite_only` ou `closed` : fixe le mode d’inscription depuis l’hôte, au-dessus du réglage du Panneau Admin, qui ne peut plus le changer (403 `40065`) ; vide : réglage de la base (J34) |
 | `RCORD_ACCESS_TOKEN_TTL_SECS` | `3600` | durée du jeton d’accès (300 à 604 800 s, jamais plus que `RCORD_SESSION_TTL_SECS`) ; la session elle-même dure `RCORD_SESSION_TTL_SECS` et se prolonge par `POST /auth/refresh` (J34) |
+| `RCORD_PUBLIC_URL` | vide | J46b : origine https de l’instance (`https://chat.example.org`, sans chemin ; `http://` admis seulement sur la boucle locale). Source unique de l’adresse de retour OAuth `<RCORD_PUBLIC_URL>/api/v1/connections/<fournisseur>/callback` et du royaume OpenID de Steam. Vide : GitHub, Spotify, Twitch et Steam indisponibles |
+| `RCORD_OAUTH_ENC_KEY` | vide (tirée au hasard par `install-pi.sh` depuis J46b) | vide ou 32 octets au moins (`openssl rand -hex 32`), contrôlée comme les autres secrets au démarrage ; source (HKDF-SHA256) de la clé AES-256-GCM des jetons OAuth et de la clé HMAC des `state`. Vide : GitHub, Spotify et Twitch indisponibles (aucun jeton n’est jamais gardé en clair), Steam et domaine restent possibles |
+| `RCORD_OAUTH_GITHUB_CLIENT_ID`, `RCORD_OAUTH_GITHUB_CLIENT_SECRET` | vides | J46b : application OAuth GitHub (PKCE `S256`) |
+| `RCORD_OAUTH_SPOTIFY_CLIENT_ID` | vide | J46b : application Spotify (PKCE `S256`, sans secret ; `RCORD_OAUTH_SPOTIFY_CLIENT_SECRET` est lu mais inutile) |
+| `RCORD_OAUTH_TWITCH_CLIENT_ID`, `RCORD_OAUTH_TWITCH_CLIENT_SECRET` | vides | J46b : application Twitch (secret client, pas de PKCE) |
+| `RCORD_OAUTH_STEAM_CLIENT_SECRET` | vide | J46b : clé Web API Steam (pseudo et date de création) ; Steam OpenID n’a pas d’identifiant client |
+| `RCORD_DNS_RESOLVER` | vide | J46b : `ip` ou `ip:port` du résolveur DNS utilisé pour la vérification de domaine (TXT, puis A et AAAA du fichier `.well-known`) ; vide : premier `nameserver` de `/etc/resolv.conf`, sinon vérification de domaine indisponible (cas de Windows) |
 | `RUST_LOG` | `info` | filtre des journaux (`tracing`) |
 
 ### `rcord-voice`
@@ -367,3 +374,20 @@ La migration `0022` (jalon J20) ajoute les fils de discussion, les événements 
 Les mesures réelles (latences REST et gateway, recherche, mémoire, CPU du SFU, taille des binaires et du paquet de l’interface), leur matériel et leurs commandes sont dans `docs/benchmarks.md`. Elles ont été faites sur le poste de développement Windows : aucune ne vaut pour le Raspberry Pi 4, où elles restent à refaire avec `rcord-loadtest`.
 
 Le serveur lit les 128 premiers Mio du fichier de la base par projection mémoire (`mmap_size`, fixé dans le code). La mémoire résidente de `rcord-server` inclut donc les pages de la base qu’il a parcourues : c’est du cache de fichier que le système reprend au besoin, pas de la mémoire privée.
+
+## 16. Connexions vérifiées (J46b)
+
+Les connexions de profil remplacent les « comptes liés » saisis à la main de J36 (la migration `0043` efface ces anciennes lignes, jamais vérifiées). Chaque connexion est prouvée par le service lui-même :
+
+- **GitHub** (OAuth 2.0, PKCE `S256`), **Spotify** (OAuth 2.0, PKCE `S256`, sans secret client) et **Twitch** (OAuth 2.0, secret client) : déclarez une application chez le fournisseur avec l’adresse de retour `https://<hôte>/api/v1/connections/<github|spotify|twitch>/callback`, puis posez `RCORD_PUBLIC_URL`, `RCORD_OAUTH_ENC_KEY` et les identifiants (section 4). Portées demandées : aucune pour GitHub et Twitch (profil public), `user-read-private user-read-currently-playing` pour Spotify (abonnement Premium, abonnés et titre en cours si l’utilisateur l’affiche comme statut).
+- **Steam** (OpenID 2.0) : `RCORD_PUBLIC_URL` et `RCORD_OAUTH_STEAM_CLIENT_SECRET` (clé Web API). Le serveur revérifie chaque assertion auprès de Steam (`check_authentication`) et n’accepte que l’adresse de retour exacte du flux.
+- **Domaine** : aucune clé ; il faut un résolveur DNS (`/etc/resolv.conf` sur le Pi, `RCORD_DNS_RESOLVER` ailleurs). Le serveur lit `_rcord.<domaine>` en TXT ou `https://<domaine>/.well-known/rcord-verification.txt`, n’ouvre de connexion que vers des adresses publiques résolues par lui (jamais la boucle locale, le réseau privé ni les métadonnées cloud), en https sur le port 443, 5 s et 4 Kio au plus.
+
+Sécurité : le flux part de rcord (`POST …/authorize`, ticket d’une minute), passe par une page de départ qui pose un cookie de liaison `HttpOnly; SameSite=Lax` puis redirige vers le fournisseur avec un `state` signé (HMAC-SHA256, 10 minutes, usage unique, lié au compte, au fournisseur et au navigateur) ; la page de retour, sans script, refuse un `state` falsifié, expiré, rejoué ou venu d’un autre navigateur. Les jetons sont chiffrés en AES-256-GCM en base (la table refuse une valeur en clair), jamais renvoyés par l’API ni journalisés. Débits : 10 lancements par 10 minutes et par compte, 30 pages de retour puis une toutes les 5 s par adresse, 10 vérifications de domaine par 10 minutes, 6 actualisations par minute ; 20 connexions par compte dont 5 domaines.
+
+Exploitation :
+
+- Le journal de démarrage écrit `verified account connections available=… unavailable=…` et un avertissement par prérequis manquant.
+- Changer `RCORD_OAUTH_ENC_KEY` rend illisibles les jetons déjà enregistrés : « Actualiser » répond alors `40095` et l’utilisateur doit relier son compte. Une restauration de sauvegarde exige la même clé.
+- « Afficher Spotify comme statut » interroge Spotify toutes les 30 s pour au plus 200 utilisateurs connectés.
+- Déconnecter un compte dans rcord efface ses jetons du serveur ; pour retirer aussi l’autorisation chez le fournisseur, l’utilisateur la révoque dans les réglages de GitHub, Spotify ou Twitch.

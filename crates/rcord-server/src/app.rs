@@ -66,6 +66,8 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
         );
     }
     state.totp_vault = vault;
+    state.connections = Arc::new(crate::connections::ConnectionService::from_env()?);
+    report_connections(&state.connections);
     crate::system::ensure(&state).await?;
     let away = crate::echo::load_afk(&state).await?;
     if away > 0 {
@@ -75,6 +77,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     tokio::spawn(maintenance::run_periodic(state.clone()));
     tokio::spawn(crate::timers::run(state.clone()));
     tokio::spawn(crate::feeds::run(state.clone()));
+    tokio::spawn(crate::connections::activity::run(state.clone()));
     let app = router(state);
 
     let listener = TcpListener::bind(config.http_bind).await?;
@@ -119,6 +122,28 @@ async fn require_totp_key(vault: &TotpVault, db: &Db) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn report_connections(service: &crate::connections::ConnectionService) {
+    let available: Vec<&str> = rcord_proto::connections::ConnectionProvider::ALL
+        .into_iter()
+        .filter(|provider| service.available(*provider))
+        .map(rcord_proto::connections::ConnectionProvider::as_str)
+        .collect();
+    info!(
+        available = available.join(","),
+        unavailable = service.missing().join(","),
+        "verified account connections"
+    );
+    if service.public_url().is_none() {
+        warn!("{} is not set: GitHub, Spotify, Twitch and Steam connections stay unavailable (no OAuth callback address)", crate::connections::PUBLIC_URL_VAR);
+    }
+    if !service.seals() {
+        warn!("{} is not set: GitHub, Spotify and Twitch connections stay unavailable (their tokens are only stored encrypted)", crate::connections::ENC_KEY_VAR);
+    }
+    if service.dns.server().is_none() {
+        warn!("{} is not set and /etc/resolv.conf names no resolver: domain verification stays unavailable", crate::connections::dns::RESOLVER_VAR);
+    }
+}
+
 fn warn_about_transport(config: &Config, http: &HttpPolicy) {
     if !config.http_bind.ip().is_loopback() {
         warn!(
@@ -147,6 +172,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::friends::routes())
         .merge(api::close_friends::routes())
         .merge(api::full_profile::routes())
+        .merge(api::connections::routes())
         .merge(api::dms::routes())
         .merge(api::reactions::routes())
         .merge(api::read_states::routes())
@@ -391,6 +417,15 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             middleware::rate_limit::limit_requests,
         ));
+    routes = routes
+        .route(
+            crate::connections::START_ROUTE,
+            get(api::connections::start_page),
+        )
+        .route(
+            crate::connections::CALLBACK_ROUTE,
+            get(api::connections::callback_page),
+        );
     if http.ui_dir.is_some() {
         routes = routes.route(
             INVITE_PAGE_ROUTE,

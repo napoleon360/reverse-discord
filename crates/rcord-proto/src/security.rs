@@ -291,6 +291,8 @@ pub struct DataExport {
     #[serde(default)]
     pub showcase: crate::full_profile::ProfileDetails,
     #[serde(default)]
+    pub connections: Vec<crate::connections::UserConnection>,
+    #[serde(default)]
     pub echo: ExportedEcho,
 }
 

@@ -4,8 +4,7 @@ use super::full_profile::{
 use super::{begin_immediate, friends, sessions};
 use crate::Db;
 use rcord_proto::full_profile::{
-    ConnectionProvider, LinkedAccount, ProfileBadge, ProfileTheme, LONG_TIME_MEMBER_SECS,
-    RECENT_ACTIVITIES_MAX,
+    ProfileBadge, ProfileTheme, LONG_TIME_MEMBER_SECS, RECENT_ACTIVITIES_MAX,
 };
 use rcord_proto::ids::{GuildId, SessionId, UserId};
 use rcord_proto::presence::ActivityKind;
@@ -42,7 +41,6 @@ fn span(name: &str, ended_at: i64, in_guilds: bool) -> ActivitySpan {
 
 fn everything(guild: Option<GuildId>) -> DetailsView {
     DetailsView {
-        hidden_connections: true,
         activities: ActivityAudience::Everything,
         guild,
         now: NOW,
@@ -53,7 +51,7 @@ fn everything(guild: Option<GuildId>) -> DetailsView {
 async fn migration_0036_adds_profile_columns_and_tables() {
     let db = seeded().await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 42);
+    assert_eq!(crate::pool::latest_migration(), 43);
     let basics = full_profile::basics(pool, ALICE)
         .await
         .expect("basics")
@@ -66,8 +64,9 @@ async fn migration_0036_adds_profile_columns_and_tables() {
         .expect("games")
         .is_empty());
     let refused = sqlx::query(
-        "INSERT INTO user_connections (user_id, provider, display_name, url, updated_at)
-         VALUES (1, 'github', 'alice', 'http://github.com/alice', 1)",
+        "INSERT INTO user_connections
+             (id, user_id, provider, external_id, name, profile_url, created_at, refreshed_at)
+         VALUES (1, 1, 'github', '1', 'alice', 'http://github.com/alice', 1, 1)",
     )
     .execute(pool)
     .await;
@@ -197,80 +196,6 @@ async fn badges_follow_the_account_kind_age_and_applications() {
     .await
     .expect("application");
     assert!(full_profile::develops(pool, BOB).await.expect("one app"));
-}
-
-#[tokio::test]
-async fn hidden_connections_stay_private_and_are_listed_in_provider_order() {
-    let db = seeded().await;
-    let pool = &db.pool;
-    for (provider, visible) in [
-        (ConnectionProvider::Steam, false),
-        (ConnectionProvider::Github, true),
-        (ConnectionProvider::Spotify, true),
-    ] {
-        full_profile::upsert_connection(
-            pool,
-            ALICE,
-            &LinkedAccount {
-                provider,
-                display_name: format!("alice-{}", provider.as_str()),
-                url: (provider == ConnectionProvider::Github)
-                    .then(|| "https://github.com/alice".to_string()),
-                visible,
-            },
-            NOW,
-        )
-        .await
-        .expect("connection");
-    }
-    let mine = full_profile::connections(pool, ALICE, true)
-        .await
-        .expect("all");
-    assert_eq!(
-        mine.iter()
-            .map(|account| account.provider)
-            .collect::<Vec<_>>(),
-        vec![
-            ConnectionProvider::Spotify,
-            ConnectionProvider::Steam,
-            ConnectionProvider::Github
-        ]
-    );
-    let shown = full_profile::connections(pool, ALICE, false)
-        .await
-        .expect("visible");
-    assert_eq!(shown.len(), 2);
-    assert!(shown.iter().all(|account| account.visible));
-    full_profile::upsert_connection(
-        pool,
-        ALICE,
-        &LinkedAccount {
-            provider: ConnectionProvider::Steam,
-            display_name: "Alice sur Steam".into(),
-            url: None,
-            visible: true,
-        },
-        NOW + 1,
-    )
-    .await
-    .expect("update");
-    assert_eq!(
-        full_profile::connections(pool, ALICE, false)
-            .await
-            .expect("visible")
-            .len(),
-        3
-    );
-    assert!(
-        full_profile::remove_connection(pool, ALICE, ConnectionProvider::Steam)
-            .await
-            .expect("remove")
-    );
-    assert!(
-        !full_profile::remove_connection(pool, ALICE, ConnectionProvider::Steam)
-            .await
-            .expect("already removed")
-    );
 }
 
 #[tokio::test]

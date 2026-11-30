@@ -72,6 +72,26 @@ Vérifiez aussi, sans les modifier :
 - `RCORD_TRUSTED_PROXIES=127.0.0.1,::1` (Caddy est sur le Pi) ;
 - `RCORD_TOTP_SECRET`, `RCORD_METRICS_TOKEN` et `RCORD_PROXY_SECRET` ne sont pas vides. `RCORD_PROXY_SECRET` doit rester 64 caractères hexadécimaux : `install-pi.sh` le recopie dans le `Caddyfile`, qui l’envoie au serveur (`X-Rcord-Proxy-Secret`). Sans lui, le serveur ignore l’adresse réelle des clients (tous partageraient une seule limite de débit).
 - Gardez une copie de `RCORD_TOTP_SECRET` hors du Pi (gestionnaire de mots de passe) : sans elle, une base restaurée qui contient des secrets de double authentification refuse de démarrer.
+- `RCORD_OAUTH_ENC_KEY` n’est pas vide (tirée au hasard par `install-pi.sh` depuis J46b, ajoutée aussi à un fichier existant au déploiement suivant). Elle chiffre en AES-256-GCM les jetons des connexions GitHub, Spotify et Twitch et signe les flux de connexion : gardez-en une copie hors du Pi. La changer rend les jetons enregistrés illisibles (les connexions restent affichées, mais « Actualiser » demande de les relier de nouveau).
+
+### Connexions vérifiées (facultatif, J46b)
+
+Les connexions de profil (GitHub, Spotify, Twitch, Steam, domaine) sont vérifiées par le service lui-même. La vérification de domaine marche sans rien ajouter : le serveur interroge le résolveur DNS de `/etc/resolv.conf` (ou `RCORD_DNS_RESOLVER=<ip>[:port]`). Pour les autres, ajoutez :
+
+```
+RCORD_PUBLIC_URL=https://pi.<votre-tailnet>.ts.net
+RCORD_OAUTH_GITHUB_CLIENT_ID=...
+RCORD_OAUTH_GITHUB_CLIENT_SECRET=...
+RCORD_OAUTH_SPOTIFY_CLIENT_ID=...
+RCORD_OAUTH_TWITCH_CLIENT_ID=...
+RCORD_OAUTH_TWITCH_CLIENT_SECRET=...
+RCORD_OAUTH_STEAM_CLIENT_SECRET=<clé Web API Steam>
+```
+
+- `RCORD_PUBLIC_URL` est l’origine https exacte de l’instance (sans chemin ni barre finale) : c’est d’elle que le serveur tire l’adresse de retour, jamais du client.
+- Chez chaque fournisseur, déclarez une application dont l’adresse de retour est `https://<hôte>/api/v1/connections/<fournisseur>/callback` (`github`, `spotify`, `twitch`) : GitHub → Settings → Developer settings → OAuth Apps ; Spotify → developer.spotify.com/dashboard (Web API) ; Twitch → dev.twitch.tv/console/apps. Steam n’a pas d’application : demandez une clé Web API sur steamcommunity.com/dev/apikey (domaine de l’instance).
+- Un fournisseur sans identifiants reste affiché « Non configuré » dans Paramètres → Connexions ; le journal de démarrage liste `available=` et `unavailable=`.
+- Une instance joignable seulement par le tailnet convient : le navigateur de l’utilisateur revient sur l’instance, le fournisseur ne la contacte jamais. Le Pi, lui, doit joindre les API des fournisseurs (sortie https).
 
 ## 7. Second déploiement avec le pare-feu, puis contrôles
 

@@ -7,80 +7,11 @@ use serde::{Deserialize, Serialize};
 pub const PRONOUNS_MAX_CHARS: usize = 40;
 pub const SHOWCASE_GAMES_MAX: usize = 5;
 pub const SHOWCASE_GAME_MAX_CHARS: usize = 64;
-pub const CONNECTION_NAME_MAX_CHARS: usize = 64;
-pub const CONNECTION_URL_MAX_CHARS: usize = 512;
 pub const FRIEND_NICKNAME_MAX_CHARS: usize = 32;
 pub const RECENT_ACTIVITIES_MAX: usize = 10;
 pub const LONG_TIME_MEMBER_SECS: i64 = 365 * 86_400;
 pub const AVATAR_DECORATIONS: [&str; 6] = ["aurora", "ember", "frost", "neon", "sakura", "gold"];
 pub const FRIEND_NICKNAME_UPDATE: &str = "FRIEND_NICKNAME_UPDATE";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ConnectionProvider {
-    Spotify,
-    Steam,
-    Github,
-    Twitch,
-    Playstation,
-    Xbox,
-    Youtube,
-    Riot,
-}
-
-impl ConnectionProvider {
-    pub const ALL: [ConnectionProvider; 8] = [
-        Self::Spotify,
-        Self::Steam,
-        Self::Github,
-        Self::Twitch,
-        Self::Playstation,
-        Self::Xbox,
-        Self::Youtube,
-        Self::Riot,
-    ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Spotify => "spotify",
-            Self::Steam => "steam",
-            Self::Github => "github",
-            Self::Twitch => "twitch",
-            Self::Playstation => "playstation",
-            Self::Xbox => "xbox",
-            Self::Youtube => "youtube",
-            Self::Riot => "riot",
-        }
-    }
-
-    pub fn parse(raw: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|provider| provider.as_str() == raw)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LinkedAccount {
-    pub provider: ConnectionProvider,
-    pub display_name: String,
-    #[serde(default)]
-    pub url: Option<String>,
-    pub visible: bool,
-}
-
-fn shown() -> bool {
-    true
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LinkedAccountRequest {
-    pub display_name: String,
-    #[serde(default)]
-    pub url: Option<String>,
-    #[serde(default = "shown")]
-    pub visible: bool,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileTheme {
@@ -124,7 +55,7 @@ pub struct ProfileDetails {
     #[serde(default)]
     pub showcase_games: Vec<String>,
     #[serde(default)]
-    pub connections: Vec<LinkedAccount>,
+    pub connections: Vec<crate::connections::PublicConnection>,
     #[serde(default)]
     pub badges: Vec<ProfileBadge>,
     #[serde(default)]
@@ -195,8 +126,6 @@ pub enum ProfileIssue {
     TooManyGames,
     Theme,
     Decoration,
-    ConnectionName,
-    ConnectionUrl,
     Nickname,
 }
 
@@ -214,12 +143,6 @@ impl ProfileIssue {
             Self::Decoration => format!(
                 "avatar_decoration must be one of {}",
                 AVATAR_DECORATIONS.join(", ")
-            ),
-            Self::ConnectionName => format!(
-                "display_name must contain 1 to {CONNECTION_NAME_MAX_CHARS} printable characters"
-            ),
-            Self::ConnectionUrl => format!(
-                "url must be an https:// address of at most {CONNECTION_URL_MAX_CHARS} characters"
             ),
             Self::Nickname => format!(
                 "nickname must contain at most {FRIEND_NICKNAME_MAX_CHARS} printable characters"
@@ -290,127 +213,15 @@ pub fn validated_decoration(raw: Option<&str>) -> Result<Option<String>, Profile
         .ok_or(ProfileIssue::Decoration)
 }
 
-pub fn validated_connection_name(raw: &str) -> Result<String, ProfileIssue> {
-    single_line(raw, CONNECTION_NAME_MAX_CHARS).ok_or(ProfileIssue::ConnectionName)
-}
-
-fn host_is_public_name(host: &str) -> bool {
-    let labels: Vec<&str> = host.split('.').collect();
-    labels.len() >= 2
-        && labels.iter().all(|label| {
-            !label.is_empty()
-                && label.len() <= 63
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        })
-        && labels
-            .last()
-            .is_some_and(|top| top.bytes().any(|byte| byte.is_ascii_alphabetic()))
-}
-
-pub fn validated_connection_url(raw: Option<&str>) -> Result<Option<String>, ProfileIssue> {
-    let Some(text) = raw.map(str::trim).filter(|text| !text.is_empty()) else {
-        return Ok(None);
-    };
-    let refused = Err(ProfileIssue::ConnectionUrl);
-    if text.chars().count() > CONNECTION_URL_MAX_CHARS
-        || text
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '\\' | '"' | '<' | '>'))
-    {
-        return refused;
-    }
-    let Some(scheme) = text.get(..8) else {
-        return refused;
-    };
-    if !scheme.eq_ignore_ascii_case("https://") {
-        return refused;
-    }
-    let rest = &text[8..];
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-    if authority.contains('@') {
-        return refused;
-    }
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((host, port)) => (host, Some(port)),
-        None => (authority, None),
-    };
-    if port.is_some_and(|port| port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit())) {
-        return refused;
-    }
-    if !host_is_public_name(host) {
-        return refused;
-    }
-    Ok(Some(format!(
-        "https://{}{}",
-        authority.to_ascii_lowercase(),
-        &rest[authority_end..]
-    )))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn providers_round_trip_and_serialize_in_snake_case() {
-        for provider in ConnectionProvider::ALL {
-            assert_eq!(ConnectionProvider::parse(provider.as_str()), Some(provider));
-            assert_eq!(
-                serde_json::to_value(provider).expect("provider"),
-                serde_json::json!(provider.as_str())
-            );
-        }
-        assert_eq!(ConnectionProvider::parse("myspace"), None);
+    fn badges_serialize_in_snake_case() {
         assert_eq!(
             serde_json::to_value(ProfileBadge::LongTimeMember).expect("badge"),
             serde_json::json!("long_time_member")
-        );
-    }
-
-    #[test]
-    fn connection_urls_must_be_https_with_a_public_host() {
-        assert_eq!(validated_connection_url(None), Ok(None));
-        assert_eq!(validated_connection_url(Some("   ")), Ok(None));
-        assert_eq!(
-            validated_connection_url(Some(" HTTPS://GitHub.com/rcord?tab=repos ")),
-            Ok(Some("https://github.com/rcord?tab=repos".into()))
-        );
-        assert_eq!(
-            validated_connection_url(Some("https://open.spotify.com:443/user/x")),
-            Ok(Some("https://open.spotify.com:443/user/x".into()))
-        );
-        for refused in [
-            "http://github.com/rcord",
-            "javascript:alert(1)",
-            "//github.com/rcord",
-            "https://",
-            "https://localhost/x",
-            "https://user:pass@github.com/",
-            "https://github.com:/x",
-            "https://-bad.example.com",
-            "https://github.com/a b",
-            "https://github.com/\"onload=",
-            "https://127.0.0.1/x",
-            "ftp://github.com",
-        ] {
-            assert_eq!(
-                validated_connection_url(Some(refused)),
-                Err(ProfileIssue::ConnectionUrl),
-                "{refused}"
-            );
-        }
-        let long = format!(
-            "https://github.com/{}",
-            "a".repeat(CONNECTION_URL_MAX_CHARS)
-        );
-        assert_eq!(
-            validated_connection_url(Some(&long)),
-            Err(ProfileIssue::ConnectionUrl)
         );
     }
 
@@ -479,8 +290,5 @@ mod tests {
         assert_eq!(parsed.showcase_games, Some(vec!["Hades".to_string()]));
         assert!(!parsed.is_empty());
         assert!(UpdateProfileDetailsRequest::default().is_empty());
-        let linked: LinkedAccountRequest =
-            serde_json::from_str(r#"{"display_name":"rcord"}"#).expect("linked");
-        assert!(linked.visible);
     }
 }
