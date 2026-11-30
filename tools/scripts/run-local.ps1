@@ -10,7 +10,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if ($DataDir) { $data = [System.IO.Path]::GetFullPath($DataDir) } else { $data = Join-Path $root "data" }
 $secretsFile = Join-Path $data "dev-secrets.env"
-$secretNames = @("RCORD_TOTP_SECRET", "RCORD_VOICE_TOKEN_SECRET", "RCORD_ATTACHMENT_URL_SECRET", "RCORD_METRICS_TOKEN")
+$secretNames = @("RCORD_TOTP_SECRET", "RCORD_VOICE_TOKEN_SECRET", "RCORD_ATTACHMENT_URL_SECRET", "RCORD_METRICS_TOKEN", "RCORD_OAUTH_ENC_KEY")
 $serverExe = Join-Path $root "target\debug\rcord-server.exe"
 $voiceExe = Join-Path $root "target\debug\rcord-voice.exe"
 $uiDist = Join-Path $root "apps\desktop\ui\dist"
@@ -87,6 +87,17 @@ $settings = [ordered]@{
   RUST_LOG = "info,rcord_server=debug,rcord_voice=debug"
 }
 foreach ($name in $secretNames) { $settings[$name] = $secrets[$name] }
+$resolver = [Environment]::GetEnvironmentVariable("RCORD_DNS_RESOLVER")
+if ([string]::IsNullOrWhiteSpace($resolver)) {
+  $resolver = Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+    ForEach-Object { $_.ServerAddresses } |
+    Where-Object { $_ -and $_ -notlike "127.*" } |
+    Select-Object -First 1
+}
+if ($resolver) { $settings["RCORD_DNS_RESOLVER"] = "$resolver" }
+$publicUrl = [Environment]::GetEnvironmentVariable("RCORD_PUBLIC_URL")
+if ([string]::IsNullOrWhiteSpace($publicUrl)) { $publicUrl = "http://127.0.0.1:$Port" }
+$settings["RCORD_PUBLIC_URL"] = $publicUrl
 foreach ($entry in $settings.GetEnumerator()) {
   [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, "Process")
 }

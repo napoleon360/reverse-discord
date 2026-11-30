@@ -92,7 +92,7 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_OAUTH_SPOTIFY_CLIENT_ID` | vide | J46b : application Spotify (PKCE `S256`, sans secret ; `RCORD_OAUTH_SPOTIFY_CLIENT_SECRET` est lu mais inutile) |
 | `RCORD_OAUTH_TWITCH_CLIENT_ID`, `RCORD_OAUTH_TWITCH_CLIENT_SECRET` | vides | J46b : application Twitch (secret client, pas de PKCE) |
 | `RCORD_OAUTH_STEAM_CLIENT_SECRET` | vide | J46b : clé Web API Steam (pseudo et date de création) ; Steam OpenID n’a pas d’identifiant client |
-| `RCORD_DNS_RESOLVER` | vide | J46b : `ip` ou `ip:port` du résolveur DNS utilisé pour la vérification de domaine (TXT, puis A et AAAA du fichier `.well-known`) ; vide : premier `nameserver` de `/etc/resolv.conf`, sinon vérification de domaine indisponible (cas de Windows) |
+| `RCORD_DNS_RESOLVER` | vide | J46b : `ip` ou `ip:port` du résolveur DNS utilisé pour la vérification de domaine (TXT, puis A et AAAA du fichier `.well-known`) ; vide : premier `nameserver` de `/etc/resolv.conf`, sinon vérification de domaine indisponible (cas de Windows, où `tools/scripts/run-local.ps1` le pose d’après la configuration DNS du système, avec `RCORD_PUBLIC_URL=http://127.0.0.1:<port>` et une `RCORD_OAUTH_ENC_KEY` de développement gardée dans `dev-secrets.env`) |
 | `RUST_LOG` | `info` | filtre des journaux (`tracing`) |
 
 ### `rcord-voice`
