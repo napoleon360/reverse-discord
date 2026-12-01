@@ -223,6 +223,7 @@ pub fn check_startup(bind: SocketAddr, production: bool) -> anyhow::Result<()> {
     let voice = env_or(VOICE_SECRET_VAR, "");
     let urls = env_or(URL_SECRET_VAR, "");
     let connections = env_or(crate::connections::ENC_KEY_VAR, "");
+    let turn = env_or(crate::turn::SECRET_VAR, "");
     let secrets = [
         StartupSecret {
             name: TOTP_SECRET_VAR,
@@ -242,6 +243,11 @@ pub fn check_startup(bind: SocketAddr, production: bool) -> anyhow::Result<()> {
         StartupSecret {
             name: crate::connections::ENC_KEY_VAR,
             value: &connections,
+            required: false,
+        },
+        StartupSecret {
+            name: crate::turn::SECRET_VAR,
+            value: &turn,
             required: false,
         },
     ];

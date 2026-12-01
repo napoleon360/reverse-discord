@@ -108,12 +108,25 @@ impl GifProvider {
 
     pub fn from_env() -> anyhow::Result<Self> {
         let read = |name: &str| std::env::var(name).unwrap_or_default();
-        let provider = read(PROVIDER_VAR);
+        Self::configure(
+            &read(PROVIDER_VAR),
+            &read(API_KEY_VAR),
+            &read(JSON_URL_VAR),
+            &read(JSON_MEDIA_HOSTS_VAR),
+        )
+    }
+
+    pub fn configure(
+        provider: &str,
+        api_key: &str,
+        json_url: &str,
+        json_media_hosts: &str,
+    ) -> anyhow::Result<Self> {
         let provider = provider.trim();
         if provider.eq_ignore_ascii_case(GIPHY) {
-            Ok(Self::giphy(read(API_KEY_VAR)))
+            Ok(Self::giphy(api_key))
         } else if provider.eq_ignore_ascii_case(JSON) {
-            Self::json(&read(JSON_URL_VAR), &read(JSON_MEDIA_HOSTS_VAR))
+            Self::json(json_url, json_media_hosts)
         } else if provider.is_empty() {
             Ok(Self::disabled())
         } else {
@@ -421,6 +434,18 @@ mod tests {
         assert_eq!(GifProvider::disabled().name(), None);
         assert_eq!(GifProvider::giphy("  ").name(), None);
         assert_eq!(GifProvider::giphy("key").name(), Some(GIPHY));
+        for blank in ["", "  "] {
+            let provider = GifProvider::configure(blank, "", "", "").expect("blank provider");
+            assert_eq!(provider.name(), None);
+        }
+        assert_eq!(
+            GifProvider::configure("giphy", "", "", "")
+                .expect("giphy without key")
+                .name(),
+            None
+        );
+        assert!(GifProvider::configure("tenor", "", "", "").is_err());
+        assert!(GifProvider::configure("json", "", "", "").is_err());
     }
 
     #[test]

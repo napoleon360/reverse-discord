@@ -53,6 +53,9 @@
     sticker_delete: "Autocollant supprimé",
     message_reactions_clear: "Réactions retirées d'un message",
     member_nick_update: "Pseudo d'un membre changé",
+    automod_raid_lockdown: "Confinement anti-raid déclenché",
+    automod_raid_lift: "Confinement anti-raid levé",
+    onboarding_update: "Accueil du serveur modifié",
   };
   const AUDIT_ACTION_TYPES = Object.keys(ACTION_LABELS) as AuditActionType[];
   const CHANGE_LIMIT = 8;
@@ -181,7 +184,9 @@
         <span class="detail">
           par {entry.actor_id !== null
             ? personName(entry.actor_id)
-            : entry.action_type === "automod_block_message" || entry.reason?.startsWith("AutoMod")
+            : entry.action_type === "automod_block_message" ||
+                entry.action_type === "automod_raid_lockdown" ||
+                entry.reason?.startsWith("AutoMod")
               ? "AutoMod"
               : "le système"}{target === null
             ? ""

@@ -422,10 +422,21 @@ cert=/etc/coturn/tls/fullchain.pem
 pkey=/etc/coturn/tls/privkey.pem
 no-cli
 no-multicast-peers
+denied-peer-ip=0.0.0.0-0.255.255.255
 denied-peer-ip=10.0.0.0-10.255.255.255
-denied-peer-ip=172.16.0.0-172.31.255.255
-denied-peer-ip=192.168.0.0-192.168.255.255
 denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.0.0.0-192.0.0.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=198.18.0.0-198.19.255.255
+denied-peer-ip=240.0.0.0-255.255.255.255
+denied-peer-ip=::1
+denied-peer-ip=::ffff:0.0.0.0-::ffff:255.255.255.255
+denied-peer-ip=64:ff9b::-64:ff9b::ffff:ffff
+denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
 allowed-peer-ip=<adresse annoncée par le SFU (RCORD_VOICE_PUBLIC_ADDR)>
 total-quota=100
 user-quota=12
@@ -444,7 +455,7 @@ Ouvrez 3478 (UDP et TCP), 5349 (TCP) et la plage de relais de coturn (`min-port`
 ### Fonctionnement et sécurité
 
 - Le secret partagé ne quitte jamais le serveur. À chaque `POST /voice/join`, rcord renvoie `turn: { urls, username, credential, ttl_secs, expires_at }` : `username` vaut `<expiration Unix>:<identifiant du compte>` et `credential` `base64(HMAC-SHA1(secret, username))`, le schéma « REST API » de coturn (`use-auth-secret`). coturn refuse tout identifiant expiré ou forgé.
-- Les `denied-peer-ip` empêchent qu’un client se serve de coturn pour joindre votre réseau privé ; `allowed-peer-ip` rouvre la seule adresse du SFU, pour qu’un navigateur derrière un réseau strict joigne le SFU par TURN.
+- Les `denied-peer-ip` empêchent qu’un client se serve de coturn pour joindre votre réseau privé, la machine elle-même (boucle locale, y compris par une adresse IPv4 écrite en IPv6), l’adresse de métadonnées `169.254.169.254` des hébergeurs ou un réseau IPv6 local ; gardez toute la liste même si votre version de coturn refuse déjà la boucle locale par défaut. `allowed-peer-ip` rouvre la seule adresse du SFU (utile quand elle est privée, par exemple une IP Tailscale en `100.64.0.0/10`), pour qu’un navigateur derrière un réseau strict joigne le SFU par TURN.
 - Si TURN est absent, mal configuré ou injoignable, rien ne change pour l’utilisateur : le client laisse 8 s à WebRTC (4 s sans TURN), puis bascule sur le relais WebSocket du serveur.
 - L’onglet « Connexion » du dock affiche « via TURN (UDP|TCP|TLS) » quand la liaison passe par le relais TURN.
 

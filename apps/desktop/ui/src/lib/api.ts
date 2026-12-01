@@ -630,7 +630,10 @@ export type AuditActionType =
   | "sticker_update"
   | "sticker_delete"
   | "message_reactions_clear"
-  | "member_nick_update";
+  | "member_nick_update"
+  | "automod_raid_lockdown"
+  | "automod_raid_lift"
+  | "onboarding_update";
 
 export type AuditLogEntry = {
   id: Id;

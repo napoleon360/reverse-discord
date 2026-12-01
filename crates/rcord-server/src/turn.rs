@@ -322,6 +322,12 @@ mod tests {
     #[test]
     fn configuration_is_all_or_nothing_and_bounded() {
         assert!(!TurnService::configure("", "", "").expect("off").enabled());
+        assert!(!TurnService::configure("", "", "86400")
+            .expect("ttl alone")
+            .enabled());
+        assert!(!TurnService::configure(" , ", "  ", " ")
+            .expect("blank")
+            .enabled());
         assert!(TurnService::configure("turn:a.example:3478", "", "").is_err());
         assert!(TurnService::configure("", SECRET, "").is_err());
         assert!(TurnService::configure("turn:a.example", "court", "").is_err());

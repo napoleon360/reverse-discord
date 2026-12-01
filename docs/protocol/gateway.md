@@ -271,3 +271,5 @@ Ce que les clients du dépôt appliquent : l’interface web (`store.ts`) traite
 | --- | --- | --- |
 | `GUILD_ONBOARDING_UPDATE` | guilde | `guild_id`, `enabled`, `updated_at` : l’accueil a changé ; le client relit `GET /guilds/{id}/onboarding` s’il l’affiche (aucune question ni aucun salon dans la trame, qui part à tous les membres) |
 | `GUILD_RAID_UPDATE` | membres qui ont `MANAGE_GUILD` | état du confinement (`guild_id`, `active`, `rule_id`, `started_at`, `until`, `joins`, `pause_invites`, `hold_newcomers`) à son ouverture et à sa levée ; une fin par échéance n’émet rien (le client compare `until` à l’heure) |
+
+Robots : `GUILD_ONBOARDING_UPDATE` relève de l’intent `GUILDS` ; `GUILD_RAID_UPDATE` n’est jamais envoyé à un robot (`event_gate`), les routes du confinement leur étant fermées.

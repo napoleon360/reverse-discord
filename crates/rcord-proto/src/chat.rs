@@ -736,4 +736,17 @@ mod tests {
             Some(ForwardSourceKind::Channel)
         );
     }
+
+    #[test]
+    fn a_blank_library_mode_means_members() {
+        for blank in ["", "   "] {
+            assert_eq!(GifLibraryMode::parse(blank), Some(GifLibraryMode::Members));
+        }
+        assert_eq!(
+            GifLibraryMode::parse(" Admins "),
+            Some(GifLibraryMode::Admins)
+        );
+        assert_eq!(GifLibraryMode::parse("off"), Some(GifLibraryMode::Off));
+        assert_eq!(GifLibraryMode::parse("everyone"), None);
+    }
 }

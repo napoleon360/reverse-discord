@@ -106,7 +106,8 @@ pub fn event_gate(event: &str) -> EventGate {
         | "THREAD_UPDATE"
         | "FORUM_UPDATE"
         | "FORUM_POST_UPDATE"
-        | "GUILD_SCREENING_UPDATE" => EventGate::Intent(Intents::GUILDS),
+        | "GUILD_SCREENING_UPDATE"
+        | crate::onboarding::GUILD_ONBOARDING_UPDATE => EventGate::Intent(Intents::GUILDS),
         "GUILD_MEMBER_ADD"
         | "GUILD_MEMBER_UPDATE"
         | "GUILD_MEMBER_REMOVE"
@@ -175,7 +176,8 @@ pub fn event_gate(event: &str) -> EventGate {
         | crate::interaction::INTERACTION_MODAL_CREATE
         | crate::interaction::INTERACTION_DEFERRED
         | crate::full_profile::FRIEND_NICKNAME_UPDATE
-        | crate::connections::USER_CONNECTIONS_UPDATE => EventGate::Never,
+        | crate::connections::USER_CONNECTIONS_UPDATE
+        | crate::automod::GUILD_RAID_UPDATE => EventGate::Never,
         _ => EventGate::Unclassified,
     }
 }
@@ -859,6 +861,8 @@ mod tests {
             crate::interaction::INTERACTION_DEFERRED,
             crate::full_profile::FRIEND_NICKNAME_UPDATE,
             crate::connections::USER_CONNECTIONS_UPDATE,
+            crate::onboarding::GUILD_ONBOARDING_UPDATE,
+            crate::automod::GUILD_RAID_UPDATE,
         ] {
             assert_ne!(event_gate(constant), EventGate::Unclassified, "{constant}");
         }
