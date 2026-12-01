@@ -156,7 +156,7 @@ async fn the_avatar_motion_preference_is_kept_with_the_account_settings() {
             Some(json!({ "ui": { "avatar_motion": "sometimes" } })),
         )
         .await;
-    assert!(status.is_client_error(), "{status} {refused}");
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     let (_, unchanged) = server
         .call(Method::GET, "/users/@me/settings", &alice, None)
         .await;

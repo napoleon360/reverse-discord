@@ -30,17 +30,42 @@ type StoredTrust = {
 export type KnownPeerKey = { keyId: string; publicJwk: PublicJwk };
 
 const DATABASE = "rcord-e2ee";
+const TRUST_DATABASE = "rcord-e2ee-trust";
 const IDENTITIES = "identities";
 const PEERS = "peers";
 const TRUST = "trust";
 const PEER_KEYS_KEPT = 8;
 
 let opening: Promise<IDBDatabase> | null = null;
+let trustOpening: Promise<IDBDatabase> | null = null;
+
+function trustDatabase(): Promise<IDBDatabase> {
+  if (trustOpening === null) {
+    trustOpening = new Promise((resolve, reject) => {
+      const request = indexedDB.open(TRUST_DATABASE, 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains(TRUST)) {
+          request.result.createObjectStore(TRUST, { keyPath: "pair" });
+        }
+      };
+      request.onblocked = () => reject(new Error("Une autre fenêtre de rcord bloque le coffre de chiffrement : fermez-la puis rechargez."));
+      request.onsuccess = () => {
+        request.result.onversionchange = () => request.result.close();
+        resolve(request.result);
+      };
+      request.onerror = () => reject(request.error ?? new Error("IndexedDB indisponible"));
+    });
+    trustOpening.catch(() => {
+      trustOpening = null;
+    });
+  }
+  return trustOpening;
+}
 
 function database(): Promise<IDBDatabase> {
   if (opening === null) {
     opening = new Promise((resolve, reject) => {
-      const request = indexedDB.open(DATABASE, 2);
+      const request = indexedDB.open(DATABASE, 1);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains(IDENTITIES)) {
@@ -49,9 +74,6 @@ function database(): Promise<IDBDatabase> {
         if (!db.objectStoreNames.contains(PEERS)) {
           const peers = db.createObjectStore(PEERS, { keyPath: "key" });
           peers.createIndex("pair", ["owner", "peer"]);
-        }
-        if (!db.objectStoreNames.contains(TRUST)) {
-          db.createObjectStore(TRUST, { keyPath: "pair" });
         }
       };
       request.onsuccess = () => resolve(request.result);
@@ -123,7 +145,7 @@ export async function rememberPeerKey(owner: string, peer: string, known: KnownP
 }
 
 export async function peerTrust(owner: string, peer: string): Promise<PeerTrust | null> {
-  const db = await database();
+  const db = await trustDatabase();
   const stored = (await settle(db.transaction(TRUST).objectStore(TRUST).get(`${owner}:${peer}`))) as
     | StoredTrust
     | undefined;
@@ -131,7 +153,7 @@ export async function peerTrust(owner: string, peer: string): Promise<PeerTrust 
 }
 
 export async function trustPeerKey(owner: string, peer: string, trust: PeerTrust): Promise<void> {
-  const db = await database();
+  const db = await trustDatabase();
   const record: StoredTrust = {
     pair: `${owner}:${peer}`,
     owner,

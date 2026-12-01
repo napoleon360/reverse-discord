@@ -233,9 +233,12 @@ async function fetchPeerKey(peer: Id): Promise<KnownPeerKey | null> {
     const mine = owner;
     const remembered = await peerKeys(mine, peer).catch((): KnownPeerKey[] => []);
     const trust = await peerTrust(mine, peer).catch(() => null);
-    const changed = peerKeyChanged(trust, remembered[0]?.keyId ?? null, keyId);
-    if (trust === null && !changed) {
-      await trustPeerKey(mine, peer, { keyId, verified: false }).catch(() => undefined);
+    const previous = remembered[0]?.keyId ?? null;
+    const changed = peerKeyChanged(trust, previous, keyId);
+    if (trust === null) {
+      await trustPeerKey(mine, peer, { keyId: changed && previous !== null ? previous : keyId, verified: false }).catch(
+        () => undefined,
+      );
     }
     markPeer(peer, [], changed, !changed && trust?.verified === true);
     await rememberPeerKey(mine, peer, known).catch(() => undefined);
@@ -269,8 +272,14 @@ function flagChanged(peer: Id, announced: Id[]): void {
 function currentPeerKey(peer: Id): Promise<KnownPeerKey | null> {
   let pending = currentPeerKeys.get(peer);
   if (pending === undefined) {
-    pending = fetchPeerKey(peer).catch(() => null);
-    currentPeerKeys.set(peer, pending);
+    const fetched = fetchPeerKey(peer).catch(() => null);
+    currentPeerKeys.set(peer, fetched);
+    void fetched.then((known) => {
+      if (known === null && currentPeerKeys.get(peer) === fetched) {
+        currentPeerKeys.delete(peer);
+      }
+    });
+    pending = fetched;
   }
   return pending;
 }
@@ -428,7 +437,6 @@ export async function confirmPeerKey(channel: DmChannel, verified: boolean): Pro
   if (peer === null || owner === null) {
     return "Conversation introuvable.";
   }
-  currentPeerKeys.delete(peer);
   const target = await currentPeerKey(peer);
   if (target === null) {
     return "Clé de votre correspondant introuvable.";
