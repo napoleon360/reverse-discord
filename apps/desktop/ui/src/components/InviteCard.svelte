@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { InvitePreview } from "../lib/api";
-  import { avatarSource, initials } from "../lib/format";
+  import { avatarPicture, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { forgetInvitePreview, loadInvitePreview } from "../lib/inviteActions";
   import { counted } from "../lib/inviteOptions";
   import { app, redeemInvite, selectGuild } from "../lib/store";
@@ -24,7 +25,8 @@
   const member = $derived(
     preview !== null && $app.guilds.some((guild) => guild.id === preview.guild_id),
   );
-  const icon = $derived(avatarSource(preview?.guild_icon_url));
+  let hovering = $state(false);
+  const icon = $derived(avatarPicture(preview?.guild_icon_url, { motion: $motion, hovering }));
 
   async function load(target: string): Promise<void> {
     view = { status: "loading" };
@@ -75,6 +77,8 @@
   data-testid="invite-card"
   data-code={code}
   data-state={view.status === "ready" && member ? "joined" : view.status}
+  onpointerenter={() => (hovering = true)}
+  onpointerleave={() => (hovering = false)}
 >
   {#if view.status === "loading"}
     <p class="note" role="status">Chargement de l'invitation…</p>

@@ -49,7 +49,7 @@
       return;
     }
     if (listed && category === "") {
-      message = { text: "Choisis une catégorie avant de rendre le serveur public.", error: true };
+      message = { text: "Choisissez une catégorie avant de rendre le serveur public.", error: true };
       return;
     }
     busy = true;
@@ -64,8 +64,8 @@
       description = saved.description;
       message = {
         text: saved.is_discoverable
-          ? "Ton serveur apparaît maintenant dans Découvrir."
-          : "Ton serveur n'apparaît plus dans Découvrir.",
+          ? "Votre serveur apparaît maintenant dans Découvrir."
+          : "Votre serveur n'apparaît plus dans Découvrir.",
         error: false,
       };
     } catch (failure) {
@@ -99,7 +99,7 @@
         rows="3"
         maxlength={DISCOVER_DESCRIPTION_MAX}
         bind:value={description}
-        placeholder="Présente ta communauté en quelques mots"
+        placeholder="Présentez votre communauté en quelques mots"
         data-testid="guild-discovery-description"
       ></textarea>
     </label>

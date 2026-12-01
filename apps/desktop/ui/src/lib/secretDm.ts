@@ -16,18 +16,22 @@ import {
   sealText,
 } from "./e2ee";
 import type { Identity, PublicJwk, SafetyCode } from "./e2ee";
-import { loadIdentity, peerKeys, rememberPeerKey, saveIdentity } from "./e2eeVault";
+import { loadIdentity, peerKeys, peerTrust, rememberPeerKey, saveIdentity, trustPeerKey } from "./e2eeVault";
 import type { KnownPeerKey } from "./e2eeVault";
 import { onDispatch } from "./panels";
+import { peerKeyChanged, secretSendBlock } from "./secretGate";
+import type { SecretVaultStatus } from "./secretGate";
 import { adoptDirectMessage, app, showDmChannel } from "./store";
+import { displayName } from "./format";
 
-export type VaultStatus = "loading" | "ready" | "missing" | "needs-recovery" | "conflict" | "error";
+export type VaultStatus = SecretVaultStatus;
 
 export type SecretState = {
   status: VaultStatus;
   keyId: string | null;
   error: string | null;
   changed: Record<Id, boolean>;
+  verified: Record<Id, boolean>;
 };
 
 type ServerKey = { user_id: Id; public_key_jwk: PublicJwk; key_id: string; updated_at: number };
@@ -35,7 +39,13 @@ type ServerKey = { user_id: Id; public_key_jwk: PublicJwk; key_id: string; updat
 export const UNREADABLE = "🔒 Message illisible : clé inconnue ou contenu altéré.";
 export const DECRYPTING = "🔒 Déchiffrement…";
 
-export const secretState = writable<SecretState>({ status: "loading", keyId: null, error: null, changed: {} });
+export const secretState = writable<SecretState>({
+  status: "loading",
+  keyId: null,
+  error: null,
+  changed: {},
+  verified: {},
+});
 export const plaintexts = writable<Record<Id, string | null>>({});
 
 let identity: Identity | null = null;
@@ -220,27 +230,40 @@ async function fetchPeerKey(peer: Id): Promise<KnownPeerKey | null> {
   }
   const known = { keyId, publicJwk: key.public_key_jwk };
   if (owner !== null) {
-    const remembered = await peerKeys(owner, peer).catch(() => []);
-    const previous = remembered[0] ?? null;
-    if (previous !== null && previous.keyId !== keyId) {
-      flagChanged(peer, []);
+    const mine = owner;
+    const remembered = await peerKeys(mine, peer).catch((): KnownPeerKey[] => []);
+    const trust = await peerTrust(mine, peer).catch(() => null);
+    const changed = peerKeyChanged(trust, remembered[0]?.keyId ?? null, keyId);
+    if (trust === null && !changed) {
+      await trustPeerKey(mine, peer, { keyId, verified: false }).catch(() => undefined);
     }
-    await rememberPeerKey(owner, peer, known);
+    markPeer(peer, [], changed, !changed && trust?.verified === true);
+    await rememberPeerKey(mine, peer, known).catch(() => undefined);
   }
   return known;
 }
 
-function flagChanged(peer: Id, announced: Id[]): void {
-  const local = get(app)
+function secretDmsWith(peer: Id): Id[] {
+  return get(app)
     .dms.filter((channel) => channel.is_encrypted === true && channel.recipients.some((user) => user.id === peer))
     .map((channel) => channel.id);
+}
+
+function markPeer(peer: Id, announced: Id[], changed: boolean, verified: boolean): void {
+  const dmIds = [...announced, ...secretDmsWith(peer)];
   secretState.update((state) => {
-    const changed = { ...state.changed };
-    for (const dmId of [...announced, ...local]) {
-      changed[dmId] = true;
+    const nextChanged = { ...state.changed };
+    const nextVerified = { ...state.verified };
+    for (const dmId of dmIds) {
+      nextChanged[dmId] = changed;
+      nextVerified[dmId] = verified;
     }
-    return { ...state, changed };
+    return { ...state, changed: nextChanged, verified: nextVerified };
   });
+}
+
+function flagChanged(peer: Id, announced: Id[]): void {
+  markPeer(peer, announced, true, false);
 }
 
 function currentPeerKey(peer: Id): Promise<KnownPeerKey | null> {
@@ -332,17 +355,27 @@ export async function sendSecretMessage(
   channel: DmChannel,
   content: string,
   options: SendOptions = {},
-): Promise<boolean> {
+): Promise<boolean | string> {
   const text = content.trim();
   const peer = peerOf(channel);
   if (text === "" || peer === null) {
     return false;
   }
+  const peerName = displayName(channel.recipients.find((user) => user.id === peer) ?? null, peer);
   try {
+    const status = await prepared();
+    const early = secretSendBlock(status, false, peerName);
+    if (early !== null) {
+      return early;
+    }
     const own = await ready();
     const target = await currentPeerKey(peer);
     if (target === null) {
-      throw new Error("Votre correspondant n'a pas encore de clé de chiffrement.");
+      throw new Error(`${peerName} n'a pas encore de clé de chiffrement : demandez-lui d'ouvrir rcord.`);
+    }
+    const blocked = secretSendBlock("ready", get(secretState).changed[channel.id] === true, peerName);
+    if (blocked !== null) {
+      return blocked;
     }
     const self = selfId() ?? "";
     const key = await conversationKey(own, target, channel.id);
@@ -364,10 +397,49 @@ export async function sendSecretMessage(
     if (failure instanceof ApiError && failure.code === 40038) {
       currentPeerKeys.delete(peer);
       void prepareIdentity();
+      return "Votre clé ou celle de votre correspondant vient de changer : vérifiez le panneau ci-dessus puis renvoyez le message.";
     }
-    patchState({ error: describe(failure) });
-    return false;
+    const reason = describe(failure);
+    patchState({ error: reason });
+    return reason;
   }
+}
+
+async function prepared(): Promise<VaultStatus> {
+  if (identity !== null && owner === selfId()) {
+    return "ready";
+  }
+  return prepareIdentity();
+}
+
+export async function inspectPeer(channel: DmChannel): Promise<void> {
+  const peer = peerOf(channel);
+  if (peer === null || channel.is_encrypted !== true) {
+    return;
+  }
+  if ((await prepared()) !== "ready") {
+    return;
+  }
+  await currentPeerKey(peer);
+}
+
+export async function confirmPeerKey(channel: DmChannel, verified: boolean): Promise<string | null> {
+  const peer = peerOf(channel);
+  if (peer === null || owner === null) {
+    return "Conversation introuvable.";
+  }
+  currentPeerKeys.delete(peer);
+  const target = await currentPeerKey(peer);
+  if (target === null) {
+    return "Clé de votre correspondant introuvable.";
+  }
+  try {
+    await trustPeerKey(owner, peer, { keyId: target.keyId, verified });
+  } catch (failure) {
+    return describe(failure);
+  }
+  markPeer(peer, [channel.id], false, verified);
+  return null;
 }
 
 export async function startSecretConversation(userId: Id): Promise<boolean> {
@@ -415,10 +487,6 @@ export async function safetyFor(channel: DmChannel): Promise<SafetyCode | null> 
     safetyCodes.set(cacheKey, pending);
   }
   return pending;
-}
-
-export function acknowledgeKeyChange(dmId: Id): void {
-  secretState.update((state) => ({ ...state, changed: { ...state.changed, [dmId]: false } }));
 }
 
 onDispatch((event, payload) => {

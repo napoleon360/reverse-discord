@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { request } from "../../lib/api";
-  import { motion, setAvatarMotion } from "../../lib/avatarMotion";
+  import { motion } from "../../lib/avatarMotion";
   import type { AvatarMotion } from "../../lib/avatarMotion";
   import { openFullProfile } from "../../lib/profileModal";
   import {
@@ -15,7 +15,7 @@
     readDetails,
     readableText,
   } from "../../lib/profileView";
-  import { app } from "../../lib/store";
+  import { app, chooseAvatarMotion } from "../../lib/store";
   import RcordSwitch from "../RcordSwitch.svelte";
 
   const MOTIONS: readonly { id: AvatarMotion; label: string }[] = [
@@ -200,7 +200,7 @@
         role="radio"
         aria-checked={$motion.pref === entry.id}
         data-testid={`avatar-motion-${entry.id}`}
-        onclick={() => setAvatarMotion(entry.id)}
+        onclick={() => chooseAvatarMotion(entry.id)}
       >
         {entry.label}
       </button>
@@ -209,7 +209,7 @@
   <p class="ui-hint">
     {$motion.reduced
       ? "Votre système demande moins d'animations : avatars et bannières animés restent figés."
-      : "Les GIF et WebP animés gardent toutes leurs images ; ce réglage ne s'applique qu'à cet appareil."}
+      : "Les GIF et WebP animés gardent toutes leurs images ; ce réglage suit votre compte sur tous vos appareils."}
   </p>
 </fieldset>
 

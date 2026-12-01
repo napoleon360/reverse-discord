@@ -147,6 +147,7 @@ pub enum KeybindIssue {
     BadCombo,
     ModifierOnly,
     GlobalMouse,
+    GlobalNeedsModifier,
     SoundMissing,
     SoundUnexpected,
     BadSound,
@@ -164,6 +165,10 @@ impl KeybindIssue {
             Self::BadCombo => "this key combination is not valid".to_string(),
             Self::ModifierOnly => "a key combination needs a key besides its modifiers".to_string(),
             Self::GlobalMouse => "mouse buttons only work inside the window".to_string(),
+            Self::GlobalNeedsModifier => {
+                "a global keybind needs Ctrl, Alt or Win, except on F1 to F24 and the numeric keypad"
+                    .to_string()
+            }
             Self::SoundMissing => "a soundboard keybind needs a sound".to_string(),
             Self::SoundUnexpected => "only a soundboard keybind can carry a sound".to_string(),
             Self::BadSound => "the sound must be a built-in sound or a server sound id".to_string(),
@@ -199,6 +204,23 @@ fn valid_key(key: &str) -> bool {
 
 pub fn is_mouse_key(key: &str) -> bool {
     MOUSE_KEYS.contains(&key)
+}
+
+fn bare_global_key(key: &str) -> bool {
+    let function = key
+        .strip_prefix('F')
+        .and_then(|digits| digits.parse::<u8>().ok())
+        .is_some_and(|number| (1..=24).contains(&number) && !key[1..].starts_with('0'));
+    function || (key.starts_with("Numpad") && key.len() > "Numpad".len())
+}
+
+pub fn global_combo_allowed(canonical: &str) -> bool {
+    let key = combo_key(canonical);
+    let held = &canonical[..canonical.len() - key.len()];
+    let commanded = held
+        .split('+')
+        .any(|part| matches!(part, "Ctrl" | "Alt" | "Meta"));
+    commanded || bare_global_key(key)
 }
 
 pub fn canonical_combo(raw: &str) -> Result<String, KeybindIssue> {
@@ -275,6 +297,9 @@ pub fn validated_keybinds(raw: Vec<Keybind>) -> Result<Vec<Keybind>, KeybindIssu
         let combo = canonical_combo(&bind.combo)?;
         if bind.global && is_mouse_key(combo_key(&combo)) {
             return Err(KeybindIssue::GlobalMouse);
+        }
+        if bind.global && !global_combo_allowed(&combo) {
+            return Err(KeybindIssue::GlobalNeedsModifier);
         }
         let sound = match (bind.action, bind.sound) {
             (KeybindAction::Soundboard, None) => return Err(KeybindIssue::SoundMissing),
@@ -396,6 +421,48 @@ mod tests {
             .map(|index| bind(&format!("k{index}"), KeybindAction::ToggleMute, "F8"))
             .collect();
         assert_eq!(validated_keybinds(many), Err(KeybindIssue::TooMany));
+    }
+
+    #[test]
+    fn global_keybinds_need_a_command_modifier_unless_on_function_or_keypad_keys() {
+        let global = |combo: &str| {
+            validated_keybinds(vec![Keybind {
+                global: true,
+                ..bind("g", KeybindAction::ToggleMute, combo)
+            }])
+        };
+        for refused in [
+            "E", "Shift+E", "Shift+1", "Space", "Pause", "F0", "F25", "F07",
+        ] {
+            assert!(
+                matches!(
+                    global(refused),
+                    Err(KeybindIssue::GlobalNeedsModifier | KeybindIssue::BadCombo)
+                ),
+                "{refused} must not become a global keybind"
+            );
+        }
+        assert_eq!(global("E"), Err(KeybindIssue::GlobalNeedsModifier));
+        assert_eq!(global("Shift+E"), Err(KeybindIssue::GlobalNeedsModifier));
+        for accepted in [
+            "Ctrl+E",
+            "Alt+Shift+E",
+            "Meta+K",
+            "F1",
+            "F13",
+            "F24",
+            "Shift+F8",
+            "Numpad5",
+            "NumpadAdd",
+        ] {
+            assert!(
+                global(accepted).is_ok(),
+                "{accepted} is a valid global keybind"
+            );
+        }
+        assert!(validated_keybinds(vec![bind("l", KeybindAction::ToggleMute, "E")]).is_ok());
+        assert!(global_combo_allowed("Ctrl+E"));
+        assert!(!global_combo_allowed("Shift+E"));
     }
 
     #[test]

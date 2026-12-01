@@ -48,6 +48,7 @@
   let linkCopied = $state(false);
   let commands = $state<ApplicationCommand[]>([]);
   let confirmDelete = $state(false);
+  let confirmReset = $state(false);
   let avatarInput = $state<HTMLInputElement | undefined>(undefined);
 
   const selected = $derived(applications.find((application) => application.id === selectedId) ?? null);
@@ -69,6 +70,7 @@
     intents = application.intents;
     saved = false;
     confirmDelete = false;
+    confirmReset = false;
     linkCopied = false;
     if (tab === "commands") {
       void loadCommands();
@@ -170,6 +172,7 @@
     if (selected === null) {
       return;
     }
+    confirmReset = false;
     busy = true;
     try {
       const reset = await resetBotToken(selected.id);
@@ -406,9 +409,25 @@
                 <p class="ui-hint">En-tête : <code>Authorization: Bot &lt;jeton&gt;</code></p>
               </div>
             {/if}
-            <button type="button" class="button-ghost ui-compact" disabled={busy} onclick={() => void resetToken()} data-testid="portal-reset-token">
-              Réinitialiser le jeton
-            </button>
+            {#if confirmReset}
+              <div class="reset-confirm" role="alertdialog" aria-labelledby="portal-reset-title" aria-describedby="portal-reset-warning" data-testid="portal-reset-confirm-box">
+                <p class="ui-alert warning" id="portal-reset-title"><strong>Réinitialiser le jeton de {selected.name} ?</strong></p>
+                <p class="ui-hint" id="portal-reset-warning">
+                  L'ancien jeton cesse aussitôt de fonctionner : si le robot est connecté, il sera immédiatement coupé et devra
+                  redémarrer avec le nouveau jeton.
+                </p>
+                <span class="row">
+                  <button type="button" class="button-danger" disabled={busy} onclick={() => void resetToken()} data-testid="portal-reset-confirm">
+                    Réinitialiser et couper le robot
+                  </button>
+                  <button type="button" class="button-quiet" onclick={() => (confirmReset = false)} data-testid="portal-reset-cancel">Annuler</button>
+                </span>
+              </div>
+            {:else}
+              <button type="button" class="button-ghost ui-compact" disabled={busy} onclick={() => (confirmReset = true)} data-testid="portal-reset-token">
+                Réinitialiser le jeton
+              </button>
+            {/if}
             <fieldset class="ui-section">
               <legend>Intents du gateway</legend>
               <p class="ui-hint">Seuls les événements des intents cochés sont envoyés au robot.</p>
@@ -616,6 +635,22 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    gap: 8px;
+  }
+  .reset-confirm {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border: 1px solid var(--rcord-danger, #ef4444);
+    border-radius: var(--rcord-radius-sm, 6px);
+  }
+  .reset-confirm p {
+    margin: 0;
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
     gap: 8px;
   }
   .hidden {

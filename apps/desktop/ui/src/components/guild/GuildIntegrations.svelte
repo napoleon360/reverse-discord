@@ -5,8 +5,8 @@
   import type { ApplicationInstall, Webhook } from "../../lib/appTypes";
   import { createWebhook, deleteWebhook, guildApplications, listWebhooks } from "../../lib/botsApi";
   import { formatDate } from "../../lib/format";
-  import { PERMISSION_FLAGS } from "../../lib/permissions";
-  import { app, codeFailure } from "../../lib/store";
+  import { MANAGE_GUILD, MANAGE_WEBHOOKS, PERMISSION_FLAGS, grants, grantsAny } from "../../lib/permissions";
+  import { app, codeFailure, guildPermissions } from "../../lib/store";
   import RcordSelect from "../RcordSelect.svelte";
 
   type Props = { guildId: Id };
@@ -28,6 +28,10 @@
   );
   const channelChoices = $derived(textChannels.map((channel) => ({ value: channel.id, label: `# ${channel.name}` })));
   const origin = $derived(getBaseUrl() === "" ? window.location.origin : getBaseUrl());
+  const granted = $derived($app.activeGuildId === guildId ? guildPermissions($app) : 0);
+  const canHooks = $derived(grantsAny(granted, MANAGE_WEBHOOKS | MANAGE_GUILD));
+  const canApps = $derived(grants(granted, MANAGE_GUILD));
+  const canFollows = $derived(grants(granted, MANAGE_WEBHOOKS));
 
   function reason(error: unknown): string {
     return error instanceof ApiError ? (codeFailure(error) ?? error.message) : "La requête n'a pas abouti.";
@@ -43,7 +47,10 @@
   }
 
   async function refresh(): Promise<void> {
-    const [hooks, bots] = await Promise.allSettled([listWebhooks(guildId), guildApplications(guildId)]);
+    const [hooks, bots] = await Promise.allSettled([
+      canHooks ? listWebhooks(guildId) : Promise.resolve<Webhook[]>([]),
+      canApps ? guildApplications(guildId) : Promise.resolve<ApplicationInstall[]>([]),
+    ]);
     if (hooks.status === "fulfilled") {
       webhooks = hooks.value;
     }
@@ -123,6 +130,11 @@
     {#if failure !== null}
       <p class="ui-alert danger" role="alert" data-testid="integrations-error">{failure}</p>
     {/if}
+    {#if !canHooks}
+      <p class="ui-hint" data-testid="integrations-restricted">
+        Réservé aux membres qui ont la permission « Gérer les webhooks » ou « Gérer le serveur ».
+      </p>
+    {:else}
     <fieldset class="ui-section first">
       <legend>Webhooks</legend>
       <p class="ui-hint">
@@ -187,6 +199,8 @@
         </ul>
       {/if}
     </fieldset>
+    {/if}
+    {#if canApps}
     <fieldset class="ui-section">
       <legend>Robots</legend>
       <p class="ui-hint">
@@ -226,12 +240,21 @@
         </ul>
       {/if}
     </fieldset>
+    {/if}
+    {#if canHooks}
     {#await import("./FeedIntegrations.svelte") then feeds}
       <feeds.default {guildId} />
+    {:catch}
+      <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Flux indisponible hors ligne : reconnectez-vous puis réessayez.</p>
     {/await}
+    {/if}
+    {#if canFollows}
     {#await import("./FollowedChannels.svelte") then followed}
       <followed.default {guildId} />
+    {:catch}
+      <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Salons suivis indisponible hors ligne : reconnectez-vous puis réessayez.</p>
     {/await}
+    {/if}
   </div>
 
 <style>

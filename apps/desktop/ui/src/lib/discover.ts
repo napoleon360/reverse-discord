@@ -94,13 +94,13 @@ export const DISCOVER_SECTIONS: ReadonlyArray<DiscoverEntry<DiscoverSection>> = 
 
 export const DISCOVER_HERO: Readonly<Record<DiscoverSection, { title: string; subtitle: string; search: string }>> = {
   servers: {
-    title: "TROUVE TA COMMUNAUTÉ SUR RCORD",
-    subtitle: "Des jeux à la musique en passant par les études, il y a une place pour toi sur cette instance.",
+    title: "TROUVEZ VOTRE COMMUNAUTÉ SUR RCORD",
+    subtitle: "Des jeux à la musique en passant par les études, il y a une place pour vous sur cette instance.",
     search: "Rechercher un serveur",
   },
   applications: {
-    title: "TROUVE DES CHOSES À FAIRE ENSEMBLE",
-    subtitle: "Jeux, modération, services : ajoute en un clic les applications de l'instance à tes serveurs.",
+    title: "TROUVEZ DES CHOSES À FAIRE ENSEMBLE",
+    subtitle: "Jeux, modération, services : ajoutez en un clic les applications de l'instance à vos serveurs.",
     search: "Rechercher une application",
   },
 };

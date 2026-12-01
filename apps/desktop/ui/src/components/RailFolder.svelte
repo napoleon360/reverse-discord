@@ -16,7 +16,8 @@
 <script lang="ts">
   import type { Guild, GuildFolder, Id } from "../lib/api";
   import { openContextMenu } from "../lib/contextMenu";
-  import { avatarSource, initials } from "../lib/format";
+  import { avatarPicture, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { folderColor } from "../lib/guildFolderOps";
   import { app, guildBadge } from "../lib/store";
   import Icon from "./Icon.svelte";
@@ -38,6 +39,7 @@
 
   let { folder, guildIds, guilds, zoneOf, onover, onleave, ondrop, ondragstart, ondragend }: Props = $props();
 
+  let hovering = $state(false);
   const folderId = $derived(folder.id ?? 0);
   const open = $derived(opened.includes(folderId));
   const key = $derived(`folder-${folderId}`);
@@ -85,6 +87,8 @@
       ondragstart={(event) => ondragstart(event, { kind: "folder", id: folderId })}
       {ondragend}
       onclick={toggle}
+      onpointerenter={() => (hovering = true)}
+      onpointerleave={() => (hovering = false)}
       oncontextmenu={(event) => openContextMenu(event, { kind: "folder", folderId })}
     >
       {#if open}
@@ -93,7 +97,7 @@
         <span class="mosaic" aria-hidden="true" data-testid="folder-mosaic">
           {#each guildIds.slice(0, 4) as id (id)}
             {@const guild = guilds.get(id)}
-            {@const icon = avatarSource(guild?.icon_url)}
+            {@const icon = avatarPicture(guild?.icon_url, { motion: $motion, hovering })}
             {#if icon}
               <img src={icon} alt="" loading="lazy" referrerpolicy="no-referrer" draggable="false" />
             {:else}

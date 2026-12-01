@@ -1,6 +1,7 @@
 <script lang="ts">
   import { dismissable } from "../lib/dismiss";
-  import { accentColor, avatarSource, displayName, initials } from "../lib/format";
+  import { accentColor, avatarPicture, displayName, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { PRESENCE_LABELS, isPresenceChoice } from "../lib/preferences";
   import { accountSwitcher } from "../lib/profileModal";
   import { presenceLine } from "../lib/richPresence";
@@ -41,7 +42,7 @@
 
   const user = $derived($app.user);
   const name = $derived(displayName(user));
-  const picture = $derived(avatarSource(user?.avatar_url));
+  const picture = $derived(avatarPicture(user?.avatar_url, { motion: $motion, always: true }));
   const connected = $derived($app.voice.connected);
   const speaking = $derived(user !== null && $app.speaking[user.id] === true);
   const realtime = $derived(
@@ -160,12 +161,16 @@
           options={PRESENCE_ORDER.map((status) => ({ value: status as string, label: PRESENCE_LABELS[status] }))}
           onchange={pickPresence}
         />
+      {:catch}
+        <span class="sr-only">Module indisponible hors ligne.</span>
       {/await}
     </label>
     {#if panelOpen}
       {#await loadStatusEditor() then loaded}
         {@const StatusEditor = loaded.default}
         <StatusEditor />
+      {:catch}
+        <span class="sr-only">Module indisponible hors ligne.</span>
       {/await}
     {/if}
     <fieldset class="notifications">
@@ -225,6 +230,8 @@
         {#key quick}
           <AudioDevices variant={quick} onsettings={openVoiceSettings} />
         {/key}
+      {:catch}
+        <span class="sr-only">Module indisponible hors ligne.</span>
       {/await}
     {/if}
   </div>
@@ -353,7 +360,7 @@
   .bar {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 2px;
     min-width: 0;
   }
   .identity {
@@ -361,9 +368,9 @@
     display: flex;
     flex: 1;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     min-width: 0;
-    padding: 3px 4px 3px 3px;
+    padding: 3px 2px 3px 3px;
     border: 0;
     border-radius: var(--radius-md);
     background-color: transparent;
@@ -458,12 +465,12 @@
     background-color: var(--bg-hover);
   }
   .split .main {
-    width: 30px;
+    width: 28px;
     height: 32px;
     border-radius: var(--radius-md) 0 0 var(--radius-md);
   }
   .split .chevron {
-    width: 16px;
+    width: 12px;
     height: 32px;
     border-radius: 0 var(--radius-md) var(--radius-md) 0;
     color: var(--text-faint);
@@ -482,7 +489,7 @@
   }
   .gear {
     flex: none;
-    width: 30px;
+    width: 28px;
     height: 32px;
   }
   .quiet-notice {

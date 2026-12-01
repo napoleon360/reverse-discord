@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { tick, untrack } from "svelte";
   import type { Snippet } from "svelte";
   import { focusTrap } from "../lib/a11y";
+  import { app, clearError } from "../lib/store";
   import Icon from "./Icon.svelte";
   import RcordTooltip from "./RcordTooltip.svelte";
 
@@ -10,14 +12,57 @@
     testid: string;
     section: string;
     wide?: boolean;
+    landing?: boolean;
     onclose: () => void;
     sidebar: Snippet;
     children: Snippet;
   };
 
-  let { title, label, testid, section, wide = false, onclose, sidebar, children }: Props = $props();
+  let { title, label, testid, section, wide = false, landing = true, onclose, sidebar, children }: Props = $props();
 
   let body = $state<HTMLDivElement | null>(null);
+  let back = $state<HTMLButtonElement | null>(null);
+  let navigation = $state<HTMLElement | null>(null);
+  let pane = $state<"list" | "page">(untrack(() => (landing ? "list" : "page")));
+  let lastSection = untrack(() => section);
+
+  function showPage(): void {
+    pane = "page";
+    void tick().then(() => {
+      if (back !== null && back.offsetParent !== null) {
+        back.focus();
+      }
+    });
+  }
+
+  function showList(): void {
+    pane = "list";
+    void tick().then(() => {
+      const current = navigation?.querySelector<HTMLElement>("[aria-current='page'], .active");
+      current?.focus();
+    });
+  }
+
+  function watchPicks(node: HTMLElement): { destroy: () => void } {
+    const onPick = (event: MouseEvent): void => {
+      if (event.target instanceof Element && event.target.closest(".settings-item, .settings-subitem, .card-link")) {
+        showPage();
+      }
+    };
+    node.addEventListener("click", onPick);
+    return {
+      destroy() {
+        node.removeEventListener("click", onPick);
+      },
+    };
+  }
+
+  $effect(() => {
+    if (section !== lastSection) {
+      lastSection = section;
+      pane = "page";
+    }
+  });
 
   function onKey(event: KeyboardEvent): void {
     if (event.key === "Escape" && !event.defaultPrevented) {
@@ -41,10 +86,24 @@
   aria-label={label}
   data-testid={testid}
   data-section={section}
+  data-pane={pane}
+  class:on-list={pane === "list"}
   style:--column={wide ? "960px" : "740px"}
   use:focusTrap
 >
-  <nav class="sidebar" aria-label={`Sections : ${label}`} data-testid="settings-sidebar">
+  <nav class="sidebar" aria-label={`Sections : ${label}`} data-testid="settings-sidebar" bind:this={navigation} use:watchPicks>
+    <div class="list-head">
+      <h2>{label}</h2>
+      <button
+        type="button"
+        class="close"
+        aria-label="Fermer les paramètres"
+        data-testid="settings-list-close"
+        onclick={onclose}
+      >
+        <Icon name="close" size={18} />
+      </button>
+    </div>
     <div class="sidebar-inner">
       {@render sidebar()}
     </div>
@@ -52,6 +111,17 @@
   <div class="content">
     <header class="topbar" data-testid="settings-topbar">
       <div class="topbar-inner">
+        <button
+          type="button"
+          class="back"
+          bind:this={back}
+          aria-label={`Retour à la liste des sections : ${label}`}
+          data-testid="settings-back"
+          onclick={showList}
+        >
+          <Icon name="chevron-left" size={20} />
+          <span>Retour</span>
+        </button>
         <h2 data-testid="settings-title">{title}</h2>
         <div class="closer">
           <RcordTooltip text="Fermer (Échap)">
@@ -72,6 +142,12 @@
     </header>
     <div class="body" bind:this={body} data-testid="settings-body">
       <div class="column">
+        {#if $app.error}
+          <p class="ui-alert danger shell-error" role="alert" data-testid="settings-app-error">
+            <span>{$app.error}</span>
+            <button type="button" class="button-quiet ui-compact" onclick={clearError}>Fermer</button>
+          </p>
+        {/if}
         {@render children()}
       </div>
     </div>
@@ -175,6 +251,39 @@
     padding: 24px 24px 64px;
     overflow-y: auto;
   }
+  .back,
+  .list-head {
+    display: none;
+  }
+  .shell-error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 0;
+  }
+  .back {
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    min-height: 44px;
+    padding: 0 8px 0 2px;
+    border: 0;
+    border-radius: var(--rcord-radius-sm, 6px);
+    background-color: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .back:hover {
+    background-color: var(--bg-hover);
+    color: var(--text-strong);
+  }
+  .back:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
   .column {
     display: flex;
     flex-direction: column;
@@ -185,16 +294,40 @@
   @media (max-width: 767px) {
     .shell {
       grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr);
     }
     .sidebar {
+      flex-direction: column;
       justify-content: flex-start;
-      max-height: 38vh;
+    }
+    .shell:not(.on-list) .sidebar,
+    .shell.on-list .content {
+      display: none;
+    }
+    .list-head {
+      display: flex;
+      flex: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 12px;
       border-bottom: 1px solid var(--border-subtle);
+    }
+    .list-head h2 {
+      font-size: 1.125rem;
+    }
+    .back {
+      display: inline-flex;
     }
     .sidebar-inner {
       width: 100%;
       padding: 12px;
+    }
+    .topbar-inner {
+      justify-content: flex-start;
+    }
+    .topbar-inner h2 {
+      flex: 1;
     }
     .topbar {
       padding: 0 12px;

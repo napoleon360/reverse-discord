@@ -186,6 +186,28 @@ impl FriendRequestPrivacy {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AvatarMotion {
+    Hover,
+    Always,
+}
+
+impl AvatarMotion {
+    pub const ALL: [Self; 2] = [Self::Hover, Self::Always];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Hover => "hover",
+            Self::Always => "always",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|motion| motion.as_str() == raw)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UiPreferences {
     pub theme: Theme,
@@ -212,6 +234,8 @@ pub struct UiPreferences {
     pub guild_folders: Vec<GuildFolder>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub user_volumes: BTreeMap<UserId, u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_motion: Option<AvatarMotion>,
     #[serde(default)]
     pub updated_at: Option<i64>,
 }
@@ -388,6 +412,7 @@ impl Default for UiPreferences {
             data_saver_mode: false,
             guild_folders: Vec::new(),
             user_volumes: BTreeMap::new(),
+            avatar_motion: None,
             updated_at: None,
         }
     }
@@ -429,6 +454,8 @@ pub struct UiPreferencesPatch {
     pub guild_folders: Option<Vec<GuildFolder>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_volumes: Option<BTreeMap<UserId, u16>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_motion: Option<AvatarMotion>,
 }
 
 impl UiPreferencesPatch {
@@ -448,6 +475,7 @@ impl UiPreferencesPatch {
             && self.data_saver_mode.is_none()
             && self.guild_folders.is_none()
             && self.user_volumes.is_none()
+            && self.avatar_motion.is_none()
     }
 
     pub fn apply_to(&self, current: &UiPreferences) -> UiPreferences {
@@ -484,6 +512,7 @@ impl UiPreferencesPatch {
                 .user_volumes
                 .clone()
                 .unwrap_or_else(|| current.user_volumes.clone()),
+            avatar_motion: self.avatar_motion.or(current.avatar_motion),
             updated_at: current.updated_at,
         }
     }

@@ -69,6 +69,11 @@ import type {
   UserSettingsPatch,
 } from "./api";
 import { appearance, isFontScale, setAppearance } from "./appearance";
+import { adoptAvatarMotion, motion, setAvatarMotion } from "./avatarMotion";
+import { imageRefusal } from "./imageRefusal";
+import { friendRequestFailure } from "./friendErrors";
+import type { ImageSlot } from "./imageRefusal";
+import type { AvatarMotion } from "./avatarMotion";
 import {
   AUDIO_PREFS_KEY,
   gainOf,
@@ -85,7 +90,17 @@ import { GatewayConnection } from "./gateway";
 import type { GatewayStatus } from "./gateway";
 import { lockedChannelIds } from "./channelAccess";
 import { PENDING_INVITE_KEY, inviteCodeFrom, invitePathCode, isInviteCode } from "./invites";
-import { channelPathTarget, messagePathTarget } from "./messageLinks";
+import { messagePathTarget } from "./messageLinks";
+import {
+  placeOfPath,
+  placeOfState,
+  placePath,
+  placeStorageKey,
+  preferredGuild,
+  readStoredPlace,
+  shouldWritePath,
+} from "./place";
+import type { Place } from "./place";
 import { relayDispatch } from "./panels";
 import { INBOX_SEEN_KEY, inboxCount, stripSilentPrefix } from "./signature";
 import { reminderDecision } from "./notifyRule";
@@ -181,7 +196,6 @@ import { holdDecision, STREAM_HOLD_MS } from "./streamHold";
 import { evictedForWatch } from "./stageGrid";
 import { VOLUME_SYNC_DELAY_MS, changedVolumeUsers, readUserVolumes, sameVolumes, volumesAtReady } from "./volumeSync";
 import { setStreamerSignal, streamer, streamerQuiet } from "./streamerMode";
-import { motion } from "./avatarMotion";
 import { display } from "./displayPrefs";
 import { NO_WHISPER, toggledTarget, whisperAfter } from "./whisper";
 import type { Whisper } from "./whisper";
@@ -584,7 +598,7 @@ const CODE_FAILURES: Readonly<Record<number, string>> = {
   40059: "Compte non autorisé à administrer l'instance",
   40060: "Champ privilégié refusé",
   40061: "Identifiants invalides",
-  40062: "Mot de passe trop faible : 12 caractères, ni courant, ni répétitif, ni votre nom",
+  40062: "Mot de passe trop faible : 12 caractères, ni courant, ni répétitif, et 6 caractères de plus que votre nom s'il y figure",
   40063: "Quota de stockage atteint",
   40064: "Compte verrouillé après trop d'essais : réessayez plus tard",
   40065: "Mode d'inscription fixé par l'hébergeur",
@@ -3144,6 +3158,10 @@ function receiveSettings(settings: UserSettings | null, fromReady: boolean): voi
   if (settingsInFlight || settingsQueued !== null) {
     return;
   }
+  const chosenMotion = settings.ui.avatar_motion ?? null;
+  if (chosenMotion !== null) {
+    adoptAvatarMotion(chosenMotion);
+  }
   const owner = get(app).user?.id ?? "";
   const syncedKey = `${VOLUMES_KEY}.synced:${owner}`;
   const merged = fromReady
@@ -3157,7 +3175,10 @@ function receiveSettings(settings: UserSettings | null, fromReady: boolean): voi
     remember(syncedKey, "1");
     remember(VOLUMES_OWNER_KEY, owner);
   }
-  const uploaded = merged?.upload === true ? { user_volumes: merged.volumes } : {};
+  const uploaded = {
+    ...(merged?.upload === true ? { user_volumes: merged.volumes } : {}),
+    ...(fromReady && chosenMotion === null && get(motion).pref === "always" ? { avatar_motion: "always" as const } : {}),
+  };
   if (fromReady && settings.ui.updated_at === null) {
     const local = get(appearance);
     if (
@@ -3172,7 +3193,7 @@ function receiveSettings(settings: UserSettings | null, fromReady: boolean): voi
       return;
     }
   }
-  if (merged?.upload === true) {
+  if (Object.keys(uploaded).length > 0) {
     app.update((state) => ({ ...state, settings }));
     updateSettings({ ui: uploaded });
     return;
@@ -3217,6 +3238,13 @@ async function sendSettings(patch: UserSettingsPatch): Promise<void> {
   settingsInFlight = false;
   if (get(app).user !== null && !sameSettings(settingsConfirmed, get(app).settings)) {
     showSettings(settingsConfirmed);
+  }
+}
+
+export function chooseAvatarMotion(pref: AvatarMotion): void {
+  setAvatarMotion(pref);
+  if (get(app).user !== null) {
+    updateSettings({ ui: { avatar_motion: pref } });
   }
 }
 
@@ -3857,11 +3885,20 @@ export function ringtoneAudible(state: AppState, dmId: Id): boolean {
 
 export async function joinDmCall(dmId: Id, video: boolean): Promise<boolean> {
   if (!inDmCall(get(app), dmId)) {
-    const joined = await run(async () => {
+    let joined: boolean;
+    try {
       await enterVoice(null, dmId, { muted: false, deafened: false });
-      return inDmCall(get(app), dmId);
-    });
-    if (joined !== true) {
+      joined = inDmCall(get(app), dmId);
+    } catch (failure) {
+      const direct = get(app).dms.find((entry) => entry.id === dmId)?.is_group === false;
+      if (direct && failure instanceof api.ApiError && failure.status === 403) {
+        explainWithEcho("call", dmId, failure);
+      } else if (!sessionExpired(failure)) {
+        app.update((state) => ({ ...state, error: describe(failure) }));
+      }
+      return false;
+    }
+    if (!joined) {
       return false;
     }
   }
@@ -4165,7 +4202,7 @@ export function explainSlowmodeHold(channelId: Id, seconds: number): void {
   explainWithEcho("channel", channelId, new api.ApiError(429, 40031, "slowmode is active in this channel", seconds));
 }
 
-function explainWithEcho(kind: "channel" | "dm", id: Id, failure: unknown): void {
+function explainWithEcho(kind: "channel" | "dm" | "call", id: Id, failure: unknown): void {
   void import("./echoRun")
     .then((echo) => echo.explainFailure(kind, id, failure))
     .catch(() => app.update((current) => ({ ...current, error: describe(failure) })));
@@ -5625,9 +5662,15 @@ async function loadGuilds(): Promise<void> {
   const current = get(app).activeGuildId;
   const stillThere = guilds.some((guild) => guild.id === current);
   app.update((state) => ({ ...state, guilds }));
-  const next = stillThere ? current : (guilds[0]?.id ?? null);
+  const preferred = stillThere
+    ? null
+    : preferredGuild(
+        pendingPlace,
+        guilds.map((guild) => guild.id),
+      );
+  const next = stillThere ? current : (preferred ?? guilds[0]?.id ?? null);
   if (next !== null && (!stillThere || get(app).channels.length === 0)) {
-    await openGuild(next);
+    await openGuild(next, preferred !== null && pendingPlace?.kind === "guild" ? pendingPlace.channelId : null);
   } else if (next === null) {
     app.update((state) => ({ ...state, mode: "home" }));
   }
@@ -5865,11 +5908,15 @@ async function startSession(token: string, user: User): Promise<void> {
     .getAccount()
     .then(applyAccount)
     .catch(() => undefined);
+  pendingPlace = linkedMessage !== null ? null : (startPlace ?? readStoredPlace(recall(placeStorageKey(user.id))));
+  startPlace = null;
   const loading = Promise.all([loadGuilds(), loadSocial()]);
   pendingReload = loading.catch(() => undefined);
   try {
     await loading;
   } finally {
+    const place = pendingPlace;
+    pendingPlace = null;
     if (get(inviteLanding)?.stage === "login") {
       await confirmInvite();
     }
@@ -5878,14 +5925,67 @@ async function startSession(token: string, user: User): Promise<void> {
       linkedMessage = null;
       window.history.replaceState(null, "", "/");
       void import("./linkNav").then((loaded) => loaded.followLink(linked));
+    } else if (place !== null && get(inviteLanding) === null) {
+      await restorePlace(place);
     }
   }
 }
 
-let linkedMessage =
-  typeof window === "undefined"
-    ? null
-    : (messagePathTarget(window.location.pathname) ?? channelPathTarget(window.location.pathname));
+let linkedMessage = typeof window === "undefined" ? null : messagePathTarget(window.location.pathname);
+let startPlace: Place | null = typeof window === "undefined" ? null : placeOfPath(window.location.pathname);
+let pendingPlace: Place | null = null;
+
+async function restorePlace(place: Place): Promise<void> {
+  const state = get(app);
+  if (place.kind === "home") {
+    showFriends();
+    return;
+  }
+  if (place.kind === "dm") {
+    if (state.dms.some((entry) => entry.id === place.dmId)) {
+      await selectDm(place.dmId);
+    } else {
+      showFriends();
+    }
+    return;
+  }
+  if (!state.guilds.some((guild) => guild.id === place.guildId)) {
+    return;
+  }
+  if (state.activeGuildId !== place.guildId) {
+    await selectGuild(place.guildId);
+  }
+  const opened = get(app);
+  const channel = opened.channels.find((entry) => entry.id === place.channelId);
+  if (channel !== undefined && channel.kind === "text" && opened.activeChannelId !== channel.id) {
+    await selectChannel(channel.id);
+  }
+}
+
+let writtenPlace = "";
+
+export function rememberPlace(state: AppState): void {
+  const userId = state.user?.id;
+  const place = placeOfState(state);
+  if (userId === undefined || place === null || pendingPlace !== null) {
+    return;
+  }
+  const path = placePath(place);
+  const slot = `${userId}|${path}`;
+  if (slot !== writtenPlace) {
+    writtenPlace = slot;
+    remember(placeStorageKey(userId), JSON.stringify(place));
+  }
+  if (
+    api.SERVED_ORIGIN !== null &&
+    typeof window !== "undefined" &&
+    get(inviteLanding) === null &&
+    shouldWritePath(window.location.pathname) &&
+    window.location.pathname !== path
+  ) {
+    window.history.replaceState(window.history.state, "", path);
+  }
+}
 
 function applyAccount(account: Account): void {
   app.update((state) => {
@@ -6139,7 +6239,14 @@ export function failureText(failure: unknown): string {
 }
 
 export function codeFailure(failure: unknown): string | null {
-  return failure instanceof api.ApiError ? (CODE_FAILURES[failure.code ?? 0] ?? null) : null;
+  if (!(failure instanceof api.ApiError)) {
+    return null;
+  }
+  const known = CODE_FAILURES[failure.code ?? 0];
+  if (known !== undefined) {
+    return known;
+  }
+  return failure.status === 403 ? "Action refusée : il vous manque la permission nécessaire." : null;
 }
 
 export function showDiscover(): void {
@@ -7397,20 +7504,32 @@ export function closeSearch(): void {
   app.update((state) => ({ ...state, search: closedSearch() }));
 }
 
-export async function sendFriendRequest(username: string): Promise<Relationship | null> {
+export async function sendFriendRequest(username: string): Promise<Attempt<Relationship>> {
   const name = username.trim();
   if (name === "") {
-    return null;
+    return { ok: false, error: "Saisissez un nom d'utilisateur." };
   }
-  const relation = await run(() => api.requestFriendByName(name));
-  if (relation === undefined) {
-    return null;
+  let relation: Relationship;
+  try {
+    relation = await api.requestFriendByName(name);
+  } catch (failure) {
+    if (sessionExpired(failure)) {
+      return { ok: false, error: SESSION_EXPIRED };
+    }
+    return {
+      ok: false,
+      error:
+        failure instanceof api.ApiError
+          ? friendRequestFailure(failure.status, failure.code, failure.message)
+          : describe(failure),
+    };
   }
   app.update((state) => ({
     ...state,
+    error: null,
     relationships: upsertRelationship(state.relationships, relation.user, relation.kind),
   }));
-  return relation;
+  return { ok: true, value: relation };
 }
 
 export async function befriend(userId: Id): Promise<boolean> {
@@ -9078,13 +9197,29 @@ function applyOwnUser(user: User): void {
   app.update((state) => replaceUser(state, user));
 }
 
+async function attemptImage<T>(
+  slot: ImageSlot,
+  ceiling: number,
+  task: () => Promise<T>,
+  overrides: Partial<Record<number, string>>,
+): Promise<Attempt<T>> {
+  try {
+    return { ok: true, value: await task() };
+  } catch (failure) {
+    if (sessionExpired(failure)) {
+      return { ok: false, error: SESSION_EXPIRED };
+    }
+    const precise =
+      failure instanceof api.ApiError ? imageRefusal(slot, failure.code, failure.status, ceiling) : null;
+    return { ok: false, error: precise ?? explain(failure, overrides) };
+  }
+}
+
 export async function changeAvatar(file: File): Promise<Attempt<User>> {
   if (file.size > AVATAR_MAX_BYTES) {
-    return { ok: false, error: "Image trop volumineuse (8 Mio au maximum)" };
+    return { ok: false, error: "Image trop volumineuse : 8 Mio au plus." };
   }
-  const outcome = await attempt(() => api.uploadAvatar(file), {
-    400: "Image refusée : envoyez une image PNG, JPEG, GIF ou WebP valide",
-    413: "Image trop volumineuse (8 Mio au maximum)",
+  const outcome = await attemptImage("avatar", AVATAR_MAX_BYTES, () => api.uploadAvatar(file), {
     429: "Trop de changements d'avatar, réessayez plus tard",
   });
   if (outcome.ok) {
@@ -9095,15 +9230,13 @@ export async function changeAvatar(file: File): Promise<Attempt<User>> {
 
 export async function changeBanner(file: File | null): Promise<Attempt<User>> {
   if (file !== null && file.size > api.BANNER_MAX_BYTES) {
-    return { ok: false, error: "Image trop volumineuse (10 Mio au maximum)" };
+    return { ok: false, error: "Image trop volumineuse : 10 Mio au plus." };
   }
-  const outcome = await attempt(
+  const outcome = await attemptImage(
+    "banner",
+    api.BANNER_MAX_BYTES,
     () => (file === null ? api.removeBanner() : api.uploadBanner(file)),
-    {
-      400: "Image refusée : envoyez une image PNG, JPEG, GIF ou WebP valide",
-      413: "Image trop volumineuse (10 Mio au maximum)",
-      429: "Trop de changements d'image, réessayez plus tard",
-    },
+    { 429: "Trop de changements d'image, réessayez plus tard" },
   );
   if (outcome.ok) {
     applyOwnUser(outcome.value);
@@ -9120,15 +9253,15 @@ export async function changeGuildArtwork(
   if (file !== null && file.size > ceiling) {
     return { ok: false, error: `Image trop volumineuse (${formatBytes(ceiling)} au maximum)` };
   }
-  const outcome = await attempt(
+  const outcome = await attemptImage(
+    kind === "icon" ? "icon" : "guild-banner",
+    ceiling,
     () =>
       file === null
         ? api.removeGuildArtwork(guildId, kind)
         : api.uploadGuildArtwork(guildId, kind, file),
     {
-      400: "Image refusée : envoyez une image PNG, JPEG, GIF ou WebP valide",
       403: "Il faut la permission « Gérer le serveur »",
-      413: "Image trop volumineuse",
       429: "Trop de changements d'image, réessayez plus tard",
     },
   );

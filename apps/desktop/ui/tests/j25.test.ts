@@ -483,7 +483,7 @@ test("the settings tree has every requested section, grouped like Discord", () =
   assert.equal(sectionFor("security", { desktop: false, customServer: false }), "account");
   assert.equal(sectionFor("shortcuts", { desktop: false, customServer: false }), "keybinds");
   assert.equal(sectionFor("desktop", { desktop: false, customServer: false }), "account");
-  const guild = guildGroups("Pi", { manage: true, ban: true, audit: true, moderate: true });
+  const guild = guildGroups("Pi", { manage: true, ban: true, audit: true, moderate: true, webhooks: true, follows: true });
   assert.deepEqual(guild.map((group) => group.title), ["Pi", "Modération", "Membres & Accès", "Intégrations", "Outils", "Vous"]);
   assert.deepEqual(guild.map((group) => group.entries.map((entry) => entry.id)), [
     ["overview", "roles", "emojis", "stickers", "soundboard"],
@@ -493,10 +493,13 @@ test("the settings tree has every requested section, grouped like Discord", () =
     ["export"],
     ["profile"],
   ]);
-  const member = guildGroups("Pi", { manage: false, ban: false, audit: false, moderate: false });
+  const member = guildGroups("Pi", { manage: false, ban: false, audit: false, moderate: false, webhooks: false, follows: false });
   assert.ok(!member.some((group) => group.title === "Modération"));
-  assert.deepEqual(member.find((group) => group.title === "Intégrations")?.entries.map((entry) => entry.id), ["integrations"]);
-  const moderator = guildGroups("Pi", { manage: false, ban: true, audit: true, moderate: true });
+  assert.ok(!member.some((group) => group.title === "Intégrations"));
+  assert.deepEqual(member.flatMap((group) => group.entries.map((entry) => entry.id)), ["overview", "members", "invites", "export", "profile"]);
+  const hooks = guildGroups("Pi", { manage: false, ban: false, audit: false, moderate: false, webhooks: true, follows: true });
+  assert.deepEqual(hooks.find((group) => group.title === "Intégrations")?.entries.map((entry) => entry.id), ["integrations"]);
+  const moderator = guildGroups("Pi", { manage: false, ban: true, audit: true, moderate: true, webhooks: false, follows: false });
   assert.ok(!moderator.flatMap((group) => group.entries).some((entry) => entry.id === "automations"));
 });
 

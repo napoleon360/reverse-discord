@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Id, VideoSource } from "../lib/api";
-  import { accentColor, avatarSource, compareIds, displayName, initials } from "../lib/format";
+  import { accentColor, avatarPicture, compareIds, displayName, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import {
     app,
     dmTitle,
@@ -85,7 +86,7 @@
   }
 
   function picture(userId: Id): string | null {
-    return avatarSource(findUser($app, userId)?.avatar_url);
+    return avatarPicture(findUser($app, userId)?.avatar_url, { motion: $motion, hovering: $app.speaking[userId] === true });
   }
 
   let ringing = $state(false);

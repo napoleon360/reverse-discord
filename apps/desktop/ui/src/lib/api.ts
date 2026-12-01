@@ -796,6 +796,7 @@ export type UiSettings = {
   data_saver_mode?: boolean;
   guild_folders?: GuildFolder[];
   user_volumes?: Record<Id, number>;
+  avatar_motion?: "hover" | "always" | null;
   updated_at: number | null;
 };
 
@@ -2167,14 +2168,6 @@ export function uploadGuildAvatar(guildId: Id, file: File): Promise<GuildMemberP
 
 export function removeGuildAvatar(guildId: Id): Promise<GuildMemberProfile> {
   return request<GuildMemberProfile>("DELETE", `/guilds/${idSegment(guildId)}/members/@me/avatar`);
-}
-
-export function animatedAvatarUrl(url: string | null): string | null {
-  if (url === null) {
-    return null;
-  }
-  const name = url.slice(url.lastIndexOf("/") + 1);
-  return name.startsWith("a_") && url.includes("/api/v1/avatars/") ? `${url}_gif` : null;
 }
 
 export function adminOverview(): Promise<AdminOverview> {

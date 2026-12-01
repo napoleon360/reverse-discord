@@ -46,7 +46,7 @@ test("guild names are prefilled, trimmed and bounded like the server does", () =
   assert.equal(defaultGuildName("alice", null), "Serveur de alice");
   assert.equal(defaultGuildName("alice", "gaming"), "Gaming de alice");
   assert.ok(defaultGuildName("x".repeat(100), null).length <= GUILD_NAME_MAX);
-  assert.equal(guildNameIssue("   "), "Donne un nom à ton serveur");
+  assert.equal(guildNameIssue("   "), "Donnez un nom à votre serveur");
   assert.equal(guildNameIssue("Les copains"), null);
   assert.ok(guildNameIssue("é".repeat(GUILD_NAME_MAX + 1)) !== null);
   assert.equal(guildNameIssue("é".repeat(GUILD_NAME_MAX)), null);
@@ -112,10 +112,10 @@ test("the server rail opens the centred modal on demand and offers Discover belo
   assert.ok(rail.indexOf('data-testid="add-guild"') < rail.indexOf('data-testid="discover-button"'));
   const modal = source("../src/components/CreateGuildModal.svelte");
   for (const text of [
-    "Crée ton serveur",
+    "Créez votre serveur",
     "Créer le mien",
     "Commencer à partir d'un modèle",
-    "Tu as déjà une invitation ?",
+    "Vous avez déjà une invitation ?",
     "Rejoindre un serveur",
     "Nom du serveur",
     "Lien d'invitation ou code",

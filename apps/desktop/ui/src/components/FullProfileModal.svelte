@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from "svelte";
   import { focusTrap } from "../lib/a11y";
-  import { animatedAvatarUrl, idSegment, isId, request } from "../lib/api";
+  import { idSegment, isId, request } from "../lib/api";
+  import { animatedAvatarUrl } from "../lib/avatarPick";
   import type { Id, User } from "../lib/api";
   import { motion, animates } from "../lib/avatarMotion";
   import { uiIntent } from "../lib/contextMenu";

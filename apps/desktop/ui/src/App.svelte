@@ -37,6 +37,7 @@
     openChannelLink,
     openOverwriteEditor,
     openPins,
+    rememberPlace,
     restoreSession,
     ringingCalls,
     runSearch,
@@ -135,6 +136,10 @@
   const dockSpace = $derived(mobile || signedOut ? "0px" : `${dockHeight + DOCK_GAP}px`);
   const inviteLogin = $derived(signedOut && $inviteLanding?.stage === "login");
   const landingShown = $derived($inviteLanding !== null && !inviteLogin);
+
+  $effect(() => {
+    rememberPlace($app);
+  });
 
   $effect(() => {
     if (signedOut) {
@@ -494,12 +499,12 @@
     {#if miniShown && !mobile}
       {#await loadMini() then loaded}
         <loaded.default />
-      {:catch}{/await}
+      {:catch}<span class="sr-only">Module indisponible hors ligne.</span>{/await}
     {/if}
     {#await loadDock() then loaded}
       {@const VoiceDock = loaded.default}
       <VoiceDock roster={!voiceListed} onvoicesettings={() => openAccount("voice")} />
-    {:catch}{/await}
+    {:catch}<span class="sr-only">Module indisponible hors ligne.</span>{/await}
   {/if}
   <UserBar onaccount={() => openAccount("account")} onvoicesettings={() => openAccount("voice")} />
 {/snippet}
@@ -590,7 +595,7 @@
       {:else if discoverMode}
         {#await import("./components/DiscoverSidebar.svelte") then loaded}
           <loaded.default onnavigate={onNavigate} />
-        {:catch}{/await}
+        {:catch}<span class="sr-only">Module indisponible hors ligne.</span>{/await}
       {/if}
     </div>
 
@@ -612,6 +617,8 @@
       <div class="stage discover-stage" in:fade={{ duration: 150 }}>
         {#await import("./components/DiscoverView.svelte") then view}
           <view.default />
+        {:catch}
+          <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Découvrir est indisponible hors ligne : reconnectez-vous puis réessayez.</p>
         {/await}
       </div>
     {:else}
@@ -634,6 +641,8 @@
             {#await loadStage() then loaded}
               {@const StreamViewer = loaded.default}
               <StreamViewer />
+            {:catch}
+              <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">La scène est indisponible hors ligne : reconnectez-vous puis réessayez.</p>
             {/await}
           {/if}
 
@@ -643,6 +652,8 @@
               {#key conferenceId}
                 <StageView channelId={conferenceId} />
               {/key}
+            {:catch}
+              <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">La scène est indisponible hors ligne : reconnectez-vous puis réessayez.</p>
             {/await}
           {/if}
 
@@ -690,6 +701,8 @@
             {:else if drawersWanted}
               {#await import("./components/ChatDrawers.svelte") then loaded}
                 <loaded.default onjump={jumpToHit} ondismiss={dismissSearch} onsort={changeSort} />
+              {:catch}
+                <span class="sr-only">Module indisponible hors ligne.</span>
               {/await}
             {/if}
           </div>
@@ -723,7 +736,7 @@
       <div class="mini-float" data-testid="stream-mini-float">
         {#await loadMini() then loaded}
           <loaded.default />
-        {:catch}{/await}
+        {:catch}<span class="sr-only">Module indisponible hors ligne.</span>{/await}
       </div>
     {/if}
 
@@ -744,6 +757,8 @@
 {#if $fullProfile !== null || $accountSwitcher}
   {#await import("./components/ProfileLayer.svelte") then layer}
     <layer.default />
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
 {/if}
 
@@ -759,6 +774,8 @@
           onclose={closeProfile}
         />
       {/if}
+    {:catch}
+      <span class="sr-only">Module indisponible hors ligne.</span>
     {/await}
   {/key}
 {/if}
@@ -791,6 +808,8 @@
         onclose={() => (channelDraft = null)}
       />
     {/if}
+  {:catch}
+    <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Création de salon indisponible hors ligne : reconnectez-vous puis réessayez.</p>
   {/await}
 {/if}
 
@@ -822,6 +841,8 @@
 {#if botInvite && !signedOut}
   {#await import("./components/BotInvite.svelte") then loaded}
     <loaded.default onclose={() => (botInvite = false)} />
+  {:catch}
+    <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Installation du robot indisponible hors ligne : reconnectez-vous puis réessayez.</p>
   {/await}
 {/if}
 
@@ -861,6 +882,8 @@
         ondelete={() => leavePrivacyFor("account")}
       />
     {/if}
+  {:catch}
+    <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Avis de confidentialité indisponible hors ligne : reconnectez-vous puis réessayez.</p>
   {/await}
 {/if}
 
@@ -912,6 +935,8 @@
       onclosescreening={() => (screeningOpen = false)}
       onclosefollow={() => (followChannelId = null)}
     />
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
 {/if}
 
@@ -1011,6 +1036,8 @@
 {#if $toasts.length > 0}
   {#await import("./components/ToastStack.svelte") then loaded}
     <loaded.default />
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
 {/if}
 
@@ -1035,6 +1062,8 @@
         <ContextMenu view={$contextMenu} />
       {/key}
     {/if}
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
 {/if}
 
@@ -1044,6 +1073,8 @@
     {#key incomingCall.dmId}
       <CallBanner call={incomingCall} title={incomingTitle} floating />
     {/key}
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
 {/if}
 
@@ -1054,12 +1085,16 @@
 {#if $app.user !== null && $app.settings.ui.onboarding_completed === false}
   {#await import("./components/OnboardingTour.svelte") then tour}
     <tour.default />
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
 {/if}
 
 {#if $echoTimers.length > 0}
   {#await import("./components/EchoTimers.svelte") then timers}
     <timers.default />
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
 {/if}
 
@@ -1081,6 +1116,8 @@
   {#await import("./components/ReportDialog.svelte") then loaded}
     {@const ReportDialog = loaded.default}
     <ReportDialog />
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
 {/if}
 

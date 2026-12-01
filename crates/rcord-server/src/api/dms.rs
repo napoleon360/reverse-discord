@@ -234,18 +234,25 @@ pub(super) async fn announce_embeds(
     Ok(())
 }
 
+async fn blocked_dm(state: &AppState, channel: &DmChannel, user_id: UserId) -> AppResult<bool> {
+    if channel.is_group {
+        return Ok(false);
+    }
+    for other in other_recipients(channel, user_id) {
+        if friends::blocked_between(&state.db.pool, user_id, other).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(super) async fn refuse_blocked(
     state: &AppState,
     channel: &DmChannel,
     user_id: UserId,
 ) -> AppResult<()> {
-    if channel.is_group {
-        return Ok(());
-    }
-    for other in other_recipients(channel, user_id) {
-        if friends::blocked_between(&state.db.pool, user_id, other).await? {
-            return Err(AppError::Forbidden);
-        }
+    if blocked_dm(state, channel, user_id).await? {
+        return Err(AppError::Forbidden);
     }
     Ok(())
 }
@@ -1283,7 +1290,9 @@ pub async fn typing(
     Path(dm_id): Path<u64>,
 ) -> AppResult<&'static str> {
     let channel = writable_channel(&state, dm_id, user.id).await?;
-    refuse_blocked(&state, &channel, user.id).await?;
+    if blocked_dm(&state, &channel, user.id).await? {
+        return Ok("ok");
+    }
     state.throttle(&format!("typing:{}", user.id), TYPING_LIMIT, TYPING_WINDOW)?;
     announce(
         &state,

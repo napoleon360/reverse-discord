@@ -1,7 +1,8 @@
 <script lang="ts">
   import { focusTrap } from "../lib/a11y";
   import type { Id, User } from "../lib/api";
-  import { accentColor, avatarSource, displayName, initials } from "../lib/format";
+  import { accentColor, avatarPicture, displayName, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import {
     addGroupRecipient,
     leaveGroup,
@@ -33,7 +34,7 @@
 
   const group = $derived($app.dms.find((entry) => entry.id === dmId && entry.is_group) ?? null);
   const selfId = $derived($app.user?.id ?? null);
-  const icon = $derived(avatarSource(group?.icon_url));
+  const icon = $derived(avatarPicture(group?.icon_url, { motion: $motion, always: true }));
   const candidates = $derived(group === null ? [] : groupCandidates($app.relationships, group));
   const full = $derived(group !== null && groupFull(group));
 
@@ -87,7 +88,7 @@
 <svelte:window onkeydown={onKey} />
 
 {#snippet face(user: User)}
-  {@const picture = avatarSource(user.avatar_url)}
+  {@const picture = avatarPicture(user.avatar_url, { motion: $motion })}
   <span class="avatar" style:background={picture === null ? accentColor(user.id) : undefined}>
     {#if picture}
       <img src={picture} alt="" loading="lazy" referrerpolicy="no-referrer" />

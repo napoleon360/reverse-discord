@@ -2,9 +2,8 @@
   import { onMount } from "svelte";
   import type { DmChannel, Id, Relationship, User } from "../lib/api";
   import { openContextMenu } from "../lib/contextMenu";
-  import { animatedAvatarUrl } from "../lib/api";
-  import { animates, motion } from "../lib/avatarMotion";
-  import { OFFICIAL_AVATAR, accentColor, avatarSource, displayName, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
+  import { OFFICIAL_AVATAR, accentColor, avatarPicture, displayName, initials } from "../lib/format";
   import { openFullProfile } from "../lib/profileModal";
   import { presenceLine } from "../lib/richPresence";
   import {
@@ -29,7 +28,9 @@
   import Icon from "./Icon.svelte";
   import OfficialBadge from "./OfficialBadge.svelte";
 
-  type Tab = "online" | "all" | "pending" | "add";
+  type Tab = "online" | "all" | "pending" | "blocked" | "add";
+
+  type Pending = { userId: Id; action: "remove" | "block" };
 
   type Props = { drawerId?: string; drawerOpen?: boolean; onnavigate?: () => void };
 
@@ -39,6 +40,7 @@
     { id: "online", label: "En ligne" },
     { id: "all", label: "Tous" },
     { id: "pending", label: "En attente" },
+    { id: "blocked", label: "Bloqués" },
     { id: "add", label: "Ajouter un ami" },
   ];
   const PRESENCE_LABELS: Record<PresenceStatus, string> = {
@@ -50,6 +52,7 @@
   const GROUP_MAX_FRIENDS = 9;
 
   let tab = $state<Tab>("online");
+  let confirming = $state<Pending | null>(null);
   let friendName = $state("");
   let feedback = $state<{ ok: boolean; text: string } | null>(null);
   let busy = $state(false);
@@ -141,9 +144,10 @@
     }
     feedback = null;
     await act(async () => {
-      const relation = await sendFriendRequest(name);
-      if (relation === null) {
-        feedback = { ok: false, text: "La demande n'a pas pu être envoyée." };
+      const outcome = await sendFriendRequest(name);
+      const relation = outcome.ok ? outcome.value : null;
+      if (!outcome.ok || relation === null) {
+        feedback = { ok: false, text: outcome.ok ? "La demande d'ami n'a pas pu être envoyée." : outcome.error };
       } else if (relation.kind === "friend") {
         feedback = { ok: true, text: `Vous êtes maintenant ami avec ${relation.user.username}.` };
         friendName = "";
@@ -175,14 +179,15 @@
     });
   }
 
+  let hovered = $state<string | null>(null);
+
   onMount(() => {
     void import("../lib/secretDm").then((loaded) => loaded.provisionIdentity());
   });
 </script>
 
-{#snippet avatar(user: User, withPresence: boolean)}
-  {@const still = user.system === true ? OFFICIAL_AVATAR : avatarSource(user.avatar_url)}
-  {@const picture = still !== null && animates($motion, false) ? (animatedAvatarUrl(still) ?? still) : still}
+{#snippet avatar(user: User, withPresence: boolean, hovering: boolean)}
+  {@const picture = user.system === true ? OFFICIAL_AVATAR : avatarPicture(user.avatar_url, { motion: $motion, hovering })}
   <span class="avatar" style:background={picture === null ? accentColor(user.id) : undefined}>
     {#if picture}
       <img src={picture} alt="" loading="lazy" referrerpolicy="no-referrer" />
@@ -202,8 +207,10 @@
     aria-label={`Profil de ${displayName(entry.user)}`}
     data-testid="friend-person"
     onclick={() => openFullProfile(entry.user.id)}
+    onpointerenter={() => (hovered = entry.user.id)}
+    onpointerleave={() => (hovered = null)}
   >
-    {@render avatar(entry.user, entry.kind === "friend")}
+    {@render avatar(entry.user, entry.kind === "friend", hovered === entry.user.id)}
     <span class="person-text">
       <strong>
         {entry.kind === "friend" ? (entry.nickname ?? displayName(entry.user)) : displayName(entry.user)}
@@ -284,22 +291,47 @@
       >
         <Icon name="lock" size={14} />
       </button>
-      <button
-        type="button"
-        class="secondary"
-        disabled={busy}
-        onclick={() => void act(() => removeFriend(entry.user.id))}
-      >
-        Retirer
-      </button>
-      <button
-        type="button"
-        class="danger"
-        disabled={busy}
-        onclick={() => void act(() => blockFriend(entry.user.id))}
-      >
-        Bloquer
-      </button>
+      {#if confirming !== null && confirming.userId === entry.user.id}
+        <span class="confirm" role="group" aria-label={`Confirmer l'action sur ${displayName(entry.user)}`} data-testid="friend-confirm">
+          <button
+            type="button"
+            class="danger"
+            disabled={busy}
+            data-testid={confirming.action === "block" ? "friend-block-confirm" : "friend-remove-confirm"}
+            onclick={() => {
+              const chosen = confirming;
+              confirming = null;
+              if (chosen !== null) {
+                void act(() => (chosen.action === "block" ? blockFriend(chosen.userId) : removeFriend(chosen.userId)));
+              }
+            }}
+          >
+            {confirming.action === "block" ? "Confirmer : Bloquer" : "Confirmer : Retirer"}
+          </button>
+          <button type="button" class="secondary" data-testid="friend-confirm-cancel" onclick={() => (confirming = null)}>
+            Annuler
+          </button>
+        </span>
+      {:else}
+        <button
+          type="button"
+          class="secondary"
+          disabled={busy}
+          data-testid="friend-remove"
+          onclick={() => (confirming = { userId: entry.user.id, action: "remove" })}
+        >
+          Retirer
+        </button>
+        <button
+          type="button"
+          class="danger"
+          disabled={busy}
+          data-testid="friend-block"
+          onclick={() => (confirming = { userId: entry.user.id, action: "block" })}
+        >
+          Bloquer
+        </button>
+      {/if}
     </span>
   </li>
 {/snippet}
@@ -419,6 +451,8 @@
             aria-current={channel.id === $app.activeDmId ? "page" : undefined}
             data-testid="dm-entry"
             data-dm-id={channel.id}
+            onpointerenter={() => (hovered = channel.id)}
+            onpointerleave={() => (hovered = null)}
             oncontextmenu={(event) => openContextMenu(event, { kind: "dm", dmId: channel.id })}
             onclick={() => {
               void selectDm(channel.id);
@@ -426,7 +460,7 @@
             }}
           >
             {#if channel.is_group || first === undefined}
-              {@const groupIcon = avatarSource(channel.icon_url)}
+              {@const groupIcon = avatarPicture(channel.icon_url, { motion: $motion, hovering: hovered === channel.id })}
               {#if groupIcon}
                 <span class="avatar" data-testid="dm-group-icon">
                   <img src={groupIcon} alt="" loading="lazy" referrerpolicy="no-referrer" />
@@ -435,7 +469,7 @@
                 <span class="glyph group" aria-hidden="true"><Icon name="users" size={18} /></span>
               {/if}
             {:else}
-              {@render avatar(first, true)}
+              {@render avatar(first, true, hovered === channel.id)}
             {/if}
             <span class="entry-text">
               <strong>
@@ -489,6 +523,8 @@
       {#await import("./SavedMessages.svelte") then loaded}
         {@const Saved = loaded.default}
         <Saved />
+      {:catch}
+        <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Messages enregistrés indisponible hors ligne : reconnectez-vous puis réessayez.</p>
       {/await}
     {:else}
       <header class="tabs ui-glass">
@@ -523,6 +559,9 @@
               {#if entry.id === "pending" && incoming.length > 0}
                 <span class="badge">{incoming.length}</span>
               {/if}
+              {#if entry.id === "blocked" && blocked.length > 0}
+                <span class="count-chip" aria-label={`${blocked.length} bloqué${blocked.length > 1 ? "s" : ""}`}>{blocked.length}</span>
+              {/if}
             </button>
           {/each}
         </div>
@@ -534,6 +573,8 @@
           {#await import("./DmSearchResults.svelte") then loaded}
             {@const Results = loaded.default}
             <Results />
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Recherche indisponible hors ligne : reconnectez-vous puis réessayez.</p>
           {/await}
         </div>
       {:else}
@@ -557,26 +598,28 @@
               <li class="muted empty">Vous n'avez pas encore d'amis. Ajoutez-en un !</li>
             {/each}
           </ul>
-          {#if blocked.length > 0}
-            <h3>Bloqués — {blocked.length}</h3>
-            <ul class="people">
-              {#each blocked as entry (entry.user.id)}
-                <li>
-                  {@render person(entry)}
-                  <span class="row-actions">
-                    <button
-                      type="button"
-                      class="secondary"
-                      disabled={busy}
-                      onclick={() => void act(() => removeFriend(entry.user.id))}
-                    >
-                      Débloquer
-                    </button>
-                  </span>
-                </li>
-              {/each}
-            </ul>
-          {/if}
+        {:else if tab === "blocked"}
+          <h3>Bloqués — {blocked.length}</h3>
+          <ul class="people" data-testid="blocked-list">
+            {#each blocked as entry (entry.user.id)}
+              <li data-testid="blocked-row" data-user-id={entry.user.id}>
+                {@render person(entry)}
+                <span class="row-actions">
+                  <button
+                    type="button"
+                    class="secondary"
+                    disabled={busy}
+                    data-testid="blocked-unblock"
+                    onclick={() => void act(() => removeFriend(entry.user.id))}
+                  >
+                    Débloquer
+                  </button>
+                </span>
+              </li>
+            {:else}
+              <li class="muted empty">Vous n'avez bloqué personne.</li>
+            {/each}
+          </ul>
         {:else if tab === "pending"}
           <h3>Demandes reçues — {incoming.length}</h3>
           <ul class="people">
@@ -649,6 +692,8 @@
       <aside class="active-column" aria-label="Activité en cours">
         {#await import("./ActiveNowPanel.svelte") then loaded}
           <loaded.default />
+        {:catch}
+          <span class="sr-only">Module indisponible hors ligne.</span>
         {/await}
       </aside>
       </div>
@@ -752,6 +797,17 @@
     color: var(--text-selected);
   }
   .conversations,
+  .confirm {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .count-chip {
+    margin-left: 4px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+  }
   .people {
     margin: 0;
     padding: 0;

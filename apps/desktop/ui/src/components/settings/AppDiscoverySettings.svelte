@@ -51,7 +51,7 @@
       return;
     }
     if (listed && category === "") {
-      message = { text: "Choisis une catégorie avant de rendre l'application publique.", error: true };
+      message = { text: "Choisissez une catégorie avant de rendre l'application publique.", error: true };
       return;
     }
     if (parsed.problem !== null) {

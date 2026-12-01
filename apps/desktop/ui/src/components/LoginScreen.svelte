@@ -212,7 +212,8 @@
         />
       </label>
       <p class="ui-hint" data-testid="password-policy">
-        Nouveau compte : 12 caractères au moins, ni mot de passe courant, ni suite, ni ton nom d'utilisateur.
+        Nouveau compte : 12 caractères au moins, ni mot de passe courant, ni suite ; s'il reprend votre nom
+        d'utilisateur, ajoutez-y au moins 6 autres lettres ou chiffres.
       </p>
       {#if mfaChallenge !== null}
         <label>

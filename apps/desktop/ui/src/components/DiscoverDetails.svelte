@@ -8,7 +8,8 @@
   import type { DiscoverableApp, DiscoverableGuild } from "../lib/discover";
   import { verifyApplication, verifyGuild } from "../lib/discoverApi";
   import { escapeLayer } from "../lib/escapeStack";
-  import { avatarSource, initials } from "../lib/format";
+  import { avatarPicture, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { ADD_REACTIONS, ATTACH_FILES, SEND_MESSAGES, VIEW_CHANNEL } from "../lib/permissions";
   import { portal } from "../lib/portal";
   import { app, failureText, selectGuild } from "../lib/store";
@@ -36,8 +37,18 @@
   const id = subject.kind === "server" ? subject.guild.id : subject.app.id;
   const name = subject.kind === "server" ? subject.guild.name : subject.app.name;
   const description = subject.kind === "server" ? subject.guild.description : subject.app.description;
-  const bannerImage = avatarSource(subject.kind === "server" ? subject.guild.banner_url : subject.app.banner_url);
-  const iconImage = avatarSource(subject.kind === "server" ? subject.guild.icon_url : subject.app.icon_url);
+  const bannerImage = $derived(
+    avatarPicture(subject.kind === "server" ? subject.guild.banner_url : subject.app.banner_url, {
+      motion: $motion,
+      always: true,
+    }),
+  );
+  const iconImage = $derived(
+    avatarPicture(subject.kind === "server" ? subject.guild.icon_url : subject.app.icon_url, {
+      motion: $motion,
+      always: true,
+    }),
+  );
 
   let verified = $state(subject.kind === "server" ? subject.guild.verified : subject.app.verified);
   let verifying = $state(false);

@@ -3,7 +3,7 @@
   import { BANNER_MAX_BYTES } from "../../lib/api";
   import { accentColor, avatarSource, displayName, formatBytes, initials } from "../../lib/format";
   import { AVATAR_MAX_BYTES, app, changeAvatar, changeBanner, clearAvatar, saveProfile } from "../../lib/store";
-  import { animatedAvatarUrl } from "../../lib/api";
+  import { animatedAvatarUrl } from "../../lib/avatarPick";
   import { animates, motion } from "../../lib/avatarMotion";
   import { pushToast } from "../../lib/toasts";
   import GuildProfileSettings from "../GuildProfileSettings.svelte";

@@ -10,6 +10,7 @@ pub enum KeyProblem {
     Unknown,
     Unsupported,
     Layout,
+    NeedsModifier,
 }
 
 impl KeyProblem {
@@ -18,6 +19,7 @@ impl KeyProblem {
             Self::Unknown => "La touche d'appuyer-pour-parler n'est pas reconnue : choisissez-en une autre dans les réglages de la voix.",
             Self::Unsupported => "Cette touche ne peut pas servir de raccourci dans tout Windows (Ctrl, Maj, Alt ou Windows seuls, Menu, touche « < ») : l'appuyer-pour-parler ne marche que fenêtre au premier plan. Choisissez par exemple F13 à F24, Pause ou une touche du pavé numérique.",
             Self::Layout => "Avec la disposition de clavier active, cette touche ne peut pas servir de raccourci dans tout Windows : l'appuyer-pour-parler ne marche que fenêtre au premier plan.",
+            Self::NeedsModifier => "Un raccourci global exige Ctrl, Alt ou Windows, sauf sur les touches F1 à F24 et le pavé numérique : une touche seule capterait la saisie des autres applications.",
         }
     }
 }
@@ -260,6 +262,33 @@ pub fn resolve_combo(spec: &str) -> Result<Shortcut, KeyProblem> {
     resolve_combo_with(spec, layout_virtual_key, layout_character_key)
 }
 
+pub fn global_ready(shortcut: &Shortcut) -> bool {
+    if shortcut
+        .mods
+        .intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER)
+    {
+        return true;
+    }
+    let name = format!("{:?}", shortcut.key);
+    let function = name
+        .strip_prefix('F')
+        .and_then(|digits| digits.parse::<u8>().ok())
+        .is_some_and(|number| (1..=24).contains(&number));
+    function || name.starts_with("Numpad")
+}
+
+fn global_checked(shortcut: Shortcut) -> Result<Shortcut, KeyProblem> {
+    if global_ready(&shortcut) {
+        Ok(shortcut)
+    } else {
+        Err(KeyProblem::NeedsModifier)
+    }
+}
+
+pub fn resolve_global_combo(spec: &str) -> Result<Shortcut, KeyProblem> {
+    resolve_combo(spec).and_then(global_checked)
+}
+
 fn layout_virtual_key(scan: u32) -> u16 {
     unsafe {
         let thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
@@ -306,6 +335,41 @@ mod tests {
 
     fn key(code: Code) -> Result<Shortcut, KeyProblem> {
         Ok(Shortcut::new(None, code))
+    }
+
+    #[test]
+    fn global_combos_refuse_bare_keys_outside_function_and_keypad_keys() {
+        let letters = |single: char| u16::from(single.to_ascii_uppercase() as u8);
+        let us = |scan: u32| match scan {
+            0x32 => 0x4D,
+            0x25 => 0x4B,
+            _ => qwerty(scan),
+        };
+        for refused in ["E", "Shift+E", "Shift+KeyM", "Space", "Pause"] {
+            assert_eq!(
+                resolve_combo_with(refused, us, letters).and_then(global_checked),
+                Err(KeyProblem::NeedsModifier),
+                "{refused}"
+            );
+        }
+        for accepted in [
+            "Ctrl+E",
+            "Alt+KeyM",
+            "Meta+KeyK",
+            "F13",
+            "F24",
+            "Shift+F8",
+            "Numpad5",
+            "NumpadAdd",
+        ] {
+            assert!(
+                resolve_combo_with(accepted, us, letters)
+                    .and_then(global_checked)
+                    .is_ok(),
+                "{accepted}"
+            );
+        }
+        assert!(resolve_combo_with("E", qwerty, letters).is_ok());
     }
 
     #[test]

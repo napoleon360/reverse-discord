@@ -178,6 +178,8 @@
           {#await loadInvite() then loaded}
             {@const VoiceInvitePicker = loaded.default}
             <VoiceInvitePicker channelId={inviteChannel} />
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Invitation indisponible hors ligne : reconnectez-vous puis réessayez.</p>
           {/await}
         {/if}
       </div>

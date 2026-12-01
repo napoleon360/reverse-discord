@@ -148,6 +148,8 @@
       {#key channelId}
         {#await import("../ExportModal.svelte") then loaded}
           <loaded.default target={{ kind: "channel", guildId, channelId }} inline />
+        {:catch}
+          <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Export indisponible hors ligne : reconnectez-vous puis réessayez.</p>
         {/await}
       {/key}
     </section>

@@ -118,6 +118,8 @@ mod j46b_tests;
 #[cfg(test)]
 mod j47d_tests;
 #[cfg(test)]
+mod j47e_tests;
+#[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]
 mod preferences_tests;

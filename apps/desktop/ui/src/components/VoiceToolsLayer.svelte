@@ -306,7 +306,7 @@
         </section>
         <section class="block">
           <h3>Note personnelle</h3>
-          <p class="line muted" data-testid="moderator-note">{note ?? "Aucune note. Seulement visible par toi."}</p>
+          <p class="line muted" data-testid="moderator-note">{note ?? "Aucune note. Seulement visible par vous."}</p>
         </section>
         <section class="block">
           <h3>Historique de modération</h3>

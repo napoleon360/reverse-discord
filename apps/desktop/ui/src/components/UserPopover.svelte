@@ -1,6 +1,6 @@
 <script lang="ts">
   import { focusTrap } from "../lib/a11y";
-  import { animatedAvatarUrl } from "../lib/api";
+  import { animatedAvatarUrl } from "../lib/avatarPick";
   import { animates, motion } from "../lib/avatarMotion";
   import { openFullProfile } from "../lib/profileModal";
   import type { Id, ProfilePatch } from "../lib/api";

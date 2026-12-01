@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { accentColor, avatarSource, initials } from "../lib/format";
+  import { accentColor, avatarPicture, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { acceptVoiceInvite, dismissVoiceInvite, inviteNotice, voiceInvites } from "../lib/voiceInvites";
   import Icon from "./Icon.svelte";
 
@@ -27,7 +28,7 @@
       </p>
     {/if}
     {#each $voiceInvites as invite (invite.id)}
-      {@const picture = avatarSource(invite.avatarUrl)}
+      {@const picture = avatarPicture(invite.avatarUrl, { motion: $motion, always: true })}
       <article class="ui-card invite" data-testid="voice-invite" data-channel={invite.channelId} aria-live="polite">
         <span class="avatar" style:background-color={accentColor(invite.fromId)} aria-hidden="true">
           {#if picture !== null}

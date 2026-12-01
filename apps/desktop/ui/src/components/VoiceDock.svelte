@@ -322,6 +322,8 @@
       {#await loadWhisper() then loaded}
         {@const WhisperBanner = loaded.default}
         <WhisperBanner />
+      {:catch}
+        <span class="sr-only">Module indisponible hors ligne.</span>
       {/await}
     {/if}
     <div class="controls">
@@ -425,6 +427,8 @@
       {#await loadSounds() then loaded}
         {@const Soundboard = loaded.default}
         <Soundboard guildId={$app.voice.guildId} />
+      {:catch}
+        <span class="sr-only">Module indisponible hors ligne.</span>
       {/await}
     {/if}
   </section>
@@ -460,6 +464,8 @@
           {#await loadWhisper() then loaded}
             {@const WhisperBanner = loaded.default}
             <WhisperBanner />
+          {:catch}
+            <span class="sr-only">Module indisponible hors ligne.</span>
           {/await}
         {:else}
           <button
@@ -614,6 +620,8 @@
               onvoicesettings?.();
             }}
           />
+        {:catch}
+          <span class="sr-only">Module indisponible hors ligne.</span>
         {/await}
       {:else if shown === "audio"}
         {#await loadAudio() then loaded}
@@ -627,11 +635,15 @@
               onvoicesettings?.();
             }}
           />
+        {:catch}
+          <span class="sr-only">Module indisponible hors ligne.</span>
         {/await}
       {:else if shown === "screen"}
         {#await loadShare() then loaded}
           {@const VoiceShareMenu = loaded.default}
           <VoiceShareMenu blocker={streamBlocker} onlaunch={() => (active = "none")} />
+        {:catch}
+          <span class="sr-only">Module indisponible hors ligne.</span>
         {/await}
       {:else if shown === "activities" && voiceChannelId !== null}
         {#await loadActivities() then loaded}
@@ -645,12 +657,16 @@
             {watching}
             onlaunch={() => (active = "none")}
           />
+        {:catch}
+          <span class="sr-only">Module indisponible hors ligne.</span>
         {/await}
       {:else if shown === "soundboard"}
         <div class="sounds">
           {#await loadSounds() then loaded}
             {@const Soundboard = loaded.default}
             <Soundboard guildId={$app.voice.guildId} />
+          {:catch}
+            <span class="sr-only">Module indisponible hors ligne.</span>
           {/await}
         </div>
       {/if}
@@ -661,6 +677,8 @@
     {#await loadWatch() then loaded}
       {@const WatchTogether = loaded.default}
       <WatchTogether />
+    {:catch}
+      <span class="sr-only">Module indisponible hors ligne.</span>
     {/await}
   {/if}
 {/if}

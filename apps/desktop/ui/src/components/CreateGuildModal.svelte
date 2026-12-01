@@ -153,7 +153,7 @@
     event.preventDefault();
     const code = invite.trim();
     if (busy || code === "") {
-      error = code === "" ? "Colle un lien d'invitation ou un code" : error;
+      error = code === "" ? "Collez un lien d'invitation ou un code" : error;
       return;
     }
     busy = true;
@@ -194,9 +194,9 @@
 
     {#if screen === "start"}
       <div class="body">
-        <h2 id="create-guild-title">Crée ton serveur</h2>
+        <h2 id="create-guild-title">Créez votre serveur</h2>
         <p id="create-guild-subtitle" class="subtitle">
-          Ton serveur, c'est l'endroit où tu retrouves tes amis. Crée le tien et lance une discussion.
+          Votre serveur, c'est l'endroit où vous retrouvez vos amis. Créez le vôtre et lancez la discussion.
         </p>
         <button type="button" class="option own" data-testid="create-guild-own" onclick={() => start(null)}>
           <span class="badge"><Icon name="plus" size={22} /></span>
@@ -231,20 +231,20 @@
         </button>
       </div>
       <footer class="foot">
-        <h3 class="foot-title">Tu as déjà une invitation ?</h3>
+        <h3 class="foot-title">Vous avez déjà une invitation ?</h3>
         <button type="button" class="button-secondary wide" data-testid="create-guild-join" onclick={() => void show("join")}>
           Rejoindre un serveur
         </button>
       </footer>
     {:else if screen === "create"}
       <form class="body" onsubmit={create} novalidate>
-        <h2 id="create-guild-title">Personnalise ton serveur</h2>
+        <h2 id="create-guild-title">Personnalisez votre serveur</h2>
         <p id="create-guild-subtitle" class="subtitle">
           {#if chosen}
-            Modèle « {chosen.label} » : {chosen.channels.length} salons prêts à l'emploi. Donne-lui un nom et une icône,
-            tu pourras tout changer plus tard.
+            Modèle « {chosen.label} » : {chosen.channels.length} salons prêts à l'emploi. Donnez-lui un nom et une icône,
+            vous pourrez tout changer plus tard.
           {:else}
-            Donne une personnalité à ton nouveau serveur en choisissant un nom et une icône. Tu pourras toujours les
+            Donnez une personnalité à votre nouveau serveur en choisissant un nom et une icône. Vous pourrez toujours les
             modifier plus tard.
           {/if}
         </p>
@@ -287,7 +287,7 @@
       <form class="body" onsubmit={createImported} novalidate>
         <h2 id="create-guild-title">Importer un modèle</h2>
         <p id="create-guild-subtitle" class="subtitle">
-          Choisis un fichier <code>rcord_template_v1</code> : vérifie la structure avant de créer le serveur. Aucun
+          Choisissez un fichier <code>rcord_template_v1</code> : vérifiez la structure avant de créer le serveur. Aucun
           message ni membre n'est importé.
         </p>
         <label class="button-secondary wide file-pick" data-testid="create-guild-template-file">
@@ -360,7 +360,7 @@
     {:else}
       <form class="body" onsubmit={join} novalidate>
         <h2 id="create-guild-title">Rejoindre un serveur</h2>
-        <p id="create-guild-subtitle" class="subtitle">Entre une invitation ci-dessous pour rejoindre un serveur existant.</p>
+        <p id="create-guild-subtitle" class="subtitle">Saisissez une invitation ci-dessous pour rejoindre un serveur existant.</p>
         <label class="ui-form-label" for="join-invite-input">Lien d'invitation ou code</label>
         <input
           id="join-invite-input"
@@ -521,14 +521,14 @@
   }
   .subtitle {
     margin: 0 8px 8px;
-    color: var(--text-muted);
+    color: color-mix(in srgb, var(--text-muted) 55%, var(--text-strong));
     font-size: 0.9375rem;
     line-height: 1.35;
     text-align: center;
   }
   .section {
     margin: 10px 0 0;
-    color: var(--text-faint);
+    color: color-mix(in srgb, var(--text-muted) 70%, var(--text-strong));
     font-size: 0.75rem;
     font-weight: 700;
     letter-spacing: 0.04em;

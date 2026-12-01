@@ -96,7 +96,7 @@ import { commandLists } from "./slashCommands";
 import { app, findUser, gatewayLatency, playFx, revealDmMessage, revealMessage, richOf, setPresenceStatus } from "./store";
 import { askCompanion, companionStatus, fetchStats, requestRecap, setAfk } from "./systemApi";
 import type { CompanionStatus } from "./systemApi";
-import { timestampToken } from "./timestamps";
+import { formatTimestamp, timestampToken } from "./timestamps";
 import type { TimestampStyle } from "./timestamps";
 
 export type EchoContext = { key: string; guildId: Id | null; channelId: Id | null; dmId: Id | null };
@@ -1419,7 +1419,7 @@ async function statusCommand(args: string): Promise<EchoDraft> {
       command: "status",
       fields: [
         { label: "Statut personnalisé", value: custom?.text ?? "aucun" },
-        ...(custom?.expires_at === null || custom?.expires_at === undefined ? [] : [{ label: "Expire", value: timestampToken(custom.expires_at, "R") }]),
+        ...(custom?.expires_at === null || custom?.expires_at === undefined ? [] : [{ label: "Expire", value: formatTimestamp(custom.expires_at, "R", Date.now(), { locale: readerLocale() }) }]),
       ],
       footer: "Exemples : /status En réunion 1h, /status occupé, /status off.",
     });
@@ -1812,13 +1812,13 @@ export function explainDmRefusal(kind: "channel" | "dm", id: Id, userId: Id, fai
   }));
 }
 
-export function explainFailure(kind: "channel" | "dm", id: Id, failure: unknown): void {
+export function explainFailure(kind: "channel" | "dm" | "call", id: Id, failure: unknown): void {
   const state = get(app);
   const error = failure instanceof ApiError ? failure : null;
-  const channel = kind === "dm" ? (state.dms.find((entry) => entry.id === id) ?? null) : null;
+  const channel = kind !== "channel" ? (state.dms.find((entry) => entry.id === id) ?? null) : null;
   const peer = channel === null || channel.is_group ? null : (channel.recipients.find((user) => user.id !== state.user?.id) ?? null);
   const blockedByMe = peer !== null && state.relationships.some((entry) => entry.user.id === peer.id && entry.kind === "blocked");
-  pushEcho(echoKey(kind, id), failureCard({
+  pushEcho(echoKey(kind === "call" ? "dm" : kind, id), failureCard({
     status: error?.status ?? 0,
     code: error?.code ?? null,
     message: error?.message ?? (failure instanceof Error ? failure.message : ""),

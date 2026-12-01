@@ -26,7 +26,14 @@ export type KeyInput = {
 
 export type MouseInput = { button: number; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean };
 
-export type BindIssue = "invalid" | "modifier-only" | "needs-modifier" | "reserved" | "global-mouse" | "sound-missing";
+export type BindIssue =
+  | "invalid"
+  | "modifier-only"
+  | "needs-modifier"
+  | "reserved"
+  | "global-mouse"
+  | "global-needs-modifier"
+  | "sound-missing";
 
 export type FixedBinding = { id: string; label: string; combo: string | null };
 
@@ -61,6 +68,8 @@ export const ISSUE_TEXTS: Readonly<Record<BindIssue, string>> = {
   "needs-modifier": "Ajoutez Ctrl, Alt ou Win, ou choisissez une touche F1 à F24, du pavé numérique ou un bouton de souris.",
   reserved: "Cette combinaison est réservée (Échap, Tab, Entrée, Espace, Retour arrière ou Ctrl+Maj+F12).",
   "global-mouse": "Les boutons de souris ne marchent que dans la fenêtre de rcord.",
+  "global-needs-modifier":
+    "Un raccourci global exige Ctrl, Alt ou Win, sauf sur les touches F1 à F24 et le pavé numérique : une touche seule capterait votre saisie dans les autres applications.",
   "sound-missing": "Choisissez le son à déclencher.",
 };
 
@@ -69,6 +78,7 @@ const MODIFIER_KEYS = new Set(["Control", "Shift", "Alt", "Meta", "AltGraph", "O
 const RESERVED = new Set(["Escape", "Tab", "Enter", "Space", "Backspace", " "]);
 const SAFE_MODE = "Ctrl+Shift+F12";
 const BARE_KEY = /^(F([1-9]|1\d|2[0-4])|Numpad.+|Pause|ScrollLock|Insert|ContextMenu|Mouse[345])$/;
+const GLOBAL_BARE_KEY = /^(F([1-9]|1\d|2[0-4])|Numpad.+)$/;
 const NAMED_KEY = /^[A-Za-z][A-Za-z0-9]{1,23}$/;
 const BIND_ID = /^[A-Za-z0-9_-]{1,32}$/;
 const SOUND = /^([a-z]+(-[a-z]+)*|\d{1,20})$/;
@@ -121,6 +131,16 @@ export function comboModifiers(combo: string): Set<string> {
   const key = comboKey(combo);
   const head = combo.slice(0, combo.length - key.length);
   return new Set(head.split("+").filter((part) => part !== ""));
+}
+
+export function globalComboAllowed(combo: string): boolean {
+  const canonical = canonicalCombo(combo);
+  if (canonical === null) {
+    return false;
+  }
+  const modifiers = comboModifiers(canonical);
+  const commanded = modifiers.has("Ctrl") || modifiers.has("Alt") || modifiers.has("Meta");
+  return commanded || GLOBAL_BARE_KEY.test(comboKey(canonical));
 }
 
 export function isMouseCombo(combo: string): boolean {
@@ -191,6 +211,9 @@ export function bindIssue(bind: CustomKeybind): BindIssue | null {
   if (bind.global && isMouseCombo(combo)) {
     return "global-mouse";
   }
+  if (bind.global && !globalComboAllowed(combo)) {
+    return "global-needs-modifier";
+  }
   if (bind.action === "soundboard" && (typeof bind.sound !== "string" || !SOUND.test(bind.sound))) {
     return "sound-missing";
   }
@@ -229,7 +252,7 @@ function readBind(value: unknown): CustomKeybind | null {
     action,
     combo,
     enabled: raw.enabled !== false,
-    global: raw.global === true && !isMouseCombo(combo),
+    global: raw.global === true && !isMouseCombo(combo) && globalComboAllowed(combo),
   };
   if (action === "soundboard") {
     bind.sound = typeof raw.sound === "string" && SOUND.test(raw.sound) ? raw.sound : null;

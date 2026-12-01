@@ -73,8 +73,11 @@
     right: 20px;
     bottom: 96px;
     z-index: 40;
+    box-sizing: border-box;
     width: min(380px, calc(100vw - 32px));
+    max-height: calc(100dvh - 112px);
     padding: 14px 16px;
+    overflow-y: auto;
     border: 1px solid color-mix(in srgb, var(--rcord-text-link, #38bdf8) 40%, transparent);
     border-left: 3px solid var(--rcord-text-link, #38bdf8);
     border-radius: var(--rcord-radius-lg, 12px);
@@ -182,6 +185,9 @@
     .tour {
       right: 16px;
       bottom: 88px;
+      left: 16px;
+      width: auto;
+      max-width: none;
     }
     button {
       min-height: 44px;

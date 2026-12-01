@@ -1,4 +1,5 @@
-import { idSegment, postForm, request } from "./api";
+import { ApiError, idSegment, postForm, request } from "./api";
+import { imageRefusal } from "./imageRefusal";
 import type { DmChannel, Id } from "./api";
 import { groupModal } from "./panels";
 import { app, run, showFriends } from "./store";
@@ -27,8 +28,20 @@ export async function renameGroup(dmId: Id, name: string): Promise<boolean> {
   );
 }
 
+const GROUP_ICON_MAX_BYTES = 8 * 1024 * 1024;
+
 export async function uploadGroupIcon(dmId: Id, file: File): Promise<boolean> {
-  return keep(await run(() => postForm<DmChannel>(`${path(dmId)}/icon`, {}, file)));
+  return keep(
+    await run(() =>
+      postForm<DmChannel>(`${path(dmId)}/icon`, {}, file).catch((failure: unknown) => {
+        const precise =
+          failure instanceof ApiError
+            ? imageRefusal("group-icon", failure.code, failure.status, GROUP_ICON_MAX_BYTES)
+            : null;
+        throw precise === null ? failure : new Error(precise);
+      }),
+    ),
+  );
 }
 
 export async function removeGroupIcon(dmId: Id): Promise<boolean> {

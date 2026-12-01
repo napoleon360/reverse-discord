@@ -20,6 +20,15 @@ export const motion = writable<MotionState>({ pref: storedPref(), reduced: QUERY
 
 QUERY?.addEventListener("change", (event) => motion.update((state) => ({ ...state, reduced: event.matches })));
 
+export function adoptAvatarMotion(pref: AvatarMotion): void {
+  motion.update((state) => (state.pref === pref ? state : { ...state, pref }));
+  try {
+    localStorage.setItem(KEY, pref);
+  } catch {
+    return;
+  }
+}
+
 export function setAvatarMotion(pref: AvatarMotion): void {
   motion.update((state) => ({ ...state, pref }));
   try {

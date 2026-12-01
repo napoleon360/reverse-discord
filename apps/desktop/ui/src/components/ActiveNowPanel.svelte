@@ -2,7 +2,7 @@
   import { channelPermissions, listChannels } from "../lib/api";
   import type { Channel, Id } from "../lib/api";
   import { activeNow, activityLine } from "../lib/activeNow";
-  import { animatedAvatarUrl } from "../lib/api";
+  import { animatedAvatarUrl } from "../lib/avatarPick";
   import { animates, motion } from "../lib/avatarMotion";
   import { accentColor, avatarSource, displayName, initials } from "../lib/format";
   import { CONNECT, grants } from "../lib/permissions";

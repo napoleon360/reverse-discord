@@ -8,6 +8,8 @@
   import { windowIsActive } from "../lib/notify";
   import { groupModal, reminderModal, whiteboardPanel } from "../lib/panels";
   import { openFullProfile } from "../lib/profileModal";
+  import { LOCKED_MESSAGE, UNENCRYPTED_BADGE, lockedOut, secretSendBlock, unencryptedInSecret } from "../lib/secretGate";
+  import type { SecretVaultStatus } from "../lib/secretGate";
   import {
     acknowledgeDm,
     app,
@@ -78,6 +80,7 @@
 
   let secretModule = $state<SecretModule | null>(null);
   let plaintexts = $state<Record<Id, string | null>>({});
+  let secretInfo = $state<{ status: SecretVaultStatus; changed: Record<Id, boolean> } | null>(null);
   let secretStarting = $state(false);
   const secret = $derived(channel.is_encrypted === true);
   const official = $derived(channel.is_system_dm === true);
@@ -97,12 +100,14 @@
     }
     const opened = plaintexts[message.id];
     if (opened === undefined) {
-      return secretModule?.DECRYPTING ?? "🔒 Déchiffrement…";
+      return secretInfo !== null && lockedOut(secretInfo.status)
+        ? LOCKED_MESSAGE
+        : (secretModule?.DECRYPTING ?? "🔒 Déchiffrement…");
     }
     return opened ?? secretModule?.UNREADABLE ?? "🔒 Message illisible.";
   }
 
-  async function sendSecret(content: string, _attachmentIds: Id[], options?: SendOptions): Promise<boolean> {
+  async function sendSecret(content: string, _attachmentIds: Id[], options?: SendOptions): Promise<boolean | string> {
     const loaded = secretModule ?? (await import("../lib/secretDm"));
     return loaded.sendSecretMessage(channel, content, options);
   }
@@ -142,6 +147,22 @@
       plaintexts = value;
     });
   });
+
+  $effect(() => {
+    const loaded = secretModule;
+    if (loaded === null) {
+      return;
+    }
+    return loaded.secretState.subscribe((value) => {
+      secretInfo = { status: value.status, changed: value.changed };
+    });
+  });
+
+  const secretLock = $derived(
+    secret && secretInfo !== null
+      ? secretSendBlock(secretInfo.status, secretInfo.changed[channel.id] === true, title)
+      : null,
+  );
 
   $effect(() => {
     const loaded = secretModule;
@@ -419,6 +440,8 @@
     {#if card !== undefined}
       {#await import("./SystemNoticeCard.svelte") then loaded}
         <loaded.default {card} messageId={message.id} />
+      {:catch}
+        <span class="sr-only">Module indisponible hors ligne.</span>
       {/await}
     {/if}
     {#if noticeAction !== undefined}
@@ -458,6 +481,7 @@
     canEdit={interactive && own && !secret && !official}
     canDelete={interactive && own && !official}
     official={fromSystem}
+    badge={unencryptedInSecret(message, secret) ? UNENCRYPTED_BADGE : null}
     extra={noticeAction === undefined && card === undefined ? undefined : noticeButton}
     onreact={(emoji) => void toggleDmReaction(message.id, emoji)}
     onreply={() => setDmReplyTarget(message)}
@@ -678,6 +702,8 @@
   {#await import("./SecretPanel.svelte") then loaded}
     {@const Panel = loaded.default}
     <Panel {channel} {title} />
+  {:catch}
+    <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Panneau de chiffrement indisponible hors ligne : reconnectez-vous puis réessayez.</p>
   {/await}
 {/if}
 
@@ -750,6 +776,8 @@
       {#if echoCount > 0}
         {#await import("./EchoFeed.svelte") then loaded}
           <loaded.default conversationKey={`dm:${channel.id}`} />
+        {:catch}
+          <span class="sr-only">Module indisponible hors ligne.</span>
         {/await}
       {/if}
     </div>
@@ -795,6 +823,12 @@
         </button>
       </div>
     {/if}
+    {#if secretLock !== null}
+      <p class="official-readonly secret-locked" role="status" data-testid="secret-send-locked">
+        <Icon name="lock" size={16} />
+        {secretLock}
+      </p>
+    {/if}
     {#if official}
       <p class="official-readonly" role="note" data-testid="system-dm-readonly">
         <Icon name="shield-check" size={16} />
@@ -802,8 +836,12 @@
       </p>
     {/if}
     <Composer
-      disabled={official}
-      placeholder={official ? "Fil officiel en lecture seule" : `Envoyer un message à ${title}`}
+      disabled={official || secretLock !== null}
+      placeholder={official
+        ? "Fil officiel en lecture seule"
+        : secretLock !== null
+          ? "Envoi suspendu dans cette conversation secrète"
+          : `Envoyer un message à ${title}`}
       label="Message privé"
       directory={dmMentionDirectory($app)}
       {uploadTarget}
@@ -833,6 +871,8 @@
       {#await import("./DmSearchResults.svelte") then loaded}
         {@const Results = loaded.default}
         <Results />
+      {:catch}
+        <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Recherche indisponible hors ligne : reconnectez-vous puis réessayez.</p>
       {/await}
     </div>
   {:else if $app.dmPinsOpen}
@@ -899,8 +939,8 @@
     gap: 4px;
     padding: 1px 8px;
     border-radius: 999px;
-    color: var(--rcord-success, #22c55e);
-    background: color-mix(in srgb, var(--rcord-success, #22c55e) 14%, transparent);
+    color: color-mix(in srgb, var(--rcord-text-success, #22c55e) 60%, var(--rcord-text-strong));
+    background: color-mix(in srgb, var(--rcord-success, #22c55e) 12%, transparent);
     font-size: 0.75rem;
     font-weight: 700;
   }

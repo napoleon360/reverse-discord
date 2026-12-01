@@ -414,7 +414,14 @@ export type GuildSection =
   | "profile"
   | "delete";
 
-export type GuildGrants = { manage: boolean; ban: boolean; audit: boolean; moderate: boolean };
+export type GuildGrants = {
+  manage: boolean;
+  ban: boolean;
+  audit: boolean;
+  moderate: boolean;
+  webhooks: boolean;
+  follows: boolean;
+};
 
 export type GuildNavEntry = { id: GuildSection; label: string; icon: IconName };
 
@@ -434,22 +441,23 @@ export function guildGroups(guildName: string, grants: GuildGrants): GuildNavGro
   if (grants.moderate) {
     moderation.push({ id: "reports", label: "Signalements", icon: "flag" });
   }
-  const groups: GuildNavGroup[] = [
-    {
-      title: guildName === "" ? "Serveur" : guildName,
-      entries: [
-        { id: "overview", label: "Vue d'ensemble", icon: "settings" },
-        { id: "roles", label: "Rôles", icon: "shield" },
-        { id: "emojis", label: "Emojis", icon: "smile" },
-        { id: "stickers", label: "Autocollants", icon: "sparkle" },
-        { id: "soundboard", label: "Soundboard", icon: "music" },
-      ],
-    },
-  ];
+  const server: GuildNavEntry[] = [{ id: "overview", label: "Vue d'ensemble", icon: "settings" }];
+  if (grants.manage) {
+    server.push(
+      { id: "roles", label: "Rôles", icon: "shield" },
+      { id: "emojis", label: "Emojis", icon: "smile" },
+      { id: "stickers", label: "Autocollants", icon: "sparkle" },
+      { id: "soundboard", label: "Soundboard", icon: "music" },
+    );
+  }
+  const groups: GuildNavGroup[] = [{ title: guildName === "" ? "Serveur" : guildName, entries: server }];
   if (moderation.length > 0) {
     groups.push({ title: "Modération", entries: moderation });
   }
-  const integrations: GuildNavEntry[] = [{ id: "integrations", label: "Webhooks & Bots", icon: "link" }];
+  const integrations: GuildNavEntry[] = [];
+  if (grants.manage || grants.webhooks) {
+    integrations.push({ id: "integrations", label: "Webhooks & Bots", icon: "link" });
+  }
   if (grants.manage) {
     integrations.push({ id: "automations", label: "Automatisations", icon: "refresh" });
   }
@@ -460,9 +468,11 @@ export function guildGroups(guildName: string, grants: GuildGrants): GuildNavGro
   if (grants.manage) {
     access.push({ id: "rules", label: "Règlement", icon: "shield-check" });
   }
+  groups.push({ title: "Membres & Accès", entries: access });
+  if (integrations.length > 0) {
+    groups.push({ title: "Intégrations", entries: integrations });
+  }
   groups.push(
-    { title: "Membres & Accès", entries: access },
-    { title: "Intégrations", entries: integrations },
     { title: "Outils", entries: [{ id: "export", label: "Export d'archives", icon: "download" }] },
     { title: "Vous", entries: [{ id: "profile", label: "Mon profil de serveur", icon: "user" }] },
   );

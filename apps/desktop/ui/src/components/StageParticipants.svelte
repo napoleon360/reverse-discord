@@ -2,7 +2,8 @@
   import type { Id } from "../lib/api";
   import { STRIP_STORAGE_KEY, readStripOpen, writeStripOpen } from "../lib/cinema";
   import { openContextMenu } from "../lib/contextMenu";
-  import { accentColor, avatarSource, compareIds, displayName, initials } from "../lib/format";
+  import { accentColor, avatarPicture, compareIds, displayName, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { app, findUser, inLocalSet } from "../lib/store";
   import type { VoicePresence } from "../lib/store";
   import { showStream } from "../lib/voiceDock";
@@ -92,7 +93,7 @@
   {#if open}
     <ul id="stage-participant-strip" class="strip" data-testid="stage-participant-list" aria-label="Participants du vocal">
       {#each seats as seat (seat.userId)}
-        {@const portrait = avatarSource(findUser($app, seat.userId)?.avatar_url)}
+        {@const portrait = avatarPicture(findUser($app, seat.userId)?.avatar_url, { motion: $motion, hovering: seat.speaking })}
         <li
           class="seat"
           class:speaking={seat.speaking}

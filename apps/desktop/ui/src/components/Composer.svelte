@@ -25,7 +25,7 @@
     directory?: MentionDirectory;
     uploadTarget?: UploadTarget | null;
     canAttach?: boolean;
-    onsend: (content: string, attachmentIds: Id[], options?: SendOptions) => Promise<boolean>;
+    onsend: (content: string, attachmentIds: Id[], options?: SendOptions) => Promise<boolean | string>;
     onpoll?: (draft: PollDraft) => Promise<boolean>;
     ontyping?: () => void;
     onedit?: () => boolean;
@@ -108,6 +108,17 @@
   let silent = $state(false);
   let ttlSecs = $state<number | null>(null);
   let ttlMenu = $state(false);
+  let moreOpen = $state(false);
+  let moreToggle = $state<HTMLButtonElement | undefined>(undefined);
+  const extrasId = `composer-extras-${Math.random().toString(36).slice(2, 10)}`;
+
+  function closeMore(): void {
+    const inside = moreToggle?.parentElement?.querySelector(`#${extrasId}`)?.contains(document.activeElement) === true;
+    moreOpen = false;
+    if (inside) {
+      moreToggle?.focus();
+    }
+  }
   let ttlToggle = $state<HTMLButtonElement | null>(null);
   const ttlChoice = $derived(EPHEMERAL_CHOICES.find((choice) => choice.secs === ttlSecs) ?? null);
   let content = $state("");
@@ -286,7 +297,7 @@
 
   async function loadCatalog(): Promise<void> {
     if (catalog === null) {
-      catalog = await import("../lib/emojiCatalog");
+      catalog = await import("../lib/emojiCatalog").catch(() => null);
     }
   }
 
@@ -560,7 +571,9 @@
     );
     const sent = await onsend(prepared(outgoingText), attachmentIds, { silent, ttlSecs });
     sending = false;
-    if (sent) {
+    if (typeof sent === "string") {
+      notice = sent;
+    } else if (sent) {
       silent = false;
       content = "";
       query = null;
@@ -716,6 +729,10 @@
       return false;
     }
     const sent = await onsend("", ids, { silent, ttlSecs });
+    if (typeof sent === "string") {
+      notice = sent;
+      return false;
+    }
     if (sent) {
       uploads = uploads.filter((entry) => !keys.includes(entry.key));
     }
@@ -786,7 +803,9 @@
       const attachmentId = await settled(key);
       if (attachmentId !== null) {
         const sent = await onsend("", [attachmentId], { silent, ttlSecs });
-        if (sent) {
+        if (typeof sent === "string") {
+          notice = sent;
+        } else if (sent) {
           uploads = uploads.filter((entry) => entry.key !== key);
         }
       }
@@ -895,6 +914,8 @@
 {#if windowDrag}
   {#await import("./DropOverlay.svelte") then overlay}
     <overlay.default place={dropPlace} immediate={dropNow} />
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
 {/if}
 
@@ -924,6 +945,8 @@
         }}
         onremove={removeUpload}
       />
+    {:catch}
+      <p class="notice" role="alert" data-testid="lazy-offline">Aperçu des pièces jointes indisponible hors ligne : reconnectez-vous puis réessayez.</p>
     {/await}
   {/if}
 
@@ -948,6 +971,8 @@
           field?.focus();
         }}
       />
+    {:catch}
+      <p class="notice" role="alert" data-testid="lazy-offline">Sélecteur d'emoji indisponible hors ligne : reconnectez-vous puis réessayez.</p>
     {/await}
   {/if}
 
@@ -966,6 +991,8 @@
           field?.focus();
         }}
       />
+    {:catch}
+      <p class="notice" role="alert" data-testid="lazy-offline">Sélecteur de GIF et d'autocollants indisponible hors ligne : reconnectez-vous puis réessayez.</p>
     {/await}
   {/if}
 
@@ -979,12 +1006,16 @@
           field?.focus();
         }}
       />
+    {:catch}
+      <p class="notice" role="alert" data-testid="lazy-offline">Création de sondage indisponible hors ligne : reconnectez-vous puis réessayez.</p>
     {/await}
   {/if}
 
   {#if annotating !== null}
     {#await import("./WhiteboardModal.svelte") then loaded}
       <loaded.default image={annotating.file} author={owner ?? "moi"} onsend={sendAnnotation} onclose={() => (annotating = null)} />
+    {:catch}
+      <p class="notice" role="alert" data-testid="lazy-offline">Dessin indisponible hors ligne : reconnectez-vous puis réessayez.</p>
     {/await}
   {/if}
 
@@ -997,6 +1028,8 @@
         oncancel={() => (recording = false)}
         onerror={recordingFailed}
       />
+    {:catch}
+      <p class="notice" role="alert" data-testid="lazy-offline">Enregistrement vocal indisponible hors ligne : reconnectez-vous puis réessayez.</p>
     {/await}
   {/if}
 
@@ -1014,11 +1047,15 @@
             void placeCaret(text.length);
           }}
         />
+      {:catch}
+        <span class="sr-only">Module indisponible hors ligne.</span>
       {/await}
     {/if}
     {#if suggestions.length > 0}
       {#await import("./SuggestionList.svelte") then listed}
         <listed.default {suggestions} active={activeIndex} onchoose={(suggestion: Suggestion) => void choose(suggestion)} />
+      {:catch}
+        <span class="sr-only">Module indisponible hors ligne.</span>
       {/await}
     {/if}
 
@@ -1074,6 +1111,30 @@
     {/if}
     <button
       type="button"
+      class="icon-button attach more"
+      class:active={moreOpen}
+      bind:this={moreToggle}
+      title="Plus d'actions"
+      aria-label="Plus d'actions : emoji, GIF, message vocal, dessin, sondage, silencieux, éphémère"
+      aria-haspopup="true"
+      aria-expanded={moreOpen}
+      aria-controls={extrasId}
+      data-testid="composer-more"
+      onclick={() => (moreOpen = !moreOpen)}
+    >
+      <Icon name="plus" size={20} />
+    </button>
+    <div
+      class="extras"
+      class:open={moreOpen}
+      id={extrasId}
+      role="group"
+      aria-label="Actions du message"
+      data-testid="composer-extras"
+      use:dismissable={{ active: moreOpen, onclose: closeMore, outside: true, anchors: () => [moreToggle ?? null] }}
+    >
+    <button
+      type="button"
       class="icon-button attach"
       class:active={pickerOpen}
       title="Emojis"
@@ -1081,7 +1142,10 @@
       aria-expanded={pickerOpen}
       disabled={disabled}
       data-testid="emoji-button"
-      onclick={togglePicker}
+      onclick={() => {
+        moreOpen = false;
+        togglePicker();
+      }}
     >
       <Icon name="smile" size={20} />
     </button>
@@ -1094,7 +1158,10 @@
       aria-expanded={gifOpen}
       disabled={disabled || (!attachable && onsticker === undefined)}
       data-testid="gif-button"
-      onclick={() => (gifOpen = !gifOpen)}
+      onclick={() => {
+        moreOpen = false;
+        gifOpen = !gifOpen;
+      }}
     >
       GIF
     </button>
@@ -1106,7 +1173,10 @@
       aria-label="Enregistrer un message vocal"
       disabled={!attachable || recording || voiceBusy}
       data-testid="voice-button"
-      onclick={startRecording}
+      onclick={() => {
+        moreOpen = false;
+        void startRecording();
+      }}
     >
       <Icon name="mic" size={20} />
     </button>
@@ -1117,7 +1187,10 @@
       aria-label="Dessiner ou annoter puis envoyer"
       disabled={!attachable || uploads.length >= ATTACHMENTS_PER_MESSAGE}
       data-testid="draw-button"
-      onclick={() => (annotating = { key: null, file: null })}
+      onclick={() => {
+        moreOpen = false;
+        annotating = { key: null, file: null };
+      }}
     >
       <Icon name="pencil" size={20} />
     </button>
@@ -1131,7 +1204,10 @@
         aria-haspopup="dialog"
         disabled={disabled}
         data-testid="poll-button"
-        onclick={() => (pollOpen = true)}
+        onclick={() => {
+          moreOpen = false;
+          pollOpen = true;
+        }}
       >
         <Icon name="poll" size={20} />
       </button>
@@ -1182,10 +1258,13 @@
               ttlMenu = false;
             }}
           />
+        {:catch}
+          <p class="notice" role="alert" data-testid="lazy-offline">Choix de la durée indisponible hors ligne : reconnectez-vous puis réessayez.</p>
         {/await}
       {/if}
     </div>
     {/if}
+    </div>
     <button type="submit" class="send" title="Envoyer" disabled={!sendable}>
       <Icon name="send" size={18} />
       <span class="sr-only">Envoyer</span>
@@ -1276,6 +1355,12 @@
   .attach.active {
     background-color: var(--bg-accent-soft);
     color: var(--text-accent);
+  }
+  .extras {
+    display: contents;
+  }
+  .more {
+    display: none;
   }
   .ttl {
     position: relative;
@@ -1374,12 +1459,41 @@
       padding: 0 8px 8px;
     }
     .row {
+      align-items: center;
       padding: 2px;
+    }
+    textarea {
+      flex: 1 1 auto;
+      width: 100%;
+      min-width: 6rem;
     }
     .attach,
     .send {
+      flex: none;
       width: 44px;
       height: 44px;
+    }
+    .more {
+      display: inline-flex;
+    }
+    .extras {
+      position: absolute;
+      right: 0;
+      bottom: calc(100% + 6px);
+      left: 0;
+      z-index: 5;
+      display: none;
+      flex-wrap: wrap;
+      gap: 4px;
+      box-sizing: border-box;
+      padding: 6px;
+      border: 1px solid var(--border-muted);
+      border-radius: 12px;
+      background-color: var(--bg-floating, var(--bg-input));
+      box-shadow: var(--shadow-md);
+    }
+    .extras.open {
+      display: flex;
     }
   }
 </style>

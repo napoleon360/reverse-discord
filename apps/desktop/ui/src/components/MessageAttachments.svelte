@@ -302,6 +302,8 @@
             sizeBytes={attachment.size_bytes}
             onerror={() => void mediaFailed(attachment)}
           />
+        {:catch}
+          <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Lecteur indisponible hors ligne : reconnectez-vous puis réessayez.</p>
         {/await}
       {:else if kind === "video"}
         <figure class="media">
@@ -344,6 +346,8 @@
               filename={attachment.filename}
               language={textPreviewLanguage(attachment.filename, attachment.size_bytes) ?? null}
             />
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Aperçu indisponible hors ligne : reconnectez-vous puis réessayez.</p>
           {/await}
         {/if}
       {/if}

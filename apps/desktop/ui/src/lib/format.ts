@@ -1,5 +1,7 @@
 import { absoluteUrl } from "./api";
 import type { Id, User } from "./api";
+import { pickPicture } from "./avatarPick";
+import type { PictureMotion } from "./avatarPick";
 import { safeHttpUrl } from "./markdown";
 import { displayNow } from "./displayPrefs";
 import type { ClockFormat, Locale } from "./displayPrefs";
@@ -118,6 +120,10 @@ export const ECHO_AVATAR = "/brand/echo.svg";
 
 export function avatarSource(url: string | null | undefined): string | null {
   return safeHttpUrl(absoluteUrl(url));
+}
+
+export function avatarPicture(url: string | null | undefined, options: PictureMotion): string | null {
+  return pickPicture(avatarSource(url), options);
 }
 
 export function formatDate(seconds: number | null | undefined): string {

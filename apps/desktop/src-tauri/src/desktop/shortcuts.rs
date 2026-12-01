@@ -104,7 +104,7 @@ fn swap(
 }
 
 fn settle_toggle(app: &AppHandle, toggle: &mut Toggle, spec: Option<&str>) {
-    let (wanted, invalid) = match spec.map(keymap::resolve_combo) {
+    let (wanted, invalid) = match spec.map(keymap::resolve_global_combo) {
         Some(Ok(shortcut)) => (Some(shortcut), false),
         Some(Err(_)) => (None, true),
         None => (None, false),
@@ -190,9 +190,16 @@ fn settle_custom(
     }
     let mut problems = HashMap::new();
     for entry in entries.into_iter().take(CUSTOM_LIMIT) {
-        let Ok(shortcut) = keymap::resolve_combo(&entry.combo) else {
-            problems.insert(entry.id, TOGGLE_INVALID.to_owned());
-            continue;
+        let shortcut = match keymap::resolve_global_combo(&entry.combo) {
+            Ok(shortcut) => shortcut,
+            Err(KeyProblem::NeedsModifier) => {
+                problems.insert(entry.id, KeyProblem::NeedsModifier.message().to_owned());
+                continue;
+            }
+            Err(_) => {
+                problems.insert(entry.id, TOGGLE_INVALID.to_owned());
+                continue;
+            }
         };
         let doubled = registry.custom.iter().any(|(_, taken)| *taken == shortcut);
         if doubled || manager.register(shortcut).is_err() {

@@ -5,7 +5,8 @@
   import type { Id, ReactionUsers } from "../lib/api";
   import { clearReactions, reactionDetails } from "../lib/chatActions";
   import type { ChatPlace } from "../lib/chatOverlay";
-  import { avatarSource, displayName, initials } from "../lib/format";
+  import { avatarPicture, displayName, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import Icon from "./Icon.svelte";
 
   type Props = {
@@ -76,6 +77,7 @@
       props.onclose();
     }
   }
+  let hoveredPerson = $state<string | null>(null);
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -133,8 +135,13 @@
         </div>
         <ul class="people" aria-label="Personnes ayant réagi" data-testid="reaction-people">
           {#each current?.users ?? [] as user (user.id)}
-            {@const avatar = avatarSource(user.avatar_url)}
-            <li class="person" data-testid="reaction-person">
+            {@const avatar = avatarPicture(user.avatar_url, { motion: $motion, hovering: hoveredPerson === user.id })}
+            <li
+              class="person"
+              data-testid="reaction-person"
+              onpointerenter={() => (hoveredPerson = user.id)}
+              onpointerleave={() => (hoveredPerson = null)}
+            >
               <span class="avatar">
                 {#if avatar}
                   <img src={avatar} alt="" loading="lazy" />

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import type { Id } from "../lib/api";
-  import { accentColor, avatarSource, displayName, initials } from "../lib/format";
+  import { accentColor, avatarPicture, displayName, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { onDispatch } from "../lib/panels";
   import { MANAGE_CHANNELS, MUTE_MEMBERS, grantsAny } from "../lib/permissions";
   import {
@@ -51,11 +52,12 @@
     const profile = $app.memberProfiles[userId];
     const presence = $app.voiceStates[userId];
     const muted = presence === undefined || presence.muted || presence.serverMuted;
+    const speaking = $app.speaking[userId] === true && !muted;
     return {
       id: userId,
       name: profile?.nick ?? displayName(user, userId),
-      picture: avatarSource(profile?.avatar_url ?? user?.avatar_url),
-      speaking: $app.speaking[userId] === true && !muted,
+      picture: avatarPicture(profile?.avatar_url ?? user?.avatar_url, { motion: $motion, hovering: speaking }),
+      speaking,
       muted,
     };
   }

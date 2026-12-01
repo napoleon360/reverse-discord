@@ -1,4 +1,18 @@
-const WORKER_PATH = "sw.js";
+const WORKER_PATH = "/sw.js";
+const CHUNK_FAILURE = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS/i;
+
+export function isChunkFailure(reason: unknown): boolean {
+  const message = reason instanceof Error ? reason.message : typeof reason === "string" ? reason : "";
+  return CHUNK_FAILURE.test(message);
+}
+
+export function quietChunkFailures(): void {
+  window.addEventListener("unhandledrejection", (event) => {
+    if (isChunkFailure(event.reason)) {
+      event.preventDefault();
+    }
+  });
+}
 
 export function removeServiceWorkers(): void {
   if (!("serviceWorker" in navigator)) {
@@ -15,10 +29,8 @@ export function registerServiceWorker(): void {
     return;
   }
   const register = (): void => {
-    const worker = new URL(WORKER_PATH, document.baseURI);
-    void navigator.serviceWorker
-      .register(worker, { scope: new URL("./", worker).pathname })
-      .catch(() => undefined);
+    const worker = new URL(WORKER_PATH, window.location.origin);
+    void navigator.serviceWorker.register(worker, { scope: "/" }).catch(() => undefined);
   };
   if (document.readyState === "complete") {
     register();

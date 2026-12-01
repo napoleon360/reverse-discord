@@ -464,6 +464,8 @@
         {#if echoCount > 0}
           {#await import("./EchoFeed.svelte") then loaded}
             <loaded.default conversationKey={`channel:${channel.id}`} />
+          {:catch}
+            <span class="sr-only">Module indisponible hors ligne.</span>
           {/await}
         {/if}
       {/if}
@@ -487,6 +489,8 @@
       ondone={leaveSelection}
       oncancel={() => (confirming = false)}
     />
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
 {/if}
 

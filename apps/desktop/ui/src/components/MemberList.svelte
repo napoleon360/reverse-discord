@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { animatedAvatarUrl } from "../lib/api";
+  import { animatedAvatarUrl } from "../lib/avatarPick";
   import type { Role, User } from "../lib/api";
   import { accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { roleColor } from "../lib/permissions";

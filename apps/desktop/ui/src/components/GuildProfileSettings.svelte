@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import type { GuildProfilePatch, Id } from "../lib/api";
   import { hexOf, parseHex } from "../lib/accent";
-  import { accentColor, avatarSource, displayName, initials } from "../lib/format";
+  import { accentColor, avatarPicture, displayName, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { app, changeGuildAvatar, fetchGuildProfile, saveGuildProfile } from "../lib/store";
   import { pushToast } from "../lib/toasts";
   import Icon from "./Icon.svelte";
@@ -27,7 +28,9 @@
   let loaded = $state(false);
 
   const profile = $derived($app.memberProfiles[$app.user?.id ?? ""] ?? null);
-  const picture = $derived(avatarSource(profile?.avatar_url ?? $app.user?.avatar_url));
+  const picture = $derived(
+    avatarPicture(profile?.avatar_url ?? $app.user?.avatar_url, { motion: $motion, always: true }),
+  );
   const shownName = $derived(nick.trim() === "" ? displayName($app.user) : nick.trim());
 
   onMount(() => {

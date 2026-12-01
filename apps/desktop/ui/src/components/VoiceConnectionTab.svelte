@@ -453,16 +453,16 @@
     font-weight: 700;
   }
   .tone.green {
-    background-color: color-mix(in srgb, var(--rcord-status-online) 22%, transparent);
-    color: var(--rcord-text-success);
+    background-color: color-mix(in srgb, var(--rcord-status-online) 14%, transparent);
+    color: color-mix(in srgb, var(--rcord-text-success) 62%, var(--rcord-text-strong));
   }
   .tone.yellow {
-    background-color: color-mix(in srgb, var(--rcord-status-idle) 22%, transparent);
-    color: var(--rcord-text-warning);
+    background-color: color-mix(in srgb, var(--rcord-status-idle) 14%, transparent);
+    color: color-mix(in srgb, var(--rcord-text-warning) 62%, var(--rcord-text-strong));
   }
   .tone.red {
-    background-color: color-mix(in srgb, var(--rcord-status-dnd) 22%, transparent);
-    color: var(--rcord-text-danger);
+    background-color: color-mix(in srgb, var(--rcord-status-dnd) 14%, transparent);
+    color: color-mix(in srgb, var(--rcord-text-danger) 62%, var(--rcord-text-strong));
   }
   .hint {
     margin: 0;

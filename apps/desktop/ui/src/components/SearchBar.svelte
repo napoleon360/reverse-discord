@@ -6,6 +6,7 @@
   import {
     addToken,
     describe,
+    distinctHint,
     draftAt,
     filtersOf,
     parseTyped,
@@ -220,7 +221,9 @@
           onpointerenter={() => (highlighted = index)}
         >
           <span class="name">{suggestion.label}</span>
-          <span class="hint">{suggestion.hint}</span>
+          {#if distinctHint(suggestion.label, suggestion.hint)}
+            <span class="hint">{suggestion.hint}</span>
+          {/if}
         </li>
       {/each}
     </ul>

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Id, VideoSource } from "../lib/api";
-  import { animatedAvatarUrl } from "../lib/api";
+  import { animatedAvatarUrl } from "../lib/avatarPick";
   import { openContextMenu } from "../lib/contextMenu";
   import { accentColor, avatarSource, displayName, initials } from "../lib/format";
   import {
@@ -424,6 +424,8 @@
         {#if open && (moderated(participant) || live(participant))}
           {#await import("./VoiceMemberActions.svelte") then loaded}
             <loaded.default {participant} {destinations} />
+          {:catch}
+            <span class="sr-only">Module indisponible hors ligne.</span>
           {/await}
         {/if}
       </li>
@@ -437,6 +439,8 @@
     {#key previewing.id}
       <StreamPreviewCard {channelId} userId={previewing.id} name={previewing.name} anchor={previewing.anchor} />
     {/key}
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
 {/if}
 

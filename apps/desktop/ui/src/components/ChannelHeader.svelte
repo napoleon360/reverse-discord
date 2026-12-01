@@ -97,7 +97,7 @@
       <span>Suivre</span>
     </button>
   {/if}
-  {@render search()}
+  <div class="search-slot">{@render search()}</div>
   <button
     type="button"
     class="icon-button header-button"
@@ -257,12 +257,22 @@
     opacity: 0.45;
     cursor: default;
   }
+  .search-slot {
+    display: flex;
+    flex: none;
+    min-width: 0;
+  }
   @media (max-width: 767px) {
     .chat-header {
+      flex-wrap: wrap;
       gap: 4px;
       min-height: 0;
       margin: 6px 8px 0;
       padding: 4px 6px;
+    }
+    .search-slot {
+      order: 10;
+      flex: 1 0 100%;
     }
     .member-toggle,
     .follow span {

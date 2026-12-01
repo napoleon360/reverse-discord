@@ -2,7 +2,8 @@
   import { onDestroy, onMount } from "svelte";
   import type { OverlayPrefs, OverlayPrefsPatch } from "../../lib/desktopBridge";
   import { comboFromKey } from "../../lib/customKeybinds";
-  import { avatarSource, displayName, initials } from "../../lib/format";
+  import { avatarPicture, displayName, initials } from "../../lib/format";
+  import { motion } from "../../lib/avatarMotion";
   import { overlayRoster } from "../../lib/overlayModel";
   import { DESKTOP } from "../../lib/platform";
   import { app, findUser } from "../../lib/store";
@@ -107,7 +108,7 @@
     const state = $app;
     const label = (userId: string) => ({
       name: state.memberProfiles[userId]?.nick ?? displayName(findUser(state, userId), userId),
-      avatar: avatarSource(findUser(state, userId)?.avatar_url),
+      avatar: avatarPicture(findUser(state, userId)?.avatar_url, { motion: $motion, hovering: state.speaking[userId] === true }),
     });
     return overlayRoster({
       selfId: state.user?.id ?? null,

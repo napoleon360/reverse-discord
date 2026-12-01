@@ -773,7 +773,7 @@
           <span class="gate-mark" aria-hidden="true"><Icon name="shield-check" size={32} /></span>
           <h3 id="admin-gate-title">Double authentification obligatoire</h3>
           <p>
-            Le Panneau Admin donne accès à tous les comptes de l'instance. Active d'abord la double authentification
+            Le Panneau Admin donne accès à tous les comptes de l'instance. Activez d'abord la double authentification
             (TOTP) sur ce compte : le serveur refuse toute route d'administration sans elle.
           </p>
           <button type="button" class="button-primary" data-testid="admin-2fa-enable" onclick={onsecurity}>
@@ -1000,6 +1000,8 @@
         <h3 id="admin-announcements-title">Annonces officielles rcord</h3>
         {#await import("./admin/SystemAnnouncements.svelte") then loaded}
           <loaded.default />
+        {:catch}
+          <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Annonces indisponible hors ligne : reconnectez-vous puis réessayez.</p>
         {/await}
       </section>
 
@@ -1007,6 +1009,8 @@
         <h3 id="admin-companion-title">Compagnon Echo : IA locale</h3>
         {#await import("./admin/CompanionAiSettings.svelte") then loaded}
           <loaded.default />
+        {:catch}
+          <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Réglages de l'IA locale indisponible hors ligne : reconnectez-vous puis réessayez.</p>
         {/await}
       </section>
 
@@ -1014,6 +1018,8 @@
         <h3 id="admin-health-title">Rapport de santé hebdomadaire</h3>
         {#await import("./admin/HealthReportSettings.svelte") then loaded}
           <loaded.default />
+        {:catch}
+          <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Rapport de santé indisponible hors ligne : reconnectez-vous puis réessayez.</p>
         {/await}
       </section>
 

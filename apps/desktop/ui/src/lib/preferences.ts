@@ -143,6 +143,8 @@ function readUi(value: unknown): UiSettings {
     data_saver_mode: payload.data_saver_mode === true,
     guild_folders: readFolders(payload.guild_folders),
     user_volumes: readUserVolumes(payload.user_volumes),
+    avatar_motion:
+      payload.avatar_motion === "always" || payload.avatar_motion === "hover" ? payload.avatar_motion : null,
     updated_at: updated,
   };
 }
@@ -284,6 +286,7 @@ export function sameSettings(left: UserSettings, right: UserSettings): boolean {
       value.data_saver_mode === true,
       value.guild_folders ?? [],
       Object.entries(value.user_volumes ?? {}).sort(([left], [right]) => left.localeCompare(right)),
+      value.avatar_motion ?? null,
     ]);
   return (
     ui(left.ui) === ui(right.ui) &&

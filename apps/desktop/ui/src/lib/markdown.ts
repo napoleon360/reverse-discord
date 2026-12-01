@@ -588,9 +588,19 @@ export function readableText(content: string, labels: TokenLabels): string {
   return mapOutsideCode(content, (segment) => readableSegment(segment, labels));
 }
 
+export function stripMarkdown(text: string): string {
+  return text
+    .replace(/\[([^\]\n]+)\]\(<?https?:\/\/[^)\s>]+>?\)/g, "$1")
+    .replace(/(\*\*|__|~~)(?=\S)([^\n]*?\S)\1/g, "$2")
+    .replace(/(^|[\s(«"'])\*(?=\S)([^*\n]*?\S)\*(?=$|[\s).,;:!?»"'])/g, "$1$2")
+    .replace(/(^|[\s(«"'])_(?=\S)([^_\n]*?\S)_(?=$|[\s).,;:!?»"'])/g, "$1$2")
+    .replace(/`([^`\n]+)`/g, "$1")
+    .replace(/^(?:#{1,3}|-#|>{1,3})[ \t]+/gm, "");
+}
+
 export function plainExcerpt(content: string, limit = 120, labels: TokenLabels = NO_LABELS): string {
   const flattened = readableSegment(
-    content.replace(/```[\s\S]*?```/g, " [code] ").replace(/\|\|[\s\S]*?\|\|/g, " [spoiler] "),
+    stripMarkdown(content.replace(/```[\s\S]*?```/g, " [code] ").replace(/\|\|[\s\S]*?\|\|/g, " [spoiler] ")),
     labels,
   )
     .replace(/\s+/g, " ")

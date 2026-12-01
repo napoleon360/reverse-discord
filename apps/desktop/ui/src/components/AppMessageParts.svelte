@@ -9,6 +9,7 @@
     SelectComponent,
   } from "../lib/appTypes";
   import { deferredStale, embedColor, embedTimestamp } from "../lib/botKit";
+  import { guardMaskedLink } from "../lib/chatOverlay";
   import { displayName, snowflakeDate } from "../lib/format";
   import { pendingInteractions, press } from "../lib/slashCommands";
   import { app, findUser } from "../lib/store";
@@ -145,7 +146,14 @@
         <p class="author" data-testid="embed-author">
           {#if authorIcon !== null}<img class="author-icon" src={authorIcon} alt="" loading="lazy" />{/if}
           {#if embed.author.url}
-            <a href={embed.author.url} target="_blank" rel="noopener noreferrer">{embed.author.name}</a>
+            {@const authorUrl = embed.author.url}
+            <a
+              href={authorUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="embed-author-link"
+              onclick={(event) => guardMaskedLink(event, authorUrl, embed.author?.name ?? authorUrl)}>{embed.author.name}</a
+            >
           {:else}
             <span>{embed.author.name}</span>
           {/if}
@@ -153,7 +161,15 @@
       {/if}
       {#if embed.title}
         {#if embed.url}
-          <a class="title" href={embed.url} target="_blank" rel="noopener noreferrer">{embed.title}</a>
+          {@const titleUrl = embed.url}
+          <a
+            class="title"
+            href={titleUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="embed-title-link"
+            onclick={(event) => guardMaskedLink(event, titleUrl, embed.title ?? titleUrl)}>{embed.title}</a
+          >
         {:else}
           <p class="title">{embed.title}</p>
         {/if}
@@ -201,12 +217,14 @@
       {@const entity = entityOf(component)}
       {#if button !== null}
         {#if button.style === "link" && button.url}
+          {@const buttonUrl = button.url}
           <a
             class="button link"
-            href={button.url}
+            href={buttonUrl}
             target="_blank"
             rel="noopener noreferrer"
             data-testid="component-link"
+            onclick={(event) => guardMaskedLink(event, buttonUrl, button.label ?? buttonUrl)}
           >
             {#if button.emoji}<span aria-hidden="true">{button.emoji}</span>{/if}{button.label ?? ""}
           </a>

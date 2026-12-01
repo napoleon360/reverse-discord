@@ -131,11 +131,13 @@
             ondragstart={startDrag}
             ondragend={endDrag}
           />
+        {:catch}
+          <span class="sr-only" role="listitem">Dossier indisponible hors ligne.</span>
         {/await}
       {/if}
     {/each}
 
-    <span class="guild-slot">
+    <span class="guild-slot" role="listitem">
       <button
         type="button"
         class="guild add"
@@ -150,7 +152,7 @@
         <Icon name="plus" size={22} />
       </button>
     </span>
-    <span class="guild-slot" class:active={discoverActive}>
+    <span class="guild-slot" class:active={discoverActive} role="listitem">
       <span class="pill" aria-hidden="true"></span>
       <button
         type="button"
@@ -171,6 +173,8 @@
 {#if creating}
   {#await loadCreate() then loaded}
     <loaded.default onclose={closeCreate} />
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
 {/if}
 

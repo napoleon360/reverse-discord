@@ -4,9 +4,10 @@
   import type { SafetyCode } from "../lib/e2ee";
   import { passphraseIssue } from "../lib/e2ee";
   import {
-    acknowledgeKeyChange,
+    confirmPeerKey,
     createIdentity,
     downloadRecovery,
+    inspectPeer,
     keepLocalIdentity,
     prepareIdentity,
     restoreRecovery,
@@ -30,6 +31,7 @@
 
   const status = $derived($secretState.status);
   const changed = $derived($secretState.changed[channel.id] === true);
+  const verified = $derived($secretState.verified[channel.id] === true);
   const exportIssue = $derived(passphrase === "" ? null : passphraseIssue(passphrase));
 
   async function revealCode(): Promise<void> {
@@ -74,6 +76,12 @@
   onMount(() => {
     void prepareIdentity();
   });
+
+  $effect(() => {
+    if (status === "ready") {
+      void inspectPeer(channel);
+    }
+  });
 </script>
 
 <section class="secret ui-glass" aria-label="Conversation secrète" data-testid="secret-panel">
@@ -86,6 +94,11 @@
     <span class="state" data-testid="secret-status" data-status={status}>
       {status === "ready" ? "Clé prête" : status === "loading" ? "Préparation…" : "Action requise"}
     </span>
+    {#if status === "ready" && !changed}
+      <span class="state" class:checked={verified} data-testid="secret-verified" data-verified={verified ? "yes" : "no"}>
+        {verified ? "Code vérifié" : "Code non vérifié"}
+      </span>
+    {/if}
     <button type="button" class="button-quiet" data-testid="secret-safety-open" onclick={() => void revealCode()}>
       <Icon name="shield-check" size={14} />
       <span>Code de sécurité</span>
@@ -95,8 +108,24 @@
   {#if changed}
     <p class="warning" role="alert" data-testid="secret-key-changed">
       <Icon name="alert" size={14} />
-      <span>La clé de sécurité de {title} a changé. Comparez de nouveau le code avant d'échanger des secrets.</span>
-      <button type="button" class="button-quiet" onclick={() => acknowledgeKeyChange(channel.id)}>Compris</button>
+      <span>
+        La clé de sécurité de {title} a changé. L'envoi est suspendu : comparez de nouveau le code avec {title}, puis
+        confirmez la nouvelle clé.
+      </span>
+      <span class="row">
+        <button type="button" class="button-quiet" data-testid="secret-key-review" onclick={() => void revealCode()}>
+          Voir le code de sécurité
+        </button>
+        <button
+          type="button"
+          class="button-primary"
+          disabled={busy}
+          data-testid="secret-key-confirm"
+          onclick={() => void act(() => confirmPeerKey(channel, false))}
+        >
+          Confirmer la nouvelle clé
+        </button>
+      </span>
     </p>
   {/if}
 
@@ -164,11 +193,23 @@
             <li>{group}</li>
           {/each}
         </ol>
-        <div class="emojis" data-testid="secret-safety-emojis" aria-label="Grille d'emojis de sécurité">
+        <div class="emojis" data-testid="secret-safety-emojis" role="img" aria-label="Grille d'emojis de sécurité">
           {#each code.emojis as emoji, index (index)}
             <span>{emoji}</span>
           {/each}
         </div>
+        <span class="row">
+          <button
+            type="button"
+            class="button-primary"
+            disabled={busy || (verified && !changed)}
+            data-testid="secret-mark-verified"
+            onclick={() => void act(() => confirmPeerKey(channel, true), "Code marqué comme vérifié.")}
+          >
+            <Icon name="shield-check" size={14} />
+            <span>{verified && !changed ? "Code vérifié" : "Les codes sont identiques : marquer comme vérifié"}</span>
+          </button>
+        </span>
       {/if}
       <div class="recovery">
         <h4><Icon name="key" size={14} /> Clé de récupération</h4>
@@ -250,9 +291,11 @@
     padding: 2px 8px;
     border-radius: 999px;
     background: var(--bg-tertiary, rgba(255, 255, 255, 0.06));
+    color: var(--rcord-text-strong);
   }
-  .state[data-status="ready"] {
-    color: var(--rcord-success, #22c55e);
+  .state[data-status="ready"],
+  .state.checked {
+    color: color-mix(in srgb, var(--rcord-text-success, #22c55e) 60%, var(--rcord-text-strong));
   }
   .warning,
   .error {

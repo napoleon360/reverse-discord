@@ -11,6 +11,7 @@
   class:compact
   data-testid="official-badge"
   title="Compte officiel de cette instance rcord"
+  role="img"
   aria-label="Compte système officiel"
 >
   <Icon name="shield-check" size={compact ? 10 : 12} />

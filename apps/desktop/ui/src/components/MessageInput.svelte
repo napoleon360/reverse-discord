@@ -43,11 +43,15 @@
   {#if silencedUntil !== null}
     {#await import("./TimeoutBanner.svelte") then loaded}
       <loaded.default until={silencedUntil} />
+    {:catch}
+      <span class="sr-only">Module indisponible hors ligne.</span>
     {/await}
   {/if}
   {#if replyTo}
     {#await import("./ReplyBanner.svelte") then banner}
       <banner.default message={replyTo} ondismiss={() => setReplyTarget(null)} />
+    {:catch}
+      <span class="sr-only">Module indisponible hors ligne.</span>
     {/await}
   {/if}
   <Composer
@@ -90,6 +94,8 @@
         seconds={slowmode}
         exempt={slowmodeOf($app, channel.id) === 0}
       />
+    {:catch}
+      <span class="sr-only">Module indisponible hors ligne.</span>
     {/await}
   {/if}
 </div>

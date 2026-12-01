@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { closeContextMenu, menuRefresh } from "../lib/contextMenu";
-  import type { MenuAction, MenuBranch, MenuItem, MenuView } from "../lib/contextMenu";
+  import type { MenuAction, MenuBranch, MenuItem, MenuSlider, MenuView } from "../lib/contextMenu";
   import { escapeLayer } from "../lib/escapeStack";
   import { placeMenu, placeSubmenu, stepIndex } from "../lib/menuLayout";
   import type { Placement } from "../lib/menuLayout";
@@ -155,6 +155,26 @@
     }
   }
 
+  const NUDGES: Readonly<Record<string, number>> = { ArrowLeft: -1, ArrowRight: 1, PageDown: -10, PageUp: 10 };
+
+  function nudge(event: KeyboardEvent, item: MenuSlider): void {
+    const step = NUDGES[event.key];
+    const next =
+      step !== undefined
+        ? item.value + step * item.step
+        : event.key === "Home"
+          ? item.min
+          : event.key === "End"
+            ? item.max
+            : null;
+    if (next === null) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    item.run(Math.min(item.max, Math.max(item.min, next)));
+  }
+
   function onKey(event: KeyboardEvent): void {
     const focused = document.activeElement;
     const inBranch = branchPanel !== null && focused instanceof Node && branchPanel.contains(focused);
@@ -293,8 +313,19 @@
       </span>
     </button>
   {:else if item.kind === "slider"}
-    <label class="slider" onpointerenter={() => leaveBranch(nested)}>
-      <span class="slider-head">
+    <div
+      class="slider"
+      role="menuitem"
+      tabindex="-1"
+      aria-label={`${item.label} : ${item.value} ${item.unit} (flèches gauche et droite pour régler)`}
+      aria-keyshortcuts="ArrowLeft ArrowRight Home End"
+      data-menu-item
+      data-menu-id={item.id}
+      data-testid={`menu-${item.id}-group`}
+      onpointerenter={() => leaveBranch(nested)}
+      onkeydown={(event) => nudge(event, item)}
+    >
+      <span class="slider-head" aria-hidden="true">
         <span class="label">{item.label}</span>
         <output data-testid={`menu-${item.id}-value`}>{item.value} {item.unit}</output>
       </span>
@@ -304,14 +335,12 @@
         max={item.max}
         step={item.step}
         value={item.value}
-        aria-label={item.label}
-        aria-valuetext={`${item.value} ${item.unit}`}
-        data-menu-item
-        data-menu-id={item.id}
+        tabindex="-1"
+        aria-hidden="true"
         data-testid={`menu-${item.id}`}
         oninput={(event) => item.run(Number(event.currentTarget.value))}
       />
-    </label>
+    </div>
   {:else}
     <button
       type="button"
@@ -524,6 +553,8 @@
     flex-direction: column;
     gap: 6px;
     padding: 6px 8px 8px;
+    border-radius: var(--rcord-radius-sm, 4px);
+    outline: none;
     color: var(--text-normal);
     font-size: 0.8125rem;
     font-weight: 500;
@@ -543,6 +574,9 @@
     width: 100%;
     margin: 0;
     accent-color: var(--accent);
+  }
+  .slider:focus-visible {
+    box-shadow: 0 0 0 2px var(--brand);
   }
   @media (max-width: 767px) {
     .item {

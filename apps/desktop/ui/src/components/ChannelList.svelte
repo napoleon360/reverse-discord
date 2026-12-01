@@ -5,10 +5,11 @@
   import { openContextMenu } from "../lib/contextMenu";
   import { HIDE_MUTED_KEY, channelShown } from "../lib/channelFilter";
   import type { GuildMenuAction } from "../lib/channelFilter";
-  import { channelGlyph, kindLabel, mayEditVoiceStatus, previewHides } from "../lib/channelView";
+  import { channelGlyph, kindLabel, mayEditVoiceStatus, ofArticle, previewHides } from "../lib/channelView";
   import { dismissable } from "../lib/dismiss";
   import type { DragController } from "../lib/channelDrag";
-  import { avatarSource, initials } from "../lib/format";
+  import { avatarPicture, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { eventCounts, eventsModal } from "../lib/panels";
   import { MANAGE_CHANNELS, MANAGE_GUILD, grants } from "../lib/permissions";
   import {
@@ -68,8 +69,8 @@
 
   const layout = $derived(preview ?? $app.channels);
   const guild = $derived($app.guilds.find((entry) => entry.id === $app.activeGuildId) ?? null);
-  const guildIcon = $derived(avatarSource(guild?.icon_url));
-  const guildBanner = $derived(avatarSource(guild?.banner_url));
+  const guildIcon = $derived(avatarPicture(guild?.icon_url, { motion: $motion, always: true }));
+  const guildBanner = $derived(avatarPicture(guild?.banner_url, { motion: $motion, always: true }));
   const rolePreview = $derived(previewing($app));
   const hidden = $derived(rolePreview?.channels ?? null);
   const categories = $derived(
@@ -313,6 +314,8 @@
 {#snippet editor(channel: Channel)}
   {#await import("./ChannelInlineEditor.svelte") then loaded}
     <loaded.default {channel} {categories} {onpermissions} onclose={() => (editingId = null)} />
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
 {/snippet}
 
@@ -371,7 +374,7 @@
     class="icon-button gear"
     class:open={channel.id === $app.activeChannelId}
     title="Ouvrir le chat"
-    aria-label={`Ouvrir le chat de ${kindLabel(channel)} ${channel.name}`}
+    aria-label={`Ouvrir le chat ${ofArticle(kindLabel(channel))} ${channel.name}`}
     aria-pressed={channel.id === $app.activeChannelId}
     data-testid="voice-chat-open"
     onclick={() => openChat(channel)}
@@ -460,6 +463,8 @@
               copied={idCopied}
               onaction={onMenuAction}
             />
+          {:catch}
+            <span class="sr-only">Module indisponible hors ligne.</span>
           {/await}
         {/if}
       </div>
@@ -633,6 +638,8 @@
                 {#if !channel.stage && (channel.voice_status || (hosting && statusEditable(channel)))}
                   {#await import("./VoiceStatusLine.svelte") then loaded}
                     <loaded.default {channel} editable={statusEditable(channel)} seated={hosting} />
+                  {:catch}
+                    <span class="sr-only">Module indisponible hors ligne.</span>
                   {/await}
                 {/if}
                 {#if refusedVoiceId === channel.id}
@@ -641,6 +648,8 @@
                 {#if Object.values($app.voiceStates).some((entry) => entry.channelId === channel.id)}
                   {#await import("./VoiceParticipants.svelte") then loaded}
                     <loaded.default channelId={channel.id} />
+                  {:catch}
+                    <span class="sr-only">Module indisponible hors ligne.</span>
                   {/await}
                 {/if}
               {/if}

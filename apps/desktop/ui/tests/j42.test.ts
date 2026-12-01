@@ -168,8 +168,8 @@ test("the discover hub offers servers and applications with categories the serve
   for (const entry of [...DISCOVER_SECTIONS, ...DISCOVER_TABS, ...APP_DISCOVER_TABS]) {
     assert.ok(entry.icon in ICONS, entry.icon);
   }
-  assert.equal(DISCOVER_HERO.servers.title, "TROUVE TA COMMUNAUTÉ SUR RCORD");
-  assert.equal(DISCOVER_HERO.applications.title, "TROUVE DES CHOSES À FAIRE ENSEMBLE");
+  assert.equal(DISCOVER_HERO.servers.title, "TROUVEZ VOTRE COMMUNAUTÉ SUR RCORD");
+  assert.equal(DISCOVER_HERO.applications.title, "TROUVEZ DES CHOSES À FAIRE ENSEMBLE");
   assert.equal(discoverQuery("now", ""), "");
   assert.equal(discoverQuery("moderation_tools", " anti spam "), "?category=moderation_tools&q=anti+spam");
   assert.equal(discoverQuery("student_hubs", ""), "?category=student_hubs");

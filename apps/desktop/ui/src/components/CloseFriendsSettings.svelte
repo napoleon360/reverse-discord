@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Relationship } from "../lib/api";
-  import { accentColor, avatarSource, displayName, initials } from "../lib/format";
+  import { accentColor, avatarPicture, displayName, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { app, setCloseFriend, setDndAllowCloseFriends } from "../lib/store";
   import Icon from "./Icon.svelte";
   import RcordSwitch from "./RcordSwitch.svelte";
@@ -35,10 +36,11 @@
       busy = null;
     }
   }
+  let hoveredRow = $state<string | null>(null);
 </script>
 
 {#snippet person(entry: Relationship)}
-  {@const picture = avatarSource(entry.user.avatar_url)}
+  {@const picture = avatarPicture(entry.user.avatar_url, { motion: $motion, hovering: hoveredRow === entry.user.id })}
   <span class="avatar" style:background={picture === null ? accentColor(entry.user.id) : undefined} aria-hidden="true">
     {#if picture}
       <img src={picture} alt="" loading="lazy" referrerpolicy="no-referrer" />
@@ -70,7 +72,12 @@
   </p>
   <ul class="people" data-testid="close-friends-list">
     {#each close as entry (entry.user.id)}
-      <li data-testid="close-friend-row" data-user-id={entry.user.id}>
+      <li
+        data-testid="close-friend-row"
+        data-user-id={entry.user.id}
+        onpointerenter={() => (hoveredRow = entry.user.id)}
+        onpointerleave={() => (hoveredRow = null)}
+      >
         {@render person(entry)}
         <button
           type="button"
@@ -101,7 +108,12 @@
   </label>
   <ul class="people candidates" data-testid="close-friend-candidates">
     {#each candidates as entry (entry.user.id)}
-      <li data-testid="close-friend-candidate" data-user-id={entry.user.id}>
+      <li
+        data-testid="close-friend-candidate"
+        data-user-id={entry.user.id}
+        onpointerenter={() => (hoveredRow = entry.user.id)}
+        onpointerleave={() => (hoveredRow = null)}
+      >
         {@render person(entry)}
         <button
           type="button"

@@ -35,6 +35,16 @@ export function kindLabel(channel: ChannelShape): string {
   return channel.is_announcement === true ? "le salon d'annonces" : "le salon";
 }
 
+export function ofArticle(label: string): string {
+  if (label.startsWith("le ")) {
+    return `du ${label.slice(3)}`;
+  }
+  if (label.startsWith("les ")) {
+    return `des ${label.slice(4)}`;
+  }
+  return `de ${label}`;
+}
+
 export function previewHides(channels: Record<string, number> | null, channelId: string): boolean {
   return channels !== null && ((channels[channelId] ?? 0) & VIEW_BIT) === 0;
 }

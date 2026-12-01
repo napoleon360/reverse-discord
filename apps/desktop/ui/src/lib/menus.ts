@@ -1196,7 +1196,7 @@ function voiceMemberItems(userId: Id, channelId: Id): MenuItem[] {
       action("message", "Envoyer un message", "message", () => void openDirectMessage(userId)),
       action("call", "Commencer un appel", "phone", () => void call(userId)),
       action("note", "Ajouter une note", "pencil", () => openFullProfile(userId, guildId, "note"), {
-        hint: "Seulement visible par toi",
+        hint: "Seulement visible par vous",
       }),
     );
     if (friendship?.kind === "friend") {

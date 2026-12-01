@@ -3,7 +3,8 @@
   import { focusTrap } from "../lib/a11y";
   import { getBaseUrl } from "../lib/api";
   import type { Id } from "../lib/api";
-  import { avatarSource, initials } from "../lib/format";
+  import { avatarPicture, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { issueInvite, sendInvite } from "../lib/inviteActions";
   import type { IssuedInvite } from "../lib/inviteActions";
   import {
@@ -135,6 +136,7 @@
     );
     failure = `${target.title} : ${outcome.error}`;
   }
+  let hoveredTarget = $state<string | null>(null);
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -210,9 +212,14 @@
         />
         <ul class="targets" aria-label="Amis et conversations">
           {#each shown as target (target.key)}
-            {@const avatar = avatarSource(target.avatarUrl)}
+            {@const avatar = avatarPicture(target.avatarUrl, { motion: $motion, hovering: hoveredTarget === target.key })}
             {@const delivery = deliveries[target.key]}
-            <li data-testid="invite-target" data-key={target.key}>
+            <li
+              data-testid="invite-target"
+              data-key={target.key}
+              onpointerenter={() => (hoveredTarget = target.key)}
+              onpointerleave={() => (hoveredTarget = null)}
+            >
               <span class="avatar" class:pictured={avatar !== null} aria-hidden="true">
                 {#if avatar}
                   <img src={avatar} alt="" loading="lazy" referrerpolicy="no-referrer" />

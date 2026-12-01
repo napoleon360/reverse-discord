@@ -2,7 +2,8 @@
   import { onMount, untrack } from "svelte";
   import { SERVED_ORIGIN } from "../lib/api";
   import { display } from "../lib/displayPrefs";
-  import { accentColor, avatarSource, displayName, formatBytes, initials } from "../lib/format";
+  import { accentColor, avatarPicture, displayName, formatBytes, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { DESKTOP } from "../lib/platform";
   import { searchSettings } from "../lib/settingsCatalog";
   import type { SettingsEntry } from "../lib/settingsCatalog";
@@ -73,7 +74,7 @@
   const user = $derived($app.user);
   const account = $derived($app.account);
   const name = $derived(displayName(user));
-  const picture = $derived(avatarSource(user?.avatar_url));
+  const picture = $derived(avatarPicture(user?.avatar_url, { motion: $motion, always: true }));
   const groups = $derived(groupedEntries(CONTEXT));
   const listed = $derived(groups.flatMap((group) => group.entries));
   const shown = $derived(listed.some((entry) => entry.id === section) ? section : "account");
@@ -208,7 +209,7 @@
   <p class="ui-hint">{labels.loading}</p>
 {/snippet}
 
-<SettingsShell title={title} label={labels.title} testid="account-panel" section={shown} {onclose}>
+<SettingsShell title={title} label={labels.title} testid="account-panel" section={shown} landing={initialTab === "account"} {onclose}>
   {#snippet sidebar()}
     <div class="card" data-testid="settings-user-card">
       <span class="card-avatar" style:background={picture === null && user ? accentColor(user.id) : undefined}>
@@ -507,6 +508,8 @@
       </fieldset>
       {#await loadPush() then loaded}
         <loaded.default />
+      {:catch}
+        <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Réglages des notifications push indisponible hors ligne : reconnectez-vous puis réessayez.</p>
       {/await}
       {#await loadCloseFriends()}
         {@render loading()}
@@ -527,6 +530,8 @@
     <div class="pane" data-testid="settings-panel-shortcuts">
       {#await loadShortcuts() then loaded}
         <loaded.default embedded />
+      {:catch}
+        <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Réglages des raccourcis indisponible hors ligne : reconnectez-vous puis réessayez.</p>
       {/await}
     </div>
   {:else if shown === "language"}

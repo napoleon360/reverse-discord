@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { Guild } from "../lib/api";
   import { openContextMenu } from "../lib/contextMenu";
-  import { avatarSource, initials } from "../lib/format";
+  import { avatarPicture, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { app, guildBadge, scopeMuted, selectGuild } from "../lib/store";
   import Icon from "./Icon.svelte";
 
@@ -17,7 +18,8 @@
 
   let { guild, zone, onover, onleave, ondrop, ondragstart, ondragend }: Props = $props();
 
-  const icon = $derived(avatarSource(guild.icon_url));
+  let hovering = $state(false);
+  const icon = $derived(avatarPicture(guild.icon_url, { motion: $motion, hovering }));
   const badge = $derived(guildBadge($app, guild.id));
   const muted = $derived(scopeMuted($app, "guild", guild.id));
   const active = $derived($app.mode === "guild" && guild.id === $app.activeGuildId);
@@ -47,6 +49,10 @@
     {ondragstart}
     {ondragend}
     onclick={() => void selectGuild(guild.id)}
+    onpointerenter={() => (hovering = true)}
+    onpointerleave={() => (hovering = false)}
+    onfocus={() => (hovering = true)}
+    onblur={() => (hovering = false)}
     oncontextmenu={(event) => openContextMenu(event, { kind: "guild", guildId: guild.id })}
   >
     {#if icon}

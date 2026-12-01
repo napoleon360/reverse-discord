@@ -53,7 +53,9 @@ export type NativeCommand = {
 
 export type ParsedCommand = { name: string; args: string };
 
-export type EchoSegment = { kind: "text" | "bold" | "code"; text: string };
+export type EchoSegment = { kind: "text" | "bold" | "code" | "stamp"; text: string };
+
+export type StampFormatter = (seconds: number, style: string) => string;
 
 export type DiceRoll = { count: number; faces: number; modifier: number; rolls: number[]; total: number };
 
@@ -68,7 +70,7 @@ export type FailureInput = {
   code: number | null;
   message: string;
   retryAfter: number | null;
-  place: "channel" | "dm";
+  place: "channel" | "dm" | "call";
   blockedByMe: boolean;
   peerName: string | null;
   maxFileBytes: number | null;
@@ -1222,9 +1224,9 @@ export function diagnosticsReport(input: DiagnosticsInput): string {
   return anonymizeReport(["Rapport de diagnostic rcord", ...lines].join("\n"));
 }
 
-export function echoSegments(text: string): EchoSegment[] {
+export function echoSegments(text: string, stamp: StampFormatter | null = null): EchoSegment[] {
   const segments: EchoSegment[] = [];
-  const pattern = /\*\*([^*\n]+)\*\*|`([^`\n]+)`/g;
+  const pattern = /\*\*([^*\n]+)\*\*|`([^`\n]+)`|<t:(-?\d{1,13})(?::([tTdDfFR]))?>/g;
   let last = 0;
   for (const found of text.matchAll(pattern)) {
     const at = found.index ?? 0;
@@ -1233,8 +1235,10 @@ export function echoSegments(text: string): EchoSegment[] {
     }
     if (found[1] !== undefined) {
       segments.push({ kind: "bold", text: found[1] });
+    } else if (found[2] !== undefined) {
+      segments.push({ kind: "code", text: found[2] });
     } else {
-      segments.push({ kind: "code", text: found[2] ?? "" });
+      segments.push({ kind: "stamp", text: stamp === null ? found[0] : stamp(Number(found[3]), found[4] ?? "f") });
     }
     last = at + found[0].length;
   }
@@ -1315,6 +1319,17 @@ export function failureCard(failure: FailureInput): EchoDraft {
       ? "Ce fichier dépasse la taille autorisée par l'instance."
       : `Ce fichier dépasse la taille autorisée par l'instance (**${bytesLabel(limit)}** au plus).`, {
       footer: "Compressez le fichier ou partagez un lien.",
+    });
+  }
+  if (status === 403 && place === "call") {
+    const peer = failure.peerName ?? "Cette personne";
+    if (failure.blockedByMe) {
+      return draft("info", "Vous avez bloqué cette personne", `Débloquez **${peer}** pour l'appeler à nouveau.`, {
+        action: { kind: "open-blocked", label: "Voir les personnes bloquées" },
+      });
+    }
+    return draft("info", "Appel impossible", `**${peer}** n'accepte pas vos appels pour le moment : ses réglages de confidentialité ou un blocage l'empêchent.`, {
+      action: { kind: "open-privacy", label: "Ouvrir Confidentialité" },
     });
   }
   if (status === 403 && place === "dm") {

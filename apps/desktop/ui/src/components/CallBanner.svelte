@@ -1,6 +1,7 @@
 <script lang="ts">
   import { focusTrap } from "../lib/a11y";
-  import { accentColor, avatarSource, displayName, initials } from "../lib/format";
+  import { accentColor, avatarPicture, displayName, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { app, declineDmCall, findUser, ringtoneAudible, selectDm } from "../lib/store";
   import type { DmCallState } from "../lib/store";
   import { joinCall, voiceJoining } from "../lib/voiceDock";
@@ -16,7 +17,7 @@
   const ringing = $derived(selfId !== null && call.ringing.includes(selfId));
   const caller = $derived(findUser($app, call.callerId));
   const callerName = $derived(displayName(caller, call.callerId));
-  const portrait = $derived(avatarSource(caller?.avatar_url));
+  const portrait = $derived(avatarPicture(caller?.avatar_url, { motion: $motion, always: true }));
   const filming = $derived(
     call.participants.some((member) => member.userId === call.callerId && member.video),
   );

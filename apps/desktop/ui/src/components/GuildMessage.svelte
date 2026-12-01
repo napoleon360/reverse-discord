@@ -148,6 +148,8 @@
 {#snippet appParts()}
   {#await import("./AppMessageParts.svelte") then loaded}
     <loaded.default {message} />
+  {:catch}
+    <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Contenu de l'application indisponible hors ligne : reconnectez-vous puis réessayez.</p>
   {/await}
 {/snippet}
 
@@ -158,6 +160,8 @@
       content={message.content}
       authorName={profile?.nick ?? displayName(author, message.author_id)}
     />
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
 {:else if ignored && !revealed}
   <button type="button" class="ignored" data-testid="ignored-message" onclick={() => (revealed = true)}>

@@ -18,7 +18,8 @@
   import type { AppDiscoverTab, DiscoverTab, DiscoverableApp, DiscoverableGuild } from "../lib/discover";
   import { joinDiscoverable, listDiscoverable, listDiscoverableApps } from "../lib/discoverApi";
   import { discoverSection } from "../lib/discoverSection";
-  import { avatarSource, initials } from "../lib/format";
+  import { avatarPicture, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { adoptGuild, failureText, selectGuild } from "../lib/store";
   import Icon from "./Icon.svelte";
 
@@ -168,6 +169,7 @@
       clearTimeout(searchTimer);
     }
   });
+  let hoveredCard = $state<string | null>(null);
 </script>
 
 {#snippet verifiedBadge(kind: string)}
@@ -194,8 +196,15 @@
 {/snippet}
 
 {#snippet serverCard(guild: DiscoverableGuild)}
-  {@const icon = avatarSource(guild.icon_url)}
-  <li class="card" data-testid="discover-card" data-guild-id={guild.id} data-category={guild.category ?? ""}>
+  {@const icon = avatarPicture(guild.icon_url, { motion: $motion, hovering: hoveredCard === guild.id })}
+  <li
+    class="card"
+    data-testid="discover-card"
+    data-guild-id={guild.id}
+    data-category={guild.category ?? ""}
+    onpointerenter={() => (hoveredCard = guild.id)}
+    onpointerleave={() => (hoveredCard = null)}
+  >
     <button
       type="button"
       class="card-hit"
@@ -203,7 +212,7 @@
       data-testid="discover-card-open"
       onclick={() => (details = { kind: "server", guild })}
     ></button>
-    {@render banner(guild.id, avatarSource(guild.banner_url))}
+    {@render banner(guild.id, avatarPicture(guild.banner_url, { motion: $motion, hovering: hoveredCard === guild.id }))}
     {@render emblem(guild.name, icon)}
     <div class="card-body">
       <h4>
@@ -233,7 +242,14 @@
 {/snippet}
 
 {#snippet appCard(entry: DiscoverableApp)}
-  <li class="card" data-testid="discover-app-card" data-app-id={entry.id} data-category={entry.category ?? ""}>
+  <li
+    class="card"
+    data-testid="discover-app-card"
+    data-app-id={entry.id}
+    data-category={entry.category ?? ""}
+    onpointerenter={() => (hoveredCard = entry.id)}
+    onpointerleave={() => (hoveredCard = null)}
+  >
     <button
       type="button"
       class="card-hit"
@@ -241,8 +257,8 @@
       data-testid="discover-app-open"
       onclick={() => (details = { kind: "app", app: entry })}
     ></button>
-    {@render banner(entry.id, avatarSource(entry.banner_url))}
-    {@render emblem(entry.name, avatarSource(entry.icon_url))}
+    {@render banner(entry.id, avatarPicture(entry.banner_url, { motion: $motion, hovering: hoveredCard === entry.id }))}
+    {@render emblem(entry.name, avatarPicture(entry.icon_url, { motion: $motion, hovering: hoveredCard === entry.id }))}
     <div class="card-body">
       <h4>
         <span class="name">{entry.name}</span>
@@ -379,7 +395,7 @@
           <span class="empty-glyph" aria-hidden="true"><Icon name={searched ? "search" : "compass"} size={32} /></span>
           {#if searched}
             <p class="empty-title">Aucun résultat pour « {search.trim()} »</p>
-            <p class="ui-hint">Vérifie l'orthographe ou essaie un autre mot-clé.</p>
+            <p class="ui-hint">Vérifiez l'orthographe ou essayez un autre mot-clé.</p>
             <button type="button" class="button-secondary" data-testid="discover-clear" onclick={clearSearch}>
               Effacer la recherche
             </button>

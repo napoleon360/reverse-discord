@@ -226,6 +226,7 @@
         <div class="add">
           <RcordSelect
             testid="game-preset"
+            label="Jeux courants"
             value={preset}
             options={[
               { value: "", label: "Jeux courants…" },

@@ -59,7 +59,7 @@ export function defaultGuildName(username: string, template: GuildTemplate | nul
 export function guildNameIssue(raw: string): string | null {
   const name = raw.trim();
   if (name === "") {
-    return "Donne un nom à ton serveur";
+    return "Donnez un nom à votre serveur";
   }
   if ([...name].length > GUILD_NAME_MAX) {
     return `${GUILD_NAME_MAX} caractères au maximum`;
@@ -69,7 +69,7 @@ export function guildNameIssue(raw: string): string | null {
 
 export function iconIssue(file: { size: number; type: string }): string | null {
   if (!ICON_TYPES.split(",").includes(file.type)) {
-    return "Choisis une image PNG, JPEG, WebP ou GIF";
+    return "Choisissez une image PNG, JPEG, WebP ou GIF";
   }
   if (file.size > ICON_MAX_BYTES) {
     return "Image trop lourde (8 Mio au maximum)";

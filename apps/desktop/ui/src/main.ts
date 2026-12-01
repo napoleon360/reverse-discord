@@ -5,10 +5,11 @@ import { restoreAppearance } from "./lib/appearance";
 import { display, restoreDisplay } from "./lib/displayPrefs";
 import { restoreKeybinds } from "./lib/keybinds";
 import { DESKTOP } from "./lib/platform";
-import { registerServiceWorker, removeServiceWorkers } from "./lib/pwa";
+import { quietChunkFailures, registerServiceWorker, removeServiceWorkers } from "./lib/pwa";
 import { bootCustomCss } from "./lib/cssBoot";
 import { restoreStreamer } from "./lib/streamerMode";
 
+quietChunkFailures();
 const styled = bootCustomCss();
 restoreAppearance();
 restoreDisplay();

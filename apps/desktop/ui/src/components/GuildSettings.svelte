@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from "svelte";
   import type { GuildArtwork, GuildPatch, Id, InviteInfo } from "../lib/api";
-  import { avatarSource, displayName } from "../lib/format";
+  import { avatarPicture, displayName } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import type { IconName } from "../lib/icons";
-  import { BAN_MEMBERS, MANAGE_GUILD, VIEW_AUDIT_LOG, grants } from "../lib/permissions";
+  import { BAN_MEMBERS, MANAGE_GUILD, MANAGE_WEBHOOKS, VIEW_AUDIT_LOG, grants, grantsAny } from "../lib/permissions";
   import { guildGroups } from "../lib/settingsTree";
   import type { GuildNavGroup, GuildSection } from "../lib/settingsTree";
   import {
@@ -113,6 +114,8 @@
       ban: grants(granted, BAN_MEMBERS),
       audit: grants(granted, VIEW_AUDIT_LOG),
       moderate: canModerateGuild($app),
+      webhooks: grantsAny(granted, MANAGE_WEBHOOKS | MANAGE_GUILD),
+      follows: grants(granted, MANAGE_WEBHOOKS),
     });
   });
   const closing = $derived<NavEntry>(
@@ -125,8 +128,8 @@
   const title = $derived(entries.find((entry) => entry.id === shown)?.label ?? "Vue d'ensemble");
   const candidates = $derived($app.members.filter((member) => member.id !== $app.user?.id));
   const dirty = $derived(guild !== null && name.trim() !== guild.name);
-  const icon = $derived(avatarSource(guild?.icon_url));
-  const banner = $derived(avatarSource(guild?.banner_url));
+  const icon = $derived(avatarPicture(guild?.icon_url, { motion: $motion, always: true }));
+  const banner = $derived(avatarPicture(guild?.banner_url, { motion: $motion, always: true }));
 
   onMount(() => {
     name = guild?.name ?? "";
@@ -313,6 +316,7 @@
   testid="guild-settings-panel"
   section={shown}
   wide={shown === "roles"}
+  landing={initialSection === "overview"}
   {onclose}
 >
   {#snippet sidebar()}
@@ -629,6 +633,8 @@
     {#if canManage && openedFor !== null}
       {#await import("./guild/GuildDiscovery.svelte") then loaded}
         <loaded.default guildId={openedFor} disabled={busy} />
+      {:catch}
+        <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Réglages de Découvrir indisponible hors ligne : reconnectez-vous puis réessayez.</p>
       {/await}
     {/if}
 

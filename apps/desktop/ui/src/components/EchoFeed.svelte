@@ -5,6 +5,7 @@
   import { echoFeed } from "../lib/echoFeed";
   import { dismissEcho, pressButton, runAction } from "../lib/echoRun";
   import { localeTag } from "../lib/format";
+  import { formatTimestamp, isTimestampStyle } from "../lib/timestamps";
   import type { IconName } from "../lib/icons";
   import { openFullProfile } from "../lib/profileModal";
   import Icon from "./Icon.svelte";
@@ -48,6 +49,10 @@
     }, 1000);
     return () => clearInterval(timer);
   });
+
+  function stamp(seconds: number, style: string): string {
+    return isTimestampStyle(style) ? formatTimestamp(seconds, style, now, { locale }) : `<t:${seconds}>`;
+  }
 
   function clock(at: number): string {
     return new Date(at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
@@ -133,7 +138,7 @@
       <div class="card">
         <p class="title" data-testid="echo-title">{message.title}</p>
         <p class="text" data-testid="echo-body">
-          {#each echoSegments(message.body) as segment, index (index)}{#if segment.kind === "bold"}<strong>{segment.text}</strong>{:else if segment.kind === "code"}<code>{segment.text}</code>{:else}{segment.text}{/if}{/each}
+          {#each echoSegments(message.body, stamp) as segment, index (index)}{#if segment.kind === "bold"}<strong>{segment.text}</strong>{:else if segment.kind === "code"}<code>{segment.text}</code>{:else if segment.kind === "stamp"}<time class="stamp">{segment.text}</time>{:else}{segment.text}{/if}{/each}
         </p>
         {#each groups(message.fields) as group, groupIndex (groupIndex)}
           {#if group.name !== null}

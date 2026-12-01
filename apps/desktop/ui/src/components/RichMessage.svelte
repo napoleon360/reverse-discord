@@ -3,7 +3,8 @@
   import { animates, motion } from "../lib/avatarMotion";
   import { tick, untrack } from "svelte";
   import type { Snippet } from "svelte";
-  import { absoluteUrl, animatedAvatarUrl, emojiUrl, getBaseUrl } from "../lib/api";
+  import { absoluteUrl, emojiUrl, getBaseUrl } from "../lib/api";
+  import { animatedAvatarUrl } from "../lib/avatarPick";
   import type { Attachment, Embed, ForwardedMessage, Id, Poll, ReactionSummary, StickerItem } from "../lib/api";
   import { guardMaskedLink, openChatOverlay } from "../lib/chatOverlay";
   import type { ChatPlace } from "../lib/chatOverlay";
@@ -517,6 +518,11 @@
         </div>
       {:then loaded}
         <loaded.default language={block.language} text={block.text} />
+      {:catch}
+        <div class="codeblock">
+          <div class="code-head"><span class="code-language">{block.language ?? "texte"}</span></div>
+          <pre><code>{block.text}</code></pre>
+        </div>
       {/await}
     {:else if block.kind === "quote"}
       <blockquote>{@render inline(block.children)}</blockquote>
@@ -629,6 +635,8 @@
         {#if expiresAt !== null && expiresAt !== undefined}
           {#await import("./EphemeralTag.svelte") then loaded}
             <loaded.default expiresAt={expiresAt ?? 0} />
+          {:catch}
+            <span class="sr-only">Module indisponible hors ligne.</span>
           {/await}
         {/if}
         {#if reminderAt !== null && reminderAt !== undefined}
@@ -648,6 +656,8 @@
       {#if editing}
         {#await import("./MessageEditor.svelte") then loaded}
           <loaded.default initial={original} canBeEmpty={attachments.length > 0} onsave={saveEdit} oncancel={cancelEdit} />
+        {:catch}
+          <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Éditeur indisponible hors ligne : reconnectez-vous puis réessayez.</p>
         {/await}
       {:else}
         {#if forwarded}
@@ -691,6 +701,8 @@
           {#await import("./EmbedList.svelte") then loaded}
             {@const EmbedList = loaded.default}
             <EmbedList {embeds} links={cardLinks} {onsuppress} />
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Aperçus de liens indisponible hors ligne : reconnectez-vous puis réessayez.</p>
           {/await}
         {/if}
 
@@ -700,6 +712,8 @@
             {#each inviteCodes as code (code)}
               <InviteCard {code} />
             {/each}
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Carte d'invitation indisponible hors ligne : reconnectez-vous puis réessayez.</p>
           {/await}
         {/if}
 
@@ -712,6 +726,8 @@
               canVote={canVote && onvote !== undefined}
               onvote={(answerIds: number[]) => onvote?.(answerIds) ?? Promise.resolve(false)}
             />
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Sondage indisponible hors ligne : reconnectez-vous puis réessayez.</p>
           {/await}
         {/if}
 
@@ -724,6 +740,8 @@
             </div>
           {:then loaded}
             <loaded.default {attachments} {savedFiles} {onsave} {onrefresh} />
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Pièces jointes indisponible hors ligne : reconnectez-vous puis réessayez.</p>
           {/await}
         {/if}
 
@@ -806,6 +824,8 @@
         onreport={onreport}
         {onpublish}
       />
+    {:catch}
+      <span class="sr-only">Module indisponible hors ligne.</span>
     {/await}
   {/if}
 </article>

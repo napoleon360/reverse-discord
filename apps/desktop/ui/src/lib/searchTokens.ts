@@ -26,6 +26,11 @@ export const TOKEN_HINTS: Readonly<Record<TokenKind, string>> = {
 
 export const TOKEN_ORDER: readonly TokenKind[] = ["de", "dans", "contient", "avant", "après"];
 
+export function distinctHint(label: string, hint: string): boolean {
+  const shown = hint.trim();
+  return shown !== "" && shown.toLocaleLowerCase("fr") !== label.trim().toLocaleLowerCase("fr");
+}
+
 export const HAS_CHOICES: readonly { value: string; label: string }[] = [
   { value: "link", label: "lien" },
   { value: "file", label: "fichier" },

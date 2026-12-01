@@ -1,7 +1,8 @@
 <script lang="ts">
   import { focusTrap } from "../lib/a11y";
   import type { InvitePreview } from "../lib/api";
-  import { avatarSource, initials } from "../lib/format";
+  import { avatarPicture, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { forgetInvitePreview, loadInvitePreview } from "../lib/inviteActions";
   import { counted } from "../lib/inviteOptions";
   import {
@@ -32,8 +33,8 @@
   const member = $derived(
     signedIn && preview !== null && $app.guilds.some((guild) => guild.id === preview.guild_id),
   );
-  const icon = $derived(avatarSource(preview?.guild_icon_url));
-  const banner = $derived(avatarSource(preview?.guild_banner_url));
+  const icon = $derived(avatarPicture(preview?.guild_icon_url, { motion: $motion, always: true }));
+  const banner = $derived(avatarPicture(preview?.guild_banner_url, { motion: $motion, always: true }));
 
   async function load(target: string): Promise<void> {
     view = { status: "loading" };

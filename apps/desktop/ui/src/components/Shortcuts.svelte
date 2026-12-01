@@ -150,6 +150,8 @@
   {#await import("./CommandPalette.svelte") then loaded}
     {@const CommandPalette = loaded.default}
     <CommandPalette onclose={() => (paletteOpen = false)} />
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
 {/if}
 
@@ -157,5 +159,7 @@
   {#await import("./ShortcutHelp.svelte") then loaded}
     {@const ShortcutHelp = loaded.default}
     <ShortcutHelp onclose={() => (helpOpen = false)} />
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
 {/if}

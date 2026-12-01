@@ -1,6 +1,7 @@
 <script lang="ts">
   import { foldText } from "../../lib/settingsCatalog";
-  import { accentColor, avatarSource, displayName, initials } from "../../lib/format";
+  import { accentColor, avatarPicture, displayName, initials } from "../../lib/format";
+  import { motion } from "../../lib/avatarMotion";
   import { roleColor } from "../../lib/permissions";
   import { app, isEveryoneRole, openProfile, rolesOf } from "../../lib/store";
 
@@ -22,6 +23,7 @@
   function open(event: MouseEvent, userId: string): void {
     openProfile(userId, event.clientX, event.clientY);
   }
+  let hoveredMember = $state<string | null>(null);
 </script>
 
 <div class="pane" data-testid="guild-panel-members">
@@ -38,8 +40,8 @@
   </div>
   <ul class="list">
     {#each filtered.slice(0, PAGE) as member (member.id)}
-      {@const picture = avatarSource(member.avatar_url)}
-      <li>
+      {@const picture = avatarPicture(member.avatar_url, { motion: $motion, hovering: hoveredMember === member.id })}
+      <li onpointerenter={() => (hoveredMember = member.id)} onpointerleave={() => (hoveredMember = null)}>
         <button type="button" class="ui-row member" data-testid="guild-member" onclick={(event) => open(event, member.id)}>
           <span class="avatar" style:background={picture === null ? accentColor(member.id) : undefined}>
             {#if picture}

@@ -109,6 +109,8 @@
   {#await loadReplay() then loaded}
     {@const ReplayPanel = loaded.default}
     <ReplayPanel {channelId} onclose={() => (view = "menu")} />
+  {:catch}
+    <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Replay indisponible hors ligne : reconnectez-vous puis réessayez.</p>
   {/await}
 {:else}
   <ul class="items" aria-label="Activités du salon">

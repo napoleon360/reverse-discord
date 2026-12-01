@@ -3,7 +3,8 @@
   import { ACCOUNTS_MAX, canAdd } from "../lib/accountVault";
   import type { SavedAccount } from "../lib/accountVault";
   import { addAccount, forget, savedAccounts, switchTo } from "../lib/accounts";
-  import { accentColor, avatarSource, initials } from "../lib/format";
+  import { accentColor, avatarPicture, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { app } from "../lib/store";
   import Icon from "./Icon.svelte";
 
@@ -74,7 +75,7 @@
 <svelte:window onkeydown={onKey} />
 
 {#snippet avatar(id: string, name: string, url: string | null)}
-  {@const picture = avatarSource(url)}
+  {@const picture = avatarPicture(url, { motion: $motion })}
   <span class="avatar" style:background={picture === null ? accentColor(id) : undefined} aria-hidden="true">
     {#if picture}
       <img src={picture} alt="" referrerpolicy="no-referrer" />

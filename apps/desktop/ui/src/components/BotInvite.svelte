@@ -5,7 +5,8 @@
   import type { InstallPreview } from "../lib/appTypes";
   import { parseInvitePath } from "../lib/botKit";
   import { installApplication, installPreview } from "../lib/botsApi";
-  import { avatarSource, initials } from "../lib/format";
+  import { avatarPicture, initials } from "../lib/format";
+  import { motion } from "../lib/avatarMotion";
   import { PERMISSION_FLAGS } from "../lib/permissions";
   import { selectGuild } from "../lib/store";
   import RcordSelect from "./RcordSelect.svelte";
@@ -34,7 +35,7 @@
     })),
   );
   const chosen = $derived(guildId === "" ? (choices.find((choice) => !choice.disabled)?.value ?? "") : guildId);
-  const icon = $derived(avatarSource(preview?.icon_url ?? null));
+  const icon = $derived(avatarPicture(preview?.icon_url ?? null, { motion: $motion, always: true }));
 
   function reason(error: unknown): string {
     if (error instanceof ApiError) {
