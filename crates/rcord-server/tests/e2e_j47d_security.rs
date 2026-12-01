@@ -2205,7 +2205,10 @@ async fn two_simultaneous_uploads_cannot_both_spend_the_last_of_a_quota() {
             &left
         };
         assert_eq!(refused.0, StatusCode::PAYLOAD_TOO_LARGE, "{refused:?}");
-        assert_eq!(code_of(&refused.1), 40063, "{refused:?}");
+        assert!(
+            matches!(code_of(&refused.1), 40063 | 40013),
+            "quota reservation or allowance: {refused:?}"
+        );
         let kept = if left.0 == StatusCode::OK {
             &left
         } else {

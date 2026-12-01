@@ -800,12 +800,12 @@ pub struct GifSurvey {
 
 fn output_stride(target_pixels: u64, frames: usize) -> Result<usize, MediaError> {
     let frames = u64::try_from(frames).unwrap_or(u64::MAX);
-    let produced = target_pixels.saturating_mul(frames);
-    let stride = produced.div_ceil(ANIMATION_OUTPUT_PIXELS).max(1);
-    if stride > ANIMATION_STRIDE_MAX {
-        return Err(MediaError::AnimationTooLarge);
-    }
-    Ok(usize::try_from(stride).unwrap_or(1))
+    (1..=ANIMATION_STRIDE_MAX)
+        .find(|stride| {
+            frames.div_ceil(*stride).saturating_mul(target_pixels) <= ANIMATION_OUTPUT_PIXELS
+        })
+        .map(|stride| usize::try_from(stride).unwrap_or(1))
+        .ok_or(MediaError::AnimationTooLarge)
 }
 
 pub fn survey_gif(source: &Path, fit: Fit) -> Result<GifSurvey, MediaError> {
@@ -1940,6 +1940,29 @@ mod tests {
         std::fs::write(&still, riff_webp(1_280, 720, 0)).expect("still");
         assert_eq!(webp_stride(&still, banner).expect("no animation"), 1);
         std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn the_chosen_stride_always_keeps_the_output_within_budget() {
+        for target in [960 * 540, 256 * 256, 128 * 128, 512 * 512] {
+            for frames in 1..=GIF_MAX_FRAMES {
+                let kept = |stride: usize| (frames.div_ceil(stride) as u64) * target;
+                match output_stride(target, frames) {
+                    Ok(stride) => {
+                        assert!(kept(stride) <= ANIMATION_OUTPUT_PIXELS, "{target} {frames}");
+                        assert!(
+                            stride == 1 || kept(stride - 1) > ANIMATION_OUTPUT_PIXELS,
+                            "the smallest stride wins: {target} {frames}"
+                        );
+                    }
+                    Err(_) => assert!(
+                        kept(ANIMATION_STRIDE_MAX as usize) > ANIMATION_OUTPUT_PIXELS,
+                        "refused only beyond the last stride: {target} {frames}"
+                    ),
+                }
+            }
+        }
+        assert_eq!(output_stride(960 * 540, 231).expect("231 frames"), 3);
     }
 
     #[test]
