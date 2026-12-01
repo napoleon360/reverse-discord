@@ -809,6 +809,7 @@ impl Harness {
             stream: flags.stream,
             video: flags.video,
             whisper_targets: flags.whisper_targets.clone(),
+            silenced: flags.silenced,
         };
         self.members[index].flags = flags;
         self.execute(command)
@@ -843,6 +844,7 @@ impl Harness {
             stream: flags.stream,
             video: flags.video,
             whisper_targets: flags.whisper_targets,
+            silenced: flags.silenced,
         });
         if let SfuReply::Answer { session, sdp } = &reply {
             if self.members[index].client.accept(sdp) {

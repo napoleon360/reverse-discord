@@ -13,7 +13,16 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from .constants import API_PREFIX, ErrorCodes, RateLimits, normalize_base_url
+from .constants import (
+    API_PREFIX,
+    ErrorCodes,
+    RateLimits,
+    has_dot_segment,
+    normalize_base_url,
+    redact_path,
+    require_secure_transport,
+    webhook_secret_of,
+)
 from .errors import RcordApiError, RcordNetworkError
 
 RETRY_FLOOR = 0.5
@@ -92,10 +101,26 @@ class SlidingWindow:
         return len(self._stamps)
 
 
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        return None
+
+
+_OPENER = urllib.request.build_opener(_RefuseRedirects)
+
+
 def _urllib_transport(method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float) -> tuple[int, dict[str, str], str]:
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _OPENER.open(request, timeout=timeout) as response:
             status: int = response.status
             received = {key.lower(): value for key, value in response.headers.items()}
             return status, received, response.read().decode("utf-8")
@@ -135,8 +160,10 @@ class RestClient:
         rate_limit: RateLimit | bool = True,
         max_retry_wait: float = 60.0,
         on_rate_limit: Callable[[RateLimitEvent], None] | None = None,
+        allow_insecure: bool = False,
     ) -> None:
         self.base_url = normalize_base_url(base_url)
+        require_secure_transport(self.base_url, allow_insecure)
         self.api_base = f"{self.base_url}{API_PREFIX}"
         self._token = token.strip()
         self._max_retries = max_retries
@@ -161,6 +188,8 @@ class RestClient:
         return 0 if self._window is None else self._window.used
 
     def url(self, path: str, query: Mapping[str, QueryValue] | None = None) -> str:
+        if has_dot_segment(path):
+            raise ValueError(f"{redact_path(path)} holds a '.' or '..' segment and would reach another route")
         target = f"{self.api_base}{path if path.startswith('/') else '/' + path}"
         kept: dict[str, str] = {}
         for key, value in (query or {}).items():
@@ -212,6 +241,8 @@ class RestClient:
             headers["Content-Type"] = "application/json"
             data = json.dumps(body).encode("utf-8")
         target = self.url(path, query)
+        shown = redact_path(path)
+        secret = webhook_secret_of(path)
         allowed = self._max_retries if retries is None else retries
         idempotent = method in IDEMPOTENT
         attempt = 0
@@ -224,7 +255,7 @@ class RestClient:
                     await asyncio.sleep(retry_delay(attempt, None, None))
                     attempt += 1
                     continue
-                raise RcordNetworkError(method, path, _timed_out(error), error) from error
+                raise RcordNetworkError(method, shown, _timed_out(error), error, secret) from error
             parsed: Any = text
             if text and "json" in response_headers.get("content-type", ""):
                 try:
@@ -240,20 +271,22 @@ class RestClient:
                 if global_pause:
                     self._block(wait)
                 if self._on_rate_limit is not None:
-                    self._on_rate_limit(RateLimitEvent(method, path, wait, global_pause, code))
+                    self._on_rate_limit(RateLimitEvent(method, shown, wait, global_pause, code))
                 if attempt < allowed and wait <= self._max_retry_wait:
                     if not global_pause:
                         await asyncio.sleep(wait)
                     attempt += 1
                     continue
-                raise RcordApiError(429, code, message or "rate limited", wait, method=method, path=path, body=parsed)
+                raise RcordApiError(429, code, message or "rate limited", wait, method=method, path=shown, body=parsed)
             if status in TRANSIENT and idempotent and attempt < allowed:
                 await asyncio.sleep(retry_delay(attempt, parsed, response_headers.get("retry-after")))
                 attempt += 1
                 continue
+            if 300 <= status < 400:
+                raise RcordApiError(status, None, "the server answered with a redirect, which is never followed with a bot token", None, method=method, path=shown, body=parsed)
             if status >= 400:
                 code, message = _detail(parsed)
-                raise RcordApiError(status, code, message or f"HTTP {status}", None, method=method, path=path, body=parsed)
+                raise RcordApiError(status, code, message or f"HTTP {status}", None, method=method, path=shown, body=parsed)
             return parsed
 
     async def get(self, path: str, *, query: Mapping[str, QueryValue] | None = None, auth: bool = True) -> Any:

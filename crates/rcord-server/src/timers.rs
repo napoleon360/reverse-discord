@@ -172,6 +172,11 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
                 if closed > 0 {
                     debug!(closed, "idle whiteboards settled");
                 }
+                match rcord_db::repos::moderation::prune_expired_sanctions(&state.db.pool, now_secs()).await {
+                    Ok(0) => {}
+                    Ok(removed) => debug!(removed, "lifted guild sanctions removed"),
+                    Err(error) => warn!(%error, "lifted guild sanctions could not be removed"),
+                }
             }
             _ = remind.tick() => {
                 match expire_mutes(&state, now_secs()).await {

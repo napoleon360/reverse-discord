@@ -65,6 +65,7 @@ pub async fn create(
 ) -> AppResult<Json<Invite>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_member(&state, guild_id, user.id).await?;
+    super::moderation::require_participation(&state, guild_id, user.id).await?;
     let options = invite_options(&body)?;
     state.throttle(&format!("invite:{}", user.id), CREATE_LIMIT, CREATE_WINDOW)?;
     let code = generate_token()[..CODE_CHARS].to_string();
@@ -113,10 +114,8 @@ pub async fn revoke(
         .await?
         .ok_or(AppError::NotFound)?;
     if invite.inviter_id != user.id {
-        let granted = guilds::member_permissions(&state.db.pool, guild_id, user.id).await?;
-        if !granted.grants(Permissions::MANAGE_GUILD) {
-            return Err(AppError::Forbidden);
-        }
+        super::guilds::require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD)
+            .await?;
     }
     if !invites::delete(&state.db.pool, guild_id, &code).await? {
         return Err(AppError::NotFound);
@@ -204,6 +203,7 @@ pub async fn join(
     if joined {
         let member = known_user(&state, user.id).await?;
         announce_arrival(&state, guild.id, member);
+        super::moderation::announce_kept_sanctions(&state, guild.id, user.id).await;
         super::automation_engine::member_joined(&state, guild.id, user.id);
     }
     Ok(Json(InviteAcceptance {

@@ -57,6 +57,13 @@ for name in RCORD_TOTP_SECRET RCORD_METRICS_TOKEN RCORD_PROXY_SECRET RCORD_OAUTH
   fill_secret "$name"
 done
 
+if [[ -z "$(setting RCORD_ADMIN_ALLOWLIST)" ]]; then
+  echo "warning: RCORD_ADMIN_ALLOWLIST is empty in $ENV_FILE; once your account is promoted with rcord-cli admin promote, put its numeric ID there and restart rcord-server" >&2
+fi
+if [[ "$(setting RCORD_REGISTRATION_MODE)" != "invite_only" && "$(setting RCORD_REGISTRATION_MODE)" != "closed" ]]; then
+  echo "warning: RCORD_REGISTRATION_MODE is not invite_only in $ENV_FILE, so anyone reaching the instance can create an account" >&2
+fi
+
 mode="$(setting RCORD_TLS_MODE)"
 mode="${mode:-acme}"
 if [[ "$mode" != "acme" && "$mode" != "tailscale" ]]; then

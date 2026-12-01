@@ -16,7 +16,6 @@ use axum::response::Response;
 use axum::routing::{delete, get};
 use axum::{Json, Router};
 use rcord_db::repos::emojis::{self, InsertOutcome};
-use rcord_db::repos::guilds;
 use rcord_proto::emoji::{
     find_tokens, is_emoji_name, CustomEmoji, EmojiId, EmojiToken, GuildEmojisUpdateEvent,
     EMOJI_MAX_BYTES, EMOJI_MAX_EDGE, EMOJI_NAME_MAX_CHARS, EMOJI_NAME_MIN_CHARS, GUILD_EMOJIS_MAX,
@@ -321,10 +320,7 @@ pub async fn remove(
         .filter(|emoji| emoji.guild_id == guild_id)
         .ok_or(AppError::NotFound)?;
     if emoji.creator_id != user.id {
-        let granted = guilds::member_permissions(&state.db.pool, guild_id, user.id).await?;
-        if !granted.grants(Permissions::MANAGE_GUILD) {
-            return Err(AppError::Forbidden);
-        }
+        require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
     }
     throttle_changes(&state, user.id)?;
     let removed = emojis::delete(&state.db.pool, guild_id, emoji_id)

@@ -150,6 +150,38 @@ pub async fn insert_pending(pool: &SqlitePool, attachment: &StoredAttachment) ->
     Ok(())
 }
 
+pub async fn insert_pending_within(
+    pool: &SqlitePool,
+    attachment: &StoredAttachment,
+    max_pending: i64,
+) -> sqlx::Result<bool> {
+    let uploader = attachment.uploader_id.map(|id| id.as_u64() as i64);
+    let inserted = sqlx::query(
+        "INSERT INTO attachments
+             (id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path, duration_ms, waveform, spoiler)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+         WHERE (SELECT COUNT(*) FROM attachments
+                WHERE uploader_id = ? AND message_id IS NULL AND dm_message_id IS NULL) < ?",
+    )
+    .bind(attachment.id.as_u64() as i64)
+    .bind(uploader)
+    .bind(&attachment.filename)
+    .bind(&attachment.stored_name)
+    .bind(&attachment.content_type)
+    .bind(attachment.size_bytes)
+    .bind(attachment.width.map(i64::from))
+    .bind(attachment.height.map(i64::from))
+    .bind(&attachment.thumb_path)
+    .bind(attachment.duration_ms.map(i64::from))
+    .bind(&attachment.waveform)
+    .bind(i32::from(attachment.spoiler))
+    .bind(uploader)
+    .bind(max_pending)
+    .execute(pool)
+    .await?;
+    Ok(inserted.rows_affected() == 1)
+}
+
 pub async fn set_pending_spoiler(
     pool: &SqlitePool,
     id: AttachmentId,

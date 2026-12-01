@@ -50,6 +50,16 @@ pub async fn fail(
     now: i64,
     memory_secs: i64,
 ) -> sqlx::Result<Lockout> {
+    let reserved = reserve(pool, key, now, memory_secs).await?;
+    settle(pool, key, reserved, now).await
+}
+
+pub async fn reserve(
+    pool: &SqlitePool,
+    key: &str,
+    now: i64,
+    memory_secs: i64,
+) -> sqlx::Result<Lockout> {
     let (failures, locked_until) = sqlx::query_as::<_, (i64, i64)>(
         "INSERT INTO login_lockouts (key, failures, locked_until, updated_at)
          VALUES (?1, 1, 0, ?2)
@@ -64,9 +74,20 @@ pub async fn fail(
     .bind(memory_secs)
     .fetch_one(pool)
     .await?;
-    let failures = u32::try_from(failures).unwrap_or(u32::MAX);
-    let locked_until = match lockout_secs(failures) {
-        0 => locked_until,
+    Ok(Lockout {
+        failures: u32::try_from(failures).unwrap_or(u32::MAX),
+        locked_until,
+    })
+}
+
+pub async fn settle(
+    pool: &SqlitePool,
+    key: &str,
+    reserved: Lockout,
+    now: i64,
+) -> sqlx::Result<Lockout> {
+    let locked_until = match lockout_secs(reserved.failures) {
+        0 => reserved.locked_until,
         secs => {
             let until = now.saturating_add(secs);
             sqlx::query(
@@ -76,13 +97,40 @@ pub async fn fail(
             .bind(bounded(key))
             .execute(pool)
             .await?;
-            until
+            until.max(reserved.locked_until)
         }
     };
     Ok(Lockout {
-        failures,
+        failures: reserved.failures,
         locked_until,
     })
+}
+
+pub async fn claim(pool: &SqlitePool, key: &str, now: i64, hold_until: i64) -> sqlx::Result<bool> {
+    let claimed = sqlx::query(
+        "UPDATE login_lockouts SET locked_until = ?1
+         WHERE key = ?2 AND locked_until > 0 AND locked_until <= ?3",
+    )
+    .bind(hold_until)
+    .bind(bounded(key))
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(claimed.rows_affected() == 1)
+}
+
+pub async fn release(pool: &SqlitePool, key: &str, unhold_at: Option<i64>) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE login_lockouts
+         SET failures = MAX(failures - 1, 0),
+             locked_until = CASE WHEN ?2 IS NULL THEN locked_until ELSE MIN(locked_until, ?2) END
+         WHERE key = ?1",
+    )
+    .bind(bounded(key))
+    .bind(unhold_at)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 pub async fn clear(pool: &SqlitePool, key: &str) -> sqlx::Result<()> {

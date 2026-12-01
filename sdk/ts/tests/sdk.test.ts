@@ -17,6 +17,8 @@ import {
   OPUS_SILENCE,
   OggOpusDemuxer,
   RcordApi,
+  RcordApiError,
+  RcordBot,
   RcordNetworkError,
   RestClient,
   SelectMenuBuilder,
@@ -171,7 +173,7 @@ test("the REST gate paces requests, pauses every request after a 429 and retries
   assert.equal(window.delayFor(1_001), 0);
   const stamps: number[] = [];
   const paced = new RestClient({
-    baseUrl: "http://h:1",
+    baseUrl: "http://127.0.0.1:1",
     token: "t",
     rateLimit: { requests: 3, windowMs: 200 },
     fetch: async () => {
@@ -185,11 +187,11 @@ test("the REST gate paces requests, pauses every request after a 429 and retries
   assert.ok(waited >= 195, `the fourth request waited ${waited} ms`);
   const reservedStamps: Array<[string, number]> = [];
   const reserving = new RestClient({
-    baseUrl: "http://h:1",
+    baseUrl: "http://127.0.0.1:1",
     token: "t",
     rateLimit: { requests: 5, windowMs: 300 },
     fetch: async (url) => {
-      reservedStamps.push([url.replace("http://h:1/api/v1", ""), performance.now()]);
+      reservedStamps.push([url.replace("http://127.0.0.1:1/api/v1", ""), performance.now()]);
       return json({});
     },
   });
@@ -202,12 +204,12 @@ test("the REST gate paces requests, pauses every request after a 429 and retries
   const order: string[] = [];
   let first = true;
   const limited = new RestClient({
-    baseUrl: "http://h:1",
+    baseUrl: "http://127.0.0.1:1",
     token: "t",
     rateLimit: false,
     onRateLimit: (event) => events.push(event),
     fetch: async (url) => {
-      order.push(url.replace("http://h:1/api/v1", ""));
+      order.push(url.replace("http://127.0.0.1:1/api/v1", ""));
       if (first) {
         first = false;
         return json({ code: 40029, message: "rate limited" }, 429, { "retry-after": "1" });
@@ -224,7 +226,7 @@ test("the REST gate paces requests, pauses every request after a 429 and retries
   assert.equal(order.filter((entry) => entry === "/b").length, 1);
   let failures = 0;
   const flaky = new RestClient({
-    baseUrl: "http://h:1",
+    baseUrl: "http://127.0.0.1:1",
     token: "t",
     rateLimit: false,
     fetch: async () => {
@@ -237,9 +239,9 @@ test("the REST gate paces requests, pauses every request after a 429 and retries
   });
   await flaky.get("/x");
   assert.equal(failures, 2);
-  const broken = new RestClient({ baseUrl: "http://h:1", token: "t", rateLimit: false, fetch: async () => Promise.reject(new TypeError("down")) });
+  const broken = new RestClient({ baseUrl: "http://127.0.0.1:1", token: "t", rateLimit: false, fetch: async () => Promise.reject(new TypeError("down")) });
   await assert.rejects(broken.post("/x", {}), (error: unknown) => error instanceof RcordNetworkError && !error.timedOut);
-  const slow = new RestClient({ baseUrl: "http://h:1", token: "t", rateLimit: false, maxRetryWaitMs: 1_000, fetch: async () => json({ code: 40031, message: "slowmode", retry_after: 30 }, 429) });
+  const slow = new RestClient({ baseUrl: "http://127.0.0.1:1", token: "t", rateLimit: false, maxRetryWaitMs: 1_000, fetch: async () => json({ code: 40031, message: "slowmode", retry_after: 30 }, 429) });
   await assert.rejects(slow.post("/channels/1/messages", {}), (error: unknown) => error instanceof Error && "retryAfterMs" in error && error.retryAfterMs === 30_000);
   assert.equal(slow.blockedForMs, 0);
 });
@@ -261,11 +263,11 @@ test("the cache follows gateway events, stays bounded and falls back to REST", a
   };
   const api = new RcordApi(
     new RestClient({
-      baseUrl: "http://h:1",
+      baseUrl: "http://127.0.0.1:1",
       token: "t",
       rateLimit: false,
       fetch: async (url) => {
-        const path = url.replace("http://h:1/api/v1", "");
+        const path = url.replace("http://127.0.0.1:1/api/v1", "");
         fetched.push(path);
         return json(bodies[path] ?? {});
       },
@@ -317,7 +319,7 @@ test("the cache follows gateway events, stays bounded and falls back to REST", a
 test("the router dispatches commands, subcommands, prefixes, modals and cooldowns", async () => {
   const answers: unknown[] = [];
   const rest = new RestClient({
-    baseUrl: "http://h:1",
+    baseUrl: "http://127.0.0.1:1",
     token: "t",
     rateLimit: false,
     fetch: async (_url, init) => {
@@ -535,3 +537,81 @@ test("ffmpeg turns generated PCM and any audio file into 20 ms Opus packets", { 
   }
   assert.ok(fromFile >= 100, `${fromFile} packets from the file`);
 });
+
+test("a bot token never travels in cleartext to a remote host nor follows a redirect", async () => {
+  assert.throws(() => new RestClient({ baseUrl: "http://chat.example.org", token: "t" }), TypeError);
+  assert.throws(() => new RestClient({ baseUrl: "http://192.168.1.20:8080", token: "t" }), /not loopback/);
+  assert.throws(() => new RcordBot({ token: "t", baseUrl: "http://chat.example.org", logger: silent }), TypeError);
+  assert.throws(
+    () => new RcordBot({ token: "t", baseUrl: "https://chat.example.org", gatewayUrl: "ws://chat.example.org/gateway", logger: silent }),
+    TypeError,
+  );
+  for (const local of ["http://127.0.0.1:8080", "http://127.8.9.10", "http://localhost:8080", "http://rcord.localhost", "http://[::1]:8080"]) {
+    assert.doesNotThrow(() => new RestClient({ baseUrl: local, token: "t" }), local);
+  }
+  assert.doesNotThrow(() => new RestClient({ baseUrl: "http://192.168.1.20:8080", token: "t", allowInsecure: true }));
+  const seen: RequestInit[] = [];
+  const rest = new RestClient({
+    baseUrl: "https://chat.example.org",
+    token: "secret",
+    rateLimit: false,
+    fetch: async (_url, init) => {
+      seen.push(init ?? {});
+      return json({ ok: true });
+    },
+  });
+  await rest.get("/x");
+  assert.equal(seen[0]?.redirect, "error");
+});
+
+test("webhook tokens are masked in errors and dot segments never reach another route", async () => {
+  const secret = "w3bh00k-s3cr3t-t0k3n";
+  const broken = new RestClient({
+    baseUrl: "https://chat.example.org",
+    token: "t",
+    rateLimit: false,
+    maxRetries: 0,
+    fetch: async (url) => Promise.reject(new TypeError(`could not reach ${url}`)),
+  });
+  const api = new RcordApi(broken);
+  await assert.rejects(api.executeWebhook("42", secret, { content: "hi" }), (error: unknown) => {
+    assert.ok(error instanceof RcordNetworkError);
+    assert.ok(!error.message.includes(secret), error.message);
+    assert.ok(!error.path.includes(secret), error.path);
+    assert.match(error.path, /\/webhooks\/42\/\*\*\*/);
+    return true;
+  });
+  const refused = new RestClient({
+    baseUrl: "https://chat.example.org",
+    token: "t",
+    rateLimit: false,
+    fetch: async () => json({ code: 10015, message: "unknown webhook" }, 404),
+  });
+  await assert.rejects(new RcordApi(refused).executeWebhook("42", secret, { content: "hi" }), (error: unknown) => {
+    assert.ok(error instanceof RcordApiError);
+    assert.ok(!String(error.path).includes(secret));
+    return true;
+  });
+  const calls: string[] = [];
+  const recorder = new RcordApi(
+    new RestClient({
+      baseUrl: "https://chat.example.org",
+      token: "t",
+      rateLimit: false,
+      fetch: async (url) => {
+        calls.push(String(url));
+        return json({});
+      },
+    }),
+  );
+  await assert.rejects(recorder.removeRole("1", "..", "2"), TypeError);
+  await assert.rejects(recorder.removeRole("1", "2", "."), TypeError);
+  await assert.rejects(recorder.removeRole("1", "../roles", "2"), TypeError);
+  await assert.rejects(recorder.revokeInvite("1", ".."), TypeError);
+  assert.throws(() => recorder.rest.url("/guilds/1/members/%2e%2e/roles/2"), TypeError);
+  assert.throws(() => recorder.rest.url("/guilds/1/members/./roles/2"), TypeError);
+  assert.deepEqual(calls, []);
+  await recorder.removeRole("1", "2", "3");
+  assert.deepEqual(calls, ["https://chat.example.org/api/v1/guilds/1/members/2/roles/3"]);
+});
+

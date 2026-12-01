@@ -23,7 +23,8 @@ pub const DOMAIN_INVALID: &str = "give a public domain name such as example.org"
 pub const DOMAIN_UNVERIFIED_CODE: i32 = 40093;
 pub const DOMAIN_UNVERIFIED: &str = "the verification record was not found on this domain";
 pub const DOMAIN_REFUSED_CODE: i32 = 40094;
-pub const DOMAIN_REFUSED: &str = "this domain does not point to a public address";
+pub const DOMAIN_REFUSED: &str =
+    "this domain could not be reached at a public address to read the verification record";
 pub const CONNECTION_REVOKED_CODE: i32 = 40095;
 pub const CONNECTION_REVOKED: &str = "the provider refused the stored authorization";
 pub const DOMAIN_CHALLENGE_MISSING_CODE: i32 = 40096;

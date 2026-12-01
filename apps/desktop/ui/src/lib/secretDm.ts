@@ -60,7 +60,10 @@ function selfId(): Id | null {
 
 async function serverKey(path: string): Promise<ServerKey | null> {
   try {
-    const key = await request<ServerKey>("GET", path);
+    const key = await request<ServerKey | null>("GET", path);
+    if (key === null) {
+      return null;
+    }
     const jwk = publicJwkOf(key.public_key_jwk);
     return jwk === null ? null : { ...key, public_key_jwk: jwk };
   } catch (failure) {

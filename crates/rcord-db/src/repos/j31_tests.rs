@@ -112,10 +112,10 @@ async fn migration_0030_marks_existing_accounts_as_humans_and_adds_the_bot_table
     let directory = scratch("migration");
     let db = migrated_from_0029(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 43);
+    assert_eq!(crate::pool::latest_migration(), 44);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        43
+        44
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -128,7 +128,7 @@ async fn migration_0030_marks_existing_accounts_as_humans_and_adds_the_bot_table
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0029-to-0043-")),
+            .any(|name| name.starts_with("pre-migration-0029-to-0044-")),
         "{copies:?}"
     );
     assert_eq!(
@@ -166,9 +166,21 @@ async fn bot_accounts_authenticate_by_hash_and_never_by_password() {
     let db = Db::connect("sqlite::memory:").await.expect("database");
     let pool = &db.pool;
     sqlx::raw_sql(HISTORY).execute(pool).await.expect("history");
-    applications::create(pool, &draft("hash-one"))
+    assert!(applications::create(pool, &draft("hash-one"), 10)
         .await
-        .expect("application");
+        .expect("application"));
+    assert_eq!(
+        applications::count_for_owner(pool, ALICE)
+            .await
+            .expect("count"),
+        1
+    );
+    assert!(
+        !applications::create(pool, &draft("hash-two"), 1)
+            .await
+            .expect("cap checked inside the transaction"),
+        "the owner cap is counted in the same transaction as the insert"
+    );
     assert_eq!(
         applications::count_for_owner(pool, ALICE)
             .await
@@ -262,7 +274,7 @@ async fn commands_are_replaced_per_scope_and_capped_across_scopes() {
     let db = Db::connect("sqlite::memory:").await.expect("database");
     let pool = &db.pool;
     sqlx::raw_sql(HISTORY).execute(pool).await.expect("history");
-    applications::create(pool, &draft("hash"))
+    applications::create(pool, &draft("hash"), 10)
         .await
         .expect("application");
     let spec = |name: &str| CommandSpec {
@@ -378,7 +390,7 @@ async fn webhooks_post_as_their_own_tombstoned_identity_with_app_data() {
     let pool = &db.pool;
     sqlx::raw_sql(HISTORY).execute(pool).await.expect("history");
     let id = UserId::from_u64(77);
-    webhooks::create(
+    assert!(webhooks::create(
         pool,
         &NewWebhook {
             id,
@@ -391,9 +403,31 @@ async fn webhooks_post_as_their_own_tombstoned_identity_with_app_data() {
             created_by: ALICE,
             created_at: 5,
         },
+        1,
     )
     .await
-    .expect("webhook");
+    .expect("webhook"));
+    assert_eq!(
+        webhooks::count_for_guild(pool, GUILD).await.expect("count"),
+        1
+    );
+    assert!(!webhooks::create(
+        pool,
+        &NewWebhook {
+            id: UserId::from_u64(78),
+            guild_id: GUILD,
+            channel_id: CHANNEL,
+            name: "CI bis",
+            username: "webhook~78",
+            avatar_hash: None,
+            token_hash: "token-hash-bis",
+            created_by: ALICE,
+            created_at: 6,
+        },
+        1,
+    )
+    .await
+    .expect("refused at the cap inside the transaction"));
     assert_eq!(
         webhooks::count_for_guild(pool, GUILD).await.expect("count"),
         1

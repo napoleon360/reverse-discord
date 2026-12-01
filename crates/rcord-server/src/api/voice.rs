@@ -53,6 +53,7 @@ pub async fn join(
     })?;
     let mut capacity: Option<usize> = None;
     let mut stage_moderator: Option<bool> = None;
+    let mut speak_denied = false;
     let mut spawned: Option<Channel> = None;
     let seat = match target {
         VoiceTarget::Guild {
@@ -86,6 +87,7 @@ pub async fn join(
             if channel.user_limit > 0 && !granted.grants(Permissions::MOVE_MEMBERS) {
                 capacity = usize::try_from(channel.user_limit).ok();
             }
+            speak_denied = voice_state::speech_denied(channel.kind, granted);
             None
         }
         VoiceTarget::Dm(dm_id) => Some(dms::call_seat(&state, dm_id, user.id).await?),
@@ -148,6 +150,8 @@ pub async fn join(
         moderation,
         stage_role,
         bot: false,
+        speak_denied,
+        session: Some(user.session_id),
     };
     let Some(joined) = state
         .voice
@@ -238,7 +242,7 @@ async fn require_priority(
     let Some(guild_id) = current.guild_id else {
         return Err(AppError::BadRequest(PRIORITY_SPEAKER_REFUSED.into()));
     };
-    if current.server_mute {
+    if current.server_mute || current.speak_denied {
         return Err(AppError::BadRequest(PRIORITY_SPEAKER_REFUSED.into()));
     }
     let granted = roles::channel_permissions(&state.db.pool, guild_id, current.channel_id, user_id)
@@ -516,6 +520,7 @@ pub async fn sfu_offer(
             stream: current.self_stream,
             video: current.self_video,
             whisper_targets: state.voice.whisper_of(user.id).to_vec(),
+            silenced: current.server_mute,
         },
         (None, Some(session)) => SfuCommand::Subscribe {
             user_id: user.id,
@@ -648,6 +653,7 @@ fn described(
             stage_role: None,
             request_to_speak_at: None,
             bot: false,
+            suppress: false,
         },
     }
 }
@@ -664,6 +670,7 @@ pub async fn moderate(
         return Err(AppError::Forbidden);
     }
     require_member(&state, guild_id, actor.id).await?;
+    super::moderation::require_participation(&state, guild_id, actor.id).await?;
     let guild = guilds::get(&state.db.pool, guild_id)
         .await?
         .ok_or(AppError::NotFound)?;
@@ -778,6 +785,7 @@ pub async fn moderate(
                 voice_state::drop_sfu_session(&state, target, before.channel_id);
                 voice_state::announce_state(&state, target, &after);
                 voice_state::greet_whispers(&state, target);
+                voice_state::refresh_suppression(&state, target).await;
             } else if !announced {
                 voice_state::announce_state(&state, target, &after);
                 voice_state::sync_sfu(&state, target, &after);

@@ -943,7 +943,7 @@ pub async fn render_thumbnail(
         .map_err(|_| Refusal::Storage)?
         .map_err(|error| match error {
             MediaError::Io(_) => Refusal::Storage,
-            MediaError::TooLarge => Refusal::TooLarge,
+            MediaError::TooLarge | MediaError::AnimationTooLarge => Refusal::TooLarge,
             MediaError::Unreadable => Refusal::Content,
         })?;
         let name = match rendered.still {

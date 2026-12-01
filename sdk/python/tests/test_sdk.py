@@ -90,7 +90,7 @@ class BuildersTest(unittest.TestCase):
         self.assertFalse(is_cleartext_remote("https://pi.local"))
         self.assertEqual(snowflake_time(str((5000 << 22) | 7)), 1_767_225_605_000)
         self.assertEqual(Intents.GUILDS | Intents.GUILD_MESSAGES, 513)
-        self.assertEqual(RestClient("http://h:1", "t").url("/guilds", {"guild_id": "9", "skip": None}), "http://h:1/api/v1/guilds?guild_id=9")
+        self.assertEqual(RestClient("http://127.0.0.1:1", "t").url("/guilds", {"guild_id": "9", "skip": None}), "http://127.0.0.1:1/api/v1/guilds?guild_id=9")
 
     def test_reconnection_waits_grow_and_fatal_codes_stop(self) -> None:
         self.assertEqual(backoff_delay(0, rng=lambda: 0.0), 0.5)
@@ -266,7 +266,7 @@ class RestTest(unittest.IsolatedAsyncioTestCase):
             calls.append((method, url, dict(headers)))
             return answers.pop(0)
 
-        rest = RestClient("http://pi.local", "secret", transport=transport)
+        rest = RestClient("http://127.0.0.1:2", "secret", transport=transport)
         listed: Any = await rest.put("/applications/5/commands", [{"name": "ping", "description": "Pong"}])
         self.assertEqual(listed[0]["name"], "ping")
         self.assertEqual(len(calls), 2)
@@ -314,10 +314,10 @@ class J45Test(unittest.IsolatedAsyncioTestCase):
         calls: list[tuple[str, str, Any, dict[str, str]]] = []
 
         def transport(method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float) -> tuple[int, dict[str, str], str]:
-            calls.append((method, url.replace("http://pi.local/api/v1", ""), None if data is None else json.loads(data), dict(headers)))
+            calls.append((method, url.replace("http://127.0.0.1:2/api/v1", ""), None if data is None else json.loads(data), dict(headers)))
             return (200, {"content-type": "application/json"}, json.dumps({"id": "9"}))
 
-        rest = RestClient("http://pi.local", "secret", transport=transport)
+        rest = RestClient("http://127.0.0.1:2", "secret", transport=transport)
         user: User = {"id": "5", "username": "bob"}
         command = Interaction(
             {

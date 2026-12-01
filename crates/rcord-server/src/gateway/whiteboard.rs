@@ -272,6 +272,33 @@ impl WhiteboardHub {
         self.retain_viewers(|viewer| viewer != user_id, None)
     }
 
+    pub fn evict(&self, channel_id: ChannelId, user_id: UserId) -> Departures {
+        match self.leave(channel_id, user_id) {
+            Some(remaining) if !remaining.is_empty() => vec![(channel_id, remaining)],
+            _ => Departures::new(),
+        }
+    }
+
+    pub fn evict_guild_member(&self, guild_id: GuildId, user_id: UserId) -> Vec<ChannelId> {
+        let mut boards = self.boards();
+        let mut left = Vec::new();
+        boards.retain(|channel_id, board| {
+            if board.guild_id == Some(guild_id) && board.viewers.remove(&user_id).is_some() {
+                left.push(*channel_id);
+            }
+            !board.viewers.is_empty()
+        });
+        left
+    }
+
+    pub fn guild_boards(&self, guild_id: GuildId) -> Vec<(ChannelId, Vec<UserId>)> {
+        self.boards()
+            .iter()
+            .filter(|(_, board)| board.guild_id == Some(guild_id))
+            .map(|(channel_id, board)| (*channel_id, board.viewers.keys().copied().collect()))
+            .collect()
+    }
+
     pub fn sweep(&self, connected: impl Fn(UserId) -> bool, idle: Duration) -> Departures {
         self.retain_viewers(connected, Some(idle))
     }
@@ -432,6 +459,42 @@ pub fn sweep(state: &AppState) -> usize {
 pub fn forget(state: &AppState, user_id: UserId) {
     let departures = state.whiteboards.forget(user_id);
     announce_departures(state, &departures);
+}
+
+pub fn evict(state: &AppState, channel_id: ChannelId, user_id: UserId) {
+    let departures = state.whiteboards.evict(channel_id, user_id);
+    announce_departures(state, &departures);
+    announce_presence(state, channel_id, &[user_id]);
+}
+
+pub fn evict_guild_member(state: &AppState, guild_id: GuildId, user_id: UserId) {
+    for channel_id in state.whiteboards.evict_guild_member(guild_id, user_id) {
+        let mut recipients = state.whiteboards.viewers(channel_id);
+        recipients.push(user_id);
+        announce_presence(state, channel_id, &recipients);
+    }
+}
+
+pub async fn reconcile(state: &AppState, guild_id: GuildId) {
+    for (channel_id, viewers) in state.whiteboards.guild_boards(guild_id) {
+        for viewer in viewers {
+            let sees = rcord_db::repos::roles::channel_permissions(
+                &state.db.pool,
+                guild_id,
+                channel_id,
+                viewer,
+            )
+            .await
+            .map(|granted| {
+                granted
+                    .is_some_and(|granted| granted.contains(rcord_proto::Permissions::VIEW_CHANNEL))
+            })
+            .unwrap_or(true);
+            if !sees {
+                evict(state, channel_id, viewer);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

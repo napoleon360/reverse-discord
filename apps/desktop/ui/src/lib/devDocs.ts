@@ -408,6 +408,7 @@ export const SDK_FEATURES: readonly DocRow[] = [
   { name: "Débit REST", detail: "20 requêtes par 10 secondes et par robot, tenues d'avance par une fenêtre glissante ; un 429 met toutes les requêtes en pause le temps annoncé (retry_after ou Retry-After), puis réessaie. Une réponse d'interaction passe en priorité." },
   { name: "Erreurs", detail: "RcordApiError (statut, code rcord, retryAfter), RcordNetworkError (coupure ou délai dépassé, 15 s par défaut) ; lectures, PUT, PATCH et DELETE réessayés sur 502, 503, 504 et coupure, jamais un POST." },
   { name: "Gateway", detail: "Battement au rythme de Hello, connexion zombie détectée, Resume après coupure, attente exponentielle de 0,5 à 60 s avec gigue, retry_after de 4013 respecté, arrêt net sur 4014 ou jeton refusé ; latence du battement exposée." },
+  { name: "Transport", detail: "Le jeton ne part qu'en https:// et wss://, ou vers la boucle locale (localhost, 127.0.0.0/8, [::1]) ; une adresse http:// vers une autre machine est refusée à la construction du client, sauf allowInsecure / allow_insecure explicite. Aucune redirection suivie, jeton de webhook masqué dans les erreurs, identifiants et segments . ou .. refusés avant l'envoi." },
   { name: "Cache", detail: "Guildes, salons, rôles et membres en LRU bornés, tenus par les événements du gateway, vidés à chaque READY, relus en REST s'ils manquent ; désactivable (cache: false)." },
   { name: "Cogs et routeur", detail: "Commandes slash et sous-commandes, autocomplétion, boutons et menus par préfixe de custom_id (le plus long gagne), modales, événements, délais par membre et message d'erreur éphémère automatique." },
   { name: "Voix", detail: "Paquets Opus de 20 ms cadencés à 50 par seconde ; démultiplexeur Ogg Opus intégré, pont ffmpeg facultatif (fichier ou PCM) ; reconnexion après coupure, suivi d'un déplacement, arrêt sur refus définitif (40087, 40088, 40032, 40035)." },
@@ -467,7 +468,7 @@ export const CLOSE_CODES: readonly DocRow[] = [
   { name: "4009", detail: "Battements manqués : rouvrir et reprendre." },
   { name: "4010", detail: "Session en retard ou reprise ailleurs : rouvrir et reprendre." },
   { name: "4013", detail: "Identify trop rapprochés : attendre retry_after secondes (raison de la fermeture)." },
-  { name: "4014", detail: "Deux sessions déjà ouvertes pour ce robot : ne pas réessayer en boucle." },
+  { name: "4014", detail: "Deux sessions déjà ouvertes pour ce robot (seize sockets pour un compte humain) : ne pas réessayer en boucle." },
 ];
 
 export const EMBED_FIELDS: readonly DocRow[] = [

@@ -38,9 +38,12 @@ pub const HASH_QUEUE_MAX: usize = 6;
 const HASH_QUEUE_TIMEOUT: Duration = Duration::from_secs(3);
 const INVITE_CODE_MAX_CHARS: usize = 64;
 const SUDO_CODE_MAX_CHARS: usize = 64;
+const UNKNOWN_LOGIN_LIMIT: u32 = 30;
+const UNKNOWN_LOGIN_WINDOW: Duration = Duration::from_secs(60);
 
 static DUMMY_HASH: OnceLock<String> = OnceLock::new();
 static HASH_SLOTS: Semaphore = Semaphore::const_new(HASH_CONCURRENCY);
+static PRIORITY_SLOT: Semaphore = Semaphore::const_new(1);
 static HASH_WAITING: AtomicUsize = AtomicUsize::new(0);
 
 fn valid_username(username: &str) -> bool {
@@ -90,13 +93,18 @@ impl Drop for Waiting {
     }
 }
 
-async fn run_hashing<T, F>(job: F) -> AppResult<T>
+async fn run_hashing<T, F>(job: F, priority: bool) -> AppResult<T>
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
 {
     let permit = match HASH_SLOTS.try_acquire() {
         Ok(permit) => permit,
+        Err(_) if priority => tokio::time::timeout(HASH_QUEUE_TIMEOUT, PRIORITY_SLOT.acquire())
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or(AppError::Busy)?,
         Err(_) => {
             let waiting = Waiting::enter().ok_or(AppError::Busy)?;
             let permit = tokio::time::timeout(HASH_QUEUE_TIMEOUT, HASH_SLOTS.acquire())
@@ -118,11 +126,92 @@ where
 }
 
 pub(super) async fn hash_blocking(password: String) -> AppResult<String> {
-    Ok(run_hashing(move || hash_password(&password)).await??)
+    Ok(run_hashing(move || hash_password(&password), false).await??)
 }
 
 pub(super) async fn verify_blocking(password: String, hash: String) -> AppResult<bool> {
-    run_hashing(move || verify_password(&password, &hash)).await
+    run_hashing(move || verify_password(&password, &hash), false).await
+}
+
+async fn verify_priority(password: String, hash: String) -> AppResult<bool> {
+    run_hashing(move || verify_password(&password, &hash), true).await
+}
+
+struct Attempt {
+    lockout: lockouts::Lockout,
+    claimed: bool,
+}
+
+async fn reserve_attempt(pool: &sqlx::SqlitePool, key: &str, now: i64) -> AppResult<Attempt> {
+    let lockout = lockouts::reserve(pool, key, now, LOGIN_FAILURE_MEMORY_SECS).await?;
+    if lockout.failures <= LOGIN_LOCK_THRESHOLD {
+        return Ok(Attempt {
+            lockout,
+            claimed: false,
+        });
+    }
+    let hold_until = now.saturating_add(rcord_proto::hardening::lockout_secs(lockout.failures));
+    if lockouts::claim(pool, key, now, hold_until).await? {
+        return Ok(Attempt {
+            lockout,
+            claimed: true,
+        });
+    }
+    lockouts::release(pool, key, None).await?;
+    let lock = lockouts::status(pool, key, now, LOGIN_FAILURE_MEMORY_SECS).await?;
+    Err(AppError::Locked(lock.retry_after(now).unwrap_or(1)))
+}
+
+async fn undo_attempt(
+    pool: &sqlx::SqlitePool,
+    key: &str,
+    attempt: &Attempt,
+    now: i64,
+) -> AppResult<()> {
+    lockouts::release(pool, key, attempt.claimed.then_some(now)).await?;
+    Ok(())
+}
+
+pub(super) async fn verify_current_password(
+    state: &AppState,
+    user_id: UserId,
+    password: String,
+) -> AppResult<bool> {
+    let pool = &state.db.pool;
+    let now = AppState::now_secs() as i64;
+    let key = sudo_key(user_id);
+    let lock = lockouts::status(pool, &key, now, LOGIN_FAILURE_MEMORY_SECS).await?;
+    if let Some(wait) = lock.retry_after(now) {
+        return Err(AppError::Locked(wait));
+    }
+    let attempt = reserve_attempt(pool, &key, now).await?;
+    let hash = users::password_hash(pool, user_id)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+    let checked = match verify_priority(password, hash).await {
+        Ok(checked) => checked,
+        Err(error) => {
+            undo_attempt(pool, &key, &attempt, now).await?;
+            return Err(error);
+        }
+    };
+    if checked {
+        lockouts::clear(pool, &key).await?;
+        return Ok(true);
+    }
+    let settled = lockouts::settle(pool, &key, attempt.lockout, now).await?;
+    if settled.failures == LOGIN_LOCK_THRESHOLD {
+        crate::system::notify(
+            state,
+            user_id,
+            crate::system::Notice::LoginLocked {
+                failures: settled.failures,
+                address: None,
+                agent: None,
+            },
+        );
+    }
+    Ok(false)
 }
 
 async fn dummy_hash() -> AppResult<String> {
@@ -163,26 +252,28 @@ pub async fn register(
             None
         }
         RegistrationMode::Closed => return Err(AppError::Forbidden),
-        RegistrationMode::InviteOnly => Some(
-            body.invite_code
+        RegistrationMode::InviteOnly => {
+            let code = body
+                .invite_code
                 .as_deref()
                 .map(str::trim)
                 .filter(|code| !code.is_empty() && code.len() <= INVITE_CODE_MAX_CHARS)
                 .ok_or(AppError::Forbidden)?
-                .to_string(),
-        ),
+                .to_string();
+            if !instance::invite_usable(&state.db.pool, &code, AppState::now_secs() as i64).await? {
+                return Err(AppError::Forbidden);
+            }
+            Some(code)
+        }
     };
-    if users::find_by_username(&state.db.pool, &body.username)
-        .await?
-        .is_some()
-    {
-        return Err(AppError::BadRequest("username already taken".into()));
+    if users::canonical_taken(&state.db.pool, &body.username).await? {
+        return Err(taken_username());
     }
     let id = state.next_id().await;
     let hash = hash_blocking(body.password).await?;
-    match invite_code {
+    let stored = match invite_code {
         Some(code) => {
-            let registered = instance::register_with_invite(
+            instance::register_with_invite(
                 &state.db.pool,
                 &code,
                 id,
@@ -190,12 +281,19 @@ pub async fn register(
                 &hash,
                 AppState::now_secs() as i64,
             )
-            .await?;
-            if !registered {
-                return Err(AppError::Forbidden);
-            }
+            .await
         }
-        None => users::insert(&state.db.pool, id, &body.username, &hash).await?,
+        None => users::insert(&state.db.pool, id, &body.username, &hash)
+            .await
+            .map(|()| true),
+    };
+    match stored {
+        Ok(true) => {}
+        Ok(false) => return Err(AppError::Forbidden),
+        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+            return Err(taken_username())
+        }
+        Err(error) => return Err(error.into()),
     }
     let device_token = generate_token();
     devices::remember(
@@ -221,8 +319,26 @@ fn presented_device(raw: Option<&str>) -> Option<&str> {
     })
 }
 
+pub(super) async fn renew_devices(state: &AppState, user_id: UserId) -> AppResult<String> {
+    devices::forget_user(&state.db.pool, user_id).await?;
+    let token = generate_token();
+    devices::remember(&state.db.pool, user_id, &token, AppState::now_secs() as i64).await?;
+    Ok(token)
+}
+
+fn taken_username() -> AppError {
+    AppError::BadRequest("username already taken".into())
+}
+
 pub fn untrusted_login_key(username: &str) -> String {
-    format!("login:{}", username.to_lowercase())
+    format!(
+        "login:name:{}",
+        rcord_proto::canonical::canonical_username(username)
+    )
+}
+
+pub fn account_login_key(user_id: UserId) -> String {
+    format!("login:{user_id}")
 }
 
 pub fn device_login_key(token: &str) -> String {
@@ -248,34 +364,59 @@ pub async fn login(
         (Some(token), Some((user, _))) => devices::owner(pool, token, now).await? == Some(user.id),
         _ => false,
     };
-    let key = match device.filter(|_| trusted) {
-        Some(token) => device_login_key(token),
-        None => untrusted_login_key(&body.username),
+    let key = match (device.filter(|_| trusted), &found) {
+        (Some(token), _) => device_login_key(token),
+        (None, Some((user, _))) => account_login_key(user.id),
+        (None, None) => untrusted_login_key(&body.username),
     };
     let lock = lockouts::status(pool, &key, now, LOGIN_FAILURE_MEMORY_SECS).await?;
     if let Some(wait) = lock.retry_after(now) {
         return Err(AppError::Locked(wait));
     }
+    if found.is_none()
+        && !state.rate_limiter.allow(
+            "login-unknown-names",
+            UNKNOWN_LOGIN_LIMIT,
+            UNKNOWN_LOGIN_WINDOW,
+        )
+    {
+        return Err(AppError::Busy);
+    }
+    let attempt = reserve_attempt(pool, &key, now).await?;
     let (user, hash) = match found {
         Some((user, hash)) => (Some(user), hash),
         None => (None, dummy_hash().await?),
     };
-    let valid = verify_blocking(body.password, hash).await?;
+    let checked = if trusted {
+        verify_priority(body.password, hash).await
+    } else {
+        verify_blocking(body.password, hash).await
+    };
+    let valid = match checked {
+        Ok(valid) => valid,
+        Err(error) => {
+            undo_attempt(pool, &key, &attempt, now).await?;
+            return Err(error);
+        }
+    };
     let Some(user) = user.filter(|_| valid) else {
         let known = users::find_by_username(pool, &body.username)
             .await?
             .map(|(known, _)| known.id);
-        count_failure(&state, &key, now, known, &context).await?;
+        count_failure(&state, &key, attempt.lockout, now, known, &context).await?;
         return Err(invalid_credentials());
     };
     if rcord_db::repos::applications::is_bot(pool, user.id).await? {
+        undo_attempt(pool, &key, &attempt, now).await?;
         return Err(invalid_credentials());
     }
     if let Err(refusal) =
         super::security::require_second_factor(&state, user.id, body.totp_code.as_deref()).await
     {
         if matches!(refusal, AppError::MfaInvalid) {
-            count_failure(&state, &key, now, Some(user.id), &context).await?;
+            count_failure(&state, &key, attempt.lockout, now, Some(user.id), &context).await?;
+        } else {
+            undo_attempt(pool, &key, &attempt, now).await?;
         }
         return Err(refusal);
     }
@@ -283,6 +424,7 @@ pub async fn login(
         .await?
         .is_some_and(|flags| !flags.is_disabled && !flags.deleted);
     if !usable {
+        undo_attempt(pool, &key, &attempt, now).await?;
         return Err(AppError::Forbidden);
     }
     lockouts::clear(pool, &key).await?;
@@ -315,11 +457,12 @@ pub async fn login(
 async fn count_failure(
     state: &AppState,
     key: &str,
+    reserved: lockouts::Lockout,
     now: i64,
     owner: Option<UserId>,
     context: &SessionContext,
 ) -> AppResult<()> {
-    let after = lockouts::fail(&state.db.pool, key, now, LOGIN_FAILURE_MEMORY_SECS).await?;
+    let after = lockouts::settle(&state.db.pool, key, reserved, now).await?;
     if let Some(owner) = owner.filter(|_| after.failures == LOGIN_LOCK_THRESHOLD) {
         crate::system::notify(
             state,
@@ -343,6 +486,7 @@ pub async fn logout(
         sessions::revoke(&state.db.pool, token).await?;
     }
     rcord_db::repos::push::forget_session(&state.db.pool, user.session_id).await?;
+    super::account::announce_revocation(&state, user.id);
     Ok((cleared_cookies(true, Some(user.id)), "ok"))
 }
 
@@ -582,14 +726,23 @@ pub async fn sudo(
         .map(|code| code.trim().to_string())
         .filter(|code| !code.is_empty() && code.chars().count() <= SUDO_CODE_MAX_CHARS);
     let confirmed = match (password, code) {
-        (Some(password), _) => {
-            let hash = users::password_hash(pool, user.id)
-                .await?
-                .ok_or(AppError::Unauthorized)?;
-            verify_blocking(password, hash).await?
-        }
+        (Some(password), _) => verify_current_password(&state, user.id, password).await?,
         (None, Some(code)) => {
-            super::security::confirm_second_factor(&state, user.id, &code).await?
+            let attempt = reserve_attempt(pool, &key, now).await?;
+            let confirmed =
+                match super::security::confirm_second_factor(&state, user.id, &code).await {
+                    Ok(confirmed) => confirmed,
+                    Err(error) => {
+                        undo_attempt(pool, &key, &attempt, now).await?;
+                        return Err(error);
+                    }
+                };
+            if confirmed {
+                lockouts::clear(pool, &key).await?;
+            } else {
+                lockouts::settle(pool, &key, attempt.lockout, now).await?;
+            }
+            confirmed
         }
         (None, None) => {
             return Err(AppError::BadRequest(
@@ -598,10 +751,8 @@ pub async fn sudo(
         }
     };
     if !confirmed {
-        lockouts::fail(pool, &key, now, LOGIN_FAILURE_MEMORY_SECS).await?;
         return Err(refused_credentials());
     }
-    lockouts::clear(pool, &key).await?;
     let until = now.saturating_add(SUDO_WINDOW_SECS);
     sessions::grant_sudo(pool, user.session_id, until).await?;
     Ok(Json(SudoGrant {
@@ -617,10 +768,7 @@ pub(super) async fn confirm_fresh(
     if password.is_empty() {
         return crate::hardening::require_sudo(user);
     }
-    let hash = users::password_hash(&state.db.pool, user.id)
-        .await?
-        .ok_or(AppError::Unauthorized)?;
-    if verify_blocking(password.to_string(), hash).await? {
+    if verify_current_password(state, user.id, password.to_string()).await? {
         Ok(())
     } else {
         Err(AppError::Forbidden)

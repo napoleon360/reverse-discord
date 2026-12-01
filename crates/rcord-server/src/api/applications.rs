@@ -172,13 +172,6 @@ pub async fn create(
         valid_application_name(&body.name).ok_or_else(|| AppError::BadRequest(NAME_RULE.into()))?;
     crate::system::refuse_reserved(&name)?;
     let description = validated_description(&body.description)?;
-    let owned = applications::count_for_owner(&state.db.pool, user.id).await?;
-    if usize::try_from(owned).unwrap_or(usize::MAX) >= MAX_APPLICATIONS_PER_USER {
-        return Err(AppError::Proto(ProtoError::new(
-            APPLICATION_LIMIT_CODE,
-            APPLICATION_LIMIT,
-        )));
-    }
     let id: ApplicationId = state.next_id().await;
     let bot_user_id: UserId = state.next_id().await;
     let token = generate_token();
@@ -190,7 +183,7 @@ pub async fn create(
     {
         username = format!("bot~{bot_user_id}");
     }
-    applications::create(
+    let created = applications::create(
         &state.db.pool,
         &NewApplication {
             id,
@@ -203,8 +196,15 @@ pub async fn create(
             intents: Intents::default(),
             created_at: now(),
         },
+        i64::try_from(MAX_APPLICATIONS_PER_USER).unwrap_or(i64::MAX),
     )
     .await?;
+    if !created {
+        return Err(AppError::Proto(ProtoError::new(
+            APPLICATION_LIMIT_CODE,
+            APPLICATION_LIMIT,
+        )));
+    }
     let record = applications::get(&state.db.pool, id)
         .await?
         .ok_or(AppError::NotFound)?;

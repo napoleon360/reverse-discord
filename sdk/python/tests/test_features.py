@@ -143,17 +143,17 @@ class RestGateTest(unittest.IsolatedAsyncioTestCase):
             stamps.append(time.monotonic())
             return answer([])
 
-        paced = RestClient("http://h:1", "t", transport=paced_transport, rate_limit=RateLimit(3, 0.2, 0.0))
+        paced = RestClient("http://127.0.0.1:1", "t", transport=paced_transport, rate_limit=RateLimit(3, 0.2, 0.0))
         await asyncio.gather(*(paced.get("/guilds") for _ in range(6)))
         self.assertEqual(len(stamps), 6)
         self.assertGreaterEqual(stamps[3] - stamps[0], 0.19)
         reserved_stamps: list[tuple[str, float]] = []
 
         def reserving_transport(method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float) -> tuple[int, dict[str, str], str]:
-            reserved_stamps.append((url.replace("http://h:1/api/v1", ""), time.monotonic()))
+            reserved_stamps.append((url.replace("http://127.0.0.1:1/api/v1", ""), time.monotonic()))
             return answer({})
 
-        reserving = RestClient("http://h:1", "t", transport=reserving_transport, rate_limit=RateLimit(5, 0.3, 0.0))
+        reserving = RestClient("http://127.0.0.1:1", "t", transport=reserving_transport, rate_limit=RateLimit(5, 0.3, 0.0))
         opened = time.monotonic()
         await asyncio.gather(*(reserving.get("/normal") for _ in range(5)), reserving.post("/callback", {}, priority=True))
         sequence = [path for path, _ in reserved_stamps]
@@ -164,12 +164,12 @@ class RestGateTest(unittest.IsolatedAsyncioTestCase):
         order: list[str] = []
 
         def limited_transport(method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float) -> tuple[int, dict[str, str], str]:
-            order.append(url.replace("http://h:1/api/v1", ""))
+            order.append(url.replace("http://127.0.0.1:1/api/v1", ""))
             if len(order) == 1:
                 return answer({"code": 40029, "message": "rate limited"}, 429, {"retry-after": "1"})
             return answer({})
 
-        limited = RestClient("http://h:1", "t", transport=limited_transport, rate_limit=False, on_rate_limit=events.append)
+        limited = RestClient("http://127.0.0.1:1", "t", transport=limited_transport, rate_limit=False, on_rate_limit=events.append)
         started = time.monotonic()
         first = asyncio.create_task(limited.get("/a"))
         await asyncio.sleep(0.05)
@@ -185,20 +185,20 @@ class RestGateTest(unittest.IsolatedAsyncioTestCase):
                 raise urllib.error.URLError(ConnectionRefusedError("refused"))
             return answer({})
 
-        await RestClient("http://h:1", "t", transport=flaky_transport, rate_limit=False).get("/x")
+        await RestClient("http://127.0.0.1:1", "t", transport=flaky_transport, rate_limit=False).get("/x")
         self.assertEqual(len(failures), 2)
 
         def broken_transport(method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float) -> tuple[int, dict[str, str], str]:
             raise urllib.error.URLError(TimeoutError("slow"))
 
         with self.assertRaises(RcordNetworkError) as raised:
-            await RestClient("http://h:1", "t", transport=broken_transport, rate_limit=False).post("/x", {})
+            await RestClient("http://127.0.0.1:1", "t", transport=broken_transport, rate_limit=False).post("/x", {})
         self.assertTrue(raised.exception.timed_out)
 
         def slow_transport(method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float) -> tuple[int, dict[str, str], str]:
             return answer({"code": 40031, "message": "slowmode", "retry_after": 30}, 429)
 
-        slow = RestClient("http://h:1", "t", transport=slow_transport, rate_limit=False, max_retry_wait=1.0)
+        slow = RestClient("http://127.0.0.1:1", "t", transport=slow_transport, rate_limit=False, max_retry_wait=1.0)
         with self.assertRaises(RcordApiError) as refused:
             await slow.post("/channels/1/messages", {})
         self.assertEqual(refused.exception.retry_after, 30.0)
@@ -224,11 +224,11 @@ class CacheTest(unittest.IsolatedAsyncioTestCase):
         }
 
         def transport(method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float) -> tuple[int, dict[str, str], str]:
-            path = url.replace("http://h:1/api/v1", "")
+            path = url.replace("http://127.0.0.1:1/api/v1", "")
             fetched.append(path)
             return answer(bodies.get(path, {}))
 
-        api = RcordApi(RestClient("http://h:1", "t", transport=transport, rate_limit=False))
+        api = RcordApi(RestClient("http://127.0.0.1:1", "t", transport=transport, rate_limit=False))
         cache = BotCache(api, max_channels=3)
         cache.reset(
             {
@@ -337,7 +337,7 @@ class RouterTest(unittest.IsolatedAsyncioTestCase):
             answers.append(json.loads(data or b"{}"))
             return answer({})
 
-        rest = RestClient("http://h:1", "t", transport=transport, rate_limit=False)
+        rest = RestClient("http://127.0.0.1:1", "t", transport=transport, rate_limit=False)
         cog = TicketsCog()
         self.assertEqual(cog.name, "ticketscog")
         self.assertEqual(len(type(cog).declared), 6)

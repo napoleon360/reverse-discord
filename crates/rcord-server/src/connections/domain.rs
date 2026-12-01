@@ -69,6 +69,10 @@ pub async fn by_dns(
     }
 }
 
+fn redirect_host_allowed(host: &str) -> bool {
+    literal_address(host).is_some() || rcord_proto::connections::validated_domain(host).is_ok()
+}
+
 async fn checked_addresses(
     service: &ConnectionService,
     host: &str,
@@ -144,6 +148,9 @@ async fn fetch_well_known(
             .filter(|host| !host.is_empty())
             .ok_or(DomainFailure::Refused)?
             .to_string();
+        if !redirect_host_allowed(&host) {
+            return Err(DomainFailure::Refused);
+        }
         let pin = service.web.pin(&host);
         let response = match pin {
             Some(address) => {
@@ -248,5 +255,26 @@ pub async fn verify(
                 Err(DomainFailure::Unreachable) => Err(by_record),
             },
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redirects_only_follow_public_looking_names_or_literal_addresses() {
+        assert!(redirect_host_allowed("bob-blog.org"));
+        assert!(redirect_host_allowed("203.0.113.9"));
+        for refused in [
+            "nas",
+            "nas.lan",
+            "box.home",
+            "printer.internal",
+            "localhost",
+            "router.local",
+        ] {
+            assert!(!redirect_host_allowed(refused), "{refused}");
+        }
     }
 }

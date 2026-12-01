@@ -36,8 +36,9 @@ class RcordApiError(Exception):
 
 
 class RcordNetworkError(Exception):
-    def __init__(self, method: str, path: str, timed_out: bool, cause: BaseException) -> None:
-        detail = "timed out" if timed_out else f"failed: {cause}"
+    def __init__(self, method: str, path: str, timed_out: bool, cause: BaseException, secret: str | None = None) -> None:
+        reason = str(cause) if not secret else str(cause).replace(secret, "***")
+        detail = "timed out" if timed_out else f"failed: {reason}"
         super().__init__(f"{method} {path} {detail}")
         self.method = method
         self.path = path

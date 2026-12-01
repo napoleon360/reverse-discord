@@ -121,10 +121,10 @@ async fn migration_0021_keeps_channels_and_gives_them_neutral_settings() {
     let directory = scratch("migration");
     let db = migrated_from_0020(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 43);
+    assert_eq!(crate::pool::latest_migration(), 44);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        43
+        44
     );
     assert_eq!(count(pool, "SELECT COUNT(*) FROM messages").await, 2);
     assert_eq!(
@@ -153,7 +153,7 @@ async fn migration_0021_keeps_channels_and_gives_them_neutral_settings() {
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0020-to-0043-")),
+            .any(|name| name.starts_with("pre-migration-0020-to-0044-")),
         "{copies:?}"
     );
 

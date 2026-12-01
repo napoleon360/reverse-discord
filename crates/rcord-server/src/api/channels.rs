@@ -211,6 +211,54 @@ fn planned_layout(current: &[Channel], placements: &[ChannelPlacement]) -> AppRe
     Ok(moved)
 }
 
+async fn require_reparent_authority(
+    state: &AppState,
+    user_id: UserId,
+    channel: &Channel,
+    next_parent: Option<ChannelId>,
+) -> AppResult<()> {
+    let granted = roles::channel_permissions(&state.db.pool, channel.guild_id, channel.id, user_id)
+        .await?
+        .unwrap_or(Permissions::empty());
+    if granted.contains(Permissions::ADMINISTRATOR) {
+        return Ok(());
+    }
+    let mut changed = Permissions::empty();
+    for parent in [channel.parent_id, next_parent].into_iter().flatten() {
+        for overwrite in roles::overwrites(&state.db.pool, parent).await? {
+            changed |= overwrite.allow | overwrite.deny;
+        }
+    }
+    if granted.contains(changed) {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+fn refuse_hidden_moves(
+    current: &[Channel],
+    moved: &[Channel],
+    visible: &[ChannelId],
+) -> AppResult<()> {
+    for channel in moved {
+        let previous = current.iter().find(|known| known.id == channel.id);
+        let reparented = previous.is_none_or(|known| known.parent_id != channel.parent_id);
+        if !reparented {
+            continue;
+        }
+        if !visible.contains(&channel.id) {
+            return Err(AppError::NotFound);
+        }
+        if let Some(parent_id) = channel.parent_id {
+            if !visible.contains(&parent_id) {
+                return Err(AppError::NotFound);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn has_private_fields(channel: &Channel) -> bool {
     !channel.topic.is_empty() || !channel.voice_status.is_empty()
 }
@@ -352,6 +400,15 @@ pub async fn update(
     if next == current {
         return Ok(Json(current));
     }
+    if next.parent_id != current.parent_id {
+        if let Some(parent) = next
+            .parent_id
+            .and_then(|parent_id| siblings.iter().find(|channel| channel.id == parent_id))
+        {
+            super::roles::require_sight(&state, &user, parent).await?;
+        }
+        require_reparent_authority(&state, user.id, &current, next.parent_id).await?;
+    }
     if !channels::update(&state.db.pool, &next).await? {
         return Err(AppError::NotFound);
     }
@@ -381,6 +438,17 @@ pub async fn reorder(
     require_permission(&state, guild_id, user.id, Permissions::MANAGE_CHANNELS).await?;
     let current = channels::list_guild(&state.db.pool, guild_id).await?;
     let moved = planned_layout(&current, &placements)?;
+    let visible = roles::visible_channel_ids(&state.db.pool, guild_id, user.id)
+        .await?
+        .unwrap_or_default();
+    refuse_hidden_moves(&current, &moved, &visible)?;
+    for channel in &moved {
+        if let Some(previous) = current.iter().find(|known| known.id == channel.id) {
+            if previous.parent_id != channel.parent_id {
+                require_reparent_authority(&state, user.id, previous, channel.parent_id).await?;
+            }
+        }
+    }
     throttle_changes(&state, user.id)?;
     if !moved.is_empty() {
         channels::apply_layout(&state.db.pool, &moved).await?;

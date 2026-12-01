@@ -157,6 +157,13 @@ Quand WebRTC ne passe pas (UDP du SFU injoignable derrière un tunnel HTTP, un p
 
 **Côté interface.** Le client annonce `webrtc: false` quand sa connexion au SFU n’est pas établie 4 secondes après l’entrée dans le salon (ou échoue), reste dans le salon et bascule sur le relais ; en pair-à-pair, il liste les participants qu’il ne joint pas. Audio en Opus et vidéo en VP8 par WebCodecs : un navigateur sans WebCodecs garde le comportement d’avant.
 
+### Garde-fous du relais (J47d)
+
+- `Hello` attendu dans les 3 s ; la socket attend d’abord dans une salle d’attente par réseau, puis prend une place de relais (ou de voix de robot, qui a sa propre réserve) seulement après un `Hello` valide.
+- Messages de contrôle : 40 par 10 s (file de 32), fermeture au-delà. Audio et son d’écran : paquets Opus valides seulement, 100 paquets par seconde et 1,25 s d’audio par seconde (2 s d’avance).
+- La session gateway est revérifiée toutes les 30 s ; un membre réduit au silence (`server_mute` ou `suppress`) ne publie plus ni voix ni son d’écran, et ses pairs en sont avertis.
+- Un compte ne tient pas plus de 4 robots assis en vocal en même temps (`40088`) ; un robot assis depuis 60 s sans WebSocket `/voice/bot` vivante est libéré.
+
 ## Modération vocale
 
 `PATCH /api/v1/guilds/{guild_id}/voice-states/{user_id}` (voir `rest-api.md`) rend muet, met en sourdine, déplace ou déconnecte un participant. `server_mute` et `server_deaf` sont enregistrés sur le membre (migration `0010`) et s’appliquent de nouveau à chaque arrivée dans un salon vocal de la guilde, jusqu’à ce qu’un modérateur les lève. Le serveur prévient aussitôt le SFU : `STATE` pour mute et sourdine, `DISCONNECT` pour un déplacement ou une déconnexion.
@@ -169,7 +176,7 @@ Un membre qui perd `VIEW_CHANNEL` ou `CONNECT` dans le salon où il se trouve (r
 - Le canal de contrôle est authentifié et lié requête par requête, mais pas chiffré : les SDP qu’il porte contiennent les identifiants ICE et l’empreinte DTLS. Il doit rester sur l’interface de bouclage ou un réseau privé.
 - L’ouverture d’une session exige le jeton à usage unique ; la renégociation et les abonnements exigent la clé de session, transmise au client par HTTPS (Caddy) et jamais sur le port UDP.
 - Une requête STUN n’est acceptée que si son `ufrag` et son intégrité correspondent à la session ; un paquet DTLS ou SRTP n’est accepté que depuis l’adresse validée par ICE.
-- `server_mute` et `server_deaf` sont imposés par le SFU en mode `sfu`, seulement par les clients en mode `p2p`.
+- `server_mute` et `server_deaf` sont imposés par le SFU en mode `sfu`, seulement par les clients en mode `p2p`. Depuis J47d, `suppress` (pas de `SPEAK`) est imposé de la même façon, et le drapeau `silenced` du SFU coupe aussi la publication du son d’écran ; les sanctions survivent à un départ de la guilde.
 
 ## Appels privés (J10)
 

@@ -46,6 +46,8 @@ use tokio::sync::oneshot;
 
 pub const PENDING_MAX: usize = 4_096;
 pub const EPHEMERAL_MAX: usize = 4_096;
+pub const EPHEMERAL_BYTES_MAX: usize = 32 * 1024 * 1024;
+pub const EPHEMERAL_APPLICATION_BYTES_MAX: usize = 4 * 1024 * 1024;
 pub const MODALS_MAX: usize = 2_048;
 pub const USER_LIVE_MAX: usize = 32;
 pub const APPLICATION_LIVE_MAX: usize = 1_024;
@@ -111,6 +113,7 @@ struct Ephemeral {
     user_id: UserId,
     guild_id: GuildId,
     kept: Instant,
+    bytes: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -368,13 +371,33 @@ impl InteractionHub {
         if table.len() >= EPHEMERAL_MAX / 2 {
             table.retain(|_, entry| now.saturating_duration_since(entry.kept) < keep);
         }
-        if table.len() >= EPHEMERAL_MAX {
-            if let Some(oldest) = table
+        let bytes = serde_json::to_vec(&message).map_or(usize::MAX, |encoded| encoded.len());
+        if bytes > EPHEMERAL_APPLICATION_BYTES_MAX {
+            return;
+        }
+        let author = message.author_id;
+        loop {
+            let total: usize = table.values().map(|entry| entry.bytes).sum();
+            let own: usize = table
+                .values()
+                .filter(|entry| entry.message.author_id == author)
+                .map(|entry| entry.bytes)
+                .sum();
+            let crowded = table.len() >= EPHEMERAL_MAX || total + bytes > EPHEMERAL_BYTES_MAX;
+            let greedy = own + bytes > EPHEMERAL_APPLICATION_BYTES_MAX;
+            if !crowded && !greedy {
+                break;
+            }
+            let oldest = table
                 .iter()
-                .min_by_key(|(_, entry)| entry.kept)
-                .map(|(id, _)| *id)
-            {
-                table.remove(&oldest);
+                .filter(|(_, entry)| !greedy || entry.message.author_id == author)
+                .min_by_key(|(id, entry)| (entry.kept, id.as_u64()))
+                .map(|(id, _)| *id);
+            match oldest {
+                Some(oldest) => {
+                    table.remove(&oldest);
+                }
+                None => break,
             }
         }
         table.insert(
@@ -384,6 +407,7 @@ impl InteractionHub {
                 user_id,
                 guild_id,
                 kept: now,
+                bytes,
             },
         );
     }
@@ -1844,6 +1868,42 @@ mod tests {
                 start + Duration::from_secs(EPHEMERAL_KEEP_SECS + 1)
             )
             .is_none());
+    }
+
+    #[test]
+    fn ephemeral_answers_are_capped_in_bytes_per_application() {
+        let hub = InteractionHub::default();
+        let start = Instant::now();
+        let bulky = "x".repeat(200_000);
+        for index in 0..40u64 {
+            let message = Message::plain(
+                MessageId::from_u64(index + 1),
+                ChannelId::from_u64(4),
+                UserId::from_u64(2),
+                bulky.clone(),
+            );
+            hub.keep(message, UserId::from_u64(5), GuildId::from_u64(3), start);
+        }
+        let own: usize = lock(&hub.ephemerals)
+            .values()
+            .filter(|entry| entry.message.author_id == UserId::from_u64(2))
+            .map(|entry| entry.bytes)
+            .sum();
+        assert!(own <= EPHEMERAL_APPLICATION_BYTES_MAX, "{own}");
+        assert!(hub.ephemeral(MessageId::from_u64(40), start).is_some());
+        assert!(hub.ephemeral(MessageId::from_u64(1), start).is_none());
+        let neighbour = Message::plain(
+            MessageId::from_u64(1_000),
+            ChannelId::from_u64(4),
+            UserId::from_u64(9),
+            "petit",
+        );
+        hub.keep(neighbour, UserId::from_u64(6), GuildId::from_u64(3), start);
+        assert!(hub.ephemeral(MessageId::from_u64(1_000), start).is_some());
+        assert!(
+            hub.ephemeral(MessageId::from_u64(40), start).is_some(),
+            "another application does not evict this one"
+        );
     }
 
     #[test]

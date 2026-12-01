@@ -8,7 +8,7 @@ from typing import Any, cast
 
 from .builders import EmbedInput, Limits, RowInput, SlashCommandBuilder, message_body, validate_commands
 from .cache import BotCache
-from .constants import DEFAULT_INTENTS, Opcode, TimeoutDuration, gateway_url_of, is_cleartext_remote
+from .constants import DEFAULT_INTENTS, Opcode, TimeoutDuration, gateway_url_of, require_secure_transport
 from .errors import BuilderError, GatewayFatalError, VoiceError
 from .gateway import Connector, GatewayConnection
 from .interaction import Interaction
@@ -63,17 +63,23 @@ class RcordBot:
         on_rate_limit: Callable[[RateLimitEvent], None] | None = None,
         sync_commands: bool = False,
         router_messages: RouterMessages | None = None,
+        allow_insecure: bool = False,
     ) -> None:
         if not token.strip():
             raise ValueError("a bot token is required")
         self.log = logger or logging.getLogger("rcord_bot")
         self._token = token.strip()
-        self.rest = RestClient(base_url, self._token, transport=transport, rate_limit=rate_limit, on_rate_limit=on_rate_limit)
+        self.rest = RestClient(
+            base_url,
+            self._token,
+            transport=transport,
+            rate_limit=rate_limit,
+            on_rate_limit=on_rate_limit,
+            allow_insecure=allow_insecure,
+        )
         self.api = RcordApi(self.rest)
         self.cache = BotCache(self.api, enabled=cache, max_members=max_cached_members)
         self.commands = InteractionRouter(router_messages)
-        if is_cleartext_remote(self.rest.base_url):
-            self.log.warning("%s is not loopback: rcord only accepts https:// and wss:// from another machine", self.rest.base_url)
         self.user: User | None = None
         self.application_id: str | None = None
         self.intents = 0
@@ -89,8 +95,10 @@ class RcordBot:
         self._synced = False
         self._ready_once = False
         self._ready = asyncio.Event()
+        resolved_gateway = gateway_url or gateway_url_of(base_url)
+        require_secure_transport(resolved_gateway, allow_insecure)
         self._gateway = GatewayConnection(
-            gateway_url or gateway_url_of(base_url),
+            resolved_gateway,
             self._token,
             intents,
             self._dispatch,

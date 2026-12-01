@@ -12,7 +12,7 @@ use rcord_proto::gateway::{
     VoiceModeEvent, VoiceStateEvent, VoiceWhisperEvent, VOICE_MODE_UPDATE, VOICE_STATE_UPDATE,
     VOICE_WHISPER_UPDATE,
 };
-use rcord_proto::ids::{ChannelId, GuildId, UserId};
+use rcord_proto::ids::{ChannelId, GuildId, SessionId, UserId};
 use rcord_proto::social::{VoiceSpeakingEvent, VOICE_SPEAKING};
 use rcord_proto::stage::StageRole;
 use rcord_proto::voice::{SfuCommand, VoiceMode, VoiceTarget, WHISPER_TARGETS_MAX};
@@ -42,6 +42,8 @@ pub struct VoiceState {
     pub stage_role: Option<StageRole>,
     pub request_to_speak_at: Option<u64>,
     pub bot: bool,
+    pub speak_denied: bool,
+    pub session: Option<SessionId>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,21 +51,26 @@ pub struct Admission {
     pub moderation: Moderation,
     pub stage_role: Option<StageRole>,
     pub bot: bool,
+    pub speak_denied: bool,
+    pub session: Option<SessionId>,
 }
 
 impl From<Moderation> for Admission {
     fn from(moderation: Moderation) -> Self {
         Self {
             moderation,
-            stage_role: None,
-            bot: false,
+            ..Self::default()
         }
     }
 }
 
 impl VoiceState {
     pub fn muted(&self) -> bool {
-        self.self_mute || self.server_mute || self.stage_listener()
+        self.self_mute || self.server_mute || self.speak_denied || self.stage_listener()
+    }
+
+    pub fn silenced(&self) -> bool {
+        self.server_mute || self.speak_denied || self.stage_listener()
     }
 
     pub fn stage_listener(&self) -> bool {
@@ -130,6 +137,7 @@ impl VoiceState {
             stage_role: self.stage_role,
             request_to_speak_at: self.request_to_speak_at,
             bot: self.bot,
+            suppress: self.speak_denied,
         }
     }
 
@@ -151,6 +159,7 @@ impl VoiceState {
             stage_role: None,
             request_to_speak_at: None,
             bot: self.bot,
+            suppress: false,
         }
     }
 
@@ -529,6 +538,8 @@ impl VoiceRegistry {
                 stage_role: admission.stage_role,
                 request_to_speak_at: None,
                 bot: admission.bot,
+                speak_denied: admission.speak_denied,
+                session: admission.session,
             },
         );
         if let Some(previous) = previous {
@@ -585,6 +596,16 @@ impl VoiceRegistry {
             .filter(|(_, state)| now.saturating_duration_since(state.joined_at) >= grace)
             .map(|(user_id, _)| *user_id)
             .filter(|user_id| !connected(*user_id))
+            .collect()
+    }
+
+    pub fn idle_bots(&self, now: Instant, grace: Duration) -> Vec<UserId> {
+        self.table()
+            .states
+            .iter()
+            .filter(|(_, state)| state.bot)
+            .filter(|(_, state)| now.saturating_duration_since(state.joined_at) >= grace)
+            .map(|(user_id, _)| *user_id)
             .collect()
     }
 
@@ -717,6 +738,24 @@ impl VoiceRegistry {
             state.priority_speaking = false;
         }
         Some((*state, changed))
+    }
+
+    pub fn set_suppressed(
+        &self,
+        user_id: UserId,
+        channel_id: ChannelId,
+        denied: bool,
+    ) -> Option<VoiceState> {
+        let mut table = self.table();
+        let state = table.states.get_mut(&user_id)?;
+        if state.channel_id != channel_id || state.speak_denied == denied {
+            return None;
+        }
+        state.speak_denied = denied;
+        if denied {
+            state.priority_speaking = false;
+        }
+        Some(*state)
     }
 
     pub fn set_replay(
@@ -1159,6 +1198,25 @@ pub fn publish(state: &AppState, scope: &VoiceState, name: &str, payload: serde_
     }
 }
 
+pub fn publish_in_channel(
+    state: &AppState,
+    scope: &VoiceState,
+    name: &str,
+    payload: serde_json::Value,
+) {
+    match scope.guild_id {
+        Some(guild_id) => {
+            let _ = state.events.send(GatewayEvent::channel(
+                guild_id,
+                scope.channel_id,
+                name,
+                payload,
+            ));
+        }
+        None => publish(state, scope, name, payload),
+    }
+}
+
 pub fn whisper_event(
     scope: &VoiceState,
     user_id: UserId,
@@ -1331,7 +1389,68 @@ fn sfu_state(state: &AppState, user_id: UserId, current: &VoiceState) -> SfuComm
         stream: current.self_stream,
         video: current.self_video,
         whisper_targets: state.voice.whisper_of(user_id).to_vec(),
+        silenced: current.server_mute,
     }
+}
+
+pub fn speech_denied(kind: rcord_proto::rest::ChannelType, granted: Permissions) -> bool {
+    kind != rcord_proto::rest::ChannelType::Stage && !granted.grants(Permissions::SPEAK)
+}
+
+pub fn apply_suppression(state: &AppState, user_id: UserId, channel_id: ChannelId, denied: bool) {
+    if let Some(updated) = state.voice.set_suppressed(user_id, channel_id, denied) {
+        announce(state, user_id, &updated);
+        sync_sfu(state, user_id, &updated);
+    }
+}
+
+pub async fn refresh_suppression(state: &AppState, user_id: UserId) {
+    let Some(current) = state.voice.get(user_id) else {
+        return;
+    };
+    let Some(guild_id) = current.guild_id else {
+        return;
+    };
+    if current.bot {
+        return;
+    }
+    let kind = match rcord_db::repos::channels::get(&state.db.pool, current.channel_id).await {
+        Ok(Some(channel)) => channel.kind,
+        _ => return,
+    };
+    let granted =
+        match roles::channel_permissions(&state.db.pool, guild_id, current.channel_id, user_id)
+            .await
+        {
+            Ok(Some(granted)) => granted,
+            _ => return,
+        };
+    apply_suppression(
+        state,
+        user_id,
+        current.channel_id,
+        speech_denied(kind, granted),
+    );
+}
+
+pub async fn drop_revoked(state: &AppState, user_id: UserId) -> bool {
+    let Some(current) = state.voice.get(user_id) else {
+        return false;
+    };
+    let Some(session) = current.session else {
+        return false;
+    };
+    let alive = rcord_db::repos::sessions::alive(&state.db.pool, session, user_id)
+        .await
+        .unwrap_or(true);
+    if alive {
+        return false;
+    }
+    let latest = state
+        .voice
+        .get(user_id)
+        .is_some_and(|latest| latest.session == Some(session));
+    latest && leave(state, user_id)
 }
 
 pub fn sync_sfu(state: &AppState, user_id: UserId, current: &VoiceState) {
@@ -1451,14 +1570,15 @@ pub async fn reconcile(state: &AppState, guild_id: GuildId) -> usize {
         };
         let granted =
             roles::channel_permissions(&state.db.pool, guild_id, current.channel_id, user_id).await;
-        let (allowed, streams, prioritized) = match granted {
+        let (allowed, streams, prioritized, speaks) = match granted {
             Ok(Some(granted)) => (
                 granted.contains(required),
                 granted.contains(Permissions::STREAM),
                 granted.grants(Permissions::PRIORITY_SPEAKER),
+                granted.grants(Permissions::SPEAK),
             ),
-            Ok(None) => (false, false, false),
-            Err(_) => (true, true, true),
+            Ok(None) => (false, false, false, false),
+            Err(_) => (true, true, true, true),
         };
         let latest = state
             .voice
@@ -1484,7 +1604,18 @@ pub async fn reconcile(state: &AppState, guild_id: GuildId) -> usize {
         if !prioritized && latest.priority_speaking {
             apply_priority(state, user_id, latest.channel_id, false);
         }
+        if !latest.bot {
+            let stage = matches!(
+                rcord_db::repos::channels::get(&state.db.pool, latest.channel_id).await,
+                Ok(Some(channel)) if channel.kind == rcord_proto::rest::ChannelType::Stage
+            );
+            let denied = !stage && !speaks;
+            if denied != latest.speak_denied {
+                apply_suppression(state, user_id, latest.channel_id, denied);
+            }
+        }
     }
+    crate::gateway::whiteboard::reconcile(state, guild_id).await;
     evicted
 }
 
@@ -1509,6 +1640,15 @@ pub async fn sweep_orphans(state: AppState) {
             .orphans(Instant::now(), ORPHAN_GRACE, presence::is_connected);
         for user_id in orphaned {
             leave(&state, user_id);
+        }
+        let silent = state.voice.idle_bots(
+            Instant::now(),
+            Duration::from_secs(rcord_proto::bot_voice::BOT_VOICE_TICKET_TTL_SECS),
+        );
+        for bot_user_id in silent {
+            if !state.bot_voice.is_live(bot_user_id) {
+                leave(&state, bot_user_id);
+            }
         }
     }
 }
@@ -2195,6 +2335,8 @@ mod tests {
             stage_role: None,
             request_to_speak_at: None,
             bot: false,
+            speak_denied: false,
+            session: None,
         };
         let joined = deliveries(
             &[],
@@ -2251,12 +2393,87 @@ mod tests {
     }
 
     #[test]
+    fn a_member_denied_speak_is_muted_and_flagged_until_allowed_again() {
+        let registry = VoiceRegistry::default();
+        let denied = Admission {
+            moderation: FREE,
+            speak_denied: true,
+            session: Some(SessionId::from_u64(77)),
+            ..Admission::default()
+        };
+        registry
+            .join(user(1), room(LOBBY), denied, VoiceMode::Sfu, None, None)
+            .expect("seat");
+        let seated = registry.get(user(1)).expect("seated");
+        assert!(seated.muted() && seated.silenced() && !seated.self_mute);
+        assert_eq!(seated.session, Some(SessionId::from_u64(77)));
+        let event = seated.event(user(1));
+        assert!(event.suppress);
+        assert_eq!(
+            serde_json::to_value(&event).unwrap_or_default()["suppress"],
+            true
+        );
+        assert!(!seated.departure(user(1)).suppress);
+        assert!(registry.set_suppressed(user(1), LOBBY, true).is_none());
+        let lifted = registry
+            .set_suppressed(user(1), LOBBY, false)
+            .expect("lifted");
+        assert!(!lifted.muted());
+        assert!(serde_json::to_value(lifted.event(user(1)))
+            .unwrap_or_default()
+            .get("suppress")
+            .is_none());
+        assert!(speech_denied(
+            rcord_proto::rest::ChannelType::Voice,
+            Permissions::VIEW_CHANNEL | Permissions::CONNECT
+        ));
+        assert!(!speech_denied(
+            rcord_proto::rest::ChannelType::Stage,
+            Permissions::VIEW_CHANNEL | Permissions::CONNECT
+        ));
+        assert!(!speech_denied(
+            rcord_proto::rest::ChannelType::Voice,
+            Permissions::ADMINISTRATOR
+        ));
+    }
+
+    #[test]
+    fn only_bots_seated_past_the_grace_are_offered_for_release() {
+        let registry = VoiceRegistry::default();
+        let robot = Admission {
+            moderation: FREE,
+            bot: true,
+            ..Admission::default()
+        };
+        registry
+            .join(user(70), room(LOBBY), robot, VoiceMode::Sfu, None, None)
+            .expect("bot seat");
+        registry
+            .join(
+                user(1),
+                room(LOBBY),
+                FREE.into(),
+                VoiceMode::Sfu,
+                None,
+                None,
+            )
+            .expect("human seat");
+        let now = Instant::now();
+        assert!(registry.idle_bots(now, Duration::from_secs(60)).is_empty());
+        assert_eq!(
+            registry.idle_bots(now + Duration::from_secs(61), Duration::from_secs(60)),
+            vec![user(70)],
+            "people are never released by this sweep"
+        );
+    }
+
+    #[test]
     fn stage_listeners_are_silenced_until_promoted_and_lose_media_on_demotion() {
         let registry = VoiceRegistry::default();
         let listener = Admission {
             moderation: FREE,
             stage_role: Some(StageRole::Listener),
-            bot: false,
+            ..Admission::default()
         };
         registry
             .join(user(1), room(STAGE), listener, VoiceMode::Sfu, None, None)

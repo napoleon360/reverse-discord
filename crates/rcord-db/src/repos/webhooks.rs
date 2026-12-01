@@ -60,8 +60,20 @@ fn map_webhook(row: WebhookRow) -> WebhookRecord {
     }
 }
 
-pub async fn create(pool: &SqlitePool, draft: &NewWebhook<'_>) -> sqlx::Result<()> {
+pub async fn create(
+    pool: &SqlitePool,
+    draft: &NewWebhook<'_>,
+    guild_limit: i64,
+) -> sqlx::Result<bool> {
     let mut tx = begin_immediate(pool).await?;
+    let existing: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM webhooks WHERE guild_id = ?")
+        .bind(draft.guild_id.as_u64() as i64)
+        .fetch_one(&mut *tx)
+        .await?;
+    if existing >= guild_limit {
+        tx.rollback().await?;
+        return Ok(false);
+    }
     insert_bot_user(
         &mut tx,
         draft.id,
@@ -85,7 +97,8 @@ pub async fn create(pool: &SqlitePool, draft: &NewWebhook<'_>) -> sqlx::Result<(
     .bind(draft.created_at)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await
+    tx.commit().await?;
+    Ok(true)
 }
 
 pub async fn get(pool: &SqlitePool, id: WebhookId) -> sqlx::Result<Option<WebhookRecord>> {

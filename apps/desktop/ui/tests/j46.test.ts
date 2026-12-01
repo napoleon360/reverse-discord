@@ -42,6 +42,6 @@ test("the developer docs list the J45 routes and what the SDK handles for the de
   }
   assert.deepEqual(
     SDK_FEATURES.map((row) => row.name),
-    ["Débit REST", "Erreurs", "Gateway", "Cache", "Cogs et routeur", "Voix"],
+    ["Débit REST", "Erreurs", "Gateway", "Transport", "Cache", "Cogs et routeur", "Voix"],
   );
 });

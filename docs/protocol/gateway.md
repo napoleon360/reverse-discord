@@ -42,14 +42,19 @@ Limites : une trame ou un message de plus de 64 Kio ferme la connexion ; `RCORD_
 | --- | --- | --- |
 | Deux intervalles sans `Heartbeat` | fermeture WebSocket, code `4009` | rouvrir une connexion et envoyer `Resume` |
 | File d’envoi de la connexion pleine (256 trames en attente) | les trames déjà en file, puis `Reconnect` (opcode 7), puis fermeture avec le code `4010` | rouvrir une connexion et envoyer `Resume` ; les événements des 256 dernières séquences sont rejoués |
-| Session en retard sur le flux d’événements du serveur | `Reconnect` (opcode 7), puis fermeture avec le code `4010` | rouvrir une connexion et envoyer `Resume` ; il est refusé par `Invalid Session`, le client refait `Identify` et recharge son état |
+| Session en retard sur le flux d’événements du serveur | `Reconnect` (opcode 7), puis fermeture avec le code `4010` | rouvrir une connexion et envoyer `Resume` : il est accepté et répond par un `READY` frais (même `session_id`), puis `RESUMED` (J47d) |
 | Session reprise par une autre connexion | `Reconnect`, puis fermeture avec le code `4010` | rien de plus : l’autre connexion a pris le relais |
 | Jeton refusé | `Invalid Session` (`d: false`), puis fermeture | se reconnecter par `POST /auth/login` |
 | Robot : trop de trames (J31) | fermeture `4008` | ralentir ; 120 trames par minute et par session |
 | Robot : `Identify` trop rapprochés (J31) | fermeture `4013`, raison `reconnecting too fast, retry_after=<s>` | attendre le délai indiqué avant de se reconnecter |
 | Robot : déjà deux sessions ouvertes (J31) | fermeture `4014` | fermer une session avant d’en ouvrir une autre |
+| Salle d’attente pleine : 8 sockets non identifiées par réseau (IPv4 ou /64), ou plafond global atteint (J47d) | 503 à la mise à niveau HTTP | réessayer plus tard |
+| Pas d’`Identify` ni de `Resume` dans les 3 s, ou plus de 8 trames avant (J47d) | `Invalid Session` (`d: false`) puis fermeture, ou fermeture `4008` | s’identifier dès `Hello` |
+| Instance pleine au moment de l’`Identify` (J47d) | fermeture `1013` | attendre avant de rouvrir |
+| Compte humain : déjà 16 sockets gateway ouvertes (J47d) | fermeture `4014` | fermer un onglet ; l’interface attend 60 s avant de réessayer |
+| Compte humain : plus de 1 200 trames en 10 s (J47d) | fermeture `4008` | ralentir |
 
-Le flux d’événements du serveur est un tampon partagé de `RCORD_GATEWAY_EVENT_BUFFER` événements (1024 par défaut). Une session qui prend plus de retard que cela a perdu des événements : le serveur la détruit au lieu de continuer avec un trou, ce qui force le rechargement complet décrit plus haut. Aucun événement n’est donc perdu en silence. `GET /metrics` compte ces cas dans `gateway_sessions_lagged_total`, et les fermetures pour silence dans `gateway_heartbeat_timeouts_total`.
+Le flux d’événements du serveur est un tampon partagé de `RCORD_GATEWAY_EVENT_BUFFER` événements (1024 par défaut). Une session qui prend plus de retard que cela a perdu des événements : le serveur l’interrompt au lieu de continuer avec un trou, et son `Resume` repart d’un `READY` complet (J47d) qui remplace ce qui manque. Aucun événement n’est donc perdu en silence. `GET /metrics` compte ces cas dans `gateway_sessions_lagged_total`, et les fermetures pour silence dans `gateway_heartbeat_timeouts_total`.
 
 ## Présence
 
@@ -252,3 +257,10 @@ Précisions :
 - Un événement peut arriver en double à un même client (`USER_UPDATE` part vers chaque guilde commune et vers les amis ; l’auteur d’un changement reçoit aussi la réponse REST). Chaque charge utile décrit un état complet : l’appliquer deux fois est sans effet.
 
 Ce que les clients du dépôt appliquent : l’interface web (`store.ts`) traite tous les événements ci-dessus. `rcord-client-core` ne tient que les guildes, les salons, les messages, le profil de l’utilisateur connecté et, depuis J7, ses réglages et son statut : il applique `READY` (dont `settings` et `user.status`), `GUILD_CREATE`, `GUILD_UPDATE`, `GUILD_DELETE`, `CHANNEL_CREATE`, `CHANNEL_UPDATE`, `CHANNEL_DELETE`, `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE`, `USER_UPDATE` (pour soi) et `USER_SETTINGS_UPDATE`, et ignore les événements de membres, de rôles, de réglages de salon, d’écriture, de lecture et de messages privés faute de liste correspondante.
+
+## Durcissement J47d
+
+- Reprise après retard : une session qui perd des événements reçoit `Reconnect`, puis la fermeture `4010` ; son `Resume` est accepté et répond d’abord par un `READY` complet (même `session_id`, instantané frais), puis `RESUMED`. Avant J47d, ce `Resume` était refusé par `Invalid Session`.
+- `PRESENCE_UPDATE` est regroupé : un destinataire reçoit une seule trame par changement, quel que soit le nombre de guildes partagées (`guild_id` = première guilde commune, `null` pour un ami seul) ; au-delà de 24 changements en 10 s pour un même compte, seul le dernier état part en fin de fenêtre.
+- `VOICE_STATE_UPDATE` porte `suppress: true` quand le membre n’a pas `SPEAK` dans un salon vocal ou un appel de guilde (pas en scène, où le rôle de scène fait la règle) ; le champ est absent sinon. Le serveur coupe sa voix au relais et au SFU comme une sourdine serveur.
+- `STAGE_STATE_UPDATE` ne part qu’aux membres qui voient le salon de la scène.

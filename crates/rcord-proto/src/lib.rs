@@ -5,6 +5,7 @@ pub mod automod;
 pub mod bookmark;
 pub mod bot_voice;
 pub mod calls;
+pub mod canonical;
 pub mod channel_tools;
 pub mod chat;
 pub mod companion;

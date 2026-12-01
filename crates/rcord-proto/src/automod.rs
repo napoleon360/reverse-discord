@@ -297,6 +297,44 @@ pub fn validated_actions(
     Ok(kept)
 }
 
+fn latin_twin(c: char) -> char {
+    match c {
+        '\u{0430}' | '\u{03B1}' => 'a',
+        '\u{0432}' | '\u{03B2}' => 'b',
+        '\u{0441}' | '\u{03F2}' => 'c',
+        '\u{0501}' => 'd',
+        '\u{0435}' | '\u{03B5}' => 'e',
+        '\u{04BB}' => 'h',
+        '\u{0456}' | '\u{03B9}' | '\u{0131}' => 'i',
+        '\u{0458}' => 'j',
+        '\u{043A}' | '\u{03BA}' => 'k',
+        '\u{04CF}' => 'l',
+        '\u{043C}' => 'm',
+        '\u{043F}' | '\u{03B7}' => 'n',
+        '\u{043E}' | '\u{03BF}' => 'o',
+        '\u{0440}' | '\u{03C1}' => 'p',
+        '\u{0455}' => 's',
+        '\u{0442}' | '\u{03C4}' => 't',
+        '\u{03C5}' => 'u',
+        '\u{03BD}' => 'v',
+        '\u{0461}' | '\u{03C9}' => 'w',
+        '\u{0445}' | '\u{03C7}' => 'x',
+        '\u{0443}' | '\u{03B3}' => 'y',
+        '\u{0437}' => 'z',
+        other => other,
+    }
+}
+
+pub fn normalized(content: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    let folded = crate::canonical::screened_text(content);
+    let bare: String = folded
+        .nfd()
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+        .collect();
+    bare.nfc().map(latin_twin).collect()
+}
+
 fn words(content: &str) -> Vec<String> {
     content
         .split(|c: char| !c.is_alphanumeric())
@@ -306,13 +344,14 @@ fn words(content: &str) -> Vec<String> {
 }
 
 pub fn keyword_hit(keywords: &[String], content: &str) -> Option<String> {
-    let lowered = content.to_lowercase();
-    let tokens = words(content);
+    let lowered = normalized(content);
+    let tokens = words(&lowered);
     let joined = format!(" {} ", tokens.join(" "));
     keywords.iter().find_map(|keyword| {
         let leading = keyword.starts_with('*');
         let trailing = keyword.ends_with('*') && keyword.len() > 1;
-        let inner = keyword.trim_matches('*');
+        let normalized_keyword = normalized(keyword.trim_matches('*'));
+        let inner = normalized_keyword.as_str();
         let phrase = words(inner).join(" ");
         if inner.is_empty() || phrase.is_empty() {
             return None;
@@ -442,6 +481,32 @@ mod tests {
 
     fn list(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| (*item).to_string()).collect()
+    }
+
+    #[test]
+    fn invisible_wide_accented_and_homoglyph_spellings_still_match() {
+        let keywords = vec!["arnaque".to_string(), "défense".to_string()];
+        for disguised in [
+            "arn\u{200B}aque",
+            "\u{0430}rnaque",
+            "\u{FF41}\u{FF52}\u{FF4E}\u{FF41}\u{FF51}\u{FF55}\u{FF45}",
+            "ARN\u{00C0}QUE",
+            "arn\u{00AD}aque",
+            "\u{0430}rn\u{0430}qu\u{0435}",
+        ] {
+            assert_eq!(
+                keyword_hit(&keywords, disguised).as_deref(),
+                Some("arnaque"),
+                "{disguised:?}"
+            );
+        }
+        assert_eq!(
+            keyword_hit(&keywords, "defense").as_deref(),
+            Some("défense"),
+            "accents are folded on both sides"
+        );
+        assert_eq!(keyword_hit(&keywords, "arnaques"), None);
+        assert_eq!(keyword_hit(&keywords, "\u{043A}\u{043E}\u{0442}"), None);
     }
 
     #[test]

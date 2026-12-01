@@ -7,7 +7,7 @@ use image::{
     AnimationDecoder, DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader, Limits,
 };
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::num::NonZeroU64;
 use std::path::Path;
 
@@ -25,6 +25,7 @@ const GIF_MAX_FRAMES: usize = 2_000;
 const GIF_MAX_TOTAL_PIXELS: u64 = 400_000_000;
 const GIF_FRAME_BYTES: u64 = 64 * 1024 * 1024;
 const ANIMATION_OUTPUT_PIXELS: u64 = 60_000_000;
+const ANIMATION_STRIDE_MAX: u64 = 4;
 const ANIMATION_SPEED: i32 = 10;
 const JPEG_THUMBNAIL_SUFFIX: &str = "_tj";
 const PNG_THUMBNAIL_SUFFIX: &str = "_tp";
@@ -94,6 +95,8 @@ pub enum MediaError {
     Unreadable,
     #[error("the image exceeds the processing limits")]
     TooLarge,
+    #[error("the animation holds too many frames or pixels to be processed")]
+    AnimationTooLarge,
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -786,23 +789,69 @@ fn write_still(
     Ok(format)
 }
 
-fn frame_count(source: &Path) -> Result<usize, MediaError> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GifSurvey {
+    pub width: u32,
+    pub height: u32,
+    pub frames: usize,
+    pub stride: usize,
+    pub copied: bool,
+}
+
+fn output_stride(target_pixels: u64, frames: usize) -> Result<usize, MediaError> {
+    let frames = u64::try_from(frames).unwrap_or(u64::MAX);
+    let produced = target_pixels.saturating_mul(frames);
+    let stride = produced.div_ceil(ANIMATION_OUTPUT_PIXELS).max(1);
+    if stride > ANIMATION_STRIDE_MAX {
+        return Err(MediaError::AnimationTooLarge);
+    }
+    Ok(usize::try_from(stride).unwrap_or(1))
+}
+
+pub fn survey_gif(source: &Path, fit: Fit) -> Result<GifSurvey, MediaError> {
     let mut options = gif::DecodeOptions::new();
     options.set_color_output(gif::ColorOutput::Indexed);
+    options.skip_frame_decoding(true);
     if let Some(bytes) = NonZeroU64::new(GIF_FRAME_BYTES) {
         options.set_memory_limit(gif::MemoryLimit::Bytes(bytes));
     }
     let mut decoder = options
         .read_info(BufReader::new(File::open(source)?))
         .map_err(unreadable)?;
+    let (width, height) = (u32::from(decoder.width()), u32::from(decoder.height()));
+    within_budget(width, height)?;
+    let copied = fit.keeps(width, height);
+    let canvas = u64::from(width) * u64::from(height);
     let mut frames = 0usize;
-    while decoder.read_next_frame().map_err(unreadable)?.is_some() {
+    let mut drawn = 0u64;
+    while let Some(frame) = decoder.next_frame_info().map_err(unreadable)? {
         frames += 1;
-        if frames > GIF_MAX_FRAMES {
-            break;
+        drawn = drawn.saturating_add(u64::from(frame.width) * u64::from(frame.height));
+        let composited = canvas.saturating_mul(u64::try_from(frames).unwrap_or(u64::MAX));
+        if frames > GIF_MAX_FRAMES
+            || drawn > GIF_MAX_TOTAL_PIXELS
+            || (!copied && composited > GIF_MAX_TOTAL_PIXELS)
+        {
+            return Err(MediaError::AnimationTooLarge);
         }
     }
-    Ok(frames)
+    if frames == 0 {
+        return Err(MediaError::Unreadable);
+    }
+    let stride = if copied || frames < 2 {
+        1
+    } else {
+        let (_, _, cropped_width, cropped_height) = fit.crop(width, height);
+        let (target_width, target_height) = fit.target(cropped_width, cropped_height);
+        output_stride(u64::from(target_width) * u64::from(target_height), frames)?
+    };
+    Ok(GifSurvey {
+        width,
+        height,
+        frames,
+        stride,
+        copied,
+    })
 }
 
 fn composited_budget(width: u32, height: u32, frames: usize) -> Result<(), MediaError> {
@@ -833,23 +882,89 @@ fn resize_animation(
     source: &Path,
     target: &Path,
     fit: Fit,
-    frames_expected: usize,
+    survey: &GifSurvey,
 ) -> Result<(), MediaError> {
     let mut decoder = GifDecoder::new(BufReader::new(File::open(source)?))?;
     decoder.set_limits(limits())?;
     let (width, height) = decoder.dimensions();
     within_budget(width, height)?;
-    composited_budget(width, height, frames_expected)?;
+    composited_budget(width, height, survey.frames)?;
     let canvas = Canvas {
         width,
         height,
         fit,
         repeat: repeat_of(decoder.loop_count()),
     };
-    write_frames(decoder.into_frames(), target, &canvas).map(|_| ())
+    write_frames(decoder.into_frames(), target, &canvas, survey.stride).map(|_| ())
 }
 
-fn webp_animation(source: &Path, target: &Path, fit: Fit) -> Result<bool, MediaError> {
+fn webp_chunks(source: &Path) -> Result<Option<(u32, u32, usize)>, MediaError> {
+    let mut reader = BufReader::new(File::open(source)?);
+    let mut header = [0u8; 12];
+    reader.read_exact(&mut header).map_err(unreadable)?;
+    if &header[0..4] != b"RIFF" || &header[8..12] != b"WEBP" {
+        return Err(MediaError::Unreadable);
+    }
+    let mut canvas = None;
+    let mut frames = 0usize;
+    loop {
+        let mut chunk = [0u8; 8];
+        match reader.read_exact(&mut chunk) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(error) => return Err(error.into()),
+        }
+        let size = u64::from(u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]));
+        let mut remaining = size + (size & 1);
+        match &chunk[0..4] {
+            b"VP8X" => {
+                let mut fields = [0u8; 10];
+                reader.read_exact(&mut fields).map_err(unreadable)?;
+                remaining = remaining.saturating_sub(10);
+                let side =
+                    |bytes: [u8; 3]| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0]) + 1;
+                canvas = Some((
+                    side([fields[4], fields[5], fields[6]]),
+                    side([fields[7], fields[8], fields[9]]),
+                ));
+            }
+            b"ANMF" => {
+                frames += 1;
+                if frames > GIF_MAX_FRAMES {
+                    return Err(MediaError::AnimationTooLarge);
+                }
+            }
+            _ => {}
+        }
+        reader
+            .seek_relative(i64::try_from(remaining).map_err(unreadable)?)
+            .map_err(unreadable)?;
+    }
+    Ok(canvas
+        .filter(|_| frames > 0)
+        .map(|(width, height)| (width, height, frames)))
+}
+
+pub fn webp_stride(source: &Path, fit: Fit) -> Result<usize, MediaError> {
+    let Some((width, height, frames)) = webp_chunks(source)? else {
+        return Ok(1);
+    };
+    within_budget(width, height)?;
+    let canvas = u64::from(width) * u64::from(height);
+    if canvas.saturating_mul(u64::try_from(frames).unwrap_or(u64::MAX)) > GIF_MAX_TOTAL_PIXELS {
+        return Err(MediaError::AnimationTooLarge);
+    }
+    let (_, _, cropped_width, cropped_height) = fit.crop(width, height);
+    let (target_width, target_height) = fit.target(cropped_width, cropped_height);
+    output_stride(u64::from(target_width) * u64::from(target_height), frames)
+}
+
+fn webp_animation(
+    source: &Path,
+    target: &Path,
+    fit: Fit,
+    stride: usize,
+) -> Result<bool, MediaError> {
     let mut decoder = WebPDecoder::new(BufReader::new(File::open(source)?))?;
     if !decoder.has_animation() {
         return Ok(false);
@@ -864,32 +979,58 @@ fn webp_animation(source: &Path, target: &Path, fit: Fit) -> Result<bool, MediaE
         fit,
         repeat: repeat_of(decoder.loop_count()),
     };
-    Ok(write_frames(decoder.into_frames(), target, &canvas)? > 1)
+    Ok(write_frames(decoder.into_frames(), target, &canvas, stride)? > 1)
+}
+
+fn delay_ms(delay: image::Delay) -> u32 {
+    let (numer, denom) = delay.numer_denom_ms();
+    numer.checked_div(denom.max(1)).unwrap_or(numer)
 }
 
 fn write_frames(
     frames: image::Frames<'_>,
     target: &Path,
     canvas: &Canvas,
+    stride: usize,
 ) -> Result<usize, MediaError> {
     let (width, height) = (canvas.width, canvas.height);
     let (left, top, cropped_width, cropped_height) = canvas.fit.crop(width, height);
     let (target_width, target_height) = canvas.fit.target(cropped_width, cropped_height);
+    let stride = stride.max(1);
     let mut written = Vec::new();
     let count = {
         let mut encoder = GifEncoder::new_with_speed(&mut written, ANIMATION_SPEED);
         encoder.set_repeat(canvas.repeat)?;
         let mut frames_seen = 0usize;
         let mut pixels = 0u64;
+        let mut pending: Option<(image::RgbaImage, u32)> = None;
         for frame in frames {
             frames_seen += 1;
-            pixels += u64::from(target_width) * u64::from(target_height);
-            if frames_seen > GIF_MAX_FRAMES || pixels > ANIMATION_OUTPUT_PIXELS {
-                return Err(MediaError::TooLarge);
+            if frames_seen > GIF_MAX_FRAMES {
+                return Err(MediaError::AnimationTooLarge);
             }
-            composited_budget(width, height, frames_seen)?;
+            composited_budget(width, height, frames_seen)
+                .map_err(|_| MediaError::AnimationTooLarge)?;
             let frame = frame?;
-            let delay = frame.delay();
+            let shown = delay_ms(frame.delay());
+            if !(frames_seen - 1).is_multiple_of(stride) {
+                if let Some((_, delay)) = pending.as_mut() {
+                    *delay = delay.saturating_add(shown);
+                }
+                continue;
+            }
+            if let Some((image, delay)) = pending.take() {
+                encoder.encode_frame(image::Frame::from_parts(
+                    image,
+                    0,
+                    0,
+                    image::Delay::from_numer_denom_ms(delay, 1),
+                ))?;
+            }
+            pixels += u64::from(target_width) * u64::from(target_height);
+            if pixels > ANIMATION_OUTPUT_PIXELS {
+                return Err(MediaError::AnimationTooLarge);
+            }
             let canvas = frame.into_buffer();
             let cropped =
                 image::imageops::crop_imm(&canvas, left, top, cropped_width, cropped_height)
@@ -904,7 +1045,15 @@ fn write_frames(
                     image::imageops::FilterType::Triangle,
                 )
             };
-            encoder.encode_frame(image::Frame::from_parts(resized, 0, 0, delay))?;
+            pending = Some((resized, shown));
+        }
+        if let Some((image, delay)) = pending.take() {
+            encoder.encode_frame(image::Frame::from_parts(
+                image,
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(delay, 1),
+            ))?;
         }
         if frames_seen == 0 {
             return Err(MediaError::Unreadable);
@@ -921,23 +1070,30 @@ pub fn render(
     targets: RenderTargets<'_>,
     options: RenderOptions,
 ) -> Result<Rendered, MediaError> {
+    let survey = match kind {
+        ImageKind::Gif if options.keep_animation => Some(survey_gif(source, options.fit)?),
+        _ => None,
+    };
+    let webp_step = match kind {
+        ImageKind::WebP if options.keep_animation => webp_stride(source, options.fit)?,
+        _ => 1,
+    };
     let decoded = decode(kind, source)?;
     let still = fitted(&decoded, options.fit);
     let format = write_still(&still, targets.still, options.jpeg_for_opaque)?;
-    let animated = match kind {
-        ImageKind::Gif if options.keep_animation => {
-            let frames = frame_count(source)?;
-            if frames > 1 {
-                if options.fit.keeps(decoded.width(), decoded.height()) {
+    let animated = match (kind, survey) {
+        (ImageKind::Gif, Some(survey)) => {
+            if survey.frames > 1 {
+                if survey.copied {
                     copy_animation(source, targets.animation)?;
                 } else {
-                    resize_animation(source, targets.animation, options.fit, frames)?;
+                    resize_animation(source, targets.animation, options.fit, &survey)?;
                 }
             }
-            frames > 1
+            survey.frames > 1
         }
-        ImageKind::WebP if options.keep_animation => {
-            webp_animation(source, targets.animation, options.fit)?
+        (ImageKind::WebP, _) if options.keep_animation => {
+            webp_animation(source, targets.animation, options.fit, webp_step)?
         }
         _ => false,
     };
@@ -957,6 +1113,7 @@ pub fn process(
 ) -> Result<Processed, MediaError> {
     let target = directory.join(stored_name);
     let picture = if kind == ImageKind::Gif {
+        survey_gif(source, Fit::Within(u32::MAX, u32::MAX))?;
         copy_animation(source, &target)?;
         decode(kind, &target)?
     } else {
@@ -1622,7 +1779,10 @@ mod tests {
                 encoder.write_frame(&frame).expect("frame");
             }
         }
-        assert_eq!(frame_count(&source).expect("frames"), 41);
+        assert!(matches!(
+            survey_gif(&source, Fit::Within(128, 128)),
+            Err(MediaError::AnimationTooLarge)
+        ));
         let targets = RenderTargets {
             still: &dir.join("still"),
             animation: &dir.join("animation"),
@@ -1634,7 +1794,7 @@ mod tests {
         };
         assert!(matches!(
             render(ImageKind::Gif, &source, targets, emoji),
-            Err(MediaError::TooLarge)
+            Err(MediaError::AnimationTooLarge)
         ));
         assert!(composited_budget(4_000, 2_500, 40).is_ok());
         assert!(matches!(
@@ -1645,6 +1805,212 @@ mod tests {
             composited_budget(1, 1, GIF_MAX_FRAMES + 1),
             Err(MediaError::TooLarge)
         ));
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    fn raw_gif(width: u16, height: u16, frames: usize, data: &[u8]) -> Vec<u8> {
+        let mut out = b"GIF89a".to_vec();
+        out.extend(width.to_le_bytes());
+        out.extend(height.to_le_bytes());
+        out.extend([0x80, 0, 0]);
+        out.extend([0, 0, 0, 255, 255, 255]);
+        out.extend([0x21, 0xFF, 0x0B]);
+        out.extend(b"NETSCAPE2.0");
+        out.extend([3, 1, 0, 0, 0]);
+        for _ in 0..frames {
+            out.extend([0x21, 0xF9, 4, 0, 8, 0, 0, 0]);
+            out.push(0x2C);
+            out.extend(0u16.to_le_bytes());
+            out.extend(0u16.to_le_bytes());
+            out.extend(width.to_le_bytes());
+            out.extend(height.to_le_bytes());
+            out.push(0);
+            out.push(2);
+            out.push(u8::try_from(data.len()).expect("one sub-block"));
+            out.extend(data);
+            out.push(0);
+        }
+        out.push(0x3B);
+        out
+    }
+
+    #[test]
+    fn gif_bombs_are_refused_from_their_headers_before_any_frame_is_decoded() {
+        let dir = workspace("bomb");
+        let source = dir.join("bomb.gif");
+        std::fs::write(&source, raw_gif(6_000, 6_000, 400, &[0xFF, 0xFF, 0xFF])).expect("bomb");
+        let banner = Fit::Within(960, 540);
+        let started = std::time::Instant::now();
+        assert!(matches!(
+            survey_gif(&source, banner),
+            Err(MediaError::AnimationTooLarge)
+        ));
+        let targets = RenderTargets {
+            still: &dir.join("still"),
+            animation: &dir.join("animation"),
+        };
+        let options = RenderOptions {
+            fit: banner,
+            jpeg_for_opaque: true,
+            keep_animation: true,
+        };
+        assert!(
+            matches!(
+                render(ImageKind::Gif, &source, targets, options),
+                Err(MediaError::AnimationTooLarge)
+            ),
+            "the corrupt pixel data is never reached"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "refused in {:?}",
+            started.elapsed()
+        );
+        assert!(!dir.join("still").exists());
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn attachment_gif_bombs_are_refused_before_their_frames_are_copied() {
+        let dir = workspace("attachment-bomb");
+        let source = dir.join("bomb.gif");
+        std::fs::write(&source, raw_gif(6_000, 6_000, 400, &[0xFF, 0xFF, 0xFF])).expect("bomb");
+        let started = std::time::Instant::now();
+        assert!(matches!(
+            process(ImageKind::Gif, &source, &dir, "stored"),
+            Err(MediaError::AnimationTooLarge)
+        ));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert!(!dir.join("stored").exists(), "nothing was written");
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    fn riff_webp(width: u32, height: u32, frames: usize) -> Vec<u8> {
+        let mut body = b"WEBP".to_vec();
+        body.extend(b"VP8X");
+        body.extend(10u32.to_le_bytes());
+        body.extend([0x02, 0, 0, 0]);
+        body.extend(&(width - 1).to_le_bytes()[..3]);
+        body.extend(&(height - 1).to_le_bytes()[..3]);
+        body.extend(b"ANIM");
+        body.extend(6u32.to_le_bytes());
+        body.extend([0, 0, 0, 0, 0, 0]);
+        for _ in 0..frames {
+            body.extend(b"ANMF");
+            body.extend(17u32.to_le_bytes());
+            body.extend([0xFF; 17]);
+            body.push(0);
+        }
+        let mut out = b"RIFF".to_vec();
+        out.extend(u32::try_from(body.len()).expect("small file").to_le_bytes());
+        out.extend(body);
+        out
+    }
+
+    #[test]
+    fn animated_webp_is_surveyed_from_its_chunks_before_any_frame_is_decoded() {
+        let dir = workspace("webp-survey");
+        let bomb = dir.join("bomb.webp");
+        std::fs::write(&bomb, riff_webp(6_000, 6_000, 400)).expect("bomb");
+        let banner = Fit::Within(960, 540);
+        assert!(matches!(
+            webp_stride(&bomb, banner),
+            Err(MediaError::AnimationTooLarge)
+        ));
+        let targets = RenderTargets {
+            still: &dir.join("still"),
+            animation: &dir.join("animation"),
+        };
+        let options = RenderOptions {
+            fit: banner,
+            jpeg_for_opaque: true,
+            keep_animation: true,
+        };
+        assert!(
+            matches!(
+                render(ImageKind::WebP, &bomb, targets, options),
+                Err(MediaError::AnimationTooLarge)
+            ),
+            "the corrupt frames are never reached"
+        );
+        let hd = dir.join("hd.webp");
+        std::fs::write(&hd, riff_webp(1_280, 720, 135)).expect("hd");
+        assert_eq!(webp_stride(&hd, banner).expect("hd banner"), 2);
+        let still = dir.join("still.webp");
+        std::fs::write(&still, riff_webp(1_280, 720, 0)).expect("still");
+        assert_eq!(webp_stride(&still, banner).expect("no animation"), 1);
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn hd_banner_animations_are_subsampled_and_keep_their_duration() {
+        assert_eq!(output_stride(960 * 540, 135).expect("banner"), 2);
+        assert_eq!(output_stride(128 * 128, 2_000).expect("emoji"), 1);
+        assert!(matches!(
+            output_stride(960 * 540, 2_000),
+            Err(MediaError::AnimationTooLarge)
+        ));
+        let dir = workspace("hd-banner");
+        let source = dir.join("banner.gif");
+        {
+            let palette = [20u8, 30, 40, 200, 210, 220, 90, 10, 160];
+            let mut encoder = gif::Encoder::new(
+                File::create(&source).expect("source file"),
+                1_280,
+                720,
+                &palette,
+            )
+            .expect("gif encoder");
+            encoder.set_repeat(gif::Repeat::Infinite).expect("repeat");
+            for index in 0..135u16 {
+                let (width, height) = if index == 0 { (1_280, 720) } else { (64, 36) };
+                let shade = u8::try_from(index % 3).expect("palette index");
+                let frame = gif::Frame {
+                    left: if index == 0 { 0 } else { (index * 9) % 1_200 },
+                    top: if index == 0 { 0 } else { (index * 5) % 680 },
+                    width,
+                    height,
+                    delay: 4,
+                    buffer: std::borrow::Cow::Owned(vec![
+                        shade;
+                        usize::from(width) * usize::from(height)
+                    ]),
+                    ..gif::Frame::default()
+                };
+                encoder.write_frame(&frame).expect("frame");
+            }
+        }
+        let banner = Fit::Within(960, 540);
+        let survey = survey_gif(&source, banner).expect("survey");
+        assert_eq!(
+            (survey.width, survey.height, survey.frames, survey.stride),
+            (1_280, 720, 135, 2)
+        );
+        assert!(!survey.copied);
+        let targets = RenderTargets {
+            still: &dir.join("still"),
+            animation: &dir.join("animation.gif"),
+        };
+        let rendered = render(
+            ImageKind::Gif,
+            &source,
+            targets,
+            RenderOptions {
+                fit: banner,
+                jpeg_for_opaque: true,
+                keep_animation: true,
+            },
+        )
+        .expect("an HD banner is accepted");
+        assert!(rendered.animated);
+        assert_eq!((rendered.width, rendered.height), (960, 540));
+        let frames = frames_of(&dir.join("animation.gif"));
+        assert_eq!(frames.len(), 68);
+        assert!(frames
+            .iter()
+            .all(|(width, height, _)| (*width, *height) == (960, 540)));
+        let total: u32 = frames.iter().map(|(_, _, delay)| u32::from(*delay)).sum();
+        assert_eq!(total, 135 * 4, "the subsampled animation lasts as long");
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 

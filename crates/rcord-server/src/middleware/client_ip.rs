@@ -229,6 +229,15 @@ pub fn rate_network(ip: IpAddr) -> String {
     }
 }
 
+pub fn rate_site(ip: IpAddr) -> Option<String> {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) if v6.segments()[0] & GLOBAL_UNICAST_MASK == GLOBAL_UNICAST_PREFIX => {
+            Some(format!("{}/48", mask(IpAddr::V6(v6), 48)))
+        }
+        _ => None,
+    }
+}
+
 pub fn approximate(ip: IpAddr) -> String {
     match ip.to_canonical() {
         ip @ IpAddr::V4(_) => format!("{}/24", mask(ip, 24)),

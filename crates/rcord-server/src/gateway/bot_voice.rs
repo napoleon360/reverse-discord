@@ -203,6 +203,21 @@ pub async fn may_speak(
     }
 }
 
+async fn owner_crowded(state: &AppState, bot_user_id: UserId) -> AppResult<bool> {
+    let pool = &state.db.pool;
+    let Some(application) = rcord_db::repos::applications::by_bot_user(pool, bot_user_id).await?
+    else {
+        return Ok(false);
+    };
+    let seated = rcord_db::repos::applications::list_for_owner(pool, application.owner_id)
+        .await?
+        .into_iter()
+        .filter(|other| other.bot_user_id != bot_user_id)
+        .filter(|other| state.voice.get(other.bot_user_id).is_some())
+        .count();
+    Ok(seated >= rcord_proto::bot_voice::BOT_VOICE_PER_OWNER)
+}
+
 async fn join(
     state: &AppState,
     bot_user_id: UserId,
@@ -233,6 +248,9 @@ async fn join(
     if capacity.is_some_and(|limit| state.voice.is_full(bot_user_id, channel_id, limit)) {
         return Err(AppError::VoiceChannelFull);
     }
+    if owner_crowded(state, bot_user_id).await? {
+        return Err(crowded());
+    }
     let preferred = if state.sfu.reachable().await {
         VoiceMode::Sfu
     } else {
@@ -252,8 +270,8 @@ async fn join(
             target,
             Admission {
                 moderation,
-                stage_role: None,
                 bot: true,
+                ..Admission::default()
             },
             preferred,
             None,
@@ -422,20 +440,21 @@ impl Clock {
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
     headers: HeaderMap,
+    client: Option<axum::Extension<crate::middleware::client_ip::ClientIp>>,
     State(state): State<AppState>,
 ) -> Response {
     if !crate::middleware::security_headers::websocket_origin_allowed(&state.http, &headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    match state.relay_connections.clone().try_acquire_owned() {
-        Ok(permit) => ws
+    let network = super::admission::network_of(client.as_deref());
+    match state.ws_lobby.enter(network) {
+        Some(ticket) => ws
             .max_message_size(BOT_VOICE_CONTROL_MAX_BYTES)
             .max_frame_size(BOT_VOICE_CONTROL_MAX_BYTES)
             .on_upgrade(move |socket| async move {
-                let _permit = permit;
-                handle(socket, state).await;
+                handle(socket, state, ticket).await;
             }),
-        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
 
@@ -627,11 +646,16 @@ async fn verdict(state: &AppState, session: &Session, connection: u64) -> Verdic
     }
 }
 
-async fn handle(mut socket: WebSocket, state: AppState) {
+async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission::LobbyTicket) {
     let Some((bot_user_id, channel_id)) = greeted(&mut socket, &state).await else {
         refuse(&mut socket, "unauthorized").await;
         return;
     };
+    let Ok(_permit) = state.bot_voice_connections.clone().try_acquire_owned() else {
+        refuse(&mut socket, super::admission::SERVER_FULL_REASON).await;
+        return;
+    };
+    drop(ticket);
     let Some(current) = state
         .voice
         .get(bot_user_id)

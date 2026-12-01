@@ -1,4 +1,4 @@
-use super::client_ip::{rate_network, ClientIp, TrustedProxies};
+use super::client_ip::{rate_network, rate_site, ClientIp, TrustedProxies};
 use crate::error::AppError;
 use crate::state::AppState;
 use axum::extract::{ConnectInfo, Request, State};
@@ -36,6 +36,11 @@ pub const LOGIN_TIER: Tier = Tier {
     name: "login",
     burst: 30.0,
     refill_per_sec: 0.1,
+};
+pub const LOGIN_SITE_TIER: Tier = Tier {
+    name: "login-site",
+    burst: 90.0,
+    refill_per_sec: 0.3,
 };
 pub const REFRESH_TIER: Tier = Tier {
     name: "refresh",
@@ -228,6 +233,13 @@ fn client_ip(req: &Request, proxies: &TrustedProxies) -> ClientIp {
     ClientIp(proxies.client_ip(peer, req.headers()))
 }
 
+fn site_key(client: ClientIp) -> Option<String> {
+    client
+        .0
+        .and_then(rate_site)
+        .map(|site| format!("site:{site}"))
+}
+
 fn client_key(client: ClientIp) -> String {
     match client {
         ClientIp(Some(ip)) => format!("ip:{}", rate_network(ip)),
@@ -333,6 +345,17 @@ pub async fn limit_requests(
                 .take(&tier_key, tier.burst, tier.refill_per_sec)
         {
             return limited(retry_after);
+        }
+        if tier == LOGIN_TIER || tier == REGISTER_TIER {
+            if let Some(site) = site_key(client) {
+                if let Err(retry_after) = state.rate_limiter.take(
+                    &format!("{}:{site}", LOGIN_SITE_TIER.name),
+                    LOGIN_SITE_TIER.burst,
+                    LOGIN_SITE_TIER.refill_per_sec,
+                ) {
+                    return limited(retry_after);
+                }
+            }
         }
     }
     next.run(req).await
@@ -540,6 +563,40 @@ mod tests {
         );
         assert_eq!(key(request(Some("[::1]:4000"), None)), "ip:::1");
         assert_eq!(key(request(Some("[fe80::1]:4000"), None)), "ip:fe80::1");
+    }
+
+    #[test]
+    fn logins_from_one_ipv6_site_also_share_a_slash_48_bucket() {
+        let site = |peer: &str| {
+            let req = request(Some(peer), None);
+            site_key(client_ip(&req, &TrustedProxies::default()))
+        };
+        assert_eq!(
+            site("[2001:db8:1:2::1]:4000").as_deref(),
+            Some("site:2001:db8:1::/48")
+        );
+        assert_eq!(
+            site("[2001:db8:1:ffff::9]:4000"),
+            site("[2001:db8:1:2::1]:4000")
+        );
+        assert_ne!(site("[2001:db8:2::1]:4000"), site("[2001:db8:1:2::1]:4000"));
+        assert_eq!(site("203.0.113.7:4000"), None);
+        assert_eq!(site("[fd7a:115c:a1e0:ab12::1]:4000"), None);
+        let limiter = RateLimiter::default();
+        let mut admitted = 0;
+        for _ in 0..200 {
+            if limiter
+                .take(
+                    "login-site:site:2001:db8:1::/48",
+                    LOGIN_SITE_TIER.burst,
+                    LOGIN_SITE_TIER.refill_per_sec,
+                )
+                .is_ok()
+            {
+                admitted += 1;
+            }
+        }
+        assert_eq!(admitted, 90);
     }
 
     #[test]

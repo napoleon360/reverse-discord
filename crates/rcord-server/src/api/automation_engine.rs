@@ -127,6 +127,26 @@ async fn send(
         .await
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "the target channel no longer exists".to_string())?;
+    let creator = run
+        .rule
+        .created_by
+        .ok_or_else(|| "the automation has no author any more".to_string())?;
+    let granted = rcord_db::repos::roles::channel_permissions(
+        &state.db.pool,
+        channel.guild_id,
+        channel.id,
+        creator,
+    )
+    .await
+    .map_err(|error| error.to_string())?
+    .unwrap_or(rcord_proto::Permissions::empty());
+    let writes = rcord_proto::Permissions::VIEW_CHANNEL | rcord_proto::Permissions::SEND_MESSAGES;
+    if !granted.contains(writes) {
+        return Err(format!(
+            "the author of the automation cannot write in {}",
+            channel.name
+        ));
+    }
     let app = AppMessage {
         embeds,
         ..app_part(run.rule, run.interaction.clone())

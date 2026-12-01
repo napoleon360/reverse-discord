@@ -39,7 +39,7 @@ fn event_guild(event: &GatewayEvent) -> Option<GuildId> {
         Scope::Channel { guild_id, .. }
         | Scope::Joined { guild_id, .. }
         | Scope::Left { guild_id, .. } => Some(guild_id),
-        Scope::User(_) => dispatcher::payload_guild_id(&event.frame),
+        Scope::User(_) | Scope::Presence(_) => dispatcher::payload_guild_id(&event.frame),
     }
 }
 
@@ -81,12 +81,16 @@ pub struct AppState {
     pub events: EventBus,
     pub access: Arc<AccessEpochs>,
     pub ws_connections: Arc<Semaphore>,
+    pub ws_lobby: Arc<crate::gateway::admission::Lobby>,
+    pub ws_accounts: Arc<crate::gateway::admission::AccountSockets>,
+    pub bot_voice_connections: Arc<Semaphore>,
     pub rate_limiter: Arc<RateLimiter>,
     pub voice: Arc<VoiceRegistry>,
     pub relay: Arc<RelayHub>,
     pub relay_connections: Arc<Semaphore>,
     pub sfu: Arc<SfuLink>,
     pub image_jobs: Arc<Semaphore>,
+    pub uploads: Arc<crate::api::uploads::UploadLedger>,
     pub embeds: Arc<EmbedService>,
     pub outbound: Arc<crate::storage::unfurl::Outbound>,
     pub gifs: Arc<crate::gifs::GifProvider>,
@@ -113,6 +117,11 @@ impl AppState {
         let events = EventBus::new(config.gateway_event_buffer, Arc::clone(&access));
         let ws_connections = Arc::new(Semaphore::new(config.max_ws_connections));
         let relay_connections = Arc::new(Semaphore::new(config.max_ws_connections));
+        let bot_voice_connections = Arc::new(Semaphore::new(config.max_ws_connections));
+        let ws_lobby = Arc::new(crate::gateway::admission::Lobby::new(
+            crate::gateway::admission::LOBBY_PER_NETWORK,
+            config.max_ws_connections,
+        ));
         let sfu = Arc::new(SfuLink::new(
             config.voice_control_addr.clone(),
             &config.voice_token_secret,
@@ -129,12 +138,16 @@ impl AppState {
             events,
             access,
             ws_connections,
+            ws_lobby,
+            ws_accounts: Arc::new(crate::gateway::admission::AccountSockets::default()),
+            bot_voice_connections,
             rate_limiter: Arc::new(RateLimiter::default()),
             voice: Arc::new(VoiceRegistry::default()),
             relay: Arc::new(RelayHub::default()),
             relay_connections,
             sfu,
             image_jobs: Arc::new(Semaphore::new(IMAGE_JOB_SLOTS)),
+            uploads: Arc::new(crate::api::uploads::UploadLedger::default()),
             embeds: Arc::new(EmbedService::new(Network::Public)),
             outbound: Arc::new(crate::storage::unfurl::Outbound::new(Network::Public)),
             gifs: Arc::new(crate::gifs::GifProvider::disabled()),

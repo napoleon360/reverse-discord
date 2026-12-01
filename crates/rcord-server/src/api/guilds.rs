@@ -58,6 +58,10 @@ pub(super) async fn require_permission(
 ) -> AppResult<()> {
     require_member(state, guild_id, user_id).await?;
     let granted = guilds::member_permissions(&state.db.pool, guild_id, user_id).await?;
+    if !super::moderation::UNRESTRICTED.contains(required) {
+        let restriction = super::moderation::restriction(state, guild_id, user_id, granted).await?;
+        super::moderation::check_restriction(restriction, required)?;
+    }
     if granted.grants(required) {
         Ok(())
     } else {
@@ -272,10 +276,10 @@ pub(super) fn announce_arrival(state: &AppState, guild_id: GuildId, user: User) 
     ));
     let view = presence::view(user_id, presence::Viewer::Member, presence::now_secs());
     if view.custom_status.is_some() || !view.activities.is_empty() {
-        let _ = state.events.send(GatewayEvent {
-            scope: crate::gateway::dispatcher::Scope::Guild(guild_id),
-            frame: presence::update_frame(user_id, Some(guild_id), view),
-        });
+        let _ = state.events.send(GatewayEvent::new(
+            crate::gateway::dispatcher::Scope::Guild(guild_id),
+            presence::update_frame(user_id, Some(guild_id), view),
+        ));
     }
 }
 
@@ -367,6 +371,7 @@ pub(super) fn announce_departure(state: &AppState, guild_id: GuildId, user_id: U
         GatewayEvent::payload(&GuildDeleteEvent { id: guild_id }),
     ));
     voice_state::leave_guild_member(state, guild_id, user_id);
+    crate::gateway::whiteboard::evict_guild_member(state, guild_id, user_id);
     let _ = state.events.send(GatewayEvent::guild(
         guild_id,
         GUILD_MEMBER_REMOVE,

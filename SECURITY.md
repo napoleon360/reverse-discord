@@ -80,6 +80,18 @@ RCORD_ADMIN_ALLOWLIST=<identifiant de votre compte>
 3. Se promouvoir sur l’hôte : `sudo bash -c 'set -a; . /etc/rcord/rcord.env; set +a; runuser -u rcord -- /opt/rcord/rcord-cli admin promote <nom> --yes'`, puis poser son identifiant dans `RCORD_ADMIN_ALLOWLIST` et redémarrer `rcord-server`.
 4. Relire régulièrement le journal de sécurité (`rcord-cli admin security-log --limit 50`).
 
+## Remédiation de l’audit J47a (J47d)
+
+L’audit offensif de J47a (`docs/audit-securite.md`) a été corrigé pour tous ses constats élevés et moyens et pour les faibles prioritaires ; l’état de chaque constat est tenu dans `ETAT_PROJET.md` (sections 8 et 9). Points visibles de l’exploitation :
+
+- Toute route d’administration qui modifie l’instance exige une confirmation sudo fraîche ; suspendre un compte arrête aussi ses robots.
+- Gateway : salle d’attente de 8 sockets non identifiées par réseau, 3 s pour s’identifier, 16 sockets par compte humain ; `RCORD_MAX_WS_CONNECTIONS` reste le plafond global.
+- Connexion : verrou par compte, essais parallèles réservés avant Argon2, noms inconnus limités pour toute l’instance (503 `50004`), seau par réseau sur la connexion et l’inscription ; le journal de sécurité ne garde qu’un quart de refus anonymes.
+- Images : les en-têtes GIF et WebP sont relus avant tout décodage ; une bombe de décompression est refusée en quelques millisecondes.
+- Quotas : la taille d’un envoi est réservée avant la relecture des quotas ; trois envois simultanés par compte.
+- Noms d’utilisateur : unicité après NFKC et repli de casse (`Kevin` et le même nom écrit avec le signe kelvin U+212A ne font qu’un) ; les homographes d’écritures différentes (cyrillique) ne sont pas couverts.
+- SDK : le jeton d’un robot ne part qu’en `https://`, `wss://` ou vers la boucle locale, sans suivre de redirection.
+
 ## Limites connues
 
 - Si la réponse d’un rafraîchissement se perd (coupure réseau au mauvais moment), le client présente de nouveau l’ancien jeton : le serveur y voit un vol, ferme la session et envoie une alerte. L’utilisateur se reconnecte ; c’est le prix d’une détection sans délai de grâce.

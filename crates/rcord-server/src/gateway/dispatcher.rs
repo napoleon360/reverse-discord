@@ -8,6 +8,7 @@ use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::Permissions;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const MEMBERSHIP_CACHE_TTL: Duration = Duration::from_secs(30);
@@ -39,20 +40,45 @@ pub enum Scope {
         guild_id: GuildId,
     },
     Closed(GuildId),
+    Presence(UserId),
+}
+
+#[derive(Debug)]
+pub struct PresenceFanout {
+    pub guilds: Vec<GuildId>,
+    pub friends: Vec<UserId>,
+    pub friend_frame: GatewayFrame,
 }
 
 #[derive(Clone, Debug)]
 pub struct GatewayEvent {
     pub scope: Scope,
     pub frame: GatewayFrame,
+    pub fanout: Option<Arc<PresenceFanout>>,
 }
 
 impl GatewayEvent {
-    pub fn guild(guild_id: GuildId, event: &str, data: serde_json::Value) -> Self {
+    pub fn new(scope: Scope, frame: GatewayFrame) -> Self {
         Self {
-            scope: Scope::Guild(guild_id),
-            frame: GatewayFrame::dispatch(0, event, data),
+            scope,
+            frame,
+            fanout: None,
         }
+    }
+
+    pub fn presence(emitter: UserId, member_frame: GatewayFrame, fanout: PresenceFanout) -> Self {
+        Self {
+            scope: Scope::Presence(emitter),
+            frame: member_frame,
+            fanout: Some(Arc::new(fanout)),
+        }
+    }
+
+    pub fn guild(guild_id: GuildId, event: &str, data: serde_json::Value) -> Self {
+        Self::new(
+            Scope::Guild(guild_id),
+            GatewayFrame::dispatch(0, event, data),
+        )
     }
 
     pub fn channel(
@@ -61,20 +87,17 @@ impl GatewayEvent {
         event: &str,
         data: serde_json::Value,
     ) -> Self {
-        Self {
-            scope: Scope::Channel {
+        Self::new(
+            Scope::Channel {
                 guild_id,
                 channel_id,
             },
-            frame: GatewayFrame::dispatch(0, event, data),
-        }
+            GatewayFrame::dispatch(0, event, data),
+        )
     }
 
     pub fn user(user_id: UserId, event: &str, data: serde_json::Value) -> Self {
-        Self {
-            scope: Scope::User(user_id),
-            frame: GatewayFrame::dispatch(0, event, data),
-        }
+        Self::new(Scope::User(user_id), GatewayFrame::dispatch(0, event, data))
     }
 
     pub fn users(user_ids: &[UserId], event: &str, data: &serde_json::Value) -> Vec<Self> {
@@ -90,24 +113,24 @@ impl GatewayEvent {
         event: &str,
         data: serde_json::Value,
     ) -> Self {
-        Self {
-            scope: Scope::Joined { user_id, guild_id },
-            frame: GatewayFrame::dispatch(0, event, data),
-        }
+        Self::new(
+            Scope::Joined { user_id, guild_id },
+            GatewayFrame::dispatch(0, event, data),
+        )
     }
 
     pub fn left(user_id: UserId, guild_id: GuildId, event: &str, data: serde_json::Value) -> Self {
-        Self {
-            scope: Scope::Left { user_id, guild_id },
-            frame: GatewayFrame::dispatch(0, event, data),
-        }
+        Self::new(
+            Scope::Left { user_id, guild_id },
+            GatewayFrame::dispatch(0, event, data),
+        )
     }
 
     pub fn closed(guild_id: GuildId, event: &str, data: serde_json::Value) -> Self {
-        Self {
-            scope: Scope::Closed(guild_id),
-            frame: GatewayFrame::dispatch(0, event, data),
-        }
+        Self::new(
+            Scope::Closed(guild_id),
+            GatewayFrame::dispatch(0, event, data),
+        )
     }
 
     pub fn payload<T: serde::Serialize>(data: &T) -> serde_json::Value {
@@ -154,6 +177,30 @@ impl Audience {
             visible: HashMap::new(),
             refreshed: Instant::now(),
         }
+    }
+
+    pub async fn invalidate(&mut self, pool: &SqlitePool) {
+        self.refresh(pool, Instant::now()).await;
+    }
+
+    pub fn presence_frame(&self, event: &GatewayEvent) -> Option<GatewayFrame> {
+        let fanout = event.fanout.as_ref()?;
+        if fanout.friends.contains(&self.user_id) {
+            return Some(fanout.friend_frame.clone());
+        }
+        let shared = fanout
+            .guilds
+            .iter()
+            .copied()
+            .find(|guild_id| self.guilds.contains(guild_id))?;
+        let mut frame = event.frame.clone();
+        if let Some(data) = frame.d.as_mut().and_then(serde_json::Value::as_object_mut) {
+            data.insert(
+                "guild_id".into(),
+                serde_json::to_value(shared).unwrap_or_default(),
+            );
+        }
+        Some(frame)
     }
 
     async fn refresh(&mut self, pool: &SqlitePool, now: Instant) {
@@ -242,6 +289,7 @@ impl Audience {
                 Some(recipient)
             }
             Scope::Closed(guild_id) => Some(self.evict(guild_id)),
+            Scope::Presence(_) => Some(false),
         }
     }
 
@@ -487,5 +535,39 @@ mod tests {
             }
         );
         assert_eq!(GatewayEvent::payload(&guild_id), serde_json::json!("9"));
+    }
+
+    #[test]
+    fn one_presence_event_reaches_friends_and_guild_mates_with_the_right_view() {
+        let shared = GuildId::from_u64(40);
+        let emitter = UserId::from_u64(1);
+        let event = GatewayEvent::presence(
+            emitter,
+            GatewayFrame::dispatch(
+                0,
+                "PRESENCE_UPDATE",
+                serde_json::json!({ "user_id": "1", "guild_id": null, "status": "dnd" }),
+            ),
+            PresenceFanout {
+                guilds: vec![GuildId::from_u64(39), shared],
+                friends: vec![UserId::from_u64(3)],
+                friend_frame: GatewayFrame::dispatch(
+                    0,
+                    "PRESENCE_UPDATE",
+                    serde_json::json!({ "user_id": "1", "guild_id": null, "status": "dnd", "activities": [] }),
+                ),
+            },
+        );
+        let mate = Audience::new(UserId::from_u64(2), vec![shared]);
+        let delivered = mate.presence_frame(&event).expect("guild mate");
+        assert_eq!(delivered.d.as_ref().expect("data")["guild_id"], "40");
+        let friend = Audience::new(UserId::from_u64(3), vec![shared]);
+        let seen = friend.presence_frame(&event).expect("friend");
+        assert!(seen.d.as_ref().expect("data")["guild_id"].is_null());
+        assert!(seen.d.as_ref().expect("data").get("activities").is_some());
+        let stranger = Audience::new(UserId::from_u64(4), vec![GuildId::from_u64(99)]);
+        assert!(stranger.presence_frame(&event).is_none());
+        let mut plain = Audience::new(UserId::from_u64(2), vec![shared]);
+        assert_eq!(plain.targeted(event.scope), Some(false));
     }
 }

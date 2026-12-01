@@ -765,6 +765,9 @@ async fn a_secret_conversation_stores_only_ciphertext_and_never_reaches_the_sear
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{early}");
     assert_eq!(early["code"], 40038);
+    let (status, nothing_yet) = server.get("/users/@me/e2ee-key", &alice).await;
+    assert_eq!(status, StatusCode::OK, "no key yet is not an error");
+    assert!(nothing_yet.is_null(), "{nothing_yet}");
     let mut private = public_jwk(3);
     private["d"] = json!(coordinate(9));
     let (status, leaked) = server
@@ -973,6 +976,38 @@ async fn a_secret_conversation_stores_only_ciphertext_and_never_reaches_the_sear
     assert_eq!(status, StatusCode::OK, "{search}");
     assert_eq!(search["total"], 0, "{search}");
 
+    let (status, refused) = server
+        .put(
+            "/users/@me/e2ee-key",
+            &bob,
+            json!({ "public_key_jwk": public_jwk(11) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(
+        refused["code"], 40058,
+        "replacing a published key needs sudo"
+    );
+    let (status, same) = server
+        .put(
+            "/users/@me/e2ee-key",
+            &bob,
+            json!({ "public_key_jwk": public_jwk(5) }),
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "republishing the same key stays free: {same}"
+    );
+    let (status, sudo) = server
+        .post(
+            "/auth/sudo",
+            &bob,
+            json!({ "password": "j30 correct horse battery" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sudo}");
     let (status, rotated) = server
         .put(
             "/users/@me/e2ee-key",

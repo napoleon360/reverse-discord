@@ -37,7 +37,8 @@ const LEGACY_MIGRATIONS: [&str; 7] = [
 ];
 const EVERYONE_MIGRATION: &str = include_str!("../../migrations/0008_everyone_role.sql");
 const LATER_COLUMNS: &str = "ALTER TABLE roles ADD COLUMN mentionable INTEGER NOT NULL DEFAULT 1;
-     ALTER TABLE messages ADD COLUMN thread_id INTEGER;";
+     ALTER TABLE messages ADD COLUMN thread_id INTEGER;
+     ALTER TABLE users ADD COLUMN username_canonical TEXT;";
 const MESSAGING_MIGRATION: &str = include_str!("../../migrations/0009_j2_messaging.sql");
 
 type LegacyAttachmentRow = (
@@ -1780,6 +1781,10 @@ async fn server_mute_and_deafen_flags_persist_per_member() {
         voice::moderation(&pool, GUILD, MEMBER)
             .await
             .expect("moderation after rejoining"),
-        Some(voice::Moderation::default())
+        Some(voice::Moderation {
+            server_mute: true,
+            server_deaf: true,
+        }),
+        "a server mute outlives leaving and rejoining"
     );
 }

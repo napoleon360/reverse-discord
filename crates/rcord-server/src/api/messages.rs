@@ -349,7 +349,9 @@ pub(super) async fn post(
             + stickers.len()
             + usize::from(body.forwarded.is_some()),
     )?;
-    let ChannelAccess { channel, granted } = access;
+    let ChannelAccess {
+        channel, granted, ..
+    } = access;
     let mut replied = None;
     if let Some(reply_to) = body.reply_to {
         let target = messages::get(&state.db.pool, reply_to)
@@ -372,7 +374,10 @@ pub(super) async fn post(
             channel: &channel,
             author: user_id,
             granted,
-            content: &screened_text(screened.unwrap_or(&content), app.as_ref()),
+            content: &forwarded_text(
+                &screened_text(screened.unwrap_or(&content), app.as_ref()),
+                body.forwarded.as_ref(),
+            ),
             mentions: found.users.len()
                 + found.role_ids.len()
                 + usize::from(found.mention_everyone()),
@@ -510,6 +515,13 @@ fn screened_text(content: &str, app: Option<&AppMessage>) -> String {
         }
     }
     text
+}
+
+fn forwarded_text(text: &str, forwarded: Option<&rcord_proto::chat::ForwardedMessage>) -> String {
+    match forwarded {
+        Some(snapshot) => format!("{text}\n{}\n{}", snapshot.author_name, snapshot.content),
+        None => text.to_string(),
+    }
 }
 
 fn app_only() -> AppError {
@@ -723,7 +735,9 @@ pub async fn edit(
     if !own {
         access.require(Permissions::MANAGE_MESSAGES)?;
     }
-    let ChannelAccess { channel, granted } = access;
+    let ChannelAccess {
+        channel, granted, ..
+    } = access;
     require_participation(&state, channel.guild_id, user.id).await?;
     let mut next = msg;
     let mut changed = false;

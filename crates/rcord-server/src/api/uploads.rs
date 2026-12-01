@@ -6,7 +6,7 @@ use crate::error::{AppError, AppResult};
 use crate::maintenance::UPLOAD_SUFFIX;
 use crate::state::AppState;
 use crate::storage::local_fs;
-use crate::storage::media::{self, Detected, ImageKind, MediaError, Processed};
+use crate::storage::media::{self, Detected, ImageKind, Processed};
 use crate::storage::signed_url::{self, Presented, UrlScope, Variant};
 use axum::extract::multipart::{Field, MultipartError};
 use axum::extract::{Multipart, Path, Query, Request, State};
@@ -363,7 +363,147 @@ pub async fn instance_room(state: &AppState) -> AppResult<()> {
     Ok(())
 }
 
+pub const UPLOADS_IN_FLIGHT: usize = 3;
+pub const UPLOAD_SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+#[derive(Default)]
+pub struct UploadLedger {
+    inner: std::sync::Mutex<LedgerState>,
+}
+
+#[derive(Default)]
+struct LedgerState {
+    slots: std::collections::HashMap<UserId, std::sync::Arc<tokio::sync::Semaphore>>,
+    reserved: std::collections::HashMap<UserId, u64>,
+    total: u64,
+}
+
+impl LedgerState {
+    fn unhold(&mut self, user_id: UserId, bytes: u64) {
+        self.total = self.total.saturating_sub(bytes);
+        if let Some(mine) = self.reserved.get_mut(&user_id) {
+            *mine = mine.saturating_sub(bytes);
+            if *mine == 0 {
+                self.reserved.remove(&user_id);
+            }
+        }
+    }
+
+    fn forget_idle(&mut self, user_id: UserId) {
+        if self
+            .slots
+            .get(&user_id)
+            .is_some_and(|slots| std::sync::Arc::strong_count(slots) == 1)
+        {
+            self.slots.remove(&user_id);
+        }
+    }
+}
+
+pub struct UploadTicket {
+    ledger: std::sync::Arc<UploadLedger>,
+    user_id: UserId,
+    bytes: u64,
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
+fn ledger_lock(ledger: &UploadLedger) -> std::sync::MutexGuard<'_, LedgerState> {
+    ledger
+        .inner
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl UploadLedger {
+    pub async fn enter(
+        self: &std::sync::Arc<Self>,
+        user_id: UserId,
+        max: usize,
+        wait: std::time::Duration,
+    ) -> Option<UploadTicket> {
+        let slots = {
+            let mut state = ledger_lock(self);
+            std::sync::Arc::clone(
+                state
+                    .slots
+                    .entry(user_id)
+                    .or_insert_with(|| std::sync::Arc::new(tokio::sync::Semaphore::new(max))),
+            )
+        };
+        let acquired = tokio::time::timeout(wait, slots.acquire_owned()).await;
+        match acquired {
+            Ok(Ok(permit)) => Some(UploadTicket {
+                ledger: std::sync::Arc::clone(self),
+                user_id,
+                bytes: 0,
+                permit: Some(permit),
+            }),
+            _ => {
+                ledger_lock(self).forget_idle(user_id);
+                None
+            }
+        }
+    }
+
+    pub fn hold(&self, ticket: &mut UploadTicket, bytes: u64) -> (u64, u64) {
+        let mut state = ledger_lock(self);
+        let mine = state.reserved.entry(ticket.user_id).or_default();
+        *mine = mine.saturating_add(bytes);
+        let mine = *mine;
+        state.total = state.total.saturating_add(bytes);
+        ticket.bytes = ticket.bytes.saturating_add(bytes);
+        (mine, state.total)
+    }
+
+    pub fn release(&self, ticket: &mut UploadTicket) {
+        ledger_lock(self).unhold(ticket.user_id, ticket.bytes);
+        ticket.bytes = 0;
+    }
+}
+
+impl Drop for UploadTicket {
+    fn drop(&mut self) {
+        drop(self.permit.take());
+        let mut state = ledger_lock(&self.ledger);
+        state.unhold(self.user_id, self.bytes);
+        state.forget_idle(self.user_id);
+    }
+}
+
+pub(super) struct QuotaRooms {
+    per_file: i64,
+    personal: Option<(i64, i64)>,
+    shared: Option<(i64, i64)>,
+}
+
+impl QuotaRooms {
+    fn personal_room(&self) -> Option<u64> {
+        self.personal
+            .map(|(quota, used)| u64::try_from(quota.saturating_sub(used)).unwrap_or(0))
+    }
+
+    fn shared_room(&self) -> Option<u64> {
+        self.shared
+            .map(|(quota, used)| u64::try_from(quota.saturating_sub(used)).unwrap_or(0))
+    }
+}
+
 pub(super) async fn upload_allowance(state: &AppState, user_id: UserId) -> AppResult<u64> {
+    let rooms = quota_rooms(state, user_id).await?;
+    if rooms.personal.is_some_and(|(quota, used)| used >= quota) {
+        return Err(AppError::StorageFull(USER_STORAGE_FULL));
+    }
+    if rooms.shared.is_some_and(|(quota, used)| used >= quota) {
+        return Err(AppError::StorageFull(INSTANCE_STORAGE_FULL));
+    }
+    let allowance = allowance(rooms.per_file, [rooms.personal, rooms.shared]);
+    if allowance <= 0 {
+        return Err(AppError::PayloadTooLarge);
+    }
+    Ok(allowance as u64)
+}
+
+async fn quota_rooms(state: &AppState, user_id: UserId) -> AppResult<QuotaRooms> {
     let settings = instance::settings(&state.db.pool).await?;
     let account = instance::account(&state.db.pool, user_id)
         .await?
@@ -390,17 +530,11 @@ pub(super) async fn upload_allowance(state: &AppState, user_id: UserId) -> AppRe
         }
         None => None,
     };
-    if personal.is_some_and(|(quota, used)| used >= quota) {
-        return Err(AppError::StorageFull(USER_STORAGE_FULL));
-    }
-    if shared.is_some_and(|(quota, used)| used >= quota) {
-        return Err(AppError::StorageFull(INSTANCE_STORAGE_FULL));
-    }
-    let allowance = allowance(per_file, [personal, shared]);
-    if allowance <= 0 {
-        return Err(AppError::PayloadTooLarge);
-    }
-    Ok(allowance as u64)
+    Ok(QuotaRooms {
+        per_file,
+        personal,
+        shared,
+    })
 }
 
 async fn stage(mut field: Field<'_>, temp_path: &FilePath, limit: u64) -> AppResult<Staged> {
@@ -521,10 +655,7 @@ async fn process_image(
     })
     .await
     .map_err(anyhow::Error::from)?;
-    outcome.map_err(|error| match error {
-        MediaError::Io(error) => io_failure(error),
-        refused => AppError::BadRequest(refused.to_string()),
-    })
+    outcome.map_err(super::profile_media::media_refusal)
 }
 
 async fn store(
@@ -581,8 +712,35 @@ async fn store(
                 .map_err(io_failure)?;
         }
     }
-    attachments::insert_pending(&state.db.pool, &record).await?;
+    let kept =
+        attachments::insert_pending_within(&state.db.pool, &record, MAX_PENDING_UPLOADS).await?;
+    if !kept {
+        return Err(AppError::BadRequest(format!(
+            "at most {MAX_PENDING_UPLOADS} uploads can wait for their message"
+        )));
+    }
     Ok(present(state, UrlScope::Private, &record))
+}
+
+async fn reserve_quota(
+    state: &AppState,
+    user_id: UserId,
+    ticket: &mut UploadTicket,
+    size: u64,
+) -> AppResult<()> {
+    let (mine, total) = state.uploads.hold(ticket, size);
+    let rooms = quota_rooms(state, user_id).await?;
+    let personal_full = rooms.personal_room().is_some_and(|room| mine > room);
+    let shared_full = rooms.shared_room().is_some_and(|room| total > room);
+    if !personal_full && !shared_full {
+        return Ok(());
+    }
+    state.uploads.release(ticket);
+    Err(AppError::StorageFull(if personal_full {
+        USER_STORAGE_FULL
+    } else {
+        INSTANCE_STORAGE_FULL
+    }))
 }
 
 async fn discard(state: &AppState, id: AttachmentId) {
@@ -602,6 +760,11 @@ pub async fn upload(
     mut multipart: Multipart,
 ) -> AppResult<Json<Attachment>> {
     state.throttle(&format!("upload:{}", user.id), UPLOAD_LIMIT, UPLOAD_WINDOW)?;
+    let mut ticket = state
+        .uploads
+        .enter(user.id, UPLOADS_IN_FLIGHT, UPLOAD_SLOT_WAIT)
+        .await
+        .ok_or(AppError::TooManyRequests)?;
     local_fs::ensure(&state.config.attachment_dir)
         .await
         .map_err(io_failure)?;
@@ -611,9 +774,13 @@ pub async fn upload(
         .attachment_dir
         .join(format!("{id}{UPLOAD_SUFFIX}"));
     let stored = match receive(&state, user.id, &mut multipart, &temp_path).await {
-        Ok(staged) => store(&state, user.id, id, staged, &temp_path).await,
+        Ok(staged) => match reserve_quota(&state, user.id, &mut ticket, staged.size).await {
+            Ok(()) => store(&state, user.id, id, staged, &temp_path).await,
+            Err(error) => Err(error),
+        },
         Err(error) => Err(error),
     };
+    drop(ticket);
     match &stored {
         Ok(attachment) => state
             .disk
@@ -797,6 +964,49 @@ pub async fn download_authenticated(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn parallel_uploads_wait_for_a_slot_and_reserve_their_bytes() {
+        let ledger = std::sync::Arc::new(UploadLedger::default());
+        let alice = UserId::from_u64(1);
+        let bob = UserId::from_u64(2);
+        let brief = std::time::Duration::from_millis(50);
+        let mut first = ledger.enter(alice, 2, brief).await.expect("first slot");
+        let second = ledger.enter(alice, 2, brief).await.expect("second slot");
+        assert!(
+            ledger.enter(alice, 2, brief).await.is_none(),
+            "a third upload waits, then gives up"
+        );
+        let queued = {
+            let ledger = std::sync::Arc::clone(&ledger);
+            tokio::spawn(async move {
+                ledger
+                    .enter(alice, 2, std::time::Duration::from_secs(5))
+                    .await
+                    .is_some()
+            })
+        };
+        tokio::time::sleep(brief).await;
+        drop(second);
+        assert!(
+            queued.await.expect("queued upload"),
+            "a freed slot goes to the waiting upload"
+        );
+        assert_eq!(ledger.hold(&mut first, 600), (600, 600));
+        let mut other = ledger.enter(bob, 2, brief).await.expect("bob");
+        assert_eq!(
+            ledger.hold(&mut other, 50),
+            (50, 650),
+            "the instance sum counts every reservation"
+        );
+        ledger.release(&mut other);
+        assert_eq!(ledger.hold(&mut first, 100), (700, 700));
+        drop((first, other));
+        let state = ledger_lock(&ledger);
+        assert_eq!(state.total, 0);
+        assert!(state.reserved.is_empty());
+        assert!(state.slots.is_empty(), "idle accounts leave nothing behind");
+    }
 
     #[test]
     fn the_allowance_is_the_smallest_of_the_file_limit_and_both_quotas() {

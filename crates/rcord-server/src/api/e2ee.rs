@@ -61,11 +61,11 @@ fn missing_key() -> AppError {
     AppError::Proto(ProtoError::new(E2EE_KEY_CODE, E2EE_KEY_MISSING))
 }
 
-pub async fn own_key(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<E2eeKey>> {
-    current_key(&state, user.id)
-        .await?
-        .map(Json)
-        .ok_or(AppError::NotFound)
+pub async fn own_key(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<Option<E2eeKey>>> {
+    Ok(Json(current_key(&state, user.id).await?))
 }
 
 fn announce_key(state: &AppState, user_id: UserId, key_id: &str, partners: &[(ChannelId, UserId)]) {
@@ -99,6 +99,12 @@ pub async fn publish(
     let jwk = validated_public_jwk(&body.public_key_jwk)
         .map_err(|issue| AppError::BadRequest(issue.message()))?;
     let canonical = serde_json::to_string(&jwk).map_err(|error| AppError::Anyhow(error.into()))?;
+    let replacing = e2ee_keys::get(&state.db.pool, user.id)
+        .await?
+        .is_some_and(|stored| stored.public_key_jwk != canonical);
+    if replacing {
+        crate::hardening::require_sudo(&user)?;
+    }
     let now = crate::api::messages::now_secs();
     let outcome = e2ee_keys::publish(&state.db.pool, user.id, &canonical, now).await?;
     let key = current_key(&state, user.id)

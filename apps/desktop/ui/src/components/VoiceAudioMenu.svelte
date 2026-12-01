@@ -52,7 +52,9 @@
   }
 </script>
 
-{#if $app.voice.serverMuted}
+{#if $app.voice.serverMuted && $app.voice.suppressed === true}
+  <p class="alert" data-testid="self-speak-denied">Vous n'avez pas la permission de parler dans ce salon</p>
+{:else if $app.voice.serverMuted}
   <p class="alert" data-testid="self-server-mute">Rendu muet par un modérateur</p>
 {/if}
 {#if $app.voice.serverDeafened}

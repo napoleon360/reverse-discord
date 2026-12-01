@@ -64,7 +64,7 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_PUBLIC_HOST` | `127.0.0.1` | nom public de l’instance ; `install-pi.sh` exige un nom de domaine |
 | `RCORD_VOICE_PUBLIC_PORT` | `50000` | port média annoncé |
 | `RCORD_SESSION_TTL_SECS` | `1209600` (14 jours) | durée d’une session |
-| `RCORD_MAX_WS_CONNECTIONS` | `200` | plafond de connexions gateway simultanées |
+| `RCORD_MAX_WS_CONNECTIONS` | `200` | plafond de connexions gateway simultanées ; depuis J47d, une socket non identifiée attend dans une salle d’attente (8 par réseau IPv4 ou /64, 3 s pour s’identifier), un compte humain tient 16 sockets au plus (`4014`), et une instance pleine répond `1013` à l’`Identify` |
 | `RCORD_GATEWAY_HEARTBEAT_MS` | `45000` | de 1 000 à 600 000 ; une connexion sans battement pendant deux intervalles est fermée (code 4009) |
 | `RCORD_GATEWAY_EVENT_BUFFER` | `1024` | de 16 à 65 536 événements ; une session trop en retard reçoit `Reconnect` puis le code 4010 |
 | `RCORD_ATTACHMENT_URL_SECRET` | vide | vide ou 32 octets au moins ; vide, un secret aléatoire est tiré à chaque démarrage et les liens de fichiers meurent au redémarrage |
@@ -234,6 +234,8 @@ Depuis J15, `img-src` n’admet plus `https:` : l’interface ne charge plus auc
 | `rcord-backup.service`, `rcord-backup.timer` | sauvegarde quotidienne à 3 h 30 (± 15 min, rattrapée après une coupure), 7 sauvegardes gardées (section 9) |
 | `rcord-tailscale-cert.service`, `rcord-tailscale-cert.timer` | mode `tailscale` seulement (J15) : contrôle quotidien du certificat Tailscale, renouvelé à moins de 30 jours de son échéance, Caddy rechargé (section 6.3) ; désactivés en mode `acme` |
 
+Depuis J47d, les deux unités bornent aussi leurs ressources (`MemoryMax=1G` et `TasksMax=512` pour le serveur, `512M` et `256` pour le SFU) et cachent les autres processus (`ProtectProc=invisible`, `ProcSubset=pid` ; le serveur ne lit que `/proc/self/status`). Comme le reste de cette section, jamais exécuté sur un Pi. `install-pi.sh` avertit si `RCORD_ADMIN_ALLOWLIST` est vide ou si `RCORD_REGISTRATION_MODE` n’est ni `invite_only` ni `closed` ; le modèle `deploy/rcord.env.example` part désormais en `invite_only` (premier compte avec `rcord-cli admin invite`, section 7).
+
 Commandes utiles : `sudo systemctl status rcord-server rcord-voice`, `sudo journalctl -u rcord-server -f`.
 
 ### 6.6 Pare-feu
@@ -248,7 +250,8 @@ Commandes utiles : `sudo systemctl status rcord-server rcord-voice`, `sudo journ
 - le serveur joint le SFU par `RCORD_VOICE_CONTROL_ADDR=voice:50001`, le SFU écoute son canal de contrôle sur `0.0.0.0:50001`, non publié ;
 - le port média `50000/udp` est publié tel quel, l’API seulement sur `127.0.0.1:8080` de l’hôte ;
 - la passerelle `172.31.250.1` est déclarée proxy de confiance ; mettez `RCORD_PROXY_SECRET` dans `.env` (64 caractères hexadécimaux, par exemple `openssl rand -hex 32`) et le même dans le `Caddyfile` de l’hôte, à la place de `{$RCORD_PROXY_SECRET}` (ou dans l’environnement du service Caddy) ;
-- les données vivent dans le volume `rcord-data` (`/opt/rcord/data`).
+- les données vivent dans le volume `rcord-data` (`/opt/rcord/data`) ;
+- depuis J47d, les deux conteneurs tournent en racine en lecture seule (`read_only`, `/tmp` en `tmpfs`), sans aucune capacité (`cap_drop: ALL`), avec `no-new-privileges`, une mémoire bornée (1 Go pour le serveur, 512 Mo pour le SFU) et un nombre de processus borné ; `.dockerignore` à la racine écarte `.env`, `data/`, `target/`, `node_modules/` et les bases du contexte de construction. Les images de base (`rust:1-bookworm`, `debian:bookworm-slim`) ne sont pas épinglées par empreinte.
 
 ```bash
 docker compose -f deploy/docker/docker-compose.yml up -d --build

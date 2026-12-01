@@ -35,6 +35,14 @@ pub async fn record(pool: &SqlitePool, key: &str, now: i64, period_secs: i64) ->
     Ok(u32::try_from(hits).unwrap_or(u32::MAX))
 }
 
+pub async fn release(pool: &SqlitePool, key: &str) -> sqlx::Result<()> {
+    sqlx::query("UPDATE auth_throttle SET hits = MAX(hits - 1, 0) WHERE key = ?")
+        .bind(bounded(key))
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub async fn clear(pool: &SqlitePool, key: &str) -> sqlx::Result<()> {
     sqlx::query("DELETE FROM auth_throttle WHERE key = ?")
         .bind(bounded(key))

@@ -33,6 +33,16 @@ pub const ORIGIN_REFUSED_CODE: i32 = 40066;
 pub const ORIGIN_REFUSED: &str = "request origin is not allowed (RCORD_ALLOWED_ORIGINS)";
 pub const REFRESH_REFUSED_CODE: i32 = 40067;
 pub const REFRESH_REFUSED: &str = "refresh token invalid, expired or already used";
+pub const MANAGED_ROLE_CODE: i32 = 40097;
+pub const MANAGED_ROLE: &str =
+    "this role is managed by an application and follows its installation, it cannot be assigned or withdrawn by hand";
+pub const ANIMATION_TOO_LARGE_CODE: i32 = 40098;
+pub const ANIMATION_TOO_LARGE: &str =
+    "this animation holds too many frames or pixels to be processed";
+pub const IMAGE_TOO_LARGE_CODE: i32 = 40099;
+pub const IMAGE_TOO_LARGE: &str = "this image exceeds the processing limits";
+pub const IMAGE_UNREADABLE_CODE: i32 = 40100;
+pub const IMAGE_UNREADABLE: &str = "this image could not be decoded";
 pub const HASHING_BUSY_CODE: i32 = 50004;
 pub const HASHING_BUSY: &str = "authentication is busy, retry in a few seconds";
 

@@ -111,11 +111,12 @@ pub async fn ensure_account(pool: &SqlitePool, new_id: UserId) -> sqlx::Result<S
         SYSTEM_USERNAME
     };
     sqlx::query(
-        "INSERT INTO users (id, username, password_hash, display_name, is_system)
-         VALUES (?, ?, ?, ?, 1)",
+        "INSERT INTO users (id, username, username_canonical, password_hash, display_name, is_system)
+         VALUES (?, ?, ?, ?, ?, 1)",
     )
     .bind(new_id.as_u64() as i64)
     .bind(username)
+    .bind(rcord_proto::canonical::canonical_username(username))
     .bind(SYSTEM_PASSWORD_HASH)
     .bind(SYSTEM_DISPLAY_NAME)
     .execute(&mut *tx)

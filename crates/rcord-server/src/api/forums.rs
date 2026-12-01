@@ -460,6 +460,7 @@ pub(super) async fn apply_post_update(
     current: ForumPost,
     body: UpdateForumPostRequest,
 ) -> AppResult<ForumPost> {
+    access.participate()?;
     let moderator = moderates(access);
     let owner = current.thread.creator_id == user_id;
     if body.needs_moderator() && !moderator {

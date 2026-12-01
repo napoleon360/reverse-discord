@@ -197,6 +197,7 @@ pub struct MediaFlags {
     pub stream: bool,
     pub video: bool,
     pub whisper_targets: Vec<UserId>,
+    pub silenced: bool,
 }
 
 impl MediaFlags {
@@ -876,6 +877,7 @@ impl Engine {
                 stream,
                 video,
                 whisper_targets,
+                silenced,
             } => self.offer(
                 OfferArgs {
                     user_id,
@@ -891,6 +893,7 @@ impl Engine {
                         stream,
                         video,
                         whisper_targets,
+                        silenced,
                     },
                 },
                 now,
@@ -925,6 +928,7 @@ impl Engine {
                 stream,
                 video,
                 whisper_targets,
+                silenced,
             } => SfuReply::Done {
                 applied: self.set_state(
                     user_id,
@@ -935,6 +939,7 @@ impl Engine {
                         stream,
                         video,
                         whisper_targets,
+                        silenced,
                     },
                 ),
             },
@@ -1553,7 +1558,8 @@ impl Engine {
                     .find(|publication| publication.mid == data.mid);
                 if let Some(publication) = published {
                     publication.observe(data.rid, now);
-                    let allowed = participant.flags.allows(publication.source);
+                    let allowed = participant.flags.allows(publication.source)
+                        && (publication.track.is_video() || !participant.flags.silenced);
                     if publication.track.is_video() {
                         participant.video_frames_in += 1;
                     } else {
@@ -2036,6 +2042,7 @@ mod tests {
         stream: true,
         video: false,
         whisper_targets: Vec::new(),
+        silenced: false,
     };
     const FILMING: MediaFlags = MediaFlags {
         mute: false,
@@ -2043,6 +2050,7 @@ mod tests {
         stream: false,
         video: true,
         whisper_targets: Vec::new(),
+        silenced: false,
     };
 
     fn user(id: u64) -> UserId {
@@ -2082,6 +2090,7 @@ mod tests {
             stream: false,
             video: false,
             whisper_targets: Vec::new(),
+            silenced: false,
         })
     }
 
@@ -2304,6 +2313,7 @@ mod tests {
             stream: false,
             video: false,
             whisper_targets: Vec::new(),
+            silenced: false,
         });
         assert_eq!(other_channel, SfuReply::Done { applied: false });
         assert_eq!(
@@ -2457,6 +2467,7 @@ mod tests {
             stream: false,
             video: false,
             whisper_targets: Vec::new(),
+            silenced: false,
         });
         assert_eq!(invalid_sdp, error("invalid_sdp"));
         let crowded = harness.execute(SfuCommand::Offer {
@@ -2475,6 +2486,7 @@ mod tests {
             stream: true,
             video: true,
             whisper_targets: Vec::new(),
+            silenced: false,
         });
         assert_eq!(crowded, error("too_many_publications"));
         let unknown = harness.execute(SfuCommand::Offer {
@@ -2490,6 +2502,7 @@ mod tests {
             stream: false,
             video: false,
             whisper_targets: Vec::new(),
+            silenced: false,
         });
         assert!(matches!(unknown, SfuReply::Error { .. }));
         assert_eq!(harness.engine.participant_count(), 1);
@@ -3039,6 +3052,51 @@ mod tests {
                 .client(0)
                 .keyframe_requests(VideoSource::Screen, Some("high")),
             0
+        );
+    }
+
+    #[test]
+    fn a_server_mute_silences_screen_audio_while_a_self_mute_does_not() {
+        let mut harness = room(2);
+        harness.set_flags(0, SHARING);
+        harness
+            .publish(0, VideoSource::Screen, &[])
+            .expect("alice shares her screen");
+        harness
+            .publish_screen_audio(0)
+            .expect("alice shares the sound of her screen");
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::Auto);
+        harness.hear_screen(1, user(1));
+        assert!(harness.play_screen_audio(0, &FRAME));
+        assert_eq!(harness.client(1).screen_audio_from(user(1)), 1);
+
+        harness.set_flags(
+            0,
+            MediaFlags {
+                mute: true,
+                silenced: true,
+                ..SHARING
+            },
+        );
+        harness.play_screen_audio(0, &FRAME);
+        assert_eq!(
+            harness.client(1).screen_audio_from(user(1)),
+            1,
+            "a server mute reaches the screen sound too"
+        );
+
+        harness.set_flags(
+            0,
+            MediaFlags {
+                mute: true,
+                ..SHARING
+            },
+        );
+        harness.play_screen_audio(0, &FRAME);
+        assert_eq!(
+            harness.client(1).screen_audio_from(user(1)),
+            2,
+            "muting oneself keeps the screen sound"
         );
     }
 

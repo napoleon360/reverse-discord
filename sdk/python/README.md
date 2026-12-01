@@ -92,6 +92,8 @@ Les décorateurs (`slash`, `slash_group` avec `.subcommand(chemin)` et `.autocom
 
 `bot.api` (`RcordApi`) expose les 64 routes ouvertes aux robots (`BOT_ROUTES`), avec des modèles `TypedDict` (`rcord_bot.models`). Débit tenu d'avance (20 requêtes par 10 secondes, 4 places réservées aux réponses d'interaction), pause globale sur 429 selon `retry_after` ou `Retry-After`, erreurs `RcordApiError` et `RcordNetworkError`, nouvel essai des lectures sur 502, 503, 504 et coupure. Options : `rate_limit=RateLimit(...)` ou `False`, `on_rate_limit=...`, `transport=...` (tests).
 
+Le jeton ne part qu'en `https://` et `wss://`, ou vers la boucle locale (`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`) : une adresse `http://` ou `ws://` vers une autre machine lève `ValueError` dès la construction, sauf `allow_insecure=True` (réseau de test de confiance seulement). Le transport par défaut ne suit aucune redirection (une réponse 3xx devient `RcordApiError`), le jeton d'un webhook est remplacé par `***` dans les erreurs, et un segment de chemin vide, `.` ou `..` lève `ValueError` avant tout envoi.
+
 ## Présence
 
 `await bot.set_presence({"status": "dnd", "activities": [{"kind": "playing", "name": "rcord"}], "activities_in_guilds": True})` envoie l'opcode 3, renvoyé de lui-même après `READY` et `RESUMED`.

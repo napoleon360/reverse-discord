@@ -81,7 +81,7 @@ test("addresses, snowflakes and intents follow the protocol", () => {
   assert.equal(snowflakeTime(String((5000n << 22n) | 7n)), 1_767_225_605_000);
   assert.equal(Intents.GUILDS | Intents.GUILD_MESSAGES, 513);
   assert.equal(Intents.MESSAGE_CONTENT, 32_768);
-  assert.equal(new RestClient({ baseUrl: "http://h:1", token: "t" }).url("/guilds", { guild_id: "9", skip: undefined }), "http://h:1/api/v1/guilds?guild_id=9");
+  assert.equal(new RestClient({ baseUrl: "http://127.0.0.1:1", token: "t" }).url("/guilds", { guild_id: "9", skip: undefined }), "http://127.0.0.1:1/api/v1/guilds?guild_id=9");
 });
 
 test("reconnection waits grow, honour retry_after and stop on fatal codes", () => {
@@ -114,7 +114,7 @@ test("the REST client retries a 429 and reports API errors with their code", asy
     }),
   ];
   const rest = new RestClient({
-    baseUrl: "http://pi.local",
+    baseUrl: "http://127.0.0.1:2",
     token: "secret",
     fetch: async (url, init) => {
       calls.push({ url, auth: new Headers(init?.headers).get("authorization") });

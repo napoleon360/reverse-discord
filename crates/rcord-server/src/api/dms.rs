@@ -139,6 +139,16 @@ pub(super) async fn writable_channel(
     Ok(channel)
 }
 
+pub(super) async fn interactive_channel(
+    state: &AppState,
+    dm_id: u64,
+    user_id: UserId,
+) -> AppResult<DmChannel> {
+    let channel = writable_channel(state, dm_id, user_id).await?;
+    refuse_blocked(state, &channel, user_id).await?;
+    Ok(channel)
+}
+
 pub(super) async fn dm_message(
     state: &AppState,
     channel: &DmChannel,
@@ -713,6 +723,7 @@ pub async fn remove_recipient(
         .filter(|member| *member != target_id)
         .collect();
     calls::resync(&state, channel.id, &remaining, Some(target_id));
+    crate::gateway::whiteboard::evict(&state, channel.id, target_id);
     announce(
         &state,
         &[target_id],
@@ -1047,7 +1058,7 @@ pub async fn edit(
     if body.is_empty() {
         return Err(AppError::BadRequest(EMPTY_EDIT.into()));
     }
-    let channel = writable_channel(&state, dm_id, user.id).await?;
+    let channel = interactive_channel(&state, dm_id, user.id).await?;
     refuse_secret(&channel)?;
     let mut next = own_message(&state, &channel, message_id, user.id).await?;
     let mut changed = false;
@@ -1148,7 +1159,7 @@ pub async fn react(
 ) -> AppResult<Json<Vec<ReactionSummary>>> {
     stored_reaction(&emoji)?;
     throttle_reactions(&state, user.id)?;
-    let channel = writable_channel(&state, dm_id, user.id).await?;
+    let channel = interactive_channel(&state, dm_id, user.id).await?;
     let message = dm_message(&state, &channel, message_id).await?;
     let emoji = usable_reaction(&state, user.id, &emoji).await?;
     match reactions::add(&state.db.pool, Board::Dm, message.id, user.id, &emoji).await? {
@@ -1214,7 +1225,7 @@ async fn set_pinned(
     message_id: u64,
     pinned: bool,
 ) -> AppResult<&'static str> {
-    let channel = writable_channel(state, dm_id, user_id).await?;
+    let channel = interactive_channel(state, dm_id, user_id).await?;
     throttle_pins(state, user_id)?;
     let message_id = MessageId::from_u64(message_id);
     let outcome =

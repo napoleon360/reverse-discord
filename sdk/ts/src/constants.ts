@@ -89,6 +89,10 @@ export const ErrorCodes = {
   BOT_VOICE_CROWDED: 40088,
   FOLLOWUP_LIMIT: 40089,
   MODAL_INVALID: 40090,
+  MANAGED_ROLE: 40097,
+  ANIMATION_TOO_LARGE: 40098,
+  IMAGE_TOO_LARGE: 40099,
+  IMAGE_UNREADABLE: 40100,
 } as const;
 
 export const TERMINAL_VOICE_CODES: ReadonlySet<number> = new Set([
@@ -197,9 +201,40 @@ export function normalizeBaseUrl(raw: string): string {
   return trimmed.replace(/\/api\/v1$/, "");
 }
 
+export function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || host === "::1" || /^127(\.\d{1,3}){3}$/.test(host);
+}
+
 export function isCleartextRemote(raw: string): boolean {
   const url = new URL(raw);
-  return (url.protocol === "http:" || url.protocol === "ws:") && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  return (url.protocol === "http:" || url.protocol === "ws:") && !isLoopbackHost(url.hostname);
+}
+
+export function requireSecureTransport(raw: string, allowInsecure: boolean): void {
+  if (!allowInsecure && isCleartextRemote(raw)) {
+    throw new TypeError(
+      `${new URL(raw).host} is not loopback: a bot token only travels over https:// and wss://, pass allowInsecure: true only on a trusted test network`,
+    );
+  }
+}
+
+const WEBHOOK_TOKEN_PATH = /^(\/?webhooks\/[^/?#]+\/)([^/?#]+)/;
+
+export function webhookSecretOf(path: string): string | null {
+  return WEBHOOK_TOKEN_PATH.exec(path)?.[2] ?? null;
+}
+
+export function redactPath(path: string): string {
+  return path.replace(WEBHOOK_TOKEN_PATH, "$1***");
+}
+
+export function hasDotSegment(path: string): boolean {
+  const route = path.split(/[?#]/, 1)[0] ?? "";
+  return route.split("/").some((part) => {
+    const plain = part.replace(/%2e/gi, ".");
+    return plain === "." || plain === "..";
+  });
 }
 
 export function gatewayUrlOf(baseUrl: string): string {

@@ -402,6 +402,20 @@ pub async fn revoke_invite(pool: &SqlitePool, code: &str) -> sqlx::Result<bool> 
     Ok(removed.rows_affected() == 1)
 }
 
+pub async fn invite_usable(pool: &SqlitePool, code: &str, now: i64) -> sqlx::Result<bool> {
+    let found = sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM instance_invites
+         WHERE code = ?
+           AND (expires_at IS NULL OR expires_at > ?)
+           AND (max_uses IS NULL OR uses < max_uses)",
+    )
+    .bind(code)
+    .bind(now)
+    .fetch_optional(pool)
+    .await?;
+    Ok(found.is_some())
+}
+
 pub async fn register_with_invite(
     pool: &SqlitePool,
     code: &str,
@@ -426,12 +440,15 @@ pub async fn register_with_invite(
         tx.rollback().await?;
         return Ok(false);
     }
-    sqlx::query("INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)")
-        .bind(id.as_u64() as i64)
-        .bind(username)
-        .bind(password_hash)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO users (id, username, username_canonical, password_hash) VALUES (?, ?, ?, ?)",
+    )
+    .bind(id.as_u64() as i64)
+    .bind(username)
+    .bind(rcord_proto::canonical::canonical_username(username))
+    .bind(password_hash)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(true)
 }
@@ -768,6 +785,7 @@ pub async fn delete_account(
         "DELETE FROM relationships WHERE user_id = ?1 OR target_id = ?1",
         "DELETE FROM channel_overwrites WHERE target_kind = 'member' AND target_id = ?1",
         "DELETE FROM guild_members WHERE user_id = ?1",
+        "DELETE FROM guild_member_sanctions WHERE user_id = ?1",
         "DELETE FROM channel_read_states WHERE user_id = ?1",
         "DELETE FROM dm_read_states WHERE user_id = ?1",
         "DELETE FROM bookmarks WHERE user_id = ?1",
@@ -811,6 +829,7 @@ pub async fn delete_account(
     sqlx::query(
         "UPDATE users SET
              username = ?,
+             username_canonical = NULL,
              password_hash = '!',
              display_name = ?,
              avatar_path = NULL,

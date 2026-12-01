@@ -288,6 +288,8 @@ pub struct VoiceStateEvent {
     pub request_to_speak_at: Option<u64>,
     #[serde(default, skip_serializing_if = "crate::embed::is_false")]
     pub bot: bool,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub suppress: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

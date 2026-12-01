@@ -19,7 +19,6 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use rcord_db::repos::guilds;
 use rcord_db::repos::sounds::{self, NewSound, StoredSound};
 use rcord_proto::ids::{GuildId, Snowflake};
 use rcord_proto::moderation::AuditActionType;
@@ -258,10 +257,7 @@ pub async fn remove(
         .await?
         .ok_or(AppError::NotFound)?;
     if sound.uploader_id != user.id {
-        let granted = guilds::member_permissions(&state.db.pool, guild_id, user.id).await?;
-        if !granted.grants(Permissions::MANAGE_GUILD) {
-            return Err(AppError::Forbidden);
-        }
+        require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
     }
     state.throttle(
         &format!("sound-upload:{}", user.id),
@@ -372,7 +368,7 @@ pub async fn play(
         }
     };
     state.throttle(&format!("soundboard:{}", user.id), PLAY_LIMIT, PLAY_WINDOW)?;
-    voice_state::publish(
+    voice_state::publish_in_channel(
         &state,
         &current,
         VOICE_SOUNDBOARD,

@@ -42,10 +42,10 @@ fn notify(state: &AppState, recipient: UserId, other: &User, kind: Option<Relati
     }
     let view = presence::view(other.id, presence::Viewer::Friend, presence::now_secs());
     if view.custom_status.is_some() || !view.activities.is_empty() {
-        let _ = state.events.send(GatewayEvent {
-            scope: crate::gateway::dispatcher::Scope::User(recipient),
-            frame: presence::update_frame(other.id, None, view),
-        });
+        let _ = state.events.send(GatewayEvent::new(
+            crate::gateway::dispatcher::Scope::User(recipient),
+            presence::update_frame(other.id, None, view),
+        ));
     }
 }
 
@@ -231,6 +231,17 @@ pub async fn block(
     }
     let blocking = friends::block(&state.db.pool, user.id, target.id).await?;
     calls::sever(&state, user.id, target.id);
+    for direct in rcord_db::repos::dms::list_for_user(&state.db.pool, user.id).await? {
+        let shared = !direct.is_group
+            && direct
+                .recipients
+                .iter()
+                .any(|recipient| recipient.id == target.id);
+        if shared {
+            crate::gateway::whiteboard::evict(&state, direct.id, user.id);
+            crate::gateway::whiteboard::evict(&state, direct.id, target.id);
+        }
+    }
     notify(&state, user.id, &target, Some(RelationshipKind::Blocked));
     super::close_friends::announce_all(&state, &blocking.severed).await;
     if blocking.mirrored {

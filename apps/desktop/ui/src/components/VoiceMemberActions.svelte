@@ -10,6 +10,7 @@
     name: string;
     serverMuted: boolean;
     serverDeafened: boolean;
+    suppressed?: boolean;
     rights: VoiceModerationRights;
   };
 
@@ -18,6 +19,8 @@
   let { participant, destinations }: Props = $props();
 
   let chosen = $state<Id | null>(null);
+
+  const silencedByModerator = $derived(participant.serverMuted && participant.suppressed !== true);
 
   const target = $derived(
     chosen !== null && destinations.some((entry) => entry.id === chosen) ? chosen : (destinations[0]?.id ?? null),
@@ -44,11 +47,11 @@
       type="button"
       class="chip"
       data-testid="moderate-mute"
-      aria-pressed={participant.serverMuted}
-      onclick={() => void moderateVoice(participant.id, { server_mute: !participant.serverMuted })}
+      aria-pressed={silencedByModerator}
+      onclick={() => void moderateVoice(participant.id, { server_mute: !silencedByModerator })}
     >
-      <Icon name={participant.serverMuted ? "mic" : "mic-off"} size={14} />
-      <span>{participant.serverMuted ? "Rétablir le micro" : "Couper le micro (serveur)"}</span>
+      <Icon name={silencedByModerator ? "mic" : "mic-off"} size={14} />
+      <span>{silencedByModerator ? "Rétablir le micro" : "Couper le micro (serveur)"}</span>
     </button>
   {/if}
   {#if participant.rights.deafen}

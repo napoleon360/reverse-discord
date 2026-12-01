@@ -3,7 +3,7 @@ use crate::voice::VideoSource;
 use serde::{Deserialize, Serialize};
 
 pub const RELAY_PATH: &str = "/voice/relay";
-pub const RELAY_HELLO_TIMEOUT_MS: u64 = 5_000;
+pub const RELAY_HELLO_TIMEOUT_MS: u64 = 3_000;
 pub const RELAY_AUDIO_MAX_BYTES: usize = 1_500;
 pub const RELAY_VIDEO_MAX_BYTES: usize = 512 * 1024;
 pub const RELAY_UPLINK_HEADER_BYTES: usize = 10;

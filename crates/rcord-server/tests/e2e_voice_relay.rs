@@ -475,10 +475,10 @@ async fn audio_is_bridged_for_members_without_a_media_path() {
         .await;
     assert_eq!(status, StatusCode::OK);
     tokio::time::sleep(Duration::from_millis(900)).await;
-    carol_relay.push(RelayKind::Audio, 0, 6_000, &[2]).await;
+    carol_relay.push(RelayKind::Audio, 0, 6_000, &[12]).await;
     assert_eq!(bob_relay.media().await.2, carol.id);
     assert!(alice_relay.silent().await);
-    alice_relay.push(RelayKind::Audio, 0, 6_500, &[3]).await;
+    alice_relay.push(RelayKind::Audio, 0, 6_500, &[16]).await;
     assert!(bob_relay.silent().await);
     let _ = std::fs::remove_dir_all(files);
 }
@@ -515,18 +515,18 @@ async fn whispered_audio_is_bridged_to_the_target_only() {
     assert_eq!(status, StatusCode::OK, "whisper: {body}");
     for stamp in 2..6 {
         alice_relay
-            .push(RelayKind::Audio, 0, stamp * 1_000, &[2])
+            .push(RelayKind::Audio, 0, stamp * 1_000, &[12])
             .await;
     }
     for _ in 2..6 {
         let (kind, _, sender, _, payload) = bob_relay.media().await;
         assert_eq!(
             (kind, sender, payload),
-            (RelayKind::Audio, alice.id, vec![2])
+            (RelayKind::Audio, alice.id, vec![12])
         );
     }
     assert!(carol_relay.silent().await);
-    carol_relay.push(RelayKind::Audio, 0, 6_000, &[6]).await;
+    carol_relay.push(RelayKind::Audio, 0, 6_000, &[20]).await;
     assert_eq!(alice_relay.media().await.2, carol.id);
     assert_eq!(bob_relay.media().await.2, carol.id);
 
@@ -534,7 +534,7 @@ async fn whispered_audio_is_bridged_to_the_target_only() {
         .patch("/voice/state", &alice, json!({ "whisper_targets": [] }))
         .await;
     assert_eq!(status, StatusCode::OK, "everyone again: {body}");
-    alice_relay.push(RelayKind::Audio, 0, 7_000, &[7]).await;
+    alice_relay.push(RelayKind::Audio, 0, 7_000, &[24]).await;
     assert_eq!(carol_relay.media().await.2, alice.id);
     assert_eq!(bob_relay.media().await.2, alice.id);
     let _ = std::fs::remove_dir_all(files);
@@ -643,7 +643,7 @@ async fn screen_audio_follows_the_screen_watchers_across_a_publisher_rejoin() {
     assert_eq!(demand["screen"], true);
     assert_eq!(demand["audio"], false);
 
-    let music = [5u8; 240];
+    let music = [4u8; 240];
     alice_relay
         .push(RelayKind::ScreenAudio, 0, 10, &music)
         .await;

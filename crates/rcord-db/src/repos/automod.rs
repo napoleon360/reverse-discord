@@ -156,7 +156,7 @@ pub async fn update(pool: &SqlitePool, rule: &AutomodRule) -> sqlx::Result<bool>
     let updated = sqlx::query(
         "UPDATE automod_rules
          SET name = ?, enabled = ?, trigger_metadata_json = ?, actions_json = ?,
-             exempt_roles_json = ?, exempt_channels_json = ?, updated_at = ?
+             exempt_roles_json = ?, exempt_channels_json = ?, updated_at = ?, creator_id = ?
          WHERE id = ? AND guild_id = ?",
     )
     .bind(&rule.name)
@@ -166,6 +166,7 @@ pub async fn update(pool: &SqlitePool, rule: &AutomodRule) -> sqlx::Result<bool>
     .bind(serde_json::to_string(&rule.exempt_role_ids).unwrap_or_else(|_| "[]".into()))
     .bind(serde_json::to_string(&rule.exempt_channel_ids).unwrap_or_else(|_| "[]".into()))
     .bind(rule.updated_at)
+    .bind(rule.creator_id.map(|creator| creator.as_u64() as i64))
     .bind(rule.id.as_u64() as i64)
     .bind(rule.guild_id.as_u64() as i64)
     .execute(pool)

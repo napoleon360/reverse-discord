@@ -125,8 +125,9 @@ pub(crate) async fn current(state: &AppState, channel: &Channel) -> AppResult<St
 
 pub(crate) async fn announce(state: &AppState, channel: &Channel) -> AppResult<StageState> {
     let snapshot = current(state, channel).await?;
-    let _ = state.events.send(GatewayEvent::guild(
+    let _ = state.events.send(GatewayEvent::channel(
         channel.guild_id,
+        channel.id,
         STAGE_STATE_UPDATE,
         GatewayEvent::payload(&snapshot),
     ));

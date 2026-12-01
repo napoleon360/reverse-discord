@@ -174,6 +174,7 @@ pub async fn join(
     if joined {
         let member = known_user(&state, user.id).await?;
         announce_arrival(&state, guild.id, member);
+        super::moderation::announce_kept_sanctions(&state, guild.id, user.id).await;
         super::automation_engine::member_joined(&state, guild.id, user.id);
     }
     Ok(Json(InviteAcceptance {
@@ -290,10 +291,11 @@ pub async fn update_application(
 
 pub async fn verify_guild(
     State(state): State<AppState>,
-    _admin: InstanceAdmin,
+    admin: InstanceAdmin,
     Path(guild_id): Path<u64>,
     Json(body): Json<DiscoveryVerificationRequest>,
 ) -> AppResult<Json<GuildDiscovery>> {
+    super::admin::throttle(&state, &admin)?;
     let guild_id = GuildId::from_u64(guild_id);
     let pool = &state.db.pool;
     if !discovery::set_guild_verified(pool, guild_id, body.verified).await? {
@@ -308,10 +310,11 @@ pub async fn verify_guild(
 
 pub async fn verify_application(
     State(state): State<AppState>,
-    _admin: InstanceAdmin,
+    admin: InstanceAdmin,
     Path(application_id): Path<u64>,
     Json(body): Json<DiscoveryVerificationRequest>,
 ) -> AppResult<Json<ApplicationDiscovery>> {
+    super::admin::throttle(&state, &admin)?;
     let application_id = ApplicationId::from_u64(application_id);
     let pool = &state.db.pool;
     if !discovery::set_application_verified(pool, application_id, body.verified, now()).await? {

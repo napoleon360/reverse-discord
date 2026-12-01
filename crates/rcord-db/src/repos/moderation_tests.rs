@@ -182,7 +182,10 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
     };
     legacy.run(&legacy_pool).await.expect("schema 0010");
     for (id, name) in [(OWNER, "alice"), (MEMBER, "bob")] {
-        users::insert(&legacy_pool, id, name, "hash")
+        sqlx::query("INSERT INTO users (id, username, password_hash) VALUES (?, ?, 'hash')")
+            .bind(id.as_u64() as i64)
+            .bind(name)
+            .execute(&legacy_pool)
             .await
             .expect("legacy user");
     }
@@ -245,8 +248,8 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
         .fetch_one(pool)
         .await
         .expect("applied version");
-    assert_eq!(version, 43);
-    assert_eq!(crate::pool::latest_migration(), 43);
+    assert_eq!(version, 44);
+    assert_eq!(crate::pool::latest_migration(), 44);
     assert_eq!(used_storage(pool, MEMBER).await, 1_750);
     assert_eq!(used_storage(pool, OWNER).await, 0);
     let flags = instance::account(pool, MEMBER)
@@ -262,7 +265,7 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
         Some(None)
     );
     let (muted,) = sqlx::query_as::<_, (i64,)>(
-        "SELECT server_mute FROM guild_members WHERE guild_id = ? AND user_id = ?",
+        "SELECT server_mute FROM guild_member_sanctions WHERE guild_id = ? AND user_id = ?",
     )
     .bind(GUILD.as_u64() as i64)
     .bind(MEMBER.as_u64() as i64)
@@ -299,7 +302,7 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
     let name = backups[0]
         .file_name()
         .map(|n| n.to_string_lossy().into_owned());
-    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0010-to-0043-")));
+    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0010-to-0044-")));
     let saved = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(SqliteConnectOptions::from_str(&url_of(&backups[0])).expect("backup options"))

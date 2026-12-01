@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 
@@ -116,6 +117,10 @@ class ErrorCodes:
     BOT_VOICE_CROWDED = 40088
     FOLLOWUP_LIMIT = 40089
     MODAL_INVALID = 40090
+    MANAGED_ROLE = 40097
+    ANIMATION_TOO_LARGE = 40098
+    IMAGE_TOO_LARGE = 40099
+    IMAGE_UNREADABLE = 40100
 
 
 TERMINAL_VOICE_CODES = frozenset(
@@ -147,9 +152,43 @@ def normalize_base_url(raw: str) -> str:
     return trimmed
 
 
+_LOOPBACK_V4 = re.compile(r"127(\.\d{1,3}){3}")
+_WEBHOOK_TOKEN_PATH = re.compile(r"^(/?webhooks/[^/?#]+/)([^/?#]+)")
+
+
+def is_loopback_host(host: str | None) -> bool:
+    if host is None:
+        return False
+    lowered = host.lower()
+    return lowered in ("localhost", "::1", "[::1]") or lowered.endswith(".localhost") or _LOOPBACK_V4.fullmatch(lowered) is not None
+
+
 def is_cleartext_remote(url: str) -> bool:
     parts = urlsplit(url)
-    return parts.scheme in ("http", "ws") and parts.hostname not in ("localhost", "127.0.0.1", "::1")
+    return parts.scheme in ("http", "ws") and not is_loopback_host(parts.hostname)
+
+
+def require_secure_transport(url: str, allow_insecure: bool) -> None:
+    if not allow_insecure and is_cleartext_remote(url):
+        raise ValueError(f"{urlsplit(url).netloc} is not loopback: a bot token only travels over https:// and wss://, pass allow_insecure=True only on a trusted test network")
+
+
+def webhook_secret_of(path: str) -> str | None:
+    found = _WEBHOOK_TOKEN_PATH.match(path)
+    return None if found is None else found.group(2)
+
+
+def redact_path(path: str) -> str:
+    return _WEBHOOK_TOKEN_PATH.sub(r"\1***", path, count=1)
+
+
+def has_dot_segment(path: str) -> bool:
+    route = re.split(r"[?#]", path, maxsplit=1)[0]
+    for part in route.split("/"):
+        plain = re.sub(r"(?i)%2e", ".", part)
+        if plain in (".", ".."):
+            return True
+    return False
 
 
 def gateway_url_of(base_url: str) -> str:

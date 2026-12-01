@@ -7,7 +7,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use rcord_db::repos::sessions;
-use rcord_proto::ids::{ChannelId, UserId};
+use rcord_proto::bot_voice::opus_packet_duration_us;
+use rcord_proto::ids::{ChannelId, SessionId, UserId};
 use rcord_proto::relay::{
     RelayClientMessage, RelayDemand, RelayKind, RelayServerMessage, RelayStream, RelayUplink,
     RELAY_AUDIO_MAX_BYTES, RELAY_BYTES_PER_SECOND, RELAY_CONTROL_MAX_BYTES, RELAY_HELLO_TIMEOUT_MS,
@@ -22,6 +23,13 @@ use tokio::sync::mpsc;
 use tracing::debug;
 
 const OUTBOUND_QUEUE: usize = 256;
+const CONTROL_QUEUE: usize = 32;
+const CONTROL_LIMIT: u32 = 40;
+const CONTROL_WINDOW: Duration = Duration::from_secs(10);
+const AUDIO_PACKETS_PER_SECOND: u32 = 100;
+const AUDIO_BURST_US: f64 = 2_000_000.0;
+const AUDIO_REFILL_PER_SECOND: f64 = 1.25;
+const SESSION_RECHECK: Duration = Duration::from_secs(30);
 const REFRESH_INTERVAL: Duration = Duration::from_millis(500);
 const PING_INTERVAL: Duration = Duration::from_secs(15);
 const KEYFRAME_SPACING: Duration = Duration::from_secs(1);
@@ -39,14 +47,16 @@ pub struct MemberFlags {
     pub muted: bool,
     pub screen: bool,
     pub camera: bool,
+    pub silenced: bool,
 }
 
 impl MemberFlags {
     pub fn of(state: &VoiceState) -> Self {
         Self {
-            muted: state.server_mute || state.stage_listener(),
+            muted: state.silenced(),
             screen: state.self_stream,
             camera: state.self_video,
+            silenced: state.server_mute,
         }
     }
 
@@ -69,6 +79,7 @@ pub struct Sender<'a> {
 struct Member {
     connection: u64,
     outbound: mpsc::Sender<Outbound>,
+    control: mpsc::Sender<Outbound>,
     listens: bool,
     webrtc: bool,
     unreachable: HashSet<UserId>,
@@ -82,7 +93,7 @@ struct Member {
 
 impl Member {
     fn send(&self, message: RelayServerMessage) {
-        let _ = self.outbound.try_send(Outbound::Control(message));
+        let _ = self.control.try_send(Outbound::Control(message));
     }
 
     fn reaches(&self, listener: UserId) -> bool {
@@ -221,11 +232,11 @@ impl RelayHub {
         &self,
         channel_id: ChannelId,
         user_id: UserId,
-        outbound: mpsc::Sender<Outbound>,
+        queues: (mpsc::Sender<Outbound>, mpsc::Sender<Outbound>),
         flags: MemberFlags,
         whisper: Arc<[UserId]>,
     ) -> u64 {
-        self.seat(channel_id, user_id, outbound, flags, whisper, true)
+        self.seat(channel_id, user_id, queues, flags, whisper, true)
     }
 
     pub fn join_speaker(
@@ -235,14 +246,15 @@ impl RelayHub {
         outbound: mpsc::Sender<Outbound>,
         flags: MemberFlags,
     ) -> u64 {
-        self.seat(channel_id, user_id, outbound, flags, Arc::from([]), false)
+        let queues = (outbound.clone(), outbound);
+        self.seat(channel_id, user_id, queues, flags, Arc::from([]), false)
     }
 
     fn seat(
         &self,
         channel_id: ChannelId,
         user_id: UserId,
-        outbound: mpsc::Sender<Outbound>,
+        (outbound, control): (mpsc::Sender<Outbound>, mpsc::Sender<Outbound>),
         flags: MemberFlags,
         whisper: Arc<[UserId]>,
         listens: bool,
@@ -255,6 +267,7 @@ impl RelayHub {
             Member {
                 connection,
                 outbound,
+                control,
                 listens,
                 webrtc: listens,
                 unreachable: HashSet::new(),
@@ -309,17 +322,19 @@ impl RelayHub {
         channel_id: ChannelId,
         user_id: UserId,
         connection: u64,
-        change: impl FnOnce(&mut Member),
+        change: impl FnOnce(&mut Member) -> bool,
     ) -> bool {
         let mut rooms = self.rooms();
         let Some(room) = rooms.get_mut(&channel_id) else {
             return false;
         };
-        match room.members.get_mut(&user_id) {
+        let changed = match room.members.get_mut(&user_id) {
             Some(member) if member.connection == connection => change(member),
             _ => return false,
+        };
+        if changed {
+            room.announce();
         }
-        room.announce();
         true
     }
 
@@ -332,12 +347,15 @@ impl RelayHub {
         unreachable: Vec<UserId>,
     ) -> bool {
         self.with_member(channel_id, user_id, connection, |member| {
-            member.webrtc = webrtc;
-            member.unreachable = unreachable
+            let unreachable: HashSet<UserId> = unreachable
                 .into_iter()
                 .filter(|peer| *peer != user_id)
                 .take(RELAY_UNREACHABLE_MAX)
                 .collect();
+            let changed = member.webrtc != webrtc || member.unreachable != unreachable;
+            member.webrtc = webrtc;
+            member.unreachable = unreachable;
+            changed
         })
     }
 
@@ -354,11 +372,13 @@ impl RelayHub {
                 .filter(|stream| stream.user_id != user_id)
                 .take(RELAY_WATCH_MAX)
                 .collect();
+            let changed = member.watching != wanted;
             member.stalled.retain(|stream| wanted.contains(stream));
             for added in wanted.difference(&member.watching) {
                 member.stalled.insert(*added);
             }
             member.watching = wanted;
+            changed
         })
     }
 
@@ -371,8 +391,10 @@ impl RelayHub {
         whisper: &[UserId],
     ) -> bool {
         self.with_member(channel_id, user_id, connection, |member| {
+            let changed = member.flags != flags || *member.whisper != *whisper;
             member.flags = flags;
             member.whisper_to(whisper);
+            changed
         })
     }
 
@@ -410,18 +432,22 @@ impl RelayHub {
         let Some(room) = rooms.get_mut(&channel_id) else {
             return 0;
         };
-        let (webrtc, unreachable) = match room.members.get_mut(&sender) {
+        let (webrtc, unreachable, changed) = match room.members.get_mut(&sender) {
             Some(member) if member.connection == connection => {
+                let changed = member.flags != flags || *member.whisper != *whisper;
                 member.flags = flags;
                 member.whisper_to(whisper);
-                (member.webrtc, member.unreachable.clone())
+                (member.webrtc, member.unreachable.clone(), changed)
             }
             _ => return 0,
         };
+        if changed {
+            room.announce();
+        }
         let media = Bytes::from(frame.downlink(sender));
         let mut delivered = 0;
         if frame.kind == RelayKind::ScreenAudio {
-            if !flags.publishes(VideoSource::Screen) {
+            if !flags.publishes(VideoSource::Screen) || flags.silenced {
                 return 0;
             }
             let stream = RelayStream {
@@ -564,20 +590,21 @@ impl ByteBudget {
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
     headers: axum::http::HeaderMap,
+    client: Option<axum::Extension<crate::middleware::client_ip::ClientIp>>,
     State(state): State<AppState>,
 ) -> Response {
     if !crate::middleware::security_headers::websocket_origin_allowed(&state.http, &headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    match state.relay_connections.clone().try_acquire_owned() {
-        Ok(permit) => ws
+    let network = super::admission::network_of(client.as_deref());
+    match state.ws_lobby.enter(network) {
+        Some(ticket) => ws
             .max_message_size(RELAY_MESSAGE_MAX_BYTES)
             .max_frame_size(RELAY_MESSAGE_MAX_BYTES)
             .on_upgrade(move |socket| async move {
-                let _permit = permit;
-                handle(socket, state).await;
+                handle(socket, state, ticket).await;
             }),
-        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
 
@@ -593,8 +620,44 @@ async fn refuse(socket: &mut WebSocket, message: &str) {
 
 struct Greeting {
     user_id: UserId,
+    session: SessionId,
     webrtc: bool,
     unreachable: Vec<UserId>,
+}
+
+struct AudioBudget {
+    packets: super::admission::FrameBucket,
+    tokens_us: f64,
+    refilled: Instant,
+}
+
+impl AudioBudget {
+    fn new(now: Instant) -> Self {
+        Self {
+            packets: super::admission::FrameBucket::new(
+                AUDIO_PACKETS_PER_SECOND,
+                Duration::from_secs(1),
+            ),
+            tokens_us: AUDIO_BURST_US,
+            refilled: now,
+        }
+    }
+
+    fn admit(&mut self, payload: &[u8], now: Instant) -> bool {
+        let Some(duration) = opus_packet_duration_us(payload) else {
+            return false;
+        };
+        let elapsed = now.saturating_duration_since(self.refilled).as_secs_f64();
+        self.refilled = now;
+        self.tokens_us =
+            (self.tokens_us + elapsed * 1_000_000.0 * AUDIO_REFILL_PER_SECOND).min(AUDIO_BURST_US);
+        let duration = f64::from(duration);
+        if self.tokens_us < duration || !self.packets.take(now) {
+            return false;
+        }
+        self.tokens_us -= duration;
+        true
+    }
 }
 
 async fn greeted(socket: &mut WebSocket, state: &AppState) -> Option<Greeting> {
@@ -622,6 +685,7 @@ async fn greeted(socket: &mut WebSocket, state: &AppState) -> Option<Greeting> {
     crate::auth::record_activity(state, session.session_id, session.last_seen_at).await;
     Some(Greeting {
         user_id: session.user_id,
+        session: session.session_id,
         webrtc: webrtc.unwrap_or(true),
         unreachable,
     })
@@ -666,11 +730,16 @@ fn control(
     }
 }
 
-async fn handle(mut socket: WebSocket, state: AppState) {
+async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission::LobbyTicket) {
     let Some(greeting) = greeted(&mut socket, &state).await else {
         refuse(&mut socket, "unauthorized").await;
         return;
     };
+    let Ok(_permit) = state.relay_connections.clone().try_acquire_owned() else {
+        refuse(&mut socket, super::admission::SERVER_FULL_REASON).await;
+        return;
+    };
+    drop(ticket);
     let user_id = greeting.user_id;
     let Some(current) = state.voice.get(user_id) else {
         refuse(&mut socket, "not in a voice channel").await;
@@ -684,11 +753,13 @@ async fn handle(mut socket: WebSocket, state: AppState) {
         return;
     }
     let channel_id = current.channel_id;
+    let relay_session = greeting.session;
     let (outbound, mut queue) = mpsc::channel(OUTBOUND_QUEUE);
+    let (control_queue, mut controls) = mpsc::channel(CONTROL_QUEUE);
     let connection = state.relay.join(
         channel_id,
         user_id,
-        outbound,
+        (outbound, control_queue),
         MemberFlags::of(&current),
         state.voice.whisper_of(user_id),
     );
@@ -715,9 +786,27 @@ async fn handle(mut socket: WebSocket, state: AppState) {
     }
     let mut refresh = tokio::time::interval(REFRESH_INTERVAL);
     let mut ping = tokio::time::interval(PING_INTERVAL);
+    let mut recheck = tokio::time::interval(SESSION_RECHECK);
     let mut budget = ByteBudget::new();
+    let started = Instant::now();
+    let mut voice_budget = AudioBudget::new(started);
+    let mut screen_budget = AudioBudget::new(started);
+    let mut control_budget = super::admission::FrameBucket::new(CONTROL_LIMIT, CONTROL_WINDOW);
     loop {
         tokio::select! {
+            queued = controls.recv() => {
+                let sent = match queued {
+                    Some(Outbound::Control(message)) => match serde_json::to_string(&message) {
+                        Ok(text) => sink.send(Message::Text(text.into())).await,
+                        Err(_) => Ok(()),
+                    },
+                    Some(Outbound::Media(bytes)) => sink.send(Message::Binary(bytes)).await,
+                    Some(Outbound::Close) | None => break,
+                };
+                if sent.is_err() {
+                    break;
+                }
+            }
             queued = queue.recv() => {
                 let sent = match queued {
                     Some(Outbound::Control(message)) => match serde_json::to_string(&message) {
@@ -740,7 +829,17 @@ async fn handle(mut socket: WebSocket, state: AppState) {
                         if !budget.admit(bytes.len()) {
                             continue;
                         }
-                        if let Some(frame) = RelayUplink::parse(&bytes) {
+                        let Some(frame) = RelayUplink::parse(&bytes) else {
+                            continue;
+                        };
+                        let audible = match frame.kind {
+                            RelayKind::Audio => voice_budget.admit(frame.payload, Instant::now()),
+                            RelayKind::ScreenAudio => {
+                                screen_budget.admit(frame.payload, Instant::now())
+                            }
+                            RelayKind::Screen | RelayKind::Camera => true,
+                        };
+                        if audible {
                             state.relay.route(
                                 channel_id,
                                 Sender {
@@ -755,6 +854,10 @@ async fn handle(mut socket: WebSocket, state: AppState) {
                         }
                     }
                     Some(Ok(Message::Text(text))) => {
+                        if !control_budget.take(Instant::now()) {
+                            debug!(%user_id, "relay control messages arrive too fast, closing");
+                            break;
+                        }
                         if !control(&state, channel_id, user_id, connection, &text) {
                             debug!(%user_id, "relay control message ignored");
                         }
@@ -775,6 +878,14 @@ async fn handle(mut socket: WebSocket, state: AppState) {
             }
             _ = ping.tick() => {
                 if sink.send(Message::Ping(Bytes::new())).await.is_err() {
+                    break;
+                }
+            }
+            _ = recheck.tick() => {
+                let alive = sessions::alive(&state.db.pool, relay_session, user_id)
+                    .await
+                    .unwrap_or(true);
+                if !alive {
                     break;
                 }
             }
@@ -801,7 +912,13 @@ mod tests {
 
     fn seat(hub: &RelayHub, user: UserId, flags: MemberFlags) -> Seat {
         let (outbound, queue) = mpsc::channel(8);
-        let connection = hub.join(ROOM, user, outbound, flags, Arc::from(Vec::new()));
+        let connection = hub.join(
+            ROOM,
+            user,
+            (outbound.clone(), outbound),
+            flags,
+            Arc::from(Vec::new()),
+        );
         Seat { connection, queue }
     }
 

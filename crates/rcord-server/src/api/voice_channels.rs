@@ -11,7 +11,7 @@ use crate::storage::local_fs;
 use axum::extract::{Path, State};
 use axum::routing::put;
 use axum::{Json, Router};
-use rcord_db::repos::{channels, temp_voice, users};
+use rcord_db::repos::{channels, roles, temp_voice, users};
 use rcord_proto::channel_tools::{
     temp_owner_grants, temp_voice_name, validated_voice_status, UpdateVoiceStatusRequest,
     VoiceChannelStatusEvent, TEMP_VOICE_GRACE_SECS, VOICE_CHANNEL_STATUS_UPDATE,
@@ -124,6 +124,14 @@ pub(super) async fn spawn_temporary(
         )));
     }
     let name = temp_voice_name(&member_name(state, user_id).await?);
+    let generator_grant =
+        roles::channel_permissions(pool, generator.guild_id, generator.id, user_id)
+            .await?
+            .unwrap_or(Permissions::empty());
+    let owner_allow = temp_owner_grants() & generator_grant
+        | Permissions::VIEW_CHANNEL
+        | Permissions::CONNECT
+        | Permissions::MOVE_MEMBERS;
     let channel = Channel {
         user_limit: generator.user_limit,
         ..Channel::new(
@@ -140,7 +148,7 @@ pub(super) async fn spawn_temporary(
         &channel,
         generator.id,
         user_id,
-        temp_owner_grants(),
+        owner_allow,
         now_secs(),
     )
     .await?;

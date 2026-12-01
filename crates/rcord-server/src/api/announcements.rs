@@ -91,6 +91,21 @@ async fn listed_follow(
     )
 }
 
+async fn follower_still_sees(
+    state: &AppState,
+    source: &Channel,
+    stored: &follows::StoredFollow,
+) -> AppResult<bool> {
+    let Some(creator) = stored.created_by else {
+        return Ok(false);
+    };
+    Ok(
+        roles::channel_permissions(&state.db.pool, source.guild_id, source.id, creator)
+            .await?
+            .is_some_and(|granted| granted.contains(Permissions::VIEW_CHANNEL)),
+    )
+}
+
 pub async fn follow(
     State(state): State<AppState>,
     user: AuthUser,
@@ -282,6 +297,10 @@ pub async fn crosspost(
     }
     let mut delivered: u32 = 0;
     for stored in targets {
+        if !follower_still_sees(&state, &channel, &stored).await? {
+            follows::delete(&state.db.pool, stored.id).await?;
+            continue;
+        }
         match relay(&state, &stored, &author_name, &snapshot).await {
             Ok(true) => delivered += 1,
             Ok(false) => {}

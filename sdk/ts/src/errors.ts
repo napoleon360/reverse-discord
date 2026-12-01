@@ -41,8 +41,9 @@ export class RcordNetworkError extends Error {
   readonly path: string;
   readonly timedOut: boolean;
 
-  constructor(method: string, path: string, timedOut: boolean, cause: unknown) {
-    super(timedOut ? `${method} ${path} timed out` : `${method} ${path} failed: ${String(cause)}`, { cause });
+  constructor(method: string, path: string, timedOut: boolean, cause: unknown, secret: string | null = null) {
+    const reason = secret === null || secret === "" ? String(cause) : String(cause).split(secret).join("***");
+    super(timedOut ? `${method} ${path} timed out` : `${method} ${path} failed: ${reason}`, { cause });
     this.name = "RcordNetworkError";
     this.method = method;
     this.path = path;

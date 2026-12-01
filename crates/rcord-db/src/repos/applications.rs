@@ -99,11 +99,12 @@ pub(crate) async fn insert_bot_user(
     avatar_path: Option<&str>,
 ) -> sqlx::Result<()> {
     sqlx::query(
-        "INSERT INTO users (id, username, password_hash, display_name, avatar_path, is_bot)
-         VALUES (?, ?, ?, ?, ?, 1)",
+        "INSERT INTO users (id, username, username_canonical, password_hash, display_name, avatar_path, is_bot)
+         VALUES (?, ?, ?, ?, ?, ?, 1)",
     )
     .bind(id.as_u64() as i64)
     .bind(username)
+    .bind(rcord_proto::canonical::canonical_username(username))
     .bind(UNUSABLE_PASSWORD_HASH)
     .bind(display_name)
     .bind(avatar_path)
@@ -112,8 +113,20 @@ pub(crate) async fn insert_bot_user(
     Ok(())
 }
 
-pub async fn create(pool: &SqlitePool, draft: &NewApplication<'_>) -> sqlx::Result<()> {
+pub async fn create(
+    pool: &SqlitePool,
+    draft: &NewApplication<'_>,
+    owner_limit: i64,
+) -> sqlx::Result<bool> {
     let mut tx = begin_immediate(pool).await?;
+    let owned: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM applications WHERE owner_id = ?")
+        .bind(draft.owner_id.as_u64() as i64)
+        .fetch_one(&mut *tx)
+        .await?;
+    if owned >= owner_limit {
+        tx.rollback().await?;
+        return Ok(false);
+    }
     insert_bot_user(
         &mut tx,
         draft.bot_user_id,
@@ -137,7 +150,8 @@ pub async fn create(pool: &SqlitePool, draft: &NewApplication<'_>) -> sqlx::Resu
     .bind(draft.created_at)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await
+    tx.commit().await?;
+    Ok(true)
 }
 
 pub async fn count_for_owner(pool: &SqlitePool, owner_id: UserId) -> sqlx::Result<i64> {
@@ -187,7 +201,9 @@ pub async fn authenticate(pool: &SqlitePool, token_hash: &str) -> sqlx::Result<O
     let row = sqlx::query_as::<_, (i64, i64, i64)>(
         "SELECT a.id, a.bot_user_id, a.intents FROM applications a
          JOIN users u ON u.id = a.bot_user_id
-         WHERE a.bot_token_hash = ? AND u.is_bot = 1 AND u.is_disabled = 0 AND u.deleted_at IS NULL",
+         JOIN users o ON o.id = a.owner_id
+         WHERE a.bot_token_hash = ? AND u.is_bot = 1 AND u.is_disabled = 0 AND u.deleted_at IS NULL
+           AND o.is_disabled = 0 AND o.deleted_at IS NULL",
     )
     .bind(token_hash)
     .fetch_optional(pool)
@@ -536,6 +552,21 @@ pub async fn install(
         role_id: role_id.map(snowflake),
         installed_at,
     }))
+}
+
+pub async fn is_managed_role(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    role_id: RoleId,
+) -> sqlx::Result<bool> {
+    let found = sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM application_installs WHERE guild_id = ? AND role_id = ? LIMIT 1",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .bind(role_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(found.is_some())
 }
 
 pub async fn forget_install(

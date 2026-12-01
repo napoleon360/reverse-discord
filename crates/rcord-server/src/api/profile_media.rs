@@ -209,10 +209,28 @@ pub(super) async fn render_blocking(
     })
     .await
     .map_err(anyhow::Error::from)?;
-    outcome.map_err(|error| match error {
+    outcome.map_err(media_refusal)
+}
+
+pub(super) fn media_refusal(error: MediaError) -> AppError {
+    use rcord_proto::hardening::{
+        ANIMATION_TOO_LARGE, ANIMATION_TOO_LARGE_CODE, IMAGE_TOO_LARGE, IMAGE_TOO_LARGE_CODE,
+        IMAGE_UNREADABLE, IMAGE_UNREADABLE_CODE,
+    };
+    use rcord_proto::ProtoError;
+    match error {
         MediaError::Io(error) => io_failure(error),
-        refused => AppError::BadRequest(refused.to_string()),
-    })
+        MediaError::AnimationTooLarge => AppError::Proto(ProtoError::new(
+            ANIMATION_TOO_LARGE_CODE,
+            ANIMATION_TOO_LARGE,
+        )),
+        MediaError::TooLarge => {
+            AppError::Proto(ProtoError::new(IMAGE_TOO_LARGE_CODE, IMAGE_TOO_LARGE))
+        }
+        MediaError::Unreadable => {
+            AppError::Proto(ProtoError::new(IMAGE_UNREADABLE_CODE, IMAGE_UNREADABLE))
+        }
+    }
 }
 
 async fn convert(

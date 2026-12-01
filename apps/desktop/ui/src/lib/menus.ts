@@ -460,7 +460,7 @@ function memberItems(userId: Id): MenuItem[] {
           kind: "check",
           id: "server-mute",
           label: "Couper le micro (serveur)",
-          checked: presence.serverMuted,
+          checked: presence.serverMuted && presence.suppressed !== true,
           danger: true,
           run: (checked) => void moderateVoice(userId, { server_mute: checked }),
         });
@@ -1321,7 +1321,7 @@ function voiceMemberItems(userId: Id, channelId: Id): MenuItem[] {
         kind: "check",
         id: "server-mute",
         label: "Rendre muet sur le serveur",
-        checked: presence.serverMuted,
+        checked: presence.serverMuted && presence.suppressed !== true,
         danger: true,
         run: (checked) => void moderateVoice(userId, { server_mute: checked }),
       });

@@ -15,7 +15,6 @@ use axum::response::Response;
 use axum::routing::{get, patch};
 use axum::{Json, Router};
 use rcord_db::repos::chat::{self, StickerEdit, StickerOutcome};
-use rcord_db::repos::guilds;
 use rcord_proto::chat::{
     clean_sticker_name, clean_sticker_tags, detect_sticker_format, parse_sticker_file,
     sticker_file, sticker_url, EditStickerRequest, GuildStickersUpdateEvent, Sticker, StickerId,
@@ -318,10 +317,7 @@ pub async fn remove(
         .filter(|sticker| sticker.guild_id == guild_id)
         .ok_or(AppError::NotFound)?;
     if sticker.creator_id != Some(user.id) {
-        let granted = guilds::member_permissions(&state.db.pool, guild_id, user.id).await?;
-        if !granted.grants(Permissions::MANAGE_GUILD) {
-            return Err(AppError::Forbidden);
-        }
+        require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
     }
     throttle_changes(&state, user.id)?;
     let removed = chat::delete_sticker(&state.db.pool, guild_id, sticker.id)

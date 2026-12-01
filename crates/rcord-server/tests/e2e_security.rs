@@ -761,7 +761,12 @@ async fn two_factor_authentication_guards_login_until_it_is_disabled() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{disabled}");
-    assert_eq!(disabled, json!({ "totp_enabled": false }));
+    assert_eq!(disabled["totp_enabled"], false);
+    assert_eq!(
+        disabled["device_token"].as_str().map(str::len),
+        Some(64),
+        "the device that disabled the second factor is renewed: {disabled}"
+    );
     let (status, _) = server
         .post(
             "/auth/totp/disable",

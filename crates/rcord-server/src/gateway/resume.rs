@@ -17,12 +17,14 @@ pub struct SessionReplay {
     epoch: u64,
     outbound: Option<mpsc::Sender<GatewayFrame>>,
     detached_at: Option<Instant>,
+    gapped: bool,
 }
 
 pub struct SessionLink {
     pub epoch: u64,
     pub inbox: mpsc::Receiver<GatewayFrame>,
     pub missed: Vec<GatewayFrame>,
+    pub fresh: bool,
 }
 
 static SESSIONS: OnceLock<Mutex<HashMap<String, SessionReplay>>> = OnceLock::new();
@@ -66,12 +68,14 @@ pub fn open(session_id: &str, user_id: UserId) -> SessionLink {
             epoch: 1,
             outbound: Some(outbound),
             detached_at: None,
+            gapped: false,
         },
     );
     SessionLink {
         epoch: 1,
         inbox,
         missed: Vec::new(),
+        fresh: false,
     }
 }
 
@@ -105,6 +109,20 @@ pub fn attach(session_id: &str, user_id: UserId, after_seq: u64) -> Option<Sessi
     let expired = session
         .detached_at
         .is_some_and(|at| at.elapsed() >= RESUME_WINDOW);
+    if session.gapped && !expired {
+        session.events.clear();
+        session.gapped = false;
+        let (outbound, inbox) = mpsc::channel(OUTBOUND_CAPACITY);
+        session.epoch += 1;
+        session.outbound = Some(outbound);
+        session.detached_at = None;
+        return Some(SessionLink {
+            epoch: session.epoch,
+            inbox,
+            missed: Vec::new(),
+            fresh: true,
+        });
+    }
     let behind = session.seq - after_seq;
     let buffered = session.events.len() as u64;
     if expired || behind > buffered {
@@ -125,7 +143,19 @@ pub fn attach(session_id: &str, user_id: UserId, after_seq: u64) -> Option<Sessi
         epoch: session.epoch,
         inbox,
         missed,
+        fresh: false,
     })
+}
+
+pub fn interrupt(session_id: &str) {
+    let mut table = sessions();
+    if let Some(session) = table.get_mut(session_id) {
+        session.gapped = true;
+        session.outbound = None;
+        if session.detached_at.is_none() {
+            session.detached_at = Some(Instant::now());
+        }
+    }
 }
 
 pub fn detach(session_id: &str, epoch: u64) {
@@ -183,6 +213,32 @@ mod tests {
         assert_eq!(resumed.epoch, link.epoch + 1);
         close("resume-test-replay");
         assert!(!sweep("resume-test-replay"));
+    }
+
+    #[test]
+    fn a_lagging_session_resumes_from_a_fresh_snapshot_instead_of_a_silent_gap() {
+        let user = UserId::from_u64(41_009);
+        let mut link = open("resume-test-gap", user);
+        record("resume-test-gap", event("A"));
+        assert!(link.inbox.try_recv().is_ok());
+        interrupt("resume-test-gap");
+        assert!(
+            link.inbox.try_recv().is_err(),
+            "the live socket loses its feed and must reconnect"
+        );
+        record("resume-test-gap", event("B"));
+        let resumed = attach("resume-test-gap", user, 1).expect("still resumable");
+        assert!(resumed.fresh, "a gapped session asks for a fresh snapshot");
+        assert!(
+            resumed.missed.is_empty(),
+            "nothing is replayed over the gap"
+        );
+        assert_eq!(resumed.epoch, link.epoch + 1);
+        assert_eq!(record("resume-test-gap", event("C")), Some(3));
+        detach("resume-test-gap", resumed.epoch);
+        let again = attach("resume-test-gap", user, 3).expect("plain resume");
+        assert!(!again.fresh);
+        close("resume-test-gap");
     }
 
     #[test]

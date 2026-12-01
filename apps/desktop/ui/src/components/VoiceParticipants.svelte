@@ -28,6 +28,7 @@
     deafened: boolean;
     serverMuted: boolean;
     serverDeafened: boolean;
+    suppressed: boolean;
     streaming: boolean;
     video: boolean;
     speaking: boolean;
@@ -95,6 +96,7 @@
         deafened: presence.deafened,
         serverMuted: presence.serverMuted,
         serverDeafened: presence.serverDeafened,
+        suppressed: presence.suppressed === true,
         streaming: presence.streaming,
         video: presence.video,
         speaking: $app.speaking[userId] === true && !presence.muted && !presence.serverMuted,

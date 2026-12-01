@@ -1,4 +1,4 @@
-use crate::gateway::dispatcher::{GatewayEvent, Scope};
+use crate::gateway::dispatcher::{GatewayEvent, PresenceFanout, Scope};
 use crate::state::AppState;
 use rcord_common::time::unix_now_secs;
 use rcord_db::repos::{friends, guilds};
@@ -7,6 +7,7 @@ use rcord_proto::ids::{GuildId, SessionId, UserId};
 use rcord_proto::presence::{CustomStatus, PresenceView, UserActivity, ACTIVITIES_SHOWN_MAX};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 #[derive(Default)]
 struct Seat {
@@ -353,39 +354,73 @@ pub fn update_frame(
     )
 }
 
+pub const FANOUT_LIMIT: u32 = 24;
+pub const FANOUT_WINDOW: Duration = Duration::from_secs(10);
+
+fn deferred() -> MutexGuard<'static, HashSet<UserId>> {
+    static DEFERRED: OnceLock<Mutex<HashSet<UserId>>> = OnceLock::new();
+    DEFERRED
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
 pub async fn broadcast(state: &AppState, user_id: UserId) {
-    fan_out(state, user_id, true).await;
+    paced_fan_out(state, user_id, true).await;
 }
 
 pub async fn broadcast_arrival(state: &AppState, user_id: UserId) {
-    fan_out(state, user_id, false).await;
+    paced_fan_out(state, user_id, false).await;
+}
+
+async fn paced_fan_out(state: &AppState, user_id: UserId, to_owner: bool) {
+    let admitted = state.rate_limiter.allow(
+        &format!("presence-fanout:{user_id}"),
+        FANOUT_LIMIT,
+        FANOUT_WINDOW,
+    );
+    if admitted {
+        fan_out(state, user_id, to_owner).await;
+        return;
+    }
+    if !deferred().insert(user_id) {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(FANOUT_WINDOW).await;
+        deferred().remove(&user_id);
+        fan_out(&state, user_id, true).await;
+    });
 }
 
 async fn fan_out(state: &AppState, user_id: UserId, to_owner: bool) {
     let now = now_secs();
     let member_view = view(user_id, Viewer::Member, now);
     let friend_view = view(user_id, Viewer::Friend, now);
-    if let Ok(list) = guilds::list_for_user(&state.db.pool, user_id).await {
-        for guild in list {
-            let _ = state.events.send(GatewayEvent {
-                scope: Scope::Guild(guild.id),
-                frame: update_frame(user_id, Some(guild.id), member_view.clone()),
-            });
-        }
-    }
-    if let Ok(friend_ids) = friends::friend_ids(&state.db.pool, user_id).await {
-        for friend_id in friend_ids {
-            let _ = state.events.send(GatewayEvent {
-                scope: Scope::User(friend_id),
-                frame: update_frame(user_id, None, friend_view.clone()),
-            });
-        }
+    let guild_ids: Vec<GuildId> = guilds::list_for_user(&state.db.pool, user_id)
+        .await
+        .map(|list| list.into_iter().map(|guild| guild.id).collect())
+        .unwrap_or_default();
+    let friend_ids = friends::friend_ids(&state.db.pool, user_id)
+        .await
+        .unwrap_or_default();
+    if !guild_ids.is_empty() || !friend_ids.is_empty() {
+        let _ = state.events.send(GatewayEvent::presence(
+            user_id,
+            update_frame(user_id, None, member_view),
+            PresenceFanout {
+                guilds: guild_ids,
+                friends: friend_ids,
+                friend_frame: update_frame(user_id, None, friend_view),
+            },
+        ));
     }
     if to_owner && is_connected(user_id) {
-        let _ = state.events.send(GatewayEvent {
-            scope: Scope::User(user_id),
-            frame: update_frame(user_id, None, view(user_id, Viewer::Owner, now)),
-        });
+        let _ = state.events.send(GatewayEvent::new(
+            Scope::User(user_id),
+            update_frame(user_id, None, view(user_id, Viewer::Owner, now)),
+        ));
     }
 }
 

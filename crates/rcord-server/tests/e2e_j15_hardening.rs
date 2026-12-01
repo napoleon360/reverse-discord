@@ -327,7 +327,7 @@ impl TestServer {
         .await;
     }
 
-    async fn enable_totp(&self, account: &Account) -> String {
+    async fn enable_totp(&self, account: &mut Account) -> String {
         let (status, setup) = self
             .call(
                 Method::POST,
@@ -347,6 +347,10 @@ impl TestServer {
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{enabled}");
+        account.device = enabled["device_token"]
+            .as_str()
+            .expect("the enabling device is renewed")
+            .to_string();
         secret
     }
 
@@ -560,7 +564,7 @@ async fn a_stranger_locks_unknown_devices_while_known_devices_keep_working() {
         "failures on a known device do not lock the account"
     );
 
-    let (status, _) = server
+    let (status, changed) = server
         .call(
             Method::POST,
             "/auth/password",
@@ -569,6 +573,10 @@ async fn a_stranger_locks_unknown_devices_while_known_devices_keep_working() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+    let renewed = changed["device_token"]
+        .as_str()
+        .expect("the holder's device is renewed")
+        .to_string();
     let (status, _) = server
         .login(
             "alice",
@@ -580,8 +588,22 @@ async fn a_stranger_locks_unknown_devices_while_known_devices_keep_working() {
         .await;
     assert_eq!(
         status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "changing the password forgets the former devices"
+    );
+    let (status, _) = server
+        .login(
+            "alice",
+            "j15 another long passphrase",
+            None,
+            Some(&renewed),
+            "198.51.100.29",
+        )
+        .await;
+    assert_eq!(
+        status,
         StatusCode::OK,
-        "changing the password keeps the known devices of the holder"
+        "the device that changed the password stays known"
     );
     let admin = server.register("gerant").await;
     sqlx::query("UPDATE users SET is_instance_admin = 1 WHERE id = ?")
@@ -680,8 +702,8 @@ async fn the_authentication_counters_survive_a_restart() {
 #[tokio::test]
 async fn second_factor_guesses_are_limited_per_account_and_need_the_password() {
     let server = spawn("second-factor").await;
-    let carol = server.register("carol").await;
-    let secret = server.enable_totp(&carol).await;
+    let mut carol = server.register("carol").await;
+    let secret = server.enable_totp(&mut carol).await;
 
     for _ in 0..SECOND_FACTOR_FAILURES + 2 {
         let (status, body) = server
@@ -1076,12 +1098,12 @@ async fn the_instance_quota_caps_uploads_for_everyone() {
 #[tokio::test]
 async fn old_backup_codes_are_reported_until_they_are_renewed() {
     let server = spawn("backup-codes").await;
-    let dora = server.register("dora").await;
+    let mut dora = server.register("dora").await;
     let (_, account) = server
         .call(Method::GET, "/users/@me/account", &dora, None)
         .await;
     assert_eq!(account["backup_codes_outdated"], false);
-    server.enable_totp(&dora).await;
+    server.enable_totp(&mut dora).await;
     let (_, account) = server
         .call(Method::GET, "/users/@me/account", &dora, None)
         .await;

@@ -116,6 +116,29 @@ pub fn backup_root(config: &Config) -> PathBuf {
     config.data_dir.join(BACKUP_DIR)
 }
 
+pub const BACKUPS_KEPT: usize = 7;
+
+pub async fn prune_backups(root: &Path, kept: usize) -> anyhow::Result<usize> {
+    let mut entries = match tokio::fs::read_dir(root).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error.into()),
+    };
+    let mut backups: Vec<(String, PathBuf)> = Vec::new();
+    while let Some(entry) = entries.next_entry().await? {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("rcord-") && entry.file_type().await?.is_dir() {
+            backups.push((name, entry.path()));
+        }
+    }
+    backups.sort();
+    let surplus = backups.len().saturating_sub(kept.max(1));
+    for (_, path) in backups.iter().take(surplus) {
+        tokio::fs::remove_dir_all(path).await?;
+    }
+    Ok(surplus)
+}
+
 fn now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -307,6 +330,10 @@ pub async fn backup(pool: &SqlitePool, config: &Config) -> anyhow::Result<Backup
     )
     .await?;
     info!(directory = %directory.display(), files, "backup written");
+    let pruned = prune_backups(&backup_root(config), BACKUPS_KEPT).await?;
+    if pruned > 0 {
+        info!(pruned, kept = BACKUPS_KEPT, "older backups removed");
+    }
     Ok(BackupReport {
         directory: directory.to_string_lossy().into_owned(),
         database_bytes,
@@ -671,6 +698,38 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).expect("workspace");
         dir
+    }
+
+    #[tokio::test]
+    async fn only_the_newest_backups_are_kept_and_other_files_stay() {
+        let root = workspace("prune");
+        for day in 1..=9 {
+            std::fs::create_dir_all(root.join(format!("rcord-202611{day:02}-000000000")))
+                .expect("backup directory");
+        }
+        std::fs::write(root.join("pre-migration-0043-to-0044-x.db"), b"keep").expect("file");
+        std::fs::create_dir_all(root.join("notes")).expect("foreign directory");
+        assert_eq!(prune_backups(&root, 7).await.expect("prune"), 2);
+        let mut left: Vec<String> = std::fs::read_dir(&root)
+            .expect("listing")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left.len(), 9);
+        assert_eq!(left[0], "notes");
+        assert!(left.contains(&"pre-migration-0043-to-0044-x.db".to_string()));
+        assert!(!left.contains(&"rcord-20261101-000000000".to_string()));
+        assert!(!left.contains(&"rcord-20261102-000000000".to_string()));
+        assert!(left.contains(&"rcord-20261109-000000000".to_string()));
+        assert_eq!(prune_backups(&root, 7).await.expect("again"), 0);
+        assert_eq!(
+            prune_backups(&root.join("absent"), 7)
+                .await
+                .expect("absent root"),
+            0
+        );
+        std::fs::remove_dir_all(&root).expect("cleanup");
     }
 
     #[test]

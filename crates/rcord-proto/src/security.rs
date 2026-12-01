@@ -105,6 +105,8 @@ pub struct TotpEnableRequest {
 pub struct TotpEnabled {
     pub backup_codes: Vec<String>,
     pub revoked_sessions: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_token: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,9 +116,11 @@ pub struct TotpDisableRequest {
     pub code: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TotpStatus {
     pub totp_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_token: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,6 +393,7 @@ mod tests {
         let enabled = TotpEnabled {
             backup_codes: vec!["abcd-efgh-ijkl-mnop".into()],
             revoked_sessions: 2,
+            device_token: None,
         };
         assert_eq!(
             serde_json::to_value(&enabled).expect("enabled"),
@@ -400,10 +405,19 @@ mod tests {
         assert_eq!(disable.code, "123456");
         assert_eq!(
             serde_json::to_value(TotpStatus {
-                totp_enabled: false
+                totp_enabled: false,
+                device_token: None,
             })
             .expect("status"),
             json!({ "totp_enabled": false })
+        );
+        assert_eq!(
+            serde_json::to_value(TotpStatus {
+                totp_enabled: false,
+                device_token: Some("a".repeat(64)),
+            })
+            .expect("status with a renewed device")["device_token"],
+            "a".repeat(64)
         );
     }
 

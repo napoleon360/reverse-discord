@@ -34,6 +34,8 @@ const DEFAULT_HEARTBEAT_MS = 45_000;
 const MIN_HEARTBEAT_MS = 1_000;
 const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 15_000;
+const CLOSE_TOO_MANY_SESSIONS = 4014;
+const CROWDED_RETRY_MS = 60_000;
 
 function field(data: unknown, key: string): unknown {
   if (typeof data !== "object" || data === null) {
@@ -90,9 +92,9 @@ export class GatewayConnection {
         this.receive(event.data);
       }
     };
-    socket.onclose = () => {
+    socket.onclose = (event: CloseEvent) => {
       if (this.socket === socket) {
-        this.handleClose();
+        this.handleClose(event.code);
       }
     };
     socket.onerror = () => {
@@ -313,7 +315,7 @@ export class GatewayConnection {
     this.handlers.onFatal("Session refusée par le serveur");
   }
 
-  private handleClose(): void {
+  private handleClose(code = 1000): void {
     this.socket = null;
     this.ready = false;
     this.clearTimers();
@@ -321,7 +323,10 @@ export class GatewayConnection {
     if (this.stopped) {
       return;
     }
-    const delay = Math.min(RECONNECT_BASE_MS * 2 ** this.attempts, RECONNECT_MAX_MS);
+    const delay =
+      code === CLOSE_TOO_MANY_SESSIONS
+        ? CROWDED_RETRY_MS
+        : Math.min(RECONNECT_BASE_MS * 2 ** this.attempts, RECONNECT_MAX_MS);
     this.attempts += 1;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;

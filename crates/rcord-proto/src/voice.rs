@@ -509,6 +509,8 @@ pub enum SfuCommand {
         video: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         whisper_targets: Vec<UserId>,
+        #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+        silenced: bool,
     },
     Subscribe {
         user_id: UserId,
@@ -527,6 +529,8 @@ pub enum SfuCommand {
         video: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         whisper_targets: Vec<UserId>,
+        #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+        silenced: bool,
     },
     Disconnect {
         user_id: UserId,
@@ -1038,6 +1042,7 @@ mod tests {
             stream: false,
             video: false,
             whisper_targets: vec![UserId::from_u64(8)],
+            silenced: true,
         };
         let request = SfuEnvelope::seal_request(secret, 1_000, &command);
         assert_eq!(request.mac.len(), SHA256_DIGEST_LEN * 2);

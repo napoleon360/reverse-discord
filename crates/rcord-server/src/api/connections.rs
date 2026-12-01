@@ -461,11 +461,9 @@ pub async fn domain_challenge(
 fn domain_failure(failure: domain::DomainFailure) -> AppError {
     match failure {
         domain::DomainFailure::NotFound => refused(DOMAIN_UNVERIFIED_CODE, DOMAIN_UNVERIFIED),
-        domain::DomainFailure::Refused => refused(DOMAIN_REFUSED_CODE, DOMAIN_REFUSED),
-        domain::DomainFailure::Unreachable => refused(
-            DOMAIN_UNVERIFIED_CODE,
-            "the domain could not be reached in time to read the verification record",
-        ),
+        domain::DomainFailure::Refused | domain::DomainFailure::Unreachable => {
+            refused(DOMAIN_REFUSED_CODE, DOMAIN_REFUSED)
+        }
     }
 }
 

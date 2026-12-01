@@ -1,4 +1,4 @@
-use super::auth::{confirm_fresh, hash_blocking, password_rules, verify_blocking};
+use super::auth::{confirm_fresh, hash_blocking, password_rules};
 use super::profile_media::{self, ProfileImage};
 use super::users::announce_profile;
 use crate::auth::AuthUser;
@@ -63,6 +63,10 @@ pub(crate) fn announce_revocation(state: &AppState, user_id: UserId) {
         SESSIONS_REVOKED,
         serde_json::json!({}),
     ));
+    let state = state.clone();
+    tokio::spawn(async move {
+        crate::gateway::voice_state::drop_revoked(&state, user_id).await;
+    });
 }
 
 pub(super) fn bearer(headers: &HeaderMap) -> AppResult<&str> {
@@ -78,10 +82,7 @@ pub(super) async fn require_password(
     user_id: UserId,
     password: String,
 ) -> AppResult<()> {
-    let hash = users::password_hash(&state.db.pool, user_id)
-        .await?
-        .ok_or(AppError::Unauthorized)?;
-    if verify_blocking(password, hash).await? {
+    if super::auth::verify_current_password(state, user_id, password).await? {
         Ok(())
     } else {
         Err(AppError::Forbidden)
@@ -111,12 +112,16 @@ pub async fn change_password(
     }
     let revoked_sessions = sessions::revoke_others(&state.db.pool, user.id, &token).await?;
     announce_revocation(&state, user.id);
+    let device_token = super::auth::renew_devices(&state, user.id).await?;
     crate::system::notify(
         &state,
         user.id,
         crate::system::Notice::PasswordChanged { revoked_sessions },
     );
-    Ok(Json(RevokedSessions { revoked_sessions }))
+    Ok(Json(RevokedSessions {
+        revoked_sessions,
+        device_token: Some(device_token),
+    }))
 }
 
 pub async fn delete_account(

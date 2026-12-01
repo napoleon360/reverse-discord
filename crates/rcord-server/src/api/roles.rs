@@ -1,5 +1,6 @@
 use super::audit::Audit;
 use super::guilds::{require_member, require_permission, validated_name};
+use super::moderation::{check_restriction, restricted, restriction, Restriction};
 use crate::auth::Caller;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
@@ -31,10 +32,19 @@ const CHANGE_WINDOW: Duration = Duration::from_secs(60);
 pub(super) struct ChannelAccess {
     pub channel: Channel,
     pub granted: Permissions,
+    pub restriction: Option<Restriction>,
 }
 
 impl ChannelAccess {
+    pub fn participate(&self) -> AppResult<()> {
+        match self.restriction {
+            Some(restriction) => Err(restriction.error()),
+            None => Ok(()),
+        }
+    }
+
     pub fn require(&self, required: Permissions) -> AppResult<()> {
+        check_restriction(self.restriction, required)?;
         if self.granted.contains(required) {
             Ok(())
         } else {
@@ -80,14 +90,28 @@ pub(super) async fn require_channel_permission(
     user_id: UserId,
     required: Permissions,
 ) -> AppResult<Permissions> {
-    let granted = roles::channel_permissions(&state.db.pool, channel.guild_id, channel.id, user_id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    if granted.contains(Permissions::VIEW_CHANNEL | required) {
+    let (granted, restriction) = channel_grant(state, channel, user_id).await?;
+    check_restriction(restriction, required)?;
+    if granted.contains(required) {
         Ok(granted)
     } else {
         Err(AppError::Forbidden)
     }
+}
+
+async fn channel_grant(
+    state: &AppState,
+    channel: &Channel,
+    user_id: UserId,
+) -> AppResult<(Permissions, Option<Restriction>)> {
+    let granted = roles::channel_permissions(&state.db.pool, channel.guild_id, channel.id, user_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if !granted.contains(Permissions::VIEW_CHANNEL) {
+        return Err(AppError::Forbidden);
+    }
+    let restriction = restriction(state, channel.guild_id, user_id, granted).await?;
+    Ok((restricted(granted, restriction), restriction))
 }
 
 pub(super) async fn channel_access(
@@ -98,9 +122,12 @@ pub(super) async fn channel_access(
     let channel = channels::get(&state.db.pool, ChannelId::from_u64(channel_id))
         .await?
         .ok_or(AppError::NotFound)?;
-    let granted =
-        require_channel_permission(state, &channel, user_id, Permissions::VIEW_CHANNEL).await?;
-    Ok(ChannelAccess { channel, granted })
+    let (granted, restriction) = channel_grant(state, &channel, user_id).await?;
+    Ok(ChannelAccess {
+        channel,
+        granted,
+        restriction,
+    })
 }
 
 async fn authority(state: &AppState, guild_id: GuildId, user_id: UserId) -> AppResult<Authority> {
@@ -138,6 +165,7 @@ pub(super) async fn may_delegate_role(
             Ok(authority.outranks(role.position) && authority.can_grant(role.permissions))
         }
         Err(AppError::Forbidden | AppError::NotFound) => Ok(false),
+        Err(error) if super::moderation::is_participation_refusal(&error) => Ok(false),
         Err(error) => Err(error),
     }
 }
@@ -495,6 +523,7 @@ async fn assignable(
     guild_id: GuildId,
     member_id: u64,
     role_id: u64,
+    granting: bool,
 ) -> AppResult<(UserId, Role)> {
     let authority = authority(state, guild_id, actor.id).await?;
     throttle_changes(state, actor.id)?;
@@ -504,7 +533,13 @@ async fn assignable(
     }
     let role = managed_role(state, &authority, guild_id, role_id).await?;
     refuse_everyone(&role, "assigned or withdrawn, every member holds it")?;
-    if actor.is_bot() && !authority.can_grant(role.permissions) {
+    if rcord_db::repos::applications::is_managed_role(&state.db.pool, guild_id, role.id).await? {
+        return Err(AppError::Refused(rcord_proto::ProtoError::new(
+            rcord_proto::hardening::MANAGED_ROLE_CODE,
+            rcord_proto::hardening::MANAGED_ROLE,
+        )));
+    }
+    if (granting || actor.is_bot()) && !authority.can_grant(role.permissions) {
         return Err(AppError::Forbidden);
     }
     Ok((member_id, role))
@@ -516,7 +551,7 @@ pub async fn assign(
     Path((guild_id, member_id, role_id)): Path<(u64, u64, u64)>,
 ) -> AppResult<&'static str> {
     let guild_id = GuildId::from_u64(guild_id);
-    let (member_id, role) = assignable(&state, &user, guild_id, member_id, role_id).await?;
+    let (member_id, role) = assignable(&state, &user, guild_id, member_id, role_id, true).await?;
     if roles::assign(&state.db.pool, guild_id, member_id, role.id).await? {
         announce_member_state(&state, guild_id, member_id).await?;
         voice_state::reconcile(&state, guild_id).await;
@@ -535,7 +570,7 @@ pub async fn unassign(
     Path((guild_id, member_id, role_id)): Path<(u64, u64, u64)>,
 ) -> AppResult<&'static str> {
     let guild_id = GuildId::from_u64(guild_id);
-    let (member_id, role) = assignable(&state, &user, guild_id, member_id, role_id).await?;
+    let (member_id, role) = assignable(&state, &user, guild_id, member_id, role_id, false).await?;
     if roles::unassign(&state.db.pool, guild_id, member_id, role.id).await? {
         announce_member_state(&state, guild_id, member_id).await?;
         voice_state::reconcile(&state, guild_id).await;
@@ -589,18 +624,73 @@ pub async fn guild_overwrites(
     Ok(Json(listed))
 }
 
-fn validated_overwrite(spec: &OverwriteSpec, granted: Permissions) -> AppResult<()> {
+fn changed_bits(
+    previous: Option<&ChannelOverwrite>,
+    allow: Permissions,
+    deny: Permissions,
+) -> Permissions {
+    let (before_allow, before_deny) = previous
+        .map(|overwrite| (overwrite.allow, overwrite.deny))
+        .unwrap_or((Permissions::empty(), Permissions::empty()));
+    (before_allow ^ allow) | (before_deny ^ deny)
+}
+
+fn may_change(granted: Permissions, changed: Permissions) -> AppResult<()> {
+    if granted.contains(Permissions::ADMINISTRATOR) || granted.contains(changed) {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+fn validated_overwrite(
+    spec: &OverwriteSpec,
+    previous: Option<&ChannelOverwrite>,
+    granted: Permissions,
+) -> AppResult<()> {
     let scoped = Permissions::channel_scoped();
     if !scoped.contains(spec.allow | spec.deny) || spec.allow.intersects(spec.deny) {
         return Err(AppError::BadRequest(
             "allow and deny must be disjoint sets of channel permissions".into(),
         ));
     }
-    if granted.contains(Permissions::ADMINISTRATOR) || granted.contains(spec.allow) {
-        Ok(())
-    } else {
-        Err(AppError::Forbidden)
+    may_change(granted, changed_bits(previous, spec.allow, spec.deny))
+}
+
+async fn channel_authority(
+    state: &AppState,
+    channel: &Channel,
+    user_id: UserId,
+) -> AppResult<Permissions> {
+    roles::channel_permissions(&state.db.pool, channel.guild_id, channel.id, user_id)
+        .await?
+        .filter(|granted| granted.contains(Permissions::VIEW_CHANNEL))
+        .ok_or(AppError::NotFound)
+}
+
+async fn overwrite_authority(
+    state: &AppState,
+    channel: &Channel,
+    user_id: UserId,
+    owned: bool,
+) -> AppResult<Permissions> {
+    let granted = channel_authority(state, channel, user_id).await?;
+    if !owned {
+        return Ok(granted);
     }
+    let guild = guilds::member_permissions(&state.db.pool, channel.guild_id, user_id).await?;
+    Ok(granted & guild)
+}
+
+async fn own_overwrite(
+    state: &AppState,
+    channel: &Channel,
+    target_id: Snowflake,
+) -> AppResult<Option<ChannelOverwrite>> {
+    Ok(roles::overwrites(&state.db.pool, channel.id)
+        .await?
+        .into_iter()
+        .find(|overwrite| overwrite.target_id == target_id))
 }
 
 pub(super) async fn require_sight(
@@ -608,9 +698,6 @@ pub(super) async fn require_sight(
     caller: &Caller,
     channel: &Channel,
 ) -> AppResult<()> {
-    if !caller.is_bot() {
-        return Ok(());
-    }
     let visible =
         roles::channel_permissions(&state.db.pool, channel.guild_id, channel.id, caller.id)
             .await?
@@ -676,11 +763,12 @@ pub async fn put_overwrite(
     Path((channel_id, target_id)): Path<(u64, u64)>,
     Json(spec): Json<OverwriteSpec>,
 ) -> AppResult<Json<ChannelOverwrite>> {
-    let (channel, _) = managed_or_owned(&state, channel_id, user.id).await?;
+    let (channel, owned) = managed_or_owned(&state, channel_id, user.id).await?;
     require_sight(&state, &user, &channel).await?;
-    let granted = guilds::member_permissions(&state.db.pool, channel.guild_id, user.id).await?;
-    validated_overwrite(&spec, granted)?;
+    let granted = overwrite_authority(&state, &channel, user.id, owned).await?;
     let target_id = Snowflake::from_u64(target_id);
+    let previous = own_overwrite(&state, &channel, target_id).await?;
+    validated_overwrite(&spec, previous.as_ref(), granted)?;
     let known = match spec.target_kind {
         OverwriteTarget::Role => roles::get(&state.db.pool, channel.guild_id, target_id)
             .await?
@@ -745,9 +833,17 @@ pub async fn delete_overwrite(
     user: Caller,
     Path((channel_id, target_id)): Path<(u64, u64)>,
 ) -> AppResult<&'static str> {
-    let (channel, _) = managed_or_owned(&state, channel_id, user.id).await?;
+    let (channel, owned) = managed_or_owned(&state, channel_id, user.id).await?;
     require_sight(&state, &user, &channel).await?;
+    let granted = overwrite_authority(&state, &channel, user.id, owned).await?;
     let target_id = Snowflake::from_u64(target_id);
+    let previous = own_overwrite(&state, &channel, target_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    may_change(
+        granted,
+        changed_bits(Some(&previous), Permissions::empty(), Permissions::empty()),
+    )?;
     if !roles::delete_overwrite(&state.db.pool, channel.id, target_id).await? {
         return Err(AppError::NotFound);
     }
@@ -771,6 +867,14 @@ pub async fn sync_permissions(
     let parent_id = channel.parent_id.ok_or_else(|| {
         AppError::BadRequest("only a channel placed in a category can be synced".into())
     })?;
+    let granted = channel_authority(&state, &channel, user.id).await?;
+    let replaced = roles::overwrites(&state.db.pool, channel.id)
+        .await?
+        .iter()
+        .fold(Permissions::empty(), |bits, overwrite| {
+            bits | overwrite.allow | overwrite.deny
+        });
+    may_change(granted, replaced)?;
     let removed = roles::clear_overwrites(&state.db.pool, channel.id).await?;
     if !removed.is_empty() {
         super::channels::announce_permissions_sync(&state, &channel);
@@ -1077,12 +1181,14 @@ mod tests {
         };
         assert!(validated_overwrite(
             &spec(Permissions::SEND_MESSAGES, Permissions::ADD_REACTIONS),
+            None,
             granted
         )
         .is_ok());
         assert!(matches!(
             validated_overwrite(
                 &spec(Permissions::SEND_MESSAGES, Permissions::SEND_MESSAGES),
+                None,
                 granted
             ),
             Err(AppError::BadRequest(_))
@@ -1090,19 +1196,67 @@ mod tests {
         assert!(matches!(
             validated_overwrite(
                 &spec(Permissions::ADMINISTRATOR, Permissions::empty()),
+                None,
                 granted
             ),
             Err(AppError::BadRequest(_))
         ));
         assert!(forbidden(validated_overwrite(
             &spec(Permissions::MANAGE_MESSAGES, Permissions::empty()),
+            None,
             granted
         )));
         assert!(validated_overwrite(
             &spec(Permissions::MANAGE_MESSAGES, Permissions::empty()),
-            Permissions::ADMINISTRATOR
+            None,
+            Permissions::all()
         )
         .is_ok());
+    }
+
+    #[test]
+    fn overwrite_changes_are_checked_bit_by_bit_against_the_channel_grant() {
+        let granted = Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES;
+        let spec = |allow: Permissions, deny: Permissions| OverwriteSpec {
+            target_kind: OverwriteTarget::Member,
+            allow,
+            deny,
+        };
+        let staff = ChannelOverwrite {
+            channel_id: ChannelId::from_u64(2),
+            target_id: Snowflake::from_u64(7),
+            target_kind: OverwriteTarget::Role,
+            allow: Permissions::MANAGE_MESSAGES,
+            deny: Permissions::VIEW_CHANNEL,
+        };
+        assert!(validated_overwrite(
+            &spec(
+                Permissions::MANAGE_MESSAGES | Permissions::SEND_MESSAGES,
+                Permissions::VIEW_CHANNEL
+            ),
+            Some(&staff),
+            granted
+        )
+        .is_ok());
+        assert!(forbidden(validated_overwrite(
+            &spec(Permissions::MANAGE_MESSAGES, Permissions::empty()),
+            Some(&staff),
+            Permissions::SEND_MESSAGES
+        )));
+        assert!(forbidden(validated_overwrite(
+            &spec(Permissions::VIEW_CHANNEL, Permissions::empty()),
+            None,
+            Permissions::SEND_MESSAGES
+        )));
+        assert!(forbidden(validated_overwrite(
+            &spec(Permissions::empty(), Permissions::CONNECT),
+            None,
+            granted
+        )));
+        assert_eq!(
+            changed_bits(Some(&staff), Permissions::empty(), Permissions::empty()),
+            Permissions::MANAGE_MESSAGES | Permissions::VIEW_CHANNEL
+        );
     }
 
     #[test]
@@ -1124,6 +1278,7 @@ mod tests {
                 is_announcement: false,
             },
             granted: Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
+            restriction: None,
         };
         assert!(access.require(Permissions::SEND_MESSAGES).is_ok());
         assert!(forbidden(access.require(Permissions::MANAGE_MESSAGES)));

@@ -116,6 +116,8 @@ BOT_ROUTES: tuple[RouteDescription, ...] = (
 
 
 def _segment(value: str) -> str:
+    if value in ("", ".", ".."):
+        raise ValueError(f"{value!r} cannot be used as a path segment")
     return quote(value, safe="")
 
 

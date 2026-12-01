@@ -67,14 +67,25 @@ pub async fn record(pool: &SqlitePool, entry: &NewEntry<'_>) -> sqlx::Result<i64
 }
 
 pub async fn trim(pool: &SqlitePool, kept: i64) -> sqlx::Result<u64> {
+    let anonymous = sqlx::query(
+        "DELETE FROM admin_security_log
+         WHERE user_id IS NULL AND outcome = 'denied'
+           AND id NOT IN (SELECT id FROM admin_security_log
+                          WHERE user_id IS NULL AND outcome = 'denied'
+                          ORDER BY id DESC LIMIT ?)",
+    )
+    .bind(kept / 4)
+    .execute(pool)
+    .await?
+    .rows_affected();
     let trimmed = sqlx::query(
         "DELETE FROM admin_security_log
-         WHERE id <= (SELECT MAX(id) FROM admin_security_log) - ?",
+         WHERE id NOT IN (SELECT id FROM admin_security_log ORDER BY id DESC LIMIT ?)",
     )
     .bind(kept)
     .execute(pool)
     .await?;
-    Ok(trimmed.rows_affected())
+    Ok(anonymous + trimmed.rows_affected())
 }
 
 pub async fn purge(pool: &SqlitePool, created_before: i64) -> sqlx::Result<u64> {

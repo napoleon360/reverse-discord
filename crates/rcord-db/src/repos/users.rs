@@ -1,3 +1,4 @@
+use rcord_proto::canonical::canonical_username;
 use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::presence::CustomStatus;
@@ -81,13 +82,60 @@ pub async fn insert(
     username: &str,
     password_hash: &str,
 ) -> sqlx::Result<()> {
-    sqlx::query("INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)")
-        .bind(id.as_u64() as i64)
-        .bind(username)
-        .bind(password_hash)
+    sqlx::query(
+        "INSERT INTO users (id, username, username_canonical, password_hash) VALUES (?, ?, ?, ?)",
+    )
+    .bind(id.as_u64() as i64)
+    .bind(username)
+    .bind(canonical_username(username))
+    .bind(password_hash)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn canonical_taken(pool: &SqlitePool, username: &str) -> sqlx::Result<bool> {
+    let found = sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM users WHERE username_canonical = ? OR username = ? COLLATE NOCASE LIMIT 1",
+    )
+    .bind(canonical_username(username))
+    .bind(username)
+    .fetch_optional(pool)
+    .await?;
+    Ok(found.is_some())
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CanonicalBackfill {
+    pub filled: u64,
+    pub collisions: Vec<UserId>,
+}
+
+pub async fn backfill_canonical_usernames(pool: &SqlitePool) -> sqlx::Result<CanonicalBackfill> {
+    let pending = sqlx::query_as::<_, (i64, String)>(
+        "SELECT id, username FROM users WHERE username_canonical IS NULL ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut report = CanonicalBackfill::default();
+    for (id, username) in pending {
+        let canonical = canonical_username(&username);
+        let updated = sqlx::query(
+            "UPDATE users SET username_canonical = ?1
+             WHERE id = ?2 AND username_canonical IS NULL
+               AND NOT EXISTS (SELECT 1 FROM users WHERE username_canonical = ?1)",
+        )
+        .bind(&canonical)
+        .bind(id)
         .execute(pool)
         .await?;
-    Ok(())
+        if updated.rows_affected() == 1 {
+            report.filled += 1;
+        } else {
+            report.collisions.push(UserId::from_u64(id as u64));
+        }
+    }
+    Ok(report)
 }
 
 pub async fn find_by_username(

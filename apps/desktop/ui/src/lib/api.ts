@@ -536,7 +536,7 @@ export type Account = {
   backup_codes_outdated?: boolean;
 };
 
-export type RevokedSessions = { revoked_sessions: number };
+export type RevokedSessions = { revoked_sessions: number; device_token?: string | null };
 
 export type SessionInfo = {
   id: Id;
@@ -551,9 +551,9 @@ export type SessionInfo = {
 
 export type TotpSetup = { secret: string; uri: string };
 
-export type TotpEnabled = { backup_codes: string[]; revoked_sessions: number };
+export type TotpEnabled = { backup_codes: string[]; revoked_sessions: number; device_token?: string | null };
 
-export type TotpStatus = { totp_enabled: boolean };
+export type TotpStatus = { totp_enabled: boolean; device_token?: string | null };
 
 export type TotpBackupCodes = { backup_codes: string[] };
 

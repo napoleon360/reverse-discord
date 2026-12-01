@@ -38,6 +38,8 @@ fn now() -> i64 {
 async fn require_manager(state: &AppState, guild_id: GuildId, user_id: UserId) -> AppResult<()> {
     require_member(state, guild_id, user_id).await?;
     let granted = guilds::member_permissions(&state.db.pool, guild_id, user_id).await?;
+    let restriction = super::moderation::restriction(state, guild_id, user_id, granted).await?;
+    super::moderation::check_restriction(restriction, Permissions::MANAGE_WEBHOOKS)?;
     if granted.grants(Permissions::MANAGE_WEBHOOKS) || granted.grants(Permissions::MANAGE_GUILD) {
         Ok(())
     } else {

@@ -201,13 +201,79 @@ pub async fn timeout_of(
     user_id: UserId,
 ) -> sqlx::Result<Option<Option<i64>>> {
     let row = sqlx::query_as::<_, (Option<i64>,)>(
-        "SELECT communication_disabled_until FROM guild_members WHERE guild_id = ? AND user_id = ?",
+        "SELECT s.communication_disabled_until
+         FROM guild_members m
+         LEFT JOIN guild_member_sanctions s ON s.guild_id = m.guild_id AND s.user_id = m.user_id
+         WHERE m.guild_id = ? AND m.user_id = ?",
     )
     .bind(guild_id.as_u64() as i64)
     .bind(user_id.as_u64() as i64)
     .fetch_optional(pool)
     .await?;
     Ok(row.map(|(until,)| until))
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Participation {
+    pub timed_out_until: Option<i64>,
+    pub screening_pending: bool,
+}
+
+pub async fn participation(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> sqlx::Result<Participation> {
+    let (timed_out_until, screening_pending) = sqlx::query_as::<_, (Option<i64>, bool)>(
+        "SELECT
+             (SELECT s.communication_disabled_until FROM guild_member_sanctions s
+              WHERE s.guild_id = ?1 AND s.user_id = ?2),
+             EXISTS (SELECT 1 FROM guild_screening_pending p
+                     JOIN guilds g ON g.id = p.guild_id
+                     WHERE p.guild_id = ?1 AND p.user_id = ?2 AND g.owner_id <> p.user_id)",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .bind(user_id.as_u64() as i64)
+    .fetch_one(pool)
+    .await?;
+    Ok(Participation {
+        timed_out_until,
+        screening_pending,
+    })
+}
+
+pub(crate) async fn prune_sanction(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "DELETE FROM guild_member_sanctions
+         WHERE guild_id = ? AND user_id = ?
+           AND communication_disabled_until IS NULL AND server_mute = 0 AND server_deaf = 0",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .bind(user_id.as_u64() as i64)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn prune_expired_sanctions(pool: &SqlitePool, now: i64) -> sqlx::Result<u64> {
+    sqlx::query(
+        "UPDATE guild_member_sanctions SET communication_disabled_until = NULL
+         WHERE communication_disabled_until IS NOT NULL AND communication_disabled_until <= ?",
+    )
+    .bind(now)
+    .execute(pool)
+    .await?;
+    let removed = sqlx::query(
+        "DELETE FROM guild_member_sanctions
+         WHERE communication_disabled_until IS NULL AND server_mute = 0 AND server_deaf = 0",
+    )
+    .execute(pool)
+    .await?;
+    Ok(removed.rows_affected())
 }
 
 pub async fn set_timeout(
@@ -217,15 +283,24 @@ pub async fn set_timeout(
     until: Option<i64>,
 ) -> sqlx::Result<bool> {
     let updated = sqlx::query(
-        "UPDATE guild_members SET communication_disabled_until = ?
-         WHERE guild_id = ? AND user_id = ?",
+        "INSERT INTO guild_member_sanctions (guild_id, user_id, communication_disabled_until)
+         SELECT ?1, ?2, ?3
+         WHERE EXISTS (SELECT 1 FROM guild_members WHERE guild_id = ?1 AND user_id = ?2)
+         ON CONFLICT (guild_id, user_id)
+         DO UPDATE SET communication_disabled_until = excluded.communication_disabled_until",
     )
-    .bind(until)
     .bind(guild_id.as_u64() as i64)
     .bind(user_id.as_u64() as i64)
+    .bind(until)
     .execute(pool)
     .await?;
-    Ok(updated.rows_affected() == 1)
+    if updated.rows_affected() != 1 {
+        return Ok(false);
+    }
+    if until.is_none() {
+        prune_sanction(pool, guild_id, user_id).await?;
+    }
+    Ok(true)
 }
 
 pub async fn active_timeouts(
@@ -234,9 +309,11 @@ pub async fn active_timeouts(
     now: i64,
 ) -> sqlx::Result<Vec<MemberTimeout>> {
     let rows = sqlx::query_as::<_, (i64, i64)>(
-        "SELECT user_id, communication_disabled_until FROM guild_members
-         WHERE guild_id = ? AND communication_disabled_until > ?
-         ORDER BY user_id",
+        "SELECT s.user_id, s.communication_disabled_until
+         FROM guild_member_sanctions s
+         JOIN guild_members m ON m.guild_id = s.guild_id AND m.user_id = s.user_id
+         WHERE s.guild_id = ? AND s.communication_disabled_until > ?
+         ORDER BY s.user_id",
     )
     .bind(guild_id.as_u64() as i64)
     .bind(now)

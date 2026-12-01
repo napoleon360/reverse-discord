@@ -126,7 +126,7 @@ export const CONNECTION_ERRORS: Readonly<Record<number, string>> = {
   40091: "Votre compte a atteint le nombre maximal de connexions.",
   40092: "Indiquez un nom de domaine public, par exemple exemple.fr (sans https:// ni chemin).",
   40093: "Le jeton de vérification est introuvable sur ce domaine. Publiez-le puis réessayez (la propagation DNS peut prendre quelques minutes).",
-  40094: "Ce domaine ne pointe pas vers une adresse publique ou redirige hors de https : la vérification est refusée.",
+  40094: "Ce domaine est injoignable, ne pointe pas vers une adresse publique ou redirige hors de https vers un nom non public : la vérification est refusée.",
   40095: "Le service a refusé l'autorisation enregistrée. Déconnectez puis reconnectez ce compte.",
   40096: "Demandez d'abord un jeton de vérification pour ce domaine.",
 };

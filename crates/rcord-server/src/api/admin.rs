@@ -55,13 +55,20 @@ impl FromRequestParts<AppState> for InstanceAdmin {
     ) -> Result<Self, Self::Rejection> {
         let user = AuthUser::from_request_parts(parts, state).await?;
         let standing = crate::hardening::admin_standing(state, user.id).await?;
-        match standing.refusal() {
-            None => Ok(Self {
-                id: user.id,
-                session: user,
-            }),
-            Some(refusal) => Err(refusal),
+        if let Some(refusal) = standing.refusal() {
+            return Err(refusal);
         }
+        let reading = matches!(
+            parts.method,
+            axum::http::Method::GET | axum::http::Method::HEAD
+        );
+        if !reading {
+            crate::hardening::require_sudo(&user)?;
+        }
+        Ok(Self {
+            id: user.id,
+            session: user,
+        })
     }
 }
 
@@ -377,6 +384,12 @@ async fn cut_off(state: &AppState, user_id: UserId) -> AppResult<u64> {
     state.access.revoke_all();
     voice_state::leave(state, user_id);
     announce_revocation(state, user_id);
+    for owned in rcord_db::repos::applications::list_for_owner(&state.db.pool, user_id).await? {
+        state.interactions.forget_application(owned.id);
+        state.bot_voice.revoke(owned.bot_user_id);
+        voice_state::leave(state, owned.bot_user_id);
+        announce_revocation(state, owned.bot_user_id);
+    }
     Ok(revoked)
 }
 
@@ -455,7 +468,10 @@ pub async fn revoke_sessions(
         .await?
         .ok_or(AppError::NotFound)?;
     let revoked_sessions = cut_off(&state, target).await?;
-    Ok(Json(RevokedSessions { revoked_sessions }))
+    Ok(Json(RevokedSessions {
+        revoked_sessions,
+        device_token: None,
+    }))
 }
 
 pub async fn reset_password(
@@ -480,7 +496,10 @@ pub async fn reset_password(
     devices::forget_user(&state.db.pool, target).await?;
     let revoked_sessions = cut_off(&state, target).await?;
     crate::system::notify(&state, target, crate::system::Notice::PasswordReset);
-    Ok(Json(RevokedSessions { revoked_sessions }))
+    Ok(Json(RevokedSessions {
+        revoked_sessions,
+        device_token: None,
+    }))
 }
 
 pub async fn list_guilds(

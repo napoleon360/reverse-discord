@@ -2,6 +2,7 @@ use super::app_media;
 use super::audit::Audit;
 use super::guilds::require_member;
 use super::messages::post_as_webhook;
+use super::roles::require_channel_permission;
 use crate::auth::{generate_token, Caller};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -9,10 +10,11 @@ use axum::extract::{Path, State};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use rcord_db::repos::webhooks::{self, NewWebhook, WebhookRecord};
-use rcord_db::repos::{channels, guilds, sessions};
-use rcord_proto::ids::{GuildId, UserId, WebhookId};
+use rcord_db::repos::{channels, guilds, roles, sessions};
+use rcord_proto::ids::{ChannelId, GuildId, UserId, WebhookId};
 use rcord_proto::interaction::{embeds_problem, AppMessage};
 use rcord_proto::moderation::AuditActionType;
+use rcord_proto::rest::Channel;
 use rcord_proto::rest::{ChannelType, Message};
 use rcord_proto::voice::constant_time_eq;
 use rcord_proto::webhook::{
@@ -51,7 +53,30 @@ pub fn present(record: &WebhookRecord) -> Webhook {
 async fn require_manager(state: &AppState, guild_id: GuildId, user_id: UserId) -> AppResult<()> {
     require_member(state, guild_id, user_id).await?;
     let granted = guilds::member_permissions(&state.db.pool, guild_id, user_id).await?;
+    let restriction = super::moderation::restriction(state, guild_id, user_id, granted).await?;
+    super::moderation::check_restriction(restriction, Permissions::MANAGE_WEBHOOKS)?;
     if granted.grants(Permissions::MANAGE_WEBHOOKS) || granted.grants(Permissions::MANAGE_GUILD) {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+async fn require_channel_manager(
+    state: &AppState,
+    channel: &Channel,
+    user_id: UserId,
+    posting: bool,
+) -> AppResult<()> {
+    let granted = require_channel_permission(state, channel, user_id, Permissions::VIEW_CHANNEL)
+        .await
+        .map_err(|error| match error {
+            AppError::Forbidden => AppError::NotFound,
+            other => other,
+        })?;
+    let manages =
+        granted.grants(Permissions::MANAGE_WEBHOOKS) || granted.grants(Permissions::MANAGE_GUILD);
+    if manages && (!posting || granted.grants(Permissions::SEND_MESSAGES)) {
         Ok(())
     } else {
         Err(AppError::Forbidden)
@@ -69,8 +94,17 @@ pub async fn list(
 ) -> AppResult<Json<Vec<Webhook>>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_manager(&state, guild_id, user.id).await?;
+    let visible: Vec<ChannelId> = roles::visible_channel_ids(&state.db.pool, guild_id, user.id)
+        .await?
+        .unwrap_or_default();
     let listed = webhooks::list_for_guild(&state.db.pool, guild_id).await?;
-    Ok(Json(listed.iter().map(present).collect()))
+    Ok(Json(
+        listed
+            .iter()
+            .filter(|record| visible.contains(&record.channel_id))
+            .map(present)
+            .collect(),
+    ))
 }
 
 pub async fn create(
@@ -93,16 +127,11 @@ pub async fn create(
         .await?
         .filter(|channel| channel.guild_id == guild_id)
         .ok_or(AppError::NotFound)?;
+    require_channel_manager(&state, &channel, user.id, true).await?;
     if channel.kind != ChannelType::Text {
         return Err(AppError::BadRequest(
             "webhooks post in text channels only".into(),
         ));
-    }
-    let existing = webhooks::count_for_guild(&state.db.pool, guild_id).await?;
-    if usize::try_from(existing).unwrap_or(usize::MAX) >= MAX_WEBHOOKS_PER_GUILD {
-        return Err(AppError::BadRequest(format!(
-            "a guild cannot have more than {MAX_WEBHOOKS_PER_GUILD} webhooks"
-        )));
     }
     let avatar = match body
         .avatar_url
@@ -117,7 +146,7 @@ pub async fn create(
     let token_hash = sessions::token_hash(&token);
     let username = webhook_username(id);
     let created_at = now();
-    webhooks::create(
+    let created = webhooks::create(
         &state.db.pool,
         &NewWebhook {
             id,
@@ -130,8 +159,14 @@ pub async fn create(
             created_by: user.id,
             created_at,
         },
+        i64::try_from(MAX_WEBHOOKS_PER_GUILD).unwrap_or(i64::MAX),
     )
     .await?;
+    if !created {
+        return Err(AppError::BadRequest(format!(
+            "a guild cannot have more than {MAX_WEBHOOKS_PER_GUILD} webhooks"
+        )));
+    }
     Audit::new(guild_id, user.id, AuditActionType::WebhookCreate)
         .target(id)
         .changes(serde_json::json!({ "name": name, "channel_id": channel.id }))
@@ -163,6 +198,9 @@ pub async fn remove(
         .await?
         .ok_or(AppError::NotFound)?;
     require_manager(&state, record.guild_id, user.id).await?;
+    if let Some(channel) = channels::get(&state.db.pool, record.channel_id).await? {
+        require_channel_manager(&state, &channel, user.id, false).await?;
+    }
     webhooks::delete(&state.db.pool, record.id, now()).await?;
     Audit::new(record.guild_id, user.id, AuditActionType::WebhookDelete)
         .target(record.id)

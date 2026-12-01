@@ -209,6 +209,7 @@ export type VoiceState = {
   deafened: boolean;
   serverMuted: boolean;
   serverDeafened: boolean;
+  suppressed?: boolean;
   mode: VoiceMode | null;
   link: PeerStatus | null;
   quality: NetworkQuality | null;
@@ -245,6 +246,7 @@ export type VoicePresence = {
   deafened: boolean;
   serverMuted: boolean;
   serverDeafened: boolean;
+  suppressed?: boolean;
   streaming: boolean;
   video: boolean;
   since: number | null;
@@ -590,6 +592,10 @@ const CODE_FAILURES: Readonly<Record<number, string>> = {
   40080: "Seul un salon d'annonces peut être suivi ou publié",
   40081: "Ce message a déjà été publié",
   40082: "Trop de salons d'annonces suivis",
+  40097: "Ce rôle est géré par un robot installé : il ne peut pas être attribué à la main",
+  40098: "Animation trop lourde : réduisez le nombre d'images ou la taille du GIF",
+  40099: "Image trop grande : 16 384 pixels de côté et 40 millions de pixels au maximum",
+  40100: "Image illisible : envoyez un fichier PNG, JPEG, GIF ou WebP valide",
 };
 
 function scheduleRefresh(expiresAt: number | null | undefined): void {
@@ -1755,8 +1761,9 @@ function readVoiceState(entry: unknown): { userId: Id; presence: VoicePresence |
     channelId,
     muted: payload.self_mute === true,
     deafened: payload.self_deaf === true,
-    serverMuted: payload.server_mute === true,
+    serverMuted: payload.server_mute === true || payload.suppress === true,
     serverDeafened: payload.server_deaf === true,
+    suppressed: payload.suppress === true && payload.server_mute !== true,
     streaming: payload.self_stream === true,
     video: payload.self_video === true,
     since: typeof since === "number" && Number.isFinite(since) && since > 0 ? since : null,
@@ -3559,6 +3566,7 @@ function applyVoiceState(payload: Record<string, unknown>): void {
       ...state.voice,
       serverMuted: presence.serverMuted,
       serverDeafened: presence.serverDeafened,
+      suppressed: presence.suppressed === true,
     },
   }));
   applyLocalAudio();
@@ -4041,6 +4049,7 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
       deafened: flags.deafened,
       serverMuted: own?.serverMuted === true,
       serverDeafened: own?.serverDeafened === true,
+      suppressed: own?.suppressed === true,
       mode: server.mode,
       link: server.mode === "sfu" ? (state.voice.link ?? "connecting") : null,
       quality: null,
@@ -9034,8 +9043,19 @@ export async function loadAccount(): Promise<Attempt<Account>> {
   return outcome;
 }
 
+function renewDevice(deviceToken: string | null | undefined): void {
+  const username = get(app).user?.username;
+  if (username !== undefined) {
+    rememberDevice(api.getBaseUrl(), username, deviceToken);
+  }
+}
+
 export function changePassword(current: string, next: string): Promise<Attempt<number>> {
-  return attempt(async () => (await api.changePassword(current, next)).revoked_sessions, {
+  return attempt(async () => {
+    const changed = await api.changePassword(current, next);
+    renewDevice(changed.device_token);
+    return changed.revoked_sessions;
+  }, {
     400: "Le nouveau mot de passe doit contenir entre 8 et 128 caractères",
     403: "Mot de passe actuel incorrect",
     429: "Trop de tentatives, réessayez dans quelques minutes",
@@ -9257,6 +9277,7 @@ export async function enableTotp(code: string): Promise<Attempt<TotpEnabled>> {
     429: SECURITY_RATE_LIMITED,
   });
   if (outcome.ok) {
+    renewDevice(outcome.value.device_token);
     applyTotp(true);
   }
   return outcome;
@@ -9265,7 +9286,7 @@ export async function enableTotp(code: string): Promise<Attempt<TotpEnabled>> {
 export async function disableTotp(password: string, code: string): Promise<Attempt<void>> {
   const outcome = await attempt(
     async () => {
-      await api.disableTotp(password, compactCode(code));
+      renewDevice((await api.disableTotp(password, compactCode(code))).device_token);
     },
     {
       400: "La double authentification n'est pas activée",

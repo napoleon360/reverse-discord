@@ -1,4 +1,4 @@
-use super::client_ip::ClientIp;
+use super::client_ip::{rate_network, ClientIp};
 use super::request_log::redacted_path;
 use crate::auth::session::clean_user_agent;
 use crate::config::HttpPolicy;
@@ -23,6 +23,7 @@ use std::time::Duration;
 pub const JSON_INSPECTION_LIMIT: usize = 8 * 1024 * 1024;
 const DENIED_LOG_LIMIT: u32 = 30;
 const DENIED_LOG_WINDOW: Duration = Duration::from_secs(60);
+const DENIED_LOG_INSTANCE_LIMIT: u32 = 300;
 const ADMIN_PREFIX: &str = "/admin";
 
 fn mutating(method: &Method) -> bool {
@@ -116,12 +117,17 @@ pub async fn audit_admin_routes(
     let outcome = if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
         let key = format!(
             "admin-denied-log:{}",
-            client.map_or_else(|| "unknown".to_string(), |ip| ip.to_string())
+            client.map_or_else(|| "unknown".to_string(), rate_network)
         );
-        if !state
+        let logged = state
             .rate_limiter
             .allow(&key, DENIED_LOG_LIMIT, DENIED_LOG_WINDOW)
-        {
+            && state.rate_limiter.allow(
+                "admin-denied-log:instance",
+                DENIED_LOG_INSTANCE_LIMIT,
+                DENIED_LOG_WINDOW,
+            );
+        if !logged {
             return response;
         }
         SecurityLogOutcome::Denied

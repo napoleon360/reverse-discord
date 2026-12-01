@@ -84,17 +84,86 @@ fn now() -> i64 {
     AppState::now_secs() as i64
 }
 
+pub(crate) const UNRESTRICTED: Permissions = Permissions::VIEW_CHANNEL;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Restriction {
+    TimedOut(i64),
+    Screening,
+}
+
+impl Restriction {
+    pub(crate) fn error(self) -> AppError {
+        match self {
+            Restriction::TimedOut(until) => AppError::TimedOut(until),
+            Restriction::Screening => super::screening::refusal(),
+        }
+    }
+}
+
+fn restriction_of(found: moderation::Participation, now: i64) -> Option<Restriction> {
+    match found.timed_out_until {
+        Some(until) if until > now => Some(Restriction::TimedOut(until)),
+        _ if found.screening_pending => Some(Restriction::Screening),
+        _ => None,
+    }
+}
+
+pub(crate) fn check_restriction(
+    restriction: Option<Restriction>,
+    required: Permissions,
+) -> AppResult<()> {
+    match restriction {
+        Some(restriction) if !UNRESTRICTED.contains(required) => Err(restriction.error()),
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn restricted(granted: Permissions, restriction: Option<Restriction>) -> Permissions {
+    if restriction.is_some() {
+        granted & UNRESTRICTED
+    } else {
+        granted
+    }
+}
+
+pub(crate) async fn restriction(
+    state: &AppState,
+    guild_id: GuildId,
+    user_id: UserId,
+    granted: Permissions,
+) -> AppResult<Option<Restriction>> {
+    if granted.contains(Permissions::ADMINISTRATOR) {
+        return Ok(None);
+    }
+    let found = moderation::participation(&state.db.pool, guild_id, user_id).await?;
+    Ok(restriction_of(found, now()))
+}
+
+pub(crate) fn is_participation_refusal(error: &AppError) -> bool {
+    match error {
+        AppError::TimedOut(_) => true,
+        AppError::Refused(refusal) => {
+            refusal.code == rcord_proto::screening::SCREENING_REQUIRED_CODE
+        }
+        _ => false,
+    }
+}
+
 pub(crate) async fn require_participation(
     state: &AppState,
     guild_id: GuildId,
     user_id: UserId,
 ) -> AppResult<()> {
-    let until = moderation::timeout_of(&state.db.pool, guild_id, user_id)
-        .await?
-        .flatten();
-    match until {
-        Some(until) if until > now() => Err(AppError::TimedOut(until)),
-        _ => super::screening::require_screened(state, guild_id, user_id).await,
+    let found = moderation::participation(&state.db.pool, guild_id, user_id).await?;
+    let Some(restriction) = restriction_of(found, now()) else {
+        return Ok(());
+    };
+    let granted = guilds::member_permissions(&state.db.pool, guild_id, user_id).await?;
+    if granted.contains(Permissions::ADMINISTRATOR) {
+        Ok(())
+    } else {
+        Err(restriction.error())
     }
 }
 
@@ -478,6 +547,7 @@ pub(super) async fn apply_timeout(
     }
     if until.is_some() {
         voice_state::leave_guild_member(state, guild_id, target);
+        crate::gateway::whiteboard::evict_guild_member(state, guild_id, target);
     }
     let current = announce_member_state(state, guild_id, target).await?;
     let audit = match actor {
@@ -493,6 +563,21 @@ pub(super) async fn apply_timeout(
         .record(state)
         .await;
     Ok(current)
+}
+
+pub(super) async fn announce_kept_sanctions(state: &AppState, guild_id: GuildId, user_id: UserId) {
+    let active = match moderation::timeout_of(&state.db.pool, guild_id, user_id).await {
+        Ok(until) => until.flatten().is_some_and(|until| until > now()),
+        Err(error) => {
+            tracing::warn!(%error, "kept sanctions could not be read");
+            false
+        }
+    };
+    if active {
+        if let Err(error) = announce_member_state(state, guild_id, user_id).await {
+            tracing::warn!(%error, "kept sanctions could not be announced");
+        }
+    }
 }
 
 pub async fn timeouts(
@@ -628,9 +713,23 @@ pub async fn reports(
 ) -> AppResult<Json<Vec<Report>>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_moderator(&state, guild_id, user.id).await?;
-    Ok(Json(
-        moderation::reports(&state.db.pool, Some(guild_id), query.status).await?,
-    ))
+    let visible = rcord_db::repos::roles::visible_channel_ids(&state.db.pool, guild_id, user.id)
+        .await?
+        .unwrap_or_default();
+    let listed = moderation::reports(&state.db.pool, Some(guild_id), query.status)
+        .await?
+        .into_iter()
+        .map(|mut report| {
+            if report
+                .channel_id
+                .is_some_and(|channel_id| !visible.contains(&channel_id))
+            {
+                report.message_content = None;
+            }
+            report
+        })
+        .collect();
+    Ok(Json(listed))
 }
 
 pub async fn update_report(

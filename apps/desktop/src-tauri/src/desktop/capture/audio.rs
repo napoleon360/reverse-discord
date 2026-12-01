@@ -93,6 +93,10 @@ impl Drop for Apartment {
 
 struct Event(HANDLE);
 
+unsafe impl Send for Event {}
+
+unsafe impl Sync for Event {}
+
 impl Event {
     fn new() -> Result<Event, String> {
         unsafe { CreateEventW(None, false, false, None) }
@@ -111,7 +115,7 @@ impl Drop for Event {
 
 #[implement(IActivateAudioInterfaceCompletionHandler)]
 struct Activation {
-    done: HANDLE,
+    done: std::sync::Arc<Event>,
 }
 
 impl IActivateAudioInterfaceCompletionHandler_Impl for Activation_Impl {
@@ -119,7 +123,7 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Activation_Impl {
         &self,
         _operation: Ref<IActivateAudioInterfaceAsyncOperation>,
     ) -> windows::core::Result<()> {
-        unsafe { SetEvent(self.done) }
+        unsafe { SetEvent(self.done.0) }
     }
 }
 
@@ -199,8 +203,11 @@ fn process_client(scope: AudioScope) -> Result<IAudioClient, String> {
                 .cast(),
         };
     }
-    let done = Event::new()?;
-    let handler: IActivateAudioInterfaceCompletionHandler = Activation { done: done.0 }.into();
+    let done = std::sync::Arc::new(Event::new()?);
+    let handler: IActivateAudioInterfaceCompletionHandler = Activation {
+        done: std::sync::Arc::clone(&done),
+    }
+    .into();
     let operation = unsafe {
         ActivateAudioInterfaceAsync(
             VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,

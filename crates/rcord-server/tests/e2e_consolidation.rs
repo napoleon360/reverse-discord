@@ -1625,19 +1625,14 @@ async fn sessions_that_fall_behind_are_told_to_reconnect_and_reload() {
         json!({ "token": alice.token, "session_id": session_id, "seq": last_seq }),
     )
     .await;
-    let invalid = next_frame(&mut reconnected).await;
-    assert_eq!(invalid["op"], OP_INVALID_SESSION);
-    assert_eq!(invalid["d"], false);
-    send_op(
-        &mut reconnected,
-        OP_IDENTIFY,
-        json!({ "token": alice.token }),
-    )
-    .await;
-    let fresh = next_dispatch(&mut reconnected, "READY").await;
-    assert_eq!(fresh["s"], 1);
-    assert_ne!(fresh["d"]["session_id"], json!(session_id));
+    let fresh = next_frame(&mut reconnected).await;
+    assert_eq!(
+        fresh["t"], "READY",
+        "a lagging session resumes on a fresh snapshot: {fresh}"
+    );
+    assert_eq!(fresh["d"]["session_id"], json!(session_id));
     assert_eq!(fresh["d"]["guilds"][0]["id"].snowflake(), Some(guild_id));
+    next_dispatch(&mut reconnected, "RESUMED").await;
 
     let message_id = server
         .send_message(&alice, text_id, "après la reprise")

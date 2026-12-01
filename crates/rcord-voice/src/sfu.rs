@@ -581,6 +581,7 @@ mod tests {
                 stream: false,
                 video: false,
                 whisper_targets: Vec::new(),
+                silenced: false,
             },
             Duration::from_secs(5),
         )

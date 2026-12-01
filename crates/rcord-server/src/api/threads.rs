@@ -81,6 +81,25 @@ async fn thread_access(
     Ok((thread, access))
 }
 
+async fn screen_name(
+    state: &AppState,
+    access: &ChannelAccess,
+    user_id: UserId,
+    name: &str,
+) -> AppResult<()> {
+    super::automod::screen(
+        state,
+        super::automod::Screening {
+            channel: &access.channel,
+            author: user_id,
+            granted: access.granted,
+            content: name,
+            mentions: 0,
+        },
+    )
+    .await
+}
+
 fn may_manage(thread: &Thread, access: &ChannelAccess, user_id: UserId) -> bool {
     thread.creator_id == user_id || access.granted.grants(Permissions::MANAGE_CHANNELS)
 }
@@ -100,6 +119,7 @@ pub async fn create(
     }
     require_participation(&state, access.channel.guild_id, user.id).await?;
     let name = validated_name(&body.name)?;
+    screen_name(&state, &access, user.id, &name).await?;
     let starter = channel_message(&state, &access.channel, message_id).await?;
     if starter.thread_id.is_some() {
         return Err(AppError::BadRequest(
@@ -169,6 +189,7 @@ pub async fn update(
         return Err(AppError::BadRequest("name or archived is required".into()));
     }
     let (thread, access) = thread_access(&state, thread_id, user.id).await?;
+    access.participate()?;
     if let Some(post) = forums::post(&state.db.pool, thread.id).await? {
         let request = UpdateForumPostRequest {
             title: body.name,
@@ -183,6 +204,9 @@ pub async fn update(
         return Err(AppError::Forbidden);
     }
     let name = body.name.as_deref().map(validated_name).transpose()?;
+    if let Some(name) = name.as_deref().filter(|name| *name != thread.name) {
+        screen_name(&state, &access, user.id, name).await?;
+    }
     state.throttle(
         &format!("thread-change:{}", user.id),
         CHANGE_LIMIT,
@@ -292,6 +316,7 @@ mod tests {
                 0,
             ),
             granted,
+            restriction: None,
         }
     }
 

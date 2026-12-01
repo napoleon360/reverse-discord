@@ -117,28 +117,18 @@ pub fn second_factor_key(user_id: UserId) -> String {
 }
 
 async fn second_factor_open(state: &AppState, user_id: UserId, now: i64) -> AppResult<()> {
-    let hits = throttle::hits(
-        &state.db.pool,
-        &second_factor_key(user_id),
-        now,
-        SECOND_FACTOR_WINDOW_SECS,
-    )
-    .await?;
-    if hits >= SECOND_FACTOR_FAILURES {
+    let key = second_factor_key(user_id);
+    let hits = throttle::record(&state.db.pool, &key, now, SECOND_FACTOR_WINDOW_SECS).await?;
+    if hits > SECOND_FACTOR_FAILURES {
+        throttle::release(&state.db.pool, &key).await?;
         Err(AppError::TooManyRequests)
     } else {
         Ok(())
     }
 }
 
-async fn second_factor_failed(state: &AppState, user_id: UserId, now: i64) -> AppResult<()> {
-    throttle::record(
-        &state.db.pool,
-        &second_factor_key(user_id),
-        now,
-        SECOND_FACTOR_WINDOW_SECS,
-    )
-    .await?;
+async fn second_factor_passed(state: &AppState, user_id: UserId) -> AppResult<()> {
+    throttle::release(&state.db.pool, &second_factor_key(user_id)).await?;
     Ok(())
 }
 
@@ -156,9 +146,9 @@ pub(super) async fn confirm_second_factor(
     let now = AppState::now_secs() as i64;
     second_factor_open(state, user_id, now).await?;
     if accept_second_factor(state, user_id, &totp_state, code).await? {
+        second_factor_passed(state, user_id).await?;
         Ok(true)
     } else {
-        second_factor_failed(state, user_id, now).await?;
         Ok(false)
     }
 }
@@ -181,9 +171,9 @@ pub(super) async fn require_second_factor(
     let now = AppState::now_secs() as i64;
     second_factor_open(state, user_id, now).await?;
     if accept_second_factor(state, user_id, &totp_state, code).await? {
+        second_factor_passed(state, user_id).await?;
         Ok(())
     } else {
-        second_factor_failed(state, user_id, now).await?;
         Err(AppError::MfaInvalid)
     }
 }
@@ -215,6 +205,7 @@ pub async fn revoke_session(
     announce_revocation(&state, user.id);
     Ok(Json(RevokedSessions {
         revoked_sessions: 1,
+        device_token: None,
     }))
 }
 
@@ -233,7 +224,10 @@ pub async fn revoke_other_sessions(
     if revoked_sessions > 0 {
         announce_revocation(&state, user.id);
     }
-    Ok(Json(RevokedSessions { revoked_sessions }))
+    Ok(Json(RevokedSessions {
+        revoked_sessions,
+        device_token: None,
+    }))
 }
 
 pub async fn setup_totp(
@@ -289,9 +283,11 @@ pub async fn enable_totp(
         announce_revocation(&state, user.id);
     }
     crate::system::notify(&state, user.id, crate::system::Notice::TotpEnabled);
+    let device_token = super::auth::renew_devices(&state, user.id).await?;
     Ok(Json(TotpEnabled {
         backup_codes,
         revoked_sessions,
+        device_token: Some(device_token),
     }))
 }
 
@@ -314,17 +310,19 @@ pub async fn disable_totp(
     let now = AppState::now_secs() as i64;
     second_factor_open(&state, user.id, now).await?;
     if !accept_second_factor(&state, user.id, &current, &body.code).await? {
-        second_factor_failed(&state, user.id, now).await?;
         return Err(AppError::Forbidden);
     }
+    second_factor_passed(&state, user.id).await?;
     security::disable(&state.db.pool, user.id).await?;
     let token = bearer(&headers)?;
     if sessions::revoke_others(&state.db.pool, user.id, token).await? > 0 {
         announce_revocation(&state, user.id);
     }
     crate::system::notify(&state, user.id, crate::system::Notice::TotpDisabled);
+    let device_token = super::auth::renew_devices(&state, user.id).await?;
     Ok(Json(TotpStatus {
         totp_enabled: false,
+        device_token: Some(device_token),
     }))
 }
 
@@ -351,9 +349,9 @@ pub async fn regenerate_backup_codes(
     let now = AppState::now_secs() as i64;
     second_factor_open(&state, user.id, now).await?;
     if !accept_totp_code(&state, user.id, &current, &body.code).await? {
-        second_factor_failed(&state, user.id, now).await?;
         return Err(AppError::Forbidden);
     }
+    second_factor_passed(&state, user.id).await?;
     let (backup_codes, normalized) = fresh_backup_codes();
     if !security::replace_backup_codes(&state.db.pool, user.id, &normalized).await? {
         return Err(not_enabled());

@@ -817,8 +817,9 @@ async fn brute_force_locks_the_account_after_five_failures_and_answers_alike() {
         .official_notice(&carol, "Tentatives de connexion bloquées")
         .await;
     assert!(alert.contains("5 essais"), "{alert}");
-    sqlx::query("UPDATE login_lockouts SET locked_until = ? WHERE key = 'login:carol_lock'")
+    sqlx::query("UPDATE login_lockouts SET locked_until = ? WHERE key = ?")
         .bind(unix_now() - 1)
+        .bind(format!("login:{}", carol.id))
         .execute(&server.state.db.pool)
         .await
         .expect("lock delay elapsed");

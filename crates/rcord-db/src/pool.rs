@@ -139,6 +139,13 @@ impl Db {
             backup_before_migrating(&pool, &database).await?;
         }
         MIGRATOR.run(&pool).await?;
+        let backfill = crate::repos::users::backfill_canonical_usernames(&pool).await?;
+        if !backfill.collisions.is_empty() {
+            tracing::warn!(
+                accounts = ?backfill.collisions,
+                "accounts whose canonical username collides with another one were left without a canonical form; rename them so the twin check covers them"
+            );
+        }
         Ok(Self { pool })
     }
 

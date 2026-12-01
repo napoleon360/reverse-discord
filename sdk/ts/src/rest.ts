@@ -1,4 +1,13 @@
-import { API_PREFIX, ErrorCodes, RateLimits, normalizeBaseUrl } from "./constants.ts";
+import {
+  API_PREFIX,
+  ErrorCodes,
+  RateLimits,
+  hasDotSegment,
+  normalizeBaseUrl,
+  redactPath,
+  requireSecureTransport,
+  webhookSecretOf,
+} from "./constants.ts";
 import { RcordApiError, RcordNetworkError } from "./errors.ts";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -22,6 +31,7 @@ export interface RestOptions {
   rateLimit?: RateLimitOptions | false;
   maxRetryWaitMs?: number;
   onRateLimit?: (event: RateLimitEvent) => void;
+  allowInsecure?: boolean;
 }
 
 export interface RequestOptions {
@@ -147,6 +157,7 @@ export class RestClient {
 
   constructor(options: RestOptions) {
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
+    requireSecureTransport(this.baseUrl, options.allowInsecure === true);
     this.apiBase = `${this.baseUrl}${API_PREFIX}`;
     this.#token = options.token;
     this.#fetch = options.fetch ?? ((input, init) => fetch(input, init));
@@ -169,6 +180,9 @@ export class RestClient {
   }
 
   url(path: string, query?: Record<string, QueryValue>): string {
+    if (hasDotSegment(path)) {
+      throw new TypeError(`${redactPath(path)} holds a "." or ".." segment and would reach another route`);
+    }
     const target = new URL(`${this.apiBase}${path.startsWith("/") ? path : `/${path}`}`);
     joinQuery(target, query ?? {});
     return target.toString();
@@ -211,11 +225,18 @@ export class RestClient {
     const target = this.url(path, options.query);
     const retries = options.retries ?? this.#maxRetries;
     const idempotent = IDEMPOTENT.has(method);
-    const details = { method, path };
+    const shown = redactPath(path);
+    const secret = webhookSecretOf(path);
+    const details = { method, path: shown };
     for (let attempt = 0; ; attempt += 1) {
       await this.#admit(options.priority === true, options.signal);
       const timeout = AbortSignal.timeout(this.#timeoutMs);
-      const init: RequestInit = { method, headers, signal: options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout]) };
+      const init: RequestInit = {
+        method,
+        headers,
+        redirect: "error",
+        signal: options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout]),
+      };
       if (body !== undefined) {
         init.body = JSON.stringify(body);
       }
@@ -232,7 +253,7 @@ export class RestClient {
           await sleep(retryDelayMs(attempt, null, null), options.signal);
           continue;
         }
-        throw new RcordNetworkError(method, path, timeout.aborted, error);
+        throw new RcordNetworkError(method, shown, timeout.aborted, error, secret);
       }
       let parsed: unknown = text;
       if (text !== "" && (response.headers.get("content-type") ?? "").includes("json")) {
@@ -252,7 +273,7 @@ export class RestClient {
         if (global) {
           this.#block(wait);
         }
-        this.#onRateLimit?.({ method, path, waitMs: wait, global, code });
+        this.#onRateLimit?.({ method, path: shown, waitMs: wait, global, code });
         if (attempt < retries && wait <= this.#maxRetryWaitMs) {
           if (!global) {
             await sleep(wait, options.signal);

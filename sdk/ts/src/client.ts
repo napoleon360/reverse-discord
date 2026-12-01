@@ -1,7 +1,7 @@
 import { Limits as ProtocolLimits, SlashCommandBuilder, validateCommands } from "./builders.ts";
 import { BotCache } from "./cache.ts";
 import type { CacheOptions } from "./cache.ts";
-import { DEFAULT_INTENTS, Opcode, gatewayUrlOf, isCleartextRemote } from "./constants.ts";
+import { DEFAULT_INTENTS, Opcode, gatewayUrlOf, requireSecureTransport } from "./constants.ts";
 import type { TimeoutDuration } from "./constants.ts";
 import { BuilderError, GatewayFatalError, VoiceError } from "./errors.ts";
 import { GatewayConnection } from "./gateway.ts";
@@ -53,9 +53,10 @@ export interface RcordBotOptions {
   logger?: Logger;
   createVoiceSocket?: VoiceSocketFactory;
   cache?: CacheOptions | false;
-  rest?: Omit<RestOptions, "baseUrl" | "token" | "fetch">;
+  rest?: Omit<RestOptions, "baseUrl" | "token" | "fetch" | "allowInsecure">;
   router?: Partial<RouterMessages>;
   syncCommands?: boolean;
+  allowInsecure?: boolean;
 }
 
 export type Listener<T> = (value: T) => void | Promise<void>;
@@ -111,16 +112,16 @@ export class RcordBot {
       ...(options.rest ?? {}),
       baseUrl: options.baseUrl,
       token,
+      allowInsecure: options.allowInsecure === true,
       ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
     });
     this.api = new RcordApi(this.rest);
     this.cache = new BotCache(this.api, options.cache === false ? { enabled: false } : (options.cache ?? {}));
     this.commands = new InteractionRouter<RcordBot>(options.router ?? {});
-    if (isCleartextRemote(this.rest.baseUrl)) {
-      this.logger.warn(`${this.rest.baseUrl} is not loopback: rcord only accepts https:// and wss:// from another machine`);
-    }
+    const gatewayUrl = options.gatewayUrl ?? gatewayUrlOf(options.baseUrl);
+    requireSecureTransport(gatewayUrl, options.allowInsecure === true);
     this.#gateway = new GatewayConnection({
-      url: options.gatewayUrl ?? gatewayUrlOf(options.baseUrl),
+      url: gatewayUrl,
       token,
       intents: options.intents ?? DEFAULT_INTENTS,
       logger: this.logger,

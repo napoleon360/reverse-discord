@@ -122,6 +122,7 @@ pub async fn update(
 ) -> AppResult<Json<GuildMemberProfile>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_member(&state, guild_id, user.id).await?;
+    super::moderation::require_participation(&state, guild_id, user.id).await?;
     let changes = validated_changes(body)?;
     state.throttle(
         &format!("member-profile:{}", user.id),

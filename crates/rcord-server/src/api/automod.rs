@@ -107,6 +107,70 @@ async fn checked_actions(
     Ok(kept)
 }
 
+async fn require_timeout_authority(
+    state: &AppState,
+    guild_id: GuildId,
+    editor: UserId,
+    actions: &[AutomodAction],
+) -> AppResult<()> {
+    let times_out = actions
+        .iter()
+        .any(|action| matches!(action, AutomodAction::Timeout { .. }));
+    if times_out {
+        require_permission(state, guild_id, editor, Permissions::MODERATE_MEMBERS).await?;
+    }
+    Ok(())
+}
+
+async fn timeout_authorized(
+    state: &AppState,
+    guild_id: GuildId,
+    creator: Option<UserId>,
+    target: UserId,
+) -> AppResult<bool> {
+    let Some(creator) = creator else {
+        return Ok(false);
+    };
+    let pool = &state.db.pool;
+    if !guilds::is_member(pool, guild_id, creator).await? {
+        return Ok(false);
+    }
+    if !guilds::member_permissions(pool, guild_id, creator)
+        .await?
+        .grants(Permissions::MODERATE_MEMBERS)
+    {
+        return Ok(false);
+    }
+    let Some(guild) = guilds::get(pool, guild_id).await? else {
+        return Ok(false);
+    };
+    let actor = super::voice::standing(state, guild.owner_id, guild_id, creator).await?;
+    let subject = super::voice::standing(state, guild.owner_id, guild_id, target).await?;
+    Ok(actor.outranks(&subject))
+}
+
+async fn excerpt_shown(
+    state: &AppState,
+    creator: Option<UserId>,
+    source: &Channel,
+    log: &Channel,
+) -> AppResult<bool> {
+    let Some(creator) = creator else {
+        return Ok(false);
+    };
+    let pool = &state.db.pool;
+    let sees = |granted: Option<Permissions>| {
+        granted.is_some_and(|granted| granted.contains(Permissions::VIEW_CHANNEL))
+    };
+    if !sees(roles::channel_permissions(pool, source.guild_id, source.id, creator).await?) {
+        return Ok(false);
+    }
+    let members = guilds::member_ids(pool, source.guild_id).await?;
+    let readers = roles::channel_viewers(pool, log.guild_id, log.id, &members).await?;
+    let watchers = roles::channel_viewers(pool, source.guild_id, source.id, &readers).await?;
+    Ok(watchers.len() == readers.len())
+}
+
 fn throttle(state: &AppState, actor: UserId) -> AppResult<()> {
     state.throttle(&format!("automod:{actor}"), CHANGE_LIMIT, CHANGE_WINDOW)
 }
@@ -148,6 +212,7 @@ pub async fn create(
     let metadata = validated_metadata(body.trigger_type, &body.trigger_metadata)
         .map_err(AppError::BadRequest)?;
     let actions = checked_actions(&state, guild_id, &body.actions).await?;
+    require_timeout_authority(&state, guild_id, user.id, &actions).await?;
     let (exempt_role_ids, exempt_channel_ids) = validated_exemptions(
         &state,
         guild_id,
@@ -217,6 +282,12 @@ pub async fn update(
     }
     if let Some(actions) = &body.actions {
         next.actions = checked_actions(&state, guild_id, actions).await?;
+    }
+    if next.actions != current.actions || next.trigger_metadata != current.trigger_metadata {
+        require_timeout_authority(&state, guild_id, user.id, &next.actions).await?;
+        if next.timeout_secs().is_some() {
+            next.creator_id = Some(user.id);
+        }
     }
     let (exempt_role_ids, exempt_channel_ids) = validated_exemptions(
         &state,
@@ -392,7 +463,8 @@ async fn enforce(state: &AppState, screening: &Screening<'_>, entry: &Triggered,
         timeout_secs,
     };
     if let Some(log_channel) = rule.alert_channel() {
-        if let Err(error) = send_alert(state, log_channel, screening, &alert).await {
+        if let Err(error) = send_alert(state, log_channel, screening, &alert, rule.creator_id).await
+        {
             tracing::warn!(%error, rule = %rule.id, "automod alert could not be posted");
         }
     }
@@ -410,12 +482,24 @@ async fn enforce(state: &AppState, screening: &Screening<'_>, entry: &Triggered,
             .await;
     }
     if let Some(secs) = timeout_secs {
-        let until = now().saturating_add(i64::from(secs));
-        let reason = Some(format!("AutoMod: {}", rule.name));
-        if let Err(error) =
-            apply_timeout(state, guild_id, None, screening.author, Some(until), reason).await
-        {
-            tracing::warn!(%error, rule = %rule.id, "automod timeout could not be applied");
+        match timeout_authorized(state, guild_id, rule.creator_id, screening.author).await {
+            Ok(true) => {
+                let until = now().saturating_add(i64::from(secs));
+                let reason = Some(format!("AutoMod: {}", rule.name));
+                if let Err(error) =
+                    apply_timeout(state, guild_id, None, screening.author, Some(until), reason)
+                        .await
+                {
+                    tracing::warn!(%error, rule = %rule.id, "automod timeout could not be applied");
+                }
+            }
+            Ok(false) => tracing::warn!(
+                rule = %rule.id,
+                "automod timeout skipped: the rule author cannot moderate this member"
+            ),
+            Err(error) => {
+                tracing::warn!(%error, rule = %rule.id, "automod timeout authority unknown")
+            }
         }
     }
 }
@@ -425,6 +509,7 @@ async fn send_alert(
     log_channel: ChannelId,
     screening: &Screening<'_>,
     alert: &AutomodAlert,
+    creator: Option<UserId>,
 ) -> AppResult<()> {
     let pool = &state.db.pool;
     let Some(channel) = channels::get(pool, log_channel)
@@ -434,14 +519,14 @@ async fn send_alert(
     else {
         return Ok(());
     };
+    let excerpt = if excerpt_shown(state, creator, screening.channel, &channel).await? {
+        alert_excerpt(screening.content)
+    } else {
+        String::new()
+    };
     let message = Message {
         automod: Some(Box::new(alert.clone())),
-        ..Message::plain(
-            state.next_id().await,
-            channel.id,
-            screening.author,
-            alert_excerpt(screening.content),
-        )
+        ..Message::plain(state.next_id().await, channel.id, screening.author, excerpt)
     };
     let draft = NewMessage {
         message: &message,
