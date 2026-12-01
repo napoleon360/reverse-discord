@@ -26,6 +26,7 @@ pub mod ids;
 pub mod inbox;
 pub mod interaction;
 pub mod moderation;
+pub mod onboarding;
 mod patch;
 pub mod permissions;
 pub mod poll;

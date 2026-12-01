@@ -1,7 +1,7 @@
 use super::{begin_immediate, id_list};
 use rcord_proto::automod::{
     AutomodAction, AutomodAlert, AutomodRule, AutomodRuleId, AutomodTrigger,
-    AutomodTriggerMetadata, AUTOMOD_RULES_MAX,
+    AutomodTriggerMetadata, RaidState, AUTOMOD_RULES_MAX,
 };
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, RoleId, UserId};
 use rcord_proto::rest::Message;
@@ -263,4 +263,142 @@ pub async fn attach(pool: &SqlitePool, listed: &mut [Message]) -> sqlx::Result<(
         message.automod = alerts.remove(&message.id).map(Box::new);
     }
     Ok(())
+}
+
+type RaidRow = (Option<i64>, i64, i64, i64, i64, i32, i32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lockdown {
+    pub rule_id: Option<AutomodRuleId>,
+    pub started_at: i64,
+    pub since: i64,
+    pub until: i64,
+    pub joins: u32,
+    pub pause_invites: bool,
+    pub hold_newcomers: bool,
+}
+
+impl Lockdown {
+    pub fn active(&self, now: i64) -> bool {
+        self.until > now
+    }
+
+    pub fn view(&self, guild_id: GuildId, now: i64) -> RaidState {
+        if !self.active(now) {
+            return RaidState::idle(guild_id);
+        }
+        RaidState {
+            guild_id,
+            active: true,
+            rule_id: self.rule_id,
+            started_at: Some(self.started_at),
+            until: Some(self.until),
+            joins: self.joins,
+            pause_invites: self.pause_invites,
+            hold_newcomers: self.hold_newcomers,
+        }
+    }
+}
+
+pub async fn lockdown(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Option<Lockdown>> {
+    let row = sqlx::query_as::<_, RaidRow>(
+        "SELECT rule_id, started_at, since, until, joins, pause_invites, hold_newcomers
+         FROM guild_raid_states WHERE guild_id = ?",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(
+        |(rule_id, started_at, since, until, joins, pause_invites, hold_newcomers)| Lockdown {
+            rule_id: rule_id.map(|id| AutomodRuleId::from_u64(id as u64)),
+            started_at,
+            since,
+            until,
+            joins: u32::try_from(joins).unwrap_or(u32::MAX),
+            pause_invites: pause_invites != 0,
+            hold_newcomers: hold_newcomers != 0,
+        },
+    ))
+}
+
+pub async fn start_lockdown(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    lockdown: &Lockdown,
+    now: i64,
+) -> sqlx::Result<bool> {
+    let changed = sqlx::query(
+        "INSERT INTO guild_raid_states
+             (guild_id, rule_id, started_at, since, until, joins, pause_invites, hold_newcomers)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (guild_id) DO UPDATE SET
+             rule_id = excluded.rule_id,
+             started_at = excluded.started_at,
+             since = excluded.since,
+             until = excluded.until,
+             joins = excluded.joins,
+             pause_invites = excluded.pause_invites,
+             hold_newcomers = excluded.hold_newcomers
+         WHERE guild_raid_states.until <= ?",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .bind(lockdown.rule_id.map(|id| id.as_u64() as i64))
+    .bind(lockdown.started_at)
+    .bind(lockdown.since)
+    .bind(lockdown.until)
+    .bind(i64::from(lockdown.joins))
+    .bind(i32::from(lockdown.pause_invites))
+    .bind(i32::from(lockdown.hold_newcomers))
+    .bind(now)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(changed == 1)
+}
+
+pub async fn count_lockdown_join(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    now: i64,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE guild_raid_states SET joins = joins + 1 WHERE guild_id = ? AND until > ?")
+        .bind(guild_id.as_u64() as i64)
+        .bind(now)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn lift_lockdown(pool: &SqlitePool, guild_id: GuildId, now: i64) -> sqlx::Result<bool> {
+    let changed = sqlx::query(
+        "UPDATE guild_raid_states SET until = MAX(started_at, ?) WHERE guild_id = ? AND until > ?",
+    )
+    .bind(now)
+    .bind(guild_id.as_u64() as i64)
+    .bind(now)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(changed == 1)
+}
+
+pub async fn invites_paused(pool: &SqlitePool, guild_id: GuildId, now: i64) -> sqlx::Result<bool> {
+    let paused: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM guild_raid_states WHERE guild_id = ? AND pause_invites = 1 AND until > ?",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .bind(now)
+    .fetch_optional(pool)
+    .await?;
+    Ok(paused.is_some())
+}
+
+pub async fn prune_lockdowns(pool: &SqlitePool, now: i64) -> sqlx::Result<u64> {
+    Ok(
+        sqlx::query("DELETE FROM guild_raid_states WHERE until <= ?")
+            .bind(now.saturating_sub(86_400))
+            .execute(pool)
+            .await?
+            .rows_affected(),
+    )
 }

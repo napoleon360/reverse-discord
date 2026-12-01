@@ -335,14 +335,14 @@ async fn open_direct(state: &AppState, user_id: UserId, target_id: UserId) -> Ap
     Ok(dms::open_direct(&state.db.pool, new_id, user_id, target_id).await?)
 }
 
-fn plaintext_refused() -> AppError {
+pub(super) fn plaintext_refused() -> AppError {
     AppError::Proto(ProtoError::new(
         E2EE_PLAINTEXT_REFUSED_CODE,
         E2EE_PLAINTEXT_REFUSED,
     ))
 }
 
-fn ciphertext_outside() -> AppError {
+pub(super) fn ciphertext_outside() -> AppError {
     AppError::Proto(ProtoError::new(
         E2EE_PLAINTEXT_REFUSED_CODE,
         E2EE_CIPHERTEXT_OUTSIDE,
@@ -364,7 +364,6 @@ async fn sealed_by(
 ) -> AppResult<EncryptedPayload> {
     let sealed = body.encrypted.clone().ok_or_else(plaintext_refused)?;
     if !body.content.is_empty()
-        || !body.attachment_ids.is_empty()
         || body.poll.is_some()
         || !body.sticker_ids.is_empty()
         || body.forwarded.is_some()
@@ -410,10 +409,11 @@ async fn send_sealed(
     body: CreateDmMessageRequest,
 ) -> AppResult<Json<DmMessage>> {
     let sealed = sealed_by(state, user_id, &body).await?;
+    let attachment_ids = validated_attachments(&body.attachment_ids)?;
     let sending = delivery("", body.silent, body.ttl_secs, now_secs())?;
     refuse_blocked(state, &channel, user_id).await?;
     check_reply(state, &channel, body.reply_to).await?;
-    let message = DmMessage {
+    let mut message = DmMessage {
         reply_to: body.reply_to,
         silent: sending.silent,
         expires_at: sending.expires_at,
@@ -422,10 +422,16 @@ async fn send_sealed(
     };
     let draft = NewDmMessage {
         message: &message,
-        attachment_ids: &[],
+        attachment_ids: &attachment_ids,
     };
     if !dms::create_message(&state.db.pool, &draft).await? {
         return Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into()));
+    }
+    if !attachment_ids.is_empty() {
+        let stored = attachments::for_dm_messages(&state.db.pool, &[message.id]).await?;
+        message.attachments = present_grouped(state, stored, |_| UrlScope::Private)
+            .remove(&message.id)
+            .unwrap_or_default();
     }
     let recipients = recipient_ids(&channel);
     let reached = afk_reach(&channel, user_id, &[]);

@@ -51,6 +51,7 @@
       [
         { id: "notifications", label: "Paramètres de notifications", icon: "bell" },
         { id: "privacy", label: "Paramètres de confidentialité", icon: "shield-check" },
+        { id: "channels-roles", label: "Salons et rôles", icon: "users" },
       ],
       [
         { id: "profile", label: "Modifier le profil par serveur", icon: "pencil" },

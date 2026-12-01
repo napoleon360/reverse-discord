@@ -58,7 +58,8 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     let mut state = AppState::new(db, config.clone());
     state.http = http;
     state.security = security;
-    state.gifs = Arc::new(crate::gifs::GifProvider::from_env());
+    state.gifs = Arc::new(crate::gifs::GifProvider::from_env()?);
+    state.gif_library = crate::api::gif_library::mode_from_env()?;
     if let Some(provider) = state.gifs.name() {
         info!(
             provider,
@@ -66,6 +67,14 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
         );
     }
     state.totp_vault = vault;
+    state.turn = Arc::new(crate::turn::TurnService::from_env()?);
+    if state.turn.enabled() {
+        info!(
+            servers = state.turn.urls().len(),
+            ttl_secs = state.turn.ttl_secs(),
+            "TURN relays receive ephemeral credentials on every voice join"
+        );
+    }
     state.connections = Arc::new(crate::connections::ConnectionService::from_env()?);
     report_connections(&state.connections);
     crate::system::ensure(&state).await?;
@@ -193,6 +202,8 @@ fn api_routes() -> Router<AppState> {
         .merge(api::guild_events::routes())
         .merge(api::forums::routes())
         .merge(api::automod::routes())
+        .merge(api::raid::routes())
+        .merge(api::onboarding::routes())
         .merge(api::automations::routes())
         .merge(api::e2ee::routes())
         .merge(api::watch::routes())
@@ -212,6 +223,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::stickers::routes())
         .merge(api::forwards::routes())
         .merge(api::gifs::routes())
+        .merge(api::gif_library::routes())
         .merge(api::voice_channels::routes())
         .merge(api::screening::routes())
         .merge(api::role_preview::routes())
@@ -487,6 +499,7 @@ mod tests {
             expires_at: None,
             max_uses: None,
             uses: 0,
+            paused: false,
         };
         let tags = invite_meta(Some(&preview));
         assert!(tags.contains(

@@ -298,6 +298,27 @@ pub struct DataExport {
     pub connections: Vec<crate::connections::UserConnection>,
     #[serde(default)]
     pub echo: ExportedEcho,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub onboarding_answers: Vec<ExportedOnboardingAnswers>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library_gifs: Vec<ExportedLibraryGif>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedOnboardingAnswers {
+    pub guild_id: GuildId,
+    pub option_ids: Vec<String>,
+    pub completed_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedLibraryGif {
+    pub id: crate::ids::Snowflake,
+    pub title: String,
+    pub tags: Vec<String>,
+    pub content_type: String,
+    pub size_bytes: i64,
+    pub created_at: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

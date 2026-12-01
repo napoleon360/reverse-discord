@@ -80,6 +80,7 @@
 
   let secretModule = $state<SecretModule | null>(null);
   let plaintexts = $state<Record<Id, string | null>>({});
+  let sealedFiles = $state<Record<Id, import("../lib/e2ee").SecretFile[]>>({});
   let secretInfo = $state<{ status: SecretVaultStatus; changed: Record<Id, boolean> } | null>(null);
   let secretStarting = $state(false);
   const secret = $derived(channel.is_encrypted === true);
@@ -107,10 +108,16 @@
     return opened ?? secretModule?.UNREADABLE ?? "🔒 Message illisible.";
   }
 
-  async function sendSecret(content: string, _attachmentIds: Id[], options?: SendOptions): Promise<boolean | string> {
+  async function sendSecret(content: string, attachmentIds: Id[], options?: SendOptions): Promise<boolean | string> {
     const loaded = secretModule ?? (await import("../lib/secretDm"));
-    return loaded.sendSecretMessage(channel, content, options);
+    return loaded.sendSecretMessage(channel, content, options, attachmentIds);
   }
+
+  const secretUploader = $derived(
+    secret && secretModule !== null
+      ? (file: File, progress: (fraction: number) => void) => secretModule!.startSecretUpload(channel, file, progress)
+      : undefined,
+  );
 
   async function startSecret(): Promise<void> {
     if (directPeer === null || secretStarting) {
@@ -145,6 +152,16 @@
     }
     return loaded.plaintexts.subscribe((value) => {
       plaintexts = value;
+    });
+  });
+
+  $effect(() => {
+    const loaded = secretModule;
+    if (loaded === null) {
+      return;
+    }
+    return loaded.secretFiles.subscribe((value) => {
+      sealedFiles = value;
     });
   });
 
@@ -436,12 +453,21 @@
   {@const fromSystem = author?.system === true || (official && !own)}
   {@const noticeAction = message.system_notice_kind === undefined ? undefined : NOTICE_ACTIONS[message.system_notice_kind]}
   {@const card = official ? message.system_card : undefined}
+  {@const sealed = secret && message.encrypted ? (sealedFiles[message.id] ?? []) : []}
+  {@const opaque = secret && (message.attachments ?? []).some((file) => file.encrypted === true)}
   {#snippet noticeButton()}
     {#if card !== undefined}
       {#await import("./SystemNoticeCard.svelte") then loaded}
         <loaded.default {card} messageId={message.id} />
       {:catch}
         <span class="sr-only">Module indisponible hors ligne.</span>
+      {/await}
+    {/if}
+    {#if opaque}
+      {#await import("./SecretAttachments.svelte") then loaded}
+        <loaded.default {channel} messageId={message.id} files={sealed} attachments={message.attachments ?? []} />
+      {:catch}
+        <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Fichiers chiffrés indisponibles hors ligne : reconnectez-vous puis réessayez.</p>
       {/await}
     {/if}
     {#if noticeAction !== undefined}
@@ -461,7 +487,7 @@
     edited={message.edited}
     pinned={message.pinned === true}
     reactions={message.reactions ?? []}
-    attachments={message.attachments ?? []}
+    attachments={opaque ? [] : (message.attachments ?? [])}
     authorName={displayName(author, message.author_id)}
     avatarUrl={author?.avatar_url ?? null}
     reactionEmojis={usableEmojis($app.emojis, $app.guilds, null)}
@@ -482,7 +508,7 @@
     canDelete={interactive && own && !official}
     official={fromSystem}
     badge={unencryptedInSecret(message, secret) ? UNENCRYPTED_BADGE : null}
-    extra={noticeAction === undefined && card === undefined ? undefined : noticeButton}
+    extra={noticeAction === undefined && card === undefined && !opaque ? undefined : noticeButton}
     onreact={(emoji) => void toggleDmReaction(message.id, emoji)}
     onreply={() => setDmReplyTarget(message)}
     onpin={() => void toggleDmPin(message.id)}
@@ -621,7 +647,7 @@
   {:else if official}
     <span class="notes-hint" data-testid="system-dm-hint">Fil officiel de l'instance, en lecture seule</span>
   {:else if secret}
-    <span class="notes-hint">Sans appel ni fichier : seul le texte chiffré transite</span>
+    <span class="notes-hint">Sans appel : textes et fichiers chiffrés sur votre appareil</span>
   {:else if inCall}
     <button
       type="button"
@@ -756,7 +782,7 @@
           {#if channel.saved_notes}
             <p class="start-note">Votre bloc-notes privé : textes, liens, blocs de code et fichiers, synchronisés sur tous vos appareils et cherchables.</p>
           {:else if secret}
-            <p class="start-note">Conversation secrète avec {title} : chaque message est chiffré sur votre appareil avant l'envoi ; le serveur ne conserve que du texte illisible, absent de la recherche.</p>
+            <p class="start-note">Conversation secrète avec {title} : chaque message et chaque fichier est chiffré sur votre appareil avant l'envoi ; le serveur ne conserve que des données illisibles, absentes de la recherche.</p>
           {:else}
             <p class="start-note">C'est le début de votre conversation avec {title}.</p>
           {/if}
@@ -845,7 +871,8 @@
       label="Message privé"
       directory={dmMentionDirectory($app)}
       {uploadTarget}
-      canAttach={!secret}
+      canAttach={!secret || secretUploader !== undefined}
+      uploader={secretUploader}
       onsend={secret ? sendSecret : postDirectMessage}
       onpoll={secret ? undefined : (draft: PollDraft) => postPoll({ kind: "dm", dmId: channel.id }, draft)}
       ontyping={notifyDmTyping}

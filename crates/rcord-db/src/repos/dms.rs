@@ -646,6 +646,7 @@ pub async fn create_message(pool: &SqlitePool, draft: &NewDmMessage<'_>) -> sqlx
         draft.attachment_ids,
         message.author_id,
         message.id,
+        message.encrypted.is_some(),
     )
     .await?;
     if !linked {

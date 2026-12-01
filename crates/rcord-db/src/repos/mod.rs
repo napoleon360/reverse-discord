@@ -21,6 +21,7 @@ pub mod follows;
 pub mod forums;
 pub mod friends;
 pub mod full_profile;
+pub mod gif_library;
 pub mod guild_events;
 pub mod guilds;
 pub mod inbox;
@@ -34,6 +35,7 @@ pub mod message_apps;
 pub mod messages;
 pub mod moderation;
 pub mod notes;
+pub mod onboarding;
 pub mod polls;
 pub mod preferences;
 pub mod profiles;
@@ -119,6 +121,8 @@ mod j46b_tests;
 mod j47d_tests;
 #[cfg(test)]
 mod j47e_tests;
+#[cfg(test)]
+mod j48_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

@@ -15,6 +15,32 @@ pub const AUTOMOD_MENTION_LIMIT_MAX: u32 = 50;
 pub const AUTOMOD_DEFAULT_MENTION_LIMIT: u32 = 5;
 pub const AUTOMOD_BLOCKED_CODE: i32 = 40034;
 pub const AUTOMOD_ALERT_EXCERPT_CHARS: usize = 1_000;
+pub const AUTOMOD_SPAM_COUNT_MIN: u32 = 2;
+pub const AUTOMOD_SPAM_COUNT_MAX: u32 = 20;
+pub const AUTOMOD_DEFAULT_SPAM_COUNT: u32 = 4;
+pub const AUTOMOD_SPAM_WINDOW_MIN_SECS: u32 = 5;
+pub const AUTOMOD_SPAM_WINDOW_MAX_SECS: u32 = 600;
+pub const AUTOMOD_DEFAULT_SPAM_WINDOW_SECS: u32 = 30;
+pub const AUTOMOD_SIMILARITY_MIN: u32 = 50;
+pub const AUTOMOD_SIMILARITY_MAX: u32 = 100;
+pub const AUTOMOD_DEFAULT_SIMILARITY: u32 = 85;
+pub const AUTOMOD_SPAM_MIN_CHARS: usize = 3;
+pub const AUTOMOD_SPAM_COMPARED_CHARS: usize = 256;
+pub const AUTOMOD_RAID_JOINS_MIN: u32 = 3;
+pub const AUTOMOD_RAID_JOINS_MAX: u32 = 500;
+pub const AUTOMOD_DEFAULT_RAID_JOINS: u32 = 10;
+pub const AUTOMOD_RAID_WINDOW_MIN_SECS: u32 = 10;
+pub const AUTOMOD_RAID_WINDOW_MAX_SECS: u32 = 3_600;
+pub const AUTOMOD_DEFAULT_RAID_WINDOW_SECS: u32 = 60;
+pub const AUTOMOD_LOCKDOWN_MIN_SECS: u32 = 60;
+pub const AUTOMOD_LOCKDOWN_MAX_SECS: u32 = 86_400;
+pub const AUTOMOD_DEFAULT_LOCKDOWN_SECS: u32 = 900;
+pub const INVITES_PAUSED_CODE: i32 = 40101;
+pub const INVITES_PAUSED: &str = "this server paused its invitations after a wave of arrivals";
+pub const NEWCOMER_HOLD_CODE: i32 = 40102;
+pub const NEWCOMER_HOLD: &str =
+    "new members are on hold while this server recovers from a wave of arrivals";
+pub const GUILD_RAID_UPDATE: &str = "GUILD_RAID_UPDATE";
 
 const URL_SCHEMES: [&str; 2] = ["http://", "https://"];
 const INVITE_SCHEME: &str = "rcord://invite/";
@@ -28,10 +54,19 @@ pub enum AutomodTrigger {
     Link,
     Invite,
     MentionSpam,
+    Spam,
+    Raid,
 }
 
 impl AutomodTrigger {
-    pub const ALL: [Self; 4] = [Self::Keyword, Self::Link, Self::Invite, Self::MentionSpam];
+    pub const ALL: [Self; 6] = [
+        Self::Keyword,
+        Self::Link,
+        Self::Invite,
+        Self::MentionSpam,
+        Self::Spam,
+        Self::Raid,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -39,7 +74,13 @@ impl AutomodTrigger {
             Self::Link => "link",
             Self::Invite => "invite",
             Self::MentionSpam => "mention_spam",
+            Self::Spam => "spam",
+            Self::Raid => "raid",
         }
+    }
+
+    pub const fn screens_messages(self) -> bool {
+        !matches!(self, Self::Raid)
     }
 
     pub fn parse(raw: &str) -> Option<Self> {
@@ -55,6 +96,18 @@ pub struct AutomodTriggerMetadata {
     pub allow_list: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mention_limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spam_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spam_window_secs: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub similarity: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join_threshold: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join_window_secs: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lockdown_secs: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +116,18 @@ pub enum AutomodAction {
     BlockMessage,
     SendAlert { channel_id: ChannelId },
     Timeout { duration_secs: u32 },
+    PauseInvites,
+    HoldNewcomers,
+}
+
+impl AutomodAction {
+    pub const fn fits(&self, trigger: AutomodTrigger) -> bool {
+        match self {
+            Self::SendAlert { .. } => true,
+            Self::BlockMessage | Self::Timeout { .. } => trigger.screens_messages(),
+            Self::PauseInvites | Self::HoldNewcomers => !trigger.screens_messages(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +169,18 @@ impl AutomodRule {
             AutomodAction::Timeout { duration_secs } => Some(*duration_secs),
             _ => None,
         })
+    }
+
+    pub fn pauses_invites(&self) -> bool {
+        self.actions
+            .iter()
+            .any(|action| matches!(action, AutomodAction::PauseInvites))
+    }
+
+    pub fn holds_newcomers(&self) -> bool {
+        self.actions
+            .iter()
+            .any(|action| matches!(action, AutomodAction::HoldNewcomers))
     }
 
     pub fn exempts(&self, channel_id: ChannelId, parent_id: Option<ChannelId>) -> bool {
@@ -264,11 +341,72 @@ pub fn validated_metadata(
                 ..AutomodTriggerMetadata::default()
             }
         }
+        AutomodTrigger::Spam => AutomodTriggerMetadata {
+            spam_count: Some(bounded(
+                "spam_count",
+                raw.spam_count,
+                AUTOMOD_DEFAULT_SPAM_COUNT,
+                AUTOMOD_SPAM_COUNT_MIN..=AUTOMOD_SPAM_COUNT_MAX,
+            )?),
+            spam_window_secs: Some(bounded(
+                "spam_window_secs",
+                raw.spam_window_secs,
+                AUTOMOD_DEFAULT_SPAM_WINDOW_SECS,
+                AUTOMOD_SPAM_WINDOW_MIN_SECS..=AUTOMOD_SPAM_WINDOW_MAX_SECS,
+            )?),
+            similarity: Some(bounded(
+                "similarity",
+                raw.similarity,
+                AUTOMOD_DEFAULT_SIMILARITY,
+                AUTOMOD_SIMILARITY_MIN..=AUTOMOD_SIMILARITY_MAX,
+            )?),
+            ..AutomodTriggerMetadata::default()
+        },
+        AutomodTrigger::Raid => AutomodTriggerMetadata {
+            join_threshold: Some(bounded(
+                "join_threshold",
+                raw.join_threshold,
+                AUTOMOD_DEFAULT_RAID_JOINS,
+                AUTOMOD_RAID_JOINS_MIN..=AUTOMOD_RAID_JOINS_MAX,
+            )?),
+            join_window_secs: Some(bounded(
+                "join_window_secs",
+                raw.join_window_secs,
+                AUTOMOD_DEFAULT_RAID_WINDOW_SECS,
+                AUTOMOD_RAID_WINDOW_MIN_SECS..=AUTOMOD_RAID_WINDOW_MAX_SECS,
+            )?),
+            lockdown_secs: Some(bounded(
+                "lockdown_secs",
+                raw.lockdown_secs,
+                AUTOMOD_DEFAULT_LOCKDOWN_SECS,
+                AUTOMOD_LOCKDOWN_MIN_SECS..=AUTOMOD_LOCKDOWN_MAX_SECS,
+            )?),
+            ..AutomodTriggerMetadata::default()
+        },
     };
     Ok(metadata)
 }
 
+fn bounded(
+    name: &str,
+    value: Option<u32>,
+    default: u32,
+    range: std::ops::RangeInclusive<u32>,
+) -> Result<u32, String> {
+    let value = value.unwrap_or(default);
+    if range.contains(&value) {
+        Ok(value)
+    } else {
+        Err(format!(
+            "{name} must be between {} and {}",
+            range.start(),
+            range.end()
+        ))
+    }
+}
+
 pub fn validated_actions(
+    trigger: AutomodTrigger,
     actions: &[AutomodAction],
     timeout_choices: &[u32],
 ) -> Result<Vec<AutomodAction>, String> {
@@ -284,6 +422,13 @@ pub fn validated_actions(
             .any(|other| std::mem::discriminant(other) == std::mem::discriminant(action))
         {
             return Err("each action type appears once".into());
+        }
+        if !action.fits(trigger) {
+            return Err(if trigger.screens_messages() {
+                "a message rule blocks, alerts or times out".into()
+            } else {
+                "a raid rule alerts, pauses invites or holds newcomers".into()
+            });
         }
         if let AutomodAction::Timeout { duration_secs } = action {
             if !timeout_choices.contains(duration_secs) {
@@ -474,6 +619,100 @@ pub fn alert_excerpt(content: &str) -> String {
     content.chars().take(AUTOMOD_ALERT_EXCERPT_CHARS).collect()
 }
 
+pub fn spam_print(content: &str) -> Option<String> {
+    let mut compact = String::new();
+    let mut previous: Option<char> = None;
+    let mut kept = 0usize;
+    for c in normalized(content).chars().flat_map(char::to_lowercase) {
+        if !c.is_alphanumeric() || previous == Some(c) {
+            continue;
+        }
+        previous = Some(c);
+        compact.push(c);
+        kept += 1;
+        if kept >= AUTOMOD_SPAM_COMPARED_CHARS {
+            break;
+        }
+    }
+    (kept >= AUTOMOD_SPAM_MIN_CHARS).then_some(compact)
+}
+
+fn trigrams(print: &str) -> Vec<u64> {
+    let chars: Vec<char> = print.chars().collect();
+    let mut grams: Vec<u64> = chars
+        .windows(3)
+        .map(|window| {
+            (u64::from(u32::from(window[0])) << 42)
+                | (u64::from(u32::from(window[1])) << 21)
+                | u64::from(u32::from(window[2]))
+        })
+        .collect();
+    grams.sort_unstable();
+    grams.dedup();
+    grams
+}
+
+pub fn similarity_percent(left: &str, right: &str) -> u32 {
+    if left == right {
+        return 100;
+    }
+    let (left, right) = (trigrams(left), trigrams(right));
+    if left.is_empty() || right.is_empty() {
+        return 0;
+    }
+    let mut shared = 0usize;
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < left.len() && j < right.len() {
+        match left[i].cmp(&right[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                shared += 1;
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    let union = left.len() + right.len() - shared;
+    u32::try_from(shared * 100 / union).unwrap_or(0)
+}
+
+pub fn spam_burst(similar_before: usize, count: Option<u32>) -> bool {
+    let count = count.unwrap_or(AUTOMOD_DEFAULT_SPAM_COUNT) as usize;
+    similar_before + 1 >= count
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RaidState {
+    pub guild_id: GuildId,
+    pub active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_id: Option<AutomodRuleId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
+    #[serde(default)]
+    pub joins: u32,
+    #[serde(default)]
+    pub pause_invites: bool,
+    #[serde(default)]
+    pub hold_newcomers: bool,
+}
+
+impl RaidState {
+    pub fn idle(guild_id: GuildId) -> Self {
+        Self {
+            guild_id,
+            ..Self::default()
+        }
+    }
+}
+
+pub fn raid_reached(joins: usize, threshold: Option<u32>) -> bool {
+    joins >= threshold.unwrap_or(AUTOMOD_DEFAULT_RAID_JOINS) as usize
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -580,6 +819,7 @@ mod tests {
                 keywords: list(&["  Arnaque ", "arnaque", "*Coin"]),
                 allow_list: list(&["ignored.org"]),
                 mention_limit: Some(3),
+                ..AutomodTriggerMetadata::default()
             },
         )
         .expect("keywords");
@@ -629,17 +869,23 @@ mod tests {
         )
         .is_err());
         let timeouts = [60, 600];
-        assert!(validated_actions(&[], &timeouts).is_err());
+        let keyword = AutomodTrigger::Keyword;
+        assert!(validated_actions(keyword, &[], &timeouts).is_err());
         assert!(validated_actions(
+            keyword,
             &[AutomodAction::BlockMessage, AutomodAction::BlockMessage],
             &timeouts
         )
         .is_err());
-        assert!(
-            validated_actions(&[AutomodAction::Timeout { duration_secs: 5 }], &timeouts).is_err()
-        );
+        assert!(validated_actions(
+            keyword,
+            &[AutomodAction::Timeout { duration_secs: 5 }],
+            &timeouts
+        )
+        .is_err());
         assert_eq!(
             validated_actions(
+                keyword,
                 &[
                     AutomodAction::BlockMessage,
                     AutomodAction::Timeout { duration_secs: 60 }
@@ -710,5 +956,141 @@ mod tests {
             assert_eq!(AutomodTrigger::parse(kind.as_str()), Some(kind));
         }
         assert!(blocked_message("Mots", Some("arnaque")).contains("Mots"));
+    }
+
+    #[test]
+    fn spam_and_raid_rules_are_bounded_and_paired_with_their_actions() {
+        let spam = validated_metadata(AutomodTrigger::Spam, &AutomodTriggerMetadata::default())
+            .expect("spam defaults");
+        assert_eq!(spam.spam_count, Some(AUTOMOD_DEFAULT_SPAM_COUNT));
+        assert_eq!(
+            spam.spam_window_secs,
+            Some(AUTOMOD_DEFAULT_SPAM_WINDOW_SECS)
+        );
+        assert_eq!(spam.similarity, Some(AUTOMOD_DEFAULT_SIMILARITY));
+        assert!(spam.keywords.is_empty() && spam.join_threshold.is_none());
+        for (count, window, similarity) in [
+            (Some(1), None, None),
+            (None, Some(4), None),
+            (None, None, Some(30)),
+        ] {
+            assert!(validated_metadata(
+                AutomodTrigger::Spam,
+                &AutomodTriggerMetadata {
+                    spam_count: count,
+                    spam_window_secs: window,
+                    similarity,
+                    ..AutomodTriggerMetadata::default()
+                }
+            )
+            .is_err());
+        }
+        let raid = validated_metadata(
+            AutomodTrigger::Raid,
+            &AutomodTriggerMetadata {
+                join_threshold: Some(5),
+                keywords: list(&["ignored"]),
+                ..AutomodTriggerMetadata::default()
+            },
+        )
+        .expect("raid");
+        assert_eq!(raid.join_threshold, Some(5));
+        assert_eq!(
+            raid.join_window_secs,
+            Some(AUTOMOD_DEFAULT_RAID_WINDOW_SECS)
+        );
+        assert_eq!(raid.lockdown_secs, Some(AUTOMOD_DEFAULT_LOCKDOWN_SECS));
+        assert!(raid.keywords.is_empty());
+        assert!(validated_metadata(
+            AutomodTrigger::Raid,
+            &AutomodTriggerMetadata {
+                lockdown_secs: Some(10),
+                ..AutomodTriggerMetadata::default()
+            }
+        )
+        .is_err());
+        let timeouts = [60];
+        assert!(validated_actions(
+            AutomodTrigger::Raid,
+            &[AutomodAction::BlockMessage],
+            &timeouts
+        )
+        .is_err());
+        assert!(validated_actions(
+            AutomodTrigger::Raid,
+            &[AutomodAction::Timeout { duration_secs: 60 }],
+            &timeouts
+        )
+        .is_err());
+        assert!(validated_actions(
+            AutomodTrigger::Spam,
+            &[AutomodAction::PauseInvites],
+            &timeouts
+        )
+        .is_err());
+        assert!(validated_actions(
+            AutomodTrigger::Keyword,
+            &[AutomodAction::HoldNewcomers],
+            &timeouts
+        )
+        .is_err());
+        let kept = validated_actions(
+            AutomodTrigger::Raid,
+            &[
+                AutomodAction::PauseInvites,
+                AutomodAction::HoldNewcomers,
+                AutomodAction::SendAlert {
+                    channel_id: Snowflake::from_u64(9),
+                },
+            ],
+            &timeouts,
+        )
+        .expect("raid actions");
+        assert_eq!(kept.len(), 3);
+        assert_eq!(
+            serde_json::to_value(&kept[0]).expect("pause"),
+            json!({ "type": "pause_invites" })
+        );
+        assert_eq!(
+            serde_json::to_value(&kept[1]).expect("hold"),
+            json!({ "type": "hold_newcomers" })
+        );
+        assert!(
+            !AutomodTrigger::Raid.screens_messages() && AutomodTrigger::Spam.screens_messages()
+        );
+        assert_eq!(AutomodTrigger::parse("raid"), Some(AutomodTrigger::Raid));
+        assert_eq!(AutomodTrigger::parse("spam"), Some(AutomodTrigger::Spam));
+    }
+
+    #[test]
+    fn near_identical_messages_are_compared_by_their_trigrams() {
+        let first =
+            spam_print("Achetez des CRYPTOS ici !!! https://arnaque.example").expect("print");
+        let second = spam_print("achetez des cryptos ICI https://arnaque.example").expect("print");
+        assert_eq!(similarity_percent(&first, &second), 100);
+        let shifted = spam_print("Achetez des cryptos ici maintenant https://arnaque.example")
+            .expect("print");
+        let close = similarity_percent(&first, &shifted);
+        assert!((70..100).contains(&close), "{close}");
+        let other = spam_print("On se retrouve ce soir pour la partie ?").expect("print");
+        assert!(similarity_percent(&first, &other) < 20);
+        assert_eq!(spam_print("ok"), None);
+        assert_eq!(spam_print("!!! ... ???"), None);
+        assert_eq!(spam_print("aaaaaaaaaaaa"), None);
+        assert_eq!(spam_print("loooooool").as_deref(), Some("lol"));
+        assert_eq!(
+            spam_print("ｆｒｅｅ　ｎｉｔｒｏ").as_deref(),
+            spam_print("free nitro").as_deref()
+        );
+        assert_eq!(
+            spam_print(&"spam ".repeat(400)).map(|print| print.chars().count()),
+            Some(AUTOMOD_SPAM_COMPARED_CHARS)
+        );
+        assert!(spam_burst(3, Some(4)) && !spam_burst(2, Some(4)));
+        assert!(raid_reached(10, None) && !raid_reached(9, Some(10)));
+        assert_eq!(
+            serde_json::to_value(RaidState::idle(Snowflake::from_u64(3))).expect("idle"),
+            json!({ "guild_id": "3", "active": false, "joins": 0, "pause_invites": false, "hold_newcomers": false })
+        );
     }
 }

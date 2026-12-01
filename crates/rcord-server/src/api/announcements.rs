@@ -364,6 +364,7 @@ async fn relay(
             granted: Permissions::empty(),
             content: &snapshot.content,
             mentions: 0,
+            posted: false,
         },
     )
     .await;

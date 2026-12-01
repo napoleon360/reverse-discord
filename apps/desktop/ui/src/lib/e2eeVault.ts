@@ -1,4 +1,4 @@
-import type { Identity, PublicJwk } from "./e2ee";
+import type { BackupPeer, BackupTrust, Identity, PublicJwk } from "./e2ee";
 import type { PeerTrust } from "./secretGate";
 
 type StoredIdentity = {
@@ -161,6 +161,52 @@ export async function trustPeerKey(owner: string, peer: string, trust: PeerTrust
     keyId: trust.keyId,
     verified: trust.verified,
     decidedAt: Date.now(),
+  };
+  await settle(db.transaction(TRUST, "readwrite").objectStore(TRUST).put(record));
+}
+
+export async function allPeerKeys(owner: string): Promise<BackupPeer[]> {
+  const db = await database();
+  const stored = (await settle(db.transaction(PEERS).objectStore(PEERS).getAll())) as StoredPeer[];
+  return stored
+    .filter((entry) => entry.owner === owner)
+    .map((entry) => ({ peer: entry.peer, keyId: entry.keyId, publicJwk: entry.publicJwk, seenAt: entry.seenAt }));
+}
+
+export async function allTrust(owner: string): Promise<BackupTrust[]> {
+  const db = await trustDatabase();
+  const stored = (await settle(db.transaction(TRUST).objectStore(TRUST).getAll())) as StoredTrust[];
+  return stored
+    .filter((entry) => entry.owner === owner)
+    .map((entry) => ({ peer: entry.peer, keyId: entry.keyId, verified: entry.verified, decidedAt: entry.decidedAt }));
+}
+
+export async function importPeerKey(owner: string, entry: BackupPeer): Promise<void> {
+  const db = await database();
+  const record: StoredPeer = {
+    key: `${owner}:${entry.peer}:${entry.keyId}`,
+    owner,
+    peer: entry.peer,
+    keyId: entry.keyId,
+    publicJwk: entry.publicJwk,
+    seenAt: entry.seenAt,
+  };
+  const store = db.transaction(PEERS, "readwrite").objectStore(PEERS);
+  const existing = (await settle(store.get(record.key))) as StoredPeer | undefined;
+  if (existing === undefined || existing.seenAt < record.seenAt) {
+    await settle(store.put(record));
+  }
+}
+
+export async function importTrust(owner: string, entry: BackupTrust): Promise<void> {
+  const db = await trustDatabase();
+  const record: StoredTrust = {
+    pair: `${owner}:${entry.peer}`,
+    owner,
+    peer: entry.peer,
+    keyId: entry.keyId,
+    verified: entry.verified,
+    decidedAt: entry.decidedAt,
   };
   await settle(db.transaction(TRUST, "readwrite").objectStore(TRUST).put(record));
 }

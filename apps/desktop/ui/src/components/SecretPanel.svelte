@@ -6,11 +6,11 @@
   import {
     confirmPeerKey,
     createIdentity,
-    downloadRecovery,
+    downloadKeyring,
     inspectPeer,
     keepLocalIdentity,
     prepareIdentity,
-    restoreRecovery,
+    restoreBackup,
     safetyFor,
     secretState,
   } from "../lib/secretDm";
@@ -140,17 +140,18 @@
     <div class="action column" data-testid="secret-recovery-needed">
       <span>
         {status === "conflict"
-          ? "Une autre clé a été publiée depuis un autre appareil. Gardez la clé de cet appareil ou importez votre clé de récupération."
-          : "Votre clé est sur un autre appareil. Importez votre clé de récupération pour relire vos conversations secrètes."}
+          ? "Une autre clé a été publiée depuis un autre appareil. Gardez la clé de cet appareil ou importez votre sauvegarde de clés."
+          : "Votre clé est sur un autre appareil. Importez votre sauvegarde de clés (ou une ancienne clé de récupération) pour relire vos conversations secrètes."}
       </span>
       <span class="row">
-        <input type="file" accept="application/json,.json" aria-label="Fichier de clé de récupération" onchange={pickFile} />
-        <input type="password" bind:value={restorePassphrase} placeholder="Phrase de passe" aria-label="Phrase de passe de récupération" autocomplete="off" />
+        <input type="file" accept="application/json,.json" aria-label="Fichier de sauvegarde des clés" data-testid="secret-restore-file" onchange={pickFile} />
+        <input type="password" bind:value={restorePassphrase} placeholder="Phrase de passe" aria-label="Phrase de passe de la sauvegarde" autocomplete="off" data-testid="secret-restore-passphrase" />
         <button
           type="button"
           class="button-primary"
           disabled={busy || restoreFile === null || restorePassphrase === ""}
-          onclick={() => void act(() => (restoreFile === null ? Promise.resolve(null) : restoreRecovery(restoreFile, restorePassphrase)), "Clé restaurée.")}
+          data-testid="secret-restore"
+          onclick={() => void act(async () => (restoreFile === null ? null : (await restoreBackup(restoreFile, restorePassphrase)).error), "Clés restaurées.")}
         >
           Importer
         </button>
@@ -212,17 +213,17 @@
         </span>
       {/if}
       <div class="recovery">
-        <h4><Icon name="key" size={14} /> Clé de récupération</h4>
+        <h4><Icon name="key" size={14} /> Sauvegarde des clés</h4>
         <p class="muted">
-          Votre clé privée ne quitte jamais cet appareil. Sauvegardez-la, chiffrée par une phrase de passe, pour la
-          retrouver sur un autre appareil.
+          Votre clé privée ne quitte jamais cet appareil. Le fichier de sauvegarde, chiffré par votre phrase de passe
+          (PBKDF2, 600 000 itérations), contient aussi les clés de vos correspondants et les codes déjà vérifiés.
         </p>
         <span class="row">
           <input
             type="password"
             bind:value={passphrase}
             placeholder="Phrase de passe (10 caractères ou plus)"
-            aria-label="Phrase de passe de la clé de récupération"
+            aria-label="Phrase de passe de la sauvegarde des clés"
             autocomplete="new-password"
             data-testid="secret-recovery-passphrase"
           />
@@ -231,7 +232,7 @@
             class="button-primary"
             disabled={busy || status !== "ready" || passphrase === "" || exportIssue !== null}
             data-testid="secret-recovery-download"
-            onclick={() => void act(() => downloadRecovery(passphrase), "Clé de récupération téléchargée.")}
+            onclick={() => void act(() => downloadKeyring(passphrase), "Sauvegarde des clés téléchargée.")}
           >
             <Icon name="download" size={14} />
             <span>Télécharger</span>

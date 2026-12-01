@@ -2,6 +2,7 @@ use super::audit::Audit;
 use super::guilds::require_permission;
 use super::moderation::apply_timeout;
 use crate::auth::AuthUser;
+use crate::automod_watch::SpamHistory;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
@@ -13,8 +14,9 @@ use rcord_db::repos::messages::NewMessage;
 use rcord_db::repos::{channels, guilds, invites, messages, roles};
 use rcord_proto::automod::{
     alert_excerpt, blocked_message, invite_links, keyword_hit, link_hit, mention_spam, rule_name,
-    validated_actions, validated_metadata, AutomodAction, AutomodAlert, AutomodRule, AutomodRuleId,
-    AutomodTrigger, CreateAutomodRuleRequest, UpdateAutomodRuleRequest, AUTOMOD_BLOCKED_CODE,
+    spam_burst, spam_print, validated_actions, validated_metadata, AutomodAction, AutomodAlert,
+    AutomodRule, AutomodRuleId, AutomodTrigger, CreateAutomodRuleRequest, UpdateAutomodRuleRequest,
+    AUTOMOD_BLOCKED_CODE, AUTOMOD_DEFAULT_SIMILARITY, AUTOMOD_DEFAULT_SPAM_WINDOW_SECS,
     AUTOMOD_EXEMPT_MAX, AUTOMOD_RULES_MAX,
 };
 use rcord_proto::gateway::{MessageCreate, MESSAGE_CREATE};
@@ -22,7 +24,7 @@ use rcord_proto::ids::{ChannelId, GuildId, RoleId, UserId};
 use rcord_proto::moderation::{AuditActionType, TIMEOUT_DURATIONS};
 use rcord_proto::rest::{Channel, ChannelType, Message};
 use rcord_proto::{Permissions, ProtoError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const CHANGE_LIMIT: u32 = 30;
 const CHANGE_WINDOW: Duration = Duration::from_secs(60);
@@ -89,9 +91,11 @@ async fn validated_exemptions(
 async fn checked_actions(
     state: &AppState,
     guild_id: GuildId,
+    trigger: AutomodTrigger,
     actions: &[AutomodAction],
 ) -> AppResult<Vec<AutomodAction>> {
-    let kept = validated_actions(actions, &TIMEOUT_DURATIONS).map_err(AppError::BadRequest)?;
+    let kept =
+        validated_actions(trigger, actions, &TIMEOUT_DURATIONS).map_err(AppError::BadRequest)?;
     for action in &kept {
         if let AutomodAction::SendAlert { channel_id } = action {
             let channel = channels::get(&state.db.pool, *channel_id)
@@ -211,7 +215,7 @@ pub async fn create(
     })?;
     let metadata = validated_metadata(body.trigger_type, &body.trigger_metadata)
         .map_err(AppError::BadRequest)?;
-    let actions = checked_actions(&state, guild_id, &body.actions).await?;
+    let actions = checked_actions(&state, guild_id, body.trigger_type, &body.actions).await?;
     require_timeout_authority(&state, guild_id, user.id, &actions).await?;
     let (exempt_role_ids, exempt_channel_ids) = validated_exemptions(
         &state,
@@ -281,7 +285,7 @@ pub async fn update(
             validated_metadata(next.trigger_type, metadata).map_err(AppError::BadRequest)?;
     }
     if let Some(actions) = &body.actions {
-        next.actions = checked_actions(&state, guild_id, actions).await?;
+        next.actions = checked_actions(&state, guild_id, next.trigger_type, actions).await?;
     }
     if next.actions != current.actions || next.trigger_metadata != current.trigger_metadata {
         require_timeout_authority(&state, guild_id, user.id, &next.actions).await?;
@@ -343,6 +347,7 @@ pub(super) struct Screening<'a> {
     pub granted: Permissions,
     pub content: &'a str,
     pub mentions: usize,
+    pub posted: bool,
 }
 
 struct Triggered {
@@ -399,7 +404,43 @@ async fn hit(
         AutomodTrigger::MentionSpam => {
             mention_spam(metadata.mention_limit, screening.mentions).then_some(None)
         }
+        AutomodTrigger::Spam | AutomodTrigger::Raid => None,
     })
+}
+
+async fn observed_burst(
+    state: &AppState,
+    screening: &Screening<'_>,
+) -> AppResult<Option<(String, SpamHistory)>> {
+    if !screening.posted {
+        return Ok(None);
+    }
+    let Some(print) = spam_print(screening.content) else {
+        return Ok(None);
+    };
+    if rcord_db::repos::applications::is_bot(&state.db.pool, screening.author).await? {
+        return Ok(None);
+    }
+    let history = state.spam.observe(
+        screening.channel.guild_id,
+        screening.author,
+        &print,
+        Instant::now(),
+    );
+    Ok(Some((print, history)))
+}
+
+fn spam_hit(rule: &AutomodRule, print: &str, history: &SpamHistory) -> Option<Option<String>> {
+    let metadata = &rule.trigger_metadata;
+    let window = metadata
+        .spam_window_secs
+        .unwrap_or(AUTOMOD_DEFAULT_SPAM_WINDOW_SECS);
+    let similar = history.similar(
+        print,
+        Duration::from_secs(u64::from(window)),
+        metadata.similarity.unwrap_or(AUTOMOD_DEFAULT_SIMILARITY),
+    );
+    spam_burst(similar, metadata.spam_count).then(|| Some(format!("{}x/{window}s", similar + 1)))
 }
 
 pub(super) async fn screen(state: &AppState, screening: Screening<'_>) -> AppResult<()> {
@@ -420,13 +461,26 @@ pub(super) async fn screen(state: &AppState, screening: Screening<'_>) -> AppRes
     }
     let member_roles = roles::member_role_ids(pool, guild_id, screening.author).await?;
     let mut triggered: Vec<Triggered> = Vec::new();
+    let mut burst: Option<Option<(String, SpamHistory)>> = None;
     for rule in enabled {
-        if rule.exempts(screening.channel.id, screening.channel.parent_id)
+        if !rule.trigger_type.screens_messages()
+            || rule.exempts(screening.channel.id, screening.channel.parent_id)
             || rule.exempts_roles(&member_roles)
         {
             continue;
         }
-        if let Some(matched) = hit(state, &rule, &screening).await? {
+        let matched = if rule.trigger_type == AutomodTrigger::Spam {
+            if burst.is_none() {
+                burst = Some(observed_burst(state, &screening).await?);
+            }
+            burst
+                .as_ref()
+                .and_then(Option::as_ref)
+                .and_then(|(print, history)| spam_hit(&rule, print, history))
+        } else {
+            hit(state, &rule, &screening).await?
+        };
+        if let Some(matched) = matched {
             triggered.push(Triggered { rule, matched });
         }
     }
@@ -502,6 +556,54 @@ async fn enforce(state: &AppState, screening: &Screening<'_>, entry: &Triggered,
             }
         }
     }
+}
+
+pub(super) async fn post_raid_alert(
+    state: &AppState,
+    rule: &AutomodRule,
+    author: UserId,
+    matched: String,
+) -> AppResult<()> {
+    let Some(log_channel) = rule.alert_channel() else {
+        return Ok(());
+    };
+    let pool = &state.db.pool;
+    let Some(channel) = channels::get(pool, log_channel)
+        .await?
+        .filter(|channel| channel.guild_id == rule.guild_id)
+        .filter(|channel| channel.kind == ChannelType::Text)
+    else {
+        return Ok(());
+    };
+    let alert = AutomodAlert {
+        rule_id: rule.id,
+        rule_name: rule.name.clone(),
+        trigger_type: AutomodTrigger::Raid,
+        channel_id: channel.id,
+        matched: Some(matched),
+        blocked: false,
+        timeout_secs: None,
+    };
+    let message = Message {
+        automod: Some(Box::new(alert.clone())),
+        ..Message::plain(state.next_id().await, channel.id, author, String::new())
+    };
+    let draft = NewMessage {
+        message: &message,
+        attachment_ids: &[],
+        notified: &[],
+    };
+    if !messages::create(pool, &draft).await? {
+        return Ok(());
+    }
+    rules::record_alert(pool, message.id, &alert).await?;
+    let _ = state.events.send(GatewayEvent::channel(
+        channel.guild_id,
+        channel.id,
+        MESSAGE_CREATE,
+        GatewayEvent::payload(&MessageCreate::new(channel.guild_id, &message)),
+    ));
+    Ok(())
 }
 
 async fn send_alert(

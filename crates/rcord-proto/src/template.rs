@@ -293,7 +293,7 @@ fn validated_automod(
         ));
     }
     let trigger_metadata = validated_metadata(rule.trigger_type, &rule.trigger_metadata)?;
-    let actions = validated_actions(&rule.actions, &TIMEOUT_DURATIONS)?;
+    let actions = validated_actions(rule.trigger_type, &rule.actions, &TIMEOUT_DURATIONS)?;
     for action in &actions {
         if let AutomodAction::SendAlert { channel_id } = action {
             references.text_channel(*channel_id, "an AutoMod alert")?;

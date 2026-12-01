@@ -12,6 +12,7 @@
   import { EMPTY_DIRECTORY, mentionQuery, tokenizeEmojis, tokenizeMentions } from "../lib/markdown";
   import type { MentionDirectory, MentionQuery } from "../lib/markdown";
   import { app, discardUpload, startUpload } from "../lib/store";
+  import type { UploadTask } from "../lib/store";
   import { formatTimestamp, readTimestampToken } from "../lib/timestamps";
   import { localeTag } from "../lib/format";
   import { display } from "../lib/displayPrefs";
@@ -37,6 +38,7 @@
     dropTarget?: boolean;
     dropPlace?: string | null;
     onsticker?: (stickerId: Id) => Promise<boolean>;
+    uploader?: (file: File, onProgress: (fraction: number) => void) => UploadTask;
   };
 
   type SlashKit = typeof import("../lib/slashCommands");
@@ -98,6 +100,7 @@
     dropTarget = false,
     dropPlace = null,
     onsticker,
+    uploader,
   }: Props = $props();
 
   let slash = $state<SlashKit | null>(null);
@@ -361,17 +364,13 @@
         spoiler: /^spoiler_/i.test(file.name),
         serverSpoiler: false,
       });
-      const task = startUpload(
-        uploadTarget,
-        file,
-        (fraction) => {
-          const pending = uploads.find((entry) => entry.key === key);
-          if (pending !== undefined) {
-            pending.progress = fraction;
-          }
-        },
-        voice,
-      );
+      const progress = (fraction: number): void => {
+        const pending = uploads.find((entry) => entry.key === key);
+        if (pending !== undefined) {
+          pending.progress = fraction;
+        }
+      };
+      const task = uploader !== undefined ? uploader(file, progress) : startUpload(uploadTarget, file, progress, voice);
       aborts.set(key, task.abort);
       void task.done.then((outcome) => {
         aborts.delete(key);
@@ -554,7 +553,7 @@
       }
     }
     sending = true;
-    const flagged = ready.filter((upload) => upload.spoiler !== upload.serverSpoiler);
+    const flagged = uploader === undefined ? ready.filter((upload) => upload.spoiler !== upload.serverSpoiler) : [];
     try {
       for (const upload of flagged) {
         if (upload.attachmentId !== null) {
@@ -944,6 +943,7 @@
           }
         }}
         onremove={removeUpload}
+        sealed={uploader !== undefined}
       />
     {:catch}
       <p class="notice" role="alert" data-testid="lazy-offline">Aperçu des pièces jointes indisponible hors ligne : reconnectez-vous puis réessayez.</p>

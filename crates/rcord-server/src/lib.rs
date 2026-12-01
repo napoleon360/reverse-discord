@@ -1,6 +1,7 @@
 pub mod api;
 pub mod app;
 pub mod auth;
+pub mod automod_watch;
 pub mod config;
 pub mod connections;
 pub mod echo;
@@ -20,3 +21,4 @@ pub mod storage;
 pub mod stream_preview;
 pub mod system;
 pub mod timers;
+pub mod turn;

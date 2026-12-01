@@ -7,7 +7,7 @@ use image::{
     AnimationDecoder, DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader, Limits,
 };
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::num::NonZeroU64;
 use std::path::Path;
 
@@ -27,6 +27,9 @@ const GIF_FRAME_BYTES: u64 = 64 * 1024 * 1024;
 const ANIMATION_OUTPUT_PIXELS: u64 = 60_000_000;
 const ANIMATION_STRIDE_MAX: u64 = 4;
 const ANIMATION_SPEED: i32 = 10;
+const WEBP_KEPT_FLAGS: u8 = 0x12;
+const WEBP_ANIMATION_FLAG: u8 = 0x02;
+const WEBP_FRAME_HEADER_BYTES: u32 = 16;
 const JPEG_THUMBNAIL_SUFFIX: &str = "_tj";
 const PNG_THUMBNAIL_SUFFIX: &str = "_tp";
 const INLINE_TYPES: [&str; 14] = [
@@ -116,6 +119,7 @@ pub struct Processed {
     pub height: u32,
     pub size_bytes: u64,
     pub thumb_name: String,
+    pub animated: bool,
 }
 
 fn container(head: &[u8], declared: Option<&str>) -> Option<Detected> {
@@ -1105,6 +1109,284 @@ pub fn render(
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct KeptChunk {
+    tag: [u8; 4],
+    offset: u64,
+    size: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebpLayout {
+    pub width: u32,
+    pub height: u32,
+    pub frames: usize,
+    kept: Vec<KeptChunk>,
+}
+
+fn read_tag(reader: &mut BufReader<File>) -> Result<([u8; 4], u32), MediaError> {
+    let mut header = [0u8; 8];
+    reader.read_exact(&mut header).map_err(unreadable)?;
+    let tag = [header[0], header[1], header[2], header[3]];
+    Ok((
+        tag,
+        u32::from_le_bytes([header[4], header[5], header[6], header[7]]),
+    ))
+}
+
+fn padded(size: u32) -> u64 {
+    u64::from(size) + u64::from(size & 1)
+}
+
+fn le24(bytes: &[u8]) -> u32 {
+    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0])
+}
+
+fn frame_payload(
+    reader: &mut BufReader<File>,
+    start: u64,
+    size: u32,
+    canvas: (u32, u32),
+) -> Result<(), MediaError> {
+    if size < WEBP_FRAME_HEADER_BYTES + 8 {
+        return Err(MediaError::Unreadable);
+    }
+    reader.seek(SeekFrom::Start(start))?;
+    let mut header = [0u8; WEBP_FRAME_HEADER_BYTES as usize];
+    reader.read_exact(&mut header).map_err(unreadable)?;
+    let left = u64::from(le24(&header[0..3])) * 2;
+    let top = u64::from(le24(&header[3..6])) * 2;
+    let width = u64::from(le24(&header[6..9])) + 1;
+    let height = u64::from(le24(&header[9..12])) + 1;
+    if left + width > u64::from(canvas.0) || top + height > u64::from(canvas.1) {
+        return Err(MediaError::Unreadable);
+    }
+    let end = start + u64::from(size);
+    let mut position = start + u64::from(WEBP_FRAME_HEADER_BYTES);
+    let mut pictures = 0usize;
+    while position < end {
+        if position + 8 > end {
+            return Err(MediaError::Unreadable);
+        }
+        reader.seek(SeekFrom::Start(position))?;
+        let (tag, inner) = read_tag(reader)?;
+        match &tag {
+            b"VP8 " | b"VP8L" => pictures += 1,
+            b"ALPH" => {}
+            _ => return Err(MediaError::Unreadable),
+        }
+        position = position + 8 + padded(inner);
+        if position > end + 1 {
+            return Err(MediaError::Unreadable);
+        }
+    }
+    if pictures == 1 {
+        Ok(())
+    } else {
+        Err(MediaError::Unreadable)
+    }
+}
+
+pub fn webp_layout(source: &Path) -> Result<Option<WebpLayout>, MediaError> {
+    let length = std::fs::metadata(source)?.len();
+    let mut reader = BufReader::new(File::open(source)?);
+    let mut header = [0u8; 12];
+    reader.read_exact(&mut header).map_err(unreadable)?;
+    if &header[0..4] != b"RIFF" || &header[8..12] != b"WEBP" {
+        return Err(MediaError::Unreadable);
+    }
+    let declared = u64::from(u32::from_le_bytes([
+        header[4], header[5], header[6], header[7],
+    ]));
+    let end = (declared + 8).min(length);
+    let mut position = 12u64;
+    let mut canvas: Option<(u32, u32)> = None;
+    let mut animated = false;
+    let mut anim = false;
+    let mut frames = 0usize;
+    let mut kept = Vec::new();
+    while position + 8 <= end {
+        reader.seek(SeekFrom::Start(position))?;
+        let (tag, size) = read_tag(&mut reader)?;
+        let start = position + 8;
+        if start + u64::from(size) > end {
+            return Err(MediaError::Unreadable);
+        }
+        match &tag {
+            b"VP8X" => {
+                if position != 12 || size < 10 {
+                    return Err(MediaError::Unreadable);
+                }
+                let mut fields = [0u8; 10];
+                reader.read_exact(&mut fields).map_err(unreadable)?;
+                animated = fields[0] & WEBP_ANIMATION_FLAG != 0;
+                let area = (le24(&fields[4..7]) + 1, le24(&fields[7..10]) + 1);
+                if animated {
+                    within_budget(area.0, area.1)?;
+                }
+                canvas = Some(area);
+                kept.push(KeptChunk {
+                    tag,
+                    offset: start,
+                    size: 10,
+                });
+            }
+            b"ANIM" => {
+                if size != 6 {
+                    return Err(MediaError::Unreadable);
+                }
+                anim = true;
+                kept.push(KeptChunk {
+                    tag,
+                    offset: start,
+                    size,
+                });
+            }
+            b"ANMF" => {
+                let Some(area) = canvas else {
+                    return Err(MediaError::Unreadable);
+                };
+                frames += 1;
+                let drawn = u64::from(area.0)
+                    .saturating_mul(u64::from(area.1))
+                    .saturating_mul(u64::try_from(frames).unwrap_or(u64::MAX));
+                if frames > GIF_MAX_FRAMES || drawn > GIF_MAX_TOTAL_PIXELS {
+                    return Err(MediaError::AnimationTooLarge);
+                }
+                frame_payload(&mut reader, start, size, area)?;
+                kept.push(KeptChunk {
+                    tag,
+                    offset: start,
+                    size,
+                });
+            }
+            b"VP8 " | b"VP8L" | b"ALPH" if animated => return Err(MediaError::Unreadable),
+            _ => {}
+        }
+        position = start + padded(size);
+    }
+    let Some((width, height)) = canvas else {
+        return Ok(None);
+    };
+    if !animated {
+        return Ok(None);
+    }
+    if !anim || frames == 0 {
+        return Err(MediaError::Unreadable);
+    }
+    within_budget(width, height)?;
+    let total = u64::from(width)
+        .saturating_mul(u64::from(height))
+        .saturating_mul(u64::try_from(frames).unwrap_or(u64::MAX));
+    if total > GIF_MAX_TOTAL_PIXELS {
+        return Err(MediaError::AnimationTooLarge);
+    }
+    Ok(Some(WebpLayout {
+        width,
+        height,
+        frames,
+        kept,
+    }))
+}
+
+fn write_webp(source: &Path, target: &Path, layout: &WebpLayout) -> Result<(), MediaError> {
+    let body: u64 = 4 + layout
+        .kept
+        .iter()
+        .map(|chunk| 8 + padded(chunk.size))
+        .sum::<u64>();
+    let riff = u32::try_from(body).map_err(|_| MediaError::TooLarge)?;
+    let mut reader = BufReader::new(File::open(source)?);
+    let mut out = BufWriter::new(File::create(target)?);
+    out.write_all(b"RIFF")?;
+    out.write_all(&riff.to_le_bytes())?;
+    out.write_all(b"WEBP")?;
+    for chunk in &layout.kept {
+        out.write_all(&chunk.tag)?;
+        out.write_all(&chunk.size.to_le_bytes())?;
+        reader.seek(SeekFrom::Start(chunk.offset))?;
+        if &chunk.tag == b"VP8X" {
+            let mut fields = [0u8; 10];
+            reader.read_exact(&mut fields).map_err(unreadable)?;
+            fields[0] &= WEBP_KEPT_FLAGS;
+            fields[1..4].fill(0);
+            out.write_all(&fields)?;
+        } else {
+            let copied = std::io::copy(&mut (&mut reader).take(u64::from(chunk.size)), &mut out)?;
+            if copied != u64::from(chunk.size) {
+                return Err(MediaError::Unreadable);
+            }
+        }
+        if chunk.size & 1 == 1 {
+            out.write_all(&[0])?;
+        }
+    }
+    out.flush()?;
+    Ok(())
+}
+
+fn validated_webp(target: &Path) -> Result<(DynamicImage, usize), MediaError> {
+    let mut decoder = WebPDecoder::new(BufReader::new(File::open(target)?))?;
+    decoder.set_limits(limits())?;
+    let (width, height) = decoder.dimensions();
+    within_budget(width, height)?;
+    let mut first: Option<DynamicImage> = None;
+    let mut frames = 0usize;
+    for frame in decoder.into_frames() {
+        let frame = frame?;
+        frames += 1;
+        if frames > GIF_MAX_FRAMES {
+            return Err(MediaError::AnimationTooLarge);
+        }
+        composited_budget(width, height, frames).map_err(|_| MediaError::AnimationTooLarge)?;
+        if first.is_none() {
+            first = Some(DynamicImage::ImageRgba8(frame.into_buffer()));
+        }
+    }
+    first
+        .map(|picture| (picture, frames))
+        .ok_or(MediaError::Unreadable)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LibraryMedia {
+    pub width: u32,
+    pub height: u32,
+    pub animated: bool,
+}
+
+pub fn library_media(
+    kind: ImageKind,
+    source: &Path,
+    target: &Path,
+) -> Result<LibraryMedia, MediaError> {
+    match kind {
+        ImageKind::Gif => {
+            let survey = survey_gif(source, Fit::Within(u32::MAX, u32::MAX))?;
+            copy_animation(source, target)?;
+            Ok(LibraryMedia {
+                width: survey.width,
+                height: survey.height,
+                animated: survey.frames > 1,
+            })
+        }
+        ImageKind::WebP => {
+            let layout = webp_layout(source)?.ok_or(MediaError::Unreadable)?;
+            write_webp(source, target, &layout)?;
+            let (still, frames) = validated_webp(target)?;
+            if frames != layout.frames {
+                return Err(MediaError::Unreadable);
+            }
+            Ok(LibraryMedia {
+                width: still.width(),
+                height: still.height(),
+                animated: frames > 1,
+            })
+        }
+        ImageKind::Png | ImageKind::Jpeg => Err(MediaError::Unreadable),
+    }
+}
+
 pub fn process(
     kind: ImageKind,
     source: &Path,
@@ -1112,14 +1394,25 @@ pub fn process(
     stored_name: &str,
 ) -> Result<Processed, MediaError> {
     let target = directory.join(stored_name);
-    let picture = if kind == ImageKind::Gif {
-        survey_gif(source, Fit::Within(u32::MAX, u32::MAX))?;
+    let layout = match kind {
+        ImageKind::WebP => webp_layout(source)?,
+        _ => None,
+    };
+    let (picture, animated) = if kind == ImageKind::Gif {
+        let survey = survey_gif(source, Fit::Within(u32::MAX, u32::MAX))?;
         copy_animation(source, &target)?;
-        decode(kind, &target)?
+        (decode(kind, &target)?, survey.frames > 1)
+    } else if let Some(layout) = layout {
+        write_webp(source, &target, &layout)?;
+        let (still, frames) = validated_webp(&target)?;
+        if frames != layout.frames {
+            return Err(MediaError::Unreadable);
+        }
+        (still, frames > 1)
     } else {
         let decoded = decode(kind, source)?;
         encode(&decoded, kind, &target)?;
-        decoded
+        (decoded, false)
     };
     let thumb_name = write_thumbnail(&picture, directory, stored_name)?;
     Ok(Processed {
@@ -1127,6 +1420,7 @@ pub fn process(
         height: picture.height(),
         size_bytes: std::fs::metadata(&target)?.len(),
         thumb_name,
+        animated,
     })
 }
 
@@ -2237,5 +2531,144 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn with_metadata(webp: &[u8]) -> Vec<u8> {
+        let mut body = webp[12..].to_vec();
+        let mut flags_at = None;
+        if &body[0..4] == b"VP8X" {
+            flags_at = Some(8);
+        }
+        if let Some(at) = flags_at {
+            body[at] |= 0x08 | 0x04 | 0x20;
+        }
+        let mut extended = b"WEBP".to_vec();
+        let split = 8 + 10;
+        extended.extend_from_slice(&body[..split]);
+        extended.extend(webp_chunk(b"ICCP", b"profil couleur"));
+        extended.extend_from_slice(&body[split..]);
+        extended.extend(webp_chunk(b"EXIF", SECRET));
+        extended.extend(webp_chunk(b"XMP ", SECRET));
+        let mut file = b"RIFF".to_vec();
+        file.extend_from_slice(&u32::try_from(extended.len()).expect("riff").to_le_bytes());
+        file.extend(extended);
+        file
+    }
+
+    fn hollow_webp(width: u32, height: u32, frames: usize) -> Vec<u8> {
+        let mut vp8x = vec![0x12, 0, 0, 0];
+        vp8x.extend_from_slice(&u24(width - 1));
+        vp8x.extend_from_slice(&u24(height - 1));
+        let mut body = b"WEBP".to_vec();
+        body.extend(webp_chunk(b"VP8X", &vp8x));
+        body.extend(webp_chunk(b"ANIM", &[0, 0, 0, 0, 0, 0]));
+        let mut anmf = Vec::new();
+        anmf.extend_from_slice(&u24(0));
+        anmf.extend_from_slice(&u24(0));
+        anmf.extend_from_slice(&u24(width - 1));
+        anmf.extend_from_slice(&u24(height - 1));
+        anmf.extend_from_slice(&u24(40));
+        anmf.push(0x02);
+        anmf.extend(webp_chunk(b"VP8L", &[0x2F, 0, 0, 0]));
+        let frame = webp_chunk(b"ANMF", &anmf);
+        for _ in 0..frames {
+            body.extend_from_slice(&frame);
+        }
+        let mut file = b"RIFF".to_vec();
+        file.extend_from_slice(&u32::try_from(body.len()).expect("riff").to_le_bytes());
+        file.extend(body);
+        file
+    }
+
+    fn webp_frame_count(path: &Path) -> usize {
+        let decoder = WebPDecoder::new(BufReader::new(File::open(path).expect("stored")))
+            .expect("webp decoder");
+        assert!(decoder.has_animation());
+        decoder.into_frames().fold(0, |count, frame| {
+            frame.expect("frame");
+            count + 1
+        })
+    }
+
+    #[test]
+    fn animated_webp_attachments_keep_every_frame_without_metadata() {
+        let dir = workspace("animated-webp-attachment");
+        let source = dir.join("upload");
+        let original = with_metadata(&animated_webp(48, 32, &[10, 90, 170, 250], 80));
+        assert!(contains(&original, SECRET));
+        std::fs::write(&source, &original).expect("source file");
+        let layout = webp_layout(&source).expect("layout").expect("animated");
+        assert_eq!((layout.width, layout.height, layout.frames), (48, 32, 4));
+        let processed = process(ImageKind::WebP, &source, &dir, "9").expect("processed webp");
+        assert!(processed.animated);
+        assert_eq!((processed.width, processed.height), (48, 32));
+        let stored = std::fs::read(dir.join("9")).expect("stored file");
+        assert_eq!(sniff(&stored, None), Detected::Image(ImageKind::WebP));
+        assert!(!contains(&stored, SECRET), "EXIF and XMP are dropped");
+        assert!(!contains(&stored, b"ICCP"));
+        assert_eq!(
+            stored[20] & !0x12,
+            0,
+            "only the alpha and animation flags remain"
+        );
+        assert_eq!(
+            u64::from(u32::from_le_bytes([
+                stored[4], stored[5], stored[6], stored[7]
+            ])) + 8,
+            stored.len() as u64
+        );
+        assert_eq!(webp_frame_count(&dir.join("9")), 4);
+        assert!(dir.join("9_tp").exists() || dir.join("9_tj").exists());
+        let still = gradient(40, 30);
+        std::fs::write(&source, bytes_of(&still, ImageFormat::WebP)).expect("still file");
+        assert!(webp_layout(&source).expect("still layout").is_none());
+        let processed = process(ImageKind::WebP, &source, &dir, "10").expect("still webp");
+        assert!(!processed.animated);
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn broken_or_oversized_webp_animations_are_refused_before_storage() {
+        let dir = workspace("webp-refusals");
+        let source = dir.join("upload");
+        let mut corrupt = animated_webp(24, 24, &[30, 200], 50);
+        let second = corrupt
+            .windows(4)
+            .enumerate()
+            .filter(|(_, window)| *window == b"VP8L")
+            .map(|(at, _)| at)
+            .nth(1)
+            .expect("second frame");
+        corrupt[second + 8] = 0;
+        std::fs::write(&source, &corrupt).expect("corrupt");
+        assert!(matches!(
+            process(ImageKind::WebP, &source, &dir, "1"),
+            Err(MediaError::Unreadable)
+        ));
+        let mut outside = animated_webp(24, 24, &[30], 50);
+        let frame = outside
+            .windows(4)
+            .position(|window| window == b"ANMF")
+            .expect("frame chunk");
+        outside[frame + 8] = 0x10;
+        std::fs::write(&source, &outside).expect("outside");
+        assert!(matches!(webp_layout(&source), Err(MediaError::Unreadable)));
+        std::fs::write(&source, hollow_webp(6_000, 6_000, 400)).expect("bomb");
+        assert!(matches!(
+            process(ImageKind::WebP, &source, &dir, "2"),
+            Err(MediaError::AnimationTooLarge)
+        ));
+        std::fs::write(&source, hollow_webp(8, 8, GIF_MAX_FRAMES + 1)).expect("frames");
+        assert!(matches!(
+            webp_layout(&source),
+            Err(MediaError::AnimationTooLarge)
+        ));
+        let mut stray = animated_webp(16, 16, &[60], 50);
+        stray.extend(webp_chunk(b"VP8L", &[0x2F, 0, 0, 0, 0]));
+        let size = u32::try_from(stray.len() - 8).expect("size");
+        stray[4..8].copy_from_slice(&size.to_le_bytes());
+        std::fs::write(&source, &stray).expect("stray");
+        assert!(matches!(webp_layout(&source), Err(MediaError::Unreadable)));
+        std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 }

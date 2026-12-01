@@ -5,6 +5,7 @@ import type {
   SfuPublication,
   SfuSubscription,
   StreamQuality,
+  TurnServer,
   VideoSource,
 } from "./api";
 import type { Processing } from "./audioPrefs";
@@ -94,6 +95,7 @@ export type VoiceOptions = {
   selfId: Id;
   token: string | null;
   iceServers: string[];
+  turn: TurnServer | null;
   participants: Id[];
   volumes: Record<Id, number>;
   inputDeviceId: string | null;
@@ -223,6 +225,7 @@ export type VoiceConnection = {
   relayTimer: ReturnType<typeof setInterval> | null;
   whisper: Id[];
   joinedAt: number;
+  relayGrace: number;
   lostAt: number | null;
   direct: boolean;
   roster: Map<Id, number | null>;
@@ -248,6 +251,7 @@ const OPUS_MIME = "audio/opus";
 const CALL_TIMEOUT_MS = 6_000;
 const CALL_ATTEMPTS = 5;
 const RELAY_GRACE_MS = 4_000;
+const TURN_RELAY_GRACE_MS = 8_000;
 const RELAY_ASSESS_MS = 500;
 const VIDEO_CODECS = ["video/vp8", "video/h264", "video/rtx"];
 const SIMULCAST_RIDS = ["low", "mid", "high"];
@@ -1308,9 +1312,9 @@ function assessSfu(voice: VoiceConnection, now: number): boolean {
   }
   if (state === "disconnected") {
     voice.lostAt ??= now;
-    return voice.direct && now - voice.lostAt < RELAY_GRACE_MS;
+    return voice.direct && now - voice.lostAt < voice.relayGrace;
   }
-  return voice.direct && now - voice.joinedAt < RELAY_GRACE_MS;
+  return voice.direct && now - voice.joinedAt < voice.relayGrace;
 }
 
 function assessPeers(voice: VoiceConnection, now: number): Id[] {
@@ -1324,7 +1328,7 @@ function assessPeers(voice: VoiceConnection, now: number): Id[] {
     if (since === null) {
       voice.roster.set(userId, now);
     }
-    if (state === "failed" || state === "closed" || now - (since ?? now) >= RELAY_GRACE_MS) {
+    if (state === "failed" || state === "closed" || now - (since ?? now) >= voice.relayGrace) {
       unreachable.push(userId);
     }
   }
@@ -1555,7 +1559,12 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
     context: null,
     outputDeviceId: options.outputDeviceId,
     configuration: {
-      iceServers: options.iceServers.map((urls) => ({ urls })),
+      iceServers: [
+        ...options.iceServers.map((urls): RTCIceServer => ({ urls })),
+        ...(options.turn === null
+          ? []
+          : [{ urls: options.turn.urls, username: options.turn.username, credential: options.turn.credential }]),
+      ],
       bundlePolicy: "max-bundle",
     },
     playback: options.playbackEnabled,
@@ -1567,6 +1576,7 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
     relayTimer: null,
     whisper: [],
     joinedAt: performance.now(),
+    relayGrace: options.turn === null ? RELAY_GRACE_MS : TURN_RELAY_GRACE_MS,
     lostAt: null,
     direct: options.relay?.direct ?? true,
     roster: new Map(),

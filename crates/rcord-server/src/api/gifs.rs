@@ -19,9 +19,9 @@ use rcord_db::repos::attachments::{self, AttachmentScope, StoredAttachment};
 use rcord_db::repos::chat::{self, FavoriteOutcome, StoredFavorite};
 use rcord_db::repos::{dms, guilds, roles};
 use rcord_proto::chat::{
-    clean_gif_query, clean_gif_title, gif_favorite_key, is_gif_favorite_key, AddGifFavorite,
-    GifFavorite, GifFavoritesUpdateEvent, GifResult, GifSearch, GifSource, GIF_FAVORITES_MAX,
-    GIF_FAVORITES_UPDATE, GIF_RESULTS_MAX,
+    clean_gif_query, clean_gif_title, gif_favorite_key, is_gif_favorite_key, library_favorite_key,
+    library_id_of, library_media_ref, AddGifFavorite, GifFavorite, GifFavoritesUpdateEvent,
+    GifResult, GifSearch, GifSource, GIF_FAVORITES_MAX, GIF_FAVORITES_UPDATE, GIF_RESULTS_MAX,
 };
 use rcord_proto::ids::{AttachmentId, ChannelId, UserId};
 use rcord_proto::Permissions;
@@ -36,6 +36,7 @@ const MEDIA_LIMIT: u32 = 240;
 const MEDIA_WINDOW: Duration = Duration::from_secs(60);
 const MEDIA_CACHE: &str = "private, max-age=3600";
 const GIF_TYPE: &str = "image/gif";
+pub(super) const MEDIA_CACHE_CONTROL: &str = MEDIA_CACHE;
 
 #[derive(Debug, Default, Deserialize)]
 pub struct SearchQuery {
@@ -90,7 +91,11 @@ pub(super) async fn readable_gif(
     Ok(scope.map(|scope| (stored, scope)))
 }
 
-fn instance_result(state: &AppState, stored: &StoredAttachment, scope: UrlScope) -> GifResult {
+pub(super) fn instance_result(
+    state: &AppState,
+    stored: &StoredAttachment,
+    scope: UrlScope,
+) -> GifResult {
     let presented = present(state, scope, stored);
     let title = clean_gif_title(
         stored
@@ -108,6 +113,9 @@ fn instance_result(state: &AppState, stored: &StoredAttachment, scope: UrlScope)
         source: GifSource::Instance,
         attachment_id: Some(stored.id),
         media: None,
+        library_id: None,
+        tags: Vec::new(),
+        removable: false,
     }
 }
 
@@ -155,6 +163,13 @@ pub async fn search(
         results.push(instance_result(&state, &stored, scope));
     }
     let provider = state.gifs.name().map(str::to_string);
+    let library = super::gif_library::search_results(&state, user.id, &cleaned).await?;
+    for found in library {
+        if results.len() >= GIF_RESULTS_MAX {
+            break;
+        }
+        results.push(found);
+    }
     if provider.is_some() && !cleaned.is_empty() {
         let room = GIF_RESULTS_MAX
             .saturating_sub(results.len())
@@ -173,6 +188,9 @@ pub async fn search(
                         source: GifSource::Provider,
                         attachment_id: None,
                         media: Some(media_token(secret, &gif.url)),
+                        library_id: None,
+                        tags: Vec::new(),
+                        removable: false,
                     });
                 }
             }
@@ -188,9 +206,12 @@ pub async fn media(
     State(state): State<AppState>,
     Path(token): Path<String>,
 ) -> AppResult<Response> {
-    let url = media_url(&state.config.attachment_url_secret, &token).ok_or(AppError::NotFound)?;
+    let url = media_url(&state.config.attachment_url_secret, &token, |url| {
+        state.gifs.accepts(url)
+    })
+    .ok_or(AppError::NotFound)?;
     state.throttle("gif-media", MEDIA_LIMIT, MEDIA_WINDOW)?;
-    let bytes = state
+    let (bytes, content_type) = state
         .gifs
         .media(&state.outbound, &url)
         .await
@@ -198,7 +219,7 @@ pub async fn media(
     let mut response = Response::new(Body::from(bytes));
     *response.status_mut() = StatusCode::OK;
     let headers = response.headers_mut();
-    headers.insert(CONTENT_TYPE, HeaderValue::from_static(GIF_TYPE));
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(
         CONTENT_SECURITY_POLICY,
@@ -214,6 +235,22 @@ async fn present_favorite(
     stored: StoredFavorite,
 ) -> AppResult<GifFavorite> {
     let secret = &state.config.attachment_url_secret;
+    if let Some(library_id) = stored.media_url.as_deref().and_then(library_id_of) {
+        let found = super::gif_library::present_one(state, user_id, library_id).await?;
+        return Ok(GifFavorite {
+            key: stored.key,
+            title: stored.title,
+            url: found.as_ref().map(|result| result.url.clone()),
+            width: stored.width,
+            height: stored.height,
+            source: GifSource::Library,
+            attachment_id: None,
+            media: None,
+            library_id: Some(library_id),
+            added_at: stored.added_at,
+            available: found.is_some(),
+        });
+    }
     let (url, source, media, available) = match (&stored.attachment_id, &stored.media_url) {
         (Some(id), _) => match readable_gif(state, user_id, *id).await? {
             Some((attachment, scope)) => (
@@ -244,6 +281,7 @@ async fn present_favorite(
         source,
         attachment_id: stored.attachment_id,
         media,
+        library_id: None,
         added_at: stored.added_at,
         available,
     })
@@ -287,8 +325,22 @@ pub async fn add_favorite(
         FAVORITE_WINDOW,
     )?;
     let secret = state.config.attachment_url_secret.clone();
-    let stored = match (body.attachment_id, body.media.as_deref()) {
-        (Some(id), None) => {
+    let stored = match (body.attachment_id, body.media.as_deref(), body.library_id) {
+        (None, None, Some(library_id)) => {
+            let found = rcord_db::repos::gif_library::get(&state.db.pool, library_id)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            StoredFavorite {
+                key: library_favorite_key(library_id),
+                attachment_id: None,
+                media_url: Some(library_media_ref(library_id)),
+                title: clean_gif_title(body.title.as_deref().unwrap_or(&found.title)),
+                width: found.width,
+                height: found.height,
+                added_at: AppState::now_secs() as i64,
+            }
+        }
+        (Some(id), None, None) => {
             let (attachment, _) = readable_gif(&state, user.id, id)
                 .await?
                 .ok_or(AppError::NotFound)?;
@@ -309,10 +361,11 @@ pub async fn add_favorite(
                 added_at: AppState::now_secs() as i64,
             }
         }
-        (None, Some(token)) => {
-            let url = media_url(&secret, token).ok_or_else(|| {
-                AppError::BadRequest("media must be a GIF token issued by this server".into())
-            })?;
+        (None, Some(token), None) => {
+            let url =
+                media_url(&secret, token, |url| state.gifs.accepts(url)).ok_or_else(|| {
+                    AppError::BadRequest("media must be a GIF token issued by this server".into())
+                })?;
             StoredFavorite {
                 key: gif_favorite_key(None, Some(&media_digest(&url))),
                 attachment_id: None,
@@ -325,7 +378,7 @@ pub async fn add_favorite(
         }
         _ => {
             return Err(AppError::BadRequest(
-                "exactly one of attachment_id and media is required".into(),
+                "exactly one of attachment_id, media and library_id is required".into(),
             ))
         }
     };

@@ -129,6 +129,8 @@ async fn write_all(
         showcase,
         connections,
         echo,
+        onboarding_answers,
+        library_gifs,
     } = head;
     out.raw("{\"format\":");
     out.value(&format)?;
@@ -168,6 +170,12 @@ async fn write_all(
     out.field("showcase", &showcase)?;
     out.field("connections", &connections)?;
     out.field("echo", &echo)?;
+    if !onboarding_answers.is_empty() {
+        out.field("onboarding_answers", &onboarding_answers)?;
+    }
+    if !library_gifs.is_empty() {
+        out.field("library_gifs", &library_gifs)?;
+    }
     out.raw("}");
     out.flush().await
 }

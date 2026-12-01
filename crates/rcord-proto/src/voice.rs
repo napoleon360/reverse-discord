@@ -70,6 +70,17 @@ pub struct VoiceServerUpdate {
     pub participants: Vec<UserId>,
     #[serde(default)]
     pub ice_servers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<TurnCredentials>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnCredentials {
+    pub urls: Vec<String>,
+    pub username: String,
+    pub credential: String,
+    pub ttl_secs: u64,
+    pub expires_at: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

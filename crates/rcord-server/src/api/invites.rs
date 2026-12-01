@@ -155,6 +155,7 @@ pub async fn usable_preview(state: &AppState, code: &str) -> AppResult<Option<In
         expires_at: invite.expires_at,
         max_uses: invite.max_uses,
         uses: invite.uses,
+        paused: super::raid::invites_paused(state, guild.id).await?,
     }))
 }
 
@@ -192,6 +193,7 @@ pub async fn join(
     let (invite, joined) = if guilds::is_member(&state.db.pool, known.guild_id, user.id).await? {
         (known, false)
     } else {
+        super::raid::require_open(&state, known.guild_id).await?;
         let redeemed = invites::redeem(&state.db.pool, &code, user.id)
             .await?
             .ok_or(AppError::NotFound)?;
@@ -205,6 +207,7 @@ pub async fn join(
         announce_arrival(&state, guild.id, member);
         super::moderation::announce_kept_sanctions(&state, guild.id, user.id).await;
         super::automation_engine::member_joined(&state, guild.id, user.id);
+        super::raid::after_join(&state, guild.id, user.id).await;
     }
     Ok(Json(InviteAcceptance {
         code: invite.code,

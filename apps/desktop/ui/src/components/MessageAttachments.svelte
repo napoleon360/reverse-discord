@@ -1,5 +1,6 @@
 <script lang="ts">
   import { absoluteUrl } from "../lib/api";
+  import { motion } from "../lib/avatarMotion";
   import type { Attachment, Id } from "../lib/api";
   import { heldBack, loadLabel } from "../lib/dataSaver";
   import { display } from "../lib/displayPrefs";
@@ -41,11 +42,28 @@
   let failedMedia = $state<Record<string, string>>({});
   let revealed = $state<Record<string, boolean>>({});
   let fetched = $state<Record<string, boolean>>({});
+  let playing = $state<Record<string, boolean>>({});
 
   const saver = $derived($app.settings.ui.data_saver_mode === true);
 
   function waiting(attachment: Attachment, kind: MediaKind): boolean {
-    return fetched[attachment.id] !== true && heldBack(saver, kind, attachment.content_type ?? null, attachment.size_bytes);
+    const type = attachment.animated === true ? "image/gif" : (attachment.content_type ?? null);
+    return fetched[attachment.id] !== true && heldBack(saver, kind, type, attachment.size_bytes);
+  }
+
+  function stillOnly(attachment: Attachment): boolean {
+    return attachment.animated === true && $motion.reduced && playing[attachment.id] !== true;
+  }
+
+  function picture(attachment: Attachment, url: string): string {
+    const thumb = absoluteUrl(attachment.thumb_url) ?? url;
+    return attachment.animated === true && !stillOnly(attachment) ? url : thumb;
+  }
+
+  function play(attachment: Attachment, on: boolean): void {
+    if (attachment.animated === true) {
+      playing = { ...playing, [attachment.id]: on };
+    }
   }
   let lastRefresh = 0;
   let starNotice = $state<string | null>(null);
@@ -266,16 +284,24 @@
           title={attachment.filename}
           aria-label={`Agrandir l'image ${attachment.filename}`}
           data-testid="image-attachment"
+          data-animated={attachment.animated === true ? "true" : undefined}
           onclick={(event) => void zoomAttachment(event, attachment)}
+          onpointerenter={() => play(attachment, true)}
+          onpointerleave={() => play(attachment, false)}
+          onfocus={() => play(attachment, true)}
+          onblur={() => play(attachment, false)}
         >
           <img
-            src={absoluteUrl(attachment.thumb_url) ?? url}
+            src={picture(attachment, url)}
             alt={attachment.filename}
             width={size?.width}
             height={size?.height}
             loading="lazy"
             onerror={() => void mediaFailed(attachment)}
           />
+          {#if stillOnly(attachment)}
+            <span class="anim-badge" aria-hidden="true">{attachment.content_type === "image/webp" ? "WEBP" : "GIF"}</span>
+          {/if}
         </a>
         {#if attachment.content_type === "image/gif"}
           <button
@@ -424,6 +450,7 @@
     color: var(--text-accent);
   }
   .image-attachment {
+    position: relative;
     display: block;
     border-radius: var(--radius-lg);
     cursor: zoom-in;
@@ -438,6 +465,19 @@
     border-radius: var(--radius-lg);
     background-color: var(--surface-inset);
     transition: box-shadow var(--transition);
+  }
+  .anim-badge {
+    position: absolute;
+    bottom: 8px;
+    left: 8px;
+    padding: 1px 6px;
+    border-radius: var(--radius-sm, 4px);
+    background-color: rgba(0, 0, 0, 0.72);
+    color: #fff;
+    font-size: 0.6875rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    pointer-events: none;
   }
   .image-attachment:hover img {
     box-shadow: var(--shadow-md);

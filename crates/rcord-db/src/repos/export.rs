@@ -379,6 +379,27 @@ pub async fn head(
         .unwrap_or_default(),
         connections: super::connections::own(pool, user_id).await?,
         echo: exported_echo(pool, user_id).await?,
+        onboarding_answers: super::onboarding::exported(pool, user_id)
+            .await?
+            .into_iter()
+            .map(|answers| rcord_proto::security::ExportedOnboardingAnswers {
+                guild_id: answers.guild_id,
+                option_ids: answers.option_ids,
+                completed_at: answers.completed_at,
+            })
+            .collect(),
+        library_gifs: super::gif_library::uploaded_by(pool, user_id)
+            .await?
+            .into_iter()
+            .map(|gif| rcord_proto::security::ExportedLibraryGif {
+                id: gif.id,
+                title: gif.title,
+                tags: gif.tags,
+                content_type: gif.content_type,
+                size_bytes: gif.size_bytes,
+                created_at: gif.created_at,
+            })
+            .collect(),
     }))
 }
 

@@ -10,7 +10,7 @@
   import type { DragController } from "../lib/channelDrag";
   import { avatarPicture, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
-  import { eventCounts, eventsModal } from "../lib/panels";
+  import { eventCounts, eventsModal, onboardingPanel } from "../lib/panels";
   import { MANAGE_CHANNELS, MANAGE_GUILD, grants } from "../lib/permissions";
   import {
     app,
@@ -221,6 +221,10 @@
       onnotifications?.();
     } else if (action === "privacy") {
       onprivacy?.();
+    } else if (action === "channels-roles") {
+      if (guild !== null) {
+        onboardingPanel.set({ guildId: guild.id, mode: "browse" });
+      }
     } else if (action === "profile") {
       onsettings?.("profile");
     } else {

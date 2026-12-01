@@ -75,7 +75,15 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_METRICS_TOKEN` | vide (tiré au hasard par `install-pi.sh` depuis J15) | 32 à 512 caractères ASCII imprimables ; jeton `Bearer` qui ouvre `/metrics`, boucle locale comprise depuis J15 (section 12) |
 | `RCORD_DB_MMAP_MB` | `128` | de 0 (désactivé) à 16 384 Mio de base projetés en mémoire par connexion SQLite ; à baisser sur un Pi de 1 ou 2 Go |
 | `RCORD_VOICE_CONTROL_ADDR` | `127.0.0.1:50001` | `ip:port` ou `nom:port` du canal de contrôle du SFU, résolu à chaque connexion ; vide pour désactiver le SFU |
-| `RCORD_STUN_SERVERS` | vide | quatre adresses `stun:` ou `stuns:` au plus, séparées par des virgules, transmises aux navigateurs (aucun serveur tiers par défaut ; TURN n’est pas pris en charge) |
+| `RCORD_STUN_SERVERS` | vide | quatre adresses `stun:` ou `stuns:` au plus, séparées par des virgules, transmises aux navigateurs (aucun serveur tiers par défaut) |
+| `RCORD_TURN_URLS` | vide | J48 : quatre adresses `turn:` ou `turns:` au plus (`hôte[:port]`, `?transport=udp` ou `?transport=tcp` facultatif), séparées par des virgules, d’un serveur TURN auto-hébergé (coturn, section 17). Vide avec `RCORD_TURN_SECRET` vide : comportement d’avant J48. L’un sans l’autre empêche le démarrage |
+| `RCORD_TURN_SECRET` | vide | J48 : 32 octets au moins, **le même que `static-auth-secret` de coturn**. Il ne quitte jamais le serveur : chaque `POST /voice/join` reçoit un identifiant éphémère `expiration:utilisateur` et son mot de passe `base64(HMAC-SHA1(secret, identifiant))` |
+| `RCORD_TURN_TTL_SECS` | `86400` | J48 : durée de validité des identifiants TURN, de 60 à 172 800 s ; elle doit couvrir la durée d’un appel, car coturn refuse le rafraîchissement d’une allocation avec un identifiant expiré |
+| `RCORD_GIF_PROVIDER` | vide | J37 puis J48 : `giphy` (avec `RCORD_GIF_API_KEY`) ou `json` (source auto-hébergée, `RCORD_GIF_JSON_URL`) ; vide : recherche dans la bibliothèque et les GIF partagés sur l’instance seulement. Autre valeur : refus de démarrer |
+| `RCORD_GIF_API_KEY` | vide | clé de l’API GIPHY |
+| `RCORD_GIF_JSON_URL` | vide | J48 : adresse `https://` (sans identifiants ni fragment) d’un point de recherche qui répond `{"results":[{"id","title","url","preview_url","width","height"}]}` aux paramètres `q` et `limit`. Le serveur l’interroge et relaie ses médias (GIF ou WebP) par la garde anti-SSRF : une adresse privée ou locale est refusée, il n’existe aucune dérogation |
+| `RCORD_GIF_JSON_MEDIA_HOSTS` | vide | J48 : hôtes (8 au plus, séparés par des virgules) d’où la source JSON peut servir ses médias, en plus de l’hôte de `RCORD_GIF_JSON_URL` ; tout autre média est ignoré |
+| `RCORD_GIF_LIBRARY` | `members` | J48 : qui peut importer dans la bibliothèque GIF de l’instance : `members`, `admins` (administrateurs de l’instance) ou `off` (403 `40104`) ; la recherche et la lecture restent ouvertes à tous |
 | `RCORD_ALLOWED_ORIGINS` | vide | origines `https://hôte[:port]`, 32 au plus, admises par CORS et à l’ouverture des WebSocket ; en production, la seule origine HTTPS de l’instance (`https://pi.tailnet.ts.net` ou `https://chat.example.org`). Depuis J15, une origine `http://` autre que `http://localhost` ou `http://127.0.0.1` (tout port) empêche le démarrage ; pour le serveur de développement de Vite, ajoutez `http://localhost:1420`. Vide : boucle locale (tout port, `[::1]` compris). L’application de bureau (`http://tauri.localhost` et les deux autres origines Tauri, internes à WebView2) est admise dans tous les cas |
 | `RCORD_UI_DIR` | vide | dossier de l’interface construite (celui qui contient `index.html`, par exemple `apps/desktop/ui/dist`) : le serveur la sert alors lui-même sur son port, avec la CSP de l’interface, et l’interface prend ce port comme adresse du serveur ; vide : le serveur ne sert que l’API (cas du Pi, où Caddy sert l’interface). Un dossier sans `index.html` empêche le démarrage |
 | `RCORD_TRUSTED_PROXIES` | vide | adresses ou plages CIDR (64 au plus) d’où l’on accepte `X-Forwarded-For` et `X-Forwarded-Proto`, en plus de la boucle locale, et seulement avec le secret du proxy (ligne suivante). Le fichier de production pose `127.0.0.1,::1` (Caddy sur le Pi), Docker `172.31.250.1` |
@@ -360,7 +368,7 @@ La migration `0022` (jalon J20) ajoute les fils de discussion, les événements 
 | Symptôme | Cause probable |
 | --- | --- |
 | La voix reste « connexion… » ou échoue, alors que le texte marche | le SFU annonce une adresse injoignable : réglez `RCORD_VOICE_PUBLIC_ADDR` sur l’IP publique (ou l’IP du réseau local en essai), jamais `127.0.0.1` pour un navigateur ; ouvrez le port média UDP sur la box et le pare-feu |
-| Rien ne passe sur certains réseaux (entreprise, école) | l’UDP est bloqué et rcord n’a pas de relais TURN : le navigateur doit basculer seul sur le relais WebSocket du serveur (« Relais serveur » dans le dock) ; s’il ne le fait pas, il lui manque WebCodecs (essayez Chrome ou Edge récents) |
+| Rien ne passe sur certains réseaux (entreprise, école) | l’UDP est bloqué : sans TURN, le navigateur bascule seul sur le relais WebSocket du serveur (« Relais serveur » dans le dock) ; avec un coturn joignable en `turns:` sur le port 443 (section 17), la voix et la vidéo passent par lui et l’onglet « Connexion » du dock affiche « via TURN (TLS) ». Si rien ne bascule, il manque WebCodecs au navigateur (essayez Chrome ou Edge récents) |
 | Tous les salons passent en « pair-à-pair » | le serveur ne joint pas le SFU : `RCORD_VOICE_CONTROL_ADDR`, `RCORD_VOICE_CONTROL_BIND` ou `RCORD_VOICE_TOKEN_SECRET` diffèrent, ou le secret est vide ; un salon basculé reste en pair-à-pair jusqu’à ce qu’il soit vide |
 | Le SFU paraît injoignable avec `RCORD_VOICE_CONTROL_ADDR=localhost:50001` | le nom est résolu à chaque connexion et `localhost` peut donner `::1` d’abord ; préférez `127.0.0.1:50001` |
 | Les images et fichiers anciens ne s’ouvrent plus après un redémarrage | `RCORD_ATTACHMENT_URL_SECRET` est vide : l’interface redemande des liens, mais fixez un secret en production |
@@ -394,3 +402,56 @@ Exploitation :
 - Changer `RCORD_OAUTH_ENC_KEY` rend illisibles les jetons déjà enregistrés : « Actualiser » répond alors `40095` et l’utilisateur doit relier son compte. Une restauration de sauvegarde exige la même clé.
 - « Afficher Spotify comme statut » interroge Spotify toutes les 30 s pour au plus 200 utilisateurs connectés.
 - Déconnecter un compte dans rcord efface ses jetons du serveur ; pour retirer aussi l’autorisation chez le fournisseur, l’utilisateur la révoque dans les réglages de GitHub, Spotify ou Twitch.
+
+## 17. Relais TURN auto-hébergé (J48)
+
+Sans TURN, deux navigateurs qui ne se joignent pas directement (UDP bloqué, NAT strict) passent par le relais WebSocket de `rcord-server` : la voix tient, mais le média est relayé en clair par le serveur. Un serveur TURN comme coturn ajoute un chemin WebRTC qui garde le chiffrement DTLS-SRTP de saut en saut et traverse aussi les réseaux stricts, en UDP, en TCP ou en TLS sur le port 443.
+
+### Configuration de coturn
+
+Dans `/etc/turnserver.conf` (Debian : `sudo apt install coturn`, puis `TURNSERVER_ENABLED=1` dans `/etc/default/coturn`) :
+
+```
+listening-port=3478
+tls-listening-port=5349
+fingerprint
+use-auth-secret
+static-auth-secret=<le même secret que RCORD_TURN_SECRET>
+realm=chat.example.org
+cert=/etc/coturn/tls/fullchain.pem
+pkey=/etc/coturn/tls/privkey.pem
+no-cli
+no-multicast-peers
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+allowed-peer-ip=<adresse annoncée par le SFU (RCORD_VOICE_PUBLIC_ADDR)>
+total-quota=100
+user-quota=12
+```
+
+Puis, dans `/etc/rcord/rcord.env` :
+
+```
+RCORD_TURN_URLS=turn:chat.example.org:3478?transport=udp,turns:chat.example.org:5349?transport=tcp
+RCORD_TURN_SECRET=<openssl rand -hex 32, recopié dans static-auth-secret>
+RCORD_TURN_TTL_SECS=86400
+```
+
+Ouvrez 3478 (UDP et TCP), 5349 (TCP) et la plage de relais de coturn (`min-port`/`max-port`, 49152-65535 par défaut, UDP) sur le pare-feu. Pour les réseaux qui ne laissent sortir que le 443, faites écouter coturn en TLS sur une seconde adresse IP au port 443 (Caddy garde le 443 de la première) et ajoutez `turns:turn.example.org:443?transport=tcp`.
+
+### Fonctionnement et sécurité
+
+- Le secret partagé ne quitte jamais le serveur. À chaque `POST /voice/join`, rcord renvoie `turn: { urls, username, credential, ttl_secs, expires_at }` : `username` vaut `<expiration Unix>:<identifiant du compte>` et `credential` `base64(HMAC-SHA1(secret, username))`, le schéma « REST API » de coturn (`use-auth-secret`). coturn refuse tout identifiant expiré ou forgé.
+- Les `denied-peer-ip` empêchent qu’un client se serve de coturn pour joindre votre réseau privé ; `allowed-peer-ip` rouvre la seule adresse du SFU, pour qu’un navigateur derrière un réseau strict joigne le SFU par TURN.
+- Si TURN est absent, mal configuré ou injoignable, rien ne change pour l’utilisateur : le client laisse 8 s à WebRTC (4 s sans TURN), puis bascule sur le relais WebSocket du serveur.
+- L’onglet « Connexion » du dock affiche « via TURN (UDP|TCP|TLS) » quand la liaison passe par le relais TURN.
+
+## 18. Pièces jointes chiffrées, sauvegarde de clés, onboarding, anti-raid et GIF (J48)
+
+- **Conversations secrètes** : les fichiers sont chiffrés sur l’appareil (AES-256-GCM, clé et IV propres à chaque fichier, transmis dans le message chiffré) avant l’envoi. Le serveur ne voit ni le nom, ni le type, ni le contenu : il stocke un blob `encrypted.bin`, servi en `application/octet-stream` avec `Content-Disposition: attachment`, `nosniff` et une CSP `sandbox`, sans miniature. Ces blobs comptent dans les quotas et la taille maximale habituels (100 Mio au plus côté client).
+- **Sauvegarde de clés** : Paramètres → « Chiffrement de bout en bout » télécharge un fichier chiffré par la phrase de passe de l’utilisateur (PBKDF2-SHA256 à 600 000 itérations, AES-256-GCM) qui contient la clé privée, les clés des correspondants et les décisions de confiance. Le serveur ne reçoit jamais ce fichier ; une phrase de passe perdue le rend inutilisable.
+- **Accueil (onboarding)** : Paramètres du serveur → « Accueil ». Les rôles proposés ne peuvent donner que l’accès à des salons (aucune permission de modération ou d’administration, même par un réglage de salon, `40103`), ni être gérés par un robot (`40097`), ni dépasser le rôle le plus haut de l’administrateur qui enregistre. Chaque réponse est revérifiée contre cet administrateur : s’il perd ses droits, les rôles ne sont plus attribués.
+- **AutoMod** : deux déclencheurs. « Rafales de messages identiques » compare les messages récents d’un auteur sur tout le serveur (empreinte normalisée, trigrammes, seuil de ressemblance) ; « Vague d’arrivées » compte les arrivées par invitation ou par Découvrir (jamais les robots) et ouvre un confinement : invitations suspendues (`40101`), nouveaux arrivants en attente (`40102`, lecture seule), alerte dans un salon de logs. Le confinement se lève seul à son échéance ou par « Lever le confinement » (`DELETE /guilds/{id}/automod/raid`). Le suivi des rafales et des arrivées vit en mémoire : un redémarrage le remet à zéro, pas les confinements en cours.
+- **Bibliothèque GIF** : les GIF et WebP animés importés vont dans `<RCORD_DATA_DIR>/emojis/` (`gl_<id>_gif`, `gl_<id>_webp`), sont sauvegardés, purgés et comptés dans le quota de leur auteur, et effacés avec son compte. Un administrateur de l’instance peut retirer n’importe quel GIF de la bibliothèque.

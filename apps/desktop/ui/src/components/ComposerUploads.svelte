@@ -19,9 +19,10 @@
     onannotate: (key: number, file: File) => void;
     onspoiler: (key: number, spoiler: boolean) => void;
     onremove: (key: number) => void;
+    sealed?: boolean;
   };
 
-  let { uploads, onannotate, onspoiler, onremove }: Props = $props();
+  let { uploads, onannotate, onspoiler, onremove, sealed = false }: Props = $props();
 </script>
 
 <ul class="uploads" aria-label="Pièces jointes à envoyer">
@@ -59,16 +60,23 @@
           <Icon name="pencil" size={14} />
         </button>
       {/if}
-      <label class="spoiler-toggle" title="Marquer comme spoiler">
-        <input
-          type="checkbox"
-          checked={upload.spoiler}
-          aria-label={`Marquer ${upload.name} comme spoiler`}
-          data-testid="upload-spoiler"
-          onchange={(event) => onspoiler(upload.key, (event.currentTarget as HTMLInputElement).checked)}
-        />
-        <span>Spoiler</span>
-      </label>
+      {#if sealed}
+        <span class="spoiler-toggle sealed" title="Chiffré sur cet appareil avant l'envoi" data-testid="upload-sealed">
+          <Icon name="lock" size={12} />
+          <span>Chiffré</span>
+        </span>
+      {:else}
+        <label class="spoiler-toggle" title="Marquer comme spoiler">
+          <input
+            type="checkbox"
+            checked={upload.spoiler}
+            aria-label={`Marquer ${upload.name} comme spoiler`}
+            data-testid="upload-spoiler"
+            onchange={(event) => onspoiler(upload.key, (event.currentTarget as HTMLInputElement).checked)}
+          />
+          <span>Spoiler</span>
+        </label>
+      {/if}
       <button
         type="button"
         class="icon-button remove"

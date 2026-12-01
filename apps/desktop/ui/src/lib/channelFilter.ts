@@ -11,6 +11,7 @@ export type GuildMenuAction =
   | "create-event"
   | "notifications"
   | "privacy"
+  | "channels-roles"
   | "profile"
   | "hide-muted"
   | "copy-id"

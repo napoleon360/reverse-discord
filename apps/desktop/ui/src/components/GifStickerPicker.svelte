@@ -3,20 +3,27 @@
   import { absoluteUrl } from "../lib/api";
   import type { Id } from "../lib/api";
   import {
+    countLibraryUse,
     favoriteKey,
     gifFavorites,
     gifFile,
     loadFavorites,
+    loadLibrary,
+    loadRecentGifs,
     loadStickers,
     myStickers,
+    removeLibraryGif,
     searchGifs,
     toggleFavorite,
   } from "../lib/chatActions";
-  import type { GifResult, Sticker } from "../lib/chatActions";
+  import type { GifLibrary, GifResult, Sticker } from "../lib/chatActions";
+  import { providerCredit } from "../lib/gifTags";
   import { app } from "../lib/store";
   import Icon from "./Icon.svelte";
 
   type Tab = "gifs" | "favorites" | "stickers";
+
+  type Shelf = "library" | "recent";
 
   type Tile = {
     key: string;
@@ -27,6 +34,8 @@
     height: number;
     attachment_id?: Id;
     media?: string;
+    library_id?: Id;
+    removable?: boolean;
   };
 
   type Props = {
@@ -52,6 +61,12 @@
   let input = $state<HTMLInputElement | undefined>(undefined);
   let timer: ReturnType<typeof setTimeout> | null = null;
   let searchSerial = 0;
+  let shelf = $state<Shelf>("library");
+  let library = $state<GifLibrary | null>(null);
+  let recent = $state<GifResult[] | null>(null);
+  let tag = $state<string | null>(null);
+  let importing = $state(false);
+  let arming = $state<string | null>(null);
 
   const favorites = $derived($gifFavorites ?? []);
   const favoriteTiles = $derived(
@@ -67,11 +82,13 @@
           height: entry.height,
           attachment_id: entry.attachment_id,
           media: entry.media,
+          library_id: entry.library_id,
         }),
       ),
   );
-  const gifTiles = $derived(
-    (results ?? []).map(
+
+  function tilesOf(listed: readonly GifResult[]): Tile[] {
+    return listed.map(
       (entry): Tile => ({
         key: entry.key,
         title: entry.title,
@@ -81,9 +98,16 @@
         height: entry.height,
         attachment_id: entry.attachment_id,
         media: entry.media,
+        library_id: entry.library_id,
+        removable: entry.removable === true,
       }),
-    ),
-  );
+    );
+  }
+
+  const gifTiles = $derived(tilesOf(results ?? []));
+  const libraryTiles = $derived(tilesOf(library?.results ?? []));
+  const recentTiles = $derived(tilesOf(recent ?? []));
+  const browsing = $derived(query.trim() === "");
   const needle = $derived(query.trim().toLowerCase());
   const stickerGroups = $derived.by(() => {
     const groups = new Map<Id, Sticker[]>();
@@ -119,6 +143,61 @@
       });
   }
 
+  function refreshLibrary(): void {
+    loadLibrary("", tag)
+      .then((loaded) => {
+        library = loaded;
+      })
+      .catch(() => {
+        notice = "La bibliothèque GIF n'a pas pu être chargée.";
+      });
+  }
+
+  function openShelf(next: Shelf): void {
+    shelf = next;
+    notice = null;
+    if (next === "recent" && recent === null) {
+      loadRecentGifs()
+        .then((loaded) => {
+          recent = loaded;
+        })
+        .catch(() => {
+          recent = [];
+          notice = "Vos GIF récents n'ont pas pu être chargés.";
+        });
+    } else if (next === "library" && library === null) {
+      refreshLibrary();
+    }
+  }
+
+  function chooseTag(next: string | null): void {
+    tag = tag === next ? null : next;
+    refreshLibrary();
+  }
+
+  async function forget(tile: Tile): Promise<void> {
+    if (tile.library_id === undefined) {
+      return;
+    }
+    if (arming !== tile.key) {
+      arming = tile.key;
+      return;
+    }
+    arming = null;
+    const issue = await removeLibraryGif(tile.library_id);
+    notice = issue;
+    if (issue === null) {
+      refreshLibrary();
+    }
+  }
+
+  function imported(): void {
+    importing = false;
+    tag = null;
+    shelf = "library";
+    refreshLibrary();
+  }
+
   function onQuery(): void {
     if (tab !== "gifs") {
       return;
@@ -136,8 +215,8 @@
       void loadFavorites().catch(() => (notice = "Les favoris n'ont pas pu être chargés."));
     } else if (next === "stickers") {
       void loadStickers().catch(() => (notice = "Les autocollants n'ont pas pu être chargés."));
-    } else if (results === null) {
-      runSearch();
+    } else {
+      openShelf(shelf);
     }
   }
 
@@ -152,6 +231,9 @@
       notice = "Ce GIF n'a pas pu être récupéré.";
       return;
     }
+    if (tile.library_id !== undefined) {
+      countLibraryUse(tile.library_id);
+    }
     onfile(file);
     onclose();
   }
@@ -162,7 +244,7 @@
   }
 
   function starred(tile: Tile): boolean {
-    return favoriteKey(tile.attachment_id ?? null, tile.media ?? null, favorites) !== null;
+    return favoriteKey(tile.attachment_id ?? null, tile.media ?? null, favorites, tile.library_id ?? null) !== null;
   }
 
   function onKey(event: KeyboardEvent): void {
@@ -226,6 +308,19 @@
           >
             <Icon name="star" size={14} filled={starred(tile)} />
           </button>
+          {#if tile.removable === true}
+            <button
+              type="button"
+              class="forget"
+              class:armed={arming === tile.key}
+              title={arming === tile.key ? "Cliquer de nouveau pour retirer" : "Retirer de la bibliothèque"}
+              aria-label={arming === tile.key ? `Confirmer le retrait de ${tile.title}` : `Retirer ${tile.title} de la bibliothèque`}
+              data-testid="gif-library-remove"
+              onclick={() => void forget(tile)}
+            >
+              <Icon name="trash" size={13} />
+            </button>
+          {/if}
         </div>
       {/each}
     </div>
@@ -259,16 +354,49 @@
     />
   </div>
   <div class="scroll">
-    {#if tab === "gifs"}
-      {#if results === null}
+    {#if tab === "gifs" && browsing}
+      <div class="shelves" role="group" aria-label="Sources de GIF">
+        <button type="button" class="chip" class:on={shelf === "library"} aria-pressed={shelf === "library"} data-testid="gif-shelf-library" onclick={() => openShelf("library")}>Bibliothèque</button>
+        <button type="button" class="chip" class:on={shelf === "recent"} aria-pressed={shelf === "recent"} data-testid="gif-shelf-recent" onclick={() => openShelf("recent")}>Récents</button>
+        {#if library?.can_import === true && canAttach}
+          <button type="button" class="chip add" aria-expanded={importing} data-testid="gif-import-open" onclick={() => (importing = !importing)}>
+            <Icon name="plus" size={12} />Importer
+          </button>
+        {/if}
+      </div>
+      {#if importing}
+        {#await import("./GifLibraryImport.svelte") then loaded}
+          <loaded.default onimported={imported} oncancel={() => (importing = false)} />
+        {:catch}
+          <p class="error" role="alert">Import indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+        {/await}
+      {/if}
+      {#if shelf === "library"}
+        {#if library !== null && library.tags.length > 0}
+          <div class="tags" role="group" aria-label="Tags de la bibliothèque">
+            {#each library.tags as entry (entry.tag)}
+              <button type="button" class="chip tag" class:on={tag === entry.tag} aria-pressed={tag === entry.tag} data-testid="gif-tag" onclick={() => chooseTag(entry.tag)}>
+                #{entry.tag}<span class="count">{entry.count}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+        {#if library === null}
+          <p class="empty">Chargement…</p>
+        {:else}
+          {@render grid(libraryTiles, library.mode === "off" ? "La bibliothèque GIF de l'instance est désactivée." : "La bibliothèque de l'instance est vide : importez le premier GIF.")}
+        {/if}
+      {:else if recent === null}
         <p class="empty">Chargement…</p>
       {:else}
-        {@render grid(gifTiles, needle === "" ? "Aucun GIF partagé sur ce serveur pour l'instant." : "Aucun GIF trouvé.")}
+        {@render grid(recentTiles, "Les GIF que vous envoyez apparaîtront ici.")}
       {/if}
-      {#if provider !== null}
-        <p class="credit">Résultats {provider === "giphy" ? "GIPHY" : provider} relayés par votre serveur : votre adresse IP n'est pas transmise.</p>
-      {:else if results !== null}
-        <p class="credit">Recherche dans les GIF partagés sur l'instance (aucun fournisseur externe configuré).</p>
+    {:else if tab === "gifs"}
+      {#if results === null}
+        <p class="empty">Recherche…</p>
+      {:else}
+        {@render grid(gifTiles, "Aucun GIF trouvé.")}
+        <p class="credit">{providerCredit(provider)}</p>
       {/if}
       {#if searchError !== null}
         <p class="error" role="alert">{searchError}</p>
@@ -417,6 +545,61 @@
   }
   .star.on {
     color: #fbbf24;
+  }
+  .forget {
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background-color: rgba(10, 12, 18, 0.7);
+    color: #f3f4f6;
+    cursor: pointer;
+  }
+  .forget.armed {
+    background-color: var(--rcord-danger, #dc2626);
+  }
+  .shelves,
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 8px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 10px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-pill, 999px);
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .chip.on {
+    border-color: var(--brand);
+    background-color: var(--bg-accent-soft);
+    color: var(--text-strong);
+  }
+  .chip.add {
+    margin-left: auto;
+  }
+  .chip .count {
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .chip:focus-visible {
+    outline: 2px solid var(--focus-ring, var(--brand));
+    outline-offset: 1px;
   }
   .stickers {
     display: grid;

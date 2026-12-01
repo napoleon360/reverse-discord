@@ -523,6 +523,10 @@ pub struct Attachment {
     pub waveform: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub spoiler: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub encrypted: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub animated: bool,
 }
 
 pub const SPOILER_PREFIX: &str = "SPOILER_";
@@ -614,6 +618,8 @@ pub struct InvitePreview {
     pub expires_at: Option<i64>,
     pub max_uses: Option<i64>,
     pub uses: i64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub paused: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -843,6 +849,8 @@ mod tests {
             duration_ms: None,
             waveform: None,
             spoiler: false,
+            encrypted: false,
+            animated: false,
         };
         assert!(spoiler_filename("SPOILER_photo.png"));
         assert!(spoiler_filename("spoiler_photo.png"));

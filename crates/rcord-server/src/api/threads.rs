@@ -95,6 +95,7 @@ async fn screen_name(
             granted: access.granted,
             content: name,
             mentions: 0,
+            posted: false,
         },
     )
     .await

@@ -7,6 +7,7 @@ export type UserSection =
   | "profiles"
   | "privacy"
   | "devices"
+  | "encryption"
   | "connections"
   | "data"
   | "appearance"
@@ -124,6 +125,17 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
     icon: "screen",
     label: { fr: "Appareils", en: "Devices" },
     options: [{ label: "Sessions actives" }, { label: "Déconnecter un appareil à distance" }],
+  },
+  {
+    id: "encryption",
+    group: "user",
+    icon: "key",
+    label: { fr: "Chiffrement de bout en bout", en: "End-to-end encryption" },
+    options: [
+      { label: "Sauvegarder mes clés de chiffrement" },
+      { label: "Restaurer mes clés sur un nouvel appareil" },
+      { label: "Codes de sécurité vérifiés" },
+    ],
   },
   {
     id: "connections",
@@ -408,6 +420,7 @@ export type GuildSection =
   | "members"
   | "invites"
   | "rules"
+  | "onboarding"
   | "integrations"
   | "automations"
   | "export"
@@ -466,7 +479,10 @@ export function guildGroups(guildName: string, grants: GuildGrants): GuildNavGro
     { id: "invites", label: "Invitations", icon: "user-plus" },
   ];
   if (grants.manage) {
-    access.push({ id: "rules", label: "Règlement", icon: "shield-check" });
+    access.push(
+      { id: "rules", label: "Règlement", icon: "shield-check" },
+      { id: "onboarding", label: "Accueil", icon: "sparkle" },
+    );
   }
   groups.push({ title: "Membres & Accès", entries: access });
   if (integrations.length > 0) {

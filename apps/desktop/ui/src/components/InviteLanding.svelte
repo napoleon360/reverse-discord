@@ -111,6 +111,10 @@
       </p>
       {#if failure}
         <p class="ui-alert danger" role="alert" data-testid="invite-landing-error">{failure}</p>
+      {:else if view.preview.paused === true && !member}
+        <p class="ui-alert warning" role="status" data-testid="invite-landing-paused">
+          Ce serveur a suspendu ses invitations quelques minutes après une vague d'arrivées : réessayez un peu plus tard.
+        </p>
       {/if}
       {#if !signedIn}
         <button
@@ -138,7 +142,7 @@
           type="button"
           class="accept"
           data-testid="invite-landing-accept"
-          disabled={joining}
+          disabled={joining || view.preview.paused === true}
           bind:this={mainAction}
           onclick={() => void confirmInvite()}
         >

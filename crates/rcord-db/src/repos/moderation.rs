@@ -217,6 +217,7 @@ pub async fn timeout_of(
 pub struct Participation {
     pub timed_out_until: Option<i64>,
     pub screening_pending: bool,
+    pub held_until: Option<i64>,
 }
 
 pub async fn participation(
@@ -224,21 +225,30 @@ pub async fn participation(
     guild_id: GuildId,
     user_id: UserId,
 ) -> sqlx::Result<Participation> {
-    let (timed_out_until, screening_pending) = sqlx::query_as::<_, (Option<i64>, bool)>(
-        "SELECT
+    let (timed_out_until, screening_pending, held_until) =
+        sqlx::query_as::<_, (Option<i64>, bool, Option<i64>)>(
+            "SELECT
              (SELECT s.communication_disabled_until FROM guild_member_sanctions s
               WHERE s.guild_id = ?1 AND s.user_id = ?2),
              EXISTS (SELECT 1 FROM guild_screening_pending p
                      JOIN guilds g ON g.id = p.guild_id
-                     WHERE p.guild_id = ?1 AND p.user_id = ?2 AND g.owner_id <> p.user_id)",
-    )
-    .bind(guild_id.as_u64() as i64)
-    .bind(user_id.as_u64() as i64)
-    .fetch_one(pool)
-    .await?;
+                     WHERE p.guild_id = ?1 AND p.user_id = ?2 AND g.owner_id <> p.user_id),
+             (SELECT r.until FROM guild_raid_states r
+              JOIN guild_members m ON m.guild_id = r.guild_id AND m.user_id = ?2
+              JOIN guilds g ON g.id = r.guild_id
+              JOIN users u ON u.id = m.user_id
+              WHERE r.guild_id = ?1 AND r.hold_newcomers = 1 AND g.owner_id <> m.user_id
+                AND u.is_bot = 0
+                AND CAST(strftime('%s', m.joined_at) AS INTEGER) >= r.since)",
+        )
+        .bind(guild_id.as_u64() as i64)
+        .bind(user_id.as_u64() as i64)
+        .fetch_one(pool)
+        .await?;
     Ok(Participation {
         timed_out_until,
         screening_pending,
+        held_until,
     })
 }
 

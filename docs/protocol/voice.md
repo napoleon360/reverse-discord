@@ -123,7 +123,7 @@ Les jetons déjà admis ne sont retenus qu’en mémoire : après un redémarrag
 3. Mute et sourdine : opcode 4.
 4. Le serveur retire l’état vocal quand la dernière connexion gateway de l’utilisateur se ferme. Le client web refait de lui-même `POST /voice/join` dès que son gateway est rétabli.
 
-`RCORD_STUN_SERVERS` : au plus quatre URL `stun:` ou `stuns:` séparées par des virgules, vide par défaut. Sans serveur STUN, seuls des clients du même réseau local se joignent directement. Il n’y a pas de relais TURN ; quand un chemin direct manque, le repli par WebSocket ci-dessous prend le relais.
+`RCORD_STUN_SERVERS` : au plus quatre URL `stun:` ou `stuns:` séparées par des virgules, vide par défaut. Sans serveur STUN, seuls des clients du même réseau local se joignent directement. Depuis J48, un relais TURN facultatif peut s’ajouter (section « Relais TURN ») ; quand aucun chemin WebRTC ne s’établit, le repli par WebSocket ci-dessous prend le relais.
 
 Le maillage ouvre une connexion par paire de participants et convient aux salons de deux ou trois personnes. `server_mute` et `server_deaf` n’y sont appliqués que par les clients : celui qui est visé coupe son micro ou son écoute, les autres coupent sa piste.
 
@@ -477,3 +477,12 @@ Un robot n’ouvre pas de session WebRTC : il pousse des paquets Opus déjà enc
 5. **Départ et nettoyage.** Opcode 4 avec `channel_id: null`, fermeture du gateway, perte de `SPEAK`, `CONNECT` ou `VIEW_CHANNEL`, déconnexion ou déplacement par un modérateur (le robot reçoit alors un nouveau `VOICE_SERVER_UPDATE` pour le salon d’arrivée) : `voice_state::leave` ou `moved` retirent l’état, `drop_sfu_session` ferme l’injecteur, la connexion audio se ferme au plus tard 2 secondes après.
 
 Limitation connue : le registre vocal est indexé par utilisateur, un robot n’occupe donc qu’un seul salon vocal sur toute l’instance à la fois.
+
+## Relais TURN (J48)
+
+`rcord-server` peut transmettre aux navigateurs un serveur TURN auto-hébergé (coturn) : `RCORD_TURN_URLS` (quatre `turn:`/`turns:` au plus), `RCORD_TURN_SECRET` (32 octets au moins, partagé avec `static-auth-secret` de coturn) et `RCORD_TURN_TTL_SECS` (60 à 172 800 s, 86 400 par défaut). Tous vides : comportement d’avant J48. L’un sans l’autre empêche le démarrage.
+
+- Identifiants : `POST /voice/join` renvoie `turn: { urls, username, credential, ttl_secs, expires_at }` avec `username = "<expires_at>:<user_id>"` et `credential = base64(HMAC-SHA1(secret, username))` (base64 standard, avec remplissage). Le secret ne quitte jamais le serveur ; un identifiant expiré est refusé par coturn, y compris au rafraîchissement d’une allocation : la durée de vie doit couvrir un appel.
+- Usage : le client ajoute `{ urls, username, credential }` à `iceServers` de chaque `RTCPeerConnection`, en mode `sfu` (le navigateur joint alors le candidat hôte du SFU à travers l’adresse relayée ; ICE-lite accepte ces requêtes STUN comme les autres) comme en mode `p2p`.
+- Repli : sans TURN, ou quand TURN échoue, le relais WebSocket de `rcord-server` prend le relais comme avant ; le délai de grâce avant de déclarer WebRTC injoignable passe de 4 à 8 s quand TURN est configuré (allocation TCP ou TLS plus lente). L’onglet « Connexion » du dock affiche « via TURN (UDP|TCP|TLS) » quand la paire choisie utilise un candidat relayé.
+- Sécurité : le média reste chiffré DTLS-SRTP entre le navigateur et son pair (ou le SFU) ; coturn ne voit que des paquets chiffrés. `denied-peer-ip` sur les plages privées, avec `allowed-peer-ip` pour l’adresse du SFU, l’empêche de servir de pont vers le réseau local (`docs/guide-admin.md`, section 17).

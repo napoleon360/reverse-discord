@@ -194,10 +194,10 @@ async fn migration_0026_adds_forums_automod_and_folders_without_touching_history
     let directory = scratch("migration");
     let db = migrated_from_0025(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 45);
+    assert_eq!(crate::pool::latest_migration(), 46);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        45
+        46
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -210,7 +210,7 @@ async fn migration_0026_adds_forums_automod_and_folders_without_touching_history
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0025-to-0045-")),
+            .any(|name| name.starts_with("pre-migration-0025-to-0046-")),
         "{copies:?}"
     );
     for (sql, expected) in [
@@ -237,7 +237,7 @@ async fn migration_0026_adds_forums_automod_and_folders_without_touching_history
     );
     for refused in [
         "INSERT INTO forum_channels (channel_id, auto_archive_secs) VALUES (110, 3600)",
-        "INSERT INTO automod_rules (id, guild_id, name, trigger_type, created_at, updated_at) VALUES (1, 100, 'x', 'spam', 1, 1)",
+        "INSERT INTO automod_rules (id, guild_id, name, trigger_type, created_at, updated_at) VALUES (1, 100, 'x', 'flood', 1, 1)",
         "INSERT INTO forum_tags (id, channel_id, name) VALUES (1, 999, 'orphelin')",
     ] {
         assert!(sqlx::query(refused).execute(pool).await.is_err(), "{refused}");

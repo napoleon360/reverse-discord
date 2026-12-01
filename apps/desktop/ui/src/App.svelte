@@ -14,6 +14,7 @@
     exportModal,
     groupModal,
     inboxPanel,
+    onboardingPanel,
     reminderModal,
     screenPicker,
     threadPanel,
@@ -927,7 +928,7 @@
   {/await}
 {/if}
 
-{#if (screeningOpen || followChannelId !== null || $app.rolePreview !== null) && !homeMode}
+{#if (screeningOpen || followChannelId !== null || $app.rolePreview !== null || $onboardingPanel !== null) && !homeMode}
   {#await import("./components/ChannelToolsLayer.svelte") then layer}
     <layer.default
       screening={screeningOpen}

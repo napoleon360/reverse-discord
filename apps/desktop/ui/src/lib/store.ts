@@ -101,7 +101,7 @@ import {
   shouldWritePath,
 } from "./place";
 import type { Place } from "./place";
-import { relayDispatch } from "./panels";
+import { onboardingPanel, relayDispatch } from "./panels";
 import { INBOX_SEEN_KEY, inboxCount, stripSilentPrefix } from "./signature";
 import { reminderDecision } from "./notifyRule";
 import { holdSlowmode } from "./slowmode";
@@ -610,6 +610,10 @@ const CODE_FAILURES: Readonly<Record<number, string>> = {
   40098: "Animation trop lourde : réduisez le nombre d'images ou la taille du GIF",
   40099: "Image trop grande : 16 384 pixels de côté et 40 millions de pixels au maximum",
   40100: "Image illisible : envoyez un fichier PNG, JPEG, GIF ou WebP valide",
+  40101: "Ce serveur a suspendu ses invitations après une vague d'arrivées : réessayez plus tard",
+  40102: "Protection anti-raid : les nouveaux arrivants patientent avant de participer",
+  40103: "Rôle refusé : un rôle d'accueil ne peut donner aucune permission de modération ou d'administration",
+  40104: "La bibliothèque GIF de l'instance n'accepte pas d'import de votre compte",
 };
 
 function scheduleRefresh(expiresAt: number | null | undefined): void {
@@ -2082,6 +2086,8 @@ function readAttachment(entry: unknown): Attachment | null {
     duration_ms: dimension(payload.duration_ms),
     waveform: text(payload.waveform),
     spoiler: payload.spoiler === true,
+    encrypted: payload.encrypted === true,
+    animated: payload.animated === true,
   };
 }
 
@@ -4023,6 +4029,7 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
       selfId: user?.id ?? "0",
       token: server.token,
       iceServers: server.ice_servers,
+      turn: server.turn,
       participants: server.participants,
       volumes: volumeGains(userVolumes),
       inputDeviceId: audioInputId,
@@ -6353,6 +6360,9 @@ export async function redeemInvite(input: string): Promise<InviteOutcome> {
         : { ...state, guilds: [...state.guilds, joined] };
     });
     await openGuild(accepted.guild_id);
+    if (accepted.joined === true) {
+      onboardingPanel.set({ guildId: accepted.guild_id, mode: "welcome" });
+    }
     return { ok: true, guildId: accepted.guild_id };
   } catch (failure) {
     if (sessionExpired(failure)) {
@@ -6362,7 +6372,7 @@ export async function redeemInvite(input: string): Promise<InviteOutcome> {
       return { ok: false, invalid: true, error: INVITE_INVALID };
     }
     if (failure instanceof api.ApiError && failure.status === 403) {
-      return { ok: false, invalid: false, error: "Vous ne pouvez pas rejoindre ce serveur" };
+      return { ok: false, invalid: false, error: CODE_FAILURES[failure.code ?? 0] ?? "Vous ne pouvez pas rejoindre ce serveur" };
     }
     return { ok: false, invalid: false, error: describe(failure) };
   }

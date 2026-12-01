@@ -177,6 +177,11 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
                     Ok(removed) => debug!(removed, "lifted guild sanctions removed"),
                     Err(error) => warn!(%error, "lifted guild sanctions could not be removed"),
                 }
+                match rcord_db::repos::automod::prune_lockdowns(&state.db.pool, now_secs()).await {
+                    Ok(0) => {}
+                    Ok(removed) => debug!(removed, "ended raid lockdowns removed"),
+                    Err(error) => warn!(%error, "ended raid lockdowns could not be removed"),
+                }
             }
             _ = remind.tick() => {
                 match expire_mutes(&state, now_secs()).await {

@@ -44,6 +44,8 @@ const FILENAME_MAX_CHARS: usize = 255;
 pub(super) const IMAGE_QUEUE_TIMEOUT: Duration = Duration::from_secs(20);
 const CACHE_MAX_AGE_SECS: u64 = 86_400;
 const VOICE_FIELD_MAX_BYTES: usize = 512;
+pub const ENCRYPTED_FILENAME: &str = "encrypted.bin";
+const ENCRYPTED_MIN_BYTES: u64 = 17;
 const FILE_POLICY: &str =
     "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox";
 
@@ -60,6 +62,7 @@ struct Staged {
     size: u64,
     voice: Option<VoiceNote>,
     spoiler: bool,
+    encrypted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -243,6 +246,8 @@ pub(super) fn present(state: &AppState, scope: UrlScope, stored: &StoredAttachme
         duration_ms: stored.duration_ms,
         waveform: stored.waveform.clone(),
         spoiler: stored.spoiler,
+        encrypted: stored.encrypted,
+        animated: stored.animated,
     }
 }
 
@@ -275,18 +280,47 @@ fn url_scope(scope: Option<&AttachmentScope>) -> UrlScope {
     }
 }
 
-async fn authorize(state: &AppState, user_id: UserId, target: Target) -> AppResult<()> {
+async fn authorize(state: &AppState, user_id: UserId, target: Target) -> AppResult<bool> {
     match target {
         Target::Channel(channel_id) => {
             let access = channel_access(state, channel_id.as_u64(), user_id).await?;
             access.require(Permissions::ATTACH_FILES)?;
-            require_participation(state, access.channel.guild_id, user_id).await
+            require_participation(state, access.channel.guild_id, user_id).await?;
+            Ok(false)
         }
         Target::Dm(dm_id) => {
             let channel = super::dms::writable_channel(state, dm_id.as_u64(), user_id).await?;
-            super::dms::refuse_secret(&channel)
+            Ok(channel.is_encrypted)
         }
     }
+}
+
+fn sealed_upload(
+    staged: &mut Staged,
+    secret: bool,
+    encrypted: bool,
+    extras: bool,
+) -> AppResult<()> {
+    match (secret, encrypted) {
+        (true, false) => return Err(super::dms::plaintext_refused()),
+        (false, true) => return Err(super::dms::ciphertext_outside()),
+        (false, false) => return Ok(()),
+        (true, true) => {}
+    }
+    if extras {
+        return Err(AppError::BadRequest(
+            "an encrypted upload carries no duration_ms, waveform or spoiler field".into(),
+        ));
+    }
+    if staged.size < ENCRYPTED_MIN_BYTES {
+        return Err(AppError::BadRequest(
+            "an encrypted upload holds at least its authentication tag".into(),
+        ));
+    }
+    staged.filename = ENCRYPTED_FILENAME.to_string();
+    staged.declared = None;
+    staged.encrypted = true;
+    Ok(())
 }
 
 fn allowance(per_file: i64, quotas: [Option<(i64, i64)>; 2]) -> i64 {
@@ -564,6 +598,7 @@ async fn stage(mut field: Field<'_>, temp_path: &FilePath, limit: u64) -> AppRes
         size,
         voice: None,
         spoiler: false,
+        encrypted: false,
     })
 }
 
@@ -579,6 +614,8 @@ async fn receive(
     let mut duration: Option<String> = None;
     let mut waveform: Option<String> = None;
     let mut spoiler: Option<String> = None;
+    let mut encrypted: Option<String> = None;
+    let mut secret = false;
     while let Some(field) = multipart.next_field().await.map_err(invalid_multipart)? {
         let name = field.name().map(str::to_owned);
         match name.as_deref() {
@@ -597,7 +634,7 @@ async fn receive(
                 } else {
                     Target::Channel(id)
                 };
-                authorize(state, user_id, wanted).await?;
+                secret = authorize(state, user_id, wanted).await?;
                 target = Some(wanted);
             }
             Some("file") => {
@@ -611,6 +648,7 @@ async fn receive(
             Some("duration_ms") => duration = Some(short_text(field, "duration_ms").await?),
             Some("waveform") => waveform = Some(short_text(field, "waveform").await?),
             Some("spoiler") => spoiler = Some(short_text(field, "spoiler").await?),
+            Some("encrypted") => encrypted = Some(short_text(field, "encrypted").await?),
             _ => {}
         }
     }
@@ -623,17 +661,29 @@ async fn receive(
     if staged.size == 0 {
         return Err(AppError::BadRequest("file must not be empty".into()));
     }
+    let sealed = flag_field(encrypted.as_deref(), "encrypted")?;
+    let extras = duration.is_some() || waveform.is_some() || spoiler.is_some();
+    sealed_upload(&mut staged, secret, sealed, extras)?;
+    if staged.encrypted {
+        return Ok(staged);
+    }
     staged.voice = voice_note(duration, waveform)?;
     staged.spoiler = spoiler_field(spoiler.as_deref())? || spoiler_filename(&staged.filename);
     Ok(staged)
 }
 
-fn spoiler_field(raw: Option<&str>) -> AppResult<bool> {
+fn flag_field(raw: Option<&str>, name: &str) -> AppResult<bool> {
     match raw.map(str::trim) {
         None | Some("" | "0" | "false") => Ok(false),
         Some("1" | "true") => Ok(true),
-        Some(_) => Err(AppError::BadRequest("spoiler must be true or false".into())),
+        Some(_) => Err(AppError::BadRequest(format!(
+            "{name} must be true or false"
+        ))),
     }
+}
+
+fn spoiler_field(raw: Option<&str>) -> AppResult<bool> {
+    flag_field(raw, "spoiler")
 }
 
 async fn process_image(
@@ -672,7 +722,11 @@ async fn store(
         )));
     }
     let stored_name = id.to_string();
-    let detected = media::sniff(&staged.head, staged.declared.as_deref());
+    let detected = if staged.encrypted {
+        Detected::Other(media::OCTET_STREAM)
+    } else {
+        media::sniff(&staged.head, staged.declared.as_deref())
+    };
     if staged.voice.is_some() && !detected.content_type().starts_with("audio/") {
         return Err(AppError::BadRequest(
             "a voice message must be an audio file".into(),
@@ -694,6 +748,8 @@ async fn store(
         duration_ms: voice.as_ref().map(|note| note.duration_ms),
         waveform: voice.map(|note| note.waveform),
         spoiler: staged.spoiler,
+        encrypted: staged.encrypted,
+        animated: false,
     };
     match detected {
         Detected::Image(kind) => {
@@ -703,6 +759,7 @@ async fn store(
             record.width = Some(processed.width);
             record.height = Some(processed.height);
             record.thumb_path = Some(processed.thumb_name);
+            record.animated = processed.animated;
             let _ = local_fs::remove(temp_path).await;
         }
         Detected::Other(_) => {
@@ -878,7 +935,11 @@ async fn serve(
     let stored = attachments::get(pool, id)
         .await?
         .ok_or(AppError::NotFound)?;
+    let opaque = stored.encrypted;
     let (name, content_type) = match variant {
+        Variant::Original if opaque => {
+            (stored.stored_name.clone(), media::OCTET_STREAM.to_string())
+        }
         Variant::Original => {
             let content_type = stored
                 .content_type
@@ -886,6 +947,7 @@ async fn serve(
                 .unwrap_or_else(|| media::OCTET_STREAM.to_string());
             (stored.stored_name.clone(), content_type)
         }
+        Variant::Thumbnail if opaque => return Err(AppError::NotFound),
         Variant::Thumbnail => {
             let thumb = stored.thumb_path.clone().ok_or(AppError::NotFound)?;
             let content_type = media::thumbnail_content_type(&thumb).to_string();
@@ -903,13 +965,18 @@ async fn serve(
     if served.status() == StatusCode::NOT_FOUND {
         return Err(AppError::NotFound);
     }
-    let inline = variant == Variant::Thumbnail || media::is_inline(&content_type);
+    let inline = !opaque && (variant == Variant::Thumbnail || media::is_inline(&content_type));
+    let shown_name = if opaque {
+        ENCRYPTED_FILENAME
+    } else {
+        stored.filename.as_str()
+    };
     let mut response = served.map(axum::body::Body::new);
     let headers = response.headers_mut();
     headers.insert(CONTENT_TYPE, header(&content_type));
     headers.insert(
         CONTENT_DISPOSITION,
-        header(&content_disposition(&stored.filename, inline)),
+        header(&content_disposition(shown_name, inline)),
     );
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(

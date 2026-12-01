@@ -138,6 +138,8 @@ fn upload(id: u64, uploader: UserId, filename: &str) -> StoredAttachment {
         duration_ms: None,
         waveform: None,
         spoiler: false,
+        encrypted: false,
+        animated: false,
     }
 }
 
@@ -170,10 +172,10 @@ async fn migration_0027_flags_spoilers_and_arms_existing_interests_without_touch
     let directory = scratch("migration");
     let db = migrated_from_0026(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 45);
+    assert_eq!(crate::pool::latest_migration(), 46);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        45
+        46
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -186,7 +188,7 @@ async fn migration_0027_flags_spoilers_and_arms_existing_interests_without_touch
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0026-to-0045-")),
+            .any(|name| name.starts_with("pre-migration-0026-to-0046-")),
         "{copies:?}"
     );
     for (sql, expected) in [

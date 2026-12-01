@@ -90,6 +90,7 @@ pub(crate) const UNRESTRICTED: Permissions = Permissions::VIEW_CHANNEL;
 pub(crate) enum Restriction {
     TimedOut(i64),
     Screening,
+    Held(i64),
 }
 
 impl Restriction {
@@ -97,6 +98,7 @@ impl Restriction {
         match self {
             Restriction::TimedOut(until) => AppError::TimedOut(until),
             Restriction::Screening => super::screening::refusal(),
+            Restriction::Held(until) => super::raid::hold_refusal(until),
         }
     }
 }
@@ -105,7 +107,10 @@ fn restriction_of(found: moderation::Participation, now: i64) -> Option<Restrict
     match found.timed_out_until {
         Some(until) if until > now => Some(Restriction::TimedOut(until)),
         _ if found.screening_pending => Some(Restriction::Screening),
-        _ => None,
+        _ => match found.held_until {
+            Some(until) if until > now => Some(Restriction::Held(until)),
+            _ => None,
+        },
     }
 }
 
@@ -145,6 +150,7 @@ pub(crate) fn is_participation_refusal(error: &AppError) -> bool {
         AppError::TimedOut(_) => true,
         AppError::Refused(refusal) => {
             refusal.code == rcord_proto::screening::SCREENING_REQUIRED_CODE
+                || refusal.code == rcord_proto::automod::NEWCOMER_HOLD_CODE
         }
         _ => false,
     }

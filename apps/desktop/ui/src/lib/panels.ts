@@ -50,6 +50,10 @@ export type VoiceToolsView =
 
 export const voiceTools = writable<VoiceToolsView | null>(null);
 
+export type OnboardingView = { guildId: Id; mode: "welcome" | "browse" };
+
+export const onboardingPanel = writable<OnboardingView | null>(null);
+
 export type ToastAction = { label: string; testid: string; run: () => void };
 
 export type Toast = {

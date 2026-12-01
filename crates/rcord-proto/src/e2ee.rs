@@ -5,7 +5,7 @@ pub const E2EE_KEY_UPDATE: &str = "E2EE_KEY_UPDATE";
 pub const E2EE_PLAINTEXT_REFUSED_CODE: i32 = 40037;
 pub const E2EE_KEY_CODE: i32 = 40038;
 pub const E2EE_PLAINTEXT_REFUSED: &str =
-    "a secret conversation only accepts end-to-end encrypted text messages";
+    "a secret conversation only accepts end-to-end encrypted messages and files";
 pub const E2EE_CIPHERTEXT_OUTSIDE: &str =
     "encrypted payloads are only accepted in secret conversations";
 pub const E2EE_KEY_MISSING: &str = "both participants must publish an end-to-end key first";
@@ -16,7 +16,7 @@ pub const E2EE_CURVE: &str = "P-256";
 pub const E2EE_COORDINATE_BYTES: usize = 32;
 pub const E2EE_NONCE_BYTES: usize = 12;
 pub const E2EE_TAG_BYTES: usize = 16;
-pub const E2EE_CIPHERTEXT_MAX_CHARS: usize = 24_576;
+pub const E2EE_CIPHERTEXT_MAX_CHARS: usize = 32_768;
 pub const E2EE_KEY_ID_CHARS: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

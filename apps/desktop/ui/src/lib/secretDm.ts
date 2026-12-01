@@ -1,27 +1,48 @@
 import { get, writable } from "svelte/store";
-import { ApiError, request } from "./api";
-import type { DmChannel, DmMessage, Id, SealedPayload, SendOptions } from "./api";
+import { ApiError, absoluteUrl, request, uploadFile } from "./api";
+import type { Attachment, DmChannel, DmMessage, Id, SealedPayload, SendOptions, UploadHandle } from "./api";
 import { saveBlob } from "./download";
 import {
   associatedData,
   deriveConversationKey,
-  exportRecovery,
+  envelopeData,
+  exportKeyring,
   generateIdentity,
+  importKeyring,
   importRecovery,
+  inlineMedia,
   keyIdOf,
+  mergeTrust,
+  openFile,
   openText,
   publicJwkOf,
-  readRecoveryFile,
+  readBackupFile,
+  readEnvelope,
+  safeFileName,
   safetyCode,
+  sealEnvelope,
+  sealFile,
   sealText,
 } from "./e2ee";
-import type { Identity, PublicJwk, SafetyCode } from "./e2ee";
-import { loadIdentity, peerKeys, peerTrust, rememberPeerKey, saveIdentity, trustPeerKey } from "./e2eeVault";
+import type { Identity, PublicJwk, SafetyCode, SecretFile } from "./e2ee";
+import {
+  allPeerKeys,
+  allTrust,
+  importPeerKey,
+  importTrust,
+  loadIdentity,
+  peerKeys,
+  peerTrust,
+  rememberPeerKey,
+  saveIdentity,
+  trustPeerKey,
+} from "./e2eeVault";
 import type { KnownPeerKey } from "./e2eeVault";
 import { onDispatch } from "./panels";
 import { peerKeyChanged, secretSendBlock } from "./secretGate";
 import type { SecretVaultStatus } from "./secretGate";
 import { adoptDirectMessage, app, showDmChannel } from "./store";
+import type { UploadOutcome, UploadTask } from "./store";
 import { displayName } from "./format";
 
 export type VaultStatus = SecretVaultStatus;
@@ -34,10 +55,19 @@ export type SecretState = {
   verified: Record<Id, boolean>;
 };
 
+export type OpenedFile = { url: string; inline: string | null; release: () => void };
+
+export type RestoreOutcome = { error: string | null; peers: number; trusted: number };
+
 type ServerKey = { user_id: Id; public_key_jwk: PublicJwk; key_id: string; updated_at: number };
+
+type Opened = { text: string; files: SecretFile[] };
+
+type BlobEntry = { url: string; inline: string | null; count: number };
 
 export const UNREADABLE = "🔒 Message illisible : clé inconnue ou contenu altéré.";
 export const DECRYPTING = "🔒 Déchiffrement…";
+export const SECRET_FILE_MAX_BYTES = 100 * 1024 * 1024;
 
 export const secretState = writable<SecretState>({
   status: "loading",
@@ -47,6 +77,7 @@ export const secretState = writable<SecretState>({
   verified: {},
 });
 export const plaintexts = writable<Record<Id, string | null>>({});
+export const secretFiles = writable<Record<Id, SecretFile[]>>({});
 
 let identity: Identity | null = null;
 let owner: Id | null = null;
@@ -55,12 +86,17 @@ const conversationKeys = new Map<string, Promise<CryptoKey>>();
 const currentPeerKeys = new Map<Id, Promise<KnownPeerKey | null>>();
 const safetyCodes = new Map<string, Promise<SafetyCode>>();
 const attempted = new Set<Id>();
+const sealedUploads = new Map<Id, Omit<SecretFile, "id">>();
+const blobs = new Map<string, Promise<BlobEntry>>();
 
 function patchState(change: Partial<SecretState>): void {
   secretState.update((state) => ({ ...state, ...change }));
 }
 
 function describe(failure: unknown): string {
+  if (failure instanceof ApiError && failure.status === 413) {
+    return "Fichier trop volumineux pour l'instance ou pour votre quota.";
+  }
   return failure instanceof Error ? failure.message : "Opération impossible.";
 }
 
@@ -88,12 +124,22 @@ async function publish(own: Identity): Promise<void> {
   await request<ServerKey>("PUT", "/users/@me/e2ee-key", { public_key_jwk: own.publicJwk });
 }
 
+function revokeBlobs(): void {
+  for (const pending of blobs.values()) {
+    void pending.then((entry) => URL.revokeObjectURL(entry.url)).catch(() => undefined);
+  }
+  blobs.clear();
+}
+
 function resetCaches(): void {
   conversationKeys.clear();
   currentPeerKeys.clear();
   safetyCodes.clear();
   attempted.clear();
+  sealedUploads.clear();
+  revokeBlobs();
   plaintexts.set({});
+  secretFiles.set({});
 }
 
 async function adopt(next: Identity, publishIt: boolean): Promise<VaultStatus> {
@@ -181,36 +227,80 @@ export async function keepLocalIdentity(): Promise<VaultStatus> {
   }
 }
 
-export async function restoreRecovery(file: File, passphrase: string): Promise<string | null> {
-  const parsed = readRecoveryFile(await file.text());
+export async function restoreBackup(file: File, passphrase: string): Promise<RestoreOutcome> {
+  const user = selfId();
+  if (user === null) {
+    return { error: "Session expirée.", peers: 0, trusted: 0 };
+  }
+  const parsed = readBackupFile(await file.text());
   if (parsed === null) {
-    return "Ce fichier n'est pas une clé de récupération rcord.";
+    return { error: "Ce fichier n'est pas une sauvegarde de clés rcord (600 000 itérations au moins).", peers: 0, trusted: 0 };
   }
   try {
-    const restored = await importRecovery(parsed, passphrase);
+    if (parsed.v === 1) {
+      const restored = await importRecovery(parsed, passphrase);
+      const published = await serverKey("/users/@me/e2ee-key");
+      await adopt(restored, published?.key_id !== restored.keyId);
+      return { error: null, peers: 0, trusted: 0 };
+    }
+    const keyring = await importKeyring(parsed, passphrase, user);
+    for (const peer of keyring.peers) {
+      await importPeerKey(user, peer);
+    }
+    let trusted = 0;
+    const known = new Map((await allTrust(user).catch(() => [])).map((entry) => [entry.peer, entry]));
+    for (const entry of keyring.trust) {
+      const merged = mergeTrust(known.get(entry.peer) ?? null, entry);
+      if (merged === entry) {
+        await importTrust(user, entry);
+        trusted += 1;
+      }
+    }
     const published = await serverKey("/users/@me/e2ee-key");
-    await adopt(restored, published?.key_id !== restored.keyId);
+    await adopt(keyring.identity, published?.key_id !== keyring.identity.keyId);
+    return { error: null, peers: keyring.peers.length, trusted };
+  } catch (failure) {
+    return { error: describe(failure), peers: 0, trusted: 0 };
+  }
+}
+
+export async function downloadKeyring(passphrase: string): Promise<string | null> {
+  const user = selfId();
+  if (identity === null || user === null || owner !== user) {
+    return "Aucune clé sur cet appareil.";
+  }
+  try {
+    const file = await exportKeyring(
+      {
+        userId: user,
+        identity,
+        peers: await allPeerKeys(user),
+        trust: await allTrust(user),
+        createdAt: Math.floor(Date.now() / 1000),
+      },
+      passphrase,
+    );
+    const name = (get(app).user?.username ?? "compte").replace(/[^A-Za-z0-9_-]/g, "_");
+    saveBlob(
+      new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }),
+      `rcord-trousseau-chiffre-${name}.json`,
+    );
     return null;
   } catch (failure) {
     return describe(failure);
   }
 }
 
-export async function downloadRecovery(passphrase: string): Promise<string | null> {
-  if (identity === null) {
-    return "Aucune clé sur cet appareil.";
+export async function keyringSize(): Promise<{ peers: number; trusted: number } | null> {
+  const user = selfId();
+  if (user === null) {
+    return null;
   }
   try {
-    const file = await exportRecovery(identity, passphrase);
-    const user = get(app).user;
-    const name = (user?.username ?? "compte").replace(/[^A-Za-z0-9_-]/g, "_");
-    saveBlob(
-      new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }),
-      `rcord-cle-de-recuperation-${name}.json`,
-    );
+    const [peers, trust] = await Promise.all([allPeerKeys(user), allTrust(user)]);
+    return { peers: new Set(peers.map((entry) => entry.peer)).size, trusted: trust.filter((entry) => entry.verified).length };
+  } catch {
     return null;
-  } catch (failure) {
-    return describe(failure);
   }
 }
 
@@ -311,12 +401,32 @@ async function ready(): Promise<Identity> {
   return identity;
 }
 
-async function openOne(own: Identity, channel: DmChannel, message: DmMessage, sealed: SealedPayload): Promise<string | null> {
+async function openWith(key: CryptoKey, channel: DmChannel, message: DmMessage, sealed: SealedPayload): Promise<Opened | null> {
+  const attached = (message.attachments ?? []).length > 0;
+  const tries = attached ? ["v2", "v1"] : ["v1", "v2"];
+  for (const format of tries) {
+    try {
+      if (format === "v1") {
+        return { text: await openText(key, sealed, associatedData(channel.id, message.author_id, sealed.sender_key_id)), files: [] };
+      }
+      const envelope = readEnvelope(
+        await openText(key, sealed, envelopeData(channel.id, message.author_id, sealed.sender_key_id)),
+      );
+      if (envelope !== null) {
+        return { text: envelope.text, files: envelope.files };
+      }
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+async function openOne(own: Identity, channel: DmChannel, message: DmMessage, sealed: SealedPayload): Promise<Opened | null> {
   const peer = peerOf(channel);
   if (peer === null) {
     return null;
   }
-  const aad = associatedData(channel.id, message.author_id, sealed.sender_key_id);
   const candidates = await candidatePeerKeys(peer);
   const usable =
     message.author_id === peer
@@ -325,10 +435,9 @@ async function openOne(own: Identity, channel: DmChannel, message: DmMessage, se
         ? candidates
         : [];
   for (const candidate of usable) {
-    try {
-      return await openText(await conversationKey(own, candidate, channel.id), sealed, aad);
-    } catch {
-      continue;
+    const opened = await openWith(await conversationKey(own, candidate, channel.id), channel, message, sealed);
+    if (opened !== null) {
+      return opened;
     }
   }
   return null;
@@ -354,21 +463,66 @@ export async function decryptMessages(channel: DmChannel, messages: DmMessage[])
     attempted.add(message.id);
   }
   const opened: Record<Id, string | null> = {};
+  const files: Record<Id, SecretFile[]> = {};
   for (const message of pending) {
-    opened[message.id] = message.encrypted ? await openOne(own, channel, message, message.encrypted) : null;
+    const read = message.encrypted ? await openOne(own, channel, message, message.encrypted) : null;
+    opened[message.id] = read?.text ?? null;
+    if (read !== null && read.files.length > 0) {
+      files[message.id] = read.files;
+    }
   }
   plaintexts.update((known) => ({ ...known, ...opened }));
+  if (Object.keys(files).length > 0) {
+    secretFiles.update((known) => ({ ...known, ...files }));
+  }
+}
+
+export function startSecretUpload(channel: DmChannel, file: File, onProgress: (fraction: number) => void): UploadTask {
+  let aborted = false;
+  let handle: UploadHandle | null = null;
+  const done = (async (): Promise<UploadOutcome> => {
+    if (file.size === 0) {
+      return { attachment: null, error: "Fichier vide" };
+    }
+    if (file.size > SECRET_FILE_MAX_BYTES) {
+      return { attachment: null, error: "Un fichier chiffré pèse au plus 100 Mio." };
+    }
+    try {
+      const sealed = await sealFile(await file.arrayBuffer(), channel.id, file.name, file.type);
+      if (aborted) {
+        return { attachment: null, error: "Envoi annulé" };
+      }
+      handle = uploadFile({ dmId: channel.id }, new File([sealed.bytes], "encrypted.bin"), onProgress, null, false, true);
+      const uploaded: Attachment = await handle.done;
+      sealedUploads.set(uploaded.id, sealed.meta);
+      return { attachment: uploaded, error: null };
+    } catch (failure) {
+      return { attachment: null, error: describe(failure) };
+    }
+  })();
+  return {
+    done,
+    abort: () => {
+      aborted = true;
+      handle?.abort();
+    },
+  };
 }
 
 export async function sendSecretMessage(
   channel: DmChannel,
   content: string,
   options: SendOptions = {},
+  attachmentIds: Id[] = [],
 ): Promise<boolean | string> {
   const text = content.trim();
   const peer = peerOf(channel);
-  if (text === "" || peer === null) {
+  if ((text === "" && attachmentIds.length === 0) || peer === null) {
     return false;
+  }
+  const missing = attachmentIds.find((id) => !sealedUploads.has(id));
+  if (missing !== undefined) {
+    return "Un fichier chiffré n'est plus disponible sur cet appareil : retirez-le puis ajoutez-le de nouveau.";
   }
   const peerName = displayName(channel.recipients.find((user) => user.id === peer) ?? null, peer);
   try {
@@ -388,18 +542,32 @@ export async function sendSecretMessage(
     }
     const self = selfId() ?? "";
     const key = await conversationKey(own, target, channel.id);
-    const sealed = await sealText(key, text, associatedData(channel.id, self, own.keyId), own.keyId);
+    const files: SecretFile[] = attachmentIds.flatMap((id) => {
+      const meta = sealedUploads.get(id);
+      return meta === undefined ? [] : [{ id, ...meta }];
+    });
+    const sealed =
+      files.length === 0
+        ? await sealText(key, text, associatedData(channel.id, self, own.keyId), own.keyId)
+        : await sealEnvelope(key, { v: 2, text, files }, envelopeData(channel.id, self, own.keyId), own.keyId);
     const state = get(app);
     const replyTo = state.dmReplyTo !== null && state.dmReplyTo.dm_id === channel.id ? state.dmReplyTo.id : null;
     const message = await request<DmMessage>("POST", `/dms/${channel.id}/messages`, {
       content: "",
       encrypted: sealed,
+      attachment_ids: attachmentIds,
       reply_to: replyTo,
       silent: options.silent === true,
       ttl_secs: options.ttlSecs ?? undefined,
     });
     attempted.add(message.id);
+    for (const id of attachmentIds) {
+      sealedUploads.delete(id);
+    }
     plaintexts.update((known) => ({ ...known, [message.id]: text }));
+    if (files.length > 0) {
+      secretFiles.update((known) => ({ ...known, [message.id]: files }));
+    }
     adoptDirectMessage({ ...message, encrypted: sealed });
     return true;
   } catch (failure) {
@@ -412,6 +580,76 @@ export async function sendSecretMessage(
     patchState({ error: reason });
     return reason;
   }
+}
+
+async function decrypted(channel: DmChannel, file: SecretFile, attachment: Attachment): Promise<Uint8Array<ArrayBuffer>> {
+  const url = absoluteUrl(attachment.url);
+  if (url === null || attachment.encrypted !== true || attachment.id !== file.id) {
+    throw new Error("Fichier chiffré introuvable.");
+  }
+  const response = await fetch(url, { credentials: "omit", cache: "no-store" });
+  if (!response.ok) {
+    throw new Error(response.status === 404 ? "Fichier chiffré supprimé." : "Téléchargement impossible.");
+  }
+  return openFile(await response.arrayBuffer(), file, channel.id);
+}
+
+export async function openSecretFile(
+  channel: DmChannel,
+  messageId: Id,
+  file: SecretFile,
+  attachment: Attachment,
+): Promise<OpenedFile> {
+  const cacheKey = `${messageId}:${file.id}`;
+  let pending = blobs.get(cacheKey);
+  if (pending === undefined) {
+    pending = decrypted(channel, file, attachment).then((bytes) => {
+      const inline = inlineMedia(bytes);
+      return {
+        url: URL.createObjectURL(new Blob([bytes], { type: inline ?? "application/octet-stream" })),
+        inline,
+        count: 0,
+      };
+    });
+    blobs.set(cacheKey, pending);
+    pending.catch(() => {
+      if (blobs.get(cacheKey) === pending) {
+        blobs.delete(cacheKey);
+      }
+    });
+  }
+  const entry = await pending;
+  entry.count += 1;
+  let released = false;
+  return {
+    url: entry.url,
+    inline: entry.inline,
+    release: () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      entry.count -= 1;
+      if (entry.count <= 0 && blobs.get(cacheKey) === pending) {
+        blobs.delete(cacheKey);
+        URL.revokeObjectURL(entry.url);
+      }
+    },
+  };
+}
+
+export async function saveSecretFile(channel: DmChannel, file: SecretFile, attachment: Attachment): Promise<string | null> {
+  try {
+    const bytes = await decrypted(channel, file, attachment);
+    saveBlob(new Blob([bytes], { type: "application/octet-stream" }), safeFileName(file.name));
+    return null;
+  } catch (failure) {
+    return describe(failure);
+  }
+}
+
+export function forgetSecretUpload(attachmentId: Id): void {
+  sealedUploads.delete(attachmentId);
 }
 
 async function prepared(): Promise<VaultStatus> {
@@ -459,7 +697,7 @@ export async function startSecretConversation(userId: Id): Promise<boolean> {
     patchState({
       error:
         status === "needs-recovery"
-          ? "Importez votre clé de récupération ou créez une nouvelle clé dans le panneau de la conversation secrète."
+          ? "Importez votre sauvegarde de clés ou créez une nouvelle clé dans le panneau de la conversation secrète."
           : "Votre clé de chiffrement n'est pas prête sur cet appareil.",
     });
   }

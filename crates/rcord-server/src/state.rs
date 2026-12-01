@@ -109,6 +109,10 @@ pub struct AppState {
     pub stats: Arc<StatsCache>,
     pub previews: Arc<StreamPreviews>,
     pub connections: Arc<crate::connections::ConnectionService>,
+    pub turn: Arc<crate::turn::TurnService>,
+    pub spam: Arc<crate::automod_watch::SpamWatch>,
+    pub joins: Arc<crate::automod_watch::JoinWatch>,
+    pub gif_library: rcord_proto::chat::GifLibraryMode,
 }
 
 impl AppState {
@@ -166,6 +170,10 @@ impl AppState {
             stats: Arc::new(StatsCache::default()),
             previews: Arc::new(StreamPreviews::default()),
             connections: Arc::new(crate::connections::ConnectionService::default()),
+            turn: Arc::new(crate::turn::TurnService::disabled()),
+            spam: Arc::new(crate::automod_watch::SpamWatch::default()),
+            joins: Arc::new(crate::automod_watch::JoinWatch::default()),
+            gif_library: rcord_proto::chat::GifLibraryMode::Members,
         }
     }
 

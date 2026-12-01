@@ -200,6 +200,7 @@ pub async fn join(
         ssrc,
         participants,
         ice_servers: state.config.stun_servers.clone(),
+        turn: state.turn.credentials(user.id, AppState::now_secs()),
     }))
 }
 

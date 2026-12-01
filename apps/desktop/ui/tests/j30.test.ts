@@ -7,7 +7,6 @@ import {
   decodeBase64url,
   deriveConversationKey,
   encodeBase64url,
-  exportRecovery,
   generateIdentity,
   importRecovery,
   keyIdOf,
@@ -19,7 +18,7 @@ import {
   sameJwk,
   sealText,
 } from "../src/lib/e2ee.ts";
-import type { Identity, PublicJwk, SealedPayload } from "../src/lib/e2ee.ts";
+import type { Identity, PublicJwk, RecoveryFile, SealedPayload } from "../src/lib/e2ee.ts";
 import {
   DRIFT_TOLERANCE_SECS,
   ServerClock,
@@ -153,12 +152,42 @@ test("the safety code is identical on both sides and changes with any key", asyn
   assert.equal(new Set(SAFETY_EMOJIS).size, 64);
 });
 
-test("the recovery file restores a working identity only with the right passphrase", async () => {
+async function legacyRecovery(identity: Identity, passphrase: string, iterations: number): Promise<RecoveryFile> {
+  const subtle = globalThis.crypto.subtle;
+  const encoder = new TextEncoder();
+  const jwk = await subtle.exportKey("jwk", identity.privateKey);
+  const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const nonce = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const material = await subtle.importKey("raw", encoder.encode(passphrase.normalize("NFKC")), "PBKDF2", false, ["deriveKey"]);
+  const key = await subtle.deriveKey(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt"],
+  );
+  const sealed = await subtle.encrypt(
+    { name: "AES-GCM", iv: nonce, additionalData: encoder.encode(identity.keyId) },
+    key,
+    encoder.encode(JSON.stringify({ ...identity.publicJwk, d: jwk.d })),
+  );
+  return {
+    v: 1,
+    kind: "rcord-e2ee-recovery",
+    kdf: "PBKDF2-SHA256",
+    iterations,
+    key_id: identity.keyId,
+    salt: encodeBase64url(salt),
+    nonce: encodeBase64url(nonce),
+    ciphertext: encodeBase64url(new Uint8Array(sealed)),
+  };
+}
+
+test("an older recovery file still restores a working identity only with the right passphrase", async () => {
   const { alice, bob, bobKey } = await pair();
   assert.notEqual(passphraseIssue("court"), null);
   assert.equal(passphraseIssue("une phrase assez longue"), null);
-  await assert.rejects(exportRecovery(alice, "court", 1000));
-  const file = await exportRecovery(alice, "le chene et le roseau", 1000);
+  const file = await legacyRecovery(alice, "le chene et le roseau", 1000);
   const text = JSON.stringify(file);
   assert.ok(!text.includes(alice.publicJwk.x));
   const read = readRecoveryFile(text);

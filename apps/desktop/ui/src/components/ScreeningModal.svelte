@@ -3,6 +3,7 @@
   import { focusTrap } from "../lib/a11y";
   import type { Id } from "../lib/api";
   import { acceptScreening, loadScreening } from "../lib/channelTools";
+  import { onboardingPanel } from "../lib/panels";
   import type { Screening } from "../lib/channelTools";
   import { app } from "../lib/store";
   import Icon from "./Icon.svelte";
@@ -36,6 +37,7 @@
     const accepted = await acceptScreening(guildId);
     busy = false;
     if (accepted.ok) {
+      onboardingPanel.set({ guildId, mode: "welcome" });
       onclose();
     } else {
       failure = accepted.error;

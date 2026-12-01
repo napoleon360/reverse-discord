@@ -39,6 +39,7 @@
   const loadProfiles = () => import("./settings/ProfilesSettings.svelte");
   const loadConnections = () => import("./settings/ConnectionsSettings.svelte");
   const loadData = () => import("./settings/DataSettings.svelte");
+  const loadEncryption = () => import("./settings/E2eeBackupSettings.svelte");
   const loadAppearance = () => import("./settings/AppearanceSettings.svelte");
   const loadCustomCss = () => import("./settings/CustomCssSettings.svelte");
   const loadAccessibility = () => import("./settings/AccessibilitySettings.svelte");
@@ -429,6 +430,14 @@
     <div class="pane" data-testid="settings-panel-devices">
       <SecuritySettings part="sessions" />
     </div>
+  {:else if shown === "encryption"}
+    {#await loadEncryption()}
+      {@render loading()}
+    {:then loaded}
+      <loaded.default />
+    {:catch}
+      {@render failed()}
+    {/await}
   {:else if shown === "connections"}
     {#await loadConnections()}
       {@render loading()}

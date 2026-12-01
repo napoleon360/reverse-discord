@@ -131,6 +131,8 @@ fn upload(id: u64, uploader: UserId, thumb: Option<&str>) -> StoredAttachment {
         duration_ms: None,
         waveform: None,
         spoiler: false,
+        encrypted: false,
+        animated: false,
     }
 }
 

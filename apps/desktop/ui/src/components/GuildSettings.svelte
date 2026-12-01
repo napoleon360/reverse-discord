@@ -60,6 +60,7 @@
   const loadAutomations = () => import("./guild/GuildAutomations.svelte");
   const loadExport = () => import("./guild/GuildExport.svelte");
   const loadScreening = () => import("./guild/GuildScreening.svelte");
+  const loadOnboarding = () => import("./guild/GuildOnboarding.svelte");
 
   let { onclose, initialSection = "overview" }: Props = $props();
 
@@ -448,6 +449,14 @@
     {/await}
   {:else if shown === "rules" && guild}
     {#await loadScreening()}
+      <p class="ui-hint">Chargement…</p>
+    {:then loaded}
+      <loaded.default guildId={guild.id} />
+    {:catch}
+      <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
+    {/await}
+  {:else if shown === "onboarding" && guild}
+    {#await loadOnboarding()}
       <p class="ui-hint">Chargement…</p>
     {:then loaded}
       <loaded.default guildId={guild.id} />

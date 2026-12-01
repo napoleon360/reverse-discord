@@ -136,6 +136,21 @@ export function transportName(mode: "sfu" | "p2p" | null, transport: "pending" |
   return mode === "sfu" ? "SFU" : "P2P";
 }
 
+export function turnRoute(stats: ReadonlyArray<Stat>): string | null {
+  const transport = stats.find((stat) => stat.type === "transport");
+  const pairId = typeof transport?.selectedCandidatePairId === "string" ? transport.selectedCandidatePairId : null;
+  const pair = stats.find((stat) =>
+    stat.type === "candidate-pair" && (pairId === null ? stat.nominated === true && stat.state === "succeeded" : stat.id === pairId),
+  );
+  const local = pair === undefined ? undefined : stats.find((stat) => stat.type === "local-candidate" && stat.id === pair.localCandidateId);
+  if (local?.candidateType !== "relay") {
+    return null;
+  }
+  return typeof local.relayProtocol === "string" && local.relayProtocol !== ""
+    ? `TURN (${local.relayProtocol.toUpperCase()})`
+    : "TURN";
+}
+
 export function formatKbps(value: number | null): string {
   if (value === null || !Number.isFinite(value)) {
     return "—";

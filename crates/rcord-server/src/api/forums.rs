@@ -482,6 +482,7 @@ pub(super) async fn apply_post_update(
                 granted: access.granted,
                 content: title,
                 mentions: 0,
+                posted: false,
             },
         )
         .await?;

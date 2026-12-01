@@ -20,6 +20,7 @@
   import { discoverSection } from "../lib/discoverSection";
   import { avatarPicture, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
+  import { onboardingPanel } from "../lib/panels";
   import { adoptGuild, failureText, selectGuild } from "../lib/store";
   import Icon from "./Icon.svelte";
 
@@ -143,6 +144,9 @@
           : entry,
       );
       await selectGuild(accepted.guild_id);
+      if (accepted.joined) {
+        onboardingPanel.set({ guildId: accepted.guild_id, mode: "welcome" });
+      }
     } catch (failure) {
       error = failureText(failure);
     } finally {

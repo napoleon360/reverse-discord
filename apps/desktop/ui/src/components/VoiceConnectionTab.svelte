@@ -6,7 +6,7 @@
   import { latencyChart, nearestPoint, pingSummary, voiceNode } from "../lib/voicePopover";
   import type { PingSample } from "../lib/voicePopover";
   import { qualityColor } from "../lib/voiceQuality";
-  import { formatKbps, transportName } from "../lib/voiceStats";
+  import { formatKbps, transportName, turnRoute } from "../lib/voiceStats";
   import type { EncryptionStatus, StatsRates } from "../lib/voiceStats";
   import type { PeerStatus, QualityLevel, VoiceTransport } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
@@ -50,6 +50,7 @@
 
   const transport = $derived($app.voice.transport);
   const relayedCount = $derived($app.voice.relayPeers.length);
+  const turn = $derived(samples.map((sample) => turnRoute(sample.stats)).find((route) => route !== null) ?? null);
   const quality = $derived($app.voice.quality);
   const summary = $derived(pingSummary(history.map((sample) => sample.ms)));
   const chart = $derived(latencyChart(history, now, graphWidth, GRAPH_HEIGHT));
@@ -148,7 +149,7 @@
   <p class="row">
     <span class="key">Acheminement</span>
     <span class="value" data-testid="voice-transport" data-transport={transport}>
-      {ROUTE_LABELS[transport]}{relayedCount > 0 && transport !== "relay"
+      {ROUTE_LABELS[transport]}{turn !== null && transport === "direct" ? ` · via ${turn}` : ""}{relayedCount > 0 && transport !== "relay"
         ? ` · ${relayedCount} participant${relayedCount > 1 ? "s" : ""} entendu${relayedCount > 1 ? "s" : ""} par le serveur`
         : ""}
     </span>

@@ -264,3 +264,10 @@ Ce que les clients du dépôt appliquent : l’interface web (`store.ts`) traite
 - `PRESENCE_UPDATE` est regroupé : un destinataire reçoit une seule trame par changement, quel que soit le nombre de guildes partagées (`guild_id` = première guilde commune, `null` pour un ami seul) ; au-delà de 24 changements en 10 s pour un même compte, seul le dernier état part en fin de fenêtre.
 - `VOICE_STATE_UPDATE` porte `suppress: true` quand le membre n’a pas `SPEAK` dans un salon vocal ou un appel de guilde (pas en scène, où le rôle de scène fait la règle) ; le champ est absent sinon. Le serveur coupe sa voix au relais et au SFU comme une sourdine serveur.
 - `STAGE_STATE_UPDATE` ne part qu’aux membres qui voient le salon de la scène.
+
+## Accueil et anti-raid (J48)
+
+| Événement | Destinataires | Charge utile |
+| --- | --- | --- |
+| `GUILD_ONBOARDING_UPDATE` | guilde | `guild_id`, `enabled`, `updated_at` : l’accueil a changé ; le client relit `GET /guilds/{id}/onboarding` s’il l’affiche (aucune question ni aucun salon dans la trame, qui part à tous les membres) |
+| `GUILD_RAID_UPDATE` | membres qui ont `MANAGE_GUILD` | état du confinement (`guild_id`, `active`, `rule_id`, `started_at`, `until`, `joins`, `pause_invites`, `hold_newcomers`) à son ouverture et à sa levée ; une fin par échéance n’émet rien (le client compare `until` à l’heure) |

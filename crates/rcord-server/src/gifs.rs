@@ -7,6 +7,10 @@ use serde_json::Value;
 pub const PROVIDER_VAR: &str = "RCORD_GIF_PROVIDER";
 pub const API_KEY_VAR: &str = "RCORD_GIF_API_KEY";
 pub const GIPHY: &str = "giphy";
+pub const JSON: &str = "json";
+pub const JSON_URL_VAR: &str = "RCORD_GIF_JSON_URL";
+pub const JSON_MEDIA_HOSTS_VAR: &str = "RCORD_GIF_JSON_MEDIA_HOSTS";
+pub const JSON_MEDIA_HOSTS_MAX: usize = 8;
 pub const GIPHY_SEARCH: &str = "https://api.giphy.com/v1/gifs/search";
 pub const GIPHY_MEDIA_SUFFIX: &str = ".giphy.com";
 pub const SEARCH_MAX_BYTES: usize = 1024 * 1024;
@@ -15,11 +19,22 @@ const MEDIA_CONTEXT: &[u8] = b"rcord.gif.media.v1";
 const SIGNATURE_BYTES: usize = 16;
 const JSON_ACCEPT: &str = "application/json";
 const GIF_ACCEPT: &str = "image/gif";
+const ANIMATION_ACCEPT: &str = "image/gif, image/webp";
+const GIF_TYPE: &str = "image/gif";
+const WEBP_TYPE: &str = "image/webp";
 const URL_MAX_BYTES: usize = 512;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct JsonSource {
+    endpoint: Url,
+    label: String,
+    media_hosts: Vec<String>,
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct GifProvider {
     giphy_key: Option<String>,
+    json: Option<JsonSource>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,21 +56,87 @@ impl GifProvider {
         let key = api_key.into();
         Self {
             giphy_key: (!key.trim().is_empty()).then(|| key.trim().to_string()),
+            json: None,
         }
     }
 
-    pub fn from_env() -> Self {
-        let provider = std::env::var(PROVIDER_VAR).unwrap_or_default();
-        let key = std::env::var(API_KEY_VAR).unwrap_or_default();
-        if provider.trim().eq_ignore_ascii_case(GIPHY) {
-            Self::giphy(key)
+    pub fn json(endpoint: &str, media_hosts: &str) -> anyhow::Result<Self> {
+        let endpoint = Url::parse(endpoint.trim())
+            .map_err(|_| anyhow::anyhow!("{JSON_URL_VAR} must be an https:// address"))?;
+        let host = endpoint
+            .host_str()
+            .filter(|_| endpoint.scheme() == "https")
+            .filter(|_| endpoint.username().is_empty() && endpoint.password().is_none())
+            .filter(|_| endpoint.fragment().is_none())
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "{JSON_URL_VAR} must be an https:// address without credentials or fragment"
+                )
+            })?
+            .to_ascii_lowercase();
+        let mut hosts = vec![host.clone()];
+        for entry in media_hosts
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+        {
+            let entry = entry.to_ascii_lowercase();
+            let valid = entry.len() <= 253
+                && entry.contains('.')
+                && entry
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'));
+            if !valid {
+                anyhow::bail!("{JSON_MEDIA_HOSTS_VAR} lists host names such as media.example.org");
+            }
+            if !hosts.contains(&entry) {
+                hosts.push(entry);
+            }
+        }
+        if hosts.len() > JSON_MEDIA_HOSTS_MAX {
+            anyhow::bail!("{JSON_MEDIA_HOSTS_VAR} lists at most {JSON_MEDIA_HOSTS_MAX} hosts");
+        }
+        Ok(Self {
+            giphy_key: None,
+            json: Some(JsonSource {
+                endpoint,
+                label: host,
+                media_hosts: hosts,
+            }),
+        })
+    }
+
+    pub fn from_env() -> anyhow::Result<Self> {
+        let read = |name: &str| std::env::var(name).unwrap_or_default();
+        let provider = read(PROVIDER_VAR);
+        let provider = provider.trim();
+        if provider.eq_ignore_ascii_case(GIPHY) {
+            Ok(Self::giphy(read(API_KEY_VAR)))
+        } else if provider.eq_ignore_ascii_case(JSON) {
+            Self::json(&read(JSON_URL_VAR), &read(JSON_MEDIA_HOSTS_VAR))
+        } else if provider.is_empty() {
+            Ok(Self::disabled())
         } else {
-            Self::disabled()
+            anyhow::bail!("{PROVIDER_VAR} accepts giphy or json")
         }
     }
 
-    pub fn name(&self) -> Option<&'static str> {
-        self.giphy_key.as_ref().map(|_| GIPHY)
+    pub fn name(&self) -> Option<&str> {
+        match (&self.giphy_key, &self.json) {
+            (Some(_), _) => Some(GIPHY),
+            (None, Some(source)) => Some(source.label.as_str()),
+            (None, None) => None,
+        }
+    }
+
+    pub fn accepts(&self, url: &str) -> bool {
+        match (&self.giphy_key, &self.json) {
+            (Some(_), _) => is_provider_media(url),
+            (None, Some(source)) => {
+                media_host(url).is_some_and(|host| source.media_hosts.contains(&host))
+            }
+            (None, None) => false,
+        }
     }
 
     pub async fn search(
@@ -64,6 +145,18 @@ impl GifProvider {
         query: &str,
         limit: usize,
     ) -> Result<Vec<ProviderGif>, Refusal> {
+        if let Some(source) = &self.json {
+            let mut url = source.endpoint.clone();
+            url.query_pairs_mut()
+                .append_pair("q", query)
+                .append_pair("limit", &limit.to_string());
+            let body = outbound.fetch(&url, JSON_ACCEPT, SEARCH_MAX_BYTES).await?;
+            let parsed: Value = serde_json::from_slice(&body).map_err(|_| Refusal::Transport)?;
+            return Ok(parse_json_source(&parsed, |media| self.accepts(media))
+                .into_iter()
+                .take(limit)
+                .collect());
+        }
         let Some(key) = &self.giphy_key else {
             return Ok(Vec::new());
         };
@@ -78,16 +171,25 @@ impl GifProvider {
         Ok(parse_giphy(&parsed).into_iter().take(limit).collect())
     }
 
-    pub async fn media(&self, outbound: &Outbound, url: &str) -> Result<Vec<u8>, Refusal> {
-        if self.giphy_key.is_none() || !is_provider_media(url) {
+    pub async fn media(
+        &self,
+        outbound: &Outbound,
+        url: &str,
+    ) -> Result<(Vec<u8>, &'static str), Refusal> {
+        if !self.accepts(url) {
             return Err(Refusal::Forbidden);
         }
         let parsed = Url::parse(url).map_err(|_| Refusal::Host)?;
-        let bytes = outbound.fetch(&parsed, GIF_ACCEPT, MEDIA_MAX_BYTES).await?;
-        if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-            Ok(bytes)
+        let accept = if self.json.is_some() {
+            ANIMATION_ACCEPT
         } else {
-            Err(Refusal::Transport)
+            GIF_ACCEPT
+        };
+        let bytes = outbound.fetch(&parsed, accept, MEDIA_MAX_BYTES).await?;
+        match animation_type(&bytes) {
+            Some(GIF_TYPE) => Ok((bytes, GIF_TYPE)),
+            Some(kind) if self.json.is_some() => Ok((bytes, kind)),
+            _ => Err(Refusal::Transport),
         }
     }
 }
@@ -144,6 +246,66 @@ pub fn parse_giphy(body: &Value) -> Vec<ProviderGif> {
         .collect()
 }
 
+pub fn animation_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some(GIF_TYPE)
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some(WEBP_TYPE)
+    } else {
+        None
+    }
+}
+
+fn media_host(url: &str) -> Option<String> {
+    if url.len() > URL_MAX_BYTES {
+        return None;
+    }
+    let parsed = Url::parse(url).ok()?;
+    (parsed.scheme() == "https"
+        && parsed.port().is_none()
+        && parsed.username().is_empty()
+        && parsed.password().is_none())
+    .then(|| parsed.host_str().map(str::to_ascii_lowercase))
+    .flatten()
+}
+
+fn safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+pub fn parse_json_source(body: &Value, accepts: impl Fn(&str) -> bool) -> Vec<ProviderGif> {
+    let Some(results) = body.get("results").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    results
+        .iter()
+        .filter_map(|entry| {
+            let id = entry.get("id")?.as_str()?;
+            let url = entry.get("url")?.as_str()?;
+            if !safe_id(id) || !accepts(url) {
+                return None;
+            }
+            let preview = entry
+                .get("preview_url")
+                .and_then(Value::as_str)
+                .filter(|preview| accepts(preview))
+                .unwrap_or(url);
+            Some(ProviderGif {
+                id: id.to_string(),
+                title: clean_gif_title(entry.get("title").and_then(Value::as_str).unwrap_or("")),
+                url: url.to_string(),
+                preview: preview.to_string(),
+                width: dimension(entry.get("width"))?,
+                height: dimension(entry.get("height"))?,
+            })
+        })
+        .collect()
+}
+
 pub fn is_provider_media(url: &str) -> bool {
     if url.len() > URL_MAX_BYTES {
         return false;
@@ -177,14 +339,14 @@ pub fn media_path(secret: &str, url: &str) -> String {
     format!("/api/v1/gifs/media/{}", media_token(secret, url))
 }
 
-pub fn media_url(secret: &str, token: &str) -> Option<String> {
+pub fn media_url(secret: &str, token: &str, accepts: impl Fn(&str) -> bool) -> Option<String> {
     if secret.is_empty() || token.len() > URL_MAX_BYTES * 2 + 40 {
         return None;
     }
     let (encoded, signature) = token.split_once('.')?;
     let url = String::from_utf8(hex::decode(encoded).ok()?).ok()?;
     let presented = hex::decode(signature).ok()?;
-    (constant_time_eq(&presented, &mac(secret, &url)) && is_provider_media(&url)).then_some(url)
+    (constant_time_eq(&presented, &mac(secret, &url)) && accepts(&url)).then_some(url)
 }
 
 pub fn media_digest(url: &str) -> String {
@@ -235,11 +397,14 @@ mod tests {
     fn media_tokens_are_signed_and_bound_to_provider_hosts() {
         let url = "https://media2.giphy.com/media/abc123/giphy.gif";
         let token = media_token("secret", url);
-        assert_eq!(media_url("secret", &token).as_deref(), Some(url));
-        assert_eq!(media_url("other", &token), None);
-        assert_eq!(media_url("", &token), None);
+        assert_eq!(
+            media_url("secret", &token, is_provider_media).as_deref(),
+            Some(url)
+        );
+        assert_eq!(media_url("other", &token, is_provider_media), None);
+        assert_eq!(media_url("", &token, is_provider_media), None);
         let forged = media_token("secret", "https://evil.example/x.gif");
-        assert_eq!(media_url("secret", &forged), None);
+        assert_eq!(media_url("secret", &forged, is_provider_media), None);
         assert!(media_path("secret", url).starts_with("/api/v1/gifs/media/"));
         assert!(!is_provider_media("http://media.giphy.com/x.gif"));
         assert!(!is_provider_media("https://giphy.com.evil.example/x.gif"));
@@ -256,5 +421,53 @@ mod tests {
         assert_eq!(GifProvider::disabled().name(), None);
         assert_eq!(GifProvider::giphy("  ").name(), None);
         assert_eq!(GifProvider::giphy("key").name(), Some(GIPHY));
+    }
+
+    #[test]
+    fn a_self_hosted_json_source_is_https_only_and_bound_to_its_media_hosts() {
+        let source = GifProvider::json(
+            "https://gifs.example.org/api/search?lang=fr",
+            "cdn.example.org",
+        )
+        .expect("json source");
+        assert_eq!(source.name(), Some("gifs.example.org"));
+        assert!(source.accepts("https://cdn.example.org/a.gif"));
+        assert!(source.accepts("https://GIFS.example.org/b.webp"));
+        assert!(!source.accepts("https://media.giphy.com/c.gif"));
+        assert!(!source.accepts("http://cdn.example.org/a.gif"));
+        assert!(!source.accepts("https://cdn.example.org:8443/a.gif"));
+        assert!(!source.accepts("https://user@cdn.example.org/a.gif"));
+        for refused in [
+            "http://gifs.example.org/search",
+            "https://user:pass@gifs.example.org/search",
+            "https://gifs.example.org/search#x",
+            "pas une adresse",
+        ] {
+            assert!(GifProvider::json(refused, "").is_err(), "{refused}");
+        }
+        assert!(GifProvider::json("https://gifs.example.org/", "bad host").is_err());
+        let body = json!({
+            "results": [
+                { "id": "chat-1", "title": " Chat  ", "url": "https://cdn.example.org/chat.gif", "preview_url": "https://cdn.example.org/chat-s.gif", "width": 320, "height": "240" },
+                { "id": "ailleurs", "url": "https://evil.example/x.gif", "width": 1, "height": 1 },
+                { "id": "apercu", "url": "https://cdn.example.org/y.gif", "preview_url": "https://evil.example/y.gif", "width": 10, "height": 10 },
+                { "id": "../x", "url": "https://cdn.example.org/z.gif", "width": 1, "height": 1 },
+                { "id": "sans-taille", "url": "https://cdn.example.org/w.gif" }
+            ]
+        });
+        let parsed = parse_json_source(&body, |url| source.accepts(url));
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].title, "Chat");
+        assert_eq!((parsed[0].width, parsed[0].height), (320, 240));
+        assert_eq!(parsed[1].preview, "https://cdn.example.org/y.gif");
+        let token = media_token("secret", "https://cdn.example.org/chat.gif");
+        assert!(media_url("secret", &token, |url| source.accepts(url)).is_some());
+        assert!(media_url("secret", &token, is_provider_media).is_none());
+        assert_eq!(animation_type(b"GIF89a...."), Some("image/gif"));
+        assert_eq!(
+            animation_type(b"RIFF\x10\0\0\0WEBPVP8L"),
+            Some("image/webp")
+        );
+        assert_eq!(animation_type(b"<html>"), None);
     }
 }

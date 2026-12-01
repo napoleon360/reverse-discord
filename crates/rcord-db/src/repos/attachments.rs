@@ -3,7 +3,7 @@ use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, UserId};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::HashMap;
 
-const COLUMNS: &str = "id, message_id, dm_message_id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path, duration_ms, waveform, spoiler";
+const COLUMNS: &str = "id, message_id, dm_message_id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path, duration_ms, waveform, spoiler, encrypted, animated";
 
 type AttachmentRow = (
     i64,
@@ -19,6 +19,8 @@ type AttachmentRow = (
     Option<String>,
     Option<i64>,
     Option<String>,
+    i32,
+    i32,
     i32,
 );
 type ScopeRow = (
@@ -46,6 +48,8 @@ pub struct StoredAttachment {
     pub duration_ms: Option<u32>,
     pub waveform: Option<String>,
     pub spoiler: bool,
+    pub encrypted: bool,
+    pub animated: bool,
 }
 
 impl StoredAttachment {
@@ -91,6 +95,8 @@ fn map_attachment(row: AttachmentRow) -> StoredAttachment {
         duration_ms,
         waveform,
         spoiler,
+        encrypted,
+        animated,
     ) = row;
     StoredAttachment {
         id: AttachmentId::from_u64(id as u64),
@@ -107,6 +113,8 @@ fn map_attachment(row: AttachmentRow) -> StoredAttachment {
         duration_ms: dimension(duration_ms),
         waveform,
         spoiler: spoiler != 0,
+        encrypted: encrypted != 0,
+        animated: animated != 0,
     }
 }
 
@@ -130,8 +138,8 @@ fn resolve_scope(row: ScopeRow) -> AttachmentScope {
 pub async fn insert_pending(pool: &SqlitePool, attachment: &StoredAttachment) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO attachments
-             (id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path, duration_ms, waveform, spoiler)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path, duration_ms, waveform, spoiler, encrypted, animated)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(attachment.id.as_u64() as i64)
     .bind(attachment.uploader_id.map(|id| id.as_u64() as i64))
@@ -145,6 +153,8 @@ pub async fn insert_pending(pool: &SqlitePool, attachment: &StoredAttachment) ->
     .bind(attachment.duration_ms.map(i64::from))
     .bind(&attachment.waveform)
     .bind(i32::from(attachment.spoiler))
+    .bind(i32::from(attachment.encrypted))
+    .bind(i32::from(attachment.animated))
     .execute(pool)
     .await?;
     Ok(())
@@ -158,8 +168,8 @@ pub async fn insert_pending_within(
     let uploader = attachment.uploader_id.map(|id| id.as_u64() as i64);
     let inserted = sqlx::query(
         "INSERT INTO attachments
-             (id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path, duration_ms, waveform, spoiler)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+             (id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path, duration_ms, waveform, spoiler, encrypted, animated)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          WHERE (SELECT COUNT(*) FROM attachments
                 WHERE uploader_id = ? AND message_id IS NULL AND dm_message_id IS NULL) < ?",
     )
@@ -175,6 +185,8 @@ pub async fn insert_pending_within(
     .bind(attachment.duration_ms.map(i64::from))
     .bind(&attachment.waveform)
     .bind(i32::from(attachment.spoiler))
+    .bind(i32::from(attachment.encrypted))
+    .bind(i32::from(attachment.animated))
     .bind(uploader)
     .bind(max_pending)
     .execute(pool)
@@ -191,6 +203,7 @@ pub async fn set_pending_spoiler(
     let row = sqlx::query_as::<_, AttachmentRow>(&format!(
         "UPDATE attachments SET spoiler = ?
          WHERE id = ? AND uploader_id = ? AND message_id IS NULL AND dm_message_id IS NULL
+           AND encrypted = 0
          RETURNING {COLUMNS}"
     ))
     .bind(i32::from(spoiler))
@@ -271,6 +284,7 @@ async fn link(
     ids: &[AttachmentId],
     uploader_id: UserId,
     message_id: MessageId,
+    encrypted: bool,
 ) -> sqlx::Result<bool> {
     if ids.is_empty() {
         return Ok(true);
@@ -280,11 +294,13 @@ async fn link(
          WHERE id IN (SELECT value FROM json_each(?))
            AND uploader_id = ?
            AND message_id IS NULL
-           AND dm_message_id IS NULL"
+           AND dm_message_id IS NULL
+           AND encrypted = ?"
     ))
     .bind(message_id.as_u64() as i64)
     .bind(id_list(ids))
     .bind(uploader_id.as_u64() as i64)
+    .bind(i32::from(encrypted))
     .execute(&mut **tx)
     .await?
     .rows_affected();
@@ -297,7 +313,7 @@ pub(crate) async fn link_to_message(
     uploader_id: UserId,
     message_id: MessageId,
 ) -> sqlx::Result<bool> {
-    link(tx, "message_id", ids, uploader_id, message_id).await
+    link(tx, "message_id", ids, uploader_id, message_id, false).await
 }
 
 pub(crate) async fn link_to_dm_message(
@@ -305,8 +321,9 @@ pub(crate) async fn link_to_dm_message(
     ids: &[AttachmentId],
     uploader_id: UserId,
     message_id: MessageId,
+    encrypted: bool,
 ) -> sqlx::Result<bool> {
-    link(tx, "dm_message_id", ids, uploader_id, message_id).await
+    link(tx, "dm_message_id", ids, uploader_id, message_id, encrypted).await
 }
 
 pub(crate) async fn detach_from_message(
@@ -427,8 +444,11 @@ mod tests {
             Some(1_500),
             None,
             1,
+            0,
+            1,
         ));
         assert!(attachment.spoiler);
+        assert!(!attachment.encrypted && attachment.animated);
         assert_eq!(attachment.owner_message(), Some(MessageId::from_u64(5)));
         assert_eq!(attachment.width, Some(640));
         assert_eq!(attachment.height, None);

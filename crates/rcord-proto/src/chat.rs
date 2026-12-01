@@ -25,6 +25,15 @@ pub const GIF_FAVORITES_MAX: i64 = 100;
 pub const GIF_QUERY_MAX_CHARS: usize = 64;
 pub const GIF_RESULTS_MAX: usize = 24;
 pub const GIF_TITLE_MAX_CHARS: usize = 100;
+pub const GIF_LIBRARY_TAGS_MAX: usize = 8;
+pub const GIF_TAG_MAX_CHARS: usize = 24;
+pub const GIF_LIBRARY_MAX_BYTES: usize = 8 * 1024 * 1024;
+pub const GIF_LIBRARY_PER_USER: i64 = 100;
+pub const GIF_LIBRARY_TAGS_SHOWN: usize = 20;
+pub const GIF_RECENT_MAX: usize = 24;
+pub const GIF_LIBRARY_CLOSED_CODE: i32 = 40104;
+pub const GIF_LIBRARY_CLOSED: &str =
+    "the instance GIF library does not accept imports from this account";
 pub const FREQUENT_REACTIONS: usize = 3;
 pub const DEFAULT_QUICK_REACTIONS: [&str; 3] = ["👍", "❤️", "😂"];
 pub const FORWARD_TARGETS_MAX: usize = 500;
@@ -351,6 +360,35 @@ pub fn readable_snapshot(
 pub enum GifSource {
     Instance,
     Provider,
+    Library,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GifLibraryMode {
+    #[default]
+    Members,
+    Admins,
+    Off,
+}
+
+impl GifLibraryMode {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "" | "members" => Some(Self::Members),
+            "admins" => Some(Self::Admins),
+            "off" => Some(Self::Off),
+            _ => None,
+        }
+    }
+
+    pub const fn admits(self, instance_admin: bool) -> bool {
+        match self {
+            Self::Members => true,
+            Self::Admins => instance_admin,
+            Self::Off => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -366,6 +404,12 @@ pub struct GifResult {
     pub attachment_id: Option<AttachmentId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_id: Option<Snowflake>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub removable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -388,8 +432,30 @@ pub struct GifFavorite {
     pub attachment_id: Option<AttachmentId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_id: Option<Snowflake>,
     pub added_at: i64,
     pub available: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GifTag {
+    pub tag: String,
+    pub count: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GifLibrary {
+    pub mode: GifLibraryMode,
+    pub can_import: bool,
+    pub results: Vec<GifResult>,
+    #[serde(default)]
+    pub tags: Vec<GifTag>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GifRecent {
+    pub results: Vec<GifResult>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -404,6 +470,8 @@ pub struct AddGifFavorite {
     pub width: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_id: Option<Snowflake>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -419,8 +487,26 @@ pub fn gif_favorite_key(attachment_id: Option<AttachmentId>, media_digest: Optio
     }
 }
 
+pub fn library_favorite_key(library_id: Snowflake) -> String {
+    format!("l{library_id}")
+}
+
+pub fn library_media_ref(library_id: Snowflake) -> String {
+    format!("library:{library_id}")
+}
+
+pub fn library_id_of(media_ref: &str) -> Option<Snowflake> {
+    media_ref
+        .strip_prefix("library:")
+        .and_then(Snowflake::parse_decimal)
+}
+
 pub fn is_gif_favorite_key(key: &str) -> bool {
-    let Some(rest) = key.strip_prefix('a').or_else(|| key.strip_prefix('m')) else {
+    let Some(rest) = key
+        .strip_prefix('a')
+        .or_else(|| key.strip_prefix('m'))
+        .or_else(|| key.strip_prefix('l'))
+    else {
         return false;
     };
     (1..=64).contains(&rest.len()) && rest.bytes().all(|byte| byte.is_ascii_alphanumeric())
@@ -430,6 +516,36 @@ pub fn clean_gif_query(raw: &str) -> Option<String> {
     let query = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let count = query.chars().count();
     (count <= GIF_QUERY_MAX_CHARS && !query.chars().any(char::is_control)).then_some(query)
+}
+
+pub fn clean_gif_tags(raw: &[String]) -> Result<Vec<String>, String> {
+    let mut tags: Vec<String> = Vec::new();
+    for entry in raw {
+        let tag: String = entry.trim().trim_start_matches('#').to_lowercase();
+        if tag.is_empty() {
+            continue;
+        }
+        let valid = tag.chars().count() <= GIF_TAG_MAX_CHARS
+            && tag
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'));
+        if !valid {
+            return Err(format!(
+                "a tag holds 1 to {GIF_TAG_MAX_CHARS} letters, digits, - or _"
+            ));
+        }
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
+    if tags.len() > GIF_LIBRARY_TAGS_MAX {
+        return Err(format!("a GIF carries at most {GIF_LIBRARY_TAGS_MAX} tags"));
+    }
+    Ok(tags)
+}
+
+pub fn gif_search_key(raw: &str) -> String {
+    clean_gif_title(raw).to_lowercase()
 }
 
 pub fn clean_gif_title(raw: &str) -> String {

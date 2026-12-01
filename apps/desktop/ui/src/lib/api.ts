@@ -86,6 +86,8 @@ export type Attachment = {
   duration_ms?: number | null;
   waveform?: string | null;
   spoiler?: boolean;
+  encrypted?: boolean;
+  animated?: boolean;
 };
 
 export type CustomEmoji = {
@@ -308,7 +310,7 @@ export type ChannelKind = "text" | "voice" | "category" | "forum" | "stage";
 
 export type GuildFolder = { id: number | null; name?: string; color?: number; guild_ids: Id[] };
 
-export type AutomodTrigger = "keyword" | "link" | "invite" | "mention_spam";
+export type AutomodTrigger = "keyword" | "link" | "invite" | "mention_spam" | "spam" | "raid";
 
 export type AutomodAlert = {
   rule_id: Id;
@@ -439,7 +441,10 @@ export type InvitePreview = {
   expires_at: number | null;
   max_uses: number | null;
   uses: number;
+  paused?: boolean;
 };
+
+export type TurnServer = { urls: string[]; username: string; credential: string; expires_at: number };
 
 export type VoiceServer = {
   guild_id: Id | null;
@@ -451,6 +456,7 @@ export type VoiceServer = {
   ssrc: number;
   participants: Id[];
   ice_servers: string[];
+  turn: TurnServer | null;
 };
 
 export type VideoSource = "screen" | "camera";
@@ -1329,10 +1335,14 @@ export function uploadFile(
   onProgress: (fraction: number) => void,
   voice: VoiceNote | null = null,
   spoiler = false,
+  encrypted = false,
 ): UploadHandle {
   const form = new FormData();
   if (spoiler) {
     form.append("spoiler", "true");
+  }
+  if (encrypted) {
+    form.append("encrypted", "true");
   }
   if ("channelId" in target) {
     form.append("channel_id", idSegment(target.channelId));
@@ -1433,6 +1443,19 @@ export function deleteOverwrite(channelId: Id, targetId: Id): Promise<void> {
   return request<void>("DELETE", path);
 }
 
+function readTurn(value: unknown): TurnServer | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const raw = value as Record<string, unknown>;
+  const urls = Array.isArray(raw.urls)
+    ? raw.urls.filter((url): url is string => typeof url === "string" && /^turns?:/.test(url))
+    : [];
+  return urls.length > 0 && typeof raw.username === "string" && typeof raw.credential === "string"
+    ? { urls, username: raw.username, credential: raw.credential, expires_at: Number(raw.expires_at) || 0 }
+    : null;
+}
+
 export async function joinVoice(guildId: Id | null, channelId: Id): Promise<VoiceServer> {
   const target =
     guildId === null
@@ -1450,6 +1473,7 @@ export async function joinVoice(guildId: Id | null, channelId: Id): Promise<Voic
     token: server.token ?? null,
     participants: participants.filter(isId),
     ice_servers: iceServers.filter((url): url is string => typeof url === "string"),
+    turn: readTurn(server.turn),
   };
 }
 

@@ -164,6 +164,7 @@ pub async fn join(
     }
     let joined = !guilds::is_member(&state.db.pool, guild_id, user.id).await?;
     if joined {
+        super::raid::require_open(&state, guild_id).await?;
         guilds::add_member(&state.db.pool, guild_id, user.id).await?;
     }
     let guild = guilds::get(&state.db.pool, guild_id)
@@ -176,6 +177,7 @@ pub async fn join(
         announce_arrival(&state, guild.id, member);
         super::moderation::announce_kept_sanctions(&state, guild.id, user.id).await;
         super::automation_engine::member_joined(&state, guild.id, user.id);
+        super::raid::after_join(&state, guild.id, user.id).await;
     }
     Ok(Json(InviteAcceptance {
         code: String::new(),

@@ -805,6 +805,8 @@ pub async fn delete_account(
         "DELETE FROM push_subscriptions WHERE user_id = ?1",
         "DELETE FROM stage_speakers WHERE user_id = ?1",
         "DELETE FROM user_gif_favorites WHERE user_id = ?1",
+        "DELETE FROM instance_gifs WHERE uploader_id = ?1",
+        "DELETE FROM guild_onboarding_answers WHERE user_id = ?1",
         "DELETE FROM user_guild_channel_prefs WHERE user_id = ?1",
         "DELETE FROM user_keybinds WHERE user_id = ?1",
         "DELETE FROM application_discovery

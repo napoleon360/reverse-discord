@@ -23,9 +23,12 @@ export type GifResult = {
   preview_url: string;
   width: number;
   height: number;
-  source: "instance" | "provider";
+  source: "instance" | "provider" | "library";
   attachment_id?: Id;
   media?: string;
+  library_id?: Id;
+  tags?: string[];
+  removable?: boolean;
 };
 
 export type GifSearch = { provider: string | null; results: GifResult[] };
@@ -36,9 +39,10 @@ export type GifFavorite = {
   url: string | null;
   width: number;
   height: number;
-  source: "instance" | "provider";
+  source: "instance" | "provider" | "library";
   attachment_id?: Id;
   media?: string;
+  library_id?: Id;
   added_at: number;
   available: boolean;
 };
@@ -295,9 +299,17 @@ export async function loadFavorites(): Promise<GifFavorite[]> {
   return favoritesLoading;
 }
 
-export function favoriteKey(attachmentId: Id | null, media: string | null, favorites: readonly GifFavorite[]): string | null {
+export function favoriteKey(
+  attachmentId: Id | null,
+  media: string | null,
+  favorites: readonly GifFavorite[],
+  libraryId: Id | null = null,
+): string | null {
   const found = favorites.find(
-    (entry) => (attachmentId !== null && entry.attachment_id === attachmentId) || (media !== null && entry.media === media),
+    (entry) =>
+      (attachmentId !== null && entry.attachment_id === attachmentId) ||
+      (media !== null && entry.media === media) ||
+      (libraryId !== null && entry.library_id === libraryId),
   );
   return found?.key ?? null;
 }
@@ -305,12 +317,13 @@ export function favoriteKey(attachmentId: Id | null, media: string | null, favor
 export async function toggleFavorite(gif: {
   attachment_id?: Id;
   media?: string;
+  library_id?: Id;
   title: string;
   width: number;
   height: number;
 }): Promise<string | null> {
   const favorites = await loadFavorites().catch(() => [] as GifFavorite[]);
-  const key = favoriteKey(gif.attachment_id ?? null, gif.media ?? null, favorites);
+  const key = favoriteKey(gif.attachment_id ?? null, gif.media ?? null, favorites, gif.library_id ?? null);
   try {
     const listed =
       key === null
@@ -319,7 +332,9 @@ export async function toggleFavorite(gif: {
             "/users/@me/gif-favorites",
             gif.attachment_id !== undefined
               ? { attachment_id: gif.attachment_id, title: gif.title }
-              : { media: gif.media, title: gif.title, width: gif.width, height: gif.height },
+              : gif.library_id !== undefined
+                ? { library_id: gif.library_id, title: gif.title }
+                : { media: gif.media, title: gif.title, width: gif.width, height: gif.height },
           )
         : await api.request<GifFavorite[]>("DELETE", `/users/@me/gif-favorites/${encodeURIComponent(key)}`);
     gifFavorites.set(Array.isArray(listed) ? listed : []);
@@ -343,8 +358,9 @@ export async function gifFile(url: string, title: string): Promise<File | null> 
       return null;
     }
     const blob = await response.blob();
-    const name = `${(title.trim() || "gif").replace(/[\\/:*?"<>|]+/g, "-").slice(0, 60)}.gif`;
-    return new File([blob], name, { type: "image/gif" });
+    const webp = blob.type === "image/webp";
+    const name = `${(title.trim() || "gif").replace(/[\\/:*?"<>|]+/g, "-").slice(0, 60)}.${webp ? "webp" : "gif"}`;
+    return new File([blob], name, { type: webp ? "image/webp" : "image/gif" });
   } catch {
     return null;
   }
@@ -360,4 +376,45 @@ export function applyChatEvent(event: string, payload: Record<string, unknown>):
       known === null || guildId === null ? known : [...known.filter((sticker) => sticker.guild_id !== guildId), ...fresh],
     );
   }
+}
+
+export type GifLibrary = {
+  mode: "members" | "admins" | "off";
+  can_import: boolean;
+  results: GifResult[];
+  tags: { tag: string; count: number }[];
+};
+
+export async function loadLibrary(query: string, tag: string | null): Promise<GifLibrary> {
+  const params = new URLSearchParams();
+  if (query.trim() !== "") {
+    params.set("q", query.trim());
+  }
+  if (tag !== null) {
+    params.set("tag", tag);
+  }
+  const suffix = params.toString();
+  return api.request<GifLibrary>("GET", `/gifs/library${suffix === "" ? "" : `?${suffix}`}`);
+}
+
+export async function loadRecentGifs(): Promise<GifResult[]> {
+  const listed = await api.request<{ results: GifResult[] }>("GET", "/gifs/recent");
+  return Array.isArray(listed.results) ? listed.results : [];
+}
+
+export async function importLibraryGif(file: File, title: string, tags: string[]): Promise<GifResult> {
+  return api.postForm<GifResult>("/gifs/library", { title, tags: tags.join(",") }, file);
+}
+
+export async function removeLibraryGif(libraryId: Id): Promise<string | null> {
+  try {
+    await api.request<void>("DELETE", `/gifs/library/${api.idSegment(libraryId)}`);
+    return null;
+  } catch (error) {
+    return failure(error, "Ce GIF n'a pas pu être retiré de la bibliothèque.");
+  }
+}
+
+export function countLibraryUse(libraryId: Id): void {
+  void api.request<void>("POST", `/gifs/library/${api.idSegment(libraryId)}/use`, {}).catch(() => undefined);
 }

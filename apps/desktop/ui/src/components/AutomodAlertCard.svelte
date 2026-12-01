@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { AutomodAlert } from "../lib/api";
-  import { TRIGGER_LABELS } from "../lib/automodRules";
+  import { TRIGGER_LABELS, matchedLabel } from "../lib/automodRules";
   import { app } from "../lib/store";
   import Icon from "./Icon.svelte";
 
@@ -30,7 +30,7 @@
     <blockquote>{content}</blockquote>
   {/if}
   <p class="meta">
-    Règle « {alert.rule_name} » · {TRIGGER_LABELS[alert.trigger_type]}{alert.matched ? ` · « ${alert.matched} »` : ""}{timeout === null ? "" : ` · exclusion de ${timeout}`}
+    Règle « {alert.rule_name} » · {TRIGGER_LABELS[alert.trigger_type]}{matchedLabel(alert.trigger_type, alert.matched) === null ? "" : ` · ${matchedLabel(alert.trigger_type, alert.matched)}`}{timeout === null ? "" : ` · exclusion de ${timeout}`}
   </p>
 </article>
 
