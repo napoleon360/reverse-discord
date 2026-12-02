@@ -512,6 +512,7 @@ export type AppState = {
   account: Account | null;
   mfaChallenge: string | null;
   instance: InstanceInfo | null;
+  instanceReachable: boolean;
   relationships: Relationship[];
   dms: DmChannel[];
   activeDmId: Id | null;
@@ -1002,6 +1003,7 @@ function initialState(): AppState {
     account: null,
     mfaChallenge: null,
     instance: null,
+    instanceReachable: true,
     relationships: [],
     dms: [],
     ...emptyDmConversation(null),
@@ -6051,13 +6053,15 @@ export async function loadInstance(serverUrl: string): Promise<void> {
   instanceEpoch += 1;
   const epoch = instanceEpoch;
   let info: InstanceInfo | null = null;
+  let reachable = true;
   try {
     info = await api.fetchInstance(serverUrl);
-  } catch {
+  } catch (failure) {
     info = null;
+    reachable = !(failure instanceof TypeError);
   }
   if (epoch === instanceEpoch) {
-    app.update((state) => ({ ...state, instance: info }));
+    app.update((state) => ({ ...state, instance: info, instanceReachable: reachable }));
   }
 }
 

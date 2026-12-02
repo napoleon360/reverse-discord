@@ -153,10 +153,10 @@ async fn migration_0042_gives_each_running_absence_a_token_and_an_empty_recap() 
     let directory = scratch("migration");
     let db = migrated_from_0041(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 46);
+    assert_eq!(crate::pool::latest_migration(), 47);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        46
+        47
     );
     let restored = echo::afk_of(pool, ALICE).await.expect("afk").expect("kept");
     assert_eq!(restored.absence_id, 1700);

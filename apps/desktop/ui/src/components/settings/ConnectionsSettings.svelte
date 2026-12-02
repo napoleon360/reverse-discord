@@ -10,11 +10,13 @@
     hasMetadata,
     metadataLine,
     providerInfo,
+    quietLine,
     readConnections,
     readConnectionsUpdate,
     readProviders,
     readUserConnection,
     replaceConnection,
+    riotIdParts,
     unavailableHint,
   } from "../../lib/connections";
   import type {
@@ -315,6 +317,7 @@
         {#each connections as connection (connection.id)}
           {@const info = providerInfo(connection.provider)}
           {@const line = metadataLine(connection.provider, connection.metadata)}
+          {@const riot = connection.provider === "riot" ? riotIdParts(connection.name) : null}
           <li class="card" data-testid="connection-card" data-provider={connection.provider}>
             <div class="head">
               <ConnectionMark provider={connection.provider} size={20} />
@@ -324,6 +327,8 @@
                     <a href={connection.profile_url} target="_blank" rel="noopener noreferrer" data-testid="connection-name">
                       {connection.name}
                     </a>
+                  {:else if riot}
+                    <span data-testid="connection-name">{riot.game}<span class="tag">#{riot.tag}</span></span>
                   {:else}
                     <span data-testid="connection-name">{connection.name}</span>
                   {/if}
@@ -346,7 +351,7 @@
               </button>
             </div>
             <div class="strip">
-              <span class="meta" data-testid="connection-meta">{line ?? "Aucun détail public pour ce compte."}</span>
+              <span class="meta" data-testid="connection-meta">{line ?? quietLine(connection.provider)}</span>
               {#if connection.refreshable}
                 <button
                   type="button"
@@ -625,6 +630,11 @@
   .name a:hover,
   .name a:focus-visible {
     text-decoration: underline;
+  }
+  .tag {
+    margin-left: 1px;
+    color: var(--rcord-text-muted);
+    font-weight: 600;
   }
   .verified {
     display: inline-flex;

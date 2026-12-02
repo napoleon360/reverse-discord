@@ -1,9 +1,10 @@
-use super::{pkce_challenge, unix_of_rfc3339, ConnectionService};
+use super::{pkce_challenge, unix_of_rfc3339, ConnectionService, Credentials};
 use crate::state::AppState;
 use crate::storage::unfurl::Answer;
+use crate::turn::encode_base64;
 use rcord_proto::connections::{
-    clean_name, is_github_login, is_numeric_id, is_spotify_id, is_twitch_login, ConnectionMetadata,
-    ConnectionProvider, CreatorTier,
+    clean_name, is_github_login, is_numeric_id, is_riot_puuid, is_spotify_id, is_twitch_login,
+    riot_id, ConnectionMetadata, ConnectionProvider, CreatorTier,
 };
 use reqwest::{Method, Url};
 use serde::Deserialize;
@@ -19,6 +20,9 @@ pub const SPOTIFY_SCOPES: &str = "user-read-private user-read-currently-playing"
 pub const TWITCH_AUTHORIZE: &str = "https://id.twitch.tv/oauth2/authorize";
 pub const TWITCH_TOKEN: &str = "https://id.twitch.tv/oauth2/token";
 pub const TWITCH_USERS: &str = "https://api.twitch.tv/helix/users";
+pub const RIOT_AUTHORIZE: &str = "https://auth.riotgames.com/authorize";
+pub const RIOT_TOKEN: &str = "https://auth.riotgames.com/token";
+pub const RIOT_SCOPES: &str = "openid offline_access";
 const ANSWER_MAX_BYTES: usize = 64 * 1024;
 const TOKEN_MAX_CHARS: usize = 4096;
 const EXPIRY_MAX_SECS: i64 = 10 * 365 * 86_400;
@@ -64,6 +68,26 @@ pub fn form(pairs: &[(&str, &str)]) -> Vec<u8> {
     let mut url = Url::parse("http://form.rcord/").expect("a constant absolute address");
     url.query_pairs_mut().extend_pairs(pairs);
     url.query().unwrap_or_default().as_bytes().to_vec()
+}
+
+pub fn basic_authorization(credentials: &Credentials) -> String {
+    format!(
+        "Basic {}",
+        encode_base64(
+            format!("{}:{}", credentials.client_id, credentials.client_secret).as_bytes()
+        )
+    )
+}
+
+fn token_headers(
+    provider: ConnectionProvider,
+    credentials: &Credentials,
+) -> Vec<(&'static str, String)> {
+    let mut headers = vec![("accept", "application/json".to_string())];
+    if provider == ConnectionProvider::Riot {
+        headers.push(("authorization", basic_authorization(credentials)));
+    }
+    headers
 }
 
 fn with_query(base: &str, pairs: &[(&str, &str)]) -> Option<String> {
@@ -117,6 +141,18 @@ pub fn authorize_url(
                 ("scope", ""),
                 ("state", state),
                 ("force_verify", "true"),
+            ],
+        ),
+        ConnectionProvider::Riot => with_query(
+            RIOT_AUTHORIZE,
+            &[
+                ("response_type", "code"),
+                ("client_id", credentials.client_id.as_str()),
+                ("redirect_uri", redirect.as_str()),
+                ("scope", RIOT_SCOPES),
+                ("state", state),
+                ("code_challenge", challenge.as_str()),
+                ("code_challenge_method", "S256"),
             ],
         ),
         ConnectionProvider::Steam | ConnectionProvider::Domain => None,
@@ -243,6 +279,16 @@ pub async fn exchange(
                 ("redirect_uri", &redirect),
             ]),
         ),
+        ConnectionProvider::Riot => (
+            RIOT_TOKEN,
+            token_headers(provider, credentials),
+            form(&[
+                ("grant_type", "authorization_code"),
+                ("code", code),
+                ("redirect_uri", &redirect),
+                ("code_verifier", verifier),
+            ]),
+        ),
         ConnectionProvider::Steam | ConnectionProvider::Domain => {
             return Err(Failure::Unconfigured)
         }
@@ -288,6 +334,13 @@ pub async fn refresh(
                 ("client_secret", &credentials.client_secret),
             ]),
         ),
+        ConnectionProvider::Riot => (
+            RIOT_TOKEN,
+            form(&[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh_token),
+            ]),
+        ),
         ConnectionProvider::Steam | ConnectionProvider::Domain => {
             return Err(Failure::Unconfigured)
         }
@@ -296,7 +349,7 @@ pub async fn refresh(
         state,
         Method::POST,
         url,
-        &[("accept", "application/json".to_string())],
+        &token_headers(provider, credentials),
         Some(body),
     )
     .await?;
@@ -347,6 +400,15 @@ struct TwitchUser {
 #[derive(Deserialize)]
 struct TwitchUsers {
     data: Vec<TwitchUser>,
+}
+
+#[derive(Deserialize)]
+struct RiotAccount {
+    puuid: String,
+    #[serde(default, rename = "gameName")]
+    game_name: Option<String>,
+    #[serde(default, rename = "tagLine")]
+    tag_line: Option<String>,
 }
 
 pub fn github_identity(body: &[u8]) -> Result<Identity, Failure> {
@@ -417,6 +479,24 @@ pub fn twitch_identity(body: &[u8]) -> Result<Identity, Failure> {
     })
 }
 
+pub fn riot_identity(body: &[u8]) -> Result<Identity, Failure> {
+    let account: RiotAccount = serde_json::from_slice(body).map_err(|_| Failure::Malformed)?;
+    if !is_riot_puuid(&account.puuid) {
+        return Err(Failure::Malformed);
+    }
+    let name = riot_id(
+        account.game_name.as_deref().unwrap_or_default(),
+        account.tag_line.as_deref().unwrap_or_default(),
+    )
+    .ok_or(Failure::Malformed)?;
+    Ok(Identity {
+        external_id: account.puuid,
+        name,
+        profile_url: None,
+        metadata: ConnectionMetadata::default(),
+    })
+}
+
 pub async fn identity(
     state: &AppState,
     provider: ConnectionProvider,
@@ -468,6 +548,22 @@ pub async fn identity(
             .await?;
             identity_answer(&answer)?;
             twitch_identity(&answer.body)
+        }
+        ConnectionProvider::Riot => {
+            let account_url = state.connections.riot_region.account_url();
+            let answer = send(
+                state,
+                Method::GET,
+                &account_url,
+                &[
+                    ("authorization", bearer),
+                    ("accept", "application/json".to_string()),
+                ],
+                None,
+            )
+            .await?;
+            identity_answer(&answer)?;
+            riot_identity(&answer.body)
         }
         ConnectionProvider::Steam | ConnectionProvider::Domain => Err(Failure::Unconfigured),
     }
@@ -640,6 +736,42 @@ mod tests {
     }
 
     #[test]
+    fn riot_accounts_become_a_riot_id_keyed_by_puuid() {
+        let puuid = "rG7mX2-kq_Lw9vT4bN8cJ1yH5zP0sD3fA6eU2iO7uY4tR1wQ9xC5vB8nM3lK6jZ0hG2pE7aS";
+        let body = format!(r#"{{"puuid":"{puuid}","gameName":" Zoé Mid ","tagLine":"EUW"}}"#);
+        let riot = riot_identity(body.as_bytes()).expect("riot");
+        assert_eq!(riot.external_id, puuid);
+        assert_eq!(riot.name, "Zoé Mid#EUW");
+        assert_eq!(riot.profile_url, None);
+        assert!(riot.metadata.is_empty());
+        for refused in [
+            r#"{"puuid":"abc"}"#.to_string(),
+            r#"{"puuid":"abc","gameName":"Faker"}"#.to_string(),
+            r#"{"puuid":"abc","tagLine":"KR1"}"#.to_string(),
+            r#"{"puuid":"a|b","gameName":"Faker","tagLine":"KR1"}"#.to_string(),
+            r#"{"puuid":"abc","gameName":"Fa#ker","tagLine":"KR1"}"#.to_string(),
+            r#"{"gameName":"Faker","tagLine":"KR1"}"#.to_string(),
+            format!(
+                r#"{{"puuid":"{}","gameName":"Faker","tagLine":"KR1"}}"#,
+                "p".repeat(129)
+            ),
+        ] {
+            assert_eq!(
+                riot_identity(refused.as_bytes()),
+                Err(Failure::Malformed),
+                "{refused}"
+            );
+        }
+        assert_eq!(
+            basic_authorization(&Credentials {
+                client_id: "Aladdin".into(),
+                client_secret: "open sesame".into(),
+            }),
+            "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=="
+        );
+    }
+
+    #[test]
     fn playback_is_shown_only_for_a_playing_track() {
         let playing = playback_of(
             br#"{"is_playing":true,"progress_ms":30000,"currently_playing_type":"track","item":{"name":"Song","duration_ms":200000,"artists":[{"name":"A"},{"name":"B"}]}}"#,
@@ -683,9 +815,45 @@ mod tests {
                         client_secret: "s".into(),
                     },
                 ),
+                (
+                    ConnectionProvider::Riot,
+                    Credentials {
+                        client_id: "riot-app".into(),
+                        client_secret: "riot-secret".into(),
+                    },
+                ),
             ],
         )
         .expect("service");
+        let riot = Url::parse(
+            &authorize_url(&service, ConnectionProvider::Riot, "st.sig", "verifier").expect("riot"),
+        )
+        .expect("riot url");
+        assert_eq!(riot.host_str(), Some("auth.riotgames.com"));
+        let riot_pairs: Vec<(String, String)> = riot.query_pairs().into_owned().collect();
+        let riot_value = |name: &str| {
+            riot_pairs
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(
+            riot_value("scope").as_deref(),
+            Some("openid offline_access")
+        );
+        assert_eq!(riot_value("response_type").as_deref(), Some("code"));
+        assert_eq!(riot_value("client_id").as_deref(), Some("riot-app"));
+        assert_eq!(riot_value("state").as_deref(), Some("st.sig"));
+        assert_eq!(riot_value("code_challenge_method").as_deref(), Some("S256"));
+        assert_eq!(
+            riot_value("code_challenge"),
+            Some(pkce_challenge("verifier"))
+        );
+        assert_eq!(
+            riot_value("redirect_uri").as_deref(),
+            Some("https://chat.example.org/api/v1/connections/riot/callback")
+        );
+        assert!(!riot.as_str().contains("riot-secret"));
         let github = Url::parse(
             &authorize_url(&service, ConnectionProvider::Github, "st.sig", "verifier")
                 .expect("github"),

@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { metadataLine, providerInfo, readPublicConnections } from "../lib/connections";
+  import { onDestroy } from "svelte";
+  import { metadataLine, providerInfo, readPublicConnections, riotIdParts } from "../lib/connections";
+  import type { PublicConnection } from "../lib/connections";
   import ConnectionMark from "./ConnectionMark.svelte";
   import Icon from "./Icon.svelte";
 
@@ -13,6 +15,36 @@
   let { raw, self = false, onadd, testid = "profile-connections" }: Props = $props();
 
   const connections = $derived(readPublicConnections(raw));
+  const COPIED_MS = 2000;
+
+  let copied = $state<string | null>(null);
+  let copyFailed = $state(false);
+  let copyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  onDestroy(() => {
+    if (copyTimer !== null) {
+      clearTimeout(copyTimer);
+    }
+  });
+
+  async function copyRiotId(connection: PublicConnection): Promise<void> {
+    if (copyTimer !== null) {
+      clearTimeout(copyTimer);
+    }
+    try {
+      await navigator.clipboard.writeText(connection.name);
+      copied = connection.id;
+      copyFailed = false;
+    } catch {
+      copied = null;
+      copyFailed = true;
+    }
+    copyTimer = setTimeout(() => {
+      copied = null;
+      copyFailed = false;
+      copyTimer = null;
+    }, COPIED_MS);
+  }
 </script>
 
 {#if connections.length > 0 || (self && onadd !== undefined)}
@@ -23,6 +55,7 @@
         {#each connections as connection (connection.id)}
           {@const info = providerInfo(connection.provider)}
           {@const line = metadataLine(connection.provider, connection.metadata)}
+          {@const riot = connection.provider === "riot" ? riotIdParts(connection.name) : null}
           <li class="item" data-testid="profile-connection" data-provider={connection.provider}>
             <ConnectionMark provider={connection.provider} size={16} />
             <span class="text">
@@ -41,18 +74,39 @@
                 </a>
               {:else}
                 <span class="name">
-                  <span class="label">{connection.name}</span>
+                  {#if riot}
+                    <span class="label" data-testid="profile-connection-name">{riot.game}<span class="tag">#{riot.tag}</span></span>
+                  {:else}
+                    <span class="label" data-testid="profile-connection-name">{connection.name}</span>
+                  {/if}
                   <span class="badge" title="Compte vérifié"><Icon name="verified" size={14} /></span>
                 </span>
               {/if}
               {#if line}
                 <span class="meta" data-testid="profile-connection-meta">{line}</span>
+              {:else if riot}
+                <span class="meta">{info.label}</span>
               {/if}
             </span>
+            {#if riot}
+              <button
+                type="button"
+                class="copy"
+                aria-label={`Copier le Riot ID ${connection.name}`}
+                title="Copier le Riot ID"
+                data-testid="profile-connection-copy"
+                onclick={() => void copyRiotId(connection)}
+              >
+                <Icon name={copied === connection.id ? "check" : "copy"} size={14} />
+              </button>
+            {/if}
           </li>
         {/each}
       </ul>
     {/if}
+    <span class="sr-only" aria-live="polite" data-testid="profile-connection-copied">
+      {copied !== null ? "Riot ID copié dans le presse-papiers." : copyFailed ? "Copie impossible : sélectionnez le Riot ID à la main." : ""}
+    </span>
     {#if self && onadd !== undefined}
       <button type="button" class="add" data-testid="profile-add-connection" onclick={onadd}>
         <span aria-hidden="true">+</span> Ajouter une connexion
@@ -116,6 +170,32 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .tag {
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+  .copy {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--rcord-radius-sm, 6px);
+    background: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition:
+      background-color var(--rcord-transition),
+      color var(--rcord-transition);
+  }
+  .copy:hover,
+  .copy:focus-visible {
+    background-color: var(--rcord-bg-hover);
+    color: var(--rcord-text-strong, var(--text-normal));
+  }
   .badge {
     display: inline-flex;
     flex: none;
@@ -150,6 +230,10 @@
     .add,
     .name {
       min-height: 44px;
+    }
+    .copy {
+      width: 44px;
+      height: 44px;
     }
   }
 </style>

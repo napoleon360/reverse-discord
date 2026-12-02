@@ -15,6 +15,9 @@ pub const DOMAIN_TOKEN_PREFIX: &str = "rcord-verification=";
 pub const DOMAIN_WELL_KNOWN_PATH: &str = "/.well-known/rcord-verification.txt";
 pub const CONNECTION_NAME_MAX_CHARS: usize = 100;
 pub const EXTERNAL_ID_MAX_CHARS: usize = 255;
+pub const RIOT_PUUID_MAX_CHARS: usize = 128;
+pub const RIOT_GAME_NAME_MAX_CHARS: usize = 32;
+pub const RIOT_TAG_LINE_MAX_CHARS: usize = 10;
 
 pub const CONNECTIONS_LIMIT_CODE: i32 = 40091;
 pub const CONNECTIONS_LIMIT: &str = "too many connections on this account";
@@ -52,6 +55,7 @@ pub enum ConnectionProvider {
     Spotify,
     Twitch,
     Steam,
+    Riot,
     Domain,
 }
 
@@ -64,11 +68,12 @@ pub enum ProviderMethod {
 }
 
 impl ConnectionProvider {
-    pub const ALL: [ConnectionProvider; 5] = [
+    pub const ALL: [ConnectionProvider; 6] = [
         Self::Github,
         Self::Spotify,
         Self::Twitch,
         Self::Steam,
+        Self::Riot,
         Self::Domain,
     ];
 
@@ -78,6 +83,7 @@ impl ConnectionProvider {
             Self::Spotify => "spotify",
             Self::Twitch => "twitch",
             Self::Steam => "steam",
+            Self::Riot => "riot",
             Self::Domain => "domain",
         }
     }
@@ -88,20 +94,21 @@ impl ConnectionProvider {
             Self::Spotify => "Spotify",
             Self::Twitch => "Twitch",
             Self::Steam => "Steam",
+            Self::Riot => "Riot Games",
             Self::Domain => "Domaine",
         }
     }
 
     pub const fn method(self) -> ProviderMethod {
         match self {
-            Self::Github | Self::Spotify | Self::Twitch => ProviderMethod::Oauth2,
+            Self::Github | Self::Spotify | Self::Twitch | Self::Riot => ProviderMethod::Oauth2,
             Self::Steam => ProviderMethod::Openid,
             Self::Domain => ProviderMethod::Domain,
         }
     }
 
     pub const fn pkce(self) -> bool {
-        matches!(self, Self::Github | Self::Spotify)
+        matches!(self, Self::Github | Self::Spotify | Self::Riot)
     }
 
     pub const fn stores_tokens(self) -> bool {
@@ -127,6 +134,7 @@ impl ConnectionProvider {
                 .then(|| format!("https://www.twitch.tv/{}", name.to_ascii_lowercase())),
             Self::Steam => is_steam_id(external_id)
                 .then(|| format!("https://steamcommunity.com/profiles/{external_id}")),
+            Self::Riot => None,
             Self::Domain => validated_domain(external_id)
                 .ok()
                 .map(|domain| format!("https://{domain}")),
@@ -159,6 +167,29 @@ pub fn is_twitch_login(login: &str) -> bool {
 
 pub fn is_steam_id(id: &str) -> bool {
     id.len() == 17 && id.starts_with("7656119") && id.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+pub fn is_riot_puuid(id: &str) -> bool {
+    (1..=RIOT_PUUID_MAX_CHARS).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+fn riot_part(raw: &str, max_chars: usize) -> Option<&str> {
+    let part = raw.trim();
+    let chars = part.chars().count();
+    (chars > 0 && chars <= max_chars && !part.contains('#') && !part.chars().any(char::is_control))
+        .then_some(part)
+}
+
+pub fn riot_id(game_name: &str, tag_line: &str) -> Option<String> {
+    let game = riot_part(game_name, RIOT_GAME_NAME_MAX_CHARS)?;
+    let tag = riot_part(tag_line, RIOT_TAG_LINE_MAX_CHARS)?;
+    if tag.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some(format!("{game}#{tag}"))
 }
 
 pub fn is_numeric_id(id: &str) -> bool {
@@ -406,6 +437,50 @@ mod tests {
         assert!(!ConnectionProvider::Domain.stores_tokens());
         assert!(ConnectionProvider::Spotify.activity());
         assert!(!ConnectionProvider::Github.activity());
+        assert_eq!(ConnectionProvider::Riot.method(), ProviderMethod::Oauth2);
+        assert!(ConnectionProvider::Riot.pkce());
+        assert!(ConnectionProvider::Riot.stores_tokens());
+        assert!(!ConnectionProvider::Riot.activity());
+        assert_eq!(ConnectionProvider::Riot.label(), "Riot Games");
+        assert_eq!(
+            ConnectionProvider::ALL.last(),
+            Some(&ConnectionProvider::Domain)
+        );
+    }
+
+    #[test]
+    fn riot_ids_are_joined_from_clean_parts_and_never_linked() {
+        assert_eq!(riot_id(" Faker ", "KR1"), Some("Faker#KR1".into()));
+        assert_eq!(
+            riot_id("Hide on bush", "KR1"),
+            Some("Hide on bush#KR1".into())
+        );
+        assert_eq!(riot_id("Zoé", "EUW"), Some("Zoé#EUW".into()));
+        for (game, tag) in [
+            ("", "EUW"),
+            ("Faker", ""),
+            ("Fa#ker", "KR1"),
+            ("Faker", "K#1"),
+            ("Faker", "K R"),
+            ("Fa\u{7}ker", "KR1"),
+            ("Faker", "K\nR"),
+        ] {
+            assert_eq!(riot_id(game, tag), None, "{game:?} {tag:?}");
+        }
+        let long = "a".repeat(RIOT_GAME_NAME_MAX_CHARS + 1);
+        assert_eq!(riot_id(&long, "EUW"), None);
+        assert_eq!(riot_id("Faker", "ABCDEFGHIJK"), None);
+        let puuid = "x".repeat(78);
+        assert!(is_riot_puuid(&puuid));
+        assert!(is_riot_puuid("Ab-9_z"));
+        for refused in ["", "a|b", "a b", "a/b", "é"] {
+            assert!(!is_riot_puuid(refused), "{refused}");
+        }
+        assert!(!is_riot_puuid(&"a".repeat(RIOT_PUUID_MAX_CHARS + 1)));
+        assert_eq!(
+            ConnectionProvider::Riot.profile_url(&puuid, "Faker#KR1"),
+            None
+        );
     }
 
     #[test]

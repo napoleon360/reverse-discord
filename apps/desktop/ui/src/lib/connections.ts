@@ -1,4 +1,4 @@
-export type ConnectionProvider = "github" | "spotify" | "twitch" | "steam" | "domain";
+export type ConnectionProvider = "github" | "spotify" | "twitch" | "steam" | "riot" | "domain";
 
 export type ProviderMethod = "oauth2" | "openid" | "domain";
 
@@ -60,8 +60,10 @@ export type ProviderInfo = {
   label: string;
   color: string;
   paths: readonly string[];
-  hosts: readonly string[];
+  hosts: readonly string[] | null;
 };
+
+export type RiotIdParts = { game: string; tag: string };
 
 export type ConnectionSwitches = {
   show_on_profile?: boolean;
@@ -114,11 +116,25 @@ export const PROVIDERS: readonly ProviderInfo[] = [
     hosts: ["steamcommunity.com"],
   },
   {
+    id: "riot",
+    label: "Riot Games",
+    color: "#eb0029",
+    paths: [
+      "M5 13.5 6.2 6.4c.1-.8.8-1.4 1.6-1.3l9.6.9c.9.1 1.5.8 1.4 1.7l-.6 5.8z",
+      "M10.6 5.3l-.3 3.4",
+      "M13.9 5.6l-.3 3.4",
+      "M17 5.9l-.3 3.3",
+      "M5.9 10.4l5.5.4",
+      "M6.4 16.8l12.2 1",
+    ],
+    hosts: [],
+  },
+  {
     id: "domain",
     label: "Domaine",
     color: "#4e5d94",
     paths: [RING, "M3 12h18", "M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9", "M12 3c-2.5 2.6-3.8 5.6-3.8 9s1.3 6.4 3.8 9"],
-    hosts: [],
+    hosts: null,
   },
 ];
 
@@ -190,7 +206,7 @@ export function safeProfileUrl(raw: unknown, provider: ConnectionProvider): stri
     return null;
   }
   const hosts = providerInfo(provider).hosts;
-  if (hosts.length > 0 && !hosts.includes(url.hostname)) {
+  if (hosts !== null && !hosts.includes(url.hostname)) {
     return null;
   }
   return url.href;
@@ -393,9 +409,27 @@ export function countLabel(total: number): string {
 
 export function unavailableHint(provider: ConnectionProvider): string {
   const label = providerInfo(provider).label;
-  return provider === "domain"
-    ? "La vérification de domaine n'est pas configurée sur ce serveur (aucun résolveur DNS)."
-    : `${label} n'est pas configuré sur ce serveur rcord : l'administrateur doit renseigner ses identifiants OAuth.`;
+  if (provider === "domain") {
+    return "La vérification de domaine n'est pas configurée sur ce serveur (aucun résolveur DNS).";
+  }
+  if (provider === "riot") {
+    return "Riot Games n'est pas configuré sur ce serveur rcord : l'administrateur doit y déclarer une application Riot Sign On approuvée par Riot.";
+  }
+  return `${label} n'est pas configuré sur ce serveur rcord : l'administrateur doit renseigner ses identifiants OAuth.`;
+}
+
+export function riotIdParts(name: string): RiotIdParts | null {
+  const separator = name.lastIndexOf("#");
+  if (separator <= 0 || separator === name.length - 1) {
+    return null;
+  }
+  return { game: name.slice(0, separator), tag: name.slice(separator + 1) };
+}
+
+export function quietLine(provider: ConnectionProvider): string {
+  return provider === "riot"
+    ? "Riot ID vérifié par Riot Games. Après un changement de Riot ID, cliquez sur « Actualiser »."
+    : "Aucun détail public pour ce compte.";
 }
 
 export function replaceConnection(list: readonly UserConnection[], updated: UserConnection): UserConnection[] {

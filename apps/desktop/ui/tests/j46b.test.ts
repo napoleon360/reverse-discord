@@ -36,10 +36,10 @@ const OWN = {
   refreshed_at: 2,
 };
 
-test("the five verified providers are offered, manual ones are gone", () => {
+test("the six verified providers are offered, manual ones are gone", () => {
   assert.deepEqual(
     PROVIDERS.map((provider) => provider.id),
-    ["github", "spotify", "twitch", "steam", "domain"],
+    ["github", "spotify", "twitch", "steam", "riot", "domain"],
   );
   for (const provider of PROVIDERS) {
     assert.ok(provider.paths.length > 0, provider.id);

@@ -14,24 +14,25 @@ Ouverte par le lien du serveur (l’interface servie par rcord lui-même), la pa
 
 ### Créer un compte
 
-Remplissez « Nom d’utilisateur » et « Mot de passe », puis « Inscription ».
+Depuis J49, l’écran est partagé en deux : à gauche l’instance (adresse du serveur, état « En ligne » ou « Injoignable », inscriptions « Ouvertes », « Sur invitation » ou « Fermées ») ; à droite le formulaire, avec les onglets « Connexion » et « Inscription » (flèches gauche et droite au clavier, ou le lien « Créer un compte » sous le bouton). Choisissez « Inscription », remplissez « Nom d’utilisateur » et « Mot de passe », puis « Créer mon compte ».
 
-- Nom d’utilisateur : de 2 à 32 caractères, lettres, chiffres, `_`, `-` et `.` ; il doit être unique sur l’instance.
-- Mot de passe : de 8 à 128 caractères.
+- Nom d’utilisateur : de 2 à 32 caractères, lettres, chiffres, `_`, `-` et `.` ; il doit être unique sur l’instance. Une erreur s’affiche sous le champ dès que vous le quittez.
+- Mot de passe : de 12 à 128 caractères, ni parmi les plus courants, ni répétitif (suite, rangée du clavier), et pas votre nom d’utilisateur (s’il y figure, ajoutez au moins 6 autres lettres ou chiffres). Une jauge « Robustesse » (« Trop faible », « Correct », « Solide », « Excellent ») et quatre critères cochés en direct appliquent exactement les règles du serveur.
+- Le bouton en forme d’œil dans le champ affiche ou masque le mot de passe ; « La touche Verr. Maj est activée. » s’affiche quand c’est le cas.
 
 L’administrateur choisit le mode d’inscription :
 
 | Mode | Ce que vous voyez |
 | --- | --- |
-| Ouvert | Le bouton « Inscription » suffit. |
-| Sur invitation | Un champ « Code d’invitation (inscription) » apparaît et la mention « Inscription sur invitation uniquement. » ; demandez un code à l’administrateur. Un code d’inscription n’est pas un code d’invitation à un serveur. |
-| Fermé | Le bouton « Inscription » disparaît : « Les inscriptions sont fermées sur ce serveur. » |
+| Ouvert | L’onglet « Inscription » suffit. |
+| Sur invitation | Dans l’onglet « Inscription », un champ « Code d’invitation » apparaît sous les critères ; demandez un code à l’administrateur. Un code d’inscription n’est pas un code d’invitation à un serveur. |
+| Fermé | Les onglets disparaissent : « Les inscriptions sont fermées sur ce serveur. » |
 
 ### Se connecter
 
-« Connexion » ouvre une session. La session dure 14 jours par défaut (réglage de l’administrateur) ; elle survit à un rechargement de la page.
+« Se connecter » (ou Entrée) ouvre une session. La session dure 14 jours par défaut (réglage de l’administrateur) ; elle survit à un rechargement de la page. Les erreurs sont lues par les lecteurs d’écran sans interrompre la saisie, et s’effacent dès que vous corrigez un champ. Si le serveur ne répond pas, l’écran l’indique (« Injoignable », ou « Hors ligne » quand l’appareil a perdu le réseau) avec un bouton « Réessayer ».
 
-Si la double authentification est activée sur le compte, un champ « Code 2FA ou code de secours » apparaît après le mot de passe. Saisissez les 6 chiffres de votre application sans espace au milieu, ou l’un de vos codes de secours. Un code de l’application ne sert qu’une fois : juste après l’activation, attendez le code suivant.
+Si la double authentification est activée sur le compte, l’étape « Vérification en deux étapes » remplace le formulaire et place le curseur dans « Code de vérification ». Saisissez ou collez les 6 chiffres de votre application (espaces et tirets collés sont ignorés), puis Entrée ou « Vérifier ». « Utiliser un code de secours » accepte l’un de vos codes de secours (un code de secours collé bascule tout seul dans ce mode) ; « Retour » revient au mot de passe sans le perdre. Un code de l’application ne sert qu’une fois : juste après l’activation, attendez le code suivant.
 
 Dix tentatives de connexion manquées en cinq minutes bloquent ce nom d’utilisateur pendant le reste de la fenêtre, y compris pour son titulaire ; le blocage se lève seul. Un compte désactivé par l’administrateur est refusé après un mot de passe juste.
 
@@ -446,6 +447,7 @@ Paramètres utilisateur, sections « Appareils » (sessions actives), « Mon com
 
 - **Sessions actives** : appareil, « Adresse approximative » (réseau en `/24` ou `/48`, jamais l’adresse complète), date de connexion et dernière activité ; « Révoquer » une session, ou « Déconnecter toutes les autres sessions ». Le navigateur révoqué revient aussitôt à l’écran de connexion.
 - **Double authentification** : « Mot de passe actuel » puis « Configurer », scannez le QR code (dessiné dans la page, sans service extérieur) ou saisissez la « Clé de configuration » dans une application d’authentification TOTP, puis le « Code à 6 chiffres » et « Activer ». Les autres sessions sont fermées. Huit codes de secours s’affichent une seule fois : « Télécharger les codes ». Chacun sert une fois ; il n’existe pas de commande pour en régénérer : désactivez puis réactivez. « Désactiver » demande le mot de passe et un code. Si vous perdez à la fois l’application et les codes, l’administrateur peut réinitialiser votre mot de passe, ce qui désactive aussi la double authentification.
+- **Connexions vérifiées** (section « Connexions ») : GitHub, Spotify, Twitch, Steam, Riot Games (depuis J49) et domaine, chacun prouvé par le service lui-même. Riot Games affiche votre Riot ID exact `gameName#tagLine` ; après un changement de Riot ID, « Actualiser » le relit chez Riot. Sur votre profil, un bouton copie le Riot ID pour vos amis. Une tuile « Non configuré » signifie que l’administrateur n’a pas déclaré l’application (pour Riot, une application approuvée par Riot).
 - **Confidentialité** : « Exporter mes données (JSON) » télécharge `rcord-export-<identifiant>.json` : profil, compte, serveurs, relations, messages écrits non supprimés, liste des fichiers envoyés (sans les fichiers eux-mêmes), sessions et préférences. Aucun mot de passe, jeton ni secret n’y figure. Le bouton « Confidentialité & Données » du même encadré ouvre la page de confidentialité de l’instance : le texte écrit par son administrateur (ou, s’il n’en a pas écrit, un texte par défaut qui décrit ce que le serveur enregistre), les durées de conservation des messages, des fichiers et du journal d’audit (« illimitée » ou un nombre de jours), et des renvois vers l’export et la suppression du compte. La même page s’ouvre sans compte par le lien « Confidentialité & Données » de l’écran de connexion. Quand une durée de conservation est réglée, les messages ou fichiers plus anciens sont supprimés définitivement par le serveur, sans avertissement dans l’interface : ils ne sont plus là au prochain chargement.
 
 Paramètres utilisateur, section « Confidentialité & Messagerie » (J20, renommée en J25) :

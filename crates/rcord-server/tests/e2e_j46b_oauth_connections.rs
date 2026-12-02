@@ -8,9 +8,10 @@ use rcord_db::Db;
 use rcord_proto::connections::ConnectionProvider;
 use rcord_proto::e2ee::encode_base64url;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator, UserId};
+use rcord_server::auth::vault::TotpVault;
 use rcord_server::config::{Config, HttpPolicy};
 use rcord_server::connections::dns::{encode_answer, question_of, Record, Resolver};
-use rcord_server::connections::{token_aad, ConnectionService, Credentials};
+use rcord_server::connections::{token_aad, ConnectionService, Credentials, RiotRegion};
 use rcord_server::state::AppState;
 use rcord_server::storage::unfurl::{Network, Outbound};
 use reqwest::header::{CONTENT_SECURITY_POLICY, COOKIE, LOCATION, SET_COOKIE};
@@ -45,7 +46,13 @@ const STEAM_ID: &str = "76561197960287930";
 const STEAM_SIG: &str = "valid-signature";
 const OPENID_NS: &str = "http://specs.openid.net/auth/2.0";
 const STEAM_LOGIN: &str = "https://steamcommunity.com/openid/login";
-const PROVIDER_HOSTS: [&str; 9] = [
+const RIOT_ID: &str = "riot-client";
+const RIOT_SECRET: &str = "riot-secret-value";
+const RIOT_PUUID: &str = "rG7mX2-kq_Lw9vT4bN8cJ1yH5zP0sD3fA6eU2iO7uY4tR1wQ9xC5vB8nM3lK6jZ0hG2pE7aS";
+const RIOT_EUROPE: &str = "europe.api.riotgames.com";
+const RIOT_AMERICAS: &str = "americas.api.riotgames.com";
+const TOTP_KEY: &str = "j49 riot stage administrator totp sealing key 0123456789abcdef";
+const PROVIDER_HOSTS: [&str; 13] = [
     "github.com",
     "api.github.com",
     "accounts.spotify.com",
@@ -55,6 +62,10 @@ const PROVIDER_HOSTS: [&str; 9] = [
     "steamcommunity.com",
     "api.steampowered.com",
     "bob-blog.org",
+    "auth.riotgames.com",
+    RIOT_EUROPE,
+    RIOT_AMERICAS,
+    "asia.api.riotgames.com",
 ];
 const WEB_HOSTS: [&str; 3] = ["bob-blog.org", "plain-redirect.org", "carol-site.org"];
 
@@ -74,6 +85,11 @@ struct Fake {
     steam_checks: u32,
     well_known: HashMap<String, String>,
     web_hits: u32,
+    riot_game_name: String,
+    riot_tag_line: String,
+    riot_host: String,
+    riot_hosts_seen: Vec<String>,
+    riot_refresh_calls: u32,
 }
 
 type Shared = Arc<Mutex<Fake>>;
@@ -85,6 +101,7 @@ enum Setup {
     PublicWeb,
     Bare,
     Stage,
+    RiotAmericas,
 }
 
 struct Harness {
@@ -373,6 +390,120 @@ async fn twitch_users(State(fake): State<Shared>, headers: HeaderMap) -> Respons
     .into_response()
 }
 
+fn riot_basic() -> String {
+    format!(
+        "Basic {}",
+        rcord_server::turn::encode_base64(format!("{RIOT_ID}:{RIOT_SECRET}").as_bytes())
+    )
+}
+
+fn riot_issue(fake: &mut Fake) -> Value {
+    fake.issued += 1;
+    let body = "Q".repeat(700);
+    let access = format!(
+        "eyJraWQiOiJzMSIsImFsZyI6IlJTMjU2In0.{body}.riot-access-plaintext-{}",
+        fake.issued
+    );
+    let refresh = format!(
+        "eyJhbGciOiJSUzI1NiJ9.{body}.riot-refresh-plaintext-{}",
+        fake.issued
+    );
+    fake.tokens.insert(access.clone(), ("riot", false));
+    fake.refreshes.insert(refresh.clone(), "riot");
+    json!({
+        "access_token": access,
+        "refresh_token": refresh,
+        "id_token": "eyJhbGciOiJSUzI1NiJ9.e30.sig",
+        "token_type": "Bearer",
+        "scope": "openid offline_access",
+        "expires_in": 600
+    })
+}
+
+async fn riot_token(
+    State(fake): State<Shared>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let mut fake = fake.lock().expect("fake");
+    fake.token_calls += 1;
+    let field = |name: &str| form.get(name).map(String::as_str);
+    let authorization = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok());
+    if authorization != Some(riot_basic().as_str())
+        || form.contains_key("client_secret")
+        || form.contains_key("client_id")
+    {
+        return (
+            Code::UNAUTHORIZED,
+            Json(json!({ "error": "invalid_client" })),
+        )
+            .into_response();
+    }
+    match field("grant_type") {
+        Some("authorization_code") => {
+            if !field("redirect_uri")
+                .unwrap_or_default()
+                .ends_with("/api/v1/connections/riot/callback")
+            {
+                return (Code::BAD_REQUEST, Json(json!({ "error": "invalid_grant" })))
+                    .into_response();
+            }
+            let code = field("code").unwrap_or_default().to_string();
+            if !code_ok(&mut fake, &code, field("code_verifier")) {
+                return (Code::BAD_REQUEST, Json(json!({ "error": "invalid_grant" })))
+                    .into_response();
+            }
+            Json(riot_issue(&mut fake)).into_response()
+        }
+        Some("refresh_token") => {
+            fake.riot_refresh_calls += 1;
+            let presented = field("refresh_token").unwrap_or_default().to_string();
+            if fake.refreshes.remove(&presented) != Some("riot") {
+                return (Code::BAD_REQUEST, Json(json!({ "error": "invalid_grant" })))
+                    .into_response();
+            }
+            Json(riot_issue(&mut fake)).into_response()
+        }
+        _ => (
+            Code::BAD_REQUEST,
+            Json(json!({ "error": "unsupported_grant_type" })),
+        )
+            .into_response(),
+    }
+}
+
+async fn riot_account(State(fake): State<Shared>, headers: HeaderMap) -> Response {
+    let mut fake = fake.lock().expect("fake");
+    let host = headers
+        .get("host")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    fake.riot_hosts_seen.push(host.clone());
+    if host != fake.riot_host {
+        return (
+            Code::NOT_FOUND,
+            Json(json!({ "status": { "status_code": 404 } })),
+        )
+            .into_response();
+    }
+    if fake.tokens.get(&bearer(&headers)) != Some(&("riot", false)) {
+        return (
+            Code::UNAUTHORIZED,
+            Json(json!({ "status": { "message": "Unauthorized", "status_code": 401 } })),
+        )
+            .into_response();
+    }
+    Json(json!({
+        "puuid": RIOT_PUUID,
+        "gameName": fake.riot_game_name,
+        "tagLine": fake.riot_tag_line
+    }))
+    .into_response()
+}
+
 async fn steam_check(
     State(fake): State<Shared>,
     Form(form): Form<HashMap<String, String>>,
@@ -437,6 +568,8 @@ async fn spawn_fake(fake: Shared) -> SocketAddr {
         .route("/openid/login", post(steam_check))
         .route("/ISteamUser/GetPlayerSummaries/v2/", get(steam_summaries))
         .route("/.well-known/rcord-verification.txt", get(well_known))
+        .route("/token", post(riot_token))
+        .route("/riot/account/v1/accounts/me", get(riot_account))
         .with_state(fake);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("fake port");
     let addr = listener.local_addr().expect("fake address");
@@ -504,6 +637,13 @@ fn credentials() -> Vec<(ConnectionProvider, Credentials)> {
                 client_secret: STEAM_KEY.into(),
             },
         ),
+        (
+            ConnectionProvider::Riot,
+            Credentials {
+                client_id: RIOT_ID.into(),
+                client_secret: RIOT_SECRET.into(),
+            },
+        ),
     ]
 }
 
@@ -531,6 +671,9 @@ async fn spawn_on(
     let fake: Shared = Arc::new(Mutex::new(Fake {
         github_login: "octocat".into(),
         github_followers: 3,
+        riot_game_name: "Faker".into(),
+        riot_tag_line: "KR1".into(),
+        riot_host: RIOT_EUROPE.into(),
         ..Fake::default()
     }));
     let zone: Zone = Arc::new(Mutex::new(HashMap::new()));
@@ -541,13 +684,16 @@ async fn spawn_on(
         ui_dir: ui,
         ..HttpPolicy::default()
     });
+    if setup == Setup::Stage {
+        state.totp_vault = Arc::new(TotpVault::from_sources(&[TOTP_KEY]));
+    }
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
     state.outbound = Arc::new(Outbound::new(Network::pinned(
         PROVIDER_HOSTS.map(|host| (host, fake_addr)),
     )));
     let mut service = match setup {
         Setup::Bare => ConnectionService::default(),
-        Setup::Full | Setup::PublicWeb => ConnectionService::configure(
+        Setup::Full | Setup::PublicWeb | Setup::RiotAmericas => ConnectionService::configure(
             Some(&format!("http://{addr}")),
             Some(ENC_KEY),
             credentials(),
@@ -563,6 +709,9 @@ async fn spawn_on(
         )
         .expect("connection service"),
     };
+    if setup == Setup::RiotAmericas {
+        service.riot_region = RiotRegion::Americas;
+    }
     if setup != Setup::Bare {
         service.dns = Resolver::new(Some(dns_addr));
         service.web = if setup == Setup::PublicWeb {
@@ -1732,6 +1881,283 @@ async fn refresh_switches_public_profile_activity_and_unlinking() {
     harness.cleanup().await;
 }
 
+async fn riot_connection(harness: &Harness, account: &Account) -> Value {
+    let (_, list) = harness.get("/users/@me/connections", account).await;
+    list.as_array()
+        .expect("connections")
+        .iter()
+        .find(|connection| connection["provider"] == "riot")
+        .cloned()
+        .expect("riot connection")
+}
+
+fn riot_plain(harness: &Harness, user_id: i64, sealed: &str) -> String {
+    harness
+        .state
+        .connections
+        .open(
+            &token_aad(
+                UserId::from_u64(user_id as u64),
+                ConnectionProvider::Riot,
+                RIOT_PUUID,
+            ),
+            sealed,
+        )
+        .expect("the sealed Riot token opens with its binding")
+}
+
+#[tokio::test]
+async fn riot_rso_flow_links_the_riot_id_with_pkce_sealed_tokens_and_refresh() {
+    let harness = spawn("riot", Setup::Full).await;
+    let alice = harness.register("alice_riot").await;
+    let bob = harness.register("bob_riot").await;
+    harness.guild_with(&alice, &[&bob]).await;
+    let mut socket = connect_as(&harness, &alice).await;
+    let (_, providers) = harness.get("/connections/providers", &alice).await;
+    let riot_info = providers
+        .as_array()
+        .expect("providers")
+        .iter()
+        .find(|entry| entry["provider"] == "riot")
+        .cloned()
+        .expect("riot listed");
+    assert_eq!(riot_info["method"], "oauth2");
+    assert_eq!(riot_info["available"], true);
+    assert_eq!(riot_info["activity"], false);
+    let flow = harness.begin(&alice, "riot").await;
+    assert_eq!(
+        flow.location.as_str().split('?').next(),
+        Some("https://auth.riotgames.com/authorize")
+    );
+    assert_eq!(value_of(&flow.pairs, "client_id").as_deref(), Some(RIOT_ID));
+    assert_eq!(
+        value_of(&flow.pairs, "scope").as_deref(),
+        Some("openid offline_access")
+    );
+    assert_eq!(
+        value_of(&flow.pairs, "response_type").as_deref(),
+        Some("code")
+    );
+    assert_eq!(
+        value_of(&flow.pairs, "code_challenge_method").as_deref(),
+        Some("S256")
+    );
+    assert_eq!(
+        value_of(&flow.pairs, "redirect_uri"),
+        Some(format!("{}/api/v1/connections/riot/callback", harness.http))
+    );
+    assert!(!flow.location.as_str().contains(RIOT_SECRET));
+    let wrong = encoded(&[("code", "ok.not-the-challenge"), ("state", &flow.state)]);
+    let (status, body, _) = harness
+        .page(&harness.callback("riot", &wrong), Some(&flow.cookie))
+        .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert!(body.contains("provider_failed"));
+    let flow = harness.begin(&alice, "riot").await;
+    let (status, body) = harness.approve("riot", &flow).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("data-outcome=\"linked\""), "{body}");
+    assert!(body.contains("Riot Games « Faker#KR1 »"), "{body}");
+    assert!(!body.contains("<script"));
+    let update = next_dispatch(&mut socket, "USER_CONNECTIONS_UPDATE").await;
+    assert_eq!(update["connections"][0]["provider"], "riot");
+    assert_eq!(update["connections"][0]["name"], "Faker#KR1");
+    let riot = riot_connection(&harness, &alice).await;
+    assert_eq!(riot["external_id"], RIOT_PUUID);
+    assert_eq!(riot["name"], "Faker#KR1");
+    assert_eq!(riot["verified"], true);
+    assert_eq!(riot["refreshable"], true);
+    assert_eq!(riot["show_activity"], false);
+    assert!(riot["profile_url"].is_null(), "{riot}");
+    assert!(
+        harness
+            .fake
+            .lock()
+            .expect("fake")
+            .riot_hosts_seen
+            .iter()
+            .all(|host| host == RIOT_EUROPE),
+        "the account call goes to the configured cluster"
+    );
+    let stored = harness.stored_tokens("riot").await;
+    assert_eq!(stored.len(), 1);
+    let (access, refresh, user_id, external) = &stored[0];
+    assert_eq!(external, RIOT_PUUID);
+    let sealed_access = access.as_deref().expect("sealed access token").to_string();
+    let sealed_refresh = refresh
+        .as_deref()
+        .expect("sealed refresh token")
+        .to_string();
+    for sealed in [&sealed_access, &sealed_refresh] {
+        assert!(sealed.starts_with("enc1:"), "{sealed}");
+        assert!(!sealed.contains("plaintext") && !sealed.contains("eyJ"));
+    }
+    let plain_access = riot_plain(&harness, *user_id, &sealed_access);
+    assert!(plain_access.starts_with("eyJ"), "{plain_access}");
+    assert!(plain_access.len() > 700);
+    assert!(riot_plain(&harness, *user_id, &sealed_refresh).contains("riot-refresh-plaintext"));
+    let expires: (Option<i64>,) =
+        sqlx::query_as("SELECT token_expires_at FROM user_connections WHERE provider = 'riot'")
+            .fetch_one(&harness.state.db.pool)
+            .await
+            .expect("expiry");
+    let left = expires.0.expect("expiry stored") - now_secs();
+    assert!((590..=600).contains(&left), "{left}");
+    let (_, own) = harness.get("/users/@me/connections", &alice).await;
+    let (_, providers) = harness.get("/connections/providers", &alice).await;
+    let (_, seen) = harness.get(&format!("/users/{}", alice.id), &bob).await;
+    for answer in [&own, &providers, &seen] {
+        let text = answer.to_string();
+        assert!(!text.contains("plaintext") && !text.contains("eyJ"));
+        assert!(!text.contains("enc1:"));
+        assert!(!text.contains(RIOT_SECRET));
+    }
+    let public_riot = seen["details"]["connections"]
+        .as_array()
+        .expect("public list")
+        .iter()
+        .find(|entry| entry["provider"] == "riot")
+        .cloned()
+        .expect("riot on the profile");
+    assert_eq!(public_riot["name"], "Faker#KR1");
+    assert_eq!(public_riot["verified"], true);
+    assert!(public_riot["profile_url"].is_null());
+    assert!(public_riot.get("external_id").is_none());
+    assert!(public_riot.get("metadata").is_none());
+    let riot_id = riot["id"].as_str().expect("id").to_string();
+    {
+        let mut fake = harness.fake.lock().expect("fake");
+        fake.riot_game_name = "Hide on bush".into();
+        fake.riot_tag_line = "T1".into();
+    }
+    sqlx::query("UPDATE user_connections SET token_expires_at = ? WHERE provider = 'riot'")
+        .bind(now_secs() - 10)
+        .execute(&harness.state.db.pool)
+        .await
+        .expect("expired token");
+    let (status, refreshed) = harness
+        .post(
+            &format!("/users/@me/connections/{riot_id}/refresh"),
+            &alice,
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{refreshed}");
+    assert_eq!(refreshed["name"], "Hide on bush#T1");
+    assert_eq!(refreshed["external_id"], RIOT_PUUID);
+    assert_eq!(harness.fake.lock().expect("fake").riot_refresh_calls, 1);
+    let rotated = harness.stored_tokens("riot").await[0].clone();
+    let new_access = rotated.0.expect("new access token");
+    let new_refresh = rotated.1.expect("new refresh token");
+    assert_ne!(new_access, sealed_access, "a fresh sealed access token");
+    assert_ne!(new_refresh, sealed_refresh, "the rotated refresh token");
+    assert!(new_access.starts_with("enc1:") && new_refresh.starts_with("enc1:"));
+    assert!(!harness
+        .fake
+        .lock()
+        .expect("fake")
+        .refreshes
+        .contains_key(&riot_plain(&harness, *user_id, &sealed_refresh)));
+    loop {
+        let update = next_dispatch(&mut socket, "USER_CONNECTIONS_UPDATE").await;
+        if update["connections"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|entry| entry["name"] == "Hide on bush#T1"))
+        {
+            break;
+        }
+    }
+    let (status, again) = harness
+        .post(
+            &format!("/users/@me/connections/{riot_id}/refresh"),
+            &alice,
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(
+        harness.fake.lock().expect("fake").riot_refresh_calls,
+        1,
+        "a fresh access token is reused"
+    );
+    {
+        let mut fake = harness.fake.lock().expect("fake");
+        for revoked in fake.tokens.values_mut() {
+            if revoked.0 == "riot" {
+                revoked.1 = true;
+            }
+        }
+        fake.refreshes.retain(|_, provider| *provider != "riot");
+    }
+    sqlx::query("UPDATE user_connections SET token_expires_at = ? WHERE provider = 'riot'")
+        .bind(now_secs() - 10)
+        .execute(&harness.state.db.pool)
+        .await
+        .expect("expired token");
+    let (status, body) = harness
+        .post(
+            &format!("/users/@me/connections/{riot_id}/refresh"),
+            &alice,
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], 40095, "a refresh token revoked at Riot");
+    let (status, body) = harness
+        .patch(
+            &format!("/users/@me/connections/{riot_id}"),
+            &alice,
+            json!({ "show_activity": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, _) = harness
+        .delete(&format!("/users/@me/connections/{riot_id}"), &alice)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(harness.stored_tokens("riot").await.is_empty());
+    harness.cleanup().await;
+}
+
+#[tokio::test]
+async fn riot_region_routes_the_account_call_to_its_cluster() {
+    let harness = spawn("riot-americas", Setup::RiotAmericas).await;
+    let alice = harness.register("alice_na").await;
+    let flow = harness.begin(&alice, "riot").await;
+    let (status, body) = harness.approve("riot", &flow).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_GATEWAY,
+        "the europe cluster is not asked: {body}"
+    );
+    assert_eq!(
+        harness.fake.lock().expect("fake").riot_hosts_seen,
+        vec![RIOT_AMERICAS.to_string()]
+    );
+    harness.fake.lock().expect("fake").riot_host = RIOT_AMERICAS.into();
+    let flow = harness.begin(&alice, "riot").await;
+    let (status, body) = harness.approve("riot", &flow).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(riot_connection(&harness, &alice).await["name"], "Faker#KR1");
+    let partial = ConnectionService::configure(
+        Some(&harness.http),
+        Some(ENC_KEY),
+        vec![(
+            ConnectionProvider::Riot,
+            Credentials {
+                client_id: RIOT_ID.into(),
+                client_secret: String::new(),
+            },
+        )],
+    )
+    .expect("partial service");
+    assert!(
+        !partial.available(ConnectionProvider::Riot),
+        "an identifier without its secret leaves Riot off"
+    );
+    harness.cleanup().await;
+}
+
 #[tokio::test]
 async fn unconfigured_providers_are_reported_and_refused() {
     let harness = spawn("bare", Setup::Bare).await;
@@ -1756,10 +2182,11 @@ async fn unconfigured_providers_are_reported_and_refused() {
             ("spotify".to_string(), false),
             ("twitch".to_string(), false),
             ("steam".to_string(), false),
+            ("riot".to_string(), false),
             ("domain".to_string(), false),
         ]
     );
-    for provider in ["github", "spotify", "twitch", "steam"] {
+    for provider in ["github", "spotify", "twitch", "steam", "riot"] {
         let (status, body) = harness
             .post(
                 &format!("/users/@me/connections/{provider}/authorize"),

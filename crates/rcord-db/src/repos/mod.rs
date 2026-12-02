@@ -124,6 +124,8 @@ mod j47e_tests;
 #[cfg(test)]
 mod j48_tests;
 #[cfg(test)]
+mod j49_tests;
+#[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]
 mod preferences_tests;

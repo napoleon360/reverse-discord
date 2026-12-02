@@ -76,7 +76,7 @@ Vérifiez aussi, sans les modifier :
 
 ### Connexions vérifiées (facultatif, J46b)
 
-Les connexions de profil (GitHub, Spotify, Twitch, Steam, domaine) sont vérifiées par le service lui-même. La vérification de domaine marche sans rien ajouter : le serveur interroge le résolveur DNS de `/etc/resolv.conf` (ou `RCORD_DNS_RESOLVER=<ip>[:port]`). Pour les autres, ajoutez :
+Les connexions de profil (GitHub, Spotify, Twitch, Steam, Riot Games, domaine) sont vérifiées par le service lui-même. La vérification de domaine marche sans rien ajouter : le serveur interroge le résolveur DNS de `/etc/resolv.conf` (ou `RCORD_DNS_RESOLVER=<ip>[:port]`). Pour les autres, ajoutez :
 
 ```
 RCORD_PUBLIC_URL=https://pi.<votre-tailnet>.ts.net
@@ -86,10 +86,13 @@ RCORD_OAUTH_SPOTIFY_CLIENT_ID=...
 RCORD_OAUTH_TWITCH_CLIENT_ID=...
 RCORD_OAUTH_TWITCH_CLIENT_SECRET=...
 RCORD_OAUTH_STEAM_CLIENT_SECRET=<clé Web API Steam>
+RCORD_OAUTH_RIOT_CLIENT_ID=...
+RCORD_OAUTH_RIOT_CLIENT_SECRET=...
+RCORD_OAUTH_RIOT_REGION=europe
 ```
 
 - `RCORD_PUBLIC_URL` est l’origine https exacte de l’instance (sans chemin ni barre finale) : c’est d’elle que le serveur tire l’adresse de retour, jamais du client.
-- Chez chaque fournisseur, déclarez une application dont l’adresse de retour est `https://<hôte>/api/v1/connections/<fournisseur>/callback` (`github`, `spotify`, `twitch`) : GitHub → Settings → Developer settings → OAuth Apps ; Spotify → developer.spotify.com/dashboard (Web API) ; Twitch → dev.twitch.tv/console/apps. Steam n’a pas d’application : demandez une clé Web API sur steamcommunity.com/dev/apikey (domaine de l’instance).
+- Chez chaque fournisseur, déclarez une application dont l’adresse de retour est `https://<hôte>/api/v1/connections/<fournisseur>/callback` (`github`, `spotify`, `twitch`, `riot`) : GitHub → Settings → Developer settings → OAuth Apps ; Spotify → developer.spotify.com/dashboard (Web API) ; Twitch → dev.twitch.tv/console/apps ; Riot Games → developer.riotgames.com, produit approuvé avec accès RSO (une clé de développement ne suffit pas, démarche en section 16.1 de `docs/guide-admin.md`). Riot Games reste désactivé tant que ses deux identifiants manquent ; `RCORD_OAUTH_RIOT_REGION` choisit la grappe de l’API Account (`europe`, `americas` ou `asia`). Steam n’a pas d’application : demandez une clé Web API sur steamcommunity.com/dev/apikey (domaine de l’instance).
 - Un fournisseur sans identifiants reste affiché « Non configuré » dans Paramètres → Connexions ; le journal de démarrage liste `available=` et `unavailable=`.
 - Une instance joignable seulement par le tailnet convient : le navigateur de l’utilisateur revient sur l’instance, le fournisseur ne la contacte jamais. Le Pi, lui, doit joindre les API des fournisseurs (sortie https).
 

@@ -21,6 +21,7 @@ use std::time::Duration;
 
 pub const PUBLIC_URL_VAR: &str = "RCORD_PUBLIC_URL";
 pub const ENC_KEY_VAR: &str = "RCORD_OAUTH_ENC_KEY";
+pub const RIOT_REGION_VAR: &str = "RCORD_OAUTH_RIOT_REGION";
 pub const ROUTE_PREFIX: &str = "/api/v1/connections";
 pub const START_ROUTE: &str = "/api/v1/connections/{provider}/start";
 pub const CALLBACK_ROUTE: &str = "/api/v1/connections/{provider}/callback";
@@ -57,6 +58,7 @@ pub struct ConnectionService {
     pub dns: dns::Resolver,
     pub web: Network,
     pub activity_every: Duration,
+    pub riot_region: RiotRegion,
 }
 
 impl Default for ConnectionService {
@@ -70,7 +72,50 @@ impl Default for ConnectionService {
             dns: dns::Resolver::new(None),
             web: Network::Public,
             activity_every: ACTIVITY_EVERY,
+            riot_region: RiotRegion::default(),
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RiotRegion {
+    #[default]
+    Europe,
+    Americas,
+    Asia,
+}
+
+impl RiotRegion {
+    pub const ALL: [RiotRegion; 3] = [Self::Europe, Self::Americas, Self::Asia];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Europe => "europe",
+            Self::Americas => "americas",
+            Self::Asia => "asia",
+        }
+    }
+
+    pub fn parse(raw: &str) -> anyhow::Result<Self> {
+        let value = raw.trim().to_ascii_lowercase();
+        if value.is_empty() {
+            return Ok(Self::default());
+        }
+        Self::ALL
+            .into_iter()
+            .find(|region| region.as_str() == value)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "{RIOT_REGION_VAR} must be europe, americas or asia (empty means europe)"
+                )
+            })
+    }
+
+    pub fn account_url(self) -> String {
+        format!(
+            "https://{}.api.riotgames.com/riot/account/v1/accounts/me",
+            self.as_str()
+        )
     }
 }
 
@@ -202,6 +247,7 @@ impl ConnectionService {
             dns: dns::Resolver::new(None),
             web: Network::Public,
             activity_every: ACTIVITY_EVERY,
+            riot_region: RiotRegion::default(),
         })
     }
 
@@ -227,6 +273,7 @@ impl ConnectionService {
             credentials,
         )?;
         service.dns = dns::Resolver::from_env()?;
+        service.riot_region = RiotRegion::parse(&read(RIOT_REGION_VAR))?;
         Ok(service)
     }
 
@@ -589,6 +636,52 @@ mod tests {
             .providers()
             .iter()
             .all(|info| !info.available));
+    }
+
+    #[test]
+    fn riot_needs_its_secret_and_reads_a_known_region() {
+        let configured = |secret: &str| {
+            ConnectionService::configure(
+                Some("https://chat.example.org"),
+                Some("9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"),
+                vec![(
+                    ConnectionProvider::Riot,
+                    Credentials {
+                        client_id: "riot-id".into(),
+                        client_secret: secret.into(),
+                    },
+                )],
+            )
+            .expect("service")
+        };
+        assert!(configured("riot-secret").available(ConnectionProvider::Riot));
+        assert!(
+            !configured("  ").available(ConnectionProvider::Riot),
+            "RSO always authenticates the client"
+        );
+        assert!(!ConnectionService::default().available(ConnectionProvider::Riot));
+        assert_eq!(configured("s").riot_region, RiotRegion::Europe);
+        assert_eq!(
+            credential_vars(ConnectionProvider::Riot),
+            (
+                "RCORD_OAUTH_RIOT_CLIENT_ID".to_string(),
+                "RCORD_OAUTH_RIOT_CLIENT_SECRET".to_string()
+            )
+        );
+        assert_eq!(RiotRegion::parse("").expect("empty"), RiotRegion::Europe);
+        assert_eq!(RiotRegion::parse("  ").expect("blank"), RiotRegion::Europe);
+        assert_eq!(
+            RiotRegion::parse(" Americas ").expect("americas"),
+            RiotRegion::Americas
+        );
+        assert_eq!(RiotRegion::parse("asia").expect("asia"), RiotRegion::Asia);
+        for refused in ["sea", "euw", "europe-west", "na1", "ap"] {
+            assert!(RiotRegion::parse(refused).is_err(), "{refused}");
+        }
+        assert_eq!(
+            RiotRegion::Asia.account_url(),
+            "https://asia.api.riotgames.com/riot/account/v1/accounts/me"
+        );
     }
 
     #[test]

@@ -51,7 +51,7 @@ fn everything(guild: Option<GuildId>) -> DetailsView {
 async fn migration_0036_adds_profile_columns_and_tables() {
     let db = seeded().await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 46);
+    assert_eq!(crate::pool::latest_migration(), 47);
     let basics = full_profile::basics(pool, ALICE)
         .await
         .expect("basics")

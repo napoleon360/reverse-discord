@@ -426,6 +426,32 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn issue_code(issue: PasswordIssue) -> &'static str {
+        match issue {
+            PasswordIssue::TooShort => "too_short",
+            PasswordIssue::TooLong => "too_long",
+            PasswordIssue::Common => "common",
+            PasswordIssue::Repetitive => "repetitive",
+            PasswordIssue::MatchesUsername => "matches_username",
+        }
+    }
+
+    #[test]
+    fn password_vectors_shared_with_the_interface_hold() {
+        let vectors: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("password_vectors.json")).expect("vectors");
+        assert!(vectors.len() >= 20);
+        for vector in vectors {
+            let password = vector["password"].as_str().expect("password");
+            let username = vector["username"].as_str().expect("username");
+            assert_eq!(
+                password_problem(password, username).map(issue_code),
+                vector["issue"].as_str(),
+                "{password:?} for {username:?}"
+            );
+        }
+    }
+
     #[test]
     fn passwords_need_twelve_characters_and_must_not_be_trivial() {
         for strong in [

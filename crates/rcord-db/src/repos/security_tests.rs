@@ -166,7 +166,7 @@ async fn migration_0012_replays_on_a_populated_0011_database() {
     let pool = &db.pool;
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        46
+        47
     );
     assert_eq!(count(pool, "SELECT COUNT(*) FROM sessions").await, 0);
     for token in ["jeton-en-clair", "jeton-revoque", "jeton-perime"] {
@@ -267,7 +267,7 @@ async fn migration_0012_replays_on_a_populated_0011_database() {
     let name = backups[0]
         .file_name()
         .map(|n| n.to_string_lossy().into_owned());
-    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0011-to-0046-")));
+    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0011-to-0047-")));
     let saved = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(SqliteConnectOptions::from_str(&url_of(&backups[0])).expect("backup options"))

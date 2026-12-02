@@ -143,10 +143,10 @@ fn report_connections(service: &crate::connections::ConnectionService) {
         "verified account connections"
     );
     if service.public_url().is_none() {
-        warn!("{} is not set: GitHub, Spotify, Twitch and Steam connections stay unavailable (no OAuth callback address)", crate::connections::PUBLIC_URL_VAR);
+        warn!("{} is not set: GitHub, Spotify, Twitch, Steam and Riot Games connections stay unavailable (no OAuth callback address)", crate::connections::PUBLIC_URL_VAR);
     }
     if !service.seals() {
-        warn!("{} is not set: GitHub, Spotify and Twitch connections stay unavailable (their tokens are only stored encrypted)", crate::connections::ENC_KEY_VAR);
+        warn!("{} is not set: GitHub, Spotify, Twitch and Riot Games connections stay unavailable (their tokens are only stored encrypted)", crate::connections::ENC_KEY_VAR);
     }
     if service.dns.server().is_none() {
         warn!("{} is not set and /etc/resolv.conf names no resolver: domain verification stays unavailable", crate::connections::dns::RESOLVER_VAR);

@@ -137,10 +137,10 @@ async fn migration_0041_moves_the_discover_category_to_the_new_column() {
     let directory = scratch("migration");
     let db = migrated_from_0040(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 46);
+    assert_eq!(crate::pool::latest_migration(), 47);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        46
+        47
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -153,7 +153,7 @@ async fn migration_0041_moves_the_discover_category_to_the_new_column() {
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0040-to-0046-")),
+            .any(|name| name.starts_with("pre-migration-0040-to-0047-")),
         "{copies:?}"
     );
     assert_eq!(

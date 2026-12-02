@@ -100,6 +100,8 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_OAUTH_SPOTIFY_CLIENT_ID` | vide | J46b : application Spotify (PKCE `S256`, sans secret ; `RCORD_OAUTH_SPOTIFY_CLIENT_SECRET` est lu mais inutile) |
 | `RCORD_OAUTH_TWITCH_CLIENT_ID`, `RCORD_OAUTH_TWITCH_CLIENT_SECRET` | vides | J46b : application Twitch (secret client, pas de PKCE) |
 | `RCORD_OAUTH_STEAM_CLIENT_SECRET` | vide | J46b : clé Web API Steam (pseudo et date de création) ; Steam OpenID n’a pas d’identifiant client |
+| `RCORD_OAUTH_RIOT_CLIENT_ID`, `RCORD_OAUTH_RIOT_CLIENT_SECRET` | vides | J49 : application Riot Sign On (RSO) approuvée par Riot (secret client envoyé en HTTP Basic, PKCE `S256`) ; vides, Riot Games reste « Non configuré » |
+| `RCORD_OAUTH_RIOT_REGION` | `europe` | J49 : grappe de l’API Account de Riot lue pour le Riot ID (`europe`, `americas` ou `asia` ; vide ou espaces valent `europe`, toute autre valeur arrête le démarrage) |
 | `RCORD_DNS_RESOLVER` | vide | J46b : `ip` ou `ip:port` du résolveur DNS utilisé pour la vérification de domaine (TXT, puis A et AAAA du fichier `.well-known`) ; vide : premier `nameserver` de `/etc/resolv.conf`, sinon vérification de domaine indisponible (cas de Windows, où `tools/scripts/run-local.ps1` le pose d’après la configuration DNS du système, avec `RCORD_PUBLIC_URL=http://127.0.0.1:<port>` et une `RCORD_OAUTH_ENC_KEY` de développement gardée dans `dev-secrets.env`) |
 | `RUST_LOG` | `info` | filtre des journaux (`tracing`) |
 
@@ -392,7 +394,18 @@ Les connexions de profil remplacent les « comptes liés » saisis à la main de
 
 - **GitHub** (OAuth 2.0, PKCE `S256`), **Spotify** (OAuth 2.0, PKCE `S256`, sans secret client) et **Twitch** (OAuth 2.0, secret client) : déclarez une application chez le fournisseur avec l’adresse de retour `https://<hôte>/api/v1/connections/<github|spotify|twitch>/callback`, puis posez `RCORD_PUBLIC_URL`, `RCORD_OAUTH_ENC_KEY` et les identifiants (section 4). Portées demandées : aucune pour GitHub et Twitch (profil public), `user-read-private user-read-currently-playing` pour Spotify (abonnement Premium, abonnés et titre en cours si l’utilisateur l’affiche comme statut).
 - **Steam** (OpenID 2.0) : `RCORD_PUBLIC_URL` et `RCORD_OAUTH_STEAM_CLIENT_SECRET` (clé Web API). Le serveur revérifie chaque assertion auprès de Steam (`check_authentication`) et n’accepte que l’adresse de retour exacte du flux.
+- **Riot Games** (Riot Sign On, OAuth 2.0 avec PKCE `S256`, J49) : `RCORD_PUBLIC_URL`, `RCORD_OAUTH_ENC_KEY`, `RCORD_OAUTH_RIOT_CLIENT_ID`, `RCORD_OAUTH_RIOT_CLIENT_SECRET` et, au besoin, `RCORD_OAUTH_RIOT_REGION` (section 4). Portées demandées : `openid offline_access`. Le compte vérifié est lu par `/riot/account/v1/accounts/me` : le `puuid` sert d’identifiant, le profil affiche le Riot ID exact `gameName#tagLine` sans lien. Livré **désactivé** : sans identifiants, la tuile reste « Non configuré ».
 - **Domaine** : aucune clé ; il faut un résolveur DNS (`/etc/resolv.conf` sur le Pi, `RCORD_DNS_RESOLVER` ailleurs). Le serveur lit `_rcord.<domaine>` en TXT ou `https://<domaine>/.well-known/rcord-verification.txt`, n’ouvre de connexion que vers des adresses publiques résolues par lui (jamais la boucle locale, le réseau privé ni les métadonnées cloud), en https sur le port 443, 5 s et 4 Kio au plus.
+
+### 16.1 Obtenir l’accès Riot Sign On (J49)
+
+RSO n’est ouvert qu’aux produits approuvés par Riot : une clé de développement (Personal ou Development API Key) ne donne pas accès à `auth.riotgames.com`. Démarche :
+
+1. Créez un compte sur developer.riotgames.com et enregistrez votre instance comme **produit** (« Register Product ») : nom, description de l’usage (afficher sur le profil rcord un Riot ID prouvé par Riot), URL publique de l’instance, politique de confidentialité (la page « Confidentialité & Données » de l’instance, `GET /api/v1/instance/privacy`, convient).
+2. Demandez la clé de production et l’accès RSO dans la fiche du produit (« RSO Integration »). Riot examine la demande ; seule une application approuvée reçoit un identifiant client RSO et son secret.
+3. Déclarez chez Riot l’adresse de retour exacte `https://<hôte>/api/v1/connections/riot/callback` (même origine que `RCORD_PUBLIC_URL`), la méthode d’authentification du client « Client Secret Basic » et les portées `openid` et `offline_access`.
+4. Posez `RCORD_OAUTH_RIOT_CLIENT_ID`, `RCORD_OAUTH_RIOT_CLIENT_SECRET` et `RCORD_OAUTH_RIOT_REGION` (grappe la plus proche du serveur : `europe`, `americas` ou `asia` ; les comptes sont identiques dans toutes) dans `/etc/rcord/rcord.env`, puis redémarrez : le journal doit lister `riot` dans `available=`.
+5. Essayez avec un vrai compte Riot : Paramètres → Connexions → Riot Games, puis « Actualiser » après un changement de Riot ID. **Non essayé à ce jour** : le flux n’a tourné que contre un faux serveur RSO local (e2e `e2e_j46b_oauth_connections`, scénario Chrome J49).
 
 Sécurité : le flux part de rcord (`POST …/authorize`, ticket d’une minute), passe par une page de départ qui pose un cookie de liaison `HttpOnly; SameSite=Lax` puis redirige vers le fournisseur avec un `state` signé (HMAC-SHA256, 10 minutes, usage unique, lié au compte, au fournisseur et au navigateur) ; la page de retour, sans script, refuse un `state` falsifié, expiré, rejoué ou venu d’un autre navigateur. Les jetons sont chiffrés en AES-256-GCM en base (la table refuse une valeur en clair), jamais renvoyés par l’API ni journalisés. Débits : 10 lancements par 10 minutes et par compte, 30 pages de retour puis une toutes les 5 s par adresse, 10 vérifications de domaine par 10 minutes, 6 actualisations par minute ; 20 connexions par compte dont 5 domaines.
 
@@ -401,7 +414,8 @@ Exploitation :
 - Le journal de démarrage écrit `verified account connections available=… unavailable=…` et un avertissement par prérequis manquant.
 - Changer `RCORD_OAUTH_ENC_KEY` rend illisibles les jetons déjà enregistrés : « Actualiser » répond alors `40095` et l’utilisateur doit relier son compte. Une restauration de sauvegarde exige la même clé.
 - « Afficher Spotify comme statut » interroge Spotify toutes les 30 s pour au plus 200 utilisateurs connectés.
-- Déconnecter un compte dans rcord efface ses jetons du serveur ; pour retirer aussi l’autorisation chez le fournisseur, l’utilisateur la révoque dans les réglages de GitHub, Spotify ou Twitch.
+- Déconnecter un compte dans rcord efface ses jetons du serveur ; pour retirer aussi l’autorisation chez le fournisseur, l’utilisateur la révoque dans les réglages de GitHub, Spotify, Twitch ou de son compte Riot (« Applications connectées »).
+- Riot Games : comme les autres fournisseurs, une connexion lancée depuis rcord ouvre une page de départ que n’importe quel navigateur peut terminer (limite SEC-024 de `docs/audit-securite.md`, encore ouverte) ; Riot n’ayant pas d’activité relevée, l’aggravation Spotify (relevé continu) ne s’applique pas.
 
 ## 17. Relais TURN auto-hébergé (J48)
 
