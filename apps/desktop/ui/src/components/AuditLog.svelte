@@ -12,6 +12,7 @@
     channel_create: "Salon créé",
     channel_update: "Salon modifié",
     channel_delete: "Salon supprimé",
+    overwrite_create: "Permissions d'un salon ajoutées",
     overwrite_update: "Permissions d'un salon modifiées",
     overwrite_delete: "Permissions d'un salon réinitialisées",
     role_create: "Rôle créé",

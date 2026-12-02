@@ -83,7 +83,7 @@ export type ModalValue = { custom_id: string; value: string };
 
 export type ActionRow = { components: AppComponent[] };
 
-export type MessageInteraction = { id: Id; name: string; user_id: Id; deferred?: boolean };
+export type MessageInteraction = { id: Id; name: string; user_id: Id; deferred?: boolean; context_menu?: boolean };
 
 export type AppMessage = {
   application_id?: Id;
@@ -127,6 +127,8 @@ export type CommandOption = {
   autocomplete?: boolean;
 };
 
+export const COMMAND_CHAT_INPUT = 1;
+
 export type ApplicationCommand = {
   id: Id;
   application_id: Id;
@@ -134,7 +136,13 @@ export type ApplicationCommand = {
   name: string;
   description: string;
   options?: CommandOption[];
+  type?: number;
+  default_member_permissions?: number | null;
 };
+
+export function isSlashCommand(command: ApplicationCommand): boolean {
+  return (command.type ?? COMMAND_CHAT_INPUT) === COMMAND_CHAT_INPUT;
+}
 
 export type AvailableCommand = ApplicationCommand & {
   application_name: string;

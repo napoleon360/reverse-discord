@@ -55,14 +55,21 @@ enum Target {
     Dm(ChannelId),
 }
 
-struct Staged {
-    filename: String,
+pub(super) struct Staged {
+    pub(super) filename: String,
     declared: Option<String>,
     head: Vec<u8>,
-    size: u64,
+    pub(super) size: u64,
     voice: Option<VoiceNote>,
-    spoiler: bool,
+    pub(super) spoiler: bool,
     encrypted: bool,
+    pub(super) description: Option<String>,
+}
+
+impl Staged {
+    pub(super) fn detected(&self) -> Detected {
+        media::sniff(&self.head, self.declared.as_deref())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,7 +158,7 @@ pub(super) fn invalid_multipart(err: MultipartError) -> AppError {
     }
 }
 
-fn sanitized_filename(raw: Option<&str>) -> String {
+pub(super) fn sanitized_filename(raw: Option<&str>) -> String {
     let base = raw
         .unwrap_or_default()
         .rsplit(['/', '\\'])
@@ -248,6 +255,7 @@ pub(super) fn present(state: &AppState, scope: UrlScope, stored: &StoredAttachme
         spoiler: stored.spoiler,
         encrypted: stored.encrypted,
         animated: stored.animated,
+        description: stored.description.clone(),
     }
 }
 
@@ -571,7 +579,11 @@ async fn quota_rooms(state: &AppState, user_id: UserId) -> AppResult<QuotaRooms>
     })
 }
 
-async fn stage(mut field: Field<'_>, temp_path: &FilePath, limit: u64) -> AppResult<Staged> {
+pub(super) async fn stage(
+    mut field: Field<'_>,
+    temp_path: &FilePath,
+    limit: u64,
+) -> AppResult<Staged> {
     let filename = sanitized_filename(field.file_name());
     let declared = field.content_type().and_then(normalized_content_type);
     let mut out = tokio::fs::File::create(temp_path)
@@ -599,6 +611,7 @@ async fn stage(mut field: Field<'_>, temp_path: &FilePath, limit: u64) -> AppRes
         voice: None,
         spoiler: false,
         encrypted: false,
+        description: None,
     })
 }
 
@@ -708,7 +721,7 @@ async fn process_image(
     outcome.map_err(super::profile_media::media_refusal)
 }
 
-async fn store(
+pub(super) async fn store(
     state: &AppState,
     user_id: UserId,
     id: AttachmentId,
@@ -750,6 +763,7 @@ async fn store(
         spoiler: staged.spoiler,
         encrypted: staged.encrypted,
         animated: false,
+        description: staged.description,
     };
     match detected {
         Detected::Image(kind) => {
@@ -779,7 +793,7 @@ async fn store(
     Ok(present(state, UrlScope::Private, &record))
 }
 
-async fn reserve_quota(
+pub(super) async fn reserve_quota(
     state: &AppState,
     user_id: UserId,
     ticket: &mut UploadTicket,
@@ -800,7 +814,7 @@ async fn reserve_quota(
     }))
 }
 
-async fn discard(state: &AppState, id: AttachmentId) {
+pub(super) async fn discard(state: &AppState, id: AttachmentId) {
     let stored_name = id.to_string();
     let names = [
         format!("{stored_name}{UPLOAD_SUFFIX}"),

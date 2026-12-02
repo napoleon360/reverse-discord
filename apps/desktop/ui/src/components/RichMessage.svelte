@@ -475,7 +475,10 @@
           onclick={(event) => mentionClicked(node.id, event)}>@{node.label}</button
         >{:else}<span class="mention" class:self={node.self} style:color={node.color ?? undefined}
           >@{node.label}</span
-        >{/if}{:else if node.kind === "channel"}<button
+        >{/if}{:else if node.kind === "channel" && node.hidden === true}<span
+        class="mention channel hidden"
+        data-testid="hidden-channel-mention">#{node.name}</span
+      >{:else if node.kind === "channel"}<button
         type="button"
         class="mention channel"
         onclick={() => onchannel?.(node.id)}>#{node.name}</button
@@ -1129,6 +1132,10 @@
   .mention.self {
     background-color: var(--bg-mention-self);
     color: var(--text-warning);
+  }
+  .mention.hidden {
+    color: var(--text-muted);
+    font-style: italic;
   }
   .attachment-slots {
     display: flex;

@@ -100,6 +100,20 @@ export function runCommand(channelId: Id, commandId: Id, options: OptionValue[])
   });
 }
 
+export function runContextCommand(
+  channelId: Id,
+  commandId: Id,
+  kind: "user_command" | "message_command",
+  targetId: Id,
+): Promise<InteractionAccepted> {
+  return request<InteractionAccepted>("POST", "/interactions", {
+    type: kind,
+    channel_id: channelId,
+    command_id: commandId,
+    target_id: targetId,
+  });
+}
+
 export function submitModal(modalId: Id, values: ModalValue[]): Promise<InteractionAccepted> {
   return request<InteractionAccepted>("POST", "/interactions", {
     type: "modal_submit",

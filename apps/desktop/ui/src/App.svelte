@@ -772,6 +772,7 @@
           userId={$app.profileCard.userId}
           x={$app.profileCard.x}
           y={$app.profileCard.y}
+          intent={$app.profileCard.intent}
           onclose={closeProfile}
         />
       {/if}

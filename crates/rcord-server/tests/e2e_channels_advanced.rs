@@ -480,11 +480,9 @@ async fn slowmode_delays_members_and_spares_channel_and_message_managers() {
     assert_eq!(updated["topic"], "Annonces de la semaine");
     assert_eq!(updated["slowmode_secs"], 2);
     assert_eq!(updated["user_limit"], 0);
-    let redacted = next_dispatch(&mut bob_ws, "CHANNEL_UPDATE").await;
-    assert_eq!(redacted["topic"], "", "{redacted}");
-    assert_eq!(redacted["slowmode_secs"], 2);
     let announced = next_dispatch(&mut bob_ws, "CHANNEL_UPDATE").await;
     assert_eq!(announced["topic"], "Annonces de la semaine", "{announced}");
+    assert_eq!(announced["slowmode_secs"], 2);
     let listed = server.channels(&bob, guild_id).await;
     let seen = listed
         .iter()
@@ -710,13 +708,11 @@ async fn category_overwrites_are_inherited_and_a_sync_drops_the_channel_exceptio
     assert!(state_of(&states, plans).is_none(), "{states}");
     assert!(state_of(&states, general).is_some(), "{states}");
     let listed = server.channels(&bob, guild_id).await;
-    let masked = listed
-        .iter()
-        .find(|channel| channel["id"] == json!(plans.to_string()))
-        .expect("listed channel");
-    assert_eq!(
-        masked["topic"], "",
-        "a hidden channel keeps its topic private"
+    assert!(
+        listed
+            .iter()
+            .all(|channel| channel["id"] != json!(plans.to_string())),
+        "a hidden channel leaves the list of whoever cannot see it"
     );
     let listed = server.channels(&alice, guild_id).await;
     let clear = listed
@@ -725,14 +721,11 @@ async fn category_overwrites_are_inherited_and_a_sync_drops_the_channel_exceptio
         .expect("listed channel");
     assert_eq!(clear["topic"], "Feuille de route");
     let (_, ready) = connect_as(&server, &bob).await;
-    let snapshot = ready["channels"]
+    assert!(ready["channels"]
         .as_array()
         .expect("ready channels")
         .iter()
-        .find(|channel| channel["id"] == json!(plans.to_string()))
-        .expect("channel in READY")
-        .clone();
-    assert_eq!(snapshot["topic"], "");
+        .all(|channel| channel["id"] != json!(plans.to_string())));
 
     let (status, reopened) = server
         .put(

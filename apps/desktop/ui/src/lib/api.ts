@@ -88,6 +88,7 @@ export type Attachment = {
   spoiler?: boolean;
   encrypted?: boolean;
   animated?: boolean;
+  description?: string | null;
 };
 
 export type CustomEmoji = {
@@ -590,6 +591,7 @@ export type AuditActionType =
   | "channel_create"
   | "channel_update"
   | "channel_delete"
+  | "overwrite_create"
   | "overwrite_update"
   | "overwrite_delete"
   | "role_create"

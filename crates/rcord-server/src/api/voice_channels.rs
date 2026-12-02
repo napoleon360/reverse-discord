@@ -156,11 +156,7 @@ pub(super) async fn spawn_temporary(
         temp_voice_owner_id: Some(user_id),
         ..channel
     };
-    let _ = state.events.send(GatewayEvent::guild(
-        created.guild_id,
-        "CHANNEL_CREATE",
-        GatewayEvent::payload(&created),
-    ));
+    super::channels::announce_creation(state, &created).await;
     announce_permissions_sync(state, &created);
     Audit::new(created.guild_id, user_id, AuditActionType::ChannelCreate)
         .target(created.id)

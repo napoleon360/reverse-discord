@@ -508,6 +508,7 @@ pub(super) async fn run_slash(
             name,
             user_id: invoker,
             deferred: false,
+            context_menu: false,
         }),
     };
     let report = execute(state, &run, false).await;
@@ -537,6 +538,8 @@ pub(super) async fn slash_commands(
                     name,
                     description,
                     options: Vec::new(),
+                    kind: rcord_proto::application::CommandType::ChatInput,
+                    default_member_permissions: None,
                 },
                 application_name: AUTOMATION_AUTHOR_NAME.into(),
                 application_icon_url: None,

@@ -423,3 +423,21 @@ export function embedColor(embed: RichEmbed): string | null {
 export function toggledBit(mask: number, bit: number, on: boolean): number {
   return on ? mask | bit : mask & ~bit;
 }
+
+const COMMAND_USER_TYPE = 2;
+const COMMAND_MESSAGE_TYPE = 3;
+
+export function contextCommands<T extends ApplicationCommand & { application_name: string }>(
+  listed: readonly T[],
+  kind: "user" | "message",
+): T[] {
+  const wanted = kind === "user" ? COMMAND_USER_TYPE : COMMAND_MESSAGE_TYPE;
+  return listed
+    .filter((command) => command.type === wanted)
+    .slice()
+    .sort(
+      (left, right) =>
+        left.application_name.localeCompare(right.application_name, "fr") ||
+        left.name.localeCompare(right.name, "fr"),
+    );
+}

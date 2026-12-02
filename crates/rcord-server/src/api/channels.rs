@@ -12,8 +12,8 @@ use axum::Json;
 use rcord_db::repos::{channels, roles};
 use rcord_proto::channel_tools::TEMP_OWNER_FIELDS;
 use rcord_proto::gateway::{
-    ChannelDeleteEvent, ChannelPermissionsSyncEvent, CHANNEL_DELETE, CHANNEL_PERMISSIONS_SYNC,
-    CHANNEL_UPDATE,
+    ChannelDeleteEvent, ChannelPermissionsSyncEvent, CHANNEL_CREATE, CHANNEL_DELETE,
+    CHANNEL_PERMISSIONS_SYNC, CHANNEL_UPDATE,
 };
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::moderation::AuditActionType;
@@ -22,7 +22,9 @@ use rcord_proto::rest::{
     CHANNEL_POSITION_MAX, CHANNEL_REORDER_MAX, CHANNEL_SLOWMODE_MAX_SECS, CHANNEL_TOPIC_MAX_CHARS,
     CHANNEL_USER_LIMIT_MAX,
 };
+use rcord_proto::social::PermissionOverwrite;
 use rcord_proto::{Permissions, ProtoError};
+use std::collections::HashSet;
 
 fn validated_position(position: i32) -> AppResult<i32> {
     if (0..=CHANNEL_POSITION_MAX).contains(&position) {
@@ -259,10 +261,6 @@ fn refuse_hidden_moves(
     Ok(())
 }
 
-fn has_private_fields(channel: &Channel) -> bool {
-    !channel.topic.is_empty() || !channel.voice_status.is_empty()
-}
-
 fn public_view(channel: &Channel) -> Channel {
     Channel {
         topic: String::new(),
@@ -271,20 +269,45 @@ fn public_view(channel: &Channel) -> Channel {
     }
 }
 
-fn announce_update(state: &AppState, channel: &Channel) {
-    let _ = state.events.send(GatewayEvent::guild(
-        channel.guild_id,
+pub(super) async fn with_overwrites(state: &AppState, mut channel: Channel) -> AppResult<Channel> {
+    channel.permission_overwrites = roles::overwrites(&state.db.pool, channel.id)
+        .await?
+        .iter()
+        .map(PermissionOverwrite::from)
+        .collect();
+    Ok(channel)
+}
+
+pub(super) async fn announce_update(state: &AppState, channel: &Channel) {
+    let shown = match with_overwrites(state, channel.clone()).await {
+        Ok(shown) => shown,
+        Err(error) => {
+            tracing::warn!(%error, "channel overwrites could not be read");
+            channel.clone()
+        }
+    };
+    let _ = state.events.send(GatewayEvent::channel(
+        shown.guild_id,
+        shown.id,
         CHANNEL_UPDATE,
-        GatewayEvent::payload(&public_view(channel)),
+        GatewayEvent::payload(&shown),
     ));
-    if has_private_fields(channel) {
-        let _ = state.events.send(GatewayEvent::channel(
-            channel.guild_id,
-            channel.id,
-            CHANNEL_UPDATE,
-            GatewayEvent::payload(channel),
-        ));
-    }
+}
+
+pub(super) async fn announce_creation(state: &AppState, channel: &Channel) {
+    let shown = match with_overwrites(state, channel.clone()).await {
+        Ok(shown) => shown,
+        Err(error) => {
+            tracing::warn!(%error, "channel overwrites could not be read");
+            channel.clone()
+        }
+    };
+    let _ = state.events.send(GatewayEvent::channel(
+        shown.guild_id,
+        shown.id,
+        CHANNEL_CREATE,
+        GatewayEvent::payload(&shown),
+    ));
 }
 
 pub(super) fn announce_permissions_sync(state: &AppState, channel: &Channel) {
@@ -304,20 +327,35 @@ pub(crate) async fn visible_to(
     user_id: UserId,
     listed: Vec<Channel>,
 ) -> AppResult<Vec<Channel>> {
-    if !listed.iter().any(has_private_fields) {
-        return Ok(listed);
-    }
-    let visible = roles::visible_channel_ids(&state.db.pool, guild_id, user_id)
+    let visible: HashSet<ChannelId> = roles::visible_channel_ids(&state.db.pool, guild_id, user_id)
         .await?
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let holding: HashSet<ChannelId> = listed
+        .iter()
+        .filter(|channel| visible.contains(&channel.id))
+        .filter_map(|channel| channel.parent_id)
+        .collect();
+    let overwrites = roles::guild_overwrites(&state.db.pool, guild_id).await?;
     Ok(listed
         .into_iter()
-        .map(|channel| {
+        .filter_map(|channel| {
             if visible.contains(&channel.id) {
-                channel
+                Some(channel)
+            } else if channel.kind == ChannelType::Category && holding.contains(&channel.id) {
+                Some(public_view(&channel))
             } else {
-                public_view(&channel)
+                None
             }
+        })
+        .map(|mut channel| {
+            channel.permission_overwrites = overwrites
+                .iter()
+                .filter(|overwrite| overwrite.channel_id == channel.id)
+                .map(PermissionOverwrite::from)
+                .collect();
+            channel
         })
         .collect())
 }
@@ -362,11 +400,7 @@ pub async fn create(
             .min(CHANNEL_POSITION_MAX),
     );
     channels::insert(&state.db.pool, &ch).await?;
-    let _ = state.events.send(GatewayEvent::guild(
-        guild_id,
-        "CHANNEL_CREATE",
-        GatewayEvent::payload(&ch),
-    ));
+    announce_creation(&state, &ch).await;
     Audit::new(guild_id, user.id, AuditActionType::ChannelCreate)
         .target(ch.id)
         .changes(serde_json::json!({ "old": null, "new": &ch }))
@@ -381,7 +415,7 @@ pub async fn show(
     Path(channel_id): Path<u64>,
 ) -> AppResult<Json<Channel>> {
     let access = super::roles::channel_access(&state, channel_id, user.id).await?;
-    Ok(Json(access.channel))
+    Ok(Json(with_overwrites(&state, access.channel).await?))
 }
 
 pub async fn update(
@@ -415,7 +449,7 @@ pub async fn update(
     if current.is_announcement && !next.is_announcement {
         super::announcements::forget_source(&state, next.id).await?;
     }
-    announce_update(&state, &next);
+    announce_update(&state, &next).await;
     if next.parent_id != current.parent_id {
         announce_permissions_sync(&state, &next);
         voice_state::reconcile(&state, next.guild_id).await;
@@ -454,7 +488,7 @@ pub async fn reorder(
         channels::apply_layout(&state.db.pool, &moved).await?;
         let mut reparented = false;
         for channel in &moved {
-            announce_update(&state, channel);
+            announce_update(&state, channel).await;
             let previous = current.iter().find(|known| known.id == channel.id);
             if previous.is_some_and(|known| known.parent_id != channel.parent_id) {
                 announce_permissions_sync(&state, channel);
@@ -527,6 +561,7 @@ mod tests {
             is_temp_voice_generator: false,
             temp_voice_owner_id: None,
             is_announcement: false,
+            permission_overwrites: Vec::new(),
         }
     }
 
@@ -820,7 +855,6 @@ mod tests {
             voice_status: "En ranked".into(),
             ..described.clone()
         };
-        assert!(has_private_fields(&statused));
         assert_eq!(public_view(&statused).voice_status, "");
         assert_eq!(public_view(&described).topic, "");
         assert_eq!(public_view(&described).slowmode_secs, 30);

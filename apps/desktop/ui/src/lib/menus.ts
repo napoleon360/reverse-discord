@@ -3,7 +3,8 @@ import * as api from "./api";
 import { ApiError, getBaseUrl, request } from "./api";
 import type { DmChannel, DmMessage, Id, Message, NotificationLevel } from "./api";
 import { composerInsert, openChatOverlay } from "./chatOverlay";
-import { menuRefresh, uiIntent } from "./contextMenu";
+import { contextMenu, menuRefresh, uiIntent } from "./contextMenu";
+import { TIMEOUT_PRESETS } from "./timeoutDurations";
 import type { MenuAction, MenuItem, MenuTarget, MenuView, UiIntent } from "./contextMenu";
 import type { IconName } from "./icons";
 import { messageLink } from "./messageLinks";
@@ -56,6 +57,7 @@ import {
   notificationSetting,
   openDirectMessage,
   openOverwriteEditor,
+  openProfile,
   openReport,
   refreshGuilds,
   removeChannel,
@@ -88,8 +90,8 @@ import {
 } from "./store";
 import { banMember, kickMember, timeoutMember } from "./moderation";
 import type { AppState } from "./store";
-import { runCommand } from "./botsApi";
-import { commandLists, commandsFor } from "./slashCommands";
+import { commandsFor, contextCommands, contextLists, runContext } from "./slashCommands";
+import type { ContextTarget } from "./slashCommands";
 import { issueInvite, sendInvite } from "./inviteActions";
 import { DEFAULT_INVITE } from "./inviteOptions";
 import { inviteLink } from "./invites";
@@ -102,17 +104,9 @@ type MuteScope = "guild" | "channel" | "dm";
 const CONFIRM_MS = 2_500;
 const LEVELS: readonly NotificationLevel[] = ["all", "mentions", "nothing"];
 
-type TimeoutChoice = { id: string; label: string; seconds: number };
-
 const HELD_VOLUMES_KEY = "rcord.mutedVolumes";
 const STREAM_REQUEST_REFUSED_CODE = 40086;
 const QUICK_REACTIONS: readonly string[] = ["👍", "❤️", "😂", "🎉", "😮", "😢"];
-const TIMEOUT_CHOICES: readonly TimeoutChoice[] = [
-  { id: "1m", label: "1 minute", seconds: 60 },
-  { id: "10m", label: "10 minutes", seconds: 10 * 60 },
-  { id: "1h", label: "1 heure", seconds: 60 * 60 },
-  { id: "24h", label: "24 heures", seconds: 24 * 60 * 60 },
-];
 const LABELS: Readonly<Record<MenuTarget["kind"], string>> = {
   member: "Actions sur le membre",
   "voice-member": "Actions sur le participant",
@@ -450,6 +444,9 @@ function memberItems(userId: Id): MenuItem[] {
       ),
     );
   }
+  if (inGuild && guildId !== null) {
+    items.push(...applicationItems({ kind: "user", userId }, guildId, null));
+  }
   if (inGuild) {
     const presence = state.voiceStates[userId];
     const voice = voiceModerationRights(state, userId);
@@ -522,11 +519,18 @@ function memberItems(userId: Id): MenuItem[] {
         id: "timeout",
         label: "Exclure temporairement",
         icon: "clock",
-        items: TIMEOUT_CHOICES.map((choice) =>
-          action(`timeout-${choice.id}`, choice.label, undefined, () =>
-            settle(timeoutMember(userId, choice.seconds, "")),
+        items: [
+          ...TIMEOUT_PRESETS.map((choice) =>
+            action(`timeout-${choice.id}`, choice.label, undefined, () =>
+              settle(timeoutMember(userId, choice.seconds, "")),
+            ),
           ),
-        ),
+          separator("timeout-custom"),
+          action("timeout-custom", "Durée personnalisée…", "pencil", () => {
+            const view = get(contextMenu);
+            openProfile(userId, view?.x ?? 0, view?.y ?? 0, "timeout");
+          }),
+        ],
       });
     }
     if (rights.kick) {
@@ -777,6 +781,7 @@ function guildMessageItems(messageId: Id): MenuItem[] {
       moderate,
     ),
   );
+  items.push(...applicationItems({ kind: "message", messageId }, guildId, message.channel_id));
   if (moderate) {
     items.push(
       action("select", "Sélectionner des messages", "check-square", () =>
@@ -1036,8 +1041,24 @@ function askedRecently(userId: Id): boolean {
   return Date.now() - (askedAt.get(userId) ?? 0) < STREAM_ASK_MS;
 }
 
-function applicationItems(userId: Id, guildId: Id, channelId: Id): MenuItem[] {
-  const listed = get(commandLists)[guildId];
+function interactionChannel(guildId: Id, preferred: Id | null): Id | null {
+  const state = get(app);
+  const usable = (channelId: Id | null): boolean =>
+    channelId !== null &&
+    state.channels.some(
+      (channel) => channel.id === channelId && channel.guild_id === guildId && channel.kind === "text",
+    );
+  if (state.mode === "guild" && state.activeGuildId === guildId && usable(state.activeChannelId)) {
+    return state.activeChannelId;
+  }
+  if (usable(preferred)) {
+    return preferred;
+  }
+  return state.channels.find((channel) => channel.guild_id === guildId && channel.kind === "text")?.id ?? null;
+}
+
+function applicationItems(target: ContextTarget, guildId: Id, preferred: Id | null): MenuItem[] {
+  const listed = get(contextLists)[guildId];
   if (listed === undefined) {
     if (commandsAsked !== guildId) {
       commandsAsked = guildId;
@@ -1045,31 +1066,29 @@ function applicationItems(userId: Id, guildId: Id, channelId: Id): MenuItem[] {
     }
     return [];
   }
-  const fitting = listed.flatMap((command) => {
-    const options = command.options ?? [];
-    const first = options[0];
-    const lone = options.filter((option) => option.required === true).every((option) => option === first);
-    return first?.type === "user" && lone ? [{ command, option: first.name }] : [];
-  });
-  if (fitting.length === 0) {
+  const fitting = contextCommands(listed, target.kind);
+  const channelId = interactionChannel(guildId, preferred);
+  if (fitting.length === 0 || channelId === null) {
     return [];
   }
-  const state = get(app);
-  const active = state.mode === "guild" && state.activeGuildId === guildId ? state.activeChannelId : null;
-  const where = active ?? channelId;
   return [
     {
       kind: "submenu",
       id: "applications",
       label: "Applications",
       icon: "bot",
-      items: fitting.slice(0, 12).map(({ command, option }) =>
-        action(`app-${command.id}`, `/${command.name}`, undefined, () =>
-          void runCommand(where, command.id, [{ name: option, value: userId }])
-            .then(() => confirmed(`/${command.name} envoyée`, command.application_name))
-            .catch((failure: unknown) =>
-              fail(failure instanceof ApiError ? failure.message : "La commande n'a pas pu être envoyée"),
-            ),
+      items: fitting.map((command) =>
+        action(
+          `app-${command.id}`,
+          command.name,
+          undefined,
+          () =>
+            void runContext(channelId, command, target).then((problem) => {
+              if (problem !== null) {
+                fail(problem);
+              }
+            }),
+          { hint: command.application_name },
         ),
       ),
     },
@@ -1270,7 +1289,7 @@ function voiceMemberItems(userId: Id, channelId: Id): MenuItem[] {
   }
   if (!self) {
     if (inGuild && guildId !== null) {
-      items.push(...applicationItems(userId, guildId, channelId));
+      items.push(...applicationItems({ kind: "user", userId }, guildId, null));
     }
     items.push(...serverInviteItems(userId, guildId));
     if (friendship?.kind === "friend") {

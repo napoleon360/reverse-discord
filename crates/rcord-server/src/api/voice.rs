@@ -689,10 +689,7 @@ pub async fn moderate(
             "channel_id and disconnect cannot be combined".into(),
         ));
     }
-    let current = state
-        .voice
-        .get(target)
-        .filter(|current| current.in_guild(guild_id));
+    let current = state.voice.get_in(target, guild_id);
     if (disconnect || body.channel_id.is_some()) && current.is_none() {
         return Err(AppError::BadRequest(
             "the member is not connected to a voice channel of this guild".into(),
@@ -779,9 +776,9 @@ pub async fn moderate(
         }
     }
     if disconnect {
-        voice_state::leave(&state, target);
+        voice_state::leave_guild_member(&state, guild_id, target);
     } else if let Some(destination) = destination {
-        if let Some((before, after)) = state.voice.move_to(target, destination) {
+        if let Some((before, after)) = state.voice.move_in(target, guild_id, destination) {
             if before.channel_id != after.channel_id {
                 voice_state::drop_sfu_session(&state, target, before.channel_id);
                 voice_state::announce_state(&state, target, &after);
@@ -793,10 +790,7 @@ pub async fn moderate(
             }
         }
     }
-    let latest = state
-        .voice
-        .get(target)
-        .filter(|latest| latest.in_guild(guild_id));
+    let latest = state.voice.get_in(target, guild_id);
     let mut entries: Vec<(AuditActionType, serde_json::Value)> = Vec::new();
     if let Some(muted) = body.server_mute {
         entries.push((

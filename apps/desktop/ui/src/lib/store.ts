@@ -326,7 +326,7 @@ export type DmSearchState = {
 
 export type HomeView = "friends" | "saved";
 
-export type ProfileCard = { userId: Id; x: number; y: number };
+export type ProfileCard = { userId: Id; x: number; y: number; intent?: "timeout" };
 
 export type InviteOptions = { maxUses?: number; ttlSecs?: number };
 
@@ -1802,12 +1802,70 @@ function rememberedSince(state: AppState, userId: Id, presence: VoicePresence): 
   return occupancyStart(Object.values(state.voiceStates), presence.channelId) ?? Date.now();
 }
 
-function readVoiceStates(value: unknown): Record<Id, VoicePresence> {
+const botSeats = new Map<Id, Map<Id, VoicePresence>>();
+
+function preferredSeat(userId: Id): VoicePresence | null {
+  const seats = botSeats.get(userId);
+  if (seats === undefined) {
+    return null;
+  }
+  const target = voiceTarget?.guildId ?? null;
+  const active = get(app).activeGuildId;
+  return (
+    (target === null ? undefined : seats.get(target)) ??
+    (active === null ? undefined : seats.get(active)) ??
+    seats.values().next().value ??
+    null
+  );
+}
+
+function seatBot(userId: Id, guildId: Id, presence: VoicePresence | null): VoicePresence | null {
+  const seats = new Map(botSeats.get(userId) ?? []);
+  if (presence === null) {
+    seats.delete(guildId);
+  } else {
+    seats.set(guildId, presence);
+  }
+  if (seats.size === 0) {
+    botSeats.delete(userId);
+  } else {
+    botSeats.set(userId, seats);
+  }
+  return preferredSeat(userId);
+}
+
+function showBotSeats(): void {
+  if (botSeats.size === 0) {
+    return;
+  }
+  app.update((state) => {
+    const voiceStates = { ...state.voiceStates };
+    for (const userId of botSeats.keys()) {
+      const seat = preferredSeat(userId);
+      if (seat === null) {
+        delete voiceStates[userId];
+      } else {
+        voiceStates[userId] = seat;
+      }
+    }
+    return { ...state, voiceStates };
+  });
+}
+
+function readVoiceStates(value: unknown, fresh = false): Record<Id, VoicePresence> {
   const voiceStates: Record<Id, VoicePresence> = {};
+  if (fresh) {
+    botSeats.clear();
+  }
   for (const entry of entries(value)) {
     const parsed = readVoiceState(entry);
     if (parsed !== null && parsed.presence !== null) {
-      voiceStates[parsed.userId] = parsed.presence;
+      const guildId = parsed.presence.guildId;
+      if (parsed.presence.bot === true && guildId !== null) {
+        voiceStates[parsed.userId] = seatBot(parsed.userId, guildId, parsed.presence) ?? parsed.presence;
+      } else {
+        voiceStates[parsed.userId] = parsed.presence;
+      }
     }
   }
   return voiceStates;
@@ -2090,6 +2148,7 @@ function readAttachment(entry: unknown): Attachment | null {
     spoiler: payload.spoiler === true,
     encrypted: payload.encrypted === true,
     animated: payload.animated === true,
+    description: text(payload.description),
   };
 }
 
@@ -3415,7 +3474,7 @@ function applyReady(payload: Record<string, unknown>): void {
       rich[parsed[0]] = readRich(record(entry));
     }
   }
-  const voiceStates = readVoiceStates(payload.voice_states);
+  const voiceStates = readVoiceStates(payload.voice_states, true);
   const calls = readCalls(payload.calls);
   const self = record(payload.user);
   const isInstanceAdmin = self?.is_instance_admin === true;
@@ -3518,10 +3577,13 @@ function applyVoiceState(payload: Record<string, unknown>): void {
   }
   const { userId } = parsed;
   const previous = get(app).voiceStates[userId];
-  const presence =
+  const stamped =
     parsed.presence !== null && parsed.presence.since === null
       ? { ...parsed.presence, since: rememberedSince(get(app), userId, parsed.presence) }
       : parsed.presence;
+  const seatGuild = text(payload.guild_id);
+  const seated = payload.bot === true && seatGuild !== null;
+  const presence = seated ? seatBot(userId, seatGuild, stamped) : stamped;
   app.update((state) => {
     const voiceStates = { ...state.voiceStates };
     const speaking = { ...state.speaking };
@@ -4937,6 +4999,17 @@ function scheduleAccessRefresh(): void {
               }
             : state,
         );
+        const current = get(app);
+        const lost =
+          current.activeGuildId === guildId &&
+          current.activeChannelId !== null &&
+          !channels.some((channel) => channel.id === current.activeChannelId);
+        if (lost) {
+          const fallback = sortChannels(channels).find((channel) => channel.kind === "text");
+          if (fallback !== undefined) {
+            void selectChannel(fallback.id);
+          }
+        }
       })
       .catch(() => undefined);
   }, READ_STATE_REFRESH_MS);
@@ -5391,6 +5464,9 @@ function applyDispatch(event: string, data: unknown): void {
     applyMemberRemove(payload);
   } else if (event === "GUILD_MEMBER_UPDATE") {
     applyMemberUpdate(payload);
+    if (text(payload.user_id) === get(app).user?.id && text(payload.guild_id) === get(app).activeGuildId) {
+      scheduleAccessRefresh();
+    }
   } else if (event === "GUILD_MEMBER_PROFILE_UPDATE") {
     applyMemberProfile(readMemberProfile(payload));
   } else if (event === "GUILD_EMOJIS_UPDATE") {
@@ -5406,8 +5482,14 @@ function applyDispatch(event: string, data: unknown): void {
     applyBulkDelete(payload);
   } else if (event === "GUILD_ROLE_CREATE" || event === "GUILD_ROLE_UPDATE") {
     applyRoleUpsert(payload);
+    if (text(payload.guild_id) === get(app).activeGuildId) {
+      scheduleAccessRefresh();
+    }
   } else if (event === "GUILD_ROLE_DELETE") {
     applyRoleDelete(payload);
+    if (text(payload.guild_id) === get(app).activeGuildId) {
+      scheduleAccessRefresh();
+    }
   } else if (event === "CHANNEL_UPDATE") {
     const channel = readChannel(payload);
     if (channel !== null) {
@@ -5754,6 +5836,7 @@ async function openGuild(guildId: Id, preferredChannelId: Id | null = null): Pro
     mode: "guild",
     activeGuildId: guildId,
   }));
+  showBotSeats();
   await syncGuild(guildId, preferredChannelId);
 }
 
@@ -8275,8 +8358,8 @@ export async function saveProfile(patch: ProfilePatch): Promise<boolean> {
   return true;
 }
 
-export function openProfile(userId: Id, x: number, y: number): void {
-  app.update((state) => ({ ...state, profileCard: { userId, x, y } }));
+export function openProfile(userId: Id, x: number, y: number, intent?: "timeout"): void {
+  app.update((state) => ({ ...state, profileCard: { userId, x, y, intent } }));
   void api
     .getUser(userId)
     .then((user) => app.update((state) => replaceUser(state, user)))

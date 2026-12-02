@@ -21,6 +21,7 @@
     dmUnreadCount,
     editableContent,
     fetchDmReactors,
+    blockFriend,
     findUser,
     hideEmbeds,
     jumpToDmMessage,
@@ -85,6 +86,31 @@
   let secretStarting = $state(false);
   const secret = $derived(channel.is_encrypted === true);
   const official = $derived(channel.is_system_dm === true);
+  const botPeer = $derived(
+    channel.is_group
+      ? null
+      : (channel.recipients.find((user) => user.id !== $app.user?.id && user.bot === true) ?? null),
+  );
+  const botBlocked = $derived(
+    botPeer !== null &&
+      $app.relationships.some((entry) => entry.user.id === botPeer.id && entry.kind === "blocked"),
+  );
+  let blockArmed = $state(false);
+  let blocking = $state(false);
+
+  async function blockBot(): Promise<void> {
+    if (botPeer === null || blocking) {
+      return;
+    }
+    if (!blockArmed) {
+      blockArmed = true;
+      return;
+    }
+    blocking = true;
+    await blockFriend(botPeer.id);
+    blocking = false;
+    blockArmed = false;
+  }
   const NOTICE_ACTIONS: Readonly<Record<string, { label: string; section: "devices" | "data" }>> = {
     security: { label: "Appareils et sessions", section: "devices" },
     export: { label: "Confidentialité et données", section: "data" },
@@ -855,6 +881,30 @@
         {secretLock}
       </p>
     {/if}
+    {#if botPeer !== null}
+      <div class="official-readonly bot-opened" role="note" data-testid="bot-dm-notice">
+        <Icon name="bot" size={16} />
+        <span class="bot-opened-text">
+          Conversation ouverte par l'application « {displayName(botPeer, botPeer.id)} ». Vous ne pouvez pas lui
+          répondre ici.
+        </span>
+        {#if botBlocked}
+          <span class="bot-blocked" data-testid="bot-dm-blocked">Application bloquée</span>
+        {:else}
+          <button
+            type="button"
+            class="bot-block"
+            class:armed={blockArmed}
+            data-testid="bot-dm-block"
+            disabled={blocking}
+            onclick={() => void blockBot()}
+            onblur={() => (blockArmed = false)}
+          >
+            {blockArmed ? "Confirmer le blocage" : "Bloquer l'application"}
+          </button>
+        {/if}
+      </div>
+    {/if}
     {#if official}
       <p class="official-readonly" role="note" data-testid="system-dm-readonly">
         <Icon name="shield-check" size={16} />
@@ -862,10 +912,12 @@
       </p>
     {/if}
     <Composer
-      disabled={official || secretLock !== null}
+      disabled={official || secretLock !== null || botPeer !== null}
       placeholder={official
         ? "Fil officiel en lecture seule"
-        : secretLock !== null
+        : botPeer !== null
+          ? "Les applications ne reçoivent pas de réponse en message privé"
+          : secretLock !== null
           ? "Envoi suspendu dans cette conversation secrète"
           : `Envoyer un message à ${title}`}
       label="Message privé"
@@ -1012,6 +1064,52 @@
     background-color: var(--rcord-bg-accent-faint, rgba(99, 102, 241, 0.08));
     color: var(--rcord-text-muted, var(--text-muted));
     font-size: 0.8125rem;
+  }
+  .bot-opened-text {
+    flex: 1;
+    min-width: 0;
+  }
+  .bot-block {
+    flex-shrink: 0;
+    padding: 4px 10px;
+    border: 1px solid var(--text-danger);
+    border-radius: var(--rcord-radius-sm, 6px);
+    background: transparent;
+    color: var(--text-danger);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1);
+  }
+  .bot-block:hover,
+  .bot-block.armed {
+    background-color: var(--bg-danger-soft);
+  }
+  .bot-block:focus-visible {
+    outline: 2px solid var(--rcord-focus-ring);
+    outline-offset: 2px;
+  }
+  .bot-block:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+  .bot-blocked {
+    flex-shrink: 0;
+    color: var(--text-muted);
+    font-weight: 600;
+  }
+  @media (max-width: 767px) {
+    .bot-opened {
+      flex-wrap: wrap;
+    }
+    .bot-block {
+      min-height: 44px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .bot-block {
+      transition: none;
+    }
   }
   .notice-action {
     display: inline-flex;

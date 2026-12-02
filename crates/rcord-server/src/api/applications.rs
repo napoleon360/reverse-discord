@@ -15,12 +15,13 @@ use rcord_db::repos::applications::{
 use rcord_db::repos::{channels, guilds, moderation, sessions, users};
 use rcord_proto::application::{
     bot_username, command_problem, valid_application_name, Application, ApplicationCommand,
-    ApplicationInstall, AvailableCommand, BotTokenReset, CommandScope, CommandSpec,
+    ApplicationInstall, AvailableCommand, BotTokenReset, CommandScope, CommandSpec, CommandType,
     CommandsUpdateEvent, CreateApplicationRequest, CreatedApplication, InstallPreview,
     InstallRequest, InstallableGuild, Intents, UpdateApplicationRequest, UpdateIntentsRequest,
     APPLICATION_COMMANDS_UPDATE, APPLICATION_DESCRIPTION_MAX_CHARS, APPLICATION_LIMIT,
     APPLICATION_LIMIT_CODE, BOT_PEER_REFUSED, BOT_PEER_REFUSED_CODE, COMMAND_LIMIT,
-    COMMAND_LIMIT_CODE, MAX_APPLICATIONS_PER_USER, MAX_COMMANDS_PER_APPLICATION,
+    COMMAND_LIMIT_CODE, CONTEXT_COMMANDS_PER_TYPE, CONTEXT_COMMAND_LIMIT,
+    CONTEXT_COMMAND_LIMIT_CODE, MAX_APPLICATIONS_PER_USER, MAX_COMMANDS_PER_APPLICATION,
 };
 use rcord_proto::ids::{ApplicationId, CommandId, GuildId, UserId};
 use rcord_proto::moderation::AuditActionType;
@@ -391,10 +392,19 @@ pub async fn list_commands(
 }
 
 fn checked_specs(specs: &[CommandSpec]) -> AppResult<()> {
-    if specs.len() > MAX_COMMANDS_PER_APPLICATION {
+    let counted = |kind: CommandType| specs.iter().filter(|spec| spec.kind == kind).count();
+    if counted(CommandType::ChatInput) > MAX_COMMANDS_PER_APPLICATION {
         return Err(AppError::Proto(ProtoError::new(
             COMMAND_LIMIT_CODE,
             COMMAND_LIMIT,
+        )));
+    }
+    if counted(CommandType::User) > CONTEXT_COMMANDS_PER_TYPE
+        || counted(CommandType::Message) > CONTEXT_COMMANDS_PER_TYPE
+    {
+        return Err(AppError::Proto(ProtoError::new(
+            CONTEXT_COMMAND_LIMIT_CODE,
+            CONTEXT_COMMAND_LIMIT,
         )));
     }
     for (index, spec) in specs.iter().enumerate() {
@@ -403,7 +413,7 @@ fn checked_specs(specs: &[CommandSpec]) -> AppResult<()> {
         }
         if specs[..index]
             .iter()
-            .any(|earlier| earlier.name == spec.name)
+            .any(|earlier| earlier.kind == spec.kind && earlier.name == spec.name)
         {
             return Err(AppError::BadRequest(format!(
                 "command {} appears twice",
@@ -450,7 +460,11 @@ pub async fn replace_commands(
     for spec in specs {
         let kept = current
             .iter()
-            .find(|known| known.name == spec.name && known.guild_id == scope.guild_id)
+            .find(|known| {
+                known.name == spec.name
+                    && known.kind == spec.kind
+                    && known.guild_id == scope.guild_id
+            })
             .map(|known| known.id);
         let id = match kept {
             Some(id) => id,
@@ -497,8 +511,14 @@ pub async fn guild_commands(
 ) -> AppResult<Json<Vec<AvailableCommand>>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_member(&state, guild_id, user.id).await?;
+    let granted = guilds::member_permissions(&state.db.pool, guild_id, user.id).await?;
     let mut listed = super::automation_engine::slash_commands(&state, guild_id).await?;
-    listed.extend(applications::guild_commands(&state.db.pool, guild_id).await?);
+    listed.extend(
+        applications::guild_commands(&state.db.pool, guild_id)
+            .await?
+            .into_iter()
+            .filter(|available| available.command.usable_with(granted)),
+    );
     Ok(Json(listed))
 }
 
@@ -655,6 +675,7 @@ pub async fn after_departure(state: &AppState, guild_id: GuildId, user_id: UserI
     state
         .interactions
         .forget_bot_in_guild(record.bot_user_id, guild_id);
+    state.bot_voice.revoke_seat(record.bot_user_id, guild_id);
     match applications::forget_install(&state.db.pool, guild_id, record.id).await {
         Ok(Some(role_id)) => drop_application_role(state, guild_id, role_id).await,
         Ok(None) => {}

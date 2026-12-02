@@ -56,11 +56,35 @@ struct Ticket {
     expires: Instant,
 }
 
+type BotSeat = (UserId, GuildId);
+
 #[derive(Default)]
 pub struct BotVoiceHub {
-    tickets: Mutex<HashMap<UserId, Ticket>>,
-    live: Mutex<HashMap<UserId, u64>>,
+    tickets: Mutex<HashMap<BotSeat, Ticket>>,
+    live: Mutex<HashMap<BotSeat, u64>>,
     next: AtomicU64,
+}
+
+pub const BOT_VOICE_MAX_ENV: &str = "RCORD_BOT_VOICE_MAX";
+pub const BOT_VOICE_MAX_CEILING: usize = 256;
+
+pub fn parse_cap(raw: &str) -> anyhow::Result<usize> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(rcord_proto::bot_voice::BOT_VOICE_PER_INSTANCE);
+    }
+    let cap: usize = trimmed
+        .parse()
+        .map_err(|_| anyhow::anyhow!("{BOT_VOICE_MAX_ENV} must be a whole number"))?;
+    anyhow::ensure!(
+        (1..=BOT_VOICE_MAX_CEILING).contains(&cap),
+        "{BOT_VOICE_MAX_ENV} must be between 1 and {BOT_VOICE_MAX_CEILING}"
+    );
+    Ok(cap)
+}
+
+pub fn cap_from_env() -> anyhow::Result<usize> {
+    parse_cap(&std::env::var(BOT_VOICE_MAX_ENV).unwrap_or_default())
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -68,12 +92,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl BotVoiceHub {
-    pub fn issue(&self, bot_user_id: UserId, channel_id: ChannelId, now: Instant) -> String {
+    pub fn issue(
+        &self,
+        bot_user_id: UserId,
+        guild_id: GuildId,
+        channel_id: ChannelId,
+        now: Instant,
+    ) -> String {
         let mut bytes = [0u8; BOT_VOICE_TICKET_BYTES];
         rand::thread_rng().fill_bytes(&mut bytes);
         let ticket = hex::encode(bytes);
         lock(&self.tickets).insert(
-            bot_user_id,
+            (bot_user_id, guild_id),
             Ticket {
                 digest: sessions::token_hash(&ticket),
                 channel_id,
@@ -83,36 +113,57 @@ impl BotVoiceHub {
         ticket
     }
 
-    pub fn redeem(&self, bot_user_id: UserId, ticket: &str, now: Instant) -> Option<ChannelId> {
-        let entry = lock(&self.tickets).remove(&bot_user_id)?;
+    pub fn redeem(
+        &self,
+        bot_user_id: UserId,
+        ticket: &str,
+        now: Instant,
+    ) -> Option<(GuildId, ChannelId)> {
         let digest = sessions::token_hash(ticket);
-        (constant_time_eq(entry.digest.as_bytes(), digest.as_bytes()) && now < entry.expires)
-            .then_some(entry.channel_id)
+        let mut tickets = lock(&self.tickets);
+        let found = tickets
+            .iter()
+            .find(|((owner, _), entry)| {
+                *owner == bot_user_id
+                    && constant_time_eq(entry.digest.as_bytes(), digest.as_bytes())
+            })
+            .map(|(seat, _)| *seat);
+        let Some(seat) = found else {
+            tickets.retain(|(owner, _), _| *owner != bot_user_id);
+            return None;
+        };
+        let entry = tickets.remove(&seat)?;
+        (now < entry.expires).then_some((seat.1, entry.channel_id))
     }
 
     pub fn revoke(&self, bot_user_id: UserId) {
-        lock(&self.tickets).remove(&bot_user_id);
-        lock(&self.live).remove(&bot_user_id);
+        lock(&self.tickets).retain(|(owner, _), _| *owner != bot_user_id);
+        lock(&self.live).retain(|(owner, _), _| *owner != bot_user_id);
     }
 
-    pub fn attach(&self, bot_user_id: UserId) -> u64 {
+    pub fn revoke_seat(&self, bot_user_id: UserId, guild_id: GuildId) {
+        lock(&self.tickets).remove(&(bot_user_id, guild_id));
+        lock(&self.live).remove(&(bot_user_id, guild_id));
+    }
+
+    pub fn attach(&self, bot_user_id: UserId, guild_id: GuildId) -> u64 {
         let connection = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        lock(&self.live).insert(bot_user_id, connection);
+        lock(&self.live).insert((bot_user_id, guild_id), connection);
         connection
     }
 
-    pub fn holds(&self, bot_user_id: UserId, connection: u64) -> bool {
-        lock(&self.live).get(&bot_user_id) == Some(&connection)
+    pub fn holds(&self, bot_user_id: UserId, guild_id: GuildId, connection: u64) -> bool {
+        lock(&self.live).get(&(bot_user_id, guild_id)) == Some(&connection)
     }
 
-    pub fn is_live(&self, bot_user_id: UserId) -> bool {
-        lock(&self.live).contains_key(&bot_user_id)
+    pub fn is_live(&self, bot_user_id: UserId, guild_id: GuildId) -> bool {
+        lock(&self.live).contains_key(&(bot_user_id, guild_id))
     }
 
-    pub fn detach(&self, bot_user_id: UserId, connection: u64) {
+    pub fn detach(&self, bot_user_id: UserId, guild_id: GuildId, connection: u64) {
         let mut live = lock(&self.live);
-        if live.get(&bot_user_id) == Some(&connection) {
-            live.remove(&bot_user_id);
+        if live.get(&(bot_user_id, guild_id)) == Some(&connection) {
+            live.remove(&(bot_user_id, guild_id));
         }
     }
 }
@@ -168,7 +219,7 @@ fn send_ticket(state: &AppState, bot_user_id: UserId, current: &VoiceState) {
     };
     let ticket = state
         .bot_voice
-        .issue(bot_user_id, current.channel_id, Instant::now());
+        .issue(bot_user_id, guild_id, current.channel_id, Instant::now());
     let update = BotVoiceServerUpdate {
         guild_id,
         channel_id: current.channel_id,
@@ -284,7 +335,7 @@ async fn join(
     let current = state
         .voice
         .update(bot_user_id, channel_id, flags)
-        .or_else(|| state.voice.get(bot_user_id))
+        .or_else(|| state.voice.get_in(bot_user_id, guild_id))
         .ok_or(AppError::NotFound)?;
     voice_state::announce_state(state, bot_user_id, &current);
     Ok(current)
@@ -319,8 +370,16 @@ pub async fn update(state: &AppState, bot_user_id: UserId, data: Option<serde_js
         return;
     }
     let Some(channel_id) = request.channel_id else {
-        state.bot_voice.revoke(bot_user_id);
-        voice_state::leave(state, bot_user_id);
+        match request.guild_id {
+            Some(guild_id) => {
+                state.bot_voice.revoke_seat(bot_user_id, guild_id);
+                voice_state::leave_guild_member(state, guild_id, bot_user_id);
+            }
+            None => {
+                state.bot_voice.revoke(bot_user_id);
+                voice_state::leave(state, bot_user_id);
+            }
+        }
         return;
     };
     let flags = VoiceFlags {
@@ -329,13 +388,15 @@ pub async fn update(state: &AppState, bot_user_id: UserId, data: Option<serde_js
         self_stream: false,
         self_video: false,
     };
-    if let Some(current) = state
-        .voice
-        .get(bot_user_id)
-        .filter(|current| current.channel_id == channel_id)
-    {
+    if let Some((guild_id, current)) = request.guild_id.and_then(|guild_id| {
+        state
+            .voice
+            .get_in(bot_user_id, guild_id)
+            .filter(|current| current.channel_id == channel_id)
+            .map(|current| (guild_id, current))
+    }) {
         voice_state::apply_flags(state, bot_user_id, channel_id, flags);
-        if !state.bot_voice.is_live(bot_user_id) {
+        if !state.bot_voice.is_live(bot_user_id, guild_id) {
             send_ticket(state, bot_user_id, &current);
         }
         return;
@@ -476,7 +537,7 @@ async fn refuse(socket: &mut WebSocket, message: &str) {
     let _ = socket.send(Message::Close(None)).await;
 }
 
-async fn greeted(socket: &mut WebSocket, state: &AppState) -> Option<(UserId, ChannelId)> {
+async fn greeted(socket: &mut WebSocket, state: &AppState) -> Option<(UserId, GuildId, ChannelId)> {
     let first = tokio::time::timeout(
         Duration::from_millis(BOT_VOICE_HELLO_TIMEOUT_MS),
         socket.recv(),
@@ -490,10 +551,11 @@ async fn greeted(socket: &mut WebSocket, state: &AppState) -> Option<(UserId, Ch
     let BotVoiceClientMessage::Hello { token, ticket } = serde_json::from_str(&text).ok()?;
     let secret = bot_token_of(&token)?;
     let bot = crate::auth::authenticate_bot(state, secret).await.ok()??;
-    let channel_id = state
-        .bot_voice
-        .redeem(bot.bot_user_id, &ticket, Instant::now())?;
-    Some((bot.bot_user_id, channel_id))
+    let (guild_id, channel_id) =
+        state
+            .bot_voice
+            .redeem(bot.bot_user_id, &ticket, Instant::now())?;
+    Some((bot.bot_user_id, guild_id, channel_id))
 }
 
 fn publish_speaking(state: &AppState, bot_user_id: UserId, current: &VoiceState, speaking: bool) {
@@ -605,7 +667,7 @@ impl Session {
         self.speaking = false;
         if let Some(current) = state
             .voice
-            .get(self.bot_user_id)
+            .get_in(self.bot_user_id, self.guild_id)
             .filter(|current| current.channel_id == self.channel_id)
         {
             publish_speaking(state, self.bot_user_id, &current, false);
@@ -621,10 +683,13 @@ enum Verdict {
 }
 
 async fn verdict(state: &AppState, session: &Session, connection: u64) -> Verdict {
-    if !state.bot_voice.holds(session.bot_user_id, connection) {
+    if !state
+        .bot_voice
+        .holds(session.bot_user_id, session.guild_id, connection)
+    {
         return Verdict::Close;
     }
-    match state.voice.get(session.bot_user_id) {
+    match state.voice.get_in(session.bot_user_id, session.guild_id) {
         Some(current) if current.channel_id == session.channel_id => {}
         Some(moved) => return Verdict::Move(moved),
         None => return Verdict::Close,
@@ -647,7 +712,7 @@ async fn verdict(state: &AppState, session: &Session, connection: u64) -> Verdic
 }
 
 async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission::LobbyTicket) {
-    let Some((bot_user_id, channel_id)) = greeted(&mut socket, &state).await else {
+    let Some((bot_user_id, guild_id, channel_id)) = greeted(&mut socket, &state).await else {
         refuse(&mut socket, "unauthorized").await;
         return;
     };
@@ -658,13 +723,9 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
     drop(ticket);
     let Some(current) = state
         .voice
-        .get(bot_user_id)
+        .get_in(bot_user_id, guild_id)
         .filter(|current| current.channel_id == channel_id && current.bot)
     else {
-        refuse(&mut socket, "not in a voice channel").await;
-        return;
-    };
-    let Some(guild_id) = current.guild_id else {
         refuse(&mut socket, "not in a voice channel").await;
         return;
     };
@@ -672,11 +733,11 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
         .await
         .is_err()
     {
-        voice_state::leave(&state, bot_user_id);
+        voice_state::leave_guild_member(&state, guild_id, bot_user_id);
         refuse(&mut socket, "missing permission to speak").await;
         return;
     }
-    let connection = state.bot_voice.attach(bot_user_id);
+    let connection = state.bot_voice.attach(bot_user_id, guild_id);
     let (outbound, mut queue) = mpsc::channel(OUTBOUND_QUEUE);
     let relay =
         state
@@ -725,7 +786,7 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
                             let now = Instant::now();
                             let Some(current) = state
                                 .voice
-                                .get(bot_user_id)
+                                .get_in(bot_user_id, guild_id)
                                 .filter(|current| current.channel_id == channel_id)
                             else {
                                 break;
@@ -777,7 +838,7 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
                         Verdict::Stay => {}
                         Verdict::Close => break,
                         Verdict::Leave => {
-                            voice_state::leave(&state, bot_user_id);
+                            voice_state::leave_guild_member(&state, guild_id, bot_user_id);
                             break;
                         }
                         Verdict::Move(current) => {
@@ -801,7 +862,7 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
     session.hush(&state);
     session.feed = None;
     state.relay.leave(channel_id, bot_user_id, relay);
-    state.bot_voice.detach(bot_user_id, connection);
+    state.bot_voice.detach(bot_user_id, guild_id, connection);
     let _ = sink.send(Message::Close(None)).await;
     if let Some(current) = moved {
         send_ticket(&state, bot_user_id, &current);
@@ -818,19 +879,26 @@ mod tests {
         let hub = BotVoiceHub::default();
         let start = Instant::now();
         let bot = UserId::from_u64(7);
+        let guild = GuildId::from_u64(3);
+        let other_guild = GuildId::from_u64(4);
         let channel = ChannelId::from_u64(8);
-        let ticket = hub.issue(bot, channel, start);
+        let elsewhere = ChannelId::from_u64(9);
+        let ticket = hub.issue(bot, guild, channel, start);
         assert_eq!(ticket.len(), BOT_VOICE_TICKET_BYTES * 2);
         assert_eq!(hub.redeem(UserId::from_u64(9), &ticket, start), None);
-        assert_eq!(hub.redeem(bot, &ticket, start), Some(channel));
+        assert_eq!(hub.redeem(bot, &ticket, start), Some((guild, channel)));
         assert_eq!(hub.redeem(bot, &ticket, start), None);
-        let wrong = hub.issue(bot, channel, start);
+        let wrong = hub.issue(bot, guild, channel, start);
         assert_eq!(
             hub.redeem(bot, "0".repeat(wrong.len()).as_str(), start),
             None
         );
-        assert_eq!(hub.redeem(bot, &wrong, start), None);
-        let late = hub.issue(bot, channel, start);
+        assert_eq!(
+            hub.redeem(bot, &wrong, start),
+            None,
+            "a forged attempt burns every pending ticket of the bot"
+        );
+        let late = hub.issue(bot, guild, channel, start);
         assert_eq!(
             hub.redeem(
                 bot,
@@ -839,17 +907,41 @@ mod tests {
             ),
             None
         );
-        let first = hub.attach(bot);
-        let second = hub.attach(bot);
-        assert!(!hub.holds(bot, first));
-        assert!(hub.holds(bot, second));
-        hub.detach(bot, first);
-        assert!(hub.is_live(bot));
-        hub.detach(bot, second);
-        assert!(!hub.is_live(bot));
-        let revoked = hub.issue(bot, channel, start);
+        let here = hub.issue(bot, guild, channel, start);
+        let there = hub.issue(bot, other_guild, elsewhere, start);
+        assert_eq!(
+            hub.redeem(bot, &there, start),
+            Some((other_guild, elsewhere))
+        );
+        assert_eq!(hub.redeem(bot, &here, start), Some((guild, channel)));
+        let first = hub.attach(bot, guild);
+        let second = hub.attach(bot, guild);
+        let parallel = hub.attach(bot, other_guild);
+        assert!(!hub.holds(bot, guild, first));
+        assert!(hub.holds(bot, guild, second));
+        assert!(hub.holds(bot, other_guild, parallel));
+        hub.detach(bot, guild, first);
+        assert!(hub.is_live(bot, guild));
+        hub.detach(bot, guild, second);
+        assert!(!hub.is_live(bot, guild));
+        assert!(hub.is_live(bot, other_guild));
+        hub.revoke_seat(bot, other_guild);
+        assert!(!hub.is_live(bot, other_guild));
+        let revoked = hub.issue(bot, guild, channel, start);
         hub.revoke(bot);
         assert_eq!(hub.redeem(bot, &revoked, start), None);
+    }
+
+    #[test]
+    fn the_global_bot_voice_cap_is_read_and_bounded() {
+        assert_eq!(
+            parse_cap("").expect("default"),
+            rcord_proto::bot_voice::BOT_VOICE_PER_INSTANCE
+        );
+        assert_eq!(parse_cap(" 2 ").expect("two"), 2);
+        assert!(parse_cap("0").is_err());
+        assert!(parse_cap("257").is_err());
+        assert!(parse_cap("beaucoup").is_err());
     }
 
     #[test]

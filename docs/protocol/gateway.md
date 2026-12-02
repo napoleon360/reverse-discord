@@ -273,3 +273,17 @@ Ce que les clients du dépôt appliquent : l’interface web (`store.ts`) traite
 | `GUILD_RAID_UPDATE` | membres qui ont `MANAGE_GUILD` | état du confinement (`guild_id`, `active`, `rule_id`, `started_at`, `until`, `joins`, `pause_invites`, `hold_newcomers`) à son ouverture et à sa levée ; une fin par échéance n’émet rien (le client compare `until` à l’heure) |
 
 Robots : `GUILD_ONBOARDING_UPDATE` relève de l’intent `GUILDS` ; `GUILD_RAID_UPDATE` n’est jamais envoyé à un robot (`event_gate`), les routes du confinement leur étant fermées.
+
+## API des robots v3 (J50a)
+
+| Événement | Destinataires | Charge utile |
+| --- | --- | --- |
+| `INTERACTION_CREATE` (menu `USER`) | robot visé | `data: { type: "user_command", command_id, name, target_id, resolved: { users: { "<id>": User }, members: { "<id>": { role_ids, nick?, timed_out_until?, permissions } } } }` (`permissions` : celles de la cible dans le salon de l’interaction) |
+| `INTERACTION_CREATE` (menu `MESSAGE`) | robot visé | `data: { type: "message_command", command_id, name, target_id, resolved: { messages: { "<id>": Message }, users: { "<auteur>": User } } }` ; le message est complet (contenu, pièces jointes, embeds) même sans l’intent `MESSAGE_CONTENT` |
+| `CHANNEL_CREATE`, `CHANNEL_UPDATE` | membres qui voient le salon | salon complet avec `permission_overwrites: [{ id, type, allow, deny }]` ; un membre qui ne le voit plus n’en reçoit rien et ne le retrouve plus dans `GET /guilds/{id}/channels` ni dans `READY` |
+| `CHANNEL_OVERWRITE_UPDATE`, `CHANNEL_OVERWRITE_DELETE` | guilde | inchangés ; ils précèdent `CHANNEL_UPDATE` et vident le cache de visibilité des connexions, le client relit alors sa liste de salons |
+| `VOICE_STATE_UPDATE` | guilde | un robot peut apparaître dans un salon de chaque serveur ; son départ d’un serveur (`channel_id: null`, `guild_id`) ne touche pas ses autres sièges |
+| `VOICE_STATE_REFUSED` | robot | `40088` quand le plafond global `RCORD_BOT_VOICE_MAX` est atteint |
+
+Choix rcord : `data.type` reste le discriminant textuel du protocole rcord (`"command"`, `"component"`, …) ; le type numérique de la commande (2 ou 3) est porté par l’objet commande. L’interface relit sa liste de salons à chaque `CHANNEL_OVERWRITE_*`, `CHANNEL_PERMISSIONS_SYNC`, changement de rôle du serveur ou de ses propres rôles.
+

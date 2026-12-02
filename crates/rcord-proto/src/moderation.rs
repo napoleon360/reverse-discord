@@ -18,6 +18,8 @@ pub const BULK_DELETE_MIN: usize = 2;
 pub const BULK_DELETE_MAX: usize = 100;
 pub const REPORT_LIST_MAX: i64 = 200;
 pub const TIMEOUT_DURATIONS: [u32; 4] = [60, 600, 3_600, 86_400];
+pub const TIMEOUT_MIN_SECS: u32 = 10;
+pub const TIMEOUT_PRESETS: [u32; 6] = [60, 300, 600, 3_600, 86_400, 604_800];
 pub const TIMED_OUT_CODE: i32 = 40035;
 pub const TIMED_OUT: &str = "communication is disabled by a timeout";
 
@@ -85,12 +87,14 @@ pub struct TimeoutRequest {
 impl TimeoutRequest {
     pub fn until(&self, now: i64) -> Result<Option<i64>, String> {
         match self.duration_secs {
-            None => Ok(None),
-            Some(duration) if TIMEOUT_DURATIONS.contains(&duration) => {
+            None | Some(0) => Ok(None),
+            Some(duration)
+                if duration >= TIMEOUT_MIN_SECS && i64::from(duration) <= TIMEOUT_MAX_SECS =>
+            {
                 Ok(Some(now.saturating_add(i64::from(duration))))
             }
             Some(_) => Err(format!(
-                "duration_secs must be one of {TIMEOUT_DURATIONS:?}, or null to lift the timeout"
+                "duration_secs must be between {TIMEOUT_MIN_SECS} and {TIMEOUT_MAX_SECS} seconds, or 0 or null to lift the timeout"
             )),
         }
     }
@@ -109,6 +113,7 @@ pub enum AuditActionType {
     ChannelCreate,
     ChannelUpdate,
     ChannelDelete,
+    OverwriteCreate,
     OverwriteUpdate,
     OverwriteDelete,
     RoleCreate,
@@ -156,11 +161,12 @@ pub enum AuditActionType {
 }
 
 impl AuditActionType {
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 49] = [
         Self::GuildUpdate,
         Self::ChannelCreate,
         Self::ChannelUpdate,
         Self::ChannelDelete,
+        Self::OverwriteCreate,
         Self::OverwriteUpdate,
         Self::OverwriteDelete,
         Self::RoleCreate,
@@ -213,6 +219,7 @@ impl AuditActionType {
             Self::ChannelCreate => "channel_create",
             Self::ChannelUpdate => "channel_update",
             Self::ChannelDelete => "channel_delete",
+            Self::OverwriteCreate => "overwrite_create",
             Self::OverwriteUpdate => "overwrite_update",
             Self::OverwriteDelete => "overwrite_delete",
             Self::RoleCreate => "role_create",
@@ -281,12 +288,14 @@ pub struct AuditLogEntry {
 pub struct AuditLogQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action_type: Option<AuditActionType>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, alias = "user_id", skip_serializing_if = "Option::is_none")]
     pub actor_id: Option<UserId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_id: Option<Snowflake>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<Snowflake>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<Snowflake>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
 }
@@ -406,6 +415,10 @@ mod tests {
             );
         }
         assert_eq!(AuditActionType::parse("member_explode"), None);
+        let aliased: AuditLogQuery =
+            serde_json::from_value(json!({ "user_id": "7", "after": "9" })).expect("user_id");
+        assert_eq!(aliased.actor_id, Some(UserId::from_u64(7)));
+        assert_eq!(aliased.after, Some(Snowflake::from_u64(9)));
         let query: AuditLogQuery =
             serde_json::from_value(json!({ "action_type": "member_ban_add", "actor_id": "7" }))
                 .expect("audit query");
@@ -435,26 +448,41 @@ mod tests {
     }
 
     #[test]
-    fn timeout_requests_offer_four_durations_or_a_lift() {
+    fn timeout_requests_take_a_free_duration_up_to_28_days_or_a_lift() {
         let lift: TimeoutRequest = serde_json::from_value(json!({})).expect("lift");
         assert_eq!(lift.until(1_000), Ok(None));
-        for duration in TIMEOUT_DURATIONS {
-            let request = TimeoutRequest {
-                duration_secs: Some(duration),
-                reason: None,
-            };
-            assert_eq!(request.until(1_000), Ok(Some(1_000 + i64::from(duration))));
+        let zero: TimeoutRequest =
+            serde_json::from_value(json!({ "duration_secs": 0 })).expect("zero");
+        assert_eq!(zero.until(1_000), Ok(None));
+        let request = |duration: u32| TimeoutRequest {
+            duration_secs: Some(duration),
+            reason: None,
+        };
+        for duration in TIMEOUT_PRESETS.into_iter().chain([10, 15, 2_419_200]) {
+            assert_eq!(
+                request(duration).until(1_000),
+                Ok(Some(1_000 + i64::from(duration)))
+            );
         }
+        assert!(TIMEOUT_DURATIONS
+            .iter()
+            .all(|duration| request(*duration).until(0).is_ok()));
+        assert!(request(9).until(1_000).is_err());
+        assert!(request(2_419_201).until(1_000).is_err());
+        assert_eq!(i64::from(TIMEOUT_PRESETS[5]), 7 * 24 * 3600);
         let odd = TimeoutRequest {
             duration_secs: Some(300),
             reason: Some("trop long".into()),
         };
-        assert!(odd.until(1_000).is_err());
         assert_eq!(
             serde_json::to_value(&odd).expect("timeout json"),
             json!({ "duration_secs": 300, "reason": "trop long" })
         );
-        assert_eq!(AuditActionType::ALL.len(), 48);
+        assert_eq!(AuditActionType::ALL.len(), 49);
+        assert_eq!(
+            AuditActionType::parse("overwrite_create"),
+            Some(AuditActionType::OverwriteCreate)
+        );
         assert_eq!(
             AuditActionType::parse("message_reactions_clear"),
             Some(AuditActionType::MessageReactionsClear)

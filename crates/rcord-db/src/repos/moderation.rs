@@ -369,6 +369,8 @@ pub async fn audit_log(
     let actor = query.actor_id.map(|id| id.as_u64() as i64);
     let target = query.target_id.map(|id| id.as_u64() as i64);
     let before = query.before.map(|id| id.as_u64() as i64);
+    let after = query.after.map(|id| id.as_u64() as i64);
+    let order = if after.is_some() { "ASC" } else { "DESC" };
     let rows = sqlx::query_as::<_, AuditRow>(&format!(
         "SELECT {AUDIT_COLUMNS} FROM audit_logs
          WHERE guild_id = ?
@@ -376,7 +378,8 @@ pub async fn audit_log(
            AND (? IS NULL OR actor_id = ?)
            AND (? IS NULL OR target_id = ?)
            AND (? IS NULL OR id < ?)
-         ORDER BY id DESC
+           AND (? IS NULL OR id > ?)
+         ORDER BY id {order}
          LIMIT ?"
     ))
     .bind(guild_id.as_u64() as i64)
@@ -388,6 +391,8 @@ pub async fn audit_log(
     .bind(target)
     .bind(before)
     .bind(before)
+    .bind(after)
+    .bind(after)
     .bind(query.bounded_limit())
     .fetch_all(pool)
     .await?;

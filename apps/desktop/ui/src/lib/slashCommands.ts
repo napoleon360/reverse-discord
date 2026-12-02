@@ -3,8 +3,16 @@ import { get, writable } from "svelte/store";
 import { ApiError } from "./api";
 import type { Id } from "./api";
 import type { AvailableCommand, CommandChoice, ModalCreate, ModalValue, OptionValue } from "./appTypes";
-import { INTERACTION_WAIT_MS, commandOptions, findCommand } from "./botKit";
-import { autocompleteCommand, guildCommands, pressComponent, runCommand, submitModal } from "./botsApi";
+import { isSlashCommand } from "./appTypes";
+import { INTERACTION_WAIT_MS, commandOptions, contextCommands, findCommand } from "./botKit";
+import {
+  autocompleteCommand,
+  guildCommands,
+  pressComponent,
+  runCommand,
+  runContextCommand,
+  submitModal,
+} from "./botsApi";
 import { onDispatch } from "./panels";
 import { pushToast } from "./toasts";
 
@@ -28,6 +36,11 @@ const inflight = new Map<Id, Promise<AvailableCommand[] | null>>();
 const timers = new Map<Id, ReturnType<typeof setTimeout>>();
 
 export const commandLists = writable<Record<Id, AvailableCommand[]>>({});
+export const contextLists = writable<Record<Id, AvailableCommand[]>>({});
+
+export type ContextTarget = { kind: "user"; userId: Id } | { kind: "message"; messageId: Id };
+
+export { contextCommands };
 export const pendingInteractions = writable<PendingInteraction[]>([]);
 
 function failure(error: unknown): string {
@@ -60,9 +73,14 @@ export async function commandsFor(guildId: Id, force = false): Promise<Available
     return running;
   }
   const loading = guildCommands(guildId)
-    .then((listed) => {
+    .then((received) => {
+      const listed = received.filter(isSlashCommand);
       fetchedAt.set(guildId, Date.now());
       commandLists.update((lists) => ({ ...lists, [guildId]: listed }));
+      contextLists.update((lists) => ({
+        ...lists,
+        [guildId]: received.filter((command) => !isSlashCommand(command)),
+      }));
       return listed;
     })
     .catch(() => known ?? null)
@@ -102,7 +120,12 @@ function rememberEarly<T>(table: Map<Id, T>, id: Id, value: T, at: (value: T) =>
   table.set(id, value);
 }
 
-function track(entry: PendingInteraction): void {
+function waitLabel(waitMs: number): string {
+  const seconds = Math.max(1, Math.round(waitMs / 1000));
+  return seconds === 1 ? "1 seconde" : `${seconds} secondes`;
+}
+
+function track(entry: PendingInteraction, deadlineMs = INTERACTION_WAIT_MS - 500): void {
   const answeredAt = earlyAnswers.get(entry.id);
   earlyAnswers.delete(entry.id);
   if (answeredAt !== undefined && Date.now() - answeredAt <= EARLY_KEEP_MS) {
@@ -123,13 +146,45 @@ function track(entry: PendingInteraction): void {
       if (still) {
         pushToast({
           title: `${entry.label} n'a pas répondu`,
-          body: "L'application n'a pas répondu à temps (5 secondes).",
+          body: `L'application n'a pas répondu à temps (${waitLabel(deadlineMs)}).`,
           tone: "info",
           action: null,
         });
       }
-    }, INTERACTION_WAIT_MS),
+    }, deadlineMs + 500),
   );
+}
+
+export async function runContext(
+  channelId: Id,
+  command: AvailableCommand,
+  target: ContextTarget,
+): Promise<string | null> {
+  try {
+    const accepted =
+      target.kind === "user"
+        ? await runContextCommand(channelId, command.id, "user_command", target.userId)
+        : await runContextCommand(channelId, command.id, "message_command", target.messageId);
+    track(
+      {
+        id: accepted.id,
+        label: command.application_name,
+        channelId,
+        messageId: null,
+        customId: null,
+      },
+      accepted.deadline_ms > 0 ? accepted.deadline_ms : undefined,
+    );
+    return null;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) {
+      return "Vous n'avez pas la permission d'utiliser cette commande.";
+    }
+    if (error instanceof ApiError && error.status === 404) {
+      return "Cette commande n'est plus disponible.";
+    }
+    return failure(error);
+  }
 }
 
 export async function runSlash(guildId: Id, channelId: Id, content: string): Promise<SlashOutcome> {

@@ -60,6 +60,9 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     state.security = security;
     state.gifs = Arc::new(crate::gifs::GifProvider::from_env()?);
     state.gif_library = crate::api::gif_library::mode_from_env()?;
+    state
+        .voice
+        .set_bot_cap(crate::gateway::bot_voice::cap_from_env()?);
     if let Some(provider) = state.gifs.name() {
         info!(
             provider,
@@ -414,6 +417,7 @@ pub fn router(state: AppState) -> Router {
         .nest(
             "/api/v1",
             api_routes()
+                .layer(axum::middleware::from_fn(api::audit::reason_header))
                 .layer(axum::middleware::from_fn(
                     middleware::hardening::refuse_privileged_fields,
                 ))

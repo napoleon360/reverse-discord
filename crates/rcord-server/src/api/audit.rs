@@ -3,7 +3,9 @@ use crate::auth::Caller;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, Request, State};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use rcord_db::repos::{guilds, moderation};
 use rcord_proto::ids::{GuildId, Snowflake, UserId};
@@ -12,6 +14,60 @@ use rcord_proto::moderation::{
     REASON_MAX_CHARS,
 };
 use rcord_proto::Permissions;
+
+pub const AUDIT_REASON_HEADER: &str = "x-audit-log-reason";
+
+tokio::task_local! {
+    static HEADER_REASON: Option<String>;
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+pub(crate) fn decoded_reason(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte == b'%' {
+            let high = hex_value(*bytes.get(index + 1)?)?;
+            let low = hex_value(*bytes.get(index + 2)?)?;
+            decoded.push(high * 16 + low);
+            index += 3;
+        } else {
+            decoded.push(byte);
+            index += 1;
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
+pub async fn reason_header(request: Request, next: Next) -> Response {
+    let Some(raw) = request.headers().get(AUDIT_REASON_HEADER) else {
+        return next.run(request).await;
+    };
+    let reason = match raw.to_str().ok().and_then(decoded_reason) {
+        Some(decoded) => validated_reason(Some(decoded)),
+        None => Err(AppError::BadRequest(
+            "X-Audit-Log-Reason must be URL-encoded UTF-8".into(),
+        )),
+    };
+    match reason {
+        Ok(reason) => HEADER_REASON.scope(reason, next.run(request)).await,
+        Err(error) => error.into_response(),
+    }
+}
+
+fn header_reason() -> Option<String> {
+    HEADER_REASON.try_with(Clone::clone).ok().flatten()
+}
 
 pub(super) fn validated_reason(raw: Option<String>) -> AppResult<Option<String>> {
     let Some(raw) = raw else {
@@ -85,7 +141,9 @@ impl Audit {
             target_id: self.target_id,
             action_type: self.action,
             changes: self.changes,
-            reason: self.reason,
+            reason: self
+                .reason
+                .or_else(|| self.actor_id.and_then(|_| header_reason())),
             created_at: 0,
         };
         let stored = match moderation::record(&state.db.pool, &draft).await {
@@ -132,6 +190,19 @@ pub async fn list(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn header_reasons_are_percent_decoded_utf8() {
+        assert_eq!(
+            decoded_reason("Spam%20r%C3%A9p%C3%A9t%C3%A9"),
+            Some("Spam répété".into())
+        );
+        assert_eq!(decoded_reason("tel+quel"), Some("tel+quel".into()));
+        assert_eq!(decoded_reason("bris%"), None);
+        assert_eq!(decoded_reason("bris%2"), None);
+        assert_eq!(decoded_reason("%ZZ"), None);
+        assert_eq!(decoded_reason("%C3%28"), None);
+    }
 
     #[test]
     fn reasons_are_trimmed_optional_and_bounded() {

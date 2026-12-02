@@ -190,6 +190,7 @@ fn build(messages: u64) -> Corpus {
                 is_temp_voice_generator: false,
                 temp_voice_owner_id: None,
                 is_announcement: false,
+                permission_overwrites: Vec::new(),
             })
             .collect();
         let guild = Guild {

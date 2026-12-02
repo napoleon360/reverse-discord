@@ -424,7 +424,7 @@ Hiérarchie, la même que pour la modération vocale : le propriétaire n’est 
 | --- | --- | --- | --- |
 | `guild_update` | `PATCH /guilds/{id}` | guilde | `name`, `icon_url` : `{ old, new }` |
 | `channel_create`, `channel_update`, `channel_delete` | routes des salons (pas le réordonnancement groupé) | salon | `{ old, new }` (salon complet ou `null`) |
-| `overwrite_update`, `overwrite_delete` | réglages de salon | salon | `channel_id`, `target_id`, et pour une mise à jour `target_kind`, `allow`, `deny` |
+| `overwrite_create`, `overwrite_update`, `overwrite_delete` | réglages de salon (`overwrite_create` depuis J50a) | salon | `channel_id`, `target_id`, `target_kind`, `allow` et `deny` en `{ old, new }` |
 | `role_create`, `role_update`, `role_delete` | routes des rôles | rôle | `{ old, new }` |
 | `member_role_update` | attribution ou retrait d’un rôle | membre | `added` ou `removed` (liste d’identifiants), `role_name` |
 | `member_nick_update` | pseudo d’un membre changé par un modérateur (J43) | membre | `nick` : `{ old, new }` |
@@ -1575,3 +1575,54 @@ L’écran de connexion et d’inscription refait en J49 n’ajoute aucune route
 - Pendant un confinement : `POST /invites/{code}` et `POST /guilds/{id}/discover-join` répondent 403 `40101` ; `GET /invites/{code}` porte `paused: true` ; les membres humains arrivés depuis `started_at − join_window_secs` (ni propriétaire, ni robot, ni administrateur) reçoivent 403 `40102` sur toute route d’écriture, comme une exclusion, jusqu’à `until`.
 - Codes : `40101` invitations suspendues, `40102` nouvel arrivant en attente, `40103` rôle d’accueil refusé, `40104` bibliothèque GIF fermée. Types de journal : `automod_raid_lockdown`, `automod_raid_lift`, `onboarding_update`.
 - Export RGPD : `onboarding_answers` et `library_gifs` (absents quand vides) ; la suppression du compte efface les réponses et les GIF importés.
+
+## API des robots v3 : menus contextuels, fichiers, MP, permissions, exclusions, journal et voix (J50a)
+
+### Menus contextuels d’application
+
+- `ApplicationCommand` et `CommandSpec` gagnent `type` (entier : `1` commande slash, `2` menu `USER`, `3` menu `MESSAGE` ; `1` par défaut, toujours renvoyé) et `default_member_permissions` (bits ; absent = tout le monde, `0` = administrateurs seulement). Un menu a un nom de 1 à 32 caractères sans espace en bord (majuscules, espaces et accents admis), ni `description` ni `options` (400 sinon). Unicité par application, portée, **type** et nom : une commande slash `ping` et un menu `ping` coexistent.
+- Plafonds de `PUT /applications/{id}/commands?guild_id=` : 50 commandes slash toutes portées confondues (`40047`, inchangé) ; 5 menus `USER` et 5 menus `MESSAGE` par portée (400 `40105`). Les menus ne comptent pas dans les 50.
+- `GET /guilds/{id}/commands` ne liste une commande à `default_member_permissions` qu’au membre qui détient ces bits au niveau du serveur (`ADMINISTRATOR` et propriétaire : tout). `POST /interactions` la refuse en 403 à un autre membre, et refuse en 404 une commande d’un autre type que celui demandé.
+- `POST /interactions` accepte `{ type: "user_command", channel_id, command_id, target_id }` (cible : membre du serveur, 404 sinon) et `{ type: "message_command", channel_id, command_id, target_id }` (message du salon, 404 sinon). Réponse 202 `{ id, application_id, deadline_ms: 3000 }` : la réponse initiale du robot est exigée en **3 secondes** (5 pour une commande slash, inchangé), puis le jeton vaut 15 minutes pour les suivis. Réponses admises : message, éphémère, différée, suivis, modale (5 champs) ; une soumission de modale ne rouvre pas de modale.
+- Le message produit porte `app.interaction.context_menu: true` (l’interface affiche le nom sans `/`).
+
+### Fichiers envoyés par les robots
+
+- `POST /channels/{id}/messages`, `PATCH /channels/{id}/messages/{mid}`, `POST /interactions/{id}/{token}/callback` (`channel_message`, `update_message`), `POST /interactions/{id}/{token}/followups` et `PATCH /interactions/{id}/{token}/messages/{ref}` acceptent `multipart/form-data` : une partie `payload_json` (le corps JSON habituel, 256 Kio au plus) et des parties `files[n]` (`n` de 0 à 99, nom de fichier dans `Content-Disposition`). Réservé aux robots (400 pour une personne). Le corps JSON reste plafonné à 2 Mio ; une requête multipart à la taille maximale de l’instance plus 64 Kio.
+- 10 fichiers au plus par message (400 `40110` dès le 11e, rien n’est gardé). `payload_json.attachments` : `[{ id, filename?, description?, spoiler? }]` ; `id` numérique = index `n` d’une partie, `id` texte = pièce existante à garder (modification seulement). `description` (texte alternatif) : 1 024 caractères imprimables au plus ; `Attachment` la renvoie.
+- Mêmes contrôles qu’un envoi humain : `ATTACH_FILES`, taille maximale de l’instance par fichier, quotas personnel et global, type détecté par les octets (un HTML devient du texte servi en téléchargement), ré-encodage des images, nom assaini, URL signées. Débit propre aux robots : 60 fichiers par minute (429).
+- Embeds : `image`, `thumbnail`, `author.icon_url` et `footer.icon_url` admettent `attachment://<nom>` ; le nom doit désigner une image PNG, JPEG, GIF ou WebP du même message (400 `40109` sinon, y compris sans fichier). La référence est gardée telle quelle et remplacée à chaque lecture par l’URL signée de la pièce ; l’interface ne liste pas une deuxième fois une pièce montrée dans un embed.
+- Modification : les fichiers fournis s’ajoutent ; si `attachments` est présent, seules les pièces qu’il cite (par identifiant) sont gardées, les autres sont supprimées. Réponse éphémère avec fichiers : 400 `40111`.
+
+### Messages privés ouverts par un robot
+
+- `POST /users/@me/channels` `{ recipient_id }` (personne ou robot) : renvoie la conversation 1 à 1 existante ou la crée. Pour un robot : 5 ouvertures par minute (429), puis refus 403 distincts, dans cet ordre : `40106` aucun serveur commun, `40107` blocage (dans un sens ou l’autre), `40108` réglage « messages privés » du membre fermé (`dm_privacy: friends_only`). Une personne suit les règles de `POST /dms`.
+- `POST /dms/{id}/messages` accepte un robot destinataire : texte seulement (ni sondage, ni sticker, ni transfert, 400), pas de groupe ni de conversation secrète (`40048`), 1 message par seconde et par conversation (429), règles de `POST /users/@me/channels` revérifiées à chaque envoi. Le robot reçoit les événements `DM_*` avec l’intent `DIRECT_MESSAGES`.
+- Un membre ne peut toujours pas écrire à un robot (`40048`) : la conversation s’affiche avec un bandeau « Conversation ouverte par l’application » et un bouton de blocage (`PUT /friends/{id}/block`).
+
+### Surcharges de permissions par salon
+
+- Nouvelle permission `MANAGE_ROLES` (`1 << 22`, « Gérer les permissions »), propre aux salons. La migration `0048` la donne à tout rôle qui avait `MANAGE_CHANNELS`.
+- `PUT /channels/{id}/permissions/{target_id}` `{ type: 0 rôle | 1 membre, allow, deny }` → `{ id, type, allow, deny }` ; `DELETE` sur la même route → 204. Les routes `/channels/{id}/overwrites/{target_id}` et `POST /channels/{id}/sync-permissions` suivent les mêmes règles.
+- Droit requis : `MANAGE_ROLES` dans ce salon (ou propriétaire du salon temporaire). Refus 403 : `40112` bit modifié non détenu dans ce salon, `40113` accorder ou refuser `MANAGE_ROLES` sans `ADMINISTRATOR`, `40114` rôle placé strictement au-dessus du rôle le plus haut de l’auteur (`@everyone` toujours modifiable).
+- `GET /channels/{id}`, `GET /guilds/{id}/channels` et `READY` portent `permission_overwrites: [{ id, type, allow, deny }]`. Un salon invisible n’est plus listé (une catégorie l’est, sans sujet, si un de ses salons est visible) ; `CHANNEL_CREATE` et `CHANNEL_UPDATE` ne partent qu’aux membres qui voient le salon.
+- Journal : `overwrite_create`, `overwrite_update`, `overwrite_delete`.
+
+### Exclusions temporaires
+
+- `PATCH /guilds/{id}/members/{uid}/timeout` `{ duration_secs, reason? }` : durée libre de 10 secondes à 28 jours (`2 419 200`), `0` ou `null` lève l’exclusion (400 hors bornes). `PATCH /guilds/{id}/members/{uid}` `{ communication_disabled_until }` reste admis (instant futur, 28 jours au plus). Refus 403 sur le propriétaire, un administrateur ou un membre de rang égal ou supérieur. Les exclusions en cours, stockées comme une échéance, sont inchangées. Préréglages de l’interface : 60 s, 5 min, 10 min, 1 h, 1 jour, 1 semaine, plus une durée personnalisée.
+
+### Journal d’audit et raison des robots
+
+- `GET /guilds/{id}/audit-logs` accepte `user_id` (alias d’`actor_id`) et `after` (entrées plus récentes, du plus ancien au plus récent) en plus de `action_type`, `target_id`, `before` et `limit` (1 à 100, 50).
+- En-tête `X-Audit-Log-Reason` sur toute route : UTF-8 encodé en URL, 512 caractères au plus après décodage (400 sinon). Il devient la raison de chaque entrée écrite par la requête pour son auteur, quand le corps n’en donne pas.
+
+### Voix des robots sur plusieurs serveurs
+
+- Un robot tient un salon vocal par serveur. `RCORD_BOT_VOICE_MAX` (1 à 256, 16 par défaut) borne le nombre total de sièges de robots de l’instance (`VOICE_STATE_REFUSED` `40088` au-delà). Voir `voice.md`.
+
+### Inventaire pour J51
+
+- Faits et vérifiés : suppression groupée (2 à 100), création, modification et suppression de salons vocaux et de catégories par un robot (nom, parent, position, limite d’utilisateurs) avec `MANAGE_CHANNELS`.
+- Manques listés, non faits : refus des messages de plus de 14 jours dans la suppression groupée, pagination de `GET /guilds/{id}/bans` (`limit`, `before`, `after`), `allowed_mentions` (`parse`, `users`, `roles`, `replied_user`).
+

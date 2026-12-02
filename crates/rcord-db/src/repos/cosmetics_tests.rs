@@ -120,9 +120,9 @@ async fn migration_0016_keeps_nicknames_preferences_and_seeds_the_server_cap() {
     let pool = &db.pool;
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        47
+        48
     );
-    assert_eq!(crate::pool::latest_migration(), 47);
+    assert_eq!(crate::pool::latest_migration(), 48);
     let cheffe = profiles::get(pool, HQ, ALICE)
         .await
         .expect("profile")
@@ -463,6 +463,7 @@ async fn voice_message_metadata_and_accent_colours_round_trip() {
         spoiler: false,
         encrypted: false,
         animated: false,
+        description: None,
     };
     attachments::insert_pending(pool, &note)
         .await

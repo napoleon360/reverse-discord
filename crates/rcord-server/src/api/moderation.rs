@@ -259,10 +259,18 @@ pub async fn member(
     let guild_id = GuildId::from_u64(guild_id);
     let target = UserId::from_u64(user_id);
     require_member(&state, guild_id, caller.id).await?;
+    Ok(Json(member_detail(&state, guild_id, target).await?))
+}
+
+pub(super) async fn member_detail(
+    state: &AppState,
+    guild_id: GuildId,
+    target: UserId,
+) -> AppResult<GuildMemberDetail> {
     if !guilds::is_member(&state.db.pool, guild_id, target).await? {
         return Err(AppError::NotFound);
     }
-    let user = known_user(&state, target).await?;
+    let user = known_user(state, target).await?;
     let role_ids =
         rcord_db::repos::roles::member_role_ids(&state.db.pool, guild_id, target).await?;
     let nick = profiles::get(&state.db.pool, guild_id, target)
@@ -272,12 +280,12 @@ pub async fn member(
         .await?
         .flatten()
         .filter(|until| *until > now());
-    Ok(Json(GuildMemberDetail {
+    Ok(GuildMemberDetail {
         user,
         role_ids,
         nick,
         timed_out_until,
-    }))
+    })
 }
 
 pub async fn kick(

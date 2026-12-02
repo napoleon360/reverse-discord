@@ -210,6 +210,8 @@ pub struct Channel {
     pub temp_voice_owner_id: Option<UserId>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_announcement: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permission_overwrites: Vec<crate::social::PermissionOverwrite>,
 }
 
 impl Channel {
@@ -235,6 +237,7 @@ impl Channel {
             is_temp_voice_generator: false,
             temp_voice_owner_id: None,
             is_announcement: false,
+            permission_overwrites: Vec::new(),
         }
     }
 
@@ -358,6 +361,10 @@ pub struct CreateMessageRequest {
     pub sticker_ids: Vec<crate::chat::StickerId>,
     #[serde(skip)]
     pub forwarded: Option<crate::chat::ForwardedMessage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<crate::interaction::AttachmentRef>,
+    #[serde(skip)]
+    pub files: Vec<crate::interaction::MessageFile>,
 }
 
 impl CreateMessageRequest {
@@ -401,6 +408,10 @@ pub struct EditMessageRequest {
     pub embeds: Option<Vec<crate::interaction::RichEmbed>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub components: Option<Vec<crate::interaction::ActionRow>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<crate::interaction::AttachmentRef>>,
+    #[serde(skip)]
+    pub files: Vec<crate::interaction::MessageFile>,
 }
 
 impl EditMessageRequest {
@@ -409,10 +420,15 @@ impl EditMessageRequest {
             && self.suppress_embeds.is_none()
             && self.embeds.is_none()
             && self.components.is_none()
+            && self.attachments.is_none()
+            && self.files.is_empty()
     }
 
     pub fn touches_app_parts(&self) -> bool {
-        self.embeds.is_some() || self.components.is_some()
+        self.embeds.is_some()
+            || self.components.is_some()
+            || self.attachments.is_some()
+            || !self.files.is_empty()
     }
 }
 
@@ -527,6 +543,8 @@ pub struct Attachment {
     pub encrypted: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub animated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 pub const SPOILER_PREFIX: &str = "SPOILER_";
@@ -851,6 +869,7 @@ mod tests {
             spoiler: false,
             encrypted: false,
             animated: false,
+            description: None,
         };
         assert!(spoiler_filename("SPOILER_photo.png"));
         assert!(spoiler_filename("spoiler_photo.png"));

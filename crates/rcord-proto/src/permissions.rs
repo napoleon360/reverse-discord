@@ -26,6 +26,7 @@ bitflags! {
         const PRIORITY_SPEAKER  = 1 << 19;
         const MANAGE_WEBHOOKS   = 1 << 20;
         const MANAGE_NICKNAMES  = 1 << 21;
+        const MANAGE_ROLES      = 1 << 22;
     }
 }
 
@@ -61,6 +62,7 @@ impl Permissions {
             | Self::STREAM
             | Self::MENTION_EVERYONE
             | Self::PRIORITY_SPEAKER
+            | Self::MANAGE_ROLES
     }
 
     pub fn with_overwrite(self, allow: Self, deny: Self) -> Self {
@@ -168,6 +170,15 @@ mod tests {
         assert!(!Permissions::channel_scoped().contains(Permissions::MANAGE_NICKNAMES));
         assert!(!Permissions::MANAGE_NICKNAMES.moderates());
         assert!(Permissions::ADMINISTRATOR.grants(Permissions::MANAGE_NICKNAMES));
-        assert_eq!(Permissions::all().bits(), (1 << 22) - 1);
+    }
+
+    #[test]
+    fn manage_roles_is_a_channel_scoped_right_outside_the_defaults() {
+        assert_eq!(Permissions::MANAGE_ROLES.bits(), 4_194_304);
+        assert!(Permissions::channel_scoped().contains(Permissions::MANAGE_ROLES));
+        assert!(!Permissions::everyone_default().contains(Permissions::MANAGE_ROLES));
+        assert!(!Permissions::MANAGE_ROLES.moderates());
+        assert!(Permissions::ADMINISTRATOR.grants(Permissions::MANAGE_ROLES));
+        assert_eq!(Permissions::all().bits(), (1 << 23) - 1);
     }
 }

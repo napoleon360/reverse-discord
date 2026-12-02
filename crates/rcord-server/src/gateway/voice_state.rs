@@ -19,6 +19,7 @@ use rcord_proto::voice::{SfuCommand, VoiceMode, VoiceTarget, WHISPER_TARGETS_MAX
 use rcord_proto::watch::{WatchCommand, WatchState};
 use rcord_proto::Permissions;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -275,9 +276,31 @@ struct Room {
     group: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct Seat {
+    user_id: UserId,
+    guild_id: Option<GuildId>,
+}
+
+impl Seat {
+    const fn person(user_id: UserId) -> Self {
+        Self {
+            user_id,
+            guild_id: None,
+        }
+    }
+
+    const fn of(user_id: UserId, bot: bool, guild_id: Option<GuildId>) -> Self {
+        Self {
+            user_id,
+            guild_id: if bot { guild_id } else { None },
+        }
+    }
+}
+
 #[derive(Default)]
 struct Table {
-    states: HashMap<UserId, VoiceState>,
+    states: HashMap<Seat, VoiceState>,
     modes: HashMap<ChannelId, VoiceMode>,
     calls: HashMap<ChannelId, Call>,
     rooms: HashMap<ChannelId, Room>,
@@ -297,6 +320,51 @@ pub struct WatchOutcome {
 }
 
 impl Table {
+    fn seat_of(&self, user_id: UserId) -> Option<Seat> {
+        let person = Seat::person(user_id);
+        if self.states.contains_key(&person) {
+            return Some(person);
+        }
+        self.states
+            .keys()
+            .filter(|seat| seat.user_id == user_id)
+            .min()
+            .copied()
+    }
+
+    fn seat_at(&self, user_id: UserId, channel_id: ChannelId) -> Option<Seat> {
+        let person = Seat::person(user_id);
+        if let Some(state) = self.states.get(&person) {
+            return (state.channel_id == channel_id).then_some(person);
+        }
+        self.states
+            .iter()
+            .find(|(seat, state)| seat.user_id == user_id && state.channel_id == channel_id)
+            .map(|(seat, _)| *seat)
+    }
+
+    fn seat_in(&self, user_id: UserId, guild_id: GuildId) -> Option<Seat> {
+        let person = Seat::person(user_id);
+        if let Some(state) = self.states.get(&person) {
+            return state.in_guild(guild_id).then_some(person);
+        }
+        let seat = Seat {
+            user_id,
+            guild_id: Some(guild_id),
+        };
+        self.states.contains_key(&seat).then_some(seat)
+    }
+
+    fn state_of(&self, user_id: UserId) -> Option<&VoiceState> {
+        self.seat_of(user_id)
+            .and_then(|seat| self.states.get(&seat))
+    }
+
+    fn state_at_mut(&mut self, user_id: UserId, channel_id: ChannelId) -> Option<&mut VoiceState> {
+        let seat = self.seat_at(user_id, channel_id)?;
+        self.states.get_mut(&seat)
+    }
+
     fn occupied(&self, channel_id: ChannelId) -> bool {
         self.states
             .values()
@@ -304,10 +372,7 @@ impl Table {
     }
 
     fn full_for(&self, user_id: UserId, channel_id: ChannelId, limit: usize) -> bool {
-        let seated = self
-            .states
-            .get(&user_id)
-            .is_some_and(|state| state.channel_id == channel_id);
+        let seated = self.seat_at(user_id, channel_id).is_some();
         let present = self
             .states
             .values()
@@ -316,17 +381,17 @@ impl Table {
         !seated && present >= limit
     }
 
-    fn bots_crowd(&self, user_id: UserId, channel_id: ChannelId) -> bool {
+    fn bots_crowd(&self, seat: Seat, channel_id: ChannelId, cap: usize) -> bool {
         let others = || {
             self.states
                 .iter()
-                .filter(|(other, state)| **other != user_id && state.bot)
+                .filter(|(other, state)| **other != seat && state.bot)
         };
         others()
             .filter(|(_, state)| state.channel_id == channel_id)
             .count()
             >= BOT_VOICE_PER_CHANNEL
-            || others().count() >= BOT_VOICE_PER_INSTANCE
+            || others().count() >= cap
     }
 
     fn occupied_since(&self, channel_id: ChannelId, now: u64) -> u64 {
@@ -355,10 +420,7 @@ impl Table {
             .watches
             .get(&channel_id)
             .is_some_and(|session| session.state.host_id == user_id);
-        let still_here = self
-            .states
-            .get(&user_id)
-            .is_some_and(|state| state.channel_id == channel_id);
+        let still_here = self.seat_at(user_id, channel_id).is_some();
         if !hosting || still_here {
             return;
         }
@@ -367,7 +429,7 @@ impl Table {
             .iter()
             .filter(|(_, state)| state.channel_id == channel_id)
             .min_by_key(|(member, state)| (state.joined_at, **member))
-            .map(|(member, _)| *member);
+            .map(|(member, _)| member.user_id);
         let Some(heir) = heir else {
             return;
         };
@@ -394,7 +456,7 @@ impl Table {
             .states
             .iter()
             .filter(|(_, state)| state.channel_id == channel_id)
-            .map(|(user_id, state)| (*user_id, *state))
+            .map(|(seat, state)| (seat.user_id, *state))
             .collect();
         listed.sort_unstable_by_key(|(user_id, _)| *user_id);
         listed
@@ -426,7 +488,7 @@ impl Table {
     fn end_call(&mut self, dm_id: ChannelId) -> Evicted {
         let evicted = self.members(dm_id);
         for (user_id, state) in &evicted {
-            self.states.remove(user_id);
+            self.states.remove(&Seat::person(*user_id));
             self.lapse(*user_id, *state);
         }
         self.modes.remove(&dm_id);
@@ -480,14 +542,39 @@ impl Table {
     }
 }
 
-#[derive(Default)]
 pub struct VoiceRegistry {
     table: Mutex<Table>,
+    bot_cap: AtomicUsize,
+}
+
+impl Default for VoiceRegistry {
+    fn default() -> Self {
+        Self {
+            table: Mutex::default(),
+            bot_cap: AtomicUsize::new(BOT_VOICE_PER_INSTANCE),
+        }
+    }
 }
 
 impl VoiceRegistry {
     fn table(&self) -> MutexGuard<'_, Table> {
         self.table.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn set_bot_cap(&self, cap: usize) {
+        self.bot_cap.store(cap.max(1), Ordering::Relaxed);
+    }
+
+    pub fn bot_cap(&self) -> usize {
+        self.bot_cap.load(Ordering::Relaxed)
+    }
+
+    pub fn bot_seats(&self) -> usize {
+        self.table()
+            .states
+            .values()
+            .filter(|state| state.bot)
+            .count()
     }
 
     pub fn join(
@@ -501,18 +588,20 @@ impl VoiceRegistry {
     ) -> Option<Joined> {
         let moderation = admission.moderation;
         let channel_id = target.channel_id();
+        let slot = Seat::of(user_id, admission.bot, target.guild_id());
+        let cap = self.bot_cap();
         let mut table = self.table();
         if capacity.is_some_and(|limit| table.full_for(user_id, channel_id, limit)) {
             return None;
         }
-        if admission.bot && table.bots_crowd(user_id, channel_id) {
+        if admission.bot && table.bots_crowd(slot, channel_id, cap) {
             return None;
         }
         let mut participants: Vec<UserId> = table
             .states
             .iter()
-            .filter(|(other, state)| **other != user_id && state.channel_id == channel_id)
-            .map(|(other, _)| *other)
+            .filter(|(other, state)| other.user_id != user_id && state.channel_id == channel_id)
+            .map(|(other, _)| other.user_id)
             .collect();
         participants.sort_unstable();
         if !table.occupied(channel_id) {
@@ -521,7 +610,7 @@ impl VoiceRegistry {
         let mode = *table.modes.entry(channel_id).or_insert(preferred);
         let occupied_since = table.occupied_since(channel_id, unix_now_ms());
         let previous = table.states.insert(
-            user_id,
+            slot,
             VoiceState {
                 guild_id: target.guild_id(),
                 channel_id,
@@ -594,44 +683,76 @@ impl VoiceRegistry {
             .states
             .iter()
             .filter(|(_, state)| now.saturating_duration_since(state.joined_at) >= grace)
-            .map(|(user_id, _)| *user_id)
+            .map(|(seat, _)| seat.user_id)
             .filter(|user_id| !connected(*user_id))
+            .collect::<std::collections::BTreeSet<UserId>>()
+            .into_iter()
             .collect()
     }
 
-    pub fn idle_bots(&self, now: Instant, grace: Duration) -> Vec<UserId> {
-        self.table()
+    pub fn idle_bots(&self, now: Instant, grace: Duration) -> Vec<(UserId, GuildId)> {
+        let mut idle: Vec<(UserId, GuildId)> = self
+            .table()
             .states
             .iter()
             .filter(|(_, state)| state.bot)
             .filter(|(_, state)| now.saturating_duration_since(state.joined_at) >= grace)
-            .map(|(user_id, _)| *user_id)
-            .collect()
+            .filter_map(|(seat, state)| Some((seat.user_id, state.guild_id?)))
+            .collect();
+        idle.sort_unstable();
+        idle
     }
 
-    pub fn leave(&self, user_id: UserId) -> Option<VoiceState> {
-        let mut table = self.table();
-        let previous = table.states.remove(&user_id)?;
-        table.lapse(user_id, previous);
+    fn vacate(table: &mut Table, seat: Seat) -> Option<VoiceState> {
+        let previous = table.states.remove(&seat)?;
+        table.lapse(seat.user_id, previous);
         table.forget_if_empty(previous.channel_id, previous.guild_id);
         Some(previous)
     }
 
+    pub fn leave(&self, user_id: UserId) -> Option<VoiceState> {
+        self.leave_all(user_id).into_iter().next()
+    }
+
+    pub fn leave_all(&self, user_id: UserId) -> Vec<VoiceState> {
+        let mut table = self.table();
+        let mut seats: Vec<Seat> = table
+            .states
+            .keys()
+            .filter(|seat| seat.user_id == user_id)
+            .copied()
+            .collect();
+        seats.sort_unstable();
+        seats
+            .into_iter()
+            .filter_map(|seat| Self::vacate(&mut table, seat))
+            .collect()
+    }
+
+    pub fn leave_seat(&self, user_id: UserId, guild_id: GuildId) -> Option<VoiceState> {
+        let mut table = self.table();
+        let seat = table.seat_in(user_id, guild_id)?;
+        Self::vacate(&mut table, seat)
+    }
+
     fn evict(&self, matches: impl Fn(&VoiceState) -> bool) -> Evicted {
         let mut table = self.table();
-        let mut evicted: Evicted = table
+        let mut doomed: Vec<(Seat, VoiceState)> = table
             .states
             .iter()
             .filter(|(_, state)| matches(state))
-            .map(|(user_id, state)| (*user_id, *state))
+            .map(|(seat, state)| (*seat, *state))
             .collect();
-        evicted.sort_unstable_by_key(|(user_id, _)| *user_id);
-        for (user_id, state) in &evicted {
-            table.states.remove(user_id);
-            table.lapse(*user_id, *state);
+        doomed.sort_unstable_by_key(|(seat, _)| *seat);
+        for (seat, state) in &doomed {
+            table.states.remove(seat);
+            table.lapse(seat.user_id, *state);
             table.forget_if_empty(state.channel_id, state.guild_id);
         }
-        evicted
+        doomed
+            .into_iter()
+            .map(|(seat, state)| (seat.user_id, state))
+            .collect()
     }
 
     pub fn leave_channel(&self, channel_id: ChannelId) -> Evicted {
@@ -649,7 +770,7 @@ impl VoiceRegistry {
         flags: VoiceFlags,
     ) -> Option<VoiceState> {
         let mut table = self.table();
-        let state = table.states.get_mut(&user_id)?;
+        let state = table.state_at_mut(user_id, channel_id)?;
         if state.channel_id != channel_id || state.flags() == flags {
             return None;
         }
@@ -668,7 +789,7 @@ impl VoiceRegistry {
         role: StageRole,
     ) -> Option<VoiceState> {
         let mut table = self.table();
-        let state = table.states.get_mut(&user_id)?;
+        let state = table.state_at_mut(user_id, channel_id)?;
         if state.channel_id != channel_id || state.stage_role.is_none() {
             return None;
         }
@@ -692,7 +813,7 @@ impl VoiceRegistry {
         at: Option<u64>,
     ) -> Option<VoiceState> {
         let mut table = self.table();
-        let state = table.states.get_mut(&user_id)?;
+        let state = table.state_at_mut(user_id, channel_id)?;
         if state.channel_id != channel_id || !state.stage_listener() {
             return None;
         }
@@ -710,7 +831,7 @@ impl VoiceRegistry {
             .states
             .iter()
             .filter(|(_, state)| state.channel_id == channel_id && state.on_stage())
-            .map(|(user_id, state)| (*user_id, *state))
+            .map(|(seat, state)| (seat.user_id, *state))
             .collect();
         roster.sort_by_key(|(user_id, state)| (state.joined_at, *user_id));
         roster
@@ -723,10 +844,8 @@ impl VoiceRegistry {
         moderation: Moderation,
     ) -> Option<(VoiceState, bool)> {
         let mut table = self.table();
-        let state = table
-            .states
-            .get_mut(&user_id)
-            .filter(|state| state.in_guild(guild_id))?;
+        let seat = table.seat_in(user_id, guild_id)?;
+        let state = table.states.get_mut(&seat)?;
         let silenced =
             (moderation.server_mute || state.stage_listener()) && state.priority_speaking;
         let changed = state.server_mute != moderation.server_mute
@@ -747,7 +866,7 @@ impl VoiceRegistry {
         denied: bool,
     ) -> Option<VoiceState> {
         let mut table = self.table();
-        let state = table.states.get_mut(&user_id)?;
+        let state = table.state_at_mut(user_id, channel_id)?;
         if state.channel_id != channel_id || state.speak_denied == denied {
             return None;
         }
@@ -765,7 +884,7 @@ impl VoiceRegistry {
         allowed: bool,
     ) -> Option<VoiceState> {
         let mut table = self.table();
-        let state = table.states.get_mut(&user_id)?;
+        let state = table.state_at_mut(user_id, channel_id)?;
         if state.channel_id != channel_id || state.allow_voice_replay == allowed {
             return None;
         }
@@ -780,7 +899,7 @@ impl VoiceRegistry {
         speaking: bool,
     ) -> Option<VoiceState> {
         let mut table = self.table();
-        let state = table.states.get_mut(&user_id)?;
+        let state = table.state_at_mut(user_id, channel_id)?;
         if state.channel_id != channel_id || state.priority_speaking == speaking {
             return None;
         }
@@ -794,7 +913,28 @@ impl VoiceRegistry {
         channel_id: ChannelId,
     ) -> Option<(VoiceState, VoiceState)> {
         let mut table = self.table();
-        let previous = *table.states.get(&user_id)?;
+        let seat = table.seat_of(user_id)?;
+        Self::move_seat(&mut table, seat, channel_id)
+    }
+
+    pub fn move_in(
+        &self,
+        user_id: UserId,
+        guild_id: GuildId,
+        channel_id: ChannelId,
+    ) -> Option<(VoiceState, VoiceState)> {
+        let mut table = self.table();
+        let seat = table.seat_in(user_id, guild_id)?;
+        Self::move_seat(&mut table, seat, channel_id)
+    }
+
+    fn move_seat(
+        table: &mut Table,
+        seat: Seat,
+        channel_id: ChannelId,
+    ) -> Option<(VoiceState, VoiceState)> {
+        let user_id = seat.user_id;
+        let previous = *table.states.get(&seat)?;
         if previous.channel_id == channel_id {
             return Some((previous, previous));
         }
@@ -807,7 +947,7 @@ impl VoiceRegistry {
             table.modes.insert(channel_id, inherited);
         }
         let occupied_since = table.occupied_since(channel_id, unix_now_ms());
-        let state = table.states.get_mut(&user_id)?;
+        let state = table.states.get_mut(&seat)?;
         state.channel_id = channel_id;
         state.joined_at = Instant::now();
         state.occupied_since = occupied_since;
@@ -832,7 +972,7 @@ impl VoiceRegistry {
         let mut table = self.table();
         let scope = table
             .states
-            .get(&user_id)
+            .get(&Seat::person(user_id))
             .copied()
             .filter(|state| state.channel_id == channel_id)
             .ok_or(WhisperRefusal::NotInChannel)?;
@@ -845,12 +985,11 @@ impl VoiceRegistry {
         if wanted.len() > WHISPER_TARGETS_MAX {
             return Err(WhisperRefusal::TooMany);
         }
-        if let Some(absent) = wanted.iter().copied().find(|target| {
-            table
-                .states
-                .get(target)
-                .is_none_or(|state| state.channel_id != channel_id)
-        }) {
+        if let Some(absent) = wanted
+            .iter()
+            .copied()
+            .find(|target| table.seat_at(*target, channel_id).is_none())
+        {
             return Err(WhisperRefusal::Absent(absent));
         }
         let current: Arc<[UserId]> = wanted.into();
@@ -868,10 +1007,7 @@ impl VoiceRegistry {
 
     pub fn restore_whisper(&self, user_id: UserId, channel_id: ChannelId, targets: Arc<[UserId]>) {
         let mut table = self.table();
-        let seated = table
-            .states
-            .get(&user_id)
-            .is_some_and(|state| state.channel_id == channel_id);
+        let seated = table.seat_at(user_id, channel_id).is_some();
         if !seated {
             return;
         }
@@ -892,7 +1028,7 @@ impl VoiceRegistry {
 
     pub fn with_whisper(&self, user_id: UserId) -> Option<(VoiceState, Arc<[UserId]>)> {
         let table = self.table();
-        let state = *table.states.get(&user_id)?;
+        let state = *table.state_of(user_id)?;
         let targets = table
             .whispers
             .get(&user_id)
@@ -903,7 +1039,7 @@ impl VoiceRegistry {
 
     pub fn whispers_towards(&self, user_id: UserId) -> Vec<(UserId, VoiceState)> {
         let table = self.table();
-        let Some(channel_id) = table.states.get(&user_id).map(|state| state.channel_id) else {
+        let Some(channel_id) = table.state_of(user_id).map(|state| state.channel_id) else {
             return Vec::new();
         };
         let mut listed: Vec<(UserId, VoiceState)> = table
@@ -912,8 +1048,7 @@ impl VoiceRegistry {
             .filter(|(_, targets)| targets.contains(&user_id))
             .filter_map(|(whisperer, _)| {
                 table
-                    .states
-                    .get(whisperer)
+                    .state_of(*whisperer)
                     .filter(|state| state.channel_id == channel_id)
                     .map(|state| (*whisperer, *state))
             })
@@ -930,12 +1065,18 @@ impl VoiceRegistry {
         self.table()
             .states
             .iter()
-            .map(|(user_id, state)| (*user_id, state.joined_at))
+            .map(|(seat, state)| (seat.user_id, state.joined_at))
             .collect()
     }
 
     pub fn get(&self, user_id: UserId) -> Option<VoiceState> {
-        self.table().states.get(&user_id).copied()
+        self.table().state_of(user_id).copied()
+    }
+
+    pub fn get_in(&self, user_id: UserId, guild_id: GuildId) -> Option<VoiceState> {
+        let table = self.table();
+        let seat = table.seat_in(user_id, guild_id)?;
+        table.states.get(&seat).copied()
     }
 
     pub fn members_of(&self, channel_id: ChannelId) -> Vec<UserId> {
@@ -968,7 +1109,10 @@ impl VoiceRegistry {
         now_ms: u64,
     ) -> Result<WatchOutcome, WatchRefusal> {
         let mut table = self.table();
-        let scope = *table.states.get(&user_id).ok_or(WatchRefusal::NotInVoice)?;
+        let scope = *table
+            .states
+            .get(&Seat::person(user_id))
+            .ok_or(WatchRefusal::NotInVoice)?;
         let channel_id = scope.channel_id;
         let members: Vec<UserId> = table
             .members(channel_id)
@@ -1024,7 +1168,7 @@ impl VoiceRegistry {
             .states
             .iter()
             .filter(|(_, state)| state.in_guild(guild_id))
-            .map(|(user_id, state)| (*user_id, *state))
+            .map(|(seat, state)| (seat.user_id, *state))
             .collect();
         listed.sort_unstable_by_key(|(user_id, _)| *user_id);
         listed
@@ -1047,7 +1191,7 @@ impl VoiceRegistry {
                 Some(guild_id) => guild_ids.contains(&guild_id),
                 None => viewer.is_some_and(|viewer| table.hears(state.channel_id, viewer)),
             })
-            .map(|(user_id, state)| state.event(*user_id))
+            .map(|(seat, state)| state.event(seat.user_id))
             .collect();
         listed.sort_unstable_by_key(|entry| entry.user_id);
         listed
@@ -1096,7 +1240,7 @@ impl VoiceRegistry {
         let mut table = self.table();
         let inside = table
             .states
-            .get(&user_id)
+            .get(&Seat::person(user_id))
             .is_some_and(|state| state.dm_id() == Some(dm_id));
         if !inside || !table.calls.contains_key(&dm_id) {
             return None;
@@ -1514,21 +1658,21 @@ pub fn dismiss(state: &AppState, evicted: &Evicted) {
 }
 
 pub fn leave(state: &AppState, user_id: UserId) -> bool {
-    match state.voice.leave(user_id) {
+    let left = state.voice.leave_all(user_id);
+    for previous in &left {
+        depart(state, user_id, previous, true);
+    }
+    !left.is_empty()
+}
+
+pub fn leave_guild_member(state: &AppState, guild_id: GuildId, user_id: UserId) -> bool {
+    match state.voice.leave_seat(user_id, guild_id) {
         Some(previous) => {
             depart(state, user_id, &previous, true);
             true
         }
         None => false,
     }
-}
-
-pub fn leave_guild_member(state: &AppState, guild_id: GuildId, user_id: UserId) -> bool {
-    let inside = state
-        .voice
-        .get(user_id)
-        .is_some_and(|current| current.in_guild(guild_id));
-    inside && leave(state, user_id)
 }
 
 pub fn close_channel(state: &AppState, channel_id: ChannelId) -> usize {
@@ -1582,13 +1726,13 @@ pub async fn reconcile(state: &AppState, guild_id: GuildId) -> usize {
         };
         let latest = state
             .voice
-            .get(user_id)
+            .get_in(user_id, guild_id)
             .filter(|now| now.channel_id == current.channel_id);
         let Some(latest) = latest else {
             continue;
         };
         if !allowed {
-            if leave(state, user_id) {
+            if leave_guild_member(state, guild_id, user_id) {
                 evicted += 1;
             }
             continue;
@@ -1645,9 +1789,9 @@ pub async fn sweep_orphans(state: AppState) {
             Instant::now(),
             Duration::from_secs(rcord_proto::bot_voice::BOT_VOICE_TICKET_TTL_SECS),
         );
-        for bot_user_id in silent {
-            if !state.bot_voice.is_live(bot_user_id) {
-                leave(&state, bot_user_id);
+        for (bot_user_id, guild_id) in silent {
+            if !state.bot_voice.is_live(bot_user_id, guild_id) {
+                leave_guild_member(&state, guild_id, bot_user_id);
             }
         }
     }
@@ -2462,9 +2606,73 @@ mod tests {
         assert!(registry.idle_bots(now, Duration::from_secs(60)).is_empty());
         assert_eq!(
             registry.idle_bots(now + Duration::from_secs(61), Duration::from_secs(60)),
-            vec![user(70)],
+            vec![(user(70), GUILD)],
             "people are never released by this sweep"
         );
+    }
+
+    #[test]
+    fn a_bot_holds_one_seat_per_guild_and_the_global_cap_counts_every_seat() {
+        let registry = VoiceRegistry::default();
+        registry.set_bot_cap(2);
+        let robot = Admission {
+            moderation: FREE,
+            bot: true,
+            ..Admission::default()
+        };
+        let other_guild = GuildId::from_u64(2);
+        let elsewhere = ChannelId::from_u64(20);
+        let far = VoiceTarget::Guild {
+            guild_id: other_guild,
+            channel_id: elsewhere,
+        };
+        registry
+            .join(user(70), room(LOBBY), robot, VoiceMode::Sfu, None, None)
+            .expect("first guild");
+        let second = registry
+            .join(user(70), far, robot, VoiceMode::Sfu, None, None)
+            .expect("second guild");
+        assert!(second.previous.is_none(), "the first seat is kept");
+        assert_eq!(registry.bot_seats(), 2);
+        assert_eq!(
+            registry
+                .get_in(user(70), GUILD)
+                .map(|state| state.channel_id),
+            Some(LOBBY)
+        );
+        assert_eq!(
+            registry
+                .get_in(user(70), other_guild)
+                .map(|state| state.channel_id),
+            Some(elsewhere)
+        );
+        assert_eq!(registry.members_of(LOBBY), vec![user(70)]);
+        assert_eq!(registry.members_of(elsewhere), vec![user(70)]);
+        assert!(
+            registry
+                .join(user(71), room(STAGE), robot, VoiceMode::Sfu, None, None)
+                .is_none(),
+            "the global cap of two seats is reached"
+        );
+        let moved = registry
+            .join(user(70), room(STAGE), robot, VoiceMode::Sfu, None, None)
+            .expect("a bot moves inside a guild without a new seat");
+        assert_eq!(moved.previous.map(|state| state.channel_id), Some(LOBBY));
+        assert_eq!(registry.bot_seats(), 2);
+        let left = registry.leave_seat(user(70), other_guild).expect("left");
+        assert_eq!(left.channel_id, elsewhere);
+        assert!(registry.get_in(user(70), other_guild).is_none());
+        assert_eq!(
+            registry
+                .get_in(user(70), GUILD)
+                .map(|state| state.channel_id),
+            Some(STAGE)
+        );
+        assert!(registry
+            .join(user(71), far, robot, VoiceMode::Sfu, None, None)
+            .is_some());
+        assert_eq!(registry.leave_all(user(70)).len(), 1);
+        assert_eq!(registry.bot_seats(), 1);
     }
 
     #[test]

@@ -892,7 +892,7 @@ async fn timeouts_block_messages_reactions_threads_and_voice_and_every_action_is
 
     let (status, _) = server.timeout(&bob, guild_id, &carol, Some(60)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, odd) = server.timeout(&alice, guild_id, &bob, Some(300)).await;
+    let (status, odd) = server.timeout(&alice, guild_id, &bob, Some(5)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{odd}");
     let (status, _) = server.timeout(&alice, guild_id, &alice, Some(60)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);

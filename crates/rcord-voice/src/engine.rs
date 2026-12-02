@@ -581,7 +581,7 @@ pub struct Engine {
     scratch: Vec<Slot>,
     due: Vec<Slot>,
     injectors: HashMap<u64, Injector>,
-    injector_of: HashMap<UserId, u64>,
+    injector_of: HashMap<(UserId, ChannelId), u64>,
     next_feed: u64,
 }
 
@@ -657,7 +657,7 @@ impl Engine {
         now: Instant,
     ) -> Result<u64, &'static str> {
         self.advance_clock(now);
-        let previous = self.injector_of.get(&user_id).copied();
+        let previous = self.injector_of.get(&(user_id, channel_id)).copied();
         let staying = previous
             .and_then(|feed| self.injectors.get(&feed))
             .is_some_and(|injector| injector.channel_id == channel_id);
@@ -692,7 +692,7 @@ impl Engine {
                 touched: now,
             },
         );
-        self.injector_of.insert(user_id, feed);
+        self.injector_of.insert((user_id, channel_id), feed);
         self.rooms.entry(channel_id).or_default();
         self.recompute(channel_id);
         info!(user = %user_id, channel = %channel_id, "bot audio feed opened");
@@ -703,8 +703,9 @@ impl Engine {
         let Some(injector) = self.injectors.remove(&feed) else {
             return false;
         };
-        if self.injector_of.get(&injector.user_id) == Some(&feed) {
-            self.injector_of.remove(&injector.user_id);
+        let key = (injector.user_id, injector.channel_id);
+        if self.injector_of.get(&key) == Some(&feed) {
+            self.injector_of.remove(&key);
         }
         let channel_id = injector.channel_id;
         if self.room_size(channel_id) == 0 {
@@ -1152,17 +1153,28 @@ impl Engine {
         true
     }
 
+    fn feeds_of(&self, user_id: UserId) -> Vec<u64> {
+        let mut feeds: Vec<u64> = self
+            .injector_of
+            .iter()
+            .filter(|((owner, _), _)| *owner == user_id)
+            .map(|(_, feed)| *feed)
+            .collect();
+        feeds.sort_unstable();
+        feeds
+    }
+
     pub fn set_state(&mut self, user_id: UserId, channel_id: ChannelId, flags: MediaFlags) -> bool {
-        if let Some(feed) = self.injector_of.get(&user_id).copied() {
+        if let Some(feed) = self.injector_of.get(&(user_id, channel_id)).copied() {
             let Some(injector) = self.injectors.get_mut(&feed) else {
                 return false;
             };
-            if injector.channel_id != channel_id {
-                return false;
-            }
             injector.mute = flags.mute;
             self.recompute(channel_id);
             return true;
+        }
+        if !self.feeds_of(user_id).is_empty() {
+            return false;
         }
         let Some(slot) = self.by_user.get(&user_id).copied() else {
             return false;
@@ -1179,11 +1191,18 @@ impl Engine {
     }
 
     pub fn disconnect(&mut self, user_id: UserId, channel_id: Option<ChannelId>) -> bool {
-        if let Some(feed) = self.injector_of.get(&user_id).copied() {
-            let matches = self.injectors.get(&feed).is_some_and(|injector| {
-                channel_id.is_none_or(|channel| injector.channel_id == channel)
-            });
-            return matches && self.close_feed(feed);
+        let feeds = self.feeds_of(user_id);
+        if !feeds.is_empty() {
+            let mut closed = false;
+            for feed in feeds {
+                let matches = self.injectors.get(&feed).is_some_and(|injector| {
+                    channel_id.is_none_or(|channel| injector.channel_id == channel)
+                });
+                if matches {
+                    closed |= self.close_feed(feed);
+                }
+            }
+            return closed;
         }
         let Some(slot) = self.by_user.get(&user_id).copied() else {
             return false;
@@ -2235,6 +2254,17 @@ mod tests {
         assert_eq!(engine.injector_count(), 1);
         assert!(!engine.close_feed(first));
         assert!(!engine.set_state(bot, ChannelId::from_u64(6), MediaFlags::default()));
+        assert!(engine.set_state(bot, LOBBY, MediaFlags::default()));
+        let elsewhere = ChannelId::from_u64(6);
+        let parallel = engine
+            .open_feed(bot, elsewhere, false, start)
+            .expect("a second guild feed");
+        assert_ne!(parallel, second);
+        assert_eq!(engine.injector_count(), 2);
+        assert!(engine.set_state(bot, elsewhere, MediaFlags::default()));
+        assert!(engine.disconnect(bot, Some(elsewhere)));
+        assert_eq!(engine.injector_count(), 1);
+        assert!(!engine.close_feed(parallel));
         assert!(engine.set_state(bot, LOBBY, MediaFlags::default()));
         assert_eq!(engine.prune(start + INJECTOR_IDLE / 2), 0);
         assert_eq!(engine.prune(start + INJECTOR_IDLE + STEP_SLACK), 1);

@@ -30,6 +30,7 @@ const MANAGE_MESSAGES: u64 = 1 << 2;
 const CONNECT: u64 = 1 << 3;
 const SPEAK: u64 = 1 << 4;
 const MANAGE_CHANNELS: u64 = 1 << 7;
+const MANAGE_ROLES: u64 = 1 << 22;
 const MANAGE_GUILD: u64 = 1 << 8;
 const KICK_MEMBERS: u64 = 1 << 9;
 const BAN_MEMBERS: u64 = 1 << 10;
@@ -383,7 +384,7 @@ async fn channel_managers_cannot_reach_channels_hidden_from_them() {
         .role(
             &alice,
             guild_id,
-            json!({ "name": "Gestion", "permissions": EVERYONE | MANAGE_CHANNELS, "position": 3 }),
+            json!({ "name": "Gestion", "permissions": EVERYONE | MANAGE_CHANNELS | MANAGE_ROLES, "position": 3 }),
         )
         .await;
     server.grant(&alice, guild_id, &bob, managers).await;

@@ -14,7 +14,8 @@ use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
 use crate::storage::local_fs;
 use crate::storage::signed_url::UrlScope;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, Request, State};
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use rcord_common::time::{unix_now_ms, unix_now_secs};
 use rcord_db::repos::channels::SlowmodeClaim;
@@ -31,7 +32,8 @@ use rcord_proto::gateway::{
 };
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, ThreadId, UserId};
 use rcord_proto::interaction::{
-    components_problem, embeds_problem, AppMessage, APP_ONLY, APP_ONLY_CODE,
+    components_problem, embeds_problem, AppMessage, MessageFile, APP_ONLY, APP_ONLY_CODE,
+    FILES_LIMIT, FILES_LIMIT_CODE,
 };
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{
@@ -198,6 +200,7 @@ async fn hydrate_links(
     });
     for message in listed.iter_mut() {
         message.attachments = files.remove(&message.id).unwrap_or_default();
+        app_media::link_attachments(message);
     }
     embeds::attach(state, listed).await
 }
@@ -310,14 +313,88 @@ pub async fn create(
     State(state): State<AppState>,
     user: Caller,
     Path(channel_id): Path<u64>,
-    Json(body): Json<CreateMessageRequest>,
-) -> AppResult<Json<Message>> {
+    request: Request,
+) -> AppResult<Response> {
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
     let access = channel_access(&state, channel_id, user.id).await?;
     if access.channel.kind == ChannelType::Forum {
         return Err(AppError::BadRequest(FORUM_DIRECT_MESSAGE.into()));
     }
-    Ok(Json(post(&state, user.id, access, body, None, None).await?))
+    let incoming = match super::bot_files::read::<CreateMessageRequest>(
+        &state,
+        user.is_bot().then_some(user.id),
+        request,
+    )
+    .await?
+    {
+        Ok(incoming) => incoming,
+        Err(refusal) => return Ok(refusal),
+    };
+    let mut body = incoming.body;
+    let committed =
+        super::bot_files::commit(&state, user.id, incoming.files, &body.attachments).await?;
+    if !committed.kept.is_empty() {
+        super::bot_files::forget(&state, user.id, &committed.files).await;
+        return Err(AppError::BadRequest(
+            "a new message can only reference its own files[n] parts".into(),
+        ));
+    }
+    body.attachment_ids
+        .extend(committed.files.iter().map(|file| file.id));
+    body.files = committed.files.clone();
+    match post(&state, user.id, access, body, None, None).await {
+        Ok(message) => Ok(Json(message).into_response()),
+        Err(error) => {
+            super::bot_files::forget(&state, user.id, &committed.files).await;
+            Err(error)
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct FileEdit {
+    pub keep: Option<Vec<AttachmentId>>,
+    pub add: Vec<AttachmentId>,
+}
+
+impl FileEdit {
+    fn touches(&self) -> bool {
+        self.keep.is_some() || !self.add.is_empty()
+    }
+}
+
+pub(super) fn files_refused() -> AppError {
+    AppError::Proto(ProtoError::new(FILES_LIMIT_CODE, FILES_LIMIT))
+}
+
+pub(super) async fn kept_files(
+    state: &AppState,
+    message_id: MessageId,
+    keep: Option<&[AttachmentId]>,
+) -> AppResult<Vec<MessageFile>> {
+    let held = attachments::for_messages(&state.db.pool, &[message_id])
+        .await?
+        .remove(&message_id)
+        .unwrap_or_default();
+    if let Some(keep) = keep {
+        if keep
+            .iter()
+            .any(|id| !held.iter().any(|file| file.id == *id))
+        {
+            return Err(AppError::BadRequest(
+                "attachments[].id must name a file of this message".into(),
+            ));
+        }
+    }
+    Ok(held
+        .into_iter()
+        .filter(|file| keep.is_none_or(|keep| keep.contains(&file.id)))
+        .map(|file| MessageFile {
+            id: file.id,
+            image: file.width.is_some() && !file.encrypted,
+            filename: file.filename,
+        })
+        .collect())
 }
 
 pub(super) async fn post(
@@ -434,6 +511,7 @@ pub(super) async fn post(
     msg.attachments = present_grouped(state, stored, |_| UrlScope::Guild(channel.guild_id))
         .remove(&msg.id)
         .unwrap_or_default();
+    app_media::link_attachments(&mut msg);
     let missing = embeds::attach(state, std::slice::from_mut(&mut msg)).await?;
     announce(
         state,
@@ -546,7 +624,7 @@ pub(super) async fn app_parts(
         return Err(AppError::BadRequest(problem));
     }
     let mut embeds = body.embeds.clone();
-    app_media::resolve_embeds(state, &mut embeds).await?;
+    app_media::resolve_embeds(state, &mut embeds, &body.files).await?;
     Ok(Some(AppMessage {
         application_id: Some(application.id),
         embeds,
@@ -631,11 +709,18 @@ pub(super) async fn revise_from_app(
     raw: &str,
     app: AppMessage,
     edited: bool,
+    files: FileEdit,
 ) -> AppResult<Message> {
     let channel = &access.channel;
     access.require(Permissions::SEND_MESSAGES)?;
+    if !files.add.is_empty() {
+        access.require(Permissions::ATTACH_FILES)?;
+    }
     require_participation(state, channel.guild_id, current.author_id).await?;
-    let content = validated_content(raw, usize::from(carries_parts(Some(&app))))?;
+    let content = validated_content(
+        raw,
+        usize::from(carries_parts(Some(&app))) + files.add.len(),
+    )?;
     let found = mentions::in_channel(state, channel, access.granted, &content).await?;
     automod::screen(
         state,
@@ -651,6 +736,19 @@ pub(super) async fn revise_from_app(
         },
     )
     .await?;
+    if files.touches() {
+        let removed = attachments::revise_files(
+            &state.db.pool,
+            current.id,
+            current.author_id,
+            files.keep.as_deref(),
+            &files.add,
+            MAX_ATTACHMENTS_PER_MESSAGE,
+        )
+        .await?
+        .ok_or_else(files_refused)?;
+        local_fs::remove_all(&state.config.attachment_dir, &removed).await;
+    }
     let next = Message {
         edited,
         mention_everyone: found.mention_everyone(),
@@ -690,8 +788,41 @@ pub async fn edit(
     State(state): State<AppState>,
     user: Caller,
     Path((channel_id, message_id)): Path<(u64, u64)>,
-    Json(body): Json<EditMessageRequest>,
-) -> AppResult<Json<Message>> {
+    request: Request,
+) -> AppResult<Response> {
+    let incoming = match super::bot_files::read::<EditMessageRequest>(
+        &state,
+        user.is_bot().then_some(user.id),
+        request,
+    )
+    .await?
+    {
+        Ok(incoming) => incoming,
+        Err(refusal) => return Ok(refusal),
+    };
+    let mut body = incoming.body;
+    let refs = body.attachments.clone().unwrap_or_default();
+    let committed = super::bot_files::commit(&state, user.id, incoming.files, &refs).await?;
+    body.files = committed.files.clone();
+    let keep = body.attachments.is_some().then(|| committed.kept.clone());
+    match revise(&state, &user, channel_id, message_id, body, keep).await {
+        Ok(message) => Ok(Json(message).into_response()),
+        Err(error) => {
+            super::bot_files::forget(&state, user.id, &committed.files).await;
+            Err(error)
+        }
+    }
+}
+
+async fn revise(
+    state: &AppState,
+    user: &Caller,
+    channel_id: u64,
+    message_id: u64,
+    body: EditMessageRequest,
+    keep: Option<Vec<AttachmentId>>,
+) -> AppResult<Message> {
+    let state = state.clone();
     if body.is_empty() {
         return Err(AppError::BadRequest(EMPTY_EDIT.into()));
     }
@@ -710,12 +841,15 @@ pub async fn edit(
         let kept = message_apps::get(&state.db.pool, msg.id)
             .await?
             .unwrap_or_default();
+        let mut files = kept_files(&state, msg.id, keep.as_deref()).await?;
+        files.extend(body.files.iter().cloned());
         let request = CreateMessageRequest {
             embeds: body.embeds.clone().unwrap_or_else(|| kept.embeds.clone()),
             components: body
                 .components
                 .clone()
                 .unwrap_or_else(|| kept.components.clone()),
+            files,
             ..CreateMessageRequest::default()
         };
         let parts = app_parts(&state, user.id, &request)
@@ -728,9 +862,11 @@ pub async fn edit(
             application_id: kept.application_id.or(parts.application_id),
             ..kept
         };
-        return Ok(Json(
-            revise_from_app(&state, &access, msg, &content, app, true).await?,
-        ));
+        let files = FileEdit {
+            keep,
+            add: body.files.iter().map(|file| file.id).collect(),
+        };
+        return revise_from_app(&state, &access, msg, &content, app, true, files).await;
     }
     if body.content.is_some() && !own {
         return Err(AppError::Forbidden);
@@ -794,7 +930,7 @@ pub async fn edit(
     let mut edited = vec![next];
     let missing = hydrate_links(&state, &mut edited, user.id).await?;
     let mut shown = edited.clone();
-    redact_for_bot(&state, &user, &mut shown).await?;
+    redact_for_bot(&state, user, &mut shown).await?;
     let updated = edited.remove(0);
     if changed {
         announce(
@@ -814,7 +950,7 @@ pub async fn edit(
             missing,
         );
     }
-    Ok(Json(shown.remove(0)))
+    Ok(shown.remove(0))
 }
 
 pub async fn delete(

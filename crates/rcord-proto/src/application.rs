@@ -19,6 +19,10 @@ pub const COMMAND_CHOICE_MAX_CHARS: usize = 100;
 pub const COMMAND_OPTIONS_JSON_MAX_BYTES: usize = 16_384;
 pub const COMMAND_NAME_MAX_CHARS: usize = 32;
 pub const COMMAND_DESCRIPTION_MAX_CHARS: usize = 100;
+pub const CONTEXT_COMMANDS_PER_TYPE: usize = 5;
+pub const CONTEXT_COMMAND_LIMIT_CODE: i32 = 40105;
+pub const CONTEXT_COMMAND_LIMIT: &str =
+    "an application cannot register more than 5 user commands and 5 message commands per scope";
 pub const BOT_REST_LIMIT: u32 = 20;
 pub const BOT_REST_WINDOW_SECS: u64 = 10;
 pub const BOT_GATEWAY_FRAME_LIMIT: u32 = 120;
@@ -38,6 +42,16 @@ pub const APPLICATION_OFFLINE: &str = "the application is not connected to the g
 pub const COMMAND_LIMIT: &str = "an application cannot register more than 50 commands";
 pub const BOT_PEER_REFUSED: &str =
     "bot accounts cannot be friends, direct message recipients or guild owners";
+pub const BOT_DM_OPEN_LIMIT: u32 = 5;
+pub const BOT_DM_OPEN_WINDOW_SECS: u64 = 60;
+pub const BOT_DM_SEND_LIMIT: u32 = 1;
+pub const BOT_DM_SEND_WINDOW_SECS: u64 = 1;
+pub const BOT_DM_NO_SHARED_GUILD_CODE: i32 = 40106;
+pub const BOT_DM_NO_SHARED_GUILD: &str = "the application shares no server with this member";
+pub const BOT_DM_BLOCKED_CODE: i32 = 40107;
+pub const BOT_DM_BLOCKED: &str = "this member has blocked the application";
+pub const BOT_DM_CLOSED_CODE: i32 = 40108;
+pub const BOT_DM_CLOSED: &str = "this member does not accept direct messages from server members";
 
 bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -413,12 +427,77 @@ impl CommandOption {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum CommandType {
+    #[default]
+    ChatInput,
+    User,
+    Message,
+}
+
+impl CommandType {
+    pub const ALL: [Self; 3] = [Self::ChatInput, Self::User, Self::Message];
+
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::ChatInput => 1,
+            Self::User => 2,
+            Self::Message => 3,
+        }
+    }
+
+    pub const fn from_code(code: u8) -> Option<Self> {
+        match code {
+            1 => Some(Self::ChatInput),
+            2 => Some(Self::User),
+            3 => Some(Self::Message),
+            _ => None,
+        }
+    }
+
+    pub const fn is_context_menu(self) -> bool {
+        matches!(self, Self::User | Self::Message)
+    }
+}
+
+impl Serialize for CommandType {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(self.code())
+    }
+}
+
+impl<'de> Deserialize<'de> for CommandType {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let code = u8::deserialize(deserializer)?;
+        Self::from_code(code).ok_or_else(|| {
+            serde::de::Error::custom(format!("command type must be 1, 2 or 3, not {code}"))
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandSpec {
     pub name: String,
+    #[serde(default)]
     pub description: String,
     #[serde(default)]
     pub options: Vec<CommandOption>,
+    #[serde(rename = "type", default)]
+    pub kind: CommandType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_member_permissions: Option<Permissions>,
+}
+
+impl CommandSpec {
+    pub fn chat_input(name: &str, description: &str, options: Vec<CommandOption>) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            options,
+            kind: CommandType::ChatInput,
+            default_member_permissions: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -428,9 +507,24 @@ pub struct ApplicationCommand {
     #[serde(default)]
     pub guild_id: Option<GuildId>,
     pub name: String,
+    #[serde(default)]
     pub description: String,
     #[serde(default)]
     pub options: Vec<CommandOption>,
+    #[serde(rename = "type", default)]
+    pub kind: CommandType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_member_permissions: Option<Permissions>,
+}
+
+impl ApplicationCommand {
+    pub fn usable_with(&self, granted: Permissions) -> bool {
+        match self.default_member_permissions {
+            None => true,
+            Some(required) if required.is_empty() => granted.contains(Permissions::ADMINISTRATOR),
+            Some(required) => granted.grants(required),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -687,7 +781,33 @@ fn branches_problem(command: &str, options: &[CommandOption], depth: usize) -> O
     None
 }
 
+pub fn valid_context_name(name: &str) -> bool {
+    let count = name.chars().count();
+    (1..=COMMAND_NAME_MAX_CHARS).contains(&count)
+        && name.trim() == name
+        && !name.chars().any(char::is_control)
+}
+
+fn context_problem(spec: &CommandSpec) -> Option<String> {
+    if !valid_context_name(&spec.name) {
+        return Some(format!(
+            "context menu name {:?} must be 1 to 32 characters without surrounding spaces",
+            spec.name
+        ));
+    }
+    if !spec.description.is_empty() || !spec.options.is_empty() {
+        return Some(format!(
+            "context menu {} takes neither a description nor options",
+            spec.name
+        ));
+    }
+    None
+}
+
 pub fn command_problem(spec: &CommandSpec) -> Option<String> {
+    if spec.kind.is_context_menu() {
+        return context_problem(spec);
+    }
     if !valid_command_name(&spec.name) {
         return Some(format!(
             "command name {:?} must be 1 to 32 lowercase letters, digits, '-' or '_'",
@@ -924,10 +1044,8 @@ mod tests {
         let option = |name: &str, required: bool| {
             CommandOption::simple(name, "un texte", CommandOptionType::String, required)
         };
-        let spec = |name: &str, options: Vec<CommandOption>| CommandSpec {
-            name: name.into(),
-            description: "Répète le texte".into(),
-            options,
+        let spec = |name: &str, options: Vec<CommandOption>| {
+            CommandSpec::chat_input(name, "Répète le texte", options)
         };
         assert_eq!(
             command_problem(&spec("echo", vec![option("text", true)])),
@@ -1063,5 +1181,71 @@ mod tests {
             find_option(&music.options, "volume").map(|option| option.kind),
             Some(CommandOptionType::Number)
         );
+    }
+
+    #[test]
+    fn context_menus_take_a_free_name_without_description_or_options() {
+        let parse = |value: serde_json::Value| -> CommandSpec {
+            serde_json::from_value(value).expect("spec")
+        };
+        let user = parse(json!({ "name": "Voir le profil", "type": 2 }));
+        assert_eq!(user.kind, CommandType::User);
+        assert_eq!(command_problem(&user), None);
+        let message = parse(json!({
+            "name": "Signaler à la modération",
+            "type": 3,
+            "default_member_permissions": Permissions::MANAGE_MESSAGES.bits()
+        }));
+        assert_eq!(message.kind, CommandType::Message);
+        assert_eq!(
+            message.default_member_permissions,
+            Some(Permissions::MANAGE_MESSAGES)
+        );
+        assert_eq!(command_problem(&message), None);
+        let slash = parse(json!({ "name": "ping", "description": "Pong" }));
+        assert_eq!(slash.kind, CommandType::ChatInput);
+        assert_eq!(
+            serde_json::to_value(&slash).expect("json")["type"],
+            json!(1)
+        );
+        assert!(command_problem(&parse(json!({ "name": "é".repeat(32), "type": 2 }))).is_none());
+        assert!(command_problem(&parse(json!({ "name": "é".repeat(33), "type": 2 }))).is_some());
+        assert!(command_problem(&parse(json!({ "name": " Voir", "type": 2 }))).is_some());
+        assert!(command_problem(&parse(json!({ "name": "", "type": 3 }))).is_some());
+        assert!(command_problem(&parse(
+            json!({ "name": "Voir", "type": 2, "description": "x" })
+        ))
+        .is_some());
+        assert!(command_problem(&parse(json!({
+            "name": "Voir",
+            "type": 3,
+            "options": [{ "name": "a", "description": "A", "type": "string" }]
+        })))
+        .is_some());
+        assert!(serde_json::from_value::<CommandSpec>(json!({ "name": "x", "type": 4 })).is_err());
+        let gated = ApplicationCommand {
+            id: CommandId::from_u64(1),
+            application_id: ApplicationId::from_u64(2),
+            guild_id: None,
+            name: "Bannir".into(),
+            description: String::new(),
+            options: Vec::new(),
+            kind: CommandType::User,
+            default_member_permissions: Some(Permissions::BAN_MEMBERS),
+        };
+        assert!(!gated.usable_with(Permissions::everyone_default()));
+        assert!(gated.usable_with(Permissions::BAN_MEMBERS));
+        assert!(gated.usable_with(Permissions::ADMINISTRATOR));
+        let admins_only = ApplicationCommand {
+            default_member_permissions: Some(Permissions::empty()),
+            ..gated.clone()
+        };
+        assert!(!admins_only.usable_with(Permissions::all() - Permissions::ADMINISTRATOR));
+        assert!(admins_only.usable_with(Permissions::ADMINISTRATOR));
+        let open = ApplicationCommand {
+            default_member_permissions: None,
+            ..gated
+        };
+        assert!(open.usable_with(Permissions::empty()));
     }
 }

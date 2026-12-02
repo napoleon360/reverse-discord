@@ -133,7 +133,7 @@ async fn migration_0017_indexes_existing_direct_messages_but_not_deleted_ones() 
     let pool = &db.pool;
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        47
+        48
     );
     assert_eq!(count(pool, "SELECT COUNT(*) FROM dm_messages_fts").await, 2);
     let alice = dms::conversation_ids(pool, ALICE).await.expect("alice");
@@ -202,6 +202,7 @@ async fn base() -> SqlitePool {
         is_temp_voice_generator: false,
         temp_voice_owner_id: None,
         is_announcement: false,
+        permission_overwrites: Vec::new(),
     };
     guilds::create(&pool, &guild, &[general])
         .await

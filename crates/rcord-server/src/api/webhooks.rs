@@ -252,7 +252,7 @@ pub async fn execute(
         None => record.avatar_hash.clone(),
     };
     let mut embeds = body.embeds;
-    app_media::resolve_embeds(&state, &mut embeds).await?;
+    app_media::resolve_embeds(&state, &mut embeds, &[]).await?;
     let app = AppMessage {
         webhook_id: Some(record.id),
         author_name: Some(author_name),

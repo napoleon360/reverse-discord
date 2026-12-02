@@ -31,6 +31,7 @@ const CONNECT: u64 = 1 << 3;
 const SPEAK: u64 = 1 << 4;
 const MANAGE_CHANNELS: u64 = 1 << 7;
 const MANAGE_GUILD: u64 = 1 << 8;
+const MANAGE_ROLES: u64 = 1 << 22;
 const KICK_MEMBERS: u64 = 1 << 9;
 const BAN_MEMBERS: u64 = 1 << 10;
 const ADMINISTRATOR: u64 = 1 << 11;
@@ -474,7 +475,7 @@ async fn a_slash_command_button_modal_and_submission_open_a_ticket_through_a_bot
             &alice,
             &bot,
             guild_id,
-            VIEW_CHANNEL | SEND_MESSAGES | MANAGE_CHANNELS,
+            VIEW_CHANNEL | SEND_MESSAGES | MANAGE_CHANNELS | MANAGE_ROLES,
         )
         .await;
     let bot_role = installed["role_id"].snowflake().expect("bot role");

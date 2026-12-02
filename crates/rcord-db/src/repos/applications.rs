@@ -1,8 +1,9 @@
 use super::{begin_immediate, id_list};
 use rcord_proto::application::{
-    ApplicationCommand, AvailableCommand, CommandOption, CommandSpec, Intents,
+    ApplicationCommand, AvailableCommand, CommandOption, CommandSpec, CommandType, Intents,
 };
 use rcord_proto::ids::{ApplicationId, CommandId, GuildId, RoleId, Snowflake, UserId};
+use rcord_proto::Permissions;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::HashSet;
 
@@ -56,7 +57,19 @@ pub struct Removal {
 }
 
 type ApplicationRow = (i64, i64, String, String, Option<String>, i64, i64, i64);
-type CommandRow = (i64, i64, Option<i64>, String, String, String);
+type CommandRow = (
+    i64,
+    i64,
+    Option<i64>,
+    String,
+    String,
+    String,
+    i64,
+    Option<i64>,
+);
+
+const COMMAND_COLUMNS: &str =
+    "id, application_id, guild_id, name, description, options_json, kind, default_member_permissions";
 
 const APPLICATION_COLUMNS: &str =
     "a.id, a.owner_id, a.name, a.description, a.icon_hash, a.bot_user_id, a.intents, a.created_at";
@@ -80,7 +93,7 @@ fn map_application(row: ApplicationRow) -> ApplicationRecord {
 }
 
 fn map_command(row: CommandRow) -> ApplicationCommand {
-    let (id, application_id, guild_id, name, description, options_json) = row;
+    let (id, application_id, guild_id, name, description, options_json, kind, gate) = row;
     ApplicationCommand {
         id: snowflake(id),
         application_id: snowflake(application_id),
@@ -88,6 +101,11 @@ fn map_command(row: CommandRow) -> ApplicationCommand {
         name,
         description,
         options: serde_json::from_str::<Vec<CommandOption>>(&options_json).unwrap_or_default(),
+        kind: u8::try_from(kind)
+            .ok()
+            .and_then(CommandType::from_code)
+            .unwrap_or_default(),
+        default_member_permissions: gate.map(|bits| Permissions::from_bits_truncate(bits as u64)),
     }
 }
 
@@ -354,10 +372,12 @@ pub async fn guild_count(pool: &SqlitePool, bot_user_id: UserId) -> sqlx::Result
 }
 
 pub async fn command_count(pool: &SqlitePool, id: ApplicationId) -> sqlx::Result<i64> {
-    sqlx::query_scalar("SELECT COUNT(*) FROM application_commands WHERE application_id = ?")
-        .bind(id.as_u64() as i64)
-        .fetch_one(pool)
-        .await
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM application_commands WHERE application_id = ? AND kind = 1",
+    )
+    .bind(id.as_u64() as i64)
+    .fetch_one(pool)
+    .await
 }
 
 pub async fn is_bot(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<bool> {
@@ -398,13 +418,17 @@ pub async fn replace_commands(
     let scope = guild_id.map(|guild_id| guild_id.as_u64() as i64);
     let others: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM application_commands
-         WHERE application_id = ? AND IFNULL(guild_id, 0) <> IFNULL(?, 0)",
+         WHERE application_id = ? AND IFNULL(guild_id, 0) <> IFNULL(?, 0) AND kind = 1",
     )
     .bind(application_id.as_u64() as i64)
     .bind(scope)
     .fetch_one(&mut *tx)
     .await?;
-    if usize::try_from(others).unwrap_or(usize::MAX) + commands.len() > limit {
+    let slash = commands
+        .iter()
+        .filter(|(_, spec)| spec.kind == CommandType::ChatInput)
+        .count();
+    if usize::try_from(others).unwrap_or(usize::MAX) + slash > limit {
         tx.rollback().await?;
         return Ok(CommandReplacement::TooMany);
     }
@@ -419,8 +443,9 @@ pub async fn replace_commands(
     for (id, spec) in commands {
         sqlx::query(
             "INSERT INTO application_commands
-                 (id, application_id, guild_id, name, description, options_json)
-             VALUES (?, ?, ?, ?, ?, ?)",
+                 (id, application_id, guild_id, name, description, options_json, kind,
+                  default_member_permissions)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id.as_u64() as i64)
         .bind(application_id.as_u64() as i64)
@@ -428,6 +453,11 @@ pub async fn replace_commands(
         .bind(&spec.name)
         .bind(spec.description.trim())
         .bind(serde_json::to_string(&spec.options).unwrap_or_else(|_| "[]".into()))
+        .bind(i64::from(spec.kind.code()))
+        .bind(
+            spec.default_member_permissions
+                .map(|gate| gate.bits() as i64),
+        )
         .execute(&mut *tx)
         .await?;
     }
@@ -440,12 +470,12 @@ pub async fn commands(
     application_id: ApplicationId,
     guild_id: Option<GuildId>,
 ) -> sqlx::Result<Vec<ApplicationCommand>> {
-    let rows = sqlx::query_as::<_, CommandRow>(
-        "SELECT id, application_id, guild_id, name, description, options_json
+    let rows = sqlx::query_as::<_, CommandRow>(&format!(
+        "SELECT {COMMAND_COLUMNS}
          FROM application_commands
          WHERE application_id = ? AND (? IS NULL OR guild_id = ?)
-         ORDER BY IFNULL(guild_id, 0), name",
-    )
+         ORDER BY IFNULL(guild_id, 0), kind, name"
+    ))
     .bind(application_id.as_u64() as i64)
     .bind(guild_id.map(|guild_id| guild_id.as_u64() as i64))
     .bind(guild_id.map(|guild_id| guild_id.as_u64() as i64))
@@ -455,10 +485,9 @@ pub async fn commands(
 }
 
 pub async fn command(pool: &SqlitePool, id: CommandId) -> sqlx::Result<Option<ApplicationCommand>> {
-    let row = sqlx::query_as::<_, CommandRow>(
-        "SELECT id, application_id, guild_id, name, description, options_json
-         FROM application_commands WHERE id = ?",
-    )
+    let row = sqlx::query_as::<_, CommandRow>(&format!(
+        "SELECT {COMMAND_COLUMNS} FROM application_commands WHERE id = ?"
+    ))
     .bind(id.as_u64() as i64)
     .fetch_optional(pool)
     .await?;
@@ -478,12 +507,14 @@ pub async fn guild_commands(
             String,
             String,
             String,
+            i64,
+            Option<i64>,
             String,
             Option<String>,
         ),
     >(
         "SELECT c.id, c.application_id, c.guild_id, c.name, c.description, c.options_json,
-                a.name, u.avatar_path
+                c.kind, c.default_member_permissions, a.name, u.avatar_path
          FROM application_commands c
          JOIN applications a ON a.id = c.application_id
          JOIN users u ON u.id = a.bot_user_id
@@ -498,9 +529,29 @@ pub async fn guild_commands(
     Ok(rows
         .into_iter()
         .map(
-            |(id, application_id, guild, name, description, options, app_name, avatar)| {
+            |(
+                id,
+                application_id,
+                guild,
+                name,
+                description,
+                options,
+                kind,
+                gate,
+                app_name,
+                avatar,
+            )| {
                 AvailableCommand {
-                    command: map_command((id, application_id, guild, name, description, options)),
+                    command: map_command((
+                        id,
+                        application_id,
+                        guild,
+                        name,
+                        description,
+                        options,
+                        kind,
+                        gate,
+                    )),
                     application_name: app_name,
                     application_icon_url: avatar,
                     automation_id: None,

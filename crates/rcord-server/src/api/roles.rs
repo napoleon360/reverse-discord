@@ -19,10 +19,12 @@ use rcord_proto::ids::{ChannelId, GuildId, RoleId, Snowflake, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{Channel, Role};
 use rcord_proto::social::{
-    ChannelOverwrite, ChannelPermissions, MemberRoles, OverwriteSpec, OverwriteTarget, RoleSpec,
-    ROLE_COLOR_MAX,
+    ChannelOverwrite, ChannelPermissions, MemberRoles, OverwriteSpec, OverwriteTarget,
+    PermissionOverwrite, PermissionOverwriteRequest, RoleSpec, OVERWRITE_MANAGE_ROLES,
+    OVERWRITE_MANAGE_ROLES_CODE, OVERWRITE_NOT_HELD, OVERWRITE_NOT_HELD_CODE, OVERWRITE_ROLE_ABOVE,
+    OVERWRITE_ROLE_ABOVE_CODE, ROLE_COLOR_MAX,
 };
-use rcord_proto::Permissions;
+use rcord_proto::{Permissions, ProtoError};
 use std::time::Duration;
 
 const ROLE_POSITION_MAX: i32 = 1000;
@@ -401,6 +403,10 @@ pub fn routes() -> Router<AppState> {
             "/channels/{channel_id}/overwrites/{target_id}",
             put(put_overwrite).delete(delete_overwrite),
         )
+        .route(
+            "/channels/{channel_id}/permissions/{target_id}",
+            put(put_permission).delete(delete_permission),
+        )
 }
 
 pub async fn list(
@@ -639,8 +645,90 @@ fn may_change(granted: Permissions, changed: Permissions) -> AppResult<()> {
     if granted.contains(Permissions::ADMINISTRATOR) || granted.contains(changed) {
         Ok(())
     } else {
-        Err(AppError::Forbidden)
+        Err(AppError::Refused(ProtoError::new(
+            OVERWRITE_NOT_HELD_CODE,
+            OVERWRITE_NOT_HELD,
+        )))
     }
+}
+
+async fn require_admin_for_manage_roles(
+    state: &AppState,
+    channel: &Channel,
+    user_id: UserId,
+    changed: Permissions,
+) -> AppResult<()> {
+    if !changed.contains(Permissions::MANAGE_ROLES) {
+        return Ok(());
+    }
+    let guild = guilds::member_permissions(&state.db.pool, channel.guild_id, user_id).await?;
+    if guild.contains(Permissions::ADMINISTRATOR) {
+        Ok(())
+    } else {
+        Err(AppError::Refused(ProtoError::new(
+            OVERWRITE_MANAGE_ROLES_CODE,
+            OVERWRITE_MANAGE_ROLES,
+        )))
+    }
+}
+
+async fn require_role_reach(
+    state: &AppState,
+    guild_id: GuildId,
+    user_id: UserId,
+    role_id: RoleId,
+) -> AppResult<()> {
+    if role_id == guild_id {
+        return Ok(());
+    }
+    let role = roles::get(&state.db.pool, guild_id, role_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let guild = guilds::get(&state.db.pool, guild_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if guild.owner_id == user_id {
+        return Ok(());
+    }
+    let top = roles::top_position(&state.db.pool, guild_id, user_id)
+        .await?
+        .unwrap_or(i32::MIN);
+    if role.position <= top {
+        Ok(())
+    } else {
+        Err(AppError::Refused(ProtoError::new(
+            OVERWRITE_ROLE_ABOVE_CODE,
+            OVERWRITE_ROLE_ABOVE,
+        )))
+    }
+}
+
+async fn permissions_editor(
+    state: &AppState,
+    caller: &Caller,
+    channel_id: u64,
+) -> AppResult<(Channel, bool)> {
+    let channel = channels::get(&state.db.pool, ChannelId::from_u64(channel_id))
+        .await?
+        .ok_or(AppError::NotFound)?;
+    require_sight(state, caller, &channel).await?;
+    let owned = channel.temp_voice_owner_id == Some(caller.id);
+    match require_channel_permission(state, &channel, caller.id, Permissions::MANAGE_ROLES).await {
+        Ok(_) => {
+            throttle_changes(state, caller.id)?;
+            Ok((channel, false))
+        }
+        Err(AppError::Forbidden) if owned => {
+            throttle_changes(state, caller.id)?;
+            Ok((channel, true))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+async fn announce_overwrite_effects(state: &AppState, channel: &Channel) {
+    super::channels::announce_update(state, channel).await;
+    voice_state::reconcile(state, channel.guild_id).await;
 }
 
 fn validated_overwrite(
@@ -709,25 +797,6 @@ pub(super) async fn require_sight(
     }
 }
 
-pub(super) async fn managed_channel(
-    state: &AppState,
-    channel_id: u64,
-    user_id: UserId,
-) -> AppResult<Channel> {
-    let channel = channels::get(&state.db.pool, ChannelId::from_u64(channel_id))
-        .await?
-        .ok_or(AppError::NotFound)?;
-    require_permission(
-        state,
-        channel.guild_id,
-        user_id,
-        Permissions::MANAGE_CHANNELS,
-    )
-    .await?;
-    throttle_changes(state, user_id)?;
-    Ok(channel)
-}
-
 pub(super) async fn managed_or_owned(
     state: &AppState,
     channel_id: u64,
@@ -763,16 +832,69 @@ pub async fn put_overwrite(
     Path((channel_id, target_id)): Path<(u64, u64)>,
     Json(spec): Json<OverwriteSpec>,
 ) -> AppResult<Json<ChannelOverwrite>> {
-    let (channel, owned) = managed_or_owned(&state, channel_id, user.id).await?;
-    require_sight(&state, &user, &channel).await?;
-    let granted = overwrite_authority(&state, &channel, user.id, owned).await?;
-    let target_id = Snowflake::from_u64(target_id);
-    let previous = own_overwrite(&state, &channel, target_id).await?;
+    Ok(Json(
+        write_overwrite(
+            &state,
+            &user,
+            channel_id,
+            Snowflake::from_u64(target_id),
+            spec,
+        )
+        .await?,
+    ))
+}
+
+pub async fn put_permission(
+    State(state): State<AppState>,
+    user: Caller,
+    Path((channel_id, target_id)): Path<(u64, u64)>,
+    Json(body): Json<PermissionOverwriteRequest>,
+) -> AppResult<Json<PermissionOverwrite>> {
+    let spec = body.spec().ok_or_else(|| {
+        AppError::BadRequest("type must be 0 for a role or 1 for a member".into())
+    })?;
+    let written = write_overwrite(
+        &state,
+        &user,
+        channel_id,
+        Snowflake::from_u64(target_id),
+        spec,
+    )
+    .await?;
+    Ok(Json(PermissionOverwrite::from(&written)))
+}
+
+async fn write_overwrite(
+    state: &AppState,
+    user: &Caller,
+    channel_id: u64,
+    target_id: Snowflake,
+    spec: OverwriteSpec,
+) -> AppResult<ChannelOverwrite> {
+    let (channel, owned) = permissions_editor(state, user, channel_id).await?;
+    let granted = overwrite_authority(state, &channel, user.id, owned).await?;
+    let previous = own_overwrite(state, &channel, target_id).await?;
+    if previous
+        .as_ref()
+        .is_some_and(|previous| previous.target_kind != spec.target_kind)
+    {
+        return Err(AppError::BadRequest(
+            "this target already has an overwrite of the other type".into(),
+        ));
+    }
     validated_overwrite(&spec, previous.as_ref(), granted)?;
+    require_admin_for_manage_roles(
+        state,
+        &channel,
+        user.id,
+        changed_bits(previous.as_ref(), spec.allow, spec.deny),
+    )
+    .await?;
     let known = match spec.target_kind {
-        OverwriteTarget::Role => roles::get(&state.db.pool, channel.guild_id, target_id)
-            .await?
-            .is_some(),
+        OverwriteTarget::Role => {
+            require_role_reach(state, channel.guild_id, user.id, target_id).await?;
+            true
+        }
         OverwriteTarget::Member => {
             guilds::is_member(&state.db.pool, channel.guild_id, target_id).await?
         }
@@ -787,18 +909,26 @@ pub async fn put_overwrite(
         allow: spec.allow,
         deny: spec.deny,
     };
-    let audit = Audit::new(channel.guild_id, user.id, AuditActionType::OverwriteUpdate)
+    let cleared = spec.allow.is_empty() && spec.deny.is_empty();
+    let action = match (&previous, cleared) {
+        (_, true) => AuditActionType::OverwriteDelete,
+        (None, false) => AuditActionType::OverwriteCreate,
+        (Some(_), false) => AuditActionType::OverwriteUpdate,
+    };
+    let audit = Audit::new(channel.guild_id, user.id, action)
         .target(channel.id)
         .changes(serde_json::json!({
             "channel_id": channel.id,
             "target_id": target_id,
             "target_kind": spec.target_kind,
-            "allow": spec.allow,
-            "deny": spec.deny,
+            "allow": { "old": previous.as_ref().map(|old| old.allow), "new": spec.allow },
+            "deny": { "old": previous.as_ref().map(|old| old.deny), "new": spec.deny },
         }));
-    if spec.allow.is_empty() && spec.deny.is_empty() {
+    if cleared {
         if roles::delete_overwrite(&state.db.pool, channel.id, target_id).await? {
-            announce_overwrite_removal(&state, &channel, target_id);
+            announce_overwrite_removal(state, &channel, target_id);
+            announce_overwrite_effects(state, &channel).await;
+            audit.record(state).await;
         }
     } else {
         roles::upsert_overwrite(&state.db.pool, &overwrite).await?;
@@ -810,10 +940,10 @@ pub async fn put_overwrite(
                 &overwrite,
             )),
         ));
+        announce_overwrite_effects(state, &channel).await;
+        audit.record(state).await;
     }
-    voice_state::reconcile(&state, channel.guild_id).await;
-    audit.record(&state).await;
-    Ok(Json(overwrite))
+    Ok(overwrite)
 }
 
 fn announce_overwrite_removal(state: &AppState, channel: &Channel, target_id: Snowflake) {
@@ -833,28 +963,53 @@ pub async fn delete_overwrite(
     user: Caller,
     Path((channel_id, target_id)): Path<(u64, u64)>,
 ) -> AppResult<&'static str> {
-    let (channel, owned) = managed_or_owned(&state, channel_id, user.id).await?;
-    require_sight(&state, &user, &channel).await?;
-    let granted = overwrite_authority(&state, &channel, user.id, owned).await?;
-    let target_id = Snowflake::from_u64(target_id);
-    let previous = own_overwrite(&state, &channel, target_id)
+    remove_overwrite(&state, &user, channel_id, Snowflake::from_u64(target_id)).await?;
+    Ok("ok")
+}
+
+pub async fn delete_permission(
+    State(state): State<AppState>,
+    user: Caller,
+    Path((channel_id, target_id)): Path<(u64, u64)>,
+) -> AppResult<axum::http::StatusCode> {
+    remove_overwrite(&state, &user, channel_id, Snowflake::from_u64(target_id)).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+async fn remove_overwrite(
+    state: &AppState,
+    user: &Caller,
+    channel_id: u64,
+    target_id: Snowflake,
+) -> AppResult<()> {
+    let (channel, owned) = permissions_editor(state, user, channel_id).await?;
+    let granted = overwrite_authority(state, &channel, user.id, owned).await?;
+    let previous = own_overwrite(state, &channel, target_id)
         .await?
         .ok_or(AppError::NotFound)?;
-    may_change(
-        granted,
-        changed_bits(Some(&previous), Permissions::empty(), Permissions::empty()),
-    )?;
+    let changed = changed_bits(Some(&previous), Permissions::empty(), Permissions::empty());
+    may_change(granted, changed)?;
+    require_admin_for_manage_roles(state, &channel, user.id, changed).await?;
+    if previous.target_kind == OverwriteTarget::Role {
+        require_role_reach(state, channel.guild_id, user.id, target_id).await?;
+    }
     if !roles::delete_overwrite(&state.db.pool, channel.id, target_id).await? {
         return Err(AppError::NotFound);
     }
-    announce_overwrite_removal(&state, &channel, target_id);
-    voice_state::reconcile(&state, channel.guild_id).await;
+    announce_overwrite_removal(state, &channel, target_id);
+    announce_overwrite_effects(state, &channel).await;
     Audit::new(channel.guild_id, user.id, AuditActionType::OverwriteDelete)
         .target(channel.id)
-        .changes(serde_json::json!({ "channel_id": channel.id, "target_id": target_id }))
-        .record(&state)
+        .changes(serde_json::json!({
+            "channel_id": channel.id,
+            "target_id": target_id,
+            "target_kind": previous.target_kind,
+            "allow": { "old": previous.allow, "new": null },
+            "deny": { "old": previous.deny, "new": null },
+        }))
+        .record(state)
         .await;
-    Ok("ok")
+    Ok(())
 }
 
 pub async fn sync_permissions(
@@ -862,8 +1017,7 @@ pub async fn sync_permissions(
     user: Caller,
     Path(channel_id): Path<u64>,
 ) -> AppResult<Json<Vec<ChannelOverwrite>>> {
-    let channel = managed_channel(&state, channel_id, user.id).await?;
-    require_sight(&state, &user, &channel).await?;
+    let (channel, _) = permissions_editor(&state, &user, channel_id).await?;
     let parent_id = channel.parent_id.ok_or_else(|| {
         AppError::BadRequest("only a channel placed in a category can be synced".into())
     })?;
@@ -875,10 +1029,11 @@ pub async fn sync_permissions(
             bits | overwrite.allow | overwrite.deny
         });
     may_change(granted, replaced)?;
+    require_admin_for_manage_roles(&state, &channel, user.id, replaced).await?;
     let removed = roles::clear_overwrites(&state.db.pool, channel.id).await?;
     if !removed.is_empty() {
         super::channels::announce_permissions_sync(&state, &channel);
-        voice_state::reconcile(&state, channel.guild_id).await;
+        announce_overwrite_effects(&state, &channel).await;
         Audit::new(channel.guild_id, user.id, AuditActionType::OverwriteDelete)
             .target(channel.id)
             .changes(serde_json::json!({
@@ -922,7 +1077,7 @@ mod tests {
     }
 
     fn forbidden(result: AppResult<()>) -> bool {
-        matches!(result, Err(AppError::Forbidden))
+        matches!(result, Err(AppError::Forbidden | AppError::Refused(_)))
     }
 
     #[test]
@@ -1276,6 +1431,7 @@ mod tests {
                 is_temp_voice_generator: false,
                 temp_voice_owner_id: None,
                 is_announcement: false,
+                permission_overwrites: Vec::new(),
             },
             granted: Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
             restriction: None,

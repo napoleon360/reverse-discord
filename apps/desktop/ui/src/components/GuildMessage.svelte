@@ -2,6 +2,7 @@
   import { BULK_DELETE_MAX } from "../lib/api";
   import type { Id, Message } from "../lib/api";
   import { openContextMenu } from "../lib/contextMenu";
+  import { visibleAttachments } from "../lib/embeddedFiles";
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, displayName } from "../lib/format";
   import { reminderModal, threadPanel } from "../lib/panels";
@@ -176,7 +177,7 @@
   edited={message.edited}
   pinned={message.pinned === true}
   reactions={message.reactions ?? []}
-  attachments={message.attachments ?? []}
+  attachments={visibleAttachments(message.attachments ?? [], message.app?.embeds)}
   authorName={message.app?.author_name ?? profile?.nick ?? displayName(author, message.author_id)}
   authorColor={memberColor($app, message.author_id)}
   avatarUrl={message.app?.author_avatar_url ?? profile?.avatar_url ?? author?.avatar_url ?? null}

@@ -996,6 +996,7 @@ async fn deleting_an_account_clears_what_the_server_keeps_in_memory_for_it() {
                 message_id: None,
                 kind: PendingKind::Command,
                 opened: Instant::now(),
+                deadline: Duration::from_secs(5),
                 answered: false,
                 original: None,
                 followups: Vec::new(),

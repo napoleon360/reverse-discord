@@ -12,8 +12,10 @@ use axum::routing::get;
 use axum::Router;
 use rcord_db::repos::link_previews::url_hash;
 use rcord_proto::interaction::{
-    is_https_link, RichEmbed, MEDIA_URL_REFUSED, MEDIA_URL_REFUSED_CODE,
+    attachment_name, attachment_refs_problem, is_https_link, MessageFile, RichEmbed,
+    EMBED_FILE_TYPE_CODE, MEDIA_URL_REFUSED, MEDIA_URL_REFUSED_CODE,
 };
+use rcord_proto::rest::Message;
 use rcord_proto::voice::{constant_time_eq, hmac_sha256};
 use rcord_proto::ProtoError;
 use reqwest::Url;
@@ -114,13 +116,45 @@ pub async fn resolve(state: &AppState, raw: &str) -> AppResult<String> {
     ))
 }
 
-pub async fn resolve_embeds(state: &AppState, embeds: &mut [RichEmbed]) -> AppResult<()> {
+pub async fn resolve_embeds(
+    state: &AppState,
+    embeds: &mut [RichEmbed],
+    files: &[MessageFile],
+) -> AppResult<()> {
+    if let Some(problem) = attachment_refs_problem(embeds, files) {
+        return Err(AppError::Proto(ProtoError::new(
+            EMBED_FILE_TYPE_CODE,
+            problem,
+        )));
+    }
     for embed in embeds.iter_mut() {
         for url in embed.media_urls_mut() {
-            *url = resolve(state, url).await?;
+            if attachment_name(url).is_none() {
+                *url = resolve(state, url).await?;
+            }
         }
     }
     Ok(())
+}
+
+pub fn link_attachments(message: &mut Message) {
+    let attachments = &message.attachments;
+    let Some(app) = message.app.as_mut() else {
+        return;
+    };
+    for embed in app.embeds.iter_mut() {
+        for url in embed.media_urls_mut() {
+            let linked = attachment_name(url).and_then(|name| {
+                attachments
+                    .iter()
+                    .find(|attachment| attachment.filename == name)
+                    .map(|attachment| attachment.url.clone())
+            });
+            if let Some(linked) = linked {
+                *url = linked;
+            }
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

@@ -13,7 +13,7 @@ use super::reactions::{
 };
 use super::search::{validated_query, OFFSET_MAX, SEARCH_LIMIT, SEARCH_WINDOW};
 use super::uploads::{present, present_grouped};
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::calls;
 use crate::gateway::dispatcher::GatewayEvent;
@@ -30,6 +30,11 @@ use rcord_db::repos::search::{Narrowing, Paging};
 use rcord_db::repos::{
     attachments, dms, friends, guilds, mentions as mention_rows, polls, preferences, search, users,
 };
+use rcord_proto::application::{
+    BOT_DM_BLOCKED, BOT_DM_BLOCKED_CODE, BOT_DM_CLOSED, BOT_DM_CLOSED_CODE, BOT_DM_NO_SHARED_GUILD,
+    BOT_DM_NO_SHARED_GUILD_CODE, BOT_DM_OPEN_LIMIT, BOT_DM_OPEN_WINDOW_SECS, BOT_DM_SEND_LIMIT,
+    BOT_DM_SEND_WINDOW_SECS,
+};
 use rcord_proto::calls::DmCall;
 use rcord_proto::e2ee::{
     validated_payload, EncryptedPayload, E2EE_CIPHERTEXT_OUTSIDE, E2EE_KEY_CODE, E2EE_KEY_MISSING,
@@ -40,12 +45,12 @@ use rcord_proto::ids::{ChannelId, MessageId, UserId};
 use rcord_proto::poll::{Poll, PollVoteRequest, PollVoteUpdateEvent, POLL_VOTE_UPDATE};
 use rcord_proto::rest::{AroundMessagesQuery, Attachment, EditMessageRequest, HistoryWindow};
 use rcord_proto::social::{
-    CreateDmMessageRequest, DmChannel, DmDeleteEvent, DmMessage, DmMessageCreateEvent,
-    DmMessageDeleteEvent, DmMessageUpdateEvent, DmPinsUpdateEvent, DmReactionEvent, DmSearchHit,
-    DmSearchQuery, DmSearchResults, OpenDmRequest, ReactionSummary, ReactionUsers,
-    RelationshipKind, UpdateDmRequest, DM_DELETE, DM_MESSAGE_CREATE, DM_MESSAGE_DELETE,
-    DM_MESSAGE_UPDATE, DM_PINS_UPDATE, DM_REACTION_ADD, DM_REACTION_REMOVE, DM_UPDATE,
-    GROUP_DM_MAX_MEMBERS, SAVED_NOTES_NO_CALLS, SEARCH_MAX_LIMIT, SELF_RECIPIENT,
+    CreateDmMessageRequest, CreateDmRequest, DmChannel, DmDeleteEvent, DmMessage,
+    DmMessageCreateEvent, DmMessageDeleteEvent, DmMessageUpdateEvent, DmPinsUpdateEvent,
+    DmReactionEvent, DmSearchHit, DmSearchQuery, DmSearchResults, OpenDmRequest, ReactionSummary,
+    ReactionUsers, RelationshipKind, UpdateDmRequest, DM_DELETE, DM_MESSAGE_CREATE,
+    DM_MESSAGE_DELETE, DM_MESSAGE_UPDATE, DM_PINS_UPDATE, DM_REACTION_ADD, DM_REACTION_REMOVE,
+    DM_UPDATE, GROUP_DM_MAX_MEMBERS, SAVED_NOTES_NO_CALLS, SEARCH_MAX_LIMIT, SELF_RECIPIENT,
 };
 use rcord_proto::{ProtoError, Snowflake};
 use std::time::Duration;
@@ -302,6 +307,34 @@ pub(crate) async fn call_seat(
     })
 }
 
+pub(super) async fn admit_bot_direct(
+    state: &AppState,
+    bot_user_id: UserId,
+    target_id: UserId,
+) -> AppResult<()> {
+    let target = users::find_by_id(&state.db.pool, target_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if target.system {
+        return Err(crate::system::locked());
+    }
+    if target.bot || target.id == bot_user_id {
+        return Err(super::applications::bot_peer_refused());
+    }
+    let refused = |code: i32, message: &str| AppError::Refused(ProtoError::new(code, message));
+    if !guilds::share_guild(&state.db.pool, bot_user_id, target_id).await? {
+        return Err(refused(BOT_DM_NO_SHARED_GUILD_CODE, BOT_DM_NO_SHARED_GUILD));
+    }
+    if friends::blocked_between(&state.db.pool, bot_user_id, target_id).await? {
+        return Err(refused(BOT_DM_BLOCKED_CODE, BOT_DM_BLOCKED));
+    }
+    let (admitted, _) = preferences::privacy(&state.db.pool, target_id).await?;
+    if !admitted.admits(false, true) {
+        return Err(refused(BOT_DM_CLOSED_CODE, BOT_DM_CLOSED));
+    }
+    Ok(())
+}
+
 pub(super) async fn admit_direct(
     state: &AppState,
     user_id: UserId,
@@ -534,6 +567,7 @@ pub(super) async fn deliver_from_automation(
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/dms", get(list).post(open))
+        .route("/users/@me/channels", post(create_direct))
         .route("/dms/search", get(search))
         .route("/dms/{dm_id}", get(show).patch(rename))
         .route("/dms/{dm_id}/close", post(close))
@@ -838,6 +872,37 @@ pub async fn open(
     Ok(Json(channel))
 }
 
+pub async fn create_direct(
+    State(state): State<AppState>,
+    caller: Caller,
+    Json(body): Json<CreateDmRequest>,
+) -> AppResult<Json<DmChannel>> {
+    let target_id = body.recipient_id;
+    if target_id == caller.id {
+        return Err(AppError::BadRequest(
+            "recipient_id must name another user".into(),
+        ));
+    }
+    let dm_id = if caller.is_bot() {
+        state.throttle(
+            &format!("bot-dm-open:{}", caller.id),
+            BOT_DM_OPEN_LIMIT,
+            Duration::from_secs(BOT_DM_OPEN_WINDOW_SECS),
+        )?;
+        admit_bot_direct(&state, caller.id, target_id).await?;
+        let new_id = state.next_id().await;
+        dms::open_direct(&state.db.pool, new_id, caller.id, target_id).await?
+    } else {
+        state.throttle(&format!("dm-open:{}", caller.id), OPEN_LIMIT, OPEN_WINDOW)?;
+        open_direct(&state, caller.id, target_id).await?
+    };
+    dms::reopen(&state.db.pool, caller.id, dm_id).await?;
+    let channel = dms::get(&state.db.pool, dm_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(Json(channel))
+}
+
 pub async fn show(
     State(state): State<AppState>,
     user: AuthUser,
@@ -948,13 +1013,30 @@ pub async fn vote_poll(
 
 pub async fn send(
     State(state): State<AppState>,
-    user: AuthUser,
+    user: Caller,
     Path(dm_id): Path<u64>,
     Json(body): Json<CreateDmMessageRequest>,
 ) -> AppResult<Json<DmMessage>> {
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
     let channel = writable_channel(&state, dm_id, user.id).await?;
-    if !channel.is_group {
+    if user.is_bot() {
+        if channel.is_group || channel.is_encrypted || channel.saved_notes {
+            return Err(super::applications::bot_peer_refused());
+        }
+        state.throttle(
+            &format!("bot-dm-send:{}", channel.id),
+            BOT_DM_SEND_LIMIT,
+            Duration::from_secs(BOT_DM_SEND_WINDOW_SECS),
+        )?;
+        for other in other_recipients(&channel, user.id) {
+            admit_bot_direct(&state, user.id, other).await?;
+        }
+        if !body.sticker_ids.is_empty() || body.poll.is_some() || body.forwarded.is_some() {
+            return Err(AppError::BadRequest(
+                "an application sends plain text in a direct message".into(),
+            ));
+        }
+    } else if !channel.is_group {
         for other in other_recipients(&channel, user.id) {
             if rcord_db::repos::applications::is_bot(&state.db.pool, other).await? {
                 return Err(super::applications::bot_peer_refused());

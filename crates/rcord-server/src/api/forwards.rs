@@ -149,7 +149,10 @@ async fn deliver(
             };
             let Json(message) = super::dms::send(
                 State(state.clone()),
-                user,
+                crate::auth::Caller {
+                    id: user.id,
+                    application_id: None,
+                },
                 Path(dm_id.as_u64()),
                 Json(request),
             )

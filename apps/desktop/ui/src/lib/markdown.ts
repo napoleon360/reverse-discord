@@ -16,7 +16,7 @@ export type InlineNode =
       color: string | null;
       self: boolean;
     }
-  | { kind: "channel"; id: Id; name: string }
+  | { kind: "channel"; id: Id; name: string; hidden?: boolean }
   | { kind: "emoji"; id: Id; name: string; animated: boolean }
   | { kind: "timestamp"; seconds: number; style: StampStyle };
 
@@ -318,7 +318,10 @@ function matchToken(source: string, index: number, state: ParseState): Match | n
   }
   const name = context.channels.get(channel[1]);
   if (name === undefined) {
-    return null;
+    return {
+      node: { kind: "channel", id: channel[1], name: "salon inaccessible", hidden: true },
+      end: index + channel[0].length,
+    };
   }
   return { node: { kind: "channel", id: channel[1], name }, end: index + channel[0].length };
 }

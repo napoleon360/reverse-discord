@@ -9,6 +9,7 @@ mod automation_engine;
 pub mod automations;
 pub mod automod;
 pub mod bookmarks;
+pub mod bot_files;
 pub mod channel_prefs;
 pub mod channels;
 pub mod close_friends;
@@ -111,13 +112,16 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/channels/{channel_id}/messages",
-            get(messages::list).post(messages::create),
+            get(messages::list)
+                .post(messages::create)
+                .layer(DefaultBodyLimit::max(uploads::MAX_REQUEST_BYTES)),
         )
         .route(
             "/channels/{channel_id}/messages/{message_id}",
             get(messages::show)
                 .patch(messages::edit)
-                .delete(messages::delete),
+                .delete(messages::delete)
+                .layer(DefaultBodyLimit::max(uploads::MAX_REQUEST_BYTES)),
         )
         .route(
             "/channels/{channel_id}/messages/{message_id}/attachments",

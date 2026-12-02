@@ -1,5 +1,6 @@
 <script lang="ts">
   import { absoluteUrl } from "../lib/api";
+  import { attachmentAlt } from "../lib/embeddedFiles";
   import { motion } from "../lib/avatarMotion";
   import type { Attachment, Id } from "../lib/api";
   import { heldBack, loadLabel } from "../lib/dataSaver";
@@ -281,8 +282,8 @@
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          title={attachment.filename}
-          aria-label={`Agrandir l'image ${attachment.filename}`}
+          title={attachmentAlt(attachment)}
+          aria-label={`Agrandir l'image ${attachmentAlt(attachment)}`}
           data-testid="image-attachment"
           data-animated={attachment.animated === true ? "true" : undefined}
           onclick={(event) => void zoomAttachment(event, attachment)}
@@ -293,7 +294,7 @@
         >
           <img
             src={picture(attachment, url)}
-            alt={attachment.filename}
+            alt={attachmentAlt(attachment)}
             width={size?.width}
             height={size?.height}
             loading="lazy"

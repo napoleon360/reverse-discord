@@ -139,10 +139,10 @@ async fn migration_0035_keeps_channels_messages_and_preferences() {
     let directory = scratch("migration");
     let db = migrated_from_0034(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 47);
+    assert_eq!(crate::pool::latest_migration(), 48);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        47
+        48
     );
     let listed = channels::list_guild(pool, GUILD).await.expect("channels");
     assert_eq!(listed.len(), 2);

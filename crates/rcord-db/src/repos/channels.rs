@@ -356,6 +356,7 @@ fn map_channel(row: ChannelRow) -> Option<Channel> {
         is_temp_voice_generator: generator != 0,
         temp_voice_owner_id: temp_owner.map(|owner| UserId::from_u64(owner as u64)),
         is_announcement: announcement != 0,
+        permission_overwrites: Vec::new(),
     })
 }
 

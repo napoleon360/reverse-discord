@@ -8,7 +8,7 @@
   import { OFFICIAL_AVATAR, accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { roleColor } from "../lib/permissions";
   import { loadProfileConnections, loadProfileExtras, saveNote } from "../lib/profileExtras";
-  import { uiIntent } from "../lib/contextMenu";
+  import { openContextMenu, uiIntent } from "../lib/contextMenu";
   import type { Mutuals } from "../lib/profileExtras";
   import { NOTE_MAX, mutualTabLabel } from "../lib/socialView";
   import { activeStatus } from "../lib/richPresence";
@@ -41,11 +41,14 @@
   import OfficialBadge from "./OfficialBadge.svelte";
   import ProfileConnections from "./ProfileConnections.svelte";
   import RcordSelect from "./RcordSelect.svelte";
+  import { CUSTOM_DURATION, DURATION_UNITS, TIMEOUT_PRESETS, customDuration } from "../lib/timeoutDurations";
+  import type { DurationUnit } from "../lib/timeoutDurations";
 
   type Props = {
     userId: Id;
     x: number;
     y: number;
+    intent?: "timeout";
     onclose: () => void;
   };
 
@@ -74,10 +77,8 @@
     untimeout: "Lever l'exclusion temporaire",
   };
   const TIMEOUT_CHOICES: readonly Choice[] = [
-    { label: "1 minute", seconds: 60 },
-    { label: "10 minutes", seconds: 600 },
-    { label: "1 heure", seconds: 3_600 },
-    { label: "24 heures", seconds: 86_400 },
+    ...TIMEOUT_PRESETS.map((preset) => ({ label: preset.label, seconds: preset.seconds })),
+    { label: "Durée personnalisée…", seconds: CUSTOM_DURATION },
   ];
   const PURGE_CHOICES: readonly Choice[] = [
     { label: "Ne rien supprimer", seconds: 0 },
@@ -90,7 +91,7 @@
   ];
   const REASON_MAX = 512;
 
-  let { userId, x, y, onclose }: Props = $props();
+  let { userId, x, y, intent, onclose }: Props = $props();
 
   let editing = $state(false);
   let busy = $state(false);
@@ -99,6 +100,9 @@
   let action = $state<ModAction | null>(null);
   let reason = $state("");
   let duration = $state(600);
+  let primed = false;
+  let customAmount = $state("");
+  let customUnit = $state<DurationUnit>("minutes");
   let purge = $state(0);
   let modError = $state<string | null>(null);
   let modDone = $state<string | null>(null);
@@ -156,6 +160,14 @@
   const maxHeight = $derived(Math.max(window.innerHeight - top - 8, 120));
 
   const viewerId = $derived($app.user?.id ?? null);
+
+  $effect(() => {
+    if (intent === "timeout" && !primed) {
+      primed = true;
+      action = "timeout";
+      duration = CUSTOM_DURATION;
+    }
+  });
 
   $effect(() => {
     if (viewerId === null) {
@@ -339,6 +351,11 @@
       outcome = await kickMember(userId, reason);
     } else if (chosen === "ban") {
       outcome = await banMember(userId, reason, purge);
+    } else if (chosen === "timeout" && duration === CUSTOM_DURATION) {
+      const custom = customDuration(customAmount, customUnit);
+      outcome = custom.ok
+        ? await timeoutMember(userId, custom.seconds, reason)
+        : { ok: false, error: custom.error };
     } else {
       outcome = await timeoutMember(userId, chosen === "timeout" ? duration : null, reason);
     }
@@ -377,6 +394,7 @@
   aria-labelledby="user-popover-name"
   tabindex="-1"
   data-testid="user-popover"
+  oncontextmenu={(event) => openContextMenu(event, { kind: "member", userId })}
   style:left={`${left}px`}
   style:top={`${top}px`}
   style:max-height={`${maxHeight}px`}
@@ -778,6 +796,31 @@
                   options={TIMEOUT_CHOICES.map((choice) => ({ value: choice.seconds, label: choice.label }))}
                 />
               </label>
+              {#if duration === CUSTOM_DURATION}
+                <div class="custom-duration" data-testid="timeout-custom">
+                  <label class="ui-form-label">
+                    Valeur
+                    <input
+                      class="ui-field"
+                      type="text"
+                      inputmode="numeric"
+                      autocomplete="off"
+                      maxlength="7"
+                      data-testid="timeout-amount"
+                      bind:value={customAmount}
+                    />
+                  </label>
+                  <label class="ui-form-label">
+                    Unité
+                    <RcordSelect
+                      testid="timeout-unit"
+                      bind:value={customUnit}
+                      options={DURATION_UNITS.map((unit) => ({ value: unit.value, label: unit.label }))}
+                    />
+                  </label>
+                </div>
+                <p class="custom-hint">De 10 secondes à 28 jours.</p>
+              {/if}
             {:else if action === "ban"}
               <label class="ui-form-label">
                 Supprimer ses messages envoyés
@@ -1047,6 +1090,16 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+  }
+  .custom-duration {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .custom-hint {
+    margin: 0;
     color: var(--text-muted);
     font-size: 0.75rem;
   }

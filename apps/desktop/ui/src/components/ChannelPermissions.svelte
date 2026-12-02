@@ -6,7 +6,7 @@
   import { displayName } from "../lib/format";
   import {
     CHANNEL_PERMISSION_FLAGS,
-    MANAGE_CHANNELS,
+    MANAGE_ROLES,
     grants,
     overwriteChoice,
     roleColor,
@@ -57,7 +57,9 @@
   const channel = $derived(
     $app.channels.find((entry) => entry.id === editor?.channelId) ?? null,
   );
-  const canManage = $derived(grants(guildPermissions($app), MANAGE_CHANNELS));
+  const canManage = $derived(
+    grants(guildPermissions($app), MANAGE_ROLES) || channel?.temp_voice_owner_id === $app.user?.id,
+  );
   const category = $derived(
     channel === null || channel.parent_id === null
       ? null
@@ -286,7 +288,7 @@
 
     {#if !canManage}
       <p class="banner">
-        Lecture seule : la permission « Gérer les salons » est nécessaire pour modifier ces
+        Lecture seule : la permission « Gérer les permissions » est nécessaire pour modifier ces
         réglages.
       </p>
     {/if}

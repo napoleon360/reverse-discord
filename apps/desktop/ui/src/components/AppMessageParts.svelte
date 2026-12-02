@@ -121,7 +121,9 @@
 {#if parts.interaction !== undefined && invoker !== null}
   <p class="caption" data-testid="interaction-caption">
     <span aria-hidden="true">↳</span>
-    <strong>{invoker}</strong> a utilisé <code>/{parts.interaction.name}</code>
+    <strong>{invoker}</strong> a utilisé <code
+      >{parts.interaction.context_menu === true ? "" : "/"}{parts.interaction.name}</code
+    >
   </p>
 {/if}
 

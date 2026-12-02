@@ -1,16 +1,18 @@
 use crate::application::CommandChoice;
 use crate::embed::is_false;
 use crate::ids::{
-    ApplicationId, AutomationId, ChannelId, CommandId, GuildId, InteractionId, MessageId, ModalId,
-    UserId, WebhookId,
+    ApplicationId, AttachmentId, AutomationId, ChannelId, CommandId, GuildId, InteractionId,
+    MessageId, ModalId, RoleId, UserId, WebhookId,
 };
 use crate::rest::{Message, User};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub const INTERACTION_CREATE: &str = "INTERACTION_CREATE";
 pub const INTERACTION_MODAL_CREATE: &str = "INTERACTION_MODAL_CREATE";
 pub const INTERACTION_DEFERRED: &str = "INTERACTION_DEFERRED";
 pub const INTERACTION_DEADLINE_MS: u64 = 5_000;
+pub const CONTEXT_DEADLINE_MS: u64 = 3_000;
 pub const INTERACTION_TOKEN_TTL_SECS: u64 = 900;
 pub const INTERACTION_TOKEN_BYTES: usize = 32;
 pub const EPHEMERAL_KEEP_SECS: u64 = 900;
@@ -49,6 +51,18 @@ pub const MEDIA_URL_REFUSED_CODE: i32 = 40046;
 pub const INTERACTION_ANSWERED_CODE: i32 = 40049;
 pub const FOLLOWUP_LIMIT_CODE: i32 = 40089;
 pub const MODAL_INVALID_CODE: i32 = 40090;
+pub const MESSAGE_FILES_MAX: usize = 10;
+pub const ATTACHMENT_DESCRIPTION_MAX_CHARS: usize = 1_024;
+pub const ATTACHMENT_SCHEME: &str = "attachment://";
+pub const BOT_FILES_LIMIT: u32 = 60;
+pub const BOT_FILES_WINDOW_SECS: u64 = 60;
+pub const EMBED_FILE_TYPE_CODE: i32 = 40109;
+pub const EMBED_FILE_TYPE: &str =
+    "attachment:// must name a png, jpeg, gif or webp file of this message";
+pub const FILES_LIMIT_CODE: i32 = 40110;
+pub const FILES_LIMIT: &str = "a message carries at most 10 files";
+pub const EPHEMERAL_FILES_CODE: i32 = 40111;
+pub const EPHEMERAL_FILES: &str = "ephemeral responses cannot carry files";
 pub const APP_ONLY: &str = "only applications and webhooks can send embeds or components";
 pub const APP_CHANNEL_REFUSED: &str = "the application cannot see this channel";
 pub const MEDIA_URL_REFUSED: &str =
@@ -148,6 +162,22 @@ impl RichEmbed {
             texts.push(field.value.as_str());
         }
         texts
+    }
+
+    pub fn media_urls(&self) -> Vec<&str> {
+        [
+            self.thumbnail.as_ref().map(|media| media.url.as_str()),
+            self.image.as_ref().map(|media| media.url.as_str()),
+            self.author
+                .as_ref()
+                .and_then(|author| author.icon_url.as_deref()),
+            self.footer
+                .as_ref()
+                .and_then(|footer| footer.icon_url.as_deref()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     pub fn media_urls_mut(&mut self) -> Vec<&mut String> {
@@ -377,6 +407,8 @@ pub struct MessageInteraction {
     pub user_id: UserId,
     #[serde(default, skip_serializing_if = "is_false")]
     pub deferred: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub context_menu: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -442,6 +474,16 @@ pub enum InteractionRequest {
         options: Vec<OptionValue>,
         focused: String,
     },
+    UserCommand {
+        channel_id: ChannelId,
+        command_id: CommandId,
+        target_id: UserId,
+    },
+    MessageCommand {
+        channel_id: ChannelId,
+        command_id: CommandId,
+        target_id: MessageId,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -475,6 +517,28 @@ pub struct ResolvedOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolvedMember {
+    #[serde(default)]
+    pub role_ids: Vec<RoleId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nick: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timed_out_until: Option<i64>,
+    #[serde(default = "crate::Permissions::empty")]
+    pub permissions: crate::Permissions,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolvedData {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub users: BTreeMap<String, User>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub members: BTreeMap<String, ResolvedMember>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub messages: BTreeMap<String, Message>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum InteractionData {
     Command {
@@ -500,6 +564,20 @@ pub enum InteractionData {
         #[serde(default)]
         options: Vec<ResolvedOption>,
     },
+    UserCommand {
+        command_id: CommandId,
+        name: String,
+        target_id: UserId,
+        #[serde(default)]
+        resolved: ResolvedData,
+    },
+    MessageCommand {
+        command_id: CommandId,
+        name: String,
+        target_id: MessageId,
+        #[serde(default)]
+        resolved: ResolvedData,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -517,6 +595,52 @@ pub struct InteractionCreate {
     pub app_permissions: crate::Permissions,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentRef {
+    pub id: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filename: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub spoiler: bool,
+}
+
+impl AttachmentRef {
+    pub fn raw_id(&self) -> Option<u64> {
+        match &self.id {
+            serde_json::Value::Number(number) => number.as_u64(),
+            serde_json::Value::String(text) => text.trim().parse().ok(),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageFile {
+    pub id: AttachmentId,
+    pub filename: String,
+    pub image: bool,
+}
+
+pub fn attachment_name(url: &str) -> Option<&str> {
+    url.strip_prefix(ATTACHMENT_SCHEME)
+}
+
+pub fn attachment_refs_problem(embeds: &[RichEmbed], files: &[MessageFile]) -> Option<String> {
+    for embed in embeds {
+        for url in embed.media_urls() {
+            let Some(name) = attachment_name(url) else {
+                continue;
+            };
+            if !files.iter().any(|file| file.filename == name && file.image) {
+                return Some(format!("{EMBED_FILE_TYPE}: {name}"));
+            }
+        }
+    }
+    None
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionMessage {
     #[serde(default)]
@@ -527,6 +651,12 @@ pub struct InteractionMessage {
     pub components: Vec<ActionRow>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub ephemeral: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentRef>,
+    #[serde(skip)]
+    pub files: Vec<MessageFile>,
+    #[serde(skip)]
+    pub kept: Vec<AttachmentId>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1287,6 +1417,7 @@ mod tests {
             name: "ping".into(),
             user_id: UserId::from_u64(2),
             deferred: false,
+            context_menu: false,
         };
         assert!(serde_json::to_value(&interaction)
             .expect("json")

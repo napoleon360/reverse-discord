@@ -192,6 +192,11 @@ pub struct OpenDmRequest {
     pub name: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateDmRequest {
+    pub recipient_id: UserId,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DmMessage {
     pub id: MessageId,
@@ -524,6 +529,63 @@ pub struct OverwriteSpec {
     pub allow: Permissions,
     #[serde(default = "Permissions::empty")]
     pub deny: Permissions,
+}
+
+pub const OVERWRITE_NOT_HELD_CODE: i32 = 40112;
+pub const OVERWRITE_NOT_HELD: &str =
+    "you can only allow or deny permissions you hold in this channel";
+pub const OVERWRITE_MANAGE_ROLES_CODE: i32 = 40113;
+pub const OVERWRITE_MANAGE_ROLES: &str =
+    "only administrators can allow or deny manage roles in a channel";
+pub const OVERWRITE_ROLE_ABOVE_CODE: i32 = 40114;
+pub const OVERWRITE_ROLE_ABOVE: &str = "this role is placed above your highest role";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionOverwriteRequest {
+    #[serde(rename = "type")]
+    pub kind: u8,
+    #[serde(default = "Permissions::empty")]
+    pub allow: Permissions,
+    #[serde(default = "Permissions::empty")]
+    pub deny: Permissions,
+}
+
+impl PermissionOverwriteRequest {
+    pub fn spec(self) -> Option<OverwriteSpec> {
+        let target_kind = match self.kind {
+            0 => OverwriteTarget::Role,
+            1 => OverwriteTarget::Member,
+            _ => return None,
+        };
+        Some(OverwriteSpec {
+            target_kind,
+            allow: self.allow,
+            deny: self.deny,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionOverwrite {
+    pub id: Snowflake,
+    #[serde(rename = "type")]
+    pub kind: u8,
+    pub allow: Permissions,
+    pub deny: Permissions,
+}
+
+impl From<&ChannelOverwrite> for PermissionOverwrite {
+    fn from(overwrite: &ChannelOverwrite) -> Self {
+        Self {
+            id: overwrite.target_id,
+            kind: match overwrite.target_kind {
+                OverwriteTarget::Role => 0,
+                OverwriteTarget::Member => 1,
+            },
+            allow: overwrite.allow,
+            deny: overwrite.deny,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

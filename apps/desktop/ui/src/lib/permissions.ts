@@ -27,8 +27,9 @@ export const VIEW_AUDIT_LOG = 1 << 18;
 export const PRIORITY_SPEAKER = 1 << 19;
 export const MANAGE_WEBHOOKS = 1 << 20;
 export const MANAGE_NICKNAMES = 1 << 21;
+export const MANAGE_ROLES = 1 << 22;
 
-export const ALL_PERMISSIONS = (1 << 22) - 1;
+export const ALL_PERMISSIONS = (1 << 23) - 1;
 
 export const MODERATION_PERMISSIONS =
   MANAGE_MESSAGES | KICK_MEMBERS | BAN_MEMBERS | MODERATE_MEMBERS | ADMINISTRATOR;
@@ -44,6 +45,7 @@ export const AUDITED_PERMISSIONS =
   DEAFEN_MEMBERS |
   MOVE_MEMBERS |
   MANAGE_NICKNAMES |
+  MANAGE_ROLES |
   ADMINISTRATOR;
 
 export const CHANNEL_PERMISSIONS =
@@ -59,7 +61,8 @@ export const CHANNEL_PERMISSIONS =
   ADD_REACTIONS |
   STREAM |
   MENTION_EVERYONE |
-  PRIORITY_SPEAKER;
+  PRIORITY_SPEAKER |
+  MANAGE_ROLES;
 
 export type OverwriteChoice = "inherit" | "allow" | "deny";
 
@@ -195,6 +198,12 @@ export const PERMISSION_FLAGS: readonly PermissionFlag[] = [
     key: "MANAGE_NICKNAMES",
     label: "Gérer les pseudos",
     hint: "Changer le pseudo de serveur des membres situés sous son rôle le plus haut.",
+  },
+  {
+    bit: MANAGE_ROLES,
+    key: "MANAGE_ROLES",
+    label: "Gérer les permissions",
+    hint: "Modifier les permissions propres aux salons. L'accorder dans un salon est réservé aux administrateurs.",
   },
 ];
 

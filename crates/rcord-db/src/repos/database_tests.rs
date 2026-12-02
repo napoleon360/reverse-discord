@@ -108,6 +108,7 @@ fn channel(id: ChannelId, kind: ChannelType, position: i32) -> Channel {
         is_temp_voice_generator: false,
         temp_voice_owner_id: None,
         is_announcement: false,
+        permission_overwrites: Vec::new(),
     }
 }
 
@@ -133,6 +134,7 @@ fn upload(id: u64, uploader: UserId, thumb: Option<&str>) -> StoredAttachment {
         spoiler: false,
         encrypted: false,
         animated: false,
+        description: None,
     }
 }
 

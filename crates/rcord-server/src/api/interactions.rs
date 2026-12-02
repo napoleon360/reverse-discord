@@ -7,7 +7,7 @@ use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
 use crate::state::AppState;
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{patch as patch_route, post as post_route};
@@ -15,23 +15,25 @@ use axum::{Json, Router};
 use rcord_common::time::unix_now_ms;
 use rcord_db::repos::{applications, channels, guilds, message_apps, messages, roles, users};
 use rcord_proto::application::{
-    find_option, ApplicationCommand, CommandChoice, CommandOption, CommandOptionType,
+    find_option, ApplicationCommand, CommandChoice, CommandOption, CommandOptionType, CommandType,
     APPLICATION_OFFLINE, APPLICATION_OFFLINE_CODE,
 };
 use rcord_proto::gateway::{
     MessageCreate, MessageDelete, MessageUpdate, MESSAGE_CREATE, MESSAGE_DELETE, MESSAGE_UPDATE,
 };
 use rcord_proto::ids::{
-    ApplicationId, ChannelId, CommandId, GuildId, InteractionId, MessageId, ModalId, UserId,
+    ApplicationId, AttachmentId, ChannelId, CommandId, GuildId, InteractionId, MessageId, ModalId,
+    UserId,
 };
 use rcord_proto::interaction::{
     autocomplete_problem, components_problem, embeds_problem, entity_values_problem,
     find_component, modal_problem, modal_values_problem, select_values_problem, AppMessage,
     AutocompleteChoices, Component, ComponentKind, InteractionAccepted, InteractionCreate,
     InteractionData, InteractionMessage, InteractionRequest, InteractionResponse,
-    MessageInteraction, ModalCreate, ModalSpec, ModalValue, OptionValue, ResolvedOption, TextInput,
-    APP_CHANNEL_REFUSED, APP_CHANNEL_REFUSED_CODE, AUTOCOMPLETE_VALUE_MAX_CHARS,
-    AUTOCOMPLETE_WAIT_MS, EPHEMERAL_KEEP_SECS, FOLLOWUPS_MAX, FOLLOWUP_LIMIT, FOLLOWUP_LIMIT_CODE,
+    MessageInteraction, ModalCreate, ModalSpec, ModalValue, OptionValue, ResolvedData,
+    ResolvedMember, ResolvedOption, TextInput, APP_CHANNEL_REFUSED, APP_CHANNEL_REFUSED_CODE,
+    AUTOCOMPLETE_VALUE_MAX_CHARS, AUTOCOMPLETE_WAIT_MS, CONTEXT_DEADLINE_MS, EPHEMERAL_FILES,
+    EPHEMERAL_FILES_CODE, EPHEMERAL_KEEP_SECS, FOLLOWUPS_MAX, FOLLOWUP_LIMIT, FOLLOWUP_LIMIT_CODE,
     INTERACTION_ANSWERED, INTERACTION_ANSWERED_CODE, INTERACTION_CREATE, INTERACTION_DEADLINE_MS,
     INTERACTION_DEFERRED, INTERACTION_MODAL_CREATE, INTERACTION_TOKEN_TTL_SECS, MODAL_INVALID_CODE,
     MODAL_TTL_SECS, OPTION_STRING_MAX_CHARS,
@@ -59,6 +61,7 @@ const ORIGINAL: &str = "@original";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PendingKind {
     Command,
+    ContextMenu,
     Component,
     ModalSubmit,
     Autocomplete,
@@ -94,6 +97,7 @@ pub struct Pending {
     pub original: Option<Original>,
     pub followups: Vec<MessageId>,
     pub reserved: usize,
+    pub deadline: Duration,
 }
 
 impl Pending {
@@ -102,7 +106,7 @@ impl Pending {
         if self.answered {
             age < token_ttl()
         } else {
-            age <= deadline()
+            age <= self.deadline
         }
     }
 }
@@ -169,6 +173,10 @@ fn deadline() -> Duration {
     Duration::from_millis(INTERACTION_DEADLINE_MS)
 }
 
+fn context_deadline() -> Duration {
+    Duration::from_millis(CONTEXT_DEADLINE_MS)
+}
+
 fn token_ttl() -> Duration {
     Duration::from_secs(INTERACTION_TOKEN_TTL_SECS)
 }
@@ -230,7 +238,7 @@ impl InteractionHub {
         if entry.answered {
             return Err(Claim::Answered);
         }
-        if now.saturating_duration_since(entry.opened) > deadline() {
+        if now.saturating_duration_since(entry.opened) > entry.deadline {
             return Err(Claim::Expired);
         }
         Ok(entry.clone())
@@ -242,7 +250,7 @@ impl InteractionHub {
         if entry.answered {
             return Err(Claim::Answered);
         }
-        if now.saturating_duration_since(entry.opened) > deadline() {
+        if now.saturating_duration_since(entry.opened) > entry.deadline {
             return Err(Claim::Expired);
         }
         entry.answered = true;
@@ -437,15 +445,17 @@ pub fn routes() -> Router<AppState> {
         .route("/interactions", post_route(create))
         .route(
             "/interactions/{interaction_id}/{token}/callback",
-            post_route(callback),
+            post_route(callback).layer(DefaultBodyLimit::max(super::uploads::MAX_REQUEST_BYTES)),
         )
         .route(
             "/interactions/{interaction_id}/{token}/followups",
-            post_route(followup),
+            post_route(followup).layer(DefaultBodyLimit::max(super::uploads::MAX_REQUEST_BYTES)),
         )
         .route(
             "/interactions/{interaction_id}/{token}/messages/{message}",
-            patch_route(edit_response).delete(delete_response),
+            patch_route(edit_response)
+                .delete(delete_response)
+                .layer(DefaultBodyLimit::max(super::uploads::MAX_REQUEST_BYTES)),
         )
 }
 
@@ -825,6 +835,7 @@ struct Target {
     kind: PendingKind,
     data: InteractionData,
     message: Option<Message>,
+    deadline: Duration,
 }
 
 async fn interaction_access(
@@ -846,17 +857,26 @@ async fn interaction_access(
 async fn command_of(
     state: &AppState,
     guild_id: GuildId,
+    viewer: UserId,
     command_id: CommandId,
+    expected: CommandType,
 ) -> AppResult<(ApplicationCommand, applications::ApplicationRecord)> {
     let command = applications::command(&state.db.pool, command_id)
         .await?
         .filter(|command| command.guild_id.is_none_or(|scope| scope == guild_id))
+        .filter(|command| command.kind == expected)
         .ok_or(AppError::NotFound)?;
     let application = applications::get(&state.db.pool, command.application_id)
         .await?
         .ok_or(AppError::NotFound)?;
     if !guilds::is_member(&state.db.pool, guild_id, application.bot_user_id).await? {
         return Err(AppError::NotFound);
+    }
+    if command.default_member_permissions.is_some() {
+        let granted = guilds::member_permissions(&state.db.pool, guild_id, viewer).await?;
+        if !command.usable_with(granted) {
+            return Err(AppError::Forbidden);
+        }
     }
     Ok((command, application))
 }
@@ -869,7 +889,8 @@ async fn command_target(
     options: &[OptionValue],
 ) -> AppResult<Target> {
     let guild_id = access.channel.guild_id;
-    let (command, application) = command_of(state, guild_id, command_id).await?;
+    let (command, application) =
+        command_of(state, guild_id, viewer, command_id, CommandType::ChatInput).await?;
     let resolved = resolved_options(state, &command, guild_id, viewer, options).await?;
     Ok(Target {
         application_id: application.id,
@@ -883,6 +904,96 @@ async fn command_target(
             options: resolved,
         },
         message: None,
+        deadline: deadline(),
+    })
+}
+
+async fn resolved_member(
+    state: &AppState,
+    channel: &rcord_proto::rest::Channel,
+    target_id: UserId,
+) -> AppResult<(rcord_proto::rest::User, ResolvedMember)> {
+    let detail = super::moderation::member_detail(state, channel.guild_id, target_id).await?;
+    let permissions =
+        roles::channel_permissions(&state.db.pool, channel.guild_id, channel.id, target_id)
+            .await?
+            .unwrap_or_else(Permissions::empty);
+    Ok((
+        detail.user,
+        ResolvedMember {
+            role_ids: detail.role_ids,
+            nick: detail.nick,
+            timed_out_until: detail.timed_out_until,
+            permissions,
+        },
+    ))
+}
+
+async fn user_command_target(
+    state: &AppState,
+    access: &ChannelAccess,
+    viewer: UserId,
+    command_id: CommandId,
+    target_id: UserId,
+) -> AppResult<Target> {
+    let guild_id = access.channel.guild_id;
+    let (command, application) =
+        command_of(state, guild_id, viewer, command_id, CommandType::User).await?;
+    let (user, member) = resolved_member(state, &access.channel, target_id).await?;
+    let key = target_id.to_string();
+    let mut resolved = ResolvedData::default();
+    resolved.users.insert(key.clone(), user);
+    resolved.members.insert(key, member);
+    Ok(Target {
+        application_id: application.id,
+        bot_user_id: application.bot_user_id,
+        name: command.name.clone(),
+        message_id: None,
+        kind: PendingKind::ContextMenu,
+        data: InteractionData::UserCommand {
+            command_id: command.id,
+            name: command.name,
+            target_id,
+            resolved,
+        },
+        message: None,
+        deadline: context_deadline(),
+    })
+}
+
+async fn message_command_target(
+    state: &AppState,
+    access: &ChannelAccess,
+    viewer: UserId,
+    command_id: CommandId,
+    target_id: MessageId,
+) -> AppResult<Target> {
+    let guild_id = access.channel.guild_id;
+    let (command, application) =
+        command_of(state, guild_id, viewer, command_id, CommandType::Message).await?;
+    let found = message_api::channel_message(state, &access.channel, target_id.as_u64()).await?;
+    let mut shown = vec![found];
+    hydrate(state, &mut shown, viewer).await?;
+    let message = shown.remove(0);
+    let mut resolved = ResolvedData::default();
+    if let Some(author) = users::find_by_id(&state.db.pool, message.author_id).await? {
+        resolved.users.insert(author.id.to_string(), author);
+    }
+    resolved.messages.insert(target_id.to_string(), message);
+    Ok(Target {
+        application_id: application.id,
+        bot_user_id: application.bot_user_id,
+        name: command.name.clone(),
+        message_id: None,
+        kind: PendingKind::ContextMenu,
+        data: InteractionData::MessageCommand {
+            command_id: command.id,
+            name: command.name,
+            target_id,
+            resolved,
+        },
+        message: None,
+        deadline: context_deadline(),
     })
 }
 
@@ -1007,6 +1118,7 @@ async fn component_target(
             values,
         },
         message: Some(message),
+        deadline: deadline(),
     })
 }
 
@@ -1037,6 +1149,7 @@ struct Opened {
     id: InteractionId,
     application_id: ApplicationId,
     waiter: Option<oneshot::Receiver<Vec<CommandChoice>>>,
+    deadline: Duration,
 }
 
 async fn dispatch(
@@ -1071,6 +1184,7 @@ async fn dispatch(
             original: None,
             followups: Vec::new(),
             reserved: 0,
+            deadline: target.deadline,
         },
     );
     if opening != Opening::Opened {
@@ -1103,6 +1217,7 @@ async fn dispatch(
         id,
         application_id: target.application_id,
         waiter,
+        deadline: target.deadline,
     })
 }
 
@@ -1116,7 +1231,8 @@ async fn autocomplete(
 ) -> AppResult<AutocompleteChoices> {
     let access = interaction_access(state, channel_id, user_id).await?;
     let guild_id = access.channel.guild_id;
-    let (command, application) = command_of(state, guild_id, command_id).await?;
+    let (command, application) =
+        command_of(state, guild_id, user_id, command_id, CommandType::ChatInput).await?;
     let options = autocomplete_options(&command, given, focused)?;
     let target = Target {
         application_id: application.id,
@@ -1130,6 +1246,7 @@ async fn autocomplete(
             options,
         },
         message: None,
+        deadline: deadline(),
     };
     let opened = dispatch(state, user_id, guild_id, access.channel.id, target, None).await?;
     let _finish = Finish {
@@ -1200,6 +1317,26 @@ pub async fn create(
                 component_target(&state, &access, user.id, message_id, &custom_id, values).await?;
             (access, target)
         }
+        InteractionRequest::UserCommand {
+            channel_id,
+            command_id,
+            target_id,
+        } => {
+            let access = interaction_access(&state, channel_id, user.id).await?;
+            let target =
+                user_command_target(&state, &access, user.id, command_id, target_id).await?;
+            (access, target)
+        }
+        InteractionRequest::MessageCommand {
+            channel_id,
+            command_id,
+            target_id,
+        } => {
+            let access = interaction_access(&state, channel_id, user.id).await?;
+            let target =
+                message_command_target(&state, &access, user.id, command_id, target_id).await?;
+            (access, target)
+        }
         InteractionRequest::ModalSubmit { modal_id, values } => {
             let modal = state
                 .interactions
@@ -1225,6 +1362,7 @@ pub async fn create(
                     fields,
                 },
                 message: None,
+                deadline: deadline(),
             };
             (access, target)
         }
@@ -1247,7 +1385,8 @@ pub async fn create(
         Json(InteractionAccepted {
             id: opened.id,
             application_id: opened.application_id,
-            deadline_ms: INTERACTION_DEADLINE_MS,
+            deadline_ms: u64::try_from(opened.deadline.as_millis())
+                .unwrap_or(INTERACTION_DEADLINE_MS),
             automation_id: None,
             completed: false,
         }),
@@ -1275,7 +1414,7 @@ async fn checked_parts(state: &AppState, data: &InteractionMessage) -> AppResult
         return Err(AppError::BadRequest(problem));
     }
     let mut embeds = data.embeds.clone();
-    app_media::resolve_embeds(state, &mut embeds).await?;
+    app_media::resolve_embeds(state, &mut embeds, &data.files).await?;
     Ok(AppMessage {
         embeds,
         components: data.components.clone(),
@@ -1300,6 +1439,7 @@ fn interaction_of(id: InteractionId, pending: &Pending, deferred: bool) -> Messa
         name: pending.name.clone(),
         user_id: pending.user_id,
         deferred,
+        context_menu: pending.kind == PendingKind::ContextMenu,
     }
 }
 
@@ -1309,6 +1449,9 @@ async fn reply_ephemeral(
     interaction: MessageInteraction,
     data: &InteractionMessage,
 ) -> AppResult<Message> {
+    if !data.files.is_empty() || !data.attachments.is_empty() {
+        return Err(ephemeral_files());
+    }
     let parts = checked_parts(state, data).await?;
     let content = ephemeral_text(&data.content, &parts, interaction.deferred)?;
     let message = Message {
@@ -1352,6 +1495,8 @@ async fn reply_public(
         embeds: data.embeds,
         components: data.components,
         interaction: Some(interaction),
+        attachment_ids: data.files.iter().map(|file| file.id).collect(),
+        files: data.files,
         ..CreateMessageRequest::default()
     };
     post(state, pending.bot_user_id, access, body, None, None).await
@@ -1382,6 +1527,9 @@ async fn rewrite(
     if let Some((current, owner, guild_id)) = state.interactions.ephemeral(message_id, now) {
         if owner != pending.user_id || current.author_id != pending.bot_user_id {
             return Err(AppError::NotFound);
+        }
+        if !data.files.is_empty() || !data.attachments.is_empty() {
+            return Err(ephemeral_files());
         }
         let parts = checked_parts(state, &data).await?;
         let content = ephemeral_text(&data.content, &parts, false)?;
@@ -1425,9 +1573,14 @@ async fn rewrite(
     let kept = message_apps::get(&state.db.pool, message_id)
         .await?
         .unwrap_or_default();
+    let keep = (!data.attachments.is_empty()).then(|| data.kept.clone());
+    let mut files = message_api::kept_files(state, message_id, keep.as_deref()).await?;
+    files.extend(data.files.iter().cloned());
+    let added: Vec<AttachmentId> = data.files.iter().map(|file| file.id).collect();
     let body = CreateMessageRequest {
         embeds: data.embeds,
         components: data.components,
+        files,
         ..CreateMessageRequest::default()
     };
     let parts = message_api::app_parts(state, pending.bot_user_id, &body)
@@ -1450,7 +1603,81 @@ async fn rewrite(
             }),
         ..kept
     };
-    revise_from_app(state, &access, current, &data.content, app, !deferred).await
+    revise_from_app(
+        state,
+        &access,
+        current,
+        &data.content,
+        app,
+        !deferred,
+        message_api::FileEdit { keep, add: added },
+    )
+    .await
+}
+
+fn ephemeral_files() -> AppError {
+    AppError::Proto(ProtoError::new(EPHEMERAL_FILES_CODE, EPHEMERAL_FILES))
+}
+
+async fn received_message(
+    state: &AppState,
+    bot_user_id: UserId,
+    request: Request,
+) -> AppResult<Result<InteractionMessage, Response>> {
+    let incoming =
+        match super::bot_files::read::<InteractionMessage>(state, Some(bot_user_id), request)
+            .await?
+        {
+            Ok(incoming) => incoming,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+    let mut data = incoming.body;
+    let committed =
+        super::bot_files::commit(state, bot_user_id, incoming.files, &data.attachments).await?;
+    data.files = committed.files;
+    data.kept = committed.kept;
+    Ok(Ok(data))
+}
+
+async fn received_response(
+    state: &AppState,
+    bot_user_id: UserId,
+    request: Request,
+) -> AppResult<Result<InteractionResponse, Response>> {
+    let incoming =
+        match super::bot_files::read::<InteractionResponse>(state, Some(bot_user_id), request)
+            .await?
+        {
+            Ok(incoming) => incoming,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+    let mut body = incoming.body;
+    match &mut body {
+        InteractionResponse::ChannelMessage { data }
+        | InteractionResponse::UpdateMessage { data } => {
+            let committed =
+                super::bot_files::commit(state, bot_user_id, incoming.files, &data.attachments)
+                    .await?;
+            data.files = committed.files;
+            data.kept = committed.kept;
+        }
+        _ if !incoming.files.is_empty() => {
+            super::bot_files::drop_received(&incoming.files).await;
+            return Err(AppError::BadRequest(
+                "only a message response can carry files".into(),
+            ));
+        }
+        _ => {}
+    }
+    Ok(Ok(body))
+}
+
+fn files_of(body: &InteractionResponse) -> Vec<rcord_proto::interaction::MessageFile> {
+    match body {
+        InteractionResponse::ChannelMessage { data }
+        | InteractionResponse::UpdateMessage { data } => data.files.clone(),
+        _ => Vec::new(),
+    }
 }
 
 async fn remove(state: &AppState, pending: &Pending, message_id: MessageId) -> AppResult<()> {
@@ -1561,15 +1788,35 @@ fn clicked_message(pending: &Pending) -> AppResult<MessageId> {
 pub async fn callback(
     State(state): State<AppState>,
     Path((interaction_id, token)): Path<(u64, String)>,
-    Json(body): Json<InteractionResponse>,
+    request: Request,
 ) -> AppResult<Response> {
     let id = InteractionId::from_u64(interaction_id);
-    let now = Instant::now();
     let peeked = state
         .interactions
-        .peek(id, &token, now)
+        .peek(id, &token, Instant::now())
         .map_err(claim_error)?;
     throttle_bot(&state, peeked.bot_user_id)?;
+    let body = match received_response(&state, peeked.bot_user_id, request).await? {
+        Ok(body) => body,
+        Err(refusal) => return Ok(refusal),
+    };
+    let files = files_of(&body);
+    let answered = answer(&state, id, &token, &peeked, body).await;
+    if answered.is_err() {
+        super::bot_files::forget(&state, peeked.bot_user_id, &files).await;
+    }
+    answered
+}
+
+async fn answer(
+    state: &AppState,
+    id: InteractionId,
+    token: &str,
+    peeked: &Pending,
+    body: InteractionResponse,
+) -> AppResult<Response> {
+    let state = state.clone();
+    let now = Instant::now();
     let autocompleting = peeked.kind == PendingKind::Autocomplete;
     match &body {
         InteractionResponse::AutocompleteResult { .. } if !autocompleting => {
@@ -1592,7 +1839,7 @@ pub async fn callback(
     }
     let pending = state
         .interactions
-        .claim(id, &token, now)
+        .claim(id, token, now)
         .map_err(claim_error)?;
     require_bot_member(&state, &pending).await?;
     let answered = match body {
@@ -1678,11 +1925,17 @@ async fn resumed(state: &AppState, interaction_id: u64, token: &str) -> AppResul
 pub async fn followup(
     State(state): State<AppState>,
     Path((interaction_id, token)): Path<(u64, String)>,
-    Json(data): Json<InteractionMessage>,
-) -> AppResult<Json<Message>> {
+    request: Request,
+) -> AppResult<Response> {
     let pending = resumed(&state, interaction_id, &token).await?;
+    let data = match received_message(&state, pending.bot_user_id, request).await? {
+        Ok(data) => data,
+        Err(refusal) => return Ok(refusal),
+    };
+    let files = data.files.clone();
     let id = InteractionId::from_u64(interaction_id);
     if !state.interactions.reserve_followup(id) {
+        super::bot_files::forget(&state, pending.bot_user_id, &files).await;
         return Err(AppError::Proto(ProtoError::new(
             FOLLOWUP_LIMIT_CODE,
             FOLLOWUP_LIMIT,
@@ -1692,7 +1945,13 @@ pub async fn followup(
     state
         .interactions
         .settle_followup(id, posted.as_ref().ok().map(|message| message.id));
-    Ok(Json(posted?))
+    match posted {
+        Ok(message) => Ok(Json(message).into_response()),
+        Err(error) => {
+            super::bot_files::forget(&state, pending.bot_user_id, &files).await;
+            Err(error)
+        }
+    }
 }
 
 fn addressed(pending: &Pending, reference: &str) -> AppResult<MessageId> {
@@ -1714,11 +1973,22 @@ fn addressed(pending: &Pending, reference: &str) -> AppResult<MessageId> {
 pub async fn edit_response(
     State(state): State<AppState>,
     Path((interaction_id, token, reference)): Path<(u64, String, String)>,
-    Json(data): Json<InteractionMessage>,
-) -> AppResult<Json<Message>> {
+    request: Request,
+) -> AppResult<Response> {
     let pending = resumed(&state, interaction_id, &token).await?;
     let message_id = addressed(&pending, &reference)?;
-    Ok(Json(rewrite(&state, &pending, message_id, data).await?))
+    let data = match received_message(&state, pending.bot_user_id, request).await? {
+        Ok(data) => data,
+        Err(refusal) => return Ok(refusal),
+    };
+    let files = data.files.clone();
+    match rewrite(&state, &pending, message_id, data).await {
+        Ok(message) => Ok(Json(message).into_response()),
+        Err(error) => {
+            super::bot_files::forget(&state, pending.bot_user_id, &files).await;
+            Err(error)
+        }
+    }
 }
 
 pub async fn delete_response(
@@ -1751,6 +2021,7 @@ mod tests {
             original: None,
             followups: Vec::new(),
             reserved: 0,
+            deadline: deadline(),
         }
     }
 
@@ -2064,6 +2335,8 @@ mod tests {
             name: spec.name,
             description: spec.description,
             options: spec.options,
+            kind: spec.kind,
+            default_member_permissions: spec.default_member_permissions,
         };
         let given: Vec<OptionValue> = serde_json::from_value(serde_json::json!([
             { "name": "queue", "options": [
