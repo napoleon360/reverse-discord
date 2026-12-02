@@ -1365,7 +1365,9 @@ async fn overwrites_follow_discord_anti_escalation_and_hide_the_channel_from_who
     assert_eq!(status, StatusCode::OK, "{deleted}");
     assert_eq!(deleted["entries"].as_array().map(Vec::len), Some(1));
 
-    let staff = server.create_channel(&alice, guild_id, "equipe", "text").await;
+    let staff = server
+        .create_channel(&alice, guild_id, "equipe", "text")
+        .await;
     let (status, locked) = server
         .put(
             &format!("/channels/{staff}/permissions/{guild_id}"),
@@ -1400,7 +1402,9 @@ async fn overwrites_follow_discord_anti_escalation_and_hide_the_channel_from_who
         !arrived.contains(&Some(staff)),
         "a newcomer never receives a channel hidden from @everyone"
     );
-    let (_, listed) = server.get(&format!("/guilds/{guild_id}/channels"), &carol).await;
+    let (_, listed) = server
+        .get(&format!("/guilds/{guild_id}/channels"), &carol)
+        .await;
     assert!(listed
         .as_array()
         .expect("channels")
