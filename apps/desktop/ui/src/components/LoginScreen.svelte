@@ -46,6 +46,7 @@
   let secretTouched = $state(false);
   let pasted = $state(false);
   let browserOnline = $state(navigator.onLine);
+  let checking = $state(false);
   let serverInput = $state<HTMLInputElement | null>(null);
   let usernameInput = $state<HTMLInputElement | null>(null);
   let passwordInput = $state<HTMLInputElement | null>(null);
@@ -64,7 +65,8 @@
   );
   const serverMissing = $derived(SERVED_ORIGIN === null && baseUrl.trim() === "");
   const host = $derived(serverLabel(SERVED_ORIGIN ?? baseUrl));
-  const reachable = $derived($app.instanceReachable && browserOnline);
+  const reachable = $derived($app.instanceReachable);
+  const settled = $derived(!checking && !serverMissing && serverIssue === null);
   const trimmedName = $derived(username.trim());
   const checks = $derived(passwordChecks(password, trimmedName));
   const strength = $derived(passwordStrength(password, trimmedName));
@@ -161,17 +163,24 @@
 
   function refreshInstance(): void {
     cancelInstanceRefresh();
-    if (SERVED_ORIGIN !== null) {
-      void loadInstance(SERVED_ORIGIN);
-    } else if (serverAddressIssue(baseUrl) === null) {
-      void loadInstance(baseUrl);
+    const target = SERVED_ORIGIN ?? (serverAddressIssue(baseUrl) === null ? baseUrl : null);
+    if (target === null) {
+      checking = false;
+      return;
     }
+    checking = true;
+    void loadInstance(target).finally(() => {
+      if (!instanceTimer) {
+        checking = false;
+      }
+    });
   }
 
   function onServerInput(): void {
     forgetChallenge();
     dismissError();
     cancelInstanceRefresh();
+    checking = true;
     instanceTimer = setTimeout(refreshInstance, INSTANCE_DELAY_MS);
   }
 
@@ -330,16 +339,16 @@
     void tick().then(() => passwordInput?.focus());
   }
 
-  function goOnline(): void {
-    browserOnline = true;
+  function networkChanged(online: boolean): void {
+    browserOnline = online;
     refreshInstance();
   }
 </script>
 
 <svelte:window
   onstorage={() => (storageTick += 1)}
-  ononline={goOnline}
-  onoffline={() => (browserOnline = false)}
+  ononline={() => networkChanged(true)}
+  onoffline={() => networkChanged(false)}
 />
 
 <div class="auth" data-testid="auth-screen">
@@ -355,18 +364,24 @@
           <dt>Serveur</dt>
           <dd class="host" data-testid="auth-host">{host ?? "à renseigner"}</dd>
         </div>
-        {#if !serverMissing}
+        {#if !serverMissing && serverIssue === null}
           <div class="row">
             <dt>État</dt>
             <dd>
               <span
                 class="chip"
-                class:danger={!reachable}
-                class:success={reachable && $app.instance !== null}
+                class:danger={settled && !reachable}
+                class:success={settled && reachable && $app.instance !== null}
                 data-testid="auth-reachability"
               >
                 <span class="dot" aria-hidden="true"></span>
-                {!browserOnline ? "Hors ligne" : !reachable ? "Injoignable" : $app.instance !== null ? "En ligne" : "Vérification…"}
+                {#if checking}
+                  Vérification…
+                {:else if !reachable}
+                  {browserOnline ? "Injoignable" : "Hors ligne"}
+                {:else}
+                  {$app.instance !== null ? "En ligne" : "Vérification…"}
+                {/if}
               </span>
             </dd>
           </div>
@@ -476,7 +491,7 @@
         {/if}
       </div>
 
-      {#if !reachable && !serverMissing}
+      {#if settled && !reachable}
         <div class="offline" data-testid="auth-offline">
           <Icon name="alert" size={16} />
           <span>
@@ -777,6 +792,7 @@
     position: relative;
     display: flex;
     grid-column: 1 / -1;
+    align-items: flex-start;
     box-sizing: border-box;
     width: 100%;
     height: 100%;
@@ -809,7 +825,7 @@
     display: grid;
     grid-template-columns: minmax(0, 18rem) minmax(0, 26rem);
     box-sizing: border-box;
-    margin: auto;
+    margin: max(0px, calc(50dvh - 32px - 21rem)) auto 0;
     overflow: hidden;
     border: 1px solid var(--rcord-border-muted);
     border-radius: var(--rcord-radius-lg);
@@ -1055,9 +1071,7 @@
     line-height: var(--rcord-line-height-normal);
   }
   .feedback {
-    display: flex;
-    align-items: flex-start;
-    gap: 4px;
+    position: relative;
   }
   .live {
     flex: 1;
@@ -1078,6 +1092,7 @@
     line-height: var(--rcord-line-height-normal);
   }
   .error {
+    padding-right: 44px;
     border: 1px solid var(--rcord-danger-line);
     background-color: var(--rcord-bg-danger-soft);
     color: var(--rcord-text-strong);
@@ -1093,6 +1108,9 @@
     color: var(--rcord-text-strong);
   }
   .dismiss {
+    position: absolute;
+    top: 5px;
+    right: 6px;
     display: inline-flex;
     flex: none;
     align-items: center;
@@ -1353,6 +1371,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    font-size: var(--rcord-font-size-md);
   }
   @media (prefers-reduced-motion: reduce) {
     .tab-thumb,
@@ -1412,6 +1431,15 @@
     .dismiss {
       width: 44px;
       height: 44px;
+    }
+    .dismiss {
+      top: 0;
+      right: 0;
+    }
+    .error {
+      box-sizing: border-box;
+      min-height: 44px;
+      padding-right: 52px;
     }
     .reveal {
       right: 0;

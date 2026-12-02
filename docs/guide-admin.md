@@ -399,11 +399,11 @@ Les connexions de profil remplacent les « comptes liés » saisis à la main de
 
 ### 16.1 Obtenir l’accès Riot Sign On (J49)
 
-RSO n’est ouvert qu’aux produits approuvés par Riot : une clé de développement (Personal ou Development API Key) ne donne pas accès à `auth.riotgames.com`. Démarche :
+RSO n’est ouvert qu’aux développeurs qui détiennent une clé d’API de niveau production (« Production Level API Key », d’après la section « RSO Integration » de developer.riotgames.com) : une clé de développement ou personnelle ne donne pas accès à `auth.riotgames.com`. Démarche (les intitulés exacts du portail sont à confirmer au moment de la demande) :
 
-1. Créez un compte sur developer.riotgames.com et enregistrez votre instance comme **produit** (« Register Product ») : nom, description de l’usage (afficher sur le profil rcord un Riot ID prouvé par Riot), URL publique de l’instance, politique de confidentialité (la page « Confidentialité & Données » de l’instance, `GET /api/v1/instance/privacy`, convient).
-2. Demandez la clé de production et l’accès RSO dans la fiche du produit (« RSO Integration »). Riot examine la demande ; seule une application approuvée reçoit un identifiant client RSO et son secret.
-3. Déclarez chez Riot l’adresse de retour exacte `https://<hôte>/api/v1/connections/riot/callback` (même origine que `RCORD_PUBLIC_URL`), la méthode d’authentification du client « Client Secret Basic » et les portées `openid` et `offline_access`.
+1. Sur developer.riotgames.com, enregistrez l’instance comme produit et demandez une clé de production : décrivez l’usage (afficher sur le profil rcord un Riot ID prouvé par Riot) et donnez une politique de confidentialité (la page « Confidentialité & Données » de l’instance, `GET /api/v1/instance/privacy`, convient).
+2. Demandez l’intégration Riot Sign On pour ce produit : seule une application approuvée par Riot reçoit un identifiant client RSO et son secret.
+3. Faites enregistrer l’adresse de retour exacte `https://<hôte>/api/v1/connections/riot/callback` (même origine que `RCORD_PUBLIC_URL`) et l’authentification du client par « Client Secret Basic » (rcord envoie `client_id:client_secret` en HTTP Basic au point `https://auth.riotgames.com/token`) ; rcord demande les portées `openid` et `offline_access`.
 4. Posez `RCORD_OAUTH_RIOT_CLIENT_ID`, `RCORD_OAUTH_RIOT_CLIENT_SECRET` et `RCORD_OAUTH_RIOT_REGION` (grappe la plus proche du serveur : `europe`, `americas` ou `asia` ; les comptes sont identiques dans toutes) dans `/etc/rcord/rcord.env`, puis redémarrez : le journal doit lister `riot` dans `available=`.
 5. Essayez avec un vrai compte Riot : Paramètres → Connexions → Riot Games, puis « Actualiser » après un changement de Riot ID. **Non essayé à ce jour** : le flux n’a tourné que contre un faux serveur RSO local (e2e `e2e_j46b_oauth_connections`, scénario Chrome J49).
 
@@ -414,7 +414,7 @@ Exploitation :
 - Le journal de démarrage écrit `verified account connections available=… unavailable=…` et un avertissement par prérequis manquant.
 - Changer `RCORD_OAUTH_ENC_KEY` rend illisibles les jetons déjà enregistrés : « Actualiser » répond alors `40095` et l’utilisateur doit relier son compte. Une restauration de sauvegarde exige la même clé.
 - « Afficher Spotify comme statut » interroge Spotify toutes les 30 s pour au plus 200 utilisateurs connectés.
-- Déconnecter un compte dans rcord efface ses jetons du serveur ; pour retirer aussi l’autorisation chez le fournisseur, l’utilisateur la révoque dans les réglages de GitHub, Spotify, Twitch ou de son compte Riot (« Applications connectées »).
+- Déconnecter un compte dans rcord efface ses jetons du serveur ; pour retirer aussi l’autorisation chez le fournisseur, l’utilisateur la révoque dans les réglages de GitHub, Spotify, Twitch ou de son compte Riot.
 - Riot Games : comme les autres fournisseurs, une connexion lancée depuis rcord ouvre une page de départ que n’importe quel navigateur peut terminer (limite SEC-024 de `docs/audit-securite.md`, encore ouverte) ; Riot n’ayant pas d’activité relevée, l’aggravation Spotify (relevé continu) ne s’applique pas.
 
 ## 17. Relais TURN auto-hébergé (J48)

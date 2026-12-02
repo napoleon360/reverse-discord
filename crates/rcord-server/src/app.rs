@@ -140,6 +140,7 @@ fn report_connections(service: &crate::connections::ConnectionService) {
     info!(
         available = available.join(","),
         unavailable = service.missing().join(","),
+        riot_region = service.riot_region.as_str(),
         "verified account connections"
     );
     if service.public_url().is_none() {
