@@ -23,7 +23,8 @@ CommandOptionType = Literal[
     "subcommand",
     "subcommand_group",
 ]
-InteractionKind = Literal["command", "component", "modal_submit", "autocomplete"]
+InteractionKind = Literal["command", "component", "modal_submit", "autocomplete", "user_command", "message_command"]
+CommandTypeValue = Literal[1, 2, 3]
 
 
 class User(TypedDict):
@@ -59,6 +60,21 @@ class Channel(TypedDict):
     voice_status: NotRequired[str]
     is_temp_voice_generator: NotRequired[bool]
     is_announcement: NotRequired[bool]
+    permission_overwrites: NotRequired[list[PermissionOverwrite]]
+
+
+class PermissionOverwrite(TypedDict):
+    id: Snowflake
+    type: Literal[0, 1]
+    allow: int
+    deny: int
+
+
+class ChannelPermissionOverwrite(TypedDict):
+    id: Snowflake
+    type: OverwriteTarget
+    allow: int
+    deny: int
 
 
 class Role(TypedDict):
@@ -144,6 +160,7 @@ class MessageInteraction(TypedDict):
     name: str
     user_id: Snowflake
     deferred: NotRequired[bool]
+    context_menu: NotRequired[bool]
 
 
 class AppMessage(TypedDict, total=False):
@@ -170,11 +187,29 @@ class ReactionUsers(TypedDict):
     users: list[User]
 
 
+class Attachment(TypedDict):
+    id: Snowflake
+    filename: str
+    content_type: NotRequired[str | None]
+    size: NotRequired[int]
+    url: NotRequired[str]
+    spoiler: NotRequired[bool]
+    description: NotRequired[str | None]
+
+
+class AttachmentRef(TypedDict):
+    id: int | Snowflake
+    filename: NotRequired[str]
+    description: NotRequired[str]
+    spoiler: NotRequired[bool]
+
+
 class Message(TypedDict):
     id: Snowflake
     channel_id: Snowflake
     author_id: Snowflake
     content: str
+    attachments: NotRequired[list[Attachment]]
     guild_id: NotRequired[Snowflake]
     edited: NotRequired[bool]
     reply_to: NotRequired[Snowflake | None]
@@ -212,6 +247,8 @@ class CommandSpec(TypedDict):
     name: str
     description: str
     options: NotRequired[list[CommandOption]]
+    type: NotRequired[CommandTypeValue]
+    default_member_permissions: NotRequired[int | None]
 
 
 class ApplicationCommand(TypedDict):
@@ -221,6 +258,29 @@ class ApplicationCommand(TypedDict):
     description: str
     options: NotRequired[list[CommandOption]]
     guild_id: NotRequired[Snowflake | None]
+    type: NotRequired[CommandTypeValue]
+    default_member_permissions: NotRequired[int | None]
+
+
+class ResolvedMember(TypedDict):
+    role_ids: list[Snowflake]
+    permissions: int
+    nick: NotRequired[str]
+    timed_out_until: NotRequired[int]
+
+
+class TargetMember(TypedDict):
+    user: User
+    role_ids: list[Snowflake]
+    permissions: int
+    nick: NotRequired[str]
+    timed_out_until: NotRequired[int]
+
+
+class ResolvedData(TypedDict, total=False):
+    users: dict[Snowflake, User]
+    members: dict[Snowflake, ResolvedMember]
+    messages: dict[Snowflake, Message]
 
 
 class ResolvedOption(TypedDict):
@@ -341,6 +401,37 @@ class AuditLogPage(TypedDict):
     users: list[User]
 
 
+class AuditLogItem(TypedDict):
+    id: Snowflake
+    guild_id: Snowflake
+    actor_id: Snowflake | None
+    target_id: Snowflake | None
+    action_type: str
+    changes: Any
+    reason: str | None
+    created_at: int
+    actor: User | None
+
+
+class DmChannel(TypedDict):
+    id: Snowflake
+    is_group: bool
+    name: str | None
+    recipients: list[User]
+    owner_id: NotRequired[Snowflake | None]
+    icon_url: NotRequired[str | None]
+
+
+class DmMessage(TypedDict):
+    id: Snowflake
+    dm_id: Snowflake
+    author_id: Snowflake
+    content: str
+    edited: NotRequired[bool]
+    reply_to: NotRequired[Snowflake | None]
+    attachments: NotRequired[list[Attachment]]
+
+
 class BulkDeleteResult(TypedDict):
     ids: list[Snowflake]
     channel_id: Snowflake
@@ -428,6 +519,7 @@ class CreateMessage(TypedDict, total=False):
     silent: bool
     ttl_secs: int
     mention_replied_user: bool
+    attachments: list[AttachmentRef]
 
 
 class EditMessage(TypedDict, total=False):
@@ -435,6 +527,7 @@ class EditMessage(TypedDict, total=False):
     embeds: list[JsonObject]
     components: list[JsonObject]
     suppress_embeds: bool
+    attachments: list[AttachmentRef]
 
 
 class WebhookMessage(TypedDict, total=False):

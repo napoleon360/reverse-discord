@@ -1,4 +1,4 @@
-import type { TimeoutDuration } from "./constants.ts";
+import type { PreparedFile } from "./files.ts";
 import type { RestClient } from "./rest.ts";
 import type {
   ApplicationCommand,
@@ -11,6 +11,8 @@ import type {
   CommandSpec,
   CreateChannel,
   CreateMessage,
+  DmChannel,
+  DmMessage,
   EditMessage,
   Guild,
   GuildBan,
@@ -24,6 +26,7 @@ import type {
   MemberUpdate,
   Message,
   OverwriteSpec,
+  PermissionOverwrite,
   ReactionSummary,
   ReactionUsers,
   RichEmbed,
@@ -38,12 +41,17 @@ import type {
   Webhook,
 } from "./types.ts";
 
-export interface BanOptions {
+export interface AuditOptions {
   reason?: string;
+}
+
+export type ReasonInput = string | AuditOptions;
+
+export interface BanOptions extends AuditOptions {
   deleteMessageSeconds?: number;
 }
 
-export interface InviteOptions {
+export interface InviteOptions extends AuditOptions {
   maxUses?: number;
   ttlSecs?: number;
 }
@@ -53,6 +61,12 @@ export interface WebhookMessage {
   username?: string;
   avatar_url?: string;
   embeds?: RichEmbed[];
+}
+
+export interface PermissionOverwriteBody {
+  type: 0 | 1;
+  allow?: number;
+  deny?: number;
 }
 
 export interface RouteDescription {
@@ -75,6 +89,8 @@ export const BOT_ROUTES: readonly RouteDescription[] = [
   { method: "PATCH", path: "/channels/{id}", helper: "editChannel" },
   { method: "DELETE", path: "/channels/{id}", helper: "deleteChannel" },
   { method: "GET", path: "/channels/{id}/permissions", helper: "channelPermissions" },
+  { method: "PUT", path: "/channels/{id}/permissions/{target_id}", helper: "setPermissions" },
+  { method: "DELETE", path: "/channels/{id}/permissions/{target_id}", helper: "deletePermissions" },
   { method: "GET", path: "/channels/{id}/overwrites", helper: "overwrites" },
   { method: "GET", path: "/guilds/{id}/overwrites", helper: "guildOverwrites" },
   { method: "PUT", path: "/channels/{id}/overwrites/{target_id}", helper: "setOverwrite" },
@@ -101,6 +117,8 @@ export const BOT_ROUTES: readonly RouteDescription[] = [
   { method: "PATCH", path: "/threads/{id}", helper: "editThread" },
   { method: "GET", path: "/threads/{id}/messages", helper: "threadMessages" },
   { method: "POST", path: "/threads/{id}/messages", helper: "sendThreadMessage" },
+  { method: "POST", path: "/users/@me/channels", helper: "openDm" },
+  { method: "POST", path: "/dms/{id}/messages", helper: "sendDmMessage" },
   { method: "GET", path: "/guilds/{id}/roles", helper: "roles" },
   { method: "POST", path: "/guilds/{id}/roles", helper: "createRole" },
   { method: "PATCH", path: "/guilds/{id}/roles/{role_id}", helper: "editRole" },
@@ -146,6 +164,15 @@ function defined<T extends object>(value: T): Partial<T> {
   return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as Partial<T>;
 }
 
+export function reasonOf(input: ReasonInput | undefined): string | undefined {
+  return typeof input === "string" ? input : input?.reason;
+}
+
+function audited(input: ReasonInput | undefined): { reason?: string } {
+  const reason = reasonOf(input);
+  return reason === undefined ? {} : { reason };
+}
+
 export class RcordApi {
   readonly rest: RestClient;
 
@@ -185,24 +212,36 @@ export class RcordApi {
     return this.rest.get<Channel[]>(`/guilds/${snowflake(guildId)}/channels`);
   }
 
-  createChannel(guildId: Snowflake, body: CreateChannel): Promise<Channel> {
-    return this.rest.post<Channel>(`/guilds/${snowflake(guildId)}/channels`, defined({ ...body }));
+  createChannel(guildId: Snowflake, body: CreateChannel, options: AuditOptions = {}): Promise<Channel> {
+    return this.rest.post<Channel>(`/guilds/${snowflake(guildId)}/channels`, defined({ ...body }), audited(options));
   }
 
   channel(channelId: Snowflake): Promise<Channel> {
     return this.rest.get<Channel>(`/channels/${snowflake(channelId)}`);
   }
 
-  editChannel(channelId: Snowflake, body: UpdateChannel): Promise<Channel> {
-    return this.rest.patch<Channel>(`/channels/${snowflake(channelId)}`, defined({ ...body }));
+  editChannel(channelId: Snowflake, body: UpdateChannel, options: AuditOptions = {}): Promise<Channel> {
+    return this.rest.patch<Channel>(`/channels/${snowflake(channelId)}`, defined({ ...body }), audited(options));
   }
 
-  async deleteChannel(channelId: Snowflake): Promise<void> {
-    await this.rest.delete(`/channels/${snowflake(channelId)}`);
+  async deleteChannel(channelId: Snowflake, options: AuditOptions = {}): Promise<void> {
+    await this.rest.delete(`/channels/${snowflake(channelId)}`, audited(options));
   }
 
   channelPermissions(channelId: Snowflake): Promise<ChannelPermissions> {
     return this.rest.get<ChannelPermissions>(`/channels/${snowflake(channelId)}/permissions`);
+  }
+
+  setPermissions(channelId: Snowflake, targetId: Snowflake, body: PermissionOverwriteBody, options: AuditOptions = {}): Promise<PermissionOverwrite> {
+    return this.rest.put<PermissionOverwrite>(
+      `/channels/${snowflake(channelId)}/permissions/${snowflake(targetId)}`,
+      { type: body.type, allow: body.allow ?? 0, deny: body.deny ?? 0 },
+      audited(options),
+    );
+  }
+
+  async deletePermissions(channelId: Snowflake, targetId: Snowflake, options: AuditOptions = {}): Promise<void> {
+    await this.rest.delete(`/channels/${snowflake(channelId)}/permissions/${snowflake(targetId)}`, audited(options));
   }
 
   overwrites(channelId: Snowflake): Promise<ChannelOverwrite[]> {
@@ -213,48 +252,52 @@ export class RcordApi {
     return this.rest.get<ChannelOverwrite[]>(`/guilds/${snowflake(guildId)}/overwrites`);
   }
 
-  setOverwrite(channelId: Snowflake, targetId: Snowflake, spec: OverwriteSpec): Promise<ChannelOverwrite> {
-    return this.rest.put<ChannelOverwrite>(`/channels/${snowflake(channelId)}/overwrites/${snowflake(targetId)}`, {
-      target_kind: spec.target_kind,
-      allow: spec.allow ?? 0,
-      deny: spec.deny ?? 0,
-    });
+  setOverwrite(channelId: Snowflake, targetId: Snowflake, spec: OverwriteSpec, options: AuditOptions = {}): Promise<ChannelOverwrite> {
+    return this.rest.put<ChannelOverwrite>(
+      `/channels/${snowflake(channelId)}/overwrites/${snowflake(targetId)}`,
+      {
+        target_kind: spec.target_kind,
+        allow: spec.allow ?? 0,
+        deny: spec.deny ?? 0,
+      },
+      audited(options),
+    );
   }
 
-  async deleteOverwrite(channelId: Snowflake, targetId: Snowflake): Promise<void> {
-    await this.rest.delete(`/channels/${snowflake(channelId)}/overwrites/${snowflake(targetId)}`);
+  async deleteOverwrite(channelId: Snowflake, targetId: Snowflake, options: AuditOptions = {}): Promise<void> {
+    await this.rest.delete(`/channels/${snowflake(channelId)}/overwrites/${snowflake(targetId)}`, audited(options));
   }
 
-  syncPermissions(channelId: Snowflake): Promise<ChannelOverwrite[]> {
-    return this.rest.post<ChannelOverwrite[]>(`/channels/${snowflake(channelId)}/sync-permissions`);
+  syncPermissions(channelId: Snowflake, options: AuditOptions = {}): Promise<ChannelOverwrite[]> {
+    return this.rest.post<ChannelOverwrite[]>(`/channels/${snowflake(channelId)}/sync-permissions`, undefined, audited(options));
   }
 
   messages(channelId: Snowflake, query: HistoryQuery = {}): Promise<Message[]> {
     return this.rest.get<Message[]>(`/channels/${snowflake(channelId)}/messages`, { query: { ...query } });
   }
 
-  sendMessage(channelId: Snowflake, body: CreateMessage): Promise<Message> {
-    return this.rest.post<Message>(`/channels/${snowflake(channelId)}/messages`, defined({ ...body }));
+  sendMessage(channelId: Snowflake, body: CreateMessage, files: readonly PreparedFile[] = []): Promise<Message> {
+    return this.rest.post<Message>(`/channels/${snowflake(channelId)}/messages`, defined({ ...body }), { files });
   }
 
   message(channelId: Snowflake, messageId: Snowflake): Promise<Message> {
     return this.rest.get<Message>(`/channels/${snowflake(channelId)}/messages/${snowflake(messageId)}`);
   }
 
-  editMessage(channelId: Snowflake, messageId: Snowflake, body: EditMessage): Promise<Message> {
-    return this.rest.patch<Message>(`/channels/${snowflake(channelId)}/messages/${snowflake(messageId)}`, defined({ ...body }));
+  editMessage(channelId: Snowflake, messageId: Snowflake, body: EditMessage, files: readonly PreparedFile[] = []): Promise<Message> {
+    return this.rest.patch<Message>(`/channels/${snowflake(channelId)}/messages/${snowflake(messageId)}`, defined({ ...body }), { files });
   }
 
-  async deleteMessage(channelId: Snowflake, messageId: Snowflake): Promise<void> {
-    await this.rest.delete(`/channels/${snowflake(channelId)}/messages/${snowflake(messageId)}`);
+  async deleteMessage(channelId: Snowflake, messageId: Snowflake, options: AuditOptions = {}): Promise<void> {
+    await this.rest.delete(`/channels/${snowflake(channelId)}/messages/${snowflake(messageId)}`, audited(options));
   }
 
   async typing(channelId: Snowflake): Promise<void> {
     await this.rest.post(`/channels/${snowflake(channelId)}/typing`);
   }
 
-  bulkDelete(channelId: Snowflake, messageIds: readonly Snowflake[]): Promise<BulkDeleteResult> {
-    return this.rest.post<BulkDeleteResult>(`/channels/${snowflake(channelId)}/messages/bulk-delete`, { messages: [...messageIds] });
+  bulkDelete(channelId: Snowflake, messageIds: readonly Snowflake[], options: AuditOptions = {}): Promise<BulkDeleteResult> {
+    return this.rest.post<BulkDeleteResult>(`/channels/${snowflake(channelId)}/messages/bulk-delete`, { messages: [...messageIds] }, audited(options));
   }
 
   react(channelId: Snowflake, messageId: Snowflake, emoji: string): Promise<ReactionSummary[]> {
@@ -273,20 +316,20 @@ export class RcordApi {
     return this.rest.get<ReactionUsers[]>(`/channels/${snowflake(channelId)}/messages/${snowflake(messageId)}/reactions`);
   }
 
-  clearReactions(channelId: Snowflake, messageId: Snowflake): Promise<ReactionSummary[]> {
-    return this.rest.delete<ReactionSummary[]>(`/channels/${snowflake(channelId)}/messages/${snowflake(messageId)}/reactions`);
+  clearReactions(channelId: Snowflake, messageId: Snowflake, options: AuditOptions = {}): Promise<ReactionSummary[]> {
+    return this.rest.delete<ReactionSummary[]>(`/channels/${snowflake(channelId)}/messages/${snowflake(messageId)}/reactions`, audited(options));
   }
 
   pins(channelId: Snowflake): Promise<Message[]> {
     return this.rest.get<Message[]>(`/channels/${snowflake(channelId)}/pins`);
   }
 
-  async pin(channelId: Snowflake, messageId: Snowflake): Promise<void> {
-    await this.rest.put(`/channels/${snowflake(channelId)}/pins/${snowflake(messageId)}`);
+  async pin(channelId: Snowflake, messageId: Snowflake, options: AuditOptions = {}): Promise<void> {
+    await this.rest.put(`/channels/${snowflake(channelId)}/pins/${snowflake(messageId)}`, undefined, audited(options));
   }
 
-  async unpin(channelId: Snowflake, messageId: Snowflake): Promise<void> {
-    await this.rest.delete(`/channels/${snowflake(channelId)}/pins/${snowflake(messageId)}`);
+  async unpin(channelId: Snowflake, messageId: Snowflake, options: AuditOptions = {}): Promise<void> {
+    await this.rest.delete(`/channels/${snowflake(channelId)}/pins/${snowflake(messageId)}`, audited(options));
   }
 
   createThread(channelId: Snowflake, messageId: Snowflake, name: string): Promise<Thread> {
@@ -301,65 +344,88 @@ export class RcordApi {
     return this.rest.get<Thread>(`/threads/${snowflake(threadId)}`);
   }
 
-  editThread(threadId: Snowflake, body: { name?: string; archived?: boolean }): Promise<Thread> {
-    return this.rest.patch<Thread>(`/threads/${snowflake(threadId)}`, defined({ ...body }));
+  editThread(threadId: Snowflake, body: { name?: string; archived?: boolean }, options: AuditOptions = {}): Promise<Thread> {
+    return this.rest.patch<Thread>(`/threads/${snowflake(threadId)}`, defined({ ...body }), audited(options));
   }
 
   threadMessages(threadId: Snowflake, query: HistoryQuery = {}): Promise<Message[]> {
     return this.rest.get<Message[]>(`/threads/${snowflake(threadId)}/messages`, { query: { ...query } });
   }
 
-  sendThreadMessage(threadId: Snowflake, body: CreateMessage): Promise<Message> {
-    return this.rest.post<Message>(`/threads/${snowflake(threadId)}/messages`, defined({ ...body }));
+  sendThreadMessage(threadId: Snowflake, body: CreateMessage, files: readonly PreparedFile[] = []): Promise<Message> {
+    return this.rest.post<Message>(`/threads/${snowflake(threadId)}/messages`, defined({ ...body }), { files });
+  }
+
+  openDm(recipientId: Snowflake): Promise<DmChannel> {
+    return this.rest.post<DmChannel>("/users/@me/channels", { recipient_id: snowflake(recipientId) });
+  }
+
+  sendDmMessage(dmId: Snowflake, body: { content: string }): Promise<DmMessage> {
+    return this.rest.post<DmMessage>(`/dms/${snowflake(dmId)}/messages`, { content: body.content });
   }
 
   roles(guildId: Snowflake): Promise<Role[]> {
     return this.rest.get<Role[]>(`/guilds/${snowflake(guildId)}/roles`);
   }
 
-  createRole(guildId: Snowflake, spec: RoleSpec): Promise<Role> {
-    return this.rest.post<Role>(`/guilds/${snowflake(guildId)}/roles`, defined({ ...spec }));
+  createRole(guildId: Snowflake, spec: RoleSpec, options: AuditOptions = {}): Promise<Role> {
+    return this.rest.post<Role>(`/guilds/${snowflake(guildId)}/roles`, defined({ ...spec }), audited(options));
   }
 
-  editRole(guildId: Snowflake, roleId: Snowflake, spec: RoleSpec): Promise<Role> {
-    return this.rest.patch<Role>(`/guilds/${snowflake(guildId)}/roles/${snowflake(roleId)}`, defined({ ...spec }));
+  editRole(guildId: Snowflake, roleId: Snowflake, spec: RoleSpec, options: AuditOptions = {}): Promise<Role> {
+    return this.rest.patch<Role>(`/guilds/${snowflake(guildId)}/roles/${snowflake(roleId)}`, defined({ ...spec }), audited(options));
   }
 
-  async deleteRole(guildId: Snowflake, roleId: Snowflake): Promise<void> {
-    await this.rest.delete(`/guilds/${snowflake(guildId)}/roles/${snowflake(roleId)}`);
+  async deleteRole(guildId: Snowflake, roleId: Snowflake, options: AuditOptions = {}): Promise<void> {
+    await this.rest.delete(`/guilds/${snowflake(guildId)}/roles/${snowflake(roleId)}`, audited(options));
   }
 
-  async addRole(guildId: Snowflake, userId: Snowflake, roleId: Snowflake): Promise<void> {
-    await this.rest.put(`/guilds/${snowflake(guildId)}/members/${snowflake(userId)}/roles/${snowflake(roleId)}`);
+  async addRole(guildId: Snowflake, userId: Snowflake, roleId: Snowflake, options: AuditOptions = {}): Promise<void> {
+    await this.rest.put(`/guilds/${snowflake(guildId)}/members/${snowflake(userId)}/roles/${snowflake(roleId)}`, undefined, audited(options));
   }
 
-  async removeRole(guildId: Snowflake, userId: Snowflake, roleId: Snowflake): Promise<void> {
-    await this.rest.delete(`/guilds/${snowflake(guildId)}/members/${snowflake(userId)}/roles/${snowflake(roleId)}`);
+  async removeRole(guildId: Snowflake, userId: Snowflake, roleId: Snowflake, options: AuditOptions = {}): Promise<void> {
+    await this.rest.delete(`/guilds/${snowflake(guildId)}/members/${snowflake(userId)}/roles/${snowflake(roleId)}`, audited(options));
   }
 
-  async kick(guildId: Snowflake, userId: Snowflake, reason?: string): Promise<void> {
-    await this.rest.request("DELETE", `/guilds/${snowflake(guildId)}/members/${snowflake(userId)}`, reason === undefined ? undefined : { reason });
+  async kick(guildId: Snowflake, userId: Snowflake, reason?: ReasonInput): Promise<void> {
+    const text = reasonOf(reason);
+    await this.rest.request("DELETE", `/guilds/${snowflake(guildId)}/members/${snowflake(userId)}`, text === undefined ? undefined : { reason: text }, audited(reason));
   }
 
   editMember(guildId: Snowflake, userId: Snowflake, body: { communicationDisabledUntil?: number | null; reason?: string }): Promise<MemberUpdate> {
-    return this.rest.patch<MemberUpdate>(`/guilds/${snowflake(guildId)}/members/${snowflake(userId)}`, {
-      ...(body.communicationDisabledUntil === undefined ? {} : { communication_disabled_until: body.communicationDisabledUntil }),
-      ...(body.reason === undefined ? {} : { reason: body.reason }),
-    });
+    return this.rest.patch<MemberUpdate>(
+      `/guilds/${snowflake(guildId)}/members/${snowflake(userId)}`,
+      {
+        ...(body.communicationDisabledUntil === undefined ? {} : { communication_disabled_until: body.communicationDisabledUntil }),
+        ...(body.reason === undefined ? {} : { reason: body.reason }),
+      },
+      audited(body.reason),
+    );
   }
 
-  setNickname(guildId: Snowflake, userId: Snowflake, nick: string | null, reason?: string): Promise<GuildMemberProfile> {
-    return this.rest.patch<GuildMemberProfile>(`/guilds/${snowflake(guildId)}/members/${snowflake(userId)}/nick`, {
-      nick,
-      ...(reason === undefined ? {} : { reason }),
-    });
+  setNickname(guildId: Snowflake, userId: Snowflake, nick: string | null, reason?: ReasonInput): Promise<GuildMemberProfile> {
+    const text = reasonOf(reason);
+    return this.rest.patch<GuildMemberProfile>(
+      `/guilds/${snowflake(guildId)}/members/${snowflake(userId)}/nick`,
+      {
+        nick,
+        ...(text === undefined ? {} : { reason: text }),
+      },
+      audited(reason),
+    );
   }
 
-  timeout(guildId: Snowflake, userId: Snowflake, durationSecs: TimeoutDuration | null, reason?: string): Promise<MemberUpdate> {
-    return this.rest.patch<MemberUpdate>(`/guilds/${snowflake(guildId)}/members/${snowflake(userId)}/timeout`, {
-      duration_secs: durationSecs,
-      ...(reason === undefined ? {} : { reason }),
-    });
+  timeout(guildId: Snowflake, userId: Snowflake, durationSecs: number | null, reason?: ReasonInput): Promise<MemberUpdate> {
+    const text = reasonOf(reason);
+    return this.rest.patch<MemberUpdate>(
+      `/guilds/${snowflake(guildId)}/members/${snowflake(userId)}/timeout`,
+      {
+        duration_secs: durationSecs,
+        ...(text === undefined ? {} : { reason: text }),
+      },
+      audited(reason),
+    );
   }
 
   timeouts(guildId: Snowflake): Promise<MemberTimeout[]> {
@@ -371,18 +437,22 @@ export class RcordApi {
   }
 
   ban(guildId: Snowflake, userId: Snowflake, options: BanOptions = {}): Promise<GuildBan> {
-    return this.rest.put<GuildBan>(`/guilds/${snowflake(guildId)}/bans/${snowflake(userId)}`, {
-      ...(options.reason === undefined ? {} : { reason: options.reason }),
-      ...(options.deleteMessageSeconds === undefined ? {} : { delete_message_seconds: options.deleteMessageSeconds }),
-    });
+    return this.rest.put<GuildBan>(
+      `/guilds/${snowflake(guildId)}/bans/${snowflake(userId)}`,
+      {
+        ...(options.reason === undefined ? {} : { reason: options.reason }),
+        ...(options.deleteMessageSeconds === undefined ? {} : { delete_message_seconds: options.deleteMessageSeconds }),
+      },
+      audited(options),
+    );
   }
 
-  async unban(guildId: Snowflake, userId: Snowflake): Promise<void> {
-    await this.rest.delete(`/guilds/${snowflake(guildId)}/bans/${snowflake(userId)}`);
+  async unban(guildId: Snowflake, userId: Snowflake, options: AuditOptions = {}): Promise<void> {
+    await this.rest.delete(`/guilds/${snowflake(guildId)}/bans/${snowflake(userId)}`, audited(options));
   }
 
-  moderateVoice(guildId: Snowflake, userId: Snowflake, body: VoiceModeration): Promise<VoiceState> {
-    return this.rest.patch<VoiceState>(`/guilds/${snowflake(guildId)}/voice-states/${snowflake(userId)}`, defined({ ...body }));
+  moderateVoice(guildId: Snowflake, userId: Snowflake, body: VoiceModeration, options: AuditOptions = {}): Promise<VoiceState> {
+    return this.rest.patch<VoiceState>(`/guilds/${snowflake(guildId)}/voice-states/${snowflake(userId)}`, defined({ ...body }), audited(options));
   }
 
   auditLogs(guildId: Snowflake, query: AuditLogQuery = {}): Promise<AuditLogPage> {
@@ -393,16 +463,20 @@ export class RcordApi {
     return this.rest.get<Webhook[]>(`/guilds/${snowflake(guildId)}/webhooks`);
   }
 
-  createWebhook(guildId: Snowflake, body: { channelId: Snowflake; name: string; avatarUrl?: string }): Promise<Webhook> {
-    return this.rest.post<Webhook>(`/guilds/${snowflake(guildId)}/webhooks`, {
-      channel_id: body.channelId,
-      name: body.name,
-      ...(body.avatarUrl === undefined ? {} : { avatar_url: body.avatarUrl }),
-    });
+  createWebhook(guildId: Snowflake, body: { channelId: Snowflake; name: string; avatarUrl?: string }, options: AuditOptions = {}): Promise<Webhook> {
+    return this.rest.post<Webhook>(
+      `/guilds/${snowflake(guildId)}/webhooks`,
+      {
+        channel_id: body.channelId,
+        name: body.name,
+        ...(body.avatarUrl === undefined ? {} : { avatar_url: body.avatarUrl }),
+      },
+      audited(options),
+    );
   }
 
-  async deleteWebhook(webhookId: Snowflake): Promise<void> {
-    await this.rest.delete(`/webhooks/${snowflake(webhookId)}`);
+  async deleteWebhook(webhookId: Snowflake, options: AuditOptions = {}): Promise<void> {
+    await this.rest.delete(`/webhooks/${snowflake(webhookId)}`, audited(options));
   }
 
   executeWebhook(webhookId: Snowflake, token: string, body: WebhookMessage): Promise<Message> {
@@ -414,14 +488,18 @@ export class RcordApi {
   }
 
   createInvite(guildId: Snowflake, options: InviteOptions = {}): Promise<Invite> {
-    return this.rest.post<Invite>(`/guilds/${snowflake(guildId)}/invites`, {
-      max_uses: options.maxUses ?? null,
-      ttl_secs: options.ttlSecs ?? null,
-    });
+    return this.rest.post<Invite>(
+      `/guilds/${snowflake(guildId)}/invites`,
+      {
+        max_uses: options.maxUses ?? null,
+        ttl_secs: options.ttlSecs ?? null,
+      },
+      audited(options),
+    );
   }
 
-  async revokeInvite(guildId: Snowflake, code: string): Promise<void> {
-    await this.rest.delete(`/guilds/${snowflake(guildId)}/invites/${segment(code)}`);
+  async revokeInvite(guildId: Snowflake, code: string, options: AuditOptions = {}): Promise<void> {
+    await this.rest.delete(`/guilds/${snowflake(guildId)}/invites/${segment(code)}`, audited(options));
   }
 
   commands(applicationId: Snowflake, guildId?: Snowflake): Promise<ApplicationCommand[]> {

@@ -756,13 +756,30 @@ async fn channel_authority(
         .ok_or(AppError::NotFound)
 }
 
+async fn parent_authority(
+    state: &AppState,
+    channel: &Channel,
+    user_id: UserId,
+) -> AppResult<Permissions> {
+    let granted = match channel.parent_id {
+        Some(parent_id) => {
+            roles::channel_permissions(&state.db.pool, channel.guild_id, parent_id, user_id)
+                .await?
+                .unwrap_or_else(Permissions::empty)
+        }
+        None => guilds::member_permissions(&state.db.pool, channel.guild_id, user_id).await?,
+    };
+    Ok(granted)
+}
+
 async fn overwrite_authority(
     state: &AppState,
     channel: &Channel,
     user_id: UserId,
     owned: bool,
 ) -> AppResult<Permissions> {
-    let granted = channel_authority(state, channel, user_id).await?;
+    channel_authority(state, channel, user_id).await?;
+    let granted = parent_authority(state, channel, user_id).await?;
     if !owned {
         return Ok(granted);
     }
@@ -1021,7 +1038,8 @@ pub async fn sync_permissions(
     let parent_id = channel.parent_id.ok_or_else(|| {
         AppError::BadRequest("only a channel placed in a category can be synced".into())
     })?;
-    let granted = channel_authority(&state, &channel, user.id).await?;
+    channel_authority(&state, &channel, user.id).await?;
+    let granted = parent_authority(&state, &channel, user.id).await?;
     let replaced = roles::overwrites(&state.db.pool, channel.id)
         .await?
         .iter()

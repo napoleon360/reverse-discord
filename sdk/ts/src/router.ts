@@ -1,6 +1,6 @@
-import { SlashCommandBuilder, validateCommands } from "./builders.ts";
+import { ContextMenuCommandBuilder, SlashCommandBuilder, validateCommands } from "./builders.ts";
 import { BuilderError } from "./errors.ts";
-import type { Interaction } from "./interaction.ts";
+import type { AutoDeferOptions, Interaction } from "./interaction.ts";
 import type { CommandSpec, GatewayEventName, GatewayEvents, Snowflake } from "./types.ts";
 
 export interface RouterHost {
@@ -10,12 +10,20 @@ export interface RouterHost {
 export type Handler<Bot> = (interaction: Interaction, bot: Bot) => unknown;
 
 export interface SlashCommand<Bot> {
-  data: SlashCommandBuilder | CommandSpec;
+  data: SlashCommandBuilder | ContextMenuCommandBuilder | CommandSpec;
   run?: Handler<Bot>;
   subcommands?: Record<string, Handler<Bot>>;
   autocomplete?: Handler<Bot> | Record<string, Handler<Bot>>;
   guildId?: Snowflake;
   cooldownMs?: number;
+  autoDefer?: boolean | AutoDeferOptions;
+}
+
+export interface ContextMenuOptions {
+  guildId?: Snowflake;
+  cooldownMs?: number;
+  autoDefer?: boolean | AutoDeferOptions;
+  defaultMemberPermissions?: number | null;
 }
 
 export interface PrefixRoute<Bot> {
@@ -68,11 +76,21 @@ interface RegisteredRoute<Bot> {
   cog: string | null;
 }
 
-type Resolution<Bot> = { kind: "run"; handler: Handler<Bot> } | { kind: "cooldown"; waitMs: number };
+type Resolution<Bot> = { kind: "run"; handler: Handler<Bot>; autoDefer?: boolean | AutoDeferOptions | undefined } | { kind: "cooldown"; waitMs: number };
 
 export type ErrorHandler<Bot> = (error: unknown, interaction: Interaction, bot: Bot) => void | Promise<void>;
 
 const COOLDOWN_ENTRIES = 10_000;
+
+function specOf(data: SlashCommandBuilder | ContextMenuCommandBuilder | CommandSpec): CommandSpec {
+  return data instanceof SlashCommandBuilder || data instanceof ContextMenuCommandBuilder ? data.toJSON() : structuredClone(data);
+}
+
+function commandKey(type: number, name: string): string {
+  return `${type}:${name}`;
+}
+
+const TYPE_PREFIX: Readonly<Record<number, string>> = { 1: "/", 2: "user menu ", 3: "message menu " };
 
 function matches(customId: string, prefix: string): boolean {
   return customId === prefix || customId.startsWith(prefix);
@@ -106,7 +124,7 @@ export class InteractionRouter<Bot> {
   }
 
   get commandNames(): string[] {
-    return [...this.#commands.keys()];
+    return [...this.#commands.values()].map((entry) => entry.spec.name);
   }
 
   onError(handler: ErrorHandler<Bot>): this {
@@ -115,16 +133,49 @@ export class InteractionRouter<Bot> {
   }
 
   command(command: SlashCommand<Bot>, cog: string | null = null): this {
-    const spec = command.data instanceof SlashCommandBuilder ? command.data.toJSON() : structuredClone(command.data);
+    const spec = specOf(command.data);
     validateCommands([spec]);
-    if (this.#commands.has(spec.name)) {
-      throw new BuilderError(`the command /${spec.name} is already registered`);
+    const type = spec.type ?? 1;
+    const key = commandKey(type, spec.name);
+    if (this.#commands.has(key)) {
+      throw new BuilderError(`the ${TYPE_PREFIX[type] ?? ""}${spec.name} is already registered`);
     }
     if (command.run === undefined && command.subcommands === undefined) {
-      throw new BuilderError(`the command /${spec.name} needs run or subcommands`);
+      throw new BuilderError(`the ${TYPE_PREFIX[type] ?? ""}${spec.name} needs run or subcommands`);
     }
-    this.#commands.set(spec.name, { command, spec, cog });
+    if (type !== 1 && (command.subcommands !== undefined || command.autocomplete !== undefined)) {
+      throw new BuilderError(`the context menu ${spec.name} takes neither subcommands nor autocomplete`);
+    }
+    this.#commands.set(key, { command, spec, cog });
     return this;
+  }
+
+  #menu(type: "user" | "message", data: string | ContextMenuCommandBuilder, run: Handler<Bot>, options: ContextMenuOptions, cog: string | null): this {
+    const builder = typeof data === "string" ? new ContextMenuCommandBuilder(type, data) : data;
+    if (builder.type !== (type === "user" ? 2 : 3)) {
+      throw new BuilderError(`${builder.commandName} is not a ${type} context menu`);
+    }
+    if (options.defaultMemberPermissions !== undefined) {
+      builder.setDefaultMemberPermissions(options.defaultMemberPermissions);
+    }
+    return this.command(
+      {
+        data: builder,
+        run,
+        ...(options.guildId === undefined ? {} : { guildId: options.guildId }),
+        ...(options.cooldownMs === undefined ? {} : { cooldownMs: options.cooldownMs }),
+        ...(options.autoDefer === undefined ? {} : { autoDefer: options.autoDefer }),
+      },
+      cog,
+    );
+  }
+
+  userCommand(data: string | ContextMenuCommandBuilder, run: Handler<Bot>, options: ContextMenuOptions = {}, cog: string | null = null): this {
+    return this.#menu("user", data, run, options, cog);
+  }
+
+  messageCommand(data: string | ContextMenuCommandBuilder, run: Handler<Bot>, options: ContextMenuOptions = {}, cog: string | null = null): this {
+    return this.#menu("message", data, run, options, cog);
   }
 
   #addRoute(list: Array<RegisteredRoute<Bot>>, route: PrefixRoute<Bot>, cog: string | null, kind: string): void {
@@ -201,7 +252,7 @@ export class InteractionRouter<Bot> {
     if (span <= 0) {
       return 0;
     }
-    const key = `${entry.spec.name}:${interaction.user.id}`;
+    const key = `${entry.spec.type ?? 1}:${entry.spec.name}:${interaction.user.id}`;
     const now = Date.now();
     const until = this.#cooldowns.get(key) ?? 0;
     if (until > now) {
@@ -221,8 +272,18 @@ export class InteractionRouter<Bot> {
 
   #resolve(interaction: Interaction): Resolution<Bot> | null {
     switch (interaction.data.type) {
+      case "user_command":
+      case "message_command": {
+        const entry = this.#commands.get(commandKey(interaction.commandType ?? 0, interaction.data.name));
+        const handler = entry?.command.run;
+        if (entry === undefined || handler === undefined) {
+          return null;
+        }
+        const waitMs = this.#onCooldown(entry, interaction);
+        return waitMs > 0 ? { kind: "cooldown", waitMs } : { kind: "run", handler, autoDefer: entry.command.autoDefer };
+      }
       case "command": {
-        const entry = this.#commands.get(interaction.data.name);
+        const entry = this.#commands.get(commandKey(1, interaction.data.name));
         if (entry === undefined) {
           return null;
         }
@@ -232,10 +293,10 @@ export class InteractionRouter<Bot> {
           return null;
         }
         const waitMs = this.#onCooldown(entry, interaction);
-        return waitMs > 0 ? { kind: "cooldown", waitMs } : { kind: "run", handler };
+        return waitMs > 0 ? { kind: "cooldown", waitMs } : { kind: "run", handler, autoDefer: entry.command.autoDefer };
       }
       case "autocomplete": {
-        const entry = this.#commands.get(interaction.data.name);
+        const entry = this.#commands.get(commandKey(1, interaction.data.name));
         const complete = entry?.command.autocomplete;
         if (complete === undefined) {
           return null;
@@ -259,7 +320,10 @@ export class InteractionRouter<Bot> {
     switch (interaction.data.type) {
       case "command":
       case "autocomplete":
-        return this.#commands.has(interaction.data.name);
+        return this.#commands.has(commandKey(1, interaction.data.name));
+      case "user_command":
+      case "message_command":
+        return this.#commands.has(commandKey(interaction.commandType ?? 0, interaction.data.name));
       case "component":
         return longest(interaction.data.component_type === "button" ? this.#buttons : this.#selects, interaction.data.custom_id) !== undefined;
       case "modal_submit":
@@ -276,6 +340,9 @@ export class InteractionRouter<Bot> {
       const seconds = Math.ceil(resolved.waitMs / 1000);
       await interaction.replyEphemeral(this.messages.cooldown(seconds)).catch((error: unknown) => host.logger.warn(`cooldown notice failed: ${String(error)}`));
       return true;
+    }
+    if (resolved.autoDefer !== undefined && resolved.autoDefer !== false) {
+      interaction.autoDefer(resolved.autoDefer === true ? {} : resolved.autoDefer);
     }
     try {
       await resolved.handler(interaction, bot);

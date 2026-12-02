@@ -1866,3 +1866,84 @@ async fn one_bot_speaks_in_two_guilds_at_once_until_the_global_cap() {
     assert_eq!(server.state.voice.bot_seats(), 0);
     server.cleanup().await;
 }
+
+#[tokio::test]
+async fn a_bot_lifts_the_lock_it_put_on_everyone_like_discord() {
+    let server = spawn_server("overwrite-lock", None).await;
+    let alice = server.register("alice_lock_j50b").await;
+    let guild_id = server.create_guild(&alice, "Verrou J50b", &[]).await;
+    let annonces = server
+        .create_channel(&alice, guild_id, "annonces", "text")
+        .await;
+    let bot = server.create_bot(&alice, "Verrou").await;
+    server
+        .install(
+            &alice,
+            &bot,
+            guild_id,
+            VIEW_CHANNEL | SEND_MESSAGES | ADD_REACTIONS | MANAGE_ROLES,
+        )
+        .await;
+    let bot_role = server.bot_role(&alice, guild_id, &bot).await;
+    let (status, raised) = server
+        .patch(
+            &format!("/guilds/{guild_id}/roles/{bot_role}"),
+            &alice,
+            json!({ "position": 5 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{raised}");
+    let moderators = server
+        .role(
+            &alice,
+            guild_id,
+            json!({ "name": "Modérateurs", "permissions": EVERYONE, "position": 2 }),
+        )
+        .await;
+    let everyone = format!("/channels/{annonces}/permissions/{guild_id}");
+    let (status, locked) = server
+        .put(
+            &everyone,
+            &bot.account,
+            json!({ "type": 0, "allow": 0, "deny": SEND_MESSAGES | ADD_REACTIONS }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
+    let (status, held) = server
+        .get(&format!("/channels/{annonces}/permissions"), &bot.account)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{held}");
+    assert_eq!(
+        held["permissions"].as_u64().unwrap_or_default() & SEND_MESSAGES,
+        0,
+        "the lock also applies to the bot in this channel"
+    );
+    let (status, granted) = server
+        .put(
+            &format!("/channels/{annonces}/permissions/{moderators}"),
+            &bot.account,
+            json!({ "type": 0, "allow": SEND_MESSAGES, "deny": 0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{granted}");
+    let (status, eased) = server
+        .put(
+            &everyone,
+            &bot.account,
+            json!({ "type": 0, "allow": 0, "deny": SEND_MESSAGES }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{eased}");
+    let (status, lifted) = server.delete(&everyone, &bot.account).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{lifted}");
+    let (status, not_held) = server
+        .put(
+            &format!("/channels/{annonces}/permissions/{moderators}"),
+            &bot.account,
+            json!({ "type": 0, "allow": MUTE_MEMBERS, "deny": 0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{not_held}");
+    assert_eq!(not_held["code"], 40112);
+    server.cleanup().await;
+}

@@ -3,23 +3,28 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from typing import Any, cast
 
-from .builders import EmbedInput, Limits, RowInput, SlashCommandBuilder, message_body, validate_commands
-from .cache import BotCache
-from .constants import DEFAULT_INTENTS, Opcode, TimeoutDuration, gateway_url_of, require_secure_transport
-from .errors import BuilderError, GatewayFatalError, VoiceError
+from .builders import ContextMenuCommandBuilder, EmbedInput, Limits, RowInput, SlashCommandBuilder, message_body, validate_commands
+from .cache import BotCache, LruMap
+from .constants import DEFAULT_INTENTS, Opcode, gateway_url_of, require_secure_transport
+from .durations import DurationInput, timeout_seconds
+from .errors import BuilderError, GatewayFatalError, NotFoundError, VoiceError
+from .files import FileInput
 from .gateway import Connector, GatewayConnection
-from .interaction import Interaction
+from .interaction import Interaction, KeptAttachment, message_parts
 from .models import (
     ApplicationCommand,
+    AuditLogItem,
     BulkDeleteResult,
     Channel,
     ChannelKind,
-    ChannelOverwrite,
+    ChannelPermissionOverwrite,
     CommandSpec,
     CreateMessage,
+    DmChannel,
+    DmMessage,
     EditMessage,
     GuildBan,
     GuildMemberDetail,
@@ -27,6 +32,7 @@ from .models import (
     MemberUpdate,
     Message,
     OverwriteTarget,
+    PermissionOverwrite,
     PresenceUpdate,
     ReactionSummary,
     ReadyPayload,
@@ -37,12 +43,28 @@ from .models import (
     VoiceStateRefused,
 )
 from .rest import RateLimit, RateLimitEvent, RestClient, Transport
-from .router import Cog, EventListener, Handler, InteractionRouter, RouterMessages
+from .router import AutoDeferInput, Cog, EventListener, Handler, InteractionRouter, RouterMessages
 from .routes import RcordApi
 from .voice import VoiceConnection, VoiceDriver, VoiceSession
 
 Listener = Callable[[Any], object]
 VoiceConnector = Callable[[str], Awaitable[Any]]
+UserLike = str | Mapping[str, Any]
+OverwriteTargetInput = str | Mapping[str, Any]
+AUDIT_PAGE = 100
+
+
+def id_of(target: UserLike) -> str:
+    if isinstance(target, str):
+        return target
+    user: object = target.get("user")
+    if isinstance(user, Mapping):
+        return str(cast("Mapping[str, Any]", user)["id"])
+    return str(target["id"])
+
+
+def _typed_overwrite(overwrite: PermissionOverwrite) -> ChannelPermissionOverwrite:
+    return {"id": overwrite["id"], "type": "role" if overwrite["type"] == 0 else "member", "allow": overwrite["allow"], "deny": overwrite["deny"]}
 
 
 class RcordBot:
@@ -64,6 +86,7 @@ class RcordBot:
         sync_commands: bool = False,
         router_messages: RouterMessages | None = None,
         allow_insecure: bool = False,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         if not token.strip():
             raise ValueError("a bot token is required")
@@ -92,6 +115,8 @@ class RcordBot:
         self._cog_listeners: dict[str, list[tuple[str, Listener]]] = {}
         self._presence: PresenceUpdate | None = None
         self._sync_on_ready = sync_commands
+        self._clock = clock
+        self._dms: LruMap[str, str] = LruMap(1_000)
         self._synced = False
         self._ready_once = False
         self._ready = asyncio.Event()
@@ -167,9 +192,41 @@ class RcordBot:
     async def wait_until_ready(self, timeout: float = 30.0) -> None:
         await asyncio.wait_for(self._ready.wait(), timeout)
 
-    def slash(self, data: SlashCommandBuilder | CommandSpec, *, guild_id: str | None = None, cooldown: float = 0.0) -> Callable[[Handler], Handler]:
+    def slash(
+        self, data: SlashCommandBuilder | CommandSpec, *, guild_id: str | None = None, cooldown: float = 0.0, auto_defer: AutoDeferInput = None
+    ) -> Callable[[Handler], Handler]:
         def register(handler: Handler) -> Handler:
-            self.commands.command(data, handler, guild_id=guild_id, cooldown=cooldown)
+            self.commands.command(data, handler, guild_id=guild_id, cooldown=cooldown, auto_defer=auto_defer)
+            return handler
+
+        return register
+
+    def user_command(
+        self,
+        data: str | ContextMenuCommandBuilder,
+        *,
+        guild_id: str | None = None,
+        cooldown: float = 0.0,
+        auto_defer: AutoDeferInput = None,
+        default_member_permissions: int | None = None,
+    ) -> Callable[[Handler], Handler]:
+        def register(handler: Handler) -> Handler:
+            self.commands.user_command(data, handler, guild_id=guild_id, cooldown=cooldown, auto_defer=auto_defer, default_member_permissions=default_member_permissions)
+            return handler
+
+        return register
+
+    def message_command(
+        self,
+        data: str | ContextMenuCommandBuilder,
+        *,
+        guild_id: str | None = None,
+        cooldown: float = 0.0,
+        auto_defer: AutoDeferInput = None,
+        default_member_permissions: int | None = None,
+    ) -> Callable[[Handler], Handler]:
+        def register(handler: Handler) -> Handler:
+            self.commands.message_command(data, handler, guild_id=guild_id, cooldown=cooldown, auto_defer=auto_defer, default_member_permissions=default_member_permissions)
             return handler
 
         return register
@@ -248,15 +305,15 @@ class RcordBot:
             raise RuntimeError("the application id is known after READY: call this from on_ready")
         return self.application_id
 
-    async def register_commands(self, commands: Sequence[CommandSpec | SlashCommandBuilder], guild_id: str | None = None) -> list[ApplicationCommand]:
-        specs = validate_commands([command.to_dict() if isinstance(command, SlashCommandBuilder) else command for command in commands])
+    async def register_commands(self, commands: Sequence[CommandSpec | SlashCommandBuilder | ContextMenuCommandBuilder], guild_id: str | None = None) -> list[ApplicationCommand]:
+        specs = validate_commands([command.to_dict() if isinstance(command, (SlashCommandBuilder, ContextMenuCommandBuilder)) else command for command in commands])
         return await self.api.set_commands(self._require_application(), specs, guild_id)
 
     async def sync_commands(self) -> list[ApplicationCommand]:
         application_id = self._require_application()
         scoped = self.commands.specs()
-        if sum(len(specs) for specs in scoped.values()) > Limits.COMMANDS_PER_APPLICATION:
-            raise BuilderError(f"an application registers at most {Limits.COMMANDS_PER_APPLICATION} commands")
+        if sum(1 for specs in scoped.values() for spec in specs if spec.get("type", 1) == 1) > Limits.COMMANDS_PER_APPLICATION:
+            raise BuilderError(f"an application registers at most {Limits.COMMANDS_PER_APPLICATION} slash commands")
         registered = await self.api.set_commands(application_id, validate_commands(scoped.get(None, [])))
         for guild_id, specs in scoped.items():
             if guild_id is not None:
@@ -273,8 +330,10 @@ class RcordBot:
         components: Iterable[RowInput] | None = None,
         reply_to: str | None = None,
         silent: bool = False,
+        files: Sequence[FileInput] | None = None,
     ) -> Message:
         body = message_body(content, embeds, components)
+        prepared, refs = await message_parts(files, None)
         payload: CreateMessage = {"content": body["content"]}
         if body["embeds"]:
             payload["embeds"] = body["embeds"]
@@ -284,7 +343,9 @@ class RcordBot:
             payload["reply_to"] = reply_to
         if silent:
             payload["silent"] = True
-        return await self.api.send_message(channel_id, payload)
+        if refs is not None:
+            payload["attachments"] = refs
+        return await self.api.send_message(channel_id, payload, prepared)
 
     async def edit_message(
         self,
@@ -294,8 +355,11 @@ class RcordBot:
         *,
         embeds: Iterable[EmbedInput] | None = None,
         components: Iterable[RowInput] | None = None,
+        files: Sequence[FileInput] | None = None,
+        attachments: Sequence[KeptAttachment] | None = None,
     ) -> Message:
         body = message_body(content or "", embeds, components)
+        prepared, refs = await message_parts(files, attachments, edit=True)
         payload: EditMessage = {}
         if content is not None:
             payload["content"] = content
@@ -303,49 +367,201 @@ class RcordBot:
             payload["embeds"] = body["embeds"]
         if components is not None:
             payload["components"] = body["components"]
-        return await self.api.edit_message(channel_id, message_id, payload)
+        if refs is not None:
+            payload["attachments"] = refs
+        return await self.api.edit_message(channel_id, message_id, payload, prepared)
+
+    async def open_dm(self, user: UserLike) -> DmChannel:
+        user_id = id_of(user)
+        channel = await self.api.open_dm(user_id)
+        self._dms.set(user_id, channel["id"])
+        return channel
+
+    async def send_dm(self, user: UserLike, content: str) -> DmMessage:
+        if not content.strip():
+            raise BuilderError("a direct message needs some text")
+        user_id = id_of(user)
+        dm_id = self._dms.get(user_id)
+        if dm_id is None:
+            dm_id = (await self.open_dm(user_id))["id"]
+        try:
+            return await self.api.send_dm_message(dm_id, content)
+        except NotFoundError:
+            self._dms.delete(user_id)
+            raise
+
+    async def _overwrite_target(self, channel_id: str, target: OverwriteTargetInput, wanted: OverwriteTarget | None) -> tuple[str, OverwriteTarget]:
+        if not isinstance(target, str):
+            kind: object = target.get("type")
+            if kind in (0, 1, "role", "member") and "username" not in target:
+                return str(target["id"]), "role" if kind in (0, "role") else "member"
+            if isinstance(target.get("user"), Mapping):
+                return id_of(target), "member"
+            if "permissions" in target and "position" in target:
+                return str(target["id"]), "role"
+            return str(target["id"]), wanted or "member"
+        if wanted is not None:
+            return target, wanted
+        channel = await self.cache.channel(channel_id)
+        if target == channel["guild_id"]:
+            return target, "role"
+        roles = await self.cache.guild_roles(channel["guild_id"])
+        return target, "role" if any(role["id"] == target for role in roles) else "member"
+
+    async def set_permissions(
+        self,
+        channel_id: str,
+        target: OverwriteTargetInput,
+        *,
+        allow: int = 0,
+        deny: int = 0,
+        type: OverwriteTarget | None = None,
+        reason: str | None = None,
+    ) -> ChannelPermissionOverwrite:
+        target_id, kind = await self._overwrite_target(channel_id, target, type)
+        written = await self.api.set_permissions(channel_id, target_id, 0 if kind == "role" else 1, allow=allow, deny=deny, reason=reason)
+        return _typed_overwrite(written)
+
+    async def remove_permissions(self, channel_id: str, target: OverwriteTargetInput, *, type: OverwriteTarget | None = None, reason: str | None = None) -> None:
+        target_id, _ = await self._overwrite_target(channel_id, target, type)
+        await self.api.delete_permissions(channel_id, target_id, reason=reason)
+
+    async def permission_overwrites(self, channel_id: str) -> list[ChannelPermissionOverwrite]:
+        channel = await self.api.channel(channel_id)
+        return [_typed_overwrite(entry) for entry in channel.get("permission_overwrites", [])]
+
+    async def audit_logs(
+        self,
+        guild_id: str,
+        *,
+        user: UserLike | None = None,
+        action: str | None = None,
+        target: UserLike | None = None,
+        limit: int | None = 100,
+        before: str | None = None,
+        after: str | None = None,
+        page_size: int = AUDIT_PAGE,
+    ) -> AsyncIterator[AuditLogItem]:
+        if not 1 <= page_size <= AUDIT_PAGE:
+            raise BuilderError(f"an audit log page holds 1 to {AUDIT_PAGE} entries")
+        remaining = -1 if limit is None else limit
+        if remaining == 0:
+            return
+        ascending = after is not None
+        while remaining != 0:
+            asked = page_size if remaining < 0 else min(page_size, remaining)
+            page = await self.api.audit_logs(
+                guild_id,
+                user_id=None if user is None else id_of(user),
+                action_type=action,
+                target_id=None if target is None else id_of(target),
+                before=before,
+                after=after,
+                limit=asked,
+            )
+            users = {entry["id"]: entry for entry in page["users"]}
+            for entry in page["entries"]:
+                actor = entry["actor_id"]
+                item: AuditLogItem = {**entry, "actor": None if actor is None else users.get(actor)}
+                yield item
+                remaining -= 1
+                if remaining == 0:
+                    return
+            if len(page["entries"]) < asked or not page["entries"]:
+                return
+            last = page["entries"][-1]["id"]
+            if ascending:
+                after = last
+            else:
+                before = last
 
     async def create_thread(self, channel_id: str, message_id: str, name: str) -> Thread:
         return await self.api.create_thread(channel_id, message_id, name)
 
-    async def bulk_delete(self, channel_id: str, message_ids: Iterable[str]) -> BulkDeleteResult:
-        return await self.api.bulk_delete(channel_id, message_ids)
+    async def bulk_delete(self, channel_id: str, messages: Iterable[str | Message], *, reason: str | None = None) -> BulkDeleteResult:
+        ids = list(dict.fromkeys(entry if isinstance(entry, str) else entry["id"] for entry in messages))
+        if not 2 <= len(ids) <= 100:
+            raise BuilderError(f"a bulk delete takes 2 to 100 distinct messages, got {len(ids)}")
+        return await self.api.bulk_delete(channel_id, ids, reason=reason)
 
     async def member(self, guild_id: str, user_id: str) -> GuildMemberDetail:
         return await self.cache.member(guild_id, user_id)
 
-    async def add_role(self, guild_id: str, user_id: str, role_id: str) -> None:
-        await self.api.add_role(guild_id, user_id, role_id)
+    async def add_role(self, guild_id: str, member: UserLike, role_id: str, *, reason: str | None = None) -> None:
+        await self.api.add_role(guild_id, id_of(member), role_id, reason=reason)
 
-    async def remove_role(self, guild_id: str, user_id: str, role_id: str) -> None:
-        await self.api.remove_role(guild_id, user_id, role_id)
+    async def remove_role(self, guild_id: str, member: UserLike, role_id: str, *, reason: str | None = None) -> None:
+        await self.api.remove_role(guild_id, id_of(member), role_id, reason=reason)
 
-    async def kick(self, guild_id: str, user_id: str, reason: str | None = None) -> None:
-        await self.api.kick(guild_id, user_id, reason)
+    async def kick(self, guild_id: str, member: UserLike, reason: str | None = None) -> None:
+        await self.api.kick(guild_id, id_of(member), reason)
 
-    async def ban(self, guild_id: str, user_id: str, *, reason: str | None = None, delete_message_seconds: int | None = None) -> GuildBan:
-        return await self.api.ban(guild_id, user_id, reason=reason, delete_message_seconds=delete_message_seconds)
+    async def ban(self, guild_id: str, member: UserLike, *, reason: str | None = None, delete_message_seconds: int | None = None) -> GuildBan:
+        return await self.api.ban(guild_id, id_of(member), reason=reason, delete_message_seconds=delete_message_seconds)
 
-    async def unban(self, guild_id: str, user_id: str) -> None:
-        await self.api.unban(guild_id, user_id)
+    async def unban(self, guild_id: str, member: UserLike, *, reason: str | None = None) -> None:
+        await self.api.unban(guild_id, id_of(member), reason=reason)
 
-    async def timeout(self, guild_id: str, user_id: str, duration_secs: TimeoutDuration | None, reason: str | None = None) -> MemberUpdate:
-        return await self.api.timeout(guild_id, user_id, duration_secs, reason)
+    async def timeout(self, guild_id: str, member: UserLike, duration: DurationInput | None, reason: str | None = None) -> MemberUpdate:
+        if duration is None:
+            return await self.untimeout(guild_id, member, reason)
+        return await self.api.timeout(guild_id, id_of(member), timeout_seconds(duration), reason)
 
-    async def create_channel(self, guild_id: str, name: str, kind: ChannelKind = "text", parent_id: str | None = None) -> Channel:
-        return await self.api.create_channel(guild_id, name, kind, parent_id=parent_id)
+    async def untimeout(self, guild_id: str, member: UserLike, reason: str | None = None) -> MemberUpdate:
+        return await self.api.timeout(guild_id, id_of(member), None, reason)
 
-    async def delete_channel(self, channel_id: str) -> None:
-        await self.api.delete_channel(channel_id)
+    async def create_channel(self, guild_id: str, name: str, kind: ChannelKind = "text", parent_id: str | None = None, *, reason: str | None = None) -> Channel:
+        return await self.api.create_channel(guild_id, name, kind, parent_id=parent_id, reason=reason)
 
-    async def set_permission(self, channel_id: str, target_id: str, target_kind: OverwriteTarget, allow: int, deny: int = 0) -> ChannelOverwrite:
-        return await self.api.set_overwrite(channel_id, target_id, target_kind, allow=allow, deny=deny)
+    async def create_voice_channel(
+        self, guild_id: str, name: str, *, parent_id: str | None = None, user_limit: int | None = None, position: int | None = None, reason: str | None = None
+    ) -> Channel:
+        created = await self.api.create_channel(guild_id, name, "voice", parent_id=parent_id, reason=reason)
+        if user_limit is None and position is None:
+            return created
+        return await self.api.edit_channel(created["id"], user_limit=user_limit, position=position, reason=reason)
+
+    async def create_category(self, guild_id: str, name: str, *, position: int | None = None, reason: str | None = None) -> Channel:
+        created = await self.api.create_channel(guild_id, name, "category", reason=reason)
+        return created if position is None else await self.api.edit_channel(created["id"], position=position, reason=reason)
+
+    async def edit_channel(
+        self,
+        channel_id: str,
+        *,
+        name: str | None = None,
+        position: int | None = None,
+        topic: str | None = None,
+        slowmode_secs: int | None = None,
+        user_limit: int | None = None,
+        parent_id: str | None = None,
+        detach: bool = False,
+        reason: str | None = None,
+    ) -> Channel:
+        return await self.api.edit_channel(
+            channel_id,
+            name=name,
+            position=position,
+            topic=topic,
+            slowmode_secs=slowmode_secs,
+            user_limit=user_limit,
+            parent_id=parent_id,
+            detach=detach,
+            reason=reason,
+        )
+
+    async def delete_channel(self, channel_id: str, *, reason: str | None = None) -> None:
+        await self.api.delete_channel(channel_id, reason=reason)
 
     async def react(self, channel_id: str, message_id: str, emoji: str) -> list[ReactionSummary]:
         return await self.api.react(channel_id, message_id, emoji)
 
     def voice_connection(self, guild_id: str) -> VoiceConnection | None:
         return self._voice.get(guild_id)
+
+    @property
+    def voice_connections(self) -> list[VoiceConnection]:
+        return list(self._voice.values())
 
     def _voice_driver(self) -> VoiceDriver:
         async def send_state(guild_id: str, channel_id: str | None, self_mute: bool, self_deaf: bool) -> bool:
@@ -379,8 +595,6 @@ class RcordBot:
         existing = self._voice.get(guild_id)
         if existing is not None and existing.status not in ("destroyed", "disconnected"):
             return await existing.move(channel_id)
-        for other in list(self._voice.values()):
-            other.destroy()
         connection = VoiceConnection(
             guild_id,
             channel_id,
@@ -437,10 +651,16 @@ class RcordBot:
         elif event == "VOICE_STATE_REFUSED":
             refusal = cast("VoiceStateRefused", data)
             guild_id = refusal.get("guild_id")
+            channel_id = refusal.get("channel_id")
             target = self._voice.get(guild_id) if guild_id else None
+            if target is None and channel_id:
+                target = next((entry for entry in self._voice.values() if entry.channel_id == channel_id), None)
             if target is None:
-                target = next((entry for entry in self._voice.values() if entry.status in ("connecting", "reconnecting")), None)
-            if target is not None:
+                waiting = [entry for entry in self._voice.values() if entry.status in ("connecting", "reconnecting")]
+                target = waiting[0] if len(waiting) == 1 else None
+            if target is None:
+                self.log.warning("voice refusal %s could not be matched to one voice connection: %s", refusal["code"], refusal["message"])
+            else:
                 target.refuse(refusal)
         elif event == "VOICE_STATE_UPDATE":
             state = cast("VoiceState", data)
@@ -471,10 +691,25 @@ class RcordBot:
                 self._spawn(connection.gateway_restored(), "voice reconnection")
         else:
             self.cache.apply(event, data)
+        if event == "GUILD_DELETE" and isinstance(data, Mapping):
+            left = self._voice.get(str(cast("Mapping[str, Any]", data).get("id", "")))
+            if left is not None:
+                left.guild_left()
+        elif event == "GUILD_MEMBER_REMOVE" and isinstance(data, Mapping) and self.user is not None:
+            removal = cast("Mapping[str, Any]", data)
+            if removal.get("user_id") == self.user["id"]:
+                removed_from = self._voice.get(str(removal.get("guild_id", "")))
+                if removed_from is not None:
+                    removed_from.guild_left()
         if event in ("VOICE_SERVER_UPDATE", "VOICE_STATE_REFUSED", "VOICE_STATE_UPDATE"):
             self._voice_event(event, data)
         if event == "INTERACTION_CREATE":
-            interaction = Interaction(cast("InteractionPayload", data), self.rest)
+            interaction = Interaction(
+                cast("InteractionPayload", data),
+                self.rest,
+                clock=self._clock,
+                on_auto_defer_error=lambda error: self.log.warning("automatic defer failed: %s", error),
+            )
             if self.commands.handles(interaction):
                 self._spawn(self.commands.dispatch(interaction, self.log), "interaction routing")
                 return

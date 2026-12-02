@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -16,7 +16,7 @@ from .websocket import WebSocket
 
 Connector = Callable[[str], Awaitable[Any]]
 VoiceStatus = Literal["connecting", "ready", "reconnecting", "disconnected", "destroyed"]
-DisconnectReason = Literal["left", "removed", "refused", "gave_up", "stopped"]
+DisconnectReason = Literal["left", "removed", "refused", "gave_up", "stopped", "guild_left"]
 RECONNECT_WINDOW = 60.0
 
 
@@ -124,7 +124,7 @@ class VoiceSession:
         await self._socket.close()
 
 
-async def _frames(packets: Iterable[bytes] | AsyncIterable[bytes]) -> AsyncIterator[bytes]:
+async def _frames(packets: Iterable[bytes] | AsyncIterable[bytes]) -> AsyncGenerator[bytes, None]:
     if isinstance(packets, AsyncIterable):
         async for packet in packets:
             yield packet
@@ -148,6 +148,7 @@ class PlaybackResult:
     sent: int
     dropped: int
     aborted: bool
+    interruptions: int = 0
 
 
 @dataclass(frozen=True)
@@ -433,37 +434,87 @@ class VoiceConnection:
         if self._playback is not None:
             self._playback.set()
 
-    async def play(self, source: Iterable[bytes] | AsyncIterable[bytes], *, strict: bool = True) -> PlaybackResult:
-        self.stop()
-        stop = asyncio.Event()
-        self._playback = stop
-        frames = sent = dropped = 0
-        aborted = False
-        started = time.monotonic()
+    @staticmethod
+    async def _first(step: asyncio.Future[Any] | None, events: list[asyncio.Event], timeout: float | None = None) -> bool:
+        waiters = [asyncio.ensure_future(event.wait()) for event in events]
+        pending: set[asyncio.Future[Any]] = set(waiters)
+        if step is not None:
+            pending.add(step)
         try:
-            async for packet in _frames(source):
-                if stop.is_set() or self._closed():
+            await asyncio.wait(pending, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for waiter in waiters:
+                waiter.cancel()
+        return any(event.is_set() for event in events)
+
+    async def _resumed(self, events: list[asyncio.Event]) -> bool:
+        if self.ready:
+            return True
+        if self._closed():
+            return False
+        await self._first(None, [self._ready_event, self._finished_event, *events])
+        return self.ready and not any(event.is_set() for event in events)
+
+    async def play(
+        self,
+        source: Iterable[bytes] | AsyncIterable[bytes],
+        *,
+        strict: bool = True,
+        while_reconnecting: Literal["pause", "drop"] = "pause",
+        stop: asyncio.Event | None = None,
+    ) -> PlaybackResult:
+        self.stop()
+        halt = asyncio.Event()
+        self._playback = halt
+        events = [halt] if stop is None else [halt, stop]
+        frames = sent = dropped = interruptions = 0
+        aborted = False
+        iterator = _frames(source)
+        step: asyncio.Future[bytes] | None = None
+        started = time.monotonic()
+        scheduled = 0
+        try:
+            while True:
+                if self._closed():
                     aborted = True
                     break
+                step = asyncio.ensure_future(anext(iterator))
+                if await self._first(step, events):
+                    aborted = True
+                    break
+                try:
+                    packet = step.result()
+                except StopAsyncIteration:
+                    break
+                finally:
+                    step = None
                 if strict:
                     assert_bot_packet(packet, frames)
+                if while_reconnecting == "pause" and not self.ready:
+                    if not await self._resumed(events):
+                        aborted = True
+                        break
+                    interruptions += 1
+                    started = time.monotonic()
+                    scheduled = 0
                 if await self.send(packet):
                     sent += 1
                 else:
                     dropped += 1
                 frames += 1
-                due = started + frames * VoiceLimits.FRAME_MS / 1000 - time.monotonic()
-                if due > 0:
-                    try:
-                        await asyncio.wait_for(stop.wait(), due)
-                        aborted = True
-                        break
-                    except TimeoutError:
-                        pass
+                scheduled += 1
+                due = started + scheduled * VoiceLimits.FRAME_MS / 1000 - time.monotonic()
+                if due > 0 and await self._first(None, events, due):
+                    aborted = True
+                    break
         finally:
-            if self._playback is stop:
+            if self._playback is halt:
                 self._playback = None
-        return PlaybackResult(frames, sent, dropped, aborted)
+            if step is not None and not step.done():
+                step.cancel()
+                await asyncio.gather(step, return_exceptions=True)
+            await iterator.aclose()
+        return PlaybackResult(frames, sent, dropped, aborted, interruptions)
 
     async def disconnect(self) -> bool:
         if self.status == "destroyed":
@@ -475,3 +526,7 @@ class VoiceConnection:
     def destroy(self) -> None:
         if self.status != "destroyed":
             self._finish("stopped", None, "the voice connection was destroyed")
+
+    def guild_left(self) -> None:
+        if not self._closed():
+            self._finish("guild_left", None, "the bot left the server or was removed from it")

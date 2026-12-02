@@ -84,7 +84,7 @@ class WebSocket:
         self.closed: WebSocketClosed | None = None
 
     @classmethod
-    async def connect(cls, url: str, *, timeout: float = 10.0, max_size: int = DEFAULT_MAX_SIZE, user_agent: str = "rcord-bot-python/0.2") -> "WebSocket":
+    async def connect(cls, url: str, *, timeout: float = 10.0, max_size: int = DEFAULT_MAX_SIZE, user_agent: str = "rcord-bot-python/0.3") -> "WebSocket":
         parts = urlsplit(url)
         if parts.scheme not in ("ws", "wss") or not parts.hostname:
             raise ValueError(f"a gateway address starts with ws:// or wss://, got {url}")

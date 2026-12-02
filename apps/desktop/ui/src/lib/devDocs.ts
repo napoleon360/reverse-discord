@@ -404,14 +404,298 @@ export function snippet(topic: SnippetTopic, language: DocLanguage, origin: stri
   }
 }
 
+export type SdkExample = { id: string; title: string; hint: string; functions: readonly string[]; ts: string; python: string };
+
+export const SDK_EXAMPLES: readonly SdkExample[] = [
+  {
+    id: "context-menu",
+    title: "Menus contextuels : clic droit sur un membre ou un message",
+    hint: "userCommand et messageCommand (décorateurs @bot.user_command et @bot.message_command en Python) enregistrent un menu du sous-menu Applications ; targetUser, targetMember et targetMessage donnent la cible résolue. Réponse exigée en 3 secondes. syncCommands envoie les menus avec les commandes slash.",
+    functions: ["ContextMenuCommandBuilder", "userCommand", "messageCommand", "targetUser", "targetMember", "targetMessage"],
+    ts: `bot.commands.userCommand("Profil rapide", async (interaction) => {
+  const member = interaction.targetMember;
+  await interaction.replyEphemeral(\`\${interaction.targetUser?.username} a \${member?.role_ids.length ?? 0} rôle(s).\`);
+});
+bot.commands.messageCommand(ContextMenuCommandBuilder.message("Signaler").setDefaultMemberPermissions(Permissions.MANAGE_MESSAGES), (interaction) =>
+  interaction.showModal(
+    new ModalBuilder(\`signaler:\${interaction.targetMessage?.id}\`, "Signaler un message").addInput(TextInputBuilder.paragraph("motif", "Motif").setMaxLength(200)),
+  ),
+);`,
+    python: `@bot.user_command("Profil rapide")
+async def profil(interaction: Interaction) -> None:
+    member = interaction.target_member
+    name = interaction.target_user["username"] if interaction.target_user else "?"
+    await interaction.reply_ephemeral(f"{name} a {len(member['role_ids']) if member else 0} rôle(s).")
+
+
+@bot.message_command(ContextMenuCommandBuilder.message("Signaler", default_member_permissions=Permissions.MANAGE_MESSAGES))
+async def signaler(interaction: Interaction) -> None:
+    message = interaction.target_message
+    await interaction.show_modal(ModalBuilder(f"signaler:{message['id'] if message else ''}", "Signaler un message", TextInputBuilder("motif", "Motif", paragraph=True, max_length=200)))`,
+  },
+  {
+    id: "defer",
+    title: "Réponse différée automatique",
+    hint: "autoDefer (auto_defer en Python) diffère la réponse une seconde avant l'échéance (3 s pour un menu, 5 s pour une commande slash) si le gestionnaire n'a pas encore répondu ; reply complète alors le message « réfléchit… ».",
+    functions: ["autoDefer", "defer"],
+    ts: `bot.commands.command({
+  data: new SlashCommandBuilder().setName("rapport").setDescription("Prépare le rapport du serveur"),
+  autoDefer: true,
+  run: async (interaction) => {
+    await sleep(4_500);
+    await interaction.reply("Rapport prêt : 12 nouveaux membres cette semaine.");
+  },
+});`,
+    python: `@bot.slash(SlashCommandBuilder("rapport", "Prépare le rapport du serveur"), auto_defer=True)
+async def rapport(interaction: Interaction) -> None:
+    await asyncio.sleep(4.5)
+    await interaction.reply("Rapport prêt : 12 nouveaux membres cette semaine.")`,
+  },
+  {
+    id: "expired",
+    title: "Jeton d'interaction expiré",
+    hint: "Les suivis et les modifications passent par le jeton de l'interaction, valable 15 minutes ; au-delà, InteractionExpiredError est levée avant tout envoi (et un 404 du serveur devient la même erreur).",
+    functions: ["InteractionExpiredError", "followUp"],
+    ts: `try {
+  await interaction.followUp("Le rapport est prêt.");
+} catch (error) {
+  if (!(error instanceof InteractionExpiredError)) throw error;
+  await bot.sendMessage(interaction.channelId, "Le rapport est prêt.");
+}`,
+    python: `try:
+    await interaction.follow_up("Le rapport est prêt.")
+except InteractionExpiredError:
+    await bot.send_message(interaction.channel_id, "Le rapport est prêt.")`,
+  },
+  {
+    id: "files",
+    title: "Fichiers et images dans un embed",
+    hint: "files accepte un chemin, des octets ou un flux, avec nom, texte alternatif et spoiler (10 fichiers au plus) ; chart.url vaut attachment://courbe.png et place l'image dans l'embed.",
+    functions: ["AttachmentBuilder", "sendMessage files", "attachment://"],
+    ts: `const chart = new AttachmentBuilder("courbe.png", { description: "Courbe des inscriptions" });
+await bot.sendMessage(channelId, {
+  embeds: [new EmbedBuilder().setTitle("Inscriptions de la semaine").setImage(chart.url)],
+  files: [chart, { source: new TextEncoder().encode("42 inscrits"), name: "total.txt", spoiler: true }],
+});`,
+    python: `chart = AttachmentBuilder("courbe.png", description="Courbe des inscriptions")
+await bot.send_message(
+    channel_id,
+    embeds=[EmbedBuilder("Inscriptions de la semaine").set_image(chart.url)],
+    files=[chart, AttachmentBuilder(b"42 inscrits", name="total.txt", spoiler=True)],
+)`,
+  },
+  {
+    id: "reply-files",
+    title: "Fichiers dans une réponse d'interaction",
+    hint: "reply, followUp et editReply prennent aussi files ; une réponse éphémère ne peut pas porter de fichier : le SDK lève EphemeralFilesError avant l'envoi (le serveur refuserait en 40111).",
+    functions: ["reply files", "followUp files", "EphemeralFilesError"],
+    ts: `await interaction.reply({
+  content: "Voici l'export des membres.",
+  files: [{ source: new TextEncoder().encode("pseudo;rôle\\nalice;membre"), name: "membres.csv", description: "Export CSV" }],
+});
+try {
+  await interaction.followUp({ content: "Copie privée.", files: [{ source: new TextEncoder().encode("privé"), name: "copie.txt" }] }, { ephemeral: true });
+} catch (error) {
+  if (!(error instanceof EphemeralFilesError)) throw error;
+  await interaction.followUp("Une réponse éphémère ne peut pas porter de fichier.", { ephemeral: true });
+}`,
+    python: `await interaction.reply("Voici l'export des membres.", files=[AttachmentBuilder("pseudo;rôle\\nalice;membre".encode(), name="membres.csv", description="Export CSV")])
+try:
+    await interaction.follow_up("Copie privée.", files=[AttachmentBuilder(b"prive", name="copie.txt")], ephemeral=True)
+except EphemeralFilesError:
+    await interaction.follow_up("Une réponse éphémère ne peut pas porter de fichier.", ephemeral=True)`,
+  },
+  {
+    id: "dm",
+    title: "Messages privés",
+    hint: "sendDm ouvre la conversation au besoin (openDm) puis envoie du texte seul ; trois refus distincts : aucun serveur commun, blocage, messages privés réservés aux amis. 5 ouvertures par minute et par robot.",
+    functions: ["openDm", "sendDm", "DmNoSharedGuildError", "DmBlockedError", "DmClosedError"],
+    ts: `try {
+  await bot.sendDm(memberId, "Bienvenue sur le serveur !");
+} catch (error) {
+  if (error instanceof DmClosedError) console.log("ses messages privés sont réservés à ses amis");
+  else if (error instanceof DmBlockedError) console.log("le robot est bloqué");
+  else if (error instanceof DmNoSharedGuildError) console.log("aucun serveur en commun");
+  else throw error;
+}`,
+    python: `try:
+    await bot.send_dm(member_id, "Bienvenue sur le serveur !")
+except DmClosedError:
+    print("ses messages privés sont réservés à ses amis")
+except DmBlockedError:
+    print("le robot est bloqué")
+except DmNoSharedGuildError:
+    print("aucun serveur en commun")`,
+  },
+  {
+    id: "permissions",
+    title: "Permissions d'un salon",
+    hint: "setPermissions crée ou remplace la surcharge d'un rôle ou d'un membre (le type est déduit), removePermissions la retire, permissionOverwrites les relit ; il faut « Gérer les permissions » dans le salon. L'identifiant du serveur désigne @everyone ; le robot ne peut accorder ou refuser qu'une permission qu'il détient au niveau du serveur ou de la catégorie (40112), même après avoir verrouillé le salon.",
+    functions: ["setPermissions", "removePermissions", "permissionOverwrites", "permissionNames"],
+    ts: `await bot.setPermissions(channelId, moderatorRoleId, { allow: Permissions.SEND_MESSAGES });
+await bot.setPermissions(channelId, guildId, { deny: Permissions.SEND_MESSAGES, reason: "Verrouillage pendant l'annonce" });
+const locked = await bot.permissionOverwrites(channelId);
+console.log(locked.map((overwrite) => \`\${overwrite.type} \${overwrite.id} : \${permissionNames(overwrite.deny).join(", ") || "rien de refusé"}\`));
+await bot.removePermissions(channelId, guildId, { reason: "Fin de l'annonce" });`,
+    python: `await bot.set_permissions(channel_id, moderator_role_id, allow=Permissions.SEND_MESSAGES)
+await bot.set_permissions(channel_id, guild_id, deny=Permissions.SEND_MESSAGES, reason="Verrouillage pendant l'annonce")
+locked = await bot.permission_overwrites(channel_id)
+print([f"{entry['type']} {entry['id']} : {', '.join(permission_names(entry['deny'])) or 'rien de refusé'}" for entry in locked])
+await bot.remove_permissions(channel_id, guild_id, reason="Fin de l'annonce")`,
+  },
+  {
+    id: "timeout",
+    title: "Exclusions temporaires",
+    hint: "La durée s'écrit 10s, 5m, 2h, 7d (ou un mélange comme 1h30m, ou un nombre de secondes) ; le SDK refuse moins de 10 secondes et plus de 28 jours avant l'envoi. untimeout lève l'exclusion.",
+    functions: ["timeout", "untimeout", "parseDuration", "timeoutSeconds"],
+    ts: `await bot.timeout(guildId, memberId, "10m", { reason: "Spam répété" });
+await bot.untimeout(guildId, memberId, { reason: "Excuses acceptées" });`,
+    python: `await bot.timeout(guild_id, member_id, "10m", reason="Spam répété")
+await bot.untimeout(guild_id, member_id, reason="Excuses acceptées")`,
+  },
+  {
+    id: "audit-log",
+    title: "Journal d'audit et raison des actions",
+    hint: "auditLogs parcourt le journal page par page (filtres user, action, target, before, after, limit) ; chaque action accepte reason, envoyée dans l'en-tête X-Audit-Log-Reason (512 caractères au plus).",
+    functions: ["auditLogs", "reason"],
+    ts: `for await (const entry of bot.auditLogs(guildId, { action: "member_timeout", limit: 10 })) {
+  console.log(\`\${entry.actor?.username ?? "?"} → \${entry.target_id} : \${entry.reason ?? "sans raison"}\`);
+}`,
+    python: `async for entry in bot.audit_logs(guild_id, action="member_timeout", limit=10):
+    actor = entry["actor"]["username"] if entry["actor"] else "?"
+    print(f"{actor} → {entry['target_id']} : {entry['reason'] or 'sans raison'}")`,
+  },
+  {
+    id: "voice-guilds",
+    title: "Voix sur plusieurs serveurs",
+    hint: "Une VoiceConnection par serveur : rejoindre un salon d'un autre serveur n'interrompt plus le premier ; la connexion se ferme seule quand le robot quitte le serveur, et une lecture se met en pause pendant une reconnexion.",
+    functions: ["joinVoice", "voiceConnections", "play"],
+    ts: `const [first, second] = await Promise.all([bot.joinVoice(firstGuildId, firstChannelId), bot.joinVoice(secondGuildId, secondChannelId)]);
+const results = await Promise.all([first.play(silence(100)), second.play(silence(100))]);
+console.log(\`\${bot.voiceConnections.length} connexions, \${results.map((result) => result.sent).join(" et ")} trames\`);`,
+    python: `first, second = await asyncio.gather(bot.join_voice(first_guild_id, first_channel_id), bot.join_voice(second_guild_id, second_channel_id))
+results = await asyncio.gather(first.play(silence(100)), second.play(silence(100)))
+print(f"{len(bot.voice_connections)} connexions, {' et '.join(str(result.sent) for result in results)} trames")`,
+  },
+  {
+    id: "bulk-delete",
+    title: "Suppression groupée",
+    hint: "bulkDelete prend 2 à 100 messages (identifiants ou objets, doublons retirés) et refuse localement une liste hors bornes.",
+    functions: ["bulkDelete"],
+    ts: `const recent = await bot.api.messages(channelId, { limit: 20 });
+const removed = await bot.bulkDelete(channelId, recent, { reason: "Nettoyage après un raid" });
+console.log(\`\${removed.ids.length} message(s) supprimé(s)\`);`,
+    python: `recent = await bot.api.messages(channel_id, limit=20)
+removed = await bot.bulk_delete(channel_id, recent, reason="Nettoyage après un raid")
+print(f"{len(removed['ids'])} message(s) supprimé(s)")`,
+  },
+  {
+    id: "voice-channels",
+    title: "Salons vocaux et catégories",
+    hint: "createCategory et createVoiceChannel (limite d'utilisateurs, position, catégorie parente), editChannel et deleteChannel ; « Gérer les salons » est requis.",
+    functions: ["createCategory", "createVoiceChannel", "editChannel", "deleteChannel"],
+    ts: `const category = await bot.createCategory(guildId, "Vocal", { reason: "Soirée jeux" });
+const lounge = await bot.createVoiceChannel(guildId, "Salon détente", { parentId: category.id, userLimit: 5 });
+await bot.editChannel(lounge.id, { name: "Salon calme", user_limit: 3 });
+await bot.deleteChannel(lounge.id, { reason: "Soirée terminée" });
+await bot.deleteChannel(category.id);`,
+    python: `category = await bot.create_category(guild_id, "Vocal", reason="Soirée jeux")
+lounge = await bot.create_voice_channel(guild_id, "Salon détente", parent_id=category["id"], user_limit=5)
+await bot.edit_channel(lounge["id"], name="Salon calme", user_limit=3)
+await bot.delete_channel(lounge["id"], reason="Soirée terminée")
+await bot.delete_channel(category["id"])`,
+  },
+  {
+    id: "errors",
+    title: "Erreurs typées",
+    hint: "Chaque refus du serveur devient une exception précise (ForbiddenError, NotFoundError, DmBlockedError, OverwriteRoleAboveError…) avec son statut, son code rcord, le nom du code et une explication.",
+    functions: ["RcordApiError", "ForbiddenError", "codeName"],
+    ts: `try {
+  await bot.kick(guildId, memberId, { reason: "Spam" });
+} catch (error) {
+  if (!(error instanceof ForbiddenError)) throw error;
+  console.log(\`refus \${error.status} \${error.code} \${error.codeName} : \${error.message}\`);
+}`,
+    python: `try:
+    await bot.kick(guild_id, member_id, "Spam")
+except ForbiddenError as error:
+    print(f"refus {error.status} {error.code} {error.code_name} : {error}")`,
+  },
+  {
+    id: "helpers",
+    title: "Durées, horodatages et permissions effectives",
+    hint: "parseDuration et formatDuration lisent et écrivent une durée, formatTimestamp produit un horodatage dynamique <t:…:R> affiché à l'heure du lecteur, memberChannelPermissions calcule les permissions d'un membre dans un salon comme le serveur.",
+    functions: ["parseDuration", "formatDuration", "formatTimestamp", "memberChannelPermissions"],
+    ts: `const pause = parseDuration("1h30m");
+const reprise = formatTimestamp(Date.now() + pause * 1000, "R");
+await bot.sendMessage(channelId, \`Pause de \${formatDuration(pause)}, reprise \${reprise}.\`);
+const granted = await bot.cache.memberChannelPermissions(channelId, memberId);
+console.log(hasPermission(granted, Permissions.SEND_MESSAGES) ? "peut écrire" : "lecture seule");`,
+    python: `pause = parse_duration("1h30m")
+reprise = format_timestamp(time.time() + pause, "R")
+await bot.send_message(channel_id, f"Pause de {format_duration(pause)}, reprise {reprise}.")
+granted = await bot.cache.member_channel_permissions(channel_id, member_id)
+print("peut écrire" if has_permission(granted, Permissions.SEND_MESSAGES) else "lecture seule")`,
+  },
+];
+
+export function sdkExample(id: string, language: DocLanguage): string {
+  const found = SDK_EXAMPLES.find((example) => example.id === id);
+  if (found === undefined) {
+    throw new RangeError(`unknown SDK example ${id}`);
+  }
+  return language === "ts" ? found.ts : found.python;
+}
+
+export type MigrationStep = { title: string; detail: string; before: Readonly<Record<DocLanguage, string>>; after: Readonly<Record<DocLanguage, string>> };
+
+export const MIGRATION_STEPS: readonly MigrationStep[] = [
+  {
+    title: "Durées d'exclusion libres",
+    detail: "TimeoutDuration, TIMEOUT_DURATIONS, isTimeoutDuration (timeout_duration en Python) disparaissent : timeout accepte tout nombre de secondes ou un texte comme 10m, de 10 secondes à 28 jours ; null (None) lève toujours l'exclusion, untimeout le dit plus clairement.",
+    before: { ts: `await bot.timeout(guildId, memberId, 600, "Spam");
+await bot.timeout(guildId, memberId, null);`, python: `await bot.timeout(guild_id, member_id, timeout_duration(600), "Spam")
+await bot.timeout(guild_id, member_id, None)` },
+    after: { ts: `await bot.timeout(guildId, memberId, "10m", { reason: "Spam" });
+await bot.untimeout(guildId, memberId);`, python: `await bot.timeout(guild_id, member_id, "10m", reason="Spam")
+await bot.untimeout(guild_id, member_id)` },
+  },
+  {
+    title: "Surcharges de salon",
+    detail: "setPermission (set_permission) est remplacé par setPermissions, qui passe par la route /permissions de Discord, déduit le type (rôle ou membre) et accepte une raison ; la lecture rend type \"role\" ou \"member\".",
+    before: { ts: `await bot.setPermission(channelId, roleId, "role", Permissions.VIEW_CHANNEL, 0);`, python: `await bot.set_permission(channel_id, role_id, "role", Permissions.VIEW_CHANNEL)` },
+    after: { ts: `await bot.setPermissions(channelId, roleId, { allow: Permissions.VIEW_CHANNEL });`, python: `await bot.set_permissions(channel_id, role_id, allow=Permissions.VIEW_CHANNEL)` },
+  },
+  {
+    title: "Erreurs typées",
+    detail: "RcordApiError reste la classe mère, mais chaque refus arrive sous une sous-classe (ForbiddenError, NotFoundError, DmBlockedError…) ; message explique le code, le texte brut du serveur passe dans serverMessage (server_message).",
+    before: { ts: `if (error instanceof RcordApiError && error.code === 40035) console.log(error.message);`, python: `if isinstance(error, RcordApiError) and error.code == 40035:
+    print(error.message)` },
+    after: { ts: `if (error instanceof BotTimedOutError) console.log(error.serverMessage);`, python: `if isinstance(error, BotTimedOutError):
+    print(error.server_message)` },
+  },
+  {
+    title: "Voix sur plusieurs serveurs",
+    detail: "joinVoice ne ferme plus la connexion d'un autre serveur ; play se met en pause pendant une reconnexion au lieu de perdre les trames (whileReconnecting: \"drop\" ou while_reconnecting=\"drop\" pour l'ancien comportement) et PlaybackResult gagne interruptions.",
+    before: { ts: `const result = await connection.play(packets);`, python: `result = await connection.play(packets)` },
+    after: { ts: `const result = await connection.play(packets, { whileReconnecting: "drop" });`, python: `result = await connection.play(packets, while_reconnecting="drop")` },
+  },
+  {
+    title: "Node.js 22 et plus",
+    detail: "Le SDK TypeScript envoie les fichiers par FormData et Blob natifs : engines passe de >=20.3 à >=22. Le SDK Python reste sur Python 3.11 et plus, sans dépendance.",
+    before: { ts: ``, python: `` },
+    after: { ts: ``, python: `` },
+  },
+];
+
 export const SDK_FEATURES: readonly DocRow[] = [
   { name: "Débit REST", detail: "20 requêtes par 10 secondes et par robot, tenues d'avance par une fenêtre glissante ; un 429 met toutes les requêtes en pause le temps annoncé (retry_after ou Retry-After), puis réessaie. Une réponse d'interaction passe en priorité." },
-  { name: "Erreurs", detail: "RcordApiError (statut, code rcord, retryAfter), RcordNetworkError (coupure ou délai dépassé, 15 s par défaut) ; lectures, PUT, PATCH et DELETE réessayés sur 502, 503, 504 et coupure, jamais un POST." },
+  { name: "Erreurs", detail: "Une exception typée par refus (ForbiddenError, NotFoundError, DmBlockedError, OverwriteRoleAboveError, EphemeralFilesError…, toutes filles de RcordApiError) avec statut, code rcord, nom du code et explication ; InteractionExpiredError avant tout envoi hors délai ; RcordNetworkError (coupure ou délai dépassé, 15 s par défaut) ; lectures, PUT, PATCH et DELETE réessayés sur 502, 503, 504 et coupure, jamais un POST." },
   { name: "Gateway", detail: "Battement au rythme de Hello, connexion zombie détectée, Resume après coupure, attente exponentielle de 0,5 à 60 s avec gigue, retry_after de 4013 respecté, arrêt net sur 4014 ou jeton refusé ; latence du battement exposée." },
   { name: "Transport", detail: "Le jeton ne part qu'en https:// et wss://, ou vers la boucle locale (localhost, 127.0.0.0/8, [::1]) ; une adresse http:// vers une autre machine est refusée à la construction du client, sauf allowInsecure / allow_insecure explicite. Aucune redirection suivie, jeton de webhook masqué dans les erreurs, identifiants et segments . ou .. refusés avant l'envoi." },
   { name: "Cache", detail: "Guildes, salons, rôles et membres en LRU bornés, tenus par les événements du gateway, vidés à chaque READY, relus en REST s'ils manquent ; désactivable (cache: false)." },
-  { name: "Cogs et routeur", detail: "Commandes slash et sous-commandes, autocomplétion, boutons et menus par préfixe de custom_id (le plus long gagne), modales, événements, délais par membre et message d'erreur éphémère automatique." },
-  { name: "Voix", detail: "Paquets Opus de 20 ms cadencés à 50 par seconde ; démultiplexeur Ogg Opus intégré, pont ffmpeg facultatif (fichier ou PCM) ; reconnexion après coupure, suivi d'un déplacement, arrêt sur refus définitif (40087, 40088, 40032, 40035)." },
+  { name: "Cogs et routeur", detail: "Commandes slash et sous-commandes, menus contextuels USER et MESSAGE (5 de chaque par portée), autocomplétion, boutons et menus par préfixe de custom_id (le plus long gagne), modales, événements, délais par membre, réponse différée automatique (autoDefer) et message d'erreur éphémère automatique." },
+  { name: "Voix", detail: "Une connexion par serveur, fermée seule quand le robot quitte le serveur ; paquets Opus de 20 ms cadencés à 50 par seconde, mis en pause pendant une reconnexion ; démultiplexeur Ogg Opus intégré, pont ffmpeg facultatif (fichier ou PCM) ; suivi d'un déplacement, arrêt sur refus définitif (40087, 40088, 40032, 40035) ; stop interrompt aussi une source bloquée." },
 ];
 
 export const REST_ROUTES: readonly DocRoute[] = [
@@ -427,9 +711,11 @@ export const REST_ROUTES: readonly DocRoute[] = [
   { method: "GET", path: "/guilds/{id}/members/{user_id}", who: "Robot", summary: "Un membre : rôles, pseudo et fin d'exclusion temporaire." },
   { method: "PUT · DELETE", path: "/guilds/{id}/members/{user_id}/roles/{role_id}", who: "Robot", summary: "Attribuer ou retirer un rôle sous le sien, dont il détient toutes les permissions." },
   { method: "DELETE · PUT", path: "/guilds/{id}/members/{user_id} · /guilds/{id}/bans/{user_id}", who: "Robot", summary: "Expulser ou bannir un membre placé sous le robot (KICK_MEMBERS, BAN_MEMBERS)." },
-  { method: "PATCH", path: "/guilds/{id}/members/{user_id}/timeout", who: "Robot", summary: "Exclusion temporaire (MODERATE_MEMBERS), dans la hiérarchie." },
+  { method: "PATCH", path: "/guilds/{id}/members/{user_id}/timeout", who: "Robot", summary: "Exclusion temporaire de 10 secondes à 28 jours (duration_secs, 0 ou null pour lever) ; MODERATE_MEMBERS, dans la hiérarchie." },
   { method: "POST · PATCH · DELETE", path: "/guilds/{id}/channels · /channels/{id}", who: "Robot", summary: "Créer, modifier ou supprimer un salon qu'il voit (MANAGE_CHANNELS) : tickets." },
-  { method: "PUT · DELETE", path: "/channels/{id}/overwrites/{target_id}", who: "Robot", summary: "Réglages d'un salon visible, limités aux permissions qu'il détient." },
+  { method: "PUT · DELETE", path: "/channels/{id}/permissions/{target_id}", who: "Robot", summary: "Surcharge d'un rôle (type 0) ou d'un membre (type 1) : « Gérer les permissions » dans le salon, bits détenus seulement (40112), MANAGE_ROLES réservé aux administrateurs (40113), rôle sous le sien (40114)." },
+  { method: "PUT · DELETE", path: "/channels/{id}/overwrites/{target_id}", who: "Robot", summary: "Ancienne forme des réglages d'un salon (target_kind), mêmes règles." },
+  { method: "POST", path: "/users/@me/channels", who: "Robot", summary: "Ouvrir un message privé { recipient_id } : serveur commun (40106), pas de blocage (40107), MP ouverts (40108), 5 ouvertures par minute ; POST /dms/{id}/messages en texte seul." },
   { method: "POST · GET", path: "/channels/{id}/messages/{message_id}/threads · /threads/{id}/messages", who: "Robot", summary: "Fils de discussion." },
   { method: "PUT · DELETE", path: "/channels/{id}/messages/{message_id}/reactions/{emoji}", who: "Robot", summary: "Réactions ; épingles par /channels/{id}/pins/{message_id}." },
   { method: "GET · POST · DELETE", path: "/guilds/{id}/webhooks · /webhooks/{id}", who: "Robot", summary: "Webhooks du serveur (MANAGE_WEBHOOKS)." },
@@ -438,13 +724,13 @@ export const REST_ROUTES: readonly DocRoute[] = [
   { method: "PATCH", path: "/guilds/{id}/members/{user_id} · …/nick", who: "Robot", summary: "Fin d'exclusion temporaire (communication_disabled_until) ou pseudo d'un membre." },
   { method: "GET", path: "/guilds/{id}/bans · /guilds/{id}/timeouts", who: "Robot", summary: "Bannissements (BAN_MEMBERS) et exclusions en cours." },
   { method: "PATCH", path: "/guilds/{id}/voice-states/{user_id}", who: "Robot", summary: "Rendre muet, sourd, déplacer ou déconnecter un membre en vocal (jamais le robot lui-même)." },
-  { method: "GET", path: "/guilds/{id}/audit-logs", who: "Robot", summary: "Journal d'audit filtrable (action_type, actor_id, target_id, before, limit) ; VIEW_AUDIT_LOG." },
+  { method: "GET", path: "/guilds/{id}/audit-logs", who: "Robot", summary: "Journal d'audit filtrable (action_type, user_id, target_id, before, after, limit) ; VIEW_AUDIT_LOG. Toute action accepte l'en-tête X-Audit-Log-Reason (UTF-8 encodé en URL, 512 caractères)." },
   { method: "GET · POST · DELETE", path: "/guilds/{id}/invites[/{code}]", who: "Robot", summary: "Invitations du serveur (max_uses, ttl_secs)." },
   { method: "GET", path: "/channels/{id}/permissions · /channels/{id}/overwrites · /guilds/{id}/overwrites", who: "Robot", summary: "Permissions effectives du robot et réglages des salons ; POST /channels/{id}/sync-permissions réaligne sur la catégorie." },
   { method: "GET · PATCH", path: "/channels/{id}/threads · /threads/{id}", who: "Robot", summary: "Lister, lire, renommer ou archiver un fil." },
   { method: "GET · DELETE", path: "/channels/{id}/messages/{message_id}/reactions", who: "Robot", summary: "Qui a réagi, par emoji ; tout effacer (MANAGE_MESSAGES). GET /channels/{id}/pins liste les épingles." },
-  { method: "GET · PUT", path: "/applications/{id}/commands[?guild_id=]", who: "Robot", summary: "Commandes slash globales ou d'un serveur (50 au plus)." },
-  { method: "POST", path: "/interactions/{id}/{token}/callback", who: "Aucune", summary: "Réponse à une interaction dans les 5 secondes, une seule fois." },
+  { method: "GET · PUT", path: "/applications/{id}/commands[?guild_id=]", who: "Robot", summary: "Commandes slash (type 1, 50 au plus) et menus contextuels USER (2) et MESSAGE (3), 5 de chaque par portée ; default_member_permissions." },
+  { method: "POST", path: "/interactions/{id}/{token}/callback", who: "Aucune", summary: "Réponse à une interaction dans les 5 secondes (3 pour un menu contextuel), une seule fois ; multipart/form-data (payload_json, files[n]) pour joindre des fichiers, jamais à une réponse éphémère (40111)." },
   { method: "PATCH · DELETE", path: "/interactions/{id}/{token}/messages/@original", who: "Aucune", summary: "Compléter ou supprimer la réponse (« réfléchit… » compris), pendant 15 minutes." },
   { method: "POST", path: "/interactions/{id}/{token}/followups", who: "Aucune", summary: "Messages de suivi publics ou éphémères, 10 au plus." },
   { method: "POST", path: "/webhooks/{id}/{token}", who: "Aucune", summary: "Webhook entrant : 5 envois par 5 secondes." },

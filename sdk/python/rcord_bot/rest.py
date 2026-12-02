@@ -8,13 +8,14 @@ import time
 import urllib.error
 import urllib.request
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from .constants import (
     API_PREFIX,
+    AUDIT_REASON_MAX,
     ErrorCodes,
     RateLimits,
     has_dot_segment,
@@ -23,7 +24,8 @@ from .constants import (
     require_secure_transport,
     webhook_secret_of,
 )
-from .errors import RcordApiError, RcordNetworkError
+from .errors import BuilderError, RcordApiError, RcordNetworkError, api_error
+from .files import PreparedFile, multipart_body
 
 RETRY_FLOOR = 0.5
 RETRY_CEILING = 30.0
@@ -47,6 +49,17 @@ def _seconds(value: object) -> float | None:
 def announced_wait(body: object, header: str | None) -> float | None:
     from_body = _seconds(cast("dict[str, object]", body).get("retry_after")) if isinstance(body, dict) else None
     return from_body if from_body is not None else _seconds(header)
+
+
+def audit_reason_header(reason: str | None) -> str | None:
+    if reason is None:
+        return None
+    trimmed = reason.strip()
+    if not trimmed:
+        return None
+    if len(trimmed) > AUDIT_REASON_MAX:
+        raise BuilderError(f"an audit log reason holds at most {AUDIT_REASON_MAX} characters")
+    return quote(trimmed, safe="")
 
 
 def retry_delay(attempt: int, body: object, header: str | None) -> float:
@@ -156,7 +169,7 @@ class RestClient:
         max_retries: int = 3,
         timeout: float = 15.0,
         transport: Transport | None = None,
-        user_agent: str = "rcord-bot-python/0.2",
+        user_agent: str = "rcord-bot-python/0.3",
         rate_limit: RateLimit | bool = True,
         max_retry_wait: float = 60.0,
         on_rate_limit: Callable[[RateLimitEvent], None] | None = None,
@@ -232,14 +245,22 @@ class RestClient:
         query: Mapping[str, QueryValue] | None = None,
         priority: bool = False,
         retries: int | None = None,
+        reason: str | None = None,
+        files: Sequence[PreparedFile] | None = None,
     ) -> Any:
         headers = {"User-Agent": self._user_agent, "Accept": "application/json"}
         if auth:
             headers["Authorization"] = f"Bot {self._token}"
         data = None
-        if body is not None:
+        if files:
+            data, content_type = multipart_body({} if body is None else body, files)
+            headers["Content-Type"] = content_type
+        elif body is not None:
             headers["Content-Type"] = "application/json"
             data = json.dumps(body).encode("utf-8")
+        encoded_reason = audit_reason_header(reason)
+        if encoded_reason is not None:
+            headers["X-Audit-Log-Reason"] = encoded_reason
         target = self.url(path, query)
         shown = redact_path(path)
         secret = webhook_secret_of(path)
@@ -277,7 +298,7 @@ class RestClient:
                         await asyncio.sleep(wait)
                     attempt += 1
                     continue
-                raise RcordApiError(429, code, message or "rate limited", wait, method=method, path=shown, body=parsed)
+                raise api_error(429, code, message or "rate limited", wait, method=method, path=shown, body=parsed)
             if status in TRANSIENT and idempotent and attempt < allowed:
                 await asyncio.sleep(retry_delay(attempt, parsed, response_headers.get("retry-after")))
                 attempt += 1
@@ -286,20 +307,40 @@ class RestClient:
                 raise RcordApiError(status, None, "the server answered with a redirect, which is never followed with a bot token", None, method=method, path=shown, body=parsed)
             if status >= 400:
                 code, message = _detail(parsed)
-                raise RcordApiError(status, code, message or f"HTTP {status}", None, method=method, path=shown, body=parsed)
+                raise api_error(status, code, message or f"HTTP {status}", None, method=method, path=shown, body=parsed)
             return parsed
 
     async def get(self, path: str, *, query: Mapping[str, QueryValue] | None = None, auth: bool = True) -> Any:
         return await self.request("GET", path, auth=auth, query=query)
 
-    async def post(self, path: str, body: object = None, *, query: Mapping[str, QueryValue] | None = None, auth: bool = True, priority: bool = False, retries: int | None = None) -> Any:
-        return await self.request("POST", path, {} if body is None else body, auth=auth, query=query, priority=priority, retries=retries)
+    async def post(
+        self,
+        path: str,
+        body: object = None,
+        *,
+        query: Mapping[str, QueryValue] | None = None,
+        auth: bool = True,
+        priority: bool = False,
+        retries: int | None = None,
+        reason: str | None = None,
+        files: Sequence[PreparedFile] | None = None,
+    ) -> Any:
+        return await self.request("POST", path, {} if body is None else body, auth=auth, query=query, priority=priority, retries=retries, reason=reason, files=files)
 
-    async def put(self, path: str, body: object = None, *, query: Mapping[str, QueryValue] | None = None, auth: bool = True) -> Any:
-        return await self.request("PUT", path, {} if body is None else body, auth=auth, query=query)
+    async def put(self, path: str, body: object = None, *, query: Mapping[str, QueryValue] | None = None, auth: bool = True, reason: str | None = None) -> Any:
+        return await self.request("PUT", path, {} if body is None else body, auth=auth, query=query, reason=reason)
 
-    async def patch(self, path: str, body: object = None, *, query: Mapping[str, QueryValue] | None = None, auth: bool = True) -> Any:
-        return await self.request("PATCH", path, {} if body is None else body, auth=auth, query=query)
+    async def patch(
+        self,
+        path: str,
+        body: object = None,
+        *,
+        query: Mapping[str, QueryValue] | None = None,
+        auth: bool = True,
+        reason: str | None = None,
+        files: Sequence[PreparedFile] | None = None,
+    ) -> Any:
+        return await self.request("PATCH", path, {} if body is None else body, auth=auth, query=query, reason=reason, files=files)
 
-    async def delete(self, path: str, *, query: Mapping[str, QueryValue] | None = None, auth: bool = True) -> Any:
-        return await self.request("DELETE", path, auth=auth, query=query)
+    async def delete(self, path: str, *, query: Mapping[str, QueryValue] | None = None, auth: bool = True, reason: str | None = None) -> Any:
+        return await self.request("DELETE", path, auth=auth, query=query, reason=reason)

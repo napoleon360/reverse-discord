@@ -6,8 +6,10 @@
     DOC_SHELLS,
     EMBED_FIELDS,
     GATEWAY_OPCODES,
+    MIGRATION_STEPS,
     QUICKSTART_STEPS,
     REST_ROUTES,
+    SDK_EXAMPLES,
     SDK_FEATURES,
     SNIPPET_TOPICS,
     VOICE_STEPS,
@@ -109,6 +111,40 @@
     </table>
   </section>
 
+  <section class="block" data-testid="docs-sdk03">
+    <h3>Nouveautés du SDK 0.3</h3>
+    <p class="ui-hint">
+      Menus contextuels, réponses différées automatiques, fichiers, messages privés, permissions de salon, exclusions, journal
+      d'audit, voix sur plusieurs serveurs et erreurs typées. Chaque extrait est exécuté tel quel par les tests du dépôt ; dans un
+      gestionnaire, interaction est l'interaction reçue, et les identifiants (serveur, salon, membre) sont des chaînes.
+    </p>
+    {#each SDK_EXAMPLES as example (example.id)}
+      <div class="topic" data-testid={`docs-example-${example.id}`}>
+        <h4>{example.title}</h4>
+        <p class="ui-hint">{example.hint}</p>
+        <CodeBlock language={chosen?.code ?? "ts"} text={language === "ts" ? example.ts : example.python} />
+      </div>
+    {/each}
+  </section>
+  <section class="block" data-testid="docs-migration">
+    <h3>Passer de la 0.2 à la 0.3</h3>
+    <p class="ui-hint">
+      Les changements incompatibles, avec la façon de migrer ; le détail complet est dans sdk/ts/CHANGELOG.md et
+      sdk/python/CHANGELOG.md.
+    </p>
+    {#each MIGRATION_STEPS as step, index (step.title)}
+      <div class="topic" data-testid={`docs-migration-${index}`}>
+        <h4>{step.title}</h4>
+        <p class="ui-hint">{step.detail}</p>
+        {#if step.before[language] !== "" && step.after[language] !== ""}
+          <p class="ui-label">Avant (0.2)</p>
+          <CodeBlock language={chosen?.code ?? "ts"} text={step.before[language]} />
+          <p class="ui-label">Après (0.3)</p>
+          <CodeBlock language={chosen?.code ?? "ts"} text={step.after[language]} />
+        {/if}
+      </div>
+    {/each}
+  </section>
   <section class="block">
     <h3>Intents</h3>
     <table data-testid="docs-intents">

@@ -1,5 +1,6 @@
 import {
   API_PREFIX,
+  AUDIT_REASON_MAX,
   ErrorCodes,
   RateLimits,
   hasDotSegment,
@@ -8,7 +9,9 @@ import {
   requireSecureTransport,
   webhookSecretOf,
 } from "./constants.ts";
-import { RcordApiError, RcordNetworkError } from "./errors.ts";
+import { BuilderError, RcordNetworkError, apiError } from "./errors.ts";
+import { multipartBody } from "./files.ts";
+import type { PreparedFile } from "./files.ts";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -40,6 +43,22 @@ export interface RequestOptions {
   priority?: boolean;
   signal?: AbortSignal;
   retries?: number;
+  reason?: string;
+  files?: readonly PreparedFile[];
+}
+
+export function auditReasonHeader(reason: string | undefined): string | null {
+  if (reason === undefined) {
+    return null;
+  }
+  const trimmed = reason.trim();
+  if (trimmed === "") {
+    return null;
+  }
+  if ([...trimmed].length > AUDIT_REASON_MAX) {
+    throw new BuilderError(`an audit log reason holds at most ${AUDIT_REASON_MAX} characters`);
+  }
+  return encodeURIComponent(trimmed);
 }
 
 export interface RateLimitEvent {
@@ -162,7 +181,7 @@ export class RestClient {
     this.#token = options.token;
     this.#fetch = options.fetch ?? ((input, init) => fetch(input, init));
     this.#maxRetries = options.maxRetries ?? 3;
-    this.#userAgent = options.userAgent ?? "rcord-bot-ts/0.2";
+    this.#userAgent = options.userAgent ?? "rcord-bot-ts/0.3";
     this.#timeoutMs = options.timeoutMs ?? 15_000;
     this.#maxRetryWaitMs = options.maxRetryWaitMs ?? 60_000;
     this.#onRateLimit = options.onRateLimit;
@@ -219,8 +238,14 @@ export class RestClient {
     if (options.auth !== false) {
       headers.Authorization = `Bot ${this.#token}`;
     }
-    if (body !== undefined) {
+    const files = options.files ?? [];
+    const multipart = files.length > 0;
+    if (body !== undefined && !multipart) {
       headers["Content-Type"] = "application/json";
+    }
+    const reason = auditReasonHeader(options.reason);
+    if (reason !== null) {
+      headers["X-Audit-Log-Reason"] = reason;
     }
     const target = this.url(path, options.query);
     const retries = options.retries ?? this.#maxRetries;
@@ -237,7 +262,9 @@ export class RestClient {
         redirect: "error",
         signal: options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout]),
       };
-      if (body !== undefined) {
+      if (multipart) {
+        init.body = multipartBody(body ?? {}, files);
+      } else if (body !== undefined) {
         init.body = JSON.stringify(body);
       }
       let response: Response;
@@ -281,7 +308,7 @@ export class RestClient {
           continue;
         }
         const message = typeof (parsed as { message?: unknown })?.message === "string" ? (parsed as { message: string }).message : "rate limited";
-        throw new RcordApiError(429, code, message, wait, { ...details, body: parsed });
+        throw apiError(429, code, message, wait, { ...details, body: parsed });
       }
       if (TRANSIENT.has(response.status) && idempotent && attempt < retries) {
         await sleep(retryDelayMs(attempt, parsed, response.headers.get("retry-after")), options.signal);
@@ -291,7 +318,7 @@ export class RestClient {
         const detail = typeof parsed === "object" && parsed !== null ? (parsed as { code?: unknown; message?: unknown }) : {};
         const code = typeof detail.code === "number" ? detail.code : null;
         const message = typeof detail.message === "string" ? detail.message : `HTTP ${response.status}`;
-        throw new RcordApiError(response.status, code, message, null, { ...details, body: parsed });
+        throw apiError(response.status, code, message, null, { ...details, body: parsed });
       }
       return parsed as T;
     }

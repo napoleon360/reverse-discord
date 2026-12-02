@@ -5,7 +5,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
-from typing import Any, Self, cast
+from typing import Any, Literal, Self, cast
 
 from .errors import BuilderError
 from .models import (
@@ -58,6 +58,7 @@ class Limits:
     COMMAND_OPTION_LENGTH = 1_000
     COMMAND_OPTIONS_JSON_BYTES = 16_384
     COMMANDS_PER_APPLICATION = 50
+    CONTEXT_MENUS_PER_TYPE = 5
 
 
 EMBED_TITLE_MAX = Limits.EMBED_TITLE
@@ -121,8 +122,22 @@ def _link(label: str, url: str) -> str:
     return url
 
 
+ATTACHMENT_SCHEME = "attachment://"
+
+
+def is_attachment_reference(url: str) -> bool:
+    if not url.startswith(ATTACHMENT_SCHEME):
+        return False
+    name = url[len(ATTACHMENT_SCHEME) :]
+    return bool(name) and name.strip() == name and "/" not in name and "\\" not in name and _control_free(name, False) and len(url) <= Limits.EMBED_URL
+
+
 def _media(label: str, url: str) -> str:
     if url.startswith("/api/v1/") and not re.search(r"\s", url) and len(url) <= Limits.EMBED_URL:
+        return url
+    if url.startswith(ATTACHMENT_SCHEME):
+        if not is_attachment_reference(url):
+            raise BuilderError(f"{label} attachment:// reference needs the name of a file sent with the message")
         return url
     return _link(label, url)
 
@@ -788,7 +803,36 @@ def _branches_problem(command: str, options: Sequence[CommandOption], depth: int
     return None
 
 
+def is_context_menu_name(name: str) -> bool:
+    return 1 <= len(name) <= Limits.COMMAND_NAME and name.strip() == name and _control_free(name, False)
+
+
+def _permissions_problem(spec: CommandSpec) -> str | None:
+    bits = spec.get("default_member_permissions")
+    if bits is None:
+        return None
+    if isinstance(bits, bool) or bits < 0:
+        return f"default_member_permissions of {spec['name']} must be a non-negative integer"
+    return None
+
+
+def _context_problem(spec: CommandSpec) -> str | None:
+    if not is_context_menu_name(spec["name"]):
+        return f"context menu name {spec['name']!r} must be 1 to 32 characters without surrounding spaces"
+    if spec.get("description", "") or spec.get("options", []):
+        return f"context menu {spec['name']} takes neither a description nor options"
+    return _permissions_problem(spec)
+
+
 def command_problem(spec: CommandSpec) -> str | None:
+    kind = spec.get("type", 1)
+    if kind not in (1, 2, 3):
+        return f"command type of {spec['name']} must be 1 (slash), 2 (user menu) or 3 (message menu)"
+    if kind != 1:
+        return _context_problem(spec)
+    permissions = _permissions_problem(spec)
+    if permissions is not None:
+        return permissions
     if not NAME_PATTERN.fullmatch(spec["name"]):
         return f"command name {spec['name']!r} must be 1 to 32 lowercase letters, digits, '-' or '_'"
     if not _described(spec["description"]):
@@ -801,18 +845,83 @@ def command_problem(spec: CommandSpec) -> str | None:
     return _leaves_problem(spec["name"], options)
 
 
+_TYPE_LABELS = {1: "slash command", 2: "user context menu", 3: "message context menu"}
+
+
 def validate_commands(specs: Sequence[CommandSpec]) -> list[CommandSpec]:
-    if len(specs) > Limits.COMMANDS_PER_APPLICATION:
-        raise BuilderError(f"an application registers at most {Limits.COMMANDS_PER_APPLICATION} commands")
-    names: set[str] = set()
+    counts: dict[int, int] = {}
+    names: set[tuple[int, str]] = set()
     for spec in specs:
         problem = command_problem(spec)
         if problem is not None:
             raise BuilderError(problem)
-        if spec["name"] in names:
-            raise BuilderError(f"the command {spec['name']} is declared twice")
-        names.add(spec["name"])
+        kind = spec.get("type", 1)
+        key = (kind, spec["name"])
+        if key in names:
+            raise BuilderError(f"the {_TYPE_LABELS.get(kind, 'command')} {spec['name']} is declared twice")
+        names.add(key)
+        counts[kind] = counts.get(kind, 0) + 1
+    if counts.get(1, 0) > Limits.COMMANDS_PER_APPLICATION:
+        raise BuilderError(f"an application registers at most {Limits.COMMANDS_PER_APPLICATION} slash commands")
+    for kind in (2, 3):
+        if counts.get(kind, 0) > Limits.CONTEXT_MENUS_PER_TYPE:
+            raise BuilderError(f"an application registers at most {Limits.CONTEXT_MENUS_PER_TYPE} {_TYPE_LABELS[kind]}s per scope")
     return copy.deepcopy(list(specs))
+
+
+ContextMenuType = Literal["user", "message"]
+
+
+def _menu_type(kind: ContextMenuType | int) -> Literal[2, 3]:
+    if kind in ("user", 2):
+        return 2
+    if kind in ("message", 3):
+        return 3
+    raise BuilderError(f"a context menu is of type user (2) or message (3), got {kind!r}")
+
+
+def _member_permissions(bits: int | None) -> int | None:
+    if bits is None:
+        return None
+    if isinstance(bits, bool) or bits < 0:
+        raise BuilderError("default member permissions are a non-negative integer of permission bits, or None for everyone")
+    return bits
+
+
+class ContextMenuCommandBuilder:
+    def __init__(self, name: str, kind: ContextMenuType | int = "user", *, default_member_permissions: int | None = None) -> None:
+        self.kind: Literal[2, 3] = _menu_type(kind)
+        self.name = ""
+        self.set_name(name)
+        self.default_member_permissions = _member_permissions(default_member_permissions)
+
+    @classmethod
+    def user(cls, name: str, *, default_member_permissions: int | None = None) -> ContextMenuCommandBuilder:
+        return cls(name, "user", default_member_permissions=default_member_permissions)
+
+    @classmethod
+    def message(cls, name: str, *, default_member_permissions: int | None = None) -> ContextMenuCommandBuilder:
+        return cls(name, "message", default_member_permissions=default_member_permissions)
+
+    def set_name(self, name: str) -> Self:
+        if not is_context_menu_name(name):
+            raise BuilderError(f"a context menu name holds 1 to {Limits.COMMAND_NAME} characters without surrounding spaces, got {name!r}")
+        self.name = name
+        return self
+
+    def set_type(self, kind: ContextMenuType | int) -> Self:
+        self.kind = _menu_type(kind)
+        return self
+
+    def set_default_member_permissions(self, bits: int | None) -> Self:
+        self.default_member_permissions = _member_permissions(bits)
+        return self
+
+    def to_dict(self) -> CommandSpec:
+        spec: CommandSpec = {"name": self.name, "description": "", "type": self.kind}
+        if self.default_member_permissions is not None:
+            spec["default_member_permissions"] = self.default_member_permissions
+        return spec
 
 
 ChoiceInput = CommandChoice | tuple[str, str | int | float]
@@ -952,9 +1061,14 @@ class SubcommandGroupBuilder:
 
 
 class SlashCommandBuilder(_OptionHolder):
-    def __init__(self, name: str, description: str) -> None:
+    def __init__(self, name: str, description: str, *, default_member_permissions: int | None = None) -> None:
         super().__init__(name, description)
         self.branches: list[SubcommandBuilder | SubcommandGroupBuilder] = []
+        self.default_member_permissions = _member_permissions(default_member_permissions)
+
+    def set_default_member_permissions(self, bits: int | None) -> SlashCommandBuilder:
+        self.default_member_permissions = _member_permissions(bits)
+        return self
 
     def add_subcommand(self, subcommand: SubcommandBuilder) -> SlashCommandBuilder:
         self.branches.append(subcommand)
@@ -971,6 +1085,8 @@ class SlashCommandBuilder(_OptionHolder):
         spec: CommandSpec = {"name": self.name, "description": self.description}
         if options:
             spec["options"] = options
+        if self.default_member_permissions is not None:
+            spec["default_member_permissions"] = self.default_member_permissions
         problem = command_problem(spec)
         if problem is not None:
             raise BuilderError(problem)

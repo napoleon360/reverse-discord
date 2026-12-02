@@ -53,6 +53,7 @@ export const Limits = {
   COMMAND_OPTION_LENGTH: 1_000,
   COMMAND_OPTIONS_JSON_BYTES: 16_384,
   COMMANDS_PER_APPLICATION: 50,
+  CONTEXT_MENUS_PER_TYPE: 5,
   MESSAGE_CONTENT: 4_000,
 } as const;
 
@@ -101,8 +102,24 @@ function link(label: string, url: string): string {
   return url;
 }
 
+const ATTACHMENT_SCHEME = "attachment://";
+
+export function isAttachmentReference(url: string): boolean {
+  if (!url.startsWith(ATTACHMENT_SCHEME)) {
+    return false;
+  }
+  const name = url.slice(ATTACHMENT_SCHEME.length);
+  return name !== "" && name.trim() === name && !/[/\\]/.test(name) && controlFree(name, false) && url.length <= Limits.EMBED_URL;
+}
+
 function media(label: string, url: string): string {
   if (url.startsWith("/api/v1/") && !/\s/.test(url) && url.length <= Limits.EMBED_URL) {
+    return url;
+  }
+  if (url.startsWith(ATTACHMENT_SCHEME)) {
+    if (!isAttachmentReference(url)) {
+      throw new BuilderError(`${label} attachment:// reference needs the name of a file sent with the message`);
+    }
     return url;
   }
   return link(label, url);
@@ -786,7 +803,41 @@ function branchesProblem(command: string, options: readonly CommandOption[], dep
   return null;
 }
 
+export function isContextMenuName(name: string): boolean {
+  const length = [...name].length;
+  return length >= 1 && length <= Limits.COMMAND_NAME && name.trim() === name && controlFree(name, false);
+}
+
+function permissionsProblem(spec: CommandSpec): string | null {
+  const bits = spec.default_member_permissions;
+  if (bits === undefined || bits === null) {
+    return null;
+  }
+  return Number.isSafeInteger(bits) && bits >= 0 ? null : `default_member_permissions of ${spec.name} must be a non-negative integer`;
+}
+
+function contextProblem(spec: CommandSpec): string | null {
+  if (!isContextMenuName(spec.name)) {
+    return `context menu name ${JSON.stringify(spec.name)} must be 1 to 32 characters without surrounding spaces`;
+  }
+  if (spec.description !== "" || (spec.options ?? []).length > 0) {
+    return `context menu ${spec.name} takes neither a description nor options`;
+  }
+  return permissionsProblem(spec);
+}
+
 export function commandProblem(spec: CommandSpec): string | null {
+  const type = spec.type ?? 1;
+  if (type !== 1 && type !== 2 && type !== 3) {
+    return `command type of ${spec.name} must be 1 (slash), 2 (user menu) or 3 (message menu)`;
+  }
+  if (type !== 1) {
+    return contextProblem(spec);
+  }
+  const permissions = permissionsProblem(spec);
+  if (permissions !== null) {
+    return permissions;
+  }
   if (!NAME_PATTERN.test(spec.name)) {
     return `command name ${JSON.stringify(spec.name)} must be 1 to 32 lowercase letters, digits, '-' or '_'`;
   }
@@ -801,22 +852,115 @@ export function commandProblem(spec: CommandSpec): string | null {
   return options.some((option) => branching(option.type)) ? branchesProblem(spec.name, options, 0) : leavesProblem(spec.name, options);
 }
 
+const TYPE_LABELS: Readonly<Record<number, string>> = { 1: "slash command", 2: "user context menu", 3: "message context menu" };
+
 export function validateCommands(specs: readonly CommandSpec[]): CommandSpec[] {
-  if (specs.length > Limits.COMMANDS_PER_APPLICATION) {
-    throw new BuilderError(`an application registers at most ${Limits.COMMANDS_PER_APPLICATION} commands`);
-  }
+  const counts = new Map<number, number>();
   const names = new Set<string>();
   for (const spec of specs) {
     const problem = commandProblem(spec);
     if (problem !== null) {
       throw new BuilderError(problem);
     }
-    if (names.has(spec.name)) {
-      throw new BuilderError(`the command ${spec.name} is declared twice`);
+    const type = spec.type ?? 1;
+    const key = `${type}:${spec.name}`;
+    if (names.has(key)) {
+      throw new BuilderError(`the ${TYPE_LABELS[type] ?? "command"} ${spec.name} is declared twice`);
     }
-    names.add(spec.name);
+    names.add(key);
+    counts.set(type, (counts.get(type) ?? 0) + 1);
+  }
+  if ((counts.get(1) ?? 0) > Limits.COMMANDS_PER_APPLICATION) {
+    throw new BuilderError(`an application registers at most ${Limits.COMMANDS_PER_APPLICATION} slash commands`);
+  }
+  for (const type of [2, 3]) {
+    if ((counts.get(type) ?? 0) > Limits.CONTEXT_MENUS_PER_TYPE) {
+      throw new BuilderError(`an application registers at most ${Limits.CONTEXT_MENUS_PER_TYPE} ${TYPE_LABELS[type]}s per scope`);
+    }
   }
   return specs.map((spec) => structuredClone(spec));
+}
+
+export type ContextMenuType = "user" | "message";
+
+function menuType(type: ContextMenuType | 2 | 3): 2 | 3 {
+  if (type === "user" || type === 2) {
+    return 2;
+  }
+  if (type === "message" || type === 3) {
+    return 3;
+  }
+  throw new BuilderError(`a context menu is of type user (2) or message (3), got ${String(type)}`);
+}
+
+function memberPermissions(bits: number | bigint | null): number | null {
+  if (bits === null) {
+    return null;
+  }
+  const value = typeof bits === "bigint" ? Number(bits) : bits;
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new BuilderError("default member permissions are a non-negative integer of permission bits, or null for everyone");
+  }
+  return value;
+}
+
+export class ContextMenuCommandBuilder {
+  #name = "";
+  #type: 2 | 3;
+  #permissions: number | null = null;
+
+  constructor(type: ContextMenuType | 2 | 3 = "user", name?: string) {
+    this.#type = menuType(type);
+    if (name !== undefined) {
+      this.setName(name);
+    }
+  }
+
+  static user(name: string): ContextMenuCommandBuilder {
+    return new ContextMenuCommandBuilder("user", name);
+  }
+
+  static message(name: string): ContextMenuCommandBuilder {
+    return new ContextMenuCommandBuilder("message", name);
+  }
+
+  get commandName(): string {
+    return this.#name;
+  }
+
+  get type(): 2 | 3 {
+    return this.#type;
+  }
+
+  setName(name: string): this {
+    if (!isContextMenuName(name)) {
+      throw new BuilderError(`a context menu name holds 1 to ${Limits.COMMAND_NAME} characters without surrounding spaces, got ${JSON.stringify(name)}`);
+    }
+    this.#name = name;
+    return this;
+  }
+
+  setType(type: ContextMenuType | 2 | 3): this {
+    this.#type = menuType(type);
+    return this;
+  }
+
+  setDefaultMemberPermissions(bits: number | bigint | null): this {
+    this.#permissions = memberPermissions(bits);
+    return this;
+  }
+
+  toJSON(): CommandSpec {
+    if (this.#name === "") {
+      throw new BuilderError("a context menu needs a name");
+    }
+    return {
+      name: this.#name,
+      description: "",
+      type: this.#type,
+      ...(this.#permissions === null ? {} : { default_member_permissions: this.#permissions }),
+    };
+  }
 }
 
 export class SlashCommandOptionBuilder {
@@ -1001,6 +1145,12 @@ export class SlashCommandSubcommandGroupBuilder {
 
 export class SlashCommandBuilder extends OptionHolder {
   #branches: Array<SlashCommandSubcommandBuilder | SlashCommandSubcommandGroupBuilder> = [];
+  #permissions: number | null = null;
+
+  setDefaultMemberPermissions(bits: number | bigint | null): this {
+    this.#permissions = memberPermissions(bits);
+    return this;
+  }
 
   addSubcommand(configure: (subcommand: SlashCommandSubcommandBuilder) => SlashCommandSubcommandBuilder): this {
     this.#branches.push(configure(new SlashCommandSubcommandBuilder()));
@@ -1022,7 +1172,12 @@ export class SlashCommandBuilder extends OptionHolder {
       throw new BuilderError(`${this.name} mixes subcommands with ordinary options`);
     }
     const options = this.#branches.length > 0 ? this.#branches.map((branch) => branch.toJSON()) : this.builtOptions();
-    const spec: CommandSpec = { name: this.name, description: this.description, ...(options.length > 0 ? { options } : {}) };
+    const spec: CommandSpec = {
+      name: this.name,
+      description: this.description,
+      ...(options.length > 0 ? { options } : {}),
+      ...(this.#permissions === null ? {} : { default_member_permissions: this.#permissions }),
+    };
     const problem = commandProblem(spec);
     if (problem !== null) {
       throw new BuilderError(problem);

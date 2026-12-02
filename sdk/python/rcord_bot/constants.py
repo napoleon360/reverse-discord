@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import functools
+import operator
 import re
-from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
+
+from .error_codes import ErrorCodes
 
 
 class Intents:
@@ -62,20 +65,44 @@ class Permissions:
     PRIORITY_SPEAKER = 1 << 19
     MANAGE_WEBHOOKS = 1 << 20
     MANAGE_NICKNAMES = 1 << 21
+    MANAGE_ROLES = 1 << 22
 
 
-TimeoutDuration = Literal[60, 600, 3600, 86400]
-TIMEOUT_DURATIONS: tuple[TimeoutDuration, ...] = (60, 600, 3600, 86400)
+CHANNEL_SCOPED_PERMISSIONS = (
+    Permissions.VIEW_CHANNEL
+    | Permissions.SEND_MESSAGES
+    | Permissions.MANAGE_MESSAGES
+    | Permissions.CONNECT
+    | Permissions.SPEAK
+    | Permissions.MUTE_MEMBERS
+    | Permissions.DEAFEN_MEMBERS
+    | Permissions.MOVE_MEMBERS
+    | Permissions.ATTACH_FILES
+    | Permissions.ADD_REACTIONS
+    | Permissions.STREAM
+    | Permissions.MENTION_EVERYONE
+    | Permissions.PRIORITY_SPEAKER
+    | Permissions.MANAGE_ROLES
+)
 
 
-def timeout_duration(seconds: int) -> TimeoutDuration | None:
-    for allowed in TIMEOUT_DURATIONS:
-        if allowed == seconds:
-            return allowed
-    return None
+class CommandType:
+    CHAT_INPUT = 1
+    USER = 2
+    MESSAGE = 3
 
 
-ALL_PERMISSIONS = (1 << 22) - 1
+class OverwriteType:
+    ROLE = 0
+    MEMBER = 1
+
+
+TIMEOUT_MIN_SECONDS = 10
+TIMEOUT_MAX_SECONDS = 2_419_200
+TIMEOUT_PRESETS: tuple[int, ...] = (60, 300, 600, 3_600, 86_400, 604_800)
+AUDIT_REASON_MAX = 512
+
+ALL_PERMISSIONS: int = functools.reduce(operator.or_, (value for name, value in vars(Permissions).items() if name.isupper() and isinstance(value, int)), 0)
 
 
 def has_permission(granted: int, wanted: int) -> bool:
@@ -92,35 +119,14 @@ class RateLimits:
     IDENTIFY_BURST = 3
     IDENTIFY_WINDOW = 30.0
     INTERACTION_DEADLINE = 5.0
+    CONTEXT_MENU_DEADLINE = 3.0
     INTERACTION_TOKEN_TTL = 900.0
     AUTOCOMPLETE_WAIT = 3.0
     FOLLOWUPS_MAX = 10
     MODAL_TTL = 600.0
-
-
-class ErrorCodes:
-    FORBIDDEN = 40003
-    NOT_FOUND = 40004
-    RATE_LIMITED = 40029
-    SLOWMODE = 40031
-    VOICE_CHANNEL_FULL = 40032
-    TIMED_OUT = 40035
-    APPLICATION_LIMIT = 40040
-    APPLICATION_OFFLINE = 40041
-    APP_ONLY = 40044
-    APP_CHANNEL_REFUSED = 40045
-    MEDIA_URL_REFUSED = 40046
-    COMMAND_LIMIT = 40047
-    BOT_PEER_REFUSED = 40048
-    INTERACTION_ANSWERED = 40049
-    BOT_VOICE_REFUSED = 40087
-    BOT_VOICE_CROWDED = 40088
-    FOLLOWUP_LIMIT = 40089
-    MODAL_INVALID = 40090
-    MANAGED_ROLE = 40097
-    ANIMATION_TOO_LARGE = 40098
-    IMAGE_TOO_LARGE = 40099
-    IMAGE_UNREADABLE = 40100
+    DM_OPENS_PER_MINUTE = 5
+    DM_MESSAGES_PER_SECOND = 1
+    BOT_FILES_PER_MINUTE = 60
 
 
 TERMINAL_VOICE_CODES = frozenset(

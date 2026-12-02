@@ -36,6 +36,21 @@ export interface Channel {
   is_temp_voice_generator?: boolean;
   temp_voice_owner_id?: Snowflake;
   is_announcement?: boolean;
+  permission_overwrites?: PermissionOverwrite[];
+}
+
+export interface PermissionOverwrite {
+  id: Snowflake;
+  type: 0 | 1;
+  allow: number;
+  deny: number;
+}
+
+export interface ChannelPermissionOverwrite {
+  id: Snowflake;
+  type: "role" | "member";
+  allow: number;
+  deny: number;
 }
 
 export interface Role {
@@ -158,6 +173,7 @@ export interface MessageInteraction {
   name: string;
   user_id: Snowflake;
   deferred?: boolean;
+  context_menu?: boolean;
 }
 
 export interface AppMessage {
@@ -190,6 +206,14 @@ export interface Attachment {
   content_type?: string | null;
   size?: number;
   url?: string;
+  spoiler?: boolean;
+  description?: string | null;
+}
+
+export interface AttachmentRef {
+  id: number | Snowflake;
+  filename?: string;
+  description?: string;
   spoiler?: boolean;
 }
 
@@ -249,6 +273,8 @@ export interface CommandSpec {
   name: string;
   description: string;
   options?: CommandOption[];
+  type?: 1 | 2 | 3;
+  default_member_permissions?: number | null;
 }
 
 export interface ApplicationCommand extends CommandSpec {
@@ -272,11 +298,31 @@ export type ComponentInteractionData = { type: "component"; custom_id: string; c
 export type ModalSubmitInteractionData = { type: "modal_submit"; custom_id: string; fields: ModalValue[] };
 export type AutocompleteInteractionData = { type: "autocomplete"; command_id: Snowflake; name: string; options: ResolvedOption[] };
 
+export interface ResolvedMember {
+  role_ids: Snowflake[];
+  nick?: string;
+  timed_out_until?: number;
+  permissions: number;
+}
+
+export interface ResolvedData {
+  users?: Record<Snowflake, User>;
+  members?: Record<Snowflake, ResolvedMember>;
+  messages?: Record<Snowflake, Message>;
+}
+
+export type TargetMember = ResolvedMember & { user: User };
+
+export type UserCommandInteractionData = { type: "user_command"; command_id: Snowflake; name: string; target_id: Snowflake; resolved: ResolvedData };
+export type MessageCommandInteractionData = { type: "message_command"; command_id: Snowflake; name: string; target_id: Snowflake; resolved: ResolvedData };
+
 export type InteractionData =
   | CommandInteractionData
   | ComponentInteractionData
   | ModalSubmitInteractionData
-  | AutocompleteInteractionData;
+  | AutocompleteInteractionData
+  | UserCommandInteractionData
+  | MessageCommandInteractionData;
 
 export type InteractionKind = InteractionData["type"];
 
@@ -393,6 +439,7 @@ export type AuditActionType =
   | "channel_create"
   | "channel_update"
   | "channel_delete"
+  | "overwrite_create"
   | "overwrite_update"
   | "overwrite_delete"
   | "role_create"
@@ -517,6 +564,7 @@ export interface InteractionMessage {
   embeds?: RichEmbed[];
   components?: ActionRow[];
   ephemeral?: boolean;
+  attachments?: AttachmentRef[];
 }
 
 export interface CreateMessage {
@@ -527,6 +575,7 @@ export interface CreateMessage {
   silent?: boolean;
   ttl_secs?: number;
   mention_replied_user?: boolean;
+  attachments?: AttachmentRef[];
 }
 
 export interface EditMessage {
@@ -534,6 +583,7 @@ export interface EditMessage {
   embeds?: RichEmbed[];
   components?: ActionRow[];
   suppress_embeds?: boolean;
+  attachments?: AttachmentRef[];
 }
 
 export interface CreateChannel {
@@ -578,9 +628,30 @@ export interface HistoryQuery {
 export interface AuditLogQuery {
   action_type?: AuditActionType;
   actor_id?: Snowflake;
+  user_id?: Snowflake;
   target_id?: Snowflake;
   before?: Snowflake;
+  after?: Snowflake;
   limit?: number;
+}
+
+export interface DmChannel {
+  id: Snowflake;
+  is_group: boolean;
+  name: string | null;
+  recipients: User[];
+  owner_id?: Snowflake | null;
+  icon_url?: string | null;
+}
+
+export interface DmMessage {
+  id: Snowflake;
+  dm_id: Snowflake;
+  author_id: Snowflake;
+  content: string;
+  edited?: boolean;
+  reply_to?: Snowflake | null;
+  attachments?: Attachment[];
 }
 
 export interface VoiceModeration {

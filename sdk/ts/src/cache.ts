@@ -1,4 +1,5 @@
 import { ALL_PERMISSIONS, Intents } from "./constants.ts";
+import { channelPermissions, layeredOverwrites } from "./permissions.ts";
 import type { RcordApi } from "./routes.ts";
 import type {
   Channel,
@@ -13,6 +14,7 @@ import type {
   Role,
   RoleDeletePayload,
   Snowflake,
+  VoiceState,
 } from "./types.ts";
 
 export interface CacheOptions {
@@ -109,6 +111,7 @@ export class BotCache {
   readonly guilds: LruMap<Snowflake, Guild>;
   readonly channels: LruMap<Snowflake, Channel>;
   readonly roles: LruMap<Snowflake, Role>;
+  readonly voiceStates: LruMap<string, VoiceState>;
   #members: LruMap<string, CachedMember>;
   #channelLists: LruMap<Snowflake, true>;
   #roleLists: LruMap<Snowflake, true>;
@@ -126,6 +129,7 @@ export class BotCache {
     this.channels = new LruMap(options.maxChannels ?? 2_000);
     this.roles = new LruMap(options.maxRoles ?? 2_000);
     this.#members = new LruMap(options.maxMembers ?? 10_000);
+    this.voiceStates = new LruMap(options.maxMembers ?? 10_000);
     this.#channelLists = new LruMap(guilds);
     this.#roleLists = new LruMap(guilds);
     this.#memberTtlMs = options.memberTtlMs ?? 60_000;
@@ -151,6 +155,7 @@ export class BotCache {
     this.channels.clear();
     this.roles.clear();
     this.#members.clear();
+    this.voiceStates.clear();
     this.#channelLists.clear();
     this.#roleLists.clear();
   }
@@ -163,6 +168,9 @@ export class BotCache {
     }
     for (const guild of ready.guilds) {
       this.guilds.set(guild.id, guild);
+    }
+    for (const state of ready.voice_states ?? []) {
+      this.#voice(state);
     }
     if (ready.channels !== undefined) {
       for (const channel of ready.channels) {
@@ -193,6 +201,23 @@ export class BotCache {
         this.#members.delete(key);
       }
     }
+    for (const key of this.voiceStates.keys()) {
+      if (key.startsWith(`${guildId}:`)) {
+        this.voiceStates.delete(key);
+      }
+    }
+  }
+
+  #voice(state: VoiceState): void {
+    if (state.guild_id === null || state.guild_id === undefined) {
+      return;
+    }
+    const key = memberKey(state.guild_id, state.user_id);
+    if (state.channel_id === null) {
+      this.voiceStates.delete(key);
+    } else {
+      this.voiceStates.set(key, state);
+    }
   }
 
   apply(event: string, data: unknown): void {
@@ -209,8 +234,14 @@ export class BotCache {
           }
           this.#channelLists.set(created.guild.id, true);
         }
+        for (const state of created.voice_states ?? []) {
+          this.#voice(state);
+        }
         return;
       }
+      case "VOICE_STATE_UPDATE":
+        this.#voice(data as VoiceState);
+        return;
       case "GUILD_UPDATE": {
         const guild = data as Guild;
         this.guilds.set(guild.id, guild);
@@ -283,6 +314,7 @@ export class BotCache {
       case "GUILD_MEMBER_REMOVE": {
         const removed = data as MemberRemovePayload;
         this.#members.delete(memberKey(removed.guild_id, removed.user_id));
+        this.voiceStates.delete(memberKey(removed.guild_id, removed.user_id));
         return;
       }
       case "GUILD_BAN_ADD": {
@@ -405,6 +437,26 @@ export class BotCache {
       this.#members.set(memberKey(guildId, userId), { detail: fetched, cachedAt: Date.now() });
     }
     return fetched;
+  }
+
+  voiceState(guildId: Snowflake, userId: Snowflake): VoiceState | undefined {
+    return this.voiceStates.peek(memberKey(guildId, userId));
+  }
+
+  voiceChannelOf(guildId: Snowflake, userId: Snowflake): Snowflake | null {
+    return this.voiceState(guildId, userId)?.channel_id ?? null;
+  }
+
+  voiceMembers(channelId: Snowflake): VoiceState[] {
+    return this.voiceStates.values().filter((state) => state.channel_id === channelId);
+  }
+
+  async memberChannelPermissions(channelId: Snowflake, userId: Snowflake): Promise<number> {
+    const channel = await this.channel(channelId);
+    const parent = channel.parent_id === null || channel.parent_id === undefined ? null : await this.channel(channel.parent_id).catch(() => null);
+    const [base, member] = await Promise.all([this.memberPermissions(channel.guild_id, userId), this.member(channel.guild_id, userId)]);
+    const overwrites = layeredOverwrites(parent?.permission_overwrites ?? [], channel.permission_overwrites ?? []);
+    return channelPermissions({ guildId: channel.guild_id, userId, roleIds: member.role_ids, base }, overwrites);
   }
 
   async memberPermissions(guildId: Snowflake, userId: Snowflake): Promise<number> {

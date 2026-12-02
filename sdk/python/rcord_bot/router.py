@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
-from .builders import SlashCommandBuilder, validate_commands
+from .builders import ContextMenuCommandBuilder, SlashCommandBuilder, validate_commands
 from .errors import BuilderError
 from .interaction import Interaction
 from .models import CommandSpec
@@ -22,6 +22,22 @@ CogCallback = Callable[[Any, Interaction], Awaitable[object]]
 EventCallback = Callable[[Any, Any], Awaitable[object]]
 ErrorHandler = Callable[[BaseException, Interaction], Awaitable[object]]
 RouteKind = Literal["button", "select", "modal"]
+CommandData = SlashCommandBuilder | ContextMenuCommandBuilder | CommandSpec
+
+
+@dataclass(frozen=True)
+class AutoDefer:
+    ephemeral: bool = False
+    margin: float = 1.0
+
+
+AutoDeferInput = bool | AutoDefer | None
+
+
+def _auto_defer(value: AutoDeferInput) -> AutoDefer | None:
+    if value is None or value is False:
+        return None
+    return AutoDefer() if value is True else value
 
 COOLDOWN_ENTRIES = 10_000
 
@@ -36,18 +52,34 @@ class RouterMessages:
     cooldown: Callable[[int], str] = _french_cooldown
 
 
-def _spec_of(data: SlashCommandBuilder | CommandSpec) -> CommandSpec:
-    spec = data.to_dict() if isinstance(data, SlashCommandBuilder) else copy.deepcopy(data)
+def _spec_of(data: CommandData) -> CommandSpec:
+    spec = data.to_dict() if isinstance(data, (SlashCommandBuilder, ContextMenuCommandBuilder)) else copy.deepcopy(data)
     validate_commands([spec])
     return spec
 
 
+def _key(kind: int, name: str) -> str:
+    return f"{kind}:{name}"
+
+
+_TYPE_PREFIX = {1: "/", 2: "user menu ", 3: "message menu "}
+
+
 class SlashCommand:
-    def __init__(self, data: SlashCommandBuilder | CommandSpec, callback: CogCallback | None, *, guild_id: str | None = None, cooldown: float = 0.0) -> None:
+    def __init__(
+        self,
+        data: CommandData,
+        callback: CogCallback | None,
+        *,
+        guild_id: str | None = None,
+        cooldown: float = 0.0,
+        auto_defer: AutoDeferInput = None,
+    ) -> None:
         self.spec = _spec_of(data)
         self.callback = callback
         self.guild_id = guild_id
         self.cooldown = cooldown
+        self.auto_defer = _auto_defer(auto_defer)
         self.subcommands: dict[str, CogCallback] = {}
         self.completers: dict[str, CogCallback] = {}
 
@@ -86,15 +118,58 @@ class EventListener:
 Declared = SlashCommand | PrefixRoute | EventListener
 
 
-def slash(data: SlashCommandBuilder | CommandSpec, *, guild_id: str | None = None, cooldown: float = 0.0) -> Callable[[CogCallback], SlashCommand]:
+def slash(
+    data: SlashCommandBuilder | CommandSpec, *, guild_id: str | None = None, cooldown: float = 0.0, auto_defer: AutoDeferInput = None
+) -> Callable[[CogCallback], SlashCommand]:
     def register(callback: CogCallback) -> SlashCommand:
-        return SlashCommand(data, callback, guild_id=guild_id, cooldown=cooldown)
+        return SlashCommand(data, callback, guild_id=guild_id, cooldown=cooldown, auto_defer=auto_defer)
 
     return register
 
 
-def slash_group(data: SlashCommandBuilder | CommandSpec, *, guild_id: str | None = None, cooldown: float = 0.0) -> SlashCommand:
-    return SlashCommand(data, None, guild_id=guild_id, cooldown=cooldown)
+def slash_group(data: SlashCommandBuilder | CommandSpec, *, guild_id: str | None = None, cooldown: float = 0.0, auto_defer: AutoDeferInput = None) -> SlashCommand:
+    return SlashCommand(data, None, guild_id=guild_id, cooldown=cooldown, auto_defer=auto_defer)
+
+
+def _menu(kind: Literal["user", "message"], data: str | ContextMenuCommandBuilder, default_member_permissions: int | None) -> ContextMenuCommandBuilder:
+    builder = ContextMenuCommandBuilder(data, kind) if isinstance(data, str) else data
+    if builder.kind != (2 if kind == "user" else 3):
+        raise BuilderError(f"{builder.name} is not a {kind} context menu")
+    if default_member_permissions is not None:
+        builder.set_default_member_permissions(default_member_permissions)
+    return builder
+
+
+def user_command(
+    data: str | ContextMenuCommandBuilder,
+    *,
+    guild_id: str | None = None,
+    cooldown: float = 0.0,
+    auto_defer: AutoDeferInput = None,
+    default_member_permissions: int | None = None,
+) -> Callable[[CogCallback], SlashCommand]:
+    builder = _menu("user", data, default_member_permissions)
+
+    def register(callback: CogCallback) -> SlashCommand:
+        return SlashCommand(builder, callback, guild_id=guild_id, cooldown=cooldown, auto_defer=auto_defer)
+
+    return register
+
+
+def message_command(
+    data: str | ContextMenuCommandBuilder,
+    *,
+    guild_id: str | None = None,
+    cooldown: float = 0.0,
+    auto_defer: AutoDeferInput = None,
+    default_member_permissions: int | None = None,
+) -> Callable[[CogCallback], SlashCommand]:
+    builder = _menu("message", data, default_member_permissions)
+
+    def register(callback: CogCallback) -> SlashCommand:
+        return SlashCommand(builder, callback, guild_id=guild_id, cooldown=cooldown, auto_defer=auto_defer)
+
+    return register
 
 
 def _route(kind: RouteKind, prefix: str) -> Callable[[CogCallback], PrefixRoute]:
@@ -171,6 +246,7 @@ class _Command:
     guild_id: str | None
     cooldown: float
     cog: str | None
+    auto_defer: AutoDefer | None = None
 
 
 @dataclass
@@ -185,6 +261,7 @@ class _Resolution:
     handler: Handler | None = None
     wait: float = 0.0
     found: bool = field(default=False)
+    auto_defer: AutoDefer | None = None
 
 
 def _bind(callback: CogCallback, cog: Cog) -> Handler:
@@ -215,7 +292,7 @@ class InteractionRouter:
 
     @property
     def command_names(self) -> list[str]:
-        return list(self._commands)
+        return [entry.spec["name"] for entry in self._commands.values()]
 
     def on_error(self, handler: ErrorHandler) -> ErrorHandler:
         self._error_handlers.append(handler)
@@ -223,7 +300,7 @@ class InteractionRouter:
 
     def command(
         self,
-        data: SlashCommandBuilder | CommandSpec,
+        data: CommandData,
         run: Handler | None = None,
         *,
         subcommands: Mapping[str, Handler] | None = None,
@@ -231,19 +308,53 @@ class InteractionRouter:
         guild_id: str | None = None,
         cooldown: float = 0.0,
         cog: str | None = None,
+        auto_defer: AutoDeferInput = None,
     ) -> InteractionRouter:
         spec = _spec_of(data)
-        if spec["name"] in self._commands:
-            raise BuilderError(f"the command /{spec['name']} is already registered")
+        kind = spec.get("type", 1)
+        key = _key(kind, spec["name"])
+        label = f"{_TYPE_PREFIX.get(kind, '')}{spec['name']}"
+        if key in self._commands:
+            raise BuilderError(f"the {label} is already registered")
         if run is None and not subcommands:
-            raise BuilderError(f"the command /{spec['name']} needs a handler or subcommands")
+            raise BuilderError(f"the {label} needs a handler or subcommands")
+        if kind != 1 and (subcommands or autocomplete is not None):
+            raise BuilderError(f"the context menu {spec['name']} takes neither subcommands nor autocomplete")
         completers: dict[str, Handler] = {}
         if callable(autocomplete):
             completers[""] = autocomplete
         elif autocomplete is not None:
             completers.update(autocomplete)
-        self._commands[spec["name"]] = _Command(spec, run, dict(subcommands or {}), completers, guild_id, cooldown, cog)
+        self._commands[key] = _Command(spec, run, dict(subcommands or {}), completers, guild_id, cooldown, cog, _auto_defer(auto_defer))
         return self
+
+    def user_command(
+        self,
+        data: str | ContextMenuCommandBuilder,
+        run: Handler,
+        *,
+        guild_id: str | None = None,
+        cooldown: float = 0.0,
+        auto_defer: AutoDeferInput = None,
+        default_member_permissions: int | None = None,
+        cog: str | None = None,
+    ) -> InteractionRouter:
+        builder = _menu("user", data, default_member_permissions)
+        return self.command(builder, run, guild_id=guild_id, cooldown=cooldown, auto_defer=auto_defer, cog=cog)
+
+    def message_command(
+        self,
+        data: str | ContextMenuCommandBuilder,
+        run: Handler,
+        *,
+        guild_id: str | None = None,
+        cooldown: float = 0.0,
+        auto_defer: AutoDeferInput = None,
+        default_member_permissions: int | None = None,
+        cog: str | None = None,
+    ) -> InteractionRouter:
+        builder = _menu("message", data, default_member_permissions)
+        return self.command(builder, run, guild_id=guild_id, cooldown=cooldown, auto_defer=auto_defer, cog=cog)
 
     def route(self, kind: RouteKind, prefix: str, run: Handler, cog: str | None = None) -> InteractionRouter:
         if not prefix:
@@ -260,7 +371,16 @@ class InteractionRouter:
                     run = None if entry.callback is None else _bind(entry.callback, cog)
                     subcommands = {path: _bind(callback, cog) for path, callback in entry.subcommands.items()}
                     completers = {option: _bind(callback, cog) for option, callback in entry.completers.items()}
-                    self.command(entry.spec, run, subcommands=subcommands, autocomplete=completers or None, guild_id=entry.guild_id, cooldown=entry.cooldown, cog=cog.name)
+                    self.command(
+                        entry.spec,
+                        run,
+                        subcommands=subcommands,
+                        autocomplete=completers or None,
+                        guild_id=entry.guild_id,
+                        cooldown=entry.cooldown,
+                        cog=cog.name,
+                        auto_defer=entry.auto_defer,
+                    )
                 elif isinstance(entry, PrefixRoute):
                     self.route(entry.kind, entry.prefix, _bind(entry.callback, cog), cog.name)
         except Exception:
@@ -283,7 +403,7 @@ class InteractionRouter:
     def _cooldown(self, entry: _Command, interaction: Interaction) -> float:
         if entry.cooldown <= 0:
             return 0.0
-        key = f"{entry.spec['name']}:{interaction.user['id']}"
+        key = f"{entry.spec.get('type', 1)}:{entry.spec['name']}:{interaction.user['id']}"
         now = time.monotonic()
         until = self._cooldowns.get(key, 0.0)
         if until > now:
@@ -294,10 +414,23 @@ class InteractionRouter:
             self._cooldowns.popitem(last=False)
         return 0.0
 
+    def _route_kind(self, interaction: Interaction) -> RouteKind | None:
+        if interaction.is_modal_submit:
+            return "modal"
+        if interaction.is_component:
+            return "button" if interaction.is_button else "select"
+        return None
+
     def _resolve(self, interaction: Interaction) -> _Resolution:
         kind = interaction.kind
+        if interaction.is_context_menu:
+            entry = self._commands.get(_key(interaction.command_type or 0, interaction.command_name or ""))
+            if entry is None or entry.run is None:
+                return _Resolution()
+            wait = self._cooldown(entry, interaction)
+            return _Resolution(None if wait > 0 else entry.run, wait, True, entry.auto_defer)
         if kind in ("command", "autocomplete"):
-            entry = self._commands.get(interaction.command_name or "")
+            entry = self._commands.get(_key(1, interaction.command_name or ""))
             if entry is None:
                 return _Resolution()
             if kind == "autocomplete":
@@ -309,17 +442,20 @@ class InteractionRouter:
             if handler is None:
                 return _Resolution()
             wait = self._cooldown(entry, interaction)
-            return _Resolution(None if wait > 0 else handler, wait, True)
-        route_kind: RouteKind = "modal" if kind == "modal_submit" else ("button" if interaction.is_button else "select")
+            return _Resolution(None if wait > 0 else handler, wait, True, entry.auto_defer)
+        route_kind = self._route_kind(interaction)
+        if route_kind is None:
+            return _Resolution()
         found = _longest(self._routes[route_kind], interaction.custom_id or "")
         return _Resolution(None if found is None else found.run, found=found is not None)
 
     def handles(self, interaction: Interaction) -> bool:
-        kind = interaction.kind
-        if kind in ("command", "autocomplete"):
-            return (interaction.command_name or "") in self._commands
-        route_kind: RouteKind = "modal" if kind == "modal_submit" else ("button" if interaction.is_button else "select")
-        return _longest(self._routes[route_kind], interaction.custom_id or "") is not None
+        if interaction.is_context_menu:
+            return _key(interaction.command_type or 0, interaction.command_name or "") in self._commands
+        if interaction.kind in ("command", "autocomplete"):
+            return _key(1, interaction.command_name or "") in self._commands
+        route_kind = self._route_kind(interaction)
+        return route_kind is not None and _longest(self._routes[route_kind], interaction.custom_id or "") is not None
 
     async def dispatch(self, interaction: Interaction, log: logging.Logger) -> bool:
         resolution = self._resolve(interaction)
@@ -331,6 +467,8 @@ class InteractionRouter:
             except Exception:
                 log.warning("cooldown notice failed", exc_info=True)
             return True
+        if resolution.auto_defer is not None:
+            interaction.auto_defer(ephemeral=resolution.auto_defer.ephemeral, margin=resolution.auto_defer.margin)
         try:
             await resolution.handler(interaction)
         except Exception as error:

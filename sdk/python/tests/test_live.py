@@ -521,6 +521,11 @@ class LiveP2PTest(unittest.IsolatedAsyncioTestCase):
             await api.set_overwrite(room["id"], alice.id, "member", allow=Permissions.VIEW_CHANNEL)
             self.assertTrue(any(entry["channel_id"] == room["id"] for entry in await api.guild_overwrites(gid)))
             await api.delete_overwrite(room["id"], alice.id)
+            written = await api.set_permissions(room["id"], alice.id, 1, deny=Permissions.ADD_REACTIONS, reason="balayage")
+            self.assertEqual((written["id"], written["type"], written["deny"]), (alice.id, 1, Permissions.ADD_REACTIONS))
+            await api.delete_permissions(room["id"], alice.id, reason="balayage")
+            dm = await api.open_dm(alice.id)
+            self.assertEqual((await api.send_dm_message(dm["id"], "balayage"))["content"], "balayage")
             await api.set_overwrite(room["id"], alice.id, "member", allow=Permissions.VIEW_CHANNEL)
             self.assertIsInstance(await api.sync_permissions(room["id"]), list)
             posted = await api.send_message(

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Literal
 from urllib.parse import quote
 
 from .models import (
@@ -14,6 +16,8 @@ from .models import (
     ChannelPermissions,
     CommandSpec,
     CreateMessage,
+    DmChannel,
+    DmMessage,
     EditMessage,
     Guild,
     GuildBan,
@@ -27,6 +31,7 @@ from .models import (
     MemberUpdate,
     Message,
     OverwriteTarget,
+    PermissionOverwrite,
     ReactionSummary,
     ReactionUsers,
     Role,
@@ -36,7 +41,7 @@ from .models import (
     Webhook,
     WebhookMessage,
 )
-from .constants import TimeoutDuration
+from .files import PreparedFile
 from .rest import QueryValue, RestClient
 
 
@@ -61,6 +66,8 @@ BOT_ROUTES: tuple[RouteDescription, ...] = (
     RouteDescription("PATCH", "/channels/{id}", "edit_channel"),
     RouteDescription("DELETE", "/channels/{id}", "delete_channel"),
     RouteDescription("GET", "/channels/{id}/permissions", "channel_permissions"),
+    RouteDescription("PUT", "/channels/{id}/permissions/{target_id}", "set_permissions"),
+    RouteDescription("DELETE", "/channels/{id}/permissions/{target_id}", "delete_permissions"),
     RouteDescription("GET", "/channels/{id}/overwrites", "overwrites"),
     RouteDescription("GET", "/guilds/{id}/overwrites", "guild_overwrites"),
     RouteDescription("PUT", "/channels/{id}/overwrites/{target_id}", "set_overwrite"),
@@ -87,6 +94,8 @@ BOT_ROUTES: tuple[RouteDescription, ...] = (
     RouteDescription("PATCH", "/threads/{id}", "edit_thread"),
     RouteDescription("GET", "/threads/{id}/messages", "thread_messages"),
     RouteDescription("POST", "/threads/{id}/messages", "send_thread_message"),
+    RouteDescription("POST", "/users/@me/channels", "open_dm"),
+    RouteDescription("POST", "/dms/{id}/messages", "send_dm_message"),
     RouteDescription("GET", "/guilds/{id}/roles", "roles"),
     RouteDescription("POST", "/guilds/{id}/roles", "create_role"),
     RouteDescription("PATCH", "/guilds/{id}/roles/{role_id}", "edit_role"),
@@ -121,6 +130,15 @@ def _segment(value: str) -> str:
     return quote(value, safe="")
 
 
+_SNOWFLAKE = re.compile(r"\d{1,20}")
+
+
+def _snowflake(value: str) -> str:
+    if not _SNOWFLAKE.fullmatch(value):
+        raise ValueError(f"{value!r} is not an rcord identifier")
+    return value
+
+
 def _kept(values: Mapping[str, object]) -> JsonObject:
     return {key: value for key, value in values.items() if value is not None}
 
@@ -153,8 +171,8 @@ class RcordApi:
     async def channels(self, guild_id: str) -> list[Channel]:
         return await self.rest.get(f"/guilds/{_segment(guild_id)}/channels")
 
-    async def create_channel(self, guild_id: str, name: str, kind: ChannelKind = "text", *, parent_id: str | None = None) -> Channel:
-        return await self.rest.post(f"/guilds/{_segment(guild_id)}/channels", _kept({"name": name, "kind": kind, "parent_id": parent_id}))
+    async def create_channel(self, guild_id: str, name: str, kind: ChannelKind = "text", *, parent_id: str | None = None, reason: str | None = None) -> Channel:
+        return await self.rest.post(f"/guilds/{_segment(guild_id)}/channels", _kept({"name": name, "kind": kind, "parent_id": parent_id}), reason=reason)
 
     async def channel(self, channel_id: str) -> Channel:
         return await self.rest.get(f"/channels/{_segment(channel_id)}")
@@ -172,6 +190,7 @@ class RcordApi:
         detach: bool = False,
         is_temp_voice_generator: bool | None = None,
         is_announcement: bool | None = None,
+        reason: str | None = None,
     ) -> Channel:
         body = _kept(
             {
@@ -187,13 +206,22 @@ class RcordApi:
         )
         if detach:
             body["parent_id"] = None
-        return await self.rest.patch(f"/channels/{_segment(channel_id)}", body)
+        return await self.rest.patch(f"/channels/{_segment(channel_id)}", body, reason=reason)
 
-    async def delete_channel(self, channel_id: str) -> None:
-        await self.rest.delete(f"/channels/{_segment(channel_id)}")
+    async def delete_channel(self, channel_id: str, *, reason: str | None = None) -> None:
+        await self.rest.delete(f"/channels/{_segment(channel_id)}", reason=reason)
 
     async def channel_permissions(self, channel_id: str) -> ChannelPermissions:
         return await self.rest.get(f"/channels/{_segment(channel_id)}/permissions")
+
+    async def set_permissions(
+        self, channel_id: str, target_id: str, overwrite_type: Literal[0, 1], *, allow: int = 0, deny: int = 0, reason: str | None = None
+    ) -> PermissionOverwrite:
+        body = {"type": overwrite_type, "allow": allow, "deny": deny}
+        return await self.rest.put(f"/channels/{_segment(channel_id)}/permissions/{_segment(target_id)}", body, reason=reason)
+
+    async def delete_permissions(self, channel_id: str, target_id: str, *, reason: str | None = None) -> None:
+        await self.rest.delete(f"/channels/{_segment(channel_id)}/permissions/{_segment(target_id)}", reason=reason)
 
     async def overwrites(self, channel_id: str) -> list[ChannelOverwrite]:
         return await self.rest.get(f"/channels/{_segment(channel_id)}/overwrites")
@@ -201,39 +229,42 @@ class RcordApi:
     async def guild_overwrites(self, guild_id: str) -> list[ChannelOverwrite]:
         return await self.rest.get(f"/guilds/{_segment(guild_id)}/overwrites")
 
-    async def set_overwrite(self, channel_id: str, target_id: str, target_kind: OverwriteTarget, *, allow: int = 0, deny: int = 0) -> ChannelOverwrite:
+    async def set_overwrite(
+        self, channel_id: str, target_id: str, target_kind: OverwriteTarget, *, allow: int = 0, deny: int = 0, reason: str | None = None
+    ) -> ChannelOverwrite:
         return await self.rest.put(
             f"/channels/{_segment(channel_id)}/overwrites/{_segment(target_id)}",
             {"target_kind": target_kind, "allow": allow, "deny": deny},
+            reason=reason,
         )
 
-    async def delete_overwrite(self, channel_id: str, target_id: str) -> None:
-        await self.rest.delete(f"/channels/{_segment(channel_id)}/overwrites/{_segment(target_id)}")
+    async def delete_overwrite(self, channel_id: str, target_id: str, *, reason: str | None = None) -> None:
+        await self.rest.delete(f"/channels/{_segment(channel_id)}/overwrites/{_segment(target_id)}", reason=reason)
 
-    async def sync_permissions(self, channel_id: str) -> list[ChannelOverwrite]:
-        return await self.rest.post(f"/channels/{_segment(channel_id)}/sync-permissions")
+    async def sync_permissions(self, channel_id: str, *, reason: str | None = None) -> list[ChannelOverwrite]:
+        return await self.rest.post(f"/channels/{_segment(channel_id)}/sync-permissions", reason=reason)
 
     async def messages(self, channel_id: str, *, around: str | None = None, before: str | None = None, after: str | None = None, limit: int | None = None) -> list[Message]:
         query: dict[str, QueryValue] = {"around": around, "before": before, "after": after, "limit": limit}
         return await self.rest.get(f"/channels/{_segment(channel_id)}/messages", query=query)
 
-    async def send_message(self, channel_id: str, body: CreateMessage) -> Message:
-        return await self.rest.post(f"/channels/{_segment(channel_id)}/messages", _kept(body))
+    async def send_message(self, channel_id: str, body: CreateMessage, files: Sequence[PreparedFile] = ()) -> Message:
+        return await self.rest.post(f"/channels/{_segment(channel_id)}/messages", _kept(body), files=files)
 
     async def message(self, channel_id: str, message_id: str) -> Message:
         return await self.rest.get(f"/channels/{_segment(channel_id)}/messages/{_segment(message_id)}")
 
-    async def edit_message(self, channel_id: str, message_id: str, body: EditMessage) -> Message:
-        return await self.rest.patch(f"/channels/{_segment(channel_id)}/messages/{_segment(message_id)}", _kept(body))
+    async def edit_message(self, channel_id: str, message_id: str, body: EditMessage, files: Sequence[PreparedFile] = ()) -> Message:
+        return await self.rest.patch(f"/channels/{_segment(channel_id)}/messages/{_segment(message_id)}", _kept(body), files=files)
 
-    async def delete_message(self, channel_id: str, message_id: str) -> None:
-        await self.rest.delete(f"/channels/{_segment(channel_id)}/messages/{_segment(message_id)}")
+    async def delete_message(self, channel_id: str, message_id: str, *, reason: str | None = None) -> None:
+        await self.rest.delete(f"/channels/{_segment(channel_id)}/messages/{_segment(message_id)}", reason=reason)
 
     async def typing(self, channel_id: str) -> None:
         await self.rest.post(f"/channels/{_segment(channel_id)}/typing")
 
-    async def bulk_delete(self, channel_id: str, message_ids: Iterable[str]) -> BulkDeleteResult:
-        return await self.rest.post(f"/channels/{_segment(channel_id)}/messages/bulk-delete", {"messages": list(message_ids)})
+    async def bulk_delete(self, channel_id: str, message_ids: Iterable[str], *, reason: str | None = None) -> BulkDeleteResult:
+        return await self.rest.post(f"/channels/{_segment(channel_id)}/messages/bulk-delete", {"messages": list(message_ids)}, reason=reason)
 
     def _reaction_path(self, channel_id: str, message_id: str, emoji: str | None) -> str:
         base = f"/channels/{_segment(channel_id)}/messages/{_segment(message_id)}/reactions"
@@ -251,17 +282,17 @@ class RcordApi:
     async def reactions(self, channel_id: str, message_id: str) -> list[ReactionUsers]:
         return await self.rest.get(self._reaction_path(channel_id, message_id, None))
 
-    async def clear_reactions(self, channel_id: str, message_id: str) -> list[ReactionSummary]:
-        return await self.rest.delete(self._reaction_path(channel_id, message_id, None))
+    async def clear_reactions(self, channel_id: str, message_id: str, *, reason: str | None = None) -> list[ReactionSummary]:
+        return await self.rest.delete(self._reaction_path(channel_id, message_id, None), reason=reason)
 
     async def pins(self, channel_id: str) -> list[Message]:
         return await self.rest.get(f"/channels/{_segment(channel_id)}/pins")
 
-    async def pin(self, channel_id: str, message_id: str) -> None:
-        await self.rest.put(f"/channels/{_segment(channel_id)}/pins/{_segment(message_id)}")
+    async def pin(self, channel_id: str, message_id: str, *, reason: str | None = None) -> None:
+        await self.rest.put(f"/channels/{_segment(channel_id)}/pins/{_segment(message_id)}", reason=reason)
 
-    async def unpin(self, channel_id: str, message_id: str) -> None:
-        await self.rest.delete(f"/channels/{_segment(channel_id)}/pins/{_segment(message_id)}")
+    async def unpin(self, channel_id: str, message_id: str, *, reason: str | None = None) -> None:
+        await self.rest.delete(f"/channels/{_segment(channel_id)}/pins/{_segment(message_id)}", reason=reason)
 
     async def create_thread(self, channel_id: str, message_id: str, name: str) -> Thread:
         return await self.rest.post(f"/channels/{_segment(channel_id)}/messages/{_segment(message_id)}/threads", {"name": name})
@@ -272,8 +303,8 @@ class RcordApi:
     async def thread(self, thread_id: str) -> Thread:
         return await self.rest.get(f"/threads/{_segment(thread_id)}")
 
-    async def edit_thread(self, thread_id: str, *, name: str | None = None, archived: bool | None = None) -> Thread:
-        return await self.rest.patch(f"/threads/{_segment(thread_id)}", _kept({"name": name, "archived": archived}))
+    async def edit_thread(self, thread_id: str, *, name: str | None = None, archived: bool | None = None, reason: str | None = None) -> Thread:
+        return await self.rest.patch(f"/threads/{_segment(thread_id)}", _kept({"name": name, "archived": archived}), reason=reason)
 
     async def thread_messages(
         self, thread_id: str, *, around: str | None = None, before: str | None = None, after: str | None = None, limit: int | None = None
@@ -281,8 +312,14 @@ class RcordApi:
         query: dict[str, QueryValue] = {"around": around, "before": before, "after": after, "limit": limit}
         return await self.rest.get(f"/threads/{_segment(thread_id)}/messages", query=query)
 
-    async def send_thread_message(self, thread_id: str, body: CreateMessage) -> Message:
-        return await self.rest.post(f"/threads/{_segment(thread_id)}/messages", _kept(body))
+    async def send_thread_message(self, thread_id: str, body: CreateMessage, files: Sequence[PreparedFile] = ()) -> Message:
+        return await self.rest.post(f"/threads/{_segment(thread_id)}/messages", _kept(body), files=files)
+
+    async def open_dm(self, recipient_id: str) -> DmChannel:
+        return await self.rest.post("/users/@me/channels", {"recipient_id": _snowflake(recipient_id)})
+
+    async def send_dm_message(self, dm_id: str, content: str) -> DmMessage:
+        return await self.rest.post(f"/dms/{_segment(dm_id)}/messages", {"content": content})
 
     async def roles(self, guild_id: str) -> list[Role]:
         return await self.rest.get(f"/guilds/{_segment(guild_id)}/roles")
@@ -297,9 +334,10 @@ class RcordApi:
         position: int | None = None,
         permissions: int | None = None,
         mentionable: bool | None = None,
+        reason: str | None = None,
     ) -> Role:
         body = _kept({"name": name, "color": color, "hoist": hoist, "position": position, "permissions": permissions, "mentionable": mentionable})
-        return await self.rest.post(f"/guilds/{_segment(guild_id)}/roles", body)
+        return await self.rest.post(f"/guilds/{_segment(guild_id)}/roles", body, reason=reason)
 
     async def edit_role(
         self,
@@ -312,39 +350,41 @@ class RcordApi:
         position: int | None = None,
         permissions: int | None = None,
         mentionable: bool | None = None,
+        reason: str | None = None,
     ) -> Role:
         body = _kept({"name": name, "color": color, "hoist": hoist, "position": position, "permissions": permissions, "mentionable": mentionable})
-        return await self.rest.patch(f"/guilds/{_segment(guild_id)}/roles/{_segment(role_id)}", body)
+        return await self.rest.patch(f"/guilds/{_segment(guild_id)}/roles/{_segment(role_id)}", body, reason=reason)
 
-    async def delete_role(self, guild_id: str, role_id: str) -> None:
-        await self.rest.delete(f"/guilds/{_segment(guild_id)}/roles/{_segment(role_id)}")
+    async def delete_role(self, guild_id: str, role_id: str, *, reason: str | None = None) -> None:
+        await self.rest.delete(f"/guilds/{_segment(guild_id)}/roles/{_segment(role_id)}", reason=reason)
 
-    async def add_role(self, guild_id: str, user_id: str, role_id: str) -> None:
-        await self.rest.put(f"/guilds/{_segment(guild_id)}/members/{_segment(user_id)}/roles/{_segment(role_id)}")
+    async def add_role(self, guild_id: str, user_id: str, role_id: str, *, reason: str | None = None) -> None:
+        await self.rest.put(f"/guilds/{_segment(guild_id)}/members/{_segment(user_id)}/roles/{_segment(role_id)}", reason=reason)
 
-    async def remove_role(self, guild_id: str, user_id: str, role_id: str) -> None:
-        await self.rest.delete(f"/guilds/{_segment(guild_id)}/members/{_segment(user_id)}/roles/{_segment(role_id)}")
+    async def remove_role(self, guild_id: str, user_id: str, role_id: str, *, reason: str | None = None) -> None:
+        await self.rest.delete(f"/guilds/{_segment(guild_id)}/members/{_segment(user_id)}/roles/{_segment(role_id)}", reason=reason)
 
     async def kick(self, guild_id: str, user_id: str, reason: str | None = None) -> None:
-        await self.rest.request("DELETE", f"/guilds/{_segment(guild_id)}/members/{_segment(user_id)}", None if reason is None else {"reason": reason})
+        body = None if reason is None else {"reason": reason}
+        await self.rest.request("DELETE", f"/guilds/{_segment(guild_id)}/members/{_segment(user_id)}", body, reason=reason)
 
     async def edit_member(self, guild_id: str, user_id: str, *, communication_disabled_until: int | None = None, clear_timeout: bool = False, reason: str | None = None) -> MemberUpdate:
         body = _kept({"communication_disabled_until": communication_disabled_until, "reason": reason})
         if clear_timeout:
             body["communication_disabled_until"] = None
-        return await self.rest.patch(f"/guilds/{_segment(guild_id)}/members/{_segment(user_id)}", body)
+        return await self.rest.patch(f"/guilds/{_segment(guild_id)}/members/{_segment(user_id)}", body, reason=reason)
 
     async def set_nickname(self, guild_id: str, user_id: str, nick: str | None, reason: str | None = None) -> GuildMemberProfile:
         body: JsonObject = {"nick": nick}
         if reason is not None:
             body["reason"] = reason
-        return await self.rest.patch(f"/guilds/{_segment(guild_id)}/members/{_segment(user_id)}/nick", body)
+        return await self.rest.patch(f"/guilds/{_segment(guild_id)}/members/{_segment(user_id)}/nick", body, reason=reason)
 
-    async def timeout(self, guild_id: str, user_id: str, duration_secs: TimeoutDuration | None, reason: str | None = None) -> MemberUpdate:
+    async def timeout(self, guild_id: str, user_id: str, duration_secs: int | None, reason: str | None = None) -> MemberUpdate:
         body: JsonObject = {"duration_secs": duration_secs}
         if reason is not None:
             body["reason"] = reason
-        return await self.rest.patch(f"/guilds/{_segment(guild_id)}/members/{_segment(user_id)}/timeout", body)
+        return await self.rest.patch(f"/guilds/{_segment(guild_id)}/members/{_segment(user_id)}/timeout", body, reason=reason)
 
     async def timeouts(self, guild_id: str) -> list[MemberTimeout]:
         return await self.rest.get(f"/guilds/{_segment(guild_id)}/timeouts")
@@ -354,10 +394,10 @@ class RcordApi:
 
     async def ban(self, guild_id: str, user_id: str, *, reason: str | None = None, delete_message_seconds: int | None = None) -> GuildBan:
         body = _kept({"reason": reason, "delete_message_seconds": delete_message_seconds})
-        return await self.rest.put(f"/guilds/{_segment(guild_id)}/bans/{_segment(user_id)}", body)
+        return await self.rest.put(f"/guilds/{_segment(guild_id)}/bans/{_segment(user_id)}", body, reason=reason)
 
-    async def unban(self, guild_id: str, user_id: str) -> None:
-        await self.rest.delete(f"/guilds/{_segment(guild_id)}/bans/{_segment(user_id)}")
+    async def unban(self, guild_id: str, user_id: str, *, reason: str | None = None) -> None:
+        await self.rest.delete(f"/guilds/{_segment(guild_id)}/bans/{_segment(user_id)}", reason=reason)
 
     async def moderate_voice(
         self,
@@ -368,9 +408,10 @@ class RcordApi:
         server_deaf: bool | None = None,
         channel_id: str | None = None,
         disconnect: bool | None = None,
+        reason: str | None = None,
     ) -> VoiceState:
         body = _kept({"server_mute": server_mute, "server_deaf": server_deaf, "channel_id": channel_id, "disconnect": disconnect})
-        return await self.rest.patch(f"/guilds/{_segment(guild_id)}/voice-states/{_segment(user_id)}", body)
+        return await self.rest.patch(f"/guilds/{_segment(guild_id)}/voice-states/{_segment(user_id)}", body, reason=reason)
 
     async def audit_logs(
         self,
@@ -378,21 +419,31 @@ class RcordApi:
         *,
         action_type: str | None = None,
         actor_id: str | None = None,
+        user_id: str | None = None,
         target_id: str | None = None,
         before: str | None = None,
+        after: str | None = None,
         limit: int | None = None,
     ) -> AuditLogPage:
-        query: dict[str, QueryValue] = {"action_type": action_type, "actor_id": actor_id, "target_id": target_id, "before": before, "limit": limit}
+        query: dict[str, QueryValue] = {
+            "action_type": action_type,
+            "actor_id": actor_id,
+            "user_id": user_id,
+            "target_id": target_id,
+            "before": before,
+            "after": after,
+            "limit": limit,
+        }
         return await self.rest.get(f"/guilds/{_segment(guild_id)}/audit-logs", query=query)
 
     async def webhooks(self, guild_id: str) -> list[Webhook]:
         return await self.rest.get(f"/guilds/{_segment(guild_id)}/webhooks")
 
-    async def create_webhook(self, guild_id: str, channel_id: str, name: str, *, avatar_url: str | None = None) -> Webhook:
-        return await self.rest.post(f"/guilds/{_segment(guild_id)}/webhooks", _kept({"channel_id": channel_id, "name": name, "avatar_url": avatar_url}))
+    async def create_webhook(self, guild_id: str, channel_id: str, name: str, *, avatar_url: str | None = None, reason: str | None = None) -> Webhook:
+        return await self.rest.post(f"/guilds/{_segment(guild_id)}/webhooks", _kept({"channel_id": channel_id, "name": name, "avatar_url": avatar_url}), reason=reason)
 
-    async def delete_webhook(self, webhook_id: str) -> None:
-        await self.rest.delete(f"/webhooks/{_segment(webhook_id)}")
+    async def delete_webhook(self, webhook_id: str, *, reason: str | None = None) -> None:
+        await self.rest.delete(f"/webhooks/{_segment(webhook_id)}", reason=reason)
 
     async def execute_webhook(self, webhook_id: str, token: str, body: WebhookMessage) -> Message:
         return await self.rest.post(f"/webhooks/{_segment(webhook_id)}/{_segment(token)}", _kept(body), auth=False)
@@ -400,11 +451,11 @@ class RcordApi:
     async def invites(self, guild_id: str) -> list[InviteInfo]:
         return await self.rest.get(f"/guilds/{_segment(guild_id)}/invites")
 
-    async def create_invite(self, guild_id: str, *, max_uses: int | None = None, ttl_secs: int | None = None) -> Invite:
-        return await self.rest.post(f"/guilds/{_segment(guild_id)}/invites", {"max_uses": max_uses, "ttl_secs": ttl_secs})
+    async def create_invite(self, guild_id: str, *, max_uses: int | None = None, ttl_secs: int | None = None, reason: str | None = None) -> Invite:
+        return await self.rest.post(f"/guilds/{_segment(guild_id)}/invites", {"max_uses": max_uses, "ttl_secs": ttl_secs}, reason=reason)
 
-    async def revoke_invite(self, guild_id: str, code: str) -> None:
-        await self.rest.delete(f"/guilds/{_segment(guild_id)}/invites/{_segment(code)}")
+    async def revoke_invite(self, guild_id: str, code: str, *, reason: str | None = None) -> None:
+        await self.rest.delete(f"/guilds/{_segment(guild_id)}/invites/{_segment(code)}", reason=reason)
 
     async def commands(self, application_id: str, guild_id: str | None = None) -> list[ApplicationCommand]:
         return await self.rest.get(f"/applications/{_segment(application_id)}/commands", query={"guild_id": guild_id})

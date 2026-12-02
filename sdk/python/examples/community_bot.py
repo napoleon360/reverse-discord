@@ -4,30 +4,41 @@ import asyncio
 import logging
 import os
 import re
+import ssl
 import sys
 import time
+import urllib.parse
+from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from rcord_bot import (
     ActionRowBuilder,
+    AutoDefer,
+    BuilderError,
     ButtonBuilder,
     Cog,
     Colors,
     EmbedBuilder,
+    ForbiddenError,
     Intents,
     Interaction,
+    InteractionExpiredError,
     ModalBuilder,
+    NotFoundError,
     Permissions,
     RateLimitEvent,
-    RcordApiError,
     RcordBot,
     SelectMenuBuilder,
     SlashCommandBuilder,
     SubcommandBuilder,
     TextInputBuilder,
+    VoiceConnection,
+    VoiceError,
     button,
+    format_duration,
     has_permission,
     listener,
     modal,
@@ -37,9 +48,10 @@ from rcord_bot import (
     slash,
     slash_group,
     snowflake_time,
-    timeout_duration,
+    timeout_seconds,
 )
 from rcord_bot.models import Channel, ChannelKind, MemberAddPayload, Role
+
 
 TOKEN = os.environ.get("RCORD_BOT_TOKEN", "")
 BASE_URL = os.environ.get("RCORD_URL", "http://127.0.0.1:8080")
@@ -59,11 +71,17 @@ bot = RcordBot(
 )
 
 
-async def allowed(interaction: Interaction, permission: int) -> bool:
-    granted = await bot.cache.member_permissions(interaction.guild_id, interaction.user["id"])
+NO_PERMISSION = "Vous n'avez pas la permission nécessaire pour cette commande."
+
+
+async def allowed(interaction: Interaction, permission: int, scope: str = "guild") -> bool:
+    if scope == "channel":
+        granted = await bot.cache.member_channel_permissions(interaction.channel_id, interaction.user["id"])
+    else:
+        granted = await bot.cache.member_permissions(interaction.guild_id, interaction.user["id"])
     if has_permission(granted, permission):
         return True
-    await interaction.respond("Vous n'avez pas la permission nécessaire pour cette commande.", ephemeral=True)
+    await interaction.reply_ephemeral(NO_PERMISSION)
     return False
 
 
@@ -128,6 +146,50 @@ class WelcomeCog(Cog):
         await bot.send_message(channel["id"], embeds=[embed])
 
 
+async def top_position(guild_id: str, user_id: str) -> int:
+    roles = await bot.cache.guild_roles(guild_id)
+    member = await bot.cache.member(guild_id, user_id)
+    return max([0] + [role["position"] for role in roles if role["id"] in member["role_ids"]])
+
+
+async def target_problem(interaction: Interaction, target_id: str) -> str | None:
+    guild = await bot.cache.guild(interaction.guild_id)
+    own = bot.user["id"] if bot.user else ""
+    if target_id == interaction.user["id"]:
+        return "Vous ne pouvez pas vous modérer vous-même."
+    if target_id == own:
+        return "Le robot ne peut pas se modérer lui-même."
+    if target_id == guild["owner_id"]:
+        return "Le propriétaire du serveur ne peut pas être modéré."
+    try:
+        await bot.cache.member(interaction.guild_id, target_id)
+    except NotFoundError:
+        return f"<@{target_id}> n'est pas membre de ce serveur."
+    target = await top_position(interaction.guild_id, target_id)
+    if interaction.user["id"] != guild["owner_id"] and target >= await top_position(interaction.guild_id, interaction.user["id"]):
+        return f"Vous ne pouvez pas modérer <@{target_id}> : son rôle le plus haut est égal ou supérieur au vôtre."
+    if has_permission(await bot.cache.member_permissions(interaction.guild_id, target_id), Permissions.ADMINISTRATOR):
+        return f"<@{target_id}> est administrateur du serveur : il ne peut pas être modéré."
+    if target >= await top_position(interaction.guild_id, own):
+        return f"<@{target_id}> est hors de portée du robot : son rôle est au-dessus de celui du robot."
+    return None
+
+
+def audit_reason(interaction: Interaction, fallback: str) -> str:
+    given = (interaction.get_string("raison") or "").strip()
+    return f"{given or fallback} (par {interaction.user_name})"
+
+
+async def refused_action(interaction: Interaction, target_id: str, error: Exception) -> bool:
+    if isinstance(error, ForbiddenError):
+        await interaction.reply_ephemeral(f"<@{target_id}> est hors de portée du robot : son rôle est au-dessus de celui du robot.")
+        return True
+    if isinstance(error, NotFoundError):
+        await interaction.reply_ephemeral(f"<@{target_id}> n'est pas membre de ce serveur.")
+        return True
+    return False
+
+
 class ModerationCog(Cog):
     name = "moderation"
 
@@ -141,18 +203,27 @@ class ModerationCog(Cog):
         .add_subcommand(
             SubcommandBuilder("exclure", "Exclut temporairement un membre")
             .add_user_option("membre", "Membre visé", required=True)
-            .add_integer_option("duree", "Durée", required=True, choices=[("1 minute", 60), ("10 minutes", 600), ("1 heure", 3_600), ("1 jour", 86_400)])
+            .add_string_option("duree", "10s, 5m, 2h ou 7d (28 jours au plus)", required=True, max_length=20)
+            .add_string_option("raison", "Raison", max_length=200)
         )
-        .add_subcommand(SubcommandBuilder("expulser", "Expulse un membre").add_user_option("membre", "Membre visé", required=True).add_string_option("raison", "Raison"))
-        .add_subcommand(SubcommandBuilder("purge", "Supprime les derniers messages du salon").add_integer_option("nombre", "De 2 à 100", required=True, min_value=2, max_value=100))
+        .add_subcommand(SubcommandBuilder("expulser", "Expulse un membre").add_user_option("membre", "Membre visé", required=True).add_string_option("raison", "Raison", max_length=200))
+        .add_subcommand(
+            SubcommandBuilder("purge", "Supprime les derniers messages du salon")
+            .add_integer_option("nombre", "De 2 à 100", required=True, min_value=2, max_value=100)
+            .add_string_option("raison", "Raison", max_length=200)
+        ),
+        auto_defer=AutoDefer(ephemeral=True),
     )
 
     @mod.subcommand("avertir")
     async def warn(self, interaction: Interaction) -> None:
-        await interaction.defer()
+        target = interaction.get_user_id("membre") or ""
         if not await allowed(interaction, Permissions.MODERATE_MEMBERS):
             return
-        target = interaction.get_user_id("membre") or ""
+        problem = await target_problem(interaction, target)
+        if problem is not None:
+            await interaction.reply_ephemeral(problem)
+            return
         key = f"{interaction.guild_id}:{target}"
         self.warnings[key] = self.warnings.get(key, 0) + 1
         embed = (
@@ -160,43 +231,56 @@ class ModerationCog(Cog):
             .add_fields(("Raison", interaction.require_string("raison")), ("Total", str(self.warnings[key]), True))
             .set_footer(f"Par {interaction.user_name}")
         )
-        await interaction.respond(embeds=[embed])
+        await interaction.reply(embeds=[embed])
 
     @mod.subcommand("exclure")
     async def mute(self, interaction: Interaction) -> None:
-        await interaction.defer()
+        target = interaction.get_user_id("membre") or ""
+        typed = interaction.get_string("duree") or ""
         if not await allowed(interaction, Permissions.MODERATE_MEMBERS):
             return
-        target = interaction.get_user_id("membre") or ""
-        seconds = timeout_duration(interaction.get_integer("duree") or 60) or 60
-        await bot.api.timeout(interaction.guild_id, target, seconds, f"Exclusion par {interaction.user_name}")
-        await interaction.respond(f"<@{target}> est exclu pour {seconds // 60} min.")
+        try:
+            seconds = timeout_seconds(typed)
+        except BuilderError:
+            await interaction.reply_ephemeral(f"Durée invalide : « {typed} ». Utilisez par exemple 10s, 5m, 2h ou 7d, entre 10 secondes et 28 jours.")
+            return
+        problem = await target_problem(interaction, target)
+        if problem is not None:
+            await interaction.reply_ephemeral(problem)
+            return
+        try:
+            await bot.timeout(interaction.guild_id, target, seconds, audit_reason(interaction, "Exclusion"))
+        except (ForbiddenError, NotFoundError) as error:
+            await refused_action(interaction, target, error)
+            return
+        await interaction.reply(f"<@{target}> est exclu pour {format_duration(seconds)}.")
 
     @mod.subcommand("expulser")
     async def kick(self, interaction: Interaction) -> None:
-        await interaction.defer()
+        target = interaction.get_user_id("membre") or ""
         if not await allowed(interaction, Permissions.KICK_MEMBERS):
             return
-        target = interaction.get_user_id("membre") or ""
+        problem = await target_problem(interaction, target)
+        if problem is not None:
+            await interaction.reply_ephemeral(problem)
+            return
         try:
-            await bot.api.kick(interaction.guild_id, target, interaction.get_string("raison"))
-        except RcordApiError as error:
-            if error.is_forbidden or error.is_not_found:
-                await interaction.respond("Ce membre est hors de portée du robot (hiérarchie des rôles).")
-                return
-            raise
-        await interaction.respond(f"<@{target}> a été expulsé.")
+            await bot.kick(interaction.guild_id, target, audit_reason(interaction, "Expulsion"))
+        except (ForbiddenError, NotFoundError) as error:
+            await refused_action(interaction, target, error)
+            return
+        await interaction.reply(f"<@{target}> a été expulsé.")
 
     @mod.subcommand("purge")
     async def purge(self, interaction: Interaction) -> None:
-        await interaction.defer(ephemeral=True)
-        if not await allowed(interaction, Permissions.MANAGE_MESSAGES):
+        if not await allowed(interaction, Permissions.MANAGE_MESSAGES, "channel"):
             return
         history = await bot.api.messages(interaction.channel_id, limit=interaction.get_integer("nombre") or 2)
-        removed: list[str] = []
-        if len(history) >= 2:
-            removed = (await bot.api.bulk_delete(interaction.channel_id, [message["id"] for message in history]))["ids"]
-        await interaction.edit_reply(f"{len(removed)} message(s) supprimé(s).")
+        if len(history) < 2:
+            await interaction.reply_ephemeral("Il faut au moins deux messages à supprimer.")
+            return
+        removed = await bot.bulk_delete(interaction.channel_id, history, reason=audit_reason(interaction, "Purge"))
+        await interaction.reply_ephemeral(f"{len(removed['ids'])} message(s) supprimé(s).")
 
 
 class TicketsCog(Cog):
@@ -206,9 +290,9 @@ class TicketsCog(Cog):
 
     @ticket.subcommand("panneau")
     async def panel(self, interaction: Interaction) -> None:
-        await interaction.defer()
         if not await allowed(interaction, Permissions.MANAGE_CHANNELS):
             return
+        await interaction.defer()
         embed = EmbedBuilder("Besoin d'aide ?", "Ouvrez un ticket privé avec l'équipe, ou déposez votre candidature.", Colors.BLURPLE).set_footer("Support du serveur")
         row = ActionRowBuilder(ButtonBuilder.primary("ticket:open", "Ouvrir un ticket").set_emoji("🎫"), ButtonBuilder.secondary("ticket:apply", "Postuler"))
         await interaction.respond(embeds=[embed], components=[row])
@@ -324,48 +408,245 @@ class RolesCog(Cog):
         await interaction.follow_up(f"Rôles mis à jour : {mentions}.", ephemeral=True)
 
 
-TRACKS = [("Mélodie (fichier Ogg Opus)", "melodie"), ("Silence (2 secondes)", "silence")]
+Opener = Callable[[asyncio.Event, int], AsyncIterator[bytes] | Iterator[bytes]]
+
+
+async def skipping(packets: AsyncIterator[bytes], count: int) -> AsyncIterator[bytes]:
+    index = 0
+    async for packet in packets:
+        index += 1
+        if index > count:
+            yield packet
+
+
+class StreamCut(ConnectionError):
+    pass
+
+
+async def http_body(url: str) -> tuple[AsyncIterator[bytes], bool]:
+    target = urllib.parse.urlsplit(url)
+    secure = target.scheme == "https"
+    host = target.hostname or ""
+    port = target.port or (443 if secure else 80)
+    reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port, ssl=ssl.create_default_context() if secure else None), 10.0)
+    path = (target.path or "/") + (f"?{target.query}" if target.query else "")
+    writer.write(f"GET {path} HTTP/1.1\r\nHost: {target.netloc}\r\nUser-Agent: rcord-radio\r\nAccept: audio/ogg\r\nConnection: close\r\n\r\n".encode())
+    await writer.drain()
+    head = (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10.0)).decode("latin-1").split("\r\n")
+    status = head[0].split(" ")
+    headers = {name.strip().lower(): value.strip() for name, _, value in (line.partition(":") for line in head[1:] if line)}
+    if len(status) < 2 or status[1] != "200":
+        writer.close()
+        raise StreamCut(f"HTTP {status[1] if len(status) > 1 else '?'}")
+    length = int(headers["content-length"]) if headers.get("content-length", "").isdigit() else None
+    chunked = headers.get("transfer-encoding", "").lower() == "chunked"
+
+    async def body() -> AsyncIterator[bytes]:
+        left = length
+        try:
+            while left is None or left > 0:
+                if chunked:
+                    size = int((await asyncio.wait_for(reader.readline(), 30.0)).split(b";")[0].strip() or b"0", 16)
+                    if size == 0:
+                        return
+                    chunk = await asyncio.wait_for(reader.readexactly(size + 2), 30.0)
+                    yield chunk[:-2]
+                    continue
+                chunk = await asyncio.wait_for(reader.read(16_384 if left is None else min(16_384, left)), 30.0)
+                if not chunk:
+                    if left:
+                        raise StreamCut(f"the stream stopped {left} bytes before its end")
+                    return
+                if left is not None:
+                    left -= len(chunk)
+                yield chunk
+        except asyncio.IncompleteReadError as error:
+            raise StreamCut("the stream stopped in the middle of a chunk") from error
+        finally:
+            writer.close()
+
+    return body(), length is not None
+
+
+def http_station(url: str) -> Opener:
+    async def stream(stopped: asyncio.Event, read: int) -> AsyncIterator[bytes]:
+        chunks, on_demand = await http_body(url)
+        async for packet in skipping(ogg_opus_packets(chunks), read if on_demand else 0):
+            yield packet
+
+    return stream
+
+
+def file_station(stopped: asyncio.Event, read: int) -> AsyncIterator[bytes] | Iterator[bytes]:
+    return skipping(ogg_opus_packets(MELODY), read) if MELODY.exists() else silence(100)
+
+
+def stations() -> dict[str, Opener]:
+    known: dict[str, Opener] = {"melodie": file_station, "silence": lambda stopped, read: silence(100)}
+    for entry in os.environ.get("RCORD_RADIO_STATIONS", "").split(";"):
+        name, _, url = (part.strip() for part in entry.partition("="))
+        if name and re.match(r"https?://", url):
+            known[name] = http_station(url)
+    return known
+
+
+STATIONS = stations()
+STATION_LABELS = {"melodie": "Mélodie (fichier Ogg Opus)", "silence": "Silence (2 secondes)"}
+STREAM_RETRIES = 3
+VOICE_REFUSALS = {
+    40087: "il lui faut voir le salon, s'y connecter et y parler",
+    40088: "trop de robots sont déjà en vocal",
+    40032: "le salon est plein",
+}
+
+
+def station_label(name: str) -> str:
+    return STATION_LABELS.get(name, f"{name} (flux HTTP)")
+
+
+@dataclass
+class Playing:
+    channel_id: str
+    station: str
+    stopped: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+@dataclass
+class StreamState:
+    read: int = 0
+    error: BaseException | None = None
+
+
+async def guarded(source: AsyncIterator[bytes] | Iterator[bytes], state: StreamState) -> AsyncIterator[bytes]:
+    try:
+        if isinstance(source, AsyncIterator):
+            async for packet in source:
+                state.read += 1
+                yield packet
+        else:
+            for packet in source:
+                state.read += 1
+                yield packet
+    except (OSError, ValueError, VoiceError, TimeoutError) as error:
+        state.error = error
+
+
+async def announce(interaction: Interaction, text: str) -> None:
+    try:
+        await interaction.follow_up(text)
+    except InteractionExpiredError:
+        await bot.send_message(interaction.channel_id, text)
 
 
 class MusicCog(Cog):
     name = "music"
 
+    def __init__(self) -> None:
+        super().__init__()
+        self.playing: dict[str, Playing] = {}
+
     radio = slash_group(
         SlashCommandBuilder("radio", "Radio du serveur")
         .add_subcommand(
-            SubcommandBuilder("jouer", "Joue une piste dans un salon vocal")
-            .add_channel_option("salon", "Salon vocal", required=True)
-            .add_string_option("piste", "Piste", autocomplete=True)
+            SubcommandBuilder("jouer", "Joue une station dans un salon vocal")
+            .add_string_option("station", "Station", autocomplete=True)
+            .add_channel_option("salon", "Salon vocal (par défaut, le vôtre)")
         )
-        .add_subcommand(SubcommandBuilder("stop", "Arrête la piste en cours"))
+        .add_subcommand(SubcommandBuilder("stop", "Arrête la lecture en cours"))
         .add_subcommand(SubcommandBuilder("quitter", "Quitte le salon vocal"))
     )
 
-    @radio.autocomplete("piste")
-    async def tracks(self, interaction: Interaction) -> None:
+    @radio.autocomplete("station")
+    async def stations(self, interaction: Interaction) -> None:
         typed = interaction.focused[1].lower() if interaction.focused else ""
-        await interaction.autocomplete([{"name": name, "value": value} for name, value in TRACKS if typed in name.lower() or typed in value])
+        await interaction.autocomplete(
+            [{"name": station_label(name), "value": name} for name in STATIONS if typed in name or typed in station_label(name).lower()]
+        )
 
     @radio.subcommand("jouer")
     async def play(self, interaction: Interaction) -> None:
-        channel_id = interaction.get_channel_id("salon") or ""
-        track = interaction.get_string("piste") or "melodie"
-        await interaction.reply(f"Lecture de « {track} » dans <#{channel_id}>.")
-        connection = await bot.join_voice(interaction.guild_id, channel_id)
-        source = silence(100) if track == "silence" or not MELODY.exists() else ogg_opus_packets(MELODY)
-        result = await connection.play(source)
-        await interaction.follow_up(f"Piste terminée : {result.sent} trame(s) envoyée(s), {connection.listener_count} auditeur(s).")
+        station = interaction.get_string("station") or "melodie"
+        opener = STATIONS.get(station)
+        if opener is None:
+            await interaction.reply_ephemeral(f"Station introuvable : « {station} ». Stations disponibles : {', '.join(STATIONS)}.")
+            return
+        channel_id = interaction.get_channel_id("salon") or bot.cache.voice_channel_of(interaction.guild_id, interaction.user["id"])
+        if channel_id is None:
+            await interaction.reply_ephemeral("Rejoignez un salon vocal ou indiquez-en un avec l'option salon.")
+            return
+        try:
+            channel: Channel | None = await bot.cache.channel(channel_id)
+        except NotFoundError:
+            channel = None
+        if channel is None or channel["guild_id"] != interaction.guild_id or channel["kind"] != "voice":
+            await interaction.reply_ephemeral(f"<#{channel_id}> n'est pas un salon vocal.")
+            return
+        busy = self.playing.get(interaction.guild_id)
+        if busy is not None:
+            await interaction.reply_ephemeral(f"La radio joue déjà « {busy.station} » dans <#{busy.channel_id}>. Utilisez /radio stop pour l'arrêter.")
+            return
+        playing = Playing(channel_id, station)
+        self.playing[interaction.guild_id] = playing
+        try:
+            await interaction.defer()
+            try:
+                connection = await bot.join_voice(interaction.guild_id, channel_id)
+            except VoiceError as error:
+                reason = VOICE_REFUSALS.get(error.code or 0, "connexion refusée")
+                await interaction.edit_reply(f"Le robot ne peut pas rejoindre <#{channel_id}> : {reason}.")
+                return
+            await interaction.edit_reply(f"Lecture de « {station} » dans <#{channel_id}>.")
+            outcome = await self.stream(connection, playing, opener)
+            self.release(interaction.guild_id, playing)
+            await announce(interaction, outcome)
+        finally:
+            self.release(interaction.guild_id, playing)
+
+    def release(self, guild_id: str, playing: Playing) -> None:
+        if self.playing.get(guild_id) is playing:
+            del self.playing[guild_id]
+
+    async def stream(self, connection: VoiceConnection, playing: Playing, opener: Opener) -> str:
+        frames = read = cuts = failures = 0
+        while True:
+            if playing.stopped.is_set():
+                return f"Lecture arrêtée : « {playing.station} » après {frames} trame(s)."
+            state = StreamState()
+            result = await connection.play(guarded(opener(playing.stopped, read), state), stop=playing.stopped)
+            frames += result.sent
+            read += state.read
+            if playing.stopped.is_set():
+                return f"Lecture arrêtée : « {playing.station} » après {frames} trame(s)."
+            if result.aborted:
+                return f"Lecture interrompue : le robot a quitté <#{playing.channel_id}>."
+            if state.error is None:
+                caught = f", {cuts} coupure(s) du flux rattrapée(s)" if cuts else ""
+                return f"Lecture terminée : « {playing.station} », {frames} trame(s){caught}."
+            failures = 1 if state.read > 0 else failures + 1
+            if failures > STREAM_RETRIES:
+                return f"Flux coupé : « {playing.station} » ne répond plus après {frames} trame(s)."
+            if state.read > 0:
+                cuts += 1
+            try:
+                await asyncio.wait_for(playing.stopped.wait(), 0.5 * 2 ** (failures - 1))
+            except TimeoutError:
+                pass
 
     @radio.subcommand("stop")
     async def stop(self, interaction: Interaction) -> None:
-        connection = bot.voice_connection(interaction.guild_id)
-        if connection is not None:
-            connection.stop()
+        playing = self.playing.get(interaction.guild_id)
+        if playing is None:
+            await interaction.reply_ephemeral("Aucune lecture en cours sur ce serveur.")
+            return
+        playing.stopped.set()
         await interaction.reply_ephemeral("Lecture arrêtée.")
 
     @radio.subcommand("quitter")
     async def leave(self, interaction: Interaction) -> None:
-        left = await bot.leave_voice(interaction.guild_id)
+        playing = self.playing.get(interaction.guild_id)
+        if playing is not None:
+            playing.stopped.set()
+        left = bot.voice_connection(interaction.guild_id) is not None and await bot.leave_voice(interaction.guild_id)
         await interaction.reply_ephemeral("Le robot quitte le salon vocal." if left else "Le robot n'est pas en vocal.")
 
 

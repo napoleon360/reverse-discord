@@ -1,6 +1,6 @@
 # rcord-bot (Python)
 
-SDK officiel pour écrire un robot rcord en Python 3.11 ou plus, en `asyncio`, avec **la seule bibliothèque standard**, typé strictement (`py.typed`, zéro erreur `pyright --strict`, donc zéro erreur Pylance). Il couvre toute l'API des robots (J31, J32, J45) : REST complet, gateway robuste, client WebSocket RFC 6455 intégré, commandes slash et sous-commandes, boutons, menus, modales, réponses différées et suivis, cache local borné, routeur d'interactions et cogs à décorateurs, voix (paquets Opus de 20 ms, fichiers Ogg Opus, pont ffmpeg facultatif).
+SDK officiel pour écrire un robot rcord en Python 3.11 ou plus, en `asyncio`, avec **la seule bibliothèque standard**, typé strictement (`py.typed`, zéro erreur `pyright --strict`, donc zéro erreur Pylance). Il couvre toute l'API des robots (J31, J32, J45, J50a) : REST complet avec erreurs typées, gateway robuste, client WebSocket RFC 6455 intégré, commandes slash et sous-commandes, menus contextuels `USER` et `MESSAGE`, boutons, menus, modales, réponses différées (automatiques si besoin) et suivis, fichiers et `attachment://` (multipart écrit à la main), messages privés, surcharges de salon, exclusions et journal d'audit paginé, cache local borné, routeur d'interactions et cogs à décorateurs, voix sur plusieurs serveurs (paquets Opus de 20 ms, fichiers Ogg Opus, pont ffmpeg facultatif). Version 0.3.0 : nouveautés et migration depuis la 0.2 dans [CHANGELOG.md](CHANGELOG.md).
 
 ## Installation
 
@@ -86,11 +86,19 @@ Les décorateurs (`slash`, `slash_group` avec `.subcommand(chemin)` et `.autocom
 
 ## Interactions
 
-`reply`, `reply_ephemeral`, `update`, `defer(ephemeral=…)`, `defer_update`, `show_modal`, `autocomplete`, `edit_reply`, `delete_reply`, `follow_up`, `edit_follow_up`, `delete_follow_up` et `respond(...)` qui choisit seul. Lecture typée : `get_string`, `get_integer`, `get_number`, `get_boolean`, `get_user_id`, `get_channel_id`, `get_role_id`, `require_string`, `subcommand`, `focused`, `values`, `field`, `require_field`, `fields`. Répondez ou différez dans les 5 secondes.
+`reply`, `reply_ephemeral`, `update`, `defer(ephemeral=…)`, `defer_update`, `show_modal`, `autocomplete`, `edit_reply`, `delete_reply`, `follow_up`, `edit_follow_up`, `delete_follow_up` et `respond(...)` qui choisit seul. Lecture typée : `get_string`, `get_integer`, `get_number`, `get_boolean`, `get_user_id`, `get_channel_id`, `get_role_id`, `require_string`, `subcommand`, `focused`, `values`, `field`, `require_field`, `fields`.
+
+- Menus contextuels : décorateurs `@user_command("Profil")` et `@message_command("Signaler")` dans un cog, `@bot.user_command(...)` et `@bot.message_command(...)` sur le robot, ou `ContextMenuCommandBuilder.user(...)` / `.message(...)` avec `default_member_permissions` (aussi sur `SlashCommandBuilder`) ; `target_user`, `target_member` et `target_message` donnent la cible résolue.
+- Échéances : `deadline` vaut 3 s pour un menu, 5 s pour une commande slash ; `auto_defer=True` (ou `AutoDefer(ephemeral=True)`) sur une commande, ou `interaction.auto_defer(...)`, diffère la réponse une seconde avant l'échéance ; `InteractionExpiredError` (`phase` `"response"` ou `"token"`, 15 minutes) est levée avant tout envoi, et un 404 du serveur devient la même erreur. Horloge réglable par `clock=` sur le robot.
+- Fichiers : `files=[...]` sur `reply`, `update`, `follow_up`, `edit_reply`, `edit_follow_up`, `bot.send_message` et `bot.edit_message` (`AttachmentBuilder(chemin | octets | flux, name=, description=, spoiler=)` ou un chemin) ; `attachments=[...]` (identifiants à garder) lors d'une modification ; une réponse éphémère refuse les fichiers (`EphemeralFilesError` avant l'envoi).
 
 ## API REST typée
 
-`bot.api` (`RcordApi`) expose les 64 routes ouvertes aux robots (`BOT_ROUTES`), avec des modèles `TypedDict` (`rcord_bot.models`). Débit tenu d'avance (20 requêtes par 10 secondes, 4 places réservées aux réponses d'interaction), pause globale sur 429 selon `retry_after` ou `Retry-After`, erreurs `RcordApiError` et `RcordNetworkError`, nouvel essai des lectures sur 502, 503, 504 et coupure. Options : `rate_limit=RateLimit(...)` ou `False`, `on_rate_limit=...`, `transport=...` (tests).
+`bot.api` (`RcordApi`) expose les 68 routes ouvertes aux robots (`BOT_ROUTES`), avec des modèles `TypedDict` (`rcord_bot.models`) ; chaque action accepte `reason=`, envoyée dans `X-Audit-Log-Reason`. Débit tenu d'avance (20 requêtes par 10 secondes, 4 places réservées aux réponses d'interaction), pause globale sur 429 selon `retry_after` ou `Retry-After`, nouvel essai des lectures sur 502, 503, 504 et coupure. Options : `rate_limit=RateLimit(...)` ou `False`, `on_rate_limit=...`, `transport=...` (tests).
+
+Erreurs : chaque refus devient une sous-classe de `RcordApiError` (`ForbiddenError`, `NotFoundError`, `DmBlockedError`, `DmClosedError`, `DmNoSharedGuildError`, `EphemeralFilesError`, `OverwriteRoleAboveError`, `ContextMenuLimitError`…) avec `status`, `code`, `code_name`, `server_message` et un texte qui explique le code ; `RcordNetworkError` pour une coupure.
+
+Raccourcis du robot : `send_message`, `edit_message`, `open_dm` et `send_dm` (texte seul), `set_permissions(salon, cible, allow=, deny=, type=, reason=)`, `remove_permissions`, `permission_overwrites`, `timeout(serveur, membre, "10m", reason=)` (10 s à 28 jours), `untimeout`, `audit_logs(serveur, user=, action=, target=, before=, after=, limit=, page_size=)` (itérateur asynchrone), `bulk_delete` (2 à 100), `create_category`, `create_voice_channel`, `edit_channel`, `delete_channel`. Aides : `parse_duration`, `format_duration`, `format_timestamp`, `permission_names`.
 
 Le jeton ne part qu'en `https://` et `wss://`, ou vers la boucle locale (`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`) : une adresse `http://` ou `ws://` vers une autre machine lève `ValueError` dès la construction, sauf `allow_insecure=True` (réseau de test de confiance seulement). Le transport par défaut ne suit aucune redirection (une réponse 3xx devient `RcordApiError`), le jeton d'un webhook est remplacé par `***` dans les erreurs, et un segment de chemin vide, `.` ou `..` lève `ValueError` avant tout envoi.
 
@@ -100,7 +108,7 @@ Le jeton ne part qu'en `https://` et `wss://`, ou vers la boucle locale (`localh
 
 ## Cache
 
-`bot.cache` (`BotCache`) : guildes, salons, rôles et membres en LRU bornées, tenues par les événements du gateway, vidées à chaque `READY`, relues en REST si absentes (`guild`, `channel`, `guild_channels`, `guild_roles`, `role`, `member`, `member_permissions`) ; `cache=False` le coupe.
+`bot.cache` (`BotCache`) : guildes, salons, rôles et membres en LRU bornées, tenues par les événements du gateway, vidées à chaque `READY`, relues en REST si absentes (`guild`, `channel`, `guild_channels`, `guild_roles`, `role`, `member`, `member_permissions`, `member_channel_permissions`) ; `voice_state`, `voice_channel_of` et `voice_members` suivent les salons vocaux ; `cache=False` le coupe.
 
 ## Voix
 
@@ -111,7 +119,7 @@ result = await connection.play(ogg_opus_packets("musique.opus"))
 await connection.disconnect()
 ```
 
-Cadence de 50 paquets par seconde, refus explicite d'un paquet qui ne fait pas 20 ms, `stop()`, `set_mute`, `set_deaf`, `move`. Reconnexion après coupure, déplacement par un modérateur ou reprise du gateway (3 essais par minute), arrêt sur refus définitif ou retrait par un modérateur. Sources : `ogg_opus_packets` (fichier, octets ou flux), `silence`, `encode_ogg_opus`, `sine_wave` (PCM 48 kHz), `ffmpeg_opus(source)` (fichier quelconque ou PCM, si ffmpeg est installé).
+Une connexion par serveur (`bot.voice_connection(guild_id)`, `bot.voice_connections`), fermée seule (`guild_left`) quand le robot quitte le serveur. Cadence de 50 paquets par seconde, refus explicite d'un paquet qui ne fait pas 20 ms, pause pendant une reconnexion puis reprise (`while_reconnecting="drop"` pour l'ancien comportement), `stop()` ou `stop=` (un `asyncio.Event`) qui interrompent même une source bloquée, `set_mute`, `set_deaf`, `move`. Reconnexion après coupure, déplacement par un modérateur ou reprise du gateway (3 essais par minute), arrêt sur refus définitif ou retrait par un modérateur. Sources : `ogg_opus_packets` (fichier, octets ou flux), `silence`, `encode_ogg_opus`, `sine_wave` (PCM 48 kHz), `ffmpeg_opus(source)` (fichier quelconque ou PCM, si ffmpeg est installé).
 
 ## Contrôles
 
@@ -120,4 +128,4 @@ python -B -m unittest discover -s tests          # unitaires, et tests réels si
 npx pyright@1.1.408                               # pyrightconfig.json : mode strict, Python 3.11
 ```
 
-Les tests réels (`tests/test_live.py`) démarrent un `rcord-server` éphémère (et `rcord-voice` pour le SFU) sous `target/` ; `RCORD_SERVER_BIN` et `RCORD_VOICE_BIN` choisissent les exécutables.
+Les tests réels (`tests/test_live.py`, `tests/test_j50b_live.py`) démarrent un `rcord-server` éphémère (et `rcord-voice` pour le SFU) sous `target/` ; `RCORD_SERVER_BIN` et `RCORD_VOICE_BIN` choisissent les exécutables.

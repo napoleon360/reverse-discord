@@ -57,7 +57,7 @@ jobs:
           npx --yes pyright@1.1.408
       - name: Developer docs snippets
         working-directory: apps/desktop/ui
-        run: node --test tests/j32.test.ts tests/j46.test.ts
+        run: node --test tests/j32.test.ts tests/j46.test.ts tests/j50b.test.ts
 
   deny:
     runs-on: ubuntu-latest

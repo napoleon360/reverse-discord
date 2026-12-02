@@ -1,27 +1,35 @@
-import { Limits as ProtocolLimits, SlashCommandBuilder, validateCommands } from "./builders.ts";
-import { BotCache } from "./cache.ts";
+import { ContextMenuCommandBuilder, Limits as ProtocolLimits, SlashCommandBuilder, validateCommands } from "./builders.ts";
+import { BotCache, LruMap } from "./cache.ts";
 import type { CacheOptions } from "./cache.ts";
 import { DEFAULT_INTENTS, Opcode, gatewayUrlOf, requireSecureTransport } from "./constants.ts";
-import type { TimeoutDuration } from "./constants.ts";
-import { BuilderError, GatewayFatalError, VoiceError } from "./errors.ts";
+import { BuilderError, GatewayFatalError, NotFoundError, VoiceError } from "./errors.ts";
 import { GatewayConnection } from "./gateway.ts";
 import type { BackoffOptions, SocketFactory } from "./gateway.ts";
-import { Interaction, messageBody } from "./interaction.ts";
+import { Interaction, messageBody, messageParts } from "./interaction.ts";
 import type { MessageInput } from "./interaction.ts";
 import { RestClient } from "./rest.ts";
 import type { FetchLike, RestOptions } from "./rest.ts";
 import { InteractionRouter } from "./router.ts";
 import type { Cog, RouterMessages } from "./router.ts";
 import { RcordApi } from "./routes.ts";
-import type { BanOptions } from "./routes.ts";
+import type { AuditOptions, BanOptions, ReasonInput } from "./routes.ts";
+import { timeoutSeconds } from "./time.ts";
+import type { DurationInput } from "./time.ts";
 import { VoiceConnection, VoiceSession } from "./voice.ts";
 import type { VoiceConnectionOptions, VoiceDriver, VoiceSocketFactory } from "./voice.ts";
 import type {
   ApplicationCommand,
+  AuditActionType,
+  AuditLogEntry,
   Channel,
   ChannelKind,
-  ChannelOverwrite,
+  ChannelPermissionOverwrite,
   CommandSpec,
+  DmChannel,
+  DmMessage,
+  PermissionOverwrite,
+  Role,
+  UpdateChannel,
   GatewayEventName,
   GatewayEvents,
   GuildBan,
@@ -57,7 +65,53 @@ export interface RcordBotOptions {
   router?: Partial<RouterMessages>;
   syncCommands?: boolean;
   allowInsecure?: boolean;
+  clock?: () => number;
 }
+
+export type UserLike = Snowflake | { id: Snowflake } | { user: { id: Snowflake } };
+
+export type OverwriteTargetInput = Snowflake | Role | User | GuildMemberDetail | { id: Snowflake; type: "role" | "member" | 0 | 1 };
+
+export interface PermissionChange extends AuditOptions {
+  allow?: number;
+  deny?: number;
+  type?: "role" | "member";
+}
+
+export interface AuditLogFilter {
+  user?: UserLike;
+  action?: AuditActionType;
+  target?: UserLike;
+  limit?: number | null;
+  before?: Snowflake;
+  after?: Snowflake;
+  pageSize?: number;
+}
+
+export type AuditLogItem = AuditLogEntry & { actor: User | null };
+
+export interface VoiceChannelOptions extends AuditOptions {
+  parentId?: Snowflake;
+  userLimit?: number;
+  position?: number;
+}
+
+export interface CategoryOptions extends AuditOptions {
+  position?: number;
+}
+
+export function idOf(target: UserLike): Snowflake {
+  if (typeof target === "string") {
+    return target;
+  }
+  return "user" in target ? target.user.id : target.id;
+}
+
+function typedOverwrite(overwrite: PermissionOverwrite): ChannelPermissionOverwrite {
+  return { id: overwrite.id, type: overwrite.type === 0 ? "role" : "member", allow: overwrite.allow, deny: overwrite.deny };
+}
+
+const AUDIT_PAGE = 100;
 
 export type Listener<T> = (value: T) => void | Promise<void>;
 
@@ -98,6 +152,8 @@ export class RcordBot {
   #syncOnReady: boolean;
   #synced = false;
   #readyOnce = false;
+  #clock: () => number;
+  #dms = new LruMap<Snowflake, Snowflake>(1_000);
 
   constructor(options: RcordBotOptions) {
     const token = options.token.trim();
@@ -108,6 +164,7 @@ export class RcordBot {
     this.#token = token;
     this.#createVoiceSocket = options.createVoiceSocket;
     this.#syncOnReady = options.syncCommands === true;
+    this.#clock = options.clock ?? Date.now;
     this.rest = new RestClient({
       ...(options.rest ?? {}),
       baseUrl: options.baseUrl,
@@ -294,17 +351,19 @@ export class RcordBot {
     return this.applicationId;
   }
 
-  registerCommands(commands: ReadonlyArray<CommandSpec | SlashCommandBuilder>, options: { guildId?: Snowflake } = {}): Promise<ApplicationCommand[]> {
-    const specs = validateCommands(commands.map((command) => (command instanceof SlashCommandBuilder ? command.toJSON() : command)));
+  registerCommands(commands: ReadonlyArray<CommandSpec | SlashCommandBuilder | ContextMenuCommandBuilder>, options: { guildId?: Snowflake } = {}): Promise<ApplicationCommand[]> {
+    const specs = validateCommands(
+      commands.map((command) => (command instanceof SlashCommandBuilder || command instanceof ContextMenuCommandBuilder ? command.toJSON() : command)),
+    );
     return this.api.setCommands(this.#requireApplication(), specs, options.guildId);
   }
 
   async syncCommands(): Promise<ApplicationCommand[]> {
     const applicationId = this.#requireApplication();
     const scoped = this.commands.specs();
-    const total = [...scoped.values()].reduce((sum, list) => sum + list.length, 0);
+    const total = [...scoped.values()].reduce((sum, list) => sum + list.filter((spec) => (spec.type ?? 1) === 1).length, 0);
     if (total > ProtocolLimits.COMMANDS_PER_APPLICATION) {
-      throw new BuilderError(`an application registers at most ${ProtocolLimits.COMMANDS_PER_APPLICATION} commands`);
+      throw new BuilderError(`an application registers at most ${ProtocolLimits.COMMANDS_PER_APPLICATION} slash commands`);
     }
     const registered = await this.api.setCommands(applicationId, validateCommands(scoped.get(null) ?? []));
     for (const [guildId, specs] of scoped) {
@@ -316,67 +375,224 @@ export class RcordBot {
     return registered;
   }
 
-  sendMessage(channelId: Snowflake, input: SendInput): Promise<Message> {
+  async sendMessage(channelId: Snowflake, input: SendInput): Promise<Message> {
     const body = messageBody(input);
     const extra = typeof input === "string" ? {} : input;
-    return this.api.sendMessage(channelId, {
-      content: body.content,
-      ...(body.embeds.length > 0 ? { embeds: body.embeds } : {}),
-      ...(body.components.length > 0 ? { components: body.components } : {}),
-      ...(extra.replyTo === undefined ? {} : { reply_to: extra.replyTo }),
-      ...(extra.silent === true ? { silent: true } : {}),
-    });
+    const parts = await messageParts(input);
+    return this.api.sendMessage(
+      channelId,
+      {
+        content: body.content,
+        ...(body.embeds.length > 0 ? { embeds: body.embeds } : {}),
+        ...(body.components.length > 0 ? { components: body.components } : {}),
+        ...(extra.replyTo === undefined ? {} : { reply_to: extra.replyTo }),
+        ...(extra.silent === true ? { silent: true } : {}),
+        ...(parts.attachments === undefined ? {} : { attachments: parts.attachments }),
+      },
+      parts.files,
+    );
   }
 
-  editMessage(channelId: Snowflake, messageId: Snowflake, input: string | MessageInput): Promise<Message> {
+  async editMessage(channelId: Snowflake, messageId: Snowflake, input: string | MessageInput): Promise<Message> {
     if (typeof input === "string") {
       return this.api.editMessage(channelId, messageId, { content: input });
     }
-    return this.api.editMessage(channelId, messageId, {
-      ...(input.content === undefined ? {} : { content: input.content }),
-      ...(input.embeds === undefined ? {} : { embeds: messageBody({ embeds: input.embeds }).embeds }),
-      ...(input.components === undefined ? {} : { components: messageBody({ components: input.components }).components }),
-    });
+    const parts = await messageParts(input, true);
+    return this.api.editMessage(
+      channelId,
+      messageId,
+      {
+        ...(input.content === undefined ? {} : { content: input.content }),
+        ...(input.embeds === undefined ? {} : { embeds: messageBody({ embeds: input.embeds }).embeds }),
+        ...(input.components === undefined ? {} : { components: messageBody({ components: input.components }).components }),
+        ...(parts.attachments === undefined ? {} : { attachments: parts.attachments }),
+      },
+      parts.files,
+    );
+  }
+
+  async openDm(user: UserLike): Promise<DmChannel> {
+    const userId = idOf(user);
+    const channel = await this.api.openDm(userId);
+    this.#dms.set(userId, channel.id);
+    return channel;
+  }
+
+  async sendDm(user: UserLike, input: string | { content: string }): Promise<DmMessage> {
+    if (typeof input !== "string" && ("embeds" in input || "files" in input || "components" in input)) {
+      throw new BuilderError("a bot sends text only in a direct message: no file, embed or component");
+    }
+    const content = typeof input === "string" ? input : input.content;
+    if (content.trim() === "") {
+      throw new BuilderError("a direct message needs some text");
+    }
+    const userId = idOf(user);
+    const dmId = this.#dms.get(userId) ?? (await this.openDm(userId)).id;
+    try {
+      return await this.api.sendDmMessage(dmId, { content });
+    } catch (error) {
+      if (error instanceof NotFoundError) {
+        this.#dms.delete(userId);
+      }
+      throw error;
+    }
+  }
+
+  async #overwriteTarget(channelId: Snowflake, target: OverwriteTargetInput, wanted: "role" | "member" | undefined): Promise<{ id: Snowflake; type: "role" | "member" }> {
+    if (typeof target !== "string") {
+      if ("type" in target && !("username" in target)) {
+        return { id: target.id, type: target.type === 0 || target.type === "role" ? "role" : "member" };
+      }
+      if ("user" in target) {
+        return { id: target.user.id, type: "member" };
+      }
+      if ("permissions" in target && "position" in target) {
+        return { id: target.id, type: "role" };
+      }
+      return { id: target.id, type: wanted ?? "member" };
+    }
+    if (wanted !== undefined) {
+      return { id: target, type: wanted };
+    }
+    const channel = await this.cache.channel(channelId);
+    if (target === channel.guild_id) {
+      return { id: target, type: "role" };
+    }
+    const roles = await this.cache.guildRoles(channel.guild_id);
+    return { id: target, type: roles.some((role) => role.id === target) ? "role" : "member" };
+  }
+
+  async setPermissions(channelId: Snowflake, target: OverwriteTargetInput, change: PermissionChange): Promise<ChannelPermissionOverwrite> {
+    const resolved = await this.#overwriteTarget(channelId, target, change.type);
+    const written = await this.api.setPermissions(
+      channelId,
+      resolved.id,
+      { type: resolved.type === "role" ? 0 : 1, allow: change.allow ?? 0, deny: change.deny ?? 0 },
+      change.reason === undefined ? {} : { reason: change.reason },
+    );
+    return typedOverwrite(written);
+  }
+
+  async removePermissions(channelId: Snowflake, target: OverwriteTargetInput, options: AuditOptions & { type?: "role" | "member" } = {}): Promise<void> {
+    const resolved = await this.#overwriteTarget(channelId, target, options.type);
+    await this.api.deletePermissions(channelId, resolved.id, options.reason === undefined ? {} : { reason: options.reason });
+  }
+
+  async permissionOverwrites(channelId: Snowflake): Promise<ChannelPermissionOverwrite[]> {
+    const channel = await this.api.channel(channelId);
+    return (channel.permission_overwrites ?? []).map(typedOverwrite);
+  }
+
+  async *auditLogs(guildId: Snowflake, filter: AuditLogFilter = {}): AsyncGenerator<AuditLogItem> {
+    const limit = filter.limit === null ? Number.POSITIVE_INFINITY : (filter.limit ?? 100);
+    if (!(limit >= 1)) {
+      return;
+    }
+    const pageSize = filter.pageSize ?? AUDIT_PAGE;
+    if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > AUDIT_PAGE) {
+      throw new BuilderError(`an audit log page holds 1 to ${AUDIT_PAGE} entries`);
+    }
+    const ascending = filter.after !== undefined;
+    let before = filter.before;
+    let after = filter.after;
+    let yielded = 0;
+    while (yielded < limit) {
+      const asked = Math.min(pageSize, limit - yielded);
+      const page = await this.api.auditLogs(guildId, {
+        limit: asked,
+        ...(filter.user === undefined ? {} : { user_id: idOf(filter.user) }),
+        ...(filter.action === undefined ? {} : { action_type: filter.action }),
+        ...(filter.target === undefined ? {} : { target_id: idOf(filter.target) }),
+        ...(before === undefined ? {} : { before }),
+        ...(after === undefined ? {} : { after }),
+      });
+      const users = new Map(page.users.map((user) => [user.id, user]));
+      for (const entry of page.entries) {
+        yield { ...entry, actor: entry.actor_id === null ? null : (users.get(entry.actor_id) ?? null) };
+        yielded += 1;
+        if (yielded >= limit) {
+          return;
+        }
+      }
+      const last = page.entries.at(-1);
+      if (last === undefined || page.entries.length < asked) {
+        return;
+      }
+      if (ascending) {
+        after = last.id;
+      } else {
+        before = last.id;
+      }
+    }
   }
 
   member(guildId: Snowflake, userId: Snowflake): Promise<GuildMemberDetail> {
     return this.cache.member(guildId, userId);
   }
 
-  addRole(guildId: Snowflake, userId: Snowflake, roleId: Snowflake): Promise<void> {
-    return this.api.addRole(guildId, userId, roleId);
+  addRole(guildId: Snowflake, member: UserLike, roleId: Snowflake, options: AuditOptions = {}): Promise<void> {
+    return this.api.addRole(guildId, idOf(member), roleId, options);
   }
 
-  removeRole(guildId: Snowflake, userId: Snowflake, roleId: Snowflake): Promise<void> {
-    return this.api.removeRole(guildId, userId, roleId);
+  removeRole(guildId: Snowflake, member: UserLike, roleId: Snowflake, options: AuditOptions = {}): Promise<void> {
+    return this.api.removeRole(guildId, idOf(member), roleId, options);
   }
 
-  kick(guildId: Snowflake, userId: Snowflake, reason?: string): Promise<void> {
-    return this.api.kick(guildId, userId, reason);
+  kick(guildId: Snowflake, member: UserLike, reason?: ReasonInput): Promise<void> {
+    return this.api.kick(guildId, idOf(member), reason);
   }
 
-  ban(guildId: Snowflake, userId: Snowflake, options: BanOptions = {}): Promise<GuildBan> {
-    return this.api.ban(guildId, userId, options);
+  ban(guildId: Snowflake, member: UserLike, options: BanOptions = {}): Promise<GuildBan> {
+    return this.api.ban(guildId, idOf(member), options);
   }
 
-  unban(guildId: Snowflake, userId: Snowflake): Promise<void> {
-    return this.api.unban(guildId, userId);
+  unban(guildId: Snowflake, member: UserLike, options: AuditOptions = {}): Promise<void> {
+    return this.api.unban(guildId, idOf(member), options);
   }
 
-  timeout(guildId: Snowflake, userId: Snowflake, durationSecs: TimeoutDuration | null, reason?: string): Promise<MemberUpdate> {
-    return this.api.timeout(guildId, userId, durationSecs, reason);
+  async timeout(guildId: Snowflake, member: UserLike, duration: DurationInput | null, reason?: ReasonInput): Promise<MemberUpdate> {
+    if (duration === null) {
+      return this.untimeout(guildId, member, reason);
+    }
+    return this.api.timeout(guildId, idOf(member), timeoutSeconds(duration), reason);
   }
 
-  createChannel(guildId: Snowflake, name: string, kind: ChannelKind = "text", parentId?: Snowflake): Promise<Channel> {
-    return this.api.createChannel(guildId, { name, kind, ...(parentId === undefined ? {} : { parent_id: parentId }) });
+  async untimeout(guildId: Snowflake, member: UserLike, reason?: ReasonInput): Promise<MemberUpdate> {
+    return this.api.timeout(guildId, idOf(member), null, reason);
   }
 
-  deleteChannel(channelId: Snowflake): Promise<void> {
-    return this.api.deleteChannel(channelId);
+  createChannel(guildId: Snowflake, name: string, kind: ChannelKind = "text", parentId?: Snowflake, options: AuditOptions = {}): Promise<Channel> {
+    return this.api.createChannel(guildId, { name, kind, ...(parentId === undefined ? {} : { parent_id: parentId }) }, options);
   }
 
-  setPermission(channelId: Snowflake, targetId: Snowflake, targetKind: "role" | "member", allow: number, deny = 0): Promise<ChannelOverwrite> {
-    return this.api.setOverwrite(channelId, targetId, { target_kind: targetKind, allow, deny });
+  async createVoiceChannel(guildId: Snowflake, name: string, options: VoiceChannelOptions = {}): Promise<Channel> {
+    const audit = options.reason === undefined ? {} : { reason: options.reason };
+    const created = await this.api.createChannel(guildId, { name, kind: "voice", ...(options.parentId === undefined ? {} : { parent_id: options.parentId }) }, audit);
+    if (options.userLimit === undefined && options.position === undefined) {
+      return created;
+    }
+    return this.api.editChannel(
+      created.id,
+      {
+        ...(options.userLimit === undefined ? {} : { user_limit: options.userLimit }),
+        ...(options.position === undefined ? {} : { position: options.position }),
+      },
+      audit,
+    );
+  }
+
+  async createCategory(guildId: Snowflake, name: string, options: CategoryOptions = {}): Promise<Channel> {
+    const audit = options.reason === undefined ? {} : { reason: options.reason };
+    const created = await this.api.createChannel(guildId, { name, kind: "category" }, audit);
+    return options.position === undefined ? created : this.api.editChannel(created.id, { position: options.position }, audit);
+  }
+
+  editChannel(channelId: Snowflake, changes: UpdateChannel, options: AuditOptions = {}): Promise<Channel> {
+    return this.api.editChannel(channelId, changes, options);
+  }
+
+  deleteChannel(channelId: Snowflake, options: AuditOptions = {}): Promise<void> {
+    return this.api.deleteChannel(channelId, options);
   }
 
   createThread(channelId: Snowflake, messageId: Snowflake, name: string): Promise<Thread> {
@@ -387,8 +603,12 @@ export class RcordBot {
     return this.api.react(channelId, messageId, emoji);
   }
 
-  bulkDelete(channelId: Snowflake, messageIds: Snowflake[]): Promise<BulkDeleteResult> {
-    return this.api.bulkDelete(channelId, messageIds);
+  bulkDelete(channelId: Snowflake, messages: ReadonlyArray<Snowflake | Message>, options: AuditOptions = {}): Promise<BulkDeleteResult> {
+    const ids = [...new Set(messages.map((message) => (typeof message === "string" ? message : message.id)))];
+    if (ids.length < 2 || ids.length > 100) {
+      return Promise.reject(new BuilderError(`a bulk delete takes 2 to 100 distinct messages, got ${ids.length}`));
+    }
+    return this.api.bulkDelete(channelId, ids, options);
   }
 
   #voiceDriver(): VoiceDriver {
@@ -417,6 +637,10 @@ export class RcordBot {
     return this.#voice.get(guildId) ?? null;
   }
 
+  get voiceConnections(): VoiceConnection[] {
+    return [...this.#voice.values()];
+  }
+
   joinVoice(guildId: Snowflake, channelId: Snowflake, options: VoiceConnectionOptions = {}): Promise<VoiceConnection> {
     if (!this.#gateway.connected) {
       return Promise.reject(new VoiceError("the gateway is not connected"));
@@ -424,9 +648,6 @@ export class RcordBot {
     const existing = this.#voice.get(guildId);
     if (existing !== undefined && existing.status !== "destroyed" && existing.status !== "disconnected") {
       return existing.move(channelId);
-    }
-    for (const other of [...this.#voice.values()]) {
-      other.destroy();
     }
     const connection = new VoiceConnection(guildId, channelId, this.#voiceDriver(), options);
     this.#voice.set(guildId, connection);
@@ -472,10 +693,17 @@ export class RcordBot {
       connection.accept(update).catch((error: unknown) => this.logger.error(`voice connection failed: ${String(error)}`));
     } else if (event === "VOICE_STATE_REFUSED") {
       const refusal = data as VoiceStateRefused;
+      const connections = [...this.#voice.values()];
+      const waiting = connections.filter((entry) => entry.status === "connecting" || entry.status === "reconnecting");
       const connection =
         (refusal.guild_id === undefined || refusal.guild_id === null ? undefined : this.#voice.get(refusal.guild_id)) ??
-        [...this.#voice.values()].find((entry) => entry.status === "connecting" || entry.status === "reconnecting");
-      connection?.refuse(refusal);
+        (refusal.channel_id === undefined || refusal.channel_id === null ? undefined : connections.find((entry) => entry.channelId === refusal.channel_id)) ??
+        (waiting.length === 1 ? waiting[0] : undefined);
+      if (connection === undefined) {
+        this.logger.warn(`voice refusal ${refusal.code} could not be matched to one voice connection: ${refusal.message}`);
+        return;
+      }
+      connection.refuse(refusal);
     } else if (event === "VOICE_STATE_UPDATE") {
       const state = data as VoiceState;
       if (this.user !== null && state.user_id === this.user.id && state.guild_id !== null && state.channel_id === null) {
@@ -507,6 +735,14 @@ export class RcordBot {
     } else {
       this.cache.apply(event, data);
     }
+    if (event === "GUILD_DELETE") {
+      this.#voice.get((data as { id: Snowflake }).id)?.guildLeft();
+    } else if (event === "GUILD_MEMBER_REMOVE") {
+      const removed = data as { guild_id: Snowflake; user_id: Snowflake };
+      if (this.user !== null && removed.user_id === this.user.id) {
+        this.#voice.get(removed.guild_id)?.guildLeft();
+      }
+    }
     if (event === "VOICE_SERVER_UPDATE" || event === "VOICE_STATE_REFUSED" || event === "VOICE_STATE_UPDATE") {
       this.#voiceEvent(event, data);
     }
@@ -515,7 +751,12 @@ export class RcordBot {
       this.#run(listeners, data, event);
     }
     if (event === "INTERACTION_CREATE") {
-      this.#route(new Interaction(data as InteractionPayload, this.rest));
+      this.#route(
+        new Interaction(data as InteractionPayload, this.rest, {
+          now: this.#clock,
+          onAutoDeferError: (error: unknown) => this.logger.warn(`automatic defer failed: ${String(error)}`),
+        }),
+      );
     }
     if (event === "READY") {
       this.#afterReady();

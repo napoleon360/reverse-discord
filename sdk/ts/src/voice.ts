@@ -148,18 +148,39 @@ export class VoiceSession {
 
 export type VoiceStatus = "connecting" | "ready" | "reconnecting" | "disconnected" | "destroyed";
 
-export type DisconnectReason = "left" | "removed" | "refused" | "gave_up" | "stopped";
+export type DisconnectReason = "left" | "removed" | "refused" | "gave_up" | "stopped" | "guild_left";
 
 export interface PlaybackResult {
   frames: number;
   sent: number;
   dropped: number;
   aborted: boolean;
+  interruptions: number;
 }
 
 export interface PlayOptions {
   signal?: AbortSignal;
   strict?: boolean;
+  whileReconnecting?: "pause" | "drop";
+}
+
+type PacketSource = Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+
+function iteratorOf(source: PacketSource): AsyncIterator<Uint8Array> | Iterator<Uint8Array> {
+  if (Symbol.asyncIterator in source) {
+    return (source as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]();
+  }
+  return (source as Iterable<Uint8Array>)[Symbol.iterator]();
+}
+
+function abortion(signal: AbortSignal): Promise<"aborted"> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve("aborted");
+      return;
+    }
+    signal.addEventListener("abort", () => resolve("aborted"), { once: true });
+  });
 }
 
 export interface VoiceDriver {
@@ -530,22 +551,75 @@ export class VoiceConnection {
     this.#playback?.abort();
   }
 
-  async play(source: Iterable<Uint8Array> | AsyncIterable<Uint8Array>, options: PlayOptions = {}): Promise<PlaybackResult> {
+  #resumed(signal: AbortSignal): Promise<"ready" | "closed" | "aborted"> {
+    if (this.ready) {
+      return Promise.resolve("ready");
+    }
+    if (this.#isClosed()) {
+      return Promise.resolve("closed");
+    }
+    return new Promise((resolve) => {
+      const settle = (outcome: "ready" | "closed" | "aborted"): void => {
+        this.#listeners.ready = this.#listeners.ready.filter((entry) => entry !== onReady);
+        this.#listeners.disconnect = this.#listeners.disconnect.filter((entry) => entry !== onClosed);
+        signal.removeEventListener("abort", onAbort);
+        resolve(outcome);
+      };
+      const onReady = (): void => settle("ready");
+      const onClosed = (): void => settle("closed");
+      const onAbort = (): void => settle("aborted");
+      this.#listeners.ready.push(onReady);
+      this.#listeners.disconnect.push(onClosed);
+      signal.addEventListener("abort", onAbort, { once: true });
+      if (signal.aborted) {
+        settle("aborted");
+      }
+    });
+  }
+
+  async play(source: PacketSource, options: PlayOptions = {}): Promise<PlaybackResult> {
     this.#playback?.abort();
     const controller = new AbortController();
     this.#playback = controller;
     const signal = options.signal === undefined ? controller.signal : AbortSignal.any([options.signal, controller.signal]);
     const strict = options.strict !== false;
-    const result: PlaybackResult = { frames: 0, sent: 0, dropped: 0, aborted: false };
-    const started = performance.now();
+    const pause = options.whileReconnecting !== "drop";
+    const result: PlaybackResult = { frames: 0, sent: 0, dropped: 0, aborted: false, interruptions: 0 };
+    const iterator = iteratorOf(source);
+    const aborted = abortion(signal);
+    let finished = false;
+    let started = performance.now();
+    let scheduled = 0;
     try {
-      for await (const packet of source) {
-        if (signal.aborted || this.#status === "destroyed" || this.#status === "disconnected") {
+      for (;;) {
+        if (this.#isClosed()) {
           result.aborted = true;
           break;
         }
+        const next = Promise.resolve(iterator.next());
+        next.catch(() => undefined);
+        const step = await Promise.race([next, aborted]);
+        if (step === "aborted") {
+          result.aborted = true;
+          break;
+        }
+        if (step.done === true) {
+          finished = true;
+          break;
+        }
+        const packet = step.value;
         if (strict) {
           assertBotPacket(packet, result.frames);
+        }
+        if (pause && !this.ready) {
+          const outcome = await this.#resumed(signal);
+          if (outcome !== "ready") {
+            result.aborted = true;
+            break;
+          }
+          result.interruptions += 1;
+          started = performance.now();
+          scheduled = 0;
         }
         if (this.send(packet)) {
           result.sent += 1;
@@ -553,7 +627,8 @@ export class VoiceConnection {
           result.dropped += 1;
         }
         result.frames += 1;
-        const due = started + result.frames * VoiceLimits.FRAME_MS - performance.now();
+        scheduled += 1;
+        const due = started + scheduled * VoiceLimits.FRAME_MS - performance.now();
         if (due > 0) {
           try {
             await sleep(due, signal);
@@ -566,6 +641,9 @@ export class VoiceConnection {
     } finally {
       if (this.#playback === controller) {
         this.#playback = null;
+      }
+      if (!finished) {
+        Promise.resolve(iterator.return?.(undefined)).catch(() => undefined);
       }
     }
     return result;
@@ -583,6 +661,12 @@ export class VoiceConnection {
   destroy(): void {
     if (this.#status !== "destroyed") {
       this.#finish("stopped", null, "the voice connection was destroyed");
+    }
+  }
+
+  guildLeft(): void {
+    if (!this.#isClosed()) {
+      this.#finish("guild_left", null, "the bot left the server or was removed from it");
     }
   }
 }

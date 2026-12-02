@@ -1,0 +1,46 @@
+# Journal des versions de rcord-bot (TypeScript)
+
+## 0.3.0 — 2 décembre 2026 (jalon J50b)
+
+Couvre les primitives de l'API des robots v3 (J50a). Même API conceptuelle que le SDK Python 0.3.0, aux conventions de nommage près.
+
+### Ajouts
+
+- Menus contextuels : `ContextMenuCommandBuilder` (`.user(nom)`, `.message(nom)`, `setType`, `setDefaultMemberPermissions`), `bot.commands.userCommand(...)` et `messageCommand(...)`, menus dans un cog par `commands`, cibles résolues `interaction.targetUser`, `targetMember`, `targetMessage`, `targetId`, `commandType`, `isUserCommand`, `isMessageCommand`, `isContextMenu`. `SlashCommandBuilder.setDefaultMemberPermissions`. `validateCommands` compte 50 commandes slash et 5 menus `USER` et 5 menus `MESSAGE` par portée, unicité par type et nom.
+- Interactions : `deadlineMs` (3 s pour un menu, 5 s pour une commande slash), `respondBy`, `tokenExpiresAt`, `expired`, `autoDefer({ ephemeral, marginMs })` et option `autoDefer` d'une commande ; `InteractionExpiredError` (`phase` `"response"` ou `"token"`) avant tout envoi hors délai, et pour un 404 d'une route à jeton ; horloge injectable (`clock` du robot, `now` d'une `Interaction`).
+- Fichiers : `AttachmentBuilder` (chemin, `URL`, `Uint8Array`, `ArrayBuffer`, `Blob`, `ReadableStream`, itérable ; `name`, `description`, `spoiler`, `url` = `attachment://nom`), `files` sur `reply`, `update`, `followUp`, `editReply`, `editFollowUp`, `bot.sendMessage`, `bot.editMessage`, `api.sendMessage`, `api.editMessage`, `api.sendThreadMessage` ; `attachments` (pièces à garder) lors d'une modification ; `multipart/form-data` par `fetch`, `FormData` et `Blob` natifs ; `attachment://` accepté par `EmbedBuilder` (`setImage`, `setThumbnail`, `setAuthor`, `setFooter`) ; garde côté client : `EphemeralFilesError` pour une réponse éphémère avec fichiers.
+- Messages privés : `bot.openDm(membre)`, `bot.sendDm(membre, texte)` (texte seul, conversation mémorisée), `api.openDm`, `api.sendDmMessage`.
+- Surcharges de salon : `bot.setPermissions(salon, cible, { allow, deny, type?, reason? })` (type rôle ou membre déduit de la cible), `bot.removePermissions`, `bot.permissionOverwrites` (type `"role"` ou `"member"`), `api.setPermissions`, `api.deletePermissions` ; `Permissions.MANAGE_ROLES`, `CHANNEL_SCOPED_PERMISSIONS`, `OverwriteType`, `CommandType`.
+- Exclusions : `bot.timeout(serveur, membre, durée, { reason })` avec une durée en secondes ou en texte (`10s`, `5m`, `2h`, `7d`, `1h30m`), refusée localement sous 10 secondes et au-delà de 28 jours ; `bot.untimeout`.
+- Journal d'audit : `bot.auditLogs(serveur, { user, action, target, before, after, limit, pageSize })`, itérateur asynchrone paginé dans les deux sens, chaque entrée avec son `actor` ; filtres `user_id` et `after` de `api.auditLogs` ; option `{ reason }` sur toutes les actions de `RcordApi` et du robot, envoyée dans `X-Audit-Log-Reason` (encodée en URL, 512 caractères au plus).
+- Inventaire J50a : `bot.bulkDelete(salon, messages, { reason })` (2 à 100 messages, identifiants ou objets, doublons retirés), `bot.createCategory`, `bot.createVoiceChannel` (catégorie, limite d'utilisateurs, position), `bot.editChannel`, `bot.deleteChannel(salon, { reason })`.
+- Erreurs typées : une sous-classe de `RcordApiError` par famille (`BadRequestError`, `UnauthorizedError`, `ForbiddenError`, `NotFoundError`, `PayloadTooLargeError`, `RateLimitError`, `ServerError`) et par code utile (`DmNoSharedGuildError`, `DmBlockedError`, `DmClosedError`, `EphemeralFilesError`, `FilesLimitError`, `EmbedAttachmentError`, `OverwriteNotHeldError`, `OverwriteManageRolesError`, `OverwriteRoleAboveError`, `ContextMenuLimitError`, `CommandLimitError`, `InteractionAnsweredError`, `FollowUpLimitError`, `ModalInvalidError`, `BotTimedOutError`, `SlowmodeError`, `VoiceChannelFullError`, `ApplicationOfflineError`, `BotPeerRefusedError`, `ManagedRoleError`) ; `codeName`, `serverMessage` ; `ErrorCodes` liste tous les codes de `rcord-proto`, `explainErrorCode`, `errorCodeName`, `apiError`.
+- Voix : une `VoiceConnection` par serveur, `bot.voiceConnections`, fermeture `"guild_left"` quand le robot quitte un serveur ou en est retiré ; `play` en pause pendant une reconnexion puis reprise (`whileReconnecting`, `interruptions`) ; `stop()` et `signal` interrompent aussi une source bloquée.
+- Cache : `voiceState`, `voiceChannelOf`, `voiceMembers`, `memberChannelPermissions` ; fonctions pures `channelPermissions`, `layeredOverwrites`, `permissionNames`.
+- Aides : `parseDuration`, `timeoutSeconds`, `formatDuration` (« 1 h 30 min »), `formatTimestamp(date, "R")` (horodatage dynamique `<t:…:R>`), `idOf`.
+
+### Corrections
+
+- `joinVoice` dans un second serveur fermait la connexion vocale du premier : une radio jouant sur deux serveurs s'interrompait.
+- `VOICE_STATE_REFUSED` sans `guild_id` visait la première connexion en cours, même si plusieurs serveurs se connectaient : le refus est maintenant rattaché par serveur, puis par salon, et ignoré (avec un avertissement) s'il reste ambigu.
+- `play` perdait toutes les trames pendant une reconnexion vocale ; il les garde désormais et reprend où il en était.
+- `stop()` n'interrompait pas une source qui n'envoyait plus rien (flux HTTP bloqué) : la lecture attend maintenant la source et l'arrêt en même temps.
+
+### Changements incompatibles avec la 0.2
+
+| 0.2 | 0.3 | Migration |
+| --- | --- | --- |
+| Node 20.3 et plus | Node 22 et plus (`engines`) | Passer à Node 22 (fichiers par `FormData` et `Blob` natifs). |
+| `TimeoutDuration`, `TIMEOUT_DURATIONS`, `isTimeoutDuration` | supprimés ; `timeoutSeconds`, `parseDuration`, `TIMEOUT_PRESETS` | `bot.timeout(g, m, 600, "raison")` reste valide ; écrire `bot.timeout(g, m, "10m", { reason: "raison" })` et `bot.untimeout(g, m)` au lieu de `timeout(g, m, null)` (toujours accepté). |
+| `bot.setPermission(salon, cible, "role", allow, deny)` | `bot.setPermissions(salon, cible, { allow, deny })` | Le type se déduit de la cible (préciser `type: "role"` ou `"member"` pour un identifiant ambigu) ; `api.setOverwrite` reste disponible. |
+| `RcordApiError` pour tout refus, `message` = texte du serveur | sous-classes par statut et par code, `message` explique le code, `serverMessage` garde le texte du serveur | `instanceof RcordApiError` reste vrai ; comparer `error.code` ou tester la sous-classe ; lire `serverMessage` pour le texte brut. |
+| `joinVoice` dans un autre serveur fermait la connexion précédente | une connexion par serveur | Appeler `leaveVoice(ancienServeur)` si le robot doit vraiment changer de serveur. |
+| `play` perdait les trames pendant une reconnexion | pause puis reprise | `play(source, { whileReconnecting: "drop" })` pour l'ancien comportement ; `PlaybackResult` gagne `interruptions`. |
+| Commandes indexées par nom | indexées par type et nom | Un menu et une commande slash peuvent porter le même nom ; `commandNames` liste toujours les noms. |
+| `editMessage` et `editReply` sans fichiers | `files` s'ajoutent aux pièces existantes ; `attachments` dit lesquelles garder | Pour donner une description ou un spoiler à un fichier ajouté, lister `attachments` (liste vide = tout retirer). |
+| `bot.timeout`, `kick`, `ban`, `addRole`… prenaient un identifiant | prennent un identifiant, un `User` ou un membre (`UserLike`) | Rien à changer. |
+| Agent HTTP `rcord-bot-ts/0.2` | `rcord-bot-ts/0.3` | Rien à changer. |
+
+## 0.2.0 — 30 novembre 2026 (jalon J46)
+
+`RcordApi` (64 routes), porte de débit à places réservées, builders validés comme le serveur, routeur et cogs, cache borné, présence, `VoiceConnection` (reconnexion, déplacement, refus), Ogg Opus, PCM et ffmpeg.

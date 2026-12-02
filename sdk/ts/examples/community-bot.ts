@@ -2,25 +2,31 @@ import { createReadStream, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   ActionRowBuilder,
+  BuilderError,
   ButtonBuilder,
   Colors,
   EmbedBuilder,
+  ForbiddenError,
   Intents,
+  InteractionExpiredError,
   ModalBuilder,
+  NotFoundError,
   Permissions,
-  RcordApiError,
   RcordBot,
   SelectMenuBuilder,
   SlashCommandBuilder,
   TextInputBuilder,
+  VoiceError,
+  formatDuration,
   hasPermission,
-  isTimeoutDuration,
   listen,
   oggOpusPackets,
   silence,
+  sleep,
   snowflakeTime,
+  timeoutSeconds,
 } from "../src/index.ts";
-import type { Channel, Cog, Interaction, Role, Snowflake } from "../src/index.ts";
+import type { Channel, Cog, Interaction, Role, Snowflake, VoiceConnection } from "../src/index.ts";
 
 const token = process.env.RCORD_BOT_TOKEN ?? "";
 const baseUrl = process.env.RCORD_URL ?? "http://127.0.0.1:8080";
@@ -41,12 +47,17 @@ const bot = new RcordBot({
   },
 });
 
-async function allowed(interaction: Interaction, permission: number): Promise<boolean> {
-  const granted = await bot.cache.memberPermissions(interaction.guildId, interaction.user.id);
+const NO_PERMISSION = "Vous n'avez pas la permission nécessaire pour cette commande.";
+
+async function allowed(interaction: Interaction, permission: number, scope: "guild" | "channel" = "guild"): Promise<boolean> {
+  const granted =
+    scope === "channel"
+      ? await bot.cache.memberChannelPermissions(interaction.channelId, interaction.user.id)
+      : await bot.cache.memberPermissions(interaction.guildId, interaction.user.id);
   if (hasPermission(granted, permission)) {
     return true;
   }
-  await interaction.respond("Vous n'avez pas la permission nécessaire pour cette commande.", { ephemeral: true });
+  await interaction.replyEphemeral(NO_PERMISSION);
   return false;
 }
 
@@ -131,6 +142,60 @@ class WelcomeCog implements Cog<RcordBot> {
   ];
 }
 
+async function topPosition(guildId: Snowflake, userId: Snowflake): Promise<number> {
+  const [roles, member] = await Promise.all([bot.cache.guildRoles(guildId), bot.cache.member(guildId, userId)]);
+  return Math.max(0, ...roles.filter((role) => member.role_ids.includes(role.id)).map((role) => role.position));
+}
+
+async function targetProblem(interaction: Interaction, targetId: Snowflake): Promise<string | null> {
+  const guild = await bot.cache.guild(interaction.guildId);
+  if (targetId === interaction.user.id) {
+    return "Vous ne pouvez pas vous modérer vous-même.";
+  }
+  if (targetId === bot.user?.id) {
+    return "Le robot ne peut pas se modérer lui-même.";
+  }
+  if (targetId === guild.owner_id) {
+    return "Le propriétaire du serveur ne peut pas être modéré.";
+  }
+  try {
+    await bot.cache.member(interaction.guildId, targetId);
+  } catch (error) {
+    if (error instanceof NotFoundError) {
+      return `<@${targetId}> n'est pas membre de ce serveur.`;
+    }
+    throw error;
+  }
+  const target = await topPosition(interaction.guildId, targetId);
+  if (interaction.user.id !== guild.owner_id && target >= (await topPosition(interaction.guildId, interaction.user.id))) {
+    return `Vous ne pouvez pas modérer <@${targetId}> : son rôle le plus haut est égal ou supérieur au vôtre.`;
+  }
+  if (hasPermission(await bot.cache.memberPermissions(interaction.guildId, targetId), Permissions.ADMINISTRATOR)) {
+    return `<@${targetId}> est administrateur du serveur : il ne peut pas être modéré.`;
+  }
+  if (target >= (await topPosition(interaction.guildId, bot.user?.id ?? ""))) {
+    return `<@${targetId}> est hors de portée du robot : son rôle est au-dessus de celui du robot.`;
+  }
+  return null;
+}
+
+function auditReason(interaction: Interaction, fallback: string): string {
+  const given = interaction.getString("raison")?.trim() ?? "";
+  return `${given === "" ? fallback : given} (par ${interaction.userName})`;
+}
+
+async function refusedAction(interaction: Interaction, targetId: Snowflake, error: unknown): Promise<boolean> {
+  if (error instanceof ForbiddenError) {
+    await interaction.replyEphemeral(`<@${targetId}> est hors de portée du robot : son rôle est au-dessus de celui du robot.`);
+    return true;
+  }
+  if (error instanceof NotFoundError) {
+    await interaction.replyEphemeral(`<@${targetId}> n'est pas membre de ce serveur.`);
+    return true;
+  }
+  return false;
+}
+
 class ModerationCog implements Cog<RcordBot> {
   readonly name = "moderation";
   #warnings = new Map<string, number>();
@@ -152,26 +217,22 @@ class ModerationCog implements Cog<RcordBot> {
             .setName("exclure")
             .setDescription("Exclut temporairement un membre")
             .addUserOption((option) => option.setName("membre").setDescription("Membre visé").setRequired())
-            .addIntegerOption((option) =>
-              option
-                .setName("duree")
-                .setDescription("Durée")
-                .setRequired()
-                .addChoices({ name: "1 minute", value: 60 }, { name: "10 minutes", value: 600 }, { name: "1 heure", value: 3_600 }, { name: "1 jour", value: 86_400 }),
-            ),
+            .addStringOption((option) => option.setName("duree").setDescription("10s, 5m, 2h ou 7d (28 jours au plus)").setRequired().setMaxLength(20))
+            .addStringOption((option) => option.setName("raison").setDescription("Raison").setMaxLength(200)),
         )
         .addSubcommand((sub) =>
           sub
             .setName("expulser")
             .setDescription("Expulse un membre")
             .addUserOption((option) => option.setName("membre").setDescription("Membre visé").setRequired())
-            .addStringOption((option) => option.setName("raison").setDescription("Raison")),
+            .addStringOption((option) => option.setName("raison").setDescription("Raison").setMaxLength(200)),
         )
         .addSubcommand((sub) =>
           sub
             .setName("purge")
             .setDescription("Supprime les derniers messages du salon")
-            .addIntegerOption((option) => option.setName("nombre").setDescription("De 2 à 100").setRequired().setMinValue(2).setMaxValue(100)),
+            .addIntegerOption((option) => option.setName("nombre").setDescription("De 2 à 100").setRequired().setMinValue(2).setMaxValue(100))
+            .addStringOption((option) => option.setName("raison").setDescription("Raison").setMaxLength(200)),
         ),
       subcommands: {
         avertir: (interaction: Interaction) => this.warn(interaction),
@@ -179,15 +240,20 @@ class ModerationCog implements Cog<RcordBot> {
         expulser: (interaction: Interaction) => this.kick(interaction),
         purge: (interaction: Interaction) => this.purge(interaction),
       },
+      autoDefer: { ephemeral: true },
     },
   ];
 
   async warn(interaction: Interaction): Promise<void> {
-    await interaction.defer();
+    const target = interaction.getUserId("membre") ?? "";
     if (!(await allowed(interaction, Permissions.MODERATE_MEMBERS))) {
       return;
     }
-    const target = interaction.getUserId("membre") ?? "";
+    const problem = await targetProblem(interaction, target);
+    if (problem !== null) {
+      await interaction.replyEphemeral(problem);
+      return;
+    }
     const key = `${interaction.guildId}:${target}`;
     const count = (this.#warnings.get(key) ?? 0) + 1;
     this.#warnings.set(key, count);
@@ -197,47 +263,73 @@ class ModerationCog implements Cog<RcordBot> {
       .addFields({ name: "Raison", value: interaction.requireString("raison") }, { name: "Total", value: String(count), inline: true })
       .setColor(Colors.Yellow)
       .setFooter(`Par ${interaction.userName}`);
-    await interaction.respond({ embeds: [embed] });
+    await interaction.reply({ embeds: [embed] });
   }
 
   async timeout(interaction: Interaction): Promise<void> {
-    await interaction.defer();
+    const target = interaction.getUserId("membre") ?? "";
+    const typed = interaction.getString("duree") ?? "";
     if (!(await allowed(interaction, Permissions.MODERATE_MEMBERS))) {
       return;
     }
-    const target = interaction.getUserId("membre") ?? "";
-    const chosen = interaction.getInteger("duree") ?? 60;
-    const seconds = isTimeoutDuration(chosen) ? chosen : 60;
-    await bot.api.timeout(interaction.guildId, target, seconds, `Exclusion par ${interaction.userName}`);
-    await interaction.respond(`<@${target}> est exclu pour ${seconds / 60} min.`);
-  }
-
-  async kick(interaction: Interaction): Promise<void> {
-    await interaction.defer();
-    if (!(await allowed(interaction, Permissions.KICK_MEMBERS))) {
-      return;
-    }
-    const target = interaction.getUserId("membre") ?? "";
+    let seconds: number;
     try {
-      await bot.api.kick(interaction.guildId, target, interaction.getString("raison") ?? undefined);
-      await interaction.respond(`<@${target}> a été expulsé.`);
+      seconds = timeoutSeconds(typed);
     } catch (error) {
-      if (error instanceof RcordApiError && (error.isForbidden || error.isNotFound)) {
-        await interaction.respond("Ce membre est hors de portée du robot (hiérarchie des rôles).");
+      if (error instanceof BuilderError) {
+        await interaction.replyEphemeral(`Durée invalide : « ${typed} ». Utilisez par exemple 10s, 5m, 2h ou 7d, entre 10 secondes et 28 jours.`);
         return;
       }
       throw error;
     }
+    const problem = await targetProblem(interaction, target);
+    if (problem !== null) {
+      await interaction.replyEphemeral(problem);
+      return;
+    }
+    try {
+      await bot.timeout(interaction.guildId, target, seconds, { reason: auditReason(interaction, "Exclusion") });
+    } catch (error) {
+      if (await refusedAction(interaction, target, error)) {
+        return;
+      }
+      throw error;
+    }
+    await interaction.reply(`<@${target}> est exclu pour ${formatDuration(seconds)}.`);
+  }
+
+  async kick(interaction: Interaction): Promise<void> {
+    const target = interaction.getUserId("membre") ?? "";
+    if (!(await allowed(interaction, Permissions.KICK_MEMBERS))) {
+      return;
+    }
+    const problem = await targetProblem(interaction, target);
+    if (problem !== null) {
+      await interaction.replyEphemeral(problem);
+      return;
+    }
+    try {
+      await bot.kick(interaction.guildId, target, { reason: auditReason(interaction, "Expulsion") });
+    } catch (error) {
+      if (await refusedAction(interaction, target, error)) {
+        return;
+      }
+      throw error;
+    }
+    await interaction.reply(`<@${target}> a été expulsé.`);
   }
 
   async purge(interaction: Interaction): Promise<void> {
-    await interaction.defer({ ephemeral: true });
-    if (!(await allowed(interaction, Permissions.MANAGE_MESSAGES))) {
+    if (!(await allowed(interaction, Permissions.MANAGE_MESSAGES, "channel"))) {
       return;
     }
     const history = await bot.api.messages(interaction.channelId, { limit: interaction.getInteger("nombre") ?? 2 });
-    const removed = history.length >= 2 ? await bot.api.bulkDelete(interaction.channelId, history.map((message) => message.id)) : { ids: [] };
-    await interaction.editReply(`${removed.ids.length} message(s) supprimé(s).`);
+    if (history.length < 2) {
+      await interaction.replyEphemeral("Il faut au moins deux messages à supprimer.");
+      return;
+    }
+    const removed = await bot.bulkDelete(interaction.channelId, history, { reason: auditReason(interaction, "Purge") });
+    await interaction.replyEphemeral(`${removed.ids.length} message(s) supprimé(s).`);
   }
 }
 
@@ -266,10 +358,10 @@ class TicketsCog implements Cog<RcordBot> {
   ];
 
   async panel(interaction: Interaction): Promise<void> {
-    await interaction.defer();
     if (!(await allowed(interaction, Permissions.MANAGE_CHANNELS))) {
       return;
     }
+    await interaction.defer();
     const embed = new EmbedBuilder()
       .setTitle("Besoin d'aide ?")
       .setDescription("Ouvrez un ticket privé avec l'équipe, ou déposez votre candidature.")
@@ -400,13 +492,85 @@ class RolesCog implements Cog<RcordBot> {
   }
 }
 
-const TRACKS = [
-  { name: "Mélodie (fichier Ogg Opus)", value: "melodie" },
-  { name: "Silence (2 secondes)", value: "silence" },
-];
+type Opener = (signal: AbortSignal, read: number) => AsyncIterable<Uint8Array> | Iterable<Uint8Array>;
+
+async function* skipping(packets: AsyncIterable<Uint8Array>, count: number): AsyncGenerator<Uint8Array> {
+  let index = 0;
+  for await (const packet of packets) {
+    index += 1;
+    if (index > count) {
+      yield packet;
+    }
+  }
+}
+
+function httpStation(url: string): Opener {
+  return (signal, read) =>
+    (async function* stream(): AsyncGenerator<Uint8Array> {
+      const response = await fetch(url, { signal });
+      if (!response.ok || response.body === null) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const onDemand = response.headers.get("content-length") !== null;
+      yield* skipping(oggOpusPackets(response.body), onDemand ? read : 0);
+    })();
+}
+
+function stations(): Map<string, Opener> {
+  const known = new Map<string, Opener>([
+    ["melodie", (_signal, read) => (existsSync(melody) ? skipping(oggOpusPackets(createReadStream(melody)), read) : silence(100))],
+    ["silence", () => silence(100)],
+  ]);
+  for (const entry of (process.env.RCORD_RADIO_STATIONS ?? "").split(";")) {
+    const [name, url] = entry.split("=", 2).map((part) => part.trim());
+    if (name !== undefined && name !== "" && url !== undefined && /^https?:\/\//.test(url)) {
+      known.set(name, httpStation(url));
+    }
+  }
+  return known;
+}
+
+const STATIONS = stations();
+const STATION_LABELS: Readonly<Record<string, string>> = { melodie: "Mélodie (fichier Ogg Opus)", silence: "Silence (2 secondes)" };
+
+function stationLabel(name: string): string {
+  return STATION_LABELS[name] ?? `${name} (flux HTTP)`;
+}
+const STREAM_RETRIES = 3;
+
+const VOICE_REFUSALS: Readonly<Record<number, string>> = {
+  40087: "il lui faut voir le salon, s'y connecter et y parler",
+  40088: "trop de robots sont déjà en vocal",
+  40032: "le salon est plein",
+};
+
+type Playing = { channelId: Snowflake; station: string; controller: AbortController };
+
+async function* guarded(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, state: { read: number; error: unknown }): AsyncGenerator<Uint8Array> {
+  try {
+    for await (const packet of source) {
+      state.read += 1;
+      yield packet;
+    }
+  } catch (error) {
+    state.error = error;
+  }
+}
+
+async function announce(interaction: Interaction, text: string): Promise<void> {
+  try {
+    await interaction.followUp(text);
+  } catch (error) {
+    if (!(error instanceof InteractionExpiredError)) {
+      throw error;
+    }
+    await bot.sendMessage(interaction.channelId, text);
+  }
+}
 
 class MusicCog implements Cog<RcordBot> {
   readonly name = "music";
+  #playing = new Map<Snowflake, Playing>();
 
   readonly commands = [
     {
@@ -416,11 +580,11 @@ class MusicCog implements Cog<RcordBot> {
         .addSubcommand((sub) =>
           sub
             .setName("jouer")
-            .setDescription("Joue une piste dans un salon vocal")
-            .addChannelOption((option) => option.setName("salon").setDescription("Salon vocal").setRequired())
-            .addStringOption((option) => option.setName("piste").setDescription("Piste").setAutocomplete()),
+            .setDescription("Joue une station dans un salon vocal")
+            .addStringOption((option) => option.setName("station").setDescription("Station").setAutocomplete())
+            .addChannelOption((option) => option.setName("salon").setDescription("Salon vocal (par défaut, le vôtre)")),
         )
-        .addSubcommand((sub) => sub.setName("stop").setDescription("Arrête la piste en cours"))
+        .addSubcommand((sub) => sub.setName("stop").setDescription("Arrête la lecture en cours"))
         .addSubcommand((sub) => sub.setName("quitter").setDescription("Quitte le salon vocal")),
       subcommands: {
         jouer: (interaction: Interaction) => this.play(interaction),
@@ -429,28 +593,116 @@ class MusicCog implements Cog<RcordBot> {
       },
       autocomplete: (interaction: Interaction) => {
         const typed = (interaction.focused?.value ?? "").toLowerCase();
-        return interaction.autocomplete(TRACKS.filter((track) => track.name.toLowerCase().includes(typed) || track.value.includes(typed)));
+        return interaction.autocomplete(
+          [...STATIONS.keys()].filter((name) => name.includes(typed) || stationLabel(name).toLowerCase().includes(typed)).map((name) => ({ name: stationLabel(name), value: name })),
+        );
       },
     },
   ];
 
   async play(interaction: Interaction): Promise<void> {
-    const channelId = interaction.getChannelId("salon") ?? "";
-    const track = interaction.getString("piste") ?? "melodie";
-    await interaction.reply(`Lecture de « ${track} » dans <#${channelId}>.`);
-    const connection = await bot.joinVoice(interaction.guildId, channelId);
-    const source = track === "silence" || !existsSync(melody) ? silence(100) : oggOpusPackets(createReadStream(melody));
-    const result = await connection.play(source);
-    await interaction.followUp(`Piste terminée : ${result.sent} trame(s) envoyée(s), ${connection.listenerCount} auditeur(s).`);
+    const station = interaction.getString("station") ?? "melodie";
+    const open = STATIONS.get(station);
+    if (open === undefined) {
+      await interaction.replyEphemeral(`Station introuvable : « ${station} ». Stations disponibles : ${[...STATIONS.keys()].join(", ")}.`);
+      return;
+    }
+    const channelId = interaction.getChannelId("salon") ?? bot.cache.voiceChannelOf(interaction.guildId, interaction.user.id);
+    if (channelId === null) {
+      await interaction.replyEphemeral("Rejoignez un salon vocal ou indiquez-en un avec l'option salon.");
+      return;
+    }
+    const channel = await bot.cache.channel(channelId).catch(() => null);
+    if (channel === null || channel.guild_id !== interaction.guildId || channel.kind !== "voice") {
+      await interaction.replyEphemeral(`<#${channelId}> n'est pas un salon vocal.`);
+      return;
+    }
+    const busy = this.#playing.get(interaction.guildId);
+    if (busy !== undefined) {
+      await interaction.replyEphemeral(`La radio joue déjà « ${busy.station} » dans <#${busy.channelId}>. Utilisez /radio stop pour l'arrêter.`);
+      return;
+    }
+    const playing: Playing = { channelId, station, controller: new AbortController() };
+    this.#playing.set(interaction.guildId, playing);
+    try {
+      await interaction.defer();
+      let connection: VoiceConnection;
+      try {
+        connection = await bot.joinVoice(interaction.guildId, channelId);
+      } catch (error) {
+        const reason = error instanceof VoiceError && error.code !== null ? (VOICE_REFUSALS[error.code] ?? "connexion refusée") : "connexion refusée";
+        await interaction.editReply(`Le robot ne peut pas rejoindre <#${channelId}> : ${reason}.`);
+        return;
+      }
+      await interaction.editReply(`Lecture de « ${station} » dans <#${channelId}>.`);
+      const outcome = await this.#stream(connection, playing, open);
+      this.#release(interaction.guildId, playing);
+      await announce(interaction, outcome);
+    } finally {
+      this.#release(interaction.guildId, playing);
+    }
+  }
+
+  #release(guildId: Snowflake, playing: Playing): void {
+    if (this.#playing.get(guildId) === playing) {
+      this.#playing.delete(guildId);
+    }
+  }
+
+  async #stream(connection: VoiceConnection, playing: Playing, open: Opener): Promise<string> {
+    const { signal } = playing.controller;
+    let frames = 0;
+    let read = 0;
+    let cuts = 0;
+    let failures = 0;
+    for (;;) {
+      if (signal.aborted) {
+        return `Lecture arrêtée : « ${playing.station} » après ${frames} trame(s).`;
+      }
+      const state: { read: number; error: unknown } = { read: 0, error: null };
+      let source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>;
+      try {
+        source = guarded(open(signal, read), state);
+      } catch (error) {
+        state.error = error;
+        source = [];
+      }
+      const result = await connection.play(source, { signal });
+      frames += result.sent;
+      read += state.read;
+      if (signal.aborted) {
+        return `Lecture arrêtée : « ${playing.station} » après ${frames} trame(s).`;
+      }
+      if (result.aborted) {
+        return `Lecture interrompue : le robot a quitté <#${playing.channelId}>.`;
+      }
+      if (state.error === null) {
+        return `Lecture terminée : « ${playing.station} », ${frames} trame(s)${cuts > 0 ? `, ${cuts} coupure(s) du flux rattrapée(s)` : ""}.`;
+      }
+      failures = state.read > 0 ? 1 : failures + 1;
+      if (failures > STREAM_RETRIES) {
+        return `Flux coupé : « ${playing.station} » ne répond plus après ${frames} trame(s).`;
+      }
+      if (state.read > 0) {
+        cuts += 1;
+      }
+      await sleep(500 * 2 ** (failures - 1), signal).catch(() => undefined);
+    }
   }
 
   async stop(interaction: Interaction): Promise<void> {
-    bot.voiceConnection(interaction.guildId)?.stop();
+    const playing = this.#playing.get(interaction.guildId);
+    if (playing === undefined) {
+      await interaction.replyEphemeral("Aucune lecture en cours sur ce serveur.");
+      return;
+    }
+    playing.controller.abort();
     await interaction.replyEphemeral("Lecture arrêtée.");
   }
 
   async leave(interaction: Interaction): Promise<void> {
-    const left = bot.leaveVoice(interaction.guildId);
+    this.#playing.get(interaction.guildId)?.controller.abort();
+    const left = bot.voiceConnection(interaction.guildId) !== null && bot.leaveVoice(interaction.guildId);
     await interaction.replyEphemeral(left ? "Le robot quitte le salon vocal." : "Le robot n'est pas en vocal.");
   }
 }

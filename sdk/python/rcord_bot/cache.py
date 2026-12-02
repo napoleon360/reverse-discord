@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from typing import Any, Generic, TypeVar, cast
 
 from .constants import ALL_PERMISSIONS, Intents
-from .models import Channel, Guild, GuildMemberDetail, ReadyPayload, Role
+from .models import Channel, Guild, GuildMemberDetail, ReadyPayload, Role, VoiceState
+from .permissions import MemberAccess, channel_permissions, layered_overwrites
 from .routes import RcordApi
 
 K = TypeVar("K")
@@ -94,6 +95,7 @@ class BotCache:
         self.channels: LruMap[str, Channel] = LruMap(max_channels)
         self.roles: LruMap[str, Role] = LruMap(max_roles)
         self._members: LruMap[str, _CachedMember] = LruMap(max_members)
+        self.voice_states: LruMap[str, VoiceState] = LruMap(max_members)
         self._channel_lists: LruMap[str, bool] = LruMap(max_guilds)
         self._role_lists: LruMap[str, bool] = LruMap(max_guilds)
         self._member_ttl = member_ttl
@@ -114,6 +116,7 @@ class BotCache:
         self.channels.clear()
         self.roles.clear()
         self._members.clear()
+        self.voice_states.clear()
         self._channel_lists.clear()
         self._role_lists.clear()
 
@@ -126,6 +129,8 @@ class BotCache:
             return
         for guild in ready["guilds"]:
             self.guilds.set(guild["id"], guild)
+        for state in ready.get("voice_states", []):
+            self._voice(state)
         channels = ready.get("channels")
         if channels is not None:
             for channel in channels:
@@ -146,6 +151,19 @@ class BotCache:
         for key in self._members.keys():
             if key.startswith(f"{guild_id}:"):
                 self._members.delete(key)
+        for key in self.voice_states.keys():
+            if key.startswith(f"{guild_id}:"):
+                self.voice_states.delete(key)
+
+    def _voice(self, state: VoiceState) -> None:
+        guild_id = state.get("guild_id")
+        if not guild_id:
+            return
+        key = f"{guild_id}:{state['user_id']}"
+        if state.get("channel_id") is None:
+            self.voice_states.delete(key)
+        else:
+            self.voice_states.set(key, state)
 
     def apply(self, event: str, data: object) -> None:
         if not self.enabled or not isinstance(data, Mapping):
@@ -159,6 +177,12 @@ class BotCache:
                 for channel in cast("list[Channel]", channels):
                     self.channels.set(channel["id"], channel)
                 self._channel_lists.set(guild["id"], True)
+            states = payload.get("voice_states")
+            if isinstance(states, list):
+                for state in cast("list[VoiceState]", states):
+                    self._voice(state)
+        elif event == "VOICE_STATE_UPDATE":
+            self._voice(cast("VoiceState", dict(payload)))
         elif event == "GUILD_UPDATE":
             self.guilds.set(_text(payload, "id"), cast("Guild", payload))
         elif event == "GUILD_DELETE":
@@ -210,6 +234,7 @@ class BotCache:
                 cached.detail = refreshed
         elif event == "GUILD_MEMBER_REMOVE":
             self._members.delete(f"{_text(payload, 'guild_id')}:{_text(payload, 'user_id')}")
+            self.voice_states.delete(f"{_text(payload, 'guild_id')}:{_text(payload, 'user_id')}")
         elif event == "GUILD_BAN_ADD":
             user = cast("Mapping[str, Any]", payload.get("user", {}))
             self._members.delete(f"{_text(payload, 'guild_id')}:{_text(user, 'id')}")
@@ -297,6 +322,32 @@ class BotCache:
         if self.enabled:
             self._members.set(f"{guild_id}:{user_id}", _CachedMember(fetched, time.monotonic()))
         return fetched
+
+    def voice_state(self, guild_id: str, user_id: str) -> VoiceState | None:
+        return self.voice_states.peek(f"{guild_id}:{user_id}")
+
+    def voice_channel_of(self, guild_id: str, user_id: str) -> str | None:
+        state = self.voice_state(guild_id, user_id)
+        return None if state is None else state.get("channel_id")
+
+    def voice_members(self, channel_id: str) -> list[VoiceState]:
+        return [state for state in self.voice_states.values() if state.get("channel_id") == channel_id]
+
+    async def member_channel_permissions(self, channel_id: str, user_id: str) -> int:
+        channel = await self.channel(channel_id)
+        parent: Channel | None = None
+        parent_id = channel.get("parent_id")
+        if parent_id:
+            try:
+                parent = await self.channel(parent_id)
+            except Exception:
+                parent = None
+        base = await self.member_permissions(channel["guild_id"], user_id)
+        member = await self.member(channel["guild_id"], user_id)
+        inherited = [] if parent is None else list(parent.get("permission_overwrites", []))
+        overwrites = layered_overwrites(inherited, list(channel.get("permission_overwrites", [])))
+        access = MemberAccess(channel["guild_id"], user_id, list(member["role_ids"]), base)
+        return channel_permissions(access, overwrites)
 
     async def member_permissions(self, guild_id: str, user_id: str) -> int:
         guild = await self.guild(guild_id)

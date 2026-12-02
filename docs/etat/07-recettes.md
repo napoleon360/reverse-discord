@@ -476,3 +476,14 @@ Automatisations, SDK et documentation de J32 :
 - Scénario Chrome : le robot Node bat (`op: 1`) à la moitié de `heartbeat_interval` ; la légende d’interaction vient d’un composant chargé à la demande (attendre `[data-testid="interaction-caption"] code`) ; le sous-menu se cible par `menu-applications` puis `menu-app-<id>`, la durée personnalisée par `menu-timeout` puis `menu-timeout-custom`.
 - Paquet de démarrage : 481,05 kB après J50a.
 
+### Garde-fous de J50b (SDK 0.3, robots d’exemple)
+
+- Une fonction de SDK nouvelle se fait dans les deux langages avec les mêmes noms (camelCase et options en TypeScript, snake_case et arguments nommés en Python) ; son exemple court va dans `SDK_EXAMPLES` de `devDocs.ts` (généré sans échappement à la main), et ce texte est exécuté tel quel par `sdk/ts/tests/j50b.live.test.ts` (`new AsyncFunction`, contexte et exports du SDK en paramètres) et `sdk/python/tests/test_j50b_live.py` (Node relit `devDocs.ts`, `exec` dans une fonction asynchrone). Un exemple TypeScript doit donc rester du JavaScript valide (ni `!`, ni annotation de type).
+- Codes d’erreur : `sdk/ts/src/errorCodes.ts` et `sdk/python/rcord_bot/error_codes.py` doivent lister chaque `*_CODE` de `rcord-proto` (un test relit les sources, noms avec chiffres compris comme `E2EE_KEY`) ; les permissions sont comparées à `permissions.rs` de même.
+- Un `RcordBot` dont une méthode valide ses arguments (durée, liste de 2 à 100) doit être `async` ou rejeter la promesse : une exception synchrone échappe à `assert.rejects` et aux `catch` des robots.
+- Voix : `play` attend la source et l’arrêt en même temps ; une source HTTP en Python lit par `asyncio.to_thread` et se ferme par `run_in_executor`, jamais par `close()` depuis la boucle (verrou du lecteur : boucle bloquée, battements manqués, gateway fermé). Un flux HTTP coupé se teste à une frontière de page Ogg (sinon aucun paquet n’arrive avant l’erreur) et par `socket.end()` (un `destroy()` envoie un RST qui jette les données sous Windows).
+- Robots d’exemple : toute vérification (permissions, hiérarchie, durée, salon) passe **avant** la première réponse ; `autoDefer: { ephemeral: true }` sur `/mod` ; la place d’un serveur dans la radio se libère avant d’annoncer la fin de lecture (sinon la commande suivante voit « déjà en lecture »).
+- Fenêtre REST des SDK : 20 requêtes par 10 s dont 4 réservées aux réponses d’interaction ; un suivi peut attendre plusieurs secondes après une rafale, un test en direct ne doit pas attendre un message final moins de 15 s.
+- Tests en direct : `RCORD_LIVE_ONLY` filtre les sous-tests (`"radio"`, `"/mod"`, `"TypeScript SDK 0.3"`), `RCORD_LIVE_RUST_LOG` règle les journaux du serveur, et un échec imprime la sortie du robot et du serveur.
+- Paquet de démarrage : 481,05 kB après J50b (la documentation développeur est chargée à la demande, 54,94 kB).
+

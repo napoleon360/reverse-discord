@@ -481,7 +481,7 @@ test("a voice connection reconnects after a drop, follows a move and stops on te
   connection.request();
   await connection.accept(ticket("10"));
   assert.equal((await ready).ready, true);
-  assert.deepEqual(await connection.play(silence(3)), { frames: 3, sent: 3, dropped: 0, aborted: false });
+  assert.deepEqual(await connection.play(silence(3)), { frames: 3, sent: 3, dropped: 0, aborted: false, interruptions: 0 });
   await assert.rejects(connection.play([new Uint8Array([0x50, 1])]), VoiceError);
   sessions[0]?.drop();
   await new Promise((resolve) => setTimeout(resolve, 60));

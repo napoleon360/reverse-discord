@@ -1,3 +1,5 @@
+import { ErrorCodes } from "./errorCodes.ts";
+
 export const Intents = {
   GUILDS: 1 << 0,
   GUILD_MEMBERS: 1 << 1,
@@ -54,7 +56,39 @@ export const Permissions = {
   PRIORITY_SPEAKER: 1 << 19,
   MANAGE_WEBHOOKS: 1 << 20,
   MANAGE_NICKNAMES: 1 << 21,
+  MANAGE_ROLES: 1 << 22,
 } as const;
+
+export const CHANNEL_SCOPED_PERMISSIONS: number =
+  Permissions.VIEW_CHANNEL |
+  Permissions.SEND_MESSAGES |
+  Permissions.MANAGE_MESSAGES |
+  Permissions.CONNECT |
+  Permissions.SPEAK |
+  Permissions.MUTE_MEMBERS |
+  Permissions.DEAFEN_MEMBERS |
+  Permissions.MOVE_MEMBERS |
+  Permissions.ATTACH_FILES |
+  Permissions.ADD_REACTIONS |
+  Permissions.STREAM |
+  Permissions.MENTION_EVERYONE |
+  Permissions.PRIORITY_SPEAKER |
+  Permissions.MANAGE_ROLES;
+
+export const CommandType = {
+  CHAT_INPUT: 1,
+  USER: 2,
+  MESSAGE: 3,
+} as const;
+
+export type CommandTypeValue = (typeof CommandType)[keyof typeof CommandType];
+
+export const OverwriteType = {
+  ROLE: 0,
+  MEMBER: 1,
+} as const;
+
+export type OverwriteTypeValue = (typeof OverwriteType)[keyof typeof OverwriteType];
 
 export const RateLimits = {
   BOT_REST_REQUESTS: 20,
@@ -64,36 +98,17 @@ export const RateLimits = {
   IDENTIFY_BURST: 3,
   IDENTIFY_WINDOW_MS: 30_000,
   INTERACTION_DEADLINE_MS: 5_000,
+  CONTEXT_MENU_DEADLINE_MS: 3_000,
   INTERACTION_TOKEN_TTL_MS: 900_000,
   AUTOCOMPLETE_WAIT_MS: 3_000,
   FOLLOWUPS_MAX: 10,
   MODAL_TTL_MS: 600_000,
+  DM_OPENS_PER_MINUTE: 5,
+  DM_MESSAGES_PER_SECOND: 1,
+  BOT_FILES_PER_MINUTE: 60,
 } as const;
 
-export const ErrorCodes = {
-  FORBIDDEN: 40003,
-  NOT_FOUND: 40004,
-  RATE_LIMITED: 40029,
-  SLOWMODE: 40031,
-  VOICE_CHANNEL_FULL: 40032,
-  TIMED_OUT: 40035,
-  APPLICATION_LIMIT: 40040,
-  APPLICATION_OFFLINE: 40041,
-  APP_ONLY: 40044,
-  APP_CHANNEL_REFUSED: 40045,
-  MEDIA_URL_REFUSED: 40046,
-  COMMAND_LIMIT: 40047,
-  BOT_PEER_REFUSED: 40048,
-  INTERACTION_ANSWERED: 40049,
-  BOT_VOICE_REFUSED: 40087,
-  BOT_VOICE_CROWDED: 40088,
-  FOLLOWUP_LIMIT: 40089,
-  MODAL_INVALID: 40090,
-  MANAGED_ROLE: 40097,
-  ANIMATION_TOO_LARGE: 40098,
-  IMAGE_TOO_LARGE: 40099,
-  IMAGE_UNREADABLE: 40100,
-} as const;
+export { ErrorCodes };
 
 export const TERMINAL_VOICE_CODES: ReadonlySet<number> = new Set([
   ErrorCodes.BOT_VOICE_REFUSED,
@@ -103,13 +118,13 @@ export const TERMINAL_VOICE_CODES: ReadonlySet<number> = new Set([
   ErrorCodes.NOT_FOUND,
 ]);
 
-export const TIMEOUT_DURATIONS = [60, 600, 3_600, 86_400] as const;
+export const TIMEOUT_MIN_SECONDS = 10;
 
-export type TimeoutDuration = (typeof TIMEOUT_DURATIONS)[number];
+export const TIMEOUT_MAX_SECONDS = 2_419_200;
 
-export function isTimeoutDuration(seconds: number): seconds is TimeoutDuration {
-  return (TIMEOUT_DURATIONS as readonly number[]).includes(seconds);
-}
+export const TIMEOUT_PRESETS = [60, 300, 600, 3_600, 86_400, 604_800] as const;
+
+export const AUDIT_REASON_MAX = 512;
 
 export const ALL_PERMISSIONS: number = Object.values(Permissions).reduce((all, bit) => all | bit, 0);
 

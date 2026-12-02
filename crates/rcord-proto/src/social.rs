@@ -533,7 +533,7 @@ pub struct OverwriteSpec {
 
 pub const OVERWRITE_NOT_HELD_CODE: i32 = 40112;
 pub const OVERWRITE_NOT_HELD: &str =
-    "you can only allow or deny permissions you hold in this channel";
+    "you can only allow or deny permissions you hold in the server or the parent category";
 pub const OVERWRITE_MANAGE_ROLES_CODE: i32 = 40113;
 pub const OVERWRITE_MANAGE_ROLES: &str =
     "only administrators can allow or deny manage roles in a channel";

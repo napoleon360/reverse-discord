@@ -1,11 +1,23 @@
-export { RcordBot, consoleLogger, silentLogger } from "./client.ts";
-export type { Listener, RcordBotOptions, SendInput } from "./client.ts";
-export { Interaction, messageBody } from "./interaction.ts";
-export type { InteractionState, MessageInput } from "./interaction.ts";
+export { RcordBot, consoleLogger, idOf, silentLogger } from "./client.ts";
+export type {
+  AuditLogFilter,
+  AuditLogItem,
+  CategoryOptions,
+  Listener,
+  OverwriteTargetInput,
+  PermissionChange,
+  RcordBotOptions,
+  SendInput,
+  UserLike,
+  VoiceChannelOptions,
+} from "./client.ts";
+export { Interaction, hasFiles, messageBody, messageParts } from "./interaction.ts";
+export type { AutoDeferOptions, InteractionOptions, InteractionState, MessageInput, MessageParts } from "./interaction.ts";
 export {
   ActionRowBuilder,
   ButtonBuilder,
   Colors,
+  ContextMenuCommandBuilder,
   EmbedBuilder,
   EntitySelectBuilder,
   Limits,
@@ -19,18 +31,26 @@ export {
   commandProblem,
   embedLength,
   embeds,
+  isAttachmentReference,
+  isContextMenuName,
   isHttpsLink,
   parseColor,
   rows,
   validateCommands,
 } from "./builders.ts";
-export type { Buildable, OptionConfigurator } from "./builders.ts";
+export type { Buildable, ContextMenuType, OptionConfigurator } from "./builders.ts";
+export { AttachmentBuilder, FileLimits, attachmentRefs, checkFileName, multipartBody, prepareFiles } from "./files.ts";
+export type { AttachmentOptions, FileInput, FileSource, PreparedFile } from "./files.ts";
 export { BotCache, LruMap } from "./cache.ts";
 export type { CacheOptions, CacheStats } from "./cache.ts";
+export { channelPermissions, layeredOverwrites, permissionNames } from "./permissions.ts";
+export type { MemberAccess } from "./permissions.ts";
+export { formatDuration, formatTimestamp, parseDuration, timeoutSeconds } from "./time.ts";
+export type { DurationInput, TimestampStyle } from "./time.ts";
 export { DEFAULT_ROUTER_MESSAGES, InteractionRouter, listen } from "./router.ts";
-export type { Cog, ErrorHandler, EventSubscription, Handler, PrefixRoute, RouterMessages, SlashCommand } from "./router.ts";
-export { BOT_ROUTES, RcordApi } from "./routes.ts";
-export type { BanOptions, InviteOptions, RouteDescription, WebhookMessage } from "./routes.ts";
+export type { Cog, ContextMenuOptions, ErrorHandler, EventSubscription, Handler, PrefixRoute, RouterMessages, SlashCommand } from "./router.ts";
+export { BOT_ROUTES, RcordApi, reasonOf } from "./routes.ts";
+export type { AuditOptions, BanOptions, InviteOptions, PermissionOverwriteBody, ReasonInput, RouteDescription, WebhookMessage } from "./routes.ts";
 export { VoiceConnection, VoiceSession } from "./voice.ts";
 export type {
   DisconnectReason,
@@ -58,24 +78,69 @@ export {
 export type { ByteSource, FfmpegInput, FfmpegOptions, OggOpusWriteOptions, OpusHead, SineWaveOptions, SpawnLike, SpawnedProcess } from "./audio.ts";
 export { GatewayConnection, backoffDelay, closeDecision } from "./gateway.ts";
 export type { BackoffOptions, CloseDecision, GatewayOptions, SocketFactory } from "./gateway.ts";
-export { RestClient, SlidingWindow, announcedWaitMs, retryDelayMs, sleep } from "./rest.ts";
+export { RestClient, SlidingWindow, announcedWaitMs, auditReasonHeader, retryDelayMs, sleep } from "./rest.ts";
 export type { FetchLike, QueryValue, RateLimitEvent, RateLimitOptions, RequestOptions, RestOptions } from "./rest.ts";
-export { BuilderError, GatewayFatalError, RcordApiError, RcordNetworkError, VoiceError } from "./errors.ts";
-export type { RequestDetails } from "./errors.ts";
+export {
+  ApplicationOfflineError,
+  BadRequestError,
+  BotPeerRefusedError,
+  BotTimedOutError,
+  BuilderError,
+  CommandLimitError,
+  ContextMenuLimitError,
+  DirectMessageError,
+  DmBlockedError,
+  DmClosedError,
+  DmNoSharedGuildError,
+  EmbedAttachmentError,
+  EphemeralFilesError,
+  FilesLimitError,
+  FollowUpLimitError,
+  ForbiddenError,
+  GatewayFatalError,
+  InteractionAnsweredError,
+  InteractionExpiredError,
+  ManagedRoleError,
+  ModalInvalidError,
+  NotFoundError,
+  OverwriteError,
+  OverwriteManageRolesError,
+  OverwriteNotHeldError,
+  OverwriteRoleAboveError,
+  PayloadTooLargeError,
+  RateLimitError,
+  RcordApiError,
+  RcordNetworkError,
+  ServerError,
+  SlowmodeError,
+  UnauthorizedError,
+  VoiceChannelFullError,
+  VoiceError,
+  apiError,
+} from "./errors.ts";
+export type { InteractionPhase, RequestDetails } from "./errors.ts";
+export { ERROR_EXPLANATIONS, errorCodeName, explainErrorCode } from "./errorCodes.ts";
+export type { ErrorCodeName } from "./errorCodes.ts";
 export {
   ALL_PERMISSIONS,
   API_PREFIX,
+  AUDIT_REASON_MAX,
+  CHANNEL_SCOPED_PERMISSIONS,
   CloseCode,
+  CommandType,
   DEFAULT_INTENTS,
   ErrorCodes,
   Intents,
   OPUS_SILENCE,
   Opcode,
+  OverwriteType,
   Permissions,
   RCORD_EPOCH_MS,
   RateLimits,
   TERMINAL_VOICE_CODES,
-  TIMEOUT_DURATIONS,
+  TIMEOUT_MAX_SECONDS,
+  TIMEOUT_MIN_SECONDS,
+  TIMEOUT_PRESETS,
   VoiceLimits,
   gatewayUrlOf,
   hasPermission,
@@ -84,11 +149,10 @@ export {
   isLoopbackHost,
   redactPath,
   requireSecureTransport,
-  isTimeoutDuration,
   normalizeBaseUrl,
   opusPacketDurationUs,
   snowflakeTime,
   voiceUrlOf,
 } from "./constants.ts";
-export type { TimeoutDuration } from "./constants.ts";
+export type { CommandTypeValue, OverwriteTypeValue } from "./constants.ts";
 export type * from "./types.ts";
