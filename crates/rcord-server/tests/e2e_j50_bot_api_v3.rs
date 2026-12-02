@@ -945,6 +945,17 @@ async fn bots_send_files_with_alt_text_and_embeds_under_the_upload_rules() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{human}");
+    let (status, privileged) = server
+        .upload(
+            Method::POST,
+            &path,
+            Some(&bot.account.authorization),
+            &json!({ "content": "élévation", "is_admin": true }),
+            &[part(0, "a.txt", "text/plain", b"a".to_vec())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{privileged}");
+    assert_eq!(privileged["code"], 40060);
 
     let message_id = sent["id"].snowflake().expect("message id");
     let kept = chat["id"].as_str().expect("chat id").to_string();
@@ -1353,6 +1364,48 @@ async fn overwrites_follow_discord_anti_escalation_and_hide_the_channel_from_who
         .await;
     assert_eq!(status, StatusCode::OK, "{deleted}");
     assert_eq!(deleted["entries"].as_array().map(Vec::len), Some(1));
+
+    let staff = server.create_channel(&alice, guild_id, "equipe", "text").await;
+    let (status, locked) = server
+        .put(
+            &format!("/channels/{staff}/permissions/{guild_id}"),
+            &alice,
+            json!({ "type": 0, "allow": 0, "deny": VIEW_CHANNEL }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
+    let carol = server.register("carol_perms_j50").await;
+    let mut carol_socket = open_gateway(&server, &carol.token).await;
+    let (status, invite) = server
+        .post(&format!("/guilds/{guild_id}/invites"), &alice, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{invite}");
+    let code = invite["code"].as_str().expect("invite code").to_string();
+    let (status, joined) = server
+        .post(&format!("/invites/{code}"), &carol, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    let created = dispatch_where(&mut carol_socket, "GUILD_CREATE", |data| {
+        data["guild"]["id"].snowflake() == Some(guild_id)
+    })
+    .await;
+    let arrived: Vec<Option<Snowflake>> = created["channels"]
+        .as_array()
+        .expect("channels of the new member")
+        .iter()
+        .map(|channel| channel["id"].snowflake())
+        .collect();
+    assert!(!arrived.is_empty());
+    assert!(
+        !arrived.contains(&Some(staff)),
+        "a newcomer never receives a channel hidden from @everyone"
+    );
+    let (_, listed) = server.get(&format!("/guilds/{guild_id}/channels"), &carol).await;
+    assert!(listed
+        .as_array()
+        .expect("channels")
+        .iter()
+        .all(|channel| channel["id"].snowflake() != Some(staff)));
     server.cleanup().await;
 }
 

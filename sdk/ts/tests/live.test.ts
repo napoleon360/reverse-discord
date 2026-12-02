@@ -42,6 +42,7 @@ const SEND_MESSAGES = 1 << 1;
 const HEARTBEAT_MS = 1_000;
 const IDLE_MS = 3_500;
 const RECONNECT_TRACES = [/gateway closed/i, /heartbeat not acknowledged/i, /reconnect/i, /unreachable/i];
+const MANAGE_ROLES = 1 << 22;
 const COMMUNITY_PERMISSIONS =
   Permissions.VIEW_CHANNEL |
   Permissions.SEND_MESSAGES |
@@ -49,6 +50,7 @@ const COMMUNITY_PERMISSIONS =
   Permissions.CONNECT |
   Permissions.SPEAK |
   Permissions.MANAGE_CHANNELS |
+  MANAGE_ROLES |
   Permissions.MANAGE_GUILD |
   Permissions.KICK_MEMBERS |
   Permissions.MODERATE_MEMBERS;

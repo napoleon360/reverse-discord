@@ -14,6 +14,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use rcord_db::repos::attachments;
+use rcord_proto::hardening::{privileged_field, PRIVILEGED_FIELD_CODE, PRIVILEGED_FIELD_MESSAGE};
 use rcord_proto::ids::{AttachmentId, UserId};
 use rcord_proto::interaction::{
     AttachmentRef, MessageFile, ATTACHMENT_DESCRIPTION_MAX_CHARS, BOT_FILES_LIMIT,
@@ -132,16 +133,26 @@ pub async fn read<T: DeserializeOwned>(
         }
     };
     let raw = payload.unwrap_or_else(|| b"{}".to_vec());
-    match serde_json::from_slice::<T>(&raw) {
+    let parsed = serde_json::from_slice::<serde_json::Value>(&raw)
+        .map_err(|error| AppError::BadRequest(format!("invalid payload_json: {error}")))
+        .and_then(|value| {
+            if privileged_field(&value).is_some() {
+                return Err(AppError::Refused(ProtoError::new(
+                    PRIVILEGED_FIELD_CODE,
+                    PRIVILEGED_FIELD_MESSAGE,
+                )));
+            }
+            serde_json::from_value::<T>(value)
+                .map_err(|error| AppError::BadRequest(format!("invalid payload_json: {error}")))
+        });
+    match parsed {
         Ok(body) => Ok(Ok(Incoming {
             body,
             files: received,
         })),
         Err(error) => {
             drop_received(&received).await;
-            Err(AppError::BadRequest(format!(
-                "invalid payload_json: {error}"
-            )))
+            Err(error)
         }
     }
 }

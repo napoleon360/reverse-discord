@@ -916,7 +916,7 @@
       placeholder={official
         ? "Fil officiel en lecture seule"
         : botPeer !== null
-          ? "Les applications ne reçoivent pas de réponse en message privé"
+          ? "Réponse impossible à une application"
           : secretLock !== null
           ? "Envoi suspendu dans cette conversation secrète"
           : `Envoyer un message à ${title}`}

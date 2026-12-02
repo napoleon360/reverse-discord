@@ -1054,7 +1054,7 @@ async fn timeouts_silence_members_and_every_moderation_action_is_audited() {
         "member_server_mute",
         "channel_create",
         "channel_update",
-        "overwrite_update",
+        "overwrite_create",
         "overwrite_delete",
         "message_bulk_delete",
         "channel_delete",

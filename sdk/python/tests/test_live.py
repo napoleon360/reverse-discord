@@ -63,6 +63,7 @@ LIVE = SERVER.exists() and VOICE.exists()
 REASON = f"build {SERVER.name} and {VOICE.name} first (cargo build -p rcord-server -p rcord-voice)"
 HEARTBEAT_MS = 1_000
 INTENTS = Intents.GUILDS | Intents.GUILD_MEMBERS | Intents.GUILD_MESSAGES | Intents.GUILD_VOICE_STATES
+MANAGE_ROLES = 1 << 22
 SWEEP_PERMISSIONS = (
     Permissions.VIEW_CHANNEL
     | Permissions.SEND_MESSAGES
@@ -72,6 +73,7 @@ SWEEP_PERMISSIONS = (
     | Permissions.MUTE_MEMBERS
     | Permissions.MOVE_MEMBERS
     | Permissions.MANAGE_CHANNELS
+    | MANAGE_ROLES
     | Permissions.MANAGE_GUILD
     | Permissions.KICK_MEMBERS
     | Permissions.BAN_MEMBERS
