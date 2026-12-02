@@ -485,5 +485,5 @@ Automatisations, SDK et documentation de J32 :
 - Robots d’exemple : toute vérification (permissions, hiérarchie, durée, salon) passe **avant** la première réponse ; `autoDefer: { ephemeral: true }` sur `/mod` ; la place d’un serveur dans la radio se libère avant d’annoncer la fin de lecture (sinon la commande suivante voit « déjà en lecture »).
 - Fenêtre REST des SDK : 20 requêtes par 10 s dont 4 réservées aux réponses d’interaction ; un suivi peut attendre plusieurs secondes après une rafale, un test en direct ne doit pas attendre un message final moins de 15 s.
 - Tests en direct : `RCORD_LIVE_ONLY` filtre les sous-tests (`"radio"`, `"/mod"`, `"TypeScript SDK 0.3"`), `RCORD_LIVE_RUST_LOG` règle les journaux du serveur, et un échec imprime la sortie du robot et du serveur.
-- Paquet de démarrage : 481,05 kB après J50b (la documentation développeur est chargée à la demande, 54,94 kB).
+- Paquet de démarrage : 481,05 kB après J50b (la documentation développeur est chargée à la demande, 54,96 kB).
 

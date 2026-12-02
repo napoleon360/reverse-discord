@@ -84,7 +84,7 @@ export interface AutoDeferOptions {
 }
 
 export interface InteractionOptions {
-  now?: () => number;
+  clock?: () => number;
   onAutoDeferError?: (error: unknown) => void;
 }
 
@@ -122,7 +122,7 @@ export class Interaction {
     this.data = payload.data;
     this.message = payload.message ?? null;
     this.appPermissions = payload.app_permissions ?? 0;
-    this.#now = options.now ?? Date.now;
+    this.#now = options.clock ?? Date.now;
     this.#onAutoDeferError = options.onAutoDeferError;
     this.receivedAt = this.#now();
     this.#rest = rest;

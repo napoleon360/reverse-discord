@@ -503,7 +503,19 @@ async function sdkFlow(t: TestContext, harness: Harness): Promise<void> {
     });
     bot.commands.command({
       data: new sdk.SlashCommandBuilder().setName("export").setDescription("Exporte les membres"),
-      run: (interaction) => runExample("reply-files", { bot, interaction }),
+      run: async (interaction) => {
+        await runExample("reply-files", { bot, interaction });
+        await interaction.followUp({ content: "Annexe publique.", files: [{ source: new TextEncoder().encode("annexe"), name: "annexe.txt" }] });
+        await interaction.editReply({ content: "Voici l'export des membres, complété.", files: [{ source: new TextEncoder().encode("complément"), name: "complement.txt" }] });
+      },
+    });
+    bot.commands.command({
+      data: new sdk.SlashCommandBuilder().setName("bilan").setDescription("Bilan lent rendu public"),
+      autoDefer: { ephemeral: true },
+      run: async (interaction) => {
+        await sdk.sleep(4_500);
+        await interaction.reply("Bilan public.");
+      },
     });
     bot.commands.command({
       data: new sdk.SlashCommandBuilder().setName("secret").setDescription("Fichier refusé par une réponse éphémère"),
@@ -560,6 +572,13 @@ async function sdkFlow(t: TestContext, harness: Harness): Promise<void> {
       assert.equal((await publicReply(owner, reminder)).content, "Rappel noté.");
       const fallback = await owner.watcher.next("MESSAGE_CREATE", (message) => message.channel_id === guild.text && message.author_id === app.botId && message.content === "Le rapport est prêt.");
       assert.equal(fallback.app?.interaction, undefined, "posted in the channel, not through the expired token");
+      const summary = await slash("bilan");
+      const placeholder = await owner.watcher.next("MESSAGE_CREATE", (message) => message.app?.interaction?.id === summary.id, 8_000);
+      assert.equal(placeholder.app.ephemeral, true);
+      assert.equal(placeholder.app.interaction.deferred, true);
+      const shared = await owner.watcher.next("MESSAGE_CREATE", (message) => message.channel_id === guild.text && message.author_id === app.botId && message.content === "Bilan public.", 8_000);
+      assert.notEqual(shared.app?.ephemeral, true);
+      await owner.watcher.next("MESSAGE_DELETE", (removed) => removed.id === placeholder.id, 8_000);
       await slash("tardif");
       await until("the late answer failed", async () => (lateError !== null ? true : null), 15_000);
       assert.ok(lateError instanceof sdk.InteractionExpiredError, String(lateError));
@@ -606,6 +625,11 @@ async function sdkFlow(t: TestContext, harness: Harness): Promise<void> {
         [["membres.csv", "Export CSV"]],
       );
       assert.equal((await ephemeral(owner, exported)).content, "Une réponse éphémère ne peut pas porter de fichier.");
+      const annex = await owner.watcher.next("MESSAGE_CREATE", (message) => message.channel_id === guild.text && message.content === "Annexe publique.");
+      assert.deepEqual((annex.attachments as Json[]).map((attachment) => attachment.filename), ["annexe.txt"]);
+      await owner.watcher.next("MESSAGE_UPDATE", (message) => message.id === answer.id && message.content === "Voici l'export des membres, complété.");
+      const completed = await harness.ok("GET", `/channels/${guild.text}/messages/${answer.id as string}`, owner.auth);
+      assert.deepEqual((completed.attachments as Json[]).map((attachment) => attachment.filename).sort(), ["complement.txt", "membres.csv"]);
       await slash("secret");
       await until("the server refused the ephemeral file", async () => (secretError !== null ? true : null), 10_000);
       assert.ok(secretError instanceof sdk.EphemeralFilesError, String(secretError));

@@ -17,7 +17,8 @@ Couvre les primitives de l'API des robots v3 (J50a). Même API conceptuelle que 
 - Erreurs typées : mêmes sous-classes qu'en TypeScript (`ForbiddenError`, `NotFoundError`, `DmBlockedError`, `EphemeralFilesError`, `OverwriteRoleAboveError`…), `code_name`, `server_message`, `ErrorCodes` complet, `explain_error_code`, `error_code_name`, `api_error`.
 - Voix : une `VoiceConnection` par serveur, `bot.voice_connections`, fermeture `"guild_left"` ; `play` en pause pendant une reconnexion (`while_reconnecting`, `interruptions`) ; `stop()` et `stop=` (un `asyncio.Event`) interrompent une source bloquée.
 - Cache : `voice_state`, `voice_channel_of`, `voice_members`, `member_channel_permissions` ; `channel_permissions`, `layered_overwrites`, `permission_names`, `MemberAccess`.
-- Aides : `parse_duration`, `timeout_seconds`, `format_duration`, `format_timestamp(instant, "R")`, `id_of`.
+- Aides : `parse_duration`, `timeout_seconds`, `format_duration`, `format_timestamp(instant, "R")` (`datetime` ou secondes Unix), `id_of`.
+- Noms qui diffèrent du SDK TypeScript par convention : `AttachmentBuilder.of(…)` (`from` est un mot réservé de Python ; `AttachmentBuilder.from` en TypeScript), arguments nommés (`reason=`) contre options en objet, secondes (`deadline`, `format_timestamp`) contre millisecondes.
 
 ### Corrections
 

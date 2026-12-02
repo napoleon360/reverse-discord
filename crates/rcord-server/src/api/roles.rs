@@ -778,8 +778,8 @@ async fn overwrite_authority(
     user_id: UserId,
     owned: bool,
 ) -> AppResult<Permissions> {
-    channel_authority(state, channel, user_id).await?;
-    let granted = parent_authority(state, channel, user_id).await?;
+    let granted = channel_authority(state, channel, user_id).await?
+        | parent_authority(state, channel, user_id).await?;
     if !owned {
         return Ok(granted);
     }
@@ -1038,8 +1038,8 @@ pub async fn sync_permissions(
     let parent_id = channel.parent_id.ok_or_else(|| {
         AppError::BadRequest("only a channel placed in a category can be synced".into())
     })?;
-    channel_authority(&state, &channel, user.id).await?;
-    let granted = parent_authority(&state, &channel, user.id).await?;
+    let granted = channel_authority(&state, &channel, user.id).await?
+        | parent_authority(&state, &channel, user.id).await?;
     let replaced = roles::overwrites(&state.db.pool, channel.id)
         .await?
         .iter()

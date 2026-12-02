@@ -179,6 +179,12 @@ class LiveSdk03Test(unittest.IsolatedAsyncioTestCase):
 
             async def export(interaction: Interaction) -> None:
                 await run_example(examples["reply-files"], {"bot": bot, "interaction": interaction})
+                await interaction.follow_up("Annexe publique.", files=[rcord_bot.AttachmentBuilder(b"annexe", name="annexe.txt")])
+                await interaction.edit_reply("Voici l'export des membres, complété.", files=[rcord_bot.AttachmentBuilder("complément".encode(), name="complement.txt")])
+
+            async def summary(interaction: Interaction) -> None:
+                await asyncio.sleep(4.5)
+                await interaction.reply("Bilan public.")
 
             async def hidden(interaction: Interaction) -> None:
                 await interaction.defer(ephemeral=True)
@@ -192,6 +198,7 @@ class LiveSdk03Test(unittest.IsolatedAsyncioTestCase):
             bot.commands.command(SlashCommandBuilder("rappel", "Rappel après le délai du jeton"), reminder)
             bot.commands.command(SlashCommandBuilder("tardif", "Répond après l'échéance du serveur"), tardy)
             bot.commands.command(SlashCommandBuilder("export", "Exporte les membres"), export)
+            bot.commands.command(SlashCommandBuilder("bilan", "Bilan lent rendu public"), summary, auto_defer=rcord_bot.AutoDefer(ephemeral=True))
             bot.commands.command(SlashCommandBuilder("secret", "Fichier refusé par une réponse éphémère"), hidden)
             await bot.sync_commands()
             listed = cast("list[Json]", await server.ok("GET", f"/guilds/{gid}/commands", owner.auth))
@@ -237,6 +244,13 @@ class LiveSdk03Test(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await self.public(owner, reminded))["content"], "Rappel noté.")
                 fallback = await owner.watcher.next("MESSAGE_CREATE", lambda message: message["channel_id"] == text and message["author_id"] == bot_id and message["content"] == "Le rapport est prêt.")
                 self.assertNotIn("interaction", fallback.get("app", {}))
+                asked = await slash("bilan")
+                placeholder = await owner.watcher.next("MESSAGE_CREATE", lambda message: message.get("app", {}).get("interaction", {}).get("id") == asked["id"], 8.0)
+                self.assertTrue(placeholder["app"]["ephemeral"])
+                self.assertTrue(placeholder["app"]["interaction"]["deferred"])
+                shared = await owner.watcher.next("MESSAGE_CREATE", lambda message: message["channel_id"] == text and message["author_id"] == bot_id and message["content"] == "Bilan public.", 8.0)
+                self.assertNotEqual(shared.get("app", {}).get("ephemeral"), True)
+                await owner.watcher.next("MESSAGE_DELETE", lambda removed: removed.get("id") == placeholder["id"], 8.0)
                 await slash("tardif")
                 await until("the late answer failed", lambda: asyncio.sleep(0, bool(late)), 15.0)
                 self.assertIsInstance(late[0], InteractionExpiredError)
@@ -277,6 +291,11 @@ class LiveSdk03Test(unittest.IsolatedAsyncioTestCase):
                 answer = await owner.watcher.next("MESSAGE_CREATE", lambda message: message.get("app", {}).get("interaction", {}).get("id") == exported["id"] and message.get("app", {}).get("ephemeral") is not True)
                 self.assertEqual([(entry["filename"], entry.get("description")) for entry in cast("list[Json]", answer["attachments"])], [("membres.csv", "Export CSV")])
                 self.assertEqual((await self.ephemeral(owner, exported))["content"], "Une réponse éphémère ne peut pas porter de fichier.")
+                annex = await owner.watcher.next("MESSAGE_CREATE", lambda message: message["channel_id"] == text and message["content"] == "Annexe publique.")
+                self.assertEqual([entry["filename"] for entry in cast("list[Json]", annex["attachments"])], ["annexe.txt"])
+                await owner.watcher.next("MESSAGE_UPDATE", lambda message: message["id"] == answer["id"] and message.get("content") == "Voici l'export des membres, complété.")
+                completed = await server.ok("GET", f"/channels/{text}/messages/{answer['id']}", owner.auth)
+                self.assertEqual(sorted(entry["filename"] for entry in cast("list[Json]", completed["attachments"])), ["complement.txt", "membres.csv"])
                 await slash("secret")
                 await until("the server refused the ephemeral file", lambda: asyncio.sleep(0, bool(secret)), 10.0)
                 refusal = cast("EphemeralFilesError", secret[0])

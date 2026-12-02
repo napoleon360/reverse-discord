@@ -530,7 +530,7 @@ except DmNoSharedGuildError:
   {
     id: "permissions",
     title: "Permissions d'un salon",
-    hint: "setPermissions crée ou remplace la surcharge d'un rôle ou d'un membre (le type est déduit), removePermissions la retire, permissionOverwrites les relit ; il faut « Gérer les permissions » dans le salon. L'identifiant du serveur désigne @everyone ; le robot ne peut accorder ou refuser qu'une permission qu'il détient au niveau du serveur ou de la catégorie (40112), même après avoir verrouillé le salon.",
+    hint: "setPermissions crée ou remplace la surcharge d'un rôle ou d'un membre (le type est déduit), removePermissions la retire, permissionOverwrites les relit ; il faut « Gérer les permissions » dans le salon. L'identifiant du serveur désigne @everyone ; le robot ne peut accorder ou refuser qu'une permission qu'il détient dans le salon, sa catégorie ou le serveur (40112), si bien qu'il peut toujours lever le verrou qu'il a posé.",
     functions: ["setPermissions", "removePermissions", "permissionOverwrites", "permissionNames"],
     ts: `await bot.setPermissions(channelId, moderatorRoleId, { allow: Permissions.SEND_MESSAGES });
 await bot.setPermissions(channelId, guildId, { deny: Permissions.SEND_MESSAGES, reason: "Verrouillage pendant l'annonce" });

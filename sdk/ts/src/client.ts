@@ -753,7 +753,7 @@ export class RcordBot {
     if (event === "INTERACTION_CREATE") {
       this.#route(
         new Interaction(data as InteractionPayload, this.rest, {
-          now: this.#clock,
+          clock: this.#clock,
           onAutoDeferError: (error: unknown) => this.logger.warn(`automatic defer failed: ${String(error)}`),
         }),
       );

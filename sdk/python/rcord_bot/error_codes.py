@@ -183,7 +183,7 @@ ERROR_EXPLANATIONS: dict[int, str] = {
     40109: "an attachment:// reference names no image file of this message",
     40110: "a message carries at most 10 files",
     40111: "an ephemeral response cannot carry files",
-    40112: "the bot can only grant or deny permissions it holds in the server or the parent category",
+    40112: "the bot can only grant or deny permissions it holds in this channel, its category or the server",
     40113: "only an administrator can grant or deny Manage Permissions in an overwrite",
     40114: "the role is placed above the highest role of the bot",
     50000: "the server failed: see its logs",

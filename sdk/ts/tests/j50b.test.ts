@@ -235,7 +235,7 @@ test("a context menu exposes its resolved target and has 3 seconds, a slash comm
       resolved: { users: { "60": { id: "60", username: "bob" } }, members: { "60": { role_ids: ["4"], permissions: 3, nick: "Bobby" } } },
     }),
     rest,
-    { now: () => 1_000 },
+    { clock: () => 1_000 },
   );
   assert.equal(menu.isUserCommand, true);
   assert.equal(menu.commandName, "Profil");
@@ -256,11 +256,11 @@ test("a context menu exposes its resolved target and has 3 seconds, a slash comm
 test("expired responses and tokens fail before anything is sent, and a server 404 becomes the same error", async () => {
   const calls: Call[] = [];
   let now = 0;
-  const late = new Interaction(payload({ type: "user_command", command_id: "7", name: "Profil", target_id: "60", resolved: {} }), recordingRest(calls), { now: () => now });
+  const late = new Interaction(payload({ type: "user_command", command_id: "7", name: "Profil", target_id: "60", resolved: {} }), recordingRest(calls), { clock: () => now });
   now = 3_001;
   await assert.rejects(late.reply("Trop tard"), (error: unknown) => error instanceof InteractionExpiredError && error.phase === "response");
   assert.equal(calls.length, 0);
-  const answered = new Interaction(payload({ type: "command", command_id: "9", name: "ping", options: [] }), recordingRest(calls), { now: () => now });
+  const answered = new Interaction(payload({ type: "command", command_id: "9", name: "ping", options: [] }), recordingRest(calls), { clock: () => now });
   await answered.reply("Bonjour");
   now += 15 * 60_000 + 1;
   await assert.rejects(answered.followUp("Encore"), (error: unknown) => error instanceof InteractionExpiredError && error.phase === "token");
@@ -293,7 +293,7 @@ test("ephemeral answers refuse files on the client, as the server would with 401
 test("autoDefer answers before the deadline and a later reply completes the deferred message", async () => {
   const calls: Call[] = [];
   let now = 0;
-  const interaction = new Interaction(payload({ type: "user_command", command_id: "7", name: "Profil", target_id: "60", resolved: {} }), recordingRest(calls), { now: () => now });
+  const interaction = new Interaction(payload({ type: "user_command", command_id: "7", name: "Profil", target_id: "60", resolved: {} }), recordingRest(calls), { clock: () => now });
   now = 2_000;
   interaction.autoDefer({ ephemeral: true });
   await until(() => calls.length === 1);
@@ -337,7 +337,7 @@ test("the router keys commands by type and name and arms autoDefer for the comma
   );
   const calls: Call[] = [];
   let now = 0;
-  const interaction = new Interaction(payload({ type: "user_command", command_id: "7", name: "Profil", target_id: "60", resolved: {} }), recordingRest(calls), { now: () => now });
+  const interaction = new Interaction(payload({ type: "user_command", command_id: "7", name: "Profil", target_id: "60", resolved: {} }), recordingRest(calls), { clock: () => now });
   assert.equal(router.handles(interaction), true);
   now = 2_500;
   const slow = new InteractionRouter<null>().userCommand("Profil", () => new Promise((done) => setTimeout(done, 50)), { autoDefer: true });

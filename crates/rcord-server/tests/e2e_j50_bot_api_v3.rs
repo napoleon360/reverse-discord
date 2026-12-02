@@ -1945,5 +1945,78 @@ async fn a_bot_lifts_the_lock_it_put_on_everyone_like_discord() {
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{not_held}");
     assert_eq!(not_held["code"], 40112);
+
+    let (status, category) = server
+        .post(
+            &format!("/guilds/{guild_id}/channels"),
+            &alice,
+            json!({ "name": "Événements", "kind": "category" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{category}");
+    let category = category["id"].snowflake().expect("category id");
+    let (status, ranged) = server
+        .post(
+            &format!("/guilds/{guild_id}/channels"),
+            &alice,
+            json!({ "name": "programme", "kind": "text", "parent_id": category }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{ranged}");
+    let ranged = ranged["id"].snowflake().expect("ranged channel id");
+    let ranged_everyone = format!("/channels/{ranged}/permissions/{guild_id}");
+    let (status, locked) = server
+        .put(
+            &ranged_everyone,
+            &bot.account,
+            json!({ "type": 0, "allow": 0, "deny": SEND_MESSAGES }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
+    let (status, lifted) = server.delete(&ranged_everyone, &bot.account).await;
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "a lock inside a category is lifted too: {lifted}"
+    );
+
+    let delegate = server.register("delegue_lock_j50b").await;
+    let invite = server
+        .post(&format!("/guilds/{guild_id}/invites"), &alice, json!({}))
+        .await
+        .1;
+    let code = invite["code"].as_str().expect("invite code").to_owned();
+    let (status, joined) = server
+        .post(&format!("/invites/{code}"), &delegate, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    let delegates = server
+        .role(
+            &alice,
+            guild_id,
+            json!({ "name": "Délégués", "permissions": EVERYONE, "position": 3 }),
+        )
+        .await;
+    server.grant(&alice, guild_id, delegate.id, delegates).await;
+    let (status, delegated) = server
+        .put(
+            &format!("/channels/{annonces}/permissions/{delegates}"),
+            &alice,
+            json!({ "type": 0, "allow": MANAGE_ROLES | MUTE_MEMBERS, "deny": 0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{delegated}");
+    let (status, kept) = server
+        .put(
+            &format!("/channels/{annonces}/permissions/{moderators}"),
+            &delegate,
+            json!({ "type": 0, "allow": SEND_MESSAGES | MUTE_MEMBERS, "deny": 0 }),
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a bit held only through this channel stays delegable as in J50a: {kept}"
+    );
     server.cleanup().await;
 }
