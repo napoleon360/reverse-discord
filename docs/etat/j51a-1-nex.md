@@ -74,6 +74,7 @@ Paquet Python `bots/nex-rcord/nex_rcord/`, lancé par `python -m nex_rcord`. Dé
   - `test_png` avec Pillow 12.0.0 (la version que la CI installe) : 14 tests.
 - **Pyright strict** : 0 erreur, dans le dossier du robot (plateformes Windows et Linux) comme à la racine (`pyrightconfig.json` couvre désormais `bots/nex-rcord`).
 - **CI** : job `sdk` étendu. Les tests unitaires tournent avec et sans Pillow, puis Pyright. Le test réel y est sauté, car ce job ne compile pas `rcord-server`.
+  - Run `47104740654` vert : 157 tests sous Linux, dont l’arrêt par vrai SIGTERM et SIGINT ; 2 sautés : le test réel, et la comparaison Pillow avant son installation. Puis `test_png` avec Pillow 12.0.0 (14 tests) et Pyright à 0 erreur. Les jobs `rust` et `deny` sont verts.
 
 ## Mesures
 
