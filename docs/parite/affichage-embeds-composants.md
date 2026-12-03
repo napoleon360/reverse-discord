@@ -72,5 +72,5 @@ Chaque ligne est marquée :
 
 ## 6. Thèmes et tailles
 
-- [x] Rendu vérifié dans les six thèmes (Sombre, Clair, Obsidienne, Cyan abyssal, Éclipse pourpre, Forêt d’émeraude) et en 390×844. — **adapté à rcord** (thèmes propres à rcord) ; scénario Chrome de J51a-ui (126 contrôles, vitrine postée par Nex, 66 captures relues), axe-core sans violation grave.
+- [x] Rendu vérifié dans les six thèmes (Sombre, Clair, Obsidienne, Cyan abyssal, Éclipse pourpre, Forêt d’émeraude) et en 390×844. — **adapté à rcord** (thèmes propres à rcord) ; scénario Chrome de J51a-ui (130 contrôles, vitrine postée par Nex, 66 captures relues), axe-core sans violation grave.
 - [x] Couleurs d’embed de Nex lisibles dans les six thèmes (contraste d’au moins 3 contre la surface des messages). — **adapté à rcord**, vérifié par `tests/test_kit.py` de Nex à partir de `theme.css`.

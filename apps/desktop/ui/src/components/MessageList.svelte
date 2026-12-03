@@ -39,6 +39,7 @@
   let lastHighlight: string | null = null;
   let frame = $state<Frame>(LATEST);
   let reframing = false;
+  let bottomTop: number | null = null;
 
   const ids = $derived($app.messages.map((message) => message.id));
   const span = $derived(spanOf(ids, frame));
@@ -133,6 +134,11 @@
     const remaining = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
     atBottom = remaining < BOTTOM_SLACK;
     away = remaining > viewport.clientHeight;
+    if (atBottom) {
+      bottomTop = viewport.scrollTop;
+    } else if (bottomTop !== null && Math.abs(viewport.scrollTop - bottomTop) > 1) {
+      bottomTop = null;
+    }
   }
 
   async function backToPresent(): Promise<void> {
@@ -273,12 +279,15 @@
       return;
     }
     const growth = new ResizeObserver(() => {
-      if (atBottom && positioned && !reframing && frame.kind === "latest") {
+      const held = bottomTop !== null && Math.abs(element.scrollTop - bottomTop) <= 1;
+      if (held && positioned && !reframing && frame.kind === "latest") {
         element.scrollTop = element.scrollHeight;
+        measure();
       }
     });
     const observeChildren = (): void => {
       growth.disconnect();
+      growth.observe(element);
       for (const child of element.children) {
         growth.observe(child);
       }
@@ -308,6 +317,7 @@
       lastHighlight = null;
       positioned = false;
       atBottom = false;
+      bottomTop = null;
       frame = LATEST;
     }
     if (highlight !== null && highlight !== lastHighlight) {
