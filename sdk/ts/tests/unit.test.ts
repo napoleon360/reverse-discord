@@ -249,6 +249,22 @@ test("modals, text inputs, entity menus and rich embeds build the J45 wire shape
   const picker = EntitySelectBuilder.users("assignee").setPlaceholder("Membre").setRange(1, 3).toJSON();
   assert.deepEqual(picker, { type: "user_select", custom_id: "assignee", placeholder: "Membre", min_values: 1, max_values: 3 });
   assert.throws(() => new ActionRowBuilder().addComponents(picker, ButtonBuilder.primary("a", "A")).toJSON(), RangeError);
+  const logs = EntitySelectBuilder.channels("logs").setRange(0, 1).setChannelTypes("text").setDefaultValues("42").toJSON();
+  assert.deepEqual(logs, { type: "channel_select", custom_id: "logs", min_values: 0, max_values: 1, channel_types: ["text"], default_values: ["42"] });
+  assert.throws(() => EntitySelectBuilder.roles("r").setChannelTypes("text"), RangeError);
+  assert.throws(() => EntitySelectBuilder.channels("c").setChannelTypes("text", "text"), RangeError);
+  assert.throws(() => EntitySelectBuilder.users("u").setDefaultValues("bob"), RangeError);
+  assert.throws(() => EntitySelectBuilder.users("u").setDefaultValues("1", "2").toJSON(), RangeError);
+  const panel = new SelectMenuBuilder("categorie")
+    .addOptions({ label: "Journal", value: "logs", emoji: "📋", default: true }, { label: "Langue", value: "langue" })
+    .toJSON();
+  assert.deepEqual(panel.options[0], { label: "Journal", value: "logs", emoji: "📋", default: true });
+  assert.equal(panel.options[1]?.emoji, undefined);
+  assert.throws(() => new SelectMenuBuilder("x").addOption({ label: "A", value: "a", emoji: "e".repeat(33) }), RangeError);
+  assert.throws(
+    () => new SelectMenuBuilder("x").setRange(1, 1).addOptions({ label: "A", value: "a", default: true }, { label: "B", value: "b", default: true }).toJSON(),
+    RangeError,
+  );
   const embed = new EmbedBuilder()
     .setAuthor("Modération", { url: "https://example.org", iconUrl: "https://example.org/i.png" })
     .setImage("https://example.org/big.png")

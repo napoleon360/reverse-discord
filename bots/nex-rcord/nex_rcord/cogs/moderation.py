@@ -1,17 +1,6 @@
 from __future__ import annotations
 
-import math
-
-from rcord_bot import (
-    ActionRowBuilder,
-    ButtonBuilder,
-    Colors,
-    EmbedBuilder,
-    ModalBuilder,
-    NotFoundError,
-    Permissions,
-    TextInputBuilder,
-)
+from rcord_bot import EmbedBuilder, NotFoundError, Permissions
 from rcord_bot.models import CommandChoice
 
 from ..core.commands import Args, Command, Context, Param
@@ -21,7 +10,27 @@ from ..core.host import Host
 from ..core.i18n import format_date
 from ..core.parsers import SLOWMODE_MAX, TIMEOUT_DEFAULT, fmt_dur, member_id, parse_dur, truncate
 from ..core.sanctions import Outcome
-from ..core.store import ChannelLock
+from ..core.store import Case, ChannelLock
+from ..ui import (
+    Choice,
+    Field,
+    Panel,
+    back_button,
+    button,
+    buttons,
+    card,
+    category_color,
+    confirm,
+    kind_color,
+    lines,
+    menu,
+    modal,
+    pager,
+    paginate,
+    success,
+    text_field,
+    tone_color,
+)
 
 NAME = "moderation"
 MODERATE = Permissions.MODERATE_MEMBERS
@@ -65,30 +74,63 @@ class ModerationCog:
             return ctx.t("thresholds.applied", count=rule.count, action=ctx.t(f"actions.{rule.action}"), duration=duration, case=triggered.number)
         return ctx.t("thresholds.skipped", count=rule.count, action=ctx.t(f"actions.{rule.action}"), reason=ctx.t(outcome.threshold_skipped or "thresholds.failed"))
 
-    async def _answer(self, ctx: Context, lines: list[str | None]) -> None:
-        await ctx.answer("\n".join(line for line in lines if line), ephemeral=True)
+    def _done(self, ctx: Context, outcome: Outcome, summary: str, extra: list[Field] | None = None) -> Panel:
+        case = outcome.case
+        fields = [Field(ctx.t("cases.reason"), case.reason or ctx.t("cases.no_reason_shown"))]
+        if case.duration_secs is not None:
+            fields.append(Field(ctx.t("cases.duration"), fmt_dur(case.duration_secs, ctx.locale), True))
+        dm = self._dm_line(ctx, outcome)
+        if dm:
+            fields.append(Field(ctx.t("cases.dm"), dm, True))
+        fields.extend(extra or [])
+        title = ctx.t("cases.title", number=case.number, action=ctx.t(f"actions.{case.kind}"))
+        embed = card(title, color=kind_color(case.kind), description=summary, fields=fields)
+        row = buttons(button("secondary", ctx.pid("case", "show", case.number), ctx.t("moderation.open_case")))
+        return Panel([embed]).with_rows(row)
+
+    async def _reply(self, ctx: Context, panel: Panel) -> None:
+        await ctx.show(panel)
+
+    def _threshold_field(self, ctx: Context, outcome: Outcome) -> list[Field]:
+        line = self._threshold_line(ctx, outcome)
+        if line is None:
+            return []
+        follow = None if outcome.threshold is None else self._dm_line(ctx, outcome.threshold)
+        return [Field(ctx.t("moderation.threshold_field"), lines(line, follow))]
 
     async def warn(self, ctx: Context, args: Args) -> None:
         reason = args.text("raison")
-        lines: list[str | None] = []
-        for target in args.members("membres"):
+        targets = args.members("membres")
+        done: list[tuple[str, Outcome]] = []
+        failed: list[tuple[str, NexError]] = []
+        for target in targets:
             try:
                 outcome = await self.sanctions.warn(ctx.guild_id, ctx.author_id, target, reason)
             except NexError as error:
-                lines.append(ctx.t("moderation.failed_for", member=f"<@{target}>", reason=ctx.t(error.key, **error.values)))
+                failed.append((target, error))
                 continue
-            lines.append(ctx.t("moderation.warned", member=f"<@{target}>", case=outcome.case.number, count=outcome.warns))
-            lines.append(self._threshold_line(ctx, outcome))
-            if outcome.threshold is not None:
-                lines.append(self._dm_line(ctx, outcome.threshold))
-        await self._answer(ctx, lines)
+            done.append((target, outcome))
+        if len(targets) == 1 and done:
+            target, outcome = done[0]
+            summary = ctx.t("moderation.warned", member=f"<@{target}>", count=outcome.warns)
+            await self._reply(ctx, self._done(ctx, outcome, summary, self._threshold_field(ctx, outcome)))
+            return
+        if len(targets) == 1 and failed:
+            raise failed[0][1]
+        report = [ctx.t("moderation.warned_line", member=f"<@{target}>", case=outcome.case.number, count=outcome.warns) for target, outcome in done]
+        report += [ctx.t("moderation.failed_line", member=f"<@{target}>", reason=ctx.t(error.key, **error.values)) for target, error in failed]
+        thresholds = [field for _, outcome in done for field in self._threshold_field(ctx, outcome)]
+        fields = [Field(ctx.t("cases.reason"), reason or ctx.t("cases.no_reason_shown")), *thresholds[:5]]
+        tone = "warning" if failed else "success"
+        embed = card(ctx.t("moderation.warned_many", done=len(done), total=len(targets)), color=tone_color(tone), description="\n".join(report), fields=fields)
+        await self._reply(ctx, Panel([embed]))
 
     async def unwarn(self, ctx: Context, args: Args) -> None:
         number = args.integer("cas")
         if number is None:
             raise InvalidArgument("errors.out_of_range", name="cas", low=1, high="")
         outcome = await self.sanctions.unwarn(ctx.guild_id, ctx.author_id, number, args.text("raison"))
-        await self._answer(ctx, [ctx.t("moderation.unwarned", number=number, member=f"<@{outcome.case.target_id}>", case=outcome.case.number)])
+        await self._reply(ctx, self._done(ctx, outcome, ctx.t("moderation.unwarned", number=number, member=f"<@{outcome.case.target_id}>")))
 
     async def complete_warns(self, ctx: Context, option: str, typed: str) -> list[CommandChoice]:
         settings = self.store.settings(ctx.guild_id)
@@ -107,34 +149,34 @@ class ModerationCog:
     async def clearwarns(self, ctx: Context, args: Args) -> None:
         target = args.member("membre") or ""
         cleared, outcome = await self.sanctions.clearwarns(ctx.guild_id, ctx.author_id, target, args.text("raison"))
-        await self._answer(ctx, [ctx.t("moderation.warns_cleared", count=cleared, member=f"<@{target}>", case=outcome.case.number)])
+        await self._reply(ctx, self._done(ctx, outcome, ctx.t("moderation.warns_cleared", count=cleared, member=f"<@{target}>")))
 
     async def timeout(self, ctx: Context, args: Args) -> None:
         target = args.member("membre") or ""
         seconds = args.duration("duree") or TIMEOUT_DEFAULT
         outcome = await self.sanctions.timeout(ctx.guild_id, ctx.author_id, target, seconds, args.text("raison"))
-        await self._answer(ctx, [ctx.t("moderation.timed_out", member=f"<@{target}>", duration=fmt_dur(seconds, ctx.locale), case=outcome.case.number), self._dm_line(ctx, outcome)])
+        await self._reply(ctx, self._done(ctx, outcome, ctx.t("moderation.timed_out", member=f"<@{target}>", duration=fmt_dur(seconds, ctx.locale))))
 
     async def untimeout(self, ctx: Context, args: Args) -> None:
         target = args.member("membre") or ""
         outcome = await self.sanctions.untimeout(ctx.guild_id, ctx.author_id, target, args.text("raison"))
-        await self._answer(ctx, [ctx.t("moderation.untimed_out", member=f"<@{target}>", case=outcome.case.number)])
+        await self._reply(ctx, self._done(ctx, outcome, ctx.t("moderation.untimed_out", member=f"<@{target}>")))
 
     async def kick(self, ctx: Context, args: Args) -> None:
         target = args.member("membre") or ""
         outcome = await self.sanctions.kick(ctx.guild_id, ctx.author_id, target, args.text("raison"))
-        await self._answer(ctx, [ctx.t("moderation.kicked", member=f"<@{target}>", case=outcome.case.number), self._dm_line(ctx, outcome)])
+        await self._reply(ctx, self._done(ctx, outcome, ctx.t("moderation.kicked", member=f"<@{target}>")))
 
     async def ban(self, ctx: Context, args: Args) -> None:
         target = args.member("membre") or ""
         seconds = args.duration("duree")
         outcome = await self.sanctions.ban(ctx.guild_id, ctx.author_id, target, args.text("raison"), seconds=seconds)
         if seconds is None:
-            line = ctx.t("moderation.banned", member=f"<@{target}>", case=outcome.case.number)
+            line = ctx.t("moderation.banned", member=f"<@{target}>")
         else:
             until = format_date(outcome.case.created_at + seconds, ctx.locale)
-            line = ctx.t("moderation.banned_temp", member=f"<@{target}>", duration=fmt_dur(seconds, ctx.locale), until=until, case=outcome.case.number)
-        await self._answer(ctx, [line, self._dm_line(ctx, outcome)])
+            line = ctx.t("moderation.banned_temp", member=f"<@{target}>", duration=fmt_dur(seconds, ctx.locale), until=until)
+        await self._reply(ctx, self._done(ctx, outcome, line))
 
     async def unban(self, ctx: Context, args: Args) -> None:
         raw = (args.text("membre") or "").strip()
@@ -142,7 +184,7 @@ class ModerationCog:
         if target is None:
             raise InvalidArgument("unban.bad_member", value=raw)
         outcome = await self.sanctions.unban(ctx.guild_id, ctx.author_id, target, args.text("raison"))
-        await self._answer(ctx, [ctx.t("moderation.unbanned", member=f"<@{target}>", case=outcome.case.number)])
+        await self._reply(ctx, self._done(ctx, outcome, ctx.t("moderation.unbanned", member=f"<@{target}>")))
 
     async def complete_bans(self, ctx: Context, option: str, typed: str) -> list[CommandChoice]:
         needle = typed.strip().lower()
@@ -158,27 +200,31 @@ class ModerationCog:
     async def softban(self, ctx: Context, args: Args) -> None:
         target = args.member("membre") or ""
         outcome = await self.sanctions.softban(ctx.guild_id, ctx.author_id, target, args.text("raison"))
-        await self._answer(ctx, [ctx.t("moderation.softbanned", member=f"<@{target}>", case=outcome.case.number), self._dm_line(ctx, outcome)])
+        await self._reply(ctx, self._done(ctx, outcome, ctx.t("moderation.softbanned", member=f"<@{target}>")))
 
     async def note(self, ctx: Context, args: Args) -> None:
         target = args.member("membre") or ""
         outcome = await self.sanctions.note(ctx.guild_id, ctx.author_id, target, args.text("texte") or "")
-        await self._answer(ctx, [ctx.t("moderation.noted", member=f"<@{target}>", case=outcome.case.number)])
+        await self._reply(ctx, self._done(ctx, outcome, ctx.t("moderation.noted", member=f"<@{target}>")))
 
-    def _case_buttons(self, ctx: Context, number: int) -> list[ActionRowBuilder]:
-        return [
-            ActionRowBuilder(
-                ButtonBuilder.primary(f"nex:case:edit:{number}", ctx.t("moderation.edit_reason")),
-                ButtonBuilder.danger(f"nex:case:delete:{number}", ctx.t("moderation.delete_case")),
-            )
-        ]
+    def case_panel(self, ctx: Context, case: Case, back: str | None = None) -> Panel:
+        embed = self.sanctions.case_embed(case, ctx.locale)
+        row = buttons(
+            button("primary", ctx.pid("case", "edit", case.number), ctx.t("moderation.edit_reason")),
+            button("secondary", ctx.pid("hist", "page", case.target_id, 1), ctx.t("moderation.open_history")),
+            button("danger", ctx.pid("case", "delete", case.number), ctx.t("moderation.delete_case")),
+            None if back is None else back_button(ctx.t, back),
+        )
+        return Panel([embed]).with_rows(row)
 
-    async def case(self, ctx: Context, args: Args) -> None:
-        number = args.integer("numero") or 0
+    def _found(self, ctx: Context, number: int) -> Case:
         found = self.store.case(ctx.guild_id, number)
         if found is None:
             raise NotFound("cases.not_found", number=number)
-        await ctx.answer(embeds=[self.sanctions.case_embed(found, ctx.locale)], components=self._case_buttons(ctx, number), ephemeral=True)
+        return found
+
+    async def case(self, ctx: Context, args: Args) -> None:
+        await ctx.show(self.case_panel(ctx, self._found(ctx, args.integer("numero") or 0)))
 
     async def _moderator(self, ctx: Context) -> None:
         await ctx.require(MODERATE, moderator_roles=True)
@@ -188,14 +234,22 @@ class ModerationCog:
             raise InvalidArgument("errors.stale_button")
         return int(parts[0])
 
+    async def case_show(self, ctx: Context, parts: list[str]) -> None:
+        await self._moderator(ctx)
+        await ctx.replace(self.case_panel(ctx, self._found(ctx, self._case_number(parts))))
+
+    async def case_pick(self, ctx: Context, parts: list[str]) -> None:
+        await self._moderator(ctx)
+        values = [] if ctx.interaction is None else ctx.interaction.values
+        number = self._case_number(values)
+        back = ctx.pid("hist", "page", parts[0], parts[1]) if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit() else None
+        await ctx.replace(self.case_panel(ctx, self._found(ctx, number), back))
+
     async def case_edit(self, ctx: Context, parts: list[str]) -> None:
         await self._moderator(ctx)
-        number = self._case_number(parts)
-        found = self.store.case(ctx.guild_id, number)
-        if found is None:
-            raise NotFound("cases.not_found", number=number)
-        field = TextInputBuilder("raison", ctx.t("moderation.reason_label"), paragraph=True, required=False, max_length=500, value=found.reason or None)
-        await ctx.modal(ModalBuilder(f"nex:case:reason:{number}", truncate(ctx.t("moderation.edit_title", number=number), 45), field))
+        found = self._found(ctx, self._case_number(parts))
+        field = text_field("raison", ctx.t("moderation.reason_label"), placeholder=ctx.t("moderation.reason_placeholder"), max_length=500, paragraph=True, required=False, value=found.reason)
+        await ctx.modal(modal(ctx.pid("case", "reason", found.number), ctx.t("moderation.edit_title", number=found.number), field))
 
     async def case_reason(self, ctx: Context, parts: list[str]) -> None:
         await self._moderator(ctx)
@@ -207,61 +261,65 @@ class ModerationCog:
         updated = self.store.update_case_reason(ctx.guild_id, number, reason)
         if updated is None:
             raise NotFound("cases.not_found", number=number)
-        await ctx.update(embeds=[self.sanctions.case_embed(updated, ctx.locale)], components=self._case_buttons(ctx, number))
+        await ctx.replace(self.case_panel(ctx, updated))
         guild_locale = self.sanctions.guild_locale(ctx.guild_id)
         log = self.sanctions.case_embed(updated, guild_locale).set_footer(self.services.catalog.text(guild_locale, "moderation.log_reason_edited", moderator=self._name(ctx.guild_id, ctx.author_id)))
         await self.sanctions.log_embed(ctx.guild_id, log)
 
     async def case_delete(self, ctx: Context, parts: list[str]) -> None:
         await self._moderator(ctx)
-        number = self._case_number(parts)
-        if self.store.case(ctx.guild_id, number) is None:
-            raise NotFound("cases.not_found", number=number)
-        row = ActionRowBuilder(
-            ButtonBuilder.danger(f"nex:case:confirm:{number}", ctx.t("moderation.delete_confirm")),
-            ButtonBuilder.secondary(f"nex:case:cancel:{number}", ctx.t("moderation.delete_cancel")),
-        )
-        await ctx.answer(ctx.t("moderation.delete_prompt", number=number), components=[row], ephemeral=True)
+        found = self._found(ctx, self._case_number(parts))
+        title = ctx.t("moderation.delete_title", number=found.number)
+        fields = [Field(ctx.t("cases.member"), f"<@{found.target_id}>", True), Field(ctx.t("cases.reason"), found.reason or ctx.t("cases.no_reason_shown"), True)]
+        panel = confirm(ctx.t, title, ctx.t("moderation.delete_prompt"), confirm_id=ctx.pid("case", "confirm", found.number), cancel_id=ctx.pid("case", "show", found.number), confirm_label=ctx.t("moderation.delete_confirm"), fields=fields)
+        await ctx.replace(panel)
 
     async def case_confirm(self, ctx: Context, parts: list[str]) -> None:
         await self._moderator(ctx)
         number = self._case_number(parts)
+        found = self._found(ctx, number)
         if not self.store.delete_case(ctx.guild_id, number):
             raise NotFound("cases.not_found", number=number)
-        await ctx.update(ctx.t("moderation.case_deleted", number=number), components=[])
+        done = success(ctx.t("moderation.case_deleted_title", number=number), ctx.t("moderation.case_deleted"))
+        await ctx.replace(done.with_rows(buttons(button("secondary", ctx.pid("hist", "page", found.target_id, 1), ctx.t("moderation.open_history")))))
         guild_locale = self.sanctions.guild_locale(ctx.guild_id)
-        notice = EmbedBuilder(self.services.catalog.text(guild_locale, "moderation.log_case_deleted", number=number, moderator=self._name(ctx.guild_id, ctx.author_id)), color=Colors.GREY)
-        await self.sanctions.log_embed(ctx.guild_id, notice)
+        text = self.services.catalog.text
+        log = card(
+            text(guild_locale, "moderation.log_case_deleted", number=number),
+            color=tone_color("neutral"),
+            fields=[Field(text(guild_locale, "cases.member"), f"<@{found.target_id}>", True), Field(text(guild_locale, "cases.moderator"), f"<@{ctx.author_id}>", True)],
+            timestamp_ms=int(self.services.clock() * 1000),
+        )
+        await self.sanctions.log_embed(ctx.guild_id, log)
 
-    async def case_cancel(self, ctx: Context, parts: list[str]) -> None:
-        await self._moderator(ctx)
-        await ctx.update(ctx.t("moderation.delete_cancelled"), components=[])
-
-    def _history_view(self, ctx: Context, target: str, page: int, moderator: bool) -> tuple[EmbedBuilder, list[ActionRowBuilder]]:
+    def history_panel(self, ctx: Context, target: str, page_number: int, moderator: bool) -> Panel:
         total = self.store.count_cases_for(ctx.guild_id, target, include_notes=moderator)
-        pages = max(1, math.ceil(total / HISTORY_PAGE))
-        current = min(max(1, page), pages)
-        cases = self.store.cases_for(ctx.guild_id, target, offset=(current - 1) * HISTORY_PAGE, limit=HISTORY_PAGE, include_notes=moderator)
+        page = paginate(total, page_number, HISTORY_PAGE)
+        cases = self.store.cases_for(ctx.guild_id, target, offset=page.offset, limit=HISTORY_PAGE, include_notes=moderator)
         settings = self.store.settings(ctx.guild_id)
         active = len(self.store.active_warns(ctx.guild_id, target, settings.warn_expiry_days))
-        embed = EmbedBuilder(ctx.t("moderation.history_title", member=self._name(ctx.guild_id, target)), color=Colors.BLURPLE)
-        if not cases:
-            embed.set_description(ctx.t("moderation.history_empty"))
+        summary = ctx.t("moderation.history_summary", member=f"<@{target}>", active=active, total=total) if total else ctx.t("moderation.history_empty", member=f"<@{target}>")
+        fields: list[Field] = []
         for case in cases:
             state = ""
             if case.kind == "warn":
-                state = " · " + ctx.t("cases.active" if case.active else "cases.inactive")
-            head = f"#{case.number} · {ctx.t(f'actions.{case.kind}')}{state} · {format_date(case.created_at, ctx.locale)}"
-            body = [truncate(case.reason or ctx.t("cases.no_reason"), 300)]
+                state = " \u00b7 " + ctx.t("cases.active" if case.active else "cases.inactive")
+            head = ctx.t("moderation.history_head", number=case.number, action=ctx.t(f"actions.{case.kind}"), state=state)
+            details = [truncate(case.reason or ctx.t("cases.no_reason_shown"), 300)]
+            meta = format_date(case.created_at, ctx.locale)
             if case.duration_secs is not None:
-                body.append(ctx.t("cases.duration_line", duration=fmt_dur(case.duration_secs, ctx.locale)))
+                meta += " \u00b7 " + fmt_dur(case.duration_secs, ctx.locale)
             if moderator:
-                body.append(ctx.t("cases.by", moderator=f"<@{case.moderator_id}>"))
-            embed.add_field(head, "\n".join(body), False)
-        embed.set_footer(ctx.t("moderation.history_footer", page=current, pages=pages, total=total, active=active))
-        previous = ButtonBuilder("secondary", custom_id=f"nex:hist:page:{target}:{current - 1}", label=ctx.t("moderation.previous"), disabled=current <= 1)
-        following = ButtonBuilder("secondary", custom_id=f"nex:hist:page:{target}:{current + 1}", label=ctx.t("moderation.next"), disabled=current >= pages)
-        return embed, ([ActionRowBuilder(previous, following)] if pages > 1 else [])
+                meta += " \u00b7 " + ctx.t("cases.by", moderator=f"<@{case.moderator_id}>")
+            details.append(meta)
+            fields.append(Field(head, "\n".join(details)))
+        embed = card(ctx.t("moderation.history_title", member=self._name(ctx.guild_id, target)), color=category_color("moderation"), description=summary, fields=fields)
+        panel = Panel([embed])
+        if moderator and cases:
+            choices = [Choice(ctx.t("moderation.history_option", number=case.number, action=ctx.t(f"actions.{case.kind}")), str(case.number), description=truncate(case.reason or ctx.t("cases.no_reason_shown"), 100)) for case in cases]
+            panel = panel.with_rows(menu(ctx.pid("case", "pick", target, page.number), ctx.t("moderation.pick_case"), choices))
+        navigation = pager(ctx.t, page, target=lambda number: ctx.pid("hist", "page", target, number), indicator=ctx.pid("hist", "pages", target))
+        return panel.with_rows(navigation)
 
     async def _history_access(self, ctx: Context, target: str) -> bool:
         moderator = await self.access.has_any(ctx.guild_id, ctx.author_id, (MODERATE, Permissions.MANAGE_MESSAGES), moderator_roles=True)
@@ -271,19 +329,17 @@ class ModerationCog:
 
     async def show_history(self, ctx: Context, target: str, page: int = 1) -> None:
         moderator = await self._history_access(ctx, target)
-        embed, rows = self._history_view(ctx, target, page, moderator)
-        await ctx.answer(embeds=[embed], components=rows, ephemeral=True)
+        await ctx.show(self.history_panel(ctx, target, page, moderator))
 
     async def history(self, ctx: Context, args: Args) -> None:
         await self.show_history(ctx, args.member("membre") or ctx.author_id, args.integer("page") or 1)
 
     async def history_page(self, ctx: Context, parts: list[str]) -> None:
-        if len(parts) != 2 or not parts[1].lstrip("-").isdigit() or member_id(parts[0]) is None:
+        if len(parts) != 2 or not parts[1].lstrip("-").isdigit() or not parts[0].isdigit():
             raise InvalidArgument("errors.stale_button")
         target = parts[0]
         moderator = await self._history_access(ctx, target)
-        embed, rows = self._history_view(ctx, target, int(parts[1]), moderator)
-        await ctx.update(embeds=[embed], components=rows)
+        await ctx.replace(self.history_panel(ctx, target, int(parts[1]), moderator))
 
     async def _guild_text_channel(self, ctx: Context, channel: str | None) -> str:
         target = channel or ctx.channel_id
@@ -297,10 +353,13 @@ class ModerationCog:
             raise InvalidArgument("config.channel_not_text")
         return target
 
-    async def _log_action(self, ctx: Context, key: str, **values: object) -> None:
+    async def _log_action(self, ctx: Context, action: str, channel: str, extra: list[tuple[str, str]] | None = None) -> None:
         locale = self.sanctions.guild_locale(ctx.guild_id)
-        text = self.services.catalog.text(locale, key, moderator=f"<@{ctx.author_id}>", **values)
-        await self.sanctions.log_embed(ctx.guild_id, EmbedBuilder(description=text, color=Colors.GREY).set_timestamp(int(self.services.clock() * 1000)))
+        text = self.services.catalog.text
+        fields = [Field(text(locale, "menus.channel"), f"<#{channel}>", True), Field(text(locale, "cases.moderator"), f"<@{ctx.author_id}>", True)]
+        fields += [Field(text(locale, key), value, True) for key, value in extra or []]
+        embed: EmbedBuilder = card(text(locale, f"moderation.log_titles.{action}"), color=tone_color("neutral"), fields=fields, timestamp_ms=int(self.services.clock() * 1000))
+        await self.sanctions.log_embed(ctx.guild_id, embed)
 
     async def clear(self, ctx: Context, args: Args) -> None:
         count = args.integer("nombre") or 0
@@ -308,20 +367,17 @@ class ModerationCog:
         channel = ctx.channel_id
         await ctx.require_bot(Permissions.MANAGE_MESSAGES | VIEW, channel)
         await ctx.defer(ephemeral=True)
-        before = None if ctx.message is None else ctx.message["id"]
-        fetched = await self.host.bot.api.messages(channel, before=before, limit=CLEAR_MAX)
+        fetched = await self.host.bot.api.messages(channel, limit=CLEAR_MAX)
         chosen = [entry["id"] for entry in fetched if author_filter is None or entry["author_id"] == author_filter][:count]
         targets = list(chosen)
-        if ctx.message is not None:
-            targets.append(ctx.message["id"])
         reason = audit_reason(ctx.services.catalog.text(self.sanctions.guild_locale(ctx.guild_id), "moderation.clear_reason", moderator=self._name(ctx.guild_id, ctx.author_id)))
         for batch in deletion_batches(targets):
             if len(batch) >= 2:
                 await self.host.bot.bulk_delete(channel, batch, reason=reason)
             else:
                 await self.host.bot.api.delete_message(channel, batch[0], reason=reason)
-        await self._log_action(ctx, "moderation.log_clear", count=len(chosen), channel=f"<#{channel}>")
-        await self._answer(ctx, [ctx.t("moderation.cleared", count=len(chosen))])
+        await self._log_action(ctx, "clear", channel, [("moderation.log_count", str(len(chosen)))])
+        await ctx.show(success(ctx.t("moderation.cleared_title"), ctx.t("moderation.cleared", count=len(chosen), channel=f"<#{channel}>")))
 
     async def lock(self, ctx: Context, args: Args) -> None:
         target = await self._guild_text_channel(ctx, args.channel("salon"))
@@ -344,8 +400,8 @@ class ModerationCog:
             await self.host.bot.api.delete_message(target, notice["id"])
             raise
         self.store.save_lock(ChannelLock(target, ctx.guild_id, current is not None, allow, deny, ctx.author_id, self.store.now()))
-        await self._log_action(ctx, "moderation.log_lock", channel=f"<#{target}>", reason=reason or self.services.catalog.text(locale, "cases.no_reason"))
-        await self._answer(ctx, [ctx.t("moderation.locked", channel=f"<#{target}>")])
+        await self._log_action(ctx, "lock", target, [("cases.reason", reason or self.services.catalog.text(locale, "cases.no_reason_shown"))])
+        await ctx.show(success(ctx.t("moderation.locked_title"), ctx.t("moderation.locked", channel=f"<#{target}>")))
 
     async def unlock(self, ctx: Context, args: Args) -> None:
         target = await self._guild_text_channel(ctx, args.channel("salon"))
@@ -369,8 +425,8 @@ class ModerationCog:
         self.store.remove_lock(target)
         locale = self.sanctions.guild_locale(ctx.guild_id)
         await self.services.outbox.send(target, self.services.catalog.text(locale, "unlock.notice"))
-        await self._log_action(ctx, "moderation.log_unlock", channel=f"<#{target}>")
-        await self._answer(ctx, [ctx.t("moderation.unlocked", channel=f"<#{target}>")])
+        await self._log_action(ctx, "unlock", target)
+        await ctx.show(success(ctx.t("moderation.unlocked_title"), ctx.t("moderation.unlocked", channel=f"<#{target}>")))
 
     async def slowmode(self, ctx: Context, args: Args) -> None:
         raw = (args.text("duree") or "").strip()
@@ -383,8 +439,8 @@ class ModerationCog:
         await ctx.require_bot(Permissions.MANAGE_CHANNELS)
         await self.host.bot.edit_channel(target, slowmode_secs=seconds, reason=audit_reason(args.text("raison")))
         shown = fmt_dur(seconds, ctx.locale)
-        await self._log_action(ctx, "moderation.log_slowmode", channel=f"<#{target}>", duration=fmt_dur(seconds, self.sanctions.guild_locale(ctx.guild_id)))
-        await self._answer(ctx, [ctx.t("moderation.slowmode_off" if seconds == 0 else "moderation.slowmode_set", channel=f"<#{target}>", duration=shown)])
+        await self._log_action(ctx, "slowmode", target, [("cases.duration", fmt_dur(seconds, self.sanctions.guild_locale(ctx.guild_id)))])
+        await ctx.show(success(ctx.t("moderation.slowmode_title"), ctx.t("moderation.slowmode_off" if seconds == 0 else "moderation.slowmode_set", channel=f"<#{target}>", duration=shown)))
 
 
 def deletion_batches(ids: list[str]) -> list[list[str]]:
@@ -398,19 +454,18 @@ def setup(host: Host) -> None:
     moderate = (MODERATE,)
     member = Param("membre", "member", required=True)
     reason = Param("raison", "text", max_length=500)
-    registry.add(Command(("mod", "warn"), cog.warn, (Param("membres", "members", required=True), reason), ("warn",), moderate, True, cooldown=3.0))
-    registry.add(Command(("mod", "unwarn"), cog.unwarn, (Param("cas", "integer", required=True, autocomplete=True, min_value=1), reason), ("unwarn",), moderate, True, completer=cog.complete_warns))
-    registry.add(Command(("mod", "clearwarns"), cog.clearwarns, (member, reason), ("clearwarns",), moderate, True, cooldown=5.0))
-    registry.add(Command(("mod", "timeout"), cog.timeout, (member, Param("duree", "duration"), reason), ("timeout", "mute"), moderate, True, bot_permissions=MODERATE))
-    registry.add(Command(("mod", "untimeout"), cog.untimeout, (member, reason), ("untimeout", "unmute"), moderate, True, bot_permissions=MODERATE))
-    registry.add(Command(("mod", "kick"), cog.kick, (member, reason), ("kick",), (Permissions.KICK_MEMBERS,), True, bot_permissions=Permissions.KICK_MEMBERS, cooldown=5.0))
-    registry.add(Command(("mod", "ban"), cog.ban, (member, Param("duree", "duration"), reason), ("ban",), (Permissions.BAN_MEMBERS,), True, bot_permissions=Permissions.BAN_MEMBERS, cooldown=5.0))
+    registry.add(Command(("mod", "warn"), cog.warn, (Param("membres", "members", required=True), reason), moderate, True, cooldown=3.0))
+    registry.add(Command(("mod", "unwarn"), cog.unwarn, (Param("cas", "integer", required=True, autocomplete=True, min_value=1), reason), moderate, True, completer=cog.complete_warns))
+    registry.add(Command(("mod", "clearwarns"), cog.clearwarns, (member, reason), moderate, True, cooldown=5.0))
+    registry.add(Command(("mod", "timeout"), cog.timeout, (member, Param("duree", "duration"), reason), moderate, True, bot_permissions=MODERATE))
+    registry.add(Command(("mod", "untimeout"), cog.untimeout, (member, reason), moderate, True, bot_permissions=MODERATE))
+    registry.add(Command(("mod", "kick"), cog.kick, (member, reason), (Permissions.KICK_MEMBERS,), True, bot_permissions=Permissions.KICK_MEMBERS, cooldown=5.0))
+    registry.add(Command(("mod", "ban"), cog.ban, (member, Param("duree", "duration"), reason), (Permissions.BAN_MEMBERS,), True, bot_permissions=Permissions.BAN_MEMBERS, cooldown=5.0))
     registry.add(
         Command(
             ("mod", "unban"),
             cog.unban,
             (Param("membre", "word", required=True, autocomplete=True), reason),
-            ("unban",),
             (Permissions.BAN_MEMBERS,),
             True,
             bot_permissions=Permissions.BAN_MEMBERS,
@@ -418,17 +473,18 @@ def setup(host: Host) -> None:
             completer=cog.complete_bans,
         )
     )
-    registry.add(Command(("mod", "softban"), cog.softban, (member, reason), ("softban",), (Permissions.BAN_MEMBERS,), True, bot_permissions=Permissions.BAN_MEMBERS, cooldown=5.0))
-    registry.add(Command(("mod", "note"), cog.note, (member, Param("texte", "text", required=True, max_length=500)), ("note",), moderate, True))
-    registry.add(Command(("mod", "case"), cog.case, (Param("numero", "integer", required=True, min_value=1),), ("case", "cas"), moderate, True))
-    registry.add(Command(("mod", "history"), cog.history, (Param("membre", "member"), Param("page", "integer", min_value=1, max_value=1000)), ("history", "casier", "warns")))
-    registry.add(Command(("mod", "clear"), cog.clear, (Param("nombre", "integer", required=True, min_value=1, max_value=CLEAR_MAX), Param("membre", "member")), ("clear",), (Permissions.MANAGE_MESSAGES,), True, cooldown=10.0))
-    registry.add(Command(("mod", "lock"), cog.lock, (Param("salon", "channel"), reason), ("lock",), (Permissions.MANAGE_CHANNELS,), True, cooldown=10.0))
-    registry.add(Command(("mod", "unlock"), cog.unlock, (Param("salon", "channel"), reason), ("unlock",), (Permissions.MANAGE_CHANNELS,), True, cooldown=10.0))
-    registry.add(Command(("mod", "slowmode"), cog.slowmode, (Param("duree", "word", required=True), Param("salon", "channel"), reason), ("slowmode",), (Permissions.MANAGE_CHANNELS,), True, cooldown=5.0))
+    registry.add(Command(("mod", "softban"), cog.softban, (member, reason), (Permissions.BAN_MEMBERS,), True, bot_permissions=Permissions.BAN_MEMBERS, cooldown=5.0))
+    registry.add(Command(("mod", "note"), cog.note, (member, Param("texte", "text", required=True, max_length=500)), moderate, True))
+    registry.add(Command(("mod", "case"), cog.case, (Param("numero", "integer", required=True, min_value=1),), moderate, True))
+    registry.add(Command(("mod", "history"), cog.history, (Param("membre", "member"), Param("page", "integer", min_value=1, max_value=1000))))
+    registry.add(Command(("mod", "clear"), cog.clear, (Param("nombre", "integer", required=True, min_value=1, max_value=CLEAR_MAX), Param("membre", "member")), (Permissions.MANAGE_MESSAGES,), True, cooldown=10.0))
+    registry.add(Command(("mod", "lock"), cog.lock, (Param("salon", "channel"), reason), (Permissions.MANAGE_CHANNELS,), True, cooldown=10.0))
+    registry.add(Command(("mod", "unlock"), cog.unlock, (Param("salon", "channel"), reason), (Permissions.MANAGE_CHANNELS,), True, cooldown=10.0))
+    registry.add(Command(("mod", "slowmode"), cog.slowmode, (Param("duree", "word", required=True), Param("salon", "channel"), reason), (Permissions.MANAGE_CHANNELS,), True, cooldown=5.0))
+    registry.route("case:show", cog.case_show)
+    registry.route("case:pick", cog.case_pick)
     registry.route("case:edit", cog.case_edit, answer="modal")
     registry.route("case:reason", cog.case_reason)
-    registry.route("case:delete", cog.case_delete, answer="reply")
+    registry.route("case:delete", cog.case_delete)
     registry.route("case:confirm", cog.case_confirm)
-    registry.route("case:cancel", cog.case_cancel)
     registry.route("hist:page", cog.history_page)

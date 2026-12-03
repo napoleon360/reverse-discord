@@ -1,7 +1,8 @@
 # Journal des versions de rcord-bot (TypeScript)
 
-## Non publié (jalon J51a-1)
+## Non publié (jalons J51a-1 et J51a-ui)
 
+- Menus (J51a-ui) : `SelectOption.emoji` (32 caractères au plus) ; au plus `max_values` options `default` ; `EntitySelectBuilder.setChannelTypes(...)` (menu de salons seulement) et `setDefaultValues(...)` (identifiants distincts, `max_values` au plus) ; `EntitySelectComponent.channel_types` et `default_values`.
 - `ReadyPayload.application.sessions` (facultatif) : nombre de sessions gateway ouvertes par l’application au moment du `READY`, elle comprise (serveur J51a-1).
 
 ## 0.3.0 — 2 décembre 2026 (jalon J50b)

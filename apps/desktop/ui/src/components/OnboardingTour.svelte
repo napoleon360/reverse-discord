@@ -178,8 +178,8 @@
     color: var(--rcord-text-muted, var(--text-muted));
   }
   .next {
-    background-color: var(--rcord-text-link, #38bdf8);
-    color: #04121c;
+    background-color: var(--rcord-accent);
+    color: var(--text-on-accent);
   }
   @media (max-width: 767px) {
     .tour {

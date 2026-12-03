@@ -8,7 +8,7 @@ from typing import Literal
 
 from rcord_bot.models import Message
 
-STAGES: tuple[str, ...] = ("ignore", "automod", "observers", "custom_commands", "xp", "prefix")
+STAGES: tuple[str, ...] = ("ignore", "automod", "observers", "custom_commands", "xp")
 
 
 class Verdict(enum.Enum):
@@ -45,7 +45,6 @@ class MessagePipeline:
         self._observers: list[tuple[str, ObserverStage]] = []
         self._custom: list[tuple[str, ConsumerStage]] = []
         self._xp: list[tuple[str, ObserverStage]] = []
-        self._prefix: list[tuple[str, ConsumerStage]] = []
 
     def add_filter(self, name: str, stage: FilterStage) -> None:
         self._filters.append((name, stage))
@@ -59,9 +58,6 @@ class MessagePipeline:
     def add_xp(self, name: str, stage: ObserverStage) -> None:
         self._xp.append((name, stage))
 
-    def add_prefix(self, name: str, stage: ConsumerStage) -> None:
-        self._prefix.append((name, stage))
-
     @property
     def registered(self) -> dict[str, list[str]]:
         return {
@@ -69,7 +65,6 @@ class MessagePipeline:
             "observers": [name for name, _ in self._observers],
             "custom_commands": [name for name, _ in self._custom],
             "xp": [name for name, _ in self._xp],
-            "prefix": [name for name, _ in self._prefix],
         }
 
     def _failed(self, stage: str, name: str, message: Message) -> StageOutcome:
@@ -112,13 +107,4 @@ class MessagePipeline:
                 outcomes.append(StageOutcome("xp", name, "ok"))
             except Exception:
                 outcomes.append(self._failed("xp", name, message))
-        for name, stage in self._prefix:
-            if consumed:
-                outcomes.append(StageOutcome("prefix", name, "skipped"))
-                continue
-            try:
-                consumed = await stage(message)
-                outcomes.append(StageOutcome("prefix", name, "consumed" if consumed else "ok"))
-            except Exception:
-                outcomes.append(self._failed("prefix", name, message))
         return outcomes

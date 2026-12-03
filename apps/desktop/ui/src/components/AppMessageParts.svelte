@@ -8,11 +8,23 @@
     RichEmbed,
     SelectComponent,
   } from "../lib/appTypes";
-  import { deferredStale, embedColor, embedTimestamp } from "../lib/botKit";
+  import {
+    channelChoices,
+    deferredStale,
+    embedColor,
+    embedMentionIds,
+    embedTexts,
+    embedTimestamp,
+    selectDefaults,
+  } from "../lib/botKit";
   import { guardMaskedLink } from "../lib/chatOverlay";
   import { displayName, snowflakeDate } from "../lib/format";
+  import type { MarkdownContext, MentionLabel } from "../lib/markdown";
+  import { roleColor } from "../lib/permissions";
   import { pendingInteractions, press } from "../lib/slashCommands";
-  import { app, findUser } from "../lib/store";
+  import { app, findUser, isEveryoneRole, memberColor } from "../lib/store";
+  import EmbedMarkdown from "./EmbedMarkdown.svelte";
+  import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
 
   type Props = { message: Message };
@@ -37,6 +49,8 @@
     ),
   );
 
+  const context = $derived(embedContext(embeds));
+
   const deferred = $derived(parts.interaction?.deferred === true);
   const stale = $derived(deferred && deferredStale(snowflakeDate(message.id)?.getTime() ?? null, Date.now()));
 
@@ -48,6 +62,34 @@
     return component.type === "user_select" || component.type === "role_select" || component.type === "channel_select"
       ? component
       : null;
+  }
+
+  function embedContext(list: readonly RichEmbed[]): MarkdownContext {
+    const ids = embedMentionIds(list.flatMap((embed) => embedTexts(embed)));
+    const users = new Map<string, MentionLabel>();
+    for (const id of ids.users) {
+      const user = findUser($app, id);
+      users.set(id, {
+        label: user === null ? "utilisateur inconnu" : displayName(user, id),
+        color: memberColor($app, id),
+      });
+    }
+    const roles = new Map<string, MentionLabel>();
+    for (const id of ids.roles) {
+      const role = $app.roles.find((entry) => entry.id === id);
+      roles.set(id, {
+        label: role === undefined ? "rôle supprimé" : isEveryoneRole(role) ? "everyone" : role.name,
+        color: role === undefined ? null : roleColor(role.color),
+      });
+    }
+    const channels = new Map(
+      $app.channels.filter((channel) => channel.kind !== "category").map((channel) => [channel.id, channel.name]),
+    );
+    return { users, roles, channels, everyone: false, selfId: null, selfRoleIds: new Set() };
+  }
+
+  function picked(select: SelectComponent | EntitySelectComponent): string[] {
+    return chosen[select.custom_id] ?? selectDefaults(select);
   }
 
   function entityChoices(select: EntitySelectComponent): { value: string; label: string; hint?: string }[] {
@@ -63,9 +105,11 @@
         .filter((role) => role.id !== $app.activeGuildId)
         .map((role) => ({ value: role.id, label: role.name }));
     }
-    return $app.channels
-      .filter((channel) => channel.kind !== "category")
-      .map((channel) => ({ value: channel.id, label: `#${channel.name}` }));
+    return channelChoices($app.channels, select).map((channel) => ({
+      value: channel.id,
+      label: channel.kind === "category" ? channel.name : `#${channel.name}`,
+      hint: channel.kind === "voice" || channel.kind === "stage" ? "Vocal" : undefined,
+    }));
   }
 
   function entityPlaceholder(select: EntitySelectComponent): string {
@@ -79,7 +123,7 @@
   }
 
   function toggleEntity(select: EntitySelectComponent, value: string, on: boolean): void {
-    const current = chosen[select.custom_id] ?? [];
+    const current = picked(select);
     const next = on ? [...current.filter((entry) => entry !== value), value] : current.filter((entry) => entry !== value);
     chosen = { ...chosen, [select.custom_id]: next.slice(0, select.max_values ?? 1) };
   }
@@ -97,7 +141,7 @@
   }
 
   function toggleChoice(select: SelectComponent, value: string, on: boolean): void {
-    const current = chosen[select.custom_id] ?? [];
+    const current = picked(select);
     const next = on ? [...current.filter((entry) => entry !== value), value] : current.filter((entry) => entry !== value);
     chosen = { ...chosen, [select.custom_id]: next.slice(0, select.max_values ?? 1) };
   }
@@ -142,7 +186,14 @@
   {@const authorIcon = localMedia(embed.author?.icon_url)}
   {@const footerIcon = localMedia(embed.footer?.icon_url)}
   {@const picture = localMedia(embed.image?.url)}
-  <article class="embed" style:border-left-color={color ?? undefined} data-testid="rich-embed" aria-label={embedText(embed)}>
+  {@const thumbnail = localMedia(embed.thumbnail?.url)}
+  <article
+    class="embed"
+    class:with-thumbnail={thumbnail !== null}
+    style:border-left-color={color ?? undefined}
+    data-testid="rich-embed"
+    aria-label={embedText(embed)}
+  >
     <div class="embed-body">
       {#if embed.author}
         <p class="author" data-testid="embed-author">
@@ -173,18 +224,18 @@
             onclick={(event) => guardMaskedLink(event, titleUrl, embed.title ?? titleUrl)}>{embed.title}</a
           >
         {:else}
-          <p class="title">{embed.title}</p>
+          <p class="title" data-testid="embed-title"><EmbedMarkdown text={embed.title} {context} inline /></p>
         {/if}
       {/if}
       {#if embed.description}
-        <p class="description">{embed.description}</p>
+        <div class="description" data-testid="embed-description"><EmbedMarkdown text={embed.description} {context} /></div>
       {/if}
       {#if (embed.fields ?? []).length > 0}
         <div class="fields">
           {#each embed.fields ?? [] as field, fieldIndex (fieldIndex)}
             <div class="field" class:inline={field.inline === true} data-testid="embed-field">
-              <p class="field-name">{field.name}</p>
-              <p class="field-value">{field.value}</p>
+              <p class="field-name"><EmbedMarkdown text={field.name} {context} inline /></p>
+              <div class="field-value"><EmbedMarkdown text={field.value} {context} /></div>
             </div>
           {/each}
         </div>
@@ -205,8 +256,8 @@
         </p>
       {/if}
     </div>
-    {#if localMedia(embed.thumbnail?.url) !== null}
-      <img class="thumbnail" src={localMedia(embed.thumbnail?.url)} alt="" loading="lazy" referrerpolicy="no-referrer" />
+    {#if thumbnail !== null}
+      <img class="thumbnail" src={thumbnail} alt="" loading="lazy" referrerpolicy="no-referrer" data-testid="embed-thumbnail" />
     {/if}
   </article>
 {/each}
@@ -229,6 +280,8 @@
             onclick={(event) => guardMaskedLink(event, buttonUrl, button.label ?? buttonUrl)}
           >
             {#if button.emoji}<span aria-hidden="true">{button.emoji}</span>{/if}{button.label ?? ""}
+            <span class="external" aria-hidden="true"><Icon name="external" size={14} /></span>
+            <span class="sr-only">(ouvre un site externe)</span>
           </a>
         {:else}
           <button
@@ -246,8 +299,13 @@
         {#if (select.max_values ?? 1) <= 1}
           <div class="select">
             <RcordSelect
-              value={""}
-              options={select.options.map((option) => ({ value: option.value, label: option.label, hint: option.description }))}
+              value={selectDefaults(select)[0] ?? ""}
+              options={select.options.map((option) => ({
+                value: option.value,
+                label: option.label,
+                hint: option.description,
+                emoji: option.emoji,
+              }))}
               placeholder={select.placeholder ?? "Choisir…"}
               label={select.placeholder ?? "Menu de l'application"}
               testid={`component-select-${select.custom_id}`}
@@ -260,20 +318,24 @@
           <fieldset class="multi" disabled={select.disabled === true || busy.has(select.custom_id)}>
             <legend>{select.placeholder ?? "Choisir"}</legend>
             {#each select.options as option (option.value)}
-              <label>
+              <label class="choice">
                 <input
                   type="checkbox"
-                  checked={(chosen[select.custom_id] ?? []).includes(option.value)}
+                  checked={picked(select).includes(option.value)}
                   onchange={(event) => toggleChoice(select, option.value, event.currentTarget.checked)}
                 />
-                {option.label}
+                {#if option.emoji}<span class="choice-emoji" aria-hidden="true">{option.emoji}</span>{/if}
+                <span class="choice-text">
+                  <span>{option.label}</span>
+                  {#if option.description}<span class="choice-hint">{option.description}</span>{/if}
+                </span>
               </label>
             {/each}
             <button
               type="button"
               class="button primary"
-              disabled={(chosen[select.custom_id] ?? []).length < (select.min_values ?? 1)}
-              onclick={() => void trigger(select.custom_id, chosen[select.custom_id] ?? [])}
+              disabled={picked(select).length < (select.min_values ?? 1)}
+              onclick={() => void trigger(select.custom_id, picked(select))}
             >
               Valider
             </button>
@@ -283,7 +345,7 @@
         {#if (entity.max_values ?? 1) <= 1}
           <div class="select">
             <RcordSelect
-              value={""}
+              value={selectDefaults(entity)[0] ?? ""}
               options={entityChoices(entity)}
               placeholder={entityPlaceholder(entity)}
               label={entityPlaceholder(entity)}
@@ -297,20 +359,23 @@
           <fieldset class="multi entities" disabled={entity.disabled === true || busy.has(entity.custom_id)}>
             <legend>{entityPlaceholder(entity)}</legend>
             {#each entityChoices(entity) as option (option.value)}
-              <label>
+              <label class="choice">
                 <input
                   type="checkbox"
-                  checked={(chosen[entity.custom_id] ?? []).includes(option.value)}
+                  checked={picked(entity).includes(option.value)}
                   onchange={(event) => toggleEntity(entity, option.value, event.currentTarget.checked)}
                 />
-                {option.label}
+                <span class="choice-text">
+                  <span>{option.label}</span>
+                  {#if option.hint}<span class="choice-hint">{option.hint}</span>{/if}
+                </span>
               </label>
             {/each}
             <button
               type="button"
               class="button primary"
-              disabled={(chosen[entity.custom_id] ?? []).length < (entity.min_values ?? 1)}
-              onclick={() => void trigger(entity.custom_id, chosen[entity.custom_id] ?? [])}
+              disabled={picked(entity).length < (entity.min_values ?? 1)}
+              onclick={() => void trigger(entity.custom_id, picked(entity))}
             >
               Valider
             </button>
@@ -347,6 +412,7 @@
     font-family: var(--rcord-font-mono, monospace);
   }
   .embed {
+    container-type: inline-size;
     display: flex;
     gap: 12px;
     max-width: 520px;
@@ -378,13 +444,25 @@
     margin: 0;
     color: var(--text-normal);
     font-size: 0.875rem;
-    white-space: pre-wrap;
+    line-height: 1.375;
     overflow-wrap: anywhere;
   }
   .fields {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
+    gap: 8px 12px;
+  }
+  .with-thumbnail .fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  @container (max-width: 340px) {
+    .fields {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .thumbnail {
+      width: 56px;
+      height: 56px;
+    }
   }
   .field {
     grid-column: 1 / -1;
@@ -447,7 +525,7 @@
     font-style: italic;
   }
   .thinking.stale {
-    color: var(--rcord-danger, #da373c);
+    color: var(--text-danger);
     font-style: normal;
   }
   .dots {
@@ -514,25 +592,50 @@
     text-decoration: none;
     cursor: pointer;
   }
+  .button:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
   .button:disabled {
     opacity: 0.55;
     cursor: not-allowed;
   }
   .button.primary {
     background-color: var(--rcord-accent, var(--accent));
-    color: var(--text-on-accent, #fff);
+    color: var(--text-on-accent);
   }
   .button.success {
-    background-color: var(--rcord-success, #248046);
-    color: #fff;
+    background-color: var(--success);
+    color: var(--text-on-accent);
   }
   .button.danger {
-    background-color: var(--rcord-danger, #da373c);
-    color: #fff;
+    background-color: var(--danger);
+    color: var(--text-on-accent);
   }
   .button.link {
     border: 1px solid var(--border-muted);
     background-color: transparent;
+  }
+  .external {
+    display: inline-flex;
+    color: var(--text-muted);
+  }
+  .choice {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .choice-emoji {
+    flex: none;
+  }
+  .choice-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .choice-hint {
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   .select {
     min-width: 220px;
@@ -554,7 +657,7 @@
   }
   .notice {
     margin: 4px 0;
-    color: var(--rcord-danger, #da373c);
+    color: var(--text-danger);
     font-size: 0.8125rem;
   }
   .ephemeral {

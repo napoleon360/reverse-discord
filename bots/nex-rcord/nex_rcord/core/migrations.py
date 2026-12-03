@@ -114,6 +114,11 @@ MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        2,
+        "drop the prefix column, Nex answers slash commands only",
+        ("ALTER TABLE guild_settings DROP COLUMN prefix",),
+    ),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

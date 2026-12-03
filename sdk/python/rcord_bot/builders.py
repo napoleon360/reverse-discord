@@ -10,6 +10,7 @@ from typing import Any, Literal, Self, cast
 from .errors import BuilderError
 from .models import (
     ButtonStyle,
+    ChannelKind,
     CommandChoice,
     CommandOption,
     CommandOptionType,
@@ -410,7 +411,7 @@ class SelectMenuBuilder:
         self.placeholder = _bounded("placeholder", placeholder, Limits.SELECT_PLACEHOLDER)
         return self
 
-    def add_option(self, label: str, value: str, *, description: str | None = None, default: bool = False) -> SelectMenuBuilder:
+    def add_option(self, label: str, value: str, *, description: str | None = None, emoji: str | None = None, default: bool = False) -> SelectMenuBuilder:
         if len(self.options) >= Limits.SELECT_OPTIONS:
             raise BuilderError(f"a menu holds at most {Limits.SELECT_OPTIONS} options")
         if any(known["value"] == value for known in self.options):
@@ -421,6 +422,8 @@ class SelectMenuBuilder:
         }
         if description is not None:
             option["description"] = _bounded("option description", description, Limits.SELECT_OPTION_TEXT)
+        if emoji is not None:
+            option["emoji"] = _bounded("option emoji", emoji, Limits.BUTTON_EMOJI)
         if default:
             option["default"] = True
         self.options.append(option)
@@ -428,7 +431,7 @@ class SelectMenuBuilder:
 
     def add_options(self, *options: SelectOption) -> SelectMenuBuilder:
         for option in options:
-            self.add_option(option["label"], option["value"], description=option.get("description"), default=option.get("default", False))
+            self.add_option(option["label"], option["value"], description=option.get("description"), emoji=option.get("emoji"), default=option.get("default", False))
         return self
 
     def set_range(self, min_values: int, max_values: int) -> SelectMenuBuilder:
@@ -446,6 +449,8 @@ class SelectMenuBuilder:
             raise BuilderError("a menu needs at least one option")
         if self.max_values > len(self.options):
             raise BuilderError("max_values cannot exceed the number of options")
+        if sum(1 for option in self.options if option.get("default")) > self.max_values:
+            raise BuilderError("a menu preselects at most max_values options")
         data: JsonObject = {
             "type": "select",
             "custom_id": self.custom_id,
@@ -470,6 +475,8 @@ class EntitySelectBuilder:
         min_values: int = 1,
         max_values: int = 1,
         disabled: bool = False,
+        channel_types: Sequence[ChannelKind] = (),
+        default_values: Sequence[str] = (),
     ) -> None:
         if kind not in ("user_select", "role_select", "channel_select"):
             raise BuilderError("an entity menu is user_select, role_select or channel_select")
@@ -480,18 +487,47 @@ class EntitySelectBuilder:
         self.min_values = min_values
         self.max_values = max_values
         self.disabled = disabled
+        self.channel_types: list[ChannelKind] = []
+        self.default_values: list[str] = []
+        if channel_types:
+            self.set_channel_types(*channel_types)
+        if default_values:
+            self.set_default_values(*default_values)
 
     @classmethod
-    def users(cls, custom_id: str, *, placeholder: str | None = None, min_values: int = 1, max_values: int = 1) -> EntitySelectBuilder:
-        return cls("user_select", custom_id, placeholder=placeholder, min_values=min_values, max_values=max_values)
+    def users(cls, custom_id: str, *, placeholder: str | None = None, min_values: int = 1, max_values: int = 1, default_values: Sequence[str] = ()) -> EntitySelectBuilder:
+        return cls("user_select", custom_id, placeholder=placeholder, min_values=min_values, max_values=max_values, default_values=default_values)
 
     @classmethod
-    def roles(cls, custom_id: str, *, placeholder: str | None = None, min_values: int = 1, max_values: int = 1) -> EntitySelectBuilder:
-        return cls("role_select", custom_id, placeholder=placeholder, min_values=min_values, max_values=max_values)
+    def roles(cls, custom_id: str, *, placeholder: str | None = None, min_values: int = 1, max_values: int = 1, default_values: Sequence[str] = ()) -> EntitySelectBuilder:
+        return cls("role_select", custom_id, placeholder=placeholder, min_values=min_values, max_values=max_values, default_values=default_values)
 
     @classmethod
-    def channels(cls, custom_id: str, *, placeholder: str | None = None, min_values: int = 1, max_values: int = 1) -> EntitySelectBuilder:
-        return cls("channel_select", custom_id, placeholder=placeholder, min_values=min_values, max_values=max_values)
+    def channels(
+        cls,
+        custom_id: str,
+        *,
+        placeholder: str | None = None,
+        min_values: int = 1,
+        max_values: int = 1,
+        channel_types: Sequence[ChannelKind] = (),
+        default_values: Sequence[str] = (),
+    ) -> EntitySelectBuilder:
+        return cls("channel_select", custom_id, placeholder=placeholder, min_values=min_values, max_values=max_values, channel_types=channel_types, default_values=default_values)
+
+    def set_channel_types(self, *kinds: ChannelKind) -> EntitySelectBuilder:
+        if self.kind != "channel_select":
+            raise BuilderError("channel_types only applies to a channel menu")
+        if len(set(kinds)) != len(kinds) or any(kind not in ("text", "voice", "category", "forum", "stage") for kind in kinds):
+            raise BuilderError("channel_types lists known channel types once each")
+        self.channel_types = list(kinds)
+        return self
+
+    def set_default_values(self, *values: str) -> EntitySelectBuilder:
+        if len(values) > self.max_values or len(set(values)) != len(values) or not all(value.isdigit() for value in values):
+            raise BuilderError("default_values holds at most max_values distinct identifiers")
+        self.default_values = list(values)
+        return self
 
     def set_placeholder(self, placeholder: str) -> EntitySelectBuilder:
         self.placeholder = _bounded("placeholder", placeholder, Limits.SELECT_PLACEHOLDER)
@@ -508,11 +544,17 @@ class EntitySelectBuilder:
         return self
 
     def to_dict(self) -> JsonObject:
+        if len(self.default_values) > self.max_values:
+            raise BuilderError("default_values holds at most max_values distinct identifiers")
         data: JsonObject = {"type": self.kind, "custom_id": self.custom_id, "min_values": self.min_values, "max_values": self.max_values}
         if self.placeholder is not None:
             data["placeholder"] = self.placeholder
         if self.disabled:
             data["disabled"] = True
+        if self.channel_types:
+            data["channel_types"] = list(self.channel_types)
+        if self.default_values:
+            data["default_values"] = list(self.default_values)
         return data
 
 

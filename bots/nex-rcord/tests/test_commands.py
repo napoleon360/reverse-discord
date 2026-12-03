@@ -5,21 +5,16 @@ import logging
 import unittest
 from typing import Any, cast
 
-from rcord_bot import Intents, Interaction, Permissions, RcordBot
-from rcord_bot.models import Message
+from rcord_bot import Intents, Interaction, Permissions
 
 from nex_rcord.app import REQUESTED_INTENTS
-from nex_rcord.cogs import load_cogs
-from nex_rcord.core.commands import COOLDOWN_MAX, COOLDOWN_MIN, GUARD_MARGIN, Command, CommandRegistry, Context, DeadlineGuard, Services
+from nex_rcord.core.commands import COOLDOWN_MAX, COOLDOWN_MIN, GUARD_MARGIN, MEMBER_SLOTS, Command, Context, DeadlineGuard, syntax
 from nex_rcord.core.errors import NexError
-from nex_rcord.core.host import Host
-from nex_rcord.core.parsers import tokenize
-from nex_rcord.core.pipeline import MessagePipeline
-from nex_rcord.core.translate import TranslationHub
+from nex_rcord.ui import panel_id
 
-from .support import CHIEF, GUILD, HELPER_ROLE, MEMBER, MODERATOR, OTHER, OWNER, World
+from .slash import CHANNEL, Panels, RecordingRest
+from .support import CHIEF, GUILD, HELPER_ROLE, MEMBER, MODERATOR, OTHER, OWNER
 
-CHANNEL = "5000"
 MOD_COMMANDS = {"warn", "unwarn", "clearwarns", "timeout", "untimeout", "kick", "ban", "unban", "softban", "note", "case", "history", "clear", "lock", "unlock", "slowmode"}
 MENUS = {"Infos membre", "Casier", "Warn rapide", "Signaler au staff", "Infos / Traduire message"}
 
@@ -30,51 +25,39 @@ def quiet() -> logging.Logger:
     return logger
 
 
-class Harness:
-    def __init__(self) -> None:
-        self.world = World()
-        self.services = Services(self.world.store, self.world.catalog, self.world.access, self.world.outbox, self.world.sanctions, TranslationHub(), quiet(), self.world.clock)
-        self.registry = CommandRegistry(self.services)
-        self.registry.ready = True
-        self.bot = RcordBot("nex-test-token", "http://127.0.0.1:9", intents=REQUESTED_INTENTS, logger=quiet(), allow_insecure=True)
-        self.pipeline = MessagePipeline(quiet())
-        load_cogs(Host(self.services, self.registry, self.pipeline, self.bot, lambda: REQUESTED_INTENTS))
-        self.counter = 0
-
-    async def say(self, author: str, content: str) -> tuple[bool, list[str]]:
-        self.counter += 1
-        before = len(self.world.sender.sent)
-        message: Message = {"id": str(80_000 + self.counter), "channel_id": CHANNEL, "guild_id": GUILD, "author_id": author, "content": content}
-        handled = await self.registry.handle_message(message, GUILD)
-        return handled, [entry[1] for entry in self.world.sender.sent[before:] if entry[0] == CHANNEL]
-
-    def close(self) -> None:
-        self.world.close()
+def leaves(spec: dict[str, Any], *path: str) -> list[dict[str, Any]]:
+    options: list[dict[str, Any]] = spec.get("options", [])
+    for name in path:
+        options = next(option for option in options if option["name"] == name).get("options", [])
+    return options
 
 
 class Specs(unittest.TestCase):
     def setUp(self) -> None:
-        self.harness = Harness()
+        self.panels = Panels()
 
     def tearDown(self) -> None:
-        self.harness.close()
+        self.panels.close()
 
-    def test_every_command_is_hybrid(self) -> None:
-        specs = self.harness.registry.specs()
+    def test_every_command_is_a_slash_command(self) -> None:
+        specs = cast("list[dict[str, Any]]", self.panels.registry.specs())
         slash = {spec["name"]: spec for spec in specs if spec.get("type", 1) == 1}
-        self.assertEqual(set(slash), {"langue", "config", "mod"})
-        mod_names = {option["name"] for option in slash["mod"].get("options", [])}
-        self.assertEqual(mod_names, MOD_COMMANDS)
+        self.assertEqual(set(slash), {"langue", "config", "mod", "help"})
+        self.assertEqual({option["name"] for option in slash["mod"].get("options", [])}, MOD_COMMANDS)
         self.assertEqual(int(slash["config"].get("default_member_permissions") or 0), Permissions.MANAGE_GUILD)
         self.assertIsNone(slash["mod"].get("default_member_permissions"))
         menus = {spec["name"] for spec in specs if spec.get("type") in (2, 3)}
         self.assertEqual(menus, MENUS)
-        registry = self.harness.registry
-        for command in registry.commands:
-            for spelling in (" ".join(command.path), *command.aliases):
-                found, _consumed = registry.resolve(tokenize(spelling + " suite"))
-                self.assertIs(found, command, spelling)
+        for command in self.panels.registry.commands:
             self.assertTrue(COOLDOWN_MIN <= command.cooldown <= COOLDOWN_MAX)
+
+    def test_warn_offers_five_member_slots(self) -> None:
+        specs = cast("list[dict[str, Any]]", self.panels.registry.specs())
+        warn = leaves(next(spec for spec in specs if spec["name"] == "mod"), "warn")
+        slots = [option for option in warn if option["name"].startswith("membre")]
+        self.assertEqual([option["name"] for option in slots], [f"membre{index}" for index in range(1, MEMBER_SLOTS + 1)])
+        self.assertEqual([option.get("required", False) for option in slots], [True] + [False] * (MEMBER_SLOTS - 1))
+        self.assertEqual({option["type"] for option in slots}, {"user"})
 
     def test_descriptions_are_present_and_short(self) -> None:
         def walk(node: object) -> None:
@@ -89,18 +72,31 @@ class Specs(unittest.TestCase):
                 for value in cast("list[object]", node):
                     walk(value)
 
-        walk(self.harness.registry.specs())
+        walk(self.panels.registry.specs())
+
+    def test_syntax_is_written_for_slash_commands(self) -> None:
+        registry = self.panels.registry
+        catalog = self.panels.world.catalog
+
+        def t(key: str, /, **values: object) -> str:
+            return catalog.text("fr", key, **values)
+
+        warn = registry.command(("mod", "warn"))
+        timeout = registry.command(("mod", "timeout"))
+        assert warn is not None and timeout is not None
+        self.assertEqual(syntax(warn, t), "/mod warn membre1:@membre [raison:texte]")
+        self.assertEqual(syntax(timeout, t), "/mod timeout membre:@membre [duree:durée] [raison:texte]")
 
     def test_digest_is_stable_and_follows_changes(self) -> None:
-        other = Harness()
+        other = Panels()
         try:
-            self.assertEqual(self.harness.registry.digest(), other.registry.digest())
+            self.assertEqual(self.panels.registry.digest(), other.registry.digest())
 
             async def nothing(_ctx: Any, _args: Any) -> None:
                 return None
 
-            other.registry.add(Command(("mod", "extra"), nothing, (), ("extra",)))
-            self.assertNotEqual(self.harness.registry.digest(), other.registry.digest())
+            other.registry.add(Command(("mod", "extra"), nothing))
+            self.assertNotEqual(self.panels.registry.digest(), other.registry.digest())
         finally:
             other.close()
 
@@ -109,110 +105,110 @@ class Specs(unittest.TestCase):
             return None
 
         with self.assertRaises(ValueError):
-            self.harness.registry.add(Command(("autre",), nothing, (), ("warn",)))
+            self.panels.registry.add(Command(("mod", "warn"), nothing))
         with self.assertRaises(ValueError):
-            self.harness.registry.add(Command(("rapide",), nothing, (), ("rapide",), cooldown=1.0))
+            self.panels.registry.add(Command(("rapide",), nothing, cooldown=1.0))
 
     def test_requested_intents(self) -> None:
         for bit in (Intents.GUILDS, Intents.GUILD_MEMBERS, Intents.GUILD_MESSAGES, Intents.MESSAGE_CONTENT):
             self.assertTrue(REQUESTED_INTENTS & bit)
 
 
-class PrefixCommands(unittest.IsolatedAsyncioTestCase):
+class SlashCommands(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        self.harness = Harness()
-        self.world = self.harness.world
+        self.panels = Panels()
+        self.world = self.panels.world
 
     def tearDown(self) -> None:
-        self.harness.close()
+        self.panels.close()
 
-    async def test_warn_takes_several_members_then_the_reason(self) -> None:
-        handled, replies = await self.harness.say(MODERATOR, f"%warn <@{MEMBER}> <@{OTHER}> spam <@{CHIEF}>")
-        self.assertTrue(handled)
+    async def test_warn_takes_several_members_and_a_reason(self) -> None:
+        reply = await self.panels.slash(MODERATOR, "mod warn", membre1=MEMBER, membre2=OTHER, membre3=MEMBER, raison=f"spam <@{CHIEF}>")
         self.assertEqual(self.world.store.last_case_number(GUILD), 2)
         first = self.world.store.case(GUILD, 1)
         assert first is not None
         self.assertEqual(first.reason, f"spam <@{CHIEF}>")
-        self.assertEqual(len(replies), 1)
+        self.assertTrue(reply.ephemeral)
+        self.assertEqual(len(reply.embeds), 1)
+        self.assertIn("Avertissements : 2 sur 2", reply.text)
 
-    async def test_timeout_reads_the_duration_before_the_reason(self) -> None:
-        await self.harness.say(MODERATOR, f"%timeout <@{MEMBER}> 2h30 flood 10m")
+    async def test_one_failure_among_several_members_is_listed(self) -> None:
+        reply = await self.panels.slash(MODERATOR, "mod warn", membre1=MEMBER, membre2=OWNER)
+        self.assertEqual(self.world.store.last_case_number(GUILD), 1)
+        self.assertIn("Avertissements : 1 sur 2", reply.text)
+        self.assertIn(f"<@{OWNER}> · non averti", reply.text)
+
+    async def test_durations_accept_minutes_hours_and_days(self) -> None:
+        await self.panels.slash(MODERATOR, "mod timeout", membre=MEMBER, duree="2h30", raison="flood 10m")
         self.assertEqual(self.world.guilds.calls[-1], ("timeout", MEMBER, "9000", "flood 10m"))
-        _handled, replies = await self.harness.say(MODERATOR, f"%mute <@{OTHER}> flood")
-        self.assertIn("Patientez", replies[0])
+        reply = await self.panels.slash(MODERATOR, "mod timeout", membre=OTHER, raison="flood")
+        self.assertIn("Patientez", reply.text)
         self.world.clock.advance(3)
-        await self.harness.say(MODERATOR, f"%mute <@{OTHER}> flood")
-        self.assertEqual(self.world.guilds.calls[-1], ("timeout", OTHER, "3600", "flood"))
+        await self.panels.slash(MODERATOR, "mod timeout", membre=OTHER, duree="10m")
+        self.assertEqual(self.world.guilds.calls[-1], ("timeout", OTHER, "600", ""))
+        reply = await self.panels.slash(CHIEF, "mod ban", membre=MEMBER, duree="7d")
+        self.assertEqual(self.world.guilds.calls[-1][:2], ("ban", MEMBER))
+        self.assertIn("banni pour 7 j", reply.text)
+        reply = await self.panels.slash(CHIEF, "mod timeout", membre=OTHER, duree="demain")
+        self.assertIn("Durée « demain » invalide", reply.text)
 
-    async def test_missing_permission_is_explained(self) -> None:
-        handled, replies = await self.harness.say(OTHER, f"%warn <@{MEMBER}>")
-        self.assertTrue(handled)
+    async def test_a_missing_permission_is_named(self) -> None:
+        reply = await self.panels.slash(OTHER, "mod warn", membre1=MEMBER)
         self.assertEqual(self.world.store.last_case_number(GUILD), 0)
-        self.assertIn("Exclure temporairement.", replies[0])
+        fields = {field["name"]: field["value"] for field in reply.embeds[0]["fields"]}
+        self.assertEqual(reply.embeds[0]["title"], "Action refusée")
+        self.assertEqual(fields["Permission requise"], "Exclure temporairement")
+        self.assertIn("Que faire", fields)
 
     async def test_moderator_roles_open_moderation_but_never_config(self) -> None:
         self.world.store.add_moderator_role(GUILD, HELPER_ROLE)
-        await self.harness.say(OTHER, f"%warn <@{MEMBER}> rappel")
+        await self.panels.slash(OTHER, "mod warn", membre1=MEMBER, raison="rappel")
         self.assertEqual(self.world.store.last_case_number(GUILD), 1)
-        _handled, replies = await self.harness.say(OTHER, "%config voir")
-        self.assertIn("Gérer le serveur", replies[0])
+        reply = await self.panels.slash(OTHER, "config voir")
+        self.assertIn("Gérer le serveur", reply.text)
 
     async def test_cooldown_spares_administrators(self) -> None:
-        await self.harness.say(MODERATOR, f"%warn <@{MEMBER}>")
-        _handled, replies = await self.harness.say(MODERATOR, f"%warn <@{MEMBER}>")
-        self.assertIn("Patientez", replies[0])
+        await self.panels.slash(MODERATOR, "mod warn", membre1=MEMBER)
+        reply = await self.panels.slash(MODERATOR, "mod warn", membre1=MEMBER)
+        self.assertIn("Patientez", reply.text)
         self.assertEqual(self.world.store.last_case_number(GUILD), 1)
         self.world.clock.advance(3.1)
-        await self.harness.say(MODERATOR, f"%warn <@{MEMBER}>")
+        await self.panels.slash(MODERATOR, "mod warn", membre1=MEMBER)
         self.assertEqual(self.world.store.last_case_number(GUILD), 2)
-        await self.harness.say(CHIEF, f"%note <@{MEMBER}> premier")
-        await self.harness.say(CHIEF, f"%note <@{MEMBER}> second")
+        await self.panels.slash(CHIEF, "mod note", membre=MEMBER, texte="premier")
+        await self.panels.slash(CHIEF, "mod note", membre=MEMBER, texte="second")
         self.assertEqual(self.world.store.last_case_number(GUILD), 4)
 
     async def test_usage_and_language(self) -> None:
-        _handled, replies = await self.harness.say(MODERATOR, "%warn")
-        self.assertIn("Utilisation", replies[0])
-        self.assertIn("%warn <membres…> [raison]", replies[0])
-        _handled, replies = await self.harness.say(MODERATOR, "%warn quelqu'un")
-        self.assertIn("Utilisation", replies[0])
+        reply = await self.panels.slash(MODERATOR, "mod warn")
+        self.assertIn("Utilisation : `/mod warn membre1:@membre [raison:texte]`", reply.text)
         self.world.store.set_user_locale(MODERATOR, "en")
-        _handled, replies = await self.harness.say(MODERATOR, f"%warn <@{OWNER}>")
-        self.assertIn("server owner", replies[0])
-
-    async def test_prefix_is_per_server(self) -> None:
-        self.assertEqual((await self.harness.say(MODERATOR, "!warn"))[0], False)
-        self.world.store.update_settings(GUILD, prefix="!")
-        self.assertEqual((await self.harness.say(MODERATOR, "%warn"))[0], False)
-        self.assertEqual((await self.harness.say(MODERATOR, f"!warn <@{MEMBER}>"))[0], True)
-        self.assertEqual((await self.harness.say(MODERATOR, "!inconnue"))[0], False)
+        reply = await self.panels.slash(MODERATOR, "mod warn", membre1=OWNER)
+        self.assertIn("server owner", reply.text)
 
     async def test_history_is_free_for_oneself_only(self) -> None:
-        await self.harness.say(MODERATOR, f"%warn <@{MEMBER}> premier")
-        await self.harness.say(MODERATOR, f"%note <@{MEMBER}> secret")
-        before = len(self.world.sender.sent)
-        await self.harness.say(MEMBER, "%casier")
-        self.assertEqual(self.world.sender.sent[before][2], 1)
+        await self.panels.slash(MODERATOR, "mod warn", membre1=MEMBER, raison="premier")
+        await self.panels.slash(MODERATOR, "mod note", membre=MEMBER, texte="secret")
+        reply = await self.panels.slash(MEMBER, "mod history")
+        self.assertIn("premier", reply.text)
+        self.assertNotIn("secret", reply.text)
         self.world.clock.advance(3)
-        _handled, replies = await self.harness.say(MEMBER, f"%casier <@{OTHER}>")
-        self.assertIn("Exclure temporairement.", replies[0])
+        reply = await self.panels.slash(MEMBER, "mod history", membre=OTHER)
+        self.assertIn("Exclure temporairement", reply.text)
 
     async def test_config_validates_thresholds(self) -> None:
-        _handled, replies = await self.harness.say(OWNER, "%config moderation paliers 3:kick, 0:ban")
-        self.assertIn("supérieur à zéro", replies[0])
-        _handled, replies = await self.harness.say(OWNER, "%config moderation paliers 5:kick; 3:timeout:2h")
-        self.assertIn("3:timeout:2h, 5:kick", replies[0])
+        reply = await self.panels.slash(OWNER, "config moderation paliers", valeur="3:kick, 0:ban")
+        self.assertIn("supérieur à zéro", reply.text)
+        reply = await self.panels.slash(OWNER, "config moderation paliers", valeur="5:kick; 3:timeout:2h")
+        self.assertIn("3:timeout:2h, 5:kick", reply.text)
+        self.assertEqual(reply.embeds[0]["title"], "Réglage enregistré")
         self.assertEqual([entry.count for entry in self.world.store.settings(GUILD).thresholds], [3, 5])
 
-    async def test_config_refuses_a_bad_prefix(self) -> None:
-        _handled, replies = await self.harness.say(OWNER, "%config prefixe @@")
-        self.assertIn("Préfixe invalide", replies[0])
-        self.assertEqual(self.world.store.settings(GUILD).prefix, "%")
-
     async def test_closed_registry_stays_silent(self) -> None:
-        self.harness.registry.closed = True
-        handled, replies = await self.harness.say(MODERATOR, f"%warn <@{MEMBER}>")
-        self.assertFalse(handled)
-        self.assertEqual(replies, [])
+        self.panels.registry.closed = True
+        reply = await self.panels.slash(MODERATOR, "mod warn", membre1=MEMBER)
+        self.assertEqual(reply.calls, [])
+        self.assertEqual(self.world.store.last_case_number(GUILD), 0)
 
 
 class SlowInteraction:
@@ -281,41 +277,30 @@ class DeadlineGuards(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((opening.auto_defers, opening.deferred_updates, guard.fired), ([], 0, False))
 
     def test_routes_and_menus_declare_how_they_answer(self) -> None:
-        harness = Harness()
+        panels = Panels()
         try:
-            registry = harness.registry
+            registry = panels.registry
             self.assertEqual(registry.answer_mode("case:edit"), "modal")
             self.assertEqual(registry.answer_mode("case:reason"), "update")
-            self.assertEqual(registry.answer_mode("case:delete"), "reply")
+            self.assertEqual(registry.answer_mode("case:delete"), "update")
             self.assertEqual(registry.answer_mode("qwarn:submit"), "reply")
             self.assertEqual(registry.answer_mode("hist:page"), "update")
+            self.assertEqual(registry.answer_mode("help:search"), "modal")
+            self.assertEqual(registry.answer_mode("cfg:thr"), "modal")
             self.assertIsNone(registry.answer_mode("inconnu:route"))
         finally:
-            harness.close()
-
-
-class RecordingRest:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, str, Any]] = []
-
-    async def post(self, path: str, body: Any, **_options: Any) -> Any:
-        self.calls.append(("POST", path, body))
-        return {"id": "9100", "channel_id": CHANNEL, "author_id": "1", "content": ""}
-
-    async def patch(self, path: str, body: Any, **_options: Any) -> Any:
-        self.calls.append(("PATCH", path, body))
-        return {"id": "9100", "channel_id": CHANNEL, "author_id": "1", "content": ""}
+            panels.close()
 
 
 class GuardedErrors(unittest.IsolatedAsyncioTestCase):
     async def test_an_error_after_a_deferred_update_never_overwrites_the_clicked_message(self) -> None:
-        harness = Harness()
+        panels = Panels()
         try:
             async def slow_failure(ctx: Context, args: list[str]) -> None:
                 await asyncio.sleep(0.3)
                 raise NexError("errors.api_not_found")
 
-            harness.registry.route("test:slow", slow_failure, answer="update")
+            panels.registry.route("test:slow", slow_failure, answer="update")
             now = [0.0]
             rest = RecordingRest()
             payload: Any = {
@@ -325,20 +310,20 @@ class GuardedErrors(unittest.IsolatedAsyncioTestCase):
                 "guild_id": GUILD,
                 "channel_id": CHANNEL,
                 "user": {"id": MODERATOR, "username": "moderatrice"},
-                "data": {"type": "component", "custom_id": "nex:test:slow:1"},
+                "data": {"type": "component", "custom_id": panel_id("test", "slow", 1, owner=MODERATOR, now=panels.world.clock())},
                 "message": {"id": "9001", "channel_id": CHANNEL, "author_id": "1", "content": "fiche du cas"},
             }
             interaction = Interaction(payload, cast("Any", rest), clock=lambda: now[0])
             now[0] = interaction.deadline - GUARD_MARGIN - 0.05
-            await harness.registry.handle_interaction(interaction)
+            await panels.registry.handle_interaction(interaction)
             self.assertEqual([call[0] for call in rest.calls], ["POST", "POST"])
             self.assertTrue(rest.calls[0][1].endswith("/callback"))
             self.assertEqual(rest.calls[0][2], {"type": "deferred_update_message"})
             self.assertTrue(rest.calls[1][1].endswith("/followups"))
             self.assertIs(rest.calls[1][2].get("ephemeral"), True)
-            self.assertIn("introuvable", rest.calls[1][2]["content"])
+            self.assertIn("introuvable", rest.calls[1][2]["embeds"][0]["description"])
         finally:
-            harness.close()
+            panels.close()
 
 
 if __name__ == "__main__":

@@ -187,9 +187,12 @@ class DirectMessages(ModerationCase):
         self.assertEqual(outcome.dm, "sent")
         self.assertEqual(self.world.sender.timeline[:2], [f"dm:{MEMBER}", f"kick:{MEMBER}"])
         content = self.world.sender.dms[0][1]
-        self.assertIn("Café des modos", content)
-        self.assertIn("insultes", content)
+        self.assertEqual(content, "Sanction sur Café des modos : Expulsion\nRaison : insultes")
         self.assertEqual(outcome.case.dm_status, "sent")
+
+    async def test_the_default_dm_gives_the_duration_of_a_timeout(self) -> None:
+        await self.world.sanctions.timeout(GUILD, MODERATOR, MEMBER, 7200, None)
+        self.assertEqual(self.world.sender.dms[0][1], "Sanction sur Café des modos : Exclusion temporaire\nRaison : Aucune raison donnée\nDurée : 2 h")
 
     async def test_a_refused_dm_never_blocks_the_sanction(self) -> None:
         self.world.sender.closed_dms.add(MEMBER)
@@ -209,7 +212,7 @@ class DirectMessages(ModerationCase):
     async def test_personal_language_wins_for_the_dm(self) -> None:
         self.world.store.set_user_locale(MEMBER, "en")
         await self.world.sanctions.kick(GUILD, MODERATOR, MEMBER, None)
-        self.assertIn("You received a sanction", self.world.sender.dms[0][1])
+        self.assertEqual(self.world.sender.dms[0][1], "Sanction on Café des modos: Kick\nReason: No reason given")
 
     async def test_notes_are_never_sent(self) -> None:
         await self.world.sanctions.note(GUILD, MODERATOR, MEMBER, "surveiller")

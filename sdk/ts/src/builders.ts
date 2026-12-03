@@ -3,6 +3,7 @@ import type {
   ActionRow,
   ButtonComponent,
   ButtonStyle,
+  ChannelKind,
   CommandChoice,
   CommandOption,
   CommandOptionType,
@@ -387,6 +388,7 @@ export class SelectMenuBuilder {
         label: bounded("option label", option.label, Limits.SELECT_OPTION_TEXT),
         value: bounded("option value", option.value, Limits.SELECT_OPTION_TEXT),
         ...(option.description === undefined ? {} : { description: bounded("option description", option.description, Limits.SELECT_OPTION_TEXT) }),
+        ...(option.emoji === undefined ? {} : { emoji: bounded("option emoji", option.emoji, Limits.BUTTON_EMOJI) }),
         ...(option.default === true ? { default: true } : {}),
       });
     }
@@ -411,6 +413,9 @@ export class SelectMenuBuilder {
     }
     if ((this.#data.max_values ?? 1) > this.#data.options.length) {
       throw new BuilderError("max_values cannot exceed the number of options");
+    }
+    if (this.#data.options.filter((option) => option.default === true).length > (this.#data.max_values ?? 1)) {
+      throw new BuilderError("a menu preselects at most max_values options");
     }
     const { disabled, ...rest } = structuredClone(this.#data);
     return disabled === true ? { ...rest, disabled: true } : rest;
@@ -453,9 +458,37 @@ export class EntitySelectBuilder {
     return this;
   }
 
+  setChannelTypes(...kinds: ChannelKind[]): this {
+    if (this.#data.type !== "channel_select") {
+      throw new BuilderError("channel_types only applies to a channel menu");
+    }
+    const known: ChannelKind[] = ["text", "voice", "category", "forum", "stage"];
+    if (new Set(kinds).size !== kinds.length || kinds.some((kind) => !known.includes(kind))) {
+      throw new BuilderError("channel_types lists known channel types once each");
+    }
+    this.#data.channel_types = [...kinds];
+    return this;
+  }
+
+  setDefaultValues(...values: string[]): this {
+    if (new Set(values).size !== values.length || values.some((value) => !/^\d{1,20}$/.test(value))) {
+      throw new BuilderError("default_values holds distinct identifiers");
+    }
+    this.#data.default_values = [...values];
+    return this;
+  }
+
   toJSON(): EntitySelectComponent {
-    const { disabled, ...rest } = structuredClone(this.#data);
-    return disabled === true ? { ...rest, disabled: true } : rest;
+    if ((this.#data.default_values?.length ?? 0) > (this.#data.max_values ?? 1)) {
+      throw new BuilderError("default_values holds at most max_values identifiers");
+    }
+    const { disabled, channel_types, default_values, ...rest } = structuredClone(this.#data);
+    return {
+      ...rest,
+      ...(channel_types === undefined || channel_types.length === 0 ? {} : { channel_types }),
+      ...(default_values === undefined || default_values.length === 0 ? {} : { default_values }),
+      ...(disabled === true ? { disabled: true } : {}),
+    };
   }
 }
 

@@ -28,15 +28,15 @@ use rcord_proto::ids::{
 use rcord_proto::interaction::{
     autocomplete_problem, components_problem, embeds_problem, entity_values_problem,
     find_component, modal_problem, modal_values_problem, select_values_problem, AppMessage,
-    AutocompleteChoices, Component, ComponentKind, InteractionAccepted, InteractionCreate,
-    InteractionData, InteractionMessage, InteractionRequest, InteractionResponse,
-    MessageInteraction, ModalCreate, ModalSpec, ModalValue, OptionValue, ResolvedData,
-    ResolvedMember, ResolvedOption, TextInput, APP_CHANNEL_REFUSED, APP_CHANNEL_REFUSED_CODE,
-    AUTOCOMPLETE_VALUE_MAX_CHARS, AUTOCOMPLETE_WAIT_MS, CONTEXT_DEADLINE_MS, EPHEMERAL_FILES,
-    EPHEMERAL_FILES_CODE, EPHEMERAL_KEEP_SECS, FOLLOWUPS_MAX, FOLLOWUP_LIMIT, FOLLOWUP_LIMIT_CODE,
-    INTERACTION_ANSWERED, INTERACTION_ANSWERED_CODE, INTERACTION_CREATE, INTERACTION_DEADLINE_MS,
-    INTERACTION_DEFERRED, INTERACTION_MODAL_CREATE, INTERACTION_TOKEN_TTL_SECS, MODAL_INVALID_CODE,
-    MODAL_TTL_SECS, OPTION_STRING_MAX_CHARS,
+    AutocompleteChoices, Component, InteractionAccepted, InteractionCreate, InteractionData,
+    InteractionMessage, InteractionRequest, InteractionResponse, MessageInteraction, ModalCreate,
+    ModalSpec, ModalValue, OptionValue, ResolvedData, ResolvedMember, ResolvedOption, TextInput,
+    APP_CHANNEL_REFUSED, APP_CHANNEL_REFUSED_CODE, AUTOCOMPLETE_VALUE_MAX_CHARS,
+    AUTOCOMPLETE_WAIT_MS, CONTEXT_DEADLINE_MS, EPHEMERAL_FILES, EPHEMERAL_FILES_CODE,
+    EPHEMERAL_KEEP_SECS, FOLLOWUPS_MAX, FOLLOWUP_LIMIT, FOLLOWUP_LIMIT_CODE, INTERACTION_ANSWERED,
+    INTERACTION_ANSWERED_CODE, INTERACTION_CREATE, INTERACTION_DEADLINE_MS, INTERACTION_DEFERRED,
+    INTERACTION_MODAL_CREATE, INTERACTION_TOKEN_TTL_SECS, MODAL_INVALID_CODE, MODAL_TTL_SECS,
+    OPTION_STRING_MAX_CHARS,
 };
 use rcord_proto::rest::{ChannelType, CreateMessageRequest, Message};
 use rcord_proto::voice::constant_time_eq;
@@ -997,7 +997,11 @@ async fn message_command_target(
     })
 }
 
-fn clicked(app: &AppMessage, custom_id: &str, values: &[String]) -> AppResult<ComponentKind> {
+fn clicked<'a>(
+    app: &'a AppMessage,
+    custom_id: &str,
+    values: &[String],
+) -> AppResult<&'a Component> {
     let component = find_component(&app.components, custom_id).ok_or(AppError::NotFound)?;
     let problem = match component {
         Component::Button(button) => {
@@ -1024,32 +1028,36 @@ fn clicked(app: &AppMessage, custom_id: &str, values: &[String]) -> AppResult<Co
     if let Some(problem) = problem {
         return Err(AppError::BadRequest(problem.into()));
     }
-    Ok(component.kind())
+    Ok(component)
 }
 
 async fn entities_known(
     state: &AppState,
     guild_id: GuildId,
     viewer: UserId,
-    kind: ComponentKind,
+    component: &Component,
     values: &[String],
 ) -> AppResult<()> {
-    if matches!(kind, ComponentKind::Button | ComponentKind::Select) {
+    if matches!(component, Component::Button(_) | Component::Select(_)) {
         return Ok(());
     }
     for value in values {
         let Some(id) = Snowflake::parse_decimal(value) else {
             return Err(AppError::BadRequest("unknown menu value".into()));
         };
-        let known = match kind {
-            ComponentKind::UserSelect => guilds::is_member(&state.db.pool, guild_id, id).await?,
-            ComponentKind::RoleSelect => roles::get(&state.db.pool, guild_id, id).await?.is_some(),
-            ComponentKind::ChannelSelect => {
-                roles::channel_permissions(&state.db.pool, guild_id, id, viewer)
+        let known = match component {
+            Component::UserSelect(_) => guilds::is_member(&state.db.pool, guild_id, id).await?,
+            Component::RoleSelect(_) => roles::get(&state.db.pool, guild_id, id).await?.is_some(),
+            Component::ChannelSelect(select) => {
+                let visible = roles::channel_permissions(&state.db.pool, guild_id, id, viewer)
                     .await?
-                    .is_some_and(|granted| granted.contains(Permissions::VIEW_CHANNEL))
+                    .is_some_and(|granted| granted.contains(Permissions::VIEW_CHANNEL));
+                visible
+                    && channels::get(&state.db.pool, ChannelId::from(id))
+                        .await?
+                        .is_some_and(|channel| select.accepts_channel(channel.kind))
             }
-            ComponentKind::Button | ComponentKind::Select => true,
+            Component::Button(_) | Component::Select(_) => true,
         };
         if !known {
             return Err(AppError::BadRequest(
@@ -1086,8 +1094,9 @@ async fn component_target(
         }
     };
     let app = message.app.as_deref().ok_or(AppError::NotFound)?;
-    let kind = clicked(app, custom_id, &values)?;
-    entities_known(state, access.channel.guild_id, viewer, kind, &values).await?;
+    let component = clicked(app, custom_id, &values)?;
+    entities_known(state, access.channel.guild_id, viewer, component, &values).await?;
+    let kind = component.kind();
     let name = app
         .interaction
         .as_ref()

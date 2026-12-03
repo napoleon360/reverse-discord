@@ -4,7 +4,7 @@ use crate::ids::{
     ApplicationId, AttachmentId, AutomationId, ChannelId, CommandId, GuildId, InteractionId,
     MessageId, ModalId, RoleId, UserId, WebhookId,
 };
-use crate::rest::{Message, User};
+use crate::rest::{ChannelType, Message, User};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -44,6 +44,7 @@ pub const BUTTON_LABEL_MAX_CHARS: usize = 80;
 pub const SELECT_PLACEHOLDER_MAX_CHARS: usize = 150;
 pub const SELECT_OPTIONS_MAX: usize = 25;
 pub const SELECT_OPTION_MAX_CHARS: usize = 100;
+pub const COMPONENT_EMOJI_MAX_CHARS: usize = 32;
 pub const OPTION_STRING_MAX_CHARS: usize = 1_000;
 pub const APP_ONLY_CODE: i32 = 40044;
 pub const APP_CHANNEL_REFUSED_CODE: i32 = 40045;
@@ -237,6 +238,8 @@ pub struct SelectOption {
     pub value: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub default: bool,
 }
@@ -274,6 +277,16 @@ pub struct EntitySelect {
     pub max_values: u8,
     #[serde(default, skip_serializing_if = "is_false")]
     pub disabled: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channel_types: Vec<ChannelType>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub default_values: Vec<String>,
+}
+
+impl EntitySelect {
+    pub fn accepts_channel(&self, kind: ChannelType) -> bool {
+        self.channel_types.is_empty() || self.channel_types.contains(&kind)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -761,7 +774,9 @@ fn button_problem(button: &Button) -> Option<&'static str> {
     if button.label.is_none() && button.emoji.is_none() {
         return Some("a button needs a label or an emoji");
     }
-    if !optional(&button.label, BUTTON_LABEL_MAX_CHARS) || !optional(&button.emoji, 32) {
+    if !optional(&button.label, BUTTON_LABEL_MAX_CHARS)
+        || !optional(&button.emoji, COMPONENT_EMOJI_MAX_CHARS)
+    {
         return Some("a button label holds at most 80 characters");
     }
     match (button.style, &button.custom_id, &button.url) {
@@ -786,12 +801,13 @@ fn select_problem(select: &SelectMenu) -> Option<&'static str> {
         filled(&option.label, SELECT_OPTION_MAX_CHARS)
             && filled(&option.value, SELECT_OPTION_MAX_CHARS)
             && optional(&option.description, SELECT_OPTION_MAX_CHARS)
+            && optional(&option.emoji, COMPONENT_EMOJI_MAX_CHARS)
             && !select.options[..index]
                 .iter()
                 .any(|earlier| earlier.value == option.value)
     });
     if !shaped {
-        return Some("select options need distinct values and labels of 1 to 100 characters");
+        return Some("select options need distinct values, labels of 1 to 100 characters and emojis of at most 32");
     }
     let count = select.options.len();
     let bounded = select.min_values <= select.max_values
@@ -800,7 +816,7 @@ fn select_problem(select: &SelectMenu) -> Option<&'static str> {
     (!bounded).then_some("select menus need 0 <= min_values <= max_values <= options")
 }
 
-fn entity_select_problem(select: &EntitySelect) -> Option<&'static str> {
+fn entity_select_problem(select: &EntitySelect, channels: bool) -> Option<&'static str> {
     if !custom_id_ok(&select.custom_id) {
         return Some("a select menu needs a custom_id of 1 to 100 characters");
     }
@@ -810,7 +826,30 @@ fn entity_select_problem(select: &EntitySelect) -> Option<&'static str> {
     let bounded = select.min_values <= select.max_values
         && select.max_values >= 1
         && usize::from(select.max_values) <= SELECT_OPTIONS_MAX;
-    (!bounded).then_some("user, role and channel menus need 0 <= min_values <= max_values <= 25")
+    if !bounded {
+        return Some("user, role and channel menus need 0 <= min_values <= max_values <= 25");
+    }
+    if !channels && !select.channel_types.is_empty() {
+        return Some("channel_types only applies to a channel menu");
+    }
+    let distinct_kinds = select
+        .channel_types
+        .iter()
+        .enumerate()
+        .all(|(index, kind)| !select.channel_types[..index].contains(kind));
+    if !distinct_kinds {
+        return Some("channel_types lists each channel type once");
+    }
+    let defaults = select.default_values.len() <= usize::from(select.max_values)
+        && select
+            .default_values
+            .iter()
+            .enumerate()
+            .all(|(index, value)| {
+                crate::ids::Snowflake::parse_decimal(value).is_some()
+                    && !select.default_values[..index].contains(value)
+            });
+    (!defaults).then_some("default_values holds at most max_values distinct identifiers")
 }
 
 pub fn components_problem(rows: &[ActionRow]) -> Option<String> {
@@ -836,9 +875,10 @@ pub fn components_problem(rows: &[ActionRow]) -> Option<String> {
             let problem = match component {
                 Component::Button(button) => button_problem(button),
                 Component::Select(select) => select_problem(select),
-                Component::UserSelect(select)
-                | Component::RoleSelect(select)
-                | Component::ChannelSelect(select) => entity_select_problem(select),
+                Component::UserSelect(select) | Component::RoleSelect(select) => {
+                    entity_select_problem(select, false)
+                }
+                Component::ChannelSelect(select) => entity_select_problem(select, true),
             };
             if let Some(problem) = problem {
                 return Some(problem.into());
@@ -1001,6 +1041,7 @@ mod tests {
                     label: value.to_uppercase(),
                     value: (*value).into(),
                     description: None,
+                    emoji: None,
                     default: false,
                 })
                 .collect(),
@@ -1182,6 +1223,8 @@ mod tests {
             min_values: 1,
             max_values: 3,
             disabled: false,
+            channel_types: Vec::new(),
+            default_values: Vec::new(),
         };
         let rows = [ActionRow {
             components: vec![Component::UserSelect(people.clone())],
@@ -1209,6 +1252,74 @@ mod tests {
         assert!(entity_values_problem(&people, &["12".into(), "12".into()]).is_some());
         assert!(entity_values_problem(&people, &["douze".into()]).is_some());
         assert!(entity_values_problem(&people, &[]).is_some());
+    }
+
+    #[test]
+    fn menus_carry_emojis_channel_types_and_default_values() {
+        let mut colours = select("couleur", &["rouge", "vert"]);
+        colours.options[0].emoji = Some("🔴".into());
+        let menu = ActionRow {
+            components: vec![Component::Select(colours.clone())],
+        };
+        assert_eq!(components_problem(std::slice::from_ref(&menu)), None);
+        let wire = serde_json::to_value(&menu).expect("json");
+        assert_eq!(wire["components"][0]["options"][0]["emoji"], "🔴");
+        assert!(wire["components"][0]["options"][1].get("emoji").is_none());
+        colours.options[1].emoji = Some("x".repeat(COMPONENT_EMOJI_MAX_CHARS + 1));
+        assert!(components_problem(&[ActionRow {
+            components: vec![Component::Select(colours)]
+        }])
+        .is_some());
+        let logs = EntitySelect {
+            custom_id: "logs".into(),
+            placeholder: None,
+            min_values: 0,
+            max_values: 1,
+            disabled: false,
+            channel_types: vec![ChannelType::Text],
+            default_values: vec!["42".into()],
+        };
+        let row = ActionRow {
+            components: vec![Component::ChannelSelect(logs.clone())],
+        };
+        assert_eq!(components_problem(std::slice::from_ref(&row)), None);
+        let wire = serde_json::to_value(&row).expect("json");
+        assert_eq!(wire["components"][0]["channel_types"][0], "text");
+        assert_eq!(wire["components"][0]["default_values"][0], "42");
+        let back: ActionRow = serde_json::from_value(wire).expect("round trip");
+        assert_eq!(back, row);
+        assert!(logs.accepts_channel(ChannelType::Text));
+        assert!(!logs.accepts_channel(ChannelType::Voice));
+        let open = EntitySelect {
+            channel_types: Vec::new(),
+            ..logs.clone()
+        };
+        assert!(open.accepts_channel(ChannelType::Voice));
+        let stored: EntitySelect = serde_json::from_value(serde_json::json!({
+            "custom_id": "ancien"
+        }))
+        .expect("older menus still parse");
+        assert!(stored.channel_types.is_empty() && stored.default_values.is_empty());
+        for refused in [
+            Component::RoleSelect(logs.clone()),
+            Component::ChannelSelect(EntitySelect {
+                default_values: vec!["1".into(), "2".into()],
+                ..logs.clone()
+            }),
+            Component::ChannelSelect(EntitySelect {
+                default_values: vec!["salon".into()],
+                ..logs.clone()
+            }),
+            Component::ChannelSelect(EntitySelect {
+                channel_types: vec![ChannelType::Text, ChannelType::Text],
+                ..logs.clone()
+            }),
+        ] {
+            assert!(components_problem(&[ActionRow {
+                components: vec![refused]
+            }])
+            .is_some());
+        }
     }
 
     #[test]

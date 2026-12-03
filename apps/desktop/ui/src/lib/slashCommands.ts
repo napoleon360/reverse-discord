@@ -102,6 +102,7 @@ const EARLY_KEEP_MS = 5_000;
 const EARLY_MAX = 16;
 const earlyModals = new Map<Id, { modal: ModalCreate; at: number }>();
 const earlyAnswers = new Map<Id, number>();
+const earlyUpdates = new Map<Id, number>();
 
 function rememberEarly<T>(table: Map<Id, T>, id: Id, value: T, at: (value: T) => number): void {
   const now = Date.now();
@@ -125,16 +126,21 @@ function waitLabel(waitMs: number): string {
   return seconds === 1 ? "1 seconde" : `${seconds} secondes`;
 }
 
-function track(entry: PendingInteraction, deadlineMs = INTERACTION_WAIT_MS - 500): void {
+function track(entry: PendingInteraction, deadlineMs = INTERACTION_WAIT_MS - 500, sentAt = Date.now()): void {
   const answeredAt = earlyAnswers.get(entry.id);
   earlyAnswers.delete(entry.id);
   if (answeredAt !== undefined && Date.now() - answeredAt <= EARLY_KEEP_MS) {
     return;
   }
+  const updatedAt = entry.messageId === null ? undefined : earlyUpdates.get(entry.messageId);
+  if (entry.messageId !== null && updatedAt !== undefined && updatedAt >= sentAt) {
+    earlyUpdates.delete(entry.messageId);
+    return;
+  }
   const early = earlyModals.get(entry.id);
   earlyModals.delete(entry.id);
   if (early !== undefined && Date.now() - early.at <= EARLY_KEEP_MS) {
-    void showModal(early.modal, entry.label);
+    void showModal(early.modal, entry.label, entry.messageId);
     return;
   }
   pendingInteractions.update((listed) => [...listed.filter((known) => known.id !== entry.id), entry]);
@@ -228,13 +234,14 @@ function closeModal(): void {
   }
 }
 
-async function showModal(modal: ModalCreate, label: string): Promise<void> {
+async function showModal(modal: ModalCreate, label: string, messageId: Id | null): Promise<void> {
   const { default: BotModalDialog } = await import("../components/BotModalDialog.svelte");
   closeModal();
   const submit = async (values: ModalValue[]): Promise<string | null> => {
+    const sentAt = Date.now();
     try {
       const accepted = await submitModal(modal.id, values);
-      track({ id: accepted.id, label, channelId: modal.channel_id, messageId: null, customId: null });
+      track({ id: accepted.id, label, channelId: modal.channel_id, messageId, customId: null }, undefined, sentAt);
       return null;
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) {
@@ -289,11 +296,15 @@ export async function press(
   values: string[],
   label: string,
 ): Promise<string | null> {
+  const sentAt = Date.now();
   try {
     const accepted = await pressComponent(channelId, messageId, customId, values);
-    track({ id: accepted.id, label, channelId, messageId, customId });
+    track({ id: accepted.id, label, channelId, messageId, customId }, undefined, sentAt);
     return null;
   } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      return "Ce message n'est plus disponible, relancez la commande.";
+    }
     return failure(error);
   }
 }
@@ -307,7 +318,7 @@ onDispatch((event, payload) => {
     const entry = get(pendingInteractions).find((known) => known.id === modal.interaction_id);
     if (entry !== undefined) {
       settle(entry.id);
-      void showModal(modal, entry.label);
+      void showModal(modal, entry.label, entry.messageId);
     } else {
       rememberEarly(earlyModals, modal.interaction_id, { modal, at: Date.now() }, (kept) => kept.at);
     }
@@ -341,6 +352,9 @@ onDispatch((event, payload) => {
   const messageId = typeof payload.id === "string" ? payload.id : null;
   if (interactionId !== null) {
     rememberEarly(earlyAnswers, interactionId, Date.now(), (at) => at);
+  }
+  if (event === "MESSAGE_UPDATE" && messageId !== null) {
+    rememberEarly(earlyUpdates, messageId, Date.now(), (at) => at);
   }
   for (const entry of get(pendingInteractions)) {
     const answered = entry.id === interactionId || (event === "MESSAGE_UPDATE" && entry.messageId === messageId);

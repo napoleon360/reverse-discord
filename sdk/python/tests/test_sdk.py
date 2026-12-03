@@ -296,6 +296,24 @@ class J45Test(unittest.IsolatedAsyncioTestCase):
             TextInput("a", "A", min_length=9, max_length=3)
         picker = EntitySelect.users("assignee", placeholder="Membre", max_values=3).to_dict()
         self.assertEqual(picker["type"], "user_select")
+        self.assertNotIn("default_values", picker)
+        logs = EntitySelect.channels("logs", min_values=0, channel_types=["text"], default_values=["42"]).to_dict()
+        self.assertEqual((logs["channel_types"], logs["default_values"], logs["min_values"]), (["text"], ["42"], 0))
+        with self.assertRaises(ValueError):
+            EntitySelect.roles("roles").set_channel_types("text")
+        with self.assertRaises(ValueError):
+            EntitySelect.channels("logs", channel_types=["text", "text"])
+        with self.assertRaises(ValueError):
+            EntitySelect.users("who", default_values=["1", "2"])
+        with self.assertRaises(ValueError):
+            EntitySelect.users("who", default_values=["bob"])
+        menu = SelectMenu("categorie").add_option("Journal", "logs", emoji="📋", default=True).add_option("Langue", "langue").to_dict()
+        self.assertEqual(menu["options"][0], {"label": "Journal", "value": "logs", "emoji": "📋", "default": True})
+        self.assertNotIn("emoji", menu["options"][1])
+        with self.assertRaises(ValueError):
+            SelectMenu("x").add_option("A", "a", emoji="e" * 33)
+        with self.assertRaises(ValueError):
+            SelectMenu("x").add_option("A", "a", default=True).add_option("B", "b", default=True).to_dict()
         with self.assertRaises(ValueError):
             ActionRow(picker, Button.primary("a", "A")).to_dict()
         embed = Embed(title="T").set_author("Modération", url="https://example.org").set_image("https://example.org/i.png").set_timestamp(1_795_000_000_000).set_footer("rcord").set_footer_icon("https://example.org/f.png").to_dict()

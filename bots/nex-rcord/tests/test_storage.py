@@ -69,6 +69,39 @@ class Migrations(unittest.TestCase):
         finally:
             upgraded.close()
 
+    def test_version_two_drops_the_old_column_and_keeps_every_row(self) -> None:
+        self.assertGreaterEqual(sqlite3.sqlite_version_info, (3, 35, 0))
+        first = self.database(MIGRATIONS[:1])
+        first.open()
+        first.execute("INSERT INTO guild_settings (guild_id, locale, warn_expiry_days, created_at, updated_at) VALUES (?, 'en', 30, 0, 0)", (GUILD,))
+        first.execute("INSERT INTO moderator_roles (guild_id, role_id) VALUES (?, '3001')", (GUILD,))
+        first.execute("INSERT INTO warn_thresholds (guild_id, warn_count, action) VALUES (?, 3, 'kick')", (GUILD,))
+        first.execute("INSERT INTO mod_cases (guild_id, number, kind, target_id, moderator_id, created_at, updated_at) VALUES (?, 1, 'warn', '1004', '1003', 0, 0)", (GUILD,))
+        first.close()
+        upgraded = self.database()
+        upgraded.open()
+        try:
+            self.assertEqual(upgraded.version, 2)
+            backup = upgraded.migration_backup
+            assert backup is not None
+            self.assertTrue(backup.name.startswith("pre-migration-v1-to-v2-"))
+            columns = [row["name"] for row in upgraded.all("PRAGMA table_info(guild_settings)")]
+            self.assertEqual(
+                columns,
+                ["guild_id", "locale", "log_channel_id", "warn_expiry_days", "sanction_dm", "sanction_dm_template", "translation_provider", "left_at", "created_at", "updated_at"],
+            )
+            settings = upgraded.one("SELECT locale, warn_expiry_days FROM guild_settings WHERE guild_id = ?", (GUILD,))
+            assert settings is not None
+            self.assertEqual((settings["locale"], settings["warn_expiry_days"]), ("en", 30))
+            for table in ("moderator_roles", "warn_thresholds", "mod_cases"):
+                counted = upgraded.one(f"SELECT COUNT(*) AS total FROM {table} WHERE guild_id = ?", (GUILD,))
+                assert counted is not None
+                self.assertEqual(counted["total"], 1, table)
+            self.assertEqual(upgraded.integrity(), "ok")
+            self.assertEqual(upgraded.all("PRAGMA foreign_key_check"), [])
+        finally:
+            upgraded.close()
+
     def test_a_failed_migration_leaves_the_schema_untouched(self) -> None:
         initial = self.database()
         initial.open()

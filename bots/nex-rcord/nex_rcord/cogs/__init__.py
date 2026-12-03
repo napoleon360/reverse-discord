@@ -3,15 +3,16 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from ..core.host import Host
-from . import config, general, menus, moderation
+from . import config, general, help, menus, moderation
 
-COG_ORDER: tuple[str, ...] = ("general", "config", "moderation", "menus")
+COG_ORDER: tuple[str, ...] = ("general", "config", "moderation", "menus", "help")
 
 _SETUPS: dict[str, Callable[[Host], None]] = {
     general.NAME: general.setup,
     config.NAME: config.setup,
     moderation.NAME: moderation.setup,
     menus.NAME: menus.setup,
+    help.NAME: help.setup,
 }
 
 

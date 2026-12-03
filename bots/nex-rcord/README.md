@@ -2,7 +2,7 @@
 
 Nex est le robot communautaire francophone des serveurs rcord : modération avec casier, journal du staff, menus contextuels et cartes PNG. Il est écrit en Python avec le SDK `rcord_bot` de ce dépôt et la bibliothèque standard, sans autre dépendance.
 
-Cette version (J51a-1) livre le socle, le moteur PNG et la modération. La sécurité (AutoMod, anti-raid, anti-nuke, captcha), l’accueil et les panneaux de rôles arrivent avec J51a-2 ; l’XP avec J51b ; les commandes personnalisées avec J51c.
+Cette version (J51a-1, présentation refaite en J51a-ui) livre le socle, le moteur PNG, la modération, le centre d’aide `/help` et le panneau de configuration. Nex ne répond qu’aux commandes slash. La sécurité (AutoMod, anti-raid, anti-nuke, captcha), l’accueil et les panneaux de rôles arrivent avec J51a-2 ; l’XP avec J51b ; les commandes personnalisées avec J51c.
 
 ## Prérequis
 
@@ -20,7 +20,9 @@ Cette version (J51a-1) livre le socle, le moteur PNG et la modération. La sécu
    - **Serveurs** ;
    - **Membres** : arrivées, départs et rôles, nécessaires à la hiérarchie ;
    - **Messages** ;
-   - **Contenu des messages** : sans lui, les commandes à préfixe (`%warn`…) restent muettes, et Nex l’écrit dans son journal au démarrage.
+   - **Contenu des messages** : Nex l’utilise pour joindre un extrait du message signalé avec **Signaler au staff**. Sans lui, le signalement arrive sans extrait, et Nex l’écrit dans son journal au démarrage.
+
+   Pourquoi garder **Contenu des messages** alors que toutes les commandes de Nex sont des commandes slash : rcord masque le texte des messages lus par un robot qui n’a pas cet intent, et le signalement au staff lit le message visé. L’AutoMod (J51a-2), l’XP (J51b) et les commandes personnalisées (J51c) passeront aussi par la chaîne `on_message`, qui reste en place sans étape de commande. **Messages** reste nécessaire pour recevoir ces messages, **Membres** pour la hiérarchie et les rôles.
 
 ## 2. Inviter Nex sur un serveur
 
@@ -103,51 +105,59 @@ Après une coupure réseau brutale, rcord garde l’ancienne session environ deu
 
 | Commande | Effet |
 |---|---|
-| `/config voir` | réglages du serveur, en message éphémère |
+| `/config voir` | panneau de configuration éphémère : l’état de chaque réglage, modifiable sur place |
 | `/config logs [salon]` | salon du journal du staff (sans salon : désactivé) |
-| `/config prefixe <valeur>` | préfixe des commandes, `%` par défaut, 5 caractères au plus |
 | `/config langue fr\|en` | langue du serveur (journal, messages publics) |
 | `/config traduction aucun\|deepl\|libretranslate` | fournisseur de traduction, désactivé par défaut |
 | `/config moderation paliers <valeur>` | sanctions automatiques, par exemple `3:timeout:1h, 5:kick, 7:ban` |
 | `/config moderation expiration <jours>` | expiration des avertissements (`0` = jamais) |
 | `/config moderation mp <oui\|non>` | message privé avant exclusion, bannissement, softban et exclusion temporaire |
-| `/config moderation modele <texte>` | modèle de ce message ; variables `{serveur}`, `{action}`, `{raison}`, `{duree}` ; `defaut` pour revenir au texte d’origine |
+| `/config moderation modele <texte>` | modèle de ce message ; variables `{serveur}`, `{action}`, `{raison}`, `{duree}`, `{moderateur}`, `{membre}` ; `defaut` pour revenir au texte d’origine. Sans modèle, le message donne le serveur, la sanction, la raison et la durée, sans nommer le modérateur |
 | `/config moderation role-ajouter\|role-retirer <rôle>` | rôles modérateurs : ils ouvrent les commandes de modération, jamais `/config` |
 | `/config diagnostic` | vérifie les intents et les permissions de Nex, module par module |
 | `/config effacer-donnees` | propriétaire du serveur seulement, confirmation en deux étapes |
+
+Le panneau `/config voir` s’ouvre sur un résumé et un menu de rubriques : **Journaux** (choix du salon textuel, ou désactivation), **Langue**, **Sanctions** (paliers, expiration et modèle par des fenêtres, message privé par un bouton), **Rôles modérateurs** (menu de rôles, 10 au plus), **Traduction**, **Diagnostic** et **Données** (effacement en deux étapes, propriétaire seulement). Chaque changement met à jour le panneau sans nouveau message ; les sous-commandes restent disponibles pour aller vite.
 
 Chaque membre choisit sa langue avec `/langue fr|en|reset`. Sans choix, il reçoit la langue du serveur ; sans réglage, le français.
 
 ## Modération
 
-Chaque commande existe en commande slash (`/mod …`) et avec le préfixe du serveur (`%warn …`).
-
-| Commande | Alias à préfixe | Permission |
-|---|---|---|
-| `/mod warn <membres> [raison]` | `%warn @a @b raison` | Exclure temporairement |
-| `/mod unwarn <cas> [raison]` | `%unwarn` | Exclure temporairement |
-| `/mod clearwarns <membre> [raison]` | `%clearwarns` | Exclure temporairement |
-| `/mod note <membre> <texte>` | `%note` | Exclure temporairement |
-| `/mod timeout <membre> [durée] [raison]` | `%timeout`, `%mute` | Exclure temporairement |
-| `/mod untimeout <membre> [raison]` | `%untimeout`, `%unmute` | Exclure temporairement |
-| `/mod kick <membre> [raison]` | `%kick` | Expulser des membres |
-| `/mod ban <membre> [durée] [raison]` | `%ban @x 7d raison` | Bannir des membres |
-| `/mod unban <membre> [raison]` | `%unban` | Bannir des membres |
-| `/mod softban <membre> [raison]` | `%softban` | Bannir des membres |
-| `/mod case <numéro>` | `%case`, `%cas` | Exclure temporairement |
-| `/mod history [membre] [page]` | `%history`, `%casier`, `%warns` | libre pour soi ; Exclure temporairement pour un tiers |
-| `/mod clear <nombre> [membre]` | `%clear` | Gérer les messages |
-| `/mod lock [salon] [raison]` / `unlock` | `%lock`, `%unlock` | Gérer les salons |
-| `/mod slowmode <durée> [salon] [raison]` | `%slowmode` | Gérer les salons |
+| Commande | Permission |
+|---|---|
+| `/mod warn membre1:@a [membre2:@b … membre5:@e] [raison]` | Exclure temporairement |
+| `/mod unwarn <cas> [raison]` | Exclure temporairement |
+| `/mod clearwarns <membre> [raison]` | Exclure temporairement |
+| `/mod note <membre> <texte>` | Exclure temporairement |
+| `/mod timeout <membre> [durée] [raison]` | Exclure temporairement |
+| `/mod untimeout <membre> [raison]` | Exclure temporairement |
+| `/mod kick <membre> [raison]` | Expulser des membres |
+| `/mod ban <membre> [durée] [raison]` | Bannir des membres |
+| `/mod unban <membre> [raison]` | Bannir des membres |
+| `/mod softban <membre> [raison]` | Bannir des membres |
+| `/mod case <numéro>` | Exclure temporairement |
+| `/mod history [membre] [page]` | libre pour soi ; Exclure temporairement pour un tiers |
+| `/mod clear <nombre> [membre]` | Gérer les messages |
+| `/mod lock [salon] [raison]` / `unlock` | Gérer les salons |
+| `/mod slowmode <durée> [salon] [raison]` | Gérer les salons |
 
 Repères :
 
-- **Durées** : `10s`, `5m`, `1h30`, `2j` (ou `2d`), `1sem`. L’exclusion temporaire va de 10 secondes à 28 jours, 1 heure par défaut. Le bannissement temporaire va d’une minute à un an. Avec le préfixe, la durée se place juste après les membres et avant la raison.
-- **Cas** : chaque sanction ouvre un cas numéroté par serveur ; un numéro n’est jamais réutilisé. `/mod case` affiche le cas avec les boutons **Modifier la raison** et **Supprimer** (avec confirmation). `clearwarns` désactive les avertissements sans effacer l’historique. Une note n’est jamais envoyée au membre.
+- **Durées** : `10m`, `2h`, `7d`, mais aussi `10s`, `1h30`, `2j` ou `1sem`. L’exclusion temporaire va de 10 secondes à 28 jours, 1 heure par défaut. Le bannissement temporaire va d’une minute à un an.
+- **Plusieurs membres** : `/mod warn` avertit jusqu’à cinq membres d’un coup avec la même raison ; la réponse liste ceux qui n’ont pas pu l’être, avec la cause.
+- **Cas** : chaque sanction ouvre un cas numéroté par serveur ; un numéro n’est jamais réutilisé. La réponse à une sanction est la carte du cas, avec **Voir le cas**. `/mod case` affiche la fiche avec **Modifier la raison**, **Voir le casier** et **Supprimer** ; la suppression demande une confirmation dans le même message, et **Annuler** ramène à la fiche. Le casier (`/mod history`) montre 5 cas par page, avec **Précédent**, le numéro de page, **Suivant** et un menu pour ouvrir un cas. `clearwarns` désactive les avertissements sans effacer l’historique. Une note n’est jamais envoyée au membre.
 - **Bannissement temporaire** : la levée survit à un redémarrage de Nex et ouvre un cas `unban`.
 - **Raisons** : elles figurent dans le journal d’audit de rcord.
 - **Paliers** : le modérateur doit détenir la permission de la sanction déclenchée. Le cas automatique a Nex pour auteur.
 - **Verrouillage** : rcord exige « Envoyer des messages » pour lancer une commande slash dans un salon. Dans un salon verrouillé, un modérateur sans cette permission lance donc `/mod unlock salon:#salon` depuis un autre salon, par exemple celui du staff.
+
+### Centre d’aide
+
+`/help` ouvre, en message éphémère, la liste des catégories (Général, Modération, Configuration, Menus contextuels) avec leur nombre de commandes et la commande principale. Un menu ouvre une catégorie (10 commandes par page), puis la fiche d’une commande : syntaxe slash, exemple, options, permission requise, délai entre deux utilisations et votre accès. Les commandes que vos permissions ne permettent pas d’utiliser portent 🔒. **Rechercher** ouvre une fenêtre ; la recherche ignore les accents et la casse. La liste est construite à partir des commandes enregistrées : une commande ajoutée y apparaît d’elle-même.
+
+### Panneaux
+
+Les panneaux de Nex (aide, configuration, fiche de cas, casier) sont éphémères : seule la personne qui a lancé la commande les voit et peut s’en servir. Chaque bouton ou menu met à jour le même message. Un panneau reste actif 15 minutes ; au-delà, un clic répond « Ce panneau a expiré » et invite à relancer la commande.
 
 ### Menus contextuels
 

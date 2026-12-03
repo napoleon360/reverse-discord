@@ -143,7 +143,6 @@ class Nex:
         pipeline = MessagePipeline(log.getChild("pipeline"))
         host = Host(services, registry, pipeline, bot, lambda: bot.intents)
         load_cogs(host)
-        pipeline.add_prefix("commands", lambda message: registry.handle_message(message, message.get("guild_id", "")))
         scheduler = Scheduler(store, sanctions, self.settings.database, self.settings.backups, backup_hours=self.settings.backup_hours, logger=log.getChild("scheduler"))
         scheduler_task: asyncio.Task[None] | None = None
 
@@ -157,7 +156,7 @@ class Nex:
                 log.info("%d server(s) no longer list Nex, their data is kept %d days", len(departed), 30)
             granted = bot.intents
             if not granted & Intents.MESSAGE_CONTENT:
-                log.warning("the MESSAGE_CONTENT intent is not granted: prefix commands stay silent until it is enabled in the Developer Portal")
+                log.warning("the MESSAGE_CONTENT intent is not granted: reports to the staff carry no excerpt of the reported message")
             if not granted & Intents.GUILD_MEMBERS:
                 log.warning("the GUILD_MEMBERS intent is not granted: member lookups go through the API")
             if scheduler_task is None:

@@ -3,6 +3,7 @@ from __future__ import annotations
 from ..core.commands import Args, Command, Context, Param
 from ..core.host import Host
 from ..core.i18n import resolve_locale
+from ..ui import success
 
 NAME = "general"
 
@@ -16,7 +17,7 @@ async def language(ctx: Context, args: Args) -> None:
         store.set_user_locale(ctx.author_id, choice)
     ctx.locale = resolve_locale(store.user_locale(ctx.author_id), store.settings(ctx.guild_id).locale)
     key = "language.reset" if choice == "reset" else "language.set"
-    await ctx.answer(ctx.t(key, language=ctx.t(f"language.names.{ctx.locale}")), ephemeral=True)
+    await ctx.show(success(ctx.t("language.saved"), ctx.t(key, language=ctx.t(f"language.names.{ctx.locale}"))))
 
 
 def setup(host: Host) -> None:

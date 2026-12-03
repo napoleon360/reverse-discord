@@ -42,8 +42,8 @@ def imported_modules(path: Path, known: frozenset[str] = frozenset()) -> set[str
             if node.level:
                 base = package.split(".")
                 base = base[: len(base) - node.level + 1]
-                prefix = ".".join(base)
-                target = f"{prefix}.{node.module}" if node.module else prefix
+                parent = ".".join(base)
+                target = f"{parent}.{node.module}" if node.module else parent
             else:
                 target = node.module or ""
             submodules = {f"{target}.{alias.name}" for alias in node.names}
@@ -84,6 +84,12 @@ class CodeInvariants(unittest.TestCase):
     def test_i18n_depends_on_no_other_module_of_nex(self) -> None:
         imports = imported_modules(PACKAGE / "core" / "i18n.py")
         self.assertEqual(sorted(name for name in imports if name.startswith("nex_rcord")), [])
+
+    def test_the_presentation_kit_stays_independent(self) -> None:
+        for path in sources(PACKAGE / "ui"):
+            imports = imported_modules(path)
+            leaking = sorted(name for name in imports if name.startswith("nex_rcord") and not name.startswith("nex_rcord.ui"))
+            self.assertEqual(leaking, [], path.name)
 
     def test_core_never_imports_cogs_or_the_runtime(self) -> None:
         for path in sources(PACKAGE / "core"):

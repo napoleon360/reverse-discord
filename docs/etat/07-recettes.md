@@ -497,7 +497,7 @@ Automatisations, SDK et documentation de J32 :
   - `COG_ORDER` liste tous les cogs ;
   - tout texte sortant passe par `core/outbox.py`, qui neutralise les mentions.
 
-  Un nouvel envoi passe donc par `Outbox` ou `Context.answer`/`update`/`modal`, jamais directement par le SDK.
+  Un nouvel envoi passe donc par `Outbox` ou `Context.show`/`replace`/`answer`/`update`/`modal`, jamais directement par le SDK.
 - Catalogues : chaque clé existe en FR et en EN avec les mêmes `{variables}`. Les libellés `permissions.*` reprennent ceux de `apps/desktop/ui/src/lib/permissions.ts`. Le vouvoiement est vérifié par test. Fichiers en LF (`.gitattributes`).
 - Interactions :
   - une route (`registry.route`) ou un menu (`user_menu`, `message_menu`) déclare `answer="reply"`, `"update"` ou `"modal"` ;
@@ -511,9 +511,38 @@ Automatisations, SDK et documentation de J32 :
   - `READY.application.sessions` est le rang de la session au moment où elle est admise (`SessionSlot::rank`), et le `READY` neuf d’une reprise prend `open_sessions` ;
   - Nex ne regarde que son premier `READY` ;
   - toute modification de `BotRegistry::admit` doit garder ce rang exact (test `bots.rs` et `e2e_bots_webhooks_interactions`).
-- Test réel `tests/test_live.py` : il lance `target/debug/rcord-server` (ou `RCORD_SERVER_BIN`) et Nex par `python -m nex_rcord` ; `NEX_LIVE_LOG_LEVEL=DEBUG` rend le journal de Nex bavard. Il attend la réponse finale d’une interaction par `Watcher.answer` (création ou édition : une réponse différée arrive vide, puis éditée). Le serveur réencode les PNG : comparer les pixels décodés, jamais les octets. Les membres exclus temporairement ne parlent plus : lever l’exclusion avant de tester un verrou. Un même modérateur enchaîne deux `%note` sous le délai : faire envoyer la seconde par le propriétaire.
+- Test réel `tests/test_live.py` : il lance `target/debug/rcord-server` (ou `RCORD_SERVER_BIN`) et Nex par `python -m nex_rcord` ; `NEX_LIVE_LOG_LEVEL=DEBUG` rend le journal de Nex bavard. Il attend la réponse finale d’une interaction par `Watcher.answer` (création ou édition : une réponse différée arrive vide, puis éditée). Le serveur réencode les PNG : comparer les pixels décodés, jamais les octets. Les membres exclus temporairement ne parlent plus : lever l’exclusion avant de tester un verrou. Un même modérateur enchaîne deux `/mod note` sous le délai : faire lancer la seconde par le propriétaire.
 - Le test réel est sauté en CI (le job `sdk` ne compile pas le serveur) : le lancer à la main avant de pousser une modification de Nex.
 - `CleanStop.test_sigterm_and_sigint_stop_the_process_cleanly` est sauté sous Windows, où un vrai signal tue l’enfant : seule la CI Linux le lance. Vérifier aussi les chemins `fcntl` et POSIX par `npx --yes pyright@1.1.408 --pythonplatform Linux` dans `bots/nex-rcord`.
 - Après `defer_update`, l’état du SDK est `updated` : `respond(..., ephemeral=True)` part en suivi éphémère et ne modifie jamais le message cliqué (`GuardedErrors`). Si ce comportement du SDK change, la fiche d’un cas pourrait être remplacée par un message d’erreur.
 - L’unité systemd ne doit pas bloquer la relance après le code 3. Après une coupure de courant, rcord garde la session d’avant jusqu’à 90 s : `RestartSec=30` et `StartLimitBurst=5` couvrent ce délai, et une vraie seconde copie finit quand même par arrêter les relances.
 - Scripts d’édition : écrire le script Python par l’outil Write. Un heredoc de Git Bash a transformé des `\\n` en vrais retours à la ligne dans des chaînes Python (J51a-1).
+
+### Faire une réponse de Nex avec le kit (J51a-ui)
+
+Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_rcord/ui/` (`from ..ui import …`). Le kit n’importe rien du reste de Nex (`test_the_presentation_kit_stays_independent`).
+
+1. **Choisir le gabarit** selon la question à laquelle la réponse répond :
+   - action réussie : `success(titre, texte, fields=…)` ;
+   - action impossible : lever une `NexError` (par exemple `InvalidArgument("errors.out_of_range", …)`). Le gestionnaire d’erreurs la rend avec `failure` (cause et remède `hints.<clé>`) ou `refusal` (permission manquante nommée) ; n’appeler `failure` ou `refusal` à la main que hors d’une commande ;
+   - fiche d’un objet (cas, commande, rubrique) : `card(titre, color=…, description=…, fields=[Field(nom, valeur, inline)], footer=…, timestamp_ms=…)` dans un `Panel([embed])` ;
+   - liste : `page = paginate(total, numéro, taille)`, puis `pager(t, page, target=lambda n: ctx.pid("groupe", "page", n), indicator=ctx.pid("groupe", "pages"), back=…)` pour la rangée « Précédent · Page x sur y · Suivant · Retour » ;
+   - action destructrice : `confirm(t, titre, conséquence, confirm_id=…, cancel_id=…, confirm_label=…)`, affiché à la place du panneau par `ctx.replace` ;
+   - saisie : `modal(ctx.pid(...), titre, text_field("cle", libellé, placeholder=ctx.t("…"), min_length=…, max_length=…, value=…))`. Le `placeholder` commence par « Ex. » ; la limite figure dans le libellé ou se lit au compteur.
+2. **Couleurs** : `category_color("general" | "moderation" | "config" | "menus")` pour un panneau de catégorie ; `tone_color("success" | "warning" | "error" | "info" | "neutral")` pour un état ; `kind_color(action)` pour un cas. Toute nouvelle couleur entre dans `palette.py` et doit passer `Palette` de `tests/test_kit.py` (contraste d’au moins 3 contre les six `--rcord-surface-raised` de `theme.css`).
+3. **Emoji** : seulement pour une catégorie (`CATEGORY_EMOJIS`), une rubrique, le verrou `LOCKED` ou une option de menu. Jamais à chaque ligne d’un texte.
+4. **Identifiants** : chaque bouton, menu ou fenêtre prend `ctx.pid("groupe", "action", *args)`. L’identifiant scellé porte l’auteur et l’heure (`nex:groupe:action:auteur.base36:args`, 100 caractères au plus) ; `_route` refuse seul un panneau expiré (15 min, `PANEL_TTL`), celui d’un autre membre ou un identifiant d’avant le scellement. Ne jamais lire `interaction.user` pour vérifier le propriétaire.
+5. **Routes** : `registry.route("groupe:action", handler, answer="update" | "reply" | "modal")`. Un gestionnaire reçoit `(ctx, parts)` (les `args` de l’identifiant). Un clic qui change le panneau finit par `await ctx.replace(panel)` ; une réponse personnelle par `await ctx.show(panel)` (éphémère par défaut) ; un gestionnaire qui ouvre une fenêtre se déclare `answer="modal"`.
+6. **Textes** : clés dans `fr.json` et `en.json` (même `{variables}`, triées, LF). Une syntaxe s’affiche par `syntax(command, t)` de `core/commands.py`, jamais à la main : seule la forme slash existe (`NoPrefixSyntax` le vérifie).
+7. **Panneau public** : `ctx.show(panel, ephemeral=False)` et un `close_button(t, ctx.pid("panel", "close"))` ; la route `panel:close` (`CLOSE_ROUTE`) supprime le message.
+8. **Tests** : `tests/slash.py` (`Panels`) simule une commande (`slash`), un clic (`click`) et une fenêtre (`submit`) et relit la réponse (`Reply.embeds`, `custom_ids`, `button(libellé)`, `control("groupe:action")`). Ajouter le cas au `test_panels.py`, puis lancer le test réel (`tests/test_live.py`) qui pilote le vrai serveur.
+9. **Rendu** : vérifier dans Chrome, dans les six thèmes et en 390×844 (scénario de J51a-ui : `docs/etat/j51a-ui.md`).
+
+### Garde-fous de J51a-ui (présentation de Nex, affichage des composants)
+
+- Nex n’a plus de commandes à préfixe ; la colonne `prefix` a quitté la base par la migration v2 (copie avant migration). Plus aucune trace du préfixe dans `bots/nex-rcord/` hors de `core/migrations.py` et du test `NoPrefixSyntax`.
+- `/mod warn` prend `membre1` à `membre5` (`MEMBER_SLOTS`) : un échec sur un membre n’arrête pas les autres ; une seule cible relance son erreur telle quelle.
+- `member_id` attend un identifiant de 17 à 20 chiffres : pour un identifiant tiré d’un `custom_id`, tester `isdigit()`.
+- Client : une mise à jour en place garde dans `MESSAGE_UPDATE` l’interaction d’origine (la commande slash), jamais celle du clic. `slashCommands.ts` retient donc les mises à jour par message (`earlyUpdates`) et rattache une fenêtre au message dont elle vient : sans cela, « … réfléchit » restait affiché et un faux « n’a pas répondu » suivait chaque clic.
+- Un clic qui reçoit 404 (message éphémère expiré ou d’une autre personne) affiche « Ce message n’est plus disponible, relancez la commande. ».
+- Scénario Chrome : marquer `onboarding_completed` par `PATCH /users/@me/settings` pour chaque compte, sinon la visite d’Echo couvre le menu slash en 390×844. Re-choisir la valeur déjà sélectionnée d’un menu n’émet rien : désactiver d’abord (bouton « Désactiver les journaux ») avant de re-choisir le même salon. L’API se joint sous `/api/v1` quand le serveur sert l’interface (`RCORD_UI_DIR`).

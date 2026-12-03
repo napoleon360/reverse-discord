@@ -114,6 +114,7 @@ export interface SelectOption {
   label: string;
   value: string;
   description?: string;
+  emoji?: string;
   default?: boolean;
 }
 
@@ -136,6 +137,8 @@ export interface EntitySelectComponent {
   min_values?: number;
   max_values?: number;
   disabled?: boolean;
+  channel_types?: ChannelKind[];
+  default_values?: Snowflake[];
 }
 
 export type Component = ButtonComponent | SelectMenuComponent | EntitySelectComponent;

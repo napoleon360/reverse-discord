@@ -276,7 +276,10 @@
     onkeydown={onKey}
     onblur={onBlur}
   >
-    <span class="current" class:placeholder={selected === null}>{selected?.label ?? placeholder}</span>
+    <span class="current" class:placeholder={selected === null}
+      >{#if selected?.emoji}<span class="option-emoji" aria-hidden="true">{selected.emoji}</span>{/if}{selected?.label ??
+        placeholder}</span
+    >
     <span class="chevron" aria-hidden="true"><Icon name="chevron-down" size={16} /></span>
   </button>
   <ul
@@ -317,6 +320,9 @@
           }
         }}
       >
+        {#if option.emoji}
+          <span class="option-emoji" aria-hidden="true">{option.emoji}</span>
+        {/if}
         <span class="option-text">
           <span class="option-label">{option.label}</span>
           {#if option.hint}
@@ -452,9 +458,18 @@
   }
   .option-text {
     display: flex;
+    flex: 1;
     flex-direction: column;
     gap: 1px;
     min-width: 0;
+  }
+  .option-emoji {
+    flex: none;
+    font-size: 1.125em;
+    line-height: 1;
+  }
+  .current .option-emoji {
+    margin-right: var(--rcord-space-2);
   }
   .option-label {
     overflow: hidden;

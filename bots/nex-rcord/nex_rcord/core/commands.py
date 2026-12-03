@@ -29,22 +29,24 @@ from rcord_bot.builders import EmbedInput, RowInput
 from rcord_bot.files import FileInput
 from rcord_bot.models import CommandChoice, CommandSpec, Message
 
+from ..ui import Panel, PanelId, failure, is_nex_id, panel_id, read_panel_id, refusal
 from .access import Access
 from .errors import CooldownActive, InvalidArgument, MissingPermissions, NexError, UsageError
 from .i18n import Catalog, resolve_locale
 from .mentions import AllowedMentions
 from .outbox import Outbox
-from .parsers import Token, channel_id, member_id, parse_bool, parse_dur, rest_of, role_id, split_duration, split_leading_members, tokenize
+from .parsers import parse_dur
 from .permissions import names_of
 from .sanctions import Sanctions
 from .store import Store
 from .translate import TranslationHub
 
 ParamKind = Literal["member", "members", "duration", "text", "word", "integer", "channel", "role", "boolean"]
-Source = Literal["slash", "prefix", "user_menu", "message_menu", "component", "modal"]
+Source = Literal["slash", "user_menu", "message_menu", "component", "modal"]
 COOLDOWN_MIN = 3.0
 COOLDOWN_MAX = 30.0
-MEMBERS_MAX = 10
+MEMBER_SLOTS = 5
+CLOSE_ROUTE = "panel:close"
 CHOICES_MAX = 25
 ROOT_PERMISSIONS: dict[str, int] = {"config": Permissions.MANAGE_GUILD}
 GUARD_MARGIN = 1.5
@@ -106,6 +108,12 @@ class Param:
     min_value: int | None = None
     max_value: int | None = None
     max_length: int | None = None
+
+    def slots(self) -> tuple[str, ...]:
+        if self.kind != "members":
+            return (self.name,)
+        stem = self.name.removesuffix("s")
+        return tuple(f"{stem}{index}" for index in range(1, MEMBER_SLOTS + 1))
 
 
 class Args:
@@ -176,7 +184,6 @@ class Context:
         author_id: str,
         source: Source,
         interaction: Interaction | None = None,
-        message: Message | None = None,
         command: Command | None = None,
     ) -> None:
         self.services = services
@@ -185,17 +192,22 @@ class Context:
         self.author_id = author_id
         self.source: Source = source
         self.interaction = interaction
-        self.message = message
         self.command = command
         self.locale = services.locale_for(guild_id, author_id)
         self.guard: DeadlineGuard | None = None
-
-    @property
-    def prefix(self) -> str:
-        return self.services.store.settings(self.guild_id).prefix
+        self.panel: PanelId | None = None
 
     def t(self, key: str, **values: object) -> str:
         return self.services.catalog.text(self.locale, key, **values)
+
+    def pid(self, group: str, action: str, *args: object) -> str:
+        return panel_id(group, action, *args, owner=self.author_id, now=self.services.clock())
+
+    async def show(self, panel: Panel, *, ephemeral: bool = True) -> Message:
+        return await self.answer(panel.content, embeds=panel.embeds, components=panel.rows, ephemeral=ephemeral)
+
+    async def replace(self, panel: Panel) -> Message:
+        return await self.update(panel.content, embeds=panel.embeds, components=panel.rows)
 
     async def answer(
         self,
@@ -207,12 +219,10 @@ class Context:
         ephemeral: bool = False,
         allowed: AllowedMentions | None = None,
     ) -> Message:
-        outbox = self.services.outbox
-        if self.interaction is not None:
-            await self.settle()
-            return await outbox.respond(self.interaction, content, embeds=embeds, components=components, files=files, ephemeral=ephemeral and not files, allowed=allowed)
-        reply_to = None if self.message is None else self.message["id"]
-        return await outbox.send(self.channel_id, content, embeds=embeds, components=components, files=files, reply_to=reply_to, allowed=allowed)
+        if self.interaction is None:
+            raise RuntimeError("an answer needs an interaction")
+        await self.settle()
+        return await self.services.outbox.respond(self.interaction, content, embeds=embeds, components=components, files=files, ephemeral=ephemeral and not files, allowed=allowed)
 
     async def update(self, content: str = "", *, embeds: Iterable[EmbedInput] | None = None, components: Iterable[RowInput] | None = None) -> Message:
         if self.interaction is None:
@@ -257,11 +267,18 @@ RouteHandler = Callable[[Context, list[str]], Awaitable[None]]
 
 
 @dataclass(frozen=True)
+class MenuInfo:
+    kind: int
+    name: str
+    permissions: tuple[int, ...] = ()
+    moderator_roles: bool = False
+
+
+@dataclass(frozen=True)
 class Command:
     path: tuple[str, ...]
     handler: Handler
     params: tuple[Param, ...] = ()
-    aliases: tuple[str, ...] = ()
     permissions: tuple[int, ...] = ()
     moderator_roles: bool = False
     owner_only: bool = False
@@ -274,14 +291,17 @@ class Command:
         return ".".join(self.path)
 
 
-def usage_of(command: Command, prefix: str) -> str:
-    head = command.aliases[0] if command.aliases else " ".join(command.path)
-    parts = [f"{prefix}{head}"]
-    for param in command.params:
-        label = f"{param.name}…" if param.kind == "members" else param.name
-        if param.choices:
-            label = "|".join(param.choices)
-        parts.append(f"<{label}>" if param.required else f"[{label}]")
+def _placeholder(t: Callable[..., str], param: Param) -> str:
+    if param.choices:
+        return "|".join(param.choices)
+    return t(f"syntax.{param.kind}")
+
+
+def syntax(command: Command, t: Callable[..., str]) -> str:
+    parts = ["/" + " ".join(command.path)]
+    for param in _ordered(command.params):
+        token = f"{param.slots()[0]}:{_placeholder(t, param)}"
+        parts.append(token if param.required else f"[{token}]")
     return " ".join(parts)
 
 
@@ -295,59 +315,15 @@ def _check_bounds(param: Param, value: object) -> None:
         raise InvalidArgument("errors.bad_choice", value=value, choices=", ".join(param.choices))
 
 
-def parse_prefix(command: Command, body: str, tokens: list[Token], start: int, prefix: str) -> Args:
-    values: dict[str, object] = {}
-    index = start
-    usage = usage_of(command, prefix)
-    for param in command.params:
-        current = tokens[index].text if index < len(tokens) else None
-        if param.kind == "members":
-            found, index = split_leading_members(tokens, index)
-            if len(found) > MEMBERS_MAX:
-                raise InvalidArgument("errors.too_many_members", maximum=MEMBERS_MAX)
-            if found:
-                values[param.name] = found
-        elif param.kind == "duration":
-            seconds, index = split_duration(tokens, index)
-            if seconds is not None:
-                values[param.name] = seconds
-        elif param.kind == "text":
-            remaining = rest_of(body, tokens, index)
-            if remaining:
-                values[param.name] = remaining
-            index = len(tokens)
-        elif current is not None:
-            parsed: object = None
-            if param.kind == "member":
-                parsed = member_id(current)
-            elif param.kind == "channel":
-                parsed = channel_id(current)
-            elif param.kind == "role":
-                parsed = role_id(current)
-            elif param.kind == "boolean":
-                parsed = parse_bool(current)
-            elif param.kind == "integer":
-                parsed = int(current) if current.lstrip("-").isdigit() and len(current) <= 12 else None
-            elif param.kind == "word":
-                parsed = current.lower() if param.choices else current
-            if parsed is not None:
-                values[param.name] = parsed
-                index += 1
-        if param.required and param.name not in values:
-            raise UsageError(usage)
-        if param.name in values:
-            _check_bounds(param, values[param.name])
-    return Args(values)
-
-
-def parse_slash(command: Command, interaction: Interaction) -> Args:
+def parse_slash(command: Command, interaction: Interaction, t: Callable[..., str]) -> Args:
     values: dict[str, object] = {}
     for param in command.params:
         value: object = None
-        if param.kind in ("member", "members"):
+        if param.kind == "members":
+            picked = [found for found in (interaction.get_user_id(slot) for slot in param.slots()) if found is not None]
+            value = list(dict.fromkeys(picked)) or None
+        elif param.kind == "member":
             value = interaction.get_user_id(param.name)
-            if value is not None and param.kind == "members":
-                value = [value]
         elif param.kind == "duration":
             raw = interaction.get_string(param.name)
             if raw is not None:
@@ -368,7 +344,7 @@ def parse_slash(command: Command, interaction: Interaction) -> Args:
             values[param.name] = value
             _check_bounds(param, value)
         elif param.required:
-            raise UsageError(usage_of(command, "/"))
+            raise UsageError(syntax(command, t))
     return Args(values)
 
 
@@ -377,9 +353,18 @@ def _describe(catalog: Catalog, key: str) -> str:
     return text if len(text) <= 100 else text[:99] + chr(0x2026)
 
 
+def option_description_key(catalog: Catalog, command: Command, param: Param) -> str:
+    specific = f"options.{command.key}.{param.name}"
+    return specific if catalog.has(specific) else f"options.{param.name}"
+
+
 def _add_param(holder: SlashCommandBuilder | SubcommandBuilder, catalog: Catalog, command: Command, param: Param) -> None:
-    description = _describe(catalog, f"options.{command.key}.{param.name}" if catalog.has(f"options.{command.key}.{param.name}") else f"options.{param.name}")
-    if param.kind in ("member", "members"):
+    description = _describe(catalog, option_description_key(catalog, command, param))
+    if param.kind == "members":
+        for index, slot in enumerate(param.slots()):
+            text = description if index == 0 else _describe(catalog, "options.other_member")
+            holder.add_user_option(slot, text, required=param.required and index == 0)
+    elif param.kind == "member":
         holder.add_user_option(param.name, description, required=param.required)
     elif param.kind == "integer":
         holder.add_integer_option(param.name, description, required=param.required, autocomplete=param.autocomplete, min_value=param.min_value, max_value=param.max_value)
@@ -400,7 +385,7 @@ def _add_param(holder: SlashCommandBuilder | SubcommandBuilder, catalog: Catalog
         )
 
 
-def _ordered(params: tuple[Param, ...]) -> list[Param]:
+def _ordered(params: tuple[Param, ...] | list[Param]) -> list[Param]:
     return [param for param in params if param.required] + [param for param in params if not param.required]
 
 
@@ -409,9 +394,9 @@ class CommandRegistry:
         self.services = services
         self._log = services.log.getChild("commands")
         self._commands: dict[tuple[str, ...], Command] = {}
-        self._aliases: dict[str, Command] = {}
         self._menus: dict[tuple[int, str], tuple[MenuHandler, AnswerMode]] = {}
         self._menu_order: list[tuple[int, str]] = []
+        self._menu_info: dict[tuple[int, str], MenuInfo] = {}
         self._routes: dict[str, tuple[RouteHandler, AnswerMode]] = {}
         self._cooldowns: dict[tuple[str, str, str], float] = {}
         self.ready = False
@@ -426,6 +411,10 @@ class CommandRegistry:
         return list(self._menu_order)
 
     @property
+    def menus(self) -> list[MenuInfo]:
+        return [self._menu_info[key] for key in self._menu_order]
+
+    @property
     def route_names(self) -> list[str]:
         return list(self._routes)
 
@@ -435,24 +424,24 @@ class CommandRegistry:
         if command.path in self._commands:
             raise ValueError(f"{command.key} is registered twice")
         self._commands[command.path] = command
-        for alias in command.aliases:
-            if alias in self._aliases:
-                raise ValueError(f"prefix alias {alias} is taken by {self._aliases[alias].key}")
-            self._aliases[alias] = command
         return command
 
-    def user_menu(self, name: str, handler: MenuHandler, *, answer: AnswerMode = "reply") -> None:
-        self._menu(2, name, handler, answer)
+    def command(self, path: tuple[str, ...]) -> Command | None:
+        return self._commands.get(path)
 
-    def message_menu(self, name: str, handler: MenuHandler, *, answer: AnswerMode = "reply") -> None:
-        self._menu(3, name, handler, answer)
+    def user_menu(self, name: str, handler: MenuHandler, *, answer: AnswerMode = "reply", permissions: tuple[int, ...] = (), moderator_roles: bool = False) -> None:
+        self._menu(MenuInfo(2, name, permissions, moderator_roles), handler, answer)
 
-    def _menu(self, kind: int, name: str, handler: MenuHandler, answer: AnswerMode) -> None:
-        key = (kind, name)
+    def message_menu(self, name: str, handler: MenuHandler, *, answer: AnswerMode = "reply", permissions: tuple[int, ...] = (), moderator_roles: bool = False) -> None:
+        self._menu(MenuInfo(3, name, permissions, moderator_roles), handler, answer)
+
+    def _menu(self, info: MenuInfo, handler: MenuHandler, answer: AnswerMode) -> None:
+        key = (info.kind, info.name)
         if key in self._menus:
-            raise ValueError(f"context menu {name} is registered twice")
+            raise ValueError(f"context menu {info.name} is registered twice")
         self._menus[key] = (handler, answer)
         self._menu_order.append(key)
+        self._menu_info[key] = info
 
     def route(self, key: str, handler: RouteHandler, *, answer: AnswerMode = "update") -> None:
         if key in self._routes:
@@ -505,17 +494,6 @@ class CommandRegistry:
         canonical = json.dumps(self.specs(), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
-    def resolve(self, tokens: list[Token]) -> tuple[Command | None, int]:
-        if not tokens:
-            return None, 0
-        for length in (3, 2, 1):
-            if len(tokens) >= length:
-                path = tuple(token.text.lower() for token in tokens[:length])
-                found = self._commands.get(path)
-                if found is not None:
-                    return found, length
-        return self._aliases.get(tokens[0].text.lower()), 1
-
     async def authorize(self, ctx: Context, command: Command) -> None:
         access = self.services.access
         if command.owner_only and not await access.is_owner(ctx.guild_id, ctx.author_id):
@@ -543,22 +521,6 @@ class CommandRegistry:
             await command.handler(ctx, args)
         except Exception as error:
             await self.report(ctx, error)
-
-    async def handle_message(self, message: Message, guild_id: str) -> bool:
-        if not self.ready or self.closed:
-            return False
-        content = message.get("content", "")
-        prefix = self.services.store.settings(guild_id).prefix
-        if not content.startswith(prefix):
-            return False
-        body = content[len(prefix) :]
-        tokens = tokenize(body)
-        command, consumed = self.resolve(tokens)
-        if command is None:
-            return False
-        ctx = Context(self.services, guild_id=guild_id, channel_id=message["channel_id"], author_id=message["author_id"], source="prefix", message=message, command=command)
-        await self.run(ctx, command, lambda: parse_prefix(command, body, tokens, consumed, prefix))
-        return True
 
     async def handle_interaction(self, interaction: Interaction) -> None:
         if not self.ready or self.closed or not interaction.guild_id:
@@ -597,7 +559,7 @@ class CommandRegistry:
         if command is None:
             return
         ctx = self._guard(self._context(interaction, "slash", command), "reply")
-        await self.run(ctx, command, lambda: parse_slash(command, interaction))
+        await self.run(ctx, command, lambda: parse_slash(command, interaction, ctx.t))
 
     async def _autocomplete(self, interaction: Interaction) -> None:
         command = self._slash_command(interaction)
@@ -629,18 +591,37 @@ class CommandRegistry:
             await self.report(ctx, error)
 
     async def _route(self, interaction: Interaction) -> None:
-        parts = (interaction.custom_id or "").split(":")
-        if len(parts) < 3 or parts[0] != "nex":
+        custom_id = interaction.custom_id or ""
+        if not is_nex_id(custom_id):
             return
-        found = self._routes.get(f"{parts[1]}:{parts[2]}")
+        panel = read_panel_id(custom_id)
+        source: Source = "modal" if interaction.is_modal_submit else "component"
+        if panel is None:
+            await self.report(self._context(interaction, source), InvalidArgument("errors.stale_button"))
+            return
+        if panel.key == CLOSE_ROUTE:
+            found: tuple[RouteHandler, AnswerMode] | None = (self._close, "update")
+        else:
+            found = self._routes.get(panel.key)
         if found is None:
             return
         handler, mode = found
-        ctx = self._guard(self._context(interaction, "modal" if interaction.is_modal_submit else "component"), mode)
+        ctx = self._guard(self._context(interaction, source), mode)
+        ctx.panel = panel
         try:
-            await handler(ctx, parts[3:])
+            if not panel.owned_by(ctx.author_id):
+                raise NexError("panels.not_yours", owner=f"<@{panel.owner}>")
+            if panel.expired(self.services.clock()):
+                raise NexError("panels.expired")
+            await handler(ctx, list(panel.args))
         except Exception as error:
             await self.report(ctx, error)
+
+    async def _close(self, ctx: Context, parts: list[str]) -> None:
+        if ctx.interaction is None:
+            return
+        await ctx.settle()
+        await self.services.outbox.close(ctx.interaction)
 
     def permission_names(self, ctx: Context, bits: int) -> str:
         return ", ".join(ctx.t(f"permissions.{name}") for name in names_of(bits))
@@ -667,17 +648,25 @@ class CommandRegistry:
         self._log.error("unexpected error [%s] in %s", reference, ctx.command.key if ctx.command else ctx.source, exc_info=error)
         return "errors.unexpected", {"reference": reference}
 
-    async def report(self, ctx: Context, error: BaseException) -> None:
+    def panel_for(self, ctx: Context, error: BaseException) -> Panel | None:
         key, values = self.describe(ctx, error)
         if key is None:
+            return None
+        hint_key = f"hints.{key}"
+        remedy = ctx.t(hint_key, **values) if self.services.catalog.has(hint_key) else None
+        if isinstance(error, MissingPermissions):
+            cause = ctx.t("kit.bot_lacks" if error.for_bot else "kit.you_lack")
+            return refusal(ctx.t, cause, permissions=str(values["permissions"]), remedy=remedy)
+        if key in ("errors.owner_only", "panels.not_yours"):
+            return refusal(ctx.t, ctx.t(key, **values), remedy=remedy)
+        return failure(ctx.t, ctx.t("kit.error_title"), ctx.t(key, **values), remedy)
+
+    async def report(self, ctx: Context, error: BaseException) -> None:
+        panel = self.panel_for(ctx, error)
+        if panel is None or ctx.interaction is None:
             return
-        text = ctx.t(key, **values)
         try:
-            if ctx.interaction is not None:
-                await ctx.settle()
-                await self.services.outbox.respond(ctx.interaction, text, ephemeral=True, allowed=AllowedMentions.nobody())
-            else:
-                reply_to = None if ctx.message is None else ctx.message["id"]
-                await self.services.outbox.send(ctx.channel_id, text, reply_to=reply_to, allowed=AllowedMentions.nobody())
-        except (RcordApiError, InteractionExpiredError, RuntimeError) as failure:
-            self._log.warning("could not report an error to %s: %s", ctx.author_id, failure)
+            await ctx.settle()
+            await self.services.outbox.respond(ctx.interaction, panel.content, embeds=panel.embeds, ephemeral=True, allowed=AllowedMentions.nobody())
+        except (RcordApiError, InteractionExpiredError, RuntimeError) as failure_reason:
+            self._log.warning("could not report an error to %s: %s", ctx.author_id, failure_reason)

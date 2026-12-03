@@ -1,4 +1,4 @@
-import type { Id, User } from "./api";
+import type { ChannelKind, Id, User } from "./api";
 
 export type EmbedField = { name: string; value: string; inline?: boolean };
 
@@ -27,7 +27,7 @@ export type ButtonComponent = {
   disabled?: boolean;
 };
 
-export type SelectChoice = { label: string; value: string; description?: string; default?: boolean };
+export type SelectChoice = { label: string; value: string; description?: string; emoji?: string; default?: boolean };
 
 export type SelectComponent = {
   type: "select";
@@ -48,6 +48,8 @@ export type EntitySelectComponent = {
   min_values?: number;
   max_values?: number;
   disabled?: boolean;
+  channel_types?: ChannelKind[];
+  default_values?: Id[];
 };
 
 export type AppComponent = ButtonComponent | SelectComponent | EntitySelectComponent;

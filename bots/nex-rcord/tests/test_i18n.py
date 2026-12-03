@@ -56,10 +56,18 @@ class CatalogParity(unittest.TestCase):
             "language.names.": LOCALES,
             "translation.names.": ("deepl", "libretranslate"),
             "actions.": ("warn", "unwarn", "clearwarns", "timeout", "untimeout", "kick", "ban", "unban", "softban", "note"),
+            "syntax.": ("boolean", "channel", "duration", "integer", "member", "members", "role", "text", "word"),
+            "help.examples.": ("boolean", "channel", "duration", "member", "members", "role", "text", "word"),
+            "help.categories.": ("general", "moderation", "config", "menus"),
+            "help.blurb.": ("general", "moderation", "config", "menus"),
+            "help.menu.": ("infos-membre", "casier", "warn-rapide", "signaler-au-staff", "infos-traduire-message"),
+            "config.sections.": ("logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees"),
+            "config.blurb.": ("logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees"),
+            "moderation.log_titles.": ("clear", "lock", "unlock", "slowmode"),
         }
-        for prefix, suffixes in families.items():
+        for family, suffixes in families.items():
             for suffix in suffixes:
-                self.assertTrue(self.catalog.has(prefix + suffix), prefix + suffix)
+                self.assertTrue(self.catalog.has(family + suffix), family + suffix)
 
     def test_every_permission_has_a_label(self) -> None:
         for name, _bit in PERMISSION_NAMES:

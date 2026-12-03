@@ -55,7 +55,6 @@ def quiet() -> logging.Logger:
 
 def build(recorder: Recorder, *, block: bool = False, custom_consumes: bool = False, failing: frozenset[str] = frozenset()) -> MessagePipeline:
     pipeline = MessagePipeline(quiet())
-    pipeline.add_prefix("prefix", recorder.consumer("prefix", True, "prefix" in failing))
     pipeline.add_xp("xp", recorder.observer("xp", "xp" in failing))
     pipeline.add_custom_commands("custom", recorder.consumer("custom", custom_consumes, "custom" in failing))
     pipeline.add_observer("observer", recorder.observer("observer", "observer" in failing))
@@ -65,14 +64,14 @@ def build(recorder: Recorder, *, block: bool = False, custom_consumes: bool = Fa
 
 class PipelineOrder(unittest.TestCase):
     def test_stages_are_declared_in_the_required_order(self) -> None:
-        self.assertEqual(STAGES, ("ignore", "automod", "observers", "custom_commands", "xp", "prefix"))
+        self.assertEqual(STAGES, ("ignore", "automod", "observers", "custom_commands", "xp"))
 
     def test_stages_run_in_order_whatever_the_registration_order(self) -> None:
         recorder = Recorder()
         outcomes = asyncio.run(build(recorder).process(message()))
-        self.assertEqual(recorder.calls, ["automod", "observer", "custom", "xp", "prefix"])
-        self.assertEqual([outcome.stage for outcome in outcomes], ["automod", "observers", "custom_commands", "xp", "prefix"])
-        self.assertEqual(outcomes[-1].status, "consumed")
+        self.assertEqual(recorder.calls, ["automod", "observer", "custom", "xp"])
+        self.assertEqual([outcome.stage for outcome in outcomes], ["automod", "observers", "custom_commands", "xp"])
+        self.assertEqual(outcomes[-1].status, "ok")
 
     def test_bots_webhooks_and_direct_messages_are_ignored(self) -> None:
         for ignored in (message(author_bot=True), message(guild_id=None), message(app={"webhook_id": "9"}), message(app={"application_id": "9"})):
@@ -88,24 +87,25 @@ class PipelineOrder(unittest.TestCase):
         self.assertEqual(recorder.calls, ["automod"])
         self.assertEqual(outcomes[-1].status, "blocked")
 
-    def test_a_custom_command_consumes_the_prefix_stage_but_not_xp(self) -> None:
+    def test_a_custom_command_still_lets_xp_count_the_message(self) -> None:
         recorder = Recorder()
         outcomes = asyncio.run(build(recorder, custom_consumes=True).process(message()))
         self.assertEqual(recorder.calls, ["automod", "observer", "custom", "xp"])
-        self.assertEqual(outcomes[-1].status, "skipped")
+        self.assertEqual([outcome.status for outcome in outcomes][-2:], ["consumed", "ok"])
 
     def test_a_failing_stage_never_breaks_the_next_ones(self) -> None:
         for broken in ("automod", "observer", "custom", "xp"):
             recorder = Recorder()
             outcomes = asyncio.run(build(recorder, failing=frozenset({broken})).process(message()))
-            self.assertEqual(recorder.calls, ["automod", "observer", "custom", "xp", "prefix"], broken)
+            self.assertEqual(recorder.calls, ["automod", "observer", "custom", "xp"], broken)
             self.assertEqual([outcome.status for outcome in outcomes].count("error"), 1, broken)
-            self.assertEqual(outcomes[-1].status, "consumed", broken)
+            self.assertEqual(len(outcomes), 4, broken)
 
     def test_registered_lists_every_hook(self) -> None:
         registered = build(Recorder()).registered
         self.assertEqual(registered["automod"], ["automod"])
-        self.assertEqual(registered["prefix"], ["prefix"])
+        self.assertEqual(registered["xp"], ["xp"])
+        self.assertEqual(set(registered), {"automod", "observers", "custom_commands", "xp"})
 
 
 if __name__ == "__main__":

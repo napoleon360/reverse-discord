@@ -50,13 +50,8 @@ _UNITS: dict[str, int] = {
 _PART = re.compile(r"(\d{1,7})\s*([a-zA-Z]+)")
 _HOUR_MINUTES = re.compile(r"(\d{1,4})\s*h\s*(\d{1,2})", re.IGNORECASE)
 _USER_TOKEN = re.compile(r"<@!?(\d{1,20})>")
-_ROLE_TOKEN = re.compile(r"<@&(\d{1,20})>")
-_CHANNEL_TOKEN = re.compile(r"<#(\d{1,20})>")
 _RAW_ID = re.compile(r"\d{15,20}")
-_WORD = re.compile(r"\S+")
 _SEPARATORS = re.compile(r"[,;]")
-_TRUE = frozenset({"on", "oui", "yes", "true", "1", "vrai", "actif"})
-_FALSE = frozenset({"off", "non", "no", "false", "0", "faux", "inactif"})
 ThresholdAction = Literal["timeout", "kick", "ban"]
 
 _ACTIONS: dict[str, ThresholdAction] = {
@@ -116,76 +111,11 @@ def fmt_dur(seconds: int, locale: str = "fr") -> str:
     return " ".join(parts)
 
 
-@dataclass(frozen=True)
-class Token:
-    text: str
-    start: int
-    end: int
-
-
-def tokenize(text: str) -> list[Token]:
-    return [Token(match.group(0), match.start(), match.end()) for match in _WORD.finditer(text)]
-
-
-def rest_of(text: str, tokens: list[Token], index: int) -> str:
-    if index >= len(tokens):
-        return ""
-    return text[tokens[index].start :].strip()
-
-
 def member_id(token: str) -> str | None:
     matched = _USER_TOKEN.fullmatch(token)
     if matched is not None:
         return matched.group(1)
     return token if _RAW_ID.fullmatch(token) else None
-
-
-def role_id(token: str) -> str | None:
-    matched = _ROLE_TOKEN.fullmatch(token)
-    if matched is not None:
-        return matched.group(1)
-    return token if _RAW_ID.fullmatch(token) else None
-
-
-def channel_id(token: str) -> str | None:
-    matched = _CHANNEL_TOKEN.fullmatch(token)
-    if matched is not None:
-        return matched.group(1)
-    return token if _RAW_ID.fullmatch(token) else None
-
-
-def parse_bool(token: str) -> bool | None:
-    lowered = token.strip().lower()
-    if lowered in _TRUE:
-        return True
-    if lowered in _FALSE:
-        return False
-    return None
-
-
-def split_leading_members(tokens: list[Token], start: int = 0) -> tuple[list[str], int]:
-    found: list[str] = []
-    index = start
-    while index < len(tokens):
-        identifier = member_id(tokens[index].text)
-        if identifier is None:
-            break
-        if identifier not in found:
-            found.append(identifier)
-        index += 1
-    return found, index
-
-
-def split_duration(tokens: list[Token], start: int = 0) -> tuple[int | None, int]:
-    total: int | None = None
-    index = start
-    while index < len(tokens):
-        seconds = parse_dur(tokens[index].text)
-        if seconds is None:
-            break
-        total = seconds if total is None else total + seconds
-        index += 1
-    return total, index
 
 
 @dataclass(frozen=True)

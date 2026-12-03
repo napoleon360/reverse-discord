@@ -10,15 +10,13 @@ from .db import Database
 from .parsers import Threshold, ThresholdAction
 
 RETENTION_DAYS = 30
-DEFAULT_PREFIX = "%"
-SETTING_COLUMNS = frozenset({"prefix", "locale", "log_channel_id", "warn_expiry_days", "sanction_dm", "sanction_dm_template", "translation_provider"})
+SETTING_COLUMNS = frozenset({"locale", "log_channel_id", "warn_expiry_days", "sanction_dm", "sanction_dm_template", "translation_provider"})
 DmStatus = Literal["sent", "failed", "disabled"]
 
 
 @dataclass(frozen=True)
 class GuildSettings:
     guild_id: str
-    prefix: str = DEFAULT_PREFIX
     locale: str = "fr"
     log_channel_id: str | None = None
     warn_expiry_days: int = 0
@@ -111,7 +109,6 @@ class Store:
             return GuildSettings(guild_id, moderator_roles=roles, thresholds=thresholds)
         return GuildSettings(
             guild_id=guild_id,
-            prefix=str(row["prefix"]),
             locale=str(row["locale"]),
             log_channel_id=cast("str | None", row["log_channel_id"]),
             warn_expiry_days=int(row["warn_expiry_days"]),

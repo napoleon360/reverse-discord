@@ -137,6 +137,11 @@ class Outbox:
     ) -> Message:
         return await interaction.update(self.clean(content, allowed), embeds=embeds, components=components)
 
+    async def close(self, interaction: Interaction) -> None:
+        if interaction.state == "pending":
+            await interaction.defer_update()
+        await interaction.delete_reply()
+
     async def edit_original(
         self,
         interaction: Interaction,

@@ -1,10 +1,13 @@
+import type { ChannelKind, Id } from "./api";
 import type {
   ApplicationCommand,
   CommandChoice,
   CommandOption,
+  EntitySelectComponent,
   ModalValue,
   OptionValue,
   RichEmbed,
+  SelectComponent,
   TextInput,
 } from "./appTypes";
 
@@ -418,6 +421,53 @@ export function embedColor(embed: RichEmbed): string | null {
     return null;
   }
   return `#${Math.trunc(embed.color).toString(16).padStart(6, "0")}`;
+}
+
+const EMBED_USER_TOKEN = /<@!?(\d{1,20})>/g;
+const EMBED_ROLE_TOKEN = /<@&(\d{1,20})>/g;
+
+export function embedTexts(embed: RichEmbed): string[] {
+  const texts = [embed.title ?? "", embed.description ?? ""];
+  for (const field of embed.fields ?? []) {
+    texts.push(field.name, field.value);
+  }
+  return texts.filter((text) => text !== "");
+}
+
+export function embedMentionIds(texts: readonly string[]): { users: Id[]; roles: Id[] } {
+  const users = new Set<Id>();
+  const roles = new Set<Id>();
+  for (const text of texts) {
+    for (const [, id] of text.matchAll(EMBED_USER_TOKEN)) {
+      if (id !== undefined) {
+        users.add(id);
+      }
+    }
+    for (const [, id] of text.matchAll(EMBED_ROLE_TOKEN)) {
+      if (id !== undefined) {
+        roles.add(id);
+      }
+    }
+  }
+  return { users: [...users], roles: [...roles] };
+}
+
+export function selectDefaults(select: SelectComponent | EntitySelectComponent): string[] {
+  const limit = Math.max(1, select.max_values ?? 1);
+  const wanted =
+    select.type === "select"
+      ? select.options.filter((option) => option.default === true).map((option) => option.value)
+      : (select.default_values ?? []);
+  return [...new Set(wanted)].slice(0, limit);
+}
+
+export type ChannelChoice = { id: Id; name: string; kind: ChannelKind };
+
+export function channelChoices(channels: readonly ChannelChoice[], select: EntitySelectComponent): ChannelChoice[] {
+  const kinds = select.channel_types ?? [];
+  return channels.filter((channel) =>
+    kinds.length > 0 ? kinds.includes(channel.kind) : channel.kind !== "category",
+  );
 }
 
 export function toggledBit(mask: number, bit: number, on: boolean): number {

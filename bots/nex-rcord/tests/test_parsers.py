@@ -3,26 +3,9 @@ from __future__ import annotations
 import unittest
 
 from nex_rcord.core.errors import InvalidArgument
-from nex_rcord.core.parsers import (
-    TIMEOUT_DEFAULT,
-    Threshold,
-    channel_id,
-    fmt_dur,
-    format_thresholds,
-    member_id,
-    parse_bool,
-    parse_dur,
-    parse_thresholds,
-    rest_of,
-    role_id,
-    split_duration,
-    split_leading_members,
-    tokenize,
-    truncate,
-)
+from nex_rcord.core.parsers import TIMEOUT_DEFAULT, Threshold, fmt_dur, format_thresholds, member_id, parse_dur, parse_thresholds, truncate
 
 ALICE = "123456789012345678"
-BOB = "223456789012345678"
 
 
 class Durations(unittest.TestCase):
@@ -56,33 +39,9 @@ class Tokens(unittest.TestCase):
         self.assertEqual(member_id(ALICE), ALICE)
         self.assertIsNone(member_id("12345"))
         self.assertIsNone(member_id(f"<@&{ALICE}>"))
-        self.assertEqual(role_id(f"<@&{ALICE}>"), ALICE)
-        self.assertEqual(channel_id(f"<#{ALICE}>"), ALICE)
 
-    def test_leading_members_stop_at_the_first_other_token(self) -> None:
-        tokens = tokenize(f"<@{ALICE}> <@{BOB}> <@{ALICE}> spam répété <@{BOB}>")
-        members, index = split_leading_members(tokens)
-        self.assertEqual(members, [ALICE, BOB])
-        self.assertEqual(index, 3)
-        self.assertEqual(tokens[index].text, "spam")
-
-    def test_duration_comes_before_the_reason(self) -> None:
-        text = f"<@{ALICE}> 1h 30m langage 2h inapproprié"
-        tokens = tokenize(text)
-        members, index = split_leading_members(tokens)
-        seconds, index = split_duration(tokens, index)
-        self.assertEqual(members, [ALICE])
-        self.assertEqual(seconds, 5400)
-        self.assertEqual(rest_of(text, tokens, index), "langage 2h inapproprié")
-
-    def test_no_duration_means_reason_starts_immediately(self) -> None:
-        tokens = tokenize("flood 10m")
-        self.assertEqual(split_duration(tokens), (None, 0))
-
-    def test_booleans(self) -> None:
-        self.assertTrue(parse_bool("OUI"))
-        self.assertFalse(parse_bool("off"))
-        self.assertIsNone(parse_bool("peut-être"))
+    def test_slash_durations_read_minutes_hours_and_days(self) -> None:
+        self.assertEqual([parse_dur(text) for text in ("10m", "2h", "7d")], [600, 7200, 604_800])
 
     def test_truncate_adds_an_ellipsis(self) -> None:
         self.assertEqual(truncate("abcdef", 4), "abc" + chr(0x2026))

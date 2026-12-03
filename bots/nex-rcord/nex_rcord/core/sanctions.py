@@ -5,7 +5,9 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from rcord_bot import Colors, EmbedBuilder, NotFoundError, Permissions, RcordApiError
+from rcord_bot import EmbedBuilder, NotFoundError, Permissions, RcordApiError
+
+from ..ui import Field, card, kind_color, lines
 
 from .access import Access
 from .errors import InvalidArgument, NexError, NotFound
@@ -35,18 +37,7 @@ TEMPLATE_MAX = 1_000
 REASON_MAX = 500
 FIELD_MAX = 1_000
 RETRY_MAX_SECONDS = 3_600
-KIND_COLORS: dict[str, int] = {
-    "warn": Colors.YELLOW,
-    "unwarn": Colors.GREEN,
-    "clearwarns": Colors.GREEN,
-    "note": Colors.GREY,
-    "timeout": 0xE67E22,
-    "untimeout": Colors.GREEN,
-    "kick": 0xE67E22,
-    "ban": Colors.RED,
-    "unban": Colors.GREEN,
-    "softban": Colors.RED,
-}
+DURATION_KINDS = frozenset({"timeout", "ban"})
 
 
 @dataclass(frozen=True)
@@ -116,7 +107,6 @@ class Sanctions:
         if not settings.sanction_dm:
             return "disabled"
         locale = self.member_locale(settings.guild_id, target_id)
-        template = settings.sanction_dm_template or self.catalog.text(locale, "dm.template")
         values: dict[str, object] = {
             "serveur": await self.guilds.guild_name(settings.guild_id),
             "action": self.catalog.text(locale, f"actions.{kind}"),
@@ -125,26 +115,41 @@ class Sanctions:
             "moderateur": await self._name(settings.guild_id, moderator_id),
             "membre": await self._name(settings.guild_id, target_id),
         }
-        sent = await self.outbox.dm(target_id, fill(template, values))
+        template = settings.sanction_dm_template
+        text = fill(template, values) if template else self.dm_text(locale, kind, values)
+        sent = await self.outbox.dm(target_id, text)
         return "sent" if sent else "failed"
+
+    def dm_text(self, locale: str, kind: str, values: dict[str, object]) -> str:
+        text = self.catalog.text
+        return lines(
+            text(locale, "dm.title", **values),
+            text(locale, "dm.reason", **values),
+            text(locale, "dm.duration", **values) if kind in DURATION_KINDS else None,
+        )
 
     def case_embed(self, case: Case, locale: str) -> EmbedBuilder:
         text = self.catalog.text
-        automatic = text(locale, "cases.automatic") if case.automatic else ""
-        embed = EmbedBuilder(text(locale, "cases.title", number=case.number, action=text(locale, f"actions.{case.kind}")), color=KIND_COLORS.get(case.kind, Colors.BLURPLE))
-        embed.add_field(text(locale, "cases.member"), f"<@{case.target_id}> ({case.target_id})", True)
-        embed.add_field(text(locale, "cases.moderator"), f"<@{case.moderator_id}>{automatic}", True)
-        embed.add_field(text(locale, "cases.reason"), truncate(case.reason or text(locale, "cases.no_reason"), FIELD_MAX), False)
+        fields = [
+            Field(text(locale, "cases.member"), f"<@{case.target_id}>\n`{case.target_id}`", True),
+            Field(text(locale, "cases.moderator"), f"<@{case.moderator_id}>" + (text(locale, "cases.automatic") if case.automatic else ""), True),
+        ]
         if case.duration_secs is not None:
-            embed.add_field(text(locale, "cases.duration"), fmt_dur(case.duration_secs, locale), True)
+            fields.append(Field(text(locale, "cases.duration"), fmt_dur(case.duration_secs, locale), True))
         if case.kind == "warn":
-            embed.add_field(text(locale, "cases.state"), text(locale, "cases.active" if case.active else "cases.inactive"), True)
-        if case.related_case is not None:
-            embed.add_field(text(locale, "cases.related"), f"#{case.related_case}", True)
+            fields.append(Field(text(locale, "cases.state"), text(locale, "cases.active" if case.active else "cases.inactive"), True))
         if case.dm_status is not None:
-            embed.add_field(text(locale, "cases.dm"), text(locale, f"cases.dm_{case.dm_status}"), True)
-        embed.set_timestamp(case.created_at * 1000)
-        return embed
+            fields.append(Field(text(locale, "cases.dm"), text(locale, f"cases.dm_{case.dm_status}"), True))
+        if case.related_case is not None:
+            fields.append(Field(text(locale, "cases.related"), text(locale, "cases.related_value", number=case.related_case), True))
+        reason = truncate(case.reason, FIELD_MAX) if case.reason else text(locale, "cases.no_reason_shown")
+        return card(
+            text(locale, "cases.title", number=case.number, action=text(locale, f"actions.{case.kind}")),
+            color=kind_color(case.kind),
+            description=reason,
+            fields=fields,
+            timestamp_ms=case.created_at * 1000,
+        )
 
     async def log_embed(self, guild_id: str, embed: EmbedBuilder) -> bool:
         channel_id = self.store.settings(guild_id).log_channel_id

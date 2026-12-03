@@ -36,11 +36,11 @@ Chaque ligne est marquée :
 - [x] `/config diagnostic` : intents et permissions du robot, module par module. — **adapté à rcord** (initiative) : remplace la page « permissions manquantes » des tableaux de bord web.
 - [x] Effacement des données du serveur par le propriétaire, en deux étapes ; purge 30 jours après le départ. — **adapté à rcord** : vie privée d’une instance auto-hébergée, sans tableau de bord web.
 
-## 2. Commandes, préfixe et contexte
+## 2. Commandes et contexte
 
-- [x] Chaque commande en slash et en préfixe (`%` par défaut, réglable par serveur, 5 caractères au plus). — **identique** aux robots qui gardent un préfixe (Dyno, Carl-bot).
-- [x] Alias à préfixe (`mute`, `unmute`, `cas`, `casier`, `warns`). — **identique**.
-- [x] Plusieurs membres en tête de `%warn`, durée avant la raison. — **identique** à Carl-bot ; l’analyse s’arrête au premier jeton qui n’est pas un membre.
+- [x] Toutes les commandes en slash. — **adapté à rcord** (J51a-ui) : les commandes à préfixe, leurs alias et leur réglage par serveur sont retirés ; la colonne du réglage est supprimée par la migration v2 de Nex, après copie de la base. Discord pousse les robots vers les commandes d’application et réserve le contenu des messages à un intent privilégié ; la seule syntaxe affichée est la syntaxe slash.
+- [x] Plusieurs membres pour un avertissement. — **identique** à l’ergonomie des robots en slash : `/mod warn` prend `membre1` (obligatoire) à `membre5` ; les doublons sont ignorés, un échec sur un membre n’empêche pas les autres.
+- [x] Durées courtes saisies en texte (`10m`, `2h`, `7d`, `1h30`, `2j`, `1sem`). — **identique** aux robots (MEE6, Carl-bot).
 - [x] Délais entre deux utilisations (3 à 30 s), administrateurs exemptés ; une erreur d’usage ne déclenche pas le délai. — **identique**.
 - [x] Messages d’erreur éphémères et compréhensibles dans la langue du membre. — **identique**.
 - [x] Mentions de rôles et `@everyone` neutralisées par défaut. — **identique** à `allowed_mentions` de Discord ; rcord n’ayant pas `allowed_mentions` côté robot, Nex échappe les mentions avant l’envoi.
@@ -61,7 +61,7 @@ Chaque ligne est marquée :
 - [x] Avertissement (plusieurs membres), retrait (`unwarn` avec autocomplétion), effacement (`clearwarns`, l’historique reste). — **identique** à MEE6 (`/warn`, `/infractions`, `/clear-all-infractions`).
 - [x] Exclusion temporaire de 10 s à 28 jours, 1 h par défaut ; levée. — **identique** : 28 jours est le plafond de l’API, le client Discord propose jusqu’à 1 semaine.
 - [x] Expulsion. — **identique**.
-- [x] Bannissement définitif ou temporaire (`%ban @x 7d raison`) ; levée automatique qui survit au redémarrage et ouvre un cas `unban`. — **identique** aux robots (Discord n’a pas de bannissement temporaire natif).
+- [x] Bannissement définitif ou temporaire (`/mod ban membre:@x duree:7d`) ; levée automatique qui survit au redémarrage et ouvre un cas `unban`. — **identique** aux robots (Discord n’a pas de bannissement temporaire natif).
 - [ ] Choix de la purge des messages au bannissement (`delete_message_seconds`, de 0 à 7 jours). — **non fait** : hors du prompt J51a-1. Le `softban` purge les messages récents ; le bannissement ne supprime rien.
 - [x] Softban (bannir puis débannir pour purger les messages récents). — **identique** (Dyno, Carl-bot).
 - [x] Débannissement avec autocomplétion des bannis. — **identique**.
@@ -83,7 +83,7 @@ Chaque ligne est marquée :
 
 ## 6. Salons
 
-- [x] `clear` de 1 à 100 messages, filtre par membre. — **adapté à rcord** : rcord n’impose pas la limite de 14 jours de Discord. La commande elle-même est supprimée en mode préfixe, par lots de 100 au plus.
+- [x] `clear` de 1 à 100 messages, filtre par membre. — **adapté à rcord** : rcord n’impose pas la limite de 14 jours de Discord. Suppression par lots de 100 au plus.
 - [x] `lock` / `unlock` : refus de « Envoyer des messages » pour `@everyone`, puis restauration exacte du réglage précédent ; avis dans le salon. — **identique** aux robots ; rcord exige « Gérer les permissions » dans le salon, comme Discord.
 - [x] `slowmode` de 0 à 6 h. — **identique** (21600 s).
 

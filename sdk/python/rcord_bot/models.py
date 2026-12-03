@@ -126,6 +126,7 @@ class SelectOption(TypedDict):
     label: str
     value: str
     description: NotRequired[str]
+    emoji: NotRequired[str]
     default: NotRequired[bool]
 
 

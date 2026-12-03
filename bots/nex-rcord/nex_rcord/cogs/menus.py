@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Mapping
 from typing import cast
 
-from rcord_bot import Colors, EmbedBuilder, ModalBuilder, NotFoundError, Permissions, TextInputBuilder, snowflake_time
+from rcord_bot import EmbedBuilder, NotFoundError, Permissions, snowflake_time
 from rcord_bot.models import Message
 
 from ..core.commands import Args, Context
@@ -13,6 +13,7 @@ from ..core.host import Host
 from ..core.i18n import format_date
 from ..core.parsers import member_id, truncate
 from ..core.translate import TranslationUnavailable, translatable_text
+from ..ui import Field, Panel, card, category_color, modal, success, text_field, tone_color
 from .moderation import ModerationCog
 
 NAME = "menus"
@@ -57,9 +58,9 @@ class MenusCog:
             raise InvalidArgument("menus.no_target")
         target = interaction.target_member
         name = (target.get("nick") if target else None) or user.get("display_name") or user["username"]
-        embed = EmbedBuilder(name, color=Colors.BLURPLE)
+        embed = card(name, color=category_color("menus"), description=f"<@{user['id']}>")
         embed.add_field(ctx.t("menus.username"), user["username"], True)
-        embed.add_field(ctx.t("menus.identifier"), user["id"], True)
+        embed.add_field(ctx.t("menus.identifier"), f"`{user['id']}`", True)
         embed.add_field(ctx.t("menus.created"), format_date(snowflake_time(user["id"]) // 1000, ctx.locale), True)
         if user.get("bot"):
             embed.add_field(ctx.t("menus.bot"), ctx.t("config.on"), True)
@@ -83,7 +84,7 @@ class MenusCog:
                 last = latest[0]
                 summary += "\n" + ctx.t("menus.last_case", number=last.number, action=ctx.t(f"actions.{last.kind}"), date=format_date(last.created_at, ctx.locale))
             embed.add_field(ctx.t("menus.case_file"), summary, False)
-        await ctx.answer(embeds=[embed], ephemeral=True)
+        await ctx.show(Panel([embed]))
 
     async def case_file(self, ctx: Context) -> None:
         await self.moderation.show_history(ctx, self._target_user(ctx))
@@ -96,8 +97,8 @@ class MenusCog:
             allowed = True
         if not allowed:
             raise MissingPermissions(MODERATE, for_bot=False)
-        field = TextInputBuilder("raison", ctx.t("moderation.reason_label"), paragraph=True, required=False, max_length=500)
-        await ctx.modal(ModalBuilder(f"nex:qwarn:submit:{target}", truncate(ctx.t("menus.quick_warn_title"), 45), field))
+        field = text_field("raison", ctx.t("moderation.reason_label"), placeholder=ctx.t("moderation.reason_placeholder"), paragraph=True, required=False, max_length=500)
+        await ctx.modal(modal(ctx.pid("qwarn", "submit", target), ctx.t("menus.quick_warn_title"), field))
 
     async def quick_warn_submit(self, ctx: Context, parts: list[str]) -> None:
         target = member_id(parts[0]) if parts else None
@@ -112,8 +113,8 @@ class MenusCog:
         message = self._target_message(ctx)
         if self.store.settings(ctx.guild_id).log_channel_id is None:
             raise InvalidArgument("menus.report_no_logs")
-        field = TextInputBuilder("raison", ctx.t("menus.report_reason"), paragraph=True, required=True, max_length=500)
-        await ctx.modal(ModalBuilder(f"nex:report:submit:{message['channel_id']}:{message['id']}", truncate(ctx.t("menus.report_title"), 45), field))
+        field = text_field("raison", ctx.t("menus.report_reason"), placeholder=ctx.t("menus.report_placeholder"), paragraph=True, required=True, max_length=500)
+        await ctx.modal(modal(ctx.pid("report", "submit", message["channel_id"], message["id"]), ctx.t("menus.report_title"), field))
 
     async def report_submit(self, ctx: Context, parts: list[str]) -> None:
         interaction = ctx.interaction
@@ -131,34 +132,42 @@ class MenusCog:
             reported: Message | None = await self.host.bot.api.message(channel_id, message_id)
         except NotFoundError:
             reported = None
-        embed = EmbedBuilder(text(locale, "menus.report_log_title"), color=Colors.RED)
-        embed.add_field(text(locale, "menus.reporter"), f"<@{ctx.author_id}>", True)
-        embed.add_field(text(locale, "menus.channel"), f"<#{channel_id}>", True)
+        fields = [Field(text(locale, "menus.reporter"), f"<@{ctx.author_id}>", True), Field(text(locale, "menus.channel"), f"<#{channel_id}>", True)]
         if reported is None:
-            embed.add_field(text(locale, "menus.message"), text(locale, "menus.message_gone", id=message_id), False)
+            fields.append(Field(text(locale, "menus.message"), text(locale, "menus.message_gone", id=message_id)))
         else:
-            embed.add_field(text(locale, "menus.author"), f"<@{reported['author_id']}>", True)
+            fields.append(Field(text(locale, "menus.author"), f"<@{reported['author_id']}>", True))
             excerpt = truncate(reported.get("content", "") or text(locale, "menus.no_text"), EXCERPT_MAX)
-            embed.add_field(text(locale, "menus.excerpt"), excerpt, False)
-            embed.add_field(text(locale, "menus.message"), message_id, True)
-        embed.add_field(text(locale, "menus.reason"), truncate(reason or text(locale, "cases.no_reason"), EXCERPT_MAX), False)
-        embed.set_timestamp(int(self.services.clock() * 1000))
+            fields.append(Field(text(locale, "menus.excerpt"), excerpt))
+            fields.append(Field(text(locale, "menus.message"), f"`{message_id}`", True))
+        embed = card(
+            text(locale, "menus.report_log_title"),
+            color=tone_color("error"),
+            description=truncate(reason or text(locale, "cases.no_reason_shown"), EXCERPT_MAX),
+            fields=fields,
+            timestamp_ms=int(self.services.clock() * 1000),
+        )
         if not await self.services.sanctions.log_embed(ctx.guild_id, embed):
             raise InvalidArgument("menus.report_failed")
-        await ctx.answer(ctx.t("menus.report_sent"), ephemeral=True)
+        await ctx.show(success(ctx.t("menus.report_sent_title"), ctx.t("menus.report_sent")))
 
     async def message_info(self, ctx: Context) -> None:
         message = self._target_message(ctx)
         await ctx.defer(ephemeral=True)
-        info = EmbedBuilder(ctx.t("menus.message_title"), color=Colors.BLURPLE)
-        info.add_field(ctx.t("menus.author"), f"<@{message['author_id']}>", True)
-        info.add_field(ctx.t("menus.channel"), f"<#{message['channel_id']}>", True)
-        info.add_field(ctx.t("menus.sent"), format_date(snowflake_time(message["id"]) // 1000, ctx.locale), True)
-        info.add_field(ctx.t("menus.length"), str(len(message.get("content", ""))), True)
-        info.add_field(ctx.t("menus.attachments"), str(len(message.get("attachments", []))), True)
-        info.add_field(ctx.t("menus.edited"), ctx.t("config.on" if message.get("edited") else "config.off"), True)
-        info.add_field(ctx.t("menus.identifier"), message["id"], True)
-        embeds = [info]
+        info = card(
+            ctx.t("menus.message_title"),
+            color=category_color("menus"),
+            fields=[
+                Field(ctx.t("menus.author"), f"<@{message['author_id']}>", True),
+                Field(ctx.t("menus.channel"), f"<#{message['channel_id']}>", True),
+                Field(ctx.t("menus.sent"), format_date(snowflake_time(message["id"]) // 1000, ctx.locale), True),
+                Field(ctx.t("menus.length"), str(len(message.get("content", ""))), True),
+                Field(ctx.t("menus.attachments"), str(len(message.get("attachments", []))), True),
+                Field(ctx.t("menus.edited"), ctx.t("config.on" if message.get("edited") else "config.off"), True),
+                Field(ctx.t("menus.identifier"), f"`{message['id']}`", True),
+            ],
+        )
+        embeds: list[EmbedBuilder] = [info]
         notice = ""
         provider = self.store.settings(ctx.guild_id).translation_provider
         content = translatable_text(cast("Mapping[str, object]", message))
@@ -170,19 +179,18 @@ class MenusCog:
                 notice = ctx.t("translation.unavailable")
             else:
                 name = ctx.t(f"translation.names.{translated.provider}")
-                block = EmbedBuilder(ctx.t("translation.title", provider=name), truncate(translated.text, TRANSLATION_SHOWN), Colors.GREEN)
                 detected = translated.source or ctx.t("translation.unknown_language")
-                block.set_footer(ctx.t("translation.detected", language=detected, provider=name))
+                block = card(ctx.t("translation.title", provider=name), color=tone_color("info"), description=truncate(translated.text, TRANSLATION_SHOWN), footer=ctx.t("translation.detected", language=detected, provider=name))
                 embeds.append(block)
-        await ctx.answer(notice, embeds=embeds, ephemeral=True)
+        await ctx.show(Panel(embeds, [], notice))
 
 
 def setup(host: Host) -> None:
     cog = MenusCog(host)
     registry = host.registry
     registry.user_menu(MEMBER_INFO, cog.member_info)
-    registry.user_menu(CASE_FILE, cog.case_file)
-    registry.user_menu(QUICK_WARN, cog.quick_warn, answer="modal")
+    registry.user_menu(CASE_FILE, cog.case_file, permissions=(MODERATE, Permissions.MANAGE_MESSAGES), moderator_roles=True)
+    registry.user_menu(QUICK_WARN, cog.quick_warn, answer="modal", permissions=(MODERATE,), moderator_roles=True)
     registry.message_menu(REPORT, cog.report, answer="modal")
     registry.message_menu(MESSAGE_INFO, cog.message_info)
     registry.route("qwarn:submit", cog.quick_warn_submit, answer="reply")
