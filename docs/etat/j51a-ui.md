@@ -78,6 +78,7 @@ Fiches de parité : `docs/parite/affichage-embeds-composants.md` (rendu dans rco
   - une vue remontée de 400 px qui ne redescend pas quand le panneau se met à jour ;
   - axe-core sans violation grave dans chaque thème (vitrine, aide, configuration, fenêtre ouverte, visite d’Echo), aucun défilement horizontal, aucune attente restée affichée ni faux « n’a pas répondu », panneau mis à jour visible jusqu’en bas ;
   - aucune erreur de console hors des 4 refus interceptés (404 et 429), aucune violation de CSP, aucune autre réponse 4xx ou 5xx.
+- CI : run `47143244234` sur `c40667f` (après `6ab3752` et `ecea9f2`), **vert** : `rust` 1 163 tests passés, 0 échec, 1 ignoré, 36G libres en fin de job ; `sdk` (Python 3.11, Nex et SDK, Pyright) ; `deny` ×2.
 - 66 captures relues sur 66, au passage de 126 contrôles : 6 une à une, 60 en planches de six réduites de moitié ou au tiers. Après la dernière correction (suivi du bas seulement), 2 captures relues de nouveau (accueil de la configuration en 1440×900, accueil de l’aide en 390×844). Chemins dans le compte rendu du jalon ; le dossier est temporaire.
 
 ## Reste à essayer à la main
