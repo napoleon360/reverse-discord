@@ -57,6 +57,9 @@ function failure(error: unknown): string {
     if (error.code === 40090) {
       return error.message;
     }
+    if (error.status === 429) {
+      return "Trop de requêtes, réessayez dans un instant.";
+    }
     return error.message;
   }
   return "L'interaction n'a pas pu être envoyée.";

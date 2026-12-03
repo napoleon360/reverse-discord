@@ -24,7 +24,8 @@ Chaque ligne est marquée :
 
 - [x] Titre, avec lien quand `url` est donné. — **identique** ; le titre accepte le Markdown en ligne (gras, italique, code).
 - [x] Auteur : nom, icône, lien. — **identique**.
-- [x] Description en Markdown : gras, italique, souligné, barré, code en ligne et en bloc, citations, listes, liens masqués. — **identique** (J51a-ui, `EmbedMarkdown.svelte`) ; un lien masqué passe par la confirmation de sortie de rcord, comme le « Vous quittez Discord » de Discord.
+- [x] Description en Markdown : gras, italique, souligné, barré, spoiler, code en ligne et en bloc, citations, titres, sous-texte, liens masqués, horodatages. — **identique** (J51a-ui, `EmbedMarkdown.svelte`, même moteur que les messages) ; un lien masqué passe par la confirmation de sortie de rcord, comme le « Vous quittez Discord » de Discord.
+- [ ] Listes à puces ou numérotées. — **non fait** : le moteur Markdown de rcord n’a pas de listes, ni dans les messages ni dans les embeds ; Nex écrit ses listes ligne par ligne. Repris en section 11.
 - [x] Mentions de membre, de rôle et de salon dans un embed, affichées par leur nom, sans notifier personne. — **identique** (J51a-ui) ; un membre inconnu s’affiche « utilisateur inconnu », un rôle supprimé « rôle supprimé ».
 - [x] Champs : 25 au plus, nom et valeur en Markdown, champ pleine largeur quand `inline` est faux. — **identique** (J51a-ui).
 - [x] Champs en ligne par rangées de trois, deux à côté d’une vignette. — **identique**, non documenté, comportement constaté : la documentation de Discord ne fixe pas le nombre de colonnes.
@@ -54,7 +55,7 @@ Chaque ligne est marquée :
 
 ## 4. Fenêtres (modales)
 
-- [x] Titre (45), 5 champs au plus, champ court ou paragraphe, libellé (45), `placeholder` (100), valeur préremplie, longueur minimale et maximale (jusqu’à 4000), champ obligatoire. — **identique**.
+- [x] Titre (45), 5 champs au plus, champ court ou paragraphe, libellé (45), `placeholder` (100), valeur préremplie, longueur minimale et maximale (jusqu’à 4000), champ obligatoire. — **identique** ; l’astérisque rouge suit le libellé sur la même ligne (corrigé en J51a-ui, il passait dessous).
 - [x] Compteur de caractères sous chaque champ et message d’erreur sous le champ fautif. — **adapté à rcord** : rcord montre la limite avant l’envoi ; Discord ne le documente pas.
 - [x] Durée de validité affichée (« Expire dans 10 min »). — **adapté à rcord** : une fenêtre de rcord expire au bout de 10 min ; Discord ne documente pas de délai propre à la fenêtre, seulement les 15 min du jeton.
 - [x] Avertissement « Ne saisissez jamais de mot de passe ni de code de connexion ». — **adapté à rcord** (protection contre l’hameçonnage par robot).
@@ -71,5 +72,5 @@ Chaque ligne est marquée :
 
 ## 6. Thèmes et tailles
 
-- [x] Rendu vérifié dans les six thèmes (Sombre, Clair, Obsidienne, Cyan abyssal, Éclipse pourpre, Forêt d’émeraude) et en 390×844. — **adapté à rcord** (thèmes propres à rcord) ; scénario Chrome de J51a-ui, axe-core sans violation grave.
+- [x] Rendu vérifié dans les six thèmes (Sombre, Clair, Obsidienne, Cyan abyssal, Éclipse pourpre, Forêt d’émeraude) et en 390×844. — **adapté à rcord** (thèmes propres à rcord) ; scénario Chrome de J51a-ui (126 contrôles, vitrine postée par Nex, 66 captures relues), axe-core sans violation grave.
 - [x] Couleurs d’embed de Nex lisibles dans les six thèmes (contraste d’au moins 3 contre la surface des messages). — **adapté à rcord**, vérifié par `tests/test_kit.py` de Nex à partir de `theme.css`.

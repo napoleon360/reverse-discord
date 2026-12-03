@@ -260,6 +260,9 @@
     flex-direction: column;
     gap: 4px;
   }
+  .field > label {
+    display: block;
+  }
   .required {
     margin-left: 2px;
     color: var(--rcord-danger, #da373c);

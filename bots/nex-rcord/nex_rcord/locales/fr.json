@@ -245,7 +245,7 @@
   "help.intro": "Toutes les commandes de Nex s’utilisent avec `/`. Choisissez une catégorie ou lancez une recherche.",
   "help.locked_count": "{count} non autorisée(s) pour vous",
   "help.locked_footer": "🔒 : vos permissions ne vous permettent pas d’utiliser cette commande",
-  "help.main": "Principale : {command}",
+  "help.main": "Principale :\n{command}",
   "help.menu.casier": "Casier complet d’un membre",
   "help.menu.infos-membre": "Profil, rôles et résumé du casier d’un membre",
   "help.menu.infos-traduire-message": "Détails d’un message et traduction",

@@ -268,6 +268,31 @@
   });
 
   $effect(() => {
+    const element = viewport;
+    if (element === undefined) {
+      return;
+    }
+    const growth = new ResizeObserver(() => {
+      if (atBottom && positioned && !reframing && frame.kind === "latest") {
+        element.scrollTop = element.scrollHeight;
+      }
+    });
+    const observeChildren = (): void => {
+      growth.disconnect();
+      for (const child of element.children) {
+        growth.observe(child);
+      }
+    };
+    const changes = new MutationObserver(observeChildren);
+    observeChildren();
+    changes.observe(element, { childList: true });
+    return () => {
+      changes.disconnect();
+      growth.disconnect();
+    };
+  });
+
+  $effect(() => {
     const channelId = $app.activeChannelId;
     const count = $app.messages.length;
     const newest = count === 0 ? null : $app.messages[count - 1];
@@ -513,7 +538,7 @@
     padding: 6px 14px;
     border: 0;
     border-radius: var(--radius-pill);
-    background-color: var(--brand);
+    background-color: var(--rcord-accent);
     color: var(--text-on-accent);
     font: inherit;
     font-size: 0.8125rem;

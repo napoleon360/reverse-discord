@@ -1181,7 +1181,7 @@
     padding: 6px 14px;
     border: 0;
     border-radius: var(--radius-pill);
-    background-color: var(--brand);
+    background-color: var(--rcord-accent);
     color: var(--text-on-accent);
     font: inherit;
     font-size: 0.8125rem;
