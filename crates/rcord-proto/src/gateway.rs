@@ -241,6 +241,8 @@ pub struct ReadyEvent {
 pub struct ReadyApplication {
     pub id: crate::ids::ApplicationId,
     pub intents: crate::application::Intents,
+    #[serde(default)]
+    pub sessions: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

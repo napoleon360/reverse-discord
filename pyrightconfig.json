@@ -1,7 +1,10 @@
 {
-  "include": ["sdk/python"],
-  "exclude": ["**/node_modules", "**/__pycache__", "target"],
+  "include": ["sdk/python", "bots/nex-rcord"],
+  "exclude": ["**/node_modules", "**/__pycache__", "target", "bots/nex-rcord/.venv"],
   "pythonVersion": "3.11",
-  "strict": ["sdk/python"],
-  "executionEnvironments": [{ "root": "sdk/python", "pythonVersion": "3.11" }]
+  "strict": ["sdk/python", "bots/nex-rcord"],
+  "executionEnvironments": [
+    { "root": "sdk/python", "pythonVersion": "3.11" },
+    { "root": "bots/nex-rcord", "pythonVersion": "3.11", "extraPaths": ["sdk/python"] }
+  ]
 }

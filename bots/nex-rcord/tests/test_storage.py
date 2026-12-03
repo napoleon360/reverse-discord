@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import logging
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from nex_rcord.core.backup import copy_database, hot_backup, last_backup_at, list_backups, rotate, stamp
+from nex_rcord.core.db import Database, DatabaseError
+from nex_rcord.core.migrations import LATEST_VERSION, MIGRATIONS, Migration
+
+from .support import GUILD, Clock
+
+DAY = 86_400
+
+
+def quiet() -> logging.Logger:
+    logger = logging.getLogger("nex.test.storage")
+    logger.disabled = True
+    return logger
+
+
+class Migrations(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.temp.name)
+        self.clock = Clock()
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def database(self, migrations: tuple[Migration, ...] = MIGRATIONS) -> Database:
+        return Database(self.folder / "nex.db", self.folder / "backups", migrations=migrations, clock=self.clock, logger=quiet())
+
+    def test_fresh_database_has_the_right_pragmas(self) -> None:
+        db = self.database()
+        db.open()
+        try:
+            self.assertEqual(db.version, LATEST_VERSION)
+            self.assertEqual(str(db.pragma("journal_mode")).lower(), "wal")
+            self.assertEqual(db.pragma("foreign_keys"), 1)
+            self.assertEqual(db.pragma("synchronous"), 1)
+            self.assertEqual(db.integrity(), "ok")
+            self.assertIsNone(db.migration_backup)
+        finally:
+            db.close()
+
+    def test_upgrade_copies_the_database_first(self) -> None:
+        first = self.database()
+        first.open()
+        first.execute("INSERT INTO guild_settings (guild_id, created_at, updated_at) VALUES (?, 0, 0)", (GUILD,))
+        first.close()
+        extra = Migration(LATEST_VERSION + 1, "test column", ("ALTER TABLE guild_settings ADD COLUMN test_flag INTEGER NOT NULL DEFAULT 0",))
+        upgraded = self.database(MIGRATIONS + (extra,))
+        upgraded.open()
+        try:
+            self.assertEqual(upgraded.version, LATEST_VERSION + 1)
+            backup = upgraded.migration_backup
+            self.assertIsNotNone(backup)
+            assert backup is not None
+            self.assertTrue(backup.name.startswith(f"pre-migration-v{LATEST_VERSION}-to-v{LATEST_VERSION + 1}-"))
+            copy = sqlite3.connect(str(backup))
+            try:
+                self.assertEqual(copy.execute("PRAGMA user_version").fetchone()[0], LATEST_VERSION)
+                self.assertEqual(copy.execute("SELECT guild_id FROM guild_settings").fetchone()[0], GUILD)
+            finally:
+                copy.close()
+        finally:
+            upgraded.close()
+
+    def test_a_failed_migration_leaves_the_schema_untouched(self) -> None:
+        initial = self.database()
+        initial.open()
+        initial.close()
+        broken = Migration(LATEST_VERSION + 1, "broken", ("CREATE TABLE extra (id INTEGER)", "THIS IS NOT SQL"))
+        db = self.database(MIGRATIONS + (broken,))
+        with self.assertRaises(sqlite3.Error):
+            db.open()
+        db.close()
+        check = self.database()
+        check.open()
+        try:
+            self.assertEqual(check.version, LATEST_VERSION)
+            self.assertIsNone(check.one("SELECT name FROM sqlite_master WHERE name = 'extra'"))
+        finally:
+            check.close()
+
+    def test_a_newer_schema_is_refused(self) -> None:
+        db = self.database()
+        db.open()
+        db.execute(f"PRAGMA user_version = {LATEST_VERSION + 5}")
+        db.close()
+        with self.assertRaises(DatabaseError):
+            self.database().open()
+
+    def test_nested_transactions_roll_back_only_their_part(self) -> None:
+        db = self.database()
+        db.open()
+        try:
+            with db.transaction():
+                db.execute("INSERT INTO user_settings (user_id, locale, updated_at) VALUES ('1', 'fr', 0)")
+                with self.assertRaises(RuntimeError):
+                    with db.transaction():
+                        db.execute("INSERT INTO user_settings (user_id, locale, updated_at) VALUES ('2', 'en', 0)")
+                        raise RuntimeError("inner failure")
+            self.assertEqual([row[0] for row in db.all("SELECT user_id FROM user_settings")], ["1"])
+        finally:
+            db.close()
+
+
+class Backups(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.temp.name)
+        self.db = Database(self.folder / "nex.db", self.folder / "backups", logger=quiet())
+        self.db.open()
+        self.db.execute("INSERT INTO user_settings (user_id, locale, updated_at) VALUES ('1', 'en', 0)")
+
+    def tearDown(self) -> None:
+        self.db.close()
+        self.temp.cleanup()
+
+    def test_hot_backup_is_atomic_and_verified(self) -> None:
+        now = 1_800_000_000.0
+        target = hot_backup(self.db.path, self.db.backups, now)
+        self.assertEqual(target.name, f"nex-{stamp(now)}.db")
+        self.assertFalse(target.with_name(target.name + ".part").exists())
+        copy = sqlite3.connect(str(target))
+        try:
+            self.assertEqual(copy.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(copy.execute("SELECT locale FROM user_settings").fetchone()[0], "en")
+        finally:
+            copy.close()
+        self.assertEqual(last_backup_at(self.db.backups), now)
+
+    def test_a_failed_copy_leaves_no_part_file(self) -> None:
+        target = self.folder / "backups" / "nex-20300101-000000.db"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        closed = sqlite3.connect(":memory:")
+        closed.close()
+        with self.assertRaises(sqlite3.Error):
+            copy_database(closed, target)
+        self.assertEqual(list(target.parent.iterdir()), [])
+
+    def test_rotation_keeps_seven_days_and_always_the_newest(self) -> None:
+        now = 1_800_000_000.0
+        for age in (0, 3, 6, 8, 20):
+            hot_backup(self.db.path, self.db.backups, now - age * DAY)
+        (self.db.backups / "autre-fichier.txt").write_text("garder", encoding="utf-8")
+        removed = rotate(self.db.backups, now)
+        self.assertEqual(len(removed), 2)
+        self.assertEqual(len(list_backups(self.db.backups)), 3)
+        self.assertTrue((self.db.backups / "autre-fichier.txt").exists())
+        removed = rotate(self.db.backups, now + 30 * DAY)
+        remaining = list_backups(self.db.backups)
+        self.assertEqual(len(removed), 2)
+        self.assertEqual(len(remaining), 1)
+        self.assertEqual(remaining[0].taken_at, now)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,5 +1,10 @@
 # Journal des versions de rcord-bot (Python)
 
+## Non publié (jalon J51a-1)
+
+- `ApplicationInfo.sessions` (facultatif) : nombre de sessions gateway ouvertes par l’application au moment du `READY`, elle comprise (serveur J51a-1). Un robot qui ne doit tourner qu’une fois s’arrête quand il vaut plus de 1.
+- `GatewayFatalError.close_code` porte désormais le code de fermeture qui a rendu l’erreur fatale (par exemple `4014`, sessions trop nombreuses) ; il valait toujours `None`.
+
 ## 0.3.0 — 2 décembre 2026 (jalon J50b)
 
 Couvre les primitives de l'API des robots v3 (J50a). Même API conceptuelle que le SDK TypeScript 0.3.0, aux conventions de nommage près (`snake_case`, arguments nommés). Toujours la seule bibliothèque standard, Python 3.11 et plus, zéro erreur `pyright --strict`.

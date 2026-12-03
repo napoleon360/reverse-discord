@@ -75,8 +75,8 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | GET | `/channels/{id}/permissions` | oui | membre |
 | GET | `/channels/{id}/overwrites` | oui | membre |
 | GET | `/guilds/{id}/overwrites` | oui | membre |
-| PUT/DELETE | `/channels/{id}/overwrites/{target_id}` | oui | `MANAGE_CHANNELS` |
-| POST | `/channels/{id}/sync-permissions` | oui | `MANAGE_CHANNELS` (J19) |
+| PUT/DELETE | `/channels/{id}/overwrites/{target_id}` | oui | `MANAGE_ROLES` dans le salon (J50a ; `MANAGE_CHANNELS` avant) |
+| POST | `/channels/{id}/sync-permissions` | oui | `MANAGE_ROLES` dans le salon (J50a ; `MANAGE_CHANNELS` en J19) |
 | GET | `/channels/{id}/messages/{id}/attachments` | oui | `VIEW_CHANNEL` dans le salon |
 | GET | `/embeds/thumb/{nom}?sig=…` | signature | miniature d’un aperçu de lien (J18) ; 404 sans signature valide |
 | GET | `/guilds/{id}/invites` | oui | membre : ses invitations ; `MANAGE_GUILD` : toutes |

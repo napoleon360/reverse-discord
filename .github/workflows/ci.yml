@@ -55,6 +55,16 @@ jobs:
         run: |
           python -B -m unittest discover -s tests -v
           npx --yes pyright@1.1.408
+      - name: Nex bot (unit tests with and without Pillow, pyright strict)
+        working-directory: bots/nex-rcord
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          PYTHONPATH: ../../sdk/python
+        run: |
+          python -B -m unittest discover -s tests -t . -v
+          python -m pip install --disable-pip-version-check pillow
+          python -B -m unittest tests.test_png -v
+          npx --yes pyright@1.1.408
       - name: Developer docs snippets
         working-directory: apps/desktop/ui
         run: node --test tests/j32.test.ts tests/j46.test.ts tests/j50b.test.ts

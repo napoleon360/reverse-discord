@@ -61,7 +61,7 @@ type Sink = SplitSink<WebSocket, Message>;
 struct BotSession {
     application_id: ApplicationId,
     since: std::time::Instant,
-    _slot: SessionSlot,
+    slot: SessionSlot,
 }
 
 #[derive(Clone, Copy)]
@@ -374,7 +374,7 @@ async fn identify(
                 Admission::Admitted(slot) => Some(BotSession {
                     application_id: auth.application_id,
                     since: std::time::Instant::now(),
-                    _slot: slot,
+                    slot,
                 }),
                 Admission::Backoff(wait) => return Err(Refusal::Backoff(wait)),
                 Admission::Crowded => return Err(Refusal::Crowded),
@@ -399,6 +399,7 @@ async fn identify(
     let application = bot.as_ref().map(|active| ReadyApplication {
         id: active.application_id,
         intents: state.bots.intents(active.application_id) & requested,
+        sessions: u32::try_from(active.slot.rank()).unwrap_or(u32::MAX),
     });
     let (ready, guild_ids) = ready_event(state, user, &session_id, snapshot, application).await;
     if bot.is_none() {
@@ -522,6 +523,7 @@ async fn fresh_ready(state: &AppState, active: &Session) -> Option<GatewayFrame>
     let application = active.bot.as_ref().map(|bot| ReadyApplication {
         id: bot.application_id,
         intents: state.bots.intents(bot.application_id),
+        sessions: u32::try_from(state.bots.open_sessions(bot.application_id)).unwrap_or(u32::MAX),
     });
     let (ready, _) = ready_event(state, user, &active.id, snapshot, application).await;
     Some(GatewayFrame::dispatch(
@@ -552,7 +554,7 @@ async fn resume_session(
             Some(BotSession {
                 application_id: auth.application_id,
                 since: std::time::Instant::now(),
-                _slot: slot,
+                slot,
             })
         }
         None => None,

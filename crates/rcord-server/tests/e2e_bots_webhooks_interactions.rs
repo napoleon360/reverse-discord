@@ -1507,8 +1507,9 @@ async fn bots_are_rate_limited_isolated_and_held_to_human_permissions() {
     assert_eq!(seen["content"], "annonce publique", "{seen}");
 
     let mut sessions = Vec::new();
-    for _ in 0..2 {
-        let (socket, _) = open_gateway(&server, &format!("Bot {}", relay.token), None).await;
+    for expected in 1..=2u64 {
+        let (socket, ready) = open_gateway(&server, &format!("Bot {}", relay.token), None).await;
+        assert_eq!(ready["application"]["sessions"], expected, "{ready}");
         sessions.push(socket);
     }
     let (mut crowded, _) = connect_async(&server.gateway).await.expect("upgrade");

@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import logging
+import logging.handlers
+import sys
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit
+
+LOG_BYTES = 5 * 1024 * 1024
+LOG_BACKUPS = 5
+LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+ENV_FILE = ".env"
+ENV_FILE_MAX_BYTES = 64 * 1024
+
+
+class SettingsError(ValueError):
+    pass
+
+
+def _value(environ: Mapping[str, str], name: str) -> str | None:
+    raw = environ.get(name)
+    if raw is None:
+        return None
+    stripped = raw.strip()
+    return stripped or None
+
+
+def read_env_file(path: Path) -> dict[str, str]:
+    if not path.is_file():
+        return {}
+    if path.stat().st_size > ENV_FILE_MAX_BYTES:
+        raise SettingsError(f"{path.name} is larger than {ENV_FILE_MAX_BYTES} bytes")
+    values: dict[str, str] = {}
+    for number, raw in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export ") :].lstrip()
+        key, separator, value = line.partition("=")
+        key = key.strip()
+        if not separator or not key.isidentifier():
+            raise SettingsError(f"{path.name}, line {number}: expected NAME=value")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        values[key] = value
+    return values
+
+
+def merged_environment(environ: Mapping[str, str], cwd: Path) -> dict[str, str]:
+    present = {key: value for key, value in environ.items() if value.strip()}
+    return {**read_env_file(cwd / ENV_FILE), **present}
+
+
+def _https_or_local(name: str, url: str) -> str:
+    parts = urlsplit(url)
+    if parts.scheme not in ("https", "http") or not parts.hostname:
+        raise SettingsError(f"{name} must be an http(s) URL, got {url!r}")
+    if parts.scheme == "http" and parts.hostname not in ("localhost", "127.0.0.1", "::1"):
+        raise SettingsError(f"{name} must use https outside this machine, got {url!r}")
+    if parts.username or parts.password:
+        raise SettingsError(f"{name} must not carry credentials")
+    return url.rstrip("/")
+
+
+@dataclass(frozen=True)
+class Settings:
+    token: str
+    instance_url: str
+    data_dir: Path
+    log_dir: Path
+    log_level: str = "INFO"
+    allow_insecure: bool = False
+    deepl_key: str | None = None
+    deepl_url: str | None = None
+    libretranslate_url: str | None = None
+    libretranslate_key: str | None = None
+    backup_hours: int = 24
+
+    @property
+    def database(self) -> Path:
+        return self.data_dir / "nex.db"
+
+    @property
+    def backups(self) -> Path:
+        return self.data_dir / "backups"
+
+    @property
+    def lock_file(self) -> Path:
+        return self.data_dir / "nex.lock"
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str], cwd: Path | None = None) -> Settings:
+        token = _value(environ, "NEX_TOKEN")
+        if token is None:
+            raise SettingsError("NEX_TOKEN is required: copy the bot token from the rcord Developer Portal")
+        url = _value(environ, "NEX_INSTANCE_URL")
+        if url is None:
+            raise SettingsError("NEX_INSTANCE_URL is required, for example https://chat.example.org")
+        base = cwd or Path.cwd()
+        data_dir = Path(_value(environ, "NEX_DATA_DIR") or str(base / "data"))
+        if not data_dir.is_absolute():
+            data_dir = base / data_dir
+        log_dir = Path(_value(environ, "NEX_LOG_DIR") or str(base / "logs"))
+        if not log_dir.is_absolute():
+            log_dir = base / log_dir
+        level = (_value(environ, "NEX_LOG_LEVEL") or "INFO").upper()
+        if level not in LEVELS:
+            raise SettingsError(f"NEX_LOG_LEVEL must be one of {', '.join(LEVELS)}")
+        insecure = (_value(environ, "NEX_ALLOW_INSECURE") or "").lower() in ("1", "true", "yes", "oui")
+        deepl_url = _value(environ, "NEX_DEEPL_URL")
+        libre_url = _value(environ, "NEX_LIBRETRANSLATE_URL")
+        hours_text = _value(environ, "NEX_BACKUP_HOURS") or "24"
+        if not hours_text.isdigit() or not 1 <= int(hours_text) <= 168:
+            raise SettingsError("NEX_BACKUP_HOURS must be a whole number of hours from 1 to 168")
+        return cls(
+            token=token,
+            instance_url=url.rstrip("/"),
+            data_dir=data_dir,
+            log_dir=log_dir,
+            log_level=level,
+            allow_insecure=insecure,
+            deepl_key=_value(environ, "NEX_DEEPL_KEY"),
+            deepl_url=None if deepl_url is None else _https_or_local("NEX_DEEPL_URL", deepl_url),
+            libretranslate_url=None if libre_url is None else _https_or_local("NEX_LIBRETRANSLATE_URL", libre_url),
+            libretranslate_key=_value(environ, "NEX_LIBRETRANSLATE_KEY"),
+            backup_hours=int(hours_text),
+        )
+
+
+class _Redact(logging.Filter):
+    def __init__(self, secrets: tuple[str, ...]) -> None:
+        super().__init__()
+        self._secrets = tuple(secret for secret in secrets if len(secret) >= 6)
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if self._secrets:
+            message = record.getMessage()
+            hidden = message
+            for secret in self._secrets:
+                hidden = hidden.replace(secret, "***")
+            if hidden != message:
+                record.msg = hidden
+                record.args = None
+        return True
+
+
+def configure_logging(settings: Settings, *, console: bool = True) -> logging.Logger:
+    settings.log_dir.mkdir(parents=True, exist_ok=True)
+    root = logging.getLogger("nex")
+    root.setLevel(settings.log_level)
+    for handler in list(root.handlers):
+        root.removeHandler(handler)
+        handler.close()
+    formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    redact = _Redact(tuple(secret for secret in (settings.token, settings.deepl_key, settings.libretranslate_key) if secret))
+    rotating = logging.handlers.RotatingFileHandler(settings.log_dir / "nex.log", maxBytes=LOG_BYTES, backupCount=LOG_BACKUPS, encoding="utf-8")
+    rotating.setFormatter(formatter)
+    rotating.addFilter(redact)
+    root.addHandler(rotating)
+    if console:
+        stream = logging.StreamHandler(sys.stderr)
+        stream.setFormatter(formatter)
+        stream.addFilter(redact)
+        root.addHandler(stream)
+    sdk = logging.getLogger("rcord_bot")
+    sdk.setLevel(settings.log_level)
+    for handler in list(sdk.handlers):
+        sdk.removeHandler(handler)
+    for handler in root.handlers:
+        sdk.addHandler(handler)
+    sdk.propagate = False
+    root.propagate = False
+    return root

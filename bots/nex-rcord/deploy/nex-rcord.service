@@ -1,0 +1,57 @@
+[Unit]
+Description=Nex, robot communautaire pour rcord
+After=network-online.target rcord-server.service
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=nex
+Group=nex
+WorkingDirectory=/opt/nex-rcord
+EnvironmentFile=/etc/nex-rcord/nex.env
+Environment=NEX_DATA_DIR=/var/lib/nex-rcord
+Environment=NEX_LOG_DIR=/var/log/nex-rcord
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/nex-rcord/venv/bin/python -m nex_rcord
+Restart=on-failure
+RestartSec=10
+RestartPreventExitStatus=2 3
+KillSignal=SIGTERM
+TimeoutStopSec=30
+MemoryMax=256M
+TasksMax=64
+StateDirectory=nex-rcord
+StateDirectoryMode=0700
+LogsDirectory=nex-rcord
+LogsDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

@@ -114,14 +114,14 @@ class GatewayConnection:
             self._socket = None
             if self._stopped:
                 return
+            code, reason = self.last_close or (1006, "")
             if self._on_disconnect is not None:
-                code, reason = self.last_close or (1006, "")
                 try:
                     self._on_disconnect(code, reason)
                 except Exception:
                     self._log.exception("disconnect listener failed")
             if decision.kind == "fatal":
-                raise GatewayFatalError(decision.reason, None)
+                raise GatewayFatalError(decision.reason, code)
             if decision.kind == "identify":
                 self.session_id = None
                 self.sequence = None

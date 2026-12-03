@@ -1,0 +1,203 @@
+from __future__ import annotations
+
+import logging
+import logging.handlers
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import nex_rcord
+from nex_rcord.core.config import LOG_BACKUPS, LOG_BYTES, Settings, SettingsError, configure_logging, merged_environment, read_env_file
+from nex_rcord.core.instance import EXIT_CONFIG, EXIT_DUPLICATE, DataDirLock, InstanceLocked, ready_sessions
+
+ROOT = Path(nex_rcord.__file__).resolve().parent.parent
+SDK = ROOT.parent.parent / "sdk" / "python"
+
+
+def child_env(**extra: str) -> dict[str, str]:
+    env = {key: value for key, value in os.environ.items() if not key.startswith("NEX_")}
+    env["PYTHONPATH"] = os.pathsep.join([str(ROOT), str(SDK)])
+    env["PYTHONIOENCODING"] = "utf-8"
+    env.update(extra)
+    return env
+
+
+class SettingsFromEnvironment(unittest.TestCase):
+    def test_required_values(self) -> None:
+        with self.assertRaises(SettingsError):
+            Settings.from_env({})
+        with self.assertRaises(SettingsError):
+            Settings.from_env({"NEX_TOKEN": "abc"})
+
+    def test_defaults_are_relative_to_the_working_folder(self) -> None:
+        base = Path(tempfile.gettempdir()) / "nex-base"
+        settings = Settings.from_env({"NEX_TOKEN": " abc ", "NEX_INSTANCE_URL": "https://chat.example.org/"}, base)
+        self.assertEqual(settings.token, "abc")
+        self.assertEqual(settings.instance_url, "https://chat.example.org")
+        self.assertEqual(settings.data_dir, base / "data")
+        self.assertEqual(settings.database, base / "data" / "nex.db")
+        self.assertEqual(settings.log_dir, base / "logs")
+        self.assertEqual(settings.backup_hours, 24)
+        self.assertFalse(settings.allow_insecure)
+
+    def test_translation_urls_must_be_safe(self) -> None:
+        base = {"NEX_TOKEN": "abc", "NEX_INSTANCE_URL": "https://chat.example.org"}
+        for url in ("http://traduction.example.org", "https://user:pass@traduction.example.org", "ftp://example.org", "localhost"):
+            with self.assertRaises(SettingsError, msg=url):
+                Settings.from_env({**base, "NEX_LIBRETRANSLATE_URL": url})
+        local = Settings.from_env({**base, "NEX_LIBRETRANSLATE_URL": "http://localhost:5000/"})
+        self.assertEqual(local.libretranslate_url, "http://localhost:5000")
+        for hours in ("0", "200", "deux"):
+            with self.assertRaises(SettingsError):
+                Settings.from_env({**base, "NEX_BACKUP_HOURS": hours})
+        with self.assertRaises(SettingsError):
+            Settings.from_env({**base, "NEX_LOG_LEVEL": "BAVARD"})
+
+
+class EnvironmentFile(unittest.TestCase):
+    def test_file_values_comments_quotes_and_priority(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / ".env"
+            path.write_text("# commentaire\n\nNEX_TOKEN=depuis-le-fichier\nexport NEX_INSTANCE_URL=\"https://chat.example.org\"\nNEX_LOG_LEVEL='debug'\nNEX_DATA_DIR=\n", encoding="utf-8")
+            self.assertEqual(read_env_file(path), {"NEX_TOKEN": "depuis-le-fichier", "NEX_INSTANCE_URL": "https://chat.example.org", "NEX_LOG_LEVEL": "debug", "NEX_DATA_DIR": ""})
+            merged = merged_environment({"NEX_TOKEN": "depuis-le-systeme", "NEX_LOG_LEVEL": "  "}, Path(folder))
+            self.assertEqual(merged["NEX_TOKEN"], "depuis-le-systeme")
+            self.assertEqual(merged["NEX_LOG_LEVEL"], "debug")
+            settings = Settings.from_env(merged, Path(folder))
+            self.assertEqual((settings.instance_url, settings.log_level, settings.data_dir), ("https://chat.example.org", "DEBUG", Path(folder) / "data"))
+
+    def test_missing_and_broken_files(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(read_env_file(Path(folder) / ".env"), {})
+            broken = Path(folder) / ".env"
+            broken.write_text("NEX_TOKEN=abc\nceci n'est pas une variable\n", encoding="utf-8")
+            with self.assertRaises(SettingsError) as caught:
+                read_env_file(broken)
+            self.assertIn("line 2", str(caught.exception))
+            broken.write_text("A=" + "x" * 70_000, encoding="utf-8")
+            with self.assertRaises(SettingsError):
+                read_env_file(broken)
+
+
+class ShippedFiles(unittest.TestCase):
+    def test_env_example_is_valid_and_holds_no_secret(self) -> None:
+        example = ROOT / ".env.example"
+        self.assertNotIn(b"\r\n", example.read_bytes())
+        values = read_env_file(example)
+        known = {"NEX_TOKEN", "NEX_INSTANCE_URL", "NEX_DATA_DIR", "NEX_LOG_DIR", "NEX_LOG_LEVEL", "NEX_BACKUP_HOURS", "NEX_ALLOW_INSECURE", "NEX_DEEPL_KEY", "NEX_DEEPL_URL", "NEX_LIBRETRANSLATE_URL", "NEX_LIBRETRANSLATE_KEY"}
+        self.assertLessEqual(set(values), known)
+        for secret in ("NEX_TOKEN", "NEX_DEEPL_KEY", "NEX_LIBRETRANSLATE_KEY"):
+            self.assertEqual(values.get(secret), "", secret)
+        self.assertNotIn("NEX_DATA_DIR", values)
+        self.assertNotIn("NEX_LOG_DIR", values)
+        with self.assertRaises(SettingsError):
+            Settings.from_env(values)
+        filled = Settings.from_env({**values, "NEX_TOKEN": "abc"}, Path(tempfile.gettempdir()))
+        self.assertEqual((filled.log_level, filled.backup_hours, filled.allow_insecure), ("INFO", 24, False))
+
+    def test_service_unit_does_not_restart_on_configuration_or_duplicate_exits(self) -> None:
+        unit = ROOT / "deploy" / "nex-rcord.service"
+        self.assertNotIn(b"\r\n", unit.read_bytes())
+        lines = unit.read_text(encoding="utf-8").splitlines()
+        self.assertIn(f"RestartPreventExitStatus={EXIT_CONFIG} {EXIT_DUPLICATE}", lines)
+        self.assertIn("ExecStart=/opt/nex-rcord/venv/bin/python -m nex_rcord", lines)
+        self.assertIn("EnvironmentFile=/etc/nex-rcord/nex.env", lines)
+
+
+class Logging(unittest.TestCase):
+    def test_rotating_file_hides_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            settings = Settings(token="jeton-tres-secret", instance_url="https://x", data_dir=Path(folder), log_dir=Path(folder) / "logs", deepl_key="cle-deepl-secrete")
+            logger = configure_logging(settings, console=False)
+            try:
+                logger.getChild("runtime").info("jeton %s et cle %s", "jeton-tres-secret", "cle-deepl-secrete")
+                logging.getLogger("rcord_bot").warning("le SDK voit jeton-tres-secret")
+                handlers = list(logger.handlers)
+                for handler in handlers:
+                    handler.flush()
+                content = (Path(folder) / "logs" / "nex.log").read_text(encoding="utf-8")
+                self.assertNotIn("jeton-tres-secret", content)
+                self.assertNotIn("cle-deepl-secrete", content)
+                self.assertEqual(content.count("***"), 3)
+                rotating = handlers[0]
+                self.assertIsInstance(rotating, logging.handlers.RotatingFileHandler)
+                assert isinstance(rotating, logging.handlers.RotatingFileHandler)
+                self.assertEqual((rotating.maxBytes, rotating.backupCount), (LOG_BYTES, LOG_BACKUPS))
+                self.assertEqual((LOG_BYTES, LOG_BACKUPS), (5 * 1024 * 1024, 5))
+            finally:
+                for handler in list(logger.handlers):
+                    logger.removeHandler(handler)
+                    handler.close()
+                for handler in list(logging.getLogger("rcord_bot").handlers):
+                    logging.getLogger("rcord_bot").removeHandler(handler)
+
+
+class SingleInstance(unittest.TestCase):
+    def test_ready_sessions(self) -> None:
+        self.assertEqual(ready_sessions({"application": {"id": "1", "intents": 0, "sessions": 2}}), 2)
+        self.assertIsNone(ready_sessions({"application": {"id": "1", "intents": 0}}))
+        self.assertIsNone(ready_sessions({"application": {"sessions": True}}))
+        self.assertIsNone(ready_sessions(None))
+
+    def test_data_folder_lock_is_exclusive_across_processes(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            lock = DataDirLock(Path(folder) / "nex.lock")
+            lock.acquire()
+            try:
+                script = "import sys; from pathlib import Path; from nex_rcord.core.instance import DataDirLock, InstanceLocked\ntry:\n    DataDirLock(Path(sys.argv[1])).acquire()\nexcept InstanceLocked as error:\n    sys.stderr.write(str(error))\n    sys.exit(3)\n"
+                child = subprocess.run([sys.executable, "-c", script, str(Path(folder) / "nex.lock")], env=child_env(), capture_output=True, text=True, encoding="utf-8", timeout=60)
+                self.assertEqual(child.returncode, 3, child.stderr)
+                self.assertIn("déjà lancé", child.stderr)
+            finally:
+                lock.release()
+            again = DataDirLock(Path(folder) / "nex.lock")
+            again.acquire()
+            again.release()
+
+    def test_second_lock_in_the_same_process_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            first = DataDirLock(Path(folder) / "nex.lock")
+            first.acquire()
+            try:
+                with self.assertRaises(InstanceLocked):
+                    DataDirLock(Path(folder) / "nex.lock").acquire()
+            finally:
+                first.release()
+
+    def test_entry_point_reports_configuration_and_lock_problems(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            missing = subprocess.run([sys.executable, "-m", "nex_rcord"], cwd=folder, env=child_env(), capture_output=True, text=True, encoding="utf-8", timeout=60)
+            self.assertEqual(missing.returncode, EXIT_CONFIG)
+            self.assertIn("NEX_TOKEN", missing.stderr)
+            lock = DataDirLock(Path(folder) / "data" / "nex.lock")
+            lock.acquire()
+            try:
+                env = child_env(NEX_TOKEN="abc", NEX_INSTANCE_URL="http://127.0.0.1:9", NEX_DATA_DIR=str(Path(folder) / "data"))
+                locked = subprocess.run([sys.executable, "-m", "nex_rcord"], cwd=folder, env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)
+            finally:
+                lock.release()
+            self.assertEqual(locked.returncode, EXIT_DUPLICATE)
+            self.assertIn("déjà lancé", locked.stderr)
+            self.assertFalse((Path(folder) / "data" / "nex.db").exists())
+
+    def test_entry_point_reads_the_env_file_of_its_working_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / ".env").write_text("NEX_TOKEN=abc\nNEX_INSTANCE_URL=http://127.0.0.1:9\nNEX_DATA_DIR=donnees\n", encoding="utf-8")
+            lock = DataDirLock(Path(folder) / "donnees" / "nex.lock")
+            lock.acquire()
+            try:
+                locked = subprocess.run([sys.executable, "-m", "nex_rcord"], cwd=folder, env=child_env(), capture_output=True, text=True, encoding="utf-8", timeout=60)
+            finally:
+                lock.release()
+            self.assertEqual(locked.returncode, EXIT_DUPLICATE, locked.stderr)
+            (Path(folder) / ".env").write_text("NEX_TOKEN abc\n", encoding="utf-8")
+            broken = subprocess.run([sys.executable, "-m", "nex_rcord"], cwd=folder, env=child_env(), capture_output=True, text=True, encoding="utf-8", timeout=60)
+            self.assertEqual(broken.returncode, EXIT_CONFIG)
+            self.assertIn("line 1", broken.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

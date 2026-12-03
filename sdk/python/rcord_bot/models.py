@@ -472,6 +472,7 @@ class VoiceStateRefused(TypedDict):
 class ApplicationInfo(TypedDict):
     id: Snowflake
     intents: int
+    sessions: NotRequired[int]
 
 
 class ReadyPayload(TypedDict):

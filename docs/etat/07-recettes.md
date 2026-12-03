@@ -487,3 +487,30 @@ Automatisations, SDK et documentation de J32 :
 - Tests en direct : `RCORD_LIVE_ONLY` filtre les sous-tests (`"radio"`, `"/mod"`, `"TypeScript SDK 0.3"`), `RCORD_LIVE_RUST_LOG` règle les journaux du serveur, et un échec imprime la sortie du robot et du serveur.
 - Paquet de démarrage : 481,05 kB après J50b (la documentation développeur est chargée à la demande, 54,96 kB).
 
+### Garde-fous de J51a-1 (Nex : socle, moteur PNG, modération)
+
+- Nex (`bots/nex-rcord/`) ne dépend que du SDK `sdk/python` et de la bibliothèque standard. Pillow reste facultatif : un dessin doit donner les mêmes pixels avec et sans lui (`test_png`, et `NEX_PNG_BACKEND=pure` pour forcer le moteur pur). Le job CI `sdk` lance les tests sans Pillow, puis `test_png` avec.
+- Invariants vérifiés par `tests/test_invariants.py` :
+  - aucun `print`, aucun import étoilé, aucun commentaire ;
+  - `core/i18n.py` n’importe rien de Nex ;
+  - le cœur n’importe ni `cogs` ni `app`, et ses imports forment un graphe sans cycle ;
+  - `COG_ORDER` liste tous les cogs ;
+  - tout texte sortant passe par `core/outbox.py`, qui neutralise les mentions.
+
+  Un nouvel envoi passe donc par `Outbox` ou `Context.answer`/`update`/`modal`, jamais directement par le SDK.
+- Catalogues : chaque clé existe en FR et en EN avec les mêmes `{variables}`. Les libellés `permissions.*` reprennent ceux de `apps/desktop/ui/src/lib/permissions.ts`. Le vouvoiement est vérifié par test. Fichiers en LF (`.gitattributes`).
+- Interactions :
+  - une route (`registry.route`) ou un menu (`user_menu`, `message_menu`) déclare `answer="reply"`, `"update"` ou `"modal"` ;
+  - `DeadlineGuard` diffère seul 1,5 s avant l’échéance (réponse éphémère différée, ou `deferred_update_message`), et `Context.answer`/`update` attendent ce report avant d’éditer la réponse ;
+  - un gestionnaire qui ouvre une fenêtre se déclare `"modal"`, faute de quoi le report rendrait la fenêtre impossible ;
+  - répondre avant d’écrire au journal : la fenêtre REST du SDK (20 requêtes par 10 s) fait attendre les envois au journal ;
+  - une soumission de fenêtre ne porte pas `message` : décider de la mise à jour selon la route, pas selon `interaction.message`.
+- Rcord exige `MANAGE_ROLES` (« Gérer les permissions ») dans le salon pour une surcharge (tableau de `rest-api.md` corrigé en J51a-1, il disait encore `MANAGE_CHANNELS`). Il exige `SEND_MESSAGES` pour lancer une interaction dans un salon. La suppression groupée prend de 2 à 100 identifiants : passer par `deletion_batches`.
+- Hiérarchie : absence de rôle = −1, un rôle en position 0 l’emporte (comme `roles::top_position` du serveur).
+- Instance unique :
+  - `READY.application.sessions` est le rang de la session au moment où elle est admise (`SessionSlot::rank`), et le `READY` neuf d’une reprise prend `open_sessions` ;
+  - Nex ne regarde que son premier `READY` ;
+  - toute modification de `BotRegistry::admit` doit garder ce rang exact (test `bots.rs` et `e2e_bots_webhooks_interactions`).
+- Test réel `tests/test_live.py` : il lance `target/debug/rcord-server` (ou `RCORD_SERVER_BIN`) et Nex par `python -m nex_rcord` ; `NEX_LIVE_LOG_LEVEL=DEBUG` rend le journal de Nex bavard. Il attend la réponse finale d’une interaction par `Watcher.answer` (création ou édition : une réponse différée arrive vide, puis éditée). Le serveur réencode les PNG : comparer les pixels décodés, jamais les octets. Les membres exclus temporairement ne parlent plus : lever l’exclusion avant de tester un verrou. Un même modérateur enchaîne deux `%note` sous le délai : faire envoyer la seconde par le propriétaire.
+- Le test réel est sauté en CI (le job `sdk` ne compile pas le serveur) : le lancer à la main avant de pousser une modification de Nex.
+- Scripts d’édition : écrire le script Python par l’outil Write. Un heredoc de Git Bash a transformé des `\\n` en vrais retours à la ligne dans des chaînes Python (J51a-1).

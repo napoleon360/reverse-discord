@@ -550,7 +550,7 @@ export interface ReadyPayload {
   guilds: Guild[];
   channels?: Channel[];
   voice_states?: VoiceState[];
-  application?: { id: Snowflake; intents: number };
+  application?: { id: Snowflake; intents: number; sessions?: number };
 }
 
 export interface GuildCreatePayload {

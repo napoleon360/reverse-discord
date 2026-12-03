@@ -1,5 +1,9 @@
 # Journal des versions de rcord-bot (TypeScript)
 
+## Non publié (jalon J51a-1)
+
+- `ReadyPayload.application.sessions` (facultatif) : nombre de sessions gateway ouvertes par l’application au moment du `READY`, elle comprise (serveur J51a-1).
+
 ## 0.3.0 — 2 décembre 2026 (jalon J50b)
 
 Couvre les primitives de l'API des robots v3 (J50a). Même API conceptuelle que le SDK Python 0.3.0, aux conventions de nommage près.

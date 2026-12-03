@@ -223,8 +223,9 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.01)
         self.assertEqual(second.sent[1], {"op": Opcode.HEARTBEAT, "d": 3})
         second.drop(4014)
-        with self.assertRaises(GatewayFatalError):
+        with self.assertRaises(GatewayFatalError) as fatal:
             await asyncio.wait_for(running, 1)
+        self.assertEqual(fatal.exception.close_code, 4014)
         self.assertEqual(events, ["READY", "MESSAGE_CREATE", "RESUMED"])
         refused = GatewayConnection("ws://pi.local/gateway", "bad", 513, ignore, connect=connect)
         attempt = asyncio.create_task(refused.run())

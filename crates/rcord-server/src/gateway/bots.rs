@@ -27,6 +27,13 @@ pub struct BotRegistry {
 pub struct SessionSlot {
     registry: Arc<BotRegistry>,
     application_id: ApplicationId,
+    rank: usize,
+}
+
+impl SessionSlot {
+    pub fn rank(&self) -> usize {
+        self.rank
+    }
 }
 
 impl Drop for SessionSlot {
@@ -115,7 +122,15 @@ impl BotRegistry {
         Some(SessionSlot {
             registry: Arc::clone(self),
             application_id,
+            rank: *count,
         })
+    }
+
+    pub fn open_sessions(&self, application_id: ApplicationId) -> usize {
+        lock(&self.sessions)
+            .get(&application_id)
+            .copied()
+            .unwrap_or(0)
     }
 
     pub fn settle(&self, application_id: ApplicationId) {
@@ -237,8 +252,11 @@ mod tests {
                 Admission::Crowded => {}
                 Admission::Backoff(_) => panic!("burst refused too early"),
             }
+            assert_eq!(slots.last().map(SessionSlot::rank), Some(slots.len()));
+            assert_eq!(registry.open_sessions(APP), slots.len());
             if slots.len() == BOT_GATEWAY_SESSIONS_MAX {
                 slots.clear();
+                assert_eq!(registry.open_sessions(APP), 0);
             }
         }
         let later = start + Duration::from_millis(10);
