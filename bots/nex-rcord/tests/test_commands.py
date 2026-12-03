@@ -10,7 +10,8 @@ from rcord_bot.models import Message
 
 from nex_rcord.app import REQUESTED_INTENTS
 from nex_rcord.cogs import load_cogs
-from nex_rcord.core.commands import COOLDOWN_MAX, COOLDOWN_MIN, GUARD_MARGIN, Command, CommandRegistry, DeadlineGuard, Services
+from nex_rcord.core.commands import COOLDOWN_MAX, COOLDOWN_MIN, GUARD_MARGIN, Command, CommandRegistry, Context, DeadlineGuard, Services
+from nex_rcord.core.errors import NexError
 from nex_rcord.core.host import Host
 from nex_rcord.core.parsers import tokenize
 from nex_rcord.core.pipeline import MessagePipeline
@@ -289,6 +290,53 @@ class DeadlineGuards(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(registry.answer_mode("qwarn:submit"), "reply")
             self.assertEqual(registry.answer_mode("hist:page"), "update")
             self.assertIsNone(registry.answer_mode("inconnu:route"))
+        finally:
+            harness.close()
+
+
+class RecordingRest:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, Any]] = []
+
+    async def post(self, path: str, body: Any, **_options: Any) -> Any:
+        self.calls.append(("POST", path, body))
+        return {"id": "9100", "channel_id": CHANNEL, "author_id": "1", "content": ""}
+
+    async def patch(self, path: str, body: Any, **_options: Any) -> Any:
+        self.calls.append(("PATCH", path, body))
+        return {"id": "9100", "channel_id": CHANNEL, "author_id": "1", "content": ""}
+
+
+class GuardedErrors(unittest.IsolatedAsyncioTestCase):
+    async def test_an_error_after_a_deferred_update_never_overwrites_the_clicked_message(self) -> None:
+        harness = Harness()
+        try:
+            async def slow_failure(ctx: Context, args: list[str]) -> None:
+                await asyncio.sleep(0.3)
+                raise NexError("errors.api_not_found")
+
+            harness.registry.route("test:slow", slow_failure, answer="update")
+            now = [0.0]
+            rest = RecordingRest()
+            payload: Any = {
+                "id": "4343",
+                "token": "jeton-interaction",
+                "application_id": "1",
+                "guild_id": GUILD,
+                "channel_id": CHANNEL,
+                "user": {"id": MODERATOR, "username": "moderatrice"},
+                "data": {"type": "component", "custom_id": "nex:test:slow:1"},
+                "message": {"id": "9001", "channel_id": CHANNEL, "author_id": "1", "content": "fiche du cas"},
+            }
+            interaction = Interaction(payload, cast("Any", rest), clock=lambda: now[0])
+            now[0] = interaction.deadline - GUARD_MARGIN - 0.05
+            await harness.registry.handle_interaction(interaction)
+            self.assertEqual([call[0] for call in rest.calls], ["POST", "POST"])
+            self.assertTrue(rest.calls[0][1].endswith("/callback"))
+            self.assertEqual(rest.calls[0][2], {"type": "deferred_update_message"})
+            self.assertTrue(rest.calls[1][1].endswith("/followups"))
+            self.assertIs(rest.calls[1][2].get("ephemeral"), True)
+            self.assertIn("introuvable", rest.calls[1][2]["content"])
         finally:
             harness.close()
 

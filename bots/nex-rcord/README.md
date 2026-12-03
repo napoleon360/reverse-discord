@@ -84,6 +84,8 @@ journalctl -u nex-rcord -f
 
 L’unité range les données dans `/var/lib/nex-rcord` et le journal dans `/var/log/nex-rcord`. Laissez donc `NEX_DATA_DIR` et `NEX_LOG_DIR` commentés dans `/etc/nex-rcord/nex.env`. `systemctl stop nex-rcord` envoie SIGTERM, que Nex traite comme Ctrl+C.
 
+Si Nex s’arrête avec le code 3 parce qu’une autre copie tourne vraiment, l’unité abandonne après cinq essais (environ deux minutes et demie) ; arrêtez l’autre copie, puis `sudo systemctl reset-failed nex-rcord` et `sudo systemctl start nex-rcord`.
+
 Pour mettre Nex à jour, recopiez `nex_rcord` (et le SDK s’il a changé), puis `sudo systemctl restart nex-rcord`.
 
 ## Qui lance Nex ?
@@ -182,7 +184,7 @@ Nex ne traduit jamais un message chiffré d’une conversation secrète. Si le s
 | 2 | configuration invalide (`NEX_TOKEN` absent, URL refusée, `.env` mal formé) |
 | 3 | une autre copie tourne déjà (même dossier de données ou même jeton) |
 
-L’unité systemd ne relance pas Nex après les codes 2 et 3.
+L’unité systemd ne relance pas Nex après le code 2. Après le code 3, elle réessaie toutes les 30 secondes : après une coupure de courant, la session d’avant reste ouverte jusqu’à 90 secondes côté rcord. Elle abandonne après cinq échecs en cinq minutes, le cas d’une vraie seconde copie.
 
 ## Tests
 

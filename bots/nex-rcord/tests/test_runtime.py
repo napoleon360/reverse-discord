@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import logging.handlers
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 import nex_rcord
+from nex_rcord.app import EXIT_OK, Nex
 from nex_rcord.core.config import LOG_BACKUPS, LOG_BYTES, Settings, SettingsError, configure_logging, merged_environment, read_env_file
 from nex_rcord.core.instance import EXIT_CONFIG, EXIT_DUPLICATE, DataDirLock, InstanceLocked, ready_sessions
 
@@ -98,11 +102,14 @@ class ShippedFiles(unittest.TestCase):
         filled = Settings.from_env({**values, "NEX_TOKEN": "abc"}, Path(tempfile.gettempdir()))
         self.assertEqual((filled.log_level, filled.backup_hours, filled.allow_insecure), ("INFO", 24, False))
 
-    def test_service_unit_does_not_restart_on_configuration_or_duplicate_exits(self) -> None:
+    def test_service_unit_retries_a_duplicate_but_not_a_bad_configuration(self) -> None:
         unit = ROOT / "deploy" / "nex-rcord.service"
         self.assertNotIn(b"\r\n", unit.read_bytes())
         lines = unit.read_text(encoding="utf-8").splitlines()
-        self.assertIn(f"RestartPreventExitStatus={EXIT_CONFIG} {EXIT_DUPLICATE}", lines)
+        self.assertIn(f"RestartPreventExitStatus={EXIT_CONFIG}", lines)
+        self.assertIn("RestartSec=30", lines)
+        self.assertIn("StartLimitIntervalSec=300", lines)
+        self.assertIn("StartLimitBurst=5", lines)
         self.assertIn("ExecStart=/opt/nex-rcord/venv/bin/python -m nex_rcord", lines)
         self.assertIn("EnvironmentFile=/etc/nex-rcord/nex.env", lines)
 
@@ -133,6 +140,81 @@ class Logging(unittest.TestCase):
                     handler.close()
                 for handler in list(logging.getLogger("rcord_bot").handlers):
                     logging.getLogger("rcord_bot").removeHandler(handler)
+
+
+UNREACHABLE = "http://127.0.0.1:9"
+
+
+def drop_handlers() -> None:
+    for name in ("nex", "rcord_bot"):
+        logger = logging.getLogger(name)
+        for handler in list(logger.handlers):
+            logger.removeHandler(handler)
+            handler.close()
+
+
+def log_text(folder: Path) -> str:
+    target = folder / "logs" / "nex.log"
+    return target.read_text(encoding="utf-8") if target.exists() else ""
+
+
+class CleanStop(unittest.TestCase):
+    def test_a_stop_request_closes_the_base_and_frees_the_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            folder = Path(raw)
+            settings = Settings(token="jeton-de-test", instance_url=UNREACHABLE, data_dir=folder / "data", log_dir=folder / "logs", allow_insecure=True)
+            nex = Nex(settings, console_logs=False)
+            saved = {signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)}
+
+            async def scenario() -> int:
+                running = asyncio.create_task(nex.run())
+                deadline = time.monotonic() + 30
+                while "Nex starts against" not in log_text(folder):
+                    if running.done() or time.monotonic() > deadline:
+                        raise AssertionError(f"Nex never started: {log_text(folder)}")
+                    await asyncio.sleep(0.05)
+                nex.request_stop()
+                return await asyncio.wait_for(running, 30)
+
+            try:
+                code = asyncio.run(scenario())
+            finally:
+                drop_handlers()
+                for signum, handler in saved.items():
+                    signal.signal(signum, handler)
+            self.assertEqual(code, EXIT_OK)
+            journal = log_text(folder)
+            self.assertIn("stopping Nex", journal)
+            self.assertIn("Nex stopped", journal)
+            self.assertTrue(settings.database.exists())
+            again = DataDirLock(settings.lock_file)
+            again.acquire()
+            again.release()
+
+    @unittest.skipIf(os.name == "nt", "Windows cannot deliver SIGTERM or SIGINT to a child without killing it")
+    def test_sigterm_and_sigint_stop_the_process_cleanly(self) -> None:
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            with tempfile.TemporaryDirectory() as raw:
+                folder = Path(raw)
+                env = child_env(NEX_TOKEN="jeton-de-test", NEX_INSTANCE_URL=UNREACHABLE, NEX_DATA_DIR=str(folder / "data"), NEX_LOG_DIR=str(folder / "logs"))
+                child = subprocess.Popen([sys.executable, "-m", "nex_rcord"], cwd=folder, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    deadline = time.monotonic() + 30
+                    while "Nex starts against" not in log_text(folder):
+                        if child.poll() is not None or time.monotonic() > deadline:
+                            raise AssertionError(f"Nex never started: {log_text(folder)}")
+                        time.sleep(0.05)
+                    child.send_signal(signum)
+                    code = child.wait(timeout=30)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait(timeout=10)
+                self.assertEqual(code, EXIT_OK, f"{signum}: {log_text(folder)}")
+                self.assertIn("Nex stopped", log_text(folder))
+                again = DataDirLock(folder / "data" / "nex.lock")
+                again.acquire()
+                again.release()
 
 
 class SingleInstance(unittest.TestCase):

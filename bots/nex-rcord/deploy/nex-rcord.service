@@ -17,8 +17,8 @@ Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/opt/nex-rcord/venv/bin/python -m nex_rcord
 Restart=on-failure
-RestartSec=10
-RestartPreventExitStatus=2 3
+RestartSec=30
+RestartPreventExitStatus=2
 KillSignal=SIGTERM
 TimeoutStopSec=30
 MemoryMax=256M

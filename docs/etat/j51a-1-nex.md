@@ -16,7 +16,7 @@ Paquet Python `bots/nex-rcord/nex_rcord/`, lancé par `python -m nex_rcord`. Dé
 | Traduction | `core/translate.py` | DeepL et LibreTranslate ; désactivée par défaut ; jamais de message chiffré. |
 | PNG | `core/png_engine/` | Encodeur et décodeur zlib + struct, formes, dégradés, barres, cercles, courbes et bruit, police bitmap accentuée anticrénelée, carte 900×280, Pillow au pixel près s’il est installé. |
 | Modération | `core/sanctions.py`, `core/scheduler.py`, `cogs/moderation.py`, `cogs/menus.py`, `cogs/config.py`, `cogs/general.py` | Seize sous-commandes `/mod`, casier numéroté, journal, MP, paliers, expiration, levée des bannissements temporaires persistante, `/config` et `/langue`. |
-| Déploiement | `README.md`, `.env.example`, `deploy/nex-rcord.service` | PC et Raspberry Pi (systemd durci, données dans `/var/lib/nex-rcord`, pas de relance après les codes 2 et 3), section « Qui lance Nex ? ». |
+| Déploiement | `README.md`, `.env.example`, `deploy/nex-rcord.service` | PC et Raspberry Pi (systemd durci, données dans `/var/lib/nex-rcord`, pas de relance après le code 2, nouvel essai toutes les 30 s après le code 3), section « Qui lance Nex ? ». |
 
 ## Instance unique
 
@@ -41,7 +41,7 @@ Paquet Python `bots/nex-rcord/nex_rcord/`, lancé par `python -m nex_rcord`. Dé
 
 ## Tests
 
-- **Unitaires** : 153 tests en 11 modules (`tests/`), plus le test réel.
+- **Unitaires** : 156 tests en 11 modules (`tests/`), plus le test réel.
   - Invariants : pas de `print`, pas d’import étoilé, aucun commentaire, `i18n` sans dépendance interne, graphe d’imports du cœur sans cycle, ordre explicite des cogs, texte sortant seulement par l’outbox, catalogues en LF.
   - Parité FR/EN des clés et des `{variables}`.
   - Analyseurs.
@@ -50,7 +50,8 @@ Paquet Python `bots/nex-rcord/nex_rcord/`, lancé par `python -m nex_rcord`. Dé
   - Migrations et sauvegardes.
   - Modération : paliers, casier, numéros jamais réutilisés, hiérarchie, levée après redémarrage, lots de suppression.
   - Traduction contre des faux services HTTP.
-  - Garde de délai.
+  - Garde de délai, dont une erreur levée après le report d’une mise à jour : elle part en suivi éphémère, sans toucher au message cliqué (vrai `Interaction` du SDK).
+  - Arrêt propre : une demande d’arrêt donne le code 0, « Nex stopped » et un verrou libéré. Les vrais SIGTERM et SIGINT, envoyés à un processus enfant, sont testés seulement sous Linux (en CI) : Windows ne sait pas les envoyer sans tuer le processus.
   - `.env` et fichiers livrés.
 - **Test réel** (`tests/test_live.py`, 27 s) : un `rcord-server` éphémère, trois comptes et Nex comme processus séparé. Il parcourt dans l’ordre :
   - `/config logs` et les paliers ;
@@ -66,8 +67,12 @@ Paquet Python `bots/nex-rcord/nex_rcord/`, lancé par `python -m nex_rcord`. Dé
   - la carte PNG en pièce jointe (mêmes pixels après le réencodage du serveur) ;
   - un redémarrage sans resynchronisation ;
   - le jumeau refusé.
-- **Python 3.11** (`uv`) : 154 tests, dont 1 sauté (Pillow absent de cet environnement).
-- **Pyright strict** : 0 erreur, dans le dossier du robot comme à la racine (`pyrightconfig.json` couvre désormais `bots/nex-rcord`).
+- **Python 3.13** : 157 tests, dont 1 sauté (le vrai signal, sous Windows).
+- **Python 3.11** (`uv`) :
+  - la suite complète avant les trois derniers tests : 154 tests, dont 1 sauté (Pillow absent de cet environnement) ;
+  - ensuite `test_runtime` et `test_commands` : 38 tests, dont 1 sauté ;
+  - `test_png` avec Pillow 12.0.0 (la version que la CI installe) : 14 tests.
+- **Pyright strict** : 0 erreur, dans le dossier du robot (plateformes Windows et Linux) comme à la racine (`pyrightconfig.json` couvre désormais `bots/nex-rcord`).
 - **CI** : job `sdk` étendu. Les tests unitaires tournent avec et sans Pillow, puis Pyright. Le test réel y est sauté, car ce job ne compile pas `rcord-server`.
 
 ## Mesures
@@ -85,8 +90,8 @@ Carte 900×280 sur le PC de développement. Non mesurée sur un Raspberry Pi 4.
 1. Python 3.11 minimum au lieu de 3.10 : le SDK 0.3 l’exige.
 2. Fournisseur `google_web` reporté : point d’accès non publié et hors des conditions d’utilisation de Google.
 3. `READY.application.sessions` ajouté au protocole pour détecter une seconde copie avant tout traitement. Le serveur n’en est pas changé autrement : deux sessions restent admises, la limite reste `4014`.
-4. Le `.env` du dossier de lancement est lu par Nex, une variable d’environnement l’emportant. Sous systemd, la configuration vit dans `/etc/nex-rcord/nex.env` (`EnvironmentFile`).
-5. Réponses différées automatiquement 1,5 s avant l’échéance, et réponse avant l’écriture au journal.
+4. Le `.env` du dossier de lancement est lu par Nex, une variable d’environnement l’emportant. Sous systemd, la configuration vit dans `/etc/nex-rcord/nex.env` (`EnvironmentFile`). Pas de relance après le code 2. Après le code 3, nouvel essai toutes les 30 s (session d’avant une coupure de courant) et abandon après cinq échecs en cinq minutes.
+5. Réponses différées automatiquement 1,5 s avant l’échéance. La fiche d’un cas est mise à jour avant l’écriture au journal ; ailleurs, le journal passe d’abord et le report tient le délai.
 6. Signalements envoyés au salon du journal (demande du prompt), et non aux signalements natifs de rcord (`/guilds/{id}/reports`).
 7. Dans un salon verrouillé, `unlock` se lance depuis un autre salon : rcord exige « Envoyer des messages » pour une interaction, comme Discord pour les commandes utilisateur.
 8. Bannissement sans purge des messages (le `softban` purge) : hors du prompt.

@@ -62,7 +62,7 @@ jobs:
           PYTHONPATH: ../../sdk/python
         run: |
           python -B -m unittest discover -s tests -t . -v
-          python -m pip install --disable-pip-version-check pillow
+          python -m pip install --disable-pip-version-check pillow==12.0.0
           python -B -m unittest tests.test_png -v
           npx --yes pyright@1.1.408
       - name: Developer docs snippets
