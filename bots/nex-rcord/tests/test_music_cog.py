@@ -9,13 +9,14 @@ from nex_rcord.cogs.music import MusicCog
 from nex_rcord.core.guilds import VoiceMember
 from nex_rcord.core.music_store import MusicStore
 from nex_rcord.core.player import Player
-from tests.slash import CHANNEL, Panels, Reply
+from tests.slash import CHANNEL, PANEL_MESSAGE, Panels, Reply
 from tests.support import BOT, BOT_ROLE, CHIEF, GUILD, HELPER_ROLE, MEMBER, MODERATOR, OTHER, World, role
 from tests.test_music import FakeVoice, until
 
 VOICE = "4000"
 LOUNGE = "4001"
 STEP = 3.5
+STALE_MESSAGE = "8801"
 BOT_BITS = Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES | Permissions.CONNECT | Permissions.SPEAK
 
 
@@ -39,9 +40,11 @@ class MusicCommands(unittest.IsolatedAsyncioTestCase):
         self.panels.world.clock.advance(STEP)
         return await self.panels.slash(author, path, **options)
 
-    async def click(self, author: str, custom_id: str, values: list[str] | None = None) -> Reply:
+    async def click(self, author: str, custom_id: str, values: list[str] | None = None, *, message_id: str | None = None) -> Reply:
         self.panels.world.clock.advance(STEP)
-        return await self.panels.click(author, custom_id, values)
+        player = self.cog.player(GUILD)
+        controller = None if player is None else player.controller_id
+        return await self.panels.click(author, custom_id, values, message_id=message_id or controller or PANEL_MESSAGE)
 
     def listen(self, *users: str, channel: str = VOICE) -> None:
         self.panels.world.guilds.voice = [VoiceMember(BOT, VOICE, True, True), *(VoiceMember(user, channel, False, True) for user in users)]
@@ -73,6 +76,31 @@ class MusicCommands(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(replaced.message_id, posted.message_id)
         retired = self.panels.world.sender.edits[-1]
         self.assertEqual((retired.message_id, retired.components), (posted.message_id, []))
+
+    async def test_an_orphan_controller_is_adopted_and_a_stale_one_is_retired(self) -> None:
+        sender = self.panels.world.sender
+        await self.slash(MEMBER, "music radio", station="lofi")
+        orphan = self.player().controller_id
+        assert orphan is not None
+        lost = self.cog.players.pop(GUILD)
+        await lost.shutdown()
+        posts = len(sender.posts)
+        adopted = await self.click(MEMBER, "nexp:mu:station", ["pluie"], message_id=orphan)
+        self.assertEqual(len(sender.posts), posts)
+        self.assertEqual((self.player().text_channel_id, self.player().controller_id), (CHANNEL, orphan))
+        self.assertEqual(adopted.custom_ids, [])
+        self.panels.world.clock.advance(4)
+        await self.cog.flush()
+        refreshed = sender.edits[-1]
+        self.assertEqual(refreshed.message_id, orphan)
+        self.assertIn("nexp:mu:pause", str([cast("Any", row).to_dict() for row in refreshed.components]))
+        current = self.player().current
+        assert current is not None
+        self.assertEqual(current.ref, "pluie")
+        stale = await self.click(MEMBER, "nexp:mu:pause", message_id=STALE_MESSAGE)
+        self.assertEqual(stale.custom_ids, [])
+        self.assertIn("remplacé par un plus récent", stale.text)
+        self.assertEqual(self.player().controller_id, orphan)
 
     async def test_a_member_outside_voice_cannot_start_or_control(self) -> None:
         refused = await self.slash(CHIEF, "music radio", station="pluie")

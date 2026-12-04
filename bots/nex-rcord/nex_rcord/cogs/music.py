@@ -334,7 +334,14 @@ class MusicCog:
     async def answer_click(self, ctx: Context, player: Player) -> None:
         message = None if ctx.interaction is None else ctx.interaction.message
         clicked = None if message is None else str(message.get("id"))
-        if clicked is not None and clicked == player.controller_id and self.can_edit_now(ctx.guild_id):
+        if clicked is not None and player.controller_id is None:
+            player.text_channel_id = ctx.channel_id
+            player.controller_id = clicked
+        if clicked is not None and clicked != player.controller_id:
+            self.dirty.add(ctx.guild_id)
+            await ctx.replace(self.retired(ctx.guild_id, "music.moved_player"))
+            return
+        if clicked is not None and self.can_edit_now(ctx.guild_id):
             self.last_edit[ctx.guild_id] = self.clock()
             self.dirty.discard(ctx.guild_id)
             panel = self.controller(ctx.guild_id, player)

@@ -201,11 +201,11 @@ class Panels:
         data: dict[str, Any] = {"type": "message_command", "name": name, "command_id": "77", "target_id": target, "resolved": {"messages": {target: message}}}
         return await self._run(author, data)
 
-    async def click(self, author: str, custom_id: str, values: list[str] | None = None) -> Reply:
+    async def click(self, author: str, custom_id: str, values: list[str] | None = None, *, message_id: str = PANEL_MESSAGE) -> Reply:
         data: dict[str, Any] = {"type": "component", "custom_id": custom_id, "component_type": "button" if values is None else "select"}
         if values is not None:
             data["values"] = values
-        return await self._run(author, data, {"id": PANEL_MESSAGE, "channel_id": CHANNEL, "author_id": "1", "content": ""})
+        return await self._run(author, data, {"id": message_id, "channel_id": CHANNEL, "author_id": "1", "content": ""})
 
     async def submit(self, author: str, custom_id: str, fields: dict[str, str]) -> Reply:
         data = {"type": "modal_submit", "custom_id": custom_id, "fields": [{"custom_id": key, "value": value} for key, value in fields.items()]}
