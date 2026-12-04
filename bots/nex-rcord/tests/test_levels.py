@@ -284,6 +284,18 @@ class MessageXp(Base):
         self.assertTrue(inverted.ephemeral)
         self.assertEqual(self.xp.settings(GUILD).gain_min, 60)
 
+    async def test_webhook_robot_and_automation_messages_earn_nothing_even_under_a_member_id(self) -> None:
+        marks: list[dict[str, object]] = [
+            {"author_bot": True},
+            {"app": {"webhook_id": "7701", "embeds": [], "components": []}},
+            {"app": {"automation_id": "7702", "embeds": [], "components": []}},
+            {"app": {"application_id": "7703", "embeds": [], "components": []}},
+        ]
+        for index, mark in enumerate(marks):
+            message = cast("Message", {"id": str(41_000 + index), "channel_id": GENERAL, "guild_id": GUILD, "author_id": MEMBER, "content": "Bonjour à tous les amis", **mark})
+            await self.panels.pipeline.process(message)
+        self.assertEqual((self.xp.profile(GUILD, MEMBER).messages, self.xp.profile(GUILD, MEMBER).total_xp), (0, 0))
+
     async def test_a_disabled_system_and_robots_earn_nothing(self) -> None:
         self.xp.update(GUILD, enabled=False)
         await self.say(MEMBER, "Bonjour à tous")

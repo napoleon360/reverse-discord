@@ -264,6 +264,11 @@ class LevelsAgainstRealServer(unittest.IsolatedAsyncioTestCase):
             self.assertIn(catalog.text("fr", "levels.kinds.messages"), str(embeds_of(by_messages)[0].get("title")))
             self.assertIn(f"<@{camille.id}>", lines_of(by_messages)[0])
             self.assertIn(catalog.text("fr", "levels.board_messages", count="3"), lines_of(by_messages)[0])
+            weekly = await self.press_in_place(owner, general, board, control(by_messages, "xpc:period"), ["semaine"])
+            title = str(embeds_of(weekly)[0].get("title"))
+            self.assertIn(catalog.text("fr", "levels.periods.semaine"), title)
+            self.assertIn(catalog.text("fr", "levels.kinds.messages"), title)
+            self.assertIn(f"<@{camille.id}>", lines_of(weekly)[0])
 
             added = await self.command(owner, general, "xp", "add", membre=dominique.id, quantite=500)
             await self.press_in_place(owner, general, added, control(added, "xpa:add"))
