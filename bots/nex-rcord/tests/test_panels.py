@@ -29,8 +29,9 @@ class HelpCenter(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(counts["Configuration"], f"{sum(1 for command in commands if category_of(command) == 'config')} commande(s)")
         self.assertEqual(counts["Sécurité"], f"{sum(1 for command in commands if category_of(command) == 'security')} commande(s)")
         self.assertEqual(counts["Accueil et rôles"], f"{sum(1 for command in commands if category_of(command) == 'welcome')} commande(s)")
+        self.assertEqual(counts["Niveaux"], f"{sum(1 for command in commands if category_of(command) == 'levels')} commande(s)")
         self.assertEqual(counts["Menus contextuels"], f"{len(self.panels.registry.menus)} commande(s)")
-        self.assertEqual(reply.option_values("help:cat"), ["general", "moderation", "security", "welcome", "config", "menus"])
+        self.assertEqual(reply.option_values("help:cat"), ["general", "moderation", "security", "welcome", "levels", "config", "menus"])
         self.assertEqual(reply.labels, ["Rechercher"])
 
     async def test_every_registered_command_is_listed_once(self) -> None:
@@ -137,8 +138,9 @@ class ConfigPanel(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fields["Langue"], "français")
         self.assertEqual(
             home.option_values("cfg:open"),
-            ["logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees", "automod", "antiraid", "antinuke", "captcha", "arrivee", "depart", "autoroles", "reglement", "panneaux"],
+            ["logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees", "automod", "antiraid", "antinuke", "captcha", "arrivee", "depart", "autoroles", "reglement", "panneaux", "niveaux", "multiplicateurs", "recompenses", "annonces"],
         )
+        self.assertIn("Niveaux : désactivé", fields["Niveaux"])
         self.assertIn("AutoMod : 0 règles actives sur 9", fields["Sécurité"])
         self.assertIn("Captcha : aucun salon de vérification", fields["Sécurité"])
         self.assertIn("Arrivées : désactivé", fields["Accueil et rôles"])

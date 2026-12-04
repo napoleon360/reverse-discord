@@ -18,8 +18,8 @@ def ordinal(number: int, locale: str) -> str:
     return f"{number}er" if number == 1 else f"{number}e"
 
 
-def unknown_variables(template: str) -> list[str]:
-    return sorted({name for name in _UNKNOWN.findall(template) if name not in VARIABLES})
+def unknown_variables(template: str, allowed: tuple[str, ...] = VARIABLES) -> list[str]:
+    return sorted({name for name in _UNKNOWN.findall(template) if name not in allowed})
 
 
 def clip(text: str, limit: int = CONTENT_MAX) -> str:

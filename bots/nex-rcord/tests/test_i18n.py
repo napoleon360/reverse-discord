@@ -9,6 +9,7 @@ from pathlib import Path
 
 import nex_rcord
 from nex_rcord.core.i18n import DEFAULT_LOCALE, LOCALE_DIR, LOCALES, Catalog, fill, format_date, normalize_locale, placeholders, resolve_locale
+from nex_rcord.core.levels import ANNOUNCE_MODES, ANNOUNCE_STYLES, BOARD_KINDS, BOARD_PERIODS, REWARD_MODES
 from nex_rcord.cogs.welcome_roles import MASS_TARGETS
 from nex_rcord.core.automod import ACTIONS, LISTED_RULES
 from nex_rcord.core.captcha import SENTENCES
@@ -18,8 +19,8 @@ from nex_rcord.core.sanctions import PURGE_CHOICES
 from nex_rcord.core.welcome_store import AUTOROLE_MODES
 
 PACKAGE = Path(nex_rcord.__file__).resolve().parent
-SECTIONS = ("logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees", "automod", "antiraid", "antinuke", "captcha", "arrivee", "depart", "autoroles", "reglement", "panneaux")
-KEY = re.compile(r"^(?:actions|automod|autoroles|ban|captcha|cases|clearwarns|commands|config|diagnostic|dm|errors|hierarchy|language|lock|massrole|menus|moderation|note|nuke|options|permissions|raid|rolepanels|rules|security|slowmode|tempban|thresholds|timeout|translation|unban|unlock|untimeout|unwarn|welcome)\.[a-z_.\-]+$")
+SECTIONS = ("logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees", "automod", "antiraid", "antinuke", "captcha", "arrivee", "depart", "autoroles", "reglement", "panneaux", "niveaux", "multiplicateurs", "recompenses", "annonces")
+KEY = re.compile(r"^(?:actions|automod|autoroles|ban|captcha|cases|clearwarns|commands|config|diagnostic|dm|errors|hierarchy|language|levels|lock|massrole|menus|moderation|note|nuke|options|permissions|raid|rolepanels|rules|security|slowmode|tempban|thresholds|timeout|translation|unban|unlock|untimeout|unwarn|welcome)\.[a-z_.\-]+$")
 
 
 def literal_keys() -> set[str]:
@@ -65,12 +66,19 @@ class CatalogParity(unittest.TestCase):
             "actions.": ("warn", "unwarn", "clearwarns", "timeout", "untimeout", "kick", "ban", "unban", "softban", "note"),
             "syntax.": ("boolean", "channel", "duration", "integer", "member", "members", "role", "text", "word"),
             "help.examples.": ("boolean", "channel", "duration", "member", "members", "role", "text", "word"),
-            "help.categories.": ("general", "moderation", "security", "welcome", "config", "menus"),
-            "help.blurb.": ("general", "moderation", "security", "welcome", "config", "menus"),
-            "help.menu.": ("infos-membre", "casier", "warn-rapide", "signaler-au-staff", "infos-traduire-message"),
+            "help.categories.": ("general", "moderation", "security", "welcome", "levels", "config", "menus"),
+            "help.blurb.": ("general", "moderation", "security", "welcome", "levels", "config", "menus"),
+            "help.menu.": ("infos-membre", "casier", "warn-rapide", "signaler-au-staff", "infos-traduire-message", "fond-de-carte-xp"),
             "config.sections.": SECTIONS,
             "config.blurb.": SECTIONS,
-            "config.groups.": ("security", "welcome"),
+            "config.groups.": ("security", "welcome", "levels"),
+            "levels.kinds.": BOARD_KINDS,
+            "levels.periods.": BOARD_PERIODS,
+            "levels.reward_modes.": REWARD_MODES,
+            "levels.announce_modes.": ANNOUNCE_MODES,
+            "levels.announce_styles.": ANNOUNCE_STYLES,
+            "levels.confirm_": ("add", "set", "reset", "wipe", "move"),
+            "levels.toggled_": ("enabled_on", "enabled_off", "voice_enabled_on", "voice_enabled_off", "antifarm_on", "antifarm_off"),
             "moderation.log_titles.": ("clear", "lock", "unlock", "slowmode"),
             "moderation.purge.": PURGE_CHOICES,
             "automod.rules.": AUTOMOD_RULES,

@@ -11,7 +11,8 @@ from rcord_bot import RcordBot
 from .commands import CommandRegistry, Services
 from .events import EventHub
 from .pipeline import MessagePipeline
-from .safe_fetch import fetch_public
+from .safe_fetch import DEFAULT_IMAGE_HOSTS, Resolver, fetch_image, fetch_public, system_resolver
+from .xp_service import LevelsService
 from .sections import ConfigSections
 
 
@@ -27,3 +28,7 @@ class Host:
     randomness: random.Random = field(default_factory=secrets.SystemRandom)
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     fetch: Callable[[str], bytes | None] = fetch_public
+    fetch_image: Callable[[str], bytes | None] = fetch_image
+    resolver: Resolver = system_resolver
+    image_hosts: tuple[str, ...] = DEFAULT_IMAGE_HOSTS
+    levels: LevelsService | None = None

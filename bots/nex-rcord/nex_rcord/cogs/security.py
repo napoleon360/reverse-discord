@@ -41,6 +41,7 @@ from ..core.events import MemberJoin, MemberLeave, MemberVerified, MessageEdit
 from ..core.guilds import AuditEntry, Overwrite
 from ..core.host import Host
 from ..core.locks import SEND, ChannelLocker, EveryoneRule
+from ..core.media import channel_chain
 from ..core.mentions import AllowedMentions
 from ..core.migrations import AUTOMOD_RULES
 from ..core.parsers import TIMEOUT_MAX, fmt_dur, truncate
@@ -274,10 +275,7 @@ class SecurityCog:
     async def channel_exempt(self, guild_id: str, config: RuleConfig, channel_id: str, thread_id: str | None) -> bool:
         if not config.channels:
             return False
-        if channel_id in config.channels or (thread_id is not None and thread_id in config.channels):
-            return True
-        channel = next((entry for entry in await self.guilds.channels(guild_id) if entry.channel_id == channel_id), None)
-        return channel is not None and channel.parent_id is not None and channel.parent_id in config.channels
+        return any(entry in config.channels for entry in await channel_chain(self.guilds, guild_id, channel_id, thread_id))
 
     async def detect(self, guild_id: str, author_id: str, config: RuleConfig, content: str, now: float) -> Hit | None:
         if config.rule in WINDOW_RULES:

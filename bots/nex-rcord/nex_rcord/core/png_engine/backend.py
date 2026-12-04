@@ -48,8 +48,8 @@ def encode(canvas: Canvas, backend: Backend = "auto") -> bytes:
     return buffer.getvalue()
 
 
-def load_image(data: bytes, width: int, height: int, backend: Backend = "auto") -> RgbaImage | None:
-    if not data or len(data) > AVATAR_BYTES_MAX or width <= 0 or height <= 0:
+def load_image(data: bytes, width: int, height: int, backend: Backend = "auto", max_bytes: int = AVATAR_BYTES_MAX) -> RgbaImage | None:
+    if not data or len(data) > max_bytes or width <= 0 or height <= 0:
         return None
     if active(backend) == "pure":
         try:

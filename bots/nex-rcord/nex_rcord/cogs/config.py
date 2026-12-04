@@ -52,6 +52,7 @@ MODULES: tuple[tuple[str, int], ...] = (
     ("diagnostic.automod", Permissions.MANAGE_MESSAGES),
     ("diagnostic.antinuke", Permissions.VIEW_AUDIT_LOG | GRANT_ROLES),
     ("diagnostic.autoroles", GRANT_ROLES),
+    ("diagnostic.levels", GRANT_ROLES | Permissions.ATTACH_FILES),
 )
 OK_MARK = chr(0x2705)
 WARN_MARK = chr(0x26A0) + chr(0xFE0F)
@@ -488,6 +489,8 @@ class ConfigCog:
             setup.append(f"{WARN_MARK} {ctx.t('diagnostic.no_message_content')}")
         if not intents & Intents.GUILD_MEMBERS:
             setup.append(f"{WARN_MARK} {ctx.t('diagnostic.no_guild_members')}")
+        if not intents & Intents.GUILD_VOICE_STATES:
+            setup.append(f"{WARN_MARK} {ctx.t('diagnostic.no_voice_states')}")
         if settings.translation_provider != "none" and settings.translation_provider not in self.services.translation.available:
             setup.append(f"{WARN_MARK} {ctx.t('diagnostic.translation_gone', provider=settings.translation_provider)}")
         problems = sum(1 for line in checks + setup if line.startswith(WARN_MARK))

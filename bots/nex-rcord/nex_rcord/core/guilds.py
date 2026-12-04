@@ -4,7 +4,7 @@ import asyncio
 import re
 import urllib.error
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, cast
 
@@ -15,6 +15,8 @@ AUDIT_REASON_MAX = 512
 IMAGE_BYTES_MAX = 2 * 1024 * 1024
 IMAGE_TIMEOUT = 5.0
 INSTANCE_IMAGE_PATH = re.compile(r"^/api/v1/avatars/[A-Za-z0-9_.-]{1,200}$")
+INSTANCE_ATTACHMENT_PATH = re.compile(r"^/api/v1/attachments/[0-9]{1,20}/download\?exp=[0-9]{1,20}&sig=[0-9a-f]{16,128}$")
+ATTACHMENT_BYTES_MAX = 5 * 1024 * 1024
 INVITE_CODE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 OverwriteKind = Literal["role", "member"]
 
@@ -77,22 +79,40 @@ class StoredMessage:
     content: str
 
 
+@dataclass(frozen=True)
+class VoiceMember:
+    user_id: str
+    channel_id: str
+    bot: bool
+    active: bool
+
+
+def voice_member(state: Mapping[str, object]) -> VoiceMember | None:
+    channel = state.get("channel_id")
+    user = state.get("user_id")
+    if not isinstance(channel, str) or not isinstance(user, str):
+        return None
+    silenced = any(bool(state.get(flag)) for flag in ("self_mute", "self_deaf", "server_mute", "server_deaf", "suppress"))
+    listening = state.get("stage_role") == "listener"
+    return VoiceMember(user, channel, bool(state.get("bot")), not silenced and not listening)
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> urllib.request.Request | None:
         return None
 
 
-def _read_image(url: str) -> bytes | None:
+def _read_image(url: str, limit: int = IMAGE_BYTES_MAX) -> bytes | None:
     opener = urllib.request.build_opener(_NoRedirect())
     request = urllib.request.Request(url, headers={"User-Agent": "nex-rcord", "Accept": "image/png,image/*"})
     try:
         with opener.open(request, timeout=IMAGE_TIMEOUT) as response:
             if response.status != 200:
                 return None
-            data: bytes = response.read(IMAGE_BYTES_MAX + 1)
+            data: bytes = response.read(limit + 1)
     except (urllib.error.URLError, OSError, ValueError):
         return None
-    return None if len(data) > IMAGE_BYTES_MAX else data
+    return None if len(data) > limit else data
 
 
 class GuildPort(Protocol):
@@ -156,6 +176,10 @@ class GuildPort(Protocol):
     async def invite_guild(self, code: str) -> str | None: ...
 
     async def instance_image(self, path: str) -> bytes | None: ...
+
+    async def instance_attachment(self, path: str) -> bytes | None: ...
+
+    async def voice_members(self, guild_id: str) -> list[VoiceMember]: ...
 
 
 def audit_reason(reason: str | None) -> str | None:
@@ -296,3 +320,18 @@ class BotGuilds:
         if not INSTANCE_IMAGE_PATH.fullmatch(path):
             return None
         return await asyncio.to_thread(_read_image, self._bot.rest.base_url + path)
+
+    async def instance_attachment(self, path: str) -> bytes | None:
+        if not INSTANCE_ATTACHMENT_PATH.fullmatch(path):
+            return None
+        return await asyncio.to_thread(_read_image, self._bot.rest.base_url + path, ATTACHMENT_BYTES_MAX)
+
+    async def voice_members(self, guild_id: str) -> list[VoiceMember]:
+        found: list[VoiceMember] = []
+        for state in self._bot.cache.voice_states.values():
+            if state.get("guild_id") != guild_id:
+                continue
+            member = voice_member(cast("Mapping[str, object]", state))
+            if member is not None:
+                found.append(member)
+        return found

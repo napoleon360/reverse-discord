@@ -28,6 +28,7 @@ class CardData:
     progress_label: str = ""
     accent: Color = DEFAULT_ACCENT
     background: RgbaImage | None = None
+    tint: Color | None = None
 
 
 def initials_of(name: str) -> str:
@@ -40,8 +41,9 @@ def initials_of(name: str) -> str:
 
 
 def draw_card(data: CardData) -> Canvas:
-    canvas = Canvas(CARD_WIDTH, CARD_HEIGHT, BACKGROUND_TOP)
-    canvas.rect(0, 0, CARD_WIDTH, CARD_HEIGHT, Gradient(BACKGROUND_TOP, BACKGROUND_BOTTOM, (0, 0, CARD_WIDTH, CARD_HEIGHT), "diagonal"))
+    top, bottom = (BACKGROUND_TOP, BACKGROUND_BOTTOM) if data.tint is None else (mix(data.tint, (0, 0, 0), 0.55), mix(data.tint, (0, 0, 0), 0.8))
+    canvas = Canvas(CARD_WIDTH, CARD_HEIGHT, top)
+    canvas.rect(0, 0, CARD_WIDTH, CARD_HEIGHT, Gradient(top, bottom, (0, 0, CARD_WIDTH, CARD_HEIGHT), "diagonal"))
     if data.background is not None and (data.background.width, data.background.height) == (CARD_WIDTH, CARD_HEIGHT):
         canvas.rect(0, 0, CARD_WIDTH, CARD_HEIGHT, ImagePaint(data.background, 0, 0, BACKGROUND_TOP))
         canvas.rect(0, 0, CARD_WIDTH, CARD_HEIGHT, BACKGROUND_TOP, alpha=150)
@@ -78,3 +80,9 @@ def draw_card(data: CardData) -> Canvas:
 
 def render_card(data: CardData, backend: Backend = "auto") -> bytes:
     return encode(draw_card(data), backend)
+
+
+def image_png(image: RgbaImage, backend: Backend = "auto") -> bytes:
+    canvas = Canvas(image.width, image.height, BACKGROUND_TOP)
+    canvas.rect(0, 0, image.width, image.height, ImagePaint(image, 0, 0, BACKGROUND_TOP))
+    return encode(canvas, backend)

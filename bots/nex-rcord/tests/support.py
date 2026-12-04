@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import logging
 import tempfile
@@ -13,7 +14,7 @@ from rcord_bot.models import DmMessage, Message, Role
 
 from nex_rcord.core.access import Access
 from nex_rcord.core.db import Database
-from nex_rcord.core.guilds import AuditEntry, BanInfo, ChannelInfo, MemberInfo, Overwrite, OverwriteKind, RosterEntry, StoredMessage
+from nex_rcord.core.guilds import AuditEntry, BanInfo, ChannelInfo, MemberInfo, Overwrite, OverwriteKind, RosterEntry, StoredMessage, VoiceMember
 from nex_rcord.core.i18n import Catalog
 from nex_rcord.core.outbox import Outbox
 from nex_rcord.core.sanctions import Sanctions
@@ -93,6 +94,9 @@ class FakeGuilds:
         self.audit: list[AuditEntry] = []
         self.invites: dict[str, str] = {}
         self.images: dict[str, bytes] = {}
+        self.attachments: dict[str, bytes] = {}
+        self.attachment_delay = 0.0
+        self.voice: list[VoiceMember] = []
         self.stored: dict[tuple[str, str], StoredMessage] = {}
         self.deleted: list[tuple[str, str]] = []
         self.joined_at: dict[str, int] = {}
@@ -241,6 +245,14 @@ class FakeGuilds:
 
     async def instance_image(self, path: str) -> bytes | None:
         return self.images.get(path)
+
+    async def instance_attachment(self, path: str) -> bytes | None:
+        if self.attachment_delay:
+            await asyncio.sleep(self.attachment_delay)
+        return self.attachments.get(path)
+
+    async def voice_members(self, guild_id: str) -> list[VoiceMember]:
+        return list(self.voice)
 
 
 @dataclasses.dataclass

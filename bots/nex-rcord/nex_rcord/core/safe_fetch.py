@@ -11,6 +11,17 @@ from urllib.parse import urlsplit
 from .errors import InvalidArgument
 
 FETCH_BYTES_MAX = 2 * 1024 * 1024
+IMAGE_BYTES_MAX = 5 * 1024 * 1024
+HTTPS_PORT = 443
+DEFAULT_IMAGE_HOSTS: tuple[str, ...] = (
+    "i.imgur.com",
+    "images.unsplash.com",
+    "upload.wikimedia.org",
+    "cdn.discordapp.com",
+    "media.discordapp.net",
+    "i.ibb.co",
+    "raw.githubusercontent.com",
+)
 FETCH_TIMEOUT = 5.0
 URL_MAX = 400
 Resolver = Callable[[str, int], list[str]]
@@ -39,7 +50,7 @@ def is_public(address: str) -> bool:
     return parsed.is_global and not (parsed.is_multicast or parsed.is_reserved or parsed.is_loopback or parsed.is_link_local or parsed.is_private or parsed.is_unspecified)
 
 
-def parse_target(url: str) -> Target:
+def parse_target(url: str, schemes: tuple[str, ...] = ("http", "https")) -> Target:
     text = url.strip()
     if not text or len(text) > URL_MAX or any(char.isspace() for char in text):
         raise InvalidArgument("welcome.url_invalid")
@@ -48,7 +59,7 @@ def parse_target(url: str) -> Target:
         port = parts.port
     except ValueError as error:
         raise InvalidArgument("welcome.url_invalid") from error
-    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None or parts.password is not None:
+    if parts.scheme not in schemes or not parts.hostname or parts.username is not None or parts.password is not None:
         raise InvalidArgument("welcome.url_invalid")
     path = parts.path or "/"
     if parts.query:
@@ -66,9 +77,9 @@ def public_addresses(target: Target, resolver: Resolver) -> list[str]:
     return addresses
 
 
-def fetch_public(url: str, *, resolver: Resolver = system_resolver, max_bytes: int = FETCH_BYTES_MAX, timeout: float = FETCH_TIMEOUT) -> bytes | None:
+def fetch_public(url: str, *, resolver: Resolver = system_resolver, max_bytes: int = FETCH_BYTES_MAX, timeout: float = FETCH_TIMEOUT, schemes: tuple[str, ...] = ("http", "https")) -> bytes | None:
     try:
-        target = parse_target(url)
+        target = parse_target(url, schemes)
         address = public_addresses(target, resolver)[0]
     except InvalidArgument:
         return None
@@ -99,3 +110,28 @@ def fetch_public(url: str, *, resolver: Resolver = system_resolver, max_bytes: i
         connection.close()
         raw.close()
     return None if len(data) > max_bytes else data
+
+
+def image_host_allowed(target: Target, hosts: tuple[str, ...]) -> bool:
+    return target.port == HTTPS_PORT and target.host in hosts
+
+
+def check_image_url(url: str, hosts: tuple[str, ...], resolver: Resolver = system_resolver) -> Target:
+    text = url.strip()
+    if text.lower().startswith("http://"):
+        raise InvalidArgument("levels.background_https")
+    try:
+        target = parse_target(text, ("https",))
+    except InvalidArgument as error:
+        raise InvalidArgument("levels.background_url") from error
+    if not image_host_allowed(target, hosts):
+        raise InvalidArgument("levels.background_host", host=target.host, hosts=", ".join(hosts) or "-")
+    try:
+        public_addresses(target, resolver)
+    except InvalidArgument as error:
+        raise InvalidArgument("levels.background_private" if error.key == "welcome.url_private" else "levels.background_unreachable") from error
+    return target
+
+
+def fetch_image(url: str) -> bytes | None:
+    return fetch_public(url, max_bytes=IMAGE_BYTES_MAX, schemes=("https",))

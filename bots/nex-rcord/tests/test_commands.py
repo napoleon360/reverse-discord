@@ -16,7 +16,7 @@ from .slash import CHANNEL, Panels, RecordingRest
 from .support import CHIEF, GUILD, HELPER_ROLE, MEMBER, MODERATOR, OTHER, OWNER
 
 MOD_COMMANDS = {"warn", "unwarn", "clearwarns", "timeout", "untimeout", "kick", "ban", "unban", "softban", "note", "case", "history", "clear", "lock", "unlock", "slowmode"}
-MENUS = {"Infos membre", "Casier", "Warn rapide", "Signaler au staff", "Infos / Traduire message"}
+MENUS = {"Infos membre", "Casier", "Warn rapide", "Signaler au staff", "Infos / Traduire message", "Fond de carte XP"}
 
 
 def quiet() -> logging.Logger:
@@ -42,7 +42,8 @@ class Specs(unittest.TestCase):
     def test_every_command_is_a_slash_command(self) -> None:
         specs = cast("list[dict[str, Any]]", self.panels.registry.specs())
         slash = {spec["name"]: spec for spec in specs if spec.get("type", 1) == 1}
-        self.assertEqual(set(slash), {"langue", "config", "mod", "help"})
+        self.assertEqual(set(slash), {"langue", "config", "mod", "help", "xp"})
+        self.assertIsNone(slash["xp"].get("default_member_permissions"))
         self.assertEqual({option["name"] for option in slash["mod"].get("options", [])}, MOD_COMMANDS)
         self.assertEqual(int(slash["config"].get("default_member_permissions") or 0), Permissions.MANAGE_GUILD)
         self.assertIsNone(slash["mod"].get("default_member_permissions"))

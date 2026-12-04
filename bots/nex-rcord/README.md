@@ -20,9 +20,10 @@ Cette version (J51a-1, présentation refaite en J51a-ui) livre le socle, le mote
    - **Serveurs** ;
    - **Membres** : arrivées, départs et rôles, nécessaires à la hiérarchie, à l’anti-raid, au captcha, à l’accueil et aux autoroles ;
    - **Messages** ;
-   - **Contenu des messages** : Nex l’utilise pour joindre un extrait du message signalé avec **Signaler au staff**. Sans lui, le signalement arrive sans extrait, et Nex l’écrit dans son journal au démarrage.
+   - **Contenu des messages** : Nex l’utilise pour joindre un extrait du message signalé avec **Signaler au staff**. Sans lui, le signalement arrive sans extrait, et Nex l’écrit dans son journal au démarrage ;
+   - **États vocaux** : XP vocale. Sans lui, aucune minute en vocal n’est comptée, et `/config diagnostic` le signale.
 
-   Pourquoi garder **Contenu des messages** alors que toutes les commandes de Nex sont des commandes slash : rcord masque le texte des messages lus par un robot qui n’a pas cet intent, et le signalement au staff lit le message visé. L’AutoMod et la saisie du code du captcha lisent aussi les messages par la chaîne `on_message`, qui n’a pas d’étape de commande ; l’XP (J51b) et les commandes personnalisées (J51c) y passeront aussi. **Messages** reste nécessaire pour recevoir ces messages, **Membres** pour la hiérarchie et les rôles.
+   Pourquoi garder **Contenu des messages** alors que toutes les commandes de Nex sont des commandes slash : rcord masque le texte des messages lus par un robot qui n’a pas cet intent, et le signalement au staff lit le message visé. L’AutoMod et la saisie du code du captcha lisent aussi les messages par la chaîne `on_message`, qui n’a pas d’étape de commande ; l’XP des messages y passe aussi, après les filtres : un message bloqué ne rapporte rien. Les commandes personnalisées (J51c) y passeront aussi. **Messages** reste nécessaire pour recevoir ces messages, **Membres** pour la hiérarchie et les rôles.
 
 ## 2. Inviter Nex sur un serveur
 
@@ -32,11 +33,11 @@ Cette version (J51a-1, présentation refaite en J51a-ui) livre le socle, le mote
    |---|---|
    | Voir les salons | tout |
    | Envoyer des messages | tout |
-   | Joindre des fichiers | cartes PNG, captcha, cartes de bienvenue |
+   | Joindre des fichiers | cartes PNG, captcha, cartes de bienvenue, cartes de rang |
    | Gérer les messages | `clear`, AutoMod |
    | Gérer les salons | `slowmode` |
    | Gérer les permissions | `lock`, `unlock`, anti-raid, préparation du salon de vérification |
-   | Gérer le serveur | autoroles, captcha, règlement, panneaux de rôles, rôle de masse, quarantaine, anti-nuke |
+   | Gérer le serveur | autoroles, captcha, règlement, panneaux de rôles, rôle de masse, quarantaine, anti-nuke, récompenses de niveau |
    | Voir le journal d’audit | anti-nuke |
    | Expulser des membres | `kick`, captcha échoué, comptes trop jeunes |
    | Bannir des membres | `ban`, `unban`, `softban` |
@@ -170,6 +171,40 @@ Repères :
 - **Règlement et panneaux** : les boutons publiés n’expirent pas. Un clic sur un bouton de panneau ajoute le rôle, un second le retire. Dans le menu, choisir un rôle détenu le retire. **Choix unique** remplace l’ancien rôle ; **Rôle requis** ne vaut que pour ajouter. Aucun rôle sensible (administration, modération, gestion) n’est accepté.
 - **Rôle de masse** : Nex attend sur `429` et s’arrête au premier `403`, puis publie un compte rendu dans le salon.
 
+## Niveaux et XP (`/xp`)
+
+Le système est désactivé par défaut : `/xp config general actif:oui` l’active. Toutes les commandes sont des commandes slash ou des composants ; aucune n’a de préfixe.
+
+| Commande | Permission | Effet |
+|---|---|---|
+| `/xp rang [membre]` | tous | carte de rang PNG de 900 × 280 publiée dans le salon, avec **Fermer** |
+| `/xp classement [type] [periode]` | tous | classement éphémère : `xp`, `vocal` ou `messages`, sur `semaine`, `mois` ou `total`, 10 par page, filtres et pages modifiés sur place |
+| `/xp fond [couleur] [url] [reinitialiser] [membre]` | tous (« Gérer le serveur » pour le fond d’un autre) | fond de votre carte : `#RRGGBB`, adresse `https://` d’un domaine autorisé ou retour au fond par défaut, avec un aperçu public à appliquer |
+| `/xp add <membre> <quantite>` | Gérer le serveur | ajoute ou retire de l’XP (jamais sous 0), après confirmation |
+| `/xp set <membre> [xp] [niveau]` | Gérer le serveur | fixe l’XP ou le niveau, après confirmation |
+| `/xp reset [membre]` | Gérer le serveur | remet à zéro un membre, ou tout le serveur, après confirmation |
+| `/xp transfer <source> <cible>` | Gérer le serveur | déplace l’XP, les messages et le temps vocal d’un compte à l’autre |
+| `/xp recompenses <voir\|ajouter\|retirer\|mode\|synchroniser> [niveau] [role] [mode]` | Gérer le serveur | rôles de récompense, 25 au plus, en mode `cumuler` ou `remplacer` |
+| `/xp config general [actif] [formule] [base] [facteur] [gain_min] [gain_max] [delai] [anti_farm]` | Gérer le serveur | formule, gains par message, délai entre deux gains, anti-farm |
+| `/xp config vocal [actif] [xp]` | Gérer le serveur | XP par minute en vocal |
+| `/xp config multiplicateurs [valeurs] [retirer] [booster] [vider]` | Gérer le serveur | bonus par rôle, salon ou catégorie |
+| `/xp config exclusions <voir\|ajouter\|retirer> [salon] [role]` | Gérer le serveur | salons, catégories et rôles qui ne gagnent rien |
+| `/xp config annonces [mode] [salon] [style] [texte]` | Gérer le serveur | annonces de passage de niveau |
+| `/xp config classement-auto [salon] [desactiver]` | Gérer le serveur | classement publié et tenu à jour dans un salon |
+
+Les mêmes réglages s’ouvrent aussi dans `/config voir`, rubriques **Niveaux**, **Multiplicateurs**, **Récompenses** et **Annonces**, et se modifient sur place.
+
+Repères :
+
+- **Messages** : de 15 à 25 XP par message par défaut, une fois par minute et par membre. Un message bloqué par l’AutoMod ne rapporte rien. Avec l’anti-farm (actif par défaut), un message de moins de 3 lettres, ou identique au précédent, compte dans les statistiques mais ne rapporte pas d’XP.
+- **Vocal** : 10 XP par minute par défaut, seulement s’il y a au moins deux humains actifs dans le salon (ni micro coupé, ni sourdine, ni auditeur de scène). Les minutes sont comptées dans tous les cas. Il faut l’intent **États vocaux**.
+- **Formules** : `lineaire`, où le niveau suivant coûte (niveau + 1) × base, avec une base de 300 par défaut et d’au moins 10 ; ou `exponentielle`, où il coûte base × facteur^niveau, avec un facteur de 1,0 à 2,0. Avant tout changement, Nex affiche le tableau des paliers avant et après, et le nombre de membres dont le niveau change. Les niveaux sont recalculés à la confirmation.
+- **Multiplicateurs** : `<@&123>:1.5, <#456>:0,5, booster:2`, virgule ou point, de 0,1 à 5. Le meilleur bonus de rôle est multiplié par celui du salon, ou à défaut par celui de sa catégorie. rcord n’a pas de boost de serveur : `booster` désigne le rôle choisi avec `booster:`.
+- **Récompenses** : en mode `cumuler`, le membre garde tous les rôles atteints ; en mode `remplacer`, il ne garde que le plus haut. Un rôle de récompense doit être placé sous celui de Nex et ne porter aucune permission sensible ni aucune permission que Nex n’a pas. Nex le refuse dès le réglage. Quand un membre perd des niveaux, ses rôles sont resynchronisés.
+- **Annonces** : désactivées, dans le salon du message (par défaut), dans un salon dédié, ou en MP (texte seul). Variables : `{user}`, `{username}`, `{level}`, `{old_level}`, `{server}`, `{xp}`, `{next}`. Le style `embed` ajoute une barre de progression. Les changements faits par `/xp add`, `/xp set`, `/xp reset` et `/xp transfer` ne sont pas annoncés.
+- **Fond de carte** : une adresse doit être en `https://`, sur le port 443, sur un domaine de `NEX_XP_IMAGE_HOSTS`, et pointer vers une adresse publique. Les redirections sont refusées et l’image fait 5 Mo au plus. Pour utiliser une image envoyée sur rcord, faites un clic droit sur **votre** message qui la contient, puis **Applications › Fond de carte XP**. Les aperçus sont publiés dans le salon, car rcord refuse un fichier dans une réponse éphémère (`40111`), et s’effacent au bout de 10 min.
+- **Classement automatique** : il est publié dans le salon choisi, puis modifié au plus toutes les 5 minutes, et seulement s’il a changé.
+
 ## Modération
 
 | Commande | Permission |
@@ -203,7 +238,7 @@ Repères :
 
 ### Centre d’aide
 
-`/help` ouvre, en message éphémère, la liste des catégories (Général, Modération, Configuration, Menus contextuels) avec leur nombre de commandes et la commande principale. Un menu ouvre une catégorie (10 commandes par page), puis la fiche d’une commande : syntaxe slash, exemple, options, permission requise, délai entre deux utilisations et votre accès. Les commandes que vos permissions ne permettent pas d’utiliser portent 🔒. **Rechercher** ouvre une fenêtre ; la recherche ignore les accents et la casse. La liste est construite à partir des commandes enregistrées : une commande ajoutée y apparaît d’elle-même.
+`/help` ouvre, en message éphémère, la liste des catégories (Général, Modération, Sécurité, Accueil et rôles, Niveaux, Configuration, Menus contextuels) avec leur nombre de commandes et la commande principale. Un menu ouvre une catégorie (10 commandes par page), puis la fiche d’une commande : syntaxe slash, exemple, options, permission requise, délai entre deux utilisations et votre accès. Les commandes que vos permissions ne permettent pas d’utiliser portent 🔒. **Rechercher** ouvre une fenêtre ; la recherche ignore les accents et la casse. La liste est construite à partir des commandes enregistrées : une commande ajoutée y apparaît d’elle-même.
 
 ### Panneaux
 
@@ -217,7 +252,8 @@ Les panneaux de Nex (aide, configuration, fiche de cas, casier) sont éphémère
   - **Warn rapide** : fenêtre de raison, puis le même avertissement que `/mod warn`.
 - Sur un message :
   - **Signaler au staff** : fenêtre de raison, puis un signalement dans le salon du journal ;
-  - **Infos / Traduire message** : informations, plus la traduction si un fournisseur est choisi.
+  - **Infos / Traduire message** : informations, plus la traduction si un fournisseur est choisi ;
+  - **Fond de carte XP** : sur votre propre message, prend son image comme fond de votre carte de rang, après un aperçu.
 
 ## Traduction et vie privée
 

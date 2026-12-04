@@ -132,6 +132,40 @@ class Migrations(unittest.TestCase):
         finally:
             upgraded.close()
 
+    def test_version_four_backs_up_then_adds_the_levels_tables(self) -> None:
+        third = self.database(MIGRATIONS[:3])
+        third.open()
+        third.execute("INSERT INTO guild_settings (guild_id, created_at, updated_at) VALUES (?, 0, 0)", (GUILD,))
+        third.execute("INSERT INTO autoroles (guild_id, role_id, mode, delay_secs) VALUES (?, '3001', 'immediate', 0)", (GUILD,))
+        third.close()
+        upgraded = self.database(MIGRATIONS[:4])
+        upgraded.open()
+        try:
+            self.assertEqual(upgraded.version, 4)
+            backup = upgraded.migration_backup
+            assert backup is not None
+            self.assertTrue(backup.name.startswith("pre-migration-v3-to-v4-"))
+            copy = sqlite3.connect(str(backup))
+            try:
+                self.assertEqual(copy.execute("PRAGMA user_version").fetchone()[0], 3)
+            finally:
+                copy.close()
+            tables = {row["name"] for row in upgraded.all("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            for table in ("xp_settings", "xp_profiles", "xp_multipliers", "xp_exclusions", "xp_rewards", "xp_backgrounds"):
+                self.assertIn(table, tables)
+            kept = upgraded.one("SELECT COUNT(*) AS total FROM autoroles WHERE guild_id = ?", (GUILD,))
+            assert kept is not None
+            self.assertEqual(kept["total"], 1)
+            upgraded.execute("INSERT INTO xp_profiles (guild_id, user_id, total_xp, level, updated_at) VALUES (?, '1004', 900, 2, 0)", (GUILD,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute("INSERT INTO xp_profiles (guild_id, user_id, total_xp, level, updated_at) VALUES (?, '1005', -1, 0, 0)", (GUILD,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute("INSERT INTO xp_settings (guild_id, gain_min, gain_max, updated_at) VALUES (?, 30, 10, 0)", (GUILD,))
+            self.assertEqual(upgraded.integrity(), "ok")
+            self.assertEqual(upgraded.all("PRAGMA foreign_key_check"), [])
+        finally:
+            upgraded.close()
+
     def test_a_failed_migration_leaves_the_schema_untouched(self) -> None:
         initial = self.database()
         initial.open()

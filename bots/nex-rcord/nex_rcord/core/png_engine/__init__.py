@@ -3,7 +3,7 @@ from __future__ import annotations
 from .backend import Backend, active, encode, load_avatar, load_image, pillow_available
 from .canvas import Canvas, Color, Gradient, Solid, bezier, hex_color, mix
 from .captcha import CAPTCHA_HEIGHT, CAPTCHA_WIDTH, draw_captcha, render_captcha
-from .cards import CARD_HEIGHT, CARD_WIDTH, CardData, draw_card, initials_of, render_card
+from .cards import CARD_HEIGHT, CARD_WIDTH, DEFAULT_ACCENT, CardData, draw_card, image_png, initials_of, render_card
 from .codec import PngError, PngInfo, RgbaImage, decode, encode_rgb, inspect
 
 __all__ = [
@@ -15,6 +15,7 @@ __all__ = [
     "Canvas",
     "CardData",
     "Color",
+    "DEFAULT_ACCENT",
     "Gradient",
     "PngError",
     "PngInfo",
@@ -28,6 +29,7 @@ __all__ = [
     "encode",
     "encode_rgb",
     "hex_color",
+    "image_png",
     "initials_of",
     "inspect",
     "load_avatar",

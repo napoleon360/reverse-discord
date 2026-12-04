@@ -4,7 +4,6 @@ import asyncio
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from urllib.parse import urlsplit
 
 from rcord_bot import ActionRowBuilder, ButtonBuilder, EmbedBuilder, ForbiddenError, Intents, ModalBuilder, NotFoundError, Permissions, RateLimitError, RcordApiError, SelectMenuBuilder
 from rcord_bot.files import AttachmentBuilder
@@ -14,6 +13,7 @@ from ..core.commands import Args, Command, Context, Param, RouteHandler
 from ..core.errors import InvalidArgument, NexError
 from ..core.events import MemberJoin, MemberLeave, MemberVerified
 from ..core.host import Host
+from ..core.media import PREVIEW_SECONDS, image_bytes, instance_origin, vanish
 from ..core.mentions import AllowedMentions
 from ..core.parsers import fmt_dur, parse_dur, truncate
 from ..core.permissions import GRANT_ROLES
@@ -53,7 +53,6 @@ MASS_TARGETS: tuple[str, ...] = ("tous", "humains", "robots")
 DELAY_MIN = 60
 DELAY_MAX = 7 * 86_400
 COUNT_REFRESH = 600.0
-PREVIEW_SECONDS = 600.0
 PENDING_EVERY = 15.0
 RULES_COOLDOWN = 10.0
 PANEL_COOLDOWN = 3.0
@@ -117,8 +116,7 @@ class WelcomeCog:
         self.names: OrderedDict[tuple[str, str], str] = OrderedDict()
         self.mass_tasks: dict[str, asyncio.Task[None]] = {}
         self.awaiting: OrderedDict[tuple[str, str], Sample | None] = OrderedDict()
-        base = urlsplit(host.bot.rest.base_url)
-        self.instance_origin = f"{base.scheme}://{base.netloc}".lower()
+        self.instance_origin = instance_origin(host.bot.rest.base_url)
 
     def locale(self, guild_id: str) -> str:
         return self.sanctions.guild_locale(guild_id)
@@ -151,14 +149,7 @@ class WelcomeCog:
         return custom or self.text(guild_id, f"welcome.default_{kind}")
 
     async def image_bytes(self, reference: str | None) -> bytes | None:
-        if not reference:
-            return None
-        text = reference.strip()
-        if text.lower().startswith(self.instance_origin + "/"):
-            text = text[len(self.instance_origin) :]
-        if text.startswith("/"):
-            return await self.guilds.instance_image(text.split("?", 1)[0])
-        return await asyncio.to_thread(self.host.fetch, text)
+        return await image_bytes(self.guilds, self.instance_origin, self.host.fetch, reference)
 
     async def card_file(self, guild_id: str, kind: str, sample: Sample, line: str, count: int, background: str | None) -> AttachmentBuilder:
         locale = self.locale(guild_id)
@@ -813,13 +804,7 @@ class WelcomeCog:
         self.vanish(sent["channel_id"], sent["id"], PREVIEW_SECONDS)
 
     def vanish(self, channel_id: str, message_id: str, seconds: float) -> None:
-        async def remove() -> None:
-            try:
-                await self.guilds.delete_message(channel_id, message_id, None)
-            except RcordApiError as error:
-                self.log.info("a preview %s stayed in %s: %s", message_id, channel_id, error)
-
-        self.events.later("welcome preview", seconds, remove)
+        vanish(self.events, self.guilds, self.log, channel_id, message_id, seconds)
 
     async def route_preview(self, ctx: Context, parts: list[str], kind: str) -> None:
         await self._require(ctx)

@@ -2,17 +2,21 @@ from __future__ import annotations
 
 import logging
 import logging.handlers
+import re
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .safe_fetch import DEFAULT_IMAGE_HOSTS
+
 LOG_BYTES = 5 * 1024 * 1024
 LOG_BACKUPS = 5
 LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 ENV_FILE = ".env"
 ENV_FILE_MAX_BYTES = 64 * 1024
+HOST_NAME = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 
 
 class SettingsError(ValueError):
@@ -66,6 +70,20 @@ def _https_or_local(name: str, url: str) -> str:
     return url.rstrip("/")
 
 
+def _image_hosts(text: str) -> tuple[str, ...]:
+    if text.lower() in ("aucun", "none"):
+        return ()
+    hosts: list[str] = []
+    for raw in text.split(","):
+        host = raw.strip().lower().rstrip(".")
+        if not host:
+            continue
+        if not HOST_NAME.fullmatch(host):
+            raise SettingsError(f"NEX_XP_IMAGE_HOSTS holds an invalid host name: {raw.strip()!r}")
+        hosts.append(host)
+    return tuple(dict.fromkeys(hosts))
+
+
 @dataclass(frozen=True)
 class Settings:
     token: str
@@ -79,6 +97,7 @@ class Settings:
     libretranslate_url: str | None = None
     libretranslate_key: str | None = None
     backup_hours: int = 24
+    image_hosts: tuple[str, ...] = DEFAULT_IMAGE_HOSTS
 
     @property
     def database(self) -> Path:
@@ -113,6 +132,8 @@ class Settings:
         insecure = (_value(environ, "NEX_ALLOW_INSECURE") or "").lower() in ("1", "true", "yes", "oui")
         deepl_url = _value(environ, "NEX_DEEPL_URL")
         libre_url = _value(environ, "NEX_LIBRETRANSLATE_URL")
+        hosts_text = _value(environ, "NEX_XP_IMAGE_HOSTS")
+        image_hosts = DEFAULT_IMAGE_HOSTS if hosts_text is None else _image_hosts(hosts_text)
         hours_text = _value(environ, "NEX_BACKUP_HOURS") or "24"
         if not hours_text.isdigit() or not 1 <= int(hours_text) <= 168:
             raise SettingsError("NEX_BACKUP_HOURS must be a whole number of hours from 1 to 168")
@@ -128,6 +149,7 @@ class Settings:
             libretranslate_url=None if libre_url is None else _https_or_local("NEX_LIBRETRANSLATE_URL", libre_url),
             libretranslate_key=_value(environ, "NEX_LIBRETRANSLATE_KEY"),
             backup_hours=int(hours_text),
+            image_hosts=image_hosts,
         )
 
 

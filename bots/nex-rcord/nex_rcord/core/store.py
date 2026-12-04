@@ -34,6 +34,12 @@ GUILD_TABLES: tuple[str, ...] = (
     "role_panels",
     "role_panel_entries",
     "role_panel_counters",
+    "xp_settings",
+    "xp_profiles",
+    "xp_multipliers",
+    "xp_exclusions",
+    "xp_rewards",
+    "xp_backgrounds",
 )
 
 

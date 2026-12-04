@@ -29,7 +29,7 @@ from .core.scheduler import Scheduler
 from .core.store import Store
 from .core.translate import TranslationHub
 
-REQUESTED_INTENTS = Intents.GUILDS | Intents.GUILD_MEMBERS | Intents.GUILD_MESSAGES | Intents.MESSAGE_CONTENT
+REQUESTED_INTENTS = Intents.GUILDS | Intents.GUILD_MEMBERS | Intents.GUILD_VOICE_STATES | Intents.GUILD_MESSAGES | Intents.MESSAGE_CONTENT
 EXIT_OK = 0
 EXIT_FATAL = 1
 STOP_GRACE_SECONDS = 10.0
@@ -146,7 +146,7 @@ class Nex:
         self.registry = registry
         pipeline = MessagePipeline(log.getChild("pipeline"))
         events = EventHub(services.clock, log.getChild("events"))
-        host = Host(services, registry, pipeline, bot, lambda: bot.intents, events=events, randomness=self._randomness)
+        host = Host(services, registry, pipeline, bot, lambda: bot.intents, events=events, randomness=self._randomness, image_hosts=self.settings.image_hosts)
         load_cogs(host)
         scheduler = Scheduler(store, sanctions, self.settings.database, self.settings.backups, backup_hours=self.settings.backup_hours, logger=log.getChild("scheduler"))
         scheduler_task: asyncio.Task[None] | None = None

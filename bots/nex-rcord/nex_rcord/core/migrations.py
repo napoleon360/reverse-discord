@@ -300,6 +300,100 @@ MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        4,
+        "levels, voice xp, rank cards and leaderboards",
+        (
+            """
+            CREATE TABLE xp_settings (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+                formula TEXT NOT NULL DEFAULT 'linear' CHECK (formula IN ('linear', 'exponential')),
+                base INTEGER NOT NULL DEFAULT 300 CHECK (base BETWEEN 10 AND 100000),
+                factor_pct INTEGER NOT NULL DEFAULT 110 CHECK (factor_pct BETWEEN 100 AND 200),
+                gain_min INTEGER NOT NULL DEFAULT 15 CHECK (gain_min BETWEEN 1 AND 1000),
+                gain_max INTEGER NOT NULL DEFAULT 25 CHECK (gain_max BETWEEN 1 AND 1000),
+                cooldown_secs INTEGER NOT NULL DEFAULT 60 CHECK (cooldown_secs BETWEEN 5 AND 3600),
+                voice_enabled INTEGER NOT NULL DEFAULT 1 CHECK (voice_enabled IN (0, 1)),
+                voice_xp INTEGER NOT NULL DEFAULT 10 CHECK (voice_xp BETWEEN 1 AND 1000),
+                antifarm INTEGER NOT NULL DEFAULT 1 CHECK (antifarm IN (0, 1)),
+                announce_mode TEXT NOT NULL DEFAULT 'current' CHECK (announce_mode IN ('off', 'current', 'channel', 'dm')),
+                announce_channel_id TEXT,
+                announce_style TEXT NOT NULL DEFAULT 'text' CHECK (announce_style IN ('text', 'embed')),
+                announce_text TEXT CHECK (announce_text IS NULL OR length(announce_text) BETWEEN 1 AND 1000),
+                reward_mode TEXT NOT NULL DEFAULT 'stack' CHECK (reward_mode IN ('stack', 'replace')),
+                rewards_dirty INTEGER NOT NULL DEFAULT 0 CHECK (rewards_dirty IN (0, 1)),
+                booster_role_id TEXT,
+                board_channel_id TEXT,
+                board_message_id TEXT,
+                board_digest TEXT,
+                board_edited_at INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL,
+                CHECK (gain_min <= gain_max)
+            )
+            """,
+            """
+            CREATE TABLE xp_profiles (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                total_xp INTEGER NOT NULL DEFAULT 0 CHECK (total_xp BETWEEN 0 AND 1000000000000),
+                level INTEGER NOT NULL DEFAULT 0 CHECK (level BETWEEN 0 AND 1000),
+                messages INTEGER NOT NULL DEFAULT 0 CHECK (messages >= 0),
+                voice_seconds INTEGER NOT NULL DEFAULT 0 CHECK (voice_seconds >= 0),
+                week_key INTEGER NOT NULL DEFAULT 0,
+                week_xp INTEGER NOT NULL DEFAULT 0 CHECK (week_xp >= 0),
+                week_messages INTEGER NOT NULL DEFAULT 0 CHECK (week_messages >= 0),
+                week_voice INTEGER NOT NULL DEFAULT 0 CHECK (week_voice >= 0),
+                month_key INTEGER NOT NULL DEFAULT 0,
+                month_xp INTEGER NOT NULL DEFAULT 0 CHECK (month_xp >= 0),
+                month_messages INTEGER NOT NULL DEFAULT 0 CHECK (month_messages >= 0),
+                month_voice INTEGER NOT NULL DEFAULT 0 CHECK (month_voice >= 0),
+                left_at INTEGER,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, user_id)
+            )
+            """,
+            "CREATE INDEX xp_profiles_by_total ON xp_profiles (guild_id, total_xp DESC)",
+            """
+            CREATE TABLE xp_multipliers (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                kind TEXT NOT NULL CHECK (kind IN ('role', 'channel', 'booster')),
+                target_id TEXT NOT NULL,
+                percent INTEGER NOT NULL CHECK (percent BETWEEN 10 AND 500),
+                PRIMARY KEY (guild_id, kind, target_id)
+            )
+            """,
+            """
+            CREATE TABLE xp_exclusions (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                kind TEXT NOT NULL CHECK (kind IN ('role', 'channel')),
+                target_id TEXT NOT NULL,
+                PRIMARY KEY (guild_id, kind, target_id)
+            )
+            """,
+            """
+            CREATE TABLE xp_rewards (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                level INTEGER NOT NULL CHECK (level BETWEEN 1 AND 1000),
+                role_id TEXT NOT NULL,
+                PRIMARY KEY (guild_id, level),
+                UNIQUE (guild_id, role_id)
+            )
+            """,
+            """
+            CREATE TABLE xp_backgrounds (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('color', 'url', 'image')),
+                value TEXT NOT NULL CHECK (length(value) BETWEEN 1 AND 400),
+                image BLOB,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, user_id),
+                CHECK ((kind = 'image') = (image IS NOT NULL))
+            )
+            """,
+        ),
+    ),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

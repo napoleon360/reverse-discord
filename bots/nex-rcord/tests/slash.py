@@ -187,6 +187,11 @@ class Panels:
             nested = [{"name": name, "type": kind, "options": nested}]
         return await self._run(author, {"type": "command", "name": names[0], "options": nested})
 
+    async def message_menu(self, author: str, name: str, message: dict[str, Any]) -> Reply:
+        target = str(message["id"])
+        data: dict[str, Any] = {"type": "message_command", "name": name, "command_id": "77", "target_id": target, "resolved": {"messages": {target: message}}}
+        return await self._run(author, data)
+
     async def click(self, author: str, custom_id: str, values: list[str] | None = None) -> Reply:
         data: dict[str, Any] = {"type": "component", "custom_id": custom_id, "component_type": "button" if values is None else "select"}
         if values is not None:
