@@ -20,4 +20,6 @@ async def assignable_role(access: Access, guild_id: str, role_id: str | None) ->
     assert_auto_assignable(role, guild_id)
     if role["position"] >= await bot_top(access, guild_id, roles):
         raise InvalidArgument("autoroles.above_bot", role=role["name"])
+    if await access.bot_missing(guild_id, role["permissions"]):
+        raise InvalidArgument("autoroles.role_permissions_missing", role=role["name"])
     return role

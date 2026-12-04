@@ -6,7 +6,7 @@ import tempfile
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-from rcord_bot import ALL_PERMISSIONS, DmClosedError, NotFoundError, Permissions
+from rcord_bot import ALL_PERMISSIONS, DmClosedError, ForbiddenError, NotFoundError, Permissions
 from rcord_bot.builders import EmbedInput, RowInput
 from rcord_bot.files import FileInput
 from rcord_bot.models import DmMessage, Message, Role
@@ -184,9 +184,16 @@ class FakeGuilds:
         self.calls.append(("remove_overwrite", channel_id, target_id))
         self.overwrite_map.pop((channel_id, target_id), None)
 
+    async def _role_change_allowed(self, role_id: str, method: str) -> None:
+        granted = await self.permissions(GUILD, BOT)
+        wanted = next((entry["permissions"] for entry in self.role_list if entry["id"] == role_id), 0)
+        if not granted & Permissions.MANAGE_GUILD or wanted & ~granted:
+            raise ForbiddenError(403, 40003, "missing permission", method=method, path="/fake")
+
     async def add_role(self, guild_id: str, user_id: str, role_id: str, reason: str | None) -> None:
         self._check("add_role")
         self.calls.append(("add_role", user_id, role_id))
+        await self._role_change_allowed(role_id, "PUT")
         member = self.members.get(user_id)
         if member is None:
             raise NotFoundError(404, 10007, "unknown member", method="PUT", path="/fake")
@@ -196,6 +203,7 @@ class FakeGuilds:
     async def remove_role(self, guild_id: str, user_id: str, role_id: str, reason: str | None) -> None:
         self._check("remove_role")
         self.calls.append(("remove_role", user_id, role_id))
+        await self._role_change_allowed(role_id, "DELETE")
         member = self.members.get(user_id)
         if member is None:
             raise NotFoundError(404, 10007, "unknown member", method="DELETE", path="/fake")

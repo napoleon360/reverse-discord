@@ -182,6 +182,12 @@ class Autoroles(Base):
         self.assertIn(self.world.catalog.text("fr", "permissions.MANAGE_GUILD"), reply.text)
         self.assertEqual(self.welcome.autoroles(GUILD), [])
 
+    async def test_a_role_with_a_permission_nex_lacks_is_refused(self) -> None:
+        self.guilds.role_list.append(role("3090", "Voix", 1, Permissions.CONNECT))
+        reply = await self.slash(OWNER, "config autoroles", action="ajouter", role="3090")
+        self.assertIn(self.world.catalog.text("fr", "autoroles.role_permissions_missing", role="Voix"), reply.text)
+        self.assertEqual(self.welcome.autoroles(GUILD), [])
+
     async def test_sensitive_and_higher_roles_are_refused(self) -> None:
         for refused in (MANAGER, HIGH, GUILD, "3001"):
             reply = await self.slash(OWNER, "config autoroles", action="ajouter", role=refused)

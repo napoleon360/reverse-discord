@@ -50,7 +50,7 @@ MODULES: tuple[tuple[str, int], ...] = (
     ("diagnostic.lock", Permissions.MANAGE_ROLES),
     ("diagnostic.slowmode", Permissions.MANAGE_CHANNELS),
     ("diagnostic.automod", Permissions.MANAGE_MESSAGES),
-    ("diagnostic.antinuke", Permissions.VIEW_AUDIT_LOG),
+    ("diagnostic.antinuke", Permissions.VIEW_AUDIT_LOG | GRANT_ROLES),
     ("diagnostic.autoroles", GRANT_ROLES),
 )
 OK_MARK = chr(0x2705)

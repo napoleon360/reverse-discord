@@ -44,7 +44,7 @@ from ..core.locks import SEND, ChannelLocker, EveryoneRule
 from ..core.mentions import AllowedMentions
 from ..core.migrations import AUTOMOD_RULES
 from ..core.parsers import TIMEOUT_MAX, fmt_dur, truncate
-from ..core.permissions import GRANT_ROLES, names_of
+from ..core.permissions import GRANT_ROLES, missing, names_of
 from ..core.pipeline import Verdict
 from ..core.png_engine import render_captcha
 from ..core.sections import ConfigSection
@@ -523,13 +523,14 @@ class SecurityCog:
         roles = await self.guilds.roles(guild_id)
         member = await self.access.member_or_none(guild_id, actor_id)
         top = await bot_top(self.access, guild_id, roles)
+        granted = await self.access.permissions(guild_id, self.guilds.bot_id)
         reason = self.text(guild_id, "nuke.reason", action=self.text(guild_id, f"nuke.families.{family}"), count=count)
         removed: list[str] = []
         kept: list[str] = []
         for role in roles:
             if member is None or role["id"] not in member.role_ids or not role["permissions"] & DANGEROUS:
                 continue
-            if role["position"] >= top:
+            if role["position"] >= top or missing(granted, role["permissions"]):
                 kept.append(role["name"])
                 continue
             try:
@@ -884,7 +885,7 @@ class SecurityCog:
             Field(ctx.t("nuke.field_trusted"), " ".join(f"<@{user}>" for user in trusted) or ctx.t("config.none")),
         ]
         warnings = [line for line in [await self._lacking(ctx, Permissions.VIEW_AUDIT_LOG), await self._lacking(ctx, GRANT_ROLES)] if line]
-        embed = card(self._title(ctx, "config.sections.antinuke", NUKE_EMOJI), color=category_color("security"), description=lines(ctx.t("nuke.intro"), *warnings), fields=fields)
+        embed = card(self._title(ctx, "config.sections.antinuke", NUKE_EMOJI), color=category_color("security"), description=lines(ctx.t("nuke.intro"), ctx.t("nuke.strip_rule"), *warnings), fields=fields)
         first = buttons(
             button("secondary" if settings.nuke_enabled else "success", ctx.pid("an", "toggle"), ctx.t("automod.turn_off" if settings.nuke_enabled else "automod.turn_on")),
             button("primary", ctx.pid("an", "limits"), ctx.t("automod.edit_limits")),

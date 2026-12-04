@@ -68,7 +68,7 @@ Chaque ligne est marquée :
 - [x] Désactivé par défaut, activable par serveur. **adapté à rcord** : absent de Discord, protection de robot du marché (Wick).
 - [x] Surveillance du journal d’audit : événement de gateway, sinon interrogation toutes les 10 s au plus avec reprise après le dernier identifiant vu. **adapté à rcord** : rcord n’émet pas d’événement d’audit vers les robots ; Nex interroge donc le journal toutes les 10 s, avec reprise après le dernier identifiant vu.
 - [x] Suppressions ou créations massives de salons, de rôles ou de webhooks par un même membre. **adapté à rcord** : protection propre aux robots.
-- [x] Retrait des rôles dangereux du membre si la hiérarchie le permet. **adapté à rcord** : protection propre aux robots ; sur rcord, retirer un rôle exige « Gérer le serveur ».
+- [x] Retrait des rôles dangereux du membre si la hiérarchie le permet. **adapté à rcord** : protection propre aux robots. Sur rcord, un robot ne retire un rôle qu’avec « Gérer le serveur », placé au-dessus du rôle, et s’il en détient toutes les permissions. Un rôle que Nex ne peut pas retirer est listé « conservé » au journal et dans le MP, et un rôle administrateur ne se retire que si Nex est administrateur.
 - [x] Journal et MP d’alerte au propriétaire en texte seul. **adapté à rcord** : MP en texte seul (contrat J50a), une seule alerte par rafale.
 - [x] Membres de confiance ; Nex et le propriétaire jamais visés. **adapté à rcord** : protection propre aux robots.
 
@@ -128,7 +128,7 @@ Chaque ligne est marquée :
 
 ## Choix délibérés
 
-- Sur rcord, attribuer ou retirer un rôle à un membre exige « Gérer le serveur », alors que Discord demande « Gérer les rôles ». « Gérer les permissions » (`MANAGE_ROLES`) ne sert ici qu’aux surcharges de salon. Nex demande donc « Gérer le serveur » pour les autoroles, le captcha, le règlement, les panneaux, le rôle de masse, la quarantaine et l’anti-nuke, et `/config diagnostic` le vérifie.
+- Sur rcord, attribuer ou retirer un rôle à un membre exige « Gérer le serveur », alors que Discord demande « Gérer les rôles ». « Gérer les permissions » (`MANAGE_ROLES`) ne sert ici qu’aux surcharges de salon. Nex demande donc « Gérer le serveur » pour les autoroles, le captcha, le règlement, les panneaux, le rôle de masse, la quarantaine et l’anti-nuke, et `/config diagnostic` le vérifie. Un robot doit en outre détenir toutes les permissions d’un rôle pour l’attribuer ou le retirer : Nex refuse un tel rôle dès le réglage, avec la raison.
 - Le menu d’un panneau de rôles fonctionne par bascule : on ne peut pas présélectionner les rôles d’un membre dans un message partagé.
 - L’accueil d’un membre soumis au captcha est publié après sa vérification.
 - 25 salons exemptés par règle au lieu de 50, à cause du menu de sélection.

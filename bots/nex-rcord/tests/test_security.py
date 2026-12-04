@@ -194,6 +194,7 @@ class AntiNuke(Base):
         return [call[2] for call in self.guilds.calls if call[0] == "remove_role" and call[1] == user_id]
 
     async def test_mass_deletions_strip_dangerous_roles_and_alert_the_owner(self) -> None:
+        give_bot(self.world, Permissions.MANAGE_CHANNELS)
         self.guilds.members[OTHER] = MemberInfo(OTHER, "Dominique", ("3004", MANAGER), None, False)
         await self.arm()
         self.burst(OTHER, "channel_delete", 3)
@@ -232,6 +233,20 @@ class AntiNuke(Base):
         await self.poll()
         self.assertEqual(self.removed(CHIEF), [])
         self.assertIn("Chefs", self.world.sender.dms[0][1])
+
+    async def test_a_role_whose_permissions_nex_lacks_is_kept_and_reported(self) -> None:
+        self.guilds.members[OTHER] = MemberInfo(OTHER, "Dominique", (MANAGER,), None, False)
+        await self.arm()
+        self.burst(OTHER, "channel_delete", 3)
+        await self.poll()
+        self.assertEqual(self.removed(OTHER), [])
+        self.assertEqual(self.guilds.members[OTHER].role_ids, (MANAGER,))
+        self.assertIn("Gestion", self.world.sender.dms[0][1])
+        self.assertIn("Gestion", str(cast("Any", self.posts_in(LOGS)[0].embeds[0]).to_dict()))
+
+    async def test_the_panel_explains_what_nex_needs_to_strip_a_role(self) -> None:
+        reply = await self.panels.slash(OWNER, "config antinuke")
+        self.assertIn(self.world.catalog.text("fr", "nuke.strip_rule"), reply.text)
 
     async def test_an_unreadable_audit_log_is_reported_once(self) -> None:
         await self.arm()

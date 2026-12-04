@@ -24,6 +24,7 @@ Côté Rust, un seul ajout : le test `author_purge_keeps_messages_older_than_the
 | Défaut | Comment il est apparu | Correction |
 | --- | --- | --- |
 | Sur un vrai serveur, Nex n’attribuait aucun rôle : les autoroles, le captcha, le règlement et les panneaux répondaient 403 « missing permission ». | Test réel : le captcha était posté, mais le rôle non vérifié n’arrivait jamais. Une sonde a isolé l’appel. | Sur rcord, attribuer ou retirer un rôle exige « Gérer le serveur » (`authority` de `roles.rs`), et non `MANAGE_ROLES`. Constante `GRANT_ROLES`, vérifiée par les commandes, les panneaux et `/config diagnostic` ; README mis à jour. |
+| Un rôle portant une permission que Nex n’a pas était accepté au réglage, puis l’attribution échouait en 403. L’anti-nuke tentait aussi de retirer des rôles administrateurs. | Relecture du serveur (`assignable` de `roles.rs`, `can_grant`), confirmée par une sonde : ajout d’un rôle `CONNECT` accepté (tenu par `@everyone`), retrait de rôles `MANAGE_WEBHOOKS` et `ADMINISTRATOR` refusé. | `assignable_role` refuse un rôle dont Nex n’a pas toutes les permissions, avec la raison ; l’anti-nuke liste ces rôles comme conservés sans appel inutile ; le panneau anti-nuke l’explique ; le faux serveur des tests applique la règle. |
 | « Préparer le salon » répondait 404. | Test réel. | Nex masquait `@everyone` avant de se donner sa propre surcharge et perdait la vue du salon. Ordre corrigé : Nex, le rôle non vérifié, puis `@everyone` ; un test unitaire vérifie cet ordre. |
 | L’alerte de raid n’arrivait jamais au journal. | Test réel. | Le verrouillage fermait aussi le salon du journal. Le salon du journal et le salon de vérification ne sont plus verrouillés. |
 | L’aperçu d’une carte échouait (`BuilderError` sur `attachments=`). | Test unitaire. | `edit_original(files=…)` passe `attachments=[]`. |
@@ -33,7 +34,7 @@ Côté Rust, un seul ajout : le test `author_purge_keeps_messages_older_than_the
 
 ## Tests
 
-- Unitaires : `tests/test_automod.py` (23), `tests/test_security.py` (24), `tests/test_welcome.py` (31), migration v3 dans `tests/test_storage.py`, parité FR et EN, `NoPrefixSyntax` ; un test parcourt tous les contrôles des nouveaux panneaux et vérifie que chaque identifiant mène à une route.
+- Unitaires : `tests/test_automod.py` (23), `tests/test_security.py` (26), `tests/test_welcome.py` (32), migration v3 dans `tests/test_storage.py`, parité FR et EN, `NoPrefixSyntax` ; un test parcourt tous les contrôles des nouveaux panneaux et vérifie que chaque identifiant mène à une route.
 - Réel, `tests/test_live_security.py` : serveur éphémère, vrais comptes, Nex dans le même processus avec un tirage déterministe (`random.Random(2051)`). Le scénario enchaîne :
   1. AutoMod : un message bloqué, effacé et journalisé, puis un message modifié et effacé ;
   2. le captcha PNG posté dans le salon de vérification, une mauvaise réponse, puis le bon code ;

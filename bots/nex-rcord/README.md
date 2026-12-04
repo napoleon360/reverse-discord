@@ -42,7 +42,7 @@ Cette version (J51a-1, présentation refaite en J51a-ui) livre le socle, le mote
    | Bannir des membres | `ban`, `unban`, `softban` |
    | Exclure temporairement | `timeout`, `untimeout`, paliers, AutoMod |
 
-   Sur rcord, attribuer ou retirer un rôle à un membre exige **Gérer le serveur**, et non **Gérer les permissions**, qui ne sert qu’aux permissions des salons. Sans elle, les autoroles, le captcha, le règlement et les panneaux de rôles échouent : `/config diagnostic` le signale.
+   Sur rcord, attribuer ou retirer un rôle à un membre exige **Gérer le serveur**, et non **Gérer les permissions**, qui ne sert qu’aux permissions des salons. Sans elle, les autoroles, le captcha, le règlement et les panneaux de rôles échouent : `/config diagnostic` le signale. Le robot doit aussi détenir **toutes les permissions du rôle** qu’il attribue ou retire, et être placé au-dessus. Nex refuse donc, dès le réglage, un rôle qui porte une permission qu’il n’a pas. L’anti-nuke ne peut retirer un rôle administrateur que si Nex est lui-même administrateur.
 
 2. Ouvrez le **Lien d’installation** et choisissez le serveur.
 3. Dans les paramètres du serveur, placez le rôle de Nex **au-dessus** des rôles des membres qu’il doit sanctionner. Nex refuse toujours de sanctionner un supérieur de l’auteur, le propriétaire, ou un membre placé au-dessus de lui.
@@ -121,7 +121,7 @@ Après une coupure réseau brutale, rcord garde l’ancienne session environ deu
 | `/config diagnostic` | vérifie les intents et les permissions de Nex, module par module |
 | `/config effacer-donnees` | propriétaire du serveur seulement, confirmation en deux étapes |
 
-Le panneau `/config voir` s’ouvre sur un résumé et un menu de rubriques : **Journaux** (choix du salon textuel, ou désactivation), **Langue**, **Sanctions** (paliers, expiration et modèle par des fenêtres, message privé par un bouton), **Rôles modérateurs** (menu de rôles, 10 au plus), **Traduction**, **Diagnostic** et **Données** (effacement en deux étapes, propriétaire seulement). Chaque changement met à jour le panneau sans nouveau message ; les sous-commandes restent disponibles pour aller vite.
+Le panneau `/config voir` s’ouvre sur un résumé et un menu de rubriques : **Journaux** (choix du salon textuel, ou désactivation), **Langue**, **Sanctions** (paliers, expiration et modèle par des fenêtres, message privé par un bouton), **Rôles modérateurs** (menu de rôles, 10 au plus), **Traduction**, **Diagnostic** et **Données** (effacement en deux étapes, propriétaire seulement). Puis viennent les rubriques de sécurité, **AutoMod**, **Anti-raid**, **Anti-nuke** et **Captcha**, et celles d’accueil, **Arrivée**, **Départ**, **Autoroles**, **Règlement** et **Panneaux de rôles**. Chaque changement met à jour le panneau sans nouveau message ; les sous-commandes restent disponibles pour aller vite.
 
 Chaque membre choisit sa langue avec `/langue fr|en|reset`. Sans choix, il reçoit la langue du serveur ; sans réglage, le français.
 
