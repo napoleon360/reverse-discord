@@ -27,10 +27,10 @@ Le protocole, le serveur Rust et les SDK n’ont pas changé.
 
 ## Tests
 
-- Unitaires, `tests/test_levels.py` (57 tests) :
+- Unitaires, `tests/test_levels.py` (58 tests) :
   - formules et bornes, analyseur de multiplicateurs et alias `booster`, différences de récompenses, gabarits d’annonce ;
   - `ImageCache`, anti-SSRF (http, domaine, port, IP de métadonnées, nom introuvable) et états vocaux lus depuis le gateway ;
-  - XP des messages (délai, robots, AutoMod, anti-farm, exclusions, multiplicateurs) et XP vocale (deux humains actifs, muet, robot, écart plafonné) ;
+  - XP des messages (délai, robots, webhooks et automatisations, AutoMod, anti-farm, exclusions, multiplicateurs) et XP vocale (deux humains actifs, muet, robot, écart plafonné) ;
   - récompenses (cumuler, remplacer, rétrogradation, refus des rôles sensibles, trop hauts ou non délégables, recalcul après une formule) et annonces (salon du message, salon dédié en embed, MP en texte seul, désactivées) ;
   - carte PNG de 900 × 280, publique, sans `40111`, avec « Fermer » ;
   - fonds : couleur, lien, cache, pièce jointe, réinitialisation, différé automatique, lien revérifié à froid ;
@@ -46,11 +46,12 @@ Le protocole, le serveur Rust et les SDK n’ont pas changé.
   6. `/xp fond` refusé en http et pour l’IP de métadonnées ;
   7. un aperçu de couleur appliqué ;
   8. une vraie image envoyée, puis le menu « Fond de carte XP » (refusé à un autre membre, appliqué par l’autrice) ;
-  9. `/xp classement` sur deux pages, puis filtré par messages ;
+  9. `/xp classement` sur deux pages, puis filtré par messages et par semaine ;
   10. `/xp add`, qui attribue la récompense, puis `/xp set`, qui la retire, sans annonce.
 
   Durée : 33 s.
 - Régression : `tests/test_live_security.py` relancé (46 s).
+- CI du commit du jalon `ef47b0a` : run `47317019885` vert (`rust` 1 164 tests passés, 1 ignoré ; `sdk` : Nex 342 tests sous Linux, 4 sautés, `test_png` 14 avec Pillow, Pyright 0 erreur ; `deny` ×2).
 
 ## Initiatives
 
