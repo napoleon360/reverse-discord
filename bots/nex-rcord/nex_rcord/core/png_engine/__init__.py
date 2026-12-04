@@ -1,11 +1,14 @@
 from __future__ import annotations
 
-from .backend import Backend, active, encode, load_avatar, pillow_available
+from .backend import Backend, active, encode, load_avatar, load_image, pillow_available
 from .canvas import Canvas, Color, Gradient, Solid, bezier, hex_color, mix
+from .captcha import CAPTCHA_HEIGHT, CAPTCHA_WIDTH, draw_captcha, render_captcha
 from .cards import CARD_HEIGHT, CARD_WIDTH, CardData, draw_card, initials_of, render_card
 from .codec import PngError, PngInfo, RgbaImage, decode, encode_rgb, inspect
 
 __all__ = [
+    "CAPTCHA_HEIGHT",
+    "CAPTCHA_WIDTH",
     "CARD_HEIGHT",
     "CARD_WIDTH",
     "Backend",
@@ -20,6 +23,7 @@ __all__ = [
     "active",
     "bezier",
     "decode",
+    "draw_captcha",
     "draw_card",
     "encode",
     "encode_rgb",
@@ -27,7 +31,9 @@ __all__ = [
     "initials_of",
     "inspect",
     "load_avatar",
+    "load_image",
     "mix",
     "pillow_available",
+    "render_captcha",
     "render_card",
 ]

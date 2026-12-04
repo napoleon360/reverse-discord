@@ -675,6 +675,38 @@ async fn bulk_deletion_and_author_purge_remove_only_their_messages() {
 }
 
 #[tokio::test]
+async fn author_purge_keeps_messages_older_than_the_window() {
+    let pool = seeded().await;
+    for id in 2_000..2_003 {
+        post(&pool, id, MEMBER, &[]).await;
+    }
+    sqlx::query("UPDATE messages SET created_at = datetime('now', '-2 hours') WHERE id = ?")
+        .bind(2_000_i64)
+        .execute(&pool)
+        .await
+        .expect("backdate");
+    sqlx::query("UPDATE messages SET created_at = datetime('now', '-30 minutes') WHERE id = ?")
+        .bind(2_001_i64)
+        .execute(&pool)
+        .await
+        .expect("half an hour ago");
+    let purged = messages::purge_author(&pool, GUILD, MEMBER, 3_600)
+        .await
+        .expect("purge");
+    let ids: Vec<u64> = purged.channels[0].1.iter().map(|id| id.as_u64()).collect();
+    assert_eq!(ids, [2_001, 2_002]);
+    assert!(messages::get(&pool, MessageId::from_u64(2_000))
+        .await
+        .expect("old message")
+        .is_some());
+    let wider = messages::purge_author(&pool, GUILD, MEMBER, 86_400)
+        .await
+        .expect("wider purge");
+    let ids: Vec<u64> = wider.channels[0].1.iter().map(|id| id.as_u64()).collect();
+    assert_eq!(ids, [2_000]);
+}
+
+#[tokio::test]
 async fn sessions_can_be_revoked_except_one_and_purged() {
     let pool = seeded().await;
     for (id, token) in [(1, "a"), (2, "b"), (3, "c")] {

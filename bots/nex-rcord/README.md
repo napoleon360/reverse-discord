@@ -18,11 +18,11 @@ Cette version (J51a-1, présentation refaite en J51a-ui) livre le socle, le mote
 3. Onglet **Robot** : copiez le jeton. Il n’est affiché qu’une fois ; s’il fuit, utilisez **Réinitialiser le jeton**.
 4. Toujours dans **Robot**, section **Intents du gateway**, cochez :
    - **Serveurs** ;
-   - **Membres** : arrivées, départs et rôles, nécessaires à la hiérarchie ;
+   - **Membres** : arrivées, départs et rôles, nécessaires à la hiérarchie, à l’anti-raid, au captcha, à l’accueil et aux autoroles ;
    - **Messages** ;
    - **Contenu des messages** : Nex l’utilise pour joindre un extrait du message signalé avec **Signaler au staff**. Sans lui, le signalement arrive sans extrait, et Nex l’écrit dans son journal au démarrage.
 
-   Pourquoi garder **Contenu des messages** alors que toutes les commandes de Nex sont des commandes slash : rcord masque le texte des messages lus par un robot qui n’a pas cet intent, et le signalement au staff lit le message visé. L’AutoMod (J51a-2), l’XP (J51b) et les commandes personnalisées (J51c) passeront aussi par la chaîne `on_message`, qui reste en place sans étape de commande. **Messages** reste nécessaire pour recevoir ces messages, **Membres** pour la hiérarchie et les rôles.
+   Pourquoi garder **Contenu des messages** alors que toutes les commandes de Nex sont des commandes slash : rcord masque le texte des messages lus par un robot qui n’a pas cet intent, et le signalement au staff lit le message visé. L’AutoMod et la saisie du code du captcha lisent aussi les messages par la chaîne `on_message`, qui n’a pas d’étape de commande ; l’XP (J51b) et les commandes personnalisées (J51c) y passeront aussi. **Messages** reste nécessaire pour recevoir ces messages, **Membres** pour la hiérarchie et les rôles.
 
 ## 2. Inviter Nex sur un serveur
 
@@ -32,13 +32,17 @@ Cette version (J51a-1, présentation refaite en J51a-ui) livre le socle, le mote
    |---|---|
    | Voir les salons | tout |
    | Envoyer des messages | tout |
-   | Joindre des fichiers | cartes PNG |
-   | Gérer les messages | `clear` |
+   | Joindre des fichiers | cartes PNG, captcha, cartes de bienvenue |
+   | Gérer les messages | `clear`, AutoMod |
    | Gérer les salons | `slowmode` |
-   | Gérer les permissions | `lock`, `unlock` |
-   | Expulser des membres | `kick` |
+   | Gérer les permissions | `lock`, `unlock`, anti-raid, préparation du salon de vérification |
+   | Gérer le serveur | autoroles, captcha, règlement, panneaux de rôles, rôle de masse, quarantaine, anti-nuke |
+   | Voir le journal d’audit | anti-nuke |
+   | Expulser des membres | `kick`, captcha échoué, comptes trop jeunes |
    | Bannir des membres | `ban`, `unban`, `softban` |
-   | Exclure temporairement | `timeout`, `untimeout`, paliers |
+   | Exclure temporairement | `timeout`, `untimeout`, paliers, AutoMod |
+
+   Sur rcord, attribuer ou retirer un rôle à un membre exige **Gérer le serveur**, et non **Gérer les permissions**, qui ne sert qu’aux permissions des salons. Sans elle, les autoroles, le captcha, le règlement et les panneaux de rôles échouent : `/config diagnostic` le signale.
 
 2. Ouvrez le **Lien d’installation** et choisissez le serveur.
 3. Dans les paramètres du serveur, placez le rôle de Nex **au-dessus** des rôles des membres qu’il doit sanctionner. Nex refuse toujours de sanctionner un supérieur de l’auteur, le propriétaire, ou un membre placé au-dessus de lui.
@@ -121,6 +125,51 @@ Le panneau `/config voir` s’ouvre sur un résumé et un menu de rubriques : **
 
 Chaque membre choisit sa langue avec `/langue fr|en|reset`. Sans choix, il reçoit la langue du serveur ; sans réglage, le français.
 
+## Sécurité (`/config`, permission « Gérer le serveur »)
+
+| Commande | Effet |
+|---|---|
+| `/config automod voir` | panneau AutoMod : une fiche par règle (activation, action, limites, salons et rôles exemptés, modérateurs exemptés, journal) |
+| `/config automod regle <règle> [actif] [action] [duree] [limite] [fenetre] [pourcentage] [journal] [moderateurs]` | règles `spam`, `doublons`, `mentions`, `majuscules`, `emojis`, `zalgo`, `invitations`, `liens`, `mots` ; actions `supprimer`, `avertir`, `exclure` (durée), `expulser` |
+| `/config automod liste <invitations\|liens\|mots> <ajouter\|retirer\|vider> [valeur]` | serveurs autorisés, domaines autorisés (sous-domaines compris), mots interdits (joker `*` en début ou en fin) |
+| `/config automod exemption <règle> <ajouter\|retirer> [salon] [role]` | 25 salons (une catégorie couvre ses salons, un salon couvre ses fils) et 20 rôles par règle |
+| `/config automod tester <texte>` | aperçu éphémère : la règle qui bloquerait ce texte, sans rien publier ni sanctionner |
+| `/config antiraid regler [actif] [arrivees] [secondes] [minutes] [age_compte] [action_jeune] [role_quarantaine]` | verrouillage des salons publics après X arrivées en Y secondes (défaut 10 en 5 s), levé après X minutes (défaut 10) ; comptes trop jeunes expulsés ou mis en quarantaine |
+| `/config antiraid lever` | lève le verrouillage tout de suite |
+| `/config antinuke [actif] [seuil] [secondes] [confiance] [retirer_confiance]` | désactivé par défaut ; membres de confiance |
+| `/config captcha [actif] [salon] [role_non_verifie] [role_verifie] [alternative] [essais]` | captcha à l’arrivée dans un salon de vérification |
+
+Repères :
+
+- **AutoMod** : un message retiré laisse un avis de 10 s qui mentionne l’auteur (aucun avis dans un fil). Les règles de contenu valent aussi pour un message modifié. Au plus une sanction par membre et par règle toutes les 30 s : les messages suivants sont supprimés sans nouveau cas. Les robots, le propriétaire et les administrateurs ne sont jamais filtrés ; les modérateurs ne le sont pas par défaut. Les mots interdits déjouent accents, l33t (`c0nn4rd`), ponctuation (`c.o.n`) et lettres répétées (`cooonnard`). Le panneau propose aussi **Tester un texte**.
+- **Anti-raid** : Nex retire « Envoyer des messages » à `@everyone` dans les salons textuels et forums visibles de tous. Les salons privés, le salon du journal, le salon de vérification et les salons déjà verrouillés par `/mod lock` ne sont pas touchés. À la levée, chaque salon retrouve ses permissions d’origine. Les arrivées d’un raid ne reçoivent ni message d’accueil ni message de départ.
+- **Anti-nuke** : Nex lit le journal d’audit toutes les 10 s. Quand un même membre crée ou supprime en masse des salons, des rôles ou des webhooks, Nex lui retire ses rôles dangereux s’ils sont sous le sien, écrit au journal et envoie un MP en texte seul au propriétaire. Nex et le propriétaire ne sont jamais visés.
+- **Captcha** : il exige un salon de vérification ; **Préparer le salon** du panneau le réserve au rôle non vérifié. Chaque arrivant reçoit dans ce salon une image PNG avec un code de 2 min : il le tape dans le salon (le message est effacé aussitôt) ou ouvre **Répondre**. **Je ne peux pas lire l’image** pose une question en toutes lettres, différente du code. Cette alternative est **plus facile à contourner par un robot que l’image** : désactivez-la (`alternative:false`) si votre serveur est ciblé. Après la dernière tentative ou l’expiration, le membre est expulsé sans message de départ. Le panneau affiche les réussites, échecs et expulsions.
+
+## Accueil et rôles (`/config`, permission « Gérer le serveur »)
+
+| Commande | Effet |
+|---|---|
+| `/config accueil arrivee\|depart [actif] [salon] [mode] [texte] [fond]` | message d’arrivée ou de départ : `texte`, `embed` ou `carte` (PNG) ; fond d’image facultatif |
+| `/config accueil mp [actif] [texte]` | MP de bienvenue, en texte seul |
+| `/config accueil tester <arrivee\|depart>` | publie le message pour vous, sans rôle ni captcha |
+| `/config autoroles <voir\|ajouter\|retirer> [role] [mode] [delai]` | modes `immediat`, `differe` (1 min à 7 jours), `apres-captcha`, `apres-reglement` ; 10 autoroles au plus |
+| `/config reglement [salon] [titre] [texte] [publier]` | règlement avec le bouton « J’ai lu et j’accepte » |
+| `/config panneaux-roles voir` | liste et constructeur des panneaux, avec aperçu en direct |
+| `/config panneaux-roles creer <titre> [description] [style] [choix_unique] [maximum] [role_requis]` | 25 panneaux de 20 rôles au plus, en boutons ou en menu |
+| `/config panneaux-roles publier <numero> [salon]` | publie le panneau, ou le met à jour sur place s’il l’est déjà |
+| `/config role-masse <ajouter\|retirer\|arreter> [role] [cible]` | sur `tous`, `humains` ou `robots`, en tâche de fond, une seule à la fois par serveur |
+
+Repères :
+
+- **Variables** : `{member}` (mention à l’arrivée, pseudo au départ), `{username}`, `{server}`, `{count}`, `{number}` (`1er`, `152e` ; `1st`, `152nd`). Le texte est tronqué à 2 000 caractères.
+- **Fond d’une carte** : seule une adresse `http` ou `https` publique est récupérée (2 Mo au plus) ; une adresse privée, une redirection ou une image illisible laissent le fond uni.
+- **Aperçu** : éphémère en texte et en embed. En mode carte, rcord refuse un fichier dans une réponse éphémère (`40111`) : l’aperçu est publié dans le salon, avec **Fermer**, et s’efface au bout de 10 min.
+- **Captcha et accueil** : un membre soumis au captcha est accueilli après sa vérification ; un membre expulsé par le captcha ou l’anti-raid ne reçoit pas de message de départ.
+- **Autoroles différés** : ils survivent à un redémarrage de Nex, sont annulés si le membre part, et remplacés s’il revient.
+- **Règlement et panneaux** : les boutons publiés n’expirent pas. Un clic sur un bouton de panneau ajoute le rôle, un second le retire. Dans le menu, choisir un rôle détenu le retire. **Choix unique** remplace l’ancien rôle ; **Rôle requis** ne vaut que pour ajouter. Aucun rôle sensible (administration, modération, gestion) n’est accepté.
+- **Rôle de masse** : Nex attend sur `429` et s’arrête au premier `403`, puis publie un compte rendu dans le salon.
+
 ## Modération
 
 | Commande | Permission |
@@ -132,9 +181,9 @@ Chaque membre choisit sa langue avec `/langue fr|en|reset`. Sans choix, il reço
 | `/mod timeout <membre> [durée] [raison]` | Exclure temporairement |
 | `/mod untimeout <membre> [raison]` | Exclure temporairement |
 | `/mod kick <membre> [raison]` | Expulser des membres |
-| `/mod ban <membre> [durée] [raison]` | Bannir des membres |
+| `/mod ban <membre> [durée] [raison] [supprimer_messages]` | Bannir des membres |
 | `/mod unban <membre> [raison]` | Bannir des membres |
-| `/mod softban <membre> [raison]` | Bannir des membres |
+| `/mod softban <membre> [raison] [supprimer_messages]` | Bannir des membres |
 | `/mod case <numéro>` | Exclure temporairement |
 | `/mod history [membre] [page]` | libre pour soi ; Exclure temporairement pour un tiers |
 | `/mod clear <nombre> [membre]` | Gérer les messages |
@@ -147,6 +196,7 @@ Repères :
 - **Plusieurs membres** : `/mod warn` avertit jusqu’à cinq membres d’un coup avec la même raison ; la réponse liste ceux qui n’ont pas pu l’être, avec la cause.
 - **Cas** : chaque sanction ouvre un cas numéroté par serveur ; un numéro n’est jamais réutilisé. La réponse à une sanction est la carte du cas, avec **Voir le cas**. `/mod case` affiche la fiche avec **Modifier la raison**, **Voir le casier** et **Supprimer** ; la suppression demande une confirmation dans le même message, et **Annuler** ramène à la fiche. Le casier (`/mod history`) montre 5 cas par page, avec **Précédent**, le numéro de page, **Suivant** et un menu pour ouvrir un cas. `clearwarns` désactive les avertissements sans effacer l’historique. Une note n’est jamais envoyée au membre.
 - **Bannissement temporaire** : la levée survit à un redémarrage de Nex et ouvre un cas `unban`.
+- **Purge au bannissement** : `supprimer_messages` vaut `aucune`, `1h`, `6h`, `12h`, `24h`, `3j` ou `7j`. Par défaut, `aucune` pour `ban` et `24h` pour `softban`. Seuls les messages de la période sont supprimés, les plus anciens restent. La réponse au bannissement et le journal d’audit de rcord donnent la période.
 - **Raisons** : elles figurent dans le journal d’audit de rcord.
 - **Paliers** : le modérateur doit détenir la permission de la sanction déclenchée. Le cas automatique a Nex pour auteur.
 - **Verrouillage** : rcord exige « Envoyer des messages » pour lancer une commande slash dans un salon. Dans un salon verrouillé, un modérateur sans cette permission lance donc `/mod unlock salon:#salon` depuis un autre salon, par exemple celui du staff.
@@ -204,4 +254,4 @@ PYTHONPATH=../../sdk/python python -m unittest discover -s tests -t .
 npx --yes pyright@1.1.408
 ```
 
-Le test en conditions réelles (`tests/test_live.py`) lance un vrai `rcord-server` éphémère, puis Nex comme processus séparé. Il ne s’exécute que si `target/debug/rcord-server` existe (`cargo build -p rcord-server`) ou si `RCORD_SERVER_BIN` désigne un binaire.
+Les tests en conditions réelles lancent un vrai `rcord-server` éphémère : `tests/test_live.py` (modération, Nex comme processus séparé) et `tests/test_live_security.py` (AutoMod, captcha image et défi sans image, carte de bienvenue, règlement, panneau de rôles, anti-raid déclenché puis levé, bannissement avec purge, Nex dans le même processus). Il ne s’exécute que si `target/debug/rcord-server` existe (`cargo build -p rcord-server`) ou si `RCORD_SERVER_BIN` désigne un binaire.

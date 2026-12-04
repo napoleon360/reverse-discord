@@ -30,9 +30,27 @@ from ..ui import (
 )
 
 NAME = "help"
-CATEGORY_ORDER: Final[tuple[Category, ...]] = ("general", "moderation", "config", "menus")
+CATEGORY_ORDER: Final[tuple[Category, ...]] = ("general", "moderation", "security", "welcome", "config", "menus")
 ROOT_CATEGORIES: Final[dict[str, Category]] = {"mod": "moderation", "config": "config"}
-MAIN_COMMANDS: Final[dict[Category, tuple[str, ...]]] = {"general": ("help",), "moderation": ("mod", "warn"), "config": ("config", "voir"), "menus": ("Warn rapide",)}
+CONFIG_CATEGORIES: Final[dict[str, Category]] = {
+    "automod": "security",
+    "antiraid": "security",
+    "antinuke": "security",
+    "captcha": "security",
+    "accueil": "welcome",
+    "autoroles": "welcome",
+    "reglement": "welcome",
+    "panneaux-roles": "welcome",
+    "role-masse": "welcome",
+}
+MAIN_COMMANDS: Final[dict[Category, tuple[str, ...]]] = {
+    "general": ("help",),
+    "moderation": ("mod", "warn"),
+    "security": ("config", "automod", "voir"),
+    "welcome": ("config", "accueil", "arrivee"),
+    "config": ("config", "voir"),
+    "menus": ("Warn rapide",),
+}
 PAGE_SIZE: Final = 10
 RESULTS_MAX: Final = 25
 QUERY_MIN: Final = 2
@@ -68,7 +86,9 @@ class Entry:
 
 
 def category_of(command: Command) -> Category:
-    return ROOT_CATEGORIES.get(command.path[0], "general")
+    root, *rest = command.path
+    nested = CONFIG_CATEGORIES.get(rest[0]) if root == "config" and rest else None
+    return nested or ROOT_CATEGORIES.get(root, "general")
 
 
 class HelpCog:

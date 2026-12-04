@@ -10,7 +10,9 @@ from ..core.host import Host
 from ..core.i18n import format_date
 from ..core.parsers import SLOWMODE_MAX, TIMEOUT_DEFAULT, fmt_dur, member_id, parse_dur, truncate
 from ..core.sanctions import Outcome
-from ..core.store import Case, ChannelLock
+from ..core.locks import ChannelLocker
+from ..core.sanctions import PURGE_CHOICES, purge_seconds
+from ..core.store import Case
 from ..ui import (
     Choice,
     Field,
@@ -50,6 +52,7 @@ class ModerationCog:
         self.store = host.services.store
         self.sanctions = host.services.sanctions
         self.access = host.services.access
+        self.locker = ChannelLocker(self.store, self.access.guilds)
 
     def _name(self, guild_id: str, user_id: str) -> str:
         cached = self.host.bot.cache.get_member(guild_id, user_id)
@@ -167,16 +170,20 @@ class ModerationCog:
         outcome = await self.sanctions.kick(ctx.guild_id, ctx.author_id, target, args.text("raison"))
         await self._reply(ctx, self._done(ctx, outcome, ctx.t("moderation.kicked", member=f"<@{target}>")))
 
+    def _purge_field(self, ctx: Context, choice: str) -> list[Field]:
+        return [Field(ctx.t("moderation.purge_field"), ctx.t(f"moderation.purge.{choice}"), True)]
+
     async def ban(self, ctx: Context, args: Args) -> None:
         target = args.member("membre") or ""
         seconds = args.duration("duree")
-        outcome = await self.sanctions.ban(ctx.guild_id, ctx.author_id, target, args.text("raison"), seconds=seconds)
+        purge = args.text("supprimer_messages") or "aucune"
+        outcome = await self.sanctions.ban(ctx.guild_id, ctx.author_id, target, args.text("raison"), seconds=seconds, delete_seconds=purge_seconds(purge))
         if seconds is None:
             line = ctx.t("moderation.banned", member=f"<@{target}>")
         else:
             until = format_date(outcome.case.created_at + seconds, ctx.locale)
             line = ctx.t("moderation.banned_temp", member=f"<@{target}>", duration=fmt_dur(seconds, ctx.locale), until=until)
-        await self._reply(ctx, self._done(ctx, outcome, line))
+        await self._reply(ctx, self._done(ctx, outcome, line, self._purge_field(ctx, purge)))
 
     async def unban(self, ctx: Context, args: Args) -> None:
         raw = (args.text("membre") or "").strip()
@@ -199,8 +206,9 @@ class ModerationCog:
 
     async def softban(self, ctx: Context, args: Args) -> None:
         target = args.member("membre") or ""
-        outcome = await self.sanctions.softban(ctx.guild_id, ctx.author_id, target, args.text("raison"))
-        await self._reply(ctx, self._done(ctx, outcome, ctx.t("moderation.softbanned", member=f"<@{target}>")))
+        purge = args.text("supprimer_messages") or "24h"
+        outcome = await self.sanctions.softban(ctx.guild_id, ctx.author_id, target, args.text("raison"), delete_seconds=purge_seconds(purge))
+        await self._reply(ctx, self._done(ctx, outcome, ctx.t("moderation.softbanned", member=f"<@{target}>"), self._purge_field(ctx, purge)))
 
     async def note(self, ctx: Context, args: Args) -> None:
         target = args.member("membre") or ""
@@ -382,47 +390,23 @@ class ModerationCog:
     async def lock(self, ctx: Context, args: Args) -> None:
         target = await self._guild_text_channel(ctx, args.channel("salon"))
         await ctx.require_bot(Permissions.MANAGE_ROLES | VIEW | SEND, target)
-        if self.store.lock_of(target) is not None:
-            raise InvalidArgument("lock.already", channel=f"<#{target}>")
-        overwrites = await self.host.bot.permission_overwrites(target)
-        current = next((entry for entry in overwrites if entry["id"] == ctx.guild_id and entry["type"] == "role"), None)
-        allow = 0 if current is None else current["allow"]
-        deny = 0 if current is None else current["deny"]
-        if deny & SEND:
-            raise InvalidArgument("lock.already", channel=f"<#{target}>")
+        rule = await self.locker.lockable(ctx.guild_id, target)
         reason = args.text("raison")
         locale = self.sanctions.guild_locale(ctx.guild_id)
         notice_text = self.services.catalog.text(locale, "lock.notice_reason" if reason else "lock.notice", reason=reason or "")
         notice = await self.services.outbox.send(target, notice_text)
         try:
-            await self.host.bot.set_permissions(target, ctx.guild_id, allow=allow & ~SEND, deny=deny | SEND, type="role", reason=audit_reason(reason))
+            await self.locker.apply(ctx.guild_id, target, rule, ctx.author_id, reason)
         except Exception:
-            await self.host.bot.api.delete_message(target, notice["id"])
+            await self.access.guilds.delete_message(target, notice["id"], None)
             raise
-        self.store.save_lock(ChannelLock(target, ctx.guild_id, current is not None, allow, deny, ctx.author_id, self.store.now()))
         await self._log_action(ctx, "lock", target, [("cases.reason", reason or self.services.catalog.text(locale, "cases.no_reason_shown"))])
         await ctx.show(success(ctx.t("moderation.locked_title"), ctx.t("moderation.locked", channel=f"<#{target}>")))
 
     async def unlock(self, ctx: Context, args: Args) -> None:
         target = await self._guild_text_channel(ctx, args.channel("salon"))
         await ctx.require_bot(Permissions.MANAGE_ROLES | VIEW, target)
-        overwrites = await self.host.bot.permission_overwrites(target)
-        current = next((entry for entry in overwrites if entry["id"] == ctx.guild_id and entry["type"] == "role"), None)
-        allow = 0 if current is None else current["allow"]
-        deny = 0 if current is None else current["deny"]
-        saved = self.store.lock_of(target)
-        if saved is None and not deny & SEND:
-            raise InvalidArgument("unlock.not_locked", channel=f"<#{target}>")
-        previous_allow = 0 if saved is None else saved.previous_allow & SEND
-        previous_deny = 0 if saved is None else saved.previous_deny & SEND
-        new_allow = (allow & ~SEND) | previous_allow
-        new_deny = (deny & ~SEND) | previous_deny
-        reason = audit_reason(args.text("raison"))
-        if new_allow == 0 and new_deny == 0 and (saved is None or not saved.had_overwrite):
-            await self.host.bot.remove_permissions(target, ctx.guild_id, type="role", reason=reason)
-        else:
-            await self.host.bot.set_permissions(target, ctx.guild_id, allow=new_allow, deny=new_deny, type="role", reason=reason)
-        self.store.remove_lock(target)
+        await self.locker.release(ctx.guild_id, target, args.text("raison"))
         locale = self.sanctions.guild_locale(ctx.guild_id)
         await self.services.outbox.send(target, self.services.catalog.text(locale, "unlock.notice"))
         await self._log_action(ctx, "unlock", target)
@@ -460,7 +444,8 @@ def setup(host: Host) -> None:
     registry.add(Command(("mod", "timeout"), cog.timeout, (member, Param("duree", "duration"), reason), moderate, True, bot_permissions=MODERATE))
     registry.add(Command(("mod", "untimeout"), cog.untimeout, (member, reason), moderate, True, bot_permissions=MODERATE))
     registry.add(Command(("mod", "kick"), cog.kick, (member, reason), (Permissions.KICK_MEMBERS,), True, bot_permissions=Permissions.KICK_MEMBERS, cooldown=5.0))
-    registry.add(Command(("mod", "ban"), cog.ban, (member, Param("duree", "duration"), reason), (Permissions.BAN_MEMBERS,), True, bot_permissions=Permissions.BAN_MEMBERS, cooldown=5.0))
+    purge = Param("supprimer_messages", "word", choices=PURGE_CHOICES)
+    registry.add(Command(("mod", "ban"), cog.ban, (member, Param("duree", "duration"), reason, purge), (Permissions.BAN_MEMBERS,), True, bot_permissions=Permissions.BAN_MEMBERS, cooldown=5.0))
     registry.add(
         Command(
             ("mod", "unban"),
@@ -473,7 +458,7 @@ def setup(host: Host) -> None:
             completer=cog.complete_bans,
         )
     )
-    registry.add(Command(("mod", "softban"), cog.softban, (member, reason), (Permissions.BAN_MEMBERS,), True, bot_permissions=Permissions.BAN_MEMBERS, cooldown=5.0))
+    registry.add(Command(("mod", "softban"), cog.softban, (member, reason, purge), (Permissions.BAN_MEMBERS,), True, bot_permissions=Permissions.BAN_MEMBERS, cooldown=5.0))
     registry.add(Command(("mod", "note"), cog.note, (member, Param("texte", "text", required=True, max_length=500)), moderate, True))
     registry.add(Command(("mod", "case"), cog.case, (Param("numero", "integer", required=True, min_value=1),), moderate, True))
     registry.add(Command(("mod", "history"), cog.history, (Param("membre", "member"), Param("page", "integer", min_value=1, max_value=1000))))

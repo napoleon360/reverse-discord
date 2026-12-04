@@ -149,7 +149,10 @@ class Outbox:
         *,
         embeds: Iterable[EmbedInput] | None = None,
         components: Iterable[RowInput] | None = None,
+        files: Sequence[FileInput] | None = None,
         allowed: AllowedMentions | None = None,
     ) -> Message:
+        if files:
+            return await interaction.edit_reply(self.clean(content, allowed), embeds=embeds, components=components, files=files, attachments=[])
         return await interaction.edit_reply(self.clean(content, allowed), embeds=embeds, components=components)
 

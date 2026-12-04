@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import random
 from collections.abc import Iterator
 from typing import Any, cast
 
@@ -9,6 +10,7 @@ from rcord_bot import Interaction, RcordBot
 from nex_rcord.app import REQUESTED_INTENTS
 from nex_rcord.cogs import load_cogs
 from nex_rcord.core.commands import CommandRegistry, Services
+from nex_rcord.core.events import EventHub
 from nex_rcord.core.host import Host
 from nex_rcord.core.pipeline import MessagePipeline
 from nex_rcord.core.translate import TranslationHub
@@ -22,22 +24,28 @@ PANEL_MESSAGE = "9001"
 def quiet() -> logging.Logger:
     logger = logging.getLogger("nex.test.slash")
     logger.disabled = True
+    logger.propagate = False
+    if not logger.handlers:
+        logger.addHandler(logging.NullHandler())
     return logger
 
 
 class RecordingRest:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, Any]] = []
+        self.uploads: list[Any] = []
 
     def _message(self) -> Any:
         return {"id": PANEL_MESSAGE, "channel_id": CHANNEL, "author_id": "1", "content": ""}
 
-    async def post(self, path: str, body: Any, **_options: Any) -> Any:
+    async def post(self, path: str, body: Any, **options: Any) -> Any:
         self.calls.append(("POST", path, body))
+        self.uploads.extend(options.get("files") or ())
         return self._message()
 
-    async def patch(self, path: str, body: Any, **_options: Any) -> Any:
+    async def patch(self, path: str, body: Any, **options: Any) -> Any:
         self.calls.append(("PATCH", path, body))
+        self.uploads.extend(options.get("files") or ())
         return self._message()
 
     async def delete(self, path: str, **_options: Any) -> Any:
@@ -57,8 +65,9 @@ def walk(node: Any) -> Iterator[dict[str, Any]]:
 
 
 class Reply:
-    def __init__(self, calls: list[tuple[str, str, Any]]) -> None:
+    def __init__(self, calls: list[tuple[str, str, Any]], uploads: list[Any] | None = None) -> None:
         self.calls = calls
+        self.uploads: list[Any] = uploads or []
 
     @property
     def kind(self) -> str:
@@ -136,14 +145,16 @@ class Reply:
 
 
 class Panels:
-    def __init__(self) -> None:
-        self.world = World()
+    def __init__(self, world: World | None = None, randomness: random.Random | None = None) -> None:
+        self.world = world or World()
         self.services = Services(self.world.store, self.world.catalog, self.world.access, self.world.outbox, self.world.sanctions, TranslationHub(), quiet(), self.world.clock)
         self.registry = CommandRegistry(self.services)
         self.registry.ready = True
         self.bot = RcordBot("nex-test-token", "http://127.0.0.1:9", intents=REQUESTED_INTENTS, logger=quiet(), allow_insecure=True)
         self.pipeline = MessagePipeline(quiet())
-        load_cogs(Host(self.services, self.registry, self.pipeline, self.bot, lambda: REQUESTED_INTENTS))
+        self.events = EventHub(self.world.clock, quiet())
+        self.host = Host(self.services, self.registry, self.pipeline, self.bot, lambda: REQUESTED_INTENTS, events=self.events, randomness=randomness or random.Random(51))
+        load_cogs(self.host)
         self.counter = 0
 
     def close(self) -> None:
@@ -165,7 +176,7 @@ class Panels:
             payload["message"] = message
         interaction = Interaction(payload, cast("Any", rest), clock=self.world.clock)
         await self.registry.handle_interaction(interaction)
-        return Reply(rest.calls)
+        return Reply(rest.calls, rest.uploads)
 
     async def slash(self, author: str, path: str, **options: object) -> Reply:
         names = path.split(" ")

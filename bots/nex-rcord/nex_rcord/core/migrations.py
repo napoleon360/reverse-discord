@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 CASE_KINDS: tuple[str, ...] = ("warn", "unwarn", "clearwarns", "timeout", "untimeout", "kick", "ban", "unban", "softban", "note")
+AUTOMOD_RULES: tuple[str, ...] = ("spam", "duplicates", "mentions", "caps", "emojis", "zalgo", "invites", "links", "words")
 
 
 @dataclass(frozen=True)
@@ -13,6 +14,7 @@ class Migration:
 
 
 _KINDS = ", ".join(f"'{kind}'" for kind in CASE_KINDS)
+_RULES = ", ".join(f"'{rule}'" for rule in AUTOMOD_RULES)
 
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(
@@ -118,6 +120,185 @@ MIGRATIONS: tuple[Migration, ...] = (
         2,
         "drop the prefix column, Nex answers slash commands only",
         ("ALTER TABLE guild_settings DROP COLUMN prefix",),
+    ),
+    Migration(
+        3,
+        "security, captcha, welcome, autoroles, rules and role panels",
+        (
+            "ALTER TABLE channel_locks ADD COLUMN origin TEXT NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual', 'raid'))",
+            f"""
+            CREATE TABLE automod_rules (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                rule TEXT NOT NULL CHECK (rule IN ({_RULES})),
+                enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+                action TEXT NOT NULL DEFAULT 'delete' CHECK (action IN ('delete', 'warn', 'timeout', 'kick')),
+                timeout_secs INTEGER NOT NULL DEFAULT 600 CHECK (timeout_secs BETWEEN 60 AND 2419200),
+                limit_value INTEGER NOT NULL CHECK (limit_value BETWEEN 1 AND 100),
+                window_secs INTEGER NOT NULL CHECK (window_secs BETWEEN 1 AND 3600),
+                percent INTEGER NOT NULL DEFAULT 70 CHECK (percent BETWEEN 10 AND 100),
+                exempt_moderators INTEGER NOT NULL DEFAULT 1 CHECK (exempt_moderators IN (0, 1)),
+                log INTEGER NOT NULL DEFAULT 1 CHECK (log IN (0, 1)),
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, rule)
+            )
+            """,
+            f"""
+            CREATE TABLE automod_exemptions (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                rule TEXT NOT NULL CHECK (rule IN ({_RULES})),
+                kind TEXT NOT NULL CHECK (kind IN ('channel', 'role')),
+                target_id TEXT NOT NULL,
+                PRIMARY KEY (guild_id, rule, kind, target_id)
+            )
+            """,
+            """
+            CREATE TABLE automod_entries (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                rule TEXT NOT NULL CHECK (rule IN ('invites', 'links', 'words')),
+                value TEXT NOT NULL CHECK (length(value) BETWEEN 1 AND 100),
+                PRIMARY KEY (guild_id, rule, value)
+            )
+            """,
+            """
+            CREATE TABLE security_settings (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                raid_enabled INTEGER NOT NULL DEFAULT 0 CHECK (raid_enabled IN (0, 1)),
+                raid_joins INTEGER NOT NULL DEFAULT 10 CHECK (raid_joins BETWEEN 2 AND 100),
+                raid_window_secs INTEGER NOT NULL DEFAULT 5 CHECK (raid_window_secs BETWEEN 1 AND 300),
+                raid_unlock_minutes INTEGER NOT NULL DEFAULT 10 CHECK (raid_unlock_minutes BETWEEN 1 AND 1440),
+                account_age_days INTEGER NOT NULL DEFAULT 0 CHECK (account_age_days BETWEEN 0 AND 365),
+                young_action TEXT NOT NULL DEFAULT 'kick' CHECK (young_action IN ('kick', 'quarantine')),
+                quarantine_role_id TEXT,
+                nuke_enabled INTEGER NOT NULL DEFAULT 0 CHECK (nuke_enabled IN (0, 1)),
+                nuke_threshold INTEGER NOT NULL DEFAULT 4 CHECK (nuke_threshold BETWEEN 2 AND 50),
+                nuke_window_secs INTEGER NOT NULL DEFAULT 30 CHECK (nuke_window_secs BETWEEN 5 AND 600),
+                nuke_cursor TEXT,
+                captcha_enabled INTEGER NOT NULL DEFAULT 0 CHECK (captcha_enabled IN (0, 1)),
+                captcha_channel_id TEXT,
+                captcha_unverified_role_id TEXT,
+                captcha_verified_role_id TEXT,
+                captcha_text_alt INTEGER NOT NULL DEFAULT 1 CHECK (captcha_text_alt IN (0, 1)),
+                captcha_attempts INTEGER NOT NULL DEFAULT 3 CHECK (captcha_attempts BETWEEN 1 AND 10),
+                captcha_passed INTEGER NOT NULL DEFAULT 0 CHECK (captcha_passed >= 0),
+                captcha_failed INTEGER NOT NULL DEFAULT 0 CHECK (captcha_failed >= 0),
+                captcha_kicked INTEGER NOT NULL DEFAULT 0 CHECK (captcha_kicked >= 0),
+                updated_at INTEGER NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE raid_lockdowns (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                started_at INTEGER NOT NULL,
+                until_at INTEGER NOT NULL,
+                channels INTEGER NOT NULL CHECK (channels >= 0)
+            )
+            """,
+            """
+            CREATE TABLE nuke_trusted (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                PRIMARY KEY (guild_id, user_id)
+            )
+            """,
+            """
+            CREATE TABLE captcha_challenges (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('image', 'text')),
+                answer_digest TEXT NOT NULL,
+                salt TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+                alt_used INTEGER NOT NULL DEFAULT 0 CHECK (alt_used IN (0, 1)),
+                question TEXT,
+                channel_id TEXT NOT NULL,
+                message_id TEXT,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, user_id)
+            )
+            """,
+            "CREATE INDEX captcha_challenges_due ON captcha_challenges (expires_at)",
+            """
+            CREATE TABLE welcome_settings (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                join_enabled INTEGER NOT NULL DEFAULT 0 CHECK (join_enabled IN (0, 1)),
+                join_channel_id TEXT,
+                join_mode TEXT NOT NULL DEFAULT 'text' CHECK (join_mode IN ('text', 'embed', 'card')),
+                join_text TEXT,
+                join_background TEXT,
+                leave_enabled INTEGER NOT NULL DEFAULT 0 CHECK (leave_enabled IN (0, 1)),
+                leave_channel_id TEXT,
+                leave_mode TEXT NOT NULL DEFAULT 'text' CHECK (leave_mode IN ('text', 'embed', 'card')),
+                leave_text TEXT,
+                leave_background TEXT,
+                dm_enabled INTEGER NOT NULL DEFAULT 0 CHECK (dm_enabled IN (0, 1)),
+                dm_text TEXT,
+                updated_at INTEGER NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE autoroles (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                role_id TEXT NOT NULL,
+                mode TEXT NOT NULL CHECK (mode IN ('immediate', 'delayed', 'captcha', 'rules')),
+                delay_secs INTEGER NOT NULL DEFAULT 0 CHECK (delay_secs = 0 OR delay_secs BETWEEN 60 AND 604800),
+                PRIMARY KEY (guild_id, role_id)
+            )
+            """,
+            """
+            CREATE TABLE pending_autoroles (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                role_id TEXT NOT NULL,
+                due_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, user_id, role_id)
+            )
+            """,
+            "CREATE INDEX pending_autoroles_due ON pending_autoroles (due_at)",
+            """
+            CREATE TABLE rules_settings (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                channel_id TEXT,
+                message_id TEXT,
+                title TEXT,
+                body TEXT,
+                updated_at INTEGER NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE role_panels (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                number INTEGER NOT NULL CHECK (number > 0),
+                title TEXT NOT NULL,
+                description TEXT,
+                style TEXT NOT NULL DEFAULT 'buttons' CHECK (style IN ('buttons', 'menu')),
+                single_mode INTEGER NOT NULL DEFAULT 0 CHECK (single_mode IN (0, 1)),
+                max_roles INTEGER NOT NULL DEFAULT 0 CHECK (max_roles BETWEEN 0 AND 25),
+                required_role_id TEXT,
+                channel_id TEXT,
+                message_id TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, number)
+            )
+            """,
+            """
+            CREATE TABLE role_panel_entries (
+                guild_id TEXT NOT NULL,
+                number INTEGER NOT NULL,
+                role_id TEXT NOT NULL,
+                position INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, number, role_id),
+                FOREIGN KEY (guild_id, number) REFERENCES role_panels (guild_id, number) ON DELETE CASCADE
+            )
+            """,
+            """
+            CREATE TABLE role_panel_counters (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                last_number INTEGER NOT NULL CHECK (last_number >= 0)
+            )
+            """,
+        ),
     ),
 )
 

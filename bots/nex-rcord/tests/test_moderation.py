@@ -11,7 +11,7 @@ from nex_rcord.core.guilds import MemberInfo
 from nex_rcord.core.parsers import parse_thresholds
 from nex_rcord.cogs.moderation import BULK_MAX, CLEAR_MAX, deletion_batches
 from nex_rcord.core.backup import list_backups
-from nex_rcord.core.sanctions import SOFTBAN_PURGE_SECONDS, validate_template
+from nex_rcord.core.sanctions import SOFTBAN_DEFAULT_PURGE, validate_template
 from nex_rcord.core.scheduler import Scheduler
 
 from .support import BOT, CHIEF, GUILD, HELPER_ROLE, LOGS, MEMBER, MODERATOR, OTHER, OWNER, Clock, World, quiet_logger
@@ -309,7 +309,7 @@ class Bans(unittest.IsolatedAsyncioTestCase):
     async def test_softban_purges_then_unbans(self) -> None:
         outcome = await self.world.sanctions.softban(GUILD, OWNER, MEMBER, "spam")
         self.assertEqual(outcome.case.kind, "softban")
-        self.assertEqual(self.world.guilds.calls[0], ("ban", MEMBER, "spam", str(SOFTBAN_PURGE_SECONDS)))
+        self.assertEqual(self.world.guilds.calls[0], ("ban", MEMBER, "spam", str(SOFTBAN_DEFAULT_PURGE)))
         self.assertEqual(self.world.guilds.calls[1][0], "unban")
 
     async def test_ban_bounds(self) -> None:

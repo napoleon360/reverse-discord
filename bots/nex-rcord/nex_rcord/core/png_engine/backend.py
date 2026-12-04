@@ -7,11 +7,12 @@ import os
 from typing import Any, Literal
 
 from .canvas import Canvas, resize
-from .codec import PngError, RgbaImage, decode, encode_rgb
+from .codec import PngError, RgbaImage, decode, encode_rgb, inspect
 
 Backend = Literal["auto", "pure", "pillow"]
 AVATAR_BYTES_MAX = 2 * 1024 * 1024
 PILLOW_PIXELS_MAX = 4096 * 4096
+PURE_PIXELS_MAX = 2048 * 2048
 
 
 def _pillow() -> Any | None:
@@ -47,12 +48,15 @@ def encode(canvas: Canvas, backend: Backend = "auto") -> bytes:
     return buffer.getvalue()
 
 
-def load_avatar(data: bytes, size: int, backend: Backend = "auto") -> RgbaImage | None:
-    if not data or len(data) > AVATAR_BYTES_MAX or size <= 0:
+def load_image(data: bytes, width: int, height: int, backend: Backend = "auto") -> RgbaImage | None:
+    if not data or len(data) > AVATAR_BYTES_MAX or width <= 0 or height <= 0:
         return None
     if active(backend) == "pure":
         try:
-            return resize(decode(data), size, size)
+            found = inspect(data)
+            if found.width * found.height > PURE_PIXELS_MAX:
+                return None
+            return resize(decode(data), width, height)
         except PngError:
             return None
     image_module: Any = _pillow()
@@ -60,10 +64,14 @@ def load_avatar(data: bytes, size: int, backend: Backend = "auto") -> RgbaImage 
         opened: Any = image_module.open(io.BytesIO(data))
         if int(opened.width) * int(opened.height) > PILLOW_PIXELS_MAX:
             return None
-        opened.draft("RGBA", (size * 2, size * 2))
+        opened.draft("RGBA", (width * 2, height * 2))
         converted: Any = opened.convert("RGBA")
         resampling: Any = getattr(image_module, "Resampling", image_module)
-        fitted: Any = converted.resize((size, size), resampling.LANCZOS)
-        return RgbaImage(size, size, bytes(fitted.tobytes()))
+        fitted: Any = converted.resize((width, height), resampling.LANCZOS)
+        return RgbaImage(width, height, bytes(fitted.tobytes()))
     except (OSError, ValueError, SyntaxError):
         return None
+
+
+def load_avatar(data: bytes, size: int, backend: Backend = "auto") -> RgbaImage | None:
+    return load_image(data, size, size, backend)

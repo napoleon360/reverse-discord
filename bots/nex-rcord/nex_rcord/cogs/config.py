@@ -9,8 +9,9 @@ from ..core.errors import InvalidArgument, MissingPermissions, NexError
 from ..core.host import Host
 from ..core.i18n import fill
 from ..core.parsers import format_thresholds, parse_thresholds, truncate
-from ..core.permissions import names_of, top_position
+from ..core.permissions import GRANT_ROLES, names_of, top_position
 from ..core.sanctions import KIND_PERMISSIONS, TEMPLATE_MAX, validate_template
+from ..core.sections import SECTION_GROUPS
 from ..core.store import GuildSettings
 from ..ui import (
     CATEGORY_EMOJIS,
@@ -48,6 +49,9 @@ MODULES: tuple[tuple[str, int], ...] = (
     ("diagnostic.clear", Permissions.MANAGE_MESSAGES),
     ("diagnostic.lock", Permissions.MANAGE_ROLES),
     ("diagnostic.slowmode", Permissions.MANAGE_CHANNELS),
+    ("diagnostic.automod", Permissions.MANAGE_MESSAGES),
+    ("diagnostic.antinuke", Permissions.VIEW_AUDIT_LOG),
+    ("diagnostic.autoroles", GRANT_ROLES),
 )
 OK_MARK = chr(0x2705)
 WARN_MARK = chr(0x26A0) + chr(0xFE0F)
@@ -109,8 +113,17 @@ class ConfigCog:
             Field(self._title(ctx, "sanctions"), sanctions, True),
             Field(self._title(ctx, "roles"), self._roles_value(ctx, settings), True),
         ]
+        for group in SECTION_GROUPS:
+            grouped = self.host.sections.of_group(group)
+            if grouped:
+                summary = "\n".join(f"{entry.emoji} {ctx.t(f'config.sections.{entry.name}')} : {entry.summary(ctx)}" for entry in grouped)
+                fields.append(Field(f"{CATEGORY_EMOJIS[group]} {ctx.t(f'config.groups.{group}')}", summary))
         embed = card(ctx.t("config.home_title"), color=category_color("config"), description=ctx.t("config.home_intro"), fields=fields, footer=ctx.t("config.cases_footer", count=self.store.last_case_number(ctx.guild_id)))
         choices = [Choice(ctx.t(f"config.sections.{section}"), section, description=ctx.t(f"config.blurb.{section}"), emoji=SECTION_EMOJIS[section]) for section in SECTIONS]
+        for name in self.host.sections.names:
+            extra = self.host.sections.get(name)
+            if extra is not None:
+                choices.append(Choice(ctx.t(f"config.sections.{name}"), name, description=ctx.t(f"config.blurb.{name}"), emoji=extra.emoji))
         return Panel([embed], [menu(ctx.pid("cfg", "open"), ctx.t("config.pick_section"), choices)])
 
     def _with_note(self, ctx: Context, note: str | None, panel: Panel) -> Panel:
@@ -193,6 +206,10 @@ class ConfigCog:
         await self._require(ctx)
         values = [] if ctx.interaction is None else ctx.interaction.values
         wanted = parts[0] if parts else (values[0] if values else "")
+        extra = self.host.sections.get(wanted)
+        if extra is not None:
+            await ctx.replace(await extra.build(ctx, None))
+            return
         await ctx.replace(await self.section(ctx, wanted if wanted in SECTIONS else "logs"))
 
     async def set_logs(self, ctx: Context, channel: str | None) -> str:

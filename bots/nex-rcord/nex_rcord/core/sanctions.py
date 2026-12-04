@@ -32,6 +32,9 @@ KIND_PERMISSIONS: dict[str, int] = {
 }
 DM_KINDS = frozenset({"timeout", "kick", "ban", "softban"})
 SOFTBAN_PURGE_SECONDS = 7 * 86_400
+PURGE_WINDOWS: dict[str, int] = {"aucune": 0, "1h": 3_600, "6h": 21_600, "12h": 43_200, "24h": 86_400, "3j": 259_200, "7j": 604_800}
+PURGE_CHOICES: tuple[str, ...] = tuple(PURGE_WINDOWS)
+SOFTBAN_DEFAULT_PURGE = PURGE_WINDOWS["24h"]
 TEMPLATE_VARIABLES = frozenset({"serveur", "action", "raison", "duree", "moderateur", "membre"})
 TEMPLATE_MAX = 1_000
 REASON_MAX = 500
@@ -48,6 +51,12 @@ class Outcome:
     threshold: Outcome | None = None
     threshold_rule: Threshold | None = None
     threshold_skipped: str | None = None
+
+
+def purge_seconds(choice: str) -> int:
+    if choice not in PURGE_WINDOWS:
+        raise InvalidArgument("errors.bad_choice", value=choice, choices=", ".join(PURGE_CHOICES))
+    return PURGE_WINDOWS[choice]
 
 
 def clean_reason(reason: str | None) -> str | None:
@@ -191,10 +200,10 @@ class Sanctions:
         await self.log_embed(guild_id, self.case_embed(case, self.guild_locale(guild_id)))
         return case
 
-    async def warn(self, guild_id: str, moderator_id: str, target_id: str, reason: str | None) -> Outcome:
+    async def warn(self, guild_id: str, moderator_id: str, target_id: str, reason: str | None, *, automatic: bool = False) -> Outcome:
         cleaned = clean_reason(reason)
         await self.access.check_target(guild_id, moderator_id, target_id)
-        case = await self._record(guild_id, "warn", target_id, moderator_id, cleaned, active=True)
+        case = await self._record(guild_id, "warn", target_id, moderator_id, cleaned, active=True, automatic=automatic)
         settings = self.store.settings(guild_id)
         count = len(self.store.active_warns(guild_id, target_id, settings.warn_expiry_days))
         rule = next((entry for entry in settings.thresholds if entry.count == count), None)
@@ -338,13 +347,15 @@ class Sanctions:
         related = None if pending is None else pending.case_number
         return Outcome(await self._record(guild_id, "unban", target_id, moderator_id, cleaned, related=related))
 
-    async def softban(self, guild_id: str, moderator_id: str, target_id: str, reason: str | None) -> Outcome:
+    async def softban(self, guild_id: str, moderator_id: str, target_id: str, reason: str | None, *, delete_seconds: int = SOFTBAN_DEFAULT_PURGE) -> Outcome:
+        if not 0 <= delete_seconds <= SOFTBAN_PURGE_SECONDS:
+            raise InvalidArgument("ban.purge_range")
         cleaned = clean_reason(reason)
         member = await self.access.check_target(guild_id, moderator_id, target_id, require_member=False)
         dm: DmStatus | None = None
         if member is not None:
             dm = await self._dm(self.store.settings(guild_id), "softban", target_id, moderator_id, cleaned, None)
-        await self.guilds.ban(guild_id, target_id, cleaned, SOFTBAN_PURGE_SECONDS)
+        await self.guilds.ban(guild_id, target_id, cleaned, delete_seconds)
         await self.guilds.unban(guild_id, target_id, cleaned)
         self.store.remove_temp_ban(guild_id, target_id)
         return Outcome(await self._record(guild_id, "softban", target_id, moderator_id, cleaned, dm=dm))

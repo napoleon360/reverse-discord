@@ -12,6 +12,29 @@ from .parsers import Threshold, ThresholdAction
 RETENTION_DAYS = 30
 SETTING_COLUMNS = frozenset({"locale", "log_channel_id", "warn_expiry_days", "sanction_dm", "sanction_dm_template", "translation_provider"})
 DmStatus = Literal["sent", "failed", "disabled"]
+GUILD_TABLES: tuple[str, ...] = (
+    "guild_settings",
+    "moderator_roles",
+    "warn_thresholds",
+    "case_counters",
+    "mod_cases",
+    "temp_bans",
+    "channel_locks",
+    "automod_rules",
+    "automod_exemptions",
+    "automod_entries",
+    "security_settings",
+    "raid_lockdowns",
+    "nuke_trusted",
+    "captcha_challenges",
+    "welcome_settings",
+    "autoroles",
+    "pending_autoroles",
+    "rules_settings",
+    "role_panels",
+    "role_panel_entries",
+    "role_panel_counters",
+)
 
 
 @dataclass(frozen=True)
@@ -63,6 +86,20 @@ class ChannelLock:
     previous_deny: int
     locked_by: str
     locked_at: int
+    origin: str = "manual"
+
+
+def _lock(row: sqlite3.Row) -> ChannelLock:
+    return ChannelLock(
+        str(row["channel_id"]),
+        str(row["guild_id"]),
+        bool(row["had_overwrite"]),
+        int(row["previous_allow"]),
+        int(row["previous_deny"]),
+        str(row["locked_by"]),
+        int(row["locked_at"]),
+        str(row["origin"]),
+    )
 
 
 def _case(row: sqlite3.Row) -> Case:
@@ -300,24 +337,17 @@ class Store:
         with self.db.transaction():
             self.ensure_guild(lock.guild_id)
             self.db.execute(
-                "INSERT INTO channel_locks (channel_id, guild_id, had_overwrite, previous_allow, previous_deny, locked_by, locked_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                "INSERT INTO channel_locks (channel_id, guild_id, had_overwrite, previous_allow, previous_deny, locked_by, locked_at, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT (channel_id) DO NOTHING",
-                (lock.channel_id, lock.guild_id, int(lock.had_overwrite), lock.previous_allow, lock.previous_deny, lock.locked_by, lock.locked_at),
+                (lock.channel_id, lock.guild_id, int(lock.had_overwrite), lock.previous_allow, lock.previous_deny, lock.locked_by, lock.locked_at, lock.origin),
             )
 
     def lock_of(self, channel_id: str) -> ChannelLock | None:
         row = self.db.one("SELECT * FROM channel_locks WHERE channel_id = ?", (channel_id,))
-        if row is None:
-            return None
-        return ChannelLock(
-            str(row["channel_id"]),
-            str(row["guild_id"]),
-            bool(row["had_overwrite"]),
-            int(row["previous_allow"]),
-            int(row["previous_deny"]),
-            str(row["locked_by"]),
-            int(row["locked_at"]),
-        )
+        return None if row is None else _lock(row)
+
+    def locks_of(self, guild_id: str, origin: str) -> list[ChannelLock]:
+        return [_lock(row) for row in self.db.all("SELECT * FROM channel_locks WHERE guild_id = ? AND origin = ? ORDER BY channel_id", (guild_id, origin))]
 
     def remove_lock(self, channel_id: str) -> bool:
         cursor = self.db.execute("DELETE FROM channel_locks WHERE channel_id = ?", (channel_id,))
@@ -371,7 +401,7 @@ class Store:
 
     def guild_row_count(self, guild_id: str) -> int:
         total = 0
-        for table in ("guild_settings", "moderator_roles", "warn_thresholds", "case_counters", "mod_cases", "temp_bans", "channel_locks"):
+        for table in GUILD_TABLES:
             row = self.db.one(f"SELECT COUNT(*) AS total FROM {table} WHERE guild_id = ?", (guild_id,))
             total += 0 if row is None else int(row["total"])
         return total

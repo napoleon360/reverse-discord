@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+import dataclasses
+import unittest
+from typing import cast
+
+from rcord_bot.models import Message
+
+from nex_rcord.core.automod import (
+    AUTOMOD_RULES,
+    BurstGuard,
+    FloodTracker,
+    InviteRef,
+    RuleConfig,
+    check_content,
+    check_flood,
+    invite_refs,
+)
+from nex_rcord.core.events import edit_event
+from nex_rcord.core.guilds import StoredMessage
+from nex_rcord.core.security_store import SecurityStore
+
+from .slash import Panels
+from .support import CATEGORY, CHIEF, GENERAL, GUILD, LOGS, MEMBER, MODERATOR, NESTED, OWNER, PRIVATE, THREAD_PARENT, VERIFY
+
+
+def rule(name: str, **changes: object) -> RuleConfig:
+    return dataclasses.replace(RuleConfig.default(name), enabled=True, **changes)
+
+
+def message(message_id: str, author: str, content: str, channel: str = GENERAL, thread: str | None = None) -> Message:
+    data: dict[str, object] = {"id": message_id, "channel_id": channel, "guild_id": GUILD, "author_id": author, "content": content}
+    if thread is not None:
+        data["thread_id"] = thread
+    return cast("Message", data)
+
+
+class Engine(unittest.TestCase):
+    def test_banned_words_resist_the_usual_bypasses(self) -> None:
+        words = rule("words", entries=("connard", "con", "nul*"))
+        for text in ("CONNARD", "c0nn4rd", "c.o.n.n.a.r.d", "c o n n a r d", "cooonnnard", "cönnard", "Сonnard", "connards", "un con !", "le c-o-n", "nullissime"):
+            self.assertIsNotNone(check_content(words, text, None), text)
+        for text in ("conseil", "annuler", "bonjour à tous", "concert"):
+            self.assertIsNone(check_content(words, text, None), text)
+
+    def test_counting_rules_trigger_at_their_threshold(self) -> None:
+        mentions = rule("mentions")
+        self.assertIsNotNone(check_content(mentions, "<@1> <@2> <@3> <@&4> @everyone", None))
+        self.assertIsNone(check_content(mentions, "<@1> <@1> <@1> <@1> <@1>", None))
+        caps = rule("caps")
+        self.assertIsNotNone(check_content(caps, "BONJOUR A TOUS LES AMIS", None))
+        self.assertIsNone(check_content(caps, "OK SUPER", None))
+        self.assertIsNone(check_content(caps, "Bonjour à tous les amis", None))
+        emojis = rule("emojis")
+        self.assertIsNotNone(check_content(emojis, "\U0001f600" * 8, None))
+        self.assertIsNotNone(check_content(emojis, "<:a:1><:b:2><a:c:3>" + "\U0001f600" * 5, None))
+        self.assertIsNone(check_content(emojis, "\U0001f468‍\U0001f469‍\U0001f467 merci", None))
+        zalgo = rule("zalgo")
+        self.assertIsNotNone(check_content(zalgo, "h́̂̃̄̅̆ė̈̉̊", None))
+        self.assertIsNone(check_content(zalgo, "éèê café", None))
+
+    def test_links_allow_the_instance_and_listed_domains(self) -> None:
+        links = rule("links", entries=("exemple.org",))
+        self.assertEqual(check_content(links, "va sur https://evil.com/x", None), check_content(links, "https://evil.com", None))
+        self.assertIsNotNone(check_content(links, "www.evil.net", None))
+        self.assertIsNone(check_content(links, "https://docs.exemple.org/a", None))
+        self.assertIsNone(check_content(links, "https://chat.local:8080/x", "chat.local"))
+
+    def test_invites_split_foreign_and_instance_codes(self) -> None:
+        found = invite_refs("rejoins discord.gg/abc et https://chat.local/invite/XyZ et rcord://invite/Q1")
+        self.assertEqual(found.foreign, 1)
+        self.assertEqual(found.local, (InviteRef("chat.local", "XyZ"), InviteRef(None, "Q1")))
+
+    def test_flood_rules_count_inside_their_window(self) -> None:
+        tracker = FloodTracker()
+        spam = rule("spam")
+        duplicates = rule("duplicates")
+        for index in range(4):
+            tracker.record(GUILD, MEMBER, f"message {index}", 100.0 + index * 0.5)
+        self.assertIsNone(check_flood(spam, tracker, GUILD, MEMBER, "", 102.0))
+        tracker.record(GUILD, MEMBER, "message 5", 102.5)
+        self.assertIsNotNone(check_flood(spam, tracker, GUILD, MEMBER, "", 102.5))
+        self.assertIsNone(check_flood(spam, tracker, GUILD, MEMBER, "", 200.0))
+        for moment in (300.0, 310.0, 320.0):
+            tracker.record(GUILD, OWNER, "Salut !!", moment)
+        self.assertIsNotNone(check_flood(duplicates, tracker, GUILD, OWNER, "SALUT !!", 320.0))
+        self.assertIsNone(check_flood(duplicates, tracker, GUILD, OWNER, "autre chose", 320.0))
+
+    def test_burst_guard_lets_one_sanction_through_per_cooldown(self) -> None:
+        guard = BurstGuard(30.0)
+        self.assertTrue(guard.allow((GUILD, MEMBER, "words"), 0.0))
+        self.assertFalse(guard.allow((GUILD, MEMBER, "words"), 10.0))
+        self.assertTrue(guard.allow((GUILD, MEMBER, "caps"), 10.0))
+        self.assertTrue(guard.allow((GUILD, MEMBER, "words"), 31.0))
+
+    def test_edit_decoder_follows_the_real_payload(self) -> None:
+        decoded = edit_event({"id": "77", "channel_id": GENERAL, "guild_id": GUILD, "content": "nouveau", "edited": True})
+        assert decoded is not None
+        self.assertEqual((decoded.message_id, decoded.channel_id, decoded.thread_id), ("77", GENERAL, None))
+        self.assertIsNone(edit_event({"id": "77", "channel_id": GENERAL, "guild_id": GUILD, "content": "x", "edited": False}))
+        self.assertIsNone(edit_event({"id": "77", "channel_id": GENERAL, "content": "x"}))
+        self.assertIsNone(edit_event(["pas", "un", "objet"]))
+
+
+class Screening(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.panels = Panels()
+        self.world = self.panels.world
+        self.security = SecurityStore(self.world.store)
+        self.world.store.update_settings(GUILD, log_channel_id=LOGS)
+        self.counter = 0
+
+    def tearDown(self) -> None:
+        self.panels.close()
+
+    def enable(self, name: str, **changes: object) -> None:
+        self.security.save_rule(GUILD, rule(name, **changes))
+
+    async def say(self, author: str, content: str, channel: str = GENERAL, thread: str | None = None) -> str:
+        self.counter += 1
+        message_id = str(40_000 + self.counter)
+        outcomes = await self.panels.pipeline.process(message(message_id, author, content, channel, thread))
+        blocked = any(outcome.status == "blocked" for outcome in outcomes)
+        return "blocked" if blocked else "allowed"
+
+    async def test_a_blocked_message_is_deleted_noticed_logged_then_the_notice_goes(self) -> None:
+        self.enable("words", entries=("connard",))
+        self.assertEqual(await self.say(MEMBER, "quel c0nn4rd"), "blocked")
+        self.assertIn((GENERAL, "40001"), self.world.guilds.deleted)
+        notices = [post for post in self.world.sender.posts if post.channel_id == GENERAL]
+        self.assertEqual(len(notices), 1)
+        self.assertIn(f"<@{MEMBER}>", notices[0].content)
+        self.assertTrue(any(post.channel_id == LOGS for post in self.world.sender.posts))
+        self.assertEqual(await self.say(MEMBER, "bonjour à tous"), "allowed")
+        self.world.clock.advance(30)
+        await self.panels.events.tick()
+        self.assertIn((GENERAL, notices[0].message_id), self.world.guilds.deleted)
+
+    async def test_a_burst_of_blocked_messages_brings_a_single_sanction(self) -> None:
+        self.enable("words", entries=("connard",), action="warn")
+        for _ in range(4):
+            self.assertEqual(await self.say(MEMBER, "connard"), "blocked")
+        self.assertEqual(len([entry for entry in self.world.guilds.deleted if entry[0] == GENERAL]), 4)
+        self.assertEqual(self.world.store.count_cases_for(GUILD, MEMBER), 1)
+        self.assertEqual(len([post for post in self.world.sender.posts if post.channel_id == GENERAL]), 1)
+
+    async def test_channel_exemptions_cover_threads_and_category_children(self) -> None:
+        self.enable("words", entries=("connard",), channels=frozenset({GENERAL, CATEGORY, THREAD_PARENT}))
+        self.assertEqual(await self.say(MEMBER, "connard"), "allowed")
+        self.assertEqual(await self.say(MEMBER, "connard", GENERAL, "8100"), "allowed")
+        self.assertEqual(await self.say(MEMBER, "connard", NESTED), "allowed")
+        self.assertEqual(await self.say(MEMBER, "connard", THREAD_PARENT, "8200"), "allowed")
+        self.assertEqual(await self.say(MEMBER, "connard", PRIVATE), "blocked")
+
+    async def test_a_message_in_a_thread_is_deleted_without_a_public_notice(self) -> None:
+        self.enable("words", entries=("connard",))
+        self.assertEqual(await self.say(MEMBER, "connard", THREAD_PARENT, "8300"), "blocked")
+        self.assertEqual([post for post in self.world.sender.posts if post.channel_id == THREAD_PARENT], [])
+
+    async def test_moderators_are_exempt_until_the_rule_says_otherwise(self) -> None:
+        self.enable("caps")
+        loud = "BONJOUR A TOUS LES AMIS"
+        self.assertEqual(await self.say(MODERATOR, loud), "allowed")
+        self.assertEqual(await self.say(OWNER, loud), "allowed")
+        self.assertEqual(await self.say(CHIEF, loud), "allowed")
+        self.enable("caps", exempt_moderators=False)
+        self.assertEqual(await self.say(MODERATOR, loud), "blocked")
+        self.assertEqual(await self.say(OWNER, loud), "allowed")
+        self.assertEqual(await self.say(MEMBER, loud), "blocked")
+
+    async def test_an_exempt_role_skips_the_rule(self) -> None:
+        self.enable("words", entries=("connard",), roles=frozenset({"3004"}))
+        self.assertEqual(await self.say("1005", "connard"), "allowed")
+        self.assertEqual(await self.say(MEMBER, "connard"), "blocked")
+
+    async def test_the_verification_channel_is_left_to_the_captcha(self) -> None:
+        self.enable("words", entries=("connard",))
+        self.security.update(GUILD, captcha_channel_id=VERIFY)
+        self.assertEqual(await self.say(MEMBER, "connard", VERIFY), "allowed")
+
+    async def test_an_edited_message_is_checked_again(self) -> None:
+        self.enable("words", entries=("connard",))
+        self.assertEqual(await self.say(MEMBER, "bonjour"), "allowed")
+        event = edit_event({"id": "40001", "channel_id": GENERAL, "guild_id": GUILD, "content": "en fait connard", "edited": True})
+        assert event is not None
+        await self.panels.events.message_edited(event)
+        self.assertIn((GENERAL, "40001"), self.world.guilds.deleted)
+        self.world.guilds.stored[(GENERAL, "39000")] = StoredMessage(MEMBER, "ancien")
+        unseen = edit_event({"id": "39000", "channel_id": GENERAL, "guild_id": GUILD, "content": "connard", "edited": True})
+        assert unseen is not None
+        await self.panels.events.message_edited(unseen)
+        self.assertIn((GENERAL, "39000"), self.world.guilds.deleted)
+
+    async def test_an_edit_by_a_moderator_stays(self) -> None:
+        self.enable("words", entries=("connard",))
+        self.assertEqual(await self.say(MODERATOR, "bonjour"), "allowed")
+        event = edit_event({"id": "40001", "channel_id": GENERAL, "guild_id": GUILD, "content": "connard", "edited": True})
+        assert event is not None
+        await self.panels.events.message_edited(event)
+        self.assertNotIn((GENERAL, "40001"), self.world.guilds.deleted)
+
+    async def test_spam_and_duplicates_stop_the_flood(self) -> None:
+        self.enable("duplicates")
+        self.assertEqual(await self.say(MEMBER, "achetez"), "allowed")
+        self.assertEqual(await self.say(MEMBER, "Achetez"), "allowed")
+        self.assertEqual(await self.say(MEMBER, "ACHETEZ"), "blocked")
+        self.enable("spam")
+        results = [await self.say(OWNER if index % 2 else "1005", f"message {index}") for index in range(6)]
+        self.assertEqual(results, ["allowed"] * 6)
+        results = [await self.say("1005", f"suite {index}") for index in range(3)]
+        self.assertIn("blocked", results)
+
+    async def test_invites_to_this_server_pass_and_others_are_blocked(self) -> None:
+        self.enable("invites")
+        self.world.guilds.invites.update({"ICI": GUILD, "AILLEURS": "4242"})
+        self.assertEqual(await self.say(MEMBER, "rejoignez rcord://invite/ICI"), "allowed")
+        self.assertEqual(await self.say(MEMBER, "rejoignez rcord://invite/AILLEURS"), "blocked")
+        self.assertEqual(await self.say(MEMBER, "discord.gg/abc"), "blocked")
+        self.enable("invites", entries=("4242",))
+        self.assertEqual(await self.say("1005", "rejoignez rcord://invite/AILLEURS"), "allowed")
+
+
+class Preview(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.panels = Panels()
+        self.world = self.panels.world
+        SecurityStore(self.world.store).save_rule(GUILD, rule("links"))
+
+    def tearDown(self) -> None:
+        self.panels.close()
+
+    async def test_the_preview_lists_every_rule_and_sends_nothing(self) -> None:
+        reply = await self.panels.slash(OWNER, "config automod tester", texte="VA SUR https://evil.com MAINTENANT")
+        self.assertTrue(reply.ephemeral)
+        self.assertIn("evil.com", reply.text)
+        self.assertIn("(règle active)", reply.text)
+        self.assertIn("(règle inactive)", reply.text)
+        self.assertEqual(reply.text.count("➖ "), 2)
+        for name in AUTOMOD_RULES:
+            self.assertIn(self.world.catalog.text("fr", f"automod.rules.{name}"), reply.text)
+        self.assertEqual(self.world.sender.posts, [])
+        self.assertEqual(self.world.guilds.deleted, [])
+        again = await self.panels.click(OWNER, reply.control("am:test")["custom_id"])
+        self.assertEqual(again.kind, "modal")
+
+    async def test_the_preview_is_refused_to_a_member(self) -> None:
+        reply = await self.panels.slash(MEMBER, "config automod tester", texte="bonjour")
+        self.assertTrue(reply.ephemeral)
+        self.assertNotIn("evil.com", reply.text)
+        self.assertEqual(self.world.sender.posts, [])
+
+
+class BanPurge(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.panels = Panels()
+        self.world = self.panels.world
+
+    def tearDown(self) -> None:
+        self.panels.close()
+
+    def banned_with(self) -> list[str]:
+        return [call[3] for call in self.world.guilds.calls if call[0] == "ban"]
+
+    async def test_ban_keeps_messages_unless_asked(self) -> None:
+        await self.panels.slash(CHIEF, "mod ban", membre=MEMBER)
+        await self.panels.slash(CHIEF, "mod ban", membre="1005", supprimer_messages="7j")
+        self.assertEqual(self.banned_with(), ["0", "604800"])
+
+    async def test_softban_purges_a_day_by_default(self) -> None:
+        await self.panels.slash(CHIEF, "mod softban", membre=MEMBER)
+        await self.panels.slash(CHIEF, "mod softban", membre="1005", supprimer_messages="1h")
+        self.assertEqual(self.banned_with(), ["86400", "3600"])
+
+    async def test_an_unknown_window_is_refused(self) -> None:
+        reply = await self.panels.slash(CHIEF, "mod ban", membre=MEMBER, supprimer_messages="2h")
+        self.assertTrue(reply.ephemeral)
+        self.assertIn("2h", reply.text)
+        self.assertEqual(self.banned_with(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

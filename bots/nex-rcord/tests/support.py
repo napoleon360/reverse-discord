@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import logging
 import tempfile
 from collections.abc import Iterable, Sequence
@@ -12,7 +13,7 @@ from rcord_bot.models import DmMessage, Message, Role
 
 from nex_rcord.core.access import Access
 from nex_rcord.core.db import Database
-from nex_rcord.core.guilds import BanInfo, MemberInfo
+from nex_rcord.core.guilds import AuditEntry, BanInfo, ChannelInfo, MemberInfo, Overwrite, OverwriteKind, RosterEntry, StoredMessage
 from nex_rcord.core.i18n import Catalog
 from nex_rcord.core.outbox import Outbox
 from nex_rcord.core.sanctions import Sanctions
@@ -26,6 +27,12 @@ MEMBER = "1004"
 OTHER = "1005"
 CHIEF = "1006"
 LOGS = "2000"
+GENERAL = "2001"
+PRIVATE = "2002"
+VERIFY = "2003"
+THREAD_PARENT = "2004"
+CATEGORY = "2005"
+NESTED = "2006"
 MOD_ROLE = "3001"
 CHIEF_ROLE = "3002"
 BOT_ROLE = "3003"
@@ -66,9 +73,29 @@ class FakeGuilds:
         }
         self.calls: list[tuple[str, ...]] = []
         self.banned: dict[str, str | None] = {}
-        self.channels: dict[str, str] = {LOGS: GUILD}
+        self.channel_guilds: dict[str, str] = {LOGS: GUILD, GENERAL: GUILD, PRIVATE: GUILD, VERIFY: GUILD, THREAD_PARENT: GUILD, CATEGORY: GUILD, NESTED: GUILD}
+        self.channel_list: list[ChannelInfo] = [
+            ChannelInfo(LOGS, "journal", "text", None),
+            ChannelInfo(GENERAL, "general", "text", None),
+            ChannelInfo(PRIVATE, "staff", "text", None),
+            ChannelInfo(VERIFY, "verification", "text", None),
+            ChannelInfo(THREAD_PARENT, "aide", "forum", None),
+            ChannelInfo(CATEGORY, "communaute", "category", None),
+            ChannelInfo(NESTED, "discussions", "text", CATEGORY),
+        ]
+        self.overwrite_map: dict[tuple[str, str], Overwrite] = {
+            (PRIVATE, GUILD): Overwrite(PRIVATE, GUILD, "role", 0, Permissions.VIEW_CHANNEL),
+            (LOGS, GUILD): Overwrite(LOGS, GUILD, "role", 0, Permissions.VIEW_CHANNEL),
+        }
         self.channel_overrides: dict[tuple[str, str], int] = {}
         self.failing: set[str] = set()
+        self.scripted: dict[str, list[Exception]] = {}
+        self.audit: list[AuditEntry] = []
+        self.invites: dict[str, str] = {}
+        self.images: dict[str, bytes] = {}
+        self.stored: dict[tuple[str, str], StoredMessage] = {}
+        self.deleted: list[tuple[str, str]] = []
+        self.joined_at: dict[str, int] = {}
 
     @property
     def bot_id(self) -> str:
@@ -101,9 +128,12 @@ class FakeGuilds:
         return self.channel_overrides.get((channel_id, user_id), await self.permissions(GUILD, user_id))
 
     async def channel_guild(self, channel_id: str) -> str | None:
-        return self.channels.get(channel_id)
+        return self.channel_guilds.get(channel_id)
 
     def _check(self, action: str) -> None:
+        queued = self.scripted.get(action)
+        if queued:
+            raise queued.pop(0)
         if action in self.failing:
             raise NotFoundError(404, 10013, f"{action} refused by the fake", method="PUT", path="/fake")
 
@@ -135,10 +165,91 @@ class FakeGuilds:
     async def bans(self, guild_id: str) -> list[BanInfo]:
         return [BanInfo(user_id, f"banni-{user_id}", reason) for user_id, reason in self.banned.items()]
 
+    async def channels(self, guild_id: str) -> list[ChannelInfo]:
+        return list(self.channel_list)
+
+    async def overwrites(self, channel_id: str) -> list[Overwrite]:
+        return [entry for (channel, _), entry in self.overwrite_map.items() if channel == channel_id]
+
+    async def guild_overwrites(self, guild_id: str) -> list[Overwrite]:
+        return list(self.overwrite_map.values())
+
+    async def set_overwrite(self, channel_id: str, target_id: str, kind: OverwriteKind, allow: int, deny: int, reason: str | None) -> None:
+        self._check("set_overwrite")
+        self.calls.append(("set_overwrite", channel_id, target_id, str(allow), str(deny)))
+        self.overwrite_map[(channel_id, target_id)] = Overwrite(channel_id, target_id, kind, allow, deny)
+
+    async def remove_overwrite(self, channel_id: str, target_id: str, kind: OverwriteKind, reason: str | None) -> None:
+        self._check("remove_overwrite")
+        self.calls.append(("remove_overwrite", channel_id, target_id))
+        self.overwrite_map.pop((channel_id, target_id), None)
+
+    async def add_role(self, guild_id: str, user_id: str, role_id: str, reason: str | None) -> None:
+        self._check("add_role")
+        self.calls.append(("add_role", user_id, role_id))
+        member = self.members.get(user_id)
+        if member is None:
+            raise NotFoundError(404, 10007, "unknown member", method="PUT", path="/fake")
+        if role_id not in member.role_ids:
+            self.members[user_id] = dataclasses.replace(member, role_ids=(*member.role_ids, role_id))
+
+    async def remove_role(self, guild_id: str, user_id: str, role_id: str, reason: str | None) -> None:
+        self._check("remove_role")
+        self.calls.append(("remove_role", user_id, role_id))
+        member = self.members.get(user_id)
+        if member is None:
+            raise NotFoundError(404, 10007, "unknown member", method="DELETE", path="/fake")
+        self.members[user_id] = dataclasses.replace(member, role_ids=tuple(held for held in member.role_ids if held != role_id))
+
+    async def roster(self, guild_id: str) -> list[RosterEntry]:
+        return [RosterEntry(member.user_id, member.name, member.name, member.bot) for member in self.members.values()]
+
+    async def member_role_map(self, guild_id: str) -> dict[str, tuple[str, ...]]:
+        return {member.user_id: member.role_ids for member in self.members.values()}
+
+    async def delete_message(self, channel_id: str, message_id: str, reason: str | None) -> None:
+        self._check("delete_message")
+        self.calls.append(("delete_message", channel_id, message_id))
+        self.deleted.append((channel_id, message_id))
+
+    async def bulk_delete(self, channel_id: str, message_ids: Sequence[str], reason: str | None) -> None:
+        self._check("bulk_delete")
+        for message_id in message_ids:
+            self.deleted.append((channel_id, message_id))
+
+    async def stored_message(self, channel_id: str, message_id: str) -> StoredMessage | None:
+        return self.stored.get((channel_id, message_id))
+
+    async def audit_entries(self, guild_id: str, after: str | None, limit: int) -> list[AuditEntry]:
+        self._check("audit_entries")
+        newer = [entry for entry in self.audit if after is None or int(entry.entry_id) > int(after)]
+        return sorted(newer, key=lambda entry: int(entry.entry_id))[:limit]
+
+    async def latest_audit_id(self, guild_id: str) -> str | None:
+        return max((entry.entry_id for entry in self.audit), key=int, default=None)
+
+    async def invite_guild(self, code: str) -> str | None:
+        return self.invites.get(code)
+
+    async def instance_image(self, path: str) -> bytes | None:
+        return self.images.get(path)
+
+
+@dataclasses.dataclass
+class Post:
+    message_id: str
+    channel_id: str
+    content: str
+    embeds: list[EmbedInput]
+    components: list[RowInput]
+    files: list[FileInput]
+
 
 class FakeSender:
     def __init__(self) -> None:
         self.sent: list[tuple[str, str, int]] = []
+        self.posts: list[Post] = []
+        self.edits: list[Post] = []
         self.dms: list[tuple[str, str]] = []
         self.closed_dms: set[str] = set()
         self.timeline: list[str] = []
@@ -154,9 +265,12 @@ class FakeSender:
         silent: bool = False,
         files: Sequence[FileInput] | None = None,
     ) -> Message:
-        self.sent.append((channel_id, content, len(list(embeds or []))))
+        embedded = list(embeds or [])
+        self.sent.append((channel_id, content, len(embedded)))
         self.timeline.append(f"send:{channel_id}")
-        return {"id": str(9000 + len(self.sent)), "channel_id": channel_id, "author_id": BOT, "content": content}
+        message_id = str(9000 + len(self.sent))
+        self.posts.append(Post(message_id, channel_id, content, embedded, list(components or []), list(files or [])))
+        return {"id": message_id, "channel_id": channel_id, "author_id": BOT, "content": content}
 
     async def edit_message(
         self,
@@ -169,6 +283,7 @@ class FakeSender:
         files: Sequence[FileInput] | None = None,
         attachments: Sequence[str] | None = None,
     ) -> Message:
+        self.edits.append(Post(message_id, channel_id, content or "", list(embeds or []), list(components or []), list(files or [])))
         return {"id": message_id, "channel_id": channel_id, "author_id": BOT, "content": content or ""}
 
     async def send_dm(self, user: str, content: str) -> DmMessage:

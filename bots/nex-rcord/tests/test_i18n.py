@@ -9,10 +9,17 @@ from pathlib import Path
 
 import nex_rcord
 from nex_rcord.core.i18n import DEFAULT_LOCALE, LOCALE_DIR, LOCALES, Catalog, fill, format_date, normalize_locale, placeholders, resolve_locale
+from nex_rcord.cogs.welcome_roles import MASS_TARGETS
+from nex_rcord.core.automod import ACTIONS, LISTED_RULES
+from nex_rcord.core.captcha import SENTENCES
+from nex_rcord.core.migrations import AUTOMOD_RULES
 from nex_rcord.core.permissions import PERMISSION_NAMES
+from nex_rcord.core.sanctions import PURGE_CHOICES
+from nex_rcord.core.welcome_store import AUTOROLE_MODES
 
 PACKAGE = Path(nex_rcord.__file__).resolve().parent
-KEY = re.compile(r"^(?:actions|ban|cases|clearwarns|commands|config|diagnostic|dm|errors|hierarchy|language|lock|menus|moderation|note|options|permissions|slowmode|tempban|thresholds|timeout|translation|unban|unlock|untimeout|unwarn)\.[a-z_.\-]+$")
+SECTIONS = ("logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees", "automod", "antiraid", "antinuke", "captcha", "arrivee", "depart", "autoroles", "reglement", "panneaux")
+KEY = re.compile(r"^(?:actions|automod|autoroles|ban|captcha|cases|clearwarns|commands|config|diagnostic|dm|errors|hierarchy|language|lock|massrole|menus|moderation|note|nuke|options|permissions|raid|rolepanels|rules|security|slowmode|tempban|thresholds|timeout|translation|unban|unlock|untimeout|unwarn|welcome)\.[a-z_.\-]+$")
 
 
 def literal_keys() -> set[str]:
@@ -58,12 +65,37 @@ class CatalogParity(unittest.TestCase):
             "actions.": ("warn", "unwarn", "clearwarns", "timeout", "untimeout", "kick", "ban", "unban", "softban", "note"),
             "syntax.": ("boolean", "channel", "duration", "integer", "member", "members", "role", "text", "word"),
             "help.examples.": ("boolean", "channel", "duration", "member", "members", "role", "text", "word"),
-            "help.categories.": ("general", "moderation", "config", "menus"),
-            "help.blurb.": ("general", "moderation", "config", "menus"),
+            "help.categories.": ("general", "moderation", "security", "welcome", "config", "menus"),
+            "help.blurb.": ("general", "moderation", "security", "welcome", "config", "menus"),
             "help.menu.": ("infos-membre", "casier", "warn-rapide", "signaler-au-staff", "infos-traduire-message"),
-            "config.sections.": ("logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees"),
-            "config.blurb.": ("logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees"),
+            "config.sections.": SECTIONS,
+            "config.blurb.": SECTIONS,
+            "config.groups.": ("security", "welcome"),
             "moderation.log_titles.": ("clear", "lock", "unlock", "slowmode"),
+            "moderation.purge.": PURGE_CHOICES,
+            "automod.rules.": AUTOMOD_RULES,
+            "automod.blurb.": AUTOMOD_RULES,
+            "automod.help.": AUTOMOD_RULES,
+            "automod.actions.": ACTIONS,
+            "automod.limits.": tuple(rule for rule in AUTOMOD_RULES if rule not in LISTED_RULES),
+            "automod.limit_labels.": tuple(rule for rule in AUTOMOD_RULES if rule not in LISTED_RULES),
+            "automod.list_titles.": LISTED_RULES,
+            "automod.list_empty.": LISTED_RULES,
+            "automod.list_labels.": LISTED_RULES,
+            "automod.list_placeholders.": LISTED_RULES,
+            "raid.young.": ("kick", "quarantine"),
+            "nuke.families.": ("channels", "roles", "webhooks"),
+            "captcha.sentence_": tuple(str(index) for index in range(1, SENTENCES + 1)),
+            "welcome.modes.": ("text", "embed", "card"),
+            "welcome.default_": ("join", "leave", "dm"),
+            "welcome.card_join_": ("title", "count", "alt"),
+            "welcome.card_leave_": ("title", "count", "alt"),
+            "welcome.embed_": ("join_title", "leave_title"),
+            "autoroles.modes.": AUTOROLE_MODES,
+            "rolepanels.styles.": ("buttons", "menu"),
+            "massrole.stopped.": ("forbidden", "error", "cancelled"),
+            "massrole.targets.": MASS_TARGETS,
+            "massrole.title_": ("add", "remove"),
         }
         for family, suffixes in families.items():
             for suffix in suffixes:

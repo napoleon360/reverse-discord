@@ -207,6 +207,11 @@ def role_menu(custom_id: str, placeholder: str, *, current: Sequence[str] = (), 
     return ActionRowBuilder(built)
 
 
+def user_menu(custom_id: str, placeholder: str, *, current: Sequence[str] = (), min_values: int = 1, max_values: int = 1) -> ActionRowBuilder:
+    built = EntitySelectBuilder.users(custom_id, placeholder=clip(placeholder, PLACEHOLDER_MAX), min_values=min_values, max_values=max_values, default_values=list(current)[:max_values])
+    return ActionRowBuilder(built)
+
+
 def confirm(
     t: Translate,
     title: str,

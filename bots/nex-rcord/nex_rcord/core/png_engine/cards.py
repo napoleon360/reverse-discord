@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from . import font
 from .backend import Backend, encode
-from .canvas import Canvas, Color, Gradient, mix
+from .canvas import Canvas, Color, Gradient, ImagePaint, mix
 from .codec import RgbaImage
 
 CARD_WIDTH = 900
@@ -27,6 +27,7 @@ class CardData:
     progress: float | None = None
     progress_label: str = ""
     accent: Color = DEFAULT_ACCENT
+    background: RgbaImage | None = None
 
 
 def initials_of(name: str) -> str:
@@ -41,6 +42,9 @@ def initials_of(name: str) -> str:
 def draw_card(data: CardData) -> Canvas:
     canvas = Canvas(CARD_WIDTH, CARD_HEIGHT, BACKGROUND_TOP)
     canvas.rect(0, 0, CARD_WIDTH, CARD_HEIGHT, Gradient(BACKGROUND_TOP, BACKGROUND_BOTTOM, (0, 0, CARD_WIDTH, CARD_HEIGHT), "diagonal"))
+    if data.background is not None and (data.background.width, data.background.height) == (CARD_WIDTH, CARD_HEIGHT):
+        canvas.rect(0, 0, CARD_WIDTH, CARD_HEIGHT, ImagePaint(data.background, 0, 0, BACKGROUND_TOP))
+        canvas.rect(0, 0, CARD_WIDTH, CARD_HEIGHT, BACKGROUND_TOP, alpha=150)
     canvas.circle(CARD_WIDTH - 60, -10, 140, data.accent, alpha=40)
     canvas.circle(CARD_WIDTH - 150, CARD_HEIGHT + 40, 110, data.accent, alpha=28)
     canvas.rounded_rect(20, 20, CARD_WIDTH - 40, CARD_HEIGHT - 40, 26, (255, 255, 255), alpha=18)

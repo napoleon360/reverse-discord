@@ -29,7 +29,7 @@ from rcord_bot.builders import EmbedInput, RowInput
 from rcord_bot.files import FileInput
 from rcord_bot.models import CommandChoice, CommandSpec, Message
 
-from ..ui import Panel, PanelId, failure, is_nex_id, panel_id, read_panel_id, refusal
+from ..ui import Panel, PanelId, PublicId, failure, is_nex_id, is_public_id, panel_id, read_panel_id, read_public_id, refusal
 from .access import Access
 from .errors import CooldownActive, InvalidArgument, MissingPermissions, NexError, UsageError
 from .i18n import Catalog, resolve_locale
@@ -196,6 +196,7 @@ class Context:
         self.locale = services.locale_for(guild_id, author_id)
         self.guard: DeadlineGuard | None = None
         self.panel: PanelId | None = None
+        self.public: PublicId | None = None
 
     def t(self, key: str, **values: object) -> str:
         return self.services.catalog.text(self.locale, key, **values)
@@ -398,6 +399,7 @@ class CommandRegistry:
         self._menu_order: list[tuple[int, str]] = []
         self._menu_info: dict[tuple[int, str], MenuInfo] = {}
         self._routes: dict[str, tuple[RouteHandler, AnswerMode]] = {}
+        self._public: dict[str, tuple[RouteHandler, AnswerMode, float]] = {}
         self._cooldowns: dict[tuple[str, str, str], float] = {}
         self.ready = False
         self.closed = False
@@ -447,6 +449,15 @@ class CommandRegistry:
         if key in self._routes:
             raise ValueError(f"route {key} is registered twice")
         self._routes[key] = (handler, answer)
+
+    def public_route(self, key: str, handler: RouteHandler, *, answer: AnswerMode = "reply", cooldown: float = COOLDOWN_MIN) -> None:
+        if key in self._public:
+            raise ValueError(f"public route {key} is registered twice")
+        self._public[key] = (handler, answer, cooldown)
+
+    @property
+    def public_route_names(self) -> list[str]:
+        return list(self._public)
 
     def answer_mode(self, key: str) -> AnswerMode | None:
         found = self._routes.get(key)
@@ -590,8 +601,33 @@ class CommandRegistry:
         except Exception as error:
             await self.report(ctx, error)
 
+    async def _public_route(self, interaction: Interaction, custom_id: str) -> None:
+        found = read_public_id(custom_id)
+        if found is None:
+            return
+        entry = self._public.get(found.key)
+        if entry is None:
+            return
+        handler, mode, cooldown = entry
+        source: Source = "modal" if interaction.is_modal_submit else "component"
+        ctx = self._guard(self._context(interaction, source), mode)
+        ctx.public = found
+        try:
+            now = self.services.clock()
+            key = (ctx.guild_id, ctx.author_id, "public:" + found.key)
+            until = self._cooldowns.get(key, 0.0)
+            if until > now:
+                raise CooldownActive(max(1, math.ceil(until - now)))
+            self._cooldowns[key] = now + cooldown
+            await handler(ctx, list(found.args))
+        except Exception as error:
+            await self.report(ctx, error)
+
     async def _route(self, interaction: Interaction) -> None:
         custom_id = interaction.custom_id or ""
+        if is_public_id(custom_id):
+            await self._public_route(interaction, custom_id)
+            return
         if not is_nex_id(custom_id):
             return
         panel = read_panel_id(custom_id)

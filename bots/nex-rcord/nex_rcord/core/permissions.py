@@ -18,6 +18,8 @@ SAFE_PERMISSIONS = (
     | Permissions.STREAM
 )
 
+GRANT_ROLES = Permissions.MANAGE_GUILD
+
 PERMISSION_NAMES: tuple[tuple[str, int], ...] = tuple(
     (name, value) for name, value in vars(Permissions).items() if name.isupper() and isinstance(value, int)
 )

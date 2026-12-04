@@ -1,12 +1,22 @@
 from __future__ import annotations
 
+import asyncio
+import re
+import urllib.error
+import urllib.request
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Literal, Protocol, cast
 
-from rcord_bot import NotFoundError, RcordBot
+from rcord_bot import NotFoundError, RcordApiError, RcordBot
 from rcord_bot.models import Role
 
 AUDIT_REASON_MAX = 512
+IMAGE_BYTES_MAX = 2 * 1024 * 1024
+IMAGE_TIMEOUT = 5.0
+INSTANCE_IMAGE_PATH = re.compile(r"^/api/v1/avatars/[A-Za-z0-9_.-]{1,200}$")
+INVITE_CODE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+OverwriteKind = Literal["role", "member"]
 
 
 @dataclass(frozen=True)
@@ -24,6 +34,65 @@ class BanInfo:
     user_id: str
     name: str
     reason: str | None
+
+
+@dataclass(frozen=True)
+class ChannelInfo:
+    channel_id: str
+    name: str
+    kind: str
+    parent_id: str | None
+
+
+@dataclass(frozen=True)
+class Overwrite:
+    channel_id: str
+    target_id: str
+    kind: OverwriteKind
+    allow: int
+    deny: int
+
+
+@dataclass(frozen=True)
+class RosterEntry:
+    user_id: str
+    username: str
+    display_name: str
+    bot: bool
+    avatar_url: str | None = None
+
+
+@dataclass(frozen=True)
+class AuditEntry:
+    entry_id: str
+    actor_id: str | None
+    target_id: str | None
+    action: str
+    created_at: int
+
+
+@dataclass(frozen=True)
+class StoredMessage:
+    author_id: str
+    content: str
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> urllib.request.Request | None:
+        return None
+
+
+def _read_image(url: str) -> bytes | None:
+    opener = urllib.request.build_opener(_NoRedirect())
+    request = urllib.request.Request(url, headers={"User-Agent": "nex-rcord", "Accept": "image/png,image/*"})
+    try:
+        with opener.open(request, timeout=IMAGE_TIMEOUT) as response:
+            if response.status != 200:
+                return None
+            data: bytes = response.read(IMAGE_BYTES_MAX + 1)
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    return None if len(data) > IMAGE_BYTES_MAX else data
 
 
 class GuildPort(Protocol):
@@ -55,6 +124,38 @@ class GuildPort(Protocol):
     async def untimeout(self, guild_id: str, user_id: str, reason: str | None) -> None: ...
 
     async def bans(self, guild_id: str) -> list[BanInfo]: ...
+
+    async def channels(self, guild_id: str) -> list[ChannelInfo]: ...
+
+    async def overwrites(self, channel_id: str) -> list[Overwrite]: ...
+
+    async def guild_overwrites(self, guild_id: str) -> list[Overwrite]: ...
+
+    async def set_overwrite(self, channel_id: str, target_id: str, kind: OverwriteKind, allow: int, deny: int, reason: str | None) -> None: ...
+
+    async def remove_overwrite(self, channel_id: str, target_id: str, kind: OverwriteKind, reason: str | None) -> None: ...
+
+    async def add_role(self, guild_id: str, user_id: str, role_id: str, reason: str | None) -> None: ...
+
+    async def remove_role(self, guild_id: str, user_id: str, role_id: str, reason: str | None) -> None: ...
+
+    async def roster(self, guild_id: str) -> list[RosterEntry]: ...
+
+    async def member_role_map(self, guild_id: str) -> dict[str, tuple[str, ...]]: ...
+
+    async def delete_message(self, channel_id: str, message_id: str, reason: str | None) -> None: ...
+
+    async def bulk_delete(self, channel_id: str, message_ids: Sequence[str], reason: str | None) -> None: ...
+
+    async def stored_message(self, channel_id: str, message_id: str) -> StoredMessage | None: ...
+
+    async def audit_entries(self, guild_id: str, after: str | None, limit: int) -> list[AuditEntry]: ...
+
+    async def latest_audit_id(self, guild_id: str) -> str | None: ...
+
+    async def invite_guild(self, code: str) -> str | None: ...
+
+    async def instance_image(self, path: str) -> bytes | None: ...
 
 
 def audit_reason(reason: str | None) -> str | None:
@@ -124,3 +225,74 @@ class BotGuilds:
     async def bans(self, guild_id: str) -> list[BanInfo]:
         listed = await self._bot.api.bans(guild_id)
         return [BanInfo(entry["user"]["id"], entry["user"].get("display_name") or entry["user"]["username"], entry.get("reason")) for entry in listed]
+
+    async def channels(self, guild_id: str) -> list[ChannelInfo]:
+        listed = await self._bot.cache.guild_channels(guild_id)
+        return [ChannelInfo(channel["id"], channel["name"], channel["kind"], channel.get("parent_id")) for channel in listed]
+
+    async def overwrites(self, channel_id: str) -> list[Overwrite]:
+        listed = await self._bot.permission_overwrites(channel_id)
+        return [Overwrite(channel_id, entry["id"], entry["type"], entry["allow"], entry["deny"]) for entry in listed]
+
+    async def guild_overwrites(self, guild_id: str) -> list[Overwrite]:
+        listed = await self._bot.api.guild_overwrites(guild_id)
+        return [Overwrite(entry["channel_id"], entry["target_id"], entry["target_kind"], entry["allow"], entry["deny"]) for entry in listed]
+
+    async def set_overwrite(self, channel_id: str, target_id: str, kind: OverwriteKind, allow: int, deny: int, reason: str | None) -> None:
+        await self._bot.set_permissions(channel_id, target_id, allow=allow, deny=deny, type=kind, reason=audit_reason(reason))
+
+    async def remove_overwrite(self, channel_id: str, target_id: str, kind: OverwriteKind, reason: str | None) -> None:
+        await self._bot.remove_permissions(channel_id, target_id, type=kind, reason=audit_reason(reason))
+
+    async def add_role(self, guild_id: str, user_id: str, role_id: str, reason: str | None) -> None:
+        await self._bot.add_role(guild_id, user_id, role_id, reason=audit_reason(reason))
+
+    async def remove_role(self, guild_id: str, user_id: str, role_id: str, reason: str | None) -> None:
+        await self._bot.remove_role(guild_id, user_id, role_id, reason=audit_reason(reason))
+
+    async def roster(self, guild_id: str) -> list[RosterEntry]:
+        listed = await self._bot.api.members(guild_id)
+        return [RosterEntry(user["id"], user["username"], user.get("display_name") or user["username"], bool(user.get("bot", False)), user.get("avatar_url")) for user in listed]
+
+    async def member_role_map(self, guild_id: str) -> dict[str, tuple[str, ...]]:
+        listed = await self._bot.api.member_roles(guild_id)
+        return {entry["user_id"]: tuple(entry["role_ids"]) for entry in listed}
+
+    async def delete_message(self, channel_id: str, message_id: str, reason: str | None) -> None:
+        await self._bot.api.delete_message(channel_id, message_id, reason=audit_reason(reason))
+
+    async def bulk_delete(self, channel_id: str, message_ids: Sequence[str], reason: str | None) -> None:
+        await self._bot.bulk_delete(channel_id, list(message_ids), reason=audit_reason(reason))
+
+    async def stored_message(self, channel_id: str, message_id: str) -> StoredMessage | None:
+        try:
+            found = await self._bot.api.message(channel_id, message_id)
+        except NotFoundError:
+            return None
+        return StoredMessage(found["author_id"], found.get("content", ""))
+
+    async def audit_entries(self, guild_id: str, after: str | None, limit: int) -> list[AuditEntry]:
+        page = await self._bot.api.audit_logs(guild_id, after=after, limit=limit)
+        entries = [AuditEntry(entry["id"], entry.get("actor_id"), entry.get("target_id"), entry["action_type"], int(entry["created_at"])) for entry in page["entries"]]
+        return sorted(entries, key=lambda entry: int(entry.entry_id))
+
+    async def latest_audit_id(self, guild_id: str) -> str | None:
+        page = await self._bot.api.audit_logs(guild_id, limit=1)
+        return page["entries"][0]["id"] if page["entries"] else None
+
+    async def invite_guild(self, code: str) -> str | None:
+        if not INVITE_CODE.fullmatch(code):
+            return None
+        try:
+            preview: object = await self._bot.rest.get(f"/invites/{code}", auth=False)
+        except (NotFoundError, RcordApiError):
+            return None
+        if not isinstance(preview, dict):
+            return None
+        guild_id: object = cast("dict[str, Any]", preview).get("guild_id")
+        return str(guild_id) if guild_id is not None else None
+
+    async def instance_image(self, path: str) -> bytes | None:
+        if not INSTANCE_IMAGE_PATH.fullmatch(path):
+            return None
+        return await asyncio.to_thread(_read_image, self._bot.rest.base_url + path)

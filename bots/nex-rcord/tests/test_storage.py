@@ -78,7 +78,7 @@ class Migrations(unittest.TestCase):
         first.execute("INSERT INTO warn_thresholds (guild_id, warn_count, action) VALUES (?, 3, 'kick')", (GUILD,))
         first.execute("INSERT INTO mod_cases (guild_id, number, kind, target_id, moderator_id, created_at, updated_at) VALUES (?, 1, 'warn', '1004', '1003', 0, 0)", (GUILD,))
         first.close()
-        upgraded = self.database()
+        upgraded = self.database(MIGRATIONS[:2])
         upgraded.open()
         try:
             self.assertEqual(upgraded.version, 2)
@@ -97,6 +97,36 @@ class Migrations(unittest.TestCase):
                 counted = upgraded.one(f"SELECT COUNT(*) AS total FROM {table} WHERE guild_id = ?", (GUILD,))
                 assert counted is not None
                 self.assertEqual(counted["total"], 1, table)
+            self.assertEqual(upgraded.integrity(), "ok")
+            self.assertEqual(upgraded.all("PRAGMA foreign_key_check"), [])
+        finally:
+            upgraded.close()
+
+    def test_version_three_backs_up_then_adds_security_and_welcome_tables(self) -> None:
+        second = self.database(MIGRATIONS[:2])
+        second.open()
+        second.execute("INSERT INTO guild_settings (guild_id, created_at, updated_at) VALUES (?, 0, 0)", (GUILD,))
+        second.execute("INSERT INTO channel_locks (channel_id, guild_id, had_overwrite, previous_allow, previous_deny, locked_by, locked_at) VALUES ('2001', ?, 0, 0, 0, '1003', 0)", (GUILD,))
+        second.close()
+        upgraded = self.database(MIGRATIONS[:3])
+        upgraded.open()
+        try:
+            self.assertEqual(upgraded.version, 3)
+            backup = upgraded.migration_backup
+            assert backup is not None
+            self.assertTrue(backup.name.startswith("pre-migration-v2-to-v3-"))
+            self.assertTrue(backup.exists())
+            copy = sqlite3.connect(str(backup))
+            try:
+                self.assertEqual(copy.execute("PRAGMA user_version").fetchone()[0], 2)
+            finally:
+                copy.close()
+            tables = {row["name"] for row in upgraded.all("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            for table in ("automod_rules", "automod_exemptions", "automod_entries", "security_settings", "raid_lockdowns", "nuke_trusted", "captcha_challenges", "welcome_settings", "autoroles", "pending_autoroles", "rules_settings", "role_panels", "role_panel_entries", "role_panel_counters"):
+                self.assertIn(table, tables)
+            lock = upgraded.one("SELECT origin FROM channel_locks WHERE channel_id = '2001'")
+            assert lock is not None
+            self.assertEqual(lock["origin"], "manual")
             self.assertEqual(upgraded.integrity(), "ok")
             self.assertEqual(upgraded.all("PRAGMA foreign_key_check"), [])
         finally:

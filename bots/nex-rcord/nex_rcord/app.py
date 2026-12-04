@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
+import secrets
 import signal
 import sys
 from collections.abc import Callable, Mapping
@@ -22,6 +24,7 @@ from .core.instance import DUPLICATE_MESSAGE, EXIT_DUPLICATE, DataDirLock, Insta
 from .core.outbox import Outbox
 from .core.pipeline import MessagePipeline
 from .core.sanctions import Sanctions
+from .core.events import EventHub, edit_event, join_event, leave_event
 from .core.scheduler import Scheduler
 from .core.store import Store
 from .core.translate import TranslationHub
@@ -70,9 +73,10 @@ def _guild_ids(payload: object) -> list[str]:
 
 
 class Nex:
-    def __init__(self, settings: Settings, *, bot_factory: BotFactory = default_bot, console_logs: bool = True) -> None:
+    def __init__(self, settings: Settings, *, bot_factory: BotFactory = default_bot, console_logs: bool = True, randomness: random.Random | None = None) -> None:
         self.settings = settings
         self._factory = bot_factory
+        self._randomness = randomness or secrets.SystemRandom()
         self._console = console_logs
         self.exit_code = EXIT_OK
         self.lock = DataDirLock(settings.lock_file)
@@ -141,13 +145,15 @@ class Nex:
         registry = CommandRegistry(services)
         self.registry = registry
         pipeline = MessagePipeline(log.getChild("pipeline"))
-        host = Host(services, registry, pipeline, bot, lambda: bot.intents)
+        events = EventHub(services.clock, log.getChild("events"))
+        host = Host(services, registry, pipeline, bot, lambda: bot.intents, events=events, randomness=self._randomness)
         load_cogs(host)
         scheduler = Scheduler(store, sanctions, self.settings.database, self.settings.backups, backup_hours=self.settings.backup_hours, logger=log.getChild("scheduler"))
         scheduler_task: asyncio.Task[None] | None = None
+        events_task: asyncio.Task[None] | None = None
 
         async def after_ready(payload: object) -> None:
-            nonlocal scheduler_task
+            nonlocal scheduler_task, events_task
             present = _guild_ids(payload)
             for guild_id in present:
                 store.ensure_guild(guild_id)
@@ -161,6 +167,8 @@ class Nex:
                 log.warning("the GUILD_MEMBERS intent is not granted: member lookups go through the API")
             if scheduler_task is None:
                 scheduler_task = loop.create_task(scheduler.run(stop))
+            if events_task is None:
+                events_task = loop.create_task(events.run(stop))
             application_id = bot.application_id
             if application_id is None:
                 return
@@ -223,11 +231,29 @@ class Nex:
             if isinstance(payload, Interaction):
                 await registry.handle_interaction(payload)
 
+        async def on_member_add(payload: object) -> None:
+            joined = join_event(payload)
+            if joined is not None and registry.ready and not registry.closed:
+                await events.member_joined(joined)
+
+        async def on_member_remove(payload: object) -> None:
+            left = leave_event(payload)
+            if left is not None and registry.ready and not registry.closed:
+                await events.member_left(left)
+
+        async def on_message_update(payload: object) -> None:
+            edited = edit_event(payload)
+            if edited is not None and registry.ready and not registry.closed:
+                await events.message_edited(edited)
+
         bot.add_listener("READY", on_ready)
         bot.add_listener("GUILD_CREATE", on_guild_create)
         bot.add_listener("GUILD_DELETE", on_guild_delete)
         bot.add_listener("MESSAGE_CREATE", on_message)
         bot.add_listener("INTERACTION_CREATE", on_interaction)
+        bot.add_listener("GUILD_MEMBER_ADD", on_member_add)
+        bot.add_listener("GUILD_MEMBER_REMOVE", on_member_remove)
+        bot.add_listener("MESSAGE_UPDATE", on_message_update)
         self._install_signals(loop)
         log.info("Nex starts against %s with data in %s", self.settings.instance_url, self.settings.data_dir)
         gateway = loop.create_task(bot.start())
@@ -256,6 +282,11 @@ class Nex:
                 await asyncio.wait_for(scheduler_task, STOP_GRACE_SECONDS)
             except asyncio.TimeoutError:
                 scheduler_task.cancel()
+        if events_task is not None:
+            try:
+                await asyncio.wait_for(events_task, STOP_GRACE_SECONDS)
+            except asyncio.TimeoutError:
+                events_task.cancel()
         await scheduler.drain()
         for task in list(self._tasks):
             task.cancel()

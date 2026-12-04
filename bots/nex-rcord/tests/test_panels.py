@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import unittest
 
-from nex_rcord.cogs.help import fold
+from nex_rcord.cogs.help import category_of, fold
 from nex_rcord.ui import LOCKED, PANEL_TTL, panel_id
 
 from .slash import Panels, Reply
@@ -26,9 +26,11 @@ class HelpCenter(unittest.IsolatedAsyncioTestCase):
         counts = {field["name"].split(" ", 1)[1]: field["value"].split("\n")[0] for field in reply.embeds[0]["fields"]}
         commands = self.panels.registry.commands
         self.assertEqual(counts["Modération"], f"{sum(1 for command in commands if command.path[0] == 'mod')} commande(s)")
-        self.assertEqual(counts["Configuration"], f"{sum(1 for command in commands if command.path[0] == 'config')} commande(s)")
+        self.assertEqual(counts["Configuration"], f"{sum(1 for command in commands if category_of(command) == 'config')} commande(s)")
+        self.assertEqual(counts["Sécurité"], f"{sum(1 for command in commands if category_of(command) == 'security')} commande(s)")
+        self.assertEqual(counts["Accueil et rôles"], f"{sum(1 for command in commands if category_of(command) == 'welcome')} commande(s)")
         self.assertEqual(counts["Menus contextuels"], f"{len(self.panels.registry.menus)} commande(s)")
-        self.assertEqual(reply.option_values("help:cat"), ["general", "moderation", "config", "menus"])
+        self.assertEqual(reply.option_values("help:cat"), ["general", "moderation", "security", "welcome", "config", "menus"])
         self.assertEqual(reply.labels, ["Rechercher"])
 
     async def test_every_registered_command_is_listed_once(self) -> None:
@@ -133,7 +135,13 @@ class ConfigPanel(unittest.IsolatedAsyncioTestCase):
         fields = {field["name"].split(" ", 1)[1]: field["value"] for field in home.embeds[0]["fields"]}
         self.assertEqual(fields["Journaux"], f"<#{LOGS}>")
         self.assertEqual(fields["Langue"], "français")
-        self.assertEqual(home.option_values("cfg:open"), ["logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees"])
+        self.assertEqual(
+            home.option_values("cfg:open"),
+            ["logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees", "automod", "antiraid", "antinuke", "captcha", "arrivee", "depart", "autoroles", "reglement", "panneaux"],
+        )
+        self.assertIn("AutoMod : 0 règles actives sur 9", fields["Sécurité"])
+        self.assertIn("Captcha : aucun salon de vérification", fields["Sécurité"])
+        self.assertIn("Arrivées : désactivé", fields["Accueil et rôles"])
 
     async def test_the_logs_section_offers_a_text_channel_picker_with_the_current_one(self) -> None:
         self.world.store.update_settings(GUILD, log_channel_id=LOGS)

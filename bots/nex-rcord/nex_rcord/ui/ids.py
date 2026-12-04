@@ -66,3 +66,38 @@ def read_panel_id(custom_id: str) -> PanelId | None:
     if not dot or not owner.isdigit() or issued is None:
         return None
     return PanelId(parts[1], parts[2], owner, issued, tuple(parts[4:]))
+
+
+PUBLIC_PREFIX: Final = "nexp"
+
+
+@dataclass(frozen=True)
+class PublicId:
+    group: str
+    action: str
+    args: tuple[str, ...]
+
+    @property
+    def key(self) -> str:
+        return f"{self.group}:{self.action}"
+
+
+def public_id(group: str, action: str, *args: object) -> str:
+    parts = [str(part) for part in args]
+    if any(":" in part or not part for part in [group, action, *parts]):
+        raise ValueError("public id parts are non-empty and hold no colon")
+    custom = ":".join([PUBLIC_PREFIX, group, action, *parts])
+    if len(custom) > CUSTOM_ID_MAX:
+        raise ValueError(f"public id longer than {CUSTOM_ID_MAX} characters: {custom}")
+    return custom
+
+
+def is_public_id(custom_id: str) -> bool:
+    return custom_id.startswith(PUBLIC_PREFIX + ":")
+
+
+def read_public_id(custom_id: str) -> PublicId | None:
+    parts = custom_id.split(":")
+    if len(parts) < 3 or parts[0] != PUBLIC_PREFIX or not parts[1] or not parts[2] or any(not part for part in parts[3:]):
+        return None
+    return PublicId(parts[1], parts[2], tuple(parts[3:]))
