@@ -51,6 +51,15 @@ GUILD_TABLES: tuple[str, ...] = (
     "market_holdings",
     "casino_stats",
     "casino_games",
+    "music_settings",
+    "music_playlists",
+    "music_tracks",
+    "music_likes",
+    "ticket_settings",
+    "ticket_categories",
+    "ticket_questions",
+    "ticket_counters",
+    "tickets",
 )
 
 

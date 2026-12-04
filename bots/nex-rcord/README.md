@@ -9,6 +9,7 @@ Cette version (J51a-1, présentation refaite en J51a-ui) livre le socle, le mote
 - Python 3.11 ou plus récent : le SDK `rcord_bot` 0.3 l’exige. Raspberry Pi OS Bookworm fournit Python 3.11.
 - Le SDK du dépôt (`sdk/python`), installé dans l’environnement de Nex.
 - Pillow, facultatif : s’il est installé (`python -m pip install pillow`), Nex l’utilise pour dessiner les cartes, avec le même rendu. Sans lui, le moteur en Python pur suffit.
+- ffmpeg, facultatif : sans lui, la radio joue les stations intégrées, les fichiers Ogg Opus et les flux HTTPS en Ogg Opus. Avec lui (`sudo apt install ffmpeg`, ou `NEX_FFMPEG` vers son chemin), le volume, les filtres et les fichiers MP3, FLAC, WAV ou M4A deviennent disponibles.
 - Une instance rcord J50b ou plus récente.
 
 ## 1. Créer l’application et son robot
@@ -21,9 +22,9 @@ Cette version (J51a-1, présentation refaite en J51a-ui) livre le socle, le mote
    - **Membres** : arrivées, départs et rôles, nécessaires à la hiérarchie, à l’anti-raid, au captcha, à l’accueil et aux autoroles ;
    - **Messages** ;
    - **Contenu des messages** : Nex l’utilise pour joindre un extrait du message signalé avec **Signaler au staff**. Sans lui, le signalement arrive sans extrait, et Nex l’écrit dans son journal au démarrage ;
-   - **États vocaux** : XP vocale. Sans lui, aucune minute en vocal n’est comptée, et `/config diagnostic` le signale.
+   - **États vocaux** : XP vocale et musique (qui est dans le salon, vote, départ automatique). Sans lui, aucune minute en vocal n’est comptée, la musique ne voit pas ses auditeurs, et `/config diagnostic` le signale.
 
-   Pourquoi garder **Contenu des messages** alors que toutes les commandes de Nex sont des commandes slash : rcord masque le texte des messages lus par un robot qui n’a pas cet intent, et le signalement au staff lit le message visé. L’AutoMod et la saisie du code du captcha lisent aussi les messages par la chaîne `on_message`, qui n’a pas d’étape de commande ; l’XP des messages y passe aussi, après les filtres : un message bloqué ne rapporte rien. Les commandes personnalisées (J51c) y passeront aussi. **Messages** reste nécessaire pour recevoir ces messages, **Membres** pour la hiérarchie et les rôles.
+   Pourquoi garder **Contenu des messages** alors que toutes les commandes de Nex sont des commandes slash : rcord masque le texte des messages lus par un robot qui n’a pas cet intent, et le signalement au staff lit le message visé. L’AutoMod et la saisie du code du captcha lisent aussi les messages par la chaîne `on_message`, qui n’a pas d’étape de commande ; l’XP des messages y passe aussi, après les filtres : un message bloqué ne rapporte rien. Les commandes personnalisées (J51c) y passeront aussi. Le transcript d’un ticket relit le salon du ticket : sans **Contenu des messages**, il ne contient que les auteurs et les heures, et `/ticket setup` le signale. **Messages** reste nécessaire pour recevoir ces messages, **Membres** pour la hiérarchie et les rôles.
 
 ## 2. Inviter Nex sur un serveur
 
@@ -33,10 +34,11 @@ Cette version (J51a-1, présentation refaite en J51a-ui) livre le socle, le mote
    |---|---|
    | Voir les salons | tout |
    | Envoyer des messages | tout |
-   | Joindre des fichiers | cartes PNG, captcha, cartes de bienvenue, cartes de rang |
+   | Joindre des fichiers | cartes PNG, captcha, cartes de bienvenue, cartes de rang, transcripts des tickets |
    | Gérer les messages | `clear`, AutoMod |
-   | Gérer les salons | `slowmode` |
-   | Gérer les permissions | `lock`, `unlock`, anti-raid, préparation du salon de vérification |
+   | Gérer les salons | `slowmode`, création et suppression des salons de tickets |
+   | Gérer les permissions | `lock`, `unlock`, anti-raid, préparation du salon de vérification, salons privés des tickets |
+   | Se connecter, Parler | musique et radio |
    | Gérer le serveur | autoroles, captcha, règlement, panneaux de rôles, rôle de masse, quarantaine, anti-nuke, récompenses de niveau |
    | Voir le journal d’audit | anti-nuke |
    | Expulser des membres | `kick`, captcha échoué, comptes trop jeunes |
@@ -254,6 +256,42 @@ Repères :
 - **Bourse** : les cours sont propres au serveur, avec un nouveau point toutes les 30 min, et 48 points gardés. Un événement (krach, envolée, stabilisation) survient environ une fois sur huit. L’achat arrondit au-dessus et la vente au-dessous : un aller-retour ne crée jamais d’argent.
 - **Casino** : mises de 10 à 100 000 par défaut, réglables à la page **Casino**. La mise est prélevée avant la partie, et un double clic n’a pas d’effet. Une partie de blackjack sans coup pendant 5 min est conclue (Nex reste à votre place). Une roulette sans pari et un duel sans réponse sont remboursés au bout de 2 min. Une seule course à la fois par salon. Chaque fiche porte le rappel « Jeu responsable ».
 
+## Musique et radio (`/music`)
+
+Nex joue dans un salon vocal par serveur, sur plusieurs serveurs à la fois. `/music radio` publie le lecteur dans le salon : un menu de stations, les boutons pause, passer, arrêter, j’aime, file, ±10 s, volume ± et quitter, un menu de filtres, et une barre de progression rafraîchie au plus une fois toutes les 4 s.
+
+| Commande | Permission | Effet |
+|---|---|---|
+| `/music radio [station]` | tous | publie le lecteur ; avec une station, Nex rejoint votre salon et la lance |
+| `/music play <titre>` | tous | station (`station:lofi`), fichier du dossier de musique, playlist, morceaux aimés ou lien `https://` ; autocomplétion |
+| `/music join [salon]` / `/music leave` | tous | fait venir ou partir Nex ; un changement de salon garde la file et le volume |
+| `/music skip`, `/music stop`, `/music clearqueue` | tous | direct pour l’auteur du morceau, le rôle DJ et le staff ; sinon vote de la moitié des auditeurs, arrondie au-dessus |
+| `/music seek <position>` | tous | `83`, `1:23` ou `1:02:03` |
+| `/music nowplaying`, `/music queue [page]` | tous | lecteur dans ce salon, file paginée |
+| `/music remove <position>`, `/music move <de> <vers>` | tous | vos propres morceaux ; tous pour le rôle DJ et le staff |
+| `/music volume [valeur]` | tous | 0 à 200 %, 50 % par défaut (niveau d’origine), gardé par serveur |
+| `/music filter <filtre>` | tous | `aucun`, `bassboost`, `nightcore` (×1,25) |
+| `/music playlist [nom]` | tous | vos playlists (10, de 100 morceaux) et vos 200 morceaux aimés, propres au serveur |
+| `/music djrole [role]`, `/music idle <delai>` | Gérer le serveur | rôle DJ ; départ automatique, 3 min par défaut, de 30 s à 1 h |
+
+Repères :
+
+- **Contrôles** : il faut être dans le même salon vocal que Nex. Le staff est l’administration, Gérer le serveur, Gérer les salons ou Déplacer des membres. Les auditeurs en sourdine ne votent pas.
+- **Stations** : quatre boucles Ogg Opus synthétisées et livrées avec Nex (lofi calme, pluie, vagues, carillon).
+- **Dossier de musique** : `NEX_MUSIC_DIR` (par défaut `data/musique`), sous-dossiers compris ; Nex n’en sort jamais.
+- **Flux HTTPS** : Nex résout l’adresse, refuse les adresses privées ou locales, se connecte à l’adresse vérifiée avec un certificat TLS valide, ne suit aucune redirection et lit le flux lui-même ; ffmpeg ne reçoit jamais d’adresse. Un flux coupé est repris jusqu’à 3 fois, puis le morceau est passé.
+- **Sans ffmpeg** : le volume et le filtre sont enregistrés, mais seuls 50 % (niveau d’origine) et 0 % (silence) s’entendent. Le lecteur, la commande et `/config diagnostic` le disent.
+- **Départ automatique** : quand plus personne n’écoute, ou que rien ne joue, Nex quitte le salon après le délai choisi.
+
+## Tickets (`/ticket`)
+
+`/ticket setup` (Gérer le serveur), aussi accessible par la rubrique **Tickets** de `/config voir`, règle les catégories (10 au plus) : nom, émoji, description, rôle du staff, catégorie de salons et jusqu’à 5 questions de formulaire. Le même panneau choisit le salon des journaux et publie le panneau d’ouverture.
+
+- **Ouverture** : un bouton par catégorie (un menu au-delà de 5). Le formulaire s’ouvre s’il a des questions. Nex crée `ticket-0042`, donne l’accès à lui-même, au rôle du staff et à l’auteur, puis retire la vue à @everyone, avant d’écrire quoi que ce soit. Un ticket ouvert par membre et par catégorie ; les numéros sont tirés d’un compteur par serveur.
+- **Suivi** : **Prendre en charge** et **Libérer** pour le staff ; Nex note la première réponse du staff.
+- **Fermeture** : l’auteur ou le staff, avec une raison facultative. L’auteur passe en lecture seule. Le transcript HTML autonome (texte échappé, sans script ni image distante) part en pièce jointe dans le salon des journaux, et l’auteur reçoit un résumé en message privé, en texte seul. Le staff peut **Rouvrir** pendant 10 minutes ; le salon est ensuite supprimé, même après un redémarrage de Nex, mais jamais avant que son transcript soit envoyé.
+- **Statistiques** : `/ticket stats [periode]` (Gérer les salons ou Gérer le serveur) : tickets ouverts, fermés, délai moyen de première réponse et de résolution, par membre du staff et par catégorie.
+
 ## Modération
 
 | Commande | Permission |
@@ -339,4 +377,4 @@ PYTHONPATH=../../sdk/python python -m unittest discover -s tests -t .
 npx --yes pyright@1.1.408
 ```
 
-Les tests en conditions réelles lancent un vrai `rcord-server` éphémère : `tests/test_live.py` (modération, Nex comme processus séparé), `tests/test_live_security.py` (AutoMod, captcha image et défi sans image, carte de bienvenue, règlement, panneau de rôles, anti-raid déclenché puis levé, bannissement avec purge, Nex dans le même processus), `tests/test_live_levels.py` (niveaux, carte de rang, fonds, classements) et `tests/test_live_economy.py` (quotidien, travail, boutique et rôle temporaire, achat en bourse et graphique PNG, blackjack, duel de pile ou face). Ils ne s’exécutent que si `target/debug/rcord-server` existe (`cargo build -p rcord-server`) ou si `RCORD_SERVER_BIN` désigne un binaire.
+Les tests en conditions réelles lancent un vrai `rcord-server` éphémère : `tests/test_live.py` (modération, Nex comme processus séparé), `tests/test_live_security.py` (AutoMod, captcha image et défi sans image, carte de bienvenue, règlement, panneau de rôles, anti-raid déclenché puis levé, bannissement avec purge, Nex dans le même processus), `tests/test_live_levels.py` (niveaux, carte de rang, fonds, classements), `tests/test_live_economy.py` (quotidien, travail, boutique et rôle temporaire, achat en bourse et graphique PNG, blackjack, duel de pile ou face) et `tests/test_live_tickets.py` (panneau, formulaire, salon privé, prise en charge, transcript HTML téléchargé, message privé). Ils ne s’exécutent que si `target/debug/rcord-server` existe (`cargo build -p rcord-server`) ou si `RCORD_SERVER_BIN` désigne un binaire. `tests/test_live_music.py` (radio sur deux serveurs à la fois, cadence mesurée au SFU, `skip`, `leave`, avec et sans ffmpeg) demande aussi `target/debug/rcord-voice` (`RCORD_VOICE_BIN`).

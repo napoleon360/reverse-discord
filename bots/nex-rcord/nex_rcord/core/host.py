@@ -13,7 +13,9 @@ from .events import EventHub
 from .pipeline import MessagePipeline
 from .safe_fetch import DEFAULT_IMAGE_HOSTS, Resolver, fetch_image, fetch_public, system_resolver
 from .xp_service import LevelsService
+from .audio_sources import AudioConfig
 from .bank import Bank
+from .player import VoicePort
 from .sections import ConfigSections
 
 
@@ -34,6 +36,9 @@ class Host:
     image_hosts: tuple[str, ...] = DEFAULT_IMAGE_HOSTS
     levels: LevelsService | None = None
     bank: Bank | None = None
+    audio: AudioConfig = field(default_factory=AudioConfig)
+    voice: VoicePort | None = None
+    closers: list[Callable[[], Awaitable[None]]] = field(default_factory=lambda: [])
 
     def economy(self) -> Bank:
         if self.bank is None:

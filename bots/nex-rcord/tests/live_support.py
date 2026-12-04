@@ -26,6 +26,9 @@ SUFFIX = ".exe" if os.name == "nt" else ""
 SERVER = Path(os.environ.get("RCORD_SERVER_BIN", str(REPO / "target" / "debug" / f"rcord-server{SUFFIX}")))
 LIVE = SERVER.exists()
 REASON = f"build {SERVER.name} first (cargo build -p rcord-server)"
+VOICE = Path(os.environ.get("RCORD_VOICE_BIN", str(REPO / "target" / "debug" / f"rcord-voice{SUFFIX}")))
+VOICE_LIVE = LIVE and VOICE.exists()
+VOICE_REASON = f"build {SERVER.name} and {VOICE.name} first (cargo build -p rcord-server -p rcord-voice)"
 HEARTBEAT_MS = 1_000
 
 Json = dict[str, Any]
@@ -165,31 +168,26 @@ def custom_ids(message: Json) -> list[str]:
     return found
 
 
+def reachable(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.5)
+        return probe.connect_ex(("127.0.0.1", port)) == 0
+
+
 class Server:
-    def __init__(self, label: str) -> None:
+    def __init__(self, label: str, sfu: bool = False) -> None:
         self.data = REPO / "target" / f"nex-live-{os.getpid()}-{label}"
         self.process: subprocess.Popen[bytes] | None = None
+        self.voice_process: subprocess.Popen[bytes] | None = None
+        self.voice_env: dict[str, str] = {}
+        self.sfu = sfu
         self.base = ""
         self.output: list[str] = []
 
-    def start(self) -> None:
-        shutil.rmtree(self.data, ignore_errors=True)
-        (self.data / "attachments").mkdir(parents=True)
-        port = free_port()
-        self.base = f"http://127.0.0.1:{port}"
-        env = {
-            **os.environ,
-            "DATABASE_URL": f"sqlite://{self.data.as_posix()}/rcord.db?mode=rwc",
-            "RCORD_DATA_DIR": str(self.data),
-            "RCORD_ATTACHMENT_DIR": str(self.data / "attachments"),
-            "RCORD_HTTP_BIND": f"127.0.0.1:{port}",
-            "RCORD_PUBLIC_HOST": "127.0.0.1",
-            "RCORD_VOICE_TOKEN_SECRET": secrets.token_hex(32),
-            "RCORD_GATEWAY_HEARTBEAT_MS": str(HEARTBEAT_MS),
-            "RUST_LOG": "warn",
-        }
-        process = subprocess.Popen([str(SERVER)], cwd=self.data, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        self.process = process
+    def spawn(self, label: str, env: dict[str, str]) -> subprocess.Popen[bytes]:
+        binary = VOICE if label == "voice" else SERVER
+        process = subprocess.Popen([str(binary)], cwd=self.data, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        prefix = "[voice] " if label == "voice" else ""
 
         def pump() -> None:
             stream = process.stdout
@@ -197,9 +195,48 @@ class Server:
                 return
             with stream:
                 for line in stream:
-                    self.output.append(line.decode("utf-8", errors="replace"))
+                    self.output.append(prefix + line.decode("utf-8", errors="replace"))
 
         threading.Thread(target=pump, daemon=True).start()
+        return process
+
+    def start(self) -> None:
+        shutil.rmtree(self.data, ignore_errors=True)
+        (self.data / "attachments").mkdir(parents=True)
+        port = free_port()
+        self.base = f"http://127.0.0.1:{port}"
+        secret = secrets.token_hex(32)
+        control = ""
+        if self.sfu:
+            media = free_port()
+            control_port = free_port()
+            control = f"127.0.0.1:{control_port}"
+            self.voice_env = {
+                "RCORD_VOICE_BIND": f"127.0.0.1:{media}",
+                "RCORD_VOICE_CONTROL_BIND": control,
+                "RCORD_VOICE_PUBLIC_ADDR": f"127.0.0.1:{media}",
+                "RCORD_VOICE_TOKEN_SECRET": secret,
+            }
+            self.voice_process = self.spawn("voice", {**os.environ, **self.voice_env, "RUST_LOG": "warn"})
+            deadline = time.monotonic() + 20
+            while not reachable(control_port):
+                if time.monotonic() > deadline:
+                    raise AssertionError("rcord-voice did not open its control port")
+                time.sleep(0.1)
+        env = {
+            **os.environ,
+            "DATABASE_URL": f"sqlite://{self.data.as_posix()}/rcord.db?mode=rwc",
+            "RCORD_DATA_DIR": str(self.data),
+            "RCORD_ATTACHMENT_DIR": str(self.data / "attachments"),
+            "RCORD_HTTP_BIND": f"127.0.0.1:{port}",
+            "RCORD_PUBLIC_HOST": "127.0.0.1",
+            "RCORD_VOICE_TOKEN_SECRET": secret,
+            "RCORD_GATEWAY_HEARTBEAT_MS": str(HEARTBEAT_MS),
+            "RUST_LOG": "warn",
+        }
+        if control:
+            env["RCORD_VOICE_CONTROL_ADDR"] = control
+        self.process = self.spawn("server", env)
         deadline = time.monotonic() + 30
         while True:
             try:
@@ -213,8 +250,9 @@ class Server:
             time.sleep(0.15)
 
     def stop(self) -> None:
-        process = self.process
-        if process is not None:
+        for process in (self.process, self.voice_process):
+            if process is None:
+                continue
             if process.poll() is None:
                 process.kill()
             try:
@@ -250,6 +288,12 @@ class Server:
             return status, json.loads(text)
         except json.JSONDecodeError:
             return status, text
+
+    def sfu_status(self) -> Json:
+        completed = subprocess.run([str(VOICE), "status"], cwd=self.data, env={**os.environ, **self.voice_env, "RUST_LOG": "off"}, capture_output=True, timeout=20)
+        if completed.returncode != 0:
+            raise AssertionError(f"rcord-voice status failed: {completed.stdout!r} {completed.stderr!r}")
+        return cast("Json", json.loads(completed.stdout))
 
     def download(self, url: str, auth: str) -> bytes:
         target = url if url.startswith("http") else self.base + url

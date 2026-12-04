@@ -14,7 +14,7 @@ from rcord_bot.models import DmMessage, Message, Role
 
 from nex_rcord.core.access import Access
 from nex_rcord.core.db import Database
-from nex_rcord.core.guilds import AuditEntry, BanInfo, ChannelInfo, MemberInfo, Overwrite, OverwriteKind, RosterEntry, StoredMessage, VoiceMember
+from nex_rcord.core.guilds import AuditEntry, BanInfo, ChannelInfo, HistoryMessage, MemberInfo, Overwrite, OverwriteKind, RosterEntry, StoredMessage, VoiceMember
 from nex_rcord.core.i18n import Catalog
 from nex_rcord.core.outbox import Outbox
 from nex_rcord.core.sanctions import Sanctions
@@ -100,6 +100,8 @@ class FakeGuilds:
         self.stored: dict[tuple[str, str], StoredMessage] = {}
         self.deleted: list[tuple[str, str]] = []
         self.joined_at: dict[str, int] = {}
+        self.histories: dict[str, list[HistoryMessage]] = {}
+        self.created: int = 0
 
     @property
     def bot_id(self) -> str:
@@ -253,6 +255,25 @@ class FakeGuilds:
 
     async def voice_members(self, guild_id: str) -> list[VoiceMember]:
         return list(self.voice)
+
+    async def create_channel(self, guild_id: str, name: str, parent_id: str | None, reason: str | None) -> ChannelInfo:
+        self._check("create_channel")
+        self.created += 1
+        channel = ChannelInfo(str(2100 + self.created), name, "text", parent_id)
+        self.channel_list.append(channel)
+        self.channel_guilds[channel.channel_id] = guild_id
+        self.calls.append(("create_channel", channel.channel_id, name, parent_id or ""))
+        return channel
+
+    async def delete_channel(self, channel_id: str, reason: str | None) -> None:
+        self._check("delete_channel")
+        self.calls.append(("delete_channel", channel_id))
+        self.channel_list = [entry for entry in self.channel_list if entry.channel_id != channel_id]
+        self.channel_guilds.pop(channel_id, None)
+
+    async def history(self, channel_id: str, limit: int) -> list[HistoryMessage]:
+        self._check("history")
+        return list(self.histories.get(channel_id, []))[-limit:]
 
 
 @dataclasses.dataclass

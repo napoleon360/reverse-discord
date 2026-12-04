@@ -9,8 +9,8 @@ from .commands import Context
 
 SectionBuilder = Callable[[Context, "str | None"], Awaitable[Panel]]
 SectionSummary = Callable[[Context], str]
-SectionGroup = Literal["security", "welcome", "levels", "economy"]
-SECTION_GROUPS: tuple[SectionGroup, ...] = ("security", "welcome", "levels", "economy")
+SectionGroup = Literal["security", "welcome", "levels", "economy", "music", "tickets"]
+SECTION_GROUPS: tuple[SectionGroup, ...] = ("security", "welcome", "levels", "economy", "music", "tickets")
 
 
 @dataclass(frozen=True)

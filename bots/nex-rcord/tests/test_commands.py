@@ -43,7 +43,7 @@ class Specs(unittest.TestCase):
     def test_every_command_is_a_slash_command(self) -> None:
         specs = cast("list[dict[str, Any]]", self.panels.registry.specs())
         slash = {spec["name"]: spec for spec in specs if spec.get("type", 1) == 1}
-        self.assertEqual(set(slash), {"langue", "config", "mod", "help", "xp", "eco", "boutique", "bourse", "casino"})
+        self.assertEqual(set(slash), {"langue", "config", "mod", "help", "xp", "eco", "boutique", "bourse", "casino", "music", "ticket"})
         self.assertIsNone(slash["eco"].get("default_member_permissions"))
         self.assertIsNone(slash["xp"].get("default_member_permissions"))
         self.assertEqual({option["name"] for option in slash["mod"].get("options", [])}, MOD_COMMANDS)

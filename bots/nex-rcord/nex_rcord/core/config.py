@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .audio_sources import find_ffmpeg
 from .safe_fetch import DEFAULT_IMAGE_HOSTS
 
 LOG_BYTES = 5 * 1024 * 1024
@@ -98,6 +99,8 @@ class Settings:
     libretranslate_key: str | None = None
     backup_hours: int = 24
     image_hosts: tuple[str, ...] = DEFAULT_IMAGE_HOSTS
+    ffmpeg: str | None = None
+    music_dir: Path | None = None
 
     @property
     def database(self) -> Path:
@@ -134,6 +137,14 @@ class Settings:
         libre_url = _value(environ, "NEX_LIBRETRANSLATE_URL")
         hosts_text = _value(environ, "NEX_XP_IMAGE_HOSTS")
         image_hosts = DEFAULT_IMAGE_HOSTS if hosts_text is None else _image_hosts(hosts_text)
+        music_text = _value(environ, "NEX_MUSIC_DIR")
+        music_dir = Path(music_text) if music_text else data_dir / "musique"
+        if not music_dir.is_absolute():
+            music_dir = base / music_dir
+        ffmpeg_text = _value(environ, "NEX_FFMPEG")
+        ffmpeg = find_ffmpeg(ffmpeg_text)
+        if ffmpeg_text is not None and ffmpeg is None and ffmpeg_text.lower() not in ("aucun", "none", "off", "0", "non", "no"):
+            raise SettingsError("NEX_FFMPEG must name the ffmpeg program, its full path, or aucun to disable it")
         hours_text = _value(environ, "NEX_BACKUP_HOURS") or "24"
         if not hours_text.isdigit() or not 1 <= int(hours_text) <= 168:
             raise SettingsError("NEX_BACKUP_HOURS must be a whole number of hours from 1 to 168")
@@ -150,6 +161,8 @@ class Settings:
             libretranslate_key=_value(environ, "NEX_LIBRETRANSLATE_KEY"),
             backup_hours=int(hours_text),
             image_hosts=image_hosts,
+            ffmpeg=ffmpeg,
+            music_dir=music_dir,
         )
 
 

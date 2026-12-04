@@ -208,6 +208,52 @@ class Migrations(unittest.TestCase):
         finally:
             upgraded.close()
 
+    def test_version_six_backs_up_then_adds_the_music_and_ticket_tables(self) -> None:
+        fifth = self.database(MIGRATIONS[:5])
+        fifth.open()
+        fifth.execute("INSERT INTO guild_settings (guild_id, created_at, updated_at) VALUES (?, 0, 0)", (GUILD,))
+        fifth.execute("INSERT INTO eco_accounts (guild_id, user_id, wallet, bank, created_at, updated_at) VALUES (?, '1004', 75, 0, 0, 0)", (GUILD,))
+        fifth.close()
+        upgraded = self.database(MIGRATIONS[:6])
+        upgraded.open()
+        try:
+            self.assertEqual(upgraded.version, 6)
+            backup = upgraded.migration_backup
+            assert backup is not None
+            self.assertTrue(backup.name.startswith("pre-migration-v5-to-v6-"))
+            copy = sqlite3.connect(str(backup))
+            try:
+                self.assertEqual(copy.execute("PRAGMA user_version").fetchone()[0], 5)
+                self.assertEqual(copy.execute("SELECT wallet FROM eco_accounts").fetchone()[0], 75)
+            finally:
+                copy.close()
+            tables = {row["name"] for row in upgraded.all("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            for table in ("music_settings", "music_playlists", "music_tracks", "music_likes", "ticket_settings", "ticket_categories", "ticket_questions", "ticket_counters", "tickets"):
+                self.assertIn(table, tables)
+            kept = upgraded.one("SELECT wallet FROM eco_accounts WHERE guild_id = ?", (GUILD,))
+            assert kept is not None
+            self.assertEqual(kept["wallet"], 75)
+            upgraded.execute("INSERT INTO music_settings (guild_id, volume, updated_at) VALUES (?, 200, 0)", (GUILD,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute("UPDATE music_settings SET volume = 201 WHERE guild_id = ?", (GUILD,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute("UPDATE music_settings SET idle_secs = 5 WHERE guild_id = ?", (GUILD,))
+            upgraded.execute("INSERT INTO ticket_categories (guild_id, name, name_key, created_at, updated_at) VALUES (?, 'Aide', 'aide', 0, 0)", (GUILD,))
+            category = upgraded.one("SELECT category_id FROM ticket_categories")
+            assert category is not None
+            ticket = "INSERT INTO tickets (guild_id, number, category_id, category_name, opener_id, status, created_at) VALUES (?, ?, ?, 'Aide', '1004', 'open', 0)"
+            upgraded.execute(ticket, (GUILD, 1, category["category_id"]))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute(ticket, (GUILD, 2, category["category_id"]))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute(ticket.replace("'open'", "'closed'"), (GUILD, 3, category["category_id"]))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute("INSERT INTO ticket_questions (guild_id, category_id, position, label) VALUES (?, ?, 5, 'Sixième')", (GUILD, category["category_id"]))
+            self.assertEqual(upgraded.integrity(), "ok")
+            self.assertEqual(upgraded.all("PRAGMA foreign_key_check"), [])
+        finally:
+            upgraded.close()
+
     def test_a_failed_migration_leaves_the_schema_untouched(self) -> None:
         initial = self.database()
         initial.open()

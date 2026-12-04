@@ -239,6 +239,12 @@ class Context:
         if self.interaction is not None and self.interaction.state == "pending":
             await self.interaction.defer(ephemeral=ephemeral)
 
+    async def acknowledge(self) -> None:
+        if await self.settle():
+            return
+        if self.interaction is not None and self.interaction.state == "pending":
+            await self.interaction.defer_update()
+
     async def modal(self, modal: ModalBuilder) -> None:
         if self.interaction is None:
             raise RuntimeError("a modal needs an interaction")

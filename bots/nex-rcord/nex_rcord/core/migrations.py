@@ -30,6 +30,8 @@ TRANSACTION_KINDS: tuple[str, ...] = (
 SHOP_KINDS: tuple[str, ...] = ("item", "role", "temp_role", "xp", "money", "jail")
 MARKET_SYMBOLS: tuple[str, ...] = ("BTC", "ETH", "DOGE", "SOL", "XRP", "ADA", "NEX", "GOLD", "OIL")
 CASINO_GAMES: tuple[str, ...] = ("blackjack", "roulette", "duel", "race")
+TRACK_KINDS: tuple[str, ...] = ("station", "file", "url")
+TICKET_STATUSES: tuple[str, ...] = ("opening", "open", "closed", "deleted")
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,8 @@ _TRANSACTIONS = _listed(TRANSACTION_KINDS)
 _SHOP = _listed(SHOP_KINDS)
 _SYMBOLS = _listed(MARKET_SYMBOLS)
 _GAMES = _listed(CASINO_GAMES)
+_TRACKS = _listed(TRACK_KINDS)
+_TICKETS = _listed(TICKET_STATUSES)
 _AMOUNT = "1000000000000"
 _DELAY = "BETWEEN 30 AND 604800"
 
@@ -621,6 +625,126 @@ MIGRATIONS: tuple[Migration, ...] = (
             )
             """,
             "CREATE INDEX casino_games_due ON casino_games (expires_at)",
+        ),
+    ),
+    Migration(
+        6,
+        "music and tickets",
+        (
+            """
+            CREATE TABLE music_settings (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                volume INTEGER NOT NULL DEFAULT 50 CHECK (volume BETWEEN 0 AND 200),
+                dj_role_id TEXT,
+                idle_secs INTEGER NOT NULL DEFAULT 180 CHECK (idle_secs BETWEEN 30 AND 3600),
+                updated_at INTEGER NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE music_playlists (
+                playlist_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 32),
+                name_key TEXT NOT NULL CHECK (length(name_key) BETWEEN 1 AND 32),
+                created_at INTEGER NOT NULL,
+                UNIQUE (guild_id, user_id, name_key)
+            )
+            """,
+            f"""
+            CREATE TABLE music_tracks (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                playlist_id INTEGER NOT NULL REFERENCES music_playlists (playlist_id) ON DELETE CASCADE,
+                position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 99),
+                kind TEXT NOT NULL CHECK (kind IN ({_TRACKS})),
+                ref TEXT NOT NULL CHECK (length(ref) BETWEEN 1 AND 512),
+                title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 100),
+                added_at INTEGER NOT NULL,
+                PRIMARY KEY (playlist_id, position)
+            )
+            """,
+            f"""
+            CREATE TABLE music_likes (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ({_TRACKS})),
+                ref TEXT NOT NULL CHECK (length(ref) BETWEEN 1 AND 512),
+                title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 100),
+                liked_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, user_id, kind, ref)
+            )
+            """,
+            """
+            CREATE TABLE ticket_settings (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                log_channel_id TEXT,
+                panel_channel_id TEXT,
+                panel_message_id TEXT,
+                updated_at INTEGER NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE ticket_categories (
+                category_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 40),
+                name_key TEXT NOT NULL CHECK (length(name_key) BETWEEN 1 AND 40),
+                emoji TEXT CHECK (emoji IS NULL OR length(emoji) BETWEEN 1 AND 32),
+                description TEXT CHECK (description IS NULL OR length(description) BETWEEN 1 AND 100),
+                staff_role_id TEXT,
+                parent_id TEXT,
+                enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                UNIQUE (guild_id, name_key)
+            )
+            """,
+            """
+            CREATE TABLE ticket_questions (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                category_id INTEGER NOT NULL REFERENCES ticket_categories (category_id) ON DELETE CASCADE,
+                position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 4),
+                label TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 45),
+                PRIMARY KEY (category_id, position)
+            )
+            """,
+            """
+            CREATE TABLE ticket_counters (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                last_number INTEGER NOT NULL DEFAULT 0 CHECK (last_number BETWEEN 0 AND 999999)
+            )
+            """,
+            f"""
+            CREATE TABLE tickets (
+                ticket_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                number INTEGER NOT NULL CHECK (number BETWEEN 1 AND 999999),
+                category_id INTEGER REFERENCES ticket_categories (category_id) ON DELETE SET NULL,
+                category_name TEXT NOT NULL CHECK (length(category_name) BETWEEN 1 AND 40),
+                opener_id TEXT NOT NULL,
+                channel_id TEXT,
+                status TEXT NOT NULL CHECK (status IN ({_TICKETS})),
+                claimed_by TEXT,
+                claimed_at INTEGER,
+                first_response_at INTEGER,
+                first_responder_id TEXT,
+                created_at INTEGER NOT NULL,
+                closed_at INTEGER,
+                closed_by TEXT,
+                close_reason TEXT CHECK (close_reason IS NULL OR length(close_reason) BETWEEN 1 AND 300),
+                transcript_sent INTEGER NOT NULL DEFAULT 0 CHECK (transcript_sent IN (0, 1)),
+                delete_at INTEGER,
+                attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+                notice_message_id TEXT,
+                answers TEXT NOT NULL DEFAULT '[]' CHECK (length(answers) <= 12000),
+                UNIQUE (guild_id, number),
+                CHECK (status <> 'closed' OR (closed_at IS NOT NULL AND delete_at IS NOT NULL)),
+                CHECK (first_response_at IS NULL OR first_responder_id IS NOT NULL)
+            )
+            """,
+            "CREATE UNIQUE INDEX tickets_one_open ON tickets (guild_id, category_id, opener_id) WHERE status IN ('opening', 'open')",
+            "CREATE INDEX tickets_channel ON tickets (channel_id)",
+            "CREATE INDEX tickets_due ON tickets (status, delete_at)",
         ),
     ),
 )

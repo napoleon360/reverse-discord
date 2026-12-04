@@ -85,6 +85,59 @@ class VoiceMember:
     channel_id: str
     bot: bool
     active: bool
+    deaf: bool = False
+
+
+@dataclass(frozen=True)
+class HistoryEmbed:
+    title: str
+    description: str
+    fields: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class HistoryMessage:
+    message_id: str
+    author_id: str
+    bot: bool
+    content: str
+    embeds: tuple[HistoryEmbed, ...] = ()
+    attachments: tuple[str, ...] = ()
+    edited: bool = False
+
+
+def _text(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def history_message(raw: Mapping[str, object]) -> HistoryMessage:
+    embeds: list[HistoryEmbed] = []
+    listed = raw.get("embeds")
+    for entry in cast("list[object]", listed) if isinstance(listed, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        embed = cast("dict[str, object]", entry)
+        fields: list[tuple[str, str]] = []
+        found = embed.get("fields")
+        for field in cast("list[object]", found) if isinstance(found, list) else []:
+            if isinstance(field, dict):
+                pair = cast("dict[str, object]", field)
+                fields.append((_text(pair.get("name")), _text(pair.get("value"))))
+        embeds.append(HistoryEmbed(_text(embed.get("title")), _text(embed.get("description")), tuple(fields)))
+    names: list[str] = []
+    files = raw.get("attachments")
+    for entry in cast("list[object]", files) if isinstance(files, list) else []:
+        if isinstance(entry, dict):
+            names.append(_text(cast("dict[str, object]", entry).get("filename")) or "fichier")
+    return HistoryMessage(
+        _text(raw.get("id")),
+        _text(raw.get("author_id")),
+        bool(raw.get("author_bot")) or raw.get("app") is not None,
+        _text(raw.get("content")),
+        tuple(embeds),
+        tuple(names),
+        bool(raw.get("edited")),
+    )
 
 
 def voice_member(state: Mapping[str, object]) -> VoiceMember | None:
@@ -94,7 +147,8 @@ def voice_member(state: Mapping[str, object]) -> VoiceMember | None:
         return None
     silenced = any(bool(state.get(flag)) for flag in ("self_mute", "self_deaf", "server_mute", "server_deaf", "suppress"))
     listening = state.get("stage_role") == "listener"
-    return VoiceMember(user, channel, bool(state.get("bot")), not silenced and not listening)
+    deaf = bool(state.get("self_deaf")) or bool(state.get("server_deaf"))
+    return VoiceMember(user, channel, bool(state.get("bot")), not silenced and not listening, deaf)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -180,6 +234,12 @@ class GuildPort(Protocol):
     async def instance_attachment(self, path: str) -> bytes | None: ...
 
     async def voice_members(self, guild_id: str) -> list[VoiceMember]: ...
+
+    async def create_channel(self, guild_id: str, name: str, parent_id: str | None, reason: str | None) -> ChannelInfo: ...
+
+    async def delete_channel(self, channel_id: str, reason: str | None) -> None: ...
+
+    async def history(self, channel_id: str, limit: int) -> list[HistoryMessage]: ...
 
 
 def audit_reason(reason: str | None) -> str | None:
@@ -335,3 +395,24 @@ class BotGuilds:
             if member is not None:
                 found.append(member)
         return found
+
+    async def create_channel(self, guild_id: str, name: str, parent_id: str | None, reason: str | None) -> ChannelInfo:
+        created = await self._bot.create_channel(guild_id, name, "text", parent_id, reason=audit_reason(reason))
+        return ChannelInfo(created["id"], created["name"], created["kind"], created.get("parent_id"))
+
+    async def delete_channel(self, channel_id: str, reason: str | None) -> None:
+        await self._bot.delete_channel(channel_id, reason=audit_reason(reason))
+
+    async def history(self, channel_id: str, limit: int) -> list[HistoryMessage]:
+        collected: list[HistoryMessage] = []
+        before: str | None = None
+        while len(collected) < limit:
+            page = await self._bot.api.messages(channel_id, before=before, limit=min(100, limit - len(collected)))
+            if not page:
+                break
+            ordered = sorted(page, key=lambda entry: int(entry["id"]))
+            collected = [history_message(cast("Mapping[str, object]", entry)) for entry in ordered] + collected
+            before = ordered[0]["id"]
+            if len(page) < 100:
+                break
+        return collected[-limit:]
