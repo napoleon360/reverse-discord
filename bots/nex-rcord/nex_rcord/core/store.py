@@ -40,6 +40,17 @@ GUILD_TABLES: tuple[str, ...] = (
     "xp_exclusions",
     "xp_rewards",
     "xp_backgrounds",
+    "eco_settings",
+    "eco_accounts",
+    "eco_transactions",
+    "shop_items",
+    "shop_inventory",
+    "temp_roles",
+    "market_assets",
+    "market_history",
+    "market_holdings",
+    "casino_stats",
+    "casino_games",
 )
 
 

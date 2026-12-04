@@ -4,6 +4,32 @@ from dataclasses import dataclass
 
 CASE_KINDS: tuple[str, ...] = ("warn", "unwarn", "clearwarns", "timeout", "untimeout", "kick", "ban", "unban", "softban", "note")
 AUTOMOD_RULES: tuple[str, ...] = ("spam", "duplicates", "mentions", "caps", "emojis", "zalgo", "invites", "links", "words")
+ECONOMY_JOBS: tuple[str, ...] = ("serveur", "livreur", "boulanger", "artiste", "mecanicien", "infirmier", "pompier", "developpeur")
+TRANSACTION_KINDS: tuple[str, ...] = (
+    "start",
+    "daily",
+    "work",
+    "crime",
+    "crime_fine",
+    "rob",
+    "robbed",
+    "rob_fine",
+    "pay_sent",
+    "pay_received",
+    "deposit",
+    "withdraw",
+    "shop_buy",
+    "shop_refund",
+    "item_money",
+    "market_buy",
+    "market_sell",
+    "casino_bet",
+    "casino_win",
+    "casino_refund",
+)
+SHOP_KINDS: tuple[str, ...] = ("item", "role", "temp_role", "xp", "money", "jail")
+MARKET_SYMBOLS: tuple[str, ...] = ("BTC", "ETH", "DOGE", "SOL", "XRP", "ADA", "NEX", "GOLD", "OIL")
+CASINO_GAMES: tuple[str, ...] = ("blackjack", "roulette", "duel", "race")
 
 
 @dataclass(frozen=True)
@@ -13,8 +39,19 @@ class Migration:
     statements: tuple[str, ...]
 
 
-_KINDS = ", ".join(f"'{kind}'" for kind in CASE_KINDS)
-_RULES = ", ".join(f"'{rule}'" for rule in AUTOMOD_RULES)
+def _listed(values: tuple[str, ...]) -> str:
+    return ", ".join(f"'{value}'" for value in values)
+
+
+_KINDS = _listed(CASE_KINDS)
+_RULES = _listed(AUTOMOD_RULES)
+_JOBS = _listed(ECONOMY_JOBS)
+_TRANSACTIONS = _listed(TRANSACTION_KINDS)
+_SHOP = _listed(SHOP_KINDS)
+_SYMBOLS = _listed(MARKET_SYMBOLS)
+_GAMES = _listed(CASINO_GAMES)
+_AMOUNT = "1000000000000"
+_DELAY = "BETWEEN 30 AND 604800"
 
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(
@@ -392,6 +429,198 @@ MIGRATIONS: tuple[Migration, ...] = (
                 CHECK ((kind = 'image') = (image IS NOT NULL))
             )
             """,
+        ),
+    ),
+    Migration(
+        5,
+        "economy, shop, temporary roles, stock market and casino",
+        (
+            f"""
+            CREATE TABLE eco_settings (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+                currency TEXT NOT NULL DEFAULT '🪙' CHECK (length(currency) BETWEEN 1 AND 16),
+                start_balance INTEGER NOT NULL DEFAULT 500 CHECK (start_balance BETWEEN 0 AND 1000000000),
+                daily_amount INTEGER NOT NULL DEFAULT 250 CHECK (daily_amount BETWEEN 1 AND 1000000000),
+                streak_pct INTEGER NOT NULL DEFAULT 10 CHECK (streak_pct BETWEEN 0 AND 100),
+                work_cooldown INTEGER NOT NULL DEFAULT 3600 CHECK (work_cooldown {_DELAY}),
+                work_pct INTEGER NOT NULL DEFAULT 100 CHECK (work_pct BETWEEN 10 AND 1000),
+                crime_cooldown INTEGER NOT NULL DEFAULT 7200 CHECK (crime_cooldown {_DELAY}),
+                crime_min INTEGER NOT NULL DEFAULT 300 CHECK (crime_min BETWEEN 1 AND 1000000000),
+                crime_max INTEGER NOT NULL DEFAULT 900 CHECK (crime_max BETWEEN 1 AND 1000000000),
+                crime_fail_pct INTEGER NOT NULL DEFAULT 50 CHECK (crime_fail_pct BETWEEN 5 AND 95),
+                fine_pct INTEGER NOT NULL DEFAULT 15 CHECK (fine_pct BETWEEN 1 AND 90),
+                jail_minutes INTEGER NOT NULL DEFAULT 10 CHECK (jail_minutes BETWEEN 0 AND 1440),
+                rob_cooldown INTEGER NOT NULL DEFAULT 14400 CHECK (rob_cooldown {_DELAY}),
+                rob_success_pct INTEGER NOT NULL DEFAULT 40 CHECK (rob_success_pct BETWEEN 5 AND 95),
+                rob_max_pct INTEGER NOT NULL DEFAULT 30 CHECK (rob_max_pct BETWEEN 1 AND 90),
+                pay_tax_pct INTEGER NOT NULL DEFAULT 0 CHECK (pay_tax_pct BETWEEN 0 AND 50),
+                pay_limit INTEGER NOT NULL DEFAULT 0 CHECK (pay_limit BETWEEN 0 AND {_AMOUNT}),
+                pay_min_age_days INTEGER NOT NULL DEFAULT 0 CHECK (pay_min_age_days BETWEEN 0 AND 365),
+                casino_enabled INTEGER NOT NULL DEFAULT 1 CHECK (casino_enabled IN (0, 1)),
+                bet_min INTEGER NOT NULL DEFAULT 10 CHECK (bet_min BETWEEN 1 AND {_AMOUNT}),
+                bet_max INTEGER NOT NULL DEFAULT 100000 CHECK (bet_max BETWEEN 1 AND {_AMOUNT}),
+                market_enabled INTEGER NOT NULL DEFAULT 1 CHECK (market_enabled IN (0, 1)),
+                market_tick_at INTEGER NOT NULL DEFAULT 0,
+                market_event TEXT CHECK (market_event IS NULL OR market_event IN ('crash', 'surge', 'calm')),
+                market_event_symbol TEXT,
+                market_event_at INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL,
+                CHECK (crime_min <= crime_max),
+                CHECK (bet_min <= bet_max)
+            )
+            """,
+            f"""
+            CREATE TABLE eco_accounts (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                wallet INTEGER NOT NULL DEFAULT 0 CHECK (wallet BETWEEN 0 AND {_AMOUNT}),
+                bank INTEGER NOT NULL DEFAULT 0 CHECK (bank BETWEEN 0 AND {_AMOUNT}),
+                job TEXT CHECK (job IS NULL OR job IN ({_JOBS})),
+                job_level INTEGER NOT NULL DEFAULT 1 CHECK (job_level BETWEEN 1 AND 10),
+                job_count INTEGER NOT NULL DEFAULT 0 CHECK (job_count >= 0),
+                jailed_until INTEGER NOT NULL DEFAULT 0 CHECK (jailed_until >= 0),
+                daily_at INTEGER NOT NULL DEFAULT 0 CHECK (daily_at >= 0),
+                daily_streak INTEGER NOT NULL DEFAULT 0 CHECK (daily_streak >= 0),
+                work_at INTEGER NOT NULL DEFAULT 0 CHECK (work_at >= 0),
+                crime_at INTEGER NOT NULL DEFAULT 0 CHECK (crime_at >= 0),
+                rob_at INTEGER NOT NULL DEFAULT 0 CHECK (rob_at >= 0),
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, user_id)
+            )
+            """,
+            f"""
+            CREATE TABLE eco_transactions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ({_TRANSACTIONS})),
+                amount INTEGER NOT NULL CHECK (amount BETWEEN -{_AMOUNT} AND {_AMOUNT}),
+                wallet INTEGER NOT NULL CHECK (wallet BETWEEN 0 AND {_AMOUNT}),
+                bank INTEGER NOT NULL CHECK (bank BETWEEN 0 AND {_AMOUNT}),
+                other_id TEXT,
+                detail TEXT CHECK (detail IS NULL OR length(detail) <= 200),
+                created_at INTEGER NOT NULL
+            )
+            """,
+            "CREATE INDEX eco_transactions_by_user ON eco_transactions (guild_id, user_id, id DESC)",
+            "CREATE INDEX eco_transactions_by_time ON eco_transactions (created_at)",
+            f"""
+            CREATE TABLE shop_items (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                number INTEGER NOT NULL CHECK (number > 0),
+                name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 50),
+                name_key TEXT NOT NULL,
+                description TEXT CHECK (description IS NULL OR length(description) <= 200),
+                category TEXT NOT NULL CHECK (length(category) BETWEEN 1 AND 30),
+                kind TEXT NOT NULL CHECK (kind IN ({_SHOP})),
+                price INTEGER NOT NULL CHECK (price BETWEEN 1 AND {_AMOUNT}),
+                stock INTEGER CHECK (stock IS NULL OR stock BETWEEN 0 AND 1000000),
+                role_id TEXT,
+                duration_secs INTEGER CHECK (duration_secs IS NULL OR duration_secs BETWEEN 60 AND 31536000),
+                value_min INTEGER CHECK (value_min IS NULL OR value_min BETWEEN 1 AND 1000000000),
+                value_max INTEGER CHECK (value_max IS NULL OR value_max BETWEEN 1 AND 1000000000),
+                enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+                sold INTEGER NOT NULL DEFAULT 0 CHECK (sold >= 0),
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, number),
+                UNIQUE (guild_id, name_key),
+                CHECK ((kind IN ('role', 'temp_role')) = (role_id IS NOT NULL)),
+                CHECK ((kind = 'temp_role') = (duration_secs IS NOT NULL)),
+                CHECK ((kind IN ('xp', 'money')) = (value_min IS NOT NULL AND value_max IS NOT NULL)),
+                CHECK (value_min IS NULL OR value_min <= value_max)
+            )
+            """,
+            """
+            CREATE TABLE shop_inventory (
+                guild_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                number INTEGER NOT NULL,
+                quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 1000000),
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, user_id, number),
+                FOREIGN KEY (guild_id, number) REFERENCES shop_items (guild_id, number) ON DELETE CASCADE
+            )
+            """,
+            """
+            CREATE TABLE temp_roles (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                role_id TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+                next_attempt_at INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (guild_id, user_id, role_id)
+            )
+            """,
+            "CREATE INDEX temp_roles_due ON temp_roles (expires_at)",
+            f"""
+            CREATE TABLE market_assets (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                symbol TEXT NOT NULL CHECK (symbol IN ({_SYMBOLS})),
+                price INTEGER NOT NULL CHECK (price BETWEEN 1 AND 100000000000),
+                previous INTEGER NOT NULL CHECK (previous BETWEEN 1 AND 100000000000),
+                seq INTEGER NOT NULL CHECK (seq >= 0),
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, symbol)
+            )
+            """,
+            """
+            CREATE TABLE market_history (
+                guild_id TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                seq INTEGER NOT NULL CHECK (seq >= 0),
+                price INTEGER NOT NULL CHECK (price BETWEEN 1 AND 100000000000),
+                at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, symbol, seq),
+                FOREIGN KEY (guild_id, symbol) REFERENCES market_assets (guild_id, symbol) ON DELETE CASCADE
+            )
+            """,
+            f"""
+            CREATE TABLE market_holdings (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                symbol TEXT NOT NULL CHECK (symbol IN ({_SYMBOLS})),
+                quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 1000000000000000000),
+                invested INTEGER NOT NULL CHECK (invested BETWEEN 0 AND {_AMOUNT}),
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, user_id, symbol)
+            )
+            """,
+            """
+            CREATE TABLE casino_stats (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                played INTEGER NOT NULL DEFAULT 0 CHECK (played >= 0),
+                won INTEGER NOT NULL DEFAULT 0 CHECK (won >= 0 AND won <= played),
+                wagered INTEGER NOT NULL DEFAULT 0 CHECK (wagered >= 0),
+                returned INTEGER NOT NULL DEFAULT 0 CHECK (returned >= 0),
+                biggest INTEGER NOT NULL DEFAULT 0 CHECK (biggest >= 0),
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, user_id)
+            )
+            """,
+            f"""
+            CREATE TABLE casino_games (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                game_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ({_GAMES})),
+                user_id TEXT NOT NULL,
+                opponent_id TEXT,
+                stake INTEGER NOT NULL CHECK (stake BETWEEN 1 AND {_AMOUNT}),
+                pot INTEGER NOT NULL CHECK (pot BETWEEN 0 AND 3000000000000),
+                state TEXT NOT NULL CHECK (length(state) <= 4000),
+                version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
+                channel_id TEXT NOT NULL,
+                message_id TEXT,
+                created_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, game_id)
+            )
+            """,
+            "CREATE INDEX casino_games_due ON casino_games (expires_at)",
         ),
     ),
 )

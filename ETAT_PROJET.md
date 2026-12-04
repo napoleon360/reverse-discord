@@ -1,19 +1,19 @@
 # État du projet — point de sauvegarde
 
-Dernière mise à jour : 4 décembre 2026, avec le jalon J51b-1. Nex y gagne :
+Dernière mise à jour : 4 décembre 2026, avec le jalon J51b-2. Nex y gagne :
 
-- l’XP des messages, après l’AutoMod, avec délai, anti-farm, exclusions et multiplicateurs ;
-- l’XP vocale, à deux humains actifs ;
-- des formules linéaire et exponentielle, avec tableau des paliers et recalcul ;
-- des récompenses cumulées ou remplacées, resynchronisées à la baisse ;
-- des annonces dans un salon ou en MP texte ;
-- une carte de rang PNG de 900 × 280 avec « Fermer » ;
-- des fonds par couleur, par lien protégé contre la SSRF ou par pièce jointe ;
-- des classements filtrés, paginés et automatiques ;
-- une administration avec confirmation ;
-- la migration v4.
+- une économie isolée par serveur : portefeuille et banque jamais négatifs ni au-delà de 10^12, chaque mouvement journalisé ;
+- le quotidien avec série, huit métiers à dix niveaux et leurs mini-événements, le crime, le vol et la prison ;
+- des virements avec taxe détruite, plafond glissant sur 24 h et âge minimal du compte, un historique et un classement par patrimoine ;
+- une boutique avec stock atomique, inventaire et consommables d’XP, d’argent et de sortie de prison ;
+- des rôles permanents ou temporaires, validés par la règle de J51a-2, revérifiés à l’attribution et remboursés en cas d’échec ;
+- une bourse virtuelle de neuf actifs sans fraction gratuite, avec événements, 48 points d’historique et graphique PNG public ;
+- un casino : blackjack, roulette, machine à sous, pile ou face seul ou en duel, course animée et statistiques ;
+- au casino, la mise prélevée avant la partie, le double clic sans effet et le rappel « Jeu responsable » ;
+- le panneau `/eco admin` en sept pages, aussi ouvert par `/config voir` ;
+- la migration v5.
 
-Nex compte 343 tests, dont les trois tests réels contre `rcord-server`, lancés à part. Le jalon est committé en `feat(j51b-1): nex-rcord levels, voice xp, rank cards and leaderboards` (`ef47b0a`), poussé sur `origin/main`, CI verte (run `47317019885`). Ont suivi `test(j51b-1): cover automated messages and the leaderboard period filter` et ce commit de fiche.
+Nex compte 405 tests, dont les quatre tests réels contre `rcord-server`, sautés sans binaire du serveur. Le jalon est committé en `feat(j51b-2): nex-rcord economy, shop, stock market and casino cogs` et poussé sur `origin/main`. Le commit de fiche qui suit relève sa CI.
 
 Cette fiche remplace une relecture du dépôt. Pour reprendre : lire les sections 1 et 2, lancer `git status`, puis n’ouvrir que les fichiers que la section 4 désigne pour la tâche. Elle décrit le code réellement présent et les contrôles réellement exécutés ; un module qui compile n’est pas une fonctionnalité terminée. La section 14 dit quoi mettre à jour après chaque passe.
 
@@ -24,14 +24,14 @@ Ordre de lecture au démarrage : `ETAT_PROJET.md`, puis `CODE_GRAPH.md`. N’ouv
 | | |
 | --- | --- |
 | Projet | `rcord`, plateforme de discussion auto-hébergée en Rust pour Raspberry Pi 4. Discord n’est qu’une référence fonctionnelle : le protocole est propre au projet. |
-| Branche | J51b-1 : `main`, commit `feat(j51b-1): nex-rcord levels, voice xp, rank cards and leaderboards` (message de la consigne, sans ligne `Co-Authored-By`), posé sur `docs(j51a-2): state` (`6bcb45c`). Ligne de J51a-2 : J51a-2 : `main`, commit `feat(j51a-2): nex-rcord security, captcha, welcome, role panels and ban message purge` (message de la consigne, sans ligne `Co-Authored-By`), posé sur `docs(j51a-ui): state` (`5b58e95`), puis `fix(j51a-2): refuse roles whose permissions nex lacks and keep them in anti-nuke` (relecture avant le push). |
-| Dernier commit | J51b-1 : `ef47b0a` (commit du jalon) poussé seul ; CI run `47317019885` **verte** : `rust` 1 164 tests passés, 1 ignoré, 36G libres en fin de job ; `sdk` : Nex 342 tests, 4 sautés, `test_png` 14 avec Pillow, Pyright 0 erreur ; `deny` ×2. Puis `918aaa9`, qui ajoute un test des messages automatisés et le filtre de période du test réel, et ce commit de fiche `docs(j51b-1): state`, poussés ensemble. Ligne de J51a-2 : J51a-2 : `19bd281` sur `c542855` (commit du jalon), poussés ensemble ; CI run `47234446626` **verte** (`rust` 1 164 tests passés, 1 ignoré, 36G libres en fin de job ; `sdk` : Nex 283 tests, 3 sautés, `test_png` 14 avec Pillow, Pyright 0 erreur ; `deny` ×2), puis ce commit de fiche `docs(j51a-2): state`. |
-| Travail non committé | J51b-1 : `graphify-out/` mis à jour par `graphify update .` (non versionné) ; scripts d’édition dans le dossier temporaire de la session, hors du dépôt ; `bots/nex-rcord/.env`, `data/` et `logs/` locaux, ignorés par git. Ligne de J51a-2 : J51a-2 : `graphify-out/` mis à jour par `graphify update .` (non versionné) ; sondes et scripts d’édition dans le dossier temporaire de la session, hors du dépôt ; `bots/nex-rcord/.env`, `data/` et `logs/` locaux, ignorés par git. |
-| Compilation | J51b-1 : aucun fichier Rust touché. `cargo fmt --all -- --check` sort en 0 et `cargo clippy --workspace --all-targets -j 4 -- -D warnings` passe sans avertissement. Pyright strict : 0 erreur dans `bots/nex-rcord`, aussi en `--pythonplatform Linux`. `Cargo.toml` et `Cargo.lock` sont inchangés (pas de `cargo deny`). Ni `apps/desktop/src-tauri`, ni l’interface, ni le protocole, ni les SDK n’ont été touchés. Ligne de J51a-2 : J51a-2 : `cargo fmt --all -- --check` sortie 0 ; `cargo clippy --workspace --all-targets -j 4 -- -D warnings` sans avertissement ; Pyright strict 0 erreur dans `bots/nex-rcord` (aussi en `--pythonplatform Linux`) ; `Cargo.toml` et `Cargo.lock` inchangés (pas de `cargo deny`) ; ni `apps/desktop/src-tauri`, ni l’interface, ni le protocole, ni les SDK touchés. |
-| Tests Rust | J51b-1 : aucun test Rust lancé, le Rust n’ayant pas changé. Nex, sous Python 3.13 : 343 tests unitaires après `918aaa9`, dont 58 dans `tests/test_levels.py` ; 4 sont sautés (les trois tests réels sans binaire, et le vrai signal). Tests réels lancés à part contre `target/debug/rcord-server.exe` : `tests/test_live_levels.py` (33 s, nouveau) et `tests/test_live_security.py` (46 s). Sous Python 3.11 sans Pillow, comme la CI : 342 sur 342, 5 sautés. Avec Pillow 12.0.0 : `test_png` et `test_levels`, 71 sur 71. Détail dans `docs/etat/j51b-1-nex.md`. Ligne de J51a-2 : J51a-2 : `rcord-db --lib` 214 sur 214 (dont `author_purge_keeps_messages_older_than_the_window`). Nex : 283 tests sous Python 3.13, dont le test réel de modération et le nouveau test réel `tests/test_live_security.py` (47 s, huit parcours) ; 1 sauté (le vrai signal, réservé à la CI Linux). Sous Python 3.11 sans Pillow, comme la CI : 279 sur 279 avant les quatre derniers tests (verrouillage, permissions des rôles), relancés sous 3.13 seulement (2 sautés) ; `tests.test_png` 14 sur 14 avec Pillow 12.0.0. Détail dans `docs/etat/j51a-2-nex.md`. |
-| Interface | J51b-1 : interface non touchée, aucun contrôle d’interface lancé ; Nex est piloté par le vrai serveur, sans navigateur. Ligne de J51a-2 : J51a-2 : interface non touchée, aucun contrôle d’interface lancé ; Nex est piloté par le vrai serveur, sans navigateur. |
-| Mesures | J51b-1 : rien de mesuré ; rendu de la carte de rang **non mesuré sur le Pi** ; paquet de démarrage inchangé. Ligne de J51a-2 : J51a-2 : rien de mesuré ; rendu du captcha et de la carte d’accueil **non mesuré sur le Pi** ; paquet de démarrage inchangé. |
-| En attente de l’utilisateur | J51b-1 : dix choix à valider (section 8, détail dans `docs/etat/j51b-1-nex.md`) ; essayer les niveaux de Nex pour de vrai (section 11) : rien ne l’a été à la main. Ligne de J51a-2 : J51a-2 : dix choix à valider (section 8, détail dans `docs/etat/j51a-2-nex.md`) ; essayer la sécurité et l’accueil de Nex pour de vrai (section 11) : rien ne l’a été à la main. |
+| Branche | J51b-2 : `main`, commit `feat(j51b-2): nex-rcord economy, shop, stock market and casino cogs` (message de la consigne, sans ligne `Co-Authored-By`), posé sur `docs(j51b-1): state` (`e3e8890`, CI run `47320250581` verte). Ligne de J51b-1 : J51b-1 : `main`, commit `feat(j51b-1): nex-rcord levels, voice xp, rank cards and leaderboards` (message de la consigne, sans ligne `Co-Authored-By`), posé sur `docs(j51a-2): state` (`6bcb45c`). |
+| Dernier commit | J51b-2 : commit du jalon poussé seul. Sa CI est relevée par le commit de fiche `docs(j51b-2): state`, qui suit. Ligne de J51b-1 : J51b-1 : `ef47b0a` (commit du jalon) poussé seul ; CI run `47317019885` **verte** : `rust` 1 164 tests passés, 1 ignoré, 36G libres en fin de job ; `sdk` : Nex 342 tests, 4 sautés, `test_png` 14 avec Pillow, Pyright 0 erreur ; `deny` ×2. Puis `918aaa9`, qui ajoute un test des messages automatisés et le filtre de période du test réel, et ce commit de fiche `docs(j51b-1): state`, poussés ensemble. |
+| Travail non committé | J51b-2 : `graphify-out/` mis à jour par `graphify update .` (non versionné) ; scripts d’édition dans le dossier temporaire de la session, hors du dépôt ; `bots/nex-rcord/.env`, `data/` et `logs/` locaux, ignorés par git. Ligne de J51b-1 : J51b-1 : `graphify-out/` mis à jour par `graphify update .` (non versionné) ; scripts d’édition dans le dossier temporaire de la session, hors du dépôt ; `bots/nex-rcord/.env`, `data/` et `logs/` locaux, ignorés par git. |
+| Compilation | J51b-2 : aucun fichier Rust touché, donc ni `cargo fmt` ni `cargo clippy` relancés. `Cargo.toml` et `Cargo.lock` sont inchangés (pas de `cargo deny`). Pyright strict : 0 erreur dans `bots/nex-rcord`, en `--pythonplatform Linux` comme sous Windows. Ni `apps/desktop/src-tauri`, ni l’interface, ni le protocole, ni les SDK n’ont été touchés. Ligne de J51b-1 : J51b-1 : aucun fichier Rust touché. `cargo fmt --all -- --check` sort en 0 et `cargo clippy --workspace --all-targets -j 4 -- -D warnings` passe sans avertissement. Pyright strict : 0 erreur dans `bots/nex-rcord`, aussi en `--pythonplatform Linux`. `Cargo.toml` et `Cargo.lock` sont inchangés (pas de `cargo deny`). Ni `apps/desktop/src-tauri`, ni l’interface, ni le protocole, ni les SDK n’ont été touchés. |
+| Tests Rust | J51b-2 : aucun test Rust lancé, le Rust n’ayant pas changé. Nex : 405 tests, dont 19 dans `tests/test_economy.py`, 14 dans `tests/test_shop.py`, 12 dans `tests/test_market.py` et 14 dans `tests/test_casino.py`. Sous Python 3.11 sans Pillow, comme la CI, avec les tests réels lancés contre `target/debug/rcord-server.exe` : 405 tests, 2 sautés. Un seul échec, dans `tests/test_live_levels.py` : l’aide `card_for` (J51b-1) fusionnait les pièces jointes relues dans l’événement du différé, sans ses boutons, quand le `GET` devançait `MESSAGE_UPDATE`. Elle reprend maintenant tout le message relu ; même correction dans le nouveau test réel. Les deux tests réels ont ensuite repassé (48,6 s, dont 14,5 s pour `tests/test_live_economy.py`). Avec Pillow 12.0.0 : `test_png` et `test_market`, 26 sur 26. Détail dans `docs/etat/j51b-2-nex.md`. Ligne de J51b-1 : J51b-1 : aucun test Rust lancé, le Rust n’ayant pas changé. Nex, sous Python 3.13 : 343 tests unitaires après `918aaa9`, dont 58 dans `tests/test_levels.py` ; 4 sont sautés (les trois tests réels sans binaire, et le vrai signal). Tests réels lancés à part contre `target/debug/rcord-server.exe` : `tests/test_live_levels.py` (33 s, nouveau) et `tests/test_live_security.py` (46 s). Sous Python 3.11 sans Pillow, comme la CI : 342 sur 342, 5 sautés. Avec Pillow 12.0.0 : `test_png` et `test_levels`, 71 sur 71. Détail dans `docs/etat/j51b-1-nex.md`. |
+| Interface | J51b-2 : interface non touchée, aucun contrôle d’interface lancé ; Nex est piloté par le vrai serveur, sans navigateur. Ligne de J51b-1 : J51b-1 : interface non touchée, aucun contrôle d’interface lancé ; Nex est piloté par le vrai serveur, sans navigateur. |
+| Mesures | J51b-2 : rien de mesuré ; rendu du graphique de bourse **non mesuré sur le Pi** ; paquet de démarrage inchangé. Ligne de J51b-1 : J51b-1 : rien de mesuré ; rendu de la carte de rang **non mesuré sur le Pi** ; paquet de démarrage inchangé. |
+| En attente de l’utilisateur | J51b-2 : dix choix à valider (section 8, détail dans `docs/etat/j51b-2-nex.md`) ; essayer l’économie, la boutique, la bourse et le casino de Nex pour de vrai (section 11) : rien ne l’a été à la main. Ligne de J51b-1 : J51b-1 : dix choix à valider (section 8, détail dans `docs/etat/j51b-1-nex.md`) ; essayer les niveaux de Nex pour de vrai (section 11) : rien ne l’a été à la main. |
 
 Prochaine action utile : la première ligne de la section 11.
 
@@ -41,6 +41,7 @@ Le cahier des charges version 2.0 (`docs/cahier-des-charges.md`) découpe le tra
 
 | Jalon | État | Ce qui est acquis | Ce qui manque |
 | --- | --- | --- | --- |
+| J51b-2 Nex : économie, boutique, bourse et casino | Fait sur Windows, committé et poussé, CI relevée par le commit de fiche, **choix à valider** (dix), **non essayé** par un humain | Économie par serveur : portefeuille et banque de 0 à 10^12, journal de chaque mouvement, quotidien avec série, huit métiers à dix niveaux et mini-événements, crime, vol, prison, virements avec taxe détruite, plafond sur 24 h et âge minimal. Boutique : stock atomique, inventaire, rôles permanents et temporaires validés par la règle de J51a-2, revérifiés et remboursés, consommables d’XP, d’argent et de prison, autocomplétion. Bourse de neuf actifs : arithmétique entière, événements, 48 points, graphique PNG public avec « Fermer ». Casino : blackjack, roulette, machine, pile ou face seul ou en duel, course animée, statistiques, mise en séquestre, pied de page « Jeu responsable ». Panneau `/eco admin` en sept pages et rubrique de `/config voir` ; migration v5 ; test réel | Essai réel ; « Séparer » au blackjack ; mesures sur le Pi |
 | J51b-1 Nex : niveaux, XP vocale, cartes de rang et classements | Fait sur Windows, committé et poussé, CI verte (run `47317019885`), **choix à valider** (dix), **non essayé** par un humain | XP des messages après l’AutoMod (délai, anti-farm, exclusions, multiplicateurs de rôles, de salons et de catégories, alias `booster`) ; XP vocale à deux humains actifs ; formules linéaire et exponentielle, avec tableau des paliers et recalcul ; récompenses cumulées ou remplacées, resynchronisées à la baisse ; annonces dans le salon du message, dans un salon dédié (embed) ou en MP texte ; carte de rang PNG de 900 × 280, publique, avec « Fermer » ; fonds par couleur, par lien protégé contre la SSRF ou par pièce jointe (menu « Fond de carte XP ») ; classements filtrés et paginés, classement automatique ; administration avec confirmation ; migration v4 ; `grant_xp` pour J51b-2 ; test réel | Essai réel ; mesures sur le Pi |
 | J51a-2 Nex : sécurité, captcha, accueil, panneaux de rôles et purge au bannissement | Fait sur Windows, committé et poussé, CI verte (run `47234446626`), **choix à valider** (dix), **non essayé** par un humain | AutoMod à neuf règles (contournements, messages modifiés, exemptions de salons, catégories, fils et rôles, anti-rafale, aperçu sur un texte de test) ; anti-raid (verrouillage des salons publics restauré à l’identique, comptes jeunes) ; anti-nuke (journal d’audit toutes les 10 s, membres de confiance) ; captcha PNG dans un salon de vérification, défi sans image désactivable, statistiques ; accueil et départ (texte, embed, carte PNG, fond protégé contre la SSRF, MP en texte seul) ; autoroles en quatre modes, différés persistants ; règlement à bouton durable ; panneaux de rôles (boutons ou menu, choix unique, maximum, rôle requis) ; rôle de masse ; `supprimer_messages` sur `/mod ban` et `/mod softban` ; migration v3 ; test réel des huit parcours demandés | Essai réel ; captcha imposé pendant un raid seulement (non fait) ; mesures sur le Pi |
 | J51a-ui Nex : présentation, centre d’aide et panneau de configuration | Fait sur Windows, committé et poussé, CI verte, **choix à valider** (sept) | Kit `nex_rcord/ui/` (palette par catégorie et par ton, contraste testé contre `theme.css`, gabarits succès, erreur, refus, fiche, liste paginée, confirmation, fenêtres) ; identifiants scellés (auteur, heure, 15 min) avec refus clairs ; `/help` (catégories, fiches, recherche sans accents, commandes interdites marquées) ; `/config voir` modifiable sur place (menus de salons et de rôles, fenêtres) ; fiche du cas, casier paginé, confirmation en place, cartes de journal, MP sans formule de contact ; préfixe retiré (migration v2), `/mod warn` à cinq membres ; protocole et SDK : emoji d’option, `channel_types`, `default_values` ; interface : Markdown et mentions dans les embeds, grille des champs, options enrichies, clic expiré et refus 429 expliqués, attente des interactions corrigée, liste qui reste en bas quand un panneau grandit, astérisque et mention à leur place, contrastes corrigés ; 200 tests de Nex, scénario Chrome 130 sur 130 | Essai réel ; menu de mentionnables, composants « V2 », nouveaux composants des fenêtres et listes Markdown des embeds (non faits) ; J51a-2 (sécurité, accueil, rôles) |
@@ -1347,7 +1348,29 @@ Prises pendant le jalon J51b-1 (4 décembre 2026), sans question posée, **à va
 9. La carte de rang et les aperçus de fond sont publics (`40111`). Les aperçus s’effacent après 10 min ; la carte reste jusqu’à « Fermer ».
 10. Le classement exclut les membres partis et départage les égalités par identifiant. La semaine est la semaine ISO, et la semaine comme le mois sont comptés en UTC.
 
+Prises pendant le jalon J51b-2 (4 décembre 2026), sans question posée, **à valider** :
+
+1. L’économie est désactivée par défaut. La monnaie est 🪙, le solde de départ 500 et le quotidien 250. Le casino et la bourse sont actifs dès que l’économie l’est.
+2. Les cours de la bourse sont simulés et propres à chaque serveur.
+3. L’âge minimal de `/eco pay` porte sur le compte rcord de l’expéditeur, lu dans son identifiant ; les administrateurs en sont exemptés.
+4. Un blackjack abandonné n’est pas remboursé : après 5 min sans coup, Nex reste à la place du joueur et conclut.
+5. Une roulette sans pari et un duel sans réponse sont remboursés au bout de 2 min. Une course interrompue par un redémarrage est conclue d’après le gagnant tiré au départ.
+6. Le journal des mouvements est gardé 90 jours.
+7. Un rôle vendu est vérifié avant le paiement, puis de nouveau avant d’être donné ; un échec rembourse le solde, le stock et l’échéance précédente. Le retrait d’un rôle échu est abandonné après 24 tentatives.
+8. Le graphique de bourse est public, avec « Fermer », car une réponse éphémère ne porte pas de fichier (`40111`).
+9. Les gains affichés au casino comprennent la mise : ×2 rend la mise doublée.
+10. Une commande refusée, par exemple quand l’économie est désactivée, déclenche quand même son délai, selon la règle commune du registre de Nex.
+
 ## 9. Défauts et limites connus
+
+J51b-2 (4 décembre 2026) :
+
+- `tests/test_live_economy.py` ne tourne pas en CI, comme les autres tests réels de Nex. Le lancer à la main avant de pousser une modification de l’économie.
+- Après un arrêt de Nex, la bourse ne rattrape pas les relevés manqués : un seul point est ajouté au redémarrage, quel que soit le temps écoulé.
+- Deux courses au plus en même temps pour tout Nex, tous serveurs confondus, pour tenir la fenêtre REST du robot. Une troisième est refusée (« réessayez dans quelques secondes ») tant qu’une course n’est pas finie.
+- Le blackjack n’a pas « Séparer ».
+- Un rôle temporaire dont le retrait échoue 24 fois reste au membre ; il faut le retirer à la main.
+- L’historique d’un membre ne remonte pas au-delà de 90 jours.
 
 J51b-1 (4 décembre 2026) :
 
@@ -3019,7 +3042,17 @@ L’ordre suit les jalons du cahier des charges 2.0 (section 11) ; le contenu ex
 
 La file nocturne J4 à J8, la passe de finition, le relais média et la refonte de l’interface sont terminés ; les deux derniers sont fusionnés sur `main` sans essai réel à travers un tunnel. J9 et J10 sont committés et poussés sur `origin/main`, les dix choix de J10 validés. Restent, dans cet ordre :
 
-1. J51b-1 : valider les dix choix de la section 8 ; CI verte sur `ef47b0a` (run `47317019885`, 1 164 tests Rust, Nex 342 tests) ; relever celle du commit de fiche. Rien n’ayant été essayé, le faire pour de vrai sur un serveur avec plusieurs personnes, depuis l’interface :
+1. J51b-2 : valider les dix choix de la section 8 ; relever la CI du commit du jalon dans le commit de fiche. Rien n’ayant été essayé, le faire pour de vrai sur un serveur avec plusieurs personnes, depuis l’interface :
+   - activer l’économie depuis `/config voir`, puis `/eco daily` deux jours de suite et `/eco work` jusqu’à une promotion ;
+   - `/eco pay` avec une taxe, un plafond et un âge minimal, puis `/eco rob` entre deux membres ;
+   - un rôle temporaire acheté, prolongé, puis retiré à l’échéance après un redémarrage de Nex ;
+   - un consommable d’XP, les niveaux étant actifs ;
+   - `/bourse graphique` sur téléphone et au lecteur d’écran, et les cours relevés pendant quelques heures ;
+   - chaque jeu du casino, un double clic rapide, un duel refusé puis un duel expiré, deux courses en même temps dans deux salons ;
+   - `/eco admin` page par page.
+
+   Mesurer aussi sur le Pi le rendu du graphique. Dans la fiche de parité, une seule ligne est « non fait » : « Séparer » au blackjack, hors consigne.
+1. J51b-1 : valider les dix choix de la section 8 ; CI verte sur `ef47b0a` (run `47317019885`, 1 164 tests Rust, Nex 342 tests) et sur le commit de fiche `e3e8890` (run `47320250581`). Rien n’ayant été essayé, le faire pour de vrai sur un serveur avec plusieurs personnes, depuis l’interface :
    - l’XP des messages : délai, anti-farm, salon exclu ;
    - l’XP vocale à deux, micro coupé puis ouvert ;
    - un passage de niveau annoncé dans chaque mode : salon, salon dédié en embed, MP ;
@@ -3128,6 +3161,23 @@ La file nocturne J4 à J8, la passe de finition, le relais média et la refonte 
 Le texte détaillé des passes antérieures à la passe sociale reste lisible avec `git show 792a36f:ETAT_PROJET.md`.
 
 Les passes de J1 à J9, de la passe de finition et du relais média, et celles d’avant J1, sont dans la section 13 de `docs/archive/ETAT_PROJET_J1-J9.md`. Celles de J10, J11 et J12 sont dans la section 13 de `docs/archive/ETAT_PROJET_J10-J12.md`.
+
+**4 décembre 2026 — jalon J51b-2, Nex : économie, boutique, bourse et casino**, sans question posée :
+
+- Lu : la fiche (sections 1, 2, 11, 12), les comptes rendus de J51a-2 et J51b-1, la recette « Faire une réponse de Nex avec le kit », `bots/nex-rcord/`, `sdk/python/` ; sources dans `docs/parite/nex-rcord-economie-casino.md`.
+- Nex : cogs `economy.py`, `shop.py`, `market.py` et `casino.py` ; dix modules de `core/` ; migration v5 (onze tables) ; 29 sous-commandes ; 512 clés FR et EN de plus ; détail dans `docs/etat/j51b-2-nex.md`.
+- Défauts trouvés et corrigés :
+  - dernier exemplaire d’un objet refusé par un `CHECK` ;
+  - duel sans mention de l’adversaire ;
+  - aléa partagé décalé au démarrage ;
+  - prix et stock écrits hors d’une transaction ;
+  - promotion calculée après coup ;
+  - sens du journal de dépôt ;
+  - plafond de montant mis en forme avant d’être levé ;
+  - boutons perdus par l’aide `card_for` des tests réels quand le `GET` devançait l’événement.
+- Initiatives : bonus de série du quotidien, aperçu du métier, moyenne mobile du graphique, gestion des articles depuis le panneau.
+- Contrôles : section 1 ; CI relevée par le commit de fiche.
+- Non essayé : tout usage réel par un humain, le téléphone, le lecteur d’écran, le Pi.
 
 **4 décembre 2026 — jalon J51b-1, Nex : niveaux, XP vocale, cartes de rang et classements**, sans question posée :
 

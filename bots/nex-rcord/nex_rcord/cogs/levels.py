@@ -51,6 +51,7 @@ from ..core.levels import (
 from ..core.media import PREVIEW_SECONDS, channel_chain, image_bytes, instance_origin, instance_path, vanish
 from ..core.mentions import AllowedMentions
 from ..core.permissions import GRANT_ROLES
+from ..core.publish import defer_public, publish
 from ..core.png_engine import CARD_HEIGHT, CARD_WIDTH, DEFAULT_ACCENT, CardData, Color, RgbaImage, active, hex_color, image_png, initials_of, load_avatar, load_image, render_card
 from ..core.safe_fetch import IMAGE_BYTES_MAX, check_image_url
 from ..core.sections import ConfigSection
@@ -429,22 +430,10 @@ class LevelsCog:
         self._enabled(ctx.guild_id)
         member = await self.target_member(ctx.guild_id, user_id)
         await ctx.require_bot(CARD_PERMISSIONS, ctx.channel_id)
-        await self.defer_public(ctx)
+        await defer_public(ctx)
         image = await self.rank_file(ctx.guild_id, member, ctx.locale)
         closing = buttons(close_button(ctx.t, ctx.pid("panel", "close")))
-        await self.publish(ctx, [], [] if closing is None else [closing], image)
-
-    async def defer_public(self, ctx: Context) -> None:
-        await ctx.settle()
-        await ctx.defer(ephemeral=False)
-
-    async def publish(self, ctx: Context, embeds: Sequence[EmbedBuilder], rows: Sequence[ActionRowBuilder], image: AttachmentBuilder) -> Message:
-        interaction = ctx.interaction
-        if interaction is None:
-            raise RuntimeError("a public card needs an interaction")
-        if interaction.auto_deferred:
-            return await ctx.answer("", embeds=embeds, components=rows, files=[image], allowed=AllowedMentions.nobody())
-        return await self.outbox.edit_original(interaction, "", embeds=embeds, components=rows, files=[image], allowed=AllowedMentions.nobody())
+        await publish(ctx, [], [] if closing is None else [closing], image)
 
     async def slash_rank(self, ctx: Context, args: Args) -> None:
         await self.send_rank(ctx, args.member("membre") or ctx.author_id)
@@ -467,12 +456,12 @@ class LevelsCog:
     async def preview_background(self, ctx: Context, chosen: Background) -> None:
         member = await self.target_member(ctx.guild_id, ctx.author_id)
         await ctx.require_bot(CARD_PERMISSIONS, ctx.channel_id)
-        await self.defer_public(ctx)
+        await defer_public(ctx)
         remember(self.pending, (ctx.guild_id, ctx.author_id), Pending(chosen, self.clock() + PREVIEW_SECONDS), PENDING_MAX)
         image = await self.rank_file(ctx.guild_id, member, ctx.locale, chosen)
         head = notice("info", ctx.t("levels.background_preview_title"), ctx.t("levels.background_preview_note", minutes=int(PREVIEW_SECONDS // 60)))
         row = buttons(button("success", ctx.pid("xpf", "apply"), ctx.t("levels.background_apply")), close_button(ctx.t, ctx.pid("panel", "close")))
-        sent = await self.publish(ctx, [head], [] if row is None else [row], image)
+        sent = await publish(ctx, [head], [] if row is None else [row], image)
         vanish(self.events, self.guilds, self.log, sent["channel_id"], sent["id"])
 
     async def slash_background(self, ctx: Context, args: Args) -> None:

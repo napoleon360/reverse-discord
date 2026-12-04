@@ -30,8 +30,8 @@ from ..ui import (
 )
 
 NAME = "help"
-CATEGORY_ORDER: Final[tuple[Category, ...]] = ("general", "moderation", "security", "welcome", "levels", "config", "menus")
-ROOT_CATEGORIES: Final[dict[str, Category]] = {"mod": "moderation", "config": "config", "xp": "levels"}
+CATEGORY_ORDER: Final[tuple[Category, ...]] = ("general", "moderation", "security", "welcome", "levels", "economy", "casino", "config", "menus")
+ROOT_CATEGORIES: Final[dict[str, Category]] = {"mod": "moderation", "config": "config", "xp": "levels", "eco": "economy", "boutique": "economy", "bourse": "economy", "casino": "casino"}
 CONFIG_CATEGORIES: Final[dict[str, Category]] = {
     "automod": "security",
     "antiraid": "security",
@@ -49,6 +49,8 @@ MAIN_COMMANDS: Final[dict[Category, tuple[str, ...]]] = {
     "security": ("config", "automod", "voir"),
     "welcome": ("config", "accueil", "arrivee"),
     "levels": ("xp", "rang"),
+    "economy": ("eco", "profil"),
+    "casino": ("casino", "menu"),
     "config": ("config", "voir"),
     "menus": ("Warn rapide",),
 }

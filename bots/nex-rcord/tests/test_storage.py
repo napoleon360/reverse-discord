@@ -166,6 +166,48 @@ class Migrations(unittest.TestCase):
         finally:
             upgraded.close()
 
+    def test_version_five_backs_up_then_adds_the_economy_tables(self) -> None:
+        fourth = self.database(MIGRATIONS[:4])
+        fourth.open()
+        fourth.execute("INSERT INTO guild_settings (guild_id, created_at, updated_at) VALUES (?, 0, 0)", (GUILD,))
+        fourth.execute("INSERT INTO xp_profiles (guild_id, user_id, total_xp, level, updated_at) VALUES (?, '1004', 900, 2, 0)", (GUILD,))
+        fourth.close()
+        upgraded = self.database(MIGRATIONS[:5])
+        upgraded.open()
+        try:
+            self.assertEqual(upgraded.version, 5)
+            backup = upgraded.migration_backup
+            assert backup is not None
+            self.assertTrue(backup.name.startswith("pre-migration-v4-to-v5-"))
+            copy = sqlite3.connect(str(backup))
+            try:
+                self.assertEqual(copy.execute("PRAGMA user_version").fetchone()[0], 4)
+                self.assertEqual(copy.execute("SELECT total_xp FROM xp_profiles").fetchone()[0], 900)
+            finally:
+                copy.close()
+            tables = {row["name"] for row in upgraded.all("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            for table in ("eco_settings", "eco_accounts", "eco_transactions", "shop_items", "shop_inventory", "temp_roles", "market_assets", "market_history", "market_holdings", "casino_stats", "casino_games"):
+                self.assertIn(table, tables)
+            kept = upgraded.one("SELECT total_xp FROM xp_profiles WHERE guild_id = ?", (GUILD,))
+            assert kept is not None
+            self.assertEqual(kept["total_xp"], 900)
+            upgraded.execute("INSERT INTO eco_accounts (guild_id, user_id, wallet, bank, created_at, updated_at) VALUES (?, '1004', 10, 1000000000000, 0, 0)", (GUILD,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute("INSERT INTO eco_accounts (guild_id, user_id, wallet, created_at, updated_at) VALUES (?, '1005', -1, 0, 0)", (GUILD,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute("INSERT INTO eco_accounts (guild_id, user_id, bank, created_at, updated_at) VALUES (?, '1006', 1000000000001, 0, 0)", (GUILD,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute("INSERT INTO eco_settings (guild_id, bet_min, bet_max, updated_at) VALUES (?, 500, 100, 0)", (GUILD,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute(
+                    "INSERT INTO shop_items (guild_id, number, name, name_key, category, kind, price, created_at, updated_at) VALUES (?, 1, 'VIP', 'vip', 'divers', 'temp_role', 10, 0, 0)",
+                    (GUILD,),
+                )
+            self.assertEqual(upgraded.integrity(), "ok")
+            self.assertEqual(upgraded.all("PRAGMA foreign_key_check"), [])
+        finally:
+            upgraded.close()
+
     def test_a_failed_migration_leaves_the_schema_untouched(self) -> None:
         initial = self.database()
         initial.open()

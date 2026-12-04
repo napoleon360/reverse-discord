@@ -13,14 +13,19 @@ from nex_rcord.core.levels import ANNOUNCE_MODES, ANNOUNCE_STYLES, BOARD_KINDS, 
 from nex_rcord.cogs.welcome_roles import MASS_TARGETS
 from nex_rcord.core.automod import ACTIONS, LISTED_RULES
 from nex_rcord.core.captcha import SENTENCES
-from nex_rcord.core.migrations import AUTOMOD_RULES
+from nex_rcord.cogs.casino import GAMES
+from nex_rcord.cogs.economy import ADMIN_PAGES, FORMS, TOGGLES
+from nex_rcord.core.casino import COIN_SIDES, ROULETTE_BETS
+from nex_rcord.core.economy import WORK_EVENTS
+from nex_rcord.core.market import EVENTS
+from nex_rcord.core.migrations import AUTOMOD_RULES, ECONOMY_JOBS, SHOP_KINDS, TRANSACTION_KINDS
 from nex_rcord.core.permissions import PERMISSION_NAMES
 from nex_rcord.core.sanctions import PURGE_CHOICES
 from nex_rcord.core.welcome_store import AUTOROLE_MODES
 
 PACKAGE = Path(nex_rcord.__file__).resolve().parent
-SECTIONS = ("logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees", "automod", "antiraid", "antinuke", "captcha", "arrivee", "depart", "autoroles", "reglement", "panneaux", "niveaux", "multiplicateurs", "recompenses", "annonces")
-KEY = re.compile(r"^(?:actions|automod|autoroles|ban|captcha|cases|clearwarns|commands|config|diagnostic|dm|errors|hierarchy|language|levels|lock|massrole|menus|moderation|note|nuke|options|permissions|raid|rolepanels|rules|security|slowmode|tempban|thresholds|timeout|translation|unban|unlock|untimeout|unwarn|welcome)\.[a-z_.\-]+$")
+SECTIONS = ("logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees", "automod", "antiraid", "antinuke", "captcha", "arrivee", "depart", "autoroles", "reglement", "panneaux", "niveaux", "multiplicateurs", "recompenses", "annonces", "economie")
+KEY = re.compile(r"^(?:actions|automod|autoroles|ban|captcha|cases|casino|clearwarns|commands|config|diagnostic|dm|economy|errors|hierarchy|language|levels|lock|market|massrole|menus|moderation|note|nuke|options|permissions|raid|rolepanels|rules|security|shop|slowmode|tempban|thresholds|timeout|translation|unban|unlock|untimeout|unwarn|welcome)\.[a-z_.\-]+$")
 
 
 def literal_keys() -> set[str]:
@@ -66,12 +71,30 @@ class CatalogParity(unittest.TestCase):
             "actions.": ("warn", "unwarn", "clearwarns", "timeout", "untimeout", "kick", "ban", "unban", "softban", "note"),
             "syntax.": ("boolean", "channel", "duration", "integer", "member", "members", "role", "text", "word"),
             "help.examples.": ("boolean", "channel", "duration", "member", "members", "role", "text", "word"),
-            "help.categories.": ("general", "moderation", "security", "welcome", "levels", "config", "menus"),
-            "help.blurb.": ("general", "moderation", "security", "welcome", "levels", "config", "menus"),
+            "help.categories.": ("general", "moderation", "security", "welcome", "levels", "economy", "casino", "config", "menus"),
+            "help.blurb.": ("general", "moderation", "security", "welcome", "levels", "economy", "casino", "config", "menus"),
             "help.menu.": ("infos-membre", "casier", "warn-rapide", "signaler-au-staff", "infos-traduire-message", "fond-de-carte-xp"),
             "config.sections.": SECTIONS,
             "config.blurb.": SECTIONS,
-            "config.groups.": ("security", "welcome", "levels"),
+            "config.groups.": ("security", "welcome", "levels", "economy"),
+            "economy.jobs.": ECONOMY_JOBS,
+            "economy.job_blurb.": ECONOMY_JOBS,
+            "economy.events.": tuple(event for event, _ in WORK_EVENTS if event != "normal"),
+            "economy.kinds.": TRANSACTION_KINDS,
+            "economy.fields.": tuple({column for columns in FORMS.values() for column in columns} | set(TOGGLES)),
+            "economy.forms.": tuple(FORMS),
+            "economy.pages.": ADMIN_PAGES,
+            "economy.toggled.": tuple(f"{column}_{state}" for column in TOGGLES for state in ("on", "off")),
+            "shop.kinds.": SHOP_KINDS,
+            "market.events.": EVENTS,
+            "market.event_lines.": EVENTS,
+            "casino.games.": GAMES,
+            "casino.rules.": GAMES,
+            "casino.bets.": tuple(ROULETTE_BETS),
+            "casino.colors.": ("rouge", "noir", "vert"),
+            "casino.sides.": COIN_SIDES,
+            "casino.bj_outcomes.": ("blackjack", "win", "push", "lose", "bust"),
+            "casino.duel_": ("refused", "cancelled", "expired"),
             "levels.kinds.": BOARD_KINDS,
             "levels.periods.": BOARD_PERIODS,
             "levels.reward_modes.": REWARD_MODES,

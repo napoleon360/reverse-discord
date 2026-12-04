@@ -13,6 +13,7 @@ from .events import EventHub
 from .pipeline import MessagePipeline
 from .safe_fetch import DEFAULT_IMAGE_HOSTS, Resolver, fetch_image, fetch_public, system_resolver
 from .xp_service import LevelsService
+from .bank import Bank
 from .sections import ConfigSections
 
 
@@ -32,3 +33,9 @@ class Host:
     resolver: Resolver = system_resolver
     image_hosts: tuple[str, ...] = DEFAULT_IMAGE_HOSTS
     levels: LevelsService | None = None
+    bank: Bank | None = None
+
+    def economy(self) -> Bank:
+        if self.bank is None:
+            self.bank = Bank.open(self.services.store)
+        return self.bank

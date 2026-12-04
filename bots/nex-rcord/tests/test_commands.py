@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import unittest
 from typing import Any, cast
@@ -42,7 +43,8 @@ class Specs(unittest.TestCase):
     def test_every_command_is_a_slash_command(self) -> None:
         specs = cast("list[dict[str, Any]]", self.panels.registry.specs())
         slash = {spec["name"]: spec for spec in specs if spec.get("type", 1) == 1}
-        self.assertEqual(set(slash), {"langue", "config", "mod", "help", "xp"})
+        self.assertEqual(set(slash), {"langue", "config", "mod", "help", "xp", "eco", "boutique", "bourse", "casino"})
+        self.assertIsNone(slash["eco"].get("default_member_permissions"))
         self.assertIsNone(slash["xp"].get("default_member_permissions"))
         self.assertEqual({option["name"] for option in slash["mod"].get("options", [])}, MOD_COMMANDS)
         self.assertEqual(int(slash["config"].get("default_member_permissions") or 0), Permissions.MANAGE_GUILD)
@@ -51,6 +53,28 @@ class Specs(unittest.TestCase):
         self.assertEqual(menus, MENUS)
         for command in self.panels.registry.commands:
             self.assertTrue(COOLDOWN_MIN <= command.cooldown <= COOLDOWN_MAX)
+
+    def test_specs_fit_the_limits_of_rcord(self) -> None:
+        specs = cast("list[dict[str, Any]]", self.panels.registry.specs())
+        self.assertLessEqual(len(specs), 50)
+
+        def check(node: dict[str, Any], depth: int) -> None:
+            options: list[dict[str, Any]] = node.get("options", [])
+            nested = [option for option in options if option.get("type") in ("subcommand", "subcommand_group")]
+            if nested:
+                self.assertLessEqual(len(nested), 25, node.get("name"))
+                for option in nested:
+                    check(option, depth + 1)
+            else:
+                self.assertLessEqual(len(options), 10, node.get("name"))
+                for option in options:
+                    self.assertLessEqual(len(option.get("choices") or []), 25, option.get("name"))
+
+        for spec in specs:
+            if spec.get("type", 1) != 1:
+                continue
+            check(spec, 0)
+            self.assertLessEqual(len(json.dumps(spec.get("options", []), ensure_ascii=False).encode("utf-8")), 16_384, spec["name"])
 
     def test_warn_offers_five_member_slots(self) -> None:
         specs = cast("list[dict[str, Any]]", self.panels.registry.specs())

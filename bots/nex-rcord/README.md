@@ -205,6 +205,55 @@ Repères :
 - **Fond de carte** : une adresse doit être en `https://`, sur le port 443, sur un domaine de `NEX_XP_IMAGE_HOSTS`, et pointer vers une adresse publique. Les redirections sont refusées et l’image fait 5 Mo au plus. Pour utiliser une image envoyée sur rcord, faites un clic droit sur **votre** message qui la contient, puis **Applications › Fond de carte XP**. Les aperçus sont publiés dans le salon, car rcord refuse un fichier dans une réponse éphémère (`40111`), et s’effacent au bout de 10 min.
 - **Classement automatique** : il est publié dans le salon choisi, puis modifié au plus toutes les 5 minutes, et seulement s’il a changé.
 
+## Économie, boutique, bourse et casino (`/eco`, `/boutique`, `/bourse`, `/casino`)
+
+L’économie est désactivée par défaut : `/eco admin`, ou la rubrique **Économie** de `/config voir`, l’active. Chaque serveur a ses comptes, sa boutique, ses cours et ses statistiques de jeu. La monnaie est virtuelle : elle ne s’achète pas et ne se revend pas.
+
+| Commande | Permission | Effet |
+|---|---|---|
+| `/eco profil [membre]` | tous | portefeuille, banque, patrimoine, métier, place au classement, prison ; boutons de dépôt et de retrait |
+| `/eco daily` | tous | récompense quotidienne, 250 par défaut, avec un bonus de série |
+| `/eco work` | tous | salaire du métier, une fois par heure par défaut |
+| `/eco metier` | tous | choix du métier, avec un aperçu du salaire |
+| `/eco crime` | tous | gain de 300 à 900, ou amende et prison |
+| `/eco rob <membre>` | tous | vole une part du portefeuille d’un membre, ou amende et prison |
+| `/eco pay <membre> <montant>` | tous | virement du portefeuille vers un membre |
+| `/eco deposer [montant]` / `/eco retirer [montant]` | tous | montant, `2k`, `moitié` ou `tout` (par défaut) |
+| `/eco historique [page]` | tous | vos mouvements, gardés 90 jours |
+| `/eco classement [page]` | tous | patrimoine : portefeuille, banque et valeur des placements |
+| `/eco admin` | Gérer le serveur | panneau en sept pages : résumé, général, revenus, virements, casino, boutique, bourse |
+| `/boutique voir [categorie] [page]` | tous | articles par catégorie, achat par le menu |
+| `/boutique acheter <article>` | tous | nom ou `#numéro`, avec autocomplétion |
+| `/boutique ajouter-article <nom> <prix> [type] [categorie] [description] [stock] [role] [duree] [valeur]` | Gérer le serveur | types `objet`, `role`, `role-temporaire`, `conso-xp`, `conso-argent` et `conso-prison` |
+| `/boutique inventaire` | tous | vos objets et vos rôles temporaires, avec leur échéance |
+| `/boutique utiliser <article>` | tous | consomme un objet |
+| `/bourse marche` | tous | cours des 9 actifs et dernier événement |
+| `/bourse acheter <actif> [quantite] [montant]` | tous | une quantité (6 décimales au plus) ou un montant à investir |
+| `/bourse vendre <actif> [quantite]` | tous | `tout` par défaut |
+| `/bourse portefeuille` | tous | placements, valeur et résultat |
+| `/bourse graphique <actif>` | tous | graphique PNG publié dans le salon, avec **Fermer** |
+| `/casino menu` | tous | règles, table des gains et un bouton par jeu |
+| `/casino blackjack <mise>` | tous | tirer, rester, doubler |
+| `/casino roulette <mise> [pari]` | tous | `rouge`, `noir`, `pair`, `impair`, `manque`, `passe` ou un numéro de 0 à 36 |
+| `/casino machine <mise>` | tous | trois rouleaux |
+| `/casino pile-ou-face <mise> [cote] [adversaire]` | tous | seul, ou en duel tout ou rien contre un membre |
+| `/casino course <mise> <cheval>` | tous | course de 6 chevaux, gain ×5 |
+| `/casino stats [membre]` | tous | parties, victoires, total misé, gains nets, plus gros gain |
+
+Repères :
+
+- **Soldes** : jamais négatifs, plafonnés à 1 000 milliards dans le portefeuille comme dans la banque. Chaque mouvement est inscrit au journal.
+- **Quotidien** : un bonus de 10 % par jour consécutif, jusqu’à +70 %, réglable (0 le désactive). La série se perd après 48 h sans récompense.
+- **Métiers** : huit métiers, un niveau tous les 10 travaux jusqu’au niveau 10, +5 % de salaire par niveau. Changer de métier remet la progression à zéro. Environ un travail sur trois apporte un événement : pourboire, prime, salaire doublé, mauvaise journée ou amende.
+- **Crime et vol** : par défaut, le crime échoue une fois sur deux, et le vol réussit 4 fois sur 10 et prend jusqu’à 30 % du portefeuille. Un échec coûte 15 % du portefeuille et 10 min de prison. En prison, plus de travail, de crime ni de vol ; un article `conso-prison` de la boutique libère tout de suite. La banque est à l’abri des vols.
+- **Délais** : de 30 s à 7 jours, réglés à la page **Revenus** de `/eco admin`.
+- **Virements** : la page **Virements** règle une taxe en %, détruite, un plafond glissant sur 24 h et un âge minimal du compte rcord de l’expéditeur. Les administrateurs sont exemptés de l’âge minimal. Aucun virement vers soi-même ni vers un robot.
+- **Rôles vendus** : un rôle doit être placé sous celui de Nex et ne porter aucune permission sensible ni aucune permission que Nex n’a pas ; Nex doit avoir « Gérer le serveur ». Nex le vérifie à la création de l’article, puis à chaque achat. Si le rôle ne peut pas être donné, l’achat est remboursé et le stock rétabli.
+- **Rôles temporaires** : un nouvel achat prolonge l’échéance. Le retrait survit à un redémarrage de Nex ; en cas d’erreur, Nex réessaie avec un délai croissant, puis abandonne après 24 tentatives.
+- **Consommables** : `conso-xp` donne de l’XP par le système de niveaux, qui doit être actif ; `conso-argent` donne un montant tiré entre les deux bornes de `valeur` (`100-500`) ; `conso-prison` libère de prison.
+- **Bourse** : les cours sont propres au serveur, avec un nouveau point toutes les 30 min, et 48 points gardés. Un événement (krach, envolée, stabilisation) survient environ une fois sur huit. L’achat arrondit au-dessus et la vente au-dessous : un aller-retour ne crée jamais d’argent.
+- **Casino** : mises de 10 à 100 000 par défaut, réglables à la page **Casino**. La mise est prélevée avant la partie, et un double clic n’a pas d’effet. Une partie de blackjack sans coup pendant 5 min est conclue (Nex reste à votre place). Une roulette sans pari et un duel sans réponse sont remboursés au bout de 2 min. Une seule course à la fois par salon. Chaque fiche porte le rappel « Jeu responsable ».
+
 ## Modération
 
 | Commande | Permission |
@@ -290,4 +339,4 @@ PYTHONPATH=../../sdk/python python -m unittest discover -s tests -t .
 npx --yes pyright@1.1.408
 ```
 
-Les tests en conditions réelles lancent un vrai `rcord-server` éphémère : `tests/test_live.py` (modération, Nex comme processus séparé) et `tests/test_live_security.py` (AutoMod, captcha image et défi sans image, carte de bienvenue, règlement, panneau de rôles, anti-raid déclenché puis levé, bannissement avec purge, Nex dans le même processus). Il ne s’exécute que si `target/debug/rcord-server` existe (`cargo build -p rcord-server`) ou si `RCORD_SERVER_BIN` désigne un binaire.
+Les tests en conditions réelles lancent un vrai `rcord-server` éphémère : `tests/test_live.py` (modération, Nex comme processus séparé), `tests/test_live_security.py` (AutoMod, captcha image et défi sans image, carte de bienvenue, règlement, panneau de rôles, anti-raid déclenché puis levé, bannissement avec purge, Nex dans le même processus), `tests/test_live_levels.py` (niveaux, carte de rang, fonds, classements) et `tests/test_live_economy.py` (quotidien, travail, boutique et rôle temporaire, achat en bourse et graphique PNG, blackjack, duel de pile ou face). Ils ne s’exécutent que si `target/debug/rcord-server` existe (`cargo build -p rcord-server`) ou si `RCORD_SERVER_BIN` désigne un binaire.

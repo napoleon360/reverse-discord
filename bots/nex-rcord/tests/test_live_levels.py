@@ -104,7 +104,7 @@ class LevelsAgainstRealServer(unittest.IsolatedAsyncioTestCase):
             for message in reversed(account.watcher.matching("MESSAGE_CREATE", check) + account.watcher.matching("MESSAGE_UPDATE", check)):
                 status, stored = await asyncio.to_thread(self.server.call, "GET", f"/channels/{channel}/messages/{message['id']}", account.auth)
                 if status == 200 and isinstance(stored, dict) and cast("Json", stored).get("attachments"):
-                    return {**message, "attachments": cast("Json", stored)["attachments"]}
+                    return {**message, **cast("Json", stored)}
             return None
 
         return cast("Json", await until("a public card", found, 45.0))

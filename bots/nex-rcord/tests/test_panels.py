@@ -31,7 +31,7 @@ class HelpCenter(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(counts["Accueil et rôles"], f"{sum(1 for command in commands if category_of(command) == 'welcome')} commande(s)")
         self.assertEqual(counts["Niveaux"], f"{sum(1 for command in commands if category_of(command) == 'levels')} commande(s)")
         self.assertEqual(counts["Menus contextuels"], f"{len(self.panels.registry.menus)} commande(s)")
-        self.assertEqual(reply.option_values("help:cat"), ["general", "moderation", "security", "welcome", "levels", "config", "menus"])
+        self.assertEqual(reply.option_values("help:cat"), ["general", "moderation", "security", "welcome", "levels", "economy", "casino", "config", "menus"])
         self.assertEqual(reply.labels, ["Rechercher"])
 
     async def test_every_registered_command_is_listed_once(self) -> None:
@@ -138,12 +138,14 @@ class ConfigPanel(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fields["Langue"], "français")
         self.assertEqual(
             home.option_values("cfg:open"),
-            ["logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees", "automod", "antiraid", "antinuke", "captcha", "arrivee", "depart", "autoroles", "reglement", "panneaux", "niveaux", "multiplicateurs", "recompenses", "annonces"],
+            ["logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees", "automod", "antiraid", "antinuke", "captcha", "arrivee", "depart", "autoroles", "reglement", "panneaux", "niveaux", "multiplicateurs", "recompenses", "annonces", "economie"],
         )
         self.assertIn("Niveaux : désactivé", fields["Niveaux"])
         self.assertIn("AutoMod : 0 règles actives sur 9", fields["Sécurité"])
         self.assertIn("Captcha : aucun salon de vérification", fields["Sécurité"])
         self.assertIn("Arrivées : désactivé", fields["Accueil et rôles"])
+        self.assertIn("Économie : désactivé", fields["Économie"])
+        self.assertLessEqual(len(home.option_values("cfg:open")), 25)
 
     async def test_the_logs_section_offers_a_text_channel_picker_with_the_current_one(self) -> None:
         self.world.store.update_settings(GUILD, log_channel_id=LOGS)

@@ -187,6 +187,15 @@ class Panels:
             nested = [{"name": name, "type": kind, "options": nested}]
         return await self._run(author, {"type": "command", "name": names[0], "options": nested})
 
+    async def autocomplete(self, author: str, path: str, focused: str, typed: str) -> list[dict[str, Any]]:
+        names = path.split(" ")
+        nested: list[dict[str, Any]] = [{"name": focused, "type": "string", "value": typed, "focused": True}]
+        for depth, name in reversed(list(enumerate(names[1:], start=1))):
+            kind = "subcommand" if depth == len(names) - 1 else "subcommand_group"
+            nested = [{"name": name, "type": kind, "options": nested}]
+        reply = await self._run(author, {"type": "autocomplete", "name": names[0], "options": nested})
+        return cast("list[dict[str, Any]]", reply.body.get("choices", []))
+
     async def message_menu(self, author: str, name: str, message: dict[str, Any]) -> Reply:
         target = str(message["id"])
         data: dict[str, Any] = {"type": "message_command", "name": name, "command_id": "77", "target_id": target, "resolved": {"messages": {target: message}}}
