@@ -108,6 +108,7 @@ Le protocole, le serveur Rust et les SDK n’ont pas changé.
 
   Durée : 14,5 s.
 - Suite complète sous Python 3.11 sans Pillow, comme la CI, tests réels compris : 405 tests, 2 sautés, un échec (`card_for`, ci-dessus). Après la correction, `tests/test_live_levels.py` et `tests/test_live_economy.py` repassent (48,6 s). Avec Pillow 12.0.0 : `test_png` et `test_market`, 26 sur 26. Pyright strict : 0 erreur, en Linux et sous Windows.
+- CI du commit du jalon `b08d627` : run `47415580359` **verte** : `rust` 1 164 tests passés, 1 ignoré, 36G libres en fin de job ; `sdk` : Nex 405 tests sous Linux, 5 sautés, `test_png` 14 avec Pillow, Pyright 0 erreur ; `deny` ×2. Les quatre tests réels n’y tournent pas (pas de binaire du serveur dans le job `sdk`), et le job ne lance avec Pillow que `test_png` : le graphique de la bourse rendu par Pillow n’est vérifié qu’en local (`test_market`).
 
 ## Initiatives
 
