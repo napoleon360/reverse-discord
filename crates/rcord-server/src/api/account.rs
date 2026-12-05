@@ -154,8 +154,6 @@ pub async fn delete_account(
         AccountDeletion::Unknown => return Err(AppError::NotFound),
     };
     voice_state::leave(&state, user.id);
-    state.afk.remove(user.id);
-    state.stats.forget(user.id);
     state.interactions.forget_user(user.id);
     activity_log::forget_user(user.id);
     announce_revocation(&state, user.id);

@@ -116,7 +116,6 @@ export function formatBytes(size: number): string {
 }
 
 export const OFFICIAL_AVATAR = "/brand/rcord-official.svg";
-export const ECHO_AVATAR = "/brand/echo.svg";
 
 export function avatarSource(url: string | null | undefined): string | null {
   return safeHttpUrl(absoluteUrl(url));

@@ -1026,7 +1026,7 @@ Migration `0027_j28_notes_spoilers_event_reminders.sql` : colonne `spoiler` (0 o
 - `POST /interactions` `{ type: "command", channel_id, command_id: <règle> }` : exécution immédiate (aucune option acceptée), réponse 202 `{ id, application_id, deadline_ms: 0, automation_id, completed: true }` ; la réponse éphémère (`MESSAGE_CREATE`, `app.ephemeral: true`) part vers le seul déclencheur avant la réponse HTTP. Une règle désactivée ou supprimée répond 404.
 - `send_welcome_dm` ouvre (ou retrouve) la conversation privée entre le compte des automatisations et le membre, si ses réglages admettent les messages des membres du serveur et qu'aucun blocage ne s'y oppose ; `DM_MESSAGE_CREATE` aux deux. Répondre dans une conversation 1 à 1 avec un robot répond 400 `40048`.
 
-## Compte système officiel `rcord`, annonces et compagnon Echo (J33)
+## Compte système officiel `rcord`, annonces et IA locale de l’instance (J33)
 
 ### Compte système
 
@@ -1035,7 +1035,7 @@ Migration `0027_j28_notes_spoilers_event_reminders.sql` : colonne `spoiler` (0 o
 - `User.system: true` (omis sinon) sur les profils, les membres, les destinataires de messages privés et les mentions ; `DmChannel.is_system_dm: true` pour le fil 1 à 1 entre `rcord` et un utilisateur ; `DmMessage.system_notice_kind` sur chaque message de ce fil.
 - Refus explicites, 403 `40054` (« the official rcord account cannot sign in, be contacted or be changed ») : `POST /auth/login` (avant tout calcul Argon2, sans compteur d’échecs), demande d’ami (par nom ou par identifiant), `PUT /friends/{id}/block`, `POST /dms` (direct, groupe, conversation secrète), `PUT /dms/{id}/recipients/{id}`, `POST /admin/users/{id}/password`, `PATCH /admin/users/{id}`, `POST /admin/users/{id}/revoke-sessions`, `POST /admin/users/{id}/warnings`. `rcord-cli admin promote rcord --yes` ne trouve aucun compte ; la suppression du compte système est impossible, et le compte n’apparaît ni dans `GET /admin/users` ni dans le compte des utilisateurs de `GET /admin/overview`.
 - Fil officiel en lecture seule, 403 `40055` : `POST`, `PATCH`, `DELETE` d’un message, réactions, épinglage, frappe, vote, envoi de fichier, renommage, départ (`DELETE /dms/{id}/recipients/@me`), appel, tableau blanc. Lecture, recherche, signets, rappels et `POST /dms/{id}/ack` restent permis. Le fil d’un compte supprimé est effacé avec lui.
-- Noms réservés, 400 `40056` : `rcord`, `echo`, `system`, `système`, `officiel`, `official`, `admin`, `moderator`, `clyde`, et `rcord` accolé à `team`, `staff`, `support`, `bot`, `security`, etc. Comparaison exacte après pliage : minuscules, accents retirés, pleine chasse ramenée à l’ASCII, quelques homoglyphes cyrilliques et grecs, `0 1 3 4 5 7 @ $ !` lus comme des lettres, et tout caractère non alphanumérique retiré (espaces, séparateurs, caractères invisibles et de largeur nulle, diacritiques combinants). Contrôlés : inscription, `display_name`, pseudo de serveur, nom d’application, nom de webhook et nom d’auteur d’un webhook.
+- Noms réservés, 400 `40056` : `rcord`, `system`, `système`, `officiel`, `official`, `admin`, `moderator`, `clyde`, et `rcord` accolé à `team`, `staff`, `support`, `bot`, `security`, etc. Comparaison exacte après pliage : minuscules, accents retirés, pleine chasse ramenée à l’ASCII, quelques homoglyphes cyrilliques et grecs, `0 1 3 4 5 7 @ $ !` lus comme des lettres, et tout caractère non alphanumérique retiré (espaces, séparateurs, caractères invisibles et de largeur nulle, diacritiques combinants). Contrôlés : inscription, `display_name`, pseudo de serveur, nom d’application, nom de webhook et nom d’auteur d’un webhook.
 
 ### Alertes automatiques
 
@@ -1052,13 +1052,11 @@ Migration `0027_j28_notes_spoilers_event_reminders.sql` : colonne `spoiler` (0 o
 - `GET /admin/system-announcements` : les 50 dernières annonces. Chaque publication est journalisée (`tracing` : administrateur, sévérité, cible, destinataires).
 - `rcord-cli admin announce --title … --body … [--severity info|maintenance|security] [--user <id>]` écrit directement dans la base de `DATABASE_URL` avec la même validation et la même limite d’une annonce générale par minute ; sans gateway, les messages apparaissent au prochain chargement des clients.
 
-### Compagnon Echo
+### IA locale de l’instance et date d’arrivée
 
-- Echo vit entièrement dans le client : ses messages ne sont jamais envoyés au serveur ni écrits en base. Seules trois routes le servent.
-- `GET /companion/status` → `{ version, uptime_secs, ask_enabled }` (`ask_enabled` vrai seulement si l’IA locale est activée avec une adresse et un modèle ; l’adresse n’est jamais renvoyée à un membre).
-- `GET /guilds/{id}/members/{user_id}/joined` → `{ joined_at }` (secondes Unix) : réservé aux membres du serveur, 404 sinon (`/userinfo`). Depuis J51c-2, ouverte aussi à un robot membre du serveur (`Authorization: Bot`, mêmes contrôles), pour les conditions d’ancienneté des concours de Nex.
-- IA locale facultative, désactivée par défaut : `GET` et `PATCH /admin/companion-ai` `{ enabled?, endpoint?, model? }` (administrateur ; `rcord-cli admin companion-ai --enabled … --endpoint … --model …`). Adresse `http://` ou `https://` sans identifiants, requête ni fragment, 300 caractères au plus, hôte sur le réseau privé (boucle locale, RFC 1918, lien local, `100.64/10`, `fc00::/7`, `fe80::/10`, `localhost`, nom sans point, `.local`, `.lan`, `.home.arpa`, `.internal`, `.localdomain`, `.intranet`) ; modèle de 1 à 64 caractères `A-Za-z0-9._-:/` ; activer exige les deux.
-- `POST /companion/ask` `{ question }` : 404 tant que l’IA est désactivée ; question de 1 à 1 000 caractères ; 5 questions par minute et par membre (429) ; appel `POST <adresse>/v1/chat/completions` (ou le chemin donné) au format OpenAI, sans redirection ni mandataire, nom d’hôte résolu puis épinglé s’il ne pointe que vers des adresses privées, délai total de 15 s, réponse lue par morceaux jusqu’à 64 Kio (sinon 503) ; seuls une consigne fixe et la question partent, aucun message d’aucun salon. Réponse `{ answer, model, truncated, local: true }`, `answer` limité à 2 000 caractères ; moteur injoignable ou trop lent : 503.
+- `GET /instance/status` → `{ version, uptime_secs, ask_enabled }` (`ask_enabled` vrai seulement si l’IA locale est activée avec une adresse et un modèle ; l’adresse n’est jamais renvoyée à un membre). Nommée `GET /companion/status` jusqu’à J51d-2 ; l’ancien chemin répond 404. Le client s’en sert pour `/diagnostics`.
+- `GET /guilds/{id}/members/{user_id}/joined` → `{ joined_at }` (secondes Unix) : réservé aux membres du serveur, 404 sinon. Depuis J51c-2, ouverte aussi à un robot membre du serveur (`Authorization: Bot`, mêmes contrôles), pour les conditions d’ancienneté des concours de Nex.
+- IA locale facultative, désactivée par défaut : `GET` et `PATCH /admin/instance-ai` `{ enabled?, endpoint?, model? }` (administrateur, fenêtre sudo pour `PATCH` ; `rcord-cli admin instance-ai --enabled … --endpoint … --model …`). Nommées `/admin/companion-ai` et `admin companion-ai` jusqu’à J51d-2 (anciens chemins : 404 ; clés `instance_settings` renommées par la migration `0050`, valeurs gardées). Adresse `http://` ou `https://` sans identifiants, requête ni fragment, 300 caractères au plus, hôte sur le réseau privé (boucle locale, RFC 1918, lien local, `100.64/10`, `fc00::/7`, `fe80::/10`, `localhost`, nom sans point, `.local`, `.lan`, `.home.arpa`, `.internal`, `.localdomain`, `.intranet`) ; modèle de 1 à 64 caractères `A-Za-z0-9._-:/` ; activer exige les deux. Le seul lecteur de ce réglage est le bot officiel (`GET /official-bot/ai`), pour `/ask` et `/recap ia` de Nex.
 
 ## Salons Conférence, modèles JSON, flux GitHub/RSS et Web Push (J35)
 
@@ -1220,7 +1218,7 @@ Nouveaux codes : 40083 aperçu publié sans partage d’écran dans un salon voc
 
 - `GET /users/{id}` (et `/users/{id}/profile`) accepte `?guild_id=` et ajoute, pour un profil visible en entier (soi, ami, membre d’un serveur commun, compte système), `details` : `{ pronouns, theme: { primary, accent } | null, avatar_decoration, showcase_games, connections, badges, created_at, guild_joined_at?, recent_activities, friend_nickname? }`. `details` manque dans une carte d’auteur réduite.
 - `created_at` : inscription du compte (secondes Unix) ; `guild_joined_at` : arrivée de la cible sur `guild_id`, donnée seulement si l’appelant et la cible en sont membres.
-- `badges` : `system` (compte officiel), `bot`, `active_developer` (au moins une application créée au Portail Développeur), `long_time_member` (compte de plus de 365 jours, ni robot ni compte système). Le badge « Compagnon » appartient à l’interface : Echo n’a pas de compte côté serveur et son pseudo-profil est local.
+- `badges` : `system` (compte officiel), `bot`, `active_developer` (au moins une application créée au Portail Développeur), `long_time_member` (compte de plus de 365 jours, ni robot ni compte système). L’interface ajoute le badge « Bot officiel de l’instance » quand `User.official` est vrai (J51d-1) ; ce n’est pas une valeur de `badges`.
 - `connections` : depuis J46b, `[PublicConnection]` (`{ id, provider, name, profile_url, verified: true, metadata? }`), seulement celles dont `show_on_profile` est vrai, même pour soi ; `metadata` n’apparaît que si `show_metadata` est vrai et qu’il y a quelque chose à montrer ; `recent_activities` : les 10 dernières activités terminées `{ kind: "playing" | "listening" | "watching" | "streaming", name, details?, started_at, ended_at }` (secondes), les plus récentes d’abord ; un ami et soi les voient toutes, un membre d’un serveur commun seulement celles partagées dans les serveurs (`activities_in_guilds`) ; `friend_nickname` : surnom donné par l’appelant, jamais celui d’un autre.
 - `GET /users/@me/profile` → `ProfileDetails` de l’appelant (comptes masqués compris) ; `PATCH /users/@me/profile` `{ pronouns?, theme?, avatar_decoration?, showcase_games? }` (`null` efface) → `ProfileDetails`. 400 sans aucun champ, pour des pronoms de plus de 40 caractères ou avec un caractère de contrôle, une couleur au-delà de `0xFFFFFF`, une décoration hors `aurora`, `ember`, `frost`, `neon`, `sakura`, `gold`, plus de 5 jeux (après retrait des vides et des doublons sans tenir compte de la casse) ou un jeu de plus de 64 caractères ; 20 changements par minute.
 - Notes privées : route inchangée (`PUT /users/{id}/note`, 256 caractères, une note par paire propriétaire et cible, jamais montrée à la cible ni à un tiers) ; l’interface l’enregistre seule 800 ms après la dernière frappe et à la sortie du champ.
@@ -1248,32 +1246,17 @@ Nouveaux codes : 40083 aperçu publié sans partage d’écran dans un salon voc
 - Connexion, inscription et rafraîchissement posent deux cookies HttpOnly, SameSite=Strict, de chemin `/api/v1/auth` : `rcord_refresh` (compte courant) et `rcord_refresh_<user_id>` ; la déconnexion efface les deux. L’interface envoie toujours `user_id` du compte actif.
 - L’interface mémorise jusqu’à 5 comptes par serveur (`rcord.accounts` dans `localStorage`, sans jeton de rafraîchissement quand elle est servie par le serveur, avec dans l’application de bureau). Basculer rafraîchit d’abord le compte choisi (échec : on reste sur le compte actif), puis ferme la connexion gateway de l’ancien compte sans révoquer sa session et ouvre celle du nouveau ; les autres onglets se rechargent sur le compte choisi. Retirer un compte ferme sa session sur l’appareil.
 
-## Echo v2, compte officiel v2 et horodatages dynamiques (J34 Echo v2)
+## Compte officiel v2 et horodatages dynamiques (J34)
 
-Deuxième jalon numéroté J34 par sa consigne (après le durcissement de la sécurité ci-dessous). Nouveau code : 40069 résumé refusé dans une conversation chiffrée de bout en bout.
+Deuxième jalon numéroté J34 par sa consigne (après le durcissement de la sécurité ci-dessous). Il ajoutait aussi des routes d’absence, de statistiques et de résumé, retirées en J51d-2 (voir la fin de cette section) ; leur code `40069` est retiré avec eux.
 
 ### Horodatages dynamiques
 
 - Un message peut contenir `<t:SECONDES>` ou `<t:SECONDES:STYLE>` (secondes Unix entières, ±8,64 × 10¹² au plus) avec `STYLE` parmi `t`, `T`, `d`, `D`, `f` (défaut), `F`, `R`. Le serveur le stocke et le diffuse tel quel ; seul le client le rend, dans la langue et le fuseau du lecteur (`R` : relatif rafraîchi chaque minute). Un jeton hors bornes ou d’un style inconnu reste du texte.
 
-### Absence (`/afk`)
+### Absence, statistiques et résumé (retirés en J51d-2)
 
-- `PUT /users/@me/afk` `{ reason?, duration_secs? }` → `{ reason, since, until? }` : raison aplatie (contrôles et blancs répétés réduits), 120 caractères au plus (400 au-delà) ; `duration_secs` (60 à 604 800, 400 sinon) donne un retour estimé `until` = `since` + durée, purement indicatif (l’absence ne s’arrête pas seule). Depuis J44, seule une présence `online` passe à `idle` (`PRESENCE_UPDATE`) : `dnd` et Invisible (`offline`) restent tels quels, l’absence ne révèle jamais un compte invisible ; la présence d’avant est gardée. Un second appel change la raison et `until` sans changer `since` ni la présence d’avant. 10 appels par minute.
-- `GET /users/@me/afk` → `{ reason, since, until? }` ou `null` (lu dans le registre en mémoire, après toute transition en cours) ; `DELETE /users/@me/afk` → 204, avec `AFK_RETURN` vers les sessions du compte s’il était absent (son `mentions` compte ce que `GET /users/@me/afk/mentions` rendra, après le filtre d’accès).
-- Tout message humain envoyé dans un salon, un fil ou un message privé (même chiffré) efface l’absence et rétablit la présence d’avant si elle est encore `idle` ; depuis J44 c’est fait avant la réponse à l’envoi (un `GET /users/@me/afk` qui suit renvoie `null`), et les transitions d’absence d’un serveur sont prises une à une, si bien qu’un `PUT` et un message concurrents laissent toujours le registre et la base d’accord. Une note écrite dans « Messages enregistrés » ne met pas fin à l’absence.
-- Un message qui mentionne un membre absent (mention directe résolue par le serveur, ou tout message d’une conversation privée à deux) envoie `AFK_NOTICE` à son seul auteur, une fois par minute et par paire (voir `gateway.md`), et note la mention pour le récapitulatif du retour (identifiants seulement, 50 par absence, les suivantes comptées dans `missed`).
-- `GET /users/@me/afk/mentions` → `{ absence?, mentions: [{ message_id, guild_id?, channel_id?, dm_id?, author_id, created_at, excerpt }] }` : mentions gardées de l’absence en cours et des absences closes, relues à la demande contre l’accès actuel (salon encore visible, conversation encore partagée, message non supprimé, hors fil) ; `excerpt` aplati à 140 caractères, « Message chiffré de bout en bout » pour une conversation secrète. `DELETE /users/@me/afk/mentions` → 204 oublie les mentions des absences closes (celles de l’absence en cours restent). 30 appels par minute. Les mentions d’une absence close sont effacées un jour après le retour (colonne `closed_at`, quelle que soit la durée de l’absence), toutes au bout de 30 jours (balayage chaque minute et au démarrage), et à la suppression du compte ; l’export de données liste celles que le récapitulatif montrerait (même filtre d’accès), avec l’absence et le temps vocal par jour (`echo`).
-
-### Statistiques (`/stats`)
-
-- `GET /users/@me/stats` → `{ window_days: 7, messages_sent, voice_secs, top_channels: [{ channel_id, guild_id, channel_name, guild_name, messages }], generated_at }` : messages des salons et privés des 7 derniers jours (par plancher d’identifiant), temps vocal des 7 derniers jours UTC (échantillonné chaque minute), trois salons au plus parmi ceux que l’utilisateur voit encore. Réponse gardée 60 s par compte ; 20 appels par minute.
-- `GET /channels/{channel_id}/echo-stats` (J44) → `{ channel_id, guild_id, window_days: 30, messages, messages_week, authors, mine, pinned, first_message_at?, top_authors: [{ user_id, name, messages }], hours_utc: [24 entiers], generated_at }` : messages non supprimés hors fils des 30 derniers jours (`messages_week` : 7 jours), cinq auteurs au plus, répartition par heure UTC. Exige `VIEW_CHANNEL` (403, 404 hors membre) et un salon qui porte des messages (texte, forum, vocal, conférence ; 400 sinon). Aucun cache.
-- `GET /guilds/{guild_id}/echo-stats` (J44) → `{ guild_id, window_days: 30, members, new_members_week, joined_at?, visible_channels, messages, messages_week, authors, mine, top_channels: [{ channel_id, guild_id, channel_name, guild_name, messages }], top_authors, hours_utc, generated_at }` : mêmes comptes, sur les seuls salons à messages que l’appelant voit (`VIEW_CHANNEL`, catégorie comprise) ; un salon caché n’entre dans aucun chiffre. 404 hors membre. Les deux routes partagent un seau de 10 appels par minute.
-
-### Résumé (`/recap`)
-
-- Depuis J44, `/recap` d’Echo est local : l’interface lit l’historique par les routes ordinaires (`GET /channels/{id}/messages`, `GET /dms/{id}/messages`, avec `after` pour les non-lus) et calcule participants, liens, questions, épinglés et réactions sur l’appareil ; rien ne part vers l’IA. La route qui suit ne sert plus qu’au bouton « Résumé par l’IA locale » et à `/recap ia`.
-- `POST /companion/recap` `{ channel_id | dm_id, count? }` (`count` : 20 par défaut, ou 50) : 404 tant que l’IA locale est désactivée (avant toute autre vérification) ; 400 pour un autre `count` ou si les deux cibles (ou aucune) sont données ; 404 sans accès au salon (`VIEW_CHANNEL`) ou hors destinataires ; 403 `code` 40069 dans une conversation chiffrée, avant tout appel au moteur. Même seau que `/ask` (5 par minute) et même délai (15 s). Transcription « auteur : texte » des derniers messages, 400 caractères par ligne et 12 000 au total, envoyée avec une consigne fixe qui la traite comme des données. Réponse `{ summary, model, truncated, message_count, local: true }` ; aucun message lisible : réponse immédiate sans moteur.
+- `GET`, `PUT` et `DELETE /users/@me/afk`, `GET` et `DELETE /users/@me/afk/mentions`, `GET /users/@me/stats`, `GET /channels/{channel_id}/echo-stats`, `GET /guilds/{guild_id}/echo-stats`, `POST /companion/ask` et `POST /companion/recap` répondent 404 depuis J51d-2. Ces fonctions sont celles de Nex, le bot officiel : `/afk`, `/stats`, `/recap`, `/ask` (voir `bots/nex-rcord/README.md`). Les événements `AFK_NOTICE` et `AFK_RETURN` sont retirés du gateway.
 
 ### Cartes du fil officiel
 
@@ -1310,7 +1293,7 @@ Le modèle complet et le déploiement durci sont décrits dans `SECURITY.md` à 
 ### Mode sudo
 
 - `POST /auth/sudo` avec `{ "password": "…" }` ou `{ "totp_code": "123456" }` (code TOTP ou de secours) : 200 `{ "sudo_until": <unix> }`, valable 600 s sur la session courante ; 403 `code` 40061 pour une preuve fausse (jamais 401, pour ne pas fermer la session côté client), 429 `40064` après 5 échecs. `GET /auth/sudo` : `{ "sudo_until": <unix> | null }`.
-- Exigent une fenêtre sudo (sinon 403 `40058`) : `PATCH /admin/settings`, `PUT /admin/privacy`, `PATCH /admin/users/{id}`, `POST /admin/users/{id}/password`, `POST /admin/users/{id}/revoke-sessions`, `DELETE /admin/guilds/{id}`, `POST /admin/purge`, `PATCH /admin/companion-ai`, `POST /admin/system-announcements` sans `target_user_id`.
+- Exigent une fenêtre sudo (sinon 403 `40058`) : `PATCH /admin/settings`, `PUT /admin/privacy`, `PATCH /admin/users/{id}`, `POST /admin/users/{id}/password`, `POST /admin/users/{id}/revoke-sessions`, `DELETE /admin/guilds/{id}`, `POST /admin/purge`, `PATCH /admin/instance-ai`, `POST /admin/system-announcements` sans `target_user_id`.
 - Acceptent la fenêtre sudo à la place du mot de passe dans le corps (champ vide ou absent) : `POST /auth/password` (`current_password`), `DELETE /users/@me` (`password`), `POST /auth/totp/disable` et `POST /auth/totp/backup-codes` (`password`, le code TOTP restant obligatoire).
 
 ### Administration
@@ -1633,7 +1616,7 @@ Aucune route nouvelle. Correction d’une règle J50a : les bits d’une surchar
 
 ## Bot officiel de l’instance : Nex (J51d-1)
 
-Nex devient le bot officiel de l’instance, provisionné et lancé par `rcord-server`. Echo reste en place jusqu’à J51d-2. Fiche de parité : `docs/parite/echo-vers-nex.md`.
+Nex devient le bot officiel de l’instance, provisionné et lancé par `rcord-server`. Fiche de parité : `docs/parite/echo-vers-nex.md`.
 
 ### Désignation et provisionnement
 
@@ -1664,6 +1647,17 @@ Exception réservée au bot désigné ; tout autre robot garde les règles de J5
 - `POST /interactions` `{ type, channel_id: <id du MP>, … }` : commandes, composants (sur un message de Nex dans ce MP) et fenêtres. `default_member_permissions` ignoré dans un MP. Refus : 404 commande sans `bot_dm`, `40107` si la personne et Nex se bloquent (dans un sens ou l’autre), robot hors ligne comme dans un serveur.
 - Réponses : publique (message du MP, rechargée par `GET /dms/{id}/messages`), éphémère (`DM_MESSAGE_CREATE` vers la seule personne, `app.ephemeral: true`, jamais stockée), différée puis `PATCH …/messages/@original`, mise à jour sur place (`update_message`), suivis, fenêtre (`modal`), fichiers. Les éphémères se mettent à jour sur place comme dans un serveur.
 
-### IA du compagnon
+### IA locale de l’instance
 
-- `GET /official-bot/ai` (bot officiel seulement, 403 sinon) → `{ enabled, endpoint?, model? }` : le réglage d’IA de l’instance (Panneau Admin) que `/ask` de Nex utilise. Jamais de clé dans la réponse ; Nex appelle le service avec la bibliothèque standard et la même règle que `POST /companion/ask` : seule une adresse locale ou privée est acceptée (nom résolu puis épinglé, aucune redirection ni mandataire), 15 s au plus, réponse lue jusqu’à 64 Kio ; il explique l’absence d’IA quand `enabled` vaut `false`.
+- `GET /official-bot/ai` (bot officiel seulement, 403 sinon) → `{ enabled, endpoint?, model? }` : le réglage d’IA de l’instance (Panneau Admin) que `/ask` de Nex utilise. Jamais de clé dans la réponse ; Nex appelle le service avec la bibliothèque standard et la règle d’adresse de `/admin/instance-ai` : seule une adresse locale ou privée est acceptée (nom résolu puis épinglé, aucune redirection ni mandataire), 15 s au plus, réponse lue jusqu’à 64 Kio ; il explique l’absence d’IA quand `enabled` vaut `false`.
+
+## Fonctions déplacées vers Nex et bot officiel dans l’interface (J51d-2)
+
+Les fonctions d’absence, de statistiques, de résumé et d’IA passent à Nex ; les commandes que seul le client peut rendre deviennent des commandes intégrées (`docs/parite/commandes-natives.md`, `docs/parite/echo-vers-nex.md`, section 8).
+
+- Routes retirées (404) : `/users/@me/afk`, `/users/@me/afk/mentions`, `/users/@me/stats`, `/channels/{id}/echo-stats`, `/guilds/{id}/echo-stats`, `/companion/ask`, `/companion/recap`, `/companion/status`, `/admin/companion-ai`. Code `40069` retiré.
+- Routes renommées : `GET /instance/status` (même réponse) et `GET`/`PATCH /admin/instance-ai` (même corps, même fenêtre sudo) ; `rcord-cli admin instance-ai`.
+- `GET /official-bot` (tout compte connecté) → `{ user, online }` : `user` est le compte robot désigné (`official: true`), `null` si l’instance n’en a pas ; `online` vrai si le robot a une connexion gateway ouverte, sans exiger de serveur commun. Aucune autre donnée de l’application. Le client s’en sert pour l’entrée épinglée « Nex » des messages privés, la visite d’accueil et l’état « injoignable » de la conversation.
+- `GET /users/@me/export` : la section `echo` disparaît ; le reste de l’export est inchangé.
+- Le nom `echo` n’est plus réservé (`40056`).
+- Migration `0050` : un compte encore en absence retrouve sa présence d’avant, les tables `user_afk_mentions`, `user_afk` et `user_voice_stats` sont supprimées, les clés `companion_ai_*` de `instance_settings` deviennent `instance_ai_*`. `rcord-server` copie la base dans `backups/pre-migration-0049-to-0050-<horodatage>.db` avant de l’appliquer ; `python -m nex_rcord migrate-echo --source <copie>` lit cette copie.

@@ -2,11 +2,11 @@
   import { onMount, tick, untrack } from "svelte";
   import type { DmChannel, DmMessage, Id, PollDraft, SendOptions, UploadTarget } from "../lib/api";
   import { openContextMenu, uiIntent } from "../lib/contextMenu";
-  import { echoFeed } from "../lib/echoFeed";
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, compareIds, displayName } from "../lib/format";
   import { dmScope } from "../lib/interactionTrace";
   import { windowIsActive } from "../lib/notify";
+  import { followOfficialBot, officialBot as officialStatus, officialOnline } from "../lib/officialBot";
   import { groupModal, reminderModal, whiteboardPanel } from "../lib/panels";
   import { openFullProfile } from "../lib/profileModal";
   import { LOCKED_MESSAGE, UNENCRYPTED_BADGE, lockedOut, secretSendBlock, unencryptedInSecret } from "../lib/secretGate";
@@ -55,6 +55,7 @@
     toggleDmReaction,
   } from "../lib/store";
   import type { CallEndReason } from "../lib/store";
+  import { pushToast } from "../lib/toasts";
   import { joinCall, voiceJoining } from "../lib/voiceDock";
   import CallBanner from "./CallBanner.svelte";
   import Composer from "./Composer.svelte";
@@ -93,6 +94,42 @@
       : (channel.recipients.find((user) => user.id !== $app.user?.id && user.bot === true) ?? null),
   );
   const officialBot = $derived(botPeer?.official === true);
+  const officialDown = $derived(
+    officialBot &&
+      botPeer !== null &&
+      $officialStatus.loaded &&
+      !$officialStatus.failed &&
+      !officialOnline($officialStatus, $app.presences[botPeer.id]),
+  );
+  let asking = $state<string | null>(null);
+
+  $effect(() => {
+    const me = $app.user?.id ?? null;
+    if (!officialBot || me === null) {
+      return;
+    }
+    untrack(() => followOfficialBot(me));
+  });
+
+  async function askOfficial(command: string): Promise<void> {
+    if (asking !== null) {
+      return;
+    }
+    asking = command;
+    try {
+      const kit = await import("../lib/slashCommands");
+      const outcome = await kit.runSlash(dmScope(channel.id), channel.id, command);
+      if (outcome.kind === "error" || outcome.kind === "unloaded") {
+        pushToast({ title: `${title} n'a pas pu répondre`, body: outcome.message, tone: "info", action: null });
+      } else if (outcome.kind === "none") {
+        pushToast({ title: "Commande introuvable", body: `${title} ne propose pas ${command} pour le moment.`, tone: "info", action: null });
+      }
+    } catch {
+      pushToast({ title: "Commandes indisponibles hors ligne", body: "Reconnectez-vous puis réessayez.", tone: "info", action: null });
+    } finally {
+      asking = null;
+    }
+  }
   const botBlocked = $derived(
     botPeer !== null &&
       $app.relationships.some((entry) => entry.user.id === botPeer.id && entry.kind === "blocked"),
@@ -222,6 +259,7 @@
   let loadingOlder = $state(false);
   let loadingNewer = $state(false);
   let atBottom = $state(false);
+  let bottomTop: number | null = null;
   let positioned = $state(false);
   let windowActive = $state(windowIsActive());
   let lastChannelId: string | null = null;
@@ -305,6 +343,11 @@
     const remaining = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
     atBottom = remaining < BOTTOM_SLACK;
     away = remaining > viewport.clientHeight;
+    if (atBottom) {
+      bottomTop = viewport.scrollTop;
+    } else if (bottomTop !== null && Math.abs(viewport.scrollTop - bottomTop) > 1) {
+      bottomTop = null;
+    }
   }
 
   async function backToPresent(): Promise<void> {
@@ -322,15 +365,32 @@
     measure();
   }
 
-  const echoCount = $derived(($echoFeed[`dm:${channel.id}`] ?? []).length);
-  let echoSeen = 0;
-
   $effect(() => {
-    const count = echoCount;
-    if (count > echoSeen) {
-      void tick().then(() => setTimeout(scrollToBottom, 0));
+    const element = viewport;
+    if (element === undefined) {
+      return;
     }
-    echoSeen = count;
+    const growth = new ResizeObserver(() => {
+      const held = bottomTop !== null && Math.abs(element.scrollTop - bottomTop) <= 1;
+      if (held && positioned && !loadingOlder && !$app.dmNewerAvailable) {
+        element.scrollTop = element.scrollHeight;
+        measure();
+      }
+    });
+    const observeChildren = (): void => {
+      growth.disconnect();
+      growth.observe(element);
+      for (const child of element.children) {
+        growth.observe(child);
+      }
+    };
+    const changes = new MutationObserver(observeChildren);
+    observeChildren();
+    changes.observe(element, { childList: true });
+    return () => {
+      changes.disconnect();
+      growth.disconnect();
+    };
   });
 
   async function loadOlder(): Promise<void> {
@@ -417,6 +477,7 @@
       lastHighlight = null;
       positioned = false;
       atBottom = false;
+      bottomTop = null;
     }
     if (highlight !== null && highlight !== lastHighlight) {
       lastHighlight = highlight;
@@ -599,7 +660,7 @@
   />
 {/snippet}
 
-<header class="conversation-header ui-glass">
+<header class="conversation-header ui-glass" class:fixed-name={official || officialBot}>
   <span class="sigil" class:secret aria-hidden="true"><Icon name={secret ? "lock" : channel.saved_notes ? "notebook" : channel.is_group ? "users" : "at"} size={20} /></span>
   {#if directPeer !== null && !official}
     {@const peer = directPeer}
@@ -618,7 +679,9 @@
     <h2>{title}</h2>
   {/if}
   {#if official}
-    <OfficialBadge />
+    <OfficialBadge tight />
+  {:else if officialBot}
+    <OfficialBadge kind="bot" tight />
   {/if}
   {#if secret}
     <span class="secret-tag" data-testid="dm-secret-tag"><Icon name="lock" size={12} />Secrète</span>
@@ -653,7 +716,7 @@
       <Icon name="settings" size={18} />
     </button>
   {/if}
-  {#if directPeer !== null && !secret && !official}
+  {#if directPeer !== null && !secret && !official && botPeer === null}
     <button
       type="button"
       class="icon-button header-button"
@@ -667,7 +730,7 @@
       <Icon name="lock" size={18} />
     </button>
   {/if}
-  {#if !secret && !official}
+  {#if !secret && !official && botPeer === null}
     <button
       type="button"
       class="icon-button header-button"
@@ -685,6 +748,20 @@
     <span class="notes-hint" data-testid="system-dm-hint">Fil officiel de l'instance, en lecture seule</span>
   {:else if secret}
     <span class="notes-hint">Sans appel : textes et fichiers chiffrés sur votre appareil</span>
+  {:else if botPeer !== null}
+    {#if officialBot}
+      <button
+        type="button"
+        class="header-button text-button"
+        title={`Toutes les commandes de ${title} (/help)`}
+        aria-label={`Aide de ${title}`}
+        data-testid="official-help"
+        disabled={asking !== null}
+        onclick={() => void askOfficial("/help")}
+      >
+        <Icon name="help" size={16} /><span class="text-label">Aide</span>
+      </button>
+    {/if}
   {:else if inCall}
     <button
       type="button"
@@ -710,7 +787,7 @@
       <Icon name="phone" size={18} />
     </button>
   {/if}
-  {#if !channel.saved_notes && !secret && !official}
+  {#if !channel.saved_notes && !secret && !official && botPeer === null}
   <button
     type="button"
     class="icon-button header-button"
@@ -836,13 +913,6 @@
         </div>
       {/if}
       <PendingMessages kind="dm" conversationId={channel.id} />
-      {#if echoCount > 0}
-        {#await import("./EchoFeed.svelte") then loaded}
-          <loaded.default conversationKey={`dm:${channel.id}`} />
-        {:catch}
-          <span class="sr-only">Module indisponible hors ligne.</span>
-        {/await}
-      {/if}
     </div>
     {#if away || $app.dmNewerAvailable}
       <button type="button" class="present" data-testid="jump-present" onclick={() => void backToPresent()}>
@@ -892,7 +962,16 @@
         {secretLock}
       </p>
     {/if}
-    {#if botPeer !== null}
+    {#if officialDown}
+      <p class="official-readonly official-down" role="status" data-testid="official-bot-offline">
+        <Icon name="hourglass" size={16} />
+        <span class="bot-opened-text">
+          {title} n'est pas joignable pour le moment : ses commandes et ses réponses reprendront dès son retour, sans
+          recharger la page.
+        </span>
+      </p>
+    {/if}
+    {#if botPeer !== null && !officialBot}
       <div class="official-readonly bot-opened" role="note" data-testid="bot-dm-notice">
         <Icon name="bot" size={16} />
         <span class="bot-opened-text">
@@ -927,7 +1006,7 @@
       placeholder={official
         ? "Fil officiel en lecture seule"
         : officialBot
-          ? `Écrire à ${title} ou taper « / » pour ses commandes`
+          ? `Écrire à ${title} ou taper « / »`
         : botPeer !== null
           ? "Réponse impossible à une application"
           : secretLock !== null
@@ -1067,6 +1146,39 @@
   }
   .header-button.pending {
     color: var(--text-accent);
+  }
+  .text-button {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--rcord-border-muted);
+    border-radius: 4px;
+    background-color: transparent;
+    color: var(--rcord-text-normal);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1);
+  }
+  .text-button:hover:not(:disabled) {
+    background-color: var(--rcord-bg-modifier-hover, var(--bg-selected));
+  }
+  .text-button:focus-visible {
+    outline: 2px solid var(--rcord-focus-ring, var(--rcord-accent));
+    outline-offset: 2px;
+  }
+  .text-button:disabled {
+    cursor: progress;
+    opacity: 0.6;
+  }
+  .official-down {
+    border-color: var(--rcord-border-muted);
+    color: var(--rcord-text-normal);
   }
   .official-readonly {
     display: flex;
@@ -1490,11 +1602,28 @@
       width: 44px;
       height: 44px;
     }
+    .text-button {
+      width: 44px;
+      padding: 0;
+      justify-content: center;
+    }
+    .text-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
     .muted {
       display: none;
     }
     .conversation-header h2 {
       flex: 0 1 auto;
+    }
+    .conversation-header.fixed-name h2 {
+      flex: 0 0 auto;
+      max-width: 40%;
     }
     .conversation-header .search-box {
       flex: 1 1 120px;

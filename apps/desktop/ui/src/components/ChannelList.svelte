@@ -11,6 +11,8 @@
   import { avatarPicture, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
   import { eventCounts, eventsModal, onboardingPanel } from "../lib/panels";
+  import { officialBot } from "../lib/officialBot";
+  import { pushToast } from "../lib/toasts";
   import { MANAGE_CHANNELS, MANAGE_GUILD, grants } from "../lib/permissions";
   import {
     app,
@@ -104,6 +106,30 @@
   });
   const canManage = $derived(grants(guildPermissions($app), MANAGE_CHANNELS));
   const canEvents = $derived(grants(guildPermissions($app), MANAGE_GUILD));
+  const officialName = $derived(
+    $officialBot.user === null ? null : ($officialBot.user.display_name ?? $officialBot.user.username),
+  );
+
+  async function configureOfficial(): Promise<void> {
+    const name = officialName ?? "le bot officiel";
+    const channelId = $app.activeChannelId;
+    const textChannel = $app.channels.some((entry) => entry.id === channelId && entry.kind === "text");
+    if (guild === null || channelId === null || !textChannel) {
+      pushToast({ title: `Configurer ${name}`, body: `Ouvrez d'abord un salon textuel : ${name} y affichera ses réglages, visibles par vous seul.`, tone: "info", action: null });
+      return;
+    }
+    try {
+      const kit = await import("../lib/slashCommands");
+      const outcome = await kit.runSlash(guild.id, channelId, "/config voir");
+      if (outcome.kind === "none") {
+        pushToast({ title: `${name} n'est pas encore prêt ici`, body: `${name} ne propose pas encore ses commandes sur ce serveur : réessayez dans un instant.`, tone: "info", action: null });
+      } else if (outcome.kind === "error" || outcome.kind === "unloaded") {
+        pushToast({ title: `${name} n'a pas pu répondre`, body: outcome.message, tone: "info", action: null });
+      }
+    } catch {
+      pushToast({ title: "Commandes indisponibles hors ligne", body: "Reconnectez-vous puis réessayez.", tone: "info", action: null });
+    }
+  }
 
   $effect(() => {
     if (!canManage || drag !== null) {
@@ -227,6 +253,8 @@
       }
     } else if (action === "profile") {
       onsettings?.("profile");
+    } else if (action === "official-config") {
+      void configureOfficial();
     } else {
       void leaveGuild();
     }
@@ -462,6 +490,7 @@
             <GuildMenu
               {canManage}
               {canEvents}
+              {officialName}
               owner={isGuildOwner($app)}
               {hideMuted}
               copied={idCopied}

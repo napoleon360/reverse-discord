@@ -403,7 +403,7 @@ async fn identify(
     });
     let (ready, guild_ids) = ready_event(state, user, &session_id, snapshot, application).await;
     if bot.is_none() {
-        crate::echo::spawn_changelog_check(state, user_id);
+        crate::changelog::spawn_changelog_check(state, user_id);
     }
     resume::record(
         &session_id,

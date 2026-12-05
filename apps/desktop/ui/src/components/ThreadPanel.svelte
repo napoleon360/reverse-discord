@@ -338,7 +338,6 @@
             canAttach={canAttach}
             draftKey={`thread:${thread.id}`}
             ephemeral={false}
-            companion={false}
             onsend={(content, attachmentIds, options) =>
               sendThreadMessage(thread.id, content, attachmentIds, options)}
           />

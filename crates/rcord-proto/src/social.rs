@@ -1,9 +1,9 @@
 use crate::e2ee::EncryptedPayload;
-use crate::echo::SystemCard;
 use crate::embed::{edited_by_default, is_false, Embed};
 use crate::full_profile::ProfileDetails;
 use crate::gateway::PresenceStatus;
 use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
+use crate::notices::SystemCard;
 use crate::patch::nullable;
 use crate::permissions::Permissions;
 use crate::poll::{CreatePollRequest, Poll};

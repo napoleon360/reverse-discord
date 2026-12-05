@@ -1,6 +1,5 @@
 import { get, writable } from "svelte/store";
 import { NO_RICH, readRich } from "./richPresence";
-import { clearAllEcho, echoTimers, storedTimersFor } from "./echoFeed";
 import { lastEditable } from "./editable";
 import type { CustomStatus, RichPresence, UserActivity } from "./richPresence";
 import * as api from "./api";
@@ -3532,10 +3531,6 @@ function applyReady(payload: Record<string, unknown>): void {
     pendingPresence = null;
   }
   void import("./channelLive").then((live) => live.attachChannelLive());
-  const timerOwner = get(app).user?.id;
-  if (timerOwner !== undefined && get(echoTimers).length === 0 && storedTimersFor(timerOwner)) {
-    void import("./echoRun").then((kit) => kit.restoreTimers());
-  }
   resendActivities();
   const settings = readSettings(payload.settings);
   if (settings === null) {
@@ -3964,7 +3959,7 @@ export async function joinDmCall(dmId: Id, video: boolean): Promise<boolean> {
     } catch (failure) {
       const direct = get(app).dms.find((entry) => entry.id === dmId)?.is_group === false;
       if (direct && failure instanceof api.ApiError && failure.status === 403) {
-        explainWithEcho("call", dmId, failure);
+        explainWithNotice("call", dmId, failure);
       } else if (!sessionExpired(failure)) {
         app.update((state) => ({ ...state, error: describe(failure) }));
       }
@@ -4272,19 +4267,18 @@ export function gatewayLatency(): Promise<number | null> {
 }
 
 export function explainSlowmodeHold(channelId: Id, seconds: number): void {
-  explainWithEcho("channel", channelId, new api.ApiError(429, 40031, "slowmode is active in this channel", seconds));
+  explainWithNotice("channel", channelId, new api.ApiError(429, 40031, "slowmode is active in this channel", seconds));
 }
 
-function explainWithEcho(kind: "channel" | "dm" | "call", id: Id, failure: unknown): void {
-  void import("./echoRun")
-    .then((echo) => echo.explainFailure(kind, id, failure))
+function explainWithNotice(kind: "channel" | "dm" | "call", id: Id, failure: unknown): void {
+  void import("./failureExplain")
+    .then((kit) => kit.explainFailure(kind, id, failure))
     .catch(() => app.update((current) => ({ ...current, error: describe(failure) })));
 }
 
 function dropSession(error: string | null): void {
   gateway?.close();
   gateway = null;
-  clearAllEcho();
   stopTimers();
   resetVoice();
   removePushToTalk();
@@ -5582,10 +5576,6 @@ function applyDispatch(event: string, data: unknown): void {
     applyBookmark(payload, event === "BOOKMARK_CREATE");
   } else if (event === "SYSTEM_CARD_UPDATE") {
     applySystemCard(payload);
-  } else if (event === "AFK_NOTICE") {
-    void import("./echoRun").then((kit) => kit.showAfkNotice(payload as unknown as import("./echoRun").AfkNotice));
-  } else if (event === "AFK_RETURN") {
-    void import("./echoRun").then((kit) => kit.showAfkReturn(payload as unknown as import("./echoRun").AfkReturn));
   } else if (event === "DM_REACTION_ADD") {
     applyDmReaction(payload, true);
   } else if (event === "DM_REACTION_REMOVE") {
@@ -6939,7 +6929,7 @@ export function notifyTyping(): void {
   }
 }
 
-function uploadLimit(): number {
+export function uploadLimit(): number {
   const { account, instance } = get(app);
   return account?.max_file_bytes ?? instance?.max_file_bytes ?? api.UPLOAD_MAX_BYTES;
 }
@@ -6981,7 +6971,7 @@ export function startUpload(
     return refused("Fichier vide");
   }
   if (file.size > uploadLimit()) {
-    explainWithEcho(
+    explainWithNotice(
       "channelId" in target ? "channel" : "dm",
       "channelId" in target ? target.channelId : target.dmId,
       new api.ApiError(413, null, "payload too large"),
@@ -7006,7 +6996,7 @@ export function startUpload(
         dropSession("Session expirée, reconnectez-vous");
       }
       if (failure instanceof api.ApiError && failure.status === 413) {
-        explainWithEcho(
+        explainWithNotice(
           "channelId" in target ? "channel" : "dm",
           "channelId" in target ? target.channelId : target.dmId,
           failure,
@@ -7378,9 +7368,9 @@ export async function postMessage(
     }
     if (failure instanceof api.ApiError && failure.retryAfter !== null) {
       holdSlowmode(channelId, failure.retryAfter);
-      explainWithEcho("channel", channelId, failure);
+      explainWithNotice("channel", channelId, failure);
     } else if (failure instanceof api.ApiError && failure.status !== 401) {
-      explainWithEcho("channel", channelId, failure);
+      explainWithNotice("channel", channelId, failure);
     } else if (!sessionExpired(failure)) {
       app.update((current) => ({ ...current, error: describe(failure) }));
     }
@@ -7723,18 +7713,9 @@ export async function openDirectMessage(userId: Id): Promise<boolean> {
     if (sessionExpired(failure)) {
       return false;
     }
-    const state = get(app);
-    const place =
-      state.mode === "guild"
-        ? state.activeChannelId === null
-          ? null
-          : { kind: "channel" as const, id: state.activeChannelId }
-        : state.activeDmId === null
-          ? null
-          : { kind: "dm" as const, id: state.activeDmId };
-    if (place !== null && failure instanceof api.ApiError && failure.status === 403) {
-      void import("./echoRun")
-        .then((echo) => echo.explainDmRefusal(place.kind, place.id, userId, failure))
+    if (failure instanceof api.ApiError && failure.status === 403) {
+      void import("./failureExplain")
+        .then((kit) => kit.explainDmRefusal(userId, failure))
         .catch(() => app.update((current) => ({ ...current, error: describe(failure) })));
     } else {
       app.update((current) => ({ ...current, error: describe(failure) }));
@@ -7867,7 +7848,7 @@ export async function postDirectMessage(
       return queued;
     }
     if (failure instanceof api.ApiError && failure.status !== 401) {
-      explainWithEcho("dm", dmId, failure);
+      explainWithNotice("dm", dmId, failure);
     } else if (!sessionExpired(failure)) {
       app.update((current) => ({ ...current, error: describe(failure) }));
     }

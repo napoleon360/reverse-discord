@@ -347,7 +347,7 @@ Les vulnérabilités sont classées de la plus grave à la moins grave. Les chem
 - **Localisation** :
   - `crates/rcord-server/src/gateway/connection.rs:889-892` : à la fermeture du gateway, la voix n'est quittée que si l'utilisateur n'a **plus aucune** connexion (`!presence::is_connected`) ;
   - `crates/rcord-server/src/gateway/relay.rs:619-621` : le relais authentifie la session une seule fois au `hello` ; sa boucle (`crates/rcord-server/src/gateway/relay.rs:766-774`) ne vérifie ensuite que l'état vocal de l'utilisateur ;
-  - routes de révocation qui n'appellent pas `voice_state::leave` : `crates/rcord-server/src/api/security.rs:200-237`, `:287-290`, `:320-324`, `crates/rcord-server/src/api/account.rs:112-113`, `crates/rcord-server/src/api/echo.rs:294-312` (« Ce n'était pas moi ») ;
+  - routes de révocation qui n'appellent pas `voice_state::leave` : `crates/rcord-server/src/api/security.rs:200-237`, `:287-290`, `:320-324`, `crates/rcord-server/src/api/account.rs:112-113`, `crates/rcord-server/src/api/notices.rs`, `revoke_notice_session` (« Ce n'était pas moi », déplacé d’`api/echo.rs` en J51d-2) ;
   - `crates/rcord-server/src/api/auth.rs:337-347` (`logout`) : pas d'annonce de révocation au gateway.
 - **Description technique** : `VoiceState` n'est pas lié à la session qui l'a ouvert. Quand la victime révoque la session suspecte depuis une autre session encore connectée, l'état vocal survit et le relais (comme la session SFU) continue.
 - **Scénario d'exploitation** :
@@ -986,12 +986,12 @@ Contrôles examinés dans le code sans faille exploitable trouvée (référence 
 - Flux RSS : DOCTYPE avec entités refusé, 20 000 nœuds, profondeur 48, aucune entité externe ; Web Push revalidé à chaque envoi ; relais GIPHY limité à `*.giphy.com` (pas un proxy ouvert) ; miniatures et médias d'application protégés par HMAC.
 - Restauration ustar sans lien symbolique ni traversée (`crates/rcord-server/src/maintenance.rs:235-277`) ; archive HTML d'export échappée avec CSP `default-src 'none'`.
 
-**Robots, interactions, automatisations, Echo, SQL**
+**Robots, interactions, automatisations, bot officiel, SQL**
 - Jeton de robot de 256 bits stocké en empreinte, régénération qui coupe sessions et voix ; installation soumise à `MANAGE_GUILD` avec rôle borné ; un robot n'accède ni aux MP, ni au compte, ni à l'E2EE.
 - Jeton d'interaction comparé en temps constant, durée de vie de 900 s ; composants limités aux `custom_id` du message et au destinataire d'un éphémère ; modales à prise unique ; réponses publiques soumises à `MENTION_EVERYONE` et à AutoMod.
 - Webhooks : jeton comparé en temps constant, jamais renvoyé dans les listes ni journalisé, noms réservés refusés.
 - Automatisations sans boucle (messages de robots et de webhooks ignorés), rôles revérifiés à l'exécution ; aucune dépendance `regex`/`fancy-regex`, donc pas de ReDoS.
-- Echo : `/recap` revérifie l'accès et refuse les conversations chiffrées (`40069`) ; `/ask` n'envoie aucune donnée de conversation, URL de l'IA réglée par un administrateur sous sudo ; calculatrice côté client bornée.
+- Bot officiel (J51d-2) : `/recap` et `/ask` sont des commandes de Nex, qui n'entre dans aucune conversation chiffrée ; l'IA locale n'est lue que par le bot officiel (`GET /official-bot/ai`, 403 pour tout autre compte), adresse privée seulement, réglée par un administrateur sous sudo (`PATCH /admin/instance-ai`). Les commandes intégrées du client ne passent pas par le serveur d'interactions ; `/note` est refusé dans une conversation secrète, `/password` tire son secret de `crypto.getRandomValues` sans l'envoyer.
 - SQL : aucune requête construite avec une donnée d'utilisateur (`format!` limités à des constantes et des énumérations), `LIKE` échappés, limites et décalages bornés.
 
 **Interface, CSS, E2EE**

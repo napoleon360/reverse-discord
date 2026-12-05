@@ -95,10 +95,6 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
             None
         }
     };
-    let away = crate::echo::load_afk(&state).await?;
-    if away > 0 {
-        info!(away, "afk statuses restored");
-    }
     tokio::spawn(gateway::voice_state::sweep_orphans(state.clone()));
     tokio::spawn(maintenance::run_periodic(state.clone()));
     tokio::spawn(crate::timers::run(state.clone()));
@@ -312,10 +308,10 @@ fn api_routes() -> Router<AppState> {
         .merge(crate::official_bot::routes())
         .merge(api::interactions::routes())
         .merge(api::webhooks::routes())
-        .merge(api::companion::routes())
+        .merge(api::instance_ai::routes())
         .merge(api::discovery::routes())
         .merge(api::system_announcements::routes())
-        .merge(api::echo::routes())
+        .merge(api::notices::routes())
         .merge(api::stickers::routes())
         .merge(api::forwards::routes())
         .merge(api::gifs::routes())

@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { ApiError } from "../../lib/api";
-  import { companionAiSettings, updateCompanionAi } from "../../lib/systemApi";
-  import type { CompanionAiSettings } from "../../lib/systemApi";
+  import { instanceAiSettings, updateInstanceAi } from "../../lib/systemApi";
+  import type { InstanceAiSettings } from "../../lib/systemApi";
   import RcordSwitch from "../RcordSwitch.svelte";
 
-  let settings = $state<CompanionAiSettings | null>(null);
+  let settings = $state<InstanceAiSettings | null>(null);
   let enabled = $state(false);
   let endpoint = $state("");
   let model = $state("");
@@ -13,7 +13,7 @@
   let saved = $state<string | null>(null);
   let failure = $state<string | null>(null);
 
-  function adopt(next: CompanionAiSettings): void {
+  function adopt(next: InstanceAiSettings): void {
     settings = next;
     enabled = next.enabled;
     endpoint = next.endpoint ?? "";
@@ -27,7 +27,7 @@
     failure = null;
     try {
       adopt(
-        await updateCompanionAi({
+        await updateInstanceAi({
           enabled,
           endpoint: endpoint.trim() === "" ? null : endpoint.trim(),
           model: model.trim() === "" ? null : model.trim(),
@@ -42,7 +42,7 @@
   }
 
   onMount(() => {
-    void companionAiSettings()
+    void instanceAiSettings()
       .then(adopt)
       .catch(() => {
         failure = "Réglage de l'IA locale indisponible.";
@@ -50,23 +50,23 @@
   });
 </script>
 
-<form class="companion" onsubmit={save} data-testid="admin-companion-ai">
+<form class="instance-ai" onsubmit={save} data-testid="admin-instance-ai">
   <p class="ui-hint">
     Facultatif et désactivé par défaut. Pointez vers un moteur compatible OpenAI ou Ollama hébergé sur votre réseau privé
-    (boucle locale, 10.x, 172.16-31.x, 192.168.x, .local, .lan). Les questions partent avec un délai de 15 s, 1 000 caractères
-    au plus et 5 questions par minute et par membre ; aucun message des salons n'est transmis.
+    (boucle locale, 10.x, 172.16-31.x, 192.168.x, .local, .lan). Seul le bot officiel Nex s'en sert : /ask transmet la
+    question (1 000 caractères au plus, 15 s d'attente), /recap transmet les derniers messages du salon où un membre le demande.
   </p>
-  <RcordSwitch bind:checked={enabled} label="Activer /ask auprès d'Echo" />
+  <RcordSwitch bind:checked={enabled} label="Activer /ask et /recap de Nex" />
   <label class="ui-form-label">
     Adresse du moteur
-    <input class="ui-field" type="url" bind:value={endpoint} placeholder="http://192.168.1.20:11434" data-testid="companion-endpoint" />
+    <input class="ui-field" type="url" bind:value={endpoint} placeholder="http://192.168.1.20:11434" data-testid="instance-ai-endpoint" />
   </label>
   <label class="ui-form-label">
     Modèle
-    <input class="ui-field" type="text" bind:value={model} placeholder="llama3.2:3b" data-testid="companion-model" />
+    <input class="ui-field" type="text" bind:value={model} placeholder="llama3.2:3b" data-testid="instance-ai-model" />
   </label>
   <div class="ui-actions">
-    <button class="button-primary" type="submit" disabled={busy || settings === null} data-testid="companion-save">
+    <button class="button-primary" type="submit" disabled={busy || settings === null} data-testid="instance-ai-save">
       {busy ? "Enregistrement…" : "Enregistrer"}
     </button>
     {#if saved}
@@ -79,7 +79,7 @@
 </form>
 
 <style>
-  .companion {
+  .instance-ai {
     display: flex;
     flex-direction: column;
     gap: 10px;

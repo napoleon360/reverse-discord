@@ -47,7 +47,8 @@
     showInviteCard,
   } from "./lib/store";
   import { stageFocus, stageOffers, stageView, voiceJoining } from "./lib/voiceDock";
-  import { echoTimers } from "./lib/echoFeed";
+  import { nativeDialog } from "./lib/nativeDialog";
+  import { followOfficialBot, forgetOfficialBot } from "./lib/officialBot";
   import ChannelHeader from "./components/ChannelHeader.svelte";
   import ChannelList from "./components/ChannelList.svelte";
   import ConnectionBanner from "./components/ConnectionBanner.svelte";
@@ -282,6 +283,27 @@
   function openPrivacy(serverUrl: string): void {
     privacy = { serverUrl, returnTab: null };
   }
+
+  const signedInId = $derived($app.user?.id ?? null);
+  const gatewayOnline = $derived($app.gatewayStatus === "online");
+
+  $effect(() => {
+    const userId = signedInId;
+    if (userId === null) {
+      forgetOfficialBot();
+      nativeDialog.set(null);
+      return;
+    }
+    if (gatewayOnline) {
+      followOfficialBot(userId);
+    }
+  });
+
+  $effect(() => {
+    if (signedInId !== null) {
+      void import("./lib/natives").then((kit) => kit.purgeLegacyStorage(localStorage)).catch(() => undefined);
+    }
+  });
 
   function openAccountPrivacy(): void {
     accountOpen = false;
@@ -1092,9 +1114,10 @@
   {/await}
 {/if}
 
-{#if $echoTimers.length > 0}
-  {#await import("./components/EchoTimers.svelte") then timers}
-    <timers.default />
+{#if $nativeDialog !== null}
+  {@const dialog = $nativeDialog}
+  {#await import("./components/NativeDialog.svelte") then loaded}
+    <loaded.default {dialog} onclose={() => nativeDialog.set(null)} />
   {:catch}
     <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}

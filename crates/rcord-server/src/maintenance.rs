@@ -39,7 +39,6 @@ pub const MANIFEST_FILE: &str = "manifest.json";
 pub const UPLOAD_SUFFIX: &str = "_upload";
 pub const STRAY_MIN_AGE: Duration = Duration::from_secs(3_600);
 const PURGE_INTERVAL: Duration = Duration::from_secs(1_800);
-const VOICE_STATS_KEPT_DAYS: i64 = 35;
 pub const EXPIRED_EVENT_MAX_IDS: usize = 500;
 const BLOCK: usize = 512;
 const ATTACHMENT_PREFIX: &str = "attachments/";
@@ -362,9 +361,9 @@ pub async fn restore(config: &Config, source: &Path) -> anyhow::Result<RestoreRe
         tokio::fs::create_dir_all(parent).await?;
     }
     for suffix in ["-wal", "-shm"] {
-        let mut companion = database.as_os_str().to_owned();
-        companion.push(suffix);
-        match tokio::fs::remove_file(PathBuf::from(companion)).await {
+        let mut sidecar = database.as_os_str().to_owned();
+        sidecar.push(suffix);
+        match tokio::fs::remove_file(PathBuf::from(sidecar)).await {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
@@ -577,11 +576,6 @@ pub async fn run_periodic(state: AppState) {
             Ok(Some(sent)) => info!(recipients = sent.recipients, "weekly health report sent"),
             Ok(None) => {}
             Err(error) => warn!(%error, "health report could not be sent"),
-        }
-        let floor =
-            rcord_proto::echo::stats_day(AppState::now_secs() as i64) - VOICE_STATS_KEPT_DAYS;
-        if let Err(error) = rcord_db::repos::echo::purge_voice_stats(&state.db.pool, floor).await {
-            warn!(%error, "old voice statistics could not be purged");
         }
         let outcome = purge_and_announce(&state).await;
         match state.db.shrink_memory().await {

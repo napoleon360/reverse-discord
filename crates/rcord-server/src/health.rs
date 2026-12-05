@@ -3,12 +3,12 @@ use crate::error::AppResult;
 use crate::hardening::SecurityPolicy;
 use crate::state::AppState;
 use crate::system::Delivery;
-use rcord_db::repos::{echo as repo, system as system_repo, users};
+use rcord_db::repos::{notices as repo, system as system_repo, users};
 use rcord_db::Db;
-use rcord_proto::echo::{
+use rcord_proto::ids::SnowflakeGenerator;
+use rcord_proto::notices::{
     health_report_content, HealthReport, HealthReportSent, SystemCard, HEALTH_REPORT_WINDOW_DAYS,
 };
-use rcord_proto::ids::SnowflakeGenerator;
 use rcord_proto::system::SystemNoticeKind;
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};

@@ -626,7 +626,7 @@ async fn sudo_guards_critical_actions_for_ten_minutes_at_most() {
         ),
         (
             Method::PATCH,
-            "/admin/companion-ai".to_string(),
+            "/admin/instance-ai".to_string(),
             json!({ "enabled": false }),
         ),
     ] {
@@ -751,7 +751,7 @@ async fn brute_force_locks_the_account_after_five_failures_and_answers_alike() {
     }
     for name in [
         "Rcord",
-        "\u{212F}cho",
+        "syst\u{212F}m",
         "r c o r d",
         "\u{1D42B}\u{1D41C}\u{1D428}\u{1D42B}\u{1D41D}",
     ] {
@@ -767,7 +767,7 @@ async fn brute_force_locks_the_account_after_five_failures_and_answers_alike() {
         }
     }
     let (status, refused) = server
-        .patch("/users/@me", &carol, json!({ "display_name": "ÉCHO" }))
+        .patch("/users/@me", &carol, json!({ "display_name": "SYSTÈME" }))
         .await;
     assert_eq!(
         (status, code_of(&refused)),

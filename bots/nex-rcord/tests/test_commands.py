@@ -3,7 +3,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import unittest
+from pathlib import Path
 from typing import Any, cast
 
 from rcord_bot import Intents, Interaction, Permissions
@@ -17,6 +19,7 @@ from .slash import CHANNEL, Panels, RecordingRest
 from .support import CHIEF, GUILD, HELPER_ROLE, MEMBER, MODERATOR, OTHER, OWNER
 
 MOD_COMMANDS = {"warn", "unwarn", "clearwarns", "timeout", "untimeout", "kick", "ban", "unban", "softban", "note", "case", "history", "clear", "lock", "unlock", "slowmode"}
+CLIENT_NATIVES = Path(__file__).resolve().parents[3] / "apps" / "desktop" / "ui" / "src" / "lib" / "natives.ts"
 MENUS = {"Infos membre", "Casier", "Warn rapide", "Signaler au staff", "Infos / Traduire message", "Fond de carte XP"}
 
 
@@ -57,6 +60,18 @@ class Specs(unittest.TestCase):
         self.assertEqual(menus, MENUS)
         for command in self.panels.registry.commands:
             self.assertTrue(COOLDOWN_MIN <= command.cooldown <= COOLDOWN_MAX)
+
+    @unittest.skipUnless(CLIENT_NATIVES.is_file(), "the rcord client sources sit next to Nex only in the monorepo")
+    def test_no_root_command_shadows_a_command_built_into_the_rcord_client(self) -> None:
+        source = CLIENT_NATIVES.read_text(encoding="utf-8")
+        block = source[source.index("export const NATIVE_COMMANDS"):source.index("export const NATIVE_NAMES")]
+        natives = set(re.findall(r'\{ name: "([a-z]+)"', block))
+        for aliases in re.findall(r"aliases: \[([^\]]*)\]", block):
+            natives.update(re.findall(r'"([a-z]+)"', aliases))
+        self.assertTrue({"status", "note", "password", "diagnostics", "shrug", "me", "spoiler", "mdp", "statut"} <= natives)
+        specs = cast("list[dict[str, Any]]", self.panels.registry.specs())
+        roots = {spec["name"] for spec in specs if spec.get("type", 1) == 1}
+        self.assertEqual(roots & natives, set())
 
     def test_specs_fit_the_limits_of_rcord(self) -> None:
         specs = cast("list[dict[str, Any]]", self.panels.registry.specs())

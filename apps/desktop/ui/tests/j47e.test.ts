@@ -4,8 +4,8 @@ import test from "node:test";
 import { animatedAvatarUrl, pickPicture } from "../src/lib/avatarPick.ts";
 import { kindLabel, ofArticle } from "../src/lib/channelView.ts";
 import { maskedLinkMismatch } from "../src/lib/chatV2.ts";
-import { echoSegments, failureCard } from "../src/lib/companion.ts";
 import { bindIssue, globalComboAllowed, normalizeCustomKeybinds } from "../src/lib/customKeybinds.ts";
+import { failureNotice } from "../src/lib/failureNotice.ts";
 import { friendRequestFailure } from "../src/lib/friendErrors.ts";
 import { imageRefusal } from "../src/lib/imageRefusal.ts";
 import { plainExcerpt, stripMarkdown } from "../src/lib/markdown.ts";
@@ -28,7 +28,6 @@ import {
   unencryptedInSecret,
 } from "../src/lib/secretGate.ts";
 import { guildGroups } from "../src/lib/settingsTree.ts";
-import { formatTimestamp } from "../src/lib/timestamps.ts";
 
 const source = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -156,17 +155,6 @@ test("a plain message inside a secret conversation is flagged as unencrypted", (
   assert.ok(conversation.includes('data-testid="secret-send-locked"'));
 });
 
-test("Echo cards render timestamp tokens instead of the raw markup", () => {
-  const moment = 1_796_063_401;
-  const stamp = (seconds: number, style: string) =>
-    formatTimestamp(seconds, style as "R", (moment - 300) * 1000, { locale: "fr-FR" });
-  const segments = echoSegments(`Echo vous le rappellera **lundi** (<t:${moment}:R>) : relire`, stamp);
-  assert.deepEqual(segments.map((segment) => segment.kind), ["text", "bold", "text", "stamp", "text"]);
-  assert.equal(segments[3].text, "dans 5 minutes");
-  assert.ok(!segments.some((segment) => segment.text.includes("<t:")));
-  assert.equal(echoSegments(`<t:${moment}:R>`)[0].text, `<t:${moment}:R>`, "without a formatter the token stays readable");
-});
-
 test("inbox and reply excerpts drop Markdown markers but keep identifiers", () => {
   assert.equal(stripMarkdown("**Nouvelle connexion** à votre compte"), "Nouvelle connexion à votre compte");
   assert.equal(stripMarkdown("salut ux_alice et __bob__ ~~vite~~"), "salut ux_alice et bob vite");
@@ -179,12 +167,13 @@ test("friend requests and blocked calls are explained in French", () => {
   assert.equal(friendRequestFailure(400, 40000, "you cannot send a friend request to yourself"), "Vous ne pouvez pas vous ajouter vous-même.");
   assert.match(friendRequestFailure(400, 40000, "unblock this user before sending a friend request"), /débloquez-le/);
   assert.match(friendRequestFailure(403, null, "missing permission"), /n'accepte pas/);
-  const call = failureCard({
+  const call = failureNotice({
     status: 403, code: null, message: "missing permission", retryAfter: null, place: "call",
-    blockedByMe: false, peerName: "Bob", maxFileBytes: null, now: 0,
+    blockedByMe: false, peerName: "Bob", maxFileLabel: null, now: 0,
   });
   assert.equal(call.title, "Appel impossible");
-  assert.ok(call.body.includes("**Bob** n'accepte pas vos appels"));
+  assert.ok(call.body.includes("Bob n'accepte pas vos appels"));
+  assert.equal(call.action, "privacy");
 });
 
 test("labels, hints and member rights read naturally", () => {

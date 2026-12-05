@@ -1,6 +1,6 @@
 export type ProfileTheme = { primary: number; accent: number };
 
-export type ProfileBadge = "system" | "companion" | "bot" | "active_developer" | "long_time_member";
+export type ProfileBadge = "system" | "official" | "bot" | "active_developer" | "long_time_member";
 
 export type RecentKind = "playing" | "listening" | "watching" | "streaming";
 
@@ -48,7 +48,7 @@ export const DECORATIONS: readonly { id: string; label: string }[] = [
 
 export const BADGE_LABELS: Readonly<Record<ProfileBadge, string>> = {
   system: "Système",
-  companion: "Compagnon",
+  official: "Bot officiel de l’instance",
   bot: "Bot",
   active_developer: "Développeur actif",
   long_time_member: "Membre de longue date",

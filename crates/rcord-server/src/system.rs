@@ -2,8 +2,8 @@ use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
 use rcord_db::repos::system::{self as repo, NewAnnouncement, Placed, Slot};
-use rcord_proto::echo::{changelog_content, LoginAlertState, SystemCard};
 use rcord_proto::ids::{SessionId, SnowflakeGenerator, UserId};
+use rcord_proto::notices::{changelog_content, LoginAlertState, SystemCard};
 use rcord_proto::rest::User;
 use rcord_proto::social::{DmChannel, DmMessage, DmMessageCreateEvent, DM_MESSAGE_CREATE};
 use rcord_proto::system::{
@@ -649,7 +649,7 @@ mod tests {
         }
         .content()
         .contains("512 Mio"));
-        assert!(refuse_reserved("Écho").is_err());
+        assert!(refuse_reserved("Système").is_err());
         assert!(refuse_reserved("alice").is_ok());
     }
 }

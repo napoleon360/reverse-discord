@@ -4,7 +4,8 @@
     "date": "2026-11-27",
     "highlights": [
       "Horodatages dynamiques <t:…> convertis dans votre fuseau et votre langue",
-      "Echo v2 : visite guidée, /poll, /timer, /calc, /convert, /afk, /stats et /recap",
+      "Nex, le bot officiel de l’instance : /help, /config, /timer, /calc, /convert, /afk, /stats et /recap",
+      "Commandes intégrées au client : /status, /note, /password, /diagnostics, /shrug, /me et /spoiler",
       "Alertes de connexion avec « C’était moi » et « Révoquer cette session »",
       "Rapport de santé hebdomadaire pour les administrateurs de l’instance",
       "Notes de mise à jour affichées une seule fois par le compte officiel rcord"

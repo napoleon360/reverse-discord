@@ -589,10 +589,10 @@ class Commands(unittest.IsolatedAsyncioTestCase):
 
         setattr(self.panels.bot.api, "official_ai", disabled)
         reply = await self.panels.dm_slash(MEMBER, "ask", question="Quelle heure est-il ?")
-        self.assertIn("companion-ai", reply.text)
+        self.assertIn("instance-ai", reply.text)
         self.world.clock.advance(61)
         guild = await self.panels.slash(MEMBER, "ask", question="Quelle heure est-il ?")
-        self.assertIn("companion-ai", guild.text)
+        self.assertIn("instance-ai", guild.text)
 
     async def test_the_diagnostic_reports_companion_problems(self) -> None:
         async def refused() -> dict[str, object]:

@@ -628,6 +628,158 @@ async fn only_the_official_bot_reads_the_instance_ai() {
 }
 
 #[tokio::test]
+async fn a_new_account_finds_the_official_bot_and_its_presence_without_a_shared_server() {
+    let server = spawn_server("status").await;
+    let alice = server.register("alice_status_j51d").await;
+    let (status, nobody) = server.get("/official-bot", &alice).await;
+    assert_eq!(status, StatusCode::OK, "{nobody}");
+    assert_eq!(
+        nobody["user"],
+        Value::Null,
+        "no 404 when no bot is designated"
+    );
+    assert_eq!(nobody["online"], false);
+    let nex = server.provision().await.expect("Nex provisioned");
+    let (status, offline) = server.get("/official-bot", &alice).await;
+    assert_eq!(status, StatusCode::OK, "{offline}");
+    assert_eq!(offline["user"]["id"].snowflake(), Some(nex.account.id));
+    assert_eq!(offline["user"]["official"], true);
+    assert_eq!(offline["user"]["bot"], true);
+    assert_eq!(offline["online"], false);
+    let (nex_socket, _) = open_gateway_ready(&server, &nex.account.token).await;
+    let (_, online) = server.get("/official-bot", &alice).await;
+    assert_eq!(online["online"], true, "{online}");
+    let (status, opened) = server
+        .post(
+            "/users/@me/channels",
+            &alice,
+            json!({ "recipient_id": nex.account.id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{opened}");
+    let (status, refused) = server.get("/official-bot", &nex.account).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{refused}");
+    let (status, anonymous) = server.raw(Method::GET, "/official-bot", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{anonymous}");
+    drop(nex_socket);
+    let mut gone = false;
+    for _ in 0..50 {
+        let (_, seen) = server.get("/official-bot", &alice).await;
+        if seen["online"] == false {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(gone, "the official bot is offline once its gateway closes");
+    server
+        .cli(&["admin", "official-bot", "clear"])
+        .await
+        .expect("clear");
+    let (_, cleared) = server.get("/official-bot", &alice).await;
+    assert_eq!(cleared["user"], Value::Null);
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn the_companion_routes_are_gone_and_the_system_routes_remain() {
+    let server = spawn_server("echo-gone").await;
+    let alice = server.register("alice_gone_j51d").await;
+    let bob = server.register("bob_gone_j51d").await;
+    let guild_id = server.create_guild(&alice, "Sans compagnon").await;
+    let (_, channels) = server
+        .get(&format!("/guilds/{guild_id}/channels"), &alice)
+        .await;
+    let channel_id = channels
+        .as_array()
+        .expect("channels")
+        .iter()
+        .find(|channel| channel["kind"] == "text")
+        .and_then(|channel| channel["id"].snowflake())
+        .expect("text channel");
+    for (method, path, body) in [
+        (Method::GET, "/users/@me/afk".to_string(), None),
+        (
+            Method::PUT,
+            "/users/@me/afk".to_string(),
+            Some(json!({ "reason": "café" })),
+        ),
+        (Method::DELETE, "/users/@me/afk".to_string(), None),
+        (Method::GET, "/users/@me/afk/mentions".to_string(), None),
+        (Method::DELETE, "/users/@me/afk/mentions".to_string(), None),
+        (Method::GET, "/users/@me/stats".to_string(), None),
+        (
+            Method::GET,
+            format!("/channels/{channel_id}/echo-stats"),
+            None,
+        ),
+        (Method::GET, format!("/guilds/{guild_id}/echo-stats"), None),
+        (
+            Method::POST,
+            "/companion/ask".to_string(),
+            Some(json!({ "question": "Bonjour ?" })),
+        ),
+        (
+            Method::POST,
+            "/companion/recap".to_string(),
+            Some(json!({ "channel_id": channel_id })),
+        ),
+        (Method::GET, "/companion/status".to_string(), None),
+        (Method::GET, "/admin/companion-ai".to_string(), None),
+        (
+            Method::PATCH,
+            "/admin/companion-ai".to_string(),
+            Some(json!({ "enabled": false })),
+        ),
+    ] {
+        let (status, _) = server
+            .raw(method.clone(), &path, Some(&alice.authorization), body)
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    let (status, instance) = server.get("/instance/status", &alice).await;
+    assert_eq!(status, StatusCode::OK, "{instance}");
+    assert_eq!(instance["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(instance["ask_enabled"], false);
+    let (status, joined) = server
+        .get(
+            &format!("/guilds/{guild_id}/members/{}/joined", alice.id),
+            &alice,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    assert!(joined["joined_at"].as_i64().is_some_and(|at| at > 0));
+    let (status, changelog) = server.get("/system/changelog", &alice).await;
+    assert_eq!(status, StatusCode::OK, "{changelog}");
+    assert_eq!(changelog["current_version"], env!("CARGO_PKG_VERSION"));
+    let (status, export) = server.get("/users/@me/export", &bob).await;
+    assert_eq!(status, StatusCode::OK, "{export}");
+    assert!(export.get("account").is_some(), "{export}");
+    assert_eq!(
+        export.get("echo"),
+        None,
+        "the export has no companion section"
+    );
+    let (status, sent) = server
+        .post(
+            &format!("/channels/{channel_id}/messages"),
+            &alice,
+            json!({ "content": format!("<@{}> bonjour", bob.id) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    for table in ["user_afk", "user_afk_mentions", "user_voice_stats"] {
+        let present: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = ?")
+            .bind(table)
+            .fetch_one(&server.state.db.pool)
+            .await
+            .expect("sqlite_master");
+        assert_eq!(present, 0, "{table}");
+    }
+    server.cleanup().await;
+}
+
+#[tokio::test]
 async fn the_official_bot_joins_new_servers_with_minimal_rights_and_never_returns_after_removal() {
     let server = spawn_server("servers").await;
     let alice = server.register("alice_servers_j51d").await;
@@ -1043,7 +1195,7 @@ async fn the_error_counter_is_flushed_on_shutdown() {
         rcord_server::metrics::server_error();
     }
     rcord_server::app::wind_down(&server.state, None).await;
-    let stored = rcord_db::repos::echo::take_server_errors(&server.state.db.pool)
+    let stored = rcord_db::repos::notices::take_server_errors(&server.state.db.pool)
         .await
         .expect("stored counter");
     assert!(stored >= 3, "{stored}");

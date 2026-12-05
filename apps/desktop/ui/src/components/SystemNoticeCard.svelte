@@ -1,8 +1,7 @@
 <script lang="ts">
   import { ApiError } from "../lib/api";
   import type { HealthReport, Id, SystemCard } from "../lib/api";
-  import { bytesLabel } from "../lib/companion";
-  import { localeTag } from "../lib/format";
+  import { formatBytes, localeTag } from "../lib/format";
   import { display } from "../lib/displayPrefs";
   import { adoptSystemCard } from "../lib/store";
   import { acknowledgeLogin, fetchChangelog, revokeLoginSession } from "../lib/systemApi";
@@ -58,8 +57,8 @@
     }
     const total = report.disk_total_bytes ?? 0;
     return total > 0
-      ? `${bytesLabel(report.disk_free_bytes)} libres sur ${bytesLabel(total)}`
-      : `${bytesLabel(report.disk_free_bytes)} libres`;
+      ? `${formatBytes(report.disk_free_bytes)} libres sur ${formatBytes(total)}`
+      : `${formatBytes(report.disk_free_bytes)} libres`;
   }
 
   function when(seconds: number): string {
@@ -95,8 +94,8 @@
   {:else if card.kind === "health_report"}
     <dl class="fields" data-testid="health-report-card">
       <div><dt>Disque</dt><dd>{disk(card.report)}</dd></div>
-      <div><dt>Base SQLite</dt><dd>{bytesLabel(card.report.database_bytes)}</dd></div>
-      <div><dt>Médias</dt><dd>{bytesLabel(card.report.media_bytes)}</dd></div>
+      <div><dt>Base SQLite</dt><dd>{formatBytes(card.report.database_bytes)}</dd></div>
+      <div><dt>Médias</dt><dd>{formatBytes(card.report.media_bytes)}</dd></div>
       <div><dt>Nouveaux comptes ({card.report.window_days} j)</dt><dd>{card.report.new_accounts}</dd></div>
       <div><dt>Sessions actives</dt><dd>{card.report.active_sessions}</dd></div>
       <div><dt>Erreurs 5xx</dt><dd>{card.report.server_errors}</dd></div>

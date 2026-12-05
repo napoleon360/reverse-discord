@@ -5,10 +5,10 @@ use rcord_client_core::state::ClientState;
 use rcord_db::repos::instance;
 use rcord_db::Db;
 use rcord_proto::admin::{InstanceSettingsPatch, RegistrationMode};
-use rcord_proto::companion::CompanionAiPatch;
 use rcord_proto::ids::{
     ChannelId, GuildId, MessageId, SessionId, Snowflake, SnowflakeGenerator, UserId,
 };
+use rcord_proto::instance_ai::InstanceAiPatch;
 use rcord_proto::moderation::{AuditActionType, AuditLogQuery, BanRequest};
 use rcord_proto::preferences::{
     NotificationLevel, NotificationScope, NotificationSetting, NotificationTarget, Theme,
@@ -17,7 +17,7 @@ use rcord_proto::preferences::{
 use rcord_proto::rest::ChannelType;
 use rcord_proto::system::{AnnouncementSeverity, CreateSystemAnnouncementRequest};
 use rcord_server::api::admin::merged_settings;
-use rcord_server::api::companion::merged_companion_ai;
+use rcord_server::api::instance_ai::merged_instance_ai;
 use rcord_server::config::Config;
 use rcord_server::maintenance;
 use std::io::Write;
@@ -269,7 +269,7 @@ pub enum AdminCommand {
         #[arg(long, default_value_t = 50)]
         limit: i64,
     },
-    CompanionAi {
+    InstanceAi {
         #[arg(long)]
         enabled: Option<bool>,
         #[arg(long)]
@@ -718,24 +718,24 @@ async fn administer(
             }
             Ok(())
         }
-        AdminCommand::CompanionAi {
+        AdminCommand::InstanceAi {
             enabled,
             endpoint,
             model,
         } => {
             let db = Db::connect(&config.database_url).await?;
-            let patch = CompanionAiPatch {
+            let patch = InstanceAiPatch {
                 enabled,
                 endpoint: endpoint.map(Some),
                 model: model.map(Some),
             };
-            let current = instance::companion_ai(&db.pool).await?;
+            let current = instance::ai_settings(&db.pool).await?;
             if !patch.is_empty() {
-                let next = merged_companion_ai(&current, &patch)
+                let next = merged_instance_ai(&current, &patch)
                     .map_err(|error| anyhow::anyhow!("{error}"))?;
-                instance::save_companion_ai(&db.pool, &next).await?;
+                instance::save_ai_settings(&db.pool, &next).await?;
             }
-            json_line(out, &instance::companion_ai(&db.pool).await?)
+            json_line(out, &instance::ai_settings(&db.pool).await?)
         }
         AdminCommand::HealthReport => {
             let db = Db::connect(&config.database_url).await?;

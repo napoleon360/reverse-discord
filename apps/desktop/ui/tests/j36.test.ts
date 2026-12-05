@@ -89,7 +89,7 @@ test("profile details are read defensively from the server payload", () => {
     avatar_decoration: "neon",
     showcase_games: ["Hades", 3],
     connections: [{ id: "1", provider: "github", name: "alice", verified: true }, "x"],
-    badges: ["bot", "unknown", "long_time_member"],
+    badges: ["official", "bot", "unknown", "companion", "long_time_member"],
     created_at: 1_700_000_000,
     guild_joined_at: 1_710_000_000,
     recent_activities: [
@@ -103,12 +103,13 @@ test("profile details are read defensively from the server payload", () => {
   assert.deepEqual(details.theme, { primary: 1, accent: 2 });
   assert.deepEqual(details.showcase_games, ["Hades"]);
   assert.equal(details.connections.length, 2, "connections are read later by connections.ts");
-  assert.deepEqual(details.badges, ["bot", "long_time_member"]);
+  assert.deepEqual(details.badges, ["official", "bot", "long_time_member"]);
   assert.equal(details.recent_activities.length, 1);
   assert.equal(details.friend_nickname, "Bibou");
   assert.equal(readDetails(null), null);
   assert.equal(readDetails({})?.theme, null);
-  assert.equal(BADGE_LABELS.companion, "Compagnon");
+  assert.equal(BADGE_LABELS.official, "Bot officiel de l’instance");
+  assert.ok(!("companion" in BADGE_LABELS));
 });
 
 test("the light bio markdown keeps text, styles and https links only", () => {

@@ -87,28 +87,6 @@ fn recipient_ids(channel: &DmChannel) -> Vec<UserId> {
     channel.recipients.iter().map(|member| member.id).collect()
 }
 
-struct AfkReach {
-    users: Vec<UserId>,
-    returns: bool,
-}
-
-fn afk_reach(channel: &DmChannel, author: UserId, mentioned: &[UserId]) -> AfkReach {
-    if channel.saved_notes {
-        return AfkReach {
-            users: Vec::new(),
-            returns: false,
-        };
-    }
-    let mut users = mentioned.to_vec();
-    if !channel.is_group {
-        users.extend(other_recipients(channel, author));
-    }
-    AfkReach {
-        users,
-        returns: true,
-    }
-}
-
 fn other_recipients(channel: &DmChannel, user_id: UserId) -> Vec<UserId> {
     channel
         .recipients
@@ -201,7 +179,7 @@ async fn hydrate_links(
     reactions::attach_dm(pool, listed, viewer).await?;
     mention_rows::attach_dm(pool, listed).await?;
     polls::attach_dm(pool, listed, viewer).await?;
-    rcord_db::repos::echo::attach_cards(pool, listed).await?;
+    rcord_db::repos::notices::attach_cards(pool, listed).await?;
     rcord_db::repos::chat::attach_dm(pool, listed).await?;
     rcord_db::repos::dm_apps::attach(pool, listed).await?;
     let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
@@ -504,7 +482,6 @@ async fn send_sealed(
             .unwrap_or_default();
     }
     let recipients = recipient_ids(&channel);
-    let reached = afk_reach(&channel, user_id, &[]);
     crate::push::notify(
         state,
         crate::push::Delivery {
@@ -529,17 +506,6 @@ async fn send_sealed(
             message: message.clone(),
         },
     );
-    crate::echo::after_message(
-        state,
-        user_id,
-        &reached.users,
-        crate::echo::Place::Dm {
-            dm_id: message.dm_id,
-        },
-        message.id,
-        reached.returns,
-    )
-    .await;
     Ok(Json(message))
 }
 
@@ -1244,8 +1210,6 @@ pub(super) async fn deliver(
         .unwrap_or_default();
     let missing = embeds::attach(&state, std::slice::from_mut(&mut message)).await?;
     let recipients = recipient_ids(&channel);
-    let mentioned: Vec<UserId> = message.mentions.iter().map(|user| user.id).collect();
-    let reached = afk_reach(&channel, user.id, &mentioned);
     crate::push::notify(
         &state,
         crate::push::Delivery {
@@ -1275,17 +1239,6 @@ pub(super) async fn deliver(
         },
     );
     embeds::schedule(&state, target, user.id, missing);
-    crate::echo::after_message(
-        &state,
-        user.id,
-        &reached.users,
-        crate::echo::Place::Dm {
-            dm_id: message.dm_id,
-        },
-        message.id,
-        reached.returns,
-    )
-    .await;
     Ok(message)
 }
 

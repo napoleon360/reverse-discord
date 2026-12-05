@@ -277,15 +277,9 @@ API des robots v2 et voix des robots (J45) :
 - Scénario Chrome : taper `/ticket ` avec une espace finale ; viser `[data-testid="bot-modal"] .count` (d’autres `.count` existent) ; compter l’audio d’un robot par CDP `Network.webSocketFrameReceived` (opcode 2) sur le WebSocket du relais, expéditeur aux octets 2 à 10 ; un robot Node se pilote avec `WebSocket` et `fetch` globaux.
 - Paquet de démarrage : 464,00 kB après J45.
 
-Echo v3 (J44) :
+J44 :
 
-- Une commande d’Echo s’ajoute à `NATIVE_COMMANDS` de `companion.ts` (nom en `[a-z]`, usage, description, groupe, alias, exemples, `secret: false` si elle envoie en clair du texte tapé), à `runEcho` de `echoRun.ts` et à `tests/j44_echo.test.ts` ; l’espace `/echo` et l’aide en découlent. Une commande homonyme d’un robot du serveur l’emporte ; aucune liste chargée bloque tout.
-- Tout ce qu’Echo dépose après un `await` passe par `pushIn` ou `replaceIn` avec la portée (`Scope`) prise au début : un résultat tardif d’une session close est jeté.
-- Un bouton de carte est une `EchoButton` traitée par `pressButton` ; un résultat à publier passe par `composerInsert` avec `submit` (compositeur principal seulement, vide, jamais désactivé), jamais par une route d’envoi propre à Echo.
-- Toute transition d’absence prend `state.afk.turn()` ; un chemin d’envoi nouveau appelle `echo::after_message(…).await` avec ses destinataires atteints et `returns` (faux pour Messages enregistrés) ; une mention n’est gardée que par identifiants et relue par `afk_recap`.
-- Une statistique nouvelle n’agrège que la liste rendue par `roles::visible_channel_ids` (hors fils et messages supprimés) et n’a pas de cache partagé entre lecteurs.
-- Un minuteur se change par le modèle pur `echoTimerModel.ts` puis `echoTimers` ; l’enregistrement par compte suit le magasin (`persistTimers`), l’onglet qui reçoit `storage` adopte l’état stocké.
-- Une devise n’entre dans `FIXED_PER_EUR` qu’avec une source primaire datée (section 8) ; une parité d’ancrage va aussi dans `PEGGED_TO_EURO`.
+- Les recettes de J44 sur les commandes locales du client (cartes, minuteurs, absence, statistiques, devises) ne valent plus depuis J51d-2 : ces fonctions vivent dans Nex (garde-fous de J51d-1) ou dans les commandes intégrées du client (garde-fous de J51d-2).
 - Scénario Chrome : axe s’injecte par `page.evaluate` du source (la CSP refuse `addScriptTag`) ; « @nom » ouvre les suggestions et Entrée les prend, terminer par une espace ; les statuts personnalisés se lisent dans les trames `PRESENCE_UPDATE` d’un autre compte (CDP `Network.webSocketFrameReceived`) ; un robot installé compte parmi les membres ; une conversation secrète s’ouvre par l’API après `PUT /users/@me/e2ee-key` des deux comptes.
 - Paquet de démarrage : 463,93 kB après J44.
 
@@ -362,15 +356,13 @@ Salons Conférence, modèles, flux et PWA (J35) :
 - Une vue liée à un événement gateway peu fréquent s’abonne par `panels.ts::onDispatch` depuis un composant chargé à la demande, sans rien ajouter à `store.ts`.
 - Paquet de démarrage : 498,66 kB après J35 ; un module partagé entre le démarrage et une partie chargée à la demande part entier au démarrage (`videoSaver.ts` séparé de `dataSaver.ts` pour cette raison).
 
-Echo v2 et compte officiel v2 (J34 Echo v2) :
+Compte officiel v2 (J34) :
 
 - Une carte du fil officiel se pose avec son avis par `system_repo::deliver_with_card` (même transaction, ligne dans `system_notice_cards`) et arrive au client par `attach_cards` (hydratation des messages privés) ou `broadcast_one` ; un nouveau type de carte ajoute une variante à `SystemCard` et une valeur au `CHECK` de `system_notice_cards`, jamais à `system_notice_kind`.
 - Un changement d’état d’une carte se fait par compare-et-échange sur `state` (`set_login_state`) puis `SYSTEM_CARD_UPDATE` vers le titulaire ; la vérification d’appartenance (403) précède toute action.
-- Une commande Echo d’IA va dans le groupe `ai` de `NATIVE_COMMANDS` : cachée de l’autocomplétion et répondue « IA locale non activée » sans rien publier tant que `ask_enabled` est faux ; côté serveur, 404 avant toute autre vérification.
-- Un module qui formate des dates (`timestamps.ts`, `echoMath.ts`) prend la langue, le fuseau et l’instant en paramètres pour que `node --test` soit le même sous Windows et en CI ; comparer aux sorties d’`Intl` plutôt qu’à des chaînes figées quand ICU insère des espaces fines.
+- Un module qui formate des dates (`timestamps.ts`) prend la langue, le fuseau et l’instant en paramètres pour que `node --test` soit le même sous Windows et en CI ; comparer aux sorties d’`Intl` plutôt qu’à des chaînes figées quand ICU insère des espaces fines.
 - Une horloge d’interface partagée passe par un magasin `readable` qui démarre au premier abonné et s’arrête au dernier (`clock.ts`) ; jamais un `setInterval` par message.
-- Un appel du chemin d’envoi des messages ne lit pas la base pour l’absence : `AfkBook` en mémoire, rechargé par `load_afk` au démarrage.
-- Paquet de démarrage : 497,10 kB après J34 Echo v2 (`RcordSelect` sorti du démarrage ; visite, minuteurs, cartes et réglage du rapport chargés à la demande).
+- Paquet de démarrage : 497,10 kB après le second J34 (`RcordSelect` sorti du démarrage ; visite, cartes et réglage du rapport chargés à la demande).
 
 Sécurité durcie de J34 :
 
@@ -380,12 +372,11 @@ Sécurité durcie de J34 :
 - Un nouveau secret critique s’ajoute à `hardening::check_startup` ; une nouvelle variable de l’hôte à `SecurityPolicy::from_env` (jamais `set_var` dans un test : `state.security` se remplace).
 - Côté interface : toute requête passe par `api.request` (rafraîchissement sur 401 `40001`, invite sudo sur 403 `40058`) ; un code d’erreur nouveau se traduit dans `CODE_FAILURES` ; tout champ texte hérite de la règle commune de `theme.css`, un champ intégré à un conteneur déjà stylé pose `box-shadow: none` ; le paquet de démarrage est à 497,39 kB après J34.
 
-Compte système, annonces et Echo de J33 :
+Compte système et annonces de J33 :
 
 - Une alerte passe par `system::notify` (tâche détachée : une erreur ne remonte jamais) ; une annonce par `system::publish` (lots de 100, partagé avec le CLI) puis la diffusion cadencée de `system::announce`.
 - Toute route qui écrit dans une conversation privée passe par `dms::writable_channel` (refus `40055` du fil officiel) ; tout nouveau champ de nom par `system::refuse_reserved`.
-- Une commande native d’Echo s’ajoute à `NATIVE_COMMANDS` (`companion.ts`), à `runEcho` (`echoRun.ts`) et à `tests/j33.test.ts` ; une commande du serveur homonyme l’emporte.
-- Paquet de démarrage : 496,88 kB après J33 (`echoRun`, `EchoFeed`, `SlashMenu` et les panneaux d’administration chargés à la demande ; seuls `echoFeed.ts` et `OfficialBadge.svelte` restent au démarrage).
+- Paquet de démarrage : 496,88 kB après J33 (`SlashMenu` et les panneaux d’administration chargés à la demande).
 
 SDK complets de J46 :
 
@@ -448,7 +439,7 @@ Automatisations, SDK et documentation de J32 :
 - Accueil : un rôle n’entre dans l’accueil que par `judge_role` (existence, non géré `40097`, permissions d’accès seulement — rôle et réglages de salon — `40103`, délégable par l’éditeur) ; à chaque réponse, il est rejugé contre `editor_id`. Les rôles retirés à un changement de réponse sont ceux de `granted_role_ids` seulement.
 - AutoMod : un nouveau déclencheur de messages se traite dans `screen` (le suivi des rafales ne voit que `Screening.posted`, donc ni éditions, ni webhooks, ni robots) ; `AutomodAction::fits` dit quelles actions vont avec quel déclencheur (proto, modèles et API). Une arrivée humaine nouvelle (invitation, Découvrir, autre) appelle `raid::require_open` avant l’ajout et `raid::after_join` après l’annonce. La mise en attente des arrivants passe par `Participation.held_until` et `Restriction::Held` : toute route qui utilise la garde centrale l’applique sans changement.
 - GIF : un média externe ne passe que par `GifProvider::media` après `accepts` (hôtes GIPHY ou hôtes déclarés de la source JSON) et `state.outbound` ; les fichiers de la bibliothèque vivent dans `emojis/` sous `gl_<id>_<ext>` (nom sans point, `is_plain_name`), gardés par `gif_library::kept_files` dans la purge.
-- Interface : `onboardingPanel` (`panels.ts`) ouvre l’accueil par `ChannelToolsLayer` (après `redeemInvite`, l’acceptation du règlement ou Découvrir) ; les identifiants de test de l’accueil de serveur commencent par `welcome-` (`onboarding-*` appartient à la visite d’Echo). Paquet de démarrage : 478,76 kB après J48.
+- Interface : `onboardingPanel` (`panels.ts`) ouvre l’accueil par `ChannelToolsLayer` (après `redeemInvite`, l’acceptation du règlement ou Découvrir) ; les identifiants de test de l’accueil de serveur commencent par `welcome-` (`onboarding-*` appartient à la visite d’accueil du compte). Paquet de démarrage : 478,76 kB après J48.
 - Scénario Chrome : la sauvegarde téléchargée se lit en enveloppant `URL.createObjectURL` et `HTMLAnchorElement.prototype.click` (les contextes isolés n’écrivent pas sur disque) ; `setViewport` avec `isMobile` recharge la page ; axe juste après l’arrivée d’un message mesure l’animation d’apparition (attendre 700 ms) ; pour prouver le repli TURN → relais, forcer `iceTransportPolicy: "relay"` par `evaluateOnNewDocument` avec un TURN mort.
 
 ### Garde-fous de J49 (Riot Games, écran de connexion)
@@ -545,7 +536,7 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - `member_id` attend un identifiant de 17 à 20 chiffres : pour un identifiant tiré d’un `custom_id`, tester `isdigit()`.
 - Client : une mise à jour en place garde dans `MESSAGE_UPDATE` l’interaction d’origine (la commande slash), jamais celle du clic. `slashCommands.ts` retient donc les mises à jour par message (`earlyUpdates`) et rattache une fenêtre au message dont elle vient : sans cela, « … réfléchit » restait affiché et un faux « n’a pas répondu » suivait chaque clic.
 - Un clic qui reçoit 404 (message éphémère expiré ou d’une autre personne) affiche « Ce message n’est plus disponible, relancez la commande. ».
-- Scénario Chrome : marquer `onboarding_completed` par `PATCH /users/@me/settings` pour chaque compte, sinon la visite d’Echo couvre le menu slash en 390×844. Re-choisir la valeur déjà sélectionnée d’un menu n’émet rien : désactiver d’abord (bouton « Désactiver les journaux ») avant de re-choisir le même salon. L’API se joint sous `/api/v1` quand le serveur sert l’interface (`RCORD_UI_DIR`).
+- Scénario Chrome : marquer `onboarding_completed` par `PATCH /users/@me/settings` pour chaque compte, sinon la visite d’accueil couvre le menu slash en 390×844. Re-choisir la valeur déjà sélectionnée d’un menu n’émet rien : désactiver d’abord (bouton « Désactiver les journaux ») avant de re-choisir le même salon. L’API se joint sous `/api/v1` quand le serveur sert l’interface (`RCORD_UI_DIR`).
 - Scénario Chrome, session : se connecter dans la page (`fetch("/api/v1/auth/login", { credentials: "same-origin" })`), puis poser `rcord.token` et `rcord.tokenExpiry`. Le cookie de renouvellement est `HttpOnly` et seule une vraie connexion le pose : un jeton semé seul donne des 403 sur `/auth/refresh` quand il vieillit.
 - Scénario Chrome, cadence : le serveur refuse plus de 10 interactions en 10 s par personne (`USER_LIMIT`, `USER_WINDOW`) et garde 32 interactions vivantes par personne pendant 15 min. Espacer les actions d’une même page de 1,2 s et prendre un compte par taille d’écran. `/config` demande « Gérer le serveur » : un rôle à `permissions: 256` suffit.
 - Scénario Chrome, console : un refus 404 intercepté exprès laisse une ligne « Failed to load resource … 404 » ; en retirer une par interception, jamais plus.
@@ -615,7 +606,7 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - Tests : la réponse différée d’une commande éphémère se lit dans le corps du rappel (`private()` de `tests/test_owner.py`), pas dans `Reply.ephemeral` ; le rechargement se vérifie par `snapshot()` avant et après. Test réel : `Account.id` (et non `user_id`), `NEX_OWNER_IDS` et `HEALTHCHECK_PORT` (`free_port()`) passés à `Settings.from_env`.
 - `run-nex.ps1` : enregistré en UTF-8 avec BOM, sans quoi Windows PowerShell 5.1 lit mal les accents ; aide par `-Help` (aucun bloc de commentaires). Le script lit `bots/nex-rcord/.env` : lancé sans argument sur un poste de développement, il démarre le vrai Nex avec le jeton local et migre `data/nex.db` (une copie est faite avant). Pour un contrôle, s’en tenir à `-Help` ou à un refus (`-Url ftp://…`), comme `tests/test_runtime.py`.
 
-### Garde-fous de J51d-1 (Nex bot officiel, MP riches, compagnon, `migrate-echo`)
+### Garde-fous de J51d-1 (Nex bot officiel, MP riches, absences et activité, `migrate-echo`)
 
 - Désignation : `crates/rcord-db/src/repos/official_bot.rs` (clé `official_bot_application_id`, `CLEARED` vaut `0` et bloque la recréation) et `crates/rcord-server/src/official_bot.rs` (`prepare`, `join_everywhere`, `welcome`, jeton). `app.rs` lit `RCORD_OFFICIAL_BOT_PROVISION` puis `RCORD_OFFICIAL_BOT_AUTOSTART` ; les serveurs en processus des e2e n’y passent pas. Tout harnais qui lance le vrai binaire doit les poser : `0` et `0` dans `sdk/ts/tests/harness.ts` et `sdk/python/tests/test_live.py`, sans quoi chaque essai crée un Nex et tente de le lancer.
 - Superviseur (`supervisor.rs`) : prendre `child.stdin` avant `child.wait()` et garder ce tuyau ouvert tant que Nex doit vivre. Le fermer (ou le laisser tomber) arrête Nex, qui surveille son entrée standard ; c’est aussi ce qui l’arrête quand `rcord-server` est tué d’office. Un tuyau lâché trop tôt donne une boucle de relances toutes les secondes.
@@ -625,9 +616,23 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - Migration de `rcord.db` : à chaque nouvelle migration, les tests de `rcord-db` qui vérifient la copie d’avant migration attendent `pre-migration-<départ>-to-<dernière>-` : remplacer `to-00NN-` dans les 23 fichiers (`grep -rln "to-0048-" crates/rcord-db/src/`), en plus de `latest_migration()`.
 - Nex supervisé : `NEX_SUPERVISED=1` ne lit que `RCORD_BOT_TOKEN` ou `RCORD_BOT_TOKEN_FILE`, jamais `NEX_TOKEN` du `.env`. Les journaux de `rcord-server` sont colorés : retirer les codes ANSI avant de lire `pid=` (`supervised_pids` de `tests/live_support.py`).
 - Commandes en MP : `Command(..., dm=True)` déclare `contexts=("guild", "bot_dm")` ; `ctx.in_dm` vrai, aucun `guild_id`. Un module qui écrit dans un salon vérifie `ctx.in_dm` d’abord ; un rappel ou un minuteur sans `ici` part en MP.
-- Compagnon : le temps vocal suit `VOICE_STATE_UPDATE`, mais `reconcile_voice` (appelée par `flush_sessions` chaque minute) rattrape les membres déjà en vocal au démarrage et oublie un départ manqué. Fuseau d’une personne : `preferred_zone` de `core/companion.py`, jamais une copie locale.
+- Absences et activité de Nex (`core/companion.py`, nom interne gardé) : le temps vocal suit `VOICE_STATE_UPDATE`, mais `reconcile_voice` (appelée par `flush_sessions` chaque minute) rattrape les membres déjà en vocal au démarrage et oublie un départ manqué. Fuseau d’une personne : `preferred_zone` de `core/companion.py`, jamais une copie locale.
 - Repliements de texte : `fold` et `fold_words` de `core/parsers.py`. `custom.fold` normalise des noms stockés en base : ne pas en changer la règle. `convert.py`, `captcha.py` et `automod.py` gardent leurs variantes (NFD, majuscules, accents gardés), qui n’ont pas le même sens.
 - Aucun `print` dans `nex_rcord/` (`test_invariants`) : un outil en ligne de commande comme `migrate_echo.py` écrit par `sys.stdout.write`.
 - Essai de Chrome (hors dépôt) : lancer `target/debug/rcord-server` avec `RCORD_OFFICIAL_BOT_PROVISION=1`, `RCORD_OFFICIAL_BOT_AUTOSTART=1`, `NEX_DATA_DIR` et `NEX_LOG_DIR` dans le dossier de l’essai, les autres `NEX_*` retirés de l’environnement (le `.env` de Nex n’est pas lu en mode supervisé) ; attendre `synchronise` dans la sortie avant d’ouvrir le MP. Titres réels : « Minuteur terminé », « Vos minuteurs ». La réponse de `/calc` en MP est publique et stockée ; vérifier l’éphémère sur une fiche de minuteur. Axe sous la CSP : `page.evaluate(source)`, pas `addScriptTag`.
 - Python 3.11 comme la CI : `RCORD_SERVER_BIN` vers un chemin absent saute les tests réels.
 - Scripts d’édition : par l’outil Write et `ed.py`, jamais en heredoc Bash (les `\\` et `\n` y changent de sens).
+
+### Garde-fous de J51d-2 (retrait d’Echo, commandes intégrées, bot officiel dans l’interface)
+
+- Commande intégrée du client : une entrée de `NATIVE_COMMANDS` dans `apps/desktop/ui/src/lib/natives.ts` (nom, alias, usage, `secret` si elle reste permise dans une conversation secrète), son traitement dans `runNative` de `nativeRun.ts`, ses tests dans `tests/j51d2.test.ts`. Nex refuse toute commande racine du même nom : `test_no_root_command_shadows_a_command_built_into_the_rcord_client` lit `natives.ts`.
+- Routage du compositeur : `routeCommand(contenu, choix)`. Un choix fait dans le menu `/` part tel quel ; sans choix, un nom intégré tapé en entier reste intégré ; tout autre nom va aux applications par `runSlash`.
+- Module testé par `node --test` (`natives.ts`, `failureNotice.ts`, `welcomeTour.ts`) : aucun import relatif de valeur ; ce qui formate par `format.ts` passe par un module voisin (`failureExplain.ts`).
+- Bot officiel dans le client : `officialBot` (`GET /official-bot`) et `followOfficialBot` ; le badge **OFFICIEL** ne s’affiche que pour `bot && official` et remplace le badge BOT dans la liste des membres ; dans un en-tête étroit, `<OfficialBadge tight />`. `/config voir` de Nex n’existe pas en MP : son raccourci est dans le menu du serveur (« Configurer Nex », « Gérer le serveur »).
+- Une réponse éphémère vit dans la liste ouverte : quitter le salon ou la conversation l’efface, comme un F5. Un scénario qui vérifie le F5 relance la commande juste avant.
+- Zone défilante d’une fenêtre : action `scrollFocus` de `lib/a11y.ts`, qui ne rend la zone focalisable (`role="region"`, nom) que si elle déborde. Un `tabindex="0"` écrit dans le balisage déclenche l’avertissement `a11y_no_noninteractive_tabindex` de svelte-check ; sans focus, axe signale `scrollable-region-focusable` en 390×844.
+- Texte d’attente du compositeur : 29 caractères au plus pour tenir sur une ligne en 390×844 (Chrome ne coupe pas le texte d’attente d’un `textarea` par des points de suspension).
+- Base : tout nouveau `rcord-cli` qui ouvre la base, `admin backup` compris, applique d’abord les migrations. Toujours poser `DATABASE_URL` à la main ; une sauvegarde destinée à `migrate-echo` se prend avec le binaire d’avant la mise à jour, ou se lit dans `backups/pre-migration-0049-to-0050-*.db`.
+- Clé renommée de `instance_settings` : la migration la renomme (`UPDATE … SET key = …`), le test de migration sème l’ancien nom avant de migrer et relit la valeur par l’accesseur renommé.
+- Pyright : la CI épingle `pyright@1.1.408`. Une version plus récente signale `@contextmanager` annoté `Iterator` (`core/bank.py`, `core/db.py`, `core/host.py`) : lancer la version épinglée en local, pour Windows et `--pythonplatform Linux`.
+- Scénario Chrome (hors dépôt, `apps/desktop/ui/j51d2-scenario.mjs` supprimé après usage) : un serveur réel lance Nex ; deux redémarrages du même dossier de données donnent l’état « injoignable » (`RCORD_OFFICIAL_BOT_AUTOSTART=0`) puis le retour sans F5 ; une seconde instance à `RCORD_OFFICIAL_BOT_PROVISION=0` donne l’instance sans bot. Les erreurs `ERR_CONNECTION_REFUSED` pendant un redémarrage voulu sont attendues.

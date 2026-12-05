@@ -5,8 +5,8 @@ use rcord_proto::admin::{
     AdminGuild, AdminUser, AdminUserPatch, InstanceInvite, InstanceSettings, PrivacyNotice,
     RegistrationMode,
 };
-use rcord_proto::companion::CompanionAiSettings;
 use rcord_proto::ids::{GuildId, Snowflake, UserId};
+use rcord_proto::instance_ai::InstanceAiSettings;
 use rcord_proto::rest::Guild;
 use sqlx::SqlitePool;
 use std::collections::HashSet;
@@ -24,9 +24,9 @@ const INSTANCE_STORAGE_QUOTA: &str = "instance_storage_quota_bytes";
 const LINK_PREVIEWS_ENABLED: &str = "link_previews_enabled";
 const PRIVACY_POLICY: &str = "privacy_policy";
 const PRIVACY_POLICY_UPDATED_AT: &str = "privacy_policy_updated_at";
-const COMPANION_AI_ENABLED: &str = "companion_ai_enabled";
-const COMPANION_AI_ENDPOINT: &str = "companion_ai_endpoint";
-const COMPANION_AI_MODEL: &str = "companion_ai_model";
+const INSTANCE_AI_ENABLED: &str = "instance_ai_enabled";
+const INSTANCE_AI_ENDPOINT: &str = "instance_ai_endpoint";
+const INSTANCE_AI_MODEL: &str = "instance_ai_model";
 const INVITE_LIST_LIMIT: i64 = 500;
 const GUILD_LIST_LIMIT: i64 = 1_000;
 
@@ -310,31 +310,31 @@ pub async fn save_settings(pool: &SqlitePool, settings: &InstanceSettings) -> sq
     tx.commit().await
 }
 
-pub async fn companion_ai(pool: &SqlitePool) -> sqlx::Result<CompanionAiSettings> {
+pub async fn ai_settings(pool: &SqlitePool) -> sqlx::Result<InstanceAiSettings> {
     let rows = sqlx::query_as::<_, (String, String)>(
         "SELECT key, value FROM instance_settings WHERE key IN (?, ?, ?)",
     )
-    .bind(COMPANION_AI_ENABLED)
-    .bind(COMPANION_AI_ENDPOINT)
-    .bind(COMPANION_AI_MODEL)
+    .bind(INSTANCE_AI_ENABLED)
+    .bind(INSTANCE_AI_ENDPOINT)
+    .bind(INSTANCE_AI_MODEL)
     .fetch_all(pool)
     .await?;
     let lookup = |key: &str| rows.iter().find(|(name, _)| name == key).map(|(_, v)| v);
-    Ok(CompanionAiSettings {
-        enabled: lookup(COMPANION_AI_ENABLED).is_some_and(|raw| raw == "true"),
-        endpoint: lookup(COMPANION_AI_ENDPOINT).cloned(),
-        model: lookup(COMPANION_AI_MODEL).cloned(),
+    Ok(InstanceAiSettings {
+        enabled: lookup(INSTANCE_AI_ENABLED).is_some_and(|raw| raw == "true"),
+        endpoint: lookup(INSTANCE_AI_ENDPOINT).cloned(),
+        model: lookup(INSTANCE_AI_MODEL).cloned(),
     })
 }
 
-pub async fn save_companion_ai(
+pub async fn save_ai_settings(
     pool: &SqlitePool,
-    settings: &CompanionAiSettings,
+    settings: &InstanceAiSettings,
 ) -> sqlx::Result<()> {
     let entries: [(&str, Option<String>); 3] = [
-        (COMPANION_AI_ENABLED, Some(settings.enabled.to_string())),
-        (COMPANION_AI_ENDPOINT, settings.endpoint.clone()),
-        (COMPANION_AI_MODEL, settings.model.clone()),
+        (INSTANCE_AI_ENABLED, Some(settings.enabled.to_string())),
+        (INSTANCE_AI_ENDPOINT, settings.endpoint.clone()),
+        (INSTANCE_AI_MODEL, settings.model.clone()),
     ];
     let mut tx = begin_immediate(pool).await?;
     for (key, value) in entries {
@@ -798,9 +798,6 @@ pub async fn delete_account(
          WHERE owner_id = ?1",
         "DELETE FROM user_notes WHERE owner_id = ?1 OR target_id = ?1",
         "DELETE FROM guild_event_rsvps WHERE user_id = ?1",
-        "DELETE FROM user_afk WHERE user_id = ?1",
-        "DELETE FROM user_afk_mentions WHERE user_id = ?1",
-        "DELETE FROM user_voice_stats WHERE user_id = ?1",
         "DELETE FROM system_notice_cards WHERE user_id = ?1",
         "DELETE FROM push_subscriptions WHERE user_id = ?1",
         "DELETE FROM stage_speakers WHERE user_id = ?1",

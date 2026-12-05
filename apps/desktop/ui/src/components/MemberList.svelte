@@ -123,10 +123,9 @@
                 </span>
                 {#if member.system === true}
                   <OfficialBadge compact />
+                {:else if member.bot === true && member.official === true}
+                  <OfficialBadge compact kind="bot" />
                 {:else if member.bot === true}
-                  {#if member.official === true}
-                    <OfficialBadge compact kind="bot" />
-                  {/if}
                   <span class="ui-badge" data-testid={`member-bot-${member.id}`}>BOT</span>
                 {/if}
                 {#if role}

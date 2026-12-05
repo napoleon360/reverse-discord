@@ -173,10 +173,10 @@ async fn migration_0027_flags_spoilers_and_arms_existing_interests_without_touch
     let directory = scratch("migration");
     let db = migrated_from_0026(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 49);
+    assert_eq!(crate::pool::latest_migration(), 50);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        49
+        50
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -189,7 +189,7 @@ async fn migration_0027_flags_spoilers_and_arms_existing_interests_without_touch
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0026-to-0049-")),
+            .any(|name| name.starts_with("pre-migration-0026-to-0050-")),
         "{copies:?}"
     );
     for (sql, expected) in [

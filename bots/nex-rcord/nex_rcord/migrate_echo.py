@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
+import re
 import sqlite3
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 from .core.backup import hot_backup
 from .core.companion import AFK_REASON_MAX, SLOT_SECONDS
@@ -24,6 +26,12 @@ EXIT_SOURCE: Final = 2
 EXIT_TARGET: Final = 3
 DAY: Final = 86_400
 ECHO_TABLES: Final = frozenset({"user_afk", "user_afk_mentions", "user_voice_stats"})
+ECHO_REMOVED_AT: Final = 50
+DATABASE_FILE: Final = "rcord.db"
+MANIFEST_FILE: Final = "manifest.json"
+BACKUP_FOLDER: Final = "backups"
+PRE_MIGRATION: Final = re.compile(r"^pre-migration-(\d{4})-to-(\d{4})-\d+\.db$")
+SHOWN_COPIES: Final = 3
 
 
 class SourceError(Exception):
@@ -57,17 +65,78 @@ class Report:
         return written
 
 
-def open_source(path: Path) -> sqlite3.Connection:
+def source_file(path: Path) -> Path:
+    if path.is_dir():
+        inner = path / DATABASE_FILE
+        if not inner.is_file():
+            raise SourceError(f"Ce dossier ne contient pas de {DATABASE_FILE} : {path}")
+        return inner
     if not path.is_file():
         raise SourceError(f"Fichier introuvable : {path}")
+    return path
+
+
+def manifest_version(folder: Path) -> int | None:
     try:
-        connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=30)
+        loaded: object = json.loads((folder / MANIFEST_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(loaded, dict):
+        return None
+    version = cast("dict[str, object]", loaded).get("schema_version")
+    return version if isinstance(version, int) and not isinstance(version, bool) else None
+
+
+def earlier_copies(database: Path) -> list[Path]:
+    folder = database.parent / BACKUP_FOLDER
+    found: list[tuple[float, Path]] = []
+    try:
+        entries = list(folder.iterdir())
+    except OSError:
+        return []
+    for entry in entries:
+        try:
+            matched = PRE_MIGRATION.match(entry.name)
+            if matched is not None and entry.is_file() and int(matched.group(1)) < ECHO_REMOVED_AT <= int(matched.group(2)):
+                found.append((entry.stat().st_mtime, entry))
+                continue
+            version = manifest_version(entry) if entry.is_dir() and (entry / DATABASE_FILE).is_file() else None
+            if version is not None and version < ECHO_REMOVED_AT:
+                found.append((entry.stat().st_mtime, entry))
+        except OSError:
+            continue
+    return [path for _, path in sorted(found, reverse=True)]
+
+
+def schema_version(connection: sqlite3.Connection, tables: set[str]) -> int | None:
+    if "_sqlx_migrations" not in tables:
+        return None
+    row = connection.execute("SELECT MAX(version) FROM _sqlx_migrations").fetchone()
+    return None if row is None or row[0] is None else int(row[0])
+
+
+def already_migrated(database: Path, version: int) -> str:
+    copies = earlier_copies(database)
+    head = f"Cette base rcord est au schéma {version:04d} : depuis la migration {ECHO_REMOVED_AT:04d}, les tables d'Echo n'y sont plus. Indiquez la copie prise avant la mise à jour."
+    if not copies:
+        return f"{head} Aucune copie trouvée dans {database.parent / BACKUP_FOLDER} : utilisez la sauvegarde faite avec « rcord-cli admin backup » avant la mise à jour."
+    listed = " ; ".join(str(path) for path in copies[:SHOWN_COPIES])
+    return f"{head} Copies trouvées, la plus récente d'abord : {listed}"
+
+
+def open_source(path: Path) -> sqlite3.Connection:
+    database = source_file(path)
+    try:
+        connection = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=30)
         connection.row_factory = sqlite3.Row
-        tables = {str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        tables = _tables(connection)
+        version = schema_version(connection, tables)
     except sqlite3.DatabaseError as error:
         raise SourceError(f"Ce fichier n'est pas une base SQLite lisible : {error}") from error
     if not tables & ECHO_TABLES:
         connection.close()
+        if version is not None and version >= ECHO_REMOVED_AT:
+            raise SourceError(already_migrated(database, version))
         raise SourceError("Ce fichier n'est pas une base rcord contenant les données d'Echo (tables user_afk ou user_voice_stats absentes).")
     return connection
 
@@ -176,7 +245,7 @@ def migrate(source_path: Path, data_dir: Path, clock: Callable[[], float] = time
 
 def parse(argv: Sequence[str], environ: Mapping[str, str], cwd: Path) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m nex_rcord migrate-echo", description="Copie dans Nex les absences, mentions et temps vocal laissés par Echo dans rcord.db.")
-    parser.add_argument("--source", required=True, type=Path, help="chemin de rcord.db (base en service ou sauvegarde), ouvert en lecture seule")
+    parser.add_argument("--source", required=True, type=Path, help="rcord.db d'avant la migration 0050, copie backups/pre-migration-*.db ou dossier de « rcord-cli admin backup », ouvert en lecture seule")
     parser.add_argument("--data-dir", type=Path, default=None, help="dossier de données de Nex (NEX_DATA_DIR, sinon ./data)")
     arguments = parser.parse_args(list(argv))
     if arguments.data_dir is None:

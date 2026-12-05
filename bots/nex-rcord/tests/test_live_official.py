@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import cast
 
 from nex_rcord.core.i18n import Catalog
-from nex_rcord.migrate_echo import migrate
+from nex_rcord.migrate_echo import ECHO_REMOVED_AT, SourceError, migrate
 
 from .live_support import LIVE, REASON, Account, Json, NexProcess, Server, custom_ids, embeds_of, process_alive, section, until
 
@@ -130,7 +130,7 @@ class OfficialNexAgainstRealServer(unittest.IsolatedAsyncioTestCase):
 
             await asyncio.sleep(5.1)
             ask = await self.dm_slash(server, alice, dm_id, known["ask"], [{"name": "question", "value": "Quelle est la capitale de la France ?"}])
-            self.assertIn("companion-ai", text_of(ask))
+            self.assertIn("instance-ai", text_of(ask))
 
             in_guild = cast("dict[str, str]", await until("guild commands", lambda: self.official_commands(server, alice, gid, {"afk", "calc"}), 60.0))
             set_away = await self.guild_slash(server, alice, general, in_guild["afk"], [{"name": "activer", "options": [{"name": "raison", "value": "Au cinéma"}]}])
@@ -148,11 +148,13 @@ class OfficialNexAgainstRealServer(unittest.IsolatedAsyncioTestCase):
             self.assertIn(f"<@{bob.id}>", text_of(listed))
             self.assertNotIn(token, nex.text)
 
-            await server.ok("PUT", "/users/@me/afk", bob.auth, {"reason": "Absent depuis Echo", "duration_secs": 3600})
-            imported = await asyncio.to_thread(migrate, server.data / "rcord.db", Path(folder.name) / "import")
-            self.assertEqual((imported.absences, imported.expired), (1, 0))
-            again = await asyncio.to_thread(migrate, server.data / "rcord.db", Path(folder.name) / "import")
-            self.assertEqual((again.absences, again.already), (0, 1))
+            status, _ = await asyncio.to_thread(server.call, "PUT", "/users/@me/afk", bob.auth, {"reason": "Absent", "duration_secs": 3600})
+            self.assertEqual(status, 404)
+            with self.assertRaises(SourceError) as refused:
+                await asyncio.to_thread(migrate, server.data / "rcord.db", Path(folder.name) / "import")
+            self.assertIn(f"{ECHO_REMOVED_AT:04d}", str(refused.exception))
+            self.assertIn("rcord-cli admin backup", str(refused.exception))
+            self.assertFalse((Path(folder.name) / "import" / "nex.db").exists())
             await server.ok("GET", "/users/me", bob.auth)
         finally:
             for account in accounts:

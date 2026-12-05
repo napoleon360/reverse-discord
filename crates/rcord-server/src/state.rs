@@ -2,7 +2,6 @@ use crate::api::embeds::EmbedService;
 use crate::api::interactions::InteractionHub;
 use crate::auth::vault::TotpVault;
 use crate::config::{Config, HttpPolicy};
-use crate::echo::{AfkBook, StatsCache};
 use crate::error::{AppError, AppResult};
 use crate::gateway::bots::BotRegistry;
 use crate::gateway::dispatcher::{self, GatewayEvent, Scope};
@@ -17,7 +16,6 @@ use crate::storage::unfurl::Network;
 use crate::stream_preview::StreamPreviews;
 use rcord_db::Db;
 use rcord_proto::calls::CALL_RING_TIMEOUT_SECS;
-use rcord_proto::companion::ASK_TIMEOUT_SECS;
 use rcord_proto::ids::{GuildId, SnowflakeGenerator, UserId};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -102,11 +100,8 @@ pub struct AppState {
     pub call_ring_timeout: Duration,
     pub started_at: Instant,
     pub system_account: Arc<OnceLock<UserId>>,
-    pub companion_timeout: Duration,
     pub announcement_pace: Duration,
     pub server_version: Arc<str>,
-    pub afk: Arc<AfkBook>,
-    pub stats: Arc<StatsCache>,
     pub previews: Arc<StreamPreviews>,
     pub connections: Arc<crate::connections::ConnectionService>,
     pub turn: Arc<crate::turn::TurnService>,
@@ -163,11 +158,8 @@ impl AppState {
             call_ring_timeout: Duration::from_secs(CALL_RING_TIMEOUT_SECS),
             started_at: Instant::now(),
             system_account: Arc::new(OnceLock::new()),
-            companion_timeout: Duration::from_secs(ASK_TIMEOUT_SECS),
             announcement_pace: ANNOUNCEMENT_PACE,
             server_version: Arc::from(env!("CARGO_PKG_VERSION")),
-            afk: Arc::new(AfkBook::default()),
-            stats: Arc::new(StatsCache::default()),
             previews: Arc::new(StreamPreviews::default()),
             connections: Arc::new(crate::connections::ConnectionService::default()),
             turn: Arc::new(crate::turn::TurnService::disabled()),

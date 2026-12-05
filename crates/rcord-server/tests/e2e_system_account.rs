@@ -1,7 +1,5 @@
 mod support;
 
-use axum::routing::post;
-use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use rcord_db::repos::{instance, users};
 use rcord_db::Db;
@@ -14,7 +12,7 @@ use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
@@ -32,6 +30,7 @@ const OP_HELLO: u64 = 10;
 const LOCKED: u64 = 40054;
 const READ_ONLY: u64 = 40055;
 const RESERVED: u64 = 40056;
+const LOCAL_ENGINE: &str = "http://127.0.0.1:11434";
 
 static NEXT_WORKER: AtomicU8 = AtomicU8::new(200);
 
@@ -81,14 +80,13 @@ fn test_config() -> Config {
     }
 }
 
-async fn spawn_server(companion_timeout: Duration) -> TestServer {
+async fn spawn_server() -> TestServer {
     let config = test_config();
     let db = Db::connect(&config.database_url)
         .await
         .expect("in-memory database");
     let mut state = AppState::new(db.clone(), config);
     state.totp_vault = Arc::new(TotpVault::from_sources(&[TOTP_KEY]));
-    state.companion_timeout = companion_timeout;
     state.announcement_pace = Duration::from_millis(10);
     let worker = NEXT_WORKER.fetch_add(1, Ordering::Relaxed);
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
@@ -302,7 +300,7 @@ async fn connect(server: &TestServer, account: &Account) -> Socket {
 
 #[tokio::test]
 async fn the_official_account_is_seeded_once_reserved_and_locked_everywhere() {
-    let server = spawn_server(Duration::from_secs(15)).await;
+    let server = spawn_server().await;
     let system_id = server.seed().await;
     assert_eq!(server.seed().await, system_id);
     let (count, flag): (i64, i64) =
@@ -323,7 +321,7 @@ async fn the_official_account_is_seeded_once_reserved_and_locked_everywhere() {
         "rcord",
         "RCORD",
         "r.cord",
-        "Écho",
+        "M0derator",
         "Système",
         "Adm1n",
         "official",
@@ -341,7 +339,7 @@ async fn the_official_account_is_seeded_once_reserved_and_locked_everywhere() {
     for name in [
         "r\u{200B}cord",
         "Ｒｃｏｒｄ",
-        "e\u{301}cho",
+        "syste\u{301}me",
         "M o d e r a t o r",
     ] {
         let (status, body) = server
@@ -355,7 +353,7 @@ async fn the_official_account_is_seeded_once_reserved_and_locked_everywhere() {
         .await;
     assert_eq!(status, StatusCode::OK);
     let (status, body) = server
-        .post("/applications", &alice, json!({ "name": "Écho" }))
+        .post("/applications", &alice, json!({ "name": "Clyde" }))
         .await;
     assert_eq!(
         (status, code_of(&body)),
@@ -485,7 +483,7 @@ async fn the_official_account_is_seeded_once_reserved_and_locked_everywhere() {
 
 #[tokio::test]
 async fn security_alerts_reach_a_read_only_official_conversation() {
-    let server = spawn_server(Duration::from_secs(15)).await;
+    let server = spawn_server().await;
     let system_id = server.seed().await;
     let alice = server.register("alice_j33").await;
     let bob = server.register("bob_j33").await;
@@ -644,7 +642,7 @@ async fn security_alerts_reach_a_read_only_official_conversation() {
 
 #[tokio::test]
 async fn announcements_are_admin_only_batched_and_honour_the_opt_out_except_for_security() {
-    let server = spawn_server(Duration::from_secs(15)).await;
+    let server = spawn_server().await;
     let system_id = server.seed().await;
     let alice = server.register("alice_j33").await;
     let bob = server.register("bob_j33").await;
@@ -814,48 +812,9 @@ async fn announcements_are_admin_only_batched_and_honour_the_opt_out_except_for_
         .contains("> Spam répété"));
 }
 
-#[derive(Clone, Default)]
-struct Engine {
-    seen: Arc<StdMutex<Vec<Value>>>,
-}
-
-async fn spawn_engine() -> (String, Engine) {
-    let engine = Engine::default();
-    let recorder = engine.clone();
-    let slow_recorder = engine.clone();
-    let app = Router::new()
-        .route(
-            "/v1/chat/completions",
-            post(move |Json(body): Json<Value>| {
-                let recorder = recorder.clone();
-                async move {
-                    recorder.seen.lock().expect("seen").push(body);
-                    Json(json!({ "choices": [{ "message": { "content": format!("Réponse locale {}", "é".repeat(2500)) } }] }))
-                }
-            }),
-        )
-        .route(
-            "/slow",
-            post(move |Json(body): Json<Value>| {
-                let recorder = slow_recorder.clone();
-                async move {
-                    recorder.seen.lock().expect("seen").push(body);
-                    tokio::time::sleep(Duration::from_secs(5)).await;
-                    Json(json!({ "choices": [{ "message": { "content": "trop tard" } }] }))
-                }
-            }),
-        );
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("engine port");
-    let addr = listener.local_addr().expect("engine address");
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-    (format!("http://{addr}"), engine)
-}
-
 #[tokio::test]
-async fn ask_stays_hidden_until_an_admin_enables_a_private_engine_then_is_bounded() {
-    let server = spawn_server(Duration::from_millis(800)).await;
+async fn the_ai_settings_stay_admin_only_private_and_reported_by_the_status() {
+    let server = spawn_server().await;
     let alice = server.register("alice_j33").await;
     let bob = server.register("bob_j33").await;
     let carol = server.register("carol_j33").await;
@@ -892,7 +851,7 @@ async fn ask_stays_hidden_until_an_admin_enables_a_private_engine_then_is_bounde
         )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, idle) = server.get("/companion/status", &bob).await;
+    let (status, idle) = server.get("/instance/status", &bob).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(idle["ask_enabled"], false);
     assert!(idle["version"]
@@ -902,21 +861,19 @@ async fn ask_stays_hidden_until_an_admin_enables_a_private_engine_then_is_bounde
         .post("/companion/ask", &bob, json!({ "question": "Bonjour ?" }))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-
-    let (base, engine) = spawn_engine().await;
     let (status, _) = server
         .patch(
-            "/admin/companion-ai",
+            "/admin/instance-ai",
             &bob,
-            json!({ "enabled": true, "endpoint": base, "model": "llama3.2" }),
+            json!({ "enabled": true, "endpoint": LOCAL_ENGINE, "model": "llama3.2" }),
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, _) = server.get("/admin/companion-ai", &bob).await;
+    let (status, _) = server.get("/admin/instance-ai", &bob).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, refused) = server
         .patch(
-            "/admin/companion-ai",
+            "/admin/instance-ai",
             &alice,
             json!({ "enabled": true, "endpoint": "https://api.example.com", "model": "llama3.2" }),
         )
@@ -924,95 +881,23 @@ async fn ask_stays_hidden_until_an_admin_enables_a_private_engine_then_is_bounde
     assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
     let (status, saved) = server
         .patch(
-            "/admin/companion-ai",
+            "/admin/instance-ai",
             &alice,
-            json!({ "enabled": true, "endpoint": base, "model": "llama3.2" }),
+            json!({ "enabled": true, "endpoint": LOCAL_ENGINE, "model": "llama3.2" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["enabled"], true);
-    let (status, ready) = server.get("/companion/status", &bob).await;
+    let (status, ready) = server.get("/instance/status", &bob).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(ready["ask_enabled"], true);
     assert!(ready.get("endpoint").is_none());
-
-    let (status, refused) = server
-        .post(
-            "/companion/ask",
-            &bob,
-            json!({ "question": "q".repeat(1001) }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
-    let (status, answer) = server
-        .post(
-            "/companion/ask",
-            &bob,
-            json!({ "question": "Quelle heure est-il ?" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
-    assert_eq!(answer["local"], true);
-    assert_eq!(answer["truncated"], true);
-    assert_eq!(answer["model"], "llama3.2");
-    assert_eq!(
-        answer["answer"].as_str().expect("answer").chars().count(),
-        2000
-    );
-    {
-        let seen = engine.seen.lock().expect("seen");
-        assert_eq!(seen.len(), 1);
-        let messages = seen[0]["messages"].as_array().expect("messages");
-        assert_eq!(messages.len(), 2);
-        assert_eq!(messages[1]["content"], "Quelle heure est-il ?");
-        assert_eq!(seen[0]["model"], "llama3.2");
-    }
-    for _ in 0..4 {
-        let (status, _) = server
-            .post("/companion/ask", &bob, json!({ "question": "Encore ?" }))
-            .await;
-        assert_eq!(status, StatusCode::OK);
-    }
     let (status, _) = server
-        .post(
-            "/companion/ask",
-            &bob,
-            json!({ "question": "Une de trop ?" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
-
-    let (status, _) = server
-        .patch(
-            "/admin/companion-ai",
-            &alice,
-            json!({ "endpoint": format!("{base}/slow") }),
-        )
+        .patch("/admin/instance-ai", &alice, json!({ "enabled": false }))
         .await;
     assert_eq!(status, StatusCode::OK);
-    let started = Instant::now();
-    let (status, _) = server
-        .post("/companion/ask", &carol, json!({ "question": "Lent ?" }))
-        .await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "{:?}",
-        started.elapsed()
-    );
-
-    let (status, _) = server
-        .patch("/admin/companion-ai", &alice, json!({ "enabled": false }))
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = server
-        .post(
-            "/companion/ask",
-            &carol,
-            json!({ "question": "Et maintenant ?" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, off) = server.get("/instance/status", &carol).await;
+    assert_eq!(off["ask_enabled"], false);
 }
 
 async fn cli(config: &Config, args: &[&str]) -> anyhow::Result<String> {
@@ -1118,7 +1003,7 @@ async fn the_cli_announces_from_the_database_and_freezes_the_ai_endpoint() {
         &config,
         &[
             "admin",
-            "companion-ai",
+            "instance-ai",
             "--enabled",
             "true",
             "--endpoint",
@@ -1133,7 +1018,7 @@ async fn the_cli_announces_from_the_database_and_freezes_the_ai_endpoint() {
         &config,
         &[
             "admin",
-            "companion-ai",
+            "instance-ai",
             "--enabled",
             "true",
             "--endpoint",
@@ -1143,17 +1028,17 @@ async fn the_cli_announces_from_the_database_and_freezes_the_ai_endpoint() {
         ],
     )
     .await
-    .expect("companion settings");
+    .expect("instance AI settings");
     let settings: Value = serde_json::from_str(printed.trim()).expect("settings json");
     assert_eq!(settings["enabled"], true);
     assert_eq!(settings["endpoint"], "http://192.168.1.20:11434");
     assert!(
-        instance::companion_ai(&db.pool)
+        instance::ai_settings(&db.pool)
             .await
             .expect("stored")
             .enabled
     );
-    let printed = cli(&config, &["admin", "companion-ai", "--enabled", "false"])
+    let printed = cli(&config, &["admin", "instance-ai", "--enabled", "false"])
         .await
         .expect("disable");
     let disabled: Value = serde_json::from_str(printed.trim()).expect("disabled json");

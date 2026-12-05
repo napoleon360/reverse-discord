@@ -13,7 +13,6 @@ pub mod discovery;
 pub mod dm_apps;
 pub mod dms;
 pub mod e2ee_keys;
-pub mod echo;
 pub mod emojis;
 pub mod ephemeral;
 pub mod export;
@@ -36,6 +35,7 @@ pub mod message_apps;
 pub mod messages;
 pub mod moderation;
 pub mod notes;
+pub mod notices;
 pub mod official_bot;
 pub mod onboarding;
 pub mod polls;
@@ -98,7 +98,7 @@ mod j32_tests;
 #[cfg(test)]
 mod j33_tests;
 #[cfg(test)]
-mod j34_echo_tests;
+mod j34_system_tests;
 #[cfg(test)]
 mod j34_tests;
 #[cfg(test)]
@@ -116,8 +116,6 @@ mod j40_tests;
 #[cfg(test)]
 mod j42_tests;
 #[cfg(test)]
-mod j44_echo_tests;
-#[cfg(test)]
 mod j46b_tests;
 #[cfg(test)]
 mod j47d_tests;
@@ -129,6 +127,8 @@ mod j48_tests;
 mod j49_tests;
 #[cfg(test)]
 mod j50a_tests;
+#[cfg(test)]
+mod j51d2_tests;
 #[cfg(test)]
 mod j51d_tests;
 #[cfg(test)]

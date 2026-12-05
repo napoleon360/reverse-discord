@@ -15,6 +15,7 @@ export type GuildMenuAction =
   | "profile"
   | "hide-muted"
   | "copy-id"
+  | "official-config"
   | "leave";
 
 export type ChannelVisibility = {

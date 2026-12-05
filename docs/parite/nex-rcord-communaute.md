@@ -161,7 +161,7 @@ Chaque ligne est marquée :
 
 ## 16. Changements du serveur rcord dans ce jalon
 
-- [x] `GET /guilds/{id}/members/{user_id}/joined` ouverte aux robots membres (condition d’ancienneté des giveaways), mêmes contrôles qu’une personne. — **adapté à rcord** : Discord donne `joined_at` dans l’objet membre ; rcord le sert par cette route depuis J33 (compagnon Echo, `/userinfo`).
+- [x] `GET /guilds/{id}/members/{user_id}/joined` ouverte aux robots membres (condition d’ancienneté des giveaways), mêmes contrôles qu’une personne. — **adapté à rcord** : Discord donne `joined_at` dans l’objet membre ; rcord le sert par cette route depuis J33.
 - [x] `POST /interactions` accepté dans le chat d’un salon vocal ou d’une conférence (toujours refusé dans un forum), pour que le panneau de contrôle publié dans le chat du vocal temporaire réponde aux clics. — **identique** : Discord accepte les composants et commandes dans le chat texte des salons vocaux. Test `components_and_commands_work_in_the_chat_of_a_voice_channel_but_not_in_a_forum` (`e2e_j50_bot_api_v3`).
 
 ## Bilan

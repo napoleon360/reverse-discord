@@ -6,7 +6,7 @@
   import type { Id, User } from "../lib/api";
   import { motion, animates } from "../lib/avatarMotion";
   import { uiIntent } from "../lib/contextMenu";
-  import { ECHO_AVATAR, OFFICIAL_AVATAR, accentColor, avatarSource, displayName, initials, localeTag } from "../lib/format";
+  import { OFFICIAL_AVATAR, accentColor, avatarSource, displayName, initials, localeTag } from "../lib/format";
   import { loadProfileExtras, saveNote } from "../lib/profileExtras";
   import type { Mutuals } from "../lib/profileExtras";
   import { openFullProfile } from "../lib/profileModal";
@@ -49,7 +49,6 @@
   type Props = { target: FullProfileTarget; onclose: () => void };
   type Tab = "about" | "activity" | "guilds" | "friends";
 
-  const ECHO_ID = "echo";
   const PRESENCE_LABELS: Record<PresenceStatus, string> = {
     online: "En ligne",
     idle: "Absent",
@@ -58,28 +57,17 @@
   };
   const BADGE_ICONS: Record<ProfileBadge, IconName> = {
     system: "shield-check",
-    companion: "sparkle",
+    official: "verified",
     bot: "server",
     active_developer: "keyboard",
     long_time_member: "clock",
   };
-  const ECHO_USER: User = {
-    id: "0",
-    username: "echo",
-    display_name: "Echo",
-    avatar_url: null,
-    banner_url: null,
-    bio: "Compagnon intégré à rcord : il répond aux commandes **/poll**, **/timer**, **/calc**, **/convert**, **/afk**, **/recap** et **/stats** directement dans votre appareil. Ses messages ne quittent jamais ce poste.",
-    custom_status: null,
-  };
-
   let { target, onclose }: Props = $props();
 
   const userId = untrack(() => target.userId);
   const guildId = untrack(() => target.guildId);
   const wantsNickname = untrack(() => target.focus === "nickname");
   const wantsNote = untrack(() => target.focus === "note");
-  const echo = userId === ECHO_ID;
   let closed = false;
 
   let loaded = $state<User | null>(null);
@@ -100,29 +88,30 @@
   let now = $state(Date.now() / 1000);
   const ticker = setInterval(() => (now = Date.now() / 1000), 30_000);
 
-  const user = $derived(echo ? ECHO_USER : (findUser($app, userId) ?? loaded));
-  const self = $derived(!echo && $app.user?.id === userId);
+  const user = $derived(findUser($app, userId) ?? loaded);
+  const self = $derived($app.user?.id === userId);
   const official = $derived(user?.system === true);
+  const bot = $derived(user?.bot === true);
   const relation = $derived($app.relationships.find((entry) => entry.user.id === userId) ?? null);
   const kind = $derived(relation?.kind ?? null);
   const guildProfile = $derived(guildId === null ? null : ($app.memberProfiles[userId] ?? null));
   const name = $derived(guildProfile?.nick ?? displayName(user, userId));
   const nickname = $derived(relation?.nickname ?? details?.friend_nickname ?? null);
-  const presence = $derived<PresenceStatus>(echo ? "online" : ($app.presences[userId] ?? "offline"));
+  const presence = $derived<PresenceStatus>($app.presences[userId] ?? "offline");
   const rich = $derived(richOf($app, userId));
   const customStatus = $derived(activeStatus(rich.customStatus, now));
-  const voiceState = $derived(echo ? null : ($app.voiceStates[userId] ?? null));
+  const voiceState = $derived($app.voiceStates[userId] ?? null);
   const moving = $derived(animates($motion, true));
   const stillAvatar = $derived(
-    echo ? ECHO_AVATAR : official ? OFFICIAL_AVATAR : avatarSource(guildProfile?.avatar_url ?? user?.avatar_url),
+    official ? OFFICIAL_AVATAR : avatarSource(guildProfile?.avatar_url ?? user?.avatar_url),
   );
   const avatar = $derived(moving ? (animatedAvatarUrl(stillAvatar) ?? stillAvatar) : stillAvatar);
   const stillBanner = $derived(avatarSource(user?.banner_url));
   const banner = $derived(moving ? (animatedAvatarUrl(stillBanner) ?? stillBanner) : stillBanner);
   const theme = $derived(details?.theme ?? null);
-  const primary = $derived(theme === null ? accentColor(echo ? "7" : userId) : hexColor(theme.primary));
+  const primary = $derived(theme === null ? accentColor(userId) : hexColor(theme.primary));
   const textColor = $derived(theme === null ? null : readableText(theme.primary));
-  const badges = $derived<ProfileBadge[]>(echo ? ["companion"] : (details?.badges ?? []));
+  const badges = $derived<ProfileBadge[]>(details?.badges ?? []);
   const guildName = $derived(
     guildId === null ? null : ($app.guilds.find((guild) => guild.id === guildId)?.name ?? null),
   );
@@ -139,7 +128,7 @@
   }
 
   async function load(): Promise<void> {
-    if (echo || !isId(userId)) {
+    if (!isId(userId)) {
       return;
     }
     const query = guildId !== null && isId(guildId) ? `?guild_id=${guildId}` : "";
@@ -192,7 +181,7 @@
 
   async function keepNote(): Promise<void> {
     const wanted = note.trim();
-    if (wanted === savedNote || echo || self) {
+    if (wanted === savedNote || self) {
       return;
     }
     noteState = "saving";
@@ -343,8 +332,7 @@
         </span>
         <span class="dot {presence}" title={PRESENCE_LABELS[presence]}></span>
       </div>
-      {#if !echo}
-        <div class="actions">
+      <div class="actions">
           {#if self}
             <button type="button" class="button-primary" data-testid="full-profile-edit" onclick={editProfile}>
               <Icon name="pencil" size={16} />
@@ -361,18 +349,20 @@
               <Icon name="message" size={16} />
               Envoyer un message
             </button>
-            <button
-              type="button"
-              class="icon-button action"
-              title="Appeler"
-              aria-label={`Appeler ${name}`}
-              disabled={busy || kind === "blocked"}
-              data-testid="full-profile-call"
-              onclick={() => void call()}
-            >
-              <Icon name="phone" size={18} />
-            </button>
-            {#if kind === null}
+            {#if !bot}
+              <button
+                type="button"
+                class="icon-button action"
+                title="Appeler"
+                aria-label={`Appeler ${name}`}
+                disabled={busy || kind === "blocked"}
+                data-testid="full-profile-call"
+                onclick={() => void call()}
+              >
+                <Icon name="phone" size={18} />
+              </button>
+            {/if}
+            {#if kind === null && !bot}
               <button
                 type="button"
                 class="icon-button action"
@@ -430,7 +420,6 @@
             {/if}
           {/if}
         </div>
-      {/if}
     </div>
 
     <div class="card">
@@ -513,7 +502,7 @@
         <button type="button" class="ui-tab" role="tab" aria-selected={tab === "activity"} data-testid="full-profile-tab-activity" onclick={() => (tab = "activity")}>
           Activité
         </button>
-        {#if !self && !echo}
+        {#if !self}
           <button type="button" class="ui-tab" role="tab" aria-selected={tab === "guilds"} data-testid="full-profile-tab-guilds" onclick={() => (tab = "guilds")}>
             {mutualTabLabel("guilds", mutuals.guilds.length)}
           </button>
@@ -590,7 +579,7 @@
             onadd={self ? addConnection : undefined}
             testid="full-profile-connections"
           />
-          {#if !self && !echo && !official}
+          {#if !self && !official}
             <section>
               <label class="note">
                 <span class="note-head">
@@ -905,9 +894,9 @@
     background-color: #4f46e5;
     color: #fff;
   }
-  .badge.companion {
-    background-color: #0e7490;
-    color: #fff;
+  .badge.official {
+    background-color: var(--rcord-accent);
+    color: var(--rcord-text-on-accent);
   }
   .badge.bot {
     background-color: #5865f2;

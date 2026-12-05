@@ -5,9 +5,8 @@ pub const SYSTEM_USERNAME: &str = "rcord";
 pub const SYSTEM_FALLBACK_USERNAME: &str = "rcord~official";
 pub const SYSTEM_DISPLAY_NAME: &str = "rcord";
 pub const SYSTEM_PASSWORD_HASH: &str = "!system";
-pub const RESERVED_NAMES: [&str; 9] = [
+pub const RESERVED_NAMES: [&str; 8] = [
     "rcord",
-    "echo",
     "system",
     "systeme",
     "officiel",
@@ -16,8 +15,7 @@ pub const RESERVED_NAMES: [&str; 9] = [
     "moderator",
     "clyde",
 ];
-const BRAND_COMPANIONS: [&str; 14] = [
-    "echo",
+const BRAND_AFFIXES: [&str; 13] = [
     "system",
     "systeme",
     "officiel",
@@ -448,11 +446,7 @@ pub fn is_reserved_name(raw: &str) -> bool {
     let around = shape
         .strip_prefix(brand.as_str())
         .or_else(|| shape.strip_suffix(brand.as_str()));
-    around.is_some_and(|rest| {
-        BRAND_COMPANIONS
-            .iter()
-            .any(|companion| skeleton(companion) == rest)
-    })
+    around.is_some_and(|rest| BRAND_AFFIXES.iter().any(|affix| skeleton(affix) == rest))
 }
 
 fn compact_lowercase(text: &str) -> String {
@@ -546,11 +540,11 @@ mod tests {
             "r\u{200B}cord",
             "\u{FEFF}rcord\u{2060}",
             "r\u{0441}ord",
-            "\u{0435}cho",
+            "syst\u{0435}m",
             "ｒｃｏｒｄ",
-            "Écho",
-            "ECHO",
-            "e\u{301}cho",
+            "Ádmin",
+            "OFFICIAL",
+            "syste\u{301}m",
             "système",
             "SYSTEME",
             "Sys.tem",
@@ -568,17 +562,17 @@ mod tests {
             "\u{1D42B}\u{1D41C}\u{1D428}\u{1D42B}\u{1D41D}",
             "\u{24E1}\u{24D2}\u{24DE}\u{24E1}\u{24D3}",
             "\u{0280}\u{1D04}\u{1D0F}\u{0280}\u{1D05}",
-            "\u{1D49}\u{1D9C}\u{02B0}\u{1D52}",
+            "\u{1D43}\u{1D48}\u{1D50}\u{2071}\u{207F}",
             "\u{1F1F7}\u{1F1E8}\u{1F1F4}\u{1F1F7}\u{1F1E9}",
-            "\u{212F}cho",
+            "syst\u{212F}m",
             "\u{217D}lyde",
             "c1yde",
             "cIyde",
             "rcorcl",
             "rnoderator",
             "R C O R D",
-            "e-c-h-o",
-            "\u{0395}\u{0421}\u{0397}\u{039F}",
+            "a-d-m-i-n",
+            "\u{0421}lyd\u{0395}",
         ] {
             assert!(is_reserved_name(name), "{name:?} must be reserved");
         }
@@ -586,7 +580,6 @@ mod tests {
             "alice",
             "administrateur",
             "admins",
-            "echolalie",
             "rcordfan",
             "systemd",
             "clydette",

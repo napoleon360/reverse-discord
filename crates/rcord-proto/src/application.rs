@@ -178,8 +178,6 @@ pub fn event_gate(event: &str) -> EventGate {
         | "E2EE_KEY_UPDATE"
         | "APPLICATION_COMMANDS_UPDATE"
         | "GUILD_AUTOMATIONS_UPDATE"
-        | "AFK_NOTICE"
-        | "AFK_RETURN"
         | "SYSTEM_CARD_UPDATE"
         | "GIF_FAVORITES_UPDATE"
         | "MEMBER_SCREENING_UPDATE"
@@ -923,6 +921,13 @@ pub fn find_option<'a>(options: &'a [CommandOption], name: &str) -> Option<&'a C
     options.iter().find(|option| option.name == name)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfficialBotStatus {
+    #[serde(default)]
+    pub user: Option<crate::rest::User>,
+    pub online: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1008,9 +1013,7 @@ mod tests {
         "E2EE_KEY_UPDATE",
         "APPLICATION_COMMANDS_UPDATE",
         "GUILD_AUTOMATIONS_UPDATE",
-        crate::echo::AFK_NOTICE,
-        crate::echo::AFK_RETURN,
-        crate::echo::SYSTEM_CARD_UPDATE,
+        crate::notices::SYSTEM_CARD_UPDATE,
     ];
 
     #[test]
@@ -1117,7 +1120,7 @@ mod tests {
         assert_eq!(valid_application_name("a\u{7}b"), None);
         assert_eq!(bot_username("Écho Bot!", 1_234_567_890), "choBot~567890");
         assert_eq!(bot_username("???", 42), "bot~000042");
-        assert!(bot_username("Echo", 9).contains(BOT_USERNAME_MARK));
+        assert!(bot_username("Atlas", 9).contains(BOT_USERNAME_MARK));
     }
 
     #[test]
@@ -1132,7 +1135,7 @@ mod tests {
             command_problem(&spec("echo", vec![option("text", true)])),
             None
         );
-        assert!(command_problem(&spec("Echo", Vec::new())).is_some());
+        assert!(command_problem(&spec("Atlas", Vec::new())).is_some());
         assert!(command_problem(&spec("é", Vec::new())).is_some());
         assert!(command_problem(&spec(&"a".repeat(33), Vec::new())).is_some());
         assert!(

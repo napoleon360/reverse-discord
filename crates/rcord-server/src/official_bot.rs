@@ -1,5 +1,5 @@
 use crate::api::applications::seat_official;
-use crate::auth::{generate_token, Caller};
+use crate::auth::{generate_token, AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use axum::extract::State;
@@ -7,10 +7,10 @@ use axum::routing::get;
 use axum::{Json, Router};
 use rcord_db::repos::applications::{self, NewApplication};
 use rcord_db::repos::official_bot::{self as repo, OfficialBot};
-use rcord_db::repos::{instance, sessions};
-use rcord_proto::application::{bot_username, Intents};
-use rcord_proto::companion::CompanionAiSettings;
+use rcord_db::repos::{instance, sessions, users};
+use rcord_proto::application::{bot_username, Intents, OfficialBotStatus};
 use rcord_proto::ids::{ApplicationId, GuildId, UserId};
+use rcord_proto::instance_ai::InstanceAiSettings;
 use rcord_proto::Permissions;
 use sqlx::SqlitePool;
 use std::io::Write;
@@ -19,7 +19,7 @@ use tracing::{info, warn};
 
 pub const NAME: &str = "Nex";
 pub const DESCRIPTION: &str =
-    "Bot officiel de l’instance : commandes, compagnon, modération et outils du serveur.";
+    "Bot officiel de l’instance : aide, absences, minuteurs, modération et outils du serveur.";
 pub const PROVISION_VAR: &str = "RCORD_OFFICIAL_BOT_PROVISION";
 pub const AUTOSTART_VAR: &str = "RCORD_OFFICIAL_BOT_AUTOSTART";
 const TOKEN_FOLDER: &str = "official-bot";
@@ -230,17 +230,34 @@ pub async fn welcome(state: &AppState, guild_id: GuildId) {
 }
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/official-bot/ai", get(ai_settings))
+    Router::new()
+        .route("/official-bot", get(status))
+        .route("/official-bot/ai", get(ai_settings))
+}
+
+async fn status(
+    State(state): State<AppState>,
+    _user: AuthUser,
+) -> AppResult<Json<OfficialBotStatus>> {
+    let Some(official) = repo::designated(&state.db.pool).await? else {
+        return Ok(Json(OfficialBotStatus {
+            user: None,
+            online: false,
+        }));
+    };
+    let user = users::find_by_id(&state.db.pool, official.bot_user_id).await?;
+    let online = user.is_some() && crate::gateway::presence::is_connected(official.bot_user_id);
+    Ok(Json(OfficialBotStatus { user, online }))
 }
 
 async fn ai_settings(
     State(state): State<AppState>,
     caller: Caller,
-) -> AppResult<Json<CompanionAiSettings>> {
+) -> AppResult<Json<InstanceAiSettings>> {
     if !caller.is_bot() || !repo::is_official(&state.db.pool, caller.id).await? {
         return Err(AppError::Forbidden);
     }
-    Ok(Json(instance::companion_ai(&state.db.pool).await?))
+    Ok(Json(instance::ai_settings(&state.db.pool).await?))
 }
 
 #[cfg(test)]

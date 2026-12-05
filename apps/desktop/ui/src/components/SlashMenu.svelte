@@ -14,18 +14,16 @@
     slashSuggestions,
   } from "../lib/botKit";
   import type { FocusedOption } from "../lib/botKit";
-  import { findNative, nativeInsert, nativeSuggestions } from "../lib/companion";
-  import type { NativeCommand } from "../lib/companion";
-  import { askEnabled } from "../lib/echoRun";
-  import { ECHO_AVATAR } from "../lib/format";
+  import { NATIVE_ORIGIN, findNative, keptBinding, nativeSuggestions } from "../lib/natives";
+  import type { NativeBinding, NativeCommand } from "../lib/natives";
   import { commandLists, commandsFor, pendingInteractions, suggestChoices } from "../lib/slashCommands";
 
   type Props = {
     guildId: Id | null;
     channelId: Id | null;
     content: string;
-    natives?: boolean;
-    onpick: (text: string) => void;
+    binding?: NativeBinding | null;
+    onpick: (text: string, binding: NativeBinding | null) => void;
   };
 
   type Entry =
@@ -35,9 +33,10 @@
     | { kind: "choice"; key: string; focused: FocusedOption; choice: CommandChoice };
 
   const MENU_LIMIT = 25;
+  const NATIVE_ICON = "/brand/rcord-official.svg";
   const AUTOCOMPLETE_DELAY_MS = 250;
 
-  let { guildId, channelId, content, natives = true, onpick }: Props = $props();
+  let { guildId, channelId, content, binding = null, onpick }: Props = $props();
 
   let selected = $state(0);
   let dismissed = $state<string | null>(null);
@@ -51,8 +50,11 @@
   });
 
   const listed = $derived(guildId === null ? [] : ($commandLists[guildId] ?? []));
-  const shadowed = $derived(new Set(listed.map((command) => command.name)));
-  const typed = $derived(findCommand(listed, content));
+  const nativeTyped = $derived.by((): NativeCommand | null => {
+    const name = /^\/([a-z]{1,32})(?=\s|$)/.exec(content)?.[1];
+    return name === undefined || keptBinding(binding, content)?.kind === "app" ? null : findNative(name);
+  });
+  const typed = $derived(nativeTyped === null ? findCommand(listed, content) : null);
   const focused = $derived.by((): FocusedOption | null => {
     const found = typed === null ? null : focusedOption(typed, content);
     return found === null || /\s$/.test(found.partial) ? null : found;
@@ -87,14 +89,12 @@
       key: `app:${command.id}`,
       command,
     }));
-    const own: Entry[] = natives
-      ? nativeSuggestions(content, $askEnabled, shadowed).map((command) => ({
-          kind: "native",
-          key: `native:${command.name}`,
-          command,
-        }))
-      : [];
-    const names = [...apps, ...own];
+    const own: Entry[] = nativeSuggestions(content).map((command) => ({
+      kind: "native",
+      key: `native:${command.name}`,
+      command,
+    }));
+    const names = [...own, ...apps];
     if (names.length > 0 || typed === null) {
       return names.slice(0, MENU_LIMIT);
     }
@@ -132,18 +132,10 @@
     return branch.complete ? branch.leaves : [];
   });
   const nativeHint = $derived.by((): NativeCommand | null => {
-    if (!natives || shown.length > 0 || current !== null) {
+    if (shown.length > 0) {
       return null;
     }
-    const spaced = /^\/echo\s+([a-z]{1,32})\s/.exec(content)?.[1];
-    if (spaced !== undefined) {
-      return findNative(spaced, $askEnabled);
-    }
-    const typed = /^\/([a-z]{1,32})\s/.exec(content)?.[1];
-    if (typed === undefined || shadowed.has(typed)) {
-      return null;
-    }
-    return findNative(typed, $askEnabled);
+    return /^\/[a-z]{1,32}\s/.test(content) ? nativeTyped : null;
   });
   const waiting = $derived(
     $pendingInteractions.filter((entry) => entry.channelId === channelId && entry.messageId === null),
@@ -152,13 +144,13 @@
   function pick(entry: Entry): void {
     selected = 0;
     if (entry.kind === "native") {
-      onpick(nativeInsert(content, entry.command.name));
+      onpick(`/${entry.command.name} `, { kind: "native", name: entry.command.name });
     } else if (entry.kind === "branch") {
-      onpick(branchInsert(content, entry.option));
+      onpick(branchInsert(content, entry.option), { kind: "app", name: entry.command.name, commandId: entry.command.id });
     } else if (entry.kind === "choice") {
-      onpick(choiceInsert(content, entry.focused, entry.choice));
+      onpick(choiceInsert(content, entry.focused, entry.choice), null);
     } else {
-      onpick(`/${entry.command.name} `);
+      onpick(`/${entry.command.name} `, { kind: "app", name: entry.command.name, commandId: entry.command.id });
     }
   }
 
@@ -247,7 +239,7 @@
             </span>
             <span class="origin">{entry.command.application_name}</span>
           {:else}
-            <span class="icon echo" aria-hidden="true"><img src={ECHO_AVATAR} alt="" /></span>
+            <span class="icon native" aria-hidden="true"><img src={NATIVE_ICON} alt="" /></span>
             <span class="main">
               <span class="line">
                 <strong>/{entry.command.name}</strong>
@@ -257,7 +249,7 @@
               </span>
               <span class="description">{entry.command.description}</span>
             </span>
-            <span class="origin">Echo</span>
+            <span class="origin">{NATIVE_ORIGIN}</span>
           {/if}
         </button>
       </li>
@@ -330,7 +322,8 @@
     color: var(--text-on-accent, #fff);
     font-weight: 700;
   }
-  .icon.echo {
+  .icon.native {
+    border-radius: 6px;
     background: transparent;
   }
   .icon img {

@@ -556,21 +556,6 @@ pub(super) async fn post(
             },
         );
     }
-    if !msg.author_bot {
-        let mentioned: Vec<UserId> = msg.mentions.iter().map(|user| user.id).collect();
-        crate::echo::after_message(
-            state,
-            user_id,
-            &mentioned,
-            crate::echo::Place::Channel {
-                guild_id: channel.guild_id,
-                channel_id: channel.id,
-            },
-            msg.id,
-            true,
-        )
-        .await;
-    }
     Ok(msg)
 }
 

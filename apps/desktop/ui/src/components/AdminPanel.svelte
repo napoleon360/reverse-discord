@@ -1005,9 +1005,9 @@
         {/await}
       </section>
 
-      <section aria-labelledby="admin-companion-title">
-        <h3 id="admin-companion-title">Compagnon Echo : IA locale</h3>
-        {#await import("./admin/CompanionAiSettings.svelte") then loaded}
+      <section aria-labelledby="admin-instance-ai-title">
+        <h3 id="admin-instance-ai-title">IA locale de l'instance</h3>
+        {#await import("./admin/InstanceAiSettings.svelte") then loaded}
           <loaded.default />
         {:catch}
           <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Réglages de l'IA locale indisponible hors ligne : reconnectez-vous puis réessayez.</p>

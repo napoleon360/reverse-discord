@@ -1,6 +1,6 @@
 # Echo vers Nex : audit, répartition et fiche de parité (J51d-1)
 
-Fiche du jalon J51d-1 (5 décembre 2026), écrite et vérifiée par exécution **avant tout code**, puis marquée à la fin du jalon. Nex (`bots/nex-rcord/`) devient le robot officiel de l’instance, provisionné et lancé avec `rcord-server`. Echo reste en place jusqu’à J51d-2 : cette passe ne retire aucun code d’Echo, elle prouve que Nex fait mieux et prépare `migrate-echo`.
+Fiche du jalon J51d-1 (5 décembre 2026), écrite et vérifiée par exécution **avant tout code**, puis marquée à la fin du jalon. Nex (`bots/nex-rcord/`) devient le robot officiel de l’instance, provisionné et lancé avec `rcord-server`. Echo reste en place jusqu’à J51d-2 : cette passe ne retire aucun code d’Echo, elle prouve que Nex fait mieux et prépare `migrate-echo`. Echo est retiré en J51d-2 : voir la section 8.
 
 Chaque élément d’Echo est rangé dans une catégorie :
 
@@ -42,7 +42,7 @@ Les défauts de la sonde sont reproduits par des tests de caractérisation qui a
 | Mentions reçues pendant une absence (identifiants seulement, jamais le texte) | `rcord.db`, table `user_afk_mentions` | supprimée | copiées pour les mentions de salon de l’absence en cours ; les mentions de MP ne le sont pas (Nex ne voit pas les MP entre personnes) |
 | Temps vocal par jour UTC | `rcord.db`, table `user_voice_stats` | supprimée | copié en total par jour et par personne, sans serveur (Echo ne le rangeait pas par serveur) |
 | Nombre de messages par personne, salon et jour | aucun : Echo les comptait à la demande dans `messages` et `dm_messages` | — | non copié : Nex compte à partir de son arrivée ; les messages anciens restent dans `rcord.db` |
-| Réglages de l’IA locale (activée, adresse, modèle) | `rcord.db`, table `instance_settings` (`companion_ai_*`) | **restent** (réglage de l’instance, catégorie S) | non copiés : Nex les lit par `GET /official-bot/ai` |
+| Réglages de l’IA locale (activée, adresse, modèle) | `rcord.db`, table `instance_settings` (clés renommées `instance_ai_*` par la migration `0050`, valeurs gardées) | **restent** (réglage de l’instance, catégorie S) | non copiés : Nex les lit par `GET /official-bot/ai` |
 | Visite guidée terminée, dernière version vue | `rcord.db`, `user_ui_preferences` | restent (interface et notes de version) | — |
 | Minuteurs et Pomodoro en cours | navigateur, `localStorage` `rcord.echo.timers:<compte>` | — | **invisibles** pour l’outil (sur l’appareil) ; signalé dans le guide de mise à jour |
 | Taux de change saisis par `/rate` | navigateur, `localStorage` `rcord.echo.rates` | — | **invisibles** (sur l’appareil) ; à ressaisir par `/rate definir` |
@@ -103,8 +103,8 @@ Les défauts de la sonde sont reproduits par des tests de caractérisation qui a
 | Refus dans une conversation secrète | interface | C | — (Nex n’entre jamais dans une conversation chiffrée) | aucun | — |
 | Badge COMPAGNON et avatar d’Echo | interface | C | Nex porte le badge **OFFICIEL** (nouveau) | aucun | e2e `the_official_bot_is_badged_in_users_and_members` |
 | Horodatages `<t:…>` | Markdown de la plateforme | C | — (Nex les emploie dans ses réponses) | aucun | — |
-| Réglages de l’IA (`/admin/companion-ai`, `rcord-cli admin companion-ai`) | réglage de l’instance | S | lus par Nex (`GET /official-bot/ai`) | aucun | e2e `only_the_official_bot_reads_the_instance_ai` |
-| `GET /companion/status` | version, IA disponible | S | — | aucun | — |
+| Réglages de l’IA (`/admin/instance-ai`, `rcord-cli admin instance-ai` depuis J51d-2) | réglage de l’instance | S | lus par Nex (`GET /official-bot/ai`) | aucun | e2e `only_the_official_bot_reads_the_instance_ai` |
+| `GET /instance/status` (ancien chemin d’Echo renommé en J51d-2) | version, IA disponible | S | — | aucun | — |
 | `GET /guilds/{id}/members/{id}/joined` | date d’arrivée | S | — | aucun | — |
 
 ### Fonctions système (restent dans le serveur)
@@ -158,7 +158,7 @@ Le blocage (`40107`) et la fermeture des MP aux robots (`40108`) s’appliquent 
 
 ## 6. Écarts adaptés à rcord (décidés, non des oublis)
 
-1. Avis d’absence public (sans mention, supprimé après 30 s) au lieu d’une carte privée : un robot n’a pas de message privé dans un salon hors interaction ; réglable par serveur (`/config voir` › Compagnon).
+1. Avis d’absence public (sans mention, supprimé après 30 s) au lieu d’une carte privée : un robot n’a pas de message privé dans un salon hors interaction ; réglable par serveur (`/config voir` › Absences et activité, rubrique renommée en J51d-2).
 2. L’absence ne change pas la présence : un robot ne touche pas à la présence d’une personne.
 3. Un MP entre personnes ne compte plus comme mention pendant une absence : Nex ne voit pas ces MP.
 4. `/stats moi` couvre les serveurs où Nex est présent, depuis son arrivée ; les MP ne sont pas comptés.
@@ -170,3 +170,29 @@ Le blocage (`40107`) et la fermeture des MP aux robots (`40108`) s’appliquent 
 ## 7. Marques de fin de jalon
 
 Remplies ligne par ligne dans le compte rendu `docs/etat/j51d-1-nex-officiel.md` (section « Fiche de parité marquée »).
+
+## 8. Retrait d’Echo (J51d-2)
+
+Jalon J51d-2 (5 décembre 2026). Echo disparaît du serveur, du protocole, de la base, du client, des tests actifs et de la documentation active ; il ne reste que dans l’historique git, `docs/archive/` et cette fiche, qui documente la migration. Les commandes de catégorie C sont tranchées dans `docs/parite/commandes-natives.md`.
+
+| Élément | Sort | Marque |
+| --- | --- | --- |
+| `/shrug`, `/tableflip`, `/unflip`, `/me`, `/spoiler` | commandes intégrées de rcord, sans nom ni icône d’Echo | identique |
+| `/status`, `/note`, `/password` | commandes intégrées de rcord ; `/password` dans une fenêtre locale, `/note` refusé dans une conversation secrète | adapté à rcord (un robot ne touche ni à la présence, ni aux notes, ni à un secret) |
+| `/diagnostics` et la partie client de `/ping` (latences de l’API, du gateway et de la voix) | commande intégrée `/diagnostics` ; `/ping` reste à Nex | adapté à rcord |
+| `/echo`, `/clear`, fil local d’Echo | retirés, sans objet | adapté à rcord |
+| Visite guidée | refaite : rcord, Nex (ou les commandes intégrées sans bot désigné), réglages ; tient dans l’écran d’un téléphone (E-29 corrigé) | adapté à rcord |
+| Explications d’erreurs | bulles d’information du client, en français, avec « Ouvrir Confidentialité » ou « Voir les personnes bloquées » | adapté à rcord |
+| Priorité du menu `/` | une commande intégrée tapée en entier l’emporte ; un choix dans le menu fait foi | adapté à rcord |
+| Badge COMPAGNON, avatar d’Echo | retirés ; **OFFICIEL** pour le compte système et le bot désigné | adapté à rcord |
+| Minuteurs et taux restés dans le navigateur (`rcord.echo.*`) | effacés au premier lancement ; à recréer par `/timer` et `/rate definir` | adapté à rcord |
+| `/recap non-lus`, résumé local dans un MP ou un groupe entre personnes | — | non fait (Nex ne lit pas ces conversations) ; section 11, J51e |
+| Commandes du compagnon dans un MP ou un groupe entre personnes, ou une conversation secrète | — | non fait (Nex n’y est pas) ; section 11, J51e |
+| Routes `GET`/`PUT`/`DELETE /users/@me/afk`, `GET`/`DELETE /users/@me/afk/mentions`, `GET /users/@me/stats`, `GET /channels/{id}/echo-stats`, `GET /guilds/{id}/echo-stats`, `POST /companion/ask`, `POST /companion/recap` | retirées : 404 | identique à la cible (fonctions servies par Nex) |
+| `GET /companion/status`, `GET`/`PATCH /admin/companion-ai`, `rcord-cli admin companion-ai` | renommés `GET /instance/status`, `GET`/`PATCH /admin/instance-ai`, `rcord-cli admin instance-ai` ; anciens chemins : 404 | adapté à rcord (le réglage appartient à l’instance) |
+| Événements `AFK_NOTICE`, `AFK_RETURN`, code `40069` | retirés | identique à la cible |
+| Section `echo` de l’export de données | retirée ; l’export garde compte, messages, MP, réglages et fil officiel | identique à la cible |
+| Nom réservé `echo` | libéré ; les autres noms réservés restent | adapté à rcord |
+| Tables `user_afk`, `user_afk_mentions`, `user_voice_stats` | supprimées par la migration `0050`, après la sauvegarde automatique d’avant migration (`backups/pre-migration-0049-to-0050-….db` à côté de `rcord.db`) ; un compte encore en absence retrouve sa présence d’avant | identique à la cible |
+| Fonctions système : compte `rcord`, alertes de connexion et de sécurité, annonces, notes de version, rapport de santé | gardées ; code déplacé dans `repos/notices.rs` et `api/notices.rs` ; tests `e2e_j34_system_v2`, `e2e_system_account`, `j34_system_tests` | identique |
+| `python -m nex_rcord migrate-echo` | lit toujours une sauvegarde d’avant J51d-2 (`rcord-cli admin backup` ou sauvegarde automatique d’avant migration) ; sur une base déjà migrée, il signale l’absence des tables sans rien écrire | identique |

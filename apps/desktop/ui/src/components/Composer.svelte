@@ -17,6 +17,7 @@
   import { localeTag } from "../lib/format";
   import { display } from "../lib/displayPrefs";
   import type { RecordedNote } from "../lib/voiceRecorder";
+  import type { NativeBinding } from "../lib/natives";
   import Icon from "./Icon.svelte";
 
   type Props = {
@@ -34,7 +35,6 @@
     ephemeral?: boolean;
     commandGuild?: Id | null;
     commandChannel?: Id | null;
-    companion?: boolean;
     dropTarget?: boolean;
     dropPlace?: string | null;
     onsticker?: (stickerId: Id) => Promise<boolean>;
@@ -42,7 +42,7 @@
   };
 
   type SlashKit = typeof import("../lib/slashCommands");
-  type EchoKit = typeof import("../lib/echoRun");
+  type NativeKit = typeof import("../lib/nativeRun");
 
   type PendingUpload = {
     key: number;
@@ -96,7 +96,6 @@
     ephemeral = true,
     commandGuild = null,
     commandChannel = null,
-    companion = true,
     dropTarget = false,
     dropPlace = null,
     onsticker,
@@ -104,7 +103,8 @@
   }: Props = $props();
 
   let slash = $state<SlashKit | null>(null);
-  let echo = $state<EchoKit | null>(null);
+  let native = $state<NativeKit | null>(null);
+  let binding = $state<NativeBinding | null>(null);
   let slashMenu = $state<{ handleKey: (event: KeyboardEvent) => boolean } | null>(null);
 
   let pollOpen = $state(false);
@@ -464,13 +464,26 @@
     draftTimer = setTimeout(storeDraft, DRAFT_SAVE_MS);
   }
 
-  function echoContext(): { key: string; guildId: Id | null; channelId: Id | null; dmId: Id | null } {
+  function nativeContext(): { channelId: Id | null; dmId: Id | null } {
     return {
-      key: targetKey,
-      guildId: commandGuild,
-      channelId: commandChannel ?? (uploadTarget !== null && "channelId" in uploadTarget ? uploadTarget.channelId : null),
+      channelId: uploadTarget !== null && "channelId" in uploadTarget ? uploadTarget.channelId : null,
       dmId: uploadTarget !== null && "dmId" in uploadTarget ? uploadTarget.dmId : null,
     };
+  }
+
+  function commandDone(): void {
+    sending = false;
+    notice = null;
+    content = "";
+    binding = null;
+    storeDraft();
+    field?.focus();
+  }
+
+  function commandRefused(message: string): void {
+    sending = false;
+    notice = message;
+    field?.focus();
   }
 
   async function send(): Promise<void> {
@@ -481,75 +494,45 @@
     const command = content.startsWith("/")
       ? content.trim().replace(/^\/([A-Za-z]{1,32})(?=\s|$)/, (_: string, name: string) => `/${name.toLowerCase()}`)
       : "";
-    if (command !== "" && !companion) {
-      const kit = echo ?? (await import("../lib/echoRun"));
-      echo = kit;
-      const outcome = kit.threadOutcome(command);
-      if (outcome.kind === "error") {
-        notice = outcome.message;
-        field?.focus();
+    if (command !== "") {
+      let kit: NativeKit;
+      try {
+        kit = native ?? (await import("../lib/nativeRun"));
+      } catch {
+        notice = "Commandes indisponibles hors ligne : reconnectez-vous puis réessayez.";
         return;
       }
-      if (outcome.kind === "send") {
-        outgoingText = outcome.content;
-      }
-    }
-    if (command !== "" && companion && uploadTarget !== null) {
-      sending = true;
-      if (commandGuild !== null && commandChannel !== null) {
-        const kit = slash ?? (await import("../lib/slashCommands"));
-        slash = kit;
-        const outcome = await kit.runSlash(commandGuild, commandChannel, command);
+      native = kit;
+      const route = kit.routeCommand(command, binding);
+      if (route === "app" && commandGuild !== null && commandChannel !== null) {
+        sending = true;
+        const slashKit = slash ?? (await import("../lib/slashCommands"));
+        slash = slashKit;
+        const outcome = await slashKit.runSlash(commandGuild, commandChannel, command);
         if (outcome.kind === "sent") {
-          sending = false;
-          notice = null;
-          content = "";
-          storeDraft();
-          field?.focus();
+          commandDone();
           return;
         }
         if (outcome.kind === "error" || outcome.kind === "unloaded") {
-          sending = false;
-          notice = outcome.message;
-          field?.focus();
+          commandRefused(outcome.message);
           return;
         }
-      }
-      const kit = echo ?? (await import("../lib/echoRun"));
-      echo = kit;
-      const ran = await kit.runEcho(echoContext(), command);
-      sending = false;
-      if (ran.kind === "handled") {
-        notice = null;
-        content = "";
-        storeDraft();
-        field?.focus();
-        return;
-      }
-      if (ran.kind === "error") {
-        notice = ran.message;
-        field?.focus();
-        return;
-      }
-      if (ran.kind === "poll") {
-        if (onpoll === undefined) {
-          notice = "Les sondages ne sont pas disponibles dans cette conversation.";
-          field?.focus();
-          return;
-        }
-        sending = true;
-        const posted = await onpoll(ran.draft);
         sending = false;
-        if (posted) {
-          notice = null;
-          content = "";
-          storeDraft();
+      } else if (route === "native") {
+        sending = true;
+        const ran = await kit.runNative(nativeContext(), command);
+        if (ran.kind === "handled") {
+          commandDone();
+          return;
         }
-        field?.focus();
-        return;
-      }
-      if (ran.kind === "send") {
-        outgoingText = ran.content;
+        if (ran.kind === "error") {
+          commandRefused(ran.message);
+          return;
+        }
+        sending = false;
+        if (ran.kind === "send") {
+          outgoingText = ran.content;
+        }
       }
     }
     sending = true;
@@ -575,6 +558,7 @@
     } else if (sent) {
       silent = false;
       content = "";
+      binding = null;
       query = null;
       emojiSearch = null;
       notice = null;
@@ -594,11 +578,10 @@
     if (slash === null && commandGuild !== null && content.startsWith("/")) {
       void import("../lib/slashCommands").then((kit) => (slash = kit));
     }
-    if (echo === null && companion && content.startsWith("/")) {
-      void import("../lib/echoRun").then((kit) => {
-        echo = kit;
-        void kit.serverStatus();
-      });
+    if (native === null && content.startsWith("/")) {
+      void import("../lib/nativeRun")
+        .then((kit) => (native = kit))
+        .catch(() => undefined);
     }
     refreshQuery();
     scheduleDraft();
@@ -875,7 +858,7 @@
     if (request === null) {
       return;
     }
-    const matches = (key !== "" && request.key === key && request.submit !== true) || (request.submit === true && companion && target !== "" && request.key === target);
+    const matches = (key !== "" && request.key === key && request.submit !== true) || (request.submit === true && target !== "" && request.key === target);
     if (!matches) {
       return;
     }
@@ -1034,16 +1017,17 @@
   {/if}
 
   <div class="row">
-    {#if echo !== null || (slash !== null && commandGuild !== null)}
+    {#if native !== null || (slash !== null && commandGuild !== null)}
       {#await import("./SlashMenu.svelte") then loaded}
         <loaded.default
           bind:this={slashMenu}
           guildId={commandGuild}
-          natives={companion}
           channelId={commandChannel}
           {content}
-          onpick={(text: string) => {
+          {binding}
+          onpick={(text: string, chosen: NativeBinding | null) => {
             content = text;
+            binding = chosen;
             void placeCaret(text.length);
           }}
         />

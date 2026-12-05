@@ -296,8 +296,6 @@ pub struct DataExport {
     pub showcase: crate::full_profile::ProfileDetails,
     #[serde(default)]
     pub connections: Vec<crate::connections::UserConnection>,
-    #[serde(default)]
-    pub echo: ExportedEcho,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub onboarding_answers: Vec<ExportedOnboardingAnswers>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -319,35 +317,6 @@ pub struct ExportedLibraryGif {
     pub content_type: String,
     pub size_bytes: i64,
     pub created_at: i64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExportedAfkMention {
-    pub message_id: MessageId,
-    #[serde(default)]
-    pub guild_id: Option<GuildId>,
-    #[serde(default)]
-    pub channel_id: Option<ChannelId>,
-    #[serde(default)]
-    pub dm_id: Option<ChannelId>,
-    pub author_id: UserId,
-    pub created_at: i64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExportedVoiceDay {
-    pub day: i64,
-    pub seconds: i64,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExportedEcho {
-    #[serde(default)]
-    pub afk: Option<crate::echo::AfkStatus>,
-    #[serde(default)]
-    pub afk_mentions: Vec<ExportedAfkMention>,
-    #[serde(default)]
-    pub voice_days: Vec<ExportedVoiceDay>,
 }
 
 #[cfg(test)]

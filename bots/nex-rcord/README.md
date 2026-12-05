@@ -23,7 +23,7 @@ Rien à créer ni à copier : au premier démarrage, `rcord-server` crée l’ap
 - **En local** : `tools/scripts/run-local.ps1` prépare `.venv` (`run-nex.ps1 -Prepare`) puis lance `rcord-server`, qui lance Nex ; ses données vont dans `data/nex` et son journal dans `data/nex-logs` (sauf `NEX_DATA_DIR` ou `NEX_LOG_DIR` déjà définis). `-NoNex` lance l’instance sans lui.
 - **Serveurs** : chaque serveur existant et chaque nouveau serveur reçoit Nex avec le rôle « Nex » : voir les salons, écrire, joindre des fichiers, réagir, jamais administrateur. Le propriétaire peut relever ce rôle, un redémarrage ne le rabaisse pas. Un serveur qui expulse, bannit ou désinstalle Nex ne le revoit plus de lui-même ; un administrateur peut le réinstaller par son lien.
 - **Badge** : le compte de Nex porte le badge **OFFICIEL**, dans les messages, la liste des membres et le profil.
-- **Messages privés** : chacun peut écrire à Nex et y lancer ses commandes marquées MP (`/help`, `/ping`, `/info bot`, `/fun`, `/langue`, le compagnon et les outils ci-dessous). Nex y répond avec des fiches, des boutons et des fichiers ; un autre robot reste limité au texte.
+- **Messages privés** : chacun peut écrire à Nex et y lancer ses commandes marquées MP (`/help`, `/ping`, `/info bot`, `/fun`, `/langue`, l’absence, les statistiques, l’IA et les outils ci-dessous). Nex y répond avec des fiches, des boutons et des fichiers ; un autre robot reste limité au texte.
 - **Administration** : `rcord-cli admin official-bot show`, `set <application_id>`, `clear`, `rotate-token` (serveur arrêté possible). Après `rotate-token`, relancez `rcord-server` (ou `nex-rcord.service`).
 - **Vous faisiez déjà tourner Nex à la main** : avant la mise à jour, ajoutez `RCORD_OFFICIAL_BOT_PROVISION=0` à l’environnement de `rcord-server`, pour qu’aucun second Nex ne soit créé. Après la mise à jour, désignez votre application existante (`rcord-cli admin official-bot set <application_id>`), puis `rotate-token` pour écrire son jeton dans le dossier de données. Retirez la variable, videz `NEX_TOKEN` dans `.env` (ou `/etc/nex-rcord/nex.env`), arrêtez l’ancien lancement et relancez `rcord-server` : un même jeton ne tourne qu’une fois (code 3). Commandes complètes : `docs/guide-admin.md`, section 19.
 
@@ -426,9 +426,9 @@ Trois thèmes, **Communauté**, **Gaming** et **Études et dev**, créent des r�
 | `/info avatar [membre]` | avatar en grand, ou un message clair s’il n’y en a pas |
 | `/info banniere [membre]` | bannière du profil, ou un message clair s’il n’y en a pas |
 
-## Compagnon (`/afk`, `/stats`, `/recap`, `/ask`) et outils (`/timer`, `/remind`, `/time`, `/calc`, `/convert`, `/rate`)
+## Absence, statistiques, résumé et IA (`/afk`, `/stats`, `/recap`, `/ask`) et outils (`/timer`, `/remind`, `/time`, `/calc`, `/convert`, `/rate`)
 
-Ces commandes reprennent celles d’Echo, corrigées (fiche `docs/parite/echo-vers-nex.md`). Toutes marchent dans un serveur ; celles marquées MP marchent aussi en message privé avec Nex. Les anciens noms d’Echo (`/absent`, `/minuteur`, `/rappel`, `/math`, `/heure`…) sont des alias de `/help`.
+Depuis J51d-2, ces fonctions n’existent plus que dans Nex : le client rcord ne garde que ses commandes intégrées (`/status`, `/note`, `/password`, `/diagnostics`, `/shrug`, `/tableflip`, `/unflip`, `/me`, `/spoiler`), qu’aucune commande racine de Nex ne doit reprendre (test `test_no_root_command_shadows_a_command_built_into_the_rcord_client`). Fiche : `docs/parite/echo-vers-nex.md`. Toutes marchent dans un serveur ; celles marquées MP marchent aussi en message privé avec Nex. Les noms français courants (`/absent`, `/minuteur`, `/rappel`, `/math`, `/heure`…) sont des alias de recherche de `/help`.
 
 | Commande | Effet |
 |---|---|
@@ -442,7 +442,7 @@ Ces commandes reprennent celles d’Echo, corrigées (fiche `docs/parite/echo-ve
 | `/calc expression`, `/convert valeur de vers` (MP) | calculatrice sans `eval` (séparateurs `1 000` et `2,5`, `×`, `÷`) ; unités, devises (taux fixes de l’euro ou vos taux) et fuseaux |
 | `/rate definir de vers taux`, `liste`, `effacer` (MP) | vos taux de change, liés à votre compte |
 
-Rubrique **Compagnon** de `/config voir` : avis d’absence (et leur durée), statistiques, rappels et minuteurs dans les salons. `/config diagnostic` signale un serveur où Nex ne peut pas écrire, une IA inutilisable, une base des fuseaux absente (paquet `tzdata`) ou un Nex qui n’est pas le bot officiel. `/fun de formule:2d6+3`, `/fun piece nombre:10` et `/fun equipes` reprennent aussi `/roll`, `/coin` et `/team` d’Echo.
+Rubrique **Absences et activité** de `/config voir` : avis d’absence (et leur durée), statistiques, rappels et minuteurs dans les salons. `/config diagnostic` signale un serveur où Nex ne peut pas écrire, une IA inutilisable, une base des fuseaux absente (paquet `tzdata`) ou un Nex qui n’est pas le bot officiel. `/fun de formule:2d6+3`, `/fun piece nombre:10` et `/fun equipes` lancent des dés à formule, plusieurs pièces et forment des équipes.
 
 ## Hébergement (`/owner`)
 
@@ -520,17 +520,19 @@ Nex ne traduit jamais un message chiffré d’une conversation secrète. Si le s
 - **Sauvegardes** : une sauvegarde à chaud vérifiée est écrite dans `data/backups/` toutes les `NEX_BACKUP_HOURS` heures (24 par défaut). Les sauvegardes de plus de 7 jours sont supprimées, sauf la plus récente.
 - **Départ d’un serveur** : quand Nex quitte un serveur, ses données sont gardées 30 jours puis effacées. `/config effacer-donnees` les efface tout de suite.
 - **Journal** : `logs/nex.log`, 5 Mo × 5 fichiers. Jeton et clés n’y apparaissent jamais.
-- **Compagnon** : absences, statistiques (35 jours), minuteurs, rappels, fuseaux et taux de change (migration v9). `/config effacer-donnees` et la purge à 30 jours d’un serveur quitté les effacent pour le serveur ; `/stats effacer` efface celles d’une personne.
+- **Absences et activité** : absences, statistiques (35 jours), minuteurs, rappels, fuseaux et taux de change (migration v9). `/config effacer-donnees` et la purge à 30 jours d’un serveur quitté les effacent pour le serveur ; `/stats effacer` efface celles d’une personne.
 
 ## Reprendre les données d’Echo (`migrate-echo`)
 
 ```
-python -m nex_rcord migrate-echo --source /var/lib/rcord/rcord.db [--data-dir /var/lib/nex-rcord]
+python -m nex_rcord migrate-echo --source /var/lib/rcord/backups/pre-migration-0049-to-0050-<horodatage>.db [--data-dir /var/lib/nex-rcord]
 ```
 
-La commande ouvre `rcord.db` en lecture seule (la base en service, même pendant que `rcord-server` écrit, ou une sauvegarde), sauvegarde `nex.db`, puis copie les absences en cours avec leurs mentions de salon et le temps vocal par jour des 35 derniers jours. Chaque ligne copiée est notée : une seconde exécution ne copie rien. Une absence déjà ouverte dans Nex et un jour déjà compté par Nex sont gardés tels quels. Le rapport, en français, dit ce qui a été copié et ce qui ne l’est pas : minuteurs et taux saisis dans Echo (gardés par le navigateur de chaque appareil), nombre de messages (Nex compte depuis son arrivée), réglages de l’IA (Nex les lit dans l’instance). Codes de sortie : 0 fait, 2 source refusée, 3 `nex.db` impossible à écrire.
+Depuis J51d-2, la migration `0050` de rcord supprime les tables d’Echo : la source est une copie prise **avant** la mise à jour, soit la copie automatique que `rcord-server` écrit dans `backups/` avant d’appliquer la migration, soit une sauvegarde `rcord-cli admin backup` faite avec le binaire encore installé (tout nouveau `rcord-cli` migre la base avant de la sauvegarder). Une base déjà migrée est refusée (code 2) avec un message qui le dit. Procédure complète : `docs/guide-admin.md`, section 19.
 
-Sous systemd, l’utilisateur `nex` ne peut pas lire `/var/lib/rcord` (`0700`, propriété de `rcord`) : passez par une sauvegarde, confiée à `nex` le temps de l’import, puis supprimée, car elle contient les empreintes des sessions et des jetons.
+La commande ouvre la copie en lecture seule, sauvegarde `nex.db`, puis copie les absences en cours avec leurs mentions de salon et le temps vocal par jour des 35 derniers jours. Chaque ligne copiée est notée : une seconde exécution ne copie rien. Une absence déjà ouverte dans Nex et un jour déjà compté par Nex sont gardés tels quels. Le rapport, en français, dit ce qui a été copié et ce qui ne l’est pas : minuteurs et taux saisis dans Echo (gardés par le navigateur de chaque appareil), nombre de messages (Nex compte depuis son arrivée), réglages de l’IA (Nex les lit dans l’instance). Codes de sortie : 0 fait, 2 source refusée, 3 `nex.db` impossible à écrire.
+
+Sous systemd, l’utilisateur `nex` ne peut pas lire `/var/lib/rcord` (`0700`, propriété de `rcord`) : passez par une copie confiée à `nex` le temps de l’import, puis supprimée, car elle contient les empreintes des sessions et des jetons. La sauvegarde se prend **avant** `deploy-pi.sh`, avec le `rcord-cli` encore installé :
 
 ```bash
 sudo bash -c 'set -a; . /etc/rcord/rcord.env; set +a; runuser -u rcord -- /opt/rcord/rcord-cli admin backup'
@@ -541,7 +543,7 @@ sudo rm /var/lib/nex-rcord/echo-source.db
 sudo systemctl start nex-rcord
 ```
 
-La première commande affiche le dossier de la sauvegarde (`/var/lib/rcord/backups/rcord-<horodatage>`).
+La première commande affiche le dossier de la sauvegarde (`/var/lib/rcord/backups/rcord-<horodatage>`). Les autres se lancent après la mise à jour. Sans cette sauvegarde, prenez la copie automatique `/var/lib/rcord/backups/pre-migration-0049-to-0050-<horodatage>.db` comme source de `install`.
 
 ## Codes de sortie
 
@@ -562,4 +564,4 @@ PYTHONPATH=../../sdk/python python -m unittest discover -s tests -t .
 npx --yes pyright@1.1.408
 ```
 
-Les tests en conditions réelles lancent un vrai `rcord-server` éphémère : `tests/test_live.py` (modération, Nex comme processus séparé), `tests/test_live_security.py` (AutoMod, captcha image et défi sans image, carte de bienvenue, règlement, panneau de rôles, anti-raid déclenché puis levé, bannissement avec purge, Nex dans le même processus), `tests/test_live_levels.py` (niveaux, carte de rang, fonds, classements), `tests/test_live_economy.py` (quotidien, travail, boutique et rôle temporaire, achat en bourse et graphique PNG, blackjack, duel de pile ou face) `tests/test_live_tickets.py` (panneau, formulaire, salon privé, prise en charge, transcript HTML téléchargé, message privé) , `tests/test_live_community.py` (rubriques de `/config voir`, giveaway tiré, liste d’attente et MP de promotion, statut de suggestion et MP, vocal temporaire verrouillé, masqué puis réaffiché, qui survit à un redémarrage puis disparaît, anniversaire annoncé au redémarrage avec son rôle) `tests/test_live_official.py` (bot officiel : `/calc`, minuteur en MP mis à jour sur place puis sonnerie, `/ask` sans IA, absence et mentions dans un serveur, `migrate-echo` contre la base en service, puis `rcord-server` qui lance et arrête Nex lui-même) et `tests/test_live_tools.py` (sondage voté, commande personnalisée par `/perso` et par déclencheur, recherche dans `/help`, `/ping`, `/profil`, `/owner botstats`, salon de statistiques, thème déployé, assistant de démarrage, sonde `/health` ouverte puis fermée). Ils ne s’exécutent que si `target/debug/rcord-server` existe (`cargo build -p rcord-server`) ou si `RCORD_SERVER_BIN` désigne un binaire. `tests/test_live_music.py` (radio sur deux serveurs à la fois, cadence mesurée au SFU, `skip`, `leave`, avec et sans ffmpeg) demande aussi `target/debug/rcord-voice` (`RCORD_VOICE_BIN`).
+Les tests en conditions réelles lancent un vrai `rcord-server` éphémère : `tests/test_live.py` (modération, Nex comme processus séparé), `tests/test_live_security.py` (AutoMod, captcha image et défi sans image, carte de bienvenue, règlement, panneau de rôles, anti-raid déclenché puis levé, bannissement avec purge, Nex dans le même processus), `tests/test_live_levels.py` (niveaux, carte de rang, fonds, classements), `tests/test_live_economy.py` (quotidien, travail, boutique et rôle temporaire, achat en bourse et graphique PNG, blackjack, duel de pile ou face) `tests/test_live_tickets.py` (panneau, formulaire, salon privé, prise en charge, transcript HTML téléchargé, message privé) , `tests/test_live_community.py` (rubriques de `/config voir`, giveaway tiré, liste d’attente et MP de promotion, statut de suggestion et MP, vocal temporaire verrouillé, masqué puis réaffiché, qui survit à un redémarrage puis disparaît, anniversaire annoncé au redémarrage avec son rôle) `tests/test_live_official.py` (bot officiel : `/calc`, minuteur en MP mis à jour sur place puis sonnerie, `/ask` sans IA, absence et mentions dans un serveur, `migrate-echo` refusé sur la base en service, déjà migrée (`PUT /users/@me/afk` y répond 404), puis `rcord-server` qui lance et arrête Nex lui-même) et `tests/test_live_tools.py` (sondage voté, commande personnalisée par `/perso` et par déclencheur, recherche dans `/help`, `/ping`, `/profil`, `/owner botstats`, salon de statistiques, thème déployé, assistant de démarrage, sonde `/health` ouverte puis fermée). Ils ne s’exécutent que si `target/debug/rcord-server` existe (`cargo build -p rcord-server`) ou si `RCORD_SERVER_BIN` désigne un binaire. `tests/test_live_music.py` (radio sur deux serveurs à la fois, cadence mesurée au SFU, `skip`, `leave`, avec et sans ffmpeg) demande aussi `target/debug/rcord-voice` (`RCORD_VOICE_BIN`).

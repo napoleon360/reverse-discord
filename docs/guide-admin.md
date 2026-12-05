@@ -488,9 +488,9 @@ Ouvrez 3478 (UDP et TCP), 5349 (TCP) et la plage de relais de coturn (`min-port`
 - **AutoMod** : deux déclencheurs. « Rafales de messages identiques » compare les messages récents d’un auteur sur tout le serveur (empreinte normalisée, trigrammes, seuil de ressemblance) ; « Vague d’arrivées » compte les arrivées par invitation ou par Découvrir (jamais les robots) et ouvre un confinement : invitations suspendues (`40101`), nouveaux arrivants en attente (`40102`, lecture seule), alerte dans un salon de logs. Le confinement se lève seul à son échéance ou par « Lever le confinement » (`DELETE /guilds/{id}/automod/raid`). Le suivi des rafales et des arrivées vit en mémoire : un redémarrage le remet à zéro, pas les confinements en cours.
 - **Bibliothèque GIF** : les GIF et WebP animés importés vont dans `<RCORD_DATA_DIR>/emojis/` (`gl_<id>_gif`, `gl_<id>_webp`), sont sauvegardés, purgés et comptés dans le quota de leur auteur, et effacés avec son compte. Un administrateur de l’instance peut retirer n’importe quel GIF de la bibliothèque.
 
-## 19. Nex, bot officiel de l’instance (J51d-1)
+## 19. Nex, bot officiel de l’instance (J51d-1, J51d-2)
 
-Nex remplace Echo comme robot de l’instance ; Echo reste en place jusqu’à J51d-2. Fiche de parité et choix : `docs/parite/echo-vers-nex.md`, compte rendu : `docs/etat/j51d-1-nex-officiel.md`.
+Nex est le bot officiel de l’instance. Depuis J51d-2, il fait seul l’absence, les statistiques, le résumé, l’IA locale, les minuteurs et les rappels datés (`/remind`) ; le client ne garde que ses commandes intégrées (`/status`, `/note`, `/password`, `/diagnostics`, `/shrug`…). Fiches de parité : `docs/parite/echo-vers-nex.md` et `docs/parite/commandes-natives.md` ; comptes rendus : `docs/etat/j51d-1-nex-officiel.md` et `docs/etat/j51d-2-retrait-echo.md`.
 
 ### Ce que fait `rcord-server` au démarrage
 
@@ -528,7 +528,7 @@ Ces commandes ouvrent la base directement et marchent serveur arrêté.
 
 L’ancien `rcord-cli` ne connaît pas `official-bot`, et `deploy-pi.sh` redémarre `rcord-server` aussitôt installé : la désignation se fait donc après la mise à jour, le provisionnement coupé entre-temps pour qu’aucun second Nex ne soit créé.
 
-1. **Avant la mise à jour**, ajoutez `RCORD_OFFICIAL_BOT_PROVISION=0` à `/etc/rcord/rcord.env` (sous Windows, à l’environnement de `rcord-server`).
+1. **Avant la mise à jour**, ajoutez `RCORD_OFFICIAL_BOT_PROVISION=0` à `/etc/rcord/rcord.env` (sous Windows, à l’environnement de `rcord-server`). Si l’instance avait des absences ou du temps vocal à reprendre, prenez aussi une sauvegarde avec le `rcord-cli` **encore installé** (section « Retrait des tables d’Echo » ci-dessous) : la mise à jour les supprime.
 2. Mettez à jour (`deploy-pi.sh`). Désignez votre application Nex avec le nouveau CLI, puis écrivez son jeton dans le dossier de données ; l’ancien jeton cesse de marcher :
 
    ```bash
@@ -542,10 +542,40 @@ L’ancien `rcord-cli` ne connaît pas `official-bot`, et `deploy-pi.sh` redéma
 
 Les données de Nex (`nex.db`) sont gardées ; Nex les migre en v9 au démarrage, après une copie.
 
-### Reprendre les données d’Echo
+5. Reprenez les absences et le temps vocal depuis la sauvegarde de l’étape 1 (section suivante).
 
-`python -m nex_rcord migrate-echo --source <rcord.db> [--data-dir <dossier de Nex>]` copie dans Nex les absences en cours, leurs mentions de salon et le temps vocal des 35 derniers jours, en lisant `rcord.db` en lecture seule. Une seconde exécution ne copie rien. Détail et codes de sortie : `bots/nex-rcord/README.md`, section « Reprendre les données d’Echo ». Jamais essayée sur une base de production.
+### Retrait des tables d’Echo (J51d-2) et reprise dans Nex
+
+La migration `0050` supprime les tables `user_afk`, `user_afk_mentions` et `user_voice_stats`, rend leur présence d’avant aux comptes encore absents et renomme les clés de l’IA locale (`instance_ai_*`, valeurs gardées). Avant de l’appliquer, `rcord-server` copie la base dans `backups/pre-migration-0049-to-0050-<horodatage>.db`, à côté de `rcord.db` (`/var/lib/rcord/backups/` sur le Pi). Cette copie, ou une sauvegarde prise **avant** la mise à jour, est la seule source de `migrate-echo` : la base en service n’a plus ces tables.
+
+Attention : toute commande du **nouveau** `rcord-cli` qui ouvre la base, `admin backup` compris, applique d’abord les migrations. Une sauvegarde prise après la mise à jour n’a donc plus les tables d’Echo ; prenez-la avec le binaire encore installé, ou servez-vous de la copie automatique.
+
+Sous systemd (Pi) :
+
+1. Avant `deploy-pi.sh`, avec le `rcord-cli` encore installé :
+
+   ```bash
+   sudo bash -c 'set -a; . /etc/rcord/rcord.env; set +a; runuser -u rcord -- /opt/rcord/rcord-cli admin backup'
+   ```
+
+   La commande affiche le dossier de la sauvegarde (`/var/lib/rcord/backups/rcord-<horodatage>`). `set -a` charge `DATABASE_URL` depuis `/etc/rcord/rcord.env` : sans elle, le CLI ouvrirait une autre base.
+2. Mettez à jour (`deploy-pi.sh`). Au démarrage, `rcord-server` copie la base, applique `0050` et l’écrit dans son journal (`database saved before applying migrations`).
+3. Importez dans Nex, puis supprimez la copie confiée à `nex` (elle contient les empreintes des sessions et des jetons) :
+
+   ```bash
+   sudo install -m 600 -o nex -g nex /var/lib/rcord/backups/rcord-<horodatage>/rcord.db /var/lib/nex-rcord/echo-source.db
+   sudo systemctl stop nex-rcord
+   sudo runuser -u nex -- bash -c 'cd /opt/nex-rcord && venv/bin/python -m nex_rcord migrate-echo --source /var/lib/nex-rcord/echo-source.db --data-dir /var/lib/nex-rcord'
+   sudo rm /var/lib/nex-rcord/echo-source.db
+   sudo systemctl start nex-rcord
+   ```
+
+   Sans sauvegarde à l’étape 1, remplacez la source par la copie automatique : `/var/lib/rcord/backups/pre-migration-0049-to-0050-<horodatage>.db`.
+
+Sous Windows, en développement : la copie automatique est dans `data\backups\` ; donnez toujours `DATABASE_URL` explicitement à une commande `rcord-cli`, sinon elle ouvre et migre `data\rcord.db`.
+
+`python -m nex_rcord migrate-echo --source <copie> [--data-dir <dossier de Nex>]` copie dans Nex les absences en cours, leurs mentions de salon et le temps vocal des 35 derniers jours, en lisant la copie en lecture seule. Une seconde exécution ne copie rien ; une base déjà migrée est refusée (code 2) avec un message qui demande la copie d’avant la mise à jour. Minuteurs et taux de change restés dans les navigateurs ne sont pas repris : le client les efface à son premier lancement, `/timer` et `/rate definir` les recréent dans Nex. Détail et codes de sortie : `bots/nex-rcord/README.md`, section « Reprendre les données d’Echo ». Jamais essayée sur une base de production.
 
 ### IA de `/ask` et `/recap ia`
 
-Nex lit le réglage d’IA du Panneau Admin (`GET /official-bot/ai`, jamais de clé) et appelle le service avec la bibliothèque standard Python, avec la même règle que l’instance : seule une adresse locale ou privée est acceptée (nom résolu puis épinglé, aucune redirection), 15 s et 64 Kio au plus. Sans IA réglée, `/ask` l’explique et `/config diagnostic` le signale.
+L’IA locale se règle dans le Panneau Admin (« IA locale de l’instance ») ou par `rcord-cli admin instance-ai --enabled true --endpoint <adresse> --model <modèle>` (nommée `admin companion-ai` avant J51d-2). Nex lit ce réglage (`GET /official-bot/ai`, jamais de clé) et appelle le service avec la bibliothèque standard Python, avec la même règle que l’instance : seule une adresse locale ou privée est acceptée (nom résolu puis épinglé, aucune redirection), 15 s et 64 Kio au plus. Sans IA réglée, `/ask` l’explique et `/config diagnostic` le signale.

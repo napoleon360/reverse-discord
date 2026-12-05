@@ -1,8 +1,8 @@
 use super::begin_immediate;
 use super::read_states;
 use super::users::{map_user, UserRow};
-use rcord_proto::echo::SystemCard;
 use rcord_proto::ids::{ChannelId, MessageId, Snowflake, UserId};
+use rcord_proto::notices::SystemCard;
 use rcord_proto::rest::User;
 use rcord_proto::system::{
     AnnouncementSeverity, SystemAnnouncement, SystemNoticeKind, SYSTEM_DISPLAY_NAME,
@@ -279,7 +279,7 @@ pub async fn deliver_with_card(
         .execute(&mut *tx)
         .await?;
         if let Some(card) = card {
-            super::echo::insert_card(&mut tx, slot.message_id, slot.user_id, card, now).await?;
+            super::notices::insert_card(&mut tx, slot.message_id, slot.user_id, card, now).await?;
         }
         read_states::advance_dm_author(&mut tx, dm_id, system_id, slot.message_id).await?;
         read_states::bump_dm_unread(&mut tx, dm_id, system_id).await?;

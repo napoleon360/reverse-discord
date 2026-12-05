@@ -131,7 +131,6 @@ const CRYSTAL_SIGNATURES: Readonly<Record<string, number>> = {
   vip_alert: 1318.51,
   reminder: 493.88,
   whisper: 1244.51,
-  timer: 1174.66,
 };
 
 const PAIRS: ReadonlyArray<readonly [SoundEvent, SoundEvent]> = [
@@ -142,9 +141,9 @@ const PAIRS: ReadonlyArray<readonly [SoundEvent, SoundEvent]> = [
   ["stream_start", "stream_stop"],
 ];
 
-test("the twenty sound events follow the signature table and every envelope stays inside its note", () => {
-  assert.equal(SOUND_EVENTS.length, 20);
-  assert.equal(new Set(SOUND_EVENTS).size, 20);
+test("the nineteen sound events follow the signature table and every envelope stays inside its note", () => {
+  assert.equal(SOUND_EVENTS.length, 19);
+  assert.equal(new Set(SOUND_EVENTS).size, 19);
   assert.deepEqual([...SOUND_EVENTS].sort(), Object.keys(CRYSTAL_SIGNATURES).sort());
   for (const event of SOUND_EVENTS) {
     assert.ok(SOUND_LABELS[event].length > 0, event);

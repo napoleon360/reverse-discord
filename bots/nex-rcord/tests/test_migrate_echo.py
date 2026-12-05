@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import shutil
 import sqlite3
 import tempfile
@@ -11,7 +12,7 @@ from pathlib import Path
 
 from nex_rcord import migrate_echo
 from nex_rcord.core.db import Database
-from nex_rcord.migrate_echo import EXIT_OK, EXIT_SOURCE, SourceError, migrate, open_source
+from nex_rcord.migrate_echo import ECHO_REMOVED_AT, EXIT_OK, EXIT_SOURCE, SourceError, earlier_copies, migrate, open_source
 
 from .support import Clock, quiet_logger
 
@@ -23,6 +24,23 @@ ECHO_SCHEMA = (
     "CREATE TABLE user_afk_mentions (user_id INTEGER NOT NULL, message_id INTEGER NOT NULL, absence_id INTEGER NOT NULL, guild_id INTEGER, channel_id INTEGER, dm_id INTEGER, author_id INTEGER NOT NULL, created_at INTEGER NOT NULL, closed_at INTEGER, PRIMARY KEY (user_id, message_id)) WITHOUT ROWID",
     "CREATE TABLE user_voice_stats (user_id INTEGER NOT NULL, day INTEGER NOT NULL, seconds INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, day)) WITHOUT ROWID",
 )
+
+RCORD_MIGRATIONS = Path(__file__).resolve().parents[3] / "crates" / "rcord-db" / "migrations"
+
+
+def rcord_database(path: Path, last: int) -> None:
+    connection = sqlite3.connect(str(path))
+    try:
+        connection.execute("CREATE TABLE _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT NOT NULL, installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, success BOOLEAN NOT NULL, checksum BLOB NOT NULL, execution_time BIGINT NOT NULL)")
+        for script in sorted(RCORD_MIGRATIONS.glob("*.sql")):
+            version = int(script.name.split("_", 1)[0])
+            if version > last:
+                continue
+            connection.executescript(script.read_text(encoding="utf-8"))
+            connection.execute("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (?, ?, 1, x'00', 0)", (version, script.stem))
+        connection.commit()
+    finally:
+        connection.close()
 
 
 def digest(path: Path) -> str:
@@ -201,3 +219,88 @@ class MigrateEcho(unittest.TestCase):
             code = migrate_echo.main(["--source", str(self.folder / "absent.db"), "--data-dir", str(self.data)])
         self.assertEqual(code, EXIT_SOURCE)
         self.assertIn("Fichier introuvable", refused.getvalue())
+
+
+@unittest.skipUnless(RCORD_MIGRATIONS.is_dir(), "the rcord-db migrations are read from the repository")
+class MigrateEchoAfterRemoval(unittest.TestCase):
+    def setUp(self) -> None:
+        self._temp = tempfile.TemporaryDirectory()
+        self.folder = Path(self._temp.name)
+        self.instance = self.folder / "rcord-data"
+        self.backups = self.instance / "backups"
+        self.backups.mkdir(parents=True)
+        self.data = self.folder / "nex"
+        self.clock = Clock(float(NOW))
+        self.before = self.folder / "rcord-0049.db"
+        rcord_database(self.before, ECHO_REMOVED_AT - 1)
+        connection = sqlite3.connect(str(self.before))
+        try:
+            connection.execute("INSERT INTO users (id, username, password_hash, presence_status) VALUES (1004, 'alice', 'hash', 'idle')")
+            connection.execute("INSERT INTO user_afk (user_id, reason, since, previous_status, until, absence_id) VALUES (1004, 'Déjeuner', ?, 'online', ?, 31)", (NOW - 600, NOW + 3_600))
+            connection.execute("INSERT INTO user_voice_stats (user_id, day, seconds) VALUES (1004, ?, 900)", (TODAY - 1,))
+            connection.commit()
+        finally:
+            connection.close()
+
+    def tearDown(self) -> None:
+        self._temp.cleanup()
+
+    def cli_backup(self, stamp: str, version: int) -> Path:
+        folder = self.backups / f"rcord-{stamp}"
+        folder.mkdir()
+        shutil.copyfile(self.before, folder / "rcord.db")
+        (folder / "manifest.json").write_text(json.dumps({"created_at": NOW, "schema_version": version, "files": 0, "database_bytes": 1}), encoding="utf-8")
+        return folder
+
+    def migrated(self) -> Path:
+        database = self.instance / "rcord.db"
+        shutil.copyfile(self.before, database)
+        connection = sqlite3.connect(str(database))
+        try:
+            for script in sorted(RCORD_MIGRATIONS.glob("*.sql")):
+                version = int(script.name.split("_", 1)[0])
+                if version >= ECHO_REMOVED_AT:
+                    connection.executescript(script.read_text(encoding="utf-8"))
+                    connection.execute("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (?, ?, 1, x'00', 0)", (version, script.stem))
+            connection.commit()
+            self.assertEqual(connection.execute("SELECT presence_status FROM users WHERE id = 1004").fetchone()[0], "online")
+        finally:
+            connection.close()
+        return database
+
+    def test_the_folder_written_by_rcord_cli_admin_backup_is_read(self) -> None:
+        folder = self.cli_backup("20261205-120000000", ECHO_REMOVED_AT - 1)
+        report = migrate(folder, self.data, self.clock, quiet_logger())
+        self.assertEqual((report.absences, report.voice_days), (1, 1))
+        self.assertEqual(migrate(folder / "rcord.db", self.data, self.clock, quiet_logger()).already, 2)
+
+    def test_a_database_past_0050_points_to_the_copies_taken_before(self) -> None:
+        database = self.migrated()
+        with self.assertRaises(SourceError) as refused:
+            open_source(database)
+        self.assertIn("Aucune copie trouvée", str(refused.exception))
+        self.assertIn("rcord-cli admin backup", str(refused.exception))
+        automatic = self.backups / "pre-migration-0049-to-0050-1796493473000.db"
+        shutil.copyfile(self.before, automatic)
+        self.cli_backup("20261205-110000000", ECHO_REMOVED_AT - 1)
+        self.cli_backup("20261206-090000000", ECHO_REMOVED_AT)
+        (self.backups / "pre-migration-0050-to-0051-1796493473000.db").write_bytes(b"")
+        copies = earlier_copies(database)
+        self.assertEqual(sorted(path.name for path in copies), sorted([automatic.name, "rcord-20261205-110000000"]))
+        with self.assertRaises(SourceError) as pointed:
+            open_source(database)
+        self.assertIn(f"{ECHO_REMOVED_AT:04d}", str(pointed.exception))
+        self.assertIn(str(automatic), str(pointed.exception))
+        report = migrate(automatic, self.data, self.clock, quiet_logger())
+        self.assertEqual(report.absences, 1)
+
+    def test_the_command_line_names_the_copy_to_use(self) -> None:
+        database = self.migrated()
+        automatic = self.backups / "pre-migration-0049-to-0050-1796493473000.db"
+        shutil.copyfile(self.before, automatic)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = migrate_echo.main(["--source", str(database), "--data-dir", str(self.data)])
+        self.assertEqual(code, EXIT_SOURCE)
+        self.assertIn(str(automatic), output.getvalue())
+        self.assertFalse((self.data / "nex.db").exists())

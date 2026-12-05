@@ -1,9 +1,7 @@
 mod support;
 
-use axum::routing::post;
-use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
-use rcord_db::repos::{echo as echo_repo, users};
+use rcord_db::repos::{notices as notices_repo, users};
 use rcord_db::Db;
 use rcord_proto::ids::{
     ApplicationId, ChannelId, GuildId, InteractionId, Snowflake, SnowflakeGenerator, UserId,
@@ -16,7 +14,7 @@ use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
@@ -25,13 +23,12 @@ use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const SECRET: &str = "0123456789abcdef0123456789abcdef";
-const PASSWORD: &str = "j34 echo second wave passphrase";
-const TOTP_KEY: &str = "j34 echo v2 administrator totp key 0123456789abcdef";
+const PASSWORD: &str = "j34 system second wave passphrase";
+const TOTP_KEY: &str = "j34 system v2 administrator totp key 0123456789abcdef";
 const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 const OP_DISPATCH: u64 = 0;
 const OP_IDENTIFY: u64 = 2;
 const OP_HELLO: u64 = 10;
-const RECAP_ENCRYPTED: u64 = 40069;
 
 static NEXT_WORKER: AtomicU8 = AtomicU8::new(150);
 
@@ -94,7 +91,6 @@ async fn spawn_server(version: &str) -> TestServer {
         .expect("in-memory database");
     let mut state = AppState::new(db.clone(), config);
     state.totp_vault = Arc::new(TotpVault::from_sources(&[TOTP_KEY]));
-    state.companion_timeout = Duration::from_secs(5);
     state.server_version = Arc::from(version);
     let worker = NEXT_WORKER.fetch_add(1, Ordering::Relaxed);
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
@@ -194,10 +190,6 @@ impl TestServer {
 
     async fn patch(&self, path: &str, account: &Account, body: Value) -> (StatusCode, Value) {
         self.call(Method::PATCH, path, account, Some(body)).await
-    }
-
-    async fn delete(&self, path: &str, account: &Account) -> (StatusCode, Value) {
-        self.call(Method::DELETE, path, account, None).await
     }
 
     async fn promote(&self, account: &Account) {
@@ -473,7 +465,7 @@ async fn health_reports_reach_admins_only_and_follow_their_weekly_clock() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
 
-    echo_repo::add_server_errors(&server.db.pool, 2)
+    notices_repo::add_server_errors(&server.db.pool, 2)
         .await
         .expect("recorded errors");
     let (status, sent) = server
@@ -526,7 +518,7 @@ async fn health_reports_reach_admins_only_and_follow_their_weekly_clock() {
         .expect("not due")
         .is_none());
     let week_ago = AppState::now_secs() as i64 - 8 * 86_400;
-    echo_repo::mark_health_report_sent(&server.db.pool, week_ago)
+    notices_repo::mark_health_report_sent(&server.db.pool, week_ago)
         .await
         .expect("backdate");
     let weekly = rcord_server::health::run_if_due(&server.state)
@@ -609,7 +601,7 @@ async fn the_cli_sends_the_health_report_from_the_database() {
         stored,
         [(admin.as_u64() as i64, "announcement".to_string())]
     );
-    assert!(echo_repo::health_report_settings(&db.pool)
+    assert!(notices_repo::health_report_settings(&db.pool)
         .await
         .expect("settings")
         .last_sent_at
@@ -630,7 +622,7 @@ async fn the_changelog_card_is_delivered_once_per_upgrade() {
     let (socket, _) = connect(&server, &carol).await;
     drop(socket);
     let deadline = Instant::now() + FRAME_TIMEOUT;
-    while echo_repo::last_seen_server_version(&server.db.pool, carol.id)
+    while notices_repo::last_seen_server_version(&server.db.pool, carol.id)
         .await
         .expect("version")
         .is_none()
@@ -666,14 +658,14 @@ async fn the_changelog_card_is_delivered_once_per_upgrade() {
         drop(socket);
     }
     assert!(
-        !rcord_server::echo::check_changelog(&server.state, carol.id)
+        !rcord_server::changelog::check_changelog(&server.state, carol.id)
             .await
             .expect("check")
     );
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(server.official_cards(&carol, "changelog", 1).await.len(), 1);
     assert_eq!(
-        echo_repo::last_seen_server_version(&server.db.pool, carol.id)
+        notices_repo::last_seen_server_version(&server.db.pool, carol.id)
             .await
             .expect("version")
             .as_deref(),
@@ -695,237 +687,11 @@ async fn the_changelog_card_is_delivered_once_per_upgrade() {
         .await
         .expect("opt out");
     assert!(
-        !rcord_server::echo::check_changelog(&server.state, carol.id)
+        !rcord_server::changelog::check_changelog(&server.state, carol.id)
             .await
             .expect("opted out")
     );
     assert_eq!(server.cards_now(&carol, "changelog").await.len(), 1);
-}
-
-#[tokio::test]
-async fn stats_sum_the_last_week_and_are_cached_for_a_minute() {
-    let server = spawn_server("0.1.0").await;
-    let alice = server.register("alice_stats").await;
-    let bob = server.register("bob_stats").await;
-    let carol = server.register("carol_stats").await;
-    let (guild_id, channel_id) = server.guild_with(&alice, &[&bob, &carol]).await;
-    let (status, quiet) = server
-        .post(
-            &format!("/guilds/{guild_id}/channels"),
-            &alice,
-            json!({ "name": "calme", "kind": "text" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{quiet}");
-    let quiet_id = quiet["id"].as_str().expect("quiet id").to_string();
-    for index in 0..3 {
-        let (status, _) = server
-            .post(
-                &format!("/channels/{channel_id}/messages"),
-                &alice,
-                json!({ "content": format!("message {index}") }),
-            )
-            .await;
-        assert_eq!(status, StatusCode::OK);
-    }
-    let (status, _) = server
-        .post(
-            &format!("/channels/{quiet_id}/messages"),
-            &alice,
-            json!({ "content": "seul" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = server
-        .post(
-            &format!("/channels/{channel_id}/messages"),
-            &bob,
-            json!({ "content": "bob parle" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let today = rcord_proto::echo::stats_day(AppState::now_secs() as i64);
-    let alice_id = UserId::from_u64(alice.id.as_u64());
-    echo_repo::add_voice_seconds(
-        &server.db.pool,
-        &[
-            (alice_id, today, 600),
-            (alice_id, today - 1, 300),
-            (alice_id, today - 9, 7_200),
-        ],
-    )
-    .await
-    .expect("voice time");
-
-    let (status, stats) = server.get("/users/@me/stats", &alice).await;
-    assert_eq!(status, StatusCode::OK, "{stats}");
-    assert_eq!(stats["window_days"], 7);
-    assert_eq!(stats["messages_sent"], 4);
-    assert_eq!(stats["voice_secs"], 900);
-    let top = stats["top_channels"].as_array().expect("top channels");
-    assert_eq!(top.len(), 2, "{stats}");
-    assert_eq!(top[0]["channel_id"], channel_id.as_str());
-    assert_eq!(top[0]["messages"], 3);
-    assert_eq!(top[0]["guild_name"], "Salle J34");
-    assert_eq!(top[1]["channel_id"], quiet_id.as_str());
-
-    let (status, _) = server
-        .post(
-            &format!("/channels/{channel_id}/messages"),
-            &alice,
-            json!({ "content": "encore" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, cached) = server.get("/users/@me/stats", &alice).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(cached["messages_sent"], 4, "served from the 60 s cache");
-    assert_eq!(cached["generated_at"], stats["generated_at"]);
-    let fresh = rcord_server::echo::user_stats(&server.state, alice_id)
-        .await
-        .expect("stats");
-    assert_eq!(fresh.messages_sent, 4);
-
-    let (status, bob_stats) = server.get("/users/@me/stats", &bob).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(bob_stats["messages_sent"], 1);
-    assert_eq!(bob_stats["voice_secs"], 0);
-
-    let (status, lounge) = server
-        .post(
-            &format!("/guilds/{guild_id}/channels"),
-            &alice,
-            json!({ "name": "salon vocal", "kind": "voice" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{lounge}");
-    let (status, joined) = server
-        .post(
-            "/voice/join",
-            &carol,
-            json!({ "guild_id": guild_id, "channel_id": lounge["id"] }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{joined}");
-    let carol_id = UserId::from_u64(carol.id.as_u64());
-    assert!(server
-        .state
-        .voice
-        .participants()
-        .iter()
-        .any(|(user_id, _)| *user_id == carol_id));
-    tokio::time::sleep(Duration::from_millis(1_200)).await;
-    let counted = rcord_server::echo::sample_voice(&server.state, Duration::from_secs(60))
-        .await
-        .expect("voice sample");
-    assert_eq!(counted, 1);
-    let (status, carol_stats) = server.get("/users/@me/stats", &carol).await;
-    assert_eq!(status, StatusCode::OK);
-    let voiced = carol_stats["voice_secs"].as_i64().expect("voice secs");
-    assert!((1..=60).contains(&voiced), "{carol_stats}");
-    let (status, _) = server.post("/voice/leave", &carol, json!({})).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        rcord_server::echo::sample_voice(&server.state, Duration::from_secs(60))
-            .await
-            .expect("empty sample"),
-        0
-    );
-}
-
-#[tokio::test]
-async fn afk_answers_mentioners_and_clears_on_the_next_message() {
-    let server = spawn_server("0.1.0").await;
-    let alice = server.register("alice_afk").await;
-    let bob = server.register("bob_afk").await;
-    let (_, channel_id) = server.guild_with(&alice, &[&bob]).await;
-    let (status, refused) = server
-        .put(
-            "/users/@me/afk",
-            &alice,
-            json!({ "reason": "x".repeat(121) }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
-    let (status, afk) = server
-        .put(
-            "/users/@me/afk",
-            &alice,
-            json!({ "reason": "  Pause\ncafé  " }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{afk}");
-    assert_eq!(afk["reason"], "Pause café");
-    let since = afk["since"].as_i64().expect("since");
-    let alice_id = UserId::from_u64(alice.id.as_u64());
-    assert_eq!(
-        users::presence_status(&server.db.pool, alice_id)
-            .await
-            .expect("presence")
-            .as_str(),
-        "idle"
-    );
-    let (status, shown) = server.get("/users/@me/afk", &alice).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(shown["since"], since);
-
-    let (mut bob_socket, _) = connect(&server, &bob).await;
-    let (status, posted) = server
-        .post(
-            &format!("/channels/{channel_id}/messages"),
-            &bob,
-            json!({ "content": format!("Tu es là <@{}> ?", alice.id) }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{posted}");
-    let notice = dispatch_where(&mut bob_socket, "AFK_NOTICE", |_| true).await;
-    assert_eq!(notice["channel_id"], channel_id.as_str());
-    assert_eq!(notice["message_id"], posted["id"]);
-    assert_eq!(notice["users"][0]["user_id"], alice.id.to_string());
-    assert_eq!(notice["users"][0]["reason"], "Pause café");
-    assert_eq!(notice["users"][0]["since"], since);
-
-    let (status, _) = server
-        .post(
-            &format!("/channels/{channel_id}/messages"),
-            &alice,
-            json!({ "content": "Me revoilà" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let deadline = Instant::now() + FRAME_TIMEOUT;
-    loop {
-        let (status, current) = server.get("/users/@me/afk", &alice).await;
-        assert_eq!(status, StatusCode::OK);
-        let presence = users::presence_status(&server.db.pool, alice_id)
-            .await
-            .expect("presence");
-        if current.is_null() && presence.as_str() == "online" {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "afk never cleared or status never restored: {current} {}",
-            presence.as_str()
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let (status, _) = server
-        .post(
-            &format!("/channels/{channel_id}/messages"),
-            &bob,
-            json!({ "content": format!("Re <@{}>", alice.id) }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let quiet = tokio::time::timeout(
-        Duration::from_millis(400),
-        dispatch_where(&mut bob_socket, "AFK_NOTICE", |_| true),
-    )
-    .await;
-    assert!(quiet.is_err(), "no notice once alice is back");
-    let (status, _) = server.delete("/users/@me/afk", &alice).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
 async fn closed(socket: &mut Socket) {
@@ -950,26 +716,12 @@ async fn deleting_an_account_clears_what_the_server_keeps_in_memory_for_it() {
     let (guild_id, channel_id) = server.guild_with(&bob, &[&alice]).await;
     let farewell = json!({ "password": PASSWORD });
 
-    let (status, afk) = server
-        .put("/users/@me/afk", &bob, json!({ "reason": "Réunion" }))
-        .await;
-    assert_eq!(status, StatusCode::OK, "{afk}");
     let (status, refused) = server
         .call(Method::DELETE, "/users/@me", &bob, Some(farewell.clone()))
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
-    assert!(
-        server.state.afk.contains(bob_id),
-        "a refused deletion keeps the afk status"
-    );
 
     let (mut socket, _) = connect(&server, &alice).await;
-    let (status, afk) = server
-        .put("/users/@me/afk", &alice, json!({ "reason": "Partie" }))
-        .await;
-    assert_eq!(status, StatusCode::OK, "{afk}");
-    let (status, stats) = server.get("/users/@me/stats", &alice).await;
-    assert_eq!(status, StatusCode::OK, "{stats}");
     let (status, shared) = server
         .put(
             "/users/@me/status",
@@ -1005,9 +757,6 @@ async fn deleting_an_account_clears_what_the_server_keeps_in_memory_for_it() {
         ),
         Opening::Opened
     );
-    let cache = Duration::from_secs(60);
-    assert!(server.state.afk.contains(alice_id));
-    assert!(server.state.stats.get(alice_id, cache).is_some());
 
     let (status, deleted) = server
         .call(Method::DELETE, "/users/@me", &alice, Some(farewell))
@@ -1025,8 +774,6 @@ async fn deleting_an_account_clears_what_the_server_keeps_in_memory_for_it() {
         assert_eq!(recorded, 0, "a deleted account keeps no activity history");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(!server.state.afk.contains(alice_id));
-    assert!(server.state.stats.get(alice_id, cache).is_none());
     assert_eq!(
         server
             .state
@@ -1035,163 +782,6 @@ async fn deleting_an_account_clears_what_the_server_keeps_in_memory_for_it() {
             .err(),
         Some(Claim::Unknown)
     );
-    assert!(server.state.afk.contains(bob_id));
-}
-
-#[derive(Clone, Default)]
-struct Engine {
-    seen: Arc<StdMutex<Vec<Value>>>,
-}
-
-async fn spawn_engine() -> (String, Engine) {
-    let engine = Engine::default();
-    let recorder = engine.clone();
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |Json(body): Json<Value>| {
-            let recorder = recorder.clone();
-            async move {
-                recorder.seen.lock().expect("seen").push(body);
-                Json(json!({ "choices": [{ "message": { "content": "- Bob a dit bonjour\n- Alice prépare la sortie" } }] }))
-            }
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("engine port");
-    let addr = listener.local_addr().expect("engine address");
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-    (format!("http://{addr}"), engine)
-}
-
-#[tokio::test]
-async fn recap_is_hidden_without_local_ai_and_never_reads_secret_conversations() {
-    let server = spawn_server("0.1.0").await;
-    let alice = server.register("alice_recap").await;
-    let bob = server.register("bob_recap").await;
-    let carol = server.register("carol_recap").await;
-    let (_, channel_id) = server.guild_with(&alice, &[&bob]).await;
-    for (account, text) in [
-        (&bob, "Bonjour à tous"),
-        (&alice, "On prépare la sortie de samedi"),
-    ] {
-        let (status, _) = server
-            .post(
-                &format!("/channels/{channel_id}/messages"),
-                account,
-                json!({ "content": text }),
-            )
-            .await;
-        assert_eq!(status, StatusCode::OK);
-    }
-    let (status, _) = server
-        .post(
-            "/companion/recap",
-            &bob,
-            json!({ "channel_id": channel_id, "count": 20 }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-
-    server.promote(&alice).await;
-    let (base, engine) = spawn_engine().await;
-    let (status, saved) = server
-        .patch(
-            "/admin/companion-ai",
-            &alice,
-            json!({ "enabled": true, "endpoint": base, "model": "llama3.2" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{saved}");
-
-    let (status, refused) = server
-        .post(
-            "/companion/recap",
-            &bob,
-            json!({ "channel_id": channel_id, "count": 30 }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
-    let (status, _) = server
-        .post(
-            "/companion/recap",
-            &carol,
-            json!({ "channel_id": channel_id, "count": 20 }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "carol is not a member");
-
-    let (status, summary) = server
-        .post(
-            "/companion/recap",
-            &bob,
-            json!({ "channel_id": channel_id, "count": 50 }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{summary}");
-    assert_eq!(summary["local"], true);
-    assert_eq!(summary["model"], "llama3.2");
-    assert_eq!(summary["message_count"], 2);
-    assert!(summary["summary"]
-        .as_str()
-        .is_some_and(|text| text.contains("Bob a dit bonjour")));
-    let transcript = {
-        let seen = engine.seen.lock().expect("seen");
-        assert_eq!(seen.len(), 1);
-        seen[0]["messages"][1]["content"]
-            .as_str()
-            .expect("transcript")
-            .to_string()
-    };
-    assert!(
-        transcript.contains("bob_recap : Bonjour à tous"),
-        "{transcript}"
-    );
-    assert!(transcript.contains("alice_recap : On prépare la sortie de samedi"));
-
-    let (status, dm) = server
-        .post(
-            "/dms",
-            &alice,
-            json!({ "recipient_ids": [bob.id.to_string()] }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{dm}");
-    let dm_id = dm["id"].as_str().expect("dm id").to_string();
-    sqlx::query("UPDATE dm_channels SET is_encrypted = 1 WHERE id = ?")
-        .bind(dm["id"].snowflake().expect("dm").as_u64() as i64)
-        .execute(&server.db.pool)
-        .await
-        .expect("secret");
-    let (status, secret) = server
-        .post("/companion/recap", &alice, json!({ "dm_id": dm_id }))
-        .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{secret}");
-    assert_eq!(secret["code"].as_u64(), Some(RECAP_ENCRYPTED));
-    let (status, _) = server
-        .post("/companion/recap", &carol, json!({ "dm_id": dm_id }))
-        .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, ambiguous) = server
-        .post(
-            "/companion/recap",
-            &alice,
-            json!({ "dm_id": dm_id, "channel_id": channel_id }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{ambiguous}");
-    assert_eq!(engine.seen.lock().expect("seen").len(), 1);
-
-    let (status, _) = server
-        .patch("/admin/companion-ai", &alice, json!({ "enabled": false }))
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = server
-        .post("/companion/recap", &alice, json!({ "dm_id": dm_id }))
-        .await;
-    assert_eq!(
-        status,
-        StatusCode::NOT_FOUND,
-        "404 before the secrecy check"
-    );
+    let (status, kept) = server.get("/users/@me", &bob).await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
 }

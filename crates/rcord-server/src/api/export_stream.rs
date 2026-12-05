@@ -128,7 +128,6 @@ async fn write_all(
         keybinds,
         showcase,
         connections,
-        echo,
         onboarding_answers,
         library_gifs,
     } = head;
@@ -169,7 +168,6 @@ async fn write_all(
     out.field("keybinds", &keybinds)?;
     out.field("showcase", &showcase)?;
     out.field("connections", &connections)?;
-    out.field("echo", &echo)?;
     if !onboarding_answers.is_empty() {
         out.field("onboarding_answers", &onboarding_answers)?;
     }

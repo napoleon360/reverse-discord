@@ -4,6 +4,7 @@
   import { openContextMenu } from "../lib/contextMenu";
   import { motion } from "../lib/avatarMotion";
   import { OFFICIAL_AVATAR, accentColor, avatarPicture, displayName, initials } from "../lib/format";
+  import { officialBot, officialOnline } from "../lib/officialBot";
   import { openFullProfile } from "../lib/profileModal";
   import { presenceLine } from "../lib/richPresence";
   import {
@@ -68,7 +69,36 @@
   const blocked = $derived($app.relationships.filter((entry) => entry.kind === "blocked"));
   const activeDm = $derived($app.dms.find((entry) => entry.id === $app.activeDmId) ?? null);
   const notesChannel = $derived($app.dms.find((entry) => entry.saved_notes === true) ?? null);
-  const conversations = $derived($app.dms.filter((entry) => entry.saved_notes !== true));
+  const official = $derived($officialBot.user);
+  const officialDm = $derived(
+    official === null
+      ? null
+      : ($app.dms.find(
+          (entry) =>
+            entry.is_group !== true &&
+            entry.saved_notes !== true &&
+            entry.recipients.some((user) => user.id === official.id),
+        ) ?? null),
+  );
+  const officialUp = $derived(official !== null && officialOnline($officialBot, $app.presences[official.id]));
+  const conversations = $derived($app.dms.filter((entry) => entry.saved_notes !== true && entry.id !== officialDm?.id));
+  let openingOfficial = $state(false);
+
+  async function openOfficial(userId: Id): Promise<void> {
+    if (openingOfficial) {
+      return;
+    }
+    openingOfficial = true;
+    try {
+      if (officialDm !== null) {
+        await selectDm(officialDm.id);
+      } else {
+        await openDirectMessage(userId);
+      }
+    } finally {
+      openingOfficial = false;
+    }
+  }
   const notesActive = $derived(activeDm !== null && activeDm.saved_notes === true);
   const savedView = $derived(activeDm === null && $app.homeView === "saved");
   const globalSearch = $derived($app.dmSearch.open && $app.dmSearch.dmId === null);
@@ -86,7 +116,8 @@
   }
 
   function presenceOf(userId: Id): PresenceStatus {
-    return $app.presences[userId] ?? "offline";
+    const known = $app.presences[userId] ?? "offline";
+    return official !== null && userId === official.id && officialUp && known === "offline" ? "online" : known;
   }
 
   function others(channel: DmChannel): User[] {
@@ -439,6 +470,44 @@
           {/if}
         </button>
       </li>
+      {#if official !== null}
+        {@const bot = official}
+        {@const botUnread = officialDm === null ? 0 : dmUnreadCount($app, officialDm.id)}
+        {@const botActive = officialDm !== null && officialDm.id === $app.activeDmId}
+        <li>
+          <button
+            type="button"
+            class="entry"
+            class:active={botActive}
+            class:unread={botUnread > 0}
+            aria-current={botActive ? "page" : undefined}
+            data-testid="official-bot-entry"
+            data-dm-id={officialDm?.id}
+            disabled={openingOfficial}
+            onpointerenter={() => (hovered = bot.id)}
+            onpointerleave={() => (hovered = null)}
+            oncontextmenu={(event) => {
+              if (officialDm !== null) {
+                openContextMenu(event, { kind: "dm", dmId: officialDm.id });
+              }
+            }}
+            onclick={() => {
+              void openOfficial(bot.id);
+              onnavigate?.();
+            }}
+          >
+            {@render avatar(bot, true, hovered === bot.id)}
+            <span class="entry-text">
+              <strong>{displayName(bot, bot.id)}</strong>
+              <span class="muted">{officialUp ? "Aide et commandes" : "Injoignable pour le moment"}</span>
+            </span>
+            <OfficialBadge compact kind="bot" />
+            {#if botUnread > 0}
+              <span class="badge" aria-label={botUnread > 1 ? `${botUnread} messages non lus` : "1 message non lu"}>{botUnread}</span>
+            {/if}
+          </button>
+        </li>
+      {/if}
       {#each conversations as channel (channel.id)}
         {@const unread = dmUnreadCount($app, channel.id)}
         {@const first = others(channel)[0]}
@@ -482,6 +551,8 @@
             </span>
             {#if channel.is_system_dm === true}
               <OfficialBadge compact />
+            {:else if !channel.is_group && first?.bot === true && first.official === true}
+              <OfficialBadge compact kind="bot" />
             {/if}
             {#if scopeMuted($app, "dm", channel.id)}
               <span class="call-mark" title="Son coupé" data-testid="dm-muted-mark">
@@ -796,7 +867,18 @@
     background: var(--bg-selected);
     color: var(--text-selected);
   }
-  .conversations,
+  .conversations {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .conversations > li {
+    min-width: 0;
+  }
   .confirm {
     display: inline-flex;
     flex-wrap: wrap;
