@@ -40,6 +40,7 @@ Locales : 328 clés ajoutées, 3 449 en français comme en anglais (`test_i18n`)
 | Doublons : cinq copies du repliement de texte, deux de la recherche du fuseau personnel. | `fold` et `fold_words` dans `core/parsers.py`, `preferred_zone` dans `core/companion.py`. `convert.py`, `captcha.py` et `automod.py` gardent leurs variantes, qui ne font pas la même chose. |
 | Le test de `DmMessageUpdateEvent` dans `rcord-proto` ne compilait plus (champ `app`), vu seulement par `clippy --all-targets`. | Champ ajouté, absence de `app` vérifiée dans le JSON. |
 | 23 tests de migration de `rcord-db` attendaient une copie `…-to-0048-`. | Noms passés à `to-0049-` ; recette ajoutée à `07-recettes.md`. |
+| La procédure de mise à jour d’un Nex lancé à la main demandait `official-bot set` avant la mise à jour : l’ancien `rcord-cli` n’a pas cette commande, et `install-pi.sh` redémarre `rcord-server` aussitôt (trouvé par la relecture). | `RCORD_OFFICIAL_BOT_PROVISION=0` avant la mise à jour, puis `set` et `rotate-token` avec le nouveau CLI (guide, section 19 ; README de Nex). |
 
 ## Choix à valider
 
@@ -53,10 +54,11 @@ Locales : 328 clés ajoutées, 3 449 en français comme en anglais (`test_i18n`)
 8. Temps vocal réconcilié chaque minute : un départ manqué pendant une coupure du gateway n’est pas compté (moins de 60 s perdues).
 9. Minuteurs (5 par personne) et rappels sonnent en MP ; dans le salon seulement avec `ici`, si Nex peut y écrire.
 10. Le test d’arrêt par `SIGTERM` et `SIGINT` ne tourne que sous Unix, donc seulement en CI.
+11. `/ask` et `/recap ia` n’appellent qu’une adresse locale ou privée (nom résolu puis épinglé, aucune redirection), la même règle que `POST /companion/ask` de l’instance : la garde contre la falsification de requêtes refuse donc les adresses publiques, à l’inverse d’une récupération de fichier, pour qu’aucune question ne sorte du réseau local.
 
 ## Fiche de parité marquée
 
-Marques des lignes de `docs/parite/echo-vers-nex.md`. « Identique » compare à Discord quand Discord a la fonction, sinon à Echo, la référence des fonctions compagnon (section « Sources » de la fiche).
+Marques des lignes de `docs/parite/echo-vers-nex.md`. « Identique » compare à Discord quand Discord a la fonction, sinon à Echo, la référence des fonctions compagnon (section « Sources » de la fiche). Règle des lignes de catégorie C : une fonction de l’interface qu’un robot ne peut pas rendre reste dans le client, où elle marche toujours ; ce choix est délibéré et écrit, donc « adapté à rcord ». Seule une ligne que rien ne couvre est « non faite » : `PRIVATE_CHANNEL`.
 
 ### 1. Données d’Echo (`migrate-echo`)
 
@@ -79,13 +81,13 @@ Marques des lignes de `docs/parite/echo-vers-nex.md`. « Identique » compare à
 | Echo | Marque |
 | --- | --- |
 | `/help`, `/aide` | identique : `/help`, les 31 noms d’Echo en alias |
-| `/echo <commande>` | adapté à rcord : chaque commande de Nex a son nom, aucun homonyme à départager |
+| `/echo <commande>` | adapté à rcord : reste dans le client, qu’un robot ne peut pas remplacer (chaque commande de Nex a son nom propre, aucun homonyme à départager) ; Echo le garde, J51d-2 décide de son sort |
 | `/ping` | adapté à rcord : latence du robot ; celle de l’onglet et de la voix reste au client, qu’un robot ne mesure pas |
 | `/serverinfo` | adapté à rcord : `/info serveur` sans le « niveau de sécurité » heuristique (E-01) |
 | `/userinfo` | identique : `/info membre` |
-| `/diagnostics` | non fait : fiche technique de l’onglet, hors de portée d’un robot ; reste dans Echo, J51d-2 décide (section 11) |
-| `/clear` | adapté à rcord : les réponses de Nex sont de vrais messages ou des éphémères |
-| `/shrug`, `/tableflip`, `/unflip`, `/me`, `/spoiler` | adapté à rcord : un robot n’écrit pas au nom de la personne ; restent dans le client, J51d-2 décide (section 11) |
+| `/diagnostics` | adapté à rcord : reste dans le client, qu’un robot ne peut pas remplacer (fiche technique de l’onglet) ; Echo le garde, J51d-2 décide de son sort |
+| `/clear` | adapté à rcord : reste dans le client, qu’un robot ne peut pas remplacer (les messages d’Echo vivent dans l’onglet ; ceux de Nex sont de vrais messages ou des éphémères) ; Echo le garde, J51d-2 décide de son sort |
+| `/shrug`, `/tableflip`, `/unflip`, `/me`, `/spoiler` | identique : commandes intégrées du client, comme sur Discord ; un robot n’écrit pas au nom de la personne |
 | `/roll`, `/dice`, `/des` | identique : `/fun de formule:`, même grammaire |
 | `/coinflip`, `/coin`, `/pile` | identique : `/fun piece nombre:` (1 à 100) |
 | `/pick`, `/choose`, `/choix` | identique : `/fun choix` |
@@ -94,17 +96,17 @@ Marques des lignes de `docs/parite/echo-vers-nex.md`. « Identique » compare à
 | `/poll`, `/sondage` | identique : `/fun sondage` (boutons persistants, échéance) |
 | `/remind`, `/rappel` | adapté à rcord : rappels de Nex, persistants, en MP ou dans le salon (`ici`), au lieu d’un rappel accroché au dernier message ; E-02 à E-07 corrigés |
 | `/recap`, `/resume` | identique : `/recap [nombre] [ia]`, E-08 (pièces jointes et intégrations) et E-09 (`ia` jusqu’à 100) corrigés ; un fil n’est pas lu (écart 8) |
-| `/status`, `/statut` | adapté à rcord : un robot ne change pas la présence d’une personne |
+| `/status`, `/statut` | adapté à rcord : reste dans le client, qu’un robot ne peut pas remplacer (un robot ne change pas la présence d’une personne) ; Echo le garde, J51d-2 décide de son sort |
 | `/afk`, `/absent` | adapté à rcord : `/afk activer`, `fin`, `mentions` ; E-10 et E-11 corrigés ; la présence ne change pas (E-12, écart 2) |
 | `/stats` | identique : `/stats moi`, `salon`, `serveur`, plus `effacer` ; E-13, E-14, E-15 corrigés ; MP non comptés (écart 4) |
-| `/note`, `/memo` | adapté à rcord : écrire dans les notes d’une personne demanderait son jeton ; reste dans le client, J51d-2 décide (section 11) |
+| `/note`, `/memo` | adapté à rcord : reste dans le client, qu’un robot ne peut pas remplacer (écrire dans les notes d’une personne demanderait son jeton) ; Echo le garde, J51d-2 décide de son sort |
 | `/timer`, `/minuteur` | adapté à rcord : minuteurs persistants qui sonnent par message (écart 6) ; E-16, E-17, E-18 corrigés |
 | `/pomodoro`, `/pomo` | adapté à rcord : chaque phase annoncée par message, sans statut personnalisé (écart 5) |
 | `/time`, `/heure` | identique : `/time horloge`, `horodatage`, `fuseau` ; E-19 et E-20 corrigés |
 | `/calc`, `/math` | identique : `/calc` ; E-21 à E-25 corrigés |
 | `/convert`, `/conv` | identique : `/convert` ; E-19 et E-20 corrigés |
 | `/rate`, `/taux` | identique : `/rate definir`, `liste`, `effacer` ; E-26 corrigé (taux liés au compte) |
-| `/password`, `/mdp` | adapté à rcord : un mot de passe ne transite ni par le serveur ni par un robot ; reste dans le client |
+| `/password`, `/mdp` | adapté à rcord : reste dans le client, qu’un robot ne peut pas remplacer (un mot de passe ne transite ni par le serveur ni par un robot) ; Echo le garde, J51d-2 décide de son sort |
 | `/ask` | identique : `/ask` en salon et en MP, repli clair sans IA ; E-27 (vrai moteur, réponse sans flux) reste une limite (section 9) |
 
 ### 2 bis. Fonctions sans commande
@@ -116,10 +118,10 @@ Marques des lignes de `docs/parite/echo-vers-nex.md`. « Identique » compare à
 | Échantillonnage vocal | identique, à la seconde, réconcilié chaque minute (E-13 corrigé) |
 | Pastilles, son et notification des minuteurs | adapté à rcord : fiche en MP avec Pause, +5 min, Arrêter (écart 6) |
 | Bouton « Envoyer dans la conversation » | adapté à rcord : les commandes amusantes de Nex répondent déjà en public |
-| Fil d’Echo | non fait : interface d’Echo ; reste, J51d-2 décide (section 11) |
-| Visite guidée d’un compte neuf | non fait : interface ; reste, J51d-2 décide (section 11) |
-| Explications d’erreurs | non fait : interface ; reste, J51d-2 décide (section 11) |
-| Priorité dans le menu `/` | non fait : interface ; reste, J51d-2 décide (section 11) |
+| Fil d’Echo | adapté à rcord : reste dans le client, qu’un robot ne peut pas remplacer (messages locaux de l’onglet) ; Echo le garde, J51d-2 décide de son sort |
+| Visite guidée d’un compte neuf | adapté à rcord : reste dans le client, qu’un robot ne peut pas remplacer (cartes au-dessus du compositeur) ; Echo le garde, J51d-2 décide de son sort |
+| Explications d’erreurs | adapté à rcord : reste dans le client, qu’un robot ne peut pas remplacer (cartes à la place de la bannière d’erreur) ; Echo le garde, J51d-2 décide de son sort |
+| Priorité dans le menu `/` | adapté à rcord : reste dans le client, qu’un robot ne peut pas remplacer (ordre du menu de l’interface) ; Echo le garde, J51d-2 décide de son sort |
 | Refus dans une conversation secrète | identique : Nex n’entre jamais dans une conversation chiffrée |
 | Badge COMPAGNON | adapté à rcord : badge **OFFICIEL** de Nex |
 | Horodatages `<t:…>` | identique : Markdown de la plateforme, employé par Nex |
@@ -193,6 +195,7 @@ Les huit écarts de la section 6 de la fiche sont **adaptés à rcord**, chacun 
 - Interface : `tsc` 0 erreur, `svelte-check --fail-on-warnings` 0 sur 492 fichiers, `npm test` 378 sur 378 (dont `j51d_official.test.ts` et `j51d_echo_defects.test.ts`, caractérisation des défauts d’Echo), `vite build` : paquet de démarrage 482,56 kB.
 - Scénario Chrome sans tête (hors dépôt) : 24 sur 24 contrôles : `rcord-server` lance Nex sans que le jeton paraisse dans les journaux ; Nex rejoint un serveur créé après lui ; compositeur et menu « / » du MP (commandes MP seulement) ; `/calc` avec badge **OFFICIEL** ; fiche éphémère du minuteur mise à jour sur place par Pause, sans faux « n’a pas répondu » ; sonnerie en MP ; tout est là après F5 ; axe sans violation grave ; liste des membres ; téléphone 390×844 sans défilement horizontal ; console propre ; Nex arrêté quand `rcord-server` est tué d’office.
 - `run-local.ps1 -Check -NoBuild` sur un dossier de données jetable : Nex préparé, lancé par `rcord-server`, commandes synchronisées, aucun processus restant.
+- CI run `47540190915` **verte** sur `9dd7c07` : `rust` 1 193 tests passés, 1 ignoré, dont l’arrêt de Nex par `SIGTERM` et `SIGINT` sous Linux, 36G libres en fin de job ; `sdk` : SDK Python 45 (7 sautés), SDK TypeScript 31, Nex 647 tests sous Linux (14 sautés, dont les tests réels, sans binaire en CI), `test_png` 14 avec Pillow, Pyright 0 erreur ; `deny` ×2.
 
 ## Non essayé en conditions réelles
 

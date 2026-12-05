@@ -526,11 +526,19 @@ Ces commandes ouvrent la base directement et marchent serveur arrêté.
 
 ### Vous faisiez déjà tourner Nex à la main
 
-Avant la mise à jour, pour qu’aucun second Nex ne soit créé :
+L’ancien `rcord-cli` ne connaît pas `official-bot`, et `deploy-pi.sh` redémarre `rcord-server` aussitôt installé : la désignation se fait donc après la mise à jour, le provisionnement coupé entre-temps pour qu’aucun second Nex ne soit créé.
 
-1. `rcord-cli admin official-bot set <application_id>` avec l’identifiant de votre application Nex (Portail Développeur), puis `rcord-cli admin official-bot rotate-token` pour écrire son jeton dans le dossier de données. L’ancien jeton cesse de marcher.
-2. Videz `NEX_TOKEN` dans `bots/nex-rcord/.env` ou `/etc/nex-rcord/nex.env`, mettez `NEX_INSTANCE_URL=http://127.0.0.1:8080` sous systemd, réinstallez le SDK du dépôt dans l’environnement de Nex et remplacez l’unité par celle de ce jalon.
-3. Arrêtez l’ancien lancement : un même jeton ne tourne qu’une fois (Nex s’arrête avec le code 3).
+1. **Avant la mise à jour**, ajoutez `RCORD_OFFICIAL_BOT_PROVISION=0` à `/etc/rcord/rcord.env` (sous Windows, à l’environnement de `rcord-server`).
+2. Mettez à jour (`deploy-pi.sh`). Désignez votre application Nex avec le nouveau CLI, puis écrivez son jeton dans le dossier de données ; l’ancien jeton cesse de marcher :
+
+   ```bash
+   sudo bash -c 'set -a; . /etc/rcord/rcord.env; set +a; runuser -u rcord -- /opt/rcord/rcord-cli admin official-bot set <application_id>'
+   sudo bash -c 'set -a; . /etc/rcord/rcord.env; set +a; runuser -u rcord -- /opt/rcord/rcord-cli admin official-bot rotate-token'
+   ```
+
+   `<application_id>` est l’identifiant de l’application Nex (Portail Développeur).
+3. Retirez `RCORD_OFFICIAL_BOT_PROVISION=0`. Dans `/etc/nex-rcord/nex.env` (ou `bots/nex-rcord/.env`), videz `NEX_TOKEN` et mettez `NEX_INSTANCE_URL=http://127.0.0.1:8080` ; réinstallez le SDK du dépôt dans l’environnement de Nex et remplacez l’unité par celle de ce jalon (README de Nex, section 4).
+4. `sudo systemctl daemon-reload`, puis `sudo systemctl restart rcord-server` : Nex suit. Sous Windows, arrêtez l’ancien `run-nex.ps1` : `run-local.ps1` lance Nex. Un même jeton ne tourne qu’une fois (Nex s’arrête avec le code 3).
 
 Les données de Nex (`nex.db`) sont gardées ; Nex les migre en v9 au démarrage, après une copie.
 

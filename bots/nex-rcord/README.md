@@ -25,7 +25,7 @@ Rien à créer ni à copier : au premier démarrage, `rcord-server` crée l’ap
 - **Badge** : le compte de Nex porte le badge **OFFICIEL**, dans les messages, la liste des membres et le profil.
 - **Messages privés** : chacun peut écrire à Nex et y lancer ses commandes marquées MP (`/help`, `/ping`, `/info bot`, `/fun`, `/langue`, le compagnon et les outils ci-dessous). Nex y répond avec des fiches, des boutons et des fichiers ; un autre robot reste limité au texte.
 - **Administration** : `rcord-cli admin official-bot show`, `set <application_id>`, `clear`, `rotate-token` (serveur arrêté possible). Après `rotate-token`, relancez `rcord-server` (ou `nex-rcord.service`).
-- **Vous faisiez déjà tourner Nex à la main** : avant la mise à jour, désignez votre application existante (`rcord-cli admin official-bot set <application_id>`) pour qu’aucun second Nex ne soit créé, puis `rotate-token` pour écrire son jeton dans le dossier de données. Videz ensuite `NEX_TOKEN` dans `.env` (ou `/etc/nex-rcord/nex.env`) et arrêtez l’ancien lancement : un même jeton ne tourne qu’une fois (code 3).
+- **Vous faisiez déjà tourner Nex à la main** : avant la mise à jour, ajoutez `RCORD_OFFICIAL_BOT_PROVISION=0` à l’environnement de `rcord-server`, pour qu’aucun second Nex ne soit créé. Après la mise à jour, désignez votre application existante (`rcord-cli admin official-bot set <application_id>`), puis `rotate-token` pour écrire son jeton dans le dossier de données. Retirez la variable, videz `NEX_TOKEN` dans `.env` (ou `/etc/nex-rcord/nex.env`), arrêtez l’ancien lancement et relancez `rcord-server` : un même jeton ne tourne qu’une fois (code 3). Commandes complètes : `docs/guide-admin.md`, section 19.
 
 ## 1. Créer l’application et son robot
 
