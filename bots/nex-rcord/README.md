@@ -528,7 +528,20 @@ Nex ne traduit jamais un message chiffré d’une conversation secrète. Si le s
 python -m nex_rcord migrate-echo --source /var/lib/rcord/rcord.db [--data-dir /var/lib/nex-rcord]
 ```
 
-La commande ouvre `rcord.db` en lecture seule (la base en service, même pendant que `rcord-server` écrit, ou une sauvegarde), sauvegarde `nex.db`, puis copie les absences en cours avec leurs mentions de salon et le temps vocal par jour des 35 derniers jours. Chaque ligne copiée est notée : une seconde exécution ne copie rien. Une absence déjà ouverte dans Nex et un jour déjà compté par Nex sont gardés tels quels. Le rapport, en français, dit ce qui a été copié et ce qui ne l’est pas : minuteurs et taux saisis dans Echo (gardés par le navigateur de chaque appareil), nombre de messages (Nex compte depuis son arrivée), réglages de l’IA (Nex les lit dans l’instance). Codes de sortie : 0 fait, 2 source refusée, 3 `nex.db` impossible à écrire. Sous systemd, lancez-la avec l’utilisateur `nex` et `--data-dir /var/lib/nex-rcord`, après `sudo systemctl stop nex-rcord`.
+La commande ouvre `rcord.db` en lecture seule (la base en service, même pendant que `rcord-server` écrit, ou une sauvegarde), sauvegarde `nex.db`, puis copie les absences en cours avec leurs mentions de salon et le temps vocal par jour des 35 derniers jours. Chaque ligne copiée est notée : une seconde exécution ne copie rien. Une absence déjà ouverte dans Nex et un jour déjà compté par Nex sont gardés tels quels. Le rapport, en français, dit ce qui a été copié et ce qui ne l’est pas : minuteurs et taux saisis dans Echo (gardés par le navigateur de chaque appareil), nombre de messages (Nex compte depuis son arrivée), réglages de l’IA (Nex les lit dans l’instance). Codes de sortie : 0 fait, 2 source refusée, 3 `nex.db` impossible à écrire.
+
+Sous systemd, l’utilisateur `nex` ne peut pas lire `/var/lib/rcord` (`0700`, propriété de `rcord`) : passez par une sauvegarde, confiée à `nex` le temps de l’import, puis supprimée, car elle contient les empreintes des sessions et des jetons.
+
+```bash
+sudo bash -c 'set -a; . /etc/rcord/rcord.env; set +a; runuser -u rcord -- /opt/rcord/rcord-cli admin backup'
+sudo install -m 600 -o nex -g nex /var/lib/rcord/backups/rcord-<horodatage>/rcord.db /var/lib/nex-rcord/echo-source.db
+sudo systemctl stop nex-rcord
+sudo runuser -u nex -- bash -c 'cd /opt/nex-rcord && venv/bin/python -m nex_rcord migrate-echo --source /var/lib/nex-rcord/echo-source.db --data-dir /var/lib/nex-rcord'
+sudo rm /var/lib/nex-rcord/echo-source.db
+sudo systemctl start nex-rcord
+```
+
+La première commande affiche le dossier de la sauvegarde (`/var/lib/rcord/backups/rcord-<horodatage>`).
 
 ## Codes de sortie
 

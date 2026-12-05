@@ -40,6 +40,7 @@ Locales : 328 clés ajoutées, 3 449 en français comme en anglais (`test_i18n`)
 | Doublons : cinq copies du repliement de texte, deux de la recherche du fuseau personnel. | `fold` et `fold_words` dans `core/parsers.py`, `preferred_zone` dans `core/companion.py`. `convert.py`, `captcha.py` et `automod.py` gardent leurs variantes, qui ne font pas la même chose. |
 | Le test de `DmMessageUpdateEvent` dans `rcord-proto` ne compilait plus (champ `app`), vu seulement par `clippy --all-targets`. | Champ ajouté, absence de `app` vérifiée dans le JSON. |
 | 23 tests de migration de `rcord-db` attendaient une copie `…-to-0048-`. | Noms passés à `to-0049-` ; recette ajoutée à `07-recettes.md`. |
+| `migrate-echo` sous systemd était documenté avec `--source /var/lib/rcord/rcord.db` lancé par `nex`, qui ne peut pas lire `/var/lib/rcord` (`0700`) (trouvé par la relecture). | Import depuis une sauvegarde de `rcord-cli admin backup`, confiée à `nex` en `0600` puis supprimée (README de Nex). |
 | La procédure de mise à jour d’un Nex lancé à la main demandait `official-bot set` avant la mise à jour : l’ancien `rcord-cli` n’a pas cette commande, et `install-pi.sh` redémarre `rcord-server` aussitôt (trouvé par la relecture). | `RCORD_OFFICIAL_BOT_PROVISION=0` avant la mise à jour, puis `set` et `rotate-token` avec le nouveau CLI (guide, section 19 ; README de Nex). |
 
 ## Choix à valider
