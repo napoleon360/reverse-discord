@@ -173,7 +173,7 @@ Remplies ligne par ligne dans le compte rendu `docs/etat/j51d-1-nex-officiel.md`
 
 ## 8. Retrait d’Echo (J51d-2)
 
-Jalon J51d-2 (5 décembre 2026). Echo disparaît du serveur, du protocole, de la base, du client, des tests actifs et de la documentation active ; il ne reste que dans l’historique git, `docs/archive/` et cette fiche, qui documente la migration. Les commandes de catégorie C sont tranchées dans `docs/parite/commandes-natives.md`.
+Jalon J51d-2 (5 décembre 2026). Echo disparaît du serveur, du protocole, de la base, du client, des tests actifs et de la documentation active ; il ne reste que comme trace datée : historique git, `docs/archive/`, comptes rendus et audits des jalons passés (`docs/etat/j*.md`, `docs/audit/`), lignes datées de `docs/etat/03` à `06` et du journal d’`ETAT_PROJET.md`, sections de migration (guide d’administration, API, README de Nex) et cette fiche, qui documente la migration. Les commandes de catégorie C sont tranchées dans `docs/parite/commandes-natives.md`.
 
 | Élément | Sort | Marque |
 | --- | --- | --- |

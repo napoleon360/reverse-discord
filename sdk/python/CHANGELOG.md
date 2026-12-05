@@ -1,7 +1,8 @@
 # Journal des versions de rcord-bot (Python)
 
-## Non publié (jalons J51a-1, J51a-ui et J51d-1)
+## Non publié (jalons J51a-1, J51a-ui, J51d-1 et J51d-2)
 
+- `ErrorCodes.RECAP_ENCRYPTED` (`40069`) et son explication sont retirés (J51d-2) : le serveur ne renvoie plus ce code depuis le retrait du résumé de l’ancien compagnon.
 - Bot officiel (J51d-1) : contexte des commandes, `InteractionContext` (`"guild"` ou `"bot_dm"`), `SlashCommandBuilder(..., contexts=[...])` et `set_contexts(...)`, refus local d’une liste vide, d’un doublon, d’un contexte inconnu ou de `bot_dm` sur un menu contextuel. Seul le bot officiel de l’instance peut déclarer `bot_dm` (le serveur répond `40048` aux autres).
 - Interactions en message privé (J51d-1) : `Interaction.context`, `Interaction.in_dm`, `Interaction.dm_id` ; `guild_id` vaut `""` dans un MP. `InteractionPayload.guild_id` devient facultatif.
 - `bot.send_dm(membre, texte="", *, embeds=, components=, files=)` : fiches, boutons et fichiers, que le serveur n’accepte que du bot officiel ; un autre robot reste au texte seul. Refus local d’un MP vide.

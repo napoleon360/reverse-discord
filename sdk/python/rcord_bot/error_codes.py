@@ -45,7 +45,6 @@ class ErrorCodes:
     ORIGIN_REFUSED = 40066
     REFRESH_REFUSED = 40067
     DISCOVERY_NOT_PUBLIC = 40068
-    RECAP_ENCRYPTED = 40069
     STAGE_LISTENER = 40070
     TEMPLATE_INVALID = 40071
     FEED_URL_REFUSED = 40072
@@ -140,7 +139,6 @@ ERROR_EXPLANATIONS: dict[int, str] = {
     40066: "the request origin is refused",
     40067: "the refresh token is refused",
     40068: "the server is not public",
-    40069: "an encrypted conversation has no recap",
     40070: "a stage listener cannot speak",
     40071: "the server template is invalid",
     40072: "the feed URL is refused",

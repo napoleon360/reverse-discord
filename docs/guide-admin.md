@@ -546,7 +546,7 @@ Les données de Nex (`nex.db`) sont gardées ; Nex les migre en v9 au démarrage
 
 ### Retrait des tables d’Echo (J51d-2) et reprise dans Nex
 
-La migration `0050` supprime les tables `user_afk`, `user_afk_mentions` et `user_voice_stats`, rend leur présence d’avant aux comptes encore absents et renomme les clés de l’IA locale (`instance_ai_*`, valeurs gardées). Avant de l’appliquer, `rcord-server` copie la base dans `backups/pre-migration-0049-to-0050-<horodatage>.db`, à côté de `rcord.db` (`/var/lib/rcord/backups/` sur le Pi). Cette copie, ou une sauvegarde prise **avant** la mise à jour, est la seule source de `migrate-echo` : la base en service n’a plus ces tables.
+La migration `0050` supprime les tables `user_afk`, `user_afk_mentions` et `user_voice_stats`, rend leur présence d’avant aux comptes encore absents et renomme les clés de l’IA locale (`instance_ai_*`, valeurs gardées) ; la description de l’application de Nex perd le mot « compagnon » (« aide, absences, minuteurs, modération et outils du serveur »). Avant de l’appliquer, `rcord-server` copie la base dans `backups/pre-migration-0049-to-0050-<horodatage>.db`, à côté de `rcord.db` (`/var/lib/rcord/backups/` sur le Pi). Cette copie, ou une sauvegarde prise **avant** la mise à jour, est la seule source de `migrate-echo` : la base en service n’a plus ces tables.
 
 Attention : toute commande du **nouveau** `rcord-cli` qui ouvre la base, `admin backup` compris, applique d’abord les migrations. Une sauvegarde prise après la mise à jour n’a donc plus les tables d’Echo ; prenez-la avec le binaire encore installé, ou servez-vous de la copie automatique.
 

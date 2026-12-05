@@ -106,9 +106,13 @@
   });
   const canManage = $derived(grants(guildPermissions($app), MANAGE_CHANNELS));
   const canEvents = $derived(grants(guildPermissions($app), MANAGE_GUILD));
-  const officialName = $derived(
-    $officialBot.user === null ? null : ($officialBot.user.display_name ?? $officialBot.user.username),
-  );
+  const officialName = $derived.by(() => {
+    const official = $officialBot.user;
+    if (official === null || !$app.members.some((member) => member.id === official.id)) {
+      return null;
+    }
+    return official.display_name ?? official.username;
+  });
 
   async function configureOfficial(): Promise<void> {
     const name = officialName ?? "le bot officiel";

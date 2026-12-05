@@ -1,6 +1,6 @@
 # Jalon J51d-2 — Retrait d’Echo, commandes intégrées et bot officiel dans l’interface
 
-Jalon du 5 décembre 2026, sans question posée. Echo, le compagnon local du client, disparaît du serveur, du protocole, de la base, du client, des tests actifs et de la documentation active. Ce que seul le client peut rendre devient des commandes intégrées de rcord ; tout le reste est servi par Nex, le bot officiel (J51d-1). Fiches de parité : `docs/parite/commandes-natives.md` et `docs/parite/echo-vers-nex.md` (section 8).
+Jalon du 5 décembre 2026, sans question posée. Echo, le compagnon local du client, disparaît du serveur, du protocole, de la base, du client, des SDK, des tests actifs et de la documentation active. Il ne reste que comme trace datée : historique git, `docs/archive/`, comptes rendus et audits des jalons passés, lignes datées de `docs/etat/03` à `06` et du journal d’`ETAT_PROJET.md`, sections de migration. Ce que seul le client peut rendre devient des commandes intégrées de rcord ; tout le reste est servi par Nex, le bot officiel (J51d-1). Fiches de parité : `docs/parite/commandes-natives.md` et `docs/parite/echo-vers-nex.md` (section 8).
 
 ## Ce qui a été livré
 
@@ -18,6 +18,7 @@ Jalon du 5 décembre 2026, sans question posée. Echo, le compagnon local du cli
   - bandeau « Nex n’est pas joignable pour le moment », qui s’efface sans rechargement.
 - Interface, reste : visite d’accueil refaite (rcord, Nex ou les commandes intégrées, réglages) et bulles d’explication des erreurs. L’IA locale se règle dans le Panneau Admin (« IA locale de l’instance »). Les données `rcord.echo.*` restées dans le navigateur sont effacées au premier lancement.
 - Retirés du client : `companion.ts`, `echoRun.ts`, `echoMath.ts`, `echoFeed.ts`, `echoRecap.ts`, `echoTimerModel.ts`, `EchoFeed.svelte`, `EchoTimers.svelte`, `echo.svg`, ainsi que les tests d’Echo (`j33`, `j34_echo`, `j44_echo`, `j51d_echo_defects`). Les horodatages de J34 sont gardés dans `j34_timestamps.test.ts`.
+- SDK TypeScript et Python : code `40069` (`RECAP_ENCRYPTED`) retiré des tables `ErrorCodes`, noté dans leurs `CHANGELOG.md`.
 - Documentation : `docs/protocol/rest-api.md` et `gateway.md`, `docs/guide-admin.md` (section 19 : `RCORD_OFFICIAL_BOT_PROVISION=0`, `rcord-cli admin backup` sous systemd, retrait des tables d’Echo), `bots/nex-rcord/README.md`, `docs/etat/03` à `07`, `docs/audit-securite.md`, `SECURITY.md`.
 
 ## Défauts trouvés et corrigés pendant le jalon
@@ -30,6 +31,8 @@ Jalon du 5 décembre 2026, sans question posée. Echo, le compagnon local du cli
 - Fenêtres de `/diagnostics` et `/password` sur téléphone : axe signalait `scrollable-region-focusable`. L’action `scrollFocus` rend la zone focalisable seulement quand elle déborde.
 - Entrée épinglée de Nex : axe signalait `label-content-name-mismatch`, car l’`aria-label` différait du texte visible. Il est retiré.
 - « Compagnon » restait visible dans les textes de Nex et dans la description de son application. Les locales sont renommées et la migration `0050` corrige la description.
+- Code `40069` encore déclaré dans les deux SDK : le test de parité ne vérifie que le sens protocole vers SDK. Trouvé par une recherche par identifiant après le premier commit, retiré.
+- « Configurer Nex » restait proposé sur un serveur dont Nex avait été expulsé, et finissait en bulle d’erreur. L’entrée ne s’affiche plus que si Nex est dans la liste des membres. Vérifié dans Chrome : entrée visible, retirée en direct après l’expulsion, absente après F5, zéro erreur de console (8 sur 8).
 
 ## Choix à valider
 
@@ -39,7 +42,7 @@ Jalon du 5 décembre 2026, sans question posée. Echo, le compagnon local du cli
 4. La migration `0050` supprime les tables d’Echo sans attendre l’import dans Nex. La seule copie est la sauvegarde automatique d’avant migration, ou une sauvegarde prise avant la mise à jour.
 5. Les minuteurs et taux de change restés dans le navigateur sont effacés au premier lancement, sans import ; ils se recréent par `/timer` et `/rate definir`.
 6. Pour le bot officiel, OFFICIEL remplace BOT dans la liste des membres. Sur téléphone, l’en-tête de la conversation le réduit à son bouclier.
-7. « Configurer Nex » n’apparaît qu’à qui a « Gérer le serveur ». La commande part dans le salon textuel ouvert, avec une réponse visible par vous seul.
+7. « Configurer Nex » n’apparaît qu’à qui a « Gérer le serveur », et seulement quand Nex est membre du serveur. La commande part dans le salon textuel ouvert, avec une réponse visible par vous seul.
 8. `/diagnostics` reprend la partie client de l’ancien `/ping` d’Echo (latences de l’API, du gateway et de la voix) ; Nex garde `/ping`.
 9. Les noms internes de Nex (`core/companion.py`, clés `companion.*`, tables `companion_*` de `nex.db`) sont gardés. Les renommer demanderait une migration de `nex.db` sans gain visible ; seuls les libellés affichés changent.
 10. La CI garde Pyright `1.1.408`. La version 1.1.414 signale trois `reportDeprecated` dans des fichiers de Nex non touchés ; ils sont repris en section 11.
@@ -62,7 +65,8 @@ Lignes et marques dans `docs/parite/commandes-natives.md` et dans la section 8 d
 - Rust : `fmt` et `clippy --workspace --all-targets` propres. `--lib` : `rcord-proto` 206, `rcord-db` 214 (dont `j51d2_tests` 3, repassés après la correction de la description), `rcord-cli` 6, `rcord-server` 337.
 - Rust, e2e : `e2e_j51d_official_bot` 12 (avec les 404 des anciens chemins), `e2e_security_hardening` 10, `e2e_system_account` 5, `e2e_j34_system_v2` 5, `e2e_j50_bot_api_v3` 10.
 - Nex : 651 tests (2 sautés), dont le test réel de `migrate-echo` refusé sur la base en service. Pyright `1.1.408` : 0 erreur pour Nex et le SDK, sous Windows et en `--pythonplatform Linux`. SDK Python : 45.
-- Interface : `tsc` 0, `svelte-check --fail-on-warnings` 0 sur 492 fichiers, `npm test` 342 sur 342, paquet de démarrage 483,90 kB.
+- SDK TypeScript : `tsc` 0, 31 tests unitaires. Tests réels (`npm run test:live`) : 51 sur 54. Les 3 échecs sont R5 de `j50b.live.test.ts` (« deux serveurs jouent en même temps », TS et Python) et ses deux parents. Ce test est instable sous Windows et n’est pas dû au jalon : contre le binaire du commit précédent (`ddaf3d8`, construit dans un arbre de travail temporaire), il échoue aussi (2 sur 6 ; 5 sur 6 avec le nouveau binaire) ; aucune ligne touchée ne concerne la voix. Les tests réels ne tournent pas en CI.
+- Interface : `tsc` 0, `svelte-check --fail-on-warnings` 0 sur 492 fichiers, `npm test` 342 sur 342, paquet de démarrage 483,94 kB.
 - Scénario Chrome sans tête, 70 sur 70, contre un vrai `rcord-server` qui lance Nex :
   - visite d’accueil, entrée épinglée, `/help` mis à jour sur place ;
   - les neuf commandes intégrées, `/diagnostics` avec axe, « Configurer Nex » ;
@@ -72,6 +76,7 @@ Lignes et marques dans `docs/parite/commandes-natives.md` et dans la section 8 d
   - Nex arrêté puis revenu sans F5 ;
   - instance sans bot désigné ;
   - zéro erreur de console.
+- Scénario Chrome court, 8 sur 8 : « Configurer Nex » visible, retiré en direct après l’expulsion de Nex, absent après F5, Nex non revenu, zéro erreur de console.
 
 ## Non essayé en conditions réelles
 
