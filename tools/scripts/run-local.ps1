@@ -55,6 +55,15 @@ function Stop-Started($processes) {
   }
 }
 
+$cleaner = Join-Path $PSScriptRoot "clean-target.ps1"
+if (Test-Path $cleaner) {
+  try {
+    & $cleaner -TriggerGB 20 -MaxSizeGB 15
+  } catch {
+    Write-Host "clean-target could not run ($_); rcord starts anyway."
+  }
+}
+
 if (-not $NoBuild) {
   Push-Location $root
   try {
