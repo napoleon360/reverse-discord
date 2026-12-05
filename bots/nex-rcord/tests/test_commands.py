@@ -43,7 +43,7 @@ class Specs(unittest.TestCase):
     def test_every_command_is_a_slash_command(self) -> None:
         specs = cast("list[dict[str, Any]]", self.panels.registry.specs())
         slash = {spec["name"]: spec for spec in specs if spec.get("type", 1) == 1}
-        self.assertEqual(set(slash), {"langue", "config", "mod", "help", "xp", "eco", "boutique", "bourse", "casino", "music", "ticket", "giveaway", "evenement", "suggestion", "birthday", "fun", "perso", "ping", "profil", "info", "owner"})
+        self.assertEqual(set(slash), {"langue", "config", "mod", "help", "xp", "eco", "boutique", "bourse", "casino", "music", "ticket", "giveaway", "evenement", "suggestion", "birthday", "fun", "perso", "ping", "profil", "info", "owner", "afk", "stats", "recap", "ask", "timer", "remind", "time", "calc", "convert", "rate"})
         self.assertEqual(int(slash["owner"].get("default_member_permissions") or 0), Permissions.ADMINISTRATOR)
         self.assertIsNone(slash["perso"].get("default_member_permissions"))
         self.assertLess(len(slash), 50)

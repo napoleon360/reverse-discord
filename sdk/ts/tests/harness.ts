@@ -222,6 +222,8 @@ export class Harness {
         RCORD_VOICE_TOKEN_SECRET: this.secret,
         RCORD_VOICE_CONTROL_ADDR: control,
         RCORD_GATEWAY_HEARTBEAT_MS: String(HEARTBEAT_MS),
+        RCORD_OFFICIAL_BOT_PROVISION: "0",
+        RCORD_OFFICIAL_BOT_AUTOSTART: "0",
         RUST_LOG: process.env.RCORD_LIVE_RUST_LOG ?? "warn",
       },
       this.dataDir,

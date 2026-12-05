@@ -494,6 +494,7 @@ async fn ready_event(
             custom_status: own.custom_status,
             activities: own.activities,
             bot: application.is_some(),
+            official: user.official,
         },
         presences,
         voice_states: state.voice.visible_to(&guild_ids, Some(user_id)),

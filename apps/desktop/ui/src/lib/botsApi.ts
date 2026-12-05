@@ -76,6 +76,10 @@ export function guildCommands(guildId: Id): Promise<AvailableCommand[]> {
   return request<AvailableCommand[]>("GET", `/guilds/${idSegment(guildId)}/commands`);
 }
 
+export function dmCommands(dmId: Id): Promise<AvailableCommand[]> {
+  return request<AvailableCommand[]>("GET", `/dms/${idSegment(dmId)}/commands`);
+}
+
 export function listWebhooks(guildId: Id): Promise<Webhook[]> {
   return request<Webhook[]>("GET", `/guilds/${idSegment(guildId)}/webhooks`);
 }

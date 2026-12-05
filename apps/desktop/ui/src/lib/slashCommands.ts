@@ -7,12 +7,14 @@ import { isSlashCommand } from "./appTypes";
 import { INTERACTION_WAIT_MS, commandOptions, contextCommands, findCommand } from "./botKit";
 import {
   autocompleteCommand,
+  dmCommands,
   guildCommands,
   pressComponent,
   runCommand,
   runContextCommand,
   submitModal,
 } from "./botsApi";
+import { answerTrace, readModal, scopedDm } from "./interactionTrace";
 import { onDispatch } from "./panels";
 import { pushToast } from "./toasts";
 
@@ -31,6 +33,11 @@ export type SlashOutcome =
   | { kind: "unloaded"; message: string };
 
 const CACHE_MS = 60_000;
+
+function fetchCommands(scope: string): Promise<AvailableCommand[]> {
+  const dmId = scopedDm(scope);
+  return dmId === null ? guildCommands(scope) : dmCommands(dmId);
+}
 const fetchedAt = new Map<Id, number>();
 const inflight = new Map<Id, Promise<AvailableCommand[] | null>>();
 const timers = new Map<Id, ReturnType<typeof setTimeout>>();
@@ -75,7 +82,7 @@ export async function commandsFor(guildId: Id, force = false): Promise<Available
   if (running !== undefined) {
     return running;
   }
-  const loading = guildCommands(guildId)
+  const loading = fetchCommands(guildId)
     .then((received) => {
       const listed = received.filter(isSlashCommand);
       fetchedAt.set(guildId, Date.now());
@@ -268,17 +275,6 @@ async function showModal(modal: ModalCreate, label: string, messageId: Id | null
   openedModal = { id: modal.id, handle };
 }
 
-function readModal(payload: Record<string, unknown>): ModalCreate | null {
-  const ids = [payload.id, payload.interaction_id, payload.application_id, payload.guild_id, payload.channel_id];
-  if (!ids.every((value) => typeof value === "string") || !Array.isArray(payload.components)) {
-    return null;
-  }
-  if (typeof payload.title !== "string" || typeof payload.application_name !== "string") {
-    return null;
-  }
-  return payload as unknown as ModalCreate;
-}
-
 export async function suggestChoices(
   channelId: Id,
   commandId: Id,
@@ -341,26 +337,26 @@ onDispatch((event, payload) => {
       fetchedAt.delete(guildId);
       void commandsFor(guildId, true);
     }
+    for (const scope of [...fetchedAt.keys()]) {
+      if (scopedDm(scope) !== null) {
+        fetchedAt.delete(scope);
+      }
+    }
     return;
   }
-  if (event !== "MESSAGE_CREATE" && event !== "MESSAGE_UPDATE") {
+  const trace = answerTrace(event, payload);
+  if (trace === null) {
     return;
   }
-  const app = typeof payload.app === "object" && payload.app !== null ? (payload.app as Record<string, unknown>) : null;
-  const interaction =
-    app !== null && typeof app.interaction === "object" && app.interaction !== null
-      ? (app.interaction as Record<string, unknown>)
-      : null;
-  const interactionId = typeof interaction?.id === "string" ? interaction.id : null;
-  const messageId = typeof payload.id === "string" ? payload.id : null;
+  const { interactionId, messageId, updated } = trace;
   if (interactionId !== null) {
     rememberEarly(earlyAnswers, interactionId, Date.now(), (at) => at);
   }
-  if (event === "MESSAGE_UPDATE" && messageId !== null) {
+  if (updated && messageId !== null) {
     rememberEarly(earlyUpdates, messageId, Date.now(), (at) => at);
   }
   for (const entry of get(pendingInteractions)) {
-    const answered = entry.id === interactionId || (event === "MESSAGE_UPDATE" && entry.messageId === messageId);
+    const answered = entry.id === interactionId || (updated && entry.messageId === messageId);
     if (answered) {
       settle(entry.id);
     }

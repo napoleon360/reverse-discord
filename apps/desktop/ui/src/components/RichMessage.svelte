@@ -88,6 +88,7 @@
     onpublish?: () => void;
     badge?: string | null;
     official?: boolean;
+    officialBot?: boolean;
     extra?: Snippet;
     stickers?: readonly StickerItem[];
     forwarded?: ForwardedMessage | null;
@@ -172,6 +173,7 @@
     onpublish,
     badge = null,
     official = false,
+    officialBot = false,
     extra,
     stickers = NO_STICKERS,
     forwarded = null,
@@ -616,8 +618,13 @@
         </button>
         {#if official}
           <OfficialBadge />
-        {:else if badge !== null}
-          <span class="app-badge" data-testid="author-badge">{badge}</span>
+        {:else}
+          {#if officialBot}
+            <OfficialBadge compact kind="bot" />
+          {/if}
+          {#if badge !== null}
+            <span class="app-badge" data-testid="author-badge">{badge}</span>
+          {/if}
         {/if}
         <time>{formatTime(id, $display.chat.clock, $display.locale)}</time>
         {#if pinned}

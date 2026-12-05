@@ -3,11 +3,11 @@ from __future__ import annotations
 import random
 import re
 import sqlite3
-import unicodedata
 from dataclasses import dataclass
 from typing import Final, Literal, cast
 
 from .errors import InvalidArgument
+from .parsers import fold
 from .store import Store
 
 NAME_MAX: Final = 32
@@ -30,11 +30,6 @@ _RANGE = re.compile(r"^\s*(\d{1,10})\s*-\s*(\d{1,10})\s*$")
 _BROADCAST = re.compile(r"@(everyone|here)\b", re.IGNORECASE)
 _ROLE_MENTION = re.compile(r"<@&\d{1,20}>")
 _COLOR = re.compile(r"^#?([0-9a-fA-F]{6})$")
-
-
-def fold(text: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(char for char in decomposed if not unicodedata.combining(char)).casefold().strip()
 
 
 TokenKind = Literal["text", "args", "random", "choose"]

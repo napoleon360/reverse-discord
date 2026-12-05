@@ -25,7 +25,9 @@ from nex_rcord.core.market import EVENTS
 from nex_rcord.cogs.config_utils import SETUP_MODULES
 from nex_rcord.cogs.fun import BALL_ANSWERS, MOVES
 from nex_rcord.cogs.help import CATEGORY_ORDER
-from nex_rcord.core.migrations import AUTOMOD_RULES, CUSTOM_KINDS, ECONOMY_JOBS, RSVP_STATUSES, SHOP_KINDS, STAT_KINDS, SUGGESTION_STATUSES, THEME_KEYS, TRANSACTION_KINDS
+from nex_rcord.core.ai import AI_REASONS
+from nex_rcord.core.convert import FAMILIES
+from nex_rcord.core.migrations import AUTOMOD_RULES, CUSTOM_KINDS, ECONOMY_JOBS, POMODORO_PHASES, RSVP_STATUSES, SHOP_KINDS, STAT_KINDS, SUGGESTION_STATUSES, THEME_KEYS, TRANSACTION_KINDS
 from nex_rcord.core.sections import MENU_GROUPS, SECTION_GROUPS
 from nex_rcord.core.themes import THEMES
 from nex_rcord.core.permissions import PERMISSION_NAMES
@@ -33,8 +35,8 @@ from nex_rcord.core.sanctions import PURGE_CHOICES
 from nex_rcord.core.welcome_store import AUTOROLE_MODES
 
 PACKAGE = Path(nex_rcord.__file__).resolve().parent
-SECTIONS = ("logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees", "fuseau", "perso", "stats", "themes", "automod", "antiraid", "antinuke", "captcha", "arrivee", "depart", "autoroles", "reglement", "panneaux", "niveaux", "multiplicateurs", "recompenses", "annonces", "economie", "musique", "tickets", "giveaways", "evenements", "suggestions", "anniversaires", "vocaux")
-KEY = re.compile(r"^(?:actions|automod|autoroles|ban|birthdays|captcha|cases|casino|clearwarns|commands|community|config|custom|diagnostic|dm|economy|errors|events|fun|giveaways|help|hierarchy|info|language|levels|lock|market|massrole|menus|moderation|music|note|nuke|options|owner|permissions|profile|raid|rolepanels|rules|security|setup|shop|slowmode|stats|suggestions|tempban|tempvoice|themes|thresholds|tickets|timeout|tools|translation|unban|unlock|untimeout|unwarn|welcome)\.[a-z_.\-]+$")
+SECTIONS = ("logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees", "fuseau", "perso", "stats", "themes", "automod", "antiraid", "antinuke", "captcha", "arrivee", "depart", "autoroles", "reglement", "panneaux", "niveaux", "multiplicateurs", "recompenses", "annonces", "economie", "musique", "tickets", "giveaways", "evenements", "suggestions", "anniversaires", "vocaux", "compagnon")
+KEY = re.compile(r"^(?:actions|automod|autoroles|ban|birthdays|captcha|cases|casino|clearwarns|commands|community|companion|config|custom|diagnostic|dm|economy|errors|events|fun|giveaways|help|hierarchy|info|language|levels|lock|market|massrole|menus|moderation|music|note|nuke|options|owner|permissions|profile|raid|rolepanels|rules|security|setup|shop|slowmode|stats|suggestions|tempban|tempvoice|themes|thresholds|tickets|timeout|tools|translation|unban|unlock|untimeout|unwarn|welcome)\.[a-z_.\-]+$")
 
 
 def literal_keys() -> set[str]:
@@ -163,6 +165,12 @@ class CatalogParity(unittest.TestCase):
             "massrole.stopped.": ("forbidden", "error", "cancelled"),
             "massrole.targets.": MASS_TARGETS,
             "massrole.title_": ("add", "remove"),
+            "companion.weekdays.": tuple(str(day) for day in range(7)),
+            "companion.phases.": POMODORO_PHASES,
+            "companion.families.": FAMILIES,
+            "companion.ai_reasons.": AI_REASONS,
+            "companion.pomodoro_": ("rest_title", "work_title"),
+            "fun.dice_modes.": ("advantage", "disadvantage"),
         }
         for family, suffixes in families.items():
             for suffix in suffixes:

@@ -190,6 +190,25 @@ impl From<ThemeArg> for Theme {
 pub struct Accent(pub Option<u32>);
 
 #[derive(Subcommand)]
+pub enum OfficialBotCommand {
+    Set { application_id: u64 },
+    Show,
+    Clear,
+    RotateToken,
+}
+
+#[derive(serde::Serialize)]
+struct OfficialBotState {
+    designated: bool,
+    application_id: Option<String>,
+    bot_user_id: Option<String>,
+    username: Option<String>,
+    cleared: bool,
+    token_file: String,
+    token_file_present: bool,
+}
+
+#[derive(Subcommand)]
 pub enum AdminCommand {
     Promote {
         username: String,
@@ -259,6 +278,10 @@ pub enum AdminCommand {
         model: Option<String>,
     },
     HealthReport,
+    OfficialBot {
+        #[command(subcommand)]
+        action: OfficialBotCommand,
+    },
 }
 
 #[derive(Subcommand)]
@@ -503,12 +526,66 @@ async fn set_admin(
     Ok(())
 }
 
+async fn describe_official(db: &Db, config: &Config) -> anyhow::Result<OfficialBotState> {
+    use rcord_db::repos::official_bot;
+    let pool = &db.pool;
+    let current = official_bot::designated(pool).await?;
+    let username = match current {
+        Some(found) => rcord_db::repos::users::find_by_id(pool, found.bot_user_id)
+            .await?
+            .map(|user| user.username),
+        None => None,
+    };
+    let token_file = rcord_server::official_bot::token_path(&config.data_dir);
+    Ok(OfficialBotState {
+        designated: current.is_some(),
+        application_id: current.map(|found| found.application_id.to_string()),
+        bot_user_id: current.map(|found| found.bot_user_id.to_string()),
+        username,
+        cleared: official_bot::designation_key(pool).await?.as_deref()
+            == Some(official_bot::CLEARED),
+        token_file_present: rcord_server::official_bot::read_token(&config.data_dir).is_some(),
+        token_file: token_file.display().to_string(),
+    })
+}
+
+async fn official_bot_admin(
+    action: OfficialBotCommand,
+    config: &Config,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    use rcord_db::repos::official_bot;
+    let db = Db::connect(&config.database_url).await?;
+    let pool = &db.pool;
+    match action {
+        OfficialBotCommand::Set { application_id } => {
+            official_bot::designate(pool, Snowflake::from_u64(application_id))
+                .await?
+                .ok_or_else(|| {
+                    anyhow::anyhow!("no active application has the id {application_id}")
+                })?;
+        }
+        OfficialBotCommand::Clear => {
+            official_bot::clear(pool).await?;
+        }
+        OfficialBotCommand::RotateToken => {
+            let current = official_bot::designated(pool)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("no official bot is designated"))?;
+            rcord_server::official_bot::rotate_token(pool, current, &config.data_dir).await?;
+        }
+        OfficialBotCommand::Show => {}
+    }
+    json_line(out, &describe_official(&db, config).await?)
+}
+
 async fn administer(
     action: AdminCommand,
     config: Config,
     out: &mut dyn Write,
 ) -> anyhow::Result<()> {
     match action {
+        AdminCommand::OfficialBot { action } => official_bot_admin(action, &config, out).await,
         AdminCommand::Promote { username, yes } => {
             set_admin(&config, &username, true, yes, out).await
         }
@@ -1233,6 +1310,23 @@ mod tests {
                 action: AdminCommand::Restore { yes: true, .. }
             })
         ));
+        assert!(matches!(
+            Cli::try_parse_from(["rcord", "admin", "official-bot", "set", "42"])
+                .map(|cli| cli.command),
+            Ok(Commands::Admin {
+                action: AdminCommand::OfficialBot {
+                    action: OfficialBotCommand::Set { application_id: 42 }
+                }
+            })
+        ));
+        for action in ["show", "clear", "rotate-token"] {
+            assert!(
+                Cli::try_parse_from(["rcord", "admin", "official-bot", action]).is_ok(),
+                "{action}"
+            );
+        }
+        assert!(Cli::try_parse_from(["rcord", "admin", "official-bot", "set"]).is_err());
+        assert!(Cli::try_parse_from(["rcord", "admin", "official-bot", "set", "nex"]).is_err());
         for args in [
             &["rcord", "admin", "backup"][..],
             &["rcord", "admin", "purge"],

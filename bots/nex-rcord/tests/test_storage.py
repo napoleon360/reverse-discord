@@ -13,6 +13,8 @@ from nex_rcord.core.migrations import LATEST_VERSION, MIGRATIONS, Migration
 from nex_rcord.core.birthday_store import BirthdayStore
 from nex_rcord.core.community import Birthday
 from nex_rcord.core.community_store import CommunityStore
+from nex_rcord.core.companion import split_seconds
+from nex_rcord.core.companion_store import USER_TABLES, CompanionStore
 from nex_rcord.core.custom import CustomStore
 from nex_rcord.core.event_store import EventStore
 from nex_rcord.core.fun_store import PollStore
@@ -376,6 +378,59 @@ class Migrations(unittest.TestCase):
         finally:
             upgraded.close()
 
+    def test_version_nine_backs_up_then_adds_the_companion_tables(self) -> None:
+        eighth = self.database(MIGRATIONS[:8])
+        eighth.open()
+        eighth.execute("INSERT INTO guild_settings (guild_id, created_at, updated_at) VALUES (?, 0, 0)", (GUILD,))
+        eighth.execute("INSERT INTO custom_commands (guild_id, name, keyword, kind, body, color, author_id, uses, created_at, updated_at) VALUES (?, 'regles', '!regles', 'text', 'Bonjour', NULL, '1006', 0, 0, 0)", (GUILD,))
+        eighth.close()
+        upgraded = self.database(MIGRATIONS[:9])
+        upgraded.open()
+        try:
+            self.assertEqual(upgraded.version, 9)
+            backup = upgraded.migration_backup
+            assert backup is not None
+            self.assertTrue(backup.name.startswith("pre-migration-v8-to-v9-"))
+            copy = sqlite3.connect(str(backup))
+            try:
+                self.assertEqual(copy.execute("PRAGMA user_version").fetchone()[0], 8)
+                self.assertEqual(copy.execute("SELECT name FROM custom_commands").fetchone()[0], "regles")
+            finally:
+                copy.close()
+            tables = {row["name"] for row in upgraded.all("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            for table in (*V9_GUILD_TABLES, *USER_TABLES, "echo_imports"):
+                self.assertIn(table, tables)
+            kept = upgraded.one("SELECT body FROM custom_commands WHERE guild_id = ?", (GUILD,))
+            assert kept is not None
+            self.assertEqual(kept["body"], "Bonjour")
+            timer = "INSERT INTO companion_timers (user_id, guild_id, channel_id, kind, label, duration, ends_at, remaining, phase, cycles, rest, created_at) VALUES ('1004', ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0)"
+            upgraded.execute(timer, (GUILD, "2001", "timer", "Thé", 300, 300, None, None))
+            upgraded.execute(timer, (None, None, "pomodoro", "Pomodoro", 1500, None, 600, "work"))
+            for label, guild, channel, kind, duration, ends, remaining, phase in (
+                ("Thé", None, None, "timer", 300, 300, None, None),
+                ("court", None, None, "timer", 4, 4, None, None),
+                ("long", None, None, "timer", 86_401, 10, None, None),
+                ("les deux", None, None, "timer", 60, 60, 60, None),
+                ("aucun", None, None, "timer", 60, None, None, None),
+                ("salon seul", None, "2001", "timer", 60, 60, None, None),
+                ("phase", None, None, "timer", 60, 60, None, "work"),
+                ("sans phase", None, None, "pomodoro", 60, 60, None, None),
+            ):
+                with self.assertRaises(sqlite3.IntegrityError, msg=label):
+                    upgraded.execute(timer, (guild, channel, kind, label, duration, ends, remaining, phase))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute("INSERT INTO exchange_rates (user_id, base, quote, rate, updated_at) VALUES ('1004', 'EUR', 'EUR', 1, 0)")
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute("INSERT INTO exchange_rates (user_id, base, quote, rate, updated_at) VALUES ('1004', 'EUR', 'USD', 0, 0)")
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute("INSERT INTO companion_settings (guild_id, notice_seconds, updated_at) VALUES (?, 4, 0)", (GUILD,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute("INSERT INTO voice_seconds (guild_id, user_id, slot, seconds) VALUES (?, '1004', 1, 901)", (GUILD,))
+            self.assertEqual(upgraded.integrity(), "ok")
+            self.assertEqual(upgraded.all("PRAGMA foreign_key_check"), [])
+        finally:
+            upgraded.close()
+
     def test_a_failed_migration_leaves_the_schema_untouched(self) -> None:
         initial = self.database()
         initial.open()
@@ -589,6 +644,92 @@ class FunToolsErasure(unittest.TestCase):
         self.world.clock.advance(2 * DAY)
         self.assertEqual(self.world.store.purge_departed(), [GUILD])
         self.assertEqual({table: self.count(table) for table in V8_TABLES if self.count(table)}, {})
+
+    def count(self, table: str) -> int:
+        row = self.world.db.one(f"SELECT COUNT(*) AS total FROM {table} WHERE guild_id = ?", (GUILD,))
+        return 0 if row is None else int(row["total"])
+
+
+V9_GUILD_TABLES = ("companion_settings", "afk_mentions", "activity_counts", "voice_seconds", "companion_timers", "companion_reminders")
+
+
+class CompanionErasure(unittest.TestCase):
+    def setUp(self) -> None:
+        self.world = World()
+        self.companion = CompanionStore(self.world.store)
+
+    def tearDown(self) -> None:
+        self.world.close()
+
+    def fill(self, user_id: str = MEMBER) -> None:
+        companion = self.companion
+        now = companion.now()
+        companion.update(GUILD, notice_seconds=45)
+        absence = companion.start_absence(user_id, "Réunion", None)
+        companion.add_mention(user_id, absence.absence_id, GUILD, GENERAL, "9300", OTHER)
+        companion.count_message(GUILD, GENERAL, user_id, now)
+        companion.add_voice(GUILD, user_id, split_seconds(now - 120, now))
+        companion.set_zone(user_id, "Europe/Paris")
+        companion.set_rate(user_id, "EUR", "USD", 1.08)
+        companion.start_timer(user_id, GUILD, GENERAL, "timer", "Thé", 300)
+        companion.start_timer(user_id, None, None, "timer", "Pâtes", 600)
+        companion.add_reminder(user_id, GUILD, GENERAL, "Appeler Léa", now + 3_600)
+        companion.add_reminder(user_id, None, None, "Boire de l'eau", now + 600)
+        self.world.db.execute("INSERT INTO echo_voice_days (user_id, day, seconds) VALUES (?, ?, 600)", (user_id, int(now) // DAY))
+
+    def test_every_guild_table_cascades_from_the_guild_row(self) -> None:
+        for table in V9_GUILD_TABLES:
+            self.assertIn(table, GUILD_TABLES)
+            links = self.world.db.all(f"PRAGMA foreign_key_list({table})")
+            self.assertTrue(any(str(link["table"]) == "guild_settings" and str(link["from"]) == "guild_id" and str(link["on_delete"]) == "CASCADE" for link in links), table)
+
+    def test_erasing_the_guild_keeps_only_personal_rows(self) -> None:
+        self.fill()
+        self.assertEqual([table for table in V9_GUILD_TABLES if self.count(table) == 0], [])
+        self.world.store.erase_guild(GUILD)
+        self.assertEqual({table: self.count(table) for table in V9_GUILD_TABLES if self.count(table)}, {})
+        self.assertEqual(self.world.store.guild_row_count(GUILD), 0)
+        self.assertEqual([timer.label for timer in self.companion.timers(MEMBER)], ["Pâtes"])
+        self.assertEqual([entry.body for entry in self.companion.reminders(MEMBER)], ["Boire de l'eau"])
+        self.assertEqual(self.companion.zone(MEMBER), "Europe/Paris")
+
+    def test_the_thirty_day_purge_reaches_the_guild_rows(self) -> None:
+        self.fill()
+        self.world.store.mark_left(GUILD)
+        self.world.clock.advance(29 * DAY)
+        self.assertEqual(self.world.store.purge_departed(), [])
+        self.assertGreater(self.count("activity_counts"), 0)
+        self.world.clock.advance(2 * DAY)
+        self.assertEqual(self.world.store.purge_departed(), [GUILD])
+        self.assertEqual({table: self.count(table) for table in V9_GUILD_TABLES if self.count(table)}, {})
+
+    def test_personal_erasure_removes_every_companion_row_of_one_person_only(self) -> None:
+        self.fill(MEMBER)
+        self.fill(OTHER)
+        self.assertGreaterEqual(self.companion.user_row_count(MEMBER), 10)
+        removed = self.companion.erase_user(MEMBER)
+        self.assertGreaterEqual(removed, 10)
+        self.assertEqual(self.companion.user_row_count(MEMBER), 0)
+        for table in USER_TABLES:
+            row = self.world.db.one(f"SELECT COUNT(*) AS total FROM {table} WHERE user_id = ?", (MEMBER,))
+            self.assertEqual(0 if row is None else int(row["total"]), 0, table)
+        self.assertGreaterEqual(self.companion.user_row_count(OTHER), 10)
+
+    def test_retention_drops_old_activity_and_stale_absences(self) -> None:
+        self.fill()
+        self.world.clock.advance(31 * DAY)
+        self.companion.purge()
+        self.assertIsNone(self.companion.absence(MEMBER))
+        self.assertGreater(self.count("activity_counts"), 0)
+        self.world.clock.advance(5 * DAY)
+        self.companion.purge()
+        self.assertEqual(self.count("activity_counts"), 0)
+        self.assertEqual(self.count("voice_seconds"), 0)
+        self.assertEqual(self.count("afk_mentions"), 0)
+        row = self.world.db.one("SELECT COUNT(*) AS total FROM echo_voice_days")
+        self.assertEqual(0 if row is None else int(row["total"]), 0)
+        self.assertEqual(self.companion.zone(MEMBER), "Europe/Paris")
+        self.assertEqual(len(self.companion.rates(MEMBER)), 1)
 
     def count(self, table: str) -> int:
         row = self.world.db.one(f"SELECT COUNT(*) AS total FROM {table} WHERE guild_id = ?", (GUILD,))

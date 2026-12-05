@@ -354,6 +354,7 @@ class FakeSender:
         self.posts: list[Post] = []
         self.edits: list[Post] = []
         self.dms: list[tuple[str, str]] = []
+        self.rich_dms: list[Post] = []
         self.closed_dms: set[str] = set()
         self.timeline: list[str] = []
         self.gone: set[str] = set()
@@ -392,11 +393,23 @@ class FakeSender:
         self.edits.append(Post(message_id, channel_id, content or "", list(embeds or []), list(components or []), list(files or [])))
         return {"id": message_id, "channel_id": channel_id, "author_id": BOT, "content": content or ""}
 
-    async def send_dm(self, user: str, content: str) -> DmMessage:
+    async def send_dm(
+        self,
+        user: str,
+        content: str = "",
+        *,
+        embeds: Iterable[EmbedInput] | None = None,
+        components: Iterable[RowInput] | None = None,
+        files: Sequence[FileInput] | None = None,
+    ) -> DmMessage:
         self.timeline.append(f"dm:{user}")
         if user in self.closed_dms:
             raise DmClosedError(403, 40108, "direct messages closed", method="POST", path="/fake")
         self.dms.append((user, content))
+        embedded = list(embeds or [])
+        rows = list(components or [])
+        if embedded or rows:
+            self.rich_dms.append(Post(str(7000 + len(self.dms)), user, content, embedded, rows, list(files or [])))
         return {"id": str(7000 + len(self.dms)), "dm_id": "1", "author_id": BOT, "content": content}
 
 

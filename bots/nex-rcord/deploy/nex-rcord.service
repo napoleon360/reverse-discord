@@ -1,7 +1,8 @@
 [Unit]
-Description=Nex, robot communautaire pour rcord
+Description=Nex, robot officiel de rcord
 After=network-online.target rcord-server.service
 Wants=network-online.target
+PartOf=rcord-server.service
 StartLimitIntervalSec=300
 StartLimitBurst=5
 
@@ -11,6 +12,8 @@ User=nex
 Group=nex
 WorkingDirectory=/opt/nex-rcord
 EnvironmentFile=/etc/nex-rcord/nex.env
+LoadCredential=rcord-bot-token:/var/lib/rcord/official-bot/token
+Environment=RCORD_BOT_TOKEN_FILE=%d/rcord-bot-token
 Environment=NEX_DATA_DIR=/var/lib/nex-rcord
 Environment=NEX_LOG_DIR=/var/log/nex-rcord
 Environment=PYTHONUNBUFFERED=1
@@ -54,4 +57,4 @@ SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=rcord-server.service

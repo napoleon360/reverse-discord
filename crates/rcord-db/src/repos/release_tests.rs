@@ -150,9 +150,9 @@ async fn migration_0014_replays_on_a_populated_0013_database() {
     let pool = &db.pool;
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        48
+        49
     );
-    assert_eq!(crate::pool::latest_migration(), 48);
+    assert_eq!(crate::pool::latest_migration(), 49);
     for user in [ALICE, BOB] {
         assert_eq!(
             users::presence_status(pool, user).await.expect("status"),
@@ -212,7 +212,7 @@ async fn migration_0014_replays_on_a_populated_0013_database() {
     let name = backups[0]
         .file_name()
         .map(|n| n.to_string_lossy().into_owned());
-    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0013-to-0048-")));
+    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0013-to-0049-")));
     let saved = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(SqliteConnectOptions::from_str(&url_of(&backups[0])).expect("backup options"))

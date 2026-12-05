@@ -1,6 +1,7 @@
 param(
   [switch]$Check,
   [switch]$NoBuild,
+  [switch]$NoNex,
   [int]$Port = 8080,
   [string]$PublicHost = "127.0.0.1",
   [string]$DataDir = ""
@@ -14,6 +15,7 @@ $secretNames = @("RCORD_TOTP_SECRET", "RCORD_VOICE_TOKEN_SECRET", "RCORD_ATTACHM
 $serverExe = Join-Path $root "target\debug\rcord-server.exe"
 $voiceExe = Join-Path $root "target\debug\rcord-voice.exe"
 $uiDist = Join-Path $root "apps\desktop\ui\dist"
+$nexScript = Join-Path $root "bots\nex-rcord\run-nex.ps1"
 
 function New-DevSecret {
   $bytes = New-Object byte[] 32
@@ -67,6 +69,11 @@ foreach ($exe in @($serverExe, $voiceExe)) {
 }
 
 $secrets = Get-DevSecrets
+$withNex = -not $NoNex
+if ($withNex -and (Test-Path $nexScript)) {
+  & $nexScript -Prepare
+  if ($LASTEXITCODE -ne 0) { Write-Host "Nex, the official bot, could not be prepared: rcord-server still tries to start it with the system Python (use -NoNex to skip it)." }
+}
 New-Item -ItemType Directory -Force (Join-Path $data "attachments") | Out-Null
 $uiDir = ""
 if (Test-Path (Join-Path $uiDist "index.html")) { $uiDir = $uiDist }
@@ -85,7 +92,10 @@ $settings = [ordered]@{
   RCORD_PUBLIC_HOST = $PublicHost
   RCORD_VOICE_PUBLIC_PORT = "50000"
   RUST_LOG = "info,rcord_server=debug,rcord_voice=debug"
+  RCORD_OFFICIAL_BOT_AUTOSTART = $(if ($withNex) { "1" } else { "0" })
 }
+if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable("NEX_DATA_DIR"))) { $settings["NEX_DATA_DIR"] = Join-Path $data "nex" }
+if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable("NEX_LOG_DIR"))) { $settings["NEX_LOG_DIR"] = Join-Path $data "nex-logs" }
 foreach ($name in $secretNames) { $settings[$name] = $secrets[$name] }
 $resolver = [Environment]::GetEnvironmentVariable("RCORD_DNS_RESOLVER")
 if ([string]::IsNullOrWhiteSpace($resolver)) {
@@ -123,8 +133,16 @@ try {
     }
     $instance = Invoke-RestMethod -TimeoutSec 5 "http://127.0.0.1:$Port/api/v1/instance"
     if ($voice.HasExited) { throw "rcord-voice exited early, see $voiceLog.err" }
-    $warnings = @(Get-Content "$serverLog.err", $serverLog -ErrorAction SilentlyContinue | Select-String -SimpleMatch -Pattern "WARN" | ForEach-Object { $_.Line })
     Write-Host "rcord-server answers on http://127.0.0.1:$Port (health: $($health.Content), registration: $($instance.registration_mode)), rcord-voice is running."
+    if ($withNex) {
+      $ready = $null
+      for ($attempt = 0; $attempt -lt 120 -and $null -eq $ready; $attempt++) {
+        $ready = Get-Content $serverLog, "$serverLog.err" -ErrorAction SilentlyContinue | Select-String -SimpleMatch -Pattern "command(s) synchronised" | Select-Object -First 1
+        if ($null -eq $ready) { Start-Sleep -Milliseconds 500 }
+      }
+      if ($ready) { Write-Host "Nex, the official bot, was started by rcord-server and synchronised its commands." } else { Write-Host "Nex did not report ready within 60 s: see $serverLog and $serverLog.err." }
+    }
+    $warnings = @(Get-Content "$serverLog.err", $serverLog -ErrorAction SilentlyContinue | Select-String -SimpleMatch -Pattern "WARN" | ForEach-Object { $_.Line })
     $warnings | ForEach-Object { Write-Host "server: $_" }
   } else {
     $voice = Start-Process -FilePath $voiceExe -PassThru -NoNewWindow
@@ -136,7 +154,8 @@ try {
     } else {
       Write-Host "API on http://127.0.0.1:$Port. Run 'npm run dev' in apps\desktop\ui and open http://localhost:1420 (allowed by the empty RCORD_ALLOWED_ORIGINS)."
     }
-    Write-Host "Press Ctrl+C to stop rcord-server and rcord-voice."
+    if ($withNex) { Write-Host "rcord-server starts Nex, the official bot, and stops it with itself." }
+    Write-Host "Press Ctrl+C to stop rcord-server, rcord-voice and Nex."
     $server.WaitForExit()
     $code = $server.ExitCode
   }

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass
 from typing import Final
 
@@ -9,6 +8,7 @@ from rcord_bot.models import CommandChoice
 
 from ..core.commands import Args, Command, Context, MenuInfo, Param, option_description_key, syntax
 from ..core.host import Host
+from ..core.parsers import fold_words
 from ..core.permissions import names_of
 from ..ui import (
     CATEGORY_EMOJIS,
@@ -49,6 +49,9 @@ ROOT_CATEGORIES: Final[dict[str, Category]] = {
     "birthday": "community",
     "fun": "fun",
     "perso": "community",
+    "afk": "community",
+    "stats": "community",
+    "recap": "community",
     "owner": "owner",
 }
 CONFIG_CATEGORIES: Final[dict[str, Category]] = {
@@ -106,6 +109,28 @@ ALIASES: Final[dict[str, tuple[str, ...]]] = {
     "uptime": ("ping",),
     "setup": ("config", "demarrage"),
     "tag": ("perso",),
+    "aide": ("help",),
+    "roll": ("fun", "de"),
+    "des": ("fun", "de"),
+    "coin": ("fun", "piece"),
+    "pile": ("fun", "piece"),
+    "pick": ("fun", "choix"),
+    "choose": ("fun", "choix"),
+    "team": ("fun", "equipes"),
+    "teams": ("fun", "equipes"),
+    "oracle": ("fun", "8ball"),
+    "boule": ("fun", "8ball"),
+    "sondage": ("fun", "sondage"),
+    "rappel": ("remind", "creer"),
+    "resume": ("recap",),
+    "absent": ("afk", "activer"),
+    "minuteur": ("timer", "lancer"),
+    "pomodoro": ("timer", "pomodoro"),
+    "pomo": ("timer", "pomodoro"),
+    "heure": ("time", "horloge"),
+    "math": ("calc",),
+    "conv": ("convert",),
+    "taux": ("rate", "definir"),
 }
 PAGE_SIZE: Final = 10
 RESULTS_MAX: Final = 25
@@ -113,17 +138,8 @@ QUERY_MIN: Final = 2
 QUERY_MAX: Final = 50
 SLASH: Final = "slash"
 MENU: Final = "menu"
-_SPACES = re.compile(r"\s+")
-
-
-def fold(text: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", text)
-    stripped = "".join(char for char in decomposed if not unicodedata.combining(char))
-    return _SPACES.sub(" ", stripped.casefold()).strip()
-
-
 def slug(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", fold(name)).strip("-")
+    return re.sub(r"[^a-z0-9]+", "-", fold_words(name)).strip("-")
 
 
 @dataclass(frozen=True)
@@ -180,8 +196,13 @@ class HelpCog:
         cache: dict[tuple[tuple[int, ...], bool, bool, bool], str | None] = {}
         found: list[Entry] = []
         for command in self.registry.commands:
-            locked = await self._locked(ctx, command.permissions, command.moderator_roles, command.owner_only, cache, command.bot_owner_only)
+            if ctx.in_dm and not command.dm:
+                continue
+            locked = None if ctx.in_dm else await self._locked(ctx, command.permissions, command.moderator_roles, command.owner_only, cache, command.bot_owner_only)
             found.append(Entry(category_of(command), f"{SLASH}:{command.key}", "/" + " ".join(command.path), self._summary(ctx, command), locked, command=command))
+        if ctx.in_dm:
+            order = {name: index for index, name in enumerate(CATEGORY_ORDER)}
+            return sorted(found, key=lambda entry: (order[entry.category], entry.label))
         for info in self.registry.menus:
             locked = await self._locked(ctx, info.permissions, info.moderator_roles, False, cache)
             found.append(Entry("menus", f"{MENU}:{info.kind}:{info.name}", info.name, ctx.t(f"help.menu.{slug(info.name)}"), locked, menu=info))
@@ -319,24 +340,24 @@ class HelpCog:
         return [alias for alias, path in ALIASES.items() if path == command.path]
 
     async def search(self, ctx: Context, query: str) -> list[Entry]:
-        needle = fold(query).lstrip("/").strip()
+        needle = fold_words(query).lstrip("/").strip()
         if not needle:
             return []
         aliased = ALIASES.get(needle)
         scored: list[tuple[int, Entry]] = []
         for entry in await self.entries(ctx):
-            label = fold(entry.label.lstrip("/"))
+            label = fold_words(entry.label.lstrip("/"))
             if entry.command is not None and entry.command.path == aliased:
                 scored.append((0, entry))
                 continue
             if len(needle) < QUERY_MIN and label != needle:
                 continue
-            haystack = [label, fold(entry.summary), fold(ctx.t(f"help.categories.{entry.category}"))]
+            haystack = [label, fold_words(entry.summary), fold_words(ctx.t(f"help.categories.{entry.category}"))]
             if entry.command is not None:
-                haystack.extend(fold(alias) for alias in self.aliases_of(entry.command))
-                haystack.extend(fold(slot) for param in entry.command.params for slot in param.slots()[:1])
-                haystack.append(fold(self.services.catalog.text("fr", f"commands.{entry.command.key}")))
-                haystack.append(fold(self.services.catalog.text("en", f"commands.{entry.command.key}")))
+                haystack.extend(fold_words(alias) for alias in self.aliases_of(entry.command))
+                haystack.extend(fold_words(slot) for param in entry.command.params for slot in param.slots()[:1])
+                haystack.append(fold_words(self.services.catalog.text("fr", f"commands.{entry.command.key}")))
+                haystack.append(fold_words(self.services.catalog.text("en", f"commands.{entry.command.key}")))
             if label == needle or label.split(" ")[-1] == needle:
                 scored.append((0, entry))
             elif label.startswith(needle) or any(part.startswith(needle) for part in label.split(" ")):
@@ -420,10 +441,10 @@ class HelpCog:
 def setup(host: Host) -> None:
     cog = HelpCog(host)
     registry = host.registry
-    registry.add(Command(("help",), cog.help, (Param("recherche", "text", autocomplete=True, max_length=QUERY_MAX),), cooldown=3.0, completer=cog.complete))
-    registry.route("help:home", cog.go_home)
-    registry.route("help:cat", cog.pick_category)
-    registry.route("help:catp", cog.category_page)
-    registry.route("help:cmd", cog.pick_command)
-    registry.route("help:search", cog.open_search, answer="modal")
-    registry.route("help:find", cog.submit_search)
+    registry.add(Command(("help",), cog.help, (Param("recherche", "text", autocomplete=True, max_length=QUERY_MAX),), cooldown=3.0, completer=cog.complete, dm=True))
+    registry.route("help:home", cog.go_home, dm=True)
+    registry.route("help:cat", cog.pick_category, dm=True)
+    registry.route("help:catp", cog.category_page, dm=True)
+    registry.route("help:cmd", cog.pick_command, dm=True)
+    registry.route("help:search", cog.open_search, answer="modal", dm=True)
+    registry.route("help:find", cog.submit_search, dm=True)

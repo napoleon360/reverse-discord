@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import random
 import secrets
 import signal
 import sys
+import threading
 from collections.abc import Callable, Mapping
 from typing import Any, cast
 
@@ -34,7 +36,8 @@ from .core.scheduler import Scheduler
 from .core.store import Store
 from .core.translate import TranslationHub
 
-REQUESTED_INTENTS = Intents.GUILDS | Intents.GUILD_MEMBERS | Intents.GUILD_VOICE_STATES | Intents.GUILD_MESSAGES | Intents.MESSAGE_CONTENT
+REQUESTED_INTENTS = Intents.GUILDS | Intents.GUILD_MEMBERS | Intents.GUILD_VOICE_STATES | Intents.GUILD_MESSAGES | Intents.DIRECT_MESSAGES | Intents.MESSAGE_CONTENT
+STDIN_CHUNK = 4096
 EXIT_OK = 0
 EXIT_FATAL = 1
 STOP_GRACE_SECONDS = 10.0
@@ -60,6 +63,13 @@ def startup_logger() -> logging.Logger:
         logger.addHandler(handler)
         logger.propagate = False
     return logger
+
+
+def ready_official(payload: object) -> bool:
+    if not isinstance(payload, Mapping):
+        return False
+    user: object = cast("Mapping[str, Any]", payload).get("user")
+    return isinstance(user, Mapping) and cast("Mapping[str, Any]", user).get("official") is True
 
 
 def _guild_ids(payload: object) -> list[str]:
@@ -133,6 +143,31 @@ class Nex:
                 loop.add_signal_handler(signum, self.request_stop)
             except (NotImplementedError, RuntimeError, ValueError):
                 signal.signal(signum, lambda _signum, _frame: loop.call_soon_threadsafe(self.request_stop))
+
+    def _watch_supervisor(self, loop: asyncio.AbstractEventLoop) -> None:
+        stream = sys.stdin
+        if not self.settings.supervised or stream is None:
+            return
+        try:
+            descriptor = stream.fileno()
+        except (OSError, ValueError) as error:
+            self.log.warning("the supervision pipe is unusable, Nex will not stop with rcord-server: %s", error)
+            return
+        log = self.log
+
+        def wait_for_parent() -> None:
+            try:
+                while os.read(descriptor, STDIN_CHUNK):
+                    continue
+            except OSError as error:
+                log.info("the supervisor pipe failed: %s", error)
+            log.info("rcord-server closed the supervision pipe, Nex stops")
+            try:
+                loop.call_soon_threadsafe(self.request_stop)
+            except RuntimeError:
+                return
+
+        threading.Thread(target=wait_for_parent, name="nex-supervision", daemon=True).start()
 
     async def _serve(self, database: Database) -> int:
         loop = asyncio.get_running_loop()
@@ -219,6 +254,11 @@ class Nex:
             log.info("%d command(s) synchronised", len(registered))
 
         def on_ready(payload: object) -> None:
+            official = ready_official(payload)
+            if official != registry.official:
+                log.info("Nex %s the official bot of this instance", "is" if official else "is no longer")
+            registry.official = official
+            outbox.rich_dms = official
             if self._first_ready:
                 self._spawn(after_ready(payload), "reconnection bookkeeping")
                 return
@@ -295,6 +335,7 @@ class Nex:
         bot.add_listener("MESSAGE_UPDATE", on_message_update)
         bot.add_listener("VOICE_STATE_UPDATE", on_voice_state)
         self._install_signals(loop)
+        self._watch_supervisor(loop)
         log.info("Nex starts against %s with data in %s", self.settings.instance_url, self.settings.data_dir)
         gateway = loop.create_task(bot.start())
         waiter = loop.create_task(stop.wait())

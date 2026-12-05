@@ -16,6 +16,7 @@ use axum::Router;
 use rcord_db::Db;
 use rcord_proto::relay::RELAY_PATH;
 use rcord_proto::rest::InvitePreview;
+use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -80,7 +81,20 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     }
     state.connections = Arc::new(crate::connections::ConnectionService::from_env()?);
     report_connections(&state.connections);
-    crate::system::ensure(&state).await?;
+    let system_id = crate::system::ensure(&state).await?;
+    let official = match crate::official_bot::prepare(
+        &state,
+        system_id,
+        crate::official_bot::flag(crate::official_bot::PROVISION_VAR),
+    )
+    .await
+    {
+        Ok(official) => official,
+        Err(error) => {
+            warn!(%error, "the official bot could not be prepared");
+            None
+        }
+    };
     let away = crate::echo::load_afk(&state).await?;
     if away > 0 {
         info!(away, "afk statuses restored");
@@ -90,16 +104,93 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     tokio::spawn(crate::timers::run(state.clone()));
     tokio::spawn(crate::feeds::run(state.clone()));
     tokio::spawn(crate::connections::activity::run(state.clone()));
+    let kept = state.clone();
     let app = router(state);
 
     let listener = TcpListener::bind(config.http_bind).await?;
-    info!(addr = %config.http_bind, "listening");
-    axum::serve(
+    let bound = listener.local_addr()?;
+    info!(addr = %bound, "listening");
+    let launching = (official.is_some()
+        && crate::official_bot::flag(crate::official_bot::AUTOSTART_VAR))
+    .then(|| {
+        let data_dir = config.data_dir.clone();
+        tokio::spawn(async move { crate::supervisor::launch(bound, &data_dir).await })
+    });
+    let (stopping, stopped) = tokio::sync::watch::channel(false);
+    let serving = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .await?;
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        let _ = stopping.send(true);
+    })
+    .into_future();
+    tokio::select! {
+        served = serving => served?,
+        () = grace_expired(stopped) => warn!("open connections did not close in time: stopping anyway"),
+    }
+    let supervisor = match launching {
+        Some(task) => task.await.ok().flatten(),
+        None => None,
+    };
+    wind_down(&kept, supervisor).await;
+    info!("stopped");
     Ok(())
+}
+
+pub const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
+
+async fn grace_expired(mut stopped: tokio::sync::watch::Receiver<bool>) {
+    if stopped.wait_for(|stopped| *stopped).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+    tokio::time::sleep(SHUTDOWN_GRACE).await;
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = terminate.recv() => {}
+                }
+            }
+            Err(error) => {
+                warn!(%error, "SIGTERM cannot be watched");
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        use tokio::signal::windows::{ctrl_break, ctrl_close, ctrl_shutdown};
+        match (ctrl_break(), ctrl_close(), ctrl_shutdown()) {
+            (Ok(mut pause), Ok(mut close), Ok(mut shutdown)) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = pause.recv() => {}
+                    _ = close.recv() => {}
+                    _ = shutdown.recv() => {}
+                }
+            }
+            _ => {
+                warn!("console close events cannot be watched");
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    info!("stopping");
+}
+
+pub async fn wind_down(state: &AppState, supervisor: Option<crate::supervisor::Supervisor>) {
+    if let Some(supervisor) = supervisor {
+        supervisor.stop().await;
+    }
+    crate::health::flush_server_errors(&state.db.pool).await;
 }
 
 pub fn totp_key_refusal(vault: &TotpVault, stored_secrets: usize) -> Option<String> {
@@ -218,6 +309,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::whiteboard::routes())
         .merge(api::app_media::routes())
         .merge(api::applications::routes())
+        .merge(crate::official_bot::routes())
         .merge(api::interactions::routes())
         .merge(api::webhooks::routes())
         .merge(api::companion::routes())

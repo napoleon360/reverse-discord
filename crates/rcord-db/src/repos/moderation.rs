@@ -404,7 +404,7 @@ pub async fn users_named(pool: &SqlitePool, ids: &[Snowflake]) -> sqlx::Result<V
         return Ok(Vec::new());
     }
     let rows = sqlx::query_as::<_, UserRow>(
-        "SELECT id, username, display_name, avatar_path, banner_path, bio, custom_status, is_bot, is_system
+        "SELECT id, username, display_name, avatar_path, banner_path, bio, custom_status, is_bot + 2 * is_official, is_system
          FROM users WHERE id IN (SELECT value FROM json_each(?))
          ORDER BY id",
     )

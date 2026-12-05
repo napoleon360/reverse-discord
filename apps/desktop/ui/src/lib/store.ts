@@ -2079,6 +2079,7 @@ export function readUser(entry: unknown): User | null {
     custom_status: text(payload.custom_status),
     ...(payload.bot === true ? { bot: true } : {}),
     ...(payload.system === true ? { system: true } : {}),
+    ...(payload.official === true ? { official: true } : {}),
   };
 }
 
@@ -2306,6 +2307,7 @@ function readDmMessage(entry: unknown): DmMessage | null {
     encrypted: readSealed(payload.encrypted),
     ...(notice === null ? {} : { system_notice_kind: notice }),
     ...(card === null ? {} : { system_card: card }),
+    ...(record(payload.app) === null ? {} : { app: record(payload.app) as DmMessage["app"] }),
     ...chatExtras(payload),
   };
 }
@@ -4644,6 +4646,14 @@ function applyDmMessage(payload: Record<string, unknown>): void {
   if (channel === null || message === null) {
     return;
   }
+  if (message.app?.ephemeral === true) {
+    app.update((state) =>
+      state.activeDmId === channel.id && !state.dmMessages.some((known) => known.id === message.id)
+        ? { ...state, dmMessages: [...state.dmMessages, message] }
+        : state,
+    );
+    return;
+  }
   const before = get(app);
   const mine = message.author_id === before.user?.id;
   const active = before.activeDmId === channel.id;
@@ -4726,6 +4736,7 @@ function applyDmUpdate(payload: Record<string, unknown>): void {
           ? payload.mention_everyone
           : message.mention_everyone,
       ...embedChanges(payload),
+      app: (record(payload.app) as DmMessage["app"] | null) ?? message.app,
     })),
   );
 }

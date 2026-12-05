@@ -483,19 +483,25 @@ pub async fn user_stats(state: &AppState, user_id: UserId) -> AppResult<UserStat
     Ok(stats)
 }
 
-pub async fn sample_voice(state: &AppState, elapsed: Duration) -> AppResult<usize> {
-    let now = Instant::now();
-    let day = stats_day(AppState::now_secs() as i64);
-    let entries: Vec<(UserId, i64, i64)> = state
-        .voice
-        .participants()
+fn voice_entries(
+    participants: Vec<(UserId, Instant)>,
+    now: Instant,
+    elapsed: Duration,
+    day: i64,
+) -> Vec<(UserId, i64, i64)> {
+    participants
         .into_iter()
         .map(|(user_id, joined_at)| {
             let present = now.saturating_duration_since(joined_at).min(elapsed);
             (user_id, day, i64::try_from(present.as_secs()).unwrap_or(0))
         })
         .filter(|(_, _, secs)| *secs > 0)
-        .collect();
+        .collect()
+}
+
+pub async fn sample_voice(state: &AppState, elapsed: Duration) -> AppResult<usize> {
+    let day = stats_day(AppState::now_secs() as i64);
+    let entries = voice_entries(state.voice.participants(), Instant::now(), elapsed, day);
     repo::add_voice_seconds(&state.db.pool, &entries).await?;
     Ok(entries.len())
 }
@@ -559,6 +565,54 @@ pub fn spawn_changelog_check(state: &AppState, user_id: UserId) {
 mod tests {
     use super::*;
     use rcord_proto::echo::parse_version;
+
+    #[test]
+    fn a_stay_under_a_minute_is_not_sampled() {
+        use crate::gateway::voice_state::VoiceRegistry;
+        use rcord_db::repos::voice::Moderation;
+        use rcord_proto::voice::{VoiceMode, VoiceTarget};
+        let registry = VoiceRegistry::default();
+        let free = Moderation {
+            server_mute: false,
+            server_deaf: false,
+        };
+        let lobby = VoiceTarget::Guild {
+            guild_id: rcord_proto::ids::GuildId::from_u64(1),
+            channel_id: rcord_proto::ids::ChannelId::from_u64(10),
+        };
+        let enter = |id: u64| {
+            registry
+                .join(
+                    UserId::from_u64(id),
+                    lobby,
+                    free.into(),
+                    VoiceMode::Sfu,
+                    None,
+                    None,
+                )
+                .expect("unlimited channel");
+        };
+        let tick = Duration::from_secs(60);
+        enter(7);
+        let joined_at = registry.participants()[0].1;
+        let first_tick = joined_at + Duration::from_secs(30);
+        assert_eq!(
+            voice_entries(registry.participants(), first_tick, tick, 1),
+            vec![(UserId::from_u64(7), 1, 30)]
+        );
+        registry.leave(UserId::from_u64(7));
+        let second_tick = first_tick + tick;
+        assert!(
+            voice_entries(registry.participants(), second_tick, tick, 1).is_empty(),
+            "the stay after the first tick is lost when the member leaves before the next one"
+        );
+        enter(8);
+        registry.leave(UserId::from_u64(8));
+        assert!(
+            voice_entries(registry.participants(), second_tick + tick, tick, 1).is_empty(),
+            "a stay that starts and ends between two ticks is never counted"
+        );
+    }
 
     fn sample(sent: i64) -> UserStats {
         UserStats {

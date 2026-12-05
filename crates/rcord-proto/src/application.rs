@@ -486,6 +486,8 @@ pub struct CommandSpec {
     pub kind: CommandType,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_member_permissions: Option<Permissions>,
+    #[serde(default = "guild_contexts", skip_serializing_if = "is_guild_only")]
+    pub contexts: Vec<InteractionContext>,
 }
 
 impl CommandSpec {
@@ -496,8 +498,56 @@ impl CommandSpec {
             options,
             kind: CommandType::ChatInput,
             default_member_permissions: None,
+            contexts: guild_contexts(),
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionContext {
+    #[default]
+    Guild,
+    BotDm,
+}
+
+impl InteractionContext {
+    pub const fn is_guild(&self) -> bool {
+        matches!(self, Self::Guild)
+    }
+
+    pub const fn bit(self) -> i64 {
+        match self {
+            Self::Guild => 1,
+            Self::BotDm => 2,
+        }
+    }
+
+    pub fn from_bits(bits: i64) -> Vec<Self> {
+        let listed: Vec<Self> = [Self::Guild, Self::BotDm]
+            .into_iter()
+            .filter(|context| bits & context.bit() != 0)
+            .collect();
+        if listed.is_empty() {
+            vec![Self::Guild]
+        } else {
+            listed
+        }
+    }
+
+    pub fn bits_of(contexts: &[Self]) -> i64 {
+        contexts
+            .iter()
+            .fold(0, |bits, context| bits | context.bit())
+    }
+}
+
+pub fn guild_contexts() -> Vec<InteractionContext> {
+    vec![InteractionContext::Guild]
+}
+
+pub fn is_guild_only(contexts: &[InteractionContext]) -> bool {
+    contexts == [InteractionContext::Guild]
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -515,9 +565,15 @@ pub struct ApplicationCommand {
     pub kind: CommandType,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_member_permissions: Option<Permissions>,
+    #[serde(default = "guild_contexts", skip_serializing_if = "is_guild_only")]
+    pub contexts: Vec<InteractionContext>,
 }
 
 impl ApplicationCommand {
+    pub fn runs_in(&self, context: InteractionContext) -> bool {
+        self.contexts.contains(&context)
+    }
+
     pub fn usable_with(&self, granted: Permissions) -> bool {
         match self.default_member_permissions {
             None => true,
@@ -798,6 +854,31 @@ fn context_problem(spec: &CommandSpec) -> Option<String> {
     if !spec.description.is_empty() || !spec.options.is_empty() {
         return Some(format!(
             "context menu {} takes neither a description nor options",
+            spec.name
+        ));
+    }
+    None
+}
+
+pub fn contexts_problem(spec: &CommandSpec, guild_scoped: bool) -> Option<String> {
+    if spec.contexts.is_empty() {
+        return Some(format!("command {} needs at least one context", spec.name));
+    }
+    let distinct: std::collections::HashSet<InteractionContext> =
+        spec.contexts.iter().copied().collect();
+    if distinct.len() != spec.contexts.len() {
+        return Some(format!("command {} lists a context twice", spec.name));
+    }
+    let direct = spec.contexts.contains(&InteractionContext::BotDm);
+    if direct && guild_scoped {
+        return Some(format!(
+            "command {} is scoped to a server and cannot run in direct messages",
+            spec.name
+        ));
+    }
+    if direct && spec.kind.is_context_menu() {
+        return Some(format!(
+            "context menu {} cannot run in direct messages",
             spec.name
         ));
     }
@@ -1232,6 +1313,7 @@ mod tests {
             options: Vec::new(),
             kind: CommandType::User,
             default_member_permissions: Some(Permissions::BAN_MEMBERS),
+            contexts: guild_contexts(),
         };
         assert!(!gated.usable_with(Permissions::everyone_default()));
         assert!(gated.usable_with(Permissions::BAN_MEMBERS));

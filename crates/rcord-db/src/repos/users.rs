@@ -55,6 +55,7 @@ pub(crate) fn map_columns(row: UserColumns) -> User {
         custom_status,
         bot: false,
         system: false,
+        official: false,
     }
 }
 
@@ -64,6 +65,7 @@ pub(crate) fn map_user(row: UserRow) -> User {
     User {
         bot: is_bot != 0,
         system: is_system != 0,
+        official: is_bot >= 2,
         ..map_columns((
             id,
             username,
@@ -143,7 +145,7 @@ pub async fn find_by_username(
     username: &str,
 ) -> sqlx::Result<Option<(User, String)>> {
     let row = sqlx::query_as::<_, CredentialRow>(
-        "SELECT id, username, password_hash, display_name, avatar_path, banner_path, bio, custom_status, is_bot, is_system
+        "SELECT id, username, password_hash, display_name, avatar_path, banner_path, bio, custom_status, is_bot + 2 * is_official, is_system
          FROM users WHERE username = ? COLLATE NOCASE",
     )
     .bind(username)
@@ -181,7 +183,7 @@ pub async fn find_by_username(
 
 pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> sqlx::Result<Option<User>> {
     let row = sqlx::query_as::<_, UserRow>(
-        "SELECT id, username, display_name, avatar_path, banner_path, bio, custom_status, is_bot, is_system
+        "SELECT id, username, display_name, avatar_path, banner_path, bio, custom_status, is_bot + 2 * is_official, is_system
          FROM users WHERE id = ?",
     )
     .bind(id.as_u64() as i64)
@@ -325,7 +327,7 @@ pub async fn update_profile(
              custom_status_text = CASE WHEN ?9 THEN ?10 ELSE custom_status_text END,
              custom_status_expires_at = CASE WHEN ?9 THEN NULL ELSE custom_status_expires_at END
          WHERE id = ?11
-         RETURNING id, username, display_name, avatar_path, banner_path, bio, custom_status, is_bot, is_system",
+         RETURNING id, username, display_name, avatar_path, banner_path, bio, custom_status, is_bot + 2 * is_official, is_system",
     )
     .bind(update.display_name.is_some())
     .bind(update.display_name.clone().flatten())
@@ -400,7 +402,7 @@ pub async fn mutual_friends(
     target: UserId,
 ) -> sqlx::Result<Vec<User>> {
     let rows = sqlx::query_as::<_, UserRow>(
-        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot, u.is_system
+        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot + 2 * u.is_official, u.is_system
          FROM relationships mine
          JOIN relationships theirs
            ON theirs.target_id = mine.target_id AND theirs.user_id = ? AND theirs.kind = 'friend'

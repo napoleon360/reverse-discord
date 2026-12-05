@@ -1,13 +1,14 @@
 [Unit]
 Description=rcord API and gateway
 After=network-online.target
-Wants=network-online.target
+Wants=network-online.target nex-rcord.service
 
 [Service]
 Type=simple
 User=rcord
 Group=rcord
 WorkingDirectory=/opt/rcord
+Environment=RCORD_OFFICIAL_BOT_AUTOSTART=0
 EnvironmentFile=/etc/rcord/rcord.env
 ExecStart=/opt/rcord/rcord-server
 Restart=always

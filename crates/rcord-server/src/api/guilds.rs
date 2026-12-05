@@ -159,6 +159,7 @@ pub async fn create(
     };
     guilds::create(&state.db.pool, &guild, &defaults).await?;
     announce_membership(&state, user.id, &guild, defaults).await?;
+    crate::official_bot::welcome(&state, guild.id).await;
     Ok(Json(guild))
 }
 

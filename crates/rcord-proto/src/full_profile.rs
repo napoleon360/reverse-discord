@@ -29,6 +29,7 @@ impl ProfileTheme {
 #[serde(rename_all = "snake_case")]
 pub enum ProfileBadge {
     System,
+    Official,
     Bot,
     ActiveDeveloper,
     LongTimeMember,

@@ -27,7 +27,7 @@
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
 
-  type Props = { message: Message };
+  type Props = { message: Pick<Message, "id" | "channel_id" | "author_id" | "app"> };
 
   let { message }: Props = $props();
 
@@ -150,6 +150,7 @@
     app.update((state) => ({
       ...state,
       messages: state.messages.filter((entry) => entry.id !== message.id),
+      dmMessages: state.dmMessages.filter((entry) => entry.id !== message.id),
     }));
   }
 

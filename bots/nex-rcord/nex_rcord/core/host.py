@@ -53,7 +53,7 @@ class Host:
     text_guard: Callable[[str, str, str, str], Awaitable[str | None]] | None = None
 
     async def screen_text(self, guild_id: str, author_id: str, channel_id: str, *texts: str) -> None:
-        if self.text_guard is None:
+        if self.text_guard is None or not guild_id:
             return
         for text in texts:
             rule = await self.text_guard(guild_id, author_id, channel_id, text)

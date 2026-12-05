@@ -989,7 +989,7 @@ async fn deleting_an_account_clears_what_the_server_keeps_in_memory_for_it() {
                 token: "jeton".into(),
                 application_id: ApplicationId::from_u64(1),
                 bot_user_id: bob_id,
-                guild_id: GuildId::from_u64(guild_id.parse().expect("guild id")),
+                guild_id: Some(GuildId::from_u64(guild_id.parse().expect("guild id"))),
                 channel_id: ChannelId::from_u64(channel_id.parse().expect("channel id")),
                 user_id: alice_id,
                 name: "ping".into(),

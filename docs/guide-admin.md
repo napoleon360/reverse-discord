@@ -103,6 +103,10 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_OAUTH_RIOT_CLIENT_ID`, `RCORD_OAUTH_RIOT_CLIENT_SECRET` | vides | J49 : application Riot Sign On (RSO) approuvée par Riot (secret client envoyé en HTTP Basic, PKCE `S256`) ; vides, Riot Games reste « Non configuré » |
 | `RCORD_OAUTH_RIOT_REGION` | `europe` | J49 : grappe de l’API Account de Riot lue pour le Riot ID (`europe`, `americas` ou `asia` ; vide ou espaces valent `europe`, toute autre valeur arrête le démarrage) |
 | `RCORD_DNS_RESOLVER` | vide | J46b : `ip` ou `ip:port` du résolveur DNS utilisé pour la vérification de domaine (TXT, puis A et AAAA du fichier `.well-known`) ; vide : premier `nameserver` de `/etc/resolv.conf`, sinon vérification de domaine indisponible (cas de Windows, où `tools/scripts/run-local.ps1` le pose d’après la configuration DNS du système, avec `RCORD_PUBLIC_URL=http://127.0.0.1:<port>` et une `RCORD_OAUTH_ENC_KEY` de développement gardée dans `dev-secrets.env`) |
+| `RCORD_OFFICIAL_BOT_PROVISION` | actif | J51d-1 : `0`, `false`, `off` ou `non` empêchent `rcord-server` de créer et de désigner l’application « Nex » au démarrage (section 19) |
+| `RCORD_OFFICIAL_BOT_AUTOSTART` | actif (`0` dans `rcord-server.service`) | J51d-1 : mêmes valeurs ; coupé, `rcord-server` ne lance pas Nex lui-même (sous systemd, `nex-rcord.service` s’en charge) |
+| `RCORD_NEX_DIR` | vide | J51d-1 : dossier de Nex ; vide, `bots/nex-rcord` cherché depuis le dossier courant puis depuis le binaire |
+| `NEX_PYTHON` | vide | J51d-1 : interpréteur Python 3.11 ou plus pour Nex ; vide, `bots/nex-rcord/.venv`, puis `python3`, puis `python` |
 | `RUST_LOG` | `info` | filtre des journaux (`tracing`) |
 
 ### `rcord-voice`
@@ -117,7 +121,7 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 
 ### `rcord-cli`
 
-`RCORD_URL` (ou `--url`, placé avant la sous-commande) donne l’adresse de l’API, `http://127.0.0.1:8080` par défaut. Les commandes `admin` ouvrent directement la base et lisent la même configuration que le serveur (`DATABASE_URL`, `RCORD_DATA_DIR`, `RCORD_ATTACHMENT_DIR`…).
+`RCORD_URL` (ou `--url`, placé avant la sous-commande) donne l’adresse de l’API, `http://127.0.0.1:8080` par défaut. Les commandes `admin` ouvrent directement la base et lisent la même configuration que le serveur (`DATABASE_URL`, `RCORD_DATA_DIR`, `RCORD_ATTACHMENT_DIR`…). `admin official-bot show | set <application_id> | clear | rotate-token` gère le bot officiel (section 19).
 
 > **À ne jamais oublier.** `rcord-server` et `rcord-cli` utilisent `sqlite://data/rcord.db` relatif au dossier courant quand `DATABASE_URL` manque, et créent la base si elle n’existe pas. Ne lancez jamais l’un d’eux, même pour un essai rapide, sans `DATABASE_URL`, `RCORD_DATA_DIR` et `RCORD_ATTACHMENT_DIR` choisis : sinon vous ouvrez (et migrez) la base qui se trouve là.
 
@@ -241,6 +245,7 @@ Depuis J15, `img-src` n’admet plus `https:` : l’interface ne charge plus auc
 | --- | --- |
 | `rcord-server.service` | utilisateur `rcord`, `EnvironmentFile=/etc/rcord/rcord.env`, `Restart=always` (2 s), écriture seulement dans `/var/lib/rcord` (`StateDirectory`, `0700`), `UMask=0077`, `ProtectSystem=strict`, `NoNewPrivileges`, aucune capacité, filtre d’appels système `@system-service` |
 | `rcord-voice.service` | même durcissement, `Restart=always` (1 s), `Nice=-10` ; redémarrer le SFU ne coupe pas le texte, mais coupe les appels en cours (les navigateurs refont `/voice/join`) |
+| `nex-rcord.service` (J51d-1, `bots/nex-rcord/deploy/`, installé à part) | Nex, le bot officiel : utilisateur `nex`, `After=` et `PartOf=rcord-server.service` (démarre après lui, s’arrête et redémarre avec lui), jeton lu par `LoadCredential=` dans `/var/lib/rcord/official-bot/token`, `MemoryMax=256M`, `TasksMax=64` ; `rcord-server.service` le tire par `Wants=` et garde `RCORD_OFFICIAL_BOT_AUTOSTART=0` (section 19) |
 | `rcord-backup.service`, `rcord-backup.timer` | sauvegarde quotidienne à 3 h 30 (± 15 min, rattrapée après une coupure), 7 sauvegardes gardées (section 9) |
 | `rcord-tailscale-cert.service`, `rcord-tailscale-cert.timer` | mode `tailscale` seulement (J15) : contrôle quotidien du certificat Tailscale, renouvelé à moins de 30 jours de son échéance, Caddy rechargé (section 6.3) ; désactivés en mode `acme` |
 
@@ -365,6 +370,8 @@ La migration `0021` (jalon J19) ajoute aux salons le sujet, le mode lent et la l
 
 La migration `0022` (jalon J20) ajoute les fils de discussion, les événements de serveur, les notes privées, la gestion des groupes de messages privés, les réglages de confidentialité et les rôles mentionnables, sans changer le comportement de l’existant : chaque compte garde « membres de mes serveurs et amis » pour les messages privés et « tout le monde » pour les demandes d’ami, et chaque rôle reste mentionnable. Deux points à connaître : un groupe créé avant la mise à jour n’a pas de créateur enregistré, donc personne ne peut y retirer un membre (chacun peut le quitter) ; un membre qui choisit « Tout le monde » pour ses messages privés peut être contacté par n’importe quel compte de l’instance, même sans serveur ni ami commun. Les icônes de groupe vont dans le dossier `avatars`, comme les icônes de serveur, et entrent donc dans les sauvegardes.
 
+La migration `0049` (jalon J51d-1) ajoute la marque du compte officiel (`users.is_official`), les refus du bot officiel par serveur (`official_bot_optouts`), les fiches et boutons des messages privés de robots (`dm_message_app_data`) et le contexte des commandes (`application_commands.contexts`, `guild` pour toutes les commandes existantes). Rien ne change pour les comptes, les MP et les commandes existants. Au premier démarrage qui suit, `rcord-server` crée l’application « Nex » et l’ajoute à tous les serveurs (section 19) : si vous faisiez déjà tourner Nex à la main, lisez la section 19 **avant** la mise à jour.
+
 ## 14. Dépannage
 
 | Symptôme | Cause probable |
@@ -480,3 +487,57 @@ Ouvrez 3478 (UDP et TCP), 5349 (TCP) et la plage de relais de coturn (`min-port`
 - **Accueil (onboarding)** : Paramètres du serveur → « Accueil ». Les rôles proposés ne peuvent donner que l’accès à des salons (aucune permission de modération ou d’administration, même par un réglage de salon, `40103`), ni être gérés par un robot (`40097`), ni dépasser le rôle le plus haut de l’administrateur qui enregistre. Chaque réponse est revérifiée contre cet administrateur : s’il perd ses droits, les rôles ne sont plus attribués.
 - **AutoMod** : deux déclencheurs. « Rafales de messages identiques » compare les messages récents d’un auteur sur tout le serveur (empreinte normalisée, trigrammes, seuil de ressemblance) ; « Vague d’arrivées » compte les arrivées par invitation ou par Découvrir (jamais les robots) et ouvre un confinement : invitations suspendues (`40101`), nouveaux arrivants en attente (`40102`, lecture seule), alerte dans un salon de logs. Le confinement se lève seul à son échéance ou par « Lever le confinement » (`DELETE /guilds/{id}/automod/raid`). Le suivi des rafales et des arrivées vit en mémoire : un redémarrage le remet à zéro, pas les confinements en cours.
 - **Bibliothèque GIF** : les GIF et WebP animés importés vont dans `<RCORD_DATA_DIR>/emojis/` (`gl_<id>_gif`, `gl_<id>_webp`), sont sauvegardés, purgés et comptés dans le quota de leur auteur, et effacés avec son compte. Un administrateur de l’instance peut retirer n’importe quel GIF de la bibliothèque.
+
+## 19. Nex, bot officiel de l’instance (J51d-1)
+
+Nex remplace Echo comme robot de l’instance ; Echo reste en place jusqu’à J51d-2. Fiche de parité et choix : `docs/parite/echo-vers-nex.md`, compte rendu : `docs/etat/j51d-1-nex-officiel.md`.
+
+### Ce que fait `rcord-server` au démarrage
+
+1. **Désignation** : sans bot désigné, il crée l’application « Nex » (propriétaire : le compte système), son compte robot avec ses intents, et la désigne (`official_bot_application_id` dans les réglages de l’instance). `RCORD_OFFICIAL_BOT_PROVISION=0` l’en empêche ; après `rcord-cli admin official-bot clear`, il ne recrée rien.
+2. **Jeton** : stocké haché dans la base ; en clair, seulement dans `<RCORD_DATA_DIR>/official-bot/token` (fichier `0600`, dossier `0750` sous Unix, remplacé d’un bloc). Il n’apparaît dans aucun argument ni aucun journal, et le dossier de données n’est jamais committé. Les sauvegardes (`rcord-cli admin backup`) ne copient pas le dossier `official-bot` : après une restauration, `rcord-server` refait de lui-même le jeton de l’application qu’il a créée (fichier absent ou périmé) ; pour une application désignée par `set`, lancez `rcord-cli admin official-bot rotate-token`.
+3. **Serveurs** : Nex est ajouté à chaque serveur, existant ou nouveau, avec un rôle à son nom : voir les salons, écrire, joindre des fichiers, réagir, jamais administrateur. Le propriétaire peut relever ce rôle (un redémarrage ne le rabaisse pas). Un serveur qui expulse, bannit ou désinstalle Nex ne le revoit plus de lui-même ; le réinstaller par son lien lève ce refus.
+4. **Lancement** (`RCORD_OFFICIAL_BOT_AUTOSTART`, actif par défaut) : une fois l’écoute ouverte, il lance Nex (`bots/nex-rcord` ou `RCORD_NEX_DIR`, Python de `NEX_PYTHON`, puis `.venv`, puis `python3`, puis `python`), lui passe `RCORD_URL` et `RCORD_BOT_TOKEN` par l’environnement seulement, le relance après un arrêt inattendu (1 s, puis le double, 5 min au plus) et l’arrête avec lui. Sans Python 3.11 ou sans le dossier de Nex, le serveur démarre quand même et l’écrit dans son journal (`the server runs without its official bot`).
+
+Nex porte le badge **OFFICIEL**. Il est le seul robot qui peut envoyer des fiches, des boutons et des fichiers en message privé et y recevoir des commandes ; les autres robots gardent les règles de J50a et J50b.
+
+### Sous Windows et en développement
+
+`tools/scripts/run-local.ps1` prépare l’environnement de Nex (`bots/nex-rcord/run-nex.ps1 -Prepare` : `.venv`, SDK du dépôt) puis lance `rcord-server`, qui lance Nex. Ses données vont dans `data/nex`, son journal dans `data/nex-logs`. `-NoNex` lance l’instance sans Nex ; `-Check` attend aussi que Nex ait synchronisé ses commandes.
+
+### Sur le Pi (systemd)
+
+`rcord-server.service` garde `RCORD_OFFICIAL_BOT_AUTOSTART=0` : c’est `nex-rcord.service` qui fait tourner Nex, avec son utilisateur et ses limites. Installation dans `bots/nex-rcord/README.md`, section 4. Dans `/etc/nex-rcord/nex.env`, laissez `NEX_TOKEN` vide et mettez `NEX_INSTANCE_URL=http://127.0.0.1:8080`. L’unité reçoit le jeton par `LoadCredential=` : systemd lit `/var/lib/rcord/official-bot/token` et l’expose au seul service, l’utilisateur `nex` n’a aucun droit sur `/var/lib/rcord`.
+
+- Au tout premier démarrage, le jeton n’existe pas encore quand `nex-rcord.service` démarre : l’unité échoue, puis réessaie 30 s plus tard, quand `rcord-server` l’a écrit.
+- Ne pas faire tourner Nex sur une instance : `sudo systemctl mask nex-rcord` (ou ne pas installer l’unité) ; ajoutez `RCORD_OFFICIAL_BOT_PROVISION=0` dans `/etc/rcord/rcord.env` pour ne pas créer l’application.
+- Jamais essayé sur un Pi.
+
+### `rcord-cli admin official-bot`
+
+| Commande | Effet |
+| --- | --- |
+| `show` | état en JSON : désignation, application, compte robot, présence du fichier de jeton (jamais son contenu) |
+| `set <application_id>` | désigne une application active existante ; le badge passe à son robot |
+| `clear` | retire la désignation et le badge ; `rcord-server` ne recrée plus Nex de lui-même |
+| `rotate-token` | nouveau jeton, haché en base et réécrit dans le fichier ; relancez ensuite `rcord-server` (ou `nex-rcord.service`) |
+
+Ces commandes ouvrent la base directement et marchent serveur arrêté.
+
+### Vous faisiez déjà tourner Nex à la main
+
+Avant la mise à jour, pour qu’aucun second Nex ne soit créé :
+
+1. `rcord-cli admin official-bot set <application_id>` avec l’identifiant de votre application Nex (Portail Développeur), puis `rcord-cli admin official-bot rotate-token` pour écrire son jeton dans le dossier de données. L’ancien jeton cesse de marcher.
+2. Videz `NEX_TOKEN` dans `bots/nex-rcord/.env` ou `/etc/nex-rcord/nex.env`, mettez `NEX_INSTANCE_URL=http://127.0.0.1:8080` sous systemd, réinstallez le SDK du dépôt dans l’environnement de Nex et remplacez l’unité par celle de ce jalon.
+3. Arrêtez l’ancien lancement : un même jeton ne tourne qu’une fois (Nex s’arrête avec le code 3).
+
+Les données de Nex (`nex.db`) sont gardées ; Nex les migre en v9 au démarrage, après une copie.
+
+### Reprendre les données d’Echo
+
+`python -m nex_rcord migrate-echo --source <rcord.db> [--data-dir <dossier de Nex>]` copie dans Nex les absences en cours, leurs mentions de salon et le temps vocal des 35 derniers jours, en lisant `rcord.db` en lecture seule. Une seconde exécution ne copie rien. Détail et codes de sortie : `bots/nex-rcord/README.md`, section « Reprendre les données d’Echo ». Jamais essayée sur une base de production.
+
+### IA de `/ask` et `/recap ia`
+
+Nex lit le réglage d’IA du Panneau Admin (`GET /official-bot/ai`, jamais de clé) et appelle le service avec la bibliothèque standard Python, avec la même règle que l’instance : seule une adresse locale ou privée est acceptée (nom résolu puis épinglé, aucune redirection), 15 s et 64 Kio au plus. Sans IA réglée, `/ask` l’explique et `/config diagnostic` le signale.

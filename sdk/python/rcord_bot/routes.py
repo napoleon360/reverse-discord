@@ -30,6 +30,7 @@ from .models import (
     MemberTimeout,
     MemberUpdate,
     Message,
+    OfficialAi,
     OverwriteTarget,
     PermissionOverwrite,
     ReactionSummary,
@@ -54,6 +55,7 @@ class RouteDescription:
 
 BOT_ROUTES: tuple[RouteDescription, ...] = (
     RouteDescription("GET", "/users/me", "me"),
+    RouteDescription("GET", "/official-bot/ai", "official_ai"),
     RouteDescription("GET", "/guilds", "guilds"),
     RouteDescription("GET", "/guilds/{id}", "guild"),
     RouteDescription("DELETE", "/guilds/{id}/members/me", "leave_guild"),
@@ -149,6 +151,9 @@ class RcordApi:
 
     async def me(self) -> User:
         return await self.rest.get("/users/me")
+
+    async def official_ai(self) -> OfficialAi:
+        return await self.rest.get("/official-bot/ai")
 
     async def guilds(self) -> list[Guild]:
         return await self.rest.get("/guilds")
@@ -318,8 +323,9 @@ class RcordApi:
     async def open_dm(self, recipient_id: str) -> DmChannel:
         return await self.rest.post("/users/@me/channels", {"recipient_id": _snowflake(recipient_id)})
 
-    async def send_dm_message(self, dm_id: str, content: str) -> DmMessage:
-        return await self.rest.post(f"/dms/{_segment(dm_id)}/messages", {"content": content})
+    async def send_dm_message(self, dm_id: str, content: str | CreateMessage, files: Sequence[PreparedFile] = ()) -> DmMessage:
+        body: CreateMessage = {"content": content} if isinstance(content, str) else content
+        return await self.rest.post(f"/dms/{_segment(dm_id)}/messages", _kept(body), files=files)
 
     async def roles(self, guild_id: str) -> list[Role]:
         return await self.rest.get(f"/guilds/{_segment(guild_id)}/roles")

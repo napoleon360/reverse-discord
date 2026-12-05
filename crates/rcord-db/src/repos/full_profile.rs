@@ -17,6 +17,7 @@ pub struct ProfileBasics {
     pub created_at: i64,
     pub bot: bool,
     pub system: bool,
+    pub official: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,7 +90,7 @@ fn color(raw: Option<i64>) -> Option<u32> {
 pub async fn basics(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Option<ProfileBasics>> {
     let row = sqlx::query_as::<_, BasicsRow>(
         "SELECT pronouns, theme_primary, theme_accent, avatar_decoration,
-                COALESCE(CAST(strftime('%s', created_at) AS INTEGER), 0), is_bot, is_system
+                COALESCE(CAST(strftime('%s', created_at) AS INTEGER), 0), is_bot + 2 * is_official, is_system
          FROM users WHERE id = ?",
     )
     .bind(user_id.as_u64() as i64)
@@ -105,6 +106,7 @@ pub async fn basics(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Option<P
             created_at,
             bot: bot != 0,
             system: system != 0,
+            official: bot >= 2,
         },
     ))
 }
@@ -113,6 +115,9 @@ pub fn badges(basics: &ProfileBasics, develops: bool, now: i64) -> Vec<ProfileBa
     let mut badges = Vec::new();
     if basics.system {
         badges.push(ProfileBadge::System);
+    }
+    if basics.official {
+        badges.push(ProfileBadge::Official);
     }
     if basics.bot {
         badges.push(ProfileBadge::Bot);

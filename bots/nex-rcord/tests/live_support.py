@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -30,6 +31,7 @@ VOICE = Path(os.environ.get("RCORD_VOICE_BIN", str(REPO / "target" / "debug" / f
 VOICE_LIVE = LIVE and VOICE.exists()
 VOICE_REASON = f"build {SERVER.name} and {VOICE.name} first (cargo build -p rcord-server -p rcord-voice)"
 HEARTBEAT_MS = 1_000
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 Json = dict[str, Any]
 
@@ -168,6 +170,29 @@ def custom_ids(message: Json) -> list[str]:
     return found
 
 
+def process_alive(pid: int) -> bool:
+    if os.name == "nt":
+        listed = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"], capture_output=True, text=True, check=False)
+        return f'"{pid}"' in listed.stdout
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def force_kill(pid: int) -> None:
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, check=False)
+        return
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return
+
+
 def reachable(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.settimeout(0.5)
@@ -175,12 +200,14 @@ def reachable(port: int) -> bool:
 
 
 class Server:
-    def __init__(self, label: str, sfu: bool = False) -> None:
+    def __init__(self, label: str, sfu: bool = False, official: bool = False, colaunch: bool = False) -> None:
         self.data = REPO / "target" / f"nex-live-{os.getpid()}-{label}"
         self.process: subprocess.Popen[bytes] | None = None
         self.voice_process: subprocess.Popen[bytes] | None = None
         self.voice_env: dict[str, str] = {}
         self.sfu = sfu
+        self.official = official or colaunch
+        self.colaunch = colaunch
         self.base = ""
         self.output: list[str] = []
 
@@ -224,7 +251,7 @@ class Server:
                     raise AssertionError("rcord-voice did not open its control port")
                 time.sleep(0.1)
         env = {
-            **os.environ,
+            **{key: value for key, value in os.environ.items() if not key.startswith("NEX_")},
             "DATABASE_URL": f"sqlite://{self.data.as_posix()}/rcord.db?mode=rwc",
             "RCORD_DATA_DIR": str(self.data),
             "RCORD_ATTACHMENT_DIR": str(self.data / "attachments"),
@@ -232,8 +259,24 @@ class Server:
             "RCORD_PUBLIC_HOST": "127.0.0.1",
             "RCORD_VOICE_TOKEN_SECRET": secret,
             "RCORD_GATEWAY_HEARTBEAT_MS": str(HEARTBEAT_MS),
+            "RCORD_OFFICIAL_BOT_PROVISION": "1" if self.official else "0",
+            "RCORD_OFFICIAL_BOT_AUTOSTART": "1" if self.colaunch else "0",
             "RUST_LOG": "warn",
         }
+        if self.colaunch:
+            nex_folder = self.data / "nex"
+            env.update(
+                {
+                    "RUST_LOG": "warn,rcord_server::supervisor=info,rcord_server::official_bot=info",
+                    "RCORD_NEX_DIR": str(ROOT),
+                    "NEX_PYTHON": sys.executable,
+                    "NEX_DATA_DIR": str(nex_folder / "data"),
+                    "NEX_LOG_DIR": str(nex_folder / "logs"),
+                    "NEX_ALLOW_INSECURE": "1",
+                    "NEX_LOG_LEVEL": "INFO",
+                    "PYTHONUTF8": "1",
+                }
+            )
         if control:
             env["RCORD_VOICE_CONTROL_ADDR"] = control
         self.process = self.spawn("server", env)
@@ -249,7 +292,48 @@ class Server:
                 raise AssertionError("rcord-server did not answer /health")
             time.sleep(0.15)
 
+    def official_token(self) -> str | None:
+        try:
+            token = (self.data / "official-bot" / "token").read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
+        return token or None
+
+    @property
+    def text(self) -> str:
+        return "".join(self.output)
+
+    def supervised_pids(self) -> list[int]:
+        found: list[int] = []
+        for line in list(self.output):
+            plain = ANSI.sub("", line)
+            if "official bot started" not in plain:
+                continue
+            for word in plain.replace(",", " ").split():
+                if word.startswith("pid="):
+                    digits = word.removeprefix("pid=").strip('"')
+                    if digits.isdigit() and int(digits) > 0:
+                        found.append(int(digits))
+        return found
+
+    def terminate(self) -> int | None:
+        process = self.process
+        if process is None or process.poll() is not None:
+            return None if process is None else process.returncode
+        if os.name == "nt":
+            process.kill()
+        else:
+            process.send_signal(signal.SIGTERM)
+        try:
+            return process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            return process.wait(timeout=10)
+
     def stop(self) -> None:
+        children = self.supervised_pids()
+        if self.colaunch:
+            self.terminate()
         for process in (self.process, self.voice_process):
             if process is None:
                 continue
@@ -259,6 +343,12 @@ class Server:
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 pass
+        for pid in children:
+            deadline = time.monotonic() + 20
+            while process_alive(pid) and time.monotonic() < deadline:
+                time.sleep(0.25)
+            if process_alive(pid):
+                force_kill(pid)
         for _ in range(20):
             try:
                 shutil.rmtree(self.data)

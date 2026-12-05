@@ -74,6 +74,8 @@ pub struct User {
     pub bot: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub system: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub official: bool,
 }
 
 impl User {
@@ -88,6 +90,7 @@ impl User {
             custom_status: None,
             bot: false,
             system: false,
+            official: false,
         }
     }
 }

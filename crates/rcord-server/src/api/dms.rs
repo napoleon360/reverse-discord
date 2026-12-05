@@ -21,14 +21,16 @@ use crate::gateway::voice_state::CallSeat;
 use crate::state::AppState;
 use crate::storage::local_fs;
 use crate::storage::signed_url::UrlScope;
-use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, Request, State};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use rcord_db::repos::dms::{AddOutcome as SeatOutcome, NewDmMessage};
 use rcord_db::repos::reactions::{self, AddOutcome, Board, PinOutcome};
 use rcord_db::repos::search::{Narrowing, Paging};
 use rcord_db::repos::{
-    attachments, dms, friends, guilds, mentions as mention_rows, polls, preferences, search, users,
+    attachments, dms, friends, guilds, mentions as mention_rows, official_bot, polls, preferences,
+    search, users,
 };
 use rcord_proto::application::{
     BOT_DM_BLOCKED, BOT_DM_BLOCKED_CODE, BOT_DM_CLOSED, BOT_DM_CLOSED_CODE, BOT_DM_NO_SHARED_GUILD,
@@ -42,6 +44,9 @@ use rcord_proto::e2ee::{
 };
 use rcord_proto::gateway::{TypingStartEvent, TYPING_START};
 use rcord_proto::ids::{ChannelId, MessageId, UserId};
+use rcord_proto::interaction::{
+    components_problem, embeds_problem, AppMessage, MessageInteraction,
+};
 use rcord_proto::poll::{Poll, PollVoteRequest, PollVoteUpdateEvent, POLL_VOTE_UPDATE};
 use rcord_proto::rest::{AroundMessagesQuery, Attachment, EditMessageRequest, HistoryWindow};
 use rcord_proto::social::{
@@ -198,6 +203,7 @@ async fn hydrate_links(
     polls::attach_dm(pool, listed, viewer).await?;
     rcord_db::repos::echo::attach_cards(pool, listed).await?;
     rcord_db::repos::chat::attach_dm(pool, listed).await?;
+    rcord_db::repos::dm_apps::attach(pool, listed).await?;
     let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
     let mut files = present_grouped(
         state,
@@ -335,6 +341,34 @@ pub(super) async fn admit_bot_direct(
     Ok(())
 }
 
+async fn admit_official_direct(
+    state: &AppState,
+    bot_user_id: UserId,
+    target_id: UserId,
+    answering: bool,
+) -> AppResult<()> {
+    let target = users::find_by_id(&state.db.pool, target_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if target.system {
+        return Err(crate::system::locked());
+    }
+    if target.bot || target.id == bot_user_id {
+        return Err(super::applications::bot_peer_refused());
+    }
+    let refused = |code: i32, message: &str| AppError::Refused(ProtoError::new(code, message));
+    if friends::blocked_between(&state.db.pool, bot_user_id, target_id).await? {
+        return Err(refused(BOT_DM_BLOCKED_CODE, BOT_DM_BLOCKED));
+    }
+    if !answering {
+        let (admitted, _) = preferences::privacy(&state.db.pool, target_id).await?;
+        if !admitted.admits(false, true) {
+            return Err(refused(BOT_DM_CLOSED_CODE, BOT_DM_CLOSED));
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn admit_direct(
     state: &AppState,
     user_id: UserId,
@@ -346,11 +380,14 @@ pub(super) async fn admit_direct(
     if target.system {
         return Err(crate::system::locked());
     }
-    if target.bot {
+    if target.bot && !target.official {
         return Err(super::applications::bot_peer_refused());
     }
     if friends::blocked_between(&state.db.pool, user_id, target_id).await? {
         return Err(AppError::Forbidden);
+    }
+    if target.official {
+        return Ok(());
     }
     let friend =
         friends::kind(&state.db.pool, user_id, target_id).await? == Some(RelationshipKind::Friend);
@@ -581,7 +618,12 @@ pub fn routes() -> Router<AppState> {
             "/dms/{dm_id}/recipients/{user_id}",
             put(add_recipient).delete(remove_recipient),
         )
-        .route("/dms/{dm_id}/messages", get(history).post(send))
+        .route(
+            "/dms/{dm_id}/messages",
+            get(history)
+                .post(send)
+                .layer(DefaultBodyLimit::max(super::uploads::MAX_REQUEST_BYTES)),
+        )
         .route(
             "/dms/{dm_id}/messages/{message_id}",
             patch(edit).delete(remove),
@@ -1015,36 +1057,137 @@ pub async fn send(
     State(state): State<AppState>,
     user: Caller,
     Path(dm_id): Path<u64>,
-    Json(body): Json<CreateDmMessageRequest>,
-) -> AppResult<Json<DmMessage>> {
+    request: Request,
+) -> AppResult<Response> {
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
-    let channel = writable_channel(&state, dm_id, user.id).await?;
-    if user.is_bot() {
-        if channel.is_group || channel.is_encrypted || channel.saved_notes {
-            return Err(super::applications::bot_peer_refused());
+    let incoming = match super::bot_files::read::<CreateDmMessageRequest>(
+        &state,
+        user.is_bot().then_some(user.id),
+        request,
+    )
+    .await?
+    {
+        Ok(incoming) => incoming,
+        Err(refusal) => return Ok(refusal),
+    };
+    let mut body = incoming.body;
+    let committed =
+        super::bot_files::commit(&state, user.id, incoming.files, &body.attachments).await?;
+    if !committed.kept.is_empty() {
+        super::bot_files::forget(&state, user.id, &committed.files).await;
+        return Err(AppError::BadRequest(
+            "a new message can only reference its own files[n] parts".into(),
+        ));
+    }
+    body.attachment_ids
+        .extend(committed.files.iter().map(|file| file.id));
+    body.files = committed.files.clone();
+    match deliver(&state, &user, dm_id, body, None).await {
+        Ok(message) => Ok(Json(message).into_response()),
+        Err(error) => {
+            super::bot_files::forget(&state, user.id, &committed.files).await;
+            Err(error)
         }
+    }
+}
+
+const PLAIN_TEXT_ONLY: &str = "an application sends plain text in a direct message";
+
+async fn admit_bot_sender(
+    state: &AppState,
+    user: &Caller,
+    channel: &DmChannel,
+    body: &CreateDmMessageRequest,
+    answering: bool,
+) -> AppResult<Option<AppMessage>> {
+    if channel.is_group || channel.is_encrypted || channel.saved_notes {
+        return Err(super::applications::bot_peer_refused());
+    }
+    let official = official_bot::is_official(&state.db.pool, user.id).await?;
+    if !answering {
         state.throttle(
             &format!("bot-dm-send:{}", channel.id),
             BOT_DM_SEND_LIMIT,
             Duration::from_secs(BOT_DM_SEND_WINDOW_SECS),
         )?;
-        for other in other_recipients(&channel, user.id) {
-            admit_bot_direct(&state, user.id, other).await?;
+    }
+    for other in other_recipients(channel, user.id) {
+        if official {
+            admit_official_direct(state, user.id, other, answering).await?;
+        } else {
+            admit_bot_direct(state, user.id, other).await?;
         }
-        if !body.sticker_ids.is_empty() || body.poll.is_some() || body.forwarded.is_some() {
-            return Err(AppError::BadRequest(
-                "an application sends plain text in a direct message".into(),
-            ));
+    }
+    if !body.sticker_ids.is_empty() || body.poll.is_some() || body.forwarded.is_some() {
+        return Err(AppError::BadRequest(PLAIN_TEXT_ONLY.into()));
+    }
+    let rich = body.carries_app_parts() || !body.attachment_ids.is_empty();
+    if !official {
+        return if rich {
+            Err(AppError::BadRequest(PLAIN_TEXT_ONLY.into()))
+        } else {
+            Ok(None)
+        };
+    }
+    if !body.carries_app_parts() {
+        return Ok(None);
+    }
+    let application_id = user.application_id.ok_or(AppError::Forbidden)?;
+    if let Some(problem) =
+        embeds_problem(&body.embeds).or_else(|| components_problem(&body.components))
+    {
+        return Err(AppError::BadRequest(problem));
+    }
+    let mut embeds = body.embeds.clone();
+    super::app_media::resolve_embeds(state, &mut embeds, &body.files).await?;
+    Ok(Some(AppMessage {
+        application_id: Some(application_id),
+        embeds,
+        components: body.components.clone(),
+        ..AppMessage::default()
+    }))
+}
+
+pub(super) async fn deliver(
+    state: &AppState,
+    user: &Caller,
+    dm_id: u64,
+    body: CreateDmMessageRequest,
+    interaction: Option<MessageInteraction>,
+) -> AppResult<DmMessage> {
+    let state = state.clone();
+    let channel = writable_channel(&state, dm_id, user.id).await?;
+    let mut app = None;
+    if user.is_bot() {
+        app = admit_bot_sender(&state, user, &channel, &body, interaction.is_some()).await?;
+        if let Some(origin) = interaction {
+            let application_id = user.application_id.ok_or(AppError::Forbidden)?;
+            let parts = app.take().unwrap_or_else(|| AppMessage {
+                application_id: Some(application_id),
+                ..AppMessage::default()
+            });
+            app = Some(AppMessage {
+                interaction: Some(origin),
+                ..parts
+            });
         }
+    } else if !body.attachments.is_empty() || body.carries_app_parts() {
+        return Err(AppError::BadRequest(
+            "only an application adds embeds, components or files[n] parts".into(),
+        ));
     } else if !channel.is_group {
         for other in other_recipients(&channel, user.id) {
-            if rcord_db::repos::applications::is_bot(&state.db.pool, other).await? {
+            if rcord_db::repos::applications::is_bot(&state.db.pool, other).await?
+                && !official_bot::is_official(&state.db.pool, other).await?
+            {
                 return Err(super::applications::bot_peer_refused());
             }
         }
     }
     if channel.is_encrypted {
-        return send_sealed(&state, user.id, channel, body).await;
+        return send_sealed(&state, user.id, channel, body)
+            .await
+            .map(|Json(message)| message);
     }
     if body.encrypted.is_some() {
         return Err(ciphertext_outside());
@@ -1058,7 +1201,8 @@ pub async fn send(
         attachment_ids.len()
             + usize::from(poll.is_some())
             + stickers.len()
-            + usize::from(body.forwarded.is_some()),
+            + usize::from(body.forwarded.is_some())
+            + usize::from(super::messages::carries_parts(app.as_ref())),
     )?;
     refuse_blocked(&state, &channel, user.id).await?;
     let replied = check_reply(&state, &channel, body.reply_to).await?;
@@ -1081,9 +1225,10 @@ pub async fn send(
         message: &message,
         attachment_ids: &attachment_ids,
     };
-    if !dms::create_message(&state.db.pool, &draft).await? {
+    if !dms::create_rich_message(&state.db.pool, &draft, app.as_ref()).await? {
         return Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into()));
     }
+    message.app = app.map(Box::new);
     if !stickers.is_empty() {
         let ids: Vec<_> = stickers.iter().map(|sticker| sticker.id).collect();
         rcord_db::repos::chat::link_stickers(&state.db.pool, message.id, &ids).await?;
@@ -1141,7 +1286,7 @@ pub async fn send(
         reached.returns,
     )
     .await;
-    Ok(Json(message))
+    Ok(message)
 }
 
 pub async fn edit(
@@ -1216,10 +1361,19 @@ pub async fn remove(
 ) -> AppResult<&'static str> {
     let channel = writable_channel(&state, dm_id, user.id).await?;
     let message = own_message(&state, &channel, message_id, user.id).await?;
-    let stored = dms::soft_delete_message(&state.db.pool, &message).await?;
+    erase(&state, &channel, &message).await?;
+    Ok("ok")
+}
+
+pub(super) async fn erase(
+    state: &AppState,
+    channel: &DmChannel,
+    message: &DmMessage,
+) -> AppResult<()> {
+    let stored = dms::soft_delete_message(&state.db.pool, message).await?;
     announce(
-        &state,
-        &recipient_ids(&channel),
+        state,
+        &recipient_ids(channel),
         DM_MESSAGE_DELETE,
         &DmMessageDeleteEvent {
             id: message.id,
@@ -1227,7 +1381,55 @@ pub async fn remove(
         },
     );
     local_fs::remove_all(&state.config.attachment_dir, &stored).await;
-    Ok("ok")
+    Ok(())
+}
+
+pub(super) async fn rewrite_rich(
+    state: &AppState,
+    channel: &DmChannel,
+    current: DmMessage,
+    raw: &str,
+    app: AppMessage,
+    edited: bool,
+) -> AppResult<DmMessage> {
+    let stored = attachments::for_dm_messages(&state.db.pool, &[current.id]).await?;
+    let attached = stored.get(&current.id).map_or(0, Vec::len);
+    let filled = super::messages::carries_parts(Some(&app));
+    let content = validated_content(
+        &canonical_content(state, current.author_id, raw).await?,
+        attached + usize::from(filled),
+    )?;
+    let found = mentions::in_dm(channel, &content);
+    let author = current.author_id;
+    let next = DmMessage {
+        edited: current.edited || edited,
+        mention_everyone: found.mention_everyone(),
+        mentions: found.users,
+        content: found.content,
+        ..current
+    };
+    if !dms::rewrite_rich_message(&state.db.pool, &next, &app, &[]).await? {
+        return Err(AppError::NotFound);
+    }
+    let mut listed = vec![next];
+    let missing = hydrate_links(state, &mut listed, author).await?;
+    let updated = listed.remove(0);
+    announce(
+        state,
+        &recipient_ids(channel),
+        DM_MESSAGE_UPDATE,
+        &DmMessageUpdateEvent::new(&updated),
+    );
+    embeds::schedule(
+        state,
+        EmbedTarget::Dm {
+            dm_id: channel.id,
+            message_id: updated.id,
+        },
+        author,
+        missing,
+    );
+    Ok(updated)
 }
 
 pub async fn files(

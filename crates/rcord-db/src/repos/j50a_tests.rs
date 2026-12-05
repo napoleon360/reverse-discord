@@ -125,10 +125,10 @@ async fn migration_0048_types_commands_and_hands_manage_roles_to_channel_manager
     let directory = scratch("migration");
     let db = migrated_from_0047(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 48);
+    assert_eq!(crate::pool::latest_migration(), 49);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        48
+        49
     );
     let manager = count(pool, "SELECT permissions FROM roles WHERE id = 101").await;
     assert_eq!(
@@ -178,7 +178,7 @@ async fn migration_0048_types_commands_and_hands_manage_roles_to_channel_manager
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0047-to-0048-")),
+            .any(|name| name.starts_with("pre-migration-0047-to-0049-")),
         "{backups:?}"
     );
     db.pool.close().await;
@@ -196,6 +196,7 @@ async fn context_menus_are_stored_with_their_gate_beside_slash_commands() {
         options: Vec::new(),
         kind: CommandType::User,
         default_member_permissions: Some(Permissions::MODERATE_MEMBERS),
+        contexts: rcord_proto::application::guild_contexts(),
     };
     let message_menu = CommandSpec {
         name: "Signaler".into(),

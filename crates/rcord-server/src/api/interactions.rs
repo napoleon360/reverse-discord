@@ -1,8 +1,8 @@
 use super::messages::{erase, hydrate, post, revise_from_app};
 use super::moderation::require_participation;
 use super::roles::{channel_access, ChannelAccess};
-use super::{app_media, messages as message_api};
-use crate::auth::{generate_token, throttle_bot, AuthUser};
+use super::{app_media, dms as dm_api, messages as message_api};
+use crate::auth::{generate_token, throttle_bot, AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
@@ -13,10 +13,13 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{patch as patch_route, post as post_route};
 use axum::{Json, Router};
 use rcord_common::time::unix_now_ms;
-use rcord_db::repos::{applications, channels, guilds, message_apps, messages, roles, users};
+use rcord_db::repos::{
+    applications, channels, dm_apps, dms, guilds, message_apps, messages, official_bot, roles,
+    users,
+};
 use rcord_proto::application::{
     find_option, ApplicationCommand, CommandChoice, CommandOption, CommandOptionType, CommandType,
-    APPLICATION_OFFLINE, APPLICATION_OFFLINE_CODE,
+    InteractionContext, APPLICATION_OFFLINE, APPLICATION_OFFLINE_CODE,
 };
 use rcord_proto::gateway::{
     MessageCreate, MessageDelete, MessageUpdate, MESSAGE_CREATE, MESSAGE_DELETE, MESSAGE_UPDATE,
@@ -39,6 +42,10 @@ use rcord_proto::interaction::{
     OPTION_STRING_MAX_CHARS,
 };
 use rcord_proto::rest::{ChannelType, CreateMessageRequest, Message};
+use rcord_proto::social::{
+    CreateDmMessageRequest, DmChannel, DmMessage, DmMessageCreateEvent, DmMessageDeleteEvent,
+    DmMessageUpdateEvent, DM_MESSAGE_CREATE, DM_MESSAGE_DELETE, DM_MESSAGE_UPDATE,
+};
 use rcord_proto::voice::constant_time_eq;
 use rcord_proto::{Permissions, ProtoError, Snowflake};
 use std::collections::HashMap;
@@ -86,7 +93,7 @@ pub struct Pending {
     pub token: String,
     pub application_id: ApplicationId,
     pub bot_user_id: UserId,
-    pub guild_id: GuildId,
+    pub guild_id: Option<GuildId>,
     pub channel_id: ChannelId,
     pub user_id: UserId,
     pub name: String,
@@ -115,7 +122,7 @@ impl Pending {
 struct Ephemeral {
     message: Message,
     user_id: UserId,
-    guild_id: GuildId,
+    guild_id: Option<GuildId>,
     kept: Instant,
     bytes: usize,
 }
@@ -125,7 +132,7 @@ pub struct OpenModal {
     pub id: ModalId,
     pub application_id: ApplicationId,
     pub bot_user_id: UserId,
-    pub guild_id: GuildId,
+    pub guild_id: Option<GuildId>,
     pub channel_id: ChannelId,
     pub user_id: UserId,
     pub name: String,
@@ -364,16 +371,32 @@ impl InteractionHub {
     }
 
     pub fn forget_bot_in_guild(&self, bot_user_id: UserId, guild_id: GuildId) {
+        self.forget_bot_in(bot_user_id, Some(guild_id), None);
+    }
+
+    pub fn forget_bot_in(
+        &self,
+        bot_user_id: UserId,
+        guild_id: Option<GuildId>,
+        dm_id: Option<ChannelId>,
+    ) {
+        let concerned = |bot: UserId, guild: Option<GuildId>, channel: ChannelId| {
+            bot == bot_user_id && guild == guild_id && dm_id.is_none_or(|dm_id| dm_id == channel)
+        };
         lock(&self.pending)
-            .retain(|_, entry| entry.bot_user_id != bot_user_id || entry.guild_id != guild_id);
+            .retain(|_, entry| !concerned(entry.bot_user_id, entry.guild_id, entry.channel_id));
         lock(&self.modals)
-            .retain(|_, entry| entry.bot_user_id != bot_user_id || entry.guild_id != guild_id);
+            .retain(|_, entry| !concerned(entry.bot_user_id, entry.guild_id, entry.channel_id));
         lock(&self.ephemerals).retain(|_, entry| {
-            entry.message.author_id != bot_user_id || entry.guild_id != guild_id
+            !concerned(
+                entry.message.author_id,
+                entry.guild_id,
+                entry.message.channel_id,
+            )
         });
     }
 
-    fn keep(&self, message: Message, user_id: UserId, guild_id: GuildId, now: Instant) {
+    fn keep(&self, message: Message, user_id: UserId, guild_id: Option<GuildId>, now: Instant) {
         let mut table = lock(&self.ephemerals);
         let keep = Duration::from_secs(EPHEMERAL_KEEP_SECS);
         if table.len() >= EPHEMERAL_MAX / 2 {
@@ -420,7 +443,7 @@ impl InteractionHub {
         );
     }
 
-    fn ephemeral(&self, id: MessageId, now: Instant) -> Option<(Message, UserId, GuildId)> {
+    fn ephemeral(&self, id: MessageId, now: Instant) -> Option<(Message, UserId, Option<GuildId>)> {
         let table = lock(&self.ephemerals);
         let keep = Duration::from_secs(EPHEMERAL_KEEP_SECS);
         table
@@ -509,9 +532,28 @@ fn within_bounds(option: &CommandOption, number: f64) -> bool {
     min.is_none_or(|min| number >= min) && max.is_none_or(|max| number <= max)
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Scope<'a> {
+    Guild(GuildId),
+    Dm(&'a [UserId]),
+}
+
+fn outside_server(name: &str) -> AppError {
+    AppError::BadRequest(format!(
+        "option {name} names a role or a channel, which a direct message does not have"
+    ))
+}
+
+async fn known_user(state: &AppState, scope: Scope<'_>, user_id: UserId) -> AppResult<bool> {
+    Ok(match scope {
+        Scope::Guild(guild_id) => guilds::is_member(&state.db.pool, guild_id, user_id).await?,
+        Scope::Dm(members) => members.contains(&user_id),
+    })
+}
+
 async fn resolve_option(
     state: &AppState,
-    guild_id: GuildId,
+    scope: Scope<'_>,
     viewer: UserId,
     option: &CommandOption,
     value: &serde_json::Value,
@@ -565,7 +607,7 @@ async fn resolve_option(
             .ok_or_else(refused)?,
         CommandOptionType::User => {
             let user_id = snowflake_of(value).ok_or_else(refused)?;
-            if !guilds::is_member(&state.db.pool, guild_id, user_id).await? {
+            if !known_user(state, scope, user_id).await? {
                 return Err(AppError::BadRequest(format!(
                     "option {} must name a member of this server",
                     option.name
@@ -574,6 +616,9 @@ async fn resolve_option(
             serde_json::Value::String(user_id.to_string())
         }
         CommandOptionType::Role => {
+            let Scope::Guild(guild_id) = scope else {
+                return Err(outside_server(&option.name));
+            };
             let role_id = snowflake_of(value).ok_or_else(refused)?;
             if roles::get(&state.db.pool, guild_id, role_id)
                 .await?
@@ -588,10 +633,15 @@ async fn resolve_option(
         }
         CommandOptionType::Mentionable => {
             let target = snowflake_of(value).ok_or_else(refused)?;
-            let known = guilds::is_member(&state.db.pool, guild_id, target).await?
-                || roles::get(&state.db.pool, guild_id, target)
-                    .await?
-                    .is_some();
+            let known = match scope {
+                Scope::Guild(guild_id) => {
+                    guilds::is_member(&state.db.pool, guild_id, target).await?
+                        || roles::get(&state.db.pool, guild_id, target)
+                            .await?
+                            .is_some()
+                }
+                Scope::Dm(members) => members.contains(&target),
+            };
             if !known {
                 return Err(AppError::BadRequest(format!(
                     "option {} must name a member or a role of this server",
@@ -601,6 +651,9 @@ async fn resolve_option(
             serde_json::Value::String(target.to_string())
         }
         CommandOptionType::Channel => {
+            let Scope::Guild(guild_id) = scope else {
+                return Err(outside_server(&option.name));
+            };
             let channel_id = snowflake_of(value).ok_or_else(refused)?;
             let visible = roles::channel_permissions(&state.db.pool, guild_id, channel_id, viewer)
                 .await?
@@ -657,7 +710,7 @@ async fn resolve_leaves(
     state: &AppState,
     label: &str,
     specs: &[CommandOption],
-    guild_id: GuildId,
+    scope: Scope<'_>,
     viewer: UserId,
     given: &[OptionValue],
 ) -> AppResult<Vec<ResolvedOption>> {
@@ -668,7 +721,7 @@ async fn resolve_leaves(
             Some(value) => resolved.push(ResolvedOption {
                 name: option.name.clone(),
                 kind: option.kind,
-                value: resolve_option(state, guild_id, viewer, option, &value.value).await?,
+                value: resolve_option(state, scope, viewer, option, &value.value).await?,
                 options: Vec::new(),
                 focused: false,
             }),
@@ -744,7 +797,7 @@ fn nest(path: &[&CommandOption], leaves: Vec<ResolvedOption>) -> Vec<ResolvedOpt
 async fn resolved_options(
     state: &AppState,
     command: &ApplicationCommand,
-    guild_id: GuildId,
+    scope: Scope<'_>,
     viewer: UserId,
     given: &[OptionValue],
 ) -> AppResult<Vec<ResolvedOption>> {
@@ -753,7 +806,7 @@ async fn resolved_options(
         state,
         &picked.label,
         picked.specs,
-        guild_id,
+        scope,
         viewer,
         picked.given,
     )
@@ -838,6 +891,171 @@ struct Target {
     deadline: Duration,
 }
 
+enum Place {
+    Guild(ChannelAccess),
+    Dm(DmChannel),
+}
+
+impl Place {
+    fn channel_id(&self) -> ChannelId {
+        match self {
+            Self::Guild(access) => access.channel.id,
+            Self::Dm(channel) => channel.id,
+        }
+    }
+
+    fn guild_id(&self) -> Option<GuildId> {
+        match self {
+            Self::Guild(access) => Some(access.channel.guild_id),
+            Self::Dm(_) => None,
+        }
+    }
+
+    fn guild(self) -> AppResult<ChannelAccess> {
+        match self {
+            Self::Guild(access) => Ok(access),
+            Self::Dm(_) => Err(AppError::BadRequest(
+                "context menus run in servers only".into(),
+            )),
+        }
+    }
+}
+
+fn dm_members(channel: &DmChannel) -> Vec<UserId> {
+    channel.recipients.iter().map(|user| user.id).collect()
+}
+
+fn bot_dm_blocked() -> AppError {
+    AppError::Refused(ProtoError::new(
+        rcord_proto::application::BOT_DM_BLOCKED_CODE,
+        rcord_proto::application::BOT_DM_BLOCKED,
+    ))
+}
+
+async fn refuse_blocked_official(
+    state: &AppState,
+    channel: &DmChannel,
+    user_id: UserId,
+) -> AppResult<()> {
+    let members = dm_members(channel);
+    if !members.contains(&user_id) {
+        return Ok(());
+    }
+    let Some(official) = official_bot::designated(&state.db.pool).await? else {
+        return Ok(());
+    };
+    if members.contains(&official.bot_user_id)
+        && rcord_db::repos::friends::blocked_between(&state.db.pool, official.bot_user_id, user_id)
+            .await?
+    {
+        return Err(bot_dm_blocked());
+    }
+    Ok(())
+}
+
+async fn official_in(
+    state: &AppState,
+    channel: &DmChannel,
+) -> AppResult<official_bot::OfficialBot> {
+    let official = official_bot::designated(&state.db.pool)
+        .await?
+        .filter(|official| dm_members(channel).contains(&official.bot_user_id));
+    match official {
+        Some(official) if !channel.is_group && !channel.is_encrypted && !channel.saved_notes => {
+            Ok(official)
+        }
+        _ => Err(super::applications::bot_peer_refused()),
+    }
+}
+
+async fn interaction_place(
+    state: &AppState,
+    channel_id: ChannelId,
+    user_id: UserId,
+) -> AppResult<Place> {
+    if let Some(found) = dms::get(&state.db.pool, channel_id).await? {
+        refuse_blocked_official(state, &found, user_id).await?;
+        let channel = dm_api::interactive_channel(state, channel_id.as_u64(), user_id).await?;
+        official_in(state, &channel).await?;
+        return Ok(Place::Dm(channel));
+    }
+    interaction_access(state, channel_id, user_id)
+        .await
+        .map(Place::Guild)
+}
+
+async fn dm_command_of(
+    state: &AppState,
+    channel: &DmChannel,
+    command_id: CommandId,
+    expected: CommandType,
+) -> AppResult<(ApplicationCommand, applications::ApplicationRecord)> {
+    let official = official_in(state, channel).await?;
+    let command = applications::command(&state.db.pool, command_id)
+        .await?
+        .filter(|command| command.guild_id.is_none() && command.kind == expected)
+        .filter(|command| command.application_id == official.application_id)
+        .filter(|command| command.runs_in(InteractionContext::BotDm))
+        .ok_or(AppError::NotFound)?;
+    let application = applications::get(&state.db.pool, command.application_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok((command, application))
+}
+
+fn bot_message_of(message: DmMessage) -> Message {
+    Message {
+        edited: message.edited,
+        reply_to: message.reply_to,
+        pinned: message.pinned,
+        reactions: message.reactions,
+        attachments: message.attachments,
+        mentions: message.mentions,
+        mention_everyone: message.mention_everyone,
+        embeds: message.embeds,
+        embeds_suppressed: message.embeds_suppressed,
+        silent: message.silent,
+        expires_at: message.expires_at,
+        author_bot: true,
+        app: message.app,
+        stickers: message.stickers,
+        ..Message::plain(
+            message.id,
+            message.dm_id,
+            message.author_id,
+            message.content,
+        )
+    }
+}
+
+fn ephemeral_dm(message: &Message) -> DmMessage {
+    DmMessage {
+        edited: message.edited,
+        app: message.app.clone(),
+        ..DmMessage::plain(
+            message.id,
+            message.channel_id,
+            message.author_id,
+            message.content.clone(),
+        )
+    }
+}
+
+async fn tell_ephemeral_dm(state: &AppState, user_id: UserId, message: &Message) -> AppResult<()> {
+    let channel = dms::get(&state.db.pool, message.channel_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let _ = state.events.send(GatewayEvent::user(
+        user_id,
+        DM_MESSAGE_CREATE,
+        GatewayEvent::payload(&DmMessageCreateEvent {
+            channel,
+            message: ephemeral_dm(message),
+        }),
+    ));
+    Ok(())
+}
+
 async fn interaction_access(
     state: &AppState,
     channel_id: ChannelId,
@@ -865,6 +1083,7 @@ async fn command_of(
         .await?
         .filter(|command| command.guild_id.is_none_or(|scope| scope == guild_id))
         .filter(|command| command.kind == expected)
+        .filter(|command| command.runs_in(InteractionContext::Guild))
         .ok_or(AppError::NotFound)?;
     let application = applications::get(&state.db.pool, command.application_id)
         .await?
@@ -883,15 +1102,29 @@ async fn command_of(
 
 async fn command_target(
     state: &AppState,
-    access: &ChannelAccess,
+    place: &Place,
     viewer: UserId,
     command_id: CommandId,
     options: &[OptionValue],
 ) -> AppResult<Target> {
-    let guild_id = access.channel.guild_id;
-    let (command, application) =
-        command_of(state, guild_id, viewer, command_id, CommandType::ChatInput).await?;
-    let resolved = resolved_options(state, &command, guild_id, viewer, options).await?;
+    let (command, application, resolved) = match place {
+        Place::Guild(access) => {
+            let guild_id = access.channel.guild_id;
+            let (command, application) =
+                command_of(state, guild_id, viewer, command_id, CommandType::ChatInput).await?;
+            let resolved =
+                resolved_options(state, &command, Scope::Guild(guild_id), viewer, options).await?;
+            (command, application, resolved)
+        }
+        Place::Dm(channel) => {
+            let (command, application) =
+                dm_command_of(state, channel, command_id, CommandType::ChatInput).await?;
+            let members = dm_members(channel);
+            let resolved =
+                resolved_options(state, &command, Scope::Dm(&members), viewer, options).await?;
+            (command, application, resolved)
+        }
+    };
     Ok(Target {
         application_id: application.id,
         bot_user_id: application.bot_user_id,
@@ -1033,7 +1266,7 @@ fn clicked<'a>(
 
 async fn entities_known(
     state: &AppState,
-    guild_id: GuildId,
+    scope: Scope<'_>,
     viewer: UserId,
     component: &Component,
     values: &[String],
@@ -1041,6 +1274,21 @@ async fn entities_known(
     if matches!(component, Component::Button(_) | Component::Select(_)) {
         return Ok(());
     }
+    let guild_id = match scope {
+        Scope::Guild(guild_id) => guild_id,
+        Scope::Dm(members) => {
+            let named = values.iter().all(|value| {
+                Snowflake::parse_decimal(value).is_some_and(|id| members.contains(&id))
+            });
+            return if matches!(component, Component::UserSelect(_)) && named {
+                Ok(())
+            } else {
+                Err(AppError::BadRequest(
+                    "menu values must name the people of this conversation".into(),
+                ))
+            };
+        }
+    };
     for value in values {
         let Some(id) = Snowflake::parse_decimal(value) else {
             return Err(AppError::BadRequest("unknown menu value".into()));
@@ -1068,21 +1316,14 @@ async fn entities_known(
     Ok(())
 }
 
-async fn component_target(
+async fn stored_clicked(
     state: &AppState,
-    access: &ChannelAccess,
+    place: &Place,
     viewer: UserId,
     message_id: MessageId,
-    custom_id: &str,
-    values: Vec<String>,
-) -> AppResult<Target> {
-    let now = Instant::now();
-    let message = match state.interactions.ephemeral(message_id, now) {
-        Some((message, owner, _)) if owner == viewer && message.channel_id == access.channel.id => {
-            message
-        }
-        Some(_) => return Err(AppError::NotFound),
-        None => {
+) -> AppResult<Message> {
+    match place {
+        Place::Guild(access) => {
             let mut stored = messages::get(&state.db.pool, message_id)
                 .await?
                 .filter(|message| message.channel_id == access.channel.id)
@@ -1090,12 +1331,52 @@ async fn component_target(
             stored.app = message_apps::get(&state.db.pool, message_id)
                 .await?
                 .map(Box::new);
-            stored
+            Ok(stored)
         }
+        Place::Dm(channel) => {
+            let official = official_in(state, channel).await?;
+            let stored = dms::get_message(&state.db.pool, message_id)
+                .await?
+                .filter(|message| {
+                    message.dm_id == channel.id && message.author_id == official.bot_user_id
+                })
+                .ok_or(AppError::NotFound)?;
+            let mut shown = vec![stored];
+            dm_api::hydrate(state, &mut shown, viewer).await?;
+            Ok(bot_message_of(shown.remove(0)))
+        }
+    }
+}
+
+async fn component_target(
+    state: &AppState,
+    place: &Place,
+    viewer: UserId,
+    message_id: MessageId,
+    custom_id: &str,
+    values: Vec<String>,
+) -> AppResult<Target> {
+    let now = Instant::now();
+    let message = match state.interactions.ephemeral(message_id, now) {
+        Some((message, owner, _))
+            if owner == viewer && message.channel_id == place.channel_id() =>
+        {
+            message
+        }
+        Some(_) => return Err(AppError::NotFound),
+        None => stored_clicked(state, place, viewer, message_id).await?,
     };
     let app = message.app.as_deref().ok_or(AppError::NotFound)?;
     let component = clicked(app, custom_id, &values)?;
-    entities_known(state, access.channel.guild_id, viewer, component, &values).await?;
+    let members = match place {
+        Place::Dm(channel) => dm_members(channel),
+        Place::Guild(_) => Vec::new(),
+    };
+    let scope = match place {
+        Place::Guild(access) => Scope::Guild(access.channel.guild_id),
+        Place::Dm(_) => Scope::Dm(&members),
+    };
+    entities_known(state, scope, viewer, component, &values).await?;
     let kind = component.kind();
     let name = app
         .interaction
@@ -1111,7 +1392,8 @@ async fn component_target(
         return Err(AppError::NotFound);
     }
     let mut shown = vec![message];
-    if shown[0].app.as_ref().is_some_and(|app| !app.ephemeral) {
+    let stored = shown[0].app.as_ref().is_some_and(|app| !app.ephemeral);
+    if stored && matches!(place, Place::Guild(_)) {
         hydrate(state, &mut shown, viewer).await?;
     }
     let message = shown.remove(0);
@@ -1161,16 +1443,47 @@ struct Opened {
     deadline: Duration,
 }
 
+const DM_APP_PERMISSIONS: Permissions = Permissions::VIEW_CHANNEL
+    .union(Permissions::SEND_MESSAGES)
+    .union(Permissions::ATTACH_FILES)
+    .union(Permissions::ADD_REACTIONS);
+
+async fn require_dm_bot(
+    state: &AppState,
+    channel_id: ChannelId,
+    bot_user_id: UserId,
+    user_id: UserId,
+) -> AppResult<Permissions> {
+    let channel = dms::get(&state.db.pool, channel_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let official = official_in(state, &channel).await?;
+    if official.bot_user_id != bot_user_id || !dm_members(&channel).contains(&user_id) {
+        return Err(AppError::NotFound);
+    }
+    if rcord_db::repos::friends::blocked_between(&state.db.pool, bot_user_id, user_id).await? {
+        return Err(bot_dm_blocked());
+    }
+    if !presence::is_connected(bot_user_id) {
+        return Err(offline());
+    }
+    Ok(DM_APP_PERMISSIONS)
+}
+
 async fn dispatch(
     state: &AppState,
     user_id: UserId,
-    guild_id: GuildId,
+    guild_id: Option<GuildId>,
     channel_id: ChannelId,
     target: Target,
     modal: Option<ModalId>,
 ) -> AppResult<Opened> {
-    let app_permissions =
-        require_bot_access(state, guild_id, channel_id, target.bot_user_id).await?;
+    let app_permissions = match guild_id {
+        Some(guild_id) => {
+            require_bot_access(state, guild_id, channel_id, target.bot_user_id).await?
+        }
+        None => require_dm_bot(state, channel_id, target.bot_user_id, user_id).await?,
+    };
     let invoker = users::find_by_id(&state.db.pool, user_id)
         .await?
         .ok_or(AppError::NotFound)?;
@@ -1212,6 +1525,12 @@ async fn dispatch(
         application_id: target.application_id,
         guild_id,
         channel_id,
+        context: if guild_id.is_some() {
+            InteractionContext::Guild
+        } else {
+            InteractionContext::BotDm
+        },
+        dm_id: guild_id.is_none().then_some(channel_id),
         user: invoker,
         data: target.data,
         message: target.message.map(Box::new),
@@ -1238,10 +1557,22 @@ async fn autocomplete(
     given: &[OptionValue],
     focused: &str,
 ) -> AppResult<AutocompleteChoices> {
-    let access = interaction_access(state, channel_id, user_id).await?;
-    let guild_id = access.channel.guild_id;
-    let (command, application) =
-        command_of(state, guild_id, user_id, command_id, CommandType::ChatInput).await?;
+    let place = interaction_place(state, channel_id, user_id).await?;
+    let (command, application) = match &place {
+        Place::Guild(access) => {
+            command_of(
+                state,
+                access.channel.guild_id,
+                user_id,
+                command_id,
+                CommandType::ChatInput,
+            )
+            .await?
+        }
+        Place::Dm(channel) => {
+            dm_command_of(state, channel, command_id, CommandType::ChatInput).await?
+        }
+    };
     let options = autocomplete_options(&command, given, focused)?;
     let target = Target {
         application_id: application.id,
@@ -1257,7 +1588,15 @@ async fn autocomplete(
         message: None,
         deadline: deadline(),
     };
-    let opened = dispatch(state, user_id, guild_id, access.channel.id, target, None).await?;
+    let opened = dispatch(
+        state,
+        user_id,
+        place.guild_id(),
+        place.channel_id(),
+        target,
+        None,
+    )
+    .await?;
     let _finish = Finish {
         hub: &state.interactions,
         id: opened.id,
@@ -1296,24 +1635,27 @@ pub async fn create(
     }
     state.throttle(&format!("interaction:{}", user.id), USER_LIMIT, USER_WINDOW)?;
     let mut modal_taken = None;
-    let (access, target) = match body {
+    let (place, target) = match body {
         InteractionRequest::Command {
             channel_id,
             command_id,
             options,
         } => {
-            let access = interaction_access(&state, channel_id, user.id).await?;
-            let guild_id = access.channel.guild_id;
-            if let Some(rule) =
-                super::automation_engine::slash_rule(&state, guild_id, command_id).await?
-            {
-                let accepted =
-                    super::automation_engine::run_slash(&state, &access, user.id, rule, &options)
-                        .await?;
-                return Ok((StatusCode::ACCEPTED, Json(accepted)).into_response());
+            let place = interaction_place(&state, channel_id, user.id).await?;
+            if let Place::Guild(access) = &place {
+                let guild_id = access.channel.guild_id;
+                if let Some(rule) =
+                    super::automation_engine::slash_rule(&state, guild_id, command_id).await?
+                {
+                    let accepted = super::automation_engine::run_slash(
+                        &state, access, user.id, rule, &options,
+                    )
+                    .await?;
+                    return Ok((StatusCode::ACCEPTED, Json(accepted)).into_response());
+                }
             }
-            let target = command_target(&state, &access, user.id, command_id, &options).await?;
-            (access, target)
+            let target = command_target(&state, &place, user.id, command_id, &options).await?;
+            (place, target)
         }
         InteractionRequest::Component {
             channel_id,
@@ -1321,30 +1663,34 @@ pub async fn create(
             custom_id,
             values,
         } => {
-            let access = interaction_access(&state, channel_id, user.id).await?;
+            let place = interaction_place(&state, channel_id, user.id).await?;
             let target =
-                component_target(&state, &access, user.id, message_id, &custom_id, values).await?;
-            (access, target)
+                component_target(&state, &place, user.id, message_id, &custom_id, values).await?;
+            (place, target)
         }
         InteractionRequest::UserCommand {
             channel_id,
             command_id,
             target_id,
         } => {
-            let access = interaction_access(&state, channel_id, user.id).await?;
+            let access = interaction_place(&state, channel_id, user.id)
+                .await?
+                .guild()?;
             let target =
                 user_command_target(&state, &access, user.id, command_id, target_id).await?;
-            (access, target)
+            (Place::Guild(access), target)
         }
         InteractionRequest::MessageCommand {
             channel_id,
             command_id,
             target_id,
         } => {
-            let access = interaction_access(&state, channel_id, user.id).await?;
+            let access = interaction_place(&state, channel_id, user.id)
+                .await?
+                .guild()?;
             let target =
                 message_command_target(&state, &access, user.id, command_id, target_id).await?;
-            (access, target)
+            (Place::Guild(access), target)
         }
         InteractionRequest::ModalSubmit { modal_id, values } => {
             let modal = state
@@ -1354,8 +1700,8 @@ pub async fn create(
             if let Some(problem) = modal_values_problem(&modal.components, &values) {
                 return Err(modal_invalid(problem));
             }
-            let access = interaction_access(&state, modal.channel_id, user.id).await?;
-            if access.channel.guild_id != modal.guild_id {
+            let place = interaction_place(&state, modal.channel_id, user.id).await?;
+            if place.guild_id() != modal.guild_id {
                 return Err(AppError::NotFound);
             }
             let fields = submitted(&modal, &values);
@@ -1373,18 +1719,17 @@ pub async fn create(
                 message: None,
                 deadline: deadline(),
             };
-            (access, target)
+            (place, target)
         }
         InteractionRequest::Autocomplete { .. } => {
             return Err(AppError::BadRequest("unexpected autocomplete".into()));
         }
     };
-    let guild_id = access.channel.guild_id;
     let opened = dispatch(
         &state,
         user.id,
-        guild_id,
-        access.channel.id,
+        place.guild_id(),
+        place.channel_id(),
         target,
         modal_taken,
     )
@@ -1484,11 +1829,16 @@ async fn reply_ephemeral(
         pending.guild_id,
         Instant::now(),
     );
-    let _ = state.events.send(GatewayEvent::user(
-        pending.user_id,
-        MESSAGE_CREATE,
-        GatewayEvent::payload(&MessageCreate::new(pending.guild_id, &message)),
-    ));
+    match pending.guild_id {
+        Some(guild_id) => {
+            let _ = state.events.send(GatewayEvent::user(
+                pending.user_id,
+                MESSAGE_CREATE,
+                GatewayEvent::payload(&MessageCreate::new(guild_id, &message)),
+            ));
+        }
+        None => tell_ephemeral_dm(state, pending.user_id, &message).await?,
+    }
     Ok(message)
 }
 
@@ -1498,6 +1848,29 @@ async fn reply_public(
     interaction: MessageInteraction,
     data: InteractionMessage,
 ) -> AppResult<Message> {
+    if pending.guild_id.is_none() {
+        let caller = Caller {
+            id: pending.bot_user_id,
+            application_id: Some(pending.application_id),
+        };
+        let body = CreateDmMessageRequest {
+            content: data.content,
+            embeds: data.embeds,
+            components: data.components,
+            attachment_ids: data.files.iter().map(|file| file.id).collect(),
+            files: data.files,
+            ..CreateDmMessageRequest::default()
+        };
+        let sent = dm_api::deliver(
+            state,
+            &caller,
+            pending.channel_id.as_u64(),
+            body,
+            Some(interaction),
+        )
+        .await?;
+        return Ok(bot_message_of(sent));
+    }
     let access = channel_access(state, pending.channel_id.as_u64(), pending.bot_user_id).await?;
     let body = CreateMessageRequest {
         content: data.content,
@@ -1565,12 +1938,22 @@ async fn rewrite(
             ..current
         };
         state.interactions.replace_ephemeral(next.clone());
-        let _ = state.events.send(GatewayEvent::user(
-            owner,
-            MESSAGE_UPDATE,
-            GatewayEvent::payload(&MessageUpdate::new(guild_id, &next)),
-        ));
+        let _ = match guild_id {
+            Some(guild_id) => state.events.send(GatewayEvent::user(
+                owner,
+                MESSAGE_UPDATE,
+                GatewayEvent::payload(&MessageUpdate::new(guild_id, &next)),
+            )),
+            None => state.events.send(GatewayEvent::user(
+                owner,
+                DM_MESSAGE_UPDATE,
+                GatewayEvent::payload(&DmMessageUpdateEvent::new(&ephemeral_dm(&next))),
+            )),
+        };
         return Ok(next);
+    }
+    if pending.guild_id.is_none() {
+        return rewrite_dm(state, pending, message_id, data).await;
     }
     let access = channel_access(state, pending.channel_id.as_u64(), pending.bot_user_id).await?;
     let current = messages::get(&state.db.pool, message_id)
@@ -1622,6 +2005,50 @@ async fn rewrite(
         message_api::FileEdit { keep, add: added },
     )
     .await
+}
+
+async fn rewrite_dm(
+    state: &AppState,
+    pending: &Pending,
+    message_id: MessageId,
+    data: InteractionMessage,
+) -> AppResult<Message> {
+    if !data.files.is_empty() || !data.attachments.is_empty() {
+        return Err(AppError::BadRequest(
+            "a direct message keeps the files it was sent with".into(),
+        ));
+    }
+    let channel = dms::get(&state.db.pool, pending.channel_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let current = dms::get_message(&state.db.pool, message_id)
+        .await?
+        .filter(|message| message.dm_id == channel.id && message.author_id == pending.bot_user_id)
+        .ok_or(AppError::NotFound)?;
+    let kept = dm_apps::get(&state.db.pool, message_id)
+        .await?
+        .unwrap_or_default();
+    let parts = checked_parts(state, &data).await?;
+    let deferred = kept
+        .interaction
+        .as_ref()
+        .is_some_and(|interaction| interaction.deferred);
+    let app = AppMessage {
+        embeds: parts.embeds,
+        components: parts.components,
+        application_id: kept.application_id.or(Some(pending.application_id)),
+        interaction: kept
+            .interaction
+            .clone()
+            .map(|interaction| MessageInteraction {
+                deferred: false,
+                ..interaction
+            }),
+        ..kept
+    };
+    let updated =
+        dm_api::rewrite_rich(state, &channel, current, &data.content, app, !deferred).await?;
+    Ok(bot_message_of(updated))
 }
 
 fn ephemeral_files() -> AppError {
@@ -1696,17 +2123,39 @@ async fn remove(state: &AppState, pending: &Pending, message_id: MessageId) -> A
             return Err(AppError::NotFound);
         }
         state.interactions.drop_ephemeral(message_id);
-        let _ = state.events.send(GatewayEvent::user(
-            owner,
-            MESSAGE_DELETE,
-            GatewayEvent::payload(&MessageDelete {
-                id: message_id,
-                channel_id: current.channel_id,
-                guild_id: Some(guild_id),
-                thread_id: None,
-            }),
-        ));
+        let _ = match guild_id {
+            Some(guild_id) => state.events.send(GatewayEvent::user(
+                owner,
+                MESSAGE_DELETE,
+                GatewayEvent::payload(&MessageDelete {
+                    id: message_id,
+                    channel_id: current.channel_id,
+                    guild_id: Some(guild_id),
+                    thread_id: None,
+                }),
+            )),
+            None => state.events.send(GatewayEvent::user(
+                owner,
+                DM_MESSAGE_DELETE,
+                GatewayEvent::payload(&DmMessageDeleteEvent {
+                    id: message_id,
+                    dm_id: current.channel_id,
+                }),
+            )),
+        };
         return Ok(());
+    }
+    if pending.guild_id.is_none() {
+        let channel = dms::get(&state.db.pool, pending.channel_id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        let current = dms::get_message(&state.db.pool, message_id)
+            .await?
+            .filter(|message| {
+                message.dm_id == channel.id && message.author_id == pending.bot_user_id
+            })
+            .ok_or(AppError::NotFound)?;
+        return dm_api::erase(state, &channel, &current).await;
     }
     let channel = channels::get(&state.db.pool, pending.channel_id)
         .await?
@@ -1773,7 +2222,28 @@ async fn show_modal(
 }
 
 async fn require_bot_member(state: &AppState, pending: &Pending) -> AppResult<()> {
-    if guilds::is_member(&state.db.pool, pending.guild_id, pending.bot_user_id).await? {
+    let Some(guild_id) = pending.guild_id else {
+        let checked = require_dm_bot(
+            state,
+            pending.channel_id,
+            pending.bot_user_id,
+            pending.user_id,
+        )
+        .await;
+        return match checked {
+            Ok(_) => Ok(()),
+            Err(AppError::Proto(problem)) if problem.code == APPLICATION_OFFLINE_CODE => Ok(()),
+            Err(error) => {
+                state.interactions.forget_bot_in(
+                    pending.bot_user_id,
+                    None,
+                    Some(pending.channel_id),
+                );
+                Err(error)
+            }
+        };
+    };
+    if guilds::is_member(&state.db.pool, guild_id, pending.bot_user_id).await? {
         channels::get(&state.db.pool, pending.channel_id)
             .await?
             .ok_or(AppError::NotFound)?;
@@ -1781,7 +2251,7 @@ async fn require_bot_member(state: &AppState, pending: &Pending) -> AppResult<()
     } else {
         state
             .interactions
-            .forget_bot_in_guild(pending.bot_user_id, pending.guild_id);
+            .forget_bot_in_guild(pending.bot_user_id, guild_id);
         Err(AppError::NotFound)
     }
 }
@@ -2019,7 +2489,7 @@ mod tests {
             token: "secret".into(),
             application_id: ApplicationId::from_u64(1),
             bot_user_id: UserId::from_u64(2),
-            guild_id: GuildId::from_u64(3),
+            guild_id: Some(GuildId::from_u64(3)),
             channel_id: ChannelId::from_u64(4),
             user_id: UserId::from_u64(5),
             name: "echo".into(),
@@ -2039,7 +2509,7 @@ mod tests {
             id: ModalId::from_u64(id),
             application_id: ApplicationId::from_u64(1),
             bot_user_id: UserId::from_u64(2),
-            guild_id: GuildId::from_u64(3),
+            guild_id: Some(GuildId::from_u64(3)),
             channel_id: ChannelId::from_u64(4),
             user_id: UserId::from_u64(user),
             name: "ticket".into(),
@@ -2136,7 +2606,12 @@ mod tests {
                 UserId::from_u64(2),
                 "chut",
             );
-            hub.keep(message, UserId::from_u64(5), GuildId::from_u64(3), start);
+            hub.keep(
+                message,
+                UserId::from_u64(5),
+                Some(GuildId::from_u64(3)),
+                start,
+            );
         }
         assert!(lock(&hub.ephemerals).len() <= EPHEMERAL_MAX);
         assert!(hub
@@ -2162,7 +2637,12 @@ mod tests {
                 UserId::from_u64(2),
                 bulky.clone(),
             );
-            hub.keep(message, UserId::from_u64(5), GuildId::from_u64(3), start);
+            hub.keep(
+                message,
+                UserId::from_u64(5),
+                Some(GuildId::from_u64(3)),
+                start,
+            );
         }
         let own: usize = lock(&hub.ephemerals)
             .values()
@@ -2178,7 +2658,12 @@ mod tests {
             UserId::from_u64(9),
             "petit",
         );
-        hub.keep(neighbour, UserId::from_u64(6), GuildId::from_u64(3), start);
+        hub.keep(
+            neighbour,
+            UserId::from_u64(6),
+            Some(GuildId::from_u64(3)),
+            start,
+        );
         assert!(hub.ephemeral(MessageId::from_u64(1_000), start).is_some());
         assert!(
             hub.ephemeral(MessageId::from_u64(40), start).is_some(),
@@ -2293,7 +2778,7 @@ mod tests {
                 UserId::from_u64(2),
                 "chut",
             );
-            hub.keep(message, owner, GuildId::from_u64(3), start);
+            hub.keep(message, owner, Some(GuildId::from_u64(3)), start);
         }
         hub.open_modal(modal(20, 5, start));
         hub.forget_user(gone);
@@ -2346,6 +2831,7 @@ mod tests {
             options: spec.options,
             kind: spec.kind,
             default_member_permissions: spec.default_member_permissions,
+            contexts: spec.contexts,
         };
         let given: Vec<OptionValue> = serde_json::from_value(serde_json::json!([
             { "name": "queue", "options": [

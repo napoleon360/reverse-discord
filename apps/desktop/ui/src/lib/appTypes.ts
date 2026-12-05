@@ -73,7 +73,7 @@ export type ModalCreate = {
   application_id: Id;
   application_name: string;
   application_icon_url?: string | null;
-  guild_id: Id;
+  guild_id?: Id | null;
   channel_id: Id;
   custom_id: string;
   title: string;

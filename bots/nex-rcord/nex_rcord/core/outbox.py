@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Protocol
+from typing import Protocol, cast
 
 from rcord_bot import DirectMessageError, Interaction, RcordApiError
-from rcord_bot.builders import EmbedInput, RowInput
+from rcord_bot.builders import EmbedBuilder, EmbedInput, RowInput
 from rcord_bot.files import FileInput
 from rcord_bot.models import DmMessage, Message, Role
 
@@ -39,7 +39,36 @@ class Sender(Protocol):
         attachments: Sequence[str] | None = None,
     ) -> Message: ...
 
-    async def send_dm(self, user: str, content: str) -> DmMessage: ...
+    async def send_dm(
+        self,
+        user: str,
+        content: str = "",
+        *,
+        embeds: Iterable[EmbedInput] | None = None,
+        components: Iterable[RowInput] | None = None,
+        files: Sequence[FileInput] | None = None,
+    ) -> DmMessage: ...
+
+
+def embed_text(embed: EmbedInput) -> str:
+    raw: Mapping[str, object] = embed.to_dict() if isinstance(embed, EmbedBuilder) else embed
+    parts: list[str] = []
+    for key in ("title", "description"):
+        value = raw.get(key)
+        if isinstance(value, str) and value.strip():
+            parts.append(value.strip())
+    fields: object = raw.get("fields")
+    for entry in cast("list[object]", fields) if isinstance(fields, list) else []:
+        if isinstance(entry, Mapping):
+            pair = cast("Mapping[str, object]", entry)
+            name, value = pair.get("name"), pair.get("value")
+            if isinstance(name, str) and isinstance(value, str):
+                parts.append(f"{name} : {value}")
+    return "\n".join(parts)
+
+
+def flattened(content: str, embeds: Iterable[EmbedInput]) -> str:
+    return "\n\n".join(part for part in [content.strip(), *(embed_text(embed) for embed in embeds)] if part)
 
 
 class RoleLookup(Protocol):
@@ -51,6 +80,7 @@ class Outbox:
         self._sender = sender
         self._roles = roles
         self._log = logger or logging.getLogger("nex.outbox")
+        self.rich_dms = False
 
     def clean(self, content: str, allowed: AllowedMentions | None = None, names: Mapping[str, str] | None = None) -> str:
         role_names: dict[str, str] = {}
@@ -102,9 +132,22 @@ class Outbox:
             components=components,
         )
 
-    async def dm(self, user_id: str, content: str) -> bool:
+    async def dm(
+        self,
+        user_id: str,
+        content: str = "",
+        *,
+        embeds: Iterable[EmbedInput] | None = None,
+        components: Iterable[RowInput] | None = None,
+    ) -> bool:
+        listed = list(embeds or [])
+        rows = list(components or [])
+        nobody = AllowedMentions.nobody()
         try:
-            await self._sender.send_dm(user_id, self.clean(content, AllowedMentions.nobody()))
+            if self.rich_dms and (listed or rows):
+                await self._sender.send_dm(user_id, self.clean(content, nobody), embeds=listed, components=rows)
+            else:
+                await self._sender.send_dm(user_id, self.clean(flattened(content, listed), nobody))
         except DirectMessageError as error:
             self._log.info("direct message to %s refused: %s", user_id, error.code_name or error.status)
             return False

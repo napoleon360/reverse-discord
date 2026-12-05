@@ -1,0 +1,84 @@
+use super::id_list;
+use rcord_proto::ids::{MessageId, Snowflake};
+use rcord_proto::interaction::{ActionRow, AppMessage, MessageInteraction, RichEmbed};
+use rcord_proto::social::DmMessage;
+use sqlx::{Sqlite, SqlitePool};
+use std::collections::HashMap;
+
+type DmAppRow = (i64, Option<i64>, String, String, Option<String>);
+
+fn json_of(value: serde_json::Result<String>) -> String {
+    value.unwrap_or_else(|_| "[]".into())
+}
+
+fn map_app(row: DmAppRow) -> (MessageId, AppMessage) {
+    let (message_id, application_id, embeds, components, interaction) = row;
+    (
+        Snowflake::from_u64(message_id as u64),
+        AppMessage {
+            application_id: application_id.map(|id| Snowflake::from_u64(id as u64)),
+            embeds: serde_json::from_str::<Vec<RichEmbed>>(&embeds).unwrap_or_default(),
+            components: serde_json::from_str::<Vec<ActionRow>>(&components).unwrap_or_default(),
+            interaction: interaction
+                .and_then(|raw| serde_json::from_str::<MessageInteraction>(&raw).ok()),
+            ..AppMessage::default()
+        },
+    )
+}
+
+pub async fn save<'e, E>(executor: E, message_id: MessageId, app: &AppMessage) -> sqlx::Result<()>
+where
+    E: sqlx::Executor<'e, Database = Sqlite>,
+{
+    sqlx::query(
+        "INSERT INTO dm_message_app_data
+             (message_id, application_id, embeds_json, components_json, interaction_json)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (message_id) DO UPDATE SET
+             embeds_json = excluded.embeds_json,
+             components_json = excluded.components_json,
+             interaction_json = excluded.interaction_json",
+    )
+    .bind(message_id.as_u64() as i64)
+    .bind(app.application_id.map(|id| id.as_u64() as i64))
+    .bind(json_of(serde_json::to_string(&app.embeds)))
+    .bind(json_of(serde_json::to_string(&app.components)))
+    .bind(
+        app.interaction
+            .as_ref()
+            .map(|interaction| json_of(serde_json::to_string(interaction))),
+    )
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
+pub async fn get(pool: &SqlitePool, message_id: MessageId) -> sqlx::Result<Option<AppMessage>> {
+    let row = sqlx::query_as::<_, DmAppRow>(
+        "SELECT message_id, application_id, embeds_json, components_json, interaction_json
+         FROM dm_message_app_data WHERE message_id = ?",
+    )
+    .bind(message_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| map_app(row).1))
+}
+
+pub async fn attach(pool: &SqlitePool, listed: &mut [DmMessage]) -> sqlx::Result<()> {
+    if listed.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
+    let rows = sqlx::query_as::<_, DmAppRow>(
+        "SELECT message_id, application_id, embeds_json, components_json, interaction_json
+         FROM dm_message_app_data WHERE message_id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(id_list(&ids))
+    .fetch_all(pool)
+    .await?;
+    let mut found: HashMap<MessageId, AppMessage> = rows.into_iter().map(map_app).collect();
+    for message in listed.iter_mut() {
+        message.app = found.remove(&message.id).map(Box::new);
+    }
+    Ok(())
+}

@@ -115,13 +115,40 @@ class ShippedFiles(unittest.TestCase):
         self.assertIn("ExecStart=/opt/nex-rcord/venv/bin/python -m nex_rcord", lines)
         self.assertIn("EnvironmentFile=/etc/nex-rcord/nex.env", lines)
 
+    def test_service_unit_follows_rcord_server_and_reads_the_official_token_as_a_credential(self) -> None:
+        lines = (ROOT / "deploy" / "nex-rcord.service").read_text(encoding="utf-8").splitlines()
+        for needed in (
+            "After=network-online.target rcord-server.service",
+            "PartOf=rcord-server.service",
+            "LoadCredential=rcord-bot-token:/var/lib/rcord/official-bot/token",
+            "Environment=RCORD_BOT_TOKEN_FILE=%d/rcord-bot-token",
+            "WantedBy=rcord-server.service",
+        ):
+            self.assertIn(needed, lines)
+        self.assertFalse([line for line in lines if "TOKEN=" in line and "FILE" not in line])
+        server = (ROOT.parent.parent / "deploy" / "systemd" / "rcord-server.service").read_text(encoding="utf-8").splitlines()
+        self.assertIn("Wants=network-online.target nex-rcord.service", server)
+        self.assertIn("Environment=RCORD_OFFICIAL_BOT_AUTOSTART=0", server)
+        self.assertLess(server.index("Environment=RCORD_OFFICIAL_BOT_AUTOSTART=0"), server.index("EnvironmentFile=/etc/rcord/rcord.env"))
+
+    def test_the_credential_file_is_used_when_the_example_leaves_the_token_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            token_file = Path(folder) / "rcord-bot-token"
+            token_file.write_text("jeton-officiel\n", encoding="utf-8")
+            example = read_env_file(ROOT / ".env.example")
+            self.assertEqual(example.get("NEX_TOKEN", "").strip(), "")
+            values = {**example, "NEX_INSTANCE_URL": "http://127.0.0.1:8080", "RCORD_BOT_TOKEN_FILE": str(token_file)}
+            settings = Settings.from_env(values, Path(folder))
+            self.assertEqual(settings.token, "jeton-officiel")
+            self.assertEqual(settings.instance_url, "http://127.0.0.1:8080")
+
 
     def test_windows_launcher_has_help_defaults_and_no_comment(self) -> None:
         script = ROOT / "run-nex.ps1"
         raw = script.read_bytes()
         self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
         text = raw.decode("utf-8-sig")
-        for needle in ("[string]$Url", "[switch]$Reinstall", "[switch]$Help", "http://127.0.0.1:8080", "RCORD_BOT_TOKEN", '[version]"3.11"', "-m nex_rcord"):
+        for needle in ("[string]$Url", "[switch]$Reinstall", "[switch]$Prepare", "[switch]$Help", "http://127.0.0.1:8080", "RCORD_BOT_TOKEN", '[version]"3.11"', "-m nex_rcord"):
             self.assertIn(needle, text)
         self.assertNotIn("<#", text)
         self.assertEqual([line for line in text.splitlines() if line.strip().startswith("#")], [])
@@ -136,6 +163,7 @@ class ShippedFiles(unittest.TestCase):
                 self.assertEqual(shown.returncode, 0, shown.stderr)
                 self.assertIn(b"-Reinstall", shown.stdout)
                 self.assertIn(b"-Check", shown.stdout)
+                self.assertIn(b"-Prepare", shown.stdout)
                 refused = subprocess.run([*base, "-Url", "ftp://exemple"], capture_output=True, timeout=60, env=env)
                 self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
                 self.assertIn(b"ftp://exemple", refused.stdout)

@@ -405,7 +405,8 @@ pub struct ModalCreate {
     pub application_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_icon_url: Option<String>,
-    pub guild_id: GuildId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guild_id: Option<GuildId>,
     pub channel_id: ChannelId,
     pub custom_id: String,
     pub title: String,
@@ -598,8 +599,16 @@ pub struct InteractionCreate {
     pub id: InteractionId,
     pub token: String,
     pub application_id: ApplicationId,
-    pub guild_id: GuildId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guild_id: Option<GuildId>,
     pub channel_id: ChannelId,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::application::InteractionContext::is_guild"
+    )]
+    pub context: crate::application::InteractionContext,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_id: Option<ChannelId>,
     pub user: User,
     pub data: InteractionData,
     #[serde(default, skip_serializing_if = "Option::is_none")]

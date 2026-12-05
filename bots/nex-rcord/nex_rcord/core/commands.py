@@ -52,6 +52,7 @@ CHOICES_MAX = 25
 ROOT_PERMISSIONS: dict[str, int] = {"config": Permissions.MANAGE_GUILD, "owner": Permissions.ADMINISTRATOR}
 GUARD_MARGIN = 1.5
 AnswerMode = Literal["reply", "update", "modal"]
+DM_CONTEXTS: tuple[Literal["guild", "bot_dm"], ...] = ("guild", "bot_dm")
 
 
 class DeadlineGuard:
@@ -186,10 +187,12 @@ class Context:
         source: Source,
         interaction: Interaction | None = None,
         command: Command | None = None,
+        dm_id: str | None = None,
     ) -> None:
         self.services = services
         self.guild_id = guild_id
         self.channel_id = channel_id
+        self.dm_id = dm_id
         self.author_id = author_id
         self.source: Source = source
         self.interaction = interaction
@@ -198,6 +201,10 @@ class Context:
         self.guard: DeadlineGuard | None = None
         self.panel: PanelId | None = None
         self.public: PublicId | None = None
+
+    @property
+    def in_dm(self) -> bool:
+        return self.dm_id is not None
 
     def t(self, key: str, **values: object) -> str:
         return self.services.catalog.text(self.locale, key, **values)
@@ -255,16 +262,22 @@ class Context:
     async def require(self, *options: int, moderator_roles: bool = False) -> None:
         if not options:
             return
+        if self.in_dm:
+            raise NexError("errors.server_only")
         if await self.services.access.has_any(self.guild_id, self.author_id, options, moderator_roles=moderator_roles):
             return
         raise MissingPermissions(options[0], for_bot=False)
 
     async def require_bot(self, bits: int, channel: str | None = None) -> None:
+        if self.in_dm:
+            raise NexError("errors.server_only")
         lacking = await self.services.access.bot_missing(self.guild_id, bits, channel)
         if lacking:
             raise MissingPermissions(lacking, for_bot=True, channel=channel is not None)
 
     async def is_admin(self) -> bool:
+        if self.in_dm:
+            return False
         return await self.services.access.is_admin(self.guild_id, self.author_id)
 
 
@@ -294,6 +307,7 @@ class Command:
     bot_permissions: int = 0
     cooldown: float = COOLDOWN_MIN
     completer: Completer | None = None
+    dm: bool = False
 
     @property
     def key(self) -> str:
@@ -406,11 +420,12 @@ class CommandRegistry:
         self.owner_ids: frozenset[str] = frozenset()
         self._commands: OwnedMap[tuple[str, ...], Command] = OwnedMap()
         self._menus: OwnedMap[tuple[int, str], tuple[MenuHandler, AnswerMode, MenuInfo]] = OwnedMap()
-        self._routes: OwnedMap[str, tuple[RouteHandler, AnswerMode]] = OwnedMap()
-        self._public: OwnedMap[str, tuple[RouteHandler, AnswerMode, float]] = OwnedMap()
+        self._routes: OwnedMap[str, tuple[RouteHandler, AnswerMode, bool]] = OwnedMap()
+        self._public: OwnedMap[str, tuple[RouteHandler, AnswerMode, float, bool]] = OwnedMap()
         self._cooldowns: dict[tuple[str, str, str], float] = {}
         self.ready = False
         self.closed = False
+        self.official = False
 
     @property
     def commands(self) -> list[Command]:
@@ -469,15 +484,23 @@ class CommandRegistry:
             raise ValueError(f"context menu {info.name} is registered twice")
         self._menus.put(self.owner, key, (handler, answer, info))
 
-    def route(self, key: str, handler: RouteHandler, *, answer: AnswerMode = "update") -> None:
+    def route(self, key: str, handler: RouteHandler, *, answer: AnswerMode = "update", dm: bool = False) -> None:
         if key in self._routes:
             raise ValueError(f"route {key} is registered twice")
-        self._routes.put(self.owner, key, (handler, answer))
+        self._routes.put(self.owner, key, (handler, answer, dm))
 
-    def public_route(self, key: str, handler: RouteHandler, *, answer: AnswerMode = "reply", cooldown: float = COOLDOWN_MIN) -> None:
+    def public_route(self, key: str, handler: RouteHandler, *, answer: AnswerMode = "reply", cooldown: float = COOLDOWN_MIN, dm: bool = False) -> None:
         if key in self._public:
             raise ValueError(f"public route {key} is registered twice")
-        self._public.put(self.owner, key, (handler, answer, cooldown))
+        self._public.put(self.owner, key, (handler, answer, cooldown, dm))
+
+    def route_in_dm(self, key: str) -> bool:
+        found = self._routes.get(key)
+        return found is not None and found[2]
+
+    @property
+    def dm_commands(self) -> list[Command]:
+        return [command for command in self._commands.values() if command.dm]
 
     @property
     def public_route_names(self) -> list[str]:
@@ -499,7 +522,8 @@ class CommandRegistry:
             roots.setdefault(command.path[0], []).append(command)
         specs: list[CommandSpec] = []
         for root, members in roots.items():
-            builder = SlashCommandBuilder(root, _describe(catalog, f"commands.{root}"), default_member_permissions=ROOT_PERMISSIONS.get(root))
+            reachable = self.official and root not in ROOT_PERMISSIONS and any(command.dm for command in members)
+            builder = SlashCommandBuilder(root, _describe(catalog, f"commands.{root}"), default_member_permissions=ROOT_PERMISSIONS.get(root), contexts=DM_CONTEXTS if reachable else None)
             single = [command for command in members if len(command.path) == 1]
             if single:
                 for param in _ordered(single[0].params):
@@ -531,6 +555,8 @@ class CommandRegistry:
 
     async def authorize(self, ctx: Context, command: Command) -> None:
         access = self.services.access
+        if ctx.in_dm and not command.dm:
+            raise NexError("errors.server_only")
         if command.bot_owner_only and ctx.author_id not in self.owner_ids:
             raise NexError("errors.bot_owner_only")
         if command.owner_only and not await access.is_owner(ctx.guild_id, ctx.author_id):
@@ -560,7 +586,9 @@ class CommandRegistry:
             await self.report(ctx, error)
 
     async def handle_interaction(self, interaction: Interaction) -> None:
-        if not self.ready or self.closed or not interaction.guild_id:
+        if not self.ready or self.closed or not (interaction.guild_id or interaction.in_dm):
+            return
+        if interaction.in_dm and (interaction.is_context_menu or not self.official):
             return
         try:
             if interaction.is_autocomplete:
@@ -583,6 +611,7 @@ class CommandRegistry:
             source=source,
             interaction=interaction,
             command=command,
+            dm_id=(interaction.dm_id or interaction.channel_id) if interaction.in_dm else None,
         )
 
     def _slash_command(self, interaction: Interaction) -> Command | None:
@@ -634,11 +663,13 @@ class CommandRegistry:
         entry = self._public.get(found.key)
         if entry is None:
             return
-        handler, mode, cooldown = entry
+        handler, mode, cooldown, private = entry
         source: Source = "modal" if interaction.is_modal_submit else "component"
         ctx = self._guard(self._context(interaction, source), mode)
         ctx.public = found
         try:
+            if ctx.in_dm and not private:
+                raise NexError("errors.server_only")
             now = self.services.clock()
             key = (ctx.guild_id, ctx.author_id, "public:" + found.key)
             until = self._cooldowns.get(key, 0.0)
@@ -662,15 +693,17 @@ class CommandRegistry:
             await self.report(self._context(interaction, source), InvalidArgument("errors.stale_button"))
             return
         if panel.key == CLOSE_ROUTE:
-            found: tuple[RouteHandler, AnswerMode] | None = (self._close, "update")
+            found: tuple[RouteHandler, AnswerMode, bool] | None = (self._close, "update", True)
         else:
             found = self._routes.get(panel.key)
         if found is None:
             return
-        handler, mode = found
+        handler, mode, private = found
         ctx = self._guard(self._context(interaction, source), mode)
         ctx.panel = panel
         try:
+            if ctx.in_dm and not private:
+                raise NexError("errors.server_only")
             if not panel.owned_by(ctx.author_id):
                 raise NexError("panels.not_yours", owner=f"<@{panel.owner}>")
             if panel.expired(self.services.clock()):

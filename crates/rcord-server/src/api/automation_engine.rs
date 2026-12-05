@@ -540,6 +540,7 @@ pub(super) async fn slash_commands(
                     options: Vec::new(),
                     kind: rcord_proto::application::CommandType::ChatInput,
                     default_member_permissions: None,
+                    contexts: rcord_proto::application::guild_contexts(),
                 },
                 application_name: AUTOMATION_AUTHOR_NAME.into(),
                 application_icon_url: None,

@@ -142,10 +142,10 @@ async fn migration_0043_drops_unverified_connections_and_creates_the_verified_ta
         .await
         .expect("migration 0043 on a 0042 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 48);
+    assert_eq!(crate::pool::latest_migration(), 49);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        48
+        49
     );
     assert_eq!(
         count(pool, "SELECT COUNT(*) FROM user_connections").await,
@@ -166,7 +166,7 @@ async fn migration_0043_drops_unverified_connections_and_creates_the_verified_ta
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0042-to-0048-")),
+            .any(|name| name.starts_with("pre-migration-0042-to-0049-")),
         "{backups:?}"
     );
     for refused in [

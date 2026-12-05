@@ -5,6 +5,7 @@
   import { echoFeed } from "../lib/echoFeed";
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, compareIds, displayName } from "../lib/format";
+  import { dmScope } from "../lib/interactionTrace";
   import { windowIsActive } from "../lib/notify";
   import { groupModal, reminderModal, whiteboardPanel } from "../lib/panels";
   import { openFullProfile } from "../lib/profileModal";
@@ -91,6 +92,7 @@
       ? null
       : (channel.recipients.find((user) => user.id !== $app.user?.id && user.bot === true) ?? null),
   );
+  const officialBot = $derived(botPeer?.official === true);
   const botBlocked = $derived(
     botPeer !== null &&
       $app.relationships.some((entry) => entry.user.id === botPeer.id && entry.kind === "blocked"),
@@ -481,7 +483,15 @@
   {@const card = official ? message.system_card : undefined}
   {@const sealed = secret && message.encrypted ? (sealedFiles[message.id] ?? []) : []}
   {@const opaque = secret && (message.attachments ?? []).some((file) => file.encrypted === true)}
+  {@const transient = message.app?.ephemeral === true}
   {#snippet noticeButton()}
+    {#if message.app !== undefined}
+      {#await import("./AppMessageParts.svelte") then loaded}
+        <loaded.default message={{ id: message.id, channel_id: message.dm_id, author_id: message.author_id, app: message.app }} />
+      {:catch}
+        <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Contenu de l'application indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+      {/await}
+    {/if}
     {#if card !== undefined}
       {#await import("./SystemNoticeCard.svelte") then loaded}
         <loaded.default {card} messageId={message.id} />
@@ -526,15 +536,16 @@
     pinged={!own && reply !== null && pingedReply(message) && replyAuthor(message) === selfId}
     stickers={message.stickers ?? []}
     forwarded={message.forwarded ?? null}
-    place={interactive && !secret ? { dmId: message.dm_id } : null}
-    canReact={!official}
-    canReply={interactive && !official}
-    canPin={!official}
+    place={interactive && !secret && !transient ? { dmId: message.dm_id } : null}
+    canReact={!official && !transient}
+    canReply={interactive && !official && !transient}
+    canPin={!official && !transient}
     canEdit={interactive && own && !secret && !official}
     canDelete={interactive && own && !official}
     official={fromSystem}
+    officialBot={author?.official === true}
     badge={unencryptedInSecret(message, secret) ? UNENCRYPTED_BADGE : null}
-    extra={noticeAction === undefined && card === undefined && !opaque ? undefined : noticeButton}
+    extra={noticeAction === undefined && card === undefined && !opaque && message.app === undefined ? undefined : noticeButton}
     onreact={(emoji) => void toggleDmReaction(message.id, emoji)}
     onreply={() => setDmReplyTarget(message)}
     onpin={() => void toggleDmPin(message.id)}
@@ -912,15 +923,19 @@
       </p>
     {/if}
     <Composer
-      disabled={official || secretLock !== null || botPeer !== null}
+      disabled={official || secretLock !== null || (botPeer !== null && !officialBot)}
       placeholder={official
         ? "Fil officiel en lecture seule"
+        : officialBot
+          ? `Écrire à ${title} ou taper « / » pour ses commandes`
         : botPeer !== null
           ? "Réponse impossible à une application"
           : secretLock !== null
           ? "Envoi suspendu dans cette conversation secrète"
           : `Envoyer un message à ${title}`}
       label="Message privé"
+      commandGuild={officialBot ? dmScope(channel.id) : null}
+      commandChannel={officialBot ? channel.id : null}
       directory={dmMentionDirectory($app)}
       {uploadTarget}
       canAttach={!secret || secretUploader !== undefined}

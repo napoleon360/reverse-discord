@@ -1631,3 +1631,39 @@ L’écran de connexion et d’inscription refait en J49 n’ajoute aucune route
 
 Aucune route nouvelle. Correction d’une règle J50a : les bits d’une surcharge (`PUT` et `DELETE /channels/{id}/permissions/{target_id}`, `/overwrites/`, `POST /channels/{id}/sync-permissions`) se comparent à l’union des permissions de l’auteur dans le salon (règle J50a) et au niveau du serveur, ou dans la catégorie parente pour un salon rangé (règle de Discord) : `40112`, message « you can only allow or deny permissions you hold in this channel, its category or the server ». La visibilité du salon (`VIEW_CHANNEL`) et `MANAGE_ROLES` dans le salon restent exigées. Les SDK `sdk/ts` et `sdk/python` 0.3.0 couvrent les routes de J50a (voir leurs `CHANGELOG.md`).
 
+## Bot officiel de l’instance : Nex (J51d-1)
+
+Nex devient le bot officiel de l’instance, provisionné et lancé par `rcord-server`. Echo reste en place jusqu’à J51d-2. Fiche de parité : `docs/parite/echo-vers-nex.md`.
+
+### Désignation et provisionnement
+
+- Clé `official_bot_application_id` de `instance_settings`. Au démarrage, sauf `RCORD_OFFICIAL_BOT_PROVISION=0`, `rcord-server` crée l’application « Nex » (propriétaire : le compte système `rcord`), son compte robot et ses intents si aucun bot n’est désigné, puis la désigne. Le jeton n’est stocké que haché en base ; en clair, il n’existe que dans `<RCORD_DATA_DIR>/official-bot/token` (fichier `0600`, dossier `0750` sous Unix, remplacé d’un bloc), jamais dans un argument ni dans un journal.
+- `rcord-cli admin official-bot show | set <application_id> | clear | rotate-token`, utilisable serveur arrêté. `rotate-token` réécrit le fichier ; un Nex déjà lancé garde l’ancien jeton jusqu’à sa relance.
+- Chaque serveur existant et chaque nouveau serveur reçoit Nex avec le rôle dédié de l’application : `VIEW_CHANNEL | SEND_MESSAGES | ATTACH_FILES | ADD_REACTIONS`, jamais `ADMINISTRATOR`. Intents : `GUILDS`, `GUILD_MEMBERS`, `GUILD_VOICE_STATES`, `GUILD_MESSAGES`, `DIRECT_MESSAGES`, `MESSAGE_CONTENT`. Un échec n’empêche jamais la création du serveur. Un propriétaire peut relever ce rôle : un redémarrage ne le rabaisse pas.
+- Expulsion, bannissement ou désinstallation de Nex par le serveur : refus enregistré (`official_bot_optouts`), Nex n’y revient plus de lui-même. Une réinstallation manuelle (`POST /applications/{id}/install`) efface le refus et garde les permissions choisies.
+- Objets `User` (`GET /users/{id}`, membres, `READY`) : `official: true` pour le seul compte robot désigné ; l’interface affiche le badge **OFFICIEL**.
+
+### Lancement par `rcord-server`
+
+- `RCORD_OFFICIAL_BOT_AUTOSTART` (actif par défaut ; `0` dans les serveurs de test et dans l’unité systemd, où `nex-rcord.service` prend le relais). Dossier de Nex : `RCORD_NEX_DIR`, sinon `bots/nex-rcord` près du dossier courant ou du binaire. Python 3.11 ou plus : `NEX_PYTHON`, puis `bots/nex-rcord/.venv`, puis `python3`, puis `python`.
+- Le processus fils reçoit `RCORD_URL` (adresse locale du serveur) et `RCORD_BOT_TOKEN` par l’environnement seulement, plus `NEX_SUPERVISED=1`, `PYTHONPATH` vers `sdk/python` du dépôt, une liste blanche de variables du système et les `NEX_*` (sauf `NEX_TOKEN`).
+- Relance après un arrêt inattendu : 1 s, puis le double à chaque échec, 5 min au plus, compteur remis à zéro après 10 min de bon fonctionnement. Arrêt de `rcord-server` (`SIGINT`, `SIGTERM`, Ctrl+C) : son entrée standard se ferme, Nex s’arrête proprement de lui-même ; il s’arrête aussi si `rcord-server` est tué d’office. Python ou Nex introuvable : avertissement dans le journal, le serveur démarre normalement.
+
+### Messages privés du bot officiel
+
+Exception réservée au bot désigné ; tout autre robot garde les règles de J50a et J50b (texte seul, `40048`).
+
+- Une personne ouvre un MP avec Nex (`POST /users/@me/channels` `{ recipient_id }`) sans serveur commun, et y écrit du texte libre. Le blocage reste respecté (403).
+- Nex ouvre un nouveau MP comme tout robot : `40106` sans serveur commun, `40107` blocage, `40108` MP fermés aux membres (`dm_privacy: friends_only`). Dans un MP qui existe déjà, le serveur commun n’est plus exigé ; `40107` et `40108` restent vérifiés à chaque envoi spontané (rappel, minuteur). Une réponse à une interaction que la personne vient de lancer ignore `40108`.
+- `POST /dms/{id}/messages` (Nex) : embeds, composants et fichiers (`multipart`, `files[n]`, `attachment://`) permis ; autocollants, sondages et transferts refusés (400). 1 message par seconde et par conversation hors réponses.
+- `GET /dms/{id}/commands` → `[AvailableCommand]` : les commandes globales de Nex (barre oblique) qui déclarent le contexte `bot_dm` ; liste vide dans tout autre MP, refus habituels pour qui n’en est pas membre.
+
+### Commandes et interactions dans un MP
+
+- `PUT /applications/{id}/commands` : champ `contexts` (`["guild"]` par défaut, `["guild", "bot_dm"]`, `["bot_dm"]`). Refus 400 : liste vide, doublon, contexte inconnu, `bot_dm` sur un menu contextuel ou sur une commande d’un serveur. Un robot autre que le bot officiel qui déclare `bot_dm` : `40048`.
+- `POST /interactions` `{ type, channel_id: <id du MP>, … }` : commandes, composants (sur un message de Nex dans ce MP) et fenêtres. `default_member_permissions` ignoré dans un MP. Refus : 404 commande sans `bot_dm`, `40107` si la personne et Nex se bloquent (dans un sens ou l’autre), robot hors ligne comme dans un serveur.
+- Réponses : publique (message du MP, rechargée par `GET /dms/{id}/messages`), éphémère (`DM_MESSAGE_CREATE` vers la seule personne, `app.ephemeral: true`, jamais stockée), différée puis `PATCH …/messages/@original`, mise à jour sur place (`update_message`), suivis, fenêtre (`modal`), fichiers. Les éphémères se mettent à jour sur place comme dans un serveur.
+
+### IA du compagnon
+
+- `GET /official-bot/ai` (bot officiel seulement, 403 sinon) → `{ enabled, endpoint?, model? }` : le réglage d’IA de l’instance (Panneau Admin) que `/ask` de Nex utilise. Jamais de clé dans la réponse ; Nex appelle le service avec la bibliothèque standard et la même règle que `POST /companion/ask` : seule une adresse locale ou privée est acceptée (nom résolu puis épinglé, aucune redirection ni mandataire), 15 s au plus, réponse lue jusqu’à 64 Kio ; il explique l’absence d’IA quand `enabled` vaut `false`.

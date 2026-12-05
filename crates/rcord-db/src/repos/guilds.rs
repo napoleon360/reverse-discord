@@ -304,7 +304,7 @@ pub async fn member_permissions(
 
 pub async fn list_members(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Vec<User>> {
     let rows = sqlx::query_as::<_, UserRow>(
-        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot, u.is_system
+        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot + 2 * u.is_official, u.is_system
          FROM guild_members m
          JOIN users u ON u.id = m.user_id
          WHERE m.guild_id = ?

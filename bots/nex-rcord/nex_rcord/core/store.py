@@ -87,6 +87,12 @@ GUILD_TABLES: tuple[str, ...] = (
     "guild_themes",
     "stats_settings",
     "stats_channels",
+    "companion_settings",
+    "afk_mentions",
+    "activity_counts",
+    "voice_seconds",
+    "companion_timers",
+    "companion_reminders",
 )
 
 

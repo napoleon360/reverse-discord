@@ -207,7 +207,7 @@ class ToolsAgainstRealServer(unittest.IsolatedAsyncioTestCase):
             stats = await self.slash(owner, general, known["owner"], [{"name": "botstats", "options": cast("list[Json]", [])}])
             self.assertTrue(section(stats, "app").get("ephemeral"))
             self.assertIn(t("owner.stats_title"), text_of(stats))
-            self.assertIn("schéma v8", text_of(stats))
+            self.assertIn("schéma v9", text_of(stats))
 
             home = await self.slash(owner, general, known["config"], [{"name": "voir", "options": cast("list[Json]", [])}])
             page = await self.click(owner, general, home, control(home, "cfg:config"), ["stats"])

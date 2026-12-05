@@ -1,6 +1,7 @@
 use super::{begin_immediate, id_list};
 use rcord_proto::application::{
     ApplicationCommand, AvailableCommand, CommandOption, CommandSpec, CommandType, Intents,
+    InteractionContext,
 };
 use rcord_proto::ids::{ApplicationId, CommandId, GuildId, RoleId, Snowflake, UserId};
 use rcord_proto::Permissions;
@@ -66,10 +67,11 @@ type CommandRow = (
     String,
     i64,
     Option<i64>,
+    i64,
 );
 
 const COMMAND_COLUMNS: &str =
-    "id, application_id, guild_id, name, description, options_json, kind, default_member_permissions";
+    "id, application_id, guild_id, name, description, options_json, kind, default_member_permissions, contexts";
 
 const APPLICATION_COLUMNS: &str =
     "a.id, a.owner_id, a.name, a.description, a.icon_hash, a.bot_user_id, a.intents, a.created_at";
@@ -93,7 +95,7 @@ fn map_application(row: ApplicationRow) -> ApplicationRecord {
 }
 
 fn map_command(row: CommandRow) -> ApplicationCommand {
-    let (id, application_id, guild_id, name, description, options_json, kind, gate) = row;
+    let (id, application_id, guild_id, name, description, options_json, kind, gate, contexts) = row;
     ApplicationCommand {
         id: snowflake(id),
         application_id: snowflake(application_id),
@@ -106,6 +108,7 @@ fn map_command(row: CommandRow) -> ApplicationCommand {
             .and_then(CommandType::from_code)
             .unwrap_or_default(),
         default_member_permissions: gate.map(|bits| Permissions::from_bits_truncate(bits as u64)),
+        contexts: InteractionContext::from_bits(contexts),
     }
 }
 
@@ -444,8 +447,8 @@ pub async fn replace_commands(
         sqlx::query(
             "INSERT INTO application_commands
                  (id, application_id, guild_id, name, description, options_json, kind,
-                  default_member_permissions)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                  default_member_permissions, contexts)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id.as_u64() as i64)
         .bind(application_id.as_u64() as i64)
@@ -458,6 +461,7 @@ pub async fn replace_commands(
             spec.default_member_permissions
                 .map(|gate| gate.bits() as i64),
         )
+        .bind(InteractionContext::bits_of(&spec.contexts).clamp(1, 3))
         .execute(&mut *tx)
         .await?;
     }
@@ -509,12 +513,13 @@ pub async fn guild_commands(
             String,
             i64,
             Option<i64>,
+            i64,
             String,
             Option<String>,
         ),
     >(
         "SELECT c.id, c.application_id, c.guild_id, c.name, c.description, c.options_json,
-                c.kind, c.default_member_permissions, a.name, u.avatar_path
+                c.kind, c.default_member_permissions, c.contexts, a.name, u.avatar_path
          FROM application_commands c
          JOIN applications a ON a.id = c.application_id
          JOIN users u ON u.id = a.bot_user_id
@@ -538,6 +543,7 @@ pub async fn guild_commands(
                 options,
                 kind,
                 gate,
+                contexts,
                 app_name,
                 avatar,
             )| {
@@ -551,6 +557,7 @@ pub async fn guild_commands(
                         options,
                         kind,
                         gate,
+                        contexts,
                     )),
                     application_name: app_name,
                     application_icon_url: avatar,

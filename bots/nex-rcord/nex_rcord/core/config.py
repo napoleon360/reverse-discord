@@ -20,6 +20,7 @@ ENV_FILE = ".env"
 ENV_FILE_MAX_BYTES = 64 * 1024
 SNOWFLAKE = re.compile(r"^[1-9][0-9]{0,19}$")
 HEALTH_HOST = "127.0.0.1"
+TOKEN_FILE_MAX_BYTES = 4096
 HOST_NAME = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 
 
@@ -58,9 +59,26 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def supervised(environ: Mapping[str, str]) -> bool:
+    return (_value(environ, "NEX_SUPERVISED") or "") == "1"
+
+
 def merged_environment(environ: Mapping[str, str], cwd: Path) -> dict[str, str]:
     present = {key: value for key, value in environ.items() if value.strip()}
     return {**read_env_file(cwd / ENV_FILE), **present}
+
+
+def read_token_file(path_text: str) -> str:
+    path = Path(path_text)
+    try:
+        if path.stat().st_size > TOKEN_FILE_MAX_BYTES:
+            raise SettingsError(f"RCORD_BOT_TOKEN_FILE is larger than {TOKEN_FILE_MAX_BYTES} bytes")
+        token = path.read_text(encoding="utf-8-sig").strip()
+    except OSError as error:
+        raise SettingsError(f"RCORD_BOT_TOKEN_FILE cannot be read: {error.strerror or error}") from error
+    if not token:
+        raise SettingsError("RCORD_BOT_TOKEN_FILE is empty")
+    return token
 
 
 def _https_or_local(name: str, url: str) -> str:
@@ -139,6 +157,7 @@ class Settings:
     owner_ids: frozenset[str] = frozenset()
     health_host: str = HEALTH_HOST
     health_port: int | None = None
+    supervised: bool = False
 
     @property
     def database(self) -> Path:
@@ -154,10 +173,16 @@ class Settings:
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str], cwd: Path | None = None) -> Settings:
-        token = _value(environ, "NEX_TOKEN") or _value(environ, "RCORD_BOT_TOKEN")
+        watched = supervised(environ)
+        token_file = _value(environ, "RCORD_BOT_TOKEN_FILE")
+        if watched:
+            token = _value(environ, "RCORD_BOT_TOKEN") or (None if token_file is None else read_token_file(token_file))
+            url = _value(environ, "RCORD_URL")
+        else:
+            token = _value(environ, "NEX_TOKEN") or _value(environ, "RCORD_BOT_TOKEN") or (None if token_file is None else read_token_file(token_file))
+            url = _value(environ, "NEX_INSTANCE_URL") or _value(environ, "RCORD_URL")
         if token is None:
-            raise SettingsError("NEX_TOKEN (or RCORD_BOT_TOKEN) is required: copy the bot token from the rcord Developer Portal")
-        url = _value(environ, "NEX_INSTANCE_URL") or _value(environ, "RCORD_URL")
+            raise SettingsError("NEX_TOKEN (or RCORD_BOT_TOKEN, or RCORD_BOT_TOKEN_FILE) is required: copy the bot token from the rcord Developer Portal")
         if url is None:
             raise SettingsError("NEX_INSTANCE_URL (or RCORD_URL) is required, for example https://chat.example.org")
         base = cwd or Path.cwd()
@@ -204,6 +229,7 @@ class Settings:
             owner_ids=_owner_ids(_value(environ, "NEX_OWNER_IDS")),
             health_host=_health_host(_value(environ, "HEALTHCHECK_HOST")),
             health_port=_health_port(_value(environ, "HEALTHCHECK_PORT")),
+            supervised=watched,
         )
 
 

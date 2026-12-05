@@ -3,7 +3,8 @@ from __future__ import annotations
 import re
 import unittest
 
-from nex_rcord.cogs.help import ALIASES, CATEGORY_ORDER, category_of, fold
+from nex_rcord.cogs.help import ALIASES, CATEGORY_ORDER, category_of
+from nex_rcord.core.parsers import fold_words
 from nex_rcord.ui import LOCKED, PANEL_TTL, panel_id
 
 from .slash import Panels, Reply
@@ -155,13 +156,13 @@ class HelpCenter(unittest.IsolatedAsyncioTestCase):
         paths = {command.path for command in self.panels.registry.commands}
         for alias, path in ALIASES.items():
             self.assertIn(path, paths, alias)
-            self.assertEqual(alias, fold(alias))
+            self.assertEqual(alias, fold_words(alias))
         used = {category_of(command) for command in self.panels.registry.commands} | {"menus"}
         self.assertEqual(used, set(CATEGORY_ORDER))
 
     def test_folding_ignores_case_accents_and_spaces(self) -> None:
-        self.assertEqual(fold("  Déverrouiller   UN  Salon "), "deverrouiller un salon")
-        self.assertEqual(fold("Modération"), fold("MODERATION"))
+        self.assertEqual(fold_words("  Déverrouiller   UN  Salon "), "deverrouiller un salon")
+        self.assertEqual(fold_words("Modération"), fold_words("MODERATION"))
 
 
 class ConfigPanel(unittest.IsolatedAsyncioTestCase):

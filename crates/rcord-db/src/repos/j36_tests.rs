@@ -51,7 +51,7 @@ fn everything(guild: Option<GuildId>) -> DetailsView {
 async fn migration_0036_adds_profile_columns_and_tables() {
     let db = seeded().await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 48);
+    assert_eq!(crate::pool::latest_migration(), 49);
     let basics = full_profile::basics(pool, ALICE)
         .await
         .expect("basics")
@@ -160,6 +160,7 @@ async fn badges_follow_the_account_kind_age_and_applications() {
         created_at: NOW - LONG_TIME_MEMBER_SECS + 10,
         bot: false,
         system: false,
+        official: false,
     };
     assert!(full_profile::badges(&basics, false, NOW).is_empty());
     assert_eq!(
@@ -174,6 +175,14 @@ async fn badges_follow_the_account_kind_age_and_applications() {
     assert_eq!(
         full_profile::badges(&bot, false, NOW),
         vec![ProfileBadge::Bot]
+    );
+    let official = ProfileBasics {
+        official: true,
+        ..bot.clone()
+    };
+    assert_eq!(
+        full_profile::badges(&official, false, NOW),
+        vec![ProfileBadge::Official, ProfileBadge::Bot]
     );
     let system = ProfileBasics {
         system: true,

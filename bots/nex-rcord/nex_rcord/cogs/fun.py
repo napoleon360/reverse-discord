@@ -9,6 +9,7 @@ from rcord_bot.builders import EmbedBuilder
 
 from ..core.commands import Args, Command, Context, Param
 from ..core.community import Refresher
+from ..core.companion import COINS_MAX, TEAMS_MAX, TEAMS_MIN, roll_formula, split_teams
 from ..core.errors import InvalidArgument, MissingPermissions
 from ..core.fun_store import DURATION_DEFAULT, QUESTION_MAX, Poll, PollStore, split_answers
 from ..core.host import Host
@@ -24,6 +25,7 @@ CHOICES_TEXT_MAX: Final = 500
 BALL_QUESTION_MAX: Final = 200
 DICE_FACES_MAX: Final = 100
 DICE_MAX: Final = 10
+FORMULA_MAX: Final = 120
 NUMBER_LIMIT: Final = 1_000_000_000
 POLL_ANSWERS_TEXT_MAX: Final = 1000
 POLL_BITS: Final = Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES
@@ -108,15 +110,54 @@ class FunCog:
         await ctx.answer("", embeds=[embed], allowed=AllowedMentions.nobody())
 
     async def slash_coin(self, ctx: Context, args: Args) -> None:
-        side = self.rng.choice(("heads", "tails"))
-        await ctx.answer("", embeds=[self.fun_card(f"🪙 {ctx.t('fun.coin_title')}", ctx.t(f"fun.coin.{side}"))])
+        count = args.integer("nombre") or 1
+        sides = [self.rng.choice(("heads", "tails")) for _ in range(count)]
+        if count == 1:
+            await ctx.answer("", embeds=[self.fun_card(f"🪙 {ctx.t('fun.coin_title')}", ctx.t(f"fun.coin.{sides[0]}"))])
+            return
+        heads = sides.count("heads")
+        sequence = "".join("🟡" if side == "heads" else "⚪" for side in sides)
+        text = lines(ctx.t("fun.coin_many", count=count, heads=heads, tails=count - heads), sequence)
+        await ctx.answer("", embeds=[self.fun_card(f"🪙 {ctx.t('fun.coin_title')}", text)])
 
     async def slash_dice(self, ctx: Context, args: Args) -> None:
+        formula = args.text("formule")
+        if formula:
+            rolled = roll_formula(formula, self.rng)
+            details: list[str] = []
+            for term in rolled.terms:
+                shown = ", ".join(str(value) if kept else f"~~{value}~~" for value, kept in zip(term.rolls, term.kept, strict=True))
+                details.append(f"{'−' if term.sign < 0 else ''}{term.count}d{term.faces} : {shown}")
+            if rolled.modifier:
+                details.append(ctx.t("fun.dice_modifier", value=f"{rolled.modifier:+d}"))
+            mode = None if rolled.mode == "normal" else ctx.t(f"fun.dice_modes.{rolled.mode}")
+            text = lines(f"`{rolled.spec}`", mode, "\n".join(details), ctx.t("fun.dice_total", total=rolled.total))
+            await ctx.answer("", embeds=[self.fun_card(f"🎲 {ctx.t('fun.dice_title')}", text)])
+            return
         faces = args.integer("faces") or 6
         count = args.integer("nombre") or 1
         rolls = [self.rng.randint(1, faces) for _ in range(count)]
         text = ctx.t("fun.dice_text", count=count, faces=faces, rolls=", ".join(str(value) for value in rolls), total=sum(rolls))
         await ctx.answer("", embeds=[self.fun_card(f"🎲 {ctx.t('fun.dice_title')}", text)])
+
+    async def voice_names(self, ctx: Context) -> list[str]:
+        if ctx.in_dm or not ctx.guild_id:
+            raise InvalidArgument("fun.teams_names_needed")
+        present = await self.access.guilds.voice_members(ctx.guild_id)
+        channel = next((member.channel_id for member in present if member.user_id == ctx.author_id), None)
+        if channel is None:
+            raise InvalidArgument("fun.teams_no_voice")
+        return [f"<@{member.user_id}>" for member in present if member.channel_id == channel and not member.bot]
+
+    async def slash_teams(self, ctx: Context, args: Args) -> None:
+        raw = args.text("noms")
+        names = split_choices(raw) if raw else await self.voice_names(ctx)
+        if raw:
+            await self.host.screen_text(ctx.guild_id, ctx.author_id, ctx.channel_id, raw)
+        teams = split_teams(names, args.integer("nombre") or TEAMS_MIN, self.rng)
+        body = "\n".join(f"**{ctx.t('fun.team_label', number=index)}** · {', '.join(team)}" for index, team in enumerate(teams, start=1))
+        source = ctx.t("fun.teams_from_list") if raw else ctx.t("fun.teams_from_voice")
+        await ctx.answer("", embeds=[self.fun_card(f"👥 {ctx.t('fun.teams_title')}", lines(source, body))], allowed=AllowedMentions.nobody())
 
     async def slash_number(self, ctx: Context, args: Args) -> None:
         low = args.integer("min")
@@ -369,11 +410,12 @@ class FunCog:
 def setup(host: Host) -> None:
     cog = FunCog(host)
     registry = host.registry
-    registry.add(Command(("fun", "8ball"), cog.slash_ball, (Param("question", "text", required=True, max_length=BALL_QUESTION_MAX),), cooldown=3.0))
-    registry.add(Command(("fun", "choix"), cog.slash_choose, (Param("options", "text", required=True, max_length=CHOICES_TEXT_MAX),), cooldown=3.0))
-    registry.add(Command(("fun", "piece"), cog.slash_coin, cooldown=3.0))
-    registry.add(Command(("fun", "de"), cog.slash_dice, (Param("faces", "integer", min_value=2, max_value=DICE_FACES_MAX), Param("nombre", "integer", min_value=1, max_value=DICE_MAX)), cooldown=3.0))
-    registry.add(Command(("fun", "nombre"), cog.slash_number, (Param("min", "integer", min_value=-NUMBER_LIMIT, max_value=NUMBER_LIMIT), Param("max", "integer", min_value=-NUMBER_LIMIT, max_value=NUMBER_LIMIT)), cooldown=3.0))
+    registry.add(Command(("fun", "8ball"), cog.slash_ball, (Param("question", "text", required=True, max_length=BALL_QUESTION_MAX),), cooldown=3.0, dm=True))
+    registry.add(Command(("fun", "choix"), cog.slash_choose, (Param("options", "text", required=True, max_length=CHOICES_TEXT_MAX),), cooldown=3.0, dm=True))
+    registry.add(Command(("fun", "piece"), cog.slash_coin, (Param("nombre", "integer", min_value=1, max_value=COINS_MAX),), cooldown=3.0, dm=True))
+    registry.add(Command(("fun", "de"), cog.slash_dice, (Param("faces", "integer", min_value=2, max_value=DICE_FACES_MAX), Param("nombre", "integer", min_value=1, max_value=DICE_MAX), Param("formule", "text", max_length=FORMULA_MAX)), cooldown=3.0, dm=True))
+    registry.add(Command(("fun", "equipes"), cog.slash_teams, (Param("nombre", "integer", min_value=TEAMS_MIN, max_value=TEAMS_MAX), Param("noms", "text", max_length=CHOICES_TEXT_MAX)), cooldown=3.0, dm=True))
+    registry.add(Command(("fun", "nombre"), cog.slash_number, (Param("min", "integer", min_value=-NUMBER_LIMIT, max_value=NUMBER_LIMIT), Param("max", "integer", min_value=-NUMBER_LIMIT, max_value=NUMBER_LIMIT)), cooldown=3.0, dm=True))
     registry.add(Command(("fun", "calin"), cog.slash_hug, (Param("membre", "member", required=True),), cooldown=5.0))
     registry.add(
         Command(

@@ -7,6 +7,7 @@ JsonObject = dict[str, Any]
 
 ChannelKind = Literal["text", "voice", "category", "forum", "stage"]
 ButtonStyle = Literal["primary", "secondary", "success", "danger", "link"]
+InteractionContext = Literal["guild", "bot_dm"]
 EntitySelectType = Literal["user_select", "role_select", "channel_select"]
 TextInputStyle = Literal["short", "paragraph"]
 OverwriteTarget = Literal["role", "member"]
@@ -37,6 +38,7 @@ class User(TypedDict):
     custom_status: NotRequired[str | None]
     bot: NotRequired[bool]
     system: NotRequired[bool]
+    official: NotRequired[bool]
 
 
 class Guild(TypedDict):
@@ -250,6 +252,7 @@ class CommandSpec(TypedDict):
     options: NotRequired[list[CommandOption]]
     type: NotRequired[CommandTypeValue]
     default_member_permissions: NotRequired[int | None]
+    contexts: NotRequired[list[InteractionContext]]
 
 
 class ApplicationCommand(TypedDict):
@@ -290,6 +293,12 @@ class ResolvedOption(TypedDict):
     value: str | int | float | bool | None
     options: NotRequired[list[ResolvedOption]]
     focused: NotRequired[bool]
+
+
+class OfficialAi(TypedDict):
+    enabled: bool
+    endpoint: NotRequired[str | None]
+    model: NotRequired[str | None]
 
 
 class GuildMemberDetail(TypedDict):
@@ -431,6 +440,7 @@ class DmMessage(TypedDict):
     edited: NotRequired[bool]
     reply_to: NotRequired[Snowflake | None]
     attachments: NotRequired[list[Attachment]]
+    app: NotRequired[AppMessage]
 
 
 class BulkDeleteResult(TypedDict):
@@ -570,7 +580,9 @@ class InteractionPayload(TypedDict):
     id: Snowflake
     token: str
     application_id: Snowflake
-    guild_id: Snowflake
+    guild_id: NotRequired[Snowflake]
+    context: NotRequired[InteractionContext]
+    dm_id: NotRequired[Snowflake]
     channel_id: Snowflake
     user: User
     data: JsonObject

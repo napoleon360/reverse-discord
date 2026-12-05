@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import sqlite3
-import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal, cast
@@ -10,6 +9,7 @@ from rcord_bot.models import Role
 
 from .errors import InvalidArgument
 from .guilds import ChannelInfo
+from .parsers import fold
 from .store import Store
 
 ItemKind = Literal["role", "category", "text", "voice"]
@@ -85,9 +85,7 @@ THEMES: Final[dict[str, Theme]] = {
 
 
 def fold_name(text: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", text)
-    stripped = "".join(char for char in decomposed if not unicodedata.combining(char)).casefold()
-    return "".join(char for char in stripped if char.isalnum())
+    return "".join(char for char in fold(text) if char.isalnum())
 
 
 @dataclass(frozen=True)

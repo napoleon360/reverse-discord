@@ -574,7 +574,7 @@ pub(super) async fn post(
     Ok(msg)
 }
 
-fn carries_parts(app: Option<&AppMessage>) -> bool {
+pub(super) fn carries_parts(app: Option<&AppMessage>) -> bool {
     app.is_some_and(|app| {
         !app.embeds.is_empty()
             || !app.components.is_empty()

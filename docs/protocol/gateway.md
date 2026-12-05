@@ -287,3 +287,14 @@ Robots : `GUILD_ONBOARDING_UPDATE` relève de l’intent `GUILDS` ; `GUILD_RAID_
 
 Choix rcord : `data.type` reste le discriminant textuel du protocole rcord (`"command"`, `"component"`, …) ; le type numérique de la commande (2 ou 3) est porté par l’objet commande. L’interface relit sa liste de salons à chaque `CHANNEL_OVERWRITE_*`, `CHANNEL_PERMISSIONS_SYNC`, changement de rôle du serveur ou de ses propres rôles.
 
+## Bot officiel de l’instance (J51d-1)
+
+| Événement | Destinataires | Charge utile |
+| --- | --- | --- |
+| `READY` | toute connexion | `user.official: true` pour le seul compte robot désigné comme bot officiel ; absent ailleurs. Même champ dans les `User` des membres et des MP |
+| `INTERACTION_CREATE` (MP) | bot officiel | `context: "bot_dm"`, `dm_id`, `channel_id` (l’identifiant du MP), sans `guild_id` ; `data` comme dans un serveur (`command`, `component`, `modal_submit`) |
+| `DM_MESSAGE_CREATE` | membres du MP | `message.app` (`embeds`, `components`, `interaction`, `ephemeral`, `application_id`) pour un message de Nex ; une réponse éphémère ne part qu’à la personne qui a lancé l’interaction et n’est pas stockée |
+| `DM_MESSAGE_UPDATE` | membres du MP (éphémère : la seule personne) | message à plat (`id`, `dm_id`, `content`, `embeds`, `app`) : un clic sur un composant de Nex met la fiche à jour sur place |
+| `INTERACTION_MODAL_CREATE` | la personne | sans `guild_id` quand la fenêtre vient d’un MP |
+
+Les commandes proposées dans un MP se relisent avec `GET /dms/{id}/commands` ; l’interface vide ce cache à chaque `APPLICATION_COMMANDS_UPDATE`.

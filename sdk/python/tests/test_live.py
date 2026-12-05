@@ -25,6 +25,7 @@ from rcord_bot import (
     ButtonBuilder,
     Cog,
     EmbedBuilder,
+    ForbiddenError,
     Intents,
     Interaction,
     ModalBuilder,
@@ -252,6 +253,8 @@ class Server:
             "RCORD_VOICE_TOKEN_SECRET": self.secret,
             "RCORD_VOICE_CONTROL_ADDR": control,
             "RCORD_GATEWAY_HEARTBEAT_MS": str(HEARTBEAT_MS),
+            "RCORD_OFFICIAL_BOT_PROVISION": "0",
+            "RCORD_OFFICIAL_BOT_AUTOSTART": "0",
             "RUST_LOG": "warn",
         }
         self.spawn("server", [str(SERVER)], env, self.data)
@@ -501,6 +504,8 @@ class LiveP2PTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(None if cached_guild is None else cached_guild["name"], "Balayage Python")
             self.assertTrue(bot.cache.tracks_members)
             self.assertEqual((await api.me())["id"], app["bot_id"])
+            with self.assertRaises(ForbiddenError):
+                await api.official_ai()
             self.assertTrue(any(entry["id"] == gid for entry in await api.guilds()))
             self.assertEqual((await api.guild(gid))["owner_id"], owner.id)
             self.assertTrue(any(member["id"] == alice.id for member in await api.members(gid)))

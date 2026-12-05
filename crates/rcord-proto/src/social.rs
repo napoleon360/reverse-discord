@@ -239,6 +239,8 @@ pub struct DmMessage {
     pub stickers: Vec<crate::chat::StickerItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forwarded: Option<Box<crate::chat::ForwardedMessage>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<Box<crate::interaction::AppMessage>>,
 }
 
 impl DmMessage {
@@ -271,6 +273,7 @@ impl DmMessage {
             system_card: None,
             stickers: Vec::new(),
             forwarded: None,
+            app: None,
         }
     }
 }
@@ -297,6 +300,20 @@ pub struct CreateDmMessageRequest {
     pub sticker_ids: Vec<crate::chat::StickerId>,
     #[serde(skip)]
     pub forwarded: Option<crate::chat::ForwardedMessage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<crate::interaction::RichEmbed>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<crate::interaction::ActionRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<crate::interaction::AttachmentRef>,
+    #[serde(skip)]
+    pub files: Vec<crate::interaction::MessageFile>,
+}
+
+impl CreateDmMessageRequest {
+    pub fn carries_app_parts(&self) -> bool {
+        !self.embeds.is_empty() || !self.components.is_empty() || !self.files.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -320,6 +337,8 @@ pub struct DmMessageUpdateEvent {
     pub embeds: Vec<Embed>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub embeds_suppressed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<Box<crate::interaction::AppMessage>>,
 }
 
 impl DmMessageUpdateEvent {
@@ -333,6 +352,7 @@ impl DmMessageUpdateEvent {
             edited: message.edited,
             embeds: message.embeds.clone(),
             embeds_suppressed: message.embeds_suppressed,
+            app: message.app.clone(),
         }
     }
 }
@@ -1086,8 +1106,10 @@ mod tests {
             edited: true,
             embeds: Vec::new(),
             embeds_suppressed: true,
+            app: None,
         };
         let wire = serde_json::to_value(&update).expect("update json");
+        assert!(wire.get("app").is_none());
         assert_eq!(wire["mentions"][0]["username"], "bob");
         assert_eq!(wire["edited"], true);
         assert_eq!(wire["embeds"], json!([]));

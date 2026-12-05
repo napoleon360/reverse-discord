@@ -21,4 +21,4 @@ async def language(ctx: Context, args: Args) -> None:
 
 
 def setup(host: Host) -> None:
-    host.registry.add(Command(("langue",), language, (Param("choix", "word", required=True, choices=("fr", "en", "reset")),), cooldown=3.0))
+    host.registry.add(Command(("langue",), language, (Param("choix", "word", required=True, choices=("fr", "en", "reset")),), cooldown=3.0, dm=True))

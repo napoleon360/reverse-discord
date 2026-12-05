@@ -147,14 +147,15 @@ async fn deliver(
                 forwarded: Some(snapshot),
                 ..CreateDmMessageRequest::default()
             };
-            let Json(message) = super::dms::send(
-                State(state.clone()),
-                crate::auth::Caller {
+            let message = super::dms::deliver(
+                state,
+                &crate::auth::Caller {
                     id: user.id,
                     application_id: None,
                 },
-                Path(dm_id.as_u64()),
-                Json(request),
+                dm_id.as_u64(),
+                request,
+                None,
             )
             .await?;
             Ok(Json(ForwardResult {

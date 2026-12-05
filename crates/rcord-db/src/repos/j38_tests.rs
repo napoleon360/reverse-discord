@@ -51,7 +51,7 @@ async fn seeded() -> Db {
 #[tokio::test]
 async fn migration_0038_adds_bounded_channel_columns_and_tables() {
     let db = seeded().await;
-    assert_eq!(crate::pool::latest_migration(), 48);
+    assert_eq!(crate::pool::latest_migration(), 49);
     let lobby = channels::get(&db.pool, LOBBY)
         .await
         .expect("lobby")

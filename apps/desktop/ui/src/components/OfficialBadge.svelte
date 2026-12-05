@@ -1,21 +1,21 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
 
-  type Props = { compact?: boolean };
+  type Props = { compact?: boolean; kind?: "system" | "bot" };
 
-  let { compact = false }: Props = $props();
+  let { compact = false, kind = "system" }: Props = $props();
 </script>
 
 <span
   class="official"
   class:compact
-  data-testid="official-badge"
-  title="Compte officiel de cette instance rcord"
+  data-testid={kind === "bot" ? "official-bot-badge" : "official-badge"}
+  title={kind === "bot" ? "Robot officiel de cette instance rcord" : "Compte officiel de cette instance rcord"}
   role="img"
-  aria-label="Compte système officiel"
+  aria-label={kind === "bot" ? "Robot officiel de l'instance" : "Compte système officiel"}
 >
   <Icon name="shield-check" size={compact ? 10 : 12} />
-  <span aria-hidden="true">SYSTÈME</span>
+  <span aria-hidden="true">{kind === "bot" ? "OFFICIEL" : "SYSTÈME"}</span>
 </span>
 
 <style>

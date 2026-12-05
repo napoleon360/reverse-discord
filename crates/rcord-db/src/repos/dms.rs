@@ -334,7 +334,7 @@ pub async fn get(pool: &SqlitePool, dm_id: ChannelId) -> sqlx::Result<Option<DmC
     };
     let id = row.0;
     let recipients = sqlx::query_as::<_, RecipientRow>(
-        "SELECT r.dm_id, u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot, u.is_system
+        "SELECT r.dm_id, u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot + 2 * u.is_official, u.is_system
          FROM dm_recipients r
          JOIN users u ON u.id = r.user_id
          WHERE r.dm_id = ?
@@ -418,7 +418,7 @@ async fn listed_for_user(
     .fetch_all(pool)
     .await?;
     let recipients = sqlx::query_as::<_, RecipientRow>(
-        "SELECT r.dm_id, u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot, u.is_system
+        "SELECT r.dm_id, u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot + 2 * u.is_official, u.is_system
          FROM dm_recipients mine
          JOIN dm_recipients r ON r.dm_id = mine.dm_id
          JOIN users u ON u.id = r.user_id
@@ -617,6 +617,14 @@ pub async fn remove_recipient(
 }
 
 pub async fn create_message(pool: &SqlitePool, draft: &NewDmMessage<'_>) -> sqlx::Result<bool> {
+    create_rich_message(pool, draft, None).await
+}
+
+pub async fn create_rich_message(
+    pool: &SqlitePool,
+    draft: &NewDmMessage<'_>,
+    app: Option<&rcord_proto::interaction::AppMessage>,
+) -> sqlx::Result<bool> {
     let message = draft.message;
     let mut tx = begin_immediate(pool).await?;
     sqlx::query(
@@ -652,6 +660,9 @@ pub async fn create_message(pool: &SqlitePool, draft: &NewDmMessage<'_>) -> sqlx
     if !linked {
         tx.rollback().await?;
         return Ok(false);
+    }
+    if let Some(app) = app {
+        super::dm_apps::save(&mut *tx, message.id, app).await?;
     }
     read_states::advance_dm_author(&mut tx, message.dm_id, message.author_id, message.id).await?;
     read_states::bump_dm_unread(&mut tx, message.dm_id, message.author_id).await?;
@@ -758,6 +769,35 @@ pub async fn edit_message(pool: &SqlitePool, message: &DmMessage) -> sqlx::Resul
     .await?;
     replace_mentions(&mut tx, message).await?;
     tx.commit().await
+}
+
+pub async fn rewrite_rich_message(
+    pool: &SqlitePool,
+    message: &DmMessage,
+    app: &rcord_proto::interaction::AppMessage,
+    added: &[AttachmentId],
+) -> sqlx::Result<bool> {
+    let mut tx = begin_immediate(pool).await?;
+    sqlx::query(
+        "UPDATE dm_messages SET content = ?, edited = ?, mention_everyone = ? WHERE id = ? AND deleted = 0",
+    )
+    .bind(&message.content)
+    .bind(message.edited as i32)
+    .bind(message.mention_everyone as i32)
+    .bind(message.id.as_u64() as i64)
+    .execute(&mut *tx)
+    .await?;
+    replace_mentions(&mut tx, message).await?;
+    super::dm_apps::save(&mut *tx, message.id, app).await?;
+    let linked =
+        attachments::link_to_dm_message(&mut tx, added, message.author_id, message.id, false)
+            .await?;
+    if !linked {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    tx.commit().await?;
+    Ok(true)
 }
 
 pub async fn set_message_embeds_suppressed(

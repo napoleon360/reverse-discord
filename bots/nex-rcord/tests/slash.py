@@ -18,6 +18,7 @@ from nex_rcord.core.translate import TranslationHub
 from .support import GUILD, World
 
 CHANNEL = "5000"
+DM_CHANNEL = "6000"
 PANEL_MESSAGE = "9001"
 
 
@@ -145,11 +146,12 @@ class Reply:
 
 
 class Panels:
-    def __init__(self, world: World | None = None, randomness: random.Random | None = None) -> None:
+    def __init__(self, world: World | None = None, randomness: random.Random | None = None, *, official: bool = False) -> None:
         self.world = world or World()
         self.services = Services(self.world.store, self.world.catalog, self.world.access, self.world.outbox, self.world.sanctions, TranslationHub(), quiet(), self.world.clock)
         self.registry = CommandRegistry(self.services)
         self.registry.ready = True
+        self.registry.official = official
         self.bot = RcordBot("nex-test-token", "http://127.0.0.1:9", intents=REQUESTED_INTENTS, logger=quiet(), allow_insecure=True)
         self.pipeline = MessagePipeline(quiet())
         self.events = EventHub(self.world.clock, quiet())
@@ -160,32 +162,42 @@ class Panels:
     def close(self) -> None:
         self.world.close()
 
-    async def _run(self, author: str, data: dict[str, Any], message: dict[str, Any] | None = None) -> Reply:
+    async def _run(self, author: str, data: dict[str, Any], message: dict[str, Any] | None = None, *, dm: bool = False) -> Reply:
         self.counter += 1
         rest = RecordingRest()
         payload: Any = {
             "id": str(60_000 + self.counter),
             "token": f"jeton-{self.counter}",
             "application_id": "1",
-            "guild_id": GUILD,
-            "channel_id": CHANNEL,
+            "channel_id": DM_CHANNEL if dm else CHANNEL,
             "user": {"id": author, "username": f"membre-{author}"},
             "data": data,
         }
+        if dm:
+            payload["context"] = "bot_dm"
+            payload["dm_id"] = DM_CHANNEL
+        else:
+            payload["guild_id"] = GUILD
         if message is not None:
             payload["message"] = message
         interaction = Interaction(payload, cast("Any", rest), clock=self.world.clock)
         await self.registry.handle_interaction(interaction)
         return Reply(rest.calls, rest.uploads)
 
-    async def slash(self, author: str, path: str, **options: object) -> Reply:
+    def _command_data(self, path: str, options: dict[str, object]) -> dict[str, Any]:
         names = path.split(" ")
         leaves: list[dict[str, Any]] = [{"name": name, "type": "string", "value": value} for name, value in options.items() if value is not None]
         nested: list[dict[str, Any]] = leaves
         for depth, name in reversed(list(enumerate(names[1:], start=1))):
             kind = "subcommand" if depth == len(names) - 1 else "subcommand_group"
             nested = [{"name": name, "type": kind, "options": nested}]
-        return await self._run(author, {"type": "command", "name": names[0], "options": nested})
+        return {"type": "command", "name": names[0], "options": nested}
+
+    async def slash(self, author: str, path: str, **options: object) -> Reply:
+        return await self._run(author, self._command_data(path, options))
+
+    async def dm_slash(self, author: str, path: str, **options: object) -> Reply:
+        return await self._run(author, self._command_data(path, options), dm=True)
 
     async def autocomplete(self, author: str, path: str, focused: str, typed: str) -> list[dict[str, Any]]:
         names = path.split(" ")
@@ -201,12 +213,12 @@ class Panels:
         data: dict[str, Any] = {"type": "message_command", "name": name, "command_id": "77", "target_id": target, "resolved": {"messages": {target: message}}}
         return await self._run(author, data)
 
-    async def click(self, author: str, custom_id: str, values: list[str] | None = None, *, message_id: str = PANEL_MESSAGE) -> Reply:
+    async def click(self, author: str, custom_id: str, values: list[str] | None = None, *, message_id: str = PANEL_MESSAGE, dm: bool = False) -> Reply:
         data: dict[str, Any] = {"type": "component", "custom_id": custom_id, "component_type": "button" if values is None else "select"}
         if values is not None:
             data["values"] = values
-        return await self._run(author, data, {"id": message_id, "channel_id": CHANNEL, "author_id": "1", "content": ""})
+        return await self._run(author, data, {"id": message_id, "channel_id": DM_CHANNEL if dm else CHANNEL, "author_id": "1", "content": ""}, dm=dm)
 
-    async def submit(self, author: str, custom_id: str, fields: dict[str, str]) -> Reply:
+    async def submit(self, author: str, custom_id: str, fields: dict[str, str], *, dm: bool = False) -> Reply:
         data = {"type": "modal_submit", "custom_id": custom_id, "fields": [{"custom_id": key, "value": value} for key, value in fields.items()]}
-        return await self._run(author, data, {"id": PANEL_MESSAGE, "channel_id": CHANNEL, "author_id": "1", "content": ""})
+        return await self._run(author, data, {"id": PANEL_MESSAGE, "channel_id": DM_CHANNEL if dm else CHANNEL, "author_id": "1", "content": ""}, dm=dm)

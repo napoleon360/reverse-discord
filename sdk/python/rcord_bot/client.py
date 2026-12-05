@@ -377,15 +377,32 @@ class RcordBot:
         self._dms.set(user_id, channel["id"])
         return channel
 
-    async def send_dm(self, user: UserLike, content: str) -> DmMessage:
-        if not content.strip():
-            raise BuilderError("a direct message needs some text")
+    async def send_dm(
+        self,
+        user: UserLike,
+        content: str = "",
+        *,
+        embeds: Iterable[EmbedInput] | None = None,
+        components: Iterable[RowInput] | None = None,
+        files: Sequence[FileInput] | None = None,
+    ) -> DmMessage:
+        body = message_body(content, embeds, components)
+        if not content.strip() and not body["embeds"] and not body["components"] and not files:
+            raise BuilderError("a direct message needs some text, an embed, a component or a file")
+        prepared, refs = await message_parts(files, None)
+        payload: CreateMessage = {"content": body["content"]}
+        if body["embeds"]:
+            payload["embeds"] = body["embeds"]
+        if body["components"]:
+            payload["components"] = body["components"]
+        if refs is not None:
+            payload["attachments"] = refs
         user_id = id_of(user)
         dm_id = self._dms.get(user_id)
         if dm_id is None:
             dm_id = (await self.open_dm(user_id))["id"]
         try:
-            return await self.api.send_dm_message(dm_id, content)
+            return await self.api.send_dm_message(dm_id, payload, prepared)
         except NotFoundError:
             self._dms.delete(user_id)
             raise

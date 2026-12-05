@@ -17,6 +17,7 @@ export type User = {
   custom_status?: string | null;
   bot?: boolean;
   system?: boolean;
+  official?: boolean;
 };
 
 export type ProfilePatch = {
@@ -159,6 +160,7 @@ export type DmMessage = {
   system_card?: SystemCard;
   stickers?: StickerItem[];
   forwarded?: ForwardedMessage;
+  app?: AppMessage;
 };
 
 export type StickerFormat = "png" | "apng" | "webp" | "gif";

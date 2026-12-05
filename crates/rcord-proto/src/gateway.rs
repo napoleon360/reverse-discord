@@ -368,6 +368,8 @@ pub struct ReadyUser {
     pub activities: Vec<UserActivity>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub bot: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub official: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

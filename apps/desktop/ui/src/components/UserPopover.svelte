@@ -428,6 +428,9 @@
       {#if official}
         <OfficialBadge />
       {:else if user?.bot === true}
+        {#if user.official === true}
+          <OfficialBadge kind="bot" />
+        {/if}
         <span class="ui-badge" data-testid="user-popover-bot">BOT</span>
       {/if}
       {#if closeFriend}

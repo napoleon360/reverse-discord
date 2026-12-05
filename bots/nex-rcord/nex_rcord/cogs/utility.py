@@ -173,9 +173,9 @@ def setup(host: Host) -> None:
     cog = UtilityCog(host)
     registry = host.registry
     target = (Param("membre", "member"),)
-    registry.add(Command(("ping",), cog.slash_ping, cooldown=3.0))
+    registry.add(Command(("ping",), cog.slash_ping, cooldown=3.0, dm=True))
     registry.add(Command(("profil",), cog.slash_profile, target, cooldown=5.0))
-    registry.add(Command(("info", "bot"), cog.slash_bot, cooldown=5.0))
+    registry.add(Command(("info", "bot"), cog.slash_bot, cooldown=5.0, dm=True))
     registry.add(Command(("info", "serveur"), cog.slash_server, cooldown=10.0))
     registry.add(Command(("info", "membre"), cog.slash_member, target, cooldown=5.0))
     registry.add(Command(("info", "avatar"), cog.slash_avatar, target, cooldown=3.0))

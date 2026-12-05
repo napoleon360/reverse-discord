@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import unicodedata
 from typing import Final
 
 from rcord_bot import Permissions, RcordApiError
@@ -14,6 +13,7 @@ from ..core.host import Host
 from ..core.mentions import AllowedMentions
 from ..core.music import FILTERS, QUEUE_MAX, VOLUME_MAX, Track, VoteAction, format_position, move_item, needs_encoder, parse_position, progress_bar, remove_item
 from ..core.music_store import IDLE_MAX, IDLE_MIN, NAME_MAX, MusicStore, Playlist, SavedTrack
+from ..core.parsers import fold
 from ..core.player import BotVoice, Player, VoicePort
 from ..core.sections import ConfigSection
 from ..ui import Choice, Field, Panel, button, buttons, card, category_color, clip, close_button, confirm, lines, menu, modal, notice, pager, paginate, public_id, role_menu, text_field
@@ -36,11 +36,6 @@ IDLE_PRESETS: Final[tuple[int, ...]] = (60, 120, 180, 300, 600, 900, 1800, 3600)
 VOLUME_PRESETS: Final[tuple[int, ...]] = (0, 10, 25, 50, 75, 100, 125, 150, 200)
 KIND_EMOJIS: Final[dict[str, str]] = {"station": "📻", "file": "🎵", "url": "🔗"}
 FILTER_EMOJIS: Final[dict[str, str]] = {"aucun": "🎚️", "bassboost": "🔊", "nightcore": "⚡"}
-
-
-def fold(text: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(char for char in decomposed if not unicodedata.combining(char)).casefold().strip()
 
 
 class MusicCog:

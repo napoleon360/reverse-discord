@@ -183,6 +183,7 @@
   avatarUrl={message.app?.author_avatar_url ?? profile?.avatar_url ?? author?.avatar_url ?? null}
   {badge}
   extra={message.app === undefined ? undefined : appParts}
+  officialBot={author?.official === true}
   {reactionEmojis}
   accent={accentColor(message.author_id)}
   context={mentionContext($app, message)}

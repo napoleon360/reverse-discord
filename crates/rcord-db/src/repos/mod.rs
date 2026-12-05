@@ -10,6 +10,7 @@ pub mod close_friends;
 pub mod connections;
 pub mod devices;
 pub mod discovery;
+pub mod dm_apps;
 pub mod dms;
 pub mod e2ee_keys;
 pub mod echo;
@@ -35,6 +36,7 @@ pub mod message_apps;
 pub mod messages;
 pub mod moderation;
 pub mod notes;
+pub mod official_bot;
 pub mod onboarding;
 pub mod polls;
 pub mod preferences;
@@ -127,6 +129,8 @@ mod j48_tests;
 mod j49_tests;
 #[cfg(test)]
 mod j50a_tests;
+#[cfg(test)]
+mod j51d_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

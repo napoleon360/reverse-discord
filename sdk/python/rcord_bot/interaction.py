@@ -15,6 +15,7 @@ from .models import (
     Attachment,
     AttachmentRef,
     CommandChoice,
+    InteractionContext,
     InteractionKind,
     InteractionPayload,
     JsonObject,
@@ -70,7 +71,9 @@ class Interaction:
         self.id: str = payload["id"]
         self.token: str = payload["token"]
         self.application_id: str = payload["application_id"]
-        self.guild_id: str = payload["guild_id"]
+        self.guild_id: str = payload.get("guild_id", "")
+        self.context: InteractionContext = payload.get("context", "guild")
+        self.dm_id: str | None = payload.get("dm_id")
         self.channel_id: str = payload["channel_id"]
         self.user: User = payload["user"]
         self.data: JsonObject = payload["data"]
@@ -87,6 +90,10 @@ class Interaction:
         self._in_flight: asyncio.Future[Any] | None = None
         self._on_auto_defer_error = on_auto_defer_error
         self._tasks: set[asyncio.Task[Any]] = set()
+
+    @property
+    def in_dm(self) -> bool:
+        return self.context == "bot_dm"
 
     @property
     def kind(self) -> InteractionKind:

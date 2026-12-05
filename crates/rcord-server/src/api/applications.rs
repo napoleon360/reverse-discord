@@ -17,10 +17,10 @@ use rcord_proto::application::{
     bot_username, command_problem, valid_application_name, Application, ApplicationCommand,
     ApplicationInstall, AvailableCommand, BotTokenReset, CommandScope, CommandSpec, CommandType,
     CommandsUpdateEvent, CreateApplicationRequest, CreatedApplication, InstallPreview,
-    InstallRequest, InstallableGuild, Intents, UpdateApplicationRequest, UpdateIntentsRequest,
-    APPLICATION_COMMANDS_UPDATE, APPLICATION_DESCRIPTION_MAX_CHARS, APPLICATION_LIMIT,
-    APPLICATION_LIMIT_CODE, BOT_PEER_REFUSED, BOT_PEER_REFUSED_CODE, COMMAND_LIMIT,
-    COMMAND_LIMIT_CODE, CONTEXT_COMMANDS_PER_TYPE, CONTEXT_COMMAND_LIMIT,
+    InstallRequest, InstallableGuild, Intents, InteractionContext, UpdateApplicationRequest,
+    UpdateIntentsRequest, APPLICATION_COMMANDS_UPDATE, APPLICATION_DESCRIPTION_MAX_CHARS,
+    APPLICATION_LIMIT, APPLICATION_LIMIT_CODE, BOT_PEER_REFUSED, BOT_PEER_REFUSED_CODE,
+    COMMAND_LIMIT, COMMAND_LIMIT_CODE, CONTEXT_COMMANDS_PER_TYPE, CONTEXT_COMMAND_LIMIT,
     CONTEXT_COMMAND_LIMIT_CODE, MAX_APPLICATIONS_PER_USER, MAX_COMMANDS_PER_APPLICATION,
 };
 use rcord_proto::ids::{ApplicationId, CommandId, GuildId, UserId};
@@ -67,6 +67,7 @@ pub fn routes() -> Router<AppState> {
             get(install_preview).post(install),
         )
         .route("/guilds/{guild_id}/commands", get(guild_commands))
+        .route("/dms/{dm_id}/commands", get(dm_commands))
         .route("/guilds/{guild_id}/applications", get(guild_applications))
 }
 
@@ -450,6 +451,24 @@ pub async fn replace_commands(
     }
     checked_specs(&specs)?;
     let pool = &state.db.pool;
+    for spec in &specs {
+        if let Some(problem) =
+            rcord_proto::application::contexts_problem(spec, scope.guild_id.is_some())
+        {
+            return Err(AppError::BadRequest(problem));
+        }
+    }
+    let direct = specs.iter().any(|spec| {
+        spec.contexts
+            .contains(&rcord_proto::application::InteractionContext::BotDm)
+    });
+    if direct
+        && rcord_db::repos::official_bot::designated(pool)
+            .await?
+            .is_none_or(|official| official.application_id != record.id)
+    {
+        return Err(bot_peer_refused());
+    }
     if let Some(guild_id) = scope.guild_id {
         if !guilds::is_member(pool, guild_id, record.bot_user_id).await? {
             return Err(AppError::NotFound);
@@ -517,8 +536,50 @@ pub async fn guild_commands(
         applications::guild_commands(&state.db.pool, guild_id)
             .await?
             .into_iter()
+            .filter(|available| available.command.runs_in(InteractionContext::Guild))
             .filter(|available| available.command.usable_with(granted)),
     );
+    Ok(Json(listed))
+}
+
+pub async fn dm_commands(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(dm_id): Path<u64>,
+) -> AppResult<Json<Vec<AvailableCommand>>> {
+    let channel = super::dms::interactive_channel(&state, dm_id, user.id).await?;
+    let pool = &state.db.pool;
+    let Some(official) = rcord_db::repos::official_bot::designated(pool).await? else {
+        return Ok(Json(Vec::new()));
+    };
+    let reachable = !channel.is_group
+        && !channel.is_encrypted
+        && !channel.saved_notes
+        && channel
+            .recipients
+            .iter()
+            .any(|recipient| recipient.id == official.bot_user_id);
+    if !reachable {
+        return Ok(Json(Vec::new()));
+    }
+    let Some(record) = applications::get(pool, official.application_id).await? else {
+        return Ok(Json(Vec::new()));
+    };
+    let icon = rcord_db::repos::users::find_by_id(pool, official.bot_user_id)
+        .await?
+        .and_then(|bot| bot.avatar_url);
+    let listed = applications::commands(pool, record.id, None)
+        .await?
+        .into_iter()
+        .filter(|command| command.guild_id.is_none() && command.kind == CommandType::ChatInput)
+        .filter(|command| command.runs_in(InteractionContext::BotDm))
+        .map(|command| AvailableCommand {
+            command,
+            application_name: record.name.clone(),
+            application_icon_url: icon.clone(),
+            automation_id: None,
+        })
+        .collect();
     Ok(Json(listed))
 }
 
@@ -618,6 +679,9 @@ pub async fn install(
     if moderation::is_banned(pool, guild_id, record.bot_user_id).await? {
         return Err(AppError::Forbidden);
     }
+    if rcord_db::repos::official_bot::is_official(pool, record.bot_user_id).await? {
+        rcord_db::repos::official_bot::opt_in(pool, guild_id).await?;
+    }
     if guilds::is_member(pool, guild_id, record.bot_user_id).await? {
         let role_id = applications::install(pool, guild_id, record.id)
             .await?
@@ -626,11 +690,43 @@ pub async fn install(
             describe_install(&state, &record, guild_id, role_id).await?,
         ));
     }
+    let seat = Seat {
+        guild_id,
+        authority: user.id,
+        actor: user.id,
+        permissions: body.permissions,
+    };
+    let role_id = seat_bot(&state, &record, seat).await?;
+    Ok(Json(
+        describe_install(&state, &record, guild_id, Some(role_id)).await?,
+    ))
+}
+
+struct Seat {
+    guild_id: GuildId,
+    authority: UserId,
+    actor: UserId,
+    permissions: Permissions,
+}
+
+async fn seat_bot(
+    state: &AppState,
+    record: &ApplicationRecord,
+    seat: Seat,
+) -> AppResult<rcord_proto::ids::RoleId> {
+    let pool = &state.db.pool;
+    let guild_id = seat.guild_id;
     let guild = guilds::get(pool, guild_id)
         .await?
         .ok_or(AppError::NotFound)?;
-    let role =
-        create_application_role(&state, guild_id, user.id, &record.name, body.permissions).await?;
+    let role = create_application_role(
+        state,
+        guild_id,
+        seat.authority,
+        &record.name,
+        seat.permissions,
+    )
+    .await?;
     guilds::add_member(pool, guild_id, record.bot_user_id).await?;
     rcord_db::repos::roles::assign(pool, guild_id, record.bot_user_id, role.id).await?;
     applications::record_install(
@@ -641,26 +737,53 @@ pub async fn install(
             role_id: Some(role.id),
             installed_at: now(),
         },
-        user.id,
+        seat.actor,
     )
     .await?;
     let listed = channels::list_guild(pool, guild_id).await?;
-    announce_membership(&state, record.bot_user_id, &guild, listed).await?;
-    let bot = bot_user(&state, &record).await?;
-    announce_arrival(&state, guild_id, bot);
-    announce_member_state(&state, guild_id, record.bot_user_id).await?;
-    Audit::new(guild_id, user.id, AuditActionType::BotAdd)
+    announce_membership(state, record.bot_user_id, &guild, listed).await?;
+    let bot = bot_user(state, record).await?;
+    announce_arrival(state, guild_id, bot);
+    announce_member_state(state, guild_id, record.bot_user_id).await?;
+    Audit::new(guild_id, seat.actor, AuditActionType::BotAdd)
         .target(record.bot_user_id)
         .changes(serde_json::json!({
             "application_id": record.id,
             "role_id": role.id,
             "permissions": role.permissions,
         }))
-        .record(&state)
+        .record(state)
         .await;
-    Ok(Json(
-        describe_install(&state, &record, guild_id, Some(role.id)).await?,
-    ))
+    Ok(role.id)
+}
+
+pub(crate) async fn seat_official(
+    state: &AppState,
+    official: rcord_db::repos::official_bot::OfficialBot,
+    guild_id: GuildId,
+    actor: UserId,
+) -> AppResult<bool> {
+    let pool = &state.db.pool;
+    if guilds::is_member(pool, guild_id, official.bot_user_id).await?
+        || rcord_db::repos::official_bot::opted_out(pool, guild_id).await?
+        || moderation::is_banned(pool, guild_id, official.bot_user_id).await?
+    {
+        return Ok(false);
+    }
+    let record = applications::get(pool, official.application_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let guild = guilds::get(pool, guild_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let seat = Seat {
+        guild_id,
+        authority: guild.owner_id,
+        actor,
+        permissions: crate::official_bot::ROLE_PERMISSIONS,
+    };
+    seat_bot(state, &record, seat).await?;
+    Ok(true)
 }
 
 pub async fn after_departure(state: &AppState, guild_id: GuildId, user_id: UserId) {
@@ -676,6 +799,17 @@ pub async fn after_departure(state: &AppState, guild_id: GuildId, user_id: UserI
         .interactions
         .forget_bot_in_guild(record.bot_user_id, guild_id);
     state.bot_voice.revoke_seat(record.bot_user_id, guild_id);
+    match rcord_db::repos::official_bot::is_official(&state.db.pool, record.bot_user_id).await {
+        Ok(true) => {
+            if let Err(error) =
+                rcord_db::repos::official_bot::opt_out(&state.db.pool, guild_id, None, now()).await
+            {
+                tracing::warn!(%error, "official bot opt-out could not be recorded");
+            }
+        }
+        Ok(false) => {}
+        Err(error) => tracing::warn!(%error, "official bot could not be looked up"),
+    }
     match applications::forget_install(&state.db.pool, guild_id, record.id).await {
         Ok(Some(role_id)) => drop_application_role(state, guild_id, role_id).await,
         Ok(None) => {}

@@ -5,9 +5,9 @@ import importlib
 from collections.abc import Callable
 
 from ..core.host import Host
-from . import birthdays, casino, config, config_utils, economy, events, fun, general, giveaways, help, levels, market, menus, moderation, music, owner, security, shop, suggestions, tempvoice, tickets, utility, welcome_roles
+from . import birthdays, casino, companion, config, config_utils, economy, events, fun, general, giveaways, help, levels, market, menus, moderation, music, owner, security, shop, suggestions, tempvoice, tickets, tools, utility, welcome_roles
 
-COG_ORDER: tuple[str, ...] = ("general", "config", "moderation", "security", "welcome_roles", "levels", "economy", "shop", "market", "casino", "music", "tickets", "giveaways", "events", "suggestions", "birthdays", "tempvoice", "fun", "config_utils", "utility", "owner", "menus", "help")
+COG_ORDER: tuple[str, ...] = ("general", "config", "moderation", "security", "welcome_roles", "levels", "economy", "shop", "market", "casino", "music", "tickets", "giveaways", "events", "suggestions", "birthdays", "tempvoice", "fun", "companion", "tools", "config_utils", "utility", "owner", "menus", "help")
 
 CLOSE_GRACE = 10.0
 
@@ -30,6 +30,8 @@ _SETUPS: dict[str, Callable[[Host], None]] = {
     birthdays.NAME: birthdays.setup,
     tempvoice.NAME: tempvoice.setup,
     fun.NAME: fun.setup,
+    companion.NAME: companion.setup,
+    tools.NAME: tools.setup,
     config_utils.NAME: config_utils.setup,
     utility.NAME: utility.setup,
     owner.NAME: owner.setup,

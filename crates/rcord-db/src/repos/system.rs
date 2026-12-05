@@ -10,7 +10,7 @@ use rcord_proto::system::{
 };
 use sqlx::SqlitePool;
 
-const USER_FIELDS: &str = "u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot, u.is_system";
+const USER_FIELDS: &str = "u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot + 2 * u.is_official, u.is_system";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Seeded {

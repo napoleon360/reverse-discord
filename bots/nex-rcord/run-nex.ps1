@@ -1,6 +1,7 @@
 ﻿param(
   [string]$Url = "",
   [switch]$Check,
+  [switch]$Prepare,
   [switch]$Reinstall,
   [switch]$Help
 )
@@ -12,6 +13,7 @@ $nexRoot = $PSScriptRoot
 $repoRoot = Split-Path -Parent (Split-Path -Parent $nexRoot)
 $sdkDir = Join-Path (Join-Path $repoRoot "sdk") "python"
 $venvDir = Join-Path $nexRoot ".venv"
+$sdkStamp = Join-Path $venvDir "rcord-sdk.sha256"
 $envFile = Join-Path $nexRoot ".env"
 $defaultUrl = "http://127.0.0.1:8080"
 $placeholderUrl = "https://chat.example.org"
@@ -23,14 +25,17 @@ function Show-Usage {
 run-nex.ps1 : lance Nex, le robot communautaire de rcord, depuis ce dépôt.
 
 Utilisation :
-  ./run-nex.ps1 [-Url <adresse>] [-Check] [-Reinstall] [-Help]
+  ./run-nex.ps1 [-Url <adresse>] [-Check] [-Prepare] [-Reinstall] [-Help]
 
 Options :
   -Url        Adresse de l’instance rcord, sans /api. Par défaut : NEX_INSTANCE_URL ou RCORD_URL,
               puis le fichier .env de ce dossier, puis $defaultUrl.
   -Check      Vérifie Python, prépare .venv et le SDK, contrôle le jeton et l’adresse,
               puis s’arrête sans lancer Nex.
+  -Prepare    Prépare seulement .venv et le SDK, sans jeton ni adresse, puis s’arrête.
+              tools/scripts/run-local.ps1 s’en sert avant de lancer rcord-server, qui lance Nex.
   -Reinstall  Recrée l’environnement .venv et réinstalle le SDK du dépôt (sdk/python).
+              Sans cette option, le SDK est réinstallé dès que sdk/python a changé.
   -Help       Affiche cette aide.
 
 Jeton du robot : RCORD_BOT_TOKEN ou NEX_TOKEN, sinon NEX_TOKEN ou RCORD_BOT_TOKEN dans le fichier .env
@@ -104,6 +109,14 @@ function Find-Python {
   Stop-WithMessage "Python est introuvable. Installez Python $minimum ou plus récent depuis https://www.python.org/downloads/ (cochez « Add python.exe to PATH »), puis relancez."
 }
 
+function Get-SdkFingerprint {
+  $files = @(Get-Item -LiteralPath (Join-Path $sdkDir "pyproject.toml")) + @(Get-ChildItem -LiteralPath (Join-Path $sdkDir "rcord_bot") -Recurse -File | Sort-Object FullName)
+  $hashes = ($files | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }) -join ""
+  $bytes = [System.Text.Encoding]::ASCII.GetBytes($hashes)
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  try { -join ($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString("x2") }) } finally { $sha.Dispose() }
+}
+
 function Get-VenvPython {
   if ($onWindows) { Join-Path $venvDir "Scripts\python.exe" } else { Join-Path $venvDir "bin/python" }
 }
@@ -117,16 +130,20 @@ if (-not (Test-Path -LiteralPath (Join-Path $sdkDir "pyproject.toml"))) {
   Stop-WithMessage "Le SDK du dépôt est introuvable dans $sdkDir. Lancez ce script depuis bots/nex-rcord d’un dépôt rcord complet."
 }
 
-$dotEnv = Read-DotEnv
-$token = First-Value @($env:RCORD_BOT_TOKEN, $env:NEX_TOKEN, $dotEnv["NEX_TOKEN"], $dotEnv["RCORD_BOT_TOKEN"])
-if (-not $token) {
-  Stop-WithMessage "Aucun jeton de robot. Définissez RCORD_BOT_TOKEN (`$env:RCORD_BOT_TOKEN = `"...`") ou renseignez NEX_TOKEN dans $envFile, puis relancez. Aide : ./run-nex.ps1 -Help"
-}
-$fileUrl = First-Value @($dotEnv["NEX_INSTANCE_URL"], $dotEnv["RCORD_URL"])
-if ($fileUrl -eq $placeholderUrl) { $fileUrl = "" }
-$instance = First-Value @($Url, $env:NEX_INSTANCE_URL, $env:RCORD_URL, $fileUrl, $defaultUrl)
-if ($instance -notmatch '^https?://') {
-  Stop-WithMessage "Adresse d’instance refusée : $instance. Donnez une adresse http:// ou https://, par exemple $defaultUrl."
+$token = ""
+$instance = ""
+if (-not $Prepare) {
+  $dotEnv = Read-DotEnv
+  $token = First-Value @($env:RCORD_BOT_TOKEN, $env:NEX_TOKEN, $dotEnv["NEX_TOKEN"], $dotEnv["RCORD_BOT_TOKEN"])
+  if (-not $token) {
+    Stop-WithMessage "Aucun jeton de robot. Définissez RCORD_BOT_TOKEN (`$env:RCORD_BOT_TOKEN = `"...`") ou renseignez NEX_TOKEN dans $envFile, puis relancez. Aide : ./run-nex.ps1 -Help"
+  }
+  $fileUrl = First-Value @($dotEnv["NEX_INSTANCE_URL"], $dotEnv["RCORD_URL"])
+  if ($fileUrl -eq $placeholderUrl) { $fileUrl = "" }
+  $instance = First-Value @($Url, $env:NEX_INSTANCE_URL, $env:RCORD_URL, $fileUrl, $defaultUrl)
+  if ($instance -notmatch '^https?://') {
+    Stop-WithMessage "Adresse d’instance refusée : $instance. Donnez une adresse http:// ou https://, par exemple $defaultUrl."
+  }
 }
 
 $python = Find-Python
@@ -144,13 +161,28 @@ $venvVersion = Get-PythonVersion $venvPython @()
 if ($null -eq $venvVersion -or $venvVersion -lt $minimum) {
   Stop-WithMessage "L’environnement $venvDir utilise Python $venvVersion, trop ancien. Relancez avec -Reinstall."
 }
+$fingerprint = Get-SdkFingerprint
+$installed = if (Test-Path -LiteralPath $sdkStamp) { (Get-Content -LiteralPath $sdkStamp -Raw).Trim() } else { "" }
 & $venvPython -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('rcord_bot') else 1)"
-if ($Reinstall -or $LASTEXITCODE -ne 0) {
+if ($Reinstall -or $LASTEXITCODE -ne 0 -or $installed -ne $fingerprint) {
   Write-Host "Installation du SDK rcord_bot depuis $sdkDir…"
-  & $venvPython -m pip install --disable-pip-version-check --quiet --upgrade $sdkDir
+  & $venvPython -m pip install --disable-pip-version-check --quiet --force-reinstall --no-deps $sdkDir
   if ($LASTEXITCODE -ne 0) { Stop-WithMessage "L’installation du SDK a échoué (code $LASTEXITCODE). Vérifiez votre connexion, puis relancez avec -Reinstall." 1 }
+  [System.IO.File]::WriteAllText($sdkStamp, $fingerprint)
+}
+if ($onWindows) {
+  & $venvPython -c "import sys, zoneinfo; sys.exit(0 if zoneinfo.available_timezones() else 1)"
+  if ($LASTEXITCODE -ne 0) {
+    Write-Host "Installation de tzdata (noms de fuseaux horaires comme Europe/Paris)…"
+    & $venvPython -m pip install --disable-pip-version-check --quiet tzdata
+    if ($LASTEXITCODE -ne 0) { Write-Host "tzdata n’a pas pu être installé : Nex ne reconnaîtra que UTC et les décalages UTC+HH:MM." -ForegroundColor Yellow }
+  }
 }
 
+if ($Prepare) {
+  Write-Host "Nex est prêt : Python $venvVersion dans $venvDir, SDK installé."
+  exit 0
+}
 if ($Check) {
   Write-Host "Prêt : Python $venvVersion dans $venvDir, SDK installé, jeton trouvé. Nex se lancerait contre $instance."
   exit 0

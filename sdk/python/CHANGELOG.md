@@ -1,6 +1,11 @@
 # Journal des versions de rcord-bot (Python)
 
-## Non publié (jalons J51a-1 et J51a-ui)
+## Non publié (jalons J51a-1, J51a-ui et J51d-1)
+
+- Bot officiel (J51d-1) : contexte des commandes, `InteractionContext` (`"guild"` ou `"bot_dm"`), `SlashCommandBuilder(..., contexts=[...])` et `set_contexts(...)`, refus local d’une liste vide, d’un doublon, d’un contexte inconnu ou de `bot_dm` sur un menu contextuel. Seul le bot officiel de l’instance peut déclarer `bot_dm` (le serveur répond `40048` aux autres).
+- Interactions en message privé (J51d-1) : `Interaction.context`, `Interaction.in_dm`, `Interaction.dm_id` ; `guild_id` vaut `""` dans un MP. `InteractionPayload.guild_id` devient facultatif.
+- `bot.send_dm(membre, texte="", *, embeds=, components=, files=)` : fiches, boutons et fichiers, que le serveur n’accepte que du bot officiel ; un autre robot reste au texte seul. Refus local d’un MP vide.
+- `User.official` (facultatif), `DmMessage.app` (fiche et composants d’un message de robot), `CommandSpec.contexts`, `OfficialAi` et `api.official_ai()` (`GET /official-bot/ai`, réglage d’IA de l’instance, jamais de clé).
 
 - Menus (J51a-ui) : `SelectMenuBuilder.add_option(..., emoji=)` (32 caractères au plus) ; au plus `max_values` options `default` ; `EntitySelectBuilder(..., channel_types=, default_values=)`, `set_channel_types(...)` (menu de salons seulement), `set_default_values(...)` (identifiants distincts, `max_values` au plus), aussi en arguments de `users`, `roles` et `channels`.
 - `ApplicationInfo.sessions` (facultatif) : nombre de sessions gateway ouvertes par l’application au moment du `READY`, elle comprise (serveur J51a-1). Un robot qui ne doit tourner qu’une fois s’arrête quand il vaut plus de 1.

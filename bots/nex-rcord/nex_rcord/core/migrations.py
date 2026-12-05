@@ -42,6 +42,8 @@ CUSTOM_KINDS: tuple[str, ...] = ("text", "embed")
 THEME_KEYS: tuple[str, ...] = ("communaute", "gaming", "etudes")
 DEPLOYMENT_STATUSES: tuple[str, ...] = ("running", "done", "failed", "interrupted")
 STAT_KINDS: tuple[str, ...] = ("members", "humans", "bots", "voice", "goal")
+TIMER_KINDS: tuple[str, ...] = ("timer", "pomodoro")
+POMODORO_PHASES: tuple[str, ...] = ("work", "rest")
 
 
 @dataclass(frozen=True)
@@ -74,6 +76,9 @@ _CUSTOM = _listed(CUSTOM_KINDS)
 _THEMES = _listed(THEME_KEYS)
 _DEPLOYMENTS = _listed(DEPLOYMENT_STATUSES)
 _STATS = _listed(STAT_KINDS)
+_TIMERS = _listed(TIMER_KINDS)
+_PHASES = _listed(POMODORO_PHASES)
+_OPTIONAL_GUILD = "guild_id TEXT REFERENCES guild_settings (guild_id) ON DELETE CASCADE"
 _GUILD = "guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE"
 
 
@@ -1124,6 +1129,134 @@ MIGRATIONS: tuple[Migration, ...] = (
             )
             """,
             "CREATE UNIQUE INDEX stats_one_per_kind ON stats_channels (guild_id, kind)",
+        ),
+    ),
+    Migration(
+        9,
+        "companion: absences, activity, voice time, timers, reminders, zones and rates",
+        (
+            f"""
+            CREATE TABLE companion_settings (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                {_flag("afk_notices", 1)},
+                notice_seconds INTEGER NOT NULL DEFAULT 30 CHECK (notice_seconds BETWEEN 5 AND 300),
+                {_flag("activity", 1)},
+                {_flag("channel_alerts", 1)},
+                updated_at INTEGER NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE afk_status (
+                user_id TEXT PRIMARY KEY,
+                reason TEXT NOT NULL DEFAULT '' CHECK (length(reason) <= 120),
+                since INTEGER NOT NULL,
+                until INTEGER CHECK (until IS NULL OR until > since),
+                absence_id INTEGER NOT NULL
+            )
+            """,
+            f"""
+            CREATE TABLE afk_mentions (
+                user_id TEXT NOT NULL,
+                message_id TEXT NOT NULL,
+                {_GUILD},
+                channel_id TEXT NOT NULL,
+                author_id TEXT NOT NULL,
+                absence_id INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (user_id, message_id)
+            )
+            """,
+            "CREATE INDEX afk_mentions_absence ON afk_mentions (user_id, absence_id, created_at)",
+            f"""
+            CREATE TABLE activity_counts (
+                {_GUILD},
+                channel_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                slot INTEGER NOT NULL,
+                messages INTEGER NOT NULL DEFAULT 0 CHECK (messages >= 0),
+                PRIMARY KEY (guild_id, channel_id, user_id, slot)
+            ) WITHOUT ROWID
+            """,
+            "CREATE INDEX activity_counts_user ON activity_counts (user_id, slot)",
+            f"""
+            CREATE TABLE voice_seconds (
+                {_GUILD},
+                user_id TEXT NOT NULL,
+                slot INTEGER NOT NULL,
+                seconds INTEGER NOT NULL DEFAULT 0 CHECK (seconds BETWEEN 0 AND 900),
+                PRIMARY KEY (guild_id, user_id, slot)
+            ) WITHOUT ROWID
+            """,
+            "CREATE INDEX voice_seconds_user ON voice_seconds (user_id, slot)",
+            """
+            CREATE TABLE echo_voice_days (
+                user_id TEXT NOT NULL,
+                day INTEGER NOT NULL,
+                seconds INTEGER NOT NULL CHECK (seconds BETWEEN 0 AND 86400),
+                PRIMARY KEY (user_id, day)
+            ) WITHOUT ROWID
+            """,
+            """
+            CREATE TABLE companion_prefs (
+                user_id TEXT PRIMARY KEY,
+                zone TEXT CHECK (zone IS NULL OR length(zone) BETWEEN 1 AND 64),
+                updated_at INTEGER NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE exchange_rates (
+                user_id TEXT NOT NULL,
+                base TEXT NOT NULL CHECK (length(base) = 3),
+                quote TEXT NOT NULL CHECK (length(quote) = 3 AND quote <> base),
+                rate REAL NOT NULL CHECK (rate > 0),
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (user_id, base, quote)
+            )
+            """,
+            f"""
+            CREATE TABLE companion_timers (
+                timer_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                {_OPTIONAL_GUILD},
+                channel_id TEXT,
+                kind TEXT NOT NULL CHECK (kind IN ({_TIMERS})),
+                label TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 80),
+                duration INTEGER NOT NULL CHECK (duration BETWEEN 5 AND 86400),
+                ends_at INTEGER,
+                remaining INTEGER CHECK (remaining IS NULL OR remaining > 0),
+                phase TEXT CHECK (phase IS NULL OR phase IN ({_PHASES})),
+                cycle INTEGER NOT NULL DEFAULT 1 CHECK (cycle >= 1),
+                cycles INTEGER NOT NULL DEFAULT 1 CHECK (cycles BETWEEN 1 AND 12),
+                rest INTEGER NOT NULL DEFAULT 0 CHECK (rest BETWEEN 0 AND 1800),
+                created_at INTEGER NOT NULL,
+                CHECK ((ends_at IS NULL) <> (remaining IS NULL)),
+                CHECK (channel_id IS NULL OR guild_id IS NOT NULL),
+                CHECK ((kind = 'pomodoro') = (phase IS NOT NULL))
+            )
+            """,
+            "CREATE INDEX companion_timers_due ON companion_timers (ends_at) WHERE ends_at IS NOT NULL",
+            "CREATE UNIQUE INDEX companion_timers_label ON companion_timers (user_id, label)",
+            f"""
+            CREATE TABLE companion_reminders (
+                reminder_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                {_OPTIONAL_GUILD},
+                channel_id TEXT,
+                body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 500),
+                due_at INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                CHECK (channel_id IS NULL OR guild_id IS NOT NULL)
+            )
+            """,
+            "CREATE INDEX companion_reminders_due ON companion_reminders (due_at)",
+            """
+            CREATE TABLE echo_imports (
+                source TEXT NOT NULL,
+                item TEXT NOT NULL,
+                imported_at INTEGER NOT NULL,
+                PRIMARY KEY (source, item)
+            ) WITHOUT ROWID
+            """,
         ),
     ),
 )
