@@ -51,15 +51,22 @@ function Get-TreeStats([string]$Path) {
   [pscustomobject]@{ Size = $size; Newest = $newest }
 }
 
+function Test-ProfileDir([System.IO.DirectoryInfo]$Dir) {
+  foreach ($marker in @(".fingerprint", ".cargo-lock", ".cargo-build-lock")) {
+    if (Test-Path -LiteralPath (Join-Path $Dir.FullName $marker)) { return $true }
+  }
+  $false
+}
+
 function Get-ProfileDirs {
   $found = New-Object System.Collections.Generic.List[System.IO.DirectoryInfo]
   foreach ($first in (New-Object System.IO.DirectoryInfo $target).GetDirectories()) {
-    if (Test-Path -LiteralPath (Join-Path $first.FullName ".fingerprint")) {
+    if (Test-ProfileDir $first) {
       $found.Add($first)
       continue
     }
     foreach ($second in $first.GetDirectories()) {
-      if (Test-Path -LiteralPath (Join-Path $second.FullName ".fingerprint")) { $found.Add($second) }
+      if (Test-ProfileDir $second) { $found.Add($second) }
     }
   }
   $found
@@ -129,6 +136,45 @@ function Get-UnitShape([string]$Text) {
   $parts -join ";"
 }
 
+function New-Unit([string]$Package) {
+  [pscustomobject]@{
+    Package = $Package
+    Kinds = New-Object System.Collections.Generic.List[string]
+    Shapes = New-Object System.Collections.Generic.List[string]
+    Compiler = ""
+    CompilerTime = [datetime]::MinValue
+    Paths = New-Object System.Collections.Generic.List[string]
+    Size = [long]0
+    Newest = [datetime]::MinValue
+    Stems = @{}
+    Outputs = @{}
+  }
+}
+
+function Add-Fingerprints($Unit, [System.IO.DirectoryInfo]$Dir) {
+  foreach ($entry in $Dir.GetFiles()) {
+    if ($entry.Extension -ne ".json") { continue }
+    $Unit.Kinds.Add($entry.BaseName)
+    try {
+      $text = [System.IO.File]::ReadAllText($entry.FullName)
+      if ($text -match '^\{"rustc":(?<rustc>[0-9]+)') {
+        $Unit.Compiler = $Matches.rustc
+        if ($entry.LastWriteTime -gt $Unit.CompilerTime) { $Unit.CompilerTime = $entry.LastWriteTime }
+      }
+      $Unit.Shapes.Add((Get-UnitShape $text))
+    } catch {
+      $script:unreadable++
+    }
+  }
+}
+
+function Set-UnitStats($Unit, [string]$Path) {
+  $stats = Get-TreeStats $Path
+  $Unit.Paths.Add($Path)
+  $Unit.Size += $stats.Size
+  if ($stats.Newest -gt $Unit.Newest) { $Unit.Newest = $stats.Newest }
+}
+
 function Get-HotCandidates([System.IO.DirectoryInfo]$ProfileDir, $Workspace) {
   $candidates = New-Object System.Collections.Generic.List[object]
   $units = @{}
@@ -136,47 +182,16 @@ function Get-HotCandidates([System.IO.DirectoryInfo]$ProfileDir, $Workspace) {
   $deps = Join-Path $ProfileDir.FullName "deps"
   $build = Join-Path $ProfileDir.FullName "build"
   $incremental = Join-Path $ProfileDir.FullName "incremental"
-  $latestCompiler = ""
-  $latestTime = [datetime]::MinValue
 
-  foreach ($dir in (New-Object System.IO.DirectoryInfo $fingerprints).GetDirectories()) {
-    if (-not ($dir.Name -match $hashPattern)) { continue }
-    $hash = $Matches.hash
-    $package = $Matches.stem
-    $kinds = @()
-    $shapes = @()
-    $compiler = ""
-    $newest = [datetime]::MinValue
-    $size = [long]0
-    foreach ($entry in $dir.GetFiles()) {
-      $size += $entry.Length
-      if ($entry.LastWriteTime -gt $newest) { $newest = $entry.LastWriteTime }
-      if ($entry.Extension -ne ".json") { continue }
-      $kinds += $entry.BaseName
-      try {
-        $text = [System.IO.File]::ReadAllText($entry.FullName)
-        if ($text -match '^\{"rustc":(?<rustc>[0-9]+)') { $compiler = $Matches.rustc }
-        $shapes += (Get-UnitShape $text)
-      } catch {
-        $script:unreadable++
-      }
-      if ($compiler -and $entry.LastWriteTime -gt $latestTime) {
-        $latestTime = $entry.LastWriteTime
-        $latestCompiler = $compiler
-      }
+  if (Test-Path -LiteralPath $fingerprints) {
+    foreach ($dir in (New-Object System.IO.DirectoryInfo $fingerprints).GetDirectories()) {
+      if (-not ($dir.Name -match $hashPattern)) { continue }
+      $hash = $Matches.hash
+      $unit = New-Unit $Matches.stem
+      Add-Fingerprints $unit $dir
+      Set-UnitStats $unit $dir.FullName
+      $units[$hash] = $unit
     }
-    $units[$hash] = [pscustomobject]@{
-      Package = $package
-      Kinds = @($kinds | Sort-Object)
-      Shape = (@($shapes | Sort-Object) -join "|")
-      Compiler = $compiler
-      Paths = New-Object System.Collections.Generic.List[string]
-      Size = $size
-      Newest = $newest
-      Stems = @{}
-      Outputs = @{}
-    }
-    $units[$hash].Paths.Add($dir.FullName)
   }
 
   if (Test-Path -LiteralPath $deps) {
@@ -185,19 +200,7 @@ function Get-HotCandidates([System.IO.DirectoryInfo]$ProfileDir, $Workspace) {
       $hash = $Matches.hash
       $stem = $Matches.stem
       if ($entry.Extension -eq ".rlib" -or $entry.Extension -eq ".rmeta") { $stem = $stem -replace '^lib', '' }
-      if (-not $units.ContainsKey($hash)) {
-        $units[$hash] = [pscustomobject]@{
-          Package = ""
-          Kinds = @()
-          Shape = ""
-          Compiler = ""
-          Paths = New-Object System.Collections.Generic.List[string]
-          Size = [long]0
-          Newest = [datetime]::MinValue
-          Stems = @{}
-          Outputs = @{}
-        }
-      }
+      if (-not $units.ContainsKey($hash)) { $units[$hash] = New-Unit "" }
       $unit = $units[$hash]
       $unit.Paths.Add($entry.FullName)
       $unit.Size += $entry.Length
@@ -209,25 +212,52 @@ function Get-HotCandidates([System.IO.DirectoryInfo]$ProfileDir, $Workspace) {
 
   if (Test-Path -LiteralPath $build) {
     foreach ($dir in (New-Object System.IO.DirectoryInfo $build).GetDirectories()) {
-      if (-not ($dir.Name -match $hashPattern)) { continue }
-      $hash = $Matches.hash
-      if (-not $units.ContainsKey($hash)) { continue }
-      $stats = Get-TreeStats $dir.FullName
-      $units[$hash].Paths.Add($dir.FullName)
-      $units[$hash].Size += $stats.Size
-      if ($stats.Newest -gt $units[$hash].Newest) { $units[$hash].Newest = $stats.Newest }
+      if ($dir.Name -match $hashPattern) {
+        $hash = $Matches.hash
+        if ($units.ContainsKey($hash)) { Set-UnitStats $units[$hash] $dir.FullName }
+        continue
+      }
+      foreach ($unitDir in $dir.GetDirectories()) {
+        if ($unitDir.Name -notmatch '^[0-9a-f]{16}$') { continue }
+        $fingerprintDir = New-Object System.IO.DirectoryInfo (Join-Path $unitDir.FullName "fingerprint")
+        if (-not $fingerprintDir.Exists) { continue }
+        $unit = New-Unit $dir.Name
+        Add-Fingerprints $unit $fingerprintDir
+        $outDir = New-Object System.IO.DirectoryInfo (Join-Path $unitDir.FullName "out")
+        if ($outDir.Exists) {
+          foreach ($entry in $outDir.GetFiles()) { $unit.Outputs[$entry.Extension] = $true }
+        }
+        Set-UnitStats $unit $unitDir.FullName
+        $units["$($dir.Name)/$($unitDir.Name)"] = $unit
+      }
+    }
+  }
+
+  if ($units.Count -eq 0) {
+    Write-Host "clean-target: no cargo build unit recognised in $($ProfileDir.FullName); this cargo layout is unknown to the script, so the profile is left untouched."
+    return $candidates
+  }
+
+  $latestCompiler = ""
+  $latestTime = [datetime]::MinValue
+  foreach ($unit in @($units.Values)) {
+    if ($unit.Compiler -and $unit.CompilerTime -gt $latestTime) {
+      $latestTime = $unit.CompilerTime
+      $latestCompiler = $unit.Compiler
     }
   }
 
   $identities = @{}
   foreach ($unit in @($units.Values)) {
+    $kinds = @($unit.Kinds | Sort-Object)
+    $shape = (@($unit.Shapes | Sort-Object) -join "|")
     $linked = $unit.Outputs.ContainsKey(".rlib") -or $unit.Outputs.ContainsKey(".exe") -or $unit.Outputs.ContainsKey(".dll") -or $unit.Outputs.ContainsKey("")
     if ($unit.Package) {
-      $identity = "{0}|{1}|{2}|{3}" -f $unit.Package, ($unit.Kinds -join ","), $unit.Shape, $linked
+      $identity = "{0}|{1}|{2}|{3}" -f $unit.Package, ($kinds -join ","), $shape, $linked
     } else {
       $identity = "|{0}|{1}" -f ((@($unit.Stems.Keys) | Sort-Object) -join ","), $linked
     }
-    $targets = Get-FinalTarget $unit.Kinds
+    $targets = Get-FinalTarget $kinds
     $isFinal = ($null -ne $targets) -or (-not $unit.Package -and ($unit.Outputs.ContainsKey(".exe") -or $unit.Outputs.ContainsKey("")))
     $orphan = ""
     if ($Workspace.Known -and $null -ne $targets -and $Workspace.Packages.ContainsKey($unit.Package)) {
@@ -236,7 +266,7 @@ function Get-HotCandidates([System.IO.DirectoryInfo]$ProfileDir, $Workspace) {
       }
     }
     if ($latestCompiler -and $unit.Compiler -and $unit.Compiler -ne $latestCompiler) { $orphan = "older compiler" }
-    if ($unit.Package) { $title = "{0} {1}" -f $unit.Package, ($unit.Kinds -join ",") } else { $title = (@($unit.Stems.Keys) | Sort-Object) -join "," }
+    if ($unit.Package) { $title = "{0} {1}" -f $unit.Package, ($kinds -join ",") } else { $title = (@($unit.Stems.Keys) | Sort-Object) -join "," }
     $unit | Add-Member -NotePropertyName Identity -NotePropertyValue $identity
     $unit | Add-Member -NotePropertyName Final -NotePropertyValue $isFinal
     $unit | Add-Member -NotePropertyName Orphan -NotePropertyValue $orphan
