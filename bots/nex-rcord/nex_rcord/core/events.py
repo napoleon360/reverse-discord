@@ -11,6 +11,8 @@ from typing import Any, cast
 
 from rcord_bot.constants import RCORD_EPOCH_MS
 
+from .ownership import CORE, OwnedList, Rank, Restore
+
 TICK_SECONDS = 1.0
 HUSH_SECONDS = 60.0
 
@@ -155,39 +157,55 @@ class EventHub:
     def __init__(self, clock: Callable[[], float] = time.time, logger: logging.Logger | None = None) -> None:
         self._clock = clock
         self._log = logger or logging.getLogger("nex.events")
-        self._joins: list[tuple[str, JoinHandler]] = []
-        self._leaves: list[tuple[str, LeaveHandler]] = []
-        self._edits: list[tuple[str, EditHandler]] = []
-        self._verified: list[tuple[str, VerifiedHandler]] = []
-        self._voice: list[tuple[str, VoiceHandler]] = []
-        self._periodic: list[_Periodic] = []
+        self.owner = CORE
+        self._joins: OwnedList[tuple[str, JoinHandler]] = OwnedList()
+        self._leaves: OwnedList[tuple[str, LeaveHandler]] = OwnedList()
+        self._edits: OwnedList[tuple[str, EditHandler]] = OwnedList()
+        self._verified: OwnedList[tuple[str, VerifiedHandler]] = OwnedList()
+        self._voice: OwnedList[tuple[str, VoiceHandler]] = OwnedList()
+        self._periodic: OwnedList[_Periodic] = OwnedList()
         self._once: list[_Once] = []
         self._order = itertools.count()
         self._ticking = False
         self._hushed: dict[tuple[str, str], float] = {}
 
     def on_join(self, name: str, handler: JoinHandler) -> None:
-        self._joins.append((name, handler))
+        self._joins.add(self.owner, (name, handler))
 
     def on_leave(self, name: str, handler: LeaveHandler) -> None:
-        self._leaves.append((name, handler))
+        self._leaves.add(self.owner, (name, handler))
 
     def on_edit(self, name: str, handler: EditHandler) -> None:
-        self._edits.append((name, handler))
+        self._edits.add(self.owner, (name, handler))
 
     def on_verified(self, name: str, handler: VerifiedHandler) -> None:
-        self._verified.append((name, handler))
+        self._verified.add(self.owner, (name, handler))
 
     def on_voice(self, name: str, handler: VoiceHandler) -> None:
-        self._voice.append((name, handler))
+        self._voice.add(self.owner, (name, handler))
 
     def every(self, name: str, seconds: float, job: Job) -> None:
         if seconds < TICK_SECONDS:
             raise ValueError("a periodic job runs at most once per tick")
-        self._periodic.append(_Periodic(name, seconds, job))
+        self._periodic.add(self.owner, _Periodic(name, seconds, job))
 
     def later(self, name: str, seconds: float, job: Job) -> None:
         heapq.heappush(self._once, _Once(self._clock() + max(0.0, seconds), next(self._order), name, job))
+
+    def forget(self, owner: str) -> Restore:
+        restores = [lists.forget(owner) for lists in (self._joins, self._leaves, self._edits, self._verified, self._voice)]
+        restores.append(self._periodic.forget(owner))
+
+        def restore() -> None:
+            for step in restores:
+                step()
+
+        return restore
+
+    def reorder(self, rank: Rank) -> None:
+        for lists in (self._joins, self._leaves, self._edits, self._verified, self._voice):
+            lists.reorder(rank)
+        self._periodic.reorder(rank)
 
     @property
     def registered(self) -> dict[str, list[str]]:

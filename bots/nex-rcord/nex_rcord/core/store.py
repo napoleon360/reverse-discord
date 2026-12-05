@@ -80,6 +80,13 @@ GUILD_TABLES: tuple[str, ...] = (
     "tempvoice_settings",
     "tempvoice_hubs",
     "tempvoice_channels",
+    "fun_polls",
+    "fun_poll_votes",
+    "custom_commands",
+    "theme_deployments",
+    "guild_themes",
+    "stats_settings",
+    "stats_channels",
 )
 
 
@@ -408,6 +415,9 @@ class Store:
             "INSERT INTO command_sync (application_id, digest, synced_at) VALUES (?, ?, ?) ON CONFLICT (application_id) DO UPDATE SET digest = excluded.digest, synced_at = excluded.synced_at",
             (application_id, digest, self.now()),
         )
+
+    def present_guilds(self) -> list[str]:
+        return [str(row["guild_id"]) for row in self.db.all("SELECT guild_id FROM guild_settings WHERE left_at IS NULL ORDER BY guild_id")]
 
     def known_guilds(self) -> list[str]:
         return [str(row["guild_id"]) for row in self.db.all("SELECT guild_id FROM guild_settings ORDER BY guild_id")]

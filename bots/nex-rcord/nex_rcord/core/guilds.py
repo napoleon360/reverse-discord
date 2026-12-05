@@ -32,6 +32,28 @@ class MemberInfo:
 
 
 @dataclass(frozen=True)
+class MemberProfile:
+    user_id: str
+    username: str
+    display_name: str
+    nick: str | None
+    avatar_url: str | None
+    banner_url: str | None
+    bot: bool
+    role_ids: tuple[str, ...]
+    timed_out_until: int | None
+
+
+@dataclass(frozen=True)
+class GuildInfo:
+    guild_id: str
+    name: str
+    owner_id: str
+    icon_url: str | None
+    banner_url: str | None
+
+
+@dataclass(frozen=True)
 class BanInfo:
     user_id: str
     name: str
@@ -182,6 +204,10 @@ class GuildPort(Protocol):
 
     async def member(self, guild_id: str, user_id: str) -> MemberInfo | None: ...
 
+    async def profile(self, guild_id: str, user_id: str) -> MemberProfile | None: ...
+
+    async def guild_info(self, guild_id: str) -> GuildInfo: ...
+
     async def permissions(self, guild_id: str, user_id: str) -> int: ...
 
     async def channel_permissions(self, channel_id: str, user_id: str) -> int: ...
@@ -240,6 +266,10 @@ class GuildPort(Protocol):
 
     async def create_voice_channel(self, guild_id: str, name: str, parent_id: str | None, user_limit: int, reason: str | None) -> ChannelInfo: ...
 
+    async def create_category(self, guild_id: str, name: str, reason: str | None) -> ChannelInfo: ...
+
+    async def create_role(self, guild_id: str, name: str, color: int, hoist: bool, reason: str | None) -> Role: ...
+
     async def edit_channel(self, channel_id: str, *, name: str | None = None, user_limit: int | None = None, reason: str | None = None) -> None: ...
 
     async def move_member(self, guild_id: str, user_id: str, channel_id: str, reason: str | None) -> None: ...
@@ -286,6 +316,28 @@ class BotGuilds:
         user = detail["user"]
         name = detail.get("nick") or user.get("display_name") or user["username"]
         return MemberInfo(user["id"], name, tuple(detail["role_ids"]), detail.get("timed_out_until"), bool(user.get("bot", False)), user.get("avatar_url"))
+
+    async def profile(self, guild_id: str, user_id: str) -> MemberProfile | None:
+        try:
+            detail = await self._bot.api.member(guild_id, user_id)
+        except NotFoundError:
+            return None
+        user = detail["user"]
+        return MemberProfile(
+            user["id"],
+            user["username"],
+            user.get("display_name") or user["username"],
+            detail.get("nick"),
+            user.get("avatar_url"),
+            user.get("banner_url"),
+            bool(user.get("bot", False)),
+            tuple(detail["role_ids"]),
+            detail.get("timed_out_until"),
+        )
+
+    async def guild_info(self, guild_id: str) -> GuildInfo:
+        guild = await self._bot.cache.guild(guild_id)
+        return GuildInfo(guild["id"], guild["name"], guild["owner_id"], guild.get("icon_url"), guild.get("banner_url"))
 
     async def permissions(self, guild_id: str, user_id: str) -> int:
         return await self._bot.cache.member_permissions(guild_id, user_id)
@@ -412,6 +464,13 @@ class BotGuilds:
     async def create_voice_channel(self, guild_id: str, name: str, parent_id: str | None, user_limit: int, reason: str | None) -> ChannelInfo:
         created = await self._bot.create_voice_channel(guild_id, name, parent_id=parent_id, user_limit=user_limit or None, reason=audit_reason(reason))
         return ChannelInfo(created["id"], created["name"], created["kind"], created.get("parent_id"))
+
+    async def create_category(self, guild_id: str, name: str, reason: str | None) -> ChannelInfo:
+        created = await self._bot.create_category(guild_id, name, reason=audit_reason(reason))
+        return ChannelInfo(created["id"], created["name"], created["kind"], created.get("parent_id"))
+
+    async def create_role(self, guild_id: str, name: str, color: int, hoist: bool, reason: str | None) -> Role:
+        return await self._bot.api.create_role(guild_id, name=name, color=color, hoist=hoist, permissions=0, mentionable=False, reason=audit_reason(reason))
 
     async def edit_channel(self, channel_id: str, *, name: str | None = None, user_limit: int | None = None, reason: str | None = None) -> None:
         await self._bot.edit_channel(channel_id, name=name, user_limit=user_limit, reason=audit_reason(reason))

@@ -661,6 +661,7 @@ def rate_limited(event: RateLimitEvent) -> None:
 
 
 async def main() -> None:
+    print("Exemple léger du SDK. Pour un robot communautaire complet et maintenu (modération, niveaux, économie, musique, tickets, jeux), voyez bots/nex-rcord/ dans le dépôt rcord.", flush=True)
     for cog in (UtilityCog(), WelcomeCog(), ModerationCog(), TicketsCog(), RolesCog(), MusicCog()):
         await bot.add_cog(cog)
     runner = asyncio.create_task(bot.start())

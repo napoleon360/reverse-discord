@@ -26,6 +26,7 @@ POSTABLE: Final = frozenset({"text"})
 SWEEP_EVERY: Final = 15.0
 PANEL_GAP: Final = 5.0
 EDITS_PER_SWEEP: Final = 5
+REMINDERS_PER_SWEEP: Final = 8
 LIST_PAGE: Final = 10
 NAMES_SHOWN: Final = 20
 CHOICES_MAX: Final = 25
@@ -217,9 +218,13 @@ class EventsCog:
     async def sweep(self) -> None:
         now = self.now()
         guild_names: dict[str, str] = {}
+        sent = 0
         for reminder in self.events.due_reminders(now):
+            if sent >= REMINDERS_PER_SWEEP:
+                break
             if not self.events.claim_reminder(reminder):
                 continue
+            sent += 1
             event = reminder.event
             if event.guild_id not in guild_names:
                 guild_names[event.guild_id] = await self.guilds.guild_name(event.guild_id)

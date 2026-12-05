@@ -37,6 +37,11 @@ EVENT_STATUSES: tuple[str, ...] = ("scheduled", "started", "cancelled")
 RSVP_STATUSES: tuple[str, ...] = ("going", "maybe", "declined", "waiting")
 SUGGESTION_STATUSES: tuple[str, ...] = ("pending", "review", "accepted", "refused", "implemented")
 TEMPVOICE_STATUSES: tuple[str, ...] = ("creating", "active")
+POLL_STATUSES: tuple[str, ...] = ("open", "closed")
+CUSTOM_KINDS: tuple[str, ...] = ("text", "embed")
+THEME_KEYS: tuple[str, ...] = ("communaute", "gaming", "etudes")
+DEPLOYMENT_STATUSES: tuple[str, ...] = ("running", "done", "failed", "interrupted")
+STAT_KINDS: tuple[str, ...] = ("members", "humans", "bots", "voice", "goal")
 
 
 @dataclass(frozen=True)
@@ -64,6 +69,11 @@ _EVENTS = _listed(EVENT_STATUSES)
 _RSVPS = _listed(RSVP_STATUSES)
 _SUGGESTIONS = _listed(SUGGESTION_STATUSES)
 _TEMPVOICE = _listed(TEMPVOICE_STATUSES)
+_POLLS = _listed(POLL_STATUSES)
+_CUSTOM = _listed(CUSTOM_KINDS)
+_THEMES = _listed(THEME_KEYS)
+_DEPLOYMENTS = _listed(DEPLOYMENT_STATUSES)
+_STATS = _listed(STAT_KINDS)
 _GUILD = "guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE"
 
 
@@ -1014,6 +1024,106 @@ MIGRATIONS: tuple[Migration, ...] = (
             )
             """,
             "CREATE UNIQUE INDEX tempvoice_one_per_owner ON tempvoice_channels (guild_id, owner_id)",
+        ),
+    ),
+    Migration(
+        8,
+        "polls, custom commands, server themes and statistics channels",
+        (
+            f"""
+            CREATE TABLE fun_polls (
+                poll_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                {_GUILD},
+                channel_id TEXT NOT NULL,
+                message_id TEXT UNIQUE,
+                author_id TEXT NOT NULL,
+                question TEXT NOT NULL CHECK (length(question) BETWEEN 1 AND 300),
+                answers TEXT NOT NULL CHECK (length(answers) BETWEEN 2 AND 1200),
+                answer_count INTEGER NOT NULL CHECK (answer_count BETWEEN 2 AND 10),
+                status TEXT NOT NULL CHECK (status IN ({_POLLS})),
+                created_at INTEGER NOT NULL,
+                ends_at INTEGER NOT NULL,
+                closed_at INTEGER,
+                CHECK (ends_at > created_at),
+                CHECK (status = 'open' OR closed_at IS NOT NULL)
+            )
+            """,
+            "CREATE INDEX fun_polls_due ON fun_polls (status, ends_at)",
+            f"""
+            CREATE TABLE fun_poll_votes (
+                {_GUILD},
+                poll_id INTEGER NOT NULL REFERENCES fun_polls (poll_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                choice INTEGER NOT NULL CHECK (choice BETWEEN 0 AND 9),
+                voted_at INTEGER NOT NULL,
+                PRIMARY KEY (poll_id, user_id)
+            )
+            """,
+            f"""
+            CREATE TABLE custom_commands (
+                {_GUILD},
+                name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 32 AND name = lower(name)),
+                keyword TEXT CHECK (keyword IS NULL OR (length(keyword) BETWEEN 1 AND 32 AND keyword = lower(keyword) AND instr(keyword, '%') = 0 AND instr(keyword, ' ') = 0)),
+                kind TEXT NOT NULL CHECK (kind IN ({_CUSTOM})),
+                body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 2000),
+                color INTEGER CHECK (color IS NULL OR color BETWEEN 0 AND 16777215),
+                role_id TEXT,
+                author_id TEXT NOT NULL,
+                uses INTEGER NOT NULL DEFAULT 0 CHECK (uses >= 0),
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, name),
+                CHECK (kind = 'text' OR color IS NOT NULL)
+            )
+            """,
+            "CREATE UNIQUE INDEX custom_commands_keyword ON custom_commands (guild_id, keyword) WHERE keyword IS NOT NULL",
+            f"""
+            CREATE TABLE theme_deployments (
+                deployment_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                {_GUILD},
+                theme TEXT NOT NULL CHECK (theme IN ({_THEMES})),
+                actor_id TEXT NOT NULL,
+                status TEXT NOT NULL CHECK (status IN ({_DEPLOYMENTS})),
+                created INTEGER NOT NULL DEFAULT 0 CHECK (created >= 0),
+                skipped INTEGER NOT NULL DEFAULT 0 CHECK (skipped >= 0),
+                failed INTEGER NOT NULL DEFAULT 0 CHECK (failed >= 0),
+                started_at INTEGER NOT NULL,
+                finished_at INTEGER,
+                CHECK (status = 'running' OR finished_at IS NOT NULL)
+            )
+            """,
+            "CREATE UNIQUE INDEX theme_one_running ON theme_deployments (guild_id) WHERE status = 'running'",
+            f"""
+            CREATE TABLE guild_themes (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                theme TEXT NOT NULL CHECK (theme IN ({_THEMES})),
+                deployment_id INTEGER REFERENCES theme_deployments (deployment_id) ON DELETE SET NULL,
+                applied_by TEXT NOT NULL,
+                applied_at INTEGER NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE stats_settings (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                category_id TEXT,
+                updated_at INTEGER NOT NULL
+            )
+            """,
+            f"""
+            CREATE TABLE stats_channels (
+                channel_id TEXT PRIMARY KEY,
+                {_GUILD},
+                kind TEXT NOT NULL CHECK (kind IN ({_STATS})),
+                goal INTEGER CHECK (goal IS NULL OR goal BETWEEN 1 AND 10000000),
+                last_value INTEGER,
+                last_name TEXT,
+                renamed_at INTEGER,
+                created_at INTEGER NOT NULL,
+                CHECK (kind = 'goal' OR goal IS NULL),
+                CHECK (kind <> 'goal' OR goal IS NOT NULL)
+            )
+            """,
+            "CREATE UNIQUE INDEX stats_one_per_kind ON stats_channels (guild_id, kind)",
         ),
     ),
 )

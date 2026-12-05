@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import unittest
 
-from nex_rcord.cogs.help import category_of, fold
+from nex_rcord.cogs.help import ALIASES, CATEGORY_ORDER, category_of, fold
 from nex_rcord.ui import LOCKED, PANEL_TTL, panel_id
 
 from .slash import Panels, Reply
@@ -31,7 +31,7 @@ class HelpCenter(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(counts["Accueil et rôles"], f"{sum(1 for command in commands if category_of(command) == 'welcome')} commande(s)")
         self.assertEqual(counts["Niveaux"], f"{sum(1 for command in commands if category_of(command) == 'levels')} commande(s)")
         self.assertEqual(counts["Menus contextuels"], f"{len(self.panels.registry.menus)} commande(s)")
-        self.assertEqual(reply.option_values("help:cat"), ["general", "moderation", "security", "welcome", "levels", "economy", "casino", "music", "tickets", "community", "config", "menus"])
+        self.assertEqual(reply.option_values("help:cat"), ["general", "fun", "moderation", "security", "welcome", "levels", "economy", "casino", "music", "tickets", "community", "config", "menus", "owner"])
         self.assertEqual(reply.labels, ["Rechercher"])
 
     async def test_every_registered_command_is_listed_once(self) -> None:
@@ -89,7 +89,7 @@ class HelpCenter(unittest.IsolatedAsyncioTestCase):
         opened = await self.panels.click(MEMBER, home.button("Rechercher")["custom_id"])
         self.assertEqual(opened.kind, "modal")
         field = opened.body["components"][0]
-        self.assertEqual((field["custom_id"], field["min_length"], field["max_length"]), ("requete", 2, 50))
+        self.assertEqual((field["custom_id"], field["min_length"], field["max_length"]), ("requete", 1, 50))
         self.assertTrue(field["placeholder"].startswith("Ex. "))
         single = await self.panels.submit(MEMBER, opened.body["custom_id"], {"requete": "DEVERROUILLER"})
         self.assertEqual(single.kind, "update_message")
@@ -111,6 +111,53 @@ class HelpCenter(unittest.IsolatedAsyncioTestCase):
         fields = {field["name"]: field["value"] for field in card.embeds[0]["fields"]}
         self.assertEqual(fields["Où la trouver"], "Clic droit sur un membre › Applications › Warn rapide")
         self.assertEqual(fields["Permission requise"], "Exclure temporairement, ou un rôle modérateur de Nex")
+
+    async def ask(self, author: str, query: str) -> Reply:
+        self.panels.world.clock.advance(3.5)
+        return await self.panels.slash(author, "help", recherche=query)
+
+    async def test_search_takes_aliases_slash_paths_and_accents(self) -> None:
+        alias = await self.ask(MEMBER, "BJ")
+        self.assertEqual(alias.embeds[0]["title"], "/casino blackjack")
+        aliases = next(field["value"] for field in alias.embeds[0]["fields"] if field["name"] == "Alias de recherche")
+        self.assertIn("`bj`", aliases)
+        path = await self.ask(MEMBER, "/mod history")
+        self.assertEqual(path.embeds[0]["title"], "/mod history")
+        accented = await self.ask(MEMBER, "/CONFIG DÉMARRAGE")
+        self.assertEqual(accented.embeds[0]["title"], "/config demarrage")
+        casier = await self.ask(MEMBER, "casier")
+        self.assertEqual(set(LABEL.findall(casier.embeds[0]["description"])), {"/mod history"})
+        self.assertIn("menu:2:Casier", casier.option_values("help:cmd"))
+        for short, title in (("np", "/music nowplaying"), ("rank", "/xp rang"), ("q", "/music queue")):
+            found = await self.ask(MEMBER, short)
+            self.assertEqual(found.embeds[0]["title"], title, short)
+
+    async def test_autocomplete_suggests_commands_and_opens_the_picked_card(self) -> None:
+        choices = await self.panels.autocomplete(MEMBER, "help", "recherche", "rank")
+        self.assertEqual(choices[0]["value"], "slash:xp.rang")
+        self.assertTrue(all(len(choice["name"]) <= 100 for choice in choices))
+        empty = await self.panels.autocomplete(MEMBER, "help", "recherche", "")
+        self.assertEqual(len(empty), 25)
+        card = await self.ask(MEMBER, choices[0]["value"])
+        self.assertEqual(card.embeds[0]["title"], "/xp rang")
+
+    async def test_owner_commands_stay_listed_but_locked(self) -> None:
+        card = await self.ask(OWNER, "/owner botstats")
+        fields = {field["name"]: field["value"] for field in card.embeds[0]["fields"]}
+        self.assertTrue(fields["Votre accès"].startswith(LOCKED))
+        self.assertIn("NEX_OWNER_IDS", fields["Permission requise"])
+        self.panels.registry.owner_ids = frozenset({OWNER})
+        opened = await self.ask(OWNER, "/owner botstats")
+        fields = {field["name"]: field["value"] for field in opened.embeds[0]["fields"]}
+        self.assertEqual(fields["Votre accès"], "Vous pouvez utiliser cette commande.")
+
+    def test_every_command_and_alias_lands_in_a_known_category(self) -> None:
+        paths = {command.path for command in self.panels.registry.commands}
+        for alias, path in ALIASES.items():
+            self.assertIn(path, paths, alias)
+            self.assertEqual(alias, fold(alias))
+        used = {category_of(command) for command in self.panels.registry.commands} | {"menus"}
+        self.assertEqual(used, set(CATEGORY_ORDER))
 
     def test_folding_ignores_case_accents_and_spaces(self) -> None:
         self.assertEqual(fold("  Déverrouiller   UN  Salon "), "deverrouiller un salon")
@@ -208,7 +255,7 @@ class ConfigPanel(unittest.IsolatedAsyncioTestCase):
     async def test_the_diagnostic_is_a_card(self) -> None:
         diagnostic = await self.section("diagnostic")
         names = [field["name"] for field in diagnostic.embeds[0]["fields"]]
-        self.assertEqual(names, ["Permissions de Nex", "Réglages"])
+        self.assertEqual(names, ["Permissions de Nex", "Permissions de Nex (suite)", "Réglages"])
         self.assertIn("point(s) à corriger", diagnostic.embeds[0]["description"])
 
     async def test_erasing_takes_two_steps_and_can_be_cancelled(self) -> None:

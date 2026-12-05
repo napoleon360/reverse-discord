@@ -5,6 +5,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Final
 
+from rcord_bot.models import CommandChoice
+
 from ..core.commands import Args, Command, Context, MenuInfo, Param, option_description_key, syntax
 from ..core.host import Host
 from ..core.permissions import names_of
@@ -30,7 +32,7 @@ from ..ui import (
 )
 
 NAME = "help"
-CATEGORY_ORDER: Final[tuple[Category, ...]] = ("general", "moderation", "security", "welcome", "levels", "economy", "casino", "music", "tickets", "community", "config", "menus")
+CATEGORY_ORDER: Final[tuple[Category, ...]] = ("general", "fun", "moderation", "security", "welcome", "levels", "economy", "casino", "music", "tickets", "community", "config", "menus", "owner")
 ROOT_CATEGORIES: Final[dict[str, Category]] = {
     "mod": "moderation",
     "config": "config",
@@ -45,6 +47,9 @@ ROOT_CATEGORIES: Final[dict[str, Category]] = {
     "evenement": "community",
     "suggestion": "community",
     "birthday": "community",
+    "fun": "fun",
+    "perso": "community",
+    "owner": "owner",
 }
 CONFIG_CATEGORIES: Final[dict[str, Category]] = {
     "automod": "security",
@@ -70,6 +75,37 @@ MAIN_COMMANDS: Final[dict[Category, tuple[str, ...]]] = {
     "community": ("giveaway", "creer"),
     "config": ("config", "voir"),
     "menus": ("Warn rapide",),
+    "fun": ("fun", "sondage"),
+    "owner": ("owner", "botstats"),
+}
+ALIASES: Final[dict[str, tuple[str, ...]]] = {
+    "bj": ("casino", "blackjack"),
+    "slots": ("casino", "machine"),
+    "casier": ("mod", "history"),
+    "purge": ("mod", "clear"),
+    "mute": ("mod", "timeout"),
+    "rank": ("xp", "rang"),
+    "level": ("xp", "rang"),
+    "lb": ("xp", "classement"),
+    "top": ("xp", "classement"),
+    "bal": ("eco", "profil"),
+    "solde": ("eco", "profil"),
+    "np": ("music", "nowplaying"),
+    "q": ("music", "queue"),
+    "poll": ("fun", "sondage"),
+    "rps": ("fun", "pfc"),
+    "coinflip": ("fun", "piece"),
+    "dice": ("fun", "de"),
+    "hug": ("fun", "calin"),
+    "botinfo": ("info", "bot"),
+    "serverinfo": ("info", "serveur"),
+    "userinfo": ("info", "membre"),
+    "whois": ("info", "membre"),
+    "av": ("info", "avatar"),
+    "banner": ("info", "banniere"),
+    "uptime": ("ping",),
+    "setup": ("config", "demarrage"),
+    "tag": ("perso",),
 }
 PAGE_SIZE: Final = 10
 RESULTS_MAX: Final = 25
@@ -117,13 +153,15 @@ class HelpCog:
         self.services = host.services
         self.registry = host.registry
 
-    async def _locked(self, ctx: Context, permissions: tuple[int, ...], moderator_roles: bool, owner_only: bool, cache: dict[tuple[tuple[int, ...], bool, bool], str | None]) -> str | None:
-        key = (permissions, moderator_roles, owner_only)
+    async def _locked(self, ctx: Context, permissions: tuple[int, ...], moderator_roles: bool, owner_only: bool, cache: dict[tuple[tuple[int, ...], bool, bool, bool], str | None], bot_owner_only: bool = False) -> str | None:
+        key = (permissions, moderator_roles, owner_only, bot_owner_only)
         if key in cache:
             return cache[key]
         access = self.services.access
         reason: str | None = None
-        if owner_only and not await access.is_owner(ctx.guild_id, ctx.author_id):
+        if bot_owner_only and ctx.author_id not in self.registry.owner_ids:
+            reason = ctx.t("help.bot_owner_only")
+        elif owner_only and not await access.is_owner(ctx.guild_id, ctx.author_id):
             reason = ctx.t("help.owner_only")
         elif permissions and not await access.has_any(ctx.guild_id, ctx.author_id, permissions, moderator_roles=moderator_roles):
             reason = self._permission_text(ctx, permissions, moderator_roles)
@@ -139,10 +177,10 @@ class HelpCog:
         return ctx.t(f"commands.{command.key}")
 
     async def entries(self, ctx: Context) -> list[Entry]:
-        cache: dict[tuple[tuple[int, ...], bool, bool], str | None] = {}
+        cache: dict[tuple[tuple[int, ...], bool, bool, bool], str | None] = {}
         found: list[Entry] = []
         for command in self.registry.commands:
-            locked = await self._locked(ctx, command.permissions, command.moderator_roles, command.owner_only, cache)
+            locked = await self._locked(ctx, command.permissions, command.moderator_roles, command.owner_only, cache, command.bot_owner_only)
             found.append(Entry(category_of(command), f"{SLASH}:{command.key}", "/" + " ".join(command.path), self._summary(ctx, command), locked, command=command))
         for info in self.registry.menus:
             locked = await self._locked(ctx, info.permissions, info.moderator_roles, False, cache)
@@ -227,7 +265,9 @@ class HelpCog:
             rendered.append(f"{names} — {description} · {status}")
         return "\n".join(rendered) or ctx.t("help.no_options")
 
-    def _requirement(self, ctx: Context, permissions: tuple[int, ...], moderator_roles: bool, owner_only: bool) -> str:
+    def _requirement(self, ctx: Context, permissions: tuple[int, ...], moderator_roles: bool, owner_only: bool, bot_owner_only: bool = False) -> str:
+        if bot_owner_only:
+            return ctx.t("help.bot_owner_only")
         if owner_only:
             return ctx.t("help.owner_only")
         if not permissions:
@@ -243,11 +283,14 @@ class HelpCog:
                 Field(ctx.t("help.syntax"), f"`{syntax(command, ctx.t)}`"),
                 Field(ctx.t("help.example"), f"`{self.example(ctx, command)}`"),
                 Field(ctx.t("help.options"), self._options(ctx, command)),
-                Field(ctx.t("help.permission"), self._requirement(ctx, command.permissions, command.moderator_roles, command.owner_only), True),
+                Field(ctx.t("help.permission"), self._requirement(ctx, command.permissions, command.moderator_roles, command.owner_only, command.bot_owner_only), True),
                 Field(ctx.t("help.cooldown"), ctx.t("help.cooldown_value", seconds=int(command.cooldown)), True),
                 Field(ctx.t("help.access"), access),
             ]
             title = entry.label
+            aliases = self.aliases_of(command)
+            if aliases:
+                fields.insert(2, Field(ctx.t("help.aliases"), " ".join(f"`{alias}`" for alias in aliases)))
         elif info is not None:
             where = ctx.t("help.where_user" if info.kind == 2 else "help.where_message", name=info.name)
             fields = [
@@ -272,15 +315,25 @@ class HelpCog:
                 return entry
         return None
 
+    def aliases_of(self, command: Command) -> list[str]:
+        return [alias for alias, path in ALIASES.items() if path == command.path]
+
     async def search(self, ctx: Context, query: str) -> list[Entry]:
-        needle = fold(query)
-        if len(needle) < QUERY_MIN:
+        needle = fold(query).lstrip("/").strip()
+        if not needle:
             return []
+        aliased = ALIASES.get(needle)
         scored: list[tuple[int, Entry]] = []
         for entry in await self.entries(ctx):
             label = fold(entry.label.lstrip("/"))
+            if entry.command is not None and entry.command.path == aliased:
+                scored.append((0, entry))
+                continue
+            if len(needle) < QUERY_MIN and label != needle:
+                continue
             haystack = [label, fold(entry.summary), fold(ctx.t(f"help.categories.{entry.category}"))]
             if entry.command is not None:
+                haystack.extend(fold(alias) for alias in self.aliases_of(entry.command))
                 haystack.extend(fold(slot) for param in entry.command.params for slot in param.slots()[:1])
                 haystack.append(fold(self.services.catalog.text("fr", f"commands.{entry.command.key}")))
                 haystack.append(fold(self.services.catalog.text("en", f"commands.{entry.command.key}")))
@@ -290,6 +343,8 @@ class HelpCog:
                 scored.append((1, entry))
             elif any(needle in text for text in haystack):
                 scored.append((2, entry))
+        if any(score == 0 for score, _ in scored):
+            scored = [pair for pair in scored if pair[0] == 0]
         scored.sort(key=lambda pair: (pair[0], pair[1].label))
         return [entry for _, entry in scored[:RESULTS_MAX]]
 
@@ -307,7 +362,20 @@ class HelpCog:
         return Panel([embed]).with_rows(menu(ctx.pid("help", "cmd"), ctx.t("help.pick_command"), choices), row)
 
     async def help(self, ctx: Context, args: Args) -> None:
-        await ctx.show(await self.home(ctx))
+        query = (args.text("recherche") or "").strip()
+        if not query:
+            await ctx.show(await self.home(ctx))
+            return
+        exact = await self.find(ctx, query)
+        found = [exact] if exact is not None else await self.search(ctx, query)
+        if len(found) == 1:
+            await ctx.show(self.card_for(ctx, found[0]))
+            return
+        await ctx.show(self.results(ctx, query, found))
+
+    async def complete(self, ctx: Context, option: str, typed: str) -> list[CommandChoice]:
+        found = await self.search(ctx, typed) if typed.strip() else [entry for entry in await self.entries(ctx) if entry.command is not None][:RESULTS_MAX]
+        return [{"name": clip(f"{entry.label} — {entry.summary}", 100), "value": entry.value} for entry in found[:RESULTS_MAX]]
 
     async def go_home(self, ctx: Context, parts: list[str]) -> None:
         await ctx.replace(await self.home(ctx))
@@ -337,7 +405,7 @@ class HelpCog:
         await ctx.replace(self.card_for(ctx, entry))
 
     async def open_search(self, ctx: Context, parts: list[str]) -> None:
-        field = text_field("requete", ctx.t("help.search_label"), placeholder=ctx.t("help.search_placeholder"), min_length=QUERY_MIN, max_length=QUERY_MAX)
+        field = text_field("requete", ctx.t("help.search_label"), placeholder=ctx.t("help.search_placeholder"), min_length=1, max_length=QUERY_MAX)
         await ctx.modal(modal(ctx.pid("help", "find"), ctx.t("help.search_title"), field))
 
     async def submit_search(self, ctx: Context, parts: list[str]) -> None:
@@ -352,7 +420,7 @@ class HelpCog:
 def setup(host: Host) -> None:
     cog = HelpCog(host)
     registry = host.registry
-    registry.add(Command(("help",), cog.help, cooldown=3.0))
+    registry.add(Command(("help",), cog.help, (Param("recherche", "text", autocomplete=True, max_length=QUERY_MAX),), cooldown=3.0, completer=cog.complete))
     registry.route("help:home", cog.go_home)
     registry.route("help:cat", cog.pick_category)
     registry.route("help:catp", cog.category_page)

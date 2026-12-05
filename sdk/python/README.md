@@ -37,7 +37,8 @@ Les anciens noms (`Embed`, `Button`, `SelectMenu`, `EntitySelect`, `ActionRow`, 
 ## Exemples
 
 - `examples/starter_bot.py` : `/ping`, `/ticket` (modale, réponse différée, suivi éphémère), `/radio`.
-- `examples/community_bot.py` : robot communautaire complet façon DraftBot, en six cogs (accueil, utilitaires, modération, tickets et candidatures, menu de rôles, radio), identique au robot TypeScript.
+- `examples/community_bot.py` : exemple léger de robot communautaire, en six cogs (accueil, utilitaires, modération, tickets et candidatures, menu de rôles, radio), identique au robot TypeScript.
+- `bots/nex-rcord/` (à la racine du dépôt) : Nex, le robot communautaire complet et maintenu, écrit avec ce SDK (modération, sécurité, niveaux, économie, musique, tickets, communauté, jeux, commandes personnalisées). Partez de lui pour un vrai serveur, et de l’exemple pour apprendre le SDK.
 
 ```bash
 RCORD_URL="https://pi.local" RCORD_BOT_TOKEN="votre-jeton" python examples/community_bot.py

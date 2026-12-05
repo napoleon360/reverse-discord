@@ -4,6 +4,7 @@ import asyncio
 import logging
 import logging.handlers
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -91,9 +92,9 @@ class ShippedFiles(unittest.TestCase):
         example = ROOT / ".env.example"
         self.assertNotIn(b"\r\n", example.read_bytes())
         values = read_env_file(example)
-        known = {"NEX_TOKEN", "NEX_INSTANCE_URL", "NEX_DATA_DIR", "NEX_LOG_DIR", "NEX_LOG_LEVEL", "NEX_BACKUP_HOURS", "NEX_ALLOW_INSECURE", "NEX_DEEPL_KEY", "NEX_DEEPL_URL", "NEX_LIBRETRANSLATE_URL", "NEX_LIBRETRANSLATE_KEY"}
+        known = {"NEX_TOKEN", "NEX_INSTANCE_URL", "NEX_DATA_DIR", "NEX_LOG_DIR", "NEX_LOG_LEVEL", "NEX_BACKUP_HOURS", "NEX_ALLOW_INSECURE", "NEX_DEEPL_KEY", "NEX_DEEPL_URL", "NEX_LIBRETRANSLATE_URL", "NEX_LIBRETRANSLATE_KEY", "NEX_OWNER_IDS"}
         self.assertLessEqual(set(values), known)
-        for secret in ("NEX_TOKEN", "NEX_DEEPL_KEY", "NEX_LIBRETRANSLATE_KEY"):
+        for secret in ("NEX_TOKEN", "NEX_DEEPL_KEY", "NEX_LIBRETRANSLATE_KEY", "NEX_OWNER_IDS"):
             self.assertEqual(values.get(secret), "", secret)
         self.assertNotIn("NEX_DATA_DIR", values)
         self.assertNotIn("NEX_LOG_DIR", values)
@@ -101,6 +102,7 @@ class ShippedFiles(unittest.TestCase):
             Settings.from_env(values)
         filled = Settings.from_env({**values, "NEX_TOKEN": "abc"}, Path(tempfile.gettempdir()))
         self.assertEqual((filled.log_level, filled.backup_hours, filled.allow_insecure), ("INFO", 24, False))
+        self.assertEqual((filled.owner_ids, filled.health_host, filled.health_port), (frozenset(), "127.0.0.1", None))
 
     def test_service_unit_retries_a_duplicate_but_not_a_bad_configuration(self) -> None:
         unit = ROOT / "deploy" / "nex-rcord.service"
@@ -113,6 +115,27 @@ class ShippedFiles(unittest.TestCase):
         self.assertIn("ExecStart=/opt/nex-rcord/venv/bin/python -m nex_rcord", lines)
         self.assertIn("EnvironmentFile=/etc/nex-rcord/nex.env", lines)
 
+
+    def test_windows_launcher_has_help_defaults_and_no_comment(self) -> None:
+        script = ROOT / "run-nex.ps1"
+        raw = script.read_bytes()
+        self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
+        text = raw.decode("utf-8-sig")
+        for needle in ("[string]$Url", "[switch]$Reinstall", "[switch]$Help", "http://127.0.0.1:8080", "RCORD_BOT_TOKEN", '[version]"3.11"', "-m nex_rcord"):
+            self.assertIn(needle, text)
+        self.assertNotIn("<#", text)
+        self.assertEqual([line for line in text.splitlines() if line.strip().startswith("#")], [])
+        shell = shutil.which("pwsh") or shutil.which("powershell")
+        if shell is None:
+            self.skipTest("PowerShell is not installed")
+        base = [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)]
+        env = {**os.environ, "RCORD_BOT_TOKEN": "jeton-de-test"}
+        shown = subprocess.run([*base, "-Help"], capture_output=True, timeout=60, env=env)
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        self.assertIn(b"-Reinstall", shown.stdout)
+        refused = subprocess.run([*base, "-Url", "ftp://exemple"], capture_output=True, timeout=60, env=env)
+        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+        self.assertIn(b"ftp://exemple", refused.stdout)
 
 class Logging(unittest.TestCase):
     def test_rotating_file_hides_secrets(self) -> None:

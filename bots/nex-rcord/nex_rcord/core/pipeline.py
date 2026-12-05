@@ -8,6 +8,8 @@ from typing import Literal
 
 from rcord_bot.models import Message
 
+from .ownership import CORE, OwnedList, Rank, Restore
+
 STAGES: tuple[str, ...] = ("ignore", "automod", "observers", "custom_commands", "xp")
 
 
@@ -41,22 +43,36 @@ def is_ignored(message: Message) -> bool:
 class MessagePipeline:
     def __init__(self, logger: logging.Logger | None = None) -> None:
         self._log = logger or logging.getLogger("nex.pipeline")
-        self._filters: list[tuple[str, FilterStage]] = []
-        self._observers: list[tuple[str, ObserverStage]] = []
-        self._custom: list[tuple[str, ConsumerStage]] = []
-        self._xp: list[tuple[str, ObserverStage]] = []
+        self.owner = CORE
+        self._filters: OwnedList[tuple[str, FilterStage]] = OwnedList()
+        self._observers: OwnedList[tuple[str, ObserverStage]] = OwnedList()
+        self._custom: OwnedList[tuple[str, ConsumerStage]] = OwnedList()
+        self._xp: OwnedList[tuple[str, ObserverStage]] = OwnedList()
 
     def add_filter(self, name: str, stage: FilterStage) -> None:
-        self._filters.append((name, stage))
+        self._filters.add(self.owner, (name, stage))
 
     def add_observer(self, name: str, stage: ObserverStage) -> None:
-        self._observers.append((name, stage))
+        self._observers.add(self.owner, (name, stage))
 
     def add_custom_commands(self, name: str, stage: ConsumerStage) -> None:
-        self._custom.append((name, stage))
+        self._custom.add(self.owner, (name, stage))
 
     def add_xp(self, name: str, stage: ObserverStage) -> None:
-        self._xp.append((name, stage))
+        self._xp.add(self.owner, (name, stage))
+
+    def forget(self, owner: str) -> Restore:
+        restores = [self._filters.forget(owner), self._observers.forget(owner), self._custom.forget(owner), self._xp.forget(owner)]
+
+        def restore() -> None:
+            for step in restores:
+                step()
+
+        return restore
+
+    def reorder(self, rank: Rank) -> None:
+        for stages in (self._filters, self._observers, self._custom, self._xp):
+            stages.reorder(rank)
 
     @property
     def registered(self) -> dict[str, list[str]]:

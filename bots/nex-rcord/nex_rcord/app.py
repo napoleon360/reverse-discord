@@ -12,13 +12,17 @@ from typing import Any, cast
 from rcord_bot import CloseCode, GatewayFatalError, Intents, Interaction, RcordApiError, RcordBot
 from rcord_bot.models import Message
 
+from . import __version__
+
 from .cogs import load_cogs
 from .core.access import Access
 from .core.audio_sources import AudioConfig
 from .core.commands import CommandRegistry, Services
 from .core.config import Settings, configure_logging
 from .core.db import Database
+from .core.errors import NexError
 from .core.guilds import BotGuilds
+from .core.health import Health, HealthServer
 from .core.host import Host
 from .core.i18n import Catalog
 from .core.instance import DUPLICATE_MESSAGE, EXIT_DUPLICATE, DataDirLock, InstanceLocked, ready_sessions
@@ -144,6 +148,7 @@ class Nex:
         sanctions = Sanctions(store, access, outbox, catalog, logger=log.getChild("sanctions"))
         services = Services(store, catalog, access, outbox, sanctions, TranslationHub.from_settings(self.settings), log)
         registry = CommandRegistry(services)
+        registry.owner_ids = self.settings.owner_ids
         self.registry = registry
         pipeline = MessagePipeline(log.getChild("pipeline"))
         events = EventHub(services.clock, log.getChild("events"))
@@ -153,6 +158,33 @@ class Nex:
         scheduler = Scheduler(store, sanctions, self.settings.database, self.settings.backups, backup_hours=self.settings.backup_hours, logger=log.getChild("scheduler"))
         scheduler_task: asyncio.Task[None] | None = None
         events_task: asyncio.Task[None] | None = None
+        host.backup_now = scheduler.backup
+        host.backup_state = lambda: scheduler.last_backup
+
+        async def sync_commands() -> int:
+            application_id = bot.application_id
+            if application_id is None:
+                raise NexError("owner.sync_unready")
+            registered = await bot.register_commands(registry.specs())
+            store.save_command_digest(application_id, registry.digest())
+            log.info("%d command(s) synchronised on request", len(registered))
+            return len(registered)
+
+        host.sync_commands = sync_commands
+
+        def probe() -> Health:
+            latency = bot.latency
+            ready = registry.ready and not registry.closed and bot.connected
+            return Health(ready, None if latency is None else round(latency * 1000), len(bot.cache.guilds), __version__)
+
+        health: HealthServer | None = None
+        if self.settings.health_port is not None:
+            health = HealthServer(probe, self.settings.health_host, self.settings.health_port, log.getChild("health"))
+            try:
+                await health.start()
+            except OSError as error:
+                log.error("the health check cannot listen on %s:%d: %s", self.settings.health_host, self.settings.health_port, error)
+                health = None
 
         async def after_ready(payload: object) -> None:
             nonlocal scheduler_task, events_task
@@ -273,6 +305,8 @@ class Nex:
                 await asyncio.wait_for(closer(), STOP_GRACE_SECONDS)
             except Exception:
                 log.exception("closing a module failed")
+        if health is not None:
+            await health.close()
         if gateway.done():
             failure = None if gateway.cancelled() else gateway.exception()
             if isinstance(failure, GatewayFatalError) and failure.close_code == CloseCode.TOO_MANY_SESSIONS:

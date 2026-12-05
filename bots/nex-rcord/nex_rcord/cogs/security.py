@@ -272,6 +272,13 @@ class SecurityCog:
             return config, hit
         return None
 
+    async def blocked_rule(self, guild_id: str, author_id: str, channel_id: str, text: str) -> str | None:
+        configs = self.security.automod(guild_id)
+        if not text or not any(configs[rule].enabled for rule in CONTENT_RULES):
+            return None
+        found = await self.evaluate(guild_id, author_id, channel_id, None, text, configs, self.clock(), flood=False)
+        return None if found is None else found[0].rule
+
     async def channel_exempt(self, guild_id: str, config: RuleConfig, channel_id: str, thread_id: str | None) -> bool:
         if not config.channels:
             return False
@@ -1531,6 +1538,7 @@ class SecurityCog:
 
 def setup(host: Host) -> None:
     cog = SecurityCog(host)
+    host.text_guard = cog.blocked_rule
     registry = host.registry
     guard = (MANAGE_GUILD,)
     rule = Param("regle", "word", required=True, choices=tuple(RULE_SLUGS))

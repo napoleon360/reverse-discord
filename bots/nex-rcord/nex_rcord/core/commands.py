@@ -35,6 +35,7 @@ from .errors import CooldownActive, InvalidArgument, MissingPermissions, NexErro
 from .i18n import Catalog, resolve_locale
 from .mentions import AllowedMentions
 from .outbox import Outbox
+from .ownership import CORE, OwnedMap, Rank, Restore
 from .parsers import parse_dur
 from .permissions import names_of
 from .sanctions import Sanctions
@@ -48,7 +49,7 @@ COOLDOWN_MAX = 30.0
 MEMBER_SLOTS = 5
 CLOSE_ROUTE = "panel:close"
 CHOICES_MAX = 25
-ROOT_PERMISSIONS: dict[str, int] = {"config": Permissions.MANAGE_GUILD}
+ROOT_PERMISSIONS: dict[str, int] = {"config": Permissions.MANAGE_GUILD, "owner": Permissions.ADMINISTRATOR}
 GUARD_MARGIN = 1.5
 AnswerMode = Literal["reply", "update", "modal"]
 
@@ -289,6 +290,7 @@ class Command:
     permissions: tuple[int, ...] = ()
     moderator_roles: bool = False
     owner_only: bool = False
+    bot_owner_only: bool = False
     bot_permissions: int = 0
     cooldown: float = COOLDOWN_MIN
     completer: Completer | None = None
@@ -400,38 +402,56 @@ class CommandRegistry:
     def __init__(self, services: Services) -> None:
         self.services = services
         self._log = services.log.getChild("commands")
-        self._commands: dict[tuple[str, ...], Command] = {}
-        self._menus: dict[tuple[int, str], tuple[MenuHandler, AnswerMode]] = {}
-        self._menu_order: list[tuple[int, str]] = []
-        self._menu_info: dict[tuple[int, str], MenuInfo] = {}
-        self._routes: dict[str, tuple[RouteHandler, AnswerMode]] = {}
-        self._public: dict[str, tuple[RouteHandler, AnswerMode, float]] = {}
+        self.owner = CORE
+        self.owner_ids: frozenset[str] = frozenset()
+        self._commands: OwnedMap[tuple[str, ...], Command] = OwnedMap()
+        self._menus: OwnedMap[tuple[int, str], tuple[MenuHandler, AnswerMode, MenuInfo]] = OwnedMap()
+        self._routes: OwnedMap[str, tuple[RouteHandler, AnswerMode]] = OwnedMap()
+        self._public: OwnedMap[str, tuple[RouteHandler, AnswerMode, float]] = OwnedMap()
         self._cooldowns: dict[tuple[str, str, str], float] = {}
         self.ready = False
         self.closed = False
 
     @property
     def commands(self) -> list[Command]:
-        return list(self._commands.values())
+        return self._commands.values()
 
     @property
     def menu_names(self) -> list[tuple[int, str]]:
-        return list(self._menu_order)
+        return self._menus.keys()
 
     @property
     def menus(self) -> list[MenuInfo]:
-        return [self._menu_info[key] for key in self._menu_order]
+        return [entry[2] for entry in self._menus.values()]
 
     @property
     def route_names(self) -> list[str]:
-        return list(self._routes)
+        return self._routes.keys()
+
+    def owner_of(self, path: tuple[str, ...]) -> str | None:
+        return self._commands.owner_of(path)
+
+    def forget(self, owner: str) -> Restore:
+        restores = [self._commands.forget(owner), self._menus.forget(owner), self._routes.forget(owner), self._public.forget(owner)]
+
+        def restore() -> None:
+            for step in restores:
+                step()
+
+        return restore
+
+    def reorder(self, rank: Rank) -> None:
+        self._commands.reorder(rank)
+        self._menus.reorder(rank)
+        self._routes.reorder(rank)
+        self._public.reorder(rank)
 
     def add(self, command: Command) -> Command:
         if not COOLDOWN_MIN <= command.cooldown <= COOLDOWN_MAX:
             raise ValueError(f"{command.key}: cooldowns go from {COOLDOWN_MIN} to {COOLDOWN_MAX} seconds")
         if command.path in self._commands:
             raise ValueError(f"{command.key} is registered twice")
-        self._commands[command.path] = command
+        self._commands.put(self.owner, command.path, command)
         return command
 
     def command(self, path: tuple[str, ...]) -> Command | None:
@@ -447,23 +467,21 @@ class CommandRegistry:
         key = (info.kind, info.name)
         if key in self._menus:
             raise ValueError(f"context menu {info.name} is registered twice")
-        self._menus[key] = (handler, answer)
-        self._menu_order.append(key)
-        self._menu_info[key] = info
+        self._menus.put(self.owner, key, (handler, answer, info))
 
     def route(self, key: str, handler: RouteHandler, *, answer: AnswerMode = "update") -> None:
         if key in self._routes:
             raise ValueError(f"route {key} is registered twice")
-        self._routes[key] = (handler, answer)
+        self._routes.put(self.owner, key, (handler, answer))
 
     def public_route(self, key: str, handler: RouteHandler, *, answer: AnswerMode = "reply", cooldown: float = COOLDOWN_MIN) -> None:
         if key in self._public:
             raise ValueError(f"public route {key} is registered twice")
-        self._public[key] = (handler, answer, cooldown)
+        self._public.put(self.owner, key, (handler, answer, cooldown))
 
     @property
     def public_route_names(self) -> list[str]:
-        return list(self._public)
+        return self._public.keys()
 
     def answer_mode(self, key: str) -> AnswerMode | None:
         found = self._routes.get(key)
@@ -503,7 +521,7 @@ class CommandRegistry:
                         builder.add_subcommand_group(group)
                     group.add_subcommand(sub)
             specs.append(builder.to_dict())
-        for kind, name in self._menu_order:
+        for kind, name in self._menus.keys():
             specs.append(ContextMenuCommandBuilder(name, "user" if kind == 2 else "message").to_dict())
         return specs
 
@@ -513,6 +531,8 @@ class CommandRegistry:
 
     async def authorize(self, ctx: Context, command: Command) -> None:
         access = self.services.access
+        if command.bot_owner_only and ctx.author_id not in self.owner_ids:
+            raise NexError("errors.bot_owner_only")
         if command.owner_only and not await access.is_owner(ctx.guild_id, ctx.author_id):
             raise NexError("errors.owner_only")
         if command.permissions:
@@ -600,7 +620,7 @@ class CommandRegistry:
         found = self._menus.get((kind, name))
         if found is None:
             return
-        handler, mode = found
+        handler, mode, _ = found
         ctx = self._guard(self._context(interaction, "user_menu" if kind == 2 else "message_menu"), mode)
         try:
             await handler(ctx)

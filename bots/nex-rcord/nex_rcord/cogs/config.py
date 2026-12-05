@@ -11,9 +11,13 @@ from ..core.i18n import fill
 from ..core.parsers import format_thresholds, parse_thresholds, truncate
 from ..core.permissions import GRANT_ROLES, names_of, top_position
 from ..core.sanctions import KIND_PERMISSIONS, TEMPLATE_MAX, validate_template
-from ..core.sections import SECTION_GROUPS
+from ..core.sections import MENU_GROUPS, SECTION_GROUPS
 from ..core.store import GuildSettings
+from ..core.birthday_store import BirthdayStore
+from ..core.suggestion_store import SuggestionStore
 from ..core.ticket_store import TicketStore
+from ..core.welcome_store import WelcomeStore
+from ..core.xp_store import XpStore
 from ..ui import (
     CATEGORY_EMOJIS,
     Choice,
@@ -25,6 +29,7 @@ from ..ui import (
     card,
     category_color,
     channel_menu,
+    clip,
     confirm,
     lines,
     menu,
@@ -61,7 +66,13 @@ MODULES: tuple[tuple[str, int], ...] = (
     ("diagnostic.suggestions", Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES),
     ("diagnostic.birthdays", GRANT_ROLES | Permissions.SEND_MESSAGES),
     ("diagnostic.tempvoice", Permissions.MANAGE_CHANNELS | Permissions.MANAGE_ROLES | Permissions.MOVE_MEMBERS | Permissions.CONNECT),
+    ("diagnostic.fun", Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES),
+    ("diagnostic.custom", Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES),
+    ("diagnostic.stats", Permissions.MANAGE_CHANNELS | Permissions.MANAGE_ROLES),
+    ("diagnostic.themes", Permissions.MANAGE_GUILD | Permissions.MANAGE_CHANNELS),
 )
+FIELD_VALUE_MAX: Final = 1024
+NL: Final = chr(10)
 OK_MARK = chr(0x2705)
 WARN_MARK = chr(0x26A0) + chr(0xFE0F)
 SECTIONS: Final[tuple[str, ...]] = ("logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees")
@@ -74,6 +85,16 @@ SECTION_EMOJIS: Final[dict[str, str]] = {
     "diagnostic": "\U0001FA7A",
     "donnees": "\U0001F5D1️",
 }
+
+
+def line_fields(ctx: Context, name: str, items: list[str]) -> list[Field]:
+    groups: list[list[str]] = [[]]
+    for item in items:
+        line = clip(item, FIELD_VALUE_MAX)
+        if groups[-1] and len(NL.join([*groups[-1], line])) > FIELD_VALUE_MAX:
+            groups.append([])
+        groups[-1].append(line)
+    return [Field(name if index == 0 else ctx.t("diagnostic.more", name=name), NL.join(group) or ctx.t("config.none")) for index, group in enumerate(groups)]
 
 
 class ConfigCog:
@@ -129,12 +150,13 @@ class ConfigCog:
                 fields.append(Field(f"{CATEGORY_EMOJIS[group]} {ctx.t(f'config.groups.{group}')}", summary))
         embed = card(ctx.t("config.home_title"), color=category_color("config"), description=ctx.t("config.home_intro"), fields=fields, footer=ctx.t("config.cases_footer", count=self.store.last_case_number(ctx.guild_id)))
         choices = [Choice(ctx.t(f"config.sections.{section}"), section, description=ctx.t(f"config.blurb.{section}"), emoji=SECTION_EMOJIS[section]) for section in SECTIONS]
-        for extra in self.host.sections.outside("community"):
+        for extra in self.host.sections.outside(*MENU_GROUPS):
             choices.append(Choice(ctx.t(f"config.sections.{extra.name}"), extra.name, description=ctx.t(f"config.blurb.{extra.name}"), emoji=extra.emoji))
         rows = [menu(ctx.pid("cfg", "open"), ctx.t("config.pick_section"), choices)]
-        community = [Choice(ctx.t(f"config.sections.{extra.name}"), extra.name, description=ctx.t(f"config.blurb.{extra.name}"), emoji=extra.emoji) for extra in self.host.sections.of_group("community")]
-        if community:
-            rows.append(menu(ctx.pid("cfg", "community"), ctx.t("config.pick_community"), community))
+        for group in MENU_GROUPS:
+            grouped = [Choice(ctx.t(f"config.sections.{extra.name}"), extra.name, description=ctx.t(f"config.blurb.{extra.name}"), emoji=extra.emoji) for extra in self.host.sections.of_group(group)]
+            if grouped:
+                rows.append(menu(ctx.pid("cfg", group), ctx.t(f"config.pick_{group}"), grouped))
         return Panel([embed], rows)
 
     def _with_note(self, ctx: Context, note: str | None, panel: Panel) -> Panel:
@@ -466,6 +488,27 @@ class ConfigCog:
         panel = self.home(ctx)
         await ctx.replace(Panel([notice("info", ctx.t("config.erase_cancelled")), *panel.embeds], panel.rows))
 
+    def configured_channels(self, guild_id: str) -> list[tuple[str, str]]:
+        found: list[tuple[str, str]] = []
+        settings = self.store.settings(guild_id)
+        if settings.log_channel_id:
+            found.append(("diagnostic.logs_channel", settings.log_channel_id))
+        announce = XpStore(self.store).settings(guild_id).announce_channel_id
+        if announce:
+            found.append(("diagnostic.levels_channel", announce))
+        suggestion = SuggestionStore(self.store).settings(guild_id).channel_id
+        if suggestion:
+            found.append(("diagnostic.suggestions_channel", suggestion))
+        birthday = BirthdayStore(self.store).settings(guild_id).channel_id
+        if birthday:
+            found.append(("diagnostic.birthdays_channel", birthday))
+        welcome = WelcomeStore(self.store).welcome(guild_id)
+        if welcome.join_channel_id:
+            found.append(("diagnostic.join_channel", welcome.join_channel_id))
+        if welcome.leave_channel_id:
+            found.append(("diagnostic.leave_channel", welcome.leave_channel_id))
+        return found
+
     async def diagnostic_embed(self, ctx: Context) -> EmbedBuilder:
         access = self.services.access
         settings = self.store.settings(ctx.guild_id)
@@ -510,13 +553,20 @@ class ConfigCog:
             setup.append(f"{WARN_MARK} {ctx.t('diagnostic.tickets_pending', count=pending)}")
         if settings.translation_provider != "none" and settings.translation_provider not in self.services.translation.available:
             setup.append(f"{WARN_MARK} {ctx.t('diagnostic.translation_gone', provider=settings.translation_provider)}")
+        known = {channel.channel_id for channel in await access.guilds.channels(ctx.guild_id)}
+        for key, channel_id in self.configured_channels(ctx.guild_id):
+            if channel_id not in known:
+                setup.append(f"{WARN_MARK} {ctx.t('diagnostic.channel_gone', module=ctx.t(key), channel=f'<#{channel_id}>')}")
+        for checked in self.host.sections.checked():
+            assert checked.problems is not None
+            setup.extend(f"{WARN_MARK} {problem}" for problem in await checked.problems(ctx))
         problems = sum(1 for line in checks + setup if line.startswith(WARN_MARK))
         summary = ctx.t("diagnostic.all_good") if problems == 0 else ctx.t("diagnostic.problems", count=problems)
         return card(
             self._title(ctx, "diagnostic"),
             color=category_color("config"),
             description=summary,
-            fields=[Field(ctx.t("diagnostic.permissions"), "\n".join(checks)), Field(ctx.t("diagnostic.setup"), "\n".join(setup))],
+            fields=[*line_fields(ctx, ctx.t("diagnostic.permissions"), checks), *line_fields(ctx, ctx.t("diagnostic.setup"), setup)],
         )
 
     async def diagnostic(self, ctx: Context, args: Args) -> None:
@@ -542,6 +592,7 @@ def setup(host: Host) -> None:
     registry.route("cfg:home", cog.go_home)
     registry.route("cfg:open", cog.open_section)
     registry.route("cfg:community", cog.open_section)
+    registry.route("cfg:config", cog.open_section)
     registry.route("cfg:logs", cog.panel_logs)
     registry.route("cfg:logsoff", cog.panel_logs_off)
     registry.route("cfg:lang", cog.panel_language)

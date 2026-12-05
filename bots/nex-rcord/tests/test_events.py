@@ -5,7 +5,7 @@ import unittest
 import zoneinfo
 from typing import Any, cast
 
-from nex_rcord.cogs.events import EventsCog
+from nex_rcord.cogs.events import REMINDERS_PER_SWEEP, EventsCog
 from nex_rcord.core.community import ZoneBook, parse_moment
 from nex_rcord.core.community_store import CommunityStore
 from nex_rcord.core.errors import InvalidArgument
@@ -255,6 +255,20 @@ class EventJourney(unittest.IsolatedAsyncioTestCase):
         self.assertIn("L’événement a commencé", rendered(self.world.sender.edits[-1]))
         late = await self.answer(OWNER, eid, "going")
         self.assertIn("Les réponses à cet événement sont closes", late.text)
+
+    async def test_a_crowded_event_spreads_its_reminders_over_several_sweeps(self) -> None:
+        eid, _ = await self.create()
+        crowd = [str(1100 + index) for index in range(REMINDERS_PER_SWEEP * 2 + 3)]
+        for user in crowd:
+            self.events.respond(eid, user, "going")
+        self.to(START - 3_600)
+        await self.cog.sweep()
+        self.assertEqual(len(self.world.sender.dms), REMINDERS_PER_SWEEP)
+        await self.cog.sweep()
+        self.assertEqual(len(self.world.sender.dms), REMINDERS_PER_SWEEP * 2)
+        await self.cog.sweep()
+        await self.cog.sweep()
+        self.assertEqual(sorted(user for user, _ in self.world.sender.dms), sorted(crowd))
 
     async def test_cancelling_notifies_by_text_dm_and_closes_the_panel(self) -> None:
         eid, post = await self.create(places=1)

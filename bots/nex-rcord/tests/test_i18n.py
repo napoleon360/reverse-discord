@@ -22,14 +22,19 @@ from nex_rcord.cogs.economy import ADMIN_PAGES, FORMS, TOGGLES
 from nex_rcord.core.casino import COIN_SIDES, ROULETTE_BETS
 from nex_rcord.core.economy import WORK_EVENTS
 from nex_rcord.core.market import EVENTS
-from nex_rcord.core.migrations import AUTOMOD_RULES, ECONOMY_JOBS, RSVP_STATUSES, SHOP_KINDS, SUGGESTION_STATUSES, TRANSACTION_KINDS
+from nex_rcord.cogs.config_utils import SETUP_MODULES
+from nex_rcord.cogs.fun import BALL_ANSWERS, MOVES
+from nex_rcord.cogs.help import CATEGORY_ORDER
+from nex_rcord.core.migrations import AUTOMOD_RULES, CUSTOM_KINDS, ECONOMY_JOBS, RSVP_STATUSES, SHOP_KINDS, STAT_KINDS, SUGGESTION_STATUSES, THEME_KEYS, TRANSACTION_KINDS
+from nex_rcord.core.sections import MENU_GROUPS, SECTION_GROUPS
+from nex_rcord.core.themes import THEMES
 from nex_rcord.core.permissions import PERMISSION_NAMES
 from nex_rcord.core.sanctions import PURGE_CHOICES
 from nex_rcord.core.welcome_store import AUTOROLE_MODES
 
 PACKAGE = Path(nex_rcord.__file__).resolve().parent
-SECTIONS = ("logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees", "automod", "antiraid", "antinuke", "captcha", "arrivee", "depart", "autoroles", "reglement", "panneaux", "niveaux", "multiplicateurs", "recompenses", "annonces", "economie", "musique", "tickets", "giveaways", "evenements", "suggestions", "anniversaires", "vocaux")
-KEY = re.compile(r"^(?:actions|automod|autoroles|ban|birthdays|captcha|cases|casino|clearwarns|commands|community|config|diagnostic|dm|economy|errors|events|giveaways|hierarchy|language|levels|lock|market|massrole|menus|moderation|music|note|nuke|options|permissions|raid|rolepanels|rules|security|shop|slowmode|suggestions|tempban|tempvoice|thresholds|tickets|timeout|translation|unban|unlock|untimeout|unwarn|welcome)\.[a-z_.\-]+$")
+SECTIONS = ("logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees", "fuseau", "perso", "stats", "themes", "automod", "antiraid", "antinuke", "captcha", "arrivee", "depart", "autoroles", "reglement", "panneaux", "niveaux", "multiplicateurs", "recompenses", "annonces", "economie", "musique", "tickets", "giveaways", "evenements", "suggestions", "anniversaires", "vocaux")
+KEY = re.compile(r"^(?:actions|automod|autoroles|ban|birthdays|captcha|cases|casino|clearwarns|commands|community|config|custom|diagnostic|dm|economy|errors|events|fun|giveaways|help|hierarchy|info|language|levels|lock|market|massrole|menus|moderation|music|note|nuke|options|owner|permissions|profile|raid|rolepanels|rules|security|setup|shop|slowmode|stats|suggestions|tempban|tempvoice|themes|thresholds|tickets|timeout|tools|translation|unban|unlock|untimeout|unwarn|welcome)\.[a-z_.\-]+$")
 
 
 def literal_keys() -> set[str]:
@@ -75,12 +80,29 @@ class CatalogParity(unittest.TestCase):
             "actions.": ("warn", "unwarn", "clearwarns", "timeout", "untimeout", "kick", "ban", "unban", "softban", "note"),
             "syntax.": ("boolean", "channel", "duration", "integer", "member", "members", "role", "text", "word"),
             "help.examples.": ("boolean", "channel", "duration", "member", "members", "role", "text", "word"),
-            "help.categories.": ("general", "moderation", "security", "welcome", "levels", "economy", "casino", "music", "tickets", "community", "config", "menus"),
-            "help.blurb.": ("general", "moderation", "security", "welcome", "levels", "economy", "casino", "music", "tickets", "community", "config", "menus"),
+            "help.categories.": CATEGORY_ORDER,
+            "help.blurb.": CATEGORY_ORDER,
             "help.menu.": ("infos-membre", "casier", "warn-rapide", "signaler-au-staff", "infos-traduire-message", "fond-de-carte-xp"),
             "config.sections.": SECTIONS,
             "config.blurb.": SECTIONS,
-            "config.groups.": ("security", "welcome", "levels", "economy", "music", "tickets", "community"),
+            "config.groups.": SECTION_GROUPS,
+            "config.pick_": MENU_GROUPS,
+            "custom.kinds.": CUSTOM_KINDS,
+            "stats.kinds.": STAT_KINDS,
+            "stats.blurb.": STAT_KINDS,
+            "themes.names.": THEME_KEYS,
+            "themes.blurb.": THEME_KEYS,
+            "themes.roles.": tuple(role.key for theme in THEMES.values() for role in theme.roles),
+            "themes.categories.": tuple(category.key for theme in THEMES.values() for category in theme.categories),
+            "themes.channels.": tuple(channel.key for theme in THEMES.values() for category in theme.categories for channel in category.channels),
+            "setup.modules.": SETUP_MODULES,
+            "setup.modules_blurb.": SETUP_MODULES,
+            "fun.ball.": tuple(str(index) for index in range(BALL_ANSWERS)),
+            "fun.moves.": MOVES,
+            "fun.coin.": ("heads", "tails"),
+            "fun.vote_": ("added", "changed", "removed"),
+            "fun.duel_": ("refused", "cancelled", "expired"),
+            "profile.months.": tuple(str(month) for month in range(1, 13)),
             "events.rsvp.": RSVP_STATUSES,
             "suggestions.statuses.": SUGGESTION_STATUSES,
             "tempvoice.audit_": ("create", "delete", "sync", "limit", "rename", "transfer", "locked", "hidden", "muted"),

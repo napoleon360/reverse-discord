@@ -13,11 +13,15 @@ from nex_rcord.core.migrations import LATEST_VERSION, MIGRATIONS, Migration
 from nex_rcord.core.birthday_store import BirthdayStore
 from nex_rcord.core.community import Birthday
 from nex_rcord.core.community_store import CommunityStore
+from nex_rcord.core.custom import CustomStore
 from nex_rcord.core.event_store import EventStore
+from nex_rcord.core.fun_store import PollStore
 from nex_rcord.core.giveaway_store import GiveawayStore
+from nex_rcord.core.stats import StatsStore
 from nex_rcord.core.store import GUILD_TABLES
 from nex_rcord.core.suggestion_store import SuggestionStore
 from nex_rcord.core.tempvoice_store import TempVoiceStore
+from nex_rcord.core.themes import ThemeStore
 
 from .support import CHIEF, GENERAL, GUILD, MEMBER, OTHER, Clock, World
 
@@ -312,6 +316,66 @@ class Migrations(unittest.TestCase):
         finally:
             upgraded.close()
 
+    def test_version_eight_backs_up_then_adds_fun_custom_theme_and_stats_tables(self) -> None:
+        seventh = self.database(MIGRATIONS[:7])
+        seventh.open()
+        seventh.execute("INSERT INTO guild_settings (guild_id, created_at, updated_at) VALUES (?, 0, 0)", (GUILD,))
+        seventh.execute("INSERT INTO birthdays (guild_id, user_id, month, day, year, updated_at) VALUES (?, '1004', 1, 16, NULL, 0)", (GUILD,))
+        seventh.close()
+        upgraded = self.database(MIGRATIONS[:8])
+        upgraded.open()
+        try:
+            self.assertEqual(upgraded.version, 8)
+            backup = upgraded.migration_backup
+            assert backup is not None
+            self.assertTrue(backup.name.startswith("pre-migration-v7-to-v8-"))
+            copy = sqlite3.connect(str(backup))
+            try:
+                self.assertEqual(copy.execute("PRAGMA user_version").fetchone()[0], 7)
+                self.assertEqual(copy.execute("SELECT day FROM birthdays").fetchone()[0], 16)
+            finally:
+                copy.close()
+            tables = {row["name"] for row in upgraded.all("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            for table in V8_TABLES:
+                self.assertIn(table, tables)
+            kept = upgraded.one("SELECT day FROM birthdays WHERE guild_id = ?", (GUILD,))
+            assert kept is not None
+            self.assertEqual(kept["day"], 16)
+            custom = "INSERT INTO custom_commands (guild_id, name, keyword, kind, body, color, author_id, uses, created_at, updated_at) VALUES (?, ?, ?, ?, 'Bonjour', ?, '1006', 0, 0, 0)"
+            upgraded.execute(custom, (GUILD, "regles", "!regles", "text", None))
+            for name, keyword, kind, color in (("pourcent", "%regles", "text", None), ("majuscule", "!Regles", "text", None), ("double", "!regles", "text", None), ("Nom", None, "text", None), ("embed", None, "embed", None), ("espace", "a b", "text", None)):
+                with self.assertRaises(sqlite3.IntegrityError, msg=name):
+                    upgraded.execute(custom, (GUILD, name, keyword, kind, color))
+            upgraded.execute(custom, (GUILD, "carte", None, "embed", 0x5865F2))
+            poll = "INSERT INTO fun_polls (guild_id, channel_id, author_id, question, answers, answer_count, status, created_at, ends_at) VALUES (?, '2001', '1006', 'Pizza ?', '[\"oui\", \"non\"]', ?, 'open', 10, ?)"
+            upgraded.execute(poll, (GUILD, 2, 20))
+            for count, ends in ((1, 20), (11, 20), (2, 10)):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    upgraded.execute(poll, (GUILD, count, ends))
+            created = upgraded.one("SELECT poll_id FROM fun_polls")
+            assert created is not None
+            vote = "INSERT INTO fun_poll_votes (guild_id, poll_id, user_id, choice, voted_at) VALUES (?, ?, ?, ?, 0)"
+            upgraded.execute(vote, (GUILD, created["poll_id"], "1004", 1))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute(vote, (GUILD, created["poll_id"], "1004", 0))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute(vote, (GUILD, created["poll_id"], "1005", 10))
+            deployment = "INSERT INTO theme_deployments (guild_id, theme, actor_id, status, created, skipped, failed, started_at) VALUES (?, 'gaming', '1006', ?, 0, 0, 0, 0)"
+            upgraded.execute(deployment, (GUILD, "running"))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute(deployment, (GUILD, "running"))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute("INSERT INTO theme_deployments (guild_id, theme, actor_id, status, created, skipped, failed, started_at) VALUES (?, 'inconnu', '1006', 'done', 0, 0, 0, 0)", (GUILD,))
+            stat = "INSERT INTO stats_channels (channel_id, guild_id, kind, goal, created_at) VALUES (?, ?, ?, ?, 0)"
+            upgraded.execute(stat, ("2100", GUILD, "goal", 200))
+            for channel, kind, goal in (("2101", "members", 10), ("2102", "goal", None), ("2103", "online", None), ("2104", "goal", 200)):
+                with self.assertRaises(sqlite3.IntegrityError, msg=kind):
+                    upgraded.execute(stat, (channel, GUILD, kind, goal))
+            self.assertEqual(upgraded.integrity(), "ok")
+            self.assertEqual(upgraded.all("PRAGMA foreign_key_check"), [])
+        finally:
+            upgraded.close()
+
     def test_a_failed_migration_leaves_the_schema_untouched(self) -> None:
         initial = self.database()
         initial.open()
@@ -430,6 +494,9 @@ COMMUNITY_TABLES = (
 )
 
 
+V8_TABLES = ("fun_polls", "fun_poll_votes", "custom_commands", "theme_deployments", "guild_themes", "stats_settings", "stats_channels")
+
+
 class CommunityErasure(unittest.TestCase):
     def setUp(self) -> None:
         self.world = World()
@@ -473,6 +540,55 @@ class CommunityErasure(unittest.TestCase):
         store.erase_guild(GUILD)
         self.assertEqual({table: self.count(table) for table in COMMUNITY_TABLES if self.count(table)}, {})
         self.assertEqual(store.guild_row_count(GUILD), 0)
+
+    def count(self, table: str) -> int:
+        row = self.world.db.one(f"SELECT COUNT(*) AS total FROM {table} WHERE guild_id = ?", (GUILD,))
+        return 0 if row is None else int(row["total"])
+
+
+class FunToolsErasure(unittest.TestCase):
+    def setUp(self) -> None:
+        self.world = World()
+
+    def tearDown(self) -> None:
+        self.world.close()
+
+    def fill(self) -> None:
+        store = self.world.store
+        polls = PollStore(store)
+        poll = polls.create(GUILD, GENERAL, CHIEF, "Pizza ce soir ?", ["Oui", "Non"], 3_600)
+        polls.attach(poll.poll_id, "9100")
+        polls.vote(poll.poll_id, MEMBER, 0)
+        CustomStore(store).save(GUILD, CHIEF, "regles", "!regles", "Lisez le règlement {args}", None)
+        themes = ThemeStore(store)
+        deployment = themes.claim(GUILD, "communaute", CHIEF)
+        themes.finish(deployment.deployment_id, "done", 3, 1, 0)
+        stats = StatsStore(store)
+        stats.set_category(GUILD, "2200")
+        stats.add(GUILD, "2201", "members", None, "👥 • Membres : 6", 6)
+
+    def test_every_new_table_cascades_from_the_guild_row(self) -> None:
+        for table in V8_TABLES:
+            self.assertIn(table, GUILD_TABLES)
+            links = self.world.db.all(f"PRAGMA foreign_key_list({table})")
+            self.assertTrue(any(str(link["table"]) == "guild_settings" and str(link["from"]) == "guild_id" and str(link["on_delete"]) == "CASCADE" for link in links), table)
+
+    def test_erasing_the_guild_empties_the_new_rows(self) -> None:
+        self.fill()
+        self.assertEqual([table for table in V8_TABLES if self.count(table) == 0], [])
+        self.world.store.erase_guild(GUILD)
+        self.assertEqual({table: self.count(table) for table in V8_TABLES if self.count(table)}, {})
+        self.assertEqual(self.world.store.guild_row_count(GUILD), 0)
+
+    def test_the_thirty_day_purge_reaches_the_new_rows(self) -> None:
+        self.fill()
+        self.world.store.mark_left(GUILD)
+        self.world.clock.advance(29 * DAY)
+        self.assertEqual(self.world.store.purge_departed(), [])
+        self.assertGreater(self.count("custom_commands"), 0)
+        self.world.clock.advance(2 * DAY)
+        self.assertEqual(self.world.store.purge_departed(), [GUILD])
+        self.assertEqual({table: self.count(table) for table in V8_TABLES if self.count(table)}, {})
 
     def count(self, table: str) -> int:
         row = self.world.db.one(f"SELECT COUNT(*) AS total FROM {table} WHERE guild_id = ?", (GUILD,))

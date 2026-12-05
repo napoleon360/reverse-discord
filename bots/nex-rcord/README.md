@@ -2,7 +2,7 @@
 
 Nex est le robot communautaire francophone des serveurs rcord : modération avec casier, journal du staff, menus contextuels et cartes PNG. Il est écrit en Python avec le SDK `rcord_bot` de ce dépôt et la bibliothèque standard, sans autre dépendance.
 
-Cette version (J51a-1, présentation refaite en J51a-ui) livre le socle, le moteur PNG, la modération, le centre d’aide `/help` et le panneau de configuration. Nex ne répond qu’aux commandes slash. La sécurité (AutoMod, anti-raid, anti-nuke, captcha), l’accueil et les panneaux de rôles arrivent avec J51a-2 ; l’XP avec J51b ; les commandes personnalisées avec J51c.
+Nex couvre, depuis J51c-3 : modération, sécurité (AutoMod, anti-raid, anti-nuke, captcha), accueil et panneaux de rôles, niveaux, économie, boutique, bourse et casino, musique et radio, tickets, giveaways, événements, suggestions, anniversaires, vocaux temporaires, jeux et sondages, commandes personnalisées, salons de statistiques, thèmes de serveur, utilitaires, commandes d’hébergement et sonde de santé. Nex ne répond qu’aux commandes slash et aux composants (boutons, menus, fenêtres) : il n’a pas de préfixe.
 
 ## Prérequis
 
@@ -10,6 +10,7 @@ Cette version (J51a-1, présentation refaite en J51a-ui) livre le socle, le mote
 - Le SDK du dépôt (`sdk/python`), installé dans l’environnement de Nex.
 - Pillow, facultatif : s’il est installé (`python -m pip install pillow`), Nex l’utilise pour dessiner les cartes, avec le même rendu. Sans lui, le moteur en Python pur suffit.
 - ffmpeg, facultatif : sans lui, la radio joue les stations intégrées, les fichiers Ogg Opus et les flux HTTPS en Ogg Opus. Avec lui (`sudo apt install ffmpeg`, ou `NEX_FFMPEG` vers son chemin), le volume, les filtres et les fichiers MP3, FLAC, WAV ou M4A deviennent disponibles.
+- tzdata, facultatif sous Linux, conseillé sous Windows (`python -m pip install tzdata`) : sans base IANA, les fuseaux horaires se limitent à `UTC` et `UTC+HH:MM`.
 - Une instance rcord J50b ou plus récente.
 
 ## 1. Créer l’application et son robot
@@ -24,7 +25,7 @@ Cette version (J51a-1, présentation refaite en J51a-ui) livre le socle, le mote
    - **Contenu des messages** : Nex l’utilise pour joindre un extrait du message signalé avec **Signaler au staff**. Sans lui, le signalement arrive sans extrait, et Nex l’écrit dans son journal au démarrage ;
    - **États vocaux** : XP vocale et musique (qui est dans le salon, vote, départ automatique). Sans lui, aucune minute en vocal n’est comptée, la musique ne voit pas ses auditeurs, et `/config diagnostic` le signale.
 
-   Pourquoi garder **Contenu des messages** alors que toutes les commandes de Nex sont des commandes slash : rcord masque le texte des messages lus par un robot qui n’a pas cet intent, et le signalement au staff lit le message visé. L’AutoMod et la saisie du code du captcha lisent aussi les messages par la chaîne `on_message`, qui n’a pas d’étape de commande ; l’XP des messages y passe aussi, après les filtres : un message bloqué ne rapporte rien. Les commandes personnalisées (J51c) y passeront aussi. Le transcript d’un ticket relit le salon du ticket : sans **Contenu des messages**, il ne contient que les auteurs et les heures, et `/ticket setup` le signale. **Messages** reste nécessaire pour recevoir ces messages, **Membres** pour la hiérarchie et les rôles.
+   Pourquoi garder **Contenu des messages** alors que toutes les commandes de Nex sont des commandes slash : rcord masque le texte des messages lus par un robot qui n’a pas cet intent, et le signalement au staff lit le message visé. L’AutoMod et la saisie du code du captcha lisent aussi les messages par la chaîne `on_message`, qui n’a pas d’étape de commande ; l’XP des messages y passe aussi, après les filtres : un message bloqué ne rapporte rien. Les déclencheurs des commandes personnalisées y passent aussi : sans **Contenu des messages**, ils restent muets, tandis que `/perso` marche toujours, et la rubrique **Commandes perso** de `/config voir` le dit. Le transcript d’un ticket relit le salon du ticket : sans **Contenu des messages**, il ne contient que les auteurs et les heures, et `/ticket setup` le signale. **Messages** reste nécessaire pour recevoir ces messages, **Membres** pour la hiérarchie et les rôles.
 
 ## 2. Inviter Nex sur un serveur
 
@@ -36,11 +37,11 @@ Cette version (J51a-1, présentation refaite en J51a-ui) livre le socle, le mote
    | Envoyer des messages | tout |
    | Joindre des fichiers | cartes PNG, captcha, cartes de bienvenue, cartes de rang, transcripts des tickets |
    | Gérer les messages | `clear`, AutoMod |
-   | Gérer les salons | `slowmode`, création et suppression des salons de tickets et des vocaux temporaires |
-   | Gérer les permissions | `lock`, `unlock`, anti-raid, préparation du salon de vérification, salons privés des tickets, contrôles des vocaux temporaires |
+   | Gérer les salons | `slowmode`, création et suppression des salons de tickets et des vocaux temporaires, salons de statistiques, thèmes |
+   | Gérer les permissions | `lock`, `unlock`, anti-raid, préparation du salon de vérification, salons privés des tickets, contrôles des vocaux temporaires, salons de statistiques (connexion refusée) |
    | Déplacer des membres | vocaux temporaires |
    | Se connecter, Parler | musique et radio, vocaux temporaires |
-   | Gérer le serveur | autoroles, captcha, règlement, panneaux de rôles, rôle de masse, quarantaine, anti-nuke, récompenses de niveau, rôle d’anniversaire |
+   | Gérer le serveur | autoroles, captcha, règlement, panneaux de rôles, rôle de masse, quarantaine, anti-nuke, récompenses de niveau, rôle d’anniversaire, rôles des thèmes, rôle des commandes personnalisées |
    | Voir le journal d’audit | anti-nuke |
    | Expulser des membres | `kick`, captcha échoué, comptes trop jeunes |
    | Bannir des membres | `ban`, `unban`, `softban` |
@@ -74,6 +75,39 @@ python -m nex_rcord
 
 Nex lit le fichier `.env` du dossier où vous le lancez. Une variable d’environnement déjà définie l’emporte sur le fichier. Ctrl+C l’arrête proprement : il termine les réponses en cours, enregistre et ferme sa base.
 
+### Démarrage rapide sous Windows (`run-nex.ps1`)
+
+Contre une instance rcord lancée sur le même PC (`http://127.0.0.1:8080`), le script fait tout le reste :
+
+```powershell
+cd bots/nex-rcord
+$env:RCORD_BOT_TOKEN = "le jeton du robot"
+./run-nex.ps1
+```
+
+Il marche avec Windows PowerShell 5.1 comme avec PowerShell 7. Il vérifie que Python 3.11 ou plus récent est installé, crée `.venv` au premier lancement, y installe le SDK du dépôt, puis lance Nex. Le jeton vient de `RCORD_BOT_TOKEN` (ou `NEX_TOKEN`), sinon du fichier `.env` du dossier. `-Url` vise une autre instance, `-Reinstall` réinstalle le SDK et `-Help` décrit chaque option. Si PowerShell refuse les scripts, lancez `powershell -ExecutionPolicy Bypass -File run-nex.ps1`.
+
+### Variables d’environnement
+
+| Variable | Par défaut | Rôle |
+|---|---|---|
+| `NEX_TOKEN` (ou `RCORD_BOT_TOKEN`) | obligatoire | jeton du robot |
+| `NEX_INSTANCE_URL` (ou `RCORD_URL`) | obligatoire | adresse de l’instance, sans `/api` ; `http://` seulement vers cette machine, sauf `NEX_ALLOW_INSECURE` |
+| `NEX_ALLOW_INSECURE` | vide | `oui` autorise `http://` vers une autre machine ; réservé à un réseau de test |
+| `NEX_OWNER_IDS` | vide | identifiants des personnes qui hébergent Nex, séparés par des virgules ; vide : `/owner` refusé à tous |
+| `NEX_DATA_DIR` | `data` | base SQLite, sauvegardes, verrou d’instance |
+| `NEX_LOG_DIR` | `logs` | journal tournant `nex.log` |
+| `NEX_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` ou `ERROR` |
+| `NEX_BACKUP_HOURS` | `24` | heures entre deux sauvegardes à chaud, de 1 à 168 |
+| `NEX_XP_IMAGE_HOSTS` | liste intégrée | domaines autorisés pour les fonds de carte de rang ; `aucun` les interdit tous |
+| `NEX_DEEPL_KEY` | vide | clé DeepL |
+| `NEX_DEEPL_URL` | API de DeepL | autre point d’accès DeepL compatible |
+| `NEX_LIBRETRANSLATE_URL`, `NEX_LIBRETRANSLATE_KEY` | vide | serveur LibreTranslate et sa clé |
+| `NEX_FFMPEG` | `ffmpeg` du PATH | programme ffmpeg, chemin complet, ou `aucun` |
+| `NEX_MUSIC_DIR` | `data/musique` | dossier des fichiers que `/music play` peut lire |
+| `HEALTHCHECK_PORT` | vide | active la sonde `GET /health` sur ce port |
+| `HEALTHCHECK_HOST` | `127.0.0.1` | adresse d’écoute de la sonde ; `0.0.0.0` seulement derrière un pare-feu |
+
 ## 4. Lancer Nex sur un Raspberry Pi (systemd)
 
 Depuis la racine du dépôt, sur le Pi :
@@ -98,6 +132,27 @@ Si Nex s’arrête avec le code 3 parce qu’une autre copie tourne vraiment, l�
 
 Pour mettre Nex à jour, recopiez `nex_rcord` (et le SDK s’il a changé), puis `sudo systemctl restart nex-rcord`.
 
+### Limites de l’unité et ffmpeg
+
+L’unité borne Nex à `MemoryMax=256M` et `TasksMax=64`, et active `MemoryDenyWriteExecute=true`. Ces limites valent aussi pour les processus ffmpeg que Nex lance, un par serveur qui écoute de la musique avec ffmpeg :
+
+- **Mémoire et tâches** : chaque ffmpeg ajoute sa mémoire et ses fils d’exécution à ceux de Nex, et `TasksMax` compte chaque fil. `systemctl status nex-rcord` affiche la consommation réelle (lignes `Memory` et `Tasks`) : relevez les deux limites si elle approche du plafond pendant que plusieurs serveurs écoutent de la musique.
+- **`MemoryDenyWriteExecute`** : le réglage interdit de rendre exécutable une zone de mémoire écrite, et ffmpeg en hérite. L’encodage audio que Nex demande à ffmpeg n’en a pas besoin. Si, sous systemd seulement, le journal de Nex signale l’échec de ffmpeg alors que `ffmpeg -version` marche à la main, désactivez ce réglage (`MemoryDenyWriteExecute=false`), ou passez `NEX_FFMPEG=aucun`.
+
+Pour changer une limite sans toucher au fichier livré : `sudo systemctl edit nex-rcord`, puis par exemple :
+
+```ini
+[Service]
+MemoryMax=512M
+TasksMax=128
+```
+
+et `sudo systemctl restart nex-rcord`. Sans ffmpeg (`NEX_FFMPEG=aucun`), la radio n’ajoute ni processus ni fil.
+
+### Sonde de santé (`GET /health`)
+
+Avec `HEALTHCHECK_PORT=8095` dans `nex.env`, Nex répond sur `http://127.0.0.1:8095/health` : `200` et `{"status": "ok", "latency_ms": 42, "guilds": 3, "version": "…"}` quand il est connecté, `503` et `"status": "unavailable"` sinon. La sonde n’a pas d’authentification et ne donne rien d’autre ; elle s’arrête avec Nex. Elle n’écoute que sur la machine, sauf `HEALTHCHECK_HOST` explicite. Exemple de contrôle : `curl -fsS http://127.0.0.1:8095/health`.
+
 ## Qui lance Nex ?
 
 **Un seul Nex par instance rcord.** En général, l’administrateur de l’instance crée l’application, garde le jeton et fait tourner Nex sur la machine du serveur rcord ou sur un Pi voisin. Les propriétaires de serveurs ne lancent rien : ils invitent Nex avec le lien d’installation, puis le règlent avec `/config`.
@@ -113,7 +168,8 @@ Après une coupure réseau brutale, rcord garde l’ancienne session environ deu
 
 | Commande | Effet |
 |---|---|
-| `/config voir` | panneau de configuration éphémère : l’état de chaque réglage, modifiable sur place |
+| `/config voir` | centre de contrôle éphémère : l’état de chaque réglage, modifiable sur place |
+| `/config demarrage` | assistant en cinq étapes : langue, fuseau horaire, salon du journal, modules principaux, résumé |
 | `/config logs [salon]` | salon du journal du staff (sans salon : désactivé) |
 | `/config langue fr\|en` | langue du serveur (journal, messages publics) |
 | `/config traduction aucun\|deepl\|libretranslate` | fournisseur de traduction, désactivé par défaut |
@@ -122,10 +178,10 @@ Après une coupure réseau brutale, rcord garde l’ancienne session environ deu
 | `/config moderation mp <oui\|non>` | message privé avant exclusion, bannissement, softban et exclusion temporaire |
 | `/config moderation modele <texte>` | modèle de ce message ; variables `{serveur}`, `{action}`, `{raison}`, `{duree}`, `{moderateur}`, `{membre}` ; `defaut` pour revenir au texte d’origine. Sans modèle, le message donne le serveur, la sanction, la raison et la durée, sans nommer le modérateur |
 | `/config moderation role-ajouter\|role-retirer <rôle>` | rôles modérateurs : ils ouvrent les commandes de modération, jamais `/config` |
-| `/config diagnostic` | vérifie les intents et les permissions de Nex, module par module |
+| `/config diagnostic` | vérifie les intents, les permissions de Nex module par module (Gérer les salons, les permissions, le serveur, déplacer et rendre muets des membres), les salons réglés qui n’existent plus et les réglages incomplets |
 | `/config effacer-donnees` | propriétaire du serveur seulement, confirmation en deux étapes |
 
-Le panneau `/config voir` s’ouvre sur un résumé et un menu de rubriques : **Journaux** (choix du salon textuel, ou désactivation), **Langue**, **Sanctions** (paliers, expiration et modèle par des fenêtres, message privé par un bouton), **Rôles modérateurs** (menu de rôles, 10 au plus), **Traduction**, **Diagnostic** et **Données** (effacement en deux étapes, propriétaire seulement). Puis viennent les rubriques de sécurité, **AutoMod**, **Anti-raid**, **Anti-nuke** et **Captcha**, et celles d’accueil, **Arrivée**, **Départ**, **Autoroles**, **Règlement** et **Panneaux de rôles**. Chaque changement met à jour le panneau sans nouveau message ; les sous-commandes restent disponibles pour aller vite.
+Le panneau `/config voir` s’ouvre sur un résumé et un menu de rubriques : **Journaux** (choix du salon textuel, ou désactivation), **Langue**, **Sanctions** (paliers, expiration et modèle par des fenêtres, message privé par un bouton), **Rôles modérateurs** (menu de rôles, 10 au plus), **Traduction**, **Diagnostic** et **Données** (effacement en deux étapes, propriétaire seulement). Puis viennent les rubriques de sécurité, **AutoMod**, **Anti-raid**, **Anti-nuke** et **Captcha**, celles d’accueil, **Arrivée**, **Départ**, **Autoroles**, **Règlement** et **Panneaux de rôles**, les rubriques **Niveaux**, **Économie**, **Tickets** et **Musique**, un menu **Communauté** (événements, suggestions, anniversaires, giveaways, vocaux temporaires) et un menu **Configuration** (**Fuseau horaire**, **Commandes perso**, **Salons stats**, **Thèmes**). Chaque changement met à jour le panneau sans nouveau message ; les sous-commandes restent disponibles pour aller vite.
 
 Chaque membre choisit sa langue avec `/langue fr|en|reset`. Sans choix, il reçoit la langue du serveur ; sans réglage, le français.
 
@@ -304,6 +360,64 @@ Les cinq rubriques sont dans le groupe **Communauté** de `/config voir` (Gérer
 - **Anniversaires** : `/birthday menu` (date `JJ/MM` ou `JJ/MM/AAAA`, 31/04 et 30/02 refusés, 29/02 fêté le 28 les années non bissextiles) et `/birthday liste` (10 par page, âge quand l’année est connue). Annonce dans le salon à l’heure réglée, rattrapée le jour même après un arrêt ; le rôle du jour, validé comme tout rôle attribué par Nex, est retiré le lendemain.
 - **Vocaux temporaires** : rejoindre un salon hub (5 au plus) crée un salon vocal nommé d’après le modèle (`{user}`, `{game}`) et y déplace le membre, avec en option un salon texte privé pour les présents. Le panneau publié dans le chat du salon offre **Verrouiller**, **Masquer**, **Limite**, **Renommer**, **Mute All** et **Transférer**, au propriétaire et à Gérer les salons, sans écraser les autres réglages du salon. Le salon est supprimé quand il se vide. Deux limites propres à rcord : `{game}` vaut toujours « Discussion », rcord ne transmettant pas les activités aux robots ; et rcord interdit à un robot de déplacer le propriétaire du serveur ou un membre placé au-dessus de son rôle : ce membre reçoit un MP qui l’explique (une fois par heure).
 
+## Jeux et sondages (`/fun`)
+
+| Commande | Effet |
+|---|---|
+| `/fun 8ball <question>` | une réponse parmi douze |
+| `/fun choix <options>` | 2 à 25 choix séparés par des virgules ou des `\|` |
+| `/fun piece` | pile ou face |
+| `/fun de [faces] [nombre]` | 1 à 10 dés de 2 à 100 faces, 6 par défaut |
+| `/fun nombre [min] [max]` | nombre entier au hasard, de 1 à 100 par défaut |
+| `/fun calin <membre>` | câlin public, sans mention de rôle |
+| `/fun sondage <question> <reponses> [duree]` | sondage publié dans le salon : 2 à 10 réponses séparées par des `\|`, de 1 h à 7 jours (24 h par défaut), 25 ouverts au plus par serveur |
+| `/fun pfc [adversaire] [coup]` | pierre-feuille-ciseaux contre Nex, ou duel contre un membre |
+
+Le sondage est un vrai message du salon, à boutons persistants : il survit à un redémarrage de Nex. Chaque membre a une voix ; cliquer sur une autre réponse change le vote, recliquer la même le retire. Les compteurs se mettent à jour quelques secondes après, sans dépasser la cadence permise par rcord. **Clore** est réservé à l’auteur et à Gérer les messages ; à l’échéance, Nex clôt le sondage et affiche le résultat. La question et les réponses passent par l’AutoMod.
+
+En duel, l’adversaire reçoit **Accepter** et **Refuser** ; chaque joueur choisit son coup en secret, par une réponse éphémère. Sans réponse en deux minutes, le duel expire proprement et le message le dit.
+
+## Commandes personnalisées (`/perso`, rubrique **Commandes perso**)
+
+Gérer le serveur crée jusqu’à 50 commandes depuis `/config voir` › **Configuration** › **Commandes perso** : nom, mot déclencheur facultatif, réponse en texte ou en embed coloré (`#RRGGBB`), rôle facultatif.
+
+- **Utilisation** : `/perso <nom> [arguments]`, avec autocomplétion, marche toujours. Le mot déclencheur (par exemple `!regles`) marche aussi en début de message, si Nex a l’intent **Contenu des messages** ; il ne peut pas contenir `%`.
+- **Variables** : `{args}` (le texte qui suit), `{random:1-6}` (nombre au hasard), `{choose:a|b|c}` (2 à 20 choix). Une variable n’est lue qu’une fois : le texte apporté par `{args}` n’est jamais réinterprété, et 25 variables au plus sont lues par réponse.
+- **Mentions** : `@everyone`, `@here` et les mentions de rôle ne notifient jamais personne.
+- **Rôle** : une commande peut ajouter ou retirer un rôle à celui qui la lance. Le rôle suit la règle de délégation de Nex : aucune permission sensible, placé sous le rôle de Nex et sous le vôtre, avec des permissions que vous et Nex détenez.
+- **Garde-fous** : jamais déclenchée par un robot, un webhook ou un message bloqué par l’AutoMod ; 3 s entre deux déclenchements par salon, 5 s par membre ; texte et arguments filtrés par l’AutoMod.
+
+## Salons de statistiques (rubrique **Salons stats**)
+
+Nex crée, dans une catégorie « 📊 Statistiques », des salons vocaux que les membres voient sans pouvoir s’y connecter : **Membres**, **Humains**, **Robots**, **En vocal** (`🔊 • En vocal : N`) et **Objectif** (`🎯 • Objectif : 150/200`, puis 🎉 une fois atteint). Les noms suivent les arrivées, les départs et les vocaux, à raison de deux renommages au plus toutes les 10 minutes par salon : rcord limite les renommages, et Nex attend plutôt que d’être refusé. Le compteur « En ligne » de Discord n’existe pas : rcord ne transmet pas les présences aux robots, et la rubrique le dit. Supprimer un salon de statistiques à la main le retire de la liste.
+
+## Thèmes de serveur (rubrique **Thèmes**)
+
+Trois thèmes, **Communauté**, **Gaming** et **Études et dev**, créent des rôles (sans aucune permission), des catégories et des salons. L’aperçu liste ce qui serait créé et ce qui existe déjà ; **Confirmer** lance le déploiement. Un thème ne supprime et ne modifie jamais rien : un rôle ou un salon du même nom (accents, casse et emoji ignorés) est laissé tel quel. Un seul déploiement à la fois par serveur ; Nex respecte les limites de débit de rcord, s’arrête proprement s’il perd une permission et publie un rapport : éléments créés, ignorés, en échec. La rubrique garde l’historique des derniers déploiements.
+
+## Utilitaires
+
+| Commande | Effet |
+|---|---|
+| `/ping` | latence du gateway et durée de fonctionnement, en éphémère |
+| `/profil [membre]` | carte de profil : niveau et économie seulement si ces modules sont actifs sur le serveur, anniversaire s’il est connu |
+| `/info bot` | version, serveurs, commandes et menus enregistrés |
+| `/info serveur` | propriétaire, membres (humains, robots), salons, membres en vocal, rôles |
+| `/info membre [membre]` | compte, arrivée sur le serveur, rôles |
+| `/info avatar [membre]` | avatar en grand, ou un message clair s’il n’y en a pas |
+| `/info banniere [membre]` | bannière du profil, ou un message clair s’il n’y en a pas |
+
+## Hébergement (`/owner`)
+
+Les commandes `/owner` sont réservées aux identifiants listés dans `NEX_OWNER_IDS` ; si la variable est vide ou absente, tout le monde est refusé. Les réponses sont éphémères.
+
+| Commande | Effet |
+|---|---|
+| `/owner sync` | republie la liste des commandes slash auprès de rcord |
+| `/owner reload <module>` | recharge un module de Nex à chaud, sans doublon de commande, de tâche ni de gestionnaire ; en cas d’erreur, l’ancienne version reste en place |
+| `/owner backup` | sauvegarde à chaud tout de suite, vérifie son intégrité et applique la rotation |
+| `/owner botstats` | latence, durée de fonctionnement, serveurs, membres, taille et version de la base, dernière sauvegarde |
+
 ## Modération
 
 | Commande | Permission |
@@ -337,7 +451,7 @@ Repères :
 
 ### Centre d’aide
 
-`/help` ouvre, en message éphémère, la liste des catégories (Général, Modération, Sécurité, Accueil et rôles, Niveaux, Configuration, Menus contextuels) avec leur nombre de commandes et la commande principale. Un menu ouvre une catégorie (10 commandes par page), puis la fiche d’une commande : syntaxe slash, exemple, options, permission requise, délai entre deux utilisations et votre accès. Les commandes que vos permissions ne permettent pas d’utiliser portent 🔒. **Rechercher** ouvre une fenêtre ; la recherche ignore les accents et la casse. La liste est construite à partir des commandes enregistrées : une commande ajoutée y apparaît d’elle-même.
+`/help` ouvre, en message éphémère, la liste des catégories (Général, Jeux, Modération, Sécurité, Accueil et rôles, Niveaux, Économie, Casino, Musique, Tickets, Communauté, Configuration, Menus contextuels, Hébergement) avec leur nombre de commandes et la commande principale. Un menu ouvre une catégorie (10 commandes par page), puis la fiche d’une commande : syntaxe slash, exemple, options, alias, permission requise, délai entre deux utilisations et votre accès. Les commandes que vos permissions ne permettent pas d’utiliser portent 🔒. `/help recherche:` propose les commandes au fil de la frappe ; **Rechercher** ouvre une fenêtre. La recherche ignore les accents et la casse, et trouve une commande par son nom, son chemin slash (`/casino blackjack`) ou un alias courant (`bj`, `np`, `rank`, `setup`…). La liste est construite à partir des commandes enregistrées : une commande ajoutée y apparaît d’elle-même.
 
 ### Panneaux
 
@@ -389,4 +503,4 @@ PYTHONPATH=../../sdk/python python -m unittest discover -s tests -t .
 npx --yes pyright@1.1.408
 ```
 
-Les tests en conditions réelles lancent un vrai `rcord-server` éphémère : `tests/test_live.py` (modération, Nex comme processus séparé), `tests/test_live_security.py` (AutoMod, captcha image et défi sans image, carte de bienvenue, règlement, panneau de rôles, anti-raid déclenché puis levé, bannissement avec purge, Nex dans le même processus), `tests/test_live_levels.py` (niveaux, carte de rang, fonds, classements), `tests/test_live_economy.py` (quotidien, travail, boutique et rôle temporaire, achat en bourse et graphique PNG, blackjack, duel de pile ou face) `tests/test_live_tickets.py` (panneau, formulaire, salon privé, prise en charge, transcript HTML téléchargé, message privé) et `tests/test_live_community.py` (rubriques de `/config voir`, giveaway tiré, liste d’attente et MP de promotion, statut de suggestion et MP, vocal temporaire qui survit à un redémarrage puis disparaît, anniversaire annoncé au redémarrage avec son rôle). Ils ne s’exécutent que si `target/debug/rcord-server` existe (`cargo build -p rcord-server`) ou si `RCORD_SERVER_BIN` désigne un binaire. `tests/test_live_music.py` (radio sur deux serveurs à la fois, cadence mesurée au SFU, `skip`, `leave`, avec et sans ffmpeg) demande aussi `target/debug/rcord-voice` (`RCORD_VOICE_BIN`).
+Les tests en conditions réelles lancent un vrai `rcord-server` éphémère : `tests/test_live.py` (modération, Nex comme processus séparé), `tests/test_live_security.py` (AutoMod, captcha image et défi sans image, carte de bienvenue, règlement, panneau de rôles, anti-raid déclenché puis levé, bannissement avec purge, Nex dans le même processus), `tests/test_live_levels.py` (niveaux, carte de rang, fonds, classements), `tests/test_live_economy.py` (quotidien, travail, boutique et rôle temporaire, achat en bourse et graphique PNG, blackjack, duel de pile ou face) `tests/test_live_tickets.py` (panneau, formulaire, salon privé, prise en charge, transcript HTML téléchargé, message privé) , `tests/test_live_community.py` (rubriques de `/config voir`, giveaway tiré, liste d’attente et MP de promotion, statut de suggestion et MP, vocal temporaire verrouillé, masqué puis réaffiché, qui survit à un redémarrage puis disparaît, anniversaire annoncé au redémarrage avec son rôle) et `tests/test_live_tools.py` (sondage voté, commande personnalisée par `/perso` et par déclencheur, recherche dans `/help`, `/ping`, `/profil`, `/owner botstats`, salon de statistiques, thème déployé, assistant de démarrage, sonde `/health` ouverte puis fermée). Ils ne s’exécutent que si `target/debug/rcord-server` existe (`cargo build -p rcord-server`) ou si `RCORD_SERVER_BIN` désigne un binaire. `tests/test_live_music.py` (radio sur deux serveurs à la fois, cadence mesurée au SFU, `skip`, `leave`, avec et sans ffmpeg) demande aussi `target/debug/rcord-voice` (`RCORD_VOICE_BIN`).

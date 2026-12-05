@@ -60,6 +60,9 @@ class Scheduler:
                 self._log.exception("purging departed servers failed")
 
     async def backup(self) -> Path:
+        running = self._backup
+        if running is not None and not running.done():
+            return await asyncio.shield(running)
         now = self._clock()
         task = asyncio.get_running_loop().create_task(asyncio.to_thread(hot_backup, self.database, self.backups, now))
         self._backup = task

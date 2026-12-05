@@ -14,7 +14,7 @@ from rcord_bot.models import DmMessage, Message, Role
 
 from nex_rcord.core.access import Access
 from nex_rcord.core.db import Database
-from nex_rcord.core.guilds import AuditEntry, BanInfo, ChannelInfo, HistoryMessage, MemberInfo, Overwrite, OverwriteKind, RosterEntry, StoredMessage, VoiceMember
+from nex_rcord.core.guilds import AuditEntry, BanInfo, ChannelInfo, GuildInfo, HistoryMessage, MemberInfo, MemberProfile, Overwrite, OverwriteKind, RosterEntry, StoredMessage, VoiceMember
 from nex_rcord.core.i18n import Catalog
 from nex_rcord.core.outbox import Outbox
 from nex_rcord.core.sanctions import Sanctions
@@ -103,6 +103,7 @@ class FakeGuilds:
         self.user_limits: dict[str, int] = {}
         self.histories: dict[str, list[HistoryMessage]] = {}
         self.created: int = 0
+        self.banners: dict[str, str] = {}
 
     @property
     def bot_id(self) -> str:
@@ -119,6 +120,16 @@ class FakeGuilds:
 
     async def member(self, guild_id: str, user_id: str) -> MemberInfo | None:
         return self.members.get(user_id)
+
+    async def profile(self, guild_id: str, user_id: str) -> MemberProfile | None:
+        member = self.members.get(user_id)
+        if member is None:
+            return None
+        username = member.name.lower()
+        return MemberProfile(user_id, username, member.name, None, member.avatar_url, self.banners.get(user_id), member.bot, member.role_ids, member.timed_out_until)
+
+    async def guild_info(self, guild_id: str) -> GuildInfo:
+        return GuildInfo(guild_id, await self.guild_name(guild_id), await self.owner_id(guild_id), None, None)
 
     async def permissions(self, guild_id: str, user_id: str) -> int:
         if user_id == OWNER:
@@ -275,6 +286,28 @@ class FakeGuilds:
         self.user_limits[channel.channel_id] = user_limit
         self.calls.append(("create_voice_channel", channel.channel_id, name, parent_id or "", str(user_limit)))
         return channel
+
+    async def create_category(self, guild_id: str, name: str, reason: str | None) -> ChannelInfo:
+        self._check("create_category")
+        self.created += 1
+        channel = ChannelInfo(str(2100 + self.created), name, "category", None)
+        self.channel_list.append(channel)
+        self.channel_guilds[channel.channel_id] = guild_id
+        self.calls.append(("create_category", channel.channel_id, name))
+        return channel
+
+    async def create_role(self, guild_id: str, name: str, color: int, hoist: bool, reason: str | None) -> Role:
+        self._check("create_role")
+        granted = await self.permissions(GUILD, BOT)
+        if not granted & Permissions.MANAGE_GUILD:
+            raise ForbiddenError(403, 40003, "missing permission", method="POST", path="/fake")
+        if len(self.role_list) >= 250:
+            raise ForbiddenError(403, 30005, "maximum number of roles reached", method="POST", path="/fake")
+        self.created += 1
+        created: Role = {"id": str(3100 + self.created), "guild_id": GUILD, "name": name, "permissions": 0, "position": 1, "color": color, "hoist": hoist}
+        self.role_list.append(created)
+        self.calls.append(("create_role", created["id"], name))
+        return created
 
     async def edit_channel(self, channel_id: str, *, name: str | None = None, user_limit: int | None = None, reason: str | None = None) -> None:
         self._check("edit_channel")

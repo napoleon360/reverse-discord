@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import logging
 import logging.handlers
 import re
@@ -17,6 +18,8 @@ LOG_BACKUPS = 5
 LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 ENV_FILE = ".env"
 ENV_FILE_MAX_BYTES = 64 * 1024
+SNOWFLAKE = re.compile(r"^[1-9][0-9]{0,19}$")
+HEALTH_HOST = "127.0.0.1"
 HOST_NAME = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 
 
@@ -85,6 +88,38 @@ def _image_hosts(text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(hosts))
 
 
+def _owner_ids(text: str | None) -> frozenset[str]:
+    if text is None:
+        return frozenset()
+    found: list[str] = []
+    for raw in re.split(r"[\s,;]+", text):
+        if not raw:
+            continue
+        if not SNOWFLAKE.fullmatch(raw):
+            raise SettingsError(f"NEX_OWNER_IDS holds an invalid user id: {raw!r}")
+        found.append(raw)
+    return frozenset(found)
+
+
+def _health_host(text: str | None) -> str:
+    if text is None:
+        return HEALTH_HOST
+    if text.lower() == "localhost":
+        return "127.0.0.1"
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError as error:
+        raise SettingsError(f"HEALTHCHECK_HOST must be an IP address such as 127.0.0.1, got {text!r}") from error
+
+
+def _health_port(text: str | None) -> int | None:
+    if text is None:
+        return None
+    if not text.isdigit() or not 1 <= int(text) <= 65535:
+        raise SettingsError("HEALTHCHECK_PORT must be a port number from 1 to 65535")
+    return int(text)
+
+
 @dataclass(frozen=True)
 class Settings:
     token: str
@@ -101,6 +136,9 @@ class Settings:
     image_hosts: tuple[str, ...] = DEFAULT_IMAGE_HOSTS
     ffmpeg: str | None = None
     music_dir: Path | None = None
+    owner_ids: frozenset[str] = frozenset()
+    health_host: str = HEALTH_HOST
+    health_port: int | None = None
 
     @property
     def database(self) -> Path:
@@ -116,12 +154,12 @@ class Settings:
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str], cwd: Path | None = None) -> Settings:
-        token = _value(environ, "NEX_TOKEN")
+        token = _value(environ, "NEX_TOKEN") or _value(environ, "RCORD_BOT_TOKEN")
         if token is None:
-            raise SettingsError("NEX_TOKEN is required: copy the bot token from the rcord Developer Portal")
-        url = _value(environ, "NEX_INSTANCE_URL")
+            raise SettingsError("NEX_TOKEN (or RCORD_BOT_TOKEN) is required: copy the bot token from the rcord Developer Portal")
+        url = _value(environ, "NEX_INSTANCE_URL") or _value(environ, "RCORD_URL")
         if url is None:
-            raise SettingsError("NEX_INSTANCE_URL is required, for example https://chat.example.org")
+            raise SettingsError("NEX_INSTANCE_URL (or RCORD_URL) is required, for example https://chat.example.org")
         base = cwd or Path.cwd()
         data_dir = Path(_value(environ, "NEX_DATA_DIR") or str(base / "data"))
         if not data_dir.is_absolute():
@@ -163,6 +201,9 @@ class Settings:
             image_hosts=image_hosts,
             ffmpeg=ffmpeg,
             music_dir=music_dir,
+            owner_ids=_owner_ids(_value(environ, "NEX_OWNER_IDS")),
+            health_host=_health_host(_value(environ, "HEALTHCHECK_HOST")),
+            health_port=_health_port(_value(environ, "HEALTHCHECK_PORT")),
         )
 
 
