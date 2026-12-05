@@ -78,6 +78,8 @@ Lignes et marques dans `docs/parite/commandes-natives.md` et dans la section 8 d
   - zéro erreur de console.
 - Scénario Chrome court, 8 sur 8 : « Configurer Nex » visible, retiré en direct après l’expulsion de Nex, absent après F5, Nex non revenu, zéro erreur de console.
 
+- CI : CI run `47565604290` **verte** sur `ce16a5b` : `rust` 1 173 tests passés, 1 ignoré (moins qu’en J51d-1 : tests d’Echo retirés), 36G libres en fin de job ; `sdk` : SDK TypeScript 31 (1 sauté, ffmpeg), SDK Python 45 (7 sautés), Nex 651 tests sous Linux (14 sautés, dont les tests réels), `test_png` 14 avec Pillow, Pyright 0 erreur, extraits de la documentation développeur 11 ; `deny` ×2.
+
 ## Non essayé en conditions réelles
 
 Rien n’a été essayé à la main :
