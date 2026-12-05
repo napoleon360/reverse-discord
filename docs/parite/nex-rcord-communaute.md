@@ -157,7 +157,7 @@ Chaque ligne est marquée :
 - [x] Données effacées avec le serveur (`/config effacer-donnees`, purge à 30 jours). — **identique**
 - [x] Parité FR/EN des textes, vouvoiement. — **identique**
 - [x] Aucune commande à préfixe. — **identique**
-- [x] Mobile : panneaux en boutons et menus seulement, lisibles en 390 px. — **adapté à rcord** : panneaux en boutons et menus rendus par l’interface de rcord ; aucun scénario Chrome à 390 px dans ce jalon
+- [ ] Mobile : panneaux en boutons et menus seulement, lisibles en 390 px. — **non fait** : non vérifié ; les panneaux n’emploient que des boutons et des menus, rendus par l’interface de rcord, mais aucun scénario Chrome à 390 px n’a été lancé dans ce jalon (repris en section 11)
 
 ## 16. Changements du serveur rcord dans ce jalon
 
@@ -166,4 +166,4 @@ Chaque ligne est marquée :
 
 ## Bilan
 
-71 lignes : 46 identiques, 23 adaptées à rcord, 2 non faites (menu de message « Reroll Giveaway », message d’annonce des anniversaires), reprises en section 11 d’`ETAT_PROJET.md`. Les deux changements serveur sont notés à part.
+71 lignes : 46 identiques, 22 adaptées à rcord, 3 non faites (menu de message « Reroll Giveaway », message d’annonce des anniversaires, lecture à 390 px non vérifiée), reprises en section 11 d’`ETAT_PROJET.md`. Les deux changements serveur sont notés à part.

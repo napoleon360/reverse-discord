@@ -283,6 +283,9 @@ class CommunityAgainstRealServer(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(max(0.0, 16.0 - (time.monotonic() - started)))
             await server.ok("POST", "/voice/join", sam.auth, {"guild_id": gid, "channel_id": hub})
             second = await sam.watcher.seek("MESSAGE_CREATE", lambda message: str(message.get("channel_id")) not in (room, general) and any("nexp:tv:lock:" in entry for entry in custom_ids(message)), 45.0)
+            await asyncio.sleep(2.0)
+            reopened = await self.click(camille, room, controls, control(controls, "tv:lock"))
+            self.assertIn(t("tempvoice.unlocked"), text_of(reopened))
             self.assertIn(room, await self.channel_ids(owner, gid))
             await server.ok("POST", "/voice/leave", camille.auth, {})
 

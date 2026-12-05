@@ -10,7 +10,16 @@ from nex_rcord.core.backup import copy_database, hot_backup, last_backup_at, lis
 from nex_rcord.core.db import Database, DatabaseError
 from nex_rcord.core.migrations import LATEST_VERSION, MIGRATIONS, Migration
 
-from .support import GUILD, Clock
+from nex_rcord.core.birthday_store import BirthdayStore
+from nex_rcord.core.community import Birthday
+from nex_rcord.core.community_store import CommunityStore
+from nex_rcord.core.event_store import EventStore
+from nex_rcord.core.giveaway_store import GiveawayStore
+from nex_rcord.core.store import GUILD_TABLES
+from nex_rcord.core.suggestion_store import SuggestionStore
+from nex_rcord.core.tempvoice_store import TempVoiceStore
+
+from .support import CHIEF, GENERAL, GUILD, MEMBER, OTHER, Clock, World
 
 DAY = 86_400
 
@@ -395,3 +404,76 @@ class Backups(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+COMMUNITY_TABLES = (
+    "community_settings",
+    "giveaways",
+    "giveaway_bonuses",
+    "giveaway_entries",
+    "giveaway_draws",
+    "giveaway_winners",
+    "events",
+    "event_rsvps",
+    "event_reminders",
+    "suggestion_settings",
+    "suggestion_counters",
+    "suggestions",
+    "suggestion_votes",
+    "birthday_settings",
+    "birthdays",
+    "birthday_announcements",
+    "birthday_roles",
+    "tempvoice_settings",
+    "tempvoice_hubs",
+    "tempvoice_channels",
+)
+
+
+class CommunityErasure(unittest.TestCase):
+    def setUp(self) -> None:
+        self.world = World()
+
+    def tearDown(self) -> None:
+        self.world.close()
+
+    def test_every_community_table_cascades_from_the_guild_row(self) -> None:
+        for table in COMMUNITY_TABLES:
+            self.assertIn(table, GUILD_TABLES)
+            links = self.world.db.all(f"PRAGMA foreign_key_list({table})")
+            self.assertTrue(any(str(link["table"]) == "guild_settings" and str(link["from"]) == "guild_id" and str(link["on_delete"]) == "CASCADE" for link in links), table)
+
+    def test_erasing_the_guild_empties_the_community_rows(self) -> None:
+        store = self.world.store
+        now = store.now()
+        CommunityStore(store).update(GUILD, timezone="UTC")
+        giveaways = GiveawayStore(store)
+        draft = giveaways.create_draft(GUILD, GENERAL, CHIEF, "Clavier", 1, 3_600)
+        giveaways.set_bonuses(draft.giveaway_id, [("3001", 2)])
+        giveaways.publish(draft.giveaway_id, "9001")
+        giveaways.enter(draft.giveaway_id, MEMBER, 2)
+        events = EventStore(store)
+        event = events.create(GUILD, GENERAL, CHIEF, "Soirée jeux", now + 86_400, "UTC", capacity=1)
+        events.respond(event.event_id, MEMBER, "going")
+        suggestions = SuggestionStore(store)
+        suggestions.update(GUILD, channel_id=GENERAL)
+        idea = suggestions.create(GUILD, MEMBER, GENERAL, "Une soirée jeux chaque vendredi")
+        suggestions.attach(idea.suggestion_id, "9002")
+        suggestions.vote(idea.suggestion_id, OTHER, 1)
+        birthdays = BirthdayStore(store)
+        birthdays.update(GUILD, channel_id=GENERAL)
+        birthdays.save(GUILD, MEMBER, Birthday(16, 1, 2000))
+        birthdays.record_role(GUILD, MEMBER, "3005", now + 86_400)
+        voices = TempVoiceStore(store)
+        voices.update(GUILD, user_limit=4)
+        voices.set_hubs(GUILD, ["2010"])
+        voices.reserve(GUILD, "2010", MEMBER, 4)
+        filled = [table for table in COMMUNITY_TABLES if self.count(table) > 0]
+        self.assertGreaterEqual(len(filled), 15, filled)
+        store.erase_guild(GUILD)
+        self.assertEqual({table: self.count(table) for table in COMMUNITY_TABLES if self.count(table)}, {})
+        self.assertEqual(store.guild_row_count(GUILD), 0)
+
+    def count(self, table: str) -> int:
+        row = self.world.db.one(f"SELECT COUNT(*) AS total FROM {table} WHERE guild_id = ?", (GUILD,))
+        return 0 if row is None else int(row["total"])

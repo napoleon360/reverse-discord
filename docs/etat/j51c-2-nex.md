@@ -49,14 +49,15 @@ Commandes : quatre racines (`giveaway`, `evenement`, `suggestion`, `birthday`) e
 - Le propriétaire du serveur, et tout membre placé au-dessus du rôle de Nex, n’obtient jamais de vocal temporaire : rcord impose la hiérarchie aux déplacements.
 - Sans `tzdata` (Python Windows), seuls les fuseaux à décalage fixe sont acceptés ; l’heure d’été n’est alors pas suivie.
 - Le compteur d’un giveaway est édité par passages de 5 : avec beaucoup de giveaways actifs, il peut rester plus de 10 s en retard.
-- Non fait (repris en section 11) : menu de message « Reroll Giveaway » ; message d’annonce des anniversaires réglable.
+- Non fait (repris en section 11) : menu de message « Reroll Giveaway » ; message d’annonce des anniversaires réglable ; lecture des panneaux à 390 px, jamais vérifiée dans un navigateur.
 
 ## Tests
 
-- Nex : 521 tests (469 avant), dont `tests/test_giveaways.py` 10, `tests/test_events.py` 12, `tests/test_suggestions.py` 8, `tests/test_birthdays.py` 8, `tests/test_tempvoice.py` 12, `tests/test_storage.py` 14 (migration v7) et `tests/test_live_community.py` 1.
+- Nex : 523 tests (469 avant), dont `tests/test_giveaways.py` 10, `tests/test_events.py` 12, `tests/test_suggestions.py` 8, `tests/test_birthdays.py` 8, `tests/test_tempvoice.py` 12, `tests/test_storage.py` 16 (migration v7, cascade des vingt tables et effacement réel) et `tests/test_live_community.py` 1.
 - Test réel : `/config voir` (cinq rubriques), giveaway publié puis tiré, liste d’attente et MP de promotion, vote et statut de suggestion avec MP, vocal temporaire verrouillé qui survit à un redémarrage de Nex pendant qu’un second membre crée le sien, puis disparaît quand il se vide, anniversaire annoncé au redémarrage avec son rôle.
 - Python 3.13 (avec tzdata et les tests réels) : 521 sur 521, 1 sauté. Python 3.11 sans tzdata, tests réels sautés comme en CI : 521, 11 sautés. Pyright strict : 0 erreur sous Windows et `--pythonplatform Linux`.
 - Rust : `cargo fmt`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test -p rcord-server --lib` (330), `e2e_j50_bot_api_v3` (10, dont le nouveau), `e2e_j45_bots_modals_voice` (4), `e2e_j38_channels_stage_screening_announcements` (10). SDK : Python 41, TypeScript 31.
+- CI : run `47455902131` verte sur `1546484` (`rust` 1 166 tests passés, 1 ignoré ; Nex 521 sous Linux, 11 sautés ; Pyright 0 erreur ; `deny` ×2).
 
 ## Non essayé en conditions réelles
 
