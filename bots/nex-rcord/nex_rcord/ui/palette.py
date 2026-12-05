@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Final, Literal
 
 Tone = Literal["success", "warning", "error", "info", "neutral"]
-Category = Literal["general", "config", "moderation", "security", "welcome", "levels", "economy", "casino", "music", "tickets", "menus"]
+Category = Literal["general", "config", "moderation", "security", "welcome", "levels", "economy", "casino", "music", "tickets", "community", "menus"]
 
 SUCCESS: Final = 0x2F9E5E
 WARNING: Final = 0xC97A1A
@@ -30,6 +30,7 @@ CATEGORIES: Final[dict[Category, int]] = {
     "casino": 0xBE4BDB,
     "music": 0x2F86C4,
     "tickets": 0xB0681C,
+    "community": 0x1098AD,
     "menus": 0xA365F2,
 }
 
@@ -44,6 +45,7 @@ CATEGORY_EMOJIS: Final[dict[Category, str]] = {
     "casino": "🎰",
     "music": "🎵",
     "tickets": "🎫",
+    "community": "🎊",
     "menus": "\U0001F5B1️",
 }
 

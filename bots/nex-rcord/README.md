@@ -36,10 +36,11 @@ Cette version (J51a-1, présentation refaite en J51a-ui) livre le socle, le mote
    | Envoyer des messages | tout |
    | Joindre des fichiers | cartes PNG, captcha, cartes de bienvenue, cartes de rang, transcripts des tickets |
    | Gérer les messages | `clear`, AutoMod |
-   | Gérer les salons | `slowmode`, création et suppression des salons de tickets |
-   | Gérer les permissions | `lock`, `unlock`, anti-raid, préparation du salon de vérification, salons privés des tickets |
-   | Se connecter, Parler | musique et radio |
-   | Gérer le serveur | autoroles, captcha, règlement, panneaux de rôles, rôle de masse, quarantaine, anti-nuke, récompenses de niveau |
+   | Gérer les salons | `slowmode`, création et suppression des salons de tickets et des vocaux temporaires |
+   | Gérer les permissions | `lock`, `unlock`, anti-raid, préparation du salon de vérification, salons privés des tickets, contrôles des vocaux temporaires |
+   | Déplacer des membres | vocaux temporaires |
+   | Se connecter, Parler | musique et radio, vocaux temporaires |
+   | Gérer le serveur | autoroles, captcha, règlement, panneaux de rôles, rôle de masse, quarantaine, anti-nuke, récompenses de niveau, rôle d’anniversaire |
    | Voir le journal d’audit | anti-nuke |
    | Expulser des membres | `kick`, captcha échoué, comptes trop jeunes |
    | Bannir des membres | `ban`, `unban`, `softban` |
@@ -292,6 +293,17 @@ Repères :
 - **Fermeture** : l’auteur ou le staff, avec une raison facultative. L’auteur passe en lecture seule. Le transcript HTML autonome (texte échappé, sans script ni image distante) part en pièce jointe dans le salon des journaux, et l’auteur reçoit un résumé en message privé, en texte seul. Le staff peut **Rouvrir** pendant 10 minutes ; le salon est ensuite supprimé, même après un redémarrage de Nex, mais jamais avant que son transcript soit envoyé.
 - **Statistiques** : `/ticket stats [periode]` (Gérer les salons ou Gérer le serveur) : tickets ouverts, fermés, délai moyen de première réponse et de résolution, par membre du staff et par catégorie.
 
+## Communauté (`/giveaway`, `/evenement`, `/suggestion`, `/birthday`, vocaux temporaires)
+
+Les cinq rubriques sont dans le groupe **Communauté** de `/config voir` (Gérer le serveur). Les panneaux publics (giveaway, événement, suggestion, contrôle d’un vocal) sont de vrais messages du salon, à boutons persistants : ils marchent des semaines après, même après un redémarrage de Nex. La commande qui les publie répond en éphémère. Tout message privé de Nex est en texte seul.
+
+- **Fuseau horaire** : un par serveur, partagé par les événements et les anniversaires (`Europe/Paris` par défaut), réglé dans la rubrique **Événements**. Sans base IANA (Python Windows sans le paquet `tzdata` : `pip install tzdata`), seuls `UTC` et `UTC+HH:MM` sont acceptés, et la rubrique le dit.
+- **Giveaways** : `/giveaway creer prix duree gagnants [salon] [niveau] [vocal] [messages] [anciennete] [role]` ouvre un brouillon où régler les bonus de chances par rôle (×2 à ×10) avant de publier. Boutons **Participer** et **Quitter**, compteur rafraîchi au plus toutes les 10 s. Conditions vérifiées à la participation et au tirage, tirage pondéré sans doublon, fait à l’échéance même après un redémarrage, résultats republiés si le message a été supprimé. `/giveaway modifier`, `end`, `list` et `reroll [gagnants]` (sans reprendre un gagnant, avec les poids du tirage) sont réservés à Gérer le serveur ou au rôle des giveaways.
+- **Événements** : `/evenement creer titre date [description] [places] [salon] [lieu]`, date au format `JJ/MM/AAAA HH:MM` dans le fuseau du serveur. Boutons **Présent**, **Peut-être**, **Absent** (un second clic retire la réponse). Avec des places, les suivants passent en liste d’attente et le premier est promu, par MP, quand une place se libère. Rappels en MP 1 h et 10 min avant, une seule fois. `/evenement liste` et `/evenement annuler [raison]` ; l’organisateur voit le résumé des participants.
+- **Suggestions** : salon réglé dans la rubrique, puis `/suggestion creer texte` (10 à 1 000 caractères, une par minute). Votes ✅/❌ modifiables et retirables, compteurs sur les boutons. Le bouton **Staff** (Gérer le serveur, Gérer les messages ou rôle du staff) change le statut avec une raison et prévient l’auteur par MP (désactivable). `/suggestion top [statut] [miennes]`.
+- **Anniversaires** : `/birthday menu` (date `JJ/MM` ou `JJ/MM/AAAA`, 31/04 et 30/02 refusés, 29/02 fêté le 28 les années non bissextiles) et `/birthday liste` (10 par page, âge quand l’année est connue). Annonce dans le salon à l’heure réglée, rattrapée le jour même après un arrêt ; le rôle du jour, validé comme tout rôle attribué par Nex, est retiré le lendemain.
+- **Vocaux temporaires** : rejoindre un salon hub (5 au plus) crée un salon vocal nommé d’après le modèle (`{user}`, `{game}`) et y déplace le membre, avec en option un salon texte privé pour les présents. Le panneau publié dans le chat du salon offre **Verrouiller**, **Masquer**, **Limite**, **Renommer**, **Mute All** et **Transférer**, au propriétaire et à Gérer les salons, sans écraser les autres réglages du salon. Le salon est supprimé quand il se vide. Deux limites propres à rcord : `{game}` vaut toujours « Discussion », rcord ne transmettant pas les activités aux robots ; et rcord interdit à un robot de déplacer le propriétaire du serveur ou un membre placé au-dessus de son rôle : ce membre reçoit un MP qui l’explique (une fois par heure).
+
 ## Modération
 
 | Commande | Permission |
@@ -377,4 +389,4 @@ PYTHONPATH=../../sdk/python python -m unittest discover -s tests -t .
 npx --yes pyright@1.1.408
 ```
 
-Les tests en conditions réelles lancent un vrai `rcord-server` éphémère : `tests/test_live.py` (modération, Nex comme processus séparé), `tests/test_live_security.py` (AutoMod, captcha image et défi sans image, carte de bienvenue, règlement, panneau de rôles, anti-raid déclenché puis levé, bannissement avec purge, Nex dans le même processus), `tests/test_live_levels.py` (niveaux, carte de rang, fonds, classements), `tests/test_live_economy.py` (quotidien, travail, boutique et rôle temporaire, achat en bourse et graphique PNG, blackjack, duel de pile ou face) et `tests/test_live_tickets.py` (panneau, formulaire, salon privé, prise en charge, transcript HTML téléchargé, message privé). Ils ne s’exécutent que si `target/debug/rcord-server` existe (`cargo build -p rcord-server`) ou si `RCORD_SERVER_BIN` désigne un binaire. `tests/test_live_music.py` (radio sur deux serveurs à la fois, cadence mesurée au SFU, `skip`, `leave`, avec et sans ffmpeg) demande aussi `target/debug/rcord-voice` (`RCORD_VOICE_BIN`).
+Les tests en conditions réelles lancent un vrai `rcord-server` éphémère : `tests/test_live.py` (modération, Nex comme processus séparé), `tests/test_live_security.py` (AutoMod, captcha image et défi sans image, carte de bienvenue, règlement, panneau de rôles, anti-raid déclenché puis levé, bannissement avec purge, Nex dans le même processus), `tests/test_live_levels.py` (niveaux, carte de rang, fonds, classements), `tests/test_live_economy.py` (quotidien, travail, boutique et rôle temporaire, achat en bourse et graphique PNG, blackjack, duel de pile ou face) `tests/test_live_tickets.py` (panneau, formulaire, salon privé, prise en charge, transcript HTML téléchargé, message privé) et `tests/test_live_community.py` (rubriques de `/config voir`, giveaway tiré, liste d’attente et MP de promotion, statut de suggestion et MP, vocal temporaire qui survit à un redémarrage puis disparaît, anniversaire annoncé au redémarrage avec son rôle). Ils ne s’exécutent que si `target/debug/rcord-server` existe (`cargo build -p rcord-server`) ou si `RCORD_SERVER_BIN` désigne un binaire. `tests/test_live_music.py` (radio sur deux serveurs à la fois, cadence mesurée au SFU, `skip`, `leave`, avec et sans ffmpeg) demande aussi `target/debug/rcord-voice` (`RCORD_VOICE_BIN`).

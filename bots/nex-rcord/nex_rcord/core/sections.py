@@ -9,8 +9,8 @@ from .commands import Context
 
 SectionBuilder = Callable[[Context, "str | None"], Awaitable[Panel]]
 SectionSummary = Callable[[Context], str]
-SectionGroup = Literal["security", "welcome", "levels", "economy", "music", "tickets"]
-SECTION_GROUPS: tuple[SectionGroup, ...] = ("security", "welcome", "levels", "economy", "music", "tickets")
+SectionGroup = Literal["security", "welcome", "levels", "economy", "music", "tickets", "community"]
+SECTION_GROUPS: tuple[SectionGroup, ...] = ("security", "welcome", "levels", "economy", "music", "tickets", "community")
 
 
 @dataclass(frozen=True)
@@ -42,3 +42,6 @@ class ConfigSections:
 
     def of_group(self, group: SectionGroup) -> list[ConfigSection]:
         return [section for section in self._sections.values() if section.group == group]
+
+    def outside(self, group: SectionGroup) -> list[ConfigSection]:
+        return [section for section in self._sections.values() if section.group != group]

@@ -32,6 +32,11 @@ MARKET_SYMBOLS: tuple[str, ...] = ("BTC", "ETH", "DOGE", "SOL", "XRP", "ADA", "N
 CASINO_GAMES: tuple[str, ...] = ("blackjack", "roulette", "duel", "race")
 TRACK_KINDS: tuple[str, ...] = ("station", "file", "url")
 TICKET_STATUSES: tuple[str, ...] = ("opening", "open", "closed", "deleted")
+GIVEAWAY_STATUSES: tuple[str, ...] = ("draft", "active", "ended", "cancelled")
+EVENT_STATUSES: tuple[str, ...] = ("scheduled", "started", "cancelled")
+RSVP_STATUSES: tuple[str, ...] = ("going", "maybe", "declined", "waiting")
+SUGGESTION_STATUSES: tuple[str, ...] = ("pending", "review", "accepted", "refused", "implemented")
+TEMPVOICE_STATUSES: tuple[str, ...] = ("creating", "active")
 
 
 @dataclass(frozen=True)
@@ -54,6 +59,17 @@ _SYMBOLS = _listed(MARKET_SYMBOLS)
 _GAMES = _listed(CASINO_GAMES)
 _TRACKS = _listed(TRACK_KINDS)
 _TICKETS = _listed(TICKET_STATUSES)
+_GIVEAWAYS = _listed(GIVEAWAY_STATUSES)
+_EVENTS = _listed(EVENT_STATUSES)
+_RSVPS = _listed(RSVP_STATUSES)
+_SUGGESTIONS = _listed(SUGGESTION_STATUSES)
+_TEMPVOICE = _listed(TEMPVOICE_STATUSES)
+_GUILD = "guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE"
+
+
+def _flag(column: str, default: int = 0) -> str:
+    return f"{column} INTEGER NOT NULL DEFAULT {default} CHECK ({column} IN (0, 1))"
+
 _AMOUNT = "1000000000000"
 _DELAY = "BETWEEN 30 AND 604800"
 
@@ -745,6 +761,259 @@ MIGRATIONS: tuple[Migration, ...] = (
             "CREATE UNIQUE INDEX tickets_one_open ON tickets (guild_id, category_id, opener_id) WHERE status IN ('opening', 'open')",
             "CREATE INDEX tickets_channel ON tickets (channel_id)",
             "CREATE INDEX tickets_due ON tickets (status, delete_at)",
+        ),
+    ),
+    Migration(
+        7,
+        "giveaways, events, suggestions, birthdays and temporary voice",
+        (
+            """
+            CREATE TABLE community_settings (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                timezone TEXT NOT NULL DEFAULT 'Europe/Paris' CHECK (length(timezone) BETWEEN 1 AND 64),
+                giveaway_role_id TEXT,
+                organizer_role_id TEXT,
+                updated_at INTEGER NOT NULL
+            )
+            """,
+            f"""
+            CREATE TABLE giveaways (
+                giveaway_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                {_GUILD},
+                channel_id TEXT NOT NULL,
+                message_id TEXT,
+                host_id TEXT NOT NULL,
+                prize TEXT NOT NULL CHECK (length(prize) BETWEEN 1 AND 200),
+                winners INTEGER NOT NULL CHECK (winners BETWEEN 1 AND 50),
+                duration_secs INTEGER NOT NULL CHECK (duration_secs BETWEEN 60 AND 5184000),
+                ends_at INTEGER NOT NULL,
+                status TEXT NOT NULL CHECK (status IN ({_GIVEAWAYS})),
+                min_level INTEGER NOT NULL DEFAULT 0 CHECK (min_level BETWEEN 0 AND 1000),
+                min_voice_secs INTEGER NOT NULL DEFAULT 0 CHECK (min_voice_secs BETWEEN 0 AND 315360000),
+                min_messages INTEGER NOT NULL DEFAULT 0 CHECK (min_messages BETWEEN 0 AND 10000000),
+                min_days INTEGER NOT NULL DEFAULT 0 CHECK (min_days BETWEEN 0 AND 3650),
+                required_role_id TEXT,
+                {_flag('message_lost')},
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                ended_at INTEGER,
+                CHECK (status <> 'ended' OR ended_at IS NOT NULL),
+                CHECK (status <> 'active' OR message_id IS NOT NULL OR message_lost = 1)
+            )
+            """,
+            "CREATE INDEX giveaways_due ON giveaways (status, ends_at)",
+            "CREATE INDEX giveaways_message ON giveaways (message_id)",
+            f"""
+            CREATE TABLE giveaway_bonuses (
+                {_GUILD},
+                giveaway_id INTEGER NOT NULL REFERENCES giveaways (giveaway_id) ON DELETE CASCADE,
+                role_id TEXT NOT NULL,
+                weight INTEGER NOT NULL CHECK (weight BETWEEN 2 AND 10),
+                PRIMARY KEY (giveaway_id, role_id)
+            )
+            """,
+            f"""
+            CREATE TABLE giveaway_entries (
+                {_GUILD},
+                giveaway_id INTEGER NOT NULL REFERENCES giveaways (giveaway_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                weight INTEGER NOT NULL DEFAULT 1 CHECK (weight BETWEEN 1 AND 10),
+                entered_at INTEGER NOT NULL,
+                PRIMARY KEY (giveaway_id, user_id)
+            )
+            """,
+            f"""
+            CREATE TABLE giveaway_draws (
+                {_GUILD},
+                giveaway_id INTEGER NOT NULL REFERENCES giveaways (giveaway_id) ON DELETE CASCADE,
+                round INTEGER NOT NULL CHECK (round BETWEEN 0 AND 1000),
+                requested_by TEXT,
+                drawn_at INTEGER NOT NULL,
+                {_flag('announced')},
+                PRIMARY KEY (giveaway_id, round)
+            )
+            """,
+            "CREATE INDEX giveaway_draws_pending ON giveaway_draws (announced, drawn_at)",
+            f"""
+            CREATE TABLE giveaway_winners (
+                {_GUILD},
+                giveaway_id INTEGER NOT NULL REFERENCES giveaways (giveaway_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                round INTEGER NOT NULL CHECK (round BETWEEN 0 AND 1000),
+                weight INTEGER NOT NULL CHECK (weight BETWEEN 1 AND 10),
+                PRIMARY KEY (giveaway_id, user_id),
+                FOREIGN KEY (giveaway_id, round) REFERENCES giveaway_draws (giveaway_id, round) ON DELETE CASCADE
+            )
+            """,
+            f"""
+            CREATE TABLE events (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                {_GUILD},
+                channel_id TEXT NOT NULL,
+                message_id TEXT,
+                organizer_id TEXT NOT NULL,
+                title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 100),
+                description TEXT CHECK (description IS NULL OR length(description) BETWEEN 1 AND 1000),
+                location TEXT CHECK (location IS NULL OR length(location) BETWEEN 1 AND 100),
+                starts_at INTEGER NOT NULL,
+                timezone TEXT NOT NULL CHECK (length(timezone) BETWEEN 1 AND 64),
+                capacity INTEGER CHECK (capacity IS NULL OR capacity BETWEEN 1 AND 1000),
+                status TEXT NOT NULL CHECK (status IN ({_EVENTS})),
+                cancel_reason TEXT CHECK (cancel_reason IS NULL OR length(cancel_reason) BETWEEN 1 AND 300),
+                queue_seq INTEGER NOT NULL DEFAULT 0 CHECK (queue_seq >= 0),
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """,
+            "CREATE INDEX events_due ON events (status, starts_at)",
+            f"""
+            CREATE TABLE event_rsvps (
+                {_GUILD},
+                event_id INTEGER NOT NULL REFERENCES events (event_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                status TEXT NOT NULL CHECK (status IN ({_RSVPS})),
+                queue INTEGER,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (event_id, user_id),
+                CHECK ((status = 'waiting') = (queue IS NOT NULL))
+            )
+            """,
+            "CREATE UNIQUE INDEX event_rsvps_queue ON event_rsvps (event_id, queue) WHERE queue IS NOT NULL",
+            f"""
+            CREATE TABLE event_reminders (
+                {_GUILD},
+                event_id INTEGER NOT NULL REFERENCES events (event_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                kind INTEGER NOT NULL CHECK (kind IN (60, 10)),
+                sent_at INTEGER NOT NULL,
+                PRIMARY KEY (event_id, user_id, kind)
+            )
+            """,
+            f"""
+            CREATE TABLE suggestion_settings (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                channel_id TEXT,
+                staff_role_id TEXT,
+                {_flag('dm_author', 1)},
+                updated_at INTEGER NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE suggestion_counters (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                last_number INTEGER NOT NULL DEFAULT 0 CHECK (last_number BETWEEN 0 AND 999999)
+            )
+            """,
+            f"""
+            CREATE TABLE suggestions (
+                suggestion_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                {_GUILD},
+                number INTEGER NOT NULL CHECK (number BETWEEN 1 AND 999999),
+                author_id TEXT NOT NULL,
+                channel_id TEXT NOT NULL,
+                message_id TEXT,
+                content TEXT NOT NULL CHECK (length(content) BETWEEN 10 AND 1000),
+                status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ({_SUGGESTIONS})),
+                reason TEXT CHECK (reason IS NULL OR length(reason) BETWEEN 1 AND 300),
+                staff_id TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                UNIQUE (guild_id, number)
+            )
+            """,
+            "CREATE INDEX suggestions_by_status ON suggestions (guild_id, status)",
+            f"""
+            CREATE TABLE suggestion_votes (
+                {_GUILD},
+                suggestion_id INTEGER NOT NULL REFERENCES suggestions (suggestion_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                value INTEGER NOT NULL CHECK (value IN (-1, 1)),
+                voted_at INTEGER NOT NULL,
+                PRIMARY KEY (suggestion_id, user_id)
+            )
+            """,
+            """
+            CREATE TABLE birthday_settings (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                channel_id TEXT,
+                hour INTEGER NOT NULL DEFAULT 9 CHECK (hour BETWEEN 0 AND 23),
+                role_id TEXT,
+                updated_at INTEGER NOT NULL
+            )
+            """,
+            f"""
+            CREATE TABLE birthdays (
+                {_GUILD},
+                user_id TEXT NOT NULL,
+                month INTEGER NOT NULL CHECK (month BETWEEN 1 AND 12),
+                day INTEGER NOT NULL CHECK (day BETWEEN 1 AND CASE month WHEN 2 THEN 29 WHEN 4 THEN 30 WHEN 6 THEN 30 WHEN 9 THEN 30 WHEN 11 THEN 30 ELSE 31 END),
+                year INTEGER CHECK (year IS NULL OR year BETWEEN 1900 AND 2100),
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, user_id),
+                CHECK (year IS NULL OR month <> 2 OR day <> 29 OR (year % 4 = 0 AND (year % 100 <> 0 OR year % 400 = 0)))
+            )
+            """,
+            f"""
+            CREATE TABLE birthday_announcements (
+                {_GUILD},
+                user_id TEXT NOT NULL,
+                year INTEGER NOT NULL CHECK (year BETWEEN 1900 AND 2200),
+                announced_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, user_id, year)
+            )
+            """,
+            f"""
+            CREATE TABLE birthday_roles (
+                {_GUILD},
+                user_id TEXT NOT NULL,
+                role_id TEXT NOT NULL,
+                granted_at INTEGER NOT NULL,
+                remove_at INTEGER NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+                PRIMARY KEY (guild_id, user_id, role_id),
+                CHECK (remove_at > granted_at)
+            )
+            """,
+            "CREATE INDEX birthday_roles_due ON birthday_roles (remove_at)",
+            f"""
+            CREATE TABLE tempvoice_settings (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                name_template TEXT NOT NULL DEFAULT 'Salon de {{user}}' CHECK (length(name_template) BETWEEN 1 AND 100),
+                user_limit INTEGER NOT NULL DEFAULT 0 CHECK (user_limit BETWEEN 0 AND 99),
+                {_flag('private_text')},
+                category_id TEXT,
+                updated_at INTEGER NOT NULL
+            )
+            """,
+            f"""
+            CREATE TABLE tempvoice_hubs (
+                {_GUILD},
+                channel_id TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, channel_id)
+            )
+            """,
+            f"""
+            CREATE TABLE tempvoice_channels (
+                temp_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                {_GUILD},
+                hub_id TEXT NOT NULL,
+                owner_id TEXT NOT NULL,
+                channel_id TEXT UNIQUE,
+                text_channel_id TEXT UNIQUE,
+                panel_channel_id TEXT,
+                panel_message_id TEXT,
+                status TEXT NOT NULL CHECK (status IN ({_TEMPVOICE})),
+                user_limit INTEGER NOT NULL DEFAULT 0 CHECK (user_limit BETWEEN 0 AND 99),
+                {_flag('locked')},
+                {_flag('hidden')},
+                {_flag('muted')},
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                CHECK (status <> 'active' OR channel_id IS NOT NULL)
+            )
+            """,
+            "CREATE UNIQUE INDEX tempvoice_one_per_owner ON tempvoice_channels (guild_id, owner_id)",
         ),
     ),
 )

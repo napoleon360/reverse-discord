@@ -1,5 +1,5 @@
 use super::admin::{throttle, InstanceAdmin};
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use axum::extract::{Path, State};
@@ -227,11 +227,11 @@ pub async fn status(
 
 pub async fn member_since(
     State(state): State<AppState>,
-    user: AuthUser,
+    caller: Caller,
     Path((guild_id, user_id)): Path<(u64, u64)>,
 ) -> AppResult<Json<MemberSince>> {
     let guild_id = GuildId::from_u64(guild_id);
-    if !guilds::is_member(&state.db.pool, guild_id, user.id).await? {
+    if !guilds::is_member(&state.db.pool, guild_id, caller.id).await? {
         return Err(AppError::NotFound);
     }
     let joined_at = guilds::joined_at(&state.db.pool, guild_id, UserId::from_u64(user_id))

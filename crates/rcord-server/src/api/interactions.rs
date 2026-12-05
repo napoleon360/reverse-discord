@@ -844,7 +844,7 @@ async fn interaction_access(
     user_id: UserId,
 ) -> AppResult<ChannelAccess> {
     let access = channel_access(state, channel_id.as_u64(), user_id).await?;
-    if !access.channel.kind.holds_messages() || access.channel.kind == ChannelType::Forum {
+    if !access.channel.kind.has_text_chat() || access.channel.kind == ChannelType::Forum {
         return Err(AppError::BadRequest(
             "interactions run in text channels only".into(),
         ));

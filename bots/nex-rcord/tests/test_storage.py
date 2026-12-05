@@ -254,6 +254,55 @@ class Migrations(unittest.TestCase):
         finally:
             upgraded.close()
 
+    def test_version_seven_backs_up_then_adds_the_community_tables(self) -> None:
+        sixth = self.database(MIGRATIONS[:6])
+        sixth.open()
+        sixth.execute("INSERT INTO guild_settings (guild_id, created_at, updated_at) VALUES (?, 0, 0)", (GUILD,))
+        sixth.execute("INSERT INTO ticket_counters (guild_id, last_number) VALUES (?, 41)", (GUILD,))
+        sixth.close()
+        upgraded = self.database(MIGRATIONS[:7])
+        upgraded.open()
+        try:
+            self.assertEqual(upgraded.version, 7)
+            backup = upgraded.migration_backup
+            assert backup is not None
+            self.assertTrue(backup.name.startswith("pre-migration-v6-to-v7-"))
+            copy = sqlite3.connect(str(backup))
+            try:
+                self.assertEqual(copy.execute("PRAGMA user_version").fetchone()[0], 6)
+                self.assertEqual(copy.execute("SELECT last_number FROM ticket_counters").fetchone()[0], 41)
+            finally:
+                copy.close()
+            tables = {row["name"] for row in upgraded.all("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            for table in ("community_settings", "giveaways", "giveaway_entries", "giveaway_draws", "events", "event_rsvps", "event_reminders", "suggestions", "suggestion_votes", "birthdays", "birthday_roles", "tempvoice_settings", "tempvoice_hubs", "tempvoice_channels"):
+                self.assertIn(table, tables)
+            kept = upgraded.one("SELECT last_number FROM ticket_counters WHERE guild_id = ?", (GUILD,))
+            assert kept is not None
+            self.assertEqual(kept["last_number"], 41)
+            birthday = "INSERT INTO birthdays (guild_id, user_id, month, day, year, updated_at) VALUES (?, ?, ?, ?, ?, 0)"
+            upgraded.execute(birthday, (GUILD, "1004", 2, 29, 2000))
+            for user, month, day, year in (("1005", 4, 31, None), ("1006", 2, 30, None), ("1007", 2, 29, 2001), ("1008", 13, 1, None)):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    upgraded.execute(birthday, (GUILD, user, month, day, year))
+            upgraded.execute("INSERT INTO events (guild_id, channel_id, organizer_id, title, starts_at, timezone, capacity, status, created_at, updated_at) VALUES (?, '2001', '1006', 'Soirée', 10, 'UTC', 2, 'scheduled', 0, 0)", (GUILD,))
+            event = upgraded.one("SELECT event_id FROM events")
+            assert event is not None
+            rsvp = "INSERT INTO event_rsvps (guild_id, event_id, user_id, status, queue, updated_at) VALUES (?, ?, ?, ?, ?, 0)"
+            upgraded.execute(rsvp, (GUILD, event["event_id"], "1004", "waiting", 1))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute(rsvp, (GUILD, event["event_id"], "1005", "waiting", 1))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute(rsvp, (GUILD, event["event_id"], "1006", "going", 2))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute("INSERT INTO tempvoice_channels (guild_id, hub_id, owner_id, status, created_at, updated_at) VALUES (?, '2010', '1004', 'active', 0, 0)", (GUILD,))
+            upgraded.execute("INSERT INTO tempvoice_channels (guild_id, hub_id, owner_id, status, created_at, updated_at) VALUES (?, '2010', '1004', 'creating', 0, 0)", (GUILD,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                upgraded.execute("INSERT INTO tempvoice_channels (guild_id, hub_id, owner_id, status, created_at, updated_at) VALUES (?, '2010', '1004', 'creating', 0, 0)", (GUILD,))
+            self.assertEqual(upgraded.integrity(), "ok")
+            self.assertEqual(upgraded.all("PRAGMA foreign_key_check"), [])
+        finally:
+            upgraded.close()
+
     def test_a_failed_migration_leaves_the_schema_untouched(self) -> None:
         initial = self.database()
         initial.open()

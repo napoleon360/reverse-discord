@@ -22,14 +22,14 @@ from nex_rcord.cogs.economy import ADMIN_PAGES, FORMS, TOGGLES
 from nex_rcord.core.casino import COIN_SIDES, ROULETTE_BETS
 from nex_rcord.core.economy import WORK_EVENTS
 from nex_rcord.core.market import EVENTS
-from nex_rcord.core.migrations import AUTOMOD_RULES, ECONOMY_JOBS, SHOP_KINDS, TRANSACTION_KINDS
+from nex_rcord.core.migrations import AUTOMOD_RULES, ECONOMY_JOBS, RSVP_STATUSES, SHOP_KINDS, SUGGESTION_STATUSES, TRANSACTION_KINDS
 from nex_rcord.core.permissions import PERMISSION_NAMES
 from nex_rcord.core.sanctions import PURGE_CHOICES
 from nex_rcord.core.welcome_store import AUTOROLE_MODES
 
 PACKAGE = Path(nex_rcord.__file__).resolve().parent
-SECTIONS = ("logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees", "automod", "antiraid", "antinuke", "captcha", "arrivee", "depart", "autoroles", "reglement", "panneaux", "niveaux", "multiplicateurs", "recompenses", "annonces", "economie", "musique", "tickets")
-KEY = re.compile(r"^(?:actions|automod|autoroles|ban|captcha|cases|casino|clearwarns|commands|config|diagnostic|dm|economy|errors|hierarchy|language|levels|lock|market|massrole|menus|moderation|music|note|nuke|options|permissions|raid|rolepanels|rules|security|shop|slowmode|tempban|thresholds|tickets|timeout|translation|unban|unlock|untimeout|unwarn|welcome)\.[a-z_.\-]+$")
+SECTIONS = ("logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees", "automod", "antiraid", "antinuke", "captcha", "arrivee", "depart", "autoroles", "reglement", "panneaux", "niveaux", "multiplicateurs", "recompenses", "annonces", "economie", "musique", "tickets", "giveaways", "evenements", "suggestions", "anniversaires", "vocaux")
+KEY = re.compile(r"^(?:actions|automod|autoroles|ban|birthdays|captcha|cases|casino|clearwarns|commands|community|config|diagnostic|dm|economy|errors|events|giveaways|hierarchy|language|levels|lock|market|massrole|menus|moderation|music|note|nuke|options|permissions|raid|rolepanels|rules|security|shop|slowmode|suggestions|tempban|tempvoice|thresholds|tickets|timeout|translation|unban|unlock|untimeout|unwarn|welcome)\.[a-z_.\-]+$")
 
 
 def literal_keys() -> set[str]:
@@ -75,12 +75,15 @@ class CatalogParity(unittest.TestCase):
             "actions.": ("warn", "unwarn", "clearwarns", "timeout", "untimeout", "kick", "ban", "unban", "softban", "note"),
             "syntax.": ("boolean", "channel", "duration", "integer", "member", "members", "role", "text", "word"),
             "help.examples.": ("boolean", "channel", "duration", "member", "members", "role", "text", "word"),
-            "help.categories.": ("general", "moderation", "security", "welcome", "levels", "economy", "casino", "music", "tickets", "config", "menus"),
-            "help.blurb.": ("general", "moderation", "security", "welcome", "levels", "economy", "casino", "music", "tickets", "config", "menus"),
+            "help.categories.": ("general", "moderation", "security", "welcome", "levels", "economy", "casino", "music", "tickets", "community", "config", "menus"),
+            "help.blurb.": ("general", "moderation", "security", "welcome", "levels", "economy", "casino", "music", "tickets", "community", "config", "menus"),
             "help.menu.": ("infos-membre", "casier", "warn-rapide", "signaler-au-staff", "infos-traduire-message", "fond-de-carte-xp"),
             "config.sections.": SECTIONS,
             "config.blurb.": SECTIONS,
-            "config.groups.": ("security", "welcome", "levels", "economy", "music", "tickets"),
+            "config.groups.": ("security", "welcome", "levels", "economy", "music", "tickets", "community"),
+            "events.rsvp.": RSVP_STATUSES,
+            "suggestions.statuses.": SUGGESTION_STATUSES,
+            "tempvoice.audit_": ("create", "delete", "sync", "limit", "rename", "transfer", "locked", "hidden", "muted"),
             "music.stations.": STATION_KEYS,
             "music.station_blurb.": STATION_KEYS,
             "music.filters.": FILTERS,

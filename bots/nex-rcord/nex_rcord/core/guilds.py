@@ -44,6 +44,7 @@ class ChannelInfo:
     name: str
     kind: str
     parent_id: str | None
+    generator: bool = False
 
 
 @dataclass(frozen=True)
@@ -237,6 +238,14 @@ class GuildPort(Protocol):
 
     async def create_channel(self, guild_id: str, name: str, parent_id: str | None, reason: str | None) -> ChannelInfo: ...
 
+    async def create_voice_channel(self, guild_id: str, name: str, parent_id: str | None, user_limit: int, reason: str | None) -> ChannelInfo: ...
+
+    async def edit_channel(self, channel_id: str, *, name: str | None = None, user_limit: int | None = None, reason: str | None = None) -> None: ...
+
+    async def move_member(self, guild_id: str, user_id: str, channel_id: str, reason: str | None) -> None: ...
+
+    async def joined_at(self, guild_id: str, user_id: str) -> int | None: ...
+
     async def delete_channel(self, channel_id: str, reason: str | None) -> None: ...
 
     async def history(self, channel_id: str, limit: int) -> list[HistoryMessage]: ...
@@ -312,7 +321,7 @@ class BotGuilds:
 
     async def channels(self, guild_id: str) -> list[ChannelInfo]:
         listed = await self._bot.cache.guild_channels(guild_id)
-        return [ChannelInfo(channel["id"], channel["name"], channel["kind"], channel.get("parent_id")) for channel in listed]
+        return [ChannelInfo(channel["id"], channel["name"], channel["kind"], channel.get("parent_id"), bool(channel.get("is_temp_voice_generator", False))) for channel in listed]
 
     async def overwrites(self, channel_id: str) -> list[Overwrite]:
         listed = await self._bot.permission_overwrites(channel_id)
@@ -399,6 +408,26 @@ class BotGuilds:
     async def create_channel(self, guild_id: str, name: str, parent_id: str | None, reason: str | None) -> ChannelInfo:
         created = await self._bot.create_channel(guild_id, name, "text", parent_id, reason=audit_reason(reason))
         return ChannelInfo(created["id"], created["name"], created["kind"], created.get("parent_id"))
+
+    async def create_voice_channel(self, guild_id: str, name: str, parent_id: str | None, user_limit: int, reason: str | None) -> ChannelInfo:
+        created = await self._bot.create_voice_channel(guild_id, name, parent_id=parent_id, user_limit=user_limit or None, reason=audit_reason(reason))
+        return ChannelInfo(created["id"], created["name"], created["kind"], created.get("parent_id"))
+
+    async def edit_channel(self, channel_id: str, *, name: str | None = None, user_limit: int | None = None, reason: str | None = None) -> None:
+        await self._bot.edit_channel(channel_id, name=name, user_limit=user_limit, reason=audit_reason(reason))
+
+    async def move_member(self, guild_id: str, user_id: str, channel_id: str, reason: str | None) -> None:
+        await self._bot.api.moderate_voice(guild_id, user_id, channel_id=channel_id, reason=audit_reason(reason))
+
+    async def joined_at(self, guild_id: str, user_id: str) -> int | None:
+        try:
+            found: object = await self._bot.rest.get(f"/guilds/{guild_id}/members/{user_id}/joined")
+        except NotFoundError:
+            return None
+        if not isinstance(found, dict):
+            return None
+        value: object = cast("dict[str, Any]", found).get("joined_at")
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
 
     async def delete_channel(self, channel_id: str, reason: str | None) -> None:
         await self._bot.delete_channel(channel_id, reason=audit_reason(reason))

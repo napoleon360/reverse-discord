@@ -63,6 +63,14 @@ class MemberVerified:
     user_id: str
 
 
+@dataclass(frozen=True)
+class VoiceChange:
+    guild_id: str
+    user_id: str
+    channel_id: str | None
+    bot: bool = False
+
+
 def _text(data: Mapping[str, Any], key: str) -> str | None:
     value: object = data.get(key)
     return value if isinstance(value, str) and value else None
@@ -108,10 +116,22 @@ def edit_event(payload: object) -> MessageEdit | None:
     return MessageEdit(guild_id, channel_id, message_id, content, _text(data, "thread_id"))
 
 
+def voice_event(payload: object) -> VoiceChange | None:
+    if not isinstance(payload, Mapping):
+        return None
+    data = cast("Mapping[str, Any]", payload)
+    guild_id = _text(data, "guild_id")
+    user_id = _text(data, "user_id")
+    if guild_id is None or user_id is None:
+        return None
+    return VoiceChange(guild_id, user_id, _text(data, "channel_id"), data.get("bot") is True)
+
+
 JoinHandler = Callable[[MemberJoin], Awaitable[None]]
 LeaveHandler = Callable[[MemberLeave], Awaitable[None]]
 EditHandler = Callable[[MessageEdit], Awaitable[None]]
 VerifiedHandler = Callable[[MemberVerified], Awaitable[None]]
+VoiceHandler = Callable[[VoiceChange], Awaitable[None]]
 Job = Callable[[], Awaitable[None]]
 
 
@@ -139,6 +159,7 @@ class EventHub:
         self._leaves: list[tuple[str, LeaveHandler]] = []
         self._edits: list[tuple[str, EditHandler]] = []
         self._verified: list[tuple[str, VerifiedHandler]] = []
+        self._voice: list[tuple[str, VoiceHandler]] = []
         self._periodic: list[_Periodic] = []
         self._once: list[_Once] = []
         self._order = itertools.count()
@@ -157,6 +178,9 @@ class EventHub:
     def on_verified(self, name: str, handler: VerifiedHandler) -> None:
         self._verified.append((name, handler))
 
+    def on_voice(self, name: str, handler: VoiceHandler) -> None:
+        self._voice.append((name, handler))
+
     def every(self, name: str, seconds: float, job: Job) -> None:
         if seconds < TICK_SECONDS:
             raise ValueError("a periodic job runs at most once per tick")
@@ -172,6 +196,7 @@ class EventHub:
             "leave": [name for name, _ in self._leaves],
             "edit": [name for name, _ in self._edits],
             "verified": [name for name, _ in self._verified],
+            "voice": [name for name, _ in self._voice],
             "periodic": [entry.name for entry in self._periodic],
         }
 
@@ -210,6 +235,10 @@ class EventHub:
     async def member_verified(self, event: MemberVerified) -> None:
         for name, handler in self._verified:
             await self._guarded("verified", name, handler(event))
+
+    async def voice_changed(self, event: VoiceChange) -> None:
+        for name, handler in self._voice:
+            await self._guarded("voice", name, handler(event))
 
     async def tick(self) -> None:
         if self._ticking:

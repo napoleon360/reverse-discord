@@ -1525,6 +1525,142 @@ async fn timeouts_take_any_duration_up_to_28_days_and_spare_administrators() {
 }
 
 #[tokio::test]
+async fn bots_read_when_a_member_joined_the_server() {
+    let server = spawn_server("joined", None).await;
+    let alice = server.register("alice_joined_j51c").await;
+    let bob = server.register("bob_joined_j51c").await;
+    let carol = server.register("carol_joined_j51c").await;
+    let guild_id = server
+        .create_guild(&alice, "Anciennete J51c", &[&bob])
+        .await;
+    let member = server.create_bot(&alice, "Tirage").await;
+    server
+        .install(&alice, &member, guild_id, VIEW_CHANNEL)
+        .await;
+    let outsider = server.create_bot(&carol, "Ailleurs").await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or_default();
+    let joined = |user: Snowflake| format!("/guilds/{guild_id}/members/{user}/joined");
+    let (status, since) = server.get(&joined(bob.id), &member.account).await;
+    assert_eq!(status, StatusCode::OK, "{since}");
+    let at = since["joined_at"].as_i64().expect("joined_at");
+    assert!((now - 120..=now + 5).contains(&at), "{since}");
+    let (status, own) = server
+        .get(&joined(member.account.id), &member.account)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    let (status, stranger) = server.get(&joined(carol.id), &member.account).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{stranger}");
+    let (status, foreign) = server.get(&joined(bob.id), &outsider.account).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign}");
+    let (status, person) = server.get(&joined(bob.id), &alice).await;
+    assert_eq!(status, StatusCode::OK, "{person}");
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn components_and_commands_work_in_the_chat_of_a_voice_channel_but_not_in_a_forum() {
+    let server = spawn_server("voicechat", None).await;
+    let alice = server.register("alice_voicechat_j51c").await;
+    let bob = server.register("bob_voicechat_j51c").await;
+    let carol = server.register("carol_voicechat_j51c").await;
+    let guild_id = server.create_guild(&alice, "Vocaux J51c", &[&bob]).await;
+    let voice = server
+        .create_channel(&alice, guild_id, "Salon de Bob", "voice")
+        .await;
+    let forum = server
+        .create_channel(&alice, guild_id, "Idees", "forum")
+        .await;
+    let bot = server.create_bot(&alice, "Vocaux").await;
+    server
+        .install(&alice, &bot, guild_id, VIEW_CHANNEL | SEND_MESSAGES)
+        .await;
+    server
+        .intents(&alice, &bot, INTENT_GUILDS | INTENT_GUILD_MESSAGES)
+        .await;
+    let (status, registered) = server
+        .put(
+            &format!(
+                "/applications/{}/commands?guild_id={guild_id}",
+                bot.application_id
+            ),
+            &bot.account,
+            json!([{ "name": "vocal", "description": "Panneau du salon" }]),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{registered}");
+    let vocal = command_id(&registered, "vocal");
+    let (status, panel) = server
+        .post(
+            &format!("/channels/{voice}/messages"),
+            &bot.account,
+            json!({ "content": "Panneau", "components": [{ "components": [
+                { "type": "button", "style": "secondary", "label": "Verrouiller", "custom_id": "lock" }
+            ] }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{panel}");
+    let panel_id = panel["id"].snowflake().expect("panel id");
+    let mut gateway = open_gateway(&server, &bot.account.token).await;
+    let (status, accepted) = server
+        .post(
+            "/interactions",
+            &bob,
+            json!({ "type": "component", "channel_id": voice, "message_id": panel_id, "custom_id": "lock" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
+    let click = dispatch_where(&mut gateway, "INTERACTION_CREATE", |data| {
+        data["data"]["type"] == "component"
+    })
+    .await;
+    assert_eq!(click["channel_id"].snowflake(), Some(voice));
+    let (status, updated) = answer(
+        &server,
+        &click,
+        json!({ "type": "update_message", "data": { "components": [{ "components": [
+            { "type": "button", "style": "secondary", "label": "Déverrouiller", "custom_id": "lock" }
+        ] }] } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(
+        updated["app"]["components"][0]["components"][0]["label"],
+        "Déverrouiller"
+    );
+    let (status, command) = server
+        .post(
+            "/interactions",
+            &bob,
+            json!({ "type": "command", "channel_id": voice, "command_id": vocal }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{command}");
+    let (status, outsider) = server
+        .post(
+            "/interactions",
+            &carol,
+            json!({ "type": "component", "channel_id": voice, "message_id": panel_id, "custom_id": "lock" }),
+        )
+        .await;
+    assert!(
+        status == StatusCode::NOT_FOUND || status == StatusCode::FORBIDDEN,
+        "{status} {outsider}"
+    );
+    let (status, refused) = server
+        .post(
+            "/interactions",
+            &bob,
+            json!({ "type": "command", "channel_id": forum, "command_id": vocal }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    server.cleanup().await;
+}
+
+#[tokio::test]
 async fn bots_read_the_audit_log_with_filters_and_record_header_reasons() {
     let server = spawn_server("audit", None).await;
     let alice = server.register("alice_audit_j50").await;

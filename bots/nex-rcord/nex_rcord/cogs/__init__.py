@@ -3,9 +3,9 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from ..core.host import Host
-from . import casino, config, economy, general, help, levels, market, menus, moderation, music, security, shop, tickets, welcome_roles
+from . import birthdays, casino, config, economy, events, general, giveaways, help, levels, market, menus, moderation, music, security, shop, suggestions, tempvoice, tickets, welcome_roles
 
-COG_ORDER: tuple[str, ...] = ("general", "config", "moderation", "security", "welcome_roles", "levels", "economy", "shop", "market", "casino", "music", "tickets", "menus", "help")
+COG_ORDER: tuple[str, ...] = ("general", "config", "moderation", "security", "welcome_roles", "levels", "economy", "shop", "market", "casino", "music", "tickets", "giveaways", "events", "suggestions", "birthdays", "tempvoice", "menus", "help")
 
 _SETUPS: dict[str, Callable[[Host], None]] = {
     general.NAME: general.setup,
@@ -20,6 +20,11 @@ _SETUPS: dict[str, Callable[[Host], None]] = {
     casino.NAME: casino.setup,
     music.NAME: music.setup,
     tickets.NAME: tickets.setup,
+    giveaways.NAME: giveaways.setup,
+    events.NAME: events.setup,
+    suggestions.NAME: suggestions.setup,
+    birthdays.NAME: birthdays.setup,
+    tempvoice.NAME: tempvoice.setup,
     menus.NAME: menus.setup,
     help.NAME: help.setup,
 }

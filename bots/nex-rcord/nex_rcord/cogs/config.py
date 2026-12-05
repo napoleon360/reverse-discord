@@ -56,6 +56,11 @@ MODULES: tuple[tuple[str, int], ...] = (
     ("diagnostic.levels", GRANT_ROLES | Permissions.ATTACH_FILES),
     ("diagnostic.music", Permissions.CONNECT | Permissions.SPEAK),
     ("diagnostic.tickets", Permissions.MANAGE_CHANNELS | Permissions.MANAGE_ROLES | Permissions.ATTACH_FILES),
+    ("diagnostic.giveaways", Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES),
+    ("diagnostic.events", Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES),
+    ("diagnostic.suggestions", Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES),
+    ("diagnostic.birthdays", GRANT_ROLES | Permissions.SEND_MESSAGES),
+    ("diagnostic.tempvoice", Permissions.MANAGE_CHANNELS | Permissions.MANAGE_ROLES | Permissions.MOVE_MEMBERS | Permissions.CONNECT),
 )
 OK_MARK = chr(0x2705)
 WARN_MARK = chr(0x26A0) + chr(0xFE0F)
@@ -124,11 +129,13 @@ class ConfigCog:
                 fields.append(Field(f"{CATEGORY_EMOJIS[group]} {ctx.t(f'config.groups.{group}')}", summary))
         embed = card(ctx.t("config.home_title"), color=category_color("config"), description=ctx.t("config.home_intro"), fields=fields, footer=ctx.t("config.cases_footer", count=self.store.last_case_number(ctx.guild_id)))
         choices = [Choice(ctx.t(f"config.sections.{section}"), section, description=ctx.t(f"config.blurb.{section}"), emoji=SECTION_EMOJIS[section]) for section in SECTIONS]
-        for name in self.host.sections.names:
-            extra = self.host.sections.get(name)
-            if extra is not None:
-                choices.append(Choice(ctx.t(f"config.sections.{name}"), name, description=ctx.t(f"config.blurb.{name}"), emoji=extra.emoji))
-        return Panel([embed], [menu(ctx.pid("cfg", "open"), ctx.t("config.pick_section"), choices)])
+        for extra in self.host.sections.outside("community"):
+            choices.append(Choice(ctx.t(f"config.sections.{extra.name}"), extra.name, description=ctx.t(f"config.blurb.{extra.name}"), emoji=extra.emoji))
+        rows = [menu(ctx.pid("cfg", "open"), ctx.t("config.pick_section"), choices)]
+        community = [Choice(ctx.t(f"config.sections.{extra.name}"), extra.name, description=ctx.t(f"config.blurb.{extra.name}"), emoji=extra.emoji) for extra in self.host.sections.of_group("community")]
+        if community:
+            rows.append(menu(ctx.pid("cfg", "community"), ctx.t("config.pick_community"), community))
+        return Panel([embed], rows)
 
     def _with_note(self, ctx: Context, note: str | None, panel: Panel) -> Panel:
         if not note:
@@ -534,6 +541,7 @@ def setup(host: Host) -> None:
     registry.add(Command(("config", "moderation", "role-retirer"), cog.role_remove, (Param("role", "role", required=True),), permissions=guard))
     registry.route("cfg:home", cog.go_home)
     registry.route("cfg:open", cog.open_section)
+    registry.route("cfg:community", cog.open_section)
     registry.route("cfg:logs", cog.panel_logs)
     registry.route("cfg:logsoff", cog.panel_logs_off)
     registry.route("cfg:lang", cog.panel_language)

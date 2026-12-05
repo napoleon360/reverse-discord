@@ -25,7 +25,7 @@ from .core.instance import DUPLICATE_MESSAGE, EXIT_DUPLICATE, DataDirLock, Insta
 from .core.outbox import Outbox
 from .core.pipeline import MessagePipeline
 from .core.sanctions import Sanctions
-from .core.events import EventHub, edit_event, join_event, leave_event
+from .core.events import EventHub, edit_event, join_event, leave_event, voice_event
 from .core.scheduler import Scheduler
 from .core.store import Store
 from .core.translate import TranslationHub
@@ -248,6 +248,11 @@ class Nex:
             if edited is not None and registry.ready and not registry.closed:
                 await events.message_edited(edited)
 
+        async def on_voice_state(payload: object) -> None:
+            changed = voice_event(payload)
+            if changed is not None and registry.ready and not registry.closed:
+                await events.voice_changed(changed)
+
         bot.add_listener("READY", on_ready)
         bot.add_listener("GUILD_CREATE", on_guild_create)
         bot.add_listener("GUILD_DELETE", on_guild_delete)
@@ -256,6 +261,7 @@ class Nex:
         bot.add_listener("GUILD_MEMBER_ADD", on_member_add)
         bot.add_listener("GUILD_MEMBER_REMOVE", on_member_remove)
         bot.add_listener("MESSAGE_UPDATE", on_message_update)
+        bot.add_listener("VOICE_STATE_UPDATE", on_voice_state)
         self._install_signals(loop)
         log.info("Nex starts against %s with data in %s", self.settings.instance_url, self.settings.data_dir)
         gateway = loop.create_task(bot.start())

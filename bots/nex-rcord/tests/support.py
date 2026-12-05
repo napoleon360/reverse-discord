@@ -99,7 +99,8 @@ class FakeGuilds:
         self.voice: list[VoiceMember] = []
         self.stored: dict[tuple[str, str], StoredMessage] = {}
         self.deleted: list[tuple[str, str]] = []
-        self.joined_at: dict[str, int] = {}
+        self.joined_at_map: dict[str, int] = {}
+        self.user_limits: dict[str, int] = {}
         self.histories: dict[str, list[HistoryMessage]] = {}
         self.created: int = 0
 
@@ -265,6 +266,34 @@ class FakeGuilds:
         self.calls.append(("create_channel", channel.channel_id, name, parent_id or ""))
         return channel
 
+    async def create_voice_channel(self, guild_id: str, name: str, parent_id: str | None, user_limit: int, reason: str | None) -> ChannelInfo:
+        self._check("create_voice_channel")
+        self.created += 1
+        channel = ChannelInfo(str(2100 + self.created), name, "voice", parent_id)
+        self.channel_list.append(channel)
+        self.channel_guilds[channel.channel_id] = guild_id
+        self.user_limits[channel.channel_id] = user_limit
+        self.calls.append(("create_voice_channel", channel.channel_id, name, parent_id or "", str(user_limit)))
+        return channel
+
+    async def edit_channel(self, channel_id: str, *, name: str | None = None, user_limit: int | None = None, reason: str | None = None) -> None:
+        self._check("edit_channel")
+        self.calls.append(("edit_channel", channel_id, name or "", "" if user_limit is None else str(user_limit)))
+        if name is not None:
+            self.channel_list = [dataclasses.replace(entry, name=name) if entry.channel_id == channel_id else entry for entry in self.channel_list]
+        if user_limit is not None:
+            self.user_limits[channel_id] = user_limit
+
+    async def move_member(self, guild_id: str, user_id: str, channel_id: str, reason: str | None) -> None:
+        self._check("move_member")
+        self.calls.append(("move_member", user_id, channel_id))
+        self.voice = [entry for entry in self.voice if entry.user_id != user_id]
+        member = self.members.get(user_id)
+        self.voice.append(VoiceMember(user_id, channel_id, member.bot if member else False, True))
+
+    async def joined_at(self, guild_id: str, user_id: str) -> int | None:
+        return self.joined_at_map.get(user_id) if user_id in self.members else None
+
     async def delete_channel(self, channel_id: str, reason: str | None) -> None:
         self._check("delete_channel")
         self.calls.append(("delete_channel", channel_id))
@@ -294,6 +323,7 @@ class FakeSender:
         self.dms: list[tuple[str, str]] = []
         self.closed_dms: set[str] = set()
         self.timeline: list[str] = []
+        self.gone: set[str] = set()
 
     async def send_message(
         self,
@@ -324,6 +354,8 @@ class FakeSender:
         files: Sequence[FileInput] | None = None,
         attachments: Sequence[str] | None = None,
     ) -> Message:
+        if message_id in self.gone:
+            raise NotFoundError(404, 10008, "unknown message", method="PATCH", path="/fake")
         self.edits.append(Post(message_id, channel_id, content or "", list(embeds or []), list(components or []), list(files or [])))
         return {"id": message_id, "channel_id": channel_id, "author_id": BOT, "content": content or ""}
 
